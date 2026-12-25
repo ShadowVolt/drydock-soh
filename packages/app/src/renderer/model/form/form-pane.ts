@@ -25,7 +25,7 @@ import type { FrameTab } from '../frame-tabs';
 import { frameStrips } from '../model-workspace';
 import { FormActs } from './form-acts';
 import { drawFormSection, hitFormSection, type FormSectionLook } from './form-section';
-import { cornerCount, cornersOf, isActiveCorner, outlineOfSection, POINTS, radiusRoom, sizeOf, type FormStart } from './form-shape';
+import { cornerCount, cornersOf, isActiveCorner, keptHalf, outlineOfSection, POINTS, radiusRoom, sizeOf, type FormStart } from './form-shape';
 import { alongAt, drawFormSide, hitFormSide, sideBounds, type FormSideLook } from './form-side';
 import { FormState, type FormChange, type Reach } from './form-state';
 import { FormInView } from './form-view';
@@ -82,6 +82,7 @@ export class FormPane {
   private readonly name = el('b', 'form-name');
   private readonly stepper = el('div', 'seg');
   private readonly count = el('span', 'form-count');
+  private readonly alike: HTMLButtonElement;
   private readonly moves = el('span', 'form-word', TEXT.model.form.pane.moves);
   private readonly reach: Choices<Reach>;
   private readonly undo: HTMLButtonElement;
@@ -126,13 +127,17 @@ export class FormPane {
       return b;
     };
     this.stepper.append(tipped(button('‹', () => state.pickSection(state.section - 1)), t.pane.before), this.count, tipped(button('›', () => state.pickSection(state.section + 1)), t.pane.after));
+    this.alike = button(t.card.alike, () => {
+      const f = state.shape;
+      if (f) void acts.alike(!f.half);
+    });
     this.moves.title = t.pane.movesTip;
     this.reach = new Choices(t.pane.moves, REACHES.map((r) => [r, t.pane.reach[r], t.pane.reachTip[r]]), (r) => void (state.reach = r));
     this.undo = tipped(button(t.pane.undo, () => void ctx.actions.run('edit.undo', ctx.view.mode)), t.pane.undoTip);
     this.fitButton = tipped(button(t.pane.fit, () => this.fit()), t.pane.fitTip);
     const close = tipped(button(t.pane.close, () => host.close()), host.of === 'hallway' ? TEXT.interior.hallShape.closeTip : t.pane.closeTip);
     const top = el('div', 'draw-row');
-    top.append(this.name, this.stepper, el('span', 'grow'), this.moves, this.reach.element, this.undo, this.fitButton, close);
+    top.append(this.name, this.stepper, el('span', 'grow'), this.alike, this.moves, this.reach.element, this.undo, this.fitButton, close);
 
     this.slider.type = 'range';
     this.slider.min = '0';
@@ -274,7 +279,13 @@ export class FormPane {
     this.element.classList.toggle('ship', f === null);
     setText(this.name, f ? state.name : t.pane.none);
     this.name.title = f ? state.name : '';
-    for (const e of [this.stepper, this.moves, this.reach.element, this.undo, this.fitButton]) e.hidden = f === null;
+    for (const e of [this.stepper, this.alike, this.moves, this.reach.element, this.undo, this.fitButton]) e.hidden = f === null;
+    if (f) {
+      this.alike.classList.toggle('on', f.half);
+      this.alike.setAttribute('aria-pressed', String(f.half));
+      this.alike.disabled = !free;
+      this.alike.title = f.half ? t.card.alikeOffTip : t.card.alikeTip[keptHalf(f)];
+    }
     setText(this.count, f ? `${t.pane.section} ${t.pane.of(section + 1, f.sections.length)}` : '');
     this.reach.show(state.reach);
     this.undo.disabled = state.ctx.actions.available('edit.undo', state.ctx.view.mode) !== true;

@@ -816,4 +816,22 @@ describe('the card', () => {
     const other = t.host.design.parts.find((p) => p.id !== id)!.id;
     expect([t.box(id).slice(0, 2), t.box(other).slice(0, 2)]).toEqual([[2, 8], [-8, -2]]);
   });
+
+  it('toggles Symmetry directly from the form pane toolbar in sync with the card', async () => {
+    const t = await withBlock();
+    t.selection.click(t.host.design.parts[0]!.id);
+    await settle();
+    const symBtn = t.button(T.card.alike, t.pane())!;
+    expect(symBtn).toBeDefined();
+    expect(symBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(t.state.stored!.half).toBe(true);
+    symBtn.click();
+    await settle();
+    expect(t.state.stored!.half).toBe(false);
+    expect(symBtn.getAttribute('aria-pressed')).toBe('false');
+    symBtn.click();
+    await settle();
+    expect(t.state.stored!.half).toBe(true);
+    expect(symBtn.getAttribute('aria-pressed')).toBe('true');
+  });
 });

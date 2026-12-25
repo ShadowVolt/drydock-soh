@@ -49,6 +49,7 @@ fn plain_walls_stop_at_the_hull() {
     // Its sides lean together: x is at most 15 - y / 2.
     let ship = r#"{"op":"addPartOfType","args":["Hull",{"faces":{"shapes":[{"shape":"extrude","args":[[[-20,-10],[20,-10],[10,10],[-10,10]],-6,20,"z"]}]}}]}"#;
     let s = made(&[ship.to_owned(), room("Hold", &at(0.0, 0.0, 0.0), &[rect("p1", [-15.0, -8.0, 15.0, 8.0], 0.0, 10.0)])]);
+    let s = then(&s, r#"{"op":"setRoom","args":["@Hold",{"atHull":"trim"}]}"#);
     is_sound("a room wider than its hull", &s);
     let m = mesh_of(&s, part(&named(&s, "Hold"), OwnedJob::Surfaces));
     assert!(m.shape.pos.view().iter().all(|p| p[0].abs() <= 15.0 - p[1] / 2.0 + 0.02), "none of it is outside");
@@ -63,6 +64,7 @@ fn plain_walls_stop_at_the_hull() {
 fn plain_walls_stop_at_a_hull_with_drydocks_own_hole_in_it() {
     let ship = r#"{"op":"addPartOfType","args":["Hull",{"faces":{"shapes":[{"shape":"extrude","args":[[[-20,-10],[20,-10],[10,10],[-10,10]],-6,20,"z"]}]}}]}"#;
     let s = made(&[ship.to_owned(), room("Hold", &at(0.0, 0.0, 0.0), &[rect("p1", [-15.0, -8.0, 15.0, 8.0], 0.0, 10.0)])]);
+    let s = then(&s, r#"{"op":"setRoom","args":["@Hold",{"atHull":"trim"}]}"#);
     let way = format!(r#"{{"op":"addEntrance","args":[{{"room":"@Hold","at":{},"outline":{}}},{{"by":"none"}}]}}"#, facing([0.0, 1.0], [0.0, -9.0, 0.0]), standing(4.0, 7.5));
     let s = then(&s, &way);
     assert!(!open_edges(&mesh_of(&s, PartId(1))).is_empty(), "the way out is cut through a hull of one skin");
@@ -281,4 +283,60 @@ fn a_walked_space_fitted_between_two_slabs_is_railed() {
     }
     assert!(!shut([0.0, -12.0, 4.0], [4.0, -9.0, 4.0]));
     assert_eq!(sound(&then(&s, &format!(r#"{{"op":"moveRooms","args":[["@Stage"],{}]}}"#, at(5.0, 0.0, 0.0)))).unwrap(), Vec::<String>::new());
+}
+
+#[test]
+fn rooms_stay_whole_across_hulls_by_default() {
+    // Same tapered hull as plain_walls_stop_at_the_hull, without opting into trim: the room keeps its full 30x16x10 floor and walls.
+    let ship = r#"{"op":"addPartOfType","args":["Hull",{"faces":{"shapes":[{"shape":"extrude","args":[[[-20,-10],[20,-10],[10,10],[-10,10]],-6,20,"z"]}]}}]}"#;
+    let s = made(&[ship.to_owned(), room("Hold", &at(0.0, 0.0, 0.0), &[rect("p1", [-15.0, -8.0, 15.0, 8.0], 0.0, 10.0)])]);
+    let m = mesh_of(&s, part(&named(&s, "Hold"), OwnedJob::Surfaces));
+    assert!(m.shape.pos.view().iter().any(|p| p[0].abs() > 14.9 && p[1] > 7.9), "room corners stay intact by default");
+    let area: f64 = mesh_tris(&m).map(|t| length(&cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0]))) / 2.0).sum();
+    // Full 30x16 floor + ceiling (960) + 2*(30+16)*10 walls (920) = 1880.
+    assert!((area - 1880.0).abs() < 0.5, "expected full room surface area 1880, got {area}");
+}
+
+#[test]
+fn room_cut_mode_booleans_crossing_hull_and_heals_live() {
+    // A hull beam cutting across the middle of a room, plus a larger enclosing outer hull that should stay untouched.
+    let beam = hull("[-20,-3,-4]", "[20,3,4]");
+    let outer = hull("[-40,-40,-12]", "[40,40,24]");
+    let s = made(&[beam, outer, room("Hall", &at(0.0, 0.0, 0.0), &[rect("p1", [-8.0, -8.0, 8.0, 8.0], 0.0, 10.0)])]);
+    let beam_id = PartId(1);
+    let outer_id = PartId(2);
+    let beam_orig = mesh_of(&s, beam_id);
+    let outer_orig = mesh_of(&s, outer_id);
+    let orig_vol = signed_volume(&beam_orig);
+
+    // Switch room to live Cut mode: carves the crossing beam, leaves the wholly-enclosing outer hull untouched.
+    let cut = then(&s, r#"{"op":"setRoom","args":["@Hall",{"atHull":"cut"}]}"#);
+    let beam_cut = mesh_of(&cut, beam_id);
+    assert!(open_edges(&beam_cut).is_empty(), "cut hull stays closed");
+    assert!(signed_volume(&beam_cut) < orig_vol - 100.0, "beam volume should shrink where room cut through it ({} vs {})", signed_volume(&beam_cut), orig_vol);
+    assert_eq!(mesh_of(&cut, outer_id).faces(), outer_orig.faces(), "wholly enclosing outer hull is untouched");
+
+    // Moving the room heals the old pocket and cuts at the new spot.
+    let moved = then(&cut, &format!(r#"{{"op":"moveRooms","args":[["@Hall"],{}]}}"#, at(4.0, 0.0, 0.0)));
+    let beam_moved = mesh_of(&moved, beam_id);
+    assert!(open_edges(&beam_moved).is_empty(), "moved cut hull stays closed");
+    assert!((signed_volume(&beam_moved) - signed_volume(&beam_cut)).abs() < 1.0, "shifted cut removes same volume");
+
+    // Duplicating the cut hull heals the room cutout on the copy while leaving the original cut.
+    let duped = then(&moved, &format!(r#"{{"op":"duplicatePart","args":[{},{}]}}"#, beam_id.0, at(0.0, 50.0, 0.0)));
+    let copy_id = duped.design().parts.iter().find(|p| p.ty == crate::format::part_types::HULL && p.id != beam_id && p.id != outer_id).unwrap().id;
+    assert_eq!(mesh_of(&duped, copy_id).faces(), beam_orig.faces(), "duplicated hull has room cut healed");
+    assert!((signed_volume(&mesh_of(&duped, copy_id)) - orig_vol).abs() < 0.1);
+
+    // Switching back to Whole heals the beam back to its exact original mesh.
+    let whole = then(&moved, r#"{"op":"setRoom","args":["@Hall",{"atHull":"whole"}]}"#);
+    let beam_healed = mesh_of(&whole, beam_id);
+    assert_eq!(beam_healed.faces(), beam_orig.faces(), "switching back to whole restores exact face count");
+    assert!((signed_volume(&beam_healed) - orig_vol).abs() < 0.01, "switching back to whole restores exact volume");
+
+    // Removing a room in Cut mode also heals the hull cleanly.
+    let removed = then(&cut, r#"{"op":"removeRoom","args":["@Hall"]}"#);
+    let beam_after_del = mesh_of(&removed, beam_id);
+    assert_eq!(beam_after_del.faces(), beam_orig.faces(), "removing room restores original hull faces");
+    assert!((signed_volume(&beam_after_del) - orig_vol).abs() < 0.01);
 }

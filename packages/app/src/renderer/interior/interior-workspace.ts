@@ -3,6 +3,7 @@
 // tool's options, the list of rooms (in Crew, of the crew), and the card of what is picked. The switch over the view turns between Layout, Furnish and
 // Crew: jobs.ts says what stands in each. The working half is session.ts; this file puts the panels beside it and gives each the
 // state's changes; what they do is in their own files.
+import * as api from '@drydock-soh/core/api';
 import { ADD_ENTRIES } from '../../shared/add-menu';
 import { TEXT } from '../../shared/text';
 import { FormCard } from '../model/form/form-card';
@@ -207,7 +208,7 @@ class InteriorTab {
   private changed(what: ReadonlySet<InteriorChange>): void {
     for (const p of this.panels) p.update(what);
     this.stand.update(what);
-    if (what.has('view')) this.showFigures();
+    if (what.has('view') || what.has('design')) this.showFigures();
     if (what.has('snap')) this.snap.changed();
     // An open tool says itself what it waits for.
     if (what.has('view') || what.has('tool')) this.empty.hidden = this.state.view?.rooms.length !== 0 || this.state.tool !== null;
@@ -245,12 +246,27 @@ class InteriorTab {
     const t = TEXT.interior.ship;
     const { view } = this.state;
     const rows = view ? interiorFigures(view) : [];
+    const hasHull = this.ctx.session.host.design.parts.some((p) => api.partTypeName(p.type) === 'Hull');
+    const next: HTMLElement[] = [];
+    if (rows.length && !hasHull) {
+      next.push(el('p', 'tool-note', t.noHull));
+      const actions = el('div', 'form-buttons');
+      const toModel = button(t.toModel, () => this.ctx.goTo('model'));
+      toModel.title = t.toModelTip;
+      actions.append(toModel);
+      if (this.ctx.jobs.interior.now === 'layout') {
+        const toFurnish = button(t.toFurnish, () => this.ctx.jobs.interior.set('furnish'));
+        toFurnish.title = t.toFurnishTip;
+        actions.append(toFurnish);
+      }
+      next.push(actions);
+    }
     this.players.show();
     this.figures.replaceChildren(...(rows.length ? [el('div', 'tool-title', t.title)] : []), ...rows.map(([what, n]) => {
       const row = el('div', 'figure');
       row.append(el('span', 'name', t[what]), el('span', 'value', String(n)));
       return row;
-    }));
+    }), ...next);
   }
 
   /** The shape tools on the shelf: in Furnish while things are picked, and while something is shaped in edit mode. */

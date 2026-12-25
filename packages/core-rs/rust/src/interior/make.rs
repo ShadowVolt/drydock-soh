@@ -23,6 +23,7 @@ use super::twins::make_twins;
 use super::openings::{cut_openings, openings_of, Opening};
 use super::paths::{keeps_paths, wanted_paths};
 use super::read::found_rooms;
+use super::room_hull::{at_hull, heal_room_hull_cuts, sync_rooms_hull_cuts, with_at_hull, RoomHull};
 use super::room_light::ambient_of;
 use super::shape::{ceiling_at, floor_at, listed, long, next_piece_id, outline_fault, pieces_of, shells_held, shells_of, ball, starter, straight_outline, walked_record, Shells, Starter};
 use super::sides::{drawn_of, rename_sides, Sides};
@@ -142,6 +143,8 @@ bag! {
             line: bool = "line",
             /// The same room on the ship's other side too, as its twin (twins.rs).
             twin: bool = "twin",
+            /// How the room meets closed Hull parts: 'whole' (default), 'cut' (boolean-subtract from crossing hulls), or 'trim' (clip room to hull).
+            at_hull: RoomHull = "atHull",
         }
     }
 }
@@ -180,6 +183,8 @@ bag! {
             belongs: Belongs = "belongs",
             /// Its plain ceiling glows as a new room's does, or not at all.
             ceiling_glows: bool = "ceilingGlows",
+            /// How the room meets closed Hull parts: 'whole', 'cut', or 'trim'.
+            at_hull: RoomHull = "atHull",
         }
     }
 }
@@ -427,7 +432,8 @@ pub(super) fn make_room(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Result
         extra: {
             let marks = marked(o.crew.and_then(|_| crew_marked(None)), SUN_FOLLOWS, o.sunlit.is_none());
             let look = fresh_look(w.design(), o.own_pictures.unwrap_or(true), o.flat_color == Some(true));
-            marked(with_look(marks, &look), CEILING_GLOWS, plain)
+            let extra = marked(with_look(marks, &look), CEILING_GLOWS, plain);
+            o.at_hull.map_or(extra.clone(), |h| with_at_hull(extra, h))
         },
     };
     let start = w.rooms();
@@ -794,6 +800,9 @@ impl Op for SetRoom {
         if let Some(on) = p.ceiling_glows {
             r.extra = marked(r.extra.take(), CEILING_GLOWS, on);
         }
+        if let Some(h) = p.at_hull {
+            r.extra = with_at_hull(r.extra.take(), h);
+        }
         let flat = p.flat_color == Some(true);
         // No longer flat, and nothing said of pictures: a room that isn't flat stays as it is.
         let pictures = p.own_pictures.or_else(|| (flat || p.flat_color.is_some() && look_in(&r.extra).is_some_and(|l| l.plain)).then_some(true));
@@ -843,7 +852,7 @@ impl Op for SetRoom {
         r.note = p.note.clone().unwrap_or_else(|| was.note.clone());
         r.belongs = p.belongs.clone().unwrap_or_else(|| was.belongs.clone());
         // What no part is made from.
-        let parts_same = r.surfaces == was.surfaces && look_in(&r.extra) == look_in(&was.extra) && ceiling_glows(&r) == ceiling_glows(&was) && r.light == was.light && r.gravity == was.gravity && r.access == was.access && r.sight == was.sight && r.crawl == was.crawl && (r.crew == was.crew || !r.crawl);
+        let parts_same = r.surfaces == was.surfaces && look_in(&r.extra) == look_in(&was.extra) && ceiling_glows(&r) == ceiling_glows(&was) && at_hull(&r) == at_hull(&was) && r.light == was.light && r.gravity == was.gravity && r.access == was.access && r.sight == was.sight && r.crawl == was.crawl && (r.crew == was.crew || !r.crawl);
         let gravity = r.gravity != was.gravity;
         let crew_left = was.crew && !r.crew;
         let renamed = r.name != was.name;
@@ -900,6 +909,10 @@ pub fn remove_room<'a>(before: &State, room: &RoomRef, opts: &RemoveRoomOpts) ->
     let start = w.rooms();
     // A window with a fix is one part again, and what joined a fix's group is in the room's.
     super::dim_fixes::lift(&mut w, &key)?;
+    let recut_links = heal_room_hull_cuts(&mut w, &key)?;
+    if !recut_links.is_empty() {
+        super::cuts::cut_again(&mut w, recut_links)?;
+    }
     let r = w.room(&key)?;
     let (whole, contents_too) = (opts.parts == Some(true), opts.contents == Some(true));
     let lost: Vec<String> = worn(&w, std::slice::from_ref(&key))?.iter().flat_map(|x| x.lost(whole)).collect();
@@ -1243,6 +1256,7 @@ fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
     for k in &rooms {
         follow_sun(w, k, what.quiet.contains(k))?;
     }
+    let mut recut_links = sync_rooms_hull_cuts(w, &rooms, &what.quiet)?;
     // 1 and 2. A top held down for another room's floor is that room's to say, so it is asked for every one that is made.
     let mut held: Vec<(Text, f64)> = vec![];
     if w.rooms().rooms.len() > 1 {
@@ -1275,6 +1289,11 @@ fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
     remake_middles(w, &rooms)?;
     // 3.
     let mut links = what.links.clone();
+    for k in recut_links.drain(..) {
+        if !links.contains(&k) {
+            links.push(k);
+        }
+    }
     let mut near = rooms.clone();
     near.extend(held.iter().filter(|h| !rooms.contains(&h.0)).map(|h| h.0.clone()));
     for (k, l) in w.rooms().links.iter() {
@@ -1580,8 +1599,10 @@ pub(super) fn surfaces_wanted(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Resu
     let mut plain = plain_surfaces(r)?;
     let bare = Surfaces { of: JsMap::new(), ..plain.clone() };
     if !plain.of.is_empty() {
-        if let Some(hull) = hull_round(w, r)? {
-            plain = cut_to_hull(&plain, &hull)?;
+        if at_hull(r) == RoomHull::Trim {
+            if let Some(hull) = hull_round(w, r)? {
+                plain = cut_to_hull(&plain, &hull)?;
+            }
         }
         if !r.inside.is_empty() {
             plain = seen_round_inner(w, key, &plain)?;

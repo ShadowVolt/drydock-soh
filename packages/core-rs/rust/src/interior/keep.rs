@@ -190,7 +190,7 @@ fn bytes(v: Option<&Value>) -> Option<Vec<u8>> {
     l.iter().all(|x| *x >= 0.0 && *x <= 255.0 && x.fract() == 0.0).then(|| l.iter().map(|x| *x as u8).collect())
 }
 
-fn read_whole(m: &Map) -> Option<Whole> {
+pub(super) fn read_whole(m: &Map) -> Option<Whole> {
     let corners = numbers(m.get("corners")).filter(|l| !l.is_empty() && l.len() % 9 == 0)?.as_chunks::<3>().0.to_vec();
     let edges = match m.get("edges") {
         None => vec![],
@@ -212,7 +212,7 @@ fn read_whole(m: &Map) -> Option<Whole> {
     Some(Whole { nth, corners, edges, left: number(m.get("left"))?, looks })
 }
 
-fn whole_value(f: &Whole) -> Value {
+pub(super) fn whole_value(f: &Whole) -> Value {
     let list = |b: &[u8]| num_list(&b.iter().map(|x| f64::from(*x)).collect::<Vec<_>>());
     let on = |l: &Looks| num_list(&l.corners.iter().flat_map(|(n, uv, _)| [n[0], n[1], n[2], uv[0], uv[1]]).collect::<Vec<_>>());
     let plain = |l: &Looks| l.corners.iter().all(|c| c.2 == [0]);

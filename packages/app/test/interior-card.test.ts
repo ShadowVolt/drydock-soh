@@ -278,6 +278,12 @@ describe('what the old panels could do', () => {
     expect(x.record('Bridge').corridor).toBe(true);
     await x.press('what', c.kind.room);
     expect(x.record('Bridge').corridor).toBe(false);
+    await x.press('what', c.hull.cut);
+    expect(x.record('Bridge').extra?.atHull).toBe('cut');
+    await x.press('what', c.hull.trim);
+    expect(x.record('Bridge').extra?.atHull).toBe('trim');
+    await x.press('what', c.hull.whole);
+    expect(x.record('Bridge').extra?.atHull).toBeUndefined();
     const row = await x.open('what');
     expect(row.querySelectorAll('select').some((s) => s.dataset.field === 'pictures')).toBe(true);
     for (const a of ['interior.splitRoom', 'interior.tryShip', 'interior.viewFromFloor'] as const) {

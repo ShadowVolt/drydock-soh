@@ -6419,6 +6419,10 @@ const BASE = {
         tip: 'The room void.', nowhereTip: 'No room void: scenery only.',
         said: (where: string) => `walkable: ${where}`,
       },
+      hull: {
+        title: 'Hull overlap', whole: 'Keep room', cut: 'Cut hull', trim: 'Trim room',
+        tip: 'Keep room: leave the room whole where a hull crosses it. Cut hull: carve crossing hulls around this room. Trim room: clip room surfaces to the enclosing hull.',
+      },
       down: {
         ship: 'Ship', own: 'Room', away: 'Outward', toward: 'Inward', floor: 'Floor', none: 'None',
         ownTip: "Follows the room when it is turned.", leans: 'Tilted', curve: 'Curve',
@@ -6499,7 +6503,14 @@ const BASE = {
       file: 'From File…', fileTip: "Reads the size from a character file (.chr).", human: 'Reset to Human', notAllowed: 'The game allows eye heights from 0.5 to 7.5 ft.',
       label: 'Player Size',
     },
-    ship: { title: 'Interior summary', rooms: 'Rooms', corridors: 'Hallways', problems: 'Rooms with problems' },
+    ship: {
+      title: 'Interior summary', rooms: 'Rooms', corridors: 'Hallways', problems: 'Rooms with problems',
+      noHull: 'No hull yet. Build hulls on Model, or add consoles and parts in Furnish.',
+      toModel: 'Build Hull in Model',
+      toModelTip: 'Switch to the Model tab to create hulls and exterior shapes.',
+      toFurnish: 'Furnish Rooms',
+      toFurnishTip: 'Switch to Furnish to place stations, consoles, and furniture inside rooms.',
+    },
     /** Something new, or picked, that the floor's cut leaves out. */
     aboveCut: "The cut leaves this out of sight. Raise the cut, or press Whole ship.",
     /** The tools on the shelf. */
@@ -6615,7 +6626,7 @@ const BASE = {
       letGo: 'Unlink Mirror Copy', letGoTip: 'The room on the other side stays as it is, and the two no longer follow each other.',
       viewFromFloor: 'View from its floor',
       scale: 'Scale', scaleTip: 'Scales the room with everything in it.', half: 'Half', double: 'Double', scaleBy: 'Scale by', notAScale: 'Type a number above 0, such as 0.1 for a tenth.',
-      setWhat: { pictures: 'room textures', floor: 'plain floor', walls: 'plain walls', ceiling: 'plain ceiling', crew: 'crew access', crawl: 'crawlspace', sight: 'sight blockers', storage: 'storage', note: 'room note' },
+      setWhat: { pictures: 'room textures', floor: 'plain floor', walls: 'plain walls', ceiling: 'plain ceiling', atHull: 'hull overlap', crew: 'crew access', crawl: 'crawlspace', sight: 'sight blockers', storage: 'storage', note: 'room note' },
       label: { set: (what: string) => `Set ${what}`, hallway: 'Change to hallway', roomAgain: 'Change to room', resize: 'Resize room', place: 'Move room', letGo: 'Unlink mirror copy', scale: 'Scale room and contents', keep: 'Track room' },
     },
     newRoom: {

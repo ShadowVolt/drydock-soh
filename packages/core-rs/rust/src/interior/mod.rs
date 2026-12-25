@@ -67,6 +67,7 @@ mod route;
 pub mod room_light;
 pub mod routes;
 pub mod room_cost;
+pub(crate) mod room_hull;
 pub mod runs;
 pub mod saved_rooms;
 pub mod save_room;

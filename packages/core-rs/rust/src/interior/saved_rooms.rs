@@ -1642,8 +1642,9 @@ pub fn set_placed_room(w: &mut Work, key: &Text, room: PlacedRoom) {
 pub fn standing_notes(w: &mut Work, rooms: &[Text]) -> Result<(), SohError> {
     for k in rooms {
         let at = super::place::room_placed(w.design(), w.companion(), k)?;
-        let name = w.room(k)?.name.clone();
-        if !at.outside_hull.is_empty() {
+        let r = w.room(k)?;
+        let name = r.name.clone();
+        if !at.outside_hull.is_empty() && super::room_hull::at_hull(&r) == super::room_hull::RoomHull::Trim {
             w.note(format!("Part of {name} is outside the hull there. Its plain walls and floor are cut to the hull; move it in, or make the hull larger."));
         }
         let others: Vec<String> = at.overlaps.iter().map(ToString::to_string).collect();

@@ -12,6 +12,8 @@ import type {
 export type RoomRef = string | number;
 /** A room's plain surfaces: Drydock draws the 'plain' ones, and leaves the others to the user. */
 export type RoomSurfaces = RoomRecord['surfaces'];
+/** How a room interacts with closed Hull parts that cross it: keep the room whole, boolean-cut crossing hulls, or trim the room to the hull. */
+export type RoomHull = 'whole' | 'cut' | 'trim';
 /** A room that starts as a box, a round or a domed room of a size [x, y, height]. `frame` puts it (room to ship); left out, it stands at the ship's origin. */
 export interface StarterShape {
   /** A ball is walked on its inside all round, and its middle is weightless. */
@@ -55,6 +57,8 @@ export interface MakeRoomOptions {
   readonly line?: boolean;
   /** The same room on the ship's other side too, mirrored across x = 0, as its twin (pairRooms). The two get ", starboard" and ", port" after the name. */
   readonly twin?: boolean;
+  /** How the room meets closed Hull parts: 'whole' (default), 'cut' (boolean-subtract from crossing hulls), or 'trim' (clip room to hull). */
+  readonly atHull?: RoomHull;
 }
 /** What to change of a room; what is left out stays. Lists are given whole. */
 export interface RoomPatch {
@@ -75,6 +79,8 @@ export interface RoomPatch {
   readonly note?: NonNullable<RoomRecord['note']> | null;
   /** Its plain ceiling glows as a new room's does, or not at all. */
   readonly ceilingGlows?: boolean;
+  /** How the room meets closed Hull parts: 'whole', 'cut', or 'trim'. */
+  readonly atHull?: RoomHull;
   /** Corrections to which parts move with the room. */
   readonly belongs?: { readonly add?: readonly number[]; readonly remove?: readonly number[] };
 }

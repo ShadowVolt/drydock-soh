@@ -142,7 +142,7 @@ fn outgrown(d: &Arc<Design>, c: &Arc<Companion>, key: &str, r: &Arc<RoomRecord>)
     };
     // Cut to the hull, a surface is smaller than the room draws it.
     let w = Work::begin(&State::new(d.clone(), c.clone()))?;
-    let cut = hull_round(&w, r)?.is_some();
+    let cut = super::room_hull::at_hull(r) == super::room_hull::RoomHull::Trim && hull_round(&w, r)?.is_some();
     let differs = |a: &Bounds, b: &Bounds, top: bool| {
         (0..3).any(|k| if cut { a.min[k] < b.min[k] - 0.02 || a.max[k] > b.max[k] + 0.02 } else { (a.min[k] - b.min[k]).abs() > 0.02 || ((k < 2 || top) && (a.max[k] - b.max[k]).abs() > 0.02) })
     };

@@ -105,7 +105,7 @@ export interface RoomView {
   readonly seen: api.Space;
   readonly walked: api.RoomRecord['walked'];
   /** Whether crew would use it as things are, and the rest its panel shows of a room with no record yet. */
-  readonly now: Pick<api.RoomRecord, 'surfaces' | 'crew' | 'access' | 'crawl' | 'sight' | 'corridor'> & { /** Floor or ceiling has a picture of its own. */ readonly ownPictures: boolean; /** Its plain surfaces have one flat color and no texture. */ readonly flatColor: boolean; };
+  readonly now: Pick<api.RoomRecord, 'surfaces' | 'crew' | 'access' | 'crawl' | 'sight' | 'corridor'> & { /** Floor or ceiling has a picture of its own. */ readonly ownPictures: boolean; /** Its plain surfaces have one flat color and no texture. */ readonly flatColor: boolean; /** How the room meets closed Hull parts. */ readonly atHull: api.RoomHull; };
   readonly owned: readonly OwnedState[];
   readonly placed: PlacedRoom;
   readonly load: api.GameLoad;
@@ -114,7 +114,9 @@ export interface RoomView {
 export function nowOf(r: api.RoomRecord): RoomView['now'] {
   // Beside the record's own fields, as core keeps it for older versions (rust/src/companion/room_look.rs): the slots of floor and ceiling, 0 for the walls', and whether all of it is flat.
   const look = r.extra?.look as { readonly floor: number; readonly ceiling: number; readonly plain?: boolean } | undefined;
-  return { surfaces: r.surfaces, crew: r.crew, access: r.access, crawl: r.crawl, sight: r.sight, corridor: r.corridor, ownPictures: !!(look?.floor || look?.ceiling), flatColor: look?.plain === true };
+  const rawHull = r.extra?.atHull;
+  const atHull: api.RoomHull = rawHull === 'cut' || rawHull === 'trim' ? rawHull : 'whole';
+  return { surfaces: r.surfaces, crew: r.crew, access: r.access, crawl: r.crawl, sight: r.sight, corridor: r.corridor, ownPictures: !!(look?.floor || look?.ceiling), flatColor: look?.plain === true, atHull };
 }
 /** A link of a room, or of the ship. */
 export interface LinkView {

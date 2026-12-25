@@ -58,6 +58,7 @@ class WhatRow implements CardRow {
   private readonly pictures: Choice<Pictures>;
   private readonly pictureRow: HTMLElement;
   private readonly people: Seg<People>;
+  private readonly atHull: Seg<api.RoomHull>;
   private readonly fit: WalkedFit;
   private readonly way: WayForm;
   private readonly place: readonly TypedField<RoomId>[];
@@ -92,6 +93,7 @@ class WhatRow implements CardRow {
     this.pictureRow = field(n.pictures, this.pictures.element, n.picturesCost);
 
     this.people = new Seg<People>(c.people.title, [['same', c.people.same], ['own', c.people.own], ['nowhere', c.people.nowhere]], (p) => void this.setPeople(p), `${c.people.tip} ${c.people.nowhereTip}`);
+    this.atHull = new Seg<api.RoomHull>(c.hull.title, [['whole', c.hull.whole], ['cut', c.hull.cut], ['trim', c.hull.trim]], (h) => void setRooms(d, this.held.look, { atHull: h }, t.label.set(t.setWhat.atHull)).then(() => this.draw()), c.hull.tip);
     this.fit = new WalkedFit(d, () => this.showPeople(), () => d.state.openTool('walkedSpace', {}));
     this.way = new WayForm(d);
 
@@ -307,6 +309,8 @@ class WhatRow implements CardRow {
     this.pictures.show([{ value: 'own', label: n.ownPictures }, { value: 'walls', label: n.asWalls }, { value: 'plain', label: n.flat }], ofAll(d, look, (r): Pictures => (r.flatColor ? 'plain' : r.ownPictures ? 'own' : 'walls')), wait);
     this.sight.show(ofAll(d, look, (r) => r.sight), wait);
     this.showPeople();
+    const hullMode = ofAll(d, look, (r) => r.atHull);
+    this.atHull.show(hullMode === 'mixed' ? null : hullMode);
     this.way.show();
     const seen = one === null ? null : this.seen(one);
     if (one !== null) {
@@ -323,7 +327,7 @@ class WhatRow implements CardRow {
       this.took, ...(looks ? [] : [this.kind.el]), this.seesRow, ...(seen && isModel(seen) ? [this.seesModel] : []), ...(flat ? [this.pictureRow] : []),
       // Plain walls stop sight by themselves.
       ...(ofAll(d, look, (r) => r.surfaces.walls) !== 'plain' ? [this.sight.element] : []),
-      this.people.el, this.fit.element, this.way.el,
+      this.people.el, this.fit.element, ...(seen?.kind === 'hull' ? [] : [this.atHull.el]), this.way.el,
       ...(one !== null ? [this.placeRow] : []), ...(looks && one !== null ? [this.scaleRow] : []), ...(one !== null ? [this.acts] : []), this.saved.element,
     ]);
     this.again();

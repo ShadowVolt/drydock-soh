@@ -195,9 +195,13 @@ pub fn drop_room_parts(c: &Arc<Companion>, removed: &Ids, own: &Ids) -> Arc<Comp
         Space::Pieces(_) | Space::Run(_) | Space::Body(_) => {}
     };
     let mut next: Option<RoomsEntry> = None;
-    let names = |r: &RoomRecord| room_part_ids(r).any(|id| gone.contains(&id)) || r.parts.iter().filter_map(solid_object).any(|id| gone.contains(&id));
+    let names = |r: &RoomRecord| {
+        room_part_ids(r).any(|id| gone.contains(&id))
+            || r.parts.iter().filter_map(solid_object).any(|id| gone.contains(&id))
+            || crate::interior::room_hull::room_hull_cuts(r).iter().any(|c| gone.contains(&c.part))
+    };
     for (k, r) in e.rooms.iter().filter(|(_, r)| names(r)) {
-        let mut r = (**r).clone();
+        let mut r = crate::interior::room_hull::without_parts(r, &gone).unwrap_or_else(|| (**r).clone());
         solids_without(&mut r.parts, &gone);
         owned(&mut r.parts);
         space(&mut r.seen);
@@ -238,10 +242,11 @@ pub fn untie_parts(c: &Arc<Companion>, gone: &Ids) -> Arc<Companion> {
     for (k, r) in e.rooms.iter() {
         let of_gone = |p: &OwnedPart| solid_object(p).is_some_and(|id| gone.contains(&id));
         let bare = RoomRecord { parts: vec![], ..(**r).clone() };
-        if !room_part_ids(&bare).any(|id| gone.contains(&id)) && !r.parts.iter().any(of_gone) {
+        let cut_gone = crate::interior::room_hull::without_parts(r, gone);
+        if cut_gone.is_none() && !room_part_ids(&bare).any(|id| gone.contains(&id)) && !r.parts.iter().any(of_gone) {
             continue;
         }
-        let mut r = (**r).clone();
+        let mut r = cut_gone.unwrap_or_else(|| (**r).clone());
         r.parts.retain(|p| !of_gone(p));
         space(&mut r.seen);
         if let Walked::Space(s) = &mut r.walked {

@@ -6,6 +6,7 @@ use crate::build::hull::faces::whole_groups;
 use crate::api::plain::{self, CornerInput, FaceInput, PartInput, NO_BUILDINGS};
 use crate::build::tiles_kept::scaled_tiles_kept;
 use crate::companion::doors::copy_door_record;
+use crate::companion::drawings::{drawing_of, moved_by, with_drawing};
 use crate::companion::folding::copy_folding;
 use crate::companion::links::MovedWhole;
 use crate::companion::surface::{next_texture_id, surface_of};
@@ -30,7 +31,7 @@ use crate::format::props::{decode_props, read_bd_tail, read_sc_tail, with_props,
 use crate::format::units::FEET_PER_METER;
 use crate::format::view;
 use crate::given::{FacesOrAll, StateOrAll};
-use crate::interior::cuts::moved_with_holes;
+use crate::interior::cuts::{has_holes, moved_with_holes, whole_of};
 use crate::interior::dim_fixes::plain_part;
 use crate::interior::mirrored::walls_laid_again;
 use crate::js::jsnum::{fround, js_round, to_js_string, to_locale_en_us, to_radix_string};
@@ -1183,19 +1184,37 @@ impl Op for DuplicatePart {
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
         let d = before.design();
         // A copy of a seat or a window with a light area of its own is none of that area's.
-        let (design, told) = match (plain_part(d, before.companion(), self.id), d.parts.held(self.id)) {
-            (Some(plain), Some(own)) => {
-                let (design, told) = duplicate_part(&replace_parts(d, &[plain]), self.id, self.m.as_ref())?;
+        // A copy of a hull or wall with interior door/window holes gets the whole part without those holes.
+        let healed = if has_holes(before, self.id) { whole_of(before, self.id)? } else { None };
+        let had_holes = healed.is_some();
+        let (design, told) = match (plain_part(d, before.companion(), self.id), healed, d.parts.held(self.id)) {
+            (plain, healed, Some(own)) if plain.is_some() || healed.is_some() => {
+                let mut tmp = match plain {
+                    Some(p) => replace_parts(d, &[p]),
+                    None => d.clone(),
+                };
+                if let Some(whole_faces) = healed {
+                    (tmp, _) = replace_geometry(&tmp, self.id, &whole_faces, &ReplaceGeometryOpts::default())?;
+                }
+                let (design, told) = duplicate_part(&tmp, self.id, self.m.as_ref())?;
                 (replace_parts(&design, std::slice::from_ref(own)), told)
             }
             _ => duplicate_part(d, self.id, self.m.as_ref())?,
         };
         let from = copied(&told, self.id, self.m.as_ref());
         let copy = told.ids.as_ref().and_then(|ids| ids.added.first().copied());
+        let m_copy = self.m.unwrap_or_else(identity);
         // How a door opens and how landing gear folds, or the copy could never be changed as the first one can.
         Ok(Made::new(design, told).made_from(from).recording(move |c, _| {
             let Some(copy) = copy else { return Ok(c) };
-            Ok(copy_folding(&copy_door_record(&c, self.id, copy, self.m.as_ref())?, self.id, copy, self.m.as_ref()))
+            let mut next = copy_folding(&copy_door_record(&c, self.id, copy, self.m.as_ref())?, self.id, copy, self.m.as_ref());
+            // When interior holes were healed on the duplicate, face counts differ from the original so copy_drawings skips it; carry its drawing explicitly.
+            if had_holes && drawing_of(&next, copy).is_none() {
+                if let Some(of) = drawing_of(&next, self.id) {
+                    next = with_drawing(&next, copy, Some(moved_by(&of.here(), &m_copy)))?;
+                }
+            }
+            Ok(next)
         }))
     }
 }

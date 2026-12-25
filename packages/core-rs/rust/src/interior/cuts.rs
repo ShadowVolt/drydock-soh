@@ -14,23 +14,27 @@
 
 use super::keep::{made_of, CutMade, Looks, Whole};
 use super::follow::after_transform;
-use super::links::{cant_cut, change_made, gap_words, heal_cuts, room_name, rooms_of};
+use super::given::Outline;
+use super::links::{cant_cut, change_made, gap_words, heal_cuts, room_name, rooms_of, LinkPatch, SetRoomLink};
 use super::make::{remake, Remake};
-use super::openings::{cut_part_faces, facets, healed, on_rim, straight_corners, Opening};
+use super::openings::{cut_part_faces, facets, healed, on_rim, straight_corners, Opening, ROUND_OPENING_FT};
+use super::outer::outer_set;
+use super::shape::straight_outline;
 use super::work::Work;
 use crate::build::hull::forms::end_link_for_hole;
 use crate::build::hull::kernel::{corner_of, Corner as MeshCorner};
 use crate::build::hull::regions::field_corner;
+use crate::build::room_owned::{owned_states, OwnedState};
 use crate::build::rooms::list_mesh;
 use crate::companion::rooms::link_frame;
-use crate::companion::{Companion, Gap, GapReason, RoomLink, RoomLinkKind, RoomsEntry, Text};
+use crate::companion::{Companion, Corner, Gap, GapReason, OwnedJob, RoomLink, RoomLinkKind, RoomsEntry, Text};
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
 use crate::geometry::rasterise::tri_normal;
 use crate::mesh::{Mesh, MeshBuilder};
 use crate::model::change::ChangeEvent;
 use crate::model::edit::{Made, State};
-use crate::model::mat4::{apply_point, apply_vector, invert_affine, Mat4};
+use crate::model::mat4::{apply_point, apply_vector, invert_affine, multiply, translation, Mat4};
 use crate::vec3::{cross, dot, length, sub, unit_div_over, Vec2, Vec3};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -490,6 +494,7 @@ pub(super) fn part_whole(w: &Work, part: PartId) -> Result<Option<Arc<Mesh>>, So
     for h in holes_in(w, part)?.iter().rev() {
         now = closed_or_healed(&now, &h.cut)?.unwrap_or(now);
     }
+    now = super::room_hull::heal_all_room_cuts_in(w, part, &now);
     Ok(Some(now))
 }
 
@@ -508,8 +513,8 @@ pub(super) fn whole_kept(w: &Work, part: PartId) -> Result<Option<Arc<Mesh>>, So
     WHOLE.get_or(m, std::hash::Hasher::finish(&h), || part_whole(w, part))
 }
 
-/// Closes every hole Drydock keeps in a part that is still as it was cut, and gives the links they are of.
-fn close_all(w: &mut Work, part: PartId) -> Result<Vec<Text>, SohError> {
+/// Closes every link hole Drydock keeps in a part that is still as it was cut, and gives the links they are of.
+pub(super) fn close_link_holes(w: &mut Work, part: PartId) -> Result<Vec<Text>, SohError> {
     let Some(m) = w.design().parts.held(part).and_then(|p| list_mesh(p)).cloned() else { return Ok(vec![]) };
     let (mut now, mut done) = (m, vec![]);
     for h in holes_in(w, part)?.iter().rev() {
@@ -527,6 +532,13 @@ fn close_all(w: &mut Work, part: PartId) -> Result<Vec<Text>, SohError> {
     Ok(done)
 }
 
+/// Closes every hole (link holes, then room hull cutouts) Drydock keeps in a part.
+fn close_all(w: &mut Work, part: PartId) -> Result<(Vec<Text>, bool), SohError> {
+    let links = close_link_holes(w, part)?;
+    let room_cut = super::room_hull::close_room_cuts_in(w, part)?;
+    Ok((links, room_cut))
+}
+
 // ------------------------------------------------------------------ the user's own cuts
 
 /// Runs a hull tool that needs its parts closed with the holes Drydock keeps in them closed, and cuts them again after it. None when there are
@@ -535,9 +547,10 @@ pub(crate) fn with_walls_whole<'a>(before: &State, parts: &[PartId], tool: impl 
     with_walls_whole_then(before, parts, |s| Ok((tool(s)?, ())), |c, ()| Ok(c))
 }
 
-/// Whether Drydock keeps a hole in a part.
+/// Whether Drydock keeps a link hole or room hull cutout in a part.
 pub(crate) fn has_holes(s: &State, part: PartId) -> bool {
     s.companion().rooms.as_ref().is_some_and(|e| e.links.values().any(|l| made_of(l).cuts.iter().any(|c| c.part == part)))
+        || super::room_hull::has_room_cuts_in(s, part)
 }
 
 /// A part's faces with every hole Drydock keeps in it closed (`part_whole`), for one who has no work in hand. None for a part without a list of faces.
@@ -555,22 +568,108 @@ pub(crate) fn with_walls_whole_then<'a, T>(
     tool: impl FnOnce(&State) -> Result<(Made<'static>, T), SohError>,
     then: impl FnOnce(Arc<Companion>, T) -> Result<Arc<Companion>, SohError>,
 ) -> Result<Option<Made<'a>>, SohError> {
-    if !parts.iter().any(|p| has_holes(before, *p)) {
+    let any_cut = super::room_hull::any_cut_rooms(before) && parts.iter().any(|p| before.design().parts.held(*p).is_some_and(|x| x.ty == crate::format::part_types::HULL));
+    if !any_cut && !parts.iter().any(|p| has_holes(before, *p)) {
         return Ok(None);
     }
     let mut w = Work::begin(before)?;
     let mut keys: Vec<Text> = vec![];
+    let mut had_room_cut = false;
     for part in parts {
-        keys.extend(close_all(&mut w, *part)?);
+        let (links, rc) = close_all(&mut w, *part)?;
+        keys.extend(links);
+        had_room_cut |= rc;
     }
-    if keys.is_empty() {
+    if keys.is_empty() && !had_room_cut && !any_cut {
         return Ok(None);
     }
     let whole = w.state();
     let (made, kept) = tool(&whole)?;
     w.after_tool(made)?;
-    cut_again(&mut w, keys)?;
+    if had_room_cut || any_cut {
+        let extra_links = super::room_hull::sync_hull_parts(&mut w, parts, &[])?;
+        for k in extra_links {
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+    }
+    if !keys.is_empty() {
+        cut_again(&mut w, keys)?;
+    }
     w.finish_with(before, |c| then(c, kept)).map(Some)
+}
+
+/// Scales an opening's 2D outline around its center `(cx, cy)` by `(sx, sy)`. Straightens bulged corners when scaled anisotropically.
+fn scale_outline_corners(corners: &[Corner], sx: f64, sy: f64) -> Vec<Corner> {
+    let (pts, _) = straight_outline(corners, ROUND_OPENING_FT);
+    let (min_x, max_x) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p[0]), b.max(p[0])));
+    let (min_y, max_y) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+    let (cx, cy) = ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0);
+    let scale_pt = |p: Vec2| [cx + (p[0] - cx) * sx, cy + (p[1] - cy) * sy];
+    if (sx - sy).abs() < 1e-6 || !corners.iter().any(|c| c.bulge.is_some()) {
+        corners.iter().map(|c| Corner { at: scale_pt(c.at), bulge: c.bulge }).collect()
+    } else {
+        pts.into_iter().map(|p| Corner { at: scale_pt(p), bulge: None }).collect()
+    }
+}
+
+/// When `ids` are solely unedited lining/glass parts of a single Window or Opening link and `m` translates or scales in the wall plane,
+/// updates the link's outline and position via `SetRoomLink` so the wall aperture, hull cut, lining, and glass stay in sync.
+fn transform_opening_link<'a>(before: &'a State, ids: &[PartId], m: &Mat4) -> Result<Option<Made<'a>>, SohError> {
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let Some(e) = before.companion().rooms.as_ref() else { return Ok(None) };
+    let found = e.links.iter().find(|(_, l)| {
+        matches!(l.kind, RoomLinkKind::Window | RoomLinkKind::Opening)
+            && l.gap.is_none()
+            && !l.planned
+            && ids.iter().all(|id| l.parts.iter().any(|p| p.part == Some(*id) && p.job == OwnedJob::Lining && !p.users))
+    });
+    let Some((key, l)) = found else { return Ok(None) };
+    let Some(key_str) = key.as_str() else { return Ok(None) };
+    let states = owned_states(before.design(), before.companion(), key_str)?;
+    if !ids.iter().all(|id| states.iter().any(|s| s.part == Some(*id) && s.state == OwnedState::Follows)) {
+        return Ok(None);
+    }
+    let Some(at) = link_frame(e, l) else { return Ok(None) };
+    let inv_at = invert_affine(&at)?;
+    let local = multiply(&inv_at, &multiply(m, &at));
+    // Only handle transforms aligned to the opening's wall plane (translation and positive axis-aligned scaling).
+    if !(local[0] > 1e-6 && local[5] > 1e-6)
+        || local[1].abs() > 1e-3
+        || local[4].abs() > 1e-3
+        || local[8].abs() > 1e-3
+        || local[9].abs() > 1e-3
+    {
+        return Ok(None);
+    }
+    let (pts, _) = straight_outline(&l.outline, ROUND_OPENING_FT);
+    let (min_x, max_x) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p[0]), b.max(p[0])));
+    let (min_y, max_y) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+    let (old_w, old_h) = ((max_x - min_x).max(1e-6), (max_y - min_y).max(1e-6));
+    let (old_cx, old_cy) = ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0);
+    let moved_center = apply_point(&local, &[old_cx, old_cy, 0.0]);
+    let (du, dv) = (moved_center[0] - old_cx, moved_center[1] - old_cy);
+    let (sx_raw, sy_raw) = (local[0], local[5]);
+    if (sx_raw - 1.0).abs() < 1e-6 && (sy_raw - 1.0).abs() < 1e-6 && du.abs() < 1e-6 && dv.abs() < 1e-6 {
+        return Ok(None);
+    }
+    let sx = (old_w * sx_raw).max(0.5) / old_w;
+    let sy = (old_h * sy_raw).max(0.5) / old_h;
+    let scaled = (sx - 1.0).abs() > 1e-6 || (sy - 1.0).abs() > 1e-6;
+    let shifted = du.abs() > 1e-6 || dv.abs() > 1e-6;
+    let new_at = shifted.then(|| multiply(&at, &translation(&[du, dv, 0.0])));
+    let new_outline = scaled.then(|| Outline(scale_outline_corners(&l.outline, sx, sy)));
+    let new_outer = if scaled {
+        outer_set(l).map(|o| Outline(scale_outline_corners(&o.0, sx, sy)))
+    } else {
+        None
+    };
+    let mut w = Work::begin(before)?;
+    SetRoomLink { link: key.clone(), patch: LinkPatch { at: new_at, outline: new_outline, outer: new_outer, ..LinkPatch::default() } }.on(&mut w)?;
+    Ok(Some(w.finish(before)))
 }
 
 /// Moves parts of the ship as the Model tools do, with what is joined to rooms moved whole following (follow.rs `after_transform`). None when
@@ -578,24 +677,47 @@ pub(crate) fn with_walls_whole_then<'a, T>(
 ///
 /// A wall that goes from under a door that stays, or a door from out of a wall, leaves the hole in the wrong place, and once the wall was made
 /// larger or mirrored nothing can tell where in it the hole is. So such holes are closed before the move and cut again after it, where their doors are.
-pub(crate) fn moved_with_holes<'a>(before: &State, ids: &[PartId], m: &Mat4) -> Result<Option<Made<'a>>, SohError> {
+pub(crate) fn moved_with_holes<'a>(before: &'a State, ids: &[PartId], m: &Mat4) -> Result<Option<Made<'a>>, SohError> {
+    if let Some(made) = transform_opening_link(before, ids, m)? {
+        return Ok(Some(made));
+    }
     let mut w = Work::begin(before)?;
     w.move_parts(ids, m)?;
     let laid = lay_mirrored(&mut w, before, ids, m)?;
     let followed = after_transform(&mut w, before, ids, m)? || laid;
-    let astray = holes_astray(&before.companion().rooms.clone().unwrap_or_default(), &w.rooms(), ids, m);
-    if astray.is_empty() {
+    let before_rooms = before.companion().rooms.clone().unwrap_or_default();
+    let astray = holes_astray(&before_rooms, &w.rooms(), ids, m);
+    let hull_sync = super::room_hull::moved_hull_parts_needing_sync(&before_rooms, &w.rooms(), w.design(), ids, m);
+    if astray.is_empty() && hull_sync.is_empty() {
         return Ok(followed.then(|| w.finish(before)));
     }
     let mut w = Work::begin(before)?;
-    for key in &astray {
+    let mut recut_links = astray;
+    for &part in &hull_sync {
+        for k in close_link_holes(&mut w, part)? {
+            if !recut_links.contains(&k) {
+                recut_links.push(k);
+            }
+        }
+        let _ = super::room_hull::close_room_cuts_in(&mut w, part)?;
+    }
+    for key in &recut_links {
         heal_cuts(&mut w, key)?;
     }
     let start = w.state();
     w.move_parts(ids, m)?;
     lay_mirrored(&mut w, &start, ids, m)?;
     after_transform(&mut w, &start, ids, m)?;
-    cut_again(&mut w, astray)?;
+    if !hull_sync.is_empty() {
+        for k in super::room_hull::sync_hull_parts(&mut w, &hull_sync, &[])? {
+            if !recut_links.contains(&k) {
+                recut_links.push(k);
+            }
+        }
+    }
+    if !recut_links.is_empty() {
+        cut_again(&mut w, recut_links)?;
+    }
     Ok(Some(w.finish(before)))
 }
 
@@ -635,7 +757,7 @@ pub(crate) fn same_face(old: &Mesh, f: u32, new: &Mesh) -> Option<u32> {
 }
 
 /// Cuts the holes of some links again in walls that changed. A joint whose opening can't be cut there any more becomes a gap.
-fn cut_again(w: &mut Work, keys: Vec<Text>) -> Result<(), SohError> {
+pub(super) fn cut_again(w: &mut Work, keys: Vec<Text>) -> Result<(), SohError> {
     // In the order of the links, as they were.
     let keys: Vec<Text> = w.rooms().links.iter().map(|x| x.0).filter(|k| keys.contains(k)).cloned().collect();
     for key in &keys {

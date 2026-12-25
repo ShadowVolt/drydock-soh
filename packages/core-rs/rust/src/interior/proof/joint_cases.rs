@@ -1218,3 +1218,49 @@ fn stairs_up_through_tiers() {
     ]);
     assert!(link(&s).gap.is_none());
 }
+
+/// Scaling a window's lining in 3D resizes the window link's aperture, hull cut, lining, and glass together without detaching it as Edited.
+#[test]
+fn scaling_a_window_lining_resizes_its_aperture_and_keeps_it_following() {
+    let s = made(&[
+        hull("[-12,-12,-2]", "[12,12,12]"),
+        room("Cabin", &at(0.0, 0.0, 0.0), &[rect("p1", [-10.0, -10.0, 10.0, 10.0], 0.0, 10.0)]),
+        format!(r#"{{"op":"addRoomLink","args":[{{"kind":"window","from":"@Cabin","to":"outside","at":{},"outline":{}}}]}}"#, facing([-1.0, 0.0], [10.0, 0.0, 3.0]), standing(4.0, 3.0)),
+    ]);
+    let lining = part(&link(&s), OwnedJob::Lining, "lining");
+    // Scale 1.5x around the window center (10, 0, 4.5).
+    let scale = [1.5, 0.0, 0.0, -5.0, 0.0, 1.5, 0.0, 0.0, 0.0, 0.0, 1.5, -2.25, 0.0, 0.0, 0.0, 1.0];
+    let after = then(&s, &[format!(r#"{{"op":"transformParts","args":[[{}],{scale:?}]}}"#, lining.0)]);
+    let l = link(&after);
+    assert!(l.gap.is_none());
+    let xs: Vec<f64> = l.outline.iter().map(|c| c.at[0]).collect();
+    let ys: Vec<f64> = l.outline.iter().map(|c| c.at[1]).collect();
+    let w = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max) - xs.iter().copied().fold(f64::INFINITY, f64::min);
+    let h = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max) - ys.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!((w - 6.0).abs() < 1e-4, "width should scale from 4 to 6 ft, got {w}");
+    assert!((h - 4.5).abs() < 1e-4, "height should scale from 3 to 4.5 ft, got {h}");
+    // The lining still follows Drydock (not marked Edited).
+    let states = crate::build::room_owned::owned_states(after.design(), after.companion(), &link_key(&after)).unwrap();
+    assert!(states.iter().all(|st| st.state == crate::build::room_owned::OwnedState::Follows));
+}
+
+/// Duplicating a hull part that has an interior window cut into it gives a clean solid copy without that hole.
+#[test]
+fn duplicating_a_hull_heals_interior_cuts_on_the_copy() {
+    let bare = made(&[hull("[-12,-12,-2]", "[12,12,12]")]);
+    let hull_id = bare.design().parts.iter().next().unwrap().id;
+    let bare_faces = bare.design().parts.held(hull_id).unwrap().meshes().next().unwrap().faces();
+    let with_window = then(&bare, &[
+        room("Cabin", &at(0.0, 0.0, 0.0), &[rect("p1", [-10.0, -10.0, 10.0, 10.0], 0.0, 10.0)]),
+        format!(r#"{{"op":"addRoomLink","args":[{{"kind":"window","from":"@Cabin","to":"outside","at":{},"outline":{}}}]}}"#, facing([-1.0, 0.0], [10.0, 0.0, 3.0]), standing(4.0, 3.0)),
+    ]);
+    let cut_faces = with_window.design().parts.held(hull_id).unwrap().meshes().next().unwrap().faces();
+    assert!(cut_faces > bare_faces, "window should have cut the hull ({cut_faces} vs {bare_faces})");
+    let shift = at(0.0, 40.0, 0.0);
+    let duped = then(&with_window, &[format!(r#"{{"op":"duplicatePart","args":[{},{shift}]}}"#, hull_id.0)]);
+    // Original hull still keeps its window cut; duplicate hull is whole (bare_faces).
+    assert_eq!(duped.design().parts.held(hull_id).unwrap().meshes().next().unwrap().faces(), cut_faces);
+    let copy_id = duped.design().parts.iter().filter(|p| p.ty == crate::format::part_types::HULL && p.id != hull_id).next().unwrap().id;
+    let copy_faces = duped.design().parts.held(copy_id).unwrap().meshes().next().unwrap().faces();
+    assert_eq!(copy_faces, bare_faces, "duplicated hull should have interior window hole healed");
+}
