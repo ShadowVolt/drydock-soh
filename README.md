@@ -50,6 +50,8 @@ Drydock collects no telemetry, logs, or ship files. An optional once-daily GitHu
 - **[Drydock Guide](docs/guide/README.md)** - General reference and [troubleshooting](docs/guide/README.md#problems).
 - **[Development/Building](docs/development.md)** - Rust/WASM core, Electron app, and automated tests.
 
+Sidenote: A lot of the docs present in the repo are here in support of teaching AI what does and doesn't work. Bear with me until I can get it all properly readable later :)
+
 ## License
 
 Drydock is licensed under the **[MIT License](LICENSE)**. Bundled game assets and ported game rules are under the Shores of Hazeron License; see **[NOTICE](NOTICE)** for full third-party credits and licenses.
