@@ -37,7 +37,7 @@ Additionally: live **Systems** volume and module budgets, **OBJ / glTF / STL** i
 
 ## Download
 
-Grab the latest build from **[GitHub Releases](https://github.com/ShadowVolt/drydock-soh/releases/latest)** - no account or game install required:
+Grab the latest build from **[GitHub Releases](https://github.com/ShadowVolt/drydock-soh/releases/latest)**
 
 - **Windows (64-bit):** `Drydock-<version>-setup.exe` (per-user installer) or `Drydock-<version>-win.zip` (portable). Builds are unsigned, so Windows SmartScreen may ask for **More info → Run anyway** on first launch.
 - **Linux (64-bit, experimental):** `Drydock-<version>-linux.AppImage` or `Drydock-<version>-linux.tar.gz`.
@@ -47,8 +47,7 @@ Drydock collects no telemetry, logs, or ship files. An optional once-daily GitHu
 ## Documentation
 
 - **[Getting Started](docs/getting-started.md)** - build and fly a small ship from an empty file (also offline in **Help**).
-- **[Drydock Guide](docs/guide/README.md)** - task reference and [troubleshooting](docs/guide/README.md#problems).
-- **[Finalizing Ships](docs/guide/ready-for-the-game.md)** - checklist before finalizing in OpenShores.
+- **[Drydock Guide](docs/guide/README.md)** - General reference and [troubleshooting](docs/guide/README.md#problems).
 - **[Development/Building](docs/development.md)** - Rust/WASM core, Electron app, and automated tests.
 
 ## License
