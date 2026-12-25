@@ -25,7 +25,7 @@ import type { FrameTab } from '../frame-tabs';
 import { frameStrips } from '../model-workspace';
 import { FormActs } from './form-acts';
 import { drawFormSection, hitFormSection, type FormSectionLook } from './form-section';
-import { cornerCount, cornersOf, outlineOfSection, POINTS, radiusRoom, sizeOf, type FormStart } from './form-shape';
+import { cornerCount, cornersOf, isActiveCorner, outlineOfSection, POINTS, radiusRoom, sizeOf, type FormStart } from './form-shape';
 import { alongAt, drawFormSide, hitFormSide, sideBounds, type FormSideLook } from './form-side';
 import { FormState, type FormChange, type Reach } from './form-state';
 import { FormInView } from './form-view';
@@ -293,6 +293,7 @@ export class FormPane {
       this.slider.max = String(Math.max(radiusRoom(f, section, corner), is));
       this.slider.value = String(is);
       setText(this.radiusIs, formatLength(is, units));
+      this.dropCorner.disabled = !isActiveCorner(f, section, corner);
     }
 
     const { begun } = acts;

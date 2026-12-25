@@ -82,11 +82,22 @@ describe('a cross-section', () => {
     expect(hitFormSection(spot(p, 2, 3), section(block, { locked: true }))).toBeNull();
   });
 
-  it('offers a corner that lies on an edge only while it is in hand', () => {
+  it('shows and hits collinear rail corners from other sections, and draws neighbor tie lines on hover', () => {
     const { shape, corner } = withCorner(block, 'c1', 0.5);
-    expect(hitFormSection(spot(section(shape), 2, 1.5), section(shape))).not.toMatchObject({ corner });
-    const p = section(shape, { corner });
-    expect(hitFormSection(spot(p, 2, 1.5), p)).toEqual({ corner, image: false });
+    const bent = movedCorner(shape, 0, corner, [0.5 * M, 0], 'one');
+    // On section 1, `corner` lies straight along the side edge, yet is drawn as a rail diamond and directly hittable.
+    const plain = section(bent, { section: 1 });
+    expect(hitFormSection(spot(plain, 2, 1.5), plain)).toEqual({ corner, image: false });
+    const c = pen();
+    drawFormSection(c.ctx, section(bent, { section: 1, hot: corner }));
+    // Tie lines to both aft (C.wayIn) and forward (C.hull) neighbor outlines are drawn when hovered.
+    expect(c.lines(ink(C.wayIn, 0.85)).length).toBeGreaterThan(0);
+    expect(c.lines(ink(C.hull, 0.85)).length).toBeGreaterThan(0);
+    // Hovering an edge also draws preview tie lines to neighboring outlines.
+    const edgePen = pen();
+    drawFormSection(edgePen.ctx, section(block, { section: 1, stretch: { stretch: 'c1', t: 0.5, image: false } }));
+    expect(edgePen.lines(ink(C.wayIn, 0.85)).length).toBeGreaterThan(0);
+    expect(edgePen.lines(ink(C.hull, 0.85)).length).toBeGreaterThan(0);
   });
 
   it('takes a round corner in the middle of its rounding, and says of the rest that it is one', () => {

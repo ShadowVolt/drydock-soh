@@ -2864,7 +2864,7 @@ const BASE = {
         addSectionTip: 'Halfway to the next one.',
         all: 'All Sections',
         addPast: 'Add End Section',
-        addPastTip: 'Another section 2 m past the last one, the same size.',
+        addPastTip: 'Another section 2 m past the current end, the same size.',
         removeTip: 'Takes this section out.',
         /** Column heads over the table of sections. */
         columns: { along: 'Position', width: 'Width', height: 'Height', across: 'Offset', center: 'Center' },

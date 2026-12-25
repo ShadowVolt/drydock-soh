@@ -6,7 +6,7 @@ import { TEXT } from '../../../shared/text';
 import { FROM_MIDDLE, loopOf, pointsOf } from '../../drawing/outline-model';
 import { C, drawGrid, drawWords, ink, placeAt, pxAt, trace, widthOf, type Px, type Sight, type Words } from '../../drawing/sheet';
 import { formatLength } from '../../units';
-import { ACROSS_UP, ALONG, cornersOf, outlineOfSection, shipLine, toShip } from './form-shape';
+import { ACROSS_UP, ALONG, cornerPlace, cornersOf, edgePointInSection, outlineOfSection, railCornersOf, shipLine, toShip } from './form-shape';
 
 /** How near a corner and an edge take the pointer. */
 const CORNER_PX = 11;
@@ -101,7 +101,10 @@ export function drawFormSection(c: CanvasRenderingContext2D, p: FormSectionLook)
   c.lineJoin = 'round';
   c.stroke();
 
-  if (!p.locked) drawHandles(c, p);
+  if (!p.locked) {
+    drawCorrespondence(c, p, before, after);
+    drawHandles(c, p);
+  }
   const words = p.ends ?? TEXT.model.form.pane.beside[f.axis];
   let x = 12;
   for (const [i, text, color] of [[before, words[0], low], [after, words[1], high]] as const) {
@@ -111,9 +114,62 @@ export function drawFormSection(c: CanvasRenderingContext2D, p: FormSectionLook)
   }
 }
 
+/** Tie lines and highlight dots on the neighboring section outline(s) showing which vertex/edge connects to the hovered or picked corner or edge. */
+function drawCorrespondence(c: CanvasRenderingContext2D, p: FormSectionLook, before: number, after: number): void {
+  const { shape: f, section } = p;
+  const focus = p.hot ?? p.corner;
+  const neighbors: readonly (readonly [number, number])[] = [[before, C.wayIn], [after, C.hull]];
+  const sides: readonly (1 | -1)[] = f.half ? [1, -1] : [1];
+  const drawLink = (here: api.Vec2, there: api.Vec2, color: number, side: 1 | -1, hollow: boolean): void => {
+    const a = pxAt(p, [side * here[0], here[1]]);
+    const b = pxAt(p, [side * there[0], there[1]]);
+    c.save();
+    c.setLineDash([3, 3]);
+    c.strokeStyle = ink(color, side > 0 ? 0.85 : 0.4);
+    c.lineWidth = side > 0 ? 1.5 : 1;
+    c.beginPath();
+    c.moveTo(a[0], a[1]);
+    c.lineTo(b[0], b[1]);
+    c.stroke();
+    c.setLineDash([]);
+    c.beginPath();
+    c.arc(b[0], b[1], hollow ? 3.5 : side > 0 ? 4.5 : 3, 0, 2 * Math.PI);
+    c.fillStyle = hollow ? ink(C.gap) : ink(color, side > 0 ? 0.95 : 0.55);
+    c.fill();
+    c.strokeStyle = hollow ? ink(color, side > 0 ? 0.9 : 0.45) : ink(C.plate, 0.9);
+    c.lineWidth = 1;
+    c.stroke();
+    c.restore();
+  };
+  if (focus !== null) {
+    const here = cornerPlace(f, section, focus);
+    if (!here) return;
+    for (const [ni, color] of neighbors) {
+      const there = cornerPlace(f, ni, focus);
+      if (!there) continue;
+      for (const side of sides) {
+        if (side < 0 && here[0] <= 1e-6 && there[0] <= 1e-6) continue;
+        drawLink(here, there, color, side, false);
+      }
+    }
+    return;
+  }
+  if (p.stretch) {
+    const here = edgePointInSection(f, section, p.stretch.stretch, p.stretch.t);
+    if (!here) return;
+    const side: 1 | -1 = p.stretch.image ? -1 : 1;
+    for (const [ni, color] of neighbors) {
+      const there = edgePointInSection(f, ni, p.stretch.stretch, p.stretch.t);
+      if (!there) continue;
+      drawLink(here, there, color, side, true);
+    }
+  }
+}
+
 function drawHandles(c: CanvasRenderingContext2D, p: FormSectionLook): void {
   const { shape: f } = p;
   const corners = cornersOf(f, p.section, p.corner);
+  const rails = railCornersOf(f, p.section, p.corner);
   const square = (at: api.Vec2, r: number, fill: string, line: string): void => {
     const [x, y] = pxAt(p, at);
     c.beginPath();
@@ -124,7 +180,27 @@ function drawHandles(c: CanvasRenderingContext2D, p: FormSectionLook): void {
     c.lineWidth = 1;
     c.stroke();
   };
+  const diamond = (at: api.Vec2, r: number, fill: string, line: string): void => {
+    const [x, y] = pxAt(p, at);
+    c.beginPath();
+    c.moveTo(x, y - r);
+    c.lineTo(x + r, y);
+    c.lineTo(x, y + r);
+    c.lineTo(x - r, y);
+    c.closePath();
+    c.fillStyle = fill;
+    c.fill();
+    c.strokeStyle = line;
+    c.lineWidth = 1;
+    c.stroke();
+  };
   const [dark, plate] = [ink(C.gap), ink(C.plate, 0.9)];
+  // Existing collinear rail corners from other sections, shown as hollow diamonds so users can drag them directly.
+  if (f.half) for (const k of rails) if (k.at[0] > 1e-6) diamond([0 - k.handle[0], k.handle[1]], 3.5, dark, ink(C.dim));
+  for (const k of rails) {
+    const hot = k.id === p.hot;
+    diamond(k.handle, hot ? 5.5 : 4, hot ? ink(C.light) : dark, hot ? plate : ink(C.light, 0.75));
+  }
   // The other half's first: a corner on the middle is this half's.
   if (f.half) for (const k of corners) if (k.at[0] > 1e-6) square([0 - k.handle[0], k.handle[1]], 3, dark, ink(C.dim));
   for (const k of corners) {
@@ -132,19 +208,25 @@ function drawHandles(c: CanvasRenderingContext2D, p: FormSectionLook): void {
     square(k.handle, on || hot ? 5.5 : 4, ink(on ? C.picked : C.light), plate);
   }
   // A dot halfway along each edge makes another corner as it is pulled; the edge itself does, too, where it is taken.
+  const allHandles = [...corners, ...rails];
   for (const e of edgesOf(p)) {
     const on = p.stretch && p.stretch.stretch === e.id && p.stretch.image === e.side < 0 ? p.stretch : null;
     if (!on && (e.side < 0 || e.long < 2 * LEAST_EDGE_PX)) continue;
     const t = on ? on.t : 0.5;
+    const mx = e.a[0] + (e.b[0] - e.a[0]) * t, my = e.a[1] + (e.b[1] - e.a[1]) * t;
+    if (!on && allHandles.some((k) => {
+      const [hx, hy] = pxAt(p, [e.side * k.handle[0], k.handle[1]]);
+      return Math.hypot(hx - mx, hy - my) < CORNER_PX;
+    })) continue;
     c.beginPath();
-    c.arc(e.a[0] + (e.b[0] - e.a[0]) * t, e.a[1] + (e.b[1] - e.a[1]) * t, on ? 4.5 : 3, 0, 2 * Math.PI);
+    c.arc(mx, my, on ? 4.5 : 3, 0, 2 * Math.PI);
     c.fillStyle = on ? ink(C.light) : dark;
     c.fill();
     c.strokeStyle = ink(C.light);
     c.lineWidth = 1;
     c.stroke();
   }
-  const shown = corners.find((k) => k.id === (p.hot ?? p.corner));
+  const shown = allHandles.find((k) => k.id === (p.hot ?? p.corner));
   if (!shown) return;
   const [x, y] = pxAt(p, shown.handle);
   drawWordsInside(c, p, cornerWords(f, shown.at, p.units), [x + 14, y - 20], { align: 'left', color: ink(C.pickedText), plate: true });
@@ -173,7 +255,7 @@ export function hitFormSection(px: Px, p: FormSectionLook): FormSectionHit | nul
   const sides: readonly (1 | -1)[] = f.half ? [1, -1] : [1];
   const on = (side: 1 | -1, [u, v]: api.Vec2): Px => pxAt(p, [side * u, v]);
 
-  for (const k of cornersOf(f, p.section, p.corner)) {
+  for (const k of [...cornersOf(f, p.section, p.corner), ...railCornersOf(f, p.section, p.corner)]) {
     for (const side of sides) {
       if (side < 0 && k.at[0] <= 1e-6) continue;
       const [x, y] = on(side, k.handle);

@@ -161,6 +161,35 @@ export interface FormCorner {
   /** Where one takes hold of it: on the hull, in the middle of its rounding. */
   readonly handle: api.Vec2;
   readonly radius: number;
+  /** Lies straight along an edge in this section (an active rail from another section). */
+  readonly rail?: boolean;
+}
+/** Where corner `id` sits on the drawn outline of `section` (its rounding's middle if rounded, else its point); null if not in the form. */
+export function cornerPlace(f: Shape, section: number, id: string): api.Vec2 | null {
+  const s = f.sections[section];
+  if (!s) return null;
+  const i = f.corners.indexOf(id);
+  if (i < 0) return null;
+  const o = outlineOf(f, s);
+  const c = o.corners[i]!;
+  const mine = pointsOf(o).filter((p) => p.corner === id);
+  if (!mine.length) return c.at;
+  const middle = o.half && c.at[0] <= NONE_FT && mine.length > 1 ? (i === 0 ? 0 : mine.length - 1) : mine.length >> 1;
+  return mine[middle]!.at;
+}
+/** Where a new corner along stretch `after` at `t` would sit in `section`; null if `after` or `section` doesn't exist. */
+export function edgePointInSection(f: Shape, section: number, after: string, t: number): api.Vec2 | null {
+  const s = f.sections[section];
+  if (!s) return null;
+  const i = after === FROM_MIDDLE ? -1 : f.corners.indexOf(after);
+  const n = f.corners.length;
+  if (after !== FROM_MIDDLE && i < 0) return null;
+  const to = i + 1 < n ? i + 1 : f.half ? -1 : 0;
+  const o = outlineOf(f, s);
+  const drawn = pointsOf(o);
+  const p = i < 0 ? ([0, o.corners[0]!.at[1]] as const) : drawn.filter((x) => x.corner === f.corners[i]).at(-1)?.at;
+  const q = to < 0 ? ([0, o.corners[n - 1]!.at[1]] as const) : drawn.find((x) => x.corner === f.corners[to])?.at;
+  return p && q ? mix2(p, q, t) : null;
 }
 /** The corners of a section that one sees, in order. `inHand` is among them though it doesn't bend yet. */
 export function cornersOf(f: Shape, section: number, inHand: string | null = null): readonly FormCorner[] {
@@ -174,6 +203,46 @@ export function cornersOf(f: Shape, section: number, inHand: string | null = nul
     const middle = o.half && c.at[0] <= NONE_FT && mine.length > 1 ? (i === 0 ? 0 : mine.length - 1) : mine.length >> 1;
     return { id: c.id, at: c.at, handle: mine[middle]!.at, radius: c.radius };
   });
+}
+/** Existing corners from other sections that lie straight along an edge in `section` (not stacked on a shown corner). */
+export function railCornersOf(f: Shape, section: number, inHand: string | null = null): readonly FormCorner[] {
+  const o = outlineOfSection(f, section);
+  const k = inHand === null ? -1 : f.corners.indexOf(inHand);
+  const shown = showing(o, new Set(k < 0 ? [] : [k]));
+  const shownSet = new Set(shown);
+  const onShown = (i: number): boolean => shown.some((s) => far(o.corners[i]!.at, o.corners[s]!.at) < SAME_FT);
+  const groups: number[][] = [];
+  o.corners.forEach((_, i) => {
+    if (shownSet.has(i) || onShown(i)) return;
+    const last = groups.at(-1);
+    if (last && far(o.corners[last.at(-1)!]!.at, o.corners[i]!.at) < SAME_FT) last.push(i);
+    else groups.push([i]);
+  });
+  return groups.map((g) => {
+    const pick = g[g.length >> 1]!;
+    const c = o.corners[pick]!;
+    return { id: c.id, at: c.at, handle: c.at, radius: 0, rail: true };
+  });
+}
+/** Whether corner `id` bends (or is rounded) in `section`, as opposed to lying straight on an edge. */
+export function isActiveCorner(f: Shape, section: number, id: string): boolean {
+  const k = f.corners.indexOf(id);
+  if (k < 0) return false;
+  return showing(outlineOfSection(f, section), new Set()).includes(k);
+}
+/** 3D longitudinal rail polyline(s) for corner `id` across all sections in ship coordinates (two polylines when mirrored). */
+export function railWorld(f: Shape, id: string): readonly (readonly api.Vec3[])[] {
+  const ci = f.corners.indexOf(id);
+  if (ci < 0 || f.sections.length < 2) return [];
+  const [a, u] = ACROSS_UP[f.axis], k = ALONG[f.axis];
+  const pts = f.sections.map((s, si): readonly [api.Vec2, number] => [cornerPlace(f, si, id) ?? [s.places[ci]![a]!, s.places[ci]![u]!], s.places[ci]![k]!]);
+  const line = (side: 1 | -1): api.Vec3[] => pts.map(([uv, along]) => {
+    const q: [number, number, number] = [0, 0, 0];
+    [q[a], q[u], q[k]] = [side * uv[0], uv[1], along];
+    return inShip(f, q);
+  });
+  const own = line(1);
+  return f.half && pts.some(([uv]) => uv[0] > NONE_FT) ? [own, line(-1)] : [own];
 }
 /** How many corners the whole section shows, a half's image counted. */
 export function cornerCount(f: Shape, section: number): number {
@@ -261,7 +330,7 @@ export function withCorner(f: Shape, after: string, t: number): { readonly shape
   return { shape: { ...f, corners: put(f.corners, corner), sections }, corner };
 }
 
-/** Takes a corner out of one section: it lies on the straight line between its neighbors there, and the others keep it. Null for the last ones. */
+/** Takes a corner out of one section: it lies on the straight line between its neighbors there, and the others keep it. Prunes it from the form if straight in every section. Null for the last ones. */
 export function withoutCorner(f: Shape, section: number, id: string): Shape | null {
   const k = f.corners.indexOf(id);
   const s = f.sections[section]!;
@@ -270,7 +339,25 @@ export function withoutCorner(f: Shape, section: number, id: string): Shape | nu
   const gone = together(o, k);
   const left = showing(o, new Set([k])).filter((i) => !gone.has(i));
   if (countRound(o, left) < 3) return null;
-  return withSectionAs(f, section, drawnAs(f, s, settled(o, left, spansOf(o, left))));
+  const next = withSectionAs(f, section, drawnAs(f, s, settled(o, left, spansOf(o, left))));
+  // Drop corners that no longer bend or round in any section so dead rails don't pile up.
+  const drop = [...gone].filter((idx) => next.sections.every((sec) => {
+    const so = outlineOf(next, sec);
+    return sec.radii[idx] === 0 && !showing(so, new Set()).includes(idx);
+  }));
+  if (!drop.length) return next;
+  const dropSet = new Set(drop);
+  const keptIdx = next.corners.map((_, i) => i).filter((i) => !dropSet.has(i));
+  if (next.sections.some((sec) => countRound(outlineOf(next, sec), keptIdx) < 3)) return next;
+  return {
+    ...next,
+    corners: keptIdx.map((i) => next.corners[i]!),
+    sections: next.sections.map((sec) => ({
+      ...sec,
+      places: keptIdx.map((i) => sec.places[i]!),
+      radii: keptIdx.map((i) => sec.radii[i]!),
+    })),
+  };
 }
 
 /** The largest radius a corner of a section has room for. */
@@ -350,10 +437,20 @@ export function withSection(f: Shape, at: number): { readonly shape: Shape; read
   const [a, b] = [f.sections[i]!.at, f.sections[i + 1]!.at];
   return withSectionIn(f, i + 1, { ...sectionBetween(f, i, (at - a) / (b - a)), id: freeSection(f) });
 }
-/** One more section past the first or the last, the same as that one: the form gets longer. */
-export function withEnd(f: Shape, at: number): { readonly shape: Shape; readonly section: number } {
+/** Position `by` past the start or end section, moving outward along the form's actual direction. */
+export function endAt(f: Shape, end: 'start' | 'end', by: number): number {
   const [first, last] = [f.sections[0]!, f.sections.at(-1)!];
-  const i = Math.abs(at - first.at) < Math.abs(at - last.at) ? 0 : f.sections.length;
+  const base = end === 'start' ? first : last;
+  const neighbor = end === 'start' ? f.sections[1]! : f.sections.at(-2)!;
+  const dir = base.at !== neighbor.at ? Math.sign(base.at - neighbor.at)
+    : first.at !== last.at ? Math.sign(end === 'start' ? first.at - last.at : last.at - first.at)
+    : end === 'start' ? -1 : 1;
+  return base.at + dir * by;
+}
+/** One more section past the first or the last, the same as that one: the form gets longer. */
+export function withEnd(f: Shape, at: number, end?: 'start' | 'end'): { readonly shape: Shape; readonly section: number } {
+  const [first, last] = [f.sections[0]!, f.sections.at(-1)!];
+  const i = end === 'start' ? 0 : end === 'end' ? f.sections.length : Math.abs(at - first.at) < Math.abs(at - last.at) ? 0 : f.sections.length;
   const like = i === 0 ? first : last;
   const k = ALONG[f.axis];
   const places = like.places.map((p): api.Vec3 => {

@@ -15,6 +15,7 @@ import type { LoftInput } from '../../view/loft-input';
 import { LoftPreview } from '../../view/loft-preview';
 import { alongAtRay, dragAlong, draggedBy, grabbedValue, grabDirection, handlePoint, loftHandleAt, ringWorld, sectionHandles, type LoftGrab } from '../loft-handles';
 import type { FormActs } from './form-acts';
+import { railWorld } from './form-shape';
 import type { FormState } from './form-state';
 
 type Px = readonly [number, number];
@@ -121,6 +122,14 @@ export class FormInView {
     } else if (this.shown() && f) {
       const over = hot && 'section' in hot ? hot.section : (this.hotGrab?.kind === 'ring' ? this.hotGrab.index : null);
       f.sections.forEach((_, i) => ring(i === section ? 'hand' : i === over ? 'hot' : 'rest', f, i));
+      const hotCorner = hot && 'corner' in hot ? hot.corner : null;
+      const railCorner = hotCorner ?? state.corner;
+      if (railCorner !== null) {
+        const railLook: Look = hotCorner !== null ? 'hot' : 'hand';
+        for (const pts of railWorld(f, railCorner)) {
+          for (let k = 0; k + 1 < pts.length; k++) at[railLook].push(...pts[k]!, ...pts[k + 1]!);
+        }
+      }
     } else if (this.shown() && hot && 'form' in hot) {
       const other = state.forms.find((x) => x.part === hot.form)?.shape;
       other?.sections.forEach((_, i) => ring('other', other, i));

@@ -503,6 +503,18 @@ describe('the pane', () => {
     await settle();
     expect([t.host.undoLabel, t.state.stored!.corners]).toEqual([T.label.addCorner, ['c1', 'c3', 'c2']]);
     expect([t.meters(0)[0], t.meters(1)[0]]).toEqual([5.2, 4]);
+    // Switching to section 1 and dragging at the rail's position (at the refitted 5.2 m scale) grabs existing `c3` instead of spawning `c4`.
+    t.state.pickSection(1);
+    const scale = (800 - 120) / 5.2;
+    const atSec = (u: number, v: number): Px => [400 + u * scale, 300 - (v - 1.5) * scale];
+    t.drag('form-section', atSec(2, 1.5), atSec(2.4, 1.5));
+    expect(t.state.corner).toBe('c3');
+    t.fire('form-section', 'pointerup', atSec(2.4, 1.5));
+    await settle();
+    expect(t.state.stored!.corners).toEqual(['c1', 'c3', 'c2']);
+    expect(t.meters(1)[0]).toBeCloseTo(4.8, 2);
+    await t.host.undo();
+    await settle();
     await t.host.undo();
     await settle();
     expect([t.host.undoLabel, t.state.stored!.corners, t.box(id)]).toEqual([before, ['c1', 'c2'], [-2, 2, -6, 6, 0, 3]]);
@@ -741,7 +753,7 @@ describe('the card', () => {
     expect(t.card.text()).toContain(TEXT.units.notALength('tall'));
   });
 
-  it('adds a section halfway and past the end, and takes one out', async () => {
+  it('adds a section halfway and past either end repeatedly, including on reversed forms, and takes one out', async () => {
     const t = await withBlock();
     t.selection.click(t.host.design.parts[0]!.id);
     await settle();
@@ -751,9 +763,32 @@ describe('the card', () => {
     t.button(T.card.addPast, t.card)!.click();
     await settle();
     expect(t.along()).toEqual([-6, 0, 6, 8]);
+    // Clicking Add End Section a second time extends further outward, never in between.
+    t.button(T.card.addPast, t.card)!.click();
+    await settle();
+    expect(t.along()).toEqual([-6, 0, 6, 8, 10]);
     t.button(T.pane.deleteSection, t.card)!.click();
     await settle();
-    expect(t.along()).toEqual([-6, 0, 6]);
+    expect(t.along()).toEqual([-6, 0, 6, 8]);
+    // Picking section 0 extends past the start end repeatedly.
+    t.state.pickSection(0);
+    t.button(T.card.addPast, t.card)!.click();
+    await settle();
+    t.button(T.card.addPast, t.card)!.click();
+    await settle();
+    expect(t.along()).toEqual([-10, -8, -6, 0, 6, 8]);
+    // On a decreasing/reversed form, Add End Section extends outward (negative), never inward.
+    const blk = newShape('block', 'y', [0, 0, 0]);
+    const rev: api.FormShape = { ...blk, sections: [blk.sections[1]!, blk.sections[0]!] };
+    const r = await page([api.addForm(rev)]);
+    r.selection.click(r.host.design.parts[0]!.id);
+    await settle();
+    r.state.pickSection(1);
+    r.button(T.card.addPast, r.card)!.click();
+    await settle();
+    r.button(T.card.addPast, r.card)!.click();
+    await settle();
+    expect(r.along()).toEqual([6, -6, -8, -10]);
   });
 
   it('closes its ends, runs smooth, and stands on both sides of the ship', async () => {

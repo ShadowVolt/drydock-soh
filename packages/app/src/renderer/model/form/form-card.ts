@@ -256,11 +256,9 @@ export class FormCard implements InteriorPanel {
     else void acts.size(n, ft);
     return null;
   }
-  /** Another section past the end, the same as the last one. */
+  /** Another section past the current end (start when section 0 is picked, else the last), the same size. */
   private addPast(): void {
-    const f = this.tools.state.shape;
-    const last = f?.sections.at(-1);
-    if (last) void this.tools.acts.addSection(last.at + PAST_FT, true);
+    void this.tools.acts.addEnd(PAST_FT);
   }
   private async rename(part: number, text: string): Promise<void> {
     try {

@@ -14,7 +14,7 @@ import type { DocumentHost } from '../../document';
 import { formatLength } from '../../units';
 import { reportRefusal } from '../../workspaces';
 import { FormNote } from './form-note';
-import { ACROSS_UP, alike, ALONG, apart, cornersOf, fromShip, LEAST_FT, movedCorner, movedSection, newShape, outlineOfSection, pulledEdge, resized, shifted, sizeOf, startOptions, toShip, withCorner, withEnd, withoutCorner, withoutSection, withRadius, withSection, keptHalf, type FormStart, type StartOptions } from './form-shape';
+import { ACROSS_UP, alike, ALONG, apart, cornersOf, endAt, fromShip, LEAST_FT, movedCorner, movedSection, newShape, outlineOfSection, pulledEdge, resized, shifted, sizeOf, startOptions, toShip, withCorner, withEnd, withoutCorner, withoutSection, withRadius, withSection, keptHalf, type FormStart, type StartOptions } from './form-shape';
 import { alongAt, edgeAt, upWay, type SideEdge } from './form-side';
 import type { FormState } from './form-state';
 
@@ -275,6 +275,25 @@ export class FormActs {
     const [here, tidy] = [withSection(f, at), withSection(f, even)];
     const made = here ? (tidy?.section === here.section ? tidy : here) : ends ? withEnd(f, even) : null;
     if (!made) return this.refuse(t.pane.outside);
+    const to = made.shape.sections[made.section]!.at;
+    if (f.sections.some((s) => Math.abs(s.at - to) < LEAST_FT)) return this.refuse(t.pane.tooClose(this.length(LEAST_FT)));
+    const done = this.put(L.addSection, made.shape, { says: t.did.addSection(this.length(toShip(f, k, to))) });
+    state.pickSection(made.section);
+    return this.orBack(done, section);
+  }
+  /** Another section `by` past the selected end (section 0 extends past the start, any other extends past the last), never inserting in the middle. */
+  addEnd(by: number): Promise<boolean> {
+    const { state } = this;
+    const { shape: f, section } = state;
+    if (!f || !state.free) return Promise.resolve(false);
+    const t = TEXT.model.form;
+    const end: 'start' | 'end' = section === 0 ? 'start' : 'end';
+    const k = ALONG[f.axis];
+    const base = end === 'start' ? f.sections[0]! : f.sections.at(-1)!;
+    const raw = endAt(f, end, by);
+    const snapped = fromShip(f, k, snapTo(toShip(f, k, raw), this.steps.ctrl));
+    const at = Math.abs(snapped - base.at) >= LEAST_FT && Math.sign(snapped - base.at) === Math.sign(raw - base.at) ? snapped : raw;
+    const made = withEnd(f, at, end);
     const to = made.shape.sections[made.section]!.at;
     if (f.sections.some((s) => Math.abs(s.at - to) < LEAST_FT)) return this.refuse(t.pane.tooClose(this.length(LEAST_FT)));
     const done = this.put(L.addSection, made.shape, { says: t.did.addSection(this.length(toShip(f, k, to))) });

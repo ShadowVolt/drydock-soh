@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type * as api from '@drydock-soh/core/api';
 import { loopOf } from '../src/renderer/drawing/outline-model';
 import {
-  alike, apart, cornerCount, cornersOf, fromShip, inShip, movedCorner, movedSection, newShape, outlineOfSection, radiusRoom, resized, ROUND_BOX_POINTS, sectionBetween, shifted, sizeOf, STEP_FT, toShip, trueSize, undone, withCorner, withEnd, withoutCorner, withoutSection, withRadius, withSection,
+  alike, apart, cornerCount, cornerPlace, cornersOf, edgePointInSection, endAt, fromShip, inShip, isActiveCorner, movedCorner, movedSection, newShape, outlineOfSection, radiusRoom, railCornersOf, railWorld, resized, ROUND_BOX_POINTS, sectionBetween, shifted, sizeOf, STEP_FT, toShip, trueSize, undone, withCorner, withEnd, withoutCorner, withoutSection, withRadius, withSection,
 } from '../src/renderer/model/form/form-shape';
 import { FEET_PER_METER as M } from '../src/shared/grid-snap';
 
@@ -115,13 +115,29 @@ describe('a corner added and taken out', () => {
     for (const p of loop(round, 0)) expect(Math.min(...now.map((q) => Math.hypot(q[0] - p[0], q[1] - p[1])))).toBeLessThan(1e-6);
   });
 
-  it('leaves one section alone, and never the last corners', () => {
+  it('leaves one section alone, prunes when straight everywhere, and never the last corners', () => {
     const out = movedCorner(shape, 0, corner, [0.5 * M, 0], 'all');
     const left = withoutCorner(out, 0, corner)!;
     near(at(left, 0, corner), [2, 1.5]);
     near(at(left, 1, corner), [2.5, 1.5]);
     expect(cornersOf(left, 0)).toHaveLength(2);
+    expect(railCornersOf(left, 0).map((c) => c.id)).toEqual([corner]);
+    expect([isActiveCorner(left, 0, corner), isActiveCorner(left, 1, corner)]).toEqual([false, true]);
+    // Deleting it in the last section where it bends prunes the dead corner from the form.
+    const pruned = withoutCorner(left, 1, corner)!;
+    expect(pruned.corners).toEqual(['c1', 'c2']);
     expect(withoutCorner(block, 0, 'c2')).toBeNull();
+  });
+
+  it('reports neighbor places, edge previews, and 3D rails for every corner', () => {
+    const out = movedCorner(shape, 0, corner, [0.5 * M, 0], 'one');
+    near(cornerPlace(out, 0, corner)!.map((v) => v / M), [2.5, 1.5]);
+    near(cornerPlace(out, 1, corner)!.map((v) => v / M), [2, 1.5]);
+    near(edgePointInSection(block, 1, 'c1', 0.25)!.map((v) => v / M), [2, 0.75]);
+    const rails = railWorld(out, corner);
+    expect(rails).toHaveLength(2);
+    expect(rails[0]!.map((p) => p.map((v) => +(v / M).toFixed(4)))).toEqual([[2.5, -6, 1.5], [2, 6, 1.5]]);
+    expect(rails[1]!.map((p) => p.map((v) => +(v / M).toFixed(4)))).toEqual([[-2.5, -6, 1.5], [-2, 6, 1.5]]);
   });
 });
 
@@ -182,6 +198,15 @@ describe('a section', () => {
     expect([longer.section, longer.shape.sections.length]).toEqual([2, 3]);
     near(meters(longer.shape, 2), [8, 3, 0]);
     expect(withEnd(wide, -8 * M).section).toBe(0);
+    // Outward end direction works on increasing, decreasing, and step-ended forms.
+    expect([endAt(block, 'start', 2 * M) / M, endAt(block, 'end', 2 * M) / M]).toEqual([-8, 8]);
+    const reversed: api.FormShape = { ...block, sections: [block.sections[1]!, block.sections[0]!] };
+    expect([endAt(reversed, 'start', 2 * M) / M, endAt(reversed, 'end', 2 * M) / M]).toEqual([8, -8]);
+    const revExt = withEnd(reversed, endAt(reversed, 'end', 2 * M), 'end');
+    expect(revExt.section).toBe(2);
+    expect(revExt.shape.sections.map((s) => +(s.at / M).toFixed(4))).toEqual([6, -6, -8]);
+    const stepped = withEnd(block, 6 * M, 'end').shape;
+    expect(endAt(stepped, 'end', 2 * M) / M).toBe(8);
   });
 
   it('on a smooth form lies on its curve, which never goes past a neighbor', () => {
