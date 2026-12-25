@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
+    <!-- Strict: nothing but this page's own script and styles. Inline styles are xterm.js's, which places its rows with them; no picture, font, frame or connection. -->
+    <title>Claude</title>
+    <style>
+      /* index.html's tokens this page uses, with the same values (test/theme.test.ts holds them equal). */
+      :root {
+        color-scheme: dark;
+        --bg-app: #222428;
+        --bg-panel: #2c2f33;
+        --bg-header: #34373c;
+        --bg-hover: #3a3d43;
+        --line: #41444a;
+        --line-strong: #575b62;
+        --text: #dfe2e6;
+        --text-dim: #9aa0a6;
+        --text-strong: #f4f5f7;
+        --accent: #f0a030;
+        --claude: #a98bf5;
+        font: 400 12px/16px 'Inter', 'Segoe UI', 'Noto Sans', 'Cantarell', 'Ubuntu', system-ui, sans-serif;
+        color: var(--text);
+        background: var(--bg-app);
+      }
+      /* High contrast: the tokens are the system's own colors, light or dark as the user has them; the terminal takes them too. */
+      @media (forced-colors: active) {
+        :root {
+          color-scheme: light dark;
+          --bg-app: Canvas;
+          --bg-panel: Canvas;
+          --bg-header: Canvas;
+          --bg-hover: Canvas;
+          --line: GrayText;
+          --line-strong: Highlight;
+          --text: CanvasText;
+          --text-dim: CanvasText;
+          --text-strong: CanvasText;
+          --accent: Highlight;
+          --claude: Highlight;
+        }
+        /* It has its colors from the tokens already, and keeps the contrast itself. */
+        .xterm { forced-color-adjust: none; }
+      }
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      ::-webkit-scrollbar { width: 12px; height: 12px; }
+      ::-webkit-scrollbar-track { background: var(--bg-app); }
+      ::-webkit-scrollbar-thumb { background: var(--line-strong); border: 2px solid var(--bg-app); border-radius: 8px; }
+      html, body { margin: 0; height: 100%; overflow: hidden; }
+      body { display: flex; flex-direction: column; }
+      button { flex: none; font: inherit; color: inherit; height: 20px; padding: 0 8px; background: var(--bg-header); border: 1px solid var(--line); border-radius: 3px; cursor: pointer; white-space: nowrap; }
+      button:hover { background: var(--bg-hover); border-color: var(--line-strong); }
+      button:focus-visible { border-color: var(--accent); outline: 1px solid var(--accent); }
+      /* The upper edge, to drag: violet, thicker, while the keys go to Claude. */
+      #edge { flex: none; height: 4px; cursor: ns-resize; touch-action: none; border-top: 1px solid var(--line-strong); background: var(--bg-header); }
+      body[data-keys='here'] #edge { border-top: 2px solid var(--claude); }
+      #edge:focus-visible { outline: none; background: var(--accent); }
+      #head { height: 26px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 8px; background: var(--bg-header); }
+      #name { font-weight: 600; color: var(--text-strong); }
+      body[data-keys='here'] #name { color: var(--claude); }
+      #keys { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+      #body { position: relative; flex: 1 1 auto; min-height: 0; }
+      #terminal { position: absolute; inset: 4px 0 0 8px; }
+      /* Without the keys the terminal steps back a little; what it says stays readable. */
+      body[data-keys='away'] #terminal { opacity: 0.85; }
+      #words { position: absolute; inset: 0; overflow: auto; padding: 16px; background: var(--bg-app); user-select: text; }
+      #words > * { max-width: 600px; margin-left: auto; margin-right: auto; }
+      #words[data-over='foot'] { inset: auto 0 0 0; display: flex; align-items: center; gap: 16px; padding: 8px; background: var(--bg-panel); border-top: 1px solid var(--line); }
+      #words[data-over='foot'] > * { margin: 0; }
+      h1 { margin: 0 0 8px; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text-strong); }
+      p { margin: 0 0 8px; }
+      .dim, .how { color: var(--text-dim); }
+      .reason { overflow-wrap: anywhere; }
+      .row { display: flex; gap: 8px; }
+      /* A link's whole target, over the terminal's foot: it wraps and scrolls, and is never cut short. */
+      #link { position: absolute; left: 0; right: 0; bottom: 0; max-height: 100%; overflow: auto; padding: 8px; background: var(--bg-panel); border-top: 1px solid var(--line-strong); z-index: 20; }
+      #link .target { font-family: 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace; color: var(--text-strong); overflow-wrap: anywhere; user-select: text; }
+      #link .row { margin-top: 8px; }
+    </style>
+  </head>
+  <body data-keys="away">
+    <div id="edge" role="separator" aria-orientation="horizontal" tabindex="0"></div>
+    <header id="head"><span id="name"></span><span id="keys" aria-live="polite"></span></header>
+    <main id="body">
+      <div id="terminal"></div>
+      <section id="words" aria-live="polite" hidden></section>
+      <div id="link" role="status" hidden></div>
+    </main>
+    <script type="module" src="./src/claude/claude.ts"></script>
+  </body>
+</html>

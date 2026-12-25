@@ -1,0 +1,15 @@
+# A box 20 ft long (y), 8 ft wide (x), 6 ft tall (z), in feet, Z up, faces wound counter-clockwise from outside.
+v -4 0 0
+v 4 0 0
+v 4 20 0
+v -4 20 0
+v -4 0 6
+v 4 0 6
+v 4 20 6
+v -4 20 6
+f 1 4 3 2
+f 5 6 7 8
+f 1 2 6 5
+f 2 3 7 6
+f 3 4 8 7
+f 4 1 5 8

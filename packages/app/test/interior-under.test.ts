@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT
+// What of a room is under the pointer (renderer/interior/hands/under.ts), over a drawn room, a real camera and the real core.
+import { describe, expect, it, vi } from 'vitest';
+import * as api from '@drydock-soh/core/api';
+import { under } from '../src/renderer/interior/hands/under';
+import { drawnRooms } from './helpers/drawn-rooms';
+
+vi.mock('../src/renderer/interior/app-settings', () => ({ appSettings: async () => ({}), settingsSoFar: () => null, hallwayEnds: () => ({}) }));
+
+function room(): { design: api.Design; companion: api.Companion } {
+  const doc = new api.DesignDocument(api.newDesign('spacecraft', 'Ship') as never);
+  doc.apply(api.commandOf(api.makeRoom({ starter: 'box', size: [16, 12, 9] }, { name: 'Room' })) as never);
+  return { design: doc.design as unknown as api.Design, companion: doc.companion as unknown as api.Companion };
+}
+
+describe('a room that is small on the screen', () => {
+  // Straight down on it from so high that its 12 ft are about so many pixels.
+  for (const [px, high] of [[400, 23], [30, 312], [20, 468]] as const) {
+    it(`at ${px} pixels is still taken by its floor in the middle, and by an edge at its side where that is long enough to be offered`, () => {
+      const { d, project } = drawnRooms(room(), [0, -0.01, high], [0, 0, 0]);
+      const [a, b] = [project([-8, 0, 0]), project([8, 0, 0])];
+      const at = (t: number): api.Held | undefined => under(d, [a[0] + (b[0] - a[0]) * t, a[1]], null)?.grab?.held;
+      expect([0.35, 0.5, 0.65].map(at)).toEqual(['floor', 'floor', 'floor']);
+      // The core offers no edge of a wall that is less than twice as high as an edge reaches.
+      if (px === 20) return expect(at(1 - 1 / (b[0] - a[0]))).toBe('floor');
+      expect(at(1 - 1 / (b[0] - a[0]))).toBe('edge');
+      // What the pointer was on before is kept only as near.
+      const edge = under(d, [b[0] - 1, b[1]], null)!.grab;
+      expect(under(d, [(a[0] + b[0]) / 2, a[1]], edge)?.grab?.held).toBe('floor');
+    });
+  }
+});

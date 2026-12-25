@@ -1,0 +1,267 @@
+{
+  "decks": {
+    "moves": {},
+    "names": {}
+  },
+  "drydock": 1,
+  "probes": [],
+  "stationSets": {},
+  "surface": {
+    "pins": [
+      0,
+      1
+    ],
+    "repeatSize": null,
+    "stacks": {
+      "stack-1": {
+        "committed": "a8bb02787d9f69620c351469efba2867fc990f0ce40c513ab09a274dfe3b023f",
+        "layers": [
+          {
+            "blend": "normal",
+            "file": "textures/Plate-layer-1.png",
+            "id": "layer-1",
+            "kind": "image",
+            "name": "Plate",
+            "opacity": 1,
+            "sha256": "d7d46ed487b7a017b1e811765edf063c3a0538502349523a3de3107be8c9d382",
+            "visible": true
+          },
+          {
+            "blend": "normal",
+            "file": "textures/Plate-layer-2.png",
+            "id": "layer-2",
+            "kind": "paint",
+            "name": "Paint",
+            "opacity": 1,
+            "sha256": "3bd6fd5184ea406e4bb5ee04ba7c13be36e217745c8cc366d246c547a1f1646a",
+            "visible": true
+          }
+        ],
+        "plannedBytes": 6999893,
+        "size": [
+          64,
+          64
+        ]
+      }
+    },
+    "textures": [
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-1",
+        "name": "WallMetal",
+        "place": {
+          "slot": 0
+        },
+        "repeats": true,
+        "source": {
+          "slot": 0
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-2",
+        "name": "Hull material",
+        "place": {
+          "slot": 1
+        },
+        "repeats": true,
+        "source": {
+          "slot": 1
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-3",
+        "name": "WallCargo",
+        "place": null,
+        "repeats": true,
+        "source": {
+          "slot": 3
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-4",
+        "name": "WallPipes",
+        "place": null,
+        "repeats": true,
+        "source": {
+          "slot": 2
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-5",
+        "name": "CeilingMetal",
+        "place": {
+          "slot": 4
+        },
+        "repeats": true,
+        "source": {
+          "slot": 4
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-6",
+        "name": "FloorMetal",
+        "place": {
+          "slot": 5
+        },
+        "repeats": true,
+        "source": {
+          "slot": 5
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-7",
+        "name": "MetalScratchRust",
+        "place": {
+          "slot": 6
+        },
+        "repeats": true,
+        "source": {
+          "slot": 6
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-8",
+        "name": "WoodPlanksBeams",
+        "place": {
+          "slot": 7
+        },
+        "repeats": true,
+        "source": {
+          "slot": 7
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-9",
+        "name": "BlackRoundDots",
+        "place": {
+          "slot": 8
+        },
+        "repeats": true,
+        "source": {
+          "slot": 8
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-10",
+        "name": "GrillBlackOblongHoles",
+        "place": {
+          "slot": 9
+        },
+        "repeats": true,
+        "source": {
+          "slot": 9
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-11",
+        "name": "VentCopper",
+        "place": {
+          "slot": 10
+        },
+        "repeats": true,
+        "source": {
+          "slot": 10
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-12",
+        "name": "VentBlack",
+        "place": {
+          "slot": 11
+        },
+        "repeats": true,
+        "source": {
+          "slot": 11
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-13",
+        "name": "Fabric",
+        "place": {
+          "slot": 12
+        },
+        "repeats": true,
+        "source": {
+          "slot": 12
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-14",
+        "name": "Grass",
+        "place": {
+          "slot": 13
+        },
+        "repeats": true,
+        "source": {
+          "slot": 13
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-15",
+        "name": "Decals",
+        "place": {
+          "slot": 14
+        },
+        "repeats": true,
+        "source": {
+          "slot": 14
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-17",
+        "name": "Other",
+        "place": {
+          "slot": 2
+        },
+        "repeats": false,
+        "source": {
+          "file": "textures/other.png"
+        }
+      },
+      {
+        "depth": "auto",
+        "dither": false,
+        "id": "tex-16",
+        "name": "Plate",
+        "place": {
+          "slot": 2
+        },
+        "repeats": false,
+        "source": {
+          "stack": "stack-1"
+        }
+      }
+    ]
+  }
+}

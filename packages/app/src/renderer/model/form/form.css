@@ -1,0 +1,51 @@
+/* F: the form pane's two halves and the form's card. What every drawing pane has is in drawing/drawing.css. */
+.form-pane { container-type: inline-size; }
+:is(.form-pane, .form-card) [hidden] { display: none; }
+.form-pane .form-side { flex: 0 0 30%; max-height: 260px; border-bottom: 1px solid var(--line); }
+.form-pane.ship .form-side { flex: 1 1 auto; max-height: none; border-bottom: 0; }
+.form-pane.ship .form-section { display: none; }
+.form-pane .draw-row > .form-name { flex: 0 1 auto; min-width: 40px; margin-right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.form-pane .form-count { display: inline-flex; align-items: center; height: 22px; box-sizing: border-box; padding: 0 10px; margin-left: -1px; background: var(--bg-field); border: 1px solid var(--line); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.form-pane .form-word { color: var(--text-dim); white-space: nowrap; }
+.form-pane .form-radius { display: flex; align-items: center; gap: 6px; }
+.form-pane .form-radius input { width: 130px; margin: 0; accent-color: var(--accent); }
+.form-pane .form-value { width: 48px; font-variant-numeric: tabular-nums; }
+/* The choices of a new form wrap where there is no room for all of them. */
+.form-pane .form-begun { flex-wrap: wrap; gap: 4px 8px; }
+.form-pane .form-typed { display: flex; align-items: baseline; gap: 6px; }
+.form-pane .form-typed .typed { width: 64px; }
+.form-pane .form-typed .refused { position: absolute; z-index: 2; margin: 2px 0 0; padding: 2px 6px; background: var(--bg-panel); border: 1px solid var(--problem); }
+.form-pane .form-typed input { text-align: right; }
+@container (max-width: 560px) {
+  .form-pane .draw-row > .form-word { display: none; }
+  .form-pane .form-radius input { width: 80px; }
+  .form-pane .form-begun > .form-word { display: inline; }
+}
+.form-note { max-width: 480px; }
+.form-note .form-note-why { color: var(--text-dim); }
+
+.form-card { display: flex; flex-direction: column; gap: 6px; padding: 4px 8px 8px; container-type: inline-size; }
+.form-card p { margin: 0; }
+.form-card .form-dim { color: var(--text-dim); }
+.form-card .form-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.form-card .form-buttons button { white-space: nowrap; }
+.form-card .seg { display: flex; }
+.form-card .seg button { flex: 1 0 auto; justify-content: center; padding: 0 4px; border-radius: 0; white-space: nowrap; }
+.form-card .seg button + button { border-left: 0; }
+.form-card .seg button:first-child { border-radius: 3px 0 0 3px; }
+.form-card .seg button:last-child { border-radius: 0 3px 3px 0; }
+.form-card .seg button.on { background: var(--bg-pressed); color: var(--text-strong); }
+.form-card .form-sub { font-weight: 600; margin-top: 4px; }
+.form-card .typed input { text-align: right; font-variant-numeric: tabular-nums; }
+.form-card .form-name .typed input { text-align: left; }
+.form-card .form-rows { max-height: 224px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.form-card .form-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) 22px; gap: 2px; align-items: start; padding: 1px 2px; border-left: 2px solid transparent; }
+/* Across the section is no number of its own while both halves are alike. */
+.form-card .form-numbers.apart .form-row { grid-template-columns: repeat(5, minmax(0, 1fr)) 22px; }
+.form-card .form-numbers:not(.apart) .form-row > [data-of='across'] { display: none; }
+.form-card .form-row.on { border-left-color: var(--accent); background: var(--accent-bg); }
+.form-card .form-row.hot { background: var(--bg-hover); }
+.form-card .form-row > button { padding: 0; justify-content: center; }
+.form-card .form-head { color: var(--text-dim); }
+.form-card .form-row .refused { grid-column: 1 / -1; }
+/* F: end. */

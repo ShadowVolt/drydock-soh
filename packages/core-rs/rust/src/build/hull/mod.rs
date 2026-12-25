@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT
+//! The hull tools. Faces that are one to the user are in faces.rs, fold.rs, recut.rs
+//! and join_faces.rs: read FACES.md first. Slide, proportional editing and the knife: DETAIL.md. Forms that keep their cross-sections: forms.rs,
+//! with their faces in rings.rs, what stands on them in bodies.rs, on both sides of the ship in both_sides.rs, and what was done to them in steps.rs.
+
+pub mod arc;
+pub mod arrange;
+pub mod array;
+pub mod bevel;
+pub mod bodies;
+pub mod boolean;
+pub mod both_sides;
+pub mod bridge;
+pub mod contacts;
+pub mod correct_uv;
+pub mod decimate;
+pub mod deform;
+pub mod delete;
+pub mod dissolve;
+pub mod edits;
+pub mod elements;
+pub mod extrude_edges;
+pub mod faces;
+pub mod falloff;
+pub mod fillet;
+pub mod fillet_trim;
+pub mod fold;
+pub mod form_ways;
+pub mod forms;
+pub mod frames;
+pub mod hints;
+pub mod inset;
+pub mod join;
+pub mod join_faces;
+pub mod kernel;
+pub mod knife;
+pub mod live_plane;
+pub mod loft;
+pub mod loop_cut;
+pub mod merge;
+pub mod merge_flat;
+pub mod mirror;
+pub mod move_elements;
+pub mod overlay_follow;
+pub mod plate_patch;
+pub mod plates;
+pub mod profiles;
+#[cfg(test)]
+pub(crate) mod proof;
+pub mod push_pull;
+pub mod quads;
+pub mod refusal;
+pub mod recut;
+pub mod regions;
+pub mod rings;
+pub mod select;
+pub mod shade;
+pub mod shell;
+pub mod similar;
+pub mod slice;
+pub mod slide;
+pub mod steps;
+pub mod subdivide;
+pub mod surface_walk;
+pub mod symmetry;
+pub mod thin;
+pub mod welded_view;

@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    // The workspace packages by source, as the vite and vitest configs alias them. The app imports the core's curated api, and
+    // what only a host may ask of it from core-rs itself.
+    "paths": {
+      "@drydock-soh/core/api": ["../core-rs/src/api/index.ts"],
+      "@drydock-soh/zlib-wasm": ["../zlib-wasm/src/index.ts"],
+      "@drydock-soh/zstd-wasm": ["../zstd-wasm/src/index.ts"],
+      "@drydock-soh/core-rs": ["../core-rs/src/index.ts"],
+      "@drydock-soh/tools": ["../tools/src/index.ts"],
+      "@drydock-soh/mcp": ["../mcp/src/server.ts"]
+    }
+  },
+  "include": ["src", "test", "scripts", "*.config.ts", "vite-assets.ts", "vite-core.ts", "vite-licenses.ts", "vite-build-id.ts"]
+}

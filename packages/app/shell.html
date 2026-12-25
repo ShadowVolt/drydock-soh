@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'" />
+    <!-- Never shown: main keeps the window's title (the shown tab's design) and stops this page's from replacing it. -->
+    <title>Drydock</title>
+    <style>
+      /* index.html's tokens this page uses, with the same values (test/theme.test.ts holds them equal). */
+      :root {
+        color-scheme: dark;
+        --bg-app: #222428;
+        --bg-panel: #2c2f33;
+        --bg-header: #34373c;
+        --bg-hover: #3a3d43;
+        --line: #41444a;
+        --line-strong: #575b62;
+        --text: #dfe2e6;
+        --text-dim: #9aa0a6;
+        --text-strong: #f4f5f7;
+        --accent: #f0a030;
+        --claude: #a98bf5;
+        --on-accent: #1d1f22;
+        --accent-strong: #ffd27a;
+        font: 400 12px/16px 'Inter', 'Segoe UI', 'Noto Sans', 'Cantarell', 'Ubuntu', system-ui, sans-serif;
+        color: var(--text);
+        background: var(--bg-app);
+      }
+      /* Scroll bars in the theme, not the system's light ones. */
+      ::-webkit-scrollbar { width: 10px; height: 10px; }
+      ::-webkit-scrollbar-track { background: var(--bg-panel); }
+      ::-webkit-scrollbar-thumb { background: var(--line-strong); border: 2px solid var(--bg-panel); border-radius: 5px; }
+      ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
+      ::-webkit-scrollbar-corner { background: var(--bg-panel); }
+      @font-face {
+        font-family: 'Inter';
+        src: url('../assets/fonts/Inter.ttf') format('truetype');
+        font-weight: 400 600;
+        font-style: normal;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; }
+      /* The design tab strip, 30 px high (STRIP_HEIGHT in src/main/shell-window.ts); each tab's page sits under it. The
+         workspace tabs under it mark theirs with a line below; a design tab is marked with one on top, so the two read apart. */
+      #strip { height: 30px; display: flex; align-items: stretch; background: var(--bg-panel); border-bottom: 1px solid var(--line); overflow: hidden; }
+      .tab { position: relative; flex: 0 1 auto; min-width: 64px; max-width: 200px; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 12px; border-top: 2px solid transparent; border-right: 1px solid var(--line); font-weight: 600; color: var(--text-dim); cursor: default; }
+      .tab:hover { background: var(--bg-hover); color: var(--text); }
+      .tab.on { background: var(--bg-panel); color: var(--text-strong); border-top-color: var(--accent); }
+      .tab .name { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .tab .wait { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--claude); }
+      button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+      .close { flex: none; width: 16px; height: 16px; border-radius: 3px; color: var(--text-dim); visibility: hidden; }
+      .tab.on .close, .tab:hover .close, .tab.dirty .close { visibility: visible; }
+      .close:hover { background: var(--bg-hover); color: var(--text-strong); }
+      .close svg.i { width: 12px; height: 12px; }
+      /* An unsaved tab shows a dot where its close button sits, until the pointer is over the tab. */
+      .close .dot { display: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-dim); }
+      .tab.dirty:not(:hover) .close svg.i { display: none; }
+      .tab.dirty:not(:hover) .close .dot { display: block; }
+      #new-tab { flex: none; width: 30px; color: var(--text-dim); }
+      #new-tab:hover { background: var(--bg-hover); color: var(--text-strong); }
+      svg.i { width: 16px; height: 16px; flex: none; }
+      /* Where a dragged tab will land. */
+      .tab.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
+      .tab.drop-after { box-shadow: inset -2px 0 0 var(--accent); }
+      /* The start page of a window with no tab, under the strip where a tab's page would sit. It scrolls only when the
+         window is too small for it (large text, or many recent files). */
+      #empty { position: absolute; top: 30px; left: 0; right: 0; bottom: 0; overflow: auto; }
+      #empty[hidden] { display: none; }
+      .page { max-width: 940px; margin: 0 auto; padding: 32px 24px; }
+      #brand { display: flex; align-items: center; gap: 20px; }
+      #brand img { width: 96px; height: 96px; flex: none; }
+      #brand h1 { margin: 0 0 4px; font-size: 24px; line-height: 30px; font-weight: 600; color: var(--text-strong); }
+      #brand p { margin: 0; color: var(--text-dim); }
+      #empty h2 { margin: 0 0 8px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text-dim); }
+      #empty ul { margin: 0; padding: 0; list-style: none; }
+      #empty-columns { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 48px; margin-top: 24px; }
+      @media (max-width: 640px) { #empty-columns { grid-template-columns: minmax(0, 1fr); gap: 24px; } }
+      #empty-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+      .start { justify-content: flex-start; min-height: 32px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--bg-header); color: var(--text); font-weight: 600; }
+      .start:hover { background: var(--bg-hover); color: var(--text-strong); }
+      .start.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+      .start.main:hover { background: var(--accent-strong); color: var(--on-accent); }
+      .link { justify-content: flex-start; align-self: flex-start; padding: 2px 0; text-align: left; }
+      .link:hover { color: var(--text-strong); text-decoration: underline; }
+      #empty-guide { margin-top: 12px; }
+      #empty :focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
+      .recent { justify-content: flex-start; align-items: baseline; gap: 10px; width: 100%; min-height: 26px; padding: 0 8px; border-radius: 4px; text-align: left; color: var(--text); }
+      .recent:hover { background: var(--bg-hover); color: var(--text-strong); }
+      .recent-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .recent-folder { flex: 1; min-width: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+      #empty-kept { margin-top: 24px; padding: 12px 16px; border-left: 3px solid var(--accent); background: var(--bg-panel); }
+      #empty-kept li { display: flex; align-items: center; gap: 6px; padding: 3px 0; }
+      .kept-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .small { padding: 3px 12px; border: 1px solid var(--line-strong); border-radius: 3px; background: var(--bg-header); }
+      .small:hover { background: var(--bg-hover); color: var(--text-strong); }
+      #empty fieldset { border: 0; margin: 0 0 10px; padding: 0; min-width: 0; }
+      #empty legend { padding: 0; margin-bottom: 4px; color: var(--text-dim); }
+      #empty label { display: inline-flex; align-items: center; gap: 6px; margin-right: 16px; }
+      #empty input { margin: 0; accent-color: var(--accent); }
+      #welcome-updates-note { margin: 4px 0 0 19px; color: var(--text-dim); }
+      #empty-notice { margin: 24px 0 0; color: var(--text-dim); }
+    </style>
+  </head>
+  <body>
+    <nav id="strip" role="tablist"></nav>
+    <main id="empty" hidden>
+      <div class="page">
+        <header id="brand"><img alt="" src="./build/icon/drydock-icon.svg" /></header>
+        <div id="start"></div>
+      </div>
+    </main>
+    <script type="module" src="./src/shell/strip.ts"></script>
+  </body>
+</html>

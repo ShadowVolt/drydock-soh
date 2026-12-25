@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The view probe's page (view-probe.smoke.test.ts): loaded in every probe view, and as each window's own page, the
+     way the app loads index.html in every tab. Same CSP as index.html, so the script is a file of its own. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'" />
+    <title>view probe</title>
+    <script src="./page.js"></script>
+  </head>
+  <body style="margin: 0; background: #2c2f33; color: #ddd; font: 12px sans-serif">
+    <p id="name"></p>
+  </body>
+</html>

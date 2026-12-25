@@ -1,0 +1,43 @@
+* text=auto eol=lf
+*.SoH binary
+
+
+# The official licence notice beside the bundled library textures is kept byte for byte as the official repo has it (CRLF).
+packages/core-rs/assets/textures/LICENSE -text
+# The same for the notice beside the game's own pictures.
+packages/core-rs/assets/pictures/LICENSE -text
+# And beside the game's design models.
+packages/core-rs/assets/models/LICENSE -text
+
+# The bundled images are binary whatever their content; no line-ending or diff handling ever touches them.
+packages/core-rs/assets/textures/*.png binary
+packages/core-rs/assets/pictures/*.png binary
+packages/core-rs/assets/pictures/*.bmp binary
+# And beside the pictures of Preview's sky.
+packages/app/src/worker/sky/pictures/LICENSE -text
+packages/app/src/worker/sky/pictures/*.png binary
+packages/core-rs/assets/models/*.3dsN binary
+packages/core-rs/assets/models/*.3dsX binary
+packages/core-rs/assets/models/*.png binary
+packages/core-rs/assets/models/*.bmp binary
+# And the pieces and pictures of the game's bodies.
+packages/core-rs/assets/bodies/LICENSE -text
+packages/core-rs/assets/bodies/*.3dsN binary
+packages/core-rs/assets/bodies/*.png binary
+
+# zstd 1.5.7 built to WebAssembly (packages/zstd-wasm), pinned by its sha256: binary, never touched.
+packages/zstd-wasm/zstd.wasm binary
+# zlib 1.3.2 built to WebAssembly (packages/zlib-wasm), likewise.
+packages/zlib-wasm/zlib.wasm binary
+# Drydock's core built to WebAssembly (packages/core-rs), pinned by their sha256: binary, never touched.
+packages/core-rs/*.wasm binary
+# Its vendored crates are held to cargo's checksums: byte for byte as published.
+packages/core-rs/rust/vendor/** -text
+# The core's build scripts run under bash on Linux, in the Rust image.
+packages/core-rs/build/*.sh text eol=lf
+# The parity fixtures the game's own packer wrote (packages/core-rs/test/fixtures/bpv2): byte for byte as written.
+packages/core-rs/test/fixtures/bpv2/*.bin binary
+packages/core-rs/test/fixtures/bpv2/*.zst19 binary
+packages/core-rs/test/fixtures/bpv2/*.zst3 binary
+# The pixels that test/fill.test.ts compares the fill and the pen with.
+packages/core-rs/test/fixtures/fill-pixels.br binary

@@ -1,0 +1,115 @@
+/* Interior's own look beyond the shared rows in index.html: its tools on the shelf, the list of rooms, and the fields of the pick. */
+
+/* The shelf: Interior's tools under the shared ones, then the hull tools for a picked thing, which give way first in a low window: each scrolls by itself. The names' look is the shelf's (index.html). */
+#model-shelf:has(> #shelf-interior) { max-height: calc(100% - 16px); box-sizing: border-box; }
+#model-shelf:has(> #shelf-interior) > :not(#shelf-interior, #shelf-shape) { flex: none; }
+#model-shelf:has(> #shelf-interior) > #shelf-shape { flex: 0 1000 auto; min-height: 64px; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
+#shelf-interior { flex: 0 1 auto; min-height: 60px; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
+#shelf-interior .shelf-groups, #shelf-interior .shelf-group { display: flex; flex-direction: column; gap: 2px; }
+#shelf-interior .shelf-group { padding-top: 4px; margin-top: 4px; border-top: 1px solid var(--line-strong); }
+#shelf-interior button { position: relative; flex: none; width: 28px; height: 26px; padding: 0; display: flex; align-items: center; justify-content: center; background: none; border: 0; border-radius: 3px; color: var(--text-dim); }
+#shelf-interior button:hover { background: var(--bg-hover); color: var(--text); }
+#shelf-interior button.on { background: var(--bg-pressed); color: var(--text-strong); }
+#shelf-interior button:disabled { opacity: 0.4; }
+#shelf-interior button svg { flex: none; }
+#model-shelf:not(.names) #shelf-interior .label { display: none; }
+
+/* The column: the open tool's options, the list, which scrolls by itself and leaves the card room, then the card. */
+.interior-list { flex: none; display: flex; flex-direction: column; gap: 4px; max-height: 45%; min-height: 0; box-sizing: border-box; padding: 4px 4px 8px; overflow-y: auto; border-bottom: 1px solid var(--line); }
+.interior-list > * { flex: none; }
+.interior-card { flex: none; display: flex; flex-direction: column; min-width: 0; }
+.interior-card:not(:has(> :not([hidden]))) { display: none; }
+.interior-tool { padding: 0; }
+.interior-tool > .tool-title { height: 22px; display: flex; align-items: center; font-weight: 600; }
+.saved-rooms > .tool-title { height: 22px; display: flex; align-items: center; font-weight: 600; }
+.interior-elsewhere { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px; }
+.interior-elsewhere[hidden], .interior-figures[hidden] { display: none; }
+.interior-figures { display: flex; flex-direction: column; gap: 2px; padding: 8px; }
+.interior-figures > .tool-title { height: 22px; display: flex; align-items: center; font-weight: 600; }
+.player-size { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-top: 1px solid var(--line); }
+.player-size[hidden] { display: none; }
+.player-size > .tool-title { height: 22px; display: flex; align-items: center; font-weight: 600; }
+.player-size .prop { grid-template-columns: minmax(0, 1fr) 96px auto; }
+.interior-figures > .figure { display: flex; justify-content: space-between; gap: 8px; min-height: 20px; }
+.interior-figures .name { color: var(--text-dim); }
+.interior-figures .value { font-variant-numeric: tabular-nums; }
+.interior-elsewhere button { height: auto; min-height: 22px; white-space: normal; text-align: left; }
+.room-panel .place { display: flex; gap: 4px; min-width: 0; }
+.room-panel .place > .typed { flex: 1 1 0; min-width: 0; }
+.room-panel .place .unit { display: none; }
+.uses-panel .use-module > summary { cursor: pointer; color: var(--text-dim); overflow-wrap: anywhere; }
+.uses-panel .use-module .module-row { margin-top: 4px; }
+.uses-panel .use-module .module-row h4, .uses-panel .use-module .module-row > .part-name { display: none; }
+
+
+/* The list. */
+.room-row .area { flex: none; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.room-row > .stand { flex: none; width: 18px; height: 20px; padding: 0; justify-content: center; background: none; border: 0; color: var(--text-dim); }
+.room-row > .stand:hover, .room-row > .stand:focus-visible { background: var(--bg-pressed); color: var(--text-strong); }
+.room-row > .stand svg.i { width: 14px; height: 14px; }
+.room-panel .facts { font-variant-numeric: tabular-nums; }
+/* ---- T: the list and the card (column/) */
+.rooms-list, .room-card { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rooms-list[hidden], .room-card[hidden] { display: none; }
+.interior-list > .rooms-list { flex: 0 1 auto; min-height: 0; }
+.rooms-list > * { flex: none; }
+.rooms-list > .seg { display: flex; gap: 4px; }
+.rooms-list > .seg[hidden], .rooms-list > [hidden] { display: none; }
+.rooms-list > .rows { flex: 0 1 auto; min-height: 72px; }
+.room-row > [hidden] { display: none; }
+.room-row > .chevron { flex: none; width: 16px; height: 20px; padding: 0; justify-content: center; background: none; border: 0; color: var(--text-dim); }
+.room-row > .chevron svg { width: 12px; height: 12px; }
+.room-row:is([data-kind='head'], [data-kind='none']) { cursor: default; background: none; color: var(--text-dim); }
+.room-row[data-kind='head'] { font-weight: 600; }
+.room-row.hot { box-shadow: inset 0 0 0 1px var(--text-strong); }
+.interior-empty { position: absolute; left: 50%; bottom: 12px; margin: 0; transform: translateX(-50%); color: var(--text-dim); font-size: 12px; pointer-events: none; }
+.interior-empty[hidden] { display: none; }
+.interior-row-end { display: flex; align-items: center; gap: 4px; }
+.room-card { padding: 4px 8px 8px; container-type: inline-size; }
+.room-panel .place .typed input { text-align: right; }
+.room-card .took { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 8px; border-left: 3px solid var(--accent); }
+.room-card .took > .what { flex: 1 1 100%; }
+.room-card .took > .name { color: var(--text-dim); }
+.room-card .linked { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.room-card .linked > .with { display: contents; }
+.room-card .linked > .name { color: var(--text-dim); }
+.room-card .linked > button { margin-left: auto; }
+.room-card [hidden], .joint-card[hidden] { display: none; }
+.card-row { border-top: 1px solid var(--line); }
+.card-row-head { width: 100%; height: auto; min-height: 24px; padding: 2px 0; display: flex; align-items: baseline; gap: 4px; background: none; border: 0; border-radius: 3px; color: var(--text); text-align: left; }
+.card-row-head:hover { background: var(--bg-hover); }
+.card-row-head > .chevron { flex: none; align-self: center; width: 12px; height: 12px; color: var(--text-dim); }
+.card-row-head > .chevron svg { display: block; width: 12px; height: 12px; }
+.card-row-head > .word { flex: none; font-weight: 600; }
+.card-row-head > .says { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.card-row:not(.closed) > .card-row-head > .says { visibility: hidden; }
+.card-row-body { padding: 4px 0 8px 16px; }
+/* The switches of two or three, as the joints' forms have them. */
+.card-row-body > .prop { display: grid; grid-template-columns: 2fr 3fr; gap: 8px; align-items: baseline; min-height: 22px; }
+.card-row-body > .prop > .name { text-align: right; color: var(--text-dim); }
+.card-row-body > .prop > .seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.card-row-body > .prop > .seg button.on { background: var(--accent-bg); color: var(--accent-strong); }
+.card-head { margin-top: 8px; font-weight: 600; }
+.joint-card { padding: 4px 8px 8px; }
+/* ---- end T */
+
+/* ---- L: a thing's card and the crew (things/, crew/) */
+.thing-card, .crew-list { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.thing-card[hidden], .crew-list[hidden] { display: none; }
+.thing-card { padding: 4px 8px 8px; }
+.crew-list { padding: 4px 8px 8px; }
+.crew-list .trouble, .thing-card .trouble { color: var(--problem); }
+.crew-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.crew-line > p { flex-basis: 100%; margin: 0; }
+.crew-line.on { background: var(--bg-pressed); }
+/* ---- end L */
+
+/* ---- P: the line at the pointer (hands/) */
+.hands-line { position: absolute; z-index: 3; left: 12px; bottom: 10px; pointer-events: none; color: var(--text); white-space: nowrap; font-variant-numeric: tabular-nums; text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg); }
+.hands-line[hidden], .sym > .seg[hidden] { display: none; }
+.hands-line.wrong { white-space: normal; max-width: 60%; color: var(--text-strong); }
+/* ---- end P */
+
+/* ---- V: the hull's button in the view's row (look/) */
+#model-header .glass-hull { padding: 0 8px; }
+/* ---- end V */

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+# The crate's build settings, read by every build: the box's (build/build.sh, in the pinned image) and the local one
+# (build/local.mjs). Those add only path remaps, so the flags below are the build's one source (target-features.test.ts
+# reads them).
+
+# Crates come from vendor/ only, never the network: add one with `cargo vendor --versioned-dirs --locked` after adding
+# it to Cargo.toml (each download reported to the owner), and list it in LICENSES.json with its license expression.
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+
+[net]
+offline = true
+
+# wasm's 128-bit SIMD, which Node 22, the box's Node and Chromium (so Electron 45) all run. Never relaxed SIMD, whose
+# results may differ between engines, and no fast-math: the plan's float rules.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

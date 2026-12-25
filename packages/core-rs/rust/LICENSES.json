@@ -1,0 +1,7 @@
+{
+  "_": "Every crate in rust/Cargo.lock with its license expression as its own Cargo.toml gives it: ours, and each one vendored in rust/vendor. test/licenses.test.ts checks the list against the tree and that each is MIT, BSD, Apache or Zlib (Zlib allowed by the owner, 2026-12-21). Add a row with each crate vendored.",
+  "crates": [
+    { "name": "drydock_core", "version": "0.1.0", "license": "MIT" },
+    { "name": "zlib-rs", "version": "0.6.10", "license": "Zlib" }
+  ]
+}

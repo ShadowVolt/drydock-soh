@@ -1,0 +1,21 @@
+{
+  "name": "@drydock-soh/zlib-wasm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "zlib 1.3.2's compressor, built from its own C source to WebAssembly and embedded, for the size figures the game makes with it.",
+  "type": "module",
+  "license": "Zlib",
+  "sideEffects": false,
+  "exports": { ".": "./src/index.ts" },
+  "files": ["src", "zlib.wasm", "README.md", "LICENSE"],
+  "scripts": {
+    "test": "node ../../tools/vitest-low.mjs fast",
+    "typecheck": "tsc --noEmit",
+    "embed": "node build/embed.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}

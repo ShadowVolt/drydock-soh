@@ -1,0 +1,21 @@
+{
+  "name": "@drydock-soh/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Drydock's stdio MCP server: serves the Drydock tools to a Claude session.",
+  "type": "module",
+  "license": "MIT",
+  "bin": { "drydock-mcp": "./bin/drydock-mcp.mjs" },
+  "exports": { ".": "./src/server.ts" },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "test": "node ../../tools/vitest-low.mjs fast",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": { "@drydock-soh/tools": "0.1.0", "tsx": "^4.23.15", "@modelcontextprotocol/sdk": "1.32.2" },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}

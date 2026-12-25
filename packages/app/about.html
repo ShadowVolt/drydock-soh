@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- Stricter than the other pages: nothing but this app's own scripts, styles, images and fonts; no fetch, no frame,
+         no form, no remote anything (test/about-window.test.ts reads it rule by rule). -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+    <!-- Never shown: main keeps the window's title (TEXT.about.title) and stops this page's from replacing it. -->
+    <title>About Drydock</title>
+    <style>
+      /* index.html's tokens this page uses, with the same values (test/theme.test.ts holds them equal). */
+      :root {
+        color-scheme: dark;
+        --bg-app: #222428;
+        --bg-panel: #2c2f33;
+        --bg-header: #34373c;
+        --bg-field: #1d1f22;
+        --bg-hover: #3a3d43;
+        --bg-pressed: #45484f;
+        --line: #41444a;
+        --line-strong: #575b62;
+        --text: #dfe2e6;
+        --text-dim: #9aa0a6;
+        --text-strong: #f4f5f7;
+        --accent: #f0a030;
+        font: 400 12px/16px 'Inter', 'Segoe UI', 'Noto Sans', 'Cantarell', 'Ubuntu', system-ui, sans-serif;
+        color: var(--text);
+        background: var(--bg-app);
+      }
+      /* Scroll bars in the theme, not the system's light ones. */
+      ::-webkit-scrollbar { width: 10px; height: 10px; }
+      ::-webkit-scrollbar-track { background: var(--bg-panel); }
+      ::-webkit-scrollbar-thumb { background: var(--line-strong); border: 2px solid var(--bg-panel); border-radius: 5px; }
+      ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
+      ::-webkit-scrollbar-corner { background: var(--bg-panel); }
+      @font-face {
+        font-family: 'Inter';
+        src: url('../assets/fonts/Inter.ttf') format('truetype');
+        font-weight: 400 600;
+        font-style: normal;
+      }
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      html, body { margin: 0; height: 100%; }
+      body { display: grid; grid-template-rows: 1fr auto; height: 100vh; overflow: hidden; }
+      main { overflow: auto; padding: 16px 24px; }
+      button { font: inherit; color: inherit; height: 22px; padding: 0 8px; background: var(--bg-header); border: 1px solid var(--line); border-radius: 3px; cursor: pointer; white-space: nowrap; }
+      button:hover { background: var(--bg-hover); border-color: var(--line-strong); }
+      button:active { background: var(--bg-pressed); }
+      button:focus-visible, summary:focus-visible { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: 0; }
+
+      header { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; margin-bottom: 12px; }
+      header img { width: 80px; height: 80px; margin-bottom: 4px; }
+      h1 { margin: 0; font-size: 20px; line-height: 24px; font-weight: 600; color: var(--text-strong); }
+      .dim { color: var(--text-dim); }
+      h2 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text-strong); }
+      p { margin: 0 0 8px; }
+      section { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+      .row { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+      .path { font-family: ui-monospace, 'Cascadia Mono', 'DejaVu Sans Mono', monospace; word-break: break-all; color: var(--text-dim); }
+      details { margin: 0 0 4px; }
+      summary { cursor: pointer; color: var(--text-dim); border: 1px solid transparent; }
+      summary:hover { color: var(--text); }
+      pre { margin: 4px 0 0; padding: 8px; max-height: 320px; overflow: auto; background: var(--bg-field); border: 1px solid var(--line); border-radius: 3px; font: 400 11px/16px ui-monospace, 'Cascadia Mono', 'DejaVu Sans Mono', monospace; white-space: pre-wrap; user-select: text; }
+      footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; background: var(--bg-panel); border-top: 1px solid var(--line); }
+    </style>
+  </head>
+  <body>
+    <main id="about">
+      <header>
+        <img id="logo" src="./build/icon/drydock-icon.svg" alt="" />
+        <h1 id="name"></h1>
+        <div id="tagline" class="dim"></div>
+        <div id="version"></div>
+        <div id="update"></div>
+        <div id="copyright" class="dim"></div>
+      </header>
+      <div id="sections"></div>
+    </main>
+    <footer><span id="unofficial" class="dim"></span><button id="close" type="button"></button></footer>
+    <script type="module" src="./src/about/about.ts"></script>
+  </body>
+</html>

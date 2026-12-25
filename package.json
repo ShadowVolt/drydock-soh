@@ -1,0 +1,14 @@
+{
+  "name": "drydock-soh",
+  "private": true,
+  "license": "MIT",
+  "workspaces": ["packages/*"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node tools/vitest-low.mjs fast",
+    "test:perf": "node tools/vitest-low.mjs perf",
+    "app": "npm run start -w @drydock-soh/app",
+    "app:build": "npm run build -w @drydock-soh/app",
+    "typecheck": "tsc -p tools && npm run typecheck --workspaces"
+  }
+}

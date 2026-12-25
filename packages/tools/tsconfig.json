@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    // The workspace packages by source, so they resolve without an npm install link as well as with one. The tools
+    // import the core's curated api only; zlib-wasm, zstd-wasm and core-rs are listed because the api's own sources import them.
+    "paths": {
+      "@drydock-soh/core/api": ["../core-rs/src/api/index.ts"],
+      "@drydock-soh/zlib-wasm": ["../zlib-wasm/src/index.ts"],
+      "@drydock-soh/zstd-wasm": ["../zstd-wasm/src/index.ts"],
+      "@drydock-soh/core-rs": ["../core-rs/src/index.ts"]
+    }
+  },
+  "include": ["src", "test", "vitest.config.ts"]
+}

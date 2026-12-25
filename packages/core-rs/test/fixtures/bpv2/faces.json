@@ -1,0 +1,49 @@
+{
+    "client": {
+        "m_Ceiling": 27440000,
+        "m_Codec": 0,
+        "m_Limit": 14000000,
+        "m_Ok": true,
+        "m_Percent": 0,
+        "m_Rule": 2,
+        "m_Shown": 359,
+        "m_ShownLimit": 14000000,
+        "m_V2": -1,
+        "m_V2Bound": 1167,
+        "m_V2Estimate": 359,
+        "m_Zlib": 323,
+        "reportError": false
+    },
+    "name": "faces",
+    "new": {
+        "m_Ceiling": 28000000,
+        "m_Codec": 0,
+        "m_Limit": 14000000,
+        "m_Ok": true,
+        "m_Percent": 0,
+        "m_Rule": 1,
+        "m_Shown": 323,
+        "m_ShownLimit": 28000000,
+        "m_V2": -1,
+        "m_V2Bound": 1167,
+        "m_V2Estimate": -1,
+        "m_Zlib": 323,
+        "reportError": false
+    },
+    "old": {
+        "bytes": 1730,
+        "sha256": "a974dc9fa077323c90fb3eb5dbcb66ba35472ff5bcff8b798447c6a959d55a82",
+        "zlib6": 323
+    },
+    "v2": {
+        "bound": 1167,
+        "bytes": 1086,
+        "encodeError": "",
+        "sha256": "c17cc3728320047278f3709302ac73d368ffb81aa42ae7d254d7e359b3f12be1",
+        "zstd19": 303,
+        "zstd19Sha256": "7046f8c728cb71e063be290c30992260a98009685c61f306da48c9298554c702",
+        "zstd3": 345,
+        "zstd3Sha256": "b1132d281dffd5e84cae2e79f4343572869632d4344bb1da224fbf00863b8563"
+    },
+    "zstdVersion": 10507
+}

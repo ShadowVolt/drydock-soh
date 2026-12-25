@@ -1,0 +1,7 @@
+/* The number at the pointer while a handle is dragged, and the knife's two while it draws a line (drag-number.ts). */
+.drag-number { position: absolute; z-index: 3; display: flex; gap: 4px; pointer-events: none; padding: 2px 6px; background: var(--bg-tooltip); border: 1px solid var(--line); border-radius: 4px; box-shadow: var(--shadow); color: var(--text-strong); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.drag-number[hidden] { display: none; }
+.drag-number span { padding: 0 2px; border-bottom: 1px solid transparent; }
+/* The one that the next digit is for, and what is typed. */
+.drag-number .on { border-bottom-color: var(--accent); }
+.drag-number .typed { color: var(--accent-strong); }

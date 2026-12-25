@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    // The workspace packages by source, as packages/tools has them (the tools' own imports resolve through these too).
+    "paths": {
+      "@drydock-soh/tools": ["../tools/src/index.ts"],
+      "@drydock-soh/core/api": ["../core-rs/src/api/index.ts"],
+      "@drydock-soh/zlib-wasm": ["../zlib-wasm/src/index.ts"],
+      "@drydock-soh/zstd-wasm": ["../zstd-wasm/src/index.ts"],
+      "@drydock-soh/core-rs": ["../core-rs/src/index.ts"]
+    }
+  },
+  "include": ["src", "test", "vitest.config.ts"]
+}

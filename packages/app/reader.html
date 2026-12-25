@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+    <!-- Never shown: main keeps the window's title and stops this page's from replacing it. -->
+    <title>Drydock</title>
+    <style>
+      /* index.html's tokens this page uses, with the same values. */
+      :root {
+        color-scheme: dark;
+        --bg-app: #222428;
+        --bg-header: #34373c;
+        --bg-field: #1d1f22;
+        --bg-hover: #3a3d43;
+        --line: #41444a;
+        --line-strong: #575b62;
+        --text: #dfe2e6;
+        --text-dim: #9aa0a6;
+        --text-strong: #f4f5f7;
+        --accent: #f0a030;
+        font: 400 13px/19px 'Inter', 'Segoe UI', 'Noto Sans', 'Cantarell', 'Ubuntu', system-ui, sans-serif;
+        color: var(--text);
+        background: var(--bg-app);
+      }
+      ::-webkit-scrollbar { width: 10px; height: 10px; }
+      ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 5px; }
+      @font-face { font-family: 'Inter'; src: url('../assets/fonts/Inter.ttf') format('truetype'); font-weight: 400 600; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; overflow: hidden; }
+      body { display: flex; flex-direction: column; }
+      [hidden] { display: none !important; }
+      header { padding: 12px 16px 8px; border-bottom: 1px solid var(--line); }
+      h1 { margin: 0; font-size: 16px; line-height: 20px; color: var(--text-strong); }
+      #note { margin: 4px 0 0; color: var(--text-dim); }
+      #main { flex: 1 1 auto; display: flex; min-height: 0; }
+      #body { flex: 1 1 auto; overflow: auto; padding: 8px 16px; }
+      #body:focus { outline: none; }
+      /* The guide: the bar over it, and the list of its pages at the left, which a narrow window does without. */
+      #bar { display: flex; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+      #search { flex: 1 1 auto; min-width: 0; font: inherit; color: var(--text); background: var(--bg-field); border: 1px solid var(--line-strong); border-radius: 4px; padding: 4px 10px; }
+      #search:focus { outline: 1px solid var(--accent); }
+      #list { flex: 0 0 250px; overflow: auto; padding: 8px 8px 24px; border-right: 1px solid var(--line); }
+      #list h2 { margin: 16px 8px 4px; font-size: 11px; line-height: 16px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); }
+      #list ul { list-style: none; margin: 0; padding: 0; }
+      #list a { display: block; padding: 2px 8px; border-radius: 4px; color: var(--text); text-decoration: none; }
+      #list a:hover { background: var(--bg-hover); color: var(--text-strong); }
+      #list a[aria-current="page"] { background: var(--bg-header); color: var(--accent); }
+      :is(#list, #body) a:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+      @media (max-width: 640px) { #list { display: none; } }
+      #body pre { margin: 8px 0; padding: 8px; background: var(--bg-field); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/16px 'Consolas', 'DejaVu Sans Mono', monospace; }
+      /* A page to read: some 70 letters a line in the middle, headings in line with them (so in px, not in each one's em), with air; pictures as wide as the window lets them be. */
+      #body.markdown { padding: 16px 24px 32px; font-size: 15px; line-height: 24px; }
+      #body.markdown > * { max-width: 510px; margin: 12px auto; }
+      #body.markdown > .picture { max-width: 860px; margin: 20px auto; }
+      #body.markdown img { display: block; max-width: 100%; height: auto; margin: 0 auto; border: 1px solid var(--line); border-radius: 4px; }
+      #body.markdown :is(h2, h3, h4, h5) { color: var(--text-strong); line-height: 1.3; }
+      #body.markdown h2 { font-size: 24px; margin-top: 8px; }
+      #body.markdown h3 { font-size: 19px; margin-top: 36px; padding-top: 16px; border-top: 1px solid var(--line-strong); }
+      #body.markdown h4 { font-size: 16px; margin-top: 24px; }
+      #body.markdown h5 { font-size: 15px; margin-top: 20px; }
+      #body.markdown :is(ul, ol) { padding-left: 28px; }
+      #body.markdown li { margin: 6px 0; }
+      #body.markdown strong { color: var(--text-strong); font-weight: 600; }
+      #body.markdown a { color: var(--accent); cursor: pointer; }
+      #body.markdown code { font: 13px/18px 'Consolas', 'DejaVu Sans Mono', monospace; padding: 1px 4px; background: var(--bg-field); border-radius: 3px; overflow-wrap: anywhere; }
+      #body.markdown.results > * { margin: 4px auto; }
+      #body.markdown.results > .count { color: var(--text-dim); margin-bottom: 12px; }
+      #body.markdown a.hit { display: block; padding: 6px 10px; border-radius: 4px; color: var(--text); text-decoration: none; }
+      #body.markdown a.hit:hover, #body.markdown a.hit:focus { background: var(--bg-header); }
+      a.hit .where { display: block; color: var(--text-dim); }
+      a.hit .line { display: block; font-size: 13px; line-height: 19px; color: var(--text-dim); }
+      #body.markdown > table { width: 100%; max-width: 660px; border-collapse: collapse; }
+      #body.markdown :is(th, td) { padding: 6px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+      #body.markdown th { background: var(--bg-header); color: var(--text-strong); }
+      footer { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); }
+      button { font: inherit; color: var(--text); background: var(--bg-header); border: 1px solid var(--line-strong); border-radius: 4px; padding: 4px 16px; cursor: pointer; }
+      button:disabled { color: var(--text-dim); cursor: default; }
+      button:not(:disabled):hover { background: var(--bg-hover); color: var(--text-strong); }
+      button:focus-visible { outline: 1px solid var(--accent); }
+      button[hidden] { display: none; }
+      /* Narrow or short, as with large text: a table stays inside the page, and the guide gives the Close row to the page (Escape closes). */
+      @media (max-width: 640px) { #body.markdown { padding: 12px 14px 24px; } #body.markdown :is(th, td) { padding: 4px 6px; } #body.markdown td { overflow-wrap: anywhere; } }
+      @media (max-height: 500px) { #bar:not([hidden]) ~ footer { display: none; } }
+    </style>
+  </head>
+  <body>
+    <header><h1 id="title"></h1><p id="note"></p></header>
+    <div id="bar" hidden><button id="back" type="button"></button><button id="contents" type="button"></button><input id="search" type="search" autocomplete="off" spellcheck="false" /></div>
+    <div id="main"><nav id="list" hidden></nav><main id="body" tabindex="-1"></main></div>
+    <footer><button id="copy" type="button" hidden></button><button id="close" type="button"></button></footer>
+    <script type="module" src="./src/reader/reader.ts"></script>
+  </body>
+</html>

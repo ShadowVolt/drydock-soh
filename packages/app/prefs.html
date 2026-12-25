@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'" />
+    <title>Preferences</title>
+    <style>
+      /* The look brief's tokens, copied from index.html: each one
+         here has index.html's value, and nothing names a colour outside them (test/theme.test.ts). */
+      :root {
+        color-scheme: dark;
+        --bg-app: #222428;
+        --bg-panel: #2c2f33;
+        --bg-header: #34373c;
+        --bg-field: #1d1f22;
+        --bg-field-edit: #151618;
+        --bg-hover: #3a3d43;
+        --bg-pressed: #45484f;
+        --line: #41444a;
+        --line-strong: #575b62;
+        --text: #dfe2e6;
+        --text-dim: #9aa0a6;
+        --text-faint: #6b7077;
+        --text-strong: #f4f5f7;
+        --accent: #f0a030;
+        --accent-strong: #ffd27a;
+        --accent-bg: rgba(240, 160, 48, 0.16);
+        --on-accent: #1d1f22;
+        --problem: #ff5c5c;
+        --warning: #e8c84a;
+        --note: #7fa7d6;
+        font: 400 12px/16px 'Inter', 'Segoe UI', 'Noto Sans', 'Cantarell', 'Ubuntu', system-ui, sans-serif;
+        font-variant-numeric: tabular-nums;
+        color: var(--text);
+        background: var(--bg-app);
+      }
+      /* Scroll bars in the theme, not the system's light ones. */
+      ::-webkit-scrollbar { width: 10px; height: 10px; }
+      ::-webkit-scrollbar-track { background: var(--bg-panel); }
+      ::-webkit-scrollbar-thumb { background: var(--line-strong); border: 2px solid var(--bg-panel); border-radius: 5px; }
+      ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
+      ::-webkit-scrollbar-corner { background: var(--bg-panel); }
+      @font-face {
+        font-family: 'Inter';
+        src: url('../assets/fonts/Inter.ttf') format('truetype');
+        font-weight: 400 600;
+        font-style: normal;
+      }
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      html, body { margin: 0; height: 100%; overflow: hidden; }
+      body { display: grid; grid-template-columns: 160px 1fr; grid-template-rows: 1fr auto; height: 100vh; }
+      button, input { font: inherit; color: inherit; }
+      button { height: 22px; padding: 0 8px; background: var(--bg-header); border: 1px solid var(--line); border-radius: 3px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+      button:hover { background: var(--bg-hover); border-color: var(--line-strong); }
+      button:active { background: var(--bg-pressed); }
+      :is(button, input):focus-visible { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: 0; }
+      button:disabled { opacity: 0.4; cursor: default; }
+      svg.i { width: 16px; height: 16px; flex: none; }
+      input[type="search"], input[type="number"] { height: 22px; padding: 0 4px; background: var(--bg-field); border: 1px solid var(--line); border-radius: 3px; }
+      input[type="search"]:focus, input[type="number"]:focus { background: var(--bg-field-edit); border-color: var(--accent); outline: none; }
+      input.bad { border-color: var(--problem); }
+      input[type="checkbox"], input[type="radio"] { flex: none; width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+      h2 { height: 26px; margin: 0 -16px 8px; padding: 0 16px; display: flex; align-items: center; font-size: 12px; font-weight: 600; background: var(--bg-header); border-bottom: 1px solid var(--line); }
+      h3 { margin: 16px 0 4px; font-size: 12px; font-weight: 600; }
+      h4 { margin: 12px 0 2px; font-size: 12px; font-weight: 600; color: var(--text-dim); }
+      .note { margin: 2px 0 8px; color: var(--text-dim); }
+
+      /* the sections, down the left as Blender's */
+      #sections { background: var(--bg-panel); border-right: 1px solid var(--line); padding: 8px 0; display: flex; flex-direction: column; }
+      #sections button { justify-content: flex-start; background: none; border: 0; border-radius: 0; border-left: 2px solid transparent; padding: 0 12px; height: 26px; color: var(--text-dim); }
+      #sections button:hover { background: var(--bg-hover); color: var(--text); }
+      #sections button[aria-selected="true"] { background: var(--accent-bg); border-left-color: var(--accent); color: var(--text-strong); font-weight: 600; }
+      #panel { overflow: auto; padding: 0 16px 16px; }
+
+      /* property rows (§5.2) */
+      .prop { display: grid; grid-template-columns: 2fr 3fr; gap: 8px; align-items: center; min-height: 22px; margin-bottom: 2px; }
+      .prop > .name { text-align: right; color: var(--text-dim); }
+      .prop > .control { display: flex; align-items: center; gap: 4px; min-width: 0; }
+      .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, 'Cascadia Mono', 'DejaVu Sans Mono', monospace; }
+      .path.none { font-family: inherit; color: var(--text-dim); }
+      .check { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+
+      /* the keymap editor */
+      .keymap-bar { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+      .keymap-bar .search { flex: 1; display: flex; align-items: center; gap: 4px; color: var(--text-dim); }
+      .keymap-bar input { flex: 1; min-width: 0; color: var(--text); }
+      .ask { display: flex; align-items: center; gap: 8px; padding: 4px 8px; margin: 4px 0; border-left: 2px solid var(--warning); background: color-mix(in srgb, var(--warning) 14%, var(--bg-panel)); }
+      .ask span { flex: 1; }
+      .krow { display: grid; grid-template-columns: minmax(120px, 2fr) 3fr auto; gap: 8px; align-items: center; min-height: 22px; padding: 2px 4px; border-bottom: 1px solid var(--bg-panel); }
+      .krow:hover { background: var(--bg-panel); }
+      .krow .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .krow .label.changed::after { content: ' *'; color: var(--accent); }
+      .krow .chords { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+      .krow .chord { display: inline-flex; align-items: stretch; max-width: 100%; }
+      .krow .chord > button:first-child { border-radius: 3px 0 0 3px; min-width: 48px; background: var(--bg-field); }
+      .krow .chord > button.off { border-left: 0; border-radius: 0 3px 3px 0; padding: 0 4px; color: var(--text-dim); }
+      .krow .chord > button.capturing { min-width: min(240px, 100%); height: auto; min-height: 22px; white-space: normal; background: var(--bg-field-edit); border-color: var(--accent); color: var(--accent-strong); cursor: crosshair; }
+      .krow .add { padding: 0 4px; color: var(--text-dim); }
+      .krow .none { color: var(--text-faint); }
+      .krow.fixed { opacity: 0.4; }
+      .krow.fixed .chords { color: var(--text-dim); }
+      .krow .lines { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 2px; }
+      .krow .lines:empty { display: none; }
+      .line { padding-left: 8px; border-left: 2px solid var(--line); color: var(--text-dim); }
+      .line.clash { border-left-color: var(--warning); color: var(--text); }
+      .line.refused { border-left-color: var(--problem); color: var(--text); }
+      .empty { color: var(--text-dim); padding: 8px 0; }
+
+      #status { grid-column: 1 / -1; min-height: 22px; display: flex; align-items: center; gap: 8px; padding: 0 8px; background: var(--bg-panel); border-top: 1px solid var(--line); }
+      #status:empty { visibility: hidden; }
+      #status .glyph { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--problem); }
+    </style>
+  </head>
+  <body>
+    <nav id="sections" role="tablist" aria-orientation="vertical"></nav>
+    <main id="panel"></main>
+    <footer id="status" role="status" aria-live="polite"></footer>
+    <script type="module" src="./src/prefs/prefs.ts"></script>
+  </body>
+</html>

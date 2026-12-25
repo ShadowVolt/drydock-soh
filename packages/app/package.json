@@ -1,0 +1,44 @@
+{
+  "name": "@drydock-soh/app",
+  "productName": "Drydock",
+  "version": "1.0.0-beta.3",
+  "private": true,
+  "description": "Drydock's desktop app: an Electron window over the core library, one design per tab.",
+  "type": "module",
+  "license": "MIT",
+  "author": "ShadowVolt",
+  "main": "dist/main/main.js",
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && vite build -c vite.worker.config.ts --mode doc-worker && vite build -c vite.worker.config.ts --mode check-worker && vite build -c vite.main.config.ts && vite build -c vite.preload.config.ts --mode preload && vite build -c vite.preload.config.ts --mode prefs-preload && vite build -c vite.preload.config.ts --mode shell-preload && vite build -c vite.preload.config.ts --mode about-preload && vite build -c vite.preload.config.ts --mode reader-preload && vite build -c vite.preload.config.ts --mode claude-preload && node scripts/check-preloads.mjs && vite build -c vite.renderer.config.ts && node -e \"require('node:fs').cpSync('launcher', 'dist/launcher', { recursive: true })\" && node -e \"const fs = require('node:fs'); fs.mkdirSync('dist/icon', { recursive: true }); fs.copyFileSync('build/icon/icon.ico', 'dist/icon/icon.ico'); fs.copyFileSync('build/icon/png/256x256.png', 'dist/icon/icon.png')\" && tsx scripts/build-launcher.ts && tsx scripts/third-party-notices.ts",
+    "start": "npm run build && electron .",
+    "test": "node ../../tools/vitest-low.mjs fast",
+    "test:smoke": "vitest run --config vitest.smoke.config.ts",
+    "typecheck": "tsc --noEmit",
+    "dist:win": "npm run build && electron-builder --win --x64 --publish never && node -e \"require('node:fs').copyFileSync('dist/mcpb/Drydock.mcpb', 'release/Drydock.mcpb')\"",
+    "dist:linux": "npm run build && electron-builder --linux --x64 --publish never",
+    "dist:linux:appimage": "npm run build && electron-builder --linux AppImage --x64 --publish never",
+    "release:files": "node scripts/release.mjs",
+    "icon": "electron build/icon/render.cjs"
+  },
+  "dependencies": {
+    "node-pty": "1.1.0"
+  },
+  "devDependencies": {
+    "@drydock-soh/core-rs": "0.1.0",
+    "@drydock-soh/mcp": "0.1.0",
+    "@drydock-soh/tools": "0.1.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@types/node": "^22.0.0",
+    "@types/three": "0.187.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "electron": "45.3.4",
+    "electron-builder": "26.18.1",
+    "playwright": "1.65.1",
+    "three": "0.187.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // The tests read zlib.wasm with node:fs; the source uses only the WebAssembly global.
+    "types": ["node"]
+  },
+  "include": ["src", "test", "vitest.config.ts"]
+}

@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: MIT
+// The look Form (shared/display-state.ts `shading: 'form'`): one gray for everything, light from the upper left that goes with the eye, and a dark line where
+// the surface bends by more than 32 degrees. display-modes.ts asks here for the parts' material and their lines; the tool preview and the loft's draw in it too
+// while it is on, each with materials of its own, as each is clipped by planes of its own.
+//
+// The gray is lit by the corners' stored normals, as the game lights them, so a side that is shaded round looks round. The lines go by the triangles alone.
+//
+// Prior art: matcap and clay shading, whose light goes with the eye, and Blender's cavity and outline options of its Solid shading.
+import * as THREE from 'three';
+import { channels, VIEW_ALPHA, VIEW_COLOURS } from '../theme';
+
+/** A line stands where two faces turn away from each other by more than this. */
+export const BEND_DEG = 32;
+
+const f = (n: number): string => n.toFixed(4);
+/** The way to a light from what it falls on, in the eye's own directions: x right, y up, z toward the eye. */
+const toward = (...way: [number, number, number]): string => {
+  const l = Math.hypot(...way);
+  return `vec3( ${way.map((v) => f(v / l)).join(', ')} )`;
+};
+
+const VERTEX = `
+#include <common>
+#include <clipping_planes_pars_vertex>
+varying vec3 vFormWay;
+varying vec3 vFormAt;
+varying vec3 vFormToward;
+varying float vFormUp;
+void main() {
+	#include <begin_vertex>
+	#include <project_vertex>
+	#include <clipping_planes_vertex>
+	vFormWay = normalMatrix * normal;
+	vFormAt = mvPosition.xyz;
+	vFormToward = projectionMatrix[ 3 ][ 3 ] == 1.0 ? vec3( 0.0, 0.0, 1.0 ) : - mvPosition.xyz;
+	vFormUp = ( modelMatrix * vec4( normal, 0.0 ) ).z;
+}`;
+/**
+ * A key light from the upper left, a weaker one from the right, a little more on what looks up, and a soft shine. In stored values, as the page's colors
+ * are. A corner without a normal takes its triangle's; the back of a face, which only X-Ray shows, is lit as a front would be.
+ */
+const FRAGMENT = `
+#include <common>
+#include <clipping_planes_pars_fragment>
+uniform float opacity;
+varying vec3 vFormWay;
+varying vec3 vFormAt;
+varying vec3 vFormToward;
+varying float vFormUp;
+const vec3 FORM_KEY = ${toward(-0.45, 0.62, 0.64)};
+const vec3 FORM_FILL = ${toward(0.8, 0.1, 0.35)};
+void main() {
+	#include <clipping_planes_fragment>
+	float formLong = length( vFormWay );
+	vec3 n = formLong > 1e-6 ? vFormWay / formLong * ( gl_FrontFacing ? 1.0 : - 1.0 ) : normalize( cross( dFdx( vFormAt ), dFdy( vFormAt ) ) );
+	float shine = pow( max( 0.0, dot( reflect( - FORM_KEY, n ), normalize( vFormToward ) ) ), 24.0 );
+	float lit = 0.2 + 0.62 * max( 0.0, dot( n, FORM_KEY ) ) + 0.18 * max( 0.0, dot( n, FORM_FILL ) ) + 0.1 * ( clamp( vFormUp, - 1.0, 1.0 ) * 0.5 + 0.5 );
+	gl_FragColor = sRGBTransferEOTF( vec4( min( vec3( ${channels(VIEW_COLOURS.formGray)} ) * lit + 0.09 * shine, 1.0 ), opacity ) );
+	#include <colorspace_fragment>
+}`;
+
+/** The gray. A class, so that a copy (one texture alone) keeps what it does: three gives a shader of one's own no opacity by itself. */
+class FormMaterial extends THREE.ShaderMaterial {
+  constructor() {
+    // A little behind its own place, so that the lines on it win.
+    super({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { opacity: { value: 1 } }, clipping: true, toneMapped: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  }
+
+  override onBeforeRender(): void {
+    this.uniforms.opacity!.value = this.opacity;
+  }
+}
+
+/** The one material all parts have in this look, `through` for X-Ray's see-through one. Each who draws in it makes its own, and disposes it. */
+export function formMaterial(through = false): THREE.Material {
+  const m = new FormMaterial();
+  if (!through) return m;
+  m.side = THREE.DoubleSide;
+  m.forceSinglePass = true; // as X-Ray's copies of the looks (display-modes.ts)
+  m.transparent = true;
+  m.opacity = VIEW_ALPHA.xray;
+  m.depthWrite = false;
+  return m;
+}
+
+/** What the lines are drawn with. */
+export function bendMaterial(): THREE.LineBasicMaterial {
+  return new THREE.LineBasicMaterial({ color: VIEW_COLOURS.formLine, transparent: true, opacity: VIEW_ALPHA.formLine, depthWrite: false });
+}
+
+/**
+ * The lines of a part where it bends, for its drawn geometry (three corners a triangle, no index): pairs of its corners over its own position buffer, so
+ * that they go along when its corners are dragged. An edge that only one triangle has is a line too, as the skin ends there. `leaves`: the looks, by the
+ * groups' material index, that aren't drawn.
+ *
+ * The buffer stays the part's: who frees the lines and not the part gives them a copy of it first, or takes the attribute out.
+ */
+export function bendLines(g: THREE.BufferGeometry, leaves: (look: number) => boolean = () => false): THREE.BufferGeometry {
+  const at = g.getAttribute('position') as THREE.BufferAttribute;
+  const runs = g.groups.length ? g.groups.filter((x) => !leaves(x.materialIndex ?? 0)) : [{ start: 0, count: at.count }];
+  return new THREE.BufferGeometry().setAttribute('position', at).setIndex(new THREE.BufferAttribute(bendIndex(at.array, runs), 1));
+}
+
+/** Corners nearer than about this are one, in parts of a foot: 0.3 mm. */
+const GRID = 1024;
+/** A triangle lower than this, in feet, has no surface to speak of: its way is what rounding left of it. */
+const SLIVER_FT = 2e-4;
+
+/** The corners of `at` that are in one place, by the first of them, for the corners in `runs`; the others have no meaning. */
+function welded(at: ArrayLike<number>, runs: readonly { readonly start: number; readonly count: number }[]): Int32Array {
+  const first = new Int32Array(at.length / 3);
+  let size = 16;
+  while (size < 2 * first.length) size *= 2;
+  const table = new Int32Array(size).fill(-1);
+  const cell = Int32Array.from(at, (v) => Math.round(v * GRID));
+  for (const r of runs) {
+    for (let v = r.start; v < r.start + r.count; v++) {
+      const x = cell[3 * v]!, y = cell[3 * v + 1]!, z = cell[3 * v + 2]!;
+      let h = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791);
+      h = (h ^ (h >>> 15)) & (size - 1);
+      for (;;) {
+        const w = table[h]!;
+        if (w < 0) table[h] = v;
+        else if (cell[3 * w] !== x || cell[3 * w + 1] !== y || cell[3 * w + 2] !== z) {
+          h = (h + 1) & (size - 1);
+          continue;
+        }
+        first[v] = table[h]!;
+        break;
+      }
+    }
+  }
+  return first;
+}
+
+/** The edges where the triangles in `runs` bend, two corners each. In flat arrays: a big part has some hundred thousand edges, and a drag asks at every move. */
+function bendIndex(at: ArrayLike<number>, runs: readonly { readonly start: number; readonly count: number }[]): Uint32Array {
+  const corners = at.length / 3;
+  const place = welded(at, runs);
+  /** Each triangle's way, of length 1, or 0 for one without a surface. */
+  const way = new Float32Array(corners);
+  // A side of a triangle goes from its corner v to the next, and is known by v. Each edge is kept at its lower place: its other end, the next edge from
+  // the same place, and its last side; each side has the one before it on the same edge.
+  const edgeAt = new Int32Array(corners).fill(-1);
+  const end = new Int32Array(corners), nextEdge = new Int32Array(corners), last = new Int32Array(corners), before = new Int32Array(corners);
+  let edges = 0;
+  const after = (v: number): number => (v % 3 === 2 ? v - 2 : v + 1);
+  for (const r of runs) {
+    for (let v = r.start; v + 2 < r.start + r.count; v += 3) {
+      const o = 3 * v;
+      const ax = at[o + 3]! - at[o]!, ay = at[o + 4]! - at[o + 1]!, az = at[o + 5]! - at[o + 2]!;
+      const bx = at[o + 6]! - at[o]!, by = at[o + 7]! - at[o + 1]!, bz = at[o + 8]! - at[o + 2]!;
+      const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
+      const l = Math.hypot(x, y, z);
+      if (l > SLIVER_FT * Math.max(Math.hypot(ax, ay, az), Math.hypot(bx, by, bz))) {
+        way[v] = x / l;
+        way[v + 1] = y / l;
+        way[v + 2] = z / l;
+      }
+      if (place[v] === place[v + 1] || place[v + 1] === place[v + 2] || place[v + 2] === place[v]) continue;
+      for (let s = v; s < v + 3; s++) {
+        const p = place[s]!, q = place[after(s)]!;
+        const lo = Math.min(p, q), hi = Math.max(p, q);
+        let e = edgeAt[lo]!;
+        while (e >= 0 && end[e] !== hi) e = nextEdge[e]!;
+        if (e < 0) {
+          e = edges++;
+          end[e] = hi;
+          nextEdge[e] = edgeAt[lo]!;
+          edgeAt[lo] = e;
+          last[e] = -1;
+        }
+        before[s] = last[e]!;
+        last[e] = s;
+      }
+    }
+  }
+  const most = Math.cos((BEND_DEG * Math.PI) / 180);
+  const isNone = (v: number): boolean => way[v] === 0 && way[v + 1] === 0 && way[v + 2] === 0;
+  /** How far the triangles of two sides look the same way; 1 where one of them has no surface, as it says nothing of a bend. */
+  const alike = (s: number, t: number): number => {
+    const a = s - (s % 3), b = t - (t % 3);
+    const d = way[a]! * way[b]! + way[a + 1]! * way[b + 1]! + way[a + 2]! * way[b + 2]!;
+    return d === 0 && (isNone(a) || isNone(b)) ? 1 : d;
+  };
+  const bends = (s: number): boolean => {
+    const t = before[s]!;
+    if (t < 0) return true;
+    if (before[t]! < 0) return alike(s, t) < most;
+    // More than two: a sheet with a front and a back has four at each edge, and is as flat as one.
+    for (let a = s; a >= 0; a = before[a]!) for (let b = before[a]!; b >= 0; b = before[b]!) if (Math.abs(alike(a, b)) < most) return true;
+    return false;
+  };
+  const out = new Uint32Array(2 * edges);
+  let n = 0;
+  for (let e = 0; e < edges; e++) {
+    const s = last[e]!;
+    if (!bends(s)) continue;
+    out[n++] = s;
+    out[n++] = after(s);
+  }
+  return out.slice(0, n);
+}

@@ -1,0 +1,2176 @@
+// SPDX-License-Identifier: MIT
+//! The hull tools as edits (build/hull/edits.ts): each finds its part, runs its tool on the part's faces, holds the result to
+//! the most triangles a design may have, and says in notes what it did.
+
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
+
+pub(crate) use crate::geometry::rasterise::part_faces as own_mesh;
+use crate::build::body::tools::{in_ship, OnNet, Tool};
+use crate::build::fresh_look::{all_plain, is_plain, on_hull_material, HULL_SLOT};
+use crate::build::hull::array::{checked_array, clear_negative_zero, meeting_copies, ArraySpec, ArraySpecLine, ArraySpecRadial, CheckedArray};
+use crate::build::hull::bevel::bevel_as;
+use crate::build::hull::bevel::common::{BevelOptions, BevelOptionsProfile};
+use crate::build::hull::bevel::select::EdgeSelector;
+use crate::build::hull::boolean::{boolean_joined, BooleanMode, BooleanOptions, BooleanOptionsNewFaces, THIN_FLOOR_FT};
+use crate::build::hull::bridge::{bridge_faces, BridgeEndFaces, BridgeOptions};
+use crate::build::hull::decimate::{check_decimate_options, decimate_meshes, split_share, surface_distance, target_count, DecimateMeshesOpts, DecimatePlan, DecimatePlanForm, DecimateStop};
+use crate::build::hull::deform::{deform_faces, read_deform, DeformRange, DeformSpec, DeformSpecTaperScale};
+use crate::build::hull::delete::delete_faces;
+use crate::build::hull::dissolve::{dissolve_faces, DissolvedForm};
+use crate::build::hull::elements::MeshElements;
+use crate::build::hull::extrude_edges::{extrude_edges_as, ExtrudeEdgesOptions, EXTRUDE_FIN_NOTE};
+use crate::build::hull::faces::faces_of;
+use crate::build::hull::fillet::{fillet_faces, fillet_floor};
+use crate::build::hull::fillet_trim::{read_fillet_options, FilletOptions};
+use crate::build::hull::forms::{loft_as_form, open_notes};
+use crate::build::hull::frames::{point_text, Frame};
+use crate::build::hull::inset::{inset_as, InsetOptions, InsetOptionsMode};
+use crate::build::hull::hints::builds_hint;
+use crate::build::hull::kernel::{closest_on_tri, mesh_faces, snap_text, to_mesh, HullMesh, Tri, TriGrid, SNAP_FT};
+use crate::build::hull::loft::{section_loft, LoftCommon, LoftForm, LoftFrame, SectionLoftSpec};
+use crate::build::hull::loop_cut::{loop_cut_as, LoopCutOptions};
+use crate::build::hull::merge::{merge_by_distance_faces, merge_distance_options, merge_options, merge_points_faces, none_closer_short, none_closer_text, MergeAt, MergeResult};
+use crate::build::hull::merge_flat::{merge_flat_touched, MergeFlatOptions};
+use crate::build::hull::move_elements::{move_elements_faces, move_options, MoveElementsFacesResult, MoveOptions};
+use crate::build::hull::plate_patch::{plate_sizes, PlateSpec};
+use crate::build::hull::plates::{host_probe, plan_plate, plate_notes, shell_of, MAX_PLATES};
+use crate::build::hull::profiles::{read_profile, ProfileSpec};
+use crate::build::hull::push_pull::{metres, push_pull_as, settled, tri_of, PushPullOptions, FT_TO_M};
+use crate::build::hull::quads::quad_pairs;
+use crate::build::hull::select::{edge_resolver, resolve_faces, EdgeRef, EdgeResolver, FaceSelector};
+use crate::build::hull::shell::{shell_faces, ShellOptions, ShellOptionsSide};
+use crate::build::hull::slice::{json_text, slice_as, Plane, SliceOptions};
+use crate::build::hull::subdivide::{check_subdivide_budget, levels_text, subdivide_counts, subdivide_mesh_faces, subdivide_options, subdivided_total, BudgetPart, Checked, SubdivideOptions};
+use crate::build::hull::symmetry::{check_symmetry, crossing_of, plane_text, side_text, symmetrize_faces, Symmetry, SymmetrySpec};
+use crate::build::hull::welded_view::welded_view;
+use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
+use crate::build::rooms::InTurnResult;
+use crate::build::shapes::mirror;
+use crate::build::tiles_kept::{tiles_kept, Went};
+use crate::checks::data::MAX_MEMORY_BYTES;
+use crate::checks::memory::estimate_memory_usage;
+use crate::checks::report::box_of_faces;
+use crate::companion::links::{link_copies, linkable};
+use crate::companion::placed_props::{placed_link_refusal, placed_of};
+use crate::companion::Companion;
+use crate::checks::triangle_budget::{max_shape_triangles, over_budget, over_game_limit_note, triangles};
+use crate::format::errors::SohError;
+use crate::format::geometry::decode_face_attr;
+use crate::format::part_types::{BARRIER, HULL, HULL_VOID, MESH, ROOM, ROOM_VOID};
+use crate::format::parts::{Part, PartBody, PartId};
+use crate::interior::cuts::{same_face, with_walls_whole};
+use crate::companion::drawings::{drawing_of, with_drawing};
+use crate::given::{plural, AxisOrDirection, Twin, TypeOrName};
+use crate::js::jsmath::{hypot3, pow};
+use crate::js::jsnum::{js_max, js_min, js_round, js_sign, parse_js_number, to_fixed, to_js_string, to_locale_en_us, to_precision};
+use crate::js::json::Map;
+use crate::js::map::{JsMap, JsSet};
+use crate::mesh::{Mesh, MeshBuilder};
+use crate::model::args::{cutter_faces, FromValue};
+use crate::model::body_common::describe_part;
+use crate::model::change::{ChangeEvent, NoteWarning};
+use crate::model::commands::{add_part, copy_part_as, delete_part, duplicate_part, max_new_part_id, max_parts, mesh_of_faces, motions_by_place, motions_with_reseats, patch_faces, replace_geometry, AttrPatch, ReplaceGeometryOpts};
+use crate::model::edit::{Cx, Made, Op, State};
+use crate::model::hull_motion::{HullMotion, MadeFrom};
+use crate::model::mat4::Mat4;
+use crate::model::names::{check_names, check_options};
+use crate::format::build::next_part_id;
+use crate::format::design::Design;
+use crate::model::symmetry_follow::copy_symmetry;
+use crate::model::transform::can_transform;
+use crate::planned::Makers;
+use crate::texture::continue_uv::{continue_uv_on, made_off_surface, ContinueUVOnO};
+use crate::vec3::{cross, distance_hypot, dot, sub, Bounds, Moved, Vec3};
+use crate::wire::Value;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+
+/// Adds the edits this file brings.
+pub fn register(makers: &mut Makers) {
+    makers.add("addSectionLoft", |a, _| Ok(Arc::new(AddSectionLoft { spec: a.typed(0, "spec")?, opts: a.typed_or_default(1, "can't loft a hull section")? })));
+    makers.add("slicePart", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't slice part {id}");
+        Ok(Arc::new(SlicePart { id, plane: a.typed(1, &what)?, opts: a.typed_or_default(2, &what)? }))
+    });
+    makers.add("cutPart", |a, budget| {
+        let id = a.id(0)?;
+        let what = format!("can't cut part {id}");
+        let given = a.value(1)?.unwrap_or(Value::Undef);
+        let faces = cutter_faces(&given, budget)?;
+        let opts = a.typed(2, &what)?;
+        let cutter = match faces {
+            Some(faces) => CutterSpec::Faces { faces },
+            None => CutterSpec::from_value(&given, &what)?,
+        };
+        Ok(Arc::new(CutPart { id, cutter, opts }))
+    });
+    makers.add("addPlates", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't add plates on part {id}");
+        // The options before the plates, so the one of two mistakes named is the one the original names.
+        let opts = a.typed_or_default(2, &what)?;
+        Ok(Arc::new(AddPlates { host: id, plates: read_plates(a.value(1)?.as_ref(), &what)?, opts }))
+    });
+    makers.add("loopCut", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't loop cut part {id}");
+        Ok(Arc::new(LoopCut { id, edge: a.typed(1, &what)?, opts: a.typed_or_default(2, &what)? }))
+    });
+    makers.add("pushPull", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't push or pull part {id}");
+        Ok(Arc::new(PushPull { id, region: a.typed(1, &what)?, opts: a.typed(2, &what)? }))
+    });
+    makers.add("inset", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't inset part {id}");
+        Ok(Arc::new(Inset { id, region: a.typed(1, &what)?, opts: a.typed(2, &what)? }))
+    });
+    makers.add("subdivideParts", |a, _| {
+        let ids = a.ids(0)?;
+        let what = format!("can't subdivide {}", named(&once(&ids)));
+        let opts = a.value(1)?.unwrap_or(Value::Undef);
+        let checked = subdivide_options(&opts, &what)?;
+        let opts = if opts == Value::Undef { SubdivideOptions::default() } else { SubdivideOptions::from_value(&opts, &what)? };
+        Ok(Arc::new(SubdivideParts { ids, opts, checked }))
+    });
+    makers.add("bevelEdges", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't bevel part {id}");
+        Ok(Arc::new(BevelEdges { id, edges: a.typed(1, &what)?, opts: a.typed(2, &what)? }))
+    });
+    makers.add("filletParts", |a, _| {
+        let (one, two) = (a.id(0)?, a.id(1)?);
+        let opts = read_fillet_options(&a.value(2)?.unwrap_or(Value::Undef), &format!("can't fillet parts {one} and {two}"))?;
+        Ok(Arc::new(FilletParts { a: one, b: two, opts }))
+    });
+    makers.add("bridge", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't bridge part {id}");
+        let end_a: BridgeEnd = a.typed(1, &format!("{what}: endA"))?;
+        end_a_is_ours(id, &end_a)?;
+        Ok(Arc::new(Bridge { id, end_a, end_b: a.typed(2, &format!("{what}: endB"))?, opts: a.typed_or_default(3, &what)? }))
+    });
+    makers.add("symmetrizePart", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't symmetrize part {id}");
+        let sym = a.value(1)?.unwrap_or(Value::Undef);
+        Ok(Arc::new(SymmetrizePart { id, s: check_symmetry(&sym, &what)?, sym: SymmetrySpec::from_value(&sym, &what)? }))
+    });
+    makers.add("arrayPart", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't array part {id}");
+        let opts = a.typed_or_default(2, &what)?;
+        Ok(Arc::new(ArrayPart { id, spec: a.typed(1, &what)?, opts }))
+    });
+    makers.add("deformPart", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't deform part {id}");
+        let (deform, range) = (a.value(1)?.unwrap_or(Value::Undef), a.value(2)?.unwrap_or(Value::Undef));
+        let (deform, range) = read_deform(&deform, &range, &what)?;
+        Ok(Arc::new(DeformPart { id, deform, range }))
+    });
+    makers.add("decimateParts", |a, _| {
+        let ids = a.ids(0)?;
+        let what = format!("can't decimate {}", named(&once(&ids)));
+        let opts = a.value(1)?.unwrap_or(Value::Undef);
+        let plan = check_decimate_options(&opts, &what, Some(&["keepJoins"]))?;
+        let keep = if let Value::Obj(o) = &opts { given(o, "keepJoins") } else { None };
+        let keep_joins = match keep {
+            None => true,
+            Some(Value::Bool(b)) => *b,
+            v => return Err(SohError::new(format!("{what}: keepJoins must be true or false, got {}", json_text(v)))),
+        };
+        Ok(Arc::new(DecimateParts { ids, plan, keep_joins }))
+    });
+    makers.add("shellPart", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't shell part {id}");
+        Ok(Arc::new(ShellPart { id, opts: a.typed(1, &what)? }))
+    });
+    makers.add("moveElements", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't move points of part {id}");
+        let elements = a.typed(1, &what)?;
+        let matrix = a.matrix(2)?;
+        super::move_elements::check_affine(&Value::List(matrix.iter().map(|x| Value::Num(*x)).collect()), &what)?;
+        Ok(Arc::new(MoveElements { id, elements, matrix, opts: move_options(&a.value(3)?.unwrap_or(Value::Undef), &what)? }))
+    });
+    makers.add("mergePoints", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't merge points of part {id}");
+        Ok(Arc::new(MergePoints { id, elements: a.typed(1, &what)?, opts: a.typed(2, &what)? }))
+    });
+    makers.add("mergeByDistance", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't merge by distance in part {id}");
+        Ok(Arc::new(MergeByDistance { id, opts: a.typed(1, &what)? }))
+    });
+    makers.add("dissolve", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't dissolve in part {id}");
+        Ok(Arc::new(Dissolve { id, elements: a.typed(1, &what)? }))
+    });
+    makers.add("deleteElements", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't delete in part {id}");
+        Ok(Arc::new(DeleteElements { id, elements: a.typed(1, &what)? }))
+    });
+    makers.add("extrudeEdges", |a, _| {
+        let id = a.id(0)?;
+        let what = format!("can't extrude edges of part {id}");
+        Ok(Arc::new(ExtrudeEdges { id, elements: a.typed(1, &what)?, opts: a.typed(2, &what)? }))
+    });
+}
+
+/// What a part made by a hull edit is, and where it goes.
+#[derive(Clone, Default)]
+pub struct HullPartOptions {
+    /// 'Hull' (the default), which blocks walking and holds the ship's volume, or 'Mesh', which does neither.
+    pub ty: Option<HullPartOptionsType>,
+    /// The new part's group name.
+    pub group: Option<String>,
+    /// A Hull or Mesh part whose faces the result takes, in place of a new part; it keeps its id, type and group.
+    pub replace: Option<PartId>,
+}
+
+named! {
+    /// The type of a part made by a hull edit.
+    pub enum HullPartOptionsType {
+        Hull = "Hull",
+        Mesh = "Mesh",
+    }
+}
+
+/// What a cut cuts with: faces (a closed solid; the api builds them from `{ shapes }` for a caller with only JSON), a Hull or Mesh part of the design, or a section `profile` on `frame` made into a prism square to the frame, running ...
+#[derive(Clone)]
+pub enum CutterSpec {
+    Faces { faces: Arc<Mesh> },
+    Part { part: PartId },
+    ProfileFrame { profile: ProfileSpec, frame: Frame, depth: f64, standoff: Option<f64> },
+}
+
+/// How cutPart cuts.
+#[derive(Clone)]
+pub struct CutOptions {
+    pub mode: CutOptionsMode,
+    pub face_attributes: Option<AttrPatch>,
+    pub keep_cutter: Option<bool>,
+    pub merge_flat: Option<CutOptionsMergeFlat>,
+}
+
+named! {
+    /// What a cut leaves.
+    pub enum CutOptionsMode {
+        Pocket = "pocket",
+        Hole = "hole",
+        Intersect = "intersect",
+        Union = "union",
+    }
+}
+
+/// How cutPart cuts.
+#[derive(Clone)]
+pub enum CutOptionsMergeFlat {
+    Flag(bool),
+    MaxDeg { max_deg: f64 },
+}
+
+/// Where addPlates puts the plates, and how their faces look.
+#[derive(Clone, Default)]
+pub struct PlatesOptions {
+    pub into: Option<PartId>,
+    pub group: Option<String>,
+    pub face_attributes: Option<AttrPatch>,
+}
+
+/// One end of a bridge, as the edit takes it: faces of a part that a FaceSelector picks (removed, the boundary of them the end's loop), or the opening through an edge (EdgeRef); on part `part`, or on the part being edited when left ...
+#[derive(Clone)]
+pub enum BridgeEnd {
+    Region { part: Option<PartId>, region: FaceSelector },
+    Opening { part: Option<PartId>, opening: EdgeRef },
+}
+
+#[derive(Clone, Default)]
+pub struct ArrayPartOpts {
+    pub into: Option<ArrayPartOptsInto>,
+    pub linked: Option<bool>,
+}
+
+named! {
+    pub enum ArrayPartOptsInto {
+        Parts = "parts",
+        Same = "same",
+    }
+}
+
+#[derive(Clone)]
+pub struct MergePointsOpts {
+    pub at: MergeAt,
+}
+
+#[derive(Clone)]
+pub struct MergeByDistanceOpts {
+    pub distance_ft: f64,
+    pub elements: Option<MeshElements>,
+}
+
+// ------------------------------------------------------------------ what the edits share
+
+fn tris(m: &Mesh) -> f64 {
+    (m.corners_len() / 3) as f64
+}
+
+fn count(n: f64, one: &str) -> String {
+    plural(n, one, &format!("{one}s"))
+}
+
+/// "1, 3 and 8".
+fn and_list<T: ToString>(xs: &[T]) -> String {
+    let xs: Vec<String> = xs.iter().map(T::to_string).collect();
+    match xs.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => xs.concat(),
+    }
+}
+
+/// A point by its numbers, to find that very point; -0 is 0.
+fn key(p: &Vec3) -> [u64; 3] {
+    p.map(|x| (x + 0.0).to_bits())
+}
+
+fn pairs(moved: &[Moved]) -> Vec<[Vec3; 2]> {
+    moved.iter().map(|m| [m.from, m.to]).collect()
+}
+
+/// The faces of a Hull or Mesh part; None for any other.
+fn hull_mesh(p: &Part) -> Option<&Arc<Mesh>> {
+    own_mesh(p).filter(|_| p.ty == HULL || p.ty == MESH)
+}
+
+/// The faces of the part the game holds under `id`, a Hull or Mesh part, or one of a room's: its walls, a void or a barrier. Anything else is
+/// refused, naming it. `what` begins the refusal. (The TypeScript core takes Hull and Mesh parts alone. Its words stay for a part both
+/// refuse, so that a known difference is a part taken here, never a sentence; they can name the others once that core is gone.)
+pub(crate) fn editable_part<'d>(d: &'d Arc<Design>, id: PartId, what: &str) -> Result<&'d Arc<Mesh>, SohError> {
+    let Some(p) = d.parts.held(id) else { return Err(SohError::new(format!("{what}: there is no part {id} in this design"))) };
+    let ours = [HULL, MESH, ROOM, ROOM_VOID, HULL_VOID, BARRIER].contains(&p.ty);
+    own_mesh(p).filter(|_| ours).ok_or_else(|| SohError::new(format!("{what}: {} isn't a Hull or Mesh part; only Hull and Mesh parts can be changed by the hull tools", describe_part(p))))
+}
+
+/// The triangles of the design's parts, but for some of them.
+fn others(d: &Design, but: &[PartId]) -> f64 {
+    d.parts.iter().filter(|p| !but.contains(&p.id)).filter_map(|p| own_mesh(p)).fold(0.0, |n, m| n + tris(m))
+}
+
+/// Refuses an edit that turns `before` triangles into `after` where the design then has too many; one that adds none always goes.
+pub(crate) fn check_grown(d: &Design, before: f64, after: f64, what: &str, edit: &str) -> Result<(), SohError> {
+    if after > before {
+        let total = others(d, &[]) + (after - before);
+        if total > max_shape_triangles() {
+            return Err(over_budget(what, &format!("{edit} would leave the design with {}", triangles(total)), None, None));
+        }
+    }
+    Ok(())
+}
+
+fn no_faces() -> Arc<Mesh> {
+    MeshBuilder::new(0, 0).finish(None)
+}
+
+/// Meshes one after the other.
+fn joined(parts: &[Arc<Mesh>]) -> Arc<Mesh> {
+    let mut b = MeshBuilder::new(parts.iter().map(|m| m.corners_len() / 3).sum(), parts.iter().map(|m| m.faces() as usize).sum());
+    for m in parts {
+        b.copy_faces(m, 0..m.faces());
+    }
+    b.finish(None)
+}
+
+/// The numbers of the faces these stored faces are of (FACES.md), ascending, each once: a note names and counts those.
+fn whole_numbers<'f>(m: &Arc<Mesh>, stored: impl IntoIterator<Item = &'f u32>) -> Vec<u32> {
+    let faces = faces_of(welded_view(m));
+    let mut out: Vec<u32> = stored.into_iter().map(|f| faces.of(*f).map_or(*f, |x| x.number)).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The faces of `out` that aren't among `given`, every value the same: those a cut made or rebuilt.
+fn new_faces_of(given: &Mesh, out: &Mesh) -> JsSet<u32> {
+    let first = |m: &Mesh, f: u32| key(m.shape.pos.view().at(m.corners(f).start));
+    let mut at: HashMap<[u64; 3], Vec<u32>> = HashMap::new();
+    for f in 0..given.faces() {
+        at.entry(first(given, f)).or_default().push(f);
+    }
+    let same = |f: u32, g: u32| {
+        let (a, b) = (out.corners(f), given.corners(g));
+        a.len() == b.len()
+            && out.kind(f) == given.kind(g)
+            && out.attr(f) == given.attr(g)
+            && out.shape.pos.same_run(a.clone(), &given.shape.pos, b.start)
+            && out.nrm.same_run(a.clone(), &given.nrm, b.start)
+            && a.zip(b).all(|(x, y)| out.uv.at(x) == given.uv.at(y) && out.trailer(x) == given.trailer(y))
+    };
+    (0..out.faces()).filter(|f| !at.get(&first(out, *f)).is_some_and(|l| l.iter().any(|g| same(*f, *g)))).collect()
+}
+
+/// The edit that leaves `design`, with its notes and how it moved the hull.
+pub(super) fn made<'a>(before: &State, design: Arc<Design>, told: ChangeEvent, notes: Vec<String>, own: Vec<HullMotion>) -> Made<'a> {
+    let motions = motions_with_reseats(before.design(), &design, own);
+    Made::new(design, told.with_notes(notes)).moving(motions)
+}
+
+/// Part `id` with `faces` in place of its own.
+pub(crate) fn replaced<'a>(before: &State, id: PartId, faces: &Arc<Mesh>, notes: Vec<String>) -> Result<Made<'a>, SohError> {
+    replaced_moving(before, id, faces, notes, vec![], vec![])
+}
+
+pub(super) fn replaced_moving<'a>(before: &State, id: PartId, faces: &Arc<Mesh>, notes: Vec<String>, warnings: Vec<NoteWarning>, own: Vec<HullMotion>) -> Result<Made<'a>, SohError> {
+    let (design, mut told) = replace_geometry(before.design(), id, faces, &ReplaceGeometryOpts::default())?;
+    told.warnings.extend(warnings);
+    Ok(made(before, design, told, notes, own))
+}
+
+/// The same, and part `gone` deleted where there is one.
+fn replaced_and_deleted<'a>(before: &State, id: PartId, faces: &Arc<Mesh>, gone: Option<PartId>, notes: Vec<String>) -> Result<Made<'a>, SohError> {
+    let mut r = InTurnResult::start(before.design()).step(|d| replace_geometry(d, id, faces, &ReplaceGeometryOpts::default()))?;
+    if let Some(gone) = gone {
+        r = r.step(|d| delete_part(d, gone))?;
+    }
+    Ok(made(before, r.design, r.change, notes, vec![]))
+}
+
+/// `faces` as a new part.
+fn added<'a>(before: &State, ty: &str, faces: Arc<Mesh>, group: Option<String>, notes: Vec<String>) -> Result<Made<'a>, SohError> {
+    let d = before.design();
+    let part = new_part(d, &TypeOrName::Name(ty.into()), &PartGeometry::Faces { faces }, None, &NewPartOptions { group, operator: None })?;
+    let (design, told) = add_part(d, &part)?;
+    Ok(made(before, design, told, notes, vec![]))
+}
+
+/// The prism a profile cutter stands for (see CutterSpec).
+pub(super) fn prism_cutter(profile: &ProfileSpec, frame: &Frame, depth: f64, standoff: f64, what: &str) -> Result<Arc<Mesh>, SohError> {
+    // u × v, the way the prism runs (section_loft checks u and v are unit length and square to each other).
+    let n = cross(&frame.u, &frame.v);
+    let at = |d: f64| LoftFrame { profile: profile.clone(), frame: Frame { origin: [0, 1, 2].map(|k| frame.origin[k] + d * n[k] + 0.0), ..frame.clone() } };
+    section_loft(&SectionLoftSpec { common: LoftCommon::default(), form: LoftForm::Frames(vec![at(-depth), at(standoff)]) }).map_err(|e| SohError::new(format!("{what}: the cutter's profile: {}", e.message)))
+}
+
+fn merge_notes(r: &MergeResult) -> Vec<String> {
+    let mut notes = vec![format!("merged {} into {}", count(f64::from(r.merged), "point"), r.into)];
+    if r.removed != 0.0 {
+        notes.push(format!("removed {}", count(r.removed, "triangle")));
+    }
+    notes
+}
+
+impl BridgeEnd {
+    fn part(&self) -> Option<PartId> {
+        match self {
+            BridgeEnd::Region { part, .. } | BridgeEnd::Opening { part, .. } => *part,
+        }
+    }
+
+    /// The same end where its part's faces have other numbers. None when a face it names is gone. `id`: the part an end without one is on.
+    fn renumbered(&self, before: &Design, now: &Design, id: PartId) -> Option<BridgeEnd> {
+        let BridgeEnd::Region { part, region } = self else { return Some(self.clone()) };
+        let id = part.unwrap_or(id);
+        let (old, new) = (own_mesh(before.parts.held(id)?)?, own_mesh(now.parts.held(id)?)?);
+        let region = match region {
+            FaceSelector::Faces { faces } => {
+                let mut all: Vec<u32> = faces.iter().map(|f| same_face(old, *f, new)).collect::<Option<_>>()?;
+                all.sort_unstable();
+                all.dedup();
+                FaceSelector::Faces { faces: all }
+            }
+            FaceSelector::Seed { seed, max_angle_deg } => FaceSelector::Seed { seed: f64::from(same_face(old, *seed as u32, new)?), max_angle_deg: *max_angle_deg },
+            FaceSelector::LikeBy { like, by } => FaceSelector::LikeBy { like: like.iter().map(|f| same_face(old, *f as u32, new).map(f64::from)).collect::<Option<_>>()?, by: *by },
+            FaceSelector::BoxArea { .. } | FaceSelector::Areas { .. } => region.clone(),
+        };
+        Some(BridgeEnd::Region { part: *part, region })
+    }
+
+    /// The end on `faces` (its part's), face-level: a region's selector resolved on them, or the opening's edge as given.
+    fn on(&self, faces: &Arc<Mesh>, what: &str) -> Result<BridgeEndFaces, SohError> {
+        Ok(match self {
+            BridgeEnd::Opening { opening, .. } => BridgeEndFaces::Opening { opening: opening.clone() },
+            BridgeEnd::Region { region, .. } => {
+                let mut region: Vec<u32> = resolve_faces(&to_mesh(faces), faces, region, what)?.iter().copied().collect();
+                region.sort();
+                BridgeEndFaces::Region { region }
+            }
+        })
+    }
+}
+
+impl Bridge {
+    /// The second part, when the bridge goes to one.
+    fn other(&self) -> Option<PartId> {
+        self.end_b.part().filter(|p| *p != self.id)
+    }
+}
+
+fn grouped(n: f64) -> String {
+    to_locale_en_us(n, 0, 3)
+}
+
+/// Each id once, in the order first given.
+fn once(ids: &[PartId]) -> Vec<PartId> {
+    ids.iter().copied().collect::<JsSet<PartId>>().iter().copied().collect()
+}
+
+/// "part 3", "parts 1, 3 and 8".
+fn named(ids: &[PartId]) -> String {
+    format!("part{} {}", if ids.len() == 1 { "" } else { "s" }, and_list(ids))
+}
+
+impl SubdivideParts {
+    fn list(&self) -> Vec<PartId> {
+        once(&self.ids)
+    }
+}
+
+/// A figure, or none where it can't be worked out; a fault of the call is passed on.
+fn guarded<T>(r: Result<Option<T>, SohError>) -> Result<Option<T>, SohError> {
+    crate::format::errors::guarded(|| r, None)
+}
+
+/// Each of `ids` with its new faces, one after the other.
+fn replace_all(d: &Arc<Design>, ids: &[PartId], faces: &[Arc<Mesh>]) -> Result<InTurnResult, SohError> {
+    ids.iter().zip(faces).try_fold(InTurnResult::start(d), |r, (id, m)| r.step(|d| replace_geometry(d, *id, m, &ReplaceGeometryOpts::default())))
+}
+
+/// Which of `meshes` each crease is for: with one mesh, all of them; with more, an { a, b } crease goes to every mesh that has that edge (refused when none has), and a { near } crease to the mesh whose nearest edge is nearest the point (the first on a tie). `quads` are the meshes' quad_pairs.
+fn creases_by_part(refs: &[EdgeRef], meshes: &[HullMesh], quads: &[JsMap<u32, u32>], what: &str) -> Result<Vec<Vec<EdgeRef>>, SohError> {
+    if meshes.len() == 1 {
+        return Ok(vec![refs.to_vec()]);
+    }
+    let mut out: Vec<Vec<EdgeRef>> = vec![vec![]; meshes.len()];
+    let none = if meshes.len() == 2 { "neither part has" } else { "none of the parts has" };
+    let edges: Vec<EdgeResolver<'_>> = meshes.iter().zip(quads).map(|(m, q)| edge_resolver(m, Some(q))).collect();
+    for r in refs {
+        let found: Vec<(usize, [u32; 2])> = edges.iter().enumerate().filter_map(|(i, x)| x.edge(r, what).ok().map(|e| (i, e))).collect();
+        match r {
+            EdgeRef::Near { near } => {
+                let mut best: Option<(usize, f64)> = None;
+                for (i, e) in found {
+                    let far = to_segment(near, &meshes[i].pos[e[0] as usize], &meshes[i].pos[e[1] as usize]);
+                    if far < best.map_or(f64::INFINITY, |b| b.1) {
+                        best = Some((i, far));
+                    }
+                }
+                let Some((i, _)) = best else { return Err(SohError::new(format!("{what}: {none} an edge to name a crease by"))) };
+                out[i].push(r.clone());
+            }
+            EdgeRef::AB { a, b } => {
+                if found.is_empty() {
+                    return Err(SohError::new(format!("{what}: {none} an edge from {} to {}; give an edge's two corners as they are in one part, or a point by it with {{ near }}", point_text(a), point_text(b))));
+                }
+                found.iter().for_each(|(i, _)| out[*i].push(r.clone()));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The distance from `p` to the segment a-b.
+fn to_segment(p: &Vec3, a: &Vec3, b: &Vec3) -> f64 {
+    let ab = sub(b, a);
+    let l2 = dot(&ab, &ab);
+    let t = if l2 > 0.0 { js_max(0.0, js_min(1.0, dot(&sub(p, a), &ab) / l2)) } else { 0.0 };
+    hypot3(p[0] - a[0] - t * ab[0], p[1] - a[1] - t * ab[1], p[2] - a[2] - t * ab[2])
+}
+
+/// How many of the places a deform leaves coarse a note names.
+const COARSE_PLACES: usize = 3;
+
+/// What a deform is called, and what it did to part `id`.
+fn deformed_text(id: PartId, deform: &DeformSpec) -> (&'static str, String) {
+    let deg = |x: f64| format!("{}°", to_js_string(js_round(x * 10.0) / 10.0 + 0.0));
+    let scale = |x: f64| to_js_string(parse_js_number(&to_precision(x, 3)));
+    match deform {
+        DeformSpec::Taper { taper } => {
+            let to = match taper.scale {
+                DeformSpecTaperScale::Number(k) => scale(k),
+                DeformSpecTaperScale::Pair([u, v]) => format!("[{}, {}]", scale(u), scale(v)),
+            };
+            ("taper", format!("tapered part {id} to {to}"))
+        }
+        DeformSpec::Twist { twist } => ("twist", format!("twisted part {id} {}", deg(twist.angle_deg))),
+        DeformSpec::Bend { bend } => ("bend", format!("bent part {id} {}", deg(bend.angle_deg))),
+    }
+}
+
+/// An array's copies, each `per` faces of `all`.
+fn copies_of(all: &Arc<Mesh>, per: u32) -> Vec<Arc<Mesh>> {
+    (0..all.faces().checked_div(per).unwrap_or(0))
+        .map(|k| {
+            let mut b = MeshBuilder::new(all.corners(k * per).len(), per as usize);
+            b.copy_faces(all, k * per..(k + 1) * per);
+            b.finish(None)
+        })
+        .collect()
+}
+
+/// The most arrays built for one refusal of copies that meet..
+const ARRAY_HINT_TRIES: usize = 16;
+
+/// A longer step, or a smaller count, that keeps an array's copies apart: named only once built.
+fn array_hint(spec: &ArraySpec, a: &CheckedArray, faces: &Arc<Mesh>) -> Option<(String, Value)> {
+    let apart = |s: &ArraySpec| checked_array(s, "can't array").and_then(|c| c.faces(faces)).is_ok_and(|out| meeting_copies(&copies_of(&out, faces.faces()), Some(SNAP_FT)).is_none());
+    let suggest = |form: &str, name: &str, value: Value| {
+        let mut o = Map::new();
+        o.insert("op".into(), Value::Str("arrayPart".into()));
+        o.insert("path".into(), Value::List(["spec", form, name].map(|x| Value::Str(x.into())).to_vec()));
+        o.insert("value".into(), value);
+        Value::Obj(o)
+    };
+    match spec {
+        ArraySpec::Line { line } => {
+            let len = hypot3(line.step[0], line.step[1], line.step[2]);
+            let u = line.step.map(|x| x / len);
+            let (lo, hi) = faces.shape.pos.view().iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                let x = dot(p, &u);
+                (js_min(lo, x), js_max(hi, x))
+            });
+            if !(hi >= lo) {
+                return None;
+            }
+            let extent = (hi - lo) * FT_TO_M;
+            let mut tries: Vec<f64> = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 4.0].map(|margin| ((extent + margin) * 100.0 - 1e-9).ceil() / 100.0).to_vec();
+            tries.dedup();
+            let tries: Vec<f64> = tries.into_iter().map(|m| m / FT_TO_M).collect();
+            let step = |ft: f64| u.map(|x| x * ft);
+            let found = builds_hint(&tries, &mut |ft| apart(&ArraySpec::Line { line: ArraySpecLine { count: a.count, step: step(*ft) } }), &mut { ARRAY_HINT_TRIES })?;
+            let value = Value::List(step(found).map(Value::Num).to_vec());
+            Some((format!("a step of {} along the same direction builds", metres(found, None)), suggest("line", "step", value)))
+        }
+        ArraySpec::Radial { radial } => {
+            let from = a.count - 1.0;
+            let fewer = (0..js_max(0.0, js_min(8.0, from - 1.0)) as u32).map(|i| from - f64::from(i));
+            let mut counts: Vec<f64> = fewer.chain((1..=12).map(|i| js_round(from * pow(0.75, f64::from(i))))).filter(|n| *n >= 2.0 && *n < a.count).collect();
+            counts.sort_by(|x, y| y.total_cmp(x));
+            counts.dedup();
+            let found = builds_hint(&counts, &mut |n| apart(&ArraySpec::Radial { radial: ArraySpecRadial { count: *n, ..radial.clone() } }), &mut { ARRAY_HINT_TRIES })?;
+            Some((format!("a count of {found} at the same sweep builds"), suggest("radial", "count", Value::Num(found))))
+        }
+    }
+}
+
+/// A part whose triangles went down by less than this share, though more than half its edges are split, is said to have changed little, and why.
+const LITTLE_SHARE: f64 = 0.1;
+const MOSTLY_SPLIT: f64 = 0.5;
+
+/// Feet as centimetres, to a tenth of a millimetre.
+fn cm_text(ft: f64) -> String {
+    to_js_string(js_round(ft * 30.48 * 100.0) / 100.0 + 0.0)
+}
+
+/// Where a part meets others: which of its points lie on one, and those parts, ascending.
+struct Joins {
+    points: Vec<bool>,
+    with: Vec<PartId>,
+}
+
+/// The joins of parts `ids` (their `meshes`) with every other Hull or Mesh part of the design: a point of the part within SNAP_FT of another's surface, and the corners of the triangles a corner of another lies on where no point of the part is that near.
+fn joins_of(d: &Design, ids: &[PartId], meshes: &[HullMesh]) -> Vec<Joins> {
+    let mut all: Vec<Tri> = vec![];
+    let mut owner: Vec<PartId> = vec![];
+    let mut corners: Vec<(PartId, Vec<Vec3>, Option<Bounds>)> = vec![];
+    let mut place: HashMap<PartId, usize> = HashMap::new();
+    // The last part of an id is the one the game holds; every one of them has triangles here, as in the original.
+    for q in d.parts.iter() {
+        let Some(m) = hull_mesh(q) else { continue };
+        let pos = m.shape.pos.view();
+        all.extend(pos.tris().map(|t| t.map(|p| *p)));
+        owner.resize(all.len(), q.id);
+        let mut seen = HashSet::new();
+        let mine: Vec<Vec3> = pos.iter().filter(|p| seen.insert(key(p))).copied().collect();
+        let entry = (q.id, mine, box_of_faces(m));
+        match place.get(&q.id) {
+            Some(i) => corners[*i] = entry,
+            None => {
+                place.insert(q.id, corners.len());
+                corners.push(entry);
+            }
+        }
+    }
+    let grid = TriGrid::new(&all);
+    let around = |g: &TriGrid, p: &Vec3| g.near(&p.map(|x| x - SNAP_FT), &p.map(|x| x + SNAP_FT));
+    let on = |p: &Vec3, t: &Tri| distance_hypot(&closest_on_tri(p, t), p) <= SNAP_FT;
+    ids.iter()
+        .zip(meshes)
+        .map(|(id, m)| {
+            let mut points = vec![false; m.pos.len()];
+            let mut met: BTreeSet<PartId> = BTreeSet::new();
+            for (at, point) in m.pos.iter().zip(&mut points) {
+                for j in around(&grid, at) {
+                    let j = j as usize;
+                    if owner[j] != *id && on(at, &all[j]) {
+                        *point = true;
+                        met.insert(owner[j]);
+                    }
+                }
+            }
+            let own_tris: Vec<Tri> = m.tris.iter().map(|t| tri_of(&m.pos, t.v)).collect();
+            let own = TriGrid::new(&own_tris);
+            // The part's box: another whose box, or a corner that, is further than SNAP_FT from it touches none of its
+            // triangles. The comparisons are the grid's own, so what they pass over it would have found nothing for.
+            let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+            for p in own_tris.iter().flatten() {
+                (lo, hi) = (std::array::from_fn(|k| lo[k].min(p[k])), std::array::from_fn(|k| hi[k].max(p[k])));
+            }
+            let apart = |from: &Vec3, to: &Vec3| (0..3).any(|k| from[k] - SNAP_FT > hi[k] || to[k] + SNAP_FT < lo[k]);
+            for (other, at, _) in corners.iter().filter(|c| c.0 != *id && c.2.as_ref().is_some_and(|b| !apart(&b.min, &b.max))) {
+                for c in at.iter().filter(|c| !apart(c, c)) {
+                    let mut held = around(&own, c);
+                    held.retain(|j| on(c, &own_tris[*j as usize]));
+                    // Near one of this part's points: that point is within SNAP_FT of the other part's surface and stays already.
+                    if held.is_empty() || held.iter().any(|j| own_tris[*j as usize].iter().any(|v| distance_hypot(v, c) <= SNAP_FT)) {
+                        continue;
+                    }
+                    for v in held.iter().flat_map(|j| m.tris[*j as usize].v) {
+                        points[v as usize] = true;
+                    }
+                    met.insert(*other);
+                }
+            }
+            Joins { points, with: met.into_iter().collect() }
+        })
+        .collect()
+}
+
+// ------------------------------------------------------------------ the edits
+
+/// Lofts a hull section (sectionLoft, with `spec` as it takes it) and adds it as a new part, a Hull unless `opts.type` is 'Mesh', in `opts.group`; or, with `opts.replace`, gives that Hull or Mesh part the loft's faces in place of ...
+#[derive(Clone)]
+pub struct AddSectionLoft {
+    pub spec: SectionLoftSpec,
+    pub opts: HullPartOptions,
+}
+
+impl Op for AddSectionLoft {
+    fn label(&self) -> String {
+        match self.opts.replace {
+            Some(id) => format!("Replace part {id} with a loft"),
+            None => "Loft a hull section".into(),
+        }
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        let what = "can't loft a hull section";
+        if let Some(form) = loft_as_form(&self.spec, &self.opts, before)? {
+            return Ok(form);
+        }
+        let d = before.design();
+        let faces = section_loft(&self.spec).map_err(|e| SohError::new(format!("{what}: {}", e.message)))?;
+        let notes = open_notes(self.spec.common.caps);
+        if let Some(id) = self.opts.replace {
+            // Made again on the hull material when it was on it.
+            let old = editable_part(d, id, what)?;
+            let hull = (0..old.attrs.blocks()).any(|b| decode_face_attr(old.attrs.block(b)).is_ok_and(|a| a.tex_index == Some(HULL_SLOT)));
+            // And plain again when all of it was.
+            let plain = old.attrs.blocks() > 0 && (0..old.attrs.blocks()).all(|b| decode_face_attr(old.attrs.block(b)).is_ok_and(|a| is_plain(&a)));
+            let faces = if plain { all_plain(&faces) } else if hull { on_hull_material(d, &faces) } else { faces };
+            // A part that is kept symmetric is so afterward too.
+            let faces = match before.companion().symmetry.get(&id) {
+                Some(s) => symmetrize_faces(&faces, &SymmetrySpec { axis: Some(s.axis), at: Some(s.at), keep: Some(s.keep_positive), twin: None }, what, None, None)?.faces,
+                None => faces,
+            };
+            // What it was drawn with goes: this loft has no sections to keep (forms.rs `loft_as_form`).
+            let drawn = drawing_of(before.companion(), id).map(|x| x.part);
+            return Ok(replaced(before, id, &faces, notes)?.recording(move |c, _| drawn.map_or(Ok(c.clone()), |part| with_drawing(&c, part, None))));
+        }
+        let ty = self.opts.ty.unwrap_or(HullPartOptionsType::Hull);
+        let faces = if matches!(ty, HullPartOptionsType::Hull) { on_hull_material(d, &faces) } else { faces };
+        added(before, ty.name(), faces, self.opts.group.clone(), notes)
+    }
+}
+
+/// Slices part `id` (a Hull or Mesh part) with `plane`, as sliceFaces does with `opts`: 'trim' (the default) keeps the side the normal points away from and caps the cut; 'split' adds the cut's edges for a panel line or chine.
+#[derive(Clone)]
+pub struct SlicePart {
+    pub id: PartId,
+    pub plane: Plane,
+    pub opts: SliceOptions,
+}
+
+impl Op for SlicePart {
+    fn label(&self) -> String {
+        format!("Slice part {}", self.id)
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        let (id, d) = (self.id, before.design());
+        let what = format!("can't slice part {id}");
+        let faces = editable_part(d, id, &what)?;
+        let r = slice_as(faces, &self.plane, Some(&self.opts), &what, &format!("part {id}"))?;
+        check_grown(d, tris(faces), tris(&r.faces), &what, "the slice")?;
+        let notes = if r.snapped != 0.0 { vec![format!("snapped {} of part {id} onto the plane (each was within {} of it)", count(r.snapped, "corner"), snap_text())] } else { vec![] };
+        replaced(before, id, &r.faces, notes)
+    }
+}
+
+/// Cuts Hull or Mesh part `id` with `cutter` (see CutterSpec), as `opts.mode` says, in one undo step: - 'pocket': takes the cutter's solid out of the part where it leaves one seam on the part's surface (a dent, a recess); one that ...
+#[derive(Clone)]
+pub struct CutPart {
+    pub id: PartId,
+    pub cutter: CutterSpec,
+    pub opts: CutOptions,
+}
+
+impl Op for CutPart {
+    fn label(&self) -> String {
+        format!("Cut part {} ({})", self.id, self.opts.mode.name())
+    }
+
+    fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        if let Some(made) = self.on_room(before, cx.alike(self.id))? {
+            return Ok(made);
+        }
+        let mut parts = vec![self.id];
+        parts.extend(if let CutterSpec::Part { part } = &self.cutter { Some(*part) } else { None });
+        // A hull with Drydock's own doors cut in it isn't closed: the holes close for the cut and are cut again after it.
+        match with_walls_whole(before, &parts, |s| self.on(s))? {
+            Some(made) => Ok(made),
+            None => self.on(before),
+        }
+    }
+}
+
+impl CutPart {
+    /// A room that is shaped by its points is cut through its record (interior/body_room.rs). None for any other part.
+    fn on_room<'a>(&self, before: &'a State, alike: Option<&Symmetry>) -> Result<Option<Made<'a>>, SohError> {
+        if crate::interior::body_room::room_of_net(before.companion(), self.id).is_none() {
+            return Ok(None);
+        }
+        let what = format!("can't cut part {}", self.id);
+        let (by, faces) = match &self.cutter {
+            CutterSpec::Faces { faces } => (None, Some(faces.clone())),
+            CutterSpec::ProfileFrame { profile, frame, depth, standoff } => (None, Some(prism_cutter(profile, frame, *depth, standoff.unwrap_or(1.0), &what)?)),
+            CutterSpec::Part { part } => (Some(*part), before.design().parts.held(*part).and_then(|q| hull_mesh(q)).cloned()),
+        };
+        let Some(faces) = faces else { return Err(SohError::new(format!("{what}: only a Hull or Mesh part can cut"))) };
+        let keep = self.opts.keep_cutter.unwrap_or(false);
+        crate::interior::body_room::cut_room(before, self.id, by, &faces, self.opts.mode.name(), keep, alike).map_err(|e| SohError { message: format!("{what}: {}", e.message), ..e })
+    }
+
+    /// The edit on the parts as they stand.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
+        let (id, d, o) = (self.id, before.design(), &self.opts);
+        let what = format!("can't cut part {id}");
+        let refuse = |text: String| Err(SohError::new(format!("{what}: {text}")));
+        let by = if let CutterSpec::Part { part } = &self.cutter { Some(*part) } else { None };
+        if by == Some(id) {
+            return refuse(format!("the cutter is part {id} itself; cut it with another part, or with shapes"));
+        }
+        if o.keep_cutter.is_some() && by.is_none() {
+            return refuse("keepCutter is for a cutter that is a part; leave it out for shapes, faces or a profile".into());
+        }
+        let gone = by.filter(|_| !o.keep_cutter.unwrap_or(o.mode != CutOptionsMode::Union));
+        let made;
+        let from_profile = matches!(self.cutter, CutterSpec::ProfileFrame { .. });
+        if let CutterSpec::ProfileFrame { profile, frame, depth, standoff } = &self.cutter {
+            made = prism_cutter(profile, frame, *depth, standoff.unwrap_or(1.0), &what)?;
+        } else {
+            made = no_faces();
+        }
+        let faces = editable_part(d, id, &what)?;
+        let cutter = match &self.cutter {
+            CutterSpec::Faces { faces } => faces,
+            CutterSpec::ProfileFrame { .. } => &made,
+            CutterSpec::Part { part } => {
+                let Some(q) = d.parts.held(*part) else { return refuse(format!("there is no part {part} in this design to cut with")) };
+                match hull_mesh(q) {
+                    Some(m) => m,
+                    None => return refuse(format!("the cutter, {}, isn't a Hull or Mesh part; only a Hull or Mesh part can cut", describe_part(q))),
+                }
+            }
+        };
+        let mode = match o.mode {
+            CutOptionsMode::Intersect => BooleanMode::Intersect,
+            CutOptionsMode::Union => BooleanMode::Union,
+            _ => BooleanMode::Difference,
+        };
+        let new_faces = if o.mode == CutOptionsMode::Union && o.face_attributes.is_none() { BooleanOptionsNewFaces::Own } else { BooleanOptionsNewFaces::FromCut { from_cut: o.face_attributes.clone().unwrap_or_default() } };
+        let r = boolean_joined(faces, cutter, mode, &BooleanOptions { new_faces: Some(new_faces), what: Some(what.clone()) })?;
+        let seams = r.seams.len();
+        let seam_at = |k: usize| r.seams.get(k).and_then(|s| s.pos.first()).map_or("no point".to_owned(), point_text);
+        if o.mode == CutOptionsMode::Pocket && seams != 1 {
+            // Only a profile cutter has a depth to make shallower; the other cutters are solids as given.
+            let shallower = if from_profile { "a shallower depth" } else { "a cutter that stops inside the part" };
+            let places = (0..seams).map(seam_at).collect::<Vec<_>>().join(" and ");
+            return refuse(format!("the pocket breaks through: the cut meets the part's surface in {seams} places (at {places}); use mode hole, or {shallower}"));
+        }
+        if o.mode == CutOptionsMode::Hole && seams < 2 {
+            return refuse(format!("the hole stops inside the part: the cut meets its surface in one place (at {}); use mode pocket", seam_at(0)));
+        }
+        // A union with a cutter that doesn't reach the part still builds (the two solids in one part): the note says so.
+        let mut notes = vec![if seams == 0 && o.mode == CutOptionsMode::Union {
+            format!("part {id} and the cutter don't touch, so there was nothing to cut: the cutter's faces were added to part {id} as a solid of their own")
+        } else {
+            format!("cut part {id} along {}", count(seams as f64, "seam"))
+        }];
+        if r.repaired_t_junctions != 0.0 {
+            notes.push(format!("split {} where a corner lay on its edge", count(r.repaired_t_junctions, "triangle")));
+        }
+        if r.moved_to_edge != 0.0 {
+            notes.push(format!("moved {} onto an edge to clear a thin face", count(r.moved_to_edge, "seam point")));
+        }
+        if r.thin_kept != 0.0 {
+            notes.push(format!("kept {} along the seam (each at least {} mm across)", count(r.thin_kept, "thin face"), to_fixed(THIN_FLOOR_FT * 304.8, 1)));
+        }
+        let max_deg = match o.merge_flat {
+            Some(CutOptionsMergeFlat::Flag(true)) => Some(0.3),
+            Some(CutOptionsMergeFlat::MaxDeg { max_deg }) => Some(max_deg),
+            _ => None,
+        };
+        let mut out = r.faces;
+        if max_deg.is_some() {
+            // Only regions with a face the cut made or rebuilt: the rest of the part passes through untouched.
+            let touched: JsSet<u32> = new_faces_of(faces, &out);
+            let m = merge_flat_touched(&out, &MergeFlatOptions { max_deg }, Some(&touched))?;
+            out = m.faces;
+            if m.removed_points != 0.0 {
+                notes.push(format!("merged flat faces, dropping {} from inside them", count(m.removed_points, "point")));
+            }
+        }
+        check_grown(d, tris(faces) + if gone.is_some() { tris(cutter) } else { 0.0 }, tris(&out), &what, "the cut")?;
+        if let Some(gone) = gone {
+            notes.push(format!("deleted the cutter, part {gone}"));
+        }
+        let taken = by.filter(|_| o.mode == CutOptionsMode::Union);
+        Ok(replaced_and_deleted(before, id, &out, gone, notes)?.made_from(taken.map(|of| MadeFrom { new: id, of, m: crate::model::mat4::identity() })))
+    }
+}
+
+/// Adds raised plates on Hull or Mesh part `host`, each one closed shell of its own (plateFaces; see PlateSpec), all in one new Hull part (in group `opts.group`) or appended to Hull or Mesh part `opts.into`, after its own faces.
+#[derive(Clone)]
+pub struct AddPlates {
+    pub host: PartId,
+    pub plates: Vec<PlateSpec>,
+    pub opts: PlatesOptions,
+}
+
+impl Op for AddPlates {
+    fn label(&self) -> String {
+        if self.plates.len() == 1 { format!("Add a plate on part {}", self.host) } else { format!("Add {} plates on part {}", self.plates.len(), self.host) }
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        match with_walls_whole(before, &[self.host], |s| self.on(s))? {
+            Some(made) => Ok(made),
+            None => self.on(before),
+        }
+    }
+}
+
+impl AddPlates {
+    /// The edit on the parts as they stand.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
+        let (host, d, o) = (self.host, before.design(), &self.opts);
+        let what = format!("can't add plates on part {host}");
+        let n = self.plates.len();
+        if n == 0 {
+            return Err(SohError::new(format!("{what}: give at least one plate, as a list of {{ outline, frame, lift, ... }}")));
+        }
+        if n as f64 > MAX_PLATES {
+            return Err(SohError::new(format!("{what}: at most {MAX_PLATES} plates in one edit, got {n}; add them in several")));
+        }
+        let place = |i: usize| format!("{what}: plates[{i}]");
+        for (i, pl) in self.plates.iter().enumerate() {
+            plate_sizes(pl, &place(i))?;
+        }
+        let faces = editable_part(d, host, &what)?;
+        let target = o.into.map(|into| editable_part(d, into, &what)).transpose()?;
+        let mesh = to_mesh(faces);
+        // The host is checked closed, and its triangles filed for the slit checks, once for all the plates.
+        let probe = host_probe(faces, &mesh, Some(&what))?;
+        let plans = self.plates.iter().enumerate().map(|(i, pl)| plan_plate(&mesh, pl, &place(i), Some(&probe))).collect::<Result<Vec<_>, _>>()?;
+        let total = plans.iter().fold(others(d, &[]), |t, p| t + p.triangles);
+        if total > max_shape_triangles() {
+            return Err(over_budget(&what, &format!("the plates could leave the design with {}", triangles(total)), None, None));
+        }
+        let mut all: Vec<Arc<Mesh>> = target.cloned().into_iter().collect();
+        let (mut moved, mut thin_kept) = (0.0, 0.0);
+        for (i, plan) in plans.iter().enumerate() {
+            let s = shell_of(faces, &mesh, plan, &place(i), Some(&probe))?;
+            all.push(match &o.face_attributes {
+                Some(p) => patch_faces(&s.faces, &(0..s.faces.faces()).collect::<Vec<_>>(), p)?,
+                None => s.faces,
+            });
+            moved += s.moved;
+            thin_kept += s.thin_kept;
+        }
+        let mut notes = vec![if n == 1 { format!("added a plate on part {host}") } else { format!("added {n} plates on part {host}") }];
+        notes.extend(plate_notes(moved, thin_kept));
+        let all = joined(&all);
+        match o.into {
+            Some(into) => replaced(before, into, &all, notes),
+            None => added(before, "Hull", all, o.group.clone(), notes),
+        }
+    }
+}
+
+/// Cuts loops round Hull or Mesh part `id`'s ring of quads through `edge` (an EdgeRef: its two corners, or a point near it), as loopCutFaces does with `opts` (count evenly spaced loops, 1 by default, or one at fraction `at` from the ...
+#[derive(Clone)]
+pub struct LoopCut {
+    pub id: PartId,
+    pub edge: EdgeRef,
+    pub opts: LoopCutOptions,
+}
+
+impl Op for LoopCut {
+    fn label(&self) -> String {
+        format!("Loop cut part {}", self.id)
+    }
+
+    fn on_net(&self) -> OnNet<'_> {
+        OnNet::Tool(Tool::LoopCut { edge: &self.edge, o: &self.opts })
+    }
+
+    fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        let (id, d) = (self.id, before.design());
+        let what = format!("can't loop cut part {id}");
+        // A body that keeps its lines (C).
+        if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
+            return Ok(made);
+        }
+        let faces = editable_part(d, id, &what)?;
+        let r = loop_cut_as(faces, &self.edge, Some(&self.opts), &what, &format!("part {id}"), Some(others(d, &[id])))?;
+        let cut = if r.rings == 1.0 { "cut a loop".to_owned() } else { format!("cut {} loops", r.rings) };
+        let ends = r.way();
+        replaced(before, id, &r.faces, vec![format!("{cut} through {} of part {id}, {ends}", count(r.quads, "quad"))])
+    }
+}
+
+/// Pushes or pulls the faces of Hull or Mesh part `id` that `region` picks (a FaceSelector: { faces }, { seed, maxAngleDeg? } or { box }), as pushPullFaces does with `opts` ({ distance, direction?, walls? }).
+#[derive(Clone)]
+pub struct PushPull {
+    pub id: PartId,
+    pub region: FaceSelector,
+    pub opts: PushPullOptions,
+}
+
+impl Op for PushPull {
+    fn label(&self) -> String {
+        format!("Push-pull part {}", self.id)
+    }
+
+    fn on_net(&self) -> OnNet<'_> {
+        OnNet::Tool(Tool::PushPull { region: &self.region, o: &self.opts })
+    }
+
+    fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        let (id, d) = (self.id, before.design());
+        let what = format!("can't push or pull part {id}");
+        let o = settled(&self.opts, &what)?;
+        // A body that keeps its lines (B).
+        if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
+            return Ok(made);
+        }
+        let faces = editable_part(d, id, &what)?;
+        let picked = resolve_faces(&to_mesh(faces), faces, &self.region, &what)?;
+        let r = push_pull_as(faces, &picked, &self.opts, &what, &format!("part {id}"), Some(others(d, &[id])))?;
+        // The walls carry on the texture of the faces round the region at its own scale; the moved faces don't pin them, so
+        // the walls' one seam falls at the fold into the moved faces.
+        let moved_to: HashSet<[u64; 3]> = r.moved.iter().map(|x| key(&x.to)).collect();
+        let from = |f: u32| !r.faces.shape.pos.view().iter_of(r.faces.corners(f)).all(|p| moved_to.contains(&key(p)));
+        let out = continue_uv_on(d, &r.faces, &r.made, Some(&ContinueUVOnO { from: Some(Box::new(from)) }))?.faces;
+        let out = tiles_kept(d, before.companion(), id, &out, &Went::Points(&r.moved));
+        let n = whole_numbers(faces, picked.iter()).len() as f64;
+        let of = format!("{} of part {id}", count(n, "face"));
+        // Along the normals, in or out is true of every face; along a world direction the note gives the way they went.
+        let (s, far) = (js_sign(o.distance), metres(o.distance, None));
+        let did = match o.direction {
+            Some(v) => format!("moved {of} {far} along {}", point_text(&v.map(|x| s * x + 0.0))),
+            None => format!("{} {of} {} {far} along {}", if s > 0.0 { "pulled" } else { "pushed" }, if s > 0.0 { "out" } else { "in" }, if n == 1.0 { "its normal" } else { "their normals" }),
+        };
+        let mut note = format!("{did}, adding {}", if r.walls != 0.0 { count(r.walls, "wall") } else { "no walls".into() });
+        if !r.stretched.is_empty() {
+            let slid = whole_numbers(faces, &r.stretched);
+            let (faces, them) = (if slid.len() == 1 { "face" } else { "faces" }, if n == 1.0 { "it" } else { "them" });
+            note += &format!("; {faces} {} beside {them} slid with the move instead of growing walls (numbered as before the move)", and_list(&slid));
+        }
+        // The region's points moved; the walls are new, and the rest of the part stays.
+        replaced_moving(before, id, &out, vec![note], vec![], vec![HullMotion::Moved { part: id, points: pairs(&r.moved) }])
+    }
+}
+
+/// Insets the faces of Hull or Mesh part `id` that `region` picks (a FaceSelector), as insetFaces does with `opts` ({ width, mode? }): a border grown inward from the region's edge ('region', the default) or from each face's own edge ...
+#[derive(Clone)]
+pub struct Inset {
+    pub id: PartId,
+    pub region: FaceSelector,
+    pub opts: InsetOptions,
+}
+
+impl Op for Inset {
+    fn label(&self) -> String {
+        format!("Inset part {}", self.id)
+    }
+
+    fn on_net(&self) -> OnNet<'_> {
+        OnNet::Tool(Tool::Inset { region: &self.region, o: &self.opts })
+    }
+
+    fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        let (id, d) = (self.id, before.design());
+        let what = format!("can't inset part {id}");
+        // A body that keeps its lines (B).
+        if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
+            return Ok(made);
+        }
+        let faces = editable_part(d, id, &what)?;
+        let picked = resolve_faces(&to_mesh(faces), faces, &self.region, &what)?;
+        let r = inset_as(faces, &picked, &self.opts, &what, &format!("part {id}"), Some(others(d, &[id])))?;
+        let out = continue_uv_on(d, &r.faces, &made_off_surface(faces, &r.faces), None)?.faces;
+        let each = if self.opts.mode == Some(InsetOptionsMode::Each) { ", each on its own" } else { "" };
+        let note = format!("inset {} of part {id} by {}{each}, adding {}", count(whole_numbers(faces, picked.iter()).len() as f64, "face"), metres(self.opts.width, None), count(r.ring_faces, "ring face"));
+        replaced(before, id, &out, vec![note])
+    }
+}
+
+/// Subdivides Hull or Mesh parts `ids` as subdivideFaces does with `opts` ({ levels?, mode?, creaseDeg?, creases?, maxTriangles? }), in one undo step: each new quad a quad face where the game takes it as flat, else two triangles; in ...
+#[derive(Clone)]
+pub struct SubdivideParts {
+    pub ids: Vec<PartId>,
+    pub opts: SubdivideOptions,
+    /// The same, checked.
+    pub checked: Checked,
+}
+
+impl Op for SubdivideParts {
+    fn label(&self) -> String {
+        if self.list().len() > 1 { format!("Subdivide {} parts", self.list().len()) } else { format!("Subdivide {}", named(&self.list())) }
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        let (list, d, opts) = (self.list(), before.design(), &self.opts);
+        if list.is_empty() {
+            return Err(SohError::new("can't subdivide parts: give at least one part id, as a list such as [3]"));
+        }
+        let named = named(&list);
+        let what = format!("can't subdivide {named}");
+        let o = &self.checked;
+        let parts = list.iter().map(|id| editable_part(d, *id, &what)).collect::<Result<Vec<_>, _>>()?;
+        let rest = others(d, &list);
+        // Each part's mesh and quads are worked out once, for the count, the creases and the subdivision.
+        let meshes: Vec<HullMesh> = parts.iter().map(|m| to_mesh(m)).collect();
+        let quads: Vec<JsMap<u32, u32>> = meshes.iter().map(quad_pairs).collect();
+        let name = |i: usize| format!("part {}", list[i]);
+        let counts: Vec<BudgetPart> = (0..list.len())
+            .map(|i| {
+                let c = subdivide_counts(&meshes[i], Some(&quads[i]));
+                BudgetPart { name: name(i), quads: c.quads, tris: c.tris, now: tris(parts[i]) }
+            })
+            .collect();
+        let (all_quads, all_tris) = (counts.iter().fold(0.0, |n, c| n + c.quads), counts.iter().map(|c| c.tris).sum());
+        let creases = creases_by_part(&o.creases, &meshes, &quads, &what);
+        // What part i makes built with these options and its own creases; None when it refuses.
+        let built = |i: usize, tried: &SubdivideOptions, creases: &[Vec<EdgeRef>]| subdivided_total(&meshes[i], Some(&SubdivideOptions { creases: Some(creases[i].clone()), ..tried.clone() }), &what, &name(i), Some(&quads[i]));
+        // The figures a refusal names are built: every part at that many levels, with its creases; or one part alone. A
+        // refusal that isn't about the count goes before the budget's.
+        let check = |after: Option<f64>| {
+            let mut made = |levels: f64, only: Option<usize>| {
+                let by = creases.as_ref().map_err(Clone::clone)?;
+                let tried = SubdivideOptions { levels: Some(levels), ..opts.clone() };
+                let mut sum = 0.0;
+                for i in (0..list.len()).filter(|i| only.is_none_or(|x| x == *i)) {
+                    let Some(x) = built(i, &tried, by)? else { return Ok(None) };
+                    sum += x;
+                }
+                Ok(Some(sum))
+            };
+            check_subdivide_budget(o, all_quads, all_tris, rest, &what, &named, Some(&counts), Some(&mut made), after)
+        };
+        check(None)?;
+        let by = creases.as_ref().map_err(Clone::clone)?;
+        let mut out = vec![];
+        for i in 0..list.len() {
+            // A level or mode a sliver refusal would name for part i: every other listed part built at it too, and all of
+            // them counted with the rest of the design, so the value named builds for the whole edit.
+            let mut fits_with = |tried: &SubdivideOptions, own: f64| {
+                let mut n = own;
+                for j in (0..list.len()).filter(|j| *j != i) {
+                    let Some(x) = built(j, tried, by)? else { return Ok(false) };
+                    n += x;
+                }
+                Ok(rest + n <= max_shape_triangles() && (!o.asked || n <= o.limit))
+            };
+            out.push(subdivide_mesh_faces(&meshes[i], Some(&SubdivideOptions { creases: Some(by[i].clone()), ..opts.clone() }), &what, Some(&name(i)), Some(0.0), Some(&quads[i]), Some(&mut fits_with))?);
+        }
+        let after = out.iter().fold(0.0, |n, m| n + tris(m));
+        // The count fitted before building; what mending made, for all the parts together, may not.
+        if (o.asked && after > o.limit) || rest + after > max_shape_triangles() {
+            check(Some(after))?;
+        }
+        let r = replace_all(d, &list, &out)?;
+        // The design check's figure, rounded as it rounds it; a design whose memory can't be estimated: the size checks say so.
+        let share = guarded(estimate_memory_usage(&r.design).map(Some))?.map_or(String::new(), |bytes| {
+            format!(" and uses {}% of the game's memory limit{}", to_js_string(js_round((bytes / MAX_MEMORY_BYTES) * 1000.0) / 10.0), over_game_limit_note(bytes))
+        });
+        let was = counts.iter().fold(0.0, |n, c| n + c.now);
+        let note = format!(
+            "subdivided {named} by {}, {}: {} became {}; the design now has {}{share}",
+            levels_text(o.levels),
+            if o.flat { "flat" } else { "smooth" },
+            triangles(was),
+            grouped(after),
+            triangles(rest + after)
+        );
+        Ok(made(before, r.design, r.change, vec![note], vec![]))
+    }
+}
+
+/// Bevels the edges of Hull or Mesh part `id` that `edges` picks (an EdgeSelector: { edges: [EdgeRef, ...] }, or { sharperThanDeg, within? }, every edge whose faces bend more than that many degrees, inside the box where given), as ...
+#[derive(Clone)]
+pub struct BevelEdges {
+    pub id: PartId,
+    pub edges: EdgeSelector,
+    pub opts: BevelOptions,
+}
+
+impl Op for BevelEdges {
+    fn label(&self) -> String {
+        format!("Bevel part {}", self.id)
+    }
+
+    fn on_net(&self) -> OnNet<'_> {
+        OnNet::Tool(Tool::Bevel { edges: &self.edges, o: &self.opts })
+    }
+
+    fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        let (id, d, o) = (self.id, before.design(), &self.opts);
+        let what = format!("can't bevel part {id}");
+        // A body that keeps its lines (B).
+        if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
+            return Ok(made);
+        }
+        let faces = editable_part(d, id, &what)?;
+        let rest = others(d, &[id]);
+        let r = bevel_as(faces, &self.edges, o, &what, Some(rest))?;
+        // The strip and the corner patches carry on the texture of the faces round them.
+        let out = continue_uv_on(d, &r.faces, &made_off_surface(faces, &r.faces), None)?.faces;
+        let width = metres(o.width, None);
+        let how = if o.profile == Some(BevelOptionsProfile::Chamfer) { format!("chamfered {width}") } else { format!("rounded {width} in {}", count(r.segments, "segment")) };
+        let more = if r.added >= 0.0 { format!("adding {}", count(r.added, "triangle")) } else { format!("with {} fewer triangle{}", -r.added, if r.added == -1.0 { "" } else { "s" }) };
+        let note = format!("bevelled {} of part {id}, {how}, {more}; the design now has {}", count(f64::from(r.edges), "edge"), triangles(rest + tris(&out)));
+        replaced(before, id, &out, vec![note])
+    }
+}
+
+/// Fillets the joins of Hull or Mesh parts `a` and `b` with a rolling ball of `opts.radius` feet (`opts.segments`, 1 to 64, steps to a section; by default enough that each turns at most 20 degrees), as filletFaces does: a round ...
+#[derive(Clone)]
+pub struct FilletParts {
+    pub a: PartId,
+    pub b: PartId,
+    pub opts: FilletOptions,
+}
+
+impl Op for FilletParts {
+    fn label(&self) -> String {
+        format!("Fillet parts {} and {}", self.a, self.b)
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        match with_walls_whole(before, &[self.a, self.b], |s| self.on(s))? {
+            Some(made) => Ok(made),
+            None => self.on(before),
+        }
+    }
+}
+
+impl FilletParts {
+    /// The edit on the parts as they stand.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
+        let (a, b, d, o) = (self.a, self.b, before.design(), &self.opts);
+        if a == b {
+            return Err(SohError::new(format!("can't fillet part {a} with itself: give two different parts, the one that keeps the result first")));
+        }
+        let what = format!("can't fillet parts {a} and {b}");
+        let (pa, pb) = (editable_part(d, a, &what)?, editable_part(d, b, &what)?);
+        let rest = others(d, &[a, b]);
+        let floor = fillet_floor(pa, pb, o, &what)?;
+        let least = rest + floor.union + floor.strip;
+        let over = |makes: String| Err(over_budget(&what, &makes, Some("; use fewer segments, a larger radius, or take triangles off the rest of the design first"), None));
+        if least > max_shape_triangles() {
+            return over(format!("the fillet would leave the design with at least {}", triangles(least)));
+        }
+        let r = fillet_faces(pa, pb, o, &what)?;
+        // The strip carries on the texture of the two shells.
+        let both = joined(&[pa.clone(), pb.clone()]);
+        let out = continue_uv_on(d, &r.faces, &made_off_surface(&both, &r.faces), None)?.faces;
+        let total = rest + tris(&out);
+        if total > max_shape_triangles() {
+            return over(format!("the fillet would leave the design with {}", triangles(total)));
+        }
+        let mut notes = vec![format!("filleted {} between parts {a} and {b} at a radius of {}; part {a} holds the result and part {b} is deleted", count(r.seams, "join"), metres(o.radius, None))];
+        notes.extend(r.note);
+        Ok(replaced_and_deleted(before, a, &out, Some(b), notes)?.made_from([MadeFrom { new: a, of: b, m: crate::model::mat4::identity() }]))
+    }
+}
+
+/// Bridges two ends with a tube, as bridgeFaces does with `opts` ({ segments?, curve?, strength?, twist?, faceAttributes? }).
+#[derive(Clone)]
+pub struct Bridge {
+    pub id: PartId,
+    pub end_a: BridgeEnd,
+    pub end_b: BridgeEnd,
+    pub opts: BridgeOptions,
+}
+
+/// Refuses a first end on another part than the one that keeps the result: when the edit is made, before its options are read.
+fn end_a_is_ours(id: PartId, end_a: &BridgeEnd) -> Result<(), SohError> {
+    if end_a.part().is_some_and(|p| p != id) {
+        return Err(SohError::new(format!("can't bridge part {id}: endA is on part {id}, the part that keeps the result, so leave its part out or give {id}; name the other part on endB")));
+    }
+    Ok(())
+}
+
+impl Op for Bridge {
+    fn label(&self) -> String {
+        match self.other() {
+            None => format!("Bridge part {}", self.id),
+            Some(other) => format!("Bridge part {} to part {other}", self.id),
+        }
+    }
+
+    fn on_net(&self) -> OnNet<'_> {
+        // Between two parts it takes the lines away, as the other part has a net of its own or none.
+        if self.other().is_some() { OnNet::Nothing } else { OnNet::Tool(Tool::Bridge { ends: [&self.end_a, &self.end_b], o: &self.opts }) }
+    }
+
+    fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        // A body that keeps its lines (B).
+        if let Some(made) = in_ship(self, self.id, before, cx, &format!("can't bridge part {}", self.id))? {
+            return Ok(made);
+        }
+        // An end may be the very hole Drydock cut, so the parts are tried as they stand first.
+        let why = match self.on(before) {
+            Ok(made) => return Ok(made),
+            Err(why) => why,
+        };
+        let parts: Vec<PartId> = [Some(self.id), self.other()].into_iter().flatten().collect();
+        let on_whole = |s: &State| {
+            // Faces are given by their numbers, which the closed holes change.
+            let end = |e: &BridgeEnd| e.renumbered(before.design(), s.design(), self.id);
+            let (Some(end_a), Some(end_b)) = (end(&self.end_a), end(&self.end_b)) else { return Err(why.clone()) };
+            Bridge { end_a, end_b, ..self.clone() }.on(s)
+        };
+        match with_walls_whole(before, &parts, on_whole)? {
+            Some(made) => Ok(made),
+            None => Err(why),
+        }
+    }
+}
+
+impl Bridge {
+    /// The edit on the parts as they stand.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
+        let (id, d) = (self.id, before.design());
+        let what = format!("can't bridge part {id}");
+        end_a_is_ours(id, &self.end_a)?;
+        let other = self.other();
+        let faces = editable_part(d, id, &what)?;
+        let second = match other {
+            None => None,
+            Some(x) => {
+                let Some(q) = d.parts.held(x) else { return Err(SohError::new(format!("{what}: there is no part {x} in this design"))) };
+                let Some(m) = hull_mesh(q) else { return Err(SohError::new(format!("{what}: endB's part, {}, isn't a Hull or Mesh part; only Hull and Mesh parts can be bridged", describe_part(q)))) };
+                Some(m)
+            }
+        };
+        let rest = others(d, &[id, other.unwrap_or(id)]);
+        let (ea, eb) = (self.end_a.on(faces, &what)?, self.end_b.on(second.unwrap_or(faces), &what)?);
+        let names = [format!("part {id}"), other.map_or("the other part".into(), |x| format!("part {x}"))];
+        let r = bridge_faces(faces, &ea, second, &eb, &self.opts, Some(&what), Some(&names), Some(rest))?;
+        let tube = count(r.tube_faces, "face");
+        let mut notes = vec![match other {
+            None => format!("bridged part {id} to itself with a tube of {tube}"),
+            Some(x) => format!("bridged part {id} to part {x} with a tube of {tube}; part {id} holds the result and part {x} is deleted"),
+        }];
+        if let Some(z) = &r.zipped {
+            notes.push(format!("the end at {} has {} points and the other {}, so it was zipped to a ring of {}", point_text(&z.at), z.points, z.ring, z.ring));
+        }
+        replaced_and_deleted(before, id, &r.faces, other, notes)
+    }
+}
+
+/// Makes Hull or Mesh part `id` symmetric about the plane `sym.axis` = `sym.at` (x = 0 by default), in one undo step.
+#[derive(Clone)]
+pub struct SymmetrizePart {
+    pub id: PartId,
+    pub sym: SymmetrySpec,
+    /// The same, checked.
+    pub s: Symmetry,
+}
+
+impl Op for SymmetrizePart {
+    fn label(&self) -> String {
+        if self.s.twin.is_none() { format!("Symmetrize part {}", self.id) } else { format!("Mirror part {} as a copy", self.id) }
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        let (id, s, d) = (self.id, &self.s, before.design());
+        let what = format!("can't symmetrize part {id}");
+        let refuse = |text: String| Err(SohError::new(format!("{what}: {text}")));
+        if matches!(s.twin, Some(Twin::Part(t)) if t == id) {
+            return refuse(format!("the twin must be a part other than part {id} itself; give another part, or 'new'"));
+        }
+        let faces = editable_part(d, id, &what)?;
+        let rest = others(d, &[id]);
+        let Some(twin) = s.twin else {
+            let r = symmetrize_faces(faces, &self.sym, &what, Some(&format!("part {id}")), Some(rest))?;
+            let mut notes = vec![format!("made part {id} whole from its {} side about {}, with {} shared by both halves", side_text(s, None), plane_text(s), count(r.seam_points, "seam point"))];
+            if r.dropped != 0.0 {
+                notes.push(format!("dropped {} on the far side or in the plane", count(r.dropped, "face")));
+            }
+            if r.snapped != 0.0 {
+                notes.push(format!("snapped {} of part {id} onto the plane (each was within {} of it)", count(r.snapped, "corner"), snap_text()));
+            }
+            notes.extend(r.notes);
+            return replaced(before, id, &r.faces, notes);
+        };
+        if let Some(p) = crossing_of(faces, s) {
+            return refuse(format!("part {id} crosses {} at {}; a twin needs a part on one side, so leave out twin to make it whole", plane_text(s), point_text(&p)));
+        }
+        let fits = |total: f64| if total > max_shape_triangles() { Err(over_budget(&what, &format!("the twin would leave the design with {}", triangles(total)), None, None)) } else { Ok(()) };
+        let own = tris(faces);
+        match twin {
+            Twin::New => {
+                if d.parts.len() as f64 >= max_parts() {
+                    return refuse(format!("the design already has {} parts, the most the game gives a part id to", grouped(max_parts())));
+                }
+                fits(rest + 2.0 * own)?;
+                let new_id = next_part_id(&d.parts);
+                if f64::from(new_id) > max_new_part_id() {
+                    return refuse("every part id is in use".into());
+                }
+                let new_id = PartId(new_id as u16);
+                let Some(p) = d.parts.held(id) else { return refuse(format!("there is no part {id} in this design")) };
+                let copy = copy_part_as(p, new_id, &what, None)?;
+                let image = mirror(faces, &s.axis, Some(s.at))?;
+                let r = InTurnResult::start(d).step(|d| add_part(d, &copy))?.step(|d| replace_geometry(d, new_id, &image, &ReplaceGeometryOpts::default()))?;
+                Ok(made(before, r.design, r.change, vec![format!("added part {new_id}, the mirror image of part {id} across {}", plane_text(s))], vec![]).made_from([MadeFrom { new: new_id, of: id, m: mirror_of(s) }]))
+            }
+            Twin::Part(twin) => {
+                let Some(q) = d.parts.held(twin) else { return refuse(format!("there is no part {twin} in this design to make the twin")) };
+                let Some(old) = hull_mesh(q) else { return refuse(format!("the twin, {}, isn't a Hull or Mesh part; only a Hull or Mesh part can be the twin", describe_part(q))) };
+                fits(rest - tris(old) + 2.0 * own)?;
+                replaced(before, twin, &mirror(faces, &s.axis, Some(s.at))?, vec![format!("part {twin} is now the mirror image of part {id} across {}", plane_text(s))])
+            }
+        }
+    }
+}
+
+/// The mirroring across a symmetry's plane.
+fn mirror_of(s: &Symmetry) -> Mat4 {
+    let mut m = crate::model::mat4::identity();
+    m[5 * s.k] = -1.0;
+    m[4 * s.k + 3] = 2.0 * s.at;
+    m
+}
+
+/// Makes copies of part `id` along a line (`spec.line`: count and a step [x, y, z], feet) or round an axis (`spec.radial`: count, axis 'x', 'y', 'z' or a direction, `through` a point, and `sweepDeg`), in one undo step.
+#[derive(Clone)]
+pub struct ArrayPart {
+    pub id: PartId,
+    pub spec: ArraySpec,
+    pub opts: ArrayPartOpts,
+}
+
+impl Op for ArrayPart {
+    fn label(&self) -> String {
+        format!("Array part {}", self.id)
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        let (id, d) = (self.id, before.design());
+        let what = format!("can't array part {id}");
+        let refuse = |text: String| Err(SohError::new(format!("{what}: {text}")));
+        let linked = self.opts.linked.unwrap_or(false);
+        let a = checked_array(&self.spec, &what)?;
+        if linked && !linkable(d, id) {
+            return refuse("only Hull and Mesh parts can be linked copies".into());
+        }
+        // A placed prop's part stays out of linked groups: the prop is placed again instead.
+        if linked && placed_of(before.companion(), id).is_some() {
+            return refuse(placed_link_refusal(id));
+        }
+        let same = self.opts.into == Some(ArrayPartOptsInto::Same);
+        if same {
+            editable_part(d, id, &what)?;
+        }
+        let Some(p) = d.parts.held(id) else { return refuse(format!("there is no part {id} in this design")) };
+        let own = own_mesh(p).map_or(0.0, |m| tris(m));
+        let total = others(d, &[id]) + a.count * own;
+        let fits = || {
+            if total > max_shape_triangles() {
+                return Err(over_budget(&what, &format!("{} copies would leave the design with {}", grouped(a.count), triangles(total)), Some("; use fewer copies, or a simpler part"), None));
+            }
+            Ok(())
+        };
+        if same {
+            fits()?;
+            let faces = editable_part(d, id, &what)?;
+            let out = a.faces(faces)?;
+            // Copies that meet, or come within SNAP_FT of each other, as every hull tool counts points that near.
+            if let Some(m) = meeting_copies(&copies_of(&out, faces.faces()), Some(SNAP_FT)) {
+                let how = if m.touch { "meet".to_owned() } else { format!("come within {} of each other", snap_text()) };
+                let text = format!("{what}: copies {} and {} {how} at {} (copies count from 0, the part itself)", m.a, m.b, point_text(&m.at));
+                return Err(match array_hint(&self.spec, &a, faces) {
+                    Some((said, suggest)) => SohError::with_suggest(format!("{text}; {said}"), suggest),
+                    None => SohError::new(text),
+                });
+            }
+            return replaced(before, id, &out, vec![format!("part {id} now holds {} copies of itself: added {}", a.count, count(own * (a.count - 1.0), "triangle"))]);
+        }
+        if !can_transform(p) {
+            return refuse(format!("{} can't be moved yet, so it can't be copied to other places", describe_part(p)));
+        }
+        if d.parts.len() as f64 + a.count - 1.0 > max_parts() {
+            return refuse(format!("{} copies would take the design past {} parts, the most the game gives a part id to", a.count - 1.0, grouped(max_parts())));
+        }
+        fits()?;
+        // As with one copy, none is in a light area made for the part itself.
+        let plain = crate::interior::dim_fixes::plain_part(d, before.companion(), id);
+        let mut r = InTurnResult::start(&plain.as_ref().map_or_else(|| d.clone(), |x| crate::model::commands::replace_parts(d, std::slice::from_ref(x))));
+        for m in &a.matrices[1..] {
+            r = r.step(|d| duplicate_part(d, id, Some(m))).map_err(|e| match e.message.strip_prefix("can't duplicate ").and_then(|x| x.split_once(':')) {
+                Some((_, why)) => SohError::new(format!("{what}:{why}")),
+                None => e,
+            })?;
+        }
+        let ids: Vec<PartId> = r.change.ids.as_ref().map_or(vec![], |x| x.added.clone());
+        // The copies of 'same' mode have every sign of zero cleared; these go through the same, so one spec gives the same
+        // bytes whichever way its copies are kept.
+        let cleared: Vec<(u32, Arc<Part>)> = ids
+            .iter()
+            .filter_map(|x| {
+                let q = r.design.parts.held(*x)?;
+                let body = match &q.body {
+                    PartBody::List { mesh, suffix } => PartBody::List { mesh: clear_negative_zero(mesh), suffix: suffix.clone() },
+                    PartBody::Quad { mesh, suffix } => PartBody::Quad { mesh: clear_negative_zero(mesh), suffix: suffix.clone() },
+                    _ => return None,
+                };
+                Some((r.design.parts.place_of(*x)?, Arc::new(q.with_body(body))))
+            })
+            .collect();
+        let design = r.design.with_parts(r.design.parts.with_replaced(&cleared));
+        let design = if plain.is_some() { crate::model::commands::replace_parts(&design, std::slice::from_ref(p)) } else { design };
+        let note = format!("added {} of part {id} as part{} {}", plural(ids.len() as f64, "copy", "copies"), if ids.len() == 1 { "" } else { "s" }, and_list(&ids));
+        let from: Vec<MadeFrom> = ids.iter().zip(&a.matrices[1..]).map(|(new, m)| MadeFrom { new: *new, of: id, m: *m }).collect();
+        let done = Made::new(design, r.change.with_notes([note])).made_from(from);
+        if !linked {
+            return Ok(done);
+        }
+        // The part and its copies become linked copies, each placed by its copy's matrix; each gets the part's live symmetry
+        // moved with it.
+        let copies: Vec<(PartId, Mat4)> = ids.into_iter().zip(a.matrices[1..].iter().copied()).collect();
+        Ok(done.recording(move |c, _| {
+            let links = link_copies(&c.links, id, &copies);
+            copy_symmetry(&Arc::new(Companion { links, ..(*c).clone() }), id, &copies)
+        }))
+    }
+}
+
+/// Tapers, twists or bends Hull or Mesh part `id` over `range` along an axis, as deformFaces does with `deform` ({ taper: { scale } }, { twist: { angleDeg } } or { bend: { angleDeg, toward } }) and `range` ({ axis, through?, from, ...
+#[derive(Clone)]
+pub struct DeformPart {
+    pub id: PartId,
+    pub deform: DeformSpec,
+    pub range: DeformRange,
+}
+
+impl Op for DeformPart {
+    fn label(&self) -> String {
+        format!("Deform part {}", self.id)
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        let (id, d) = (self.id, before.design());
+        let what = format!("can't deform part {id}");
+        let faces = editable_part(d, id, &what)?;
+        let total = others(d, &[id]) + tris(faces);
+        if total > max_shape_triangles() {
+            return Err(over_budget(&what, &format!("the deformed part would leave the design with {}", triangles(total)), None, None));
+        }
+        let r = deform_faces(faces, &self.deform, &self.range, &what)?;
+        let axis = match self.range.axis {
+            AxisOrDirection::Axis(a) => ["x", "y", "z"][a as usize].to_owned(),
+            AxisOrDirection::Direction(v) => format!("[{}]", v.map(to_js_string).join(", ")),
+        };
+        let (word, did) = deformed_text(id, &self.deform);
+        let mut notes = vec![format!("{did} along {axis}, over {} of the axis", metres(self.range.to - self.range.from, None))];
+        if r.bent_quads != 0.0 {
+            notes.push(format!("{} of part {id} bent out of flat and {} now stored as two triangles", count(r.bent_quads, "quad"), if r.bent_quads == 1.0 { "is" } else { "are" }));
+        }
+        if r.normals_pulled != 0.0 {
+            notes.push(format!("{} of part {id} ended more than 89° from {} the triangle's own", count(r.normals_pulled, "corner normal"), if r.normals_pulled == 1.0 { "its triangle and takes" } else { "their triangles and take" }));
+        }
+        if !r.coarse.is_empty() {
+            let most = js_round(r.coarse.iter().fold(f64::NEG_INFINITY, |m, c| js_max(m, c.turn_deg)));
+            let places: Vec<String> = r.coarse.iter().take(COARSE_PLACES).map(|c| point_text(&c.at)).collect();
+            let more = r.coarse.len() - places.len();
+            let list = if more > 0 { format!("{} and {more} more", places.join(", ")) } else { and_list(&places) };
+            notes.push(format!("edges of part {id} run across {}° of the {word} without a point, at {list}; it will look faceted there; loop cut first", to_js_string(most)));
+        }
+        // Bending keeps the triangles in their order (a quad bent out of flat is the same two), so what lies on the part goes along corner by corner,
+        // however far: looked for from its old place, a line on a hull bent by more than half a foot would stay behind.
+        let (design, told) = replace_geometry(d, id, &r.faces, &ReplaceGeometryOpts::default())?;
+        let motions = motions_by_place(d, &design, false);
+        Ok(made(before, design, told, notes, vec![]).moving(motions))
+    }
+}
+
+/// Decimates Hull or Mesh parts `ids` (decimate.ts decimateMeshes): fewer triangles for nearly the same shape, by merging points into their neighbours, none moving, in one undo step.
+#[derive(Clone)]
+pub struct DecimateParts {
+    pub ids: Vec<PartId>,
+    pub plan: DecimatePlan,
+    /// Whether the points where a part meets another stay.
+    pub keep_joins: bool,
+}
+
+impl Op for DecimateParts {
+    fn label(&self) -> String {
+        let list = once(&self.ids);
+        if list.len() > 1 { format!("Decimate {} parts", list.len()) } else { format!("Decimate {}", named(&list)) }
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        let (list, d, plan) = (once(&self.ids), before.design(), &self.plan);
+        if list.is_empty() {
+            return Err(SohError::new("can't decimate parts: give at least one part id, as a list such as [3]"));
+        }
+        let (many, named) = (list.len() > 1, named(&list));
+        let what = format!("can't decimate {named}");
+        let parts = list.iter().map(|id| editable_part(d, *id, &what)).collect::<Result<Vec<_>, _>>()?;
+        let meshes: Vec<HullMesh> = parts.iter().map(|m| to_mesh(m)).collect();
+        let counts: Vec<f64> = meshes.iter().map(|m| m.tris.len() as f64).collect();
+        let was = counts.iter().fold(0.0, |n, c| n + c);
+        let target = target_count(plan, was, &format!("{named} {}", if many { "have" } else { "has" }), &what)?;
+        let joins = joins_of(d, &list, &meshes);
+        let pinned: Option<Vec<Option<Vec<bool>>>> = self.keep_joins.then(|| joins.iter().map(|j| Some(j.points.clone())).collect());
+        let mesh = &plan.mesh;
+        let r = decimate_meshes(&meshes, target, &DecimateMeshesOpts { max_error_ft: mesh.max_error_ft, crease_deg: mesh.crease_deg, locked: mesh.locked.clone() }, &what, pinned.as_deref())?;
+        let out = r.meshes.iter().zip(&parts).map(|(m, p)| mesh_faces(m, Some(p), Some(&what))).collect::<Result<Vec<_>, _>>()?;
+        let left: Vec<f64> = r.meshes.iter().map(|m| m.tris.len() as f64).collect();
+        let after = left.iter().fold(0.0, |n, c| n + c);
+        let bound = mesh.max_error_ft.map_or("undefined".into(), cm_text);
+        let by_error = plan.form == DecimatePlanForm::MaxErrorFt;
+        let goal = match plan.form {
+            DecimatePlanForm::MaxErrorFt => format!("as far as it goes within {bound} cm"),
+            DecimatePlanForm::Ratio => format!("{} ({}% of {}), kept within {bound} cm", triangles(target), to_js_string(js_round(plan.value * 1000.0) / 10.0), grouped(was)),
+            DecimatePlanForm::Triangles => format!("{}, kept within {bound} cm", triangles(target)),
+        };
+        // "to" a target that was reached; "toward" one it stopped short of (the note after says why it stopped).
+        let short = !by_error && after > target;
+        let far = |i: usize| cm_text(surface_distance(&meshes[i], &r.meshes[i]));
+        let mut notes = vec![format!("decimated {named} {} {goal}: {} became {}", if short { "toward" } else { "to" }, triangles(was), grouped(after))];
+        if many {
+            notes.extend((0..list.len()).map(|i| format!("part {}: {} became {}, the surface moved at most {} cm", list[i], triangles(counts[i]), grouped(left[i]), far(i))));
+        } else {
+            // One part: its figures once, in the one note.
+            notes[0] += &format!(", the surface moved at most {} cm", far(0));
+        }
+        if short {
+            let why = if r.stopped_by == DecimateStop::Error { format!("moving the surface by more than {bound} cm") } else { "breaking a crease, seam or join".into() };
+            notes.push(format!("stopped at {}: no more points could go without {why}", triangles(after)));
+        }
+        if mesh.max_error_ft == Some(0.0) {
+            notes.push("with a bound of 0, only points exactly on flat faces and straight lines can go; on sloping faces rounding can keep them all".into());
+        }
+        for (i, j) in joins.iter().enumerate() {
+            let at = j.points.iter().filter(|on| **on).count() as f64;
+            if at == 0.0 {
+                continue;
+            }
+            let (id, on, at_text) = (list[i], self::named(&j.with), count(at, "point"));
+            if self.keep_joins {
+                notes.push(format!("{at_text} of part {id} where it meets {on} {}, so the join is kept", if at == 1.0 { "stays" } else { "stay" }));
+                continue;
+            }
+            let stayed: HashSet<[u64; 3]> = r.meshes[i].pos.iter().map(key).collect();
+            let went = meshes[i].pos.iter().zip(&j.points).filter(|(p, on)| **on && !stayed.contains(&key(p))).count();
+            if went != 0 {
+                notes.push(format!("joins weren't kept: {went} of the {at_text} of part {id} where it meets {on} went; where they did, the parts no longer meet point to point"));
+            }
+        }
+        for i in 0..list.len() {
+            let s = split_share(&meshes[i], mesh.crease_deg);
+            if !(counts[i] - left[i] < LITTLE_SHARE * counts[i] && s.all > MOSTLY_SPLIT) {
+                continue;
+            }
+            // Each cause named when it splits at least half the edges that are split.
+            let why = match (s.uv >= s.all / 2.0, s.shading >= s.all / 2.0) {
+                (true, true) => "its faces don't share UVs and it is shaded flat; lay its UVs with autoUV first (and smooth it with smoothParts, if it should look round), then decimate",
+                (true, false) => "its faces don't share UVs (a UV tile to each face, as stock shapes have); lay its UVs with autoUV first, then decimate",
+                (false, true) => "it is shaded flat, each face with normals of its own, so only points inside flat areas can go; smooth it with smoothParts first if it should look round",
+                (false, false) => "its faces don't share their glow or trailer data",
+            };
+            notes.push(format!("part {} changed little: {why}", list[i]));
+        }
+        let r = replace_all(d, &list, &out)?;
+        Ok(made(before, r.design, r.change, notes, vec![]))
+    }
+}
+
+/// Gives Hull or Mesh part `id`, an open surface, an even thickness, as shellFaces does with `opts` ({ thickness, side?, rim? }): a copy of its faces behind them ('in', the default), in front ('out') or half each way ('both'), ...
+#[derive(Clone)]
+pub struct ShellPart {
+    pub id: PartId,
+    pub opts: ShellOptions,
+}
+
+impl Op for ShellPart {
+    fn label(&self) -> String {
+        format!("Shell part {}", self.id)
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        let (id, d, o) = (self.id, before.design(), &self.opts);
+        let what = format!("can't shell part {id}");
+        let faces = editable_part(d, id, &what)?;
+        let r = shell_faces(faces, o, &what, Some(&format!("part {id}")), Some(others(d, &[id])))?;
+        let side = match o.side.unwrap_or(ShellOptionsSide::In) {
+            ShellOptionsSide::In => "grown in behind its faces",
+            ShellOptionsSide::Out => "grown out in front of its faces",
+            ShellOptionsSide::Both => "grown half behind its faces and half in front",
+        };
+        let closes = if r.rims == 1.0 { "closes" } else { "close" };
+        replaced(before, id, &r.faces, vec![format!("part {id} is now a shell {} thick, {side}; {} {closes} its open edges", metres(o.thickness, None), count(r.rims, "rim"))])
+    }
+}
+
+/// Moves the points `elements` names (a MeshElements: points, edges or faces) of Hull or Mesh part `id` by `matrix` (affine, as transformParts takes it; a scale of 0 along an axis flattens), as moveElementsFaces does with `opts` ...
+#[derive(Clone)]
+pub struct MoveElements {
+    pub id: PartId,
+    pub elements: MeshElements,
+    pub matrix: Mat4,
+    pub opts: MoveOptions,
+}
+
+impl Op for MoveElements {
+    fn label(&self) -> String {
+        format!("Move points of part {}", self.id)
+    }
+
+    fn on_net(&self) -> OnNet<'_> {
+        OnNet::Tool(Tool::Move { elements: &self.elements, by: &self.matrix, o: &self.opts })
+    }
+
+    fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        let (id, d) = (self.id, before.design());
+        let what = format!("can't move points of part {id}");
+        // A body that keeps its lines (C).
+        if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
+            return Ok(made);
+        }
+        let faces = editable_part(d, id, &what)?;
+        let r = move_elements_faces(faces, &self.elements, &self.matrix, &self.opts, &what)?;
+        let r = MoveElementsFacesResult { faces: tiles_kept(d, before.companion(), id, &r.faces, &Went::Points(&r.moves)), ..r };
+        let mut note = format!("moved {} of part {id}", count(r.moved, "point"));
+        if r.reached > 0.0 {
+            note += &format!(", and {} around by a share", count(r.reached, "point"));
+        }
+        points_moved(before, id, &r, note)
+    }
+}
+
+/// Part `id` with its points moved as `r` says, for the edits that move points: `note` first, then what went on that the user
+/// may not have meant.
+pub(crate) fn points_moved<'a>(before: &State, id: PartId, r: &MoveElementsFacesResult, note: String) -> Result<Made<'a>, SohError> {
+    // The count is routine; the rest warn, each with its short form.
+    let mut warnings = vec![];
+    let mut warn = |n: f64, one: &str, many: &str, short: String| {
+        if n != 0.0 {
+            warnings.push(NoteWarning { note: if n == 1.0 { one.to_owned() } else { format!("{n} {many}") }, short, parts: None });
+        }
+    };
+    let (merged, bent) = (f64::from(r.merged), count(r.bent_quads, "quad"));
+    warn(merged, "1 point landed on another and was merged", "points landed on others and were merged", format!("{} merged", count(merged, "point")));
+    warn(r.bent_quads, "1 quad bent out of flat and is now stored as two triangles", "quads bent out of flat and are now stored as two triangles", format!("{bent} split into triangles"));
+    warn(r.turned, "1 triangle turned over; it now shows its back to the side it faced", "triangles turned over; they now show their back to the side they faced", format!("{} turned over", count(r.turned, "triangle")));
+    warn(r.off_surface, "1 point left the surface it was on, so its UVs were kept", "points left the surface they were on, so their UVs were kept", format!("{} left the surface", count(r.off_surface, "point")));
+    let their = if r.creased == 1.0 { "its" } else { "their" };
+    warn(r.creased, "1 point would have crossed a sharp edge, so its UVs were kept", "points would have crossed a sharp edge, so their UVs were kept", format!("{} kept {their} UVs at a sharp edge", count(r.creased, "point")));
+    let notes = std::iter::once(note).chain(warnings.iter().map(|w| w.note.clone())).collect();
+    replaced_moving(before, id, &r.faces, notes, warnings, vec![HullMotion::Moved { part: id, points: pairs(&r.moves) }])
+}
+
+/// Part `id` with its faces parted and every point where it was, for an edit after which the overlays, the pins and the rooms
+/// have nothing to follow.
+pub(crate) fn remade_in_place<'a>(before: &State, id: PartId, faces: &Arc<Mesh>, notes: Vec<String>) -> Result<Made<'a>, SohError> {
+    replaced_moving(before, id, faces, notes, vec![], vec![HullMotion::Moved { part: id, points: vec![] }])
+}
+
+/// Merges the points `elements` names (a MeshElements) of Hull or Mesh part `id` as `opts.at` says (mergePointsFaces): at their center, at the first or last picked ({ points } only, in the order picked), or each connected group at ...
+#[derive(Clone)]
+pub struct MergePoints {
+    pub id: PartId,
+    pub elements: MeshElements,
+    pub opts: MergePointsOpts,
+}
+
+impl Op for MergePoints {
+    fn label(&self) -> String {
+        format!("Merge points of part {}", self.id)
+    }
+
+    fn on_net(&self) -> OnNet<'_> {
+        OnNet::Tool(Tool::Merge { elements: &self.elements, at: self.opts.at })
+    }
+
+    fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        let id = self.id;
+        let what = format!("can't merge points of part {id}");
+        // A body that keeps its lines (C).
+        if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
+            return Ok(made);
+        }
+        let faces = editable_part(before.design(), id, &what)?;
+        let r = merge_points_faces(faces, &self.elements, self.opts.at, &what, &format!("part {id}"))?;
+        replaced_moving(before, id, &r.faces, merge_notes(&r), vec![], vec![HullMotion::Reseat { part: id, points: Some(pairs(&r.moves)) }])
+    }
+}
+
+/// Merges the points of Hull or Mesh part `id` (or those `opts.elements` names) that lie closer than `opts.distanceFt` to a lower-numbered one into it, which keeps its place (mergeByDistanceFaces).
+#[derive(Clone)]
+pub struct MergeByDistance {
+    pub id: PartId,
+    pub opts: MergeByDistanceOpts,
+}
+
+impl Op for MergeByDistance {
+    fn label(&self) -> String {
+        format!("Merge by distance in part {}", self.id)
+    }
+
+    fn on_net(&self) -> OnNet<'_> {
+        OnNet::Tool(Tool::MergeNear { elements: self.opts.elements.as_ref(), distance_ft: self.opts.distance_ft })
+    }
+
+    fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        let id = self.id;
+        let what = format!("can't merge by distance in part {id}");
+        // A body that keeps its lines (C).
+        if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
+            return Ok(made);
+        }
+        let faces = editable_part(before.design(), id, &what)?;
+        let far = self.opts.distance_ft;
+        match merge_by_distance_faces(faces, far, self.opts.elements.as_ref(), &what, &format!("part {id}"))? {
+            Some(r) => replaced_moving(before, id, &r.faces, merge_notes(&r), vec![], vec![HullMotion::Reseat { part: id, points: Some(pairs(&r.moves)) }]),
+            None => {
+                let note = none_closer_text(far);
+                let mut told = ChangeEvent::nothing().with_notes([note.clone()]);
+                told.warnings.push(NoteWarning { note, short: none_closer_short(far), parts: None });
+                Ok(Made::new(before.design().clone(), told))
+            }
+        }
+    }
+}
+
+/// Dissolves the points, edges or faces `elements` names (a MeshElements) of Hull or Mesh part `id` (dissolveFaces): the faces round them become one region, triangulated again keeping its outline.
+#[derive(Clone)]
+pub struct Dissolve {
+    pub id: PartId,
+    pub elements: MeshElements,
+}
+
+impl Op for Dissolve {
+    fn label(&self) -> String {
+        format!("Dissolve in part {}", self.id)
+    }
+
+    fn on_net(&self) -> OnNet<'_> {
+        OnNet::Tool(Tool::Dissolve { elements: &self.elements })
+    }
+
+    fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        let id = self.id;
+        let what = format!("can't dissolve in part {id}");
+        // A body that keeps its lines (C).
+        if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
+            return Ok(made);
+        }
+        let r = dissolve_faces(editable_part(before.design(), id, &what)?, &self.elements, &what)?;
+        let one = match r.form {
+            DissolvedForm::Points => "point",
+            DissolvedForm::Edges => "edge",
+            DissolvedForm::Faces => "face",
+        };
+        replaced(before, id, &r.faces, vec![format!("dissolved {}; {} triangulated again", count(r.named, one), count(r.regions, "region"))])
+    }
+}
+
+/// Deletes the points, edges or faces `elements` names (a MeshElements) of Hull or Mesh part `id` (deleteFaces): the faces using them go, as Blender's Delete does, and the corners round the hole are relit.
+#[derive(Clone)]
+pub struct DeleteElements {
+    pub id: PartId,
+    pub elements: MeshElements,
+}
+
+impl Op for DeleteElements {
+    fn label(&self) -> String {
+        format!("Delete in part {}", self.id)
+    }
+
+    fn on_net(&self) -> OnNet<'_> {
+        OnNet::Tool(Tool::Delete { elements: &self.elements })
+    }
+
+    fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        let id = self.id;
+        let what = format!("can't delete in part {id}");
+        // A body that keeps its lines (C).
+        if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
+            return Ok(made);
+        }
+        let r = delete_faces(editable_part(before.design(), id, &what)?, &self.elements, &what, &format!("part {id}"))?;
+        replaced(before, id, &r.faces, vec![format!("deleted {}", count(r.deleted, "face"))])
+    }
+}
+
+/// Extrudes the edges `elements` names (edges, or with points the edges between picked points; faces are refused) of Hull or Mesh part `id` by `opts.offset`, as extrudeEdgesAs does: each edge grows a quad out to its copy, an open ...
+#[derive(Clone)]
+pub struct ExtrudeEdges {
+    pub id: PartId,
+    pub elements: MeshElements,
+    pub opts: ExtrudeEdgesOptions,
+}
+
+impl Op for ExtrudeEdges {
+    fn label(&self) -> String {
+        "Extrude".into()
+    }
+
+    fn on_net(&self) -> OnNet<'_> {
+        OnNet::Tool(Tool::Extrude { elements: &self.elements, offset: &self.opts.offset })
+    }
+
+    fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        let (id, d) = (self.id, before.design());
+        let what = format!("can't extrude edges of part {id}");
+        // A body that keeps its lines (C).
+        if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
+            return Ok(made);
+        }
+        let faces = editable_part(d, id, &what)?;
+        let r = extrude_edges_as(faces, &self.elements, &self.opts.offset, &what, Some(others(d, &[id])))?;
+        // The new faces come after the part's own and carry on their texture.
+        let out = continue_uv_on(d, &r.faces, &(faces.faces()..r.faces.faces()).collect::<Vec<_>>(), None)?.faces;
+        let mut notes = vec![format!("extruded {} of part {id} into {}", count(f64::from(r.edges), "edge"), count(r.added, "face"))];
+        if r.fins != 0.0 {
+            notes.push(EXTRUDE_FIN_NOTE.to_owned());
+        }
+        replaced(before, id, &out, notes)
+    }
+}
+
+// ------------------------------------------------------------------ what callers give; `place` begins each refusal
+
+fn no<T>(place: &str, text: String) -> Result<T, SohError> {
+    Err(SohError::new(format!("{place}: {text}")))
+}
+
+/// A property that is there; null counts as left out, as JSON gives it.
+fn given<'v>(o: &'v Map, k: &str) -> Option<&'v Value> {
+    o.get(k).filter(|v| !matches!(v, Value::Null | Value::Undef))
+}
+
+/// The options given, of these names; an empty object when they were left out.
+fn options<'v>(v: &'v Value, names: &[&str], place: &str, none: &'v Map) -> Result<&'v Map, SohError> {
+    check_options(Some(v), names, "the options", place, &[], None)?;
+    Ok(if let Value::Obj(o) = v { o } else { none })
+}
+
+fn read_group(o: &Map, place: &str) -> Result<Option<String>, SohError> {
+    match given(o, "group") {
+        None => Ok(None),
+        Some(Value::Str(s)) => Ok(Some(s.clone())),
+        v => no(place, format!("the group must be a name, got {}", json_text(v))),
+    }
+}
+
+fn read_id(v: Option<&Value>, name: &str, place: &str) -> Result<PartId, SohError> {
+    match v {
+        Some(Value::Num(x)) if x.trunc() == *x && (0.0..=65535.0).contains(x) => Ok(PartId(*x as u16)),
+        v => no(place, format!("{name} must be a part id, a whole number from 0 to 65535, got {}", json_text(v))),
+    }
+}
+
+impl FromValue for HullPartOptions {
+    fn from_value(v: &Value, place: &str) -> Result<Self, SohError> {
+        let none = Map::new();
+        let o = options(v, &["type", "group", "replace"], place, &none)?;
+        let ty = match given(o, "type") {
+            None => None,
+            Some(Value::Str(s)) if HullPartOptionsType::from_name(s).is_some() => HullPartOptionsType::from_name(s),
+            v => return no(place, format!("the type must be 'Hull' or 'Mesh', got {}", json_text(v))),
+        };
+        let group = read_group(o, place)?;
+        let replace = given(o, "replace").map(|v| read_id(Some(v), "replace", place)).transpose()?;
+        if replace.is_some() && (ty.is_some() || group.is_some()) {
+            return no(place, "replace keeps the part's own type and group; leave type and group out, or add a new part without replace".into());
+        }
+        Ok(HullPartOptions { ty, group, replace })
+    }
+}
+
+impl FromValue for CutterSpec {
+    fn from_value(v: &Value, place: &str) -> Result<Self, SohError> {
+        let Value::Obj(o) = v else { return no(place, "the cutter must be { faces }, { part } or { profile, frame, depth, standoff? }".into()) };
+        let forms: Vec<&str> = ["faces", "part", "profile"].into_iter().filter(|k| o.get(k).is_some()).collect();
+        let [form] = forms.as_slice() else {
+            let got = if forms.is_empty() { json_text(Some(&Value::List(o.iter().map(|(k, _)| Value::Str(k.to_string())).collect()))) } else { format!("{} together", forms.join(" and ")) };
+            return no(place, format!("give the cutter as one of {{ faces }}, {{ part }} or {{ profile, frame, depth, standoff? }}, not {got}"));
+        };
+        let names: &[&str] = if *form == "profile" { &["profile", "frame", "depth", "standoff"] } else { &[*form] };
+        check_names(o, names, "the cutter", place, &[], None)?;
+        match *form {
+            "part" => Ok(CutterSpec::Part { part: read_id(o.get("part"), "the cutter's part", place)? }),
+            "faces" => match o.get("faces") {
+                Some(v @ Value::List(l)) if !l.is_empty() => Ok(CutterSpec::Faces { faces: mesh_of_faces(&crate::api::plain::faces(v, &format!("{place}: the cutter's faces"))?, false, true)? }),
+                _ => no(place, "the cutter's faces must be a list of faces making a closed solid".into()),
+            },
+            _ => {
+                let Some(Value::Obj(f)) = o.get("frame") else { return no(place, "the cutter's frame must be { origin, u, v }".into()) };
+                check_names(f, &["origin", "u", "v"], "the cutter's frame", place, &[], None)?;
+                let point = |k: &str| crate::build::hull::select::point_arg(f.get(k).unwrap_or(&Value::Undef), &format!("the frame's {k}"), place);
+                let frame = Frame { origin: point("origin")?, u: point("u")?, v: point("v")? };
+                let depth = match o.get("depth") {
+                    Some(Value::Num(x)) if x.is_finite() && *x > 0.0 => *x,
+                    v => return no(place, format!("the cutter's depth must be a number of feet above 0, got {}", json_text(v))),
+                };
+                let standoff = match given(o, "standoff") {
+                    None => None,
+                    Some(Value::Num(x)) if x.is_finite() && *x >= 0.0 => Some(*x),
+                    v => return no(place, format!("the cutter's standoff must be a number of feet, 0 or more, got {}", json_text(v))),
+                };
+                let profile = read_profile(o.get("profile"), &format!("{place}: the cutter's profile: sectionLoft (section 0)"))?;
+                Ok(CutterSpec::ProfileFrame { profile, frame, depth, standoff })
+            }
+        }
+    }
+}
+
+impl FromValue for CutOptions {
+    fn from_value(v: &Value, place: &str) -> Result<Self, SohError> {
+        const MODES: &str = "pocket, hole, intersect, union";
+        let none = Map::new();
+        if matches!(v, Value::Null | Value::Undef) {
+            return no(place, format!("give the options, at least the mode: {MODES}"));
+        }
+        let o = options(v, &["mode", "faceAttributes", "keepCutter", "mergeFlat"], place, &none)?;
+        let mode = if let Some(Value::Str(s)) = o.get("mode") { CutOptionsMode::from_name(s) } else { None };
+        let Some(mode) = mode else { return no(place, format!("the mode must be one of {MODES}, got {}", json_text(o.get("mode")))) };
+        let face_attributes = read_patch(o, place)?;
+        let keep_cutter = match given(o, "keepCutter") {
+            None => None,
+            Some(Value::Bool(b)) => Some(*b),
+            v => return no(place, format!("keepCutter must be true or false, got {}", json_text(v))),
+        };
+        let merge_flat = match given(o, "mergeFlat") {
+            None => None,
+            Some(Value::Bool(b)) => Some(CutOptionsMergeFlat::Flag(*b)),
+            Some(Value::Obj(m)) => {
+                check_names(m, &["maxDeg"], "mergeFlat", place, &[], None)?;
+                match m.get("maxDeg") {
+                    Some(Value::Num(x)) if (0.0..=5.0).contains(x) => Some(CutOptionsMergeFlat::MaxDeg { max_deg: *x }),
+                    v => return no(place, format!("mergeFlat's maxDeg must be a number of degrees from 0 to 5, got {}", json_text(v))),
+                }
+            }
+            v => return no(place, format!("mergeFlat must be true, false or {{ maxDeg }}, got {}", json_text(v))),
+        };
+        Ok(CutOptions { mode, face_attributes, keep_cutter, merge_flat })
+    }
+}
+
+fn read_patch(o: &Map, place: &str) -> Result<Option<AttrPatch>, SohError> {
+    given(o, "faceAttributes").map(|v| AttrPatch::from_value(v, &format!("{place}: faceAttributes"))).transpose()
+}
+
+impl FromValue for PlatesOptions {
+    fn from_value(v: &Value, place: &str) -> Result<Self, SohError> {
+        let none = Map::new();
+        let o = options(v, &["into", "group", "faceAttributes"], place, &none)?;
+        let into = given(o, "into").map(|v| read_id(Some(v), "into", place)).transpose()?;
+        let group = read_group(o, place)?;
+        if into.is_some() && group.is_some() {
+            return no(place, "into keeps that part's own group; leave group out, or add the plates as a new part without into".into());
+        }
+        Ok(PlatesOptions { into, group, face_attributes: read_patch(o, place)? })
+    }
+}
+
+/// The plates of an addPlates, each named by its place in the list.
+fn read_plates(v: Option<&Value>, place: &str) -> Result<Vec<PlateSpec>, SohError> {
+    match v {
+        Some(Value::List(l)) if !l.is_empty() => {
+            if l.len() as f64 > MAX_PLATES {
+                return no(place, format!("at most {MAX_PLATES} plates in one edit, got {}; add them in several", l.len()));
+            }
+            // Each plate is judged whole before the next one is read.
+            let one = |(i, v)| {
+                let at = format!("{place}: plates[{i}]");
+                let plate = PlateSpec::from_value(v, &at)?;
+                plate_sizes(&plate, &at)?;
+                Ok(plate)
+            };
+            l.iter().enumerate().map(one).collect()
+        }
+        _ => no(place, "give at least one plate, as a list of { outline, frame, lift, ... }".into()),
+    }
+}
+
+/// `place` ends with the end's name: "can't bridge part 5: endA".
+impl FromValue for BridgeEnd {
+    fn from_value(v: &Value, place: &str) -> Result<Self, SohError> {
+        let (what, name) = place.rsplit_once(": ").unwrap_or((place, "the end"));
+        let form = if let Value::Obj(o) = v { ["region", "opening"].into_iter().find(|k| o.get(k).is_some()).map(|k| (o, k)) } else { None };
+        let Some((o, form)) = form else { return no(what, format!("give {name} as {{ part?, region: faces }} or {{ part?, opening: edge }}, got {}", json_text(Some(v)))) };
+        check_options(Some(v), &["part", form], name, what, &[], None)?;
+        let part = given(o, "part").map(|v| read_id(Some(v), &format!("{name}'s part"), what)).transpose()?;
+        let end = o.get(form).unwrap_or(&Value::Undef);
+        Ok(if form == "region" { BridgeEnd::Region { part, region: FaceSelector::from_value(end, what)? } } else { BridgeEnd::Opening { part, opening: EdgeRef::from_value(end, what)? } })
+    }
+}
+
+impl FromValue for ArrayPartOpts {
+    fn from_value(v: &Value, place: &str) -> Result<Self, SohError> {
+        let none = Map::new();
+        let o = options(v, &["into", "linked"], place, &none)?;
+        let into = match given(o, "into") {
+            None => None,
+            Some(Value::Str(s)) if ArrayPartOptsInto::from_name(s).is_some() => ArrayPartOptsInto::from_name(s),
+            v => return no(place, format!("into must be 'parts' or 'same', got {}", json_text(v))),
+        };
+        let linked = match given(o, "linked") {
+            None => None,
+            Some(Value::Bool(b)) => Some(*b),
+            v => return no(place, format!("linked must be true or false, got {}", json_text(v))),
+        };
+        if linked == Some(true) && into == Some(ArrayPartOptsInto::Same) {
+            return no(place, "linked copies are parts of their own, so linked: true goes with into 'parts'".into());
+        }
+        Ok(ArrayPartOpts { into, linked })
+    }
+}
+
+impl FromValue for MergePointsOpts {
+    fn from_value(v: &Value, place: &str) -> Result<Self, SohError> {
+        Ok(MergePointsOpts { at: merge_options(v, place)?.at })
+    }
+}
+
+impl FromValue for MergeByDistanceOpts {
+    fn from_value(v: &Value, place: &str) -> Result<Self, SohError> {
+        let o = merge_distance_options(v, place)?;
+        Ok(MergeByDistanceOpts { distance_ft: o.distance_ft, elements: o.elements })
+    }
+}

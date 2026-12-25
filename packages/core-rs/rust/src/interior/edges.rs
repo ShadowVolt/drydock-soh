@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: MIT
+//! The edges of a walked space, and whether anything holds people at them. In the game the edge of a
+//! void stops nobody: only barriers and solid hull do. Each edge is tried with the game's own step test, `path_blocked`
+//! (geometry/movement.rs), doors shut, flying and landed.
+
+use super::extent::refuse;
+use super::raise::Of;
+use super::runs::run_surfaces;
+use super::shape::{pieces_of, raise_pieces, walked_from, walked_record, MIDDLE_FT, ROUND_WALL_FT, SET_IN_FT};
+use crate::build::room_owned::WantedPart;
+use crate::build::shapes::faces_from_polygons;
+use crate::companion::{Companion, DesignState, DoorsAre, GearIs, OwnedJob, RoomRecord, RoomSurfaces, Run, Space, Text};
+use crate::format::part_types::{BARRIER, HULL, WINDOW};
+use crate::geometry::movement::{height_above_floor, path_blocker};
+use crate::geometry::normals::Welder;
+use crate::geometry::rasterise::{mesh_tris, tri_collapsed, tri_normal};
+use crate::geometry::state::flight_state;
+use crate::geometry::voids::{void_containing, VoidKind};
+use crate::js::map::JsMap;
+use crate::mesh::Mesh;
+use crate::model::mat4::{apply_point, apply_vector, invert_affine};
+use crate::model::edit::State;
+use crate::model::transform::transform_faces;
+use crate::format::design::Design;
+use crate::format::errors::SohError;
+use crate::format::parts::PartId;
+use crate::vec3::{add_scaled, cross, distance, dot, length, lerp, newell, scale, sub, unit_div_or_same, Vec3};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// An edge is tried every foot along it, at these heights over the floor, by a step from just inside to a foot outside.
+pub const EVERY_FT: f64 = 1.0;
+pub const HEIGHTS_FT: [f64; 3] = [1.65, 3.0, 4.5];
+pub const FROM_INSIDE_FT: f64 = 0.1;
+pub const TO_OUTSIDE_FT: f64 = 1.0;
+/// An edge barrier is an upright sheet from the floor to this height, or to the top of the space if that is lower.
+pub const EDGE_BARRIER_FT: f64 = 12.0;
+/// A sheet smaller than this many square feet holds nobody.
+const LEAST_SHEET_FT2: f64 = 1e-3;
+
+named! {
+    /// What stands behind an edge. `Goes on`: another walked space. `Open`: the user left it so. `No`: nothing, so people fall out.
+    pub enum Holds {
+        Hull = "hull",
+        Window = "window",
+        Barrier = "barrier",
+        GoesOn = "goes-on",
+        Open = "open",
+        No = "no",
+    }
+}
+
+/// One side of a room's walked space, in the ship. Its key names the piece's side, as "p1.3".
+#[derive(Clone)]
+pub struct RoomEdge {
+    pub key: String,
+    pub holds: Holds,
+    pub a: Vec3,
+    pub b: Vec3,
+    /// The part that holds it, when one does along its whole length.
+    pub by: Option<PartId>,
+}
+
+/// The foot of a wall of the walked space, in the room's frame.
+struct Foot {
+    key: String,
+    /// The wall's lowest line, and its highest over the same places.
+    low: [Vec3; 2],
+    high: [Vec3; 2],
+    /// The floor under it: the wall itself starts higher where a lower space goes on beyond.
+    floor: [Vec3; 2],
+    /// Up out of the floor, and out of the room.
+    up: Vec3,
+    out: Vec3,
+}
+
+/// What a step over a part of an edge meets, worst last.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Met {
+    Part(PartId),
+    GoesOn,
+    Nothing,
+}
+
+const SHUT: [DesignState; 2] = [
+    DesignState { doors: DoorsAre::Closed, gear: GearIs::Retracted, can_unlock_doors: true, apart: None },
+    DesignState { doors: DoorsAre::Closed, gear: GearIs::Extended, can_unlock_doors: true, apart: None },
+];
+
+/// The walls' feet as the record draws them; from the walked parts themselves where the user shaped one, or a fit did.
+fn feet(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, r: &Arc<RoomRecord>) -> Result<Vec<Foot>, SohError> {
+    let r = &walked_record(c, key, r)?;
+    let Some((space, o)) = walked_from(r) else { return Ok(vec![]) };
+    let shaped = r.parts.iter().any(|p| p.job == OwnedJob::Walked && p.users);
+    match space {
+        Space::Run(run) if !shaped => {
+            let by_ft = o.set_in_ft.unwrap_or(SET_IN_FT).min(run.width / 2.0 - 0.1).max(0.0);
+            let s = run_surfaces(&Run { width: run.width - 2.0 * by_ft, ..run.clone() }, &RoomSurfaces { floor: true, walls: true, ceiling: false })?;
+            let of: HashMap<u32, &String> = s.of.iter().flat_map(|(k, l)| l.iter().map(move |f| (*f, k))).collect();
+            let key = |f: u32| of.get(&f).map_or("", |k| k.as_str());
+            Ok(feet_of_mesh(&s.faces, true, &|f, _| key(f).starts_with("floor"), &|f, _| key(f).strip_prefix("wall ").map(str::to_owned)))
+        }
+        s if !shaped && !matches!(s, Space::Fit { .. } | Space::Body(_)) => {
+            let pieces = pieces_of(s);
+            if pieces.is_empty() {
+                return Ok(vec![]);
+            }
+            let mut out = vec![];
+            for w in raise_pieces(pieces, &o, ROUND_WALL_FT, true)?.raised.bodies.iter().flat_map(|b| &b.walls) {
+                let Of::Wall(piece, side) = w.of else { continue };
+                let at = |z: [f64; 2]| [[w.a[0], w.a[1], z[0]], [w.b[0], w.b[1], z[1]]];
+                let along = unit_div_or_same(&[w.b[0] - w.a[0], w.b[1] - w.a[1], 0.0]);
+                out.push(Foot { key: format!("{}.{side}", pieces[piece].id), low: at(w.low), high: at(w.high), floor: at(w.floor), up: [0.0, 0.0, 1.0], out: [along[1], -along[0], 0.0] });
+            }
+            Ok(out)
+        }
+        _ => {
+            let to_room = invert_affine(&r.frame)?;
+            let mut out = vec![];
+            for p in r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| d.parts.held(p.part?)) {
+                let up = crate::checks::geometry_checks::room_void_gravity_up(d, p.id)?;
+                let up = unit_div_or_same(&apply_vector(&to_room, &up));
+                for m in p.meshes() {
+                    let m = transform_faces(m, &to_room)?;
+                    // A place names it, since nothing else does.
+                    let named = |_: u32, at: &Vec3| Some(name_at(at));
+                    out.extend(feet_of_mesh(&m, false, &|_, n| dot(n, &up) > 0.5, &named));
+                }
+            }
+            let mut ends = vec![];
+            for e in out {
+                if !seam(d, r, &e)? {
+                    ends.push(e);
+                }
+            }
+            Ok(ends)
+        }
+    }
+}
+
+/// The name of an edge by its middle, in the room's frame.
+pub(crate) fn name_at(at: &Vec3) -> String {
+    format!("at {:.0},{:.0},{:.0}", at[0], at[1], at[2]).replace("-0", "0")
+}
+
+/// The companion of a ship scaled by `s`, with the edges its rooms have open and that are named by their place (`name_at`) found again: whole feet of a place
+/// don't scale. `was` is the ship before, `d` and `c` after.
+pub(crate) fn open_after_scale(was: &State, d: &Arc<Design>, c: &Arc<Companion>, s: f64) -> Result<Arc<Companion>, SohError> {
+    let (Some(old), Some(new)) = (was.companion().rooms.as_ref(), c.rooms.as_ref()) else { return Ok(c.clone()) };
+    let by_place = |k: &Text| k.as_str().is_some_and(|k| k.starts_with("at "));
+    let mut out = (**new).clone();
+    let mut changed = false;
+    for (key, r) in old.rooms.iter().filter(|(_, r)| r.open_edges.iter().any(by_place)) {
+        let Some(after) = new.rooms.get(key) else { continue };
+        let (before, now) = (feet(was.design(), was.companion(), key, r)?, feet(d, c, key, after)?);
+        let middle = |f: &Foot| lerp(&f.low[0], &f.low[1], 0.5);
+        let mut open: Vec<Text> = vec![];
+        for k in after.open_edges.iter() {
+            let named: Vec<Vec3> = before.iter().filter(|f| by_place(k) && *k == *f.key.as_str()).map(|f| scale(&middle(f), s)).collect();
+            let found: Vec<Text> = named.iter().filter_map(|p| now.iter().find(|f| distance(&middle(f), p) < 0.05)).map(|f| f.key.clone().into()).collect();
+            let found = if found.is_empty() { vec![k.clone()] } else { found };
+            found.into_iter().for_each(|k| if !open.contains(&k) { open.push(k) });
+        }
+        if open != after.open_edges {
+            out.rooms.insert(key.clone(), Arc::new(RoomRecord { open_edges: open, ..(**after).clone() }));
+            changed = true;
+        }
+    }
+    Ok(if changed { Arc::new(Companion { rooms: Some(Arc::new(out)), ..(**c).clone() }) } else { c.clone() })
+}
+
+/// Whether another walked part of the same room goes on past the whole of a wall, on a floor people step onto: where two patches meet, which is
+/// no edge. A turned room has thousands of these and hardly any other.
+fn seam(d: &Arc<Design>, r: &RoomRecord, e: &Foot) -> Result<bool, SohError> {
+    let n = (distance(&e.low[0], &e.low[1]) / EVERY_FT).ceil().max(1.0);
+    let up = apply_vector(&r.frame, &e.up);
+    for i in 0..n as usize {
+        let foot = lerp(&e.floor[0], &e.floor[1], (i as f64 + 0.5) / n);
+        let at = apply_point(&r.frame, &add_scaled(&add_scaled(&foot, &e.up, MIDDLE_FT), &e.out, TO_OUTSIDE_FT));
+        let on = void_containing(d, &at, flight_state(), Some(&[VoidKind::Room]), None)?;
+        let own = on.is_some_and(|v| r.parts.iter().any(|p| p.job == OwnedJob::Walked && p.part == Some(v.id)));
+        if !own || height_above_floor(d, &at, flight_state(), Some(&up))? > 2.0 * MIDDLE_FT {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The feet of walls in a mesh: the edges a floor shares with a steeper face. `inward`: the faces look into the room, as surfaces do, not out
+/// of it as a shell's. `is_floor` is given a face and its normal into the room; `name` a wall's face and the middle of its foot.
+fn feet_of_mesh(m: &Arc<Mesh>, inward: bool, is_floor: &dyn Fn(u32, &Vec3) -> bool, name: &dyn Fn(u32, &Vec3) -> Option<String>) -> Vec<Foot> {
+    let mut w = Welder::new();
+    let faces: Vec<u32> = (0..m.faces()).flat_map(|f| m.tris(f).map(move |_| f)).collect();
+    let tris: Vec<([Vec3; 3], [u32; 3], Vec3, u32)> = mesh_tris(m)
+        .zip(faces)
+        .filter(|(t, _)| !tri_collapsed(t))
+        .map(|(t, f)| (t, t.map(|p| w.id(&p)), scale(&tri_normal(&t), if inward { 1.0 } else { -1.0 }), f))
+        .collect();
+    let mut walls: HashMap<(u32, u32), usize> = HashMap::new();
+    for (i, (_, ids, n, f)) in tris.iter().enumerate().filter(|(_, t)| !is_floor(t.3, &t.2)) {
+        if name(*f, &[0.0; 3]).is_some() && n.iter().all(|x| x.is_finite()) {
+            for k in 0..3 {
+                let (a, b) = (ids[k], ids[(k + 1) % 3]);
+                walls.insert((a.min(b), a.max(b)), i);
+            }
+        }
+    }
+    let mut out = vec![];
+    for (t, ids, up, _) in tris.iter().filter(|t| is_floor(t.3, &t.2)) {
+        for k in 0..3 {
+            let (i, j) = (ids[k], ids[(k + 1) % 3]);
+            let Some((_, _, n, f)) = walls.get(&(i.min(j), i.max(j))).map(|x| &tris[*x]) else { continue };
+            let (mut a, mut b) = (t[k], t[(k + 1) % 3]);
+            // Out of the room, square to the edge and to the floor's up.
+            let level = |v: &Vec3| add_scaled(v, up, -dot(v, up));
+            let far = scale(&unit_div_or_same(&level(n)), -1.0);
+            if dot(n, up).abs() > 0.8 || distance(&a, &b) < 1e-3 {
+                continue;
+            }
+            if dot(&cross(&sub(&b, &a), up), &far) < 0.0 {
+                (a, b) = (b, a);
+            }
+            let tall = m.shape.pos.view().iter_of(m.corners(*f)).map(|p| dot(&sub(p, &a), up)).fold(0.0, f64::max);
+            let mid = lerp(&a, &b, 0.5);
+            let Some(key) = name(*f, &mid) else { continue };
+            let high = [add_scaled(&a, up, tall), add_scaled(&b, up, tall)];
+            out.push(Foot { key, low: [a, b], high, floor: [a, b], up: *up, out: far });
+        }
+    }
+    out
+}
+
+/// What a step meets at share `t` of an edge, at every height a body's middle can have there.
+fn met_at(d: &Arc<Design>, r: &RoomRecord, e: &Foot, t: f64) -> Result<Met, SohError> {
+    let [low, high, floor] = [&e.low, &e.high, &e.floor].map(|l| lerp(&l[0], &l[1], t));
+    let over = |p: &Vec3| dot(&sub(p, &floor), &e.up);
+    let (from, to) = (over(&low), over(&high));
+    let mut heights: Vec<f64> = HEIGHTS_FT.into_iter().filter(|h| *h > from && *h < to).collect();
+    if heights.is_empty() {
+        // A wall that starts over everyone's middle holds nobody.
+        if from > HEIGHTS_FT[2] || to - from < 0.01 {
+            return Ok(Met::GoesOn);
+        }
+        heights.push((from + to) / 2.0);
+    }
+    let up = apply_vector(&r.frame, &e.up);
+    let mut worst: Option<Met> = None;
+    for h in heights {
+        let at = |out: f64| apply_point(&r.frame, &add_scaled(&add_scaled(&floor, &e.up, h), &e.out, out));
+        let (a, b) = (at(-FROM_INSIDE_FT), at(TO_OUTSIDE_FT));
+        for s in &SHUT {
+            let met = match path_blocker(d, &a, &b, s)? {
+                Some(x) => Met::Part(x.part.id),
+                None => {
+                    // Another walked space goes on only where its floor can be stepped onto: over a hall people would fall.
+                    let on = void_containing(d, &b, flight_state(), Some(&[VoidKind::Room]), None)?.is_some();
+                    if on && height_above_floor(d, &b, flight_state(), Some(&up))? <= h + MIDDLE_FT { Met::GoesOn } else { Met::Nothing }
+                }
+            };
+            worst = Some(match (worst, met) {
+                (Some(Met::Nothing), _) | (_, Met::Nothing) => return Ok(Met::Nothing),
+                (Some(Met::GoesOn), _) | (_, Met::GoesOn) => Met::GoesOn,
+                (Some(first), _) => first,
+                (None, first) => first,
+            });
+        }
+    }
+    Ok(worst.unwrap_or(Met::Nothing))
+}
+
+/// An edge in stretches of one answer: from and to, as shares of it.
+fn met_along(d: &Arc<Design>, r: &RoomRecord, e: &Foot) -> Result<Vec<(f64, f64, Met)>, SohError> {
+    let long = distance(&e.low[0], &e.low[1]);
+    let n = (long / EVERY_FT).ceil().max(1.0);
+    let mut out: Vec<(f64, f64, Met)> = vec![];
+    let mut before = 0.0;
+    for i in 0..n as usize {
+        let t = (i as f64 + 0.5) / n;
+        let met = met_at(d, r, e, t)?;
+        match out.last_mut() {
+            Some(last) if last.2 == met => last.1 = t,
+            Some(last) => {
+                // Where the answer changes, to a twentieth of a foot: a doorway's side.
+                let (mut a, mut b) = (before, t);
+                while (b - a) * long > 0.05 {
+                    let m = (a + b) / 2.0;
+                    if met_at(d, r, e, m)? == last.2 { a = m } else { b = m }
+                }
+                last.1 = a;
+                out.push((a, t, met));
+            }
+            None => out.push((0.0, t, met)),
+        }
+        before = t;
+    }
+    if let Some(last) = out.last_mut() {
+        last.1 = 1.0;
+    }
+    Ok(out)
+}
+
+/// Whether the ship has a hull yet. The game asks what blocks a step only within the hull's box (movement.rs, `path_blocker`), so
+/// before there is one nothing would hold anywhere, and nobody would be aboard: that says nothing of the rooms.
+pub fn has_hull(d: &Design) -> bool {
+    d.parts.iter().any(|p| p.ty == HULL)
+}
+
+/// Every edge of a room and what holds it. Before there is a hull, the edge's own barrier counts as holding: it will. A curved side gives one for each flat of its wall, under one key.
+pub fn room_edges(d: &Arc<Design>, c: &Arc<Companion>, key: &Text) -> Result<Vec<RoomEdge>, SohError> {
+    let Some(r) = c.rooms.as_ref().and_then(|e| e.rooms.get(key)) else { return refuse(format!("there is no room {key} in this ship")) };
+    let hull = has_hull(d);
+    let mut out = vec![];
+    for e in feet(d, c, key, r)? {
+        let all = met_along(d, r, &e)?;
+        let own = if hull { None } else { r.parts.iter().find(|p| p.job == OwnedJob::Edge && p.key.to_string() == e.key).and_then(|p| p.part) };
+        let any = |m: Met| all.iter().any(|x| x.2 == m);
+        let parts: Vec<PartId> = all.iter().filter_map(|x| if let Met::Part(id) = x.2 { Some(id) } else { None }).collect();
+        let by = parts.first().copied().filter(|id| parts.len() == all.len() && parts.iter().all(|x| x == id));
+        let holds = if any(Met::Nothing) && own.is_some() {
+            Holds::Barrier
+        } else if any(Met::Nothing) {
+            if r.open_edges.iter().any(|k| *k == *e.key.as_str()) { Holds::Open } else { Holds::No }
+        } else if any(Met::GoesOn) {
+            Holds::GoesOn
+        } else {
+            // The weakest of what stands along it: a side that is part hull, part rail has a rail.
+            let is = |ty: u8| parts.iter().any(|id| d.parts.held(*id).is_some_and(|p| p.ty == ty));
+            if is(BARRIER) {
+                Holds::Barrier
+            } else if is(WINDOW) {
+                Holds::Window
+            } else {
+                Holds::Hull
+            }
+        };
+        out.push(RoomEdge { holds, a: apply_point(&r.frame, &e.low[0]), b: apply_point(&r.frame, &e.low[1]), by: by.or(own), key: e.key });
+    }
+    Ok(out)
+}
+
+/// A ring without the corners that lie on the one before them, the last held against the first as well: beside a flight a sheet's top meets its foot, and they may be the
+/// two ends of the list.
+fn thinned(ring: &[Vec3]) -> Vec<Vec3> {
+    const SAME_FT: f64 = 1e-3;
+    let mut out: Vec<Vec3> = vec![];
+    for p in ring {
+        if out.last().is_none_or(|q| distance(p, q) >= SAME_FT) {
+            out.push(*p);
+        }
+    }
+    while out.len() > 1 && distance(&out[0], &out[out.len() - 1]) < SAME_FT {
+        out.pop();
+    }
+    out
+}
+
+/// The edge barriers a room wants, in its frame: one a side that nothing solid holds without it. None where another walked space
+/// goes on, where a link's doorway passes, or where the user left the edge open. A slanting sheet blocks only where it stands,
+/// so each follows its own side (OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:25671-25680).
+pub fn edge_barriers(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, r: &Arc<RoomRecord>) -> Result<Vec<WantedPart>, SohError> {
+    // The ship without the ones it has now, or each would hold its own edge.
+    let own: Vec<PartId> = r.parts.iter().filter(|p| p.job == OwnedJob::Edge && !p.users).filter_map(|p| p.part).collect();
+    let bare = if own.is_empty() {
+        d.clone()
+    } else {
+        let left: Vec<_> = d.parts.iter().filter(|p| !own.contains(&p.id)).cloned().collect();
+        d.with_parts(d.parts.after(left.into()))
+    };
+    let mut sheets: JsMap<String, Vec<Vec<Vec3>>> = JsMap::new();
+    for e in feet(d, c, key, r)? {
+        if r.open_edges.iter().any(|k| *k == *e.key.as_str()) {
+            continue;
+        }
+        for (from, to, met) in met_along(&bare, r, &e)? {
+            if met != Met::Nothing || (to - from) * distance(&e.low[0], &e.low[1]) < 0.01 {
+                continue;
+            }
+            let at = |t: f64| {
+                let [low, high, floor] = [&e.low, &e.high, &e.floor].map(|l| lerp(&l[0], &l[1], t));
+                let tall = dot(&sub(&high, &low), &e.up).min(EDGE_BARRIER_FT + dot(&sub(&floor, &low), &e.up));
+                (low, add_scaled(&low, &e.up, tall.max(0.0)))
+            };
+            let ((a, up_a), (b, up_b)) = (at(from), at(to));
+            let sheet = thinned(&[a, b, up_b, up_a]);
+            if sheet.len() >= 3 && length(&newell(&sheet)) / 2.0 >= LEAST_SHEET_FT2 {
+                sheets.get_or_set(e.key.clone(), Vec::new).push(sheet);
+            }
+        }
+    }
+    let group = r.light.first().map_or_else(|| r.name.to_string(), |l| l.group.to_string());
+    let want = |(key, polys): (&String, &Vec<Vec<Vec3>>)| -> Result<WantedPart, SohError> {
+        let faces = Some(faces_from_polygons(polys, Some("the edge's barrier"))?);
+        Ok(WantedPart { job: OwnedJob::Edge, key: key.clone(), ty: BARRIER, faces, ends: None, facing: None, group: group.clone(), settings: JsMap::new(), surfaces: None })
+    };
+    sheets.iter().map(want).collect()
+}

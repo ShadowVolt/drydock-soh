@@ -1,0 +1,21 @@
+{
+  "name": "@drydock-soh/zstd-wasm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "zstd 1.5.7's compressor, built from its own C source to WebAssembly and embedded, for the game's blueprint size check.",
+  "type": "module",
+  "license": "BSD-3-Clause",
+  "sideEffects": false,
+  "exports": { ".": "./src/index.ts" },
+  "files": ["src", "zstd.wasm", "README.md", "LICENSE"],
+  "scripts": {
+    "test": "node ../../tools/vitest-low.mjs fast",
+    "typecheck": "tsc --noEmit",
+    "embed": "node build/embed.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}

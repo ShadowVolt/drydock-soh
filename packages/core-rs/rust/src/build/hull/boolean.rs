@@ -1,0 +1,1786 @@
+// SPDX-License-Identifier: MIT
+//! The difference, intersection or union of two closed solids (build/hull/boolean.ts): contacts, then arrange, then each
+//! region of the cut surface kept or dropped by where it lies in the other solid, then the repair of what the cut left
+//! thin, then the checks. Faces the cut never touched come back as they are given, slivers and all.
+//!
+//! **The repair** splits T-junctions, then takes slivers away: by a flip, by a point of the meeting line moved onto an
+//! edge or merged into a corner, or by triangulating the flat patch round one again with points added inside. No point
+//! goes further than SNAP_FT in all from where it started, no face of the target leaves the plane it was cut from (the
+//! cutter's may bend by under SNAP_FT), and nothing is moved onto or out of an untouched face. A thin triangle that is
+//! left is kept and counted when it is at least THIN_FLOOR_FT across, has area and is lit from the front; else refused.
+//!
+//! **Faces** (FACES.md): what is left of a face the cut touched is one face again, or one for each piece of it. `boolean_joined`
+//! also cuts each of these once more, whole, without the points that only the triangles inside the two faces put there: so cut
+//! after cut leaves no more triangles than the shape needs.
+
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
+
+use crate::build::cdt::{refine, Fatten};
+use crate::build::hull::arrange::{adjacency, arrange, ekey, Arranged, EdgeKey, Piece, PieceOn};
+use crate::build::hull::bevel::cut::orient2;
+use crate::build::hull::contacts::{contacts, metric, other, Contacts, WedgeRelation};
+use crate::build::hull::faces::{faces_of, number_by_stored};
+use crate::build::hull::fold::flat_together;
+use crate::build::hull::frames::point_text;
+use crate::build::hull::kernel::{bary_corner, corner_of, edge_uses, face_faults, group_ids, lerp_corner, mesh_faces, new_group, plane_axes, segment_distance, signed_volume, to_mesh, winding_number, Corner, EdgeUses, FaceFaults, HullMesh, MeshTri, Tri, TriGrid, NO_GROUP, SNAP_FT};
+use crate::build::hull::recut::{cut_again, hidden_lines, loops_in, pieces_of, NewOutline, OldFace};
+use crate::build::hull::regions::sliver2;
+use crate::build::hull::thin::{faults_by_face, first_noted, same_places, FlatFaces};
+use crate::build::hull::welded_view::welded_view;
+use crate::build::shapes::MIN_EDGE_FT;
+use crate::checks::diagnostics_shape::is_sliver;
+use crate::format::errors::SohError;
+use crate::format::units::FEET_PER_METER;
+use crate::geometry::normals::{fallback_min_dot, Welder};
+use crate::geometry::relight::behind_dot;
+use crate::geometry::rasterise::{tri_collapsed, tri_normal, FUZZ};
+use crate::given::Which;
+use crate::js::jsmath;
+use crate::js::jsnum::{js_max, js_min, js_round};
+use crate::js::map::{JsMap, JsSet};
+use crate::mesh::{Mesh, MeshBuilder};
+use crate::model::commands::{patched_attr, AttrPatch};
+use crate::planned::Makers;
+use crate::vec3::{add, add_scaled, cross, distance, dot, length, mid, same_bytes, scale, sub, Vec2, Vec3};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// Adds the edits this file brings: none.
+pub fn register(_: &mut Makers) {}
+
+/// The narrowest a thin triangle the repair can't clear may be and still be kept: 0.1 mm, in feet.
+pub const THIN_FLOOR_FT: f64 = 0.1 / 1000.0 * FEET_PER_METER;
+/// How far off a face of the target, in feet, the union reads whether the target lies on its outer side too.
+const INNER_STEP: f64 = 10.0 * FUZZ;
+/// How many times the repair moves points and triangulates faces again, at most.
+const REPAIR_ROUNDS: u32 = 3;
+/// The most points one call of the retriangulation adds inside one face, past twice the points on its outline.
+const STEINER_EXTRA: f64 = 16.0;
+/// The most triangles one face may hold for the repair to triangulate it again: a bound on the work.
+const PATCH_MOST: usize = 600;
+const MOVE: &str = "move the cutter about 6 mm";
+
+named! {
+    pub enum BooleanMode {
+        Difference = "difference",
+        Intersect = "intersect",
+        Union = "union",
+    }
+}
+
+/// A boolean's faces and what it did.
+#[derive(Clone)]
+pub struct BooleanResult {
+    pub faces: Arc<Mesh>,
+    /// Which solid each face came from.
+    pub origin: Vec<Which>,
+    /// The closed loops of the line where the two solids met, as they are in the result: welded ids valid in `to_mesh(faces)` and their positions.
+    pub seams: Vec<BooleanResultSeam>,
+    /// The lowest index of a face of the target the meeting line crossed.
+    pub first_cut_face: Option<u32>,
+    /// Triangles split at a corner lying on their edge.
+    pub repaired_t_junctions: f64,
+    /// Points of the meeting line moved onto an edge of either solid to clear a sliver.
+    pub moved_to_edge: f64,
+    /// Sliver edges flipped.
+    pub flipped: f64,
+    /// Thin triangles left in faces the cut made or rebuilt (slivers as faceFaults counts them) that the repair couldn't clear and kept, since each is at least THIN_FLOOR_FT across at its narrowest, has area, and has every corner normal within 89 degrees of its own.
+    pub thin_kept: f64,
+}
+
+#[derive(Clone)]
+pub struct BooleanResultSeam {
+    pub ids: Vec<u32>,
+    pub pos: Vec<Vec3>,
+}
+
+/// Options for booleanFaces. `new_faces`: the cutter's faces in the result keep their own attribute bytes (`Own`, the default), or take those of the target's first cut face with `from_cut` applied over them (when the meeting line crossed no face of the target, the cutter's own). `what` begins every refusal ("can't cut the shapes" when left out).
+#[derive(Clone, Default)]
+pub struct BooleanOptions {
+    pub new_faces: Option<BooleanOptionsNewFaces>,
+    pub what: Option<String>,
+}
+
+/// Options for booleanFaces.
+#[derive(Clone)]
+pub enum BooleanOptionsNewFaces {
+    Own,
+    FromCut { from_cut: AttrPatch },
+}
+
+fn order(a: f64, b: f64) -> Ordering {
+    a.partial_cmp(&b).unwrap_or(Ordering::Equal)
+}
+
+fn center3(t: &Tri) -> Vec3 {
+    [(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0, (t[0][2] + t[1][2] + t[2][2]) / 3.0]
+}
+
+/// Whether two corners at one point carry the same UV, normal and trailer, to rounding: a point on the edge two source triangles share is mixed from each triangle's corners, which can differ in the last bits.
+fn same_corner(a: &Corner, b: &Corner) -> bool {
+    same_values(a, b) && a.extra.len() == b.extra.len()
+}
+
+/// Whether two corners' UVs and normals are within 1e-6 of each other.
+fn same_values(a: &Corner, b: &Corner) -> bool {
+    (0..2).all(|k| (a.uv[k] - b.uv[k]).abs() <= 1e-6) && (0..3).all(|k| (a.normal[k] - b.normal[k]).abs() <= 1e-6)
+}
+
+/// Twice a triangle's area over its longest edge (its shortest altitude), and that edge's length.
+fn altitude(t: &Tri) -> (f64, f64) {
+    let longest = js_max(js_max(distance(&t[1], &t[0]), distance(&t[2], &t[1])), distance(&t[0], &t[2]));
+    (if longest > 0.0 { length(&cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0]))) / longest } else { 0.0 }, longest)
+}
+
+/// Whether a triangle is a sliver as faceFaults counts one.
+fn sliver(t: &Tri) -> bool {
+    let (h, longest) = altitude(t);
+    is_sliver(h, longest)
+}
+
+/// A triangle's normal for the game's winding (clockwise seen from outside), not unit length.
+fn facing(t: &Tri) -> Vec3 {
+    cross(&sub(&t[2], &t[0]), &sub(&t[1], &t[0]))
+}
+
+/// The corner a triangle's longest edge starts at (the first on a tie).
+fn long_edge(t: &Tri) -> usize {
+    let side = |j: usize| distance(&t[(j + 1) % 3], &t[j]);
+    (1..3).fold(0, |k, j| if side(j) > side(k) { j } else { k })
+}
+
+/// A corner facing the other way: its normal negated (0 - x, so no -0 is stored).
+fn turned(c: &Corner) -> Corner {
+    Corner { normal: c.normal.map(|x| 0.0 - x), ..c.clone() }
+}
+
+/// Three corners wound the other way and facing it.
+fn turned_over(c: &[Corner; 3]) -> [Corner; 3] {
+    [turned(&c[2]), turned(&c[1]), turned(&c[0])]
+}
+
+/// A solid's mesh as faces of position-only triangles, for the winding number.
+fn solid_faces(m: &HullMesh) -> Arc<Mesh> {
+    let mut out = MeshBuilder::new(m.tris.len(), m.tris.len());
+    for t in &m.tris {
+        for v in t.v {
+            out.corner(m.pos[v as usize], [0.0; 3], [0.0; 2], &[]);
+        }
+        out.face(1, &[], &[], None);
+    }
+    out.finish(None)
+}
+
+type Corners = [Corner; 3];
+
+/// A triangle of the result being built: welded corner ids, corners, attributes, the solid and face it came from.
+struct OTri {
+    v: [u32; 3],
+    c: Corners,
+    attr: Rc<Vec<u8>>,
+    from: Which,
+    face: u32,
+    quad_of: Option<usize>,
+    dead: bool,
+    /// Bit k set when the edge from corner k to the next lies on an edge of the solid's own triangles as given.
+    rim: u8,
+    /// The corners of the source triangle it lies in, as the result has them (a reversed cutter's turned): a corner added or moved inside it takes its UV, normal and trailer from these. None where they are its own (`c`), as they are on a fixed one.
+    src: Option<Rc<Corners>>,
+    /// Whether it lies where the target's own shells overlap (kept more than once there, or an inner face of the target).
+    overlap: bool,
+    /// Whether it is a triangle of a face the cut never touched, kept as given: the repair leaves it alone, slivers too.
+    fixed: bool,
+    /// The face it is of in the result, by a number of `new_group`; NO_GROUP before `faces_again`, and for one that has the
+    /// face it was given in, or none.
+    group: u32,
+}
+
+impl OTri {
+    fn src(&self) -> &Corners {
+        self.src.as_deref().unwrap_or(&self.c)
+    }
+
+    fn src_shared(&self) -> Rc<Corners> {
+        self.src.clone().unwrap_or_else(|| Rc::new(self.c.clone()))
+    }
+
+    fn rim(&self, k: usize) -> u8 {
+        (self.rim >> k) & 1
+    }
+
+    /// A new triangle like this one (its solid, face and attributes), on corners v with corners c.
+    fn like(&self, v: [u32; 3], c: Corners, rim: u8, src: Rc<Corners>) -> OTri {
+        OTri { v, c, attr: self.attr.clone(), from: self.from, face: self.face, quad_of: None, dead: false, rim, src: Some(src), overlap: self.overlap, fixed: false, group: self.group }
+    }
+}
+
+/// The difference (a less b), intersection or union of the closed solids `a` (the target) and `b` (the cutter), as faces in the game's winding, closed and wound outward. Faces of either solid the meeting line doesn't touch, that are kept as they are, come back as they were. Refuses, with `what` first: anything contacts or arrange refuse; for a difference, where the cutter's wedge round a line lies inside the target's (four faces would meet there); a cutter wholly inside the target in a difference or union (a hidden cavity); a difference that removes nothing or all of the target, and an intersection that keeps nothing; a difference that would cut through a wall or floor under SNAP_FT thick; a sliver the repair can't clear that is under THIN_FLOOR_FT across, has no area or is lit from past 89 degrees; and a result that fails the final checks. A face of the target that was lit from behind before stays so and refuses nothing, in pieces too; the original refuses every cut of such a hull.
+pub fn boolean_faces(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions) -> Result<BooleanResult, SohError> {
+    boolean_by(a, b, mode, opts, Ways { by_face: true, join: false })
+}
+
+/// boolean_faces, and then each face the cut touched cut again as a whole: for the user's own cuts. Where that can't be, as
+/// boolean_faces.
+pub fn boolean_joined(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions) -> Result<BooleanResult, SohError> {
+    boolean_by(a, b, mode, opts, Ways { by_face: true, join: true }).or_else(|_| boolean_faces(a, b, mode, opts))
+}
+
+/// boolean_faces, refused at any triangle too thin to keep, no fault or not: for a caller that then cuts another way.
+pub(crate) fn boolean_faces_unless_thin(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions) -> Result<BooleanResult, SohError> {
+    boolean_by(a, b, mode, opts, Ways { by_face: false, join: false })
+}
+
+/// How a boolean goes about it: whether a thin triangle is judged by its face or refused as such, and whether the faces it
+/// touched are cut again whole.
+#[derive(Clone, Copy)]
+struct Ways {
+    by_face: bool,
+    join: bool,
+}
+
+fn boolean_by(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions, Ways { by_face, join }: Ways) -> Result<BooleanResult, SohError> {
+    let what = opts.what.as_deref().unwrap_or("can't cut the shapes");
+    let refuse = |text: String| Err(SohError::new(format!("{what}: {text}")));
+    let patch = match &opts.new_faces {
+        Some(BooleanOptionsNewFaces::FromCut { from_cut }) => Some(from_cut),
+        _ => None,
+    };
+    let c = contacts(a, b, what)?;
+    if mode == BooleanMode::Difference {
+        thin_floor(a, b, &c, what)?;
+    }
+    let r = arrange(&c, what)?;
+    if mode == BooleanMode::Difference {
+        if let Some(l) = r.lines.iter().find(|l| l.wedge == WedgeRelation::BInA) {
+            return refuse(format!("the cut would leave four faces meeting along the line at {}; {MOVE}", point_text(&mid(&l.pos[0], &l.pos[l.pos.len() - 1]))));
+        }
+    }
+
+    // ---- classing: each region once
+    let mut fates = Fates::of(&c, &r, a, b, mode, what)?;
+
+    // ---- the faces the cutter's pieces and faces take
+    let first_cut_face = c.segs.iter().filter(|s| s.tri.of == Which::A).map(|s| c.a.tris[s.tri.i as usize].face).min();
+    let flip_b = mode == BooleanMode::Difference;
+    // The cutter's faces as the result holds them: the same mesh when kept as they are.
+    let b_out = if flip_b || patch.is_some() { cutter_faces(b, flip_b, patch, first_cut_face.map(|f| a.attr(f)))? } else { b.clone() };
+    let original = [a, &b_out];
+    let meshes = [&c.a, &c.b];
+
+    // ---- the triangles kept, welded
+    let mut w = Welder::new();
+    let mut tris: Vec<OTri> = vec![];
+    let mut pieces_of: [HashMap<u32, Vec<&Piece>>; 2] = Default::default();
+    let mut per_tri: [HashMap<u32, u32>; 2] = Default::default();
+    for p in &r.pieces {
+        pieces_of[p.from as usize].entry(p.face).or_default().push(p);
+        *per_tri[p.from as usize].entry(p.tri).or_default() += 1;
+    }
+    let mut untouched_region: [HashMap<u32, u32>; 2] = Default::default();
+    for u in &r.untouched {
+        untouched_region[u.from as usize].insert(u.face, u.region);
+    }
+    // For whole pieces (a source triangle left uncut and kept once), the index in `tris` of each source triangle's.
+    let mut whole_at: [HashMap<u32, usize>; 2] = Default::default();
+    // Which edges of a piece lie on its source triangle's edges (within FUZZ at both ends).
+    let rim_of = |m: &HullMesh, tri: u32, cs: &Corners| {
+        let v = m.tris[tri as usize].v.map(|v| &m.pos[v as usize]);
+        let mut bits = 0;
+        for k in 0..3 {
+            let (p, q) = (&cs[k].pos, &cs[(k + 1) % 3].pos);
+            if (0..3).any(|j| {
+                let (s0, s1) = (v[j], v[(j + 1) % 3]);
+                segment_distance(p, p, s0, s1).d <= FUZZ && segment_distance(q, q, s0, s1).d <= FUZZ
+            }) {
+                bits |= 1 << k;
+            }
+        }
+        bits
+    };
+    for x in [Which::A, Which::B] {
+        let xi = x as usize;
+        let (own, m) = (original[xi], meshes[xi]);
+        let flip = x == Which::B && flip_b;
+        // Each source triangle's corners as the result has them (see OTri.src), once per triangle.
+        let mut srcs: HashMap<u32, Rc<Corners>> = HashMap::new();
+        for face in 0..own.faces() {
+            if let Some(&region) = untouched_region[xi].get(&face) {
+                let copies = fates.fate(x, region, None);
+                if copies == 0 {
+                    continue;
+                }
+                let over = fates.overlap(x, region);
+                let attr = Rc::new(own.attr(face).to_vec());
+                let quad = own.kind(face) == 2;
+                for _ in 0..copies {
+                    let base = tris.len();
+                    for (ti, t) in own.tris(face).enumerate() {
+                        let cs = [0, 1, 2].map(|k| corner_of(own, t * 3 + k));
+                        let v = cs.each_ref().map(|c| w.id(&c.pos));
+                        tris.push(OTri { v, c: cs, attr: attr.clone(), from: x, face, quad_of: quad.then_some(base + 1 - ti.min(1)), dead: false, rim: 7, src: None, overlap: over, fixed: true, group: NO_GROUP });
+                    }
+                }
+                continue;
+            }
+            let Some(list) = pieces_of[xi].get(&face) else { continue };
+            let attr = Rc::new(if x == Which::B { own.attr(face).to_vec() } else { list[0].attr.clone() });
+            for p in list {
+                let copies = fates.fate(x, p.region, p.on);
+                if copies == 0 {
+                    continue;
+                }
+                let cs = if flip { turned_over(&p.c) } else { p.c.clone() };
+                let rim = rim_of(m, p.tri, &cs);
+                let src = srcs.entry(p.tri).or_insert_with(|| {
+                    let t = &m.tris[p.tri as usize];
+                    let given = [0, 1, 2].map(|k: usize| Corner { pos: m.pos[t.v[k] as usize], ..t.c[k].clone() });
+                    Rc::new(if flip { turned_over(&given) } else { given })
+                });
+                let over = fates.overlap(x, p.region);
+                for _ in 0..copies {
+                    let v = cs.each_ref().map(|c| w.id(&c.pos));
+                    if copies == 1 && per_tri[xi].get(&p.tri) == Some(&1) {
+                        whole_at[xi].insert(p.tri, tris.len());
+                    }
+                    tris.push(OTri { v, c: cs.clone(), attr: attr.clone(), from: x, face, quad_of: None, dead: false, rim, src: Some(src.clone()), overlap: over, fixed: false, group: NO_GROUP });
+                }
+            }
+        }
+    }
+    // Two whole halves of a quad, both kept, are still a quad.
+    for (m, whole) in meshes.iter().zip(&whole_at) {
+        for (ti, k) in whole {
+            if let Some(o) = m.tris[*ti as usize].quad_of.and_then(|q| whole.get(&q)) {
+                tris[*k].quad_of = Some(*o);
+            }
+        }
+    }
+    let pos: Vec<Vec3> = (0..w.count() as u32).map(|i| w.at(i)).collect();
+
+    // ---- the operation's own refusals, from what is kept
+    let kept_from = |x: Which| tris.iter().any(|t| t.from == x);
+    if mode == BooleanMode::Difference {
+        let all_a = r.untouched.iter().all(|u| u.from != Which::A || fates.fate(Which::A, u.region, None) > 0) && r.pieces.iter().all(|p| p.from != Which::A || fates.fate(Which::A, p.region, p.on) > 0);
+        if all_a && !kept_from(Which::B) {
+            return refuse("the cutter doesn't reach the target, so the cut would remove nothing; move the cutter so it crosses the target's surface".into());
+        }
+        if !kept_from(Which::A) {
+            return refuse("the cutter covers the whole target, so the cut would remove all of it; move the cutter so it crosses the target's surface".into());
+        }
+    }
+    if mode == BooleanMode::Intersect && tris.is_empty() {
+        return refuse("the cutter doesn't reach the target, so their intersection is empty; move the cutter so it crosses the target's surface".into());
+    }
+
+    // ---- repair
+    // The target's own corners (as contacts left them), which the repair never moves.
+    let count = pos.len() as u32;
+    let mut corner: HashSet<u32> = HashSet::new();
+    for p in &c.a.pos {
+        let g = w.id(p);
+        if g < count {
+            corner.insert(g);
+        }
+    }
+    // Which of arrange's seams each point of the meeting line is on: the repair never joins two of them.
+    let mut seam_of: HashMap<u32, HashSet<u32>> = HashMap::new();
+    for (si, s) in r.seams.iter().enumerate() {
+        for p in &s.pos {
+            let g = w.id(p);
+            if g < count {
+                seam_of.entry(g).or_default().insert(si as u32);
+            }
+        }
+    }
+    let mut mesh = Repair { origins: pos.iter().map(|p| vec![*p]).collect(), pos, tris, corner, seam_of, what, moved: 0, flipped: 0 };
+    let repaired_t_junctions = mesh.t_junctions()?;
+    // Moves and flips first (a move can take away a thin strip that no triangulation could), then each face holding a
+    // sliver triangulated again with points added inside; again while either changes something.
+    for _ in 0..REPAIR_ROUNDS {
+        let moved = mesh.slivers();
+        let redone = mesh.retriangulate();
+        if moved == 0 && redone == 0 {
+            break;
+        }
+    }
+    // The target's faces that were lit from behind before the cut: many ships have some, far from it, and a piece of one has its normals. Only
+    // more of them would be this code's doing.
+    let given_behind = faces_lit_behind(a);
+    // The cutter's own corners, which are points of the shape as the target's are.
+    let mut own = mesh.corner.clone();
+    own.extend(c.b.pos.iter().map(|p| w.id(p)).filter(|g| *g < count));
+    let numbers = [a, b].map(|m| number_by_stored(faces_of(welded_view(m)), m.faces()));
+    mesh.faces_again(&numbers, &own, &given_behind, join);
+    // Those too thin to keep as they are, judged once the faces are made.
+    let (thin_kept, mut thinner) = mesh.thin_left();
+    if !by_face && !thinner.is_empty() {
+        return Err(thinner.swap_remove(0).1);
+    }
+    let thinner_count = thinner.len();
+    let given_thin = mesh.given_thin();
+
+    // ---- faces back, the target's first
+    let mut behind_kept = 0.0;
+    let mut made_behind: Vec<(Tri, Vec3)> = vec![];
+    let mut made = MeshBuilder::new(mesh.tris.len(), mesh.tris.len());
+    let mut origin = vec![];
+    for x in [Which::A, Which::B] {
+        let mut index: Vec<Option<u32>> = vec![None; mesh.tris.len()];
+        let mut list: Vec<MeshTri> = vec![];
+        let live = |t: &OTri| !t.dead && t.from == x;
+        let groups = group_ids(original[x as usize]);
+        let mut n = 0;
+        for (i, t) in mesh.tris.iter().enumerate() {
+            if live(t) {
+                index[i] = Some(n);
+                n += 1;
+            }
+        }
+        for t in mesh.tris.iter().filter(|t| live(t)) {
+            let at = t.v.map(|v| mesh.pos[v as usize]);
+            let behind = corners_behind(&at, [0, 1, 2].map(|k| &t.c[k].normal));
+            if x == Which::A && given_behind.contains(&t.face) {
+                behind_kept += behind.len() as f64;
+            } else if let Some(k) = behind.first() {
+                made_behind.push((at, at[*k]));
+            }
+            let group = if t.group == NO_GROUP { groups.get(t.face as usize).copied().unwrap_or(NO_GROUP) } else { t.group };
+            list.push(MeshTri { v: t.v, c: t.c.clone(), attr: t.attr.to_vec(), face: t.face, group, quad_of: t.quad_of.and_then(|q| index[q]) });
+        }
+        let out = match mesh_faces(&HullMesh { pos: mesh.pos.clone(), tris: list }, Some(original[x as usize]), Some("the face")) {
+            Ok(out) => out,
+            Err(e) => return refuse(format!("the cut would leave a face it can't store ({}); {MOVE}", e.message.strip_prefix("the face: ").unwrap_or(&e.message))),
+        };
+        made.copy_faces(&out, 0..out.faces());
+        origin.resize(origin.len() + out.faces() as usize, x);
+    }
+    let faces = made.finish(Some(a));
+
+    if let Some(e) = first_noted(&faces, thinner) {
+        return Err(e);
+    }
+
+    // ---- the final checks (a guard on this code: what passed the repair should pass them)
+    let faults = face_faults(&faces);
+    let per_tri = faults.degenerate + faults.slivers + faults.lit_behind;
+    let first = faults.points.first().copied();
+    // faceFaults puts its points per triangle first (collapsed, thin and lit from behind), then the T-junctions, then the open edges.
+    let place = |at: f64| point_text(&faults.points.get(at as usize).copied().or(first).unwrap_or([0.0; 3]));
+    let FaceFaults { open, t_junctions, degenerate, lit_behind, slivers, .. } = faults;
+    for (n, name, at) in [
+        (open, "an open edge", per_tri + t_junctions),
+        (t_junctions, "a corner lying on another face\u{2019}s edge", per_tri),
+        (degenerate, "a face with no area", 0.0),
+    ] {
+        if n > 0.0 {
+            return refuse(format!("the cut would leave {name} at {}; {MOVE}", place(at)));
+        }
+    }
+    if lit_behind > behind_kept {
+        // A thin triangle's own facing says little: its corners are judged by its face's (hull/thin.rs).
+        let m = to_mesh(&faces);
+        let flat = FlatFaces::new(&m);
+        let behind = |i: usize| m.tris[i].c.iter().any(|c| flat.lit_behind(i as u32, &c.normal));
+        let bad = made_behind.iter().find(|(t, _)| (0..m.tris.len()).any(|i| same_places(&m.tris[i].v.map(|v| m.pos[v as usize]), t) && behind(i)));
+        if bad.is_some() || made_behind.is_empty() || !by_face {
+            return refuse(format!("the cut would leave a corner lit from behind at {}; {MOVE}", bad.or(made_behind.first()).map_or_else(|| place(0.0), |x| point_text(&x.1))));
+        }
+    }
+    // Thin faces only as the repair kept and counted them, as found no fault above, and as given in faces the cut never touched.
+    if slivers != (thin_kept + given_thin) as f64 + thinner_count as f64 {
+        return refuse(format!("the cut would leave a sliver at {}; {MOVE}", place(0.0)));
+    }
+    if !(signed_volume(&faces) > 0.0) {
+        return refuse(format!("the cut would leave no volume; {MOVE}"));
+    }
+    mesh.check_manifold()?;
+
+    let seams = seams_of(&faces, &origin);
+    // Whole faces are cut as they are cut: only a thin triangle that is a fault of the shape is worth telling.
+    let thin_kept = if join && thin_kept > 0 { js_min(thin_kept as f64, faults_by_face(&faces).slivers) } else { thin_kept as f64 };
+    Ok(BooleanResult { faces, origin, seams, first_cut_face, repaired_t_junctions: repaired_t_junctions as f64, moved_to_edge: mesh.moved as f64, flipped: mesh.flipped as f64, thin_kept })
+}
+
+/// Which of a triangle's corners are lit from behind, as `face_faults` has it.
+fn corners_behind(t: &Tri, normals: [&Vec3; 3]) -> Vec<usize> {
+    if tri_collapsed(t) {
+        return vec![];
+    }
+    let (n, behind) = (tri_normal(t), behind_dot());
+    (0..3).filter(|k| dot(normals[*k], &n) < behind).collect()
+}
+
+/// The faces of a mesh with a corner lit from behind.
+fn faces_lit_behind(m: &Mesh) -> HashSet<u32> {
+    let (pos, nrm) = (m.shape.pos.view(), m.nrm.view());
+    (0..m.faces()).filter(|f| m.tris(*f).any(|t| !corners_behind(&pos.tri(t).map(|p| *p), nrm.tri(t)).is_empty())).collect()
+}
+
+/// The cutter's faces turned inside out for a difference, and with the attributes the result gives them.
+fn cutter_faces(b: &Arc<Mesh>, flip: bool, patch: Option<&AttrPatch>, cut: Option<&[u8]>) -> Result<Arc<Mesh>, SohError> {
+    let (pos, nrm) = (b.shape.pos.view(), b.nrm.view());
+    let mut out = MeshBuilder::new(b.corners_len() / 3, b.faces() as usize);
+    let shared = match (patch, cut) {
+        (Some(p), Some(cut)) => Some(patched_attr(cut, p)?),
+        _ => None,
+    };
+    for f in 0..b.faces() {
+        for t in b.tris(f) {
+            for k in 0..3 {
+                let c = t * 3 + if flip { 2 - k } else { k };
+                let n = nrm.at(c);
+                out.corner(*pos.at(c), if flip { n.map(|x| 0.0 - x) } else { *n }, b.uv.at(c), b.trailer(c));
+            }
+        }
+        let own;
+        let attr = match (&shared, patch) {
+            (Some(a), _) => a.as_slice(),
+            (None, Some(p)) => {
+                own = patched_attr(b.attr(f), p)?;
+                &own
+            }
+            (None, None) => b.attr(f),
+        };
+        out.face(b.kind(f), attr, b.face_edges(f), None);
+        out.as_in(b, f);
+    }
+    Ok(out.finish(Some(b)))
+}
+
+/// Refuses a difference where contacts moved a corner of the cutter that lay inside the target (winding above 1/2 at its place as given) onto the target's surface: the cutter came within SNAP_FT of the far side of a wall or floor, and the move would cut through it where the cutter as given leaves it that thin. A corner moved from outside the target only closes a gap, and stays.
+fn thin_floor(a: &Arc<Mesh>, b: &Arc<Mesh>, c: &Contacts, what: &str) -> Result<(), SohError> {
+    for (given, now) in to_mesh(b).pos.iter().zip(&c.b.pos) {
+        let d = distance(now, given);
+        if d > 0.0 && winding_number(a, given) > 0.5 {
+            return Err(SohError::new(format!("{what}: the cut would leave a wall {} thick at {}; {MOVE}", metric(d), point_text(given))));
+        }
+    }
+    Ok(())
+}
+
+/// The seams of a result: the edges where a face of the target meets a face of the cutter, as ids of to_mesh(faces), traced into loops. Each walk starts at the lowest id with an unused edge and takes the lowest unused neighbor; where it comes back to a point already in the loop, that loop is closed off as a seam of its own and the walk goes on (as arrange traces).
+fn seams_of(faces: &Arc<Mesh>, origin: &[Which]) -> Vec<BooleanResultSeam> {
+    let mut w = Welder::new();
+    let mut sides: HashMap<EdgeKey, u8> = HashMap::new();
+    let pos = faces.shape.pos.view();
+    for (f, from) in origin.iter().enumerate() {
+        for t in pos.tris_of(faces.tris(f as u32)) {
+            let v = t.map(|p| w.id(p));
+            for k in 0..3 {
+                if v[k] != v[(k + 1) % 3] {
+                    *sides.entry(ekey(v[k], v[(k + 1) % 3])).or_default() |= if *from == Which::A { 1 } else { 2 };
+                }
+            }
+        }
+    }
+    let both: Vec<EdgeKey> = sides.into_iter().filter(|(_, s)| *s == 3).map(|(e, _)| e).collect();
+    let adj = adjacency(&both);
+    let seam = |ids: Vec<u32>| BooleanResultSeam { pos: ids.iter().map(|g| w.at(*g)).collect(), ids };
+    let mut used: HashSet<EdgeKey> = HashSet::new();
+    let unused = |used: &HashSet<EdgeKey>, g: u32| adj[&g].iter().copied().find(|y| !used.contains(&ekey(g, *y)));
+    let mut seams = vec![];
+    for &start in adj.keys() {
+        while let Some(first) = unused(&used, start) {
+            let mut ring = vec![start];
+            let mut place: HashMap<u32, usize> = HashMap::from([(start, 0)]);
+            used.insert(ekey(start, first));
+            let mut cur = first;
+            while cur != start {
+                if let Some(&k) = place.get(&cur) {
+                    let rest = ring.split_off(k + 1);
+                    for g in &rest {
+                        place.remove(g);
+                    }
+                    let mut closed = vec![cur];
+                    closed.extend(rest);
+                    seams.push(seam(closed));
+                } else {
+                    place.insert(cur, ring.len());
+                    ring.push(cur);
+                }
+                // A closed result meets the other solid an even number of times round each point; a walk that stops
+                // (only where a target's own shells overlap) ends its seam there.
+                let Some(next) = unused(&used, cur) else { break };
+                used.insert(ekey(cur, next));
+                cur = next;
+            }
+            seams.push(seam(ring));
+        }
+    }
+    seams
+}
+
+/// A region's best inner point: the incenter of its triangle with the largest inradius (`q`), and that triangle's facing.
+struct Inner {
+    from: Which,
+    q: f64,
+    p: Vec3,
+    n: Vec3,
+}
+
+/// Each region's fate for the operation. A region of pieces lying in the other solid's surface goes by which way the two face; any other is classed by the other solid's winding number at an inner point: inside above 1/2.
+struct Fates<'a> {
+    c: &'a Contacts,
+    mode: BooleanMode,
+    best: BTreeMap<u32, Inner>,
+    on: HashMap<u32, PieceOn>,
+    /// The other solid's winding number at each region's inner point.
+    wind: HashMap<u32, f64>,
+    /// For the target's regions, whether the target lies outside the face too (an inner face of an overlapping shell): found for those inside the cutter in a union, and the rest when asked.
+    inner: HashMap<u32, bool>,
+    solid: [Option<Arc<Mesh>>; 2],
+    /// Whether some cutter region is inside two or more of the target's shells.
+    shared: bool,
+}
+
+impl Fates<'_> {
+    /// Refuses a cutter wholly inside the target in a difference or a union.
+    fn of<'a>(c: &'a Contacts, r: &Arranged, a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, what: &str) -> Result<Fates<'a>, SohError> {
+        let mut f = Fates { c, mode, best: BTreeMap::new(), on: HashMap::new(), wind: HashMap::new(), inner: HashMap::new(), solid: [None, None], shared: false };
+        for p in &r.pieces {
+            match p.on {
+                Some(on) => drop(f.on.insert(p.region, on)),
+                None => f.offer(p.from, p.region, &p.c.each_ref().map(|c| c.pos)),
+            }
+        }
+        for u in &r.untouched {
+            let m = if u.from == Which::A { a } else { b };
+            for t in m.shape.pos.view().tris_of(m.tris(u.face)) {
+                f.offer(u.from, u.region, &t.map(|p| *p));
+            }
+        }
+        let regions: Vec<(u32, Which, Vec3)> = f.best.iter().map(|(g, x)| (*g, x.from, x.p)).collect();
+        for (region, from, p) in regions {
+            let wn = winding_number(f.solid_of(other(from)), &p);
+            f.wind.insert(region, wn);
+            if mode == BooleanMode::Union && from == Which::A && wn > 0.5 {
+                // A face of the target with the target on its outer side too (where its own shells overlap) stays
+                // inside the cutter: the union fills only where the target is absent.
+                f.read_inner(region);
+            }
+        }
+        // A cutter wholly inside the target: no seam, nothing lying in the other's surface, every cutter region inside.
+        if r.seams.is_empty() && f.on.is_empty() && mode != BooleanMode::Intersect {
+            let mut of_b = f.best.iter().filter(|(_, x)| x.from == Which::B).peekable();
+            if of_b.peek().is_some() && of_b.all(|(g, _)| f.inside(*g)) {
+                return Err(SohError::new(format!("{what}: the cutter is wholly inside the target, so it would make a hidden cavity; move it to cross the surface")));
+            }
+        }
+        f.shared = f.best.iter().any(|(g, x)| x.from == Which::B && f.winding(*g) >= 1.5);
+        Ok(f)
+    }
+
+    fn offer(&mut self, from: Which, region: u32, t: &Tri) {
+        let (la, lb, lc) = (distance(&t[1], &t[2]), distance(&t[2], &t[0]), distance(&t[0], &t[1]));
+        let per = la + lb + lc;
+        if !(per > 0.0) {
+            return;
+        }
+        let q = length(&cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0]))) / per;
+        if self.best.get(&region).is_some_and(|got| got.q >= q) {
+            return;
+        }
+        let p = [0, 1, 2].map(|k| (la * t[0][k] + lb * t[1][k] + lc * t[2][k]) / per);
+        self.best.insert(region, Inner { from, q, p, n: facing(t) });
+    }
+
+    fn solid_of(&mut self, x: Which) -> &Arc<Mesh> {
+        let c = self.c;
+        self.solid[x as usize].get_or_insert_with(|| solid_faces(if x == Which::A { &c.a } else { &c.b }))
+    }
+
+    /// Whether the target lies off the outer side of a region's face, read INNER_STEP out. None for a face with no area.
+    fn read_inner(&mut self, region: u32) -> Option<bool> {
+        let x = self.best.get(&region)?;
+        let l = length(&x.n);
+        if !(l > 0.0) {
+            return None;
+        }
+        let p = add_scaled(&x.p, &x.n, INNER_STEP / l);
+        let got = winding_number(self.solid_of(Which::A), &p) > 0.5;
+        self.inner.insert(region, got);
+        Some(got)
+    }
+
+    fn winding(&self, region: u32) -> f64 {
+        self.wind.get(&region).copied().unwrap_or(0.0)
+    }
+
+    fn inside(&self, region: u32) -> bool {
+        self.winding(region) > 0.5
+    }
+
+    /// How many times the result holds a region.
+    fn fate(&self, from: Which, region: u32, on: Option<PieceOn>) -> u32 {
+        if let Some(o) = on.or_else(|| self.on.get(&region).copied()) {
+            let keeps = if self.mode == BooleanMode::Difference { PieceOn::Opposite } else { PieceOn::Same };
+            return u32::from(from == Which::A && o == keeps);
+        }
+        let inside = self.inside(region);
+        // The cutter's faces inside the target, once for each of the target's shells round them, so each shell stays closed.
+        let shells = js_max(1.0, js_round(self.winding(region))) as u32;
+        match (self.mode, from) {
+            (BooleanMode::Difference, Which::A) => u32::from(!inside),
+            (BooleanMode::Difference, Which::B) | (BooleanMode::Intersect, Which::B) => if inside { shells } else { 0 },
+            (BooleanMode::Intersect, Which::A) => u32::from(inside),
+            (BooleanMode::Union, Which::A) => u32::from(!inside || self.inner.get(&region) == Some(&true)),
+            (BooleanMode::Union, Which::B) => u32::from(!inside),
+        }
+    }
+
+    /// Whether a region lies where the target's shells overlap: a cutter region inside two or more of them (kept once per shell), and, when there is one, a target region with the target on its outer side too. The duplicated faces there meet the target's in more than two faces along an edge, as the target's own shells do; everywhere else every edge must have exactly two.
+    fn overlap(&mut self, from: Which, region: u32) -> bool {
+        if !self.shared {
+            return false;
+        }
+        if from == Which::B {
+            return self.winding(region) >= 1.5;
+        }
+        match self.inner.get(&region) {
+            Some(got) => *got,
+            None => self.read_inner(region).unwrap_or(false),
+        }
+    }
+}
+
+/// The corner at `p` (in the plane of `src`) mixed from the source triangle's corners.
+fn corner_in(src: &Corners, p: &Vec3) -> Corner {
+    let [a, b, c] = src.each_ref().map(|c| &c.pos);
+    let n = cross(&sub(b, a), &sub(c, a));
+    let n2 = dot(&n, &n);
+    let wa = dot(&cross(&sub(c, b), &sub(p, b)), &n) / n2;
+    let wb = dot(&cross(&sub(a, c), &sub(p, c)), &n) / n2;
+    Corner { pos: *p, ..bary_corner(src, &[wa, wb, 1.0 - wa - wb]) }
+}
+
+/// A source triangle's plane: unit normal (the game's facing) and offset.
+struct SrcPlane {
+    n: Vec3,
+    d: f64,
+}
+
+impl SrcPlane {
+    fn of(src: &Corners) -> Option<SrcPlane> {
+        let f = facing(&src.each_ref().map(|c| c.pos));
+        let l = length(&f);
+        if !(l > 0.0) {
+            return None;
+        }
+        let n = scale(&f, 1.0 / l);
+        Some(SrcPlane { d: dot(&n, &src[0].pos), n })
+    }
+
+    fn off(&self, p: &Vec3) -> f64 {
+        (dot(&self.n, p) - self.d).abs()
+    }
+}
+
+/// Whether two source triangles' corners describe one linear field over their plane: `q`'s corners are what `p`'s give at their places (UV and normal to 1e-6, trailers the same bytes). Two triangles of a flat quad with a planar map are; then one triangulation may run across both.
+fn same_field(p: &OTri, q: &OTri) -> bool {
+    if let (Some(a), Some(b)) = (&p.src, &q.src) {
+        if Rc::ptr_eq(a, b) {
+            return true;
+        }
+    }
+    q.src().iter().all(|x| {
+        let y = corner_in(p.src(), &x.pos);
+        same_values(&y, x) && same_bytes(&y.extra, &x.extra)
+    })
+}
+
+/// Distance from q to segment a-b, in the plane.
+fn seg_dist2(q: &Vec2, a: &Vec2, b: &Vec2) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 0.0 { js_max(0.0, js_min(1.0, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l2)) } else { 0.0 };
+    jsmath::hypot2(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy)
+}
+
+/// The live triangles using each edge, each with the corner the edge starts at.
+type Uses = HashMap<EdgeKey, Vec<(usize, usize)>>;
+
+/// How a triangle was before a move: its facing, and whether it was a sliver.
+type Before = Vec<(usize, Vec3, bool)>;
+
+/// The result's triangles being repaired.
+struct Repair<'a> {
+    pos: Vec<Vec3>,
+    tris: Vec<OTri>,
+    /// The ids of the target's own corners, which the repair never moves.
+    corner: HashSet<u32>,
+    /// For each point of the meeting line, which of arrange's seams it is on (merges carry it along).
+    seam_of: HashMap<u32, HashSet<u32>>,
+    /// Where each point was before the repair, and every point merged into it: a move or merge may take none of them further than SNAP_FT in all (fits).
+    origins: Vec<Vec<Vec3>>,
+    what: &'a str,
+    moved: u32,
+    flipped: u32,
+}
+
+impl Repair<'_> {
+    fn at(&self, g: u32) -> &Vec3 {
+        &self.pos[g as usize]
+    }
+
+    fn tri(&self, i: usize) -> Tri {
+        self.tris[i].v.map(|g| self.pos[g as usize])
+    }
+
+    fn alive(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.tris.len()).filter(|i| !self.tris[*i].dead)
+    }
+
+    /// The live triangles at a point.
+    fn around(&self, g: u32) -> Vec<usize> {
+        self.alive().filter(|i| self.tris[*i].v.contains(&g)).collect()
+    }
+
+    /// Marks triangle i dead and frees its quad partner to stand alone.
+    fn kill(&mut self, i: usize) {
+        self.tris[i].dead = true;
+        self.unquad(i);
+    }
+
+    fn unquad(&mut self, i: usize) {
+        if let Some(q) = self.tris[i].quad_of.take() {
+            if self.tris[q].quad_of == Some(i) {
+                self.tris[q].quad_of = None;
+            }
+        }
+    }
+
+    /// Triangle i split at point g on its edge from corner k to the next, the corner there mixed along that edge.
+    fn split_edge(&mut self, i: usize, k: usize, g: u32) {
+        let (k1, k2) = ((k + 1) % 3, (k + 2) % 3);
+        let t = &self.tris[i];
+        let (p0, p1, pg) = (self.at(t.v[k]), self.at(t.v[k1]), *self.at(g));
+        let d = sub(p1, p0);
+        let s = dot(&sub(&pg, p0), &d) / dot(&d, &d);
+        let cg = Corner { pos: pg, ..lerp_corner(&t.c[k], &t.c[k1], s) };
+        let src = t.src_shared();
+        // (v_k, g, v_k2): its first edge is half of the split edge, its last v_k2 to v_k; (g, v_k1, v_k2): the split
+        // edge's other half, then v_k1 to v_k2. The edge from g to v_k2 is new.
+        let one = t.like([t.v[k], g, t.v[k2]], [t.c[k].clone(), cg.clone(), t.c[k2].clone()], t.rim(k) | (t.rim(k2) << 2), src.clone());
+        let two = t.like([g, t.v[k1], t.v[k2]], [cg, t.c[k1].clone(), t.c[k2].clone()], t.rim(k) | (t.rim(k1) << 1), src);
+        self.kill(i);
+        self.tris.extend([one, two]);
+    }
+
+    /// Splits each triangle with a corner of another lying within FUZZ of the inside of one of its edges, until none is left; gives how many splits.
+    fn t_junctions(&mut self) -> Result<u32, SohError> {
+        let mut count = 0;
+        for _ in 0..64 {
+            let live: Vec<usize> = self.alive().collect();
+            let grid = TriGrid::new(&live.iter().map(|i| self.tri(*i)).collect::<Vec<Tri>>());
+            let mut used: Vec<u32> = live.iter().flat_map(|i| self.tris[*i].v).collect();
+            used.sort();
+            used.dedup();
+            let mut any = false;
+            for g in used {
+                let p = *self.at(g);
+                for j in grid.near(&p.map(|x| x - FUZZ), &p.map(|x| x + FUZZ)) {
+                    let i = live[j as usize];
+                    let t = &self.tris[i];
+                    if t.dead || t.v.contains(&g) {
+                        continue;
+                    }
+                    let on = (0..3).find(|k| {
+                        let (x, y) = (self.at(t.v[*k]), self.at(t.v[(k + 1) % 3]));
+                        let off = segment_distance(&p, &p, x, y).d > FUZZ || distance(&p, x) <= FUZZ || distance(&p, y) <= FUZZ;
+                        !off
+                    });
+                    if let Some(k) = on {
+                        self.split_edge(i, k, g);
+                        count += 1;
+                        any = true;
+                    }
+                }
+            }
+            if !any {
+                return Ok(count);
+            }
+        }
+        Err(SohError::new(format!("{}: the cut's faces keep meeting edge to corner; {MOVE}", self.what)))
+    }
+
+    fn edge_map(&self) -> Uses {
+        let mut m: Uses = HashMap::with_capacity(self.tris.len() * 3 / 2);
+        for i in self.alive() {
+            let v = self.tris[i].v;
+            for k in 0..3 {
+                m.entry(ekey(v[k], v[(k + 1) % 3])).or_default().push((i, k));
+            }
+        }
+        m
+    }
+
+    /// The live slivers the cut made or rebuilt, the thinnest first.
+    fn thin_ones(&self) -> Vec<usize> {
+        let mut thin: Vec<(f64, usize)> = vec![];
+        for i in self.alive().filter(|i| !self.tris[*i].fixed) {
+            let (h, longest) = altitude(&self.tri(i));
+            if is_sliver(h, longest) {
+                thin.push((h, i));
+            }
+        }
+        thin.sort_by(|p, q| order(p.0, q.0).then(p.1.cmp(&q.1)));
+        thin.into_iter().map(|x| x.1).collect()
+    }
+
+    /// Tries each sliver once, the thinnest first (clearing it often clears the slivers beside it): (a) a flip of its long edge, (b) a point of the meeting line moved onto an edge of either solid, or merged into a corner on one. Gives how many it cleared; what is left goes to retriangulate and thin_left.
+    fn slivers(&mut self) -> u32 {
+        let mut done = 0;
+        let mut tried: HashSet<usize> = HashSet::new();
+        let limit = 4 * self.tris.len() + 64;
+        // Taken again only after a sliver was cleared: a try that fails changes nothing.
+        let mut thin = self.thin_ones();
+        let mut edges: Option<Uses> = None;
+        for _ in 0..limit {
+            let Some(s) = thin.iter().copied().find(|i| !tried.contains(i)) else { break };
+            tried.insert(s);
+            let uses = edges.get_or_insert_with(|| self.edge_map());
+            let t = self.tri(s);
+            let side = |j: usize| distance(&t[(j + 1) % 3], &t[j]);
+            // Each edge on a solid's edge, longest first, with the corner opposite as the point to move: a needle whose
+            // two close corners are a point of the meeting line and a point on a solid's edge is cleared by merging them.
+            let mut by_length = [0, 1, 2];
+            by_length.sort_by(|x, y| order(side(*y), side(*x)).then(x.cmp(y)));
+            if self.flip(s, long_edge(&t), uses) || by_length.into_iter().any(|j| self.move_onto(s, j, uses)) || self.merge_onto_edge(s, uses) {
+                done += 1;
+                thin = self.thin_ones();
+                edges = None;
+            }
+        }
+        done
+    }
+
+    /// The slivers left, each kept when it has area, is at least THIN_FLOOR_FT across and has every corner normal within 89 degrees of its own (the game's facing): gives how many. And those that aren't, each with its refusal, should it be at fault by the face it lies in (hull/thin.rs).
+    fn thin_left(&self) -> (u32, Vec<(Tri, SohError)>) {
+        let (mut kept, mut thinner) = (0, vec![]);
+        for i in self.alive() {
+            let t = &self.tris[i];
+            let at = self.tri(i);
+            if t.fixed || !sliver(&at) {
+                continue;
+            }
+            let h = altitude(&at).0;
+            if !tri_collapsed(&at) && h >= THIN_FLOOR_FT && t.c.iter().all(|c| dot(&c.normal, &tri_normal(&at)) >= fallback_min_dot()) {
+                kept += 1;
+                continue;
+            }
+            let k = long_edge(&at);
+            let place = point_text(&mid(&at[k], &at[(k + 1) % 3]));
+            // Along an edge of the target the cutter's edge nearly lines up with it; inside a face, the two surfaces
+            // meet at a shallow angle there.
+            let why = if t.from == Which::A && t.rim(k) == 1 {
+                format!("where the cutter's edge nearly lines up with the target's edge at {place}")
+            } else {
+                format!("where the cutter and the target meet at a shallow angle near {place}")
+            };
+            thinner.push((at, SohError::new(format!("{}: the cut would leave a face {} wide at {}, {why}; move the cutter by about 6 mm", self.what, metric(h), point_text(&center3(&at))))));
+        }
+        (kept, thinner)
+    }
+
+    /// The slivers left in faces the cut never touched, as given (not counted as kept).
+    fn given_thin(&self) -> u32 {
+        self.alive().filter(|i| self.tris[*i].fixed && sliver(&self.tri(*i))).count() as u32
+    }
+
+    /// The other live triangle on triangle s's edge from corner k, when exactly two use it the opposite ways.
+    fn across(&self, s: usize, k: usize, edges: &Uses) -> Option<(usize, usize)> {
+        let v = self.tris[s].v;
+        let (x, y) = (v[k], v[(k + 1) % 3]);
+        let uses = edges.get(&ekey(x, y)).filter(|u| u.len() == 2)?;
+        let o = *uses.iter().find(|u| u.0 != s)?;
+        let u = self.tris[o.0].v;
+        (u[o.1] == y && u[(o.1 + 1) % 3] == x).then_some(o)
+    }
+
+    /// (a) Flips sliver s's long edge (from corner k) where the triangle across lies in its plane within FUZZ/10, has the same attributes and solid and the same corners on the edge, and the flip leaves two triangles facing as before that aren't slivers; in the target, each new triangle's corners within FUZZ of its source triangle's plane.
+    fn flip(&mut self, s: usize, k: usize, edges: &Uses) -> bool {
+        let Some((o, ok)) = self.across(s, k, edges) else { return false };
+        let (t, u) = (&self.tris[s], &self.tris[o]);
+        if u.fixed || t.from != u.from || !same_bytes(&t.attr, &u.attr) {
+            return false;
+        }
+        // t = (X, Y, P), u = (Y, X, Z) from their corners k and ok.
+        let (kx, ky, kp) = (k, (k + 1) % 3, (k + 2) % 3);
+        let (uy, ux, uz) = (ok, (ok + 1) % 3, (ok + 2) % 3);
+        if !same_corner(&t.c[kx], &u.c[ux]) || !same_corner(&t.c[ky], &u.c[uy]) {
+            return false;
+        }
+        let at = self.tri(o);
+        let n = facing(&at);
+        let nl = length(&n);
+        let p = self.at(t.v[kp]);
+        if !(nl > 0.0) || dot(&n, &sub(p, &at[0])).abs() / nl > FUZZ / 10.0 {
+            return false;
+        }
+        // The target's new triangles keep their source triangles' planes: the first takes t's source and gains u's apex
+        // Z, the second takes u's and gains t's apex P. Two source triangles of one curved face can lie in one plane
+        // here and not there.
+        if t.from == Which::A {
+            let (Some(pt), Some(pu)) = (SrcPlane::of(t.src()), SrcPlane::of(u.src())) else { return false };
+            if pt.off(self.at(u.v[uz])) > FUZZ || pu.off(p) > FUZZ {
+                return false;
+            }
+        }
+        let (x, y, pv, z) = (t.v[kx], t.v[ky], t.v[kp], u.v[uz]);
+        if x == z || y == z || pv == z {
+            return false;
+        }
+        let (n1, n2) = ([pv, x, z], [z, y, pv]);
+        for v in [n1, n2] {
+            let q = v.map(|g| *self.at(g));
+            if tri_collapsed(&q) || sliver(&q) || !(dot(&facing(&q), &n) > 0.0) {
+                return false;
+            }
+        }
+        // The new diagonal mustn't be an edge already.
+        if edges.contains_key(&ekey(pv, z)) {
+            return false;
+        }
+        // n1 = (P, X, Z): P-X was t's edge from kp, X-Z u's from ux; n2 = (Z, Y, P): Z-Y u's from uz, Y-P t's from ky.
+        let one = t.like(n1, [t.c[kp].clone(), t.c[kx].clone(), u.c[uz].clone()], t.rim(kp) | (u.rim(ux) << 1), t.src_shared());
+        let two = u.like(n2, [u.c[uz].clone(), t.c[ky].clone(), t.c[kp].clone()], u.rim(uz) | (t.rim(ky) << 1), u.src_shared());
+        self.kill(s);
+        self.kill(o);
+        self.tris.extend([one, two]);
+        self.flipped += 1;
+        true
+    }
+
+    /// Whether triangle s's edge from corner k runs inside one flat face: the triangle across is of the same solid, face and attributes, lies in s's source plane within FUZZ/10 and has a source triangle giving the same linear field (a flat quad's diagonal, say). Such an edge is no edge of the shape: nothing is moved onto it, and retriangulate takes a sliver along it away.
+    fn flat_across(&self, s: usize, k: usize, edges: &Uses) -> bool {
+        let Some((o, _)) = self.across(s, k, edges) else { return false };
+        let (t, u) = (&self.tris[s], &self.tris[o]);
+        let Some(pl) = SrcPlane::of(t.src()) else { return false };
+        u.from == t.from && u.face == t.face && same_bytes(&u.attr, &t.attr) && u.v.iter().all(|g| pl.off(self.at(*g)) <= FUZZ / 10.0) && same_field(t, u)
+    }
+
+    /// Whether point g may go to `q`: every place it started from (origins) is within SNAP_FT of q, and q lies within FUZZ of the plane of the source triangle of every live triangle of the target using g. So no face of the target leaves the plane it was cut from; the cutter's faces at g may bend, each by under SNAP_FT.
+    fn fits(&self, g: u32, q: &Vec3) -> bool {
+        self.origins[g as usize].iter().all(|o| distance(q, o) < SNAP_FT)
+            && self.alive().all(|i| {
+                let t = &self.tris[i];
+                t.from != Which::A || !t.v.contains(&g) || SrcPlane::of(t.src()).is_some_and(|pl| !(pl.off(q) > FUZZ))
+            })
+    }
+
+    /// Whether p and w lie on two different seams of arrange's (a merge would make them touch at a point).
+    fn apart(&self, p: u32, w: u32) -> bool {
+        match (self.seam_of.get(&p), self.seam_of.get(&w)) {
+            (Some(p), Some(w)) => p.is_disjoint(w),
+            _ => false,
+        }
+    }
+
+    /// The triangles as they are now, to compare with after a move.
+    fn before(&self, around: &[usize]) -> Before {
+        around.iter().map(|&i| (i, facing(&self.tri(i)), sliver(&self.tri(i)))).collect()
+    }
+
+    /// Whether every triangle of `before` but those in `skip` still faces as it did, has area and is no new sliver.
+    fn holds(&self, before: &Before, skip: &[usize]) -> bool {
+        before.iter().all(|(i, n, was)| {
+            let q = self.tri(*i);
+            skip.contains(i) || !(tri_collapsed(&q) || !(dot(&facing(&q), n) > 0.0) || (!was && sliver(&q)))
+        })
+    }
+
+    /// After point g has moved: each live triangle using it takes its corner there again. Those of solid `s` on face `face` (whose edge g now lies on) take `on_edge`; every other takes its source triangle's at the new place.
+    fn recorner(&mut self, g: u32, s: Which, face: u32, on_edge: &Corner) {
+        let p = *self.at(g);
+        for t in self.tris.iter_mut().filter(|t| !t.dead) {
+            let Some(k) = t.v.iter().position(|v| *v == g) else { continue };
+            t.c[k] = if t.from == s && t.face == face { Corner { pos: p, ..on_edge.clone() } } else { corner_in(t.src(), &p) };
+        }
+    }
+
+    /// (b) Where the corner P of sliver s opposite its edge X-Y (from corner k) is a point of the meeting line (used by triangles of both solids, not one of the target's own corners) within SNAP_FT of that edge's line, and the edge lies on an edge of the sliver's own solid S: P goes onto the edge, in the first of these that works:
+    /// - along the other solid's surface: merged into X or Y where that end is a point of the meeting line joined to P by a face of the other solid (skew edges passing close);
+    /// - onto a point of X-Y with the triangle across split there: where the plane of a face of the other solid at P meets the edge (so that face keeps its plane), else the nearest point;
+    /// - where no split works, merged into the nearer of X and Y.
+    ///
+    /// Each is undone, giving false, if a triangle using P would turn over, lose its area or become a sliver it wasn't, or if a merge would put an edge on more than two triangles. The corners at P are taken again at its new place.
+    fn move_onto(&mut self, s: usize, k: usize, edges: &Uses) -> bool {
+        let t = &self.tris[s];
+        let (own, face) = (t.from, t.face);
+        if t.rim(k) == 0 || self.flat_across(s, k, edges) {
+            return false;
+        }
+        let Some((o, ok)) = self.across(s, k, edges).filter(|o| self.tris[o.0].from == own) else { return false };
+        let (x, y, p) = (t.v[k], t.v[(k + 1) % 3], t.v[(k + 2) % 3]);
+        if self.corner.contains(&p) {
+            return false;
+        }
+        let around = self.around(p);
+        // A point of a face the cut never touched stays where it is: that face comes back as given.
+        if ![Which::A, Which::B].iter().all(|x| around.iter().any(|i| self.tris[*i].from == *x)) || around.iter().any(|i| self.tris[*i].fixed) {
+            return false;
+        }
+        let (px, py, pp) = (*self.at(x), *self.at(y), *self.at(p));
+        let d = segment_distance(&pp, &pp, &px, &py);
+        // How far P is from the edge's line (the edge may go on past X or Y, split there by the meeting line).
+        let e = sub(&py, &px);
+        let off = length(&cross(&sub(&pp, &px), &e)) / length(&e);
+        if !(off < SNAP_FT) {
+            return false;
+        }
+        let on_edge_corners = [t.c[k].clone(), t.c[(k + 1) % 3].clone()];
+        let nearer = if d.t < 0.5 { [x, y] } else { [y, x] };
+        for w in nearer {
+            if edges.get(&ekey(p, w)).is_some_and(|l| l.iter().any(|u| self.tris[u.0].from != own)) && self.merge(p, w, edges) {
+                return true;
+            }
+        }
+        // The places on X-Y to try: where each plane of the other solid's faces at P crosses it, then the nearest point.
+        let mut along: Vec<f64> = vec![];
+        for &i in around.iter().filter(|i| self.tris[**i].from != own) {
+            let Some(pl) = SrcPlane::of(self.tris[i].src()) else { continue };
+            let den = dot(&pl.n, &e);
+            if den.abs() > 1e-12 * length(&e) {
+                along.push((pl.d - dot(&pl.n, &px)) / den);
+            }
+        }
+        along.push(d.t);
+        // The triangle across, u = (Y, X, Z): split at P' into (Y, P', Z) and (P', X, Z), unless a half would be thin.
+        let u = &self.tris[o];
+        let z = u.v[(ok + 2) % 3];
+        let pz = *self.at(z);
+        let thin = |q: &Tri| tri_collapsed(q) || sliver(q) || js_min(js_min(distance(&q[1], &q[0]), distance(&q[2], &q[1])), distance(&q[0], &q[2])) < MIN_EDGE_FT;
+        // The split's new edge P-Z mustn't be an edge already (it would then have four triangles), and u mustn't be a
+        // triangle of a face the cut never touched: that face comes back as given, so P isn't moved onto its edge.
+        if !u.fixed && !edges.contains_key(&ekey(p, z)) {
+            let before = self.before(&around);
+            for at in along {
+                if !(at > 0.0 && at < 1.0) {
+                    continue;
+                }
+                let onto = add_scaled(&px, &e, at);
+                if !(distance(&onto, &pp) < SNAP_FT) || thin(&[py, onto, pz]) || thin(&[onto, px, pz]) || !self.fits(p, &onto) {
+                    continue;
+                }
+                self.pos[p as usize] = onto;
+                if !self.holds(&before, &[s]) {
+                    self.pos[p as usize] = pp;
+                    continue;
+                }
+                let on_edge = lerp_corner(&on_edge_corners[0], &on_edge_corners[1], at);
+                self.kill(s);
+                self.split_edge(o, ok, p);
+                self.recorner(p, own, face, &on_edge);
+                self.moved += 1;
+                return true;
+            }
+        }
+        // Merge P into the nearer end.
+        self.merge(p, nearer[0], edges)
+    }
+
+    /// The points joined to a point by an edge.
+    fn neighbors(&self, g: u32) -> HashSet<u32> {
+        self.around(g).into_iter().flat_map(|i| self.tris[i].v).filter(|x| *x != g).collect()
+    }
+
+    /// Merges point P into W (P-W an edge of the live triangles), when W fits P, P and W aren't on two different seams of arrange's (that would make the seams touch at a point), and the two triangles on P-W are the only ones P and W share as neighbors (so no edge comes out on more than two triangles). The two triangles go; the others using P take W, with W's corner: that of a triangle of the same solid and face already at W, else their source triangle's there. Undone, giving false, if any of them would turn over, lose its area or become a sliver it wasn't. W then carries P's starting places and seams.
+    fn merge(&mut self, p: u32, w: u32, edges: &Uses) -> bool {
+        let at_w = *self.at(w);
+        if self.corner.contains(&p) || self.apart(p, w) || !self.fits(p, &at_w) {
+            return false;
+        }
+        let on: Vec<usize> = edges.get(&ekey(p, w)).into_iter().flatten().map(|e| e.0).collect();
+        if on.len() != 2 {
+            return false;
+        }
+        let near_w = self.neighbors(w);
+        let common: Vec<u32> = self.neighbors(p).into_iter().filter(|x| near_w.contains(x)).collect();
+        let is_apex = |x: &u32| on.iter().any(|i| self.tris[*i].v.iter().find(|v| **v != p && **v != w) == Some(x));
+        if common.len() != 2 || !common.iter().all(is_apex) {
+            return false;
+        }
+        let around = self.around(p);
+        // A face the cut never touched comes back as given, so a point of it stays where it is.
+        if around.iter().any(|i| self.tris[*i].fixed) {
+            return false;
+        }
+        let before = self.before(&around);
+        let old: Vec<[u32; 3]> = around.iter().map(|i| self.tris[*i].v).collect();
+        for &i in &around {
+            self.tris[i].v = self.tris[i].v.map(|x| if x == p { w } else { x });
+        }
+        if !self.holds(&before, &on) {
+            for (i, v) in around.iter().zip(old) {
+                self.tris[*i].v = v;
+            }
+            return false;
+        }
+        // W's corner, by solid and face, from the triangles already there.
+        let mut corners: HashMap<(Which, u32), Corner> = HashMap::new();
+        for i in self.around(w) {
+            let q = &self.tris[i];
+            if around.contains(&i) {
+                continue;
+            }
+            if let Some(k) = q.v.iter().position(|v| *v == w) {
+                corners.entry((q.from, q.face)).or_insert_with(|| q.c[k].clone());
+            }
+        }
+        for &i in &on {
+            self.kill(i);
+        }
+        for &i in around.iter().filter(|i| !on.contains(i)) {
+            self.unquad(i);
+            let q = &mut self.tris[i];
+            if let Some(k) = q.v.iter().position(|v| *v == w) {
+                let c = corners.get(&(q.from, q.face)).cloned().unwrap_or_else(|| corner_in(q.src(), &at_w));
+                q.c[k] = Corner { pos: at_w, ..c };
+            }
+        }
+        let from = self.origins[p as usize].clone();
+        self.origins[w as usize].extend(from);
+        if let Some(sp) = self.seam_of.get(&p).cloned() {
+            self.seam_of.entry(w).or_default().extend(sp);
+        }
+        self.moved += 1;
+        true
+    }
+
+    /// (b) for a sliver of either solid: a point P of the meeting line (not one of the target's own corners) merged into a corner W of the same sliver under SNAP_FT away (the shortest such edge first) that is another point of the meeting line or lies on an edge of either solid (not one inside a flat face), as merge allows. Skew edges passing close leave two points of the meeting line close together, one on each solid's edge; this moves one onto the other's.
+    fn merge_onto_edge(&mut self, s: usize, edges: &Uses) -> bool {
+        let v = self.tris[s].v;
+        let mut pairs: Vec<(f64, u32, u32)> = vec![];
+        for k in 0..3 {
+            let (x, y) = (v[k], v[(k + 1) % 3]);
+            let l = distance(self.at(x), self.at(y));
+            pairs.extend([(l, x, y), (l, y, x)]);
+        }
+        pairs.sort_by(|p, q| order(p.0, q.0).then(p.1.cmp(&q.1)).then(p.2.cmp(&q.2)));
+        for (l, p, w) in pairs {
+            if !(l < SNAP_FT) || !self.on_seam(p) {
+                continue;
+            }
+            if (self.on_seam(w) || self.on_edge(w, edges)) && self.merge(p, w, edges) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether triangles of both solids use g.
+    fn on_seam(&self, g: u32) -> bool {
+        let around = self.around(g);
+        [Which::A, Which::B].iter().all(|x| around.iter().any(|i| self.tris[*i].from == *x))
+    }
+
+    /// Whether g lies on an edge of either solid (not a diagonal inside a flat face).
+    fn on_edge(&self, g: u32, edges: &Uses) -> bool {
+        self.around(g).into_iter().any(|i| {
+            let q = &self.tris[i];
+            (0..3).any(|k| q.rim(k) == 1 && (q.v[k] == g || q.v[(k + 1) % 3] == g) && !self.flat_across(i, k, edges))
+        })
+    }
+
+    /// Triangulates again each face holding a sliver (the patch round it: see patch_of), by constrained Delaunay with points added inside where it would leave slivers. The outline stays as it is, so nothing next to the patch changes; the points added lie in its plane, so no shape changes, and their corners come from the source triangle they lie in. A patch is redone only when the new triangulation has fewer slivers, or as many and a thicker thinnest one. Gives how many patches were redone.
+    fn retriangulate(&mut self) -> u32 {
+        let mut redone = 0;
+        let mut seen: HashSet<usize> = HashSet::new();
+        let thin = self.thin_ones();
+        if thin.is_empty() {
+            return 0;
+        }
+        let mut edges = self.edge_map();
+        for s in thin {
+            if seen.contains(&s) || self.tris[s].dead {
+                continue;
+            }
+            let patch = self.patch_of(s, &edges);
+            seen.extend(&patch);
+            if !patch.is_empty() && self.redo(&patch).is_some() {
+                redone += 1;
+                edges = self.edge_map();
+            }
+        }
+        redone
+    }
+
+    /// The patch round triangle s: the live triangles reached from it across edges two triangles use the opposite ways, of the same solid, face and attributes, within FUZZ/10 of the plane of s's source triangle, with source triangles giving one linear field. None where s lies where the target's shells overlap, or past PATCH_MOST.
+    fn patch_of(&self, s: usize, edges: &Uses) -> Vec<usize> {
+        let t = &self.tris[s];
+        let Some(pl) = SrcPlane::of(t.src()) else { return vec![] };
+        let in_plane = |u: &OTri| u.v.iter().all(|g| pl.off(self.at(*g)) <= FUZZ / 10.0);
+        if t.overlap || t.fixed || !in_plane(t) {
+            return vec![];
+        }
+        let mut got = HashSet::from([s]);
+        let mut todo = vec![s];
+        while let Some(i) = todo.pop() {
+            for k in 0..3 {
+                let Some((o, _)) = self.across(i, k, edges) else { continue };
+                let u = &self.tris[o];
+                if got.contains(&o) || u.overlap || u.fixed || u.from != t.from || u.face != t.face || !same_bytes(&u.attr, &t.attr) || !in_plane(u) || !same_field(t, u) {
+                    continue;
+                }
+                got.insert(o);
+                todo.push(o);
+                if got.len() > PATCH_MOST {
+                    return vec![];
+                }
+            }
+        }
+        let mut out: Vec<usize> = got.into_iter().collect();
+        out.sort();
+        out
+    }
+
+    /// Triangulates a patch again (see retriangulate); None where it doesn't.
+    fn redo(&mut self, patch: &[usize]) -> Option<()> {
+        let seed = patch[0];
+        let pl = SrcPlane::of(self.tris[seed].src())?;
+        let [e1, e2] = plane_axes(&pl.n);
+        let flat = |p: &Vec3| -> Vec2 { [dot(p, &e1), dot(p, &e2)] };
+        // The patch's points, and its outline: the directed edges whose reverse isn't in the patch.
+        let mut local: HashMap<u32, u32> = HashMap::new();
+        let mut ids: Vec<u32> = vec![];
+        let mut corners: Vec<Corner> = vec![];
+        let mut directed: JsSet<(u32, u32)> = JsSet::new();
+        for &i in patch {
+            let t = &self.tris[i];
+            for k in 0..3 {
+                let g = t.v[k];
+                local.entry(g).or_insert_with(|| {
+                    ids.push(g);
+                    corners.push(Corner { pos: *self.at(g), ..t.c[k].clone() });
+                    ids.len() as u32 - 1
+                });
+                if !directed.add((g, t.v[(k + 1) % 3])) {
+                    return None;
+                }
+            }
+        }
+        let p2: Vec<Vec2> = ids.iter().map(|g| flat(self.at(*g))).collect();
+        // The old triangles in the plane, counterclockwise seen from outside (the game's are clockwise): (v0, v2, v1).
+        let old: Vec<[Vec2; 3]> = patch.iter().map(|i| {
+            let v = self.tris[*i].v;
+            [v[0], v[2], v[1]].map(|g| p2[local[&g] as usize])
+        }).collect();
+        if old.iter().any(|[a, b, c]| !(orient2(a, b, c) > 0.0)) {
+            return None;
+        }
+        let holding = |q: &Vec2| old.iter().position(|[a, b, c]| orient2(a, b, q) >= 0.0 && orient2(b, c, q) >= 0.0 && orient2(c, a, q) >= 0.0);
+        let area = old.iter().fold(0.0, |m, [a, b, c]| m + orient2(a, b, c));
+        // The outline as segments counterclockwise: a stored edge x -> y runs y -> x in the plane's turn.
+        let segs: Vec<(u32, u32)> = directed.iter().filter(|(x, y)| !directed.has(&(*y, *x))).map(|(x, y)| (local[y], local[x])).collect();
+        let thin_of = |ts: &mut dyn Iterator<Item = Tri>| {
+            let (mut n, mut least) = (0, f64::INFINITY);
+            for t in ts {
+                let (h, longest) = altitude(&t);
+                if is_sliver(h, longest) {
+                    n += 1;
+                    least = js_min(least, h);
+                }
+            }
+            (n, least)
+        };
+        let before = thin_of(&mut patch.iter().map(|i| self.tri(*i)));
+        let clear = |x: &Vec2, q: &Vec2| jsmath::hypot2(x[0] - q[0], x[1] - q[1]) >= SNAP_FT;
+        let mut o = Fatten {
+            thin: Box::new(sliver2),
+            keeps: Box::new(|q| holding(q).is_some()),
+            free: Box::new(|q, added| {
+                holding(q).is_some() && segs.iter().all(|(x, y)| seg_dist2(q, &p2[*x as usize], &p2[*y as usize]) >= SNAP_FT) && p2.iter().all(|x| clear(x, q)) && added.iter().all(|x| clear(x, q))
+            }),
+            most: 2.0 * segs.len() as f64 + STEINER_EXTRA,
+            work: None,
+        };
+        let r = refine(&p2, segs.iter().map(|(x, y)| [*x as _, *y as _]).collect::<Vec<_>>().as_slice(), self.what, &mut o).ok()?;
+        drop(o);
+        // The points added, in 3D in the old triangle holding each (so in the patch's plane), with their source corners.
+        let given = ids.len();
+        for q in &r.points[given..] {
+            let h = holding(q)?;
+            let [a, b, c] = &old[h];
+            let all = orient2(a, b, c);
+            let wa = orient2(q, b, c) / all;
+            let wb = orient2(a, q, c) / all;
+            let t = &self.tris[patch[h]];
+            // old[h] is (v0, v2, v1) of t.
+            let p = add(&add(&scale(self.at(t.v[0]), wa), &scale(self.at(t.v[2]), wb)), &scale(self.at(t.v[1]), 1.0 - wa - wb));
+            corners.push(corner_in(t.src(), &p));
+        }
+        // The new triangles inside the patch, counterclockwise in the plane, kept as the game winds them (j0, j2, j1).
+        let ccw: Vec<[u32; 3]> = r.tris.iter().copied().filter(|u| {
+            let [a, b, c] = u.map(|j| r.points[j as usize]);
+            holding(&[(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0]).is_some()
+        }).collect();
+        // It must cover the patch exactly: the same area, each outline edge once and the same way, every other edge twice.
+        let covers = ccw.iter().fold(0.0, |m, u| m + orient2(&r.points[u[0] as usize], &r.points[u[1] as usize], &r.points[u[2] as usize]));
+        if !((covers - area).abs() <= 1e-9 * area.abs()) {
+            return None;
+        }
+        let want: HashSet<(u32, u32)> = segs.iter().copied().collect();
+        let mut made: HashSet<(u32, u32)> = HashSet::new();
+        for u in &ccw {
+            for k in 0..3 {
+                if !made.insert((u[k], u[(k + 1) % 3])) {
+                    return None;
+                }
+            }
+        }
+        if made.iter().any(|e| !want.contains(e) && !made.contains(&(e.1, e.0))) || want.iter().any(|e| !made.contains(e)) {
+            return None;
+        }
+        let kept: Vec<[u32; 3]> = ccw.iter().map(|u| [u[0], u[2], u[1]]).collect();
+        let at: Vec<Tri> = kept.iter().map(|u| u.map(|j| corners[j as usize].pos)).collect();
+        if at.iter().any(|t| tri_collapsed(t) || !(dot(&facing(t), &pl.n) > 0.0)) {
+            return None;
+        }
+        let after = thin_of(&mut at.iter().copied());
+        if !(after.0 < before.0 || (after.0 == before.0 && after.1 > before.1)) {
+            return None;
+        }
+
+        // Commit: the old triangles go, the points added join pos, the new triangles take each corner from the patch (or
+        // the point added) and the source triangle of the old triangle holding their middle.
+        let mut srcs: Vec<Rc<Corners>> = vec![];
+        for i in patch {
+            let src = self.tris[*i].src_shared();
+            if !srcs.iter().any(|s| Rc::ptr_eq(s, &src)) {
+                srcs.push(src);
+            }
+        }
+        let on_src_edge = |p: &Vec3, q: &Vec3| {
+            srcs.iter().any(|src| {
+                (0..3).any(|j| {
+                    let (x, y) = (&src[j].pos, &src[(j + 1) % 3].pos);
+                    segment_distance(p, p, x, y).d <= FUZZ && segment_distance(q, q, x, y).d <= FUZZ
+                })
+            })
+        };
+        let first_new = self.pos.len() as u32;
+        let gid = |j: u32| if (j as usize) < given { ids[j as usize] } else { first_new + j - given as u32 };
+        let mut news: Vec<OTri> = vec![];
+        for (u, t) in kept.iter().zip(&at) {
+            let h = holding(&flat(&center3(t))).unwrap_or(0);
+            let mut rim = 0;
+            for k in 0..3 {
+                if on_src_edge(&t[k], &t[(k + 1) % 3]) {
+                    rim |= 1 << k;
+                }
+            }
+            news.push(self.tris[seed].like(u.map(gid), u.map(|j| corners[j as usize].clone()), rim, self.tris[patch[h]].src_shared()));
+        }
+        for c in &corners[given..] {
+            self.pos.push(c.pos);
+            self.origins.push(vec![c.pos]);
+        }
+        for i in patch {
+            self.kill(*i);
+        }
+        self.tris.extend(news);
+        Some(())
+    }
+
+    /// Names what is left of each face the cut touched as one face, or as one for each piece of it; `numbers` has the face of
+    /// each stored face of the two solids. With `join`, each is then cut again whole (`Join`) where that leaves fewer triangles.
+    fn faces_again(&mut self, numbers: &[Vec<u32>; 2], own: &HashSet<u32>, given_behind: &HashSet<u32>, join: bool) {
+        let live: Vec<usize> = self.alive().collect();
+        let tris = live.iter().map(|i| {
+            let t = &self.tris[*i];
+            MeshTri { v: t.v, c: t.c.clone(), attr: vec![], face: t.face, group: NO_GROUP, quad_of: None }
+        });
+        let m = HullMesh { pos: self.pos.clone(), tris: tris.collect() };
+        let uses = edge_uses(&m);
+        // The triangles left of each face, but for faces the cut never touched. Where the target's shells overlap, a face
+        // can be there twice, and stays in triangles.
+        let mut left: BTreeMap<(usize, u32), Vec<u32>> = BTreeMap::new();
+        let mut touched: HashSet<(usize, u32)> = HashSet::new();
+        for (k, i) in live.iter().enumerate() {
+            let t = &self.tris[*i];
+            let face = (t.from as usize, numbers[t.from as usize][t.face as usize]);
+            left.entry(face).or_default().push(k as u32);
+            if !t.fixed {
+                touched.insert(face);
+            }
+        }
+        left.retain(|f, l| touched.contains(f) && !l.iter().any(|k| self.tris[live[*k as usize]].overlap));
+        let mut patches: Vec<Patch> = vec![];
+        for piece in left.values().flat_map(|l| pieces_of(&m, l)) {
+            match Patch::of(&m, &uses, piece) {
+                Ok(p) => patches.push(p),
+                // A bent face cut through: each of its triangles as given is flat.
+                Err(piece) => {
+                    let mut by: JsMap<*const Corners, Vec<u32>> = JsMap::new();
+                    for k in piece {
+                        let from = self.tris[live[k as usize]].src.as_ref().map_or(std::ptr::null(), Rc::as_ptr);
+                        by.get_or_set(from, Vec::new).push(k);
+                    }
+                    patches.extend(by.values().flat_map(|l| pieces_of(&m, l)).filter_map(|l| Patch::of(&m, &uses, l).ok()));
+                }
+            }
+        }
+        let made = if join { Join::new(&m, &uses, &patches, own).cut() } else { vec![] };
+        let mut made = made.into_iter();
+        for p in &patches {
+            let old = p.tris.iter().map(|k| live[*k as usize]);
+            let Some(new) = made.next().flatten() else {
+                if p.tris.len() > 1 {
+                    let group = new_group();
+                    old.for_each(|i| self.tris[i].group = group);
+                }
+                continue;
+            };
+            // A piece of a face that was lit from behind has its normals.
+            let like = old.clone().find(|i| self.tris[*i].from == Which::A && given_behind.contains(&self.tris[*i].face)).unwrap_or(live[p.tris[0] as usize]);
+            let (attr, from, face) = (self.tris[like].attr.clone(), self.tris[like].from, self.tris[like].face);
+            old.for_each(|i| self.kill(i));
+            let base = self.tris.len();
+            self.tris.extend(new.into_iter().map(|t| OTri {
+                v: t.v,
+                c: t.c,
+                attr: attr.clone(),
+                from,
+                face,
+                quad_of: t.quad_of.map(|q| base + q as usize),
+                dead: false,
+                rim: 0,
+                src: None,
+                overlap: false,
+                fixed: false,
+                group: t.group,
+            }));
+        }
+    }
+
+    /// Refuses unless every edge of the live triangles is used exactly twice, once each way, except edges with a triangle where the target's own shells overlap, where the faces kept once per shell meet in more.
+    fn check_manifold(&self) -> Result<(), SohError> {
+        let mut uses: JsMap<EdgeKey, (u32, u32, bool)> = JsMap::new();
+        for t in self.tris.iter().filter(|t| !t.dead) {
+            for k in 0..3 {
+                let (x, y) = (t.v[k], t.v[(k + 1) % 3]);
+                let u = uses.get_or_set(ekey(x, y), || (0, 0, false));
+                if x < y {
+                    u.0 += 1;
+                } else {
+                    u.1 += 1;
+                }
+                u.2 |= t.overlap;
+            }
+        }
+        for (e, (there, back, shared)) in uses.iter() {
+            if (*there, *back) != (1, 1) && !shared {
+                return Err(SohError::new(format!("{}: the cut would leave {} faces meeting along the edge at {}; {MOVE}", self.what, there + back, point_text(&mid(self.at(e.0), self.at(e.1))))));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What is left of a face in one piece: its triangles in the mesh of the live ones, and its outline.
+struct Patch {
+    tris: Vec<u32>,
+    loops: Vec<Vec<u32>>,
+}
+
+impl Patch {
+    /// The triangles again where they can't be one face: not flat, and not a face of four corners.
+    fn of(m: &HullMesh, uses: &EdgeUses, tris: Vec<u32>) -> Result<Patch, Vec<u32>> {
+        let Some(loops) = loops_in(m, uses, &tris).filter(|l| !l.is_empty()) else { return Err(tris) };
+        let four = tris.len() == 2 && loops.len() == 1;
+        let at = |k: &u32| m.tris[*k as usize].v.map(|g| m.pos[g as usize]).to_vec();
+        if four || tris.len() == 1 || flat_together(&tris.iter().map(at).collect::<Vec<_>>()) { Ok(Patch { tris, loops }) } else { Err(tris) }
+    }
+}
+
+/// Cuts each patch again as a whole.
+///
+/// Where the meeting line crosses an edge inside a face, that face got a point there, and the other solid's face with it.
+/// Between two faces the line is straight, so once both are cut whole such a point says nothing: it goes, from both or from
+/// neither. A corner of either solid stays, and so does a point where three faces meet, where the line bends (the repair moved
+/// it), or where a hidden line ends.
+struct Join<'a> {
+    m: &'a HullMesh,
+    uses: &'a EdgeUses,
+    patches: &'a [Patch],
+    lines: Vec<Vec<[u32; 2]>>,
+    /// For each run (a stretch of points on the meeting line that nothing but the triangles inside the two faces beside it asks
+    /// for), whether it stays.
+    stays: Vec<bool>,
+    /// The run each point is of.
+    run_of: HashMap<u32, usize>,
+}
+
+impl<'a> Join<'a> {
+    fn new(m: &'a HullMesh, uses: &'a EdgeUses, patches: &'a [Patch], own: &HashSet<u32>) -> Join<'a> {
+        let lines: Vec<Vec<[u32; 2]>> = patches.iter().map(|p| hidden_lines(m, &p.tris)).collect();
+        let mut j = Join { m, uses, patches, lines, stays: vec![], run_of: HashMap::new() };
+        // How many triangles use each point, in all and in patches of more than one.
+        let mut all = vec![0_u32; m.pos.len()];
+        m.tris.iter().flat_map(|t| t.v).for_each(|g| all[g as usize] += 1);
+        let mut beside: Vec<Vec<u32>> = vec![vec![]; m.pos.len()];
+        let mut mine = vec![0_u32; m.pos.len()];
+        for (x, p) in patches.iter().enumerate().filter(|x| x.1.tris.len() > 1) {
+            p.loops.iter().flatten().for_each(|g| beside[*g as usize].push(x as u32));
+            p.tris.iter().flat_map(|k| m.tris[*k as usize].v).for_each(|g| mine[g as usize] += 1);
+        }
+        let ends: HashSet<u32> = j.lines.iter().flatten().flatten().copied().collect();
+        // Two patches, each with the point on its outline once, and nothing else there.
+        let free = |g: u32| {
+            let k = g as usize;
+            !own.contains(&g) && !ends.contains(&g) && all[k] == mine[k] && matches!(beside[k][..], [x, y] if x != y)
+        };
+        for l in patches.iter().filter(|p| p.tris.len() > 1).flat_map(|p| &p.loops) {
+            // From a point that stays, round to it again.
+            let Some(first) = l.iter().position(|g| !free(*g)) else { continue };
+            let round: Vec<u32> = (0..=l.len()).map(|k| l[(first + k) % l.len()]).collect();
+            let mut from = 0;
+            for to in 1..round.len() {
+                if free(round[to]) {
+                    continue;
+                }
+                let points = &round[from + 1..to];
+                if !points.is_empty() && !j.run_of.contains_key(&points[0]) {
+                    let (a, b) = (round[from], round[to]);
+                    let at = |g: u32| &m.pos[g as usize];
+                    let same = points.iter().all(|g| beside[*g as usize] == beside[points[0] as usize]);
+                    let straight = a != b && points.iter().all(|g| segment_distance(at(*g), at(*g), at(a), at(b)).d <= FUZZ);
+                    points.iter().for_each(|g| {
+                        j.run_of.insert(*g, j.stays.len());
+                    });
+                    j.stays.push(!same || !straight || uses.has(&ekey(a, b)));
+                }
+                from = to;
+            }
+        }
+        j
+    }
+
+    /// For each patch its new triangles, by the mesh's points; None where it stays as it is.
+    fn cut(mut self) -> Vec<Option<Vec<MeshTri>>> {
+        // The runs beside each patch.
+        let runs: Vec<Vec<usize>> = self.patches.iter().map(|p| {
+            let mut l: Vec<usize> = p.loops.iter().flatten().filter_map(|g| self.run_of.get(g).copied()).collect();
+            l.sort_unstable();
+            l.dedup();
+            l
+        }).collect();
+        // Each patch as last cut, and the runs it was cut without.
+        let mut made: Vec<Option<(Vec<usize>, Option<Vec<MeshTri>>)>> = self.patches.iter().map(|_| None).collect();
+        loop {
+            let mut again = false;
+            for x in 0..self.patches.len() {
+                let gone: Vec<usize> = runs[x].iter().copied().filter(|r| !self.stays[*r]).collect();
+                if made[x].as_ref().is_some_and(|(had, _)| *had == gone) {
+                    continue;
+                }
+                let new = self.patch(x, !gone.is_empty());
+                if new.is_none() && !gone.is_empty() {
+                    // It needs its points, so the faces beside it do too.
+                    gone.iter().for_each(|r| self.stays[*r] = true);
+                    again = true;
+                    continue;
+                }
+                made[x] = Some((gone, new));
+            }
+            // A patch cut without a run that stays after all is cut anew.
+            if !again {
+                return made.into_iter().map(|m| m.and_then(|x| x.1)).collect();
+            }
+        }
+    }
+
+    /// Patch `x` without the runs that go. With `fewer` any cut will do, as it has fewer points; else only one with fewer
+    /// triangles, or as many and fewer thin ones.
+    fn patch(&self, x: usize, fewer: bool) -> Option<Vec<MeshTri>> {
+        let (m, p) = (self.m, &self.patches[x]);
+        if p.tris.len() < 2 {
+            return None;
+        }
+        let goes = |g: &u32| self.run_of.get(g).is_some_and(|r| !self.stays[*r]);
+        let loops: Vec<Vec<u32>> = p.loops.iter().map(|l| l.iter().copied().filter(|g| !goes(g)).collect()).collect();
+        let cut = cut_again(&OldFace { m, tris: &p.tris }, &NewOutline { loops: &loops, lines: &self.lines[x], pos: &m.pos }, "the cut").ok()?;
+        let thin = |ts: &mut dyn Iterator<Item = [u32; 3]>| ts.filter(|v| sliver(&v.map(|g| m.pos[g as usize]))).count();
+        let better = || {
+            let (new, old) = (cut.tris.len(), p.tris.len());
+            new < old || (new == old && thin(&mut cut.tris.iter().map(|t| t.v)) < thin(&mut p.tris.iter().map(|k| m.tris[*k as usize].v)))
+        };
+        if !cut.border.is_empty() || !(fewer || better()) {
+            return None;
+        }
+        // An edge inside it mustn't be one of the shape elsewhere: four faces would meet there.
+        let outline: HashSet<EdgeKey> = loops.iter().flat_map(|l| (0..l.len()).map(move |k| ekey(l[k], l[(k + 1) % l.len()]))).collect();
+        let mine: HashSet<u32> = p.tris.iter().copied().collect();
+        let taken = |e: EdgeKey| !outline.contains(&e) && self.uses.get(&e).is_some_and(|l| l.iter().any(|k| !mine.contains(k)));
+        let clear = cut.tris.iter().all(|t| (0..3).all(|k| !taken(ekey(t.v[k], t.v[(k + 1) % 3]))));
+        clear.then_some(cut.tris)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::hull::kernel::{faces_from_corners, Poly};
+    use crate::format::build::box_faces;
+    use crate::mesh::Columns;
+    use crate::vec3::{newell, unit_div};
+
+    /// A box of six quads.
+    fn block([x, y, z]: Vec3, [u, v, w]: Vec3) -> Arc<Mesh> {
+        let sides = [
+            [[x, y, z], [x, v, z], [u, v, z], [u, y, z]],
+            [[x, y, w], [u, y, w], [u, v, w], [x, v, w]],
+            [[x, y, z], [u, y, z], [u, y, w], [x, y, w]],
+            [[u, y, z], [u, v, z], [u, v, w], [u, y, w]],
+            [[u, v, z], [x, v, z], [x, v, w], [u, v, w]],
+            [[x, v, z], [x, y, z], [x, y, w], [x, v, w]],
+        ];
+        let poly = |s: &[Vec3; 4]| {
+            let n = unit_div(&newell(s));
+            Poly { corners: s.map(|p| Corner { pos: p, uv: [p[0] + p[2], p[1] - p[2]], normal: n, extra: vec![0] }).to_vec(), attr: vec![0] }
+        };
+        faces_from_corners(&sides.each_ref().map(poly), "test").unwrap()
+    }
+
+    fn largest(m: &Mesh) -> u32 {
+        m.groups.as_ref().map_or(1, |g| g.sizes().into_iter().max().unwrap_or(1))
+    }
+
+    #[test]
+    fn a_face_cut_again_and_again_stays_one_face_with_no_more_triangles_than_its_outline_needs() {
+        // Pockets in the top of a plate, none with a corner on a line inside the top.
+        let plate = block([0.0; 3], [10.0, 10.0, 2.0]);
+        let cut = |m: &Arc<Mesh>, f: fn(&Arc<Mesh>, &Arc<Mesh>, BooleanMode, &BooleanOptions) -> Result<BooleanResult, SohError>, at: [f64; 2]| {
+            let cutter = block([at[0], at[1], 1.0], [at[0] + 2.0, at[1] + 2.0, 3.0]);
+            f(m, &cutter, BooleanMode::Difference, &BooleanOptions::default()).unwrap().faces
+        };
+        let tris = |m: &Mesh| m.corners_len() / 3;
+        let one = cut(&plate, boolean_joined, [4.0, 3.0]);
+        // The top with its hole 8, five sides and five of the pocket 2 each; the pocket's top is gone.
+        assert_eq!((tris(&one), largest(&one)), (28, 8));
+        let two = cut(&one, boolean_joined, [1.0, 6.5]);
+        assert_eq!((tris(&two), largest(&two)), (44, 14));
+        // Uncut, the pieces are one face all the same.
+        let plain = cut(&plate, boolean_faces, [4.0, 3.0]);
+        assert!(tris(&plain) > 28 && largest(&plain) > 8);
+    }
+
+    /// A corner that was lit from behind before a cut, far from the hole, neither refuses the cut nor is changed by it.
+    #[test]
+    fn a_corner_lit_from_behind_before_stays_so() {
+        let hull = box_faces(&[0.0; 3], &[20.0, 10.0, 10.0]);
+        // The first corner of a face at the end x = 0, turned about: the hole is at the other end.
+        let pos = hull.shape.pos.view();
+        let far = (0..hull.faces()).find(|f| hull.tris(*f).all(|t| pos.tri(t).iter().all(|p| p[0] == 0.0))).unwrap();
+        let at = hull.corners(far).next().unwrap();
+        let mut c = Columns::of(&hull);
+        c.nrm = c.nrm.set([(at as u32, [1.0, 0.0, 0.0])]);
+        let hull = c.finish(Some(&hull));
+        assert_eq!(faces_lit_behind(&hull), HashSet::from([far]));
+        let cutter = box_faces(&[15.0, 3.0, 3.0], &[25.0, 7.0, 7.0]);
+        let cut = boolean_faces(&hull, &cutter, BooleanMode::Difference, &BooleanOptions { new_faces: None, what: None }).unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(faces_lit_behind(&cut.faces).len(), 1);
+    }
+}

@@ -1,0 +1,2 @@
+/* Stands On in the item panel. Its frame is `.module-row`'s (index.html). */
+.stands-on-row select { width: 100%; min-width: 0; }

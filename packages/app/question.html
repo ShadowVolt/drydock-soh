@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- As strict as About's: nothing but this app's own script, styles and fonts; no fetch, no frame, no form. The page
+         has no preload and no bridge: main shows the question and reads the answer (main/question-overlay.ts). -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+    <!-- Never shown: the page is a view over a window, which keeps its own title. -->
+    <title>Drydock</title>
+    <style>
+      /* index.html's tokens this page uses, with the same values (test/theme.test.ts holds them equal). */
+      :root {
+        color-scheme: dark;
+        --bg-panel: #2c2f33;
+        --bg-header: #34373c;
+        --bg-hover: #3a3d43;
+        --bg-pressed: #45484f;
+        --line: #41444a;
+        --line-strong: #575b62;
+        --text: #dfe2e6;
+        --text-dim: #9aa0a6;
+        --text-strong: #f4f5f7;
+        --accent: #f0a030;
+        --accent-strong: #ffd27a;
+        --on-accent: #1d1f22;
+        --problem: #ff5c5c;
+        --warning: #e8c84a;
+        --note: #7fa7d6;
+        --shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+        --gizmo-disc-on: rgba(29, 31, 34, 0.6);
+        font: 400 12px/16px 'Inter', 'Segoe UI', 'Noto Sans', 'Cantarell', 'Ubuntu', system-ui, sans-serif;
+        color: var(--text);
+      }
+      /* Scroll bars in the theme, not the system's light ones. */
+      ::-webkit-scrollbar { width: 10px; height: 10px; }
+      ::-webkit-scrollbar-track { background: var(--bg-panel); }
+      ::-webkit-scrollbar-thumb { background: var(--line-strong); border: 2px solid var(--bg-panel); border-radius: 5px; }
+      ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
+      ::-webkit-scrollbar-corner { background: var(--bg-panel); }
+      @font-face {
+        font-family: 'Inter';
+        src: url('../assets/fonts/Inter.ttf') format('truetype');
+        font-weight: 400 600;
+        font-style: normal;
+      }
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      /* The window shows through until the question draws; then the backdrop dims it, as the link approval's does. */
+      html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+      body { display: grid; place-items: center; user-select: none; }
+      body[data-state="asking"] { background: var(--gizmo-disc-on); }
+      #question { min-width: 320px; max-width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); display: flex; flex-direction: column; padding: 16px; background: var(--bg-panel); color: var(--text); border: 1px solid var(--line-strong); border-left: 4px solid var(--note); border-radius: 4px; box-shadow: var(--shadow); }
+      #question[data-type="warning"] { border-left-color: var(--warning); }
+      #question[data-type="error"] { border-left-color: var(--problem); }
+      #title { margin: 0 0 4px; color: var(--text-dim); font-weight: 600; }
+      #message { margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text-strong); white-space: pre-wrap; overflow-wrap: anywhere; }
+      #detail { margin: 8px 0 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+      #buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+      button { font: inherit; color: inherit; min-width: 72px; height: 24px; padding: 0 12px; background: var(--bg-header); border: 1px solid var(--line); border-radius: 3px; cursor: pointer; white-space: nowrap; }
+      button:hover { background: var(--bg-hover); border-color: var(--line-strong); }
+      button:active { background: var(--bg-pressed); }
+      /* The default button, the one with the focus at first and Enter's while nothing else has it. */
+      button.default { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+      button.default:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+      button:focus-visible { outline: 1px solid var(--accent-strong); outline-offset: 1px; }
+      button u { text-decoration-thickness: 1px; }
+    </style>
+  </head>
+  <body>
+    <section id="question" role="alertdialog" aria-modal="true" aria-labelledby="message" aria-describedby="detail" hidden>
+      <div id="title" hidden></div>
+      <h1 id="message"></h1>
+      <p id="detail" hidden></p>
+      <div id="buttons"></div>
+    </section>
+    <script type="module" src="./src/question/question.ts"></script>
+  </body>
+</html>

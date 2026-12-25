@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // The tests read the modules and the crate with node:fs; the loader uses the WebAssembly global, and node:fs only for
+    // the harness module, which loads in Node alone.
+    "types": ["node"],
+    // The workspace packages by source, so they resolve without an npm install link as well as with one.
+    "paths": {
+      "@drydock-soh/zlib-wasm": ["../zlib-wasm/src/index.ts"],
+      "@drydock-soh/zstd-wasm": ["../zstd-wasm/src/index.ts"]
+    }
+  },
+  "include": ["src", "test", "build", "vitest.config.ts"]
+}

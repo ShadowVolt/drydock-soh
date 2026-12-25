@@ -1,0 +1,99 @@
+# Local packages only: no signing, and nothing is published (the updater is our own, src/main/update.ts). Set CSC_IDENTITY_AUTO_DISCOVERY=false when running
+# electron-builder yourself (export it for Linux packages; the dist:* scripts do not). The app is bundled by vite into dist/. Of node_modules
+# only node-pty goes in (package.json "dependencies"): it is native, for the Claude pane.
+# appId is also the Windows taskbar id main.ts sets (src/main/app-id.ts). The exe's CompanyName comes from package.json's
+# author; the copyright goes into its version info too.
+appId: soh.drydock.app
+productName: Drydock
+copyright: Copyright (c) 2026 ShadowVolt
+# The per-user installer names its folder after the package, and "@drydock-soh/app" makes a bad one: with this it is
+# %LOCALAPPDATA%\Programs\drydock, the same after each update.
+extraMetadata:
+  name: drydock
+directories:
+  output: release
+files:
+  - dist/**
+  - package.json
+  # node-pty: its scripts and the native files of this system alone. Not its sources, its debug files, the other
+  # systems' files, or winpty (node-pty uses Windows' own console from Windows 10 1903 on; before that the pane says it can't run).
+  - '!node_modules/node-addon-api/**'
+  - '!node_modules/node-pty/{deps,scripts,src,third_party,typings}/**'
+  - '!node_modules/node-pty/binding.gyp'
+  - '!node_modules/node-pty/**/*.{pdb,map,test.js}'
+  - '!node_modules/node-pty/**/winpty*'
+  - '!node_modules/node-pty/prebuilds/{darwin-arm64,darwin-x64,win32-arm64}/**'
+  # Windows Terminal's conpty.dll and OpenConsole.exe come without a license text; node-pty uses Windows' own console
+  # unless asked for them (useConptyDll). Its install step copies them into build/ too.
+  - '!node_modules/node-pty/{prebuilds/win32-x64,build/Release}/conpty/**'
+  - '!node_modules/node-pty/build/**/{obj,obj.target,.deps}/**'
+  # What compiling it leaves beside build/Release on Linux: they name folders of the computer that built it.
+  - '!node_modules/node-pty/build/{Makefile,binding.Makefile,pty.target.mk,config.gypi}'
+asar: true
+# The two worker threads, the script sandbox's .wasm and the core's (vite-core.ts), and what the core draws with (vite-assets.ts: fonts, textures,
+# pictures, models, bodies and icons, each with its license) are read from disk by Node, not through Electron's asar
+# support; the launcher (Task 8) goes with them.
+asarUnpack:
+  # Native files, and a worker script that a thread can't start from inside app.asar (src/main/claude-pane.ts loadPty).
+  - node_modules/node-pty/**
+  - dist/main/doc-worker.mjs
+  - dist/main/check-worker.mjs
+  - dist/main/*.wasm
+  - dist/assets/fonts/**
+  - dist/assets/textures/**
+  - dist/assets/pictures/**
+  - dist/assets/models/**
+  - dist/assets/bodies/**
+  - dist/assets/icons/**
+  - dist/assets/furniture/**
+  - dist/launcher/**
+  # The Claude desktop extension, which Help › Connect Claude Code… opens with the desktop app.
+  - dist/mcpb/**
+  # The window icon (build/icon, copied by the build), read from disk by Electron.
+  - dist/icon/**
+  # The third-party notices and the app's license files, which the About window reads from disk.
+  - dist/about/**
+npmRebuild: false
+publish: null
+# signExecutable false: no signing, so winCodeSign (whose extraction fails without symlink rights) is never fetched.
+# The icon and version info are still written into Drydock.exe, by electron-builder's own resource editor.
+# The icons come from build/icon (npm run icon rebuilds them).
+win:
+  target:
+    - target: nsis
+      arch: x64
+    - target: zip
+      arch: x64
+  signExecutable: false
+  icon: build/icon/icon.ico
+  artifactName: ${productName}-${version}-win.${ext}
+# Our own script asks for the folder at the first install and nothing else (oneClick is electron-builder's word for its own scripts). For this user, no administrator. The settings folder (%APPDATA%\Drydock) stays when Drydock is taken off.
+nsis:
+  oneClick: true
+  perMachine: false
+  packElevateHelper: false
+  differentialPackage: false
+  # Ours: electron-builder's own script puts StdUtils.dll, which is LGPL, in the installer. It packs release/win-unpacked.
+  script: build/installer.nsi
+  # electron-builder packs an archive for its own script all the same, and drops it after the build. As a zip it takes a few
+  # minutes, as a 7z some 19. Nothing of it is in the installer.
+  useZip: true
+  installerLanguages:
+    - en_US
+  createDesktopShortcut: false
+  deleteAppDataOnUninstall: false
+  artifactName: ${productName}-${version}-setup.${ext}
+linux:
+  target:
+    - target: AppImage
+      arch: x64
+    - target: tar.gz
+      arch: x64
+  category: Graphics
+  icon: build/icon/png
+  # With those above. node-pty has no ready-made file for Linux: npm ci compiles it (build/Release/pty.node). These are Windows'.
+  files:
+    - '!node_modules/node-pty/prebuilds/**'
+  # Without this the name comes from the package name (@drydock-soh/app), which electron-builder refuses in a path.
+  executableName: drydock
+  artifactName: ${productName}-${version}-linux.${ext}

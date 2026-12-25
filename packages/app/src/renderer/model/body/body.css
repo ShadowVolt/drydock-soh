@@ -1,0 +1,39 @@
+/* W: the group Shape of the right column, and what the Item panel says of a body. Its frame is `.module-row`'s (index.html), its fields are interior/fields.ts's. */
+.body-card { display: flex; flex-direction: column; gap: 6px; padding: 4px 8px 8px; }
+:is(.body-card, .body-parts, .size-row) [hidden], .size-row[hidden] { display: none; }
+.body-card p { margin: 0; }
+.body-card .body-count { font-weight: 600; }
+.body-card .body-dim { color: var(--text-dim); }
+.body-card .body-of { display: flex; flex-direction: column; gap: 6px; }
+.body-card .body-sub { font-weight: 600; margin-top: 4px; }
+.body-card .seg { display: flex; }
+.body-card :is(.seg, .body-ways) button { flex: 1 1 0; justify-content: center; padding: 0 4px; border-radius: 0; white-space: nowrap; }
+.body-card .seg button + button { border-left: 0; }
+.body-card .seg button:first-child { border-radius: 3px 0 0 3px; }
+.body-card .seg button:last-child { border-radius: 0 3px 3px 0; }
+.body-card :is(.seg, .body-ways) button.on { background: var(--bg-pressed); color: var(--text-strong); }
+.body-card .body-round { display: grid; grid-template-columns: auto minmax(0, 1fr) 4ch; gap: 6px; align-items: center; }
+.body-card .body-round input { width: 100%; min-width: 0; margin: 0; accent-color: var(--accent); }
+.body-card .body-round output { text-align: right; font-variant-numeric: tabular-nums; }
+/* Flat and Smooth beside One Way, which has its name over its two halves. */
+.body-card .body-ways { display: grid; grid-template: 'flat name name smooth' 22px 'flat along across smooth' 22px / 1fr 1fr 1fr 1fr; }
+.body-card .body-ways > [data-act='body.flat'] { grid-area: flat; height: auto; border-radius: 3px 0 0 3px; }
+.body-card .body-ways > [data-act='body.smooth'] { grid-area: smooth; height: auto; border-radius: 0 3px 3px 0; }
+.body-card .body-ways > .body-one-way { grid-area: name; display: flex; align-items: center; justify-content: center; border-top: 1px solid var(--line); color: var(--text-dim); }
+.body-card .body-ways > [data-way] { border-right: 0; }
+.body-card .body-ways > [data-way='along'] { grid-area: along; border-left: 0; }
+.body-card .body-ways > [data-way='across'] { grid-area: across; }
+.body-card .body-handles { display: flex; flex-direction: column; gap: 4px; }
+.body-card .body-handle { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; align-items: start; }
+.body-card .typed input { text-align: right; font-variant-numeric: tabular-nums; }
+.body-card .num .ax { font-size: 11px; font-weight: 600; }
+.body-card .num .ax-x { color: var(--ax-x); }
+.body-card .num .ax-y { color: var(--ax-y); }
+.body-card .num .ax-z { color: var(--ax-z); }
+.body-parts .body-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+.body-parts .body-cut { display: grid; grid-template-columns: minmax(0, 1fr) 22px; gap: 2px; border-left: 2px solid transparent; }
+.body-parts .body-cut.on { border-left-color: var(--accent); background: var(--accent-bg); }
+.body-parts .body-cut button { height: auto; min-height: 22px; text-align: left; white-space: normal; }
+.body-parts .body-cut button:last-child { justify-content: center; padding: 0; }
+.body-parts .body-cut .part-note { grid-column: 1 / -1; padding: 0 8px 2px; }
+/* W: end. */

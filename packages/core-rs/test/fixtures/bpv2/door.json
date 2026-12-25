@@ -1,0 +1,49 @@
+{
+    "client": {
+        "m_Ceiling": 27440000,
+        "m_Codec": 0,
+        "m_Limit": 14000000,
+        "m_Ok": true,
+        "m_Percent": 0,
+        "m_Rule": 2,
+        "m_Shown": 1231,
+        "m_ShownLimit": 14000000,
+        "m_V2": -1,
+        "m_V2Bound": 6260,
+        "m_V2Estimate": 1231,
+        "m_Zlib": 2371,
+        "reportError": false
+    },
+    "name": "door",
+    "new": {
+        "m_Ceiling": 28000000,
+        "m_Codec": 0,
+        "m_Limit": 14000000,
+        "m_Ok": true,
+        "m_Percent": 0,
+        "m_Rule": 1,
+        "m_Shown": 2371,
+        "m_ShownLimit": 28000000,
+        "m_V2": -1,
+        "m_V2Bound": 6260,
+        "m_V2Estimate": -1,
+        "m_Zlib": 2371,
+        "reportError": false
+    },
+    "old": {
+        "bytes": 23102,
+        "sha256": "4f99ca590023dab35555a6e1ed210dc3bee7a75c5c831e499bd45d9dfd301f44",
+        "zlib6": 2371
+    },
+    "v2": {
+        "bound": 6260,
+        "bytes": 6162,
+        "encodeError": "",
+        "sha256": "14b238e5faddf600d58318df3a8468c6321b21d8e019b1664f3ddafb9b01dbe0",
+        "zstd19": 1077,
+        "zstd19Sha256": "715109d64e99cdee6a639f0bec883608e6c8138042b57def0c4bb2cdc856b8fe",
+        "zstd3": 1217,
+        "zstd3Sha256": "129361205e192fc94b2586e4b6b3c57ca2e2807529e916681db8ce1bc9dfb675"
+    },
+    "zstdVersion": 10507
+}

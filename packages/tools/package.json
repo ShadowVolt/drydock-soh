@@ -1,0 +1,20 @@
+{
+  "name": "@drydock-soh/tools",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Drydock's Claude tools: definitions and handlers over the curated core api, for an MCP server or the app to host, and the soh command line.",
+  "type": "module",
+  "license": "MIT",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "test": "node ../../tools/vitest-low.mjs fast",
+    "typecheck": "tsc --noEmit",
+    "soh": "tsx src/cli/soh.ts"
+  },
+  "dependencies": { "@drydock-soh/core-rs": "0.1.0", "@jitl/quickjs-wasmfile-release-sync": "0.32.0", "quickjs-emscripten-core": "0.32.0", "tsx": "^4.23.15" },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}

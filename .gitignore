@@ -1,0 +1,21 @@
+# Source archive, extracted game source and the community add-on (large, third-party)
+/resources/
+
+# Node / build output
+node_modules/
+dist/
+out/
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Desktop app packages (local builds)
+packages/app/release/
+
+# The Rust crate's build output (packages/core-rs)
+packages/core-rs/rust/target/
+

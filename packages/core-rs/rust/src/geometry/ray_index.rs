@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: MIT
+//! Drydock's own rays (geometry/ray-index.ts): a tree of boxes over triangles, and the first triangle on each of many
+//! lines. The game's rays, with their own idea of a hit, are rays.rs's. Written over plain arrays so the page can ask for
+//! thousands of lines in one call.
+
+// The comparisons are the original's, NaN and all.
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
+
+use super::rasterise::{beyond, in_triangle2, FUZZ};
+use crate::js::jsnum::{js_max, js_min};
+use crate::js::map::JsMap;
+use crate::planned::Makers;
+use crate::vec3::{cross, dot, length, sub, unit_div_or_x as unit, Vec3};
+
+/// Adds the edits this file brings: none.
+pub fn register(_: &mut Makers) {}
+
+/// A bounding tree over triangles.
+#[derive(Clone)]
+pub struct RayIndex {
+    /// 9 numbers a triangle: three corners.
+    pub tris: Vec<f64>,
+    /// Whose each triangle is, any number from 0.
+    pub owner: Vec<i32>,
+    /// 6 numbers a node: its box, lowest corner first.
+    pub nodes: Vec<f64>,
+    /// 2 numbers a node: its two children, or for a leaf the complement of its first place and how many; then the
+    /// triangles in the leaves' order.
+    pub links: Vec<i32>,
+}
+
+/// How far past a triangle's own box a hit may lie.
+const HIT_SLACK: f64 = 1e-3;
+const NODE_SLACK: f64 = 2.0 * HIT_SLACK;
+const BINS: usize = 16;
+const MAX_LEAF: usize = 8;
+/// Past this depth a node is cut in the middle, so the tree is never deeper than the walk's stack.
+const MAX_SAH_DEPTH: usize = 40;
+const NODE_COST: f64 = 0.5;
+
+type Line = (Vec3, Vec3);
+
+/// How far along the line (from `e`, one foot `v`) triangle `i` is met, up to `limit`; -1 when it isn't. The game's own
+/// tests (rays.rs), with none for a plane close to the start, and never past the triangle's box by more than HIT_SLACK.
+fn triangle_hit(tris: &[f64], i: usize, (e, v): &Line, limit: f64) -> f64 {
+    let c = &tris[i * 9..i * 9 + 9];
+    let (a, b, c) = ([c[0], c[1], c[2]], [c[3], c[4], c[5]], [c[6], c[7], c[8]]);
+    let (p, q) = (sub(&b, &a), sub(&c, &a));
+    let (pu, qu) = (unit_or_axis(&p), unit_or_axis(&q));
+    let n = unit(&cross(&qu, &pu));
+    let r = dot(v, &n);
+    if r == 0.0 {
+        return -1.0;
+    }
+    let t = (dot(&a, &n) - dot(e, &n)) / r;
+    if !(t >= 0.0 && t <= limit) {
+        return -1.0;
+    }
+    let x = [e[0] + v[0] * t, e[1] + v[1] * t, e[2] + v[2] * t];
+    if a[2] == b[2] && b[2] == c[2] {
+        if !in_triangle2(x[0], x[1], [a[0], a[1]], [b[0], b[1]], [c[0], c[1]]) {
+            return -1.0;
+        }
+    } else {
+        let d = sub(&x, &a);
+        if dot(&d, &n).abs() > FUZZ {
+            return -1.0;
+        }
+        let (bu, cu, u) = (dot(&p, &qu), dot(&q, &qu), dot(&d, &qu));
+        if beyond(u, bu, cu) {
+            return -1.0;
+        }
+        let w = unit(&cross(&n, &qu));
+        let (bw, cw, w) = (dot(&p, &w), dot(&q, &w), dot(&d, &w));
+        if beyond(w, bw, cw) || !in_triangle2(u, w, [0.0, 0.0], [bu, bw], [cu, cw]) {
+            return -1.0;
+        }
+    }
+    let off = (0..3).any(|k| x[k] < js_min(js_min(a[k], b[k]), c[k]) - HIT_SLACK || x[k] > js_max(js_max(a[k], b[k]), c[k]) + HIT_SLACK);
+    if off { -1.0 } else { t }
+}
+
+/// The unit vector, or x alone at no length.
+fn unit_or_axis(a: &Vec3) -> Vec3 {
+    let l = length(a);
+    if l != 0.0 { [a[0] / l, a[1] / l, a[2] / l] } else { [1.0, 0.0, 0.0] }
+}
+
+/// A box being grown: lowest corner, highest corner.
+type Six = [f64; 6];
+const NOTHING: Six = [f64::INFINITY, f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+
+fn grow(b: &mut Six, c: &Six) {
+    for a in 0..3 {
+        if c[a] < b[a] {
+            b[a] = c[a];
+        }
+        if c[a + 3] > b[a + 3] {
+            b[a + 3] = c[a + 3];
+        }
+    }
+}
+
+fn area(b: &Six) -> f64 {
+    let (x, y, z) = (b[3] - b[0], b[4] - b[1], b[5] - b[2]);
+    if x >= 0.0 { x * y + y * z + z * x } else { 0.0 }
+}
+
+/// Where a node is cut: which axis, and before which of its bins.
+struct Cut {
+    axis: usize,
+    bin: usize,
+    lo: f64,
+    scale: f64,
+}
+
+fn bin_of(mid: f64, lo: f64, scale: f64) -> usize {
+    (((mid - lo) * scale).floor() as usize).min(BINS - 1)
+}
+
+/// The tree over `tris` (9 numbers a triangle), whose triangle k belongs to owner[k]. Cut by the surface area of the two
+/// sides, in 16 bins an axis. A triangle with a number that isn't finite is never met.
+pub fn build_ray_index(tris: &[f64], owner: &[i32]) -> RayIndex {
+    let mut order: Vec<u32> = vec![];
+    let boxes: Vec<Six> = tris
+        .as_chunks::<9>()
+        .0
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            if t.iter().all(|x| x.is_finite()) {
+                order.push(i as u32);
+            }
+            std::array::from_fn(|a| if a < 3 { js_min(js_min(t[a], t[a + 3]), t[a + 6]) } else { js_max(js_max(t[a - 3], t[a]), t[a + 3]) })
+        })
+        .collect();
+    let m = order.len();
+    if m == 0 {
+        return RayIndex { tris: tris.to_vec(), owner: owner.to_vec(), nodes: vec![], links: vec![] };
+    }
+    let mid = |i: u32, a: usize| boxes[i as usize][a] * 0.5 + boxes[i as usize][a + 3] * 0.5;
+    let mut nodes: Vec<Six> = vec![NOTHING];
+    let mut links: Vec<[i32; 2]> = vec![[0; 2]];
+    let mut work = vec![(0, 0, m, 0)];
+    while let Some((node, start, end, depth)) = work.pop() {
+        let size = end - start;
+        let held = &mut order[start..end];
+        let mut whole = NOTHING;
+        held.iter().for_each(|i| grow(&mut whole, &boxes[*i as usize]));
+        nodes[node] = std::array::from_fn(|a| if a < 3 { whole[a] - NODE_SLACK } else { whole[a] + NODE_SLACK });
+        let mut best_cost = f64::INFINITY;
+        let mut best: Option<Cut> = None;
+        if size > 1 && depth < MAX_SAH_DEPTH {
+            let total = area(&whole);
+            for axis in 0..3 {
+                let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                for i in held.iter() {
+                    let c = mid(*i, axis);
+                    lo = if c < lo { c } else { lo };
+                    hi = if c > hi { c } else { hi };
+                }
+                let scale = BINS as f64 / (hi - lo);
+                if !(hi > lo) || !scale.is_finite() {
+                    continue;
+                }
+                let mut bins = [(0, NOTHING); BINS];
+                for i in held.iter() {
+                    let b = &mut bins[bin_of(mid(*i, axis), lo, scale)];
+                    b.0 += 1;
+                    grow(&mut b.1, &boxes[*i as usize]);
+                }
+                let mut right_area = [0.0; BINS];
+                let mut run = NOTHING;
+                for b in (1..BINS).rev() {
+                    grow(&mut run, &bins[b].1);
+                    right_area[b] = area(&run);
+                }
+                run = NOTHING;
+                let mut left = 0;
+                for b in 1..BINS {
+                    grow(&mut run, &bins[b - 1].1);
+                    left += bins[b - 1].0;
+                    if left == 0 || left == size {
+                        continue;
+                    }
+                    let cost = if total > 0.0 {
+                        NODE_COST + (area(&run) * left as f64 + right_area[b] * (size - left) as f64) / total
+                    } else {
+                        NODE_COST + left.max(size - left) as f64
+                    };
+                    if cost < best_cost {
+                        best_cost = cost;
+                        best = Some(Cut { axis, bin: b, lo, scale });
+                    }
+                }
+            }
+        }
+        if size == 1 || (size <= MAX_LEAF && best_cost >= size as f64) {
+            links[node] = [!(start as i32), size as i32];
+            continue;
+        }
+        let cut = match best {
+            Some(c) => {
+                let (mut cut, mut end) = (0, size);
+                while cut < end {
+                    if bin_of(mid(held[cut], c.axis), c.lo, c.scale) < c.bin {
+                        cut += 1;
+                    } else {
+                        end -= 1;
+                        held.swap(cut, end);
+                    }
+                }
+                start + cut
+            }
+            None => start + (size >> 1),
+        };
+        let l = nodes.len();
+        nodes.extend([NOTHING; 2]);
+        links.extend([[0; 2]; 2]);
+        links[node] = [l as i32, l as i32 + 1];
+        work.push((l + 1, cut, end, depth + 1));
+        work.push((l, start, cut, depth + 1));
+    }
+    let links = links.into_iter().flatten().chain(order.into_iter().map(|i| i as i32)).collect();
+    RayIndex { tris: tris.to_vec(), owner: owner.to_vec(), nodes: nodes.into_iter().flatten().collect(), links }
+}
+
+/// How far along the line it enters node `k`'s box, or None when it misses it before `limit`.
+#[inline(always)]
+fn box_entry(nodes: &[f64], k: usize, (e, v): &Line, limit: f64) -> Option<f64> {
+    let b = &nodes[k * 6..k * 6 + 6];
+    let (mut near, mut far) = (0.0, limit);
+    for a in 0..3 {
+        if v[a] == 0.0 {
+            if e[a] < b[a] || e[a] > b[a + 3] {
+                return None;
+            }
+        } else {
+            let (x, y) = ((b[a] - e[a]) / v[a], (b[a + 3] - e[a]) / v[a]);
+            near = js_max(near, js_min(x, y));
+            far = js_min(far, js_max(x, y));
+        }
+    }
+    (near <= far && near != f64::INFINITY).then_some(near)
+}
+
+/// The first triangle on each of n lines, from a point of `from` to the same one of `to` (3 numbers a point): its owner,
+/// or -1, and where it is met, or the line's end. Of two at one distance the earlier one, wherever the tree has them.
+pub fn first_hits(x: &RayIndex, from: &[f64], to: &[f64], out_owner: &mut Vec<i32>, out_at: &mut Vec<f64>) {
+    let (nodes, links) = (&x.nodes[..], &x.links[..]);
+    let first = nodes.len() / 6 * 2;
+    each_line(from, to, out_owner, out_at, &x.owner, |line, length| {
+        let mut best = length;
+        let mut hit: Option<usize> = None;
+        let mut stack = [(0usize, 0.0); 128];
+        let mut top = 0;
+        if !nodes.is_empty() {
+            if let Some(near) = box_entry(nodes, 0, line, best) {
+                stack[0] = (0, near);
+                top = 1;
+            }
+        }
+        while top > 0 {
+            top -= 1;
+            let (mut k, near) = stack[top];
+            if near > best {
+                continue;
+            }
+            loop {
+                let (a, b) = (links[k * 2], links[k * 2 + 1]);
+                if a < 0 {
+                    let from = first + !a as usize;
+                    for i in &links[from..from + b as usize] {
+                        let i = *i as usize;
+                        let t = triangle_hit(&x.tris, i, line, best);
+                        if t >= 0.0 && (t < best || hit.is_some_and(|h| i < h)) {
+                            best = t;
+                            hit = Some(i);
+                        }
+                    }
+                    break;
+                }
+                let (a, b) = (a as usize, b as usize);
+                match (box_entry(nodes, a, line, best), box_entry(nodes, b, line, best)) {
+                    (None, None) => break,
+                    (Some(_), None) => k = a,
+                    (None, Some(_)) => k = b,
+                    (Some(na), Some(nb)) => {
+                        let (now, later) = if na <= nb { (a, (b, nb)) } else { (b, (a, na)) };
+                        stack[top] = later;
+                        top += 1;
+                        k = now;
+                    }
+                }
+            }
+        }
+        hit.map(|i| (i, best))
+    });
+}
+
+/// first_hits by every triangle in turn: for a few lines, or few triangles.
+pub fn first_hits_plain(tris: &[f64], owner: &[i32], from: &[f64], to: &[f64], out_owner: &mut Vec<i32>, out_at: &mut Vec<f64>) {
+    each_line(from, to, out_owner, out_at, owner, |line, length| {
+        let mut best = length;
+        let mut hit = None;
+        for i in 0..tris.len() / 9 {
+            let t = triangle_hit(tris, i, line, best);
+            if t >= 0.0 && t < best {
+                best = t;
+                hit = Some(i);
+            }
+        }
+        hit.map(|i| (i, best))
+    });
+}
+
+/// Every owner with a triangle on the line before its end, nearest first, each once.
+pub fn owners_along(tris: &[f64], owner: &[i32], from: &[f64], to: &[f64]) -> Vec<i32> {
+    let mut nearest: JsMap<i32, f64> = JsMap::new();
+    each_line(from, to, &mut vec![], &mut vec![], owner, |line, length| {
+        for (i, whose) in owner.iter().enumerate().take(tris.len() / 9) {
+            let t = triangle_hit(tris, i, line, length);
+            if t >= 0.0 && t < length && t < nearest.get(whose).copied().unwrap_or(f64::INFINITY) {
+                nearest.set(*whose, t);
+            }
+        }
+        None
+    });
+    let mut all: Vec<(i32, f64)> = nearest.into_entries().collect();
+    all.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0)));
+    all.into_iter().map(|e| e.0).collect()
+}
+
+/// Walks each line, one foot at a time in its direction, and writes what `walk` finds: the triangle and how far along.
+fn each_line(from: &[f64], to: &[f64], out_owner: &mut Vec<i32>, out_at: &mut Vec<f64>, owner: &[i32], mut walk: impl FnMut(&Line, f64) -> Option<(usize, f64)>) {
+    let n = from.len() / 3;
+    out_owner.clear();
+    out_at.clear();
+    out_owner.reserve(n);
+    out_at.reserve(n * 3);
+    for (e, to) in from.as_chunks::<3>().0.iter().zip(to.as_chunks::<3>().0) {
+        let v = sub(to, e);
+        let length = length(&v);
+        let mut found = None;
+        if length > 0.0 && length < f64::INFINITY {
+            let v = [v[0] / length, v[1] / length, v[2] / length];
+            found = walk(&(*e, v), length).map(|(i, at)| (owner[i], [e[0] + v[0] * at, e[1] + v[1] * at, e[2] + v[2] * at]));
+        }
+        let (whose, at) = found.unwrap_or((-1, *to));
+        out_owner.push(whose);
+        out_at.extend(at);
+    }
+}

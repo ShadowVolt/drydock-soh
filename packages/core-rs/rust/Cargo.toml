@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: MIT
+# Drydock's core, built to one WebAssembly module (see ../README.md). Its crates are vendored (vendor/, see
+# .cargo/config.toml) and license-checked (LICENSES.json, test/licenses.test.ts); zlib-rs is the one.
+[package]
+name = "drydock_core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+rust-version = "1.100"
+
+[lib]
+# The rlib is for the documentation's tests alone. The modules are built without it (build/local.mjs says why).
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[features]
+# The harness module (core-rs-harness.wasm): the boundary's own checks and the port's per-function bindings.
+harness = []
+
+[dependencies]
+# DEFLATE for the .SoH container (Zlib license). Without its default c-allocator.
+zlib-rs = { version = "=0.6.10", default-features = false, features = ["std"] }
+
+[profile.release]
+opt-level = 3
+# Off is a need, for as long as LLVM takes an own allocator's blocks for ones that hold nothing yet (boundary.rs, at `impl
+# GlobalAlloc for Steps`). The methods there are kept out of line, but with link-time optimizing LLVM can also use what it
+# learns of them without inlining them, and build/scan.mjs sees inlining only. An LLVM developer says that
+# such an allocator isn't really supported with it for now (https://discourse.llvm.org/t/92748). That a "fat" module opened and saved designs
+# (2026-12-22) proves nothing about the next one. It can be looked at again once
+# https://github.com/llvm/llvm-project/pull/228048 is in LLVM and rustc uses it.
+lto = "off"
+# One unit: the quickest module, and slow to build. Measured on the Linux machine, 2026-12-22, with every op reached (the harness's
+# ops under this profile), names stripped:
+#   1 unit: 9 min 27 s, 17.9 MB (6.3 MB gzipped); 17 min 48 s on a busy PC
+#   16 units: 2 min 18 s, 17.9 MB (5.4 MB)              64: 2 min 08 s, 18.0 MB       256: 2 min 09 s, 18.2 MB
+#   16 units at opt-level 2: 2 min 16 s, 17.7 MB        at "s": 2 min 03 s, 15.5 MB (4.6 MB), a save twice as slow
+# The main module itself, all of the api in it: 1 unit 9 min 51 s, 16.4 MB (5.9 MB); 16 units 2 min 24 s, 16.5 MB (5.1 MB).
+# The Starseeker, 16 units against 1 (medians of 5): first check 3.6 s against 2.6, check after a move 1.7 against 1.3, save
+# 0.43 against 0.35, open the same within its spread. Not looked into: likely small functions with no `#[inline]`, which are
+# not inlined across units.
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = true
+incremental = false
+
+# The main module for runs that need only its answers (build/local.mjs --merge): the same code and
+# flags for floats, so the same answers, in a quarter of the build time. Never committed.
+#
+# What makes more units slower (profiled 2026-12-24): the standard library's generic functions that aren't marked for inlining. They
+# go to a unit of their own, so each use is a call: `map` of an array (9,000 call sites at 16 units, 84 at one), `extend` with a
+# filter, `chain`, `flatten`, `fold` of a mapped iterator, a closure passed as `&mut f`. Fewer units hardly help: 4 are as slow in a
+# render. Where checks, saves and renders spend their time there are plain loops and vec3::each instead. On three ships, against
+# one unit: first check 5 to 7 % slower (11 to 18 before), check after a move 2 to 4, save 1 to 3. The rest of the crate still has
+# the calls: decimate, subdivide, import and UV layout are 20 to 50 % slower.
+[profile.merge]
+inherits = "release"
+codegen-units = 16
+
+# In one unit it is as quick as in the release module, and takes no longer: it is small, and is built beside the crate's units.
+[profile.merge.package.zlib-rs]
+codegen-units = 1
+
+# core-rs-harness.wasm (the `harness` feature), which never ships: quicker to build, and nearly as quick to run.
+[profile.harness]
+inherits = "release"
+opt-level = 2
+lto = "off"
+codegen-units = 64
+
+# For a module that lives a minute (build/local.mjs --loop): built again in seconds after a small change, for the harness
+# to run while a function is worked on. The same code and flags for floats, so the same answers; larger and slower.
+# lto = "off", as `false` still optimizes across the units, all of them again after each edit.
+[profile.loop]
+inherits = "release"
+opt-level = 1
+lto = "off"
+codegen-units = 64
+incremental = true
+
+[profile.dev]
+panic = "abort"

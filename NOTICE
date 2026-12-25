@@ -1,0 +1,510 @@
+Drydock-SoH: licence notices
+============================
+
+This repository holds code under five sets of terms (MIT, the Shores of
+Hazeron License, BSD-3-Clause, Apache-2.0 WITH LLVM-exception and the zlib
+License), two fonts under a sixth (the SIL
+Open Font License), the game's 129 library textures, 972 own pictures and 5
+models with their 8 textures under the official game repository's licence, 14
+pictures of the game's sky and the 2051 files of its bodies under the same,
+34 icons under the ISC licence, and Drydock's furniture set under
+CC0 1.0.
+
+1. MIT (the default)
+
+   Everything not listed under 2, 9, 10, 11, 12, 13, 14 or 15 below is MIT-licensed.
+   See LICENSE. Copyright (c) 2026 ShadowVolt. In the files that items 2, 10,
+   11 and 12 name, our own code is MIT too, and the ported portions also carry
+   the terms those items give.
+
+2. Shores of Hazeron License (parts of the core and of the app)
+
+   Parts of Drydock's core are ported from the Shores of Hazeron source code
+   (the v.7b2 archive, and the official game repository): file layouts, game
+   rules, formulas, values, message text, and data derived from its texture
+   images. Such files are in
+
+     packages/core-rs/rust/src: build, checks, figure, format, geometry, import,
+       interior, knowledge, model, preview, render and texture (and so in the
+       module built from them, core-rs.wasm)
+     packages/core-rs/test/api
+     packages/tools/src/cli
+     packages/app/src/worker/sky and packages/app/src/renderer (the sky and the
+       light of Preview)
+
+   and each of them says so in a comment at its top:
+
+     Portions ported from Shores of Hazeron, (c) Hazeron Freehold LLC,
+     Shores of Hazeron License (see NOTICE).
+
+   Those portions are used under the Shores of Hazeron License, quoted in
+   full below. In short: its copyright and permission notice must be kept
+   in all copies (this file does that), and a royalty of 5% of the price is
+   due to Hazeron Freehold LLC only if a fee is charged for the software or
+   a derivative work that uses any portion of it. This project is
+   distributed free of charge, so no royalty is due while that holds. Our own code in those files is MIT; the ported
+   portions also carry the Shores of Hazeron License's terms.
+
+   Those files' SPDX headers read
+
+     SPDX-License-Identifier: MIT AND LicenseRef-Shores-of-Hazeron
+
+   so that licence scanners see both sets of terms. The Shores of Hazeron
+   License has no SPDX identifier, so it is named with a LicenseRef (the
+   SPDX form for a licence outside the SPDX list); LicenseRef-Shores-of-Hazeron
+   means the licence quoted in full below. "AND" means both apply: the file
+   is MIT, and its ported portions are also under the Shores of Hazeron
+   License. Test files that quote the game's values or messages carry the
+   same header.
+
+3. (Not used. The other items keep their numbers, which files cite.)
+
+4. SIL Open Font License 1.1 (packages/core-rs/assets/fonts)
+
+   Four font files are bundled, unmodified: two for lettering textures and
+   two for the text on Preview's station panels. Their licence files are
+   beside them (Antonio-OFL.txt, Inter-OFL.txt, Liberation-OFL.txt), and the
+   licence is quoted in full at the end of this file.
+
+   - Antonio.ttf (the 'lcars' font):
+     Copyright 2013 The Antonio Project Authors (https://github.com/googlefonts/antonioFont)
+   - Inter.ttf (the 'sans' font):
+     Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+
+   - LiberationSans-Regular.ttf and LiberationSans-Bold.ttf (the panels):
+     Digitized data copyright (c) 2010 Google Corporation
+       with Reserved Font Arimo, Tinos and Cousine.
+     Copyright (c) 2012 Red Hat, Inc.
+       with Reserved Font Name Liberation.
+
+   Antonio and Inter are from github.com/google/fonts, Liberation Sans is from
+   github.com/liberationfonts/liberation-fonts, release 2.1.5. The OFL lets them be used, bundled
+   and redistributed with software, but not sold by themselves. Text Drydock
+   draws with them into a design's images is rendered artwork, not the font.
+   A font you supply yourself (lettering's `font` option) is read from where
+   it is and never copied into this repository or a package; its licence
+   terms are yours to follow.
+
+5. Library textures 0 to 128 (packages/core-rs/assets/textures)
+
+   All 129 of the game's library texture images, from the official Shores of
+   Hazeron repository (OpenShoresMain@ae5f268, the data folders under
+   resources/atoms and resources/textures), are bundled, unchanged, so renders
+   can show every library texture. They are licensed for use in Shores of
+   Hazeron ships. The official repository's LICENSE file is kept beside them,
+   unchanged, and a README there says where each file comes from. Under that
+   licence its copyright and permission notice must be kept in all copies, and
+   a royalty of 5% of the price is due to Hazeron Freehold LLC only if a fee is
+   charged; Drydock is distributed free of charge, so none is due while that
+   holds.
+
+6. The game's own pictures (packages/core-rs/assets/pictures)
+
+   Nine hundred and seventy-two picture files the game draws on parts with their own
+   image and on or for ship and building designs (status screens, access
+   panels, station consoles, the world map, the designer's flag, effect
+   frames, alert states, sprites, station panel pieces and buttons, commodity icons,
+   course and lock overlays and door and lift panel buttons) from the official
+   Shores of Hazeron repository (OpenShoresMain@ae5f268, the data folders
+   under resources/atoms, resources/client, resources/textures and
+   resources/models) are bundled, unchanged, so renders can show them. The
+   terms are those of item 5: the official LICENSE is kept beside them,
+   unchanged, with a README that says where each file comes from, and no
+   royalty is due while Drydock is free of charge.
+
+7. The game's design models (packages/core-rs/assets/models)
+
+   Five 3D model files and two textures the game uses around some parts of a
+   design (chairs and a table, an old-style console, a stand-in cube) from the
+   official Shores of Hazeron repository (OpenShoresMain@ae5f268, the data
+   folders under resources/models and resources/atoms) are bundled, unchanged.
+   The terms are those of item 5: the official LICENSE is kept beside them,
+   unchanged, with a README that says where each file comes from, and no
+   royalty is due while Drydock is free of charge.
+
+   The pieces and pictures of the bodies the game's players have
+   (packages/core-rs/assets/bodies): 2033 3D files and 18 pictures, from the
+   same repository (OpenShoresMain@063e763, the data folders under
+   resources/bodies, and resources/textures/runtime), are bundled, unchanged,
+   under the same terms, with the LICENSE and a README beside them.
+
+   Fourteen pictures for the sky of the app's Preview
+   (packages/app/src/worker/sky/pictures), from the same repository
+   (OpenShoresMain@063e763), are bundled under the same terms, with the
+   LICENSE and a README beside them. Five are unchanged, eight are the game's
+   bitmaps saved as gray PNG files, and one holds single pixels of the game's
+   picture of its galaxy.
+
+8. Lucide icons, ISC licence (packages/app/src/renderer/icons)
+
+   Thirty-four of the app's general icons (save, folder, eye, lock, chevrons,
+   undo, ruler, search, settings, the hull tools' slice, scissors, layers,
+   cylinder and box, copy, pencil, eraser and the like) are Lucide's, from
+   github.com/lucide-icons/lucide at tag 1.89.0, copied as SVG text into
+   index.ts there (only the line breaks differ). Lucide's licence is kept
+   beside them in LICENSE-lucide.txt:
+     Copyright (c) 2026 Lucide Icons and Contributors
+   Seven of them (chevron-down, chevron-right, lock, plus, search, trash, x)
+   come to Lucide from the Feather project, under the MIT licence that the
+   same file quotes:
+     Copyright (c) 2013-present Cole Bemis
+   Under both, the copyright and permission notices must be kept in all
+   copies.
+   Drydock's own icons in the same file are MIT.
+
+9. BSD-3-Clause: zstd 1.5.7 (@drydock-soh/zstd-wasm)
+
+   The @drydock-soh/zstd-wasm package holds zstd 1.5.7's compressor, built
+   from zstd's own C source (the release tarball the official game repository
+   pins) to WebAssembly, as zstd.wasm and an embedded copy of it. zstd is
+   dual-licensed; it is used here under its BSD licence, kept unchanged in
+   the package's LICENSE file and quoted in full at the end of this file:
+     Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+   Under it, the copyright notice, the conditions and the disclaimer must be
+   kept with the source and reproduced with any binary form. The package's
+   own scripts and TypeScript are under the same licence.
+
+10. Code ported from the official game repository
+
+   The blueprint v2 size check and face list in the core library
+   (checks/blueprint_v2.rs, format/face_list_v2.rs and format/payload_v2.rs in
+   packages/core-rs/rust/src, with their tests in packages/core-rs/test/api)
+   are ported from files
+   of the official Shores of Hazeron repository (OpenShoresMain@1c4a45c:
+   src/lib/data/designs/aubpv2.h and aubpv2.cpp, src/lib/math/auscfacelistv2.cpp)
+   whose own headers read "Copyright (c) 2026 OpenShores". Each such file of
+   ours says so in a comment at its top:
+
+     Portions ported from Shores of Hazeron, (c) 2026 OpenShores,
+     Shores of Hazeron License (see NOTICE).
+
+   and carries the SPDX header of item 2. Those portions are used under the
+   Shores of Hazeron License as the official repository's LICENSE file states
+   it, kept unchanged beside the library textures (item 5); as under item 2,
+   no royalty is due while Drydock is distributed free of charge.
+
+   The planets of Preview are ported from files of the same kind
+   (OpenShoresMain@063e763: src/lib/math/auterraingen.h,
+   src/lib/graphics/auvolclouds.cpp, and in src/lib/graphics/resources/shaders
+   H_TerrainLook, H_Land and those that begin with VolCloud, H_VolCloud or
+   AtmScatter) and stand under the same terms: land.rs, land_look.rs,
+   weather.rs and cloud_noise.rs in packages/core-rs/rust/src/preview, and
+   ground-look.ts, far-stage.ts, air-look.ts, clouds.ts, cloud-look.ts and
+   flying-look.ts in packages/app/src/renderer/preview.
+
+11. Correctly rounded math functions (packages/core-rs/rust/src/js/jsmath)
+
+   The Rust core's transcendental Math functions are ported from two
+   libraries of correctly rounded functions:
+
+   - LLVM libc (the LLVM Project, https://github.com/llvm/llvm-project, at
+     fe26c128): sin, cos, tan, asin, acos, exp, log, log2, log10, cbrt, pow
+     and their helpers. They are under the Apache License v2.0 with LLVM
+     Exceptions, quoted in full in jsmath/LICENSE.LLVM.txt. Those files' SPDX
+     headers read
+
+       SPDX-License-Identifier: MIT AND Apache-2.0 WITH LLVM-exception
+
+     and each one names the LLVM files it ports.
+   - CORE-MATH (https://core-math.gitlabpages.inria.fr/, at 8ef826f5): atan2,
+     under the MIT license, whose copyright and permission notice
+     (Copyright (c) 2024-2026 Paul Zimmermann and Alexei Sibidanov, Copyright
+     (c) 2026 eth100tx) jsmath/atan2.rs keeps in full.
+
+   The tests' data in tools/js-rules/worst-cases.json and jsmath/vectors.rs
+   holds hard-to-round inputs from CORE-MATH's worst-case files, with their
+   MIT notice in each file.
+
+12. BSD-3-Clause: V8 (packages/core-rs/rust/src/js)
+
+   Two functions of the Rust core follow V8's code, because the app's engines
+   are V8's and the Rust core must give the answers they give:
+
+   - Math.hypot (jsmath.rs, hypot): V8's builtin MathHypot,
+     src/builtins/math.tq. The largest magnitude scales every term and the
+     squares are summed with Kahan's compensation, in V8's order and with its
+     special cases.
+   - Number.prototype.toString(radix) (jsnum.rs, to_radix_string): V8's
+     DoubleToRadixCString, src/numbers/conversions.cc. The delta of half the
+     distance to the next double, the digit loop with its round-up carry, and
+     the zeros for the digits past a double's precision are V8's.
+
+   V8 is under the BSD 3-clause license, kept unchanged in
+   packages/core-rs/rust/src/js/LICENSE.V8.txt and quoted at the end of this
+   file:
+     Copyright 2014, the V8 project authors. All rights reserved.
+   Under it, the copyright notice, the conditions and the disclaimer must be
+   kept with the source and reproduced with any binary form. Each of the two
+   files says so in a comment at its top, and its SPDX header reads
+
+     SPDX-License-Identifier: MIT AND BSD-3-Clause
+
+   (jsmath.rs adds its Apache-2.0 WITH LLVM-exception of item 11). The other
+   rules in jsnum.rs, jsstr.rs and json.rs are written from ECMAScript and the
+   engine's behavior, not from V8's source.
+
+13. zlib License: zlib-rs (packages/core-rs/rust/vendor/zlib-rs-0.6.10)
+
+   The Rust core packs and unpacks .SoH files with zlib-rs 0.6.10 (Trifecta
+   Tech Foundation, https://github.com/trifectatechfoundation/zlib-rs), as
+   published and unchanged. Its license file is kept beside its source:
+     (C) 2024 Trifecta Tech Foundation
+   This software is provided 'as-is', without any express or implied
+   warranty.
+
+14. zlib License: zlib 1.3.2 (@drydock-soh/zlib-wasm)
+
+   The @drydock-soh/zlib-wasm package holds zlib 1.3.2's compressor, built
+   from zlib's own C source (the official release tarball, unchanged) to
+   WebAssembly, as zlib.wasm and an embedded copy of it. Its license is kept
+   unchanged in the package's LICENSE file and quoted in full at the end of
+   this file:
+     (C) 1995-2026 Jean-loup Gailly and Mark Adler
+   build/shim.c in the package, which calls zlib, is Drydock's own and no part
+   of zlib. The package's own scripts, C and TypeScript are under the same
+   license.
+
+15. CC0 1.0: Drydock's furniture set (packages/core-rs/assets/furniture)
+
+   Furniture.SoH, the prop library of furniture that ships with Drydock, its
+   pieces and its two textures, is dedicated to the public domain under CC0
+   1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). The
+   LICENSE file beside it says so.
+
+Also in the repository, not part of the shipped code:
+
+- Guidance from the OpenShores wiki (https://wiki.openshores.net, CC BY-SA
+  4.0) is paraphrased, with attribution, in some diagnostic messages. No wiki sentences are copied (checked 2026-11-22).
+
+-------------------------------------------------------------------------------
+The Shores of Hazeron License, quoted verbatim from
+resources/Shores-of-Hazeron-v.7b2/LICENSE:
+-------------------------------------------------------------------------------
+
+Shores of Hazeron License
+
+Copyright (c) 2026 Hazeron Freehold LLC
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies, and further
+provided that any royalty due is not delinquent by more than 60 days.
+
+A royalty must be paid to Hazeron Freehold LLC if a fee is charged to use this
+software or any derivative work that uses any portion of this software. The
+royalty will equal 5% of the price. If this software is distributed as part of
+a bundle, the royalty will be 5% of the price of the bundle. Royalty payments
+must be remitted monthly if the outstanding royalty debt exceeds $100.
+
+	Hazeron Freehold LLC
+	3900 N. 37th St.
+	Norfolk, NE 68701
+	402-860-9757
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+
+-------------------------------------------------------------------------------
+The SIL Open Font License 1.1, for Antonio, Inter and Liberation Sans (section 4), quoted
+verbatim from packages/core-rs/assets/fonts/Inter-OFL.txt (Antonio-OFL.txt and
+Liberation-OFL.txt hold the same licence under their own copyright lines):
+-------------------------------------------------------------------------------
+
+Copyright 2013 The Antonio Project Authors (https://github.com/googlefonts/antonioFont)
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+Digitized data copyright (c) 2010 Google Corporation with Reserved Font Arimo, Tinos and Cousine.
+Copyright (c) 2012 Red Hat, Inc. with Reserved Font Name Liberation.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+-------------------------------------------------------------------------------
+The zstd BSD licence, for zstd 1.5.7 (section 9), quoted verbatim from
+zstd-1.5.7/LICENSE in its release tarball (kept as the package's LICENSE):
+-------------------------------------------------------------------------------
+
+BSD License
+
+For Zstandard software
+
+Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+ * Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+ * Neither the name Facebook, nor Meta, nor the names of its contributors may
+   be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+-------------------------------------------------------------------------------
+The zlib License, for zlib 1.3.2 (section 14), quoted verbatim from
+zlib-1.3.2/LICENSE in its release tarball (kept as the package's LICENSE):
+-------------------------------------------------------------------------------
+
+Copyright notice:
+
+ (C) 1995-2026 Jean-loup Gailly and Mark Adler
+
+  This software is provided 'as-is', without any express or implied
+  warranty.  In no event will the authors be held liable for any damages
+  arising from the use of this software.
+
+  Permission is granted to anyone to use this software for any purpose,
+  including commercial applications, and to alter it and redistribute it
+  freely, subject to the following restrictions:
+
+  1. The origin of this software must not be misrepresented; you must not
+     claim that you wrote the original software. If you use this software
+     in a product, an acknowledgment in the product documentation would be
+     appreciated but is not required.
+  2. Altered source versions must be plainly marked as such, and must not be
+     misrepresented as being the original software.
+  3. This notice may not be removed or altered from any source distribution.
+
+  Jean-loup Gailly        Mark Adler
+  jloup@gzip.org          madler@alumni.caltech.edu
+
+-------------------------------------------------------------------------------
+The V8 BSD license, for V8's Math.hypot and DoubleToRadixCString (section 12),
+quoted verbatim from the end of V8's LICENSE file (kept whole as
+packages/core-rs/rust/src/js/LICENSE.V8.txt):
+-------------------------------------------------------------------------------
+
+Copyright 2014, the V8 project authors. All rights reserved.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+    * Neither the name of Google Inc. nor the names of its
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
