@@ -4,9 +4,8 @@
 // one undo step. A tool call is one undo step; a refused edit leaves the design
 // and its history as they were (Session.edit builds every edit's command before applying any).
 import { DETAIL_WRITTEN } from '@drydock-soh/core-rs';
-import { allocatedTotal, allocations, cutsOf, EDIT_DOCS, EDIT_OPS, EDIT_SIGNATURES, hullVolume, type ArgKind, type Design, type Edit, type EditOp } from '@drydock-soh/core/api';
-import { questions } from '../questions';
-import { objectSchema, readInput, ToolRefused, withoutExtensions, type JsonSchema, type ToolDef } from '../tool';
+import { allocatedTotal, allocations, EDIT_DOCS, EDIT_OPS, EDIT_SIGNATURES, hullVolume, type ArgKind, type Design, type Edit, type EditOp } from '@drydock-soh/core/api';
+import { ToolRefused, withoutExtensions, type JsonSchema, type ToolDef } from '../tool';
 import { wholeEdits } from './faces';
 import { GEAR_EDIT_TEXTS } from './gear';
 import { SENDS } from './room-tool';
@@ -60,11 +59,11 @@ const EDIT_MORE: Readonly<Partial<Record<EditOp, string>>> = Object.freeze({
     'A line that isn\'t closed has to run from edge to edge: an end inside a face is left off, with a note. ' +
     'Refused: a point off the surface when project is false, a line that goes round to a side not seen from there or behind another face of the part (give another line from another view, starting at the last point), and lines that part no face, as those along edges that are there.',
   conformToSurface:
-    'Drape a cowl or fairing onto hull part 1 with 0.05 ft standoff and 0.25 ft shell thickness: { "part": 4, "target": 1, "opts": { "offset": 0.05, "thickness": 0.25 } }. Use opts.faces (such as { box } or { seed }) to conform only part of the mesh.',
+    'Drape a cowl onto hull part 1: { "part": 4, "target": 1, "opts": { "offset": 0.05, "thickness": 0.25 } }. Use opts.faces ({ box } / { seed }) to conform a subset.',
   makeWindowFromPart:
-    'Turn a shaped Hull or Mesh canopy shell into a 3D Window tied to a room and cutting the hull: { "part": 7, "opts": { "room": "Bridge", "opacity": 0.25, "cutHull": true } }.',
+    'Convert a Hull/Mesh canopy to a 3D Window: { "part": 7, "opts": { "room": "Bridge", "opacity": 0.25, "cutHull": true } }.',
   setCutter:
-    'Inspect recorded cut steps on a form or body with list_cuts first. Pass shape: null to remove a cut step, or a new BodyShape to edit it and re-cut.',
+    'Inspect steps with list_cuts first. Pass shape: null to remove a cut, or a BodyShape to replace and re-cut.',
 });
 
 /** "addRoom" as "add_room". */
@@ -244,39 +243,14 @@ export const ROOM_TOOL_OPS: readonly EditOp[] = Object.freeze([
 /** The edits whose tools are turrets.ts's (make_turret, set_turret, turret_piece), which answer with the turret as it then is. apply_edits still names them. */
 export const TURRET_TOOL_OPS: readonly EditOp[] = Object.freeze(['makeTurret', 'setTurretPoints', 'setTurretGunner', 'takeOutTurretPiece', 'useAsTurretPiece', 'clearTurretFrames']);
 
-const LIST_CUTS_FIELDS = {
-  part: { type: 'integer', required: true, description: 'the part id of a form or body' },
-} as const;
-
-const listCutsTool: ToolDef = {
-  name: 'list_cuts',
-  description:
-    'Lists the recorded cuts, slices and plates on a form or body part, in order, with each step id (for set_cutter), op, mode, whether its cutter shape is stored, and whether it still meets the part. Changes nothing.',
-  more: 'Pass a step id with shape: null to set_cutter to remove that cut, or pass a new BodyShape to edit it. In a script: api.cutsOf(design, companion, part).',
-  inputSchema: objectSchema(LIST_CUTS_FIELDS),
-  async handler(s, input) {
-    const { part } = readInput('list_cuts', LIST_CUTS_FIELDS, input);
-    const doc = s.requireDoc('list_cuts');
-    if (!questions.part(doc.design, part)) throw new ToolRefused(`list_cuts: the design has no part ${part}; list_parts shows the ids`);
-    const rows = cutsOf(doc.design, doc.companion as never, part);
-    if (!rows.length) return { text: `Part ${part} has no recorded cuts.` };
-    const lines = [
-      `Recorded cuts on part ${part} (${rows.length}):`,
-      ...rows.map((r) => `- step ${r.step}: ${r.op}${r.mode ? ` (${r.mode})` : ''}, ${r.open ? 'editable cutter' : 'no stored cutter'}, ${r.fits ? 'fits' : 'misses part'}`),
-    ];
-    return { text: lines.join('\n') };
-  },
-};
-
 /**
  * The edits whose tool is add_section_loft: along an axis it makes a form that keeps its sections, and with `replace` it changes one. These take the sections
  * corner by corner, as the app's pane draws them. apply_edits still names them.
  */
 export const LOFT_TOOL_OPS: readonly EditOp[] = Object.freeze(['addForm', 'setForm']);
 
-/** One tool per edit (less those PATH_TOOL_OPS, CLIP_TOOL_OPS, WRAPPER_OPS, ROOM_TOOL_OPS, THING_TOOL_OPS, TURRET_TOOL_OPS and LOFT_TOOL_OPS and sheets.ts' SHEET_TOOL_OPS name), list_cuts, and apply_edits. */
+/** One tool per edit (less those PATH_TOOL_OPS, CLIP_TOOL_OPS, WRAPPER_OPS, ROOM_TOOL_OPS, THING_TOOL_OPS, TURRET_TOOL_OPS and LOFT_TOOL_OPS and sheets.ts' SHEET_TOOL_OPS name), and apply_edits. */
 export const editTools: readonly ToolDef[] = Object.freeze([
   ...TOLD_OPS.filter((op) => !PATH_TOOL_OPS.includes(op) && !CLIP_TOOL_OPS.includes(op) && !WRAPPER_OPS.includes(op) && !ROOM_TOOL_OPS.includes(op) && !THING_TOOL_OPS.includes(op) && !TURRET_TOOL_OPS.includes(op) && !LOFT_TOOL_OPS.includes(op) && !SHEET_TOOL_OPS.includes(op)).map(editTool),
-  listCutsTool,
   applyEditsTool,
 ]);

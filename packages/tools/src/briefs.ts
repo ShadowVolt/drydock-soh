@@ -14,6 +14,8 @@ type Texts = Readonly<Record<string, string>>;
 
 /** For `generate` of a tool used less often: an object, whose kinds are named in apply_texture and by tool_help. */
 const LIKE_APPLY = "as apply_texture's: { kind, options? }";
+/** Keep an `anyOf` field's own arm descriptions while dropping the outer description. */
+const KEEP_ARMS = '\0keep-arms';
 
 /** By the description itself, wherever it stands. A key that ends in ... stands for every description that starts so. */
 const SAID: Texts = {
@@ -41,7 +43,7 @@ const SAID: Texts = {
   'elements of the part: { points: ...': '',
   'faces of the part: { faces: ...': '',
   'what slides: { points: ...': '',
-  'an edge of the part: { a, b }, ...': '',
+  'an edge of the part: { a, b...': '',
   'one corner [x, y, z], within 0.003 mm ...': '[x, y, z] a corner',
   'the other corner [x, y, z]': '[x, y, z]',
   'a point [x, y, z]; the edge nearest it is used...': '[x, y, z] a point by the edge',
@@ -49,19 +51,19 @@ const SAID: Texts = {
   "a door's, gear's, lift's or turret's state": '',
   // UVs.
   "the faces' UVs ('base', the default) or their effect UVs ('effect')": '',
-  "copy the result to every other state's same face...": 'the same in every other state',
-  "do the same in every other state's same face...": 'the same in every other state',
-  "keep how a picture's faces look (true there by default)": "keep a picture's look; true by default",
-  "re-lay a picture's pixels so the faces keep their look...": "re-lay a picture's pixels to keep its look; false by default",
-  "the image's width over its height...": "the image's width over its height; 1 by default",
+  "copy the result to every other state's same face...": 'all states',
+  "do the same in every other state's same face...": 'all states',
+  "keep how a picture's faces look (true there by default)": "keep picture's look; true",
+  "re-lay a picture's pixels so the faces keep their look...": "re-lay pixels to keep look; false",
+  "the image's width over its height...": "width/height; 1",
   // Pictures.
   'a PNG file, relative to the project folder or one the user named': 'a PNG file',
   "a texture the core draws: { kind, options }, the options ...": 'drawn by Drydock',
   'a texture the core draws: { kind, options }': 'drawn by Drydock',
   "'auto' (1-bit for two tones, else 8-bit indexed, the default), ...": "bits a pixel: 32 is full color, 'auto' (the default) 1 for two tones, else 8",
   'dither the color reduction': '',
-  "'keep', 'repeat', 'facing', 'box', 'cylinder', 'plane' or ...": "'keep' (UVs you laid for it), 'repeat', 'facing' (the game's; squeezes an image that isn't square), 'box', 'cylinder', 'plane' or 'fit' (a picture); left out, usable UVs are kept, else 'repeat' or 'fit'",
-  "with faces: 'keep', 'repeat', ...": "with faces: 'keep' (UVs you laid for it), 'repeat', 'facing' (the game's; squeezes an image that isn't square), 'box', 'cylinder', 'plane' or 'fit' (a picture); left out, usable UVs are kept, else 'repeat' or 'fit'",
+  "'keep', 'repeat', 'facing', 'box', 'cylinder', 'plane' or ...": "'keep', 'repeat', 'facing', 'box', 'cylinder', 'plane' or 'fit'; auto if omitted",
+  "with faces: 'keep', 'repeat', ...": "with faces: 'keep', 'repeat', 'facing', 'box', 'cylinder', 'plane' or 'fit'; auto if omitted",
   "for a picture that isn't the layers' size: 'resample' ...": "for a picture of another size, refused without it: 'resample' (stretch) or 'middle' (centered, cut)",
   // Rooms and joints.
   'the user agreed to lose a walkable space made outside Drydock...': 'the user agreed to lose a walkable space made outside Drydock',
@@ -69,6 +71,7 @@ const SAID: Texts = {
   "the doors and landing gear: { doors, gear, ...": 'each left out is as in flight',
   "the prop library design (.SoH), from this design's folder...": "a prop library (.SoH) from this design's folder; Props.SoH when left out",
   "the design-level slot: cnc, ...": 'cnc, hull, lifeSupport, maneuverDrive, powerPlant or capacitor',
+  "a design-level slot (cnc, ...": 'design slot or system category (shield, ftl, weapon, weaponBay, turret, transporter, sensor, medic)',
   'the id of an engineer, fire control, ...': 'in place of slot: a station, console or turret by id',
   "settings by name, as settingSpecs ...": 'settings by name (describe_part_type lists them); a choice takes its number',
 };
@@ -121,15 +124,16 @@ const FIELDS: Readonly<Record<string, Texts>> = {
     highlight: 'part ids to draw in orange, through what hides them',
     references: 'draw the shown reference pictures',
     sketches: 'draw the shown sketches',
-    as_user: "leave out what the user hid or has out of local view; with view 'window', their tab's display mode and cuts too. Left out, every part is drawn",
-    icon_parts: "with look 'edit': whose icons the icon parts show",
-    display: "'solid' (the default), 'wireframe' or 'face_orientation' (back faces, which the game doesn't draw, in red)",
-    effects: "surface effects; 'live' by default",
-    effect_time: "seconds on the game's clock, for the effects' animation",
-    models: 'draw the tables, seats and screens the game adds',
-    alert: "the alert the ship's screens show",
-    ship_state: "drawn on a dark background; for 'shields', twice the ship's size, give a camera far back. Left out, the idling ship",
-    damage: 'the share of the hull lost, 0 to 1',
+    as_user: "honor hidden parts and local view; with 'window', tab display and cuts too",
+    icon_parts: "with look 'edit': whose icons to show",
+    display: "'solid' (default), 'wireframe' or 'face_orientation' (back faces in red)",
+    effects: "surface effects; 'live' default",
+    effect_time: "game clock seconds for effect animation",
+    models: 'draw game furniture',
+    alert: "screen alert state",
+    ship_state: "dark background; for 'shields' use a distant camera. Left out: idling",
+    damage: 'hull lost, 0..1',
+    gear_state: "'stored' (default), 'extended' or 'retracted'",
   },
   'eye target up fovDeg orthoHeight': {
     eye: '[x, y, z]', target: '[x, y, z] the point it looks at', up: 'z by default', fovDeg: 'vertical; 70 by default', orthoHeight: 'feet from bottom to top, for a view without perspective',
@@ -211,9 +215,9 @@ const FIELDS: Readonly<Record<string, Texts>> = {
   'id cutter opts': { cutter: 'shapes, another part, or a prism of a profile' },
   'profile frame depth standoff': { frame: '', depth: 'feet it reaches in, against u × v', standoff: 'feet it starts outside, along u × v; 1 by default' },
   'mode faceAttributes keepCutter mergeFlat': {
-    mode: "'pocket' (stops inside), 'hole' (runs through), 'intersect' (keeps what is in both) or 'union' (joins them)",
+    mode: "'pocket' (stops inside), 'hole' (runs through), 'subtract' (boolean minus), 'intersect' (keeps overlap) or 'union' (joins them)",
     faceAttributes: "for the new faces, over those of the part's first cut face",
-    keepCutter: 'keep the cutter part; true by default but after union',
+    keepCutter: 'keep cutter part; false by default after subtract and union, else true',
     mergeFlat: 'merge flat faces the cut touched',
   },
   maxDeg: { maxDeg: '0.3 by default' },
@@ -240,7 +244,7 @@ const FIELDS: Readonly<Record<string, Texts>> = {
   },
   'through points': { through: '', points: 'how many sections' },
   perPoint: { perPoint: 'one per path point' },
-  'type group replace': { type: "'Hull' (the default; blocks walking, holds volume) or 'Mesh'", replace: 'a Hull or Mesh part that takes the faces and keeps its id, in place of a new one' },
+  'type group replace flatColor clearCuts': { type: "'Hull' (the default) or 'Mesh'", replace: 'a Hull or Mesh part that takes the faces and keeps its id', flatColor: 'one flat color, no texture', clearCuts: 'with replace on a form, clear recorded cuts' },
   'host plates opts': { plates: '1 to 500' },
   'outline frame lift sink kind chamferDeg chamfer': {
     frame: 'the outline goes onto the host along -(u × v)', lift: 'feet above the skin', sink: 'feet its base goes below it; lift by default',
@@ -258,15 +262,17 @@ const FIELDS: Readonly<Record<string, Texts>> = {
   'sharperThanDeg within': { sharperThanDeg: "every edge that bends more, but for a four-sided face's diagonal", within: 'only those wholly in this box: low and high corner' },
   'width segments profile': { width: 'feet cut back from the edge on each face', segments: 'by default at most 20 degrees each', profile: "'round' (the default) or 'chamfer'" },
   'a b opts': { a: 'part id; it takes the result', b: 'part id; deleted', opts: 'in a chain of three parts, fillet the middle to the base first' },
-  'radius segments paint': { radius: 'feet, of a ball rolled along the join', segments: 'by default at most 20 degrees each', paint: "whose the strip takes; 'a' by default, 'split' half each" },
+  'radius segments paint': { radius: KEEP_ARMS, segments: 'by default at most 20 degrees each', paint: "whose the strip takes; 'a' by default, 'split' half each" },
   'ids opts': { opts: '' },
   'levels mode creaseDeg creases maxTriangles': {
-    levels: '1 by default; each makes about four times the triangles',
-    mode: "'smooth' (the default: rounds off and shrinks toward the old faces) or 'flat' (the shape stays exactly)",
-    creaseDeg: 'edges that bend more stay sharp; 40 by default',
-    creases: 'edges kept sharp whatever their bend',
+    levels: '1 by default; ~4x tris each',
+    mode: "'smooth' (the default) or 'flat'",
+    creaseDeg: 'sharp above this; 40 by default',
+    creases: 'edges kept sharp/semi-sharp (weight 0..1)',
     maxTriangles: 'refused past it',
   },
+  'a b weight': { a: '', b: '', weight: '0 smooth to 1 sharp (default)' },
+  'near weight': { near: '', weight: '0 smooth to 1 sharp (default)' },
   'target maxErrorFt creaseDeg locked keepJoins': {
     target: 'one of the three; it stops early where the bound below is met',
     maxErrorFt: 'with triangles or ratio: how far the surface may move, feet; 0.0328 (1 cm) by default',
@@ -325,8 +331,44 @@ const FIELDS: Readonly<Record<string, Texts>> = {
     factor: 'share of the way to the next point: 0.5 is halfway; below 0, edges go to the other side', side: 'the way a factor above 0 goes', even: 'the loop takes the shape of the one ahead; false by default',
     flip: 'with even: of the one behind', clamp: 'stop at the next point; true by default', clip: 'points on them stay on them',
   },
-  'points eye': { points: 'on the surface; end with the first to close it', eye: 'where it is seen from, outside the part' },
-  'points along': { points: 'on the surface; end with the first to close it', along: 'or the way a flat view looks, toward the part' },
+  'points eye project': { points: 'end with first to close', eye: 'viewpoint outside part', project: 'project off-surface points; false by default' },
+  'points along project': { points: 'end with first to close', along: 'flat view direction', project: 'project off-surface points; false by default' },
+  'shape opts': { shape: '', opts: '' },
+  'part step shape': { part: '', step: '', shape: 'null removes the cut' },
+  'frame points lines areas plainLines next': { frame: '4x4 matrix', points: '', lines: '', areas: '', plainLines: '', next: '' },
+  'id at corner': { id: '', at: '', corner: '' },
+  'id ends straight hard handles held steps': { id: '', ends: '', straight: '', hard: '', handles: '', held: '', steps: '' },
+  'id ring inner turned': { id: '', ring: '', inner: '', turned: '' },
+  'type group bothSides flatColor alike': { type: "'Hull' default", group: '', bothSides: 'mirrored copy', flatColor: 'flat color', alike: 'live symmetry' },
+  'part target opts': { part: '', target: '', opts: '' },
+  'faces offset thickness direction maxDistance': { faces: 'all by default', offset: 'standoff ft; 0', thickness: 'shell ft', direction: 'projection dir', maxDistance: 'max ft' },
+  'room opacity cutHull keepSource': { room: 'name, key or id', opacity: '0..1', cutHull: 'cut hull', keepSource: 'keep source' },
+  'part rays points axis side': { part: '', rays: 'instead of points/axis', points: '2D [u, v] ft (with axis)', axis: 'for points', side: "'positive' default" },
+  'origin dir': { origin: 'ft', dir: '' },
+  'part points to': { part: '', points: '', to: '' },
+  'part lines to': { part: '', lines: '', to: '' },
+  'part areas to': { part: '', areas: '', to: '' },
+  'part to': { part: '', to: '' },
+  'straight hard handles steps': { straight: 'else curved', hard: 'else soft', handles: 'two [x, y, z] or null', steps: '1..64 or null' },
+  'shape across round turned': { shape: '', across: 'for oneWay', round: 'for smooth, 0..1', turned: 'flip diagonal' },
+  'plainLines fromFaces': { plainLines: 'new lines straight', fromFaces: 'rebuild net from faces' },
+  'basePivot baseAxis gunPivot barrel gunAxis sight': {
+    basePivot: '[x, y, z]', baseAxis: 'outward; crew shoot on this side', gunPivot: '[x, y, z]', barrel: 'along muzzle',
+    gunAxis: 'tilt axis; auto if omitted, null recomputes', sight: 'aim point',
+  },
+  'muzzle dir': { muzzle: 'shot origin', dir: 'shot direction' },
+  'on at facing posture screen': { on: 'base or room', at: 'hips (seated) or feet (standing)', facing: "dir or 'screen'", posture: '', screen: '' },
+  'details ignored shape_notes severity offset limit': { details: 'list each problem instead of grouped causes', ignored: 'include ignored', shape_notes: "add shape_notes", severity: "'error', 'warning' or 'note'", offset: '', limit: '1..200; 40 default' },
+  'faces texture strip lay cut attempt keep_proportions flip turn along': {
+    faces: '', texture: 'trim sheet', strip: 'strip name/id', lay: "'proportions', 'fit' or 'true'", cut: 'clip to strip', attempt: 'only report', keep_proportions: '', flip: '', turn: '', along: 'U direction',
+  },
+  'texture strips name density width_ft into': { texture: 'like tex-3', strips: '', name: '', density: 'px/ft', width_ft: '', into: 'palette slot' },
+  'text font texture at height_ft color up normal mirror over_bends dry_run': {
+    text: '', font: '', texture: '', at: 'center', height_ft: '', color: '', up: '', normal: '', mirror: 'mirror across ship', over_bends: '', dry_run: 'only report',
+  },
+  'room kind type at facing_deg attach_to whole_place on_station': {
+    room: '', kind: '', type: '', at: '', facing_deg: '0=+x, 90=+y', attach_to: '', whole_place: '', on_station: '',
+  },
   offset: { offset: 'feet from the picked edges, not along any of them' },
   'distanceFt elements': { distanceFt: 'feet; 1 at most', elements: 'only these points' },
   'id how': { how: '' },
@@ -488,21 +530,22 @@ const FIELDS: Readonly<Record<string, Texts>> = {
     outline: "the new corners in its own frame (list_rooms): [x, y], or [x, y, bulge] to bend the side after it (tan of a quarter of the arc's angle)", with_contents: 'scale what is in it too, for looks',
   },
   'room name walls light light_pieces ...': {
-    walls: 'paint on one set to none is lost', light: '', light_pieces: 'only these pieces', sunlit: 'lit from outside, even through a closed hull; a new room only while it has a window out',
-    turn_deg: 'how much down turns between walked parts; smaller costs the game more',
+    walls: 'paint lost if set to none', light: '', light_pieces: 'only these', sunlit: 'lit from outside; new room only with a window',
+    turn_deg: 'gravity bend between walked parts', ceiling_glow: 'glow like walls; false leaves ceiling black',
   },
   'down at along path closed middle pieces': {
-    down: "flat: straight down; out, in: from or to at, or the line along; floor: square to it; curve, from_curve: to or from path; none: weightless, where crew go up or down only on a ladder over the full height, its ends in rooms with gravity", closed: 'the path closes', middle: 'of out, in and curves: nobody there (the default), or people float there', pieces: 'only these',
+    down: "flat, out, in, floor, curve, from_curve or none (weightless; needs full-height ladder to gravity rooms)", closed: 'closed loop', middle: 'false: empty (default); true: float', pieces: 'only these',
   },
   'room how part replace_theirs edge other': {
-    how: "keep_again: Drydock makes part again; refit: its walkable space again; fit_room: the room takes its walkable space's shape; hold_edge, open_edge: edge holds people, or is open on purpose; keep_aboard: an unseen shell; cut_out: out of other, the room round it; thicken: a barrier between it and other",
+    how: "keep_again, refit, fit_room, hold_edge, open_edge, keep_aboard, cut_out or thicken (tool_help details each)",
   },
   'parts how count step ...': {
     parts: 'part ids, each with what belongs to it. The first stays for align and a set gap', count: 'row, ring: the original too', wall: 'row: along it', axis: "the room's: x across, y forward, z up", frame: "'ship' for its axes",
   },
   'room of at stretch ...': {
-    whole: 'move all of the wall', out: 'feet out of the room; under 0, inward', by: 'in place of out: in the ship, in feet', turn_deg: "a hallway's end, about its way", bend_deg: "a hallway's leg: [to the side, up]; 360 closes it",
-    as: 'if it could be several', twin: 'on both sides of the ship', try: 'only say what it would make',
+    of: "wall ('p1.2'), floor/ceiling, edge ('p1.2/floor'), or hallway start/end/leg",
+    whole: 'move whole wall', out: 'ft outward (negative inward)', by: 'shift [x, y, z] ft', turn_deg: "turn hallway end", bend_deg: "bend leg [side, up]; 360 closes",
+    as: 'disambiguate', twin: 'both sides', try: 'only report',
   },
   'rooms count step wall ...': {
     count: 'the rooms themselves too', step: "a row: each [x, y, z] ft from the last in the first room's axes; with wall, x is right as one faces it", wall: 'a row: along it', axis: "a ring: in the first room's axes; its up when left out", sweep_deg: 'a ring: 360 when left out',
@@ -612,6 +655,7 @@ const without = (s: JsonSchema): JsonSchema => {
 /** `s` with `text` for its description, and none on its choices or its items, which `text` speaks for. */
 function saying(s: JsonSchema, text: string): JsonSchema {
   if (text === LIKE_APPLY) return { type: 'object', description: text };
+  if (text === KEEP_ARMS) return { ...s, description: '' };
   const places = isTuple(s) ? PLACES.exec(s.description ?? '')?.[0] : undefined;
   const arms = (s.anyOf ?? s.oneOf) as readonly JsonSchema[] | undefined;
   return {

@@ -202,7 +202,7 @@ impl Op for SetForm {
         let changed = by_hand || to != old;
         let copy = copy_across(before.companion(), part);
         let Some(on) = self.opts.both_sides.filter(|on| *on != copy.is_some()) else {
-            return if changed { remade(before, part, Change { old, to, by_hand, flat: None, note_replayed: false, notes: vec![] }) } else { Ok(Made::unchanged(before)) };
+            return if changed { remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, notes: vec![] }) } else { Ok(Made::unchanged(before)) };
         };
         // Its own edits, one after the other, each with all that follows it.
         if on && has_holes(before, part) {
@@ -231,7 +231,7 @@ impl Op for Redraw {
         if form_state(before.design(), before.companion(), part)? == Some(FormState::Drawn) {
             return Ok(Made::unchanged(before));
         }
-        remade(before, part, Change { to: old.clone(), old, by_hand: true, flat: None, note_replayed: false, notes: vec![] })
+        remade(before, part, Change { to: old.clone(), old, by_hand: true, flat: None, flat_color: None, note_replayed: false, notes: vec![] })
     }
 }
 
@@ -252,7 +252,7 @@ pub(crate) fn remove_form_step<'a>(before: &'a State, part: PartId, old: FormDra
     let mut to = old.clone();
     to.steps.remove(idx);
     let by_hand = form_state(before.design(), before.companion(), part)? == Some(FormState::ByHand);
-    remade(before, part, Change { old, to, by_hand, flat: None, note_replayed: false, notes: vec![format!("part {part}: the cut is taken out")] })
+    remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, notes: vec![format!("part {part}: the cut is taken out")] })
 }
 
 // ------------------------------------------------------------------ made again in place
@@ -265,6 +265,8 @@ struct Change {
     by_hand: bool,
     /// Whether it is to be lit flat; None to leave that as it is.
     flat: Option<bool>,
+    /// Whether to override the face look to flat color (`Some(true)`) or hull material (`Some(false)`); None keeps existing looks.
+    flat_color: Option<bool>,
     /// Whether to emit a note reporting how many saved steps were replayed.
     note_replayed: bool,
     notes: Vec<String>,
@@ -299,6 +301,38 @@ fn remade<'a>(before: &'a State, part: PartId, x: Change) -> Result<Made<'a>, So
         let whole = editable_part(d, part, &what)?;
         let looks = Looks::of(whole, &was, &old_skin);
         let faces = in_old_looks(&now, &like(d, whole, &now.mesh.faces), &back, &looks, x.flat);
+        let faces = match x.flat_color {
+            Some(true) => all_plain(&faces),
+            Some(false) => {
+                let any_plain = (0..faces.faces()).any(|f| decode_face_attr(faces.attr(f)).is_ok_and(|a| is_plain(&a)));
+                let unplain = if any_plain {
+                    let new: Vec<Vec<u8>> = (0..faces.faces())
+                        .map(|f| {
+                            decode_face_attr(faces.attr(f))
+                                .map(|a| {
+                                    if is_plain(&a) {
+                                        crate::format::geometry::encode_face_attr(&crate::format::geometry::FaceAttr { paint: None, ..a })
+                                    } else {
+                                        faces.attr(f).to_vec()
+                                    }
+                                })
+                                .unwrap_or_else(|_| faces.attr(f).to_vec())
+                        })
+                        .collect();
+                    let mut c = crate::mesh::Columns::of(&faces);
+                    c.set_attrs(new.iter().enumerate().map(|(f, a)| (f as u32, &a[..])));
+                    c.finish(Some(&faces))
+                } else {
+                    faces
+                };
+                if d.parts.held(part).is_some_and(|p| p.ty == crate::format::part_types::HULL) {
+                    on_hull_material(d, &unplain)
+                } else {
+                    unplain
+                }
+            }
+            None => faces,
+        };
         // The corners round a hole too: a line beside a door is on a triangle that has some of them.
         let points = ways.moves(&[&with_holes, whole]);
         let moved: Vec<Moved> = points.iter().map(|[from, to]| Moved { from: *from, to: *to }).collect();
@@ -516,7 +550,7 @@ pub(super) fn loft_as_form<'a>(spec: &SectionLoftSpec, opts: &HullPartOptions, b
         let what = if n == 1 { "1 saved cut was".to_owned() } else { format!("{n} saved cuts were") };
         notes.push(format!("{what} cleared from part {part}."));
     }
-    remade(before, part, Change { old, to, by_hand, flat, note_replayed: !clear_cuts, notes }).map(Some)
+    remade(before, part, Change { old, to, by_hand, flat, flat_color: opts.flat_color, note_replayed: !clear_cuts, notes }).map(Some)
 }
 
 fn form_ends(caps: Option<LoftCaps>) -> FormEnds {

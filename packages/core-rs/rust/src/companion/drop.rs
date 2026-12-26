@@ -224,6 +224,9 @@ pub fn drop_room_parts(c: &Arc<Companion>, removed: &Ids, own: &Ids) -> Arc<Comp
         owned(&mut l.parts);
         next.get_or_insert_with(|| (**e).clone()).links.insert(k.clone(), Arc::new(l));
     }
+    if let Some(pruned) = crate::interior::canopy::without_parts(next.as_ref().unwrap_or(e), &gone) {
+        next = Some(pruned);
+    }
     next.map_or_else(|| c.clone(), |e| Arc::new(Companion { rooms: Some(Arc::new(e)), ..(**c).clone() }))
 }
 
@@ -262,6 +265,9 @@ pub fn untie_parts(c: &Arc<Companion>, gone: &Ids) -> Arc<Companion> {
         if let Some(l) = made_without(l, gone) {
             next.get_or_insert_with(|| (**e).clone()).links.insert(k.clone(), Arc::new(l));
         }
+    }
+    if let Some(pruned) = crate::interior::canopy::without_parts(next.as_ref().unwrap_or(e), gone) {
+        next = Some(pruned);
     }
     next.map_or_else(|| c.clone(), |e| Arc::new(Companion { rooms: Some(Arc::new(e)), ..(**c).clone() }))
 }

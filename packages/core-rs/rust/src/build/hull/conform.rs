@@ -372,15 +372,16 @@ mod tests {
     use crate::companion::Axis;
 
     fn curved_target() -> Arc<Mesh> {
-        let ellipse = |w: f64, h: f64| ProfileSpec::Ellipse { ellipse: ProfileSpecEllipse { width: w, height: h, segments: Some(24.0) } };
+        // Axis::Y maps profile (u, v) to (+Z, +X), so width spans Z and height spans X.
+        let ellipse = |z_span: f64, x_span: f64| ProfileSpec::Ellipse { ellipse: ProfileSpecEllipse { width: z_span, height: x_span, segments: Some(24.0) } };
         section_loft(&SectionLoftSpec {
             common: LoftCommon::default(),
             form: LoftForm::Axis {
                 axis: Axis::Y,
                 sections: vec![
-                    LoftSection { profile: ellipse(10.0, 4.0), at: -6.0 },
-                    LoftSection { profile: ellipse(12.0, 6.0), at: 0.0 },
-                    LoftSection { profile: ellipse(10.0, 4.0), at: 6.0 },
+                    LoftSection { profile: ellipse(4.0, 10.0), at: -6.0 },
+                    LoftSection { profile: ellipse(6.0, 12.0), at: 0.0 },
+                    LoftSection { profile: ellipse(4.0, 10.0), at: 6.0 },
                 ],
             },
         })

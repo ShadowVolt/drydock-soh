@@ -74,6 +74,8 @@ const OUTSIDE_FT: f64 = 0.003 * FEET_PER_METER;
 const LOST_FT: f64 = FEET_PER_METER;
 /// The triangles this near to a point are found by cells; for one further off all of them are asked..
 const CELLS_FT: f64 = 1.0;
+/// A loose piece whose vertices all stay within this distance of a form's skin hugs it (covers ribs up to 1 ft thick even diagonally across a 90° hull corner, while excluding protruding 3D solids).
+const HUG_FT: f64 = 1.5;
 /// Triangles whose distance to a point differs by less than this share the place nearest to it..
 const SHARED_FT: f64 = 1e-3;
 /// A part that keeps its lines is a piece on another when it holds less than this share of what that one does.
@@ -469,7 +471,7 @@ impl<'a> Ship<'a> {
         let mut out = vec![];
         for (body, on) in set {
             let skin = self.skin(on);
-            let feet = body.points.iter().map(|p| skin.near(p, None, CELLS_FT)).collect();
+            let feet = body.points.iter().map(|p| skin.near(p, None, HUG_FT)).collect();
             out.push(Standing { body, on, feet });
         }
         for body in found {
@@ -544,8 +546,8 @@ fn touch(d: &Design, b: &Body, skin: &Skin) -> Option<Touch> {
     if skin.tris.is_empty() || boxes_apart(&skin.area, &b.area.lo, &b.area.hi, NEAR_FT) || room_in(&b.area) > room_in(&skin.area) {
         return None;
     }
-    let feet: Vec<Option<Near>> = b.points.iter().map(|p| skin.near(p, None, CELLS_FT)).collect();
-    // A loose piece not explicitly bound via setStandsOn only auto-stands on a form when every point hugs its skin (within CELLS_FT):
+    let feet: Vec<Option<Near>> = b.points.iter().map(|p| skin.near(p, None, HUG_FT)).collect();
+    // A loose piece not explicitly bound via setStandsOn only auto-stands on a form when every point hugs its skin (within HUG_FT):
     // a neighboring 3D solid (nacelle, bow, frame-loft, primitive block) that merely touches a loft along a seam stays independent.
     if matches!(b.is, Moves::Piece(..)) && feet.iter().any(Option::is_none) {
         return None;
@@ -661,12 +663,15 @@ impl Change {
     /// point for all the faces that meet in it, so that a rib's mitre stays a mitre when the edge's angle changes. None where the skin is gone.
     fn takes(&self, p: &Vec3, at: &Near) -> Option<Vec3> {
         let mut planes: Vec<(Vec3, f64)> = vec![];
+        let mut targets: Vec<Vec3> = vec![];
         let mut sum = [0.0; 3];
         for i in &at.on {
             let t = &self.was.tris[*i as usize];
             let h = dot(&sub(p, &t.tri[0]), &t.n);
             let Some((foot, n)) = self.place(t, &plane_weights(&t.tri, p)) else { continue };
-            sum = add(&sum, &add_scaled(&foot, &n, h));
+            let target = add_scaled(&foot, &n, h);
+            sum = add(&sum, &target);
+            targets.push(target);
             planes.push((n, dot(&n, &foot) + h));
         }
         if planes.is_empty() {
@@ -678,7 +683,8 @@ impl Change {
             for (n, level) in (0..ROUNDS).flat_map(|_| &planes) {
                 q = add_scaled(&q, n, level - dot(n, &q));
             }
-            if !q.iter().all(|x| x.is_finite()) || length(&sub(&q, &avg)) > 2.0 * at.off + CELLS_FT {
+            let spread = targets.iter().map(|pt| length(&sub(pt, &avg))).fold(0.0, f64::max);
+            if !q.iter().all(|x| x.is_finite()) || length(&sub(&q, &avg)) > 8.0 * (spread + at.off + CELLS_FT) {
                 q = avg;
             }
         }
@@ -715,7 +721,17 @@ impl Change {
     /// Whether `p` is as high over the new skin, moved by `by`, as it was over the old.
     fn keeps_height(&self, p: &Vec3, at: &Near, by: &Mat4) -> bool {
         let (h, q) = (self.was.height(p, at), apply_point(by, p));
-        self.now.near(&q, None, h.abs() + FITS_FT).is_some_and(|n| (self.now.height(&q, &n) - h).abs() <= FITS_FT)
+        let on_skin = self.now.near(&q, None, h.abs() + FITS_FT).is_some_and(|n| (self.now.height(&q, &n) - h).abs() <= FITS_FT);
+        if !on_skin {
+            return false;
+        }
+        // Over a corner or crease where multiple planes meet, rigid motion must keep `p` at its height over each plane,
+        // not just slide into a single surviving wall while leaving the other plane feet behind.
+        at.on.iter().all(|i| {
+            let t = &self.was.tris[*i as usize];
+            let hi = dot(&sub(p, &t.tri[0]), &t.n);
+            self.place(t, &plane_weights(&t.tri, p)).is_some_and(|(foot, n)| (dot(&sub(&q, &foot), &n) - hi).abs() <= FITS_FT)
+        })
     }
 
     /// Whether the skin under a body, between the places it stands at, has the shape it had: no edge came up under a plate that has no point there.
@@ -845,7 +861,7 @@ fn clean(m: &Mat4) -> Mat4 {
     })
 }
 
-/// Whether a body may be bent point by point to follow the skin: only a loose piece whose vertices all hug the skin (within CELLS_FT).
+/// Whether a body may be bent point by point to follow the skin: only a loose piece whose vertices all hug the skin (within HUG_FT).
 /// Thick or protruding 3D solids and whole parts (`Moves::Parts`) never bend vertex-by-vertex.
 fn can_bend(b: &Body, feet: &[Option<Near>]) -> bool {
     matches!(b.is, Moves::Piece(..)) && feet.iter().all(Option::is_some)

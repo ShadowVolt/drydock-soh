@@ -463,6 +463,11 @@ const CAUSE_WORDS: Readonly<Record<string, CauseWords>> = {
   'texture-state-unreadable': cause('Unreadable part position', "So the textures there weren't checked.", 'Nothing to do if it looks right in the game.'),
   'normal-against-facing': WRONG_LIGHT,
   'normals-stale': WRONG_LIGHT,
+  'inconsistent-winding': cause(
+    'Faces turned opposite ways',
+    'Two faces meeting at an edge face opposite ways, so some vanish from outside or show dark creases.',
+    'Flip the backwards faces, then shade them anew under Mesh › Shading.',
+  ),
 };
 
 /** The app's words, by place; TEXT below adds the keymap's. */
@@ -6387,7 +6392,7 @@ const BASE = {
       },
       /** The right click over a thing of a room. */
       menu: {
-        pull: { bay: 'Bay…', hallway: 'Hallway…', ledge: 'Ledge…', wall: 'Move Wall…', slope: 'Slope Floor…', height: 'Height…', floorHeight: 'Floor height…', stairs: 'Stairs', tiers: 'Make Tiers', balcony: 'Balcony…', opening: 'Resize Opening…', slide: 'Slide Opening…', move: 'Move Room…', longer: 'Length…', climb: 'Raise End…', room: 'Widen into Room…', bendSide: 'Bend Sideways…', bendUp: 'Bend Up or Down…', twist: 'Twist…', closed: 'Close Ring', landing: 'Move Landing…', deeper: 'Deepen Ledge…', slopeCeiling: 'Slope Ceiling…' },
+        pull: { bay: 'Bay…', hallway: 'Hallway…', ledge: 'Ledge…', wall: 'Move Wall…', slope: 'Slope Floor…', height: 'Height…', floorHeight: 'Floor Height…', stairs: 'Stairs', tiers: 'Make Tiers', balcony: 'Balcony…', opening: 'Resize Opening…', slide: 'Slide Opening…', move: 'Move Room…', longer: 'Length…', climb: 'Raise End…', room: 'Widen into Room…', bendSide: 'Bend Sideways…', bendUp: 'Bend Up or Down…', twist: 'Twist…', closed: 'Close Ring', landing: 'Move Landing…', deeper: 'Deepen Ledge…', slopeCeiling: 'Slope Ceiling…' },
         door: 'Door…', window: 'Window', opening: 'Opening', stand: 'Stand Here', levelOff: 'Turn Off Level View', edit: 'Edit Shape', duplicate: 'Duplicate', linked: 'Duplicate Linked', unlink: 'Unlink', turnOver: 'Turn Upside Down', group: 'Group…', row: 'Row of Rooms…', ring: 'Ring of Rooms…', cutOut: 'Cut Out of Outer Room',
         length: 'Distance', angle: 'Degrees',
       },
@@ -6805,10 +6810,10 @@ const BASE = {
         opening: 'Click a wall for the opening, or a floor away from the walls for a hatch. Esc closes the tool.',
         window: 'Click a wall for the window. Esc closes the tool.',
         picked: 'Click the parts of the door, then press Enter.',
-        windowPicked: 'Select a Hull or Mesh part, then press Enter.',
+        windowPicked: 'Select a hull or mesh part, then press Enter.',
       },
       door: 'Door', plainDoor: 'Plain', doorProp: 'Door prop', pickedDoor: 'Selected part', pickedTip: 'Click a door that is in the ship already, or the parts that should become one.',
-      window: 'Window', wallWindow: 'On Wall', fromShape: 'From Shape', fromShapeTip: 'Convert a Hull or Mesh part into a 3D canopy window.', needsShape: 'Select a Hull or Mesh part.', useWindow: 'Make Window',
+      window: 'Window', wallWindow: 'On wall', fromShape: 'From shape', fromShapeTip: '3D window from a hull or mesh', needsShape: 'Select a hull or mesh part.', useWindow: 'Make Window',
       needsPicked: 'Click a door, or the parts of its leaf, first.', useIt: 'Use as Door', prop: 'Prop', noDoorProps: 'The prop library has no doors in it.',
       shape: 'Shape', shapes: { square: 'Straight', arched: 'Rounded top', round: 'Round' },
       width: 'Width', height: 'Height', lineUp: 'Align doors', lineUpTip: 'Moves a new door a little so that it is in line with another door of the room. Crew take fewer turns between doors in line.',
@@ -6838,7 +6843,7 @@ const BASE = {
       stretches: 'Stretches', closes: 'Rejoined', builtAgain: 'Rebuilt', stopMoves: 'Lift stop moves too',
       /** Join rooms: the menu, and why an entry is gray. */
       joinTitle: 'Join rooms', twoOnly: 'Select two rooms, no more.', notBeside: "The two rooms don't share a stretch of wall wide enough. A hallway can join them.", noFacing: 'Neither room has a wall that faces the other.', beside: 'The two rooms touch, so a door or an opening joins them.',
-      label: { add: { door: 'Add door', opening: 'Add opening', window: 'Add window', canopy: 'Make Window' }, set: 'Change connection', remove: 'Remove connection', close: 'Join rooms', way: 'Reroute hallway' },
+      label: { add: { door: 'Add door', opening: 'Add opening', window: 'Add window', canopy: 'Make window' }, set: 'Change connection', remove: 'Remove connection', close: 'Join rooms', way: 'Reroute hallway' },
     },
     corridor: {
       prompt: 'Click two doorways, or click a path. Enter: finish.', next: 'Click the other doorway or the next corner. Backspace: remove last corner.', nextWay: 'Click the next corner. Enter: finish. Click the start: close into a ring. Backspace: remove last corner.',
@@ -9449,7 +9454,7 @@ const KEYMAP_TEXT = {
   },
   'view.pie': {
     way: `${BASE.menu.view} › ${BASE.menu.viewPie}`,
-    what: `Opens the view pie around the pointer, as Blender's View pie: ${BASE.menu.left}, ${BASE.menu.right}, ${BASE.menu.bottom}, ${BASE.menu.top}, ${BASE.menu.front}, ${BASE.menu.back}, the projection switch (${BASE.menu.toPerspective} or ${BASE.menu.toOrtho}, whichever the view is not in), ${BASE.menu.frameSelected} and ${BASE.menu.walk}. Move the pointer toward one and click, or press its number. With the key held, letting go selects the one you point at. Esc or a click away from the pie closes it. It works in both modes, so the views need no numpad.`,
+    what: `Opens the view pie around the pointer, as Blender's View pie: ${BASE.menu.left}, ${BASE.menu.right}, ${BASE.menu.bottom}, ${BASE.menu.top}, ${BASE.menu.front}, ${BASE.menu.back}, the projection switch (${BASE.menu.toPerspective} or ${BASE.menu.toOrtho}, whichever the view is not in), ${BASE.menu.frameSelected} and ${BASE.menu.walk}. Move the pointer toward one and click, or press its shortcut. With the key held, letting go selects the one you point at. Esc or a click away from the pie closes it. It works in both modes, so the views need no numpad.`,
   },
   // The 3D cursor, as Blender's: a point in the view new things go to. It moves no part and adds no undo step.
   'cursor.place': {

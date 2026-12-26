@@ -34,6 +34,7 @@ import { scriptTools } from '../src/tools/script';
 import { guideTools } from '../src/tools/guide';
 import { jointTools } from '../src/tools/joints';
 import { roomTools } from '../src/tools/rooms';
+import { sampleTools } from '../src/tools/sample';
 import { useTools } from '../src/tools/uses';
 import { turretTools } from '../src/tools/turrets';
 import { tools } from '../src/index';
@@ -95,7 +96,7 @@ describe('the edit tools', () => {
     // withLinked is added by the session round edits on a linked copy (api.handEdits); apply_edits still takes it.
     expect([...WRAPPER_OPS]).toEqual(['withLinked', 'clearSlots']);
     expect(new Set(tools.map((t) => t.name)).size).toBe(tools.length);
-    expect(tools.length).toBe(fileTools.length + inspectTools.length + interiorTools.length + seeTools.length + editTools.length + copyPartsTools.length + pipelineTools.length + surfaceTools.length + paintTools.length + sheetTools.length + drawTools.length + uvTools.length + referenceTools.length + symmetryTools.length + systemsTools.length + linkTools.length + propTools.length + partNameTools.length + hideElementTools.length + scriptTools.length + guideTools.length + roomTools.length + jointTools.length + useTools.length + gearTools.length + contentsTools.length + thingTools.length + turretTools.length + previewTools.length + handTools.length + 1); // tool_help
+    expect(tools.length).toBe(fileTools.length + inspectTools.length + sampleTools.length + interiorTools.length + seeTools.length + editTools.length + copyPartsTools.length + pipelineTools.length + surfaceTools.length + paintTools.length + sheetTools.length + drawTools.length + uvTools.length + referenceTools.length + symmetryTools.length + systemsTools.length + linkTools.length + propTools.length + partNameTools.length + hideElementTools.length + scriptTools.length + guideTools.length + roomTools.length + jointTools.length + useTools.length + gearTools.length + contentsTools.length + thingTools.length + turretTools.length + previewTools.length + handTools.length + 1); // tool_help
   });
 
   // Final review I4: a field that only bytes can fill can't be sent over MCP (JSON). Only add_part still needs one,
@@ -216,8 +217,9 @@ describe('the edit tools', () => {
     const doc = s.requireDoc('t');
     const part = doc.design.parts.find((p) => p.id === r.changed![0])!;
     expect(part.type).toBe(PART_TYPES.Hull);
-    // The builder's faces, on slot 1: a new Hull part that names no texture shows the hull material.
-    expect(part.faces).toEqual(sectionLoft(spec as never).map((f) => ({ ...f, attr: Uint8Array.of(2, 1) })));
+    // The builder's geometry, painted flat by default (GAP-004); matches addPartOfType('Hull', ...).
+    const geom = (faces: readonly { readonly attr: Uint8Array }[] | undefined) => faces!.map(({ attr: _, ...rest }) => rest);
+    expect(geom(part.faces)).toEqual(geom(sectionLoft(spec as never)));
     expect(doc.undoLabel).toBe('add section loft');
     const s2 = await fresh();
     await call(s2, 'run_script', { code: `api.addPartOfType('Hull', { faces: api.sectionLoft(${JSON.stringify(spec)}) });`, description: 'loft' });
