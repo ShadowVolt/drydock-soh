@@ -365,6 +365,40 @@ const dragSets = (key: string, kind: 'along' | 'in' | 'out') => (v: ToolView): T
   };
 };
 
+/**
+ * Conform to surface's viewport drag: dragging vertically adjusts Surface offset in real time (Shift for fine
+ * precision, Ctrl to snap to steps), while clicks still select faces or parts normally. Esc or right-click during
+ * the drag puts the offset back where it started; letting go keeps it in the panel for Apply.
+ */
+function conformPointer(v: ToolView): ToolWant {
+  const PX_PER_FT = 120;
+  let drag: { start: number; had: boolean; lastY: number; counted: number } | null = null;
+  return {
+    drag: {
+      takes: () => v.values().has('part') && v.values().has('target'),
+      move: (a, b, mods) => {
+        if (!drag) {
+          const cur = v.values().get('opts.offset');
+          drag = { start: typeof cur === 'number' ? cur : 0, had: cur !== undefined, lastY: a[1], counted: 0 };
+        }
+        const dy = -(b[1] - drag.lastY) / PX_PER_FT;
+        drag.lastY = b[1];
+        drag.counted += dy * (mods.shift ? FINE : 1);
+        let next = drag.start + drag.counted;
+        if (mods.ctrl) next = snapTo(next, v.snapFt() / HULL_SNAP_DIVISOR);
+        next = Math.round(next * 1e4) / 1e4 + 0;
+        v.set('opts.offset', next);
+      },
+      end: (keep) => {
+        if (!drag) return;
+        const was = drag;
+        drag = null;
+        if (!keep) v.set('opts.offset', was.had ? was.start : undefined);
+      },
+    },
+  };
+}
+
 /** Whether `key` is `under` or inside it ('opts.within.u' is inside 'opts.within'). */
 const inside = (key: string, under: string): boolean => key === under || key.startsWith(`${under}.`);
 
@@ -462,7 +496,12 @@ const OWN: { [K in HullToolOp]?: Partial<Pick<HullTool, 'note' | 'drawing' | 'hi
   },
   // Fillet, Bridge and Conform to surface wait for two picks: what to pick is said before the edit is asked for.
   filletParts: { idle: (values) => (values.has('a') && values.has('b') ? null : TEXT.toolPanel.hints.filletParts) },
-  conformToSurface: { idle: (values) => (values.has('part') && values.has('target') ? null : TEXT.toolPanel.hints.conformToSurface) },
+  conformToSurface: {
+    idle: (values) => (values.has('part') && values.has('target') ? null : TEXT.toolPanel.hints.conformToSurface),
+    // Faces, surface offset, thickness and direction are what the user tunes right away: shown from the start.
+    opened: ['opts.offset'],
+    pointer: conformPointer,
+  },
   bridge: { idle: (values) => (values.has('endA') && values.has('endB') ? null : TEXT.toolPanel.hints.bridge) },
   knifeCut: {
     // No line yet: the user is to click the part.

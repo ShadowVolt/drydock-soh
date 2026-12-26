@@ -880,6 +880,7 @@
       #tool-panel .vec { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
       #tool-panel .picked { display: flex; align-items: center; gap: 4px; min-width: 0; }
       #tool-panel .picked .words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #tool-panel .picked select { flex: 1; min-width: 0; }
       #tool-panel .picked.axis { flex-direction: column; align-items: stretch; gap: 2px; }
       #tool-panel .picked button[data-action="clear"] { width: 22px; padding: 0; justify-content: center; }
       #tool-panel .picked button:is([data-action="pick"], [data-action="line"]).on { background: var(--bg-pressed); color: var(--text-strong); border-color: var(--accent); }
@@ -891,6 +892,8 @@
       #tool-panel select { height: 22px; min-width: 0; background: var(--bg-field); color: var(--text); border: 1px solid var(--line); border-radius: 3px; }
       #tool-panel .crease-weight { display: grid; grid-template-columns: minmax(0, 1fr) 54px; gap: 6px; align-items: center; min-width: 0; }
       #tool-panel .crease-weight input[type="range"] { width: 100%; min-width: 0; margin: 0; accent-color: var(--accent); }
+      #tool-panel .slider-num { display: grid; grid-template-columns: minmax(0, 1fr) 72px; gap: 6px; align-items: center; min-width: 0; }
+      #tool-panel .slider-num input[type="range"] { width: 100%; min-width: 0; margin: 0; accent-color: var(--accent); }
       #tool-panel input[type="checkbox"] { flex: none; width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
       #tool-panel .msg.problem button { display: flex; margin-top: 4px; }
       #model-right { position: relative; display: flex; flex-direction: column; min-height: 0; overflow: auto; background: var(--bg-panel); border-left: 1px solid var(--line); }

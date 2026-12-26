@@ -43,9 +43,25 @@ import { knifeHost, type KnifeHost } from './knife-tool';
 import { asideOf, isPlaneField, planeNode, planeStraight, planeValue, planeWith, PLANE_FIELDS, SIDE_BUTTONS, SIDES, WAY_BUTTONS, wayLit } from './slice-rows';
 import { pickMoves, ToolDrag, type PickCarry, type Rows } from './tool-drag';
 import { ToolRun } from './tool-run';
-import { rowOf, type PartRow } from '../view/part-rows';
+import { ownBox, partRows, rowOf, type PartRow } from '../view/part-rows';
+import { gameKinds } from '../view/game-parts';
 
 const AXES = ['x', 'y', 'z'] as const;
+
+/** Gap between two bounding boxes in feet (0 when they overlap); Infinity when either is missing. */
+function boxGap(a: { min: readonly number[]; max: readonly number[] } | null, b: { min: readonly number[]; max: readonly number[] } | null): number {
+  if (!a || !b) return Infinity;
+  let d2 = 0;
+  for (let i = 0; i < 3; i++) {
+    const g = Math.max(0, (a.min[i] ?? 0) - (b.max[i] ?? 0), (b.min[i] ?? 0) - (a.max[i] ?? 0));
+    d2 += g * g;
+  }
+  return Math.sqrt(d2);
+}
+
+function boxVol(b: { min: readonly number[]; max: readonly number[] } | null): number {
+  return b ? Math.max(0, (b.max[0] ?? 0) - (b.min[0] ?? 0)) * Math.max(0, (b.max[1] ?? 0) - (b.min[1] ?? 0)) * Math.max(0, (b.max[2] ?? 0) - (b.min[2] ?? 0)) : 0;
+}
 
 type PlaneValue = Plane;
 type Picked = Extract<FormNode, { kind: 'picked' }>;
@@ -113,6 +129,8 @@ export class ToolPanel {
   private bothFollow = false;
   /** The user chose the cutter's form, or set something in its shape: the selection no longer turns it. */
   private cutFormChosen = false;
+  /** Whether the user picked Custom on Conform to surface's Projection direction presets. */
+  private conformCustomDir = false;
   /** Why the selection couldn't fill a picked row, by pathKey, shown under it. */
   private readonly pickNotes = new Map<string, string>();
   /** The line step's last non-zero direction: the arrow's, while the step is zero. */
@@ -208,10 +226,17 @@ export class ToolPanel {
       this.bothFollow = true;
       this.followCut('both', false);
     }
-    // Fillet's two parts: the active one and the other selected one.
+    // Fillet's or Conform's two parts: the active one and the other selected one.
     if (this.pairRows()) {
       this.bothFollow = true;
       this.followPair('both', false);
+    }
+    if (this.tool.op === 'conformToSurface') {
+      this.autoConformTarget();
+      if (this.ctx.view.edit.on) {
+        this.bothFollow = false;
+        this.following = 'opts.faces';
+      }
     }
     this.start(this.nodes);
     this.handled();
@@ -1041,6 +1066,37 @@ export class ToolPanel {
     return rows.length === 2 ? { a: rows[0]!, b: rows[1]!, kind: this.tool.op === 'conformToSurface' ? 'conform' : 'fillet' } : null;
   }
 
+  /** Candidate target surfaces for Conform to surface: Hull parts first, then Mesh and Window, nearest/enclosing first. */
+  private conformTargets(): { id: number; label: string; isHull: boolean }[] {
+    const { design, companion } = this.ctx.session.host;
+    const partId = this.targets()[0];
+    const partBox = partId === undefined ? null : ownBox(design, partId);
+    const game = gameKinds(design, companion);
+    const rows = partRows(design).filter((p) => p.id !== partId && !p.hidden && p.faces && !game.has(p.id) && (p.typeName === 'Hull' || p.typeName === 'Mesh' || p.typeName === 'Window'));
+    rows.sort((a, b) => {
+      const ah = a.typeName === 'Hull' ? 0 : 1;
+      const bh = b.typeName === 'Hull' ? 0 : 1;
+      if (ah !== bh) return ah - bh;
+      const ba = ownBox(design, a.id);
+      const bb = ownBox(design, b.id);
+      const da = boxGap(partBox, ba);
+      const db = boxGap(partBox, bb);
+      if (Math.abs(da - db) > 1e-6) return da - db;
+      return boxVol(bb) - boxVol(ba);
+    });
+    return rows.map((p) => ({ id: p.id, label: rowLabel(p, companion), isHull: p.typeName === 'Hull' }));
+  }
+
+  /** Auto-fills Conform to surface's target with the nearest/enclosing Hull when only `part` is selected. */
+  private autoConformTarget(): void {
+    if (!this.values.has('part') || this.values.has('target')) return;
+    const hull = this.conformTargets().find((t) => t.isHull);
+    if (!hull) return;
+    this.values.set('target', hull.id);
+    this.words.set('target', hull.label);
+    this.pickNotes.delete('target');
+  }
+
   /** Fillet's or Conform's rows that follow (`rows`) filled from the selection (pairFromSelection). `say`: show why a row can't fill. */
   private followPair(rows: PairFollow, say: boolean): void {
     const p = this.pairRows();
@@ -1048,7 +1104,18 @@ export class ToolPanel {
     const first = this.values.get(pathKey(p.a.path));
     const r = pairFromSelection(this.from(), rows, typeof first === 'number' ? first : null, p.kind);
     if (r.a) this.take(p.a, r.a, say);
-    if (r.b) this.take(p.b, r.b, say);
+    if (r.b) {
+      if (p.kind === 'conform' && rows === 'both' && 'refused' in r.b && this.from().parts.length === 1) {
+        const cur = this.values.get(pathKey(p.b.path));
+        if (typeof cur !== 'number' || cur === this.targets()[0]) {
+          this.values.delete(pathKey(p.b.path));
+          this.words.delete(pathKey(p.b.path));
+          this.autoConformTarget();
+        }
+      } else {
+        this.take(p.b, r.b, say);
+      }
+    }
   }
 
   /** The selection or edit mode changed: the row following it fills again. */
@@ -1416,6 +1483,10 @@ export class ToolPanel {
         return;
       }
       case 'number':
+        if (this.tool.op === 'conformToSurface' && (key === 'opts.offset' || key === 'opts.thickness')) {
+          into.append(this.row(n.label, n.tip, key, this.sliderNum(n, key, key === where, key === 'opts.offset' ? -1.5 : 0, 1.5, 0.01, key === 'opts.thickness')));
+          break;
+        }
         into.append(this.row(n.label, n.tip, key, this.num(n, key, key === where)));
         break;
       case 'bool':
@@ -1433,6 +1504,10 @@ export class ToolPanel {
         break;
       }
       case 'vector': {
+        if (this.tool.op === 'conformToSurface' && key === 'opts.direction') {
+          this.drawConformDirection(n, key, where, into);
+          break;
+        }
         const wrap = document.createElement('div');
         wrap.className = 'vec';
         AXES.forEach((a, i) => wrap.append(this.num({ ...n, kind: 'number', integer: false, path: [...n.path, i] }, `${key}.${i}`, inside(where ?? '', key), a)));
@@ -1601,6 +1676,63 @@ export class ToolPanel {
     return box;
   }
 
+  /** A slider paired with a numeric field so values can be scrubbed with the mouse without typing. */
+  private sliderNum(n: Extract<FormNode, { kind: 'number' }>, key: string, refused: boolean, min: number, max: number, step: number, zeroClears = false): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'slider-num';
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.min = String(min);
+    slider.max = String(max);
+    slider.step = String(step);
+    slider.dataset.slider = key;
+    slider.title = n.tip || n.label;
+    slider.setAttribute('aria-label', n.label);
+    const cur = this.read(key);
+    const numVal = typeof cur === 'number' ? cur : 0;
+    slider.value = String(Math.min(max, Math.max(min, numVal)));
+    const numEl = this.num(n, key, refused);
+    const input = numEl.querySelector<HTMLInputElement>('input');
+    const applyVal = (raw: number): void => {
+      if (this.bad?.key === key) this.bad = null;
+      const v = zeroClears && raw <= 0 ? undefined : Math.round(raw * 1e4) / 1e4 + 0;
+      if (v === undefined) this.values.delete(key);
+      else this.values.set(key, v);
+      if (input) input.value = v === undefined ? '' : this.shown(n, v);
+      this.schedule();
+    };
+    slider.addEventListener('input', () => applyVal(Number(slider.value)));
+    slider.addEventListener('change', () => {
+      applyVal(Number(slider.value));
+      this.render();
+    });
+    wrap.append(slider, numEl);
+    return wrap;
+  }
+
+  /** Conform to surface's Projection direction: one-click Nearest, Down, Up, or Custom X/Y/Z fields. */
+  private drawConformDirection(n: Extract<FormNode, { kind: 'vector' }>, key: string, where: string | null, into: HTMLElement): void {
+    const T = TEXT.toolPanel.conformDirection;
+    const v = this.values.get(key);
+    const isDir = (x: unknown, a: number, b: number, c: number): boolean => isVec3(x) && x[0] === a && x[1] === b && x[2] === c;
+    const preset = this.conformCustomDir ? 3 : v === undefined ? 0 : isDir(v, 0, 0, -1) ? 1 : isDir(v, 0, 0, 1) ? 2 : 3;
+    const pick = (j: number): void => {
+      this.conformCustomDir = j === 3;
+      if (j === 0) this.set(key, undefined);
+      else if (j === 1) this.set(key, [0, 0, -1]);
+      else if (j === 2) this.set(key, [0, 0, 1]);
+      else if (!isVec3(this.values.get(key))) this.set(key, [0, 0, -1]);
+      this.render();
+    };
+    into.append(this.row(n.label, n.tip, `${key}#preset`, this.seg(`${key}#preset`, preset, [[0, T.nearest], [1, T.down], [2, T.up], [3, T.custom]], pick)));
+    if (preset === 3) {
+      const wrap = document.createElement('div');
+      wrap.className = 'vec';
+      AXES.forEach((a, i) => wrap.append(this.num({ ...n, kind: 'number', integer: false, path: [...n.path, i] }, `${key}.${i}`, inside(where ?? '', key), a)));
+      into.append(this.row('', n.tip, key, wrap));
+    }
+  }
+
   /** Subdivide's Crease weight (0..1, default 1): slider and numeric field beside Sharp edges. */
   private drawCreaseWeight(into: HTMLElement): void {
     const T = TEXT.toolPanel;
@@ -1663,6 +1795,29 @@ export class ToolPanel {
         along.textContent = TEXT.toolPanel.axisAlong(v.map((x) => String(Number(x.toFixed(2)) + 0)).join(', '));
         wrap.append(along);
       }
+      return wrap;
+    }
+    if (this.tool.op === 'conformToSurface' && key === 'target' && !this.step.made) {
+      const targets = this.conformTargets();
+      const sel = document.createElement('select');
+      sel.dataset.path = key;
+      sel.append(new Option(TEXT.toolPanel.nothingPicked, ''));
+      for (const t of targets) sel.append(new Option(t.label, String(t.id)));
+      sel.value = typeof v === 'number' && targets.some((t) => t.id === v) ? String(v) : '';
+      sel.addEventListener('change', () => {
+        const id = sel.value === '' ? undefined : Number(sel.value);
+        this.bothFollow = false;
+        if (this.following === key) this.following = null;
+        this.pickNotes.delete(key);
+        const picked = targets.find((t) => t.id === id);
+        this.setPicked(n.path, picked?.id, picked?.label ?? '');
+      });
+      wrap.append(sel);
+      const on = this.following === key || this.bothFollow;
+      const b = button(TEXT.toolPanel.pick, TEXT.toolPanel.pickTip, { action: 'pick' }, () => this.follow(n));
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+      wrap.append(b);
       return wrap;
     }
     words.textContent = n.pick === 'plane' && isPlane(v) ? this.planeWords(v) : (this.words.get(key) ?? (this.values.has(key) ? TEXT.toolPanel.notByHand : TEXT.toolPanel.nothingPicked));

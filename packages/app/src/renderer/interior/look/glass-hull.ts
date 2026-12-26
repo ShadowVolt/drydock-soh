@@ -23,6 +23,8 @@ let whole = false;
 /** Whether Whole Hull is on, over the view. */
 export const hullWhole = (): boolean => whole;
 const HULL_TOOLS: ReadonlySet<ToolId | null> = new Set<ToolId | null>(['useShape']);
+/** Slot tools that let the user pick a hull surface in Interior while keeping the hull translucent glass. */
+const PICK_HULL_SLOTS: ReadonlySet<string> = new Set(['conformToSurface', 'filletParts', 'cutPart', 'bridge']);
 /** A part this near to a room belongs to it, as a door in its wall does. */
 const NEAR_FT = 1;
 const NONE: ReadonlySet<number> = new Set();
@@ -106,6 +108,7 @@ export class GlassHull implements InteriorDrawing {
     });
     // Before each frame: the tab comes and goes, and edit mode opens and closes, with no word to the drawings.
     this.offs.push(view.onDraw(() => this.look()));
+    if (d.ctx.slot) this.offs.push(d.ctx.slot.onChange(() => this.look()));
     this.look();
   }
 
@@ -124,7 +127,9 @@ export class GlassHull implements InteriorDrawing {
     const { design, companion } = this.d.host();
     const { view, selection, moves } = ctx;
     const any = this.element.isConnected && moves.standingEye === null;
-    const what: GlassWhat = { hull: any && !whole && !HULL_TOOLS.has(state.tool), walls: any && ctx.jobs.interior.now === 'crew', pickHull: state.tool === 'markEntrance' };
+    const slotId = ctx.slot?.now?.id;
+    const pickHull = state.tool === 'markEntrance' || (slotId !== undefined && PICK_HULL_SLOTS.has(slotId));
+    const what: GlassWhat = { hull: any && !whole && !HULL_TOOLS.has(state.tool), walls: any && ctx.jobs.interior.now === 'crew', pickHull };
     const glass = what.hull || what.walls;
     const now = [what.hull, what.walls, what.pickHull, design, companion.rooms, state.view, selection.ids, view.edit.part, whole, view.scene.onlyBy];
     if (now.length === this.from.length && now.every((x, i) => x === this.from[i])) return;
