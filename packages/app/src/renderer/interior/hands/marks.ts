@@ -14,6 +14,7 @@ import type { InteriorChange } from '../state';
 import { roomOfGrab, type HeldThing } from './held';
 import { loopFaces, outlineOf, recordOf } from './rooms-place';
 import { named } from './under';
+import { markFloorHeight } from './ways';
 
 export type MarkKind = 'arrow' | 'dot' | 'ring';
 /** A mark that can be pressed: what it is, and which thing it pulls (a Grab's `of`). */
@@ -38,7 +39,7 @@ const ROUND = 48;
 const FACE_ALPHA = 0.16;
 const over = { depthTest: false, depthWrite: false, transparent: true } as const;
 /** The things that have an arrow: they are pulled one way. */
-const ARROWS: ReadonlySet<api.Held> = new Set<api.Held>(['wall', 'end', 'ceiling', 'sill', 'post', 'break']);
+const ARROWS: ReadonlySet<api.Held> = new Set<api.Held>(['wall', 'end', 'floor', 'ceiling', 'sill', 'post', 'break']);
 
 /** The middle of a thing, of all the corners of its lines. */
 export function middleOf(g: Pick<api.Grab, 'lines' | 'at'>): api.Vec3 {
@@ -173,7 +174,9 @@ export class Marks implements InteriorDrawing {
     const out: Mark[] = [];
     const g = held.picked;
     if (g && !(g.held === 'end' && this.turning)) {
-      if (ARROWS.has(g.held)) out.push({ kind: 'arrow', of: g.of, grab: g, at: middleOf(g) });
+      if (ARROWS.has(g.held) && !(g.held === 'floor' && recordOf(d, room)?.seen.kind === 'hull')) {
+        out.push({ kind: 'arrow', of: g.of, grab: g.held === 'floor' ? markFloorHeight(g) : g, at: middleOf(g) });
+      }
       const [foot, head] = g.lines;
       // An area of a body is pulled whole.
       if (g.held === 'wall' && foot && head && !/^a\d+$/.test(g.of)) {
@@ -212,7 +215,7 @@ export class Marks implements InteriorDrawing {
   private arrow(m: Mark): api.Vec3[][] {
     const v = this.d.ctx.view.viewport;
     const ft = v.feetPerPixelAt(m.at);
-    const way = m.grab.held === 'ceiling' ? m.grab.up : m.grab.out;
+    const way = m.grab.held === 'ceiling' || m.grab.held === 'floor' ? m.grab.up : m.grab.out;
     const { toward } = v.basis();
     const across = cross(way, toward);
     const l = size(across);

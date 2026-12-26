@@ -281,7 +281,7 @@ export function pickForTweak(sel: EditSelection, element: number): void {
   sel.click(element, false);
 }
 
-const EDITABLE = new Set(['Hull', 'Mesh', 'Room', 'RoomVoid', 'HullVoid', 'Barrier']);
+const EDITABLE = new Set(['Hull', 'Mesh', 'Room', 'RoomVoid', 'HullVoid', 'Barrier', 'Window']);
 /** Those with two ends in place of faces. */
 const PATHS = new Set(['PathWalk', 'PathLadder']);
 /** How near another path's end, in pixels, a dragged end joins it. */

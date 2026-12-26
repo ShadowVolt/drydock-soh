@@ -64,8 +64,25 @@ const EDGE_ON_DEG = 0.5;
 const NOWHERE: api.Vec3 = [0, 0, 0];
 const words = (): typeof TEXT.interior.hands.caught => TEXT.interior.hands.caught;
 
+/** Floor-arrow grabs tagged for vertical floor elevation pulls (without adding extra keys to the wire Grab). */
+const FLOOR_HEIGHT_GRABS = new WeakSet<api.Grab>();
+
+/** Tags a copy of a floor Grab as a vertical floor-elevation pull handle. */
+export function markFloorHeight(g: api.Grab): api.Grab {
+  const copy: api.Grab = { ...g };
+  FLOOR_HEIGHT_GRABS.add(copy);
+  return copy;
+}
+
+/** Whether a Grab came from the vertical floor-elevation arrow rather than the floor surface itself. */
+export function isFloorHeightGrab(g: Pick<api.Grab, 'held' | 'out' | 'up'>): boolean {
+  return FLOOR_HEIGHT_GRABS.has(g as api.Grab);
+}
+
 /** The ways of its own that a thing goes. A floor and the end of a hallway go in a plane, and have these for a typed length alone. */
-export function linesOf({ held, out, up }: Pick<api.Grab, 'held' | 'out' | 'up'>): readonly Line[] {
+export function linesOf(g: Pick<api.Grab, 'held' | 'out' | 'up'>): readonly Line[] {
+  const { held, out, up } = g;
+  if (held === 'floor' && isFloorHeightGrab(g)) return [{ dir: up, snap: 'height' }];
   switch (held) {
     case 'ceiling':
       return [{ dir: up, snap: 'height' }];
@@ -313,6 +330,14 @@ function byRing(d: InteriorDeps, { grab, at }: Hold, from: Px, snapper: Snapper)
 /** The way of what is held; `anchors` are its room's places, for a floor. Null: nothing to go by from this side. */
 export function wayOf(d: InteriorDeps, hold: Hold, anchors: readonly api.Vec3[], from: Px, snapper: Snapper): Way | null {
   if (hold.ring) return byRing(d, hold, from, snapper);
+  if (hold.grab.held === 'floor' && isFloorHeightGrab(hold.grab)) {
+    const line: Line = { dir: hold.grab.up, snap: 'height' };
+    return (px, mods) => {
+      const ft = gone(d, hold.at, line.dir, from, px);
+      const p = straight(d, snapper, hold.at, line, ft, mods);
+      return { ...p, to: { ...p.to, as: 'height' } };
+    };
+  }
   if (hold.grab.held === 'floor') return overFloor(d, hold.at, hold.grab.up, anchors, from, snapper);
   if (hold.grab.held === 'end') return byEnd(d, hold, from, snapper);
   return byLines(d, hold, from, snapper);

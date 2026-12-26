@@ -46,6 +46,40 @@ export function whatWords(o: { readonly hallway: boolean | 'mixed'; readonly pla
   return [kind, sees, o.people === 'same' || o.people === 'mixed' ? null : t.people.said(low(t.people[o.people]))].filter((x) => x !== null).join(', ');
 }
 
+/** Ship-Z elevation of a room's floor, or null when the room has no directly editable floor plane. */
+function currentFloorZ(view: RoomView): number | null {
+  const { frame, seen } = view;
+  if (seen.kind === 'pieces' && seen.pieces.length > 0) {
+    let best = Infinity;
+    for (const p of seen.pieces) {
+      if (!p.outline.length) continue;
+      let cx = 0;
+      let cy = 0;
+      for (const c of p.outline) {
+        cx += c.at[0];
+        cy += c.at[1];
+      }
+      cx /= p.outline.length;
+      cy /= p.outline.length;
+      const localZ = p.floor.z + p.floor.x * cx + p.floor.y * cy;
+      const shipZ = frame[8]! * cx + frame[9]! * cy + frame[10]! * localZ + frame[11]!;
+      if (shipZ < best) best = shipZ;
+    }
+    return Number.isFinite(best) ? best : null;
+  }
+  if (seen.kind === 'body' && seen.body.points.length > 0) {
+    const m = api.multiply(frame, seen.body.frame);
+    let best = Infinity;
+    for (const pt of seen.body.points) {
+      const [x, y, z] = pt.at;
+      const shipZ = m[8]! * x + m[9]! * y + m[10]! * z + m[11]!;
+      if (shipZ < best) best = shipZ;
+    }
+    return Number.isFinite(best) ? best : null;
+  }
+  return null;
+}
+
 class WhatRow implements CardRow {
   readonly id = 'what';
   readonly element = el('div', 'room-panel');
@@ -63,6 +97,8 @@ class WhatRow implements CardRow {
   private readonly way: WayForm;
   private readonly place: readonly TypedField<RoomId>[];
   private readonly placeRow: HTMLElement;
+  private readonly floorHeight: TypedField<RoomId>;
+  private readonly floorRow: HTMLElement;
   private readonly times: TypedField<RoomId>;
   private readonly scaleRow: HTMLElement;
   private readonly acts = el('div', 'buttons');
@@ -115,6 +151,17 @@ class WhatRow implements CardRow {
     });
     this.placeRow = field(t.place, xyz, t.placeTip);
 
+    this.floorHeight = new TypedField<RoomId>({
+      take: (text, of) => {
+        const ft = parseLength(text, d.ctx.units());
+        if (ft === null) return TEXT.units.notALength(text);
+        void inTurn(d, () => this.setFloorHeight(of, ft)).catch((e: unknown) => reportRefusal(e, d.ctx.status));
+        return null;
+      },
+    });
+    this.floorHeight.input.setAttribute('aria-label', t.floorHeight);
+    this.floorRow = field(t.floorHeight, this.floorHeight.element, t.floorHeightTip);
+
     this.times = new TypedField<RoomId>({
       take: (text, of) => {
         const by = Number(text.trim().replace(/^[×x]/i, ''));
@@ -164,7 +211,7 @@ class WhatRow implements CardRow {
   }
 
   private typed(): readonly TypedField<RoomId>[] {
-    return [...this.place, this.times];
+    return [...this.place, this.floorHeight, this.times];
   }
   /** What a room's walls enclose, by its record, or for a found one by the worker's answer. */
   private seen(id: RoomId): api.Space | null {
@@ -270,6 +317,54 @@ class WhatRow implements CardRow {
     this.draw();
     return made;
   }
+  /** Moves the room's floor elevation without moving its ceiling. */
+  private async setFloorHeight(of: RoomId, targetZ: number): Promise<boolean> {
+    const { d } = this;
+    const a = await d.host().interior<'room'>({ kind: 'room', room: roomRefOf(of) });
+    if (!a.ok) {
+      d.ctx.status('refused' in a ? a.refused : TEXT.interior.movedOn, 'warning');
+      return false;
+    }
+    const currentZ = currentFloorZ(a.found);
+    if (currentZ === null) return false;
+    const delta = targetZ - currentZ;
+    if (Math.abs(delta) < 1e-4) return false;
+    const ref = roomRefOf(of);
+    if (a.found.seen.kind === 'pieces') {
+      const sign = a.found.frame[10]! < 0 ? -1 : 1;
+      const made = await commitRooms(d, TEXT.interior.room.label.floorHeight, [of], [api.resizeRoom(ref, 'floor', -delta * sign)]);
+      this.draw();
+      return made;
+    }
+    if (a.found.seen.kind === 'body') {
+      const host = d.host();
+      const body = a.found.seen.body;
+      const m = api.multiply(a.found.frame, body.frame);
+      const pts = new Map(body.points.map((p) => [p.id, p.at] as const));
+      let floorGrab: api.Grab | null = null;
+      for (const area of body.areas) {
+        const ring = area.ring.map((id) => pts.get(id)).filter((p): p is api.Vec3 => p !== undefined);
+        if (!ring.length) continue;
+        const avg = ring.reduce<[number, number, number]>((acc, p) => [acc[0] + p[0] / ring.length, acc[1] + p[1] / ring.length, acc[2] + p[2] / ring.length], [0, 0, 0]);
+        const at: api.Vec3 = [
+          m[0]! * avg[0] + m[1]! * avg[1] + m[2]! * avg[2] + m[3]!,
+          m[4]! * avg[0] + m[5]! * avg[1] + m[6]! * avg[2] + m[7]!,
+          m[8]! * avg[0] + m[9]! * avg[1] + m[10]! * avg[2] + m[11]!,
+        ];
+        const g = api.roomGrab(host.design, host.companion, { at, toward: [0, 0, 1], nearFt: 0.1, room: ref, of: `a${area.id}` });
+        if (g?.held === 'floor') {
+          floorGrab = g;
+          break;
+        }
+      }
+      if (!floorGrab) return false;
+      const made = await commitRooms(d, TEXT.interior.room.label.floorHeight, [of], [api.pullRoom(floorGrab, { by: [0, 0, delta], as: 'height' })]);
+      this.draw();
+      return made;
+    }
+    return false;
+  }
+
   /** Halves, doubles or scales a room for looks only, with what is in it. */
   private async scale(room: RoomId, by: number): Promise<void> {
     await commitRooms(this.d, TEXT.interior.room.label.scale, [room], [api.scaleRoom(roomRefOf(room), [by, by, by], { contents: true })]);
@@ -317,18 +412,21 @@ class WhatRow implements CardRow {
       const u = d.ctx.units();
       const stays = seen?.kind === 'hull' ? t.hullPlace : null;
       this.place.forEach((f, i) => f.show(view ? lengthText(view.frame[4 * i + 3]!, u) : '', one, view ? stays : t.reading));
+      const fz = view ? currentFloorZ(view) : null;
+      this.floorHeight.show(fz !== null ? lengthText(fz, u) : '', one, view ? null : t.reading);
       this.times.show('', one);
     } else for (const f of this.typed()) f.enter();
     for (const [a, b] of this.actButtons) {
       const can = d.ctx.actions.available(a, d.ctx.view.mode);
       gray(b, one === null ? t.oneRoom : can === true ? null : typeof can === 'string' ? can : '', TEXT.keymap[a].what);
     }
+    const showFloor = one !== null && (seen?.kind === 'pieces' || seen?.kind === 'body');
     syncChildren(this.element, [
       this.took, ...(looks ? [] : [this.kind.el]), this.seesRow, ...(seen && isModel(seen) ? [this.seesModel] : []), ...(flat ? [this.pictureRow] : []),
       // Plain walls stop sight by themselves.
       ...(ofAll(d, look, (r) => r.surfaces.walls) !== 'plain' ? [this.sight.element] : []),
       this.people.el, this.fit.element, ...(seen?.kind === 'hull' ? [] : [this.atHull.el]), this.way.el,
-      ...(one !== null ? [this.placeRow] : []), ...(looks && one !== null ? [this.scaleRow] : []), ...(one !== null ? [this.acts] : []), this.saved.element,
+      ...(one !== null ? [this.placeRow] : []), ...(showFloor ? [this.floorRow] : []), ...(looks && one !== null ? [this.scaleRow] : []), ...(one !== null ? [this.acts] : []), this.saved.element,
     ]);
     this.again();
   }

@@ -361,16 +361,39 @@ export class ModelMenus {
     const state = this.state();
     const mode = this.v.edit.on ? 'edit' : 'object';
     const r = this.registry;
+    const windowEntry = this.makeWindowEntry(mode);
     openContextMenu({
       pane: this.v.element,
       px,
       state,
       keymap: this.v.keymap(),
-      added: addedEntries(px),
+      added: [...addedEntries(px), ...(windowEntry ? [windowEntry] : [])],
       ...(r ? { available: (a: ActionId) => r.available(a, mode) } : {}),
       run: (a, at) => void (r ? r.run(a, mode, at) : this.command(a, at)),
     });
     return true;
+  }
+
+  /** Object-mode right-click entry converting a selected Hull or Mesh part into a 3D canopy Window. */
+  private makeWindowEntry(mode: 'object' | 'edit'): AddedEntry | null {
+    if (mode !== 'object') return null;
+    const { ids } = this.joining();
+    if (ids.length !== 1) return null;
+    const row = rowOf(this.v.host().design, ids[0]!);
+    if (!row || (row.typeName !== 'Hull' && row.typeName !== 'Mesh')) return null;
+    const part = ids[0]!;
+    return {
+      id: 'object.makeWindow',
+      label: TEXT.menu.makeWindow,
+      enabled: true,
+      separator: true,
+      run: () => this.makeWindow(part),
+    };
+  }
+
+  private makeWindow(part: number): void {
+    const host = this.v.host();
+    void commitEditsOrReport(host, TEXT.menu.makeWindow, () => [api.makeWindowFromPart(part, { cutHull: true })], this.v.status, (notes) => notes.join(' ') || null);
   }
 
   /** The Object and Mesh menus' actions, from the app menu (at menuPx) or the context menu (at `px`). True when taken. */

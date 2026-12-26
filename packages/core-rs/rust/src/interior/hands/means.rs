@@ -150,7 +150,13 @@ pub fn pull_means(d: &Arc<Design>, c: &Arc<Companion>, grab: &Grab, to: &PullTo)
             _ if line => As::Slope,
             _ => As::Wall,
         };
-        let feet = if line || what == As::Move { crate::vec3::length(&by) } else { dot(&by, &grab.out).abs() };
+        let feet = if line || what == As::Move {
+            crate::vec3::length(&by)
+        } else if what == As::Height {
+            dot(&by, &grab.up).abs()
+        } else {
+            dot(&by, &grab.out).abs()
+        };
         let could = !line && matches!(to.what, None | Some(As::Wall | As::Bay | As::Height)) || line && to.what.is_none() || to.what == Some(As::Move) && grab.held == Held::Floor;
         let why = (!could).then(|| "a room that is shaped by its points, edges and faces can't be pulled into that.".to_owned());
         return Ok(PullMeans { what: if could { what } else { to.what.unwrap_or(what) }, others: vec![], feet, joins: None, walked: None, why });
