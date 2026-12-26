@@ -41,7 +41,7 @@ import type { EdgeRef as EdgeRef_, FaceSelector as FaceSelector_ } from './build
 import type { ShellOptions as ShellOptions_, Shelled as Shelled_ } from './build/hull/shell';
 import type { SimilarBy as SimilarBy_ } from './build/hull/similar';
 import type { Plane as Plane_, SliceOptions as SliceOptions_, Sliced as Sliced_ } from './build/hull/slice';
-import type { SubdivideOptions as SubdivideOptions_ } from './build/hull/subdivide';
+import type { CreaseEdge as CreaseEdge_, SubdivideOptions as SubdivideOptions_ } from './build/hull/subdivide';
 import type { Symmetrized as Symmetrized_, SymmetryLink as SymmetryLink_, SymmetrySpec as SymmetrySpec_ } from './build/hull/symmetry';
 import type { KitPiece as CoreKitPiece, KitPlacement as CoreKitPlacement } from './build/kit';
 import type { LiftStopSpec as CoreLiftStopSpec } from './build/lifts';
@@ -1195,6 +1195,10 @@ export declare const EDITS: {
         readonly params: readonly [Param, Param];
         readonly make: (id: unknown, cut: unknown) => Command;
     };
+    readonly conformToSurface: {
+        readonly params: readonly [Param, Param, Param];
+        readonly make: (part: unknown, target: unknown, opts?: unknown) => Command;
+    };
     readonly joinParts: {
         readonly params: readonly [Param, Param];
         readonly make: (into: unknown, ids: unknown) => Command;
@@ -1578,6 +1582,10 @@ export declare const EDITS: {
     readonly removeDimFix: {
         readonly params: readonly [Param, Param];
         readonly make: (room: unknown, key: unknown) => Command;
+    };
+    readonly makeWindowFromPart: {
+        readonly params: readonly [Param, Param];
+        readonly make: (part: unknown, opts?: unknown) => Command;
     };
 };
 
@@ -2064,13 +2072,68 @@ export type CutterSpec = {
 
 /** How cutPart cuts: mode, faceAttributes, keepCutter and mergeFlat (see cutPart). */
 export interface CutOptions {
-    readonly mode: 'pocket' | 'hole' | 'intersect' | 'union';
+    readonly mode: 'pocket' | 'hole' | 'subtract' | 'intersect' | 'union';
     readonly faceAttributes?: DeepReadonly<FaceAttributesPatch>;
     readonly keepCutter?: boolean;
     readonly mergeFlat?: boolean | {
         readonly maxDeg: number;
     };
 }
+
+/** Options for addSectionLoft: part type, group, part to replace, flatColor, and clearCuts. */
+export interface HullPartOptions {
+    readonly type?: 'Hull' | 'Mesh';
+    readonly group?: string;
+    readonly replace?: number;
+    readonly flatColor?: boolean;
+    readonly clearCuts?: boolean;
+}
+
+/** Options for conformToSurface: optional face selector, offset, thickness, direction, and maxDistance. */
+export interface ConformOptions {
+    readonly faces?: FaceSelector;
+    readonly offset?: number;
+    readonly thickness?: number;
+    readonly direction?: Vec3;
+    readonly maxDistance?: number;
+}
+
+/** Options for makeWindowFromPart: optional room, opacity, cutHull, and keepSource. */
+export interface MakeWindowOptions {
+    readonly room?: string | number;
+    readonly opacity?: number;
+    readonly cutHull?: boolean;
+    readonly keepSource?: boolean;
+}
+
+/** A ship system or design module slot accepted by modulesForSystem. */
+export type ModuleSystemName =
+    | DesignModuleSlot
+    | 'shield'
+    | 'ftl'
+    | 'weapon'
+    | 'weaponBay'
+    | 'turret'
+    | 'transporter'
+    | 'sensor'
+    | 'medic';
+
+/** One ray to cast against a part's surface (sampleSurface). */
+export interface SurfaceRay {
+    readonly origin: Vec3;
+    readonly dir: Vec3;
+}
+
+/** Where a ray hits a part's surface (sampleSurface). */
+export interface SurfaceHit {
+    readonly point: Vec3;
+    readonly normal: Vec3;
+    readonly face: number;
+    readonly distance: number;
+}
+
+/** One named crease edge for subdivideParts/subdivideFaces, with optional weight in 0..=1. */
+export type CreaseEdge = DeepReadonly<CreaseEdge_>;
 
 /**
  * A raised plate on a hull's skin: `outline` (a section, as a loft's) in `frame`'s (u, v), projected along -(u × v)

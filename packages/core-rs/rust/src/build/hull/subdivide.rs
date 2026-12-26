@@ -66,6 +66,8 @@ pub struct SubdivideOptions {
     pub mode: Option<SubdivideOptionsMode>,
     pub crease_deg: Option<f64>,
     pub creases: Option<Vec<EdgeRef>>,
+    /// Optional per-crease sharpness weight in 0.0..=1.0, parallel to `creases` (default 1.0 = infinitely sharp).
+    pub crease_weights: Option<Vec<f64>>,
     pub max_triangles: Option<f64>,
 }
 
@@ -105,10 +107,33 @@ pub struct Checked {
     pub flat: bool,
     pub crease_deg: f64,
     pub creases: Vec<EdgeRef>,
+    /// Per-crease sharpness weight in 0.0..=1.0, parallel to `creases` (1.0 = infinitely sharp).
+    pub crease_weights: Vec<f64>,
     /// The most stored triangles allowed, never past max_shape_triangles.
     pub limit: f64,
     /// Whether maxTriangles was given and is under max_shape_triangles (the refusal then names it).
     pub asked: bool,
+}
+
+/// Reads one crease item: an EdgeRef ({ a, b } or { near }) with an optional `weight` in 0..=1 (default 1.0).
+fn read_crease(e: &Value, what: &str) -> Result<(EdgeRef, f64, bool), SohError> {
+    if let Value::Obj(m) = e {
+        if let Some(w) = m.get("weight") {
+            let (weight, had) = match w {
+                Value::Null | Value::Undef => (1.0, false),
+                Value::Num(n) if n.is_finite() && (0.0..=1.0).contains(n) => (*n, true),
+                v => return Err(SohError::new(format!("{what}: crease weight must be a number from 0 to 1, got {}", quoted(Some(v))))),
+            };
+            let mut stripped = crate::js::json::Map::new();
+            for (k, v) in m.iter() {
+                if k != "weight" {
+                    stripped.insert(k.to_string(), v.clone());
+                }
+            }
+            return Ok((check_edge_ref(&Value::Obj(stripped), what)?, weight, had));
+        }
+    }
+    Ok((check_edge_ref(e, what)?, 1.0, false))
 }
 
 /// The options as an op's caller gave them: unknown names, levels 1 to 4, mode, creaseDeg 0 to 180, creases each an edge,
@@ -136,9 +161,20 @@ pub fn read_subdivide_options(opts: &Value, what: &str) -> Result<SubdivideOptio
         Some(Value::Num(n)) if (0.0..=180.0).contains(n) => Some(*n),
         v => return refuse(format!("creaseDeg must be a number of degrees from 0 to 180, got {}", quoted(v))),
     };
-    let creases = match given("creases") {
-        None => None,
-        Some(Value::List(l)) => Some(l.iter().map(|e| check_edge_ref(e, what)).collect::<Result<Vec<_>, _>>()?),
+    let (creases, crease_weights) = match given("creases") {
+        None => (None, None),
+        Some(Value::List(l)) => {
+            let mut edges = Vec::with_capacity(l.len());
+            let mut weights = Vec::with_capacity(l.len());
+            let mut any_weighted = false;
+            for e in l {
+                let (edge, w, had) = read_crease(e, what)?;
+                edges.push(edge);
+                weights.push(w);
+                any_weighted |= had;
+            }
+            (Some(edges), any_weighted.then_some(weights))
+        }
         v => return refuse(format!("creases must be a list of edges, each {{ a, b }} or {{ near }}, got {}", quoted(v))),
     };
     let max_triangles = match o.get("maxTriangles") {
@@ -146,7 +182,7 @@ pub fn read_subdivide_options(opts: &Value, what: &str) -> Result<SubdivideOptio
         Some(Value::Num(n)) if n.fract() == 0.0 && *n >= 1.0 => Some(*n),
         v => return refuse(format!("maxTriangles must be a whole number from 1, got {}", quoted(v))),
     };
-    Ok(SubdivideOptions { levels, mode, crease_deg, creases, max_triangles })
+    Ok(SubdivideOptions { levels, mode, crease_deg, creases, crease_weights, max_triangles })
 }
 
 fn good_levels(n: f64) -> bool {
@@ -172,7 +208,22 @@ pub fn checked(o: &SubdivideOptions, what: &str) -> Result<Checked, SohError> {
     }
     let most = max_shape_triangles();
     let asked = o.max_triangles.filter(|max| *max < most);
-    Ok(Checked { levels, flat: o.mode == Some(SubdivideOptionsMode::Flat), crease_deg, creases: o.creases.clone().unwrap_or_default(), limit: asked.unwrap_or(most), asked: asked.is_some() })
+    let creases = o.creases.clone().unwrap_or_default();
+    let crease_weights = match &o.crease_weights {
+        Some(ws) => {
+            if ws.len() != creases.len() {
+                return refuse(format!("creaseWeights length ({}) must match creases length ({})", ws.len(), creases.len()));
+            }
+            for &w in ws {
+                if !(w.is_finite() && (0.0..=1.0).contains(&w)) {
+                    return refuse(format!("crease weight must be a number from 0 to 1, got {}", said(w)));
+                }
+            }
+            ws.clone()
+        }
+        None => vec![1.0; creases.len()],
+    };
+    Ok(Checked { levels, flat: o.mode == Some(SubdivideOptionsMode::Flat), crease_deg, creases, crease_weights, limit: asked.unwrap_or(most), asked: asked.is_some() })
 }
 
 /// `opts` checked: unknown names, levels 1 to 4, mode, creaseDeg 0 to 180, creases each an edge, maxTriangles from 1.

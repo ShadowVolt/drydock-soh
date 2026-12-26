@@ -170,6 +170,27 @@ pub fn register(b: &mut Bindings) {
         },
         "h:voids.nonPlanarFaces" => |a| Ok(each_of(&voids::non_planar_faces(&faces(a, 0)?), |f| view::num(*f))),
         "h:voids.openEdges" => |a| Ok(segments(&voids::open_edges(&faces(a, 0)?))),
+        "h:ray-index.sampleSurface" => |a| {
+            let d = design(a, 0)?;
+            let id = PartId(int(at(a, 1))?);
+            let Some(p) = d.parts.held(id) else {
+                return Err(crate::format::errors::SohError::new(format!("there is no part {id} in this design")));
+            };
+            let Some(m) = ras::part_faces(p) else {
+                return Err(crate::format::errors::SohError::new(format!("part {id} has no faces to sample")));
+            };
+            let rays: Vec<ray_index::SurfaceRay> = list(at(a, 2))?
+                .iter()
+                .map(|v| {
+                    let o = map(v)?;
+                    Ok(ray_index::SurfaceRay { origin: point(field(o, "origin"))?, dir: point(field(o, "dir"))? })
+                })
+                .collect::<Res<_>>()?;
+            let hits = ray_index::sample_surface(m, &rays);
+            Ok(each_of(&hits, |h| {
+                or_null(h.as_ref(), |h| object([("point", vec(&h.point)), ("normal", vec(&h.normal)), ("face", view::num(h.face)), ("distance", view::num(h.distance))]))
+            }))
+        },
     );
 }
 

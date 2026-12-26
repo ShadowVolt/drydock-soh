@@ -22,6 +22,7 @@ import { pipelineTools } from './tools/pipeline';
 import { previewTools } from './tools/preview';
 import { referenceTools } from './tools/references';
 import { roomTools } from './tools/rooms';
+import { sampleTools } from './tools/sample';
 import { contentsTools } from './tools/contents';
 import { scriptTools } from './tools/script';
 import { seeTools } from './tools/see';
@@ -49,6 +50,7 @@ export { HandEdits, type StepOwner } from './hand-edits';
 export { objectSchema, readInput, ToolRefused, type JsonSchema, type ToolDef, type ToolResult } from './tool';
 export { jointTools } from './tools/joints';
 export { roomTools } from './tools/rooms';
+export { sampleTools } from './tools/sample';
 export { useTools } from './tools/uses';
 export { copyPartsTools } from './tools/copy-parts';
 export { editTools } from './tools/edits';
@@ -82,4 +84,4 @@ export { librarySources, surfaceSources, TEXTURE_FOLDER } from './surface-source
 export { viewTools } from './tools/view';
 
 /** Every tool, in the order a host lists them. A host with a window (the app) lists viewTools after them. */
-export const tools: readonly ToolDef[] = Object.freeze([...[...fileTools, ...inspectTools, ...interiorTools, ...roomTools, ...handTools, ...contentsTools, ...jointTools, ...useTools, ...seeTools, ...editTools, ...thingTools, ...copyPartsTools, ...pipelineTools, ...surfaceTools, ...paintTools, ...sheetTools, ...drawTools, ...uvTools, ...referenceTools, ...symmetryTools, ...systemsTools, ...gearTools, ...turretTools, ...linkTools, ...propTools, ...partNameTools, ...hideElementTools, ...previewTools, ...scriptTools, ...guideTools].map(takingRoom), helpTool(() => [...tools, ...viewTools])]);
+export const tools: readonly ToolDef[] = Object.freeze([...[...fileTools, ...inspectTools, ...sampleTools, ...interiorTools, ...roomTools, ...handTools, ...contentsTools, ...jointTools, ...useTools, ...seeTools, ...editTools, ...thingTools, ...copyPartsTools, ...pipelineTools, ...surfaceTools, ...paintTools, ...sheetTools, ...drawTools, ...uvTools, ...referenceTools, ...symmetryTools, ...systemsTools, ...gearTools, ...turretTools, ...linkTools, ...propTools, ...partNameTools, ...hideElementTools, ...previewTools, ...scriptTools, ...guideTools].map(takingRoom), helpTool(() => [...tools, ...viewTools])]);

@@ -40,11 +40,14 @@ fn checked(o: &sub::Checked) -> Value {
 }
 fn checked_of(v: &Value) -> Res<sub::Checked> {
     let m = map(v)?;
+    let creases = each(field(m, "creases"), |e| EdgeRef::from_value(e, "a crease"))?;
+    let crease_weights = vec![1.0; creases.len()];
     Ok(sub::Checked {
         levels: float(field(m, "levels"))?,
         flat: flag(field(m, "flat"))?,
         crease_deg: float(field(m, "creaseDeg"))?,
-        creases: each(field(m, "creases"), |e| EdgeRef::from_value(e, "a crease"))?,
+        creases,
+        crease_weights,
         limit: float(field(m, "limit"))?,
         asked: flag(field(m, "asked"))?,
     })

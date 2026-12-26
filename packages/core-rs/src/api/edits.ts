@@ -3,9 +3,9 @@
 import { edit } from './plain';
 import type {
   AddTextureOptions, AddTextureSource, AddWindowOptions, ApplySource, ApplyTextureOptions, ArraySpec, AtlasOptions, BevelOptions, BoardingRampSpec, BridgeEnd,
-  BridgeOptions, CutOptions, CutterSpec, DecimatePartsOptions, DeformRange, DeformSpec, DesignModuleSlot, DesignPropertiesPatch, DoorAt, DoorBetweenOptions,
-  DoorOptions, EdgeRef, EdgeSelector, Edit, Face, FaceAttributesPatch, FaceRef, FaceSelector, FacesAsShapes, FilletOptions, HandProjection, InsetOptions, KnifeCut, LayerPatch,
-  LiftSpec, LiftStopSpec, LinkGroup, LookName, LoopCutOptions, MakeDoorOptions, Mat4, MergeAt, MeshElements, MoveElementsOptions, NewLayer, NewPartOptions,
+  BridgeOptions, ConformOptions, CutOptions, CutterSpec, DecimatePartsOptions, DeformRange, DeformSpec, DesignModuleSlot, DesignPropertiesPatch, DoorAt, DoorBetweenOptions,
+  DoorOptions, EdgeRef, EdgeSelector, Edit, Face, FaceAttributesPatch, FaceRef, FaceSelector, FacesAsShapes, FilletOptions, HandProjection, HullPartOptions, InsetOptions, KnifeCut, LayerPatch,
+  LiftSpec, LiftStopSpec, LinkGroup, LookName, LoopCutOptions, MakeDoorOptions, MakeWindowOptions, Mat4, MergeAt, MeshElements, MoveElementsOptions, NewLayer, NewPartOptions,
   OperatorPlace, PackIslandsOptions, PackOptions, PaletteSlot, Part, PartGeometry, Plane, PlateScreen, PlateSpec, PlatesOptions, Problem, ProjectMode, PushPullOptions,
   RoomOptions, RoomSpec, ScreenPlateOptions, SectionLoftSpec, SeparateHow, SettingValue, ShellOptions, SliceOptions, SlideOptions, StripSpec, SubdivideOptions, SurfaceSources,
   SymmetryLink, SymmetrySpec, TurretPiece, UnwrapOptions, UvCornerRef, UvEdge, UvLayer, UvSelection, UvTarget, UvTransform, Vec2, Vec3, VolumeKey, WindowAt, WindowIn,
@@ -939,11 +939,7 @@ export function setPartModule(id: number, cid: number): Edit {
  * 'both') is added with a note saying which. Refused, changing nothing, for a spec sectionLoft refuses, an option it
  * doesn't take, or a part to replace that isn't a Hull or Mesh part of the design.
  */
-export function addSectionLoft(spec: SectionLoftSpec, opts?: {
-    readonly type?: 'Hull' | 'Mesh';
-    readonly group?: string;
-    readonly replace?: number;
-}): Edit {
+export function addSectionLoft(spec: SectionLoftSpec, opts?: HullPartOptions): Edit {
   return edit('addSectionLoft', spec, opts);
 }
 
@@ -1338,6 +1334,22 @@ export function slideElements(id: number, elements: MeshElements, opts: SlideOpt
  */
 export function knifeCut(id: number, cut: KnifeCut): Edit {
   return edit('knifeCut', id, cut);
+}
+
+/**
+ * Edit conformToSurface(part, target, opts?): conforms part `part` (or its selected `opts.faces`) onto `target`'s
+ * surface, with optional standoff `offset`, `thickness`, projection `direction`, and `maxDistance`.
+ */
+export function conformToSurface(part: number, target: number, opts?: ConformOptions): Edit {
+  return edit('conformToSurface', part, target, opts);
+}
+
+/**
+ * Edit makeWindowFromPart(part, opts?): converts Hull or Mesh part `part` into a 3D Window part, optionally tied to
+ * `opts.room`, with `opts.opacity`, `opts.cutHull`, and `opts.keepSource`.
+ */
+export function makeWindowFromPart(part: number, opts?: MakeWindowOptions): Edit {
+  return edit('makeWindowFromPart', part, opts);
 }
 
 /**

@@ -17,7 +17,7 @@ const DOWN: KnifeView = KnifeView::Along([0.0, 0.0, -1.0]);
 
 /// A line at height 2, the top of `split_box`: 4 by 4, two faces that meet at x = 2.
 fn on_top(points: &[[f64; 2]], from: KnifeView) -> KnifeLine {
-    KnifeLine { points: points.iter().map(|[x, y]| [*x, *y, 2.0]).collect(), from }
+    KnifeLine { points: points.iter().map(|[x, y]| [*x, *y, 2.0]).collect(), from, project: false }
 }
 
 fn cut(lines: &[KnifeLine]) -> KnifeFaces {
@@ -95,7 +95,7 @@ fn a_square_cut_from_corner_to_corner_is_two_faces() {
 fn a_bent_face_is_cut_by_its_triangles() {
     let m = sheet(&[&[[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 4.0, 1.0]], &[[0.0, 0.0, 0.0], [4.0, 4.0, 1.0], [0.0, 4.0, 0.0]]]);
     assert_eq!(faces_of(welded_view(&m)).all.iter().map(|f| f.kind).collect::<Vec<_>>(), [FaceKind::Bent]);
-    let line = KnifeLine { points: vec![[0.0, 1.0, 0.0], [4.0, 1.0, 0.25]], from: DOWN };
+    let line = KnifeLine { points: vec![[0.0, 1.0, 0.0], [4.0, 1.0, 0.25]], from: DOWN, project: false };
     assert_eq!(knife_ways(&m, std::slice::from_ref(&line), "test").unwrap().ways[0].places.len(), 3);
     let r = knife_faces(&m, &[line], "test").unwrap();
     assert_eq!((r.parted, r.pieces), (1, 4));
@@ -113,7 +113,7 @@ fn a_joined_face_a_hair_off_flat_is_cut_whole() {
     let m = mesh_faces(&h, Some(&m), Some("test")).unwrap();
     let all = &faces_of(welded_view(&m)).all;
     assert_eq!((all.len(), all[0].kind), (1, FaceKind::Bent));
-    let hatch = KnifeLine { points: [[1.0, 2.0], [5.0, 2.0], [5.0, 6.0], [1.0, 6.0], [1.0, 2.0]].map(|[x, y]| [x, y, 0.0]).to_vec(), from: DOWN };
+    let hatch = KnifeLine { points: [[1.0, 2.0], [5.0, 2.0], [5.0, 6.0], [1.0, 6.0], [1.0, 2.0]].map(|[x, y]| [x, y, 0.0]).to_vec(), from: DOWN, project: false };
     let r = knife_faces(&m, &[hatch], "test").unwrap();
     assert_eq!((r.parted, r.pieces, faces_of(welded_view(&r.faces)).all.len()), (1, 2, 2));
 }
@@ -131,7 +131,7 @@ fn a_crossing_beside_a_corner_is_that_corner() {
 #[test]
 fn a_line_stops_where_it_can_no_longer_be_seen() {
     // Round the edge of the box, to its side.
-    let side = KnifeLine { points: vec![[1.0, 1.0, 2.0], [1.0, 0.0, 1.0]], from: KnifeView::Along([0.0, -0.1, -1.0]) };
+    let side = KnifeLine { points: vec![[1.0, 1.0, 2.0], [1.0, 0.0, 1.0]], from: KnifeView::Along([0.0, -0.1, -1.0]), project: false };
     let r = knife_ways(&split_box(), std::slice::from_ref(&side), "test").unwrap();
     assert!(r.stop.is_some());
     assert!(knife_faces(&split_box(), &[side], "test").is_err());
@@ -140,7 +140,7 @@ fn a_line_stops_where_it_can_no_longer_be_seen() {
     let mut b = MeshBuilder::new(0, 0);
     b.copy_faces(&floor, 0..floor.faces());
     b.copy_faces(&above, 0..above.faces());
-    let line = KnifeLine { points: vec![[0.0, 4.0, 1.0], [9.0, 4.0, 1.0]], from: DOWN };
+    let line = KnifeLine { points: vec![[0.0, 4.0, 1.0], [9.0, 4.0, 1.0]], from: DOWN, project: false };
     let stop = knife_ways(&b.finish(None), &[line], "test").unwrap().stop.unwrap();
     assert_eq!((stop.line, stop.after), (0, 0));
     assert!((stop.at[0] - 3.0).abs() < 1e-9, "{:?}", stop.at);

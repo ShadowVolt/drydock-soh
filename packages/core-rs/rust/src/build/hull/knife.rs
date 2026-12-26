@@ -58,9 +58,11 @@ pub enum KnifeView {
 /// One line over the surface, all of it drawn from one view: the page begins another when the camera moved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnifeLine {
-    /// Two or more, each on the surface within SNAP_FT. A closed line ends with its first point.
+    /// Two or more, each on the surface within SNAP_FT (or projected onto it when `project` is true). A closed line ends with its first point.
     pub points: Vec<Vec3>,
     pub from: KnifeView,
+    /// When true, points are projected onto the surface along the view before walking.
+    pub project: bool,
 }
 
 /// A knife's `cut` for `what`: { lines: [{ points, eye } or { points, along }, ...] }.
@@ -74,7 +76,7 @@ pub fn knife_lines(v: &Value, what: &str) -> Result<Vec<KnifeLine>, SohError> {
 }
 
 fn knife_line(v: &Value, what: &str) -> Result<KnifeLine, SohError> {
-    check_options(Some(v), &["points", "eye", "along"], "the line", what, &[], None)?;
+    check_options(Some(v), &["points", "eye", "along", "project"], "the line", what, &[], None)?;
     let given = |name: &str| if let Value::Obj(o) = v { o.get(name).filter(|v| !matches!(v, Value::Null | Value::Undef)) } else { None };
     let points = match given("points") {
         Some(Value::List(l)) if l.len() > 1 => l.iter().enumerate().map(|(i, p)| point_arg(p, &format!("point {i}"), what)).collect::<Result<_, _>>()?,
@@ -88,7 +90,12 @@ fn knife_line(v: &Value, what: &str) -> Result<KnifeLine, SohError> {
         },
         _ => return Err(SohError::new(format!("{what}: give either eye, the point it is seen from, or along, the way a flat view looks"))),
     };
-    Ok(KnifeLine { points, from })
+    let project = match given("project") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        v => return Err(SohError::new(format!("{what}: project must be true or false, got {}", quoted(v)))),
+    };
+    Ok(KnifeLine { points, from, project })
 }
 
 /// What a place of a line is on, by the welded points of the part as it is.

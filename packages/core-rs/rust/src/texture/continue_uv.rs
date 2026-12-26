@@ -632,7 +632,7 @@ pub fn made_off_surface(before: &Arc<Mesh>, after: &Arc<Mesh>) -> Vec<u32> {
 mod tests {
     use super::*;
     use crate::build::hull::fillet::fillet_faces;
-    use crate::build::hull::fillet_trim::FilletOptions;
+    use crate::build::hull::fillet_trim::{FilletOptions, FilletRadius};
     use crate::mesh::MeshBuilder;
 
     /// A block between a lower and an upper outline of four corners, each anticlockwise from above, its UVs a repeat every 4 ft
@@ -708,7 +708,7 @@ mod tests {
                 let old = both(&p);
                 let tris: Vec<[Vec3; 3]> = old.shape.pos.view().tris().map(|t| t.map(|p| *p)).collect();
                 let far = |q: &Vec3| !tris.iter().any(|t| distance_hypot(q, &closest_on_tri(q, t)) <= MADE_OFF_FT);
-                let Ok(r) = fillet_faces(&p[0], &p[1], &FilletOptions { radius: 0.3, segments: Some(4.0), paint: None }, "fillet") else { continue };
+                let Ok(r) = fillet_faces(&p[0], &p[1], &FilletOptions { radius: FilletRadius::Fixed(0.3), segments: Some(4.0), paint: None }, "fillet") else { continue };
                 built += 1;
                 let new: HashSet<u32> = made_off_surface(&old, &r.faces).into_iter().collect();
                 assert!(!new.is_empty(), "{slope}, {raised}");

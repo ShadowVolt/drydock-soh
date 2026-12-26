@@ -11,6 +11,7 @@ pub mod arrange;
 pub mod barrier_floor;
 pub mod bays;
 pub mod body_room;
+pub mod canopy;
 mod cells;
 pub mod checks;
 pub mod checks_curves;

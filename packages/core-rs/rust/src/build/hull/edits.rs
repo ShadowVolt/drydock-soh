@@ -56,7 +56,7 @@ use crate::companion::Companion;
 use crate::checks::triangle_budget::{max_shape_triangles, over_budget, over_game_limit_note, triangles};
 use crate::format::errors::SohError;
 use crate::format::geometry::decode_face_attr;
-use crate::format::part_types::{BARRIER, HULL, HULL_VOID, MESH, ROOM, ROOM_VOID};
+use crate::format::part_types::{BARRIER, HULL, HULL_VOID, MESH, ROOM, ROOM_VOID, WINDOW};
 use crate::format::parts::{Part, PartBody, PartId};
 use crate::interior::cuts::{same_face, with_walls_whole};
 use crate::companion::drawings::{drawing_of, with_drawing};
@@ -233,6 +233,10 @@ pub struct HullPartOptions {
     pub group: Option<String>,
     /// A Hull or Mesh part whose faces the result takes, in place of a new part; it keeps its id, type and group.
     pub replace: Option<PartId>,
+    /// Give every face one flat color and no texture instead of the hull material.
+    pub flat_color: Option<bool>,
+    /// With `replace`, clear any recorded cuts on the replaced form.
+    pub clear_cuts: Option<bool>,
 }
 
 named! {
@@ -265,6 +269,7 @@ named! {
     pub enum CutOptionsMode {
         Pocket = "pocket",
         Hole = "hole",
+        Subtract = "subtract",
         Intersect = "intersect",
         Union = "union",
     }
@@ -354,7 +359,7 @@ fn hull_mesh(p: &Part) -> Option<&Arc<Mesh>> {
 /// refuse, so that a known difference is a part taken here, never a sentence; they can name the others once that core is gone.)
 pub(crate) fn editable_part<'d>(d: &'d Arc<Design>, id: PartId, what: &str) -> Result<&'d Arc<Mesh>, SohError> {
     let Some(p) = d.parts.held(id) else { return Err(SohError::new(format!("{what}: there is no part {id} in this design"))) };
-    let ours = [HULL, MESH, ROOM, ROOM_VOID, HULL_VOID, BARRIER].contains(&p.ty);
+    let ours = [HULL, MESH, ROOM, ROOM_VOID, HULL_VOID, BARRIER, WINDOW].contains(&p.ty);
     own_mesh(p).filter(|_| ours).ok_or_else(|| SohError::new(format!("{what}: {} isn't a Hull or Mesh part; only Hull and Mesh parts can be changed by the hull tools", describe_part(p))))
 }
 
@@ -541,15 +546,16 @@ fn replace_all(d: &Arc<Design>, ids: &[PartId], faces: &[Arc<Mesh>]) -> Result<I
     ids.iter().zip(faces).try_fold(InTurnResult::start(d), |r, (id, m)| r.step(|d| replace_geometry(d, *id, m, &ReplaceGeometryOpts::default())))
 }
 
-/// Which of `meshes` each crease is for: with one mesh, all of them; with more, an { a, b } crease goes to every mesh that has that edge (refused when none has), and a { near } crease to the mesh whose nearest edge is nearest the point (the first on a tie). `quads` are the meshes' quad_pairs.
-fn creases_by_part(refs: &[EdgeRef], meshes: &[HullMesh], quads: &[JsMap<u32, u32>], what: &str) -> Result<Vec<Vec<EdgeRef>>, SohError> {
+/// Which of `meshes` each crease (and its weight) is for: with one mesh, all of them; with more, an { a, b } crease goes to every mesh that has that edge (refused when none has), and a { near } crease to the mesh whose nearest edge is nearest the point (the first on a tie). `quads` are the meshes' quad_pairs.
+fn creases_by_part(refs: &[EdgeRef], weights: &[f64], meshes: &[HullMesh], quads: &[JsMap<u32, u32>], what: &str) -> Result<Vec<(Vec<EdgeRef>, Vec<f64>)>, SohError> {
     if meshes.len() == 1 {
-        return Ok(vec![refs.to_vec()]);
+        return Ok(vec![(refs.to_vec(), weights.to_vec())]);
     }
-    let mut out: Vec<Vec<EdgeRef>> = vec![vec![]; meshes.len()];
+    let mut out: Vec<(Vec<EdgeRef>, Vec<f64>)> = vec![(vec![], vec![]); meshes.len()];
     let none = if meshes.len() == 2 { "neither part has" } else { "none of the parts has" };
     let edges: Vec<EdgeResolver<'_>> = meshes.iter().zip(quads).map(|(m, q)| edge_resolver(m, Some(q))).collect();
-    for r in refs {
+    for (idx, r) in refs.iter().enumerate() {
+        let w = weights.get(idx).copied().unwrap_or(1.0);
         let found: Vec<(usize, [u32; 2])> = edges.iter().enumerate().filter_map(|(i, x)| x.edge(r, what).ok().map(|e| (i, e))).collect();
         match r {
             EdgeRef::Near { near } => {
@@ -561,13 +567,17 @@ fn creases_by_part(refs: &[EdgeRef], meshes: &[HullMesh], quads: &[JsMap<u32, u3
                     }
                 }
                 let Some((i, _)) = best else { return Err(SohError::new(format!("{what}: {none} an edge to name a crease by"))) };
-                out[i].push(r.clone());
+                out[i].0.push(r.clone());
+                out[i].1.push(w);
             }
             EdgeRef::AB { a, b } => {
                 if found.is_empty() {
                     return Err(SohError::new(format!("{what}: {none} an edge from {} to {}; give an edge's two corners as they are in one part, or a point by it with {{ near }}", point_text(a), point_text(b))));
                 }
-                found.iter().for_each(|(i, _)| out[*i].push(r.clone()));
+                found.iter().for_each(|(i, _)| {
+                    out[*i].0.push(r.clone());
+                    out[*i].1.push(w);
+                });
             }
         }
     }
@@ -826,6 +836,9 @@ impl Op for CutPart {
     }
 
     fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        if self.opts.mode == CutOptionsMode::Subtract {
+            return Err(SohError::new("cutPart: subtract mode not yet implemented"));
+        }
         if let Some(made) = self.on_room(before, cx.alike(self.id))? {
             return Ok(made);
         }
@@ -1167,9 +1180,12 @@ impl Op for SubdivideParts {
             })
             .collect();
         let (all_quads, all_tris) = (counts.iter().fold(0.0, |n, c| n + c.quads), counts.iter().map(|c| c.tris).sum());
-        let creases = creases_by_part(&o.creases, &meshes, &quads, &what);
+        let creases = creases_by_part(&o.creases, &o.crease_weights, &meshes, &quads, &what);
         // What part i makes built with these options and its own creases; None when it refuses.
-        let built = |i: usize, tried: &SubdivideOptions, creases: &[Vec<EdgeRef>]| subdivided_total(&meshes[i], Some(&SubdivideOptions { creases: Some(creases[i].clone()), ..tried.clone() }), &what, &name(i), Some(&quads[i]));
+        let built = |i: usize, tried: &SubdivideOptions, creases: &[(Vec<EdgeRef>, Vec<f64>)]| {
+            let weights = opts.crease_weights.as_ref().map(|_| creases[i].1.clone());
+            subdivided_total(&meshes[i], Some(&SubdivideOptions { creases: Some(creases[i].0.clone()), crease_weights: weights, ..tried.clone() }), &what, &name(i), Some(&quads[i]))
+        };
         // The figures a refusal names are built: every part at that many levels, with its creases; or one part alone. A
         // refusal that isn't about the count goes before the budget's.
         let check = |after: Option<f64>| {
@@ -1199,7 +1215,8 @@ impl Op for SubdivideParts {
                 }
                 Ok(rest + n <= max_shape_triangles() && (!o.asked || n <= o.limit))
             };
-            out.push(subdivide_mesh_faces(&meshes[i], Some(&SubdivideOptions { creases: Some(by[i].clone()), ..opts.clone() }), &what, Some(&name(i)), Some(0.0), Some(&quads[i]), Some(&mut fits_with))?);
+            let weights = opts.crease_weights.as_ref().map(|_| by[i].1.clone());
+            out.push(subdivide_mesh_faces(&meshes[i], Some(&SubdivideOptions { creases: Some(by[i].0.clone()), crease_weights: weights, ..opts.clone() }), &what, Some(&name(i)), Some(0.0), Some(&quads[i]), Some(&mut fits_with))?);
         }
         let after = out.iter().fold(0.0, |n, m| n + tris(m));
         // The count fitted before building; what mending made, for all the parts together, may not.
@@ -1289,6 +1306,9 @@ impl FilletParts {
         if a == b {
             return Err(SohError::new(format!("can't fillet part {a} with itself: give two different parts, the one that keeps the result first")));
         }
+        let Some(radius) = o.radius.fixed() else {
+            return Err(SohError::new("filletParts: radius 'max' not yet implemented"));
+        };
         let what = format!("can't fillet parts {a} and {b}");
         let (pa, pb) = (editable_part(d, a, &what)?, editable_part(d, b, &what)?);
         let rest = others(d, &[a, b]);
@@ -1306,7 +1326,7 @@ impl FilletParts {
         if total > max_shape_triangles() {
             return over(format!("the fillet would leave the design with {}", triangles(total)));
         }
-        let mut notes = vec![format!("filleted {} between parts {a} and {b} at a radius of {}; part {a} holds the result and part {b} is deleted", count(r.seams, "join"), metres(o.radius, None))];
+        let mut notes = vec![format!("filleted {} between parts {a} and {b} at a radius of {}; part {a} holds the result and part {b} is deleted", count(r.seams, "join"), metres(radius, None))];
         notes.extend(r.note);
         Ok(replaced_and_deleted(before, a, &out, Some(b), notes)?.made_from([MadeFrom { new: a, of: b, m: crate::model::mat4::identity() }]))
     }
@@ -2007,7 +2027,7 @@ fn read_id(v: Option<&Value>, name: &str, place: &str) -> Result<PartId, SohErro
 impl FromValue for HullPartOptions {
     fn from_value(v: &Value, place: &str) -> Result<Self, SohError> {
         let none = Map::new();
-        let o = options(v, &["type", "group", "replace"], place, &none)?;
+        let o = options(v, &["type", "group", "replace", "flatColor", "clearCuts"], place, &none)?;
         let ty = match given(o, "type") {
             None => None,
             Some(Value::Str(s)) if HullPartOptionsType::from_name(s).is_some() => HullPartOptionsType::from_name(s),
@@ -2015,10 +2035,20 @@ impl FromValue for HullPartOptions {
         };
         let group = read_group(o, place)?;
         let replace = given(o, "replace").map(|v| read_id(Some(v), "replace", place)).transpose()?;
+        let flat_color = match given(o, "flatColor") {
+            None => None,
+            Some(Value::Bool(b)) => Some(*b),
+            v => return no(place, format!("flatColor must be true or false, got {}", json_text(v))),
+        };
+        let clear_cuts = match given(o, "clearCuts") {
+            None => None,
+            Some(Value::Bool(b)) => Some(*b),
+            v => return no(place, format!("clearCuts must be true or false, got {}", json_text(v))),
+        };
         if replace.is_some() && (ty.is_some() || group.is_some()) {
             return no(place, "replace keeps the part's own type and group; leave type and group out, or add a new part without replace".into());
         }
-        Ok(HullPartOptions { ty, group, replace })
+        Ok(HullPartOptions { ty, group, replace, flat_color, clear_cuts })
     }
 }
 
@@ -2061,7 +2091,7 @@ impl FromValue for CutterSpec {
 
 impl FromValue for CutOptions {
     fn from_value(v: &Value, place: &str) -> Result<Self, SohError> {
-        const MODES: &str = "pocket, hole, intersect, union";
+        const MODES: &str = "pocket, hole, subtract, intersect, union";
         let none = Map::new();
         if matches!(v, Value::Null | Value::Undef) {
             return no(place, format!("give the options, at least the mode: {MODES}"));

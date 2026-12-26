@@ -58,6 +58,7 @@ pub const MODULES: &[fn(&mut Makers)] = &[
     crate::build::hull::falloff::register,
     crate::build::hull::slide::register,
     crate::build::hull::knife::register,
+    crate::build::hull::conform::register,
     crate::companion::faces::register,
     crate::model::faces_kept::register,
     // Forms that keep their cross-sections
@@ -406,4 +407,5 @@ pub const MODULES: &[fn(&mut Makers)] = &[
     crate::interior::save_room::register,
     crate::interior::room_light::register,
     crate::interior::dim_fixes::register,
+    crate::interior::canopy::register,
 ];

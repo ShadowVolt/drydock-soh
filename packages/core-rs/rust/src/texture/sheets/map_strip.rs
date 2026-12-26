@@ -1187,7 +1187,7 @@ fn row_lines(f: &StripFace, x: &Tall, h: f64) -> Vec<KnifeLine> {
             }
         }
         met.sort_by(|a, b| dot(a, &along).total_cmp(&dot(b, &along)));
-        out.extend(met.as_chunks::<2>().0.iter().map(|[a, b]| KnifeLine { points: vec![*a, *b], from: KnifeView::Along(scale(&n, -1.0)) }));
+        out.extend(met.as_chunks::<2>().0.iter().map(|[a, b]| KnifeLine { points: vec![*a, *b], from: KnifeView::Along(scale(&n, -1.0)), project: false }));
     }
     out
 }

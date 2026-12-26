@@ -126,6 +126,7 @@ pub fn cut_by_knife(b: &BodyDrawing, lines: &[KnifeLine], across: Option<&Mat4>)
                 KnifeView::Eye(e) => KnifeView::Eye(apply_point(m, &e)),
                 KnifeView::Along(d) => KnifeView::Along(super::net::way_by(m, &d)),
             },
+            project: l.project,
         };
         all.extend(lines.iter().map(flipped));
     }

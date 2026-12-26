@@ -50,10 +50,27 @@ pub const SHUT_DEG: f64 = 10.0;
 /// The furthest a trim loop is moved to follow imprintLoops' advice for a cut across a narrow face's tip: a quarter of the setback there (TIP_MOVE_SHARE), and never more than 0.15 ft, about 4.6 cm.
 pub const TIP_MOVE_FT: f64 = 0.15;
 
-/// A fillet's radius (feet) and, for the blend strip (Task 23), how many steps each cross-section takes and whose paint it takes: 'a' (the default) the first shell's, 'b' the second's, 'split' the first's on the half of each section ...
+/// How a fillet's radius is given: a fixed radius in feet, or 'max' to find the largest radius that builds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FilletRadius {
+    Fixed(f64),
+    Max,
+}
+
+impl FilletRadius {
+    /// The numeric radius in feet, or None for Max.
+    pub fn fixed(self) -> Option<f64> {
+        match self {
+            FilletRadius::Fixed(r) => Some(r),
+            FilletRadius::Max => None,
+        }
+    }
+}
+
+/// A fillet's radius (feet, or 'max') and, for the blend strip (Task 23), how many steps each cross-section takes and whose paint it takes: 'a' (the default) the first shell's, 'b' the second's, 'split' the first's on the half of each section ...
 #[derive(Clone)]
 pub struct FilletOptions {
-    pub radius: f64,
+    pub radius: FilletRadius,
     pub segments: Option<f64>,
     pub paint: Option<FilletOptionsPaint>,
 }
@@ -223,14 +240,18 @@ fn facing(m: &HullMesh, i: u32) -> Option<Vec3> {
     (l > 0.0).then(|| scale(&n, 1.0 / l))
 }
 
-fn check_radius(opts: &FilletOptions, what: &str) -> Result<(), SohError> {
-    if !(opts.radius.is_finite() && opts.radius > 0.0) {
-        return Err(SohError::new(format!("{what}: the radius must be a number of feet over 0, got {}", quoted(Some(&Value::Num(opts.radius))))));
-    }
+fn check_radius(opts: &FilletOptions, what: &str) -> Result<f64, SohError> {
+    let radius = match opts.radius {
+        FilletRadius::Max => return Err(SohError::new(format!("{what}: radius 'max' not yet implemented"))),
+        FilletRadius::Fixed(r) if r.is_finite() && r > 0.0 => r,
+        FilletRadius::Fixed(r) => {
+            return Err(SohError::new(format!("{what}: the radius must be a number of feet over 0 or 'max', got {}", quoted(Some(&Value::Num(r))))));
+        }
+    };
     if let Some(s) = opts.segments.filter(|s| !(s.fract() == 0.0 && *s >= 1.0)) {
         return Err(SohError::new(format!("{what}: segments must be a whole number, 1 or more, got {}", quoted(Some(&Value::Num(s))))));
     }
-    Ok(())
+    Ok(radius)
 }
 
 /// A point on the loop a fillet imprints: a station's trim point (several stations may share one, known by its number in
@@ -368,7 +389,7 @@ struct Joined {
 impl Joined {
     /// Or the refusal for parts that don't meet.
     fn of(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions, what: &str) -> Result<Joined, SohError> {
-        check_radius(opts, what)?;
+        let radius = check_radius(opts, what)?;
         let u = boolean_faces(a, b, BooleanMode::Union, &BooleanOptions { what: Some(what.to_owned()), ..BooleanOptions::default() })?;
         if u.seams.is_empty() {
             return Err(SohError::new(format!("{what}: the parts don't meet; move them so they overlap")));
@@ -386,7 +407,7 @@ impl Joined {
                 }
             }
         }
-        Ok(Joined { radius: opts.radius, u, m, side_of, own, uses, seam_ids, tris_at })
+        Ok(Joined { radius, u, m, side_of, own, uses, seam_ids, tris_at })
     }
 
     /// The triangle of shell x on the edge between two corners.
@@ -1391,8 +1412,9 @@ pub fn read_fillet_options(v: &Value, what: &str) -> Result<FilletOptions, SohEr
     let Value::Obj(o) = v else { return refuse("the options must be { radius, segments?, paint? }".into()) };
     let given = |k: &str| o.get(k).filter(|v| **v != Value::Undef);
     let radius = match o.get("radius") {
-        Some(Value::Num(r)) if r.is_finite() && *r > 0.0 => *r,
-        r => return refuse(format!("the radius must be a number of feet over 0, got {}", quoted(r))),
+        Some(Value::Str(s)) if s == "max" => FilletRadius::Max,
+        Some(Value::Num(r)) if r.is_finite() && *r > 0.0 => FilletRadius::Fixed(*r),
+        r => return refuse(format!("the radius must be a number of feet over 0 or 'max', got {}", quoted(r))),
     };
     let segments = match given("segments") {
         None => None,

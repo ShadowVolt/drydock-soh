@@ -551,7 +551,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::build::hull::decimate::{decimate_faces, DecimateOptions, DecimateTarget};
     use crate::build::hull::fillet::fillet_faces;
-    use crate::build::hull::fillet_trim::FilletOptions;
+    use crate::build::hull::fillet_trim::{FilletOptions, FilletRadius};
     use crate::build::hull::kernel::{faces_from_corners, Corner, Poly};
     use crate::build::hull::shell::{shell_faces, ShellOptions};
     use crate::build::shapes::{mirror, reverse_facing};
@@ -636,7 +636,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_face_no_fillet_came_to_stays_one() {
-        let opts = FilletOptions { radius: 0.3, segments: None, paint: None };
+        let opts = FilletOptions { radius: FilletRadius::Fixed(0.3), segments: None, paint: None };
         let made = fillet_faces(&joined_box(), &box_faces(&[2.0, 1.0, 3.0], &[6.0, 3.0, 6.0]), &opts, "test").ok().unwrap().faces;
         let v = welded_view(&made);
         let front: Vec<&Face> = faces_of(v).all.iter().filter(|f| f.tris.iter().flat_map(|i| v.m.tris[*i as usize].v).all(|p| v.m.pos[p as usize][1] == 0.0)).collect();

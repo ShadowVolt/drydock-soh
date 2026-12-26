@@ -14,13 +14,13 @@ import type {
   DesignModuleSlot, DesignPatch, DesignState, DesignerFaces, DoorAddedPart, DoorDefaults, DoorInfo, DoorRecord, DrawnFrom, DrawnPicture, Edit, EditLights, EditResult, ExportedFaces, ExportOptions, Face,
   FaceAttributes, FaceColourOptions, FaceFigures, FaceRef, FaceTexture, FinalizeResult, FinalizeStep, FitReport, HullSuggestion, HullVolumeParts, ImageCallBudget,
   ImageCompressor, ImagePreview, ImportOptions, ImportReport, Island, KitPiece, KitPlacement, LaidLayer, LayerBytes, LayerTrouble, LeafFrame, LibraryInput, LibraryRef, MaskAsIf,
-  LiftStop, LiveSymmetry, Mat4, MeasureFacts, MemoryReport, MeshElements, MirrorPlane, MisplacedLayers, ModuleInfo, NewPartOptions, NewPartType, OffsetSearch,
+  LiftStop, LiveSymmetry, Mat4, MeasureFacts, MemoryReport, MeshElements, MirrorPlane, MisplacedLayers, ModuleInfo, ModuleSystemName, NewPartOptions, NewPartType, OffsetSearch,
   OwnedJob, OwnedState, PackOptions, PackPlan, PaletteReport, RoomOffers, Part, PartFamily, PartGeometry, PartModule, PartOverride, PathBlock, PathGraph, PathNetwork,
   PictureOptions, PixelDelta, PlacedPart, PlacedProp, PlacedProps, PlacedRooms, PlacingCost, PlannedSlot, PlateScreen, ProbeEnd, Problem, PropDef, PropLibrary, PropListing,
   PropPlacement, PropStatus, PropTarget, Raster, Rebalanced, RecoveryLeftOut, ReferenceFit, ReferenceFitOptions, ReferenceImage, ReferencePlane, ReferenceView,
   RenderOptions, ReportLine, ReportSection, RoomsEntry, Route, RouteExplanation, SavedProbe, ScreenLayoutName, ScreenOptions, ScreenOutline, ScreenPlateOptions,
   SeamEdge, SettingSpec, SettingValue, ShapeName, ShipReport, SightOptions, SightReport, SizeRule, Sketch, SlotRow, StackDrawer, StaleEntry, StationSet,
-  StationSetChange, StoredStates, SurfaceEntry, SurfaceSources, TextureKind, TextureOptions, TextureRequest, ThemeColors, TroubledLayers, TurretPiece, UvCornerRef,
+  StationSetChange, StoredStates, SurfaceEntry, SurfaceHit, SurfaceRay, SurfaceSources, TextureKind, TextureOptions, TextureRequest, ThemeColors, TroubledLayers, TurretPiece, UvCornerRef,
   UvLayer, UvReport, UvSelection, Vec3, ViewCone, ViewConeOptions, ViewName, VoidKind, VolumeKey,
 } from './types/api';
 import type { BooleanMode } from './types/build/hull/boolean';
@@ -1064,6 +1064,22 @@ export function moduleIconFile(cid: number): string | null {
 /** modulesFor(slot): the modules one of the six design-level slots takes ('hull', 'powerPlant', ...), by id. */
 export function modulesFor(slot: DesignModuleSlot): readonly ModuleInfo[] {
   return ask('modulesFor', [slot]);
+}
+
+/**
+ * modulesForSystem(system): the modules a ship system or design slot takes ('shield', 'ftl', 'weapon', 'weaponBay',
+ * 'turret', 'transporter', 'sensor', 'medic', or any DESIGN_MODULE_SLOTS name), by id.
+ */
+export function modulesForSystem(system: ModuleSystemName): readonly ModuleInfo[] {
+  return ask('modulesForSystem', [system]);
+}
+
+/**
+ * sampleSurface(design, part, rays): casts `rays` against part `part`'s surface, returning the nearest hit (point,
+ * normal, face index, distance) for each ray, or null when it misses.
+ */
+export function sampleSurface(d: Design, part: number, rays: readonly SurfaceRay[]): readonly (SurfaceHit | null)[] {
+  return ask('sampleSurface', [d, part, rays]);
 }
 
 /**

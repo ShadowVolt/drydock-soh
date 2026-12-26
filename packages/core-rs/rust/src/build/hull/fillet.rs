@@ -18,7 +18,7 @@ use crate::build::hull::fillet_trim::mm;
 use crate::build::hull::kernel::center;
 use crate::build::hull::arc::{arc_section, arc_tangents};
 use crate::build::hull::boolean::{BooleanMode, BooleanOptions, boolean_faces};
-use crate::build::hull::fillet_trim::{FilletOptions, FilletOptionsPaint, JoinCorner, Placement, SHUT_DEG, SquaredCorners, Station, TIP_MOVE_FT, Trimmed, corner_key, fillet_trim_by, fillet_trim_only, fillet_trims};
+use crate::build::hull::fillet_trim::{FilletOptions, FilletOptionsPaint, FilletRadius, JoinCorner, Placement, SHUT_DEG, SquaredCorners, Station, TIP_MOVE_FT, Trimmed, corner_key, fillet_trim_by, fillet_trim_only, fillet_trims};
 use crate::build::hull::frames::{AheadOfPlanePlane, ahead_of_plane, point_text as at};
 use crate::build::hull::hints::builds_hint;
 use crate::build::hull::kernel::{Corner, HullMesh, Poly, SNAP_FT, Tri, TriGrid, closest_on_tri, edge_uses, face_faults, faces_from_corners, mesh_faces, to_mesh, triangles_meet};
@@ -401,10 +401,11 @@ fn build_by(a: &Arc<Mesh>, b: &Arc<Mesh>, o: &FilletOptions, what: &str, try_rad
                 Ok(made) => {
                     // A corner left square beside fanned ones can be cut deeper than the square placement cuts it (the stations
                     // either side stand further apart): past PARTIAL_CUT_PCT the square placement's strip is the one kept.
+                    let radius = o.radius.fixed().unwrap_or(0.0);
                     let mut worst = 0.0;
                     for (j, strip) in t.joins.iter().zip(&made.strips) {
                         for c in j.corners.iter().filter(|c| !c.fanned) {
-                            worst = js_max(worst, percent_off(c, strip, o.radius));
+                            worst = js_max(worst, percent_off(c, strip, radius));
                         }
                     }
                     return Ok(if worst > PARTIAL_CUT_PCT { (square, sq) } else { (made, t) });
@@ -424,10 +425,11 @@ fn build_by(a: &Arc<Mesh>, b: &Arc<Mesh>, o: &FilletOptions, what: &str, try_rad
             NoStrip::Radius(_, p) => Some(p),
             NoStrip::Stop(e) => place_in(&SohError::from(e).message),
         };
+        let radius = o.radius.fixed().unwrap_or(0.0);
         let mut near: Option<(String, f64)> = None;
         for (key, p) in fanned {
             let d = place.map_or(f64::INFINITY, |w| distance(&p, &w));
-            if d <= js_max(SQUARE_REACH_RADII * o.radius, 0.15) && near.as_ref().is_none_or(|n| d < n.1) {
+            if d <= js_max(SQUARE_REACH_RADII * radius, 0.15) && near.as_ref().is_none_or(|n| d < n.1) {
                 near = Some((key, d));
             }
         }
@@ -488,12 +490,15 @@ fn build_by(a: &Arc<Mesh>, b: &Arc<Mesh>, o: &FilletOptions, what: &str, try_rad
 /// and `note` tells the user, naming a radius (0.8, 0.6 or 0.4 times this one) only when its strip has been built with
 /// round corners, else saying what to move. Those radii are tried only when a corner was cut, never inside another try.
 pub fn fillet_faces(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions, what: &str) -> Result<Filleted, Stop> {
+    let Some(radius) = opts.radius.fixed() else {
+        return Err(SohError::new("fillet: radius 'max' not yet implemented").into());
+    };
     let (made, trim) = match build(a, b, opts, what, true) {
         Ok(built) => built,
         Err(NoStrip::Stop(e)) => return Err(e),
         Err(NoStrip::Radius(kind, place)) => {
-            let tries = smaller(opts.radius);
-            let found = builds_hint(&tries, &mut |r| build(a, b, &FilletOptions { radius: *r, ..opts.clone() }, what, false).is_ok(), &mut tries.len());
+            let tries = smaller(radius);
+            let found = builds_hint(&tries, &mut |r| build(a, b, &FilletOptions { radius: FilletRadius::Fixed(*r), ..opts.clone() }, what, false).is_ok(), &mut tries.len());
             let list = listed(&tries);
             let named = found.map(|r| format!("{} ({} ft)", mm(r), to_fixed(r, 3)));
             let place = at(&place);
@@ -533,7 +538,7 @@ pub fn fillet_faces(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions, what: &s
                 .corners
                 .iter()
                 .filter(|c| !c.fanned)
-                .map(|c| JoinBuiltSquareCorner { at: c.at, percent_off: percent_off(c, &made.strips[i], opts.radius) })
+                .map(|c| JoinBuiltSquareCorner { at: c.at, percent_off: percent_off(c, &made.strips[i], radius) })
                 .filter(|c| c.percent_off > 100.0 * made.flats[i] + CUT_PCT)
                 .collect(),
         })
@@ -558,10 +563,9 @@ pub fn fillet_floor(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions, what: &s
     let u = boolean_faces(a, b, BooleanMode::Union, &BooleanOptions { what: Some(what.to_owned()), ..BooleanOptions::default() })?;
     let (pos, nrm) = (u.faces.shape.pos.view(), u.faces.nrm.view());
     let tris: Vec<Tri> = pos.tris().map(|t| t.map(|p| *p)).collect();
-    if !(opts.radius > 0.0) {
+    let Some(radius) = opts.radius.fixed().filter(|r| *r > 0.0) else {
         return Ok(FilletFloorResult { union: tris.len() as f64, strip: 0.0 });
-    }
-    let radius = opts.radius;
+    };
     // Each union triangle's facing (turned the way its corners' normals point) by its edges, and which shell it is of.
     type Key = [u64; 3];
     let pkey = |p: &Vec3| -> Key { p.map(|x| (x + 0.0).to_bits()) };
@@ -674,11 +678,11 @@ fn square_note(joins: &[JoinBuilt], a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletO
     let most = cut.iter().map(|c| c.percent_off).fold(f64::NEG_INFINITY, js_max);
     let count = if cut.len() == 1 { "one corner".to_owned() } else { format!("{} corners", cut.len()) };
     let head = format!("The fillet cuts {count} square, at {place}: round ones wouldn't join cleanly to the faces there. The cut is up to {}% of the radius off a round fillet.", to_fixed(most, 1));
-    let tries = smaller(opts.radius);
+    let tries = smaller(opts.radius.fixed().unwrap_or(0.0));
     let found = builds_hint(
         &tries,
         &mut |r| {
-            let o = FilletOptions { radius: *r, ..opts.clone() };
+            let o = FilletOptions { radius: FilletRadius::Fixed(*r), ..opts.clone() };
             fillet_trim_only(a, b, &o, what, Placement::Corners).is_ok_and(|t| blend(&t, &o, what, &ThinWays::default()).is_ok())
         },
         &mut tries.len(),

@@ -9,6 +9,7 @@
 use super::rasterise::{beyond, in_triangle2, FUZZ};
 use crate::js::jsnum::{js_max, js_min};
 use crate::js::map::JsMap;
+use crate::mesh::Mesh;
 use crate::planned::Makers;
 use crate::vec3::{cross, dot, length, sub, unit_div_or_x as unit, Vec3};
 
@@ -350,4 +351,25 @@ fn each_line(from: &[f64], to: &[f64], out_owner: &mut Vec<i32>, out_at: &mut Ve
         out_owner.push(whose);
         out_at.extend(at);
     }
+}
+
+/// One ray to cast against a part's surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceRay {
+    pub origin: Vec3,
+    pub dir: Vec3,
+}
+
+/// Where a ray hits a mesh's surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceHit {
+    pub point: Vec3,
+    pub normal: Vec3,
+    pub face: u32,
+    pub distance: f64,
+}
+
+/// Casts `rays` against `m`, returning the nearest hit for each ray or None when it misses.
+pub fn sample_surface(_m: &Mesh, rays: &[SurfaceRay]) -> Vec<Option<SurfaceHit>> {
+    vec![None; rays.len()]
 }

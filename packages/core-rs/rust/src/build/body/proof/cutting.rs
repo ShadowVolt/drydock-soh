@@ -151,7 +151,7 @@ fn click(b: &BodyDrawing, p: u32, q: u32, share: f64) -> Vec3 {
 /// A line over the area of these places, seen from straight above its middle.
 fn drawn(b: &BodyDrawing, over: u32, clicks: &[Vec3]) -> KnifeLine {
     let s = ok(Surface::of(&net(b), over));
-    KnifeLine { points: clicks.to_vec(), from: KnifeView::Along(scale(&s.normal([0.5; 2]), -1.0)) }
+    KnifeLine { points: clicks.to_vec(), from: KnifeView::Along(scale(&s.normal([0.5; 2]), -1.0)), project: false }
 }
 
 // The areas of `smooth_hull` between its rings of eight points: number `8 i + k` has the places 8 i + k, 8 i + k + 1 and the two above them.
@@ -274,7 +274,7 @@ fn the_knife_leaves_no_triangles_on_a_bent_area() {
 fn a_hatch_with_square_corners_is_four_corners_and_what_lies_round_them() {
     let b = box_of([0.0; 3], [8.0, 6.0, 3.0]);
     let top = |x: f64, y: f64| [x, y, 3.0];
-    let line = |l: &[Vec3]| KnifeLine { points: l.to_vec(), from: KnifeView::Along([0.0, 0.0, -1.0]) };
+    let line = |l: &[Vec3]| KnifeLine { points: l.to_vec(), from: KnifeView::Along([0.0, 0.0, -1.0]), project: false };
     let x = ok(cut_by_knife(&b, &[line(&[top(3.0, 2.0), top(5.0, 2.0), top(5.0, 4.0), top(3.0, 4.0), top(3.0, 2.0)])], None));
     let pieces = &x.went.areas[&area_of(&b, 1)];
     assert_eq!((pieces.len(), x.to.areas.len(), x.to.points.len()), (5, 10, 12));
