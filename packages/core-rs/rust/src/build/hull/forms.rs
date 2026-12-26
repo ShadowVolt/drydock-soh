@@ -154,7 +154,8 @@ impl Op for AddForm {
         let d = before.design();
         let made = clear_build(&self.shape)?;
         let faces = if is_window {
-            crate::interior::canopy::apply_glass_opacity(&made.mesh.faces, None)?
+            let base = if self.opts.flat_color == Some(false) { made.mesh.faces } else { all_plain(&made.mesh.faces) };
+            crate::interior::canopy::apply_glass_opacity(&base, None)?
         } else {
             match ty {
                 _ if self.opts.flat_color == Some(true) => all_plain(&made.mesh.faces),
