@@ -14,7 +14,8 @@ import { button, Check, field, lengthText, TypedField } from '../../interior/fie
 import type { InteriorPanel } from '../../interior/deps';
 import { el, setText, syncChildren } from '../../systems/dom';
 import { parseLength } from '../../units';
-import { reportRefusal, type WorkspaceContext } from '../../workspaces';
+import { commitEditsOrReport, reportRefusal, type WorkspaceContext } from '../../workspaces';
+import { rowOf } from '../../view/part-rows';
 import { ACROSS_UP, ALONG, keptHalf, LEAST_FT, sizeOf, toShip } from './form-shape';
 import { formTools, type FormTools } from './form-pane';
 import type { FormChange } from './form-state';
@@ -38,6 +39,7 @@ export class FormCard implements InteriorPanel {
   readonly element = el('div', 'form-card');
   private readonly name: TypedField<number>;
   private readonly open: HTMLButtonElement;
+  private readonly makeWindow: HTMLButtonElement;
   private readonly byHand = el('div', 'form-buttons');
   private readonly cutsRow = el('div', 'form-buttons');
   private readonly cutsLabel = el('span', 'form-dim');
@@ -68,6 +70,8 @@ export class FormCard implements InteriorPanel {
     };
     this.name = new TypedField<number>({ take: (text, part) => (void this.rename(part, text), null) });
     this.open = tipped(button(t.card.open, () => tools.open()), t.card.openTip);
+    this.makeWindow = tipped(button(t.card.makeWindow, () => void this.toWindow()), t.card.makeWindowTip);
+    this.makeWindow.dataset.makeWindow = '';
     this.byHand.append(el('span', '', t.card.byHand), tipped(button(t.card.redraw, () => void acts.redraw()), t.card.redrawTip));
     const clearCuts = tipped(button(t.card.clearCuts, () => void acts.clearCuts()), t.card.clearCutsTip);
     clearCuts.dataset.clearCuts = '';
@@ -104,7 +108,7 @@ export class FormCard implements InteriorPanel {
     this.numbers.append(buttons, el('div', 'form-sub', t.card.all), head, this.list);
 
     const opens = el('div', 'form-buttons');
-    opens.append(this.open);
+    opens.append(this.open, this.makeWindow);
     this.element.append(field(t.card.name, this.name.element), opens, this.byHand, this.cutsRow, this.stands, this.smooth.element, this.alike.element, this.bothSides.element, this.strayed, field(t.card.ends, ends, t.card.endsTip), el('div', 'form-sub', t.card.section), this.numbers);
     this.element.firstElementChild?.classList.add('form-name');
     this.offs.push(state.onChange((what) => this.changed(what)), tools.onChange(() => this.later()), ctx.view.onUnits(() => this.later()));
@@ -134,6 +138,12 @@ export class FormCard implements InteriorPanel {
     else queueMicrotask(run);
   }
 
+  private async toWindow(): Promise<void> {
+    const part = this.tools.state.part;
+    if (part === null) return;
+    await commitEditsOrReport(this.ctx.session.host, TEXT.interior.link.label.add.canopy, [api.makeWindowFromPart(part)], this.ctx.status);
+  }
+
   // ------------------------------------------------------------------ what it shows
 
   private draw(): void {
@@ -151,6 +161,8 @@ export class FormCard implements InteriorPanel {
     this.name.show(Object.hasOwn(names, String(part)) ? names[String(part)]! : '', part);
     this.name.input.placeholder = state.name;
     this.open.hidden = this.tools.shown;
+    const partRow = rowOf(this.ctx.session.host.design, part);
+    this.makeWindow.hidden = !partRow || (partRow.typeName !== 'Hull' && partRow.typeName !== 'Mesh');
     this.byHand.hidden = state.state !== 'byHand';
     // Not worked out anew at every move of a drag.
     if (!state.isAhead) {

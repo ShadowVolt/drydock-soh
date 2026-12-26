@@ -8,7 +8,9 @@ import { isFound, roomRefOf, type Doorway } from '../../shared/interior-protocol
 import { col, dot, facing, outlineOf, toward, type OutlineShape } from '../../shared/joint-math';
 import { TEXT } from '../../shared/text';
 import { makeLibrary, readPropLibrary } from '../props/prop-panel';
-import { partRows } from '../view/part-rows';
+import { ownBox, partRows } from '../view/part-rows';
+import { formTools } from '../model/form/form-pane';
+import { newShape } from '../model/form/form-shape';
 import { commitEditsOrReport, reportRefusal } from '../workspaces';
 import type { InteriorDeps, Mods, Px } from './deps';
 import { el, setText } from '../systems/dom';
@@ -132,6 +134,7 @@ export class LinkTool implements InteriorTool {
   }, T.lineUpTip);
   private readonly use = button(T.useIt, () => void this.make(this.aim.now), 'primary');
   private readonly useWindow = button(T.useWindow, () => void this.makeWindowFromPicked(), 'primary');
+  private readonly loftCanopy = button(T.loftCanopy, () => void this.loftNewCanopy());
   private readonly canopyOpacityInput = el('input');
   private readonly canopyOpacityText = el('span', 'unit');
   private readonly canopyOpacityRow: HTMLElement;
@@ -217,7 +220,7 @@ export class LinkTool implements InteriorTool {
       this.height,
       ...(win ? [this.canopyOpacityRow, this.canopyCutHull, this.canopyKeepSource, this.canopyRoom] : [this.line]),
       ...(door ? [this.use] : []),
-      ...(win ? [this.useWindow] : []),
+      ...(win ? [this.useWindow, this.loftCanopy] : []),
       this.lines,
     );
     this.offPicked = d.ctx.selection.onChange(() => {
@@ -392,6 +395,33 @@ export class LinkTool implements InteriorTool {
     this.show();
   }
 
+  private async loftNewCanopy(): Promise<void> {
+    const { design } = this.d.host();
+    const chosenRoom = this.canopyRoomVal !== '' ? this.canopyRoomVal : null;
+    const rooms = this.d.state.view?.rooms ?? [];
+    const roomRow = chosenRoom ? rooms.find((r) => r.id === chosenRoom) : rooms.find((r) => r.id === this.d.state.rooms[0]);
+    let at: api.Vec3 = [...this.d.host().cursor];
+    if (roomRow) {
+      const b = roomRow.parts.map((id) => ownBox(design, id)).find((x) => x !== null && x !== undefined);
+      if (b) at = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2] - 1];
+    }
+    const shape = newShape('roundedBox', 'y', at);
+    const added = await commitEditsOrReport(this.d.host(), T.label.add.canopy, [api.addForm(shape, { type: 'Window' })], this.d.ctx.status);
+    if (this.over || !added) return;
+    const id = added.ids?.added?.[0];
+    if (id === undefined) return;
+    const room = chosenRoom !== null && !isFound(chosenRoom) ? roomRefOf(chosenRoom) : undefined;
+    await commitEditsOrReport(
+      this.d.host(),
+      T.label.add.canopy,
+      [api.setCanopyWindow(id, { opacity: this.canopyOpacityVal, cutHull: this.canopyCutHullVal, ...(room !== undefined ? { room } : {}) })],
+      this.d.ctx.status,
+    );
+    if (this.over) return;
+    this.d.ctx.selection.set([id]);
+    formTools(this.d.ctx).open();
+  }
+
   private show(): void {
     if (this.kind === 'window') {
       this.windows.show(this.windowOf);
@@ -407,6 +437,8 @@ export class LinkTool implements InteriorTool {
       shown(this.canopyKeepSource, !wall);
       shown(this.canopyRoom, !wall);
       shown(this.useWindow, !wall);
+      shown(this.loftCanopy, !wall);
+      this.loftCanopy.title = T.loftCanopyTip;
       if (!wall) {
         const pct = Math.round(this.canopyOpacityVal * 100);
         this.canopyOpacityInput.value = String(pct);

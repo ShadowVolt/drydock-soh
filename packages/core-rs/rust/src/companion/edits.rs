@@ -19,7 +19,7 @@ use crate::companion::drop::{drop_placed_parts, drop_prop_parts, drop_room_parts
 use crate::companion::*;
 use crate::format::design::Design;
 use crate::format::errors::SohError;
-use crate::format::part_types::{HULL, MESH};
+use crate::format::part_types::{HULL, MESH, WINDOW};
 use crate::format::parts::{part_family, Family, PartId};
 use crate::js::jsnum::to_js_string;
 use crate::js::jsstr::cmp_utf16_units;
@@ -262,8 +262,8 @@ fn set_reference(c: &Arc<Companion>, p: &ReferencePlane) -> Arc<Companion> {
 
 /// Live symmetry on or off, for a Hull or Mesh part or for the walls of a room that has a net, whose record both sides are kept in; on a linked copy, on every member of its group, each with the plane moved to the member's place.
 fn set_live_symmetry(c: &Arc<Companion>, d: &Design, part: PartId, sym: Option<&LiveSymmetry>) -> Result<Arc<Companion>, SohError> {
-    if sym.is_some() && !d.parts.held(part).is_some_and(|p| matches!(p.ty, HULL | MESH) || crate::interior::body_room::has_net(c, part)) {
-        return refused(format!("there is no Hull or Mesh part {part} to keep symmetric"));
+    if sym.is_some() && !d.parts.held(part).is_some_and(|p| matches!(p.ty, HULL | MESH | WINDOW) || crate::interior::body_room::has_net(c, part)) {
+        return refused(format!("there is no Hull, Mesh, or Window part {part} to keep symmetric"));
     }
     let sym = sym.map(|s| LiveSymmetry { at: s.at + 0.0, ..*s });
     let next = if group_key_of(&c.links, part).is_some() { group_symmetry(&c.symmetry, &c.links, part, sym.as_ref())?.filter(|g| *g != *c.symmetry) } else { with_key(&c.symmetry, part, sym) };

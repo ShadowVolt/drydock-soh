@@ -132,36 +132,46 @@ impl Op for AddForm {
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
         const WHAT: &str = "can't make a new form";
-        let ty = match self.opts.ty.as_deref() {
-            None => HullPartOptionsType::Hull,
-            Some(t) => match HullPartOptionsType::from_name(t) {
-                Some(t) => t,
-                None => return no(WHAT, format!("its type is 'Hull' or 'Mesh', not \"{t}\"")),
-            },
+        let is_window = self.opts.ty.as_deref() == Some("Window");
+        let ty = if is_window {
+            HullPartOptionsType::Mesh
+        } else {
+            match self.opts.ty.as_deref() {
+                None => HullPartOptionsType::Hull,
+                Some(t) => match HullPartOptionsType::from_name(t) {
+                    Some(t) => t,
+                    None => return no(WHAT, format!("its type is 'Hull', 'Mesh' or 'Window', not \"{t}\"")),
+                },
+            }
         };
+        let ty_name = if is_window { "Window" } else { ty.name() };
         if self.opts.both_sides == Some(true) {
-            let alone = object([("type", text(ty.name())), ("group", self.opts.group.as_deref().map_or(Value::Undef, text)), ("flatColor", self.opts.flat_color.map_or(Value::Undef, Value::Bool))]);
+            let alone = object([("type", text(ty_name)), ("group", self.opts.group.as_deref().map_or(Value::Undef, text)), ("flatColor", self.opts.flat_color.map_or(Value::Undef, Value::Bool))]);
             let done = done_of(before, vec![edit("addForm", vec![shape_value(&self.shape), alone])])?;
             let Some(id) = done.told.ids.as_ref().and_then(|ids| ids.added.first().copied()) else { return no(WHAT, "it came out without a number") };
             return Ok(made_of(put_on_both_sides(done, id)?));
         }
         let d = before.design();
         let made = clear_build(&self.shape)?;
-        let faces = match ty {
-            _ if self.opts.flat_color == Some(true) => all_plain(&made.mesh.faces),
-            HullPartOptionsType::Hull if self.opts.flat_color == Some(false) => on_hull_material(d, &made.mesh.faces),
-            HullPartOptionsType::Hull => all_plain(&made.mesh.faces),
-            _ => made.mesh.faces,
+        let faces = if is_window {
+            crate::interior::canopy::apply_glass_opacity(&made.mesh.faces, None)?
+        } else {
+            match ty {
+                _ if self.opts.flat_color == Some(true) => all_plain(&made.mesh.faces),
+                HullPartOptionsType::Hull if self.opts.flat_color == Some(false) => on_hull_material(d, &made.mesh.faces),
+                HullPartOptionsType::Hull => all_plain(&made.mesh.faces),
+                _ => made.mesh.faces,
+            }
         };
         let notes = open_end(self.shape.ends).map(|at| format!("the form is open at {at}: cuts, slices and plates need a closed one"));
-        new_form(before, ty, faces, self.opts.group.clone(), self.shape.clone(), notes.into_iter().collect())
+        new_form(before, ty_name, faces, self.opts.group.clone(), self.shape.clone(), notes.into_iter().collect())
     }
 }
 
 /// `faces` as a new part that keeps its sections.
-fn new_form<'a>(before: &State, ty: HullPartOptionsType, faces: Arc<Mesh>, group: Option<String>, shape: FormDrawing, notes: Vec<String>) -> Result<Made<'a>, SohError> {
+fn new_form<'a>(before: &State, ty_name: &str, faces: Arc<Mesh>, group: Option<String>, shape: FormDrawing, notes: Vec<String>) -> Result<Made<'a>, SohError> {
     let d = before.design();
-    let part = new_part(d, &TypeOrName::Name(ty.name().into()), &PartGeometry::Faces { faces }, None, &NewPartOptions { group, operator: None })?;
+    let part = new_part(d, &TypeOrName::Name(ty_name.into()), &PartGeometry::Faces { faces }, None, &NewPartOptions { group, operator: None })?;
     let (design, told) = add_part(d, &part)?;
     let id = told.ids.as_ref().and_then(|ids| ids.added.first().copied());
     Ok(made(before, design, told, notes, vec![]).recording(move |c, _| match id {
@@ -531,7 +541,7 @@ pub(super) fn loft_as_form<'a>(spec: &SectionLoftSpec, opts: &HullPartOptions, b
             HullPartOptionsType::Hull => all_plain(&faces),
             _ => faces,
         };
-        return new_form(before, ty, faces, opts.group.clone(), shape, open_notes(spec.common.caps)).map(Some);
+        return new_form(before, ty.name(), faces, opts.group.clone(), shape, open_notes(spec.common.caps)).map(Some);
     };
     let Some(Drawing::Form(old)) = drawing_of(before.companion(), part).map(|x| x.here()) else { return Ok(None) };
     if section_loft(spec).is_err() {
