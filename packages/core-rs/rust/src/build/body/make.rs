@@ -34,7 +34,7 @@ use crate::build::hull::steps::{play_on, Owner};
 use crate::build::hull::symmetry::{checked, SymmetrySpec};
 use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
 use crate::build::tiles_kept::tiled_faces;
-use crate::companion::body::{BodyDrawing, BodyLine, BodyStep, Print};
+use crate::companion::body::{BodyDrawing, BodyLine, BodyPrimitive, BodyStep, PrimitiveKind, Print};
 use crate::companion::drawings::{drawing_of, with_drawing, with_stands_on, write_drawing, Drawing, StandsOn};
 use crate::companion::surface_sheets::{move_sheets, SheetMove};
 use crate::companion::types::LiveSymmetry;
@@ -51,11 +51,12 @@ use crate::interior::given::bag;
 use crate::interior::kept::{Kept, MeshKept};
 use crate::js::jsmath::sin;
 use crate::mesh::Mesh;
+use crate::model::args::FromValue;
 use crate::model::change::{merge_changes, ChangeEvent};
 use crate::model::commands::{add_part, replace_geometry, ReplaceGeometryOpts};
 use crate::model::edit::{Cx, Made, Op, State};
 use crate::model::hull_motion::HullMotion;
-use crate::model::mat4::{apply_point, invert_affine, multiply};
+use crate::model::mat4::{apply_point, identity, invert_affine, multiply, rotation, Mat4};
 use crate::planned::Makers;
 use crate::vec3::{add, add_scaled, distance, distance2_to_segment, dot, length, lerp, newell, scale, sub, unit_recip_or_zero as unit, Vec2, Vec3};
 use crate::wire::Value;
@@ -66,7 +67,243 @@ use std::sync::Arc;
 
 /// Adds the edits this file brings.
 pub fn register(makers: &mut Makers) {
-    makers.own("addBody", |a, _| Ok(Arc::new(AddBody { shape: a.typed(0, "addBody: shape")?, opts: a.typed_or_default(1, "addBody: opts")? })));
+    makers.own("addBody", |a, _| {
+        let v0 = a.value(0)?.unwrap_or(Value::Null);
+        let v1 = a.value(1)?;
+        let (shape, opts_val) = read_add_body_args(&v0, v1.as_ref())?;
+        let opts: NewBodyOpts = match opts_val {
+            Some(v) => NewBodyOpts::from_value(&v, "addBody: opts")?,
+            None => NewBodyOpts::default(),
+        };
+        Ok(Arc::new(AddBody { shape, opts }))
+    });
+    makers.own("setPrimitive", |a, _| {
+        Ok(Arc::new(SetPrimitive {
+            part: a.id(0)?,
+            primitive: a.typed(1, "setPrimitive: primitive")?,
+        }))
+    });
+}
+
+/// The rotation that maps local +Z onto `axis` (right-handed, matches add-shapes.ts `turnTo`).
+pub(crate) fn turn_to_axis(axis: Axis) -> Mat4 {
+    match axis {
+        Axis::X => rotation(&[0.0, 1.0, 0.0], 90.0).unwrap(),
+        Axis::Y => rotation(&[1.0, 0.0, 0.0], -90.0).unwrap(),
+        Axis::Z => identity(),
+    }
+}
+
+/// Canonicalizes a `BodyPrimitive` so only fields meaningful to its kind are kept.
+fn canonical_primitive(p: &BodyPrimitive, default_axis: Axis) -> BodyPrimitive {
+    let empty = BodyPrimitive {
+        kind: p.kind,
+        size_ft: None,
+        radius_ft: None,
+        height_ft: None,
+        ring_radius_ft: None,
+        tube_radius_ft: None,
+        sides: None,
+        axis: None,
+        slope: None,
+    };
+    let axis = Some(p.axis.unwrap_or(default_axis));
+    match p.kind {
+        PrimitiveKind::Box => BodyPrimitive { size_ft: p.size_ft, ..empty },
+        PrimitiveKind::Wedge => BodyPrimitive { size_ft: p.size_ft, axis, slope: p.slope, ..empty },
+        PrimitiveKind::Cylinder | PrimitiveKind::Cone | PrimitiveKind::Capsule => {
+            BodyPrimitive { radius_ft: p.radius_ft, height_ft: p.height_ft, sides: p.sides, axis, ..empty }
+        }
+        PrimitiveKind::Sphere => BodyPrimitive { radius_ft: p.radius_ft, sides: p.sides, axis, ..empty },
+        PrimitiveKind::Torus => {
+            BodyPrimitive { ring_radius_ft: p.ring_radius_ft, tube_radius_ft: p.tube_radius_ft, sides: p.sides, axis, ..empty }
+        }
+    }
+}
+
+/// Builds a centered-at-origin `BodyDrawing` net (about local +Z) from a `BodyPrimitive`.
+pub fn build_primitive_body(prim: &BodyPrimitive) -> Result<BodyDrawing, SohError> {
+    let p_val = |v: Vec3| Value::List(v.into_iter().map(Value::Num).collect());
+    let opt_sides = |s: Option<u32>| s.map_or(Value::Null, |n| Value::Num(f64::from(n)));
+    let need = |v: Option<f64>, name: &str| v.ok_or_else(|| SohError::new(format!("{} needs {name}", prim.kind.name())));
+    let (kind, args): (&str, Vec<Value>) = match prim.kind {
+        PrimitiveKind::Box => {
+            let s = prim.size_ft.ok_or_else(|| SohError::new("box needs sizeFt"))?;
+            ("box", vec![p_val([-s[0] / 2.0, -s[1] / 2.0, -s[2] / 2.0]), p_val([s[0] / 2.0, s[1] / 2.0, s[2] / 2.0])])
+        }
+        PrimitiveKind::Wedge => {
+            let s = prim.size_ft.ok_or_else(|| SohError::new("wedge needs sizeFt"))?;
+            let slope = prim.slope.ok_or_else(|| SohError::new("wedge needs slope ('x+', 'x-', 'y+', or 'y-')"))?;
+            ("wedge", vec![p_val([-s[0] / 2.0, -s[1] / 2.0, -s[2] / 2.0]), p_val([s[0] / 2.0, s[1] / 2.0, s[2] / 2.0]), Value::Str(slope.name().to_owned())])
+        }
+        PrimitiveKind::Cylinder | PrimitiveKind::Cone | PrimitiveKind::Capsule => {
+            let r = need(prim.radius_ft, "radiusFt")?;
+            let h = need(prim.height_ft, "heightFt")?;
+            let k = match prim.kind {
+                PrimitiveKind::Cylinder => "cylinder",
+                PrimitiveKind::Cone => "cone",
+                _ => "capsule",
+            };
+            (k, vec![p_val([0.0, 0.0, -h / 2.0]), Value::Num(r), Value::Num(h), opt_sides(prim.sides)])
+        }
+        PrimitiveKind::Sphere => {
+            let r = need(prim.radius_ft, "radiusFt")?;
+            ("sphere", vec![p_val([0.0, 0.0, 0.0]), Value::Num(r), opt_sides(prim.sides)])
+        }
+        PrimitiveKind::Torus => {
+            let big_r = need(prim.ring_radius_ft, "ringRadiusFt")?;
+            let r = need(prim.tube_radius_ft, "tubeRadiusFt")?;
+            ("torus", vec![p_val([0.0, 0.0, 0.0]), Value::Num(big_r), Value::Num(r), opt_sides(prim.sides)])
+        }
+    };
+    let mut b = super::shapes::shape_body(kind, &args)?;
+    b.primitive = Some(canonical_primitive(prim, Axis::Z));
+    Ok(b)
+}
+
+/// Parses `addBody(shape, opts?)`, accepting a `{ primitive, frame? }` shorthand on either `shape` or `opts`.
+fn read_add_body_args(v0: &Value, v1: Option<&Value>) -> Result<(BodyDrawing, Option<Value>), SohError> {
+    let mut opts_out = v1.filter(|v| !matches!(v, Value::Undef | Value::Null)).cloned();
+    // Shorthand in arg 0: { primitive, frame? } without raw net fields.
+    if let Value::Obj(m) = v0 {
+        if m.get("points").is_none() {
+            if let Some(pv) = m.get("primitive") {
+                let prim = crate::companion::body::read_primitive(pv, "addBody: primitive")?;
+                let mut b = build_primitive_body(&prim)?;
+                if let Some(fv) = m.get("frame") {
+                    let frame = Mat4::from_value(fv, "addBody: frame")?;
+                    crate::model::commands::check_matrix(&frame)?;
+                    b.frame = frame;
+                } else if let Some(axis) = prim.axis.filter(|_| prim.kind != PrimitiveKind::Box) {
+                    b.frame = turn_to_axis(axis);
+                }
+                return Ok((b, opts_out));
+            }
+        }
+    }
+    // Shorthand in arg 1: opts.primitive when raw net is omitted.
+    if matches!(v0, Value::Null | Value::Undef) {
+        if let Some(Value::Obj(m1)) = v1 {
+            if let Some(pv) = m1.get("primitive") {
+                let prim = crate::companion::body::read_primitive(pv, "addBody: primitive")?;
+                let mut b = build_primitive_body(&prim)?;
+                if let Some(axis) = prim.axis.filter(|_| prim.kind != PrimitiveKind::Box) {
+                    b.frame = turn_to_axis(axis);
+                }
+                let mut rest = crate::js::json::Map::new();
+                for (k, v) in m1.iter().filter(|(k, _)| *k != "primitive") {
+                    rest.insert_key(k.clone(), v.clone());
+                }
+                opts_out = Some(Value::Obj(rest));
+                return Ok((b, opts_out));
+            }
+        }
+    }
+    Ok((BodyDrawing::from_value(v0, "addBody: shape")?, opts_out))
+}
+
+/// Rebuilds a parametric primitive's `BodyDrawing` net in place, preserving its frame and steps.
+#[derive(Clone)]
+pub struct SetPrimitive {
+    pub part: PartId,
+    pub primitive: BodyPrimitive,
+}
+
+impl Op for SetPrimitive {
+    fn label(&self) -> String {
+        "Set primitive".to_owned()
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        let part = self.part;
+        let what = format!("can't set primitive on part {part}");
+        let err = |e: SohError| SohError { message: format!("{what}: {}", e.message), ..e };
+        let Some(old_of) = drawing_of(before.companion(), part) else {
+            return Err(SohError::new(format!("{what}: it is not a parametric primitive")));
+        };
+        let Some(old) = old_of.body() else {
+            return Err(SohError::new(format!("{what}: it is not a parametric primitive")));
+        };
+        let Some(old_prim) = old.primitive.clone() else {
+            return Err(SohError::new(format!("{what}: it is not a parametric primitive")));
+        };
+        let old_axis = old_prim.axis.unwrap_or(Axis::Z);
+        let new_axis = if self.primitive.kind == PrimitiveKind::Box { Axis::Z } else { self.primitive.axis.unwrap_or(old_axis) };
+        let prim = canonical_primitive(&self.primitive, new_axis);
+        let new_frame = if self.primitive.kind == PrimitiveKind::Box || old_axis == new_axis {
+            old.frame
+        } else {
+            let rel = multiply(&turn_to_axis(new_axis), &invert_affine(&turn_to_axis(old_axis)).map_err(err)?);
+            multiply(&old.frame, &rel)
+        };
+        let mut new_body = build_primitive_body(&prim).map_err(err)?;
+        new_body.frame = new_frame;
+        new_body.steps = old.steps.clone();
+        new_body.primitive = Some(prim);
+        let here_old = placed(&old).map_err(err)?;
+        let here_new = placed(&new_body).map_err(err)?;
+        let was_skin = skin(&here_old).map_err(err)?.faces;
+        let now_skin = skin(&here_new).map_err(err)?.faces;
+        let old_frame = old.frame;
+        let shape = Arc::new(new_body);
+        let record = move |c: Arc<Companion>, steps: Vec<BodyStep>| -> Result<Arc<Companion>, SohError> {
+            let of = drawing_of(&c, part);
+            let (holder, frame) = match &of {
+                Some(x) if x.part != part => (x.part, match &*x.drawing {
+                    Drawing::Body(b) if shape.frame == old_frame => b.frame,
+                    _ => multiply(&invert_affine(&x.matrix)?, &shape.frame),
+                }),
+                _ => (part, shape.frame),
+            };
+            with_drawing(&c, holder, Some(Drawing::Body(BodyDrawing { frame, steps, print: Print::Made, shaped: None, ..(*shape).clone() })))
+        };
+        let tool_shape = new_body_clone(&old_frame, &new_frame, &old.steps, &now_skin, &was_skin, part);
+        let tool = |s: &State| -> Result<(Made<'static>, (Vec<BodyStep>, Vec<bool>)), SohError> {
+            let d = s.design();
+            let Some(whole) = d.parts.held(part).and_then(|p| part_faces(p)) else {
+                return Err(SohError::new(format!("part {part} has no faces")));
+            };
+            let fresh = like(d, whole, &tool_shape.now_skin);
+            check_grown(d, tris(whole), tris(&fresh), "", "the change").map_err(bare)?;
+            let (design, told) = replace_geometry(d, part, &fresh, &ReplaceGeometryOpts::default())?;
+            let owners = [
+                Owner { frame: &tool_shape.old_frame, half: false, skin: &tool_shape.was_skin },
+                Owner { frame: &tool_shape.new_frame, half: false, skin: &tool_shape.now_skin },
+            ];
+            let played = play_on(State::new(design, s.companion().clone()), part, whole, &[], &tool_shape.steps, owners, true)?;
+            let told = left_out(told, part, played.notes);
+            Ok((Made::new(played.state.design().clone(), told).moving(vec![HullMotion::Reseat { part, points: None }]), (played.steps, played.fits)))
+        };
+        let with_doors = record.clone();
+        if let Some(made) = with_walls_whole_then(before, &[part], &tool, move |c, (steps, _)| with_doors(c, steps))? {
+            return Ok(made);
+        }
+        let (made, (steps, fits)) = tool(before)?;
+        Ok(made.recording(move |c, d| {
+            let c = record(c, steps)?;
+            keep_state(d, &c, part, fits);
+            Ok(c)
+        }))
+    }
+}
+
+struct RebuildArgs<'a> {
+    old_frame: &'a crate::model::mat4::Mat4,
+    new_frame: &'a crate::model::mat4::Mat4,
+    steps: &'a [BodyStep],
+    now_skin: &'a Arc<Mesh>,
+    was_skin: &'a Arc<Mesh>,
+}
+
+fn new_body_clone<'a>(
+    old_frame: &'a crate::model::mat4::Mat4,
+    new_frame: &'a crate::model::mat4::Mat4,
+    steps: &'a [BodyStep],
+    now_skin: &'a Arc<Mesh>,
+    was_skin: &'a Arc<Mesh>,
+    _part: PartId,
+) -> RebuildArgs<'a> {
+    RebuildArgs { old_frame, new_frame, steps, now_skin, was_skin }
 }
 
 // ------------------------------------------------------------------ made
@@ -736,7 +973,7 @@ fn again<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, by_
             }),
             _ => (part, shape.frame),
         };
-        let c = with_drawing(&c, holder, Some(Drawing::Body(BodyDrawing { frame, steps, print: Print::Made, shaped: None, ..(*shape).clone() })))?;
+        let c = with_drawing(&c, holder, Some(Drawing::Body(BodyDrawing { frame, steps, print: Print::Made, shaped: None, primitive: None, ..(*shape).clone() })))?;
         match on {
             Some(on) if c.drawings.as_ref().is_none_or(|x| !x.stands_on.contains_key(&part)) => with_stands_on(&c, part, Some(StandsOn::Form(on))),
             _ => Ok(c),
@@ -917,5 +1154,170 @@ fn said_of(op: &str) -> &'static str {
         "joinParts" => "Join",
         "separateParts" => "Separate",
         _ => "Bridge",
+    }
+}
+
+#[cfg(test)]
+mod primitive_tests {
+    use super::*;
+    use crate::build::body::shapes::shape_body;
+    use crate::build::shapes::WedgeSlope;
+    use crate::companion::body::{BodyPrimitive, PrimitiveKind};
+    use crate::companion::text::{read_companion, write_companion};
+    use crate::model::change::Who;
+    use crate::model::document::DesignDocument;
+    use crate::model::edit::{Budget, Command, Edit};
+    use crate::model::mat4::{rotation, scaling, translation};
+    use crate::model::op_table::Side;
+    use crate::model::testing::design;
+
+    fn run_op(d: &mut DesignDocument, op: &str, args: Vec<Value>) -> Arc<crate::model::change::ChangeEvent> {
+        let mut m = crate::js::json::Map::new();
+        m.insert("op".to_owned(), Value::Str(op.to_owned()));
+        m.insert("args".to_owned(), Value::List(args));
+        let cmd = Command::one(Edit::read(Value::Obj(m), Side::Design, &mut Budget::default()).unwrap());
+        d.apply(&cmd, Who::USER, &mut Cx::default()).unwrap().event
+    }
+
+    fn prim_val(p: &BodyPrimitive) -> Value {
+        crate::companion::body::write_primitive(p)
+    }
+
+    fn mat_val(m: &crate::model::mat4::Mat4) -> Value {
+        Value::List(m.iter().copied().map(Value::Num).collect())
+    }
+
+    fn empty_doc() -> DesignDocument {
+        DesignDocument::new(design(vec![]), None).unwrap()
+    }
+
+    fn base_prim(kind: PrimitiveKind) -> BodyPrimitive {
+        BodyPrimitive {
+            kind,
+            size_ft: None,
+            radius_ft: None,
+            height_ft: None,
+            ring_radius_ft: None,
+            tube_radius_ft: None,
+            sides: None,
+            axis: None,
+            slope: None,
+        }
+    }
+
+    #[test]
+    fn primitive_shape_body_round_trips_json_and_add_body_shorthand() {
+        let cyl = shape_body("cylinder", &[Value::List(vec![Value::Num(0.0); 3]), Value::Num(2.0), Value::Num(6.0)]).unwrap();
+        assert_eq!(cyl.primitive.as_ref().unwrap().kind, PrimitiveKind::Cylinder);
+        assert_eq!(cyl.primitive.as_ref().unwrap().radius_ft, Some(2.0));
+        assert_eq!(cyl.primitive.as_ref().unwrap().height_ft, Some(6.0));
+        assert_eq!(cyl.primitive.as_ref().unwrap().axis, Some(Axis::Z));
+
+        let mut d = empty_doc();
+        let mut shorthand = crate::js::json::Map::new();
+        shorthand.insert("primitive".to_owned(), prim_val(&BodyPrimitive { radius_ft: Some(2.0), height_ft: Some(6.0), axis: Some(Axis::Z), ..base_prim(PrimitiveKind::Cylinder) }));
+        run_op(&mut d, "addBody", vec![Value::Obj(shorthand)]);
+        let b = drawing_of(d.companion(), PartId(1)).unwrap().body().unwrap();
+        assert_eq!(b.primitive.as_ref().unwrap().kind, PrimitiveKind::Cylinder);
+        let saved = write_companion(d.companion()).unwrap();
+        assert!(saved.contains("\"primitive\""));
+        let reloaded = read_companion(&saved).unwrap();
+        assert_eq!(drawing_of(&reloaded, PartId(1)).unwrap().body().unwrap().primitive, b.primitive);
+    }
+
+    #[test]
+    fn primitive_sides_supported_for_sphere_capsule_torus() {
+        let sp = shape_body("sphere", &[Value::List(vec![Value::Num(0.0); 3]), Value::Num(2.0), Value::Num(8.0)]).unwrap();
+        assert!(sp.plain_lines && sp.lines.iter().all(|l| l.straight));
+        assert_eq!(sp.primitive.as_ref().unwrap().sides, Some(8));
+        assert!(skin(&sp).is_ok());
+
+        let cap = shape_body("capsule", &[Value::List(vec![Value::Num(0.0); 3]), Value::Num(1.0), Value::Num(4.0), Value::Num(8.0)]).unwrap();
+        assert!(cap.plain_lines && cap.lines.iter().all(|l| l.straight));
+        assert_eq!(cap.primitive.as_ref().unwrap().sides, Some(8));
+        assert!(skin(&cap).is_ok());
+
+        let tor = shape_body("torus", &[Value::List(vec![Value::Num(0.0); 3]), Value::Num(3.0), Value::Num(1.0), Value::Num(8.0)]).unwrap();
+        assert!(tor.plain_lines && tor.lines.iter().all(|l| l.straight));
+        assert_eq!(tor.primitive.as_ref().unwrap().sides, Some(8));
+        assert!(skin(&tor).is_ok());
+    }
+
+    #[test]
+    fn primitive_transform_preserves_recipe_and_set_primitive_applies_relative_axis_turn() {
+        let mut d = empty_doc();
+        let mut sh = crate::js::json::Map::new();
+        sh.insert("primitive".to_owned(), prim_val(&BodyPrimitive { radius_ft: Some(2.0), height_ft: Some(6.0), axis: Some(Axis::Z), ..base_prim(PrimitiveKind::Cylinder) }));
+        run_op(&mut d, "addBody", vec![Value::Obj(sh)]);
+
+        let move_rot = multiply(&translation(&[10.0, 2.0, -4.0]), &rotation(&[0.0, 0.0, 1.0], 30.0).unwrap());
+        run_op(&mut d, "transformParts", vec![Value::List(vec![Value::Num(1.0)]), mat_val(&move_rot)]);
+        let before_set = drawing_of(d.companion(), PartId(1)).unwrap().body().unwrap();
+        assert_eq!(before_set.primitive.as_ref().unwrap().radius_ft, Some(2.0));
+
+        // Update radius, height, sides, and axis (Z -> X).
+        let updated = BodyPrimitive { radius_ft: Some(3.5), height_ft: Some(9.0), sides: Some(12), axis: Some(Axis::X), ..base_prim(PrimitiveKind::Cylinder) };
+        run_op(&mut d, "setPrimitive", vec![Value::Num(1.0), prim_val(&updated)]);
+        let after = drawing_of(d.companion(), PartId(1)).unwrap().body().unwrap();
+        assert_eq!(after.primitive.as_ref().unwrap().radius_ft, Some(3.5));
+        assert_eq!(after.primitive.as_ref().unwrap().height_ft, Some(9.0));
+        assert_eq!(after.primitive.as_ref().unwrap().sides, Some(12));
+        assert_eq!(after.primitive.as_ref().unwrap().axis, Some(Axis::X));
+        // Translation stays intact.
+        assert!((after.frame[3] - 10.0).abs() < 1e-9);
+        assert!((after.frame[7] - 2.0).abs() < 1e-9);
+        assert!((after.frame[11] + 4.0).abs() < 1e-9);
+        // Axis rotated relative to previous pose.
+        let expected_frame = multiply(&before_set.frame, &turn_to_axis(Axis::X));
+        assert!(after.frame.iter().zip(&expected_frame).all(|(a, b)| (a - b).abs() < 1e-9));
+    }
+
+    #[test]
+    fn primitive_scale_absorption_non_uniform_drop_and_wedge_mirror() {
+        let mut d = empty_doc();
+        // Box absorbs (sx, sy, sz).
+        let mut sh = crate::js::json::Map::new();
+        sh.insert("primitive".to_owned(), prim_val(&BodyPrimitive { size_ft: Some([2.0, 2.0, 2.0]), ..base_prim(PrimitiveKind::Box) }));
+        run_op(&mut d, "addBody", vec![Value::Obj(sh)]);
+        run_op(&mut d, "transformParts", vec![Value::List(vec![Value::Num(1.0)]), mat_val(&scaling(&[2.0, 3.0, 0.5]))]);
+        let b1 = drawing_of(d.companion(), PartId(1)).unwrap().body().unwrap();
+        let s = b1.primitive.as_ref().unwrap().size_ft.unwrap();
+        assert!((s[0] - 4.0).abs() < 1e-6 && (s[1] - 6.0).abs() < 1e-6 && (s[2] - 1.0).abs() < 1e-6);
+
+        // Capsule absorbs uniform scale, drops primitive with note on non-uniform stretch.
+        let mut sh2 = crate::js::json::Map::new();
+        sh2.insert("primitive".to_owned(), prim_val(&BodyPrimitive { radius_ft: Some(1.0), height_ft: Some(4.0), axis: Some(Axis::Z), ..base_prim(PrimitiveKind::Capsule) }));
+        run_op(&mut d, "addBody", vec![Value::Obj(sh2)]);
+        run_op(&mut d, "transformParts", vec![Value::List(vec![Value::Num(2.0)]), mat_val(&scaling(&[2.0, 2.0, 2.0]))]);
+        let c_u = drawing_of(d.companion(), PartId(2)).unwrap().body().unwrap();
+        assert_eq!(c_u.primitive.as_ref().unwrap().radius_ft, Some(2.0));
+        assert_eq!(c_u.primitive.as_ref().unwrap().height_ft, Some(8.0));
+        let ev = run_op(&mut d, "transformParts", vec![Value::List(vec![Value::Num(2.0)]), mat_val(&scaling(&[1.0, 1.0, 2.0]))]);
+        assert!(drawing_of(d.companion(), PartId(2)).unwrap().body().unwrap().primitive.is_none());
+        assert!(!ev.notes.is_empty(), "non-uniform capsule stretch emits a non-blocking note");
+
+        // Mirroring a Wedge across its slope axis preserves primitive and flips slope.
+        let mut sh3 = crate::js::json::Map::new();
+        sh3.insert("primitive".to_owned(), prim_val(&BodyPrimitive { size_ft: Some([2.0, 4.0, 2.0]), axis: Some(Axis::Z), slope: Some(WedgeSlope::PosX), ..base_prim(PrimitiveKind::Wedge) }));
+        run_op(&mut d, "addBody", vec![Value::Obj(sh3)]);
+        run_op(&mut d, "transformParts", vec![Value::List(vec![Value::Num(3.0)]), mat_val(&scaling(&[-1.0, 1.0, 1.0]))]);
+        let w = drawing_of(d.companion(), PartId(3)).unwrap().body().unwrap();
+        assert_eq!(w.primitive.as_ref().unwrap().slope, Some(WedgeSlope::NegX));
+    }
+
+    #[test]
+    fn primitive_hand_edit_clears_recipe() {
+        let mut d = empty_doc();
+        let mut sh = crate::js::json::Map::new();
+        sh.insert("primitive".to_owned(), prim_val(&BodyPrimitive { size_ft: Some([2.0, 2.0, 2.0]), ..base_prim(PrimitiveKind::Box) }));
+        run_op(&mut d, "addBody", vec![Value::Obj(sh)]);
+        assert!(drawing_of(d.companion(), PartId(1)).unwrap().body().unwrap().primitive.is_some());
+
+        let mut pts = crate::js::json::Map::new();
+        pts.insert("points".to_owned(), Value::List(vec![Value::List(vec![Value::Num(1.0), Value::Num(1.0), Value::Num(1.0)])]));
+        let mut to = crate::js::json::Map::new();
+        to.insert("corner".to_owned(), Value::Bool(true));
+        run_op(&mut d, "setPoints", vec![Value::Num(1.0), Value::Obj(pts), Value::Obj(to)]);
+        assert!(drawing_of(d.companion(), PartId(1)).unwrap().body().unwrap().primitive.is_none());
     }
 }

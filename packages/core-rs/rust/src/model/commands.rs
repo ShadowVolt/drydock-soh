@@ -215,11 +215,200 @@ impl Op for TransformParts {
                 return Ok(made.with_design(|d| scaled_tiles_kept(before.design(), before.companion(), d, &self.ids, &self.m)));
             }
         }
-        let (design, told) = transform_parts(before.design(), &self.ids, &self.m)?;
+        let (design, mut told) = transform_parts(before.design(), &self.ids, &self.m)?;
         let design = scaled_tiles_kept(before.design(), before.companion(), &design, &self.ids, &self.m);
         let motions = told.ids.iter().flat_map(|ids| &ids.changed).map(|part| HullMotion::Rigid { part: *part, m: self.m }).collect();
-        Ok(Made::new(design, told).moving(motions).recording(|c, _| follow_parts(&c, &self.ids, &self.m)))
+        let prim_notes = primitive_transform_notes(before.companion(), &self.ids, &self.m);
+        told.notes.extend(prim_notes);
+        let before_c = before.companion().clone();
+        Ok(Made::new(design, told).moving(motions).recording(move |c, _| {
+            let after = follow_parts(&c, &self.ids, &self.m)?;
+            apply_primitive_transforms(after, &before_c, &self.ids, &self.m)
+        }))
     }
+}
+
+/// Checks transformed parts that carry a `BodyDrawing.primitive` and collects any non-blocking notes
+/// when a non-uniform scale or mirror drops the parametric recipe.
+fn primitive_transform_notes(before: &Companion, ids: &[PartId], m: &Mat4) -> Vec<String> {
+    let mut notes = Vec::new();
+    let _ = transform_primitives_inner(before, ids, m, &mut notes);
+    notes
+}
+
+/// Applies scale/mirror decomposition to `BodyDrawing.primitive` entries in `after` (using `before`
+/// to identify flipped local axes and pre-transform column lengths).
+fn apply_primitive_transforms(after: Arc<Companion>, before: &Companion, ids: &[PartId], m: &Mat4) -> Result<Arc<Companion>, SohError> {
+    let mut notes = Vec::new();
+    let updates = transform_primitives_inner(before, ids, m, &mut notes);
+    let mut out = after;
+    for (id, body) in updates {
+        out = with_drawing(&out, id, Some(crate::companion::drawings::Drawing::Body(body)))?;
+    }
+    Ok(out)
+}
+
+fn transform_primitives_inner(
+    before: &Companion,
+    ids: &[PartId],
+    m: &Mat4,
+    notes: &mut Vec<String>,
+) -> Vec<(PartId, crate::companion::body::BodyDrawing)> {
+    use crate::build::shapes::WedgeSlope;
+    use crate::companion::body::{BodyDrawing, PrimitiveKind};
+    use crate::companion::drawings::Drawing;
+    use crate::model::mat4::{multiply, scaling};
+    use crate::vec3::{length, unit_recip_or_zero as unit};
+
+    if determinant3(m) > 0.0 && no_scale(m) {
+        return Vec::new();
+    }
+    let Some(drawings) = &before.drawings else { return Vec::new() };
+    let mut updates = Vec::new();
+    let col = |mat: &Mat4, j: usize| -> Vec3 { [mat[j], mat[4 + j], mat[8 + j]] };
+    let set_col = |mat: &mut Mat4, j: usize, v: Vec3| {
+        mat[j] = v[0];
+        mat[4 + j] = v[1];
+        mat[8 + j] = v[2];
+    };
+    let eq = |a: f64, b: f64| (a - b).abs() <= 1e-5 * a.max(b).max(1.0);
+
+    for id in unique(ids) {
+        let Some(entry) = drawings.parts.get(&id) else { continue };
+        let Drawing::Body(old_b) = &**entry else { continue };
+        let Some(mut prim) = old_b.primitive.clone() else { continue };
+
+        let old_f = old_b.frame;
+        let mut new_f = multiply(m, &old_f);
+        let oc = [col(&old_f, 0), col(&old_f, 1), col(&old_f, 2)];
+        let mut nc = [col(&new_f, 0), col(&new_f, 1), col(&new_f, 2)];
+        let old_len = oc.map(|v| length(&v));
+        let new_len = nc.map(|v| length(&v));
+        if old_len.iter().chain(&new_len).any(|l| *l <= 1e-12) {
+            continue;
+        }
+        let sheared = (0..3).any(|i| {
+            let j = (i + 1) % 3;
+            dot(&nc[i], &nc[j]).abs() > 1e-6 * new_len[i] * new_len[j]
+        });
+        if sheared {
+            notes.push(format!("part {id}: non-uniform scale sheared this {}, so it is no longer a parametric primitive", prim.kind.name()));
+            updates.push((id, BodyDrawing { frame: new_f, primitive: None, ..old_b.clone() }));
+            continue;
+        }
+        let mut flipped_vertical_wedge = false;
+        if determinant3(&new_f) < 0.0 {
+            let k = (0..3)
+                .min_by(|&a, &b| dot(&unit(&oc[a]), &unit(&nc[a])).total_cmp(&dot(&unit(&oc[b]), &unit(&nc[b]))))
+                .unwrap_or(0);
+            if prim.kind == PrimitiveKind::Wedge {
+                if k == 2 {
+                    flipped_vertical_wedge = true;
+                } else {
+                    nc[k] = [-nc[k][0], -nc[k][1], -nc[k][2]];
+                    set_col(&mut new_f, k, nc[k]);
+                    let slope_axis = match prim.slope {
+                        Some(WedgeSlope::PosX | WedgeSlope::NegX) => 0,
+                        _ => 1,
+                    };
+                    if k == slope_axis {
+                        prim.slope = prim.slope.map(|s| match s {
+                            WedgeSlope::PosX => WedgeSlope::NegX,
+                            WedgeSlope::NegX => WedgeSlope::PosX,
+                            WedgeSlope::PosY => WedgeSlope::NegY,
+                            WedgeSlope::NegY => WedgeSlope::PosY,
+                        });
+                    }
+                }
+            } else if !old_b.steps.is_empty() {
+                nc[0] = [-nc[0][0], -nc[0][1], -nc[0][2]];
+                set_col(&mut new_f, 0, nc[0]);
+                notes.push(format!("part {id}: mirroring a primitive with cuts turns it into a freeform body so its cuts stay aligned"));
+                updates.push((id, BodyDrawing { frame: new_f, primitive: None, ..old_b.clone() }));
+                continue;
+            } else {
+                nc[0] = [-nc[0][0], -nc[0][1], -nc[0][2]];
+                set_col(&mut new_f, 0, nc[0]);
+            }
+        }
+        if flipped_vertical_wedge {
+            notes.push(format!("part {id}: vertical mirror flipped this wedge upside down, so it is no longer a parametric primitive"));
+            updates.push((id, BodyDrawing { frame: new_f, primitive: None, ..old_b.clone() }));
+            continue;
+        }
+        let s = [new_len[0] / old_len[0], new_len[1] / old_len[1], new_len[2] / old_len[2]];
+        let exact = match prim.kind {
+            PrimitiveKind::Box | PrimitiveKind::Wedge => {
+                if let Some(sz) = prim.size_ft {
+                    prim.size_ft = Some([sz[0] * s[0], sz[1] * s[1], sz[2] * s[2]]);
+                    true
+                } else {
+                    false
+                }
+            }
+            PrimitiveKind::Cylinder | PrimitiveKind::Cone => {
+                if eq(s[0], s[1]) {
+                    prim.radius_ft = prim.radius_ft.map(|r| r * s[0]);
+                    prim.height_ft = prim.height_ft.map(|h| h * s[2]);
+                    true
+                } else {
+                    false
+                }
+            }
+            PrimitiveKind::Capsule => {
+                if eq(s[0], s[1]) && eq(s[0], s[2]) {
+                    prim.radius_ft = prim.radius_ft.map(|r| r * s[0]);
+                    prim.height_ft = prim.height_ft.map(|h| h * s[0]);
+                    true
+                } else {
+                    false
+                }
+            }
+            PrimitiveKind::Sphere => {
+                if eq(s[0], s[1]) && eq(s[0], s[2]) {
+                    prim.radius_ft = prim.radius_ft.map(|r| r * s[0]);
+                    true
+                } else {
+                    false
+                }
+            }
+            PrimitiveKind::Torus => {
+                if eq(s[0], s[1]) && eq(s[0], s[2]) {
+                    prim.ring_radius_ft = prim.ring_radius_ft.map(|r| r * s[0]);
+                    prim.tube_radius_ft = prim.tube_radius_ft.map(|r| r * s[0]);
+                    true
+                } else {
+                    false
+                }
+            }
+        };
+        if !exact {
+            notes.push(format!("part {id}: non-uniform scale changed this {}'s proportions, so it is no longer a parametric primitive", prim.kind.name()));
+            updates.push((id, BodyDrawing { frame: new_f, primitive: None, ..old_b.clone() }));
+            continue;
+        }
+        let mut next_b = old_b.clone();
+        if s.iter().any(|&x| (x - 1.0).abs() > 1e-9) {
+            for j in 0..3 {
+                set_col(&mut new_f, j, unit(&nc[j]));
+            }
+            next_b.points.iter_mut().for_each(|p| p.at = [p.at[0] * s[0], p.at[1] * s[1], p.at[2] * s[2]]);
+            next_b.lines.iter_mut().for_each(|l| l.handles = l.handles.map(|h| h.map(|v| [v[0] * s[0], v[1] * s[1], v[2] * s[2]])));
+            next_b.areas.iter_mut().for_each(|a| a.inner = a.inner.map(|i| i.map(|v| [v[0] * s[0], v[1] * s[1], v[2] * s[2]])));
+            let sm = scaling(&s);
+            for step in &mut next_b.steps {
+                if let Some(cutter) = &step.cutter {
+                    let mut c = (**cutter).clone();
+                    c.frame = multiply(&sm, &c.frame);
+                    step.cutter = Some(Arc::new(c));
+                }
+            }
+        }
+        next_b.frame = new_f;
+        next_b.primitive = Some(prim);
+        updates.push((id, next_b));
+    }
+    updates
 }
 
 /// Whether a matrix turns or mirrors with no scale: its rows unit length and square to each other.
@@ -1214,6 +1403,14 @@ impl Op for DuplicatePart {
                     next = with_drawing(&next, copy, Some(moved_by(&of.here(), &m_copy)))?;
                 }
             }
+            if let Some(prev) = next.frames.get(&self.id).copied() {
+                let combined = crate::model::symmetry_follow::pure_rotation(&crate::model::mat4::multiply(&m_copy, &prev));
+                if !crate::model::symmetry_follow::is_near_identity(&combined) {
+                    let mut frames = (*next.frames).clone();
+                    frames.insert(copy, combined);
+                    next = Arc::new(Companion { frames: Arc::new(frames), ..(*next).clone() });
+                }
+            }
             Ok(next)
         }))
     }
@@ -1769,7 +1966,18 @@ impl Op for ReplaceGeometry {
         let one_quad = self.faces.len() == 1 && self.faces[0].kind == 2;
         let (design, told) = new_geometry(before.design(), self.id, self.opts.state, one_quad, |quad| mesh_of_faces(&self.faces, quad, true))?;
         let motions = motions_with_reseats(before.design(), &design, vec![]);
-        Ok(Made::new(design, told).moving(motions))
+        let id = self.id;
+        Ok(Made::new(design, told).moving(motions).recording(move |c, _| {
+            if let Some(of) = drawing_of(&c, id) {
+                if let crate::companion::drawings::Drawing::Body(mut b) = (*of.drawing).clone() {
+                    if b.primitive.is_some() {
+                        b.primitive = None;
+                        return with_drawing(&c, of.part, Some(crate::companion::drawings::Drawing::Body(b)));
+                    }
+                }
+            }
+            Ok(c)
+        }))
     }
 }
 

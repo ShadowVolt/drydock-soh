@@ -52,6 +52,8 @@ export class FormCard implements InteriorPanel {
   /** A linked copy that isn't across from it anymore. */
   private readonly strayed = el('p', 'form-dim', TEXT.model.form.card.strayed);
   private readonly ends = new Map<api.FormShape['ends'], HTMLButtonElement>();
+  private readonly holesWrap = el('div', 'form-holes');
+  private renderedHolesKey = '';
   private readonly numbers = el('div', 'form-numbers');
   private readonly own: Readonly<Record<Number_, TypedField<string>>>;
   private readonly labels: Readonly<Record<Number_, HTMLElement>>;
@@ -112,7 +114,7 @@ export class FormCard implements InteriorPanel {
     const opens = el('div', 'form-buttons');
     opens.append(this.open, this.makeWindow);
     this.badgeRow.append(this.badge);
-    this.element.append(this.badgeRow, field(t.card.name, this.name.element), opens, this.byHand, this.cutsRow, this.stands, this.smooth.element, this.alike.element, this.bothSides.element, this.strayed, field(t.card.ends, ends, t.card.endsTip), el('div', 'form-sub', t.card.section), this.numbers);
+    this.element.append(this.badgeRow, field(t.card.name, this.name.element), opens, this.byHand, this.cutsRow, this.stands, this.smooth.element, this.alike.element, this.bothSides.element, this.strayed, field(t.card.ends, ends, t.card.endsTip), this.holesWrap, el('div', 'form-sub', t.card.section), this.numbers);
     this.element.firstElementChild?.classList.add('form-name');
     this.offs.push(state.onChange((what) => this.changed(what)), tools.onChange(() => this.later()), ctx.view.onUnits(() => this.later()));
     this.element.hidden = true;
@@ -144,7 +146,7 @@ export class FormCard implements InteriorPanel {
   private async toWindow(): Promise<void> {
     const part = this.tools.state.part;
     if (part === null) return;
-    await commitEditsOrReport(this.ctx.session.host, TEXT.interior.link.label.add.canopy, [api.makeWindowFromPart(part)], this.ctx.status);
+    await commitEditsOrReport(this.ctx.session.host, TEXT.interior.links.label.add.canopy, [api.makeWindowFromPart(part)], this.ctx.status);
   }
 
   // ------------------------------------------------------------------ what it shows
@@ -212,6 +214,7 @@ export class FormCard implements InteriorPanel {
       this.own[n].input.setAttribute('aria-label', word);
     }
     this.dropSection.disabled = !free || f.sections.length < 3;
+    this.drawHoles(part, f, units, free);
 
     const key = (i: number): string => `${part}:${f.sections[i]!.id}`;
     const texts = f.sections.map((s, i): Readonly<Record<Number_, string>> => {
@@ -234,6 +237,104 @@ export class FormCard implements InteriorPanel {
     syncChildren(this.list, rows);
     this.light();
   }
+  private drawHoles(part: number, f: api.FormShape, units: 'm' | 'ft', free: boolean): void {
+    const H = TEXT.formHoles;
+    const holes = f.holes ?? [];
+    const recessed = f.ends === 'start' || f.ends === 'end';
+    const key = JSON.stringify([part, units, free, f.ends, holes.map((h) => [h.id, h.mode, h.thickness, Boolean(h.half)])]);
+    if (key === this.renderedHolesKey) return;
+    this.renderedHolesKey = key;
+
+    const { acts } = this.tools;
+    const out: HTMLElement[] = [el('div', 'form-sub', H.title)];
+    holes.forEach((h, i) => {
+      const box = el('div', 'form-hole-item');
+      box.dataset.holeId = h.id;
+
+      const head = el('div', 'form-hole-head');
+      const name = el('span', 'form-hole-name', H.holeName(i + 1));
+      const rm = button(H.remove, () => void acts.removeHole(h.id));
+      rm.title = H.removeTip;
+      rm.dataset.removeHole = h.id;
+      rm.disabled = !free;
+      head.append(name, rm);
+      box.append(head);
+
+      const modeSeg = el('div', 'seg');
+      modeSeg.setAttribute('role', 'group');
+      for (const [m, label] of [['follow', H.modeFollow], ['custom', H.modeCustom]] as const) {
+        const b = button(label, () => void acts.setHoleMode(h.id, m));
+        b.dataset.value = m;
+        b.dataset.holeMode = `${h.id}:${m}`;
+        b.classList.toggle('on', h.mode === m);
+        b.setAttribute('aria-pressed', String(h.mode === m));
+        b.disabled = !free;
+        modeSeg.append(b);
+      }
+      box.append(modeSeg);
+
+      if (h.mode === 'follow') {
+        const tf = new TypedField<string>({
+          unit: () => units,
+          take: (text) => {
+            const ft = parseLength(text, units);
+            if (ft === null) return TEXT.units.notALength(text);
+            if (!(ft > 0)) return TEXT.interior.room.overZero;
+            void acts.setHoleThickness(h.id, ft);
+            return null;
+          },
+        });
+        tf.input.dataset.holeThickness = h.id;
+        tf.input.setAttribute('aria-label', H.wallThickness);
+        tf.show(lengthText(h.thickness, units), `${part}:${h.id}:t`, free ? null : TEXT.model.form.card.locked);
+        box.append(field(H.wallThickness, tf.element, H.wallThicknessTip));
+      } else {
+        const sym = new Check(H.symmetry, (on) => void acts.setHoleHalf(h.id, on), H.symmetryTip);
+        sym.element.querySelector('input')?.setAttribute('data-hole-symmetry', h.id);
+        sym.show(Boolean(h.half), free ? null : TEXT.model.form.card.locked);
+        box.append(sym.element);
+
+        const editBtn = button(H.editIn2d, () => {
+          this.tools.state.pickFocus(h.id);
+          this.tools.open();
+        });
+        editBtn.dataset.holeEdit = h.id;
+        editBtn.title = H.editIn2dTip;
+        editBtn.disabled = !free;
+        box.append(editBtn);
+      }
+
+      if (recessed && h.mode === 'custom') {
+        const bw = new TypedField<string>({
+          unit: () => units,
+          take: (text) => {
+            const ft = parseLength(text, units);
+            if (ft === null) return TEXT.units.notALength(text);
+            if (!(ft > 0)) return TEXT.interior.room.overZero;
+            void acts.setHoleThickness(h.id, ft);
+            return null;
+          },
+        });
+        bw.input.dataset.holeBackwall = h.id;
+        bw.input.setAttribute('aria-label', H.backWall);
+        bw.show(lengthText(h.thickness, units), `${part}:${h.id}:bw`, free ? null : TEXT.model.form.card.locked);
+        box.append(field(H.backWall, bw.element, H.backWallTip));
+      }
+
+      out.push(box);
+    });
+
+    const addBtn = button(holes.length === 0 ? H.addHole : H.addAnother, () => void acts.addHole());
+    addBtn.title = H.addTip;
+    addBtn.dataset.addHole = '';
+    addBtn.disabled = !free;
+    const btnRow = el('div', 'form-buttons');
+    btnRow.append(addBtn);
+    out.push(btnRow);
+
+    this.holesWrap.replaceChildren(...out);
+  }
+
   /** White is what is pointed at, in the pane or the view as here. */
   private light(): void {
     const { hot, part, shape } = this.tools.state;

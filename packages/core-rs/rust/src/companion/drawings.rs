@@ -73,6 +73,30 @@ named! {
     }
 }
 
+named! {
+    /// How an inner hole inside a form is determined.
+    pub enum HoleMode {
+        Follow = "follow",
+        Custom = "custom",
+    }
+}
+
+/// An inner hole running through a form.
+#[derive(Clone, PartialEq, Debug)]
+pub struct FormHole {
+    pub id: Text,
+    pub mode: HoleMode,
+    /// Wall thickness (Follow mode) and back-wall thickness (Ends: Start/End for both Follow & Custom), in feet.
+    pub thickness: f64,
+    /// Custom mode: shared corner ids for this hole's sections.
+    pub corners: Vec<Text>,
+    /// Custom mode: mirror across u = 0 (centerline loop if anchored, twin-bore pair if off-center).
+    pub half: bool,
+    /// Custom mode: 1-to-1 lockstep with outer FormDrawing.sections.
+    pub sections: Vec<FormSection>,
+    pub extra: Extra,
+}
+
 /// A form from its cross-sections.
 #[derive(Clone, PartialEq, Debug)]
 pub struct FormDrawing {
@@ -90,6 +114,8 @@ pub struct FormDrawing {
     /// A curve through all of them that never bulges past two neighbors; else straight.
     pub smooth: bool,
     pub ends: FormEnds,
+    /// Optional inner holes running through the form. Omitted from JSON when empty.
+    pub holes: Vec<FormHole>,
     /// What was done to it afterward, played again after each change (build/hull/steps.rs).
     pub steps: Vec<FormStep>,
     pub extra: Extra,
@@ -465,7 +491,8 @@ fn form_problem(f: &FormDrawing) -> Option<String> {
 
 const AXES: [(&str, Axis); 3] = [("x", Axis::X), ("y", Axis::Y), ("z", Axis::Z)];
 const ENDS: [(&str, FormEnds); 4] = [("both", FormEnds::Both), ("start", FormEnds::Start), ("end", FormEnds::End), ("none", FormEnds::None)];
-const FORM_KEYS: [&str; 9] = ["kind", "axis", "frame", "corners", "half", "sections", "smooth", "ends", "steps"];
+const HOLE_MODES: [(&str, HoleMode); 2] = [("follow", HoleMode::Follow), ("custom", HoleMode::Custom)];
+const FORM_KEYS: [&str; 10] = ["kind", "axis", "frame", "corners", "half", "sections", "smooth", "ends", "holes", "steps"];
 
 /// What a text's `drawings` gave.
 #[derive(Default)]
@@ -588,10 +615,35 @@ fn read_form(m: &Map) -> Result<FormDrawing, String> {
         sections: list(m.get("sections")).ok_or("a form's sections must be a list")?.iter().map(read_section).collect::<Result<_, _>>()?,
         smooth: word("smooth")?,
         ends: one_of(m.get("ends"), &ENDS).ok_or("a form's ends must be 'both', 'start', 'end' or 'none'")?,
+        holes: match m.get("holes") {
+            None | Some(Value::Undef | Value::Null) => vec![],
+            Some(v) => list(Some(v)).ok_or("a form's holes must be a list")?.iter().map(read_hole).collect::<Result<_, _>>()?,
+        },
         steps: vec![],
         extra: rest(m, &FORM_KEYS),
     };
     form_problem(&f).map_or(Ok(f), Err)
+}
+
+fn read_hole(v: &Value) -> Result<FormHole, String> {
+    const WHAT: &str = "a hole is { id, mode, thickness, corners?, half?, sections? }";
+    let m = obj(v).ok_or(WHAT)?;
+    let id = text(m.get("id")).ok_or(WHAT)?;
+    let mode = one_of(m.get("mode"), &HOLE_MODES).ok_or("a hole's mode must be 'follow' or 'custom'")?;
+    let thickness = num(m.get("thickness")).ok_or("a hole's thickness must be a finite number")?;
+    let corners = match m.get("corners") {
+        None | Some(Value::Undef | Value::Null) => vec![],
+        Some(v) => list(Some(v)).and_then(|l| l.iter().map(|x| text(Some(x))).collect::<Option<Vec<_>>>()).ok_or("a hole's corners must be a list of ids")?,
+    };
+    let half = match m.get("half") {
+        None | Some(Value::Undef | Value::Null) => false,
+        Some(v) => flag(Some(v)).ok_or("a hole's half must be true or false")?,
+    };
+    let sections = match m.get("sections") {
+        None | Some(Value::Undef | Value::Null) => vec![],
+        Some(v) => list(Some(v)).ok_or("a hole's sections must be a list")?.iter().map(read_section).collect::<Result<_, _>>()?,
+    };
+    Ok(FormHole { id, mode, thickness, corners, half, sections, extra: rest(m, &["id", "mode", "thickness", "corners", "half", "sections"]) })
 }
 
 fn read_section(v: &Value) -> Result<FormSection, String> {
@@ -627,7 +679,15 @@ fn write_form(f: &FormDrawing) -> Value {
         let places = s.places.iter().map(|p| num_list(p)).collect();
         Out::over(&s.extra).put("id", text_value(&s.id)).put("at", Value::Num(s.at)).put("places", Value::List(places)).put("radii", num_list(&s.radii)).done()
     };
+    let hole = |h: &FormHole| {
+        let o = Out::over(&h.extra).put("id", text_value(&h.id)).put("mode", word(h.mode, &HOLE_MODES)).put("thickness", Value::Num(h.thickness));
+        let o = if h.mode == HoleMode::Custom || !h.corners.is_empty() { o.put("corners", text_list(&h.corners)) } else { o };
+        let o = if h.half { o.put("half", Value::Bool(true)) } else { o };
+        let o = if h.mode == HoleMode::Custom || !h.sections.is_empty() { o.put("sections", Value::List(h.sections.iter().map(section).collect())) } else { o };
+        o.done()
+    };
     let step = |s: &FormStep| Out::over(&s.extra).put("op", str_value(&s.op)).put("args", Value::List(s.args.clone())).done();
+    let holes = (!f.holes.is_empty()).then(|| Value::List(f.holes.iter().map(hole).collect()));
     Out::over(&f.extra)
         .put("kind", str_value("form"))
         .put("axis", word(f.axis, &AXES))
@@ -637,6 +697,7 @@ fn write_form(f: &FormDrawing) -> Value {
         .put("sections", Value::List(f.sections.iter().map(section).collect()))
         .put("smooth", Value::Bool(f.smooth))
         .put("ends", word(f.ends, &ENDS))
+        .maybe("holes", holes)
         .put("steps", Value::List(f.steps.iter().map(step).collect()))
         .done()
 }

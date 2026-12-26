@@ -10,7 +10,7 @@ import { formsOf, linkedWith } from '../../view/drawn-forms';
 import { partRows } from '../../view/part-rows';
 import { rowLabel } from '../../view/picking';
 import type { WorkspaceContext } from '../../workspaces';
-import { inShip, LEAST_FT, ringOf, trueSize, undone } from './form-shape';
+import { holeAsShape, inShip, LEAST_FT, ringOf, trueSize, undone } from './form-shape';
 
 /** What goes along when a corner moves: this section alone, those near it with less the farther they are, or the same corner in all. */
 export type Reach = 'one' | 'near' | 'all';
@@ -66,8 +66,9 @@ export class FormState {
   private reachNow: Reach = 'one';
   private hotNow: FormHot | null = null;
   protected partNow: number | null = null;
-  /** The section and the corner in hand by their ids, so that one put in or taken out before them changes neither. */
+  /** The section, focused loop ('outer' or hole id), and corner in hand by their ids. */
   private sectionNow: string | null = null;
+  private focusNow: 'outer' | string = 'outer';
   private cornerNow: string | null = null;
   private aheadNow: api.FormShape | null = null;
   private editing = false;
@@ -117,6 +118,7 @@ export class FormState {
     this.aheadNow = null;
     this.partNow = null;
     this.sectionNow = this.cornerNow = null;
+    this.focusNow = 'outer';
     this.hotNow = null;
     this.tell('form');
     this.picked();
@@ -136,6 +138,7 @@ export class FormState {
     if (part === this.partNow) return;
     this.partNow = part;
     this.aheadNow = null;
+    this.focusNow = 'outer';
     this.cornerNow = null;
     this.hotNow = null;
     // Somewhere in its body rather than on its end.
@@ -155,8 +158,8 @@ export class FormState {
       return new Map([...new Set([...own, ...copies])].flatMap((id): [number, Drawn][] => {
         const found = api.drawingOf(companion, id);
         if (found?.drawing.kind !== 'form') return [];
-        const { axis, frame, corners, half, sections, smooth, ends } = found.drawing;
-        return [[id, { of: found.part, shape: trueSize({ axis, frame: api.multiply(found.matrix, frame) as api.Mat4, corners, half, sections, smooth, ends }) }]];
+        const { axis, frame, corners, half, sections, smooth, ends, holes } = found.drawing;
+        return [[id, { of: found.part, shape: trueSize({ axis, frame: api.multiply(found.matrix, frame) as api.Mat4, corners, half, sections, smooth, ends, ...(holes?.length ? { holes } : {}) }) }]];
       }));
     });
   }
@@ -272,8 +275,33 @@ export class FormState {
     const i = sections.findIndex((s) => s.id === this.sectionNow);
     return i < 0 ? 0 : i;
   }
+  /** Active loop focus: 'outer' or a hole's id. Falls back to 'outer' if that hole is gone. */
+  get focus(): 'outer' | string {
+    if (this.focusNow === 'outer') return 'outer';
+    return this.shape?.holes?.some((h) => h.id === this.focusNow) ? this.focusNow : 'outer';
+  }
+  get focusedHole(): api.FormHole | null {
+    const f = this.focus;
+    return f === 'outer' ? null : (this.shape?.holes?.find((h) => h.id === f) ?? null);
+  }
+  /** The FormShape of the active editable loop: outer form or Custom hole adapted as FormShape. */
+  get activeShape(): api.FormShape | null {
+    const f = this.shape;
+    if (!f) return null;
+    const h = this.focusedHole;
+    if (!h) return f;
+    return h.mode === 'custom' ? holeAsShape(f, h) : null;
+  }
+  pickFocus(focus: 'outer' | string): void {
+    const next = focus === 'outer' || this.shape?.holes?.some((h) => h.id === focus) ? focus : 'outer';
+    if (next === this.focusNow) return;
+    this.focusNow = next;
+    this.cornerNow = null;
+    this.hotNow = null;
+    this.tell('pick');
+  }
   get corner(): string | null {
-    return this.cornerNow !== null && this.shape?.corners.includes(this.cornerNow) ? this.cornerNow : null;
+    return this.cornerNow !== null && this.activeShape?.corners.includes(this.cornerNow) ? this.cornerNow : null;
   }
   pickSection(i: number): void {
     const id = this.shape?.sections[i]?.id;

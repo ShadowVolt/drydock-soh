@@ -23,3 +23,31 @@ export type UpdateCall = 'check' | 'get' | 'restart';
 export function isUpdateCall(c: unknown): c is UpdateCall {
   return c === 'check' || c === 'get' || c === 'restart';
 }
+
+/** Initial metadata shown inside the dedicated Updates window. */
+export interface UpdateWindowInfo {
+  readonly version: string;
+  readonly build: string;
+  readonly checkForUpdates: boolean;
+  readonly status: UpdateStatus;
+}
+
+/** The dedicated Updates window's IPC bridge (`window.drydockUpdate`). */
+export interface UpdateBridge {
+  info(): Promise<UpdateWindowInfo>;
+  call(c: UpdateCall): void;
+  setDailyCheck(on: boolean): Promise<void>;
+  onStatus(fn: (s: UpdateStatus) => void): () => void;
+  onDailyCheck(fn: (on: boolean) => void): () => void;
+  close(): void;
+}
+
+export const UPDATE_CHANNELS = Object.freeze({
+  info: 'drydock-update:info',
+  call: 'drydock-update:call',
+  daily: 'drydock-update:daily',
+  close: 'drydock-update:close',
+  // main to page
+  status: 'drydock-update:status',
+  dailyChanged: 'drydock-update:daily-changed',
+} as const);

@@ -307,7 +307,19 @@ async function openAdd(ctx: WorkspaceContext, kind: AddKind | 'kitPiece', again 
     return;
   }
   closeTool();
-  panel = new AddPanel(ctx, made.run, made.title, made.rows);
+  const onConvertToLoft = kind === 'kitPiece'
+    ? undefined
+    : () => {
+        if (parts.length !== 1) return;
+        const part = parts[0]!;
+        void commitEditsOrReport(host, TEXT.add.convertToLoft, [api.convertToForm(part)], ctx.status).then((err) => {
+          if (err !== null) return;
+          ctx.slot.closeOf(panel);
+          ctx.selection.set([part]);
+          formTools(ctx).open();
+        });
+      };
+  panel = new AddPanel(ctx, made.run, made.title, made.rows, onConvertToLoft ? { onConvertToLoft } : undefined);
   const edit = ctx.view.edit;
   fillSlot(ctx, 'add', panel, (close) => [
     edit.onChange(() => {
@@ -1564,8 +1576,12 @@ export const modelWorkspace: Workspace = {
     const editGear = { run: () => void ctx.actions.run('gear.editMotion', ctx.view.mode), available: () => ctx.actions.available('gear.editMotion', ctx.view.mode) ?? TEXT.gear.needsGear };
     // The Stored row stores a state as one step, a lift's door's too.
     const store = { run: (state: number) => storeState(ctx, preview?.id ?? null, state), available: () => true as const };
+    const onConvertToLoft = (part: number): void => {
+      ctx.selection.set([part]);
+      formTools(ctx).open();
+    };
     const play = rowsPlay(ctx);
-    panel = new ItemPanel(ctx, preview ? { preview, play, editMotion, editGear, store } : undefined);
+    panel = new ItemPanel(ctx, preview ? { preview, play, editMotion, editGear, store, onConvertToLoft } : { onConvertToLoft });
     item.body.append(panel.element);
     // Its group is there only while a picked part has a form.
     formCard = new FormCard(ctx, (on) => void (form.el.hidden = !on));

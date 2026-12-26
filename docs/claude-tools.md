@@ -457,13 +457,15 @@ The desktop app runs the extension with its own Node. Thus the extension works w
 
 **Connection test:** open your ship in Drydock and ask Claude: "What design is open in Drydock?" Claude gives the name of your ship.
 
-**Other ways to connect…** is a button in the dialog box. It shows the `claude mcp add` command again, with Copy command. It also shows the `drydock` entry for the `.mcp.json` file of a project, with Copy .mcp.json entry. To use the entry:
+**Other ways to connect…** is a button in the dialog box. It shows the `claude mcp add` command again, with Copy command. It also shows the universal `drydock` MCP JSON entry (with `NODE_OPTIONS` cleared for Antigravity compatibility), with Copy MCP JSON. To use the entry:
 
-1. Select Copy .mcp.json entry.
-2. If the project has a `.mcp.json` file, put the entry in its `mcpServers` object.
-3. If the project has no `.mcp.json` file, save the entry as the full file.
+1. Select Copy MCP JSON.
+2. Put the entry inside the `mcpServers` object of Claude's `.mcp.json` or Antigravity's MCP config file.
+3. If the file does not exist yet, save the entry as the full file.
 
 The entry contains the paths of this installation. If you move Drydock, copy the entry again.
+
+**Google Antigravity:** select **Install Antigravity Plugin** (or **Update Antigravity Plugin** / **Remove Antigravity Plugin**) in **Help › Connect AI Assistant…** or **Edit › Preferences… › AI Assistant**. This writes a toggleable plugin directory at `~/.gemini/config/plugins/drydock/` (manifest, MCP config, logo, plus `server/` on Linux AppImages) and never modifies `~/.gemini/config/config.json`. On packaged builds it runs the launcher using Drydock's own executable with `ELECTRON_RUN_AS_NODE: "1"` and `NODE_OPTIONS: ""`.
 
 Which server to use:
 

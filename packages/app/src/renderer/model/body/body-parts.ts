@@ -101,13 +101,14 @@ export class BodyParts {
   readonly element = el('section', 'module-row body-parts');
   private readonly changed = el('div', 'body-changed');
   private readonly cuts = el('div', 'body-cuts');
+  private readonly convertRow = el('div', 'body-buttons body-convert');
   private readonly off: () => void;
   private ids: readonly number[] = [];
   private asked: Asked | null = null;
   /** What the list shows, as text, so that one that shows the same isn't made anew under the pointer. */
   private listed = '';
 
-  constructor(protected readonly ctx: WorkspaceContext) {
+  constructor(protected readonly ctx: WorkspaceContext, private readonly onConvertToLoft?: (part: number) => void) {
     const buttons = el('div', 'body-buttons');
     const way = (word: string, tip: string, edit: (part: number) => api.Edit): HTMLButtonElement => {
       const b = button(word, () => {
@@ -119,10 +120,23 @@ export class BodyParts {
     };
     buttons.append(way(T.keep, T.keepTip, (part) => api.setBody(part, { fromFaces: true })), way(T.goBack, T.goBackTip, (part) => api.redraw(part)));
     this.changed.append(el('p', 'part-note', T.changed), buttons);
-    this.element.append(this.changed, this.cuts);
+    const convertBtn = button(TEXT.primitive.convertToLoft, () => void this.convert());
+    convertBtn.title = TEXT.primitive.convertToLoftTip;
+    convertBtn.dataset.convertToLoft = '';
+    this.convertRow.append(convertBtn);
+    this.convertRow.hidden = true;
+    this.element.append(this.changed, this.cuts, this.convertRow);
     this.element.hidden = true;
     // Another cut is open, or the part itself again.
     this.off = ctx.view.edit.body.onChange((what) => void (what === 'subject' && this.show(this.ids)));
+  }
+
+  private async convert(): Promise<void> {
+    const id = this.part;
+    if (id === null) return;
+    const { host } = this.ctx.session;
+    const errText = await commitEditsOrReport(host, TEXT.primitive.convertToLoft, [api.convertToForm(id)], this.ctx.status);
+    if (errText === null) this.onConvertToLoft?.(id);
   }
 
   /** The part it is about: the one open in edit mode, else the one selected. */
@@ -136,14 +150,19 @@ export class BodyParts {
     this.ids = ids;
     const { design: d, companion: c } = this.ctx.session.host;
     const id = this.part;
-    const exists = id !== null && rowOf(d, id) !== undefined;
-    const isBody = exists && bodyOf(c, id) !== null;
-    const isForm = exists && formsOf(c).has(id);
-    const elsewhere = isBody && this.changedSince(d, c, id);
-    const rows = (isBody || isForm) && !elsewhere ? this.rowsOf(d, c, id) : [];
+    const partRow = id !== null ? rowOf(d, id) : null;
+    const exists = partRow !== null && partRow !== undefined;
+    const body = exists ? bodyOf(c, id!) : null;
+    const isBody = body !== null;
+    const isForm = exists && formsOf(c).has(id!);
+    const isPrimitive = body?.primitive != null;
+    const elsewhere = isBody && this.changedSince(d, c, id!);
+    const rows = (isBody || isForm) && !elsewhere ? this.rowsOf(d, c, id!) : [];
+    const showConvert = !this.ctx.view.edit.on && exists && !isForm && !isPrimitive && !elsewhere && (partRow.typeName === 'Hull' || partRow.typeName === 'Mesh');
     this.changed.hidden = !elsewhere;
     this.cuts.hidden = rows.length === 0;
-    this.element.hidden = !elsewhere && rows.length === 0;
+    this.convertRow.hidden = !showConvert;
+    this.element.hidden = !elsewhere && rows.length === 0 && !showConvert;
     if (id !== null && rows.length) this.list(id, rows);
     else {
       this.cuts.replaceChildren();

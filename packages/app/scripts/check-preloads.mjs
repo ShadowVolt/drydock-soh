@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const dir = fileURLToPath(new URL('../dist/preload/', import.meta.url));
 let bad = false;
-for (const name of ['preload.cjs', 'prefs-preload.cjs', 'shell-preload.cjs', 'about-preload.cjs', 'reader-preload.cjs', 'claude-preload.cjs']) {
+for (const name of ['preload.cjs', 'prefs-preload.cjs', 'shell-preload.cjs', 'about-preload.cjs', 'update-preload.cjs', 'reader-preload.cjs', 'claude-preload.cjs']) {
   const file = `${dir}${name}`;
   if (!existsSync(file)) {
     console.error(`check-preloads: dist/preload/${name} is missing`);

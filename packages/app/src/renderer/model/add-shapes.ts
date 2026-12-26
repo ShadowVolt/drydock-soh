@@ -23,7 +23,7 @@ export interface AddOptions {
   readonly heightFt: number; // cylinder, cone, capsule
   readonly ringRadiusFt: number; // torus
   readonly tubeRadiusFt: number; // torus
-  /** Of a cylinder or a cone: 3 to 64 flat ones, or null for a round one. */
+  /** Of a cylinder, cone, sphere, capsule, or torus: 3 to 64 flat ones, or null for a round one. */
   readonly sides: number | null;
   readonly axis: 'x' | 'y' | 'z'; // not box
   readonly slope: api.WedgeSlope; // wedge
@@ -38,9 +38,9 @@ export const ADD_ROWS: Readonly<Record<AddKind, readonly (keyof AddOptions)[]>> 
   wedge: ['sizeFt', 'slope', 'axis', 'type', 'look'],
   cylinder: ['radiusFt', 'heightFt', 'sides', 'axis', 'type', 'look'],
   cone: ['radiusFt', 'heightFt', 'sides', 'axis', 'type', 'look'],
-  sphere: ['radiusFt', 'axis', 'type', 'look'],
-  capsule: ['radiusFt', 'heightFt', 'axis', 'type', 'look'],
-  torus: ['ringRadiusFt', 'tubeRadiusFt', 'axis', 'type', 'look'],
+  sphere: ['radiusFt', 'sides', 'axis', 'type', 'look'],
+  capsule: ['radiusFt', 'heightFt', 'sides', 'axis', 'type', 'look'],
+  torus: ['ringRadiusFt', 'tubeRadiusFt', 'sides', 'axis', 'type', 'look'],
 });
 
 const M = FEET_PER_METER;
@@ -75,7 +75,7 @@ function turnTo(axis: 'x' | 'y' | 'z'): api.Mat4 | null {
 }
 
 /** The arguments of the kind's shape about +z, centered on the origin. */
-function argsOf(kind: AddKind, o: AddOptions): api.BodyArgs[AddKind] {
+function argsOf(kind: AddKind, o: AddOptions): readonly unknown[] {
   const half = (v: number): number => v / 2;
   const box = (): [api.Vec3, api.Vec3] => [
     [-half(o.sizeFt[0]), -half(o.sizeFt[1]), -half(o.sizeFt[2])],
@@ -93,11 +93,11 @@ function argsOf(kind: AddKind, o: AddOptions): api.BodyArgs[AddKind] {
     case 'cone':
       return [base, o.radiusFt, o.heightFt, o.sides];
     case 'sphere':
-      return [[0, 0, 0], o.radiusFt];
+      return o.sides === null ? [[0, 0, 0], o.radiusFt] : [[0, 0, 0], o.radiusFt, o.sides];
     case 'capsule':
-      return [base, o.radiusFt, o.heightFt];
+      return o.sides === null ? [base, o.radiusFt, o.heightFt] : [base, o.radiusFt, o.heightFt, o.sides];
     case 'torus':
-      return [[0, 0, 0], o.ringRadiusFt, o.tubeRadiusFt];
+      return o.sides === null ? [[0, 0, 0], o.ringRadiusFt, o.tubeRadiusFt] : [[0, 0, 0], o.ringRadiusFt, o.tubeRadiusFt, o.sides];
   }
 }
 

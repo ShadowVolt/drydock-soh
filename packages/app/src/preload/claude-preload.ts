@@ -27,6 +27,7 @@ const bridge: ClaudePaneBridge = {
   install: () => ipcRenderer.send(CLAUDE_CHANNELS.install),
   hide: () => ipcRenderer.send(CLAUDE_CHANNELS.hide),
   end: () => ipcRenderer.send(CLAUDE_CHANNELS.end),
+  setProvider: (provider) => ipcRenderer.send(CLAUDE_CHANNELS.provider, provider),
 };
 
 contextBridge.exposeInMainWorld('drydockClaude', bridge);

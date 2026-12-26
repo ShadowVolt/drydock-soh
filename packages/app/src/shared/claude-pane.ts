@@ -3,6 +3,15 @@
 // page draws a terminal and nothing else: it never starts anything, and what it asks to open is only text it saw, which
 // main reads anew and judges. Main answers these channels only from a pane's main frame, for that pane's window.
 
+/** Supported CLI assistants in the unified bottom pane. */
+export type AiProvider = 'claude' | 'antigravity';
+
+/** Which assistant CLIs were detected on this computer. */
+export interface InstalledAgents {
+  readonly claude: boolean;
+  readonly antigravity: boolean;
+}
+
 /** What the pane shows. */
 export type ClaudePaneState =
   /** The first time: what the pane is, and that opening it lets Claude Code connect. Nothing runs yet. */
@@ -28,6 +37,10 @@ export interface PaneLook {
   screenReader: boolean;
   /** Windows' build number (its console wraps lines in its own way), or null elsewhere. */
   windowsBuild: number | null;
+  /** Active assistant provider in this pane. */
+  provider?: AiProvider;
+  /** Installed assistant CLIs detected on disk. */
+  installed?: InstalledAgents;
 }
 
 /** The pane page's only way to main (window.drydockClaude). */
@@ -62,6 +75,8 @@ export interface ClaudePaneBridge {
   hide(): void;
   /** Ends Claude in this pane. */
   end(): void;
+  /** Switches the active assistant provider in this pane. */
+  setProvider?(provider: AiProvider): void;
 }
 
 export const CLAUDE_CHANNELS = Object.freeze({
@@ -74,6 +89,7 @@ export const CLAUDE_CHANNELS = Object.freeze({
   install: 'drydock-claude:install',
   hide: 'drydock-claude:hide',
   end: 'drydock-claude:end',
+  provider: 'drydock-claude:provider',
   drawn: 'drydock-claude:drawn',
   bell: 'drydock-claude:bell',
   toShip: 'drydock-claude:to-ship',

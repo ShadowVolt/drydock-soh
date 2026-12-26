@@ -572,9 +572,13 @@ fn a_number_of_sides_makes_a_prism_and_a_pyramid() {
         let why = of("cylinder", wrong).unwrap_err().message;
         assert!(why.starts_with("shapeBody (cylinder): can't make a cylinder: the number of sides must be a whole number from 3 to 64"), "{why}");
     }
-    // The three that stay round don't look at one.
+    // Sphere, capsule and torus now accept optional sides (3..=64) for low-poly straight-edged nets.
     let ball = |more: &[Value]| shape_body("sphere", &[&[place([0.0; 3]), num(2.0)], more].concat()).unwrap();
-    assert_eq!(ball(&[num(5.0)]), ball(&[]));
+    let ball5 = ball(&[num(5.0)]);
+    assert!(ball5.plain_lines);
+    assert!(ball5.lines.iter().all(|l| l.straight));
+    closed(&ball5);
+    assert_ne!(ball5, ball(&[]));
 }
 
 #[test]

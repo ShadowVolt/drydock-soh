@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MIT
-// The About page (about.html): the logo, name, tagline, version and build, then a short heading a section: License,
-// Shores of Hazeron (the credit and the NOTICE), OpenShores and Other software (the third-party notices), with the
-// fan-made line in the footer. Each long text sits collapsed in a <details>. Every text is set as textContent (none is
-// parsed as HTML), and the page's only ways out are main's: open(link) by a name from
-// ABOUT_LINKS, and close.
-import type { UpdateStatus } from '../shared/update';
+// The About page (about.html): the logo, name, tagline, version and build, and copyright in a refreshed brand header,
+// then card-styled sections: License, Shores of Hazeron (the credit and the NOTICE), OpenShores and Other software
+// (the third-party notices), with the fan-made line in the footer. Each long text sits collapsed in a <details>.
+// Every text is set as textContent (none is parsed as HTML), and the page's only ways out are main's: open(link) by a
+// name from ABOUT_LINKS, and close.
 import { TEXT } from '../shared/text';
 import type { AboutBridge, AboutInfo, AboutLink } from '../shared/ipc';
-import { drawUpdate } from './update-row';
 
 declare global {
   interface Window {
@@ -65,10 +63,3 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') bridge.close();
 });
 void bridge.info().then(show);
-// Null while the app has no updater: the line stays empty.
-void bridge.update().then((s) => {
-  if (s === null) return;
-  const draw = (now: UpdateStatus): void => drawUpdate($('update'), now, (c) => bridge.updateCall(c));
-  bridge.onUpdate(draw);
-  draw(s);
-});

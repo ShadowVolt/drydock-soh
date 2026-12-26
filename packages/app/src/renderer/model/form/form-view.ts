@@ -15,7 +15,7 @@ import type { LoftInput } from '../../view/loft-input';
 import { LoftPreview } from '../../view/loft-preview';
 import { alongAtRay, dragAlong, draggedBy, grabbedValue, grabDirection, handlePoint, loftHandleAt, ringWorld, sectionHandles, type LoftGrab } from '../loft-handles';
 import type { FormActs } from './form-acts';
-import { railWorld } from './form-shape';
+import { holeRingWorld, railWorld } from './form-shape';
 import type { FormState } from './form-state';
 
 type Px = readonly [number, number];
@@ -120,13 +120,24 @@ export class FormInView {
     if (state.ctx.view.edit.on) {
       // Its points are what one works on there.
     } else if (this.shown() && f) {
+      const focus = state.focus;
       const over = hot && 'section' in hot ? hot.section : (this.hotGrab?.kind === 'ring' ? this.hotGrab.index : null);
-      f.sections.forEach((_, i) => ring(i === section ? 'hand' : i === over ? 'hot' : 'rest', f, i));
+      f.sections.forEach((_, i) => ring(focus === 'outer' && i === section ? 'hand' : i === over ? 'hot' : 'rest', f, i));
+      for (const h of f.holes ?? []) {
+        const holeFocused = focus === h.id;
+        f.sections.forEach((_, i) => {
+          const look: Look = holeFocused && i === section ? 'hand' : 'rest';
+          for (const pts of holeRingWorld(f, h, i)) {
+            pts.forEach((p, k) => at[look].push(...p, ...pts[(k + 1) % pts.length]!));
+          }
+        });
+      }
       const hotCorner = hot && 'corner' in hot ? hot.corner : null;
       const railCorner = hotCorner ?? state.corner;
-      if (railCorner !== null) {
+      const railShape = state.activeShape;
+      if (railCorner !== null && railShape) {
         const railLook: Look = hotCorner !== null ? 'hot' : 'hand';
-        for (const pts of railWorld(f, railCorner)) {
+        for (const pts of railWorld(railShape, railCorner)) {
           for (let k = 0; k + 1 < pts.length; k++) at[railLook].push(...pts[k]!, ...pts[k + 1]!);
         }
       }

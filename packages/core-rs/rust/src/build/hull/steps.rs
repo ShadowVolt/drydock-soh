@@ -52,6 +52,7 @@ use std::sync::Arc;
 pub(crate) const CUT: &str = "cutPart";
 const SLICE: &str = "slicePart";
 const PLATES: &str = "addPlates";
+pub(super) const SHELL: &str = "shellPart";
 const MIRRORED: &str = "withSymmetry";
 const LINKED: &str = "withLinked";
 
@@ -105,7 +106,7 @@ pub fn worth_keeping(op: &str, args: &Value) -> Option<Arc<Value>> {
 /// Whether an edit is one of those, or a wrapper that holds one.
 fn is_step(op: &str, args: &[Value]) -> bool {
     match op {
-        CUT | SLICE => true,
+        CUT | SLICE | SHELL => true,
         // Into the part they stand on: plates in a part of their own stand on the form as any body does.
         PLATES => args.get(2).and_then(|o| part_in(field(o, "into"))).is_some_and(|into| Some(into) == part_in(args.first())),
         MIRRORED | LINKED => list(args.get(1)).iter().any(|e| {
@@ -135,7 +136,7 @@ fn gather<'v>(e: &'v Value, links: &'v [Value], out: &mut Vec<Done<'v>>) {
     match op {
         LINKED => list(args.get(1)).iter().for_each(|e| gather(e, links, out)),
         MIRRORED => list(args.get(1)).iter().for_each(|e| gather(e, list(args.first()), out)),
-        CUT | SLICE | PLATES => {
+        CUT | SLICE | PLATES | SHELL => {
             let Some(form) = part_in(args.first()).filter(|_| is_step(op, args)) else { return };
             let link = links.iter().find(|l| part_in(field(l, "part")) == Some(form));
             let plane = link.map(plane_of);
@@ -193,6 +194,10 @@ pub fn remember(c: Arc<Companion>, before: &State, d: &Arc<Design>, given: &Arc<
     gather(given, &[], &mut done);
     done.iter().filter(|x| d.parts.held(x.form).is_some()).try_fold(c, |c, x| {
         let Some(of) = drawing_of(&c, x.form) else { return Ok(c) };
+        // BodyDrawing keeps shellPart in LOSE_LINES; only FormDrawing records and replays it.
+        if x.op == SHELL && matches!(&*of.drawing, Drawing::Body(_)) {
+            return Ok(c);
+        }
         let frame = match &*of.drawing {
             Drawing::Form(f) => f.frame,
             Drawing::Body(b) => b.frame,
@@ -202,7 +207,7 @@ pub fn remember(c: Arc<Companion>, before: &State, d: &Arc<Design>, given: &Arc<
         // A body keeps the net of what cut it.
         let net = if matches!(&*of.drawing, Drawing::Body(_)) { net_of_cutter(before, x.op, x.args) } else { None };
         let args = match &net {
-            Some(_) => vec![Value::Null, Value::Null, options(x.args.get(2), &["mode", "mergeFlat"])],
+            Some(_) => vec![Value::Null, Value::Null, pick_options(x.args.get(2), &["mode", "mergeFlat"])],
             None => moved(x.op, &plain(before.design(), x.op, x.args)?, &there)?,
         };
         let cutter = net.map(|n| Arc::new(BodyDrawing { frame: multiply(&there, &n.frame), print: Print::None, ..n }));
@@ -242,7 +247,7 @@ fn net_of_cutter(before: &State, op: &str, args: &[Value]) -> Option<BodyDrawing
 }
 
 /// Some of an edit's options.
-fn options(given: Option<&Value>, keep: &[&str]) -> Value {
+fn pick_options(given: Option<&Value>, keep: &[&str]) -> Value {
     let mut m = Map::new();
     for k in keep {
         if let Some(v) = given.and_then(|o| field(o, k)) {
@@ -257,10 +262,11 @@ fn plain(d: &Design, op: &str, args: &[Value]) -> Result<Vec<Value>, SohError> {
     let undef = Value::Undef;
     let at = |i: usize| args.get(i).unwrap_or(&undef);
     // Without what is of no use later.
-    let options = |keep: &[&str]| options(args.get(2), keep);
+    let options = |keep: &[&str]| pick_options(args.get(2), keep);
     Ok(match op {
         CUT => vec![Value::Null, solid_value(&*cutter_mesh(d, at(1))?), options(&["mode", "mergeFlat"])],
         SLICE => vec![Value::Null, at(1).clone(), options(&["mode", "within"])],
+        SHELL => vec![Value::Null, pick_options(args.get(1), &["thickness", "side", "rim"])],
         _ => vec![Value::Null, at(1).clone(), options(&[])],
     })
 }
@@ -284,7 +290,7 @@ fn cutter_mesh(d: &Design, given: &Value) -> Result<Arc<Mesh>, SohError> {
 }
 
 /// Faces as a caller with only JSON gives them: `{ shapes: [{ shape: 'mesh', args: [vertices, polygons] }] }`, each polygon counter-clockwise from outside.
-fn solid_value(m: &Mesh) -> Value {
+pub(super) fn solid_value(m: &Mesh) -> Value {
     let mut at: HashMap<[u64; 3], usize> = HashMap::new();
     let mut vertices: Vec<Vec3> = vec![];
     let mut index = |p: &Vec3| {
@@ -337,6 +343,12 @@ fn outline_of(m: &Mesh, f: u32) -> Option<Vec<Vec3>> {
 
 // ------------------------------------------------------------------ steps moved
 
+/// Mean linear scale of a 4x4 affine matrix's upper-left 3x3 columns (1.0 when orthonormal).
+fn frame_mean_scale(m: &Mat4) -> f64 {
+    let col = |c: usize| length(&[m[c], m[4 + c], m[8 + c]]);
+    (col(0) + col(1) + col(2)) / 3.0
+}
+
 /// The arguments of a step moved by `m`, which may scale and mirror.
 fn moved(op: &str, args: &[Value], m: &Mat4) -> Result<Vec<Value>, SohError> {
     if is_identity(m) {
@@ -354,6 +366,13 @@ fn moved(op: &str, args: &[Value], m: &Mat4) -> Result<Vec<Value>, SohError> {
                 let u = unit_div_hypot(&sub(&w.u, &scale(&n, dot(&w.u, &n))));
                 let (gu, gv) = (way(m, &u), way(m, &cross(&n, &u)));
                 o.insert("within".to_owned(), object([("u", nums(&gu)), ("halfU", Value::Num(w.half_u * length(&gu))), ("halfV", Value::Num(w.half_v * length(&gv)))]));
+            }
+        }
+        SHELL => {
+            if let Some(Value::Obj(o)) = out.get_mut(1) {
+                if let Some(Value::Num(t)) = o.get("thickness").cloned() {
+                    o.insert("thickness".to_owned(), Value::Num(t * frame_mean_scale(m)));
+                }
             }
         }
         _ => out[1] = Value::List(list(args.get(1)).iter().map(|p| plate_moved(p, m)).collect::<Result<_, _>>()?),
@@ -430,6 +449,7 @@ fn middle(op: &str, args: &[Value]) -> Result<Vec3, SohError> {
     Ok(match op {
         CUT => box_of(&solid_parts(&args[1]).0).map_or([0.0; 3], |b| scale(&add(&b.min, &b.max), 0.5)),
         SLICE => Plane::from_value(&args[1], SLICE)?.point,
+        SHELL => [0.0; 3],
         _ => {
             let mut all: Vec<Vec3> = vec![];
             for p in list(args.get(1)) {
@@ -634,10 +654,11 @@ pub fn mirror_of_step(step: &BodyStep) -> Result<Option<Mat4>, SohError> {
 /// A step where it goes with the skin. None where there is no skin any more.
 fn placed<'a>(step: &'a BodyStep, from: Owner<'_>, to: Owner<'_>, skin: Option<&SkinWays>) -> Result<Option<Playing<'a>>, SohError> {
     let (op, args) = (unwrapped(step).0, whole_args(step)?);
-    if !matches!(op, CUT | SLICE | PLATES) || args.len() < 3 {
+    let min_args = if op == SHELL { 2 } else { 3 };
+    if !matches!(op, CUT | SLICE | PLATES | SHELL) || args.len() < min_args {
         return Err(SohError::new(format!("a form's step '{}' is none that this version knows", step.op)));
     }
-    let then = moved(op, &args, from.frame)?;
+    let then = if op == SHELL { moved(op, &args, to.frame)? } else { moved(op, &args, from.frame)? };
     let way = match skin.filter(|_| goes_along(op, &args)) {
         Some(s) => match s.at(&middle(op, &then)?) {
             Some(m) => m,
@@ -727,7 +748,7 @@ fn played(s: &State, part: PartId, was: &Arc<Mesh>, steps: &[Playing<'_>]) -> Re
         return Err(SohError::new("it changes nothing"));
     }
     // What a net cut is painted by its areas, when all are done (build/body/cutters.rs `walls_dressed`).
-    let painted_here = steps.iter().filter(|p| p.step.cutter.is_none());
+    let painted_here = steps.iter().filter(|p| p.step.cutter.is_none() && p.op != SHELL);
     let made: Vec<Made> = painted_here.map(|p| Made::of(p, before.faces())).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect();
     let painted = made.iter().try_fold(after.clone(), |m, x| repainted(&m, x, was))?;
     let design = if Arc::ptr_eq(&painted, &after) { design } else { replace_geometry(&design, part, &painted, &ReplaceGeometryOpts::default())?.0 };
@@ -748,6 +769,10 @@ fn reason(message: &str) -> &str {
 
 /// A step's name and place, to begin a sentence with.
 fn said(op: &str, args: &[Value]) -> Result<String, SohError> {
+    if op == SHELL {
+        let thick = args.get(1).and_then(|o| field(o, "thickness")).and_then(|v| if let Value::Num(n) = v { Some(*n) } else { None }).unwrap_or(0.0);
+        return Ok(format!("The shell ({} mm)", to_fixed(thick / FEET_PER_METER * 1000.0, 1)));
+    }
     let what = match op {
         CUT if name_of(args.get(2).and_then(|o| field(o, "mode"))) == CutOptionsMode::Union.name() => "The body joined on",
         CUT => "The cut",
@@ -871,4 +896,127 @@ fn repainted(now: &Arc<Mesh>, made: &Made, was: &Arc<Mesh>) -> Result<Arc<Mesh>,
         }
     }
     Ok(if any { out.finish(Some(now)) } else { now.clone() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::body::shapes::shape_body;
+    use crate::build::hull::forms::{form_state, FormState};
+    use crate::build::hull::kernel::{check_closed_solid, signed_volume};
+    use crate::companion::drawings::drawing_of;
+    use crate::companion::empty_companion;
+    use crate::format::design::DesignType;
+    use crate::format::new_design::new_design;
+    use crate::format::view::object;
+    use crate::model::edit::{self, Budget, Cx, Edit, State};
+    use crate::model::mat4::scaling;
+    use crate::model::op_table::Side;
+
+    fn run_edit(s: &State, op: &str, args: Vec<Value>) -> State {
+        let edit = Edit::read(object([("op", text(op)), ("args", Value::List(args))]), Side::Design, &mut Budget::default()).unwrap();
+        let mut cx = Cx::default();
+        edit::run(&edit, s, &mut cx).unwrap().state
+    }
+
+    fn open_box_form(half_w: f64, h: f64) -> Value {
+        let corners = vec![text("c1"), text("c2"), text("c3"), text("c4")];
+        let sec = |id: &str, z: f64| {
+            object([
+                ("id", text(id)),
+                ("at", Value::Num(z)),
+                ("places", Value::List(vec![nums(&[-half_w, -half_w, z]), nums(&[half_w, -half_w, z]), nums(&[half_w, half_w, z]), nums(&[-half_w, half_w, z])])),
+                ("radii", Value::List(vec![Value::Num(0.0); 4])),
+            ])
+        };
+        object([
+            ("axis", text("z")),
+            ("frame", nums(&identity())),
+            ("corners", Value::List(corners)),
+            ("half", Value::Bool(false)),
+            ("sections", Value::List(vec![sec("s1", 0.0), sec("s2", h)])),
+            ("smooth", Value::Bool(false)),
+            ("ends", text("none")),
+        ])
+    }
+
+    fn empty_state() -> State {
+        State::new(new_design(DesignType::Spacecraft, None).unwrap(), empty_companion())
+    }
+
+    #[test]
+    fn shell_step_recorded_and_replayed_on_form() {
+        let s = empty_state();
+        let s = run_edit(&s, "addForm", vec![open_box_form(2.0, 4.0)]);
+        let part = s.design().parts.get(0).unwrap().id;
+        let s = run_edit(&s, "shellPart", vec![Value::Num(f64::from(part.0)), object([("thickness", Value::Num(0.4)), ("side", text("in"))])]);
+
+        let d = drawing_of(s.companion(), part).unwrap();
+        let Drawing::Form(f) = &*d.drawing else { panic!("expected Form") };
+        assert_eq!(f.steps.len(), 1);
+        assert_eq!(f.steps[0].op, SHELL);
+        assert_eq!(form_state(s.design(), s.companion(), part).unwrap(), Some(FormState::Drawn));
+
+        // Edit outer section width and verify the shell replays cleanly as a watertight solid.
+        let grown = open_box_form(3.0, 5.0);
+        let s = run_edit(&s, "setForm", vec![Value::Num(f64::from(part.0)), grown]);
+        let m = own_mesh(s.design().parts.held(part).unwrap()).unwrap();
+        check_closed_solid("test", m, "shelled form").unwrap();
+        assert!(signed_volume(m) > 0.0);
+        // Inner wall should be inset by 0.4 ft from ±3.0 -> inner faces at ±2.6.
+        let xs: Vec<f64> = m.shape.pos.view().iter().map(|p| p[0].abs()).collect();
+        assert!(xs.iter().any(|x| (*x - 3.0).abs() < 1e-4));
+        assert!(xs.iter().any(|x| (*x - 2.6).abs() < 1e-4));
+        assert_eq!(form_state(s.design(), s.companion(), part).unwrap(), Some(FormState::Drawn));
+    }
+
+    #[test]
+    fn shell_step_scales_thickness_with_frame() {
+        let s = empty_state();
+        let s = run_edit(&s, "addForm", vec![open_box_form(2.0, 4.0)]);
+        let part = s.design().parts.get(0).unwrap().id;
+        let s = run_edit(&s, "shellPart", vec![Value::Num(f64::from(part.0)), object([("thickness", Value::Num(0.4)), ("side", text("in"))])]);
+        // Scale the form by 2x. Frame scale becomes 2.0, so replayed thickness must become 0.8 ft.
+        let s = run_edit(&s, "transformParts", vec![Value::List(vec![Value::Num(f64::from(part.0))]), nums(&scaling(&[2.0, 2.0, 2.0]))]);
+        assert_eq!(form_state(s.design(), s.companion(), part).unwrap(), Some(FormState::Drawn));
+
+        // Rebuild via redraw (forces full replay from FormDrawing.steps with frame scale 2.0).
+        let s = run_edit(&s, "redraw", vec![Value::Num(f64::from(part.0))]);
+        let m = own_mesh(s.design().parts.held(part).unwrap()).unwrap();
+        check_closed_solid("test", m, "scaled shelled form").unwrap();
+        let xs: Vec<f64> = m.shape.pos.view().iter().map(|p| p[0].abs()).collect();
+        // Outer width is 4.0, inner wall should be at 4.0 - 0.8 = 3.2.
+        assert!(xs.iter().any(|x| (*x - 4.0).abs() < 1e-4), "missing outer face at 4.0");
+        assert!(xs.iter().any(|x| (*x - 3.2).abs() < 1e-4), "missing inner face at 3.2 (expected 2x thickness 0.8)");
+    }
+
+    #[test]
+    fn shell_step_body_still_loses_lines() {
+        let mut b = shape_body("box", &[nums(&[-2.0, -2.0, 0.0]), nums(&[2.0, 2.0, 4.0])]).unwrap();
+        // Remove top and bottom areas (first two in box_rings) so the box net is an open tube that shellPart accepts.
+        b.areas.drain(0..2);
+        assert_eq!(b.areas.len(), 4);
+        let val = crate::companion::drawings::write_drawing(&Drawing::Body(b));
+        let s = empty_state();
+        let s = run_edit(&s, "addBody", vec![val]);
+        let part = s.design().parts.get(0).unwrap().id;
+        assert!(drawing_of(s.companion(), part).is_some());
+
+        let s = run_edit(&s, "shellPart", vec![Value::Num(f64::from(part.0)), object([("thickness", Value::Num(0.25)), ("side", text("in"))])]);
+        assert!(drawing_of(s.companion(), part).is_none(), "BodyDrawing must still be dropped by LOSE_LINES on shellPart");
+    }
+
+    #[test]
+    fn shell_step_not_recorded_on_body_directly() {
+        let mut b = shape_body("box", &[nums(&[-2.0, -2.0, 0.0]), nums(&[2.0, 2.0, 4.0])]).unwrap();
+        b.areas.drain(0..2);
+        let val = crate::companion::drawings::write_drawing(&Drawing::Body(b));
+        let s = empty_state();
+        let s = run_edit(&s, "addBody", vec![val]);
+        let part = s.design().parts.get(0).unwrap().id;
+        let given = Arc::new(edit_of(SHELL, vec![Value::Num(f64::from(part.0)), object([("thickness", Value::Num(0.25))])]));
+        let after = remember(s.companion().clone(), &s, s.design(), &given).unwrap();
+        let Drawing::Body(b_after) = &*drawing_of(&after, part).unwrap().drawing else { panic!("expected Body") };
+        assert!(b_after.steps.is_empty(), "remember must never append shellPart to BodyDrawing");
+    }
 }

@@ -1529,7 +1529,7 @@ export class ViewPane {
 
   /** The frames the header's Orientation gives for the selection or pick now (orientation.ts viewFrames). */
   frames = (): OrientationFrames => (this.subject && this.ctx.choices.orientation === 'local' ? { first: { kind: 'local', frame: axesOf(this.subject.frame) }, second: { kind: 'global', frame: GLOBAL_FRAME } } : viewFrames(this.ctx.choices.orientation, this.viewState()));
-  private viewState = (): Parameters<typeof viewFrames>[1] => ({ editing: this.edit.on, edit: this.edit.on ? this.edit.selection : null, links: this.host.companion.links, selection: this.ctx.selection });
+  private viewState = (): Parameters<typeof viewFrames>[1] => ({ editing: this.edit.on, edit: this.edit.on ? this.edit.selection : null, companion: this.host.companion, selection: this.ctx.selection });
 
   /** Where the handles of what is picked and is no part stand (session-subject.ts); null while a part or a picture is. */
   private otherSpot(): ReturnType<SubjectSource['spot']> {

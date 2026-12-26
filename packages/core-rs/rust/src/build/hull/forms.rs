@@ -32,7 +32,7 @@ use crate::build::fresh_look::{all_plain, is_plain, on_hull_material, HULL_SLOT}
 use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
 use crate::build::shapes::Shading;
 use crate::build::tiles_kept::{tiles_kept, Went};
-use crate::companion::drawings::{drawing_of, newer_has_it, section_axes, with_drawing, write_drawing, Drawing, FormDrawing, FormEnds, FormSection, FormStep, IMAGE};
+use crate::companion::drawings::{drawing_of, newer_has_it, section_axes, with_drawing, write_drawing, Drawing, FormDrawing, FormEnds, FormHole, FormSection, FormStep, HoleMode, IMAGE};
 use crate::companion::outline::FROM_MIDDLE;
 use crate::companion::drop::unlink_parts;
 use crate::companion::links::group_key_of;
@@ -71,6 +71,7 @@ pub fn register(makers: &mut Makers) {
         Ok(Arc::new(SetBothSides { part: a.id(0)?, on }))
     });
     makers.own("redraw", |a, _| Ok(Arc::new(Redraw { part: a.id(0)? })));
+    super::to_form::register(makers);
 }
 
 bag! {
@@ -152,6 +153,7 @@ impl Op for AddForm {
             return Ok(made_of(put_on_both_sides(done, id)?));
         }
         let d = before.design();
+        check_holes_lockstep(&self.shape, WHAT)?;
         let made = clear_build(&self.shape)?;
         let faces = if is_window {
             let base = if self.opts.flat_color == Some(false) { made.mesh.faces } else { all_plain(&made.mesh.faces) };
@@ -208,6 +210,7 @@ impl Op for SetForm {
         let what = format!("can't change the sections of part {part}");
         let old = form_here(before, part, &what)?;
         let to = FormDrawing { steps: old.steps.clone(), extra: self.shape.extra.clone().or_else(|| old.extra.clone()), ..self.shape.clone() };
+        check_holes_lockstep(&to, &what)?;
         let to = kept_alike(before.companion(), part, to, &what)?;
         let by_hand = form_state(before.design(), before.companion(), part)? == Some(FormState::ByHand);
         let changed = by_hand || to != old;
@@ -388,7 +391,11 @@ fn with_reparted(mut points: Vec<[Vec3; 2]>, was: &Built, now: &Built) -> Vec<[V
     let mut known: HashSet<[u64; 3]> = points.iter().map(|x| key(&x[0])).collect();
     let tris = |b: &Built| -> Vec<[Vec3; 3]> {
         let m = &b.mesh;
-        (0..m.faces.faces()).filter(|f| matches!(m.of[*f as usize], FaceOf::Side { .. })).flat_map(|f| m.faces.tris(f)).map(|t| m.faces.shape.pos.view().tri(t).map(|p| *p)).collect()
+        (0..m.faces.faces())
+            .filter(|f| matches!(m.of[*f as usize], FaceOf::Side { .. } | FaceOf::HoleSide { .. }))
+            .flat_map(|f| m.faces.tris(f))
+            .map(|t| m.faces.shape.pos.view().tri(t).map(|p| *p))
+            .collect()
     };
     let corners = |t: &[Vec3; 3]| {
         let mut l = t.each_ref().map(key);
@@ -424,6 +431,148 @@ pub(crate) fn left_out(mut told: ChangeEvent, part: PartId, notes: Vec<String>) 
 
 pub(crate) fn tris(m: &Mesh) -> f64 {
     (m.corners_len() / 3) as f64
+}
+
+/// Validates 1-to-1 lockstep sections and invariants between outer `FormDrawing` and its holes.
+fn check_holes_lockstep(f: &FormDrawing, what: &str) -> Result<(), SohError> {
+    if f.holes.is_empty() {
+        return Ok(());
+    }
+    if f.ends == FormEnds::Both {
+        return no(what, "open at least one end (Start, End, or None) for a form with holes");
+    }
+    let mut seen_ids = HashSet::new();
+    let mut follow_count = 0usize;
+    for (hi, h) in f.holes.iter().enumerate() {
+        let label = h.id.as_str().filter(|s| !s.is_empty()).map_or_else(|| format!("hole {}", hi + 1), |s| format!("hole \"{s}\""));
+        if h.id.as_str().is_some_and(str::is_empty) || !seen_ids.insert(h.id.to_string()) {
+            return no(what, format!("every hole needs a unique id, and \"{}\" isn't one", h.id));
+        }
+        if !h.thickness.is_finite() || h.thickness < 0.0 {
+            return no(what, format!("{label}: thickness must be a finite number 0 or greater"));
+        }
+        match h.mode {
+            HoleMode::Follow => {
+                follow_count += 1;
+                if follow_count > 1 {
+                    return no(what, format!("{label}: a form can only have one Follow hole. Switch extra holes to Custom"));
+                }
+                if h.thickness < 0.01 {
+                    return no(what, format!("{label}: wall thickness must be at least 0.01 ft"));
+                }
+            }
+            HoleMode::Custom => {
+                if h.sections.len() != f.sections.len() {
+                    return no(
+                        what,
+                        format!("{label} has {} sections, expected {} to match the outer form", h.sections.len(), f.sections.len()),
+                    );
+                }
+                let mut sec_ids = HashSet::new();
+                for (si, (hs, os)) in h.sections.iter().zip(&f.sections).enumerate() {
+                    if !sec_ids.insert(hs.id.to_string()) {
+                        return no(what, format!("{label}: duplicate section id \"{}\"", hs.id));
+                    }
+                    if (hs.at - os.at).abs() > 1e-6 {
+                        return no(
+                            what,
+                            format!("{label} section {} sits at {:.4} ft, expected {:.4} ft to match the outer form", si + 1, hs.at, os.at),
+                        );
+                    }
+                    if hs.places.len() != h.corners.len() || hs.radii.len() != h.corners.len() {
+                        return no(
+                            what,
+                            format!("{label} section {} has {} places and {} radii, expected {}", si + 1, hs.places.len(), hs.radii.len(), h.corners.len()),
+                        );
+                    }
+                    if !hs.places.iter().flatten().all(|x| x.is_finite()) || !hs.radii.iter().all(|r| r.is_finite() && *r >= 0.0) {
+                        return no(what, format!("{label} section {}: places must be finite numbers and radii 0 or greater", si + 1));
+                    }
+                }
+                let min_corners = if h.half { 2 } else { 3 };
+                if h.corners.len() < min_corners {
+                    return no(what, format!("{label} needs at least {min_corners} corners"));
+                }
+                let mut corner_ids = HashSet::new();
+                for cid in &h.corners {
+                    let bad = cid.as_str().is_some_and(|s| s.is_empty() || (h.half && s.starts_with(IMAGE))) || *cid == *FROM_MIDDLE;
+                    if bad || !corner_ids.insert(cid.to_string()) {
+                        return no(what, format!("{label}: every corner needs a unique id, and \"{cid}\" isn't one"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Converts a single `Custom` hole to symmetric `half: true` relative to `(middle, sign)` in the outer form's frame.
+/// Returns `None` if the hole cannot be cleanly halved or turned into a twin-bore pair.
+fn hole_half_of(h: &FormHole, across: usize, up: usize, middle: f64, sign: f64) -> Option<FormHole> {
+    const ON_FT: f64 = 1e-6;
+    if h.mode == HoleMode::Follow || h.half {
+        return Some(h.clone());
+    }
+    let out = |p: &Vec3| sign * (p[across] - middle);
+    // Case 1: strictly on the kept side -> becomes a twin-bore pair (half: true).
+    if h.sections.iter().all(|s| s.places.iter().all(|p| out(p) >= 0.01)) {
+        let sections = h
+            .sections
+            .iter()
+            .map(|s| FormSection {
+                places: s
+                    .places
+                    .iter()
+                    .map(|p| {
+                        let mut q = *p;
+                        q[across] = out(p);
+                        q
+                    })
+                    .collect(),
+                ..s.clone()
+            })
+            .collect();
+        return Some(FormHole { half: true, sections, ..h.clone() });
+    }
+    // Case 2: straddles the middle plane -> slice to kept half (same convention as outer `half_of`).
+    let n = h.corners.len();
+    let mine: Vec<bool> = (0..n).map(|i| h.sections.iter().all(|s| out(&s.places[i]) >= -ON_FT)).collect();
+    if (0..n).any(|i| !mine[i] && h.sections.iter().any(|s| out(&s.places[i]) > ON_FT)) {
+        return None;
+    }
+    let first = (0..n).find(|i| mine[*i] && !mine[(i + n - 1) % n])?;
+    let mut run: Vec<usize> = (0..n).map(|k| (first + k) % n).take_while(|i| mine[*i]).collect();
+    if run.len() < 2 || run.len() != mine.iter().filter(|x| **x).count() {
+        return None;
+    }
+    let height = |i: usize| h.sections.iter().map(|s| s.places[i][up]).sum::<f64>();
+    if height(run[0]) > height(run[run.len() - 1]) {
+        run.reverse();
+    }
+    let bare = |i: &usize| h.corners[*i].as_str().and_then(|s| s.strip_prefix(IMAGE)).filter(|s| !s.is_empty() && !s.starts_with(IMAGE) && *s != FROM_MIDDLE);
+    let imaged = run.iter().all(|i| bare(i).is_some());
+    let id = |i: &usize| match bare(i) {
+        Some(s) if imaged => Text::from(s),
+        _ if h.corners[*i].as_str().is_some_and(|s| s.starts_with(IMAGE)) => new_id("h", *i, Some(&h.corners)),
+        _ => h.corners[*i].clone(),
+    };
+    let sections = h
+        .sections
+        .iter()
+        .map(|s| FormSection {
+            places: run
+                .iter()
+                .map(|i| {
+                    let mut q = s.places[*i];
+                    q[across] = out(&s.places[*i]).max(0.0);
+                    q
+                })
+                .collect(),
+            radii: run.iter().map(|i| s.radii[*i]).collect(),
+            ..s.clone()
+        })
+        .collect();
+    Some(FormHole { half: true, corners: run.iter().map(id).collect(), sections, ..h.clone() })
 }
 
 // ------------------------------------------------------------------ live symmetry
@@ -490,7 +639,9 @@ fn half_of(f: &FormDrawing, axis: Axis, at: f64, keep_positive: bool) -> Option<
         q
     };
     let section = |s: &FormSection| FormSection { places: run.iter().map(|i| place(&s.places[*i])).collect(), radii: run.iter().map(|i| s.radii[*i]).collect(), ..s.clone() };
-    Some(FormDrawing { half: true, frame: if same_frame { f.frame } else { multiply(&f.frame, &own) }, corners: run.iter().map(id).collect(), sections: f.sections.iter().map(section).collect(), ..f.clone() })
+    let holes: Option<Vec<FormHole>> = f.holes.iter().map(|h| hole_half_of(h, across, up, middle, sign)).collect();
+    let holes = holes?;
+    Some(FormDrawing { half: true, frame: if same_frame { f.frame } else { multiply(&f.frame, &own) }, corners: run.iter().map(id).collect(), sections: f.sections.iter().map(section).collect(), holes, ..f.clone() })
 }
 
 // ------------------------------------------------------------------ on both sides of the ship
@@ -607,7 +758,7 @@ fn drawn_loft(spec: &SectionLoftSpec, old: Option<&FormDrawing>) -> Option<FormD
         None => new_id("s", i, None),
     };
     let sections = all.iter().enumerate().map(|(i, (at, places))| FormSection { id: id(i, *at), at: *at, radii: vec![0.0; n], places: places.clone(), extra: None }).collect();
-    Some(FormDrawing { axis: *axis, frame: identity(), corners, half: false, sections, smooth: false, ends, steps: vec![], extra: None })
+    Some(FormDrawing { axis: *axis, frame: identity(), corners, half: false, sections, smooth: false, ends, holes: vec![], steps: vec![], extra: None })
 }
 
 /// The id of the new corner or section `i`: a number after those of `taken`.
@@ -696,6 +847,13 @@ fn print_of(f: &FormDrawing) -> u64 {
     f.frame.iter().for_each(|x| x.to_bits().hash(&mut h));
     for s in &f.sections {
         s.places.iter().flatten().chain(&s.radii).chain([&s.at]).for_each(|x| x.to_bits().hash(&mut h));
+    }
+    for hole in &f.holes {
+        (hole.id.to_string(), hole.mode as u8, hole.thickness.to_bits(), hole.half).hash(&mut h);
+        hole.corners.iter().for_each(|c| c.to_string().hash(&mut h));
+        for s in &hole.sections {
+            s.places.iter().flatten().chain(&s.radii).chain([&s.at]).for_each(|x| x.to_bits().hash(&mut h));
+        }
     }
     f.steps.iter().for_each(|s| format!("{s:?}").hash(&mut h));
     h.finish()

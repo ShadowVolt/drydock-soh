@@ -22,17 +22,21 @@ import { createServer } from 'node:net';
 import { homedir, release } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { CLAUDE_CHANNELS, PANE_HEIGHTS, type ClaudePaneState, type PaneLook, type PaneTarget } from '../shared/claude-pane';
+import { CLAUDE_CHANNELS, PANE_HEIGHTS, type AiProvider, type ClaudePaneState, type InstalledAgents, type PaneLook, type PaneTarget } from '../shared/claude-pane';
 import { TEXT } from '../shared/text';
+import { antigravityPluginDir, antigravityPluginStatus, installAntigravityPlugin, type AntigravityPluginOpts, type AntigravityPluginStatus } from './antigravity-plugin';
 import { endTree } from './claude-end';
-import { claudeEnv, findClaude, ON_DISK } from './claude-find';
+import { agyEnv, claudeEnv, detectInstalledAgents, findAgent, ON_DISK, type FindDeps } from './claude-find';
 import { linkTarget } from './claude-links';
 import { KeptOutput } from './claude-output';
 import type { WinId } from './tabs';
 import { APP_BACKGROUND } from './window-show';
 
-/** Where Claude Code is installed from; the page that says how. */
-const INSTALL_PAGE = 'https://code.claude.com/docs/en/setup';
+/** Where each assistant CLI is installed from; the page that says how. */
+const INSTALL_PAGES: Readonly<Record<AiProvider, string>> = {
+  claude: 'https://code.claude.com/docs/en/setup',
+  antigravity: 'https://antigravity.google/docs/cli/reference',
+};
 /** Characters sent to the page and not drawn yet: over the first the process is held back, under the second it goes on. */
 const HOLD_AT = 400_000;
 const GO_ON_AT = 100_000;
@@ -67,6 +71,10 @@ export interface ClaudePaneDeps {
   height: { read(): number; save(px: number): void };
   /** Whether the intro was read (Settings.claudePaneTold). */
   told: { read(): boolean; save(): void };
+  /** Default provider preference (Settings.aiProvider); null means auto-detect. */
+  aiProvider?: { read(): AiProvider | null; save(provider: AiProvider): void };
+  /** Toggleable Antigravity plugin configuration; required to install/update when launching Antigravity. */
+  antigravityPlugin?: AntigravityPluginOpts;
   /** Whether Let Claude Code connect is on. */
   connects(): boolean;
   /** Switches the MCP endpoint on when it is off; rejects with why it couldn't start. */
@@ -138,6 +146,8 @@ interface Pane {
   /** The pane had the window's keys last. */
   keys: boolean;
   height: number;
+  provider: AiProvider;
+  installed: InstalledAgents;
   state: ClaudePaneState;
   /** The page is there and listens. */
   loaded: boolean;
@@ -215,9 +225,10 @@ export class ClaudePanes {
     return p?.shown && !p.aside ? { view: p.view, height: p.height } : null;
   }
 
-  /** The id Drydock gave the session that runs in window `win`'s pane (--session-id), or null while none runs. */
+  /** The id Drydock gave the Claude session that runs in window `win`'s pane (--session-id), or null while none runs. */
   session(win: WinId): string | null {
-    return this.panes.get(win)?.session ?? null;
+    const p = this.panes.get(win);
+    return p && p.provider === 'claude' ? p.session : null;
   }
 
   /** Whether Claude runs in any pane, shown or hidden. */
@@ -261,8 +272,8 @@ export class ClaudePanes {
     };
     on(C.start, (p) => {
       if (p.state.is === 'intro') p.mayConnect = true;
-      // Turned off since: the intro says that a start turns it on again.
-      else if (p.pty === null && !p.mayConnect && !this.d.connects()) return this.say(p, { is: 'intro' });
+      // Turned off since, or Antigravity plugin removed/not yet installed: show the intro first.
+      else if (p.pty === null && !p.mayConnect && (!this.d.connects() || (p.provider === 'antigravity' && !this.agStatus().installed))) return this.say(p, { is: 'intro' });
       this.keep(() => this.d.told.save());
       void this.start(p);
     });
@@ -296,7 +307,29 @@ export class ClaudePanes {
     on(C.open, (p, text) => {
       if (typeof text === 'string') void this.open(p, text).catch((e: unknown) => this.d.log(`a link in the Claude pane couldn't be opened: ${messageOf(e)}`));
     });
-    on(C.install, () => this.d.openWeb(INSTALL_PAGE));
+    on(C.install, (p) => this.d.openWeb(INSTALL_PAGES[p.provider]));
+    on(C.provider, (p, next) => {
+      if (next !== 'claude' && next !== 'antigravity') return;
+      if (p.provider === next) return;
+      this.stop(p);
+      p.provider = next;
+      p.mayConnect = false;
+      p.startAtSize = false;
+      p.kept.clear();
+      p.undrawn = 0;
+      this.keep(() => this.d.aiProvider?.save(next));
+      p.installed = detectInstalledAgents(this.findDeps());
+      this.sendLook(p);
+      if (this.isReady(next)) {
+        if (p.loaded) void this.start(p);
+        else {
+          p.startAtSize = true;
+          this.say(p, { is: 'starting' });
+        }
+      } else {
+        this.say(p, { is: 'intro' });
+      }
+    });
     on(C.hide, (p) => this.hide(p));
     on(C.toShip, (p) => {
       p.keys = false;
@@ -344,14 +377,39 @@ export class ClaudePanes {
     return null;
   }
 
+  private findDeps(): FindDeps {
+    return { platform: process.platform, env: process.env, home: homedir(), ...ON_DISK };
+  }
+
+  private agStatus(): AntigravityPluginStatus {
+    if (!this.d.antigravityPlugin) {
+      return { installed: false, upToDate: false, dir: antigravityPluginDir(homedir()) };
+    }
+    return antigravityPluginStatus(this.d.antigravityPlugin);
+  }
+
+  private initialProvider(installed: InstalledAgents): AiProvider {
+    const saved = this.d.aiProvider?.read() ?? null;
+    if (saved === 'claude' || saved === 'antigravity') return saved;
+    return !installed.claude && installed.antigravity ? 'antigravity' : 'claude';
+  }
+
+  private isReady(provider: AiProvider): boolean {
+    if (!this.d.told.read() || !this.d.connects()) return false;
+    if (provider === 'antigravity') return this.agStatus().installed;
+    return true;
+  }
+
   private make(win: WinId): Pane {
     // Not slowed down while hidden: Claude goes on there, and its output is held back until the page has drawn it.
     const view = new WebContentsView({
       webPreferences: { preload: this.d.preload, contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false },
     });
     view.setBackgroundColor(APP_BACKGROUND);
-    // With the connection turned off since, the intro again: a start turns it on, which nobody should find out later.
-    const told = this.d.told.read() && this.d.connects();
+    const installed = detectInstalledAgents(this.findDeps());
+    const provider = this.initialProvider(installed);
+    // With the connection turned off since, or Antigravity plugin not installed, show the intro again.
+    const ready = this.isReady(provider);
     const p: Pane = {
       win,
       view,
@@ -361,9 +419,11 @@ export class ClaudePanes {
       aside: false,
       keys: false,
       height: this.d.height.read(),
-      state: told ? { is: 'starting' } : { is: 'intro' },
+      provider,
+      installed,
+      state: ready ? { is: 'starting' } : { is: 'intro' },
       loaded: false,
-      startAtSize: told,
+      startAtSize: ready,
       mayConnect: false,
       cols: 80,
       rows: 24,
@@ -468,12 +528,18 @@ export class ClaudePanes {
   }
 
   private sendLook(p: Pane): void {
-    this.send(p, CLAUDE_CHANNELS.look, { screenReader: app.accessibilitySupportEnabled, windowsBuild: windowsBuild() } satisfies PaneLook);
+    this.send(p, CLAUDE_CHANNELS.look, {
+      screenReader: app.accessibilitySupportEnabled,
+      windowsBuild: windowsBuild(),
+      provider: p.provider,
+      installed: p.installed,
+    } satisfies PaneLook);
   }
 
-  /** Starts Claude in the pane, when none runs and none is being started. */
+  /** Starts the active assistant in the pane, when none runs and none is being started. */
   private async start(p: Pane): Promise<void> {
     if (p.pty !== null || p.gone || (p.state.is === 'starting' && p.session !== null)) return;
+    const provider = p.provider;
     // The session's id also marks that a start is under way.
     const session = randomUUID();
     p.session = session;
@@ -482,6 +548,7 @@ export class ClaudePanes {
     p.undrawn = 0;
     this.say(p, { is: 'starting' });
     const fail = (state: ClaudePaneState): void => {
+      if (p.session !== session) return;
       p.session = null;
       if (!p.gone) this.say(p, state);
     };
@@ -489,8 +556,8 @@ export class ClaudePanes {
       const T = TEXT.claudePane;
       const build = windowsBuild();
       if (build !== null && build < FIRST_BUILD) return fail({ is: 'failed', why: T.oldWindows });
-      const claude = findClaude({ platform: process.platform, env: process.env, home: homedir(), ...ON_DISK });
-      if (claude === null) return fail({ is: 'missing' });
+      const agent = findAgent(provider, this.findDeps());
+      if (agent === null) return fail({ is: 'missing' });
       let lib: typeof import('node-pty');
       try {
         lib = loadPty(this.d.ptyFolder());
@@ -504,31 +571,49 @@ export class ClaudePanes {
       } catch (e) {
         return fail({ is: 'failed', why: T.noConnection(messageOf(e)) });
       }
-      const more = await this.d.environment(session).catch(() => null);
+      if (p.gone || p.session !== session) return;
+      if (provider === 'antigravity') {
+        try {
+          if (!this.d.antigravityPlugin) throw new Error('Antigravity plugin is not configured');
+          const st = antigravityPluginStatus(this.d.antigravityPlugin);
+          if (!st.installed || !st.upToDate) installAntigravityPlugin(this.d.antigravityPlugin);
+        } catch (e) {
+          this.d.log(`Antigravity plugin couldn't be installed: ${messageOf(e)}`);
+          return fail({ is: 'failed', why: T.noConnection(messageOf(e)) });
+        }
+      }
+      const more = provider === 'claude' ? await this.d.environment(session).catch(() => null) : null;
       try {
         await this.tryReader();
       } catch (e) {
         this.d.log(`node-pty's reading thread doesn't start: ${messageOf(e)}`);
         return fail({ is: 'failed', why: T.noReader });
       }
-      if (p.gone) return fail({ is: 'ended', code: null });
+      if (p.gone || p.session !== session) return;
       const folder = this.d.folder(p.win);
       p.folder = isFolder(folder) ? folder : homedir();
-      // --mcp-config takes several values, up to the next option. As text, not a file: no command prompt reads it on the
-      // way (claude-find.ts), and node-pty quotes it as Windows programs take their arguments apart.
-      const args = [...claude.args, '--mcp-config', JSON.stringify(JSON.parse(this.d.mcpConfig)), '--session-id', session];
-      const t = lib.spawn(claude.file, args, {
+      // For Claude, pass --mcp-config as text (never through a shell). For Antigravity, launch agy with zero extra args
+      // since it discovers the toggleable drydock plugin automatically.
+      const args =
+        provider === 'antigravity'
+          ? [...agent.args]
+          : [...agent.args, '--mcp-config', JSON.stringify(JSON.parse(this.d.mcpConfig)), '--session-id', session];
+      const env =
+        provider === 'antigravity'
+          ? agyEnv(process.env, process.platform, null)
+          : claudeEnv(process.env, process.platform, more);
+      const t = lib.spawn(agent.file, args, {
         name: 'xterm-256color',
         cols: p.cols,
         rows: p.rows,
         cwd: p.folder,
-        env: claudeEnv(process.env, process.platform, more),
+        env,
       });
       p.pty = t;
       this.listen(p, t);
       this.say(p, { is: 'running' });
     } catch (e) {
-      this.d.log(`Claude Code couldn't be started: ${messageOf(e)}`);
+      this.d.log(`${provider === 'antigravity' ? 'Antigravity' : 'Claude Code'} couldn't be started: ${messageOf(e)}`);
       fail({ is: 'failed', why: messageOf(e) });
     }
   }

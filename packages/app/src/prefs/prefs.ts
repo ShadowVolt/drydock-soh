@@ -85,11 +85,30 @@ function show(s: Settings): void {
 
 // ------------------------------------------------------------------------------------------- the sections
 
+/** Cached Antigravity plugin status for the AI Assistant section. */
+let agStatus: { installed: boolean; version: string | null; dir: string; stale: boolean } | null = null;
+let agStatusLoaded = false;
+
+function refreshAgStatus(): void {
+  if (!bridge.antigravityPluginStatus) return;
+  agStatusLoaded = true;
+  void bridge.antigravityPluginStatus().then(
+    (st) => {
+      agStatus = st;
+      if (section === 'claude') render();
+    },
+    (e: unknown) => {
+      say(TEXT.prefs.notSaved(String(e)));
+    },
+  );
+}
+
 function renderSections(): void {
   const nav = $('sections');
   nav.replaceChildren(
     ...SECTIONS.map((id) => {
-      const b = el('button', { type: 'button', textContent: TEXT.prefs.sections[id], id: `tab-${id}` });
+      const label = id === 'claude' ? TEXT.aiAssistant.sectionTitle : TEXT.prefs.sections[id];
+      const b = el('button', { type: 'button', textContent: label, id: `tab-${id}` });
       b.setAttribute('role', 'tab');
       b.setAttribute('aria-selected', String(id === section));
       b.setAttribute('aria-controls', `section-${id}`);
@@ -97,6 +116,7 @@ function renderSections(): void {
       b.dataset.section = id;
       b.addEventListener('click', () => {
         section = id;
+        if (id === 'claude') agStatusLoaded = false;
         render();
         $(`tab-${id}`).focus();
       });
@@ -523,21 +543,97 @@ function filesSection(): HTMLElement {
 }
 
 function claudeSection(): HTMLElement {
-  const sec = el('section', {}, el('h2', {}, TEXT.prefs.sections.claude));
+  const a = TEXT.aiAssistant;
+  if (!agStatusLoaded) refreshAgStatus();
+  const sec = el('section', {}, el('h2', {}, a.sectionTitle));
   const on = el('input', { type: 'checkbox', checked: settings.claudeEndpoint, id: 'claude' });
   on.setAttribute('role', 'switch');
   on.dataset.focus = 'claude';
   on.addEventListener('change', () => {
-    // Main sends the settings once the switch is made (or refused), and the box follows what is so.
+    // Enables/disables the endpoint quietly; main sends updated settings.
     void bridge.setClaude(on.checked).then(
-      () => bridge.settings().then(show),
+      () => {
+        refreshAgStatus();
+        return bridge.settings().then(show);
+      },
       (e: unknown) => {
         say(TEXT.prefs.notSaved(String(e)));
         void bridge.settings().then(show);
       },
     );
   });
-  sec.append(el('label', { className: 'check' }, on, TEXT.menu.letClaudeConnect), el('p', { className: 'note' }, TEXT.prefs.claudeNote));
+  const toggleRow = el('div', { className: 'prop' }, el('label', { className: 'check' }, on, a.allowConnect));
+  if (bridge.connectAi) {
+    const connectBtn = el('button', { type: 'button', textContent: a.connectButton, id: 'ai-connect' });
+    connectBtn.dataset.focus = 'ai-connect';
+    connectBtn.addEventListener('click', () => {
+      void bridge.connectAi?.().then(
+        () => refreshAgStatus(),
+        (e: unknown) => say(TEXT.prefs.notSaved(String(e))),
+      );
+    });
+    toggleRow.append(el('span', { className: 'control' }, connectBtn));
+  }
+  sec.append(toggleRow, el('p', { className: 'note' }, TEXT.prefs.claudeNote));
+
+  const providerNow = settings.aiProvider ?? 'auto';
+  sec.append(
+    chooseRow(
+      'ai-provider',
+      a.defaultLabel,
+      { auto: a.auto, claude: a.claude, antigravity: a.antigravity },
+      providerNow,
+      (val) => save({ aiProvider: val === 'auto' ? null : val }),
+      '',
+    ),
+  );
+
+  if (bridge.antigravityPluginStatus) {
+    const statusText =
+      agStatus === null
+        ? ''
+        : !agStatus.installed
+          ? a.pluginNotInstalled
+          : agStatus.stale
+            ? a.pluginOutdated
+            : a.pluginInstalled;
+    const controls: Node[] = [el('span', { className: agStatus?.installed && !agStatus.stale ? 'path' : 'path none', id: 'ag-plugin-status' }, statusText)];
+    if (bridge.installAntigravityPlugin && agStatus !== null && (!agStatus.installed || agStatus.stale)) {
+      const btn = el('button', {
+        type: 'button',
+        textContent: agStatus?.installed ? a.updatePlugin : a.installPlugin,
+        id: 'ag-plugin-install',
+      });
+      btn.dataset.focus = 'ag-plugin-install';
+      btn.addEventListener('click', () => {
+        void bridge.installAntigravityPlugin?.().then(
+          (r) => {
+            if (!r.ok) say(r.message);
+            else say('');
+            refreshAgStatus();
+          },
+          (e: unknown) => say(TEXT.prefs.notSaved(String(e))),
+        );
+      });
+      controls.push(btn);
+    }
+    if (bridge.removeAntigravityPlugin && agStatus?.installed) {
+      const rm = el('button', { type: 'button', textContent: a.removePlugin, id: 'ag-plugin-remove' });
+      rm.dataset.focus = 'ag-plugin-remove';
+      rm.addEventListener('click', () => {
+        void bridge.removeAntigravityPlugin?.().then(
+          (r) => {
+            if (!r.ok) say(r.message);
+            else say('');
+            refreshAgStatus();
+          },
+          (e: unknown) => say(TEXT.prefs.notSaved(String(e))),
+        );
+      });
+      controls.push(rm);
+    }
+    sec.append(el('h3', {}, a.pluginTitle), prop(a.pluginTitle, ...controls), el('p', { className: 'note' }, a.agyPluginNote));
+  }
   return sec;
 }
 

@@ -317,13 +317,22 @@ impl SeparateParts {
     }
 
     /// Only refuses: the marks go with the faces by the runner's rule (`MadeFrom`).
-    fn record(&self, c: Arc<Companion>) -> Result<Arc<Companion>, SohError> {
+    fn record(&self, c: Arc<Companion>, made: &[PartId]) -> Result<Arc<Companion>, SohError> {
         let id = self.id;
         if group_key_of(&c.links, id).is_some() {
             return Err(SohError::new(format!("part {id} is a linked copy; Unlink it before separating")));
         }
         if c.symmetry.contains_key(&id) {
             return Err(SohError::new(format!("turn Symmetry off on part {id} before separating it")));
+        }
+        if let Some(frame) = c.frames.get(&id).copied() {
+            let mut next = (*c).clone();
+            let mut frames = (*next.frames).clone();
+            for new_id in made {
+                frames.insert(*new_id, frame);
+            }
+            next.frames = Arc::new(frames);
+            return Ok(Arc::new(next));
         }
         Ok(c)
     }
@@ -356,7 +365,7 @@ impl Op for SeparateParts {
         };
         if groups.is_empty() {
             let told = ChangeEvent::nothing().with_notes([format!("part {id} is one piece, so there is nothing to separate")]);
-            return Ok(Made::new(d.clone(), told).recording(|c, _| self.record(c)));
+            return Ok(Made::new(d.clone(), told).recording(|c, _| self.record(c, &[])));
         }
         if (d.parts.len() + groups.len()) as f64 > max_parts() {
             return refuse(format!("it would make {} new parts, and a design holds at most {}", to_locale_en_us(groups.len() as f64, 0, 3), to_locale_en_us(max_parts(), 0, 3)));
@@ -387,6 +396,7 @@ impl Op for SeparateParts {
         let notes = (src.ty == HULL).then(|| HULL_VOLUME_NOTE.to_owned());
         let told = ChangeEvent::parts(made.clone(), vec![], vec![id]).with_notes(notes);
         let motions = motions_with_reseats(d, &out, vec![]);
-        Ok(Made::new(out, told).moving(motions).made_from(made.into_iter().map(|new| MadeFrom { new, of: id, m: identity() })).recording(|c, _| self.record(c)))
+        let made_copy = made.clone();
+        Ok(Made::new(out, told).moving(motions).made_from(made.into_iter().map(|new| MadeFrom { new, of: id, m: identity() })).recording(move |c, _| self.record(c, &made_copy)))
     }
 }

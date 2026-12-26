@@ -416,6 +416,10 @@ pub fn drop_removed_parts(c: &Arc<Companion>, removed: &[PartId], own: &[PartId]
         next.symmetry = Arc::new(c.symmetry.iter().filter(|(id, _)| !gone.contains(id)).map(|(id, s)| (*id, *s)).collect());
         changed = true;
     }
+    if removed.iter().any(|id| c.frames.contains_key(id)) {
+        next.frames = Arc::new(c.frames.iter().filter(|(id, _)| !gone.contains(id)).map(|(id, m)| (*id, *m)).collect());
+        changed = true;
+    }
     next.links = unlink_parts(&c.links, &gone);
     changed |= !Arc::ptr_eq(&next.links, &c.links);
     let lost = |r: &DoorRecord| [&r.made.voids, &r.made.paths, &r.made.lining].iter().any(|l| l.iter().any(|id| gone.contains(id)));

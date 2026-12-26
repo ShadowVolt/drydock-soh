@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
     <!-- Strict: nothing but this page's own script and styles. Inline styles are xterm.js's, which places its rows with them; no picture, font, frame or connection. -->
-    <title>Claude</title>
+    <title>AI Assistant</title>
     <style>
       /* index.html's tokens this page uses, with the same values (test/theme.test.ts holds them equal). */
       :root {
@@ -60,6 +60,11 @@
       #head { height: 26px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 8px; background: var(--bg-header); }
       #name { font-weight: 600; color: var(--text-strong); }
       body[data-keys='here'] #name { color: var(--claude); }
+      #provider-switch { display: inline-flex; flex: none; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+      #provider-switch button { height: 18px; padding: 0 8px; border: 0; border-radius: 0; background: var(--bg-panel); color: var(--text-dim); }
+      #provider-switch button + button { border-left: 1px solid var(--line); }
+      #provider-switch button:hover { background: var(--bg-hover); color: var(--text); }
+      #provider-switch button[aria-pressed='true'] { background: var(--bg-header); color: var(--text-strong); font-weight: 600; }
       #keys { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
       #body { position: relative; flex: 1 1 auto; min-height: 0; }
       #terminal { position: absolute; inset: 4px 0 0 8px; }
@@ -82,7 +87,14 @@
   </head>
   <body data-keys="away">
     <div id="edge" role="separator" aria-orientation="horizontal" tabindex="0"></div>
-    <header id="head"><span id="name"></span><span id="keys" aria-live="polite"></span></header>
+    <header id="head">
+      <span id="name"></span>
+      <div id="provider-switch" role="group">
+        <button type="button" id="pick-claude" data-provider="claude" aria-pressed="true"></button>
+        <button type="button" id="pick-antigravity" data-provider="antigravity" aria-pressed="false"></button>
+      </div>
+      <span id="keys" aria-live="polite"></span>
+    </header>
     <main id="body">
       <div id="terminal"></div>
       <section id="words" aria-live="polite" hidden></section>

@@ -3,7 +3,7 @@
 import { edit } from './plain';
 import type {
   AddTextureOptions, AddTextureSource, AddWindowOptions, ApplySource, ApplyTextureOptions, ArraySpec, AtlasOptions, BevelOptions, BoardingRampSpec, BridgeEnd,
-  BridgeOptions, ConformOptions, CutOptions, CutterSpec, DecimatePartsOptions, DeformRange, DeformSpec, DesignModuleSlot, DesignPropertiesPatch, DoorAt, DoorBetweenOptions,
+  BridgeOptions, ConformOptions, ConvertToFormOptions, CutOptions, CutterSpec, DecimatePartsOptions, DeformRange, DeformSpec, DesignModuleSlot, DesignPropertiesPatch, DoorAt, DoorBetweenOptions,
   DoorOptions, EdgeRef, EdgeSelector, Edit, Face, FaceAttributesPatch, FaceRef, FaceSelector, FacesAsShapes, FilletOptions, HandProjection, HullPartOptions, InsetOptions, KnifeCut, LayerPatch,
   LiftSpec, LiftStopSpec, LinkGroup, LookName, LoopCutOptions, MakeDoorOptions, MakeWindowOptions, Mat4, MergeAt, MeshElements, MoveElementsOptions, NewLayer, NewPartOptions,
   OperatorPlace, PackIslandsOptions, PackOptions, PaletteSlot, Part, PartGeometry, Plane, PlateScreen, PlateSpec, PlatesOptions, Problem, ProjectMode, PushPullOptions,
@@ -11,6 +11,7 @@ import type {
   SymmetryLink, SymmetrySpec, TurretPiece, UnwrapOptions, UvCornerRef, UvEdge, UvLayer, UvSelection, UvTarget, UvTransform, Vec2, Vec3, VolumeKey, WindowAt, WindowIn,
   WindscreenAt, WrapHullOptions,
 } from './types/api';
+import type { BodyPrimitive } from './types/companion/drawings';
 import type { RoomRef } from './types/interior';
 import type { FinishPatch } from './types/texture/finish';
 import type { SeamSide } from './types/texture/uv';
@@ -1368,6 +1369,16 @@ export function setCanopyWindow(part: number, opts: SetCanopyWindowOptions): Edi
  */
 export function wrapHull(rooms?: readonly RoomRef[], opts?: WrapHullOptions): Edit {
   return edit('wrapHull', rooms, opts);
+}
+
+/** Edit setPrimitive(part, primitive): rebuilds a parametric Added primitive's net in place while preserving its frame and steps. */
+export function setPrimitive(part: number, primitive: BodyPrimitive): Edit {
+  return edit('setPrimitive', part, primitive);
+}
+
+/** Edit convertToForm(part, opts?): converts a parametric primitive or single-loop Mesh/Body into an editable sectioned FormDrawing. */
+export function convertToForm(part: number, opts?: ConvertToFormOptions): Edit {
+  return edit('convertToForm', part, opts);
 }
 
 /**

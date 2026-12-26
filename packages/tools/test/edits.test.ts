@@ -765,3 +765,99 @@ describe('companion changes in the session', () => {
     expect(undone.text.split('\n')[0]).toMatch(/, the part names changed\.$/);
   });
 });
+
+describe('parametric primitives, convert_to_form, add_form, and set_form tools', () => {
+  it('exposes add_form, set_form, set_primitive, and convert_to_form as standalone tools', () => {
+    expect([...LOFT_TOOL_OPS]).toEqual([]);
+    const names = editTools.map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(['add_form', 'set_form', 'set_primitive', 'convert_to_form']));
+  });
+
+  it('includes concise EDIT_MORE usage tips for the new tools and add_body', () => {
+    for (const name of ['set_primitive', 'convert_to_form', 'add_form', 'set_form', 'add_body']) {
+      expect(find(editTools, name).more, name).toMatch(/api\./);
+    }
+    expect(find(editTools, 'add_body').more).toMatch(/primitive/);
+    expect(find(editTools, 'set_primitive').more).toMatch(/radiusFt/);
+    expect(find(editTools, 'convert_to_form').more).toMatch(/local frame/);
+    expect(find(editTools, 'add_form').more).toMatch(/holes/);
+    expect(find(editTools, 'set_form').more).toMatch(/1-to-1/);
+  });
+
+  it('round-trips primitive cylinder -> set_primitive -> convert_to_form -> set_form with Follow and twin-bore Custom holes', async () => {
+    const s = await fresh();
+    const added = await call(s, 'add_body', {
+      shape: {
+        primitive: { kind: 'cylinder', radiusFt: 3, heightFt: 8, axis: 'z' },
+      },
+    });
+    const id = added.changed![0]!;
+    const before = await call(s, 'get_part', { id });
+    expect(before.text).toMatch(/Primitive: cylinder \(parametric\)/);
+    expect(before.text).toMatch(/radius 3 ft/);
+
+    await call(s, 'set_primitive', {
+      part: id,
+      primitive: { kind: 'cylinder', radiusFt: 4, heightFt: 8, axis: 'z' },
+    });
+    const resized = await call(s, 'get_part', { id });
+    expect(resized.text).toMatch(/radius 4 ft/);
+
+    await call(s, 'convert_to_form', { part: id, opts: { axis: 'z', sections: 3 } });
+    const converted = await call(s, 'get_part', { id });
+    expect(converted.text).toMatch(/Loft form: axis z, 3 sections/);
+
+    const form = api.drawingOf(s.requireDoc('t').companion, id)!.drawing;
+    expect(form.kind).toBe('form');
+    if (form.kind !== 'form') return;
+
+    await call(s, 'set_form', {
+      part: id,
+      shape: {
+        axis: form.axis,
+        frame: form.frame,
+        corners: form.corners,
+        half: form.half,
+        sections: form.sections,
+        smooth: form.smooth,
+        ends: 'none',
+        holes: [{ id: 'hole-1', mode: 'follow', thickness: 0.5 }],
+      },
+    });
+    const hollow = await call(s, 'get_part', { id });
+    expect(hollow.text).toMatch(/Holes \(1\):/);
+    expect(hollow.text).toMatch(/hole-1: follow, thickness 0\.5 ft/);
+
+    const twinSections = form.sections.map((sec) => ({
+      id: sec.id,
+      at: sec.at,
+      places: [
+        [1.2, -0.5, sec.at],
+        [2.2, -0.5, sec.at],
+        [2.2, 0.5, sec.at],
+        [1.2, 0.5, sec.at],
+      ],
+      radii: [0, 0, 0, 0],
+    }));
+    await call(s, 'set_form', {
+      part: id,
+      shape: {
+        axis: form.axis,
+        frame: form.frame,
+        corners: form.corners,
+        half: form.half,
+        sections: form.sections,
+        smooth: form.smooth,
+        ends: 'none',
+        holes: [
+          { id: 'hole-1', mode: 'custom', thickness: 0.5, corners: ['h1', 'h2', 'h3', 'h4'], half: true, sections: twinSections },
+        ],
+      },
+    });
+    const twin = await call(s, 'get_part', { id });
+    expect(twin.text).toMatch(/hole-1: custom, thickness 0\.5 ft, half, 3 sections, 4 corners/);
+
+    const checked = await call(s, 'check', { details: true });
+    expect(checked.text).not.toMatch(/hull-open|hull-inside-out|hull-self-intersect/i);
+  });
+});

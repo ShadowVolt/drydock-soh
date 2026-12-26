@@ -287,6 +287,8 @@ pub static ROWS: &[OpRow] = &[
     edit("setBothSides", &[arg("part", Id), arg("on", Any)], PLAIN, ""),
     // Bodies that keep their points, lines and areas (build/body). What a line or an area is changes where the skin lies.
     edit("addBody", &[arg("shape", Object), opt("opts", Object)], PLAIN, ""),
+    edit("setPrimitive", &[arg("part", Id), arg("primitive", Object)], FOLLOWS, "set primitive"),
+    edit("convertToForm", &[arg("part", Id), opt("opts", Object)], FOLLOWS, "convert to loft"),
     edit("setPoints", &[arg("part", Id), arg("points", Object), arg("to", Object)], FOLLOWS, ""),
     edit("setLines", &[arg("part", Id), arg("lines", Object), arg("to", Object)], FOLLOWS, ""),
     edit("setAreas", &[arg("part", Id), arg("areas", Object), arg("to", Object)], FOLLOWS, ""),
@@ -457,7 +459,7 @@ mod tests {
 
     #[test]
     fn every_op_has_one_row_and_its_name_leads_to_it() {
-        assert_eq!((ROWS.iter().filter(|r| r.side == Side::Design).count(), ROWS.iter().filter(|r| r.side == Side::Companion).count()), (235, 25));
+        assert_eq!((ROWS.iter().filter(|r| r.side == Side::Design).count(), ROWS.iter().filter(|r| r.side == Side::Companion).count()), (239, 25));
         assert!(ROWS.iter().all(|r| std::ptr::eq(find(r.name).unwrap(), r)));
         assert!(find("noSuchOp").is_none());
         assert_eq!(find("duplicatePart").unwrap().signature(), "duplicatePart(id, matrix?)");

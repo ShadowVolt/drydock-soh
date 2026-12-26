@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The Claude pane's rules that no compiler holds: what a link may be, which program runs and with what, what a paste may
 // carry, who main listens to. The terminal itself, and node-pty, are only seen in the running app.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, type release } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -206,6 +206,7 @@ describe('starting Claude', () => {
     const deps = {
       attach: () => undefined, detach: () => undefined, changed: () => undefined, leave: () => undefined, wire: () => undefined,
       height: { read: () => 260, save: () => undefined }, told: { read: () => true, save: () => undefined },
+      aiProvider: { read: () => 'claude', save: () => undefined },
       connects: () => did.on,
       ptyFolder: () => {
         did.tries++;
@@ -298,6 +299,114 @@ describe('starting Claude', () => {
       expect(did.tries).toBe(0);
     } finally {
       system.release = '10.0.19045';
+    }
+  });
+
+  it('auto-detects antigravity when only agy is installed, and falls back to claude otherwise', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'drydock-auto-'));
+    try {
+      const bin = process.platform === 'win32' ? 'agy.exe' : 'agy';
+      writeFileSync(join(dir, bin), '', { mode: 0o755 });
+      vi.stubEnv('PATH', dir);
+      vi.stubEnv('LOCALAPPDATA', dir);
+      vi.stubEnv('APPDATA', dir);
+      vi.stubEnv('USERPROFILE', dir);
+      vi.stubEnv('HOME', dir);
+      const { p } = pane(true, { aiProvider: undefined });
+      expect((p as unknown as { provider: string }).provider).toBe('antigravity');
+      // Without the plugin installed, auto-selected Antigravity shows intro rather than silently installing.
+      expect(p.state.is).toBe('intro');
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('switching to Antigravity without the plugin installed shows intro and never writes plugin files silently', () => {
+    const root = mkdtempSync(join(tmpdir(), 'drydock-ag-switch-'));
+    const home = join(root, 'home');
+    const launcher = join(root, 'drydock-mcp-app.cjs');
+    const logoSource = join(root, 'logo.svg');
+    mkdirSync(home, { recursive: true });
+    writeFileSync(launcher, '');
+    writeFileSync(join(root, 'drydock-mcp-app-core.cjs'), '');
+    writeFileSync(logoSource, '<svg/>');
+    const saved: string[] = [];
+    try {
+      const { p, say } = pane(true, {
+        aiProvider: { read: () => 'claude', save: (pr) => void saved.push(pr) },
+        antigravityPlugin: { home, packaged: true, execPath: 'C:\\Drydock.exe', launcher, logoSource, platform: 'win32' },
+      });
+      say(CLAUDE_CHANNELS.provider, 'antigravity');
+      expect((p as unknown as { provider: string }).provider).toBe('antigravity');
+      expect(saved).toEqual(['antigravity']);
+      expect(p.state).toEqual({ is: 'intro' });
+      expect(existsSync(join(home, '.gemini', 'config', 'plugins', 'drydock', 'plugin.json'))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('switching providers stops an active process and transitions cleanly; Start installs plugin and spawns agy with zero extra args', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'drydock-ag-start-'));
+    const home = join(root, 'home');
+    const launcher = join(root, 'drydock-mcp-app.cjs');
+    const logoSource = join(root, 'logo.svg');
+    const ptyDir = join(root, 'pty');
+    mkdirSync(home, { recursive: true });
+    mkdirSync(join(ptyDir, 'lib', 'worker'), { recursive: true });
+    writeFileSync(launcher, 'app');
+    writeFileSync(join(root, 'drydock-mcp-app-core.cjs'), 'core');
+    writeFileSync(join(root, 'drydock-mcp-app.json'), '{"tools":[]}');
+    writeFileSync(logoSource, '<svg/>');
+    writeFileSync(
+      join(ptyDir, 'lib', 'worker', 'conoutSocketWorker.js'),
+      "const { workerData, parentPort } = require('node:worker_threads'); require('node:net').connect(workerData.conoutPipeName, () => parentPort.postMessage(1));",
+    );
+    const bin = process.platform === 'win32' ? 'agy.exe' : 'agy';
+    writeFileSync(join(root, bin), '', { mode: 0o755 });
+    const calls: { file: string; args: string[]; env: Record<string, string> }[] = [];
+    const g = globalThis as { agCalls?: typeof calls };
+    g.agCalls = calls;
+    writeFileSync(join(ptyDir, 'package.json'), '{ "main": "index.js" }');
+    writeFileSync(
+      join(ptyDir, 'index.js'),
+      "exports.spawn = (file, args, opts) => { globalThis.agCalls.push({ file, args, env: opts.env }); return { pid: 999999, onData: () => {}, onExit: () => {}, write: () => {}, resize: () => {}, pause: () => {}, resume: () => {} }; };",
+    );
+    try {
+      vi.stubEnv('PATH', root);
+      vi.stubEnv('ANTIGRAVITY_CSRF_TOKEN', 'strip-me');
+      vi.stubEnv('GEMINI_API_KEY', 'keep-me');
+      vi.stubEnv('NODE_OPTIONS', '--no-experimental-fetch');
+      const connect = vi.fn(async () => undefined);
+      const { p, say } = pane(true, {
+        aiProvider: { read: () => 'claude', save: () => undefined },
+        antigravityPlugin: { home, packaged: true, execPath: process.execPath, launcher, logoSource, platform: process.platform },
+        ptyFolder: () => ptyDir,
+        connect,
+        environment: async () => null,
+        folder: () => root,
+        mcpConfig: '{}',
+      });
+      say(CLAUDE_CHANNELS.provider, 'antigravity');
+      expect(p.state).toEqual({ is: 'intro' });
+      say(CLAUDE_CHANNELS.start);
+      await vi.waitFor(() => expect(p.state).toEqual({ is: 'running' }), 5000);
+      expect(connect).toHaveBeenCalledOnce();
+      expect(existsSync(join(home, '.gemini', 'config', 'plugins', 'drydock', 'plugin.json'))).toBe(true);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.args).toEqual([]);
+      expect(calls[0]!.env.ANTIGRAVITY_CSRF_TOKEN).toBeUndefined();
+      expect(calls[0]!.env.NODE_OPTIONS).toBeUndefined();
+      expect(calls[0]!.env.GEMINI_API_KEY).toBe('keep-me');
+      // Switching back while running stops the active process cleanly.
+      say(CLAUDE_CHANNELS.provider, 'claude');
+      expect((p as unknown as { provider: string }).provider).toBe('claude');
+      expect((p as unknown as { pty: unknown }).pty).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+      delete g.agCalls;
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

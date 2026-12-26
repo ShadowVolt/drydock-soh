@@ -509,48 +509,66 @@ export function connectCommand(o: { packaged: boolean; execPath: string; launche
  */
 export function mcpJsonEntry(o: { packaged: boolean; execPath: string; launcher: string }): string {
   const server = o.packaged
-    ? { command: o.execPath, args: [o.launcher], env: { ELECTRON_RUN_AS_NODE: '1' } }
-    : { command: 'node', args: [o.launcher] };
+    ? { command: o.execPath, args: [o.launcher], env: { ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '' } }
+    : { command: 'node', args: [o.launcher], env: { NODE_OPTIONS: '' } };
   return JSON.stringify({ mcpServers: { [SERVER_NAME]: server } }, null, 2);
 }
 
-/** What a button of the Connect Claude Code box does. */
-export type ConnectChoice = 'show' | 'copyCommand' | 'copyJson' | 'others' | 'turnOff' | 'close';
+/** What a button of the Connect AI Assistant box does. */
+export type ConnectChoice = 'agInstall' | 'agUpdate' | 'agRemove' | 'show' | 'copyCommand' | 'copyJson' | 'others' | 'turnOff' | 'close';
 
 const LABEL = (): Record<ConnectChoice, string> => {
   const t = TEXT.claude;
-  return { show: t.showExtension, copyCommand: t.copyCommand, copyJson: t.copyJson, others: t.otherWays, turnOff: t.turnOff, close: t.close };
+  const a = TEXT.aiAssistant;
+  return {
+    agInstall: a.installPluginFull,
+    agUpdate: a.updatePluginFull,
+    agRemove: a.removePluginFull,
+    show: t.showExtension,
+    copyCommand: t.copyCommand,
+    copyJson: a.copyMcpJson,
+    others: t.otherWays,
+    turnOff: t.turnOff,
+    close: t.close,
+  };
 };
 
 /**
- * The Connect Claude Code box: short and calm. The next step only: on Windows the desktop extension (the Claude desktop
- * app has no Linux build), elsewhere the command for a terminal. The other routes are behind "Other ways to connect…"
+ * The Connect AI Assistant box: short and calm. Offers Antigravity plugin install/update/remove alongside Claude's
+ * primary route (desktop extension on Windows, CLI command elsewhere). Other routes are behind "Other ways to connect…"
  * (otherWaysBox). `choices[i]` is what button i does.
  */
-export function connectBox(o: { command: string; platform: NodeJS.Platform }): { detail: string; buttons: string[]; choices: ConnectChoice[] } {
+export function connectBox(o: {
+  command: string;
+  platform: NodeJS.Platform;
+  agStatus?: { installed: boolean; upToDate: boolean };
+}): { detail: string; buttons: string[]; choices: ConnectChoice[] } {
   const t = TEXT.claude;
+  const a = TEXT.aiAssistant;
   const desktop = o.platform === 'win32';
-  const choices: ConnectChoice[] = [...(desktop ? (['show'] as const) : (['copyCommand'] as const)), 'others', 'turnOff', 'close'];
+  const agChoice: ConnectChoice = !o.agStatus?.installed ? 'agInstall' : !o.agStatus.upToDate ? 'agUpdate' : 'agRemove';
+  const agState = !o.agStatus?.installed ? a.pluginNotInstalled : !o.agStatus.upToDate ? a.pluginOutdated : a.pluginInstalled;
+  const choices: ConnectChoice[] = [agChoice, ...(desktop ? (['show'] as const) : (['copyCommand'] as const)), 'others', 'turnOff', 'close'];
   const label = LABEL();
+  const claudeDetail = desktop ? `${t.desktopRoute}\n${t.restartClaude}` : `${t.commandRoute}\n${o.command}`;
   return {
-    detail: desktop ? `${t.desktopRoute}
-${t.restartClaude}` : `${t.commandRoute}
-${o.command}`,
+    detail: `${a.pluginTitle}: ${agState}. ${a.agyPluginNote}\n\n${claudeDetail}`,
     buttons: choices.map((c) => label[c]),
     choices,
   };
 }
 
-/** The box behind "Other ways to connect…": the command (on Windows only here; elsewhere the first box has it) and the .mcp.json entry. */
+/** The box behind "Other ways to connect…": the Claude command and the universal MCP JSON entry (with NODE_OPTIONS cleared). */
 export function otherWaysBox(o: { command: string; json: string }): { detail: string; buttons: string[]; choices: ConnectChoice[] } {
   const t = TEXT.claude;
+  const a = TEXT.aiAssistant;
   const choices: ConnectChoice[] = ['copyCommand', 'copyJson', 'close'];
   const label = LABEL();
   return {
     detail: `${t.commandRoute}
 ${o.command}
 
-${t.jsonRoute}
+${a.mcpJsonRoute}
 ${o.json}`,
     buttons: choices.map((c) => label[c]),
     choices,

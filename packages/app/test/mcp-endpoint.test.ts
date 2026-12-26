@@ -394,30 +394,49 @@ describe('the MCP endpoint', () => {
     expect(connectCommand({ packaged: false, execPath: exe, launcher })).toBe(`claude mcp add drydock -- node "${launcher}"`);
   });
 
-  it('the .mcp.json entry runs the same launcher the same way as the command', () => {
+  it('the .mcp.json entry runs the same launcher the same way as the command and clears NODE_OPTIONS', () => {
     const exe = join(tmpdir(), 'Drydock', 'Drydock.exe');
     const launcher = join(tmpdir(), 'Drydock', 'resources', 'app.asar.unpacked', 'dist', 'launcher', 'drydock-mcp-app.cjs');
     expect(JSON.parse(mcpJsonEntry({ packaged: true, execPath: exe, launcher }))).toEqual({
-      mcpServers: { 'drydock': { command: exe, args: [launcher], env: { ELECTRON_RUN_AS_NODE: '1' } } },
+      mcpServers: { 'drydock': { command: exe, args: [launcher], env: { ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '' } } },
     });
-    expect(JSON.parse(mcpJsonEntry({ packaged: false, execPath: exe, launcher }))).toEqual({ mcpServers: { 'drydock': { command: 'node', args: [launcher] } } });
+    expect(JSON.parse(mcpJsonEntry({ packaged: false, execPath: exe, launcher }))).toEqual({
+      mcpServers: { 'drydock': { command: 'node', args: [launcher], env: { NODE_OPTIONS: '' } } },
+    });
   });
 
-  it('the Connect Claude Code box on Windows is two short lines, the extension step then the restart, with the other routes behind one button', () => {
-    const box = connectBox({ command: 'THE-COMMAND', platform: 'win32' });
-    expect(box.choices).toEqual(['show', 'others', 'turnOff', 'close']);
-    expect(box.buttons).toEqual([TEXT.claude.showExtension, TEXT.claude.otherWays, TEXT.claude.turnOff, TEXT.claude.close]);
-    expect(box.detail).toBe(TEXT.claude.desktopRoute + '\n' + TEXT.claude.restartClaude);
-    expect(box.detail.split('\n')).toHaveLength(2);
-    expect(box.detail).not.toContain('THE-COMMAND');
+  it('the Connect AI Assistant box shows the right Antigravity plugin action alongside Claude on Windows', () => {
+    const installBox = connectBox({ command: 'THE-COMMAND', platform: 'win32', agStatus: { installed: false, upToDate: false } });
+    expect(installBox.choices).toEqual(['agInstall', 'show', 'others', 'turnOff', 'close']);
+    expect(installBox.buttons).toEqual([
+      TEXT.aiAssistant.installPluginFull,
+      TEXT.claude.showExtension,
+      TEXT.claude.otherWays,
+      TEXT.claude.turnOff,
+      TEXT.claude.close,
+    ]);
+    expect(installBox.detail).toContain(TEXT.aiAssistant.pluginNotInstalled);
+    expect(installBox.detail).toContain(TEXT.claude.desktopRoute);
+    expect(installBox.detail).toContain(TEXT.claude.restartClaude);
+    expect(installBox.detail).not.toContain('THE-COMMAND');
+
+    const updateBox = connectBox({ command: 'THE-COMMAND', platform: 'win32', agStatus: { installed: true, upToDate: false } });
+    expect(updateBox.choices[0]).toBe('agUpdate');
+    expect(updateBox.buttons[0]).toBe(TEXT.aiAssistant.updatePluginFull);
+    expect(updateBox.detail).toContain(TEXT.aiAssistant.pluginOutdated);
+
+    const removeBox = connectBox({ command: 'THE-COMMAND', platform: 'win32', agStatus: { installed: true, upToDate: true } });
+    expect(removeBox.choices[0]).toBe('agRemove');
+    expect(removeBox.buttons[0]).toBe(TEXT.aiAssistant.removePluginFull);
+    expect(removeBox.detail).toContain(TEXT.aiAssistant.pluginInstalled);
   });
 
-  it('Other ways to connect shows the command, then the .mcp.json entry, each with its copy button', () => {
+  it('Other ways to connect shows the Claude command and universal MCP JSON with Copy MCP JSON', () => {
     const box = otherWaysBox({ command: 'THE-COMMAND', json: 'THE-JSON' });
     expect(box.choices).toEqual(['copyCommand', 'copyJson', 'close']);
-    expect(box.buttons).toEqual([TEXT.claude.copyCommand, TEXT.claude.copyJson, TEXT.claude.close]);
+    expect(box.buttons).toEqual([TEXT.claude.copyCommand, TEXT.aiAssistant.copyMcpJson, TEXT.claude.close]);
     expect(box.detail.indexOf(TEXT.claude.commandRoute)).toBeLessThan(box.detail.indexOf('THE-COMMAND'));
-    expect(box.detail.indexOf('THE-COMMAND')).toBeLessThan(box.detail.indexOf('THE-JSON'));
+    expect(box.detail.indexOf(TEXT.aiAssistant.mcpJsonRoute)).toBeLessThan(box.detail.indexOf('THE-JSON'));
   });
 
   it.skipIf(process.env.DRYDOCK_OTHER_WORDS)('each route names its copy button, and the .mcp.json one the key it goes under', () => {
@@ -431,11 +450,17 @@ describe('the MCP endpoint', () => {
     expect(TEXT.claude.isOn).toMatch(/^[A-Z][^.\n]*\.$/);
   });
 
-  it('elsewhere, with no Claude desktop app, the next step is the command, with Copy command in the box', () => {
-    const box = connectBox({ command: 'THE-COMMAND', platform: 'linux' });
-    expect(box.choices).toEqual(['copyCommand', 'others', 'turnOff', 'close']);
-    expect(box.buttons).toEqual([TEXT.claude.copyCommand, TEXT.claude.otherWays, TEXT.claude.turnOff, TEXT.claude.close]);
-    expect(box.detail).toBe(TEXT.claude.commandRoute + '\nTHE-COMMAND');
+  it('elsewhere, with no Claude desktop app, the next step is the command with Antigravity action', () => {
+    const box = connectBox({ command: 'THE-COMMAND', platform: 'linux', agStatus: { installed: false, upToDate: false } });
+    expect(box.choices).toEqual(['agInstall', 'copyCommand', 'others', 'turnOff', 'close']);
+    expect(box.buttons).toEqual([
+      TEXT.aiAssistant.installPluginFull,
+      TEXT.claude.copyCommand,
+      TEXT.claude.otherWays,
+      TEXT.claude.turnOff,
+      TEXT.claude.close,
+    ]);
+    expect(box.detail).toContain(TEXT.claude.commandRoute + '\nTHE-COMMAND');
     expect(box.detail).not.toContain(TEXT.claude.desktopRoute);
   });
 

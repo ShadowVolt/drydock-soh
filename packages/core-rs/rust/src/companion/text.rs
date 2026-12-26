@@ -402,6 +402,19 @@ fn read_value(text: &str, o: &ReadCompanionO) -> Result<ReadCompanionResult, Str
         w.extend(r.warnings);
         (c.ignored, u.ignored, u.ignored_value) = (r.marks, r.unused, r.value);
     }
+    if let Some(v) = raw.get("frames") {
+        if let Some(m) = obj(v) {
+            let (good, bad) = split(m, &mut w, "local frame for", |k, v| {
+                let id = by_id(k, "part")?;
+                let mat = links::placement(Some(v)).ok_or_else(|| "a frame must be 16 finite numbers".to_owned())?;
+                Ok((id, mat))
+            });
+            c.frames = Arc::new(good.into_iter().collect());
+            u.frames = bad;
+        } else {
+            w.push("Left out the local frames: they aren't an object.".to_owned());
+        }
+    }
     let joined = raw.get(faces::FACES_KEY).map(faces::read).unwrap_or_default();
     w.extend(joined.warnings);
     let known: Vec<&str> = ["drydock", "cursor", faces::FACES_KEY, game_textures::GAME_KEY].into_iter().chain(CompanionKey::ALL.iter().map(|k| k.name())).collect();
@@ -422,7 +435,7 @@ fn text_of(v: &Value) -> Option<Text> {
 }
 
 fn any_unused(u: &UnusedEntries) -> bool {
-    let maps = [&u.station_sets, &u.symmetry].iter().any(|m| !m.is_empty());
+    let maps = [&u.station_sets, &u.symmetry, &u.frames].iter().any(|m| !m.is_empty());
     let extras = [&u.links, &u.part_names, &u.hidden_faces, &u.doors, &u.library, &u.library_keys, &u.props_keys, &u.surface_keys, &u.groups, &u.folding, &u.folding_keys, &u.drawings, &u.drawings_keys, &u.guide].iter().any(|m| m.is_some());
     let values = [&u.cursor, &u.library_value, &u.props_value, &u.surface_value, &u.systems_value, &u.new_part_type_value, &u.rooms_value, &u.groups_value, &u.folding_value, &u.drawings_value, &u.guide_value, &u.ignored_value].iter().any(|v| v.is_some());
     maps || extras || values || !u.probes.is_empty() || !u.references.is_empty() || u.sketches.is_some() || u.props.is_some() || u.surface.is_some() || u.rooms.is_some() || u.ignored.is_some()
@@ -561,6 +574,7 @@ pub fn write_beside(c: &Companion, joined: Option<&faces::FaceRecord>, o: Option
         .maybe("drawings", drawings::written(c.drawings.as_deref(), &u.drawings, &u.drawings_keys, u.drawings_value.as_ref()))
         .maybe("guide", some(record(u.guide.as_deref(), c.guide.as_deref().unwrap_or(&Rec::new()), guide::write_mark)).or_else(|| u.guide_value.clone()))
         .maybe("ignored", some_list(all(c.ignored.as_ref().map_or(&[][..], |l| l), ignored::write_mark, u.ignored.as_deref().unwrap_or(&[]))).or_else(|| u.ignored_value.clone()))
+        .maybe("frames", some(id_record(Some(&u.frames), &c.frames, |m| num_list(m))))
         .maybe(game_textures::GAME_KEY, game_textures::written(c))
         .maybe(faces::FACES_KEY, faces::written(joined, c.other.get(faces::FACES_KEY)))
         .maybe("cursor", c.cursor.filter(|p| *p != [0.0; 3]).map(|p| num_list(&p)).or_else(|| u.cursor.clone()));

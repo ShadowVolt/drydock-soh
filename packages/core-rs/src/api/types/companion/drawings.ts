@@ -18,6 +18,15 @@ export interface FormSection {
     readonly radii: readonly number[];
 }
 /** A form as somebody draws it. */
+export type HoleMode = 'follow' | 'custom';
+export interface FormHole {
+    readonly id: string;
+    readonly mode: HoleMode;
+    readonly thickness: number;
+    readonly corners?: readonly string[];
+    readonly half?: boolean;
+    readonly sections?: readonly FormSection[];
+}
 export interface FormShape {
     /** Which way its sections stand one after the other, in its own frame. */
     readonly axis: 'x' | 'y' | 'z';
@@ -32,6 +41,8 @@ export interface FormShape {
     readonly smooth: boolean;
     /** Which ends are closed. */
     readonly ends: 'both' | 'start' | 'end' | 'none';
+    /** Optional inner holes running through the form. */
+    readonly holes?: readonly FormHole[];
 }
 /** What was done to a form after it was drawn, played again after each change: cutPart, slicePart, addPlates into it, or the wrapper one of them came in. */
 export interface FormStep {
@@ -88,6 +99,20 @@ export interface BodyShape {
     readonly plainLines: boolean;
     /** The next id to give. */
     readonly next: number;
+    /** Optional parametric primitive recipe (Add shapes). Left out when edited by hand. */
+    readonly primitive?: BodyPrimitive;
+}
+export type PrimitiveKind = 'box' | 'wedge' | 'cylinder' | 'cone' | 'sphere' | 'capsule' | 'torus';
+export interface BodyPrimitive {
+    readonly kind: PrimitiveKind;
+    readonly sizeFt?: Vec3;
+    readonly radiusFt?: number;
+    readonly heightFt?: number;
+    readonly ringRadiusFt?: number;
+    readonly tubeRadiusFt?: number;
+    readonly sides?: number | null;
+    readonly axis?: 'x' | 'y' | 'z';
+    readonly slope?: 'x+' | 'x-' | 'y+' | 'y-';
 }
 /** What was done to a body afterward, played again after each change, as a form's step is. */
 export interface BodyStep {

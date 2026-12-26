@@ -60,23 +60,35 @@ const numbers = (n: number, description: string): S => ({ type: 'array', items: 
 const list = (items: S, description: string): S => ({ type: 'array', items, description });
 const flag = (description: string): S => ({ type: 'boolean', description });
 
+const SECTION: S = object(
+  { id: { type: 'string', description: 'its own among them' }, at: { type: 'number', description: 'where it is along the axis, feet' }, places: list(numbers(3, '[x, y, z]'), 'where each corner is, in its own frame'), radii: list({ type: 'number', minimum: 0 }, 'a radius for each corner, 0 for a sharp one') },
+  'a section',
+);
+const HOLE: S = object(
+  {
+    id: { type: 'string', description: 'unique id for this hole' },
+    mode: { enum: ['follow', 'custom'], description: 'follow insets outer rings by thickness; custom uses its own lockstep sections' },
+    thickness: { type: 'number', minimum: 0, description: 'wall thickness (follow) or recessed back-wall thickness at closed Start/End cap, feet' },
+    corners: list({ type: 'string' }, 'corner ids for custom holes'),
+    half: flag('mirror centerline holes as one loop or off-center holes as a twin-bore pair'),
+    sections: list(SECTION, 'lockstep sections matching outer section count and at stations for custom holes'),
+  },
+  'an inner hole loop',
+  ['corners', 'half', 'sections'],
+);
 const SHAPE: S = object(
   {
     axis: { enum: ['x', 'y', 'z'], description: 'which way the sections stand one after the other, in its own frame' },
     frame: numbers(16, 'from its own frame to the ship: 16 numbers, a 4x4 matrix row by row'),
     corners: list({ type: 'string' }, 'the ids of the corners all sections share, in order round them'),
     half: flag('drawn on one side alone, mirrored across the middle of its own frame'),
-    sections: list(
-      object(
-        { id: { type: 'string', description: 'its own among them' }, at: { type: 'number', description: 'where it is along the axis, feet' }, places: list(numbers(3, '[x, y, z]'), 'where each corner is, in its own frame'), radii: list({ type: 'number', minimum: 0 }, 'a radius for each corner, 0 for a sharp one') },
-        'a section',
-      ),
-      'two or more, in order; two in one place are a step, and one that goes back makes a dish',
-    ),
+    sections: list(SECTION, 'two or more, in order; two in one place are a step, and one that goes back makes a dish'),
     smooth: flag('a curve through all sections; false: straight from one to the next'),
     ends: { enum: ['both', 'start', 'end', 'none'], description: 'which ends are closed' },
+    holes: list(HOLE, 'optional inner holes for hollow tubes, twin-bore pairs, or recessed pockets'),
   },
   'the form',
+  ['holes'],
 );
 export type FormOp = Extract<EditOp, 'addForm' | 'setForm' | 'redraw' | 'setStandsOn' | 'setBothSides'>;
 export const FORM_DOCS: Readonly<Record<FormOp, EditDoc>> = {

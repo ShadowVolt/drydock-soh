@@ -6,7 +6,7 @@ import { TEXT } from '../../../shared/text';
 import { FROM_MIDDLE, loopOf, pointsOf } from '../../drawing/outline-model';
 import { C, drawGrid, drawWords, ink, placeAt, pxAt, trace, widthOf, type Px, type Sight, type Words } from '../../drawing/sheet';
 import { formatLength } from '../../units';
-import { ACROSS_UP, ALONG, cornerPlace, cornersOf, edgePointInSection, outlineOfSection, railCornersOf, shipLine, toShip } from './form-shape';
+import { ACROSS_UP, ALONG, cornerPlace, cornersOf, edgePointInSection, holeAsShape, holeLoopsOf, outlineOfSection, railCornersOf, shipLine, toShip } from './form-shape';
 
 /** How near a corner and an edge take the pointer. */
 const CORNER_PX = 11;
@@ -28,12 +28,17 @@ export interface FormSectionLook extends Sight {
   readonly locked: boolean;
   /** Its line crosses itself, so nothing can be made of it. */
   readonly wrong: boolean;
+  /** Active focused loop: 'outer' or a hole id. Defaults to 'outer'. */
+  readonly focus?: 'outer' | string;
 }
 /**
  * A corner by its id, a round corner's own line, or an edge: the stretch it is and where on its straight part the pointer lies, 0 to 1. `image`: on the mirrored
- * half. Or the section itself, on none of them but inside it.
+ * half. Or clicking an inactive hole/outer loop to focus it. Or the section itself, on none of them but inside it.
  */
-export type FormSectionHit = (({ readonly corner: string } | { readonly round: string } | { readonly stretch: string; readonly t: number }) & { readonly image: boolean }) | { readonly inside: true };
+export type FormSectionHit =
+  | (({ readonly corner: string } | { readonly round: string } | { readonly stretch: string; readonly t: number }) & { readonly image: boolean })
+  | { readonly hole: 'outer' | string }
+  | { readonly inside: true };
 
 /** Words kept on the canvas, whatever they stand beside. */
 export function drawWordsInside(c: CanvasRenderingContext2D, s: Sight, text: string, [x, y]: Px, w: Words = {}): void {
@@ -92,18 +97,64 @@ export function drawFormSection(c: CanvasRenderingContext2D, p: FormSectionLook)
   }
   c.setLineDash([]);
 
+  const focus = p.focus ?? 'outer';
+  const holes = f.holes ?? [];
+  const allHoleLoops = holes.map((h) => ({ hole: h, loops: holeLoopsOf(f, h, section) }));
+  const outerLoop = loopOf(outlineOfSection(f, section)).map((q) => q.at);
+
+  // Fill solid wall between outer contour and all hole loops using evenodd rule.
   c.beginPath();
-  trace(c, p, loopOf(outlineOfSection(f, section)).map((q) => q.at));
-  c.fillStyle = ink(C.room, 0.12);
-  c.fill();
-  c.strokeStyle = ink(p.wrong ? C.middle : C.text);
-  c.lineWidth = 2;
+  trace(c, p, outerLoop);
+  for (const { loops } of allHoleLoops) {
+    for (const loop of loops) {
+      if (loop.length >= 3) trace(c, p, loop);
+    }
+  }
+  c.fillStyle = ink(C.room, 0.14);
+  c.fill('evenodd');
+
+  // Outer stroke: bright when focused, dimmed when editing a hole.
+  c.beginPath();
+  trace(c, p, outerLoop);
+  const outerActive = focus === 'outer';
+  c.strokeStyle = ink(outerActive && p.wrong ? C.middle : C.text, outerActive ? 1 : 0.4);
+  c.lineWidth = outerActive ? 2 : 1.25;
   c.lineJoin = 'round';
   c.stroke();
 
-  if (!p.locked) {
-    drawCorrespondence(c, p, before, after);
-    drawHandles(c, p);
+  // Hole strokes: Follow dashed, Custom dimmed when inactive, bright when active; twin-bore mirror dashed.
+  for (const { hole, loops } of allHoleLoops) {
+    const active = focus === hole.id;
+    loops.forEach((loop, copyIdx) => {
+      if (loop.length < 3) return;
+      c.beginPath();
+      trace(c, p, loop);
+      const isMirror = copyIdx > 0;
+      if (hole.mode === 'follow') {
+        c.setLineDash([5, 4]);
+        c.strokeStyle = ink(active ? C.picked : C.hull, active ? 0.95 : 0.65);
+        c.lineWidth = active ? 1.8 : 1.25;
+      } else if (isMirror) {
+        c.setLineDash([5, 3]);
+        c.strokeStyle = ink(active ? C.picked : C.text, active ? 0.85 : 0.4);
+        c.lineWidth = active ? 1.75 : 1.1;
+      } else {
+        c.setLineDash([]);
+        c.strokeStyle = ink(active ? (p.wrong ? C.middle : C.picked) : C.text, active ? 1 : 0.45);
+        c.lineWidth = active ? 2 : 1.25;
+      }
+      c.lineJoin = 'round';
+      c.stroke();
+      c.setLineDash([]);
+    });
+  }
+
+  const activeHole = focus !== 'outer' ? holes.find((h) => h.id === focus) : null;
+  const activeShape = activeHole ? (activeHole.mode === 'custom' ? holeAsShape(f, activeHole) : null) : f;
+  if (!p.locked && activeShape) {
+    const ap: FormSectionLook = { ...p, shape: activeShape };
+    if (focus === 'outer') drawCorrespondence(c, ap, before, after);
+    drawHandles(c, ap);
   }
   const words = p.ends ?? TEXT.model.form.pane.beside[f.axis];
   let x = 12;
@@ -248,21 +299,11 @@ function edgesOf(p: FormSectionLook): readonly { readonly id: string; readonly s
 
 export function hitFormSection(px: Px, p: FormSectionLook): FormSectionHit | null {
   if (p.locked) return null;
-  const { shape: f } = p;
-  const o = outlineOfSection(f, p.section);
-  let best: { readonly far: number; readonly hit: FormSectionHit } | null = null;
-  const take = (far: number, reach: number, hit: () => FormSectionHit): void => void (far < reach && (best === null || far < best.far) && (best = { far, hit: hit() }));
-  const sides: readonly (1 | -1)[] = f.half ? [1, -1] : [1];
-  const on = (side: 1 | -1, [u, v]: api.Vec2): Px => pxAt(p, [side * u, v]);
-
-  for (const k of [...cornersOf(f, p.section, p.corner), ...railCornersOf(f, p.section, p.corner)]) {
-    for (const side of sides) {
-      if (side < 0 && k.at[0] <= 1e-6) continue;
-      const [x, y] = on(side, k.handle);
-      take(Math.hypot(x - px[0], y - px[1]), CORNER_PX, () => ({ corner: k.id, image: side < 0 }));
-    }
-  }
-  if (best) return (best as { readonly hit: FormSectionHit }).hit;
+  const { shape: outer } = p;
+  const focus = p.focus ?? 'outer';
+  const holes = outer.holes ?? [];
+  const activeHole = focus !== 'outer' ? holes.find((h) => h.id === focus) : null;
+  const f = activeHole ? (activeHole.mode === 'custom' ? holeAsShape(outer, activeHole) : null) : outer;
 
   /** How far from a line of the drawing the pointer is, and how far along it. */
   const beside = (a: Px, b: Px): { readonly far: number; readonly t: number; readonly long: number } => {
@@ -270,18 +311,59 @@ export function hitFormSection(px: Px, p: FormSectionLook): FormSectionHit | nul
     const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((px[0] - a[0]) * dx + (px[1] - a[1]) * dy) / l2));
     return { far: Math.hypot(a[0] + dx * t - px[0], a[1] + dy * t - px[1]), t, long: Math.sqrt(l2) };
   };
-  const drawn = pointsOf(o);
-  const first = drawn[0]!, last = drawn.at(-1)!;
-  const closing = f.half ? [{ at: [0, first.at[1]] as api.Vec2, corner: FROM_MIDDLE }, ...drawn, { at: [0, last.at[1]] as api.Vec2, corner: '' }] : [...drawn, first];
-  for (const side of sides) {
-    for (let i = 0; i + 1 < closing.length; i++) {
-      const [a, b] = [closing[i]!, closing[i + 1]!];
-      const at = beside(on(side, a.at), on(side, b.at));
-      // Two points of one corner are a piece of its rounding.
-      if (a.corner === b.corner) take(at.far, EDGE_PX, () => ({ round: a.corner, image: side < 0 }));
-      else if (at.long >= LEAST_EDGE_PX) take(at.far, EDGE_PX, () => ({ stretch: a.corner, t: at.t, image: side < 0 }));
+
+  if (f) {
+    const o = outlineOfSection(f, p.section);
+    let best: { readonly far: number; readonly hit: FormSectionHit } | null = null;
+    const take = (far: number, reach: number, hit: () => FormSectionHit): void => void (far < reach && (best === null || far < best.far) && (best = { far, hit: hit() }));
+    const sides: readonly (1 | -1)[] = f.half ? [1, -1] : [1];
+    const on = (side: 1 | -1, [u, v]: api.Vec2): Px => pxAt(p, [side * u, v]);
+
+    for (const k of [...cornersOf(f, p.section, p.corner), ...railCornersOf(f, p.section, p.corner)]) {
+      for (const side of sides) {
+        if (side < 0 && k.at[0] <= 1e-6) continue;
+        const [x, y] = on(side, k.handle);
+        take(Math.hypot(x - px[0], y - px[1]), CORNER_PX, () => ({ corner: k.id, image: side < 0 }));
+      }
+    }
+    if (best) return (best as { readonly hit: FormSectionHit }).hit;
+
+    const drawn = pointsOf(o);
+    const first = drawn[0]!, last = drawn.at(-1)!;
+    const closing = f.half ? [{ at: [0, first.at[1]] as api.Vec2, corner: FROM_MIDDLE }, ...drawn, { at: [0, last.at[1]] as api.Vec2, corner: '' }] : [...drawn, first];
+    for (const side of sides) {
+      for (let i = 0; i + 1 < closing.length; i++) {
+        const [a, b] = [closing[i]!, closing[i + 1]!];
+        const at = beside(on(side, a.at), on(side, b.at));
+        // Two points of one corner are a piece of its rounding.
+        if (a.corner === b.corner) take(at.far, EDGE_PX, () => ({ round: a.corner, image: side < 0 }));
+        else if (at.long >= LEAST_EDGE_PX) take(at.far, EDGE_PX, () => ({ stretch: a.corner, t: at.t, image: side < 0 }));
+      }
+    }
+    if (best) return (best as { readonly hit: FormSectionHit }).hit;
+  }
+
+  // Click on an inactive Custom hole loop to focus it.
+  for (const h of holes) {
+    if (h.id === focus || h.mode !== 'custom') continue;
+    for (const loop of holeLoopsOf(outer, h, p.section)) {
+      for (let i = 0; i < loop.length; i++) {
+        const a = pxAt(p, loop[i]!);
+        const b = pxAt(p, loop[(i + 1) % loop.length]!);
+        if (beside(a, b).far < EDGE_PX) return { hole: h.id };
+      }
     }
   }
-  const found = best as { readonly hit: FormSectionHit } | null;
-  return found ? found.hit : holds(loopOf(o).map((q) => q.at), placeAt(p, px)) ? { inside: true } : null;
+  // When a hole is focused, clicking the outer contour focuses 'outer'.
+  if (focus !== 'outer') {
+    const oLoop = loopOf(outlineOfSection(outer, p.section)).map((q) => q.at);
+    for (let i = 0; i < oLoop.length; i++) {
+      const a = pxAt(p, oLoop[i]!);
+      const b = pxAt(p, oLoop[(i + 1) % oLoop.length]!);
+      if (beside(a, b).far < EDGE_PX) return { hole: 'outer' };
+    }
+  }
+
+  if (f && holds(loopOf(outlineOfSection(f, p.section)).map((q) => q.at), placeAt(p, px))) return { inside: true };
+  return null;
 }

@@ -8,8 +8,7 @@ import type { ActionId, KeyOverride, KeySet } from './keys';
 import type { ModelMenuState } from './model-menus';
 import type { LibraryListView, LibraryOutcome, LibrarySaveOptions, LibraryStatus } from './library';
 import type { GuideBridge } from './guide';
-import { PANE_HEIGHTS } from './claude-pane';
-import type { UpdateCall, UpdateStatus } from './update';
+import { PANE_HEIGHTS, type AiProvider } from './claude-pane';
 import { DEFAULT_LAYOUT, type EditorLayout } from './layout';
 import { DEFAULT_PLAY_START, type PlayStart } from './play-start';
 import { DEFAULT_DISPLAY, type DisplayState } from './display-state';
@@ -130,6 +129,8 @@ export interface Settings {
   readerZoom: number;
   /** Whether the pane's introduction was read and Claude started from it once. Main's own. */
   claudePaneTold: boolean;
+  /** Default AI assistant provider for the unified pane, or null to auto-detect. */
+  aiProvider: AiProvider | null;
   /** Whether Drydock asks once a day for a newer version (Preferences › Updates). It asks nothing while no address is built in (main/update.ts). */
   checkForUpdates: boolean;
   /** When it last asked, ms since 1970. Main's own. */
@@ -203,6 +204,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   claudePaneHeight: PANE_HEIGHTS.start,
   readerZoom: 100,
   claudePaneTold: false,
+  aiProvider: null,
   checkForUpdates: true,
   updateAskedAt: null,
 }) as Readonly<Settings>;
@@ -211,7 +213,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
  * What a page may change through updateSettings. The project fields are main's (picked through its dialogs); the page
  * may only clear the default project.
  */
-export type SettingsPatch = Partial<Pick<Settings, 'units' | 'playStart' | 'keymap' | 'emulate3Button' | 'grid' | 'recentCount' | 'view' | 'zoomToMouse' | 'iconParts' | 'eyeHeightFt' | 'eyeHeightFrom' | 'effectsPlay' | 'gameParts' | 'newRoomWalls' | 'newRoomPictures' | 'hallwayEnds' | 'newShapeLook' | 'newRoomLight' | 'previewBody' | 'previewKeys' | 'previewViews' | 'previewHudStrength' | 'previewPlanets' | 'previewClouds' | 'resizeWalked' | 'floorCutFt' | 'guidePanel' | 'layout' | 'checkForUpdates'>> & { defaultProject?: null };
+export type SettingsPatch = Partial<Pick<Settings, 'units' | 'playStart' | 'keymap' | 'emulate3Button' | 'grid' | 'recentCount' | 'view' | 'zoomToMouse' | 'iconParts' | 'eyeHeightFt' | 'eyeHeightFrom' | 'effectsPlay' | 'gameParts' | 'newRoomWalls' | 'newRoomPictures' | 'hallwayEnds' | 'newShapeLook' | 'newRoomLight' | 'previewBody' | 'previewKeys' | 'previewViews' | 'previewHudStrength' | 'previewPlanets' | 'previewClouds' | 'resizeWalked' | 'floorCutFt' | 'guidePanel' | 'layout' | 'checkForUpdates' | 'aiProvider'>> & { defaultProject?: null };
 
 /** A project folder and the designs in it. */
 export interface ProjectInfo {
@@ -911,8 +913,16 @@ export interface PrefsBridge {
    * sentence (null for none). Cancelled or refused, nothing changes.
    */
   pickCharacter(): Promise<{ settings: Settings; text: string | null }>;
-  /** The same path as Preferences' Let Claude Code connect: on shows the connect box, off closes the endpoint. */
+  /** Quietly enables or disables the local AI assistant endpoint without opening the Connect dialog. */
   setClaude(on: boolean): Promise<void>;
+  /** Status of the Antigravity plugin (installed, up-to-date, etc.). */
+  antigravityPluginStatus?(): Promise<{ installed: boolean; version: string | null; dir: string; stale: boolean }>;
+  /** Installs or updates the Antigravity plugin. */
+  installAntigravityPlugin?(): Promise<{ ok: true; dir: string } | { ok: false; message: string }>;
+  /** Removes the Antigravity plugin when safe. */
+  removeAntigravityPlugin?(): Promise<{ ok: true } | { ok: false; message: string }>;
+  /** Opens the Connect AI Assistant dialog. */
+  connectAi?(): Promise<void>;
   /** Each settings change, from any window, the menu or this one. */
   onSettings(fn: (s: Settings) => void): () => void;
   /** Closes the Preferences window. */
@@ -928,6 +938,10 @@ export const PREFS_CHANNELS = Object.freeze({
   pickHookFolder: 'drydock-prefs:pick-hook-folder',
   pickCharacter: 'drydock-prefs:pick-character',
   setClaude: 'drydock-prefs:set-claude',
+  agStatus: 'drydock-prefs:ag-status',
+  agInstall: 'drydock-prefs:ag-install',
+  agRemove: 'drydock-prefs:ag-remove',
+  connectAi: 'drydock-prefs:connect-ai',
   close: 'drydock-prefs:close',
   // main to page
   changed: 'drydock-prefs:changed',
@@ -964,10 +978,6 @@ export interface AboutBridge {
   info(): Promise<AboutInfo>;
   /** Opens one of ABOUT_LINKS with the system (a page in the default browser). */
   open(link: AboutLink): void;
-  /** Whether there is a newer version, now and as it changes; null while the app has no updater. */
-  update(): Promise<UpdateStatus | null>;
-  onUpdate(fn: (s: UpdateStatus) => void): () => void;
-  updateCall(call: UpdateCall): void;
   /** Closes the About window. */
   close(): void;
 }
@@ -976,9 +986,5 @@ export interface AboutBridge {
 export const ABOUT_CHANNELS = Object.freeze({
   info: 'drydock-about:info',
   open: 'drydock-about:open',
-  update: 'drydock-about:update',
-  updateCall: 'drydock-about:update-call',
-  // main to page
-  updateChanged: 'drydock-about:update-changed',
   close: 'drydock-about:close',
 } as const);

@@ -12,10 +12,11 @@
 //!   say something.
 //! - **The print** says what its faces were when they were made (`Print`), for a build whose rules make others of the same net.
 
-use super::given::{flag, list, nums, num_list, obj, rest, str_value, Out};
+use super::given::{flag, list, num, nums, num_list, obj, one_of, rest, str_value, word, Out};
 use super::links::placement;
-use super::types::Extra;
+use super::types::{Axis, Extra};
 use crate::build::body::net::Net;
+use crate::build::shapes::WedgeSlope;
 use crate::format::errors::SohError;
 use crate::js::json::Map;
 use crate::model::args::{is_int, FromValue};
@@ -50,6 +51,111 @@ pub struct BodyDrawing {
     /// Never stored. Of a body with its frame worked into it (`net::placed`): the frame it had. Its curves are still made as in that frame, so that one
     /// scaled unevenly keeps its shape when it is changed later.
     pub shaped: Option<Mat4>,
+    /// Optional parametric primitive recipe (Add shapes). Omitted from JSON when None.
+    pub primitive: Option<BodyPrimitive>,
+}
+
+named! {
+    /// The kind of an Add primitive kept parametrically on a `BodyDrawing`.
+    pub enum PrimitiveKind {
+        Box = "box",
+        Wedge = "wedge",
+        Cylinder = "cylinder",
+        Cone = "cone",
+        Sphere = "sphere",
+        Capsule = "capsule",
+        Torus = "torus",
+    }
+}
+
+/// Parametric recipe of an Added primitive stored on `BodyDrawing`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct BodyPrimitive {
+    pub kind: PrimitiveKind,
+    pub size_ft: Option<Vec3>,
+    pub radius_ft: Option<f64>,
+    pub height_ft: Option<f64>,
+    pub ring_radius_ft: Option<f64>,
+    pub tube_radius_ft: Option<f64>,
+    pub sides: Option<u32>,
+    pub axis: Option<Axis>,
+    pub slope: Option<WedgeSlope>,
+}
+
+const PRIMITIVE_KINDS: [(&str, PrimitiveKind); 7] = [
+    ("box", PrimitiveKind::Box),
+    ("wedge", PrimitiveKind::Wedge),
+    ("cylinder", PrimitiveKind::Cylinder),
+    ("cone", PrimitiveKind::Cone),
+    ("sphere", PrimitiveKind::Sphere),
+    ("capsule", PrimitiveKind::Capsule),
+    ("torus", PrimitiveKind::Torus),
+];
+const PRIMITIVE_AXES: [(&str, Axis); 3] = [("x", Axis::X), ("y", Axis::Y), ("z", Axis::Z)];
+const WEDGE_SLOPES: [(&str, WedgeSlope); 4] = [
+    ("x+", WedgeSlope::PosX),
+    ("x-", WedgeSlope::NegX),
+    ("y+", WedgeSlope::PosY),
+    ("y-", WedgeSlope::NegY),
+];
+
+/// Reads a `BodyPrimitive` from companion or API JSON.
+pub fn read_primitive(v: &Value, place: &str) -> Result<BodyPrimitive, SohError> {
+    let m = obj(v).ok_or_else(|| SohError::new(format!("{place}: primitive must be an object")))?;
+    let kind = one_of(m.get("kind"), &PRIMITIVE_KINDS)
+        .ok_or_else(|| SohError::new(format!("{place}: primitive kind must be box, wedge, cylinder, cone, sphere, capsule, or torus")))?;
+    let opt_num = |k: &str| match m.get(k) {
+        None | Some(Value::Null | Value::Undef) => Ok(None),
+        Some(x) => num(Some(x)).map(Some).ok_or_else(|| SohError::new(format!("{place}: {k} must be a finite number"))),
+    };
+    let size_ft = match m.get("sizeFt") {
+        None | Some(Value::Null | Value::Undef) => None,
+        Some(x) => Some(nums::<3>(Some(x)).ok_or_else(|| SohError::new(format!("{place}: sizeFt must be [x, y, z]")))?),
+    };
+    let sides = match m.get("sides") {
+        None | Some(Value::Null | Value::Undef) => None,
+        Some(x) => Some(is_int(Some(x), 3.0, 64.0).map(|n| n as u32).ok_or_else(|| SohError::new(format!("{place}: sides must be a whole number from 3 to 64")))?),
+    };
+    let axis = match m.get("axis") {
+        None | Some(Value::Null | Value::Undef) => None,
+        Some(x) => Some(one_of(Some(x), &PRIMITIVE_AXES).ok_or_else(|| SohError::new(format!("{place}: axis must be 'x', 'y', or 'z'")))?),
+    };
+    let slope = match m.get("slope") {
+        None | Some(Value::Null | Value::Undef) => None,
+        Some(x) => Some(one_of(Some(x), &WEDGE_SLOPES).ok_or_else(|| SohError::new(format!("{place}: slope must be 'x+', 'x-', 'y+', or 'y-'")))?),
+    };
+    Ok(BodyPrimitive {
+        kind,
+        size_ft,
+        radius_ft: opt_num("radiusFt")?,
+        height_ft: opt_num("heightFt")?,
+        ring_radius_ft: opt_num("ringRadiusFt")?,
+        tube_radius_ft: opt_num("tubeRadiusFt")?,
+        sides,
+        axis,
+        slope,
+    })
+}
+
+/// Writes a `BodyPrimitive` to companion or API JSON.
+pub fn write_primitive(p: &BodyPrimitive) -> Value {
+    Out::new()
+        .put("kind", word(p.kind, &PRIMITIVE_KINDS))
+        .maybe("sizeFt", p.size_ft.as_ref().map(|s| num_list(s)))
+        .maybe("radiusFt", p.radius_ft.map(Value::Num))
+        .maybe("heightFt", p.height_ft.map(Value::Num))
+        .maybe("ringRadiusFt", p.ring_radius_ft.map(Value::Num))
+        .maybe("tubeRadiusFt", p.tube_radius_ft.map(Value::Num))
+        .maybe("sides", p.sides.map(whole))
+        .maybe("axis", p.axis.map(|a| word(a, &PRIMITIVE_AXES)))
+        .maybe("slope", p.slope.map(|s| word(s, &WEDGE_SLOPES)))
+        .done()
+}
+
+impl FromValue for BodyPrimitive {
+    fn from_value(v: &Value, place: &str) -> Result<BodyPrimitive, SohError> {
+        read_primitive(v, place)
+    }
 }
 
 /// How many numbers a print has.
@@ -128,7 +234,7 @@ impl BodyLine {
 impl BodyDrawing {
     /// One with nothing in it yet, in the ship's own frame.
     pub fn empty() -> BodyDrawing {
-        BodyDrawing { frame: crate::model::mat4::identity(), points: vec![], lines: vec![], areas: vec![], plain_lines: false, steps: vec![], next: 1, print: Print::None, extra: None, shaped: None }
+        BodyDrawing { frame: crate::model::mat4::identity(), points: vec![], lines: vec![], areas: vec![], plain_lines: false, steps: vec![], next: 1, print: Print::None, extra: None, shaped: None, primitive: None }
     }
 
     /// An id that nothing has had.
@@ -145,7 +251,7 @@ pub(super) fn body_problem(b: &BodyDrawing) -> Option<String> {
 
 // ------------------------------------------------------------------ the text
 
-const KEYS: [&str; 9] = ["kind", "frame", "points", "lines", "areas", "plainLines", "steps", "next", "print"];
+const KEYS: [&str; 10] = ["kind", "frame", "points", "lines", "areas", "plainLines", "steps", "next", "print", "primitive"];
 
 /// An id: a whole number from 1.
 fn id(v: Option<&Value>) -> Option<u32> {
@@ -208,6 +314,10 @@ pub(super) fn read_shape(m: &Map) -> Result<BodyDrawing, String> {
         print: nums(m.get("print")).map_or(Print::None, Print::Of),
         extra: rest(m, &KEYS),
         shaped: None,
+        primitive: match m.get("primitive") {
+            None | Some(Value::Undef | Value::Null) => None,
+            Some(v) => Some(read_primitive(v, "a body's primitive").map_err(|e| e.message)?),
+        },
     };
     body_problem(&b).map_or(Ok(b), Err)
 }
@@ -265,6 +375,7 @@ pub(crate) fn write_body(b: &BodyDrawing) -> Value {
         .put("steps", Value::List(b.steps.iter().map(step).collect()))
         .put("next", whole(b.next))
         .maybe("print", if let Print::Of(l) = &b.print { Some(num_list(l)) } else { None })
+        .maybe("primitive", b.primitive.as_ref().map(write_primitive))
         .done()
 }
 

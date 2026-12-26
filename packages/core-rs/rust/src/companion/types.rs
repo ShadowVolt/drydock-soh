@@ -34,6 +34,8 @@ pub struct Companion {
     pub hidden_faces: Arc<IdMap<Vec<Vec<Vec3>>>>,
     /// By door id: what the door builder made the door from.
     pub doors: Arc<IdMap<DoorRecord>>,
+    /// By part id: pure right-handed orthonormal local orientation matrix (zero translation; identity omitted).
+    pub frames: Arc<IdMap<crate::model::mat4::Mat4>>,
     /// The 3D cursor, None at the origin and in a document's own companion, which keeps it beside the history.
     pub cursor: Option<Vec3>,
     pub library: Option<Arc<PropLibrary>>,
@@ -87,12 +89,13 @@ pub enum CompanionKey {
     Drawings,
     Guide,
     Ignored,
+    Frames,
 }
 
 impl CompanionKey {
-    pub const ALL: [CompanionKey; 20] = {
+    pub const ALL: [CompanionKey; 21] = {
         use CompanionKey::*;
-        [StationSets, Probes, References, Symmetry, Links, Sketches, Names, HiddenFaces, Doors, Library, Props, Surface, Systems, NewPartType, Rooms, Groups, Folding, Drawings, Guide, Ignored]
+        [StationSets, Probes, References, Symmetry, Links, Sketches, Names, HiddenFaces, Doors, Library, Props, Surface, Systems, NewPartType, Rooms, Groups, Folding, Drawings, Guide, Ignored, Frames]
     };
 
     /// The TypeScript core's name for it, which is the file's too.
@@ -119,6 +122,7 @@ impl CompanionKey {
             Drawings => "drawings",
             Guide => "guide",
             Ignored => "ignored",
+            Frames => "frames",
         }
     }
 }
@@ -156,6 +160,7 @@ impl Companion {
             Drawings => same_opt(&self.drawings, &o.drawings),
             Guide => same_opt(&self.guide, &o.guide),
             Ignored => same_opt(&self.ignored, &o.ignored),
+            Frames => Arc::ptr_eq(&self.frames, &o.frames),
         }
     }
 }
@@ -892,6 +897,7 @@ pub struct UnusedEntries {
     pub ignored: Option<Vec<Value>>,
     /// The `ignored` of a file when it isn't a list.
     pub ignored_value: Option<Value>,
+    pub frames: Map,
 }
 
 #[derive(Clone, Default, Debug)]

@@ -28,7 +28,7 @@ export { addForm, drawingOf, formFaces, formState, redraw, setBothSides, setForm
 export type { DrawingOf, NewFormOptions, StandsOnForm } from './forms';
 export { addBody, bodyAfter, bodyFaces, bodyLoop, bodyReading, bodyView, cutShape, cutsOf, setAreas, setBody, setCutter, setLines, setPoints, shapeBody } from './bodies';
 export type { AreaWay, BodyArgs, BodyFaces, BodyKind, BodyReading, BodyView, CutRow, LineWay, NewBodyOptions } from './bodies';
-export type { BodyArea, BodyDrawing, BodyLine, BodyPoint, BodyShape, BodyStep, Drawing, Drawings, FormDrawing, FormSection, FormShape, FormStep } from './types/companion/drawings';
+export type { BodyArea, BodyDrawing, BodyLine, BodyPoint, BodyPrimitive, BodyShape, BodyStep, Drawing, Drawings, FormDrawing, FormHole, FormSection, FormShape, FormStep, HoleMode, PrimitiveKind } from './types/companion/drawings';
 export type { Folding, FoldingPiece, GearHow, GearMove, GearOut } from './types/companion/folding';
 export { DesignDocument, commandOf, commandOfCompanionEdit, commandOfEdits, commandWithCompanion, commitSheets, settleHullVolume } from './document';
 export { CheckClient, CheckHost, CheckServer, PointLookup } from './host';
@@ -36,7 +36,7 @@ export type {
   AddTextureOptions, AddTextureSource, AddWindowOptions, Allocation, ApplySource, ApplyTextureOptions, ArgKind, ArraySpec, AtlasMark, AtlasMarkSpec,
   AtlasMaterial, AtlasMaterialSpec, AtlasOptions, AtlasPattern, AtlasPlan, AutoDensity, BevelOptions, BoardingRampSpec, BooleanMode, BooleanOptions,
   BooleanResult, Box, BridgeEnd, BridgeEndFaces, BridgeOptions, CachedDoorRecord, CachedProp, CeilingPlane, ChangeEvent, CheckAnswer, CheckDelta,
-  CheckHostOptions, CheckJob, CheckResult, CheckServerOptions, Colour, CombatValues, CommittedSheets, Companion, CompanionEdit, CompanionOp, CompressedSizeCheck, ConformOptions, CreaseEdge,
+  CheckHostOptions, CheckJob, CheckResult, CheckServerOptions, Colour, CombatValues, CommittedSheets, Companion, CompanionEdit, CompanionOp, CompressedSizeCheck, ConformOptions, ConvertToFormOptions, CreaseEdge,
   CrewDoor, CrewJob, CrewRoles, CrewRow, CrewSpot, CrewSpotKind, CustomView, CutOptions, CutterSpec, DecimatePartsOptions, Decimated,
   DeepReadonly, DeformRange, DeformSpec, Deformed, DensityRole, Design, DesignFields, DesignModuleSlot, DesignPatch,
   DesignPropertiesPatch, DesignState, DesignerFaces, DesignerSun, DoorAddedPart, DoorAt, DoorBetweenOptions, DoorDefaults, DoorInfo, DoorMotion, DoorOptions,

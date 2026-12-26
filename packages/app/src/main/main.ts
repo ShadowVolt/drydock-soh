@@ -13,7 +13,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { MessageChannel, Worker, type MessagePort } from 'node:worker_threads';
 import { createToolServer, FileRequests } from '@drydock-soh/mcp';
-import { ABOUT_CHANNELS, CHANNELS, isMainAction, type AboutLink, type FetchedPicture, type LinkAsk, type LinkAsker, type Settings } from '../shared/ipc';
+import { CHANNELS, PREFS_CHANNELS, isMainAction, type AboutLink, type FetchedPicture, type LinkAsk, type LinkAsker, type Settings } from '../shared/ipc';
 import { settingsKeymap, withKeys, type ActionId } from '../shared/keys';
 import { SHELL_CHANNELS, type KeptCopy } from '../shared/tab-strip';
 import { SWITCHES } from '../shared/switches';
@@ -48,6 +48,8 @@ import { MODEL_EXTENSIONS } from './model-files';
 import { Preferences, prefsWindowOptions, registerPrefsIpc, type PrefsDeps } from './prefs-window';
 import { dropMenus } from './menu-free-windows';
 import { AboutWindow, aboutWindowOptions, readAboutInfo, registerAboutIpc } from './about-window';
+import { UpdateWindow, registerUpdateIpc, updateWindowOptions } from './update-window';
+import { antigravityPluginStatus, installAntigravityPlugin, removeAntigravityPlugin, type AntigravityPluginOpts } from './antigravity-plugin';
 import { guardNavigation, onBlank } from './navigation-guard';
 import { tabPageLost, type PageLoss } from './page-lost';
 import { QuestionOverlays, type OverlayParent } from './question-overlay';
@@ -228,8 +230,8 @@ function start(): void {
         }),
       ),
     );
-    // On Windows and Linux setApplicationMenu puts the menu back on every open window, Preferences and About included.
-    dropMenus([prefsWin, about.window as unknown as BrowserWindow | null]);
+    // On Windows and Linux setApplicationMenu puts the menu back on every open window, Preferences, About and Updates included.
+    dropMenus([prefsWin, about.window as unknown as BrowserWindow | null, updates.window as unknown as BrowserWindow | null]);
   };
   // The app clipboard (Ctrl+C, Ctrl+V): one for the app, so every window pastes what any window copied. Edit › Paste
   // turns on once it holds a clip.
@@ -546,6 +548,7 @@ function start(): void {
       rebuildMenu();
       tabWindows.pushAllStrips(); // the strip's tooltips name the keys
       prefs.send(prefsSettings(s));
+      updates.sendDailyCheck(s.checkForUpdates);
     },
     documentChanged: (id) => {
       if (menuTab() === id) rebuildMenu();
@@ -665,9 +668,19 @@ function start(): void {
   const extension = unpackedPath(at('../mcpb/Drydock.mcpb'));
   const install = { packaged: app.isPackaged, execPath: process.execPath, launcher };
 
+  const agPluginOpts = (): AntigravityPluginOpts => ({
+    home: app.getPath('home'),
+    packaged: app.isPackaged,
+    execPath: process.execPath,
+    launcher,
+    logoSource: unpackedPath(at('../icon/drydock-icon.svg')),
+    platform: process.platform,
+    appImage: process.env['APPIMAGE'] ?? null,
+  });
+
   /**
-   * Help › Connect Claude Code…: switches the endpoint on if it is off, then shows the three ways to add the server
-   * (the desktop extension, the command, a .mcp.json entry) and the way to turn it off.
+   * Help › Connect AI Assistant…: switches the endpoint on if it is off, then shows the ways to connect
+   * Claude Code and Antigravity (extension, plugin, command, MCP JSON) and the way to turn it off.
    */
   async function connectClaude(): Promise<void> {
     // Over the Preferences window when its switch asked, else over the menu's window.
@@ -684,10 +697,12 @@ function start(): void {
     }
     const cmd = connectCommand(install);
     const json = mcpJsonEntry(install);
+    const agOpts = agPluginOpts();
+    const agStatus = antigravityPluginStatus(agOpts);
     // Preferences closing while its box is up answers Close (connectQuestion says why that is kept).
     const ask = async (box: { detail: string; buttons: string[]; choices: ConnectChoice[] }, title: string, message: string): Promise<ConnectChoice> =>
       choiceOf(box, (await messageBox(boxOver, connectQuestion(box, title, message))).response);
-    let choice = await ask(connectBox({ command: cmd, platform: process.platform }), TEXT.claude.connectTitle, TEXT.claude.isOn);
+    let choice = await ask(connectBox({ command: cmd, platform: process.platform, agStatus }), TEXT.aiAssistant.menuConnect, TEXT.claude.isOn);
     if (choice === 'others') choice = await ask(otherWaysBox({ command: cmd, json }), TEXT.claude.otherTitle, TEXT.claude.otherTitle);
     if (choice === 'show') {
       if (!existsSync(extension)) {
@@ -697,6 +712,20 @@ function start(): void {
       }
       // Shown, not opened: opening hands the file to the desktop app as a chat attachment. It is installed from the app's settings.
       shell.showItemInFolder(extension);
+    }
+    if (choice === 'agInstall' || choice === 'agUpdate') {
+      try {
+        installAntigravityPlugin(agOpts);
+      } catch (e) {
+        void messageBox(boxOver, { type: 'error', message: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    if (choice === 'agRemove') {
+      try {
+        removeAntigravityPlugin({ home: agOpts.home });
+      } catch (e) {
+        void messageBox(boxOver, { type: 'error', message: e instanceof Error ? e.message : String(e) });
+      }
     }
     if (choice === 'copyCommand') clipboard.writeText(cmd);
     if (choice === 'copyJson') clipboard.writeText(json);
@@ -728,6 +757,8 @@ function start(): void {
         },
         height: { read: () => settings.read().claudePaneHeight, save: (px) => void settings.update({ claudePaneHeight: px }) },
         told: { read: () => settings.read().claudePaneTold, save: () => void settings.update({ claudePaneTold: true }) },
+        aiProvider: { read: () => settings.read().aiProvider, save: (provider) => void settings.update({ aiProvider: provider }) },
+        antigravityPlugin: agPluginOpts(),
         connects: () => endpoint.on || settings.read().claudeEndpoint,
         connect: async () => {
           if (!endpoint.on) await endpoint.set(true);
@@ -777,21 +808,41 @@ function start(): void {
       // The entry works as it is.
     }
   }
+  const updates = new UpdateWindow({
+    create: () => {
+      const win = new BrowserWindow(updateWindowOptions(at('../preload/update-preload.cjs'), ICON));
+      win.removeMenu();
+      win.on('page-title-updated', (e) => e.preventDefault());
+      void win.loadFile(at('../renderer/update.html'));
+      return win;
+    },
+  });
   updater?.onStatus((s) => {
     tabWindows.pushAllStrips();
-    const w = about.window as unknown as BrowserWindow | null;
-    w?.webContents.send(ABOUT_CHANNELS.updateChanged, s);
+    updates.sendStatus(s);
   });
   const updateCall = (c: UpdateCall): void => {
     if (c === 'check') updater?.check();
     else if (c === 'get') updater?.get();
     else updater?.restart();
   };
-  /** Help › Check for Updates…: asks now, and the About window says what came of it. */
+  registerUpdateIpc(ipcMain, updates, {
+    info: () => ({
+      version: app.getVersion(),
+      build: __DRYDOCK_BUILD__,
+      checkForUpdates: settings.read().checkForUpdates,
+      status: updater?.status ?? { is: 'noAddress' },
+    }),
+    call: updateCall,
+    setDailyCheck: (on) => {
+      void h.updateSettings({ checkForUpdates: on }).catch((e: unknown) => console.warn(`daily update check couldn't be saved: ${String(e)}`));
+    },
+  });
+  /** Help › Check for Updates…: opens the dedicated Updates window and checks now. */
   const checkUpdates = (): void => {
     if (!updater) return;
+    updates.open();
     updater.check();
-    about.open();
   };
 
   // ---------------------------------------------------------------- Preferences
@@ -827,13 +878,42 @@ function start(): void {
       const r = await h.pickCharacter(asWin(parent.id));
       return { settings: prefsSettings(r.settings), text: r.text };
     },
-    // The same path as Help › Connect Claude Code… and Preferences.
+    // Quiet toggle in Preferences: enables or disables the endpoint without popping the Connect modal over Preferences.
     setClaude: async (on) => {
-      if (on) await connectClaude();
-      else await endpoint.set(false);
+      await endpoint.set(on);
     },
   };
   const prefs = new Preferences(prefsDeps);
+  const requirePrefsOwner = (e: IpcMainInvokeEvent): void => {
+    if (!prefs.owns(e)) throw new Error('Not the Preferences window.');
+  };
+  ipcMain.handle(PREFS_CHANNELS.agStatus, (e) => {
+    requirePrefsOwner(e);
+    const s = antigravityPluginStatus(agPluginOpts());
+    return { installed: s.installed, version: s.installed ? app.getVersion() : null, dir: s.dir, stale: s.installed && !s.upToDate };
+  });
+  ipcMain.handle(PREFS_CHANNELS.agInstall, (e) => {
+    requirePrefsOwner(e);
+    try {
+      const r = installAntigravityPlugin(agPluginOpts());
+      return { ok: true as const, dir: r.dir };
+    } catch (err) {
+      return { ok: false as const, message: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle(PREFS_CHANNELS.agRemove, (e) => {
+    requirePrefsOwner(e);
+    try {
+      const ok = removeAntigravityPlugin({ home: app.getPath('home') });
+      return ok ? { ok: true as const } : { ok: false as const, message: TEXT.aiAssistant.removePluginFailed };
+    } catch (err) {
+      return { ok: false as const, message: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle(PREFS_CHANNELS.connectAi, async (e) => {
+    requirePrefsOwner(e);
+    await connectClaude();
+  });
 
   // ---------------------------------------------------------------- About
 
@@ -859,7 +939,6 @@ function start(): void {
   });
   registerAboutIpc(ipcMain, about, {
     info: aboutInfo,
-    ...(updater ? { update: { status: () => updater.status, call: updateCall } } : {}),
     openLink: (link) => {
       const target = ABOUT_TARGETS[link];
       if (!existsSync(target)) return console.warn(`About: ${target} isn't there`);
@@ -1159,10 +1238,11 @@ function start(): void {
       closingByMain.delete(win);
       panes?.drop(win);
       playing.delete(win);
-      // The Preferences and About windows don't keep the app running on their own: they close with the last design window.
+      // The Preferences, About and Updates windows don't keep the app running on their own: they close with the last design window.
       if (tabs.windows().length === 0) {
         prefs.close();
         about.close();
+        updates.close();
       }
       rebuildMenu(); // the menu goes to the window used last
     });
@@ -1200,6 +1280,7 @@ function start(): void {
     wireTab,
     wireWindow,
     plays,
+    version: () => app.getVersion(),
     ...(panes ? { pane: (win) => panes.shown(win), keysToPane: (win) => panes.takeKeys(win), tabHasKeys: (win) => panes.tabHasKeys(win) } : {}),
     // The strip tells of a version that is there, not of the asking.
     ...(updater

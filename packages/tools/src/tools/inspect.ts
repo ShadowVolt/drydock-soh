@@ -3,7 +3,7 @@
 // the check and its problems, and the part types. Every figure comes from the core api; this file only chooses what to say
 // and keeps it short enough to read (the summary fits in 4,000 characters whatever the design's size).
 import {
-  allocatedTotal, allocations, BIT_HIDE, BIT_LOCK, CLEARANCES, designProperties, qualityOf, explainProblem, fitReport, gearProblems, INTERIOR_CHECKS, measureDesign, PART_REFERENCE, partName, partPlaces,
+  allocatedTotal, allocations, BIT_HIDE, BIT_LOCK, CLEARANCES, designProperties, drawingOf, qualityOf, explainProblem, fitReport, gearProblems, INTERIOR_CHECKS, measureDesign, PART_REFERENCE, partName, partPlaces,
   partReference, partsOnSlots, partTypeName, problemCauses, problemKey, REPAIRS, slotsOfPart,
   unanswered, type Companion, type Design, type PartReference, type Problem, type ProblemCause, type ProblemCauses, type ProblemWeight, type Vec3,
 } from '@drydock-soh/core/api';
@@ -275,7 +275,42 @@ const getPartTool: ToolDef = {
       }
     }
     if (pads.length) lines.push(`Pads: ${pads.map(point).join(', ')}`);
-    const live = s.requireDoc('get_part').companion.symmetry[String(p.id)];
+    const companion = s.requireDoc('get_part').companion;
+    const draw = drawingOf(companion, id);
+    if (draw?.drawing.kind === 'body' && draw.drawing.primitive) {
+      const pr = draw.drawing.primitive;
+      const details: string[] = [];
+      if (pr.sizeFt) details.push(`size ${pr.sizeFt.map(num).join(' x ')} ft`);
+      if (pr.radiusFt !== undefined) details.push(`radius ${num(pr.radiusFt)} ft`);
+      if (pr.heightFt !== undefined) details.push(`height ${num(pr.heightFt)} ft`);
+      if (pr.ringRadiusFt !== undefined) details.push(`ring radius ${num(pr.ringRadiusFt)} ft`);
+      if (pr.tubeRadiusFt !== undefined) details.push(`tube radius ${num(pr.tubeRadiusFt)} ft`);
+      if (pr.sides !== undefined) details.push(pr.sides === null ? 'smooth' : `${pr.sides} sides`);
+      if (pr.slope) details.push(`slope ${pr.slope}`);
+      if (pr.axis) details.push(`axis ${pr.axis}`);
+      lines.push(`Primitive: ${pr.kind} (parametric)${details.length ? `, ${details.join(', ')}` : ''}`);
+    } else if (draw?.drawing.kind === 'form') {
+      const f = draw.drawing;
+      const flags = [f.half ? 'half' : null, f.smooth ? 'smooth' : null].filter(Boolean);
+      lines.push(
+        `Loft form: axis ${f.axis}, ${plural(f.sections.length, 'section')}, ${plural(f.corners.length, 'corner')}${flags.length ? `, ${flags.join(', ')}` : ''}, ends ${f.ends}`,
+      );
+      if (f.holes && f.holes.length) {
+        lines.push(`Holes (${f.holes.length}):`);
+        for (const h of f.holes) {
+          const bits: string[] = [h.mode];
+          const thickLabel = h.mode === 'custom' && (f.ends === 'start' || f.ends === 'end') ? 'back wall' : 'thickness';
+          bits.push(`${thickLabel} ${num(h.thickness)} ft`);
+          if (h.half) bits.push('half');
+          if (h.mode === 'custom') {
+            if (h.sections) bits.push(plural(h.sections.length, 'section'));
+            if (h.corners) bits.push(plural(h.corners.length, 'corner'));
+          }
+          lines.push(`  ${h.id}: ${bits.join(', ')}`);
+        }
+      }
+    }
+    const live = companion.symmetry[String(p.id)];
     if (live) lines.push(`Live symmetry: on (${liveSymmetryFeet(live)}).`);
     return { text: lines.join('\n') };
   },

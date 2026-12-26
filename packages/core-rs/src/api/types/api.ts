@@ -1595,6 +1595,14 @@ export declare const EDITS: {
         readonly params: readonly [Param, Param];
         readonly make: (rooms?: unknown, opts?: unknown) => Command;
     };
+    readonly setPrimitive: {
+        readonly params: readonly [Param, Param];
+        readonly make: (part: unknown, primitive: unknown) => Command;
+    };
+    readonly convertToForm: {
+        readonly params: readonly [Param, Param];
+        readonly make: (part: unknown, opts?: unknown) => Command;
+    };
 };
 
 /** The shapes an edit's faces can be given as (SHAPE_SIGNATURES says what each takes). */
@@ -2128,6 +2136,13 @@ export interface WrapHullOptions {
     readonly style?: 'loft' | 'shrinkwrap';
     readonly flatColor?: boolean;
     readonly name?: string;
+}
+
+export interface ConvertToFormOptions {
+    readonly axis?: 'x' | 'y' | 'z';
+    readonly sections?: number;
+    readonly corners?: number;
+    readonly smooth?: boolean;
 }
 
 /** A ship system or design module slot accepted by modulesForSystem. */

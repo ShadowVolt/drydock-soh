@@ -247,6 +247,8 @@ export interface Companion {
     readonly guide?: Readonly<Record<string, GuideMark>>;
     /** What the user ignores of the checks (setIgnored). problemCauses parts it from the rest; ask that, not this. Left out when there is none. */
     readonly ignored?: readonly IgnoreMark[];
+    /** By part id: pure right-handed orthonormal local orientation matrix (zero translation). Left out when empty. */
+    readonly frames?: Readonly<Record<string, readonly number[]>>;
     /** Top-level keys this version doesn't know, kept on write. */
     readonly other: Readonly<Record<string, unknown>>;
     /** Left out when there is nothing: entries the file had that this version couldn't use, kept so a write loses nothing. */

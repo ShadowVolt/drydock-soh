@@ -19,7 +19,8 @@ use crate::js::jsnum::js_max;
 use crate::model::body_common::describe_part;
 use crate::model::commands::{copied, duplicate_part};
 use crate::model::edit::{Cx, Made, Op, State};
-use crate::model::mat4::{apply_point, identity, invert_affine, multiply, Mat4};
+use crate::model::mat4::{apply_point, determinant3, identity, invert_affine, multiply, Mat4};
+use crate::vec3::{cross, dot, length, sub, unit_recip_or_zero as unit, Vec3};
 use crate::planned::Makers;
 use std::sync::Arc;
 
@@ -83,9 +84,74 @@ pub fn follow_hidden_faces(c: &Arc<Companion>, ids: &[PartId], m: &Mat4) -> Arc<
     Arc::new(Companion { hidden_faces: Arc::new(hidden), ..(**c).clone() })
 }
 
-/// The companion with the parts `ids` moved whole by `m`: their live symmetry planes, their placements among linked copies, their hidden faces' corners, their door records, how their gear folds, their drawings, their UV marks, the frames of props and the placements of placed parts, and the rooms record. `c` itself when nothing changes.
+/// Whether every element of `m` is within `1e-6` of the identity matrix.
+pub fn is_near_identity(m: &Mat4) -> bool {
+    let id = identity();
+    m.iter().zip(&id).all(|(a, b)| (a - b).abs() <= 1e-6)
+}
+
+/// Pure right-handed orthonormal rotation extracted from the upper-left 3x3 of `m` (zero translation).
+/// Scale and skew are removed via Gram-Schmidt; if `det(m) < 0` (mirror), column 0 is negated so the
+/// resulting basis stays right-handed. Returns exact identity when within `1e-6` of identity.
+pub fn pure_rotation(m: &Mat4) -> Mat4 {
+    let col = |j: usize| -> Vec3 { [m[j], m[4 + j], m[8 + j]] };
+    let mut c0 = col(0);
+    let c1 = col(1);
+    if determinant3(m) < 0.0 {
+        c0 = [-c0[0], -c0[1], -c0[2]];
+    }
+    if length(&c0) <= 1e-12 {
+        return identity();
+    }
+    let u0 = unit(&c0);
+    let proj = dot(&c1, &u0);
+    let r1 = sub(&c1, &[u0[0] * proj, u0[1] * proj, u0[2] * proj]);
+    let u1 = if length(&r1) <= 1e-12 {
+        // Fallback perpendicular axis when column 1 is parallel to column 0.
+        let seed = if u0[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+        let sp = dot(&seed, &u0);
+        let sr = sub(&seed, &[u0[0] * sp, u0[1] * sp, u0[2] * sp]);
+        if length(&sr) <= 1e-12 { return identity(); }
+        unit(&sr)
+    } else {
+        unit(&r1)
+    };
+    let u2 = cross(&u0, &u1);
+    let out = [
+        u0[0], u1[0], u2[0], 0.0,
+        u0[1], u1[1], u2[1], 0.0,
+        u0[2], u1[2], u2[2], 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ];
+    if is_near_identity(&out) { identity() } else { out }
+}
+
+/// Updates `Companion.frames` for the parts `ids` transformed by `m`. Pure translations and positive
+/// scales leave existing frames untouched; rotations compose as `pure_rotation(R * prev)` and prune
+/// when returning within `1e-6` of identity.
+pub fn follow_frames(c: &Arc<Companion>, ids: &[PartId], m: &Mat4) -> Arc<Companion> {
+    let r = pure_rotation(m);
+    if determinant3(m) >= 0.0 && is_near_identity(&r) {
+        return c.clone();
+    }
+    let mut frames: Option<IdMap<Mat4>> = None;
+    for id in ids {
+        let prev = c.frames.get(id).copied().unwrap_or_else(identity);
+        let next = pure_rotation(&multiply(m, &prev));
+        if is_near_identity(&next) {
+            if c.frames.contains_key(id) {
+                frames.get_or_insert_with(|| (*c.frames).clone()).remove(id);
+            }
+        } else if c.frames.get(id) != Some(&next) {
+            frames.get_or_insert_with(|| (*c.frames).clone()).insert(*id, next);
+        }
+    }
+    frames.map_or_else(|| c.clone(), |f| Arc::new(Companion { frames: Arc::new(f), ..(**c).clone() }))
+}
+
+/// The companion with the parts `ids` moved whole by `m`: their live symmetry planes, their local orientation frames, their placements among linked copies, their hidden faces' corners, their door records, how their gear folds, their drawings, their UV marks, the frames of props and the placements of placed parts, and the rooms record. `c` itself when nothing changes.
 pub fn follow_parts(c: &Arc<Companion>, ids: &[PartId], m: &Mat4) -> Result<Arc<Companion>, SohError> {
-    let mut s = follow_hidden_faces(&follow_symmetry(c, ids, m), ids, m);
+    let mut s = follow_frames(&follow_hidden_faces(&follow_symmetry(c, ids, m), ids, m), ids, m);
     s = follow_surface_uv(&follow_folding(&follow_door_records(&s, ids, m)?, ids, m), ids, m)?;
     // Marks and panel lines among them.
     s = follow_drawings(&follow_sheets(&s, ids, m), ids, m);
@@ -161,8 +227,111 @@ impl Op for DuplicateLinked {
         let from = copied(&told, id, self.m.as_ref());
         Ok(Made::new(design, told).made_from(from).recording(move |c, _| {
             let Some(added) = added else { return Ok(c) };
-            let copies = [(added, self.m.unwrap_or_else(identity))];
-            copy_symmetry(&Arc::new(Companion { links: link_copies(&c.links, id, &copies), ..(*c).clone() }), id, &copies)
+            let m = self.m.unwrap_or_else(identity);
+            let mut next = Arc::new(Companion { links: link_copies(&c.links, id, &[(added, m)]), ..(*c).clone() });
+            if let Some(prev) = next.frames.get(&id).copied() {
+                let combined = pure_rotation(&multiply(&m, &prev));
+                if !is_near_identity(&combined) {
+                    let mut frames = (*next.frames).clone();
+                    frames.insert(added, combined);
+                    next = Arc::new(Companion { frames: Arc::new(frames), ..(*next).clone() });
+                }
+            }
+            copy_symmetry(&next, id, &[(added, m)])
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::companion::text::{read_companion, write_companion};
+    use crate::model::change::Who;
+    use crate::model::document::DesignDocument;
+    use crate::model::edit::{Budget, Command, Edit};
+    use crate::model::mat4::{rotation, scaling, translation};
+    use crate::model::op_table::Side;
+    use crate::wire::Value;
+
+    fn hull_doc() -> DesignDocument {
+        let mut doc = DesignDocument::new(crate::format::new_design::new_design(crate::format::design::DesignType::Spacecraft, None).unwrap(), None).unwrap();
+        let mut faces = crate::js::json::Map::new();
+        let mut shape = crate::js::json::Map::new();
+        shape.insert("shape".to_owned(), Value::Str("box".to_owned()));
+        shape.insert("args".to_owned(), Value::List(vec![
+            Value::List(vec![Value::Num(-1.0), Value::Num(-1.0), Value::Num(-1.0)]),
+            Value::List(vec![Value::Num(1.0), Value::Num(1.0), Value::Num(1.0)]),
+        ]));
+        faces.insert("shapes".to_owned(), Value::List(vec![Value::Obj(shape)]));
+        let mut opts = crate::js::json::Map::new();
+        opts.insert("faces".to_owned(), Value::Obj(faces));
+        run_edit(&mut doc, "addPartOfType", vec![Value::Str("Hull".to_owned()), Value::Obj(opts)]);
+        doc
+    }
+
+    fn run_edit(d: &mut DesignDocument, op: &str, args: Vec<Value>) {
+        let mut m = crate::js::json::Map::new();
+        m.insert("op".to_owned(), Value::Str(op.to_owned()));
+        m.insert("args".to_owned(), Value::List(args));
+        let cmd = Command::one(Edit::read(Value::Obj(m), Side::Design, &mut Budget::default()).unwrap());
+        d.apply(&cmd, Who::USER, &mut Cx::default()).unwrap();
+    }
+
+    fn mat_val(m: &Mat4) -> Value {
+        Value::List(m.iter().copied().map(Value::Num).collect())
+    }
+
+    #[test]
+    fn frames_tracks_rotation_and_prunes_on_return_to_identity() {
+        let mut d = hull_doc();
+        let r_pos = rotation(&[0.0, 1.0, 0.0], 35.0).unwrap();
+        let r_neg = rotation(&[0.0, 1.0, 0.0], -35.0).unwrap();
+        run_edit(&mut d, "transformParts", vec![Value::List(vec![Value::Num(1.0)]), mat_val(&r_pos)]);
+        let f = d.companion().frames.get(&PartId(1)).copied().expect("frame recorded on rotation");
+        assert!(!is_near_identity(&f));
+        assert!(determinant3(&f) > 0.999);
+        assert_eq!([f[3], f[7], f[11]], [0.0, 0.0, 0.0]);
+        run_edit(&mut d, "transformParts", vec![Value::List(vec![Value::Num(1.0)]), mat_val(&r_neg)]);
+        assert!(d.companion().frames.is_empty(), "frame pruned when rotated back to identity");
+    }
+
+    #[test]
+    fn frames_ignores_pure_translation_and_scale_and_stays_right_handed_on_mirror() {
+        let mut d = hull_doc();
+        let t = translation(&[5.0, -3.0, 2.0]);
+        let s = scaling(&[2.0, 0.5, 3.0]);
+        run_edit(&mut d, "transformParts", vec![Value::List(vec![Value::Num(1.0)]), mat_val(&t)]);
+        run_edit(&mut d, "transformParts", vec![Value::List(vec![Value::Num(1.0)]), mat_val(&s)]);
+        assert!(d.companion().frames.is_empty());
+
+        let mir = scaling(&[-1.0, 1.0, 1.0]);
+        let r = rotation(&[0.0, 0.0, 1.0], 45.0).unwrap();
+        run_edit(&mut d, "transformParts", vec![Value::List(vec![Value::Num(1.0)]), mat_val(&mir)]);
+        run_edit(&mut d, "transformParts", vec![Value::List(vec![Value::Num(1.0)]), mat_val(&r)]);
+        let f = d.companion().frames.get(&PartId(1)).copied().expect("frame recorded after mirror+rotate");
+        assert!(determinant3(&f) > 0.999);
+    }
+
+    #[test]
+    fn frames_copies_on_duplicate_and_separate_and_prunes_on_delete() {
+        let mut d = hull_doc();
+        let empty_json = write_companion(d.companion()).unwrap();
+        assert!(!empty_json.contains("\"frames\""), "empty frames must be omitted from JSON");
+
+        let r = rotation(&[0.0, 1.0, 0.0], 30.0).unwrap();
+        run_edit(&mut d, "transformParts", vec![Value::List(vec![Value::Num(1.0)]), mat_val(&r)]);
+        let f1 = d.companion().frames.get(&PartId(1)).copied().expect("part 1 frame");
+
+        let saved = write_companion(d.companion()).unwrap();
+        assert!(saved.contains("\"frames\""));
+        let reloaded = read_companion(&saved).unwrap();
+        assert_eq!(reloaded.frames.get(&PartId(1)).copied(), Some(f1));
+
+        run_edit(&mut d, "duplicatePart", vec![Value::Num(1.0)]);
+        assert_eq!(d.companion().frames.get(&PartId(2)).copied(), Some(f1), "duplicate copies frame");
+
+        run_edit(&mut d, "deletePart", vec![Value::Num(1.0)]);
+        assert!(!d.companion().frames.contains_key(&PartId(1)), "delete prunes frame");
+        assert_eq!(d.companion().frames.get(&PartId(2)).copied(), Some(f1));
     }
 }

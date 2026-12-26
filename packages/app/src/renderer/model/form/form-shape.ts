@@ -383,7 +383,7 @@ export function withRadius(f: Shape, section: number, id: string, radius: number
 
 // ------------------------------------------------------------------ whole sections
 
-/** Puts a section to `at` along the form, never past its neighbors; close to one it stands on the same spot, which is a step. `free`: the first or last may go back past its neighbor, which makes a dish. */
+/** Puts a section to `at` along the form, never past its neighbors; close to one it stands on the same spot, which is a step. `free`: the first or last may go back past its neighbor, which makes a dish. Keeps Custom holes in 1-to-1 lockstep. */
 export function movedSection(f: Shape, section: number, at: number, free = false): Shape {
   const s = f.sections[section]!, k = ALONG[f.axis];
   const [before, after] = [f.sections[section - 1]?.at, f.sections[section + 1]?.at];
@@ -395,12 +395,22 @@ export function movedSection(f: Shape, section: number, at: number, free = false
   for (const next of beside) if (Math.abs(next - to) < STEP_FT) to = next;
   const by = to - s.at;
   if (by === 0) return f;
-  const places = s.places.map((p): api.Vec3 => {
-    const q: [number, number, number] = [p[0], p[1], p[2]];
-    q[k] += by;
-    return q;
-  });
-  return withSectionAs(f, section, { ...s, at: to, places });
+  const shiftSection = (sec: Section): Section => {
+    const places = sec.places.map((p): api.Vec3 => {
+      const q: [number, number, number] = [p[0], p[1], p[2]];
+      q[k] += by;
+      return q;
+    });
+    return { ...sec, at: to, places };
+  };
+  const next = withSectionAs(f, section, shiftSection(s));
+  if (!f.holes?.length) return next;
+  return {
+    ...next,
+    holes: f.holes.map((h) => (h.mode === 'custom' && h.sections?.[section]
+      ? { ...h, sections: h.sections.map((hs, idx) => (idx === section ? shiftSection(hs) : hs)) }
+      : h)),
+  };
 }
 
 /** The form's skin between section `i` and the next, `t` of the way: straight, or on the curve of a smooth one, whose slope never goes past a neighbor. */
@@ -430,12 +440,22 @@ export function sectionBetween(f: Shape, i: number, t: number): Section {
 const freeSection = (f: Shape): string => `s${f.sections.reduce((n, s) => Math.max(n, Number(/^s(\d+)$/.exec(s.id)?.[1] ?? 0)), 0) + 1}`;
 const withSectionIn = (f: Shape, i: number, s: Section): { readonly shape: Shape; readonly section: number } => ({ shape: { ...f, sections: [...f.sections.slice(0, i), s, ...f.sections.slice(i)] }, section: i });
 
-/** One more section between two, on the form's own skin, so the form stays as it is; null outside of the first and last. */
+/** One more section between two, on the form's own skin, so the form stays as it is; null outside of the first and last. Keeps Custom holes in 1-to-1 lockstep. */
 export function withSection(f: Shape, at: number): { readonly shape: Shape; readonly section: number } | null {
   const i = f.sections.findIndex((s, k) => k + 1 < f.sections.length && (at - s.at) * (at - f.sections[k + 1]!.at) < 0);
   if (i < 0) return null;
   const [a, b] = [f.sections[i]!.at, f.sections[i + 1]!.at];
-  return withSectionIn(f, i + 1, { ...sectionBetween(f, i, (at - a) / (b - a)), id: freeSection(f) });
+  const t = (at - a) / (b - a);
+  const id = freeSection(f);
+  const next = withSectionIn(f, i + 1, { ...sectionBetween(f, i, t), id });
+  if (!f.holes?.length) return next;
+  const holes = f.holes.map((h): api.FormHole => {
+    const hs = holeAsShape(f, h);
+    if (!hs || h.mode !== 'custom' || !h.sections || h.sections.length <= i + 1) return h;
+    const inserted: Section = { ...sectionBetween(hs, i, t), id, at };
+    return { ...h, sections: [...h.sections.slice(0, i + 1), inserted, ...h.sections.slice(i + 1)] };
+  });
+  return { shape: { ...next.shape, holes }, section: next.section };
 }
 /** Position `by` past the start or end section, moving outward along the form's actual direction. */
 export function endAt(f: Shape, end: 'start' | 'end', by: number): number {
@@ -447,22 +467,42 @@ export function endAt(f: Shape, end: 'start' | 'end', by: number): number {
     : end === 'start' ? -1 : 1;
   return base.at + dir * by;
 }
-/** One more section past the first or the last, the same as that one: the form gets longer. */
+/** One more section past the first or the last, the same as that one: the form gets longer. Keeps Custom holes in 1-to-1 lockstep. */
 export function withEnd(f: Shape, at: number, end?: 'start' | 'end'): { readonly shape: Shape; readonly section: number } {
   const [first, last] = [f.sections[0]!, f.sections.at(-1)!];
   const i = end === 'start' ? 0 : end === 'end' ? f.sections.length : Math.abs(at - first.at) < Math.abs(at - last.at) ? 0 : f.sections.length;
   const like = i === 0 ? first : last;
   const k = ALONG[f.axis];
-  const places = like.places.map((p): api.Vec3 => {
-    const q: [number, number, number] = [p[0], p[1], p[2]];
-    q[k] += at - like.at;
-    return q;
+  const id = freeSection(f);
+  const extend = (sec: Section): Section => {
+    const places = sec.places.map((p): api.Vec3 => {
+      const q: [number, number, number] = [p[0], p[1], p[2]];
+      q[k] += at - sec.at;
+      return q;
+    });
+    return { ...sec, id, at, places };
+  };
+  const next = withSectionIn(f, i, extend(like));
+  if (!f.holes?.length) return next;
+  const holes = f.holes.map((h): api.FormHole => {
+    if (h.mode !== 'custom' || !h.sections?.length) return h;
+    const hLike = i === 0 ? h.sections[0]! : h.sections.at(-1)!;
+    const hSec = extend(hLike);
+    return { ...h, sections: [...h.sections.slice(0, i), hSec, ...h.sections.slice(i)] };
   });
-  return withSectionIn(f, i, { ...like, id: freeSection(f), at, places });
+  return { shape: { ...next.shape, holes }, section: next.section };
 }
-/** Null when only two are left. */
+/** Null when only two are left. Keeps Custom holes in 1-to-1 lockstep. */
 export function withoutSection(f: Shape, section: number): Shape | null {
-  return f.sections.length > 2 ? { ...f, sections: f.sections.filter((_, i) => i !== section) } : null;
+  if (f.sections.length <= 2) return null;
+  const next: Shape = { ...f, sections: f.sections.filter((_, i) => i !== section) };
+  if (!f.holes?.length) return next;
+  return {
+    ...next,
+    holes: f.holes.map((h) => (h.mode === 'custom' && h.sections
+      ? { ...h, sections: h.sections.filter((_, i) => i !== section) }
+      : h)),
+  };
 }
 
 /** A section made as wide or as high as said, about its middle, or its lowest point for the height. Roundings keep their radius. */
@@ -718,10 +758,23 @@ export function trueSize(f: Shape): Shape {
   const long = [0, 1, 2].map((k) => Math.hypot(f.frame[k]!, f.frame[4 + k]!, f.frame[8 + k]!)) as [number, number, number];
   if (long.every((l) => Math.abs(l - 1) < 1e-9) || long.some((l) => l < NONE_FT)) return f;
   const [a, u] = ACROSS_UP[f.axis];
+  const rScale = Math.sqrt(long[a] * long[u]);
+  const scaleSec = (s: Section): Section => ({
+    ...s,
+    at: s.at * long[ALONG[f.axis]],
+    places: s.places.map((p): api.Vec3 => [p[0] * long[0], p[1] * long[1], p[2] * long[2]]),
+    radii: s.radii.map((r) => r * rScale),
+  });
+  const holes = f.holes?.map((h): api.FormHole => ({
+    ...h,
+    thickness: h.thickness * rScale,
+    ...(h.sections ? { sections: h.sections.map(scaleSec) } : {}),
+  }));
   return {
     ...f,
     frame: f.frame.map((v, i) => (i < 12 && i % 4 < 3 ? v / long[i % 4 as 0 | 1 | 2] : v)) as unknown as api.Mat4,
-    sections: f.sections.map((s) => ({ ...s, at: s.at * long[ALONG[f.axis]], places: s.places.map((p): api.Vec3 => [p[0] * long[0], p[1] * long[1], p[2] * long[2]]), radii: s.radii.map((r) => r * Math.sqrt(long[a] * long[u])) })),
+    sections: f.sections.map(scaleSec),
+    ...(holes ? { holes } : {}),
   };
 }
 /** Which way axis `k` of the form's frame runs on the ship's own, and where it has its 0 there; null for a form that is turned. */
@@ -738,3 +791,302 @@ export const fromShip = (f: Pick<Shape, 'frame'>, k: 0 | 1 | 2, v: number): numb
   const l = shipLine(f, k);
   return l ? (v - l.from) * l.way : v;
 };
+
+// ------------------------------------------------------------------ multi-hole helpers
+
+const HOLE_OFF_CENTER_FT = 0.01;
+const MIN_BACK_WALL_FT = 0.25;
+
+/** Next unique hole id within `f`, e.g. 'hole-1', 'hole-2'. */
+export function nextHoleId(f: Shape): string {
+  const max = (f.holes ?? []).reduce((m, h) => Math.max(m, Number(/^hole-(\d+)$/.exec(h.id)?.[1] ?? 0)), 0);
+  return `hole-${max + 1}`;
+}
+
+/** Twice the signed area of a closed 2D polygon (positive = CCW). */
+export function polygonSignedArea(poly: readonly api.Vec2[]): number {
+  let sum = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    sum += a[0] * b[1] - b[0] * a[1];
+  }
+  return sum / 2;
+}
+
+/**
+ * 2D inward mitered polygon offset by distance `d` (with miter clamp at 4*d).
+ * Works for either CCW or CW input winding and preserves vertex order.
+ */
+export function insetPolygon(poly: readonly api.Vec2[], d: number): api.Vec2[] {
+  const n = poly.length;
+  if (n < 3 || !(d > 0)) return poly.map((p): api.Vec2 => [p[0], p[1]]);
+  const ccw = polygonSignedArea(poly) >= 0;
+  const edgeNormal = (a: api.Vec2, b: api.Vec2): api.Vec2 => {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy);
+    if (len < NONE_FT) return [0, 0];
+    // For CCW, inward normal is (-dy, dx)/len; for CW, (dy, -dx)/len.
+    return ccw ? [-dy / len, dx / len] : [dy / len, -dx / len];
+  };
+  const out: api.Vec2[] = [];
+  const miterLimit = 4 * d;
+  for (let i = 0; i < n; i++) {
+    const prev = poly[(i + n - 1) % n]!;
+    const curr = poly[i]!;
+    const next = poly[(i + 1) % n]!;
+    const n1 = edgeNormal(prev, curr);
+    const n2 = edgeNormal(curr, next);
+    const p1: api.Vec2 = [curr[0] + n1[0] * d, curr[1] + n1[1] * d];
+    const p2: api.Vec2 = [curr[0] + n2[0] * d, curr[1] + n2[1] * d];
+    const d1: api.Vec2 = [curr[0] - prev[0], curr[1] - prev[1]];
+    const d2: api.Vec2 = [next[0] - curr[0], next[1] - curr[1]];
+    const denom = d1[0] * d2[1] - d1[1] * d2[0];
+    if (Math.abs(denom) < 1e-10) {
+      out.push([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2]);
+      continue;
+    }
+    const t = ((p2[0] - p1[0]) * d2[1] - (p2[1] - p1[1]) * d2[0]) / denom;
+    let ix = p1[0] + d1[0] * t;
+    let iy = p1[1] + d1[1] * t;
+    const dx = ix - curr[0];
+    const dy = iy - curr[1];
+    const dist = Math.hypot(dx, dy);
+    if (dist > miterLimit) {
+      const s = miterLimit / dist;
+      ix = curr[0] + dx * s;
+      iy = curr[1] + dy * s;
+    }
+    out.push([ix, iy]);
+  }
+  return out;
+}
+
+/** Inward-offset 2D ring for a Follow-mode hole at `section`. */
+export function followHoleRing(f: Shape, section: number, thickness: number): api.Vec2[] {
+  const outer = loopOf(outlineOfSection(f, section)).map((q) => q.at);
+  return insetPolygon(outer, thickness);
+}
+
+/** Default wall thickness when adding the first Follow hole: min(0.5 ft, 0.25 * narrowest outer span). */
+export function defaultHoleThickness(f: Shape): number {
+  let narrowest = Infinity;
+  for (let i = 0; i < f.sections.length; i++) {
+    const s = sizeOf(f, i);
+    narrowest = Math.min(narrowest, s.width, s.height);
+  }
+  if (!Number.isFinite(narrowest) || narrowest <= 0) return 0.25;
+  return Math.max(0.05, Math.min(0.5, 0.25 * narrowest));
+}
+
+/** Axial back-wall inset for a recessed pocket when `Ends` is `start` or `end`. */
+export function backWallInset(f: Shape, hole: api.FormHole): number {
+  const n = f.sections.length;
+  if (n < 2) return Math.max(hole.thickness, MIN_BACK_WALL_FT);
+  const span = f.ends === 'start'
+    ? Math.abs(f.sections[1]!.at - f.sections[0]!.at)
+    : Math.abs(f.sections[n - 1]!.at - f.sections[n - 2]!.at);
+  return Math.min(Math.max(hole.thickness, MIN_BACK_WALL_FT), 0.4 * span);
+}
+
+/**
+ * Option B symmetry check: true when `half === true` and all corners lie strictly on one side of `u = 0`
+ * (>= 0.01 ft away), meaning the closed loop mirrors into a twin-bore pair rather than a single centerline loop.
+ */
+export function isOffCenterHole(o: Outline): boolean {
+  if (!o.half || o.corners.length < 3) return false;
+  return o.corners.every((c) => c.at[0] >= HOLE_OFF_CENTER_FT) || o.corners.every((c) => c.at[0] <= -HOLE_OFF_CENTER_FT);
+}
+
+/** Wrap a Custom hole into a temporary FormShape so existing outline/corner helpers work directly. */
+export function holeAsShape(f: Shape, hole: api.FormHole): Shape | null {
+  if (hole.mode !== 'custom' || !hole.corners?.length || !hole.sections?.length) return null;
+  const o0 = (() => {
+    const [a, u] = ACROSS_UP[f.axis];
+    const s0 = hole.sections[0]!;
+    return {
+      corners: hole.corners.map((id, i) => ({ id, at: [s0.places[i]![a]!, s0.places[i]![u]!] as api.Vec2, radius: s0.radii[i]! })),
+      closed: true,
+      half: Boolean(hole.half),
+    };
+  })();
+  // Off-center twin-bore holes edit as a free closed loop on one side (never clamped to u = 0).
+  const editHalf = Boolean(hole.half) && !isOffCenterHole(o0);
+  return {
+    axis: f.axis,
+    frame: f.frame,
+    corners: hole.corners,
+    half: editHalf,
+    sections: hole.sections,
+    smooth: f.smooth,
+    ends: 'none',
+  };
+}
+
+/** Write an edited hole FormShape back into `f.holes`. */
+export function withHoleShape(f: Shape, holeId: string, hs: Shape): Shape {
+  if (!f.holes?.length) return f;
+  return {
+    ...f,
+    holes: f.holes.map((h) => (h.id === holeId
+      ? { ...h, corners: hs.corners, sections: hs.sections }
+      : h)),
+  };
+}
+
+/**
+ * 2D contour loop(s) of a hole at `section` in section `(across, up)` space.
+ * Returns 1 loop normally, or 2 mirrored loops for an off-center `half: true` twin-bore hole.
+ */
+export function holeLoopsOf(f: Shape, hole: api.FormHole, section: number): readonly (readonly api.Vec2[])[] {
+  if (hole.mode === 'follow') {
+    const ring = followHoleRing(f, section, hole.thickness);
+    return ring.length >= 3 ? [ring] : [];
+  }
+  const s = hole.sections?.[section];
+  if (!hole.corners?.length || !s) return [];
+  const [a, u] = ACROSS_UP[f.axis];
+  const o: Outline = {
+    corners: hole.corners.map((id, i) => ({ id, at: [s.places[i]![a]!, s.places[i]![u]!] as api.Vec2, radius: s.radii[i]! })),
+    closed: true,
+    half: Boolean(hole.half),
+  };
+  if (isOffCenterHole(o)) {
+    const primary = loopOf({ ...o, half: false }).map((q) => q.at);
+    const twin = primary.map((p): api.Vec2 => [-p[0], p[1]]);
+    return [primary, twin];
+  }
+  return [loopOf(o).map((q) => q.at)];
+}
+
+/** World-space 3D polyline(s) for a hole at `section`, for FormView overlays. */
+export function holeRingWorld(f: Shape, hole: api.FormHole, section: number): readonly (readonly api.Vec3[])[] {
+  const sec = f.sections[section];
+  if (!sec) return [];
+  const [a, u] = ACROSS_UP[f.axis];
+  const k = ALONG[f.axis];
+  return holeLoopsOf(f, hole, section).map((loop) => loop.map(([across, up]): api.Vec3 => {
+    const q: [number, number, number] = [0, 0, 0];
+    q[a] = across;
+    q[u] = up;
+    q[k] = sec.at;
+    return inShip(f, q);
+  }));
+}
+
+/** Resample a closed 2D polygon to `count` evenly spaced points starting near bottom-most (-PI/2). */
+function resampleClosed(poly: readonly api.Vec2[], count: number): api.Vec2[] {
+  if (poly.length === 0 || count < 3) return [];
+  if (poly.length === count) return poly.map((p): api.Vec2 => [p[0], p[1]]);
+  const segLen: number[] = [];
+  let total = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    segLen.push(l);
+    total += l;
+  }
+  if (total < NONE_FT) return poly.slice(0, count);
+  // Start at the lowest vertex so loops stay consistently oriented across sections.
+  let startIdx = 0;
+  for (let i = 1; i < poly.length; i++) {
+    if (poly[i]![1] < poly[startIdx]![1] - 1e-9 || (Math.abs(poly[i]![1] - poly[startIdx]![1]) <= 1e-9 && poly[i]![0] < poly[startIdx]![0])) {
+      startIdx = i;
+    }
+  }
+  const ordered = [...poly.slice(startIdx), ...poly.slice(0, startIdx)];
+  const orderedLen = [...segLen.slice(startIdx), ...segLen.slice(0, startIdx)];
+  const out: api.Vec2[] = [];
+  for (let j = 0; j < count; j++) {
+    let target = (total * j) / count;
+    let idx = 0;
+    while (idx + 1 < ordered.length && target > orderedLen[idx]!) {
+      target -= orderedLen[idx]!;
+      idx++;
+    }
+    const a = ordered[idx]!;
+    const b = ordered[(idx + 1) % ordered.length]!;
+    const l = orderedLen[idx]!;
+    const t = l < NONE_FT ? 0 : target / l;
+    out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+  }
+  return out;
+}
+
+/**
+ * Materialize a Follow hole into a Custom hole with 1-to-1 lockstep sections matching outer `at` stations.
+ */
+export function materializeHole(f: Shape, hole: api.FormHole): api.FormHole {
+  if (hole.mode === 'custom' && hole.corners?.length && hole.sections?.length === f.sections.length) return hole;
+  const [a, u] = ACROSS_UP[f.axis];
+  const k = ALONG[f.axis];
+  const rawLoops = f.sections.map((_, i) => followHoleRing(f, i, hole.thickness));
+  const counts = rawLoops.map((l) => l.length);
+  const allSame = counts.length > 0 && counts.every((c) => c === counts[0]);
+  const n = allSame && counts[0]! >= 3 && counts[0]! <= 24 ? counts[0]! : Math.max(4, Math.min(16, counts[0] ?? 8));
+  const corners = Array.from({ length: n }, (_, i) => `c${i + 1}`);
+  const sections: Section[] = f.sections.map((sec, i) => {
+    const pts = resampleClosed(rawLoops[i]!, n);
+    const places: api.Vec3[] = pts.map(([across, up]) => {
+      const q: [number, number, number] = [0, 0, 0];
+      q[a] = across;
+      q[u] = up;
+      q[k] = sec.at;
+      return q;
+    });
+    return { id: sec.id, at: sec.at, places, radii: pts.map(() => 0) };
+  });
+  return { id: hole.id, mode: 'custom', thickness: hole.thickness, corners, half: false, sections };
+}
+
+/** Create a starter Custom hole positioned inside available space, lockstep with outer sections. */
+export function starterCustomHole(f: Shape): api.FormHole {
+  const [a, u] = ACROSS_UP[f.axis];
+  const k = ALONG[f.axis];
+  const s0 = sizeOf(f, 0);
+  let minW = s0.width;
+  let minH = s0.height;
+  for (let i = 1; i < f.sections.length; i++) {
+    const si = sizeOf(f, i);
+    minW = Math.min(minW, si.width);
+    minH = Math.min(minH, si.height);
+  }
+  const r = Math.max(0.1, Math.min(0.8, 0.18 * Math.min(minW, minH)));
+  // Find a horizontal offset that avoids existing holes' centers if possible.
+  let cx = s0.center;
+  const cy = s0.middle;
+  const existing = (f.holes ?? []).filter((h) => h.mode === 'custom');
+  if (existing.length > 0) {
+    const step = 2.4 * r;
+    const candidates = [cx + step, cx - step, cx + 2 * step, cx - 2 * step];
+    for (const c of candidates) {
+      if (Math.abs(c - s0.center) + r < minW / 2 - 0.05) {
+        cx = c;
+        break;
+      }
+    }
+  }
+  const n = 8;
+  const corners = Array.from({ length: n }, (_, i) => `c${i + 1}`);
+  const sections: Section[] = f.sections.map((sec) => {
+    const places: api.Vec3[] = Array.from({ length: n }, (_, j) => {
+      const ang = (2 * Math.PI * j) / n - Math.PI / 2;
+      const q: [number, number, number] = [0, 0, 0];
+      q[a] = cx + r * Math.cos(ang);
+      q[u] = cy + r * Math.sin(ang);
+      q[k] = sec.at;
+      return q;
+    });
+    return { id: sec.id, at: sec.at, places, radii: Array.from({ length: n }, () => 0) };
+  });
+  return {
+    id: nextHoleId(f),
+    mode: 'custom',
+    thickness: Math.min(0.5, Math.max(0.1, 0.15 * Math.min(minW, minH))),
+    corners,
+    half: false,
+    sections,
+  };
+}

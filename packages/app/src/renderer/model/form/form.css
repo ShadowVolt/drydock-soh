@@ -48,4 +48,16 @@
 .form-card .form-row > button { padding: 0; justify-content: center; }
 .form-card .form-head { color: var(--text-dim); }
 .form-card .form-row .refused { grid-column: 1 / -1; }
+.form-pane .form-loops { gap: 2px; border-bottom: 1px solid var(--line); }
+.form-pane .form-loop-btn { height: 22px; padding: 0 8px; }
+.form-pane .form-loop-btn.on { background: var(--bg-pressed); color: var(--text-strong); border-color: var(--accent); }
+.form-card .form-holes { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.form-card .form-hole-item { display: flex; flex-direction: column; gap: 4px; padding: 4px 6px; background: var(--bg-field); border: 1px solid var(--line); border-radius: 3px; }
+.form-card .form-hole-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.form-card .form-hole-name { font-weight: 600; }
+.primitive-card { display: flex; flex-direction: column; gap: 6px; padding: 4px 8px 8px; }
+.primitive-card .primitive-title { font-weight: 600; }
+.primitive-card .primitive-rows { display: flex; flex-direction: column; gap: 2px; }
+.primitive-card .primitive-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.primitive-card .primitive-convert { display: flex; flex-direction: column; gap: 4px; padding: 6px; background: var(--bg-field); border: 1px solid var(--line); border-radius: 3px; }
 /* F: end. */

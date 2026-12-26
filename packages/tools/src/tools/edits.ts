@@ -68,6 +68,16 @@ const EDIT_MORE: Readonly<Partial<Record<EditOp, string>>> = Object.freeze({
     'Wrap all rooms in an editable Hull form: { "opts": { "paddingFt": 0.75, "sections": 7, "name": "Main Hull" } }.',
   setCutter:
     'Inspect steps with list_cuts first. Pass shape: null to remove a cut, or a BodyShape to replace and re-cut.',
+  setPrimitive:
+    'Update a parametric primitive in place while keeping its pose and cuts: { "part": 4, "primitive": { "kind": "cylinder", "radiusFt": 2.5, "heightFt": 6, "sides": 16, "axis": "z" } }. Omit sides for smooth round curves.',
+  convertToForm:
+    'Convert a parametric primitive (except torus) or single-loop Mesh/Body into an editable Loft: { "part": 4, "opts": { "axis": "z", "sections": 3 } }. Axis is in the part\'s local frame.',
+  addForm:
+    'Create an editable sectioned Loft directly: { "shape": { "axis": "z", "frame": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1], "corners": ["c1","c2"], "half": true, "sections": [...], "smooth": false, "ends": "none", "holes": [{ "id": "hole-1", "mode": "follow", "thickness": 0.4 }] } }. Use ends "none", "start", or "end" when holes are present.',
+  setForm:
+    'Update a Loft\'s sections or holes in place (preserving cuts, paint, and linked copies): { "part": 4, "shape": { ... }, "opts": { "bothSides": false } }. Custom hole sections must match outer sections 1-to-1.',
+  addBody:
+    'Pass a full BodyShape, or use primitive shorthand to create a parametric Add shape (box, wedge, cylinder, cone, sphere, capsule, torus) without raw points/lines/areas.',
 });
 
 /** "addRoom" as "add_room". */
@@ -248,10 +258,10 @@ export const ROOM_TOOL_OPS: readonly EditOp[] = Object.freeze([
 export const TURRET_TOOL_OPS: readonly EditOp[] = Object.freeze(['makeTurret', 'setTurretPoints', 'setTurretGunner', 'takeOutTurretPiece', 'useAsTurretPiece', 'clearTurretFrames']);
 
 /**
- * The edits whose tool is add_section_loft: along an axis it makes a form that keeps its sections, and with `replace` it changes one. These take the sections
- * corner by corner, as the app's pane draws them. apply_edits still names them.
+ * No Loft ops are excluded anymore: add_form and set_form are exposed as standalone MCP tools alongside add_section_loft.
+ * Kept as an exported empty list for callers and tests referencing LOFT_TOOL_OPS.
  */
-export const LOFT_TOOL_OPS: readonly EditOp[] = Object.freeze(['addForm', 'setForm']);
+export const LOFT_TOOL_OPS: readonly EditOp[] = Object.freeze([]);
 
 /** One tool per edit (less those PATH_TOOL_OPS, CLIP_TOOL_OPS, WRAPPER_OPS, ROOM_TOOL_OPS, THING_TOOL_OPS, TURRET_TOOL_OPS and LOFT_TOOL_OPS and sheets.ts' SHEET_TOOL_OPS name), and apply_edits. */
 export const editTools: readonly ToolDef[] = Object.freeze([

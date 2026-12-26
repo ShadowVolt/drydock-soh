@@ -13,6 +13,10 @@ const bridge: PrefsBridge = {
   pickHookFolder: () => ipcRenderer.invoke(PREFS_CHANNELS.pickHookFolder),
   pickCharacter: () => ipcRenderer.invoke(PREFS_CHANNELS.pickCharacter),
   setClaude: (on) => ipcRenderer.invoke(PREFS_CHANNELS.setClaude, on),
+  antigravityPluginStatus: () => ipcRenderer.invoke(PREFS_CHANNELS.agStatus),
+  installAntigravityPlugin: () => ipcRenderer.invoke(PREFS_CHANNELS.agInstall),
+  removeAntigravityPlugin: () => ipcRenderer.invoke(PREFS_CHANNELS.agRemove),
+  connectAi: () => ipcRenderer.invoke(PREFS_CHANNELS.connectAi),
   onSettings: (fn) => {
     const wrapped = (_e: IpcRendererEvent, s: Settings): void => fn(s);
     ipcRenderer.on(PREFS_CHANNELS.changed, wrapped);

@@ -60,6 +60,8 @@ export interface EmptyPane {
   kept?: KeptCopy[];
   /** The sample ship is there to open; left out when this build has none. */
   sample?: true;
+  /** The running app version shown under the start page tagline. */
+  version?: string;
 }
 
 /**

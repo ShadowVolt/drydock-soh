@@ -168,9 +168,9 @@ export interface BodyArgs {
   readonly wedge: readonly [min: Vec3, max: Vec3, slope: 'x+' | 'x-' | 'y+' | 'y-'];
   readonly cylinder: readonly [center: Vec3, radius: number, height: number, sides?: number | null];
   readonly cone: readonly [center: Vec3, radius: number, height: number, sides?: number | null];
-  readonly sphere: readonly [center: Vec3, radius: number];
-  readonly capsule: readonly [bottom: Vec3, radius: number, height: number];
-  readonly torus: readonly [center: Vec3, ringRadius: number, tubeRadius: number];
+  readonly sphere: readonly [center: Vec3, radius: number, sides?: number | null];
+  readonly capsule: readonly [bottom: Vec3, radius: number, height: number, sides?: number | null];
+  readonly torus: readonly [center: Vec3, ringRadius: number, tubeRadius: number, sides?: number | null];
 }
 /** shapeBody(kind, args): the net of a shape. BodyArgs says what each kind takes; it is refused in words when that isn't what it gets. */
 export function shapeBody(kind: BodyKind, args: readonly unknown[]): BodyShape {

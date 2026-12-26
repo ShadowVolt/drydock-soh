@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Help › About Drydock: one window for the app (the Preferences pattern), its page, its preload and the about files
 // main reads for it by fixed names.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,14 +73,13 @@ function setUp() {
     info: async () => INFO,
   });
   const ipc = fakeIpc();
-  const updates: string[] = [];
-  registerAboutIpc(ipc, about, { info: async () => INFO, openLink: (l) => void opened.push(l), update: { status: () => null as never, call: (c) => void updates.push(c) } });
-  return { made, opened, updates, about, ipc };
+  registerAboutIpc(ipc, about, { info: async () => INFO, openLink: (l) => void opened.push(l) });
+  return { made, opened, about, ipc };
 }
 
 describe('the About window', () => {
   it('the About window is one window: a second open focuses it, and its channels answer only its main frame', async () => {
-    const { made, opened, updates, about, ipc } = setUp();
+    const { made, opened, about, ipc } = setUp();
     about.open();
     about.open();
     expect(made).toHaveLength(1);
@@ -88,17 +87,16 @@ describe('the About window', () => {
     const w = made[0]!;
     const fromAbout = { sender: w.webContents, senderFrame: w.webContents.mainFrame };
     expect(await ipc.invoke(ABOUT_CHANNELS.info, fromAbout)).toEqual(INFO);
-    expect(ipc.channels()).toEqual([ABOUT_CHANNELS.close, ABOUT_CHANNELS.info, ABOUT_CHANNELS.open, ABOUT_CHANNELS.update, ABOUT_CHANNELS.updateCall].sort());
+    expect(ipc.channels()).toEqual([ABOUT_CHANNELS.close, ABOUT_CHANNELS.info, ABOUT_CHANNELS.open].sort());
 
     // Another window's call, a sub-frame's and one with no frame are refused and change nothing
     const other = { webContents: { mainFrame: {} } };
     for (const e of [{ sender: other.webContents, senderFrame: other.webContents.mainFrame }, { sender: w.webContents, senderFrame: { name: 'a sub-frame' } }, { sender: w.webContents, senderFrame: null }]) {
-      for (const c of [ABOUT_CHANNELS.info, ABOUT_CHANNELS.update]) await expect(ipc.invoke(c, e), c).rejects.toThrow(/About/);
+      await expect(ipc.invoke(ABOUT_CHANNELS.info, e), ABOUT_CHANNELS.info).rejects.toThrow(/About/);
       ipc.send(ABOUT_CHANNELS.open, e, 'chromiumLicenses');
-      ipc.send(ABOUT_CHANNELS.updateCall, e, 'check');
       ipc.send(ABOUT_CHANNELS.close, e);
     }
-    expect([opened, updates]).toEqual([[], []]);
+    expect(opened).toEqual([]);
     expect(w.calls).toEqual(['focus']);
 
     // A minimized window is restored before it is focused
@@ -241,15 +239,18 @@ describe('the About page', () => {
       expect(s).not.toMatch(/https?:\/\/(?!www\.w3\.org)/);
       expect(s).not.toMatch(/\bhref\s*=|\.href\b|innerHTML|outerHTML|insertAdjacentHTML|window\.open|location\s*=/);
     }
-    // The logo is the master icon, from the build folder
+    // The logo is the master icon, from the build folder; the embedded updater is gone.
     expect(page()).toMatch(/<img[^>]+src="\.\/build\/icon\/drydock-icon\.svg"/);
     expect(page()).toMatch(/<script type="module" src="\.\/src\/about\/about\.ts"><\/script>/);
+    expect(page()).not.toContain('id="update"');
+    expect(existsSync(join(appDir, 'src/about/update-row.ts'))).toBe(false);
   });
 
-  it('the preload exposes info, open by link name and close, and reads no file itself', () => {
+  it('the preload exposes info, open by link name and close, without updater channels, and reads no file itself', () => {
     const p = preload();
     expect(p).toMatch(/exposeInMainWorld\('drydockAbout'/);
     expect(p).not.toMatch(/\bfs\b|readFile|require\(/);
-    for (const c of Object.keys(ABOUT_CHANNELS)) expect(p).toContain(`ABOUT_CHANNELS.${c}`);
+    for (const c of ['info', 'open', 'close']) expect(p).toContain(`ABOUT_CHANNELS.${c}`);
+    expect(p).not.toMatch(/updateCall|onUpdate|updateChanged|ABOUT_CHANNELS\.update\b/);
   });
 });

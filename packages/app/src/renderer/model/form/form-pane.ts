@@ -96,6 +96,8 @@ export class FormPane {
   private readonly again: HTMLButtonElement;
   private readonly newForm: HTMLButtonElement;
   private readonly begun = el('div', 'draw-row form-begun');
+  private readonly loopsBar = el('div', 'draw-row form-loops');
+  private renderedLoopsKey = '';
   private readonly wayWord = el('span', 'form-word', TEXT.model.form.start.way);
   private readonly start: Choices<FormStart>;
   private readonly way: Choices<api.FormShape['axis']>;
@@ -206,7 +208,9 @@ export class FormPane {
       double: (p) => this.doubleSection(p),
       point: (p) => this.overSection(p),
     });
-    this.element.append(top, next, this.begun, side, section, this.figures);
+    this.loopsBar.setAttribute('role', 'tablist');
+    this.loopsBar.hidden = true;
+    this.element.append(top, next, this.begun, side, this.loopsBar, section, this.figures);
     this.element.addEventListener('pointerenter', () => void (this.inside = true));
     this.element.addEventListener('pointerleave', () => void (this.inside = false));
     this.offs.push(state.onChange((what) => this.changed(what)), ctx.view.onUnits(() => this.changed('shape')));
@@ -268,7 +272,8 @@ export class FormPane {
     return f.sections.length === 2 ? t.pane.between : t.pane.corner;
   }
   private crosses(f: api.FormShape): boolean {
-    return whyNot(outlineOfSection(f, this.state.section)) === 'crosses';
+    const active = this.state.activeShape ?? f;
+    return whyNot(outlineOfSection(active, this.state.section)) === 'crosses';
   }
 
   private rows(): void {
@@ -293,19 +298,21 @@ export class FormPane {
     const hint = this.hint();
     setText(this.line, hint);
     this.line.title = this.host.taking() && corner === null ? withKeys(t.view.takingTip, state.ctx.keymap()) : hint;
-    const inHand = f !== null && free && corner !== null;
+    const inHand = f !== null && free && corner !== null && state.activeShape !== null;
     this.radius.hidden = this.dropCorner.hidden = !inHand;
     this.dropSection.hidden = f === null || !free || corner !== null;
     this.again.hidden = state.state !== 'byHand' || state.ctx.view.edit.on;
     this.newForm.hidden = f !== null;
     if (inHand) {
-      const is = cornersOf(f, section, corner).find((c) => c.id === corner)?.radius ?? 0;
+      const af = state.activeShape!;
+      const is = cornersOf(af, section, corner).find((c) => c.id === corner)?.radius ?? 0;
       this.slider.step = String(units === 'm' ? 0.01 * M : 0.05);
-      this.slider.max = String(Math.max(radiusRoom(f, section, corner), is));
+      this.slider.max = String(Math.max(radiusRoom(af, section, corner), is));
       this.slider.value = String(is);
       setText(this.radiusIs, formatLength(is, units));
-      this.dropCorner.disabled = !isActiveCorner(f, section, corner);
+      this.dropCorner.disabled = !isActiveCorner(af, section, corner);
     }
+    this.drawLoopsBar(f, free);
 
     const { begun } = acts;
     this.begun.hidden = begun === null;
@@ -324,6 +331,43 @@ export class FormPane {
     setText(this.figures, f || state.forms.length ? words : '');
     this.figures.title = words;
   }
+  private drawLoopsBar(f: api.FormShape | null, free: boolean): void {
+    const holes = f?.holes ?? [];
+    const show = f !== null && holes.length > 0;
+    this.loopsBar.hidden = !show;
+    if (!show) {
+      this.renderedLoopsKey = '';
+      return;
+    }
+    const focus = this.state.focus;
+    const key = JSON.stringify([focus, free, holes.map((h) => [h.id, h.mode])]);
+    if (key === this.renderedLoopsKey) return;
+    this.renderedLoopsKey = key;
+
+    const H = TEXT.formHoles;
+    const items: HTMLElement[] = [];
+    const makeTab = (id: 'outer' | string, label: string): HTMLButtonElement => {
+      const on = focus === id;
+      const b = button(label, () => this.state.pickFocus(id));
+      b.classList.add('form-loop-btn');
+      b.classList.toggle('on', on);
+      b.dataset.loop = id;
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(on));
+      return b;
+    };
+    items.push(makeTab('outer', H.outer));
+    holes.forEach((h, i) => items.push(makeTab(h.id, H.holeName(i + 1))));
+    const add = button('+', () => void this.acts.addHole());
+    add.classList.add('form-loop-btn');
+    add.title = H.addAnother;
+    add.setAttribute('aria-label', H.addAnother);
+    add.dataset.addHoleTab = '';
+    add.disabled = !free;
+    items.push(add);
+    this.loopsBar.replaceChildren(...items);
+  }
+
   private sectionFigures(f: api.FormShape, i: number): string {
     const t = TEXT.model.form.pane;
     const units = this.state.ctx.units();
@@ -396,8 +440,8 @@ export class FormPane {
 
   private sectionLook(): Omit<FormSectionLook, 'size' | 'scale' | 'middle'> | null {
     const { state } = this;
-    const { shape, section, corner, hot } = state;
-    return shape && { units: state.ctx.units(), ends: state.endNames, shape, section, corner, hot: hot && 'corner' in hot ? hot.corner : null, stretch: hot && 'stretch' in hot ? hot : null, locked: !state.free, wrong: this.crosses(shape) };
+    const { shape, section, corner, hot, focus } = state;
+    return shape && { units: state.ctx.units(), ends: state.endNames, shape, section, corner, focus, hot: hot && 'corner' in hot ? hot.corner : null, stretch: hot && 'stretch' in hot ? hot : null, locked: !state.free, wrong: this.crosses(shape) };
   }
   /** Room for every section, so that the drawing keeps its scale from one to the next. */
   private sectionBounds(): Box2 {
@@ -416,6 +460,12 @@ export class FormPane {
   private onSection(p: SheetPlace): SheetPress {
     const { state, acts } = this;
     const hit = this.sectionHit(p);
+    if (hit && 'hole' in hit) {
+      return {
+        begin: null,
+        click: () => state.pickFocus(hit.hole),
+      };
+    }
     if (hit && 'inside' in hit) {
       return {
         begin: () => {
@@ -446,7 +496,7 @@ export class FormPane {
   }
   private doubleSection(p: SheetPlace): void {
     const hit = this.sectionHit(p);
-    if (!hit || 'corner' in hit || 'inside' in hit) return;
+    if (!hit || 'corner' in hit || 'inside' in hit || 'hole' in hit) return;
     if ('round' in hit) return this.state.ctx.status(TEXT.model.form.pane.rounded, 'problem');
     this.host.letGo();
     void this.acts.addCorner(hit.stretch, hit.t);
@@ -454,7 +504,8 @@ export class FormPane {
   private overSection(p: SheetPlace | null): string {
     const hit = p && this.sectionHit(p);
     this.state.hot = hit && 'corner' in hit ? { corner: hit.corner } : hit && 'stretch' in hit ? hit : null;
-    if (hit && 'inside' in hit) return this.state.shape?.half ? 'ns-resize' : 'move';
+    if (hit && 'hole' in hit) return 'pointer';
+    if (hit && 'inside' in hit) return this.state.activeShape?.half ? 'ns-resize' : 'move';
     return hit && ('corner' in hit || 'stretch' in hit) ? 'move' : '';
   }
 

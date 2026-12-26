@@ -14,7 +14,7 @@ import type { DocumentHost } from '../../document';
 import { formatLength } from '../../units';
 import { reportRefusal } from '../../workspaces';
 import { FormNote } from './form-note';
-import { ACROSS_UP, alike, ALONG, apart, cornersOf, endAt, fromShip, LEAST_FT, movedCorner, movedSection, newShape, outlineOfSection, pulledEdge, resized, shifted, sizeOf, startOptions, toShip, withCorner, withEnd, withoutCorner, withoutSection, withRadius, withSection, keptHalf, type FormStart, type StartOptions } from './form-shape';
+import { ACROSS_UP, alike, ALONG, apart, cornersOf, defaultHoleThickness, endAt, fromShip, holeAsShape, LEAST_FT, materializeHole, movedCorner, movedSection, newShape, nextHoleId, outlineOfSection, pulledEdge, resized, shifted, sizeOf, starterCustomHole, startOptions, toShip, withCorner, withEnd, withHoleShape, withoutCorner, withoutSection, withRadius, withSection, keptHalf, type FormStart, type StartOptions } from './form-shape';
 import { alongAt, edgeAt, upWay, type SideEdge } from './form-side';
 import type { FormState } from './form-state';
 
@@ -73,45 +73,52 @@ export class FormActs {
 
   // ------------------------------------------------------------------ drags
 
+  /** Apply an edited active loop shape back onto the outer form or focused Custom hole. */
+  private applyActive(outer: api.FormShape, nextActive: api.FormShape): api.FormShape {
+    const { focus } = this.state;
+    return focus === 'outer' ? nextActive : withHoleShape(outer, focus, nextActive);
+  }
+
   /** A drag of the corner in hand, or of a section along the form, from its press on. */
   corner(id: string, from: api.Vec2): SheetDrag | null {
     const { state } = this;
-    const { shape: base, section } = state;
-    if (!base || !state.free) return null;
-    return this.pullCorner(base, section, id, from, L.corner, TEXT.model.form.did.corner[state.reach]);
+    const { shape: base, activeShape: active, section } = state;
+    if (!base || !active || !state.free) return null;
+    return this.pullCorner(base, active, section, id, from, L.corner, TEXT.model.form.did.corner[state.reach]);
   }
   /** A drag from an edge: another corner there, `t` of the way along it in every section, which goes with the pointer. One step. */
   newCorner(after: string, t: number, from: api.Vec2): SheetDrag | null {
     const { state } = this;
-    if (!state.shape || !state.free) return null;
-    const { shape, corner } = withCorner(state.shape, after, t);
-    return this.pullCorner(shape, state.section, corner, from, L.addCorner, TEXT.model.form.did.pulledCorner);
+    const { shape: base, activeShape: active } = state;
+    if (!base || !active || !state.free) return null;
+    const { shape: nextActive, corner } = withCorner(active, after, t);
+    return this.pullCorner(base, nextActive, state.section, corner, from, L.addCorner, TEXT.model.form.did.pulledCorner);
   }
-  private pullCorner(base: api.FormShape, section: number, id: string, from: api.Vec2, label: string, says: string): SheetDrag | null {
+  private pullCorner(base: api.FormShape, active: api.FormShape, section: number, id: string, from: api.Vec2, label: string, says: string): SheetDrag | null {
     const { state } = this;
-    const at = cornersOf(base, section, id).find((c) => c.id === id)?.at;
+    const at = cornersOf(active, section, id).find((c) => c.id === id)?.at;
     if (!at) return null;
     state.pickCorner(id);
-    const [a, up] = ACROSS_UP[base.axis];
+    const [a, up] = ACROSS_UP[active.axis];
     // Taken hold of on the image, it goes the other way.
-    const side = base.half && from[0] < 0 ? -1 : 1;
+    const side = active.half && from[0] < 0 ? -1 : 1;
     return this.drag(base, label, (to, step) => {
-      const on = (k: 0 | 1 | 2, v: number): number => fromShip(base, k, snapTo(toShip(base, k, v), step));
+      const on = (k: 0 | 1 | 2, v: number): number => fromShip(active, k, snapTo(toShip(active, k, v), step));
       const across = at[0] + side * (to[0] - from[0]);
-      const goal: api.Vec2 = [base.half ? snapTo(across, step) : on(a, across), on(up, at[1] + to[1] - from[1])];
-      return movedCorner(base, section, id, [goal[0] - at[0], goal[1] - at[1]], state.reach);
+      const goal: api.Vec2 = [active.half ? snapTo(across, step) : on(a, across), on(up, at[1] + to[1] - from[1])];
+      return this.applyActive(base, movedCorner(active, section, id, [goal[0] - at[0], goal[1] - at[1]], state.reach));
     }, () => says);
   }
   /** A drag of the section itself in its own plane, from inside its outline; with both halves alike up and down alone. Its middle lands on whole steps. */
   whole(from: api.Vec2): SheetDrag | null {
     const { state } = this;
-    const { shape: base, section } = state;
-    if (!base || !state.free) return null;
-    const [a, up] = ACROSS_UP[base.axis];
-    const s = sizeOf(base, section);
+    const { shape: base, activeShape: active, section } = state;
+    if (!base || !active || !state.free) return null;
+    const [a, up] = ACROSS_UP[active.axis];
+    const s = sizeOf(active, section);
     return this.drag(base, L.shift, (to, step) => {
-      const by = (k: 0 | 1 | 2, was: number, v: number): number => fromShip(base, k, snapTo(toShip(base, k, was + v), step)) - was;
-      return shifted(base, section, [by(a, s.center, to[0] - from[0]), by(up, s.middle, to[1] - from[1])], state.reach);
+      const by = (k: 0 | 1 | 2, was: number, v: number): number => fromShip(active, k, snapTo(toShip(active, k, was + v), step)) - was;
+      return this.applyActive(base, shifted(active, section, [by(a, s.center, to[0] - from[0]), by(up, s.middle, to[1] - from[1])], state.reach));
     }, () => TEXT.model.form.did.whole[state.reach]);
   }
   section(i: number, from: number): SheetDrag | null {
@@ -213,7 +220,9 @@ export class FormActs {
     const { part } = state;
     if (part === null) return Promise.resolve(false);
     const section = Math.min(state.section, shape.sections.length - 1);
-    if (whyNot(outlineOfSection(shape, section)) === 'crosses') {
+    const focused = state.focus !== 'outer' ? shape.holes?.find((h) => h.id === state.focus) : null;
+    const check = focused?.mode === 'custom' ? (holeAsShape(shape, focused) ?? shape) : shape;
+    if (whyNot(outlineOfSection(check, section)) === 'crosses') {
       state.ahead(this.sending);
       return this.refuse(TEXT.model.form.pane.crosses);
     }
@@ -327,28 +336,32 @@ export class FormActs {
   /** Another corner in stretch `after`, `t` of the way along its edge, and in hand. */
   addCorner(after: string, t: number): Promise<boolean> {
     const { state } = this;
-    if (!state.shape || !state.free) return Promise.resolve(false);
-    const { shape, corner } = withCorner(state.shape, after, t);
-    const done = this.put(L.addCorner, shape, { says: TEXT.model.form.did.addCorner });
+    const { shape: base, activeShape: active } = state;
+    if (!base || !active || !state.free) return Promise.resolve(false);
+    const { shape: nextActive, corner } = withCorner(active, after, t);
+    const done = this.put(L.addCorner, this.applyActive(base, nextActive), { says: TEXT.model.form.did.addCorner });
     state.pickCorner(corner);
     return done;
   }
   deleteCorner(): Promise<boolean> {
     const { state } = this;
-    const { shape: f, section, corner } = state;
-    if (!f || corner === null || !state.free) return Promise.resolve(false);
-    const left = withoutCorner(f, section, corner);
+    const { shape: base, activeShape: active, section, corner } = state;
+    if (!base || !active || corner === null || !state.free) return Promise.resolve(false);
+    const left = withoutCorner(active, section, corner);
     if (!left) return this.refuse(TEXT.model.form.pane.lastCorners);
-    const done = this.put(L.deleteCorner, left, { says: TEXT.model.form.did.deleteCorner });
+    const done = this.put(L.deleteCorner, this.applyActive(base, left), { says: TEXT.model.form.did.deleteCorner });
     state.pickCorner(null);
     return done;
   }
   /** The corner in hand is drawn with that radius while its slider moves; `slid` makes it a step. */
   slide(radius: number): void {
     const { state } = this;
-    if (!state.shape || state.corner === null || !state.free) return;
+    if (!state.shape || !state.activeShape || state.corner === null || !state.free) return;
     this.slidFrom ??= state.shape;
-    state.ahead(withRadius(this.slidFrom, state.section, state.corner, radius, state.reach));
+    const hole = state.focus === 'outer' ? null : this.slidFrom.holes?.find((h) => h.id === state.focus) ?? null;
+    const baseActive = state.focus === 'outer' ? this.slidFrom : hole ? holeAsShape(this.slidFrom, hole) : null;
+    if (!baseActive) return;
+    state.ahead(this.applyActive(this.slidFrom, withRadius(baseActive, state.section, state.corner, radius, state.reach)));
   }
   slid(): Promise<boolean> {
     const { state, slidFrom } = this;
@@ -390,6 +403,81 @@ export class FormActs {
   ends(ends: api.FormShape['ends']): Promise<boolean> {
     const { shape: f, free } = this.state;
     return f && free ? this.put(L.ends, { ...f, ends }) : Promise.resolve(false);
+  }
+
+  // ------------------------------------------------------------------ holes
+
+  /** Add the first hole (Follow mode, auto-opens Ends: Both -> None) or another hole (starter Custom hole). */
+  addHole(): Promise<boolean> {
+    const { state } = this;
+    const { shape: f, free } = state;
+    if (!f || !free) return Promise.resolve(false);
+    const existing = f.holes ?? [];
+    const nextEnds: api.FormShape['ends'] = f.ends === 'both' ? 'none' : f.ends;
+    if (existing.length === 0) {
+      const hole: api.FormHole = {
+        id: nextHoleId(f),
+        mode: 'follow',
+        thickness: defaultHoleThickness(f),
+      };
+      return this.put(TEXT.formHoles.addHole, { ...f, ends: nextEnds, holes: [hole] });
+    }
+    const hole = starterCustomHole(f);
+    const done = this.put(TEXT.formHoles.addAnother, { ...f, ends: nextEnds, holes: [...existing, hole] });
+    state.pickFocus(hole.id);
+    return done;
+  }
+
+  /** Remove hole `id` from the form. */
+  removeHole(id: string): Promise<boolean> {
+    const { state } = this;
+    const { shape: f, free } = state;
+    if (!f || !free || !f.holes?.some((h) => h.id === id)) return Promise.resolve(false);
+    const holes = f.holes.filter((h) => h.id !== id);
+    const next: api.FormShape = holes.length ? { ...f, holes } : (() => {
+      const { holes: _, ...rest } = f;
+      return rest;
+    })();
+    if (state.focus === id) state.pickFocus('outer');
+    return this.put(TEXT.formHoles.remove, next);
+  }
+
+  /** Switch hole `id` between Match Outer ('follow') and Custom ('custom'). Materializes lockstep sections when switching to Custom. */
+  setHoleMode(id: string, mode: api.HoleMode): Promise<boolean> {
+    const { state } = this;
+    const { shape: f, free } = state;
+    const cur = f?.holes?.find((h) => h.id === id);
+    if (!f || !free || !cur || cur.mode === mode) return Promise.resolve(false);
+    const nextHole: api.FormHole = mode === 'custom'
+      ? materializeHole(f, cur)
+      : { id: cur.id, mode: 'follow', thickness: cur.thickness };
+    const holes = f.holes!.map((h) => (h.id === id ? nextHole : h));
+    const done = this.put(mode === 'custom' ? TEXT.formHoles.modeCustom : TEXT.formHoles.modeFollow, { ...f, holes });
+    if (mode === 'custom') state.pickFocus(id);
+    else if (state.focus === id) state.pickFocus('outer');
+    return done;
+  }
+
+  /** Set wall / back-wall thickness for hole `id` in feet. */
+  setHoleThickness(id: string, thickness: number): Promise<boolean> {
+    const { state } = this;
+    const { shape: f, free } = state;
+    const cur = f?.holes?.find((h) => h.id === id);
+    if (!f || !free || !cur) return Promise.resolve(false);
+    if (!(thickness > 0) || !Number.isFinite(thickness)) return this.refuse(TEXT.interior.room.overZero);
+    if (cur.thickness === thickness) return Promise.resolve(false);
+    const holes = f.holes!.map((h) => (h.id === id ? { ...h, thickness } : h));
+    return this.put(f.ends === 'start' || f.ends === 'end' ? TEXT.formHoles.backWall : TEXT.formHoles.wallThickness, { ...f, holes });
+  }
+
+  /** Toggle symmetry (`half`) on a Custom hole (centerline symmetric loop or off-center twin-bore pair). */
+  setHoleHalf(id: string, half: boolean): Promise<boolean> {
+    const { state } = this;
+    const { shape: f, free } = state;
+    const cur = f?.holes?.find((h) => h.id === id);
+    if (!f || !free || !cur || cur.mode !== 'custom' || Boolean(cur.half) === half) return Promise.resolve(false);
+    const holes = f.holes!.map((h) => (h.id === id ? { ...h, half } : h));
+    return this.put(TEXT.formHoles.symmetry, { ...f, holes });
   }
   /** Both halves alike, by the one that counts for both; or each by itself, which changes nothing yet. */
   alike(on: boolean): Promise<boolean> {

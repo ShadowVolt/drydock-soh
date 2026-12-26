@@ -390,6 +390,8 @@ export interface PanelOptions {
   disabled?: boolean;
   /** The panel's data-panel name; 'add' when left out. */
   panel?: string;
+  /** Optional Convert to Loft action shown below the rows (shape Add panels). */
+  onConvertToLoft?: () => void;
 }
 
 const AXIS_OPTIONS = [['x', TEXT.add.axes.x], ['y', TEXT.add.axes.y], ['z', TEXT.add.axes.z]] as const;
@@ -533,6 +535,19 @@ export class AddPanel {
         again.value = keep.value;
         again.setSelectionRange(keep.start, keep.end);
       }
+    }
+    if (this.o.onConvertToLoft) {
+      const foot = document.createElement('div');
+      foot.className = 'prop';
+      const convert = document.createElement('button');
+      convert.type = 'button';
+      convert.textContent = TEXT.add.convertToLoft;
+      convert.title = TEXT.add.convertToLoftTip;
+      convert.dataset.convertToLoft = '';
+      convert.addEventListener('mousedown', (e) => e.preventDefault());
+      convert.addEventListener('click', () => this.o.onConvertToLoft?.());
+      foot.append(document.createElement('span'), convert);
+      el.append(foot);
     }
   }
 

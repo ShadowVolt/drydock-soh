@@ -14,7 +14,7 @@
 import '@xterm/xterm/css/xterm.css';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal, type ITheme } from '@xterm/xterm';
-import type { ClaudePaneBridge, ClaudePaneState, PaneTarget } from '../shared/claude-pane';
+import type { AiProvider, ClaudePaneBridge, ClaudePaneState, PaneTarget } from '../shared/claude-pane';
 import { TEXT } from '../shared/text';
 import { cleanPaste, guardTerminal } from './guard';
 import { linkProvider } from './links';
@@ -27,6 +27,53 @@ declare global {
 
 const bridge = window.drydockClaude;
 const T = TEXT.claudePane;
+const A = TEXT.aiAssistant;
+
+let provider: AiProvider = 'claude';
+let currentState: ClaudePaneState = { is: 'intro' };
+
+function providerCopy() {
+  if (provider === 'antigravity') {
+    return {
+      title: A.antigravity,
+      terminal: A.agyTerminal,
+      keysHere: A.agyKeysHere,
+      keysAway: A.agyKeysAway,
+      hideTip: A.agyHideTip,
+      endTip: A.agyEndTip,
+      introTitle: A.agyIntroTitle,
+      intro: A.agyIntro,
+      introNote: A.agyIntroNote,
+      start: A.agyStart,
+      starting: A.agyStarting,
+      missingTitle: A.agyMissingTitle,
+      missing: A.agyMissing,
+      ended: A.agyEnded,
+      endedCode: A.agyEndedCode,
+      failedTitle: A.agyFailedTitle,
+      failedOther: A.agyFailedOther,
+    };
+  }
+  return {
+    title: T.title,
+    terminal: T.terminal,
+    keysHere: T.keysHere,
+    keysAway: T.keysAway,
+    hideTip: T.hideTip,
+    endTip: T.endTip,
+    introTitle: T.introTitle,
+    intro: T.intro,
+    introNote: T.introNote,
+    start: T.start,
+    starting: T.starting,
+    missingTitle: T.missingTitle,
+    missing: T.missing,
+    ended: T.ended,
+    endedCode: T.endedCode,
+    failedTitle: T.failedTitle,
+    failedOther: T.failedOther,
+  };
+}
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
@@ -133,9 +180,10 @@ highContrast.addEventListener('change', () => {
 
 /** Whether the pane has the keys, in the head's words and color. */
 function showKeys(): void {
+  const c = providerCopy();
   const here = document.hasFocus();
   document.body.dataset.keys = here ? 'here' : 'away';
-  $('keys').textContent = here ? (running ? T.keysHere : T.keysIdle) : T.keysAway;
+  $('keys').textContent = here ? (running ? c.keysHere : T.keysIdle) : c.keysAway;
 }
 window.addEventListener('focus', () => {
   showKeys();
@@ -313,9 +361,33 @@ edge.addEventListener('keydown', (e) => {
   height(window.innerHeight + by, true);
 });
 
-$('name').textContent = T.title;
-const endButton = button(T.end, () => bridge.end(), { title: T.endTip });
-$('head').append(endButton, button(T.hide, () => bridge.hide(), { id: 'hide', title: T.hideTip }));
+const pickClaude = $('pick-claude') as HTMLButtonElement;
+const pickAntigravity = $('pick-antigravity') as HTMLButtonElement;
+$('provider-switch').setAttribute('aria-label', A.sectionTitle);
+pickClaude.textContent = A.claude;
+pickAntigravity.textContent = A.antigravity;
+pickClaude.addEventListener('click', () => {
+  if (provider !== 'claude') bridge.setProvider?.('claude');
+});
+pickAntigravity.addEventListener('click', () => {
+  if (provider !== 'antigravity') bridge.setProvider?.('antigravity');
+});
+
+const endButton = button(T.end, () => bridge.end(), { title: providerCopy().endTip });
+const hideButton = button(T.hide, () => bridge.hide(), { id: 'hide', title: providerCopy().hideTip });
+$('head').append(endButton, hideButton);
+
+function applyProviderUi(): void {
+  const c = providerCopy();
+  $('name').textContent = c.title;
+  term.textarea?.setAttribute('aria-label', c.terminal);
+  endButton.title = c.endTip;
+  hideButton.title = c.hideTip;
+  pickClaude.setAttribute('aria-pressed', String(provider === 'claude'));
+  pickAntigravity.setAttribute('aria-pressed', String(provider === 'antigravity'));
+  showKeys();
+}
+applyProviderUi();
 // A click on the head's empty part gives the keys to the terminal, as one on the terminal does.
 $('head').addEventListener('click', (e) => {
   if (!(e.target instanceof HTMLButtonElement)) focusMain();
@@ -323,38 +395,32 @@ $('head').addEventListener('click', (e) => {
 
 const paragraphs = (lines: readonly string[]): HTMLElement[] => lines.map((l) => el('p', { textContent: l }));
 
-/** What the page says while no Claude runs; null while one does. */
+/** What the page says while no assistant runs; null while one does. */
 function wordsFor(s: ClaudePaneState): HTMLElement[] | null {
+  const c = providerCopy();
   const heading = (text: string): HTMLElement => el('h1', { textContent: text });
   const row = (...b: HTMLElement[]): HTMLElement => el('div', { className: 'row' }, ...b);
   const again = (label: string): HTMLButtonElement => button(label, () => bridge.start());
   switch (s.is) {
     case 'intro':
-      return [heading(T.introTitle), ...paragraphs(T.intro), el('p', { className: 'dim', textContent: T.introNote }), row(again(T.start), button(T.hide, () => bridge.hide()))];
+      return [heading(c.introTitle), ...paragraphs(c.intro), el('p', { className: 'dim', textContent: c.introNote }), row(again(c.start), button(T.hide, () => bridge.hide()))];
     case 'starting':
-      return [el('p', { textContent: T.starting })];
+      return [el('p', { textContent: c.starting })];
     case 'missing':
-      return [heading(T.missingTitle), ...paragraphs(T.missing), row(button(T.install, () => bridge.install()), again(T.lookAgain))];
+      return [heading(c.missingTitle), ...paragraphs(c.missing), row(button(T.install, () => bridge.install()), again(T.lookAgain))];
     case 'failed':
-      return [heading(T.failedTitle), el('p', { className: 'reason', textContent: T.failed(s.why) }), el('p', { textContent: T.failedOther }), row(again(T.startAgain))];
+      return [heading(c.failedTitle), el('p', { className: 'reason', textContent: T.failed(s.why) }), el('p', { textContent: c.failedOther }), row(again(T.startAgain))];
     case 'ended':
-      return [el('p', { textContent: s.code === null || s.code === 0 ? T.ended : T.endedCode(s.code) }), row(again(T.startAgain))];
+      return [el('p', { textContent: s.code === null || s.code === 0 ? c.ended : c.endedCode(s.code) }), row(again(T.startAgain))];
     case 'running':
       return null;
   }
 }
 
-let now: ClaudePaneState['is'] | null = null;
-bridge.onState((s) => {
+function renderState(s: ClaudePaneState): void {
   const words = $('words');
   const inWords = words.contains(document.activeElement);
-  if (s.is === 'starting' && now !== null) {
-    // What an earlier one printed goes, with every mode it left on.
-    term.reset();
-    term.clear();
-    closeLink();
-  }
-  now = s.is;
+  currentState = s;
   running = s.is === 'running';
   const show = wordsFor(s);
   words.replaceChildren(...(show ?? []));
@@ -364,6 +430,18 @@ bridge.onState((s) => {
   endButton.hidden = !running;
   showKeys();
   if (document.hasFocus() && (inWords || document.activeElement === document.body || document.activeElement === null || !running)) focusMain();
+}
+
+let now: ClaudePaneState['is'] | null = null;
+bridge.onState((s) => {
+  if (s.is === 'starting' && now !== null) {
+    // What an earlier one printed goes, with every mode it left on.
+    term.reset();
+    term.clear();
+    closeLink();
+  }
+  now = s.is;
+  renderState(s);
 });
 
 bridge.onOutput((data) => term.write(data, () => bridge.drawn(data.length)));
@@ -377,6 +455,14 @@ bridge.onReplay((data) => {
 bridge.onLook((l) => {
   term.options.screenReaderMode = l.screenReader;
   if (l.windowsBuild !== null) term.options.windowsPty = { backend: 'conpty', buildNumber: l.windowsBuild };
+  if (l.provider && l.provider !== provider) {
+    provider = l.provider;
+    term.reset();
+    term.clear();
+    closeLink();
+    applyProviderUi();
+    renderState(currentState);
+  }
 });
 
 showKeys();

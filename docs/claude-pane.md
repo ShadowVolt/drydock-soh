@@ -1,8 +1,10 @@
-# Claude pane
+# AI Assistant pane (Claude Code and Antigravity)
 
-The Claude pane runs Claude Code in the window of Drydock, below your ship. Claude works on the design that you have open. You see each change, and you can undo it.
+The AI Assistant pane runs Claude Code or Google Antigravity CLI (`agy`) in the window of Drydock, below your ship. The assistant works on the design that you have open. You see each change, and you can undo it.
 
-Claude is optional. All of Drydock operates without it.
+Both assistants are optional. All of Drydock operates without them.
+
+Use the **Claude Code | Antigravity** switcher in the pane header to choose which CLI runs in the pane. You can also set the default assistant (**Auto**, **Claude Code**, or **Antigravity**) in **Edit › Preferences… › AI Assistant**. In **Auto** mode, Drydock picks Antigravity if only `agy` is installed, and Claude Code otherwise.
 
 <!-- Picture: the Drydock window with the Claude pane below a design. Claude has changed a part. Labels: the line that tells who has the keys, Hide, Stop. -->
 
@@ -13,6 +15,8 @@ You need Claude Code on your computer, and an account that can use it. Claude Co
 If Drydock does not find Claude Code, the pane tells you. Click **Open Installation Page**, do the steps on that page, then come back and click **Look Again**.
 
 If you use the Claude desktop app, connect it as in [Connect Claude Code to the app](claude-tools.md#connect-claude-code-to-the-app). You then work with Claude in its own window.
+
+For Antigravity, install Google Antigravity CLI (`agy`) yourself and click **Start Antigravity** in the pane (or **Help › Connect AI Assistant…**). Drydock installs a toggleable plugin bundle at `~/.gemini/config/plugins/drydock/` without changing `~/.gemini/config/config.json`. On Linux AppImages, Drydock copies the launcher files into `server/` inside the plugin folder and points at the AppImage path so upgrades and restarts keep working.
 
 ## Start Claude
 

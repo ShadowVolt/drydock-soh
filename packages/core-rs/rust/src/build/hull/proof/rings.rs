@@ -41,6 +41,7 @@ pub(super) fn drawn(axis: Axis, half: bool, sections: &[Section]) -> FormDrawing
         sections: sections.iter().enumerate().map(section).collect(),
         smooth: false,
         ends: FormEnds::Both,
+        holes: vec![],
         steps: vec![],
         extra: None,
     }

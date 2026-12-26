@@ -810,7 +810,7 @@ record!(UnusedEntries {
     props_value ? "propsValue", surface ? "surface", surface_keys ? "surfaceKeys", surface_value ? "surfaceValue", systems_value ? "systemsValue", new_part_type_value ? "newPartTypeValue",
     rooms ? "rooms", rooms_value ? "roomsValue", groups ? "groups", groups_value ? "groupsValue", folding ? "folding", folding_keys ? "foldingKeys", folding_value ? "foldingValue",
     drawings ? "drawings", drawings_keys ? "drawingsKeys", drawings_value ? "drawingsValue",
-    guide ? "guide", guide_value ? "guideValue", ignored ? "ignored", ignored_value ? "ignoredValue",
+    guide ? "guide", guide_value ? "guideValue", ignored ? "ignored", ignored_value ? "ignoredValue", frames = "frames",
 });
 
 // ------------------------------------------------------------------ rooms
@@ -1008,6 +1008,7 @@ impl Js for Companion {
         put!(m, ?, self.drawings, "drawings");
         put!(m, ?, self.guide, "guide");
         put!(m, ?, self.ignored, "ignored");
+        put!(m, =, self.frames, "frames");
         put!(m, =, self.other, "other");
         put!(m, ?, self.unused, "unused");
         Value::Obj(m)
@@ -1039,6 +1040,7 @@ impl Js for Companion {
             drawings: take!(m, ?, "drawings"),
             guide: take!(m, ?, "guide"),
             ignored: take!(m, ?, "ignored"),
+            frames: field(m, "frames").unwrap_or_default(),
             other: field(m, "other")?,
             unused: take!(m, ?, "unused"),
         })

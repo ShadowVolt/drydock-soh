@@ -252,8 +252,16 @@ function drawEmpty(s: StripState): void {
   const wasHidden = empty.hidden;
   empty.hidden = s.empty === null;
   if (s.empty === null) {
+    brandVersion.hidden = true;
     startBody.replaceChildren();
     return;
+  }
+  if (s.empty.version) {
+    brandVersion.textContent = TEXT.updates.versionLine(s.empty.version);
+    brandVersion.hidden = false;
+  } else {
+    brandVersion.textContent = '';
+    brandVersion.hidden = true;
   }
   // Main sends the state again after any change: the control with the keyboard's focus keeps it.
   const held = document.activeElement instanceof HTMLElement && startBody.contains(document.activeElement) ? document.activeElement.id : null;
@@ -272,9 +280,12 @@ function drawEmpty(s: StripState): void {
   else if (wasHidden || document.activeElement === document.body) document.getElementById('empty-new')?.focus();
 }
 
+const brandVersion = element('p', '', '');
+brandVersion.className = 'brand-version';
+brandVersion.hidden = true;
 {
   const words = element('div', '');
-  words.append(element('h1', '', TEXT.app.name), element('p', '', TEXT.empty.tagline));
+  words.append(element('h1', '', TEXT.app.name), element('p', '', TEXT.empty.tagline), brandVersion);
   brand.append(words);
 }
 

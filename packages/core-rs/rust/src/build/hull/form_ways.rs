@@ -10,7 +10,7 @@
 //! - **A rounding that is new takes the side before it,** also on a half's image, whose side before it is the image of the half's.
 
 use super::kernel::{bary_corner, corner_of, Corner};
-use super::rings::{weights, Built, FaceOf, Layout, Piece, Skin};
+use super::rings::{weights, Built, FaceOf, HoleSkin, Layout, Piece, Skin};
 use crate::companion::drawings::FormDrawing;
 use crate::geometry::rasterise::tri_normal;
 use crate::mesh::{Mesh, MeshBuilder};
@@ -199,6 +199,7 @@ impl<'a> Ways<'a> {
                 }
                 (self.from.frame_on(s, near.t, j, near.r)?, self.to.frame_on(to.s, to.t, to.j, to.r)?)
             }
+            FaceOf::HoleSide { .. } | FaceOf::HoleBack { .. } => return None,
             on => {
                 let end = usize::from(on == FaceOf::End);
                 (self.from.frame_on_end(end, near.t, near.r)?, self.to.frame_on_end(end, near.t, near.r)?)
@@ -230,6 +231,7 @@ impl<'a> Ways<'a> {
             FaceOf::Side { ring, .. } => vec![ring as usize, ring as usize + 1],
             FaceOf::Start => vec![0],
             FaceOf::End => vec![rings.len() - 1],
+            FaceOf::HoleSide { .. } | FaceOf::HoleBack { .. } => return None,
         };
         let layout = &self.from.layout;
         around.into_iter().find_map(|s| {
@@ -267,6 +269,34 @@ impl<'a> Ways<'a> {
         let ((p, p2), (q, q2)) = (beside(stop + n - 1), beside(stop + 1));
         let w = weights(&[corner, p, q], &at);
         std::array::from_fn(|i| w[0] * corner2[i] + w[1] * p2[i] + w[2] * q2[i])
+    }
+
+    /// Maps a point on a hole skin in `self.from` to the corresponding old point in `self.to`.
+    fn hole_old_point(&self, hole_id: &crate::companion::Text, side_copy: u8, p: &Vec3) -> Option<Vec3> {
+        let new_h = self.from.holes.iter().find(|h| &h.id == hole_id && h.side_copy == side_copy)?;
+        let old_h = find_matching_hole(&self.to.holes, new_h)?;
+        // Check exact ring vertex match first.
+        for ring in &new_h.rings {
+            if let Some(k) = (0..new_h.n).find(|&k| distance(&ring.places[k], p) < SAME_FT) {
+                let station = f64::from(ring.section) + ring.on;
+                return Some(hole_sample(old_h, self.along(station), k, new_h.n));
+            }
+        }
+        None
+    }
+
+    /// Maps a corner of an open end rim (`FaceOf::Start` / `FaceOf::End`) belonging to a hole loop back to the old hole ring.
+    fn rim_hole_point(&self, is_end: bool, p: &Vec3) -> Option<Vec3> {
+        for new_h in &self.from.holes {
+            let nr = if is_end { new_h.rings.len() - 1 } else { 0 };
+            if let Some(k) = (0..new_h.n).find(|&k| distance(&new_h.rings[nr].places[k], p) < SAME_FT) {
+                let old_h = find_matching_hole(&self.to.holes, new_h)?;
+                let or = if is_end { old_h.rings.len() - 1 } else { 0 };
+                let ok = if old_h.n == new_h.n { k } else { ((k as f64 / new_h.n as f64) * old_h.n as f64).round() as usize % old_h.n };
+                return Some(old_h.rings[or].places[ok]);
+            }
+        }
+        None
     }
 
     /// The old faces of which the one on side `i` after ring `s` may be a part, the largest first.
@@ -315,6 +345,50 @@ fn is_round(l: &Layout, stop: usize) -> bool {
     l.round[l.stops[stop].corner]
 }
 
+fn find_matching_hole<'a>(holes: &'a [HoleSkin], target: &HoleSkin) -> Option<&'a HoleSkin> {
+    holes
+        .iter()
+        .find(|h| h.id == target.id && h.side_copy == target.side_copy)
+        .or_else(|| holes.iter().find(|h| h.id == target.id))
+        .or_else(|| holes.iter().find(|h| h.hole == target.hole && h.side_copy == target.side_copy))
+}
+
+fn hole_station(h: &HoleSkin, r: usize) -> f64 {
+    let ring = &h.rings[r.min(h.rings.len() - 1)];
+    f64::from(ring.section) + ring.on
+}
+
+/// Samples a corner position on `h` at section station `station` and corner index `k` (scaled when corner count changed).
+fn hole_sample(h: &HoleSkin, station: f64, k: usize, from_n: usize) -> Vec3 {
+    let last = h.rings.len().saturating_sub(2);
+    let s = (0..=last).rev().find(|&r| hole_station(h, r) <= station + 1e-12).unwrap_or(0);
+    let a = hole_station(h, s);
+    let b = hole_station(h, s + 1);
+    let t = if b > a + 1e-12 { ((station - a) / (b - a)).clamp(0.0, 1.0) } else { 0.0 };
+    let hk = if h.n == from_n { k % h.n } else { ((k as f64 / from_n as f64) * h.n as f64).round() as usize % h.n };
+    crate::vec3::lerp(&h.rings[s].places[hk], &h.rings[(s + 1).min(h.rings.len() - 1)].places[hk], t)
+}
+
+/// Maps a point `p` on `new_h`'s back-wall cap into `old_h`'s back-wall cap by relative position in the cap's bbox.
+fn hole_back_old_point(new_h: &HoleSkin, old_h: &HoleSkin, p: &Vec3) -> Vec3 {
+    let (Some(nr), Some(or)) = (new_h.back_end, old_h.back_end) else { return *p };
+    let bounds = |pts: &[Vec3]| -> (Vec3, Vec3) {
+        let lo = [0, 1, 2].map(|k| pts.iter().map(|v| v[k]).fold(f64::INFINITY, f64::min));
+        let hi = [0, 1, 2].map(|k| pts.iter().map(|v| v[k]).fold(f64::NEG_INFINITY, f64::max));
+        (lo, hi)
+    };
+    let (nlo, nhi) = bounds(&new_h.rings[nr].places);
+    let (olo, ohi) = bounds(&old_h.rings[or].places);
+    std::array::from_fn(|k| {
+        let nspan = nhi[k] - nlo[k];
+        if nspan > 1e-9 {
+            olo[k] + ((p[k] - nlo[k]) / nspan) * (ohi[k] - olo[k])
+        } else {
+            0.5 * (olo[k] + ohi[k])
+        }
+    })
+}
+
 // ------------------------------------------------------------------ the looks
 
 /// What the faces of a part look like, by the drawn face each lies on.
@@ -354,9 +428,38 @@ impl<'a> Looks<'a> {
         if let Some((f, l)) = sources.iter().find_map(|f| self.on.get(f).map(|l| (*f, &l[..]))) {
             return Some((f, l));
         }
-        let FaceOf::Side { ring, side } = *sources.first()? else { return None };
-        let beside = |f: &FaceOf| if let FaceOf::Side { ring: r, side: s } = f { (*s == side).then(|| (r.abs_diff(ring), *r)) } else { None };
-        self.on.iter().filter_map(|(f, l)| Some((beside(f)?, *f, &l[..]))).min_by_key(|x| x.0).map(|x| (x.1, x.2))
+        match *sources.first()? {
+            FaceOf::Side { ring, side } => {
+                let beside = |f: &FaceOf| if let FaceOf::Side { ring: r, side: s } = f { (*s == side).then(|| (r.abs_diff(ring), *r)) } else { None };
+                self.on.iter().filter_map(|(f, l)| Some((beside(f)?, *f, &l[..]))).min_by_key(|x| x.0).map(|x| (x.1, x.2))
+            }
+            FaceOf::HoleSide { hole, side_copy, ring, side } => {
+                let same_side = |f: &FaceOf| {
+                    if let FaceOf::HoleSide { hole: h, side_copy: sc, ring: r, side: s } = f {
+                        (*h == hole && *sc == side_copy && *s == side).then(|| (r.abs_diff(ring), *r))
+                    } else {
+                        None
+                    }
+                };
+                if let Some(hit) = self.on.iter().filter_map(|(f, l)| Some((same_side(f)?, *f, &l[..]))).min_by_key(|x| x.0) {
+                    return Some((hit.1, hit.2));
+                }
+                let same_hole = |f: &FaceOf| {
+                    if let FaceOf::HoleSide { hole: h, side_copy: sc, ring: r, .. } = f {
+                        (*h == hole && *sc == side_copy).then(|| (r.abs_diff(ring), *r))
+                    } else {
+                        None
+                    }
+                };
+                self.on.iter().filter_map(|(f, l)| Some((same_hole(f)?, *f, &l[..]))).min_by_key(|x| x.0).map(|x| (x.1, x.2))
+            }
+            FaceOf::HoleBack { hole, .. } => self
+                .on
+                .iter()
+                .find(|(f, _)| matches!(f, FaceOf::HoleBack { hole: h, .. } if *h == hole))
+                .map(|(f, l)| (*f, &l[..])),
+            FaceOf::Start | FaceOf::End => None,
+        }
     }
 }
 
@@ -369,21 +472,73 @@ pub(super) fn in_old_looks(made: &Built, fresh: &Arc<Mesh>, back: &Ways, looks: 
     let (pos, nrm) = (fresh.shape.pos.view(), fresh.nrm.view());
     for f in 0..fresh.faces() {
         let of = made.mesh.of[f as usize];
-        let (sources, around, round) = match of {
+        let (sources, around, round, hole_map) = match of {
             FaceOf::Side { ring, side } => {
                 let (s, i) = (ring as usize, side as usize);
                 let sources = back.sources(s, i);
                 let round = matches!((made.layout.piece(i), sources.first()), (Piece::Round { .. }, Some(FaceOf::Side { side, .. })) if matches!(back.to.layout.piece(*side as usize), Piece::Round { .. }));
-                (sources, vec![(s, i), (s, (i + 1) % n), (s + 1, (i + 1) % n), (s + 1, i)], round)
+                (sources, vec![(s, i), (s, (i + 1) % n), (s + 1, (i + 1) % n), (s + 1, i)], round, None)
             }
-            FaceOf::Start => (vec![of], (0..n).map(|k| (0, k)).collect(), false),
-            FaceOf::End => (vec![of], (0..n).map(|k| (rings.len() - 1, k)).collect(), false),
+            FaceOf::Start => (vec![of], (0..n).map(|k| (0, k)).collect(), false, Some((false, None))),
+            FaceOf::End => (vec![of], (0..n).map(|k| (rings.len() - 1, k)).collect(), false, Some((true, None))),
+            FaceOf::HoleSide { hole, side_copy, ring, side } => {
+                let new_h = back.from.holes.iter().find(|h| h.hole == hole && h.side_copy == side_copy);
+                let old_h = new_h.and_then(|nh| find_matching_hole(&back.to.holes, nh));
+                let sources = match (new_h, old_h) {
+                    (Some(nh), Some(oh)) => {
+                        let st = hole_station(nh, ring as usize);
+                        let mapped_st = back.along(st);
+                        let old_ring = (0..oh.rings.len().saturating_sub(1))
+                            .min_by(|&a, &b| (hole_station(oh, a) - mapped_st).abs().total_cmp(&(hole_station(oh, b) - mapped_st).abs()))
+                            .unwrap_or(0);
+                        let old_side = if oh.n == nh.n { side as usize } else { ((side as f64 / nh.n as f64) * oh.n as f64).round() as usize % oh.n };
+                        vec![FaceOf::HoleSide { hole: oh.hole, side_copy: oh.side_copy, ring: old_ring as u32, side: old_side as u32 }]
+                    }
+                    _ => vec![of],
+                };
+                (sources, vec![], false, Some((false, new_h.map(|nh| (nh.id.clone(), nh.side_copy, false)))))
+            }
+            FaceOf::HoleBack { hole, side_copy } => {
+                let new_h = back.from.holes.iter().find(|h| h.hole == hole && h.side_copy == side_copy);
+                let old_h = new_h.and_then(|nh| find_matching_hole(&back.to.holes, nh));
+                let sources = match old_h {
+                    Some(oh) => vec![FaceOf::HoleBack { hole: oh.hole, side_copy: oh.side_copy }],
+                    None => vec![of],
+                };
+                (sources, vec![], false, Some((false, new_h.map(|nh| (nh.id.clone(), nh.side_copy, true)))))
+            }
         };
         let Some((source, tris)) = looks.at(&sources) else {
             out.copy_face(fresh, f);
             continue;
         };
-        let was = |p: &Vec3| around.iter().find(|(s, k)| rings[*s].places[*k] == *p).map_or_else(|| back.point(p).unwrap_or(*p), |(s, k)| back.was(*s, *k, round));
+        let was = |p: &Vec3| {
+            if let Some((s, k)) = around.iter().find(|(s, k)| rings[*s].places[*k] == *p) {
+                return back.was(*s, *k, round);
+            }
+            if let Some((is_end, h_info)) = &hole_map {
+                match h_info {
+                    Some((hid, sc, false)) => {
+                        if let Some(q) = back.hole_old_point(hid, *sc, p) {
+                            return q;
+                        }
+                    }
+                    Some((hid, sc, true)) => {
+                        if let Some(nh) = back.from.holes.iter().find(|h| &h.id == hid && h.side_copy == *sc) {
+                            if let Some(oh) = find_matching_hole(&back.to.holes, nh) {
+                                return hole_back_old_point(nh, oh, p);
+                            }
+                        }
+                    }
+                    None => {
+                        if let Some(q) = back.rim_hole_point(*is_end, p) {
+                            return q;
+                        }
+                    }
+                }
+            }
+            back.point(p).unwrap_or(*p)
+        };
         let old: Vec<Vec3> = pos.iter_of(fresh.corners(f)).map(was).collect();
         let middle = scale(&old.iter().fold([0.0; 3], |s, p| crate::vec3::add(&s, p)), 1.0 / old.len() as f64);
         // Of the pieces a cut left of the old face, the one under the new one's middle.

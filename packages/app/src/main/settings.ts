@@ -179,6 +179,7 @@ function fromJson(raw: unknown): Settings {
     claudePaneHeight: isPaneHeight(o.claudePaneHeight) ? o.claudePaneHeight : DEFAULT_SETTINGS.claudePaneHeight,
     readerZoom: typeof o.readerZoom === 'number' && READER_ZOOMS.includes(o.readerZoom) ? o.readerZoom : DEFAULT_SETTINGS.readerZoom,
     claudePaneTold: o.claudePaneTold === true,
+    aiProvider: o.aiProvider === 'claude' || o.aiProvider === 'antigravity' ? o.aiProvider : null,
     // Off only for a saved false.
     checkForUpdates: o.checkForUpdates !== false,
     updateAskedAt: typeof o.updateAskedAt === 'number' && Number.isFinite(o.updateAskedAt) && o.updateAskedAt > 0 ? o.updateAskedAt : null,
@@ -224,6 +225,10 @@ export function checkSettingsPatch(raw: unknown): SettingsPatch {
       case 'recentCount':
         if (!isRecentCount(v)) throw new Error('recentCount: a whole number from 1 to 20');
         out.recentCount = v;
+        break;
+      case 'aiProvider':
+        if (v !== null && v !== 'claude' && v !== 'antigravity') throw new Error('aiProvider: claude, antigravity, or null');
+        out.aiProvider = v;
         break;
       case 'view':
         if (!isDisplayState(v)) throw new Error('view: { shading: solid, wireframe, game or form, xray: true or false, faceOrientation: true or false }');

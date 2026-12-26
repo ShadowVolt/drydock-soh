@@ -5,6 +5,7 @@
 // (https://code.claude.com/docs/en/setup).
 import { readFileSync, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
+import type { AiProvider, InstalledAgents } from '../shared/claude-pane';
 
 export interface ClaudeStart {
   file: string;
@@ -110,6 +111,71 @@ export const ON_DISK: Pick<FindDeps, 'isProgram' | 'read'> = {
 export function claudeEnv(env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform, more: Readonly<Record<string, string>> | null): Record<string, string> {
   const out: Record<string, string> = {};
   const gone = /^(?:ELECTRON_\w+|CLAUDECODE|CLAUDE_CODE_(?:ENTRYPOINT|SSE_PORT|SESSION_ID|CHILD_SESSION|BRIDGE_SESSION_ID)|DRYDOCK_\w+|TERM|TERM_PROGRAM|TERM_PROGRAM_VERSION|TERM_SESSION_ID|COLORTERM|WT_SESSION|WT_PROFILE_ID|VSCODE_\w+|COLUMNS|LINES|APPDIR|APPIMAGE|ARGV0|OWD)$/i;
+  const mount = platform === 'linux' ? env.APPDIR : undefined;
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined || gone.test(k)) continue;
+    if (mount && v.includes(mount)) {
+      const rest = v.split(':').filter((x) => x !== '' && !x.startsWith(mount));
+      if (rest.length > 0) out[k] = rest.join(':');
+      continue;
+    }
+    out[k] = v;
+  }
+  return { ...out, ...more, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Drydock' };
+}
+
+/** The folders looked in for Antigravity CLI (`agy`), in order: PATH's, then the installers' own. */
+export function agyFolders(d: Pick<FindDeps, 'platform' | 'env' | 'home'>): string[] {
+  const windows = d.platform === 'win32';
+  const p = windows ? win32 : posix;
+  const v = (name: string): string | undefined => envOf(d.env, name, d.platform);
+  const path = (v('PATH') ?? '').split(windows ? ';' : ':').map((x) => x.replace(/^"(.*)"$/, '$1'));
+  const localAppData = v('LOCALAPPDATA') ?? p.join(d.home, 'AppData', 'Local');
+  const own = windows
+    ? [
+        p.join(localAppData, 'agy', 'bin'),
+        p.join(localAppData, 'Programs', 'antigravity', 'bin'),
+        p.join(localAppData, 'Programs', 'antigravity'),
+        p.join(d.home, '.local', 'bin'),
+        p.join(localAppData, 'Microsoft', 'WinGet', 'Links'),
+      ]
+    : [p.join(d.home, '.local', 'bin'), '/usr/local/bin', '/usr/bin', p.join(d.home, '.npm-global', 'bin')];
+  const seen = [...path, ...own].filter((x) => (windows ? /^(?:[a-z]:[\\/]|\\\\)/i.test(x) && !/[\\/]Microsoft[\\/]WindowsApps[\\/]?$/i.test(x) : x.startsWith('/')));
+  return [...new Set(seen)];
+}
+
+/** How to start Google Antigravity CLI (`agy`) on this PC, or null when it isn't there. Never goes through a shell. */
+export function findAgy(d: FindDeps): ClaudeStart | null {
+  const folders = agyFolders(d);
+  if (d.platform !== 'win32') {
+    for (const f of folders) if (d.isProgram(posix.join(f, 'agy'))) return { file: posix.join(f, 'agy'), args: [] };
+    return null;
+  }
+  for (const f of folders) {
+    const exe = win32.join(f, 'agy.exe');
+    if (d.isProgram(exe)) return { file: exe, args: [] };
+  }
+  return null;
+}
+
+/** How to start the chosen AI assistant CLI, or null when it isn't installed. */
+export function findAgent(provider: AiProvider, d: FindDeps): ClaudeStart | null {
+  return provider === 'antigravity' ? findAgy(d) : findClaude(d);
+}
+
+/** Which supported AI assistant CLIs are installed on this PC. */
+export function detectInstalledAgents(d: FindDeps): InstalledAgents {
+  return { claude: findClaude(d) !== null, antigravity: findAgy(d) !== null };
+}
+
+/**
+ * What Antigravity CLI gets as its environment: strips Electron, AppImage, Drydock, terminal, and parent-session
+ * nesting/RPC variables (including NODE_OPTIONS) while preserving user auth variables such as GEMINI_API_KEY,
+ * GOOGLE_API_KEY, and GOOGLE_APPLICATION_CREDENTIALS.
+ */
+export function agyEnv(env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform, more: Readonly<Record<string, string>> | null): Record<string, string> {
+  const out: Record<string, string> = {};
+  const gone = /^(?:ELECTRON_\w+|NODE_OPTIONS|ANTIGRAVITY_LS_ADDRESS|ANTIGRAVITY_CSRF_TOKEN|ANTIGRAVITY_AGENT_\w+|CLAUDECODE|CLAUDE_CODE_(?:ENTRYPOINT|SSE_PORT|SESSION_ID|CHILD_SESSION|BRIDGE_SESSION_ID)|DRYDOCK_\w+|TERM|TERM_PROGRAM|TERM_PROGRAM_VERSION|TERM_SESSION_ID|COLORTERM|WT_SESSION|WT_PROFILE_ID|VSCODE_\w+|COLUMNS|LINES|APPDIR|APPIMAGE|ARGV0|OWD)$/i;
   const mount = platform === 'linux' ? env.APPDIR : undefined;
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined || gone.test(k)) continue;

@@ -13,7 +13,6 @@ import type { BrowserWindowConstructorOptions } from 'electron';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ABOUT_CHANNELS, isAboutLink, type AboutInfo, type AboutLink } from '../shared/ipc';
-import { isUpdateCall, type UpdateCall, type UpdateStatus } from '../shared/update';
 import { TEXT } from '../shared/text';
 
 /** What the About code needs of its BrowserWindow. */
@@ -114,20 +113,13 @@ type IpcLike = {
  * Connects the About channels; a call from anything but the About window's main frame is refused. `openLink` gets
  * only a name from ABOUT_LINKS: anything else the page sends is dropped.
  */
-export function registerAboutIpc(ipc: IpcLike, about: AboutWindow, d: { info(): Promise<AboutInfo>; openLink(link: AboutLink): void; update?: { status(): UpdateStatus; call(c: UpdateCall): void } }): void {
+export function registerAboutIpc(ipc: IpcLike, about: AboutWindow, d: { info(): Promise<AboutInfo>; openLink(link: AboutLink): void }): void {
   ipc.handle(ABOUT_CHANNELS.info, (e) => {
     if (!about.owns(e)) throw new Error('Not the About window.');
     return d.info();
   });
   ipc.on(ABOUT_CHANNELS.open, (e, link) => {
     if (about.owns(e) && isAboutLink(link)) d.openLink(link);
-  });
-  ipc.handle(ABOUT_CHANNELS.update, (e) => {
-    if (!about.owns(e)) throw new Error('Not the About window.');
-    return d.update?.status() ?? null;
-  });
-  ipc.on(ABOUT_CHANNELS.updateCall, (e, call) => {
-    if (about.owns(e) && isUpdateCall(call)) d.update?.call(call);
   });
   ipc.on(ABOUT_CHANNELS.close, (e) => {
     if (about.owns(e)) about.close();

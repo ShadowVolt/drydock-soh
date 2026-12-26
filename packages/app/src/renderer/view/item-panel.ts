@@ -23,6 +23,7 @@ import { BelongsRow } from './belongs-row';
 import { BothSidesRow } from './both-sides-row';
 import { StandsOnRow } from './stands-on-row';
 import { BodyParts, SizeRow } from '../model/body/body-parts';
+import { PrimitiveCard } from '../model/primitive-card';
 import { PieceRow } from './piece-row';
 
 type Group = 'location' | 'moveBy' | 'turn' | 'heading' | 'width' | 'median' | 'pickMoveBy';
@@ -77,6 +78,8 @@ export class ItemPanel {
   private readonly bothSidesRow: BothSidesRow;
   /** One part's width, length and height, typed (model/body/body-parts.ts). */
   private readonly sizeRow: SizeRow;
+  /** Parametric Added primitive controls (model/primitive-card.ts). */
+  private readonly primitiveCard: PrimitiveCard;
   /** The cuts that a body keeps, and what to do with one that was changed elsewhere. */
   private readonly bodyParts: BodyParts;
   /** With one turret selected: which piece G, R, S and the handles act on. */
@@ -89,7 +92,7 @@ export class ItemPanel {
    */
   constructor(
     private readonly ctx: WorkspaceContext,
-    door?: { preview: DoorPreview; play(): void; editMotion?: DoorRowExtras['edit']; editGear?: DoorRowExtras['edit']; store?: DoorRowExtras['store'] },
+    door?: { preview?: DoorPreview; play?(): void; editMotion?: DoorRowExtras['edit']; editGear?: DoorRowExtras['edit']; store?: DoorRowExtras['store']; onConvertToLoft?: (part: number) => void },
   ) {
     const t = TEXT.item;
     this.element = document.createElement('aside');
@@ -121,15 +124,16 @@ export class ItemPanel {
     this.apply.addEventListener('click', () => void this.commit(null));
     foot.append(this.apply);
     this.element.append(foot);
-    this.doorRows = door ? new DoorRows(door.preview, () => door.play(), { edit: door.editMotion, editGear: door.editGear, store: door.store }) : null;
+    this.doorRows = door?.preview && door.play ? new DoorRows(door.preview, () => door.play!(), { edit: door.editMotion, editGear: door.editGear, store: door.store }) : null;
     if (this.doorRows) this.element.append(this.doorRows.element);
     this.pieceRow = new PieceRow(ctx.selection, () => this.host.design);
     this.moduleRow = new ModuleRow({ host: () => this.ctx.session.host, status: ctx.status });
     this.belongsRow = new BelongsRow(ctx);
     this.standsOnRow = new StandsOnRow(ctx);
     this.bothSidesRow = new BothSidesRow(ctx);
-    this.bodyParts = new BodyParts(ctx);
-    this.element.append(this.pieceRow.element, this.moduleRow.element, this.belongsRow.element, this.bothSidesRow.element, this.standsOnRow.element, this.bodyParts.element);
+    this.primitiveCard = new PrimitiveCard(ctx, door?.onConvertToLoft);
+    this.bodyParts = new BodyParts(ctx, door?.onConvertToLoft);
+    this.element.append(this.pieceRow.element, this.moduleRow.element, this.belongsRow.element, this.bothSidesRow.element, this.standsOnRow.element, this.primitiveCard.element, this.bodyParts.element);
 
     this.host = ctx.session.host;
     this.unsubHost = this.bindHost();
@@ -163,6 +167,7 @@ export class ItemPanel {
     this.standsOnRow.dispose();
     this.bothSidesRow.dispose();
     this.sizeRow.dispose();
+    this.primitiveCard.dispose();
     this.bodyParts.dispose();
     for (const off of this.offs) off();
     this.unsubHost();
@@ -334,6 +339,7 @@ export class ItemPanel {
     this.standsOnRow.show(editing ? [] : sel);
     this.bothSidesRow.show(editing ? [] : sel);
     this.sizeRow.show(editing || sel.length !== 1 ? [] : ok.filter((id) => id === sel[0]));
+    this.primitiveCard.show(editing ? [] : sel);
     this.bodyParts.show(sel);
     this.apply.disabled = !snap || why !== null;
     this.apply.title = why ?? TEXT.item.applyTip;

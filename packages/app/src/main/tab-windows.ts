@@ -68,6 +68,8 @@ export interface TabWindowsDeps {
   plays?(win: WinId): boolean;
   /** What the strip says of a newer version, or null for nothing. */
   update?(): UpdateStatus | null;
+  /** The app's version string, shown cleanly on the Start / Welcome screen. */
+  version?(): string;
 }
 
 export class TabWindows {
@@ -248,7 +250,7 @@ export class TabWindows {
         return { id: t, name: doc?.name ?? TEXT.document.untitled, path: doc?.path ? this.d.shownPath(doc.path) : null, dirty: doc?.dirty ?? false, waiting: this.waiting.has(t) };
       }),
       active: this.d.tabs.activeOf(win),
-      empty: ids.length === 0 ? { notice: this.notices.get(win) ?? null, recent: this.d.recent(), ...(welcome ? { welcome } : {}), ...(kept.length > 0 ? { kept } : {}), ...(sample ? { sample } : {}) } : null,
+      empty: ids.length === 0 ? { notice: this.notices.get(win) ?? null, recent: this.d.recent(), ...(welcome ? { welcome } : {}), ...(kept.length > 0 ? { kept } : {}), ...(sample ? { sample } : {}), ...(this.d.version ? { version: this.d.version() } : {}) } : null,
       tips: this.d.tips(),
       ...(pane ? { pane: paneHeightIn(shell.getContentBounds().height, pane.height) } : {}),
       ...(update ? { update } : {}),

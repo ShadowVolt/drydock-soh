@@ -16,7 +16,8 @@ use super::patch::patch;
 use super::ways::settle_new;
 use crate::build::shape_args::three;
 use crate::build::shapes::{check_box, check_capsule, check_count, check_positive, check_tube, check_vec3, refused, WedgeSlope, MIN_EDGE_FT, MIN_SEGMENTS};
-use crate::companion::body::{BodyArea, BodyDrawing, BodyLine, BodyPoint};
+use crate::companion::body::{BodyArea, BodyDrawing, BodyLine, BodyPoint, BodyPrimitive, PrimitiveKind};
+use crate::companion::Axis;
 use crate::format::errors::SohError;
 use crate::js::jsmath::{acos, cos, sin, tan};
 use crate::model::args::js_text;
@@ -24,7 +25,7 @@ use crate::model::index::QuickMap;
 use crate::vec3::{add, add_scaled, cross, dot, length, scale, sub, unit_recip_or_zero as unit, Vec3};
 use crate::wire::Value;
 use std::collections::HashMap;
-use std::f64::consts::{FRAC_1_SQRT_2, TAU};
+use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
 
 /// The kinds, by the names `shapeFaces` has them under.
 pub const KINDS: [&str; 7] = ["box", "wedge", "cylinder", "cone", "sphere", "capsule", "torus"];
@@ -33,56 +34,125 @@ pub const KINDS: [&str; 7] = ["box", "wedge", "cylinder", "cone", "sphere", "cap
 pub const MOST_SIDES: f64 = 64.0;
 
 /// The net of a shape. `args`: those of the shape of that name in `shapeFaces` (build/shape_args.rs), so that one size makes one shape; how finely a round one is
-/// divided there says nothing here. But a cylinder and a cone take a number of sides in its place, 3 to `MOST_SIDES`, and are round without one.
+/// divided there says nothing here. Round primitives (`cylinder`, `cone`, `sphere`, `capsule`, `torus`) take an optional number of sides, 3 to `MOST_SIDES`:
+/// without one they are smooth curved nets, and with one they are crisp straight-edged solids.
 pub fn shape_body(kind: &str, args: &[Value]) -> Result<BodyDrawing, SohError> {
     if !KINDS.contains(&kind) {
         return Err(SohError::new(format!("shapeBody: there is no shape named \"{kind}\"; the shapes are {}", KINDS.join(", "))));
     }
     // Null is an argument left out, as in shapeFaces.
     let at = |i: usize| args.get(i).filter(|v| **v != Value::Null).unwrap_or(&Value::Undef);
-    let make = || match kind {
-        "box" => {
-            let [lo, hi] = corners("can't make a box", at(0), at(1))?;
-            Ok(box_net(&lo, &hi))
+    let opt_sides = |what: &str, v: &Value| -> Result<Option<u32>, SohError> {
+        match v {
+            Value::Undef => Ok(None),
+            v => Ok(Some(check_count(what, "the number of sides", v, MIN_SEGMENTS, Some(MOST_SIDES))? as u32)),
         }
-        "wedge" => {
-            const WHAT: &str = "can't make a wedge";
-            let [lo, hi] = corners(WHAT, at(0), at(1))?;
-            let slope = if let Value::Str(s) = at(2) { WedgeSlope::from_name(s) } else { None };
-            let Some(slope) = slope else { return refused(WHAT, &format!("the slope must be 'x+', 'x-', 'y+' or 'y-', got {}", js_text(Some(at(2))))) };
-            Ok(wedge_net(&lo, &hi, slope))
-        }
-        "cylinder" | "cone" | "capsule" => {
-            let what = match kind {
-                "cylinder" => "can't make a cylinder",
-                "cone" => "can't make a cone",
-                _ => "can't make a capsule",
-            };
-            let (c, r, h) = (check_vec3(what, "the center", three(at(0)).as_ref())?, check_positive(what, "the radius", at(1))?, check_positive(what, "the height", at(2))?);
-            let sides = match at(3) {
-                Value::Undef => None,
-                _ if kind == "capsule" => None,
-                v => Some(check_count(what, "the number of sides", v, MIN_SEGMENTS, Some(MOST_SIDES))? as u32),
-            };
-            match (kind, sides) {
-                (_, Some(n)) => flat_sided(&c, r, h, n, kind == "cone"),
-                ("cylinder", _) => Ok(cylinder_net(&c, r, h)),
-                ("cone", _) => Ok(cone_net(&c, r, h)),
-                _ => {
-                    check_capsule(what, h, r)?;
-                    capsule_net(&c, r, h)
-                }
+    };
+    let prim = |k: PrimitiveKind| BodyPrimitive {
+        kind: k,
+        size_ft: None,
+        radius_ft: None,
+        height_ft: None,
+        ring_radius_ft: None,
+        tube_radius_ft: None,
+        sides: None,
+        axis: None,
+        slope: None,
+    };
+    let make = || -> Result<BodyDrawing, SohError> {
+        match kind {
+            "box" => {
+                let [lo, hi] = corners("can't make a box", at(0), at(1))?;
+                let mut b = box_net(&lo, &hi);
+                b.primitive = Some(BodyPrimitive {
+                    size_ft: Some([hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]),
+                    ..prim(PrimitiveKind::Box)
+                });
+                Ok(b)
             }
-        }
-        "sphere" => {
-            const WHAT: &str = "can't make a sphere";
-            sphere_net(&check_vec3(WHAT, "the center", three(at(0)).as_ref())?, check_positive(WHAT, "the radius", at(1))?)
-        }
-        _ => {
-            const WHAT: &str = "can't make a torus";
-            let (c, big_r, r) = (check_vec3(WHAT, "the center", three(at(0)).as_ref())?, check_positive(WHAT, "the ring radius", at(1))?, check_positive(WHAT, "the tube radius", at(2))?);
-            check_tube(WHAT, r, big_r)?;
-            torus_net(&c, big_r, r)
+            "wedge" => {
+                const WHAT: &str = "can't make a wedge";
+                let [lo, hi] = corners(WHAT, at(0), at(1))?;
+                let slope = if let Value::Str(s) = at(2) { WedgeSlope::from_name(s) } else { None };
+                let Some(slope) = slope else { return refused(WHAT, &format!("the slope must be 'x+', 'x-', 'y+' or 'y-', got {}", js_text(Some(at(2))))) };
+                let mut b = wedge_net(&lo, &hi, slope);
+                b.primitive = Some(BodyPrimitive {
+                    size_ft: Some([hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]),
+                    axis: Some(Axis::Z),
+                    slope: Some(slope),
+                    ..prim(PrimitiveKind::Wedge)
+                });
+                Ok(b)
+            }
+            "cylinder" | "cone" | "capsule" => {
+                let what = match kind {
+                    "cylinder" => "can't make a cylinder",
+                    "cone" => "can't make a cone",
+                    _ => "can't make a capsule",
+                };
+                let (c, r, h) = (check_vec3(what, "the center", three(at(0)).as_ref())?, check_positive(what, "the radius", at(1))?, check_positive(what, "the height", at(2))?);
+                let sides = opt_sides(what, at(3))?;
+                let mut b = match (kind, sides) {
+                    ("capsule", Some(n)) => {
+                        check_capsule(what, h, r)?;
+                        capsule_sided(&c, r, h, n)?
+                    }
+                    (_, Some(n)) => flat_sided(&c, r, h, n, kind == "cone")?,
+                    ("cylinder", None) => cylinder_net(&c, r, h),
+                    ("cone", None) => cone_net(&c, r, h),
+                    _ => {
+                        check_capsule(what, h, r)?;
+                        capsule_net(&c, r, h)?
+                    }
+                };
+                let pk = match kind {
+                    "cylinder" => PrimitiveKind::Cylinder,
+                    "cone" => PrimitiveKind::Cone,
+                    _ => PrimitiveKind::Capsule,
+                };
+                b.primitive = Some(BodyPrimitive {
+                    radius_ft: Some(r),
+                    height_ft: Some(h),
+                    sides,
+                    axis: Some(Axis::Z),
+                    ..prim(pk)
+                });
+                Ok(b)
+            }
+            "sphere" => {
+                const WHAT: &str = "can't make a sphere";
+                let (c, r) = (check_vec3(WHAT, "the center", three(at(0)).as_ref())?, check_positive(WHAT, "the radius", at(1))?);
+                let sides = opt_sides(WHAT, at(2))?;
+                let mut b = match sides {
+                    Some(n) => sphere_sided(&c, r, n)?,
+                    None => sphere_net(&c, r)?,
+                };
+                b.primitive = Some(BodyPrimitive {
+                    radius_ft: Some(r),
+                    sides,
+                    axis: Some(Axis::Z),
+                    ..prim(PrimitiveKind::Sphere)
+                });
+                Ok(b)
+            }
+            _ => {
+                const WHAT: &str = "can't make a torus";
+                let (c, big_r, r) = (check_vec3(WHAT, "the center", three(at(0)).as_ref())?, check_positive(WHAT, "the ring radius", at(1))?, check_positive(WHAT, "the tube radius", at(2))?);
+                check_tube(WHAT, r, big_r)?;
+                let sides = opt_sides(WHAT, at(3))?;
+                let mut b = match sides {
+                    Some(n) => torus_sided(&c, big_r, r, n)?,
+                    None => torus_net(&c, big_r, r)?,
+                };
+                b.primitive = Some(BodyPrimitive {
+                    ring_radius_ft: Some(big_r),
+                    tube_radius_ft: Some(r),
+                    sides,
+                    axis: Some(Axis::Z),
+                    ..prim(PrimitiveKind::Torus)
+                });
+                Ok(b)
+            }
         }
     };
     let made = make().and_then(|b| {
@@ -278,6 +348,106 @@ fn torus_net(c: &Vec3, big_r: f64, r: f64) -> Result<BodyDrawing, SohError> {
         let out = unit(&[p[0] - c[0], p[1] - c[1], 0.0]);
         from_round(&add_scaled(c, &out, big_r), r, p)
     })
+}
+
+/// Unit direction in the XY plane for corner `k` of an `n`-sided ring, exact on the four axes.
+fn radial_dir(k: u32, n: u32) -> Vec3 {
+    if (4 * k).is_multiple_of(n) {
+        return way(4 * k / n);
+    }
+    let a = TAU * f64::from(k) / f64::from(n);
+    [cos(a), sin(a), 0.0]
+}
+
+/// Builds a closed straight-edged solid from latitude rings `[radius, z]` between `south` and `north` poles.
+fn polar_sided(c: &Vec3, n: u32, south_z: f64, north_z: f64, lat_rings: &[[f64; 2]]) -> Result<BodyDrawing, SohError> {
+    let mut places: Vec<Vec3> = Vec::with_capacity(2 + lat_rings.len() * n as usize);
+    places.push([c[0], c[1], south_z]);
+    for &[rj, zj] in lat_rings {
+        for k in 0..n {
+            places.push(add_scaled(&[c[0], c[1], zj], &radial_dir(k, n), rj));
+        }
+    }
+    let north = places.len() as u32;
+    places.push([c[0], c[1], north_z]);
+    let next = |k: u32| (k + 1) % n;
+    let ring_count = lat_rings.len() as u32;
+    let mut rings: Vec<Vec<u32>> = Vec::new();
+    // Bottom fan (CCW seen from outside / below).
+    for k in 0..n {
+        rings.push(vec![0, 1 + next(k), 1 + k]);
+    }
+    // Middle quad bands.
+    for j in 0..ring_count - 1 {
+        let base = 1 + j * n;
+        for k in 0..n {
+            let (a, b) = (base + k, base + next(k));
+            rings.push(vec![a, b, b + n, a + n]);
+        }
+    }
+    // Top fan (CCW seen from outside / above).
+    let top_base = 1 + (ring_count - 1) * n;
+    for k in 0..n {
+        rings.push(vec![top_base + k, top_base + next(k), north]);
+    }
+    let mut b = net_from(&places, &rings, true, |_, _| true);
+    b.plain_lines = true;
+    let lines: Vec<u32> = b.lines.iter().map(|l| l.id).collect();
+    settle_new(b, &lines)
+}
+
+/// Low-poly sphere with `n` sides around +z (`n` in `3..=64`), straight lines.
+fn sphere_sided(c: &Vec3, r: f64, n: u32) -> Result<BodyDrawing, SohError> {
+    let lat_count = (n / 2).max(2);
+    let lat_rings: Vec<[f64; 2]> = (1..lat_count)
+        .map(|j| {
+            let phi = -PI / 2.0 + PI * f64::from(j) / f64::from(lat_count);
+            [r * cos(phi), c[2] + r * sin(phi)]
+        })
+        .collect();
+    polar_sided(c, n, c[2] - r, c[2] + r, &lat_rings)
+}
+
+/// Low-poly capsule with `n` sides around +z (`n` in `3..=64`), straight lines.
+fn capsule_sided(c: &Vec3, r: f64, h: f64, n: u32) -> Result<BodyDrawing, SohError> {
+    let cap_rings = (n / 4).max(1);
+    let long = h - 2.0 * r >= MIN_EDGE_FT;
+    let mut lat_rings: Vec<[f64; 2]> = Vec::new();
+    for j in 1..=cap_rings {
+        let phi = -PI / 2.0 + (PI / 2.0) * f64::from(j) / f64::from(cap_rings);
+        lat_rings.push([r * cos(phi), c[2] + r + r * sin(phi)]);
+    }
+    let start_top = if long { 0 } else { 1 };
+    for j in start_top..cap_rings {
+        let phi = (PI / 2.0) * f64::from(j) / f64::from(cap_rings);
+        lat_rings.push([r * cos(phi), c[2] + h - r + r * sin(phi)]);
+    }
+    polar_sided(c, n, c[2], c[2] + h, &lat_rings)
+}
+
+/// Low-poly torus with `n` major and `n` minor sides around +z (`n` in `3..=64`), straight lines.
+fn torus_sided(c: &Vec3, big_r: f64, r: f64, n: u32) -> Result<BodyDrawing, SohError> {
+    let mut places: Vec<Vec3> = Vec::with_capacity((n * n) as usize);
+    for i in 0..n {
+        let out = radial_dir(i, n);
+        for k in 0..n {
+            let b = TAU * f64::from(k) / f64::from(n);
+            places.push(add(&add_scaled(c, &out, big_r + r * cos(b)), &[0.0, 0.0, r * sin(b)]));
+        }
+    }
+    let mut rings: Vec<Vec<u32>> = Vec::with_capacity((n * n) as usize);
+    for i in 0..n {
+        let i0 = i * n;
+        let j0 = ((i + 1) % n) * n;
+        for k in 0..n {
+            let l = (k + 1) % n;
+            rings.push(vec![i0 + k, j0 + k, j0 + l, i0 + l]);
+        }
+    }
+    let mut b = net_from(&places, &rings, true, |_, _| true);
+    b.plain_lines = true;
+    let lines: Vec<u32> = b.lines.iter().map(|l| l.id).collect();
+    settle_new(b, &lines)
 }
 
 /// How far a place is off a ball, and the way out there.
