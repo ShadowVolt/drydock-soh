@@ -680,3 +680,94 @@ fn what_stands_on_a_side_goes_along_when_that_is_parted_another_way() {
     assert!(stayed.iter().zip(&was).any(|(a, b)| (a - b).abs() > 0.1), "{stayed:?} {was:?}");
     assert!(is.iter().zip(&was).all(|(a, b)| (a - b).abs() < 0.07), "{is:?} {was:?}");
 }
+
+#[test]
+fn painting_adjacent_loose_triangles_keeps_a_form_drawn() {
+    use super::super::kernel::NO_GROUP;
+    use super::super::welded_view::welded_view;
+    // Two adjacent pinched loft sides become loose triangles that quad_pairs pairs when unpainted.
+    let s0 = [[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0], [-10.0, 10.0, 0.0]];
+    let s1 = [[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [12.0, 5.0, 0.0], [12.0, 5.0, 0.0], [-10.0, 10.0, 0.0]];
+    let (s, id) = ship(&drawn(Axis::Y, false, &[(0.0, &s0), (20.0, &s1)]));
+    let m = mesh(&s, id);
+    let v = welded_view(&m);
+    let (a, b) = v
+        .pairs
+        .iter()
+        .find_map(|(&i, &j)| {
+            let (ta, tb) = (&v.m.tris[i as usize], &v.m.tris[j as usize]);
+            (ta.group == NO_GROUP && tb.group == NO_GROUP && ta.quad_of.is_none() && tb.quad_of.is_none() && ta.face < tb.face).then_some((ta.face, tb.face))
+        })
+        .expect("expected two opportunistically paired loose triangles");
+    assert_eq!((m.kind(a), m.kind(b), state(&s, id)), (1, 1, Some(FormState::Drawn)));
+
+    // Painting one loose triangle a different material breaks opportunistic quad_pairs on the part, but the real loft edge is known.
+    let painted = then(&s, "setFaceAttributes", vec![n(id.0), Value::List(vec![n(a)]), object([("texIndex", n(3))])]);
+    assert_eq!(state(&painted, id), Some(FormState::Drawn));
+    // Redraw is a no-op when Drawn; after a hand vertex move, Redraw preserves the paint and returns to Drawn.
+    assert!(Arc::ptr_eq(then(&painted, "redraw", vec![n(id.0)]).design(), painted.design()));
+    let moved = json(&painted, id, r#"{"op":"moveElements","args":[ID,{"points":[[-10,20,10]]},[1,0,0,0,0,1,0,0,0,0,1,0.5,0,0,0,1]]}"#);
+    assert_eq!(state(&moved, id), Some(FormState::ByHand));
+    let restored = then(&moved, "redraw", vec![n(id.0)]);
+    assert_eq!(state(&restored, id), Some(FormState::Drawn));
+    assert_eq!(decode_face_attr(mesh(&restored, id).attr(a)).unwrap().tex_index, Some(3));
+
+    // A manual knife cut across a stored quad (bottom face) still marks the form ByHand.
+    let cut_quad = json(&s, id, r#"{"op":"knifeCut","args":[ID,{"lines":[{"points":[[0,0,0],[0,20,0]],"along":[0,0,1]}]}]}"#);
+    assert_eq!(state(&cut_quad, id), Some(FormState::ByHand));
+}
+
+#[test]
+fn a_window_on_an_end_cap_diagonal_keeps_a_form_drawn() {
+    use crate::companion::Companion;
+    use crate::interior::cuts::whole_of;
+    use crate::interior::keep::{made_of, with_made};
+    let s1 = [[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [12.0, 5.0, 0.0], [3.0, 16.0, 0.0], [1.0, 16.0, 0.0], [-12.0, 5.0, 0.0]];
+    let s2 = [[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [12.0, 5.0, 0.0], [3.0, 16.6, 0.0], [1.9, 16.6, 0.0], [-12.0, 5.0, 0.0]];
+    let s3 = [[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [12.0, 5.0, 0.0], [3.28, 17.0, 0.0], [3.28, 17.0, 0.0], [-12.0, 5.0, 0.0]];
+    let s4 = [[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [12.0, 5.0, 0.0], [2.0, 14.9, 0.0], [2.0, 14.9, 0.0], [-12.0, 5.0, 0.0]];
+    let (s, id) = ship(&drawn(Axis::Y, false, &[(-13.42, &s1), (16.31, &s2), (35.47, &s3), (98.43, &s4)]));
+    assert_eq!(state(&s, id), Some(FormState::Drawn));
+
+    // Add a room touching the y = 98.43 n-gon end cap and cut a window whose edge lies on a cap triangulation diagonal.
+    let room = r#"[{"op":"makeRoom","args":[{"starter":"box","size":[12,20,10],"frame":[1,0,0,0,0,1,0,88.43,0,0,1,0,0,0,0,1]},{"name":"Room 3"}]}]"#;
+    let s = after(&s, edits_of(room)).unwrap_or_else(|e| panic!("{}", e.message));
+    let rkey = s.companion().rooms.as_ref().unwrap().rooms.iter().next().unwrap().0.to_string();
+    let window = format!(
+        r#"[{{"op":"addRoomLink","args":[{{"kind":"window","from":"{rkey}","to":"outside","at":[1,0,0,1,0,0,-1,98.43,0,1,0,5,0,0,0,1],"outline":[{{"at":[-2,0]}},{{"at":[2,0]}},{{"at":[2,3]}},{{"at":[-2,3]}}]}}]}}]"#
+    );
+    let s = after(&s, edits_of(&window)).unwrap_or_else(|e| panic!("{}", e.message));
+    assert_eq!(state(&s, id), Some(FormState::Drawn));
+
+    // Verify interior group sides were recorded in Whole.joined, AND that legacy Whole records (joined == None) also restore the same groups.
+    let (lkey, link) = s.companion().rooms.as_ref().unwrap().links.iter().next().unwrap();
+    let mut made = made_of(link);
+    assert!(made.cuts[0].whole.iter().any(|w| w.joined.as_ref().is_some_and(|j| !j.is_empty())));
+    let fresh_whole = whole_of(&s, id).unwrap().unwrap();
+    made.cuts[0].whole.iter_mut().for_each(|w| w.joined = None);
+    let mut legacy_rooms = (**s.companion().rooms.as_ref().unwrap()).clone();
+    legacy_rooms.links.insert(lkey.clone(), Arc::new(with_made((**link).clone(), &made)));
+    let legacy_c = Arc::new(Companion { rooms: Some(Arc::new(legacy_rooms)), ..(**s.companion()).clone() });
+    let legacy_whole = whole_of(&State::new(s.design().clone(), legacy_c), id).unwrap().unwrap();
+    assert!(fresh_whole.groups.is_some() && legacy_whole.groups == fresh_whole.groups);
+
+    // Scaling the window lining in 3D keeps the form Drawn.
+    let lining = link.parts.iter().find(|p| p.job == crate::companion::OwnedJob::Lining).and_then(|p| p.part).unwrap();
+    let scaled = after(&s, edits_of(&format!(r#"[{{"op":"transformParts","args":[[{lining}],[1.5,0,0,-0.5,0,1,0,0,0,0,1.2,-1.3,0,0,0,1]]}}]"#))).unwrap();
+    assert_eq!(state(&scaled, id), Some(FormState::Drawn));
+
+    // Duplicating the form heals the window and keeps the duplicate Drawn.
+    let duped = after(&scaled, edits_of(&format!(r#"[{{"op":"duplicatePart","args":[{id},[1,0,0,30,0,1,0,0,0,0,1,0,0,0,0,1]]}}]"#))).unwrap();
+    let copy_id = added(&scaled, &duped)[0];
+    assert_eq!(state(&duped, copy_id), Some(FormState::Drawn));
+
+    // A manual knife cut across the n-gon end cap still triggers ByHand (never merged across exterior/knife edges).
+    let knifed = json(&scaled, id, r#"{"op":"knifeCut","args":[ID,{"lines":[{"points":[[-10,98.43,0],[2,98.43,14.9]],"along":[0,-1,0]}]}]}"#);
+    assert_eq!(state(&knifed, id), Some(FormState::ByHand));
+
+    // Moving a vertex by hand marks ByHand, and Redraw restores Drawn.
+    let moved = json(&scaled, id, r#"{"op":"moveElements","args":[ID,{"points":[[-10,98.43,0]]},[1,0,0,0,0,1,0,0,0,0,1,-0.5,0,0,0,1]]}"#);
+    assert_eq!(state(&moved, id), Some(FormState::ByHand));
+    let redrawn = then(&moved, "redraw", vec![n(id.0)]);
+    assert_eq!(state(&redrawn, id), Some(FormState::Drawn));
+}

@@ -21,9 +21,12 @@ use super::openings::{cut_part_faces, facets, healed, on_rim, straight_corners, 
 use super::outer::outer_set;
 use super::shape::straight_outline;
 use super::work::Work;
+use crate::build::hull::faces::{faces_of, rounding, same_paint, twice_area, Walk};
+use crate::build::hull::fold::FACE_FLAT_FT;
 use crate::build::hull::forms::end_link_for_hole;
-use crate::build::hull::kernel::{corner_of, Corner as MeshCorner};
+use crate::build::hull::kernel::{corner_of, Corner as MeshCorner, NO_GROUP};
 use crate::build::hull::regions::field_corner;
+use crate::build::hull::welded_view::welded_view;
 use crate::build::room_owned::{owned_states, OwnedState};
 use crate::build::rooms::list_mesh;
 use crate::companion::rooms::link_frame;
@@ -31,7 +34,7 @@ use crate::companion::{Companion, Corner, Gap, GapReason, OwnedJob, RoomLink, Ro
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
 use crate::geometry::rasterise::tri_normal;
-use crate::mesh::{Mesh, MeshBuilder};
+use crate::mesh::{Columns, Mesh, MeshBuilder};
 use crate::model::change::ChangeEvent;
 use crate::model::edit::{Made, State};
 use crate::model::mat4::{apply_point, apply_vector, invert_affine, multiply, translation, Mat4};
@@ -136,6 +139,126 @@ fn edge_bytes(e: &[Vec3; 2]) -> [u8; 48] {
     out
 }
 
+/// Triangle sides (`3 * local_tri + side`) of stored face `f` that shared a manifold edge with another stored face in
+/// the same explicit n-gon group before a cut.
+pub(super) fn joined_sides(m: &Arc<Mesh>, f: u32) -> Vec<u32> {
+    if m.groups.is_none() {
+        return vec![];
+    }
+    let v = welded_view(m);
+    let across = &faces_of(v).across;
+    let mut out = vec![];
+    for (local_t, t) in m.tris(f).enumerate() {
+        let g = v.m.tris[t as usize].group;
+        if g == NO_GROUP {
+            continue;
+        }
+        for k in 0..3 {
+            if let Some((j, _)) = across.at(t, k) {
+                let o = &v.m.tris[j as usize];
+                if o.group == g && o.face != f {
+                    out.push(local_t as u32 * 3 + k as u32);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Re-joins restored `Whole` faces with adjacent coplanar, `same_paint` faces across their recorded interior group edges
+/// (or across any shared manifold edge for legacy `Whole` records when the pre-close mesh had groups). Never merges across
+/// exterior edges when recorded interior-edge info is present.
+pub(super) fn rejoin_restored(mesh: Arc<Mesh>, had_groups: bool, restored: &[(u32, &Whole)]) -> Arc<Mesh> {
+    let needs_work = restored.iter().any(|(_, w)| match &w.joined {
+        Some(sides) => !sides.is_empty(),
+        None => had_groups,
+    });
+    if !needs_work {
+        return mesh;
+    }
+    let v = welded_view(&mesh);
+    let faces = faces_of(v);
+    let mut candidates: Vec<(u32, (u32, usize), u32, (u32, usize), bool)> = vec![];
+    for &(f, w) in restored {
+        let range = mesh.tris(f);
+        match &w.joined {
+            Some(sides) => {
+                for &side in sides {
+                    let i = range.start + side / 3;
+                    let k = (side % 3) as usize;
+                    if i >= range.end {
+                        continue;
+                    }
+                    let Some((j, l)) = faces.across.at(i, k) else { continue };
+                    let other = v.m.tris[j as usize].face;
+                    if other != f {
+                        candidates.push((f, (i, k), other, (j, l), true));
+                    }
+                }
+            }
+            None if had_groups => {
+                for i in range {
+                    for k in 0..3 {
+                        let Some((j, l)) = faces.across.at(i, k) else { continue };
+                        let other = v.m.tris[j as usize].face;
+                        if other != f {
+                            candidates.push((f, (i, k), other, (j, l), false));
+                        }
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+    if candidates.is_empty() {
+        return mesh;
+    }
+    let n_faces = mesh.faces() as usize;
+    let mut parent: Vec<u32> = (0..n_faces as u32).map(|f| mesh.group_of(f)).collect();
+    let mut members: Vec<Vec<u32>> = vec![vec![]; n_faces];
+    for f in 0..n_faces as u32 {
+        members[parent[f as usize] as usize].push(f);
+    }
+    let find = |parent: &mut [u32], mut x: u32| -> u32 {
+        while parent[x as usize] != x {
+            parent[x as usize] = parent[parent[x as usize] as usize];
+            x = parent[x as usize];
+        }
+        x
+    };
+    let mut walk = Walk::new(&v.m, &faces.across);
+    let mut changed = false;
+    for (f_a, s_a, f_b, s_b, allow_four) in candidates {
+        let ra = find(&mut parent, f_a);
+        let rb = find(&mut parent, f_b);
+        if ra == rb || !same_paint(&v.m, s_a, s_b) {
+            continue;
+        }
+        let mut tris: Vec<u32> = Vec::new();
+        for &f in members[ra as usize].iter().chain(&members[rb as usize]) {
+            tris.extend(mesh.tris(f));
+        }
+        let ours: HashSet<u32> = tris.iter().copied().collect();
+        let (loops, plane) = walk.outline(&tris, &|j| ours.contains(&j));
+        let four = allow_four && tris.len() == 2 && matches!(&loops[..], [l] if l.len() == 4);
+        let flat = plane.off <= FACE_FLAT_FT && tris.iter().all(|i| dot(&twice_area(&v.m, *i), &plane.n) >= -rounding(&v.m, *i));
+        if !(four || flat) {
+            continue;
+        }
+        let (keep, drop) = if ra < rb { (ra, rb) } else { (rb, ra) };
+        parent[drop as usize] = keep;
+        let moved = std::mem::take(&mut members[drop as usize]);
+        members[keep as usize].extend(moved);
+        changed = true;
+    }
+    if !changed {
+        return mesh;
+    }
+    let mut c = Columns::of(&mesh);
+    c.set_groups((0..n_faces as u32).map(|f| (f, find(&mut parent, f))));
+    c.finish(Some(&mesh))
+}
+
 /// Cuts an opening out of a mesh where it lies within `range` along its axis, and what closes it again. None when nothing is there.
 pub(super) fn cut_hole(m: &Arc<Mesh>, part: PartId, o: &Opening, range: &Vec2) -> Result<Option<(Arc<Mesh>, CutMade)>, SohError> {
     let Some((faces, rim, lined)) = cut_part_faces(m, o, range)? else { return Ok(None) };
@@ -150,6 +273,7 @@ pub(super) fn cut_hole(m: &Arc<Mesh>, part: PartId, o: &Opening, range: &Vec2) -
             edges: m.face_edges(f).iter().map(|e| edge_ends(e).map(|p| apply_point(&inv, &p))).collect(),
             left: 0.0,
             looks: Some(Looks { attr: m.attr(f).to_vec(), corners: corners.iter().map(|c| (apply_vector(&inv, &c.normal), c.uv, c.extra.clone())).collect() }),
+            joined: Some(joined_sides(m, f)),
         });
     }
     let flats: Vec<Flat> = whole.iter().map(|w| Flat::new(&w.corners.iter().map(|p| apply_point(&o.at, p)).collect::<Vec<_>>())).collect();
@@ -203,6 +327,7 @@ pub(super) fn closed(m: &Arc<Mesh>, cut: &CutMade) -> Result<Option<Arc<Mesh>>, 
         order.insert((cut.whole[i].nth as usize).min(order.len()), (0, 0, i));
     }
     let mut out = MeshBuilder::new(m.corners_len() / 3, order.len());
+    let mut restored: Vec<(u32, &Whole)> = vec![];
     for (_, kept, i) in order {
         if kept == 1 {
             out.copy_face(m, i as u32);
@@ -227,8 +352,9 @@ pub(super) fn closed(m: &Arc<Mesh>, cut: &CutMade) -> Result<Option<Arc<Mesh>>, 
         for (k, p) in l.iter().enumerate() {
             out.pieces_in(if k == 0 { f..f + 1 } else { f + 1..f + 1 }, m, *p);
         }
+        restored.push((f, w));
     }
-    Ok(Some(out.finish(Some(m))))
+    Ok(Some(rejoin_restored(out.finish(Some(m)), m.groups.is_some(), &restored)))
 }
 
 /// A corner of a face as it was before the cut, in the ship.

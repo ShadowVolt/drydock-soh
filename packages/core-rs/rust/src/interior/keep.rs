@@ -66,6 +66,9 @@ pub struct Whole {
     pub left: f64,
     /// How it looked: what its pieces can't always tell, and nothing can when none is left.
     pub looks: Option<Looks>,
+    /// Triangle sides (`3 * local_tri + side`) that were interior to this face's explicit n-gon group before the cut.
+    /// `None` for legacy records written before this field existed.
+    pub joined: Option<Vec<u32>>,
 }
 
 /// A face's attributes, and each corner's normal (in the hole's frame), texture place and trailer.
@@ -209,7 +212,12 @@ pub(super) fn read_whole(m: &Map) -> Option<Whole> {
         }
     };
     let nth = is_int(m.get("nth"), 0.0, f64::from(u32::MAX))? as u32;
-    Some(Whole { nth, corners, edges, left: number(m.get("left"))?, looks })
+    let joined = m.get("joined").and_then(|v| {
+        let l = numbers(Some(v))?;
+        let max = corners.len() as f64;
+        l.iter().all(|x| *x >= 0.0 && *x < max && x.fract() == 0.0).then(|| l.iter().map(|x| *x as u32).collect())
+    });
+    Some(Whole { nth, corners, edges, left: number(m.get("left"))?, looks, joined })
 }
 
 pub(super) fn whole_value(f: &Whole) -> Value {
@@ -224,6 +232,7 @@ pub(super) fn whole_value(f: &Whole) -> Value {
         ("attr", f.looks.as_ref().map(|l| list(&l.attr))),
         ("on", f.looks.as_ref().map(on)),
         ("trails", f.looks.as_ref().filter(|l| !plain(l)).map(|l| Value::List(l.corners.iter().map(|c| list(&c.2)).collect()))),
+        ("joined", f.joined.as_ref().map(|l| num_list(&l.iter().map(|x| f64::from(*x)).collect::<Vec<_>>()))),
     ])
 }
 

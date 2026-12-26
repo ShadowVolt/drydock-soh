@@ -3,7 +3,7 @@
 //! hulls for rooms set to 'cut'. Stored in `RoomRecord.extra` under `'atHull'` and `'hullCuts'` so older versions preserve them
 //! untouched.
 
-use super::cuts::close_link_holes;
+use super::cuts::{close_link_holes, joined_sides, rejoin_restored};
 use super::extent::{meets, part_bounds};
 use super::keep::{read_whole, whole_value, Looks, Whole};
 use super::runs::run_shells;
@@ -223,7 +223,7 @@ fn face_sig(m: &Mesh, f: u32) -> FaceSig {
     FaceSig { mid, nrm, area: total_area }
 }
 
-fn record_cut(part: PartId, before: &Mesh, after: &Mesh) -> RoomHullCut {
+fn record_cut(part: PartId, before: &Arc<Mesh>, after: &Mesh) -> RoomHullCut {
     let mut after_map: HashMap<(Vec<u64>, Vec<u8>), Vec<u32>> = HashMap::new();
     for g in 0..after.faces() {
         after_map.entry(face_bits(after, g)).or_default().push(g);
@@ -242,6 +242,7 @@ fn record_cut(part: PartId, before: &Mesh, after: &Mesh) -> RoomHullCut {
                 edges: before.face_edges(f).iter().map(edge_ends).collect(),
                 left: 0.0,
                 looks: Some(Looks { attr: before.attr(f).to_vec(), corners: corners.iter().map(|c| (c.normal, c.uv, c.extra.clone())).collect() }),
+                joined: Some(joined_sides(before, f)),
             });
         }
     }
@@ -284,6 +285,7 @@ pub fn heal_room_cut(m: &Arc<Mesh>, cut: &RoomHullCut) -> Option<Arc<Mesh>> {
         order.insert(pos, Item::Restored(w));
     }
     let mut out = MeshBuilder::new(m.corners_len() / 3, order.len());
+    let mut restored: Vec<(u32, &Whole)> = vec![];
     for item in order {
         match item {
             Item::Kept(f) => {
@@ -297,11 +299,12 @@ pub fn heal_room_cut(m: &Arc<Mesh>, cut: &RoomHullCut) -> Option<Arc<Mesh>> {
                 }
                 let n = w.corners.len() / 3;
                 let edges: Vec<[u8; 48]> = w.edges.iter().map(edge_bytes).collect();
-                out.face(n.min(3) as u8, &looks.attr, &edges, None);
+                let f = out.face(n.min(3) as u8, &looks.attr, &edges, None);
+                restored.push((f, w));
             }
         }
     }
-    Some(out.finish(Some(m)))
+    Some(rejoin_restored(out.finish(Some(m)), m.groups.is_some(), &restored))
 }
 
 /// Closes all room hull cuts in `part` on mesh `m` (without mutating `w`), in reverse room-key order (LIFO).

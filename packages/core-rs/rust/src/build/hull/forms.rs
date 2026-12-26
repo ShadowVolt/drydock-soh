@@ -18,7 +18,9 @@ use super::edits::{check_grown, editable_part, made, replaced_moving, HullPartOp
 use super::form_ways::{in_old_looks, Looks, Ways};
 use super::frames::{axis_frames, on_frame};
 use super::elements::topology;
-use super::kernel::{signed_volume, TriGrid};
+use super::faces::is_inner;
+use super::kernel::{signed_volume, TriGrid, NO_GROUP};
+use super::welded_view::welded_view;
 use super::loft::{section_loft, LoftCaps, LoftCommonMatch, LoftForm, SectionLoftSpec};
 use super::profiles::{match_counts, profile_of, ProfileSpec};
 use super::rings::{build, build_like, clear_build, form_mesh, Built, FaceOf, Skin};
@@ -584,10 +586,20 @@ pub fn form_state(d: &Arc<Design>, c: &Arc<Companion>, part: PartId) -> Result<O
 /// Whether every edge that the user sees on `m` lies along those of one of these: a line that was cut into it by hand moves nothing, and would be gone with the next
 /// change of the sections all the same.
 fn edges_known(m: &Arc<Mesh>, of: &[&Arc<Mesh>]) -> bool {
-    let all: Vec<[Vec3; 2]> = of.iter().flat_map(|m| {
-        let t = topology(m);
-        t.edges.iter().map(|e| e.map(|p| t.points[p as usize])).collect::<Vec<_>>()
-    }).collect();
+    let all: Vec<[Vec3; 2]> = of
+        .iter()
+        .flat_map(|m| {
+            let v = welded_view(m);
+            // Hide internal diagonals of explicit n-gon groups and stored quads/polygons, but keep edges between
+            // separate loose triangles: opportunistic quad_pairs depends on paint, which unpainted reference meshes lack.
+            let numbers: Vec<u32> = v.m.tris.iter().map(|t| if t.group != NO_GROUP { t.group } else { t.face }).collect();
+            v.uses
+                .iter()
+                .filter(|(e, users)| !is_inner(&v.m, &numbers, **e, users))
+                .map(|((a, b), _)| [v.m.pos[*a as usize], v.m.pos[*b as usize]])
+                .collect::<Vec<_>>()
+        })
+        .collect();
     let grid = TriGrid::new(&all.iter().map(|[a, b]| [*a, *b, *b]).collect::<Vec<_>>());
     let on = |p: &Vec3| {
         let near = grid.near(&p.map(|x| x - SAME_FT), &p.map(|x| x + SAME_FT));
