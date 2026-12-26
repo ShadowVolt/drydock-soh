@@ -7,7 +7,7 @@ import {
 } from '@drydock-soh/core/api';
 import type { Pair } from '../questions';
 import type { ToolDef } from '../tool';
-import { add, applied, axis, cornersOf, cross, doorway, dot, facing, facingDeg, facingWalls, frameOf, inverse, level, nearestWall, placeOf, runLength, sharedWall, sub, upright, wallsOf, within } from './room-shapes';
+import { add, applied, axis, cornersOf, cross, doorway, dot, facing, facingDeg, facingWalls, frameOf, inverse, level, nearestWall, placeOf, runLength, sharedWall, sub, unit, upright, wallsOf, within } from './room-shapes';
 import { at3, BULGE, calledOf, CORNERS, freeName, keptRoom, KIND_WORDS, linkNamed, linkWords, listed, madeIn, num, OWN_PICTURES, FLAT_COLOR, pairOf, plural, point, POINT, recordsOf, refuse, REPLACE_WALKED, ROOM, roomsOf, roomStep, roomTool, walkedToo, type KeptRoom } from './room-tool';
 
 const JOINT = { type: 'string', required: true, description: 'the joint\'s key, such as "link-4", or its two rooms, "Galley - Hall"' } as const;
@@ -412,15 +412,36 @@ const addEntrance = roomTool(
     const room = v.room === undefined ? null : keptRoom(tool, pair, v.room);
     const up: Vec3 = room ? upOf(pair, room.key) : [0, 0, 1];
     const wall = v.facing || !room ? null : nearestWall(wallsOf(pair, room.key), at3(v.at));
-    const into = v.facing ? level(at3(v.facing), up) : wall && back(wall.wall.out);
-    if (!into) return refuse(tool, v.facing ? 'facing points straight up or down there.' : 'say which way is into the ship: facing.');
+    let axisY: Vec3;
+    let axisZ: Vec3;
+    if (v.facing) {
+      const dir = unit(at3(v.facing));
+      if (!dir) return refuse(tool, 'facing must not be zero.');
+      const horiz = level(dir, up);
+      if (horiz && Math.abs(dot(dir, up)) <= 0.9) {
+        axisY = up;
+        axisZ = horiz;
+      } else {
+        // Ventral/dorsal floor or ceiling entrance: build a horizontal opening frame using the room's forward axis as local y.
+        const fwd: Vec3 = room ? axis(roomOf(pair, room.key).frame, 1) : [0, 1, 0];
+        axisZ = dir;
+        axisY = level(fwd, axisZ) ?? level([0, 1, 0], axisZ) ?? level([1, 0, 0], axisZ)!;
+      }
+    } else {
+      const into = wall && level(back(wall.wall.out), up);
+      if (!into) return refuse(tool, 'say which way is into the ship: facing.');
+      axisY = up;
+      axisZ = into;
+    }
+    const axisX = cross(axisY, axisZ);
     const outline = v.outline ? cornersOf(v.outline) : doorway(DOOR_PLAY_SIZES.hatch.widthFt, DOOR_PLAY_SIZES.hatch.heightFt);
     const box = boxOf(outline);
-    const at = upright(at3(v.at), into, up);
+    const origin = at3(v.at);
+    const at = frameOf(axisX, axisY, axisZ, origin);
     const where = `${num(box.width)} by ${num(box.height)} ft at ${point(placeOf(at))}`;
     if (v.mark_only) {
       // A mark is kept by its middle and its size.
-      return roomStep(s, tool, 'Add placeholder', [markEntrance(room?.key ?? null, upright(add(at3(v.at), up, box.low + box.height / 2), into, up), [box.width, box.height])], (after, before) => `Marked an entrance${room ? ` to ${room.row.name}` : ''}, ${madeIn('links', before.companion, after.companion)[0]}, ${where}. add_entrance with this link and a way_down builds it.`);
+      return roomStep(s, tool, 'Add placeholder', [markEntrance(room?.key ?? null, frameOf(axisX, axisY, axisZ, add(origin, axisY, box.low + box.height / 2)), [box.width, box.height])], (after, before) => `Marked an entrance${room ? ` to ${room.row.name}` : ''}, ${madeIn('links', before.companion, after.companion)[0]}, ${where}. add_entrance with this link and a way_down builds it.`);
     }
     return roomStep(s, tool, 'Build entrance', [addEntranceEdit({ room: room!.key, at, outline }, down)], (after, before) => `Built an entrance to ${room!.row.name}, ${madeIn('links', before.companion, after.companion)[0]}, ${where}, way down: ${down.by}${v.hangar === undefined ? '' : `, a hangar door for ships${v.hangar === 'ships' ? '' : ' and vehicles'}`}.`);
   },

@@ -243,7 +243,7 @@ pub fn solid_faces(p: &Arc<Part>, s: &DesignState, ship: bool, doors: &DoorsShow
             };
             if ship || own.is_some() { ship_state_faces(p, st, shown_door_state) } else { state_faces(p, Some(st)) }
         }
-        LANDING_GEAR if ship => ship_state_faces(p, gear_state_in(p, s)?, shown_gear_state),
+        LANDING_GEAR if ship || s.gear != GearIs::Stored => ship_state_faces(p, gear_state_in(p, s)?, shown_gear_state),
         LANDING_GEAR => state_faces(p, Some(gear_state_in(p, s)?)),
         LIFT_PART => return Ok(state_faces(p, Some(LIFT_CAR)).map(|m| in_ship(p, m))),
         // The designer builds a turret's own pass apart from its Base and Gun (OpenShoresMain@1c4a45c
