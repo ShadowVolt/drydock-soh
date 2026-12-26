@@ -219,7 +219,7 @@ fn canopy_solid(d: &Design, window: PartId) -> Option<Arc<Mesh>> {
 }
 
 /// Applies glass opacity to every face of `m`. When `explicit` is `None`, leaves faces that are already transparent alone.
-fn apply_glass_opacity(m: &Arc<Mesh>, explicit: Option<f64>) -> Result<Arc<Mesh>, SohError> {
+pub(crate) fn apply_glass_opacity(m: &Arc<Mesh>, explicit: Option<f64>) -> Result<Arc<Mesh>, SohError> {
     let target = explicit.unwrap_or(WINDOW_OPACITY) as f32;
     let mut updates: Vec<(u32, Vec<u8>)> = vec![];
     for f in 0..m.faces() {
@@ -834,8 +834,18 @@ impl Op for MakeWindowFromPart {
         let new_opts = NewPartOptions { group: (!group.is_empty()).then_some(group.clone()), ..NewPartOptions::default() };
         let built = new_part(w.design(), &TypeOrName::Type(f64::from(WINDOW)), &PartGeometry::Faces { faces: glass_faces.clone() }, None, &new_opts)?;
 
+        let old_form = crate::companion::drawings::drawing_of(w.companion(), self.part).and_then(|d| match d.here() {
+            crate::companion::drawings::Drawing::Form(f) => Some(f),
+            _ => None,
+        });
+
         let window_id = if keep_source {
-            w.add(&built)?
+            let id = w.add(&built)?;
+            if let Some(form) = old_form {
+                let with_form = crate::companion::drawings::with_drawing(w.companion(), id, Some(crate::companion::drawings::Drawing::Form(form)))?;
+                w.change_companion(|c| *c = (*with_form).clone());
+            }
+            id
         } else {
             let mut replaced = built.with_body(built.body.clone());
             replaced.id = self.part;
@@ -844,15 +854,21 @@ impl Op for MakeWindowFromPart {
             }
             let next_design = replace_parts(w.design(), &[Arc::new(replaced)]);
             w.after(next_design, &ChangeEvent::parts(vec![], vec![], vec![self.part]))?;
-            // Clear any Form/Body drawing, live symmetry, or linked-copy entry so the converted Window isn't treated as a Form/Body.
+            // Preserve Drawing::Form (so lofted canopies stay editable in Loft) and live symmetry;
+            // clear Body drawings and linked-copy entries.
             let gone: crate::companion::drop::Ids = [self.part].into();
             let cleared = crate::companion::drawings::drop_drawings(w.companion(), &gone);
-            let cleared = crate::companion::drawings::with_drawing(&cleared, self.part, None)?;
+            let cleared = crate::companion::drawings::with_drawing(
+                &cleared,
+                self.part,
+                old_form.map(crate::companion::drawings::Drawing::Form),
+            )?;
             w.change_companion(|c| {
+                let kept_sym = c.symmetry.get(&self.part).copied();
                 *c = (*cleared).clone();
-                if c.symmetry.contains_key(&self.part) {
+                if let Some(s) = kept_sym {
                     let mut sym = (*c.symmetry).clone();
-                    sym.remove(&self.part);
+                    sym.insert(self.part, s);
                     c.symmetry = Arc::new(sym);
                 }
                 c.links = crate::companion::drop::unlink_parts(&c.links, &gone);

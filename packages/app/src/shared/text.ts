@@ -2894,6 +2894,8 @@ const BASE = {
         clearCuts: 'Clear Cuts',
         clearCutsTip: 'Removes every recorded cut from this form.',
         clearCutsStep: 'Clear Cuts',
+        makeWindow: 'Make Window',
+        makeWindowTip: 'Turns this lofted form into a translucent 3D canopy window while keeping its cross-sections editable in Loft.',
       },
       /** The 3D view while a form is new. */
       view: {
@@ -6858,6 +6860,7 @@ const BASE = {
       },
       door: 'Door', plainDoor: 'Plain', doorProp: 'Door prop', pickedDoor: 'Selected part', pickedTip: 'Click a door that is in the ship already, or the parts that should become one.',
       window: 'Window', wallWindow: 'On wall', fromShape: 'From shape', fromShapeTip: '3D window from a hull or mesh', needsShape: 'Select a hull or mesh part.', useWindow: 'Make Window',
+      loftCanopy: 'Loft New Canopy', loftCanopyTip: 'Creates a new lofted canopy window and opens its cross-sections in Loft.',
       canopyOpacity: 'Opacity', canopyCutHull: 'Cut hull', canopyKeepSource: 'Keep original', canopyRoom: 'Room', canopyRoomNone: 'None',
       needsPicked: 'Click a door, or the parts of its leaf, first.', useIt: 'Use as Door', prop: 'Prop', noDoorProps: 'The prop library has no doors in it.',
       shape: 'Shape', shapes: { square: 'Straight', arched: 'Rounded top', round: 'Round' },

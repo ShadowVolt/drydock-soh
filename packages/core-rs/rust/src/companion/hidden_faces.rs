@@ -17,7 +17,7 @@ use crate::build::hull::welded_view::welded_view;
 use crate::companion::{Companion, IdMap};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
-use crate::format::part_types::{HULL, MESH};
+use crate::format::part_types::{HULL, MESH, WINDOW};
 use crate::format::parts::PartId;
 use crate::geometry::rasterise::FUZZ;
 use crate::js::map::{JsMap, JsSet};
@@ -163,7 +163,7 @@ pub fn drop_stale_hidden_faces(c: &Arc<Companion>, d: &Arc<Design>, parts: &JsSe
 
 /// hideFaces: adds `faces` (each a face of part `part` as its corners) to the part's hidden faces, leaving out those already there.
 pub fn hide_faces(c: &Arc<Companion>, d: &Arc<Design>, part: PartId, faces: &[Vec<Vec3>]) -> Result<Arc<Companion>, SohError> {
-    let p = d.parts.held(part).filter(|p| matches!(p.ty, HULL | MESH)).ok_or_else(|| SohError::new(format!("there is no Hull or Mesh part {part} to hide faces of")))?;
+    let p = d.parts.held(part).filter(|p| matches!(p.ty, HULL | MESH | WINDOW)).ok_or_else(|| SohError::new(format!("there is no Hull, Mesh, or Window part {part} to hide faces of")))?;
     if let Some(bad) = matched(own_faces(p), faces).iter().position(|x| !x) {
         return Err(SohError::new(format!("face {bad} given isn't a face of part {part}: its corners match none of the part's faces")));
     }

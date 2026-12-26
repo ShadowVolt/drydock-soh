@@ -11,7 +11,7 @@ import type { RoomRef } from './types/interior';
 
 export interface NewFormOptions {
   /** 'Hull' when left out. */
-  readonly type?: 'Hull' | 'Mesh';
+  readonly type?: 'Hull' | 'Mesh' | 'Window';
   readonly group?: string;
   /** A linked mirrored copy across the ship's middle, which follows every change. */
   readonly bothSides?: boolean;
@@ -84,7 +84,7 @@ export const FORM_DOCS: Readonly<Record<FormOp, EditDoc>> = {
     summary: 'Makes a hull form from drawn sections that stay open to change. addSectionLoft along an axis does so from profiles.',
     params: {
       shape: SHAPE,
-      opts: object({ type: { enum: ['Hull', 'Mesh'], description: "the new part's type; 'Hull' by default" }, group: { type: 'string', description: "the new part's group" }, bothSides: flag('a linked mirrored copy on the other side of the ship'), flatColor: flag('one flat color with no texture, which takes no slot') }, 'options', ['type', 'group', 'bothSides', 'flatColor']),
+      opts: object({ type: { enum: ['Hull', 'Mesh', 'Window'], description: "the new part's type; 'Hull' by default" }, group: { type: 'string', description: "the new part's group" }, bothSides: flag('a linked mirrored copy on the other side of the ship'), flatColor: flag('one flat color with no texture, which takes no slot') }, 'options', ['type', 'group', 'bothSides', 'flatColor']),
     },
   },
   setForm: {
