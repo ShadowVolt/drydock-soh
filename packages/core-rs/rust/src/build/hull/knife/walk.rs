@@ -13,7 +13,10 @@ use crate::build::hull::welded_view::WeldedView;
 use crate::build::shapes::MIN_EDGE_FT;
 use crate::format::errors::SohError;
 use crate::geometry::rasterise::{tri_collapsed, FUZZ};
-use crate::vec3::{add, clamp01, cross, cross2, distance, distance2_to_segment, dot, length, lerp_weighted, scale, sub, Vec2, Vec3};
+use crate::geometry::ray_index::RayIndex;
+use crate::mesh::Mesh;
+use crate::vec3::{add, add_scaled, box_of, clamp01, cross, cross2, distance, distance2_to_segment, dot, length, lerp_weighted, scale, sub, Vec2, Vec3};
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -52,6 +55,64 @@ impl KnifeView {
         let ray = self.ray(p);
         -dot(out, &ray) > EDGE_ON * length(&ray)
     }
+}
+
+/// Projects any line with `project == true` onto `faces` along its view ray before walking.
+/// Returns a borrowed slice without allocating when no line requests projection.
+pub(super) fn project_lines<'a>(faces: &Mesh, lines: &'a [KnifeLine], what: &str) -> Result<Cow<'a, [KnifeLine]>, SohError> {
+    if !lines.iter().any(|l| l.project) {
+        return Ok(Cow::Borrowed(lines));
+    }
+    let Some(bounds) = box_of(faces.shape.pos.view().iter()) else {
+        return Err(SohError::new(format!("{what}: the part has no faces to project onto")));
+    };
+    let corners = [
+        [bounds.min[0], bounds.min[1], bounds.min[2]],
+        [bounds.max[0], bounds.min[1], bounds.min[2]],
+        [bounds.min[0], bounds.max[1], bounds.min[2]],
+        [bounds.max[0], bounds.max[1], bounds.min[2]],
+        [bounds.min[0], bounds.min[1], bounds.max[2]],
+        [bounds.max[0], bounds.min[1], bounds.max[2]],
+        [bounds.min[0], bounds.max[1], bounds.max[2]],
+        [bounds.max[0], bounds.max[1], bounds.max[2]],
+    ];
+    let index = RayIndex::from_mesh(faces);
+    let mut out = Vec::with_capacity(lines.len());
+    for (i, l) in lines.iter().enumerate() {
+        if !l.project {
+            out.push(l.clone());
+            continue;
+        }
+        let mut points = Vec::with_capacity(l.points.len());
+        for (k, p) in l.points.iter().enumerate() {
+            let (origin, udir) = match l.from {
+                KnifeView::Along(d) => {
+                    let dl = length(&d);
+                    if !(dl > 0.0) || !dl.is_finite() {
+                        return Err(SohError::new(format!("{what}: line {i} has an invalid view direction")));
+                    }
+                    let udir = [d[0] / dl, d[1] / dl, d[2] / dl];
+                    let min_t = corners.iter().map(|c| dot(&sub(c, p), &udir)).fold(f64::INFINITY, f64::min);
+                    (add_scaled(p, &udir, min_t - 10.0), udir)
+                }
+                KnifeView::Eye(eye) => {
+                    let d = sub(p, &eye);
+                    let dl = length(&d);
+                    if !(dl > 1e-12) || !dl.is_finite() {
+                        return Err(SohError::new(format!("{what}: point {k} of line {i}, at {}, is at the eye and can't be projected", point_text(p))));
+                    }
+                    (eye, [d[0] / dl, d[1] / dl, d[2] / dl])
+                }
+            };
+            let hit = index
+                .cast_ray(origin, udir, f64::INFINITY, true)
+                .or_else(|| index.cast_ray(origin, udir, f64::INFINITY, false))
+                .ok_or_else(|| SohError::new(format!("{what}: point {k} of line {i}, at {}, misses the part when projected along this view", point_text(p))))?;
+            points.push(hit.point);
+        }
+        out.push(KnifeLine { points, from: l.from, project: false });
+    }
+    Ok(Cow::Owned(out))
 }
 
 /// What a line is walked over and a face is cut by: a flat face, or one triangle of a bent one.

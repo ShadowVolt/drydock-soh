@@ -370,6 +370,211 @@ pub struct SurfaceHit {
 }
 
 /// Casts `rays` against `m`, returning the nearest hit for each ray or None when it misses.
-pub fn sample_surface(_m: &Mesh, rays: &[SurfaceRay]) -> Vec<Option<SurfaceHit>> {
-    vec![None; rays.len()]
+pub fn sample_surface(m: &Mesh, rays: &[SurfaceRay]) -> Vec<Option<SurfaceHit>> {
+    if rays.is_empty() {
+        return vec![];
+    }
+    let index = RayIndex::from_mesh(m);
+    rays.iter().map(|r| index.cast_ray(r.origin, r.dir, f64::INFINITY, false)).collect()
+}
+
+/// Exact Möller-Trumbore ray-triangle intersection for triangle `i` in `tris`.
+/// Returns `(t, outward_unit_normal)` when the ray `(origin, unit_dir)` meets the triangle at `0.0 <= t <= limit`.
+/// When `front_only` is true, only accepts hits meeting the outward side (`dot(normal, dir) < -EDGE_ON`).
+fn exact_triangle_hit(tris: &[f64], i: usize, (origin, dir): &Line, limit: f64, front_only: bool) -> Option<(f64, Vec3)> {
+    const BARY_EPS: f64 = 1e-9;
+    const EDGE_ON: f64 = 1e-6;
+    let s = &tris[i * 9..i * 9 + 9];
+    let (a, b, c) = ([s[0], s[1], s[2]], [s[3], s[4], s[5]], [s[6], s[7], s[8]]);
+    let e1 = sub(&b, &a);
+    let e2 = sub(&c, &a);
+    // SoH triangles are stored clockwise seen from outside, so (c - a) × (b - a) points outward.
+    let raw_n = cross(&e2, &e1);
+    let n_len = length(&raw_n);
+    if !(n_len > 1e-12) || !n_len.is_finite() {
+        return None;
+    }
+    let pvec = cross(dir, &e2);
+    // det = e1 · (dir × e2) = dir · (e2 × e1) = dir · raw_n
+    let det = dot(&e1, &pvec);
+    if front_only {
+        if !(-det > EDGE_ON * n_len) {
+            return None;
+        }
+    } else if !(det.abs() > 1e-12 * n_len) {
+        return None;
+    }
+    let inv_det = 1.0 / det;
+    let tvec = sub(origin, &a);
+    let u = dot(&tvec, &pvec) * inv_det;
+    if u < -BARY_EPS || u > 1.0 + BARY_EPS {
+        return None;
+    }
+    let qvec = cross(&tvec, &e1);
+    let v = dot(dir, &qvec) * inv_det;
+    if v < -BARY_EPS || u + v > 1.0 + BARY_EPS {
+        return None;
+    }
+    let t = dot(&e2, &qvec) * inv_det;
+    if !t.is_finite() || !(t >= 0.0 && t <= limit) {
+        return None;
+    }
+    let normal = [raw_n[0] / n_len + 0.0, raw_n[1] / n_len + 0.0, raw_n[2] / n_len + 0.0];
+    Some((t + 0.0, normal))
+}
+
+impl RayIndex {
+    /// Builds an SAH BVH over all non-degenerate triangles of `m`, storing each triangle's face index in `owner`.
+    pub fn from_mesh(m: &Mesh) -> RayIndex {
+        let tri_count = m.corners_len() / 3;
+        let mut tris = Vec::with_capacity(tri_count * 9);
+        let mut owner = Vec::with_capacity(tri_count);
+        let view = m.shape.pos.view();
+        for f in 0..m.faces() {
+            for t in m.tris(f) {
+                let [a, b, c] = view.tri(t).map(|p| *p);
+                let raw_n = cross(&sub(&c, &a), &sub(&b, &a));
+                let n_len = length(&raw_n);
+                if n_len > 1e-12 && n_len.is_finite() {
+                    tris.extend_from_slice(&a);
+                    tris.extend_from_slice(&b);
+                    tris.extend_from_slice(&c);
+                    owner.push(f as i32);
+                }
+            }
+        }
+        build_ray_index(&tris, &owner)
+    }
+
+    /// Casts one ray `(origin, dir)` up to `limit` feet, returning the closest hit.
+    /// When `front_only` is true, only front-facing hits (`dot(normal, dir) < 0`) are accepted.
+    pub fn cast_ray(&self, origin: Vec3, dir: Vec3, limit: f64, front_only: bool) -> Option<SurfaceHit> {
+        if !origin.iter().all(|x| x.is_finite()) || !dir.iter().all(|x| x.is_finite()) || !(limit >= 0.0) {
+            return None;
+        }
+        let d_len = length(&dir);
+        if !(d_len > 0.0) || !d_len.is_finite() {
+            return None;
+        }
+        let udir = [dir[0] / d_len, dir[1] / d_len, dir[2] / d_len];
+        let line = (origin, udir);
+        let (nodes, links) = (&self.nodes[..], &self.links[..]);
+        if nodes.is_empty() {
+            return None;
+        }
+        let first = nodes.len() / 6 * 2;
+        let mut best = limit;
+        let mut hit: Option<(usize, Vec3)> = None;
+        let mut stack = [(0usize, 0.0); 128];
+        let mut top = 0;
+        if let Some(near) = box_entry(nodes, 0, &line, best) {
+            stack[0] = (0, near);
+            top = 1;
+        }
+        while top > 0 {
+            top -= 1;
+            let (mut k, near) = stack[top];
+            if near > best {
+                continue;
+            }
+            loop {
+                let (a, b) = (links[k * 2], links[k * 2 + 1]);
+                if a < 0 {
+                    let from = first + !a as usize;
+                    for i in &links[from..from + b as usize] {
+                        let i = *i as usize;
+                        if let Some((t, normal)) = exact_triangle_hit(&self.tris, i, &line, best, front_only) {
+                            if t < best || hit.is_none() || (t == best && hit.is_some_and(|(h, _)| i < h)) {
+                                best = t;
+                                hit = Some((i, normal));
+                            }
+                        }
+                    }
+                    break;
+                }
+                let (a, b) = (a as usize, b as usize);
+                match (box_entry(nodes, a, &line, best), box_entry(nodes, b, &line, best)) {
+                    (None, None) => break,
+                    (Some(_), None) => k = a,
+                    (None, Some(_)) => k = b,
+                    (Some(na), Some(nb)) => {
+                        let (now, later) = if na <= nb { (a, (b, nb)) } else { (b, (a, na)) };
+                        stack[top] = later;
+                        top += 1;
+                        k = now;
+                    }
+                }
+            }
+        }
+        hit.map(|(i, normal)| SurfaceHit {
+            point: [origin[0] + udir[0] * best + 0.0, origin[1] + udir[1] * best + 0.0, origin[2] + udir[2] * best + 0.0],
+            normal,
+            face: self.owner[i] as u32,
+            distance: best,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::hull::loft::{section_loft, LoftCommon, LoftForm, LoftSection, SectionLoftSpec};
+    use crate::build::hull::profiles::{ProfileSpec, ProfileSpecEllipse};
+    use crate::companion::Axis;
+
+    fn curved_loft() -> std::sync::Arc<Mesh> {
+        let ellipse = |w: f64, h: f64| ProfileSpec::Ellipse { ellipse: ProfileSpecEllipse { width: w, height: h, segments: Some(24.0) } };
+        section_loft(&SectionLoftSpec {
+            common: LoftCommon::default(),
+            form: LoftForm::Axis {
+                axis: Axis::Y,
+                sections: vec![
+                    LoftSection { profile: ellipse(4.0, 2.0), at: -6.0 },
+                    LoftSection { profile: ellipse(10.0, 4.0), at: 0.0 },
+                    LoftSection { profile: ellipse(4.0, 2.0), at: 6.0 },
+                ],
+            },
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn sample_surface_hits_curved_loft_with_outward_normals() {
+        let m = curved_loft();
+        let rays = vec![
+            // Straight down onto the dorsal crown at (0, 0): ellipse height 4 -> z = +2.
+            SurfaceRay { origin: [0.0, 0.0, 10.0], dir: [0.0, 0.0, -2.0] },
+            // Straight up onto the ventral keel at (0, 0): z = -2.
+            SurfaceRay { origin: [0.0, 0.0, -10.0], dir: [0.0, 0.0, 1.0] },
+            // Off-center dorsal hit where the loft slopes outward in +x and +z.
+            SurfaceRay { origin: [2.5, 0.0, 10.0], dir: [0.0, 0.0, -1.0] },
+            // Complete miss far outside the hull.
+            SurfaceRay { origin: [50.0, 0.0, 10.0], dir: [0.0, 0.0, -1.0] },
+            // Invalid zero direction -> None.
+            SurfaceRay { origin: [0.0, 0.0, 10.0], dir: [0.0, 0.0, 0.0] },
+            // Non-finite direction -> None.
+            SurfaceRay { origin: [0.0, 0.0, 10.0], dir: [f64::NAN, 0.0, -1.0] },
+        ];
+        let hits = sample_surface(&m, &rays);
+        assert_eq!(hits.len(), 6);
+
+        let top = hits[0].expect("dorsal crown ray should hit");
+        assert!((top.point[2] - 2.0).abs() < 0.05, "top point {:?}", top.point);
+        assert!(top.normal[2] > 0.9, "top outward normal {:?}", top.normal);
+        assert!((length(&top.normal) - 1.0).abs() < 1e-9);
+        assert!((top.distance - (10.0 - top.point[2])).abs() < 1e-6);
+        assert!(top.face < m.faces());
+
+        let bottom = hits[1].expect("ventral ray should hit");
+        assert!((bottom.point[2] + 2.0).abs() < 0.05, "bottom point {:?}", bottom.point);
+        assert!(bottom.normal[2] < -0.9, "bottom outward normal {:?}", bottom.normal);
+
+        let slope = hits[2].expect("off-center dorsal ray should hit");
+        assert!(slope.point[2] > 1.0 && slope.point[2] < 2.0, "slope point {:?}", slope.point);
+        assert!(slope.normal[0] > 0.1 && slope.normal[2] > 0.5, "slope outward normal {:?}", slope.normal);
+
+        assert!(hits[3].is_none());
+        assert!(hits[4].is_none());
+        assert!(hits[5].is_none());
+    }
 }
