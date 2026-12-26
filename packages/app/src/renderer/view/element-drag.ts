@@ -146,7 +146,7 @@ export class ElementDrag {
     }
     const groups = islands && islandGroups(islands, s, flip);
     if (groups) return { preview, folds, way: islandWay(groups), edits: () => islandEdits(part, t, groups, live, uv, links) };
-    return { preview, folds, way: wayOf(m), edits: () => elementEdit(part, elements, m, live, uv, links) };
+    return { preview, folds, way: wayOf(m), edits: () => elementEdit(part, elements, m, live, uv, links, undefined, preview.partnerPoints()) };
   }
 
   /** What to draw now. */
