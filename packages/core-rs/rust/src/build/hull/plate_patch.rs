@@ -17,7 +17,7 @@
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
 use crate::build::hull::arrange::{ekey, EdgeKey};
-use crate::build::hull::frames::{on_frame, point_text, Frame};
+use crate::build::hull::frames::{on_frame, orthonormalize_frame, point_text, Frame};
 use crate::build::hull::kernel::{bary_corner, check_closed_solid, edge_uses, inside2, lerp_corner, snap_text, Corner, HullMesh, SNAP_FT};
 use crate::build::hull::profiles::{js_text, metres, offset_profile, profile_of, read_finite, read_profile, ProfileSpec, ProfileSpecRoundedRect};
 use crate::build::hull::refusal::{Caught, Stop};
@@ -107,8 +107,6 @@ pub struct PatchRing {
     pub normal: Vec3,
 }
 
-/// How far from unit length, or from square, a frame's axes may be..
-const AXIS_TOL: f64 = 1e-9;
 /// How far past a host triangle's edge (in its weights) a point may lie and still count as in it..
 const IN_TRI: f64 = 1e-9;
 /// The sine of the shallowest crossing of a host edge that is always kept (about 5.7 degrees); see `wedges`..
@@ -187,17 +185,14 @@ fn wrong_chamfer(block: bool, what: &str) -> SohError {
     no(what, text.into())
 }
 
-/// The checked frame, -0 made 0: u and v unit and square to each other.
+/// The checked and Gram-Schmidt orthonormalized frame, -0 made 0: u and v unit and square to each other.
 fn check_frame(what: &str, f: &Frame) -> Result<Frame, SohError> {
     let clean = |label: &str, p: &Vec3| -> Result<Vec3, SohError> {
         let label = format!("the frame's {label}");
         Ok([finite(what, &label, p[0])?, finite(what, &label, p[1])?, finite(what, &label, p[2])?])
     };
     let frame = Frame { origin: clean("origin", &f.origin)?, u: clean("u", &f.u)?, v: clean("v", &f.v)? };
-    if (length(&frame.u) - 1.0).abs() > AXIS_TOL || (length(&frame.v) - 1.0).abs() > AXIS_TOL || dot(&frame.u, &frame.v).abs() > AXIS_TOL {
-        return Err(no(what, "the frame's u and v must be unit length and square to each other".into()));
-    }
-    Ok(frame)
+    orthonormalize_frame(what, "the frame", &frame).map_err(|_| no(what, "the frame's u and v must be unit length and square to each other".into()))
 }
 
 /// The sizes of `plate` with its defaults (sink = lift, 45 degrees, a block's chamfer lift / 4), checked.
