@@ -15,7 +15,7 @@ const W = TEXT.interior.hands.menu.pull;
 /** What the plan's two tables have for each thing. */
 const TABLE: Readonly<Partial<Record<api.Held, readonly (readonly [of: string, words: readonly (keyof typeof W)[]])[]>>> = {
   wall: [['p1.1', ['bay', 'hallway', 'ledge', 'wall']]],
-  floor: [['p1.floor', ['tiers', 'stairs']]],
+  floor: [['p1.floor', ['floorHeight', 'tiers', 'stairs']]],
   ceiling: [['p1.ceiling', ['height']]],
   edge: [['p1.1/floor', ['slope', 'wall', 'deeper', 'stairs']], ['p1.1/ceiling', ['height', 'slopeCeiling', 'wall']]],
   break: [['p1.1/floor', ['landing', 'slope']]],

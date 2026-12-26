@@ -5507,7 +5507,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           },
           keepCutter: {
             type: 'boolean',
-            description: 'for a part cutter: keep it (the default after pocket, hole, subtract and intersect) or delete it (the default after union)',
+            description: 'for a part cutter: keep it (the default after pocket, hole and intersect) or delete it (the default after subtract and union)',
           },
           mergeFlat: {
             anyOf: [
@@ -6234,10 +6234,10 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
         properties: {
           radius: {
             anyOf: [
-              { type: 'number', exclusiveMinimum: 0, "x-unit": 'ft' },
-              { const: 'max' },
+              { type: 'number', exclusiveMinimum: 0, "x-unit": 'ft', description: 'feet, of a ball rolled along the join' },
+              { const: 'max', description: 'largest that fits' },
             ],
-            description: "feet; the radius of the ball that rolls along the join, or 'max' for the largest radius that fits. Refused with a radius that builds where a fixed radius is too large for the bend in the join or runs into the part",
+            description: "feet; the radius of the ball that rolls along the join. Refused with a radius that builds where a fixed radius is too large for the bend in the join or runs into the part. Or 'max' for the largest radius that fits",
           },
           segments: { type: 'integer', minimum: 1, maximum: 64, description: 'steps across the round strip; by default enough that each turns at most 20 degrees' },
           paint: {
@@ -11803,85 +11803,51 @@ Streamlining is a property of the ship, not of its shape. An Unstreamlined ship 
     tools: ['list_faces', 'sample_surface', 'push_pull', 'inset', 'loop_cut', 'slice_part', 'cut_part', 'list_cuts', 'set_cutter', 'bevel_edges', 'fillet_parts', 'subdivide_parts', 'conform_to_surface', 'make_window_from_part', 'bridge', 'extrude_edges', 'shell_part', 'add_plates', 'deform_part', 'array_part', 'join_parts', 'separate_parts', 'join_flat_faces', 'move_elements', 'slide_elements', 'knife_cut', 'decimate_parts', 'shape_notes', 'get_design_summary'],
     page: `
 ## Name a face
-The shaping tools accept spatial selectors as well as face numbers, so you do not need raw list_faces indices for every step:
-- { "faces": [14, 15] }: face numbers from list_faces (a number means the whole joined face).
+Shaping tools accept spatial selectors or face numbers:
+- { "faces": [14, 15] }: face numbers from list_faces (each names the whole joined face).
 - { "box": [[x0, y0, z0], [x1, y1, z1]] }: every face wholly inside the box.
-- { "seed": 14, "maxAngleDeg": 20 }: connected faces reached from one face across gentle bends.
-- { "like": 14, "by": "paint" | "material" | "attributes" }: faces matching by paint, material or every setting.
-- { "areas": [3, 4] }: body net areas by id (on bodies).
-- An edge is named by its two corners ({ "a": [x, y, z], "b": [x, y, z] }), or by a point beside it: { "near": [0, 40, 6] }.
-
-list_faces gives each face's number, size, the way it looks, its place and its corners:
+- { "seed": 14, "maxAngleDeg": 20 }: connected faces reached across gentle bends.
+- { "like": 14, "by": "paint" | "material" | "attributes" }: faces matching paint, material or all settings.
+- { "areas": [3, 4] }: body net areas by id.
+- Edges: two corners ({ "a": [x, y, z], "b": [x, y, z] }) or a nearby point ({ "near": [0, 40, 6] }).
 
     list_faces { "part": 1, "facing": "+z" }
     push_pull { "id": 1, "region": { "box": [[-2, 10, 7], [2, 14, 9]] }, "opts": { "distance": 1.5 } }
 
-- Face numbers change when an edit adds, cuts or removes faces. After such an edit, list the faces again or select spatially with { box } or { seed }; never reuse a number from memory.
-- list_faces with near lists the faces nearest a point, the quickest way to find a single face number.
-- join_flat_faces makes one face of flat stretches that were cut up, so they can be picked as one.
+Face numbers change whenever an edit adds, cuts or removes faces—never reuse old numbers; re-list with list_faces (use near for one face) or select with { box } / { seed }. join_flat_faces merges coplanar fragments into one face.
 
 ## Hard-surface workflow
 Detail the hull skin directly instead of stacking separate lofts:
-1. Sample exact surface points with sample_surface, or cut an outline into flat or curved faces with knife_cut ({ project: true }) or loop_cut.
-2. Pick the resulting faces with { box } or { seed, maxAngleDeg }.
-3. Frame and shape them with inset, then push_pull and bevel_edges (or subdivide_parts with weighted creases).
-4. For flush wrap-around cowls, fairings or armor shells, conform a shell onto the hull with conform_to_surface.
-5. For 3D wrap-around glass canopies, shape a Hull or Mesh shell and convert it with make_window_from_part.
-6. Inspect or remove recorded cuts on a form or body with list_cuts and set_cutter (shape: null removes a step).
+1. Inspect exact surface points, normals and faces with sample_surface, or cut outlines into flat or curved faces with knife_cut ({ project: true } projects off-surface 3D points) or loop_cut.
+2. Select new faces spatially with { box } or { seed, maxAngleDeg }.
+3. Frame and recess or raise panels with inset, push_pull and bevel_edges (or subdivide_parts with weighted creases).
+4. Drape flush cowls, fairings or armor shells onto a hull with conform_to_surface.
+5. Shape a Hull or Mesh canopy shell and convert it into a 3D Window with make_window_from_part.
+6. Inspect or edit recorded cuts on a form or body with list_cuts and set_cutter (shape: null removes a step).
 
-## Which tool for which change
-- Inspect exact points, normals and face numbers on a surface: sample_surface.
-- Move a face in or out, with walls round it: push_pull.
-- A border inside a face, for a panel or a window: inset, then push_pull.
-- More corners to work with, along a ring of four-sided faces: loop_cut.
-- An outline of your own on a face, such as a hatch or curved panel: knife_cut (with project: true for off-surface 3D points), then push_pull.
-- Cut along a plane: trim, or split for a chine: slice_part.
-- A pocket, a hole, a general boolean subtract, or two bodies made one: cut_part (inspect or remove recorded cuts with list_cuts and set_cutter).
-- Take the edge off a corner: bevel_edges.
-- A smooth join of two bodies: fillet_parts (radius: "max" picks the largest radius that fits).
-- Round a mesh smoothly with optional weighted creases: subdivide_parts.
-- Wrap a shell or fairing flush onto a target surface: conform_to_surface.
-- Convert a shaped Hull or Mesh canopy into a 3D Window: make_window_from_part.
-- A tube between two openings: bridge.
-- A lip or a flange on an open edge: extrude_edges.
-- Thickness for an open sheet: shell_part.
-- Raised plates or blocks on the skin: add_plates.
-- Taper, twist or bend a whole part: deform_part.
-- The same thing along a line or round an axis: array_part.
-- Move single points, edges or faces: move_elements. Its falloff takes the points around along, for a soft bulge.
-- Shift a loop along the faces beside it, so flat sides stay flat: slide_elements.
+## Tools by change
+- Surface sampling: sample_surface.
+- Extrude or border faces: push_pull; inset then push_pull.
+- Split topology: loop_cut (quad ring), knife_cut (custom outline, project: true for 3D points), slice_part (plane trim or chine split).
+- Booleans and joins: cut_part (pocket, hole, subtract, intersect, union; manage via list_cuts and set_cutter), fillet_parts (radius: "max" for largest fit), bridge (tube between openings).
+- Edges, shells and smoothing: bevel_edges, subdivide_parts (weighted creases), extrude_edges (lip/flange), shell_part (wall thickness), add_plates (raised plates/blocks), conform_to_surface, make_window_from_part.
+- Whole-part and element edits: deform_part (taper/twist/bend), array_part (line/radial), move_elements (with falloff for soft bulges), slide_elements (keeps flat sides flat), join_parts, separate_parts.
 
     bevel_edges { "id": 1, "edges": { "sharperThanDeg": 60 }, "opts": { "width": 0.4, "segments": 3 } }
     cut_part { "id": 1, "cutter": { "part": 5 }, "opts": { "mode": "hole" } }
     knife_cut { "id": 1, "cut": { "lines": [{ "points": [[-1, 10, 8], [1, 10, 8], [1, 14, 8], [-1, 14, 8], [-1, 10, 8]], "along": [0, 0, -1] }] } }
 
-join_parts and separate_parts put parts together or take them apart without touching a face.
+A refused edit changes nothing and says why (often the max width that fits); read it before retrying.
 
-A refused edit has changed nothing and says why: usually the width that would fit, or the face in the way. Read it before you try another number.
-
-## Edges and light
-- Where two faces meet at more than 40 degrees the edge looks sharp; under that the light runs smoothly over it. Something round needs at least 10 sides.
-- Real edges are never perfectly sharp. A narrow bevel catches the light and makes a body look solid. Three or more segments look rounded, one looks cut.
-- A bevel follows the sizes of things: broad on a large body, narrow on a hatch.
-
-## Where detail pays
-- Detail shows where forms meet, round openings, and near where people stand and walk. Spread evenly, it reads as noise.
-- Raised or sunk by geometry, a panel catches light from all sides. Drawn on a sheet, it does not. The game has no other way to show relief.
-- Fine seams over a large hull are lines on a thin part of their own, just off the skin, made in the texture steps. Keep that part separate: it can then use a cheap picture of two colors.
-- Keep one flat, unbroken stretch where a name or a marking will go.
-
-## Count the cost
-A triangle costs 171 bytes, up to 243 where it is shaded smooth, out of 120,000,000 for the whole ship. The interior and the textures share that. 1,000 triangles take about 0.2 percent. get_design_summary gives the count. Agree with the user on a share for the hull, and look at the count after each kind of detail, not at the end.
-
-decimate_parts takes needless triangles out of a finished part; no point moves, and hard edges stay. Do it before the texture is laid.
+## Edges, detail and budget
+- Edges bending over 40 degrees shade sharp; gentler bends shade smooth. Round forms need at least 10 sides. Narrow bevels catch light (3+ segments rounded, 1 chamfered); scale bevel width to the feature.
+- Concentrate detail where forms meet, around openings and near walkways. Real geometry catches light from all sides; put fine hull seams on a separate thin part in texture steps, and leave a flat stretch for markings.
+- Each triangle costs 171-243 bytes of the 120,000,000-byte ship limit (1,000 triangles ≈ 0.2%). Check get_design_summary after each round, and run decimate_parts before texturing to strip unneeded triangles while keeping hard edges.
 
 ## After each round
     shape_notes {}
 
-- Lit from behind, or collapsed faces: mend at once.
-- Slivers and T-junctions: thin triangles, and corners on another face's edge. They show as streaks or fine cracks. Most come from cuts that just miss an edge; move the cut onto it.
-
-Then look, from the four views and from close by. If something looks worse, undo and take another way: a patch on a bad cut makes two.
+Fix lit-from-behind, inconsistent-winding, or collapsed faces at once. Slivers and T-junctions cause streaks or cracks—usually from cuts just missing an edge; move cuts onto edges. Inspect from four views and close up; undo rather than patching a bad cut.
 `,
     checks: [
       'shape_notes lists nothing that the user has not seen and accepted.',
@@ -12220,41 +12186,41 @@ Write the plan as a table: material or feature, carrier, the slot it uses, pictu
     tools: ['uv_islands', 'render_u_v', 'apply_texture', 'unwrap', 'seams_from_angle', 'mark_seams', 'pack_islands', 'set_detail', 'set_own_texels', 'map_to_strip', 'snap_to_strip', 'mirror_twin'],
     page: `
 ## The density
-Density is texels a foot (px per foot). The right one puts about one texel on one pixel of the screen at the nearest ordinary view, which the brief names. On a screen 1080 pixels high that is
+Density is texels a foot (px per foot). The right density puts about one texel on one screen pixel at the nearest ordinary view from the brief. At 1080p:
     px per foot = 1158 / distance in feet
-so 232 at 5 feet (a thing in a room), 58 at 20 feet, 23 at 50 feet (a hull seen from the boarding ramp). More is bytes nobody sees, less is a blur.
+So 232 at 5 ft (in a room), 58 at 20 ft, 23 at 50 ft (hull from the boarding ramp). More wastes bytes; less blurs.
 
-Choose it once and hold it. What shows is not a low density but two densities side by side: a sharp panel beside a blurred one. Keep neighbors within a quarter of each other. Give more only to what the brief says is looked at closely, and less to what is far or hidden.
+Pick it once and hold it: mismatched neighboring densities show more than low density. Keep neighbors within 25%, giving more only to close-up hero areas and less to far or hidden faces.
 
-What a density costs: area in square feet times px per foot squared is the texels needed. 200 square feet at 23 is 106,000 texels, a 512 sheet with room to spare. The same at 232 is 10.8 million, more than any sheet holds: at that density the material goes on a repeating texture (texture-carriers).
+Cost: area (sq ft) × (px/ft)² = texels needed. 200 sq ft at 23 px/ft is 106,000 texels (fits a 512 sheet). At 232 px/ft it is 10.8 million—use a repeating texture (texture-carriers).
 
 ## A repeating texture
-Its density is the picture's width in pixels over the feet of one repeat:
+Density is pixel width divided by repeat size in feet:
     apply_texture { "faces": [{ "part": 12 }], "texture": "tex-4", "size": 2 }
-puts a 256 pixel picture at 128 px per foot. The height of a repeat follows the picture's shape, so a picture that is not square keeps its proportions. (Only projection "facing" makes a repeat as high as it is wide, as the game does, and squeezes such a picture.) UVs that you laid for a picture before it is put on need "projection": "keep".
+puts a 256 px image at 128 px/ft. Repeat height follows image aspect ratio (except projection "facing", which squares it like the game). Pre-laid UVs need "projection": "keep".
 
 ## A trim sheet
     map_to_strip { "faces": [{ "part": 12 }, { "part": 13 }], "texture": "tex-5", "strip": "tall" }
-lays faces along a strip. It runs on from part to part, so give a whole wall in one call, one row of faces at a time.
-- The strip's height goes over the faces' height. When they differ by more than a quarter, the answer names the strip that is nearer. Take that one, or give "keep_proportions": true, or round holes turn oval.
-- A band that closes on itself can jump once, and the answer says where. Lay the hidden side last, in a call of its own: the jump is then there.
-- A bent or odd shape is unwrapped first, and snap_to_strip then fits its islands to the strip.
+lays faces along a strip across parts—give a whole wall one row of faces at a time.
+- Strip height maps across face height; beyond 25% difference it suggests a closer strip, or set "keep_proportions": true so round holes stay round.
+- A closed band jumps once; lay the hidden side last in its own call so the jump lands there.
+- Unwrap bent/odd shapes first, then fit islands with snap_to_strip.
 
 ## A painted sheet
     unwrap { "faces": [{ "part": 12 }], "opts": { "method": "painting", "density": 58, "role": "kit" } }
-gives every face texels of its own on a new sheet, and answers with the new texture, its slot, its size and the density it reached. "density": "auto" takes 50 feet for a hull and 5 feet for a kit piece or prop, and then stays within the memory left; the note says what stopped it. A face nobody can see from outside gets one texel. A whole part leaves out its flat-color faces, its effect faces and faces lying just off a larger one, such as panel lines; the answer says how many and why, and "include": "all" beside "part" lays them out too.
-- Seams go where the thing has an edge anyway: a sharp corner, a join between materials, a side that is hidden. A seam across a smooth visible face breaks the grain and the variation there. seams_from_angle { "faces": [{ "part": 12 }], "deg": 40 } marks the sharp edges, mark_seams marks edges of your choice, and both take effect at the next unwrap.
-- Mirror images share their texels unless told otherwise. That halves the bytes, and it shows wherever the two halves must differ: lettering comes out backwards on one side, and a stain appears twice. (A part copied by mirror_twin reads right on the other side.) Give such faces their own before the unwrap: set_own_texels { "faces": [{ "part": 12, "faces": [7] }], "own": true }.
-- set_detail { "faces": [{ "part": 12, "faces": [7] }], "weight": "high" } doubles the density of faces the eye goes to; "low" halves it.
-- pack_islands { "target": [{ "part": 12 }], "opts": { "rotate": false } } packs again without turning islands. Turned islands save room, but a grain drawn along the sheet then runs two ways on the thing. Decide before the picture is drawn.
+gives each face unique texels on a new sheet, returning its texture, slot, size and achieved density. "density": "auto" targets 50 ft for hulls and 5 ft for kit/props within remaining memory. Unseen faces get 1 texel. Whole-part unwrap skips flat-color, effect and decal/panel-line faces unless "include": "all" is set beside "part".
+- Put seams on sharp corners, material joins or hidden sides—not across smooth visible faces. seams_from_angle { "faces": [{ "part": 12 }], "deg": 40 } marks sharp edges; mark_seams marks chosen edges for the next unwrap.
+- Mirrored faces share texels by default, halving bytes—fine unless sides differ (text reverses, stains repeat; mirror_twin copies read right). Give unique texels before unwrap: set_own_texels { "faces": [{ "part": 12, "faces": [7] }], "own": true }.
+- set_detail { "faces": [{ "part": 12, "faces": [7] }], "weight": "high" } doubles density ("low" halves it).
+- pack_islands { "target": [{ "part": 12 }], "opts": { "rotate": false } } repacks without rotating islands, keeping directional grain aligned.
 
 ## Up and down
-On a picture, u runs from the left edge (0) to the right (1), and v from the bottom (0) to the top (1). A script's pixel rows run from the top down, so row 0 is v = 1 (texture-script).
+On a picture, u runs left (0) to right (1) and v runs bottom (0) to top (1); script pixel row 0 is v = 1 (texture-script).
 
 ## Check
-- uv_islands { "faces": [{ "part": 12 }] } gives the lowest, middle and highest px per foot and the stretch (0 is none), then the islands that stand out most, 20 an answer. The densities should be within a quarter of the one chosen, and no island should stand out in stretch.
-- render_u_v { "faces": [{ "part": 12 }], "checker": true } shows the layout over a checker: an island that is squeezed or sheared shows there against the squares.
-- render_u_v { "texture": "tex-3", "picture": true } shows which way each island lies, for drawing grain.
+- uv_islands { "faces": [{ "part": 12 }] } reports min/median/max px/ft, stretch (0 is none), and the 20 worst outliers. Keep density within 25% of target and stretch low.
+- render_u_v { "faces": [{ "part": 12 }], "checker": true } reveals squeeze or shear against checker squares.
+- render_u_v { "texture": "tex-3", "picture": true } shows island orientation for drawing grain.
 `,
     checks: [
       'The density was worked out from the distance of the brief, and the user was told the figure.',
@@ -12566,73 +12532,67 @@ Then draw the sheets and save: commit_textures { } draws every sheet that is out
     tools: ['propose_room', 'add_room', 'fit_walked_space', 'edit_room', 'resize_room', 'move_rooms', 'set_room', 'pull_room', 'room_to_body', 'duplicate_rooms', 'array_rooms', 'adopt_room', 'list_rooms', 'mend_room', 'room_cost'],
     page: `
 ## What a room is to the game
-- People walk in an unseen walkable space. The floor and walls you see hold nobody. Drydock makes the walkable space with the room and changes it with the room.
-- Things that carry the room's name take the room's light. Give no room the name "Hull": the game leaves that name out of its list of rooms.
-- Every room lies inside the box round the Hull parts. Outside that box nothing stops people, and the game may hide the rooms from someone who can see them.
-- Two rooms may touch but not share a place, or the game takes either one. Keep 1 ft of floor or wall between them.
+- People walk inside an unseen walkable space—visible floors and walls hold nobody. Drydock creates and updates that space with the room.
+- Parts grouped under a room's name take its light. Never name a room "Hull" (the game omits it).
+- Every room must lie inside the Hull parts' bounding box; outside it people aren't held and rooms can vanish.
+- Rooms may touch but not overlap; keep 1 ft of floor or wall between them.
 
 ## Agree before you build
-Ask the user which spaces to model, in what order, and which can stay plain or wait. Every triangle costs 171 to 243 bytes of the 120,000,000 the ship may use, and each copy costs all its triangles again. Agree on a share of the limit for the interior. room_cost says what each room takes, the dearest first.
+Agree with the user on which spaces to model, in what order, and their share of the 120,000,000-byte triangle limit (171-243 bytes/triangle, paid again per copy). room_cost lists rooms dearest first.
 
-For each room, ask two things add_room needs:
-- walls: "plain" has Drydock draw floor, walls and ceiling and keep them right. "none" leaves an open space for walls you model.
-- light: "Bright", "Dim" or "Dark". It can change later (interior-light).
+Ask for the two choices add_room needs:
+- walls: "plain" (Drydock draws and maintains floor/walls/ceiling) or "none" (open space for modeled walls).
+- light: "Bright", "Dim" or "Dark" (changeable later in interior-light).
 
-A room's name and note, and the user's words, say what it is for. Do not add to it from what such rooms usually hold.
+Build only what the room's name, note and user specify.
 
-## Make a room from what is there
-Nothing there yet: give a size, or an outline with a height. at is the middle of its floor, in feet.
+## Make a room
+From empty space—give size or outline + height (at is floor center, ft):
 
     add_room { "name": "Room A", "walls": "plain", "light": "Dim", "at": [0, 20, 4], "size": [14, 10, 9] }
 
-shape makes the size "round" or a "dome". Corners of an outline are [x, y] about at; a third number bends the side after the corner.
+shape can be "round" or "dome"; outline corners are [x, y] about at (optional 3rd bulge bends the following edge).
 
-A space inside the hull: look first, from a point about 3 ft over where the floor would be. The answer gives the size and where it is open.
+Inside a hull—inspect from ~3 ft above the floor first:
 
     propose_room { "at": [0, 20, 7] }
     add_room { "name": "Room A", "walls": "none", "light": "Dim", "inside": [0, 20, 7] }
 
-Inside a closed hull, the hull's inner faces are then the walls, lit from outside. "line": true copies them as the room's own, which take the room's light and paint. A room that is the hull's own inside moves only with the hull.
+With "line": true, Drydock copies the hull's inner faces as room-lit walls.
 
-A room already modeled as parts: name the parts, then fit the space people walk in. Try it first, and read how far off the floor is.
+From already-modeled parts—name them, then test-fit the walkable space:
 
     add_room { "name": "Room A", "walls": "none", "light": "Dim", "parts": [40, 41] }
     fit_walked_space { "room": "Room A", "try": true }
 
-Without try, the fit is made. If the answer says it fits poorly, draw the walkable space: edit_room with an outline and a height.
+Run without try to apply, or use edit_room with an outline and height if fit is poor. For a "found" room made outside Drydock, ask before calling adopt_room.
 
-A room list_rooms calls "found": it was made outside Drydock, and the tools that change rooms refuse it. Ask the user whether Drydock may keep track of it. With a yes, adopt_room; its parts stay as they are.
-
-## Change a room as a room
-Use the room tools, not transform_parts or a script: they take the walkable space, the doors and what stands in the room along. A part changed by hand stays as you left it when the room changes.
+## Change a room
+Always use room tools (not transform_parts) so walkable space, doors and contents move together; hand-edited parts stay untouched:
 
     resize_room { "room": "Room A", "side": "front", "by": 2 }
     move_rooms { "rooms": ["Room A"], "by": [0, 4, 0], "try": true }
 
-With try, move_rooms says what would follow and which joints would come apart, and changes nothing. edit_room gives another outline, height or scale. set_room changes name, walls, light, gravity, note and who uses the room.
-
-pull_room does what the user does by mouse: pull a wall out into a bay or a hallway, a floor's edge down into a slope, an opening's rim wider. With try it says what the pull would make. Tell the user what it was, since a pull can mean more than one thing.
+edit_room changes outline, height or scale; set_room changes name, walls, light, gravity, note and crew access. pull_room pulls walls into bays/hallways, floor edges into slopes, or widens openings—run with try first and report what it makes:
 
     pull_room { "room": "Room A", "of": "p1.1", "stretch": [-4, 4], "out": 20, "try": true }
 
-duplicate_rooms copies rooms with what is in them; with linked, and in array_rooms, a change to one changes the others. room_to_body gives a room a shape for the hull's tools. A hallway cannot be bent along its path after that, so ask first.
-
-Down is straight down in the room unless set_room gravity says otherwise. Crew cannot rise or sink in a weightless room (interior-decks). A ship in space has gravity only with a life support module that gives it (ship-systems).
+duplicate_rooms and array_rooms copy rooms with contents (linked copies stay synchronized). room_to_body converts a room for hull tools (ask first: hallways lose path bending). Gravity defaults straight down; weightless rooms need ladders (interior-decks), and space gravity requires a suitable life support module (ship-systems).
 
 ## Read what is wrong, then mend it
-list_rooms puts rooms with problems first. With one room it gives each problem, with the call that mends it; where no call does, with the key that explain_problem takes:
+list_rooms puts rooms with problems first; for one room it names the mend call or explain_problem key:
 
     list_rooms { "room": "Room A" }
     mend_room { "room": "Room A", "how": "refit" }
 
-- refit: the walkable space is missing or bad; it is made again from the room.
-- fit_room: the walkable space is right and the room is not; the room takes its shape.
-- keep_again: a part changed by hand goes back to Drydock, which makes it anew.
-- hold_edge, open_edge: nothing holds people at a side; hold them, or say it is open on purpose.
-- cut_out: one room lies in another. thicken: the slab between two floors is so thin that the game sees through it.
-- keep_aboard: people there would be left behind in flight.
+- refit: rebuild missing/bad walkable space from the room.
+- fit_room: fit the room to a good walkable space.
+- keep_again: let Drydock rebuild a hand-edited part.
+- hold_edge / open_edge: enclose an open side or mark it intentionally open.
+- cut_out: resolve overlapping rooms; thicken: thicken a thin floor slab.
+- keep_aboard: prevent crew being left behind in flight.
 
-replace_theirs and replace_walked throw away something made outside Drydock. Use them only after the user has agreed to lose it.
+replace_theirs and replace_walked discard external geometry—ask the user first.
 `,
     checks: [
       'list_rooms shows no problem that the user has not accepted.',
@@ -13981,6 +13941,11 @@ export const PROBLEM_IDS: Readonly<Record<string, ProblemIdInfo>> = freeze({
   },
   "normal-against-facing": {
     source: "shape: a corner normal pointing away from its triangle's side, lit from behind (facing: OpenShoresMain@5972fc2 src/lib/math/auscface.h:797-821; culling: OpenShoresMain@5972fc2 src/lib/designer/core/audesignerview.cpp:3299-3301, OpenShoresMain@5972fc2 src/lib/atom/entities/vehicles/dasc.cpp:17757-17759; light: OpenShoresMain@5972fc2 src/lib/graphics/resources/shaders/H_SunLight.glsl:218-246, 285-298, 371; suns off in rooms: OpenShoresMain@5972fc2 src/lib/atom/entities/vehicles/dasc.cpp:13208-13216)",
+    severity: 'note',
+    blocksFinalize: false,
+  },
+  "inconsistent-winding": {
+    source: 'shape: two visible faces sharing a manifold edge wound in opposite directions (backface culling: OpenShoresMain@063e763 src/lib/designer/core/audesignerview.cpp:3282-3284)',
     severity: 'note',
     blocksFinalize: false,
   },

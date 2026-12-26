@@ -8,7 +8,6 @@
 // request_file_access asks with the app's own dialog. add_reference_from_url runs in main too: main downloads after the
 // user's approval in the tab, and its page adds the pictures. No Electron here: main.ts passes the tabs in.
 import { isAbsolute, resolve } from 'node:path';
-import { DESIGN_MODULE_SLOTS, modulesForSystem, type ModuleSystemName } from '@drydock-soh/core/api';
 import { GUIDE_WORDS, requestFileWith, TOOL_WORDS, type FileRequests, type FileRequestWords, type ToolHost } from '@drydock-soh/mcp';
 import { helpTool, listedTool, ToolRefused, tools, urlArgs, viewTools, type JsonSchema, type Session, type ToolDef, type ToolResult } from '@drydock-soh/tools';
 import { APP_FILE_TOOLS } from '../shared/doc-protocol';
@@ -154,26 +153,12 @@ const NO_TAB_TOOL_MAP: ReadonlyMap<string, ToolDef> = new Map(
   tools.filter((t) => NO_TAB_TOOLS.has(t.name) || t.name === 'list_modules').map((t) => [t.name, t]),
 );
 
-const MODULE_SYSTEM_NAMES: readonly ModuleSystemName[] = [
-  ...DESIGN_MODULE_SLOTS,
-  'shield',
-  'ftl',
-  'weapon',
-  'weaponBay',
-  'turret',
-  'transporter',
-  'sensor',
-  'medic',
-];
-
-class NoOpenDesignError extends ToolRefused {}
-
 /** Minimal read-only session stub for reference/catalog tools when no tab is open. */
 const EMPTY_TAB_SESSION = {
   doc: null,
   view: null,
   requireDoc(tool: string): never {
-    throw new NoOpenDesignError(`${tool}: no design is open; open one with open_design or start one with new_design`);
+    throw new ToolRefused(`${tool}: no design is open; open one with open_design or start one with new_design`);
   },
 } as unknown as Session;
 
@@ -181,34 +166,10 @@ function isNoTabTool(name: string, args: Record<string, unknown>): boolean {
   return NO_TAB_TOOLS.has(name) || (name === 'list_modules' && args.part === undefined);
 }
 
-/** Catalog fallback for list_modules without an open design when systems.ts requires a document. */
-function listModulesCatalog(args: Record<string, unknown>): ToolResult {
-  for (const k of Object.keys(args)) {
-    if (k !== 'slot' && k !== 'system' && k !== 'part') throw new ToolRefused(`list_modules: unknown argument "${k}"`);
-  }
-  const slot = args.slot;
-  const system = args.system;
-  if (slot !== undefined && system !== undefined) throw new ToolRefused('list_modules: give a slot or a system, not both');
-  const raw = slot ?? system;
-  if (raw === undefined) {
-    throw new ToolRefused(`list_modules: slot or system is needed: ${MODULE_SYSTEM_NAMES.join(', ')}`);
-  }
-  if (typeof raw !== 'string' || !(MODULE_SYSTEM_NAMES as readonly string[]).includes(raw)) {
-    throw new ToolRefused(`list_modules: there is no slot or system ${JSON.stringify(raw)}; they are ${MODULE_SYSTEM_NAMES.join(', ')}`);
-  }
-  const mods = modulesForSystem(raw as ModuleSystemName);
-  return { text: [`The ${raw} modules:`, ...mods.map((m) => `- ${m.name} (${m.cid})`)].join('\n') };
-}
-
 async function runNoTabTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const tool = NO_TAB_TOOL_MAP.get(name);
   if (!tool) throw new ToolRefused(`There is no tool "${name}".`);
-  try {
-    return await tool.handler(EMPTY_TAB_SESSION, args);
-  } catch (e) {
-    if (name === 'list_modules' && e instanceof NoOpenDesignError) return listModulesCatalog(args);
-    throw e;
-  }
+  return await tool.handler(EMPTY_TAB_SESSION, args);
 }
 
 const FILE_TOOLS: ReadonlySet<string> = new Set(APP_FILE_TOOLS);

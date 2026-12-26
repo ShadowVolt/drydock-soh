@@ -287,7 +287,7 @@ const FAMILIES: &[Family] = &[
     family(Topic::Look, Area::Look, &[("image-over-designer-limit", Shows), ("image-over-write-limit", Shows)]),
     family(Topic::Look, Area::Look, &[("effect-unknown", Shows)]),
     family(Topic::Look, Area::Look, &[("image-undecodable", Detail), ("texture-state-unreadable", Detail)]),
-    family(Topic::Look, Area::Shape, &[("normal-against-facing", Shows), ("normals-stale", Shows)]),
+    family(Topic::Look, Area::Shape, &[("normal-against-facing", Shows), ("normals-stale", Shows), ("inconsistent-winding", Shows)]),
 ];
 
 /// These are notes when nobody loses anything by them: a turret that may be decor, a hull not made to land, a porch on the hull.

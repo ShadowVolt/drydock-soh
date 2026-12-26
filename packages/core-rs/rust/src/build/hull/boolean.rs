@@ -1935,17 +1935,19 @@ mod tests {
 
     #[test]
     fn corner_proximity_1_4mm_cut_succeeds() {
-        // 0.0046 ft ≈ 1.4 mm (< SNAP_FT = 0.01 ft): cutter flush on z=0, ending 1.4 mm short of target corner at x=10.
+        // 0.0046 ft ≈ 1.4 mm (< SNAP_FT = 0.01 ft): target corner (0, 0, 0) lies on cutter's bottom face z=0 (so snap_band leaves it put),
+        // while cutter's bottom quad diagonal y = x + 0.0046 crosses target's edge x=0, z=0 at (0, 0.0046, 0), 1.4 mm from the corner.
         let target = block([0.0, 0.0, 0.0], [10.0, 10.0, 4.0]);
-        let cutter = block([4.0, -1.0, 0.0], [10.0 - 0.0046, 5.0, 2.0]);
+        let cutter = block([-2.0, -2.0 + 0.0046, 0.0], [3.0, 3.0 + 0.0046, 2.0]);
         assert!(crate::build::hull::contacts::contacts(&target, &cutter, "test").is_err(), "raw contacts should flag 1.4 mm corner proximity");
         let cut = boolean_faces(&target, &cutter, BooleanMode::Difference, &BooleanOptions::default()).unwrap_or_else(|e| panic!("{}", e.message));
         assert!(signed_volume(&cut.faces) > 0.0);
         assert_eq!(face_faults(&cut.faces).open, 0.0);
 
-        // Symmetric double-sided 1.4 mm corner proximity on both port and starboard faces.
+        // Symmetric double-sided 1.4 mm corner proximity on both port (-5, 0, 0) and starboard (5, 10, 0) corners.
         let sym_target = block([-5.0, 0.0, 0.0], [5.0, 10.0, 4.0]);
-        let sym_cutter = block([-5.0 + 0.0046, 3.0, 0.0], [5.0 - 0.0046, 7.0, 2.0]);
+        let sym_cutter = block([-7.0, -2.0 + 0.0046, 0.0], [7.0, 12.0 + 0.0046, 2.0]);
+        assert!(crate::build::hull::contacts::contacts(&sym_target, &sym_cutter, "test").is_err(), "raw contacts should flag symmetric 1.4 mm corner proximity");
         let sym_cut = boolean_faces(&sym_target, &sym_cutter, BooleanMode::Difference, &BooleanOptions::default()).unwrap_or_else(|e| panic!("{}", e.message));
         assert!(signed_volume(&sym_cut.faces) > 0.0);
         assert_eq!(face_faults(&sym_cut.faces).open, 0.0);

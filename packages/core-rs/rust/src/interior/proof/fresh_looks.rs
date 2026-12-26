@@ -161,7 +161,7 @@ fn corridors_and_stairs_have_the_same_size_of_tile() {
 
 /// The cabin and a hull, with slots 4 and 5 all that isn't pinned but `free`.
 fn full_but(free: &[u32]) -> State {
-    let hull = r#"{"op":"addPartOfType","args":["Hull",{"faces":{"shapes":[{"shape":"box","args":[[60,0,0],[70,10,8]]}]}}]}"#;
+    let hull = r#"{"op":"addPartOfType","args":["Hull",{"faces":{"shapes":[{"shape":"box","args":[[60,0,0],[70,10,8]]}]}},{},{"flatColor":false}]}"#;
     let pins: Vec<String> = [2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14].iter().filter(|s| !free.contains(s)).map(|s| format!(r#"{{"op":"pinSlot","args":[{s},true]}}"#)).collect();
     let all: Vec<&str> = [CABIN, hull].into_iter().chain(pins.iter().map(String::as_str)).collect();
     go(&empty_ship().unwrap(), &all)
@@ -314,7 +314,12 @@ fn a_texture_put_on_a_plain_face_shows_and_stays_when_the_room_changes() {
 fn a_shape_is_plain_only_when_asked_and_shows_a_texture_put_on_it() {
     let hull = |opts: &str| format!(r#"{{"op":"addPartOfType","args":["Hull",{{"faces":{{"shapes":[{{"shape":"box","args":[[0,0,0],[10,10,8]]}}]}}}},{{}}{opts}]}}"#);
     let count = |s: &State| { let id = hull_of(s); (0..s.design().parts.held(id).unwrap().meshes().next().unwrap().faces()).filter(|f| flat_face(s, id, *f)).count() };
-    let s = go(&empty_ship().unwrap(), &[&hull("")]);
+    // Hull parts default to flatColor (plain) so slot 1 is not consumed unless opted in.
+    let s_default = go(&empty_ship().unwrap(), &[&hull("")]);
+    assert!(count(&s_default) >= 6);
+    assert_eq!(slot_use(s_default.design()).unwrap().unwrap()[1], 0.0);
+    // Explicit flatColor: false opts into the hull material slot.
+    let s = go(&empty_ship().unwrap(), &[&hull(r#",{"flatColor":false}"#)]);
     assert_eq!((count(&s), seen(&s, hull_of(&s), &[])[0].0), (0, 1));
     let s = go(&empty_ship().unwrap(), &[&hull(r#",{"flatColor":true}"#)]);
     assert!(count(&s) >= 6);

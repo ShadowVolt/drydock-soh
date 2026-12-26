@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Surface sampling tool: casts rays against a part's surface to inspect exact hit points, normals, and face indices.
-import { sampleSurface, type SurfaceHit, type SurfaceRay, type Vec3 } from '@drydock-soh/core/api';
+// Surface sampling and cut inspection tools.
+import { cutsOf, sampleSurface, type SurfaceHit, type SurfaceRay, type Vec3 } from '@drydock-soh/core/api';
 import { questions } from '../questions';
 import type { Session } from '../session';
 import { objectSchema, readInput, ToolRefused, type ToolDef, type ToolResult } from '../tool';
@@ -25,18 +25,18 @@ const VEC2_SCHEMA = {
 } as const;
 
 const FIELDS = {
-  part: { type: 'integer', required: true, description: 'the part id to sample' },
+  part: { type: 'integer', required: true, description: 'part id' },
   rays: {
     type: 'array',
-    description: 'explicit rays to cast, each { origin: [x, y, z], dir: [dx, dy, dz] } in feet (mutually exclusive with points/axis)',
+    description: 'explicit rays { origin, dir } in feet (mutually exclusive with points/axis)',
     schema: {
       type: 'array',
       minItems: 1,
       items: {
         type: 'object',
         properties: {
-          origin: { ...VEC3_SCHEMA, description: 'ray origin [x, y, z] in feet' },
-          dir: { ...VEC3_SCHEMA, description: 'ray direction [dx, dy, dz]' },
+          origin: { ...VEC3_SCHEMA, description: 'origin [x, y, z] ft' },
+          dir: { ...VEC3_SCHEMA, description: 'direction [dx, dy, dz]' },
         },
         required: ['origin', 'dir'],
         additionalProperties: false,
@@ -45,7 +45,7 @@ const FIELDS = {
   },
   points: {
     type: 'array',
-    description: '2D sample points [u, v] in feet on the plane perpendicular to axis: [y, z] for x, [x, z] for y, [x, y] for z (requires axis)',
+    description: '2D points [u, v] ft on plane normal to axis ([y,z] for x, [x,z] for y, [x,y] for z); requires axis',
     schema: {
       type: 'array',
       minItems: 1,
@@ -54,12 +54,12 @@ const FIELDS = {
   },
   axis: {
     type: 'string',
-    description: 'world axis along which rays are shot for points ("x", "y", or "z")',
+    description: 'axis for points ("x", "y", or "z")',
     schema: { type: 'string', enum: ['x', 'y', 'z'] },
   },
   side: {
     type: 'string',
-    description: 'which side of the part bounding box to shoot from when using points ("positive" shoots along -axis, "negative" along +axis; default "positive")',
+    description: 'box side for points ("positive" shoots along -axis, "negative" along +axis; default "positive")',
     schema: { type: 'string', enum: ['positive', 'negative'] },
   },
 } as const;
@@ -154,8 +154,8 @@ function formatHit(index: number, hit: SurfaceHit | null): string {
 const sampleSurfaceTool: ToolDef = {
   name: NAME,
   description:
-    'Casts rays against a part surface and returns exact hit points, outward unit normals, face indices, and distances. ' +
-    'Pass either explicit rays ({ origin, dir }) or 2D points with an axis ("x" | "y" | "z") and optional side ("positive" | "negative") to shoot from outside the part bounding box.',
+    'Casts rays against a part surface and returns hit points, outward normals, face numbers and distances. ' +
+    'Pass rays ({ origin, dir }) or 2D points with axis ("x"|"y"|"z") and optional side.',
   inputSchema: objectSchema(FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const v = readInput(NAME, FIELDS, input);
@@ -212,4 +212,28 @@ const sampleSurfaceTool: ToolDef = {
   },
 };
 
-export const sampleTools: readonly ToolDef[] = Object.freeze([sampleSurfaceTool]);
+const LIST_CUTS_FIELDS = {
+  part: { type: 'integer', required: true, description: 'part id of a form or body' },
+} as const;
+
+const listCutsTool: ToolDef = {
+  name: 'list_cuts',
+  description:
+    'Lists recorded cuts, slices and plates on a form or body with step ids (for set_cutter), ops, modes and fit. Changes nothing.',
+  more: 'Pass a step id with shape: null to set_cutter to remove that cut, or pass a new BodyShape to edit it. In a script: api.cutsOf(design, companion, part).',
+  inputSchema: objectSchema(LIST_CUTS_FIELDS),
+  async handler(s: Session, input): Promise<ToolResult> {
+    const { part } = readInput('list_cuts', LIST_CUTS_FIELDS, input);
+    const doc = s.requireDoc('list_cuts');
+    if (!questions.part(doc.design, part)) throw new ToolRefused(`list_cuts: the design has no part ${part}; list_parts shows the ids`);
+    const rows = cutsOf(doc.design, doc.companion as never, part);
+    if (!rows.length) return { text: `Part ${part} has no recorded cuts.` };
+    const lines = [
+      `Recorded cuts on part ${part} (${rows.length}):`,
+      ...rows.map((r) => `- step ${r.step}: ${r.op}${r.mode ? ` (${r.mode})` : ''}, ${r.open ? 'editable cutter' : 'no stored cutter'}, ${r.fits ? 'fits' : 'misses part'}`),
+    ];
+    return { text: lines.join('\n') };
+  },
+};
+
+export const sampleTools: readonly ToolDef[] = Object.freeze([sampleSurfaceTool, listCutsTool]);

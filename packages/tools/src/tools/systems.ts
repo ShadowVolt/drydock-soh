@@ -223,7 +223,7 @@ function catalogModuleLine(m: ModuleInfo): string {
 function moduleSystemOf(slot: string | undefined): ModuleSystemName {
   if (slot === undefined) throw new ToolRefused(`list_modules: slot or part is needed; slot is one of ${ALL_MODULE_SYSTEMS.join(', ')}`);
   if (!(ALL_MODULE_SYSTEMS as readonly string[]).includes(slot)) {
-    throw new ToolRefused(`list_modules: there is no slot or system ${JSON.stringify(slot)}; choose one of ${ALL_MODULE_SYSTEMS.join(', ')}`);
+    throw new ToolRefused(`list_modules: there is no slot ${JSON.stringify(slot)}; use a design slot (${DESIGN_MODULE_SLOTS.join(', ')}) or system category (${SYSTEM_CATEGORIES.join(', ')})`);
   }
   return slot as ModuleSystemName;
 }
@@ -286,8 +286,8 @@ function listPartModules(d: Design, id: number, q: number): ToolResult {
 const listModulesTool: ToolDef = {
   name: 'list_modules',
   description:
-    'Lists the modules for a design-level slot (cnc, hull, lifeSupport, maneuverDrive, powerPlant, capacitor) or station/turret system category (shield, ftl, weapon, weaponBay, turret, transporter, sensor, medic), or with part the modules fitting a station, console or turret. ' +
-    "Catalog lookups by slot work without an open design; with an open design and a design slot or part, shows which module is fitted and the report lines that would change at the design's chosen quality. Changes nothing.",
+    'Lists modules for a design slot (cnc, hull, lifeSupport, maneuverDrive, powerPlant, capacitor) or system category (shield, ftl, weapon, weaponBay, turret, transporter, sensor, medic), or for a station/console/turret part. ' +
+    'Catalog lookups by slot work without an open design; with one, shows fitted module and report changes. Changes nothing.',
   more:
     "slot accepts all six design slots and station/turret categories (shield, ftl, weapon, weaponBay, turret, transporter, sensor, medic) without needing an open design or part id. part requires an open design and names an engineer, fire control, medic, sensor, shield or transporter station or console, or a turret. The modules come from Drydock's game catalog.",
   inputSchema: objectSchema(LIST_FIELDS),

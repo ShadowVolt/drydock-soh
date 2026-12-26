@@ -779,12 +779,13 @@ impl Op for AddSectionLoft {
         if let Some(id) = self.opts.replace {
             // Made again on the hull material when it was on it.
             let old = editable_part(d, id, what)?;
+            let is_hull_part = d.parts.held(id).is_some_and(|p| p.ty == HULL);
             let hull = (0..old.attrs.blocks()).any(|b| decode_face_attr(old.attrs.block(b)).is_ok_and(|a| a.tex_index == Some(HULL_SLOT)));
             // And plain again when all of it was.
             let plain = old.attrs.blocks() > 0 && (0..old.attrs.blocks()).all(|b| decode_face_attr(old.attrs.block(b)).is_ok_and(|a| is_plain(&a)));
             let faces = match self.opts.flat_color {
                 Some(true) => all_plain(&faces),
-                Some(false) => if hull { on_hull_material(d, &faces) } else { faces },
+                Some(false) => if is_hull_part { on_hull_material(d, &faces) } else { faces },
                 None => if plain { all_plain(&faces) } else if hull { on_hull_material(d, &faces) } else { faces },
             };
             // A part that is kept symmetric is so afterward too.
@@ -797,12 +798,11 @@ impl Op for AddSectionLoft {
             return Ok(replaced(before, id, &faces, notes)?.recording(move |c, _| drawn.map_or(Ok(c.clone()), |part| with_drawing(&c, part, None))));
         }
         let ty = self.opts.ty.unwrap_or(HullPartOptionsType::Hull);
-        let faces = if self.opts.flat_color.unwrap_or(true) {
-            all_plain(&faces)
-        } else if matches!(ty, HullPartOptionsType::Hull) {
-            on_hull_material(d, &faces)
-        } else {
-            faces
+        let faces = match ty {
+            _ if self.opts.flat_color == Some(true) => all_plain(&faces),
+            HullPartOptionsType::Hull if self.opts.flat_color == Some(false) => on_hull_material(d, &faces),
+            HullPartOptionsType::Hull => all_plain(&faces),
+            _ => faces,
         };
         added(before, ty.name(), faces, self.opts.group.clone(), notes)
     }

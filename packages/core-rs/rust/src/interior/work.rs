@@ -428,20 +428,53 @@ pub(crate) fn deleted_with_its_own<'a>(before: &State, id: PartId) -> Result<Opt
     all.extend(made_for(c, &all));
     all.retain(|x| before.design().parts.held(*x).is_some());
     let lit = super::dim_fixes::rooms_with_fixes_on(c, &all);
-    if all.len() == 1 && lit.is_empty() {
+    let mut canopies: Vec<PartId> = all.iter().copied().filter(|x| super::canopy::is_canopy_window(before, *x)).collect();
+    canopies.sort_unstable();
+    if all.len() == 1 && lit.is_empty() && canopies.is_empty() {
         return Ok(None);
     }
-    let mut along: Vec<PartId> = all.into_iter().filter(|x| *x != id).collect();
+    let mut along: Vec<PartId> = all.iter().copied().filter(|x| *x != id).collect();
     along.sort_unstable();
     let mut w = Work::begin(before)?;
+    // Capture overlapping rooms and canopy cut records while the canopy windows still exist in `design()`.
+    let canopy_rooms = super::canopy::rooms_near_canopies(&w, &canopies);
+    let saved_canopies = (!canopies.is_empty()).then(|| {
+        super::canopy::canopy_records(&w.rooms())
+            .into_iter()
+            .map(|mut rec| {
+                rec.cuts.retain(|c| !all.contains(&c.part));
+                rec.skip = rec.skip.filter(|s| !all.contains(s));
+                rec
+            })
+            .collect::<Vec<_>>()
+    });
     let (mut design, mut told) = delete_part(before.design(), id)?;
     for x in &along {
         let (next, more) = delete_part(&design, *x)?;
         (design, told) = (next, merge_changes(&told, &more));
     }
     w.after_tool(Made::new(design, told))?;
-    if !lit.is_empty() {
-        super::make::remake(&mut w, &super::make::Remake { rooms: lit.clone(), quiet: lit, ..Default::default() })?;
+    if let Some(recs) = saved_canopies {
+        // Restore cut records temporarily so LIFO hull healing can close deleted canopies' cutouts;
+        // `heal_canopy_cuts` drops each deleted canopy's record as it heals it.
+        super::canopy::write_canopy_records(&mut w, &recs);
+        let mut recut_links = vec![];
+        for (i, &win) in canopies.iter().enumerate() {
+            let extra = if i + 1 == canopies.len() { &canopy_rooms[..] } else { &[] };
+            for k in super::canopy::heal_canopy_cuts(&mut w, win, extra)? {
+                if !recut_links.contains(&k) {
+                    recut_links.push(k);
+                }
+            }
+        }
+        if !recut_links.is_empty() {
+            super::cuts::cut_again(&mut w, recut_links)?;
+        }
+    }
+    let mut rem = lit;
+    rem.retain(|k| !canopy_rooms.contains(k));
+    if !rem.is_empty() {
+        super::make::remake(&mut w, &super::make::Remake { rooms: rem.clone(), quiet: rem, ..Default::default() })?;
     }
     Ok(Some((w.finish(before), along)))
 }

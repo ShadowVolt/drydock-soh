@@ -493,15 +493,16 @@ mod project_tests {
     use crate::companion::Axis;
 
     fn curved_saucer() -> Arc<Mesh> {
-        let ellipse = |w: f64, h: f64| ProfileSpec::Ellipse { ellipse: ProfileSpecEllipse { width: w, height: h, segments: Some(24.0) } };
+        // Axis::Y maps profile (u, v) to (+Z, +X), so width spans Z and height spans X.
+        let ellipse = |z_span: f64, x_span: f64| ProfileSpec::Ellipse { ellipse: ProfileSpecEllipse { width: z_span, height: x_span, segments: Some(24.0) } };
         section_loft(&SectionLoftSpec {
             common: LoftCommon::default(),
             form: LoftForm::Axis {
                 axis: Axis::Y,
                 sections: vec![
-                    LoftSection { profile: ellipse(8.0, 2.0), at: -8.0 },
-                    LoftSection { profile: ellipse(14.0, 4.0), at: 0.0 },
-                    LoftSection { profile: ellipse(8.0, 2.0), at: 8.0 },
+                    LoftSection { profile: ellipse(2.0, 8.0), at: -8.0 },
+                    LoftSection { profile: ellipse(4.0, 14.0), at: 0.0 },
+                    LoftSection { profile: ellipse(2.0, 8.0), at: 8.0 },
                 ],
             },
         })

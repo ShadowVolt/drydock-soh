@@ -331,8 +331,9 @@ class WhatRow implements CardRow {
     if (Math.abs(delta) < 1e-4) return false;
     const ref = roomRefOf(of);
     if (a.found.seen.kind === 'pieces') {
-      const sign = a.found.frame[10]! < 0 ? -1 : 1;
-      const made = await commitRooms(d, TEXT.interior.room.label.floorHeight, [of], [api.resizeRoom(ref, 'floor', -delta * sign)]);
+      const fz = a.found.frame[10]!;
+      if (Math.abs(fz) < 1e-3) return false;
+      const made = await commitRooms(d, TEXT.interior.room.label.floorHeight, [of], [api.resizeRoom(ref, 'floor', -delta / fz)]);
       this.draw();
       return made;
     }
@@ -341,7 +342,7 @@ class WhatRow implements CardRow {
       const body = a.found.seen.body;
       const m = api.multiply(a.found.frame, body.frame);
       const pts = new Map(body.points.map((p) => [p.id, p.at] as const));
-      let floorGrab: api.Grab | null = null;
+      const candidates: { grab: api.Grab; z: number; ring: readonly number[] }[] = [];
       for (const area of body.areas) {
         const ring = area.ring.map((id) => pts.get(id)).filter((p): p is api.Vec3 => p !== undefined);
         if (!ring.length) continue;
@@ -353,12 +354,22 @@ class WhatRow implements CardRow {
         ];
         const g = api.roomGrab(host.design, host.companion, { at, toward: [0, 0, 1], nearFt: 0.1, room: ref, of: `a${area.id}` });
         if (g?.held === 'floor') {
-          floorGrab = g;
-          break;
+          candidates.push({ grab: g, z: at[2], ring: area.ring });
         }
       }
-      if (!floorGrab) return false;
-      const made = await commitRooms(d, TEXT.interior.room.label.floorHeight, [of], [api.pullRoom(floorGrab, { by: [0, 0, delta], as: 'height' })]);
+      if (!candidates.length) return false;
+      candidates.sort((x, y) => Math.abs(x.z - currentZ) - Math.abs(y.z - currentZ) || x.z - y.z);
+      const lowestZ = candidates[0]!.z;
+      const usedPts = new Set<number>();
+      const edits: api.Edit[] = [];
+      for (const c of candidates) {
+        if (Math.abs(c.z - lowestZ) > 1e-2) break;
+        if (c.ring.some((id) => usedPts.has(id))) continue;
+        for (const id of c.ring) usedPts.add(id);
+        edits.push(api.pullRoom(c.grab, { by: [0, 0, delta], as: 'height' }));
+      }
+      if (!edits.length) return false;
+      const made = await commitRooms(d, TEXT.interior.room.label.floorHeight, [of], edits);
       this.draw();
       return made;
     }

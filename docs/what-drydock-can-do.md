@@ -45,7 +45,7 @@
 
 ## Edits nobody can reach by hand
 
-The core has these 38 and the app's own code never names them. Those marked with a star Claude's tools use.
+The core has these 39 and the app's own code never names them. Those marked with a star Claude's tools use.
 
 | Edit | What it does |
 |---|---|
@@ -83,6 +83,7 @@ The core has these 38 and the app's own code never names them. Those marked with
 | `generateWalkPaths(opts)` | * builds a joined walk-path network through the rooms and doors to every station, berth and post. |
 | `scaleShip(s)` | * scales the whole ship by `s` about the origin, its allocations and reference pictures with it, in one step. |
 | `addSectionLoft(spec, opts)` | * lofts a hull section as sectionLoft(spec) does and adds it as a new part, a Hull ('Hull', the default: it blocks walking and holds the ship's volume) or a Mesh (type 'Mesh'), in group `group`; or, with `replace`, gives that Hull … |
+| `conformToSurface(part, target, opts)` | * conforms part `part` (or its selected `opts.faces`) onto `target`'s surface, with optional standoff `offset`, `thickness`, projection `direction`, and `maxDistance`. |
 | `withSymmetry(links, edits)` | * runs the list of edits as one undo step, then rebuilds each linked part so its mirrored half follows the half the edits changed: without a twin, the part is made whole from its `keep` side as symmetrizePart does (+x kept by … |
 | `pairRooms(a, b)` | * makes two rooms twins across the ship's middle, each the other's mirror image. |
 | `placeRoom(lib, prop, at, opts)` | * places a saved room. |
@@ -861,6 +862,8 @@ The core has these 38 and the app's own code never names them. Those marked with
 | `joinFlatFaces(ids)` | joinFaces for every flat area of one look on Hull or Mesh parts `ids`, in one undo step. |
 | `slideElements(id, elements, opts)` | slides points along an edge, or edges along the faces beside them, on Hull or Mesh part `id`, as Blender's Slide Vertices and Edge Slide. |
 | `knifeCut(id, cut)` | cuts lines into the faces of Hull or Mesh part `id`, as Blender's Knife without Cut Through. |
+| `conformToSurface(part, target, opts)` | conforms part `part` (or its selected `opts.faces`) onto `target`'s surface, with optional standoff `offset`, `thickness`, projection `direction`, and `maxDistance`. |
+| `makeWindowFromPart(part, opts)` | converts Hull or Mesh part `part` into a 3D Window part, optionally tied to `opts.room`, with `opts.opacity`, `opts.cutHull`, and `opts.keepSource`. |
 | `joinParts(into, ids)` | joins the Hull and Mesh parts `ids` into part `into` (it may be listed too), as Blender's Join into the active object, in one undo step "Join". |
 | `separateParts(id, how)` | separates faces of Hull or Mesh part `id` into new parts, as Blender's Separate, in one undo step "Separate". |
 | `symmetrizePart(id, sym)` | makes Hull or Mesh part `id` symmetric about the plane `axis` = `at` (x = 0 by default), in one undo step. |
@@ -1101,6 +1104,8 @@ The core has these 38 and the app's own code never names them. Those marked with
 | `moduleInfo(cid)` | the ship module with this commodity id, or null when it isn't one a user picks. |
 | `moduleIconFile(cid)` | the file name of the game's small picture for a ship module, as its Design Properties list shows it beside the module's name (OpenShoresMain@1c4a45c src/lib/designer/spacecraft/workflow/auscdesignprops.cpp:846, the commodity's … |
 | `modulesFor(slot)` | the modules one of the six design-level slots takes ('hull', 'powerPlant', ...), by id. |
+| `modulesForSystem(system)` | the modules a ship system or design slot takes ('shield', 'ftl', 'weapon', 'weaponBay', 'turret', 'transporter', 'sensor', 'medic', or any DESIGN_MODULE_SLOTS name), by id. |
+| `sampleSurface(d, part, rays)` | casts `rays` against part `part`'s surface, returning the nearest hit (point, normal, face index, distance) for each ray, or null when it misses. |
 | `shipReport(d, o)` | the game's ship report of a spacecraft, every module and the report at `quality` (1 to 255) in place of the design's Min Quality; null when its properties can't be read. |
 | `combatReport(d, o)` | the report's hit points, armor, shields, bays and turrets at `quality`; null as shipReport. |
 | `reportLines(d, o)` | the game's report as it prints it, by section in its order, at `quality` (the design's Min Quality when left out); `sections` picks some of REPORT_SECTIONS. |
@@ -1529,6 +1534,7 @@ The core has these 38 and the app's own code never names them. Those marked with
 | barrier_floor.rs | The barrier laid in a slab between two stacked rooms that is too thin to stop the game's sight test. |
 | bays.rs | Whether a ship or a vehicle fits a bay, by two rules side by side. |
 | body_room.rs | A room whose seen space is a body: points, lines and areas, as a hull shaped with the tools of build/body keeps them. |
+| canopy.rs | 3D canopy and freeform window creation: turns an existing Hull or Mesh part into a translucent Window part, ties it to a room's group, and keeps live healable boolean cutouts in intersecting closed Hull parts (and intersecting room surfaces) stored in … |
 | cells.rs | Where a turning down is cut: a line's wedges, a curve's sections and wedges, a ball's cells, and the borders between them. |
 | checks.rs | The interior's own checks: all Drydock's (never the game's), none blocks Finalize. |
 | checks_curves.rs | Lane 2's check: a place in a turned room that no patch holds. |
@@ -1583,12 +1589,13 @@ The core has these 38 and the app's own code never names them. Those marked with
 | read.rs | Ships made elsewhere: rooms read from their walked spaces, which are what the game itself counts as rooms, never guessed from walls. |
 | rename.rs | The game's name of a room follows the name the user gives it. |
 | room_cost.rs | What each room costs of the ship's memory and drawing, by the game's own count of a part (checks/memory.rs). |
+| room_hull.rs | How a room meets closed Hull parts (`atHull`: |
 | room_light.rs | Bake room light: glow on the corners of a room's faces, which the game adds to its light (H_SunLight.glsl has the light, Sc.v.glsl the glow: render/lighting.rs `lit_channel`). |
 | route.rs | A way for a corridor round what is in the way, seen from above: from one door to another, square to both. |
 | routes.rs | Route tests through the ship: by walking and ladders first, then with the lifts crew ride. |
 | runs.rs | A corridor's path and the shape along it. |
 | save_room.rs | The edits of saved rooms: |
-| saved_rooms.rs | Saved rooms: what a room of a prop library is, taken out of its records, and put into a ship as rooms of its own. |
+| saved_rooms.rs | Saved rooms: what a room of a prop library is, taken out of its records, and put into a ship as rooms of its own . |
 | shape.rs | A room's shape from its record: outlines with floors and ceilings of any slope, joined in plan and raised once into closed shells. |
 | shared_walls.rs | A wall that several rooms share moves in one step. |
 | sides.rs | The sides of a room that gets another outline. |
@@ -1618,6 +1625,7 @@ The core has these 38 and the app's own code never names them. Those marked with
 | boolean.rs | The difference, intersection or union of two closed solids (build/hull/boolean.ts): contacts, then arrange, then each region of the cut surface kept or dropped by where it lies in the other solid, then the repair of what the cut left thin, then the checks. |
 | both_sides.rs | Parts on both sides of the ship: a Hull or Mesh part with a linked copy that is its mirror image across the ship's middle, and what stands on it there too. |
 | bridge.rs | Bridge (build/hull/bridge.ts): a tube between two ends, each a region of faces (removed) or an opening. |
+| conform.rs | Conforming a part's faces onto a target surface: projects picked faces (or the whole part) onto another part's surface with an optional offset, thickness, projection direction, and maximum projection distance. |
 | contacts.rs | Where two closed solids meet, the first part of the solid cut (build/hull/contacts.ts). |
 | correct_uv.rs | Correct UVs for a move of some points (moveElements with uv: |
 | decimate.rs | Decimation: fewer triangles for nearly the same shape, by half-edge collapse. |

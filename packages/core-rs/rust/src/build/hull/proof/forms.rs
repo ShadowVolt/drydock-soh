@@ -212,8 +212,15 @@ fn plain_ship(f: &FormDrawing, more: &[(&'static str, Value)]) -> (State, PartId
 
 #[test]
 fn a_form_begun_plain_stays_so_and_one_that_was_not_is_on_the_hull_material() {
+    // Default Hull form starts plain (flat color) so it consumes no hull material slot unless opted in.
     let (s, id) = ship(&body());
     let [plain, hull, all] = plain_of(&s, id);
+    assert_eq!((plain, hull), (all, 0));
+
+    // Explicit flatColor: false opts into the hull material slot.
+    let s_hull = then(&empty_ship().unwrap(), "addForm", vec![shape(&body()), object([("flatColor", Value::Bool(false))])]);
+    let id_hull = s_hull.design().parts.iter().next().unwrap().id;
+    let [plain, hull, all] = plain_of(&s_hull, id_hull);
     assert_eq!((plain, hull), (0, all));
 
     let (s, id) = plain_ship(&body(), &[]);
