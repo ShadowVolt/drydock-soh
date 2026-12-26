@@ -5948,7 +5948,7 @@ const BASE = {
       deformPart: 'Drag the marks on the axis to set where the change starts and where it is full; the ring turns the axis.',
       arrayPart: 'Drag the arrow to set where the next copy goes, or choose Radial to copy around an axis.',
       filletParts: 'Select the part to join, then Shift+click the part to keep; it takes the result.',
-      conformToSurface: 'Select the target surface, then Shift+click the part to conform.',
+      conformToSurface: 'Drag up or down to adjust surface offset, or pick a target surface in the panel.',
     } satisfies Partial<Record<HullToolOp, string>>,
     /** Slice's plane row: draw the plane as a line across the view. */
     drawLine: 'Draw Line',
@@ -6053,6 +6053,12 @@ const BASE = {
     } as Readonly<Record<string, string>>,
     creaseWeight: 'Crease weight',
     creaseWeightTip: 'From 0 (smooth) to 1 (sharp).',
+    conformDirection: {
+      nearest: 'Nearest',
+      down: 'Down',
+      up: 'Up',
+      custom: 'Custom',
+    },
     /** A choice between forms with no better name: the field's label and the form's number. */
     formNumber: (label: string, n: number) => `${label} ${Number(n)}`,
     /** A true-or-false form. */

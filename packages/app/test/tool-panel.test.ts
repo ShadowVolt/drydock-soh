@@ -322,14 +322,12 @@ describe('ToolPanel UI parity controls', () => {
     r.dispose();
   });
 
-  it('conformToSurface auto-fills part and target from two selected parts and shows idle hint with one', async () => {
+  it('conformToSurface auto-targets enclosing Hull, opens More options, and supports target dropdown & two-part selection', async () => {
     const r = await toolRig();
-    await r.host.edit('target', [api.addPartOfType('Hull', { faces: api.box([-8, -8, -8], [8, 8, -6]) })]);
-    await r.settle();
-    const [a, b] = r.host.design.parts.map((p) => p.id) as [number, number];
     const { ToolPanel } = await import('../src/renderer/model/tool-panel');
     const { hullTool } = await import('../src/renderer/model/hull-tools');
     const { KEYMAP } = await import('../src/shared/keys');
+    const [a] = r.host.design.parts.map((p) => p.id) as [number];
     const listeners = new Set<() => void>();
     const sel = {
       ids: [a] as number[],
@@ -341,20 +339,44 @@ describe('ToolPanel UI parity controls', () => {
       gridSnap: () => ({ snapFt: 1, gridFt: 1 }), choices: { pivot: 'median' },
       selection: sel, actions: { register: () => () => undefined },
     };
+    // Only one part in the design: no target available, so idle hint shows.
+    const lone = new ToolPanel(ctx as never, hullTool('conformToSurface'), () => lone.dispose());
+    const loneEl = lone.element as unknown as import('./helpers/fake-dom').FakeEl;
+    expect(loneEl.querySelector('[data-role="idle"]')?.text()).toBe(TEXT.toolPanel.hints.conformToSurface);
+    lone.dispose();
+
+    // Add a second Hull part: with only part `a` selected, Target surface auto-fills to `b` and More options is open.
+    await r.host.edit('target', [api.addPartOfType('Hull', { faces: api.box([-8, -8, -8], [8, 8, -6]) })]);
+    await r.settle();
+    const b = r.host.design.parts.find((p) => p.id !== a)!.id;
     const panel = new ToolPanel(ctx as never, hullTool('conformToSurface'), () => panel.dispose());
     const el = panel.element as unknown as import('./helpers/fake-dom').FakeEl;
-    // One part selected: idle hint is shown.
-    expect(el.querySelector('[data-role="idle"]')?.text()).toBe(TEXT.toolPanel.hints.conformToSurface);
-    // Select both parts (b target, a active part): both rows fill and idle hint clears.
-    sel.ids = [b, a];
-    sel.active = a;
-    for (const fn of listeners) fn();
     expect(el.querySelector('[data-role="idle"]')).toBeNull();
-    const partWords = el.querySelector('.prop[data-path="part"]')!.querySelector('.words')!.text();
-    const targetWords = el.querySelector('.prop[data-path="target"]')!.querySelector('.words')!.text();
-    expect(partWords).not.toBe(TEXT.toolPanel.nothingPicked);
-    expect(targetWords).not.toBe(TEXT.toolPanel.nothingPicked);
-    expect(targetWords).not.toBe(partWords);
+    const targetSelect = el.querySelector('select[data-path="target"]');
+    expect(targetSelect).not.toBeNull();
+    expect(targetSelect!.value).toBe(String(b));
+    // More options (opts.offset / opts.thickness / opts.faces) is opened from the start, with mouse sliders & direction presets.
+    const more = el.querySelector('details.more[data-group="opts"]');
+    expect(more).not.toBeNull();
+    expect((more as unknown as { open: boolean }).open).toBe(true);
+    expect(el.querySelector('input[data-slider="opts.offset"]')).not.toBeNull();
+    expect(el.querySelector('input[data-slider="opts.thickness"]')).not.toBeNull();
+    const dirSeg = el.querySelector('.seg[data-path="opts.direction#preset"]');
+    expect(dirSeg).not.toBeNull();
+    // Clicking Down sets opts.direction without showing raw X/Y/Z; clicking Custom reveals X/Y/Z.
+    dirSeg!.querySelector('button[data-value="1"]')!.click();
+    expect(el.querySelector('input[data-path="opts.direction.2"]')).toBeNull();
+    el.querySelector('.seg[data-path="opts.direction#preset"]')!.querySelector('button[data-value="3"]')!.click();
+    expect(el.querySelector('input[data-path="opts.direction.2"]')?.value).toBe('-1');
+    // Changing the target dropdown updates target cleanly.
+    targetSelect!.value = '';
+    targetSelect!.fire('change');
+    expect(el.querySelector('[data-role="idle"]')?.text()).toBe(TEXT.toolPanel.hints.conformToSurface);
+    // Re-selecting via dropdown clears idle hint again.
+    const nextSelect = el.querySelector('select[data-path="target"]')!;
+    nextSelect.value = String(b);
+    nextSelect.fire('change');
+    expect(el.querySelector('[data-role="idle"]')).toBeNull();
     panel.dispose();
     r.dispose();
   });

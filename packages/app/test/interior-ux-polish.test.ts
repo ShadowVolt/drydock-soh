@@ -13,6 +13,7 @@ import { INK } from '../src/renderer/interior/draw';
 import { dotStyle, Marks } from '../src/renderer/interior/hands/marks';
 import { RoomCorners } from '../src/renderer/interior/hands/room-corners';
 import { GlassHull, glassOf } from '../src/renderer/interior/look/glass-hull';
+import { ToolSlot } from '../src/renderer/frame/tool-slot';
 import { toolMenuAction, toolMenuChoices } from '../src/renderer/view/tool-menu';
 import { hitsAt } from '../src/renderer/view/picking';
 import type { FakeEl } from './helpers/fake-dom';
@@ -55,6 +56,7 @@ describe('GlassHull pickHull during Entrance / Hatch placement', () => {
   it('GlassHull keeps hulls translucent during markEntrance while clicks can hit the hull', async () => {
     page = fakePage();
     const r = await standRig(page, [HULL, room('Cabin', 0, -3, 0, 4, 6)]);
+    (r.d.ctx as { slot?: ToolSlot }).slot = new ToolSlot();
     const glass = new GlassHull(r.d);
     const off = r.state.onChange((what) => glass.update(what));
     r.element.append(glass.element as unknown as FakeEl);
@@ -79,6 +81,19 @@ describe('GlassHull pickHull during Entrance / Hatch placement', () => {
     r.state.openTool('useShape');
     r.draw();
     expect(r.scene.glass(1, 0)).toBe(false);
+
+    // Back to default interior tool, opening conformToSurface in ctx.slot makes the hull clickable while staying glass.
+    r.state.openTool(null);
+    r.draw();
+    expect(r.scene.passes(1)).toBe(true);
+    r.d.ctx.slot.open('conformToSurface', { element: null, dispose: () => undefined });
+    r.draw();
+    expect(r.scene.glass(1, 0)).toBe(true);
+    expect(r.scene.passes(1)).toBe(false);
+    expect(hitsAt(r.scene, outerRay)).toContain(1);
+    r.d.ctx.slot.close('conformToSurface');
+    r.draw();
+    expect(r.scene.passes(1)).toBe(true);
 
     off();
     glass.dispose();
