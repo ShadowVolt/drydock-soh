@@ -225,7 +225,7 @@ fn which(x: Side) -> Which {
 }
 
 /// Whether another radius builds; None while one is being tried.
-type Builds<'a> = Option<&'a dyn Fn(f64) -> bool>;
+pub(crate) type Builds<'a> = Option<&'a dyn Fn(f64) -> bool>;
 
 /// The first of `tries` that builds.
 fn first_built(tries: &[f64], builds: Builds<'_>) -> Option<f64> {
@@ -240,10 +240,10 @@ fn facing(m: &HullMesh, i: u32) -> Option<Vec3> {
     (l > 0.0).then(|| scale(&n, 1.0 / l))
 }
 
-fn check_radius(opts: &FilletOptions, what: &str) -> Result<f64, SohError> {
+fn check_radius(opts: &FilletOptions, what: &str) -> Result<FilletRadius, SohError> {
     let radius = match opts.radius {
-        FilletRadius::Max => return Err(SohError::new(format!("{what}: radius 'max' not yet implemented"))),
-        FilletRadius::Fixed(r) if r.is_finite() && r > 0.0 => r,
+        FilletRadius::Max => FilletRadius::Max,
+        FilletRadius::Fixed(r) if r.is_finite() && r > 0.0 => FilletRadius::Fixed(r),
         FilletRadius::Fixed(r) => {
             return Err(SohError::new(format!("{what}: the radius must be a number of feet over 0 or 'max', got {}", quoted(Some(&Value::Num(r))))));
         }
@@ -307,12 +307,12 @@ struct LoopPoint {
 /// false no other radius is tried and no refusal names one: for a caller that is itself trying radii (fillet_faces), so
 /// tries don't nest. What builds and what it makes are the same either way.
 pub fn fillet_trim(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions, what: &str, placement: Option<Placement>, try_radii: Option<bool>) -> Result<Trimmed, Stop> {
-    fillet_trim_by(a, b, opts, what, placement, try_radii, &ThinWays::default())
+    fillet_trim_by(a, b, opts, what, placement, try_radii, &ThinWays::default(), None)
 }
 
-/// fillet_trim, with thin triangles as `thin` has it.
-pub(crate) fn fillet_trim_by(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions, what: &str, placement: Option<Placement>, try_radii: Option<bool>, thin: &ThinWays) -> Result<Trimmed, Stop> {
-    let u = Joined::of(a, b, opts, what)?;
+/// fillet_trim, with thin triangles as `thin` has it, and an optional full-build verifier `verify` (testing both trim and blend) so any fallback radius suggested on refusal is guaranteed to build when retried.
+pub(crate) fn fillet_trim_by(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions, what: &str, placement: Option<Placement>, try_radii: Option<bool>, thin: &ThinWays, verify: Builds<'_>) -> Result<Trimmed, Stop> {
+    let u = Joined::union(a, b, opts, what)?;
     // The trim at radius r by the placement asked for, or with fans where they build and square stations where they don't.
     let trim = |r: f64, builds: Builds<'_>| -> Result<Trimmed, Stop> {
         match placement {
@@ -320,20 +320,27 @@ pub(crate) fn fillet_trim_by(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions,
             None => trim_union(&u, r, what, None, Placement::Corners, &SquaredCorners::none(), thin).or_else(|_| trim_union(&u, r, what, builds, Placement::Square, &SquaredCorners::none(), thin)),
         }
     };
-    // A refusal may name another radius only when that radius has been built: `builds` tries one on the same union, and each
-    // refusal's list of radii goes through builds_hint (hints.rs), which gives the first that builds. The cost is on refusals
-    // only, and bounded: a refusal tries at most three more radii (the walk stop and the narrow tips three, a trim line on the
-    // seam two), each up to two trim_unions (one for each placement) of up to TIP_ROUNDS + 1 imprints, and a try never tries
-    // others (its `builds` is None).
-    let builds = |r: f64| trim(r, None).is_ok();
-    trim(u.radius, if try_radii.unwrap_or(true) { Some(&builds) } else { None })
+    let default_builds = |r: f64| trim(r, None).is_ok();
+    let check: &dyn Fn(f64) -> bool = verify.unwrap_or(&default_builds);
+    let radius = match opts.radius {
+        FilletRadius::Fixed(r) => r,
+        FilletRadius::Max => search_max_radius(&u, what, |r| check(r))?,
+    };
+    // A refusal may name another radius only when that radius has been built: `check` tries one on the same union (using
+    // the caller's full trim+blend verifier when provided), and each refusal's list of radii goes through builds_hint.
+    trim(radius, if try_radii.unwrap_or(true) { Some(check) } else { None })
 }
 
 /// fillet_trim by one placement, trying no other radius: its refusals name none. For a caller that is itself trying radii
 /// (fillet_faces' note), so tries don't nest.
 pub fn fillet_trim_only(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions, what: &str, placement: Placement) -> Result<Trimmed, Stop> {
-    let u = Joined::of(a, b, opts, what)?;
-    trim_union(&u, u.radius, what, None, placement, &SquaredCorners::none(), &ThinWays::default())
+    let u = Joined::union(a, b, opts, what)?;
+    let thin = ThinWays::default();
+    let radius = match opts.radius {
+        FilletRadius::Fixed(r) => r,
+        FilletRadius::Max => search_max_radius(&u, what, |r| trim_union(&u, r, what, None, placement, &SquaredCorners::none(), &thin).is_ok())?,
+    };
+    trim_union(&u, radius, what, None, placement, &SquaredCorners::none(), &thin)
 }
 
 /// A trim of one union, its corners fanned but for those left square.
@@ -343,9 +350,13 @@ pub type Trims = Box<dyn FnMut(&SquaredCorners) -> Result<Trimmed, Stop>>;
 /// square (trying no other radius; a refusal is a Caught::Fan): for fillet_faces, which tries the trim several times with
 /// more corners left square, on one union.
 pub fn fillet_trims(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions, what: &str, thin: &ThinWays) -> Result<Trims, Stop> {
-    let u = Joined::of(a, b, opts, what)?;
+    let u = Joined::union(a, b, opts, what)?;
+    let radius = match opts.radius {
+        FilletRadius::Fixed(r) => r,
+        FilletRadius::Max => search_max_radius(&u, what, |r| trim_union(&u, r, what, None, Placement::Corners, &SquaredCorners::none(), thin).is_ok())?,
+    };
     let (what, thin) = (what.to_owned(), thin.clone());
-    Ok(Box::new(move |squared| trim_union(&u, u.radius, &what, None, Placement::Corners, squared, &thin)))
+    Ok(Box::new(move |squared| trim_union(&u, radius, &what, None, Placement::Corners, squared, &thin)))
 }
 
 impl SquaredCorners {
@@ -374,9 +385,8 @@ impl Shell {
     }
 }
 
-/// The checked radius, the union of the two shells and its mesh, and what a trim of it at any radius reads.
-struct Joined {
-    radius: f64,
+/// The union of the two shells and its mesh, and what a trim of it at any radius reads.
+pub(crate) struct Joined {
     u: BooleanResult,
     m: HullMesh,
     side_of: Vec<Side>,
@@ -387,9 +397,9 @@ struct Joined {
 }
 
 impl Joined {
-    /// Or the refusal for parts that don't meet.
-    fn of(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions, what: &str) -> Result<Joined, SohError> {
-        let radius = check_radius(opts, what)?;
+    /// Or the refusal for invalid options or parts that don't meet.
+    pub(crate) fn union(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions, what: &str) -> Result<Joined, SohError> {
+        let _ = check_radius(opts, what)?;
         let u = boolean_faces(a, b, BooleanMode::Union, &BooleanOptions { what: Some(what.to_owned()), ..BooleanOptions::default() })?;
         if u.seams.is_empty() {
             return Err(SohError::new(format!("{what}: the parts don't meet; move them so they overlap")));
@@ -407,7 +417,7 @@ impl Joined {
                 }
             }
         }
-        Ok(Joined { radius, u, m, side_of, own, uses, seam_ids, tris_at })
+        Ok(Joined { u, m, side_of, own, uses, seam_ids, tris_at })
     }
 
     /// The triangle of shell x on the edge between two corners.
@@ -423,6 +433,123 @@ impl Joined {
     fn at_corner(&self, i: u32, v: u32) -> SurfacePoint {
         SurfacePoint { tri: i, w: self.m.tris[i as usize].v.map(|x| if x == v { 1.0 } else { 0.0 }) }
     }
+}
+
+/// The trim of a union by one placement, exposed for `fillet.rs` so it can reuse one `Joined` union across placements, fallback verifications, and `FilletRadius::Max` searches.
+pub(crate) fn trim_union_by(u: &Joined, radius: f64, what: &str, builds: Builds<'_>, placement: Placement, squared: &SquaredCorners, thin: &ThinWays) -> Result<Trimmed, Stop> {
+    trim_union(u, radius, what, builds, placement, squared, thin)
+}
+
+/// Finds the largest fillet radius (in feet) that passes `can_build` on `u`, bounded by seam-angle minimum setback and shell clearance, using upward geometric bracketing (skipping isolated vertex-graze holes) followed by binary search.
+pub(crate) fn search_max_radius(u: &Joined, what: &str, can_build: impl Fn(f64) -> bool) -> Result<f64, Stop> {
+    let mut widest_theta = 0.0_f64;
+    for sm in &u.u.seams {
+        let n = sm.ids.len();
+        for j in 0..n {
+            let (e0, e1) = (sm.ids[j], sm.ids[(j + 1) % n]);
+            let [na, nb] = SIDES.map(|x| u.on_edge(e0, e1, x).and_then(|f| facing(&u.m, f)));
+            if let (Some(na), Some(nb)) = (na, nb) {
+                let theta = PI - angle_of(dot(&na, &nb));
+                let p = scale(&add(&u.m.pos[e0 as usize], &u.m.pos[e1 as usize]), 0.5);
+                let said = to_js_string(js_round(deg(theta)));
+                if deg(theta) > FLAT_DEG {
+                    return Err(SohError::new(format!("{what}: the shells meet almost flat at {}: the angle between them there is {said}°, and a fillet needs {FLAT_DEG}° or less", at(&p))).into());
+                }
+                if deg(theta) < SHUT_DEG {
+                    return Err(SohError::new(format!("{what}: the shells fold almost shut at {}: the angle between them there is {said}°, and a fillet needs {SHUT_DEG}° or more", at(&p))).into());
+                }
+                widest_theta = js_max(widest_theta, theta);
+            }
+        }
+    }
+    if !(widest_theta > 0.0) {
+        widest_theta = PI / 2.0;
+    }
+    let tan_half = tan(js_min(widest_theta, (FLAT_DEG * PI) / 180.0) / 2.0);
+    let r_min = (((MIN_SETBACK_FT * tan_half + 1e-6) * 1000.0).ceil() / 1000.0).max(0.001);
+
+    let shell_diag = |x: Side| -> f64 {
+        let sh = &u.own[x].mesh;
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for t in &sh.tris {
+            for v in t.v {
+                let p = &sh.pos[v as usize];
+                for k in 0..3 {
+                    lo[k] = js_min(lo[k], p[k]);
+                    hi[k] = js_max(hi[k], p[k]);
+                }
+            }
+        }
+        if lo[0].is_finite() { distance(&lo, &hi) } else { 0.0 }
+    };
+    let min_diag = js_min(shell_diag(0), shell_diag(1));
+    let r_cap = js_max(r_min * 4.0, js_min(min_diag * js_max(1.0, tan_half), min_diag * 4.0));
+
+    let round3 = |r: f64| (r * 1000.0).floor() / 1000.0;
+    let mut best: Option<f64> = None;
+    let mut hi: Option<f64> = None;
+    let mut probe = r_min;
+    for _ in 0..24 {
+        if probe > r_cap {
+            hi = Some(r_cap);
+            break;
+        }
+        if can_build(probe) {
+            best = Some(probe);
+            probe = round3(probe * 2.0).max(probe + 0.001);
+        } else if best.is_some() {
+            let skip = round3(probe * 1.15).max(probe + 0.001);
+            if skip <= r_cap && can_build(skip) {
+                best = Some(skip);
+                probe = round3(skip * 2.0).max(skip + 0.001);
+            } else {
+                hi = Some(probe);
+                break;
+            }
+        } else {
+            probe = round3(probe * 1.5).max(probe + 0.001);
+        }
+    }
+    if best.is_none() {
+        for mult in [1.1, 1.25, 1.4] {
+            let r = round3(r_min * mult).max(r_min + 0.001);
+            if r <= r_cap && can_build(r) {
+                best = Some(r);
+                hi = Some(round3(r * 1.5).min(r_cap));
+                break;
+            }
+        }
+    }
+    let Some(mut lo) = best else {
+        return Err(SohError::new(format!("{what}: no fillet radius builds for this join (tried from {} to {}); move the parts so the join has more room", mm(r_min), mm(r_cap))).into());
+    };
+    let mut hi = hi.unwrap_or(r_cap);
+    if hi <= lo {
+        return Ok(lo);
+    }
+    if hi == r_cap && can_build(hi) {
+        return Ok(hi);
+    }
+    for _ in 0..12 {
+        if hi - lo <= js_max(lo * 0.02, 0.002) {
+            break;
+        }
+        let mid = round3((lo + hi) * 0.5);
+        if mid <= lo || mid >= hi {
+            break;
+        }
+        if can_build(mid) {
+            lo = mid;
+        } else {
+            let nudge = round3(mid + (hi - mid) * 0.1);
+            if nudge > mid && nudge < hi && (hi - lo) > lo * 0.1 && can_build(nudge) {
+                lo = nudge;
+            } else {
+                hi = mid;
+            }
+        }
+    }
+    Ok(lo)
 }
 
 /// The trim of a union by one placement. `builds` says whether another radius builds, or is None while one is being tried.
