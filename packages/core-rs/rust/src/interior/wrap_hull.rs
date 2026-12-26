@@ -7,9 +7,11 @@ use super::given::RoomRef;
 use super::read::{found_rooms, FoundRoom};
 use super::work::room_key;
 use crate::build::fresh_look::{all_plain, on_hull_material};
+use crate::build::hull::boolean::{boolean_joined, BooleanMode, BooleanOptions};
 use crate::build::hull::conform::ClosestSurface;
 use crate::build::hull::decimate::{decimate_faces, DecimateOptions, DecimateTarget};
-use crate::build::hull::kernel::{faces_from_corners, Corner, Poly};
+use crate::build::hull::kernel::{faces_from_corners, signed_volume, to_mesh, Corner, Poly};
+use crate::build::hull::push_pull::offset_directions;
 use crate::build::hull::rings::form_mesh;
 use crate::build::hull::slice::json_text;
 use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
@@ -21,9 +23,12 @@ use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::{MESH, ROOM, ROOM_VOID};
 use crate::format::parts::PartId;
+use crate::geometry::normals::{smooth_normals, SmoothNormalsOpts};
 use crate::geometry::rasterise::{mesh_tris, part_faces};
+use crate::geometry::voids::open_edges;
 use crate::given::TypeOrName;
 use crate::js::json::Map;
+use crate::js::map::JsSet;
 use crate::mesh::Mesh;
 use crate::model::args::FromValue;
 use crate::model::commands::add_part;
@@ -31,7 +36,7 @@ use crate::model::edit::{Cx, Made, Op, State};
 use crate::model::mat4::identity;
 use crate::model::names::check_options;
 use crate::planned::Makers;
-use crate::vec3::{add_scaled, box_of, cross, length, sub, unit_div_over, Vec3};
+use crate::vec3::{add, add_scaled, box_of, cross, length, sub, unit_div_over, Vec3};
 use crate::wire::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -184,7 +189,7 @@ fn resolve_room_parts(d: &Arc<Design>, c: &Arc<Companion>, found: &[FoundRoom], 
     }
 }
 
-fn collect_room_triangles(d: &Arc<Design>, c: &Arc<Companion>, rooms: Option<&[RoomRef]>) -> Result<Vec<[Vec3; 3]>, SohError> {
+fn collect_room_part_ids(d: &Arc<Design>, c: &Arc<Companion>, rooms: Option<&[RoomRef]>) -> Result<BTreeSet<PartId>, SohError> {
     let found = found_rooms(d, c);
     let mut part_ids: BTreeSet<PartId> = BTreeSet::new();
 
@@ -209,6 +214,11 @@ fn collect_room_triangles(d: &Arc<Design>, c: &Arc<Companion>, rooms: Option<&[R
     if part_ids.is_empty() {
         return refuse("can't wrap hull: the design has no rooms to wrap");
     }
+    Ok(part_ids)
+}
+
+fn collect_room_triangles(d: &Arc<Design>, c: &Arc<Companion>, rooms: Option<&[RoomRef]>) -> Result<Vec<[Vec3; 3]>, SohError> {
+    let part_ids = collect_room_part_ids(d, c, rooms)?;
 
     let mut tris: Vec<[Vec3; 3]> = vec![];
     for id in part_ids {
@@ -447,9 +457,202 @@ fn build_wrap_form(tris: &[[Vec3; 3]], pad: f64, n_sections: usize) -> FormDrawi
     }
 }
 
-// ------------------------------------------------------------------ Shrinkwrap + Decimate builder
+// ------------------------------------------------------------------ Shrinkwrap / Tight-wrap builder
 
-/// Builds a closed, subdivided enclosing box, iteratively shrinkwraps it onto the room surfaces
+/// Returns a copy of `m` oriented outward (`signed_volume > 0`) as a triangle mesh suitable for `offset_directions`.
+fn orient_outward(m: &Arc<Mesh>) -> Result<Arc<Mesh>, SohError> {
+    let flip = signed_volume(m) < 0.0;
+    let mut polys: Vec<Poly> = Vec::new();
+    for tri in mesh_tris(m) {
+        // `mesh_tris` is clockwise seen from outside when signed_volume > 0; `faces_from_corners` expects CCW.
+        let [p0, p1, p2] = if flip { [tri[0], tri[1], tri[2]] } else { [tri[0], tri[2], tri[1]] };
+        let raw_n = cross(&sub(&p1, &p0), &sub(&p2, &p0));
+        let Some(n) = unit_div_over(&raw_n, length(&raw_n), 1e-12) else { continue };
+        let c = |p: Vec3| Corner { pos: p, uv: [p[0] * 0.25, p[1] * 0.25], normal: n, extra: vec![0] };
+        polys.push(Poly { corners: vec![c(p0), c(p1), c(p2)], attr: vec![0] });
+    }
+    faces_from_corners(&polys, "wrapHull")
+}
+
+/// Expands a closed outward-facing solid `m` uniformly outward by `pad` feet using exact mitered
+/// face offsets (`offset_directions`), falling back to area-weighted vertex normal offsets if a
+/// vertex meets at an overly sharp crease.
+fn expand_solid(m: &Arc<Mesh>, pad: f64) -> Result<Arc<Mesh>, SohError> {
+    let outward = orient_outward(m)?;
+    let hm = to_mesh(&outward);
+    let all: JsSet<u32> = (0..hm.tris.len() as u32).collect();
+    let moved_pos: Vec<Vec3> = match offset_directions(&hm, &all, pad, "wrapHull") {
+        Ok(dirs) => (0..hm.pos.len())
+            .map(|i| match dirs.get(&(i as u32)) {
+                Some(d) => add(&hm.pos[i], d),
+                None => hm.pos[i],
+            })
+            .collect(),
+        Err(_) => {
+            let mut sums = vec![[0.0; 3]; hm.pos.len()];
+            for t in &hm.tris {
+                let [a, b, c] = [hm.pos[t.v[0] as usize], hm.pos[t.v[1] as usize], hm.pos[t.v[2] as usize]];
+                let n = cross(&sub(&c, &a), &sub(&b, &a));
+                for &vi in &t.v {
+                    sums[vi as usize] = add(&sums[vi as usize], &n);
+                }
+            }
+            hm.pos
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let s = &sums[i];
+                    unit_div_over(s, length(s), 1e-12).map_or(*p, |n| add_scaled(p, &n, pad))
+                })
+                .collect()
+        }
+    };
+
+    let mut polys: Vec<Poly> = Vec::with_capacity(hm.tris.len());
+    for t in &hm.tris {
+        // `hm.tris` is stored clockwise; pass CCW to `faces_from_corners`.
+        let p0 = moved_pos[t.v[0] as usize];
+        let p1 = moved_pos[t.v[2] as usize];
+        let p2 = moved_pos[t.v[1] as usize];
+        let raw_n = cross(&sub(&p1, &p0), &sub(&p2, &p0));
+        let Some(n) = unit_div_over(&raw_n, length(&raw_n), 1e-12) else { continue };
+        let c = |p: Vec3| Corner { pos: p, uv: [p[0] * 0.25, p[1] * 0.25], normal: n, extra: vec![0] };
+        polys.push(Poly { corners: vec![c(p0), c(p1), c(p2)], attr: vec![0] });
+    }
+    faces_from_corners(&polys, "wrapHull")
+}
+
+/// Appends the triangles of two disjoint closed meshes into one mesh.
+fn combine_disjoint(a: &Arc<Mesh>, b: &Arc<Mesh>) -> Result<Arc<Mesh>, SohError> {
+    let mut polys: Vec<Poly> = Vec::new();
+    for m in [a, b] {
+        for tri in mesh_tris(m) {
+            let [p0, p1, p2] = [tri[0], tri[2], tri[1]];
+            let raw_n = cross(&sub(&p1, &p0), &sub(&p2, &p0));
+            let Some(n) = unit_div_over(&raw_n, length(&raw_n), 1e-12) else { continue };
+            let c = |p: Vec3| Corner { pos: p, uv: [p[0] * 0.25, p[1] * 0.25], normal: n, extra: vec![0] };
+            polys.push(Poly { corners: vec![c(p0), c(p1), c(p2)], attr: vec![0] });
+        }
+    }
+    faces_from_corners(&polys, "wrapHull")
+}
+
+fn boxes_overlap(a: &Arc<Mesh>, b: &Arc<Mesh>) -> bool {
+    let (Some(ba), Some(bb)) = (box_of(a.shape.pos.view().iter()), box_of(b.shape.pos.view().iter())) else {
+        return false;
+    };
+    const EPS: f64 = 1e-3;
+    (0..3).all(|k| ba.min[k] <= bb.max[k] + EPS && ba.max[k] >= bb.min[k] - EPS)
+}
+
+/// Picks one closed solid per room (preferring its closed `ROOM` wall mesh for exact domes/cylinders/boxes,
+/// falling back to closed `ROOM_VOID` solids when openings cut holes into the `ROOM` walls).
+fn collect_room_solids(d: &Arc<Design>, c: &Arc<Companion>, rooms: Option<&[RoomRef]>) -> Result<Vec<Arc<Mesh>>, SohError> {
+    let ids = collect_room_part_ids(d, c, rooms)?;
+    // Group collected part IDs by room group / ownership so we don't duplicate Room + RoomVoid for the same room.
+    let mut closed_rooms: Vec<(String, Arc<Mesh>)> = Vec::new();
+    let mut closed_voids: Vec<(String, Arc<Mesh>)> = Vec::new();
+    let mut closed_meshes: Vec<Arc<Mesh>> = Vec::new();
+
+    for id in ids {
+        let Some(p) = d.parts.held(id) else { continue };
+        let Some(m) = part_faces(p) else { continue };
+        if !open_edges(m).is_empty() || signed_volume(m).abs() < 1e-4 {
+            continue;
+        }
+        let g = group_text(p);
+        match p.ty {
+            ROOM => closed_rooms.push((g, m.clone())),
+            ROOM_VOID => closed_voids.push((g, m.clone())),
+            MESH => closed_meshes.push(m.clone()),
+            _ => {}
+        }
+    }
+
+    let covered_groups: BTreeSet<String> = closed_rooms.iter().filter(|(g, _)| !g.is_empty()).map(|(g, _)| g.clone()).collect();
+    let mut solids: Vec<Arc<Mesh>> = closed_rooms.into_iter().map(|(_, m)| m).collect();
+    for (g, m) in closed_voids {
+        if g.is_empty() || !covered_groups.contains(&g) {
+            solids.push(m);
+        }
+    }
+    if solids.is_empty() {
+        solids = closed_meshes;
+    }
+    Ok(solids)
+}
+
+/// Builds a crisp, watertight tight-wrapped Hull by expanding each room's closed solid outward by `pad`
+/// using exact mitered face offsets (`offset_directions`), boolean-unioning overlapping shells cleanly
+/// with coplanar face merging (`boolean_joined`), and applying crease-angle smoothing.
+/// Falls back to iterative shrinkwrap + decimate if the rooms have no closed solids.
+fn build_tight_wrap_mesh(d: &Arc<Design>, c: &Arc<Companion>, rooms: Option<&[RoomRef]>, tris: &[[Vec3; 3]], pad: f64) -> Result<Arc<Mesh>, SohError> {
+    let solids = collect_room_solids(d, c, rooms)?;
+    if solids.is_empty() {
+        let m = build_shrinkwrap_mesh(tris, pad)?;
+        return Ok(smooth_normals(&m, &SmoothNormalsOpts::default()).unwrap_or(m));
+    }
+
+    let mut expanded: Vec<(Arc<Mesh>, Arc<Mesh>)> = Vec::with_capacity(solids.len());
+    for raw in solids {
+        if let Ok(exp) = expand_solid(&raw, pad) {
+            if open_edges(&exp).is_empty() && signed_volume(&exp) > 0.0 {
+                expanded.push((raw, exp));
+            }
+        }
+    }
+    if expanded.is_empty() {
+        let m = build_shrinkwrap_mesh(tris, pad)?;
+        return Ok(smooth_normals(&m, &SmoothNormalsOpts::default()).unwrap_or(m));
+    }
+
+    // Union largest solids first for numerical stability.
+    expanded.sort_by(|a, b| signed_volume(&b.1).total_cmp(&signed_volume(&a.1)));
+    let mut acc = expanded[0].1.clone();
+    let mut pending: Vec<(Arc<Mesh>, Arc<Mesh>)> = expanded.into_iter().skip(1).collect();
+
+    // Repeatedly union any solid overlapping `acc` (handles chains like Bridge -> Main Deck -> Engineering).
+    loop {
+        let mut progressed = false;
+        let mut next_pending = Vec::new();
+        for (raw, exp) in pending {
+            if !boxes_overlap(&acc, &exp) {
+                next_pending.push((raw, exp));
+                continue;
+            }
+            let opts = BooleanOptions { new_faces: None, what: Some("wrapHull".to_owned()) };
+            let merged = boolean_joined(&acc, &exp, BooleanMode::Union, &opts).or_else(|_| {
+                // Retry with a 6 mm micro-offset if coplanar grazing edges caused a boolean refusal.
+                let nudged = expand_solid(&raw, pad + 0.02)?;
+                boolean_joined(&acc, &nudged, BooleanMode::Union, &opts)
+            });
+            match merged {
+                Ok(res) if open_edges(&res.faces).is_empty() && signed_volume(&res.faces) > 0.0 => {
+                    acc = res.faces;
+                    progressed = true;
+                }
+                _ => {
+                    // If union still fails, fall back cleanly to iterative shrinkwrap.
+                    let m = build_shrinkwrap_mesh(tris, pad)?;
+                    return Ok(smooth_normals(&m, &SmoothNormalsOpts::default()).unwrap_or(m));
+                }
+            }
+        }
+        pending = next_pending;
+        if !progressed {
+            break;
+        }
+    }
+
+    // Any remaining solids are spatially disjoint from `acc`; include them as separate closed shells in the same Hull part.
+    for (_, exp) in pending {
+        acc = combine_disjoint(&acc, &exp)?;
+    }
+
+    Ok(smooth_normals(&acc, &SmoothNormalsOpts::default()).unwrap_or(acc))
+}
+
+/// Fallback: builds a closed, subdivided enclosing box, iteratively shrinkwraps it onto the room surfaces
 /// at outward clearance `pad` with tangential Laplacian smoothing, and decimates flat stretches.
 fn build_shrinkwrap_mesh(tris: &[[Vec3; 3]], pad: f64) -> Result<Arc<Mesh>, SohError> {
     let bounds = box_of(tris.iter().flatten()).ok_or_else(|| SohError::new("can't wrap hull: no room geometry"))?;
@@ -651,7 +854,7 @@ impl Op for WrapHull {
                 let built = form_mesh(&shape)?;
                 (built.faces, Some(shape))
             }
-            WrapStyle::Shrinkwrap => (build_shrinkwrap_mesh(&tris, pad)?, None),
+            WrapStyle::Shrinkwrap => (build_tight_wrap_mesh(d, before.companion(), self.rooms.as_deref(), &tris, pad)?, None),
         };
         let faces = if flat_color { all_plain(&built_faces) } else { on_hull_material(d, &built_faces) };
         let part = new_part(d, &TypeOrName::Name("Hull".into()), &PartGeometry::Faces { faces }, None, &NewPartOptions::default())?;
