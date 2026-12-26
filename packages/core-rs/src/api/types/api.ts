@@ -1587,6 +1587,14 @@ export declare const EDITS: {
         readonly params: readonly [Param, Param];
         readonly make: (part: unknown, opts?: unknown) => Command;
     };
+    readonly setCanopyWindow: {
+        readonly params: readonly [Param, Param];
+        readonly make: (part: unknown, opts: unknown) => Command;
+    };
+    readonly wrapHull: {
+        readonly params: readonly [Param, Param];
+        readonly make: (rooms?: unknown, opts?: unknown) => Command;
+    };
 };
 
 /** The shapes an edit's faces can be given as (SHAPE_SIGNATURES says what each takes). */
@@ -2104,6 +2112,21 @@ export interface MakeWindowOptions {
     readonly opacity?: number;
     readonly cutHull?: boolean;
     readonly keepSource?: boolean;
+}
+
+/** Options for setCanopyWindow: optional cutHull, opacity, and room (null clears the room group). */
+export interface SetCanopyWindowOptions {
+    readonly cutHull?: boolean;
+    readonly opacity?: number;
+    readonly room?: string | number | null;
+}
+
+/** Options for wrapHull: optional paddingFt, sections, flatColor, and name. */
+export interface WrapHullOptions {
+    readonly paddingFt?: number;
+    readonly sections?: number;
+    readonly flatColor?: boolean;
+    readonly name?: string;
 }
 
 /** A ship system or design module slot accepted by modulesForSystem. */

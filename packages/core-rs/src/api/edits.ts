@@ -7,10 +7,11 @@ import type {
   DoorOptions, EdgeRef, EdgeSelector, Edit, Face, FaceAttributesPatch, FaceRef, FaceSelector, FacesAsShapes, FilletOptions, HandProjection, HullPartOptions, InsetOptions, KnifeCut, LayerPatch,
   LiftSpec, LiftStopSpec, LinkGroup, LookName, LoopCutOptions, MakeDoorOptions, MakeWindowOptions, Mat4, MergeAt, MeshElements, MoveElementsOptions, NewLayer, NewPartOptions,
   OperatorPlace, PackIslandsOptions, PackOptions, PaletteSlot, Part, PartGeometry, Plane, PlateScreen, PlateSpec, PlatesOptions, Problem, ProjectMode, PushPullOptions,
-  RoomOptions, RoomSpec, ScreenPlateOptions, SectionLoftSpec, SeparateHow, SettingValue, ShellOptions, SliceOptions, SlideOptions, StripSpec, SubdivideOptions, SurfaceSources,
+  RoomOptions, RoomSpec, ScreenPlateOptions, SectionLoftSpec, SeparateHow, SetCanopyWindowOptions, SettingValue, ShellOptions, SliceOptions, SlideOptions, StripSpec, SubdivideOptions, SurfaceSources,
   SymmetryLink, SymmetrySpec, TurretPiece, UnwrapOptions, UvCornerRef, UvEdge, UvLayer, UvSelection, UvTarget, UvTransform, Vec2, Vec3, VolumeKey, WindowAt, WindowIn,
-  WindscreenAt,
+  WindscreenAt, WrapHullOptions,
 } from './types/api';
+import type { RoomRef } from './types/interior';
 import type { FinishPatch } from './types/texture/finish';
 import type { SeamSide } from './types/texture/uv';
 
@@ -1350,6 +1351,23 @@ export function conformToSurface(part: number, target: number, opts?: ConformOpt
  */
 export function makeWindowFromPart(part: number, opts?: MakeWindowOptions): Edit {
   return edit('makeWindowFromPart', part, opts);
+}
+
+/**
+ * Edit setCanopyWindow(part, opts): updates an existing 3D Window / canopy part's hull-cutting toggle (`opts.cutHull`),
+ * glass opacity (`opts.opacity`), and/or room group (`opts.room`, or `null` to clear the group).
+ */
+export function setCanopyWindow(part: number, opts: SetCanopyWindowOptions): Edit {
+  return edit('setCanopyWindow', part, opts);
+}
+
+/**
+ * Edit wrapHull(rooms?, opts?): wraps all (or selected) rooms in a new closed, editable `Drawing::Form` Hull part
+ * with outward wall clearance (`opts.paddingFt`), cross-section count (`opts.sections`), flat color (`opts.flatColor`),
+ * and optional part display name (`opts.name`).
+ */
+export function wrapHull(rooms?: readonly RoomRef[], opts?: WrapHullOptions): Edit {
+  return edit('wrapHull', rooms, opts);
 }
 
 /**

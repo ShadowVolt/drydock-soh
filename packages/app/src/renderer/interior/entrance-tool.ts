@@ -3,12 +3,12 @@
 // landed. A mark makes no parts, and neither does a click where no room is behind the hull yet: the place is kept until there is one.
 import * as api from '@drydock-soh/core/api';
 import { FittedSizes } from './players';
-import { roomRefOf, type Doorway } from '../../shared/interior-protocol';
+import { roomRefOf, type Doorway, type DoorwaySurface } from '../../shared/interior-protocol';
 import { outlineOf, outlineSize } from '../../shared/joint-math';
 import { TEXT } from '../../shared/text';
 import { formatLength } from '../units';
 import type { InteriorDeps, Mods, Px } from './deps';
-import { form, lengthField, Lines, type Tone } from './joint-form';
+import { Choice, form, lengthField, Lines, type Tone } from './joint-form';
 import { JointMarks } from './joint-marks';
 import { commitJoint } from './joint-record';
 import type { InteriorChange } from './state';
@@ -33,7 +33,7 @@ export function entranceWords(w: Pick<Doorway, 'names' | 'tooFar'>): [string, To
 }
 
 /** What the tool builds next, for whoever opens it with a way down: the shelf. Null: it marks the place alone. */
-type Way = Exclude<api.WayDown['by'], 'none'>;
+type Way = api.WayDown['by'];
 let opensWith: Way | null = null;
 let buildsNow: Way | null = null;
 export function entranceWith(by: Way | null): void {
@@ -52,6 +52,16 @@ export class EntranceTool implements InteriorTool {
   private readonly aim: WallAim;
   private readonly marks: JointMarks;
   private readonly lines = new Lines();
+  private surfaceMode: DoorwaySurface = 'auto';
+  private readonly surface = new Choice<DoorwaySurface>(
+    T.surface,
+    (['auto', 'wall', 'hatch'] as const).map((k) => [k, T.surfaces[k]] as const),
+    (mode) => {
+      this.surfaceMode = mode;
+      this.show();
+      this.aim.again();
+    },
+  );
   private readonly fields = ([T.width, T.height] as const).map((label, i) => lengthField(() => this.d.ctx.units(), label, (v) => {
     size[i] = v;
     this.show();
@@ -69,8 +79,8 @@ export class EntranceTool implements InteriorTool {
     this.by = buildsNow = opensWith;
     opensWith = null;
     this.marks = new JointMarks(d);
-    this.aim = new WallAim(d, { kind: 'entrance', outline: () => outlineOf('square', size, true), lineUp: () => true, got: (w, why) => this.got(w, why) });
-    this.panel = form(...this.fields, this.lines);
+    this.aim = new WallAim(d, { kind: 'entrance', outline: () => outlineOf('square', size, true), lineUp: () => true, surface: () => this.surfaceMode, got: (w, why) => this.got(w, why) });
+    this.panel = form(this.surface, ...this.fields, this.lines);
     this.show();
   }
   prompt(): string {
@@ -99,20 +109,26 @@ export class EntranceTool implements InteriorTool {
   private words(w: Doorway): string {
     return dropWords(w.drop!, (ft) => formatLength(ft, this.d.ctx.units()));
   }
+  private noRampOnHatch(w: Doorway | null): boolean {
+    return w !== null && w.hatch && (this.by === 'ramp' || this.by === 'stairs');
+  }
   private got(w: Doorway | null, why: string | null): void {
     if (this.over) return;
     this.why = why && sentence(why);
-    this.marks.set(w ? [...doorwayMarks(w), ...(w.drop ? [{ words: this.words(w), at: [w.at[3]!, w.at[7]!, w.at[11]! - outlineSize(w.outline)[1] / 2] as const }] : [])] : []);
+    const noRamp = this.noRampOnHatch(w);
+    this.marks.set(w ? [...doorwayMarks(w, { bad: noRamp }), ...(w.drop && !noRamp ? [{ words: this.words(w), at: [w.at[3]!, w.at[7]!, w.at[11]! - outlineSize(w.outline)[1] / 2] as const }] : [])] : []);
     this.show();
   }
   private show(): void {
+    this.surface.show(this.surfaceMode);
     this.fields.forEach((f, i) => f.show(size[i]!));
     const w = this.aim.now;
     const lines: [string, Tone][] = [];
     if (this.why) lines.push([this.why, 'problem']);
     else if (w) {
       lines.push(entranceWords(w));
-      if (w.drop) lines.push([this.words(w), w.drop.blocked ? 'warning' : 'plain']);
+      if (this.noRampOnHatch(w)) lines.push([T.hatchNoRamp, 'warning']);
+      else if (w.drop) lines.push([this.words(w), w.drop.blocked ? 'warning' : 'plain']);
     } else lines.push([this.said ?? T.noHull, 'plain']);
     this.lines.show(lines);
   }
@@ -122,13 +138,15 @@ export class EntranceTool implements InteriorTool {
       const w = await this.aim.at(px);
       if (this.over) return;
       if (!w) return this.d.ctx.status(this.why ?? T.noHull, 'problem');
+      if (this.noRampOnHatch(w)) return this.d.ctx.status(T.hatchNoRamp, 'warning');
       const builds = this.by !== null && w.from !== null;
-      const edit = builds ? api.addEntrance({ room: roomRefOf(w.from!), at: w.at, outline: w.outline }, { by: this.by!, withGear: true }) : api.markEntrance(w.from === null ? null : roomRefOf(w.from), w.at, [size[0], size[1]]);
+      const down: api.WayDown = this.by === 'none' ? { by: 'none' } : { by: this.by!, withGear: true };
+      const edit = builds ? api.addEntrance({ room: roomRefOf(w.from!), at: w.at, outline: w.outline }, down) : api.markEntrance(w.from === null ? null : roomRefOf(w.from), w.at, [size[0], size[1]]);
       const made = await commitJoint(this.d, builds ? T.label.build : T.label.mark, [w.from], [edit]);
       if (!made || this.over) return;
       if (this.by && !builds) this.d.ctx.status(TEXT.interior.shelf.marked, 'warning');
       else if (made.notes.length) this.d.ctx.status(made.notes.join(' '), 'note');
-      this.said = this.words(w);
+      this.said = w.drop ? this.words(w) : null;
       this.aim.clear();
       // Its panel opens on it, with Build it.
       if (made.added) this.d.state.pickLink(made.added);

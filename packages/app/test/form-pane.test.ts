@@ -834,4 +834,29 @@ describe('the card', () => {
     expect(t.state.stored!.half).toBe(true);
     expect(symBtn.getAttribute('aria-pressed')).toBe('true');
   });
+
+  it('shows recorded cuts count and Clear Cuts on the form card and removes them in one undo step', async () => {
+    const t = await page([
+      api.addForm(newShape('block', 'y', [0, 0, 0])),
+      api.addPartOfType('Hull', { faces: api.box([-0.5 * M, -0.5 * M, 2.5 * M], [0.5 * M, 0.5 * M, 4 * M]) }),
+    ]);
+    const [formId, cutterId] = t.host.design.parts.map((p) => p.id) as [number, number];
+    t.selection.click(formId);
+    await settle();
+    const clearBtn = () => t.card.querySelector('[data-clear-cuts]');
+    expect(clearBtn()!.parent!.hidden).toBe(true);
+    await t.host.edit('pocket', [api.cutPart(formId, { part: cutterId }, { mode: 'pocket' })]);
+    await settle();
+    expect(api.cutsOf(t.host.design, t.host.companion, formId)).toHaveLength(1);
+    expect(clearBtn()!.parent!.hidden).toBe(false);
+    expect(clearBtn()!.parent!.text()).toContain(`${T.card.cuts}: 1`);
+    clearBtn()!.click();
+    await settle();
+    expect(t.host.undoLabel).toBe(T.card.clearCutsStep);
+    expect(api.cutsOf(t.host.design, t.host.companion, formId)).toHaveLength(0);
+    expect(clearBtn()!.parent!.hidden).toBe(true);
+    await t.host.undo();
+    await settle();
+    expect(api.cutsOf(t.host.design, t.host.companion, formId)).toHaveLength(1);
+  });
 });

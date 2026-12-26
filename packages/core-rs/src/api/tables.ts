@@ -8098,6 +8098,8 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                 'atlasTextures',
                 'makeDoorFromPart',
                 'makeWindowFromPart',
+                'setCanopyWindow',
+                'wrapHull',
                 'makeDoor',
                 'addDoor',
                 'addLandingGear',
@@ -8294,6 +8296,8 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                 'atlasTextures',
                 'makeDoorFromPart',
                 'makeWindowFromPart',
+                'setCanopyWindow',
+                'wrapHull',
                 'makeDoor',
                 'addDoor',
                 'addLandingGear',
@@ -8430,6 +8434,45 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
       },
     },
   },
+  setCanopyWindow: {
+    summary: 'Updates an existing 3D Window / canopy part: toggles healable hull cutting, sets glass opacity, and/or assigns or clears its room group.',
+    params: {
+      opts: {
+        type: 'object',
+        properties: {
+          cutHull: { type: 'boolean', description: 'true to cut intersecting closed hulls, false to heal hull cutouts while keeping the Window part' },
+          opacity: { type: 'number', minimum: 0, maximum: 1, description: 'glass opacity, 0 (clear) to 1 (opaque)' },
+          room: {
+            anyOf: [{ type: 'string' }, { type: 'integer', minimum: 0, maximum: 65535 }, { type: 'null' }],
+            description: "room name, key (like 'room-1'), or part id for group and lighting; null clears the group",
+          },
+        },
+        additionalProperties: false,
+        description: 'optional cutHull, opacity and room (null clears group)',
+      },
+    },
+  },
+  wrapHull: {
+    summary: 'Wraps all (or selected) rooms in a closed, editable Drawing::Form Hull part with outward wall clearance, tapered ends and flat color.',
+    params: {
+      rooms: {
+        type: 'array',
+        items: { anyOf: [{ type: 'string' }, { type: 'integer', minimum: 0, maximum: 65535 }] },
+        description: "rooms to wrap (names, keys like 'room-1', or part ids); omit or empty to wrap all rooms",
+      },
+      opts: {
+        type: 'object',
+        properties: {
+          paddingFt: { type: 'number', exclusiveMinimum: 0.05, maximum: 20, 'x-unit': 'ft', description: 'outward wall clearance in feet (default 0.75)' },
+          sections: { type: 'integer', minimum: 3, maximum: 15, description: 'cross-section stations along Y, 3 to 15 (default 7)' },
+          flatColor: { type: 'boolean', description: 'flat color with 0 palette slots (default true); false uses hull material' },
+          name: { type: 'string', description: 'display name for the new Hull part' },
+        },
+        additionalProperties: false,
+        description: 'optional paddingFt, sections, flatColor and name',
+      },
+    },
+  },
   ...INTERIOR_DOCS,
   ...HAND_DOCS,
   ...SMOOTHING_DOCS,
@@ -8547,6 +8590,8 @@ export const EDIT_SIGNATURES: Readonly<Record<EditOp, readonly EditParam[]>> = f
   atlasTextures: [{ name: 'target', kind: 'any', optional: false }, { name: 'opts', kind: 'object', optional: true }],
   makeDoorFromPart: [{ name: 'id', kind: 'id', optional: false }, { name: 'opts', kind: 'object', optional: true }],
   makeWindowFromPart: [{ name: 'part', kind: 'id', optional: false }, { name: 'opts', kind: 'object', optional: true }],
+  setCanopyWindow: [{ name: 'part', kind: 'id', optional: false }, { name: 'opts', kind: 'object', optional: false }],
+  wrapHull: [{ name: 'rooms', kind: 'any', optional: true }, { name: 'opts', kind: 'object', optional: true }],
   makeDoor: [{ name: 'ids', kind: 'ids', optional: false }, { name: 'opts', kind: 'object', optional: true }],
   addDoor: [{ name: 'faces', kind: 'faces', optional: false }, { name: 'opts', kind: 'object', optional: true }],
   addLandingGear: [{ name: 'faces', kind: 'faces', optional: false }, { name: 'opts', kind: 'object', optional: true }],

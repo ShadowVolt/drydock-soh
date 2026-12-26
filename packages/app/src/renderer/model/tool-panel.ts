@@ -34,8 +34,8 @@ import { ARROW_LEN, planeDrawn, straightLine } from '../view/plane-gizmo';
 import { bareMessage, commitEditsOrReport, type WorkspaceContext } from '../workspaces';
 import { linesLost } from './body/body-parts';
 import { worksOnNet } from './body/body-state';
-import { axisDir, axisValue, frameOn, isPlane, notMirrored, planeOfFrame, plateAt, plateUnder, retakeStarts, sectionOf, stepDirection, shownRow, SIDE_KEY, sliceSide, type Frame, type HullTool, type Plane, type SectionKind, type ToolView, type ToolWant } from './hull-tools';
-import { cutFromSelection, EditRows, fromSelection, keepsFollowing, pairFromSelection, pickMode, pickValue, rowValue, rowsFromPick, samePick, StepGate, togglePick, type CutFollow, type PairFollow, type PickFrom, type Picked as PickAnswer } from './pick-rows';
+import { axisDir, axisValue, CREASE_WEIGHT_KEY, defaultKeepCutter, frameOn, isPlane, notMirrored, planeOfFrame, plateAt, plateUnder, retakeStarts, sectionOf, stepDirection, shownRow, SIDE_KEY, sliceSide, type Frame, type HullTool, type Plane, type SectionKind, type ToolView, type ToolWant } from './hull-tools';
+import { cutFromSelection, EditRows, fromSelection, keepsFollowing, pairFromSelection, pickMode, pickValue, rowValue, rowsFromPick, samePick, StepGate, togglePick, type CutFollow, type PairFollow, type PairKind, type PickFrom, type Picked as PickAnswer } from './pick-rows';
 import { argsOf, formOf, niceFeet, pathKey, startValue, useEntries, type FormNode, type Path } from './tool-form';
 import type { GizmoMode, Marks } from '../view/plane-gizmo';
 import type { ActionId } from '../../shared/keys';
@@ -476,6 +476,13 @@ export class ToolPanel {
   }
 
   // ---------------------------------------------------------------- what the slot and the rows ask
+
+  /** Whether the panel is actively following an edit-mode pick (faces/edges), so entering edit mode keeps an object-mode tool open. */
+  get pickingInEdit(): boolean {
+    if (this.following === null) return false;
+    const row = this.pickedRows().find((r) => pathKey(r.path) === this.following);
+    return row !== undefined && pickMode(row.pick) !== null;
+  }
 
   /** Sets picked row `path` to `value` (undefined empties it), shown as `words`, and previews again. */
   setPicked(path: Path, value: unknown, words: string): void {
@@ -1027,19 +1034,19 @@ export class ToolPanel {
     if (r.form === 0 && r.cutter) this.take(c.cutter, r.cutter, say);
   }
 
-  /** Fillet's two part rows (the first keeps the result); null for another tool. */
-  private pairRows(): { a: Picked; b: Picked } | null {
-    if (this.tool.op !== 'filletParts') return null;
+  /** Fillet's or Conform to surface's two part rows; null for another tool. */
+  private pairRows(): { a: Picked; b: Picked; kind: PairKind } | null {
+    if (this.tool.op !== 'filletParts' && this.tool.op !== 'conformToSurface') return null;
     const rows = this.pickedRows().filter((r) => r.pick === 'part');
-    return rows.length === 2 ? { a: rows[0]!, b: rows[1]! } : null;
+    return rows.length === 2 ? { a: rows[0]!, b: rows[1]!, kind: this.tool.op === 'conformToSurface' ? 'conform' : 'fillet' } : null;
   }
 
-  /** Fillet's rows that follow (`rows`) filled from the selection (pairFromSelection). `say`: show why a row can't fill. */
+  /** Fillet's or Conform's rows that follow (`rows`) filled from the selection (pairFromSelection). `say`: show why a row can't fill. */
   private followPair(rows: PairFollow, say: boolean): void {
     const p = this.pairRows();
     if (!p) return;
     const first = this.values.get(pathKey(p.a.path));
-    const r = pairFromSelection(this.from(), rows, typeof first === 'number' ? first : null);
+    const r = pairFromSelection(this.from(), rows, typeof first === 'number' ? first : null, p.kind);
     if (r.a) this.take(p.a, r.a, say);
     if (r.b) this.take(p.b, r.b, say);
   }
@@ -1094,14 +1101,19 @@ export class ToolPanel {
   }
 
   /**
-   * Pick in view on row `n`: it fills from the selection now and on each change until clicked again. For a tool
-   * working in edit mode, edit mode opens in the select mode the row takes (faces, or edges).
+   * Pick in view on row `n`: it fills from the selection now and on each change until clicked again. For a row taking
+   * faces or edges, edit mode opens in the select mode the row takes (faces, or edges).
    */
   private follow(n: Extract<FormNode, { kind: 'picked' }>): void {
     const key = pathKey(n.path);
-    // Cut's rows following together: Pick in view takes this one alone, and the other keeps what it holds; clicked off,
-    // both follow the selection again.
-    const now = togglePick({ following: this.following, cutFollows: this.bothFollow }, key, this.cutRows() !== null || this.pairRows() !== null);
+    const cut = this.cutRows();
+    const pair = this.pairRows();
+    const isPairedRow =
+      (cut !== null && (key === pathKey(cut.id.path) || key === pathKey(cut.cutter.path))) ||
+      (pair !== null && (key === pathKey(pair.a.path) || key === pathKey(pair.b.path)));
+    // Cut's or Pair's rows following together: Pick in view takes this one alone, and the other keeps what it holds;
+    // clicked off on one of those rows, both follow the selection again.
+    const now = togglePick({ following: this.following, cutFollows: this.bothFollow }, key, isPairedRow);
     this.following = now.following;
     this.bothFollow = now.cutFollows;
     if (now.following === null) {
@@ -1111,7 +1123,7 @@ export class ToolPanel {
     }
     const edit = this.ctx.view.edit;
     const mode = pickMode(n.pick);
-    if (this.tool.mode === 'edit' && mode) {
+    if (mode) {
       if (!edit.on) edit.toggle();
       // A bridge end takes faces or one open edge: edges mode stays; points mode goes to faces.
       if (edit.on && !(n.pick === 'bridgeEnd' && edit.selection?.mode === 'edges')) edit.setMode(mode);
@@ -1141,8 +1153,9 @@ export class ToolPanel {
     return this.tool.op === 'slicePart';
   }
 
-  /** What field `key` holds: a row's value, or what one of Slice's own fields reads off the plane. */
+  /** What field `key` holds: a row's value, Subdivide's default crease weight, or what one of Slice's own fields reads off the plane. */
   private read(key: string): unknown {
+    if (key === CREASE_WEIGHT_KEY) return this.values.get(key) ?? 1;
     const p = isPlaneField(key) ? this.values.get('plane') : undefined;
     return isPlaneField(key) && isPlane(p) ? planeValue(key, p, this.way ?? wayOf(p.normal), this.startPlane(this.box()).point) : this.values.get(key);
   }
@@ -1391,10 +1404,15 @@ export class ToolPanel {
         };
         const options = n.forms.map((f, j) => [j, f.label] as const);
         into.append(this.row(n.label, n.tip, key, n.forms.length <= 4 ? this.seg(key, i, options, pick) : this.select(key, i, options, false, pick)));
-        const box = document.createElement('div');
-        box.className = 'form';
-        this.draw(n.forms[i]!.node, box, where, true);
-        into.append(box);
+        const active = n.forms[i]!.node;
+        if (active.kind === 'choice' && active.options.length === 1) {
+          if (where !== null && key === where) into.append(this.refusal());
+        } else {
+          const box = document.createElement('div');
+          box.className = 'form';
+          this.draw(active, box, where, true);
+          into.append(box);
+        }
         return;
       }
       case 'number':
@@ -1431,6 +1449,7 @@ export class ToolPanel {
         into.append(this.row(n.label, n.tip, key, this.picked(n, key)));
         const note = this.pickNotes.get(key);
         if (note) into.append(this.message(note, 'problem', 'pick'));
+        if (this.tool.op === 'subdivideParts' && key === 'opts.creases') this.drawCreaseWeight(into);
         break;
       }
     }
@@ -1575,10 +1594,48 @@ export class ToolPanel {
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.dataset.path = key;
-    box.checked = this.values.get(key) === true;
+    const v = this.values.get(key);
+    box.checked = v !== undefined ? v === true : this.tool.op === 'cutPart' && key === 'opts.keepCutter' && defaultKeepCutter(this.values.get('opts.mode'));
     box.addEventListener('mousedown', (e) => e.preventDefault());
     box.addEventListener('change', () => this.set(key, box.checked));
     return box;
+  }
+
+  /** Subdivide's Crease weight (0..1, default 1): slider and numeric field beside Sharp edges. */
+  private drawCreaseWeight(into: HTMLElement): void {
+    const T = TEXT.toolPanel;
+    const key = CREASE_WEIGHT_KEY;
+    const node: Extract<FormNode, { kind: 'number' }> = {
+      kind: 'number', path: [key], label: T.creaseWeight, tip: T.creaseWeightTip, unit: null, integer: false, min: 0, max: 1, required: false,
+    };
+    const wrap = document.createElement('div');
+    wrap.className = 'crease-weight';
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.min = '0';
+    slider.max = '1';
+    slider.step = '0.05';
+    slider.dataset.slider = key;
+    slider.title = T.creaseWeightTip;
+    slider.setAttribute('aria-label', T.creaseWeight);
+    const cur = this.read(key);
+    slider.value = String(typeof cur === 'number' ? cur : 1);
+    const numEl = this.num(node, key, false);
+    const input = numEl.querySelector<HTMLInputElement>('input');
+    slider.addEventListener('input', () => {
+      const w = Number(slider.value);
+      if (this.bad?.key === key) this.bad = null;
+      this.values.set(key, w);
+      if (input) input.value = this.shown(node, w);
+      this.schedule();
+    });
+    slider.addEventListener('change', () => {
+      this.set(key, Number(slider.value));
+      this.render();
+    });
+    wrap.append(slider, numEl);
+    into.append(this.row(T.creaseWeight, T.creaseWeightTip, key, wrap));
+    if (this.bad && inside(this.bad.key, key)) into.append(this.message(this.bad.text, 'problem'));
   }
 
   /**

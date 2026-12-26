@@ -196,9 +196,10 @@ function openHull(ctx: WorkspaceContext, op: HullToolOp): void {
   const fits = (): boolean => worksIn(tool.mode, edit.on ? 'edit' : 'object');
   if (!fits()) edit.toggle();
   if (!fits()) return; // edit mode didn't open: the status bar says why
-  fillSlot(ctx, op, new ToolPanel(ctx, tool, closeTool), (close) => [
+  const panel = new ToolPanel(ctx, tool, closeTool);
+  fillSlot(ctx, op, panel, (close) => [
     edit.onChange(() => {
-      if (!fits()) close();
+      if (!fits() && !panel.pickingInEdit) close();
     }),
   ]);
 }
@@ -1431,6 +1432,9 @@ function symmetrySwitch(ctx: WorkspaceContext): { element: HTMLElement; show(): 
     const id = target();
     const on = entry(id);
     const ofRooms = rooms();
+    const label = ofRooms ? TEXT.interior.hands.bothSides.label : TEXT.symmetry.label;
+    toggle.querySelector('.label')!.textContent = label;
+    toggle.setAttribute('aria-label', label);
     toggle.disabled = id === null && !ofRooms;
     toggle.title = ofRooms ? TEXT.interior.hands.bothSides[bothSides() ? 'on' : 'off'] : id === null ? TEXT.symmetry.needsPart : on ? TEXT.symmetry.onTip(api.liveSymmetryText(on)) : TEXT.symmetry.offTip;
     const pressed = ofRooms ? bothSides() : on !== undefined;

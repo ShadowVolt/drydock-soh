@@ -88,6 +88,7 @@ pub mod void_rules;
 pub mod walker;
 pub(crate) mod winding;
 pub mod work;
+pub mod wrap_hull;
 mod working_place;
 
 #[cfg(test)]

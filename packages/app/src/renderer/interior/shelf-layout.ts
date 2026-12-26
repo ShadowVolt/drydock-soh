@@ -5,7 +5,7 @@ import type * as api from '@drydock-soh/core/api';
 import { TEXT } from '../../shared/text';
 import type { InteriorDeps } from './deps';
 import { entranceBuilds, entranceWith } from './entrance-tool';
-import { doorFrom, doorNow, doorsKnown, readDoors } from './link-tool';
+import { doorFrom, doorNow, doorsKnown, readDoors, windowFrom, windowNow } from './link-tool';
 import { blockNow, blockOf, type BlockKind } from './place-tool';
 import { shapeFrom, shapeNow } from './shape-tool';
 import type { ShelfButton, ShelfKind } from './shelf-kinds';
@@ -82,6 +82,31 @@ function doorKinds(): readonly ShelfKind[] {
   ];
 }
 
+const WINDOWS: readonly ShelfKind[] = [
+  {
+    id: 'wall',
+    word: T.kinds.window.wall,
+    tip: T.kindTips.wallWindow,
+    icon: 'window',
+    run: (d) => {
+      windowFrom('wall');
+      begin(d, 'window');
+    },
+    on: (d) => d.state.tool === 'window' && windowNow() === 'wall',
+  },
+  {
+    id: 'canopy',
+    word: T.kinds.window.canopy,
+    tip: T.kindTips.canopyWindow,
+    icon: 'window',
+    run: (d) => {
+      windowFrom('picked');
+      begin(d, 'window');
+    },
+    on: (d) => d.state.tool === 'window' && windowNow() === 'picked',
+  },
+];
+
 const steps = (kind: api.StepsSpec['kind'], word: string, icon: ShelfKind['icon']): ShelfKind => ({ id: kind, word, icon, run: (d) => begin(d, 'steps', { steps: kind }), on: (d) => d.state.tool === 'steps' && (d.state.toolWith.steps ?? 'stairs') === kind });
 const BETWEEN: readonly ShelfKind[] = [
   steps('stairs', T.kinds.between.stairs, 'stairs'), steps('slope', T.kinds.between.ramp, 'ramp'), steps('ladder', T.kinds.between.ladder, 'ladder'),
@@ -100,16 +125,28 @@ const way = (by: 'ramp' | 'stairs' | 'ladder'): ShelfKind => ({
 });
 const WAYS_IN: readonly ShelfKind[] = [
   way('ramp'), way('stairs'), way('ladder'),
+  {
+    id: 'hatch',
+    word: T.kinds.wayIn.hatch,
+    tip: T.kindTips.hatch,
+    icon: 'entrance',
+    run: (d) => {
+      (entranceWith as (by: 'ramp' | 'stairs' | 'ladder' | 'none' | null) => void)('none');
+      begin(d, 'markEntrance');
+    },
+    on: (d) => d.state.tool === 'markEntrance' && (entranceBuilds() as string | null) === 'none',
+  },
   { id: 'open', word: T.kinds.wayIn.open, tip: T.kindTips.open, ...gap(true) },
   { id: 'mark', word: T.kinds.wayIn.mark, tip: T.kindTips.mark, icon: 'entrance', run: (d) => (entranceWith(null), begin(d, 'markEntrance')), on: (d) => d.state.tool === 'markEntrance' && entranceBuilds() === null },
 ];
 
-const button = (id: 'room' | 'hallway' | 'opening' | 'between' | 'wayIn', icon: ShelfButton['icon'], kinds: ShelfButton['kinds'], ready?: ShelfButton['ready']): ShelfButton => ({ id, word: T.buttons[id], tip: T.tips[id], icon, kinds, ...(ready ? { ready } : {}) });
+const button = (id: 'room' | 'hallway' | 'opening' | 'window' | 'between' | 'wayIn', icon: ShelfButton['icon'], kinds: ShelfButton['kinds'], ready?: ShelfButton['ready']): ShelfButton => ({ id, word: T.buttons[id], tip: T.tips[id], icon, kinds, ...(ready ? { ready } : {}) });
 
 export const LAYOUT_BUTTONS: readonly ShelfButton[] = [
   button('room', 'block', () => ROOMS),
   button('hallway', 'corridor', () => HALLWAY),
-  button('opening', 'opening', () => [{ id: 'gap', word: T.kinds.opening.gap, tip: T.kindTips.gap, ...gap(false) }, ...doorKinds(), { id: 'window', word: T.kinds.opening.window, icon: 'window', under: T.kinds.opening.window, run: (d) => begin(d, 'window'), on: (d) => d.state.tool === 'window' }], () => readDoors()),
+  button('opening', 'opening', () => [{ id: 'gap', word: T.kinds.opening.gap, tip: T.kindTips.gap, ...gap(false) }, ...doorKinds()], () => readDoors()),
+  button('window', 'window', () => WINDOWS),
   button('between', 'stairs', () => BETWEEN),
   button('wayIn', 'entrance', () => WAYS_IN),
 ];

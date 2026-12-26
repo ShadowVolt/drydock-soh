@@ -39,6 +39,8 @@ export class FormCard implements InteriorPanel {
   private readonly name: TypedField<number>;
   private readonly open: HTMLButtonElement;
   private readonly byHand = el('div', 'form-buttons');
+  private readonly cutsRow = el('div', 'form-buttons');
+  private readonly cutsLabel = el('span', 'form-dim');
   private readonly stands = el('p', 'form-dim');
   private readonly smooth: Check;
   private readonly alike: Check;
@@ -67,6 +69,10 @@ export class FormCard implements InteriorPanel {
     this.name = new TypedField<number>({ take: (text, part) => (void this.rename(part, text), null) });
     this.open = tipped(button(t.card.open, () => tools.open()), t.card.openTip);
     this.byHand.append(el('span', '', t.card.byHand), tipped(button(t.card.redraw, () => void acts.redraw()), t.card.redrawTip));
+    const clearCuts = tipped(button(t.card.clearCuts, () => void acts.clearCuts()), t.card.clearCutsTip);
+    clearCuts.dataset.clearCuts = '';
+    this.cutsRow.append(this.cutsLabel, clearCuts);
+    this.cutsRow.hidden = true;
     this.smooth = new Check(t.card.smooth, (on) => void acts.smooth(on), t.card.smoothTip);
     this.alike = new Check(t.card.alike, (on) => void acts.alike(on).then(() => this.later()));
     this.bothSides = new Check(t.card.bothSides, (on) => void acts.bothSides(on).then(() => this.later()), t.card.bothSidesTip);
@@ -99,7 +105,7 @@ export class FormCard implements InteriorPanel {
 
     const opens = el('div', 'form-buttons');
     opens.append(this.open);
-    this.element.append(field(t.card.name, this.name.element), opens, this.byHand, this.stands, this.smooth.element, this.alike.element, this.bothSides.element, this.strayed, field(t.card.ends, ends, t.card.endsTip), el('div', 'form-sub', t.card.section), this.numbers);
+    this.element.append(field(t.card.name, this.name.element), opens, this.byHand, this.cutsRow, this.stands, this.smooth.element, this.alike.element, this.bothSides.element, this.strayed, field(t.card.ends, ends, t.card.endsTip), el('div', 'form-sub', t.card.section), this.numbers);
     this.element.firstElementChild?.classList.add('form-name');
     this.offs.push(state.onChange((what) => this.changed(what)), tools.onChange(() => this.later()), ctx.view.onUnits(() => this.later()));
     this.element.hidden = true;
@@ -148,6 +154,15 @@ export class FormCard implements InteriorPanel {
     this.byHand.hidden = state.state !== 'byHand';
     // Not worked out anew at every move of a drag.
     if (!state.isAhead) {
+      const { design: d, companion: c } = this.ctx.session.host;
+      let cutCount = 0;
+      try {
+        cutCount = api.cutsOf(d, c, part).length;
+      } catch {
+        cutCount = 0;
+      }
+      this.cutsRow.hidden = cutCount === 0;
+      if (cutCount > 0) setText(this.cutsLabel, `${t.card.cuts}: ${cutCount}`);
       const on = state.stands;
       const what = on ? [[on.plates, t.card.plates], [on.ribs, t.card.ribs], [on.others, t.card.others]] as const : [];
       const words = what.flatMap(([n, say]) => (n > 0 ? [say(n)] : []));

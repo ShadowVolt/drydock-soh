@@ -11,7 +11,8 @@ import { makeLibrary, readPropLibrary } from '../props/prop-panel';
 import { partRows } from '../view/part-rows';
 import { commitEditsOrReport, reportRefusal } from '../workspaces';
 import type { InteriorDeps, Mods, Px } from './deps';
-import { allow, button, Choice, form, lengthField, Lines, Select, shown, Switch, type Tone } from './joint-form';
+import { el, setText } from '../systems/dom';
+import { allow, button, Choice, form, lengthField, Lines, row, Select, shown, Switch, type Tone } from './joint-form';
 import { JointMarks } from './joint-marks';
 import { commitJoint, type JointStep } from './joint-record';
 import { adoptions } from './room-edits';
@@ -96,6 +97,15 @@ export function doorFrom(door: DoorChoice): void {
 /** The door that the open tool puts in. */
 export const doorNow = (): DoorChoice => opensWith ?? doorOpen;
 
+/** The window mode the tool opens with next, for whoever opens it with one: the shelf. */
+let windowOpensWith: WindowOf | null = null;
+let windowOpen: WindowOf = 'wall';
+export function windowFrom(mode: WindowOf): void {
+  windowOpensWith = mode;
+}
+/** The window mode that the open tool uses. */
+export const windowNow = (): WindowOf => windowOpensWith ?? windowOpen;
+
 export class LinkTool implements InteriorTool {
   /** What kind of door, the size, Line up doors, and what the walls say. */
   readonly panel: HTMLElement;
@@ -122,9 +132,20 @@ export class LinkTool implements InteriorTool {
   }, T.lineUpTip);
   private readonly use = button(T.useIt, () => void this.make(this.aim.now), 'primary');
   private readonly useWindow = button(T.useWindow, () => void this.makeWindowFromPicked(), 'primary');
+  private readonly canopyOpacityInput = el('input');
+  private readonly canopyOpacityText = el('span', 'unit');
+  private readonly canopyOpacityRow: HTMLElement;
+  private readonly canopyCutHull: Switch;
+  private readonly canopyKeepSource: Switch;
+  private readonly canopyRoom: Select;
   private readonly offPicked: () => void;
   private doorOf: DoorOf = 'plain';
   private windowOf: WindowOf = 'wall';
+  private canopyOpacityVal = 0.25;
+  private canopyCutHullVal = true;
+  private canopyKeepSourceVal = false;
+  private canopyRoomVal = '';
+  private canopyRoomPicked = false;
   private props: DoorProps | null = null;
   private propKey = '';
   private why: string | null = null;
@@ -145,11 +166,60 @@ export class LinkTool implements InteriorTool {
       if (named) this.chosen();
       else if (!looked) this.reading = readDoors().then(() => this.doorsRead());
     }
+    if (kind === 'window') {
+      const named = windowOpensWith;
+      windowOpensWith = null;
+      this.windowOf = windowOpen = named ?? 'wall';
+      this.canopyRoomVal = d.state.rooms[0] ?? '';
+    }
+    this.canopyOpacityInput.type = 'range';
+    this.canopyOpacityInput.min = '0';
+    this.canopyOpacityInput.max = '100';
+    this.canopyOpacityInput.step = '1';
+    this.canopyOpacityInput.dataset.field = 'canopyOpacity';
+    this.canopyOpacityInput.setAttribute('aria-label', T.canopyOpacity);
+    const syncOpacity = (): void => {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(this.canopyOpacityInput.value))));
+      if (!Number.isFinite(pct)) return;
+      this.canopyOpacityVal = pct / 100;
+      setText(this.canopyOpacityText, `${pct}%`);
+    };
+    this.canopyOpacityInput.addEventListener('input', syncOpacity);
+    this.canopyOpacityInput.addEventListener('change', () => {
+      syncOpacity();
+      this.canopyOpacityInput.blur();
+    });
+    const opacityBox = el('span', 'range-row');
+    opacityBox.append(this.canopyOpacityInput, this.canopyOpacityText);
+    this.canopyOpacityRow = row(T.canopyOpacity, opacityBox);
+    this.canopyCutHull = new Switch(T.canopyCutHull, (on) => {
+      this.canopyCutHullVal = on;
+      this.show();
+    });
+    this.canopyKeepSource = new Switch(T.canopyKeepSource, (on) => {
+      this.canopyKeepSourceVal = on;
+      this.show();
+    });
+    this.canopyRoom = new Select(T.canopyRoom, (v) => {
+      this.canopyRoomVal = v;
+      this.canopyRoomPicked = true;
+      this.show();
+    });
     this.marks = new JointMarks(d);
     this.aim = new WallAim(d, { kind, outline: () => this.outline(), lineUp: () => kind !== 'window' && lineUp, got: (w, why) => this.got(w, why) });
     const door = kind === 'door';
     const win = kind === 'window';
-    this.panel = form(...(door ? [this.doors, this.prop] : []), ...(win ? [this.windows] : []), this.shapes, this.width, this.height, ...(win ? [] : [this.line]), ...(door ? [this.use] : []), ...(win ? [this.useWindow] : []), this.lines);
+    this.panel = form(
+      ...(door ? [this.doors, this.prop] : []),
+      ...(win ? [this.windows] : []),
+      this.shapes,
+      this.width,
+      this.height,
+      ...(win ? [this.canopyOpacityRow, this.canopyCutHull, this.canopyKeepSource, this.canopyRoom] : [this.line]),
+      ...(door ? [this.use] : []),
+      ...(win ? [this.useWindow] : []),
+      this.lines,
+    );
     this.offPicked = d.ctx.selection.onChange(() => {
       if (this.doorOf === 'picked') this.lookAtPicked();
       else if (this.windowPicked) this.show();
@@ -281,7 +351,7 @@ export class LinkTool implements InteriorTool {
   }
 
   private chooseWindow(k: WindowOf): void {
-    this.windowOf = k;
+    this.windowOf = windowOpen = k;
     this.said = [];
     this.why = null;
     this.aim.clear();
@@ -298,13 +368,19 @@ export class LinkTool implements InteriorTool {
   private async makeWindowFromPicked(): Promise<void> {
     const part = this.pickedShape();
     if (part === null) return void this.d.ctx.status(T.needsShape, 'problem');
-    const active = this.d.state.activeRoom;
-    const room = active !== null && !isFound(active) ? roomRefOf(active) : undefined;
+    const chosenRoom = this.canopyRoomVal !== '' ? this.canopyRoomVal : null;
+    const room = chosenRoom !== null && !isFound(chosenRoom) ? roomRefOf(chosenRoom) : undefined;
+    const opts: api.MakeWindowOptions = {
+      opacity: this.canopyOpacityVal,
+      cutHull: this.canopyCutHullVal,
+      keepSource: this.canopyKeepSourceVal,
+      ...(room !== undefined ? { room } : {}),
+    };
     const notes: string[] = [];
     await commitEditsOrReport(
       this.d.host(),
       T.label.add.canopy,
-      () => [api.makeWindowFromPart(part, { ...(room !== undefined ? { room } : {}), cutHull: true })],
+      () => [api.makeWindowFromPart(part, opts)],
       this.d.ctx.status,
       (ns) => {
         notes.push(...ns);
@@ -326,8 +402,21 @@ export class LinkTool implements InteriorTool {
       this.height.show(size[this.kind][1]);
       shown(this.width, wall);
       shown(this.height, wall);
+      shown(this.canopyOpacityRow, !wall);
+      shown(this.canopyCutHull, !wall);
+      shown(this.canopyKeepSource, !wall);
+      shown(this.canopyRoom, !wall);
       shown(this.useWindow, !wall);
       if (!wall) {
+        const pct = Math.round(this.canopyOpacityVal * 100);
+        this.canopyOpacityInput.value = String(pct);
+        setText(this.canopyOpacityText, `${pct}%`);
+        this.canopyCutHull.show(this.canopyCutHullVal);
+        this.canopyKeepSource.show(this.canopyKeepSourceVal);
+        const rooms = this.d.state.view?.rooms ?? [];
+        if (!this.canopyRoomPicked && this.canopyRoomVal === '' && this.d.state.rooms[0]) this.canopyRoomVal = this.d.state.rooms[0];
+        if (this.canopyRoomVal !== '' && rooms.length && !rooms.some((r) => r.id === this.canopyRoomVal)) this.canopyRoomVal = '';
+        this.canopyRoom.show([['', T.canopyRoomNone], ...rooms.map((r) => [r.id, r.apart ? `${r.name} (${r.apart})` : r.name] as const)], this.canopyRoomVal);
         const picked = this.pickedShape();
         allow(this.useWindow, picked !== null ? true : T.needsShape);
         const lines: [string, Tone][] = this.said.map((s) => [s, 'plain']);

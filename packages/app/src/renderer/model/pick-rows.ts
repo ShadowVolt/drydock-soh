@@ -209,25 +209,31 @@ export function togglePick(now: { following: string | null; cutFollows: boolean 
   return now.following === key ? { following: null, cutFollows: cut } : { following: key, cutFollows: false };
 }
 
-/** Which of Fillet's two part rows follow the selection: both (the default while its panel is open), or one alone. */
+/** Which of a two-part tool's rows follow the selection: both (the default while its panel is open), or one alone. */
 export type PairFollow = 'both' | 'a' | 'b';
+/** Which two-part tool is asking: Fillet (first + second) or Conform to surface (part + target). */
+export type PairKind = 'fillet' | 'conform';
 
 /**
- * Fillet's two parts from the selection, as Cut's rows: with both following, the active part (or the lone one) is the
- * first, which keeps the result, and the one other selected part the second. A row Pick in view follows alone takes the
- * selected part itself; the second refused when it is the first part (`first`). Only the rows that follow are answered.
+ * A two-part tool's two parts from the selection (Fillet, Conform to surface), as Cut's rows: with both following, the
+ * active part (or the lone one) is the first, and the one other selected part the second. A row Pick in view follows
+ * alone takes the selected part itself; the second refused when it is the first part (`first`). Only the rows that
+ * follow are answered.
  */
-export function pairFromSelection(from: PickFrom, rows: PairFollow, first: number | null): { a?: Picked; b?: Picked } {
+export function pairFromSelection(from: PickFrom, rows: PairFollow, first: number | null, kind: PairKind = 'fillet'): { a?: Picked; b?: Picked } {
+  const noOther = kind === 'conform' ? R.noTarget : R.noSecond;
+  const many = kind === 'conform' ? R.targets : R.seconds;
+  const same = kind === 'conform' ? R.targetIsPart : R.secondIsFirst;
   if (rows === 'a') return { a: pickValue('part', from) };
   if (rows === 'b') {
     const p = pickValue('part', from);
-    if ('refused' in p) return { b: { refused: R.noSecond } };
-    return { b: p.value === first ? { refused: R.secondIsFirst } : p };
+    if ('refused' in p) return { b: { refused: noOther } };
+    return { b: p.value === first ? { refused: same } : p };
   }
   const a = pickValue('part', from);
   const others = from.parts.filter((id) => id !== partOf(from));
   const name = from.label ?? ((id: number) => `#${id}`);
-  const b: Picked = others.length === 1 ? { value: others[0]!, words: name(others[0]!) } : { refused: others.length === 0 ? R.noSecond : R.seconds(others.length) };
+  const b: Picked = others.length === 1 ? { value: others[0]!, words: name(others[0]!) } : { refused: others.length === 0 ? noOther : many(others.length) };
   return { a, b };
 }
 

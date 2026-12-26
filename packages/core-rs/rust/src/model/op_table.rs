@@ -232,6 +232,9 @@ pub static ROWS: &[OpRow] = &[
     edit("setOwnTexels", &[arg("faces", Any), arg("own", Any)], PLAIN, "5A"),
     edit("atlasTextures", &[arg("target", Any), opt("opts", Object)], PLAIN, "5A"),
     edit("makeDoorFromPart", &[arg("id", Id), opt("opts", Object)], FOLLOWS, "1B-2"),
+    edit("makeWindowFromPart", &[arg("part", Id), opt("opts", Object)], FOLLOWS, "canopy"),
+    edit("setCanopyWindow", &[arg("part", Id), arg("opts", Object)], FOLLOWS, "canopy"),
+    edit("wrapHull", &[opt("rooms", Any), opt("opts", Object)], PLAIN, "wrap hull"),
     edit("makeDoor", &[arg("ids", Ids), opt("opts", Object)], FOLLOWS, "4C-3"),
     edit("addDoor", &[arg("faces", Faces), opt("opts", Object)], PLAIN, "1B-2"),
     edit("addLandingGear", &[arg("faces", Faces), opt("opts", Object)], PLAIN, "1B-2"),
@@ -403,7 +406,6 @@ pub static ROWS: &[OpRow] = &[
     edit("clearBakedLight", &[arg("on", Any)], PLAIN, "interior I2"),
     edit("applyDimFixes", &[arg("room", Any), arg("keys", Any)], PLAIN, "interior I2"),
     edit("removeDimFix", &[arg("room", Any), arg("key", Text)], PLAIN, "interior I2"),
-    edit("makeWindowFromPart", &[arg("part", Id), opt("opts", Object)], FOLLOWS, "canopy"),
     // Sheets (texture/sheets/SHEETS.md).
     edit("setTrimSheet", &[arg("texture", Any), arg("o", Object)], PLAIN, "sheets"),
     edit("mapToStrip", &[arg("faces", Any), arg("texture", Text), arg("strip", Text), opt("opts", Object)], PLAIN, "sheets"),

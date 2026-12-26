@@ -2,6 +2,7 @@
 // The card of the picked rooms (renderer/interior/column): what could be done in the panels it took the place of, each by the edit it sends; its lines; several rooms at once.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@drydock-soh/core/api';
+import { FEET_PER_METER as M } from '../src/shared/grid-snap';
 import type { LinkView } from '../src/shared/interior-protocol';
 import { TEXT } from '../src/shared/text';
 import { Card } from '../src/renderer/interior/column/card';
@@ -233,8 +234,8 @@ describe('the card of a plain box room', () => {
     const { p, says, row, field } = await card();
     expect(p.element.hidden).toBe(false);
     expect([field(t.name).value, ...[t.width, t.length, t.height].map((w) => field(w).value)]).toEqual(['Bridge', '4', '4', '2.7']);
-    // The first card of this window: a row that somebody opens stays open for every room after it.
-    for (const id of CARD_ROWS) expect(row(id).classList.contains('closed'), id).toBe(true);
+    // The first card of this window: Shape starts open so room controls are discoverable, and other rows start closed.
+    for (const id of CARD_ROWS) expect(row(id).classList.contains('closed'), id).toBe(id !== 'what');
     expect([says('what'), says('down'), says('light'), says('uses'), says('who')]).toEqual([c.kind.room, c.down.ship, c.light.bright, c.uses.nothing, c.who.everyone]);
     expect(says('cost')).not.toBeNull();
     // Nothing is joined to it and nobody changed anything by hand.
@@ -475,4 +476,206 @@ it('a way in stands alone on the card while no room of it is picked, with what i
   x.state.pickRooms([x.room('Bridge')]);
   await settle();
   expect(p.element.hidden).toBe(true);
+});
+
+describe('wall window card Opacity and Edit Shape', () => {
+  it('shows Opacity slider and Edit Shape button on a wall window link, commits opacity, and enters edit mode on the Window part', async () => {
+    const x = await card();
+    const picked: number[][] = [];
+    const editToggle = vi.fn();
+    Object.assign(x.d.ctx.selection, { set: (ids: readonly number[]) => void picked.push([...ids]) });
+    Object.assign(x.d.ctx.view.edit, { on: false, toggle: editToggle });
+
+    const at = [-1, 0, 0, 0, 0, 0, 1, 6 * M, 0, 1, 0, -3.5 * M, 0, 0, 0, 1] as unknown as api.Mat4;
+    await x.host.edit('window', [api.addRoomLink({ kind: 'window', from: x.room('Bridge'), to: x.room('Mess'), at, outline: [{ at: [-1.5, 1] }, { at: [1.5, 1] }, { at: [1.5, 5] }, { at: [-1.5, 5] }] })]);
+    await settle();
+    await settle();
+
+    const [key] = Object.keys(x.host.companion.rooms!.links);
+    const link = x.host.companion.rooms!.links[key!]!;
+    expect(link.gap).toBeNull();
+    const winPart = link.parts.find((p) => p.part !== null && api.getPart(x.host.design, p.part)?.type === api.PART_TYPES.Window)?.part ?? null;
+    expect(winPart).not.toBeNull();
+    x.state.pickLink(key!);
+    await settle();
+    const row = await x.open('joined');
+
+    const slider = row.querySelector('[data-field="windowOpacity"]')!;
+    expect(slider).not.toBeNull();
+    expect(slider.closest('.prop')!.hidden).toBe(false);
+    slider.value = '65';
+    slider.fire('input');
+    slider.fire('change');
+    await settle();
+    await settle();
+    expect(x.host.undoLabel).toBe(c.joined.labelOpacity);
+    expect(api.faceAttributes(api.facesOf(x.host.design, winPart!)[0]!).opacity).toBeCloseTo(0.65, 2);
+
+    const editBtn = row.querySelector('[data-action="editWindowShape"]')!;
+    expect(editBtn).not.toBeNull();
+    expect(editBtn.hidden).toBe(false);
+    expect(editBtn.textContent).toBe(c.joined.editShape);
+    expect(editBtn.title).toBe(c.joined.editShapeTip);
+    editBtn.fire('click');
+    expect(picked).toEqual([[winPart!]]);
+    expect(editToggle).toHaveBeenCalledTimes(1);
+
+    // Already in edit mode: selects the window part without toggling edit mode off.
+    Object.assign(x.d.ctx.view.edit, { on: true });
+    editBtn.fire('click');
+    expect(picked).toEqual([[winPart!], [winPart!]]);
+    expect(editToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides Opacity slider and Edit Shape button for non-window links', async () => {
+    const x = await card();
+    const at = [1, 0, 0, 0, 0, 0, -1, 19.685, 0, 1, 0, -11.482, 0, 0, 0, 1] as unknown as api.Mat4;
+    await x.host.edit('opening', [api.addRoomLink({ kind: 'opening', from: x.room('Bridge'), to: x.room('Mess'), at, outline: [{ at: [-1.5, 0] }, { at: [1.5, 0] }, { at: [1.5, 7] }, { at: [-1.5, 7] }] })]);
+    await settle();
+    await settle();
+    const [key] = Object.keys(x.host.companion.rooms!.links);
+    x.state.pickLink(key!);
+    await settle();
+    const row = await x.open('joined');
+    expect(row.querySelector('[data-field="windowOpacity"]')!.closest('.prop')!.hidden).toBe(true);
+    expect(row.querySelector('[data-action="editWindowShape"]')!.hidden).toBe(true);
+  });
+});
+
+describe('multi-room Floor height', () => {
+  it('shows shared floor elevation, commits a single undo step for all selected rooms, shows Differs when unequal, and skips hull rooms', async () => {
+    const x = await card('Bridge', 'Mess');
+    await x.open('what');
+    const floorInput = x.field(t.floorHeight);
+    expect(floorInput).toBeDefined();
+    // Both Bridge and Mess start at 0.5 m above the hull bottom (-4 m) => -3.5 m.
+    expect(floorInput.value).toBe('-3.5');
+
+    // Changing floor height with both selected commits one undo step touching both rooms.
+    x.edits.length = 0;
+    await x.type(floorInput, '-3');
+    const committed = x.edits.filter((e) => e.length);
+    expect(committed).toHaveLength(1);
+    expect(committed[0]!.map((e) => e.op)).toEqual(['resizeRoom', 'resizeRoom']);
+    expect(x.host.undoLabel).toBe(t.label.floorHeight);
+    expect(x.field(t.floorHeight).value).toBe('-3');
+
+    // Move only Bridge to -2.5 m, then re-select both -> shows Differs.
+    await x.picked('Bridge');
+    await x.type(x.field(t.floorHeight), '-2.5');
+    await x.picked('Bridge', 'Mess');
+    expect(x.field(t.floorHeight).value).toBe(c.differs);
+
+    // Typing a new elevation while differing brings both to -3.2 m in a single undo step.
+    x.edits.length = 0;
+    await x.type(x.field(t.floorHeight), '-3.2');
+    const both = x.edits.filter((e) => e.length);
+    expect(both).toHaveLength(1);
+    expect(both[0]!.map((e) => e.op)).toEqual(['resizeRoom', 'resizeRoom']);
+    expect(x.field(t.floorHeight).value).toBe('-3.2');
+
+    // Including a hull-interior room hides Floor height.
+    const key = x.room('Mess');
+    const rooms = x.host.companion.rooms!.rooms as Record<string, api.RoomRecord>;
+    rooms[key] = { ...rooms[key]!, seen: { kind: 'hull', ids: [1], at: [0, 0, 0] } };
+    x.p.update(new Set(['rooms']));
+    await settle();
+    expect(under(await x.open('what')).some((e) => e.attrs['aria-label'] === t.floorHeight)).toBe(false);
+  });
+
+  it('reports noFlatFloor when none of the selected rooms has a movable flat floor', async () => {
+    const x = await card('Bridge');
+    await x.open('what');
+    await x.press('down', c.down.lies.side);
+    await settle();
+    await settle();
+    x.said.length = 0;
+    await x.type(x.field(t.floorHeight), '-1');
+    expect(x.said).toContain(t.noFlatFloor);
+  });
+});
+
+describe('CardHead More… room actions menu', () => {
+  it('opens a FloatingMenu with right-click room actions, includes Unlink when linked and Cut Out when nested, and works on multi-room selections', async () => {
+    Object.assign(window, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const x = await card('Bridge');
+    const moreBtn = under(x.p.element).find((e) => e.dataset.action === 'moreRoomActions')!;
+    expect(moreBtn).toBeDefined();
+    expect(moreBtn.textContent).toBe(t.moreActions);
+    expect(moreBtn.title).toBe(t.moreActionsTip);
+
+    const menuLabels = (): string[] => dom.body.querySelector('.floating-menu')!.querySelectorAll('button').map((b) => b.textContent);
+    const menuBtn = (label: string): FakeEl => dom.body.querySelector('.floating-menu')!.querySelectorAll('button').find((b) => b.textContent === label)!;
+    const hm = TEXT.interior.hands.menu;
+
+    moreBtn.fire('click');
+    expect(menuLabels()).toEqual([hm.duplicate, hm.linked, hm.turnOver, hm.row, hm.ring, hm.group]);
+
+    menuBtn(hm.row).fire('click');
+    expect(x.ran).toContain('interior.row');
+
+    moreBtn.fire('click');
+    menuBtn(hm.turnOver).fire('click');
+    await settle();
+    await settle();
+    expect(lieOf(x.record('Bridge').frame)).toBe('upside');
+
+    // After creating a linked copy, Unlink appears in More….
+    await x.host.edit('link-copy', [api.duplicateRooms([x.room('Bridge')], [1, 0, 0, 0, 0, 1, 0, -60, 0, 0, 1, 0, 0, 0, 0, 1], { linked: true })]);
+    await settle();
+    await settle();
+    moreBtn.fire('click');
+    expect(menuLabels()).toContain(hm.unlink);
+
+    // Works for multi-room selections too.
+    await x.picked('Bridge', 'Mess');
+    const multiMore = under(x.p.element).find((e) => e.dataset.action === 'moreRoomActions')!;
+    expect(multiMore).toBeDefined();
+    multiMore.fire('click');
+    expect(menuLabels()).toContain(hm.duplicate);
+    expect(menuLabels()).toContain(hm.group);
+
+    // Put a smaller room inside Mess -> Cut Out of Outer Room appears and commits keepInside.
+    await x.host.edit('inner', [roomAt('Closet', [1, 1, 1.5], [0, 3, 0.7])]);
+    await settle();
+    await settle();
+    await x.picked('Closet');
+    moreBtn.fire('click');
+    expect(menuLabels()).toContain(hm.cutOut);
+    menuBtn(hm.cutOut).fire('click');
+    await settle();
+    await settle();
+    expect(x.ops()).toContain('keepInside');
+  });
+});
+
+describe('CardHead Wrap Hull button', () => {
+  it('appears for both single and multi-room selections and commits wrapHull with the selected room refs', async () => {
+    const x = await card('Bridge');
+    const wrapBtn = under(x.p.element).find((e) => e.dataset.action === 'wrapHull')!;
+    expect(wrapBtn).toBeDefined();
+    expect(wrapBtn.textContent).toBe(t.wrapHull);
+    expect(wrapBtn.title).toBe(t.wrapHullTip);
+
+    // Single room: commits wrapHull([Bridge])
+    x.edits.length = 0;
+    wrapBtn.fire('click');
+    await settle();
+    await settle();
+    const single = x.edits.flat().find((e) => e.op === 'wrapHull');
+    expect(single).toBeDefined();
+    expect(single!.args[0]).toEqual([x.room('Bridge')]);
+
+    // Multi-room: commits wrapHull([Bridge, Mess])
+    await x.picked('Bridge', 'Mess');
+    const multiWrap = under(x.p.element).find((e) => e.dataset.action === 'wrapHull')!;
+    expect(multiWrap).toBeDefined();
+    x.edits.length = 0;
+    multiWrap.fire('click');
+    await settle();
+    await settle();
+    const multi = x.edits.flat().find((e) => e.op === 'wrapHull');
+    expect(multi).toBeDefined();
+    expect(multi!.args[0]).toEqual([x.room('Bridge'), x.room('Mess')]);
+  });
 });

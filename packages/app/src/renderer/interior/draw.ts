@@ -18,6 +18,10 @@ export const INK = {
   /** Handles. */
   grip: VIEW_COLOURS.cursor,
   gripEdge: VIEW_COLOURS.cursorEdge,
+  /** Bend handles on hallways and single-piece rooms (amber/gold diamond). */
+  bend: VIEW_COLOURS.preview,
+  /** Stretch handles at the ends of a picked wall (cyan/teal square). */
+  stretch: VIEW_COLOURS.doorHelper,
   /** Something is wrong there. */
   wrong: VIEW_COLOURS.marker,
   quiet: VIEW_COLOURS.part,

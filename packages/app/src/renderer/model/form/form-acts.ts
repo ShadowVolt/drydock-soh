@@ -414,6 +414,22 @@ export class FormActs {
     if ((await window.drydock.ask({ message: t.card.redrawAsk, buttons: [t.card.redrawYes, t.card.cancel], cancelId: 1 })) !== 0 || this.state.part !== part) return false;
     return this.step((host) => host.edit(L.redraw, api.handEdits([api.redraw(part)], host.companion)), t.did.redrawn);
   }
+  /** Removes every recorded cut from the picked form in one undo step. */
+  clearCuts(): Promise<boolean> {
+    const { part, ctx } = this.state;
+    if (part === null) return Promise.resolve(false);
+    const { design, companion } = ctx.session.host;
+    let rows: readonly api.CutRow[];
+    try {
+      rows = api.cutsOf(design, companion, part);
+    } catch (err) {
+      reportRefusal(err, ctx.status);
+      return Promise.resolve(false);
+    }
+    if (!rows.length) return Promise.resolve(false);
+    const edits = [...rows].reverse().map((r) => api.setCutter(part, r.step, null));
+    return this.step((host) => host.edit(TEXT.model.form.card.clearCutsStep, api.handEdits(edits, host.companion)));
+  }
 
   /** A new form at the 3D cursor, picked, with its pane open. */
   async begin(start: FormStart, axis: api.FormShape['axis']): Promise<boolean> {

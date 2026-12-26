@@ -19,7 +19,7 @@ import { inField } from '../typing';
 import { button } from './fields';
 import { el } from '../systems/dom';
 import { FloatingMenu } from '../view/floating-menu';
-import type { Workspace, WorkspaceContext } from '../workspaces';
+import { commitEditsOrReport, type Workspace, type WorkspaceContext } from '../workspaces';
 import { interiorAdds, interiorChoices, setInteriorHere } from './actions';
 import { roomsOfParts } from './aim';
 import { pickedThings } from './contents';
@@ -251,9 +251,13 @@ class InteriorTab {
     if (rows.length && !hasHull) {
       next.push(el('p', 'tool-note', t.noHull));
       const actions = el('div', 'form-buttons');
+      const wrap = button(t.wrapHull, () => void this.wrapHull(), 'primary');
+      wrap.title = t.wrapHullTip;
+      wrap.dataset.action = 'wrapHull';
+      wrap.disabled = !view?.rooms.length;
       const toModel = button(t.toModel, () => this.ctx.goTo('model'));
       toModel.title = t.toModelTip;
-      actions.append(toModel);
+      actions.append(wrap, toModel);
       if (this.ctx.jobs.interior.now === 'layout') {
         const toFurnish = button(t.toFurnish, () => this.ctx.jobs.interior.set('furnish'));
         toFurnish.title = t.toFurnishTip;
@@ -267,6 +271,16 @@ class InteriorTab {
       row.append(el('span', 'name', t[what]), el('span', 'value', String(n)));
       return row;
     }), ...next);
+  }
+
+  private async wrapHull(): Promise<void> {
+    await commitEditsOrReport(
+      this.ctx.session.host,
+      TEXT.interior.ship.wrapHull,
+      () => [api.wrapHull()],
+      this.ctx.status,
+      (notes) => notes.join(' ') || TEXT.interior.ship.wrapHull,
+    );
   }
 
   /** The shape tools on the shelf: in Furnish while things are picked, and while something is shaped in edit mode. */

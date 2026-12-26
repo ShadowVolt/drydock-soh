@@ -43,6 +43,7 @@ import { ModelMenus, rightClickOpens } from './context-menu';
 import { showLinkedMenu } from './linked-menu';
 import { putCopies } from './put-copies';
 import { grayedBy, toolMenuAction, toolMenuChoices, type ModelTools } from './tool-menu';
+import { interiorNow, interiorShows } from '../interior/actions';
 import { AxisGizmo, BowMarker, bowArrowAngle, bowMarkerAt, HorizonMarks, horizonMarks, horizonTextPx, type GizmoView } from './axis-gizmo';
 import { SymmetryPlanes } from './symmetry-plane';
 import { planeColour, planeQuad } from '../model/symmetry-switch';
@@ -1216,15 +1217,13 @@ export class ViewPane {
     showLinkedMenu(this, { menu: this.menu, ctx: this.ctx, shown: this.shown }, px);
   }
 
-  /**
-   * The tool menu at the pointer (Shift+Space), as Blender's: W Select, G Move, R Rotate, S Scale, M Measure, Annotate,
-   * Eraser, L Loft, each picked by a click or its letter (the sketch tools have none), then the mode's hull tools. Loft is
-   * greyed in edit mode. */
+  /** The tool menu at the pointer (Shift+Space): shared tools, then the active Interior job's tools or the mode's hull tools. */
   openToolMenu(): void {
     const px = this.lastPx ?? [this.viewport.cssSize[0] / 2, this.viewport.cssSize[1] / 2];
     const mode = this.mode;
-    const object = mode === 'object' ? { object: this.modelMenus.state() } : {};
-    const choices = grayedBy(toolMenuChoices({ loft: this.loftOpens, handles: !this.handlesOff, hull: mode, ...object }, this.ctx.keymap()), (a) => this.ctx.actions.available(a, mode));
+    const interior = mode === 'object' && interiorShows() ? interiorNow()?.ctx.jobs.interior.now : undefined;
+    const object = !interior && mode === 'object' ? { object: this.modelMenus.state() } : {};
+    const choices = grayedBy(toolMenuChoices({ loft: this.loftOpens, handles: !this.handlesOff, ...(interior ? { interior } : { hull: mode }), ...object }, this.ctx.keymap()), (a) => this.ctx.actions.available(a, mode));
     this.menu.show(this.element, px, TEXT.tools.menu, choices, (c) => void this.ctx.actions.run(toolMenuAction(c.id), mode));
     this.toolMenuShown = true;
   }

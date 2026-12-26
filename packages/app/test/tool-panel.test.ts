@@ -2,9 +2,13 @@
 // The hull tool panel's preview and Apply without the DOM (tool-run.ts): Apply commits a field's typed text first and
 // previews it at once, so the edits it makes are always the ones a preview showed.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type * as api from '@drydock-soh/core/api';
+import * as api from '@drydock-soh/core/api';
 import type { PreviewAnswer } from '../src/shared/doc-protocol';
+import { TEXT } from '../src/shared/text';
+import { CREASE_WEIGHT_KEY } from '../src/renderer/model/hull-tools';
 import { ToolRun } from '../src/renderer/model/tool-run';
+import { installFakeDom } from './helpers/fake-dom';
+import { toolRig } from './helpers/tool-rig';
 
 const OK: PreviewAnswer = { ok: true, parts: [], removed: [], added: [], notes: [], triangles: 48 };
 
@@ -215,5 +219,143 @@ describe('the tool panel: preview and Apply', () => {
     release({ ok: false, refused: 'no' });
     await vi.advanceTimersByTimeAsync(0);
     expect(t.run.foot).toBe('none');
+  });
+});
+
+describe('ToolPanel UI parity controls', () => {
+  let dom: ReturnType<typeof installFakeDom>;
+  beforeEach(() => {
+    dom = installFakeDom();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    dom.restore();
+  });
+
+  it('filletParts omits the redundant inner .form when Largest (max) is chosen and restores it on Fixed', async () => {
+    const r = await toolRig();
+    await r.host.edit('second', [api.addPartOfType('Hull', { faces: api.box([3, -2, -2], [8, 2, 2]) })]);
+    await r.settle();
+    r.open('filletParts');
+    // Initially Fixed (0): has an inner .form holding the length input for opts.radius.
+    expect(r.rows.querySelectorAll('.form')).toHaveLength(1);
+    expect(r.rows.querySelector('input[data-path="opts.radius"]')).not.toBeNull();
+    // Switch to Largest (1): single-option const 'max' renders no inner .form container.
+    r.rows.querySelector('.seg[data-path="opts.radius"]')!.querySelector('button[data-value="1"]')!.click();
+    expect(r.rows.querySelectorAll('.form')).toHaveLength(0);
+    expect(r.rows.querySelector('input[data-path="opts.radius"]')).toBeNull();
+    // Switch back to Fixed (0): inner .form and length input return.
+    r.rows.querySelector('.seg[data-path="opts.radius"]')!.querySelector('button[data-value="0"]')!.click();
+    expect(r.rows.querySelectorAll('.form')).toHaveLength(1);
+    expect(r.rows.querySelector('input[data-path="opts.radius"]')).not.toBeNull();
+    r.dispose();
+  });
+
+  it('subdivideParts renders Crease weight (0..1, default 1) beside Sharp edges and enters edit/edges mode on Pick', async () => {
+    const r = await toolRig({ mode: 'faces' });
+    const edit = r.view.edit as { on: boolean; setMode?: (m: string) => void; toggle?: () => void };
+    edit.on = false;
+    const modeCalls: string[] = [];
+    edit.toggle = () => { edit.on = !edit.on; };
+    edit.setMode = (m: string) => { modeCalls.push(m); r.sel.setMode(m as 'edges'); };
+    r.open('subdivideParts');
+    const slider = r.rows.querySelector(`input[data-slider="${CREASE_WEIGHT_KEY}"]`)!;
+    const input = r.rows.querySelector(`input[data-path="${CREASE_WEIGHT_KEY}"]`)!;
+    expect(slider).not.toBeNull();
+    expect(input).not.toBeNull();
+    expect(slider.value).toBe('1');
+    expect(input.value).toBe('1');
+    // Dragging the slider updates the companion numeric field.
+    slider.value = '0.4';
+    slider.fire('input');
+    expect(input.value).toBe('0.4');
+    // Clicking Pick on Sharp edges enters edit mode in edges select mode and marks pickingInEdit.
+    r.rows.querySelector('.prop[data-path="opts.creases"]')!.querySelector('button[data-action="pick"]')!.click();
+    expect(edit.on).toBe(true);
+    expect(modeCalls).toEqual(['edges']);
+    expect(r.panel!.pickingInEdit).toBe(true);
+    r.dispose();
+  });
+
+  it('cutPart hides opts.keepCutter on Shape cutters and reflects mode-aware defaults on Part cutters', async () => {
+    const r = await toolRig();
+    await r.host.edit('cutter', [api.addPartOfType('Hull', { faces: api.box([-1, -1, -8], [1, 1, 8]) })]);
+    await r.settle();
+    const parts = r.host.design.parts.map((p) => p.id);
+    const sel = { ids: parts, active: parts[0]!, onChange: () => () => undefined };
+    const host = r.host;
+    r.close();
+    const { ToolPanel } = await import('../src/renderer/model/tool-panel');
+    const { hullTool } = await import('../src/renderer/model/hull-tools');
+    const { KEYMAP } = await import('../src/shared/keys');
+    const ctx = {
+      view: r.view, session: { host }, status: () => undefined, units: () => 'ft', keymap: () => KEYMAP,
+      gridSnap: () => ({ snapFt: 1, gridFt: 1 }), choices: { pivot: 'median' },
+      selection: sel, actions: { register: () => () => undefined },
+    };
+    const panel = new ToolPanel(ctx as never, hullTool('cutPart'), () => panel.dispose());
+    const el = panel.element as unknown as import('./helpers/fake-dom').FakeEl;
+    const keepBox = () => el.querySelector('input[data-path="opts.keepCutter"]');
+    const modeSelect = () => el.querySelector('select[data-path="opts.mode"]')!;
+    // Default mode is pocket (0): keepCutter is visible and checked.
+    expect(keepBox()).not.toBeNull();
+    expect(keepBox()!.checked).toBe(true);
+    // Switch mode to subtract (2): keepCutter reflects false.
+    modeSelect().value = '2';
+    modeSelect().fire('change');
+    expect(keepBox()!.checked).toBe(false);
+    // Switch mode to union (4): keepCutter reflects false.
+    modeSelect().value = '4';
+    modeSelect().fire('change');
+    expect(keepBox()!.checked).toBe(false);
+    // Switch mode to hole (1) and intersect (3): keepCutter reflects true.
+    modeSelect().value = '1';
+    modeSelect().fire('change');
+    expect(keepBox()!.checked).toBe(true);
+    modeSelect().value = '3';
+    modeSelect().fire('change');
+    expect(keepBox()!.checked).toBe(true);
+    // Switch cutter to Shape (1): opts.keepCutter is hidden.
+    el.querySelector('.seg[data-path="cutter#form"]')!.querySelector('button[data-value="1"]')!.click();
+    expect(keepBox()).toBeNull();
+    panel.dispose();
+    r.dispose();
+  });
+
+  it('conformToSurface auto-fills part and target from two selected parts and shows idle hint with one', async () => {
+    const r = await toolRig();
+    await r.host.edit('target', [api.addPartOfType('Hull', { faces: api.box([-8, -8, -8], [8, 8, -6]) })]);
+    await r.settle();
+    const [a, b] = r.host.design.parts.map((p) => p.id) as [number, number];
+    const { ToolPanel } = await import('../src/renderer/model/tool-panel');
+    const { hullTool } = await import('../src/renderer/model/hull-tools');
+    const { KEYMAP } = await import('../src/shared/keys');
+    const listeners = new Set<() => void>();
+    const sel = {
+      ids: [a] as number[],
+      active: a as number | null,
+      onChange: (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn)),
+    };
+    const ctx = {
+      view: r.view, session: { host: r.host }, status: () => undefined, units: () => 'ft', keymap: () => KEYMAP,
+      gridSnap: () => ({ snapFt: 1, gridFt: 1 }), choices: { pivot: 'median' },
+      selection: sel, actions: { register: () => () => undefined },
+    };
+    const panel = new ToolPanel(ctx as never, hullTool('conformToSurface'), () => panel.dispose());
+    const el = panel.element as unknown as import('./helpers/fake-dom').FakeEl;
+    // One part selected: idle hint is shown.
+    expect(el.querySelector('[data-role="idle"]')?.text()).toBe(TEXT.toolPanel.hints.conformToSurface);
+    // Select both parts (b target, a active part): both rows fill and idle hint clears.
+    sel.ids = [b, a];
+    sel.active = a;
+    for (const fn of listeners) fn();
+    expect(el.querySelector('[data-role="idle"]')).toBeNull();
+    const partWords = el.querySelector('.prop[data-path="part"]')!.querySelector('.words')!.text();
+    const targetWords = el.querySelector('.prop[data-path="target"]')!.querySelector('.words')!.text();
+    expect(partWords).not.toBe(TEXT.toolPanel.nothingPicked);
+    expect(targetWords).not.toBe(TEXT.toolPanel.nothingPicked);
+    expect(targetWords).not.toBe(partWords);
+    panel.dispose();
+    r.dispose();
   });
 });

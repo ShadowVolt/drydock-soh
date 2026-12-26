@@ -28,6 +28,12 @@ interface Plan {
 /** The gear changes a ladder alone (core's way_down): a ramp and stairs come out with the door. A ship with no gear has none to wait for. */
 const byGear = (d: InteriorDeps, by: By): boolean => by === 'ladder' && partRows(d.host().design).some((p) => p.type === api.PART_TYPES.LandingGear);
 
+/** Default ground access for an entrance frame: ventral hatches with ground default to ladder, dorsal/no-ground hatches to none, vertical walls to ramp. */
+function defaultBy(at: api.Mat4, drop: api.EntranceDrop | null): By {
+  if (Math.abs(at[10]!) > 0.8) return at[10]! > 0.8 && drop?.groundFt !== null ? 'ladder' : 'none';
+  return 'ramp';
+}
+
 export class EntranceBody {
   readonly el = el('div');
   private readonly lines = new Lines();
@@ -39,10 +45,12 @@ export class EntranceBody {
   private readonly buildButton: HTMLButtonElement;
   private readonly body: HTMLElement;
   private readonly plan: Plan = { by: 'ramp', width: null, withGear: true, hangar: false, vehicles: false };
+  private key: string | null = null;
+  private userPickedBy = false;
   private l!: LinkView;
   private open = false;
   /** How far down it is, and the design that is of. */
-  private drop: { readonly found: api.EntranceDrop | null; readonly mark: unknown } | null = null;
+  private drop: { readonly key: string; readonly found: api.EntranceDrop | null; readonly mark: unknown } | null = null;
   /** What core said as it was built, until the next step. */
   private said: { readonly words: readonly string[]; readonly mark: unknown } | null = null;
 
@@ -66,12 +74,22 @@ export class EntranceBody {
   }
 
   show(l: LinkView, open: boolean): void {
+    const at = l.at.at(-1)!;
+    const isHatch = Math.abs(at[10]!) > 0.8;
+    if (l.key !== this.key) {
+      this.key = l.key;
+      this.userPickedBy = false;
+      this.drop = null;
+      this.plan.by = defaultBy(at, null);
+    }
     this.l = l;
     this.open = open;
     if (open) void this.measure();
     const r = linkRecord(this.d, l.key);
     const room = l.names.find((x) => x !== null) ?? null;
-    const drop = this.drop?.found ?? null;
+    const drop = this.drop?.key === l.key ? this.drop.found : null;
+    if (!this.userPickedBy && isHatch && drop !== null) this.plan.by = defaultBy(at, drop);
+    if (isHatch && (this.plan.by === 'ramp' || this.plan.by === 'stairs')) this.plan.by = defaultBy(at, drop);
     const lines: [string, Tone][] = [];
     if (open && drop) lines.push([dropWords(drop, (ft) => formatLength(ft, this.d.ctx.units())), drop.blocked ? 'warning' : 'plain']);
     const way = open && !l.planned && r ? madeOf(r).down : null;
@@ -82,6 +100,8 @@ export class EntranceBody {
     this.body.hidden = !open || !l.planned || !r;
     if (this.body.hidden || !r) return;
     const p = this.plan;
+    this.by.can('ramp', isHatch ? T.hatchNoRamp : true);
+    this.by.can('stairs', isHatch ? T.hatchNoRamp : true);
     this.by.show(p.by);
     this.width.show(p.width ?? outlineSize(r.outline)[0], l.key);
     this.gear.show(p.withGear);
@@ -95,10 +115,10 @@ export class EntranceBody {
   private async measure(): Promise<void> {
     const host = this.d.host();
     const { mark } = host;
-    if (this.drop?.mark === mark) return;
+    if (this.drop?.mark === mark && this.drop.key === this.l.key) return;
     const l = this.l;
     const outline = linkRecord(this.d, l.key)?.outline ?? [];
-    this.drop = { found: null, mark };
+    this.drop = { key: l.key, found: null, mark };
     if (!outline.length) return;
     const { min, max } = outlineBox(outline);
     const at = l.at.at(-1)!;
@@ -106,7 +126,7 @@ export class EntranceBody {
     const a = await host.interior<'entranceDrop'>({ kind: 'entranceDrop', at: sill });
     // The design moved on, or another one is shown: it is asked again with that.
     if (this.d.host() !== host || host.mark !== mark || this.l.key !== l.key || !a.ok) return;
-    this.drop = { found: a.found, mark };
+    this.drop = { key: l.key, found: a.found, mark };
     this.show(this.l, this.open);
   }
 
@@ -118,6 +138,7 @@ export class EntranceBody {
     return built && drop !== null && drop.groundFt !== null ? [T.reaches(name), 'good'] : [T.short(name), 'warning'];
   }
   private set(to: Partial<Plan>): void {
+    if ('by' in to) this.userPickedBy = true;
     Object.assign(this.plan, to);
     this.show(this.l, this.open);
   }

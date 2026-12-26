@@ -31,6 +31,8 @@
 .body-card .num .ax-y { color: var(--ax-y); }
 .body-card .num .ax-z { color: var(--ax-z); }
 .body-parts .body-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+.body-parts .body-cuts-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 2px; }
+.body-parts .body-cuts-head h4 { margin: 0; }
 .body-parts .body-cut { display: grid; grid-template-columns: minmax(0, 1fr) 22px; gap: 2px; border-left: 2px solid transparent; }
 .body-parts .body-cut.on { border-left-color: var(--accent); background: var(--accent-bg); }
 .body-parts .body-cut button { height: auto; min-height: 22px; text-align: left; white-space: normal; }

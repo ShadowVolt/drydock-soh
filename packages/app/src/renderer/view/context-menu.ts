@@ -393,7 +393,7 @@ export class ModelMenus {
 
   private makeWindow(part: number): void {
     const host = this.v.host();
-    void commitEditsOrReport(host, TEXT.menu.makeWindow, () => [api.makeWindowFromPart(part, { cutHull: true })], this.v.status, (notes) => notes.join(' ') || null);
+    void commitEditsOrReport(host, TEXT.menu.makeWindow, () => [api.makeWindowFromPart(part, { cutHull: true, opacity: 0.25 })], this.v.status, (notes) => notes.join(' ') || null);
   }
 
   /** The Object and Mesh menus' actions, from the app menu (at menuPx) or the context menu (at `px`). True when taken. */

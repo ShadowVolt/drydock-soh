@@ -6,8 +6,9 @@ import type { LinkView, RoomId } from '../../../shared/interior-protocol';
 import { outlineSize, resized, shifted } from '../../../shared/joint-math';
 import { TEXT } from '../../../shared/text';
 import { el, setText, syncChildren } from '../../systems/dom';
+import { commitEditsOrReport } from '../../workspaces';
 import type { InteriorDeps } from '../deps';
-import { button, type Field, form, lengthField, Lines, shown, Switch, type Tone } from '../joint-form';
+import { button, type Field, form, lengthField, Lines, row, shown, Switch, type Tone } from '../joint-form';
 import { commitJoint, linkRecord } from '../joint-record';
 import { EntranceBody } from './entrance-body';
 import { gapOffer, whereTo } from './join-rooms';
@@ -36,6 +37,16 @@ function followWords(d: InteriorDeps, l: LinkView): string {
   return l.rooms.some((r) => r !== null && d.state.row(r)?.kind === 'corridor') ? T.follows.stretches : T.follows.apart;
 }
 
+/** Returns the Window part owned by a wall window link (either `r.part` or its `glass` part in `r.parts`). */
+function windowPartOf(design: api.Design, r: api.RoomLink | undefined): number | null {
+  if (!r) return null;
+  if (r.part !== null && api.getPart(design, r.part)?.type === api.PART_TYPES.Window) return r.part;
+  for (const p of r.parts) {
+    if (p.part !== null && api.getPart(design, p.part)?.type === api.PART_TYPES.Window) return p.part;
+  }
+  return null;
+}
+
 /** One joint: a line that opens, and what can be changed of it. */
 export class JointRow {
   readonly el = el('section', 'joint');
@@ -53,6 +64,10 @@ export class JointRow {
   /** To the outside: a size of its own at the hull, with the way between the two lofted. */
   private readonly flares: Switch;
   private readonly hull: readonly [Field<number>, Field<number>];
+  private readonly opacityInput = el('input');
+  private readonly opacityText = el('span', 'unit');
+  private readonly opacityRow: HTMLElement;
+  private readonly editShape: HTMLButtonElement;
   private readonly body: HTMLElement;
   /** A lift's stops and car; the list has one, as one joint is open at a time. */
   private readonly lift = el('div');
@@ -76,9 +91,31 @@ export class JointRow {
       this.set({ outer: on ? resized(r.outline, [w * WIDER, h * WIDER]) : r.outline });
     }, o.flaresTip);
     this.hull = [lengthField(units, o.hullWidth, (v) => this.atHull(0, v), { least: 0.5 }), lengthField(units, o.hullHeight, (v) => this.atHull(1, v), { least: 0.5 })];
+    this.opacityInput.type = 'range';
+    this.opacityInput.min = '0';
+    this.opacityInput.max = '100';
+    this.opacityInput.step = '1';
+    this.opacityInput.dataset.field = 'windowOpacity';
+    this.opacityInput.setAttribute('aria-label', o.opacity);
+    this.opacityInput.addEventListener('input', () => {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(this.opacityInput.value))));
+      if (Number.isFinite(pct)) setText(this.opacityText, `${pct}%`);
+    });
+    this.opacityInput.addEventListener('change', () => {
+      this.opacityInput.blur();
+      const pct = Math.max(0, Math.min(100, Math.round(Number(this.opacityInput.value))));
+      if (!Number.isFinite(pct)) return;
+      void this.setWindowOpacity(pct / 100);
+    });
+    const opacityControl = el('span', 'range-row');
+    opacityControl.append(this.opacityInput, this.opacityText);
+    this.opacityRow = row(o.opacity, opacityControl);
+    this.editShape = button(o.editShape, () => this.editWindowShape());
+    this.editShape.title = o.editShapeTip;
+    this.editShape.dataset.action = 'editWindowShape';
     this.door = button('', () => this.set({ door: this.l.kind === 'door' ? 'none' : {} }));
     const remove = button(T.remove, () => void commitJoint(d, T.label.remove, this.l.rooms, [this.l.planned ? api.unmarkEntrance(this.l.key) : api.removeRoomLink(this.l.key)]));
-    this.body = form(this.width, this.height, this.along, this.over, this.crew, this.flares, ...this.hull, this.door, remove);
+    this.body = form(this.width, this.height, this.along, this.over, this.crew, this.flares, ...this.hull, this.opacityRow, this.editShape, this.door, remove);
     this.el.append(this.head, this.lines.el, this.offers, this.lift, this.body);
   }
 
@@ -124,6 +161,17 @@ export class JointRow {
       f.show(flared ? outlineSize(outer)[i]! : null, l.key);
       shown(f, outside && flared);
     });
+    const design = this.d.host().design;
+    const winPart = l.kind === 'window' ? windowPartOf(design, r) : null;
+    shown(this.opacityRow, winPart !== null);
+    shown(this.editShape, winPart !== null);
+    if (winPart !== null) {
+      const faces = api.facesOf(design, winPart);
+      const opacity = faces.length ? (api.faceAttributes(faces[0]!).opacity ?? 1) : 1;
+      const pct = Math.round(opacity * 100);
+      this.opacityInput.value = String(pct);
+      setText(this.opacityText, `${pct}%`);
+    }
     const { doorIn, doorOut } = TEXT.interior.card.joined;
     setText(this.door, l.kind === 'door' ? doorOut : doorIn);
     shown(this.door, l.kind === 'door' || l.kind === 'opening');
@@ -170,5 +218,22 @@ export class JointRow {
   }
   private move(by: api.Vec3): void {
     this.set({ at: shifted(this.l.at[0]!, by) });
+  }
+  private async setWindowOpacity(opacity: number): Promise<void> {
+    const part = windowPartOf(this.d.host().design, linkRecord(this.d, this.l.key));
+    if (part === null) return;
+    const err = await commitEditsOrReport(
+      this.d.host(),
+      TEXT.interior.card.joined.labelOpacity,
+      () => [api.setFaceAttributes(part, 'all', { opacity })],
+      this.d.ctx.status,
+    );
+    if (err !== null) this.again();
+  }
+  private editWindowShape(): void {
+    const part = windowPartOf(this.d.host().design, linkRecord(this.d, this.l.key));
+    if (part === null) return;
+    this.d.ctx.selection.set([part]);
+    if (!this.d.ctx.view.edit.on) this.d.ctx.view.edit.toggle();
   }
 }

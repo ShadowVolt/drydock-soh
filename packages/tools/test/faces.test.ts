@@ -50,7 +50,7 @@ describe('whole faces by number', () => {
 
   it('knows of every edit whether faces keep their numbers past it', () => {
     const changes = [
-      'deletePart', 'setPartState', 'replaceGeometry', 'importMesh', 'makeDoorFromPart', 'makeDoor', 'addRoom', 'generateRoomVoid', 'editRoom',
+      'deletePart', 'setPartState', 'replaceGeometry', 'importMesh', 'makeDoorFromPart', 'setCanopyWindow', 'makeDoor', 'addRoom', 'generateRoomVoid', 'editRoom',
       'deleteRoom', 'addLift', 'setLiftStops', 'addDoorBetween', 'addBoardingRamp', 'addRampPath', 'addWindow', 'addWindscreen', 'generateWalkPaths',
       'repair', 'placeProps', 'revertPropOverrides', 'updateProps', 'splitLengthwise', 'addSectionLoft', 'slicePart', 'cutPart', 'addPlates',
       'loopCut', 'pushPull', 'inset', 'subdivideParts', 'bevelEdges', 'filletParts', 'symmetrizePart', 'arrayPart', 'bridge', 'deformPart',

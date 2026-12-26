@@ -45,7 +45,7 @@
 
 ## Edits nobody can reach by hand
 
-The core has these 39 and the app's own code never names them. Those marked with a star Claude's tools use.
+The core has these 37 and the app's own code never names them. Those marked with a star Claude's tools use.
 
 | Edit | What it does |
 |---|---|
@@ -54,7 +54,6 @@ The core has these 39 and the app's own code never names them. Those marked with
 | `dropStaleEntries()` | * CompanionEdit dropStaleEntries(): removes every entry the readers report as stale for the design, and nothing else: the `stale` entries of stationSets() (an override naming a part the design doesn't hold, or one that can't be … |
 | `addPart(part)` | * adds a whole part (one newPart made, say) under its own id, which must be free. |
 | `transformDesign(matrix)` | * moves, turns or scales the whole design by `matrix`, doors, gear, lifts and turrets included. |
-| `setFaceAttributes(id, faces, patch, opts)` | * sets face attributes (paint, texture slot, theme colour, shine, glow, opacity) of part `id`'s faces, listed by number or 'all'. |
 | `replaceGeometry(id, faces, opts)` | * gives part `id` new faces (from the shape builders, say). |
 | `flattenParts(ids, opts)` | * flattens the normals of parts `ids`, as the game's Flatten does: each triangle's corners get that triangle's own normal, so every face shows its facets. |
 | `projectPartUV(ids, mode, grid, opts)` | * maps the texture onto every face of parts `ids` as the game designer's Project, Cylindrical and Spherical tools do, from the grid plane `grid` (a transform from grid coordinates to the design's; identity is the design's own … |
@@ -83,7 +82,6 @@ The core has these 39 and the app's own code never names them. Those marked with
 | `generateWalkPaths(opts)` | * builds a joined walk-path network through the rooms and doors to every station, berth and post. |
 | `scaleShip(s)` | * scales the whole ship by `s` about the origin, its allocations and reference pictures with it, in one step. |
 | `addSectionLoft(spec, opts)` | * lofts a hull section as sectionLoft(spec) does and adds it as a new part, a Hull ('Hull', the default: it blocks walking and holds the ship's volume) or a Mesh (type 'Mesh'), in group `group`; or, with `replace`, gives that Hull … |
-| `conformToSurface(part, target, opts)` | * conforms part `part` (or its selected `opts.faces`) onto `target`'s surface, with optional standoff `offset`, `thickness`, projection `direction`, and `maxDistance`. |
 | `withSymmetry(links, edits)` | * runs the list of edits as one undo step, then rebuilds each linked part so its mirrored half follows the half the edits changed: without a twin, the part is made whole from its `keep` side as symmetrizePart does (+x kept by … |
 | `pairRooms(a, b)` | * makes two rooms twins across the ship's middle, each the other's mirror image. |
 | `placeRoom(lib, prop, at, opts)` | * places a saved room. |
@@ -864,6 +862,8 @@ The core has these 39 and the app's own code never names them. Those marked with
 | `knifeCut(id, cut)` | cuts lines into the faces of Hull or Mesh part `id`, as Blender's Knife without Cut Through. |
 | `conformToSurface(part, target, opts)` | conforms part `part` (or its selected `opts.faces`) onto `target`'s surface, with optional standoff `offset`, `thickness`, projection `direction`, and `maxDistance`. |
 | `makeWindowFromPart(part, opts)` | converts Hull or Mesh part `part` into a 3D Window part, optionally tied to `opts.room`, with `opts.opacity`, `opts.cutHull`, and `opts.keepSource`. |
+| `setCanopyWindow(part, opts)` | updates an existing 3D Window / canopy part's hull-cutting toggle (`opts.cutHull`), glass opacity (`opts.opacity`), and/or room group (`opts.room`, or `null` to clear the group). |
+| `wrapHull(rooms, opts)` | wraps all (or selected) rooms in a new closed, editable `Drawing::Form` Hull part with outward wall clearance (`opts.paddingFt`), cross-section count (`opts.sections`), flat color (`opts.flatColor`), and optional part display … |
 | `joinParts(into, ids)` | joins the Hull and Mesh parts `ids` into part `into` (it may be listed too), as Blender's Join into the active object, in one undo step "Join". |
 | `separateParts(id, how)` | separates faces of Hull or Mesh part `id` into new parts, as Blender's Separate, in one undo step "Separate". |
 | `symmetrizePart(id, sym)` | makes Hull or Mesh part `id` symmetric about the plane `axis` = `at` (x = 0 by default), in one undo step. |
@@ -1612,6 +1612,7 @@ The core has these 39 and the app's own code never names them. Those marked with
 | winding.rs | The winding number of many triangles round a place, by a tree of them: the fast winding number of Barill, Dickson, Schmidt, Levin and Jacobson, "Fast Winding Numbers for Soups and Clouds" (2018). |
 | work.rs | One edit of the interior while it runs: the design and the companion side by side, each step seeing the one before it. |
 | working_place.rs | A whole working place in one act: |
+| wrap_hull.rs | Hull-wrap generator: builds a closed, editable `Drawing::Form` Hull part that wraps all (or selected) rooms in a design with outward wall clearance, tapered nose/tail caps, and rounded chines. |
 
 ### build/hull
 

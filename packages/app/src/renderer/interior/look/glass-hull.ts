@@ -22,7 +22,7 @@ import { shellFaces } from './shell-faces';
 let whole = false;
 /** Whether Whole Hull is on, over the view. */
 export const hullWhole = (): boolean => whole;
-const HULL_TOOLS: ReadonlySet<ToolId | null> = new Set<ToolId | null>(['useShape', 'markEntrance']);
+const HULL_TOOLS: ReadonlySet<ToolId | null> = new Set<ToolId | null>(['useShape']);
 /** A part this near to a room belongs to it, as a door in its wall does. */
 const NEAR_FT = 1;
 const NONE: ReadonlySet<number> = new Set();
@@ -37,6 +37,8 @@ export interface Glass {
 export interface GlassWhat {
   readonly hull: boolean;
   readonly walls: boolean;
+  /** When true, the hull stays translucent glass in `faces` while clicks hit it directly instead of passing through. */
+  readonly pickHull?: boolean;
 }
 
 /** What is glass of `d`. `rooms`: the parts of each; `linesOf`: the panel lines on hulls; `keep`: parts to be seen as they are. */
@@ -65,7 +67,8 @@ export function glassOf(d: api.Design, c: api.Companion, rooms: readonly Pick<Ro
   const own = new Set(rooms.flatMap((r) => r.own));
   const { Room, Mesh, Hull } = api.PART_TYPES;
   const walls = new Set(what.walls ? rows.filter((p) => p.type === Room || (own.has(p.id) && (p.type === Mesh || p.type === Hull))).map((p) => p.id) : []);
-  const through = new Set([...(what.hull ? [...hulls, ...linesOf(hulls)] : []), ...walls]);
+  const hullGlass = new Set(what.hull ? [...hulls, ...linesOf(hulls)] : []);
+  const through = new Set([...(what.pickHull ? [] : hullGlass), ...walls]);
   const faces: api.UvSelection[] = [];
   for (const { id } of rows) {
     if (keep.has(id) || game.has(id)) continue;
@@ -78,7 +81,7 @@ export function glassOf(d: api.Design, c: api.Companion, rooms: readonly Pick<Ro
     if (walked) {
       const outside = shellFaces(d, id, walked);
       if (outside.length) faces.push({ part: id, faces: outside });
-    } else if (through.has(id) || (boxes.length > 0 && !mine.has(id) && !nearRoom(id))) faces.push({ part: id, faces: 'all' });
+    } else if (hullGlass.has(id) || (boxes.length > 0 && !mine.has(id) && !nearRoom(id))) faces.push({ part: id, faces: 'all' });
   }
   return { faces, through };
 }
@@ -121,9 +124,9 @@ export class GlassHull implements InteriorDrawing {
     const { design, companion } = this.d.host();
     const { view, selection, moves } = ctx;
     const any = this.element.isConnected && moves.standingEye === null;
-    const what: GlassWhat = { hull: any && !whole && !HULL_TOOLS.has(state.tool), walls: any && ctx.jobs.interior.now === 'crew' };
+    const what: GlassWhat = { hull: any && !whole && !HULL_TOOLS.has(state.tool), walls: any && ctx.jobs.interior.now === 'crew', pickHull: state.tool === 'markEntrance' };
     const glass = what.hull || what.walls;
-    const now = [what.hull, what.walls, design, companion.rooms, state.view, selection.ids, view.edit.part, view.scene.onlyBy, whole];
+    const now = [what.hull, what.walls, what.pickHull, design, companion.rooms, state.view, selection.ids, view.edit.part, whole, view.scene.onlyBy];
     if (now.length === this.from.length && now.every((x, i) => x === this.from[i])) return;
     this.element.classList.toggle('on', whole);
     this.element.setAttribute('aria-pressed', String(whole));
@@ -139,7 +142,7 @@ export class GlassHull implements InteriorDrawing {
       }
     } else this.clear();
     // Read again, as setting it may have changed it.
-    now[7] = view.scene.onlyBy;
+    now[now.length - 1] = view.scene.onlyBy;
     this.from = now;
   }
   private clear(): void {
