@@ -70,7 +70,7 @@ export const DETAIL_DOCS: Readonly<Record<DetailOp, EditDoc>> = {
     },
   },
   knifeCut: {
-    summary: "Cuts lines into the faces of a Hull or Mesh part, as seen from a point or along a direction. The shape stays as it is. A closed line on a flat face makes a face of its own, ready for a push-pull: a hatch or a window's outline.",
+    summary: "Cuts lines into the faces of a Hull or Mesh part, as seen from a point or along a direction (with optional projection from 3D points). The shape stays as it is. A closed line makes a face of its own, ready for inset or push-pull: a hatch, panel or window outline.",
     params: {
       cut: object(
         {
@@ -81,10 +81,12 @@ export const DETAIL_DOCS: Readonly<Record<DetailOp, EditDoc>> = {
               anyOf: (['eye', 'along'] as const).map((from) =>
                 object(
                   {
-                    points: { type: 'array', items: point('a point [x, y, z]'), minItems: 2, description: 'the points in order, each on the surface within 3 mm; end with the first one to close the line' },
+                    points: { type: 'array', items: point('a point [x, y, z]'), minItems: 2, description: 'the points in order, on the surface within 3 mm (or anywhere in 3D space when project is true); end with the first one to close the line' },
                     [from]: from === 'eye' ? point('the point [x, y, z] the line is seen from, outside the part') : direction('the direction [x, y, z] a flat view looks in, toward the part'),
+                    project: flag('true projects off-surface points onto the surface from eye or along direction before cutting; false by default'),
                   },
                   from === 'eye' ? 'a line seen from a point' : 'a line seen in a flat view',
+                  ['project'],
                 ),
               ),
               description: 'a line: between two of its points it follows the surface that is seen',
