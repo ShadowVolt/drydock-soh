@@ -513,10 +513,10 @@ struct Mirror {
 /// the user painted, and the holes of doors and windows closed, as they are in `now`; `ways`: where each drawn place went, as `HullMotion::Moved`
 /// tells it, none with `from` the same as `to`. forms.rs calls it.
 pub fn play_again(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], from: &FormDrawing, to: &FormDrawing) -> Result<Played, SohError> {
-    if from.steps.is_empty() {
+    if to.steps.is_empty() {
         return Ok(Played { state: now, motions: vec![], steps: vec![], notes: vec![] });
     }
-    let steps: Vec<BodyStep> = from.steps.iter().map(|s| BodyStep { id: 0, op: s.op.clone(), args: s.args.clone(), cutter: None, extra: s.extra.clone() }).collect();
+    let steps: Vec<BodyStep> = to.steps.iter().map(|s| BodyStep { id: 0, op: s.op.clone(), args: s.args.clone(), cutter: None, extra: s.extra.clone() }).collect();
     let none = MeshBuilder::new(0, 0).finish(None);
     let (a, b) = if ways.is_empty() { (none.clone(), none) } else { (form_mesh(from)?.faces, form_mesh(to)?.faces) };
     let owners = [Owner { frame: &from.frame, half: from.half, skin: &a }, Owner { frame: &to.frame, half: to.half, skin: &b }];
@@ -598,12 +598,17 @@ impl PlayedOn {
     }
 }
 
+/// A step's op and args, out of any `withSymmetry` wrapper.
+pub fn unwrapped_op<'a>(op: &'a str, args: &'a [Value]) -> (&'a str, &'a [Value]) {
+    if op != MIRRORED {
+        return (op, args);
+    }
+    list(args.get(1)).first().map_or(("", &[]), parted)
+}
+
 /// A step's edit, out of the wrapper it may be in.
 pub fn unwrapped(step: &BodyStep) -> (&str, &[Value]) {
-    if step.op != MIRRORED {
-        return (&step.op, &step.args);
-    }
-    list(step.args.get(1)).first().map_or(("", &[]), parted)
+    unwrapped_op(&step.op, &step.args)
 }
 
 /// Its arguments, with the faces of a net that it was cut with.

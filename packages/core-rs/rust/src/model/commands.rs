@@ -19,7 +19,7 @@ use crate::format::clamp::{clamp_note_for, clamped_slot};
 use crate::format::design::{Design, DesignHead, DesignType};
 use crate::format::design_fields::{description_html, description_text, design_name, is_html_document, landing_number, orbit_number, streamlining_number, structure_number};
 use crate::format::errors::SohError;
-use crate::build::fresh_look::is_plain;
+use crate::build::fresh_look::{is_plain, PLAIN};
 use crate::format::geometry::{decode_face_attr, encode_face_attr, read_face_list, read_quad, write_face_list, write_quad, FaceAttr, FaceListMode, ATTR_LEN, EDGE_SIZE, TRAILER_LEN};
 use crate::format::header::{shown_slot, upgrade_header, with_header, Header, Slot, Stored, IMAGE_LIMIT_WHY, IMAGE_WRITE_LIMIT_PX, LIBRARY_TEXTURE_COUNT, PALETTE_SIZE};
 use crate::format::part_types::OLD_PLAN;
@@ -1378,6 +1378,11 @@ pub fn patched_attr(attr: &[u8], p: &AttrPatch) -> Result<Vec<u8>, SohError> {
     // A texture put on a plain face shows.
     if matches!(p.tex_index, Some(Some(_))) && is_plain(&a) {
         a.paint = None;
+    }
+    // Clearing a texture with `texIndex: null` makes the face genuine flat color (PLAIN) when no paint is set,
+    // so the game does not fall back to palette slot 0 (Wall Metal).
+    if p.tex_index == Some(None) && a.paint.is_none() {
+        a.paint = Some(PLAIN);
     }
     Ok(encode_face_attr(&FaceAttr {
         color_theme: p.color_theme.unwrap_or(a.color_theme),

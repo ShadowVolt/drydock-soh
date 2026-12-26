@@ -7,7 +7,7 @@
 
 use crate::api::plain::FaceInput;
 use crate::build::clearances::{clearances_ft as clearances, default_quad_size_ft, quad_size_by_type_ft, station_posture, QuadSize, DEFAULTQUADSIZEFTItemKey as QuadFamily};
-use crate::build::fresh_look::{all_plain, on_hull_material};
+use crate::build::fresh_look::{all_plain, bare_plain, on_hull_material};
 use crate::checks::operators::is_seated_posture;
 use crate::format::binary::{QStr, Reader, Writer};
 use crate::format::design::{Design, DesignType};
@@ -746,14 +746,17 @@ impl Op for AddPartOfType {
         };
         let operator = self.opts.get("operator").filter(|v| !matches!(v, Value::Null | Value::Undef));
         let mut part = new_part_of(d, &self.ty, &self.geom, self.settings.clone(), group, operator)?;
-        if self.opts.get("flatColor") == Some(&Value::Bool(true)) {
+        let flat = match self.opts.get("flatColor") {
+            Some(Value::Bool(b)) => Some(*b),
+            _ => None,
+        };
+        if flat == Some(true) {
             let on = part.meshes().next().map(all_plain);
             if let Some(m) = on.filter(|_| matches!(part.ty, HULL | MESH)) {
                 part = Arc::new(with_mesh(&part, m));
             }
-        }
-        if part.ty == HULL {
-            let on = part.meshes().next().map(|m| on_hull_material(d, m));
+        } else if part.ty == HULL {
+            let on = part.meshes().next().map(|m| if flat == Some(false) { on_hull_material(d, m) } else { bare_plain(m) });
             if let Some(m) = on {
                 part = Arc::new(with_mesh(&part, m));
             }
