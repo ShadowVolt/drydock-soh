@@ -782,7 +782,11 @@ impl Op for AddSectionLoft {
             let hull = (0..old.attrs.blocks()).any(|b| decode_face_attr(old.attrs.block(b)).is_ok_and(|a| a.tex_index == Some(HULL_SLOT)));
             // And plain again when all of it was.
             let plain = old.attrs.blocks() > 0 && (0..old.attrs.blocks()).all(|b| decode_face_attr(old.attrs.block(b)).is_ok_and(|a| is_plain(&a)));
-            let faces = if plain { all_plain(&faces) } else if hull { on_hull_material(d, &faces) } else { faces };
+            let faces = match self.opts.flat_color {
+                Some(true) => all_plain(&faces),
+                Some(false) => if hull { on_hull_material(d, &faces) } else { faces },
+                None => if plain { all_plain(&faces) } else if hull { on_hull_material(d, &faces) } else { faces },
+            };
             // A part that is kept symmetric is so afterward too.
             let faces = match before.companion().symmetry.get(&id) {
                 Some(s) => symmetrize_faces(&faces, &SymmetrySpec { axis: Some(s.axis), at: Some(s.at), keep: Some(s.keep_positive), twin: None }, what, None, None)?.faces,
@@ -793,7 +797,13 @@ impl Op for AddSectionLoft {
             return Ok(replaced(before, id, &faces, notes)?.recording(move |c, _| drawn.map_or(Ok(c.clone()), |part| with_drawing(&c, part, None))));
         }
         let ty = self.opts.ty.unwrap_or(HullPartOptionsType::Hull);
-        let faces = if matches!(ty, HullPartOptionsType::Hull) { on_hull_material(d, &faces) } else { faces };
+        let faces = if self.opts.flat_color.unwrap_or(true) {
+            all_plain(&faces)
+        } else if matches!(ty, HullPartOptionsType::Hull) {
+            on_hull_material(d, &faces)
+        } else {
+            faces
+        };
         added(before, ty.name(), faces, self.opts.group.clone(), notes)
     }
 }
@@ -836,9 +846,6 @@ impl Op for CutPart {
     }
 
     fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
-        if self.opts.mode == CutOptionsMode::Subtract {
-            return Err(SohError::new("cutPart: subtract mode not yet implemented"));
-        }
         if let Some(made) = self.on_room(before, cx.alike(self.id))? {
             return Ok(made);
         }
@@ -881,7 +888,8 @@ impl CutPart {
         if o.keep_cutter.is_some() && by.is_none() {
             return refuse("keepCutter is for a cutter that is a part; leave it out for shapes, faces or a profile".into());
         }
-        let gone = by.filter(|_| !o.keep_cutter.unwrap_or(o.mode != CutOptionsMode::Union));
+        let keep_default = !matches!(o.mode, CutOptionsMode::Union | CutOptionsMode::Subtract);
+        let gone = by.filter(|_| !o.keep_cutter.unwrap_or(keep_default));
         let made;
         let from_profile = matches!(self.cutter, CutterSpec::ProfileFrame { .. });
         if let CutterSpec::ProfileFrame { profile, frame, depth, standoff } = &self.cutter {
@@ -1306,9 +1314,6 @@ impl FilletParts {
         if a == b {
             return Err(SohError::new(format!("can't fillet part {a} with itself: give two different parts, the one that keeps the result first")));
         }
-        let Some(radius) = o.radius.fixed() else {
-            return Err(SohError::new("filletParts: radius 'max' not yet implemented"));
-        };
         let what = format!("can't fillet parts {a} and {b}");
         let (pa, pb) = (editable_part(d, a, &what)?, editable_part(d, b, &what)?);
         let rest = others(d, &[a, b]);
@@ -1326,7 +1331,7 @@ impl FilletParts {
         if total > max_shape_triangles() {
             return over(format!("the fillet would leave the design with {}", triangles(total)));
         }
-        let mut notes = vec![format!("filleted {} between parts {a} and {b} at a radius of {}; part {a} holds the result and part {b} is deleted", count(r.seams, "join"), metres(radius, None))];
+        let mut notes = vec![format!("filleted {} between parts {a} and {b} at a radius of {}; part {a} holds the result and part {b} is deleted", count(r.seams, "join"), metres(r.radius, None))];
         notes.extend(r.note);
         Ok(replaced_and_deleted(before, a, &out, Some(b), notes)?.made_from([MadeFrom { new: a, of: b, m: crate::model::mat4::identity() }]))
     }
