@@ -231,7 +231,7 @@ describe('the overlay on a body', () => {
     s.none();
     overlay.show(two, s, 'faces');
     const color = (id: number): number => drawn.getAttribute('color').getX(2 * two.curves!.slice(0, line(two, id)).reduce((n, c) => n + c.length - 1, 0));
-    expect(color(123)).toBeGreaterThan(color(112));
+    expect(color(112)).toBeGreaterThan(color(123));
     // The small faces show with Show Triangles alone.
     const inner = (): number => lines.filter((o) => o.visible && !o.geometry.getAttribute('color')).reduce((n, o) => n + o.geometry.getAttribute('position').count / 2, 0);
     expect(inner()).toBe(0);

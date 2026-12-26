@@ -119,7 +119,7 @@ export class ThingCard implements InteriorPanel {
     this.windowCard.append(head, actions, field(w.opacity, opacityControl), field(w.room, this.roomSelect));
 
     this.element.append(this.work, this.walk, this.shapeActions, this.windowCard, this.people.element, this.contents.element);
-    this.offs = [d.ctx.selection.onChange(() => this.draw()), operatorOf(d).onChange(() => this.draw()), d.ctx.jobs.interior.onChange(() => this.draw())];
+    this.offs = [d.ctx.selection.onChange(() => this.draw()), d.ctx.view.edit.onChange(() => this.draw()), operatorOf(d).onChange(() => this.draw()), d.ctx.jobs.interior.onChange(() => this.draw())];
     this.draw();
   }
 
@@ -228,6 +228,11 @@ export class ThingCard implements InteriorPanel {
       s.replaceChildren(...options.map(([v, label]) => new Option(label, v)));
     }
     if (s.value !== selected) s.value = selected;
+    const editing = this.d.ctx.view.edit.on && this.d.ctx.view.edit.part === id;
+    setText(this.editShape, editing ? TEXT.interior.windowCard.doneEditing : TEXT.interior.windowCard.editShape);
+    this.editShape.title = editing ? TEXT.interior.windowCard.doneEditingTip : TEXT.interior.windowCard.editShapeTip;
+    this.editShape.classList.toggle('on', editing);
+    this.editShape.setAttribute('aria-pressed', String(editing));
     this.cutHullCheck.show(hasCanopyCut(companion, id));
   }
 

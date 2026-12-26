@@ -664,7 +664,8 @@ export class EditMode implements ElementPress, ToolEdit {
     this.picked();
     this.changed();
     if (this.onPath) this.o.status(TEXT.interior.gameParts.pathEnds);
-    if (this.body.room?.record.seen.kind === 'run') this.o.status(TEXT.interior.shapeRoom.hallway);
+    else if (this.body.room?.record.seen.kind === 'run') this.o.status(TEXT.interior.shapeRoom.hallway);
+    else this.o.status(TEXT.model.editHint);
     this.offLook = this.body.room ? this.o.pane.onDraw(() => this.look()) : () => undefined;
   }
 
@@ -772,9 +773,16 @@ export class EditMode implements ElementPress, ToolEdit {
     this.o.pane.viewport.invalidate();
   }
 
-  /** The overlay hides behind the faces as the display mode has it, but over the game's side, which shows through the ship, never, nor on a body that made a cut. */
+  /** The overlay hides behind the faces as the display mode has it, but over the game's side, a translucent window, or a body that made a cut, never. */
   private overlayDepth(): void {
-    this.overlay.setDepthTest(!this.seenThrough && !(this.sel && isCutter(this.sel.topology)) && overlayDepthTest(this.o.pane.scene.display));
+    const isWindow = this.sel !== null && rowOf(this.o.host().design, this.sel.part)?.typeName === 'Window';
+    this.overlay.setDepthTest(!this.seenThrough && !isWindow && !(this.sel && isCutter(this.sel.topology)) && overlayDepthTest(this.o.pane.scene.display));
+  }
+
+  /** Highlights the point, edge or face currently under `px` (null: clear). Returns true when the highlight changed. */
+  hoverAt(px: Px | null): boolean {
+    if (!this.sel || this.loopHover.edge !== null) return this.overlay.setHover(null);
+    return this.overlay.setHover(px ? this.elementAt(px) : null);
   }
 
   /** The ends of the other paths, for the edited one's to join: worked out once for each step, compared on screen as an end is dragged. */
