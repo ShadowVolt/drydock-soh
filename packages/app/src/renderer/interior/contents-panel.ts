@@ -10,6 +10,7 @@ import { FinishPanel } from '../surface/finish-panel';
 import { pickedFaces } from '../surface/picked-faces';
 import { refreshOnce } from '../surface/refresh-hold';
 import { el, setText } from '../systems/dom';
+import { rowOf } from '../view/part-rows';
 import { keepsTurn } from './arrange-tool';
 import { pickedThings, roomOfThing } from './contents';
 import type { InteriorDeps, InteriorPanel } from './deps';
@@ -54,8 +55,10 @@ export class ContentsPanel implements InteriorPanel {
   private draw(): void {
     const { d } = this;
     const things = pickedThings(d);
-    this.element.hidden = things.length === 0;
-    if (!things.length) return;
+    const { design } = d.host();
+    const allWindows = things.length > 0 && things.every((id) => rowOf(design, id)?.type === api.PART_TYPES.Window);
+    this.element.hidden = things.length === 0 || allWindows;
+    if (this.element.hidden) return;
     const room = roomOfThing(d, things[0]!);
     const note = room?.key ? (d.host().companion.rooms?.rooms[room.key]?.note?.text ?? '') : '';
     setText(this.note, note ? TEXT.interior.contents.note(room!.name, note) : '');

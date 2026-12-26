@@ -143,6 +143,32 @@ export interface MenuHere {
   tool(): InteriorTool | null;
 }
 
+/** Room-level actions shared between the right-click menu and the room card's More… button. */
+export function roomMoreEntries(d: InteriorDeps): readonly AddedEntry[] {
+  const t = TEXT.interior.hands.menu;
+  const { state, ctx } = d;
+  const { mode } = ctx.view;
+  const act = (id: Parameters<typeof ctx.actions.run>[0], label: string, o: { readonly at?: boolean; readonly separator?: boolean } = {}): AddedEntry[] => {
+    const can = ctx.actions.available(id, mode);
+    if (can === null) return [];
+    return [{ id, label, enabled: can === true, ...(typeof can === 'string' ? { why: can } : {}), ...(o.separator ? { separator: true } : {}), run: (px) => void ctx.actions.run(id, mode, o.at ? px : undefined) }];
+  };
+  const [room, more] = state.rooms;
+  const over = upsideDown(d, state.rooms);
+  const ofHull = state.rooms.some((r) => recordOf(d, r)?.seen.kind === 'hull');
+  const outer = room !== undefined && more === undefined ? roomAround(d, room) : null;
+  return [
+    ...act('object.duplicate', t.duplicate),
+    ...act('object.duplicateLinked', t.linked),
+    ...(linked(d).length ? act('object.unlink', t.unlink) : []),
+    ...(over ? [{ id: 'turnOver', label: t.turnOver, enabled: !ofHull, ...(ofHull ? { why: TEXT.interior.hands.hullTurns } : {}), run: () => void turnOver(d) }] : []),
+    ...(outer === null ? [] : [{ id: 'cutOut', label: t.cutOut, enabled: true, run: () => void cutOut(d, room!, outer) }]),
+    ...act('interior.row', t.row),
+    ...act('interior.ring', t.ring),
+    ...act('object.group', t.group, { at: true }),
+  ];
+}
+
 /** What can be put at the place that was clicked, and what is done with the picked rooms that the list of actions hasn't. */
 export function roomEntries(d: InteriorDeps, here: MenuHere): readonly AddedEntry[] {
   const t = TEXT.interior.hands.menu;
@@ -166,18 +192,12 @@ export function roomEntries(d: InteriorDeps, here: MenuHere): readonly AddedEntr
       if (id !== 'door') tool?.click?.(px, { ctrl: false, shift: false });
     },
   });
-  const [room, more] = state.rooms;
-  const over = upsideDown(d, state.rooms);
-  const ofHull = state.rooms.some((r) => recordOf(d, r)?.seen.kind === 'hull');
-  const outer = room !== undefined && more === undefined ? roomAround(d, room) : null;
   return [
     put('door', true), put('window'), put('opening'), ...act('view.standHere', t.stand, { at: true }),
     ...(levelView(d)?.up ? [{ id: 'levelView', label: levelView(d)!.on ? t.levelOff : TEXT.interior.room.level, enabled: true, run: () => levelView(d)?.toggle() }] : []),
     ...(pickedRun(d) ? [{ id: 'crossSections', label: TEXT.interior.hallShape.open, enabled: true, run: () => hallTools(d.ctx)?.toggle() }] : []),
     ...act('mode.toggle', t.edit, { separator: true }), ...act('transform.move', t.pull.move),
-    ...(over ? [{ id: 'turnOver', label: t.turnOver, enabled: !ofHull, ...(ofHull ? { why: TEXT.interior.hands.hullTurns } : {}), run: () => void turnOver(d) }] : []), ...act('object.duplicate', t.duplicate), ...act('object.duplicateLinked', t.linked),
-    ...(linked(d).length ? act('object.unlink', t.unlink) : []), ...act('interior.row', t.row), ...act('interior.ring', t.ring), ...act('object.group', t.group, { at: true }),
-    ...(outer === null ? [] : [{ id: 'cutOut', label: t.cutOut, enabled: true, run: () => void cutOut(d, room!, outer) }]),
+    ...roomMoreEntries(d),
   ];
 }
 

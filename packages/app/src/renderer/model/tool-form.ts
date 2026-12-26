@@ -154,6 +154,20 @@ const isNumber = (s: unknown): boolean => s !== null && typeof s === 'object' &&
 const fixedLength = (s: Schema): number | null => (typeof s.minItems === 'number' && s.minItems === s.maxItems ? s.minItems : null);
 const isPoint = (s: unknown): boolean => s !== null && typeof s === 'object' && (s as Schema).type === 'array' && isNumber((s as Schema).items) && fixedLength(s as Schema) === 3;
 
+/** Whether `s` is an edge reference (or a weighted crease edge, carrying optional `weight`). */
+function isEdgeItem(s: Schema): boolean {
+  if (knownShapes().get(shape(s)) === 'edge') return true;
+  if (!Array.isArray(s.anyOf)) return false;
+  const stripped = {
+    ...s,
+    anyOf: (s.anyOf as Schema[]).map((v) => {
+      if (v.type !== 'object' || !v.properties) return v;
+      return { ...v, properties: Object.fromEntries(Object.entries(v.properties as Record<string, unknown>).filter(([k]) => k !== 'weight')) };
+    }),
+  };
+  return knownShapes().get(shape(stripped)) === 'edge';
+}
+
 /** A list: three numbers a vector; a few numbers or points one row each; points or edges of any count a picked row. */
 function listOf(op: string, path: Path, s: Schema, base: { path: Path; label: string; tip: string; required: boolean }, elementPick: 'faces' | 'edges'): FormNode | null {
   const items = (s.items ?? null) as Schema | null;
@@ -164,7 +178,7 @@ function listOf(op: string, path: Path, s: Schema, base: { path: Path; label: st
     const children = Array.from({ length: n }, (_, i) => nodeOf(op, [...path, i], { ...items, description: said(items) || base.tip }, true, [], elementPick)!);
     return { kind: 'group', ...base, children };
   }
-  if (knownShapes().get(shape(items)) === 'edge') return { kind: 'picked', ...base, pick: 'edges', list: true };
+  if (isEdgeItem(items)) return { kind: 'picked', ...base, pick: 'edges', list: true };
   if (isPoint(items)) return { kind: 'picked', ...base, pick: 'point' };
   return unknownShape(op, path);
 }

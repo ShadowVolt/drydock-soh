@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: MIT
 // The card of a picked thing in a room, in the place of the room's. First what matters of it in a line: whether people walk through it, and for a station whether somebody can work
 // there, or why not. Then all there is to set: how people meet it, the room it stands in, its module and who works it (../people-panel.ts), and Put On and Arrange
-// (../contents-panel.ts).
+// (../contents-panel.ts). For a single Window part it shows a dedicated Window card (Edit Shape, Opacity, Room, and live Cut hull toggle).
+import * as api from '@drydock-soh/core/api';
+import { isFound, roomRefOf, type RoomListRow } from '../../../shared/interior-protocol';
 import { TEXT } from '../../../shared/text';
 import { el, setText } from '../../systems/dom';
+import { rowOf } from '../../view/part-rows';
+import { commitEditsOrReport } from '../../workspaces';
 import { ContentsPanel } from '../contents-panel';
-import { pickedThings } from '../contents';
-import { button } from '../fields';
+import { pickedThings, roomOfThing } from '../contents';
+import { button, Check, field } from '../fields';
 import { cutOutOfRoom, roomToCut } from './cut-out';
 import type { InteriorDeps, InteriorPanel } from '../deps';
 import { operatorOf } from '../operator-place';
@@ -14,12 +18,54 @@ import { PeoplePanel } from '../people-panel';
 import type { InteriorChange } from '../state';
 import { meets } from './drag-thing';
 
+const RAW_GROUP_PREFIX = '__group:';
+
+/** Whether Window part `id` is currently tracked as a live hull cutter in `companion.rooms.extra.canopyCuts`. */
+function hasCanopyCut(companion: api.Companion, id: number): boolean {
+  const cuts = companion.rooms?.extra?.canopyCuts;
+  if (!Array.isArray(cuts)) return false;
+  return cuts.some((item) => item && typeof item === 'object' && (item as { window?: unknown }).window === id);
+}
+
+/** Reads opacity (0..1) from the Window part's first face; defaults to 1 when unset or 0.25 if it has no faces. */
+function windowOpacityOf(design: api.Design, id: number): number {
+  const faces = api.facesOf(design, id);
+  if (!faces.length) return 0.25;
+  return api.faceAttributes(faces[0]!).opacity ?? 1;
+}
+
+/** Resolves the game part group name that lights a room. */
+function roomGroupName(design: api.Design, companion: api.Companion, row: RoomListRow): string {
+  for (const want of [api.PART_TYPES.Room, api.PART_TYPES.RoomVoid]) {
+    for (const partId of row.own) {
+      const r = rowOf(design, partId);
+      if (r && r.type === want && r.group) return r.group;
+    }
+  }
+  if (row.key !== null) {
+    const rec = companion.rooms?.rooms[row.key];
+    const primary = rec?.light.find((l) => !l.fix && l.group)?.group ?? rec?.light.find((l) => l.group)?.group;
+    if (primary) return primary;
+  }
+  return row.name;
+}
+
 export class ThingCard implements InteriorPanel {
   readonly element = el('div', 'thing-card');
   private readonly walk = el('p', 'note');
   private readonly work = el('p', 'worker');
+  private readonly shapeActions = el('div', 'buttons');
   /** What it takes up becomes a part of its room. */
   private readonly cut = button('', () => void cutOutOfRoom(this.d, this.d.ctx.selection.ids[0]!));
+  /** Turns a selected Hull or Mesh part into a 3D canopy Window. */
+  private readonly makeWin = button(TEXT.interior.windowCard.makeWindow, () => void this.makeWindowFromSelected());
+  /** Dedicated card shown when a single Window part is selected. */
+  private readonly windowCard = el('div', 'window-card');
+  private readonly cutHullCheck: Check;
+  private readonly editShape: HTMLButtonElement;
+  private readonly opacityInput = el('input');
+  private readonly opacityText = el('span', 'unit');
+  private readonly roomSelect = el('select');
   private readonly people: PeoplePanel;
   private readonly contents: ContentsPanel;
   private readonly offs: (() => void)[];
@@ -29,7 +75,50 @@ export class ThingCard implements InteriorPanel {
     this.contents = new ContentsPanel(d);
     this.work.setAttribute('role', 'status');
     this.cut.title = TEXT.interior.things.cutOut.tip;
-    this.element.append(this.work, this.walk, this.cut, this.people.element, this.contents.element);
+    this.makeWin.title = TEXT.interior.windowCard.makeWindowTip;
+    this.makeWin.dataset.action = 'makeWindow';
+    this.shapeActions.append(this.cut, this.makeWin);
+
+    const w = TEXT.interior.windowCard;
+    this.cutHullCheck = new Check(w.cutHull, (cutHull) => {
+      this.cutHullCheck.box.blur();
+      void this.setWindowCutHull(cutHull);
+    }, w.cutHullTip);
+    this.cutHullCheck.box.dataset.field = 'windowCutHull';
+    this.editShape = button(w.editShape, () => this.d.ctx.view.edit.toggle());
+    this.editShape.title = w.editShapeTip;
+    this.editShape.dataset.action = 'editWindowShape';
+    this.opacityInput.type = 'range';
+    this.opacityInput.min = '0';
+    this.opacityInput.max = '100';
+    this.opacityInput.step = '1';
+    this.opacityInput.dataset.field = 'windowOpacity';
+    this.opacityInput.setAttribute('aria-label', w.opacity);
+    this.opacityInput.addEventListener('input', () => {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(this.opacityInput.value))));
+      if (Number.isFinite(pct)) setText(this.opacityText, `${pct}%`);
+    });
+    this.opacityInput.addEventListener('change', () => {
+      this.opacityInput.blur();
+      const pct = Math.max(0, Math.min(100, Math.round(Number(this.opacityInput.value))));
+      if (!Number.isFinite(pct)) return;
+      void this.setWindowOpacity(pct / 100);
+    });
+    const opacityControl = el('span', 'range-row');
+    opacityControl.append(this.opacityInput, this.opacityText);
+    this.roomSelect.dataset.field = 'windowRoom';
+    this.roomSelect.setAttribute('aria-label', w.room);
+    this.roomSelect.addEventListener('change', () => {
+      this.roomSelect.blur();
+      void this.setWindowRoom(this.roomSelect.value);
+    });
+    const head = el('div', 'window-card-head');
+    head.append(el('h4', '', w.title), this.cutHullCheck.element);
+    const actions = el('div', 'buttons');
+    actions.append(this.editShape);
+    this.windowCard.append(head, actions, field(w.opacity, opacityControl), field(w.room, this.roomSelect));
+
+    this.element.append(this.work, this.walk, this.shapeActions, this.windowCard, this.people.element, this.contents.element);
     this.offs = [d.ctx.selection.onChange(() => this.draw()), operatorOf(d).onChange(() => this.draw()), d.ctx.jobs.interior.onChange(() => this.draw())];
     this.draw();
   }
@@ -46,6 +135,102 @@ export class ThingCard implements InteriorPanel {
     this.element.remove();
   }
 
+  private async makeWindowFromSelected(): Promise<void> {
+    const { ids } = this.d.ctx.selection;
+    if (ids.length !== 1) return;
+    const id = ids[0]!;
+    const row = rowOf(this.d.host().design, id);
+    if (!row || (row.type !== api.PART_TYPES.Hull && row.type !== api.PART_TYPES.Mesh)) return;
+    const roomId = roomOfThing(this.d, id)?.id ?? roomToCut(this.d, id);
+    const room = roomId !== null && !isFound(roomId) ? roomRefOf(roomId) : undefined;
+    await commitEditsOrReport(
+      this.d.host(),
+      TEXT.interior.links.label.add.canopy,
+      () => [api.makeWindowFromPart(id, { cutHull: true, opacity: 0.25, ...(room !== undefined ? { room } : {}) })],
+      this.d.ctx.status,
+      (ns) => ns.join(' ') || null,
+    );
+  }
+
+  private async setWindowOpacity(opacity: number): Promise<void> {
+    const { ids } = this.d.ctx.selection;
+    if (ids.length !== 1) return;
+    const id = ids[0]!;
+    if (rowOf(this.d.host().design, id)?.type !== api.PART_TYPES.Window) return;
+    await commitEditsOrReport(
+      this.d.host(),
+      TEXT.interior.windowCard.label.opacity,
+      () => [api.setFaceAttributes(id, 'all', { opacity })],
+      this.d.ctx.status,
+    );
+  }
+
+  private async setWindowCutHull(cutHull: boolean): Promise<void> {
+    const { ids } = this.d.ctx.selection;
+    if (ids.length !== 1) return;
+    const id = ids[0]!;
+    const host = this.d.host();
+    if (rowOf(host.design, id)?.type !== api.PART_TYPES.Window) return;
+    const err = await commitEditsOrReport(
+      host,
+      TEXT.interior.windowCard.label.cutHull,
+      () => [api.setCanopyWindow(id, { cutHull })],
+      this.d.ctx.status,
+      (ns) => ns.join(' ') || null,
+    );
+    if (err !== null) this.draw();
+  }
+
+  private async setWindowRoom(value: string): Promise<void> {
+    const { ids } = this.d.ctx.selection;
+    if (ids.length !== 1) return;
+    const id = ids[0]!;
+    const host = this.d.host();
+    const part = api.getPart(host.design, id);
+    if (!part || part.type !== api.PART_TYPES.Window) return;
+    if (value.startsWith(RAW_GROUP_PREFIX)) return;
+    const targetRow = value === '' ? null : (this.d.state.view?.rooms.find((r) => r.id === value) ?? null);
+    const nextGroup = targetRow ? roomGroupName(host.design, host.companion, targetRow) : null;
+    if ((part.header.group ?? null) === nextGroup) return;
+    const nextRoom: api.RoomRef | null = targetRow ? roomRefOf(targetRow.id) : null;
+    const err = await commitEditsOrReport(
+      host,
+      TEXT.interior.windowCard.label.room,
+      () => [api.setCanopyWindow(id, { room: nextRoom })],
+      this.d.ctx.status,
+    );
+    if (err !== null) this.draw();
+  }
+
+  private drawWindowCard(id: number): void {
+    const { design, companion } = this.d.host();
+    const part = api.getPart(design, id);
+    const pct = Math.round(windowOpacityOf(design, id) * 100);
+    this.opacityInput.value = String(pct);
+    setText(this.opacityText, `${pct}%`);
+    const rooms = this.d.state.view?.rooms ?? [];
+    const currentGroup = part?.header.group ?? '';
+    const options: [string, string][] = [['', TEXT.interior.windowCard.noRoom]];
+    let selected = '';
+    for (const r of rooms) {
+      const g = roomGroupName(design, companion, r);
+      const label = r.apart ? `${r.name} (${r.apart})` : r.name;
+      options.push([r.id, label]);
+      if (!selected && currentGroup !== '' && (g === currentGroup || r.name === currentGroup)) selected = r.id;
+    }
+    if (currentGroup !== '' && !selected) {
+      const raw = `${RAW_GROUP_PREFIX}${currentGroup}`;
+      options.push([raw, currentGroup]);
+      selected = raw;
+    }
+    const s = this.roomSelect;
+    if (s.options.length !== options.length || options.some(([v, label], i) => s.options[i]!.value !== v || s.options[i]!.textContent !== label)) {
+      s.replaceChildren(...options.map(([v, label]) => new Option(label, v)));
+    }
+    if (s.value !== selected) s.value = selected;
+    this.cutHullCheck.show(hasCanopyCut(companion, id));
+  }
+
   private draw(): void {
     const { d } = this;
     // In Crew the column is the crew's.
@@ -59,9 +244,17 @@ export class ThingCard implements InteriorPanel {
     // The reasons stand with the operator, further down.
     setText(this.work, wrongs.length ? `${t.cannot}: ${wrongs[0]}` : t.fine);
     const { ids } = d.ctx.selection;
-    const room = ids.length === 1 ? roomToCut(d, ids[0]!) : null;
+    const one = ids.length === 1 ? ids[0]! : null;
+    const oneRow = one === null ? null : rowOf(d.host().design, one);
+    const isShape = oneRow !== null && (oneRow.type === api.PART_TYPES.Hull || oneRow.type === api.PART_TYPES.Mesh);
+    const isWindow = oneRow !== null && oneRow.type === api.PART_TYPES.Window;
+    const room = one === null ? null : roomToCut(d, one);
     this.cut.hidden = room === null;
     setText(this.cut, room === null ? '' : TEXT.interior.things.cutOut.word(d.state.row(room)?.name ?? ''));
+    this.makeWin.hidden = !isShape;
+    this.shapeActions.hidden = this.cut.hidden && this.makeWin.hidden;
+    this.windowCard.hidden = !isWindow;
+    if (isWindow && one !== null) this.drawWindowCard(one);
     const how = meets(d, pickedThings(d));
     this.walk.hidden = how === '';
     setText(this.walk, how);

@@ -97,6 +97,14 @@
 .thing-card, .crew-list { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .thing-card[hidden], .crew-list[hidden] { display: none; }
 .thing-card { padding: 4px 8px 8px; }
+.thing-card .window-card { display: flex; flex-direction: column; gap: 4px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.thing-card .window-card[hidden], .thing-card .window-badge[hidden], .thing-card .buttons[hidden] { display: none; }
+.thing-card .window-card-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.thing-card .window-card-head > h4 { margin: 0; font-size: 12px; font-weight: 600; }
+.thing-card .window-badge { padding: 1px 6px; border-radius: 3px; background: var(--accent-bg); color: var(--accent-strong); font-size: 11px; white-space: nowrap; }
+.range-row { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.range-row > input[type="range"] { flex: 1 1 auto; min-width: 60px; }
+.range-row > .unit { flex: none; min-width: 32px; text-align: right; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .crew-list { padding: 4px 8px 8px; }
 .crew-list .trouble, .thing-card .trouble { color: var(--problem); }
 .crew-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
@@ -106,8 +114,10 @@
 
 /* ---- P: the line at the pointer (hands/) */
 .hands-line { position: absolute; z-index: 3; left: 12px; bottom: 10px; pointer-events: none; color: var(--text); white-space: nowrap; font-variant-numeric: tabular-nums; text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg); }
-.hands-line[hidden], .sym > .seg[hidden] { display: none; }
+.hands-line[hidden], .hands-space-badge[hidden], .sym > .seg[hidden] { display: none; }
 .hands-line.wrong { white-space: normal; max-width: 60%; color: var(--text-strong); }
+.hands-space-badge { position: absolute; z-index: 4; left: 12px; bottom: 32px; padding: 2px 8px; height: 22px; border: 1px solid var(--accent); border-radius: 11px; background: var(--accent-bg); color: var(--accent-strong); font-size: 11px; font-weight: 600; cursor: pointer; }
+.hands-space-badge:hover { filter: brightness(1.1); }
 /* ---- end P */
 
 /* ---- V: the hull's button in the view's row (look/) */

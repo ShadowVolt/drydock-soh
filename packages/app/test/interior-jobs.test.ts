@@ -36,14 +36,15 @@ describe('where Interior has its controls', () => {
   it('every action has a job and a place in a menu, and a name there', () => {
     for (const { action, job, place } of INTERIOR_ENTRIES) expect([TEXT.actions[action], TEXT.frame.job[job], place].every(Boolean), action).toBe(true);
   });
-  it('Layout has five buttons, each with its kinds, and each kind knows when it is on', () => {
+  it('Layout has six buttons, each with its kinds, and each kind knows when it is on', () => {
     const { state, d } = shelfDeps();
     const t = TEXT.interior.shelf;
-    expect(BUTTONS.layout.map((b) => b.word)).toEqual([t.buttons.room, t.buttons.hallway, t.buttons.opening, t.buttons.between, t.buttons.wayIn]);
+    expect(BUTTONS.layout.map((b) => b.word)).toEqual([t.buttons.room, t.buttons.hallway, t.buttons.opening, t.buttons.window, t.buttons.between, t.buttons.wayIn]);
     const kinds = (id: string): string[] => BUTTONS.layout.find((b) => b.id === id)!.kinds(d).map((k) => k.word);
     expect(kinds('room')).toEqual(Object.values(t.kinds.room));
+    expect(kinds('window')).toEqual([t.kinds.window.wall, t.kinds.window.canopy]);
     expect(kinds('between')).toEqual([t.kinds.between.stairs, t.kinds.between.ramp, t.kinds.between.ladder, t.kinds.between.lift]);
-    expect(kinds('wayIn')).toEqual([t.kinds.wayIn.ramp, t.kinds.wayIn.stairs, t.kinds.wayIn.ladder, t.kinds.wayIn.open, t.kinds.wayIn.mark]);
+    expect(kinds('wayIn')).toEqual([t.kinds.wayIn.ramp, t.kinds.wayIn.stairs, t.kinds.wayIn.ladder, t.kinds.wayIn.hatch, t.kinds.wayIn.open, t.kinds.wayIn.mark]);
     for (const b of BUTTONS.layout) {
       for (const k of b.kinds(d)) {
         k.run(d);

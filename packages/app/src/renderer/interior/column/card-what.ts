@@ -38,16 +38,17 @@ export function peopleIn(r: Pick<api.RoomRecord, 'seen' | 'walked'>): People {
 }
 
 /** What the card's first row says while it is closed: "Hallway", "Room, plain floor", "Room, a model, people: nowhere". */
-export function whatWords(o: { readonly hallway: boolean | 'mixed'; readonly plain: readonly Surface[]; readonly model: boolean; readonly people: People | 'mixed' }): string {
+export function whatWords(o: { readonly hallway: boolean | 'mixed'; readonly plain: readonly Surface[]; readonly model: boolean; readonly people: People | 'mixed'; readonly atHull?: api.RoomHull | 'mixed' }): string {
   const t = TEXT.interior.card;
   const low = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);
   const kind = o.hallway === 'mixed' ? t.differs : o.hallway ? t.kind.hallway : t.kind.room;
   const sees = o.plain.length === SURFACES.length ? null : o.plain.length ? listOf(o.plain.map((s) => low(t.sees[s]))) : o.model ? low(t.sees.model) : t.sees.said(low(t.sees.nothing));
-  return [kind, sees, o.people === 'same' || o.people === 'mixed' ? null : t.people.said(low(t.people[o.people]))].filter((x) => x !== null).join(', ');
+  const hull = o.atHull === 'cut' || o.atHull === 'trim' ? low(t.hull[o.atHull]) : null;
+  return [kind, sees, o.people === 'same' || o.people === 'mixed' ? null : t.people.said(low(t.people[o.people])), hull].filter((x) => x !== null).join(', ');
 }
 
 /** Ship-Z elevation of a room's floor, or null when the room has no directly editable floor plane. */
-function currentFloorZ(view: RoomView): number | null {
+function currentFloorZ(view: Pick<RoomView, 'frame' | 'seen'>): number | null {
   const { frame, seen } = view;
   if (seen.kind === 'pieces' && seen.pieces.length > 0) {
     let best = Infinity;
@@ -97,7 +98,7 @@ class WhatRow implements CardRow {
   private readonly way: WayForm;
   private readonly place: readonly TypedField<RoomId>[];
   private readonly placeRow: HTMLElement;
-  private readonly floorHeight: TypedField<RoomId>;
+  private readonly floorHeight: TypedField<string>;
   private readonly floorRow: HTMLElement;
   private readonly times: TypedField<RoomId>;
   private readonly scaleRow: HTMLElement;
@@ -151,11 +152,13 @@ class WhatRow implements CardRow {
     });
     this.placeRow = field(t.place, xyz, t.placeTip);
 
-    this.floorHeight = new TypedField<RoomId>({
+    this.floorHeight = new TypedField<string>({
       take: (text, of) => {
         const ft = parseLength(text, d.ctx.units());
         if (ft === null) return TEXT.units.notALength(text);
-        void inTurn(d, () => this.setFloorHeight(of, ft)).catch((e: unknown) => reportRefusal(e, d.ctx.status));
+        const ids = of.split('\0').filter(Boolean);
+        if (!ids.length) return null;
+        void inTurn(d, () => this.setFloorHeight(ids, ft)).catch((e: unknown) => reportRefusal(e, d.ctx.status));
         return null;
       },
     });
@@ -192,7 +195,8 @@ class WhatRow implements CardRow {
     const looks = d.state.rooms.every((id) => d.state.row(id)?.kind === 'look-only');
     const plain = SURFACES.filter((s) => ofAll(d, look, (r) => r.surfaces[s]) === 'plain');
     const model = this.seen(room.id);
-    return whatWords({ hallway: ofAll(d, look, (r) => r.corridor) === 'mixed' ? 'mixed' : room.kind === 'corridor', plain, model: model !== null && isModel(model), people: looks ? 'nowhere' : this.peopleNow() });
+    const atHull = ofAll(d, look, (r) => r.atHull);
+    return whatWords({ hallway: ofAll(d, look, (r) => r.corridor) === 'mixed' ? 'mixed' : room.kind === 'corridor', plain, model: model !== null && isModel(model), people: looks ? 'nowhere' : this.peopleNow(), atHull });
   }
 
   update(what: ReadonlySet<InteriorChange>): void {
@@ -203,20 +207,28 @@ class WhatRow implements CardRow {
     this.draw();
   }
   dispose(): void {
-    for (const f of this.typed()) f.enter();
+    this.flushTyped();
     for (const off of this.offs) off();
     this.saved.dispose();
     this.fit.dispose();
     this.element.remove();
   }
 
-  private typed(): readonly TypedField<RoomId>[] {
-    return [...this.place, this.floorHeight, this.times];
+  private flushTyped(): void {
+    for (const f of this.place) f.enter();
+    this.floorHeight.enter();
+    this.times.enter();
+  }
+  /** A room's frame and space, by its record, or for a found one by the worker's answer. */
+  private roomShape(id: RoomId): Pick<RoomView, 'frame' | 'seen'> | null {
+    const rec = recordOf(this.d, id);
+    if (rec) return rec;
+    const { room } = this.held.look;
+    return room?.id === id ? room : null;
   }
   /** What a room's walls enclose, by its record, or for a found one by the worker's answer. */
   private seen(id: RoomId): api.Space | null {
-    const { room } = this.held.look;
-    return recordOf(this.d, id)?.seen ?? (room?.id === id ? room.seen : null);
+    return this.roomShape(id)?.seen ?? null;
   }
 
   // ------------------------------------------------------------------ what a pull was taken for
@@ -317,63 +329,74 @@ class WhatRow implements CardRow {
     this.draw();
     return made;
   }
-  /** Moves the room's floor elevation without moving its ceiling. */
-  private async setFloorHeight(of: RoomId, targetZ: number): Promise<boolean> {
+  /** Moves the selected rooms' floor elevations to `targetZ` without moving their ceilings, in one undo step. */
+  private async setFloorHeight(ids: readonly RoomId[], targetZ: number): Promise<boolean> {
     const { d } = this;
-    const a = await d.host().interior<'room'>({ kind: 'room', room: roomRefOf(of) });
-    if (!a.ok) {
-      d.ctx.status('refused' in a ? a.refused : TEXT.interior.movedOn, 'warning');
+    const host = d.host();
+    const edits: api.Edit[] = [];
+    const changedRooms: RoomId[] = [];
+    let alreadyAtTarget = false;
+    for (const of of ids) {
+      const a = await host.interior<'room'>({ kind: 'room', room: roomRefOf(of) });
+      if (!a.ok) {
+        d.ctx.status('refused' in a ? a.refused : TEXT.interior.movedOn, 'warning');
+        return false;
+      }
+      const currentZ = currentFloorZ(a.found);
+      if (currentZ === null) continue;
+      const delta = targetZ - currentZ;
+      if (Math.abs(delta) < 1e-4) {
+        alreadyAtTarget = true;
+        continue;
+      }
+      const ref = roomRefOf(of);
+      if (a.found.seen.kind === 'pieces') {
+        const fz = a.found.frame[10]!;
+        if (Math.abs(fz) < 1e-3) continue;
+        edits.push(api.resizeRoom(ref, 'floor', -delta / fz));
+        changedRooms.push(of);
+      } else if (a.found.seen.kind === 'body') {
+        const body = a.found.seen.body;
+        const m = api.multiply(a.found.frame, body.frame);
+        const pts = new Map(body.points.map((p) => [p.id, p.at] as const));
+        const candidates: { grab: api.Grab; z: number; ring: readonly number[] }[] = [];
+        for (const area of body.areas) {
+          const ring = area.ring.map((id) => pts.get(id)).filter((p): p is api.Vec3 => p !== undefined);
+          if (!ring.length) continue;
+          const avg = ring.reduce<[number, number, number]>((acc, p) => [acc[0] + p[0] / ring.length, acc[1] + p[1] / ring.length, acc[2] + p[2] / ring.length], [0, 0, 0]);
+          const at: api.Vec3 = [
+            m[0]! * avg[0] + m[1]! * avg[1] + m[2]! * avg[2] + m[3]!,
+            m[4]! * avg[0] + m[5]! * avg[1] + m[6]! * avg[2] + m[7]!,
+            m[8]! * avg[0] + m[9]! * avg[1] + m[10]! * avg[2] + m[11]!,
+          ];
+          const g = api.roomGrab(host.design, host.companion, { at, toward: [0, 0, 1], nearFt: 0.1, room: ref, of: `a${area.id}` });
+          if (g?.held === 'floor') {
+            candidates.push({ grab: g, z: at[2], ring: area.ring });
+          }
+        }
+        if (!candidates.length) continue;
+        candidates.sort((x, y) => Math.abs(x.z - currentZ) - Math.abs(y.z - currentZ) || x.z - y.z);
+        const lowestZ = candidates[0]!.z;
+        const usedPts = new Set<number>();
+        let added = 0;
+        for (const c of candidates) {
+          if (Math.abs(c.z - lowestZ) > 1e-2) break;
+          if (c.ring.some((id) => usedPts.has(id))) continue;
+          for (const id of c.ring) usedPts.add(id);
+          edits.push(api.pullRoom(c.grab, { by: [0, 0, delta], as: 'height' }));
+          added++;
+        }
+        if (added > 0) changedRooms.push(of);
+      }
+    }
+    if (!edits.length) {
+      if (!alreadyAtTarget) d.ctx.status(TEXT.interior.room.noFlatFloor, 'warning');
+      this.draw();
       return false;
     }
-    const currentZ = currentFloorZ(a.found);
-    if (currentZ === null) return false;
-    const delta = targetZ - currentZ;
-    if (Math.abs(delta) < 1e-4) return false;
-    const ref = roomRefOf(of);
-    if (a.found.seen.kind === 'pieces') {
-      const fz = a.found.frame[10]!;
-      if (Math.abs(fz) < 1e-3) return false;
-      const made = await commitRooms(d, TEXT.interior.room.label.floorHeight, [of], [api.resizeRoom(ref, 'floor', -delta / fz)]);
-      this.draw();
-      return made;
-    }
-    if (a.found.seen.kind === 'body') {
-      const host = d.host();
-      const body = a.found.seen.body;
-      const m = api.multiply(a.found.frame, body.frame);
-      const pts = new Map(body.points.map((p) => [p.id, p.at] as const));
-      const candidates: { grab: api.Grab; z: number; ring: readonly number[] }[] = [];
-      for (const area of body.areas) {
-        const ring = area.ring.map((id) => pts.get(id)).filter((p): p is api.Vec3 => p !== undefined);
-        if (!ring.length) continue;
-        const avg = ring.reduce<[number, number, number]>((acc, p) => [acc[0] + p[0] / ring.length, acc[1] + p[1] / ring.length, acc[2] + p[2] / ring.length], [0, 0, 0]);
-        const at: api.Vec3 = [
-          m[0]! * avg[0] + m[1]! * avg[1] + m[2]! * avg[2] + m[3]!,
-          m[4]! * avg[0] + m[5]! * avg[1] + m[6]! * avg[2] + m[7]!,
-          m[8]! * avg[0] + m[9]! * avg[1] + m[10]! * avg[2] + m[11]!,
-        ];
-        const g = api.roomGrab(host.design, host.companion, { at, toward: [0, 0, 1], nearFt: 0.1, room: ref, of: `a${area.id}` });
-        if (g?.held === 'floor') {
-          candidates.push({ grab: g, z: at[2], ring: area.ring });
-        }
-      }
-      if (!candidates.length) return false;
-      candidates.sort((x, y) => Math.abs(x.z - currentZ) - Math.abs(y.z - currentZ) || x.z - y.z);
-      const lowestZ = candidates[0]!.z;
-      const usedPts = new Set<number>();
-      const edits: api.Edit[] = [];
-      for (const c of candidates) {
-        if (Math.abs(c.z - lowestZ) > 1e-2) break;
-        if (c.ring.some((id) => usedPts.has(id))) continue;
-        for (const id of c.ring) usedPts.add(id);
-        edits.push(api.pullRoom(c.grab, { by: [0, 0, delta], as: 'height' }));
-      }
-      if (!edits.length) return false;
-      const made = await commitRooms(d, TEXT.interior.room.label.floorHeight, [of], edits);
-      this.draw();
-      return made;
-    }
-    return false;
+    const made = await commitRooms(d, TEXT.interior.room.label.floorHeight, changedRooms, edits);
+    this.draw();
+    return made;
   }
 
   /** Halves, doubles or scales a room for looks only, with what is in it. */
@@ -397,7 +420,7 @@ class WhatRow implements CardRow {
     const t = TEXT.interior.room;
     const ids = state.rooms;
     if (!ids.length) {
-      for (const f of this.typed()) f.enter();
+      this.flushTyped();
       return;
     }
     const { look } = this.held;
@@ -419,19 +442,30 @@ class WhatRow implements CardRow {
     this.atHull.show(hullMode === 'mixed' ? null : hullMode);
     this.way.show();
     const seen = one === null ? null : this.seen(one);
+    const u = d.ctx.units();
     if (one !== null) {
-      const u = d.ctx.units();
       const stays = seen?.kind === 'hull' ? t.hullPlace : null;
       this.place.forEach((f, i) => f.show(view ? lengthText(view.frame[4 * i + 3]!, u) : '', one, view ? stays : t.reading));
-      const fz = view ? currentFloorZ(view) : null;
-      this.floorHeight.show(fz !== null ? lengthText(fz, u) : '', one, view ? null : t.reading);
       this.times.show('', one);
-    } else for (const f of this.typed()) f.enter();
+    } else {
+      for (const f of this.place) f.enter();
+      this.times.enter();
+    }
+    const shapes = ids.map((id) => this.roomShape(id));
+    const showFloor = ids.length >= 1 && shapes.every((s) => s !== null && (s.seen.kind === 'pieces' || s.seen.kind === 'body'));
+    if (showFloor) {
+      const zs = shapes.map((s) => currentFloorZ(s!));
+      const valid = zs.every((z): z is number => z !== null);
+      const allSame = valid && zs.every((z) => Math.abs(z - zs[0]!) <= 1e-3);
+      const floorText = !valid ? '' : allSame ? lengthText(zs[0]!, u) : TEXT.interior.card.differs;
+      this.floorHeight.show(floorText, ids.join('\0'), null);
+    } else {
+      this.floorHeight.enter();
+    }
     for (const [a, b] of this.actButtons) {
       const can = d.ctx.actions.available(a, d.ctx.view.mode);
       gray(b, one === null ? t.oneRoom : can === true ? null : typeof can === 'string' ? can : '', TEXT.keymap[a].what);
     }
-    const showFloor = one !== null && (seen?.kind === 'pieces' || seen?.kind === 'body');
     syncChildren(this.element, [
       this.took, ...(looks ? [] : [this.kind.el]), this.seesRow, ...(seen && isModel(seen) ? [this.seesModel] : []), ...(flat ? [this.pictureRow] : []),
       // Plain walls stop sight by themselves.

@@ -82,6 +82,8 @@ export const EDIT_OPS: readonly EditOp[] = freeze([
   'atlasTextures',
   'makeDoorFromPart',
   'makeWindowFromPart',
+  'setCanopyWindow',
+  'wrapHull',
   'makeDoor',
   'addDoor',
   'addLandingGear',
@@ -356,6 +358,7 @@ export const HULL_SHAPE_OPS: readonly EditOp[] = freeze([
   'flattenParts',
   'makeDoorFromPart',
   'makeWindowFromPart',
+  'setCanopyWindow',
   'makeDoor',
   'addDoorBetween',
   'editRoom',
@@ -587,6 +590,7 @@ export const NO_HULL_SHAPE_OPS: readonly EditOp[] = freeze([
   'makeLens',
   'addPanelLines',
   'editPanelLines',
+  'wrapHull',
 ]);
 
 /** The palette planner's pixel budget for one call: a full palette's sources at 2048 px and as many sheet pixels. */

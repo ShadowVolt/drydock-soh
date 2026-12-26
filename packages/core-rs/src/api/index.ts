@@ -54,12 +54,12 @@ export type {
   ProjectMode, PropDef, PropLibrary, PropListing, PropPartType, PropPlacement, PropRole, PropStatus, PropTarget, PushPullOptions, Raster, Rebalanced,
   RecoveryLeftOut, ReferenceFit, ReferenceFitOptions, ReferenceImage, ReferencePlane, ReferenceView, ReferenceViewFit, RenderOptions, ReportLine, ReportSection,
   Rgb, RoomLink, RoomOptions, RoomRecord, RoomSpec, RoomsEntry, Route, RouteExplanation, RouteFailure, RouteLeg, RouteLegKind, SavedProbe, ScreenLayoutName,
-  ScreenOptions, ScreenOutline, ScreenPlateOptions, SeamEdge, SectionLoftSpec, SeparateHow, SettingSpec, SettingValue, ShapeName, SheetNotes,
+  ScreenOptions, ScreenOutline, ScreenPlateOptions, SeamEdge, SectionLoftSpec, SeparateHow, SetCanopyWindowOptions, SettingSpec, SettingValue, ShapeName, SheetNotes,
   ShellOptions, Shelled, ShipReport, SightOptions, SightReport, SimilarBy, SizeRule, Sketch, SliceOptions, Sliced, SlideOptions, SlotRow, SlotSource, StackDrawer, StaleEntry,
   StationSet, StationSetChange, StoredStates, StripSpec, SubdivideOptions, Suggestion, SurfaceEntry, SurfaceHit, SurfaceRay, SurfaceSources, SurfaceTexture, Symmetrized, SymmetryLink,
   SymmetrySpec, SystemName, SystemsEntry, TextureKind, TextureOptions, TextureRequest, TextureSource, ThemeColors, TieOptions, TroubledLayers, TurretPiece,
   UnwrapMethod, UnwrapOptions, UvCornerRef, UvEdge, UvLayer, UvPin, UvReport, UvSelection, UvTarget, UvTransform, Vec2, Vec3, ViewCone, ViewConeOptions, ViewName,
-  VoidKind, VolumeKey, WedgeSlope, WindowAt, WindowIn, WindscreenAt,
+  VoidKind, VolumeKey, WedgeSlope, WindowAt, WindowIn, WindscreenAt, WrapHullOptions,
 } from './types/api';
 export type { Corner, FitOptions, Gap, GapReason, GravityArea, GravityDown, Leg, LightArea, LinkEnd, Piece, Run, RunSection, RunShape, Space } from './types/api';
 export type * from './types/interior';

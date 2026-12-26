@@ -85,6 +85,8 @@ const OWN = {
   'smooth-angle': own('<path d="M2.5 13.5V9a5.5 5.5 0 0 1 11 0v4.5z"/>'),
   // Face orientation: a face with its normal standing out of the side the game draws.
   'face-orientation': own('<path d="M2.5 13.5 5 8h8.5L11 13.5z"/><path d="M8.5 10.5V2M6.5 4l2-2 2 2"/>'),
+  // Conform to surface: a curved surface below with a sheet pressing down onto it.
+  'conform': own('<path d="M2 12.5c3-3 9-3 12 0"/><path d="M4 6.5c2.5-2 5.5-2 8 0"/><path d="M8 2v6.5M6 6.5 8 8.5l2-2"/>'),
 } as const;
 
 export const ICONS = { ...LUCIDE, ...OWN } as const;

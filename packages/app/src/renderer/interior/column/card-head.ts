@@ -10,9 +10,11 @@ import { TEXT } from '../../../shared/text';
 import type { DocumentHost } from '../../document';
 import { areaWords } from '../../surface/use-words';
 import { el, setText, syncChildren } from '../../systems/dom';
-import { reportRefusal } from '../../workspaces';
+import { FloatingMenu } from '../../view/floating-menu';
+import { commitEditsOrReport, reportRefusal } from '../../workspaces';
 import type { InteriorDeps, InteriorPanel } from '../deps';
 import { button, field, gray, lengthText, TypedField, typedLength } from '../fields';
+import { roomMoreEntries } from '../hands/menu';
 import { Joints } from '../joint-record';
 import { commitRooms, inTurn, roomsLocked } from '../room-edits';
 import { RoomLook } from '../room-look';
@@ -22,6 +24,7 @@ import type { InteriorChange } from '../state';
 import { keepTrack } from './room-set';
 import { sizeEdits, sizeLocks } from './room-size';
 import { waysInto } from './ways-into';
+import { roomToEdit } from '../hands/edit-room';
 import { levelView } from '../look/level-view';
 
 type Axis = 0 | 1 | 2;
@@ -42,6 +45,10 @@ export class CardHead implements InteriorPanel {
   private readonly noteRow: HTMLElement;
   private readonly acts = el('div', 'buttons');
   private readonly stand: HTMLButtonElement;
+  private readonly editShape: HTMLButtonElement;
+  private readonly wrapHull: HTMLButtonElement;
+  private readonly more: HTMLButtonElement;
+  private readonly moreMenu = new FloatingMenu();
   private readonly letGo: HTMLButtonElement;
   /** Of a hallway: its cross-sections, in the pane beside the view. */
   private readonly sections = button(TEXT.interior.hallShape.open, () => {
@@ -100,6 +107,15 @@ export class CardHead implements InteriorPanel {
       const room = this.alone();
       if (room !== null) standInRoom(d, room);
     });
+    this.editShape = button(t.editShape, () => void d.ctx.actions.run('mode.toggle', d.ctx.view.mode));
+    this.editShape.title = t.editShapeTip;
+    this.wrapHull = button(t.wrapHull, () => void this.wrapSelectedRooms());
+    this.wrapHull.title = t.wrapHullTip;
+    this.wrapHull.dataset.action = 'wrapHull';
+    this.more = button(t.moreActions, () => this.openMore());
+    this.more.title = t.moreActionsTip;
+    this.more.dataset.action = 'moreRoomActions';
+    this.more.setAttribute('aria-haspopup', 'menu');
     this.level = button(t.level, () => {
       levelView(d)?.toggle();
       this.draw();
@@ -127,6 +143,7 @@ export class CardHead implements InteriorPanel {
     if (what.has('rooms') || what.has('view') || what.has('design')) this.draw();
   }
   dispose(): void {
+    this.moreMenu.close();
     for (const f of this.typed()) f.enter();
     for (const off of this.offs) off();
     this.element.remove();
@@ -160,6 +177,32 @@ export class CardHead implements InteriorPanel {
     return made;
   }
 
+  private async wrapSelectedRooms(): Promise<void> {
+    const { d } = this;
+    const ids = [...d.state.rooms];
+    if (!ids.length) return;
+    await commitEditsOrReport(
+      d.host(),
+      TEXT.interior.room.wrapHull,
+      () => [api.wrapHull(ids.map(roomRefOf))],
+      d.ctx.status,
+      (notes) => notes.join(' ') || TEXT.interior.room.wrapHull,
+    );
+  }
+
+  private openMore(): void {
+    const entries = roomMoreEntries(this.d);
+    if (!entries.length) return;
+    const r = this.more.getBoundingClientRect();
+    const parent = document.body;
+    const pr = parent.getBoundingClientRect();
+    const px: [number, number] = [r.left - pr.left, r.bottom - pr.top + 2];
+    const viewEl = this.d.ctx.view.element as HTMLElement | undefined;
+    const vr = viewEl?.getBoundingClientRect();
+    const viewPx: [number, number] = vr ? [r.left - vr.left, r.bottom - vr.top] : [r.left, r.bottom];
+    this.moreMenu.show(parent, px, TEXT.interior.room.moreActions, entries, (c) => c.run(viewPx));
+  }
+
   private draw(): void {
     const { d } = this;
     const { state } = d;
@@ -190,6 +233,9 @@ export class CardHead implements InteriorPanel {
       const plan = row?.plan ?? null;
       setText(this.facts, [plan ? `${areaWords(plan.areaFt2, u)}.` : row?.kind === 'look-only' ? t.looksOnly : '', waysInto(one, this.joints.joints.all ?? [])].filter(Boolean).join(' '));
       gray(this.stand, plan ? null : row?.kind === 'look-only' ? t.looksOnly : t.reading, t.standTip);
+      const canEdit = d.ctx.actions.available('mode.toggle', d.ctx.view.mode);
+      const shape = roomToEdit(d);
+      gray(this.editShape, canEdit !== true ? (typeof canEdit === 'string' ? canEdit : '') : shape === null ? t.reading : 'refused' in shape ? shape.refused : null, t.editShapeTip);
       this.letGo.hidden = !plan?.twin;
     }
     for (const [a, b] of this.actButtons) {
@@ -201,7 +247,9 @@ export class CardHead implements InteriorPanel {
     this.level.classList.toggle('on', leveled?.on ?? false);
     this.level.setAttribute('aria-pressed', String(leveled?.on ?? false));
     this.sections.classList.toggle('on', hallTools(d.ctx)?.shown ?? false);
-    syncChildren(this.acts, one !== null ? [this.stand, ...(leveled?.up ? [this.level] : []), ...(pickedRun(d) ? [this.sections] : []), act('interior.deleteRoom'), this.letGo] : [act('interior.joinRooms'), act('interior.mergeRooms'), act('interior.deleteRoom')]);
+    syncChildren(this.acts, one !== null
+      ? [this.stand, this.editShape, this.wrapHull, ...(leveled?.up ? [this.level] : []), ...(pickedRun(d) ? [this.sections] : []), this.more, act('interior.deleteRoom'), this.letGo]
+      : [act('interior.joinRooms'), act('interior.mergeRooms'), this.wrapHull, this.more, act('interior.deleteRoom')]);
     syncChildren(this.element, one !== null ? [this.offer, this.failed, this.nameRow, this.sizeRow, this.facts, this.acts, this.noteRow] : [this.title, this.offer, this.acts]);
   }
 }

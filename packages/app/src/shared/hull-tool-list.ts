@@ -30,6 +30,7 @@ const ALL = Object.freeze([
   { op: 'arrayPart', mode: 'object' },
   { op: 'symmetrizePart', mode: 'object' },
   { op: 'filletParts', mode: 'object' },
+  { op: 'conformToSurface', mode: 'both' },
   { op: 'smoothParts', mode: 'both', shading: true },
 ] as const satisfies readonly { op: string; mode: HullToolMode; shading?: true }[]);
 

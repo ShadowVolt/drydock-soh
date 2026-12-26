@@ -5,10 +5,10 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import * as api from '@drydock-soh/core/api';
-import { HULL_SNAP_DIVISOR, HULL_TOOLS, ValueDrag, retakeStarts, stepDirection, axisDir, axisValue, extentAlong, frameOn, hullTool, notMirrored, planeOfFrame, plateAt, plateUnder, sectionOf, shownRow } from '../src/renderer/model/hull-tools';
+import { HULL_SNAP_DIVISOR, HULL_TOOLS, ValueDrag, retakeStarts, stepDirection, axisDir, axisValue, CREASE_WEIGHT_KEY, defaultKeepCutter, extentAlong, frameOn, hullTool, notMirrored, planeOfFrame, plateAt, plateUnder, sectionOf, shownRow } from '../src/renderer/model/hull-tools';
 import { EditSelection, topologyOf } from '../src/renderer/model/edit-selection';
 import { EditRows, pairFromSelection, pickValue, rowValue, samePick, StepGate } from '../src/renderer/model/pick-rows';
-import { formOf, niceFeet, useEntries } from '../src/renderer/model/tool-form';
+import { argsOf, formOf, niceFeet, useEntries } from '../src/renderer/model/tool-form';
 import { ARROW_LEN, planeFromLine } from '../src/renderer/view/plane-gizmo';
 import { hullToolsOf } from '../src/shared/hull-tool-list';
 import { placedNotes } from '../src/renderer/model/model-workspace';
@@ -36,8 +36,8 @@ function run(d: api.Design, edits: api.Edit[]): api.Design {
   return after;
 }
 
-/** Task 15's tools, all in object mode, after the others. */
-const LAST = ['decimateParts', 'shellPart', 'deformPart', 'arrayPart', 'symmetrizePart', 'filletParts'];
+/** Task 15's tools, plus Conform to surface, after the others. */
+const LAST = ['decimateParts', 'shellPart', 'deformPart', 'arrayPart', 'symmetrizePart', 'filletParts', 'conformToSurface'];
 
 const xs = (f: readonly api.Face[]): number[] => f.flatMap((x) => x.tris.flatMap((t) => t.map((c) => c.pos[0])));
 
@@ -46,9 +46,9 @@ describe('the hull tools: slice, cut and plates by hand', () => {
     expect(HULL_TOOLS.map((t) => t.op)).toEqual(['subdivideParts', 'slicePart', 'cutPart', 'addPlates', 'loopCut', 'pushPull', 'inset', 'bevelEdges', 'knifeCut', 'bridge', ...LAST, 'smoothParts']);
     // Smooth by angle is shading, so it isn't among the shaping tools.
     expect(hullToolsOf('object').map((t) => t.op)).toEqual(['subdivideParts', 'slicePart', 'cutPart', 'addPlates', 'bridge', ...LAST]);
-    expect(hullToolsOf('edit').map((t) => t.op)).toEqual(['slicePart', 'loopCut', 'pushPull', 'inset', 'bevelEdges', 'knifeCut', 'bridge']);
+    expect(hullToolsOf('edit').map((t) => t.op)).toEqual(['slicePart', 'loopCut', 'pushPull', 'inset', 'bevelEdges', 'knifeCut', 'bridge', 'conformToSurface']);
     expect(hullTool('slicePart').hint).toBe(TEXT.toolPanel.hints.slicePart);
-    expect(HULL_TOOLS.map((t) => t.icon)).toEqual(['grid-2x2', 'slice', 'scissors', 'layers', 'columns-2', 'arrow-up-from-line', 'square-square', 'square-round-corner', 'knife', 'cylinder', 'triangle-dashed', 'box', 'spline', 'copy', 'square-axis-dashed-vertical', 'squircle', 'smooth-angle']);
+    expect(HULL_TOOLS.map((t) => t.icon)).toEqual(['grid-2x2', 'slice', 'scissors', 'layers', 'columns-2', 'arrow-up-from-line', 'square-square', 'square-round-corner', 'knife', 'cylinder', 'triangle-dashed', 'box', 'spline', 'copy', 'square-axis-dashed-vertical', 'squircle', 'conform', 'smooth-angle']);
   });
 
   it('a line drawn across the view slices a box: the trimmed box has 6 faces and ends at the line', () => {
@@ -611,6 +611,46 @@ describe('the hull tools: decimate, shell, deform, array, symmetrize and fillet 
     expect(pairFromSelection({ edit: null, parts: [3], active: 3 }, 'a', 5)).toEqual({ a: { value: 3, words: '#3' } });
     expect(pairFromSelection({ edit: null, parts: [3], active: 3 }, 'b', 5)).toEqual({ b: { value: 3, words: '#3' } });
     expect(pairFromSelection({ edit: null, parts: [5], active: 5 }, 'b', 5)).toEqual({ b: { refused: TEXT.toolPanel.pickRefused.secondIsFirst } });
+  });
+
+  it("conformToSurface's two rows follow the selection with target-specific wording, wait for both parts, and conform cleanly", () => {
+    const name = (id: number): string => `Hull #${id}`;
+    expect(pairFromSelection({ edit: null, parts: [3, 5], active: 5, label: name }, 'both', null, 'conform')).toEqual({ a: { value: 5, words: 'Hull #5' }, b: { value: 3, words: 'Hull #3' } });
+    expect(pairFromSelection({ edit: null, parts: [5], active: 5 }, 'both', null, 'conform')).toEqual({ a: { value: 5, words: '#5' }, b: { refused: TEXT.toolPanel.pickRefused.noTarget } });
+    expect(pairFromSelection({ edit: null, parts: [1, 2, 3], active: 1 }, 'both', null, 'conform').b).toEqual({ refused: TEXT.toolPanel.pickRefused.targets(2) });
+    expect(pairFromSelection({ edit: null, parts: [5], active: 5 }, 'b', 5, 'conform')).toEqual({ b: { refused: TEXT.toolPanel.pickRefused.targetIsPart } });
+    const conform = hullTool('conformToSurface');
+    expect(conform.idle?.(new Map())).toBe(TEXT.toolPanel.hints.conformToSurface);
+    expect(conform.idle?.(new Map<string, unknown>([['part', 1]]))).toBe(TEXT.toolPanel.hints.conformToSurface);
+    expect(conform.idle?.(new Map<string, unknown>([['part', 1], ['target', 2]]))).toBeNull();
+    const { d, ids } = design([[-2, -2, 6], [2, 2, 7]], [[-5, -5, -5], [5, 5, 5]]);
+    const after = run(d, conform.edits([ids[0], ids[1]], ctx));
+    expect(api.getPart(after, ids[0]!)!.faces.length).toBeGreaterThan(0);
+  });
+
+  it('subdivideParts applies crease weight onto picked crease edges and runs cleanly through core', () => {
+    const { d, ids } = design([[-4, -4, -4], [4, 4, 4]]);
+    const id = ids[0]!;
+    const sub = hullTool('subdivideParts');
+    const edge = { a: [-4, -4, 4] as api.Vec3, b: [4, -4, 4] as api.Vec3 };
+    const weighted = sub.taken!(new Map<string, unknown>([['ids', [id]], ['opts.creases', [edge]], [CREASE_WEIGHT_KEY, 0.5]]));
+    expect(weighted.has(CREASE_WEIGHT_KEY)).toBe(false);
+    expect(argsOf('subdivideParts', weighted)).toEqual([[id], { creases: [{ ...edge, weight: 0.5 }] }]);
+    // Weight without creases is dropped cleanly.
+    const noCreases = sub.taken!(new Map<string, unknown>([['ids', [id]], [CREASE_WEIGHT_KEY, 0.25]]));
+    expect(argsOf('subdivideParts', noCreases)).toEqual([[id]]);
+    // Runs through real core with weighted creases.
+    const after = run(d, sub.edits(argsOf('subdivideParts', weighted), ctx));
+    expect(api.getPart(after, id)!.faces.length).toBeGreaterThan(6);
+  });
+
+  it("cutPart hides opts.keepCutter for shape cutters and reflects mode-aware defaults", () => {
+    const cut = hullTool('cutPart');
+    expect(shownRow(cut, 'opts.keepCutter', new Map<string, unknown>([['cutter', { part: 2 }]]))).toBe(true);
+    expect(shownRow(cut, 'opts.keepCutter', new Map<string, unknown>([['cutter.frame', frameOn({ point: [0, 0, 5], normal: [0, 0, 1] })]]))).toBe(false);
+    expect(shownRow(cut, 'opts.keepCutter', new Map())).toBe(false);
+    expect([defaultKeepCutter('pocket'), defaultKeepCutter('hole'), defaultKeepCutter('intersect'), defaultKeepCutter(undefined)]).toEqual([true, true, true, true]);
+    expect([defaultKeepCutter('subtract'), defaultKeepCutter('union')]).toEqual([false, false]);
   });
 
   it("the footer says live symmetry doesn't apply for array, symmetrize and fillet on a part that has it, and not for shell", () => {

@@ -11,6 +11,7 @@ import type { RoomId } from '../../../shared/interior-protocol';
 import { HeldKeys } from '../held-keys';
 import { TEXT } from '../../../shared/text';
 import type { DocumentHost } from '../../document';
+import { el, setText } from '../../systems/dom';
 import { partHit } from '../../view/landing';
 import { isClick } from '../../view/navigation';
 import { hallwayEnds } from '../app-settings';
@@ -24,7 +25,7 @@ import type { InteriorChange } from '../state';
 import { bothSides } from './both-sides';
 import { piecesNow } from './delete-held';
 import { linkOf, roomOfGrab, sameThing, type Added, type HeldThing, type Made } from './held';
-import { PointerLine, lineFor } from './line';
+import { PointerLine, bindPointerLine, lineFor, pointerHint, showPointerHint, unbindPointerLine } from './line';
 import { Marks, isOf, type Mark } from './marks';
 import { anchorsOf, ceilingUnder, placeOf, recordOf, refsOf, turnsOver } from './rooms-place';
 import { again, alone, under, type Under } from './under';
@@ -67,6 +68,7 @@ interface Look {
 export class Hands implements GripSource, InteriorDrawing {
   private readonly marks: Marks;
   private readonly line: PointerLine;
+  private readonly spaceBadge: HTMLButtonElement;
   private readonly picker: RoomPick;
   private drag: ActiveDrag | null = null;
   private seen: { readonly px: Px; readonly of: readonly unknown[]; readonly at: number; readonly look: Look } | null = null;
@@ -82,6 +84,14 @@ export class Hands implements GripSource, InteriorDrawing {
   constructor(private readonly d: InteriorDeps, private readonly held: HeldThing) {
     this.marks = new Marks(d, held);
     this.line = new PointerLine(d);
+    bindPointerLine(d, this.line);
+    this.spaceBadge = el('button', 'hands-space-badge');
+    this.spaceBadge.type = 'button';
+    this.spaceBadge.hidden = true;
+    this.spaceBadge.addEventListener('mousedown', (e) => e.preventDefault());
+    this.spaceBadge.addEventListener('click', () => this.d.state.setSpace('both'));
+    d.ctx.view.element.append(this.spaceBadge);
+    this.showSpaceBadge();
     this.picker = new RoomPick(d);
   }
 
@@ -116,6 +126,8 @@ export class Hands implements GripSource, InteriorDrawing {
   /** The line at the resting pointer, null for the room's name. */
   says(px: Px): string | null {
     if (this.drag) return '';
+    const hint = pointerHint(this.d);
+    if (hint !== null) return hint;
     const { mark, under: u, lined } = this.look(px);
     if (mark?.kind === 'ring') return lineFor(mark.grab, null, this.d.ctx.units(), { ring: true });
     const g = mark?.grab ?? u?.grab;
@@ -125,8 +137,16 @@ export class Hands implements GripSource, InteriorDrawing {
   /** Says a line for the resting pointer, null for none. What is held has the line to itself. */
   tell(text: string | null): void {
     if (this.drag) return;
-    if (text) this.line.show(text);
+    const hint = pointerHint(this.d);
+    const shown = hint ?? text;
+    if (shown) this.line.show(shown);
     else this.line.hide();
+  }
+
+  /** Shows or clears a hover hint on the shared `.hands-line` pill. */
+  showHint(text: string | null): void {
+    if (this.drag) return;
+    showPointerHint(this.d, text);
   }
 
   /** What a right click at `px` is about: the thing there, or in Crew the room alone. */
@@ -515,12 +535,25 @@ export class Hands implements GripSource, InteriorDrawing {
     } else if (picked && (what.has('rooms') || what.has('tool'))) {
       if (state.tool !== null || state.rooms.length !== 1 || !isOf(this.d, picked, state.rooms[0]!)) this.held.pick(null);
     } else if (picked && what.has('space')) this.held.pick(again(this.d, picked, { space: state.space }));
+    this.showSpaceBadge();
     this.marks.update(what);
   }
   dispose(): void {
     this.keys.dispose();
     this.drag?.cancel();
     this.marks.dispose();
+    unbindPointerLine(this.d, this.line);
     this.line.dispose();
+    this.spaceBadge.remove();
+  }
+
+  private showSpaceBadge(): void {
+    const { space } = this.d.state;
+    this.spaceBadge.hidden = space === 'both';
+    if (space !== 'both') {
+      const t = TEXT.interior.hands;
+      setText(this.spaceBadge, t.spaceBadge(t.only[space]));
+      this.spaceBadge.title = t.space[space];
+    }
   }
 }

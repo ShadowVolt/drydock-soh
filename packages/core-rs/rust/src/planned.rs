@@ -408,4 +408,5 @@ pub const MODULES: &[fn(&mut Makers)] = &[
     crate::interior::room_light::register,
     crate::interior::dim_fixes::register,
     crate::interior::canopy::register,
+    crate::interior::wrap_hull::register,
 ];

@@ -15,6 +15,7 @@ import { SideGuide } from '../side-guide';
 import { commitRooms } from '../room-edits';
 import { Snapper } from '../snaps';
 import type { InteriorChange } from '../state';
+import { releasePointerHint, showPointerHint } from './line';
 import { recordOf } from './rooms-place';
 
 /** Corners of two pieces nearer than this are one. */
@@ -230,12 +231,16 @@ export class RoomCorners implements GripSource, InteriorDrawing {
     if (now === this.on) return;
     this.on = now;
     this.draw();
-    if (now) this.d.ctx.status(TEXT.interior.corners.over);
+    showPointerHint(this.d, now ? TEXT.interior.corners.over : null);
   }
   start(from: Px): ActiveDrag | null {
     const [h, c] = [this.room(), this.cornerAt(from)];
     if (!h || !c) return null;
     this.dragging = true;
+    if (this.on !== null) {
+      this.on = null;
+      showPointerHint(this.d, null);
+    }
     this.draw();
     return dragOf(this.d, h, c, from, () => {
       this.dragging = false;
@@ -289,6 +294,8 @@ export class RoomCorners implements GripSource, InteriorDrawing {
   }
   dispose(): void {
     for (const off of this.offs) off();
+    if (this.on !== null) this.on = null;
+    releasePointerHint(this.d);
     this.marks.dispose();
   }
 
@@ -314,7 +321,10 @@ export class RoomCorners implements GripSource, InteriorDrawing {
   private follow(): void {
     const h = this.room();
     this.corners = h ? [...cornersOf(h.frame, h.pieces), ...topsOf(h.frame, h.pieces)] : [];
-    this.on = null;
+    if (this.on !== null) {
+      this.on = null;
+      showPointerHint(this.d, null);
+    }
     this.draw();
   }
   private draw(): void {

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { shapeRun } from '../src/renderer/model/add-panel';
 import { acrossMiddle, ADD_KINDS, addDefaults, addEdit, shapeNet } from '../src/renderer/model/add-shapes';
 import { BodyParts, cutNames, linesLost } from '../src/renderer/model/body/body-parts';
+import { newShape } from '../src/renderer/model/form/form-shape';
 import { bodyOf, carriersOf } from '../src/renderer/view/drawn-forms';
 import { formsFor } from '../src/renderer/view/stands-on-row';
 import { FEET_PER_METER as M } from '../src/shared/grid-snap';
@@ -133,9 +134,62 @@ describe('shapes and cuts of bodies', () => {
     expect(x.root.hidden).toBe(true);
     expect(api.facesOf(x.host.design, x.part).length).toBeLessThan(dug);
     expect(rounded(x.box())).toEqual(rounded(x.whole));
-    // More than one of a kind are numbered.
-    const rows = [{ mode: 'pocket' }, { mode: 'hole' }, { mode: 'pocket' }, { op: 'addPlates' }].map((r, i): api.CutRow => ({ step: i + 1, op: 'cutPart', open: true, fits: true, ...r }) as api.CutRow);
-    expect(cutNames(rows)).toEqual([T.numbered(T.cut.pocket, 1), T.cut.hole, T.numbered(T.cut.pocket, 2), T.cut.plates]);
+    // More than one of a kind are numbered, and subtract maps to T.cut.subtract.
+    const rows = [{ mode: 'pocket' }, { mode: 'hole' }, { mode: 'pocket' }, { mode: 'subtract' }, { op: 'addPlates' }].map((r, i): api.CutRow => ({ step: i + 1, op: 'cutPart', open: true, fits: true, ...r }) as api.CutRow);
+    expect(cutNames(rows)).toEqual([T.numbered(T.cut.pocket, 1), T.cut.hole, T.numbered(T.cut.pocket, 2), T.cut.subtract, T.cut.plates]);
+  });
+
+  it('Clear Cuts removes every recorded cut from a body in one undo step', async () => {
+    const small = { ...addDefaults('box'), sizeFt: [M, M, M] as api.Vec3 };
+    const rig = await columnRig({ edits: [addEdit('box', small, [20, -0.5 * M, M]), addEdit('box', small, [20, 0.5 * M, M]), addEdit('box', addDefaults('box'), AT)] });
+    const { host, part } = rig;
+    const cutters = host.design.parts.filter((p) => p.id !== part).map((p) => p.id);
+    const whole = rig.box();
+    await host.edit('cut1', [cut(part, cutters[0]!)]);
+    await host.edit('cut2', [cut(part, cutters[1]!)]);
+    await settle();
+    const panel = new BodyParts(rig.ctx);
+    ends.push(() => panel.dispose());
+    panel.show([part]);
+    const root = panel.element as unknown as FakeEl;
+    expect(root.querySelectorAll('.body-cut')).toHaveLength(2);
+    const clear = root.querySelector('[data-clear-cuts]')!;
+    expect(clear.textContent).toBe(T.clearCuts);
+    clear.click();
+    await settle();
+    panel.show([part]);
+    expect(host.undoLabel).toBe(T.clearCutsStep);
+    expect(root.querySelectorAll('.body-cut')).toHaveLength(0);
+    expect(root.hidden).toBe(true);
+    expect(rounded(rig.box())).toEqual(rounded(whole));
+    // One undo brings both cuts back.
+    await host.undo();
+    await settle();
+    panel.show([part]);
+    expect(root.querySelectorAll('.body-cut')).toHaveLength(2);
+  });
+
+  it('lists and clears recorded cuts on a Form without showing body-only changed-elsewhere buttons', async () => {
+    const small = { ...addDefaults('box'), sizeFt: [M, M, M] as api.Vec3 };
+    const rig = await columnRig({ edits: [addEdit('box', small, [0, 0, 3 * M]), api.addForm(newShape('block', 'y', [0, 0, 0]))] });
+    const { host, part } = rig;
+    const cutter = host.design.parts.find((p) => p.id !== part)!.id;
+    await host.edit('form-cut', [cut(part, cutter)]);
+    await settle();
+    expect(api.cutsOf(host.design, host.companion, part).length).toBe(1);
+    const panel = new BodyParts(rig.ctx);
+    ends.push(() => panel.dispose());
+    panel.show([part]);
+    const root = panel.element as unknown as FakeEl;
+    expect(root.hidden).toBe(false);
+    expect(root.querySelector('.body-changed')!.hidden).toBe(true);
+    expect(root.querySelectorAll('.body-cut')).toHaveLength(1);
+    root.querySelector('[data-clear-cuts]')!.click();
+    await settle();
+    panel.show([part]);
+    expect(host.undoLabel).toBe(T.clearCutsStep);
+    expect(api.cutsOf(host.design, host.companion, part).length).toBe(0);
+    expect(root.hidden).toBe(true);
   });
 
   it('a cut that no longer fits says so', async () => {
@@ -186,7 +240,7 @@ describe('shapes and cuts of bodies', () => {
   it('subdivide warns first', async () => {
     const x = await columnRig({ edits: [api.addPartOfType('Hull', { faces: api.box([-14, -4, 0], [-10, 4, 4]) }), addEdit('box', addDefaults('box'), AT)] });
     const old = x.host.design.parts.find((p) => p.id !== x.part)!.id;
-    for (const op of ['subdivideParts', 'decimateParts', 'filletParts', 'shellPart', 'deformPart', 'symmetrizePart'] as const) expect(linesLost(x.host, op, [x.part]), op).toBe(T.linesLost);
+    for (const op of ['subdivideParts', 'decimateParts', 'filletParts', 'shellPart', 'deformPart', 'symmetrizePart', 'conformToSurface'] as const) expect(linesLost(x.host, op, [x.part]), op).toBe(T.linesLost);
     // Tools that work on the lines, parts without any, and a bridge within the one part say nothing.
     for (const op of ['loopCut', 'pushPull', 'slicePart', 'cutPart', 'bridge'] as const) expect(linesLost(x.host, op, [x.part]), op).toBeNull();
     expect(linesLost(x.host, 'bridge', [old, x.part])).toBe(T.linesLost);

@@ -9,7 +9,7 @@ import { icon } from '../../icons';
 import { button, lengthText, TypedField } from '../../interior/fields';
 import { el } from '../../systems/dom';
 import { parseLength } from '../../units';
-import { bodyOf, shapedByHand } from '../../view/drawn-forms';
+import { bodyOf, formsOf, shapedByHand } from '../../view/drawn-forms';
 import { ownBox, rowOf } from '../../view/part-rows';
 import { aboutPivot } from '../../view/transform';
 import { commitEditsOrReport, type WorkspaceContext } from '../../workspaces';
@@ -136,9 +136,11 @@ export class BodyParts {
     this.ids = ids;
     const { design: d, companion: c } = this.ctx.session.host;
     const id = this.part;
-    const kept = id !== null && rowOf(d, id) !== undefined && bodyOf(c, id) !== null;
-    const elsewhere = kept && this.changedSince(d, c, id);
-    const rows = kept && !elsewhere ? this.rowsOf(d, c, id) : [];
+    const exists = id !== null && rowOf(d, id) !== undefined;
+    const isBody = exists && bodyOf(c, id) !== null;
+    const isForm = exists && formsOf(c).has(id);
+    const elsewhere = isBody && this.changedSince(d, c, id);
+    const rows = (isBody || isForm) && !elsewhere ? this.rowsOf(d, c, id) : [];
     this.changed.hidden = !elsewhere;
     this.cuts.hidden = rows.length === 0;
     this.element.hidden = !elsewhere && rows.length === 0;
@@ -177,7 +179,12 @@ export class BodyParts {
     if (key === this.listed) return;
     this.listed = key;
     const names = cutNames(rows);
-    const out: HTMLElement[] = [el('h4', '', T.cuts)];
+    const head = el('div', 'body-cuts-head');
+    const clear = button(T.clearCuts, () => this.steps(T.clearCutsStep, () => [...rows].reverse().map((r) => api.setCutter(id, r.step, null))));
+    clear.title = T.clearCutsTip;
+    clear.dataset.clearCuts = '';
+    head.append(el('h4', '', T.cuts), clear);
+    const out: HTMLElement[] = [head];
     if (open !== null) {
       const back = button(T.back, () => this.open(id, null));
       back.title = T.backTip;
@@ -213,8 +220,11 @@ export class BodyParts {
     if (!this.ctx.view.edit.body.open({ part, cut })) this.ctx.status(T.cantOpen, 'problem');
   }
   private step(label: string, edit: () => api.Edit): void {
+    this.steps(label, () => [edit()]);
+  }
+  private steps(label: string, edits: () => api.Edit[]): void {
     const { host } = this.ctx.session;
-    void commitEditsOrReport(host, label, () => api.handEdits([edit()], host.companion), this.ctx.status, (notes) => notes.join(' ') || null);
+    void commitEditsOrReport(host, label, () => api.handEdits(edits(), host.companion), this.ctx.status, (notes) => notes.join(' ') || null);
   }
 
   dispose(): void {
@@ -224,7 +234,7 @@ export class BodyParts {
 }
 
 /** The tools that change a shape in a way no net can say (rust/src/build/body/make.rs LOSE_LINES). Bridge is one between two parts alone. */
-const LOSE_LINES: ReadonlySet<HullToolOp> = new Set(['subdivideParts', 'decimateParts', 'filletParts', 'shellPart', 'deformPart', 'symmetrizePart']);
+const LOSE_LINES: ReadonlySet<HullToolOp> = new Set(['subdivideParts', 'decimateParts', 'filletParts', 'shellPart', 'deformPart', 'symmetrizePart', 'conformToSurface']);
 
 /** What tool `op` says before it runs on parts `ids` when one of them has lines that it can't keep; null for all else. The tool panel shows it under the tool's name. */
 export function linesLost(host: { readonly design: api.Design; readonly companion: api.Companion }, op: HullToolOp, ids: readonly number[]): string | null {

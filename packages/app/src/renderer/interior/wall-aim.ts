@@ -4,7 +4,7 @@
 // what comes back is drawn: the outline in its wall, the room on each side by name, and the door it is in line with. A
 // click asks once more for its own place, so what is made is what was clicked, however fast the pointer went.
 import * as api from '@drydock-soh/core/api';
-import type { Doorway, DoorwayOn, InteriorAnswer, InWall, RoomId } from '../../shared/interior-protocol';
+import type { Doorway, DoorwayOn, DoorwaySurface, InteriorAnswer, InWall, RoomId } from '../../shared/interior-protocol';
 import { col, outlineBox, placed, times, toward } from '../../shared/joint-math';
 import { TEXT } from '../../shared/text';
 import * as THREE from 'three';
@@ -72,6 +72,8 @@ export interface WallAimOptions {
   readonly linePx?: number;
   /** How far off a wall a click on the floor still counts, feet; left out, a little by the zoom. */
   readonly reachFt?: number;
+  /** Whether to prefer walls, floor/ceiling hatches, or decide automatically. */
+  surface?(): DoorwaySurface;
   /** What is under the pointer now, or null; `why`: core's refusal. */
   got(w: Doorway | null, why: string | null): void;
 }
@@ -133,6 +135,7 @@ export class WallAim {
     if (!on) return null;
     const perPx = 'at' in on ? this.d.ctx.view.viewport.feetPerPixelAt(on.at) : 0;
     const beside = this.o.beside?.();
+    const surface = this.o.surface?.();
     return this.d.host().interior<'doorway'>({
       kind: 'doorway',
       of: this.o.kind,
@@ -141,6 +144,7 @@ export class WallAim {
       reachFt: this.o.reachFt ?? Math.min(REACH_FT[1], Math.max(REACH_FT[0], perPx * REACH_PX)),
       lineUpFt: this.o.lineUp() && this.keys.snaps(this.d.state) ? perPx * (this.o.linePx ?? SNAP_PX * 1.5) : null,
       ...(beside?.length ? { beside } : {}),
+      ...(surface ? { surface } : {}),
     });
   }
   private took(a: InteriorAnswer<'doorway'> | null): void {

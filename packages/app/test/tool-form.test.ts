@@ -38,7 +38,7 @@ describe('the tool form', () => {
     // raw fields (Spec, A, R, G, B, Pad) are parked: face-attribute paint isn't a hull tool's own option.
     const BARE = new Set(['ID', 'IDs', 'Max', 'Min', 'A', 'B', 'U', 'V', 'Half U', 'Half V', 'Opts', 'Tex index']);
     const seen: string[] = [];
-    for (const op of ['slicePart', 'cutPart', 'addPlates', 'loopCut', 'pushPull', 'inset', 'subdivideParts', 'bevelEdges', 'filletParts', 'symmetrizePart', 'arrayPart', 'bridge', 'deformPart', 'decimateParts', 'shellPart', 'deleteElements', 'smoothParts'] as const) {
+    for (const op of ['slicePart', 'cutPart', 'addPlates', 'loopCut', 'pushPull', 'inset', 'subdivideParts', 'bevelEdges', 'filletParts', 'conformToSurface', 'symmetrizePart', 'arrayPart', 'bridge', 'deformPart', 'decimateParts', 'shellPart', 'deleteElements', 'smoothParts'] as const) {
       const top = formOf(op).filter((n) => !(n.kind === 'group' && n.required));
       const inner = formOf(op).flatMap((n) => (n.kind === 'group' && n.required ? n.children : []));
       for (const n of all([...top, ...inner])) {
@@ -76,7 +76,7 @@ describe('the tool form', () => {
   });
 
   it('every 4d-2 op gives a form with no unknown schema shape', () => {
-    for (const op of ['slicePart', 'cutPart', 'addPlates', 'loopCut', 'pushPull', 'inset', 'subdivideParts', 'bevelEdges', 'filletParts', 'symmetrizePart', 'arrayPart', 'bridge', 'deformPart', 'decimateParts', 'shellPart', 'deleteElements', 'smoothParts'] as const)
+    for (const op of ['slicePart', 'cutPart', 'addPlates', 'loopCut', 'pushPull', 'inset', 'subdivideParts', 'bevelEdges', 'filletParts', 'conformToSurface', 'symmetrizePart', 'arrayPart', 'bridge', 'deformPart', 'decimateParts', 'shellPart', 'deleteElements', 'smoothParts'] as const)
       expect(() => formOf(op)).not.toThrow();
   });
 
@@ -90,7 +90,16 @@ describe('the tool form', () => {
     expect(picks('addPlates')).toEqual(['host:part', 'plates:plates']);
     expect(picks('deformPart')).toContain('range.axis:axis');
     expect(picks('subdivideParts')).toEqual(['ids:parts', 'opts.creases:edges']);
+    expect(picks('conformToSurface')).toEqual(['part:part', 'target:part', 'opts.faces:faces']);
     expect(picks('deleteElements')).toEqual(['id:part', 'elements:faces']);
+    // fillet's radius offers Fixed (length) or Largest ('max')
+    const filletOpts = formOf('filletParts').find((n) => n.path[0] === 'opts') as Group;
+    const radius = filletOpts.children.find((n) => n.path.at(-1) === 'radius') as Extract<FormNode, { kind: 'forms' }>;
+    expect(radius.kind).toBe('forms');
+    expect(radius.forms.map((f) => [f.label, f.node.kind])).toEqual([
+      [TEXT.toolPanel.labels['filletParts.opts.radius#0'], 'number'],
+      [TEXT.toolPanel.labels['filletParts.opts.radius#1'], 'choice'],
+    ]);
     // bevel's width is required, so it shows; segments and profile wait in More options
     const opts = formOf('bevelEdges').find((n) => n.path[0] === 'opts') as Group;
     const more = opts.children.find((n) => n.kind === 'group') as Group;

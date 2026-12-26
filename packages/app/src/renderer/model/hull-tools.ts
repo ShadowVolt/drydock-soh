@@ -397,11 +397,34 @@ const ICON: Record<HullToolOp, IconName> = {
   arrayPart: 'copy',
   symmetrizePart: 'square-axis-dashed-vertical',
   filletParts: 'squircle',
+  conformToSurface: 'conform',
   smoothParts: 'smooth-angle',
 };
 
 /** What each tool adds to the common rule: rows it leaves out, the side it shades, edits it can't make yet. */
 const OWN: { [K in HullToolOp]?: Partial<Pick<HullTool, 'note' | 'drawing' | 'hidden' | 'own' | 'taken' | 'handle' | 'shade' | 'edits' | 'idle' | 'pointer' | 'opened' | 'start' | 'drawnPlane'>> } = {
+  subdivideParts: {
+    // Crease weight (0..1) is held beside Sharp edges and applied onto each picked edge.
+    taken: (values) => {
+      if (!values.has(CREASE_WEIGHT_KEY)) return values;
+      const w = values.get(CREASE_WEIGHT_KEY);
+      const out = new Map(values);
+      out.delete(CREASE_WEIGHT_KEY);
+      const creases = out.get('opts.creases');
+      if (Array.isArray(creases) && creases.length > 0 && typeof w === 'number') {
+        const weight = Math.min(1, Math.max(0, w));
+        out.set(
+          'opts.creases',
+          creases.map((e) => (e && typeof e === 'object' ? { ...(e as Record<string, unknown>), weight } : e)),
+        );
+      }
+      return out;
+    },
+  },
+  cutPart: {
+    // keepCutter only applies to a Part cutter; hide it (and omit from args) for Shape cutters or when no cutter part is set.
+    hidden: (key, values) => key === 'opts.keepCutter' && (!values.has('cutter') || values.has('cutter.frame')),
+  },
   slicePart: {
     // The rectangle keeps a split to part of the plane; a trim takes no rectangle.
     hidden: (key, values) => inside(key, 'opts.within') && values.get('opts.mode') !== 'split',
@@ -437,8 +460,9 @@ const OWN: { [K in HullToolOp]?: Partial<Pick<HullTool, 'note' | 'drawing' | 'hi
     // The count and the place along the edge are what loop cut is about: shown from the start.
     opened: ['opts.count'],
   },
-  // Fillet and Bridge wait for two picks: what to pick is said before the edit is asked for.
+  // Fillet, Bridge and Conform to surface wait for two picks: what to pick is said before the edit is asked for.
   filletParts: { idle: (values) => (values.has('a') && values.has('b') ? null : TEXT.toolPanel.hints.filletParts) },
+  conformToSurface: { idle: (values) => (values.has('part') && values.has('target') ? null : TEXT.toolPanel.hints.conformToSurface) },
   bridge: { idle: (values) => (values.has('endA') && values.has('endB') ? null : TEXT.toolPanel.hints.bridge) },
   knifeCut: {
     // No line yet: the user is to click the part.
@@ -530,6 +554,13 @@ const OWN: { [K in HullToolOp]?: Partial<Pick<HullTool, 'note' | 'drawing' | 'hi
 export type SliceSide = 'this' | 'other' | 'neither';
 /** The row that holds 'other'. The edit has no such value: `taken` turns the plane round for it, and the arrow in the view stays as it points. */
 export const SIDE_KEY = 'side';
+/** The row that holds Subdivide's crease weight (0..1, default 1); `taken` applies it to each picked edge in opts.creases. */
+export const CREASE_WEIGHT_KEY = 'creaseWeight';
+
+/** Cut's mode-aware default for opts.keepCutter: false for subtract and union, true for pocket, hole and intersect. */
+export function defaultKeepCutter(mode: unknown): boolean {
+  return mode !== 'subtract' && mode !== 'union';
+}
 
 export function sliceSide(values: ReadonlyMap<string, unknown>): SliceSide {
   return values.get('opts.mode') === 'split' ? 'neither' : values.get(SIDE_KEY) === 'other' ? 'other' : 'this';

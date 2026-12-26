@@ -146,6 +146,8 @@ export interface JointSeat {
 
 /** What is to stand in a wall: a joint's kinds, a corridor's end, a lift's door, and an entrance in the hull. */
 export type InWall = api.RoomLinkSpec['kind'] | 'corridor' | 'lift' | 'entrance';
+/** Surface preference when probing a doorway or entrance: automatic, vertical wall only, or horizontal floor/ceiling hatch only. */
+export type DoorwaySurface = 'auto' | 'wall' | 'hatch';
 /** A place in a wall, as every joint is put there: worked out in the worker from what a click met. */
 export interface Doorway {
   /** +z into the first room and +y up. On the floor's line in the doorway; a window's, an entrance's and a hatch's in the middle of its outline. */
@@ -293,7 +295,7 @@ export interface InteriorAsks {
    * `outline`: standing on y = 0, or round the middle for a window and an entrance. `lineUpFt`: it moves this far at most to
    * be in line with another door, or with one of `beside`; null: not at all. Null: no room has a wall there.
    */
-  doorway: { ask: { readonly of: InWall; readonly on: DoorwayOn; readonly outline: readonly api.Corner[]; readonly reachFt: number; readonly lineUpFt: number | null; readonly beside?: readonly api.Vec3[] }; answer: Doorway | null };
+  doorway: { ask: { readonly of: InWall; readonly on: DoorwayOn; readonly outline: readonly api.Corner[]; readonly reachFt: number; readonly lineUpFt: number | null; readonly beside?: readonly api.Vec3[]; readonly surface?: DoorwaySurface }; answer: Doorway | null };
   /** Where two rooms can be joined: `door`, a place in walls they share, and `corridor`, a doorway of each that face each other best. */
   joining: { ask: { readonly rooms: readonly [api.RoomRef, api.RoomRef]; readonly outline: readonly api.Corner[] }; answer: { readonly door: api.Mat4 | null; readonly corridor: readonly [api.Mat4, api.Mat4] | null } };
   /** The room whose floor a place is on. */

@@ -110,11 +110,12 @@ describe('the tool menu', () => {
       ['hull.arrayPart', H.arrayPart],
       ['hull.symmetrizePart', H.symmetrizePart],
       ['hull.filletParts', H.filletParts],
+      ['hull.conformToSurface', H.conformToSurface],
     ]);
     expect(hull[0]).toMatchObject({ enabled: true, separator: true });
-    // Edit mode: the edit-mode tools, and Slice and Bridge, which work in both modes
+    // Edit mode: the edit-mode tools, and Slice, Bridge and Conform to surface, which work in both modes
     const edit = toolMenuChoices({ loft: true, hull: 'edit' }, KEYMAP).filter((x) => x.id.startsWith('hull.'));
-    expect(edit.map((x) => x.id)).toEqual(['hull.slicePart', 'hull.loopCut', 'hull.pushPull', 'hull.inset', 'hull.bevelEdges', 'hull.knifeCut', 'hull.bridge']);
+    expect(edit.map((x) => x.id)).toEqual(['hull.slicePart', 'hull.loopCut', 'hull.pushPull', 'hull.inset', 'hull.bevelEdges', 'hull.knifeCut', 'hull.bridge', 'hull.conformToSurface']);
   });
 
   it("each entry runs its action by id, and is grayed as the registry says where the registry answers", () => {

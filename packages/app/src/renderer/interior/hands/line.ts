@@ -7,6 +7,7 @@ import type { Units } from '../../../shared/ipc';
 import { el, setText } from '../../systems/dom';
 import { formatLength } from '../../units';
 import type { InteriorDeps } from '../deps';
+import { isFloorHeightGrab } from './ways';
 
 /** What the line says besides, for whoever knows it. */
 export interface LineMore {
@@ -54,6 +55,7 @@ export function lineFor(g: api.Grab, means: api.PullMeans | null, u: Units, more
 function over(g: api.Grab, { ledge, platform, ring }: LineMore): string {
   const t = TEXT.interior.hands;
   if (ring) return t.ring;
+  if (isFloorHeightGrab(g)) return t.floorHeight;
   if (/^a\d+$/.test(g.of)) return t.area;
   if (/^n\d+$/.test(g.of)) return t.line;
   if (g.held === 'wall' && g.whole) return t.wholeWall;
@@ -78,5 +80,63 @@ export class PointerLine {
   }
   dispose(): void {
     this.element.remove();
+  }
+}
+
+/** Shared hover-hint channel per view element so `Hands` and `RoomCorners` use the same `.hands-line` pill without clobbering each other. */
+interface SharedHint {
+  line: PointerLine;
+  /** True when lazily created by `showPointerHint` (disposed on `releasePointerHint`); false when owned by `Hands`. */
+  owned: boolean;
+  hint: string | null;
+}
+const sharedHints = new WeakMap<HTMLElement, SharedHint>();
+
+/** Registers `Hands`'s `PointerLine` as the shared `.hands-line` pill for this view. */
+export function bindPointerLine(d: InteriorDeps, line: PointerLine): void {
+  const host = d.ctx.view.element;
+  const prev = sharedHints.get(host);
+  if (prev?.owned) prev.line.dispose();
+  const hint = prev?.hint ?? null;
+  sharedHints.set(host, { line, owned: false, hint });
+  if (hint) line.show(hint);
+}
+
+/** Unregisters `Hands`'s `PointerLine` on dispose. */
+export function unbindPointerLine(d: InteriorDeps, line: PointerLine): void {
+  const host = d.ctx.view.element;
+  const cur = sharedHints.get(host);
+  if (cur && cur.line === line) sharedHints.delete(host);
+}
+
+/** The active hover hint set by a non-`Hands` grip (such as `RoomCorners`), or null. */
+export function pointerHint(d: InteriorDeps): string | null {
+  return sharedHints.get(d.ctx.view.element)?.hint ?? null;
+}
+
+/** Shows or clears a hover hint in the view's shared `.hands-line` pill. */
+export function showPointerHint(d: InteriorDeps, text: string | null): void {
+  const host = d.ctx.view.element;
+  let slot = sharedHints.get(host);
+  if (!slot) {
+    if (text === null) return;
+    slot = { line: new PointerLine(d), owned: true, hint: null };
+    sharedHints.set(host, slot);
+  }
+  slot.hint = text;
+  if (text !== null) slot.line.show(text);
+  else slot.line.hide();
+}
+
+/** Clears any hover hint and disposes a lazily created `PointerLine` when the grip itself is disposed. */
+export function releasePointerHint(d: InteriorDeps): void {
+  const host = d.ctx.view.element;
+  const slot = sharedHints.get(host);
+  if (!slot) return;
+  slot.hint = null;
+  slot.line.hide();
+  if (slot.owned) {
+    slot.line.dispose();
+    sharedHints.delete(host);
   }
 }

@@ -2888,6 +2888,10 @@ const BASE = {
         redrawAsk: 'Go back to the sections? What was shaped by hand since is lost. Undo brings it back.',
         redrawYes: 'Restore',
         cancel: 'Cancel',
+        cuts: 'Cuts',
+        clearCuts: 'Clear Cuts',
+        clearCutsTip: 'Removes every recorded cut from this form.',
+        clearCutsStep: 'Clear Cuts',
       },
       /** The 3D view while a form is new. */
       view: {
@@ -2999,7 +3003,10 @@ const BASE = {
         noSize: 'The part is flat this way, so there is nothing to scale.',
         cuts: 'Cuts',
         /** A cut's name in the list, by what it did. */
-        cut: { pocket: 'Pocket', hole: 'Hole', intersect: 'Intersection', union: 'Joined Shape', trim: 'Slice', split: 'Edge Cut', plates: 'Plates' },
+        cut: { pocket: 'Pocket', hole: 'Hole', subtract: 'Subtract', intersect: 'Intersection', union: 'Joined Shape', trim: 'Slice', split: 'Edge Cut', plates: 'Plates' },
+        clearCuts: 'Clear Cuts',
+        clearCutsTip: 'Removes every recorded cut from this part.',
+        clearCutsStep: 'Clear Cuts',
         open: 'Open',
         openTip: 'Shows the body that made this cut, to move it and change its shape.',
         /** Two pockets are Pocket 1 and Pocket 2. */
@@ -5885,6 +5892,7 @@ const BASE = {
     arrayPart: 'Array',
     symmetrizePart: 'Symmetrize',
     filletParts: 'Fillet',
+    conformToSurface: 'Conform to surface',
     smoothParts: 'Smooth by angle',
   } satisfies Record<HullToolOp, string>,
   /** The hull tools' options panel, made from the edit's schema (look brief §5.6). */
@@ -5903,7 +5911,7 @@ const BASE = {
     tips: {
       subdivideParts: 'Splits every face of the selected Hull or Mesh parts into four-sided faces, rounding the shape off or keeping it as it is. Each level makes about four times the triangles.',
       slicePart: 'Cuts a Hull or Mesh part along a plane. It takes off one side and closes the cut, or takes off neither and only draws an edge there, for a panel line or a chine.',
-      cutPart: 'Cuts a Hull or Mesh part with another part or a shape: a pocket, a hole through it, only what lies inside both, or the two joined.',
+      cutPart: 'Cuts a Hull or Mesh part with another part or a shape: a pocket, a hole through it, subtract, only what lies inside both, or the two joined.',
       addPlates: "Adds raised plates or blocks on a Hull or Mesh part's skin where you click it, in a new Hull part.",
       loopCut: 'Cuts new loops around a ring of four-sided faces, across the edge you click. Turn the wheel over the edge for more loops, or drag along it to slide one.',
       pushPull: 'Pushes or pulls the selected faces straight in or out, growing walls from their edge. Drag the arrow to set the distance.',
@@ -5917,6 +5925,7 @@ const BASE = {
       arrayPart: 'Copies a part along a line or around an axis, as new parts or as more faces in the same part.',
       symmetrizePart: 'Rebuilds a Hull or Mesh part from one half and its mirror image, or mirrors it into a new part on the other side.',
       filletParts: 'Rounds the join where two Hull or Mesh parts meet. The active part keeps the result, and the other is deleted.',
+      conformToSurface: 'Wraps a Hull or Mesh part, or its selected faces, onto the surface of another part.',
       smoothParts: 'Shades the selected Hull or Mesh parts so round shapes look round: an edge that bends by the crease angle or less looks smooth, a sharper one stays sharp.',
     } satisfies Record<HullToolOp, string>,
     /** A line a tool's panel always shows: what its edit changes and what it doesn't keep. */
@@ -5937,6 +5946,7 @@ const BASE = {
       deformPart: 'Drag the marks on the axis to set where the change starts and where it is full; the ring turns the axis.',
       arrayPart: 'Drag the arrow to set where the next copy goes, or choose Radial to copy around an axis.',
       filletParts: 'Select the part to join, then Shift+click the part to keep; it takes the result.',
+      conformToSurface: 'Select the target surface, then Shift+click the part to conform.',
     } satisfies Partial<Record<HullToolOp, string>>,
     /** Slice's plane row: draw the plane as a line across the view. */
     drawLine: 'Draw Line',
@@ -6028,7 +6038,19 @@ const BASE = {
       'deformPart.deform.bend.toward': 'Bend direction',
       'arrayPart.opts': 'Copy placement',
       'filletParts.opts.paint': 'Paint source',
+      'filletParts.opts.radius#0': 'Fixed',
+      'filletParts.opts.radius#1': 'Largest',
+      'subdivideParts.opts.creases.weight': 'Crease weight',
+      'conformToSurface.part': 'Part',
+      'conformToSurface.target': 'Target surface',
+      'conformToSurface.opts.faces': 'Faces',
+      'conformToSurface.opts.offset': 'Surface offset',
+      'conformToSurface.opts.thickness': 'Thickness',
+      'conformToSurface.opts.direction': 'Projection direction',
+      'conformToSurface.opts.maxDistance': 'Distance limit',
     } as Readonly<Record<string, string>>,
+    creaseWeight: 'Crease weight',
+    creaseWeightTip: 'From 0 (smooth) to 1 (sharp).',
     /** A choice between forms with no better name: the field's label and the form's number. */
     formNumber: (label: string, n: number) => `${label} ${Number(n)}`,
     /** A true-or-false form. */
@@ -6108,6 +6130,9 @@ const BASE = {
       noSecond: 'Select a second Hull or Mesh part where it joins the first.',
       seconds: (n: number) => `${Number(n)} other parts are selected; keep the one that joins the first.`,
       secondIsFirst: "That's the first part; select the part it joins.",
+      noTarget: 'Select a target Hull or Mesh surface to conform onto.',
+      targets: (n: number) => `${Number(n)} other parts are selected; keep one target surface.`,
+      targetIsPart: "That's the part being conformed; select another part as the target surface.",
     },
     /** An axis row turned off the world axes: the way it runs ('0.71, 0, 0.71'). */
     axisAlong: (dir: string) => `Along ${dir}`,
@@ -6301,20 +6326,23 @@ const BASE = {
       /** What Snap over the view names while rooms snap: "Snap: Rooms". */
       snap: 'Rooms',
       /** The buttons. A click on one lists its kinds. */
-      buttons: { room: 'Room', hallway: 'Hallway', opening: 'Opening', between: 'Stairs and Lifts', wayIn: 'Entrance' },
+      buttons: { room: 'Room', hallway: 'Hallway', opening: 'Opening', window: 'Window', between: 'Stairs and Lifts', wayIn: 'Entrance' },
       tips: {
-        room: 'New room', hallway: 'By corners, or from room to room', opening: 'In a wall, floor or ceiling',
-        between: 'Within a room or between rooms', wayIn: 'Ramps, stairs, ladders and hangar doors from outside',
+        room: 'New room', hallway: 'By corners, or from room to room', opening: 'Doors and openings in a wall, floor or ceiling',
+        window: 'Wall windows and 3D canopies',
+        between: 'Within a room or between rooms', wayIn: 'Ramps, stairs, ladders, hatches and hangar doors from outside',
       },
       kinds: {
         room: { box: 'Box', round: 'Round', dome: 'Dome', ball: 'Ball', corners: 'By Corners', model: 'From Model', hull: 'Hull Interior' },
         opening: { gap: 'Opening', door: 'Door', window: 'Window' },
+        window: { wall: 'Wall Window', canopy: 'Canopy Window' },
         between: { stairs: 'Stairs', ramp: 'Ramp', ladder: 'Ladder', lift: 'Lift' },
-        wayIn: { ramp: 'Ramp', stairs: 'Stairs', ladder: 'Ladder', open: 'Open to Space', mark: 'Placeholder' },
+        wayIn: { ramp: 'Ramp', stairs: 'Stairs', ladder: 'Ladder', hatch: 'Hatch', open: 'Open to Space', mark: 'Placeholder' },
       },
       kindTips: {
         ball: 'Walked on the inside, weightless in the middle', model: 'Uses a built or imported model', hull: 'Uses the space inside the hull',
-        gap: 'Open, no door', open: 'Open to space, no door', mark: 'Reserves the place without building it',
+        gap: 'Open, no door', wallWindow: 'Cut a window into a wall, floor or ceiling', canopyWindow: 'Turn a hull or mesh shape into a 3D window',
+        hatch: 'Hull door or hatch without a ramp or ladder', open: 'Open to space, no door', mark: 'Reserves the place without building it',
       },
       /** The doors to choose from, in this order. */
       doors: { yours: 'Your doors', library: 'Library', ship: 'This Ship', pick: 'Select in View', plain: 'Plain door', plainTip: 'Placeholder door' },
@@ -6336,7 +6364,7 @@ const BASE = {
       },
       /** Of a wall picked whole, a floor's and a ceiling's edge and a ledge's, where the pull means something of its own. */
       wholeWall: 'Move wall', floorEdge: 'Up or down: slope. Out: move wall. Double-click: add corner.', ceilingEdge: 'Up or down: height. Out: move wall. Double-click: add corner.', ledgeEdge: 'Out: depth. Down: stairs.', platformEdge: 'Up or down: height. Out: depth.',
-      area: 'Move area', line: 'Move line',
+      area: 'Move area', line: 'Move line', floorHeight: 'Floor height',
       /** At the ring round a hallway's end. */
       ring: 'Twist',
       /** What a pull makes, on the line while it is held, on the card and in the menu. */
@@ -6380,7 +6408,8 @@ const BASE = {
       /** Added while the drag began over a hull that is glass. The name in it is the button's. */
       throughHull: 'Drawing inside the hull. Turn on Solid Hull to draw on it.',
       /** The switch over the view, for rooms. */
-      bothSides: { on: 'Symmetry is on: pulls are mirrored across the ship.', off: 'Mirror pulls across the ship.' },
+      bothSides: { label: 'Mirror Rooms', on: 'Symmetry is on: pulls are mirrored across the ship.', off: 'Mirror pulls across the ship.' },
+      spaceBadge: (what: string) => `${what} · Esc`,
       needsRoomOrThings: 'Select a room, or something that stands in one, first.', alreadyGroup: (name: string) => `These rooms are the group ${name} already.`, notGroup: 'The selected rooms are in no group.', notLinked: 'The selected room has no linked copies.',
       groupTitle: 'New Group',
       /** The form that repeats rooms. The room picked is the first of them. */
@@ -6426,8 +6455,8 @@ const BASE = {
         said: (where: string) => `walkable: ${where}`,
       },
       hull: {
-        title: 'Hull overlap', whole: 'Keep room', cut: 'Cut hull', trim: 'Trim room',
-        tip: 'Keep room: leave the room whole where a hull crosses it. Cut hull: carve crossing hulls around this room. Trim room: clip room surfaces to the enclosing hull.',
+        title: 'Hull overlap', whole: 'Ignore hull', cut: 'Cut hull', trim: 'Trim room',
+        tip: 'Ignore hull: hull stays solid where it crosses this room. Cut hull: carve crossing hulls around this room. Trim room: clip this room to fit inside the hull.',
       },
       down: {
         ship: 'Ship', own: 'Room', away: 'Outward', toward: 'Inward', floor: 'Floor', none: 'None',
@@ -6451,7 +6480,7 @@ const BASE = {
       light: { bright: 'Bright', dim: 'Dim', dark: 'Dark', sunlit: 'Sunlit', baked: 'Baked light', asMade: 'Unchanged' },
       areas: (n: number) => `${n} areas`,
       uses: { nothing: 'None', many: (what: string, n: number) => (Number(n) === 1 ? what : `${what} × ${n}`), wrong: (n: number) => (Number(n) === 1 ? '1 problem' : `${n} problems`) },
-      joined: { flares: 'Separate hull size', flaresTip: 'The way out widens or narrows from the room to the hull.', hullWidth: 'Width at hull', hullHeight: 'Height at hull', doorIn: 'Add Door', doorOut: 'Remove Door', more: (n: number) => (Number(n) === 1 ? '1 connection' : `${n} connections`), apart: (n: number) => (Number(n) === 1 ? '1 came apart' : `${n} came apart`), linked: (n: number) => (Number(n) === 1 ? 'Has 1 linked copy' : `Has ${n} linked copies`), linkedTo: 'Linked rooms', linkedTip: 'What you change in one of them changes in the others too.', linkedMore: (n: number) => `and ${n} more`, unlink: 'Unlink', unlinkTip: 'This room no longer follows the others, and they no longer follow it.' },
+      joined: { flares: 'Separate hull size', flaresTip: 'The way out widens or narrows from the room to the hull.', hullWidth: 'Width at hull', hullHeight: 'Height at hull', opacity: 'Opacity', editShape: 'Edit Shape', editShapeTip: 'Reshape this window in edit mode (Tab).', labelOpacity: 'Set window opacity', doorIn: 'Add Door', doorOut: 'Remove Door', more: (n: number) => (Number(n) === 1 ? '1 connection' : `${n} connections`), apart: (n: number) => (Number(n) === 1 ? '1 came apart' : `${n} came apart`), linked: (n: number) => (Number(n) === 1 ? 'Has 1 linked copy' : `Has ${n} linked copies`), linkedTo: 'Linked rooms', linkedTip: 'What you change in one of them changes in the others too.', linkedMore: (n: number) => `and ${n} more`, unlink: 'Unlink', unlinkTip: 'This room no longer follows the others, and they no longer follow it.' },
       who: {
         title: 'Used by', everyone: 'Crew and players', players: 'Players only', nobody: 'Scenery',
         /** Under the choice: what it does in the game. */
@@ -6511,7 +6540,9 @@ const BASE = {
     },
     ship: {
       title: 'Interior summary', rooms: 'Rooms', corridors: 'Hallways', problems: 'Rooms with problems',
-      noHull: 'No hull yet. Build hulls on Model, or add consoles and parts in Furnish.',
+      noHull: 'No hull yet. Wrap a hull around your rooms, or build one on Model.',
+      wrapHull: 'Wrap Hull',
+      wrapHullTip: 'Create an editable hull form wrapped around all rooms.',
       toModel: 'Build Hull in Model',
       toModelTip: 'Switch to the Model tab to create hulls and exterior shapes.',
       toFurnish: 'Furnish Rooms',
@@ -6622,6 +6653,10 @@ const BASE = {
       sight: 'Blocks sight', sightTip: "Modeled walls don't stop sight or shots in the game.",
       place: 'Position', placeTip: 'Where the room stands in the ship: across, along and up, at the point its outline was drawn from. What is joined to it follows.', hullPlace: "This room is the hull's own inside, so it stays where the hull is.",
       floorHeight: 'Floor height', floorHeightTip: 'Floor elevation without moving the ceiling.',
+      noFlatFloor: 'No flat floor area found to move. Use Edit Shape to adjust sloped floors.',
+      editShape: 'Edit Shape', editShapeTip: 'Edit this room in 3D edit mode (Tab).',
+      wrapHull: 'Wrap Hull', wrapHullTip: 'Create an editable hull form wrapped around the selected rooms.',
+      moreActions: 'More…', moreActionsTip: 'Duplicate, flip, cut out, or repeat rooms.',
       storage: 'Storage', storageTip: 'The storage people reach from this room.',
       storageNames: { Inaccessible: 'None', Armory: 'Armory', Bar: 'Bar', Feeder: 'Feeder', 'Fuel Coupling': 'Fuel coupling', 'Vehicle Bay': 'Vehicle bay', Hold: 'Hold', Pantry: 'Pantry', Pharmacy: 'Pharmacy', Wardrobe: 'Wardrobe' },
       note: 'Note', noteTip: 'What the room is meant to be. Only people and Claude read it.', notePlaceholder: 'What this room is meant to be',
@@ -6814,6 +6849,7 @@ const BASE = {
       },
       door: 'Door', plainDoor: 'Plain', doorProp: 'Door prop', pickedDoor: 'Selected part', pickedTip: 'Click a door that is in the ship already, or the parts that should become one.',
       window: 'Window', wallWindow: 'On wall', fromShape: 'From shape', fromShapeTip: '3D window from a hull or mesh', needsShape: 'Select a hull or mesh part.', useWindow: 'Make Window',
+      canopyOpacity: 'Opacity', canopyCutHull: 'Cut hull', canopyKeepSource: 'Keep original', canopyRoom: 'Room', canopyRoomNone: 'None',
       needsPicked: 'Click a door, or the parts of its leaf, first.', useIt: 'Use as Door', prop: 'Prop', noDoorProps: 'The prop library has no doors in it.',
       shape: 'Shape', shapes: { square: 'Straight', arched: 'Rounded top', round: 'Round' },
       width: 'Width', height: 'Height', lineUp: 'Align doors', lineUpTip: 'Moves a new door a little so that it is in line with another door of the room. Crew take fewer turns between doors in line.',
@@ -6863,8 +6899,26 @@ const BASE = {
       oneWait: "All of a ship's lifts share one wait of 10 seconds between moves, so a second lift for crew moves them no faster.", noShaft: 'The car steps from stop to stop, so it needs no shaft.', remove: 'Remove Lift', nowhere: 'A stop stands at a wall. Point at a wall of a room, or at the floor beside it.',
       label: { add: 'Add lift', stops: 'Change lift stops', name: 'Rename lift stop', size: 'Resize lift car', crew: 'Set lift crew access', move: 'Move lift stop', remove: 'Remove lift' },
     },
+    windowCard: {
+      title: 'Window',
+      editShape: 'Edit Shape',
+      editShapeTip: 'Reshape this window in edit mode (Tab).',
+      opacity: 'Opacity',
+      room: 'Room',
+      noRoom: 'None',
+      cutHull: 'Cut hull',
+      cutHullTip: 'Carve crossing hulls around this window.',
+      cutsHull: 'Cuts crossing hulls',
+      makeWindow: 'Make Window',
+      makeWindowTip: 'Turn this hull or mesh part into a 3D window.',
+      label: { opacity: 'Set window opacity', room: 'Set window room', cutHull: 'Set window hull cut' },
+    },
     entrance: {
-      prompt: 'Click the hull where the entrance goes.', width: 'Width', height: 'Height', drop: (h: string) => `${h} down to the ground when landed.`, level: 'At the ground when landed.', noGear: "The ship has no landing gear and no hull to stand on yet, so the ground isn't known.", blocked: 'Something is in the way down.',
+      prompt: 'Click a hull wall, belly or roof where the entrance goes.',
+      surface: 'Surface',
+      surfaces: { auto: 'Auto', wall: 'Wall', hatch: 'Floor / Ceiling' },
+      hatchNoRamp: 'Ramps and stairs need a vertical wall. Use Ladder or Hatch here.',
+      width: 'Width', height: 'Height', drop: (h: string) => `${h} down to the ground when landed.`, level: 'At the ground when landed.', noGear: "The ship has no landing gear and no hull to stand on yet, so the ground isn't known.", blocked: 'Something is in the way down.',
       into: (room: string) => `Into ${room}`, noRoom: 'No room is behind it yet', tooFar: (room: string) => `${room} is too far behind the hull here. Move the room closer, or drag its wall toward the hull.`, needsRoom: 'No room is close enough behind this mark. Make or move one, then mark the entrance again.', noHull: 'Point at the hull.', marked: (n: number) => `Placeholder ${n}`,
       build: 'Build', unmark: 'Remove Placeholder', remove: 'Remove', down: 'Ground access', by: { none: 'None', ladder: 'Ladder', ramp: 'Ramp', stairs: 'Stairs' }, wayWidth: 'Width', withGear: 'Landing gear down only', hangar: 'Hangar door', hangarTip: 'Ships can open it by remote, from inside and from outside.', vehicles: 'Vehicle access',
       reaches: (by: string) => `The ${by} reaches the ground.`, short: (by: string) => `The ${by} doesn't reach the ground.`, noWay: 'No way down is built.',

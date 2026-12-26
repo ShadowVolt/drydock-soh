@@ -251,17 +251,21 @@ function inWall(on: InteriorOn, a: InteriorAsks['doorway']['ask'], hit: Extract<
   const edges = first ? edgesOf(on, first) : [];
   const near = nearEdge(edges, hit.at, up);
 
+  const surface = a.surface ?? 'auto';
   let at: api.Mat4 | null = null;
   let hatch = false;
   let edge: NearEdge | null = near;
   if (Math.abs(dot(n, up)) > FLAT) {
     // On a floor or a ceiling: the wall by it, or a hatch in it.
-    if (first && near && near.off <= a.reachFt) {
+    const canHatch = surface !== 'wall' && a.of !== 'corridor' && a.of !== 'lift';
+    const canWall = surface !== 'hatch';
+    const wallReach = canHatch && surface === 'auto' ? Math.min(a.reachFt, 0.5) : a.reachFt;
+    if (canWall && first && near && near.off <= wallReach) {
       const foot = atEdge(on, first, near, up, hit.at);
       at = foot && ontoWall(on, foot, a.outline.map((c) => ({ ...c, at: [c.at[0], c.at[1] - box.min[1]] as api.Vec2 })));
     }
     // A window there is a skylight, or one looks down through it.
-    if (!at && a.of !== 'corridor' && a.of !== 'lift') {
+    if (!at && canHatch) {
       hatch = true;
       edge = null;
       const y = squareTo(first ? col(recordOf(on, first)?.frame ?? facing([0, 0, 1], [0, 1, 0], hit.at), 1) : [0, 1, 0], inward) ?? anyAcross(inward);
@@ -269,6 +273,7 @@ function inWall(on: InteriorOn, a: InteriorAsks['doorway']['ask'], hit: Extract<
     }
     if (!at) return null;
   } else {
+    if (surface === 'hatch') return null;
     // A door stands upright in a wall that leans; a window lies in it.
     const z = a.of === 'window' ? inward : squareTo(inward, up)!;
     const y = squareTo(up, z) ?? up;

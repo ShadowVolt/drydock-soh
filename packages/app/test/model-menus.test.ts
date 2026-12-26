@@ -414,15 +414,15 @@ describe('model menus', () => {
     expect(hull).toMatchObject({ kind: 'hullTools', mode: 'object', label: TEXT.menu.tools, enabled: true });
     const tools = (e: unknown): string[] => (e as { tools: readonly { action: string; label: string }[] }).tools.map((t) => t.label);
     const H = TEXT.hullTools;
-    expect(tools(hull)).toEqual([H.subdivideParts, H.slicePart, H.cutPart, H.addPlates, H.bridge, H.decimateParts, H.shellPart, H.deformPart, H.arrayPart, H.symmetrizePart, H.filletParts]);
-    // The Mesh menu lists the edit-mode tools and those of both modes (Slice, Bridge), after a separator
+    expect(tools(hull)).toEqual([H.subdivideParts, H.slicePart, H.cutPart, H.addPlates, H.bridge, H.decimateParts, H.shellPart, H.deformPart, H.arrayPart, H.symmetrizePart, H.filletParts, H.conformToSurface]);
+    // The Mesh menu lists the edit-mode tools and those of both modes (Slice, Bridge, Conform to surface), after a separator
     const mesh = menuEntries({ mode: 'edit', parts: 1, picked: 1, linked: false }, KEYMAP)!.entries;
     const at = mesh.findIndex((e) => e.kind === 'hullTools');
     expect(mesh[at - 1]?.kind).toBe('separator');
-    expect(tools(mesh[at])).toEqual([H.knifeCut, H.slicePart, H.loopCut, H.pushPull, H.inset, H.bevelEdges, H.bridge]);
+    expect(tools(mesh[at])).toEqual([H.knifeCut, H.slicePart, H.loopCut, H.pushPull, H.inset, H.bevelEdges, H.bridge, H.conformToSurface]);
     // The right-click list shows each tool's key at its right, as the keys list words it; the key isn't one the list takes
     const choices = hullToolChoices((mesh[at] as { tools: Parameters<typeof hullToolChoices>[0] }).tools);
-    expect(choices.map((c) => c.key?.shown)).toEqual(['K', undefined, chordText({ code: 'KeyR', ctrl: true }), undefined, 'I', chordText({ code: 'KeyB', ctrl: true }), undefined]);
+    expect(choices.map((c) => c.key?.shown)).toEqual(['K', undefined, chordText({ code: 'KeyR', ctrl: true }), undefined, 'I', chordText({ code: 'KeyB', ctrl: true }), undefined, undefined]);
     expect(choices.every((c) => c.key?.code === undefined)).toBe(true);
   });
 

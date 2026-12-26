@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // What is drawn for the thing that is pointed at, picked and held: white for pointing (INK.hot), amber for picked (INK.shape), and on what is picked the
-// three marks there are: the arrow on a surface, white dots where something has a measure to drag, and a ring to twist by while Rotate is on. They
+// three marks there are: the arrow on a surface, distinct diamond (bend) and square (stretch) handles where something has a measure to drag, and a ring to twist by on hallway ends. They
 // stand where the thing is and never follow the pointer. The outlines of the picked rooms are drawn here too, and moved with a G, R or S that runs.
 import * as THREE from 'three';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
@@ -34,6 +34,11 @@ const ARROW_PX = 54;
 const HEAD_PX = 12;
 const RING_PX = 56;
 const LINE_PX = 2.5;
+/** Half-size in screen pixels of a bend diamond and a wall-stretch square. */
+const DIAMOND_PX = 10;
+const SQUARE_PX = 8;
+/** Core dot size inside diamond/square handles. */
+const HANDLE_CORE_PX = 5;
 /** A ring is drawn in so many stretches. */
 const ROUND = 48;
 const FACE_ALPHA = 0.16;
@@ -54,6 +59,13 @@ export function facesOf(g: Pick<api.Grab, 'held' | 'lines'>): readonly api.Vec3[
   const [foot, head] = g.lines;
   if (!foot || !head || foot.length !== head.length) return g.lines.length === 1 ? loopFaces(foot ?? []) : [];
   return foot.slice(1).flatMap((b, i) => [foot[i]!, b, head[i + 1]!, foot[i]!, head[i + 1]!, head[i]!]);
+}
+
+/** Visual shape and color for a dot mark: gold diamond for bend (`middle`), cyan square for wall `stretch`, and `INK.hot` on hover. */
+export function dotStyle(m: Pick<Mark, 'grab' | 'end'>, hot: boolean): { readonly shape: 'diamond' | 'square' | 'dot'; readonly color: number } {
+  const shape = m.grab.held === 'middle' ? 'diamond' : m.end !== undefined || m.grab.held === 'stretch' ? 'square' : 'dot';
+  const base = shape === 'diamond' ? INK.bend : shape === 'square' ? INK.stretch : INK.grip;
+  return { shape, color: hot ? INK.hot : base };
 }
 
 /** Lines wide enough to be seen, and a see-through surface, in one color. */
@@ -109,7 +121,7 @@ export class Marks implements InteriorDrawing {
 
   constructor(private readonly d: InteriorDeps, private readonly held: HeldThing) {
     this.rooms = new Sketchpad(d, 'picked rooms');
-    this.dots = new Sketchpad(d, 'hand dots');
+    this.dots = new Sketchpad(d, 'hand dots', { dotPx: HANDLE_CORE_PX });
     this.lined = new Sketchpad(d, 'wall places');
     this.hot = new Highlight(d, 'pointed at', INK.hot);
     this.picked = new Highlight(d, 'picked thing', INK.shape);
@@ -139,7 +151,7 @@ export class Marks implements InteriorDrawing {
     let best: Mark | null = null;
     let far = SNAP_PX;
     for (const m of this.list) {
-      const parts = m.kind === 'dot' ? [[m.at, m.at] as const] : (m.kind === 'arrow' ? [this.arrow(m)[0]!] : [this.ring(m)]).flatMap((l) => l.slice(1).map((p, i) => [l[i]!, p] as const));
+      const parts = m.kind === 'dot' ? [[m.at, m.at] as const] : (m.kind === 'arrow' ? this.arrow(m) : [this.ring(m)]).flatMap((l) => l.slice(1).map((p, i) => [l[i]!, p] as const));
       const off = Math.min(...parts.map(([a, b]) => near(a, b)));
       // A dot wins over the line it stands on.
       if (off < far || (off <= SNAP_PX && m.kind === 'dot' && best?.kind !== 'dot')) [best, far] = [m, off];
@@ -173,8 +185,8 @@ export class Marks implements InteriorDrawing {
     if (this.quiet || held.holding || held.carried || room === undefined || more !== undefined) return [];
     const out: Mark[] = [];
     const g = held.picked;
-    if (g && !(g.held === 'end' && this.turning)) {
-      if (ARROWS.has(g.held) && !(g.held === 'floor' && recordOf(d, room)?.seen.kind === 'hull')) {
+    if (g) {
+      if (!(g.held === 'end' && this.turning) && ARROWS.has(g.held) && !(g.held === 'floor' && recordOf(d, room)?.seen.kind === 'hull')) {
         out.push({ kind: 'arrow', of: g.of, grab: g.held === 'floor' ? markFloorHeight(g) : g, at: middleOf(g) });
       }
       const [foot, head] = g.lines;
@@ -184,8 +196,9 @@ export class Marks implements InteriorDrawing {
         const grab: api.Grab = { ...g, held: 'stretch' };
         out.push({ kind: 'dot', of: g.of, grab, at: at(0), end: 0 }, { kind: 'dot', of: g.of, grab, at: at(-1), end: 1 });
       }
+      // Always show the Twist ring on hallway ends so both Extend and Twist are discoverable without switching to Rotate.
+      if (g.held === 'end') out.push({ kind: 'ring', of: g.of, grab: g, at: middleOf(g) });
     }
-    if (g && g.held === 'end' && this.turning) out.push({ kind: 'ring', of: g.of, grab: g, at: middleOf(g) });
     for (const leg of this.legsOf(room)) out.push({ kind: 'dot', of: leg.of, grab: leg, at: leg.at });
     return out;
   }
@@ -236,12 +249,30 @@ export class Marks implements InteriorDrawing {
     });
   }
 
+  /** A closed diamond outline in the camera plane around `at`, sized in screen pixels. */
+  private diamond(at: api.Vec3): api.Vec3[] {
+    const v = this.d.ctx.view.viewport;
+    const r = DIAMOND_PX * v.feetPerPixelAt(at);
+    const { right, up } = v.basis();
+    const pts: api.Vec3[] = [plus(at, up, r), plus(at, right, r), plus(at, up, -r), plus(at, right, -r)];
+    return [...pts, pts[0]!];
+  }
+  /** A closed square outline in the camera plane around `at`, sized in screen pixels. */
+  private square(at: api.Vec3): api.Vec3[] {
+    const v = this.d.ctx.view.viewport;
+    const r = SQUARE_PX * v.feetPerPixelAt(at);
+    const { right, up } = v.basis();
+    const corner = (sx: number, sy: number): api.Vec3 => plus(plus(at, right, sx * r), up, sy * r);
+    const pts: api.Vec3[] = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
+    return [...pts, pts[0]!];
+  }
+
   /** What the marks' size and place on the screen go by. */
   private key(): string {
     const v = this.d.ctx.view.viewport;
     const at = this.list[0]?.at;
-    const { toward } = v.basis();
-    return `${this.turning} ${this.quiet} ${at ? `${v.feetPerPixelAt(at).toPrecision(3)} ${toward.map((x) => x.toFixed(2)).join()}` : ''}`;
+    const { up, toward } = v.basis();
+    return `${this.turning} ${this.quiet} ${at ? `${v.feetPerPixelAt(at).toPrecision(3)} ${toward.map((x) => x.toFixed(2)).join()} ${up.map((x) => x.toFixed(2)).join()}` : ''}`;
   }
 
   private draw(): void {
@@ -257,7 +288,9 @@ export class Marks implements InteriorDrawing {
     const same = (x: Mark): boolean => this.lit !== null && x.kind === this.lit.kind && x.of === this.lit.of && x.end === this.lit.end;
     const shapes = this.list.filter((x) => x.kind !== 'dot').map((x) => ({ lines: x.kind === 'arrow' ? this.arrow(x) : [this.ring(x)], hot: same(x) }));
     this.arrows.show(shapes.filter((x) => !x.hot).flatMap((x) => x.lines), []);
-    this.dots.dots(this.list.filter((x) => x.kind === 'dot').map((x): Dot => ({ at: x.at, color: same(x) ? INK.shape : INK.hot })));
+    const dotMarks = this.list.filter((x) => x.kind === 'dot').map((x) => ({ m: x, ...dotStyle(x, same(x)) }));
+    this.dots.dots(dotMarks.map((x): Dot => ({ at: x.m.at, color: x.color })));
+    this.dots.lines(dotMarks.flatMap((x): Stroke[] => (x.shape === 'diamond' ? [{ points: this.diamond(x.m.at), color: x.color }] : x.shape === 'square' ? [{ points: this.square(x.m.at), color: x.color }] : [])));
 
     const g = held.picked;
     const shown = g !== null && !held.holding && !m && !this.quiet;

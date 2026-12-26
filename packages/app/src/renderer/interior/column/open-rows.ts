@@ -2,7 +2,7 @@
 // Which rows of the card are open: kept while the window is, and the same for every room. In a file of its own, so that whoever leads to a row needs nothing of the card.
 import type { CardRowId } from './card-row';
 
-const opened = new Set<CardRowId>();
+const opened = new Set<CardRowId>(['what']);
 let standing: ((id: CardRowId) => void) | null = null;
 
 /** Opens a row of the card and brings it into sight: for whoever leads there from elsewhere. */
