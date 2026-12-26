@@ -4,12 +4,12 @@
 // a line between them, unless Line up doors is off; a door out of line is never called a problem.
 import * as api from '@drydock-soh/core/api';
 import { FittedSizes } from './players';
-import { roomRefOf, type Doorway } from '../../shared/interior-protocol';
+import { isFound, roomRefOf, type Doorway } from '../../shared/interior-protocol';
 import { col, dot, facing, outlineOf, toward, type OutlineShape } from '../../shared/joint-math';
 import { TEXT } from '../../shared/text';
 import { makeLibrary, readPropLibrary } from '../props/prop-panel';
 import { partRows } from '../view/part-rows';
-import { reportRefusal } from '../workspaces';
+import { commitEditsOrReport, reportRefusal } from '../workspaces';
 import type { InteriorDeps, Mods, Px } from './deps';
 import { allow, button, Choice, form, lengthField, Lines, Select, shown, Switch, type Tone } from './joint-form';
 import { JointMarks } from './joint-marks';
@@ -22,6 +22,7 @@ import { doorwayLines, doorwayMarks, roomsAt, sentence, WallAim } from './wall-a
 export type LinkKind = api.RoomLinkSpec['kind'];
 /** What a door is made of: a plain one, a prop of the project's library or of Drydock's own, or parts that are in the ship. */
 type DoorOf = 'plain' | 'yours' | 'library' | 'picked';
+type WindowOf = 'wall' | 'picked';
 type Shelved = Extract<DoorOf, 'yours' | 'library'>;
 /** A door by its source, and in a library by its key. */
 export interface DoorChoice {
@@ -108,6 +109,7 @@ export class LinkTool implements InteriorTool {
     this.changed();
   });
   private readonly doors = new Choice<DoorOf>(T.door, [['yours', T.doorProp], ['library', TEXT.interior.shelf.doors.library], ['picked', T.pickedDoor], ['plain', T.plainDoor]], (k) => void this.chooseDoor(k), T.pickedTip);
+  private readonly windows = new Choice<WindowOf>(T.window, [['wall', T.wallWindow], ['picked', T.fromShape]], (k) => this.chooseWindow(k), T.fromShapeTip);
   private readonly prop = new Select(T.prop, (key) => {
     this.propKey = key;
     this.tellDoor();
@@ -119,8 +121,10 @@ export class LinkTool implements InteriorTool {
     this.changed();
   }, T.lineUpTip);
   private readonly use = button(T.useIt, () => void this.make(this.aim.now), 'primary');
+  private readonly useWindow = button(T.useWindow, () => void this.makeWindowFromPicked(), 'primary');
   private readonly offPicked: () => void;
   private doorOf: DoorOf = 'plain';
+  private windowOf: WindowOf = 'wall';
   private props: DoorProps | null = null;
   private propKey = '';
   private why: string | null = null;
@@ -144,12 +148,21 @@ export class LinkTool implements InteriorTool {
     this.marks = new JointMarks(d);
     this.aim = new WallAim(d, { kind, outline: () => this.outline(), lineUp: () => kind !== 'window' && lineUp, got: (w, why) => this.got(w, why) });
     const door = kind === 'door';
-    this.panel = form(...(door ? [this.doors, this.prop] : []), this.shapes, this.width, this.height, ...(kind === 'window' ? [] : [this.line]), ...(door ? [this.use] : []), this.lines);
+    const win = kind === 'window';
+    this.panel = form(...(door ? [this.doors, this.prop] : []), ...(win ? [this.windows] : []), this.shapes, this.width, this.height, ...(win ? [] : [this.line]), ...(door ? [this.use] : []), ...(win ? [this.useWindow] : []), this.lines);
     this.offPicked = d.ctx.selection.onChange(() => {
       if (this.doorOf === 'picked') this.lookAtPicked();
+      else if (this.windowPicked) this.show();
     });
     if (this.doorOf === 'picked') this.lookAtPicked();
     this.show();
+  }
+
+  private get windowPicked(): boolean {
+    return this.kind === 'window' && this.windowOf === 'picked';
+  }
+  private get pickingPart(): boolean {
+    return this.doorOf === 'picked' || this.windowPicked;
   }
 
   /** Opened with a door chosen: one of a library that is gone meanwhile is a plain one. */
@@ -184,25 +197,30 @@ export class LinkTool implements InteriorTool {
   }
 
   prompt(): string {
-    return this.doorOf === 'picked' ? T.prompt.picked : T.prompt[this.kind];
+    return this.windowPicked ? T.prompt.windowPicked : this.doorOf === 'picked' ? T.prompt.picked : T.prompt[this.kind];
   }
   hover(px: Px): void {
-    if (this.doorOf !== 'picked') this.aim.hover(px);
+    if (!this.pickingPart) this.aim.hover(px);
   }
   follows(): boolean {
-    return this.doorOf !== 'picked';
+    return !this.pickingPart;
   }
   click(px: Px, _mods: Mods): boolean {
-    // The door is chosen by picking parts: the click is the view's own.
-    if (this.doorOf === 'picked') return false;
+    // The door or 3D canopy window is chosen by picking parts: the click is the view's own.
+    if (this.pickingPart) return false;
     if (!this.busy) void this.clicked(px);
     return true;
   }
   picks(): boolean {
-    return this.doorOf === 'picked';
+    return this.pickingPart;
   }
   key(e: KeyboardEvent): boolean {
-    if (this.doorOf !== 'picked' || (e.code !== 'Enter' && e.code !== 'NumpadEnter')) return false;
+    if (!this.pickingPart || (e.code !== 'Enter' && e.code !== 'NumpadEnter')) return false;
+    if (this.windowPicked) {
+      if (this.useWindow.disabled) this.d.ctx.status(this.useWindow.title, 'problem');
+      else void this.makeWindowFromPicked();
+      return true;
+    }
     if (this.use.disabled) this.d.ctx.status(this.use.title, 'problem');
     else void this.make(this.aim.now);
     return true;
@@ -210,7 +228,7 @@ export class LinkTool implements InteriorTool {
   update(what: ReadonlySet<InteriorChange>): void {
     if (what.has('design')) {
       if (this.doorOf === 'picked') this.lookAtPicked();
-      else this.aim.again();
+      else if (!this.windowPicked) this.aim.again();
     }
     if (what.has('floor')) this.aim.clear();
     this.show();
@@ -262,7 +280,62 @@ export class LinkTool implements InteriorTool {
     else this.aim.clear();
   }
 
+  private chooseWindow(k: WindowOf): void {
+    this.windowOf = k;
+    this.said = [];
+    this.why = null;
+    this.aim.clear();
+    this.marks.set([]);
+    this.show();
+    this.d.ctx.status(this.prompt());
+  }
+  private pickedShape(): number | null {
+    const ids = this.d.ctx.selection.ids;
+    if (ids.length !== 1) return null;
+    const part = api.getPart(this.d.host().design, ids[0]!);
+    return part && (part.type === api.PART_TYPES.Hull || part.type === api.PART_TYPES.Mesh) ? ids[0]! : null;
+  }
+  private async makeWindowFromPicked(): Promise<void> {
+    const part = this.pickedShape();
+    if (part === null) return void this.d.ctx.status(T.needsShape, 'problem');
+    const active = this.d.state.activeRoom;
+    const room = active !== null && !isFound(active) ? roomRefOf(active) : undefined;
+    const notes: string[] = [];
+    await commitEditsOrReport(
+      this.d.host(),
+      T.label.add.canopy,
+      () => [api.makeWindowFromPart(part, { ...(room !== undefined ? { room } : {}), cutHull: true })],
+      this.d.ctx.status,
+      (ns) => {
+        notes.push(...ns);
+        return ns.join(' ') || null;
+      },
+    );
+    if (this.over) return;
+    this.said = notes;
+    this.show();
+  }
+
   private show(): void {
+    if (this.kind === 'window') {
+      this.windows.show(this.windowOf);
+      const wall = this.windowOf === 'wall';
+      this.shapes.show(shape[this.kind]);
+      shown(this.shapes, wall);
+      this.width.show(size[this.kind][0]);
+      this.height.show(size[this.kind][1]);
+      shown(this.width, wall);
+      shown(this.height, wall);
+      shown(this.useWindow, !wall);
+      if (!wall) {
+        const picked = this.pickedShape();
+        allow(this.useWindow, picked !== null ? true : T.needsShape);
+        const lines: [string, Tone][] = this.said.map((s) => [s, 'plain']);
+        if (picked === null && !this.said.length) lines.push([T.needsShape, 'plain']);
+        this.lines.show(lines);
+        return;
+      }
+    }
     const own = this.doorOf === 'plain';
     this.doors.show(this.doorOf);
     this.shapes.show(shape[this.kind]);

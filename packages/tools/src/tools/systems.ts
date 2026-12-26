@@ -3,9 +3,9 @@
 // the volumes by the game designer's rule, and the six design-level modules. Results are short text in the game's units,
 // with the quality stated.
 import {
-  allocatedTotal, allocations, applyEdit, checkDelta, crewRoles, DESIGN_MODULE_SLOTS, hullVolume, moduleInfo, modulesFor, partModule, partReference, qualityGap, qualityOf,
+  allocatedTotal, allocations, applyEdit, checkDelta, crewRoles, DESIGN_MODULE_SLOTS, hullVolume, moduleInfo, modulesFor, modulesForSystem, partModule, partReference, qualityGap, qualityOf,
   REPORT_SECTIONS, reportLines, setModule, setPartModule, setQuality, setVolumes, shipReport, systemChecks,
-  type CrewJob, type CrewRoles, type Design, type DesignModuleSlot, type PartModule, type Problem, type ReportLine, type ReportSection, type VolumeKey,
+  type CrewJob, type CrewRoles, type Design, type DesignModuleSlot, type ModuleInfo, type ModuleSystemName, type PartModule, type Problem, type ReportLine, type ReportSection, type VolumeKey,
 } from '@drydock-soh/core/api';
 import { basename, dirname, join } from 'node:path';
 import { finalizeCopy, saveDesign, volumeSuggestions, type FinalizeResult, type HullSuggestion } from '@drydock-soh/core/api';
@@ -201,7 +201,32 @@ function fitted(d: Design, slot: DesignModuleSlot): number | null {
   return { cnc: r.cncModule, hull: r.hull.module, lifeSupport: r.lifeSupport.module, maneuverDrive: r.maneuverDrive.module, powerPlant: r.powerPlant.module, capacitor: r.capacitor.module }[slot];
 }
 
-const LIST_FIELDS = { slot: SLOT_FIELD, part: PART_FIELD } as const;
+const SYSTEM_CATEGORIES = ['shield', 'ftl', 'weapon', 'weaponBay', 'turret', 'transporter', 'sensor', 'medic'] as const;
+const ALL_MODULE_SYSTEMS: readonly ModuleSystemName[] = [...DESIGN_MODULE_SLOTS, ...SYSTEM_CATEGORIES];
+const LIST_SLOT_FIELD = {
+  type: 'string',
+  description: `a design-level slot (${DESIGN_MODULE_SLOTS.join(', ')}) or station/turret system category (${SYSTEM_CATEGORIES.join(', ')})`,
+} as const;
+const LIST_FIELDS = { slot: LIST_SLOT_FIELD, part: PART_FIELD } as const;
+
+/** One catalog module as a line, without needing an open design. */
+function catalogModuleLine(m: ModuleInfo): string {
+  const details: string[] = [];
+  if (m.ftl) details.push(`${m.ftl.kind}, max ${m.ftl.max}`);
+  if (m.hull) details.push(`absorb ${m.hull.absorb}, block ${m.hull.block}, hits x${m.hull.hitFactor}`);
+  if (m.scales.length) details.push(`scales with ${m.scales.join(', ')}`);
+  if (m.rules.length) details.push(m.rules.join(', '));
+  return `- ${m.name} (${m.cid})${details.length ? `: ${details.join('; ')}` : ''}.`;
+}
+
+/** Validates a slot or station/turret system category for list_modules. */
+function moduleSystemOf(slot: string | undefined): ModuleSystemName {
+  if (slot === undefined) throw new ToolRefused(`list_modules: slot or part is needed; slot is one of ${ALL_MODULE_SYSTEMS.join(', ')}`);
+  if (!(ALL_MODULE_SYSTEMS as readonly string[]).includes(slot)) {
+    throw new ToolRefused(`list_modules: there is no slot or system ${JSON.stringify(slot)}; choose one of ${ALL_MODULE_SYSTEMS.join(', ')}`);
+  }
+  return slot as ModuleSystemName;
+}
 
 /** The part's module and what fits it, or a refusal in setPartModule's own words (a part with none to pick, an old turret, a part that isn't there). */
 function partModuleOf(tool: string, d: Design, id: number): PartModule {
@@ -261,35 +286,47 @@ function listPartModules(d: Design, id: number, q: number): ToolResult {
 const listModulesTool: ToolDef = {
   name: 'list_modules',
   description:
-    "Lists the modules that fit one of the ship's six design-level slots (cnc, hull, lifeSupport, maneuverDrive, powerPlant, capacitor), or with part a station, console or turret: each one's name and id, which is fitted, and the report lines that would change with it fitted, at the design's chosen quality. Changes nothing.",
+    'Lists the modules for a design-level slot (cnc, hull, lifeSupport, maneuverDrive, powerPlant, capacitor) or station/turret system category (shield, ftl, weapon, weaponBay, turret, transporter, sensor, medic), or with part the modules fitting a station, console or turret. ' +
+    "Catalog lookups by slot work without an open design; with an open design and a design slot or part, shows which module is fitted and the report lines that would change at the design's chosen quality. Changes nothing.",
   more:
-    "part is an engineer, fire control, medic, sensor, shield or transporter station or console, or a turret. The modules are those of Drydock's catalog of the game's.",
+    "slot accepts all six design slots and station/turret categories (shield, ftl, weapon, weaponBay, turret, transporter, sensor, medic) without needing an open design or part id. part requires an open design and names an engineer, fire control, medic, sensor, shield or transporter station or console, or a turret. The modules come from Drydock's game catalog.",
   inputSchema: objectSchema(LIST_FIELDS),
   async handler(s, input): Promise<ToolResult> {
     const { slot: given, part } = readInput('list_modules', LIST_FIELDS, input);
     if (part !== undefined && given !== undefined) throw new ToolRefused('list_modules: give a slot or a part, not both');
-    const d = s.requireDoc('list_modules').design;
-    const q = qualityFor(s, undefined);
-    if (part !== undefined) return listPartModules(d, part, q);
-    const slot = slotOf('list_modules', given);
-    const now = fitted(d, slot);
-    const lines = [`The ${slot} modules, at Q${q}:`];
-    for (const m of modulesFor(slot)) {
-      if (m.cid === now) {
-        lines.push(`- ${m.name} (${m.cid}): fitted now.`);
-        continue;
-      }
-      let changes: string[];
-      try {
-        changes = changedLines(d, applyEdit(d, setModule(slot, m.cid)).design, q);
-      } catch (e) {
-        lines.push(`- ${m.name} (${m.cid}): can't be fitted (${e instanceof Error ? e.message : String(e)})`);
-        continue;
-      }
-      const shown = changes.slice(0, 4);
-      lines.push(`- ${m.name} (${m.cid}): ${shown.length ? shown.join('; ') : 'the report reads the same'}${changes.length > 4 ? `; and ${changes.length - 4} more lines` : ''}.`);
+    if (part !== undefined) {
+      const d = s.requireDoc('list_modules').design;
+      const q = qualityFor(s, undefined);
+      return listPartModules(d, part, q);
     }
-    if (now !== null && !modulesFor(slot).some((m) => m.cid === now)) lines.push(`Fitted now: ${moduleInfo(now)?.name ?? `module ${now}`}, which isn't one of these.`);
+    const sys = moduleSystemOf(given);
+    const isDesignSlot = (DESIGN_MODULE_SLOTS as readonly string[]).includes(sys);
+    if (isDesignSlot && s.doc !== null) {
+      const slot = sys as DesignModuleSlot;
+      const d = s.requireDoc('list_modules').design;
+      const q = qualityFor(s, undefined);
+      const now = fitted(d, slot);
+      const lines = [`The ${slot} modules, at Q${q}:`];
+      for (const m of modulesFor(slot)) {
+        if (m.cid === now) {
+          lines.push(`- ${m.name} (${m.cid}): fitted now.`);
+          continue;
+        }
+        let changes: string[];
+        try {
+          changes = changedLines(d, applyEdit(d, setModule(slot, m.cid)).design, q);
+        } catch (e) {
+          lines.push(`- ${m.name} (${m.cid}): can't be fitted (${e instanceof Error ? e.message : String(e)})`);
+          continue;
+        }
+        const shown = changes.slice(0, 4);
+        lines.push(`- ${m.name} (${m.cid}): ${shown.length ? shown.join('; ') : 'the report reads the same'}${changes.length > 4 ? `; and ${changes.length - 4} more lines` : ''}.`);
+      }
+      if (now !== null && !modulesFor(slot).some((m) => m.cid === now)) lines.push(`Fitted now: ${moduleInfo(now)?.name ?? `module ${now}`}, which isn't one of these.`);
+      return { text: lines.join('\n') };
+    }
+    const mods = modulesForSystem(sys);
+    const lines = [`The ${sys} modules (catalog):`, ...(mods.length ? mods.map(catalogModuleLine) : ['None.'])];
     return { text: lines.join('\n') };
   },
 };

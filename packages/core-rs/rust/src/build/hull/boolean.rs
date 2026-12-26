@@ -18,7 +18,7 @@
 use crate::build::cdt::{refine, Fatten};
 use crate::build::hull::arrange::{adjacency, arrange, ekey, Arranged, EdgeKey, Piece, PieceOn};
 use crate::build::hull::bevel::cut::orient2;
-use crate::build::hull::contacts::{contacts, metric, other, Contacts, WedgeRelation};
+use crate::build::hull::contacts::{contacts_or_near_miss, metric, other, ContactError, Contacts, NearMiss, WedgeRelation};
 use crate::build::hull::faces::{faces_of, number_by_stored};
 use crate::build::hull::fold::flat_together;
 use crate::build::hull::frames::point_text;
@@ -40,6 +40,8 @@ use crate::js::jsnum::{js_max, js_min, js_round};
 use crate::js::map::{JsMap, JsSet};
 use crate::mesh::{Mesh, MeshBuilder};
 use crate::model::commands::{patched_attr, AttrPatch};
+use crate::model::mat4::{multiply, scaling, translation};
+use crate::model::transform::transform_faces;
 use crate::planned::Makers;
 use crate::vec3::{add, add_scaled, cross, distance, dot, length, mid, same_bytes, scale, sub, Vec2, Vec3};
 use std::cmp::Ordering;
@@ -240,14 +242,161 @@ struct Ways {
     join: bool,
 }
 
-fn boolean_by(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions, Ways { by_face, join }: Ways) -> Result<BooleanResult, SohError> {
+enum BooleanAttemptError {
+    NearMiss { err: SohError, miss: NearMiss },
+    Other(SohError),
+}
+
+impl From<SohError> for BooleanAttemptError {
+    fn from(err: SohError) -> Self {
+        BooleanAttemptError::Other(err)
+    }
+}
+
+impl From<ContactError> for BooleanAttemptError {
+    fn from(err: ContactError) -> Self {
+        match err {
+            ContactError::NearMiss { err, miss } => BooleanAttemptError::NearMiss { err, miss },
+            ContactError::Other(err) => BooleanAttemptError::Other(err),
+        }
+    }
+}
+
+/// Scales `m` around its bounding-box center by `factors` (each within [0.95, 1.05]).
+fn micro_scale(m: &Arc<Mesh>, center: &Vec3, factors: &Vec3) -> Result<Arc<Mesh>, SohError> {
+    let neg = translation(&center.map(|x| -x));
+    let pos = translation(center);
+    let mat = multiply(&pos, &multiply(&scaling(factors), &neg));
+    transform_faces(m, &mat)
+}
+
+/// When a boolean hits a corner-proximity near-miss within SNAP_FT, retries with deterministic micro-snaps/nudges of the cutter so cutters do not abort over millimeter-scale vertex proximity while preserving full topology validation.
+fn boolean_by(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions, ways: Ways) -> Result<BooleanResult, SohError> {
+    let (orig_err, miss) = match boolean_once(a, b, mode, opts, ways) {
+        Ok(res) => return Ok(res),
+        Err(BooleanAttemptError::Other(e)) => return Err(e),
+        Err(BooleanAttemptError::NearMiss { err, miss }) => (err, miss),
+    };
+    const MAX_SHIFT: f64 = 2.5 * SNAP_FT;
+    let try_shift = |delta: Vec3| -> Result<BooleanResult, BooleanAttemptError> {
+        let shifted = transform_faces(b, &translation(&delta))?;
+        boolean_once(a, &shifted, mode, opts, ways)
+    };
+
+    // 1. Iterative exact micro-snap onto the near-missed corner/surface (preserves user alignment).
+    let mut total = [0.0; 3];
+    let mut cur = miss;
+    for _ in 0..4 {
+        let next = add(&total, &cur.snap);
+        if length(&cur.snap) <= 1e-12 || length(&next) > MAX_SHIFT {
+            break;
+        }
+        match try_shift(next) {
+            Ok(res) => return Ok(res),
+            Err(BooleanAttemptError::NearMiss { miss: m2, .. }) => {
+                total = next;
+                cur = m2;
+            }
+            Err(BooleanAttemptError::Other(_)) => break,
+        }
+    }
+
+    // 2. Clearance shifts along the near-miss axis (preserves coplanarity on orthogonal axes).
+    let mut tried: Vec<Vec3> = vec![total];
+    let seen = |list: &[Vec3], d: &Vec3| list.iter().any(|x| distance(x, d) <= 1e-9);
+    let snap_len = length(&miss.snap);
+    if snap_len > 1e-12 {
+        let u = scale(&miss.snap, 1.0 / snap_len);
+        let clear = js_max(0.5 * SNAP_FT, 1.25 * SNAP_FT - miss.dist);
+        for mag in [-clear, -1.6 * SNAP_FT, -2.1 * SNAP_FT, 1.6 * SNAP_FT] {
+            let delta = scale(&u, mag);
+            if seen(&tried, &delta) {
+                continue;
+            }
+            tried.push(delta);
+            match try_shift(delta) {
+                Ok(res) => return Ok(res),
+                Err(BooleanAttemptError::NearMiss { miss: m2, .. }) => {
+                    let follow = add(&delta, &m2.snap);
+                    if length(&m2.snap) > 1e-12 && length(&follow) <= MAX_SHIFT && !seen(&tried, &follow) {
+                        tried.push(follow);
+                        if let Ok(res) = try_shift(follow) {
+                            return Ok(res);
+                        }
+                    }
+                }
+                Err(BooleanAttemptError::Other(_)) => {}
+            }
+        }
+    }
+
+    // 3. Symmetric micro-scale along the offending axes around the cutter's center (handles symmetric double-sided near-misses).
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in b.shape.pos.view().iter() {
+        for k in 0..3 {
+            lo[k] = js_min(lo[k], p[k]);
+            hi[k] = js_max(hi[k], p[k]);
+        }
+    }
+    if lo[0].is_finite() {
+        let c = mid(&lo, &hi);
+        let half = [0, 1, 2].map(|k| (hi[k] - lo[k]) * 0.5);
+        for sign in [-1.0, 1.0] {
+            let mut changed = false;
+            let mut factors = [1.0; 3];
+            for k in 0..3 {
+                let off = miss.snap[k].abs();
+                if off > FUZZ && half[k] > 4.0 * SNAP_FT {
+                    let delta_k = if sign < 0.0 { off } else { 1.25 * SNAP_FT };
+                    let f = (half[k] + sign * delta_k) / half[k];
+                    if (0.95..=1.05).contains(&f) {
+                        factors[k] = f;
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                if let Ok(scaled) = micro_scale(b, &c, &factors) {
+                    if let Ok(res) = boolean_once(a, &scaled, mode, opts, ways) {
+                        return Ok(res);
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Deterministic tiny axis and 3D micro-epsilon nudges for oblique edge-edge near-misses.
+    let e = 1.25 * SNAP_FT;
+    for delta in [
+        [e, 0.0, 0.0],
+        [-e, 0.0, 0.0],
+        [0.0, e, 0.0],
+        [0.0, -e, 0.0],
+        [0.0, 0.0, e],
+        [0.0, 0.0, -e],
+        [e, 0.7 * e, 0.5 * e],
+        [-e, -0.7 * e, -0.5 * e],
+    ] {
+        if seen(&tried, &delta) {
+            continue;
+        }
+        tried.push(delta);
+        if let Ok(res) = try_shift(delta) {
+            return Ok(res);
+        }
+    }
+
+    Err(orig_err)
+}
+
+fn boolean_once(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions, Ways { by_face, join }: Ways) -> Result<BooleanResult, BooleanAttemptError> {
     let what = opts.what.as_deref().unwrap_or("can't cut the shapes");
-    let refuse = |text: String| Err(SohError::new(format!("{what}: {text}")));
+    let refuse = |text: String| Err(BooleanAttemptError::Other(SohError::new(format!("{what}: {text}"))));
     let patch = match &opts.new_faces {
         Some(BooleanOptionsNewFaces::FromCut { from_cut }) => Some(from_cut),
         _ => None,
     };
-    let c = contacts(a, b, what)?;
+    let c = contacts_or_near_miss(a, b, what)?;
     if mode == BooleanMode::Difference {
         thin_floor(a, b, &c, what)?;
     }
@@ -416,7 +565,7 @@ fn boolean_by(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOpt
     // Those too thin to keep as they are, judged once the faces are made.
     let (thin_kept, mut thinner) = mesh.thin_left();
     if !by_face && !thinner.is_empty() {
-        return Err(thinner.swap_remove(0).1);
+        return Err(BooleanAttemptError::Other(thinner.swap_remove(0).1));
     }
     let thinner_count = thinner.len();
     let given_thin = mesh.given_thin();
@@ -459,7 +608,7 @@ fn boolean_by(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOpt
     let faces = made.finish(Some(a));
 
     if let Some(e) = first_noted(&faces, thinner) {
-        return Err(e);
+        return Err(BooleanAttemptError::Other(e));
     }
 
     // ---- the final checks (a guard on this code: what passed the repair should pass them)
@@ -1782,5 +1931,87 @@ mod tests {
         let cutter = box_faces(&[15.0, 3.0, 3.0], &[25.0, 7.0, 7.0]);
         let cut = boolean_faces(&hull, &cutter, BooleanMode::Difference, &BooleanOptions { new_faces: None, what: None }).unwrap_or_else(|e| panic!("{}", e.message));
         assert_eq!(faces_lit_behind(&cut.faces).len(), 1);
+    }
+
+    #[test]
+    fn corner_proximity_1_4mm_cut_succeeds() {
+        // 0.0046 ft ≈ 1.4 mm (< SNAP_FT = 0.01 ft): cutter flush on z=0, ending 1.4 mm short of target corner at x=10.
+        let target = block([0.0, 0.0, 0.0], [10.0, 10.0, 4.0]);
+        let cutter = block([4.0, -1.0, 0.0], [10.0 - 0.0046, 5.0, 2.0]);
+        assert!(crate::build::hull::contacts::contacts(&target, &cutter, "test").is_err(), "raw contacts should flag 1.4 mm corner proximity");
+        let cut = boolean_faces(&target, &cutter, BooleanMode::Difference, &BooleanOptions::default()).unwrap_or_else(|e| panic!("{}", e.message));
+        assert!(signed_volume(&cut.faces) > 0.0);
+        assert_eq!(face_faults(&cut.faces).open, 0.0);
+
+        // Symmetric double-sided 1.4 mm corner proximity on both port and starboard faces.
+        let sym_target = block([-5.0, 0.0, 0.0], [5.0, 10.0, 4.0]);
+        let sym_cutter = block([-5.0 + 0.0046, 3.0, 0.0], [5.0 - 0.0046, 7.0, 2.0]);
+        let sym_cut = boolean_faces(&sym_target, &sym_cutter, BooleanMode::Difference, &BooleanOptions::default()).unwrap_or_else(|e| panic!("{}", e.message));
+        assert!(signed_volume(&sym_cut.faces) > 0.0);
+        assert_eq!(face_faults(&sym_cut.faces).open, 0.0);
+    }
+
+    #[test]
+    fn cut_part_subtract_handles_notch_pocket_hole_and_deletes_cutter_by_default() {
+        use crate::build::hull::edits::{CutOptions, CutOptionsMode, CutPart, CutterSpec};
+        use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
+        use crate::companion::Companion;
+        use crate::given::TypeOrName;
+        use crate::model::commands::add_part;
+        use crate::model::edit::{Cx, Op, State};
+        use crate::model::testing::design;
+
+        let d = design(vec![]);
+        let add_hull = |d: &Arc<crate::format::design::Design>, faces: Arc<Mesh>| {
+            let p = new_part(d, &TypeOrName::Name("Hull".into()), &PartGeometry::Faces { faces }, None, &NewPartOptions::default()).unwrap();
+            let id = p.id;
+            let (d, _) = add_part(d, &p).unwrap();
+            (d, id)
+        };
+        let (d, target_id) = add_hull(&d, box_faces(&[0.0, 0.0, 0.0], &[10.0, 10.0, 4.0]));
+        let (d, notch_id) = add_hull(&d, box_faces(&[-1.0, -1.0, -1.0], &[3.0, 3.0, 5.0]));
+        let (d, pocket_id) = add_hull(&d, box_faces(&[5.0, 5.0, 2.0], &[8.0, 8.0, 5.0]));
+        let (d, hole_id) = add_hull(&d, box_faces(&[1.0, 6.0, -1.0], &[3.0, 8.0, 5.0]));
+        let (d, pocket_explicit_id) = add_hull(&d, box_faces(&[6.0, 1.0, 2.0], &[8.0, 3.0, 5.0]));
+        let s0 = State::new(d, Arc::new(Companion::default()));
+
+        // 1. Open L-corner notch with mode: subtract and keep_cutter: None (must default to deleting cutter).
+        let op_notch = CutPart {
+            id: target_id,
+            cutter: CutterSpec::Part { part: notch_id },
+            opts: CutOptions { mode: CutOptionsMode::Subtract, face_attributes: None, keep_cutter: None, merge_flat: None },
+        };
+        let d1 = op_notch.run(&s0, &mut Cx::default()).unwrap_or_else(|e| panic!("{}", e.message)).of_the_parts().0;
+        assert!(d1.parts.held(notch_id).is_none(), "subtract should delete cutter by default");
+        let s1 = State::new(d1, s0.companion().clone());
+
+        // 2. Blind pocket with mode: subtract and keep_cutter: None.
+        let op_pocket = CutPart {
+            id: target_id,
+            cutter: CutterSpec::Part { part: pocket_id },
+            opts: CutOptions { mode: CutOptionsMode::Subtract, face_attributes: None, keep_cutter: None, merge_flat: None },
+        };
+        let d2 = op_pocket.run(&s1, &mut Cx::default()).unwrap_or_else(|e| panic!("{}", e.message)).of_the_parts().0;
+        assert!(d2.parts.held(pocket_id).is_none(), "subtract pocket should delete cutter by default");
+        let s2 = State::new(d2, s1.companion().clone());
+
+        // 3. Through-hole (2 seams) with mode: subtract.
+        let op_hole = CutPart {
+            id: target_id,
+            cutter: CutterSpec::Part { part: hole_id },
+            opts: CutOptions { mode: CutOptionsMode::Subtract, face_attributes: None, keep_cutter: None, merge_flat: None },
+        };
+        let d3 = op_hole.run(&s2, &mut Cx::default()).unwrap_or_else(|e| panic!("{}", e.message)).of_the_parts().0;
+        assert!(d3.parts.held(hole_id).is_none(), "subtract hole should delete cutter by default");
+        let s3 = State::new(d3, s2.companion().clone());
+
+        // 4. Explicit keepCutter: false on pocket always deletes cutter.
+        let op_pocket_del = CutPart {
+            id: target_id,
+            cutter: CutterSpec::Part { part: pocket_explicit_id },
+            opts: CutOptions { mode: CutOptionsMode::Pocket, face_attributes: None, keep_cutter: Some(false), merge_flat: None },
+        };
+        let d4 = op_pocket_del.run(&s3, &mut Cx::default()).unwrap_or_else(|e| panic!("{}", e.message)).of_the_parts().0;
+        assert!(d4.parts.held(pocket_explicit_id).is_none(), "explicit keepCutter: false must delete cutter");
     }
 }

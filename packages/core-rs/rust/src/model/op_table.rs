@@ -316,6 +316,7 @@ pub static ROWS: &[OpRow] = &[
     // Detail tools (build/hull/DETAIL.md). The knife moves no point, so nothing follows.
     edit("slideElements", &[arg("id", Id), arg("elements", Object), arg("opts", Object)], FOLLOWS, "detail tools"),
     edit("knifeCut", &[arg("id", Id), arg("cut", Object)], PLAIN, "detail tools"),
+    edit("conformToSurface", &[arg("part", Id), arg("target", Id), opt("opts", Object)], FOLLOWS, "defiant"),
     edit("joinParts", &[arg("into", Id), arg("ids", Ids)], FOLLOWS, "4B-3"),
     edit("separateParts", &[arg("id", Id), arg("how", Object)], FOLLOWS, "4B-3"),
     edit("withSymmetry", &[arg("links", Any), arg("edits", Any)], FOLLOWS, "4B-3"),
@@ -402,6 +403,7 @@ pub static ROWS: &[OpRow] = &[
     edit("clearBakedLight", &[arg("on", Any)], PLAIN, "interior I2"),
     edit("applyDimFixes", &[arg("room", Any), arg("keys", Any)], PLAIN, "interior I2"),
     edit("removeDimFix", &[arg("room", Any), arg("key", Text)], PLAIN, "interior I2"),
+    edit("makeWindowFromPart", &[arg("part", Id), opt("opts", Object)], FOLLOWS, "canopy"),
     // Sheets (texture/sheets/SHEETS.md).
     edit("setTrimSheet", &[arg("texture", Any), arg("o", Object)], PLAIN, "sheets"),
     edit("mapToStrip", &[arg("faces", Any), arg("texture", Text), arg("strip", Text), opt("opts", Object)], PLAIN, "sheets"),
@@ -453,7 +455,7 @@ mod tests {
 
     #[test]
     fn every_op_has_one_row_and_its_name_leads_to_it() {
-        assert_eq!((ROWS.iter().filter(|r| r.side == Side::Design).count(), ROWS.iter().filter(|r| r.side == Side::Companion).count()), (233, 25));
+        assert_eq!((ROWS.iter().filter(|r| r.side == Side::Design).count(), ROWS.iter().filter(|r| r.side == Side::Companion).count()), (235, 25));
         assert!(ROWS.iter().all(|r| std::ptr::eq(find(r.name).unwrap(), r)));
         assert!(find("noSuchOp").is_none());
         assert_eq!(find("duplicatePart").unwrap().signature(), "duplicatePart(id, matrix?)");

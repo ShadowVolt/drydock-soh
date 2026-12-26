@@ -83,7 +83,7 @@ pub fn register_harness(ops: &mut Ops) {
             let what = what(a, 3)?;
             // It checks no option itself: with a radius of 0 there is no strip.
             let o = map(at(a, 2))?;
-            let opts = trim::FilletOptions { radius: float(field(o, "radius"))?, segments: opt(field(o, "segments"), float)?, paint: None };
+            let opts = trim::FilletOptions { radius: trim::FilletRadius::Fixed(float(field(o, "radius"))?), segments: opt(field(o, "segments"), float)?, paint: None };
             let r = fillet_floor(&faces(a, 0)?, &faces(a, 1)?, &opts, what)?;
             Ok(object([("union", num(r.union)), ("strip", num(r.strip))]))
         },

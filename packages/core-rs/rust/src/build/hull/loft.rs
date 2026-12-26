@@ -11,7 +11,7 @@
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
 use crate::build::clean::clean_faces;
-use crate::build::hull::frames::{axis_frames, check_frames, check_self_crossing, on_frame, path_frames, sample_through, stretch_profile, Frame};
+use crate::build::hull::frames::{axis_frames, check_self_crossing, normalize_frames, on_frame, path_frames, sample_through, stretch_profile, Frame};
 use crate::build::fresh_look::{laid_polygon, tiles_round, TILE_FT};
 use crate::build::hull::kernel::{faces_from_corners, planar_uv, Corner, Poly, Tri};
 use crate::build::hull::profiles::{js_text, match_counts, profile_of, read_profile, ProfileSpec};
@@ -715,9 +715,9 @@ fn clean_unit(a: &Vec3) -> Vec3 {
 fn build_loft(frames: &[Frame], profiles: &[Vec<Vec2>], opts: &BuildOptions, reversed: bool) -> Result<Arc<Mesh>, SohError> {
     let count = frames.len();
     let n = profiles[0].len();
-    check_frames(WHAT, frames, profiles)?;
+    let frames = normalize_frames(WHAT, frames, profiles)?;
 
-    let placed: Vec<Vec<Vec3>> = profiles.iter().zip(frames).map(|(p, f)| p.iter().map(|q| on_frame(f, q)).collect()).collect();
+    let placed: Vec<Vec<Vec3>> = profiles.iter().zip(&frames).map(|(p, f)| p.iter().map(|q| on_frame(f, q)).collect()).collect();
     let side = |ps: &[Vec3], j: usize| length(&sub(&ps[(j + 1) % n], &ps[j]));
 
     // UVs along: u by perimeter from point 0, v by the distance along the sections' centers.
@@ -731,7 +731,7 @@ fn build_loft(frames: &[Frame], profiles: &[Vec<Vec2>], opts: &BuildOptions, rev
             cum.iter().map(|c| c / cum[n]).collect()
         })
         .collect();
-    let centers: Vec<Vec3> = profiles.iter().zip(frames).map(|(p, f)| on_frame(f, &centroid2(p))).collect();
+    let centers: Vec<Vec3> = profiles.iter().zip(&frames).map(|(p, f)| on_frame(f, &centroid2(p))).collect();
     let mut run = vec![0.0];
     for s in 1..count {
         run.push(run[s - 1] + length(&sub(&centers[s], &centers[s - 1])));

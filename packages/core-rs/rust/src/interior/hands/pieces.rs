@@ -907,9 +907,72 @@ fn height(x: &Pull, turn: Option<(&Piece, usize)>) -> Plan {
     Plan::new(what, high.abs(), does())
 }
 
+/// The floor up or down without moving the ceiling: all of what is one floor with the one held.
+fn floor_height(x: &Pull) -> Plan {
+    let high = in_room(&x.room.r, &x.grab.up).map_or(0.0, |up| dot(&x.by, &up));
+    let does = || -> Result<Do, SohError> {
+        if high.abs() < 0.01 {
+            return Ok(Do::Nothing);
+        }
+        if let Some(Space::Run(run)) = x.room.space() {
+            let height = run.height - high;
+            if height < LEAST_FT {
+                return refuse(format!("the hallway would be only {} high", long(height.max(0.0))));
+            }
+            let mut next = run.clone();
+            next.start[2] += high;
+            for leg in &mut next.legs {
+                leg.to[2] += high;
+            }
+            next.height = height;
+            return Ok(Do::Run { run: next, gravity: None });
+        }
+        let pieces = drawn(x)?;
+        let of = x.grab.of.to_string();
+        let id: Text = of.split('.').next().unwrap_or_default().into();
+        let first = pieces.iter().position(|p| p.id == id).ok_or_else(|| no_such(x))?;
+        let mut going = vec![first];
+        let mut i = 0;
+        while i < going.len() {
+            let p = &pieces[going[i]];
+            for (j, q) in pieces.iter().enumerate() {
+                let one = |[a, b]: [Vec2; 2]| [a, b].iter().all(|c| (floor_at(&p.floor, c) - floor_at(&q.floor, c)).abs() < 0.05);
+                if !going.contains(&j) && (0..p.outline.len()).any(|m| (0..q.outline.len()).any(|n| shared(p, m, q, n).is_some_and(one))) {
+                    going.push(j);
+                }
+            }
+            i += 1;
+        }
+        if going.len() == pieces.len() && x.room.which == Which::Seen {
+            // SideOf::Floor's outward direction is down, so raising the floor by +high moves it by -high.
+            let by_ft = -high;
+            let moves = vec![SideMoved { room: x.room.key.clone().unwrap_or_else(|| "".into()), side: "floor".into(), by_ft }];
+            with_sides(&x.room.r, &[(&"floor".into(), by_ft)])?;
+            return Ok(Do::Walls { moves, along: vec![] });
+        }
+        let mut next = pieces.to_vec();
+        for j in going {
+            next[j].floor.z += high;
+            let now = next[j].clone();
+            for q in pieces.iter().filter(|q| q.id != now.id) {
+                let c = crate::interior::moves::inner_point(&rough_outline(&now.outline));
+                if outline_holds(&q.outline, &c) && ceiling_at(q, &c) <= floor_at(&pieces[j].floor, &c) + 0.01 && ceiling_at(q, &c) > floor_at(&now.floor, &c) - 0.1 {
+                    return refuse("a ceiling is under it there, so the floor can't go down that far");
+                }
+            }
+            next = with_piece(pieces, now).map(|_| next)?;
+        }
+        Ok(x.floors(next))
+    };
+    Plan::new(As::Height, high.abs(), does())
+}
+
 // ------------------------------------------------------------------ the whole room
 
 fn floor(x: &Pull) -> Result<Plan, SohError> {
+    if x.to.what == Some(As::Height) {
+        return Ok(floor_height(x));
+    }
     if let (Some(w @ (As::Slope | As::Tiers | As::Stairs)), Some(Space::Pieces(pieces))) = (x.to.what, x.room.space()) {
         let id = x.grab.of.to_string();
         let p = pieces.iter().find(|p| id == format!("{}.floor", p.id)).ok_or_else(|| no_such(x))?;

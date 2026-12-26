@@ -11,6 +11,7 @@ pub mod bodies;
 pub mod boolean;
 pub mod both_sides;
 pub mod bridge;
+pub mod conform;
 pub mod contacts;
 pub mod correct_uv;
 pub mod decimate;

@@ -83,6 +83,20 @@ pub fn all_plain(m: &Arc<Mesh>) -> Arc<Mesh> {
     c.finish(Some(m))
 }
 
+/// Bare faces (no texture, paint, or color theme) made Plain, leaving already-textured or painted faces as they are.
+pub fn bare_plain(m: &Arc<Mesh>) -> Arc<Mesh> {
+    // A block that can't be read is left for whoever reads it next to refuse.
+    let bare = |f: u32| decode_face_attr(m.attr(f)).is_ok_and(|a| a.tex_index.is_none() && a.paint.is_none() && a.color_theme.is_none());
+    if !(0..m.faces()).any(bare) {
+        return m.clone();
+    }
+    let on = |f: u32| decode_face_attr(m.attr(f)).map(|a| encode_face_attr(&FaceAttr { paint: Some(PLAIN), ..a })).unwrap_or_else(|_| m.attr(f).to_vec());
+    let new: Vec<Vec<u8>> = (0..m.faces()).map(|f| if bare(f) { on(f) } else { m.attr(f).to_vec() }).collect();
+    let mut c = Columns::of(m);
+    c.set_attrs(new.iter().enumerate().map(|(f, a)| (f as u32, &a[..])));
+    c.finish(Some(m))
+}
+
 /// A new Hull part's faces: those that name no texture start on the hull material. A plain one shows none, and stays off it. Not where the user put a picture in its slot.
 pub fn on_hull_material(d: &Design, m: &Arc<Mesh>) -> Arc<Mesh> {
     if d.head.header.slots[usize::from(HULL_SLOT)].image.is_some() {
@@ -372,5 +386,15 @@ mod tests {
         let picked = u16::from(PLAIN_GRAY) * 257;
         assert!(!is_plain(&FaceAttr { paint: Some(QColor { r: picked, g: picked, b: picked, ..PLAIN }), ..FaceAttr::default() }));
         assert!(!is_plain(&FaceAttr { paint: Some(QColor { a: 0x8000, ..PLAIN }), ..FaceAttr::default() }));
+    }
+
+    #[test]
+    fn bare_plain_paints_only_bare_faces() {
+        let m = box_(&[0.0; 3], &[1.0; 3]).unwrap();
+        let plain = bare_plain(&m);
+        assert!((0..plain.faces()).all(|f| is_plain(&decode_face_attr(plain.attr(f)).unwrap())));
+        // A face that already names a texture slot stays untouched.
+        let textured = with_look(&m, |_, c| m.uv.at(c), |_| Some(&[2, 1]));
+        assert!(Arc::ptr_eq(&bare_plain(&textured), &textured));
     }
 }

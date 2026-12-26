@@ -28,7 +28,7 @@ export function joinedLine(notes: readonly string[]): string | null {
 }
 
 /** The kinds of part the hull tools change (core's editable_part): a join of any other is refused. */
-const JOINABLE: ReadonlySet<string> = new Set(['Hull', 'Mesh', 'Room', 'RoomVoid', 'HullVoid', 'Barrier']);
+const JOINABLE: ReadonlySet<string> = new Set(['Hull', 'Mesh', 'Room', 'RoomVoid', 'HullVoid', 'Barrier', 'Window']);
 
 /** Those of `ids` that hold faces a join can take. */
 export function joinable(d: api.Design, ids: readonly number[]): number[] {

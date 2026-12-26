@@ -908,22 +908,34 @@ pub fn pull_body(w: &mut Work, room: &Text, grab: &Grab, to: &PullTo) -> Result<
             if grab.held == Held::Floor && matches!(to.what, None | Some(As::Move)) {
                 return move_rooms(w, &[(room.clone(), translation(&by))]);
             }
-            if let Some(other) = to.what.filter(|x| !matches!(x, As::Wall | As::Bay | As::Height)) {
-                return refuse(format!("{} is shaped by its points, so pulling a wall of it out makes the room larger there. For a {} draw one beside it, and join the two", r.name, other.name()));
-            }
-            let far = dot(&by, &unit(&grab.out));
-            if far.abs() < 1e-9 {
-                return Ok(());
-            }
-            let all = MeshElements::FaceSelector(FaceSelector::Areas { areas: vec![id] });
-            let find = |net: &Net, _: &MeshElements| if net.area(id).is_some() { Ok(Picked { areas: vec![id], ..Picked::default() }) } else { gone(&r) };
-            if to.what == Some(As::Wall) {
+            if grab.held == Held::Floor && to.what == Some(As::Height) {
+                let up = unit(&grab.up);
+                let rise = dot(&by, &up);
+                if rise.abs() < 1e-9 {
+                    return Ok(());
+                }
+                let all = MeshElements::FaceSelector(FaceSelector::Areas { areas: vec![id] });
+                let find = |net: &Net, _: &MeshElements| if net.area(id).is_some() { Ok(Picked { areas: vec![id], ..Picked::default() }) } else { gone(&r) };
                 let o = MoveOptions { clip: vec![], uv: MoveElementsOptionsUv::Keep, falloff: None };
-                run_tool(&old, &Tool::Move { elements: &all, by: &translation(&scale(&unit(&grab.out), far)), o: &o }, &find, None).map_err(what)?
+                run_tool(&old, &Tool::Move { elements: &all, by: &translation(&scale(&up, rise)), o: &o }, &find, None).map_err(what)?
             } else {
-                // Its areas face into the room, so out of it is back.
-                let region = FaceSelector::Areas { areas: vec![id] };
-                run_tool(&old, &Tool::PushPull { region: &region, o: &PushPullOptions { distance: -far, direction: None, walls: None, segment: false } }, &find, None).map_err(what)?
+                if let Some(other) = to.what.filter(|x| !matches!(x, As::Wall | As::Bay | As::Height)) {
+                    return refuse(format!("{} is shaped by its points, so pulling a wall of it out makes the room larger there. For a {} draw one beside it, and join the two", r.name, other.name()));
+                }
+                let far = dot(&by, &unit(&grab.out));
+                if far.abs() < 1e-9 {
+                    return Ok(());
+                }
+                let all = MeshElements::FaceSelector(FaceSelector::Areas { areas: vec![id] });
+                let find = |net: &Net, _: &MeshElements| if net.area(id).is_some() { Ok(Picked { areas: vec![id], ..Picked::default() }) } else { gone(&r) };
+                if to.what == Some(As::Wall) {
+                    let o = MoveOptions { clip: vec![], uv: MoveElementsOptionsUv::Keep, falloff: None };
+                    run_tool(&old, &Tool::Move { elements: &all, by: &translation(&scale(&unit(&grab.out), far)), o: &o }, &find, None).map_err(what)?
+                } else {
+                    // Its areas face into the room, so out of it is back.
+                    let region = FaceSelector::Areas { areas: vec![id] };
+                    run_tool(&old, &Tool::PushPull { region: &region, o: &PushPullOptions { distance: -far, direction: None, walls: None, segment: false } }, &find, None).map_err(what)?
+                }
             }
         }
         _ => return refuse(format!("{} is shaped by its points, edges and faces now, and has no {} to pull", r.name, grab.of)),
@@ -975,7 +987,19 @@ pub(super) fn body_shells(r: &RoomRecord, b: &BodyDrawing, o: &ShellOptions) -> 
         [x[0], y[0], up[0], 0.0, x[1], y[1], up[1], 0.0, x[2], y[2], up[2], 0.0, 0.0, 0.0, 0.0, 1.0]
     };
     let faces = if upright { faces } else { transform_faces(&faces, &invert_affine(&turn)?)? };
-    let fit = fit_walked(&faces, &fit_options(r, o), cell_now(), &mut |_, _| true)?;
+    let base = fit_options(r, o);
+    let cell = cell_now();
+    let mut fit = fit_walked(&faces, &base, cell, &mut |_, _| true)?;
+    let mut relaxed_headroom = false;
+    if fit.shells.is_empty() && base.inset_ft > 0.0 {
+        fit = fit_walked(&faces, &crate::companion::FitOptions { inset_ft: 0.0, ..base }, cell, &mut |_, _| true)?;
+    }
+    if fit.shells.is_empty() && base.headroom_ft > PLAYER_CRAWL_FT {
+        fit = fit_walked(&faces, &crate::companion::FitOptions { headroom_ft: PLAYER_CRAWL_FT, inset_ft: 0.0, ..base }, cell, &mut |_, _| true)?;
+        if !fit.shells.is_empty() {
+            relaxed_headroom = true;
+        }
+    }
     let mut shells = vec![];
     for s in &fit.shells {
         let mut faces = if upright { s.faces.clone() } else { transform_faces(&s.faces, &turn)? };
@@ -988,7 +1012,11 @@ pub(super) fn body_shells(r: &RoomRecord, b: &BodyDrawing, o: &ShellOptions) -> 
         }
         shells.push(Shell { key: s.key.clone(), faces });
     }
-    Ok(Shells { shells, notes: fit_notes(&fit) })
+    let mut notes = fit_notes(&fit);
+    if relaxed_headroom {
+        notes.push(format!("{} has low headroom in its current shape, so its walkable space was fitted with reduced clearance ({:.1} ft).", r.name, PLAYER_CRAWL_FT));
+    }
+    Ok(Shells { shells, notes })
 }
 
 /// The default options, but that a crawlspace is as low as those who use it can be, and without walls people walk to the very edge.

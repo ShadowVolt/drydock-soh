@@ -272,6 +272,7 @@ const NAMED: &[Row] = &[
     ("isInsideFaces", &[F, Point("p")], To("h:voids.isInsideFaces")),
     ("openEdges", &[F], To("h:voids.openEdges")),
     ("nonPlanarFaces", &[F], To("h:voids.nonPlanarFaces")),
+    ("sampleSurface", &[D, Id("part"), Any], To("h:ray-index.sampleSurface")),
     ("crewSpots", &[D, Maybe(&Id("id"))], To("h:crew-spots.crewSpots")),
     ("probeEndPlace", &[D], By(probe_end_place)),
     // Checks and the report.
@@ -586,6 +587,7 @@ const AS_IT_IS: &[Row] = &[
     ("fitToHull", &[Volumes, Whole("hullVolume")], To("h:volumes.fitToHull")),
     ("moduleInfo", &[Whole("cid")], By(|a| numbered("h:modules.moduleInfo", 0, a, Value::Null))),
     ("modulesFor", &[], To("h:systems-edits.modulesOfSlot")),
+    ("modulesForSystem", &[Text("system")], To("h:modules.modulesForSystem")),
     ("finalizeRefusals", &[], To("h:finalize.finalizeRefusals")),
     // Edits over edits, and edits run on a design with no companion.
     ("liveSymmetryEdits", &[], By(|a| own_handles(core("h:live-symmetry.liveSymmetryEdits", live("liveSymmetryEdits", a)?)?))),

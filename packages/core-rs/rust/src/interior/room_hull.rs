@@ -126,9 +126,9 @@ fn write_sig(s: &FaceSig) -> Value {
     Value::Obj(m)
 }
 
-/// The hull cutouts Drydock remembers for a room.
-pub fn room_hull_cuts(r: &RoomRecord) -> Vec<RoomHullCut> {
-    let Some(Value::List(list)) = r.extra.as_ref().and_then(|e| e.get(CUTS_KEY)) else { return vec![] };
+/// Reads a list of `RoomHullCut` entries from a wire `Value`.
+pub(super) fn read_cuts_list(v: Option<&Value>) -> Vec<RoomHullCut> {
+    let Some(Value::List(list)) = v else { return vec![] };
     let mut out = vec![];
     for item in list {
         let Value::Obj(m) = item else { continue };
@@ -142,22 +142,32 @@ pub fn room_hull_cuts(r: &RoomRecord) -> Vec<RoomHullCut> {
     out
 }
 
+/// Encodes a slice of `RoomHullCut` entries as a wire `Value::List`.
+pub(super) fn write_cuts_list(cuts: &[RoomHullCut]) -> Value {
+    Value::List(
+        cuts.iter()
+            .map(|c| {
+                let mut m = Map::new();
+                m.insert("part".to_owned(), Value::Num(f64::from(c.part.0)));
+                m.insert("whole".to_owned(), Value::List(c.whole.iter().map(whole_value).collect()));
+                m.insert("made".to_owned(), Value::List(c.made.iter().map(write_sig).collect()));
+                Value::Obj(m)
+            })
+            .collect(),
+    )
+}
+
+/// The hull cutouts Drydock remembers for a room.
+pub fn room_hull_cuts(r: &RoomRecord) -> Vec<RoomHullCut> {
+    read_cuts_list(r.extra.as_ref().and_then(|e| e.get(CUTS_KEY)))
+}
+
 /// Writes or clears `'hullCuts'` in `extra`.
 pub fn with_room_hull_cuts(extra: Extra, cuts: &[RoomHullCut]) -> Extra {
     if cuts.is_empty() {
         return with_key(extra, CUTS_KEY, None);
     }
-    let items: Vec<Value> = cuts
-        .iter()
-        .map(|c| {
-            let mut m = Map::new();
-            m.insert("part".to_owned(), Value::Num(f64::from(c.part.0)));
-            m.insert("whole".to_owned(), Value::List(c.whole.iter().map(whole_value).collect()));
-            m.insert("made".to_owned(), Value::List(c.made.iter().map(write_sig).collect()));
-            Value::Obj(m)
-        })
-        .collect();
-    with_key(extra, CUTS_KEY, Some(Value::List(items)))
+    with_key(extra, CUTS_KEY, Some(write_cuts_list(cuts)))
 }
 
 /// Strips cuts referencing deleted parts from a room's record. Returns `Some` only when changed.
@@ -223,7 +233,7 @@ fn face_sig(m: &Mesh, f: u32) -> FaceSig {
     FaceSig { mid, nrm, area: total_area }
 }
 
-fn record_cut(part: PartId, before: &Arc<Mesh>, after: &Mesh) -> RoomHullCut {
+pub(super) fn record_cut(part: PartId, before: &Arc<Mesh>, after: &Mesh) -> RoomHullCut {
     let mut after_map: HashMap<(Vec<u64>, Vec<u8>), Vec<u32>> = HashMap::new();
     for g in 0..after.faces() {
         after_map.entry(face_bits(after, g)).or_default().push(g);
@@ -429,7 +439,7 @@ fn room_cutter_solids(r: &Arc<RoomRecord>) -> Result<Vec<Arc<Mesh>>, SohError> {
             out
         }
         Space::Run(run) => run_shells(run, 0.0)?.shells.into_iter().map(|s| s.faces).collect(),
-        Space::Body(b) => super::body_room::body_shells(r, b, &ShellOptions { set_in_ft: Some(0.0), under_ft: Some(0.0), ..ShellOptions::default() })?.shells.into_iter().map(|s| s.faces).collect(),
+        Space::Body(b) => vec![super::body_room::air_in(b)?],
         _ => vec![],
     };
     let mut solids = vec![];
@@ -450,11 +460,11 @@ fn room_cutter_solids(r: &Arc<RoomRecord>) -> Result<Vec<Arc<Mesh>>, SohError> {
     Ok(solids)
 }
 
-fn mesh_bounds(m: &Mesh) -> Option<Bounds> {
+pub(super) fn mesh_bounds(m: &Mesh) -> Option<Bounds> {
     box_of(m.shape.pos.view().iter())
 }
 
-fn is_non_crossing_refusal(msg: &str) -> bool {
+pub(super) fn is_non_crossing_refusal(msg: &str) -> bool {
     let m = msg.to_ascii_lowercase();
     m.contains("wholly inside") || m.contains("nothing") || m.contains("don't meet") || m.contains("do not meet") || m.contains("doesn't touch") || m.contains("does not touch") || m.contains("no overlap") || m.contains("removes nothing")
 }
@@ -477,14 +487,16 @@ pub fn sync_hull_parts(w: &mut Work, parts: &[PartId], quiet_rooms: &[Text]) -> 
                 recut_links.push(k);
             }
         }
-        // 2. Close existing room hull cuts (LIFO) so `part` is back to its clean whole solid.
+        // 2. Close existing canopy window cuts (LIFO).
+        let _ = super::canopy::close_canopy_cuts_in(w, part)?;
+        // 3. Close existing room hull cuts (LIFO) so `part` is back to its clean whole solid.
         let _ = close_room_cuts_in(w, part)?;
         let Some(base) = w.design().parts.held(part).and_then(|p| list_mesh(p)).cloned() else { continue };
         if !open_edges(&base).is_empty() || signed_volume(&base) <= 0.0 {
             continue;
         }
         let Some(base_box) = mesh_bounds(&base) else { continue };
-        // 3. Apply every `RoomHull::Cut` room whose cutter overlaps this hull, in room-key order.
+        // 4. Apply every `RoomHull::Cut` room whose cutter overlaps this hull, in room-key order.
         let cut_rooms: Vec<(Text, Arc<RoomRecord>)> = w
             .rooms()
             .rooms
@@ -526,6 +538,9 @@ pub fn sync_hull_parts(w: &mut Work, parts: &[PartId], quiet_rooms: &[Text]) -> 
                 new_cuts_by_room.push((key.clone(), mine));
             }
         }
+        // 5. Apply every active 3D canopy window whose solid volume overlaps this hull, in window PartId order.
+        let (canopy_changed, new_cuts_by_canopy) = super::canopy::apply_canopies_to_hull(w, part, &mut now, &base_box);
+        changed |= canopy_changed;
         if changed {
             end_link_for_hole(w, part)?;
             w.replace_faces(part, &now)?;
@@ -537,8 +552,12 @@ pub fn sync_hull_parts(w: &mut Work, parts: &[PartId], quiet_rooms: &[Text]) -> 
                     w.set_room(&key, RoomRecord { extra, ..(*r).clone() });
                 }
             }
+            if !new_cuts_by_canopy.is_empty() {
+                super::canopy::record_canopy_cuts(w, new_cuts_by_canopy);
+            }
         }
     }
+    super::canopy::prune_deleted_canopies(w);
     Ok(recut_links)
 }
 

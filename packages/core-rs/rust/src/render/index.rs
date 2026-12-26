@@ -441,8 +441,9 @@ impl<'a> Job<'a> {
         self.pictures.get().map_or(&[], |p| p)
     }
 
-    /// The look a render draws in and the state its doors and gear are in. The flat picture shows the parts as they are
-    /// stored, as the edit view does.
+    /// The look a render draws in and the state its doors and gear are in. An explicit `state` (such as `GearIs::Stored`
+    /// in `Look::Preview`) is always honored; when left out, Preview uses `preview_state()` and Edit/Flight use
+    /// `designer_state()`. The flat picture draws in the edit look.
     fn drawn_state(&self) -> (Look, DesignState) {
         let look = if self.is_flat() { Look::Edit } else { self.look() };
         (look, self.o.state.unwrap_or_else(|| *if look == Look::Preview { preview_state() } else { designer_state() }))

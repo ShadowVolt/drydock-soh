@@ -620,6 +620,7 @@ pub(super) fn part_whole(w: &Work, part: PartId) -> Result<Option<Arc<Mesh>>, So
     for h in holes_in(w, part)?.iter().rev() {
         now = closed_or_healed(&now, &h.cut)?.unwrap_or(now);
     }
+    now = super::canopy::heal_all_canopy_cuts_in(w, part, &now);
     now = super::room_hull::heal_all_room_cuts_in(w, part, &now);
     Ok(Some(now))
 }
@@ -658,11 +659,12 @@ pub(super) fn close_link_holes(w: &mut Work, part: PartId) -> Result<Vec<Text>, 
     Ok(done)
 }
 
-/// Closes every hole (link holes, then room hull cutouts) Drydock keeps in a part.
+/// Closes every hole (link holes, canopy cutouts, then room hull cutouts) Drydock keeps in a part.
 fn close_all(w: &mut Work, part: PartId) -> Result<(Vec<Text>, bool), SohError> {
     let links = close_link_holes(w, part)?;
+    let canopy_cut = super::canopy::close_canopy_cuts_in(w, part)?;
     let room_cut = super::room_hull::close_room_cuts_in(w, part)?;
-    Ok((links, room_cut))
+    Ok((links, canopy_cut || room_cut))
 }
 
 // ------------------------------------------------------------------ the user's own cuts
@@ -673,10 +675,11 @@ pub(crate) fn with_walls_whole<'a>(before: &State, parts: &[PartId], tool: impl 
     with_walls_whole_then(before, parts, |s| Ok((tool(s)?, ())), |c, ()| Ok(c))
 }
 
-/// Whether Drydock keeps a link hole or room hull cutout in a part.
+/// Whether Drydock keeps a link hole, canopy cutout, or room hull cutout in a part.
 pub(crate) fn has_holes(s: &State, part: PartId) -> bool {
     s.companion().rooms.as_ref().is_some_and(|e| e.links.values().any(|l| made_of(l).cuts.iter().any(|c| c.part == part)))
         || super::room_hull::has_room_cuts_in(s, part)
+        || super::canopy::has_canopy_cuts_in(s, part)
 }
 
 /// A part's faces with every hole Drydock keeps in it closed (`part_whole`), for one who has no work in hand. None for a part without a list of faces.
@@ -694,8 +697,10 @@ pub(crate) fn with_walls_whole_then<'a, T>(
     tool: impl FnOnce(&State) -> Result<(Made<'static>, T), SohError>,
     then: impl FnOnce(Arc<Companion>, T) -> Result<Arc<Companion>, SohError>,
 ) -> Result<Option<Made<'a>>, SohError> {
-    let any_cut = super::room_hull::any_cut_rooms(before) && parts.iter().any(|p| before.design().parts.held(*p).is_some_and(|x| x.ty == crate::format::part_types::HULL));
-    if !any_cut && !parts.iter().any(|p| has_holes(before, *p)) {
+    let any_hull = parts.iter().any(|p| before.design().parts.held(*p).is_some_and(|x| x.ty == crate::format::part_types::HULL));
+    let any_cut = (super::room_hull::any_cut_rooms(before) || super::canopy::any_canopies(before)) && any_hull;
+    let edited_canopies: Vec<PartId> = parts.iter().copied().filter(|p| super::canopy::is_canopy_window(before, *p)).collect();
+    if !any_cut && edited_canopies.is_empty() && !parts.iter().any(|p| has_holes(before, *p)) {
         return Ok(None);
     }
     let mut w = Work::begin(before)?;
@@ -706,19 +711,45 @@ pub(crate) fn with_walls_whole_then<'a, T>(
         keys.extend(links);
         had_room_cut |= rc;
     }
-    if keys.is_empty() && !had_room_cut && !any_cut {
+    let mut canopy_hulls = super::canopy::hulls_affected_by_canopies(&w, &edited_canopies);
+    let mut canopy_rooms = super::canopy::rooms_near_canopies(&w, &edited_canopies);
+    if keys.is_empty() && !had_room_cut && !any_cut && edited_canopies.is_empty() {
         return Ok(None);
     }
     let whole = w.state();
     let (made, kept) = tool(&whole)?;
     w.after_tool(made)?;
+    if !edited_canopies.is_empty() {
+        for h in super::canopy::hulls_affected_by_canopies(&w, &edited_canopies) {
+            if !canopy_hulls.contains(&h) {
+                canopy_hulls.push(h);
+            }
+        }
+        for r in super::canopy::rooms_near_canopies(&w, &edited_canopies) {
+            if !canopy_rooms.contains(&r) {
+                canopy_rooms.push(r);
+            }
+        }
+    }
+    let mut sync_parts: Vec<PartId> = vec![];
     if had_room_cut || any_cut {
-        let extra_links = super::room_hull::sync_hull_parts(&mut w, parts, &[])?;
+        sync_parts.extend_from_slice(parts);
+    }
+    for h in canopy_hulls {
+        if !sync_parts.contains(&h) {
+            sync_parts.push(h);
+        }
+    }
+    if !sync_parts.is_empty() {
+        let extra_links = super::room_hull::sync_hull_parts(&mut w, &sync_parts, &[])?;
         for k in extra_links {
             if !keys.contains(&k) {
                 keys.push(k);
             }
         }
+    }
+    if !canopy_rooms.is_empty() {
+        remake(&mut w, &Remake { rooms: canopy_rooms.clone(), quiet: canopy_rooms, ..Remake::default() })?;
     }
     if !keys.is_empty() {
         cut_again(&mut w, keys)?;
@@ -813,8 +844,32 @@ pub(crate) fn moved_with_holes<'a>(before: &'a State, ids: &[PartId], m: &Mat4) 
     let followed = after_transform(&mut w, before, ids, m)? || laid;
     let before_rooms = before.companion().rooms.clone().unwrap_or_default();
     let astray = holes_astray(&before_rooms, &w.rooms(), ids, m);
-    let hull_sync = super::room_hull::moved_hull_parts_needing_sync(&before_rooms, &w.rooms(), w.design(), ids, m);
-    if astray.is_empty() && hull_sync.is_empty() {
+    let mut hull_sync = super::room_hull::moved_hull_parts_needing_sync(&before_rooms, &w.rooms(), w.design(), ids, m);
+    let moved_canopies: Vec<PartId> = ids.iter().copied().filter(|id| super::canopy::is_canopy_window(before, *id)).collect();
+    for h in super::canopy::moved_hull_parts_needing_sync(&before_rooms, w.design(), ids) {
+        if !hull_sync.contains(&h) {
+            hull_sync.push(h);
+        }
+    }
+    let mut canopy_rooms = super::canopy::rooms_near_canopies(&Work::reading(before)?, &moved_canopies);
+    if !moved_canopies.is_empty() {
+        for h in super::canopy::hulls_affected_by_canopies(&Work::reading(before)?, &moved_canopies) {
+            if !hull_sync.contains(&h) {
+                hull_sync.push(h);
+            }
+        }
+        for h in super::canopy::hulls_affected_by_canopies(&w, &moved_canopies) {
+            if !hull_sync.contains(&h) {
+                hull_sync.push(h);
+            }
+        }
+        for r in super::canopy::rooms_near_canopies(&w, &moved_canopies) {
+            if !canopy_rooms.contains(&r) {
+                canopy_rooms.push(r);
+            }
+        }
+    }
+    if astray.is_empty() && hull_sync.is_empty() && canopy_rooms.is_empty() {
         return Ok(followed.then(|| w.finish(before)));
     }
     let mut w = Work::begin(before)?;
@@ -825,6 +880,7 @@ pub(crate) fn moved_with_holes<'a>(before: &'a State, ids: &[PartId], m: &Mat4) 
                 recut_links.push(k);
             }
         }
+        let _ = super::canopy::close_canopy_cuts_in(&mut w, part)?;
         let _ = super::room_hull::close_room_cuts_in(&mut w, part)?;
     }
     for key in &recut_links {
@@ -840,6 +896,9 @@ pub(crate) fn moved_with_holes<'a>(before: &'a State, ids: &[PartId], m: &Mat4) 
                 recut_links.push(k);
             }
         }
+    }
+    if !canopy_rooms.is_empty() {
+        remake(&mut w, &Remake { rooms: canopy_rooms.clone(), quiet: canopy_rooms, ..Remake::default() })?;
     }
     if !recut_links.is_empty() {
         cut_again(&mut w, recut_links)?;

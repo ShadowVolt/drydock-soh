@@ -8,8 +8,9 @@
 // request_file_access asks with the app's own dialog. add_reference_from_url runs in main too: main downloads after the
 // user's approval in the tab, and its page adds the pictures. No Electron here: main.ts passes the tabs in.
 import { isAbsolute, resolve } from 'node:path';
+import { DESIGN_MODULE_SLOTS, modulesForSystem, type ModuleSystemName } from '@drydock-soh/core/api';
 import { GUIDE_WORDS, requestFileWith, TOOL_WORDS, type FileRequests, type FileRequestWords, type ToolHost } from '@drydock-soh/mcp';
-import { helpTool, listedTool, ToolRefused, tools, urlArgs, viewTools, type JsonSchema, type ToolResult } from '@drydock-soh/tools';
+import { helpTool, listedTool, ToolRefused, tools, urlArgs, viewTools, type JsonSchema, type Session, type ToolDef, type ToolResult } from '@drydock-soh/tools';
 import { APP_FILE_TOOLS } from '../shared/doc-protocol';
 import type { ClaudeFileCommand } from '../shared/ipc';
 import type { LibraryListView } from '../shared/library';
@@ -21,7 +22,7 @@ import type { WindowFiles } from './window-files';
 export const APP_INSTRUCTIONS =
   'Drydock designs spaceships for Shores of Hazeron. This server works on the design in the active tab of the Drydock window the user used last, ' +
   "and every answer starts with that design's name. open_design and new_design may open a new tab or switch to the tab that has the file, and the calls after them work there. " +
-  'While that window has no tab, only new_design and open_design work: new_design starts a design in a new tab there, and open_design opens the file in a new tab there or switches to the tab that has it. ' +
+  'While that window has no tab, only new_design and open_design work for designs (read-only reference tools — get_guide, tool_help, list_part_types, describe_part_type, and catalog list_modules — still work): new_design starts a design in a new tab there, and open_design opens the file in a new tab there or switches to the tab that has it. ' +
   `${GUIDE_WORDS} ${TOOL_WORDS}`;
 
 /** request_file_access's words in the app. */
@@ -146,6 +147,69 @@ const PICTURE_TOOL = 'add_reference_from_url';
 
 /** It tells of the file tools as the list does: here the user is asked what the stand-alone server's Claude is asked. */
 const HELP_TOOL = helpTool(() => [...tools, ...viewTools].map((t) => ({ ...t, description: APP_DESCRIPTIONS[t.name] ?? t.description })));
+
+/** Read-only reference/catalog tools that can run when the active window has no design tab open. */
+const NO_TAB_TOOLS: ReadonlySet<string> = new Set(['get_guide', 'list_part_types', 'describe_part_type']);
+const NO_TAB_TOOL_MAP: ReadonlyMap<string, ToolDef> = new Map(
+  tools.filter((t) => NO_TAB_TOOLS.has(t.name) || t.name === 'list_modules').map((t) => [t.name, t]),
+);
+
+const MODULE_SYSTEM_NAMES: readonly ModuleSystemName[] = [
+  ...DESIGN_MODULE_SLOTS,
+  'shield',
+  'ftl',
+  'weapon',
+  'weaponBay',
+  'turret',
+  'transporter',
+  'sensor',
+  'medic',
+];
+
+class NoOpenDesignError extends ToolRefused {}
+
+/** Minimal read-only session stub for reference/catalog tools when no tab is open. */
+const EMPTY_TAB_SESSION = {
+  doc: null,
+  view: null,
+  requireDoc(tool: string): never {
+    throw new NoOpenDesignError(`${tool}: no design is open; open one with open_design or start one with new_design`);
+  },
+} as unknown as Session;
+
+function isNoTabTool(name: string, args: Record<string, unknown>): boolean {
+  return NO_TAB_TOOLS.has(name) || (name === 'list_modules' && args.part === undefined);
+}
+
+/** Catalog fallback for list_modules without an open design when systems.ts requires a document. */
+function listModulesCatalog(args: Record<string, unknown>): ToolResult {
+  for (const k of Object.keys(args)) {
+    if (k !== 'slot' && k !== 'system' && k !== 'part') throw new ToolRefused(`list_modules: unknown argument "${k}"`);
+  }
+  const slot = args.slot;
+  const system = args.system;
+  if (slot !== undefined && system !== undefined) throw new ToolRefused('list_modules: give a slot or a system, not both');
+  const raw = slot ?? system;
+  if (raw === undefined) {
+    throw new ToolRefused(`list_modules: slot or system is needed: ${MODULE_SYSTEM_NAMES.join(', ')}`);
+  }
+  if (typeof raw !== 'string' || !(MODULE_SYSTEM_NAMES as readonly string[]).includes(raw)) {
+    throw new ToolRefused(`list_modules: there is no slot or system ${JSON.stringify(raw)}; they are ${MODULE_SYSTEM_NAMES.join(', ')}`);
+  }
+  const mods = modulesForSystem(raw as ModuleSystemName);
+  return { text: [`The ${raw} modules:`, ...mods.map((m) => `- ${m.name} (${m.cid})`)].join('\n') };
+}
+
+async function runNoTabTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  const tool = NO_TAB_TOOL_MAP.get(name);
+  if (!tool) throw new ToolRefused(`There is no tool "${name}".`);
+  try {
+    return await tool.handler(EMPTY_TAB_SESSION, args);
+  } catch (e) {
+    if (name === 'list_modules' && e instanceof NoOpenDesignError) return listModulesCatalog(args);
+    throw e;
+  }
+}
 
 const FILE_TOOLS: ReadonlySet<string> = new Set(APP_FILE_TOOLS);
 /** The tools whose command goes to the tab's page and waits there for the user. */
@@ -289,7 +353,10 @@ export function appToolHost(o: AppToolHostOptions): ToolHost {
       const t = targetOrRefuse();
       // About the tools, not a design: it needs no tab and waits behind no call.
       if (name === HELP_TOOL.name) return HELP_TOOL.handler(null as never, args);
-      if (t.tab === null) return emptyCall(t.win, name, args);
+      if (t.tab === null) {
+        if (isNoTabTool(name, args)) return runNoTabTool(name, args);
+        return emptyCall(t.win, name, args);
+      }
       const id = t.tab;
       const first = await inTurn(id, async (): Promise<{ done: ToolResult } | { elsewhere: { ok: boolean; text: string; about: TabId } }> => {
         if (!known.has(name)) throw new ToolRefused(`There is no tool "${name}".`);

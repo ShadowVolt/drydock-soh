@@ -480,10 +480,26 @@ impl<'a> Ship<'a> {
         Ok(out)
     }
 
-    /// Whether a body that keeps its own lines is too large beside form `f` to be a piece on it: two shapes of like size never carry each other.
+    /// Whether a body is too large beside form `f` to be a piece on it: two shapes of like size never carry each other.
     fn is_a_match(&self, b: &Body, f: PartId) -> bool {
         let holds = |id: PartId| self.d.parts.held(id).and_then(|p| body_mesh(p)).map_or(0.0, |m| signed_volume(m).abs());
-        matches!(&b.is, Moves::Parts(ids) if ids.iter().any(|id| self.forms.contains(id)) && ids.iter().map(|id| holds(*id)).sum::<f64>() >= PIECE * holds(f))
+        let form_vol = holds(f);
+        match &b.is {
+            Moves::Parts(ids) => ids.iter().any(|id| self.forms.contains(id)) && ids.iter().map(|id| holds(*id)).sum::<f64>() >= PIECE * form_vol,
+            Moves::Piece(id, n) => {
+                if !(form_vol > 0.0) {
+                    return false;
+                }
+                let piece_vol = self
+                    .d
+                    .parts
+                    .held(*id)
+                    .and_then(|p| body_mesh(p))
+                    .and_then(|m| sizes_of(m).ok()?.get(*n).copied().flatten())
+                    .map_or(0.0, |[_, v]| v);
+                piece_vol >= PIECE * form_vol
+            }
+        }
     }
 
     /// The form that a body stands on by itself, when that is one of `asked`: of several the one that more of its points lie on, then the nearer one.
@@ -529,6 +545,11 @@ fn touch(d: &Design, b: &Body, skin: &Skin) -> Option<Touch> {
         return None;
     }
     let feet: Vec<Option<Near>> = b.points.iter().map(|p| skin.near(p, None, CELLS_FT)).collect();
+    // A loose piece not explicitly bound via setStandsOn only auto-stands on a form when every point hugs its skin (within CELLS_FT):
+    // a neighboring 3D solid (nacelle, bow, frame-loft, primitive block) that merely touches a loft along a seam stays independent.
+    if matches!(b.is, Moves::Piece(..)) && feet.iter().any(Option::is_none) {
+        return None;
+    }
     let near = || feet.iter().flatten().map(|n| n.off).filter(|x| *x <= NEAR_FT);
     if near().next().is_none() && !comes_near(d, b, skin) {
         return None;
@@ -651,10 +672,14 @@ impl Change {
         if planes.is_empty() {
             return None;
         }
-        let mut q = scale(&sum, 1.0 / planes.len() as f64);
+        let avg = scale(&sum, 1.0 / planes.len() as f64);
+        let mut q = avg;
         if planes.len() > 1 {
             for (n, level) in (0..ROUNDS).flat_map(|_| &planes) {
                 q = add_scaled(&q, n, level - dot(n, &q));
+            }
+            if !q.iter().all(|x| x.is_finite()) || length(&sub(&q, &avg)) > 2.0 * at.off + CELLS_FT {
+                q = avg;
             }
         }
         Some(q)
@@ -678,14 +703,11 @@ impl Change {
         let axes: Vec<[[Vec3; 3]; 2]> = at.iter().flat_map(|(_, n)| self.axes(n)).collect();
         let by = nearest_move(&went, &axes);
         let fits = at.iter().all(|(p, n)| self.keeps_height(p, n, &by));
-        if fits || matches!(b.is, Moves::Parts(_)) {
+        if fits || !can_bend(b, feet) {
             let fits = fits && self.lies_flat(d, b, at, &by);
             return if fits && is_identity(&by) { Goes::Stays } else { Goes::Whole { by, fits } };
         }
-        let to = |(p, n): (&Vec3, &Option<Near>)| {
-            let far = if n.is_none() { self.was.near(p, None, f64::INFINITY) } else { None };
-            n.as_ref().or(far.as_ref()).and_then(|n| self.takes(p, n)).unwrap_or_else(|| apply_point(&by, p))
-        };
+        let to = |(p, n): (&Vec3, &Option<Near>)| n.as_ref().and_then(|n| self.takes(p, n)).unwrap_or_else(|| apply_point(&by, p));
         let to: Vec<Vec3> = b.points.iter().zip(feet).map(to).collect();
         if still_solid(&tris_of(d, b), &b.points, &to) { Goes::Bent(to) } else { Goes::Whole { by, fits: false } }
     }
@@ -823,8 +845,17 @@ fn clean(m: &Mat4) -> Mat4 {
     })
 }
 
-/// Whether triangles still are what they were with their points gone to `to`: none without an area, and the solid not inside out.
+/// Whether a body may be bent point by point to follow the skin: only a loose piece whose vertices all hug the skin (within CELLS_FT).
+/// Thick or protruding 3D solids and whole parts (`Moves::Parts`) never bend vertex-by-vertex.
+fn can_bend(b: &Body, feet: &[Option<Near>]) -> bool {
+    matches!(b.is, Moves::Piece(..)) && feet.iter().all(Option::is_some)
+}
+
+/// Whether triangles still are what they were with their points gone to `to`: all finite, none without an area, and the solid not inside out.
 fn still_solid(tris: &[Tri], points: &[Vec3], to: &[Vec3]) -> bool {
+    if to.iter().any(|p| !p.iter().all(|x| x.is_finite())) {
+        return false;
+    }
     let at: HashMap<[u64; 3], Vec3> = points.iter().zip(to).map(|(p, q)| (key(p), *q)).collect();
     let volume = |t: &Tri, o: &Vec3| dot(&sub(&t[0], o), &cross(&sub(&t[1], o), &sub(&t[2], o)));
     let (mut was, mut is) = (0.0, 0.0);
@@ -1181,4 +1212,204 @@ pub struct AlongSeam {
     pub design: Arc<Design>,
     pub told: ChangeEvent,
     pub motions: Vec<HullMotion>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::hull::edits::{AddSectionLoft, HullPartOptions, HullPartOptionsType};
+    use crate::build::hull::frames::Frame;
+    use crate::build::hull::loft::{LoftCommon, LoftForm, LoftFrame, LoftSection, SectionLoftSpec};
+    use crate::build::hull::profiles::ProfileSpec;
+    use crate::companion::Axis;
+    use crate::interior::proof::empty_ship;
+    use crate::model::edit::{run, Edit};
+
+    fn apply_op(s: &State, op: impl Op + 'static) -> State {
+        run(&Edit::internal(Arc::new(op)), s, &mut Cx::default()).unwrap().state
+    }
+
+    fn rect_profile(w: f64, h: f64) -> ProfileSpec {
+        ProfileSpec::Vec2s(vec![[-w, -h], [w, -h], [w, h], [-w, h]])
+    }
+
+    #[test]
+    fn replacing_axis_loft_leaves_touching_solid_hull_neighbors_unwarped() {
+        let s = empty_ship().unwrap();
+        // 1. Primary hull: axis loft along Y (10 x 20 x 6 ft, x in [-5, 5], y in [0, 20], z in [-3, 3]).
+        let s = apply_op(
+            &s,
+            AddSectionLoft {
+                spec: SectionLoftSpec {
+                    common: LoftCommon::default(),
+                    form: LoftForm::Axis {
+                        axis: Axis::Y,
+                        sections: vec![
+                            LoftSection { profile: rect_profile(3.0, 5.0), at: 0.0 },
+                            LoftSection { profile: rect_profile(3.0, 5.0), at: 10.0 },
+                            LoftSection { profile: rect_profile(3.0, 5.0), at: 20.0 },
+                        ],
+                    },
+                },
+                opts: HullPartOptions { ty: Some(HullPartOptionsType::Hull), ..Default::default() },
+            },
+        );
+        let hull_id = s.design().parts.iter().last().unwrap().id;
+
+        // 2. Touching frame-lofted closed solid Hull neighbor (form == false, volume < 10% of main hull,
+        //    protruding 3 ft out from the starboard side x = 5.0 to x = 8.0).
+        let s = apply_op(
+            &s,
+            AddSectionLoft {
+                spec: SectionLoftSpec {
+                    common: LoftCommon::default(),
+                    form: LoftForm::Frames(vec![
+                        LoftFrame {
+                            frame: Frame { origin: [5.0, 8.0, 0.0], u: [0.0, 1.0, 0.0], v: [0.0, 0.0, 1.0] },
+                            profile: rect_profile(2.0, 1.5),
+                        },
+                        LoftFrame {
+                            frame: Frame { origin: [8.0, 8.0, 0.0], u: [0.0, 1.0, 0.0], v: [0.0, 0.0, 1.0] },
+                            profile: rect_profile(1.5, 1.0),
+                        },
+                    ]),
+                },
+                opts: HullPartOptions { ty: Some(HullPartOptionsType::Hull), ..Default::default() },
+            },
+        );
+        let pod_id = s.design().parts.iter().last().unwrap().id;
+
+        // 3. Touching larger frame-lofted closed solid Hull neighbor (>= 10% of main hull volume, touching y = 20).
+        let s = apply_op(
+            &s,
+            AddSectionLoft {
+                spec: SectionLoftSpec {
+                    common: LoftCommon::default(),
+                    form: LoftForm::Frames(vec![
+                        LoftFrame {
+                            frame: Frame { origin: [0.0, 20.0, 0.0], u: [0.0, 0.0, 1.0], v: [1.0, 0.0, 0.0] },
+                            profile: rect_profile(3.0, 4.5),
+                        },
+                        LoftFrame {
+                            frame: Frame { origin: [0.0, 26.0, 0.0], u: [0.0, 0.0, 1.0], v: [1.0, 0.0, 0.0] },
+                            profile: rect_profile(2.0, 3.0),
+                        },
+                    ]),
+                },
+                opts: HullPartOptions { ty: Some(HullPartOptionsType::Hull), ..Default::default() },
+            },
+        );
+        let bow_id = s.design().parts.iter().last().unwrap().id;
+
+        // Neither touching closed solid Hull should be auto-claimed as standing on the axis loft.
+        let on = stands_on_form(s.design(), s.companion(), hull_id).unwrap();
+        assert!(!on.parts.contains(&pod_id) && !on.parts.contains(&bow_id), "unexpected standing parts: {:?}", on.parts);
+
+        let before_pod = own_mesh(s.design().parts.held(pod_id).unwrap()).unwrap().clone();
+        let before_bow = own_mesh(s.design().parts.held(bow_id).unwrap()).unwrap().clone();
+
+        // Replace the axis loft with a reshaped cross-section (tapered & taller at midsection).
+        let after = apply_op(
+            &s,
+            AddSectionLoft {
+                spec: SectionLoftSpec {
+                    common: LoftCommon::default(),
+                    form: LoftForm::Axis {
+                        axis: Axis::Y,
+                        sections: vec![
+                            LoftSection { profile: rect_profile(3.0, 4.0), at: 0.0 },
+                            LoftSection { profile: rect_profile(5.0, 7.0), at: 10.0 },
+                            LoftSection { profile: rect_profile(2.5, 4.5), at: 20.0 },
+                        ],
+                    },
+                },
+                opts: HullPartOptions { ty: Some(HullPartOptionsType::Hull), replace: Some(hull_id), ..Default::default() },
+            },
+        );
+
+        for (id, before) in [(pod_id, before_pod), (bow_id, before_bow)] {
+            let now = own_mesh(after.design().parts.held(id).unwrap()).unwrap();
+            assert!(Arc::ptr_eq(&before, now), "neighbor Hull part {id} should be untouched");
+            assert_eq!(before.shape.pos.view().iter().copied().collect::<Vec<_>>(), now.shape.pos.view().iter().copied().collect::<Vec<_>>());
+            assert_eq!(before.nrm.view().iter().copied().collect::<Vec<_>>(), now.nrm.view().iter().copied().collect::<Vec<_>>());
+            assert!(signed_volume(now) > 0.0, "neighbor Hull part {id} volume must stay positive");
+        }
+    }
+
+    #[test]
+    fn explicit_stands_on_protruding_solid_moves_rigidly_without_bending() {
+        let s = empty_ship().unwrap();
+        let s = apply_op(
+            &s,
+            AddSectionLoft {
+                spec: SectionLoftSpec {
+                    common: LoftCommon::default(),
+                    form: LoftForm::Axis {
+                        axis: Axis::Y,
+                        sections: vec![
+                            LoftSection { profile: rect_profile(3.0, 5.0), at: 0.0 },
+                            LoftSection { profile: rect_profile(3.0, 5.0), at: 10.0 },
+                            LoftSection { profile: rect_profile(3.0, 5.0), at: 20.0 },
+                        ],
+                    },
+                },
+                opts: HullPartOptions { ty: Some(HullPartOptionsType::Hull), ..Default::default() },
+            },
+        );
+        let hull_id = s.design().parts.iter().last().unwrap().id;
+        let s = apply_op(
+            &s,
+            AddSectionLoft {
+                spec: SectionLoftSpec {
+                    common: LoftCommon::default(),
+                    form: LoftForm::Frames(vec![
+                        LoftFrame {
+                            frame: Frame { origin: [5.0, 10.0, 0.0], u: [0.0, 1.0, 0.0], v: [0.0, 0.0, 1.0] },
+                            profile: rect_profile(1.5, 1.0),
+                        },
+                        LoftFrame {
+                            frame: Frame { origin: [8.0, 10.0, 0.0], u: [0.0, 1.0, 0.0], v: [0.0, 0.0, 1.0] },
+                            profile: rect_profile(1.5, 1.0),
+                        },
+                    ]),
+                },
+                opts: HullPartOptions { ty: Some(HullPartOptionsType::Hull), ..Default::default() },
+            },
+        );
+        let pod_id = s.design().parts.iter().last().unwrap().id;
+        // Explicitly attach the protruding solid via setStandsOn.
+        let s = apply_op(&s, SetStandsOn { part: pod_id, on: Some(StandsOn::Form(hull_id)) });
+        let before_pts: Vec<Vec3> = own_mesh(s.design().parts.held(pod_id).unwrap()).unwrap().shape.pos.view().iter().copied().collect();
+        let before_vol = signed_volume(own_mesh(s.design().parts.held(pod_id).unwrap()).unwrap());
+
+        // Reshape the loft so the skin bends strongly where the pod touches it.
+        let after = apply_op(
+            &s,
+            AddSectionLoft {
+                spec: SectionLoftSpec {
+                    common: LoftCommon::default(),
+                    form: LoftForm::Axis {
+                        axis: Axis::Y,
+                        sections: vec![
+                            LoftSection { profile: rect_profile(3.0, 5.0), at: 0.0 },
+                            LoftSection { profile: rect_profile(5.0, 8.0), at: 10.0 },
+                            LoftSection { profile: rect_profile(3.0, 5.0), at: 20.0 },
+                        ],
+                    },
+                },
+                opts: HullPartOptions { ty: Some(HullPartOptionsType::Hull), replace: Some(hull_id), ..Default::default() },
+            },
+        );
+        let now_mesh = own_mesh(after.design().parts.held(pod_id).unwrap()).unwrap();
+        let now_pts: Vec<Vec3> = now_mesh.shape.pos.view().iter().copied().collect();
+        // Shape must stay rigid (pairwise distances preserved, positive volume, no vertex ripped).
+        for i in 0..before_pts.len() {
+            for j in 0..i {
+                let d0 = length(&sub(&before_pts[i], &before_pts[j]));
+                let d1 = length(&sub(&now_pts[i], &now_pts[j]));
+                assert!((d0 - d1).abs() < 1e-5, "protruding solid warped: distance {d0} -> {d1}");
+            }
+        }
+        assert!((signed_volume(now_mesh) - before_vol).abs() < 1e-3);
+    }
 }

@@ -58,7 +58,11 @@ export const PULLS: Readonly<Partial<Record<api.Held, readonly PullEntry[]>>> = 
     { as: 'ledge', word: 'ledge', asks: 'length', to: (g, ft) => ({ by: along(g.out, -ft), as: 'ledge' }) },
     { as: 'wall', word: 'wall', asks: 'length', whole: true, to: (g, ft) => ({ by: along(g.out, ft), as: 'wall' }) },
   ],
-  floor: [{ as: 'tiers', word: 'tiers', asks: null, to: () => ({ as: 'tiers' }) }, { as: 'stairs', word: 'stairs', asks: null, to: () => ({ as: 'stairs' }) }],
+  floor: [
+    { as: 'height', word: 'floorHeight', asks: 'length', to: (g, ft) => ({ by: along(g.up, ft), as: 'height' }) },
+    { as: 'tiers', word: 'tiers', asks: null, to: () => ({ as: 'tiers' }) },
+    { as: 'stairs', word: 'stairs', asks: null, to: () => ({ as: 'stairs' }) },
+  ],
   ceiling: [{ as: 'height', word: 'height', asks: 'length', to: (g, ft) => ({ by: along(g.up, ft), as: 'height' }) }],
   edge: [
     { as: 'slope', word: 'slope', asks: 'length', of: FLOOR, to: (g, ft) => ({ by: along(g.up, ft), as: 'slope' }) },

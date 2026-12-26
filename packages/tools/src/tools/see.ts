@@ -14,7 +14,9 @@ const LOOKS = ['preview', 'edit', 'flight'] as const;
 const EFFECT_STATES = ['live', 'off', 'low', 'high'] as const;
 const ALERTS = ['green', 'yellow', 'red'] as const;
 const SHIP_STATES = ['rest', 'flight', 'warp', 'wormhole+', 'wormhole-', 'wormhole0', 'damaged', 'shields'] as const;
+const GEAR_STATES = ['stored', 'extended', 'retracted'] as const;
 type LookChoice = (typeof LOOKS)[number];
+type GearStateChoice = (typeof GEAR_STATES)[number];
 /** The display modes Claude can draw, by the tool's names, and core's for each. X-Ray isn't one: a render sees every part. */
 const DISPLAYS = { solid: 'solid', wireframe: 'wireframe', face_orientation: 'faceOrientation' } as const;
 type DisplayChoice = keyof typeof DISPLAYS;
@@ -50,6 +52,7 @@ const FIELDS = {
   models: { type: 'boolean', description: "true to draw the furniture the game adds in a room and its designer doesn't show: a table and four chairs at each GameTable, a seat and a screen at each old-style console; false when left out" },
   alert: { type: 'string', schema: { type: 'string', enum: ALERTS }, description: 'the alert the ship\'s screens show, as for somebody aboard; heavy damage raises it' },
   ship_state: { type: 'string', schema: { type: 'string', enum: SHIP_STATES }, description: "the state the ship is in: 'rest' (parked), 'flight' (engine streaks), 'warp', a wormhole of each polarity ('wormhole+', 'wormhole-', 'wormhole0'), 'damaged', or 'shields' (the shield bubble, twice the ship's size: give a camera far enough back to see it whole). Drawn on a dark background, as the glows need one. Faces show it by their surface effects; when left out, the Preview's idling ship" },
+  gear_state: { type: 'string', schema: { type: 'string', enum: GEAR_STATES }, description: "landing gear state to draw: 'stored' (the default, honors each part's state from set_part_state), 'extended', or 'retracted'" },
   damage: { type: 'number', description: "the share of the hull that is lost, 0 to 1: the damage its faces with the hull effect show, and what the screens say; half when ship_state is 'damaged' and this is left out" },
 } as const;
 
@@ -134,7 +137,9 @@ const renderView: ToolDef = {
     }
     if (f.alert !== undefined && !(ALERTS as readonly string[]).includes(f.alert)) throw new ToolRefused(`render_view: alert is one of ${ALERTS.join(', ')}, not "${f.alert}"`);
     if (f.ship_state !== undefined && !(SHIP_STATES as readonly string[]).includes(f.ship_state)) throw new ToolRefused(`render_view: ship_state is one of ${SHIP_STATES.join(', ')}, not "${f.ship_state}"`);
+    if (f.gear_state !== undefined && !(GEAR_STATES as readonly string[]).includes(f.gear_state)) throw new ToolRefused(`render_view: gear_state is one of ${GEAR_STATES.join(', ')}, not "${f.gear_state}"`);
     if (f.damage !== undefined && !(f.damage >= 0 && f.damage <= 1)) throw new ToolRefused(`render_view: damage is the share of the hull that is lost, from 0 to 1, not ${f.damage}`);
+    opts.state = { doors: 'stored', gear: (f.gear_state as GearStateChoice | undefined) ?? 'stored', canUnlockDoors: true };
     if (f.models !== undefined) opts.models = f.models;
     if (f.alert !== undefined) opts.alert = f.alert as (typeof ALERTS)[number];
     if (f.damage !== undefined) opts.damage = f.damage;

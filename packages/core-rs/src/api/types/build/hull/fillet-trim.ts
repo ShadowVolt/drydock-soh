@@ -10,7 +10,7 @@ export declare const FILLET_PAINTS: readonly ['a', 'b', 'split'];
  * to it and the second's on the rest (an odd middle step goes with the first). Paint is taken station by station.
  */
 export interface FilletOptions {
-    radius: number;
+    radius: number | 'max';
     segments?: number;
     paint?: (typeof FILLET_PAINTS)[number];
 }

@@ -56,8 +56,8 @@ pub fn point_text(p: &Vec3) -> String {
     format!("({x}, {y}, {z})")
 }
 
-/// How far a frame's u and v may be from unit length, and from square to each other.
-const AXIS_TOL: f64 = 1e-9;
+/// How far a frame's u and v may be from unit length, and from square to each other, before Gram-Schmidt re-normalization.
+pub const AXIS_TOL: f64 = 1e-3;
 /// The most pairs of triangles the check for a loft through itself looks at.
 pub const MAX_SWEEP_PAIRS: usize = 2_000_000;
 /// The most a section may be stretched across a bend unless told otherwise.
@@ -97,25 +97,40 @@ pub fn ahead_of_plane(points: &[Vec3], plane: &AheadOfPlanePlane) -> Option<f64>
     points.iter().position(|p| !(dot(&sub(p, &plane.point), &plane.normal) > FUZZ * l)).map(|i| i as f64)
 }
 
-/// Refuses frames whose u and v aren't unit and square to each other (within 1e-9), and any pair of neighbouring sections that cross: a point of section k on or behind section k - 1's plane, or a point of section k - 1 on or ahead ...
-pub fn check_frames(what: &str, frames: &[Frame], profiles: &[Vec<Vec2>]) -> Result<(), SohError> {
-    for (k, f) in frames.iter().enumerate() {
-        let (lu, lv, uv) = (len(&f.u), len(&f.v), dot(&f.u, &f.v));
-        if !((lu - 1.0).abs() <= AXIS_TOL && (lv - 1.0).abs() <= AXIS_TOL && uv.abs() <= AXIS_TOL) {
-            let [lu, lv, uv] = [lu, lv, uv].map(|x| to_js_string(parse_js_number(&to_precision(x, 6))));
-            return Err(SohError::new(format!("{what}: frame {k}'s u and v must be unit length and square to each other (their lengths are {lu} and {lv}, u · v is {uv})")));
-        }
+/// Checks that `f`'s `u` and `v` are within `AXIS_TOL` of unit length and orthogonal, and returns an orthonormal copy (with `-0` made `0`) via Gram-Schmidt.
+pub fn orthonormalize_frame(what: &str, frame_label: &str, f: &Frame) -> Result<Frame, SohError> {
+    let (lu, lv, uv) = (len(&f.u), len(&f.v), dot(&f.u, &f.v));
+    if !((lu - 1.0).abs() <= AXIS_TOL && (lv - 1.0).abs() <= AXIS_TOL && uv.abs() <= AXIS_TOL) {
+        let [lu, lv, uv] = [lu, lv, uv].map(|x| to_js_string(parse_js_number(&to_precision(x, 6))));
+        return Err(SohError::new(format!("{what}: {frame_label}'s u and v must be unit length and square to each other (their lengths are {lu} and {lv}, u · v is {uv})")));
     }
-    let pts: Vec<Vec<Vec3>> = frames.iter().zip(profiles).map(|(f, p)| p.iter().map(|q| on_frame(f, q)).collect()).collect();
-    let travel: Vec<Vec3> = frames.iter().map(|f| cross(&f.u, &f.v)).collect();
-    for k in 1..frames.len() {
-        let ahead = ahead_of_plane(&pts[k], &AheadOfPlanePlane { point: frames[k - 1].origin, normal: travel[k - 1] });
-        let behind = ahead_of_plane(&pts[k - 1], &AheadOfPlanePlane { point: frames[k].origin, normal: scale(&travel[k], -1.0) });
+    if (lu - 1.0).abs() <= 1e-12 && (lv - 1.0).abs() <= 1e-12 && uv.abs() <= 1e-12 {
+        return Ok(Frame { origin: clean0(&f.origin), u: clean0(&f.u), v: clean0(&f.v) });
+    }
+    let u = clean0(&unit(&f.u));
+    let v_orth = sub(&f.v, &scale(&u, dot(&f.v, &u)));
+    let v = clean0(&unit(&v_orth));
+    Ok(Frame { origin: clean0(&f.origin), u, v })
+}
+
+/// Checks and Gram-Schmidt orthonormalizes `frames` (refusing any whose u and v are off by more than `AXIS_TOL`), and refuses any pair of neighbouring sections that cross: a point of section k on or behind section k - 1's plane, or a point of section k - 1 on or ahead ...
+pub fn normalize_frames(what: &str, frames: &[Frame], profiles: &[Vec<Vec2>]) -> Result<Vec<Frame>, SohError> {
+    let normalized: Vec<Frame> = frames.iter().enumerate().map(|(k, f)| orthonormalize_frame(what, &format!("frame {k}"), f)).collect::<Result<_, _>>()?;
+    let pts: Vec<Vec<Vec3>> = normalized.iter().zip(profiles).map(|(f, p)| p.iter().map(|q| on_frame(f, q)).collect()).collect();
+    let travel: Vec<Vec3> = normalized.iter().map(|f| cross(&f.u, &f.v)).collect();
+    for k in 1..normalized.len() {
+        let ahead = ahead_of_plane(&pts[k], &AheadOfPlanePlane { point: normalized[k - 1].origin, normal: travel[k - 1] });
+        let behind = ahead_of_plane(&pts[k - 1], &AheadOfPlanePlane { point: normalized[k].origin, normal: scale(&travel[k], -1.0) });
         if let Some(p) = ahead.map(|i| pts[k][i as usize]).or_else(|| behind.map(|i| pts[k - 1][i as usize])) {
             return Err(SohError::new(format!("{what}: sections {} and {k} cross near {}; space them further apart or turn them less", k - 1, point_text(&p))));
         }
     }
-    Ok(())
+    Ok(normalized)
+}
+
+/// Refuses frames whose u and v aren't unit and square to each other (within `AXIS_TOL`), and any pair of neighbouring sections that cross.
+pub fn check_frames(what: &str, frames: &[Frame], profiles: &[Vec<Vec2>]) -> Result<(), SohError> {
+    normalize_frames(what, frames, profiles).map(|_| ())
 }
 
 /// Refuses a loft whose sides run through themselves or through a cap.
@@ -330,4 +345,56 @@ fn catmull_rom3(p0: &Vec3, p1: &Vec3, p2: &Vec3, p3: &Vec3, t: f64) -> Vec3 {
     let mix = |a: &Vec3, b: &Vec3, ka: f64, kb: f64| crate::vec3::lerp_weighted(a, b, (x - ka) / (kb - ka));
     let (a1, a2, a3) = (mix(p0, p1, 0.0, k1), mix(p1, p2, k1, k2), mix(p2, p3, k2, k3));
     mix(&mix(&a1, &a2, 0.0, k2), &mix(&a2, &a3, k1, k3), k1, k2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square_profile() -> Vec<Vec2> {
+        vec![[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]
+    }
+
+    #[test]
+    fn five_decimal_rounded_frames_are_accepted_and_orthonormalized() {
+        // 5-decimal-rounded rotated basis (~30 deg tilt): |u| ≈ 0.999998, |v| ≈ 0.999998, u·v ≈ -4.5e-6.
+        let u = [0.86602, 0.50000, 0.0];
+        let v = [-0.50000, 0.86602, 0.0];
+        assert!((len(&u) - 1.0).abs() > 1e-9 && (len(&u) - 1.0).abs() < AXIS_TOL);
+        let u2 = [0.86602, 0.49999, 0.0];
+        let v2 = [-0.50000, 0.86602, 0.0];
+        assert!(dot(&u2, &v2).abs() > 1e-9 && dot(&u2, &v2).abs() < AXIS_TOL);
+
+        let frames = vec![
+            Frame { origin: [0.0, 0.0, 0.0], u, v },
+            Frame { origin: [0.0, 0.0, 5.0], u: u2, v: v2 },
+        ];
+        let profiles = vec![square_profile(), square_profile()];
+        check_frames("test", &frames, &profiles).expect("5-decimal-rounded frames should succeed");
+        let norm = normalize_frames("test", &frames, &profiles).expect("normalize_frames should succeed");
+        for f in &norm {
+            assert!((len(&f.u) - 1.0).abs() < 1e-12, "u not unit: {}", len(&f.u));
+            assert!((len(&f.v) - 1.0).abs() < 1e-12, "v not unit: {}", len(&f.v));
+            assert!(dot(&f.u, &f.v).abs() < 1e-12, "u and v not orthogonal: {}", dot(&f.u, &f.v));
+        }
+    }
+
+    #[test]
+    fn skewed_non_unit_and_zero_frames_are_refused() {
+        let profiles = vec![square_profile(), square_profile()];
+        let good = Frame { origin: [0.0, 0.0, 5.0], u: [1.0, 0.0, 0.0], v: [0.0, 1.0, 0.0] };
+        let bad_cases = [
+            // Zero vector
+            Frame { origin: [0.0, 0.0, 0.0], u: [0.0, 0.0, 0.0], v: [0.0, 1.0, 0.0] },
+            // Non-unit (> 1e-3 off)
+            Frame { origin: [0.0, 0.0, 0.0], u: [1.01, 0.0, 0.0], v: [0.0, 1.0, 0.0] },
+            // Skewed (|u·v| > 1e-3)
+            Frame { origin: [0.0, 0.0, 0.0], u: [1.0, 0.0, 0.0], v: [0.01, 0.99995, 0.0] },
+            // NaN
+            Frame { origin: [0.0, 0.0, 0.0], u: [f64::NAN, 0.0, 0.0], v: [0.0, 1.0, 0.0] },
+        ];
+        for bad in bad_cases {
+            assert!(check_frames("test", &[bad, good.clone()], &profiles).is_err());
+        }
+    }
 }

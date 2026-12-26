@@ -262,6 +262,33 @@ fn nearest_on(sy: &Solid, p: &Vec3) -> Nearest {
     r
 }
 
+/// Where a near-miss within SNAP_FT stopped `contacts`: how far to translate the cutter (`b`) so the offending feature lands cleanly on the corner or surface.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NearMiss {
+    pub snap: Vec3,
+    pub dist: f64,
+}
+
+/// A refusal from `contacts_or_near_miss`: either a vertex/corner proximity near-miss within SNAP_FT that a tiny cutter shift may resolve, or any other refusal.
+pub(crate) enum ContactError {
+    NearMiss { err: SohError, miss: NearMiss },
+    Other(SohError),
+}
+
+impl ContactError {
+    pub(crate) fn into_error(self) -> SohError {
+        match self {
+            ContactError::NearMiss { err, .. } | ContactError::Other(err) => err,
+        }
+    }
+}
+
+impl From<SohError> for ContactError {
+    fn from(err: SohError) -> Self {
+        ContactError::Other(err)
+    }
+}
+
 struct Snap {
     q: Vec3,
     d: f64,
@@ -269,7 +296,7 @@ struct Snap {
 }
 
 /// Moves every corner of either solid lying between FUZZ and SNAP_FT from the other onto it: onto the other's corner when one is within SNAP_FT, else onto the nearest point of its surface. The target's corners go first, then the cutter's, measured against the target as moved. A moved corner moves the triangles using it, which can take a corner of the other solid off it again; so the solids take turns, each looking again only at its corners near the other's moved triangles, until nothing moves or SNAP_ROUNDS turns are used. Refuses a move that would turn a triangle of the moved solid over or lay it flat. Gives how many corners of each solid moved.
-fn snap_band(s: &mut [Solid; 2], what: &str) -> Result<ContactsSnapped, SohError> {
+fn snap_band(s: &mut [Solid; 2], what: &str) -> Result<ContactsSnapped, ContactError> {
     let mut moved: [HashSet<u32>; 2] = Default::default();
     // The corners of each solid to look at in its next turn; None for all of them.
     let mut dirty: [Option<BTreeSet<u32>>; 2] = [None, None];
@@ -313,12 +340,14 @@ fn snap_band(s: &mut [Solid; 2], what: &str) -> Result<ContactsSnapped, SohError
                     };
                     let place = if snap.on_corner.is_some() { "that corner" } else { "the surface" };
                     let does = if flat { format!("lay a face of {} flat", name(x)) } else { format!("turn a face of {} over", name(x)) };
-                    return Err(SohError::new(format!(
+                    let err = SohError::new(format!(
                         "{what}: a corner of {} at {} is {} from {onto}, and moving it onto {place} would {does}; {MOVE}",
                         name(x),
                         point_text(sx.pos(k)),
                         metric(snap.d)
-                    )));
+                    ));
+                    let shift = if x == Which::A { sub(sx.pos(k), &snap.q) } else { sub(&snap.q, sx.pos(k)) };
+                    return Err(ContactError::NearMiss { err, miss: NearMiss { snap: shift, dist: snap.d } });
                 }
             }
             let sx = &mut s[x as usize];
@@ -451,6 +480,11 @@ impl Segs {
 
 /// Where two closed solids, `a` (the target) and `b` (the cutter), meet: their contact points, each keyed by what made it, the segments each triangle gets, and the coplanar triangle pairs. Corners of either solid within SNAP_FT of the other are first moved onto it (`snapped`). Refuses, with `what` first, when either isn't a closed solid wound outward, past MAX_CUT_PAIRS, when moving a corner would turn a face over, for a near touch in the band (a new point by a corner, or near-parallel faces making a thin wall), and where the shapes only touch along a line or four faces would meet.
 pub fn contacts(a: &Arc<Mesh>, b: &Arc<Mesh>, what: &str) -> Result<Contacts, SohError> {
+    contacts_or_near_miss(a, b, what).map_err(ContactError::into_error)
+}
+
+/// Like `contacts`, but distinguishes corner-proximity near-misses within SNAP_FT so callers such as `boolean_faces` can retry with a tiny deterministic micro-snap/nudge.
+pub(crate) fn contacts_or_near_miss(a: &Arc<Mesh>, b: &Arc<Mesh>, what: &str) -> Result<Contacts, ContactError> {
     check_closed_solid(what, a, name(Which::A))?;
     check_closed_solid(what, b, name(Which::B))?;
     let mut s = [Solid::of(a), Solid::of(b)];
@@ -476,17 +510,21 @@ pub fn contacts(a: &Arc<Mesh>, b: &Arc<Mesh>, what: &str) -> Result<Contacts, So
             // After the moves in step 0 a corner is in the band only if the solids kept moving each other's corners.
             let r = nearest_on(sy, p);
             if r.d_corner > FUZZ && r.d_corner < SNAP_FT {
-                return Err(SohError::new(format!(
+                let err = SohError::new(format!(
                     "{what}: a corner of {} at {} is {} from a corner of {} at {}, too close to cut cleanly; {MOVE}",
                     name(x),
                     point_text(p),
                     metric(r.d_corner),
                     name(y),
                     point_text(sy.pos(r.corner))
-                )));
+                ));
+                let shift = if x == Which::A { sub(p, sy.pos(r.corner)) } else { sub(sy.pos(r.corner), p) };
+                return Err(ContactError::NearMiss { err, miss: NearMiss { snap: shift, dist: r.d_corner } });
             }
             if r.d_surf > FUZZ && r.d_surf < SNAP_FT {
-                return Err(SohError::new(format!("{what}: a corner of {} at {} is {} from {}'s surface, too close to cut cleanly; {MOVE}", name(x), point_text(p), metric(r.d_surf), name(y))));
+                let err = SohError::new(format!("{what}: a corner of {} at {} is {} from {}'s surface, too close to cut cleanly; {MOVE}", name(x), point_text(p), metric(r.d_surf), name(y)));
+                let shift = if x == Which::A { sub(p, &r.q) } else { sub(&r.q, p) };
+                return Err(ContactError::NearMiss { err, miss: NearMiss { snap: shift, dist: r.d_surf } });
             }
             if r.d_surf > FUZZ {
                 continue;
@@ -573,7 +611,9 @@ pub fn contacts(a: &Arc<Mesh>, b: &Arc<Mesh>, what: &str) -> Result<Contacts, So
             }
         }
         if let Some((side, p)) = best.filter(|_| bd < SNAP_FT) {
-            return Err(SohError::new(format!("{what}: the cut would put a point at {}, {} from a corner of {} at {}; {MOVE}", point_text(&pt.pos), metric(bd), name(side), point_text(p))));
+            let err = SohError::new(format!("{what}: the cut would put a point at {}, {} from a corner of {} at {}; {MOVE}", point_text(&pt.pos), metric(bd), name(side), point_text(p)));
+            let shift = if side == Which::A { sub(p, &pt.pos) } else { sub(&pt.pos, p) };
+            return Err(ContactError::NearMiss { err, miss: NearMiss { snap: shift, dist: bd } });
         }
     }
 
@@ -630,7 +670,7 @@ pub fn contacts(a: &Arc<Mesh>, b: &Arc<Mesh>, what: &str) -> Result<Contacts, So
             continue;
         }
         if ends.len() > 2 {
-            return Err(SohError::new(format!("{what}: the surfaces meet at too shallow an angle near {} to cut cleanly; move or turn the cutter about 6 mm", point_text(meet.points.pos(ends[0])))));
+            return Err(ContactError::Other(SohError::new(format!("{what}: the surfaces meet at too shallow an angle near {} to cut cleanly; move or turn the cutter about 6 mm", point_text(meet.points.pos(ends[0]))))));
         }
         let (p, q) = (ends[0], ends[1]);
         let wedge = check_line(&s, i, j, meet.points.pos(p), meet.points.pos(q), what)?;
@@ -655,11 +695,11 @@ pub fn contacts(a: &Arc<Mesh>, b: &Arc<Mesh>, what: &str) -> Result<Contacts, So
             }
         }
         if let Some((c, _)) = wall {
-            return Err(SohError::new(format!(
+            return Err(ContactError::Other(SohError::new(format!(
                 "{what}: a face of the cutter runs within {PARALLEL_DEG}° of parallel to a face of the target, {} from it at {}, which would leave a thin wall or a graze between the two skins; {MOVE}",
                 metric(c.g),
                 point_text(&c.p)
-            )));
+            ))));
         }
     }
 

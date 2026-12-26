@@ -170,6 +170,30 @@ pub fn register(b: &mut Bindings) {
         "h:memory.memoryBreakdown" => |a| Ok(mem::memory_breakdown(&arg(a, 0)?, arg(a, 1)?)?.out()),
         "h:memory.memoryByPartType" => |a| Ok(mem::memory_by_part_type(&arg(a, 0)?)?.out()),
         "h:modules.moduleInfo" => |a| Ok(mo::module_info(arg(a, 0)?).out()),
+        "h:modules.modulesForSystem" => |a| {
+            let name = word(at(a, 0))?;
+            let sys = match name {
+                "cnc" => data::sys::COMMAND_AND_CONTROL,
+                "hull" => data::sys::HULL,
+                "lifeSupport" => data::sys::LIFE_SUPPORT,
+                "maneuverDrive" => data::sys::MANEUVER_DRIVE,
+                "powerPlant" => data::sys::POWER_PLANT,
+                "capacitor" => data::sys::CAPACITOR,
+                "shield" => data::sys::SHIELD,
+                "ftl" => data::sys::FTL_DRIVE,
+                "weapon" | "weaponBay" => data::sys::WEAPON,
+                "turret" => data::sys::TURRET,
+                "transporter" => data::sys::TRANSPORTER,
+                "sensor" => data::sys::SENSOR,
+                "medic" => data::sys::SURGERY_UNIT,
+                _ => {
+                    return Err(crate::format::errors::SohError::new(format!(
+                        "modulesForSystem: unknown system '{name}'; expected one of cnc, hull, lifeSupport, maneuverDrive, powerPlant, capacitor, shield, ftl, weapon, weaponBay, turret, transporter, sensor, medic"
+                    )));
+                }
+            };
+            Ok(mo::modules_for(&sys).out())
+        },
         "h:report.designExtents" => |a| Ok(rep::design_extents(&arg(a, 0)?)?.out()),
         "h:report.designTriangleCount" => |a| num(rep::design_triangle_count(&arg(a, 0)?)?),
         "h:report.buildShipReport" => |a| Ok(rep::build_ship_report(&arg(a, 0)?, &arg::<Option<_>>(a, 1)?.unwrap_or_default())?.out()),

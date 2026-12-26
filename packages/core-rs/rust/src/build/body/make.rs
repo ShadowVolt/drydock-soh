@@ -80,7 +80,7 @@ bag! {
             group: String = "group",
             /// A linked mirrored copy across the ship's middle.
             both_sides: bool = "bothSides",
-            /// One flat color and no texture, as addPartOfType has it; else the default texture.
+            /// One flat color and no texture (default for Hull parts); pass false for the hull material texture.
             flat_color: bool = "flatColor",
             /// Kept alike on both sides of the ship's middle from the start (its live symmetry, x = 0). Not with bothSides.
             alike: bool = "alike",
@@ -115,12 +115,12 @@ impl Op for AddBody {
                 None => return no(WHAT, format!("its type is 'Hull' or 'Mesh', not \"{t}\"")),
             },
         };
-        let (both, alike, flat) = (o.both_sides == Some(true), o.alike == Some(true), o.flat_color == Some(true));
+        let (both, alike) = (o.both_sides == Some(true), o.alike == Some(true));
         if both && alike {
             return no(WHAT, "it is either one part whose halves are alike, or two that are each other's mirror image");
         }
         if both {
-            let alone = object([("type", text(ty.name())), ("group", o.group.as_deref().map_or(Value::Undef, text)), ("flatColor", Value::Bool(flat))]);
+            let alone = object([("type", text(ty.name())), ("group", o.group.as_deref().map_or(Value::Undef, text)), ("flatColor", o.flat_color.map_or(Value::Undef, Value::Bool))]);
             let shape = write_drawing(&Drawing::Body(BodyDrawing { steps: vec![], ..self.shape.clone() }));
             let done = done_of(before, vec![edit("addBody", vec![shape, alone])])?;
             let Some(id) = done.told.ids.as_ref().and_then(|ids| ids.added.first().copied()) else { return no(WHAT, "it came out without a number") };
@@ -140,7 +140,12 @@ impl Op for AddBody {
             }
         }
         let made = skin(&here).map_err(what)?.faces;
-        let faces = if flat { all_plain(&made) } else if ty == HullPartOptionsType::Hull { on_hull_material(d, &made) } else { made };
+        let faces = match ty {
+            _ if o.flat_color == Some(true) => all_plain(&made),
+            HullPartOptionsType::Hull if o.flat_color == Some(false) => on_hull_material(d, &made),
+            HullPartOptionsType::Hull => all_plain(&made),
+            _ => made,
+        };
         check_grown(d, 0.0, tris(&faces), WHAT, "the body")?;
         let notes = open_note(&net).into_iter().chain(x.notes);
         let part = new_part(d, &TypeOrName::Name(ty.name().into()), &PartGeometry::Faces { faces }, None, &NewPartOptions { group: o.group.clone(), operator: None })?;

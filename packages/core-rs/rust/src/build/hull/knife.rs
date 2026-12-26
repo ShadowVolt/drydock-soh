@@ -58,9 +58,11 @@ pub enum KnifeView {
 /// One line over the surface, all of it drawn from one view: the page begins another when the camera moved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnifeLine {
-    /// Two or more, each on the surface within SNAP_FT. A closed line ends with its first point.
+    /// Two or more, each on the surface within SNAP_FT (or projected onto it when `project` is true). A closed line ends with its first point.
     pub points: Vec<Vec3>,
     pub from: KnifeView,
+    /// When true, points are projected onto the surface along the view before walking.
+    pub project: bool,
 }
 
 /// A knife's `cut` for `what`: { lines: [{ points, eye } or { points, along }, ...] }.
@@ -74,7 +76,7 @@ pub fn knife_lines(v: &Value, what: &str) -> Result<Vec<KnifeLine>, SohError> {
 }
 
 fn knife_line(v: &Value, what: &str) -> Result<KnifeLine, SohError> {
-    check_options(Some(v), &["points", "eye", "along"], "the line", what, &[], None)?;
+    check_options(Some(v), &["points", "eye", "along", "project"], "the line", what, &[], None)?;
     let given = |name: &str| if let Value::Obj(o) = v { o.get(name).filter(|v| !matches!(v, Value::Null | Value::Undef)) } else { None };
     let points = match given("points") {
         Some(Value::List(l)) if l.len() > 1 => l.iter().enumerate().map(|(i, p)| point_arg(p, &format!("point {i}"), what)).collect::<Result<_, _>>()?,
@@ -88,7 +90,12 @@ fn knife_line(v: &Value, what: &str) -> Result<KnifeLine, SohError> {
         },
         _ => return Err(SohError::new(format!("{what}: give either eye, the point it is seen from, or along, the way a flat view looks"))),
     };
-    Ok(KnifeLine { points, from })
+    let project = match given("project") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        v => return Err(SohError::new(format!("{what}: project must be true or false, got {}", quoted(v)))),
+    };
+    Ok(KnifeLine { points, from, project })
 }
 
 /// What a place of a line is on, by the welded points of the part as it is.
@@ -168,8 +175,9 @@ impl Walked {
 /// Every line walked over the surface of `faces`: all places first, before any face is cut. An error is for a point that isn't
 /// on the part; a line that can't go on is a `stop`, which the edit refuses and the page shows.
 pub fn knife_ways(faces: &Arc<Mesh>, lines: &[KnifeLine], what: &str) -> Result<KnifeWays, SohError> {
+    let lines = walk::project_lines(faces, lines, what)?;
     let mut s = Surface::new(welded_view(faces));
-    let w = walked(&mut s, lines, what)?;
+    let w = walked(&mut s, &lines, what)?;
     let on = |n: u32| match s.on(n) {
         On::Point(p) => KnifeOn::Point(p),
         On::Edge(e) => KnifeOn::Edge(e),
@@ -199,8 +207,9 @@ pub struct KnifeWalk {
 
 /// `knife_ways` for a body: refused where a line can't go on, as the cut is.
 pub fn knife_walk(faces: &Arc<Mesh>, lines: &[KnifeLine], what: &str) -> Result<KnifeWalk, SohError> {
+    let lines = walk::project_lines(faces, lines, what)?;
     let mut s = Surface::new(welded_view(faces));
-    let (mut ways, stop) = s.walk(lines, what)?;
+    let (mut ways, stop) = s.walk(&lines, what)?;
     if let Some(x) = stop {
         return Err(SohError::new(format!("{what}: {}, at {}", x.why, point_text(&x.at))));
     }
@@ -230,9 +239,10 @@ pub struct KnifeFaces {
 
 /// `faces` cut along the lines. Refused, with `what` first and the place: a stop of `knife_ways`, and lines that part nothing.
 pub fn knife_faces(faces: &Arc<Mesh>, lines: &[KnifeLine], what: &str) -> Result<KnifeFaces, SohError> {
+    let lines = walk::project_lines(faces, lines, what)?;
     let v = welded_view(faces);
     let mut s = Surface::new(v);
-    let w = walked(&mut s, lines, what)?;
+    let w = walked(&mut s, &lines, what)?;
     if let Some(x) = &w.stop {
         return Err(SohError::new(format!("{what}: {}, at {}", x.why, point_text(&x.at))));
     }
@@ -470,5 +480,75 @@ impl Op for KnifeCut {
             notes.push(format!("{} ended inside a face and parted nothing, so {} left off", plural(f64::from(r.left_off), "line", "lines"), if r.left_off == 1 { "it was" } else { "they were" }));
         }
         remade_in_place(before, id, &r.faces, notes).map_err(|e| in_front(&what, e))
+    }
+}
+
+#[cfg(test)]
+mod project_tests {
+    use super::*;
+    use crate::build::hull::kernel::{check_closed_solid, signed_volume};
+    use crate::build::hull::loft::{section_loft, LoftCommon, LoftForm, LoftSection, SectionLoftSpec};
+    use crate::build::hull::profiles::{ProfileSpec, ProfileSpecEllipse};
+    use crate::build::hull::proof::outlines::same_outlines;
+    use crate::companion::Axis;
+
+    fn curved_saucer() -> Arc<Mesh> {
+        let ellipse = |w: f64, h: f64| ProfileSpec::Ellipse { ellipse: ProfileSpecEllipse { width: w, height: h, segments: Some(24.0) } };
+        section_loft(&SectionLoftSpec {
+            common: LoftCommon::default(),
+            form: LoftForm::Axis {
+                axis: Axis::Y,
+                sections: vec![
+                    LoftSection { profile: ellipse(8.0, 2.0), at: -8.0 },
+                    LoftSection { profile: ellipse(14.0, 4.0), at: 0.0 },
+                    LoftSection { profile: ellipse(8.0, 2.0), at: 8.0 },
+                ],
+            },
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn projected_l_shaped_outline_cuts_curved_loft() {
+        let m = curved_saucer();
+        // Off-surface L-shaped closed outline floating far above the curved dorsal surface (z = 20).
+        let outline = vec![
+            [-2.0, -2.5, 20.0],
+            [2.0, -2.5, 20.0],
+            [2.0, 0.0, 20.0],
+            [0.0, 0.0, 20.0],
+            [0.0, 2.5, 20.0],
+            [-2.0, 2.5, 20.0],
+            [-2.0, -2.5, 20.0],
+        ];
+        let line = KnifeLine { points: outline, from: KnifeView::Along([0.0, 0.0, -1.0]), project: true };
+        let r = knife_faces(&m, &[line], "test").unwrap();
+        assert!(r.parted > 0 && r.pieces > r.parted);
+        check_closed_solid("test", &r.faces, "the loft").unwrap();
+        assert!((signed_volume(&r.faces) - signed_volume(&m)).abs() < 1e-5);
+        assert_eq!(same_outlines(&m, &r.faces), Ok(()));
+    }
+
+    #[test]
+    fn projected_eye_view_and_miss_refusal() {
+        let m = curved_saucer();
+        // Perspective projection from eye above the saucer onto the curved dorsal surface.
+        let line = KnifeLine {
+            points: vec![[-1.5, -1.5, 10.0], [1.5, -1.5, 10.0], [1.5, 1.5, 10.0], [-1.5, 1.5, 10.0], [-1.5, -1.5, 10.0]],
+            from: KnifeView::Eye([0.0, 0.0, 30.0]),
+            project: true,
+        };
+        let r = knife_faces(&m, &[line], "test").unwrap();
+        assert!(r.parted > 0);
+        check_closed_solid("test", &r.faces, "the loft").unwrap();
+
+        // A point that misses the saucer entirely must be refused cleanly.
+        let miss = KnifeLine {
+            points: vec![[0.0, 0.0, 20.0], [50.0, 50.0, 20.0]],
+            from: KnifeView::Along([0.0, 0.0, -1.0]),
+            project: true,
+        };
+        let err = knife_faces(&m, &[miss], "test").err().expect("miss should refuse");
+        assert!(err.message.contains("misses"), "unexpected error: {}", err.message);
     }
 }

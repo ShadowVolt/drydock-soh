@@ -1385,15 +1385,16 @@ pub(super) fn say_kept(w: &mut Work, r: &RoomRecord, kept: &[KeptOwned]) {
 fn remake_space(w: &mut Work, key: &Text, held: Option<f64>, bring_back: &[String], quiet: bool) -> Result<(), SohError> {
     let r = w.room(key)?;
     let was = walked_box(w, key)?;
-    let (mut wanted, notes) = walked_wanted(w, key, &r, held)?;
-    let mut surfaces = surfaces_wanted(w, key, &r)?;
+    let (mut wanted, mut notes) = walked_wanted(w, key, &r, held)?;
+    let (mut surfaces, mut surface_notes) = surfaces_wanted_with_notes(w, key, &r)?;
     if other_parts(&r, &surfaces) {
         // Another light area has some of them now.
         let had = worn(w, std::slice::from_ref(key))?;
         let left = hand_on(w, &had, std::slice::from_ref(key), &|_| 0, &[None])?;
         retie(w, left, std::slice::from_ref(key))?;
-        surfaces = surfaces_wanted(w, key, &w.room(key)?)?;
+        (surfaces, surface_notes) = surfaces_wanted_with_notes(w, key, &w.room(key)?)?;
     }
+    notes.extend(surface_notes);
     let r = w.room(key)?;
     let gone = carry_paint(w, key, &surfaces)?;
     // One the user turned off is told by the edit that did.
@@ -1408,7 +1409,11 @@ fn remake_space(w: &mut Work, key: &Text, held: Option<f64>, bring_back: &[Strin
     super::body_room::light_by_curves(w, key)?;
     // Rooms within it that fill it are walked in themselves, and the notes say so.
     if was.is_some() && r.walked != Walked::Nowhere && r.inside.is_empty() && walked_box(w, key)?.is_none() {
-        return refuse(format!("this would leave {} with no walkable space, so nobody could walk in it: nothing in its new shape is wide and high enough for people", r.name));
+        if matches!(r.seen, Space::Body(_)) {
+            w.note(format!("{} has too little headroom or space in its new shape to fit a walkable space (low-headroom). Raise the ceiling, widen the room, or set Walkable to Separate shape.", r.name));
+        } else {
+            return refuse(format!("this would leave {} with no walkable space, so nobody could walk in it: nothing in its new shape is wide and high enough for people", r.name));
+        }
     }
     if !quiet {
         w.notes(notes);
@@ -1593,20 +1598,53 @@ fn walked_drawn(w: &Work, key: &Text, r: &Arc<RoomRecord>, held: Option<f64>) ->
     Ok((out, notes))
 }
 
+/// Total triangle area of all plain `"floor ..."` surfaces in `s`.
+fn floor_area(s: &Surfaces) -> f64 {
+    let pos = s.faces.shape.pos.view();
+    let mut total = 0.0;
+    for (k, faces) in s.of.iter() {
+        if k.split(' ').next() != Some("floor") {
+            continue;
+        }
+        for &f in faces {
+            for t in pos.tris_of(s.faces.tris(f)) {
+                let [a, b, c] = t.map(|p| *p);
+                total += length(&crate::vec3::cross(&crate::vec3::sub(&b, &a), &crate::vec3::sub(&c, &a))) * 0.5;
+            }
+        }
+    }
+    total
+}
+
 /// The Room parts a room wants: one a light area, with the plain surfaces of its pieces, cut to the hull and at every opening. One
 /// without any carries the light on a small triangle.
 pub(super) fn surfaces_wanted(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Result<Vec<WantedPart>, SohError> {
+    Ok(surfaces_wanted_with_notes(w, key, r)?.0)
+}
+
+fn surfaces_wanted_with_notes(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Result<(Vec<WantedPart>, Vec<String>), SohError> {
     let mut plain = plain_surfaces(r)?;
     let bare = Surfaces { of: JsMap::new(), ..plain.clone() };
+    let mut notes = vec![];
     if !plain.of.is_empty() {
         if at_hull(r) == RoomHull::Trim {
             if let Some(hull) = hull_round(w, r)? {
+                let before_floor = floor_area(&plain);
                 plain = cut_to_hull(&plain, &hull)?;
+                let after_floor = floor_area(&plain);
+                if before_floor > 1e-3 && after_floor < before_floor * 0.25 {
+                    let how = if after_floor <= 1e-3 { "all" } else { "most" };
+                    notes.push(format!(
+                        "Trimming {} to the hull removed {how} of its floor because the floor sits outside or below the hull at this height. Raise the floor, or switch Hull overlap to Keep room or Cut hull.",
+                        r.name
+                    ));
+                }
             }
         }
         if !r.inside.is_empty() {
             plain = seen_round_inner(w, key, &plain)?;
         }
+        plain = super::canopy::cut_surfaces_around_canopies(w, r, &plain)?;
         if !w.rooms().links.is_empty() {
             let openings: Vec<Opening> = openings_of(w.companion(), key)?.into_iter().map(|o| o.1).collect();
             if !openings.is_empty() {
@@ -1651,7 +1689,7 @@ pub(super) fn surfaces_wanted(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Resu
     if shared {
         out.extend(light_carriers(w.design(), w.companion(), key)?);
     }
-    Ok(out)
+    Ok((out, notes))
 }
 
 /// Whether the user painted or changed any of a room's plain surfaces.

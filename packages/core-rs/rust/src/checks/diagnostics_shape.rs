@@ -19,7 +19,7 @@ use crate::format::errors::{guarded, SohError};
 use crate::format::part_types::*;
 use crate::format::parts::{part_type_name, Part, PartBody, PartId, BIT_OMIT};
 use crate::geometry::obstruction::live_parts;
-use crate::geometry::rasterise::{fuzzy_eq, FUZZ};
+use crate::geometry::rasterise::{fuzzy_eq, tri_collapsed, FUZZ};
 use crate::geometry::relight::{behind_dot, stale_corners, STALE_DEG};
 use crate::geometry::voids::{vertical_crossings, welded_open_edges, WeldedOpenEdgesOpts};
 use crate::js::jsmath::hypot3;
@@ -36,8 +36,16 @@ use crate::planned::Makers;
 pub fn register(_: &mut Makers) {}
 
 /// Every id shape_diagnostics emits.
-pub const SHAPE_DIAGNOSTIC_IDS: [&str; 7] =
-    ["normal-against-facing", "normals-stale", "degenerate-faces", "hull-t-junctions", "sliver-faces", "void-shell-open", "triangle-budget"];
+pub const SHAPE_DIAGNOSTIC_IDS: [&str; 8] = [
+    "normal-against-facing",
+    "normals-stale",
+    "degenerate-faces",
+    "hull-t-junctions",
+    "sliver-faces",
+    "void-shell-open",
+    "inconsistent-winding",
+    "triangle-budget",
+];
 
 /// A triangle whose shortest altitude (twice its area over its longest edge) is below this is a sliver, in feet. A choice: the game
 /// has no such threshold; it only drops triangles that are collapsed outright (two corners within FUZZ, 1e-5 ft, or exactly
@@ -130,6 +138,10 @@ pub(crate) struct PartShape {
     t_junctions: Option<Found>,
     /// A void's faces whose vertical line the inside test misreads (faces and count alike).
     shell: Option<Found>,
+    /// Shared manifold edges traversed in the same vertex direction by both adjacent faces (count: edges, faces: bordering faces).
+    winding: Option<Found>,
+    /// Minimum number of flipped face islands bordering inconsistent winding edges.
+    winding_islands: u32,
 }
 
 /// Whether the part's corner normals are checked against facing (choices, made on the calibration). Not for:
@@ -405,17 +417,119 @@ fn stale_of(p: &Part) -> Result<Option<Found>, SohError> {
     Ok((s.count > 0.0).then(|| Found { faces: s.faces, count: s.count, points: spread(&s.points) }))
 }
 
+/// Detects inconsistent winding across shared manifold edges of `m`: two non-collapsed, visible triangles sharing an
+/// undirected edge `(u, v)` that both traverse it in the *same* vertex direction `(a -> b)` instead of opposite
+/// `(a -> b)` and `(b -> a)`. Works on both open sheets and closed shells, and ignores non-manifold edges (3+ faces)
+/// and back-to-back double-sided face pairs.
+///
+/// Returns `(found, flipped_islands)` where `found.count` is the number of inconsistent shared edges, `found.faces` is
+/// the number of distinct bordering faces, `found.points` are midpoints of the inconsistent edges, and `flipped_islands`
+/// is the minimum count of opposing consistently-wound face islands separated by those seams.
+pub fn inconsistent_winding(m: &Arc<Mesh>) -> Option<(Found, u32)> {
+    let hm = to_mesh(m);
+    if hm.tris.len() < 2 {
+        return None;
+    }
+    let hidden: Vec<bool> = (0..m.attrs.blocks()).map(|b| invisible(m.attrs.block(b))).collect();
+    // Per undirected welded edge (min, max): list of (tri_index, traversed_lo_to_hi, opposite_vertex).
+    let mut edge_uses: HashMap<(u32, u32), Vec<(usize, bool, u32)>> = HashMap::new();
+    for (ti, t) in hm.tris.iter().enumerate() {
+        if hidden[m.attrs.block_of(t.face)] {
+            continue;
+        }
+        let [v0, v1, v2] = t.v;
+        if v0 == v1 || v1 == v2 || v2 == v0 {
+            continue;
+        }
+        let tri = [hm.pos[v0 as usize], hm.pos[v1 as usize], hm.pos[v2 as usize]];
+        if tri_collapsed(&tri) {
+            continue;
+        }
+        for (a, b, opp) in [(v0, v1, v2), (v1, v2, v0), (v2, v0, v1)] {
+            let (key, forward) = if a < b { ((a, b), true) } else { ((b, a), false) };
+            edge_uses.entry(key).or_default().push((ti, forward, opp));
+        }
+    }
+
+    fn find(parent: &mut [usize], i: usize) -> usize {
+        let mut r = i;
+        while parent[r] != r {
+            r = parent[r];
+        }
+        let mut i = i;
+        while parent[i] != r {
+            i = std::mem::replace(&mut parent[i], r);
+        }
+        r
+    }
+    let mut good_uf: Vec<usize> = (0..hm.tris.len()).collect();
+    let mut all_uf: Vec<usize> = (0..hm.tris.len()).collect();
+    let mut conflicts: Vec<((u32, u32), usize, usize)> = vec![];
+    for (&key, uses) in &edge_uses {
+        if uses.len() != 2 {
+            continue;
+        }
+        let [(t0, dir0, opp0), (t1, dir1, opp1)] = [uses[0], uses[1]];
+        if t0 == t1 || opp0 == opp1 {
+            continue;
+        }
+        let (ra, rb) = (find(&mut all_uf, t0), find(&mut all_uf, t1));
+        if ra != rb {
+            all_uf[ra] = rb;
+        }
+        if dir0 == dir1 {
+            conflicts.push((key, t0, t1));
+        } else {
+            let (ga, gb) = (find(&mut good_uf, t0), find(&mut good_uf, t1));
+            if ga != gb {
+                good_uf[ga] = gb;
+            }
+        }
+    }
+    if conflicts.is_empty() {
+        return None;
+    }
+    conflicts.sort_unstable_by_key(|(k, _, _)| *k);
+    let mut faces_hit: HashSet<u32> = HashSet::new();
+    let mut by_comp: HashMap<usize, HashSet<usize>> = HashMap::new();
+    let mut points: Vec<Vec3> = Vec::with_capacity(conflicts.len());
+    for &((u, v), t0, t1) in &conflicts {
+        points.push(scale(&add(&hm.pos[u as usize], &hm.pos[v as usize]), 0.5));
+        faces_hit.insert(hm.tris[t0].face);
+        faces_hit.insert(hm.tris[t1].face);
+        let comp = find(&mut all_uf, t0);
+        let entry = by_comp.entry(comp).or_default();
+        entry.insert(find(&mut good_uf, t0));
+        entry.insert(find(&mut good_uf, t1));
+    }
+    let islands: u32 = by_comp.values().map(|s| s.len().saturating_sub(1) as u32).sum();
+    Some((Found { faces: faces_hit.len() as f64, count: conflicts.len() as f64, points: spread(&points) }, islands))
+}
+
 fn shape_of(p: &Part) -> Result<&PartShape, SohError> {
     let held = &p.memo.get_or_init(Box::default).shape;
     if let Some(s) = held.get() {
         return Ok(s);
     }
     let (mut t, mut shell) = (Scan::default(), None);
+    let mut winding_faces = 0.0;
+    let mut winding_count = 0.0;
+    let mut winding_points: Vec<Vec3> = vec![];
+    let mut winding_islands = 0u32;
     // Barriers collide but are never drawn.
     let (lit, drawn) = (lit_checked(p), p.ty != BARRIER);
+    let check_winding = drawn && !matches!(p.body, PartBody::Quad { .. });
     for (m, is_void) in meshes_of(p) {
         if !is_void {
             scan_mesh(m, lit, drawn, &mut t);
+            if check_winding {
+                if let Some((w, islands)) = inconsistent_winding(m) {
+                    winding_faces += w.faces;
+                    winding_count += w.count;
+                    winding_points.extend(w.points);
+                    winding_islands += islands;
+                }
+            }
         } else if shell.is_none() {
             // A void is never drawn and the game tests it by parity, so only its shell matters.
             shell = void_shell(m);
@@ -432,6 +546,8 @@ fn shape_of(p: &Part) -> Result<&PartShape, SohError> {
             _ => None,
         },
         shell,
+        winding: (winding_count > 0.0).then(|| Found { faces: winding_faces, count: winding_count, points: spread(&winding_points) }),
+        winding_islands,
     };
     Ok(held.get_or_init(|| Box::new(made)))
 }
@@ -452,6 +568,9 @@ fn faces(f: &Found) -> String {
 }
 fn corners(f: &Found) -> String {
     plural(f.count, "corner")
+}
+fn edges(f: &Found) -> String {
+    plural(f.count, "edge")
 }
 
 /// The parts with the most hits first (by count, then faces), at most MAX_NAMED, as "Hull 12 (40 faces)".
@@ -474,7 +593,7 @@ fn note(id: &str, title: String, detail: String, fix: String, hits: &[Hit], poin
 }
 
 /// The note of one kind, from its hits.
-fn note_of(id: &str, hits: &[Hit], thinnest: f64) -> Problem {
+fn note_of(id: &str, hits: &[Hit], thinnest: f64, winding_islands: u32) -> Problem {
     let (n_faces, count, n_parts) = (sum(hits, |f| f.faces), sum(hits, |f| f.count), hits.len() as f64);
     let pts = spread(&hits.iter().flat_map(|h| h.1.points.iter().copied()).collect::<Vec<_>>());
     let near = pts.first().map(at).unwrap_or_default();
@@ -559,6 +678,28 @@ fn note_of(id: &str, hits: &[Hit], thinnest: f64) -> Problem {
             ),
             "Where the shading looks wrong, merge each sliver into its neighbor, or move its corner onto the opposite edge's end.".to_owned(),
         ),
+        "inconsistent-winding" => {
+            let islands_text = if winding_islands > 0 {
+                format!(" ({})", plural(f64::from(winding_islands), "flipped face island"))
+            } else {
+                String::new()
+            };
+            (
+                format!("{} of inconsistent winding in {}, near {near}.", plural(count, "shared edge"), plural(n_parts, "part")),
+                format!(
+                    "{} across {}{} {} shared by two adjacent faces wound in the same direction (a -> b on both sides instead of opposite): {}. \
+                     Two faces meeting along a manifold edge must traverse it in opposite directions so their visible front sides face the same way; \
+                     when an island of faces is flipped on an open sheet or shell, the game back-face culls those faces from outside and smoothing across \
+                     the seam produces dark creases.",
+                    plural(count, "shared edge"),
+                    plural(n_faces, "face"),
+                    islands_text,
+                    one(count, "is", "are"),
+                    named(hits, edges)
+                ),
+                "Flip the backwards face island with flipFaces (or turn an inside-out shell outward), then recompute normals with smoothParts or flattenParts.".to_owned(),
+            )
+        }
         _ => (
             format!("{} the game's inside test misreads, near {near}.", plural(n_parts, "void")),
             format!(
@@ -642,19 +783,27 @@ pub fn triangle_budget(d: &Arc<Design>) -> Result<Vec<Problem>, SohError> {
 }
 
 /// The shape notes for `d`, at most one of each kind, in this order: normal-against-facing, normals-stale, degenerate-faces,
-/// hull-t-junctions, sliver-faces, void-shell-open, then triangle-budget for a spacecraft. Each part's findings are kept on it, so an edit
+/// hull-t-junctions, sliver-faces, void-shell-open, inconsistent-winding, then triangle-budget for a spacecraft. Each part's findings are kept on it, so an edit
 /// examines again only the parts it made. The whole check gives them only when asked (its `shape_notes`).
 pub fn shape_diagnostics(d: &Arc<Design>) -> Result<Vec<Problem>, SohError> {
     let parts = checked(d);
     let shapes = parts.iter().map(|p| Ok((&**p, shape_of(p)?))).collect::<Result<Vec<_>, SohError>>()?;
-    let kinds: [fn(&PartShape) -> Option<&Found>; 6] =
-        [|s| s.lit.as_ref(), |s| s.stale.as_ref(), |s| s.degenerate.as_ref(), |s| s.t_junctions.as_ref(), |s| s.slivers.as_ref(), |s| s.shell.as_ref()];
+    let kinds: [fn(&PartShape) -> Option<&Found>; 7] = [
+        |s| s.lit.as_ref(),
+        |s| s.stale.as_ref(),
+        |s| s.degenerate.as_ref(),
+        |s| s.t_junctions.as_ref(),
+        |s| s.slivers.as_ref(),
+        |s| s.shell.as_ref(),
+        |s| s.winding.as_ref(),
+    ];
     let thinnest = shapes.iter().filter(|s| s.1.slivers.is_some()).fold(f64::INFINITY, |m, s| js_min(m, s.1.thinnest));
+    let winding_islands: u32 = shapes.iter().filter(|s| s.1.winding.is_some()).map(|s| s.1.winding_islands).sum();
     let mut out = vec![];
     for (id, of) in SHAPE_DIAGNOSTIC_IDS.iter().zip(kinds) {
         let hits: Vec<Hit> = shapes.iter().filter_map(|(p, s)| Some((*p, of(s)?))).collect();
         if !hits.is_empty() {
-            out.push(note_of(id, &hits, thinnest));
+            out.push(note_of(id, &hits, thinnest, winding_islands));
         }
     }
     out.extend(triangle_budget(d)?);
@@ -666,6 +815,24 @@ mod tests {
     use super::*;
     use crate::build::hull::kernel::mesh_faces;
     use crate::build::hull::thin::tests::plate;
+    use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
+    use crate::build::shapes::box_;
+    use crate::format::new_design::new_design;
+    use crate::given::TypeOrName;
+    use crate::mesh::MeshBuilder;
+    use crate::model::commands::add_part;
+
+    fn mesh_from_tris(tris: &[[Vec3; 3]]) -> Arc<Mesh> {
+        let mut b = MeshBuilder::new(tris.len(), tris.len());
+        for t in tris {
+            let n = crate::geometry::rasterise::tri_normal(t);
+            for p in t {
+                b.corner(*p, n, [0.0, 0.0], &[0]);
+            }
+            b.face(1, &[0], &[], None);
+        }
+        b.finish(None)
+    }
 
     #[test]
     fn a_needle_counts_where_the_shape_is_that_thin_and_not_by_the_cut_of_a_flat_face() {
@@ -677,5 +844,53 @@ mod tests {
             scan.slivers.faces
         };
         assert_eq!((thin(0.02), thin(0.008)), (0, 1));
+    }
+
+    #[test]
+    fn inconsistent_winding_clean_closed_box_and_open_sheet_pass() {
+        let b = box_(&[0.0; 3], &[4.0; 3]).unwrap();
+        assert!(inconsistent_winding(&b).is_none());
+
+        // Two adjacent consistently-wound triangles on an open sheet sharing edge (1,0,0)-(0,1,0) in opposite directions.
+        let sheet = mesh_from_tris(&[
+            [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]],
+        ]);
+        assert!(inconsistent_winding(&sheet).is_none());
+    }
+
+    #[test]
+    fn inconsistent_winding_detects_flipped_island_on_open_sheet() {
+        // Two adjacent quads (4 triangles) on an open sheet; the right quad is flipped relative to the left quad.
+        // Left quad (clockwise seen from +z): (0,0)-(0,1)-(1,1) and (0,0)-(1,1)-(1,0).
+        // Right quad flipped (counter-clockwise seen from +z): (1,0)-(2,0)-(2,1) and (1,0)-(2,1)-(1,1).
+        // Shared edge between quads is (1,1)-(1,0), traversed (1,1)->(1,0) by both adjacent triangles!
+        let sheet = mesh_from_tris(&[
+            [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]],
+            [[0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+            [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0]],
+            [[1.0, 0.0, 0.0], [2.0, 1.0, 0.0], [1.0, 1.0, 0.0]],
+        ]);
+        let (found, islands) = inconsistent_winding(&sheet).expect("expected inconsistent winding");
+        assert_eq!(found.count, 1.0);
+        assert_eq!(found.faces, 2.0);
+        assert_eq!(islands, 1);
+
+        let d = new_design(DesignType::Spacecraft, None).unwrap();
+        let part = new_part(&d, &TypeOrName::Name("Hull".into()), &PartGeometry::Faces { faces: sheet }, None, &NewPartOptions::default()).unwrap();
+        let (d, _) = add_part(&d, &part).unwrap();
+        let notes = shape_diagnostics(&d).unwrap();
+        let w = notes.iter().find(|n| n.id == "inconsistent-winding").expect("expected inconsistent-winding note");
+        assert!(w.detail.contains("1 flipped face island"), "{}", w.detail);
+        assert!(w.parts.contains(&part.id));
+    }
+
+    #[test]
+    fn inconsistent_winding_ignores_double_sided_back_to_back_faces() {
+        let double = mesh_from_tris(&[
+            [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        ]);
+        assert!(inconsistent_winding(&double).is_none());
     }
 }
