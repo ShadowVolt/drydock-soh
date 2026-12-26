@@ -27,6 +27,7 @@ import { piecesNow } from './delete-held';
 import { linkOf, roomOfGrab, sameThing, type Added, type HeldThing, type Made } from './held';
 import { PointerLine, bindPointerLine, lineFor, pointerHint, showPointerHint, unbindPointerLine } from './line';
 import { Marks, isOf, type Mark } from './marks';
+import { portalAt, type PortalHit } from './portal-hit';
 import { anchorsOf, ceilingUnder, placeOf, recordOf, refsOf, turnsOver } from './rooms-place';
 import { again, alone, under, type Under } from './under';
 import { linedUp, type WallMarks } from './wall-line';
@@ -61,6 +62,8 @@ const lifted = (to: api.PullTo, { lift }: Pulled, typed: number | null): api.Pul
 interface Look {
   readonly mark: Mark | null;
   readonly under: Under | null;
+  /** Direct hit inside a wall portal cutout (door, opening, wall window, entrance). */
+  readonly portal?: PortalHit | null;
   /** Of a wall: where on it a pull can begin. */
   readonly lined?: WallMarks | null;
 }
@@ -128,7 +131,8 @@ export class Hands implements GripSource, InteriorDrawing {
     if (this.drag) return '';
     const hint = pointerHint(this.d);
     if (hint !== null) return hint;
-    const { mark, under: u, lined } = this.look(px);
+    const { mark, under: u, portal, lined } = this.look(px);
+    if (portal) return TEXT.interior.hands.portalHover(portal.label);
     if (mark?.kind === 'ring') return lineFor(mark.grab, null, this.d.ctx.units(), { ring: true });
     const g = mark?.grab ?? u?.grab;
     return g ? lineFor(g, null, this.d.ctx.units(), { ...this.edgeOf(g), lined: mark || !lined?.caught ? null : TEXT.interior.hands.lined[lined.caught.on] }) : null;
@@ -180,7 +184,10 @@ export class Hands implements GripSource, InteriorDrawing {
     // On the picked thing it is that which is held, all of it or the stretch that was set, at the place that is pressed now: low down a wall makes a platform, high up a ledge.
     const own = g && p && g.held === p.held && g.of === p.of && (g.held !== 'post' || dot(g.out, p.out) > 0) && isOf(this.d, g, roomOfGrab(p));
     const at = g && !own ? linedUp(this.d, g, px, this.free) : null;
-    const look: Look = { mark, under: own ? { ...u!, grab: { ...p, at: g.at } } : at ? { ...u!, grab: at.grab } : u, lined: at?.marks ?? null };
+    const ray = this.d.ctx.view.viewport.ray(px);
+    const maxDist = u ? size(minus(u.at, [ray.origin.x, ray.origin.y, ray.origin.z])) : Infinity;
+    const portal = !mark && (!g || (g.held !== 'rim' && g.held !== 'sill')) ? portalAt(this.d, px, maxDist) : null;
+    const look: Look = { mark, under: own ? { ...u!, grab: { ...p, at: g.at } } : at ? { ...u!, grab: at.grab } : u, portal, lined: at?.marks ?? null };
     this.seen = { px, of, at: performance.now(), look };
     return look;
   }
@@ -197,7 +204,14 @@ export class Hands implements GripSource, InteriorDrawing {
   /** A click that no tool took: true when it picked something of a room. Again in the same place it takes one of the room's two spaces alone, then what lies behind. */
   click(px: Px, mods: Mods): boolean {
     const { state, ctx } = this.d;
-    const { mark, under: seen } = this.look(px);
+    const { mark, under: seen, portal } = this.look(px);
+    if (portal && !mods.shift) {
+      this.run = null;
+      state.pickRooms([portal.room]);
+      state.pickLink(portal.link);
+      this.pick(null);
+      return true;
+    }
     // The arrow stands in the middle of its wall: a click there is one on the wall.
     const u = mark?.kind === 'arrow' ? under(this.d, px, null) : seen;
     if (mark && mark.kind !== 'arrow') {

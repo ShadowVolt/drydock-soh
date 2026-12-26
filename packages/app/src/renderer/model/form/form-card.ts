@@ -38,6 +38,8 @@ interface Row {
 export class FormCard implements InteriorPanel {
   readonly element = el('div', 'form-card');
   private readonly name: TypedField<number>;
+  private readonly badgeRow = el('div', 'kind-badge-row');
+  private readonly badge = el('span', 'kind-badge');
   private readonly open: HTMLButtonElement;
   private readonly makeWindow: HTMLButtonElement;
   private readonly byHand = el('div', 'form-buttons');
@@ -109,7 +111,8 @@ export class FormCard implements InteriorPanel {
 
     const opens = el('div', 'form-buttons');
     opens.append(this.open, this.makeWindow);
-    this.element.append(field(t.card.name, this.name.element), opens, this.byHand, this.cutsRow, this.stands, this.smooth.element, this.alike.element, this.bothSides.element, this.strayed, field(t.card.ends, ends, t.card.endsTip), el('div', 'form-sub', t.card.section), this.numbers);
+    this.badgeRow.append(this.badge);
+    this.element.append(this.badgeRow, field(t.card.name, this.name.element), opens, this.byHand, this.cutsRow, this.stands, this.smooth.element, this.alike.element, this.bothSides.element, this.strayed, field(t.card.ends, ends, t.card.endsTip), el('div', 'form-sub', t.card.section), this.numbers);
     this.element.firstElementChild?.classList.add('form-name');
     this.offs.push(state.onChange((what) => this.changed(what)), tools.onChange(() => this.later()), ctx.view.onUnits(() => this.later()));
     this.element.hidden = true;
@@ -163,7 +166,13 @@ export class FormCard implements InteriorPanel {
     this.open.hidden = this.tools.shown;
     const partRow = rowOf(this.ctx.session.host.design, part);
     this.makeWindow.hidden = !partRow || (partRow.typeName !== 'Hull' && partRow.typeName !== 'Mesh');
-    this.byHand.hidden = state.state !== 'byHand';
+    const kb = TEXT.interior.room.kindBadge;
+    const isByHand = state.state === 'byHand';
+    setText(this.badge, isByHand ? kb.editedMesh : kb.loft);
+    this.badge.title = isByHand ? kb.editedFormTip : kb.loftTip;
+    this.badge.classList.toggle('auto', !isByHand);
+    this.badge.classList.toggle('edited', isByHand);
+    this.byHand.hidden = !isByHand;
     // Not worked out anew at every move of a drag.
     if (!state.isAhead) {
       const { design: d, companion: c } = this.ctx.session.host;

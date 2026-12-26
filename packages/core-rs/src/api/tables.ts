@@ -8464,7 +8464,8 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
         type: 'object',
         properties: {
           paddingFt: { type: 'number', exclusiveMinimum: 0.05, maximum: 20, 'x-unit': 'ft', description: 'outward wall clearance in feet (default 0.75)' },
-          sections: { type: 'integer', minimum: 3, maximum: 15, description: 'cross-section stations along Y, 3 to 15 (default 7)' },
+          sections: { type: 'integer', minimum: 3, maximum: 15, description: 'cross-section stations along Y for loft style, 3 to 15 (default 7)' },
+          style: { enum: ['loft', 'shrinkwrap'], description: "'loft' (default, editable Loft form) or 'shrinkwrap' (tight decimated hull hugging concave rooms)" },
           flatColor: { type: 'boolean', description: 'flat color with 0 palette slots (default true); false uses hull material' },
           name: { type: 'string', description: 'display name for the new Hull part' },
         },

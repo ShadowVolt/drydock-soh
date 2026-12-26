@@ -7,6 +7,9 @@ use super::given::RoomRef;
 use super::read::{found_rooms, FoundRoom};
 use super::work::room_key;
 use crate::build::fresh_look::{all_plain, on_hull_material};
+use crate::build::hull::conform::ClosestSurface;
+use crate::build::hull::decimate::{decimate_faces, DecimateOptions, DecimateTarget};
+use crate::build::hull::kernel::{faces_from_corners, Corner, Poly};
 use crate::build::hull::rings::form_mesh;
 use crate::build::hull::slice::json_text;
 use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
@@ -21,15 +24,16 @@ use crate::format::parts::PartId;
 use crate::geometry::rasterise::{mesh_tris, part_faces};
 use crate::given::TypeOrName;
 use crate::js::json::Map;
+use crate::mesh::Mesh;
 use crate::model::args::FromValue;
 use crate::model::commands::add_part;
 use crate::model::edit::{Cx, Made, Op, State};
 use crate::model::mat4::identity;
 use crate::model::names::check_options;
 use crate::planned::Makers;
-use crate::vec3::Vec3;
+use crate::vec3::{add_scaled, box_of, cross, length, sub, unit_div_over, Vec3};
 use crate::wire::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 const DEFAULT_PADDING_FT: f64 = 0.75;
@@ -52,13 +56,25 @@ fn refuse<T>(message: &str) -> Result<T, SohError> {
     Err(SohError::new(format!("{message}. Nothing was changed.")))
 }
 
-/// Options for wrapping rooms in an editable `Drawing::Form` Hull.
+/// How WrapHull builds the enclosing hull.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum WrapStyle {
+    /// Editable multi-section Loft form following the rooms' (X, Z) envelope along Y.
+    #[default]
+    Loft,
+    /// Tight shrinkwrapped closed mesh hugging concave/asymmetric room layouts, followed by decimation.
+    Shrinkwrap,
+}
+
+/// Options for wrapping rooms in an editable `Drawing::Form` Hull or shrinkwrapped Hull mesh.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct WrapHullOptions {
     /// Outward wall clearance in feet (default 0.75 ft; must be > 0.05 and <= 20.0).
     pub padding_ft: Option<f64>,
-    /// Number of cross-section stations along Y (default 7; clamped to 3..=15).
+    /// Number of cross-section stations along Y for Loft style (default 7; clamped to 3..=15).
     pub sections: Option<usize>,
+    /// Wrap style: "loft" (default) or "shrinkwrap".
+    pub style: Option<WrapStyle>,
     /// Use flat color with 0 palette slots (default true); false applies the hull material.
     pub flat_color: Option<bool>,
     /// Optional display name for the new Hull part.
@@ -431,6 +447,185 @@ fn build_wrap_form(tris: &[[Vec3; 3]], pad: f64, n_sections: usize) -> FormDrawi
     }
 }
 
+// ------------------------------------------------------------------ Shrinkwrap + Decimate builder
+
+/// Builds a closed, subdivided enclosing box, iteratively shrinkwraps it onto the room surfaces
+/// at outward clearance `pad` with tangential Laplacian smoothing, and decimates flat stretches.
+fn build_shrinkwrap_mesh(tris: &[[Vec3; 3]], pad: f64) -> Result<Arc<Mesh>, SohError> {
+    let bounds = box_of(tris.iter().flatten()).ok_or_else(|| SohError::new("can't wrap hull: no room geometry"))?;
+    let margin = pad + 1.5;
+    let lo = [bounds.min[0] - margin, bounds.min[1] - margin, bounds.min[2] - margin];
+    let hi = [bounds.max[0] + margin, bounds.max[1] + margin, bounds.max[2] + margin];
+    let span = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+    let max_span = span[0].max(span[1]).max(span[2]).max(1.0);
+    let divs = |s: f64| ((s / (max_span / 14.0)).round() as usize).clamp(6, 16);
+    let (nx, ny, nz) = (divs(span[0]), divs(span[1]), divs(span[2]));
+
+    // Build unique boundary vertices of the (nx x ny x nz) box grid.
+    let mut grid_id: HashMap<(usize, usize, usize), usize> = HashMap::new();
+    let mut pos: Vec<Vec3> = Vec::new();
+    let mut get_v = |ix: usize, iy: usize, iz: usize| -> usize {
+        *grid_id.entry((ix, iy, iz)).or_insert_with(|| {
+            let id = pos.len();
+            pos.push([
+                lo[0] + span[0] * (ix as f64 / nx as f64),
+                lo[1] + span[1] * (iy as f64 / ny as f64),
+                lo[2] + span[2] * (iz as f64 / nz as f64),
+            ]);
+            id
+        })
+    };
+
+    // Outward clockwise quads (SOH winding: cross(c - a, b - a) points outward).
+    let mut quads: Vec<[usize; 4]> = Vec::new();
+    // +Z top (normal +Z): looking from +Z, clockwise is (x,y) -> (x,y+1) -> (x+1,y+1) -> (x+1,y)
+    for ix in 0..nx {
+        for iy in 0..ny {
+            quads.push([get_v(ix, iy, nz), get_v(ix, iy + 1, nz), get_v(ix + 1, iy + 1, nz), get_v(ix + 1, iy, nz)]);
+        }
+    }
+    // -Z bottom (normal -Z): reverse of +Z
+    for ix in 0..nx {
+        for iy in 0..ny {
+            quads.push([get_v(ix, iy, 0), get_v(ix + 1, iy, 0), get_v(ix + 1, iy + 1, 0), get_v(ix, iy + 1, 0)]);
+        }
+    }
+    // +X right (normal +X): looking from +X, clockwise is (y,z) -> (y+1,z) -> (y+1,z+1) -> (y,z+1)? Let's check cross(c-a, b-a):
+    // a=(nx,iy,iz), b=(nx,iy,iz+1), c=(nx,iy+1,iz+1): (c-a)=(0,1,1), (b-a)=(0,0,1) => cross((0,1,1),(0,0,1)) = (1,0,0) = +X!
+    for iy in 0..ny {
+        for iz in 0..nz {
+            quads.push([get_v(nx, iy, iz), get_v(nx, iy, iz + 1), get_v(nx, iy + 1, iz + 1), get_v(nx, iy + 1, iz)]);
+        }
+    }
+    // -X left (normal -X): reverse of +X
+    for iy in 0..ny {
+        for iz in 0..nz {
+            quads.push([get_v(0, iy, iz), get_v(0, iy + 1, iz), get_v(0, iy + 1, iz + 1), get_v(0, iy, iz + 1)]);
+        }
+    }
+    // +Y fore (normal +Y): a=(ix,ny,iz), b=(ix+1,ny,iz), c=(ix+1,ny,iz+1): (c-a)=(1,0,1), (b-a)=(1,0,0) => cross((1,0,1),(1,0,0)) = (0,1,0) = +Y!
+    for ix in 0..nx {
+        for iz in 0..nz {
+            quads.push([get_v(ix, ny, iz), get_v(ix + 1, ny, iz), get_v(ix + 1, ny, iz + 1), get_v(ix, ny, iz + 1)]);
+        }
+    }
+    // -Y aft (normal -Y): reverse of +Y
+    for ix in 0..nx {
+        for iz in 0..nz {
+            quads.push([get_v(ix, 0, iz), get_v(ix, 0, iz + 1), get_v(ix + 1, 0, iz + 1), get_v(ix + 1, 0, iz)]);
+        }
+    }
+
+    // Build vertex adjacency for tangential smoothing.
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); pos.len()];
+    for q in &quads {
+        for k in 0..4 {
+            let u = q[k];
+            let v = q[(k + 1) % 4];
+            if !adj[u].contains(&v) {
+                adj[u].push(v);
+            }
+            if !adj[v].contains(&u) {
+                adj[v].push(u);
+            }
+        }
+    }
+
+    let surface = ClosestSurface::from_tris(tris);
+    let project_out = |p: &Vec3| -> Vec3 {
+        let Some((q, _, _)) = surface.closest(p, f64::INFINITY) else { return *p };
+        let diff = sub(p, &q);
+        let d = length(&diff);
+        if let Some(dir) = unit_div_over(&diff, d, 1e-9) {
+            add_scaled(&q, &dir, pad)
+        } else {
+            *p
+        }
+    };
+
+    // 5 iterations of shrink toward room surface + tangential Laplacian smoothing, keeping clearance >= pad.
+    let mut next = pos.clone();
+    for iter in 0..5 {
+        let pull = if iter < 4 { 0.65 } else { 1.0 };
+        for i in 0..pos.len() {
+            let target = project_out(&pos[i]);
+            next[i] = [
+                pos[i][0] + (target[0] - pos[i][0]) * pull,
+                pos[i][1] + (target[1] - pos[i][1]) * pull,
+                pos[i][2] + (target[2] - pos[i][2]) * pull,
+            ];
+        }
+        pos.copy_from_slice(&next);
+
+        if iter < 4 {
+            // Smooth tangentially and push back out to at least `pad` so vertices never dip inside rooms.
+            for i in 0..pos.len() {
+                if adj[i].is_empty() {
+                    next[i] = pos[i];
+                    continue;
+                }
+                let mut avg = [0.0; 3];
+                for &nb in &adj[i] {
+                    avg[0] += pos[nb][0];
+                    avg[1] += pos[nb][1];
+                    avg[2] += pos[nb][2];
+                }
+                let inv = 1.0 / adj[i].len() as f64;
+                let relaxed = [
+                    pos[i][0] + (avg[0] * inv - pos[i][0]) * 0.25,
+                    pos[i][1] + (avg[1] * inv - pos[i][1]) * 0.25,
+                    pos[i][2] + (avg[2] * inv - pos[i][2]) * 0.25,
+                ];
+                let Some((q, _, dist)) = surface.closest(&relaxed, f64::INFINITY) else {
+                    next[i] = relaxed;
+                    continue;
+                };
+                if dist < pad {
+                    let diff = sub(&relaxed, &q);
+                    if let Some(dir) = unit_div_over(&diff, length(&diff), 1e-9) {
+                        next[i] = add_scaled(&q, &dir, pad);
+                    } else {
+                        next[i] = pos[i];
+                    }
+                } else {
+                    next[i] = relaxed;
+                }
+            }
+            pos.copy_from_slice(&next);
+        }
+    }
+
+    // Build triangles with clean per-face normals.
+    // `faces_from_corners` expects counter-clockwise polygons seen from outside (and stores them clockwise for the game).
+    let mut polys: Vec<Poly> = Vec::with_capacity(quads.len() * 2);
+    for &[a, b, c, d] in &quads {
+        for [i0, i1, i2] in [[a, c, b], [a, d, c]] {
+            let p0 = pos[i0];
+            let p1 = pos[i1];
+            let p2 = pos[i2];
+            let raw_n = cross(&sub(&p1, &p0), &sub(&p2, &p0));
+            let Some(n) = unit_div_over(&raw_n, length(&raw_n), 1e-12) else { continue };
+            let make_c = |p: Vec3| Corner { pos: p, uv: [p[0] * 0.25, p[1] * 0.25], normal: n, extra: vec![0] };
+            polys.push(Poly { corners: vec![make_c(p0), make_c(p1), make_c(p2)], attr: vec![0] });
+        }
+    }
+    let raw_mesh = faces_from_corners(&polys, "wrapHull")?;
+
+    // Decimate flat and near-flat triangles cleanly while preserving room clearance.
+    let max_error_ft = (pad * 0.15).clamp(0.03, 0.25);
+    let dec_opts = DecimateOptions {
+        target: DecimateTarget::MaxErrorFt { max_error_ft },
+        max_error_ft: None,
+        crease_deg: None,
+        locked: None,
+    };
+    let final_mesh = match decimate_faces(&raw_mesh, &dec_opts, "wrapHull") {
+        Ok(dec) if dec.faces.faces() >= 4 => dec.faces,
+        _ => raw_mesh,
+    };
+    Ok(final_mesh)
+}
+
 // ------------------------------------------------------------------ Op & FromValue
 
 impl Op for WrapHull {
@@ -444,22 +639,31 @@ impl Op for WrapHull {
             return refuse(&format!("can't wrap hull: paddingFt must be greater than {MIN_PADDING_FT} and at most {MAX_PADDING_FT}"));
         }
         let sections = self.opts.sections.unwrap_or(DEFAULT_SECTIONS).clamp(MIN_SECTIONS, MAX_SECTIONS);
+        let style = self.opts.style.unwrap_or(WrapStyle::Loft);
         let flat_color = self.opts.flat_color.unwrap_or(true);
         let name = trimmed_part_name(self.opts.name.as_ref()).map_err(|e| SohError::new(format!("can't wrap hull: {}. Nothing was changed.", e.message)))?;
 
         let d = before.design();
         let tris = collect_room_triangles(d, before.companion(), self.rooms.as_deref())?;
-        let shape = build_wrap_form(&tris, pad, sections);
-
-        let built = form_mesh(&shape)?;
-        let faces = if flat_color { all_plain(&built.faces) } else { on_hull_material(d, &built.faces) };
+        let (built_faces, form_shape) = match style {
+            WrapStyle::Loft => {
+                let shape = build_wrap_form(&tris, pad, sections);
+                let built = form_mesh(&shape)?;
+                (built.faces, Some(shape))
+            }
+            WrapStyle::Shrinkwrap => (build_shrinkwrap_mesh(&tris, pad)?, None),
+        };
+        let faces = if flat_color { all_plain(&built_faces) } else { on_hull_material(d, &built_faces) };
         let part = new_part(d, &TypeOrName::Name("Hull".into()), &PartGeometry::Faces { faces }, None, &NewPartOptions::default())?;
         let (design, told) = add_part(d, &part)?;
         let id = told.ids.as_ref().and_then(|ids| ids.added.first().copied());
 
         Ok(Made::new(design, told).recording(move |c, d_after| {
             let Some(id) = id else { return Ok(c) };
-            let c = with_drawing(&c, id, Some(Drawing::Form(shape)))?;
+            let c = match form_shape {
+                Some(shape) => with_drawing(&c, id, Some(Drawing::Form(shape)))?,
+                None => c,
+            };
             match name {
                 Some(name) => set_part_name(&c, d_after, id, Some(&name)),
                 None => Ok(c),
@@ -474,7 +678,7 @@ fn given<'v>(o: &'v Map, k: &str) -> Option<&'v Value> {
 
 impl FromValue for WrapHullOptions {
     fn from_value(v: &Value, place: &str) -> Result<Self, SohError> {
-        check_options(Some(v), &["paddingFt", "sections", "flatColor", "name"], "the options", place, &[], None)?;
+        check_options(Some(v), &["paddingFt", "sections", "style", "flatColor", "name"], "the options", place, &[], None)?;
         let Value::Obj(o) = v else {
             return Ok(WrapHullOptions::default());
         };
@@ -488,13 +692,19 @@ impl FromValue for WrapHullOptions {
             Some(Value::Num(x)) if x.is_finite() && x.fract() == 0.0 => Some((*x as i64).clamp(MIN_SECTIONS as i64, MAX_SECTIONS as i64) as usize),
             v => return Err(SohError::new(format!("{place}: sections must be a whole number, got {}", json_text(v)))),
         };
+        let style = match given(o, "style") {
+            None => None,
+            Some(Value::Str(s)) if s.as_str() == "loft" => Some(WrapStyle::Loft),
+            Some(Value::Str(s)) if s.as_str() == "shrinkwrap" => Some(WrapStyle::Shrinkwrap),
+            v => return Err(SohError::new(format!("{place}: style must be 'loft' or 'shrinkwrap', got {}", json_text(v)))),
+        };
         let flat_color = match given(o, "flatColor") {
             None => None,
             Some(Value::Bool(b)) => Some(*b),
             v => return Err(SohError::new(format!("{place}: flatColor must be true or false, got {}", json_text(v)))),
         };
         let name = given(o, "name").map(|n| Text::from_value(n, &format!("{place}: name"))).transpose()?;
-        Ok(WrapHullOptions { padding_ft, sections, flat_color, name })
+        Ok(WrapHullOptions { padding_ft, sections, style, flat_color, name })
     }
 }
 
@@ -550,6 +760,7 @@ mod tests {
                 opts: WrapHullOptions {
                     padding_ft: Some(pad),
                     sections: Some(7),
+                    style: None,
                     flat_color: Some(true),
                     name: Some("Main Hull".into()),
                 },
@@ -622,7 +833,7 @@ mod tests {
         let done = run(
             &Edit::internal(Arc::new(WrapHull {
                 rooms: Some(vec![RoomRef::Key("Bridge".into())]),
-                opts: WrapHullOptions { padding_ft: Some(1.0), sections: Some(2), flat_color: Some(true), name: None },
+                opts: WrapHullOptions { padding_ft: Some(1.0), sections: Some(2), style: None, flat_color: Some(true), name: None },
             })),
             &s0,
             &mut Cx::default(),
@@ -639,5 +850,38 @@ mod tests {
         let hb = box_of(hm.shape.pos.view().iter()).unwrap();
         // Should only wrap Bridge (y around 12..24), not Engineering (y down to -18).
         assert!(hb.min[1] > 0.0, "subset wrap should not extend aft to Engineering");
+    }
+
+    #[test]
+    fn wrap_hull_shrinkwrap_hugs_offset_rooms_watertight_and_decimated() {
+        let s0 = state_with_offset_rooms();
+        let pad = 0.75;
+        let done = run(
+            &Edit::internal(Arc::new(WrapHull {
+                rooms: None,
+                opts: WrapHullOptions {
+                    padding_ft: Some(pad),
+                    sections: None,
+                    style: Some(WrapStyle::Shrinkwrap),
+                    flat_color: Some(true),
+                    name: Some("Tight Hull".into()),
+                },
+            })),
+            &s0,
+            &mut Cx::default(),
+        )
+        .unwrap();
+        let hull_id = done.told.ids.as_ref().unwrap().added[0];
+        let hull = done.state.design().parts.held(hull_id).expect("new hull part");
+        assert_eq!(hull.ty, HULL);
+        assert_eq!(part_name(done.state.companion(), hull_id).as_ref().and_then(|k| k.as_str()), Some("Tight Hull"));
+        let hm = list_mesh(hull).expect("hull mesh");
+        assert!(signed_volume(hm) > 0.0, "shrinkwrap hull should have positive outward volume");
+        assert!(open_edges(hm).is_empty(), "shrinkwrap hull should be watertight");
+        assert!(hm.faces() < 1500, "decimation should keep shrinkwrap hull compact, got {} faces", hm.faces());
+        for f in 0..hm.faces() {
+            let attr = decode_face_attr(hm.attr(f)).unwrap();
+            assert!(is_plain(&attr), "flatColor should leave 0 palette slots");
+        }
     }
 }

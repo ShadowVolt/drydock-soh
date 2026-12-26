@@ -256,13 +256,17 @@ class InteriorTab {
     if (rows.length && !hasHull) {
       next.push(el('p', 'tool-note', t.noHull));
       const actions = el('div', 'form-buttons');
-      const wrap = button(t.wrapHull, () => void this.wrapHull(), 'primary');
+      const wrap = button(t.wrapHull, () => void this.wrapHull('loft'), 'primary');
       wrap.title = t.wrapHullTip;
       wrap.dataset.action = 'wrapHull';
       wrap.disabled = !view?.rooms.length;
+      const shrink = button(t.shrinkwrapHull, () => void this.wrapHull('shrinkwrap'));
+      shrink.title = t.shrinkwrapHullTip;
+      shrink.dataset.action = 'shrinkwrapHull';
+      shrink.disabled = !view?.rooms.length;
       const toModel = button(t.toModel, () => this.ctx.goTo('model'));
       toModel.title = t.toModelTip;
-      actions.append(wrap, toModel);
+      actions.append(wrap, shrink, toModel);
       if (this.ctx.jobs.interior.now === 'layout') {
         const toFurnish = button(t.toFurnish, () => this.ctx.jobs.interior.set('furnish'));
         toFurnish.title = t.toFurnishTip;
@@ -278,13 +282,14 @@ class InteriorTab {
     }), ...next);
   }
 
-  private async wrapHull(): Promise<void> {
+  private async wrapHull(style: 'loft' | 'shrinkwrap' = 'loft'): Promise<void> {
+    const label = style === 'shrinkwrap' ? TEXT.interior.ship.shrinkwrapHull : TEXT.interior.ship.wrapHull;
     await commitEditsOrReport(
       this.ctx.session.host,
-      TEXT.interior.ship.wrapHull,
-      () => [api.wrapHull()],
+      label,
+      () => [api.wrapHull(undefined, { style })],
       this.ctx.status,
-      (notes) => notes.join(' ') || TEXT.interior.ship.wrapHull,
+      (notes) => notes.join(' ') || label,
     );
   }
 

@@ -894,6 +894,11 @@
       #tool-panel .crease-weight input[type="range"] { width: 100%; min-width: 0; margin: 0; accent-color: var(--accent); }
       #tool-panel .slider-num { display: grid; grid-template-columns: minmax(0, 1fr) 72px; gap: 6px; align-items: center; min-width: 0; }
       #tool-panel .slider-num input[type="range"] { width: 100%; min-width: 0; margin: 0; accent-color: var(--accent); }
+      .kind-badge { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 3px; font-size: 11px; font-weight: 500; line-height: 1.4; border: 1px solid var(--line); background: var(--bg-header); color: var(--text-dim); white-space: nowrap; }
+      .kind-badge.auto { border-color: var(--accent); background: var(--accent-bg); color: var(--text-strong); }
+      .kind-badge.edited { border-color: var(--warning); color: var(--warning); }
+      .kind-badge-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+      .kind-badge-row .kind-hint { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       #tool-panel input[type="checkbox"] { flex: none; width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
       #tool-panel .msg.problem button { display: flex; margin-top: 4px; }
       #model-right { position: relative; display: flex; flex-direction: column; min-height: 0; overflow: auto; background: var(--bg-panel); border-left: 1px solid var(--line); }

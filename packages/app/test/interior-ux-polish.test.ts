@@ -13,6 +13,7 @@ import { INK } from '../src/renderer/interior/draw';
 import { dotStyle, Marks } from '../src/renderer/interior/hands/marks';
 import { RoomCorners } from '../src/renderer/interior/hands/room-corners';
 import { GlassHull, glassOf } from '../src/renderer/interior/look/glass-hull';
+import { portalAt } from '../src/renderer/interior/hands/portal-hit';
 import { ToolSlot } from '../src/renderer/frame/tool-slot';
 import { toolMenuAction, toolMenuChoices } from '../src/renderer/view/tool-menu';
 import { hitsAt } from '../src/renderer/view/picking';
@@ -305,5 +306,68 @@ describe('RoomCorners unified PointerLine hover hint', () => {
     expect(pill!.hidden).toBe(true);
     corners.dispose();
     expect(r.element.querySelector('.hands-line')).toBeNull();
+  });
+});
+
+describe('Direct portal cutout picking (portalAt)', () => {
+  it('hits a room wall opening cutout directly through its open center without needing the rim edge', () => {
+    // Portal in plane y = 5, spanning x in [-2, 2], z in [0, 7] (u = +X, v = +Z, n = +Y, origin = [0, 5, 0]).
+    const portalMat: api.Mat4 = [
+      1, 0, 0, 0,
+      0, 0, 1, 5,
+      0, 1, 0, 0,
+      0, 0, 0, 1,
+    ];
+    const outline: api.Corner[] = [{ at: [-2, 0] }, { at: [2, 0] }, { at: [2, 7] }, { at: [-2, 7] }];
+    const d = {
+      host: () => ({
+        companion: {
+          rooms: {
+            v: 1,
+            next: 3,
+            rooms: {
+              'room-1': { name: 'Bridge', frame: api.identity() },
+              'room-2': { name: 'Hall', frame: api.identity() },
+            },
+            links: {
+              'link-1': {
+                kind: 'opening',
+                ends: [{ room: 'room-1', at: portalMat }, { room: 'room-2', at: portalMat }],
+                outline,
+                part: null,
+                planned: false,
+                gap: null,
+                crew: true,
+                parts: [],
+              },
+            },
+          },
+        },
+      }),
+      state: { floor: null, row: () => null },
+      ctx: {
+        view: {
+          viewport: {
+            // Ray aimed straight through the center of the opening at (0, 5, 3.5) from (0, -5, 3.5).
+            ray: (px: readonly [number, number]) =>
+              px[0] === 100
+                ? new THREE.Ray(new THREE.Vector3(0, -5, 3.5), new THREE.Vector3(0, 1, 0))
+                : new THREE.Ray(new THREE.Vector3(10, -5, 3.5), new THREE.Vector3(0, 1, 0)),
+          },
+        },
+      },
+    } as never;
+
+    const hit = portalAt(d, [100, 100], 50);
+    expect(hit).not.toBeNull();
+    expect(hit!.link).toBe('link-1');
+    expect(hit!.room).toBe('room-1');
+    expect(hit!.label).toContain('Bridge');
+    expect(hit!.label).toContain('Hall');
+
+    // Ray outside the opening misses.
+    expect(portalAt(d, [200, 100], 50)).toBeNull();
+    // Ray blocked by a closer wall (maxDistFt = 2 < 10) misses.
+    expect(portalAt(d, [100, 100], 2)).toBeNull();
   });
 });
