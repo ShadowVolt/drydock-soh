@@ -135,6 +135,22 @@ export class ElementPreview {
     return [...new Set([...this.ids, ...this.partners.filter((j) => j >= 0)])];
   }
 
+  /** Mirror partners on the far half not already in the pick, so moveElements moves both sides before withSymmetry slices straddling faces. */
+  partnerPoints(): api.Vec3[] {
+    if (!this.mirror) return [];
+    const picked = new Set(this.ids);
+    const seen = new Set<number>();
+    const out: api.Vec3[] = [];
+    for (let k = 0; k < this.partners.length; k++) {
+      const j = this.partners[k]!;
+      if (j >= 0 && !picked.has(j) && !seen.has(j)) {
+        seen.add(j);
+        out.push([...this.t.points[j]!] as api.Vec3);
+      }
+    }
+    return out;
+  }
+
   /** Where the k-th picked point goes by `way` (null: nowhere): the mirror of its kept point's move when it is one's partner. */
   private moved(k: number, way: Way): [number, number, number] | null {
     const o = this.mirrorOf[k]!;
@@ -360,10 +376,17 @@ export function elementEdit(
   uv: 'keep' | 'correct',
   links: Links = {},
   falloff?: api.Falloff,
+  partners?: readonly api.Vec3[],
 ): api.Edit[] {
   if (openPath?.part === part) return api.handEdits(pathEdit(openPath, elements, m), { symmetry: live, links });
   const opts = { ...(uv === 'correct' ? { uv } : {}), ...(falloff ? { falloff } : {}) };
-  return api.handEdits([api.moveElements(part, elements, m, Object.keys(opts).length ? opts : undefined)], { symmetry: live, links });
+  const optArg = Object.keys(opts).length ? opts : undefined;
+  const sym = Object.hasOwn(live, String(part)) ? live[String(part)] : undefined;
+  const list: api.Edit[] = [api.moveElements(part, elements, m, optArg)];
+  if (sym && partners?.length && !falloff) {
+    list.push(api.moveElements(part, { points: [...partners] }, api.mirrorMatrix(m, sym), optArg));
+  }
+  return api.handEdits(list, { symmetry: live, links });
 }
 
 /** The one edit a confirmed slide makes. The core keeps the texture in place whatever Correct UVs says. */
