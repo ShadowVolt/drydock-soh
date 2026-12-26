@@ -351,7 +351,7 @@ fn pairs(moved: &[Moved]) -> Vec<[Vec3; 2]> {
 
 /// The faces of a Hull or Mesh part; None for any other.
 fn hull_mesh(p: &Part) -> Option<&Arc<Mesh>> {
-    own_mesh(p).filter(|_| p.ty == HULL || p.ty == MESH)
+    own_mesh(p).filter(|_| matches!(p.ty, HULL | MESH | WINDOW))
 }
 
 /// The faces of the part the game holds under `id`, a Hull or Mesh part, or one of a room's: its walls, a void or a barrier. Anything else is

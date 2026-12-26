@@ -25,6 +25,7 @@ import type { EditMode } from '../edit-mode';
 import type { EditSelection, ElementMode } from '../edit-selection';
 import { shadingEdit } from '../element-transform';
 import { directionFor, sidedAreas, wayLines, wayNow, WAYS, type Piece, type Way } from './one-way';
+import { keptRoomOf } from './room-net';
 import { ShownLines } from './shown-lines';
 
 const T = TEXT.model.body.card;
@@ -401,7 +402,7 @@ export class BodyCard {
     const { design, companion } = this.ctx.session.host;
     const type = rowOf(design, s.part)?.typeName;
     const drawn = drawingFor(companion, s.part);
-    return (type === 'Hull' || type === 'Mesh') && (!drawn || drawn.kind === 'body') ? s : null;
+    return (type === 'Hull' || type === 'Mesh' || type === 'Window' || keptRoomOf(companion, s.part) !== null) && (!drawn || drawn.kind === 'body') ? s : null;
   }
 
   private draw(): void {

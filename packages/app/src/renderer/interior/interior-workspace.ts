@@ -288,9 +288,9 @@ class InteriorTab {
     );
   }
 
-  /** The shape tools on the shelf: in Furnish while things are picked, and while something is shaped in edit mode. */
+  /** The shape tools on the shelf: while editing a shape, or whenever a part (Window, Hull, Mesh, etc.) is picked in Layout or Furnish. */
   private thingsChanged(): void {
-    showShapeShelf(this.ctx.view.edit.on || (this.ctx.jobs.interior.now === 'furnish' && pickedThings(this.d).length > 0));
+    showShapeShelf(this.ctx.view.edit.on || pickedThings(this.d).length > 0);
   }
 
   private step(by: 1 | -1): void {
