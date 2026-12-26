@@ -604,7 +604,7 @@ pub fn subdivide_mesh(m: &HullMesh, opts: &SubdivideOptions, what: &str, name: O
             face_edges.add(key_of(f.v[k], f.v[(k + 1) % f.n]));
         }
     }
-    let mut sharp: JsSet<(u32, u32)> = JsSet::new();
+    let mut sharp: JsMap<(u32, u32), f64> = JsMap::new();
     if !o.flat {
         let cos_crease = cos((o.crease_deg * std::f64::consts::PI) / 180.0);
         let normal_of = |i: u32| Some(placed_tri(m, i)).filter(|t| !tri_collapsed(t)).map(|t| tri_normal(&t));
@@ -618,20 +618,30 @@ pub fn subdivide_mesh(m: &HullMesh, opts: &SubdivideOptions, what: &str, name: O
                 _ => true,
             };
             if bends {
-                sharp.add(*key);
+                sharp.set(*key, f64::INFINITY);
             }
         }
     }
     // Named creases are checked in flat mode too, where they change nothing.
+    // Weight w in 0..=1 maps to DeRose-Kass-Truong sharpness:
+    //   w == 0 -> smooth (overrides creaseDeg on interior edges),
+    //   0 < w < 1 -> w * levels (fades smoothly across `levels` iterations),
+    //   w >= 1 -> infinitely sharp across all levels.
     let resolver = edge_resolver(m, Some(pairs));
-    for r in &o.creases {
+    for (r, &w) in o.creases.iter().zip(&o.crease_weights) {
         let [a, b] = resolver.edge(r, what)?;
         let key = key_of(a, b);
         if !face_edges.has(&key) {
             return Err(SohError::new(format!("{what}: the crease from {} to {} runs corner to corner across a four-sided face; name one of its sides", at(&m.pos[a as usize]), at(&m.pos[b as usize]))));
         }
         if !o.flat {
-            sharp.add(key);
+            if w <= 0.0 {
+                sharp.delete(&key);
+            } else if w >= 1.0 {
+                sharp.set(key, f64::INFINITY);
+            } else {
+                sharp.set(key, w * o.levels);
+            }
         }
     }
 
@@ -645,7 +655,7 @@ pub fn subdivide_mesh(m: &HullMesh, opts: &SubdivideOptions, what: &str, name: O
     let polys: Vec<Poly> = faces.iter().map(|f| Poly { corners: [0, 3, 2, 1].map(|k| placed(&f.c[k], f.v[k])).into(), attr: m.tris[f.of as usize].attr.clone() }).collect();
     // Each poly's other half's corners 0 and 2 (its out corners 0 and 2), where they differ; flat mode only.
     let halves = faces.iter().map(|f| f.alt.as_ref().map(|a| [placed(&a[0], f.v[0]), placed(&a[1], f.v[2])])).collect();
-    let sharp = sharp.iter().map(|(a, b)| [pos[*a as usize], pos[*b as usize]]).collect();
+    let sharp = sharp.iter().filter(|(_, s)| **s > 0.0).map(|((a, b), _)| [pos[*a as usize], pos[*b as usize]]).collect();
     Ok(SubdivideMeshResult { triangles: 2.0 * polys.len() as f64, polys, sharp, halves, own: faces.iter().map(|f| f.own).collect() })
 }
 
@@ -1173,15 +1183,16 @@ fn less_bent(ps: &[Vec3], n: &Vec3) -> Option<usize> {
     best
 }
 
-/// One level: new positions (old corners first, by their ids; then edge points; then face points), faces and sharp edges.
-fn subdivide_once(pos: &[Vec3], faces: &[SFace], sharp: &JsSet<(u32, u32)>, flat: bool) -> (Vec<Vec3>, Vec<SFace>, JsSet<(u32, u32)>) {
+/// One level: new positions (old corners first, by their ids; then edge points; then face points), faces and edge sharpness.
+fn subdivide_once(pos: &[Vec3], faces: &[SFace], sharp: &JsMap<(u32, u32), f64>, flat: bool) -> (Vec<Vec3>, Vec<SFace>, JsMap<(u32, u32), f64>) {
     struct Edge {
         a: u32,
         b: u32,
         /// The first two faces on it, and how many there are.
         faces: [u32; 2],
         n: usize,
-        sharp: bool,
+        /// DeRose-Kass-Truong sharpness: 0 = smooth, (0, 1) = fractional blend, >= 1 = sharp (INFINITY stays sharp across all levels).
+        sharpness: f64,
     }
     // Edges in order of first use, each with its ends and the faces on it.
     let mut edge_at: HashMap<(u32, u32), u32> = HashMap::new();
@@ -1198,7 +1209,7 @@ fn subdivide_once(pos: &[Vec3], faces: &[SFace], sharp: &JsSet<(u32, u32)>, flat
             let key = key_of(a, b);
             let e = *edge_at.entry(key).or_insert_with(|| {
                 let e = edges.len() as u32;
-                edges.push(Edge { a: key.0, b: key.1, faces: [0; 2], n: 0, sharp: false });
+                edges.push(Edge { a: key.0, b: key.1, faces: [0; 2], n: 0, sharpness: 0.0 });
                 v_edges[a as usize].push(e);
                 v_edges[b as usize].push(e);
                 e
@@ -1213,23 +1224,32 @@ fn subdivide_once(pos: &[Vec3], faces: &[SFace], sharp: &JsSet<(u32, u32)>, flat
         face_edges.push(own);
     }
     for e in &mut edges {
-        e.sharp = e.n < 2 || sharp.has(&(e.a, e.b));
+        e.sharpness = if e.n < 2 {
+            f64::INFINITY
+        } else {
+            sharp.get(&(e.a, e.b)).copied().unwrap_or(0.0)
+        };
     }
     let at = |v: u32| &pos[v as usize];
 
     // Face points.
     let face_pos: Vec<Vec3> = faces.iter().map(|f| if flat && f.fold { midpoint(at(f.v[0]), at(f.v[2])) } else { mean(f.v[..f.n].iter().map(|v| *at(*v))) }).collect();
 
-    // Edge points.
+    // Edge points: smooth (0), sharp (>= 1), or linear blend for fractional sharpness in (0, 1).
     let edge_pos: Vec<Vec3> = edges
         .iter()
         .map(|e| {
             let (a, b) = (at(e.a), at(e.b));
-            if flat || e.sharp {
+            if flat || e.sharpness >= 1.0 {
                 return midpoint(a, b);
             }
             let [f0, f1] = e.faces.map(|f| &face_pos[f as usize]);
-            [0, 1, 2].map(|k| (a[k] + b[k] + f0[k] + f1[k]) / 4.0)
+            let smooth_p = [0, 1, 2].map(|k| (a[k] + b[k] + f0[k] + f1[k]) / 4.0);
+            if e.sharpness <= 0.0 {
+                return smooth_p;
+            }
+            let sharp_p = midpoint(a, b);
+            [0, 1, 2].map(|k| smooth_p[k] + e.sharpness * (sharp_p[k] - smooth_p[k]))
         })
         .collect();
 
@@ -1242,23 +1262,55 @@ fn subdivide_once(pos: &[Vec3], faces: &[SFace], sharp: &JsSet<(u32, u32)>, flat
             out.push(*p);
             continue;
         }
-        let ends: Vec<u32> = es.iter().map(|e| &edges[*e as usize]).filter(|e| e.sharp).map(|e| if e.a == v as u32 { e.b } else { e.a }).collect();
-        if let [a, b] = ends[..] {
-            let (a, b) = (at(a), at(b));
-            out.push([0, 1, 2].map(|k| (6.0 * p[k] + a[k] + b[k]) / 8.0));
-            continue;
+        let smooth_pos = || {
+            if fs.len() != es.len() {
+                return *p;
+            }
+            let n = es.len() as f64;
+            let q = mean(fs.iter().map(|f| face_pos[*f as usize]));
+            let r = mean(es.iter().map(|e| midpoint(at(edges[*e as usize].a), at(edges[*e as usize].b))));
+            [0, 1, 2].map(|k| (q[k] + 2.0 * r[k] + (n - 3.0) * p[k]) / n)
+        };
+        let incident: Vec<(u32, f64)> = es
+            .iter()
+            .map(|e| &edges[*e as usize])
+            .filter(|e| e.sharpness > 0.0)
+            .map(|e| (if e.a == v as u32 { e.b } else { e.a }, e.sharpness))
+            .collect();
+        match incident.as_slice() {
+            [(a, sa), (b, sb)] => {
+                let (pa, pb) = (at(*a), at(*b));
+                let crease_p = [0, 1, 2].map(|k| (6.0 * p[k] + pa[k] + pb[k]) / 8.0);
+                let alpha = ((sa.min(1.0) + sb.min(1.0)) * 0.5).clamp(0.0, 1.0);
+                if alpha >= 1.0 {
+                    out.push(crease_p);
+                } else {
+                    let sm = smooth_pos();
+                    out.push([0, 1, 2].map(|k| sm[k] + alpha * (crease_p[k] - sm[k])));
+                }
+            }
+            inc if inc.len() > 2 => {
+                // On three or more sharp edges, stays put; where 2 are hard (>= 1) and others fractional, blend from
+                // the crease rule toward the fixed corner; otherwise blend from smooth toward the fixed corner.
+                let hard: Vec<u32> = inc.iter().filter(|(_, s)| *s >= 1.0).map(|(u, _)| *u).collect();
+                if hard.len() >= 3 || (fs.len() != es.len() && hard.len() != 2) {
+                    out.push(*p);
+                } else if let [a, b] = hard[..] {
+                    let (pa, pb) = (at(a), at(b));
+                    let crease_p = [0, 1, 2].map(|k| (6.0 * p[k] + pa[k] + pb[k]) / 8.0);
+                    let frac: Vec<f64> = inc.iter().filter(|(_, s)| *s < 1.0).map(|(_, s)| *s).collect();
+                    let alpha = (frac.iter().sum::<f64>() / frac.len() as f64).clamp(0.0, 1.0);
+                    out.push([0, 1, 2].map(|k| crease_p[k] + alpha * (p[k] - crease_p[k])));
+                } else {
+                    let alpha = (inc.iter().map(|(_, s)| s.min(1.0)).sum::<f64>() / inc.len() as f64).clamp(0.0, 1.0);
+                    let sm = smooth_pos();
+                    out.push([0, 1, 2].map(|k| sm[k] + alpha * (p[k] - sm[k])));
+                }
+            }
+            // On 0 creased edges, or 1 creased edge (a dart, where a crease fades out), move by the smooth rule
+            // (DeRose et al. 1998, OpenSubdiv); where open fans meet at one corner, stay put.
+            _ => out.push(smooth_pos()),
         }
-        // On three or more sharp edges, stays put; and where its faces don't close round it one for one with its edges (open
-        // fans meeting at one corner), the smooth rule has no meaning, so it stays put too. On one sharp edge (a dart, where
-        // a crease fades out) it moves by the smooth rule, as on none (DeRose et al. 1998, OpenSubdiv).
-        if ends.len() > 2 || fs.len() != es.len() {
-            out.push(*p);
-            continue;
-        }
-        let n = es.len() as f64;
-        let q = mean(fs.iter().map(|f| face_pos[*f as usize]));
-        let r = mean(es.iter().map(|e| midpoint(at(edges[*e as usize].a), at(edges[*e as usize].b))));
-        out.push([0, 1, 2].map(|k| (q[k] + 2.0 * r[k] + (n - 3.0) * p[k]) / n));
     }
     out.extend(edge_pos);
     out.extend(face_pos);
@@ -1309,10 +1361,151 @@ fn subdivide_once(pos: &[Vec3], faces: &[SFace], sharp: &JsSet<(u32, u32)>, flat
         }
     }
 
-    let mut next_sharp = JsSet::new();
-    for (i, e) in edges.iter().enumerate().filter(|(_, e)| e.sharp) {
-        next_sharp.add(key_of(e.a, ev(i as u32)));
-        next_sharp.add(key_of(ev(i as u32), e.b));
+    let mut next_sharp: JsMap<(u32, u32), f64> = JsMap::new();
+    for (i, e) in edges.iter().enumerate() {
+        let next_s = if e.sharpness.is_infinite() {
+            f64::INFINITY
+        } else {
+            (e.sharpness - 1.0).max(0.0)
+        };
+        if next_s > 0.0 {
+            next_sharp.set(key_of(e.a, ev(i as u32)), next_s);
+            next_sharp.set(key_of(ev(i as u32), e.b), next_s);
+        }
     }
     (out, next, next_sharp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::shapes::box_;
+
+    fn cube_edges() -> Vec<EdgeRef> {
+        let corners = [
+            [-1.0, -1.0, -1.0],
+            [1.0, -1.0, -1.0],
+            [1.0, 1.0, -1.0],
+            [-1.0, 1.0, -1.0],
+            [-1.0, -1.0, 1.0],
+            [1.0, -1.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [-1.0, 1.0, 1.0],
+        ];
+        let pairs = [
+            (0, 1), (1, 2), (2, 3), (3, 0),
+            (4, 5), (5, 6), (6, 7), (7, 4),
+            (0, 4), (1, 5), (2, 6), (3, 7),
+        ];
+        pairs.into_iter().map(|(a, b)| EdgeRef::AB { a: corners[a], b: corners[b] }).collect()
+    }
+
+    fn max_radius(r: &SubdivideMeshResult) -> f64 {
+        r.polys
+            .iter()
+            .flat_map(|p| p.corners.iter())
+            .map(|c| len(&c.pos))
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn crease_weight_zero_matches_smooth_and_one_matches_sharp() {
+        let m = to_mesh(&box_(&[-1.0, -1.0, -1.0], &[1.0, 1.0, 1.0]).unwrap());
+        let edges = cube_edges();
+        for levels in [1.0, 2.0] {
+            let smooth = subdivide_mesh(&m, &SubdivideOptions { levels: Some(levels), crease_deg: Some(180.0), ..Default::default() }, "test", None, None, None, None).unwrap();
+            let zero = subdivide_mesh(
+                &m,
+                &SubdivideOptions {
+                    levels: Some(levels),
+                    crease_deg: Some(180.0),
+                    creases: Some(edges.clone()),
+                    crease_weights: Some(vec![0.0; edges.len()]),
+                    ..Default::default()
+                },
+                "test",
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(smooth.polys.len(), zero.polys.len());
+            assert!(smooth.sharp.is_empty() && zero.sharp.is_empty());
+            for (a, b) in smooth.polys.iter().zip(&zero.polys) {
+                for (ca, cb) in a.corners.iter().zip(&b.corners) {
+                    assert_eq!(ca.pos, cb.pos);
+                }
+            }
+
+            let sharp_default = subdivide_mesh(
+                &m,
+                &SubdivideOptions { levels: Some(levels), crease_deg: Some(180.0), creases: Some(edges.clone()), ..Default::default() },
+                "test",
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let one = subdivide_mesh(
+                &m,
+                &SubdivideOptions {
+                    levels: Some(levels),
+                    crease_deg: Some(180.0),
+                    creases: Some(edges.clone()),
+                    crease_weights: Some(vec![1.0; edges.len()]),
+                    ..Default::default()
+                },
+                "test",
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(sharp_default.sharp.len(), one.sharp.len());
+            for (a, b) in sharp_default.polys.iter().zip(&one.polys) {
+                for (ca, cb) in a.corners.iter().zip(&b.corners) {
+                    assert_eq!(ca.pos, cb.pos);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn semi_sharp_crease_weight_blends_monotonically_between_smooth_and_sharp() {
+        let m = to_mesh(&box_(&[-1.0, -1.0, -1.0], &[1.0, 1.0, 1.0]).unwrap());
+        let edges = cube_edges();
+        for levels in [1.0, 2.0] {
+            let radii: Vec<f64> = [0.0, 0.25, 0.5, 0.75, 1.0]
+                .into_iter()
+                .map(|w| {
+                    let r = subdivide_mesh(
+                        &m,
+                        &SubdivideOptions {
+                            levels: Some(levels),
+                            crease_deg: Some(180.0),
+                            creases: Some(edges.clone()),
+                            crease_weights: Some(vec![w; edges.len()]),
+                            ..Default::default()
+                        },
+                        "test",
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .unwrap();
+                    if w > 0.0 && w < 1.0 {
+                        assert!(r.sharp.is_empty(), "semi-sharp bevel should shade smoothly (levels={levels}, w={w})");
+                    }
+                    max_radius(&r)
+                })
+                .collect();
+            for win in radii.windows(2) {
+                assert!(win[0] < win[1] - 1e-4, "expected strictly monotonic radius for levels={levels}: {radii:?}");
+            }
+        }
+    }
 }

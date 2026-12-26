@@ -82,7 +82,7 @@ bag! {
             group: String = "group",
             /// A linked mirrored copy across the ship's middle.
             both_sides: bool = "bothSides",
-            /// Plain (build/fresh_look.rs), as addPartOfType's. Left out: a Hull is on the hull material.
+            /// Plain (build/fresh_look.rs), default for Hull parts; pass false for the hull material.
             flat_color: bool = "flatColor",
         }
     }
@@ -149,7 +149,8 @@ impl Op for AddForm {
         let made = clear_build(&self.shape)?;
         let faces = match ty {
             _ if self.opts.flat_color == Some(true) => all_plain(&made.mesh.faces),
-            HullPartOptionsType::Hull => on_hull_material(d, &made.mesh.faces),
+            HullPartOptionsType::Hull if self.opts.flat_color == Some(false) => on_hull_material(d, &made.mesh.faces),
+            HullPartOptionsType::Hull => all_plain(&made.mesh.faces),
             _ => made.mesh.faces,
         };
         let notes = open_end(self.shape.ends).map(|at| format!("the form is open at {at}: cuts, slices and plates need a closed one"));
@@ -201,7 +202,7 @@ impl Op for SetForm {
         let changed = by_hand || to != old;
         let copy = copy_across(before.companion(), part);
         let Some(on) = self.opts.both_sides.filter(|on| *on != copy.is_some()) else {
-            return if changed { remade(before, part, Change { old, to, by_hand, flat: None, notes: vec![] }) } else { Ok(Made::unchanged(before)) };
+            return if changed { remade(before, part, Change { old, to, by_hand, flat: None, note_replayed: false, notes: vec![] }) } else { Ok(Made::unchanged(before)) };
         };
         // Its own edits, one after the other, each with all that follows it.
         if on && has_holes(before, part) {
@@ -230,7 +231,7 @@ impl Op for Redraw {
         if form_state(before.design(), before.companion(), part)? == Some(FormState::Drawn) {
             return Ok(Made::unchanged(before));
         }
-        remade(before, part, Change { to: old.clone(), old, by_hand: true, flat: None, notes: vec![] })
+        remade(before, part, Change { to: old.clone(), old, by_hand: true, flat: None, note_replayed: false, notes: vec![] })
     }
 }
 
@@ -243,6 +244,17 @@ fn form_here(before: &State, part: PartId, what: &str) -> Result<FormDrawing, So
     }
 }
 
+/// Removes step `step` (1-based index into `old.steps`, matching `cuts_of`) from a form and rebuilds it cleanly without that step.
+pub(crate) fn remove_form_step<'a>(before: &'a State, part: PartId, old: FormDrawing, step: u32) -> Result<Made<'a>, SohError> {
+    let Some(idx) = step.checked_sub(1).map(|i| i as usize).filter(|&i| i < old.steps.len()) else {
+        return Err(SohError::new(format!("it keeps no cut with the number {step}")));
+    };
+    let mut to = old.clone();
+    to.steps.remove(idx);
+    let by_hand = form_state(before.design(), before.companion(), part)? == Some(FormState::ByHand);
+    remade(before, part, Change { old, to, by_hand, flat: None, note_replayed: false, notes: vec![format!("part {part}: the cut is taken out")] })
+}
+
 // ------------------------------------------------------------------ made again in place
 
 /// What a form was, and is to be, both as the part has it.
@@ -253,6 +265,8 @@ struct Change {
     by_hand: bool,
     /// Whether it is to be lit flat; None to leave that as it is.
     flat: Option<bool>,
+    /// Whether to emit a note reporting how many saved steps were replayed.
+    note_replayed: bool,
     notes: Vec<String>,
 }
 
@@ -293,14 +307,19 @@ fn remade<'a>(before: &'a State, part: PartId, x: Change) -> Result<Made<'a>, So
         // Where it was only shaped by hand no drawn place went anywhere, and what lies on it is put on the new faces.
         let own = if points.is_empty() { HullMotion::Reseat { part, points: None } } else { HullMotion::Moved { part, points: with_reparted(points, &was, &now) } };
         let (design, told, mut motions, made_from) = replaced_moving(s, part, &faces, notes.clone(), vec![], vec![own])?.of_the_parts();
-        if x.old.steps.is_empty() {
+        if x.to.steps.is_empty() {
             return Ok((Made::new(design, told).moving(motions).made_from(made_from), vec![]));
         }
         // By the drawn corners, all of them: some may have been cut away.
         let drawn = ways.moves(&[&was.mesh.faces]);
         let played = played(State::new(design, s.companion().clone()), part, whole, &drawn, [&x.old, &x.to])?;
         motions.extend(played.motions);
-        let told = left_out(told, part, played.notes);
+        let mut told = left_out(told, part, played.notes);
+        if x.note_replayed && !played.steps.is_empty() {
+            let n = played.steps.len();
+            let what = if n == 1 { "1 saved cut was".to_owned() } else { format!("{n} saved cuts were") };
+            told.notes.push(format!("{what} replayed on part {part}; pass clearCuts: true to replace without saved cuts."));
+        }
         Ok((Made::new(played.state.design().clone(), told).moving(motions).made_from(made_from), played.steps))
     };
     let to = x.to.clone();
@@ -472,7 +491,12 @@ pub(super) fn loft_as_form<'a>(spec: &SectionLoftSpec, opts: &HullPartOptions, b
             return Ok(None);
         }
         let ty = opts.ty.unwrap_or(HullPartOptionsType::Hull);
-        let faces = if ty == HullPartOptionsType::Hull { on_hull_material(before.design(), &faces) } else { faces };
+        let faces = match ty {
+            _ if opts.flat_color == Some(true) => all_plain(&faces),
+            HullPartOptionsType::Hull if opts.flat_color == Some(false) => on_hull_material(before.design(), &faces),
+            HullPartOptionsType::Hull => all_plain(&faces),
+            _ => faces,
+        };
         return new_form(before, ty, faces, opts.group.clone(), shape, open_notes(spec.common.caps)).map(Some);
     };
     let Some(Drawing::Form(old)) = drawing_of(before.companion(), part).map(|x| x.here()) else { return Ok(None) };
@@ -481,10 +505,18 @@ pub(super) fn loft_as_form<'a>(spec: &SectionLoftSpec, opts: &HullPartOptions, b
     }
     let Some(shape) = drawn_loft(spec, Some(&old)) else { return Ok(None) };
     let what = format!("can't loft a hull section in place of part {part}");
-    let to = kept_alike(before.companion(), part, FormDrawing { steps: old.steps.clone(), ..shape }, &what)?;
+    let clear_cuts = opts.clear_cuts == Some(true);
+    let steps = if clear_cuts { vec![] } else { old.steps.clone() };
+    let to = kept_alike(before.companion(), part, FormDrawing { steps, ..shape }, &what)?;
     let by_hand = form_state(before.design(), before.companion(), part)? == Some(FormState::ByHand);
     let flat = spec.common.shading.map(|s| s == Shading::Flat);
-    remade(before, part, Change { old, to, by_hand, flat, notes: open_notes(spec.common.caps) }).map(Some)
+    let mut notes = open_notes(spec.common.caps);
+    if clear_cuts && !old.steps.is_empty() {
+        let n = old.steps.len();
+        let what = if n == 1 { "1 saved cut was".to_owned() } else { format!("{n} saved cuts were") };
+        notes.push(format!("{what} cleared from part {part}."));
+    }
+    remade(before, part, Change { old, to, by_hand, flat, note_replayed: !clear_cuts, notes }).map(Some)
 }
 
 fn form_ends(caps: Option<LoftCaps>) -> FormEnds {

@@ -16,8 +16,8 @@ use super::make::{areas_within, body_here, mean2, reach_in, remade, settled_whol
 use super::net::{placed, unplaced, way_by, Net};
 use super::skin::{skin, Skin, Surface};
 use super::went::{numbers_of, Changed, CutWent, Ways, Went};
-use crate::build::hull::forms::{like, FormState};
-use crate::build::hull::steps::{mirror_of_step, unwrapped, PlayedOn};
+use crate::build::hull::forms::{like, remove_form_step, FormState};
+use crate::build::hull::steps::{mirror_of_step, unwrapped, unwrapped_op, PlayedOn};
 use crate::build::tiles_kept::tiled_faces;
 use crate::companion::body::{BodyDrawing, BodyStep};
 use crate::companion::drawings::{drawing_of, with_drawing, Drawing};
@@ -75,6 +75,12 @@ impl Op for SetCutter {
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
         let part = self.part;
         let what = |e: SohError| SohError { message: format!("can't change a cut in part {part}: {}", e.message), ..e };
+        if let Some(Drawing::Form(old)) = drawing_of(before.companion(), part).map(|x| x.here()) {
+            if self.shape.is_some() {
+                return Err(what(SohError::new("a form's cut was made with plain faces, which can't be opened; take it out with shape: null and cut again")));
+            }
+            return remove_form_step(before, part, old, self.step).map_err(what);
+        }
         let Some(b) = body_here(before, part) else {
             return Err(what(SohError::new("it keeps no cuts that can be changed: it has no points and edges of its own, or was changed elsewhere since")));
         };
@@ -229,8 +235,20 @@ pub struct CutRow {
     pub fits: bool,
 }
 
-/// What was done to a body, in order. None of it for a part without a net.
+/// What was done to a body or form, in order. None of it for a part without a drawing.
 pub fn cuts_of(d: &Arc<Design>, c: &Arc<Companion>, part: PartId) -> Result<Vec<CutRow>, SohError> {
+    if let Some(Drawing::Form(f)) = drawing_of(c, part).map(|x| x.here()) {
+        if f.steps.is_empty() {
+            return Ok(vec![]);
+        }
+        let row = |(i, s): (usize, &crate::companion::drawings::FormStep)| {
+            let (op, args) = unwrapped_op(&s.op, &s.args);
+            let mode = args.get(2).and_then(|o| if let Value::Obj(m) = o { m.get("mode") } else { None });
+            let mode = if let Some(Value::Str(m)) = mode { Some(m.clone()) } else { None };
+            CutRow { step: (i + 1) as u32, op: op.to_owned(), mode, open: false, fits: true }
+        };
+        return Ok(f.steps.iter().enumerate().map(row).collect());
+    }
     let own = drawing_of(c, part).and_then(|x| x.body());
     let of_room = own.is_none();
     let Some(b) = own.or_else(|| room_net(c, part)).filter(|b| !b.steps.is_empty()) else { return Ok(vec![]) };
