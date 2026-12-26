@@ -879,10 +879,12 @@ async function start(): Promise<void> {
   const pie = new PieMenu();
   registerViewPie(actions, {
     ortho: () => view.viewport.orbit.ortho,
+    keymap,
     open: (at, title, choices, mode) => {
       const px = at ?? view.pointer ?? [view.viewport.cssSize[0] / 2, view.viewport.cssSize[1] / 2];
-      const openKeys = keymap().flatMap((b) => (b.action === 'view.pie' ? b.chords.filter((c) => chordKind(c) === 'key').map((c) => c.code) : []));
-      pie.show(view.element, px, title, choices, (c) => void actions.run(c.id, mode, px), openKeys);
+      const liveMap = keymap();
+      const openKeys = liveMap.flatMap((b) => (b.action === 'view.pie' ? b.chords.filter((c) => chordKind(c) === 'key').map((c) => c.code) : []));
+      pie.show(view.element, px, title, choices, (c) => void actions.run(c.id, mode, px), openKeys, liveMap, 'view.pie');
     },
   });
   // Ctrl+C and Ctrl+V: parts through the app clipboard main holds for every window, pasted at this window's 3D cursor,
