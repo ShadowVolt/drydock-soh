@@ -32,7 +32,7 @@ use crate::companion::body::{BodyDrawing, BodyLine, Print, MOST_STEPS};
 use crate::companion::drawings::{drawing_of, with_drawing, Drawing};
 use crate::companion::CompanionKey;
 use crate::format::errors::SohError;
-use crate::format::part_types::{HULL, MESH};
+use crate::format::part_types::{HULL, MESH, WINDOW};
 use crate::format::parts::PartId;
 use crate::geometry::normals::SMOOTH_CREASE_DEG;
 use crate::interior::cuts::whole_of;
@@ -219,8 +219,8 @@ impl FromValue for BodyWay {
 /// for a piece with an outline, changed by hand since or not: a net would take the place of what they were drawn with.
 fn new_net(before: &State, part: PartId, what: &str) -> Result<BodyDrawing, SohError> {
     let faces = editable_part(before.design(), part, what)?;
-    if !before.design().parts.held(part).is_some_and(|p| [HULL, MESH].contains(&p.ty)) {
-        return no(what, "only a Hull or Mesh part keeps points, edges and faces".to_owned());
+    if !before.design().parts.held(part).is_some_and(|p| [HULL, MESH, WINDOW].contains(&p.ty)) {
+        return no(what, "only a Hull, Mesh or Window part keeps points, edges and faces".to_owned());
     }
     match drawing_of(before.companion(), part).as_ref().map(|x| &*x.drawing) {
         Some(Drawing::Form(_)) => return no(what, "it was drawn with Loft, and its sections make its edges. Change those instead".to_owned()),

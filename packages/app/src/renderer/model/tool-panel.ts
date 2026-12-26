@@ -974,7 +974,7 @@ export class ToolPanel {
     const d = this.ctx.session.host.design;
     const hullOrMesh = (id: number): PartRow | null => {
       const p = rowOf(d, id);
-      return p && (['Hull', 'Mesh'].includes(p.typeName) || keptRoomOf(this.ctx.session.host.companion, id)) ? p : null;
+      return p && (['Hull', 'Mesh', 'Window'].includes(p.typeName) || keptRoomOf(this.ctx.session.host.companion, id)) ? p : null;
     };
     const picked = this.ctx.selection.ids.filter((id) => hullOrMesh(id));
     // A room is opened in edit mode without its walls being selected.

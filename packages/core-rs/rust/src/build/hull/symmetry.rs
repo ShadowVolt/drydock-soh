@@ -45,7 +45,7 @@ use crate::companion::surface_uv_follow::{moved_map, PinPlane};
 use crate::companion::{Axis, LinkGroup};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
-use crate::format::part_types::{HULL, MESH};
+use crate::format::part_types::{HULL, MESH, WINDOW};
 use crate::format::parts::{Part, PartId};
 use crate::format::units::FEET_PER_METER;
 use crate::geometry::normals::SMOOTH_CREASE_DEG;
@@ -1338,7 +1338,7 @@ fn read_links(v: Option<Value>) -> Result<Vec<SymmetryLink>, SohError> {
 }
 
 fn editable(p: &Part) -> Option<&Arc<Mesh>> {
-    if matches!(p.ty, HULL | MESH) { own_mesh(p) } else { None }
+    if matches!(p.ty, HULL | MESH | WINDOW) { own_mesh(p) } else { None }
 }
 
 /// The rebuild of the linked parts so far.

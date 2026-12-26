@@ -131,7 +131,7 @@ function switchFaces(d: api.Design, id: number): readonly api.Face[] | null {
   if (!p || !SWITCHABLE.has(p.typeName)) return null;
   return api.shownFaces(d, id)?.faces ?? null;
 }
-const SWITCHABLE = new Set(['Hull', 'Mesh']);
+const SWITCHABLE = new Set(['Hull', 'Mesh', 'Window']);
 
 /** Whether the switch is for part `id`: a Hull or Mesh part, or the walls of a room that has a net. */
 export function takesSymmetry(d: api.Design, c: api.Companion, id: number): boolean {
