@@ -32,6 +32,9 @@ type Axis = 0 | 1 | 2;
 export class CardHead implements InteriorPanel {
   readonly element = el('div', 'room-panel');
   private readonly title = el('p', 'what');
+  private readonly badgeRow = el('div', 'kind-badge-row');
+  private readonly badge = el('span', 'kind-badge');
+  private readonly badgeHint = el('span', 'kind-hint');
   private readonly offer = el('div', 'offer');
   private readonly offerText = el('p');
   private readonly splitButton: HTMLButtonElement;
@@ -47,6 +50,7 @@ export class CardHead implements InteriorPanel {
   private readonly stand: HTMLButtonElement;
   private readonly editShape: HTMLButtonElement;
   private readonly wrapHull: HTMLButtonElement;
+  private readonly shrinkwrapHull: HTMLButtonElement;
   private readonly more: HTMLButtonElement;
   private readonly moreMenu = new FloatingMenu();
   private readonly letGo: HTMLButtonElement;
@@ -70,6 +74,7 @@ export class CardHead implements InteriorPanel {
     this.splitButton = button('', () => void keepTrack(d, 'split'));
     this.splitButton.title = t.keepApartTip;
     this.offer.append(this.offerText, button(TEXT.interior.found.keep, () => void keepTrack(d)), this.splitButton);
+    this.badgeRow.append(this.badge, this.badgeHint);
 
     this.name = new TypedField<RoomId>({ take: (text, of) => renameRoom(d, of, text, () => this.draw()) });
     this.nameRow = field(c.name, this.name.element);
@@ -109,9 +114,12 @@ export class CardHead implements InteriorPanel {
     });
     this.editShape = button(t.editShape, () => void d.ctx.actions.run('mode.toggle', d.ctx.view.mode));
     this.editShape.title = t.editShapeTip;
-    this.wrapHull = button(t.wrapHull, () => void this.wrapSelectedRooms());
+    this.wrapHull = button(t.wrapHull, () => void this.wrapSelectedRooms('loft'));
     this.wrapHull.title = t.wrapHullTip;
     this.wrapHull.dataset.action = 'wrapHull';
+    this.shrinkwrapHull = button(t.shrinkwrapHull, () => void this.wrapSelectedRooms('shrinkwrap'));
+    this.shrinkwrapHull.title = t.shrinkwrapHullTip;
+    this.shrinkwrapHull.dataset.action = 'shrinkwrapHull';
     this.more = button(t.moreActions, () => this.openMore());
     this.more.title = t.moreActionsTip;
     this.more.dataset.action = 'moreRoomActions';
@@ -177,16 +185,17 @@ export class CardHead implements InteriorPanel {
     return made;
   }
 
-  private async wrapSelectedRooms(): Promise<void> {
+  private async wrapSelectedRooms(style: 'loft' | 'shrinkwrap' = 'loft'): Promise<void> {
     const { d } = this;
     const ids = [...d.state.rooms];
     if (!ids.length) return;
+    const label = style === 'shrinkwrap' ? TEXT.interior.room.shrinkwrapHull : TEXT.interior.room.wrapHull;
     await commitEditsOrReport(
       d.host(),
-      TEXT.interior.room.wrapHull,
-      () => [api.wrapHull(ids.map(roomRefOf))],
+      label,
+      () => [api.wrapHull(ids.map(roomRefOf), { style })],
       d.ctx.status,
-      (notes) => notes.join(' ') || TEXT.interior.room.wrapHull,
+      (notes) => notes.join(' ') || label,
     );
   }
 
@@ -226,6 +235,17 @@ export class CardHead implements InteriorPanel {
 
     if (one !== null) {
       const u = d.ctx.units();
+      const rec = d.host().companion.rooms?.rooms[one];
+      const kb = t.kindBadge;
+      const isCustom = isFound(one) || !rec || rec.seen.kind === 'parts' || rec.seen.kind === 'fit' || rec.seen.kind === 'hull';
+      const isEdited = !isCustom && (rec.seen.kind === 'body' || rec.parts.some((p) => p.whose === 'user' || p.surfaces?.some((s) => s.whose === 'user')));
+      setText(this.badge, isCustom ? kb.customMesh : isEdited ? kb.editedMesh : kb.parametric);
+      const tip = isCustom ? kb.customRoomTip : isEdited ? kb.editedRoomTip : kb.parametricRoomTip;
+      this.badge.title = tip;
+      this.badge.classList.toggle('auto', !isCustom && !isEdited);
+      this.badge.classList.toggle('edited', isEdited);
+      setText(this.badgeHint, '');
+      this.badgeHint.title = tip;
       this.name.show(row?.name ?? '', one);
       const locks = view ? sizeLocks(view) : ([t.reading, t.reading, t.reading] as const);
       this.sizes.forEach((f, i) => f.show(view ? lengthText(view.size[i as Axis], u) : '', one, locks[i as Axis]));
@@ -252,8 +272,8 @@ export class CardHead implements InteriorPanel {
     this.level.setAttribute('aria-pressed', String(leveled?.on ?? false));
     this.sections.classList.toggle('on', hallTools(d.ctx)?.shown ?? false);
     syncChildren(this.acts, one !== null
-      ? [this.stand, this.editShape, this.wrapHull, ...(leveled?.up ? [this.level] : []), ...(pickedRun(d) ? [this.sections] : []), this.more, act('interior.deleteRoom'), this.letGo]
-      : [act('interior.joinRooms'), act('interior.mergeRooms'), this.wrapHull, this.more, act('interior.deleteRoom')]);
-    syncChildren(this.element, one !== null ? [this.offer, this.failed, this.nameRow, this.sizeRow, this.facts, this.acts, this.noteRow] : [this.title, this.offer, this.acts]);
+      ? [this.stand, this.editShape, this.wrapHull, this.shrinkwrapHull, ...(leveled?.up ? [this.level] : []), ...(pickedRun(d) ? [this.sections] : []), this.more, act('interior.deleteRoom'), this.letGo]
+      : [act('interior.joinRooms'), act('interior.mergeRooms'), this.wrapHull, this.shrinkwrapHull, this.more, act('interior.deleteRoom')]);
+    syncChildren(this.element, one !== null ? [this.badgeRow, this.offer, this.failed, this.nameRow, this.sizeRow, this.facts, this.acts, this.noteRow] : [this.title, this.offer, this.acts]);
   }
 }

@@ -7,6 +7,7 @@ import { isFound, roomRefOf, type RoomListRow } from '../../../shared/interior-p
 import { TEXT } from '../../../shared/text';
 import { el, setText } from '../../systems/dom';
 import { rowOf } from '../../view/part-rows';
+import { drawingFor } from '../../view/drawn-forms';
 import { commitEditsOrReport } from '../../workspaces';
 import { ContentsPanel } from '../contents-panel';
 import { pickedThings, roomOfThing } from '../contents';
@@ -61,6 +62,7 @@ export class ThingCard implements InteriorPanel {
   private readonly makeWin = button(TEXT.interior.windowCard.makeWindow, () => void this.makeWindowFromSelected());
   /** Dedicated card shown when a single Window part is selected. */
   private readonly windowCard = el('div', 'window-card');
+  private readonly windowBadge = el('span', 'kind-badge');
   private readonly cutHullCheck: Check;
   private readonly editShape: HTMLButtonElement;
   private readonly opacityInput = el('input');
@@ -113,7 +115,7 @@ export class ThingCard implements InteriorPanel {
       void this.setWindowRoom(this.roomSelect.value);
     });
     const head = el('div', 'window-card-head');
-    head.append(el('h4', '', w.title), this.cutHullCheck.element);
+    head.append(el('h4', '', w.title), this.windowBadge, this.cutHullCheck.element);
     const actions = el('div', 'buttons');
     actions.append(this.editShape);
     this.windowCard.append(head, actions, field(w.opacity, opacityControl), field(w.room, this.roomSelect));
@@ -204,6 +206,11 @@ export class ThingCard implements InteriorPanel {
 
   private drawWindowCard(id: number): void {
     const { design, companion } = this.d.host();
+    const kb = TEXT.interior.room.kindBadge;
+    const isLoft = drawingFor(companion, id)?.kind === 'form';
+    setText(this.windowBadge, isLoft ? kb.loftWindow : kb.customMesh);
+    this.windowBadge.title = isLoft ? kb.loftWindowTip : kb.customWindowTip;
+    this.windowBadge.classList.toggle('auto', isLoft);
     const part = api.getPart(design, id);
     const pct = Math.round(windowOpacityOf(design, id) * 100);
     this.opacityInput.value = String(pct);

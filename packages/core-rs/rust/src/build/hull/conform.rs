@@ -70,7 +70,7 @@ pub struct ConformedFaces {
 }
 
 /// Spatial index over a target mesh's non-degenerate triangles for closest-point and outward-normal queries.
-struct ClosestSurface {
+pub(crate) struct ClosestSurface {
     tris: Vec<Tri>,
     normals: Vec<Vec3>,
     grid: TriGrid,
@@ -78,18 +78,25 @@ struct ClosestSurface {
 }
 
 impl ClosestSurface {
-    fn on(m: &Mesh) -> ClosestSurface {
+    pub(crate) fn on(m: &Mesh) -> ClosestSurface {
         let mut tris = Vec::with_capacity(m.corners_len() / 3);
-        let mut normals = Vec::with_capacity(m.corners_len() / 3);
         let view = m.shape.pos.view();
         for f in 0..m.faces() {
             for t in m.tris(f) {
-                let tri = view.tri(t).map(|p| *p);
-                let raw_n = cross(&sub(&tri[2], &tri[0]), &sub(&tri[1], &tri[0]));
-                if let Some(n) = unit_div_over(&raw_n, length(&raw_n), 1e-12) {
-                    tris.push(tri);
-                    normals.push(n);
-                }
+                tris.push(view.tri(t).map(|p| *p));
+            }
+        }
+        ClosestSurface::from_tris(&tris)
+    }
+
+    pub(crate) fn from_tris(raw: &[Tri]) -> ClosestSurface {
+        let mut tris = Vec::with_capacity(raw.len());
+        let mut normals = Vec::with_capacity(raw.len());
+        for &tri in raw {
+            let raw_n = cross(&sub(&tri[2], &tri[0]), &sub(&tri[1], &tri[0]));
+            if let Some(n) = unit_div_over(&raw_n, length(&raw_n), 1e-12) {
+                tris.push(tri);
+                normals.push(n);
             }
         }
         let long = box_of(tris.iter().flatten()).map_or(0.0, |b| distance(&b.min, &b.max));
@@ -98,7 +105,7 @@ impl ClosestSurface {
 
     /// Nearest point on the surface to `p` within `max_dist`, returning `(point, outward_normal, distance)`.
     /// When the closest point lies on a shared edge or vertex, averages the outward normals of meeting triangles.
-    fn closest(&self, p: &Vec3, max_dist: f64) -> Option<(Vec3, Vec3, f64)> {
+    pub(crate) fn closest(&self, p: &Vec3, max_dist: f64) -> Option<(Vec3, Vec3, f64)> {
         let first = self.tris.first()?;
         let most = max_dist.min(self.long + distance(p, &first[0]));
         if !(most >= 0.0) {

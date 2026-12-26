@@ -47,10 +47,28 @@ function windowPartOf(design: api.Design, r: api.RoomLink | undefined): number |
   return null;
 }
 
+/** Returns any editable mesh/window part owned by a portal link (window glass, opening lining, or frame). */
+function editablePartOf(design: api.Design, r: api.RoomLink | undefined): number | null {
+  if (!r) return null;
+  const win = windowPartOf(design, r);
+  if (win !== null) return win;
+  const ok = (id: number): boolean => {
+    const t = api.getPart(design, id)?.type;
+    return t === api.PART_TYPES.Hull || t === api.PART_TYPES.Mesh || t === api.PART_TYPES.Window;
+  };
+  if (r.part !== null && ok(r.part)) return r.part;
+  for (const p of r.parts) {
+    if (p.part !== null && ok(p.part)) return p.part;
+  }
+  return null;
+}
+
 /** One joint: a line that opens, and what can be changed of it. */
 export class JointRow {
   readonly el = el('section', 'joint');
   private readonly head = button('', () => this.toggle(), 'joint-head');
+  private readonly badge = el('span', 'kind-badge');
+  private readonly badgeRow = el('div', 'kind-badge-row');
   private readonly lines = new Lines();
   private readonly offers = el('div', 'seg');
   private readonly offerButtons = new Map<string, HTMLButtonElement>();
@@ -116,7 +134,8 @@ export class JointRow {
     this.door = button('', () => this.set({ door: this.l.kind === 'door' ? 'none' : {} }));
     const remove = button(T.remove, () => void commitJoint(d, T.label.remove, this.l.rooms, [this.l.planned ? api.unmarkEntrance(this.l.key) : api.removeRoomLink(this.l.key)]));
     this.body = form(this.width, this.height, this.along, this.over, this.crew, this.flares, ...this.hull, this.opacityRow, this.editShape, this.door, remove);
-    this.el.append(this.head, this.lines.el, this.offers, this.lift, this.body);
+    this.badgeRow.append(this.badge);
+    this.el.append(this.head, this.badgeRow, this.lines.el, this.offers, this.lift, this.body);
   }
 
   show(l: LinkView, room: RoomId | null, open: boolean): void {
@@ -140,7 +159,14 @@ export class JointRow {
       this.liftBody.show();
     }
     this.body.hidden = !open;
+    this.badgeRow.hidden = !open || !r;
     if (!open || !r) return;
+    const kb = TEXT.interior.room.kindBadge;
+    const isEdited = r.parts.some((p) => p.whose === 'user' || p.surfaces?.some((s) => s.whose === 'user'));
+    setText(this.badge, isEdited ? kb.editedMesh : kb.autoPortal);
+    this.badge.title = isEdited ? kb.editedPortalTip : kb.autoPortalTip;
+    this.badge.classList.toggle('auto', !isEdited);
+    this.badge.classList.toggle('edited', isEdited);
     const wall = l.kind === 'door' || l.kind === 'opening' || l.kind === 'window' || l.kind === 'entrance';
     const [w, h] = outlineSize(r.outline);
     for (const [f, v, on] of [
@@ -163,8 +189,9 @@ export class JointRow {
     });
     const design = this.d.host().design;
     const winPart = l.kind === 'window' ? windowPartOf(design, r) : null;
+    const editPart = editablePartOf(design, r);
     shown(this.opacityRow, winPart !== null);
-    shown(this.editShape, winPart !== null);
+    shown(this.editShape, editPart !== null);
     if (winPart !== null) {
       const faces = api.facesOf(design, winPart);
       const opacity = faces.length ? (api.faceAttributes(faces[0]!).opacity ?? 1) : 1;
@@ -231,7 +258,7 @@ export class JointRow {
     if (err !== null) this.again();
   }
   private editWindowShape(): void {
-    const part = windowPartOf(this.d.host().design, linkRecord(this.d, this.l.key));
+    const part = editablePartOf(this.d.host().design, linkRecord(this.d, this.l.key));
     if (part === null) return;
     this.d.ctx.selection.set([part]);
     if (!this.d.ctx.view.edit.on) this.d.ctx.view.edit.toggle();

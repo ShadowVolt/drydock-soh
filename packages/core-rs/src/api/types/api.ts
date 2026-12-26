@@ -2121,10 +2121,11 @@ export interface SetCanopyWindowOptions {
     readonly room?: string | number | null;
 }
 
-/** Options for wrapHull: optional paddingFt, sections, flatColor, and name. */
+/** Options for wrapHull: optional paddingFt, sections, style, flatColor, and name. */
 export interface WrapHullOptions {
     readonly paddingFt?: number;
     readonly sections?: number;
+    readonly style?: 'loft' | 'shrinkwrap';
     readonly flatColor?: boolean;
     readonly name?: string;
 }
