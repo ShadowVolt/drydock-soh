@@ -22,7 +22,8 @@ import type { ShipScene } from './ship-scene';
 import { skinLines } from '../model/body/body-topology';
 import { overlayDepthTest, type DisplayState } from '../../shared/display-state';
 
-const POINT_PX = 4;
+const POINT_PX = 7;
+const POINT_CASE_PX = POINT_PX + 3;
 /**
  * How far the points and edges are pulled toward the camera: a share of clip-space w, so a fixed step in the depth
  * buffer, not a fixed share of the distance. In feet it grows with the distance: in perspective about 2e-5 of the
@@ -99,6 +100,7 @@ export class EditOverlay {
   private positions: THREE.BufferAttribute | null = null;
   private home: Float32Array | null = null;
   private points: THREE.Points | null = null;
+  private pointsUnder: THREE.Points | null = null;
   private edges: THREE.LineSegments | null = null;
   /** Where each edge's stretches begin among those drawn, and the end of the last; an edge of a mesh has one. */
   private runs: Uint32Array = new Uint32Array(1);
@@ -113,6 +115,11 @@ export class EditOverlay {
   private readonly innerMat = pulled(new THREE.LineBasicMaterial({ color: VIEW_COLOURS.point, transparent: true, opacity: 0.5 }));
   private fill: THREE.Mesh | null = null;
   private activeFill: THREE.Mesh | null = null;
+  private hoverFill: THREE.Mesh | null = null;
+  private hovered: number | null = null;
+  private lastPick: ShownPick | null = null;
+  private lastMode: ElementMode = 'points';
+  private lastTriangles = false;
   /** The hidden faces the points' and edges' draw lists were made for (undefined: none made yet for this topology). */
   private drawnFor: readonly number[] | undefined = undefined;
   /** The faces filled and the active one as last shown, for a preview that cuts them anew. */
@@ -125,7 +132,18 @@ export class EditOverlay {
   private cutLines: THREE.LineSegments | null = null;
   private readonly cutMat = pulled(new THREE.LineBasicMaterial({ color: VIEW_COLOURS.pointActive }));
   private readonly pointMat = pulled(new THREE.PointsMaterial({ size: POINT_PX, sizeAttenuation: false, vertexColors: true }));
+  private readonly pointCaseMat = pulled(new THREE.PointsMaterial({ size: POINT_CASE_PX, sizeAttenuation: false, color: VIEW_COLOURS.cursorEdge }));
   private readonly edgeMat = pulled(new THREE.LineBasicMaterial({ vertexColors: true }));
+  private readonly hoverFillMat = new THREE.MeshBasicMaterial({
+    color: VIEW_COLOURS.cursor,
+    transparent: true,
+    opacity: 0.16,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
   private readonly fillMat = new THREE.MeshBasicMaterial({
     color: VIEW_COLOURS.pointSelected,
     transparent: true,
@@ -155,7 +173,7 @@ export class EditOverlay {
 
   /** Whether the points, edges and filled faces hide behind the part's faces (solid), or draw over everything. */
   setDepthTest(on: boolean): void {
-    for (const m of [this.pointMat, this.edgeMat, this.fillMat, this.activeFillMat, this.cutMat, this.creaseMat, this.innerMat]) {
+    for (const m of [this.pointMat, this.pointCaseMat, this.edgeMat, this.fillMat, this.activeFillMat, this.hoverFillMat, this.cutMat, this.creaseMat, this.innerMat]) {
       if (m.depthTest === on) continue;
       m.depthTest = on;
       m.needsUpdate = true;
@@ -178,12 +196,26 @@ export class EditOverlay {
     };
   }
 
+  /** Highlights the point, edge or face currently under the pointer (null: none); returns true when it changed. */
+  setHover(index: number | null): boolean {
+    if (index === this.hovered) return false;
+    this.hovered = index;
+    if (this.topology) this.show(this.topology, this.lastPick, this.lastMode, this.lastTriangles);
+    return true;
+  }
+
   /**
    * Draws topology `t` with pick `s` in select mode `mode`: points mode shows points and edges, edges mode edges, faces
    * mode edges and the picked faces' fill. The geometry is rebuilt only for a new topology.
    */
   show(t: Topology, s: ShownPick | null, mode: ElementMode, triangles = false): void {
-    if (t !== this.topology) this.build(t);
+    if (t !== this.topology) {
+      this.hovered = null;
+      this.build(t);
+    }
+    this.lastPick = s;
+    this.lastMode = mode;
+    this.lastTriangles = triangles;
     if (!this.group.parent) {
       this.scene.overlays.add(this.group);
       this.setDepthTest(overlayDepthTest(this.scene.display));
@@ -192,21 +224,25 @@ export class EditOverlay {
     if (triangles && t.skin) this.layInner(t, s);
     this.inner!.visible = triangles && (t.skin ? this.inner!.geometry.getAttribute('position').count > 0 : t.inner.length > 0);
     const paint = paintOf(t, s?.picked ?? [], s?.active ?? null, mode);
-    const colours = [rgb(VIEW_COLOURS.point), rgb(VIEW_COLOURS.pointSelected), rgb(VIEW_COLOURS.pointActive)] as const;
+    const colours = [rgb(VIEW_COLOURS.gizmoDot), rgb(VIEW_COLOURS.pointSelected), rgb(VIEW_COLOURS.pointActive)] as const;
+    const hoverColour = rgb(VIEW_COLOURS.cursor);
 
-    // Points: shown in points mode only.
+    // Points: shown in points mode only, with dark halo casing so they read clearly on both dark and light surfaces.
     const pc = this.points!.geometry.getAttribute('color') as THREE.BufferAttribute;
     const pa = pc.array as Float32Array;
-    for (let i = 0; i < t.points.length; i++) pa.set(colours[paint.points[i]!]!, 3 * i);
+    for (let i = 0; i < t.points.length; i++) {
+      const c = mode === 'points' && this.hovered === i ? hoverColour : colours[paint.points[i]!]!;
+      pa.set(c, 3 * i);
+    }
     pc.needsUpdate = true;
     this.points!.visible = mode === 'points';
+    this.pointsUnder!.visible = mode === 'points';
 
     const ec = this.edges!.geometry.getAttribute('color') as THREE.BufferAttribute;
     const ea = ec.array as Float32Array;
-    const gray = rgb(VIEW_COLOURS.part);
-    const soft = colours[0].map((x, i) => SOFT * x + (1 - SOFT) * gray[i]!);
+    const soft = rgb(VIEW_COLOURS.part);
     for (let e = 0; e < t.edges.length; e++) {
-      const c = t.hard && !t.hard[e] && !paint.edges[e] ? soft : colours[paint.edges[e]!]!;
+      const c = mode === 'edges' && this.hovered === e ? hoverColour : t.hard && !t.hard[e] && !paint.edges[e] ? soft : colours[paint.edges[e]!]!;
       for (let k = this.runs[e]!; k < this.runs[e + 1]!; k++) {
         ea.set(c, 6 * k);
         ea.set(c, 6 * k + 3);
@@ -220,6 +256,16 @@ export class EditOverlay {
       active: paint.activeFace === null ? [] : storedOfFace(t, paint.activeFace),
     };
     this.fillFaces();
+    if (this.hoverFill) {
+      const hoverFaces = mode === 'faces' && this.hovered !== null && !s?.isHidden('faces', this.hovered) ? storedOfFace(t, this.hovered) : [];
+      if (t.skin) this.layFill(this.hoverFill, t.skin, hoverFaces);
+      else {
+        const idx: number[] = [];
+        for (const f of hoverFaces) for (const c of t.corners[f] ?? []) idx.push(c[0], c[2], c[1]);
+        this.hoverFill.geometry.setIndex(idx);
+        this.hoverFill.visible = idx.length > 0;
+      }
+    }
   }
 
   /** The filled faces' triangles in the drawn winding (a, c, b), a folding face's as the drag cuts it. */
@@ -284,7 +330,9 @@ export class EditOverlay {
     this.drawnFor = hidden;
     const pts: number[] = [];
     for (let i = 0; i < t.points.length; i++) if (s ? !s.isHidden('points', i) : !insideFace(t, i)) pts.push(i);
-    this.points!.geometry.setIndex(pts.length === t.points.length ? null : pts);
+    const pointIdx = pts.length === t.points.length ? null : pts;
+    this.points!.geometry.setIndex(pointIdx);
+    this.pointsUnder!.geometry.setIndex(pointIdx);
     this.edgesShown = t.edges.length;
     if (!s || !hidden.length) {
       this.edges!.geometry.setIndex(null);
@@ -347,7 +395,7 @@ export class EditOverlay {
       this.fillFaces();
     }
     this.drawCreases(folded?.creases ?? [], src);
-    for (const o of [this.points, this.edges, this.inner, this.fill, this.activeFill]) o?.geometry.computeBoundingSphere();
+    for (const o of [this.pointsUnder, this.points, this.edges, this.inner, this.fill, this.activeFill, this.hoverFill]) o?.geometry.computeBoundingSphere();
   }
 
   private drawCreases(creases: Folded['creases'], at: Float32Array): void {
@@ -392,6 +440,8 @@ export class EditOverlay {
   }
 
   clear(): void {
+    this.hovered = null;
+    this.lastPick = null;
     this.cuts(null);
     this.drawCreases([], new Float32Array(0));
     this.folded = null;
@@ -403,9 +453,11 @@ export class EditOverlay {
   dispose(): void {
     this.clear();
     this.pointMat.dispose();
+    this.pointCaseMat.dispose();
     this.edgeMat.dispose();
     this.fillMat.dispose();
     this.activeFillMat.dispose();
+    this.hoverFillMat.dispose();
     this.cutMat.dispose();
     this.creaseMat.dispose();
     this.innerMat.dispose();
@@ -426,6 +478,9 @@ export class EditOverlay {
     pg.setAttribute('position', shared);
     pg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(t.points.length * 3), 3));
     this.points = new THREE.Points(pg, this.pointMat);
+    const pug = new THREE.BufferGeometry();
+    pug.setAttribute('position', shared);
+    this.pointsUnder = new THREE.Points(pug, this.pointCaseMat);
 
     // Each edge's two ends get their own colour, so the lines aren't indexed into the shared points.
     this.runs = new Uint32Array(t.edges.length + 1);
@@ -460,13 +515,19 @@ export class EditOverlay {
     const ag = new THREE.BufferGeometry();
     ag.setAttribute('position', shared);
     this.activeFill = new THREE.Mesh(ag, this.activeFillMat);
+    const hg = new THREE.BufferGeometry();
+    hg.setAttribute('position', shared);
+    this.hoverFill = new THREE.Mesh(hg, this.hoverFillMat);
+    this.hoverFill.visible = false;
 
     this.fill.renderOrder = FILL_ORDER;
     this.activeFill.renderOrder = FILL_ORDER;
+    this.hoverFill.renderOrder = FILL_ORDER;
     this.edges.renderOrder = LINE_ORDER;
     this.inner.renderOrder = LINE_ORDER;
-    this.points.renderOrder = LINE_ORDER;
-    for (const o of [this.fill, this.activeFill, this.inner, this.cutRims, this.edges, this.points]) {
+    this.pointsUnder.renderOrder = LINE_ORDER;
+    this.points.renderOrder = LINE_ORDER + 1;
+    for (const o of [this.fill, this.activeFill, this.hoverFill, this.inner, this.cutRims, this.edges, this.pointsUnder, this.points]) {
       if (!o) continue;
       if (o === this.cutRims) o.renderOrder = LINE_ORDER;
       o.frustumCulled = false;
@@ -475,13 +536,13 @@ export class EditOverlay {
   }
 
   private dropGeometry(): void {
-    for (const o of [this.points, this.edges, this.inner, this.cutRims, this.fill, this.activeFill]) {
+    for (const o of [this.pointsUnder, this.points, this.edges, this.inner, this.cutRims, this.fill, this.activeFill, this.hoverFill]) {
       if (!o) continue;
       this.group.remove(o);
       o.geometry.dispose();
     }
-    this.points = this.edges = this.inner = this.cutRims = null;
-    this.fill = this.activeFill = null;
+    this.pointsUnder = this.points = this.edges = this.inner = this.cutRims = null;
+    this.fill = this.activeFill = this.hoverFill = null;
     this.positions = this.home = null;
   }
 }

@@ -128,7 +128,7 @@ export class CardHead implements InteriorPanel {
     });
     this.letGo.title = t.letGoTip;
     this.actButtons = new Map((['interior.joinRooms', 'interior.mergeRooms', 'interior.deleteRoom'] as const).map((a) => [a, button(TEXT.actions[a], () => void d.ctx.actions.run(a, d.ctx.view.mode))]));
-    this.offs = [d.ctx.view.onUnits(() => this.draw()), () => this.joints.drop(), () => this.held.drop()];
+    this.offs = [d.ctx.view.onUnits(() => this.draw()), d.ctx.view.edit.onChange(() => this.draw()), () => this.joints.drop(), () => this.held.drop()];
     this.draw();
   }
 
@@ -233,9 +233,13 @@ export class CardHead implements InteriorPanel {
       const plan = row?.plan ?? null;
       setText(this.facts, [plan ? `${areaWords(plan.areaFt2, u)}.` : row?.kind === 'look-only' ? t.looksOnly : '', waysInto(one, this.joints.joints.all ?? [])].filter(Boolean).join(' '));
       gray(this.stand, plan ? null : row?.kind === 'look-only' ? t.looksOnly : t.reading, t.standTip);
+      const editing = d.ctx.view.edit.on;
       const canEdit = d.ctx.actions.available('mode.toggle', d.ctx.view.mode);
       const shape = roomToEdit(d);
-      gray(this.editShape, canEdit !== true ? (typeof canEdit === 'string' ? canEdit : '') : shape === null ? t.reading : 'refused' in shape ? shape.refused : null, t.editShapeTip);
+      setText(this.editShape, editing ? t.doneEditing : t.editShape);
+      this.editShape.classList.toggle('on', editing);
+      this.editShape.setAttribute('aria-pressed', String(editing));
+      gray(this.editShape, editing ? null : canEdit !== true ? (typeof canEdit === 'string' ? canEdit : '') : shape === null ? t.reading : 'refused' in shape ? shape.refused : null, editing ? t.doneEditingTip : t.editShapeTip);
       this.letGo.hidden = !plan?.twin;
     }
     for (const [a, b] of this.actButtons) {

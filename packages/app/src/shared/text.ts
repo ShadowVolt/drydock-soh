@@ -2717,6 +2717,8 @@ const BASE = {
       `${label}: ${n} ${n === 1 ? { points: 'point', edges: 'edge', faces: 'face' }[mode] : mode} selected`,
     /** Tab with no part, or more than one and none active. */
     editNeedsOne: 'Select one part first, then press {key:mode.toggle} to edit its points, edges and faces.',
+    /** Shown on entering edit mode so the user immediately sees how to pick and move geometry. */
+    editHint: 'Edit mode: click points, edges or faces, then drag or press G, R or S. 1 Points, 2 Edges, 3 Faces, Tab Done.',
     /** Tab on a part edit mode can't open. */
     editWrongType: (label: string) => `${label} has no points to edit. Edit mode opens on hull, mesh, window and room parts, and on game parts.`,
     /** The part being edited was deleted (by an undo or by Claude). */
@@ -6655,6 +6657,7 @@ const BASE = {
       floorHeight: 'Floor height', floorHeightTip: 'Floor elevation without moving the ceiling.',
       noFlatFloor: 'No flat floor area found to move. Use Edit Shape to adjust sloped floors.',
       editShape: 'Edit Shape', editShapeTip: 'Edit this room in 3D edit mode (Tab).',
+      doneEditing: 'Done Editing', doneEditingTip: 'Leave edit mode (Tab).',
       wrapHull: 'Wrap Hull', wrapHullTip: 'Create an editable hull form wrapped around the selected rooms.',
       moreActions: 'More…', moreActionsTip: 'Duplicate, flip, cut out, or repeat rooms.',
       storage: 'Storage', storageTip: 'The storage people reach from this room.',
@@ -6903,6 +6906,8 @@ const BASE = {
       title: 'Window',
       editShape: 'Edit Shape',
       editShapeTip: 'Reshape this window in edit mode (Tab).',
+      doneEditing: 'Done Editing',
+      doneEditingTip: 'Leave edit mode (Tab).',
       opacity: 'Opacity',
       room: 'Room',
       noRoom: 'None',

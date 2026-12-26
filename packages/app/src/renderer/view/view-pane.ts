@@ -320,7 +320,7 @@ export class ViewPane {
     this.listen(this.canvas, 'pointerleave', () => {
       this.tip.left();
       this.toolPointer.left();
-      if (!this.transform && this.gizmo.setHover(null)) this.viewport.invalidate();
+      if (!this.transform && [this.gizmo.setHover(null), this.edit.hoverAt(null)].some(Boolean)) this.viewport.invalidate();
     });
     this.listen(this.canvas, 'wheel', (e) => this.wheel(e as WheelEvent), { passive: false });
     this.listen(this.canvas, 'contextmenu', (e) => e.preventDefault());
@@ -715,7 +715,7 @@ export class ViewPane {
       this.stationPick?.hover(px);
       this.toolPointer.hovered(px, { ctrl: ctrlHeld(e), shift: e.shiftKey });
       const handle = this.gizmo.setHover(this.handleUnder(px));
-      if ([this.planeGizmo.hover(px), this.pull.hover(px), handle].some(Boolean)) this.viewport.invalidate();
+      if ([this.planeGizmo.hover(px), this.pull.hover(px), handle, this.edit.hoverAt(px)].some(Boolean)) this.viewport.invalidate();
       this.tip.moved(px);
     }
   }

@@ -6,6 +6,7 @@
 import * as api from '@drydock-soh/core/api';
 import { ADD_ENTRIES } from '../../shared/add-menu';
 import { TEXT } from '../../shared/text';
+import { BodyCard } from '../model/body/body-card';
 import { FormCard } from '../model/form/form-card';
 import { formTools } from '../model/form/form-pane';
 import { hallTools } from './hall/hall-pane';
@@ -111,12 +112,16 @@ class InteriorTab {
     card.append(this.card.element, this.joint.element, this.thing.element);
 
     const light = new BakedLight(d, 'objects');
+    const bodyGroup = group('interior-body', TEXT.model.body.card.title, new Set());
+    const bodyCard = new BodyCard(ctx, (on) => void (bodyGroup.el.hidden = !on));
+    bodyGroup.body.append(bodyCard.element);
+    this.offs.push(() => bodyCard.dispose());
     const panels: Readonly<Record<PanelId, InteriorPanel>> = { form: new FormCard(ctx), light, finish: new FinishRows(d), crew: new RoutePanel(d) };
     const seen = new MutationObserver(() => this.showGroups());
     const watch = (e: HTMLElement): void => seen.observe(e, { attributes: true, attributeFilter: ['hidden'] });
     for (const e of [this.crewList.element, this.card.element, this.joint.element, this.thing.element]) watch(e);
     this.players = new PlayerSizePanel(this.d);
-    right.append(list, card, this.elsewhere, this.figures, this.players.element);
+    right.append(list, card, bodyGroup.el, this.elsewhere, this.figures, this.players.element);
     for (const p of PANELS) {
       const panel = add(panels[p.id]);
       watch(panel.element);
