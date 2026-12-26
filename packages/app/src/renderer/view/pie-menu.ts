@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 // A pie menu at the pointer: a floating menu laid out round it, one entry in each direction, the View pie's (`). The
 // direction the pointer moves from the center lights an entry; a click chooses it, as does a click on an entry, Enter,
-// or the entry's number (1 to 9, on the number row or the numpad). Letting go of the key that opened it, once an entry
+// or the entry's live shortcut from the keymap. Letting go of the key that opened it, once an entry
 // is lit, chooses that one. Its key again, Esc, a right click, a click away from the pie or the window losing focus
 // closes it; a middle press closes it and goes on to the view, so the drag orbits. While it is open every key goes to
-// it, so a 1 in edit mode picks an entry instead of points. Opening it closes any floating menu (openAlone).
+// it, so a 1 in edit mode picks Front instead of points. Opening it closes any floating menu (openAlone).
 //
 // Prior art: Blender's pie menus (the View pie on the key left of 1): eight places round the pointer in the order
 // W, E, S, N, NW, NE, SW, SE, a dead zone in the middle, the direction of the pointer choosing, and release-to-choose
 // when the key is held.
-import { PIE_KEYS } from '../../shared/keys';
+import { actionFor, ctrlHeld, type ActionId, type Binding, type KeyContext } from '../../shared/keys';
 import type { MenuChoice } from '../model/edit-menus';
 import { menuPlace, openAlone } from './floating-menu';
 
@@ -44,13 +44,50 @@ export function pieSlot(dx: number, dy: number, n: number): number {
   return best;
 }
 
-/** What a key pressed while the pie is open does: close it, choose entry `i`, or nothing (every key is kept from the view). */
-export function pieKey(code: string, o: { lit: number; openKeys: readonly string[]; mods: boolean }): { kind: 'close' } | { kind: 'choose'; i: number } | { kind: 'none' } {
-  if (code === 'Escape' || o.openKeys.includes(code)) return { kind: 'close' };
-  if ((code === 'Enter' || code === 'NumpadEnter') && o.lit >= 0) return { kind: 'choose', i: o.lit };
-  if (o.mods) return { kind: 'none' };
-  const i = PIE_KEYS.findIndex((codes) => codes.includes(code));
-  return i >= 0 ? { kind: 'choose', i } : { kind: 'none' };
+export interface PieKeyPress {
+  readonly code: string;
+  readonly ctrl: boolean;
+  readonly shift: boolean;
+  readonly alt: boolean;
+}
+
+/** Contexts checked for a pie slice's live shortcuts while the pie is open. */
+const PIE_SHORTCUT_CONTEXTS: readonly KeyContext[] = ['edit', 'object', 'window'];
+
+/**
+ * What a key pressed while the pie is open does: close it, choose entry `i`, or nothing (every key is kept from the view).
+ * Matches live `keymap` bindings for the pie's own choices first (so 1→Front, Ctrl+1→Back, 3→Right, Ctrl+3→Left,
+ * 5→Ortho, 7→Top, Ctrl+7→Bottom, .→Frame Selected and Shift+`→Walk work in both modes and follow user remappings),
+ * then closes on Esc or the pie's open chord, or chooses the lit entry on Enter.
+ */
+export function pieKey(
+  press: PieKeyPress,
+  o: {
+    lit: number;
+    choices: readonly string[];
+    keymap: readonly Binding[];
+    openAction?: ActionId;
+    openKeys?: readonly string[];
+  },
+): { kind: 'close' } | { kind: 'choose'; i: number } | { kind: 'none' } {
+  if (press.code === 'Escape') return { kind: 'close' };
+  const choiceSet = new Set(o.choices);
+  const pieBindings = o.keymap.filter((b) => choiceSet.has(b.action));
+  const matched = actionFor(press, PIE_SHORTCUT_CONTEXTS, pieBindings);
+  if (matched !== null) {
+    const i = o.choices.indexOf(matched);
+    if (i >= 0) return { kind: 'choose', i };
+  }
+  if (o.openAction !== undefined && o.keymap.some((b) => b.action === o.openAction)) {
+    const openBindings = o.keymap.filter((b) => b.action === o.openAction);
+    if (actionFor(press, PIE_SHORTCUT_CONTEXTS, openBindings) === o.openAction) return { kind: 'close' };
+  } else if (!press.ctrl && !press.shift && !press.alt && o.openKeys?.includes(press.code)) {
+    return { kind: 'close' };
+  }
+  if ((press.code === 'Enter' || press.code === 'NumpadEnter') && !press.ctrl && !press.shift && !press.alt && o.lit >= 0) {
+    return { kind: 'choose', i: o.lit };
+  }
+  return { kind: 'none' };
 }
 
 /**
@@ -84,8 +121,19 @@ export class PieMenu {
   /**
    * Shows up to eight `choices` round `px`, and a ninth under them, inside `parent`, `title` in the middle; `pick` gets the chosen entry.
    * `openKeys`: the key codes that open it, whose release chooses the lit entry.
+   * `keymap`: the live keymap used to match slice shortcuts while open.
+   * `openAction`: the action that opened the pie, whose live chord also closes it.
    */
-  show<C extends MenuChoice>(parent: HTMLElement, px: readonly [number, number], title: string, choices: readonly C[], pick: (c: C) => void, openKeys: readonly string[] = []): void {
+  show<C extends MenuChoice>(
+    parent: HTMLElement,
+    px: readonly [number, number],
+    title: string,
+    choices: readonly C[],
+    pick: (c: C) => void,
+    openKeys: readonly string[] = [],
+    keymap: readonly Binding[] = [],
+    openAction?: ActionId,
+  ): void {
     this.close();
     const shown = choices.slice(0, PIE_DIRECTIONS.length + 1);
     const [cx, cy] = pieCenter(px, [parent.clientWidth, parent.clientHeight]);
@@ -110,10 +158,12 @@ export class PieMenu {
       b.setAttribute('role', 'menuitem');
       b.dataset.id = c.id;
       b.textContent = c.label;
-      const k = document.createElement('span');
-      k.className = 'fm-key';
-      k.textContent = String(i + 1);
-      b.append(k);
+      if (c.key?.shown) {
+        const k = document.createElement('span');
+        k.className = 'fm-key';
+        k.textContent = c.key.shown;
+        b.append(k);
+      }
       b.disabled = !c.enabled;
       if (c.why) b.title = c.why;
       const [dx, dy] = PIE_DIRECTIONS[i] ?? BELOW;
@@ -161,11 +211,15 @@ export class PieMenu {
       else if (what === 'entry') choose(on);
       else if (what === 'choose') choose(lit);
     };
+    const choiceIds = shown.map((c) => c.id);
     const key = (e: KeyboardEvent): void => {
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;
-      const what = pieKey(e.code, { lit, openKeys, mods: e.ctrlKey || e.altKey || e.metaKey || e.shiftKey });
+      const what = pieKey(
+        { code: e.code, ctrl: ctrlHeld(e), shift: e.shiftKey, alt: e.altKey },
+        { lit, choices: choiceIds, keymap, openKeys, ...(openAction !== undefined ? { openAction } : {}) },
+      );
       if (what.kind === 'close') this.close();
       else if (what.kind === 'choose') choose(what.i);
     };
