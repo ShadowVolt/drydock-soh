@@ -5087,6 +5087,14 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
             maximum: 65535,
             description: 'a Hull or Mesh part whose faces the loft takes, in place of a new part; it keeps its id, type and group',
           },
+          flatColor: {
+            type: 'boolean',
+            description: 'one flat color with no texture, taking no palette slot',
+          },
+          clearCuts: {
+            type: 'boolean',
+            description: 'with replace on a form, clears its recorded cuts, slices and plates instead of replaying them',
+          },
         },
         additionalProperties: false,
         description: 'where the loft goes',
@@ -5176,7 +5184,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   cutPart: {
-    summary: 'Cuts a Hull or Mesh part with a solid: a pocket, a hole through it, the part kept only inside it, or the two joined.',
+    summary: 'Cuts a Hull or Mesh part with a solid: a pocket, a hole through it, a boolean subtract, the part kept only inside it, or the two joined.',
     params: {
       cutter: {
         anyOf: [
@@ -5461,8 +5469,8 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
         type: 'object',
         properties: {
           mode: {
-            enum: ['pocket', 'hole', 'intersect', 'union'],
-            description: "'pocket' (stops inside: one seam), 'hole' (runs through: two seams or more), 'intersect' (keeps what is inside both) or 'union' (joins them)",
+            enum: ['pocket', 'hole', 'subtract', 'intersect', 'union'],
+            description: "'pocket' (stops inside: one seam), 'hole' (runs through: two seams or more), 'subtract' (removes the cutter volume regardless of seam count), 'intersect' (keeps what is inside both) or 'union' (joins them)",
           },
           faceAttributes: {
             type: 'object',
@@ -5499,7 +5507,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           },
           keepCutter: {
             type: 'boolean',
-            description: 'for a part cutter: keep it (the default after pocket, hole and intersect) or delete it (the default after union)',
+            description: 'for a part cutter: keep it (the default after pocket, hole, subtract and intersect) or delete it (the default after union)',
           },
           mergeFlat: {
             anyOf: [
@@ -6075,10 +6083,11 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                       "x-unit": 'ft',
                     },
                     b: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'the other corner [x, y, z]', "x-unit": 'ft' },
+                    weight: { type: 'number', minimum: 0, maximum: 1, description: 'crease sharpness from 0 (smooth) to 1 (fully sharp, the default)' },
                   },
                   required: ['a', 'b'],
                   additionalProperties: false,
-                  description: 'its two corners',
+                  description: 'its two corners, with optional crease weight',
                 },
                 {
                   type: 'object',
@@ -6091,15 +6100,16 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                       description: 'a point [x, y, z]; the edge nearest it is used, and a loop cut measures `at` from its end nearer the point',
                       "x-unit": 'ft',
                     },
+                    weight: { type: 'number', minimum: 0, maximum: 1, description: 'crease sharpness from 0 (smooth) to 1 (fully sharp, the default)' },
                   },
                   required: ['near'],
                   additionalProperties: false,
-                  description: 'a point by it',
+                  description: 'a point by it, with optional crease weight',
                 },
               ],
-              description: 'an edge of the part: { a, b }, its two corners, or { near }, a point by it',
+              description: 'an edge of the part: { a, b, weight? }, its two corners, or { near, weight? }, a point by it',
             },
-            description: "edges kept sharp whatever their bend, in shape and in light (not the diagonal across a four-sided face); with several parts, { a, b } goes to the parts that have that edge and { near } to the part with the nearest edge. Open edges are always sharp, and an open sheet's corner with one face stays put",
+            description: "edges kept sharp or semi-sharp whatever their bend (weight 0 to 1, 1 by default; not the diagonal across a four-sided face); with several parts, { a, b } goes to the parts that have that edge and { near } to the part with the nearest edge. Open edges are always sharp, and an open sheet's corner with one face stays put",
           },
           maxTriangles: {
             type: 'integer',
@@ -6223,10 +6233,11 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
         type: 'object',
         properties: {
           radius: {
-            type: 'number',
-            exclusiveMinimum: 0,
-            description: 'feet; the radius of the ball that rolls along the join. Refused with a radius that builds where it is too large for the bend in the join or runs into the part',
-            "x-unit": 'ft',
+            anyOf: [
+              { type: 'number', exclusiveMinimum: 0, "x-unit": 'ft' },
+              { const: 'max' },
+            ],
+            description: "feet; the radius of the ball that rolls along the join, or 'max' for the largest radius that fits. Refused with a radius that builds where a fixed radius is too large for the bend in the join or runs into the part",
           },
           segments: { type: 'integer', minimum: 1, maximum: 64, description: 'steps across the round strip; by default enough that each turns at most 20 degrees' },
           paint: {
@@ -8378,44 +8389,44 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   conformToSurface: {
-    summary: 'Conforms a part (or picked faces) onto a target surface with optional standoff offset, thickness, direction, and max distance.',
+    summary: 'Projects a Hull or Mesh part (or picked faces) onto a target surface with optional standoff offset, shell thickness, projection direction and max distance.',
     params: {
       opts: {
         type: 'object',
         properties: {
-          faces: { anyOf: FACE_FORMS, description: 'faces of the part to conform; all faces when omitted' },
-          offset: { type: 'number', 'x-unit': 'ft', description: 'standoff distance from the target surface, feet' },
-          thickness: { type: 'number', exclusiveMinimum: 0, 'x-unit': 'ft', description: 'optional shell thickness, feet' },
+          faces: { anyOf: FACE_FORMS, description: 'faces of the part to conform; all faces when left out' },
+          offset: { type: 'number', 'x-unit': 'ft', description: 'standoff distance from the target surface, feet (0 by default)' },
+          thickness: { type: 'number', exclusiveMinimum: 0, 'x-unit': 'ft', description: 'extrude the conformed sheet into a solid shell of this thickness, feet' },
           direction: {
             type: 'array',
             items: { type: 'number' },
             minItems: 3,
             maxItems: 3,
-            description: 'projection direction [x, y, z]',
+            description: 'projection direction [x, y, z]; uses surface normals or nearest target point when left out',
           },
           maxDistance: { type: 'number', exclusiveMinimum: 0, 'x-unit': 'ft', description: 'maximum projection distance, feet' },
         },
         additionalProperties: false,
-        description: 'optional face selection, offset, thickness, direction, and maxDistance',
+        description: 'optional face selection, standoff offset, shell thickness, projection direction and maxDistance',
       },
     },
   },
   makeWindowFromPart: {
-    summary: 'Converts a Hull or Mesh part into a 3D Window part, optionally tied to a room and cutting the enclosing hull.',
+    summary: 'Converts a Hull or Mesh part into a 3D Window part (such as a wrap-around canopy), optionally tied to a room and cutting the enclosing hull.',
     params: {
       opts: {
         type: 'object',
         properties: {
           room: {
             anyOf: [{ type: 'string' }, { type: 'integer', minimum: 0, maximum: 65535 }],
-            description: "optional room key ('room-1') or part id for group and lighting",
+            description: "room name or key (like 'room-1') or Room part id for group and lighting",
           },
-          opacity: { type: 'number', minimum: 0, maximum: 1, description: 'glass opacity from 0 to 1' },
+          opacity: { type: 'number', minimum: 0, maximum: 1, description: 'glass opacity, 0 (clear) to 1 (opaque)' },
           cutHull: { type: 'boolean', description: 'cut a matching opening in the enclosing hull' },
           keepSource: { type: 'boolean', description: 'keep the source part instead of replacing it' },
         },
         additionalProperties: false,
-        description: 'optional room, opacity, cutHull, and keepSource',
+        description: 'optional room, opacity, cutHull and keepSource',
       },
     },
   },
@@ -11729,7 +11740,7 @@ A plain solid, such as a cylinder for a pipe, from its base:
 
     add_part_of_type { "type": "Hull", "geom": { "faces": { "shapes": [{ "shape": "cylinder", "args": [[0, 0, 0], 2, 12, 16] }] } } }
 
-Hull parts stop people, stand in the way of shots, and give the ship its volume. Mesh parts are only seen. The body is Hull; fine detail on it can be Mesh. Close every body: gaps between Hull parts cost volume.
+Hull parts stop people, stand in the way of shots, and give the ship its volume. Mesh parts are only seen. Exterior detail protruding past the hull envelope must be Hull (or Window for glass canopies), because Mesh outside Hull triggers Finalize-blocking mesh-outside-hull; reserve Mesh for interior fittings and flush or inset trim strictly inside the hull envelope. Close every body: gaps between Hull parts cost volume.
 
 Keep the origin [0, 0, 0] inside the hull, best near its middle. The game takes it as the ship's center of gravity and refuses a ship without it.
 
@@ -11789,29 +11800,48 @@ Streamlining is a property of the ship, not of its shape. An Unstreamlined ship 
     does: 'Bring the big forms to their final shape with cuts, bevels and raised or sunk detail, without breaking what is right.',
     route: 'native',
     routeWhy: 'Each hull tool makes one kind of change, relights the faces round it, and refuses what would leave slivers or holes.',
-    tools: ['list_faces', 'push_pull', 'inset', 'loop_cut', 'slice_part', 'cut_part', 'bevel_edges', 'fillet_parts', 'bridge', 'extrude_edges', 'shell_part', 'add_plates', 'deform_part', 'array_part', 'join_parts', 'separate_parts', 'join_flat_faces', 'move_elements', 'slide_elements', 'knife_cut', 'decimate_parts', 'shape_notes', 'get_design_summary'],
+    tools: ['list_faces', 'sample_surface', 'push_pull', 'inset', 'loop_cut', 'slice_part', 'cut_part', 'list_cuts', 'set_cutter', 'bevel_edges', 'fillet_parts', 'subdivide_parts', 'conform_to_surface', 'make_window_from_part', 'bridge', 'extrude_edges', 'shell_part', 'add_plates', 'deform_part', 'array_part', 'join_parts', 'separate_parts', 'join_flat_faces', 'move_elements', 'slide_elements', 'knife_cut', 'decimate_parts', 'shape_notes', 'get_design_summary'],
     page: `
 ## Name a face
-The shaping tools take faces by number. list_faces gives each face's number, size, the way it looks, its place and its corners:
+The shaping tools accept spatial selectors as well as face numbers, so you do not need raw list_faces indices for every step:
+- { "faces": [14, 15] }: face numbers from list_faces (a number means the whole joined face).
+- { "box": [[x0, y0, z0], [x1, y1, z1]] }: every face wholly inside the box.
+- { "seed": 14, "maxAngleDeg": 20 }: connected faces reached from one face across gentle bends.
+- { "like": 14, "by": "paint" | "material" | "attributes" }: faces matching by paint, material or every setting.
+- { "areas": [3, 4] }: body net areas by id (on bodies).
+- An edge is named by its two corners ({ "a": [x, y, z], "b": [x, y, z] }), or by a point beside it: { "near": [0, 40, 6] }.
+
+list_faces gives each face's number, size, the way it looks, its place and its corners:
 
     list_faces { "part": 1, "facing": "+z" }
-    push_pull { "id": 1, "region": { "faces": [14] }, "opts": { "distance": 1.5 } }
+    push_pull { "id": 1, "region": { "box": [[-2, 10, 7], [2, 14, 9]] }, "opts": { "distance": 1.5 } }
 
-- A number means the whole face the user sees, even where it is stored as many triangles.
-- Numbers change when an edit adds, cuts or removes faces. After such an edit, list the faces again before you use a number. Never reuse one from memory.
-- near lists the faces nearest a point, the quickest way to find the one you mean.
-- An edge is named by its two corners, or by a point beside it: { "near": [0, 40, 6] }.
+- Face numbers change when an edit adds, cuts or removes faces. After such an edit, list the faces again or select spatially with { box } or { seed }; never reuse a number from memory.
+- list_faces with near lists the faces nearest a point, the quickest way to find a single face number.
 - join_flat_faces makes one face of flat stretches that were cut up, so they can be picked as one.
 
+## Hard-surface workflow
+Detail the hull skin directly instead of stacking separate lofts:
+1. Sample exact surface points with sample_surface, or cut an outline into flat or curved faces with knife_cut ({ project: true }) or loop_cut.
+2. Pick the resulting faces with { box } or { seed, maxAngleDeg }.
+3. Frame and shape them with inset, then push_pull and bevel_edges (or subdivide_parts with weighted creases).
+4. For flush wrap-around cowls, fairings or armor shells, conform a shell onto the hull with conform_to_surface.
+5. For 3D wrap-around glass canopies, shape a Hull or Mesh shell and convert it with make_window_from_part.
+6. Inspect or remove recorded cuts on a form or body with list_cuts and set_cutter (shape: null removes a step).
+
 ## Which tool for which change
+- Inspect exact points, normals and face numbers on a surface: sample_surface.
 - Move a face in or out, with walls round it: push_pull.
 - A border inside a face, for a panel or a window: inset, then push_pull.
 - More corners to work with, along a ring of four-sided faces: loop_cut.
-- An outline of your own on a face, such as a hatch: knife_cut, then push_pull.
+- An outline of your own on a face, such as a hatch or curved panel: knife_cut (with project: true for off-surface 3D points), then push_pull.
 - Cut along a plane: trim, or split for a chine: slice_part.
-- A pocket, a hole, or two bodies made one: cut_part.
+- A pocket, a hole, a general boolean subtract, or two bodies made one: cut_part (inspect or remove recorded cuts with list_cuts and set_cutter).
 - Take the edge off a corner: bevel_edges.
-- A smooth join of two bodies: fillet_parts.
+- A smooth join of two bodies: fillet_parts (radius: "max" picks the largest radius that fits).
+- Round a mesh smoothly with optional weighted creases: subdivide_parts.
+- Wrap a shell or fairing flush onto a target surface: conform_to_surface.
+- Convert a shaped Hull or Mesh canopy into a 3D Window: make_window_from_part.
 - A tube between two openings: bridge.
 - A lip or a flange on an open edge: extrude_edges.
 - Thickness for an open sheet: shell_part.
