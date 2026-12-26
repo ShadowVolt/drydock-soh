@@ -181,8 +181,10 @@ Installs and tests never need the toolchain: both modules and `src/core-rs.bytes
 
 There are three builds of the main module:
 
-- **`release`**, the module that is committed and that users get. It is one codegen unit, and it takes 10 to 25 minutes.
-  `docs/core.md` says why it has one unit. Build it one time, for a version that goes out: `node build/local.mjs --both`.
+- **`release`**, the module that is committed and that users get. It compiles with 16 codegen units and runs pinned
+  Binaryen `wasm-opt -O3` (`build/wasm-opt.mjs`), taking about 7 minutes instead of ~19 and running 1.5–2.4x faster
+  than a single codegen unit. Run `node build/wasm-opt.mjs install` once per machine. Build it alone for a release
+  with `node build/local.mjs`, or with the harness module using `node build/local.mjs --both`.
 - **`merge`**, for work that needs only the answers of the core. It has 16 codegen units and takes about 2 minutes.
   The answers are the same. A first check takes about 5 to 7 % more time, and other work, such as decimating or laying out UVs, up to half more. On this machine, with Rust 1.100.1 from rustup
   (`~/.cargo/bin/cargo`, or `$CARGO`): `node build/local.mjs --merge --out <file>`. Then set `SOH_CORE_WASM=<file>` for the

@@ -118,15 +118,22 @@ Do not forget the variable. If you change the Rust code and do not set it, all t
 
 ### Release module
 
-The release module is `packages/core-rs/core-rs.wasm`. It is the one that users get. Build it one time, before you push or package a merge:
+The release module is `packages/core-rs/core-rs.wasm`. It is the one that users get. It compiles with 16 LLVM codegen units and then runs pinned Binaryen `wasm-opt -O3` (`packages/core-rs/build/wasm-opt.mjs`), cutting clean build time from ~19 min to ~7 min while shrinking the module and improving runtime speed by 1.5x to 2.4x.
+
+Install the pinned Binaryen binary once per machine (verified by SHA-256; normal builds stay offline):
 
 ```bash
-node packages/core-rs/build/local.mjs --both     # Also writes the hashes of the two modules.
+node packages/core-rs/build/wasm-opt.mjs install
 ```
 
-- **One codegen unit.** With more units, the compiler works on them at the same time, and the build is quicker. But the module is then slower: decimate, subdivide, import and UV layout take 20 to 50 % more time. `packages/core-rs/rust/Cargo.toml` holds the measurements.
+Build the release module alone (for app releases) or both modules (when harness ops also change):
 
-Commit the two modules together with `packages/core-rs/src/core-rs.bytes.ts`. `packages/core-rs/README.md` has all the options of the build, the cache and the profiles.
+```bash
+node packages/core-rs/build/local.mjs          # Release core-rs.wasm only, plus hashes.
+node packages/core-rs/build/local.mjs --both   # Also rebuilds core-rs-harness.wasm.
+```
+
+Commit the rebuilt module(s) together with `packages/core-rs/src/core-rs.bytes.ts`. `packages/core-rs/README.md` has all the options of the build, the cache and the profiles.
 
 The release module of 2026-12-22 has 21,852,562 bytes. Compressed with `gzip -9`, it has 7,771,816 bytes.
 

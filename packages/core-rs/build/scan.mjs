@@ -36,7 +36,7 @@ class Reader {
   text() { const n = this.u(); this.at += n; return new TextDecoder().decode(this.b.subarray(this.at - n, this.at)); }
 }
 
-/** Goes over the instructions from r.at to `end`, and tells `see` of each load and store ('load' | 'store', its offset), i32.const ('const', its value) and call ('call', the function). */
+/** Goes over the instructions from r.at to `end`, and tells `see` of each load and store ('load' | 'store', its offset), i32.const ('const', its value), call ('call', the function), and any other op ('other', 0). */
 function walk(r, end, see) {
   const memory = (what) => { const align = r.u(); if (align & 0x40) r.skip(); see(what, r.u()); };
   while (r.at < end) {
@@ -46,26 +46,28 @@ function walk(r, end, see) {
     else if (op === 0x10) see('call', r.u());
     else if (op >= 0x28 && op <= 0x35) memory('load');
     else if (op >= 0x36 && op <= 0x3e) memory('store');
-    else if ((op >= 0x45 && op <= 0xc4) || op <= 0x01 || op === 0x05 || op === 0x0b || op === 0x0f || op === 0x1a || op === 0x1b || op === 0xd1) continue;
-    else if ((op >= 0x20 && op <= 0x26) || (op >= 0x02 && op <= 0x04) || op === 0x0c || op === 0x0d || op === 0x12 || op === 0x3f || op === 0x40 || op === 0x42 || op === 0xd0 || op === 0xd2) r.skip();
-    else if (op === 0x11 || op === 0x13) { r.skip(); r.skip(); }
-    else if (op === 0x0e) for (let n = r.u() + 1; n > 0; n--) r.skip();
-    else if (op === 0x1c) for (let n = r.u(); n > 0; n--) r.skip();
-    else if (op === 0x43) r.at += 4;
-    else if (op === 0x44) r.at += 8;
+    else if ((op >= 0x45 && op <= 0xc4) || op <= 0x01 || op === 0x05 || op === 0x0b || op === 0x0f || op === 0x1a || op === 0x1b || op === 0xd1) see('other', 0);
+    else if ((op >= 0x20 && op <= 0x26) || (op >= 0x02 && op <= 0x04) || op === 0x0c || op === 0x0d || op === 0x12 || op === 0x3f || op === 0x40 || op === 0x42 || op === 0xd0 || op === 0xd2) { r.skip(); see('other', 0); }
+    else if (op === 0x11 || op === 0x13) { r.skip(); r.skip(); see('other', 0); }
+    else if (op === 0x0e) { for (let n = r.u() + 1; n > 0; n--) r.skip(); see('other', 0); }
+    else if (op === 0x1c) { for (let n = r.u(); n > 0; n--) r.skip(); see('other', 0); }
+    else if (op === 0x43) { r.at += 4; see('other', 0); }
+    else if (op === 0x44) { r.at += 8; see('other', 0); }
     else if (op === 0xfc) {
       const sub = r.u();
       if (sub > 17) throw new Error(`scan.mjs: an instruction it doesn't know, 0xfc ${sub}, at ${at}`);
       for (let n = sub < 8 ? 0 : [8, 10, 12, 14].includes(sub) ? 2 : 1; n > 0; n--) r.skip();
+      see('other', 0);
     } else if (op === 0xfd) {
       const sub = r.u();
       // The relaxed ones begin at 256: the module never has any (rust/.cargo/config.toml).
       if (sub > 255) throw new Error(`scan.mjs: an instruction it doesn't know, 0xfd ${sub}, at ${at}`);
       if (sub <= 10 || sub === 92 || sub === 93) memory('load');
       else if (sub === 11) memory('store');
-      else if (sub === 12 || sub === 13) r.at += 16;
-      else if (sub >= 21 && sub <= 34) r.at++;
+      else if (sub === 12 || sub === 13) { r.at += 16; see('other', 0); }
+      else if (sub >= 21 && sub <= 34) { r.at++; see('other', 0); }
       else if (sub >= 84 && sub <= 91) { memory(sub < 88 ? 'load' : 'store'); r.at++; }
+      else see('other', 0);
     } else throw new Error(`scan.mjs: an instruction it doesn't know, 0x${op.toString(16)}, at ${at}`);
   }
   if (r.at !== end) throw new Error(`scan.mjs: a function's code ends at ${end}, and reading it ended at ${r.at}`);
@@ -110,21 +112,33 @@ export function writers(bytes) {
   // The read may be in a function of another codegen unit, which dd_live only calls: a few such steps are followed.
   for (let step = 0; step < 4; step++) {
     seen = [];
-    code(live - imported, (what, v) => seen.push([what, v]));
+    code(live - imported, (what, v) => { if (what !== 'other') seen.push([what, v]); });
     if (seen.length !== 1 || seen[0][0] !== 'call' || seen[0][1] < imported) break;
     live = seen[0][1];
   }
-  // i32.const 0, i32.load offset=<LIVE>.
+  // i32.const 0, i32.load offset=<LIVE> (or Binaryen's folded form: i32.const <LIVE>, i32.load offset=0).
   if (seen.length !== 2 || seen[0][0] !== 'const' || seen[1][0] !== 'load') throw new Error('scan.mjs: dd_live is no longer one plain read, so the count of live bytes is not found: teach this script its new shape');
   const place = seen[0][1] + seen[1][1];
   const out = [];
+  const indices = [];
   for (let i = 0; i < bodies.length; i++) {
+    const ops = [];
+    code(i, (what, v) => ops.push([what, v]));
     let writes = false;
-    // Its address as a number is a write too, as what is done with it isn't followed.
-    code(i, (what, v) => { if (v === place && what !== 'load') writes = true; });
-    if (writes) out.push(names.get(i + imported) ?? `function ${i + imported}`);
+    for (let k = 0; k < ops.length; k++) {
+      const [what, v] = ops[k];
+      if (v !== place || what === 'load' || what === 'other') continue;
+      // Binaryen folds `i32.const 0; i32.load offset=<place>` into `i32.const <place>; i32.load offset=0`; that is a read.
+      if (what === 'const' && k + 1 < ops.length && ops[k + 1][0] === 'load' && ops[k + 1][1] === 0) continue;
+      writes = true;
+      break;
+    }
+    if (writes) {
+      out.push(names.get(i + imported) ?? `function ${i + imported}`);
+      indices.push(i);
+    }
   }
-  return { functions: bodies.length, writers: out };
+  return { functions: bodies.length, imported, writers: out, indices };
 }
 
 /** Throws when a method of the allocator was inlined somewhere in the module; else says what was looked at. */

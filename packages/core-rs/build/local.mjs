@@ -23,7 +23,8 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fingerprint, keep, outerConfigs, take } from './cache.mjs';
-import { scan } from './scan.mjs';
+import { scan, writers } from './scan.mjs';
+import { BINARYEN_VERSION, findWasmOpt, optimizeWasm, WASM_OPT_FLAGS } from './wasm-opt.mjs';
 
 const pkg = fileURLToPath(new URL('..', import.meta.url));
 const crate = join(pkg, 'rust');
@@ -43,6 +44,7 @@ const cargo = process.env.CARGO ?? join(homedir(), '.cargo', 'bin', `cargo${exe}
 const rustc = join(dirname(cargo), `rustc${exe}`);
 const loop = process.argv.includes('--loop');
 const merge = process.argv.includes('--merge');
+const useWasmOpt = !loop && !merge && !harness && !process.argv.includes('--no-wasm-opt');
 if ((loop || merge) && !process.argv.includes('--out')) throw new Error('local.mjs: --loop and --merge make no module to commit, so they need --out');
 if (merge && (loop || harness)) throw new Error('local.mjs: --merge is the main module, without --loop or --harness');
 const env = { ...process.env, SOURCE_DATE_EPOCH: '0', CARGO_INCREMENTAL: loop ? '1' : '0', CARGO_TARGET_DIR: join(crate, 'target') };
@@ -90,13 +92,15 @@ if (outAt >= 0 && !out) throw new Error('local.mjs: --out needs a file');
 // The paths mapped are left out of the fingerprint, as no module may hold one (the check below); what each is mapped to
 // is in it, and so are the standard library's files, by name and size (rustup could have been given others).
 const std = join(sysroot, 'lib', 'rustlib', 'wasm32-unknown-unknown', 'lib');
+const wasmOptBin = useWasmOpt ? findWasmOpt() : null;
 const print = () => fingerprint({
   crate,
-  scripts: [fileURLToPath(import.meta.url)],
+  scripts: [fileURLToPath(import.meta.url), ...(useWasmOpt ? [fileURLToPath(new URL('./wasm-opt.mjs', import.meta.url)), fileURLToPath(new URL('./scan.mjs', import.meta.url))] : [])],
   said: [
     compiler, readdirSync(std).sort().map((f) => `${f} ${statSync(join(std, f)).size}`).join('\n'),
     args.join(' '), remaps.map(([, to]) => to).join('\n'),
     Object.keys(env).filter((k) => /^(CARGO|RUST|SOURCE_DATE_EPOCH)/i.test(k) && !/^(CARGO|CARGO_HOME|CARGO_TARGET_DIR|CARGO_BUILD_JOBS)$/i.test(k)).sort().map((k) => `${k}=${env[k]}`).join('\n'),
+    ...(useWasmOpt ? [`binaryen:${BINARYEN_VERSION}`, `wasm-opt:${WASM_OPT_FLAGS.join(' ')}`] : []),
     ...outerConfigs(crate, cargoHome),
   ],
 });
@@ -107,6 +111,13 @@ const from = bytes ? `the cache (${before.slice(0, 12)})` : 'its source';
 if (!bytes) {
   execFileSync(cargo, [...args, '--config', `target.wasm32-unknown-unknown.rustflags=[${flags}]`], { cwd: crate, env, stdio: 'inherit' });
   bytes = readFileSync(join(crate, 'target', 'wasm32-unknown-unknown', profile, 'drydock_core.wasm'));
+  if (useWasmOpt && wasmOptBin) {
+    const pre = writers(bytes);
+    console.log(`running wasm-opt ${BINARYEN_VERSION} (${WASM_OPT_FLAGS.join(' ')})...`);
+    const t0 = performance.now();
+    bytes = optimizeWasm(bytes, { bin: wasmOptBin, noInlineIndices: pre.indices });
+    console.log(`wasm-opt finished in ${Math.round(performance.now() - t0)} ms (${bytes.length} bytes)`);
+  }
   // The account's folder name must never reach the module (nor any other path of this machine).
   // The box's home is /root, whose name alone is no account's and is a word the module has (a field's name); the path is looked for all the same.
   for (const word of [homedir() === '/root' ? '' : basename(homedir()), homedir(), crate]) {

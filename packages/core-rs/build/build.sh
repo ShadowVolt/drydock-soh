@@ -5,7 +5,7 @@
 # wasm32 target and clippy added; the folder given holds the crate as rust/, and the modules are written to
 # <folder>/<out>/. With --merge the main one is built under the profile `merge` (rust/Cargo.toml) and called
 # core-rs-merge.wasm. With --check it first runs the crate's tests and clippy (the box's `rust` project).
-# Usage: build.sh <folder> <out> [--check] [--merge]
+# Usage: build.sh <folder> <out> [--check] [--merge] [--main-only]
 # The crate is copied to /core and built there, so its paths in the module are the same in every build, and the
 # local build (local.mjs) maps its own to them. No crates are fetched (vendored only; --offline --locked). The target
 # features come from rust/.cargo/config.toml alone (this adds path remaps only). The build is reproducible:
@@ -15,11 +15,16 @@ set -euo pipefail
 # The toolchain image, pinned by its digest (the scripts that start it read this line).
 RUST_IMAGE=rust:1.100.1-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a
 
-dir=${1:?usage: build.sh <folder> <out> [--check] [--merge]}
-out=${2:?usage: build.sh <folder> <out> [--check] [--merge]}
-check=; main=release; name=core-rs.wasm
+dir=${1:?usage: build.sh <folder> <out> [--check] [--merge] [--main-only]}
+out=${2:?usage: build.sh <folder> <out> [--check] [--merge] [--main-only]}
+check=; main=release; name=core-rs.wasm; main_only=
 for a in "${@:3}"; do
-  case "$a" in --check) check=1 ;; --merge) main=merge; name=core-rs-merge.wasm ;; *) echo "build.sh: no option $a" >&2; exit 2 ;; esac
+  case "$a" in
+    --check) check=1 ;;
+    --merge) main=merge; name=core-rs-merge.wasm ;;
+    --main-only) main_only=1 ;;
+    *) echo "build.sh: no option $a" >&2; exit 2 ;;
+  esac
 done
 rm -rf /core
 mkdir -p /core "$dir/$out"
@@ -52,9 +57,31 @@ build() {
     --config "target.wasm32-unknown-unknown.rustflags=[$remaps]"
   cp "$CARGO_TARGET_DIR/wasm32-unknown-unknown/$1/drydock_core.wasm" "$dir/$out/$2"
 }
-build $main $name & a=$!
-build harness core-rs-harness.wasm --features harness & b=$!
-wait $a
-wait $b
+if [[ -n "$main_only" ]]; then
+  build $main $name
+else
+  build $main $name & a=$!
+  build harness core-rs-harness.wasm --features harness & b=$!
+  wait $a
+  wait $b
+fi
+if [[ "$main" == "release" ]]; then
+  wasm_opt="${WASM_OPT:-}"
+  if [[ -z "$wasm_opt" ]] && command -v wasm-opt >/dev/null 2>&1; then
+    wasm_opt=$(command -v wasm-opt)
+  fi
+  if [[ -z "$wasm_opt" && -x "$HOME/.cache/drydock-binaryen/version_134.a/bin/wasm-opt" ]]; then
+    wasm_opt="$HOME/.cache/drydock-binaryen/version_134.a/bin/wasm-opt"
+  fi
+  if [[ -n "$wasm_opt" ]]; then
+    echo "== wasm-opt ($wasm_opt)"
+    "$wasm_opt" -O3 --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext "$dir/$out/$name" -o "$dir/$out/$name.opt"
+    mv "$dir/$out/$name.opt" "$dir/$out/$name"
+  fi
+fi
 cd "$dir"
-sha256sum "$out/$name" "$out/core-rs-harness.wasm"
+if [[ -n "$main_only" ]]; then
+  sha256sum "$out/$name"
+else
+  sha256sum "$out/$name" "$out/core-rs-harness.wasm"
+fi
