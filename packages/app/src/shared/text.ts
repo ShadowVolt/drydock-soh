@@ -563,6 +563,7 @@ const BASE = {
     objectDuplicateLinked: 'Duplicate Linked',
     objectMirrorTwin: 'Mirror Copy',
     mirrorTwinStep: 'mirror copy',
+    makeWindow: 'Make Window',
     objectUnlink: 'Unlink',
     /** Object › Join (Ctrl+J) and Separate by Loose Parts, as Blender's; Mesh › Separate… (P) opens Separate's menu. */
     objectJoin: 'Join',
@@ -2712,7 +2713,7 @@ const BASE = {
     /** Tab with no part, or more than one and none active. */
     editNeedsOne: 'Select one part first, then press {key:mode.toggle} to edit its points, edges and faces.',
     /** Tab on a part edit mode can't open. */
-    editWrongType: (label: string) => `${label} has no points to edit. Edit mode opens on hull, mesh and room parts, and on game parts.`,
+    editWrongType: (label: string) => `${label} has no points to edit. Edit mode opens on hull, mesh, window and room parts, and on game parts.`,
     /** The part being edited was deleted (by an undo or by Claude). */
     partGone: 'The part you were editing is gone, so the view is back in object mode.',
     /** The part being edited was hidden or locked (by hand, by Claude or by an undo). */
@@ -6386,7 +6387,7 @@ const BASE = {
       },
       /** The right click over a thing of a room. */
       menu: {
-        pull: { bay: 'Bay…', hallway: 'Hallway…', ledge: 'Ledge…', wall: 'Move Wall…', slope: 'Slope Floor…', height: 'Height…', stairs: 'Stairs', tiers: 'Make Tiers', balcony: 'Balcony…', opening: 'Resize Opening…', slide: 'Slide Opening…', move: 'Move Room…', longer: 'Length…', climb: 'Raise End…', room: 'Widen into Room…', bendSide: 'Bend Sideways…', bendUp: 'Bend Up or Down…', twist: 'Twist…', closed: 'Close Ring', landing: 'Move Landing…', deeper: 'Deepen Ledge…', slopeCeiling: 'Slope Ceiling…' },
+        pull: { bay: 'Bay…', hallway: 'Hallway…', ledge: 'Ledge…', wall: 'Move Wall…', slope: 'Slope Floor…', height: 'Height…', floorHeight: 'Floor height…', stairs: 'Stairs', tiers: 'Make Tiers', balcony: 'Balcony…', opening: 'Resize Opening…', slide: 'Slide Opening…', move: 'Move Room…', longer: 'Length…', climb: 'Raise End…', room: 'Widen into Room…', bendSide: 'Bend Sideways…', bendUp: 'Bend Up or Down…', twist: 'Twist…', closed: 'Close Ring', landing: 'Move Landing…', deeper: 'Deepen Ledge…', slopeCeiling: 'Slope Ceiling…' },
         door: 'Door…', window: 'Window', opening: 'Opening', stand: 'Stand Here', levelOff: 'Turn Off Level View', edit: 'Edit Shape', duplicate: 'Duplicate', linked: 'Duplicate Linked', unlink: 'Unlink', turnOver: 'Turn Upside Down', group: 'Group…', row: 'Row of Rooms…', ring: 'Ring of Rooms…', cutOut: 'Cut Out of Outer Room',
         length: 'Distance', angle: 'Degrees',
       },
@@ -6615,6 +6616,7 @@ const BASE = {
       corridor: 'Hallway', corridorTip: 'A hallway stretches when a room at its end moves.', maybeCorridor: 'This room is long and has two doors.',
       sight: 'Blocks sight', sightTip: "Modeled walls don't stop sight or shots in the game.",
       place: 'Position', placeTip: 'Where the room stands in the ship: across, along and up, at the point its outline was drawn from. What is joined to it follows.', hullPlace: "This room is the hull's own inside, so it stays where the hull is.",
+      floorHeight: 'Floor height', floorHeightTip: 'Floor elevation without moving the ceiling.',
       storage: 'Storage', storageTip: 'The storage people reach from this room.',
       storageNames: { Inaccessible: 'None', Armory: 'Armory', Bar: 'Bar', Feeder: 'Feeder', 'Fuel Coupling': 'Fuel coupling', 'Vehicle Bay': 'Vehicle bay', Hold: 'Hold', Pantry: 'Pantry', Pharmacy: 'Pharmacy', Wardrobe: 'Wardrobe' },
       note: 'Note', noteTip: 'What the room is meant to be. Only people and Claude read it.', notePlaceholder: 'What this room is meant to be',
@@ -6627,7 +6629,7 @@ const BASE = {
       viewFromFloor: 'View from its floor',
       scale: 'Scale', scaleTip: 'Scales the room with everything in it.', half: 'Half', double: 'Double', scaleBy: 'Scale by', notAScale: 'Type a number above 0, such as 0.1 for a tenth.',
       setWhat: { pictures: 'room textures', floor: 'plain floor', walls: 'plain walls', ceiling: 'plain ceiling', atHull: 'hull overlap', crew: 'crew access', crawl: 'crawlspace', sight: 'sight blockers', storage: 'storage', note: 'room note' },
-      label: { set: (what: string) => `Set ${what}`, hallway: 'Change to hallway', roomAgain: 'Change to room', resize: 'Resize room', place: 'Move room', letGo: 'Unlink mirror copy', scale: 'Scale room and contents', keep: 'Track room' },
+      label: { set: (what: string) => `Set ${what}`, hallway: 'Change to hallway', roomAgain: 'Change to room', resize: 'Resize room', place: 'Move room', floorHeight: 'Change floor height', letGo: 'Unlink mirror copy', scale: 'Scale room and contents', keep: 'Track room' },
     },
     newRoom: {
       plain: 'Walls', none: 'No walls',
@@ -6803,8 +6805,10 @@ const BASE = {
         opening: 'Click a wall for the opening, or a floor away from the walls for a hatch. Esc closes the tool.',
         window: 'Click a wall for the window. Esc closes the tool.',
         picked: 'Click the parts of the door, then press Enter.',
+        windowPicked: 'Select a Hull or Mesh part, then press Enter.',
       },
       door: 'Door', plainDoor: 'Plain', doorProp: 'Door prop', pickedDoor: 'Selected part', pickedTip: 'Click a door that is in the ship already, or the parts that should become one.',
+      window: 'Window', wallWindow: 'On Wall', fromShape: 'From Shape', fromShapeTip: 'Convert a Hull or Mesh part into a 3D canopy window.', needsShape: 'Select a Hull or Mesh part.', useWindow: 'Make Window',
       needsPicked: 'Click a door, or the parts of its leaf, first.', useIt: 'Use as Door', prop: 'Prop', noDoorProps: 'The prop library has no doors in it.',
       shape: 'Shape', shapes: { square: 'Straight', arched: 'Rounded top', round: 'Round' },
       width: 'Width', height: 'Height', lineUp: 'Align doors', lineUpTip: 'Moves a new door a little so that it is in line with another door of the room. Crew take fewer turns between doors in line.',
@@ -6834,7 +6838,7 @@ const BASE = {
       stretches: 'Stretches', closes: 'Rejoined', builtAgain: 'Rebuilt', stopMoves: 'Lift stop moves too',
       /** Join rooms: the menu, and why an entry is gray. */
       joinTitle: 'Join rooms', twoOnly: 'Select two rooms, no more.', notBeside: "The two rooms don't share a stretch of wall wide enough. A hallway can join them.", noFacing: 'Neither room has a wall that faces the other.', beside: 'The two rooms touch, so a door or an opening joins them.',
-      label: { add: { door: 'Add door', opening: 'Add opening', window: 'Add window' }, set: 'Change connection', remove: 'Remove connection', close: 'Join rooms', way: 'Reroute hallway' },
+      label: { add: { door: 'Add door', opening: 'Add opening', window: 'Add window', canopy: 'Make Window' }, set: 'Change connection', remove: 'Remove connection', close: 'Join rooms', way: 'Reroute hallway' },
     },
     corridor: {
       prompt: 'Click two doorways, or click a path. Enter: finish.', next: 'Click the other doorway or the next corner. Backspace: remove last corner.', nextWay: 'Click the next corner. Enter: finish. Click the start: close into a ring. Backspace: remove last corner.',

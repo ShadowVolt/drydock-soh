@@ -314,7 +314,7 @@ export class PullArrow implements HandlePress {
     if (this.tool || !edit.on || this.pane.handlesOff || edit.selection?.mode !== 'faces') return false;
     if (!['select', 'move', 'rotate', 'scale'].includes(this.pane.activeTool)) return false;
     const type = edit.part === null ? undefined : rowOf(this.pane.host.design, edit.part)?.typeName;
-    return type === 'Hull' || type === 'Mesh';
+    return type === 'Hull' || type === 'Mesh' || type === 'Window';
   }
 
   /** The handle as it is now, or null for none. */
