@@ -380,7 +380,7 @@ mod tests {
     }
     fn started(d: &Arc<Design>, quality: Option<u8>) -> Run {
         let choices = Choices { setting: Setting::Space, power_on: false, view: View::First, views: Views::default(), body: Character::DEFAULT_HUMAN, keys: KeySet::Classic, starlight: None };
-        Run::enter_at(d, quality, choices, &Entry { eye: [6.0, 8.0, 6.0], toward: [1.0, 0.0, 0.0], looked_at: None, aboard: false }).unwrap().0
+        Run::enter_at(d, &Default::default(), quality, choices, &Entry { eye: [6.0, 8.0, 6.0], toward: [1.0, 0.0, 0.0], looked_at: None, aboard: false }).unwrap().0
     }
     /// The volumes of `d`, some of them others.
     fn with(d: &Arc<Design>, others: &[(VolumeKey, f64)]) -> Vec<Allocation> {

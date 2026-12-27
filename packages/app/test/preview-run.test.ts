@@ -30,7 +30,7 @@ class Walk {
   readonly entered: PreviewEntered;
   frame: PreviewFrame;
   said: PreviewSaid[];
-  constructor(d: api.Design, setting: PreviewSetting, from: Partial<PreviewEntry> = {}) {
+  constructor(d: api.Design | { readonly design: api.Design; readonly companion: api.Companion }, setting: PreviewSetting, from: Partial<PreviewEntry> = {}) {
     this.entered = op('preview.enter', { on: d as never, choices: { setting, powerOn: false, view: 'first', body: null, keys: 'classic', starlight: null }, eye: [6, 8, 6], toward: [1, 0, 0], lookedAt: null, aboard: false, ...from });
     this.frame = this.entered.frame;
     this.said = [...this.frame.said];
@@ -234,6 +234,8 @@ describe('a ship with rooms and no hull yet', () => {
     expect(w.frame.room).toBe('Hold');
     expect(w.x).toBeLessThan(41.5);
     expect(w.times('leftShip')).toBe(0);
+    // The doorway's own space reaches into both rooms.
+    expect(w.times('roomsOverlap')).toBe(0);
   });
 });
 
@@ -283,6 +285,72 @@ it('two rooms that overlap in several places are said to once', () => {
   expect(w.said.filter((s) => s.kind === 'roomsOverlap')).toEqual([{ kind: 'roomsOverlap', rooms: ['Bridge', 'Hold'] }]);
 });
 
+describe('a hallway pulled from one room to another', () => {
+  /** The Cockpit, 20 ft along x about 0, and the Quarters, about 50, with the hallway pulled out of the Cockpit's wall between them. */
+  function joined(): api.DesignDocument {
+    const doc = new api.DesignDocument(api.newDesign('spacecraft', 'Walk') as never);
+    const box = (name: string, x: number): api.Edit => api.makeRoom({ starter: 'box', size: [20, 20, 10], frame: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }, { name });
+    for (const e of [api.addPartOfType('Hull', { faces: api.box([-30, -30, -6], [90, 30, 20]) }), box('Cockpit', 0), box('Quarters', 50)]) doc.apply(api.commandOf(e));
+    const wall = api.roomGrab(doc.design as never, doc.companion as never, { at: [10, 0, 5], toward: [-1, 0, 0], nearFt: 0.5 })!;
+    doc.apply(api.commandOf(api.pullRoom(wall, { by: [30, 0, 0] })));
+    return doc;
+  }
+  const on = (doc: api.DesignDocument): { design: api.Design; companion: api.Companion } => ({ design: doc.design, companion: doc.companion }) as never;
+  /** The rooms one goes through from the Cockpit to the Quarters and back, slowly enough to be asked about in each doorway. */
+  function through(w: Walk): (string | null)[] {
+    const rooms: (string | null)[] = [w.frame.room];
+    const go = (held: number): void => {
+      for (let i = 0; i < 400; i++) {
+        w.go(5, held).go(10);
+        if (w.frame.room !== rooms.at(-1)) rooms.push(w.frame.room);
+      }
+    };
+    go(H.forward);
+    go(H.back);
+    return rooms;
+  }
+  const FROM = { eye: [0, 0, 5], toward: [1, 0, 0] } as const;
+
+  it('is walked through both ways, and its doorways are no rooms that overlap', () => {
+    const w = new Walk(on(joined()), 'ground', FROM);
+    expect(through(w)).toEqual(['Cockpit', 'Hallway', 'Quarters', 'Hallway', 'Cockpit']);
+    expect(w.said.filter((s) => s.kind === 'roomsOverlap')).toEqual([]);
+  });
+
+  it('is said to overlap a room it is joined to where that one stands in it, further than the doorway goes', () => {
+    const doc = joined();
+    const quarters = doc.design.parts.find((p) => api.partTypeName(p.type) === 'RoomVoid' && p.header.group === 'Quarters')!.id;
+    doc.apply(api.commandOf(api.transformParts([quarters], [1, 0, 0, -8, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])));
+    const w = new Walk(on(doc), 'ground', FROM);
+    through(w);
+    expect(w.said.filter((s) => s.kind === 'roomsOverlap').map((s) => [...(s as { rooms: readonly string[] }).rooms].sort())).toEqual([['Hallway', 'Quarters']]);
+  });
+
+  it('says nothing of its doorways in the app either, where the ship comes to the runner as a file', () => {
+    const doc = joined();
+    let clock = 0;
+    const said: PreviewSaid[] = [];
+    const rooms = new Set<string | null>();
+    const runner = new PreviewRunner({
+      calls: coreCalls,
+      now: () => clock,
+      post: (m) => {
+        if (m.type === 'refused' || m.type === 'lost') throw new Error(JSON.stringify(m));
+        if (m.type !== 'frame') return;
+        said.push(...m.frame.said);
+        rooms.add(m.frame.room);
+      },
+    });
+    runner.handle({ type: 'enter', bytes: doc.save(1), companion: api.writeCompanion(doc.companion), choices: { setting: 'ground', powerOn: false, view: 'first', body: null, keys: 'classic', starlight: null }, entry: { ...FROM, lookedAt: null, aboard: false } });
+    for (let i = 0; i < 400; i++) {
+      clock += 40;
+      runner.handle({ type: 'step', wish: { held: H.forward, turn: 0, look: 0, does: [] } });
+    }
+    expect([...rooms]).toEqual(['Cockpit', 'Hallway', 'Quarters']);
+    expect(said.filter((s) => s.kind === 'roomsOverlap')).toEqual([]);
+  });
+});
+
 describe('a mouse moved evenly turns the picture evenly, though pictures and ticks keep no step', () => {
   /** The yaw of each picture's eye less the one before, in degrees, with the mouse going `px` a picture; the first second left out. */
   function turns(hz: number, px: number): number[] {
@@ -298,7 +366,7 @@ describe('a mouse moved evenly turns the picture evenly, though pictures and tic
         else if (m.type === 'frame') between.take(m.frame, m.over, asked);
       },
     });
-    runner.handle({ type: 'enter', bytes: api.saveDesign(twoRooms(HULL)), choices: { setting: 'ground', powerOn: false, view: 'first', body: null, keys: 'classic', starlight: null }, entry: { eye: [6, 8, 6], toward: [1, 0, 0], lookedAt: null, aboard: false } });
+    runner.handle({ type: 'enter', bytes: api.saveDesign(twoRooms(HULL)), companion: api.writeCompanion(api.EMPTY_COMPANION), choices: { setting: 'ground', powerOn: false, view: 'first', body: null, keys: 'classic', starlight: null }, entry: { eye: [6, 8, 6], toward: [1, 0, 0], lookedAt: null, aboard: false } });
     const yaws: number[] = [];
     let way = 0;
     for (let n = 1; n <= 4 * hz; n++) {

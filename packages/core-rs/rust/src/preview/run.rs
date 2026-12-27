@@ -50,7 +50,8 @@ use super::works::Motion;
 use super::world::World as Worlds;
 use crate::checks::geometry_checks::operator_loc;
 use crate::checks::report::{build_ship_report, live, BuildShipReportO, ShipReport};
-use crate::companion::{IdMap, InteriorLight, Text};
+use crate::companion::drop::link_part_ids;
+use crate::companion::{Companion, IdMap, InteriorLight, LinkEnd, Text};
 use crate::figure::bones::{Shown, Skeleton};
 use crate::figure::Outfit;
 use crate::format::design::Design;
@@ -59,10 +60,11 @@ use crate::format::part_types::{LIFT, ROOM_VOID};
 use crate::format::parts::{PartId, StateId};
 use crate::geometry::rasterise::FUZZ;
 use crate::geometry::voids::{tie_of, void_data};
+use crate::interior::slabs::walked_now;
 use crate::js::jsmath::asin;
 use crate::model::mat4::Mat4;
 use crate::vec3::{add, add_scaled, box_of, clamp, cross, distance, dot, length, scale, Vec3};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// The bodies' own second (DaCreature::IsTocker, OpenShoresMain@063e763 src/lib/atom/entities/actors/dacreature.cpp:1136-1150).
@@ -201,6 +203,7 @@ pub struct Run {
     told_weightless_rooms: Vec<Text>,
     /// The names of rooms already said to overlap, and the room and the time that was asked last.
     told_overlaps: Vec<[Text; 2]>,
+    passages: Passages,
     overlap_asked: Option<(PartId, Ms)>,
     /// The body's seconds in air nobody can breathe, on end.
     bad_air: u32,
@@ -219,11 +222,12 @@ impl Run {
     /// (`Start::outside`), or in a room with a floor under it, else the first of `Began`'s that there is. With no room to stand in one begins outside, even to start over, and in space where the
     /// setting asked for has no place for them (`Said::NoRoom`). Refuses, in words a user can act on, a ship with no room that the view is inside of, and what `running_copy` refuses.
     pub fn enter(d: &Arc<Design>, choices: Choices, entry: &Entry) -> Result<(Run, Began, Frame), SohError> {
-        Run::enter_at(d, None, choices, entry)
+        Run::enter_at(d, &Companion::default(), None, choices, entry)
     }
 
     /// `enter` with a ship whose parts, fuel and rounds are all of one quality, as the other ship's can be (`Run::pick_target`); None for the design's minimum quality.
-    pub fn enter_at(d: &Arc<Design>, quality: Option<u8>, choices: Choices, entry: &Entry) -> Result<(Run, Began, Frame), SohError> {
+    /// `c` tells which of its parts join two rooms (`Passages`).
+    pub fn enter_at(d: &Arc<Design>, c: &Companion, quality: Option<u8>, choices: Choices, entry: &Entry) -> Result<(Run, Began, Frame), SohError> {
         let copy = running_copy(d)?;
         let report = build_ship_report(&copy.design, &BuildShipReportO { quality: quality.map(f64::from) })?.ok_or_else(|| SohError::new("The ship's properties can't be read."))?;
         let (mut ship, extents) = Vessel::cold(&copy, &report)?;
@@ -232,6 +236,7 @@ impl Run {
         ship.power.assumed = choices.power_on;
         ship.works.motion = outside.rests();
         let asks = ShipAsks::new(&copy.design)?;
+        let passages = Passages::of(&copy.design, c);
         let of = Arc::new(measures(&choices.body, true));
 
         let start = Start { copy: &copy.design, asks: &asks, ship: &ship, outside: &outside, of: &of, way: entry.toward };
@@ -300,6 +305,7 @@ impl Run {
             told_weightless: false,
             told_weightless_rooms: vec![],
             told_overlaps: vec![],
+            passages,
             overlap_asked: None,
             bad_air: 0,
             put_back: None,
@@ -726,21 +732,63 @@ impl Run {
     }
 
     /// Says it once a pair of names when two rooms hold the body: the game takes either (the owner's O5). Voids of one name are one room, and a room of
-    /// several voids is said once with each neighbor, not once a void.
+    /// several voids is said once with each neighbor, not once a void. A doorway's own space lies in the rooms it joins on purpose (`Passages`).
     fn overlap(&mut self) -> Result<(), SohError> {
         let b = &self.you.body;
         let at = place(&b.at);
-        let Where::Room { id, name } = &b.around.place else { return Ok(()) };
+        let Where::Room { id, .. } = &b.around.place else { return Ok(()) };
         if self.overlap_asked.is_some_and(|(room, t)| room == *id && self.now - t < OVERLAP_AGAIN_MS) {
             return Ok(());
         }
         self.overlap_asked = Some((*id, self.now));
-        let Some((_, other)) = self.own.asks.other_room_at(&self.own.ship.states, &at, *id)? else { return Ok(()) };
-        if other != *name && !self.told_overlaps.iter().any(|[a, b]| (a == name && *b == other) || (a == &other && b == name)) {
-            self.told_overlaps.push([name.clone(), other.clone()]);
-            self.said.push(Said::RoomsOverlap(name.clone(), other));
+        let here = self.own.asks.rooms_at(&self.own.ship.states, &at)?;
+        for (i, (p, name)) in here.iter().enumerate() {
+            for (q, other) in &here[i + 1..] {
+                if name == other || self.passages.join(*p, *q) || self.told_overlaps.iter().any(|[a, b]| (a == name && b == other) || (a == other && b == name)) {
+                    continue;
+                }
+                self.told_overlaps.push([name.clone(), other.clone()]);
+                self.said.push(Said::RoomsOverlap(name.clone(), other.clone()));
+            }
         }
         Ok(())
+    }
+}
+
+/// The voids that are the way from one room to another. Each reaches a little into both (interior/passage.rs), so that people get across: whichever of the
+/// two the game takes there, one is on the way from the one to the other, and its name, light, air and down change within a step anyway.
+struct Passages {
+    /// Those of Drydock's own links, with the link's other parts and the walked parts of the rooms it joins.
+    of_links: IdMap<Arc<BTreeSet<PartId>>>,
+    /// Those tied to a door or the gear, of which nobody wrote down what they join.
+    tied: BTreeSet<PartId>,
+}
+
+impl Passages {
+    fn of(d: &Design, c: &Companion) -> Passages {
+        let mut of_links = IdMap::new();
+        for (e, l) in c.rooms.iter().flat_map(|e| e.links.values().map(move |l| (e, l))) {
+            let mut joined: BTreeSet<PartId> = link_part_ids(l).collect();
+            for end in &l.ends {
+                if let LinkEnd::Room { room, .. } = end {
+                    joined.extend(e.rooms.get(room).iter().flat_map(|r| walked_now(d, r)));
+                }
+            }
+            let joined = Arc::new(joined);
+            of_links.extend(l.parts.iter().filter_map(|p| p.part).map(|id| (id, joined.clone())));
+        }
+        let tied = d.parts.iter().filter(|p| p.ty == ROOM_VOID && tie_of(p).0 != PartId(0) && !of_links.contains_key(&p.id)).map(|p| p.id).collect();
+        Passages { of_links, tied }
+    }
+
+    /// Whether two voids share a place only because one is a way into the other, or both lead into the same room.
+    fn join(&self, a: PartId, b: PartId) -> bool {
+        let (p, q) = (self.of_links.get(&a), self.of_links.get(&b));
+        self.tied.contains(&a)
+            || self.tied.contains(&b)
+            || p.is_some_and(|p| p.contains(&b))
+            || q.is_some_and(|q| q.contains(&a))
+            || p.zip(q).is_some_and(|(p, q)| !p.is_disjoint(q))
     }
 }
 

@@ -8,7 +8,7 @@
 #[macro_use]
 extern crate drydock_engine;
 
-pub use drydock_engine::{build, checks, companion, format, geometry, given, import, js, mesh, model, render, texture, vec3, wire};
+pub use drydock_engine::{build, checks, companion, format, geometry, given, import, interior, js, mesh, model, render, texture, vec3, wire};
 
 pub mod figure;
 pub mod preview;

@@ -49,7 +49,7 @@ function draw(hz: number, seconds: number, way: (() => number) | null, stall = 0
       else hear();
     },
   });
-  runner.handle({ type: 'enter', bytes: new Uint8Array(), choices: { setting: 'ground', powerOn: false, view: 'first', body: null, keys: 'classic', starlight: null }, entry: { eye: [0, 0, 0], toward: [1, 0, 0], lookedAt: null, aboard: false } });
+  runner.handle({ type: 'enter', bytes: new Uint8Array(), companion: '', choices: { setting: 'ground', powerOn: false, view: 'first', body: null, keys: 'classic', starlight: null }, entry: { eye: [0, 0, 0], toward: [1, 0, 0], lookedAt: null, aboard: false } });
   const out: Drawn[] = [];
   const late = shaker(7);
   let shift = 0;
@@ -165,7 +165,7 @@ describe('a walk too slow for the ship', () => {
       now: () => clock,
       post: (m) => void (m.type === 'frame' && said.push(m.slow)),
     });
-    runner.handle({ type: 'enter', bytes: new Uint8Array(), choices: { setting: 'ground', powerOn: false, view: 'first', body: null, keys: 'classic', starlight: null }, entry: { eye: [0, 0, 0], toward: [1, 0, 0], lookedAt: null, aboard: false } });
+    runner.handle({ type: 'enter', bytes: new Uint8Array(), companion: '', choices: { setting: 'ground', powerOn: false, view: 'first', body: null, keys: 'classic', starlight: null }, entry: { eye: [0, 0, 0], toward: [1, 0, 0], lookedAt: null, aboard: false } });
     for (let i = 0; i < n; i++) {
       clock += every + (i === 40 ? stop : 0);
       runner.handle({ type: 'step', wish: { held: 0, turn: 0, look: 0, does: [] } });
@@ -189,7 +189,7 @@ describe('steps that come faster than the ship ticks', () => {
       now: () => clock,
       post: () => undefined,
     });
-    runner.handle({ type: 'enter', bytes: new Uint8Array(), choices: { setting: 'ground', powerOn: false, view: 'first', body: null, keys: 'classic', starlight: null }, entry: { eye: [0, 0, 0], toward: [1, 0, 0], lookedAt: null, aboard: false } });
+    runner.handle({ type: 'enter', bytes: new Uint8Array(), companion: '', choices: { setting: 'ground', powerOn: false, view: 'first', body: null, keys: 'classic', starlight: null }, entry: { eye: [0, 0, 0], toward: [1, 0, 0], lookedAt: null, aboard: false } });
     const step = (ms: number, hands: Partial<PreviewHands>): void => {
       clock += ms;
       runner.handle({ type: 'step', wish: { held: 0, turn: 0, look: 0, does: [], hands: { steer: 0, stick: [0, 0], clicks: [], keys: [], ...hands } } });

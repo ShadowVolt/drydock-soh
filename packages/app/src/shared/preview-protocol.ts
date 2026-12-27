@@ -55,7 +55,7 @@ export type PreviewEstimateAnswer = Ops['preview.estimate']['answer'];
 
 /** From the page. 'enter' comes once and first; 'step' and 'choose' after its 'entered'. */
 export type PreviewAsk =
-  | { readonly type: 'enter'; /** The design's file (DocEvent 'previewLoaded'). */ readonly bytes: Uint8Array; readonly choices: PreviewChoices; readonly entry: PreviewEntry; /** Of all the ship's parts, 1 to 255 (api.qualityOf); left out, the design's own minimum. */ readonly quality?: number }
+  | { readonly type: 'enter'; /** The design's file (DocEvent 'previewLoaded'). */ readonly bytes: Uint8Array; /** What Drydock keeps beside it, as text: which parts join its rooms. */ readonly companion: string; readonly choices: PreviewChoices; readonly entry: PreviewEntry; /** Of all the ship's parts, 1 to 255 (api.qualityOf); left out, the design's own minimum. */ readonly quality?: number }
   | { readonly type: 'step'; readonly wish: PreviewWish }
   /**
    * Another setting, the power or the view, with the ship left as it is. Answered by a 'frame' of its own, which is no step's. `again`: the user chose the setting, so the ship goes to that start even if it is the one it

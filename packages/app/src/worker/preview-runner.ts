@@ -11,7 +11,7 @@ import { shipPicture } from './ship-picture';
 
 /** The core as the runner asks it: the ops `preview.*`. */
 export interface PreviewCalls {
-  enter(bytes: Uint8Array, choices: PreviewChoices, entry: PreviewEntry, quality?: number): PreviewEntered;
+  enter(bytes: Uint8Array, companion: string, choices: PreviewChoices, entry: PreviewEntry, quality?: number): PreviewEntered;
   /** One of each array a tick; none at all gives the picture as it is. */
   step(run: number, held: Uint32Array, turn: Int32Array, look: Int32Array, does: PreviewWish['does'], hands: PreviewHands | null): PreviewFrame;
   files(m: Extract<PreviewAsk, { type: 'files' }>): void;
@@ -93,10 +93,10 @@ const choicesIn = (c: PreviewChoices): PreviewChoices => ({ ...c, views: c.views
 
 /** The calls to this thread's own core. */
 export const coreCalls: PreviewCalls = {
-  enter(bytes, choices, entry, quality) {
+  enter(bytes, companion, choices, entry, quality) {
     const design = api.loadDesign(bytes);
     try {
-      return op('preview.enter', { on: design as never, choices: choicesIn(choices), eye: entry.eye, toward: entry.toward, lookedAt: entry.lookedAt, aboard: entry.aboard, quality: quality ?? null });
+      return op('preview.enter', { on: { design, companion: api.readCompanion(companion).companion } as never, choices: choicesIn(choices), eye: entry.eye, toward: entry.toward, lookedAt: entry.lookedAt, aboard: entry.aboard, quality: quality ?? null });
     } finally {
       drop(design); // the run keeps what it needs of it
     }
@@ -214,7 +214,7 @@ export class PreviewRunner {
     switch (m.type) {
       case 'enter': {
         if (this.run !== null) throw new Error('a run is under way already');
-        const entered = this.o.calls.enter(m.bytes, m.choices, m.entry, m.quality);
+        const entered = this.o.calls.enter(m.bytes, m.companion, m.choices, m.entry, m.quality);
         this.run = entered.run;
         this.o.post({ type: 'entered', entered });
         return;

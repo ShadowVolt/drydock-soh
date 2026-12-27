@@ -430,6 +430,15 @@ describe('DocServer', () => {
     expect(ev.seq).toBe(steps().at(-1)!.seq);
     expect(ev.companionText).toBe(api.writeCompanion(api.EMPTY_COMPANION));
   });
+  it('Preview gets the companion with the design, which tells it what joins the rooms', () => {
+    page({ id: 2, type: 'edit', label: 'Room', edits: [api.makeRoom({ starter: 'box', size: [9, 9, 9] }, { name: 'Cabin' })] });
+    const doc = (server as unknown as { host: api.CheckHost }).host.document!;
+    page({ type: 'previewLoad', id: 5, mark: steps().at(-1)!.mark });
+    const { answer } = posted.find((e) => e.type === 'previewLoaded') as Extract<DocEvent, { type: 'previewLoaded' }>;
+    expect(answer).toEqual({ ok: true, bytes: doc.save(1), companion: api.writeCompanion(doc.companion) });
+    expect('companion' in answer && answer.companion).toContain('Cabin');
+  });
+
   it('the mirror patched with each step saves to the worker\'s bytes', async () => {
     const check = async () => expect(api.saveDesign(mirror, 1)).toEqual(unpacked(await snap()));
     page({ id: 2, type: 'edit', label: 'Move', edits: [moveHull] }); await check();

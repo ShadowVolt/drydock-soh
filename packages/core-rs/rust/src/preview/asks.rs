@@ -214,26 +214,41 @@ impl ShipAsks {
         self.gear_up.as_ref().filter(|_| !s.gear_down()).unwrap_or(&self.all_shut)
     }
 
-    /// The next room that holds the place besides `first`, asked as `room_at` asks: where there is one, two rooms overlap here (the owner's O5).
-    /// It costs as much as `room_at`, and is for when the room changes.
-    pub fn other_room_at(&self, s: &ShipStates, at: &Vec3, first: PartId) -> Result<Option<(PartId, Text)>, SohError> {
-        self.room_void_at(s, at, Some(first))
+    /// Every room void that holds the place, asked as `room_at` asks and in its order: the game takes the first. It costs as much as `room_at` where no
+    /// room is, and is for when the room changes.
+    pub fn rooms_at(&self, s: &ShipStates, at: &Vec3) -> Result<Vec<(PartId, Text)>, SohError> {
+        let mut out = vec![];
+        self.each_room_void_at(s, at, &mut |id, name| {
+            out.push((id, name));
+            true
+        })?;
+        Ok(out)
     }
 
-    /// The first room void in part order, but `except`, that holds the place.
-    fn room_void_at(&self, s: &ShipStates, at: &Vec3, except: Option<PartId>) -> Result<Option<(PartId, Text)>, SohError> {
+    /// The first room void in part order that holds the place.
+    fn room_void_at(&self, s: &ShipStates, at: &Vec3) -> Result<Option<(PartId, Text)>, SohError> {
+        let mut out = None;
+        self.each_room_void_at(s, at, &mut |id, name| {
+            out = Some((id, name));
+            false
+        })?;
+        Ok(out)
+    }
+
+    /// Gives `take` the room voids that hold the place, in part order, for as long as it asks for more.
+    fn each_room_void_at(&self, s: &ShipStates, at: &Vec3, take: &mut dyn FnMut(PartId, Text) -> bool) -> Result<(), SohError> {
         let near = Bounds { min: at.map(|x| x - self.room_rise), max: at.map(|x| x + self.room_rise) };
         for (id, _, v) in voids_of(&self.design).meeting(&Box3::around(&near)) {
-            if v.kind() != VoidKind::Room || except == Some(*id) {
+            if v.kind() != VoidKind::Room {
                 continue;
             }
             let Some(p) = self.design.parts.held(*id) else { continue };
             // A lift's up isn't turned with its stop here: UnProject(loc) + UnProjectVector(up) x 0.1 (OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:13821-13846).
-            if v.holds(&self.design, &add_scaled(at, &stored_up(p), ROOM_RISE_FT), s)? {
-                return Ok(Some((*id, Text::from_units(&room_name(p)))));
+            if v.holds(&self.design, &add_scaled(at, &stored_up(p), ROOM_RISE_FT), s)? && !take(*id, Text::from_units(&room_name(p))) {
+                break;
             }
         }
-        Ok(None)
+        Ok(())
     }
 
     /// `Asks::blocked`, but for a ship with no hull: a solid in the way.
@@ -247,7 +262,7 @@ impl ShipAsks {
 
     /// Whether a ship with no hull holds a body there (`bare`): in a room, or in reach of a ladder.
     fn rooms_hold(&self, s: &ShipStates, at: &Vec3) -> Result<bool, SohError> {
-        Ok(self.room_void_at(s, at, None)?.is_some() || self.ladder(s, at)?.is_some())
+        Ok(self.room_void_at(s, at)?.is_some() || self.ladder(s, at)?.is_some())
     }
 
     /// The nearest ladder path under `dist` off, of those with an end at `end` if one is given. `free`: nothing is between.
@@ -286,7 +301,7 @@ impl Asks for ShipAsks {
     }
 
     fn room_at(&self, s: &ShipStates, at: &Vec3) -> Result<Where, SohError> {
-        if let Some((id, name)) = self.room_void_at(s, at, None)? {
+        if let Some((id, name)) = self.room_void_at(s, at)? {
             return Ok(Where::Room { id, name });
         }
         // The hull is asked at the place itself (OpenShoresMain@063e763 src/lib/atom/entities/vehicles/dasc.cpp:6722).
@@ -313,7 +328,7 @@ impl Asks for ShipAsks {
 
     fn in_hull(&self, s: &ShipStates, at: &Vec3) -> Result<bool, SohError> {
         if self.bare {
-            return Ok(self.room_void_at(s, at, None)?.is_some());
+            return Ok(self.room_void_at(s, at)?.is_some());
         }
         let solids = self.solids(s);
         for x in solids_at(solids, at)? {

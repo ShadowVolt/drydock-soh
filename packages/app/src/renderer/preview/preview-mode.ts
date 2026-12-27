@@ -556,7 +556,7 @@ export class PreviewMode {
     this.unowned = null;
     const { quality } = figuresOf(host);
     this.tuned = JSON.stringify(figuresOf(host));
-    port.post({ type: 'enter', bytes: loaded.bytes, choices: this.choices, entry, quality });
+    port.post({ type: 'enter', bytes: loaded.bytes, companion: loaded.companion, choices: this.choices, entry, quality });
     // Now, as its thread takes a while to be there; what it is asked for comes with the world.
     const r = this.now;
     r.ground = startGround((m) => this.safely(() => (m.type === 'tiles' ? r.world?.ground(m.ask, m.ground) : this.hear(m))));

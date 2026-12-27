@@ -407,7 +407,7 @@ fn enter(a: EnterAsk) -> Result<Entered, SohError> {
     // One at a time: the last one goes before the next is made, so there are never two copies in memory.
     *held() = None;
     let entry = Entry { eye: a.eye, toward: a.toward, looked_at: a.looked_at, aboard: a.aboard };
-    let (mut run, began, frame) = Run::enter_at(a.on.0.design(), quality(a.quality)?, choices(&a.choices)?, &entry)?;
+    let (mut run, began, frame) = Run::enter_at(a.on.0.design(), a.on.0.companion(), quality(a.quality)?, choices(&a.choices)?, &entry)?;
     let (began, began_part) = match began {
         Began::Here => ("here", None),
         Began::Outside => ("outside", None),

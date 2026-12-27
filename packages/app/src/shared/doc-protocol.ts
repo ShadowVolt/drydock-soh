@@ -227,10 +227,10 @@ export type TrimUseAnswer = { ok: true; use: api.TrimUse } | { ok: false; refuse
 export type UvDisplayAnswer = { ok: true; items: UvDisplayUnit[][]; sig?: string } | { ok: false; refused: string } | { ok: false; stale: true };
 
 /**
- * The worker's answer to a 'previewLoad': the design's file, not packed, which is quicker at both ends; core's refusal; stale when
+ * The worker's answer to a 'previewLoad': the design's file, not packed, which is quicker at both ends, and what Drydock keeps beside it, as text; core's refusal; stale when
  * the design here is no longer the one the page shows, whose picture Preview runs in.
  */
-export type PreviewLoadAnswer = { ok: true; bytes: Uint8Array } | { ok: false; refused: string } | { ok: false; stale: true };
+export type PreviewLoadAnswer = { ok: true; bytes: Uint8Array; companion: string } | { ok: false; refused: string } | { ok: false; stale: true };
 
 /** The worker's answer to a 'panelFiles': the bundled pictures by their names, and the panels' two fonts; refused when a font can't be read; stale when the worker was lost first. */
 export type PanelFilesAnswer =

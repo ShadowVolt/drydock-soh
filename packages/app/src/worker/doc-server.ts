@@ -1016,7 +1016,7 @@ export class DocServer {
     const doc = this.doc;
     if (!doc || this.mark() !== m.mark) return answer({ ok: false, stale: true });
     try {
-      answer({ ok: true, bytes: doc.save(1) });
+      answer({ ok: true, bytes: doc.save(1), companion: api.writeCompanion(doc.companion) });
     } catch (e) {
       if (!(e instanceof Error && e.name === 'SohError')) this.o.log(`the design for Preview couldn't be written: ${message(e)}`);
       answer({ ok: false, refused: message(e) });
