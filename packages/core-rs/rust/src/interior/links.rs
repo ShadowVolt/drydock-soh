@@ -16,10 +16,11 @@ use super::keep::{made_of, with_made, CutMade, Held, LinkMade};
 use super::leaf::{held_at, make_leaf, record_door, ride, LeafSpec};
 use super::make::{fresh_look, remake, Remake};
 use super::surfaces::{grid_of, Grid};
-use super::open_ends::{door_in, follow_open, is_open, mark_open, walled_by, with_open};
+use super::open_ends::{door_in, follow_open, is_open, mark_open, stopped_between, walled_by, with_open};
 use super::outer::{glass_in_skin, has_skin, keeps_to_hull, outline_at, room_in_the_way, shaft, way_out, with_keeping, with_outer, WayOut};
 use super::openings::{at_z, facets, plain_part, size_of, skin_of, solid_between, straight_corners, wall_under, walls_between, Opening, WallAt};
 use super::passage::{group_name, hull_skin, passage, place_of, walked_reach, Amiss, Beyond, Passage, PassageSpec, Place, HATCH};
+use super::platforms::host_of;
 use super::rim::{hold_like, is_shut_to_people, is_to_space, rim_note, rim_part, with_hold};
 use crate::build::path_frames::col;
 use super::theirs::{ends_at_door, is_theirs, is_users, their_gap};
@@ -210,7 +211,7 @@ pub(super) fn rooms_cut_by(w: &Work, l: &RoomLink) -> Vec<Text> {
     let mut out = rooms_of(l);
     if matches!(l.kind, RoomLinkKind::Ladder | RoomLinkKind::Stairs | RoomLinkKind::Slope) {
         let e = w.rooms();
-        for host in rooms_of(l).iter().filter_map(|r| super::platforms::host_of(&e, r)) {
+        for host in rooms_of(l).iter().filter_map(|r| host_of(&e, r)) {
             if !out.contains(&host) {
                 out.push(host);
             }
@@ -1183,22 +1184,24 @@ fn is_a_links_part(e: &RoomsEntry, id: PartId) -> bool {
     e.links.values().any(|l| l.part == Some(id) || l.parts.iter().any(|p| p.part == Some(id)))
 }
 
-/// Whether nobody would get through a joint: the spaces people walk in on its two sides don't lie before it, or hardly any of it is over the floor.
+/// Whether nobody would get through a joint: the spaces people walk in on its two sides don't lie before it, hardly any of it is over the floor, or people are stopped on the way from a hallway into a room in a
+/// hull part or back (`stopped_between`).
 pub(super) fn shut(w: &Work, key: &Text) -> Result<bool, SohError> {
     let l = RoomLink { gap: None, ..(*w.link(key)?).clone() };
     let j = joint_of(w, &l)?;
     if j.sides.iter().any(|s| matches!(s, Beyond::Walked(v) if v.is_empty())) {
         return Ok(false);
     }
-    Ok(passage_of(w, &l, &j)?.amiss.iter().any(|x| matches!(x, Amiss::Apart | Amiss::Small)))
+    let p = passage_of(w, &l, &j)?;
+    Ok(p.amiss.iter().any(|x| matches!(x, Amiss::Apart | Amiss::Small)) || !j.place.level && stopped_between(w, &l, &j.at, &j.up, &p.wanted)?)
 }
 
-/// Takes a hallway apart from a room in a hull part where nobody gets through any more, now that both are made, and joins those that came apart so where people do again.
+/// Takes a hallway apart from a room in a hull part, or from a platform in one, where nobody gets through any more, now that both are made, and joins those that came apart so where people do again.
 pub(super) fn settle_shut(w: &mut Work, links: &[Text]) -> Result<(), SohError> {
     for key in links {
         let l = w.link(key)?;
         let e = w.rooms();
-        if l.planned || !is_open(&l) || !rooms_of(&l).iter().any(|r| e.rooms.get(r).is_some_and(|r| is_filled(r))) {
+        if l.planned || !is_open(&l) || !rooms_of(&l).iter().any(|r| e.rooms.get(host_of(&e, r).as_ref().unwrap_or(r)).is_some_and(|r| is_filled(r))) {
             continue;
         }
         let gap = match l.gap {
