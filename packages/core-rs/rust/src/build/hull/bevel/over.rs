@@ -11,14 +11,20 @@
 //! inner corner between the two edges of its rim, stays crisp (`odd_edges`). Where three or more of a kind meet, the two that
 //! run nearly straight on are one run, and the rest end there; with no such two, all end there. A run that ends narrows to a
 //! point on its edge over about twice its width.
+//!
+//! Needles. A union can leave faces so narrow that near their tip no line can cross them without leaving a sliver, and a rim
+//! has many with their tips on it: a width of 1.5 ft may build where 1 ft, nearer the tips, doesn't. So near a run the edge
+//! between a needle and its neighbor is turned to the other two corners of the pair where that moves the surface by next to
+//! nothing (`blunt`).
 
 use crate::build::hull::bevel::common::{BevelOptionsResult, DEG, MIN_BEND_DEG, flat_faces_of};
 use crate::build::hull::fillet::round_rim;
 use crate::build::hull::fillet_trim::{Joined, NARROW_WORK, Side, ft_text};
 use crate::build::hull::frames::point_text as at;
-use crate::build::hull::kernel::{EdgeUses, HullMesh, edge_uses, to_mesh};
+use crate::build::hull::kernel::{EdgeUses, HullMesh, MeshTri, NEW_FACE, NO_GROUP, SNAP_FT, Tri, edge_uses, mesh_faces, segment_distance, to_mesh};
 use crate::build::hull::refusal::Stop;
 use crate::build::hull::surface_walk::{key_of, on_segment};
+use crate::build::hull::thin::is_thin;
 use crate::format::errors::SohError;
 use crate::geometry::rasterise::{tri_collapsed, tri_normal};
 use crate::js::jsmath::{atan2, cos};
@@ -43,6 +49,15 @@ const FOUND_FT: f64 = 2e-3;
 const LEAST_FULL: f64 = 0.25;
 /// The most work for all runs together, as a multiple of what one may take.
 const MOST_WORK: f64 = 4.0;
+
+/// How far turning the edge beside a needle may move the surface.
+const BLUNT_OFF_FT: f64 = 0.004;
+/// The widest angle at the tip of a needle, in radians, and how wide a trim line must find a face half its width from the tip.
+const NEEDLE: f64 = 0.05;
+const CROSS_FT: f64 = 2.0 * SNAP_FT;
+/// How far from the rim needles are looked for, in widths, and how often: turning one edge can leave the next.
+const NEAR_WIDTHS: f64 = 2.0;
+const BLUNT_ROUNDS: usize = 8;
 
 /// The faces beveled, how many edges that took, how many steps a section has, and the edges left crisp.
 pub(crate) struct Over {
@@ -362,6 +377,77 @@ fn find(m: &HullMesh, uses: &EdgeUses, run: &Run) -> Vec<(Vec<u32>, bool)> {
     out.into_iter().map(ring).collect()
 }
 
+/// Turns the edges beside needles near a rim, given by its edges (see the file comment). Only between loose triangles of one
+/// look, which are no part of a larger flat face, and never an edge that bends so much that it shows. The neighbor's own light
+/// and UVs go on over the needle. Whether anything changed.
+fn blunt(m: &mut HullMesh, rim: &[[Vec3; 2]], width: f64) -> bool {
+    let most = js_min(NEEDLE, 2.0 * CROSS_FT / width);
+    let at = |m: &HullMesh, t: [u32; 3]| -> Tri { t.map(|v| m.pos[v as usize]) };
+    let swap = |t: [u32; 3], a: u32, b: u32| t.map(|v| if v == a { b } else { v });
+    let mut changed = false;
+    for _ in 0..BLUNT_ROUNDS {
+        let uses = edge_uses(m);
+        let mut busy: HashSet<u32> = HashSet::new();
+        let mut made: HashSet<(u32, u32)> = HashSet::new();
+        for t in 0..m.tris.len() as u32 {
+            let v = m.tris[t as usize].v;
+            // The tip: the corner across from the shortest side.
+            let side = |k: usize| distance(&m.pos[v[(k + 1) % 3] as usize], &m.pos[v[(k + 2) % 3] as usize]);
+            let k = (0..3).fold(0, |b, k| if side(k) < side(b) { k } else { b });
+            let (tip, p, q) = (v[k], v[(k + 1) % 3], v[(k + 2) % 3]);
+            let [a, b, c] = at(m, [tip, p, q]);
+            let (to_p, to_q) = (sub(&b, &a), sub(&c, &a));
+            let long = len(&to_p) * len(&to_q);
+            if busy.contains(&t) || m.tris[t as usize].group != NO_GROUP || !(long > 0.0) || len(&cross(&to_p, &to_q)) > most * long || side(k) < SNAP_FT {
+                continue;
+            }
+            if !rim.iter().any(|[s, e]| segment_distance(&a, &mid(&b, &c), s, e).d <= NEAR_WIDTHS * width) {
+                continue;
+            }
+            // Across each long side, the neighbor and what turning that side does.
+            let turned = |far: u32, other: u32| -> Option<(f64, u32, [u32; 3], [u32; 3])> {
+                let [i, j] = uses.get(&key_of(tip, far))?[..] else { return None };
+                let n = if i == t { j } else { i };
+                let (own, next) = (&m.tris[t as usize], &m.tris[n as usize]);
+                let x = next.v.into_iter().find(|w| *w != tip && *w != far)?;
+                let new = key_of(x, other);
+                if busy.contains(&n) || next.group != NO_GROUP || next.attr != own.attr || x == other || uses.has(&new) || made.contains(&new) {
+                    return None;
+                }
+                let d = segment_distance(&m.pos[tip as usize], &m.pos[far as usize], &m.pos[x as usize], &m.pos[other as usize]);
+                let inside = |f: f64| f > 1e-6 && f < 1.0 - 1e-6;
+                if !(d.d <= BLUNT_OFF_FT && inside(d.s) && inside(d.t)) {
+                    return None;
+                }
+                // The needle's far corner takes the place of the edge's in the neighbor; what is left is the piece past it.
+                let (whole, rest) = (swap(next.v, far, other), swap(v, tip, x));
+                let was = tri_normal(&at(m, next.v));
+                let sound = |t: [u32; 3]| { let t = at(m, t); !is_thin(&t) && dot(&tri_normal(&t), &was) > cos(STRAIGHT_DEG * DEG) };
+                (!tri_collapsed(&at(m, next.v)) && sound(whole) && sound(rest)).then_some((d.d, n, whole, rest))
+            };
+            let ways = [turned(p, q).map(|w| (w, p, q)), turned(q, p).map(|w| (w, q, p))];
+            let Some(((_, n, whole, rest), far, other)) = ways.into_iter().flatten().min_by(|x, y| x.0.0.total_cmp(&y.0.0)) else { continue };
+            made.insert(key_of(whole.into_iter().find(|w| *w != tip && *w != other).unwrap_or(tip), other));
+            busy.extend([t, n]);
+            // By the neighbor's own corners: its far one stands for the needle's other one too, next to it.
+            let old = m.tris[n as usize].clone();
+            let corner = |w: u32| old.v.iter().position(|o| *o == w).or_else(|| old.v.iter().position(|o| *o == far)).unwrap_or(0);
+            for (i, v) in [(n, whole), (t, rest)] {
+                for j in [m.tris[i as usize].quad_of].into_iter().flatten() {
+                    m.tris[j as usize].quad_of = None;
+                }
+                let c = v.map(|w| old.c[corner(w)].clone());
+                m.tris[i as usize] = MeshTri { v, c, attr: old.attr.clone(), face: NEW_FACE, quad_of: None, group: NO_GROUP };
+            }
+            changed = true;
+        }
+        if made.is_empty() {
+            break;
+        }
+    }
+    changed
+}
+
 /// A triangle the flood may reach, the nearest first.
 struct Near {
     far: f64,
@@ -461,8 +547,12 @@ pub(crate) fn over_surface(faces: &Arc<Mesh>, edges: &[[u32; 2]], o: &BevelOptio
     let mut now = faces.clone();
     let mut work = MOST_WORK * NARROW_WORK;
     while let Some(run) = todo.pop_front() {
-        let solid = if run.outer { inside_out(&now) } else { now.clone() };
-        let m = to_mesh(&solid);
+        let mut solid = if run.outer { inside_out(&now) } else { now.clone() };
+        let mut m = to_mesh(&solid);
+        if blunt(&mut m, &run.edges().collect::<Vec<_>>(), o.width) {
+            solid = mesh_faces(&m, Some(&solid), Some(what))?;
+            m = to_mesh(&solid);
+        }
         let uses = edge_uses(&m);
         // (Turned inside out, an outer edge is an inner one.)
         let mut pieces = find(&m, &uses, &Run { outer: false, ..run.clone() });

@@ -499,6 +499,11 @@ impl Joined {
         self.work.set(work.unwrap_or(TRY_WORK));
     }
 
+    /// Whether it is a rim of one solid (of_rim).
+    pub(crate) fn is_rim(&self) -> bool {
+        self.of.is_some()
+    }
+
     /// What is left of it.
     pub(crate) fn left(&self) -> f64 {
         self.work.get()

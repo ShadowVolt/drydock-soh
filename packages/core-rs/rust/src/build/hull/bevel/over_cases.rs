@@ -223,6 +223,48 @@ fn the_strip_takes_the_look_beside_it() {
     }
 }
 
+/// A block 20 by 8 by 4 ft whose top is loose triangles: one a needle, its tip on the front edge's middle and 0.065 ft wide 7 ft
+/// from it. Under 1.1 ft from the tip it is narrower than a hundredth of a foot.
+fn with_a_needle() -> Arc<Mesh> {
+    let up = |x: f64, y: f64| [x, y, 4.0];
+    let (a, b, c, d) = ([0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [20.0, 8.0, 0.0], [0.0, 8.0, 0.0]);
+    let (tip, p, q) = (up(10.0, 0.0), up(9.06, 7.0), up(9.0, 8.0));
+    // A hair out of one plane, so that the top isn't one flat face.
+    let (e, f, g, h) = (up(0.0, 0.0), up(20.0, 0.0), [20.0, 8.0, 3.98], [0.0, 8.0, 3.98]);
+    let faces = [
+        vec![d, c, b, a],
+        vec![a, b, f, tip, e],
+        vec![b, c, g, f],
+        vec![c, d, h, q, g],
+        vec![d, a, e, h],
+        vec![e, tip, h],
+        vec![tip, p, h],
+        vec![p, q, h],
+        vec![tip, q, p],
+        vec![tip, g, q],
+        vec![tip, f, g],
+    ];
+    let poly = |ps: &Vec<Vec3>| {
+        let normal = unit_recip(&newell(ps));
+        Poly { corners: ps.iter().map(|p| Corner { pos: *p, uv: [p[0] / 8.0, p[1] / 8.0], normal, extra: vec![0] }).collect(), attr: vec![0] }
+    };
+    faces_from_corners(&faces.iter().map(poly).collect::<Vec<_>>(), "test").unwrap()
+}
+
+#[test]
+fn a_needle_with_its_tip_on_the_edge_is_no_obstacle() {
+    let m = with_a_needle();
+    let h = to_mesh(&m);
+    let ids = select_edges(&h, &EdgeSelector::SharperThanDeg { sharper_than_deg: 45.0, within: Some([[0.0, 0.0, 4.0], [20.0, 0.0, 4.0]]) }, "test").unwrap();
+    // On both sides of 1.1 ft: the narrower ones have the needle at its narrowest.
+    for width in [0.5, 1.0, 2.0] {
+        let o = checked(&of(width, None, None), "test").unwrap();
+        let r = over_surface(&m, &ids, &o, "test").map_err(SohError::from).unwrap_or_else(|e| panic!("{width}: {}", e.message));
+        check_closed(&r.faces);
+        assert!(r.crisp.is_empty(), "{width}: {:?}", r.crisp);
+    }
+}
+
 #[test]
 fn what_bevels_today_is_the_same() {
     let square = block(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]], 4.0);

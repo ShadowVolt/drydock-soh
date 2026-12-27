@@ -119,6 +119,8 @@ const PARTIAL_CUT_PCT: f64 = 30.0;
 /// How many times a fillet is tried again with less room where it was refused, before that refusal stands: each is a trim
 /// and a strip built again on the same union.
 const NARROW_ROUNDS: usize = 32;
+/// The same for a rim of one solid, which can be as long as a ship: its work ends it sooner (NARROW_WORK).
+const RIM_ROUNDS: usize = 64;
 /// The least share of the joins' length a narrowed fillet rounds: with less of it the refusal says more.
 const LEAST_ROUNDED: f64 = 0.5;
 
@@ -520,7 +522,7 @@ fn steps_over(t: &Trimmed, radius: f64) -> bool {
 fn narrowed(u: &Joined, radius: f64, o: &FilletOptions, what: &str) -> Option<(Blended, Trimmed, Told)> {
     let thin = ThinWays { on: true, ..ThinWays::default() };
     let mut n = Narrowing::new(u, radius, o.segments, what);
-    for _ in 0..NARROW_ROUNDS {
+    for _ in 0..if u.is_rim() { RIM_ROUNDS } else { NARROW_ROUNDS } {
         if u.spent() {
             break;
         }
