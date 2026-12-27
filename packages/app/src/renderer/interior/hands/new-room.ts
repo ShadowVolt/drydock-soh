@@ -124,12 +124,15 @@ export class NewRoomDrag implements GripSource {
     return land && drawBox(d, from, land, {
       again: () => standsAt(d, from),
       highFt: NEW_ROOM_FT * largestSize(d),
-      words: through ? `${t.newRoom} ${t.throughHull}` : t.newRoom,
+      words: (on) => (through ? `${drawWords(on)} ${t.throughHull}` : drawWords(on)),
       make: (s) => void makeOne(d, t.label.newRoom, (o) => api.makeRoom(s, bothSides() ? { ...o, twin: true } : o)),
       says: (why, px) => this.says(why, px),
     });
   }
 }
+
+/** The status bar's words for a box drawn on `land`: the floor's height is typed third only where it isn't given. */
+export const drawWords = (land: Landing | null): string => (land?.height.from === 'given' ? TEXT.interior.hands.newRoomOnFloor : TEXT.interior.hands.newRoom);
 
 /** What a drag that draws a box is for: a room, or a platform. */
 export interface BoxDrawn {
@@ -137,8 +140,8 @@ export interface BoxDrawn {
   again(): Landing | null;
   /** How high the box is; under 0 it hangs below what it stands on. */
   readonly highFt: number;
-  /** The status bar's words while it runs. */
-  readonly words: string;
+  /** The status bar's words while it runs, by what it stands on. */
+  words(on: Landing): string;
   /** Let go, large enough. `on`: what it started on. */
   make(box: api.StarterShape, on: Landing): void;
   /** Nothing was drawn, and why. */
@@ -241,7 +244,7 @@ export function drawBox(d: InteriorDeps, from: Px, land: Landing, o: BoxDrawn): 
   number.clear();
   // Another height is another floor under the pointer.
   number.typed((_, field) => last && (field === 2 ? move(last.px, last.mods) : draw(last.px)));
-  ctx.status(o.words);
+  ctx.status(o.words(start));
   return {
     move: (px, mods) => {
       if (!over) move(px, mods);
@@ -251,7 +254,10 @@ export function drawBox(d: InteriorDeps, from: Px, land: Landing, o: BoxDrawn): 
       if (over || !isBehindKey(d, e)) return false;
       goBehind(from);
       const next = o.again();
-      if (next) lay(next);
+      if (next) {
+        lay(next);
+        ctx.status(o.words(next));
+      }
       if (last) move(last.px, last.mods);
       return true;
     },

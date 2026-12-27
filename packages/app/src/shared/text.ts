@@ -6494,7 +6494,9 @@ const BASE = {
         move: (n: number) => (Number(n) === 1 ? 'Move Room' : 'Move Rooms'), turn: (n: number) => (Number(n) === 1 ? 'Turn Room' : 'Turn Rooms'), scale: (n: number) => (Number(n) === 1 ? 'Resize Room' : 'Resize Rooms'), duplicate: (n: number) => (Number(n) === 1 ? 'Duplicate Room' : 'Duplicate Rooms'), linked: (n: number) => (Number(n) === 1 ? 'Duplicate Linked Room' : 'Duplicate Linked Rooms'), takeBack: { bay: 'Delete Bay', raised: 'Delete Raised Floor', platform: 'Delete Platform' }, unlink: (n: number) => (Number(n) === 1 ? 'Unlink Room' : 'Unlink Rooms'), array: 'Array of Rooms', group: 'Group Rooms', ungroup: 'Ungroup Rooms', cutOut: 'Cut Out Room', newRoom: 'New Room',
       },
       /** While a new room is drawn: its width and length stand at the pointer. */
-      newRoom: 'Type width, Tab, length, Tab, height. Ctrl: no snap. Esc: cancel.',
+      newRoom: 'Type width, Tab, length, Tab, floor height. Ctrl: no snap. Esc: cancel.',
+      /** The same on a floor that shows or on a solid hull, where the floor's height is given and has no field. */
+      newRoomOnFloor: 'Type width, Tab, length. Ctrl: no snap. Esc: cancel.',
       /** Ctrl+C with rooms or platforms picked: they have no clipboard. */
       noCopy: 'Copy works on parts only. Duplicate copies rooms and platforms.',
       /** Added while the drag began over a hull that is glass. The name in it is the button's. */

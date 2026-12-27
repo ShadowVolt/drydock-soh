@@ -8,7 +8,7 @@ import type { InteriorDeps, Px } from './deps';
 import type { ActiveDrag, GripSource } from './drag';
 import { INK, Sketchpad } from './draw';
 import { showPointerHint } from './hands/line';
-import { drawBox, NEW_ROOM_FT } from './hands/new-room';
+import { drawBox, drawWords, NEW_ROOM_FT } from './hands/new-room';
 import { LandMarks } from './land-aim';
 import { OutlineTool } from './outline-tool';
 import { hostAt, landOn, makePlatform, type Landing } from './place-tool';
@@ -141,7 +141,7 @@ class PlatformTool implements InteriorTool {
     return drawBox(this.d, from, place.land, {
       again: () => this.placeAt(from)?.land ?? null,
       highFt: -SLAB_FT,
-      words: TEXT.interior.hands.newRoom,
+      words: drawWords,
       make: (box, on) => {
         // The key for the part behind may have led out of the room that it began in.
         const room = hostAt(this.d, from, on.height);
