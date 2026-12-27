@@ -562,6 +562,22 @@ fn who_comes_in_over_the_floor_comes_down_to_the_hull() {
     }
 }
 
+/// Whoever goes level through a round hull, at any height, is in the room all the way to its side: between the space over the floor and what lies along the hull there is no gap.
+#[test]
+fn with_gravity_the_space_in_a_round_hull_is_whole() {
+    let r = 40.0;
+    let s = filled_of(&pill(r, r, 48, 12), 2.35, Some(DOWN), None).unwrap().unwrap_or_else(|why| panic!("{}", refusal(&why, "it")));
+    let skins: Vec<_> = s.shells.iter().map(|x| skin_of_faces(&x.faces).unwrap()).collect();
+    for deg in (0..360).step_by(30).map(|a| (f64::from(a) + 4.0).to_radians()) {
+        for z in (0..50).map(|i| -34.3 + 0.7 * f64::from(i)) {
+            let there: Vec<bool> = (0..200).map(|i| 20.0 + 0.1 * f64::from(i)).map(|far| skins.iter().any(|s| skin_winding(s, &[far * cos(deg), far * sin(deg), z], false).abs() > 0.5)).collect();
+            let Some(last) = there.iter().rposition(|x| *x) else { continue };
+            let gap = there[..last].iter().position(|x| !*x);
+            assert!(gap.is_none(), "in no space {} ft out at {deg}, z {z}", 20.0 + 0.1 * gap.unwrap_or(0) as f64);
+        }
+    }
+}
+
 // ------------------------------------------------------------------ in several pieces
 
 /// Ten platforms in a pill of 60 by 40 m: outlines from the pill's middle, and heights.

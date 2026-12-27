@@ -590,8 +590,10 @@ impl Ground<'_> {
             }
         }
         let edge = ledge.filter(|e| r - e > 0.5)?;
-        let spot = |r: f64, z: f64| { let [x, y] = at(r); ([x, y, z], top(x, y, z)) };
-        Some([spot(-PATCH_OVERLAP_FT, sill - OVER_HULL_FT), spot(edge, sill), spot(r, foot)])
+        let spots = [(-PATCH_OVERLAP_FT, sill - OVER_HULL_FT), (edge, sill), (r, foot)].map(|(r, z)| { let [x, y] = at(r); ([x, y, z], top(x, y, z)) });
+        // Level on top. The side of the space over the ledge goes out as it goes up, and between it and a lid that slants there would be a gap, in which people are in no space.
+        let lid = spots.iter().map(|s| s.1).fold(f64::NEG_INFINITY, f64::max);
+        Some(spots.map(|s| (s.0, lid)))
     }
 }
 
