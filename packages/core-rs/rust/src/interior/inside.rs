@@ -14,8 +14,8 @@ use super::filled::{corner_move, filled, refusal, NoSpace, PERSON_FT};
 use super::fit::fit_of;
 use super::given::RoomRef;
 use super::kept::{Print, PrintKept};
-use super::make::{called, down_is_straight, remake, trims_walked, Remake};
-use super::shape::{long, shells_held, shells_of, walked_record, Shell, Shells};
+use super::make::{called, down_is_straight, remake, Remake};
+use super::shape::{long, shells_held, walked_record, Shell, Shells};
 use super::trim::walked_in_hull;
 use super::slabs::{slab_between, walked_now, Walk, SHARED_FT};
 use super::solid::{Build, Flat, Solid};
@@ -311,13 +311,7 @@ pub(super) fn whole_space(w: &Work, key: &Text, r: &Arc<RoomRecord>, held: Optio
         },
         _ => {}
     }
-    if trims_walked(r) {
-        match walked_in_hull(w, r, shells)? {
-            Ok(l) => shells = l,
-            Err(why) => return Ok(Err(why)),
-        }
-    }
-    Ok(Ok(Shells { shells, notes }))
+    Ok(walked_in_hull(w, r, shells)?.map(|shells| Shells { shells, notes }))
 }
 
 /// Why a hull part gives a room no space, in words. Where people would have room if they were let nearer to the hull, how near.

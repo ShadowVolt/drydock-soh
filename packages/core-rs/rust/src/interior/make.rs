@@ -26,7 +26,7 @@ use super::openings::{cut_openings, openings_of, Opening};
 use super::paths::{keeps_paths, wanted_paths};
 use super::platforms::{PlatformOpts, Reach};
 use super::read::found_rooms;
-use super::room_hull::{at_hull, heal_room_hull_cuts, sync_rooms_hull_cuts, with_at_hull, RoomHull};
+use super::room_hull::{at_hull, heal_room_hull_cuts, hull_inset_of, sync_rooms_hull_cuts, walked_at_hull, with_at_hull, with_hull_inset, RoomHull};
 use super::room_light::ambient_of;
 use super::shape::{ceiling_at, floor_at, listed, long, next_piece_id, outline_fault, pieces_of, shells_of, ball, starter, straight_outline, Shells, Starter};
 use super::sides::{drawn_of, rename_sides, Sides};
@@ -432,16 +432,13 @@ fn distance_to_hull(ft: f64) -> Result<f64, SohError> {
     if ft.is_finite() && ft >= 0.0 { Ok(ft) } else { refuse("the distance to the hull is a length in feet, 0 or more") }
 }
 
-/// The key of a trimmed room's record that says how far people stay from the hull; without it the hull's width does.
-const HULL_INSET: &str = "hullInsetFt";
-
 /// A room whose people stay this far from the hull.
 fn with_inset(mut r: RoomRecord, ft: f64) -> Result<RoomRecord, SohError> {
     let ft = distance_to_hull(ft)?;
     let of = if let Some(Space::Filled { of, .. }) = walked_space(&r) { Some(of.clone()) } else { None };
     match of {
         Some(of) => r.walked = Walked::Space(Box::new(Space::Filled { of, inset_ft: ft })),
-        None if at_hull(&r) == RoomHull::Trim => r.extra = with_key(r.extra.take(), HULL_INSET, Some(Value::Num(ft))),
+        None if at_hull(&r) == RoomHull::Trim => r.extra = with_hull_inset(r.extra.take(), Some(ft)),
         None => return refuse(format!("{} is neither the inside of a hull part nor trimmed to the hull, so it keeps no distance to it", r.name)),
     }
     Ok(r)
@@ -614,7 +611,7 @@ pub(super) fn make_room(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Result
             let marks = marked(o.crew.and_then(|_| crew_marked(None)), SUN_FOLLOWS, o.sunlit.is_none());
             let look = fresh_look(w.design(), o.own_pictures.unwrap_or(true), o.flat_color == Some(true));
             let extra = marked(with_look(marks, &look), CEILING_GLOWS, plain);
-            o.at_hull.map_or(extra.clone(), |h| trimmed(extra, h))
+            o.at_hull.map_or(extra.clone(), |h| with_at_hull(extra, h))
         },
     };
     let start = w.rooms();
@@ -645,19 +642,6 @@ pub(super) fn make_room(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Result
     // A lining stands across the ways out through its hull until they are cut through it.
     remake_beside(w, &start, Remake { rooms: vec![key.clone()], links: covered, ..Remake::default() })?;
     Ok(key)
-}
-
-/// The key of a room's record that says its walked space is trimmed to the hull with its surfaces. One trimmed before that was done has it not, and people walk on through the hull in
-/// it until it is trimmed or fitted again.
-const TRIMS_WALKED: &str = "trimWalked";
-
-pub(super) fn trims_walked(r: &RoomRecord) -> bool {
-    at_hull(r) == RoomHull::Trim && r.extra.as_ref().is_some_and(|x| x.get(TRIMS_WALKED).is_some())
-}
-
-/// What a record holds beside its fields once the room meets the hull so.
-fn trimmed(extra: Extra, h: RoomHull) -> Extra {
-    marked(with_at_hull(extra, h), TRIMS_WALKED, h == RoomHull::Trim)
 }
 
 /// The key of a room's record that says the user chose whether crew use it, so that Drydock doesn't.
@@ -1017,7 +1001,7 @@ impl Op for SetRoom {
             r.extra = marked(r.extra.take(), CEILING_GLOWS, on);
         }
         if let Some(h) = p.at_hull {
-            r.extra = trimmed(r.extra.take(), h);
+            r.extra = with_at_hull(r.extra.take(), h);
         }
         if let Some(ft) = p.inset_ft {
             r = with_inset(r, ft)?;
@@ -1071,8 +1055,7 @@ impl Op for SetRoom {
         r.note = p.note.clone().unwrap_or_else(|| was.note.clone());
         r.belongs = p.belongs.clone().unwrap_or_else(|| was.belongs.clone());
         // What no part is made from.
-        let kept = |x: &RoomRecord, k: &str| x.extra.as_ref().and_then(|e| e.get(k)).cloned();
-        let space_same = r.walked == was.walked && [TRIMS_WALKED, HULL_INSET].iter().all(|k| kept(&r, k) == kept(&was, k));
+        let space_same = r.walked == was.walked && walked_at_hull(&r) == walked_at_hull(&was) && hull_inset_of(&r) == hull_inset_of(&was);
         let parts_same = space_same && r.surfaces == was.surfaces && look_in(&r.extra) == look_in(&was.extra) && ceiling_glows(&r) == ceiling_glows(&was) && at_hull(&r) == at_hull(&was) && r.light == was.light && r.gravity == was.gravity && r.access == was.access && r.sight == was.sight && r.crawl == was.crawl && (r.crew == was.crew || !r.crawl);
         let gravity = r.gravity != was.gravity;
         let crew_left = was.crew && !r.crew;
@@ -1341,7 +1324,7 @@ pub fn refit_walked<'a>(before: &State, room: &RoomRef) -> Result<Made<'a>, SohE
         w.note(format!("{} is all of the inside of {} now, and goes with it.", r.name, called(&w, id)));
     } else {
         if at_hull(&r) == RoomHull::Trim {
-            w.set_room(&key, RoomRecord { extra: trimmed(r.extra.clone(), RoomHull::Trim), ..(*r).clone() });
+            w.set_room(&key, RoomRecord { extra: with_at_hull(r.extra.clone(), RoomHull::Trim), ..(*r).clone() });
         }
         check_space_there(&w, &key)?;
     }
