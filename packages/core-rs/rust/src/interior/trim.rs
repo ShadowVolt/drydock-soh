@@ -5,12 +5,14 @@
 //! **Of each hull part only what lies round the room is taken** (`Solid::clip`), with the holes Drydock keeps in it closed. What is left of several is made one before it is moved in, or
 //! people would stop where one part goes over into the next. The whole of a large hull would take long, and some corner of it far away might not move in soundly.
 //!
+//! **With gravity** people stand on a hull that is no steeper than a floor, and over a side of it that leans outward nobody is (filled.rs `held_upright`).
+//!
 //! **A room trimmed before this was there** has a walked space that goes on past the hull, and stays as it is until somebody trims it again or sets its distance (`walked_at_hull`).
 
 use super::costs::{hull_inset_ft, WALKED_FACES};
 use super::cuts::whole_kept;
 use super::extent::{grown, meets, part_bounds, room_bounds};
-use super::filled::moved_in;
+use super::filled::{down_of, held_upright, is_floor, moved_in};
 use super::kept::{MeshKept, Print, PrintKept};
 use super::make::{remake_beside, Remake};
 use super::room_hull::{hull_inset_of, walked_at_hull};
@@ -70,7 +72,9 @@ pub(super) fn walked_in_hull(w: &Work, r: &RoomRecord, shells: Vec<Shell>) -> Re
         return Ok(Ok(shells));
     }
     let Some(hull) = around(w, r, &shells)? else { return Ok(Ok(shells)) };
+    let down = down_of(r);
     let mut print = Print::new();
+    print.near(&down.unwrap_or_default());
     for (m, ft) in &hull.parts {
         print.put(*ft);
         m.shape.pos.view().iter().for_each(|p| print.near(p));
@@ -79,7 +83,7 @@ pub(super) fn walked_in_hull(w: &Work, r: &RoomRecord, shells: Vec<Shell>) -> Re
         print.put(-1.0);
         s.faces.shape.pos.view().iter().for_each(|p| print.near(p));
     }
-    let done = TRIMMED.get_or(print.0, || Ok(Arc::new(trimmed(&shells, &hull)?)))?;
+    let done = TRIMMED.get_or(print.0, || Ok(Arc::new(trimmed(&shells, &hull, down.as_ref())?)))?;
     Ok(match &*done {
         Err(why) => Err(reason(why, r)),
         Ok(left) => Ok(shells
@@ -138,7 +142,7 @@ fn clipped(mut s: Solid, to: &Bounds) -> Result<Solid, SohError> {
     Ok(s)
 }
 
-fn trimmed(shells: &[Shell], hull: &Around) -> Result<Trimmed, SohError> {
+fn trimmed(shells: &[Shell], hull: &Around, down: Option<&Vec3>) -> Result<Trimmed, SohError> {
     let Some(whole) = united(&hull.parts.iter().map(|p| p.0.clone()).collect::<Vec<_>>())? else { return Ok(Err(Why::Shape)) };
     // By the way a side faces, which is all that is known of it once the parts are one: of two parts the larger distance.
     let mut sides: Vec<(Vec3, f64)> = vec![];
@@ -152,9 +156,12 @@ fn trimmed(shells: &[Shell], hull: &Around) -> Result<Trimmed, SohError> {
     }
     let least = hull.parts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
     let inset = |f: &Flat| sides.iter().filter(|s| dot(&s.0, &f.n) > 1.0 - 1e-6).map(|s| s.1).fold(least, f64::max);
+    let floor = |f: &Flat| down.is_some_and(|d| is_floor(&f.n, d));
     let mut why = Why::Shape;
-    for by in TRIES {
-        match cut(shells, &whole, &|f| by * inset(f))? {
+    // People stand on the hull itself, and as far over it as they stay from its walls only where no sound shape comes of that.
+    let ways = if sides.iter().any(|s| down.is_some_and(|d| is_floor(&s.0, d))) { &[true, false][..] } else { &[false] };
+    for (on_it, by) in ways.iter().flat_map(|w| TRIES.map(|by| (*w, by))) {
+        match cut(shells, &whole, down, &|f| if on_it && floor(f) { 0.0 } else { by * inset(f) })? {
             Ok(l) => return Ok(Ok(l)),
             Err(x) => why = x,
         }
@@ -167,16 +174,16 @@ fn trimmed(shells: &[Shell], hull: &Around) -> Result<Trimmed, SohError> {
         let (mut some, mut none) = (0.0, 1.0);
         for _ in 0..4 {
             let share = (some + none) / 2.0;
-            if cut(shells, &whole, &|f| share * inset(f))?.is_ok() { some = share } else { none = share }
+            if cut(shells, &whole, down, &|f| share * inset(f))?.is_ok() { some = share } else { none = share }
         }
         let most = hull.parts.iter().map(|p| p.1).fold(0.0, f64::max);
-        why = Why::NoRoom((some > 0.0 || cut(shells, &whole, &|_| 0.0)?.is_ok()).then_some(some * most));
+        why = Why::NoRoom((some > 0.0 || cut(shells, &whole, down, &|_| 0.0)?.is_ok()).then_some(some * most));
     }
     Ok(Err(why))
 }
 
-/// What of each shell lies in the hull moved in.
-fn cut(shells: &[Shell], hull: &[Arc<Mesh>], inset: &dyn Fn(&Flat) -> f64) -> Result<Trimmed, SohError> {
+/// What of each shell lies in the hull moved in, and with gravity over its floors.
+fn cut(shells: &[Shell], hull: &[Arc<Mesh>], down: Option<&Vec3>, inset: &dyn Fn(&Flat) -> f64) -> Result<Trimmed, SohError> {
     let mut inner = vec![];
     for b in hull {
         let narrow = is_narrow(b);
@@ -196,7 +203,13 @@ fn cut(shells: &[Shell], hull: &[Arc<Mesh>], inset: &dyn Fn(&Flat) -> f64) -> Re
         let mut left = vec![];
         for b in &inner {
             let Some(l) = common(&s.faces, b)? else { return Ok(Err(Why::Shape)) };
-            left.extend(l.into_iter().filter(|m| !is_narrow(m)));
+            for m in l.into_iter().filter(|m| !is_narrow(m)) {
+                match down {
+                    // What the hull cut nothing off is as it was drawn.
+                    Some(d) if !Arc::ptr_eq(&m, &s.faces) => left.extend(held_upright(&m, d)?),
+                    _ => left.push(m),
+                }
+            }
         }
         left.sort_by(|a, b| signed_volume(b).total_cmp(&signed_volume(a)));
         if let Some(n) = left.iter().map(|m| m.faces() as usize).find(|n| *n as f64 > WALKED_FACES.note) {

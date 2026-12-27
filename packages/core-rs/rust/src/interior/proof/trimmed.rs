@@ -2,19 +2,23 @@
 //! Rooms trimmed to the hull (trim.rs): the walked space stops where the hull does, follows it, and a hull too fine to cut by is refused with nothing changed.
 
 use super::empty_ship;
+use super::far_doors::{orders, stopped};
 use super::kit::{also, at, holding, made, room, rooms, says};
 use super::room_edits::is_sound;
 use crate::companion::room_look::with_key;
 use crate::companion::{Companion, OwnedJob, RoomRecord, RoomsEntry, Text};
 use crate::format::part_types::HULL;
+use crate::geometry::movement::height_above_floor;
 use crate::geometry::rasterise::{mesh_tris, tri_normal};
+use crate::geometry::state::flight_state;
 use crate::interior::costs::{hull_inset_ft, HULL_INSET_FT};
 use crate::interior::edges::room_edges;
 use crate::interior::room_hull::{hull_inset_of, walked_at_hull};
+use crate::js::jsmath::{cos, sin};
 use crate::model::change::Who;
 use crate::model::document::DesignDocument;
 use crate::model::edit::{Command, Cx, State};
-use crate::vec3::{dot, sub, Vec3};
+use crate::vec3::{distance, dot, sub, Vec3};
 use std::sync::Arc;
 
 const TRIM: &str = r#"{"op":"setRoom","args":["$Hold",{"atHull":"trim"}]}"#;
@@ -81,6 +85,54 @@ fn a_round_hull_too() {
     let s = also(&ship(&[ball], &made("box", "Hold", [34.0, 34.0, 20.0], &at([0.0, 0.0, -10.0]))), TRIM);
     stops_at("a ball", &s, HULL_INSET_FT);
     is_sound("a ball", &s);
+}
+
+/// The hull's sides lean outward from the floor: a ball's, and those of two hulls that cross and so turn inward where they meet. Whoever goes at them is stopped over the floor, and not
+/// carried up them, whichever of the room's spaces the game asks first.
+#[test]
+fn nobody_is_carried_up_the_hull() {
+    let ball = r#"{"shape":"sphere","args":[[0,0,0],20,12,6]}"#;
+    // 16 ft wide at the bottom and 36 at the top, one along x and one along y.
+    let crossing = [r#"{"shape":"extrude","args":[[[-8,-10],[8,-10],[18,10],[-18,10]],-30,30,"x"]}"#, r#"{"shape":"extrude","args":[[[-10,-8],[-10,8],[10,18],[10,-18]],-30,30,"y"]}"#];
+    for (what, hulls, wide, least) in [("a ball", &[ball][..], 34.0, 13.0), ("two that cross", &crossing[..], 50.0, 5.0)] {
+        let s = also(&ship(hulls, &made("box", "Hold", [wide, wide, 18.0], &at([0.0, 0.0, -9.0]))), TRIM);
+        for d in orders(s.design()) {
+            for deg in (0..360).step_by(15).map(|x| f64::from(x) + 2.0) {
+                let (x, y) = (cos(deg.to_radians()), sin(deg.to_radians()));
+                let place = |far: f64| [far * x, far * y, -6.0];
+                let end = stopped(&d, &place(0.0), &place(32.0), 0.02, flight_state()).unwrap_or_else(|| panic!("{what}: out through the hull at {deg} degrees"));
+                let far = distance(&end, &place(0.0));
+                assert!(far > least, "{what}: stopped {far} ft out at {deg} degrees");
+                for i in 0..50 {
+                    let p = place((far - 0.05) * f64::from(i) / 49.0);
+                    let up = height_above_floor(&d, &p, flight_state(), None).unwrap();
+                    assert!((up - 3.0).abs() < 0.05, "{what}: {up} ft over a floor at {p:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Near the bottom of a hull people stand on the room's floor, or on the hull where that is higher, and not over it by as much as they stay from its walls.
+#[test]
+fn people_stand_on_the_hulls_bottom() {
+    let up = |s: &State, y: f64, z: f64| height_above_floor(s.design(), &[2.0, y, z], flight_state(), None).unwrap();
+    let flat = also(&ship(&[r#"{"shape":"box","args":[[-20,-10,-0.5],[20,10,20]]}"#], &hold()), TRIM);
+    assert!((up(&flat, 3.0, 3.0) - 3.0).abs() < 1e-6, "{}", up(&flat, 3.0, 3.0));
+    stops_at_walls(&flat);
+    // The bottom rises by 1 in 5 to both sides, from 6 ft under to 2.
+    let keel = r#"{"shape":"extrude","args":[[[0,-6],[20,-2],[20,16],[-20,16],[-20,-2]],-20,20,"x"]}"#;
+    let s = also(&ship(&[keel], &made("box", "Hold", [30.0, 36.0, 14.0], &at([0.0, 0.0, -5.5]))), TRIM);
+    for (y, floor) in [(0.5, -5.5), (5.0, -5.0), (10.0, -4.0), (-12.0, -3.6)] {
+        assert!((up(&s, y, floor + 3.0) - 3.0).abs() < 1e-3, "{} at y {y}", up(&s, y, floor + 3.0));
+    }
+}
+
+/// 1 ft from the sides of a hull 20 ft wide.
+#[track_caller]
+fn stops_at_walls(s: &State) {
+    let far = walked(s).iter().map(|p| p[1].abs()).fold(0.0, f64::max);
+    assert!(far <= 9.0 + 1e-6, "{far}");
 }
 
 #[test]

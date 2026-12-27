@@ -331,6 +331,29 @@ fn with_gravity_the_box_stands_on_the_hull() {
     assert!(b.min[2].abs() < 1e-9 && (b.max[2] - 12.0 + inset).abs() < 1e-3 && (b.min[0] - inset).abs() < 1e-3, "{b:?}");
 }
 
+/// A hull with a flat bottom whose two long sides lean outward: whoever runs at one is stopped over the floor, and not carried up it. Out of reach the space goes out to the hull.
+#[test]
+fn with_gravity_nobody_is_carried_up_a_leaning_side() {
+    let lies = raised(&[[-8.0, -10.0], [8.0, -10.0], [18.0, 10.0], [-18.0, 10.0]], -25.0, 25.0);
+    let m = transform_faces(&lies, &[0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]).unwrap();
+    let s = space(&m, Some(DOWN), None);
+    assert_eq!(s.way, Way::Faces);
+    let all: Vec<(Arc<Mesh>, bool)> = s.shells.into_iter().map(|s| (s.faces, true)).collect();
+    for l in orders(&all) {
+        let d = ship(&m, &l, &[]);
+        for side in [-1.0, 1.0] {
+            let end = stopped(&d, &[0.3, 0.0, -7.0], &[4.3, 17.0 * side, -7.0]).expect("the hull is there");
+            assert!((6.5..7.0).contains(&end[1].abs()), "stopped at {end:?}");
+            for i in 0..=100 {
+                let p = lerp(&[0.3, 0.0, -7.0], &end, f64::from(i) / 100.0);
+                let up = height_above_floor(&d, &p, flight_state(), None).unwrap();
+                assert!((up - 3.0).abs() < 1e-3, "{up} ft over a floor at {p:?}");
+            }
+        }
+    }
+    assert!(all.iter().any(|x| is_inside_stored_faces(&x.0, &[0.0, 13.0, 5.0])), "for a platform up there");
+}
+
 #[test]
 fn with_gravity_a_ball_has_the_fits_floor_and_goes_up_to_the_hull() {
     let r = 40.0;
