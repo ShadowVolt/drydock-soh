@@ -1077,6 +1077,33 @@ fn a_mouth_is_the_rooms_again_when_its_platform_goes() {
     }
 }
 
+/// A room, its platforms with a stair between them, and the hallway onto one of them go in any order, the platforms with their room; each is one step back.
+#[test]
+fn they_go_in_any_order() {
+    let way = r#"{"op":"addCorridor","args":[{"run":{"start":[30,0,15.2],"legs":[{"id":"l1","to":[70,0,15.2]}],"closed":false,"width":8,"height":9},"name":"Way"}]}"#;
+    let bare = aboard(&[floating("box", "Hall", [60.0, 60.0, 40.0]), way.to_owned()]);
+    let low = also(&bare, &Deck::new("Low", "Hall", at([24.0, 0.0, 15.2]), rect(12.0, 8.0)).edit(r##","joint":"#0""##));
+    let high = Deck::new("High", "Hall", at([4.0, 0.0, 20.2]), rect(12.0, 8.0)).put_in(&low);
+    let s = also(&high, r#"{"op":"addSteps","args":[{"kind":"stairs","from":{"room":"$Low","at":[18,0,15.2]},"to":{"room":"$High","at":[10,0,20.2]},"width":4}]}"#);
+    assert_eq!((links(&s).len(), super::kit::gaps(&s)), (2, vec![None, None]));
+    let names = ["Way", "Hall", "Low", "High"];
+    for order in (0..256_usize).map(|n| [n & 3, n >> 2 & 3, n >> 4 & 3, n >> 6]).filter(|o| (0..4).all(|k| o.contains(&k))) {
+        let mut d = doc(&s);
+        for name in order.map(|k| names[k]) {
+            // A platform went with its room.
+            if !rooms(d.state()).rooms.values().any(|r| r.name == *name) {
+                continue;
+            }
+            let was = bytes(d.state()).unwrap();
+            step(&mut d, &format!(r#"{{"op":"removeRoom","args":["${name}"]}}"#));
+            assert!(d.undo().is_some() && bytes(d.state()).unwrap() == was, "{order:?}, {name}: undone, the ship isn't what it was");
+            assert!(d.redo().is_some());
+        }
+        let left = rooms(d.state());
+        assert!(left.rooms.is_empty() && left.links.is_empty(), "{order:?}: {:?}", left.links.iter().map(|x| x.0.clone()).collect::<Vec<_>>());
+    }
+}
+
 /// Where the only joint of a ship is along x.
 fn links_x(s: &State) -> f64 {
     super::kit::ends(s, &links(s)[0])[0][3]

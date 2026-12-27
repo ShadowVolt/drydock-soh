@@ -1632,6 +1632,8 @@ pub(crate) fn remake_beside(w: &mut Work, start: &RoomsEntry, mut what: Remake) 
     what.quiet = what.rooms[of..].to_vec();
     // One the edit took away counted for where it stood.
     what.rooms.retain(|k| w.rooms().rooms.get(k).is_some());
+    // And a joint that lost its room on one side may have gone with the one on its other side since.
+    what.links.retain(|k| w.rooms().links.get(k).is_some());
     remake(w, &what)
 }
 
