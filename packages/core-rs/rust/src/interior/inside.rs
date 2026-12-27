@@ -22,6 +22,7 @@ use super::platforms::{check_host, cut_by, host_of, place_of, platform_of, platf
 use super::shape::{long, pieces_of, shells_held, walked_record, Shell, Shells};
 use super::split::bodies;
 use super::steps::{flight_hole, flights_in};
+use super::theirs::users_walked;
 use super::trim::walked_in_hull;
 use super::slabs::{slab_between, walked_now, Walk, SHARED_FT};
 use super::solid::{Build, Flat, Solid};
@@ -79,6 +80,9 @@ impl Op for KeepInside {
             outer = outer.map(|o| host_of(&e, &o).unwrap_or(o));
             let Some(o) = &outer else { return refuse(format!("{} is a platform, and a platform stands in a room", w.room(&inner)?.name)) };
             check_host(&*w.room(o)?)?;
+            if !users_walked(&w, o)?.is_empty() {
+                return refuse(format!("where people walk in {} is a part of your own, and a platform has to be cut out of it. Let Drydock keep that part first, by Reset Manual Edit", w.room(o)?.name));
+            }
         }
         let round: Vec<Text> = e.rooms.iter().filter(|(_, r)| r.inside.contains(&inner)).map(|(k, _)| k.clone()).collect();
         // One cut out before its open sides met the other room has them cut again.

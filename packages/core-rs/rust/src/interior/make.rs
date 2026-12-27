@@ -25,7 +25,7 @@ use super::moves::{down_by, piece_by};
 use super::twins::make_twins;
 use super::openings::{cut_openings, openings_of, Opening};
 use super::paths::{keeps_paths, wanted_paths};
-use super::platforms::{check_host, check_outline, check_place, has_floor, host_of, openings_under, platform_of, platforms_in, rooms_again, settle, slab, under, with_platform, Platform, PlatformOpts, Reach, LIGHT_FOLLOWS};
+use super::platforms::{check_host, check_outline, check_place, has_floor, host_of, is_out_of_room, light_follows, openings_under, platform_of, platforms_in, rooms_again, settle, slab, under, with_platform, Platform, PlatformOpts, Reach, LIGHT_FOLLOWS};
 use super::read::found_rooms;
 use super::room_hull::{at_hull, heal_room_hull_cuts, hull_inset_of, sync_rooms_hull_cuts, walked_at_hull, with_at_hull, with_hull_inset, RoomHull};
 use super::room_light::ambient_of;
@@ -661,6 +661,10 @@ fn make_platform(w: &mut Work, shape: &RoomShape, o: &RoomOpts, p: &PlatformOpts
         let [x, y, z] = [frame[3], frame[7], frame[11]];
         return refuse(format!("{} has no floor from wall to wall at ({x:.1}, {y:.1}, {z:.1}) ft. Give a place inside the room", h.name));
     }
+    let theirs = !users_walked(w, &host)?.is_empty();
+    if theirs {
+        check_their_walk(w, &h, p.walked_too == Some(true))?;
+    }
     let like = h.light.first();
     let opts = RoomOpts {
         name: Some(o.name.clone().unwrap_or_else(|| Text::from("Platform"))),
@@ -671,6 +675,10 @@ fn make_platform(w: &mut Work, shape: &RoomShape, o: &RoomOpts, p: &PlatformOpts
         ..o.clone()
     };
     w.made_once(|w| {
+        if theirs {
+            walked_back(w, &host)?;
+        }
+        let h = w.room(&host)?;
         let key = make_room(w, &RoomShape::Space(SpaceShape { seen, walked: None, frame: Some(frame) }), &opts)?;
         let r = w.room(&key)?;
         let mark = Platform { reach: p.gravity_height.unwrap_or(Reach::JumpOut), whole };
@@ -693,6 +701,19 @@ fn make_platform(w: &mut Work, shape: &RoomShape, o: &RoomOpts, p: &PlatformOpts
         remake(w, &Remake { rooms: vec![key.clone(), host.clone()], links, ..Remake::default() })?;
         Ok(key)
     })
+}
+
+/// Refuses a platform in a room where people walk by parts of the user's, unless they said `yes` to have Drydock make those again: a platform is cut out of where people can be in its room, and a part of the
+/// user's is never cut without being asked for (theirs.rs). Uncut the two would lie in one place, and the game picks one by chance. Where the parts are another shape than the room, they would come out as another
+/// space than people have now, so the room has to be made to fit them first.
+pub(super) fn check_their_walk(w: &Work, h: &Arc<RoomRecord>, yes: bool) -> Result<(), SohError> {
+    if !outgrown_walked(w.design(), h)?.is_empty() {
+        return refuse(format!("where people walk in {} is a part of your own, and it has another shape than the room, so no platform can be cut out of it. Use Fit Room to Walkable Space on {} first", h.name, h.name));
+    }
+    if !yes {
+        return refuse(format!("where people walk in {} is a part of your own, and a platform has to be cut out of it. With walkedToo Drydock makes that part again in the same shape, with the platform cut out", h.name));
+    }
+    Ok(())
 }
 
 /// The key of a room's record that says the user chose whether crew use it, so that Drydock doesn't.
@@ -741,11 +762,11 @@ pub(super) fn sun_follows(r: &RoomRecord) -> bool {
 /// Dim room's fixes made have a light of their own.
 fn follow_sun(w: &mut Work, key: &Text, quiet: bool) -> Result<(), SohError> {
     let r = w.room(key)?;
-    if !sun_follows(&r) {
+    if !sun_follows(&r) && !light_follows(&r) {
         return Ok(());
     }
     let e = w.rooms();
-    // A platform has the sun of its room.
+    // A platform has the sun of its room, and always while it has its light.
     let host = host_of(&e, key);
     let of = host.as_ref().unwrap_or(key);
     let out = |l: &RoomLink| l.kind == RoomLinkKind::Window && !l.planned && l.gap.is_none() && rooms_of(l).contains(of) && l.ends.iter().any(|x| matches!(x, LinkEnd::Outside { .. }));
@@ -1105,7 +1126,8 @@ impl Op for SetRoom {
                 r.extra = marked(r.extra.take(), SUN_FOLLOWS, false);
             }
             // And so does their word on a platform's light, which was its room's till then.
-            if r.light.first().map(|l| l.light) != was.light.first().map(|l| l.light) {
+            let first = |r: &RoomRecord| r.light.first().map(|l| (l.light, l.sunlit));
+            if first(&r) != first(&was) {
                 r.extra = marked(r.extra.take(), LIGHT_FOLLOWS, false);
             }
             for x in r.light.iter_mut() {
@@ -1772,9 +1794,13 @@ fn remake_space(w: &mut Work, key: &Text, held: Option<f64>, bring_back: &[Strin
     wanted.extend(surfaces);
     let kept = w.rebuild_jobs(key, &jobs, &wanted, bring_back)?;
     super::body_room::light_by_curves(w, key)?;
+    // A platform that was made there, or moved, is told each time.
+    let made_out = !quiet && was.is_none() && is_out_of_room(w, key)?;
     // Rooms within it that fill it are walked in themselves, and the notes say so.
-    if was.is_some() && r.walked != Walked::Nowhere && r.inside.is_empty() && walked_box(w, key)?.is_none() {
-        if host_of(&w.rooms(), key).is_some() {
+    if (was.is_some() || made_out) && r.walked != Walked::Nowhere && r.inside.is_empty() && walked_box(w, key)?.is_none() {
+        if is_out_of_room(w, key)? {
+            w.note(format!("{} is outside its room, so nobody can stand on it. Move it into the room.", r.name));
+        } else if host_of(&w.rooms(), key).is_some() {
             w.note(format!("{} lies outside the walkable space of its room now, so nobody can stand on it.", r.name));
         } else if matches!(r.seen, Space::Body(_)) {
             w.note(format!("{} has too little headroom or space in its new shape to fit a walkable space (low-headroom). Raise the ceiling, widen the room, or set Walkable to Separate shape.", r.name));
@@ -2005,6 +2031,10 @@ pub(super) fn surfaces_wanted(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Resu
 
 fn surfaces_wanted_with_notes(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Result<(Vec<WantedPart>, Vec<String>), SohError> {
     let platform = host_of(&w.rooms(), key).is_some();
+    // Nor the light of its own that it may have: nobody is in it, and a part outside of the hull is refused by the game.
+    if platform && is_out_of_room(w, key)? {
+        return Ok((vec![], vec![]));
+    }
     let mut plain = if platform { slab(w, key, r)? } else { plain_surfaces(r)? };
     let bare = Surfaces { of: JsMap::new(), ..plain.clone() };
     let mut notes = vec![];
@@ -2047,7 +2077,8 @@ fn surfaces_wanted_with_notes(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Resu
     // "wall p1.3" is of piece p1.
     let piece = |k: &str| k.split(' ').nth(1).and_then(|k| k.split('.').next()).unwrap_or("").to_owned();
     let area_of = |k: &str| r.light.iter().skip(1).position(|l| l.pieces.iter().flatten().any(|p| *p == *piece(k).as_str())).map_or(0, |i| i + 1);
-    let shared = r.light.len() > 1 || r.light.iter().any(|l| w.rooms().rooms.iter().any(|(k, o)| k != key && o.light.iter().any(|x| x.group == l.group)));
+    // A platform in its room's light carries none.
+    let shared = r.light.len() > 1 || light_follows(r) || r.light.iter().any(|l| w.rooms().rooms.iter().any(|(k, o)| k != key && !light_follows(o) && o.light.iter().any(|x| x.group == l.group)));
     let mut out = vec![];
     // The areas with no surface left whose part has faces of the user's: it stays, and carries the light.
     let kept: Vec<String> = if (0..r.light.len()).any(|i| r.parts.iter().any(|p| p.job == OwnedJob::Surfaces && p.key == *format!("a{}", i + 1).as_str()) && !plain.of.keys().any(|k| area_of(k) == i)) {
@@ -2070,12 +2101,18 @@ fn surfaces_wanted_with_notes(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Resu
             (true, false) if bare.faces.faces() == 1 => (format!("light a{}", i + 1), bare.faces.clone(), None),
             (true, false) => (format!("light a{}", i + 1), plain_surfaces(&Arc::new(RoomRecord { surfaces: NO_SURFACES, ..(**r).clone() }))?.faces, None),
         };
-        out.push(WantedPart { job: if surfaces.is_some() { OwnedJob::Surfaces } else { OwnedJob::Light }, key, ty: ROOM, faces: Some(faces), ends: None, facing: None, group: l.group.to_string(), settings: light_settings(l), surfaces });
+        let (ty, settings) = seen_as(r, i);
+        out.push(WantedPart { job: if surfaces.is_some() { OwnedJob::Surfaces } else { OwnedJob::Light }, key, ty, faces: Some(faces), ends: None, facing: None, group: l.group.to_string(), settings, surfaces });
     }
     if shared {
         out.extend(light_carriers(w.design(), w.companion(), key)?);
     }
     Ok((out, notes))
+}
+
+/// The kind and the settings of the part that shows the surfaces of a room's light area `i`: a Room part, which lights its group, or a Mesh in the group of another one's (platforms.rs, "Its light").
+pub(super) fn seen_as(r: &RoomRecord, i: usize) -> (u8, JsMap<String, SettingValue>) {
+    if i == 0 && light_follows(r) { (MESH, JsMap::new()) } else { (ROOM, r.light.get(i).map_or_else(JsMap::new, light_settings)) }
 }
 
 /// The openings onto a room's platforms, in the room's frame: they are in its walls.

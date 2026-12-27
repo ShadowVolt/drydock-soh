@@ -47,6 +47,11 @@ export interface PlatformOptions {
   readonly whole?: boolean;
   /** A joint of its room, by its key, that opens onto the platform from then on. */
   readonly joint?: string;
+  /**
+   * Where people walk in its room by parts that were made outside Drydock, or changed by hand, those are made again in the same shape with the platform cut out of them, and the answer says so. Left
+   * out, the platform is refused there. Only with the user's yes.
+   */
+  readonly walkedToo?: boolean;
 }
 /** What a new room has besides its shape. */
 export interface MakeRoomOptions {

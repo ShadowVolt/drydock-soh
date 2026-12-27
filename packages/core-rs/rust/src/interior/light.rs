@@ -5,6 +5,7 @@
 use super::costs::PATCH_OVERLAP_FT;
 use super::extent::{refuse, walked_space};
 use super::gravity::Together;
+use super::platforms::light_follows;
 use super::shape::{floor_at, pieces_of, straight_outline, Shell, MIDDLE_FT, ROUND_WALL_FT};
 use super::solid::{Build, Solid};
 use super::surfaces::plain_surfaces;
@@ -483,7 +484,8 @@ pub fn light_carriers(d: &Arc<Design>, c: &Arc<Companion>, key: &Text) -> Result
     let ours: HashSet<_> = e.rooms.iter().flat_map(|(_, r)| r.parts.iter()).filter(|p| p.job == OwnedJob::Light).filter_map(|p| p.part).collect();
     let mut out = vec![];
     for (i, l) in r.light.iter().enumerate() {
-        if has_surfaces(r, l) {
+        // A platform in its room's light has it by that one's part.
+        if has_surfaces(r, l) || i == 0 && light_follows(r) {
             continue;
         }
         if let Some(f) = l.fix.as_ref().filter(|f| f.kind == LightFixKind::Window) {
@@ -492,7 +494,7 @@ pub fn light_carriers(d: &Arc<Design>, c: &Arc<Companion>, key: &Text) -> Result
         }
         let mut before = r.light[..i].iter().any(|o| o.group == l.group);
         let mut mine = false;
-        for (k, o) in e.rooms.iter() {
+        for (k, o) in e.rooms.iter().filter(|(_, o)| !light_follows(o)) {
             mine = mine || k == key;
             // A room with walls carries it; else the first room that has the group.
             before = before || o.light.iter().any(|x| x.group == l.group && (has_surfaces(o, x) || !mine));
