@@ -738,6 +738,37 @@ fn two_in_one_place_are_refused_by_name() {
     }
 }
 
+/// One that touches no wall of its room is a hollow in the room's space, and stays one when that is divided: by a second area of gravity or of light, or between the patches of a down that turns.
+#[test]
+fn free_in_a_room_that_is_divided() {
+    const HERE: &str = r#"{"mode":"none","down":{"kind":"flat","dir":[0,0,-1]},"middle":"nobody","pieces":null}"#;
+    let k = deck();
+    let pieces = [super::rooms::rect("p1", [-30.0, -30.0, 30.0, 30.0], 0.0, 40.0), super::rooms::rect("p2", [30.0, -30.0, 50.0, 30.0], 0.0, 40.0)];
+    let long = also(&aboard(&[super::rooms::room("Hall", &format!("{:?}", at([0.0; 3])), &pieces)]), &format!(r#"{{"op":"setRoom","args":["$Hall",{{"gravity":[{HERE}]}}]}}"#));
+    let gravity = format!(r#"{{"op":"setRoom","args":["$Hall",{{"gravity":[{HERE},{{"mode":"on","down":{{"kind":"floor"}},"middle":"nobody","pieces":["p2"]}}]}}]}}"#);
+    let light = r#"{"op":"setRoom","args":["$Hall",{"light":[{"group":"Hall","light":"Bright","sunlit":false,"pieces":null},{"group":"Hall 2","light":"Dim","sunlit":false,"pieces":["p2"]}]}]}"#;
+    let side = also(&hall(), &made("box", "Side", [20.0, 60.0, 40.0], &at([40.0, 0.0, 0.0])));
+    for (what, s) in [
+        ("an area with gravity", also(&k.put_in(&long), &gravity)),
+        ("put into a room that has one", k.put_in(&also(&long, &gravity))),
+        ("an area of light", also(&k.put_in(&long), light)),
+        ("joined with a room that has gravity", also(&k.put_in(&side), r#"{"op":"mergeRooms","args":[["$Hall","$Side"]]}"#)),
+    ] {
+        println!("{what}");
+        assert!(room(&s, "Hall").parts.iter().filter(|p| p.job == OwnedJob::Walked).count() > 1, "{what}: the hall isn't divided");
+        assert_eq!(problems(&s).into_iter().filter(|id| id == "rooms-overlap").count(), 0, "{what}");
+        is_a_platform(&s, &k, &[0.5]);
+    }
+    // Smaller than one patch of a room whose floor goes all round.
+    let round = r#"[{"mode":"on","down":{"kind":"line","at":[0,0,30],"along":[0,1,0],"to":"out"},"middle":"weightless","pieces":null}]"#;
+    let drum = aboard(&[floating("box", "Drum", [60.0; 3]).replace(FLOATS, round)]);
+    let s = Deck::new("Shelf", "Drum", at([-3.5, 0.0, 3.0]), rect(3.0, 6.0)).put_in(&drum);
+    for p in [[-3.5, 0.0, 4.0], [-4.6, 2.5, 6.5], [-2.4, -2.5, 3.5]] {
+        assert_eq!(holding(&s, &p), ["Shelf"], "over it at {p:?}");
+    }
+    assert_eq!(problems(&s).into_iter().filter(|id| id == "rooms-overlap").count(), 0);
+}
+
 // ------------------------------------------------------------------ moved, deleted, undone
 
 #[test]
