@@ -21,6 +21,7 @@
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
 use crate::build::cdt::{refine, Fatten};
+use crate::build::fresh_look::hides_uvs;
 use crate::build::hull::arrange::{adjacency, arrange, ekey, Arranged, EdgeKey, Piece, PieceOn};
 use crate::build::hull::bevel::cut::orient2;
 use crate::build::hull::contacts::{contacts_or_near_miss, edges_of, metric, other, taken_first, ContactError, Contacts, NearMiss, PointKey, WedgeRelation, WALL_FT};
@@ -36,6 +37,7 @@ use crate::build::shapes::MIN_EDGE_FT;
 use crate::checks::diagnostics_shape::is_sliver;
 use crate::checks::report::box_of_faces;
 use crate::format::errors::SohError;
+use crate::format::geometry::decode_face_attr;
 use crate::format::units::FEET_PER_METER;
 use crate::geometry::normals::{fallback_min_dot, Welder};
 use crate::geometry::relight::behind_dot;
@@ -1229,12 +1231,17 @@ fn inner_points(c: &Contacts, uses: [&EdgeUses; 2], numbers: &[Vec<u32>; 2], id:
     out.into_iter().filter_map(|(g, bends)| Some((g, bends?))).collect()
 }
 
+fn same_uv(a: &Corner, b: &Corner) -> bool {
+    (0..2).all(|d| (a.uv[d] - b.uv[d]).abs() <= HIDDEN_UV)
+}
+
 /// An edge inside a side of a solid (`number`: each stored face's side). None for an edge between two sides, and for one the texture or the
-/// paint breaks at: a point on that is seen.
+/// paint breaks at: a point on that is seen. The UVs of a side in one flat color aren't, and a form that was made again a few times has them broken all over.
 fn diagonal(m: &HullMesh, uses: &EdgeUses, number: &[u32], e: EdgeKey) -> Option<Bend> {
     let [(i, k), (j, l)] = two_at(m, e, uses.get(&e)?)?;
     let (t, u) = (&m.tris[i as usize], &m.tris[j as usize]);
-    let goes_on = |x: usize, y: usize| (0..2).all(|d| (t.c[x].uv[d] - u.c[y].uv[d]).abs() <= HIDDEN_UV) && same_bytes(&t.c[x].extra, &u.c[y].extra);
+    let hidden = || [t, u].iter().all(|x| decode_face_attr(&x.attr).is_ok_and(|a| hides_uvs(&a)));
+    let goes_on = |x: usize, y: usize| same_bytes(&t.c[x].extra, &u.c[y].extra) && (same_uv(&t.c[x], &u.c[y]) || hidden());
     if number[t.face as usize] != number[u.face as usize] || !goes_on(k, (l + 1) % 3) || !goes_on((k + 1) % 3, l) {
         return None;
     }
@@ -2103,11 +2110,13 @@ impl Repair<'_> {
             let corner = |t: &OTri, g: u32| t.v.iter().position(|v| *v == g);
             let k = corner(t, p)?;
             // The triangle of its side that has both points says what the side carries at `w`. Its own light goes on over its own half where
-            // the two halves are lit apart.
+            // the two halves are lit apart, and so does its own texture.
             let half = on.iter().map(|j| &self.tris[*j]).find(|o| o.from == t.from)?;
             let (there, here) = (&half.c[corner(half, w)?], &half.c[corner(half, p)?]);
             let one_light = dot(&here.normal, &t.c[k].normal) > 1.0 - 1e-6;
-            let c = Corner { pos: to, normal: if one_light { there.normal } else { corner_in(t.src(), &to).normal }, ..there.clone() };
+            let own = || corner_in(t.src(), &to);
+            let uv = if same_uv(here, &t.c[k]) { there.uv } else { own().uv };
+            let c = Corner { pos: to, normal: if one_light { there.normal } else { own().normal }, uv, ..there.clone() };
             let (now, mut new) = (self.tri(i), self.tri(i));
             new[k] = to;
             let normals = [0, 1, 2].map(|x| &t.c[x].normal);
@@ -2389,6 +2398,7 @@ impl<'a> Join<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::build::fresh_look::all_plain;
     use crate::build::hull::faces::{face_numbers, is_inner};
     use crate::build::hull::kernel::{check_closed_solid, faces_from_corners, Poly};
     use crate::build::hull::loft::{section_loft, LoftCommon, LoftForm, LoftSection, SectionLoftSpec};
@@ -2684,6 +2694,23 @@ mod tests {
             }
         }
         assert!(seen > 20);
+    }
+
+    #[test]
+    fn uvs_that_nobody_sees_leave_the_seam_straight() {
+        // The UVs of each triangle by themselves, as a form has them that was made again a few times.
+        let bar = bar(8.0);
+        let broken = |m: &Arc<Mesh>| {
+            let mut c = Columns::of(m);
+            c.uv = m.uv.set((0..m.corners_len() as u32).map(|k| (k, [f64::from(k / 3), f64::from(k % 3)])));
+            c.finish(Some(m))
+        };
+        // In one flat color it is cut as with whole ones.
+        let [plain, with] = [all_plain(&bar), broken(&all_plain(&bar))].map(|m| cut_by(&m, &wall()));
+        assert_eq!(teeth(&with, [&all_plain(&bar), &wall()]), Vec::<Vec3>::new());
+        assert_eq!((with.left_out, with.faces.corners_len()), (plain.left_out, plain.faces.corners_len()));
+        // On a picture, where each break is a line to be seen, the seam meets it.
+        assert_eq!(cut_by(&broken(&bar), &wall()).left_out, 0.0);
     }
 
     #[test]
