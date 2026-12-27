@@ -6802,7 +6802,7 @@ const BASE = {
       prefs: { walls: 'Walls of new rooms', pictures: 'Textures of new rooms', light: 'Light in new rooms', bright: 'Bright', dim: 'Dim', dark: 'Dark', note: 'Rooms you have already made stay as they are.' },
     },
     problems: {
-      none: 'Nothing is wrong here.', checking: 'Checking', more: (n: number) => `${n} more`, fewer: 'Show Less', showMe: 'Show', gotIt: 'Dismiss',
+      none: 'Nothing is wrong here.', checking: 'Checking', /** The check couldn't run; the Launch tab has the reason. */ notChecked: 'Check failed. See the Launch tab.', more: (n: number) => `${n} more`, fewer: 'Show Less', showMe: 'Show', gotIt: 'Dismiss',
       peeked: "Some of these parts are the game's and are usually out of sight. They show until you select something else.",
       lost: (what: string) => `Drydock's own file for this design couldn't be read. The rooms were read from the ship, and these are not in it: ${what}.`,
       route: (name: string) => `The saved route ${name} no longer gets there.`,
