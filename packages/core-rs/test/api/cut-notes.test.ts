@@ -57,7 +57,7 @@ const apart = (a: Faces, b: Faces): number => {
   const far = (x: Map<string, P>, y: Map<string, P>, on: P[][]) => [...x].filter(([k]) => !y.has(k)).map(([, u]) => Math.min(...on.map((t) => off(u, t))));
   return Math.max(0, ...far(p, q, tris(b)), ...far(q, p, tris(a)));
 };
-const moved = /moved the cutter by ([\d.]+) mm/;
+const moved = /moved the cutter by ([\d.]+) ft/;
 
 describe('a cut that would leave a wall a few mm thick', () => {
   const block = api.box([-10, -10, 0], [10, 10, 5]) as Faces;
@@ -69,7 +69,7 @@ describe('a cut that would leave a wall a few mm thick', () => {
       const floor = Math.min(...points(r.faces).map((p) => p[2]).filter((z) => z > 0));
       expect(floor).toBeGreaterThanOrEqual(LEAST);
       expect(floor).toBeLessThan(LEAST * 1.1);
-      expect(Number(moved.exec(r.notes.join('\n'))![1])).toBeCloseTo((floor / MM) - mm, 0);
+      expect(Number(moved.exec(r.notes.join('\n'))![1]) / MM).toBeCloseTo((floor / MM) - mm, 0);
     }
   });
 
@@ -83,7 +83,7 @@ describe('a cut that would leave a wall a few mm thick', () => {
 
   it('is refused, with the place, where no small move leaves the wall thick enough', () => {
     const plate = api.box([-5 * MM, -10, 0], [5 * MM, 10, 5]) as Faces;
-    expect(() => cut(plate, api.box([-4 * MM, -3, 2], [4 * MM, 4, 8]) as Faces)).toThrow(/would leave a (wall 1\.0 mm thick|thin wall)/);
+    expect(() => cut(plate, api.box([-4 * MM, -3, 2], [4 * MM, 4, 8]) as Faces)).toThrow(/would leave a (wall 0\.00\d+ ft thick|thin wall)/);
   });
 
   it('is refused still where the cutter only lies on the part', () => {

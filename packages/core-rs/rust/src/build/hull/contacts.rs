@@ -12,11 +12,10 @@
 use crate::build::hull::frames::point_text;
 use crate::build::hull::kernel::{check_closed_solid, closest_on_tri, edge_crossing, edge_uses, plane_axes, segment_distance, to_mesh, EdgeUses, HullMesh, Tri, TriGrid, SNAP_FT};
 use crate::format::errors::SohError;
-use crate::format::units::FEET_PER_METER;
 use crate::geometry::rasterise::{tri_collapsed, tri_normal, FUZZ};
 use crate::given::Which;
 use crate::js::jsmath;
-use crate::js::jsnum::{js_max, js_min, to_fixed, to_locale_en_us};
+use crate::js::jsnum::{js_max, js_min, parse_js_number, to_fixed, to_js_string, to_locale_en_us};
 use crate::js::map::{JsMap, JsSet};
 use crate::mesh::Mesh;
 use crate::planned::Makers;
@@ -41,7 +40,7 @@ const MIN_CLOSE_DEG: f64 = 1.0;
 const WALL_DEPTH: u32 = 6;
 /// How many times the solids take turns moving their corners in the band before what is left is refused.
 const SNAP_ROUNDS: u32 = 32;
-const MOVE: &str = "move the cutter about 6 mm";
+const MOVE: &str = "move the cutter about 0.02 ft";
 
 struct Limits {
     cos_parallel: f64,
@@ -135,16 +134,9 @@ const fn name(s: Which) -> &'static str {
     }
 }
 
-/// A distance in feet as a person reads it, in metric.
+/// A distance in feet as a person reads it.
 pub(crate) fn metric(ft: f64) -> String {
-    let m = ft / FEET_PER_METER;
-    if m < 0.01 {
-        return format!("{} mm", to_fixed(m * 1000.0, 1));
-    }
-    if m < 1.0 {
-        return format!("{} cm", to_fixed(m * 100.0, 1));
-    }
-    format!("{} m", to_fixed(m, 2))
+    format!("{} ft", to_js_string(parse_js_number(&to_fixed(ft, if ft < 0.1 { 4 } else { 2 }))))
 }
 
 /// The distance from p to segment a-b.
@@ -706,7 +698,7 @@ pub(crate) fn contacts_or_near_miss(a: &Arc<Mesh>, b: &Arc<Mesh>, what: &str) ->
             continue;
         }
         if ends.len() > 2 {
-            return Err(ContactError::Other(SohError::new(format!("{what}: the surfaces meet at too shallow an angle near {} to cut cleanly; move or turn the cutter about 6 mm", point_text(meet.points.pos(ends[0]))))));
+            return Err(ContactError::Other(SohError::new(format!("{what}: the surfaces meet at too shallow an angle near {} to cut cleanly; move or turn the cutter about 0.02 ft", point_text(meet.points.pos(ends[0]))))));
         }
         let (p, q) = (ends[0], ends[1]);
         let wedge = check_line(&s, i, j, meet.points.pos(p), meet.points.pos(q), what)?;

@@ -38,7 +38,7 @@ pub const SNAP_FT: f64 = SLIVER_ALTITUDE_FT;
 
 /// SNAP_FT for a message.
 pub fn snap_text() -> &'static str {
-    "3.1 mm"
+    "0.01 ft"
 }
 
 #[derive(Clone)]

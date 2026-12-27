@@ -48,11 +48,12 @@ use crate::companion::{changed_keys, empty_companion, BakedLight, Companion, Pro
 use crate::interior::room_light::{baked_in, told_of_copies};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
-use crate::format::parts::PartId;
+use crate::format::parts::{Part, PartId};
 use crate::js::json::{Key, Map};
 use crate::js::map::JsMap;
 use crate::model::args::{quoted, Args};
 use crate::model::change::{merge_changes, parts_between, with_symmetry_off, ChangeEvent, ChangeKind};
+use crate::model::commands::add_part;
 use crate::model::faces_kept::faces_kept;
 use crate::model::gear_kept::gear_kept;
 use crate::model::hull_motion::{FaceRun, HullMotion, MadeFrom};
@@ -196,6 +197,16 @@ impl<'a> Made<'a> {
     pub fn with_design(mut self, f: impl FnOnce(&Arc<Design>) -> Arc<Design>) -> Made<'a> {
         self.design = f(&self.design);
         self
+    }
+
+    /// The same with one more part, and a note of it.
+    pub fn adding(mut self, part: &Arc<Part>, note: impl FnOnce(PartId) -> String) -> Result<Made<'a>, SohError> {
+        let (design, mut told) = add_part(&self.design, part)?;
+        told.notes.push(note(part.id));
+        let overlays = self.told.overlays.clone();
+        self.told = ChangeEvent { overlays, ..merge_changes(&self.told, &told) };
+        self.design = design;
+        Ok(self)
     }
 
     /// What the edit records in the companion. It gives back the companion it was given when it changes nothing. The state

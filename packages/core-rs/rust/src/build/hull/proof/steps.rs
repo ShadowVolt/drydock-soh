@@ -106,7 +106,7 @@ fn a_slice_keeps_its_plane_in_the_ship() {
     // One that misses the form is left out and named.
     let short = changed(&s, &[0.0, 5.0, 10.0].map(|y| section(y, [-5.0, 5.0], 6.0)));
     assert!(short.steps.is_empty());
-    assert!(short.notes[0].starts_with("The slice at (0.00, 5.49, 0.00) m was left out"), "{:?}", short.notes);
+    assert!(short.notes[0].starts_with("The slice at (0.0, 18.0, 0.0) was left out"), "{:?}", short.notes);
 }
 
 #[test]
