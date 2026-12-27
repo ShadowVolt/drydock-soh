@@ -30,8 +30,9 @@ use std::sync::Arc;
 /// The light is alike on both sides of an edge where it jumps by no more than this.
 const LIT_ALIKE_DEG: f64 = 3.0;
 
-/// A crisp line bends by more than this, and the light jumps over it.
-const CRISP_DEG: f64 = 20.0;
+/// A crisp line bends by more than the first, and the light jumps over it. One that bends by more than the second is the rim of a sheet seen from both sides, as a door's
+/// leaf or a sign: it was drawn, no cut leaves one, and there is no up to tell to from fro by.
+const CRISP_DEG: Range<f64> = 20.0..179.0;
 /// A line goes on straight where the cosine between the two edges, both seen from the point they share, is under this.
 const STRAIGHT_ON: f64 = -0.9;
 /// Points of a line nearer to each other than this are one.
@@ -92,8 +93,8 @@ pub struct SeamLines {
 }
 
 /// Looks through `drawn`, the meshes of one part that are drawn: one, or every state's of a part with states, of which the one with the most of a kind
-/// speaks for all. `shaded`: the part is one whose light is its builder's to set, so it is looked at for wedges, bands and breaks too. Kept on the part by the
-/// caller.
+/// speaks for all. `shaded`: the part is one whose light is its builder's to set, so it is looked at for wedges, bands and breaks too. The caller asks only of parts whose faces
+/// Model can change, and keeps the answer on the part.
 pub fn seam_lines(drawn: &[&Arc<Mesh>], shaded: bool) -> SeamLines {
     let mut out = SeamLines::default();
     for m in drawn {
@@ -299,7 +300,7 @@ struct Point {
 }
 
 fn ragged(s: &Surface) -> Vec<Place> {
-    let crisp: Vec<usize> = (0..s.edges.len()).filter(|i| s.edges[*i].bend > CRISP_DEG && s.edges[*i].most() > LIT_ALIKE_DEG && s.edges[*i].ft > 1e-3).collect();
+    let crisp: Vec<usize> = (0..s.edges.len()).filter(|i| s.edges[*i].bend > CRISP_DEG.start && s.edges[*i].bend < CRISP_DEG.end && s.edges[*i].most() > LIT_ALIKE_DEG && s.edges[*i].ft > 1e-3).collect();
     let mut at: HashMap<u32, Vec<usize>> = HashMap::new();
     for i in &crisp {
         s.edges[*i].v.iter().for_each(|v| at.entry(*v).or_default().push(*i));
@@ -651,6 +652,17 @@ mod tests {
         assert!(quiet(&about(9, 45.0, |_| 6.0)), "an octagon");
         // Every other point is in the middle of a side: the corners stand off by 0.6 ft, the others not at all.
         assert!(quiet(&about(17, 11.25, |i| if i % 2 == 0 { 16.0 } else { 16.0 * cos(PI / 16.0) })), "a round corner in eight pieces that crosses an edge on each");
+    }
+
+    #[test]
+    fn the_rim_of_a_sheet_seen_from_both_sides_is_not_a_seam() {
+        let [c, s] = turn(35.0);
+        let at = |k: usize| {
+            let [x, y] = turn(7.5 * (k % 48) as f64);
+            ([300.0 + 6.0 * x, 6.0 * y * c, 6.0 * y * s], None)
+        };
+        let mid = ([300.0, 0.0, 0.0], None);
+        assert!(quiet(&(0..48).flat_map(|k| [three(mid, at(k), at(k + 1)), three(at(k + 1), at(k), mid)].concat()).collect::<Vec<_>>()));
     }
 
     /// Six wedges, 20 ft long and 0.4 ft wide, that meet in a point of a flat field, each lit its own way there.
