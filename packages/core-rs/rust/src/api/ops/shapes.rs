@@ -125,7 +125,7 @@ plain! {
     JoinFault { kind, part, of, at, size_ft, box_, count }
     JoinAlso { part, of, at }
     JoinTold { fault, also }
-    JoinsTold { added, resolved, known }
+    JoinsTold { added, resolved, known, left }
     PlaceAsk { on, a, b, near }
     JoinPlace { at, show_ft, from, box_ }
     PlaneAsk { at, normal }

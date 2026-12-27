@@ -1304,6 +1304,7 @@ export interface JoinsTold {
   /** Faults that were there before the edit: gone, and still there on the parts it changed. */
   readonly resolved: number;
   readonly known: number;
+  /** Pairs of parts not looked at, as it would have taken too long. */ readonly left: number;
 }
 export interface JoinPlace {
   readonly at: Vec3;
