@@ -159,12 +159,12 @@ export function lengthRefusal(kind: AddKind, o: AddOptions, key: string): ((u: U
 }
 
 /**
- * The edit that adds the shape as one part of type `o.type`, in one flat color when it is Plain. One across the ship's middle that is the same on both sides begins with live
+ * The edit that adds the shape as one part of type `o.type`, in one flat color when it is Plain, which is always said: the core's own choice for a Hull part is plain. One across the ship's middle that is the same on both sides begins with live
  * symmetry on, so that what is done to one half happens on the other.
  */
 export function addEdit(kind: AddKind, o: AddOptions, at: api.Vec3): api.Edit {
   const shape = shapeNet(kind, o, at);
-  return api.addBody(shape, { type: o.type, ...(o.look === 'plain' ? { flatColor: true } : {}), ...(acrossMiddle(shape) ? { alike: true } : {}) });
+  return api.addBody(shape, { type: o.type, flatColor: o.look === 'plain', ...(acrossMiddle(shape) ? { alike: true } : {}) });
 }
 
 /** A kit piece placed with its box's bottom center on `at`, in `group`. */

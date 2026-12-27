@@ -132,13 +132,22 @@ describe("Shift+A's shapes", () => {
   it('addEdit is addBody with the net; a capsule shorter than its width is refused by core', () => {
     const e = addEdit('box', addDefaults('box'), [20, 0, 0]);
     expect(e.op).toBe('addBody');
-    // Plain unless the default texture was picked, which names nothing.
+    // Whether it is plain is always named: left out, the core makes a Hull part plain.
     expect(e.args[1]).toEqual({ type: 'Hull', flatColor: true });
     expect(addEdit('sphere', { ...addDefaults('sphere'), type: 'Mesh' }, [20, 0, 0]).args[1]).toEqual({ type: 'Mesh', flatColor: true });
-    expect(addEdit('box', addDefaults('box', 'Hull', 'texture'), [20, 0, 0]).args[1]).toEqual({ type: 'Hull' });
+    expect(addEdit('box', addDefaults('box', 'Hull', 'texture'), [20, 0, 0]).args[1]).toEqual({ type: 'Hull', flatColor: false });
     const d = api.applyEdits(api.newDesign('spacecraft', 'Add'), [addEdit('torus', addDefaults('torus'), [0, 0, 0])]).design;
     expect(api.partTypeName(d.parts[d.parts.length - 1]!.type)).toBe('Hull');
     expect(() => shapeNet('capsule', { ...addDefaults('capsule'), heightFt: 0.5 }, [0, 0, 0])).toThrow(/twice the radius/);
+  });
+
+  it('a Hull shape shows the default texture when that is picked, and none when it is plain', () => {
+    for (const k of KINDS) for (const look of ['plain', 'texture'] as const) {
+      const { design } = api.applyEdits(api.newDesign('spacecraft', 'Add'), [addEdit(k, addDefaults(k, 'Hull', look), [20, 0, 0])]);
+      // A face's block names its slot in the second byte when the first has 0x02 set.
+      const slots = new Set(api.facesOf(design, design.parts[0]!.id).map((f) => (f.attr[0]! & 0x02 ? f.attr[1] : null)));
+      expect([...slots], `${k} ${look}`).toEqual([look === 'texture' ? 1 : null]);
+    }
   });
 
   it("kitPlacement puts the piece's bottom center on the cursor", () => {
