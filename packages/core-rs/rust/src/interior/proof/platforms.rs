@@ -1339,3 +1339,13 @@ fn on_the_floor_of_its_room_it_is_refused() {
         assert!(says(s, &on(z).edit("")).is_ok(), "at {z}");
     }
 }
+
+/// So near the ceiling that nobody can stand on it, which is said when it is made.
+#[test]
+fn too_little_height_over_it_is_told() {
+    let s = aboard(&[made("box", "Hall", [60.0, 60.0, 40.0], &at([0.0; 3]))]);
+    for (z, low) in [(37.0, true), (15.2, false)] {
+        let (_, notes) = says(&s, &Deck::new("Deck", "Hall", at([0.3, -0.4, z]), rect(16.0, 12.0)).edit("")).unwrap();
+        assert_eq!(notes.iter().filter(|n| n.contains("too little to stand upright")).count(), usize::from(low), "at {z}: {notes:?}");
+    }
+}
