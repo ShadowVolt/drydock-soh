@@ -12,6 +12,7 @@ use super::raise::Of;
 use super::room_hull::walked_at_hull;
 use super::runs::run_surfaces;
 use super::shape::{listed, pieces_of, raise_pieces, walked_from, walked_record, MIDDLE_FT, ROUND_WALL_FT, SET_IN_FT};
+use super::steps::feet_at;
 use super::work::Work;
 use crate::build::doorway::SIDE_REACH_FT;
 use crate::build::hull::kernel::inside2;
@@ -363,6 +364,8 @@ struct Way {
 /// What the edges of a room are tried with beside the ship.
 struct Trial {
     ways: Vec<Way>,
+    /// Where flights meet the floor (steps.rs `feet_at`), in the room's frame: no edge is held across one.
+    feet: Vec<[Vec3; 4]>,
     platform: bool,
 }
 
@@ -370,7 +373,8 @@ impl Trial {
     fn of(c: &Companion, key: &Text, r: &RoomRecord) -> Result<Trial, SohError> {
         let is_window = |l: &Text| c.rooms.as_ref().and_then(|e| e.links.get(l)).is_some_and(|l| l.kind == RoomLinkKind::Window);
         let ways = openings_of(c, key)?.into_iter().filter(|(l, _)| !is_window(l)).map(|(_, o)| Ok(Way { inv: invert_affine(&o.at)?, outline: o.straight() })).collect::<Result<_, SohError>>()?;
-        Ok(Trial { ways, platform: platform_of(r).is_some() })
+        let feet = c.rooms.as_ref().map_or_else(|| Ok(vec![]), |e| feet_at(e, key))?;
+        Ok(Trial { ways, feet, platform: platform_of(r).is_some() })
     }
 }
 
@@ -411,7 +415,8 @@ fn goes_on(d: &Arc<Design>, at: &Vec3, up: &Vec3, least: f64) -> Result<bool, So
 fn met_at(d: &Arc<Design>, r: &RoomRecord, by: &Trial, e: &Foot, t: f64) -> Result<Met, SohError> {
     let met = stepped_at(d, r, by, e, t)?;
     let foot = lerp(&e.floor[0], &e.floor[1], t);
-    let opened = || HEIGHTS_FT.iter().any(|h| by.ways.iter().any(|w| w.takes(&add_scaled(&foot, &e.up, *h), &e.out)));
+    let on_steps = |q: &[Vec3; 4]| (q[0][2] - foot[2]).abs() < MIDDLE_FT && inside2(&[foot[0], foot[1]], &q.map(|p| [p[0], p[1]]));
+    let opened = || by.feet.iter().any(on_steps) || HEIGHTS_FT.iter().any(|h| by.ways.iter().any(|w| w.takes(&add_scaled(&foot, &e.up, *h), &e.out)));
     Ok(if matches!(met, Met::Floats | Met::Nothing) && opened() { Met::GoesOn } else { met })
 }
 
