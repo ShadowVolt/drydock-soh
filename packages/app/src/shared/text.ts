@@ -6489,6 +6489,8 @@ const BASE = {
       },
       /** While a new room is drawn: its width and length stand at the pointer. */
       newRoom: 'Type width, Tab, length, Tab, height. Ctrl: no snap. Esc: cancel.',
+      /** Ctrl+C with rooms or platforms picked: they have no clipboard. */
+      noCopy: 'Copy works on parts only. Duplicate copies rooms and platforms.',
       /** Added while the drag began over a hull that is glass. The name in it is the button's. */
       throughHull: 'Drawing inside the hull. Turn on Solid Hull to draw on it.',
       /** The switch over the view, for rooms. */

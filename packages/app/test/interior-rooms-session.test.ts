@@ -237,6 +237,7 @@ describe('the actions of the window on picked rooms', () => {
     const t = await tab([box('A', 0, 0)]);
     const parts = vi.fn();
     t.actions.register('object.duplicate', { run: parts }, 'object');
+    t.actions.register('object.copy', { run: parts }, 'object');
     off.push(registerRoomActions(t.d, () => true));
     void t.actions.run('object.duplicate', 'object');
     expect(parts).toHaveBeenCalledTimes(1);
@@ -246,6 +247,7 @@ describe('the actions of the window on picked rooms', () => {
     expect(parts).toHaveBeenCalledTimes(1);
     expect(t.duplicate.mock.calls).toEqual([[false], [true]]);
     expect(t.actions.available('object.ungroup', 'object')).toBe(TEXT.interior.hands.notGroup);
+    expect(t.actions.available('object.copy', 'object')).toBe(TEXT.interior.hands.noCopy);
   });
 });
 
