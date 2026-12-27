@@ -393,9 +393,9 @@ it('what the core made for the other side of the ship is not picked with what wa
   await settle();
   const before = host.design;
   expect(before.parts).toHaveLength(2);
-  // A block on the starboard one, 2 ft each way.
-  const from = ship();
-  const s = onHost(host, clipFromPage(copyClip(from, api.EMPTY_COMPANION, [from.parts[1]!.id], 'Ship', false)), { cursor: [14, 10, 4] });
+  // A plate on the starboard one, 2 ft each way and 1 ft high. What reaches further from the skin doesn't stand on it by itself, and stays on its side.
+  const from = api.applyEdits(api.newDesign('spacecraft', 'Ship'), [api.addPartOfType('Hull', { faces: api.box([20, 0, 0], [22, 2, 1]) })]).design;
+  const s = onHost(host, clipFromPage(copyClip(from, api.EMPTY_COMPANION, [from.parts[0]!.id], 'Ship', false)), { cursor: [14, 10, 3.5] });
   expect(await s.run('object.paste')).toBe(true);
   const [own, far] = newIds(before, host.design);
   expect(boxOf(host.design, [own!]).min[0]).toBeCloseTo(13, 6);
