@@ -479,9 +479,8 @@ fn follow(before: &State, user: &State, s: &CopySet, from: usize, to: &[usize], 
     let owned = owners(before.design(), before.companion())?;
     let mut kept: HashSet<PartId> = after.iter().filter_map(|k| room_in(user, k)).flat_map(|r| r.parts.iter().filter_map(|p| p.part).collect::<Vec<_>>()).collect();
     kept.extend(user.companion().rooms.iter().flat_map(|e| e.links.values()).filter(|l| touches(l, &after)).flat_map(|l| &l.parts).filter_map(|p| p.part));
-    // A room of the copy that this step deleted counts: what stood in it stayed, and stands in the room round it now.
-    let had: Vec<Text> = before.companion().rooms.iter().flat_map(|e| sets_in(e)).flat_map(|x| x.rooms).find(|l| rooms.first().is_some_and(|k| l.contains(k))).unwrap_or_default();
-    let was_in = |id: &PartId| owned.get(id).is_some_and(|o| order.contains(&o.0) || had.contains(&o.0)) && before.design().parts.held(*id).is_some();
+    // Nor what stood in a room that this step deleted, linked or not: it stayed, and stands in the room round it now.
+    let was_in = |id: &PartId| owned.get(id).is_some_and(|o| order.contains(&o.0) || room_in(user, &o.0).is_none()) && before.design().parts.held(*id).is_some();
     let fresh: Vec<PartId> = ids.iter().copied().filter(|id| !s.parts[from].contains(&Some(*id)) && !kept.contains(id) && !was_in(id)).collect();
     let columns = s.parts[from].len();
     let new: Vec<(Text, PartId)> = fresh.iter().enumerate().map(|(i, id)| (member(columns + i), *id)).collect();

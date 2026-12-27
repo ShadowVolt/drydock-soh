@@ -934,11 +934,12 @@ fn a_walked_space_of_the_users_stays_and_that_is_said() {
 #[test]
 fn a_slab_changed_by_hand_fits_until_the_platform_is_changed() {
     let whole = also(&hall(), &deck().edit(r#","whole":true"#));
-    for (what, s) in [("in the open", deck().put_in(&hall())), ("wall to wall", whole)] {
+    // A Whole Floor takes its shape from its room.
+    for (what, s, other) in [("in the open", deck().put_in(&hall()), r#"["$Deck","p1.1",-3]"#), ("wall to wall", whole, r#"["$Hall","p1.1",-5]"#)] {
         let outgrown = |s: &State| problems(s).iter().any(|id| id == "room-outgrown");
         let changed = also(&s, &format!(r#"{{"op":"transformParts","args":[[{}],{:?}]}}"#, slab_of(&s, "Deck").id, at([0.0, 0.0, 0.2])));
         assert!(!outgrown(&s) && !outgrown(&changed), "{what}: nothing took another shape");
-        let narrower = also(&changed, r#"{"op":"resizeRoom","args":["$Deck","p1.1",-3]}"#);
+        let narrower = also(&changed, &format!(r#"{{"op":"resizeRoom","args":{other}}}"#));
         assert!(outgrown(&narrower), "{what}: the slab stayed as it was");
     }
 }
