@@ -39,7 +39,7 @@ use crate::js::jsmath::{atan, cos, hypot2, sin, tan};
 use crate::mesh::Mesh;
 use crate::model::mat4::{apply_point, identity, invert_affine, multiply, Mat4};
 use crate::model::transform::transform_faces;
-use crate::vec3::{add_scaled, area_twice, distance, lerp, Vec2, Vec3};
+use crate::vec3::{add_scaled, area_twice, distance, dot, lerp, Vec2, Vec3};
 use crate::wire::Value;
 use std::sync::Arc;
 
@@ -148,6 +148,8 @@ pub(super) fn stopped_between(w: &Work, l: &RoomLink, at: &Mat4, up: &Vec3, way:
     const MIDDLES_FT: [f64; 2] = [2.95, 3.15];
     const STEP_FT: f64 = 0.02;
     const MOST_FT: f64 = 30.0;
+    /// A face steeper than this is no floor that takes people up, such as the end of a way before a round wall.
+    const LEAST_UP: f64 = 0.5;
     /// So far into a space somebody has to get: a sliver of the room may lie before a slab.
     const INTO_FT: f64 = 0.5;
     let e = w.rooms();
@@ -169,6 +171,9 @@ pub(super) fn stopped_between(w: &Work, l: &RoomLink, at: &Mat4, up: &Vec3, way:
             let mut q = *p;
             for _ in 0..all.len() {
                 let Some(floor) = all.iter().find(|m| is_inside_stored_faces(m, &q)).and_then(|m| find_nearest_face(m, &q, &down)) else { break };
+                if dot(&floor.normal, up) < LEAST_UP {
+                    return None;
+                }
                 q = add_scaled(&floor.loc, up, -0.01);
             }
             (q != *p).then(|| distance(p, &q))
