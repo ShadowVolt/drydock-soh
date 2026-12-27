@@ -263,10 +263,38 @@ fn nearest_on(sy: &Solid, p: &Vec3) -> Nearest {
 }
 
 /// Where a near-miss within SNAP_FT stopped `contacts`: how far to translate the cutter (`b`) so the offending feature lands cleanly on the corner or surface.
+/// For a thin wall (`wall`), or a touch along a line (`dist` 0 too), the translation takes the cutter off it instead, until it is WALL_FT thick.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct NearMiss {
     pub snap: Vec3,
     pub dist: f64,
+    pub wall: bool,
+}
+
+/// How thick a wall is left where the cutter is moved off one that is too thin: a little over SNAP_FT.
+pub(crate) const WALL_FT: f64 = 1.05 * SNAP_FT;
+
+/// Whether the trouble at `p` (`d` its distance) is taken before the one at `q`: the nearer first, and of two as near one by its place, the
+/// same for a cutter and its mirror image across the ship, whatever order their corners are stored in.
+pub(crate) fn taken_first((d, p): (f64, &Vec3), (e, q): (f64, &Vec3)) -> bool {
+    let by = [e - d, p[1] - q[1], p[2] - q[2], p[0].abs() - q[0].abs()];
+    by.into_iter().find(|x| x.abs() > 1e-7).is_some_and(|x| x > 0.0)
+}
+
+/// The near misses found in one look, of which the first by `taken_first` is told.
+#[derive(Default)]
+struct Misses(Option<(SohError, NearMiss, Vec3)>);
+
+impl Misses {
+    fn offer(&mut self, at: &Vec3, snap: Vec3, dist: f64, err: impl FnOnce() -> SohError) {
+        if self.0.as_ref().is_none_or(|(_, m, p)| taken_first((dist, at), (m.dist, p))) {
+            self.0 = Some((err(), NearMiss { snap, dist, wall: false }, *at));
+        }
+    }
+
+    fn told(self) -> Result<(), ContactError> {
+        self.0.map_or(Ok(()), |(err, miss, _)| Err(ContactError::NearMiss { err, miss }))
+    }
 }
 
 /// A refusal from `contacts_or_near_miss`: either a vertex/corner proximity near-miss within SNAP_FT that a tiny cutter shift may resolve, or any other refusal.
@@ -322,6 +350,7 @@ fn snap_band(s: &mut [Solid; 2], what: &str) -> Result<ContactsSnapped, ContactE
                 continue;
             }
             any = true;
+            let mut misses = Misses::default();
             for t in &sx.m.tris {
                 let Some(k) = t.v.into_iter().find(|v| to.has(v)) else { continue };
                 let old: Tri = t.v.map(|v| *sx.pos(v));
@@ -340,16 +369,18 @@ fn snap_band(s: &mut [Solid; 2], what: &str) -> Result<ContactsSnapped, ContactE
                     };
                     let place = if snap.on_corner.is_some() { "that corner" } else { "the surface" };
                     let does = if flat { format!("lay a face of {} flat", name(x)) } else { format!("turn a face of {} over", name(x)) };
-                    let err = SohError::new(format!(
-                        "{what}: a corner of {} at {} is {} from {onto}, and moving it onto {place} would {does}; {MOVE}",
-                        name(x),
-                        point_text(sx.pos(k)),
-                        metric(snap.d)
-                    ));
                     let shift = if x == Which::A { sub(sx.pos(k), &snap.q) } else { sub(&snap.q, sx.pos(k)) };
-                    return Err(ContactError::NearMiss { err, miss: NearMiss { snap: shift, dist: snap.d } });
+                    misses.offer(sx.pos(k), shift, snap.d, || {
+                        SohError::new(format!(
+                            "{what}: a corner of {} at {} is {} from {onto}, and moving it onto {place} would {does}; {MOVE}",
+                            name(x),
+                            point_text(sx.pos(k)),
+                            metric(snap.d)
+                        ))
+                    });
                 }
             }
+            misses.told()?;
             let sx = &mut s[x as usize];
             for (v, snap) in to.iter() {
                 sx.m.pos[*v as usize] = snap.q;
@@ -503,6 +534,7 @@ pub(crate) fn contacts_or_near_miss(a: &Arc<Mesh>, b: &Arc<Mesh>, what: &str) ->
     // ---- 1. the band on corners
     // For each solid, its corners lying on the other: the point and the other's triangles within FUZZ.
     let mut on: [HashMap<u32, (u32, HashSet<u32>)>; 2] = Default::default();
+    let mut misses = Misses::default();
     for x in [Which::A, Which::B] {
         let y = other(x);
         let (sx, sy) = (&s[x as usize], &s[y as usize]);
@@ -510,21 +542,23 @@ pub(crate) fn contacts_or_near_miss(a: &Arc<Mesh>, b: &Arc<Mesh>, what: &str) ->
             // After the moves in step 0 a corner is in the band only if the solids kept moving each other's corners.
             let r = nearest_on(sy, p);
             if r.d_corner > FUZZ && r.d_corner < SNAP_FT {
-                let err = SohError::new(format!(
-                    "{what}: a corner of {} at {} is {} from a corner of {} at {}, too close to cut cleanly; {MOVE}",
-                    name(x),
-                    point_text(p),
-                    metric(r.d_corner),
-                    name(y),
-                    point_text(sy.pos(r.corner))
-                ));
                 let shift = if x == Which::A { sub(p, sy.pos(r.corner)) } else { sub(sy.pos(r.corner), p) };
-                return Err(ContactError::NearMiss { err, miss: NearMiss { snap: shift, dist: r.d_corner } });
+                misses.offer(p, shift, r.d_corner, || {
+                    SohError::new(format!(
+                        "{what}: a corner of {} at {} is {} from a corner of {} at {}, too close to cut cleanly; {MOVE}",
+                        name(x),
+                        point_text(p),
+                        metric(r.d_corner),
+                        name(y),
+                        point_text(sy.pos(r.corner))
+                    ))
+                });
+                continue;
             }
             if r.d_surf > FUZZ && r.d_surf < SNAP_FT {
-                let err = SohError::new(format!("{what}: a corner of {} at {} is {} from {}'s surface, too close to cut cleanly; {MOVE}", name(x), point_text(p), metric(r.d_surf), name(y)));
                 let shift = if x == Which::A { sub(p, &r.q) } else { sub(&r.q, p) };
-                return Err(ContactError::NearMiss { err, miss: NearMiss { snap: shift, dist: r.d_surf } });
+                misses.offer(p, shift, r.d_surf, || SohError::new(format!("{what}: a corner of {} at {} is {} from {}'s surface, too close to cut cleanly; {MOVE}", name(x), point_text(p), metric(r.d_surf), name(y))));
+                continue;
             }
             if r.d_surf > FUZZ {
                 continue;
@@ -535,6 +569,7 @@ pub(crate) fn contacts_or_near_miss(a: &Arc<Mesh>, b: &Arc<Mesh>, what: &str) ->
             on[x as usize].insert(v as u32, (point, r.tris));
         }
     }
+    misses.told()?;
 
     // ---- 2. edge pairs across the solids
     let mut seen_ee: HashSet<(Edge, Edge)> = HashSet::new();
@@ -590,6 +625,7 @@ pub(crate) fn contacts_or_near_miss(a: &Arc<Mesh>, b: &Arc<Mesh>, what: &str) ->
             cells.entry(cell(p)).or_default().push((x, p));
         }
     }
+    let mut misses = Misses::default();
     for pt in &meet.points.list {
         if matches!(pt.key, PointKey::Corner { .. }) {
             continue;
@@ -611,11 +647,11 @@ pub(crate) fn contacts_or_near_miss(a: &Arc<Mesh>, b: &Arc<Mesh>, what: &str) ->
             }
         }
         if let Some((side, p)) = best.filter(|_| bd < SNAP_FT) {
-            let err = SohError::new(format!("{what}: the cut would put a point at {}, {} from a corner of {} at {}; {MOVE}", point_text(&pt.pos), metric(bd), name(side), point_text(p)));
             let shift = if side == Which::A { sub(p, &pt.pos) } else { sub(&pt.pos, p) };
-            return Err(ContactError::NearMiss { err, miss: NearMiss { snap: shift, dist: bd } });
+            misses.offer(&pt.pos, shift, bd, || SohError::new(format!("{what}: the cut would put a point at {}, {} from a corner of {} at {}; {MOVE}", point_text(&pt.pos), metric(bd), name(side), point_text(p))));
         }
     }
+    misses.told()?;
 
     // ---- 4. segments and coplanar pairs
     let mut segs = Segs::default();
@@ -686,20 +722,24 @@ pub(crate) fn contacts_or_near_miss(a: &Arc<Mesh>, b: &Arc<Mesh>, what: &str) ->
             judge.crossed.entry(i).or_default().push((j, p, q));
         }
         // Of the walls left, the one with the least gap where it is out of reach; of equal gaps, the one furthest out.
-        let mut wall: Option<(Place, f64)> = None;
+        let mut wall: Option<(Place, f64, &Wall)> = None;
         for w in &walls {
             if let Some((c, past)) = judge.open(w) {
-                if wall.is_none_or(|(had, had_past)| c.g < had.g - FUZZ || (c.g <= had.g + FUZZ && past > had_past)) {
-                    wall = Some((c, past));
+                if wall.is_none_or(|(had, had_past, _)| c.g < had.g - FUZZ || (c.g <= had.g + FUZZ && past > had_past)) {
+                    wall = Some((c, past, w));
                 }
             }
         }
-        if let Some((c, _)) = wall {
-            return Err(ContactError::Other(SohError::new(format!(
+        if let Some((c, _, w)) = wall {
+            let err = SohError::new(format!(
                 "{what}: a face of the cutter runs within {PARALLEL_DEG}° of parallel to a face of the target, {} from it at {}, which would leave a thin wall or a graze between the two skins; {MOVE}",
                 metric(c.g),
                 point_text(&c.p)
-            ))));
+            ));
+            // Off the target's face, to the side of it the cutter's face is on.
+            let way = if sa.height(w.i, &w.least.p) < 0.0 { -1.0 } else { 1.0 };
+            let off = sa.n(w.i).map(|x| x * way * (WALL_FT - w.least.g));
+            return Err(ContactError::NearMiss { err, miss: NearMiss { snap: off, dist: w.least.g, wall: true } });
         }
     }
 
@@ -986,7 +1026,7 @@ struct Flank {
 }
 
 /// How a seam segment p-q of triangles i (of a) and j (of b) sits when it lies along an edge where the shapes don't simply cross: along an edge of each solid, or along an edge of one lying in the other's triangle. The wedges the two solids fill round the line are compared and the relation returned; wedges apart (a line touch, as a cylinder resting on a flat or two boxes edge to edge) are refused. Gives None for a segment that is an ordinary crossing, and where a flank lies in the other's face (the coplanar pairs handle that). Wedges that each hold both of the other's faces are refused as four faces meeting.
-fn check_line(s: &[Solid; 2], i: u32, j: u32, p: &Vec3, q: &Vec3, what: &str) -> Result<Option<WedgeRelation>, SohError> {
+fn check_line(s: &[Solid; 2], i: u32, j: u32, p: &Vec3, q: &Vec3, what: &str) -> Result<Option<WedgeRelation>, ContactError> {
     let along = |x: Which, t: u32| {
         let sx = &s[x as usize];
         edges_of(sx.v(t)).find(|e| to_seg(p, sx.pos(e[0]), sx.pos(e[1])) <= FUZZ && to_seg(q, sx.pos(e[0]), sx.pos(e[1])) <= FUZZ)
@@ -1002,8 +1042,12 @@ fn check_line(s: &[Solid; 2], i: u32, j: u32, p: &Vec3, q: &Vec3, what: &str) ->
         let two = [ts.next()?, ts.next()?];
         ts.next().is_none().then_some(two)
     };
-    let touch = || SohError::new(format!("{what}: the shapes only touch along a line at {}; move the cutter into the target or clear of it", point_text(&mid(p, q))));
-    let four_faces = || SohError::new(format!("{what}: four faces would meet along the line at {}, which can't be closed; {MOVE}", point_text(&mid(p, q))));
+    // Clear of the target is where a cutter goes that cuts it elsewhere; one that only lies on it then cuts nothing, and stays refused.
+    let touch = || ContactError::NearMiss {
+        err: SohError::new(format!("{what}: the shapes only touch along a line at {}; move the cutter into the target or clear of it", point_text(&mid(p, q)))),
+        miss: NearMiss { snap: s[0].n(i).map(|x| x * WALL_FT), dist: 0.0, wall: true },
+    };
+    let four_faces = || -> ContactError { SohError::new(format!("{what}: four faces would meet along the line at {}, which can't be closed; {MOVE}", point_text(&mid(p, q)))).into() };
     let (ea, eb) = (along(Which::A, i), along(Which::B, j));
     if let (Some(ea), Some(eb)) = (ea, eb) {
         let (Some(fa), Some(fb)) = (flanks(Which::A, ea), flanks(Which::B, eb)) else { return Ok(None) };

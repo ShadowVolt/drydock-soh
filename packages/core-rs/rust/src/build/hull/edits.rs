@@ -11,6 +11,7 @@ use crate::build::hull::array::{checked_array, clear_negative_zero, meeting_copi
 use crate::build::hull::bevel::bevel_as;
 use crate::build::hull::bevel::common::{BevelOptions, BevelOptionsProfile};
 use crate::build::hull::bevel::select::EdgeSelector;
+use crate::build::hull::contacts::metric;
 use crate::build::hull::boolean::{boolean_joined, BooleanMode, BooleanOptions, BooleanOptionsNewFaces, THIN_FLOOR_FT};
 use crate::build::hull::bridge::{bridge_faces, BridgeEndFaces, BridgeOptions};
 use crate::build::hull::decimate::{check_decimate_options, decimate_meshes, split_share, surface_distance, target_count, DecimateMeshesOpts, DecimatePlan, DecimatePlanForm, DecimateStop};
@@ -933,6 +934,12 @@ impl CutPart {
         } else {
             format!("cut part {id} along {}", count(seams as f64, "seam"))
         }];
+        if r.cutter_moved != 0.0 {
+            notes.push(format!("moved the cutter by {}, so that the cut leaves no wall or gap under {}", metric(r.cutter_moved), snap_text()));
+        }
+        if r.corners_moved != 0.0 {
+            notes.push(format!("moved {} of the cutter onto the surface of part {id} (each was within {} of it)", count(r.corners_moved, "corner"), snap_text()));
+        }
         if r.repaired_t_junctions != 0.0 {
             notes.push(format!("split {} where a corner lay on its edge", count(r.repaired_t_junctions, "triangle")));
         }
