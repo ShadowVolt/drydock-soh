@@ -451,7 +451,7 @@ fn a_wall_with_a_hallway_moved_in_and_out() {
 /// Where only the top edge of a wall goes, or the wall goes by shares, it bends round the hole, and its faces meet nowhere under it: the hole is closed straight across.
 #[test]
 fn a_hole_in_a_wall_that_was_bent_closes_again() {
-    let top = r#"{"box":[[19.9,-99,11.9],[20.1,99,12.1]]}"#;
+    let top = r#"{"points":[[20,-40,12],[20,40,12]]}"#;
     for kind in ["door", "opening", "window", "hallway"] {
         for (by, more) in [([-5.0, 0.0, 0.0], ""), ([4.0, 0.0, 0.0], ""), ([-5.0, 0.0, 0.0], r#",{"falloff":{"reach":30}}"#)] {
             let what = format!("a {kind}, the wall's top moved by {by:?}{more}");
