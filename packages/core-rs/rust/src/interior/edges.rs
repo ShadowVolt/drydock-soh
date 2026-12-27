@@ -4,27 +4,32 @@
 //! (geometry/movement.rs), doors shut, flying and landed.
 
 use super::extent::refuse;
+use super::openings::openings_of;
 use super::raise::Of;
 use super::runs::run_surfaces;
 use super::shape::{pieces_of, raise_pieces, walked_from, walked_record, MIDDLE_FT, ROUND_WALL_FT, SET_IN_FT};
+use crate::build::doorway::SIDE_REACH_FT;
+use crate::build::hull::kernel::inside2;
 use crate::build::room_owned::WantedPart;
 use crate::build::shapes::faces_from_polygons;
-use crate::companion::{Companion, DesignState, DoorsAre, GearIs, OwnedJob, RoomRecord, RoomSurfaces, Run, Space, Text};
+use crate::companion::{Companion, DesignState, DoorsAre, GearIs, OwnedJob, RoomLinkKind, RoomRecord, RoomSurfaces, Run, Space, Text};
 use crate::format::part_types::{BARRIER, HULL, WINDOW};
 use crate::geometry::movement::{height_above_floor, path_blocker};
 use crate::geometry::normals::Welder;
 use crate::geometry::rasterise::{mesh_tris, tri_collapsed, tri_normal};
+use crate::geometry::rays::find_nearest_face;
 use crate::geometry::state::flight_state;
-use crate::geometry::voids::{void_containing, VoidKind};
+use crate::geometry::voids::{void_containing, voids_of, VoidKind};
 use crate::js::map::JsMap;
 use crate::mesh::Mesh;
-use crate::model::mat4::{apply_point, apply_vector, invert_affine};
+use crate::model::index::Box3;
+use crate::model::mat4::{apply_point, apply_vector, invert_affine, Mat4};
 use crate::model::edit::State;
 use crate::model::transform::transform_faces;
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
-use crate::vec3::{add_scaled, cross, distance, dot, length, lerp, newell, scale, sub, unit_div_or_same, Vec3};
+use crate::vec3::{add_scaled, cross, distance, dot, length, lerp, newell, scale, sub, unit_div_or_same, Bounds, Vec2, Vec3};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -230,8 +235,59 @@ fn feet_of_mesh(m: &Arc<Mesh>, inward: bool, is_floor: &dyn Fn(u32, &Vec3) -> bo
     out
 }
 
-/// What a step meets at share `t` of an edge, at every height a body's middle can have there.
-fn met_at(d: &Arc<Design>, r: &RoomRecord, e: &Foot, t: f64) -> Result<Met, SohError> {
+/// A way through a room's side, one of its own joints' but a window's, in the room's frame: people go through it, whatever else is behind it.
+struct Way {
+    inv: Mat4,
+    outline: Vec<Vec2>,
+}
+
+fn ways_of(c: &Companion, key: &Text) -> Result<Vec<Way>, SohError> {
+    let is_window = |l: &Text| c.rooms.as_ref().and_then(|e| e.links.get(l)).is_some_and(|l| l.kind == RoomLinkKind::Window);
+    openings_of(c, key)?.into_iter().filter(|(l, _)| !is_window(l)).map(|(_, o)| Ok(Way { inv: invert_affine(&o.at)?, outline: o.straight() })).collect()
+}
+
+impl Way {
+    /// Whether somebody at `p` who goes `out` of the room goes through it.
+    fn takes(&self, p: &Vec3, out: &Vec3) -> bool {
+        let (q, to) = (apply_point(&self.inv, p), apply_vector(&self.inv, out));
+        // Its +z is into the room.
+        if to[2] > -0.5 {
+            return false;
+        }
+        let far = -q[2] / to[2];
+        far.abs() <= SIDE_REACH_FT && inside2(&[q[0] + far * to[0], q[1] + far * to[1]], &self.outline)
+    }
+}
+
+/// Whether people who come to `at` in another walked space find a floor there, `least` below them at most. Of spaces that share a place the game takes one by chance, so each is asked: over a
+/// hall people would fall, but not where a doorway stands in it.
+fn goes_on(d: &Arc<Design>, at: &Vec3, up: &Vec3, least: f64) -> Result<bool, SohError> {
+    let s = flight_state();
+    if void_containing(d, at, s, Some(&[VoidKind::Room]), None)?.is_none() {
+        return Ok(false);
+    }
+    if height_above_floor(d, at, s, Some(up))? <= least {
+        return Ok(true);
+    }
+    let down = scale(up, -1.0);
+    for (_, _, v) in voids_of(d).meeting(&Box3::around(&Bounds { min: *at, max: *at })) {
+        let near = |m: &Arc<Mesh>| find_nearest_face(m, at, &down).is_some_and(|f| distance(&f.loc, at) <= least);
+        if v.kind() == VoidKind::Room && v.places(s).iter().any(near) && v.holds(d, at, s)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// What a step meets at share `t` of an edge, at every height a body's middle can have there. A place that one of the room's joints opens goes on.
+fn met_at(d: &Arc<Design>, r: &RoomRecord, ways: &[Way], e: &Foot, t: f64) -> Result<Met, SohError> {
+    let met = stepped_at(d, r, e, t)?;
+    let foot = lerp(&e.floor[0], &e.floor[1], t);
+    let opened = || HEIGHTS_FT.iter().any(|h| ways.iter().any(|w| w.takes(&add_scaled(&foot, &e.up, *h), &e.out)));
+    Ok(if met == Met::Nothing && opened() { Met::GoesOn } else { met })
+}
+
+fn stepped_at(d: &Arc<Design>, r: &RoomRecord, e: &Foot, t: f64) -> Result<Met, SohError> {
     let [low, high, floor] = [&e.low, &e.high, &e.floor].map(|l| lerp(&l[0], &l[1], t));
     let over = |p: &Vec3| dot(&sub(p, &floor), &e.up);
     let (from, to) = (over(&low), over(&high));
@@ -251,11 +307,8 @@ fn met_at(d: &Arc<Design>, r: &RoomRecord, e: &Foot, t: f64) -> Result<Met, SohE
         for s in &SHUT {
             let met = match path_blocker(d, &a, &b, s)? {
                 Some(x) => Met::Part(x.part.id),
-                None => {
-                    // Another walked space goes on only where its floor can be stepped onto: over a hall people would fall.
-                    let on = void_containing(d, &b, flight_state(), Some(&[VoidKind::Room]), None)?.is_some();
-                    if on && height_above_floor(d, &b, flight_state(), Some(&up))? <= h + MIDDLE_FT { Met::GoesOn } else { Met::Nothing }
-                }
+                None if goes_on(d, &b, &up, h + MIDDLE_FT)? => Met::GoesOn,
+                None => Met::Nothing,
             };
             worst = Some(match (worst, met) {
                 (Some(Met::Nothing), _) | (_, Met::Nothing) => return Ok(Met::Nothing),
@@ -269,14 +322,14 @@ fn met_at(d: &Arc<Design>, r: &RoomRecord, e: &Foot, t: f64) -> Result<Met, SohE
 }
 
 /// An edge in stretches of one answer: from and to, as shares of it.
-fn met_along(d: &Arc<Design>, r: &RoomRecord, e: &Foot) -> Result<Vec<(f64, f64, Met)>, SohError> {
+fn met_along(d: &Arc<Design>, r: &RoomRecord, ways: &[Way], e: &Foot) -> Result<Vec<(f64, f64, Met)>, SohError> {
     let long = distance(&e.low[0], &e.low[1]);
     let n = (long / EVERY_FT).ceil().max(1.0);
     let mut out: Vec<(f64, f64, Met)> = vec![];
     let mut before = 0.0;
     for i in 0..n as usize {
         let t = (i as f64 + 0.5) / n;
-        let met = met_at(d, r, e, t)?;
+        let met = met_at(d, r, ways, e, t)?;
         match out.last_mut() {
             Some(last) if last.2 == met => last.1 = t,
             Some(last) => {
@@ -284,7 +337,7 @@ fn met_along(d: &Arc<Design>, r: &RoomRecord, e: &Foot) -> Result<Vec<(f64, f64,
                 let (mut a, mut b) = (before, t);
                 while (b - a) * long > 0.05 {
                     let m = (a + b) / 2.0;
-                    if met_at(d, r, e, m)? == last.2 { a = m } else { b = m }
+                    if met_at(d, r, ways, e, m)? == last.2 { a = m } else { b = m }
                 }
                 last.1 = a;
                 out.push((a, t, met));
@@ -309,9 +362,10 @@ pub fn has_hull(d: &Design) -> bool {
 pub fn room_edges(d: &Arc<Design>, c: &Arc<Companion>, key: &Text) -> Result<Vec<RoomEdge>, SohError> {
     let Some(r) = c.rooms.as_ref().and_then(|e| e.rooms.get(key)) else { return refuse(format!("there is no room {key} in this ship")) };
     let hull = has_hull(d);
+    let ways = ways_of(c, key)?;
     let mut out = vec![];
     for e in feet(d, c, key, r)? {
-        let all = met_along(d, r, &e)?;
+        let all = met_along(d, r, &ways, &e)?;
         let own = if hull { None } else { r.parts.iter().find(|p| p.job == OwnedJob::Edge && p.key.to_string() == e.key).and_then(|p| p.part) };
         let any = |m: Met| all.iter().any(|x| x.2 == m);
         let parts: Vec<PartId> = all.iter().filter_map(|x| if let Met::Part(id) = x.2 { Some(id) } else { None }).collect();
@@ -355,7 +409,7 @@ fn thinned(ring: &[Vec3]) -> Vec<Vec3> {
 }
 
 /// The edge barriers a room wants, in its frame: one a side that nothing solid holds without it. None where another walked space
-/// goes on, where a link's doorway passes, or where the user left the edge open. A slanting sheet blocks only where it stands,
+/// goes on, where one of the room's joints opens the way, or where the user left the edge open. A slanting sheet blocks only where it stands,
 /// so each follows its own side (OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:25671-25680).
 pub fn edge_barriers(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, r: &Arc<RoomRecord>) -> Result<Vec<WantedPart>, SohError> {
     // The ship without the ones it has now, or each would hold its own edge.
@@ -366,12 +420,13 @@ pub fn edge_barriers(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, r: &Arc<Ro
         let left: Vec<_> = d.parts.iter().filter(|p| !own.contains(&p.id)).cloned().collect();
         d.with_parts(d.parts.after(left.into()))
     };
+    let ways = ways_of(c, key)?;
     let mut sheets: JsMap<String, Vec<Vec<Vec3>>> = JsMap::new();
     for e in feet(d, c, key, r)? {
         if r.open_edges.iter().any(|k| *k == *e.key.as_str()) {
             continue;
         }
-        for (from, to, met) in met_along(&bare, r, &e)? {
+        for (from, to, met) in met_along(&bare, r, &ways, &e)? {
             if met != Met::Nothing || (to - from) * distance(&e.low[0], &e.low[1]) < 0.01 {
                 continue;
             }

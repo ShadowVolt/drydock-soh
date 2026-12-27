@@ -2,13 +2,14 @@
 //! Joints without a door, a wall or a frame between (interior/open_ends.rs, corridors.rs, openings.rs, links.rs).
 
 use super::joints::passes;
-use super::kit::{also, at, axes, door, ends, gaps, links, made, room, says, ship, two_rooms};
+use super::kit::{also, at, axes, door, ends, gaps, links, made, moves, room, says, ship, two_rooms};
+use super::room_edits::key as kit_key;
 use super::{after, edits_of, sound};
 use crate::checks::diagnostics_pathing::explain_route;
 use crate::companion::{OwnedJob, RoomLink, RoomLinkKind};
 use crate::format::part_types::{MESH, ROOM};
 use crate::geometry::rasterise::mesh_tris;
-use crate::geometry::rays::find_nearest_face;
+use crate::geometry::rays::{find_nearest_face, sight_hits};
 use crate::interior::edges::{room_edges, Holds};
 use crate::interior::openings::{size_of, Opening};
 use crate::build::hull::kernel::inside2;
@@ -291,4 +292,56 @@ fn a_hallway_takes_the_whole_wall_of_a_model() {
     assert!((wall(&narrow) - 18.0).abs() < 0.1, "wall beside the opening: {}", wall(&narrow));
     let apart = also(&s, r##"{"op":"removeRoomLink","args":["#0"]}"##);
     assert!((wall(&apart) - 72.0).abs() < 1e-6, "healed: {}", wall(&apart));
+}
+
+/// How many of a grid of lines through an opening in a wall square to y, from `inside` to `outside`, cross an edge barrier of some room.
+fn barred(s: &State, x: f64, z: f64, [inside, outside]: [f64; 2]) -> usize {
+    let rooms = s.companion().rooms.clone().unwrap();
+    let held = rooms.rooms.values().flat_map(|r| r.parts.iter()).filter(|p| p.job == OwnedJob::Edge).filter_map(|p| s.design().parts.held(p.part?));
+    let sheets: Vec<_> = held.flat_map(|p| p.meshes()).cloned().collect();
+    let mut out = 0;
+    for i in -3..=3 {
+        for h in [0.5, 1.65, 3.0, 4.5, 7.0] {
+            let at = |y: f64| [x + f64::from(i) + 0.013, y, z + h];
+            out += usize::from(sheets.iter().any(|m| sight_hits(m, &at(inside), &at(outside))));
+        }
+    }
+    out
+}
+
+/// A stage that stands 30 ft up in a hall, its back 2 ft in front of the hall's own back wall, with a hallway out of that back: the doorway lies in the hall's space as well, whose
+/// floor is far below.
+#[test]
+fn no_barrier_across_its_own_opening() {
+    let bare = |walls: &str| format!(r#""surfaces":{{"floor":"plain","walls":"{walls}","ceiling":"{walls}"}}"#);
+    for floats in [false, true] {
+        let gravity = if floats { r#","gravity":[{"mode":"none","down":{"kind":"flat","dir":[0,0,-1]},"middle":"nobody","pieces":null}]"# } else { "" };
+        let hall = format!(r#"{{"op":"makeRoom","args":[{{"starter":"box","size":[60,60,60],"frame":{:?}}},{{"name":"Hall","surfaces":{{"floor":"none","walls":"none","ceiling":"none"}}{gravity}}}]}}"#, at([0.0; 3]));
+        let stage = made("box", "Stage", [12.0, 30.0, 9.0], &at([0.0, -13.0, 30.0]));
+        for first in [[&hall, &stage], [&stage, &hall]] {
+            let rooms = ship([-60.0, -120.0, -30.0], [60.0, 60.0, 90.0], &[first[0].clone(), first[1].clone(), r#"{"op":"keepInside","args":["$Stage","$Hall"]}"#.to_owned()]);
+            let s = also(&rooms, &hallway("Way", [0.0, -28.0, 30.0], [0.0, -68.0, 30.0], 0.0));
+            assert_eq!((links(&s).len(), gaps(&s)), (1, vec![None]));
+            let mut now = s;
+            let walls = |on: &str| format!(r#"{{"op":"setRoom","args":["$Stage",{{{}}}]}}"#, bare(on));
+            for (what, z, step) in [
+                ("pulled", 30.0, None),
+                ("walls off", 30.0, Some(walls("none"))),
+                ("walls on", 30.0, Some(walls("plain"))),
+                ("walls off again", 30.0, Some(walls("none"))),
+                ("the hallway a foot up", 31.0, Some(moves("Way", [0.0, 0.0, 1.0]))),
+                ("and back", 30.0, Some(moves("Way", [0.0, 0.0, -1.0]))),
+            ] {
+                if let Some(e) = &step {
+                    now = also(&now, e);
+                }
+                assert_eq!(barred(&now, 0.0, z, [-27.0, -31.0]), 0, "{what}, floats {floats}: a barrier stands in the opening");
+                assert_eq!(gaps(&now), [None], "{what}");
+            }
+            // Beside the opening, and at the other three sides, people are held over the hall as before.
+            let edges = room_edges(now.design(), now.companion(), &crate::companion::Text::from(kit_key(&now, "Stage").as_str())).unwrap();
+            assert!(edges.iter().all(|e| e.holds != Holds::No), "floats {floats}: {:?}", edges.iter().map(|e| (&e.key, e.holds)).collect::<Vec<_>>());
+            assert!(barred(&now, 0.0, 30.0, [1.0, 4.0]) > 0, "floats {floats}: nobody is held at its front");
+        }
+    }
 }
