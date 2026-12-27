@@ -6932,7 +6932,7 @@ const BASE = {
     links: {
       prompt: {
         door: 'Click a wall for the door. Esc closes the tool.',
-        opening: 'Click a wall for the opening, or a floor away from the walls for a hatch. Esc closes the tool.',
+        opening: 'Click a wall, a floor or a ceiling for the opening. Esc closes the tool.',
         window: 'Click a wall for the window. Esc closes the tool.',
         picked: 'Click the parts of the door, then press Enter.',
         windowPicked: 'Select a hull or mesh part, then press Enter.',
