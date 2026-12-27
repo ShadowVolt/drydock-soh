@@ -25,12 +25,10 @@ pub mod js {
 }
 
 /// The small subset of `api` modules that engine files (and proof tests) call directly.
+#[path = "api"]
 pub mod plain_api {
-    #[path = "../api/hand_edits.rs"]
     pub mod hand_edits;
-    #[path = "../api/live_symmetry.rs"]
     pub mod live_symmetry;
-    #[path = "../api/plain.rs"]
     pub mod plain;
 }
 pub use crate::plain_api as api;
