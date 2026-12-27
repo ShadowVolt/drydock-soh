@@ -204,7 +204,7 @@ const SIGNATURES: &[(&str, &str)] = &[
     ("ownPicture", "(design, part, opts?)"),
     ("ownTextureImage", "(design, part, opts?)"),
     ("ownedStates", "(design, companion, key)"),
-    ("paintLost", "(design, companion, room, surfaces)"),
+    ("paintLost", "(design, companion, room, surfaces, innerWalls)"),
     ("paintOfAttr", "(attr, themeColors?)"),
     ("paletteReport", "(design, companion)"),
     ("partModule", "(design, id)"),

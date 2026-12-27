@@ -68,6 +68,14 @@ impl Ship {
         moved.event.notes.clone()
     }
 
+    /// One step: its notes, and what of them the app's status bar shows whichever tool made it.
+    #[track_caller]
+    fn told(&mut self, edit: &str) -> [Vec<String>; 2] {
+        let e = edit_on(self.s(), edit);
+        let moved = self.doc.apply(&Command::one(e), Who(0), &mut Cx::default()).unwrap_or_else(|why| panic!("{edit}: {}", why.message));
+        [moved.event.notes.clone(), moved.event.warnings.iter().map(|w| w.short.clone()).collect()]
+    }
+
     #[track_caller]
     fn put(&mut self, id: PartId, m: &Mat4) -> Vec<String> {
         self.go(&format!(r#"{{"op":"transformParts","args":[[{id}],{m:?}]}}"#))
@@ -465,6 +473,31 @@ fn inner_walls_go_with_the_hull() {
     x.fills("Cabin", id);
     let notes = x.put(id, &[1.0, 0.0, 0.0, 0.0, 0.0, 1.5, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
     assert!(fit(&x), "{notes:?}");
+}
+
+/// Paint on inner walls goes when their hull part is reshaped, when they are turned off and when their room is deleted. Each step says so, and the app shows it by itself but for the second, about which it asks
+/// first. Of walls that nobody painted there is nothing to say.
+#[test]
+fn paint_on_inner_walls_never_goes_without_a_word() {
+    let set = |on: bool| format!(r#"{{"op":"setRoom","args":["$Cabin",{{"innerWalls":{on}}}]}}"#);
+    for painted in [false, true] {
+        for (what, shown) in [("reshaped", true), ("off", false), ("deleted", true)] {
+            let mut x = Ship::new(&[set(true)]);
+            let r = x.cabin();
+            let Space::Parts(ids) = &r.seen else { panic!("no inner walls") };
+            if painted {
+                x.go(&format!(r#"{{"op":"setFaceAttributes","args":[{},"all",{{"colorTheme":5}}]}}"#, ids[0]));
+            }
+            let edit = match what {
+                "reshaped" => reshaped(x.hulls()[0], [-50.0, -20.0, -15.0], [30.0, 20.0, 25.0]),
+                "off" => set(false),
+                _ => r#"{"op":"removeRoom","args":["$Cabin"]}"#.to_owned(),
+            };
+            let [notes, short] = x.told(&edit);
+            assert_eq!(notes.iter().any(|n| n.contains("the paint on ") && n.contains("Undo brings it back")), painted, "{what}: {notes:?}");
+            assert_eq!(short.iter().any(|n| n.contains("paint on the inner walls") && n.contains("Cabin")), painted && shown, "{what}: {short:?}");
+        }
+    }
 }
 
 #[test]

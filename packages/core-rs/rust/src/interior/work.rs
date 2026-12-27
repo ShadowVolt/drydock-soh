@@ -16,7 +16,7 @@ use crate::format::part_types::HULL;
 use crate::format::parts::{Part, PartId};
 use crate::mesh::Mesh;
 use crate::model::body_common::describe_part;
-use crate::model::change::{merge_changes, ChangeEvent};
+use crate::model::change::{merge_changes, ChangeEvent, NoteWarning};
 use crate::model::commands::{add_part, delete_part, motions_with_reseats, replace_geometry, transform_parts, ReplaceGeometryOpts};
 use crate::model::edit::{Made, State};
 use crate::model::hull_motion::{HullMotion, MadeFrom};
@@ -342,11 +342,20 @@ impl Work {
         }
     }
 
+    /// A note that somebody's work is gone. The app shows `short` in its status bar, whichever tool made the step.
+    pub(super) fn warn(&mut self, note: String, short: String) {
+        self.note(note.clone());
+        if !self.change.warnings.iter().any(|w| w.note == note) {
+            self.change.warnings.push(NoteWarning { note, short, parts: None });
+        }
+    }
+
     /// Does something and leaves out what it has to say.
     pub fn quietly<T>(&mut self, f: impl FnOnce(&mut Work) -> Result<T, SohError>) -> Result<T, SohError> {
-        let said = self.change.notes.len();
+        let (said, warned) = (self.change.notes.len(), self.change.warnings.len());
         let out = f(self);
         self.change.notes.truncate(said);
+        self.change.warnings.truncate(warned);
         out
     }
 

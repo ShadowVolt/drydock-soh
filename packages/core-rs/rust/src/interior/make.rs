@@ -545,6 +545,17 @@ fn set_inner_walls(w: &mut Work, key: &Text, on: bool) -> Result<Vec<Text>, SohE
     }
 }
 
+/// What the paint on a room's inner walls is called where it would go, or went.
+pub(crate) const INNER_PAINT: &str = "the paint on the inner walls";
+/// The look of a face copied from the hull (surfaces.rs `hull_lining`): none of its own.
+const LINING_LOOK: &[u8] = &[0];
+
+/// Whether somebody painted the inner walls of a room from a hull part: a copy of the hull has no color and no texture of its own.
+pub(crate) fn is_lining_painted(d: &Design, r: &RoomRecord) -> bool {
+    let (Space::Parts(ids), true) = (&r.seen, is_filled(r)) else { return false };
+    ids.iter().filter_map(|id| d.parts.held(*id)).flat_map(|p| p.meshes()).any(|m| (0..m.faces()).any(|f| m.attr(f) != LINING_LOOK))
+}
+
 /// The inner walls of a room whose hull part has another shape now, copied from it again. The joints that have to be made again; none for a room without inner walls.
 pub(super) fn relined(w: &mut Work, key: &Text) -> Result<Vec<Text>, SohError> {
     let r = w.room(key)?;
@@ -1159,6 +1170,9 @@ impl Op for SetRoom {
         if !space_same || gravity && is_filled(&was) {
             check_space_there(&w, &key)?;
         }
+        if p.inner_walls == Some(false) && is_lining_painted(w.design(), &was) {
+            w.note(format!("Turning the inner walls of {} off took the paint on them with it. Undo brings it back.", was.name));
+        }
         let links = match p.inner_walls {
             Some(on) => set_inner_walls(&mut w, &key, on)?,
             None => vec![],
@@ -1239,6 +1253,7 @@ fn take_away(w: &mut Work, key: &Text, opts: &RemoveRoomOpts, again: &mut Remake
     if !recut_links.is_empty() {
         super::cuts::cut_again(w, recut_links)?;
     }
+    let painted = is_lining_painted(w.design(), &*w.room(&key)?);
     if is_filled(&*w.room(&key)?) {
         set_inner_walls(w, &key, false)?;
     }
@@ -1247,7 +1262,7 @@ fn take_away(w: &mut Work, key: &Text, opts: &RemoveRoomOpts, again: &mut Remake
     let start = w.rooms();
     let r = w.room(&key)?;
     let (whole, contents_too) = (opts.parts == Some(true), opts.contents == Some(true));
-    let lost: Vec<String> = worn(w, std::slice::from_ref(&key))?.iter().flat_map(|x| x.lost(whole)).collect();
+    let lost: Vec<String> = painted.then(|| INNER_PAINT.to_owned()).into_iter().chain(worn(w, std::slice::from_ref(&key))?.iter().flat_map(|x| x.lost(whole))).collect();
     let mut went: Vec<PartId> = vec![];
     // What joins it to nothing else goes with it, its holes in the hull healed: a way out, its own stairs, a lift that is its floor.
     let alone = |l: &RoomLink| rooms_of(l) == [key.clone()] || made_of(l).car.is_some_and(|c| c.0 == key);
@@ -1331,7 +1346,8 @@ fn take_away(w: &mut Work, key: &Text, opts: &RemoveRoomOpts, again: &mut Remake
         w.note(format!("{} stayed, since another room uses {}.", listed(&names), if names.len() == 1 { "it" } else { "them" }));
     }
     if !lost.is_empty() {
-        w.note(format!("Gone with the room: {}. Undo brings {} back.", listed(&lost), if lost.len() == 1 { "it" } else { "them" }));
+        let (what, back) = (listed(&lost), if lost.len() == 1 { "it" } else { "them" });
+        w.warn(format!("Gone with the room: {what}. Undo brings {back} back."), format!("Gone with {}: {what}. Undo brings {back} back.", r.name));
     }
     if !changed.is_empty() {
         let one = changed.len() == 1;

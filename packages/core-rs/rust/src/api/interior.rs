@@ -17,7 +17,7 @@ use crate::companion::{Companion, FitOptions, GearIs, Gap, Piece, RoomBox, RoomS
 use crate::format::design::Design;
 use crate::format::parts::PartId;
 use crate::format::view::{num, object, or_null, text};
-use crate::interior::{aboard, arrange, bays, checks, contents, corridors, dim_fixes, edges, entrances, extent, fit, floors, follow, load, openings, part_places, paths, place, platforms, read, room_cost, room_light, routes, save_room, saved_rooms, solids, surfaces, twins, uses, void_rules, work};
+use crate::interior::{aboard, arrange, bays, checks, contents, corridors, dim_fixes, edges, entrances, extent, fit, floors, follow, load, make, openings, part_places, paths, place, platforms, read, room_cost, room_light, routes, save_room, saved_rooms, solids, surfaces, twins, uses, void_rules, work};
 use crate::interior::given::{Outline, RoomRef};
 use crate::js::json::Map;
 use crate::model::args::{read_field, FromValue};
@@ -253,8 +253,12 @@ pub fn room_contents(a: Vec<Value>) -> Res<Value> {
 pub fn paint_lost(a: Vec<Value>) -> Res<Value> {
     let (d, c, key) = of_room(&a, "paintLost")?;
     let after = RoomSurfaces::from_value(at(&a, 3), "paintLost: surfaces")?;
-    let room = c.rooms.as_ref().and_then(|e| e.rooms.get(&key).cloned());
-    room.map_or(Ok(Value::List(vec![])), |r| Ok(surfaces::paint_lost(&d, &r, &after)?.out()))
+    let Some(r) = c.rooms.as_ref().and_then(|e| e.rooms.get(&key).cloned()) else { return Ok(Value::List(vec![])) };
+    let mut lost = surfaces::paint_lost(&d, &r, &after)?;
+    if matches!(at(&a, 4), Value::Bool(false)) && make::is_lining_painted(&d, &r) {
+        lost.push(make::INNER_PAINT.to_owned());
+    }
+    Ok(lost.out())
 }
 pub fn room_placed(a: Vec<Value>) -> Res<Value> {
     let (d, c, key) = of_room(&a, "roomPlaced")?;

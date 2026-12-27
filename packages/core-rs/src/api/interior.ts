@@ -375,9 +375,9 @@ export function roomContents(d: Design, c: Companion, room: RoomRef): readonly R
   return ask('roomContents', [d, c, room]);
 }
 
-/** paintLost(design, companion, room, surfaces): the painted surfaces a room would lose with these set to 'none', by name. Surfaces changed by hand stay. Empty when nothing would be lost. */
-export function paintLost(d: Design, c: Companion, room: RoomRef, surfaces: RoomSurfaces): readonly string[] {
-  return ask('paintLost', [d, c, room, surfaces]);
+/** paintLost(design, companion, room, surfaces, innerWalls): the painted surfaces a room would lose with these set to 'none', by name, and with innerWalls false the paint on walls copied from its hull part. Surfaces changed by hand stay. Empty when nothing would be lost. */
+export function paintLost(d: Design, c: Companion, room: RoomRef, surfaces: RoomSurfaces, innerWalls = true): readonly string[] {
+  return ask('paintLost', [d, c, room, surfaces, innerWalls]);
 }
 
 /** roomPlaced(design, companion, room): how a room sits in the ship: corners outside the hull, its least height, rooms it overlaps, and its edges. */
