@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-// A drag from empty space in Layout draws a room: a box, 8 ft high, its floor on what is under the press: on a hull that shows whole, its top, its side or its belly; else on
-// the floor shown, that of the picked room, or the ship's zero height. Through a hull that is glass the pointer goes, as every click does, since most rooms are drawn
+// A drag from empty space in Layout draws a room: a box, 8 ft high. On a hull that shows whole it stands on what is under the press, its top, its side or its belly; else on
+// the floor shown, or inside what is under the press (../place-tool.ts landOn). Through a hull that is glass the pointer goes, as every click does, since most rooms are drawn
 // inside one; the status bar says then how the room comes to stand on it. With B or Shift the drag draws the box that picks, as it does
-// everywhere else. Its room is made as Room › Box makes it (../made-room.ts). Its width and length stand at the pointer and can be typed.
+// everywhere else. Its room is made as Room › Box makes it (../made-room.ts). Its width, its length and the height it stands at are at the pointer and can be typed. The key
+// for the part behind goes on to that, before the drag and during it.
 import * as api from '@drydock-soh/core/api';
 import { TEXT } from '../../../shared/text';
 import { surfaceHit } from '../../view/landing';
@@ -11,14 +12,17 @@ import { formatLength, fromDisplay } from '../../units';
 import type { InteriorDeps, Mods, Px } from '../deps';
 import type { ActiveDrag, GripSource, Press } from '../drag';
 import { FinePointer, INK, Sketchpad, dot, meet, pieceLines } from '../draw';
-import { levelSurface } from '../level-surface';
+import { LandMarks, goBehind, isBehindKey } from '../land-aim';
+import { levelAt, levelSurface, type LevelSurface } from '../level-surface';
 import { makeOne } from '../made-room';
 import { landOn, starterPiece, type Landing } from '../place-tool';
 import { Snapper } from '../snaps';
 import { largestSize } from '../players';
+import { isClick } from '../../view/navigation';
 import { hullWhole } from '../look/glass-hull';
 import { stepIn } from '../look/scale';
 import { bothSides } from './both-sides';
+import { showPointerHint } from './line';
 import { metAt } from './under';
 
 /** How high a room drawn by hand is, for a human. */
@@ -44,18 +48,54 @@ function hullAt(d: InteriorDeps, px: Px): { readonly part: number; readonly at: 
 /** Where a room drawn from `px` stands. A floor that is shown comes first. */
 function standsAt(d: InteriorDeps, px: Px): Landing | null {
   const hull = hullAt(d, px);
-  if (!hull || hull.glass || d.surface()) return landOn(d, px);
+  if (!hull || hull.glass || d.surface()) return landOn(d, px, { middleFt: (NEW_ROOM_FT * largestSize(d)) / 2 });
   const { at, out } = hull;
   const up = AXES.find((a) => dot(a, out) > SQUARE) ?? out;
   // Along the ship's side to side where the face has that way, else fore and aft.
   const across: api.Vec3 = Math.abs(up[0]) < SQUARE ? [1, 0, 0] : [0, 1, 0];
   const on = levelSurface({ at, up, x: across });
-  return { on, uv: [0, 0], at };
+  return { on, uv: [0, 0], at, height: { at, z: at[2], from: 'given', of: null, more: false } };
 }
 
 /** The last of the tab's grips: what no other took. */
 export class NewRoomDrag implements GripSource {
+  /** What shows with no button held, until the pointer moves on: what a drag from there would start in, or why the last one made nothing. */
+  private rest: { readonly px: Px; readonly marks: LandMarks | null } | null = null;
+
   constructor(private readonly d: InteriorDeps) {}
+
+  /** The key for the part behind, before a drag: the thing that one from `px` starts in then lights up. False where none would start. */
+  behind(px: Px): boolean {
+    if (!this.takes(px)) return false;
+    goBehind(px);
+    const land = standsAt(this.d, px);
+    this.moved();
+    if (!land) return false;
+    const marks = new LandMarks(this.d, 'where a room would land');
+    marks.show(land.height);
+    this.rest = { px, marks };
+    return true;
+  }
+  hover(): void {
+    const px = this.d.ctx.view.pointer;
+    if (this.rest && !(px && isClick(this.rest.px, px))) this.moved();
+  }
+  dispose(): void {
+    this.moved();
+  }
+  private moved(): void {
+    if (!this.rest) return;
+    this.rest.marks?.dispose();
+    showPointerHint(this.d, null);
+    this.rest = null;
+  }
+  /** Says in the status bar and at the view's edge why nothing was made. */
+  private says(why: string, px: Px): void {
+    this.d.ctx.status(why, 'warning');
+    this.moved();
+    showPointerHint(this.d, why);
+    this.rest = { px, marks: null };
+  }
 
   takes(px: Px, how: Press = {}): boolean {
     const { ctx, state } = this.d;
@@ -73,23 +113,44 @@ export class NewRoomDrag implements GripSource {
     const { ctx, state } = d;
     const through = d.surface() === null && (hullAt(d, from)?.glass ?? false);
     const land = standsAt(d, from);
+    this.moved();
     state.pickRooms([]);
     ctx.selection.set([]);
     if (!land) return null;
-    const { on } = land;
+    let start = land;
     const number = ctx.view.pull.number;
     const pad = new Sketchpad(d, 'new room');
+    const marks = new LandMarks(d, 'where the room lands');
     const fine = new FinePointer(from);
     const host = d.host();
     let last: { readonly px: Px; readonly mods: Mods } | null = null;
     /** Its two corners, in (u, v) of the floor. */
-    let corners: readonly [api.Vec2, api.Vec2] = [land.uv, land.uv];
+    let corners: readonly [api.Vec2, api.Vec2] = [start.uv, start.uv];
     let first: api.Vec2 | null = null;
     const snapper = new Snapper(d, () => last && move(last.px, last.mods));
-    snapper.look({ min: land.at, max: land.at });
+    /** What it stands on: another level when its height is typed. A floor that shows and a hull's surface are what they are. */
+    const floor = (): LevelSurface => {
+      const n = start.height.from === 'given' ? null : number.at(2);
+      return n === null ? start.on : levelAt(fromDisplay(n, ctx.units()));
+    };
+    const lay = (from: Landing): void => {
+      start = from;
+      first = null;
+      corners = [from.uv, from.uv];
+      snapper.look({ min: from.at, max: from.at });
+      marks.show(from.height);
+    };
+    lay(start);
+    /** Where the pointer is on the floor: as far from the corner it began with as it went on the screen, for that one may lie a little under the press. */
+    const pointed = (px: Px): api.Vec2 | null => {
+      const on = floor();
+      const [x, y] = ctx.view.viewport.project(on.toShip(start.uv));
+      return meet(d, on, [px[0] + x - from[0], px[1] + y - from[1]]);
+    };
 
     /** A corner on something near it, else on a step that can be told on the screen. */
     const caught = (uv: api.Vec2, mods: Mods): api.Vec2 => {
+      const on = floor();
       const s = snapper.onLevel(on, uv, mods);
       if (s) return s.uv;
       if (!snapper.on(mods) || mods.shift) return uv;
@@ -107,19 +168,22 @@ export class NewRoomDrag implements GripSource {
     const shape = (): api.StarterShape | null => {
       const [a, b] = [corners[0], typed(corners)];
       const size: api.Vec3 = [Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]), NEW_ROOM_FT * largestSize(d)];
-      return size[0] < LEAST_FT || size[1] < LEAST_FT ? null : { starter: 'box', size, frame: on.frameAt([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]) };
+      return size[0] < LEAST_FT || size[1] < LEAST_FT ? null : { starter: 'box', size, frame: floor().frameAt([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]) };
     };
     const draw = (px: Px): void => {
       const s = shape();
       const [a, b] = [corners[0], typed(corners)];
-      number.show(px, [0, 1].map((i) => formatLength(Math.abs(b[i]! - a[i]!), ctx.units())));
+      const { height } = start;
+      const { at } = floor();
+      number.show(px, [...[0, 1].map((i) => Math.abs(b[i]! - a[i]!)), ...(height.from === 'given' ? [] : [at[2]])].map((ft) => formatLength(ft, ctx.units())));
+      if (height.from !== 'given') marks.show({ ...height, z: at[2] });
       pad.lines(s?.frame ? pieceLines(s.frame, starterPiece('box', s.size)).map((points) => ({ points, color: INK.shape })) : []);
     };
     const move = (px: Px, mods: Mods): void => {
       last = { px, mods };
-      const uv = meet(d, on, fine.at(px, mods.shift));
+      const uv = pointed(fine.at(px, mods.shift));
       if (!uv) return;
-      first ??= caught(land.uv, mods);
+      first ??= caught(start.uv, mods);
       corners = [first, caught(uv, mods)];
       draw(px);
     };
@@ -132,6 +196,7 @@ export class NewRoomDrag implements GripSource {
       number.typed(null);
       number.hide();
       snapper.dispose();
+      marks.dispose();
       pad.dispose();
       ctx.status('');
       host.tell({ type: 'busy', on: false });
@@ -143,17 +208,29 @@ export class NewRoomDrag implements GripSource {
     host.tell({ type: 'busy', on: true });
     d.held.hold(true);
     number.clear();
-    number.typed(() => last && draw(last.px));
+    // Another height is another floor under the pointer.
+    number.typed((_, field) => last && (field === 2 ? move(last.px, last.mods) : draw(last.px)));
     ctx.status(through ? `${TEXT.interior.hands.newRoom} ${TEXT.interior.hands.throughHull}` : TEXT.interior.hands.newRoom);
     return {
       move: (px, mods) => {
         if (!over) move(px, mods);
       },
-      // The number has the keys before the page (view/drag-number.ts).
+      // What is typed the number takes before the page has it (view/drag-number.ts).
+      key: (e) => {
+        if (over || !isBehindKey(d, e)) return false;
+        goBehind(from);
+        const next = standsAt(d, from);
+        if (next) lay(next);
+        if (last) move(last.px, last.mods);
+        return true;
+      },
       release: () => {
-        const s = over ? null : shape();
+        if (over) return;
+        const s = shape();
         end();
-        if (s) void makeOne(d, TEXT.interior.hands.label.newRoom, (o) => api.makeRoom(s, bothSides() ? { ...o, twin: true } : o));
+        // Seen from its edge a floor has no place under the pointer.
+        if (!s) return this.says(first ? TEXT.interior.hands.tooShort : TEXT.interior.hands.edgeOn, last?.px ?? from);
+        void makeOne(d, TEXT.interior.hands.label.newRoom, (o) => api.makeRoom(s, bothSides() ? { ...o, twin: true } : o));
       },
       cancel: end,
     };

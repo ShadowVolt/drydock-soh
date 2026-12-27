@@ -32,6 +32,8 @@ export interface InteriorTool {
   /** What it waits for now, for the status bar as it opens. */
   prompt(): string;
   hover?(px: Px): void;
+  /** What the label at the resting pointer says: the thing there that the tool goes by. */
+  name?(px: Px): string | null;
   /** The pointer left the view: nothing follows it until it is back. */
   left?(): void;
   /** A right click, or the first Esc: the stretch that follows the pointer is let go (line-end.ts). False when none does. */

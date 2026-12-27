@@ -10,6 +10,8 @@ import { setBothSides } from '../src/renderer/interior/hands/both-sides';
 import { sameThing } from '../src/renderer/interior/hands/held';
 import { lineFor } from '../src/renderer/interior/hands/line';
 import { NEW_ROOM_FT, NewRoomDrag } from '../src/renderer/interior/hands/new-room';
+import { behindAt } from '../src/renderer/interior/land-aim';
+import { KEYMAP, withKeys } from '../src/shared/keys';
 import { bendOf, linesOf, roomTurnAt, still, turnAt, typedTo, wayOf } from '../src/renderer/interior/hands/ways';
 import { PX, handsRig, key, means, wall, type HandsRig } from './helpers/hands-rig';
 
@@ -20,7 +22,13 @@ vi.mock('../src/renderer/view/landing', async (own) => ({ ...(await own<object>(
 vi.mock('../src/renderer/view/picking', async (own) => ({ ...(await own<object>()), hitsAt: () => (view.hit ? [view.hit.part] : []) }));
 const hulls = vi.hoisted(() => new Set<number>());
 // The ship of the rig has no part table: a part is a hull where the test says so.
-vi.mock('../src/renderer/view/part-rows', async (own) => ({ ...(await own<object>()), rowOf: (_d: unknown, id: number) => ({ id, type: hulls.has(id) ? 4 : 1 }) }));
+vi.mock('../src/renderer/view/part-rows', async (own) => ({ ...(await own<object>()), rowOf: (_d: unknown, id: number) => ({ id, type: hulls.has(id) ? 4 : 1 }), ownBox: () => ({ min: [-50, -50, -50], max: [50, 50, 50] }) }));
+/** The hull parts along every line of the view, each with its top and its bottom; the eye is 100 ft up. */
+const hullParts = vi.hoisted(() => [] as { readonly part: number; readonly top: number; readonly bottom: number }[]);
+vi.mock('../src/renderer/view/ship-ray', async (own) => ({
+  ...(await own<object>()),
+  castInAndOut: () => hullParts.flatMap(({ part, top, bottom }) => [[top, true], [bottom, false]].map(([z, into]) => ({ object: { visible: true, parent: null, userData: { partId: part } }, at: 100 - (z as number), into }))),
+}));
 const whole = vi.hoisted(() => ({ on: false }));
 vi.mock('../src/renderer/interior/look/glass-hull', async (own) => ({ ...(await own<object>()), hullWhole: () => whole.on }));
 const settings = vi.hoisted(() => ({ resizeWalked: 'leave', newRoomWalls: 'plain', newRoomPictures: 'own', newRoomLight: 'Bright' }));
@@ -431,10 +439,16 @@ describe('picking', () => {
 });
 
 describe('empty space', () => {
-  const typed: (number | null)[] = [null, null];
+  const typed: (number | null)[] = [null, null, null];
+  const free = { ctrl: true, shift: false };
   const drag = (): NewRoomDrag => {
     typed.fill(null);
     view.hit = null;
+    hullParts.splice(0);
+    // Of what was pressed before nothing counts here.
+    behindAt([-100, -100]);
+    Object.assign(r.pane.scene, { root: null, clipPlanes: () => [], behindPreview: () => false });
+    Object.assign(r.d.ctx, { keymap: () => KEYMAP });
     Object.assign(r.pane, { pull: { number: { at: (i: number) => typed[i] ?? null, show: () => undefined, typed: () => undefined, clear: () => undefined, hide: () => undefined } } });
     return new NewRoomDrag(r.d);
   };
@@ -495,6 +509,86 @@ describe('empty space', () => {
     expect(d.takes([400, 300])).toBe(true);
     expect(await draw([0, 0, 1])).toEqual([1, 20]);
     whole.on = false;
+    hulls.clear();
+  });
+  /** The hull parts 12, from 40 ft down to 20, and 13 behind it, from 0 to -30: glass, which the pointer goes through. */
+  const throughHulls = (): NewRoomDrag => {
+    const d = drag();
+    hulls.add(12).add(13);
+    hullParts.push({ part: 12, top: 40, bottom: 20 }, { part: 13, top: 0, bottom: -30 });
+    return d;
+  };
+  const heightOf = (i: number): number => (r.made[i]!.edits[0]!.args[0] as api.StarterShape).frame![11]!;
+  it('starts halfway through the hull part under the press', async () => {
+    const a = throughHulls().start([400, 300])!;
+    a.move([500, 100], free);
+    a.release();
+    await r.settle();
+    // Its middle is halfway, and the far corner is where the pointer went.
+    expect(made().frame![11]).toBe(30 - NEW_ROOM_FT / 2);
+    expect([made().size![0], made().size![1]]).toEqual([expect.closeTo(10, 6), expect.closeTo(20, 6)]);
+    hulls.clear();
+  });
+  it('goes on to the part behind with the key, before the drag and during it', async () => {
+    const d = throughHulls();
+    const draw = async (keys: number): Promise<void> => {
+      const a = d.start([400, 300])!;
+      a.move([500, 100], free);
+      for (let i = 0; i < keys; i++) expect(a.key!(key('KeyT'))).toBe(true);
+      expect(a.key!(key('KeyY'))).toBe(false);
+      a.release();
+      await r.settle();
+    };
+    expect(d.behind([400, 300])).toBe(true);
+    expect(r.line()).toContain(withKeys(T.behind, KEYMAP));
+    await draw(0);
+    // And round again to the first.
+    await draw(1);
+    expect([heightOf(0), heightOf(1)]).toEqual([-15 - NEW_ROOM_FT / 2, 30 - NEW_ROOM_FT / 2]);
+    hulls.clear();
+  });
+  it('stands at the height that is typed third', async () => {
+    const a = throughHulls().start([400, 300])!;
+    a.move([500, 100], free);
+    typed[2] = -7.5;
+    a.release();
+    await r.settle();
+    expect(made().frame![11]).toBe(-7.5);
+    hulls.clear();
+  });
+  it('solid hull keeps the surface', async () => {
+    const d = throughHulls();
+    whole.on = true;
+    view.hit = { part: 12, point: [0, 0, 40], face: 0, distance: 60, normal: [0, 0, 1] };
+    const a = d.start([400, 300])!;
+    a.move([500, 100], free);
+    // There the height is the hull's own, and no number of it is asked for.
+    typed[2] = -7.5;
+    a.release();
+    await r.settle();
+    expect(made().frame![11]).toBe(40);
+    whole.on = false;
+    hulls.clear();
+  });
+  it('too short, or on a floor seen from its edge, it makes none and says so until the pointer moves on', async () => {
+    const d = drag();
+    const a = d.start([400, 300])!;
+    a.move([403, 303], free);
+    a.release();
+    expect(r.said.at(-1)).toBe(T.tooShort);
+    expect(r.line()).toBe(T.tooShort);
+    d.hover();
+    expect(r.element.querySelector('.hands-line')!.hidden).toBe(true);
+    // Looking along the floor, 5 ft over it, into a hull part.
+    hulls.add(12);
+    hullParts.push({ part: 12, top: 40, bottom: 20 });
+    Object.assign(r.pane.viewport, { ray: (px: readonly [number, number]) => new THREE.Ray(new THREE.Vector3(-100, 0, (300 - px[1]) / PX), new THREE.Vector3(1, 0, 0)), project: () => [400, 300] });
+    const b = d.start([400, 300])!;
+    b.move([500, 300], free);
+    b.release();
+    expect(r.said.at(-1)).toBe(T.edgeOn);
+    await r.settle();
+    expect(r.made).toEqual([]);
     hulls.clear();
   });
   it('with B or Shift, over something, or in Furnish it is no room', () => {

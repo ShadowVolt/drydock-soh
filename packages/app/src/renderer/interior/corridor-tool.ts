@@ -12,7 +12,8 @@ import { TEXT } from '../../shared/text';
 import { FEET_PER_METER } from '../core-root';
 import { formatLength } from '../units';
 import { curveInto, endWay, roomToBend, jointMoves, runPoints, runWith, sameRun, smoothBulge, startWay, type Flat, type HeldEnds } from './corridor-run';
-import type { LevelSurface } from './level-surface';
+import { LandMarks } from './land-aim';
+import { levelSurface, type LevelSurface } from './level-surface';
 import type { InteriorDeps, InteriorDrawing, Mods, Px } from './deps';
 import { EditDrag, type ActiveDrag, type GripSource } from './drag';
 import { allow, button, Choice, form, lengthField, Lines, shown, type Tone } from './joint-form';
@@ -139,6 +140,7 @@ export class CorridorTool implements InteriorTool {
   readonly panel: HTMLElement;
   private readonly aim: WallAim;
   private readonly marks: JointMarks;
+  private readonly land: LandMarks;
   private readonly snapper: Snapper;
   private readonly preview: StepPreview;
   private readonly guide: SideGuide;
@@ -172,6 +174,7 @@ export class CorridorTool implements InteriorTool {
   constructor(private readonly d: InteriorDeps) {
     fitted.fit(d);
     this.marks = new JointMarks(d);
+    this.land = new LandMarks(d, 'where the hallway lands', () => this.pointed());
     this.snapper = new Snapper(d, () => this.pointed());
     this.preview = new StepPreview(d, () => this.show());
     this.guide = new SideGuide(d, () => this.pointed());
@@ -194,6 +197,9 @@ export class CorridorTool implements InteriorTool {
   left(): void {
     this.px = null;
     this.aim.clear();
+  }
+  name(): string | null {
+    return this.stops.length ? null : this.land.name;
   }
   follows(): boolean {
     return !this.resting;
@@ -284,6 +290,7 @@ export class CorridorTool implements InteriorTool {
     this.guide.dispose();
     this.snapper.dispose();
     this.preview.dispose();
+    this.land.dispose();
     this.marks.dispose();
   }
 
@@ -297,9 +304,11 @@ export class CorridorTool implements InteriorTool {
   private corner(px: Px, mods?: Mods): Stop | null {
     const last = this.stops.at(-1);
     const { floor } = this.d.state;
-    // On the last corner's surface while its floor is the one shown.
-    const land = landOn(this.d, px, last?.on && last.floor === floor ? { on: last.on } : undefined);
+    // On the last corner's surface while its floor is the one shown, and with no floor shown level with the last place, a doorway too.
+    const on = !last ? null : last.on && last.floor === floor ? last.on : this.d.surface() ? null : levelSurface({ at: last.at, up: last.up, x: anyAcross(last.up) });
+    const land = landOn(this.d, px, on ? { last: { on } } : { middleFt: section.height / 2, typed: this.land.typed });
     if (!land) return null;
+    if (!last) this.land.ask(px, land.height);
     const sides = this.sides(land.on, land.uv);
     const point = this.guide.typing ? null : this.snapper.onLevel(land.on, land.uv, mods);
     const angled = this.guide.fit(land.on, land.uv, sides, { snap: this.snapper.on(mods) });
@@ -368,10 +377,15 @@ export class CorridorTool implements InteriorTool {
     if (this.px && !this.busy && !this.resting) {
       if (!this.guide.typing && this.onStart(this.px)) this.next = { stop: this.stops[0]!, closes: true };
       else {
-        const stop = (this.aim.now && !this.guide.typing && this.doorStop(this.aim.now)) || this.corner(this.px);
+        const door = this.aim.now && !this.guide.typing ? this.doorStop(this.aim.now) : null;
+        const stop = door ?? this.corner(this.px);
         this.next = stop && { stop, closes: false };
+        // In a wall it goes by the doorway there.
+        if (door || !stop) this.land.clear();
       }
     }
+    if (!this.stops.length && !this.next) this.land.clear();
+    else if (this.stops.length) this.land.begun();
     const all = this.next && !this.next.closes ? [...this.stops, this.next.stop] : this.stops;
     const spec = corridorSpec(all, this.next?.closes ?? false, this.d.ctx.units());
     if (spec && 'why' in spec) this.why = spec.why;
