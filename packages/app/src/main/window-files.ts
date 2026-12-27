@@ -11,6 +11,7 @@ import { TEXT } from '../shared/text';
 const refusing = (why: string): FileAccess => ({
   read: () => Promise.reject(new FileRefused(why)),
   locate: () => Promise.reject(new FileRefused(why)),
+  full: (p) => resolve(p),
   write: () => Promise.reject(new FileRefused(why)),
   writeNew: () => Promise.reject(new FileRefused(why)),
   storeLayers: () => Promise.reject(new FileRefused(why)),
@@ -45,7 +46,7 @@ export class WindowFiles {
       tellWorker(root: string | null, allow: string[], hint: string): void;
       /** Grants a file to the window's PathGrants. */
       grant(file: string): void;
-      /** The open design's file, or null: a relative path that isn't in the project folder is looked for beside it. */
+      /** The open design's file, or null: a relative path is taken from its folder, by rootedFiles' rule. */
       design?(): string | null;
       /** Said after every refusal, in place of the outside and no-project hints. */
       hint?: string;
@@ -55,6 +56,7 @@ export class WindowFiles {
     this.files = {
       read: (p) => this.current.read(p),
       locate: (p) => this.current.locate!(p),
+      full: (p) => this.current.full!(p),
       write: (p, b, o) => this.current.write(p, b, o),
       writeNew: (p, b) => this.current.writeNew(p, b),
       storeLayers: (...a) => this.current.storeLayers(...a),
@@ -65,7 +67,7 @@ export class WindowFiles {
   }
 
   /**
-   * Where relative paths are taken from: the project folder. Null with none, when only the files the user allowed pass,
+   * The project folder, which relative paths are taken from when the open design has none in it. Null with none, when only the files the user allowed pass,
    * relative paths are refused, and no refusal names a folder.
    */
   get base(): string | null {

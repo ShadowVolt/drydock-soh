@@ -55,7 +55,7 @@ const FIELDS = {
   ruler: { type: 'boolean', description: 'true for marks in feet along the edges, the ship\'s own numbers in a view along an axis; not with views' },
   camera_name: { type: 'string', description: 'with view or camera, keeps that camera under this name until the session ends; alone, draws from the one kept' },
   before_after: { type: 'boolean', description: 'true to draw the ship before the last change beside the ship now, from one camera; not with views' },
-  join: { type: 'object', schema: JOIN_SCHEMA, description: 'where two parts meet, close from both sides, in two colors: { parts: [12, 14], at? }, at a point near the spot; goes with look, size and save alone' },
+  join: { type: 'object', schema: JOIN_SCHEMA, description: 'where two parts meet, close from both sides, in two colors: { parts: [12, 14], at?, height_ft? }, at a point near the spot; height_ft is how many feet high each picture is, 1 to 5000, for a wider look; goes with look, size and save alone' },
   section: { type: 'object', schema: SECTION_SCHEMA, description: "the ship sliced, in place of a view: { x }, { y } or { z } in feet, or { point, normal }; parts: these ids only; numbers: the outlines as points too; reference: a reference picture's id, its outline drawn in. Goes with size and save alone" },
   references: { type: 'boolean', description: 'true to draw the shown reference pictures in the scene (list_references lists them); false when left out' },
   sketches: { type: 'boolean', description: 'true to draw the shown sketches as lines over the design (list_sketches lists them); false when left out' },
@@ -69,7 +69,7 @@ const FIELDS = {
   ship_state: { type: 'string', schema: { type: 'string', enum: SHIP_STATES }, description: "the state the ship is in: 'rest' (parked), 'flight' (engine streaks), 'warp', a wormhole of each polarity ('wormhole+', 'wormhole-', 'wormhole0'), 'damaged', or 'shields' (the shield bubble, twice the ship's size: give a camera far enough back to see it whole). Drawn on a dark background, as the glows need one. Faces show it by their surface effects; when left out, the Preview's idling ship" },
   gear_state: { type: 'string', schema: { type: 'string', enum: GEAR_STATES }, description: "landing gear state to draw: 'stored' (the default, honors each part's state from set_door_or_gear_state), 'extended', or 'retracted'" },
   damage: { type: 'number', description: "the share of the hull that is lost, 0 to 1: the damage its faces with the hull effect show, and what the screens say; half when ship_state is 'damaged' and this is left out" },
-  save: { type: 'string', description: "a .png file in the project folder to write the picture to as well, like 'renders/top.png'; a file that is there is written over only if this session saved it" },
+  save: { type: 'string', description: "a .png file to write the picture to as well, like 'renders/top.png' (relative to the design's folder, or the project folder with no design file); a file that is there is written over only if this session saved it" },
 } as const;
 
 /** The pictures each session wrote: where, and the hash of what it left there. */
@@ -84,7 +84,12 @@ const KEPT_FOLDERS = /^(references|textures)[. ]*$/i;
  */
 async function savePlace(s: Session, path: string): Promise<{ readonly at: string; readonly isNew: boolean }> {
   if (!/\.png$/i.test(path)) throw new ToolRefused(`render_view: save is the name of a .png file, not ${path}`);
-  const at = s.projectRoot === null ? path : resolve(s.projectRoot, path);
+  let at: string;
+  try {
+    at = s.files.full?.(path) ?? path;
+  } catch (e) {
+    throw new ToolRefused(`render_view: ${(e as Error).message}`);
+  }
   const folders = (s.projectRoot === null ? normalize(path) : relative(resolve(s.projectRoot), at)).split(/[\\/]/).slice(0, -1);
   if (folders.some((f) => KEPT_FOLDERS.test(f))) throw new ToolRefused(`render_view: save can't write into the references or textures folder, which hold the design's own pictures; take another folder, like 'renders/${basename(path)}'`);
   let old: Uint8Array;
@@ -101,12 +106,14 @@ async function savePlace(s: Session, path: string): Promise<{ readonly at: strin
 }
 
 /** Writes the picture where savePlace lets it go, asked again now as drawing took time. */
-async function savePicture(s: Session, path: string, png: Uint8Array): Promise<void> {
+/** Its full path. */
+async function savePicture(s: Session, path: string, png: Uint8Array): Promise<string> {
   const { at, isNew } = await savePlace(s, path);
   if (!isNew) await s.files.write(at, png, { whole: true });
   else if (!(await s.files.writeNew(at, png))) throw new ToolRefused(`render_view: there is a file ${path} already; give save another name`);
   const own = ownPictures.get(s) ?? [];
   ownPictures.set(s, [...own.filter((p) => !s.files.sameFile(p.path, at)), { path: at, sha256: hashOf(png) }]);
+  return at;
 }
 
 /** Refuses the fields of `f` that don't go with `field`, which draws a picture of its own kind. */
@@ -347,13 +354,14 @@ const savedView: ToolDef = {
     s.requireDoc('render_view');
     await savePlace(s, save);
     const r = await renderView.handler(s, input);
+    let at: string;
     try {
-      await savePicture(s, save, r.images![0]!.png);
+      at = await savePicture(s, save, r.images![0]!.png);
     } catch (e) {
       if (e instanceof ToolRefused) throw e;
       throw new ToolRefused(`render_view: the picture can't be saved: ${(e as Error).message}`);
     }
-    return { ...r, text: `${r.text}${NL}Saved as ${save}.` };
+    return { ...r, text: `${r.text}${NL}Saved as ${at}.` };
   },
 };
 

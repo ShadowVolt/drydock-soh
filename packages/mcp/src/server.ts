@@ -3,7 +3,7 @@
 // and a prompt, plus the host's own request_file_access (file-request.ts). No transport here (main.ts gives stdio; the
 // tests give an in-memory pair), and no game logic: a tool call is the tool's handler on this server's one Session.
 import { statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { copiesIn, listedTool, rootedFiles, Session, toolName, tools, type FileAccess, type ListedTool, type ToolDef, type ToolResult } from '@drydock-soh/tools';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import {
@@ -162,7 +162,10 @@ export function createToolServer(host: ToolHost, o: { instructions?: string } = 
 /** The server and the session its tools work on. */
 export function createDrydockServer(options: ServerOptions): { server: Server; session: Session } {
   const log = options.log ?? ((m: string): void => void process.stderr.write(`${m}\n`));
-  const files = options.files ?? (options.root !== undefined ? rootedFiles(options.root, { outsideHint: 'If the user wants this file opened, ask them with request_file_access, or start the server with --allow <file>.' }) : undefined);
+  // Made below, over these files; a relative path is taken from its design's folder.
+  let opened: Session | null = null;
+  const beside = (): string | null => (opened?.path == null ? null : dirname(opened.path));
+  const files = options.files ?? (options.root !== undefined ? rootedFiles(options.root, { outsideHint: 'If the user wants this file opened, ask them with request_file_access, or start the server with --allow <file>.', beside }) : undefined);
   if (!files) throw new Error('createDrydockServer needs a root folder or file access');
   for (const given of options.allow ?? []) {
     const abs = resolve(given);
@@ -185,6 +188,7 @@ export function createDrydockServer(options: ServerOptions): { server: Server; s
   const base = resolve(options.root ?? '.');
   // The design's references folder is found from its own folder, else from this root.
   session.projectRoot = base;
+  opened = session;
   if (options.copies !== undefined) session.copies = copiesIn(options.copies);
   const fileRequests = new FileRequests();
 

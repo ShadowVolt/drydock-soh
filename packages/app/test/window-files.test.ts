@@ -132,7 +132,7 @@ describe("a window with no tab: open_design's rule", () => {
     }
   });
 
-  it("a relative path that isn't in the project folder is looked for beside the open design, whose folder the refusal names too", async () => {
+  it("a relative path is taken from the open design's folder, and a file that isn't there is looked for in the project folder", async () => {
     const run = join(root, 'run 2');
     mkdirSync(run);
     writeFileSync(join(run, 'Kit.SoH'), 'kit');
@@ -145,6 +145,9 @@ describe("a window with no tab: open_design's rule", () => {
     expect(await w.files.locate!('Kit.SoH')).toBe(join(run, 'Kit.SoH'));
     expect(await w.files.locate!('A.SoH')).toBe(join(root, 'A.SoH'));
     await expect(w.files.locate!('no.SoH')).rejects.toThrow(run);
+    expect(w.files.full!('new.png')).toBe(join(run, 'new.png'));
+    writeFileSync(join(run, 'A.SoH'), 'own');
+    expect(await w.files.locate!('A.SoH')).toBe(join(run, 'A.SoH'));
     design = join(base, 'elsewhere', 'Ship.SoH');
     expect(await w.files.locate!('B.SoH')).toBe(join(root, 'B.SoH'));
   });

@@ -91,6 +91,8 @@ const getDesignSummary: ToolDef = {
     const c = result.calculated;
     const lines: string[] = [];
     const parts = questions.partTable(d);
+    lines.push(`File: ${s.path ?? 'none yet'}${s.unsaved ? ', unsaved changes' : ''}`);
+    lines.push(`Project folder: ${s.projectRoot ?? 'none'}`);
     lines.push(`${d.name ? clip(d.name, 80) : 'Unnamed design'}: ${d.designType === 1 ? 'spacecraft' : 'design'}, ${plural(parts.id.length, 'part')}.`);
 
     const of = d.designType === 1 && r ? designProperties(d) : null;

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { addRoom, commandOf, commandOfCompanionEdit, EMPTY_COMPANION, loadDesign, setPartName, newReferencePlane, PART_TYPES, newDesign, saveDesign, setDesignProperties, withCursor, writeCompanion } from '@drydock-soh/core/api';
 // Test setup only: the curated api refuses to make a building (that is what is under test), so the building file is
 // written by the core below it.
@@ -43,7 +43,10 @@ const tool = (name: string): ToolDef => {
   return t;
 };
 const call = (s: Session, name: string, input: unknown = {}) => tool(name).handler(s, input);
-const session = (): Session => new Session(rootedFiles(root));
+const session = (): Session => {
+  const s: Session = new Session(rootedFiles(root, { beside: () => (s.path === null ? null : dirname(s.path)) }));
+  return s;
+};
 
 async function refusal(p: Promise<unknown>): Promise<string> {
   try {
@@ -93,12 +96,24 @@ describe('the file tools', () => {
     expect(existsSync(join(base, 'Saved.SoH'))).toBe(false);
   });
 
+  it('save_design after save_design with sub/x.SoH writes the same file, and a path from there goes beside it', async () => {
+    const s = session();
+    await call(s, 'new_design', {});
+    const file = join(root, 'sub', 'x.SoH');
+    expect((await call(s, 'save_design', { path: 'sub/x.SoH' })).text).toContain(file);
+    expect((await call(s, 'save_design')).text).toContain(file);
+    expect(s.path).toBe(file);
+    await call(s, 'save_design', { path: 'sub/y.SoH' });
+    expect(s.path).toBe(join(root, 'sub', 'y.SoH'));
+    expect(existsSync(join(root, 'sub', 'sub'))).toBe(false);
+  });
+
   it('open, edit, undo, save: the bytes are saveDesign of the reopened design, and the file as it was', async () => {
     const original = spacecraft('Tender.SoH');
     const s = session();
     const opened = await call(s, 'open_design', { path: 'Tender.SoH' });
     expect(opened.text).toContain('Tender');
-    expect(s.path).toBe('Tender.SoH');
+    expect(s.path).toBe(join(root, 'Tender.SoH'));
 
     const edited = await s.edit('build the hold', [room, setDesignProperties({ name: 'Renamed' })]);
     expect(edited.delta).toBeDefined();
@@ -110,7 +125,7 @@ describe('the file tools', () => {
     expect(s.doc!.design.name).toBe('Tender');
 
     await call(s, 'save_design', { path: join('out', 'Copy.SoH') });
-    expect(s.path).toBe(join('out', 'Copy.SoH'));
+    expect(s.path).toBe(join(root, 'out', 'Copy.SoH'));
     const saved = new Uint8Array(readFileSync(join(root, 'out', 'Copy.SoH')));
     expect(saved).toEqual(saveDesign(loadDesign(saved)));
     expect(saved).toEqual(original);
@@ -355,7 +370,7 @@ describe("save_design and the files that are the design's own", () => {
     expect(await refusal(call(s, 'save_design', { path: 'B.SoH' }) as Promise<unknown>)).toMatch(/B\.SoH already exists.*replace_changed: true/);
     expect(readFileSync(at('B.SoH'), 'utf8')).toBe('another');
     await call(s, 'save_design', { path: 'B.SoH', replace_changed: true });
-    expect(s.path).toBe('B.SoH');
+    expect(s.path).toBe(at('B.SoH'));
   });
 
   it('copy: true leaves the design with its file and its unsaved changes', async () => {
@@ -364,7 +379,7 @@ describe("save_design and the files that are the design's own", () => {
     await call(s, 'open_design', { path: 'A.SoH' });
     rename(s, 'Two');
     const r = await call(s, 'save_design', { path: 'Stop 1.SoH', copy: true });
-    expect(r.text).toMatch(/still has its own file, A\.SoH/);
+    expect(r.text).toContain(`still has its own file, ${at('A.SoH')}`);
     expect([s.path, s.unsaved]).toEqual(['A.SoH', true]);
     expect(loadDesign(new Uint8Array(readFileSync(at('Stop 1.SoH')))).name).toBe('Two');
     await call(s, 'save_design', { path: 'Stop 1.SoH', copy: true });

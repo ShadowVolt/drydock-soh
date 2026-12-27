@@ -151,6 +151,13 @@ class SwappableFiles implements FileAccess {
   read(path: string, o?: { readonly maxBytes?: number }): Promise<Uint8Array> {
     return this.current ? this.current.read(path, o) : Promise.reject(this.refused());
   }
+  locate(path: string): Promise<string> {
+    return this.current ? this.current.locate!(path) : Promise.reject(this.refused());
+  }
+  full(path: string): string {
+    if (!this.current) throw this.refused();
+    return this.current.full!(path);
+  }
   write(path: string, bytes: Uint8Array, o?: { readonly whole?: boolean }): Promise<void> {
     return this.current ? this.current.write(path, bytes, o) : Promise.reject(this.refused());
   }
@@ -175,6 +182,8 @@ class SwappableFiles implements FileAccess {
 /** A FileAccess that refuses everything with `why` (a project folder that couldn't be used). */
 const refusingFiles = (why: string): FileAccess => ({
   read: () => Promise.reject(new FileRefused(why)),
+  locate: () => Promise.reject(new FileRefused(why)),
+  full: (p) => resolve(p),
   write: () => Promise.reject(new FileRefused(why)),
   writeNew: () => Promise.reject(new FileRefused(why)),
   storeLayers: () => Promise.reject(new FileRefused(why)),

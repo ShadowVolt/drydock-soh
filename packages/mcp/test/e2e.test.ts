@@ -202,7 +202,7 @@ describe('drydock-mcp through a real client over stdio', () => {
     // The saved file opens again through the same server.
     const reopened = await call('open_design', { path: 'scratch.SoH', discard_changes: true });
     expect(failed(reopened.r)).toBe(false);
-    expect(reopened.text).toContain('Opened scratch.SoH');
+    expect(reopened.text).toContain(`Opened ${join(root, 'scratch.SoH')}`);
 
     // Stdout carried only protocol frames: the client reports any line that isn't one as a transport error.
     expect(transportErrors).toEqual([]);
