@@ -213,6 +213,7 @@ const WAYS: readonly (readonly [refusal: RegExp, way: string])[] = [
   [/pocket breaks through|hole stops inside/, 'see_section shows how deep the part is there.'],
   [/parts( \d+ and \d+)? don't meet/, 'measure_between_parts gives the gap between them and where it is narrowest.'],
   [/lies wholly inside part \d+, so there is no join/, 'see_section shows one inside the other.'],
+  [/there is no reference plane .* the design has none/, 'add_or_change_reference with file adds one.'],
 ];
 
 /** What a refused call's message is followed by. */
