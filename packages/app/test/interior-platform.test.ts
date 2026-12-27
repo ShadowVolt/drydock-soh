@@ -359,8 +359,9 @@ describe('on the card', () => {
     await t.step(api.setRoomEdge(t.room('Porch'), own.key, true), api.addPartOfType('Barrier', { faces }));
     const shut = t.row('edges').querySelectorAll('.prop').filter((e) => e.querySelectorAll('button')[0]!.disabled);
     expect(shut).toHaveLength(1);
-    // The newest one: Drydock's own barriers, a platform's too, were there before it.
-    const barrier = t.host.design.parts.filter((p) => p.type === api.PART_TYPES.Barrier).reduce((a, b) => (b.id > a.id ? b : a));
+    // The user's is the one no room has: a platform has barriers of Drydock's own as well.
+    const kept = new Set(Object.values(t.host.companion.rooms!.rooms).flatMap((r) => r.parts.map((p) => p.part)));
+    const barrier = t.host.design.parts.find((p) => p.type === api.PART_TYPES.Barrier && !kept.has(p.id))!;
     expect(shut[0]!.querySelectorAll('button')[0]!.title).toBe(E.heldBy(labelOf(t.host, barrier.id)!));
     expect(t.says('edges')).toBe(E.held);
   });
