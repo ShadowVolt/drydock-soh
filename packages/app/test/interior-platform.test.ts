@@ -12,6 +12,7 @@ import { heightWords, platformIn } from '../src/renderer/interior/column/card-he
 import type { CardRowId } from '../src/renderer/interior/column/card-row';
 import { openCardRow } from '../src/renderer/interior/column/open-rows';
 import type { Px } from '../src/renderer/interior/deps';
+import { setBothSides } from '../src/renderer/interior/hands/both-sides';
 import { lineFor } from '../src/renderer/interior/hands/line';
 import { NEW_ROOM_FT } from '../src/renderer/interior/hands/new-room';
 import { interiorFigures } from '../src/renderer/interior/interior-workspace';
@@ -100,6 +101,15 @@ describe('the tool', () => {
     const corners = open('corners');
     expect(corners).toBeInstanceOf(OutlineTool);
     corners.dispose();
+  });
+  it('is made on the other side too while Mirror Rooms is on', async () => {
+    setBothSides(true);
+    const floor = open('floor');
+    floor.click!([420, 300], free);
+    await r.settle();
+    floor.dispose();
+    setBothSides(false);
+    expect(r.made[0]!.edits[0]!.args[1]).toMatchObject({ twin: true, platform: { in: 'room-1', whole: true } });
   });
   it('goes by the height that is typed before the drag', async () => {
     const box = open('box');
