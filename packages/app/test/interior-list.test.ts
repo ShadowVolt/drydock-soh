@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The list of rooms (renderer/interior/column/rooms-list.ts): its order, search and groups, the ways in under it, and that it stays quick.
+// The list of rooms (renderer/interior/column/rooms-list.ts): its order, search and groups, platforms under their room, the ways in under it, and that it stays quick.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@drydock-soh/core/api';
 import type { InteriorProblem, RoomListRow } from '../src/shared/interior-protocol';
@@ -24,7 +24,8 @@ afterEach(() => {
   dom.restore();
 });
 
-const row = (id: string, floorFt: number | null = 0, worst: RoomListRow['worst'] = null): RoomListRow => ({ id, key: id, name: id, kind: 'room', floorFt, parts: [], own: [], contents: [], worst, apart: null, plan: null }) as unknown as RoomListRow;
+const row = (id: string, floorFt: number | null = 0, worst: RoomListRow['worst'] = null): RoomListRow => ({ id, key: id, name: id, kind: 'room', floorFt, parts: [], own: [], contents: [], worst, apart: null, plan: null, platform: false, within: null }) as unknown as RoomListRow;
+const platform = (id: string, within: string, floorFt: number | null = 0): RoomListRow => ({ ...row(id, floorFt), platform: true, within });
 const rooms = [row('Bridge', 12), row('Mess', 0.1), row('Hold', 0), row('Pod', null)];
 const none = new Set<string>();
 const words = (lines: ReturnType<typeof roomLines>): string[] => lines.map((l) => `${'  '.repeat('depth' in l ? l.depth : 0)}${l.kind === 'group' ? `[${l.name}]` : l.id}`);
@@ -61,6 +62,28 @@ describe('groups of rooms', () => {
     expect(groupsRound(groups, 'Hold')).toEqual(['group-2', 'group-1']);
     expect(groupsRound({ a: { name: 'a', parts: [], rooms: ['x'], within: 'b' }, b: { name: 'b', parts: [], within: 'a' } }, 'x')).toEqual(['a', 'b']);
     expect(roomLines([row('x')], { a: { name: 'a', parts: [], rooms: ['x'], within: 'b' }, b: { name: 'b', parts: [], within: 'a' } }, '', none).length).toBeLessThan(2);
+  });
+});
+
+describe('platforms', () => {
+  const all = [...rooms, platform('Upper', 'Hold', 6), platform('Lower', 'Hold', 2), platform('Deck', 'Pod')];
+  it('stand under their room, the highest first, whatever floor they are on', () => {
+    expect(words(roomLines(all, {}, '', none))).toEqual(['Bridge', 'Hold', '  Upper', '  Lower', 'Mess', 'Pod', '  Deck']);
+  });
+  it('stay with a room that a search finds, and one that it finds alone stands for itself', () => {
+    expect(words(roomLines(all, {}, 'hold', none))).toEqual(['Hold', '  Upper', '  Lower']);
+    expect(words(roomLines(all, {}, 'lower', none))).toEqual(['Lower']);
+  });
+  it('go with their room into its group, and count there only when they were put in it', () => {
+    const lines = (rooms: readonly string[], open = none) => roomLines(all, { 'group-1': { name: 'Aft', parts: [], rooms: [...rooms] } }, '', open);
+    expect(words(lines(['Hold'], new Set(['group-1'])))).toEqual(['[Aft]', '  Hold', '    Upper', '    Lower', 'Bridge', 'Mess', 'Pod', '  Deck']);
+    expect(lines(['Hold'])[0]).toMatchObject({ rooms: [{ id: 'Hold' }] });
+    expect(lines(['Hold', 'Upper'])[0]).toMatchObject({ rooms: [{ id: 'Hold' }, { id: 'Upper' }] });
+    // Without its room it stands in the group by itself.
+    expect(words(lines(['Deck'], new Set(['group-1'])))).toEqual(['[Aft]', '  Deck', 'Bridge', 'Hold', '  Upper', '  Lower', 'Mess', 'Pod']);
+  });
+  it('are never left out, whatever a file says they stand in', () => {
+    expect(words(roomLines([platform('A', 'B'), platform('B', 'A'), platform('C', 'gone')], {}, '', none))).toEqual(['A', 'B', 'C']);
   });
 });
 
