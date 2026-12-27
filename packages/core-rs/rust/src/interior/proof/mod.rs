@@ -14,6 +14,7 @@ mod copies;
 mod corridors;
 mod crew;
 mod curves;
+mod far_doors;
 mod floors;
 mod following;
 mod fresh_looks;
