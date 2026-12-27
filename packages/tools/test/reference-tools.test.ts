@@ -225,7 +225,7 @@ describe('the reference planes', () => {
   it('read_reference returns the picture only when asked, scaled down', async () => {
     const r = await run('read_reference', { id: 'ref-1', size: 256 }); expect(r.images!.length).toBe(1); expect(pngWidth(r.images![0]!.png)).toBeLessThanOrEqual(256);
     expect(api.sharedBufferViews(r)).toEqual([]);   // PR #24's guard: the PNG bytes own their buffer
-    expect(r.text).toBe('ref-1: references/side.png, left side, 60.37 ft wide, center (0, 0, 3.94) ft, 50% opaque, locked, shown');
+    expect(r.text.split('\n')[0]).toBe('ref-1: references/side.png, left side, 60.37 ft wide, center (0, 0, 3.94) ft, 50% opaque, locked, shown');
     await expect(run('read_reference', { id: 'ref-9' })).rejects.toThrow(/ref-1, ref-2/);
     await expect(run('read_reference', { id: 'ref-1', size: 32 })).rejects.toThrow(/64 to 1024/);
     rmSync(join(root, 'references', 'side.png'));

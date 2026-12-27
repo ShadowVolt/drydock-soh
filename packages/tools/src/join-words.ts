@@ -47,7 +47,7 @@ export function faultText(names: Names, { fault: f, also }: Told): string {
 
 /** How to see the first one. */
 function howToLook({ fault: f }: Told): string {
-  return `Look at it: render_view with join { parts: [${f.part}, ${f.of}], at: [${f.at.map((x) => String(Math.round(x * 10) / 10 + 0)).join(', ')}] }.`;
+  return `Look at it: see_join { parts: [${f.part}, ${f.of}], at: [${f.at.map((x) => String(Math.round(x * 10) / 10 + 0)).join(', ')}] }.`;
 }
 
 export const notLooked = (n: number): string => `${count(n, 'pair')} of parts ${n === 1 ? "wasn't" : "weren't"} looked at, as it would take too long`;
@@ -57,7 +57,7 @@ const failed = (e: unknown): string => `Joins: not looked at (${e instanceof Err
  * The lines for an edit, '' for none, each after a line break, as they follow the check's own:
  *   "\nJoins: 2 new faults."
  *   "\n+ tongue: part 12 (Nacelle) sticks out of part 4, 6.2 ft long, 0.4 ft wide and 0.3 ft high, at (40.0, 12.0, -6.0); the same on the other side at (-40.0, 12.0, -6.0)"
- * and last how to look: render_view with join. At most 5 faults, then how many more. An edit that touched a join with faults and made no new one has one line, "Joins: 1 resolved, 2 as before.",
+ * and last how to look: see_join. At most 5 faults, then how many more. An edit that touched a join with faults and made no new one has one line, "Joins: 1 resolved, 2 as before.",
  * so that a repair shows what it did. It never throws: an edit stands whatever this finds, so what goes wrong here is said in one line. Pairs of parts there was no time for are said too.
  */
 export function joinLines(before: Pair, now: Pair): string {

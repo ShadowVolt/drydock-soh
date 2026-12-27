@@ -57,7 +57,7 @@ describe('the joins beside the check', () => {
     const [head, line, look] = joinsOf((await s.edit('raise', [raise(low, 1)])).text);
     expect(head).toBe('Joins: 1 new fault.');
     expect(line).toMatch(new RegExp(`^\\+ same plane: faces of part ${slab}.* and part ${low}.* lie over each other, 6\\.0 ft by 2\\.0 ft, and flicker in the game, at \\(29\\.0, 5\\.0, 4\\.0\\)$`));
-    expect(look).toBe(`Look at it: render_view with join { parts: [${slab}, ${low}], at: [29, 5, 4] }.`);
+    expect(look).toBe(`Look at it: see_join { parts: [${slab}, ${low}], at: [29, 5, 4] }.`);
   });
 
   it('tells it by a tool, apply_edits, run_script, undo and redo alike', async () => {
@@ -104,7 +104,7 @@ describe('the words for the joins', () => {
     expect(joinLines(pair(), pair())).toBe(
       '\nJoins: 1 new fault, 1 resolved, 3 as before.' +
       '\n+ tongue: part 12 (Nacelle) sticks out of part 4, 6.2 ft long, 0.40 ft wide and 0.30 ft high, at (40.0, 12.0, -6.0); the same on the other side at (-40.0, 12.0, -6.0)' +
-      '\nLook at it: render_view with join { parts: [12, 4], at: [40, 12, -6] }.',
+      '\nLook at it: see_join { parts: [12, 4], at: [40, 12, -6] }.',
     );
   });
 

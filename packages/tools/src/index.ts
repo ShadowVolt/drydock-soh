@@ -35,6 +35,7 @@ import { surfaceTools } from './tools/surface';
 import { useTools } from './tools/uses';
 import { uvTools } from './tools/uvs';
 import { viewTools } from './tools/view';
+import { hinting } from './hints';
 import { takingRoom } from './make-room';
 import { toolName } from './names';
 import type { ToolDef } from './tool';
@@ -92,4 +93,4 @@ export { coreName, NAMES, scriptName, toolName } from './names';
 const renamed = (t: ToolDef): ToolDef => (toolName(t.name) === t.name ? t : { ...t, name: toolName(t.name) });
 
 /** Every tool, in the order a host lists them. A host with a window (the app) lists viewTools after them. */
-export const tools: readonly ToolDef[] = Object.freeze([...[...fileTools, ...inspectTools, ...sampleTools, ...interiorTools, ...roomTools, ...handTools, ...contentsTools, ...jointTools, ...useTools, ...seeTools, ...editTools, ...thingTools, ...copyPartsTools, ...pipelineTools, ...surfaceTools, ...paintTools, ...sheetTools, ...drawTools, ...uvTools, ...measurePictureTools, ...referenceTools, ...symmetryTools, ...systemsTools, ...gearTools, ...turretTools, ...linkTools, ...propTools, ...partNameTools, ...hideElementTools, ...previewTools, ...scriptTools, ...guideTools].map(takingRoom).map(renamed), helpTool(() => [...tools, ...viewTools])]);
+export const tools: readonly ToolDef[] = Object.freeze([...[...fileTools, ...inspectTools, ...sampleTools, ...interiorTools, ...roomTools, ...handTools, ...contentsTools, ...jointTools, ...useTools, ...seeTools, ...editTools, ...thingTools, ...copyPartsTools, ...pipelineTools, ...surfaceTools, ...paintTools, ...sheetTools, ...drawTools, ...uvTools, ...measurePictureTools, ...referenceTools, ...symmetryTools, ...systemsTools, ...gearTools, ...turretTools, ...linkTools, ...propTools, ...partNameTools, ...hideElementTools, ...previewTools, ...scriptTools, ...guideTools].map(takingRoom).map(renamed).map(hinting), helpTool(() => [...tools, ...viewTools])]);
