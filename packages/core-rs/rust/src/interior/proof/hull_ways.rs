@@ -429,6 +429,25 @@ fn a_wall_with_a_hallway_moved_in_and_out() {
     }
 }
 
+/// Where only the top edge of a wall goes, or the wall goes by shares, it bends round the hole, and its faces meet nowhere under it: the hole is closed straight across.
+#[test]
+fn a_hole_in_a_wall_that_was_bent_closes_again() {
+    let top = r#"{"box":[[19.9,-99,11.9],[20.1,99,12.1]]}"#;
+    for kind in ["door", "opening", "window", "hallway"] {
+        for (by, more) in [([-5.0, 0.0, 0.0], ""), ([4.0, 0.0, 0.0], ""), ([-5.0, 0.0, 0.0], r#",{"falloff":{"reach":30}}"#)] {
+            let what = format!("a {kind}, the wall's top moved by {by:?}{more}");
+            let mut x = if kind == "hallway" { Ship::with(BOX, true, [20.0, 0.0, 1.0]) } else { Ship::new(BOX, true) };
+            if kind != "hallway" {
+                x.go(&format!(r#"{{"op":"addRoomLink","args":[{{"kind":"{kind}","from":"$Big","to":"outside","at":{:?},"outline":{}}}]}}"#, door([20.0, -10.0, -10.5], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]), standing(4.0, 7.0)));
+            }
+            x.go(&format!(r#"{{"op":"moveElements","args":[{HULL},{top},{:?}{more}]}}"#, moved(by)));
+            assert_eq!(open_edges(&whole_of(x.s(), HULL).unwrap().unwrap()).len(), 0, "{what}: the hull isn't closed but for its hole");
+            x.go(r##"{"op":"removeRoomLink","args":["#0"]}"##);
+            assert_eq!(open_edges(&hull_of(&x)).len(), 0, "{what}: the hull stays open");
+        }
+    }
+}
+
 /// Who moves the points of the hole alone has shaped it: it stays as they made it.
 #[test]
 fn a_hole_shaped_by_hand_stays() {
