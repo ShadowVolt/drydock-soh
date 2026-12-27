@@ -329,7 +329,8 @@ fn a_platform_out_of_a_round_wall_has_its_place_to_itself() {
                     }
                 }
             }
-            assert!(on_it > 100, "{what}: {on_it}");
+            // The one near the spindle's end has only the tip of the room over it, 1 ft by 0.2 ft.
+            assert!(on_it > 30, "{what}: {on_it}");
             // Nor does the check take the hair for more.
             assert!(!interior_problems(x.s().design(), x.s().companion()).unwrap().iter().any(|p| p.id == "rooms-overlap"), "{what}");
         }
