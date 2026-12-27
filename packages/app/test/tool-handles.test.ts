@@ -3,6 +3,7 @@
 // where a drag on it goes, and that letting go is the step. Right answers are the geometry's: a face pulled 2 ft stands 2 ft farther out. The panel runs over the core in
 // the worker loop (helpers/tool-rig.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
 import * as api from '@drydock-soh/core/api';
 import type { KnifeShown } from '@drydock-soh/core-rs';
 import { alongEdge, ValueDrag, type ToolView } from '../src/renderer/model/hull-tools';
@@ -18,7 +19,7 @@ import { actingTool, handlePlace, pressAction } from '../src/renderer/view/press
 import { drawnLine, frameOf, pullLine } from '../src/renderer/view/pull-arrow';
 import { TEXT } from '../src/shared/text';
 import { installFakeDom, type FakeEl } from './helpers/fake-dom';
-import { looks, toolRig, windowEvent, type ToolRig } from './helpers/tool-rig';
+import { facesToward, looks, toolRig, windowEvent, type ToolRig } from './helpers/tool-rig';
 
 type Px = readonly [number, number];
 type V = api.Vec3;
@@ -63,6 +64,19 @@ describe('one set of handles at a time', () => {
     expect(pressAction({ tool: actingTool('move' as const, off), target, shift: false, ctrl: false, boxArmed: false, still: off })).toBe('box');
     r.close();
     expect(pressAction({ tool: actingTool('move' as const, r.off.size > 0), target, shift: false, ctrl: false, boxArmed: false, still: r.off.size > 0 })).toBe('tweak');
+    r.dispose();
+  });
+});
+
+describe('the picked rows', () => {
+  it('another face clicked with the tool just opened: its Faces row takes that one', async () => {
+    const r = await toolRig();
+    r.sel.setMany([...facesToward(r.sel, [1, 0, 0]), ...facesToward(r.sel, [0, 1, 0])], 'replace');
+    r.open('pushPull');
+    const words = (): string => r.rows.querySelector('.prop[data-path="region"]')!.querySelector('.words')!.text();
+    expect(words()).toBe(TEXT.toolPanel.picked(2, 'face'));
+    r.pick([1, 0, 0]);
+    expect(words()).toBe(TEXT.toolPanel.picked(1, 'face'));
     r.dispose();
   });
 });
@@ -481,6 +495,19 @@ describe("slice's plane", () => {
     const [o, z] = [slant.project([0, 0, 0]), slant.project([0, 0, 10])];
     const upright = planeDrawn(o, [z[0] + 5, z[1]], slant);
     expect(Math.abs(upright.normal[2])).toBeLessThan(1e-9);
+  });
+
+  it('a line drawn straight in a perspective view cuts where it lies on the part, not beside it', () => {
+    // From 40 ft above the ship's middle, 500 px a foot at 1 ft: the line is drawn over x = 1 on a top 5 ft up.
+    const eye = 40;
+    const above = {
+      project: (p: V): Px => [(500 * p[0]) / (eye - p[2]), (-500 * p[1]) / (eye - p[2])],
+      feetPerPixelAt: (p: V): number => (eye - p[2]) / 500,
+      ray: (px: Px): THREE.Ray => new THREE.Ray(new THREE.Vector3(0, 0, eye), new THREE.Vector3(px[0] / 500, -px[1] / 500, -1).normalize()),
+    };
+    const p = planeDrawn(above.project([1, -9, 5]), above.project([1, 9, 5]), above, [0, 0, 0], false, [1, 0, 5]);
+    close(p.normal.map(Math.abs), [1, 0, 0]);
+    expect(p.point[0]).toBeCloseTo(1, 6);
   });
 
   it('along starts beside the middle of a part whose halves are kept alike', async () => {

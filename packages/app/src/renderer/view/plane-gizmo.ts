@@ -193,9 +193,9 @@ export function straightLine(a: Px, b: Px, view: Pick<GizmoView, 'project' | 'fe
 /**
  * The plane of a line drawn across the view, as planeFromLine gives it, but straight where the line nearly is (straightLine): a line along one of the ship's axes gives a
  * plane that holds that axis, and where the view looks along another axis, that one too, so that it comes out level or square and not slanted by the perspective. `free`
- * (Ctrl): as drawn.
+ * (Ctrl): as drawn. Straight, it leaves the lines of sight, so in a perspective view it meets the line at one depth only: at `seen`, where the line's middle lies on the part.
  */
-export function planeDrawn(a: Px, b: Px, view: Pick<GizmoView, 'project' | 'feetPerPixelAt' | 'ray'>, near: api.Vec3 = [0, 0, 0], free = false): Plane {
+export function planeDrawn(a: Px, b: Px, view: Pick<GizmoView, 'project' | 'feetPerPixelAt' | 'ray'>, near: api.Vec3 = [0, 0, 0], free = false, seen: api.Vec3 | null = null): Plane {
   const s = free ? null : straightLine(a, b, view, near);
   if (!s) return planeFromLine(a, b, view, near);
   const p = planeFromLine(a, s.b, view, near);
@@ -203,7 +203,8 @@ export function planeDrawn(a: Px, b: Px, view: Pick<GizmoView, 'project' | 'feet
   const sight = unit(vec(view.ray([(a[0] + s.b[0]) / 2, (a[1] + s.b[1]) / 2]).direction));
   const other = AXES.find((e, i) => i !== s.axis && Math.abs(dot(e, sight)) >= LOOKS_ALONG);
   const n = unit(cross(AXES[s.axis]!, other ?? sight));
-  return { point: p.point, normal: clean(dot(n, p.normal) < 0 ? times(n, -1) : n) };
+  const point = seen ? clean(plus(p.point, times(n, dot(minus(seen, p.point), n)))) : p.point;
+  return { point, normal: clean(dot(n, p.normal) < 0 ? times(n, -1) : n) };
 }
 
 /**

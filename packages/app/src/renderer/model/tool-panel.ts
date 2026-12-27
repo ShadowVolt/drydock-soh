@@ -256,6 +256,7 @@ export class ToolPanel {
     // While a row follows the selection, each change of it fills the row again.
     this.offs.push(ctx.selection.onChange(() => this.selectionChanged()));
     this.offs.push(ctx.view.edit.onChange(() => this.selectionChanged()));
+    this.hearPick();
     this.offs.push(() => this.editPick?.off());
     // Claude's change, or an undo, changes what the options would make: the rows naming faces are carried (or the
     // panel closes), and the preview is asked for again.
@@ -873,11 +874,23 @@ export class ToolPanel {
   /** A line drawn across the view from `a` to `b`: the plane row runs along it, through the parts' middle, straight where the line nearly is, unless `free` (Ctrl). */
   private lineDrawn(n: Picked, a: readonly [number, number], b: readonly [number, number], free: boolean): void {
     if (this.disposed) return;
-    const p = planeDrawn(a, b, this.ctx.view.viewport, this.startPlane(this.box()).point, free);
+    const p = planeDrawn(a, b, this.ctx.view.viewport, this.startPlane(this.box()).point, free, this.seenUnder(a, b));
     this.way = wayOf(p.normal);
     this.lineWait = false;
     this.arm();
     this.setPicked(n.path, p, this.planeWords(p));
+  }
+
+  /** Where the line from `a` to `b` lies on the parts as they are seen, as near its middle as it meets them; null where it misses them. */
+  private seenUnder(a: readonly [number, number], b: readonly [number, number]): api.Vec3 | null {
+    const parts = this.targets().map((id) => this.ctx.view.scene.object(id)).filter((o) => !!o);
+    const caster = new THREE.Raycaster();
+    for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1, 0.9]) {
+      caster.ray.copy(this.ctx.view.viewport.ray([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]));
+      const hit = caster.intersectObjects(parts, false)[0];
+      if (hit) return [hit.point.x, hit.point.y, hit.point.z];
+    }
+    return null;
   }
 
   /**
@@ -1118,17 +1131,21 @@ export class ToolPanel {
     }
   }
 
+  /** Edit mode's pick is its own object, made anew each time edit mode opens: listened to as it is now. */
+  private hearPick(): void {
+    const sel = this.ctx.view.edit.selection;
+    if ((this.editPick?.sel ?? null) === sel) return;
+    this.editPick?.off();
+    this.editPick = sel ? { sel, off: sel.onChange(() => this.selectionChanged()) } : null;
+  }
+
   /** The selection or edit mode changed: the row following it fills again. */
   private selectionChanged(): void {
     if (this.disposed) return;
     this.untype();
     if (this.settled) return;
-    // Edit mode's pick is its own object, made anew each time edit mode opens: listened to as it is now.
+    this.hearPick();
     const sel = this.ctx.view.edit.selection;
-    if (this.editPick?.sel !== sel) {
-      this.editPick?.off();
-      this.editPick = sel ? { sel, off: sel.onChange(() => this.selectionChanged()) } : null;
-    }
     // The user changed the pick (not a step carrying it): a row filled from it that no longer matches can't be carried.
     if (this.gate.between(this.ctx.session.host.design)) {
       this.editRows.picked((key) => {
