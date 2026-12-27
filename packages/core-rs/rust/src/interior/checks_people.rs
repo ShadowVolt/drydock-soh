@@ -6,20 +6,21 @@ use super::aboard::overboard;
 use super::bays::{launchers_for_door, PARKS_OVER_FT};
 use super::edges::has_hull;
 use super::extent::walked_space;
+use super::floors::G_ZERO;
 use super::inside::{cut_from, CUT_OFF_FT};
 use super::paths::{places, walked_ids};
 use super::walker::room_of_place;
 use crate::build::hull::kernel::closest_on_tri;
-use crate::build::rooms::list_mesh;
+use crate::build::rooms::{list_mesh, num_setting};
 use crate::checks::diagnostics_pathing::up_of;
 use crate::checks::geometry_checks::screen_center;
 use crate::checks::problem::{designer, Problem, Severity};
 use crate::checks::report::launch_line;
-use crate::companion::{Companion, GearIs, RoomRecord, Space, Walked};
+use crate::companion::{Companion, GearIs, OwnedJob, RoomRecord, Space, Walked};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::*;
-use crate::format::parts::PartId;
+use crate::format::parts::{Part, PartId};
 use crate::format::units::FEET_PER_METER;
 use crate::geometry::obstruction::{is_inside_hull, live_of, obstruction_model};
 use crate::geometry::paths::{closest_path_node, path_graph};
@@ -112,7 +113,10 @@ fn floors_not_meant(d: &Arc<Design>, r: &Arc<RoomRecord>, cut: &[Arc<Mesh>], out
     let tops: Vec<(Vec3, Tri)> = cut.iter().flat_map(|m| mesh_tris(m)).map(|t| (tri_normal(&t), t)).collect();
     // A cut's side runs along the inner room's, and faces it.
     let on_cut = |p: &Vec3, n: &Vec3| tops.iter().any(|(o, t)| dot(o, n) < -0.95 && distance(&closest_on_tri(p, t), p) < CUT_OFF_FT);
-    for p in walked_ids(r).into_iter().filter_map(|id| d.parts.held(id)) {
+    // Where nothing pulls people down there is no floor to climb onto. And in a room from a hull part the floors are the hull's own, which a round one has at many heights.
+    let of_hull = matches!(walked_space(r), Some(Space::Filled { .. })) && !r.parts.iter().any(|p| p.job == OwnedJob::Walked && p.users);
+    let weighs = |p: &&Arc<Part>| !of_hull && num_setting(p, "gravity") != Some(G_ZERO);
+    for p in walked_ids(r).into_iter().filter_map(|id| d.parts.held(id)).filter(weighs) {
         let (Some(m), up) = (list_mesh(p), up_of(p)?) else { continue };
         // The flat floors by height: faces of the shell that look down.
         let mut floors: Vec<(f64, f64, Vec3)> = vec![];

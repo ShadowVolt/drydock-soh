@@ -342,7 +342,15 @@ fn a_box_of_walked_space_nobody_drew_is_not_meant() {
     let walked = |s: &State| walked_ids(named(s.companion(), "Cabin").1)[0];
     let faces = drawn.design().parts.held(walked(&drawn)).unwrap().meshes().next().unwrap().clone();
     let by_hand = replace_geometry(plain.design(), walked(&plain), &faces, &ReplaceGeometryOpts::default()).unwrap().0;
-    assert_eq!(problems(&State::new(by_hand, plain.companion().clone())), ["floor-not-meant"]);
+    let by_hand = State::new(by_hand, plain.companion().clone());
+    assert_eq!(problems(&by_hand), ["floor-not-meant"]);
+    // Where people float nobody climbs onto it.
+    let floats = sent(&by_hand, &[r#"{"op":"setPartSettings","args":[__,{"gravity":2}]}"#.replace("__", &walked(&plain).0.to_string())]).unwrap();
+    assert_eq!(problems(&floats), Vec::<String>::new());
+    // A round hull part's inside has the hull's own floors, at many heights.
+    let ball = r#"{"op":"addPartOfType","args":["Hull",{"faces":{"shapes":[{"shape":"sphere","args":[[0,0,0],45,48,24]}]}}]}"#.to_owned();
+    let round = ship(&[ball, r#"{"op":"makeRoom","args":[{"inside":1},{"name":"Cupola","gravity":[{"mode":"on","down":{"kind":"flat","dir":[0,0,-1]},"middle":"nobody","pieces":null}]}]}"#.to_owned()]);
+    assert_eq!(problems(&round), Vec::<String>::new());
 }
 
 /// The top of a booth kept inside a hall is a floor of the hall somebody put there. Any other small floor in that hall is told as before.
