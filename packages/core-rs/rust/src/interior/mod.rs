@@ -68,6 +68,7 @@ pub mod platforms;
 mod raise;
 pub mod rename;
 pub mod read;
+pub(crate) mod rim;
 mod route;
 pub mod room_light;
 pub mod routes;

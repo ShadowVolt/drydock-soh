@@ -32,6 +32,7 @@ mod kept_rooms;
 mod kit;
 mod looks;
 mod nested;
+mod open_bays;
 mod open_joints;
 mod outer;
 mod people;

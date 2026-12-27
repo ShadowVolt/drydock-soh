@@ -311,7 +311,7 @@ fn join(w: &mut Work, s: &JoiningCorridor) -> Result<(), SohError> {
     for ((room, at), end) in keys.iter().zip(&s.join).zip([RunEnd::Start, RunEnd::End]).filter(|_| s.walled != Some(true)) {
         if s.outline.is_some() {
             let to = Side::Room(RoomRef::Key(key.clone()));
-            add_joint(w, &LinkSpec { kind: JointKind::Opening, from: RoomRef::Key(room.clone()), to, at: *at, outline: outline.clone(), door: None, crew: None, outer: None })?;
+            add_joint(w, &LinkSpec { kind: JointKind::Opening, from: RoomRef::Key(room.clone()), to, at: *at, outline: outline.clone(), door: None, crew: None, outer: None, hold: None })?;
         } else {
             open_joint(w, room, &key, end, at)?;
         }

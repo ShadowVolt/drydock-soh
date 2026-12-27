@@ -407,7 +407,7 @@ pub fn bay_fit(a: Vec<Value>) -> Res<Value> {
     }
     let r = bays::bay_fit(&d, &c, &key, &craft, &o)?;
     let launchers = r.launch_clear.iter().map(|(part, clear)| object([("part", part.out()), ("clear", clear.out())])).collect();
-    Ok(object([("game", r.game.out()), ("hull", r.hull.out()), ("size", r.size.out()), ("rest", r.rest.out()), ("way", r.way.out()), ("door", r.door.out()), ("launchers", Value::List(launchers))]))
+    Ok(object([("game", r.game.out()), ("hull", r.hull.out()), ("size", r.size.out()), ("rest", r.rest.out()), ("way", r.way.out()), ("door", r.door.out()), ("launchers", Value::List(launchers)), ("tried", num(f64::from(r.tried)))]))
 }
 
 // ------------------------------------------------------------------ people
