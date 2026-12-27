@@ -12,6 +12,7 @@ use crate::companion::drawings::{section_axes, FormDrawing, FormEnds, FormHole, 
 use crate::companion::{Axis, Text};
 use crate::model::mat4::{identity, Mat4};
 use crate::geometry::rasterise::tri_normal;
+use crate::js::jsmath::{cos, sin};
 use crate::vec3::{add, distance, scale, sub, Vec3};
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
@@ -99,7 +100,7 @@ fn the_kinds_of_form_are_closed_and_outward() {
     // A ridge on the middle here and off it there.
     closed(&drawn(Axis::Y, true, &[(0.0, &ridged), (20.0, &[[2.0, 0.0, 0.0], [6.0, 4.0, 0.0], [2.0, 9.0, 0.5]])]));
     // A round nacelle that ends in a point.
-    let ring = |r: f64| -> Vec<[f64; 3]> { (0..16).map(|i| f64::from(i) * PI / 8.0).map(|a| [12.0 + r * a.cos(), 3.0 + r * a.sin(), 0.0]).collect() };
+    let ring = |r: f64| -> Vec<[f64; 3]> { (0..16).map(|i| f64::from(i) * PI / 8.0).map(|a| [12.0 + r * cos(a), 3.0 + r * sin(a), 0.0]).collect() };
     let (thin, thick, tip) = (ring(1.5), ring(3.0), ring(0.0));
     closed(&drawn(Axis::Y, false, &[(0.0, &thin), (4.0, &thick), (30.0, &thick), (38.0, &tip)]));
     // A pylon out to the side that ends in an edge.
@@ -420,7 +421,7 @@ fn what_stands_on_the_form_stands_on_the_new_rings() {
 fn many(sections: usize, corners: usize, round: usize, half: bool, smooth: bool) -> FormDrawing {
     let turn = if half { PI } else { 2.0 * PI };
     let angle = |i: usize| turn * (i as f64 + 0.5) / corners as f64 - PI / 2.0;
-    let l: Vec<[f64; 3]> = (0..corners).map(|i| [10.0 * angle(i).cos(), 10.0 * angle(i).sin(), if i < round { 0.2 } else { 0.0 }]).collect();
+    let l: Vec<[f64; 3]> = (0..corners).map(|i| [10.0 * cos(angle(i)), 10.0 * sin(angle(i)), if i < round { 0.2 } else { 0.0 }]).collect();
     let all: Vec<Section> = (0..sections).map(|s| (4.0 * s as f64, &l[..])).collect();
     FormDrawing { smooth, ..drawn(Axis::Y, half, &all) }
 }
