@@ -2104,7 +2104,7 @@ const BASE = {
     'interior.platformBox': 'Platform Box',
     'interior.platformCorners': 'Platform by Corners',
     'interior.wholeFloor': 'Whole Floor Platform',
-    'interior.behind': 'Select Behind',
+    'interior.behind': 'Next Behind',
     'interior.markEntrance': 'Mark Entrance',
     'interior.door': 'Door',
     'interior.opening': 'Opening',
