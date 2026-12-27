@@ -15,7 +15,7 @@ use super::follow::beside;
 use super::keep::made_of;
 use super::links::change_made;
 use super::make::{down_is_straight, relined, remake, Remake};
-use super::twins::also;
+use super::twins::take;
 use super::work::{rooms_locked, Work};
 use crate::build::hull::kernel::signed_volume;
 use crate::build::rooms::list_mesh;
@@ -27,7 +27,8 @@ use crate::format::parts::PartId;
 use crate::geometry::walls::{skin_of_faces, skin_winding};
 use crate::mesh::Mesh;
 use crate::model::body_common::describe_part;
-use crate::model::edit::{Cx, Done, Made, Op, State};
+use crate::model::change::merge_changes;
+use crate::model::edit::{run, Cx, Done, Edit, Made, Op, State};
 use crate::model::mat4::{apply_point, invert_affine, Mat4};
 use crate::vec3::Vec3;
 use std::collections::HashSet;
@@ -44,8 +45,11 @@ pub fn follow_parts_filled(before: &State, mut done: Done) -> Result<Done, SohEr
     all.sort_by_key(|x| !x.of.is_empty());
     for x in all {
         let name = x.name.clone();
-        if let Err(why) = also(&mut done, x) {
-            done.told.notes.push(format!("The walkable space of {name} couldn't be made again, so it stays as it was: {}", why.message.trim_end_matches(" Nothing was changed.")));
+        match run(&Edit::internal(Arc::new(x)), &done.state, &mut Cx::default()) {
+            // A room that keeps the space it had is no other state, and the reason has to be said all the same.
+            Ok(x) if x.state.same(&done.state) => done.told = merge_changes(&done.told, &x.told),
+            Ok(x) => take(&mut done, x),
+            Err(why) => done.told.notes.push(format!("The walkable space of {name} couldn't be made again, so it stays as it was: {}", why.message.trim_end_matches(" Nothing was changed."))),
         }
     }
     Ok(done)
