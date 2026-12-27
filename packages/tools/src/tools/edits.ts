@@ -344,6 +344,12 @@ function editTool(op: EditOp): ToolDef {
   };
 }
 
+/** What as: 'platform' is told: the word had another meaning before, and an old script may still mean that. */
+export const PLATFORM_WORD = "A platform is a floor with its own gravity. The low step is as: 'raised'.";
+/** The note for pulls among `edits` that ask for a platform; no list without one. */
+export const platformNotes = (edits: readonly Edit[]): string[] =>
+  edits.some((e) => e.op === 'pullRoom' && (e.args[1] as { readonly as?: unknown } | undefined)?.as === 'platform') ? [PLATFORM_WORD] : [];
+
 const applyEditsTool: ToolDef = {
   name: 'apply_edits',
   description:
@@ -380,7 +386,10 @@ const applyEditsTool: ToolDef = {
     // Each edit is checked, copied and named by the api when the command is built, so nothing runs until all are fine.
     const given = edits as Edit[];
     try {
-      return await s.edit(typeof label === 'string' ? label : 'edits', wholeEdits(s.requireDoc('apply_edits').design, given.map(coreEdit)));
+      const made = given.map(coreEdit);
+      const r = await s.edit(typeof label === 'string' ? label : 'edits', wholeEdits(s.requireDoc('apply_edits').design, made));
+      const notes = platformNotes(made);
+      return notes.length ? { ...r, warnings: [...(r.warnings ?? []), ...notes] } : r;
     } catch (e) {
       // The core names a refused edit by its own name: say the one the caller wrote.
       if (e instanceof Error) e.message = claudeWords(e.message).replace(/\bedit (\d+) \((\w+)\)/, (all, n, op) => (coreName(given[n - 1]?.op ?? '') === op ? `edit ${n} (${given[n - 1]!.op})` : all));

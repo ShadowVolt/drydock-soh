@@ -109,6 +109,31 @@ describe('Firing Point', () => {
     expect(x.point().at).toEqual(HIT.point);
   });
 
+  it('Esc in a place field, or leaving it with no number in it, makes no step', async () => {
+    const x = await rig();
+    await x.click();
+    const row = new FiringRow(x.d);
+    row.show(x.gun);
+    const field = under(row.element as unknown as FakeEl).find((e) => e.attrs['aria-label'] === t.place[0])!;
+    const [was, label] = [x.point().at, x.host.undoLabel];
+    await x.host.undo();
+    await x.host.redo();
+    const mark = x.host.mark;
+    field.value = '7';
+    field.fire('input');
+    field.fire('keydown', { key: 'Escape' });
+    field.fire('blur');
+    await settle();
+    expect([x.point().at, x.host.undoLabel, x.host.mark]).toEqual([was, label, mark]);
+    for (const text of ['12', '12x']) {
+      field.value = text;
+      field.fire('input');
+    }
+    field.fire('blur');
+    await settle();
+    expect([x.point().at, x.host.mark]).toEqual([was, mark]);
+  });
+
   it('At Station takes it back, and a typed place is made as the field is left', async () => {
     const x = await rig();
     await x.click();

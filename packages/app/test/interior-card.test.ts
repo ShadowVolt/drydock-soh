@@ -288,6 +288,9 @@ describe('the card of a room of a hull part', () => {
     expect(x.edits.at(-1)).toMatchObject([{ op: 'setRoom', args: [x.room('Hall'), { innerWalls: true }] }]);
     await vi.waitFor(() => expect(x.record('Hall').seen.kind).toBe('parts'));
     expect(x.words()).not.toContain(h.seeThrough);
+    // Nor is it offered to lay it another way, which the core would refuse.
+    const lay = saying(await x.open('down'), c.down.lies.side).filter((e) => e.tagName.toLowerCase() === 'button');
+    expect(lay.every((e) => { let at: FakeEl | null = e; while (at && !at.hidden) at = at.parent; return at !== null; })).toBe(true);
     // It is where its hull part is all the same.
     expect(x.field(t.width).disabled).toBe(true);
   });
@@ -455,6 +458,23 @@ describe('what the old panels could do', () => {
       await x.press('down', word);
       await is(to);
     }
+  });
+  it("Esc in a place field of a gravity's middle makes no step", async () => {
+    const x = await card();
+    await x.press('down', c.down.away);
+    await vi.waitFor(() => expect(x.record('Bridge').gravity[0]).toMatchObject({ mode: 'on', down: { kind: 'line' } }));
+    const row = await x.open('down');
+    const across = under(row).find((e) => e.attrs['aria-label'] === TEXT.interior.gravity.place[0] && e.tagName.toLowerCase() === 'input')!;
+    const [steps, was] = [x.ops().length, across.value];
+    across.focus();
+    across.value = '7';
+    across.fire('input');
+    across.fire('keydown', { key: 'Escape' });
+    across.blur();
+    across.fire('blur');
+    await settle();
+    await settle();
+    expect([x.ops().length, across.value]).toEqual([steps, was]);
   });
   it('Light: brightness and sunlit at once, and baked light under them', async () => {
     const x = await card();

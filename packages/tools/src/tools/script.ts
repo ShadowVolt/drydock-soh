@@ -9,6 +9,7 @@
 import { checkDelta, MAX_SHAPE_TRIANGLES, withShapeBudget, type CheckDelta } from '@drydock-soh/core/api';
 import { Bridge, SCRIPT_DATA, SCRIPT_FUNCTIONS } from '../sandbox/bridge';
 import { newEngine, runSandbox, SCRIPT_LIMITS, type SandboxOutcome, type ScriptLimits, type ScriptSource, type StopKind } from '../sandbox/run';
+import { platformNotes } from './edits';
 import type { Session } from '../session';
 import { ToolRefused, type ToolDef, type ToolResult } from '../tool';
 import { SHEET_FORMS } from './sheets';
@@ -161,7 +162,7 @@ export async function runScript(s: Session, input: RunScriptInput, limits: Reado
   }
   // applySteps applies them before it awaits its check, so nothing else changes the design in between.
   const r: ToolResult = await s.applySteps(description, bridge.steps);
-  const warnings = [...bridge.dropped, ...(r.warnings ?? [])];
+  const warnings = [...bridge.dropped, ...(r.warnings ?? []), ...platformNotes(bridge.edits)];
   return { value: outcome.value, console: outcome.console, changed: r.changed ?? [], delta: r.delta ?? unchanged(), text: r.text, ...(warnings.length ? { warnings } : {}) };
 }
 

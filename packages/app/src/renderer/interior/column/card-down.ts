@@ -14,7 +14,7 @@ import type { InteriorDeps } from '../deps';
 import { dot, times, undone } from '../draw';
 import { hasPlace, type PlacedDown } from '../gravity-grips';
 import { draftOf, FLAT, gravityWith, inOrder, piecesOfArea, roomBox, type RoomDraft } from '../room-areas';
-import { commitRooms, inTurn, roomsLocked } from '../room-edits';
+import { commitRooms, inTurn, roomsLocked, staysWithHull } from '../room-edits';
 import { reportRefusal } from '../../workspaces';
 import type { InteriorChange } from '../state';
 import type { ToolForm } from '../tool-form';
@@ -98,6 +98,8 @@ class DownRow implements CardRow {
     downRows(f, of);
     this.typed = [...f.element.querySelectorAll<HTMLInputElement>('input')].filter((i) => i.type === 'text');
     for (const i of this.typed) i.addEventListener('blur', () => void draft.take('gravity'));
+    // Esc takes the typing back, so what was held for the step goes with it.
+    f.onCancel(() => draft.drop('gravity'));
     f.words(() => (placed() ? t.dragIt : ''));
     middleRows(f, of);
 
@@ -135,7 +137,7 @@ class DownRow implements CardRow {
     f.choice<Lie | null>(c.lies.title, [['upright', c.lies.upright, c.lies.tip], ['side', c.lies.side, c.lies.tip], ['upside', c.lies.upside, c.lies.upsideTip]], () => {
       const frame = lies();
       return frame && lieOf(frame);
-    }, (k) => this.lay(k!), () => lies() !== null && draft.record?.seen.kind !== 'hull');
+    }, (k) => this.lay(k!), () => lies() !== null && draft.record !== null && !staysWithHull(draft.record));
     this.offs = [
       draft.onChange(() => this.show()),
       d.previews.onShown((a) => {

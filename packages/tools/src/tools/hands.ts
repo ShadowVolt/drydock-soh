@@ -7,6 +7,7 @@ import {
 } from '@drydock-soh/core/api';
 import { questions, type Pair } from '../questions';
 import type { ToolDef } from '../tool';
+import { PLATFORM_WORD } from './edits';
 import { axis, placeOf, turnAbout } from './room-shapes';
 import { at3, keptRoom, keptRooms, listed, madeIn, num, pairOf, plural, POINT, recordsOf, refuse, ROOM, ROOMS, refusedWords, roomStep, roomTool, walkedToo, CUT_WALKED, type KeptRoom } from './room-tool';
 
@@ -56,8 +57,7 @@ const pullRoom = roomTool(
     const other = means.others.length ? ` With as it could be ${listed(means.others, 20)}.` : '';
     const joins = means.joins === null ? '' : `, joining ${nameOf(pair, means.joins)}`;
     const cost = means.walked ? ` ${plural(means.walked.parts, 'walked part')}${means.walked.crew ? '' : ', and crew no longer go there'}.` : '';
-    // The word had another meaning before, and an old script may still mean that.
-    const low = v.as === 'platform' ? " A platform is a floor with its own gravity. The low step is as: 'raised'." : '';
+    const low = v.as === 'platform' ? ` ${PLATFORM_WORD}` : '';
     if (v.try) {
       // What it means says nothing of what else is there, as another platform in the same place: that the edit itself tells, on a copy.
       const why = means.why === null ? refusedOnCopy(pair, pullRoomEdit(grab, to)) : refusedWords(means.why);
