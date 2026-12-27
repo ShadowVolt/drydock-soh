@@ -170,6 +170,32 @@ describe("Claude's tools for hull rooms and platforms", () => {
     await expect(call(s, 'join_rooms', { from: 'Pod', to: 'outside', by: 'opening', at: [0, 0, 20] })).rejects.toThrow(/the foot of the nearest wall is at .* sill/);
   });
 
+  it("a platform in a room whose walkable space is somebody's own: what Claude is told works for Claude, and does what it says", async () => {
+    const s = new Session(rootedFiles(root));
+    await call(s, 'new_design', { name: 'Own' });
+    await call(s, 'add_room', { name: 'Hall', walls: 'none', light: 'Bright', at: [0, 0, 0], size: [30, 30, 12] });
+    const walked = () => record(s, 'Hall').parts.filter((p) => p.job === 'walked').map((p) => p.part!);
+    const put = { room: 'Hall', at: [0, 0, 5], size: [8, 8] };
+    const pull = { room: 'Hall', at: [15, 0, 6], out: -6, as: 'platform' };
+    // Changed by hand, but not in its shape.
+    await call(s, 'set_part_settings', { id: walked()[0], values: { access: 3 } });
+    for (const [name, input] of [['add_platform', put], ['pull_room_wall', pull]] as const) {
+      await expect(call(s, name, input)).rejects.toThrow(/Ask the user, then give replace_walked.*in the same shape/);
+      await expect(call(s, name, input)).rejects.not.toThrow(/Preferences/);
+    }
+    expect((await call(s, 'pull_room_wall', { ...pull, try: true })).text).toMatch(/would be refused: .*replace_walked/);
+    const { text } = await call(s, 'add_platform', { ...put, replace_walked: true });
+    expect(text).toMatch(/in the same shape, with the platform cut out/);
+    await call(s, 'undo');
+    // In another shape a yes would get another space than was agreed to, so it is refused with one too.
+    await call(s, 'transform_parts', { ids: walked(), matrix: [0.8, 0, 0, 0, 0, 0.8, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] });
+    for (const more of [{}, { replace_walked: true }]) await expect(call(s, 'add_platform', { ...put, ...more })).rejects.toThrow(/another shape.*fix_room with how: 'refit'.*'fit_room'/);
+    await expect(call(s, 'apply_edits', { edits: [{ op: 'makeRoom', args: [{ starter: 'box', size: [8, 8, 9], frame: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 5, 0, 0, 0, 1] }, { platform: { in: rowOf(s, 'Hall').key } }] }] })).rejects.toThrow(/fix_room with how: 'refit'/);
+    await call(s, 'fix_room', { room: 'Hall', how: 'refit' });
+    await call(s, 'add_platform', put);
+    expect(rows(s).filter((r) => r.platform)).toHaveLength(1);
+  });
+
   it('set_firing_point, and back to the station', async () => {
     const s = new Session(rootedFiles(root));
     await call(s, 'new_design', { name: 'Gunboat' });

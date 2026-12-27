@@ -14,7 +14,7 @@ import { jointLines, openRims } from './joints';
 import { axis, applied, cornersOf, inverse, middleOf, placeOf, runLength, sidesOf, sizeOf, standing, sub, turnAbout, turned, piecesOf, unit } from './room-shapes';
 import {
   asKept, at3, BULGE, calledOf, CORNERS, fitted, freeName, GAP_WORDS, keptRoom, keptRooms, linkNamed, linkWords, listed, madeIn, num, OWN_PICTURES, FLAT_COLOR, pairOf, plural, point, POINT, problemsOf, recordsOf, refuse, REPLACE_WALKED, ROOM,
-  cutOutWords, roomNamed, ROOMS, roomsOf, roomStep, roomTool, walkedToo,
+  CUT_WALKED, roomNamed, ROOMS, roomsOf, roomStep, roomTool, walkedToo,
 } from './room-tool';
 
 const WALLS = { type: 'string', enum: ['plain', 'none'] } as const;
@@ -457,15 +457,12 @@ const addPlatform = roomTool(
     joined_to: { type: 'string', description: 'a joint of the room, "link-4" or "Galley - Hall", that opens onto it from now on' },
     name: { type: 'string', description: 'unique in the ship' },
     light: { type: 'string', description: "'Bright', 'Dim' or 'Dark': a light of its own; the room's, and with it, when left out", schema: LIGHT },
-    replace_walked: { type: 'boolean', description: 'the user agreed that a walkable space of the room made outside Drydock is made again in the same shape, with the platform cut out of it. Without it a platform there is refused' },
+    replace_walked: CUT_WALKED,
   },
   (s, v) => {
     const tool = 'add_platform';
     const pair = pairOf(s, tool);
     const host = keptRoom(tool, pair, v.room);
-    if (!v.replace_walked && recordOf(pair.companion, host.key).parts.some((p) => p.job === 'walked' && p.whose === 'user')) {
-      refuse(tool, cutOutWords(host.row.name));
-    }
     const given = [v.size && 'size', v.outline && 'outline', v.whole_floor && 'whole_floor'].filter(Boolean) as string[];
     if (given.length !== 1) refuse(tool, given.length ? `give one of them, not ${listed(given)}.` : 'give its shape: a size, an outline, or whole_floor: true.');
     if (v.outline && v.outline.length < 3) tooFew(tool, 'outline');
