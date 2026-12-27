@@ -1290,7 +1290,7 @@ pub(super) fn another_room(w: &Work, key: &Text, own: Option<&Text>) -> Result<O
     let (e, r) = (w.rooms(), w.room(key)?);
     let Some(p) = platform_of(&r) else { return Ok(None) };
     let mine = match own {
-        Some(h) => match held_in(w, h, &r)? {
+        Some(h) => match room_holds(w, h, &r)? {
             Some(n) => n,
             None => return Ok(None),
         },
@@ -1306,7 +1306,7 @@ pub(super) fn another_room(w: &Work, key: &Text, own: Option<&Text>) -> Result<O
         if mine > 0 && !instead() {
             continue;
         }
-        let Some(n) = held_in(w, k, &r)?.filter(|n| *n > 0 && *n >= mine) else { continue };
+        let Some(n) = room_holds(w, k, &r)?.filter(|n| *n > 0 && *n >= mine) else { continue };
         let size: f64 = (0..3).map(|i| x.max[i] - x.min[i]).product();
         if best.as_ref().is_none_or(|was| n > was.0 || n == was.0 && (size < was.1) != p.whole) {
             best = Some((n, size, k.clone()));
@@ -1316,7 +1316,7 @@ pub(super) fn another_room(w: &Work, key: &Text, own: Option<&Text>) -> Result<O
 }
 
 /// How many of a platform's places lie where people can be in a room, whether it is that room's or not. None where nobody knows.
-fn held_in(w: &Work, room: &Text, r: &RoomRecord) -> Result<Option<usize>, SohError> {
+fn room_holds(w: &Work, room: &Text, r: &RoomRecord) -> Result<Option<usize>, SohError> {
     let Some((frame, ring, _)) = floor_of(r) else { return Ok(None) };
     let Some(d) = floor_in(w, room, &frame, ring)? else { return Ok(None) };
     // A Whole Floor takes the outline of the room that its middle is in.
