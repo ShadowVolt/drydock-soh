@@ -79,8 +79,8 @@ describe("Shift+A's shapes", () => {
       expect(typeof (TEXT.actions as Record<string, string>)[e.action]).toBe('string');
     }
     for (const k of KINDS) expect(ADD_ROWS[k].slice(-2)).toEqual(['type', 'look']);
-    // How finely a round one is divided goes by how much it bends. Sides makes flat ones of the two that have an end.
-    expect(KINDS.filter((k) => ADD_ROWS[k].includes('sides'))).toEqual(['cylinder', 'cone']);
+    // How finely a round one is divided goes by how much it bends. Sides makes flat ones of every kind that is round.
+    expect(KINDS.filter((k) => ADD_ROWS[k].includes('sides'))).toEqual(['cylinder', 'cone', 'sphere', 'capsule', 'torus']);
   });
 
   it('a box is centered on the cursor, 2 m a side', () => {
@@ -124,9 +124,19 @@ describe("Shift+A's shapes", () => {
     const at = prism.points.map((p) => api.applyPoint(prism.frame, p.at));
     expect(Math.max(...at.map((p) => p[0]))).toBeCloseTo(20 + M, 9);
     expect(shapeNet('cone', { ...addDefaults('cone'), sides: 5 }, [0, 0, 0]).points).toHaveLength(6);
-    for (const sides of [2, 65]) expect(() => shapeNet('cone', { ...addDefaults('cone'), sides }, [0, 0, 0]), String(sides)).toThrow(/sides/);
-    // The others have none, whatever the options say.
-    expect(shapeNet('capsule', { ...addDefaults('capsule'), sides: 6 }, [0, 0, 0])).toEqual(shapeNet('capsule', addDefaults('capsule'), [0, 0, 0]));
+  });
+
+  it('every round kind takes 3 to 64 flat sides, and is round without them', () => {
+    for (const k of ['cylinder', 'cone', 'sphere', 'capsule', 'torus'] as const) {
+      const net = (sides: number | null) => shapeNet(k, { ...addDefaults(k), sides }, [0, 0, 0]);
+      expect([net(null).lines.every((l) => l.straight), net(null).plainLines], k).toEqual([false, false]);
+      for (const sides of [3, 6, 64]) expect([net(sides).lines.every((l) => l.straight), net(sides).plainLines], `${k} ${sides}`).toEqual([true, true]);
+      for (const sides of [2, 65]) expect(() => net(sides), `${k} ${sides}`).toThrow(/sides/);
+      const flat = { ...addDefaults(k), sides: 6 };
+      expect(facingIn(made(k, flat, [3, 4, 5]), k, flat, [3, 4, 5]), k).toBe(0);
+    }
+    // A box and a wedge have no such row, whatever the options say.
+    expect(shapeNet('box', { ...addDefaults('box'), sides: 6 }, [0, 0, 0])).toEqual(shapeNet('box', addDefaults('box'), [0, 0, 0]));
   });
 
   it('addEdit is addBody with the net; a capsule shorter than its width is refused by core', () => {

@@ -5428,7 +5428,7 @@ const BASE = {
     ringRadiusTip: 'From the middle of the ring to the middle of the tube.',
     tubeRadius: 'Tube radius',
     tubeRadiusTip: 'The radius of the tube.',
-    /** Of a cylinder and a cone: empty is round, which the field says. */
+    /** Of every round shape: empty is round, which the field says. */
     sides: 'Sides',
     sidesTip: 'Leave it empty for a round shape. A number from 3 to 64 makes that many flat sides, as for a six-sided prism.',
     round: 'Round',
