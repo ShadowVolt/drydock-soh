@@ -21,7 +21,7 @@ import { isModel, walkedAs } from '../src/renderer/interior/column/walked-fit';
 import { sizeEdits, sizeLocks } from '../src/renderer/interior/column/room-size';
 import { waysInto } from '../src/renderer/interior/column/ways-into';
 import { outerOf } from '../src/renderer/interior/column/joint-row';
-import { cardRowOpen, openCardRow } from '../src/renderer/interior/column/open-rows';
+import { cardRowOpen, openCardRow, turnCardRow } from '../src/renderer/interior/column/open-rows';
 import { FLAT } from '../src/renderer/interior/room-areas';
 import { staysWithHull } from '../src/renderer/interior/room-edits';
 import { standInRoom } from '../src/renderer/interior/stand-in';
@@ -291,6 +291,8 @@ describe('the card of a room of a hull part', () => {
     // Nor is it offered to lay it another way, which the core would refuse.
     const lay = saying(await x.open('down'), c.down.lies.side).filter((e) => e.tagName.toLowerCase() === 'button');
     expect(lay.every((e) => { let at: FakeEl | null = e; while (at && !at.hidden) at = at.parent; return at !== null; })).toBe(true);
+    // Open rows are kept while the window is: the tests after this one find it closed, as a first card has it.
+    turnCardRow('down');
     // It is where its hull part is all the same.
     expect(x.field(t.width).disabled).toBe(true);
   });
