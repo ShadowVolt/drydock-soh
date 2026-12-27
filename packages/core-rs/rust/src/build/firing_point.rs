@@ -170,7 +170,6 @@ impl Op for SetFiringPoint {
 /// was, or goes with the part it was picked on. A point at the station's middle is left to go with it, and so is every point when the edit moved the whole ship.
 ///
 /// `before` is the state before the edit, `design` what the edit made of it, `motions` how it moved parts.
-#[allow(dead_code)]
 pub fn follow_moves(before: &State, design: &mut Arc<Design>, told: &mut ChangeEvent, motions: &[HullMotion]) -> Result<(), SohError> {
     let was = before.design();
     if Arc::ptr_eq(was, design) {
