@@ -40,7 +40,7 @@ const MIN_CLOSE_DEG: f64 = 1.0;
 const WALL_DEPTH: u32 = 6;
 /// How many times the solids take turns moving their corners in the band before what is left is refused.
 const SNAP_ROUNDS: u32 = 32;
-const MOVE: &str = "move the cutter about 0.02 ft";
+const MOVE: &str = "move the cutter a little";
 
 struct Limits {
     cos_parallel: f64,
@@ -698,7 +698,7 @@ pub(crate) fn contacts_or_near_miss(a: &Arc<Mesh>, b: &Arc<Mesh>, what: &str) ->
             continue;
         }
         if ends.len() > 2 {
-            return Err(ContactError::Other(SohError::new(format!("{what}: the surfaces meet at too shallow an angle near {} to cut cleanly; move or turn the cutter about 0.02 ft", point_text(meet.points.pos(ends[0]))))));
+            return Err(ContactError::Other(SohError::new(format!("{what}: the surfaces meet at too shallow an angle near {} to cut cleanly; move or turn the cutter a little", point_text(meet.points.pos(ends[0]))))));
         }
         let (p, q) = (ends[0], ends[1]);
         let wedge = check_line(&s, i, j, meet.points.pos(p), meet.points.pos(q), what)?;
