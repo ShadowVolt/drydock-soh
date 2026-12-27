@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addRoom, commandOfCompanionEdit, EMPTY_COMPANION, loadDesign, setPartName, newReferencePlane, PART_TYPES, newDesign, saveDesign, setDesignProperties, withCursor, writeCompanion } from '@drydock-soh/core/api';
+import { addRoom, commandOf, commandOfCompanionEdit, EMPTY_COMPANION, loadDesign, setPartName, newReferencePlane, PART_TYPES, newDesign, saveDesign, setDesignProperties, withCursor, writeCompanion } from '@drydock-soh/core/api';
 // Test setup only: the curated api refuses to make a building (that is what is under test), so the building file is
 // written by the core below it.
 import { buildingFile } from '../../../tools/test/designs';
@@ -328,5 +328,48 @@ describe('save_design to another folder copies the pictures (1b-2b Task 16)', ()
     const r = await call(s, 'save_design', { path: 'c/Ship.SoH' });
     expect(existsSync(join(root, 'c', 'Ship.SoH'))).toBe(true);
     expect(r.text).toMatch(/references\/side\.png wasn't copied/);
+  });
+});
+
+describe("save_design and the files that are the design's own", () => {
+  const at = (f: string): string => join(root, f);
+  const rename = (s: Session, name: string): unknown => s.requireDoc('t').apply(commandOf(setDesignProperties({ name })));
+
+  it('saves back over an earlier file of its own, and refuses one another program changed since', async () => {
+    spacecraft('A.SoH');
+    const s = session();
+    await call(s, 'open_design', { path: 'A.SoH' });
+    await call(s, 'save_design', { path: 'A 2.SoH' });
+    rename(s, 'Two');
+    await call(s, 'save_design', { path: 'A.SoH' });
+    writeFileSync(at('A 2.SoH'), 'theirs');
+    expect(await refusal(call(s, 'save_design', { path: 'A 2.SoH' }) as Promise<unknown>)).toMatch(/A 2\.SoH was changed outside Drydock/);
+    expect(readFileSync(at('A 2.SoH'), 'utf8')).toBe('theirs');
+  });
+
+  it("refuses a file that was never the design's until told to replace it", async () => {
+    spacecraft('A.SoH');
+    writeFileSync(at('B.SoH'), 'another');
+    const s = session();
+    await call(s, 'open_design', { path: 'A.SoH' });
+    expect(await refusal(call(s, 'save_design', { path: 'B.SoH' }) as Promise<unknown>)).toMatch(/B\.SoH already exists.*replace_changed: true/);
+    expect(readFileSync(at('B.SoH'), 'utf8')).toBe('another');
+    await call(s, 'save_design', { path: 'B.SoH', replace_changed: true });
+    expect(s.path).toBe('B.SoH');
+  });
+
+  it('copy: true leaves the design with its file and its unsaved changes', async () => {
+    spacecraft('A.SoH');
+    const s = session();
+    await call(s, 'open_design', { path: 'A.SoH' });
+    rename(s, 'Two');
+    const r = await call(s, 'save_design', { path: 'Stop 1.SoH', copy: true });
+    expect(r.text).toMatch(/still has its own file, A\.SoH/);
+    expect([s.path, s.unsaved]).toEqual(['A.SoH', true]);
+    expect(loadDesign(new Uint8Array(readFileSync(at('Stop 1.SoH')))).name).toBe('Two');
+    await call(s, 'save_design', { path: 'Stop 1.SoH', copy: true });
+    await call(s, 'save_design', { path: 'A.SoH', copy: true });
+    expect(s.unsaved).toBe(false);
+    expect(await refusal(call(s, 'save_design', { copy: true }) as Promise<unknown>)).toMatch(/copy needs a path/);
   });
 });

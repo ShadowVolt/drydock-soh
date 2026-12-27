@@ -554,7 +554,7 @@ class Part implements FinalizePart {
     if (s.path !== null && !this.consent) {
       let a = 1;
       try {
-        a = await this.bridge.ask({ message: TEXT.finalize.saveAsk(s.name), detail: TEXT.finalize.saveAskDetail, buttons: [TEXT.buttons.save, TEXT.buttons.cancel], cancelId: 1 });
+        a = await this.bridge.ask({ message: TEXT.finalize.saveAsk(s.name), detail: TEXT.finalize.saveAskDetail, buttons: this.o.byClaude ? [TEXT.claude.saveAndFinalize, TEXT.claude.dontFinalize] : [TEXT.buttons.save, TEXT.buttons.cancel], cancelId: 1 });
       } catch {
         a = 1;
       }

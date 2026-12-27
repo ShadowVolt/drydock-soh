@@ -7,7 +7,7 @@
 import { NOTES_UNREAD } from '../shared/notes-unread';
 import * as api from '@drydock-soh/core/api';
 import { notesHeld, op, type FacesApart } from '@drydock-soh/core-rs';
-import type { CompanionSave, DiskEvent, DrydockBridge, LostNotes, OpenResult, RecoveredPlace, WriteResult } from '../shared/ipc';
+import type { CompanionSave, DiskEvent, DrydockBridge, LostNotes, OpenResult, Question, RecoveredPlace, WriteResult } from '../shared/ipc';
 import type { SaveWritten } from '../shared/doc-protocol';
 import { TEXT } from '../shared/text';
 import { fontsOf } from '../shared/design-bytes';
@@ -74,6 +74,14 @@ function tellEach(fns: Iterable<() => void>): void {
       console.error('a listener of the document session failed', err);
     }
   }
+}
+
+/** What a save waits for: a question with its buttons, or (`question` null) the save dialog. */
+export interface SaveWaits {
+  readonly question: string | null;
+  readonly buttons: readonly string[];
+  /** What Claude is told when the user says no. */
+  readonly no: string;
 }
 
 export class DocumentSession {
@@ -224,8 +232,16 @@ export class DocumentSession {
     return this.queued(() => this.openFrom(() => this.bridge.openDialog(), (path) => this.bridge.openPath(path)));
   }
 
-  openPath(p: string): Promise<boolean> {
-    return this.queued(() => this.openFrom(() => this.bridge.openPath(p), () => this.bridge.openPath(p)));
+  /** `byClaude`: open_design asked for it, and the question before the open design goes says so. */
+  openPath(p: string, byClaude = false): Promise<boolean> {
+    return this.queued(async () => {
+      this.byClaude = byClaude;
+      try {
+        return await this.openFrom(() => this.bridge.openPath(p), () => this.bridge.openPath(p));
+      } finally {
+        this.byClaude = false;
+      }
+    });
   }
 
   /** Opens one of the recovered copies (a design never saved) as a new unsaved design: the project's, or `place` 'settings'. */
@@ -255,6 +271,55 @@ export class DocumentSession {
     return this.queued(() => this.answeredWith(withoutNotes, () => this.firstSave(() => this.doSaveTo(path))));
   }
 
+  /** Saves a copy where the user picks, or at `path`: the design keeps the file it has, and stays unsaved where it was. */
+  saveCopy(path?: string, withoutNotes?: boolean): Promise<boolean> {
+    return this.queued(() => this.answeredWith(withoutNotes, async () => {
+      this.copying = true;
+      try {
+        return await (path === undefined ? this.doSaveAs() : this.doSaveTo(path));
+      } finally {
+        this.copying = false;
+      }
+    }));
+  }
+  /** The save running is of a copy. */
+  private copying = false;
+
+  /** What a save waits for the user to answer, or null; told to onWaiting as it comes, and again with whether the user said yes. */
+  waiting: SaveWaits | null = null;
+  private readonly waitingFns = new Set<(w: SaveWaits, yes: boolean | null) => void>();
+  onWaiting(fn: (w: SaveWaits, yes: boolean | null) => void): () => void {
+    this.waitingFns.add(fn);
+    return () => void this.waitingFns.delete(fn);
+  }
+
+  /** Runs `ask`, which waits for the user, with `waiting` set; `yes` is whether the answer lets the save go on. */
+  private async waitFor<T>(w: SaveWaits, ask: () => Promise<T>, yes: (r: T) => boolean): Promise<T> {
+    this.waiting = w;
+    for (const fn of [...this.waitingFns]) fn(w, null);
+    let r: T;
+    try {
+      r = await ask();
+    } finally {
+      this.waiting = null;
+    }
+    for (const fn of [...this.waitingFns]) fn(w, yes(r));
+    return r;
+  }
+
+  /** Whether Claude's save may go over the file at `path`: the box says who asks, what for and which file, and No is where Enter is. */
+  private async claudeMayReplace(path: string, other: boolean): Promise<boolean> {
+    const file = path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+    const T = TEXT.claude;
+    const q: Question = {
+      title: T.asks, message: T.wantsReplace(file), detail: (other ? T.replaceOther : T.replaceChanged)(this.fileName),
+      buttons: [T.replace, T.dontReplace], cancelId: 1, defaultId: 1,
+    };
+    return (await this.waitFor({ question: q.message, buttons: q.buttons, no: T.notReplaced(path) }, () => this.bridge.ask(q), (n) => n === 0)) === 0;
+  }
+  /** The operation running is Claude's: what it asks says so. */
+  private byClaude = false;
+
   /** The last save wrote the ship without its notes. */
   get savedWithoutNotes(): boolean {
     return this.bareSaved;
@@ -265,11 +330,14 @@ export class DocumentSession {
 
   private async answeredWith(answer: boolean | undefined, run: () => Promise<boolean>): Promise<boolean> {
     this.bareAnswer = answer;
+    // Only Claude's saves come with one.
+    this.byClaude = answer !== undefined;
     this.bareSaved = false;
     try {
       return await run();
     } finally {
       this.bareAnswer = undefined;
+      this.byClaude = false;
     }
   }
 
@@ -448,7 +516,7 @@ export class DocumentSession {
     } catch {
       throw e;
     }
-    return { host, bytes, mark: host.mark, save: 0, companion: { text: null, overExisting: '', unreadable: this.unreadNow !== null }, lost: e instanceof Error ? e.message : String(e) };
+    return { host, bytes, mark: host.mark, save: 0, companion: { text: null, overExisting: '', unreadable: this.unreadNow !== null, ...(this.copying ? { copy: true } : {}), ...(this.byClaude ? { byClaude: true } : {}) }, lost: e instanceof Error ? e.message : String(e) };
   }
 
   /** Asks whether to write `c`'s ship without the notes that couldn't be had, and on a yes sends it so. Claude is told instead, and says it with an argument. */
@@ -479,7 +547,7 @@ export class DocumentSession {
     const { c, r } = await this.give((x) => this.bridge.write(path, x.bytes, false, x.companion), false);
     if (r.ok) return this.saved(c, r.path, r);
     if ('changedOnDisk' in r) {
-      const answer = await this.bridge.ask({
+      const answer = this.byClaude ? ((await this.claudeMayReplace(path, r.other === true)) ? 0 : 2) : await this.bridge.ask({
         message: TEXT.overwriteAsk(this.fileName),
         buttons: [TEXT.overwriteButtons.saveOver, TEXT.overwriteButtons.saveAs, TEXT.buttons.cancel],
         cancelId: 2,
@@ -507,7 +575,10 @@ export class DocumentSession {
     takeTyped();
     return this.whileSaving(async () => {
       await this.lookOutside();
-      const { c, r } = await this.give((x) => this.bridge.saveAsDialog(this.suggestedName, x.bytes, x.companion), true);
+      const name = this.copying ? TEXT.files.copyName(this.suggestedName) : this.suggestedName;
+      const dialog = (x: Captured): Promise<WriteResult> =>
+        this.waitFor({ question: null, buttons: [], no: TEXT.claude.saveDialogClosed }, () => this.bridge.saveAsDialog(name, x.bytes, x.companion), (w) => w.ok || !('cancelled' in w && w.cancelled));
+      const { c, r } = await this.give(dialog, true);
       if (r.ok) return this.saved(c, r.path, r);
       return this.failed(r);
     });
@@ -540,7 +611,7 @@ export class DocumentSession {
       host, bytes, mark, save,
       companion: {
         save, ...(open.length ? { unsettled: open } : {}), text: texts.companionText, overExisting: texts.companionTextOverExisting, unreadable,
-        libraryRefs: [...libraryRefs], sourceNames: [...sourceNames], ...fresh, ...paint, ...(anew ? { anew } : {}),
+        libraryRefs: [...libraryRefs], sourceNames: [...sourceNames], ...fresh, ...paint, ...(anew ? { anew } : {}), ...(this.copying ? { copy: true } : {}), ...(this.byClaude ? { byClaude: true } : {}),
         ...(unreadable && api.writeCompanion(host.companion) !== api.writeCompanion(api.EMPTY_COMPANION) ? { unkept: true } : {}),
       },
     };
@@ -559,12 +630,12 @@ export class DocumentSession {
       this.bareSaved = true;
       this.settle(false);
       host.saveDrop(save);
-      host.saved = null;
+      if (!this.copying) host.saved = null;
       if (host === this.current && path === this.filePath) this.diskState = null;
       this.notify();
       return false;
     }
-    if (host !== this.current) {
+    if (host !== this.current || r.copied) {
       this.settle(false);
       host.saveDrop(save);
       return whole;
@@ -646,7 +717,10 @@ export class DocumentSession {
     try {
       for (;;) {
         if (this.dirty && this.current.mark !== answeredFor) {
-          const answer = await this.bridge.ask({
+          const T = TEXT.claude;
+          const answer = await this.bridge.ask(this.byClaude && read?.ok && read.path !== null
+            ? { title: T.asks, message: T.wantsOpen(read.path.slice(Math.max(read.path.lastIndexOf('/'), read.path.lastIndexOf('\\')) + 1)), detail: T.openUnsaved(this.fileName), buttons: [T.saveAndOpen, T.openUnsavedAnyway, T.dontOpen], cancelId: CANCEL, defaultId: CANCEL }
+            : {
             message: TEXT.replaceAsk(this.fileName),
             buttons: [TEXT.buttons.save, TEXT.buttons.dontSave, TEXT.buttons.cancel],
             cancelId: CANCEL,

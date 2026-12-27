@@ -41,6 +41,10 @@ export interface CompanionData {
   complete?: boolean;
   /** The user agreed to save the ship without its companion (CompanionSave.withoutNotes). */
   withoutNotes?: boolean;
+  /** Save a Copy (CompanionSave.copy). */
+  copy?: boolean;
+  /** Claude's save (CompanionSave.byClaude). */
+  byClaude?: boolean;
 }
 
 /** The most library refs a save lists, and the longest. */
@@ -64,7 +68,7 @@ export function companionData(v: unknown): CompanionData | null {
   }
   // However many: a name left out could be given to another file, or a hash recorded for a file the user hasn't answered about.
   const namesOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string' && n.length <= MAX_REF_LENGTH) : []);
-  return { text: o.text, overExisting: o.overExisting, unreadable: o.unreadable, libraryRefs, unsaved, layers: layersListed(o.layers), layerNames: namesOf(o.layerNames), sourceNames: namesOf(o.sourceNames), unsettled: namesOf(o.unsettled), save: Number.isSafeInteger(o.save) ? (o.save as number) : null, complete: o.complete === true, anew: o.anew === true, unkept: o.unkept === true, withoutNotes: o.withoutNotes === true };
+  return { text: o.text, overExisting: o.overExisting, unreadable: o.unreadable, libraryRefs, unsaved, layers: layersListed(o.layers), layerNames: namesOf(o.layerNames), sourceNames: namesOf(o.sourceNames), unsettled: namesOf(o.unsettled), save: Number.isSafeInteger(o.save) ? (o.save as number) : null, complete: o.complete === true, anew: o.anew === true, unkept: o.unkept === true, withoutNotes: o.withoutNotes === true, copy: o.copy === true, byClaude: o.byClaude === true };
 }
 
 /** Whether two paths lead to the same file: the same by name, or, when both exist, the same by real path. */

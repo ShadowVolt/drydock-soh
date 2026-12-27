@@ -163,6 +163,7 @@ const openDesignTool: ToolDef = {
     }
     // What the file held when it was read: save_design won't write over other bytes without being told to.
     s.fileHash = hashOf(bytes);
+    s.keepOwnFile(absolute(s, path), s.fileHash);
     const held = (): string => notesHeld(s.requireDoc('open_design').companion);
     let companion = kept.from !== undefined && kept.text !== null && !s.companionUnreadable ? ` Its rooms, names and notes came from ${kept.from}: ${held()}. The next save puts them inside the ship's file.` : '';
     if (kept.lost !== null) {
@@ -347,32 +348,40 @@ function layerSaid(l: LayerStored): string[] {
 const SAVE_FIELDS = {
   path: {
     type: 'string',
-    description: 'where to save, relative to the project folder or absolute; left out, the file the design was opened from or last saved to',
+    description: "where to save, relative to the project folder or absolute; left out, the design's file",
   },
+  copy: { type: 'boolean', description: 'true for a copy at path: the design keeps its own file' },
   replace_changed: {
     type: 'boolean',
-    description: "true to save over the design's file even though another program changed it since it was opened or last saved; without it, such a save is refused and nothing is written",
+    description: 'true to save over a file it refused, once the user agreed',
   },
   without_notes: {
     type: 'boolean',
     description:
-      "true to save the ship without Drydock's names, rooms, paint layers, joined faces, prop links and notes, only after a save was refused because they couldn't be made ready and the user agreed; it changes nothing when they can",
+      "true to save the ship without Drydock's names, rooms, paint layers and notes, only after a save was refused because they couldn't be made ready and the user agreed",
   },
 } as const;
 
+export const COPY_NEEDS_PATH = 'save_design: copy needs a path to save the copy to. Nothing was written.';
+
 /**
- * Whether the design's own file at `target` holds other bytes than this session read or last wrote there: another
- * program changed it. A file that is gone isn't changed (the save writes it again); one too large to read is. Any
+ * Whether the file at `target` holds other bytes than this design was opened from or last saved with there: 'changed' for
+ * its own files, which another program changed, 'other' for one that was never its own. False when there is nothing to lose. A file that is gone isn't changed (the save writes it again); one too large to read is. Any
  * other read failure (the file locked by another program, no permission) refuses the save with the reason: what is
  * there can't be compared, so it isn't written over.
  */
-async function changedOnDisk(s: Session, target: string): Promise<boolean> {
-  if (s.fileHash === null || s.path === null || !s.files.sameFile(s.path, target)) return false;
+async function changedOnDisk(s: Session, target: string): Promise<false | 'changed' | 'other'> {
+  const here = s.path !== null && s.files.sameFile(s.path, target);
+  // The host of an attached document guards its file.
+  if (here && s.fileHash === null) return false;
+  const known = here ? s.fileHash : s.ownFile(absolute(s, target));
+  const is = known === null ? 'other' : 'changed';
   try {
-    return hashOf(await s.files.read(target)) !== s.fileHash;
+    const there = hashOf(await s.files.read(target));
+    return there === known || there === s.fileHash ? false : is;
   } catch (e) {
     if (e instanceof FileRefused && e.missing) return false;
-    if (e instanceof FileRefused && e.tooLarge) return true;
+    if (e instanceof FileRefused && e.tooLarge) return is;
     throw new ToolRefused(
       `save_design: Drydock couldn't read ${target} to see whether another program changed it, so it wasn't saved over: ${e instanceof Error ? e.message : String(e)}. Try again once it can be read, or give another path. Nothing was written.`,
     );
@@ -382,13 +391,14 @@ async function changedOnDisk(s: Session, target: string): Promise<boolean> {
 const saveDesignTool: ToolDef = {
   name: 'save_design',
   description:
-    "Saves the open design as a .SoH file: to path, which becomes the design's file, or without one over the file it has. Drydock's names, rooms, textures and notes go inside the same file, behind what the game reads. If another program changed the file since, nothing is written: tell the user, then call again with replace_changed: true or another path. If the names, rooms and notes can't be made ready, nothing is written either: tell the user what the file would lack, and call again with without_notes: true if they agree. A final copy (.final.SoH) is made by finalize_design only.",
+    "Saves the open design as a .SoH file: to path, which becomes the design's file (not with copy: true), or without one over the file it has. Drydock's names, rooms, textures and notes go inside the same file. A file another program changed, or another design's, is refused: ask the user, then use replace_changed: true or another path. If the notes can't be made ready, nothing is written either.",
   more:
-    "The file is written whole or not at all. Notes a newer Drydock wrote inside the file are kept as they are. A .drydock.json file beside the ship, from before notes were kept inside, is renamed to .drydock.json.old once they are, so it can't be edited by mistake; one that couldn't be read when the design was opened is left as it was. Saved to another folder, the reference pictures go with it into a references folder there, and the texture list's source images into a textures folder: a file of the same name and bytes is kept, one with other bytes stays and the file goes in as '<name> 2.png', which the design then names. Paint layers are drawn to their sheets first, with no undo step, and written as PNGs in the textures folder. A layer's file is replaced only when it is Drydock's own, as this design has it on record; otherwise it stays and the layer goes into a new file, which the result names. The file gets the hull volume measured now in its stored figure, as the game's report shows it, also with no undo step. A file that can't be read to compare (locked by another program, say) is refused like one that changed, with the reason.",
+    "A final copy (.final.SoH) is made by finalize_design only. The file is written whole or not at all. Notes a newer Drydock wrote inside the file are kept as they are. A .drydock.json file beside the ship, from before notes were kept inside, is renamed to .drydock.json.old once they are, so it can't be edited by mistake; one that couldn't be read when the design was opened is left as it was. Saved to another folder, the reference pictures go with it into a references folder there, and the texture list's source images into a textures folder: a file of the same name and bytes is kept, one with other bytes stays and the file goes in as '<name> 2.png', which the design then names. Paint layers are drawn to their sheets first, with no undo step, and written as PNGs in the textures folder. A layer's file is replaced only when it is Drydock's own, as this design has it on record; otherwise it stays and the layer goes into a new file, which the result names. The file gets the hull volume measured now in its stored figure, as the game's report shows it, also with no undo step. A file that can't be read to compare (locked by another program, say) is refused like one that changed, with the reason.",
   inputSchema: objectSchema(SAVE_FIELDS),
   async handler(s, input) {
-    const { path, replace_changed, without_notes } = readInput('save_design', SAVE_FIELDS, input);
+    const { path, copy, replace_changed, without_notes } = readInput('save_design', SAVE_FIELDS, input);
     const doc = s.requireDoc('save_design');
+    if (copy === true && path === undefined) throw new ToolRefused(COPY_NEEDS_PATH);
     const target = path ?? s.path;
     if (target === null) throw new ToolRefused("save_design: this design hasn't been saved yet, so it needs a path to save to");
     // A final copy is written only by finalize_design, which runs every check Finalize does on it first: a plain save
@@ -412,11 +422,19 @@ const saveDesignTool: ToolDef = {
     // Checked before anything is written, so a refused place leaves its file as it was.
     s.files.check(target);
     // The app asks before it saves over a file another program changed; here the call says so, or nothing is written.
-    if (replace_changed !== true && (await changedOnDisk(s, target))) {
+    const theirs = replace_changed === true ? false : await changedOnDisk(s, target);
+    if (theirs === 'other') {
+      throw new ToolRefused(
+        `save_design: ${target} already exists, and this design was neither opened from it nor saved to it, so it wasn't saved over. Ask the user, then call save_design again with replace_changed: true to replace that file, or give another path. Nothing was written.`,
+      );
+    }
+    if (theirs === 'changed') {
       throw new ToolRefused(
         `save_design: ${target} was changed outside Drydock since the design was opened or last saved, so it wasn't saved over: saving now would replace those changes. Call save_design again with replace_changed: true to save over them, or give another path. Nothing was written.`,
       );
     }
+    // A copy over the design's own file is a save of it.
+    const copies = copy === true && !(s.path !== null && s.files.sameFile(s.path, target));
     const moved = folder === null || s.path === null || !s.files.sameFile(dirname(s.path), dirname(target));
     // The notes in the file there are this session's own, gone on with, and their copy is on this PC: nothing is lost with them.
     const ship = absolute(s, target), goesOn = s.copyOf === ship;
@@ -485,6 +503,7 @@ const saveDesignTool: ToolDef = {
         const still = inCore(doc).mark === out.mark;
         inCore(doc).took(op('save.done', done));
         s.fileHash = fileHash;
+        s.keepOwnFile(ship, fileHash);
         if (moved) s.ownLayers.clear();
         if (moved || !sameDesign(s, target)) s.madeLayers.clear();
         for (const l of Object.values(layers)) s.ownLayers.add(l.file.toLowerCase());
@@ -529,6 +548,7 @@ const saveDesignTool: ToolDef = {
         await s.files.write(target, bare, { whole: true });
         // The session took nothing of this save: over its own file, only what is in it now is known.
         if (samePlace) s.fileHash = hashOf(bare);
+        s.keepOwnFile(ship, hashOf(bare));
         const open = `${samePlace ? 'still has' : 'keeps the file it had and has'} unsaved changes`;
         const said = carried === null
           ? `without its rooms, names and notes (${why}). Those of the open design are in no file, and it ${open}.`
@@ -542,7 +562,7 @@ const saveDesignTool: ToolDef = {
         } catch (e) {
           copied.notes.push(`Drydock's own copy of the names, rooms and notes on this PC couldn't be written (${saidOf(e)}). The file has them.`);
         }
-        s.copyOf = ship;
+        if (!copies) s.copyOf = ship;
       }
       let aside: string | null = null;
       if (there && s.files.setAside) {
@@ -557,12 +577,20 @@ const saveDesignTool: ToolDef = {
       const unwritten = stored.layers.some((l) => 'failed' in l);
       let untaken: string | null = null;
       try {
-        settle(!unwritten && !imagesLeft);
+        if (copies) {
+          s.keepOwnFile(ship, fileHash);
+          // In the design's folder, the layers there are the copy's too now.
+          if (!moved) {
+            s.madeLayers.clear();
+            for (const l of Object.values(layers)) s.ownLayers.add(l.file.toLowerCase());
+          }
+        } else settle(!unwritten && !imagesLeft);
       } catch (e) {
         untaken = saidOf(e);
         // It stays the design it was, where it was. Over its own file, that is the new one all the same.
         if (samePlace) {
           s.fileHash = fileHash;
+          s.keepOwnFile(ship, fileHash);
           s.savedTo(target, false, state.design as never);
         }
       }
@@ -585,7 +613,8 @@ const saveDesignTool: ToolDef = {
       ].map((x) => ` ${x}`).join('');
       const places = renamed.length ? ` Pictures and texture sources kept under a new name beside it, since other files had theirs: ${renamed.map(([a, b]) => `${a} is now ${b}`).join(', ')}.` : '';
       const notCopied = copied.notes.length || paint.length ? ` ${[...copied.notes, ...paint].join(' ')}` : '';
-      return { text: `Saved ${nameOf(s)} to ${target} (${file.length} bytes).${said}${places}${notCopied}` };
+      const kept = copies ? ` It is a copy: the open design ${s.path === null ? 'still has no file' : `still has its own file, ${s.path}`}.` : '';
+      return { text: `Saved ${nameOf(s)} to ${target} (${file.length} bytes).${kept}${said}${places}${notCopied}` };
     } finally {
       // The old bytes of the layers go once the files that name the new ones are written.
       await stored?.done();

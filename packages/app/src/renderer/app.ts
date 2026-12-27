@@ -13,6 +13,7 @@ import { GuidePanel } from './guide/panel';
 import { keepsSelectionOut } from './press-selection';
 import { followsPresses } from './pressed-control';
 import { givePageFonts } from './page-fonts';
+import { ClaudeSaves } from './claude-save';
 import { DocumentSession } from './document';
 import { facesBanner } from './faces-banner';
 import { outsideBanner } from './outside-banner';
@@ -1002,6 +1003,7 @@ async function start(): Promise<void> {
     else if (message === TEXT.save.saving) status('');
   });
 
+  const claudeSaves = new ClaudeSaves(session);
   /** Claude's new_design, open_design or save_design, run as the user's own File command, with the same questions. */
   const claudeFile = async (cmd: ClaudeFileCommand): Promise<{ ok: boolean; text: string }> => {
     if (busy()) return { ok: false, text: TEXT.claude.midMove };
@@ -1015,7 +1017,7 @@ async function start(): Promise<void> {
         return { ok, text: ok ? TEXT.claude.started(session.name) + notes() : TEXT.claude.keptForNew + notes() };
       }
       if (cmd.kind === 'open') {
-        const ok = await session.openPath(cmd.path);
+        const ok = await session.openPath(cmd.path, true);
         if (ok) {
           const about = session.host.design.designType === 1 ? api.designProperties(session.host.design).description.replace(/\s+/g, ' ').trim() : '';
           const lines = [...(about === '' ? [] : [TEXT.claude.described(about.length > 300 ? `${about.slice(0, 299)}…` : about)]), ...said, ...(session.notesLine === null ? [] : [session.notesLine])];
@@ -1023,11 +1025,7 @@ async function start(): Promise<void> {
         }
         return { ok, text: said.length ? TEXT.claude.openFailed(said) : TEXT.claude.keptDesign };
       }
-      const ok = await (cmd.path === undefined ? session.save(cmd.withoutNotes === true) : session.saveTo(cmd.path, cmd.withoutNotes === true));
-      // The ship is on disk, and what was said tells what isn't.
-      if (session.savedWithoutNotes) return { ok: true, text: said.join(' ') };
-      if (ok) return { ok, text: TEXT.claude.saved(session.path ?? cmd.path ?? '') + notes() };
-      return { ok, text: TEXT.claude.saveFailed(said.length ? said.join(' ') : TEXT.claude.saveCancelled) };
+      return await claudeSaves.save(cmd);
     } finally {
       off();
     }

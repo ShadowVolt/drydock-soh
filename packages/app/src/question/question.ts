@@ -5,6 +5,7 @@
 // button, Enter the focused one, Tab round the buttons, access keys. The focus never leaves the buttons while it asks.
 // Every text is set as textContent: nothing is parsed as HTML.
 import { accessKeyOf, questionKey, type Question } from '../shared/question';
+import { TEXT } from '../shared/text';
 
 declare global {
   interface Window {
@@ -40,6 +41,7 @@ function label(text: string): (Node | string)[] {
 function show(q: Question): boolean {
   question = q;
   dialog.dataset.type = q.type;
+  dialog.toggleAttribute('data-claude', q.title === TEXT.claude.asks);
   $('title').textContent = q.title ?? '';
   $('title').hidden = q.title === undefined;
   $('message').textContent = q.message;

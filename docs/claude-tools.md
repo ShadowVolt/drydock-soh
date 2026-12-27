@@ -559,6 +559,12 @@ The server options:
 
 The standalone server keeps a hash of the design file when it opens or saves the design. Before `save_design` writes over that file, it reads the file again. If a different program changed the file, `save_design` refuses, writes nothing, and tells you. To write over the changes, call it again with `replace_changed: true`, or give a different path. If the file cannot be read, for example when a different program locks it, `save_design` also refuses and gives the reason. A file that is not there is not a change: the save writes it again. In the app, Drydock asks you in the tab instead.
 
+The design can have more than one file of its own: the file it was opened from, and each file it was saved to since then. `save_design` writes over these files without a question, if no other program changed them. It treats every other file that is already there as a changed file.
+
+With `copy: true`, `save_design` writes a copy to the path. The design keeps its own file, and its changes stay unsaved.
+
+In the app, each box that a tool of Claude opens starts with the line "Claude is asking". If you do not answer in 20 seconds, Drydock tells Claude which question waits. The save continues when you answer.
+
 If Drydock cannot get the notes of the ship ready (names, rooms, paint layers, joined faces, prop links), `save_design` writes nothing and gives the reason. Claude must then tell you what the file would not have. If you agree, Claude calls it again with `without_notes: true`, and the ship is saved without its notes. The open design keeps them and has unsaved changes. Drydock keeps a copy on this PC of the notes that were in the file. A save over notes that the open design does not come from also keeps such a copy first. If Drydock cannot make the copy, `save_design` refuses and writes nothing. In the app, Claude uses the same argument, and Drydock does not show its question.
 
 `save_design` also writes the hull volume measured now into the file. This makes no undo step. It refuses a path that ends in `.final.SoH`, because only `finalize_design` writes final copies.

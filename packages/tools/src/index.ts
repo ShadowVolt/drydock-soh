@@ -54,7 +54,7 @@ export { sampleTools } from './tools/sample';
 export { useTools } from './tools/uses';
 export { copyPartsTools } from './tools/copy-parts';
 export { editTools } from './tools/edits';
-export { fileTools } from './tools/file';
+export { COPY_NEEDS_PATH, fileTools } from './tools/file';
 export { gearTools } from './tools/gear';
 export { guideTools } from './tools/guide';
 export { helpTool } from './tools/help';
