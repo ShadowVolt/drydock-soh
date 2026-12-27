@@ -6,9 +6,11 @@ use super::kit::{at, axes, door, edit_on, ends, gaps, holding, links, made, room
 use super::{bytes, moved_off};
 use crate::build::path_frames::col;
 use crate::build::room_owned::{owned_states, OwnedState};
+use crate::companion::drop::solid_object;
 use crate::companion::{RoomLinkKind, Space};
 use crate::format::part_types::{BARRIER, DOOR, HULL, ROOM_VOID};
 use crate::format::parts::{part_type_name, Part, PartId};
+use crate::interior::extent::part_bounds;
 use crate::js::jsmath::{cos, sin};
 use crate::model::bodies::path_ends;
 use crate::model::change::Who;
@@ -93,6 +95,15 @@ impl Ship {
         })
     }
 
+    /// What stops people at the crate is where the crate is.
+    #[track_caller]
+    fn stops_at_the_crate(&self, what: &str) {
+        let l = stops(self.s());
+        assert_eq!(l.len(), 1, "{what}");
+        let [a, b] = [l[0].0, l[0].1].map(|id| part_bounds(self.s().design().parts.held(id).unwrap()).unwrap());
+        assert!(distance(&a.min, &b.min) < 0.01 && distance(&a.max, &b.max) < 0.01, "{what}: the block is at {:?}, the crate at {:?}", a.min, b.min);
+    }
+
     /// Every part Drydock keeps is as it made it.
     #[track_caller]
     fn all_follow(&self, what: &str) {
@@ -113,12 +124,18 @@ fn joint(kind: &str, place: &Mat4, outline: &[[f64; 2]]) -> String {
     format!(r#"{{"op":"addRoomLink","args":[{{"kind":"{kind}","from":"$Cabin","to":"outside","at":{place:?},"outline":{}}}]}}"#, line(outline))
 }
 
-/// What a ship has that another one hasn't: a part of its type, from where it begins to where it ends.
+/// The barriers that stop people at things, each with the thing.
+fn stops(s: &State) -> Vec<(PartId, PartId)> {
+    rooms(s).rooms.values().flat_map(|r| r.parts.iter().filter_map(|p| Some((p.part?, solid_object(p)?))).collect::<Vec<_>>()).collect()
+}
+
+/// What a ship has that another one hasn't: a part of its type, from where it begins to where it ends. Without what stops people at things: picked by hand with all the rest, that stays behind.
 fn unlike(a: &State, b: &State) -> Vec<String> {
     const SAME_FT: f64 = 0.01;
     let boxes = |s: &State| -> Vec<(u8, [Vec3; 2])> {
         let points = |p: &Arc<Part>| -> Vec<Vec3> { p.meshes().flat_map(|m| m.shape.pos.view().iter().copied().collect::<Vec<_>>()).chain(path_ends(p).into_iter().flatten().copied()).collect() };
-        s.design().parts.iter().map(|p| (p.ty, box_of(&points(p)).map_or([[0.0; 3]; 2], |b| [b.min, b.max]))).collect()
+        let stops = stops(s);
+        s.design().parts.iter().filter(|p| !stops.iter().any(|x| x.0 == p.id)).map(|p| (p.ty, box_of(&points(p)).map_or([[0.0; 3]; 2], |b| [b.min, b.max]))).collect()
     };
     let (mut left, mut out) = (boxes(b), vec![]);
     let words = |of: &str, x: &(u8, [Vec3; 2])| format!("{of}: {} at {:.2?} to {:.2?}", part_type_name(x.0), x.1[0], x.1[1]);
@@ -148,6 +165,7 @@ fn all_in_it_is_mirrored_with_it() {
         let [(mut one, notes), (all, _)] = Ship::both(x.s(), &[HULL_PART], &m);
         assert_eq!(gaps(one.s()), [None; 6], "{what}: {notes:?}");
         assert_eq!(unlike(one.s(), all.s()), Vec::<String>::new(), "{what}");
+        one.stops_at_the_crate(what);
         one.all_follow(what);
         for (l, k) in links(one.s()).iter().zip(links(all.s())) {
             let (a, b) = (ends(one.s(), l)[0], ends(all.s(), &k)[0]);
@@ -174,6 +192,7 @@ fn picked_with_what_one_sees_of_it() {
             let [(one, notes), (all, _)] = Ship::both(x.s(), picked, &m);
             assert_eq!(gaps(one.s()), [None; 6], "{what}: {notes:?}");
             assert_eq!(unlike(one.s(), all.s()), Vec::<String>::new(), "{what}, {} parts picked", picked.len());
+            one.stops_at_the_crate(what);
         }
     }
 }
@@ -187,6 +206,7 @@ fn mirrored_and_back() {
         x.put(&[HULL_PART], &m);
         assert_eq!(unlike(x.s(), &start), Vec::<String>::new(), "{what}");
         assert_eq!(gaps(x.s()), [None; 6], "{what}");
+        x.stops_at_the_crate(what);
         x.all_follow(what);
     }
 }
@@ -201,6 +221,7 @@ fn stretched_and_mirrored() {
     two.put(&[HULL_PART], &scaling(&[1.5, 1.0, 1.0]));
     assert_eq!(gaps(one.s()), [None; 6]);
     assert_eq!(unlike(one.s(), two.s()), Vec::<String>::new());
+    one.stops_at_the_crate("x by -1.5");
     one.all_follow("x by -1.5");
 }
 

@@ -958,7 +958,7 @@ fn say_upside_down(w: &mut Work, before: &RoomsEntry, key: &Text) -> Result<(), 
     let (Some(was), now) = (before.rooms.get(key), w.room(key)?) else { return Ok(()) };
     let pulls = and_inside(before, vec![key.clone()]).iter().filter_map(|k| before.rooms.get(k)).any(|r| r.gravity.iter().any(|g| g.on));
     if pulls && dot(&col(&was.frame, 2), &col(&now.frame, 2)) < -0.5 {
-        w.note(format!("{} is upside down now, with its gravity and all that is in it, since its hull part was mirrored from top to bottom. Turn the part by 180 degrees to have its floor below again.", now.name));
+        w.note(format!("{} is upside down now, with all that is in it, gravity too, since its hull part was mirrored from top to bottom. Turn the part by 180 degrees to have its floor below again.", now.name));
     }
     Ok(())
 }
