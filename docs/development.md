@@ -79,7 +79,7 @@ The app gets the list and its signature from the address in `RELEASES`, and exam
 To connect Claude Code to the app:
 
 1. Open Drydock.
-2. Select Help › Connect Claude Code….
+2. Select Help › Connect AI Assistant….
 3. Do the steps in the dialog box.
 
 To use Claude on design files without the app, add the standalone server:

@@ -36,7 +36,7 @@ const LOST_CONNECTION =
 const CALL_TIMED_OUT =
   "Drydock didn't answer this call within 15 minutes, so the wait was given up. It may still finish in Drydock: call get_design_summary to see where the design stands.";
 const OUT_OF_STEP =
-  "Drydock and the Drydock extension in Claude are different versions, so Claude can't work in Drydock. Ask the user to update Drydock, or to install the extension again from Help › Connect Claude Code… in Drydock, then try again.";
+  "Drydock and the Drydock extension in Claude are different versions, so Claude can't work in Drydock. Ask the user to update Drydock, or to install the extension again from Help › Connect AI Assistant… in Drydock, then try again.";
 /**
  * The handshake the endpoint file says its app speaks (src/main/mcp-endpoint.ts, HANDSHAKE). An app that says another,
  * or none, is older and wants the token itself, which this launcher never sends: Claude is told to update.

@@ -45,7 +45,7 @@
 
 ## Edits nobody can reach by hand
 
-The core has these 37 and the app's own code never names them. Those marked with a star Claude's tools use.
+The core has these 36 and the app's own code never names them. Those marked with a star Claude's tools use.
 
 | Edit | What it does |
 |---|---|
@@ -82,7 +82,6 @@ The core has these 37 and the app's own code never names them. Those marked with
 | `generateWalkPaths(opts)` | * builds a joined walk-path network through the rooms and doors to every station, berth and post. |
 | `scaleShip(s)` | * scales the whole ship by `s` about the origin, its allocations and reference pictures with it, in one step. |
 | `addSectionLoft(spec, opts)` | * lofts a hull section as sectionLoft(spec) does and adds it as a new part, a Hull ('Hull', the default: it blocks walking and holds the ship's volume) or a Mesh (type 'Mesh'), in group `group`; or, with `replace`, gives that Hull … |
-| `withSymmetry(links, edits)` | * runs the list of edits as one undo step, then rebuilds each linked part so its mirrored half follows the half the edits changed: without a twin, the part is made whole from its `keep` side as symmetrizePart does (+x kept by … |
 | `pairRooms(a, b)` | * makes two rooms twins across the ship's middle, each the other's mirror image. |
 | `placeRoom(lib, prop, at, opts)` | * places a saved room. |
 | `setPropFoot(prop, foot)` | * where the prop stands on what is under it, a frame in the prop's own frame with +z up out of its base; null for the box round it. |
@@ -419,7 +418,7 @@ The core has these 37 and the app's own code never names them. Those marked with
 | Action | What it does | Where |
 |---|---|---|
 | Keys and Mouse | Lists every key and mouse action. |  |
-| Connect Claude Code | Lets Claude Code work on the design in the active tab of the window you used last, and shows the command that connects it. | Help › Connect Claude Code… |
+| Connect AI Assistant | Lets Claude Code work on the design in the active tab of the window you used last, and shows the command that connects it. | Help › Connect AI Assistant… |
 | About Drydock | Shows Drydock's version and build, its licenses, the credits and the notices for the code it bundles. | Help › About Drydock |
 | Welcome | Shows the welcome from the first start again, in an empty window. | Help › Welcome |
 | Getting-Started Guide | Opens the getting-started guide in a window of its own. | Help › Getting-Started Guide |
@@ -864,6 +863,8 @@ The core has these 37 and the app's own code never names them. Those marked with
 | `makeWindowFromPart(part, opts)` | converts Hull or Mesh part `part` into a 3D Window part, optionally tied to `opts.room`, with `opts.opacity`, `opts.cutHull`, and `opts.keepSource`. |
 | `setCanopyWindow(part, opts)` | updates an existing 3D Window / canopy part's hull-cutting toggle (`opts.cutHull`), glass opacity (`opts.opacity`), and/or room group (`opts.room`, or `null` to clear the group). |
 | `wrapHull(rooms, opts)` | wraps all (or selected) rooms in a new closed, editable `Drawing::Form` Hull part with outward wall clearance (`opts.paddingFt`), cross-section count (`opts.sections`), flat color (`opts.flatColor`), and optional part display … |
+| `setPrimitive(part, primitive)` | rebuilds a parametric Added primitive's net in place while preserving its frame and steps. |
+| `convertToForm(part, opts)` | converts a parametric primitive or single-loop Mesh/Body into an editable sectioned FormDrawing. |
 | `joinParts(into, ids)` | joins the Hull and Mesh parts `ids` into part `into` (it may be listed too), as Blender's Join into the active object, in one undo step "Join". |
 | `separateParts(id, how)` | separates faces of Hull or Mesh part `id` into new parts, as Blender's Separate, in one undo step "Separate". |
 | `symmetrizePart(id, sym)` | makes Hull or Mesh part `id` symmetric about the plane `axis` = `at` (x = 0 by default), in one undo step. |
@@ -1666,6 +1667,7 @@ The core has these 37 and the app's own code never names them. Those marked with
 | recut.rs | One face cut into triangles again for a new outline, its picture staying where it was (FACES.md, "Cut again"). |
 | refusal.rs | The refusals of the hull tools that another tool catches to do something about them (the classes over Error and SohError of build/hull: |
 | regions.rs | The flat regions of a welded mesh, and one region cut into triangles again (build/hull/regions.ts): over its own outline alone, or with points added where a triangle would be thin. |
+| rim.rs | 2D polygon-with-holes earcut triangulation, inward mitered offset, and containment/clearance checks for multi-hole Lofts. |
 | rings.rs | A form's faces from rings of places: what a loft along an axis, on frames or along a path (loft.rs) can't take. |
 | select.rs | How a caller names edges and faces of one part (build/hull/select.ts), and finding them in its welded mesh. |
 | shade.rs | Smoothing by hand: |
@@ -1678,6 +1680,7 @@ The core has these 37 and the app's own code never names them. Those marked with
 | surface_walk.rs | Walking on a mesh surface and imprinting loops on it: the fillet's first part. |
 | symmetry.rs | Symmetry: a part rebuilt from one half, or the mirror image of a part as a twin. |
 | thin.rs | Which thin triangles are at fault. |
+| to_form.rs | Converts an Added primitive (`BodyDrawing.primitive`) or a compatible single-loop mesh/Body into an editable sectioned `FormDrawing`. |
 | welded_view.rs | A mesh as the hull tools and the page's edit mode take it apart (build/hull/welded-view.ts), kept with the mesh, so a row of questions about one mesh welds it once. |
 
 ### build/body

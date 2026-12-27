@@ -435,7 +435,7 @@ Claude works on the shown tab of the window that you used last. A call that runs
 
 Claude Code can work on the design in the Drydock window that you used last. Claude Code sees your selection and your current view. Its edits go into the same undo history as your edits.
 
-This connection is off until you select Help › Connect Claude Code…. This command turns the connection on. Drydock keeps this setting for the next start. A small dialog box shows "Claude Code can connect to Drydock now." and the next step.
+This connection is off until you select Help › Connect AI Assistant…. This command turns the connection on. Drydock keeps this setting for the next start. A small dialog box shows "Claude Code can connect to Drydock now." and the next step.
 
 **Claude pane:** this is the quickest way, if you have Claude Code. Press Ctrl+` in Drydock, and Claude runs in the same window. You do not have to install or copy anything else. Refer to [Claude pane](claude-pane.md). The other ways are for the Claude desktop app and for a terminal of your own.
 
@@ -508,7 +508,7 @@ The token itself never goes across the connection. The launcher sends a new rand
 Which server to use:
 
 - For design files without the app, use this standalone server, `drydock-files`.
-- While Drydock is open, use the server of the app, `drydock`. Then Claude works on the design in the Drydock window. To connect it, select Help › Connect Claude Code…. Refer to [Connect Claude Code](#connect-claude-code-to-the-app).
+- While Drydock is open, use the server of the app, `drydock`. Then Claude works on the design in the Drydock window. To connect it, select Help › Connect AI Assistant…. Refer to [Connect Claude Code](#connect-claude-code-to-the-app).
 
 The two servers have different names. Thus you can add the two servers, and one server does not hide the other. But give each session only the server that it needs, because the two servers have the same tools.
 

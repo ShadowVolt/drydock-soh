@@ -669,7 +669,7 @@ describe('keys', () => {
     }
   });
 
-  it('Help › Connect Claude Code… is a command', () => {
+  it('Help › Connect AI Assistant… is a command', () => {
     const sent: string[] = [];
     const help = menuTemplate({ ...MENU_OPTS, platform: 'linux', command: (a) => sent.push(a) }).find((m) => m.label === TEXT.menu.help)!.submenu as MenuItemConstructorOptions[];
     const connect = help.find((i) => i.label === TEXT.menu.connectClaude)!;

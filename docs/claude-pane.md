@@ -96,7 +96,7 @@ Claude can write links. Point at a link to see its full address or path at the b
 | Problem | Correction |
 |---|---|
 | "Claude Code not installed" | Install Claude Code, then click **Look Again**. If it is installed, make sure that the command `claude` operates in a terminal |
-| "Claude not started" | Read the reason below it. You can use Claude Code in a terminal of your own: **Help › Connect Claude Code…** shows how |
+| "Claude not started" | Read the reason below it. You can use Claude Code in a terminal of your own: **Help › Connect AI Assistant…** shows how |
 | "Claude has ended." | Click **Start Again** |
 | Claude tells you that Drydock is not connected | Make sure that **Edit › Preferences… › Claude Code connection** has a tick. Then click **Stop** and **Start Again** |
 

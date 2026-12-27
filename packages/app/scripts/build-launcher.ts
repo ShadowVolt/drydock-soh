@@ -30,7 +30,7 @@ export function mcpbManifest(version: string, list: LauncherList): Record<string
     long_description:
       'Drydock designs spaceships for Shores of Hazeron. This extension connects Claude to the active tab of the Drydock window you used last: ' +
       "Claude sees what you have selected and the view you are looking at, and its edits land in the same undo history as yours.\n\n" +
-      'Drydock must be running with Claude Code connection turned on in its Preferences (Help › Connect Claude Code… turns it on). ' +
+      'Drydock must be running with Claude Code connection turned on in its Preferences (Help › Connect AI Assistant… turns it on). ' +
       "The extension stays on either way: while Drydock isn't there, each tool call says what to do, and the next call after you start Drydock works. " +
       'Once Drydock has run on this computer, Claude can also open it with start_drydock.',
     author: { name: 'ShadowVolt' },

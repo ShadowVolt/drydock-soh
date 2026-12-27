@@ -541,7 +541,7 @@ const BASE = {
     /** View › View Pie… (`), as Blender's View pie: the views round the pointer, for a keyboard without a numpad. */
     viewPie: 'View Pie…',
     keys: 'Keys and Mouse',
-    connectClaude: 'Connect Claude Code…',
+    connectClaude: 'Connect AI Assistant…',
     /** Help › About Drydock, last in the Help menu. */
     about: 'About Drydock',
     letClaudeConnect: 'Claude Code connection',
@@ -2187,7 +2187,7 @@ const BASE = {
     'tool.inset': 'Inset',
     'tool.bevel': 'Bevel',
     'help.keys': 'Keys and Mouse',
-    'help.connectClaude': 'Connect Claude Code',
+    'help.connectClaude': 'Connect AI Assistant',
     'help.about': 'About Drydock',
     // Drafts for the owner's text pass: the welcome, the guide and help with bug reports.
     'help.welcome': 'Welcome',
@@ -2386,7 +2386,7 @@ const BASE = {
     choose: 'Choose…',
     clear: 'Clear',
     recentCount: 'Recent files',
-    claudeNote: 'Claude Code can then work on the design in the active tab of the window you used last. Help › Connect Claude Code… shows how to add it.',
+    claudeNote: 'Claude Code can then work on the design in the active tab of the window you used last. Help › Connect AI Assistant… shows how to add it.',
     unitsNote: 'Lengths are shown and typed in this unit. Designs keep theirs in feet.',
     gridSize: 'Grid size',
     snapStep: 'Snap step',
@@ -2544,7 +2544,7 @@ const BASE = {
      * to the older launchers itself).
      */
     outOfStep:
-      "Drydock and the Drydock extension in Claude are different versions, so Claude can't work in Drydock. Ask the user to update Drydock, or to install the extension again from Help › Connect Claude Code… in Drydock, then try again.",
+      "Drydock and the Drydock extension in Claude are different versions, so Claude can't work in Drydock. Ask the user to update Drydock, or to install the extension again from Help › Connect AI Assistant… in Drydock, then try again.",
     /**
      * The launcher's start_drydock tool and its answers (launcher/drydock-mcp-app-core.cjs keeps a copy). It starts the
      * app from where the app last recorded itself, and never takes a path from Claude.
@@ -7788,7 +7788,7 @@ const BASE = {
     openTip: 'Open a design file in a tab ({key:file.open})',
     guide: 'Getting-Started Guide',
     keys: 'Keys and Mouse…',
-    claude: 'Connect Claude Code…',
+    claude: 'Connect AI Assistant…',
     /** Over the first run's settings. */
     settingsTitle: 'Settings',
     mouse: 'Mouse',
@@ -8338,7 +8338,7 @@ const BASE = {
         where: [
           'Surface tab, Detailing, Layers: Duplicate Layer',
           'The textures folder beside the ship\'s file',
-          'Help › Connect Claude Code…',
+          'Help › Connect AI Assistant…',
         ],
       },
       'texture-finish': {
@@ -8738,7 +8738,7 @@ const BASE = {
     startAgain: 'Start Again',
     failedTitle: 'Claude not started',
     failed: (why: string) => `The reason given: ${why}`,
-    failedOther: 'You can still use Claude Code in a terminal of your own beside Drydock: Help › Connect Claude Code… shows how.',
+    failedOther: 'You can still use Claude Code in a terminal of your own beside Drydock: Help › Connect AI Assistant… shows how.',
     noTerminal: (why: string) => `the terminal part of Drydock doesn't work on this computer (${why})`,
     /** Windows 10 before version 1903. */
     oldWindows: 'this version of Windows is too old for the pane, which needs Windows 10 version 1903 or later. Windows Update has a newer one.',
@@ -10090,7 +10090,7 @@ const KEYMAP_TEXT = {
     what: 'Lists every key and mouse action.',
   },
   'help.connectClaude': {
-    way: 'Help › Connect Claude Code…',
+    way: 'Help › Connect AI Assistant…',
     what: 'Lets Claude Code work on the design in the active tab of the window you used last, and shows the command that connects it.',
   },
   'help.about': {

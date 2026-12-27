@@ -47,7 +47,7 @@ asarUnpack:
   - dist/assets/icons/**
   - dist/assets/furniture/**
   - dist/launcher/**
-  # The Claude desktop extension, which Help › Connect Claude Code… opens with the desktop app.
+  # The Claude desktop extension, which Help › Connect AI Assistant… opens with the desktop app.
   - dist/mcpb/**
   # The window icon (build/icon, copied by the build), read from disk by Electron.
   - dist/icon/**
