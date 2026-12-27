@@ -270,6 +270,20 @@ describe('joints.ts horizontal hatch probing without wall-snap hijack', () => {
     });
     expect(centerWallOnly).toBeNull();
   });
+
+  it('puts a door, an opening or a window clicked on the floor beside a wall into that wall, and away from the walls makes a hatch', () => {
+    const doc = new api.DesignDocument(api.newDesign('spacecraft', 'Deck') as never);
+    const frame = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as unknown as api.Mat4;
+    doc.apply(api.commandOf(api.makeRoom({ starter: 'box', size: [20, 20, 10], frame }, { name: 'Deck', surfaces: { floor: 'plain', walls: 'plain', ceiling: 'plain' } })) as never);
+    const on = { design: api.loadDesign(api.saveDesign(doc.design as unknown as api.Design)), companion: doc.companion as unknown as api.Companion } as Parameters<typeof doorwayAt>[0];
+    const floor = Object.values(on.companion.rooms!.rooms)[0]!.parts.flatMap((p) => (p.part === null ? [] : [p.part]))[0]!;
+    const hatch = (of: 'door' | 'opening' | 'window', x: number): boolean | undefined =>
+      doorwayAt(on, { of, on: { at: [x, 0, 0], normal: [0, 0, 1], part: floor }, outline: outlineOf('square', [3, 6.5]), reachFt: 2, lineUpFt: null })?.hatch;
+    for (const of of ['door', 'opening', 'window'] as const) {
+      expect(hatch(of, 9), `${of} beside the wall`).toBe(false);
+      expect(hatch(of, 0), `${of} in the middle`).toBe(true);
+    }
+  });
 });
 
 describe('EntranceBody horizontal hatch defaults', () => {

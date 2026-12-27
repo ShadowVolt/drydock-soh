@@ -259,7 +259,8 @@ function inWall(on: InteriorOn, a: InteriorAsks['doorway']['ask'], hit: Extract<
     // On a floor or a ceiling: the wall by it, or a hatch in it.
     const canHatch = surface !== 'wall' && a.of !== 'corridor' && a.of !== 'lift';
     const canWall = surface !== 'hatch';
-    const wallReach = canHatch && surface === 'auto' ? Math.min(a.reachFt, 0.5) : a.reachFt;
+    // Only a tool that has the choice of Wall and Floor / Ceiling keeps to the very foot of the wall on Auto; for a door or a window a click beside the wall means the wall.
+    const wallReach = canHatch && a.surface === 'auto' ? Math.min(a.reachFt, 0.5) : a.reachFt;
     if (canWall && first && near && near.off <= wallReach) {
       const foot = atEdge(on, first, near, up, hit.at);
       at = foot && ontoWall(on, foot, a.outline.map((c) => ({ ...c, at: [c.at[0], c.at[1] - box.min[1]] as api.Vec2 })));
