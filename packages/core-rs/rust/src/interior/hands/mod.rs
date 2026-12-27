@@ -27,7 +27,7 @@ mod ways;
 use self::grab::{room_grab, room_named, thing};
 use self::means::{Do, Pull};
 use super::corridors::{draw, give_run, join_end, run_notes};
-use super::extent::room_bounds;
+use super::extent::{is_filled, refuse, room_bounds};
 use super::given::{Outline, RoomRef};
 use super::links::{add_joint, JointKind, LinkSpec, SetRoomLink, Side};
 use super::make::{look_now, make_room, reshape, NewShapeOpts, RoomOpts, RoomShape, SpaceShape, StarterShape};
@@ -36,7 +36,7 @@ use super::platforms::{platform_of, with_platform, Platform, PlatformOpts};
 use super::shape::{own_walked, pieces_of, Starter};
 use super::steps::{add_steps, Foot, StepsKind, StepsSpec};
 use super::work::Work;
-use crate::companion::{Ceiling, GravityArea, InteriorLight, Piece, RoomRecord, RoomSurfaces, Slope, Space, Text, Walked};
+use crate::companion::{Ceiling, GravityArea, InteriorLight, LinkEnd, Piece, RoomRecord, RoomSurfaces, Slope, Space, Text, Walked};
 use crate::format::errors::SohError;
 use crate::model::edit::{run, Cx, Edit, Made, Op, State};
 use crate::model::mat4::{apply_point, invert_affine, Mat4};
@@ -539,7 +539,16 @@ fn make(w: &mut Work, room: &Text, does: Do, along: &NewShapeOpts) -> Result<(),
             make(w, room, *bent, along)?;
             keys.iter().zip(&rest).try_for_each(|(k, (.., end))| join_end(w, k, *end).map(|_| ()))
         }
-        Do::Hall(spec) => draw(w, &spec).map(|_| ()),
+        Do::Hall(spec) => {
+            let key = draw(w, &spec)?;
+            // The end of it that is drawn at a hull's wall may find too little of that before it.
+            let joined = w.rooms().links.values().any(|l| l.ends.iter().any(|x| matches!(x, LinkEnd::Room { room, .. } if *room == key)));
+            let r = w.room(room)?;
+            if !joined && spec.walled != Some(true) && is_filled(&r) {
+                return refuse(format!("the hallway wouldn't open into {}: the hull leans or bends too far there over the hallway's height. Pull it out where the hull is steeper, or where it is higher", r.name));
+            }
+            Ok(())
+        }
         Do::Beside { size, frame, at, outline, end } => {
             let r = w.room(room)?;
             let plain = look_now(w.design(), &r.extra, &r.parts).is_some_and(|l| l.plain);

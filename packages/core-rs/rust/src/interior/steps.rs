@@ -523,8 +523,12 @@ const OVER_STEPS_FT: f64 = 2.4 * FEET_PER_METER;
 const PAST_FOOT_FT: f64 = FEET_PER_METER;
 /// How far it goes into the upper platform's space.
 const INTO_TOP_FT: f64 = 0.15;
-/// How far under the steps nothing is left of the room round them: a platform's slab is as deep.
+/// How far under its floor nothing is left of the room round a platform: its slab is as deep.
 const UNDER_FLOOR_FT: f64 = 1.0;
+/// How far under the steps the place they take in the room goes, and how near the top of it may be to the top of a platform's own place there. Two faces of the two in one plane, or a hair apart, can't
+/// be cut out of the room one after the other.
+const UNDER_STEPS_FT: f64 = 0.75;
+const CLEAR_TOP_FT: f64 = 0.25;
 /// How far it stays under what is over the steps, the room's own top or another platform: what is left of the room between the two has to be thick enough to be cut.
 const UNDER_TOP_FT: f64 = 0.5;
 
@@ -574,7 +578,7 @@ pub(super) fn flight_hole(w: &Work, flight: &Text, host: &Text, less: f64) -> Re
 
 /// The space of a flight with a gravity of its own from the side, in x and z of its frame, counterclockwise. With `less` the place it takes in the room round it instead.
 fn side_view(l: &RoomLink, s: &Steps, made: &LinkMade, round: &[Option<Text>; 2], tall: f64, less: Option<f64>) -> Vec<Vec2> {
-    let (by, under) = less.map_or((0.0, 0.0), |x| (x, UNDER_FLOOR_FT));
+    let (by, under) = less.map_or((0.0, 0.0), |x| (x, UNDER_STEPS_FT));
     let past = |i: usize, on: f64| if round[i].is_some() { on - by } else { INTO_ROOM_FT - by };
     let (foot, top, high) = (past(0, PAST_FOOT_FT), past(1, INTO_TOP_FT), tall - by);
     let (run, rise) = (s.run, s.rise);
@@ -614,7 +618,8 @@ fn high_over(w: &Work, l: &RoomLink, s: &Steps, made: &LinkMade, round: &[Option
     if ladder && s.top_up[2] < 0.0 {
         return Ok((own(1)? - INTO_TOP_FT).clamp(0.0, s.rise / 2.0));
     }
-    let mut high = OVER_STEPS_FT.max(own(0)?);
+    let (tops, mut high) = ([own(0)?, own(1)?], OVER_STEPS_FT.max(own(0)?));
+    high = tops.iter().fold(high, |high, top| if (high - top).abs() < CLEAR_TOP_FT { top + CLEAR_TOP_FT } else { high });
     // Places on the way, at its middle and its two sides.
     let half = width_of(made) / 2.0;
     let from = if ladder { 0.0 } else { -PAST_FOOT_FT };
@@ -651,7 +656,39 @@ fn high_over(w: &Work, l: &RoomLink, s: &Steps, made: &LinkMade, round: &[Option
             }
         }
     }
+    // Lower again where something over the way left it at one of the two tops.
+    high = tops.iter().fold(high, |high, top| if (high - top).abs() < CLEAR_TOP_FT - 1e-9 { top - CLEAR_TOP_FT } else { high });
     Ok(high.max(1.0))
+}
+
+/// Where a room round the platforms still has a space of its own in that of a flight with gravity, in the ship: whoever is there is in the one or the other by chance, goes up and floats off on the way
+/// down. None where the flight is cut out of it, and for one without gravity of its own.
+fn floats_on(w: &Work, l: &RoomLink) -> Result<Option<Vec3>, SohError> {
+    let round = rooms_round(w, l)?;
+    if round.iter().all(Option::is_none) {
+        return Ok(None);
+    }
+    let Some(s) = steps_of(&w.rooms(), l)?.filter(|s| s.rise > 0.01 && (l.kind == RoomLinkKind::Ladder || s.run > 2.0 * NEAR_FOOT_FT)) else { return Ok(None) };
+    let mut spaces: Vec<Arc<Part>> = vec![];
+    for (i, host) in round.iter().enumerate() {
+        if let Some(host) = host.as_ref().filter(|h| i == 0 || round[0].as_ref() != Some(*h)) {
+            spaces.extend(walked_parts(w.design(), &*w.room(host)?));
+        }
+    }
+    let half = width_of(&made_of(l)) / 2.0;
+    let ladder = l.kind == RoomLinkKind::Ladder;
+    let long = if ladder { s.rise } else { s.run };
+    let n = (long - 2.0 * NEAR_FOOT_FT).ceil().max(1.0);
+    for i in 0..=n as u32 {
+        let t = NEAR_FOOT_FT + (long - 2.0 * NEAR_FOOT_FT).max(0.0) * f64::from(i) / n;
+        for (y, over) in [-0.8, 0.0, 0.8].iter().flat_map(|y| [0.5, MIDDLE_OVER_FEET_FT].map(|z| (y * half, z))) {
+            let p = apply_point(&s.frame, &if ladder { [0.0, y, t] } else { [t, y, s.rise * t / s.run + over] });
+            if spaces.iter().filter_map(|v| list_mesh(v)).any(|m| is_inside_faces(m, &p)) {
+                return Ok(Some(p));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Whether the sides of a flight are held: where somebody holds the edge of its lower platform that it leaves by, or of its upper one when the lower end is on none.
@@ -840,7 +877,28 @@ const NEAR_FOOT_FT: f64 = 0.3;
 pub fn steps_problems(d: &Arc<Design>, c: &Companion) -> Result<Vec<Problem>, SohError> {
     let mut out = vec![];
     let Some(e) = &c.rooms else { return Ok(out) };
-    for l in e.links.values().filter(|l| matches!(l.kind, RoomLinkKind::Stairs | RoomLinkKind::Slope) && l.gap.is_none() && !l.planned) {
+    let told = |l: &RoomLink| {
+        let names: Vec<String> = l.ends.iter().filter_map(|x| if let LinkEnd::Room { room, .. } = x { e.rooms.get(room) } else { None }).map(|r| r.name.to_string()).collect();
+        (names, l.parts.iter().filter_map(|p| p.part).collect::<Vec<PartId>>())
+    };
+    let mut floats: Vec<*const RoomLink> = vec![];
+    if e.rooms.values().any(|r| platform_of(r).is_some()) {
+        let w = Work::reading(&State::new(d.clone(), Arc::new(c.clone())))?;
+        for l in e.links.values().filter(|l| is_steps(l) && l.gap.is_none() && !l.planned) {
+            let Some(at) = floats_on(&w, l)? else { continue };
+            let what = match l.kind {
+                RoomLinkKind::Ladder => "ladder",
+                RoomLinkKind::Stairs => "stairs",
+                _ => "slope",
+            };
+            let (names, parts) = told(l);
+            let why = "The room round the platforms goes on through them, and nothing holds people down in it: they get up, and float off on the way down.";
+            let fix = format!("Move the {what} half a foot to the side, or make the {what} half a foot wider or narrower.");
+            out.push(Problem { points: Some(vec![at]), ..designer("steps-not-walked", Severity::Warning, format!("People float off the {what} between {}", names.join(" and ")), why.to_owned(), fix, &parts) });
+            floats.push(Arc::as_ptr(l));
+        }
+    }
+    for l in e.links.values().filter(|l| matches!(l.kind, RoomLinkKind::Stairs | RoomLinkKind::Slope) && l.gap.is_none() && !l.planned && !floats.contains(&Arc::as_ptr(l))) {
         let Some(s) = steps_of(e, l)?.filter(|s| s.rise > 0.01 && s.run > 2.0 * NEAR_FOOT_FT && s.top_up[2] >= cos(ONE_DOWN_DEG.to_radians())) else { continue };
         let up = col(&s.frame, 2);
         let over = |x: f64| apply_point(&s.frame, &[x, 0.0, s.rise * x / s.run + MIDDLE_OVER_FEET_FT]);
@@ -859,10 +917,9 @@ pub fn steps_problems(d: &Arc<Design>, c: &Companion) -> Result<Vec<Problem>, So
             None if stopped()? => ("Something on the way stops people between their two ends.", "Move what is in the way, or put the steps elsewhere.", over(s.run / 2.0)),
             None => continue,
         };
-        let names: Vec<String> = l.ends.iter().filter_map(|x| if let LinkEnd::Room { room, .. } = x { e.rooms.get(room) } else { None }).map(|r| r.name.to_string()).collect();
+        let (names, parts) = told(l);
         let what = if l.kind == RoomLinkKind::Stairs { "stairs" } else { "slope" };
         let of = if s.same_room { format!("in {}", names.join("")) } else { format!("between {}", names.join(" and ")) };
-        let parts: Vec<PartId> = l.parts.iter().filter_map(|p| p.part).collect();
         out.push(Problem { points: Some(vec![at]), ..designer("steps-not-walked", Severity::Warning, format!("Nobody can walk the {what} {of}"), why.to_owned(), fix.to_owned(), &parts) });
     }
     Ok(out)
@@ -962,6 +1019,14 @@ pub(super) fn add_steps(w: &mut Work, s: &StepsSpec) -> Result<Text, SohError> {
     walls_hold(w, &*w.link(&key)?)?;
     remake_with_rooms(w, &key)?;
     let l = w.link(&key)?;
+    if floats_on(w, &l)?.is_some() {
+        let what = match s.kind {
+            StepsKind::Ladder => "the ladder",
+            StepsKind::Stairs => "the stairs",
+            StepsKind::Slope => "the slope",
+        };
+        return refuse(format!("no way down could be kept free for {what} there, so people would float off: something of the room lies right along it. Make {what} half a foot wider or narrower, or move both feet half a foot along the edges"));
+    }
     if let Some(x) = steps_of(&w.rooms(), &l)?.filter(|x| !x.same_room && l.kind != RoomLinkKind::Ladder && x.run > 0.1) {
         for id in walls_left_whole(w, &l, &x, &made)? {
             w.note(format!("They go through part {id} as well. Drydock cuts only plain walls for steps, so that cut is yours to make."));

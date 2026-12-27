@@ -7,7 +7,7 @@
 
 use super::extent::is_filled;
 use super::filled::filled;
-use super::openings::{at_z, box2, facets, middle2, solid_between, Opening, INTO_ROOM_FT};
+use super::openings::{at_z, box2, facets, middle2, solid_between, straightened, Opening, INTO_ROOM_FT};
 use super::shape::{long, MIDDLE_FT};
 use super::work::Work;
 use crate::build::clearances::clearances_ft::{DOORWAY_INSET_FT, DOOR_THICKNESS_FT, HULL_DOOR_OUTSIDE_FT, PATH_HEIGHT_FT, VOID_OVERLAP_FT};
@@ -192,6 +192,19 @@ struct Met {
     floor: Option<f64>,
 }
 
+/// The floor under a place in a walked space: that of the space under it where one goes on into another.
+fn floor_under(voids: &[Arc<Part>], faces: &Arc<Mesh>, from: &Vec3, up: &Vec3) -> Option<Vec3> {
+    let down = up.map(|x| -x);
+    let mut floor = find_nearest_face(faces, from, &down)?.loc;
+    for _ in 0..voids.len() {
+        let under = add_scaled(&floor, up, -0.01);
+        let Some(m) = voids.iter().filter_map(|v| list_mesh(v)).find(|m| is_inside_faces(m, &under)) else { break };
+        let Some(next) = find_nearest_face(m, &under, &down) else { break };
+        floor = next.loc;
+    }
+    Some(floor)
+}
+
 /// The way through an opening. Nothing where a side has no walked space near: a look-only room is joined by its hole alone.
 pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohError> {
     let p = s.place;
@@ -238,9 +251,10 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
                     let end = k * (r.entry + INTO_ROOM_FT).min(most);
                     let into = if i == 0 { s.path_into_ft.unwrap_or(2.0 * INTO_ROOM_FT) } else { 2.0 * INTO_ROOM_FT };
                     // Asked in the very plane of a level face, that face is found right there, however far aside it lies, as the underside of a platform farther in: then from a hair lower.
-                    let floor_from = |y: f64| { let from = along(p, at[0], y, end); find_nearest_face(&r.faces, &from, &up.map(|x| -x)).map(|h| (dot(&sub(&from, &h.loc), &up), h)) };
+                    let voids = if let Beyond::Walked(voids) = &s.sides[i] { &voids[..] } else { &[] };
+                    let floor_from = |y: f64| { let from = along(p, at[0], y, end); floor_under(voids, &r.faces, &from, &up).map(|q| (dot(&sub(&from, &q), &up), q)) };
                     let down = floor_from(at[1]).filter(|h| h.0 > 1e-3).or_else(|| floor_from(at[1] - 0.01)).map(|h| h.1);
-                    let floor = down.filter(|_| !p.level).map(|h| dot(&sub(&h.loc, &col(&p.frame, 3)), &up));
+                    let floor = down.filter(|_| !p.level).map(|q| dot(&sub(&q, &col(&p.frame, 3)), &up));
                     Met { end, path_end: k * (r.entry + into).min(most), floor, reach: Some(r) }
                 }
                 (Beyond::Car(m), _) => {
@@ -261,8 +275,9 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
     let on_edge = p.outline.iter().filter(|q| q[1] - least < 0.02).count() > 1;
     let on_floor = |floor: Option<f64>, x: f64, y: f64, was: f64| match floor {
         Some(f) if on_edge && was - least < 0.02 && (least - f).abs() <= MIDDLE_FT => [x, f],
-        Some(f) => [x, y.max(f)],
-        None => [x, y],
+        // Corners under it one a hair over the other, as they were: two in one place have no face between them.
+        Some(f) if f > least => [x, y.max(f + 0.01 * (was.min(f) - least).max(0.0))],
+        _ => [x, y],
     };
     let end_of = |inset: bool, floor: Option<f64>, z: f64| -> Vec<Vec3> {
         let k = |w: f64| if inset { 1.0 - 2.0 * DOORWAY_INSET_FT.min(w / 8.0) / w } else { 1.0 };
@@ -292,7 +307,11 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
     let doorway = match &through {
         Some(w) => {
             let end = |i: usize| w.iter().map(|q| { let [x, y] = on_floor(floors[i], q.at[0], q.at[1], q.at[1]); [x, y, q.end[i]] }).collect::<Vec<_>>();
-            solid(end(0), end(1))?
+            // Bent so far that no solid comes of it, it goes straight through: no step in Model is refused for it.
+            match solid(end(0), end(1)) {
+                Ok(x) => x,
+                Err(_) => solid(end_of(true, floors[0], met[0].end), end_of(true, floors[1], met[1].end)).unwrap_or(None),
+            }
         }
         // To another outline at the hull.
         None if p.out.is_some() => {
@@ -404,6 +423,7 @@ pub(super) fn out_line(p: &Place, inset: bool) -> Vec<Vec2> {
 }
 
 /// A corner of the way through an open end: where it is across the axis, and where the walked space on each side begins and the way ends along it.
+#[derive(Clone)]
 struct Through {
     at: Vec2,
     entry: Vec2,
@@ -438,6 +458,30 @@ fn before_side(outline: &[Vec2], a: &Vec2, b: &Vec2, out: &Vec2) -> Vec2 {
     [m[0] - out[0] * t, m[1] - out[1] * t]
 }
 
+/// An outline with its sides in by some feet, and its other corners where they were: those on a straight stretch, where the wall bends, as far as the stretch still goes. None when nothing is left.
+fn narrowed(outline: &[Vec2], by: f64) -> Option<Vec<Vec2>> {
+    /// A corner so near an end of its stretch says nothing.
+    const APART_FT: f64 = 0.05;
+    let bare = straightened(outline);
+    let n = bare.len();
+    let line = super::plan::set_in(&bare, by, &|i| is_side(&bare[i], &bare[(i + 1) % n]))?;
+    if line.len() != n {
+        return Some(line);
+    }
+    let mut out = vec![];
+    for i in 0..n {
+        let (a, b, c, d) = (&bare[i], &bare[(i + 1) % n], &line[i], &line[(i + 1) % n]);
+        out.push(*c);
+        let (way, long) = (super::plan::way(c, d)?, hypot2(d[0] - c[0], d[1] - c[1]));
+        let from = |o: &Vec2, q: &Vec2| (q[0] - o[0]) * way[0] + (q[1] - o[1]) * way[1];
+        let mut on: Vec<f64> = outline.iter().filter(|q| super::openings::to_segment(q, a, b).0 < 0.01).map(|q| from(c, q)).filter(|t| *t > APART_FT && *t < long - APART_FT).collect();
+        on.sort_by(f64::total_cmp);
+        on.dedup_by(|x, y| (*x - *y).abs() < APART_FT);
+        out.extend(on.iter().map(|t| [c[0] + way[0] * t, c[1] + way[1] * t]));
+    }
+    Some(out)
+}
+
 /// The way through an open end, as wide as people walk in the hallway. The wall it leads to may slant or be round, so how far it goes is asked
 /// at each corner. None where that leaves no way.
 fn open_way(p: &Place, met: &[Met], at: &Vec2, most_off: &Vec2, sides: &[Beyond; 2], floors: &[Option<f64>; 2]) -> Option<Vec<Through>> {
@@ -462,18 +506,23 @@ fn open_way(p: &Place, met: &[Met], at: &Vec2, most_off: &Vec2, sides: &[Beyond;
     }
     let [lo, hi] = box2(&p.outline);
     let by = by.min((hi[0] - lo[0] - 1.0) / 2.0).max(0.0);
-    let line = super::plan::set_in(&p.outline, by, &|i| is_side(&p.outline[i], &p.outline[(i + 1) % n]))?;
+    let line = narrowed(&p.outline, by)?;
     let mut out: Vec<Through> = line.iter().map(|q| Through { at: *q, entry: [0.0; 2], end: [0.0; 2] }).collect();
     for (i, m) in met.iter().enumerate() {
         let (k, r) = ([1.0, -1.0][i], m.reach.as_ref()?);
         let Beyond::Walked(voids) = &sides[i] else { return None };
         let way = col(&p.frame, 2).map(|x| x * k);
         let ahead = |q: &Vec2| {
-            // A little in from the corner and off the floor, or the ray would run along a face.
+            // A little in from the corner and off the floor, or the ray would run along a face. Under a wall that leans in the room may be lower than the opening: then as near to the corner as
+            // there is room before it, or the way would end short of the room at the height people walk at.
             let d = [at[0] - q[0], at[1] - q[1]];
-            let s = 0.1 / hypot2(d[0], d[1]).max(0.1);
-            let y = (q[1] + d[1] * s).max(floors[i].map_or(f64::NEG_INFINITY, |f| f + 0.3));
-            void_ahead(voids, &along(p, q[0] + d[0] * s, y, 0.0), &way).filter(|x| x.entry <= most_off[i]).map_or([r.entry, r.exit], |x| [x.entry, x.exit])
+            let least = 0.1 / hypot2(d[0], d[1]).max(0.1);
+            let ahead = |s: f64| {
+                let y = (q[1] + d[1] * s).max(floors[i].map_or(f64::NEG_INFINITY, |f| f + 0.3));
+                void_ahead(voids, &along(p, q[0] + d[0] * s, y, 0.0), &way).filter(|x| x.entry <= most_off[i])
+            };
+            let nearest = (0..10).map(|k| least + (1.0 - least) * f64::from(k) / 10.0).find_map(ahead);
+            nearest.map_or([r.entry, r.exit], |x| [x.entry, x.exit])
         };
         let all: Vec<Vec2> = line.iter().map(ahead).collect();
         // Where the wall bulges toward the hallway, its middle lies deeper than its corners.
@@ -483,7 +532,66 @@ fn open_way(p: &Place, met: &[Met], at: &Vec2, most_off: &Vec2, sides: &[Beyond;
             t.end[i] = k * (entry + more + INTO_ROOM_FT).min(((entry + exit) / 2.0).max(entry + more));
         }
     }
-    Some(out)
+    let voids = |i: usize| if let Beyond::Walked(voids) = &sides[i] { &voids[..] } else { &[][..] };
+    let begins = |i: usize, q: &Vec2| {
+        let way = col(&p.frame, 2).map(|x| x * [1.0, -1.0][i]);
+        void_ahead(voids(i), &along(p, q[0], q[1], 0.0), &way).filter(|x| x.entry <= most_off[i]).map(|x| [x.entry, x.exit])
+    };
+    Some(followed(out, at, &begins))
+}
+
+/// The corners of a way with more of them up its sides, where the walked space beyond is farther off between two corners than a straight line from one to the other goes: a wall that bends, or a space that
+/// has a step in it because its floor and what is over it are two parts. A person is a point halfway up, so the way has to reach the space there too. `begins`: how far off that begins and ends.
+fn followed(corners: Vec<Through>, at: &Vec2, begins: &dyn Fn(usize, &Vec2) -> Option<[f64; 2]>) -> Vec<Through> {
+    /// How far apart places up a side are asked, by how much the way has to reach in, and the most corners a side gets.
+    const EVERY_FT: f64 = 0.5;
+    const IN_FT: f64 = 0.3;
+    const MOST: usize = 4;
+    let n = corners.len();
+    let mut out: Vec<Through> = vec![];
+    for (i, c) in corners.iter().enumerate() {
+        out.push(c.clone());
+        let next = &corners[(i + 1) % n];
+        if !is_side(&c.at, &next.at) {
+            continue;
+        }
+        let long = hypot2(next.at[0] - c.at[0], next.at[1] - c.at[1]);
+        let asked = (long / EVERY_FT).floor().max(1.0) as u32;
+        let mut side = vec![(0.0, c.clone()), (1.0, next.clone())];
+        for _ in 0..MOST {
+            // The place where the way is the most short.
+            let mut worst: Option<(f64, usize, f64, Through)> = None;
+            for t in (1..asked).map(|k| f64::from(k) / f64::from(asked)) {
+                let j = side.iter().position(|x| x.0 > t).unwrap_or(side.len() - 1);
+                let ((t0, a), (t1, b)) = (&side[j - 1], &side[j]);
+                if t - t0 < 1e-9 {
+                    continue;
+                }
+                let u = (t - t0) / (t1 - t0);
+                let mix = |a: &Vec2, b: &Vec2| [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+                let mut here = Through { at: mix(&a.at, &b.at), entry: mix(&a.entry, &b.entry), end: mix(&a.end, &b.end) };
+                let mut short = 0.0_f64;
+                for (i, k) in [1.0, -1.0].into_iter().enumerate() {
+                    // At this side, and in the middle at this height.
+                    let near = [here.at[0] + (at[0] - here.at[0]) * 0.03, here.at[1]];
+                    let Some([entry, exit]) = [near, [at[0], here.at[1]]].iter().filter_map(|q| begins(i, q)).max_by(|a, b| a[0].total_cmp(&b[0])) else { continue };
+                    let by = entry + IN_FT.min((exit - entry) / 2.0) - k * here.end[i];
+                    if by > 0.0 {
+                        short = short.max(by);
+                        here.entry[i] = k * entry;
+                        here.end[i] = k * (entry + INTO_ROOM_FT).min((entry + exit) / 2.0);
+                    }
+                }
+                if short > 0.0 && worst.as_ref().is_none_or(|w| short > w.0) {
+                    worst = Some((short, j, t, here));
+                }
+            }
+            let Some((_, j, t, here)) = worst else { break };
+            side.insert(j, (t, here));
+        }
+        out.extend(side.drain(1..side.len() - 1).map(|x| x.1));
+    }
+    out
 }
 
 /// The path a landed ship's remote needs before it opens a hangar door in a floor or a ceiling: tied to the door, with an end in the room

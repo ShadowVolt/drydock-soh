@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: MIT
+//! A room that is the inside of a hull part, with a hallway pulled out of the hull's wall: every one that is made can be walked in and out, whatever way the wall leans; and the part is worked on after it
+//! as before it. It is bent, tapered, sliced, shaped beside the hallway, moved and turned, the room follows, and the hallway stays joined. Walked by the game's own step rule.
+
+use super::far_doors::{orders, stopped};
+use super::hands::{ask, by, key};
+use super::kit::{edit_on, gaps, links, room, rooms};
+use super::{after, edits_of, empty_ship};
+use crate::companion::{LinkEnd, OwnedJob, RoomRecord, Space};
+use crate::format::parts::PartId;
+use crate::geometry::rasterise::mesh_tris;
+use crate::geometry::state::flight_state;
+use crate::geometry::voids::{is_inside_faces, open_edges};
+use crate::geometry::walls::{skin_distance, skin_of_faces, skin_winding};
+use crate::interior::checks::interior_problems;
+use crate::interior::cuts::whole_of;
+use crate::interior::given::RoomRef;
+use crate::interior::hands::grab::room_grab;
+use crate::interior::hands::{As, GrabAsk, Held, PullRoom, PullTo};
+use crate::js::jsmath::{cos, sin};
+use crate::mesh::Mesh;
+use crate::model::change::Who;
+use crate::model::document::DesignDocument;
+use crate::model::edit::{Command, Cx, Edit, State};
+use crate::model::mat4::{apply_point, Mat4};
+use crate::vec3::{add_scaled, box_of, cross, distance, length, lerp, scale, sub, Vec3};
+use std::sync::Arc;
+
+const BALL: &str = r#"{"shape":"sphere","args":[[0,0,0],40,48,24]}"#;
+const BOX: &str = r#"{"shape":"box","args":[[-20,-40,-12],[20,40,12]]}"#;
+/// A freighter's hull: broad at the bottom, narrower toward the bow and the top, so every side leans inward.
+const WEDGE: &str = r#"{"shape":"mesh","args":[[[-30,-45,-12],[30,-45,-12],[16,50,-8],[-16,50,-8],[-18,-45,14],[18,-45,14],[8,40,8],[-8,40,8]],[[3,2,1,0],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]]]}"#;
+const DOWN: &str = r#"{"mode":"on","down":{"kind":"flat","dir":[0,0,-1]},"middle":"nobody","pieces":null}"#;
+const HULL: PartId = PartId(1);
+
+struct Ship {
+    doc: DesignDocument,
+}
+
+impl Ship {
+    /// A hull part of a shape, all of its inside the room Big.
+    fn new(shape: &str, gravity: bool) -> Ship {
+        let s = after(&empty_ship().unwrap(), edits_of(&format!(r#"[{{"op":"addPartOfType","args":["Hull",{{"faces":{{"shapes":[{shape}]}}}}]}}]"#))).unwrap();
+        let mut x = Ship { doc: DesignDocument::new(s.design().clone(), Some(s.companion().clone())).unwrap() };
+        let more = if gravity { format!(r#","gravity":[{DOWN}]"#) } else { String::new() };
+        x.go(&format!(r#"{{"op":"makeRoom","args":[{{"inside":{HULL}}},{{"name":"Big"{more}}}]}}"#));
+        x
+    }
+
+    fn s(&self) -> &State {
+        self.doc.state()
+    }
+
+    fn try_edit(&mut self, e: Edit) -> Result<Vec<String>, String> {
+        let done = self.doc.apply(&Command::one(e), Who(0), &mut Cx::default()).map_err(|why| why.message)?;
+        Ok(done.event.notes.clone())
+    }
+
+    #[track_caller]
+    fn go(&mut self, edit: &str) -> Vec<String> {
+        let e = edit_on(self.s(), edit);
+        self.try_edit(e).unwrap_or_else(|why| panic!("{edit}: {why}"))
+    }
+
+    /// A hallway pulled 22 ft out of the hull's wall, taken at a place on it.
+    fn pull(&mut self, p: Vec3) -> Result<Vec<String>, String> {
+        let toward = sub(&[0.0, p[1], p[2]], &p);
+        let a = GrabAsk { room: Some(RoomRef::Key(key(self.s(), "Big"))), of: Some("hull".into()), ..ask(p, scale(&toward, 1.0 / length(&toward))) };
+        let g = room_grab(self.s().design(), self.s().companion(), &a).unwrap().unwrap_or_else(|| panic!("no wall at {p:?}"));
+        assert_eq!(g.held, Held::Wall, "{p:?}");
+        let to = PullTo { what: Some(As::Hallway), ..by(&g, 22.0, 0.0) };
+        self.try_edit(Edit::internal(Arc::new(PullRoom { grab: g, to })))
+    }
+
+    /// The same, at one that has to go.
+    #[track_caller]
+    fn with(shape: &str, gravity: bool, p: Vec3) -> Ship {
+        let mut x = Ship::new(shape, gravity);
+        x.pull(p).unwrap_or_else(|why| panic!("{p:?}: {why}"));
+        x.walks_in(&format!("{p:?}"));
+        x
+    }
+
+    fn walked(&self) -> Vec<Arc<Mesh>> {
+        let r = room(self.s(), "Big");
+        r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| self.s().design().parts.held(p.part?)).flat_map(|p| p.meshes()).cloned().collect()
+    }
+
+    /// From near the hallway's far end along its middle to 6 ft into the room and back, at the height of somebody's middle, whatever the order of the parts in the file.
+    #[track_caller]
+    fn walks_in(&self, what: &str) {
+        assert_eq!(gaps(self.s()), [None], "{what}");
+        let r = room(self.s(), "Hallway");
+        let way = middle_line(&r);
+        for (i, d) in orders(self.s().design()).iter().enumerate() {
+            for l in way.windows(2) {
+                assert_eq!(stopped(d, &l[0], &l[1], 0.02, flight_state()), None, "{what}, order {i}, going in from {:?}", l[0]);
+                assert_eq!(stopped(d, &l[1], &l[0], 0.02, flight_state()), None, "{what}, order {i}, going out from {:?}", l[1]);
+            }
+        }
+        let inside = way.last().unwrap();
+        assert!(self.walked().iter().any(|m| is_inside_faces(m, inside)), "{what}: {inside:?} is in no space of the room");
+    }
+
+    /// The room has the shape its hull part has now: nowhere outside it, and near it on every side.
+    #[track_caller]
+    fn fills(&self, what: &str) {
+        let whole = whole_of(self.s(), HULL).unwrap().unwrap();
+        let skin = skin_of_faces(&whole).unwrap();
+        for p in self.walked().iter().flat_map(|m| m.shape.pos.view().iter()) {
+            assert!(skin_winding(&skin, p, false).abs() > 0.5 && skin_distance(&skin, p, f64::INFINITY) > 0.6, "{what}: the room reaches to {p:?}");
+        }
+        let round = |l: &[Arc<Mesh>]| box_of(l.iter().flat_map(|m| m.shape.pos.view().iter())).unwrap();
+        let (space, part) = (round(&self.walked()), round(&[whole]));
+        for k in 0..3 {
+            assert!(space.min[k] - part.min[k] < 6.0 && part.max[k] - space.max[k] < 6.0, "{what}: the room ends at {:?} to {:?}, its part at {:?} to {:?}", space.min, space.max, part.min, part.max);
+        }
+        let said: Vec<String> = interior_problems(self.s().design(), self.s().companion()).unwrap().into_iter().map(|p| p.title.to_string()).filter(|t| t.contains("follow")).collect();
+        assert_eq!(said, Vec::<String>::new(), "{what}");
+    }
+
+    /// How much of the hull is open.
+    fn hole(&self) -> f64 {
+        let area = |m: &Arc<Mesh>| mesh_tris(m).map(|t| length(&cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0]))) / 2.0).sum::<f64>();
+        area(&whole_of(self.s(), HULL).unwrap().unwrap()) - area(self.s().design().parts.held(HULL).unwrap().meshes().next().unwrap())
+    }
+}
+
+/// The middle of a straight or bent hallway at the height of somebody's middle, from near its far end, and on into the room.
+fn middle_line(r: &RoomRecord) -> Vec<Vec3> {
+    let Space::Run(run) = &r.seen else { panic!("no path") };
+    let mut l: Vec<Vec3> = std::iter::once(run.start).chain(run.legs.iter().map(|x| x.to)).map(|p| apply_point(&r.frame, &[p[0], p[1], p[2] + 3.1])).rev().collect();
+    l[0] = lerp(&l[0], &l[1], 0.15);
+    let (a, b) = (l[l.len() - 2], l[l.len() - 1]);
+    l.push(add_scaled(&b, &sub(&b, &a), 6.0 / distance(&a, &b)));
+    l
+}
+
+fn moved(by: Vec3) -> Mat4 {
+    [1.0, 0.0, 0.0, by[0], 0.0, 1.0, 0.0, by[1], 0.0, 0.0, 1.0, by[2], 0.0, 0.0, 0.0, 1.0]
+}
+
+/// About the ship's x, y or z, through its zero point.
+fn turned(axis: usize, deg: f64) -> Mat4 {
+    let (c, s) = (cos(deg.to_radians()), sin(deg.to_radians()));
+    match axis {
+        0 => [1.0, 0.0, 0.0, 0.0, 0.0, c, -s, 0.0, 0.0, s, c, 0.0, 0.0, 0.0, 0.0, 1.0],
+        1 => [c, 0.0, s, 0.0, 0.0, 1.0, 0.0, 0.0, -s, 0.0, c, 0.0, 0.0, 0.0, 0.0, 1.0],
+        _ => [c, -s, 0.0, 0.0, s, c, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+    }
+}
+
+/// Where the ball's skin is at a height, some degrees round from +x.
+fn on_ball(deg: f64, z: f64) -> Vec3 {
+    let r = (39.8_f64 * 39.8 - z * z).sqrt();
+    [r * cos(deg.to_radians()), r * sin(deg.to_radians()), z]
+}
+
+/// Low in a ball its wall leans out over the hallway, and high up it leans in.
+#[test]
+fn a_hallway_out_of_any_wall_can_be_walked() {
+    for gravity in [false, true] {
+        for (deg, z) in [(3.0, 0.0), (4.0, 12.0), (10.0, 20.0), (184.0, 22.0), (3.0, -12.0), (190.0, -18.0), (12.0, -22.0)] {
+            Ship::with(BALL, gravity, on_ball(deg, z));
+        }
+        for (y, z) in [(-20.0, 0.0), (5.0, 6.0), (20.0, 3.0), (-30.0, 9.0)] {
+            // On the side of the wedge.
+            let (k, u) = ((y + 45.0) / 95.0, (z + 12.0) / 26.0);
+            let x = (30.0 - 14.0 * k) * (1.0 - u) + (18.0 - 10.0 * k) * u;
+            Ship::with(WEDGE, gravity, [x, y, z]);
+        }
+    }
+}
+
+/// One that would open onto nothing is refused, and why is said.
+#[test]
+fn a_hallway_that_opens_onto_nothing_is_refused() {
+    // The top of this cone is all slope.
+    let mut x = Ship::new(r#"{"shape":"cone","args":[[0,0,-20],60,40,48]}"#, false);
+    let was = x.s().clone();
+    let why = x.pull([44.9, 0.0, -10.0]).unwrap_err();
+    assert!(why.contains("the hallway wouldn't open into Big: the hull leans or bends too far there"), "{why}");
+    assert!(x.s().same(&was));
+}
+
+#[test]
+fn a_part_moved_or_turned_keeps_its_hallway() {
+    for shape in [BALL, BOX] {
+        let at = if shape == BALL { on_ball(2.0, 0.0) } else { [20.0, 0.0, 1.0] };
+        for (what, m) in [("up a hair", moved([0.0, 0.0, 0.3])), ("up", moved([0.0, 0.0, 1.0])), ("down", moved([0.0, 0.0, -2.0])), ("aside", moved([0.0, 3.0, 0.0])), ("up and out", moved([-3.0, 0.0, 1.0])), ("turned", turned(2, 2.0)), ("rolled", turned(1, 2.0))] {
+            let mut x = Ship::with(shape, false, at);
+            let was = x.hole();
+            x.go(&format!(r#"{{"op":"transformParts","args":[[{HULL}],{m:?}]}}"#));
+            x.walks_in(what);
+            x.fills(what);
+            assert!((x.hole() - was).abs() < 0.2 * was, "{what}: a hole of {} square feet, and {was} before", x.hole());
+        }
+    }
+}
+
+#[test]
+fn a_part_bent_or_tapered_keeps_its_room_and_its_hallway() {
+    for shape in [BALL, BOX, WEDGE] {
+        let at = match shape { BALL => on_ball(2.0, 0.0), BOX => [20.0, 0.0, 1.0], _ => [20.3, 0.0, 0.0] };
+        for (what, how, range) in [("tapered", r#"{"taper":{"scale":0.6}}"#, "10,\"to\":40"), ("bent", r#"{"bend":{"angleDeg":10,"toward":[1,0,0]}}"#, "10,\"to\":40"), ("twisted", r#"{"twist":{"angleDeg":8}}"#, "10,\"to\":40")] {
+            let mut x = Ship::with(shape, false, at);
+            x.go(&format!(r#"{{"op":"deformPart","args":[{HULL},{how},{{"axis":"y","from":{range}}}]}}"#));
+            x.fills(what);
+            x.walks_in(what);
+        }
+    }
+}
+
+#[test]
+fn a_part_is_sliced_beside_its_hallway() {
+    for shape in [BALL, WEDGE] {
+        let at = if shape == BALL { on_ball(2.0, 0.0) } else { [20.3, 0.0, 0.0] };
+        for (y, side) in [(8.0, 1.0), (20.0, 1.0), (-15.0, -1.0)] {
+            let mut x = Ship::with(shape, false, at);
+            x.go(&format!(r#"{{"op":"slicePart","args":[{HULL},{{"point":[0,{y},0],"normal":[0,{side},0]}}]}}"#));
+            x.fills(&format!("sliced at {y}"));
+            x.walks_in(&format!("sliced at {y}"));
+        }
+        // Right through its mouth: the slice goes, and the hallway is told to have come apart.
+        let mut x = Ship::with(shape, false, at);
+        let told = x.go(&format!(r#"{{"op":"slicePart","args":[{HULL},{{"point":[0,0.5,0],"normal":[0,1,0]}}]}}"#));
+        x.fills("sliced through the mouth");
+        assert!(gaps(x.s())[0].is_some() && told.iter().any(|t| t.contains("Hallway")), "{told:?}");
+    }
+}
+
+/// The hole isn't as it was cut any more, and stays as the user made it; the room goes by the hull as if it were closed there.
+#[test]
+fn a_wall_shaped_at_the_hallways_mouth() {
+    let mut x = Ship::with(BOX, false, [20.0, 0.0, 1.0]);
+    let before = box_of(x.walked().iter().flat_map(|m| m.shape.pos.view().iter())).unwrap();
+    x.go(&format!(r#"{{"op":"moveElements","args":[{HULL},{{"box":[[-99,-99,-99],[99,99,99]]}},[1,0,0,0,0,1,0,2,0,0,1.1,0,0,0,0,1]]}}"#));
+    let whole = x.s().design().parts.held(HULL).unwrap().meshes().next().unwrap().clone();
+    assert!(!open_edges(&whole).is_empty());
+    let after = box_of(x.walked().iter().flat_map(|m| m.shape.pos.view().iter())).unwrap();
+    assert!((after.max[1] - before.max[1] - 2.0).abs() < 0.1 && after.max[2] > before.max[2] + 1.0, "the room went from {before:?} to {after:?}");
+    let said: Vec<String> = interior_problems(x.s().design(), x.s().companion()).unwrap().into_iter().map(|p| p.title.to_string()).filter(|t| t.contains("follow")).collect();
+    assert_eq!(said, Vec::<String>::new());
+    assert!(links(x.s())[0].ends.iter().all(|e| matches!(e, LinkEnd::Room { .. })) && rooms(x.s()).rooms.len() == 2);
+}

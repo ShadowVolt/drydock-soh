@@ -29,7 +29,7 @@ use super::solid::{Build, Flat, Solid};
 use super::surfaces::{cut_flat, plain_surfaces, Surfaces};
 use super::work::Work;
 use crate::build::path_frames::col;
-use crate::build::hull::boolean::{boolean_faces_unless_thin, BooleanMode, BooleanOptions};
+use crate::build::hull::boolean::{boolean_faces, boolean_faces_unless_thin, BooleanMode, BooleanOptions};
 use crate::build::hull::contacts::contacts;
 use crate::build::rooms::list_mesh;
 use crate::build::shapes::reverse_facing;
@@ -524,27 +524,34 @@ fn layer_out(m: &Arc<Mesh>, up: &Vec3, from: f64, to: f64) -> Result<Vec<Arc<Mes
 }
 
 fn cut_anew(m: &Arc<Mesh>, cut: &Cut, hole: &dyn Fn(usize) -> Option<Arc<Mesh>>) -> Result<Option<Vec<Arc<Mesh>>>, SohError> {
-    for hole in (0..TRIES).filter_map(hole) {
+    let holes: Vec<Arc<Mesh>> = (0..TRIES).filter_map(hole).collect();
+    let o = BooleanOptions { new_faces: None, what: Some(WHAT.to_owned()) };
+    let all = |faces: &Arc<Mesh>| meshes(&bodies(&Solid::of_mesh(faces))).ok();
+    for hole in &holes {
         let (Some(a), Some(b)) = (box_of(m.shape.pos.view().iter()), box_of(hole.shape.pos.view().iter())) else { return Ok(Some(vec![m.clone()])) };
         if !meets(&a, &b) {
             return Ok(Some(vec![m.clone()]));
         }
-        let Ok(c) = contacts(m, &hole, WHAT) else { continue };
+        let Ok(c) = contacts(m, hole, WHAT) else { continue };
         if c.segs.is_empty() && c.coplanar.is_empty() {
-            let (a, b) = (Solid::of_mesh(m), Solid::of_mesh(&hole));
+            let (a, b) = (Solid::of_mesh(m), Solid::of_mesh(hole));
             let within = |out: &Solid, inner: &Solid| inner.corners().next().is_some_and(|p| out.holds(p));
             return Ok(Some(if within(&a, &b) {
-                vec![together([m, &reverse_facing(&hole)])]
+                vec![together([m, &reverse_facing(hole)])]
             } else if within(&b, &a) {
                 vec![]
             } else {
                 vec![m.clone()]
             }));
         }
-        if let Ok(r) = boolean_faces_unless_thin(m, &hole, BooleanMode::Difference, &BooleanOptions { new_faces: None, what: Some(WHAT.to_owned()) }) {
-            if let Ok(l) = meshes(&bodies(&Solid::of_mesh(&r.faces))) {
-                return Ok(Some(l));
-            }
+        if let Some(l) = boolean_faces_unless_thin(m, hole, BooleanMode::Difference, &o).ok().and_then(|r| all(&r.faces)) {
+            return Ok(Some(l));
+        }
+    }
+    // Any cut is better than none: with thin faces along it, which each flat area loses again, or a hair beside its place.
+    for hole in &holes {
+        if let Some(l) = boolean_faces(m, hole, BooleanMode::Difference, &o).ok().and_then(|r| all(&r.faces)) {
+            return Ok(Some(l));
         }
     }
     // Two spaces that only touch are no trouble, and the solids' cut refuses to take nothing away.

@@ -8,7 +8,7 @@
 //! Pitfall: `Build::done` turns a solid the right way out, so a shape that folded through itself comes out of it looking sound. Its volume is asked for before that.
 
 use super::costs::{hull_inset_ft, PATCH_OVERLAP_FT, WALKED_FACES};
-use super::cuts::whole_kept;
+use super::cuts::whole_for_rooms;
 use super::extent::walked_space;
 use super::fit::{fit_walked, CELL_FT, FIT_DEFAULTS};
 use super::gravity::MIDDLE_FROM_FT;
@@ -91,7 +91,7 @@ pub(super) fn filled(w: &Work, r: &RoomRecord) -> Result<Result<Arc<FilledSpace>
     let Some(Space::Filled { of, inset_ft }) = walked_space(r) else { return Ok(Err(NoSpace::NoWay)) };
     let mut all = MeshBuilder::new(0, 0);
     for id in of {
-        if let Some(m) = whole_kept(w, *id)? {
+        if let Some(m) = whole_for_rooms(w, *id)? {
             all.copy_faces(&m, 0..m.faces());
         }
     }
@@ -134,7 +134,7 @@ pub(super) fn down_of(r: &RoomRecord) -> Option<Vec3> {
 /// How far from the hull a new room in a part ends, for its record: by how wide the part is where it is widest. `at`: a place in the ship in the shell that is meant.
 #[allow(dead_code)]
 pub(super) fn inset_for(w: &Work, part: PartId, at: Option<&Vec3>) -> Result<f64, SohError> {
-    let shell = whole_kept(w, part)?.and_then(|m| shell_at(&m, at).ok());
+    let shell = whole_for_rooms(w, part)?.and_then(|m| shell_at(&m, at).ok());
     Ok(hull_inset_ft(shell.and_then(|m| Hull::new(&m)).map_or(0.0, |h| 2.0 * h.roomiest().1)))
 }
 

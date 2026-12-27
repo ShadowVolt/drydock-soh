@@ -8,7 +8,7 @@
 //! space it had until the part can be filled again. A note says either. Whatever becomes of the room, the step in Model stands.
 
 use super::costs::hull_inset_ft;
-use super::cuts::whole_kept;
+use super::cuts::whole_for_rooms;
 use super::extent::{is_filled, meets, part_bounds, walked_space};
 use super::filled::{filled, refusal, NoSpace};
 use super::follow::beside;
@@ -110,7 +110,7 @@ fn to_do(before: &State, after: &State) -> Result<Vec<KeepToPart>, SohError> {
         let mut reshaped = false;
         for id in stay.iter().filter(|id| touched.contains(id)) {
             // A hole of Drydock's in it is no other shape.
-            reshaped = reshaped || !alike(*id) && !seen_alike(whole_kept(&a, *id)?.as_ref(), &to0, whole_kept(&b, *id)?.as_ref(), &to1);
+            reshaped = reshaped || !alike(*id) && !seen_alike(whole_for_rooms(&a, *id)?.as_ref(), &to0, whole_for_rooms(&b, *id)?.as_ref(), &to1);
         }
         let mut next = stay.clone();
         if reshaped || !gone.is_empty() {
@@ -120,7 +120,7 @@ fn to_do(before: &State, after: &State) -> Result<Vec<KeepToPart>, SohError> {
             };
             let place = at.map(|p| apply_point(&r.frame, &p));
             let holds = |id: PartId| -> Result<Option<f64>, SohError> {
-                let (Some(m), Some(p)) = (whole_kept(&b, id)?, &place) else { return Ok(None) };
+                let (Some(m), Some(p)) = (whole_for_rooms(&b, id)?, &place) else { return Ok(None) };
                 Ok(skin_of_faces(&m).filter(|s| skin_winding(s, p, false).abs() > 0.5).map(|_| signed_volume(&m).abs()))
             };
             let mut lost = true;
