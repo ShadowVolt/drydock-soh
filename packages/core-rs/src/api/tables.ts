@@ -11817,7 +11817,7 @@ When a form and an anchor meet, one has to give. Show the user both, and let the
     page: `
 ## Large to small
 A wrong form breaks the look of a ship; an outline a few inches off does not. So:
-1. Name the big forms with the user: body, wings, pods, neck, tower. Five to ten.
+1. Name the big forms with the user, in their words for this ship: the few masses that make its outline, and what stands out from them. Often five to ten; a simple ship has fewer.
 2. Make each as a part of its own, simple, at its true place and size.
 3. Look from the top, the side, the front and one angle from above. Correct the forms until these views agree.
 4. Only then cut, bevel and add (hull-detail).
@@ -13355,7 +13355,7 @@ Do you need more at all? More volume means more mass, so a slower ship, and a la
 
 What works, from the least change to the most:
 1. Close the body. Parts that should touch, touch. Openings that nobody sees are closed.
-2. Thicken wings, pods and necks a little where the look allows. Ask the user.
+2. Thicken the thin forms a little where the look allows. Ask the user.
 3. Make the whole ship larger. Before the interior is made this is easy (references-and-scale); afterwards it is not.
 
 Hull that cannot be seen, outside the visible shape, also counts, but it stops people and shots, and other players bump into nothing. Do that only when the user asks for it.
