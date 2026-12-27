@@ -11,11 +11,13 @@ import type { InteriorDeps, Mods, Px } from './deps';
 import type { GripSource } from './drag';
 import { CorridorTool } from './corridor-tool';
 import { EntranceTool } from './entrance-tool';
+import { firingTool } from './firing-tool';
 import { LiftTool } from './lift-tool';
 import { LinkTool } from './link-tool';
 import { OutlineTool } from './outline-tool';
 import { PiecesTool } from './pieces-tool';
 import { PlaceTool } from './place-tool';
+import { platformTool } from './platform-tool';
 import { RouteTool } from './route-panel';
 import { ShapeTool } from './shape-tool';
 import { ShipInRoom } from './ship-in-room';
@@ -85,6 +87,8 @@ export const TOOLS: Readonly<Record<ToolId, (d: InteriorDeps) => InteriorTool>> 
   arrange: (d) => new ArrangeTool(d, d.state.toolWith.arrange ?? 'row'),
   workplace: (d) => new WorkplaceTool(d),
   thing: (d) => new HangTool(d),
+  platform: (d) => platformTool(d),
+  firingPoint: (d) => firingTool(d),
 };
 
 /** The open tool, following the state; its choices stand in the page's slot. */

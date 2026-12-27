@@ -107,10 +107,11 @@ export function refuseFinalCopyName(tool: string, field: string, path: string): 
   }
 }
 
-type FieldType = 'string' | 'boolean' | 'integer' | 'number' | 'array' | 'object';
+/** 'any' is for a field that takes more than one type: its schema says which, and the tool checks it. */
+type FieldType = 'string' | 'boolean' | 'integer' | 'number' | 'array' | 'object' | 'any';
 /** A field: its type, whether it is needed, and what it is; `schema` gives a structured field its full schema. */
 type Fields = Readonly<Record<string, { type: FieldType; required?: boolean; description: string; items?: JsonSchema; schema?: JsonSchema }>>;
-type ValueOf<T extends FieldType> = T extends 'string' ? string : T extends 'boolean' ? boolean : T extends 'array' ? unknown[] : T extends 'object' ? Record<string, unknown> : number;
+type ValueOf<T extends FieldType> = T extends 'string' ? string : T extends 'boolean' ? boolean : T extends 'array' ? unknown[] : T extends 'object' ? Record<string, unknown> : T extends 'any' ? unknown : number;
 type Values<F extends Fields> = {
   [K in keyof F]: ValueOf<F[K]['type']> | (F[K]['required'] extends true ? never : undefined);
 };
@@ -119,7 +120,7 @@ type Values<F extends Fields> = {
 export function objectSchema(fields: Fields): JsonSchema {
   const properties: Record<string, JsonSchema> = {};
   for (const [k, f] of Object.entries(fields)) {
-    properties[k] = f.schema ? { ...f.schema, description: f.description } : { type: f.type, description: f.description, ...(f.items ? { items: f.items } : {}) };
+    properties[k] = f.schema ? { ...f.schema, description: f.description } : { ...(f.type === 'any' ? {} : { type: f.type }), description: f.description, ...(f.items ? { items: f.items } : {}) };
   }
   const required = Object.entries(fields).filter(([, f]) => f.required).map(([k]) => k);
   return { type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false };
@@ -146,13 +147,14 @@ export function readInput<F extends Fields>(tool: string, fields: F, given: unkn
       continue;
     }
     const fine =
-      f.type === 'array' ? Array.isArray(v)
+      f.type === 'any' ? true
+      : f.type === 'array' ? Array.isArray(v)
       : f.type === 'object' ? typeof v === 'object' && !Array.isArray(v) && !(v instanceof Uint8Array)
       : f.type === 'integer' ? Number.isInteger(v)
       : f.type === 'number' ? typeof v === 'number' && Number.isFinite(v)
       : typeof v === f.type && !(f.type === 'string' && v === '');
     if (!fine) {
-      const want = { string: 'a non-empty string', boolean: 'true or false', integer: 'a whole number', number: 'a number', array: 'a list', object: 'an object of names and values' }[f.type];
+      const want = { string: 'a non-empty string', boolean: 'true or false', integer: 'a whole number', number: 'a number', array: 'a list', object: 'an object of names and values', any: 'a value' }[f.type];
       throw new ToolRefused(`${tool}: ${k} must be ${want}`);
     }
     out[k] = v;

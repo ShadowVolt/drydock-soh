@@ -16,6 +16,9 @@
 | detail on a hull | Plates, panel lines, trim sheets and strips, decals, lettering, displays |
 | a room of any plan | **pieces:** outlines with straight or bent sides, each with a floor and a ceiling of its own height and slope, side by side or above one another; round rooms and domes |
 | a room from a model or the hull's inside | **Use a Shape:** the walked space is fitted to it |
+| a hull part's whole inside as a room | **From Model**, one click (`makeRoom({ inside })`, `add_room_from_hull`): at any size, floating unless given gravity; it goes with its part |
+| a floor with its own gravity | **platforms:** Box, By Corners, Whole Floor, or pulled out of a wall (`add_platform`); Gravity Height, open or held edges; stairs between them carry gravity |
+| a bay that fires from somewhere else | **Firing Point**, picked on any part (`setFiringPoint`) |
 | a room or a hallway by hand | **point at a room and pull:** see "Rooms by hand" below |
 | a hallway | legs straight, curved, sloped, rolled, closed to a ring; it stretches when rooms move |
 | to join rooms | Door, Opening and Window of any outline at any angle; Join Rooms; stairs, ladder, ramp, also inside one room; lifts whose stops may face any way |
@@ -32,8 +35,8 @@
 
 `roomGrab` says what is under the pointer, `pullRoom` makes what a pull of it means, and `pullMeans` says so beforehand; the page's hands and Claude's `pull_room_wall` use the same. Each case below is built from an empty ship by mouse, without a typed number, in `packages/app/test/smoke/rooms-by-hand.smoke.test.ts`: look there how it is done.
 
-- **Made by pulling:** bays, hallways (joined and open where they meet something), ledges, platforms, slopes with landings, stairs, tiers, balconies; a T and a +; a spiral; a hallway twisted, bent sideways, up or down, and closed to a ring; a room bent to a cylinder walked on its inside or outside.
-- **From the shelf and the card:** a ball walked on its inside; a model walked on its outside; a room without walls, only to look into, or seen larger than it is walked; a room upside down over another with a ladder; a room let go inside another; openings to space and skylights that keep to the hull.
+- **Made by pulling:** bays, hallways (joined and open where they meet something), ledges, raised floors, platforms, slopes with landings, stairs, tiers, balconies; a T and a +; a spiral; a hallway twisted, bent sideways, up or down, and closed to a ring; a room bent to a cylinder walked on its inside or outside.
+- **From the shelf and the card:** a room from a hull part by one click; platforms; a ball walked on its inside; a model walked on its outside; a room without walls, only to look into, or seen larger than it is walked; a room upside down over another with a ladder; a room let go inside another; openings to space and skylights that keep to the hull.
 - **A hallway with a shape:** cross-sections along it, as a form's (`Run.shape`, `interior/runs/section.rs`); its open ends have that outline. `walled` leaves the ends closed.
 - **With the hull's tools:** Tab on a room; `cutPart` on a room's walls makes it larger by the cutter (Cut Out of Room on a shape's card). **Many of one:** Alt+D and Array, all following.
 - **Limits:** a hallway closed after half a turn has a seam nobody walks past; bending up and sideways in one pull; a room larger inside than its hull; rooms that move but for lifts, doors and gear.
@@ -45,7 +48,7 @@
 
 ## Edits nobody can reach by hand
 
-The core has these 36 and the app's own code never names them. Those marked with a star Claude's tools use.
+The core has these 37 and the app's own code never names them. Those marked with a star Claude's tools use.
 
 | Edit | What it does |
 |---|---|
@@ -83,6 +86,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `scaleShip(s)` | * scales the whole ship by `s` about the origin, its allocations and reference pictures with it, in one step. |
 | `addSectionLoft(spec, opts)` | * lofts a hull section as sectionLoft(spec) does and adds it as a new part, a Hull ('Hull', the default: it blocks walking and holds the ship's volume) or a Mesh (type 'Mesh'), in group `group`; or, with `replace`, gives that Hull … |
 | `pairRooms(a, b)` | * makes two rooms twins across the ship's middle, each the other's mirror image. |
+| `setFiringPoint(station, to)` | * where a fire control station or console fires from: |
 | `placeRoom(lib, prop, at, opts)` | * places a saved room. |
 | `setPropFoot(prop, foot)` | * where the prop stands on what is under it, a frame in the prop's own frame with +z up out of its base; null for the box round it. |
 
@@ -920,12 +924,12 @@ The core has these 36 and the app's own code never names them. Those marked with
 |---|---|
 | `makeRoom(shape, opts)` | adds a room Drydock keeps track of, in one step: its record, its plain surfaces and its hidden parts. |
 | `reshapeRoom(room, shape, opts)` | gives a room another shape. |
-| `setRoom(room, patch)` | changes a room's name, surfaces, light, gravity, crew use, access, sight, note or which parts belong to it. |
+| `setRoom(room, patch)` | changes a room's name, surfaces, light, gravity, crew use, access, sight, note or which parts belong to it, how high a platform's gravity goes, or whether a room from a hull part has inner walls. |
 | `removeRoom(room, opts)` | deletes a room with the parts Drydock keeps for it, with `contents` what stands in it, and with `parts` its own parts whoever made them. |
 | `letDrydockKeep(owner, job, key)` | hands a part or surface changed or deleted by hand back to Drydock, which makes it again. |
 | `setRoomEdge(room, edge, open)` | leaves an edge of a room open on purpose, or has Drydock hold people there again. |
 | `fitRoomToWalked(room)` | the other way out of room-outgrown ("Make the room fit it"). |
-| `setPlayers(players)` | the eye heights the ship is made for, `eyeFt` and of the largest `largestEyeFt`, 0.5 to 7.5 ft; {}: the game's default human. |
+| `setPlayers(players)` | the eye heights the ship is made for, `eyeFt` and of the largest `largestEyeFt`, 0.5 to 7.5 ft, and how high the middle of the largest is over the floor, `largestMiddleFt`, from a character file; {}: the game's default human. |
 | `refitWalked(room)` | makes a room's walked space again from its record, in place of one changed by hand. |
 | `moveRooms(rooms, matrix)` | moves or turns rooms as one, in the ship, with everything in them and the links between them. |
 | `resizeRoom(room, side, byFt, opts)` | moves one side of a room outward (inward under 0) with what stands by it. |
@@ -951,6 +955,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `markEntrance(room, at, size)` | marks where an entrance will be, with no parts; null for a room not drawn yet. |
 | `unmarkEntrance(link)` | takes an entrance's mark away. |
 | `addEntrance(spec, down)` | builds an entrance: a door in the hull with its hidden parts, and the way down to the ground the landing gear stands on. |
+| `setFiringPoint(station, to)` | where a fire control station or console fires from: |
 | `addUse(room, spec)` | adds what a room is for: a station, screen, seat, berth, post, parking spot, launcher or runway. |
 | `attachUse(part, to)` | has a station, screen, seat or berth take its place from part `to` and move with it. |
 | `berthHere(station)` | puts a berth on a station's operator place, so that its crew member starts where they work. |
@@ -1448,6 +1453,10 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `proposeRoom(d, at)` | a room for a closed space round the point `at` that has no walked part, with the openings it leaks through. |
 | `notRecovered(d, c)` | what a lost companion file took with it, in words; empty when nothing was lost. |
 | `roomEdges(d, c, room)` | every edge of a room's walked space in the ship, and what holds people there. |
+| `roomSpace(d, c, room)` | how the space of a room from a hull part was worked out, and how far from the hull people stop; null for any other room. |
+| `platformHeight(d, c, room)` | how high a platform's gravity goes, and whether it can be chosen there (setRoom's gravityHeight). |
+| `wholeFloor(d, c, room, at)` | the outline of a floor from wall to wall of a room at the height of `at`, a closed ring in the ship; null where the room has none there. |
+| `firingPoint(d, c, station)` | where a fire control station or console fires from. |
 | `voidTroubles(d, c, part, faces)` | what would be wrong with hidden part `part` if it had these faces, as a drag has them, each with the faces to mark. |
 | `roomContents(d, c, room)` | the parts that move with a room, each with the rule that says so. |
 | `paintLost(d, c, room, surfaces)` | the painted surfaces a room would lose with these set to 'none', by name. |
@@ -1565,6 +1574,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | edges.rs | The edges of a walked space, and whether anything holds people at them. |
 | entrances.rs | Ways into the ship: an entrance marked on the hull, then built with its door and its way down, and hangar doors that open from inside. |
 | extent.rs | Where rooms and parts are in the ship, in boxes and corners: from the record alone where it has shapes, from the parts it names where it has a model. |
+| filled.rs | The space people have in a closed hull part: all of its inside, moved in by the step the game stops people at. |
 | fit.rs | A walked space fitted to a model of any shape: floors first. |
 | floors.rs | The heights the floors of a ship's rooms are at: what the cut goes to, and what Page Up and Page Down go through. |
 | follow.rs | What is joined follows: when rooms move, each corridor leaving them stretches by one hop, or stays and is marked as a gap. |
@@ -1572,6 +1582,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | gravity.rs | Down that turns within a room: the walked space cut into patches, each one walked part with a down of its own. |
 | inside.rs | A room inside another: the inner walked space, a hair larger, cut out of the outer one, never added as a second shell, since the game's inside test then fails twice (look-ups §1.5). |
 | keep.rs | What Drydock remembers of a link beside its record's fields: where its walls were cut, which parts of its own ride with it (a door at each stop), a lift's stops by name, how an entrance's way down is made. |
+| keeps_to_part.rs | Rooms made from a hull part go with it when it is reshaped, cut up, joined to another or deleted, or when a hull part that reaches into their space changed. |
 | kept.rs | Answers kept for a room's record, so a drag works out again only the rooms it touched. |
 | leaf.rs | The door of a joint, a lift stop or an entrance: a leaf in the opening's own outline, moving as the door builder moves one (build/door_motion.rs), however the wall leans. |
 | lent.rs | Palette slots lent to the default pictures of rooms (build/fresh_look.rs): those that show nothing but floors, ceilings and steps as Drydock made them. |
@@ -1592,10 +1603,12 @@ The core has these 36 and the app's own code never names them. Those marked with
 | paths.rs | Crew paths in few, long, straight legs: joints at the doors, then the fewest others where door lines and center lines cross, a greedy connected cover, then pruning (path_plan.rs). |
 | place.rs | Figures beside a drag: where a room fits, what it snaps to, and what a preview shows. |
 | plan.rs | The plan arrangement as the interior uses it: outlines seen from above in feet in, one map of points and faces out. |
+| platforms.rs | Platforms: floors with a gravity of their own that stand in a room, whichever way that room's own down is, or in one where people float. |
 | players.rs | Who a ship is for: how high the players' eyes are, as the game's character screen gives it. |
 | raise.rs | Outlines with floors and ceilings raised once into closed shells. shape.rs calls it for walked spaces, surfaces.rs for what is seen, edges.rs for the sides. |
 | read.rs | Ships made elsewhere: rooms read from their walked spaces, which are what the game itself counts as rooms, never guessed from walls. |
 | rename.rs | The game's name of a room follows the name the user gives it. |
+| rim.rs | The rim of an opening to space without a door: what keeps people from stepping off it, and lets a ship in. |
 | room_cost.rs | What each room costs of the ship's memory and drawing, by the game's own count of a part (checks/memory.rs). |
 | room_hull.rs | How a room meets closed Hull parts (`atHull`: |
 | room_light.rs | Bake room light: glow on the corners of a room's faces, which the game adds to its light (H_SunLight.glsl has the light, Sc.v.glsl the glow: render/lighting.rs `lit_channel`). |
@@ -1610,9 +1623,11 @@ The core has these 36 and the app's own code never names them. Those marked with
 | slabs.rs | What is between two walked spaces, measured square to their floors: the slab over one and under the other, or the place they share. |
 | solid.rs | Closed solids of flat faces, as walked parts are made of: cut by a plane and closed again, their flat areas joined and cut anew into few faces, and given as a part's mesh. |
 | solids.rs | Objects that stop people, and walls that block sight: both are barriers, and a barrier always blocks sight. |
+| split.rs | Walked spaces of many faces cut into several, since the game takes 64 faces a part well and more badly. |
 | steps.rs | Ladders, stairs and slopes between two floors, of two rooms or of one. |
 | surfaces.rs | A room's plain floor, walls and ceiling: one Room part for them all, each surface known by its key, so one wall painted or pushed out by hand leaves the others Drydock's. |
 | theirs.rs | Doors of a ship that was made without Drydock, kept track of with the rooms they join (read.rs `adopt_joints`). |
+| trim.rs | Where people can be in a room that is trimmed to the hull (room_hull.rs `RoomHull::Trim`): its walked space cut to the hull parts it crosses, each moved in by the step the game stops people at, as filled.rs moves one in. |
 | twins.rs | Twins: two rooms across the ship's middle that follow each other, whoever changes one of them and by whatever edit. |
 | uses.rs | What a room does for the game: stations, seats, berths, pads, bays. |
 | void_rules.rs | What is wrong with a walked space, a hull void or a barrier while the user shapes it by hand. |
@@ -1713,7 +1728,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | make.rs | Bodies made, picked on and changed in place, with what stands on them (the pattern is build/hull/forms.rs, which does it for forms). |
 | net.rs | A body's points, lines and areas with their neighbors, for reading (`Net`), and what everything built on it goes by: where a line runs on, what a side of an area is, which areas a ring crosses, what lies on the other side of a body that is kept alike, and the … |
 | patch.rs | The patch of a four-sided area: bicubic, its rim the curves of its four sides (curve.rs). |
-| print.rs | The print of a body's faces (companion/body.rs `Print`): a few numbers that say which surface they are, and nothing of the rules that made them. |
+| print.rs | The print of a part's faces: a few numbers that say which faces they are, and nothing of the rules that made them. |
 | shapes.rs | The shapes of Add as nets: box 8 points, wedge 6, cylinder two rings of 4, cone a ring of 4 and a tip, sphere 8, capsule four rings of 4, torus 4 rings of 4. |
 | skin.rs | The faces the game gets for a body: its areas divided as finely as their lines bend, with the normals of the true curve. |
 | surface.rs | What the tools ask of an area's true surface beyond a place on it (`skin::Surface`): the place nearest to a point, and the inner points that let a new area lie on an old one. |
@@ -1743,6 +1758,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | doors.rs | A door between two rooms, or between a room and the hull (build/doors.ts): the opening cut in both walls, the slab that fills it with its motion, the lining, the doorway and hull voids, the walk path and the switches, as one step. |
 | doorway.rs | What a door stands between (build/doorway.ts): the room voids or the hull on its two sides, the doorway and hull voids and the walk path that join them, and where its switches go. |
 | finalize.rs | The finalize pass, on a copy (build/finalize.ts): the off-grid offset (offset_search.rs), the measured hull volume stored and the gain put into the framework by the game designer's rule (checks/volumes.rs fit_to_hull), then the whole check with the exact … |
+| firing_point.rs | Where a bay fires from: the place in the ship that a fire control station or console keeps (m_EmitLoc). |
 | fit.rs | Whether a design's rooms fit inside its hull (build/fit.ts): each room's corners against the hull's skin, its headroom and its doors against the builders' clearances, and the scale that would clear every shortfall. |
 | fresh_look.rs | What a new part looks like before anybody has textured it: the same feet a tile on every face, upright, and a picture made for its place. |
 | gear_builder.rs | Landing gear made from parts, and changed later (build/GEAR.md, "The edits"): its pieces and their moves, its states made from the landed mesh, its pieces taken out and put back, and the leg on the other side. |

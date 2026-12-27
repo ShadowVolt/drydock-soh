@@ -13,6 +13,7 @@ import { byRoom } from './rooms';
 import { calledOf, pairOf, problemsOf, roomsOf } from './room-tool';
 import { liveSymmetryFeet, type Session } from '../session';
 import { thingWords } from './things';
+import { firingWords } from './uses';
 import { objectSchema, readInput, ToolRefused, type ToolDef, type ToolResult } from '../tool';
 import { shipJoinLines } from '../join-words';
 import { APART_SCHEMA, apartLines } from './part-distances';
@@ -280,6 +281,8 @@ const getPartTool: ToolDef = {
       }
     }
     if (pads.length) lines.push(`Pads: ${pads.map(point).join(', ')}`);
+    const fires = firingWords(d as unknown as Design, s.requireDoc('get_part').companion as unknown as Companion, id);
+    if (fires) lines.push(fires);
     const companion = s.requireDoc('get_part').companion;
     const draw = drawingOf(companion, id);
     if (draw?.drawing.kind === 'body' && draw.drawing.primitive) {

@@ -12669,7 +12669,7 @@ Then draw the sheets and save: commit_all_textures { } draws every sheet that is
     does: 'Make the spaces people walk in, each a room that Drydock keeps track of, with the hidden parts the game needs.',
     route: 'native',
     routeWhy: 'The room tools make a room with its walkable space, walls, light and barriers, keep them right as the room changes, and name the mend for each problem.',
-    tools: ['preview_room', 'add_room', 'fit_walked_space', 'set_room_shape', 'resize_room', 'move_rooms', 'set_room', 'pull_room_wall', 'convert_room_to_shape', 'duplicate_rooms', 'array_rooms', 'take_over_room', 'list_rooms', 'fix_room', 'room_cost'],
+    tools: ['preview_room', 'add_room', 'add_room_from_hull', 'add_platform', 'set_room_edges', 'fit_walked_space', 'set_room_shape', 'resize_room', 'move_rooms', 'set_room', 'pull_room_wall', 'convert_room_to_shape', 'duplicate_rooms', 'array_rooms', 'take_over_room', 'list_rooms', 'fix_room', 'room_cost'],
     page: `
 ## What a room is to the game
 - People walk inside an unseen walkable space—visible floors and walls hold nobody. Drydock creates and updates that space with the room.
@@ -12700,6 +12700,14 @@ Inside a hull—inspect from ~3 ft above the floor first:
 
 With "line": true, Drydock copies the hull's inner faces as room-lit walls.
 
+All of one hull part's inside (a cupola, a pod), at any size. People float unless gravity is given, and nothing shows unless inner_walls is true. The room goes with the part:
+
+    add_room_from_hull { "part": 25, "name": "Room A" }
+
+A platform is a floor with its own gravity in such a room, or in any room that floats or whose down is another way. Give size, outline or whole_floor; at is the middle of its top. Other room tools take its name:
+
+    add_platform { "room": "Room A", "at": [0, 20, 7], "size": [12, 8] }
+
 From already-modeled parts—name them, then test-fit the walkable space:
 
     add_room { "name": "Room A", "walls": "none", "light": "Dim", "parts": [40, 41] }
@@ -12728,7 +12736,7 @@ list_rooms puts rooms with problems first; for one room it names the mend call o
 - refit: rebuild missing/bad walkable space from the room.
 - fit_room: fit the room to a good walkable space.
 - keep_again: let Drydock rebuild a hand-edited part.
-- hold_edge / open_edge: enclose an open side or mark it intentionally open.
+- set_room_edges: hold people at edges, or leave them open. A platform's edges and the rim of a floor opening to space are open until held.
 - cut_out: resolve overlapping rooms; thicken: thicken a thin floor slab.
 - keep_aboard: prevent crew being left behind in flight.
 
@@ -12766,6 +12774,7 @@ A room whose down turns round a line, a point or a curve is cut into patches. Ea
 ## Choose the way
 - Stairs or a ramp, where crew go often. They need length: past 45 degrees the answer says they are too steep.
 - A ladder, for small spaces, weightless shafts and a second way.
+- From a platform, any of the three carries gravity of its own.
 - A lift, for players and many floors. After each move it stands still for 10 seconds, and all lifts of the ship share that wait.
 
 Give crew stairs or a ladder between every two floors they use. A lift alone fails them: somebody standing in one of its doorways holds it, and a second lift moves nobody faster, since they share the wait.
@@ -12890,7 +12899,7 @@ The leaf must not swing or slide through a wall, a station or another door. chec
     does: 'Make the places where ships and vehicles come aboard, and give people a room from which to open each store.',
     route: 'native',
     routeWhy: 'add_entrance makes a hangar door that opens from the cockpit, try_ship_in_room tests a craft against the room, and set_room opens a store.',
-    tools: ['add_entrance', 'try_ship_in_room', 'add_station_or_berth', 'set_room'],
+    tools: ['add_entrance', 'try_ship_in_room', 'add_station_or_berth', 'set_firing_point', 'set_room'],
     page: `
 ## How a ship comes aboard
 The game follows one point of the arriving ship, its pivot. The ship is aboard when that point goes from outside the hull to a place inside it with nothing solid on the line between. It then stands on its own gear on the floor of the room it is in, and is carried along.
@@ -12931,6 +12940,11 @@ One call makes all three. type names the kind of spot; leave it out, and the ref
     add_station_or_berth { "room": "Bay", "kind": "launcher", "at": [0, 10, 1], "facing_deg": 90 }
 
 facing_deg is 0 along the ship's +x and 90 along +y, the bow.
+
+## Firing point
+A bay's shots start at its fire control station unless moved. Put the point on what should fire, such as a crystal:
+
+    set_firing_point { "station": 72, "at": [0, 90, 4], "part": 31 }
 
 ## Stores
 Volume alone does not let anybody reach the hold. A person opens it while standing in a room that is set to it:
@@ -13050,7 +13064,7 @@ After each room, room_cost says its share of the ship's memory, its triangles an
     does: 'Put in the places people work from, so that the ship can be flown and commanded, and make sure the crew reach them.',
     route: 'native',
     routeWhy: 'add_station_or_berth makes a station or a berth with what it needs, generate_walk_paths lays the paths, and list_crew_roles and check_crew_route say who gets where and why not.',
-    tools: ['add_station_or_berth', 'attach_to_object', 'set_operator_place', 'list_crew_spots', 'list_crew_roles', 'generate_walk_paths', 'check_crew_route', 'walk_crew', 'set_station_pads', 'fix_dim_room'],
+    tools: ['add_station_or_berth', 'set_firing_point', 'attach_to_object', 'set_operator_place', 'list_crew_spots', 'list_crew_roles', 'generate_walk_paths', 'check_crew_route', 'walk_crew', 'set_station_pads', 'fix_dim_room'],
     page: `
 ## What the game's places are
 A station, a berth and a post are markers. They say where somebody works, starts or stands guard.

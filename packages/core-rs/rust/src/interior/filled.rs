@@ -4,14 +4,50 @@
 //!
 //! A part of few flat faces has its own faces moved in. Any other has rings of one outline along its longest line, larger and smaller so that they stay inside. What comes out is
 //! closed, crosses neither itself nor the hull, and lies nowhere outside the part; a part that gives no such space is refused with the reason (`NoSpace`).
+//!
+//! Pitfall: `Build::done` turns a solid the right way out, so a shape that folded through itself comes out of it looking sound. Its volume is asked for before that.
 
-use super::shape::Shell;
+use super::costs::{PATCH_OVERLAP_FT, WALKED_FACES};
+use super::cuts::whole_kept;
+use super::extent::walked_space;
+use super::fit::{fit_walked, CELL_FT, FIT_DEFAULTS};
+use super::kept::{Print, PrintKept};
+use super::players;
+use super::shape::{separate, Shell};
+use super::solid::{Build, Flat, Solid};
+use super::solids::directions;
+use super::split::bodies;
 use super::work::Work;
-use crate::companion::RoomRecord;
+use crate::build::hull::kernel::{plane_axes, signed_volume, Tri, TriGrid};
+use crate::build::hull::rings::goes_through;
+use crate::build::shapes::reverse_facing;
+use crate::companion::{GravityDown, RoomRecord, Space};
 use crate::format::errors::SohError;
-use crate::mesh::Mesh;
-use crate::vec3::Vec3;
+use crate::geometry::rasterise::mesh_tris;
+use crate::geometry::voids::open_edges;
+use crate::geometry::walls::{skin_distance, skin_of_faces, skin_winding, skin_within, Skin};
+use crate::js::jsmath::{cos, sin};
+use crate::mesh::{Mesh, MeshBuilder};
+use crate::model::mat4::{apply_point, invert_affine, Mat4};
+use crate::model::transform::transform_faces;
+use crate::vec3::{add, add_scaled, area_twice, box_of, cross, dot, length, lerp, mid, newell, scale, sub, unit_div_or_x, Bounds, Vec2, Vec3};
+use std::collections::HashMap;
+use std::f64::consts::PI;
 use std::sync::Arc;
+
+/// How far from the hull somebody's middle needs to be, beside the step the space is moved in by: 1 ft for the default human.
+const PERSON_FT: f64 = 1.0;
+/// The least step a space is moved in by, and the share of a part's width that the step is where that is less than what is asked for: so a small ship keeps its room.
+const LEAST_INSET_FT: f64 = FIT_DEFAULTS.inset_ft;
+const INSET_SHARE: f64 = 1.0 / 20.0;
+/// The least of what lies the step in from the hull that a space may keep.
+const LEAST_KEPT: f64 = 2.0 / 3.0;
+/// A ring's corners, the stretches between rings, and the places a ring may be at.
+const POINTS: usize = 12;
+const STRETCHES: usize = 5;
+const STATIONS: usize = 24;
+/// A ring stretch may come this much nearer to the hull than its corners do, as a share.
+const NEARER: f64 = 0.95;
 
 named! {
     /// How a space was worked out: from the part's own faces, or by rings along it.
@@ -21,6 +57,7 @@ named! {
 /// The space, in the room's frame.
 #[derive(Clone)]
 pub(super) struct FilledSpace {
+    /// One, "in". With gravity over a round hull the floors under it as well, "f1" or "p1" and on, as a fit has them.
     pub shells: Vec<Shell>,
     pub way: Way,
     /// The share of the part's inside that it is, 0 to 1.
@@ -32,6 +69,7 @@ pub(super) struct FilledSpace {
 }
 
 /// Why a part gives no space.
+#[derive(Clone, Debug)]
 pub(super) enum NoSpace {
     /// It has an open edge there.
     Open { at: Vec3 },
@@ -39,17 +77,94 @@ pub(super) enum NoSpace {
     Narrow { wide_ft: f64 },
     /// Neither way gives a sound space that is large enough.
     NoWay,
+    /// The part isn't in the ship any more.
+    Gone,
 }
 
-/// The space of a room whose walked space is `Space::Filled`.
-pub(super) fn filled(_: &Work, _: &RoomRecord) -> Result<Result<Arc<FilledSpace>, NoSpace>, SohError> {
-    Err(SohError::new("a room from a hull part isn't built yet. Nothing was changed."))
+/// The space of a room whose walked space is `Space::Filled`, before anything is cut out of it. With no gravity, and under a down that turns, it is the whole form.
+pub(super) fn filled(w: &Work, r: &RoomRecord) -> Result<Result<Arc<FilledSpace>, NoSpace>, SohError> {
+    static SPACES: PrintKept<Result<Arc<FilledSpace>, NoSpace>> = PrintKept::new(64);
+    let Some(Space::Filled { of, inset_ft }) = walked_space(r) else { return Ok(Err(NoSpace::NoWay)) };
+    let mut all = MeshBuilder::new(0, 0);
+    for id in of {
+        if let Some(m) = whole_kept(w, *id)? {
+            all.copy_faces(&m, 0..m.faces());
+        }
+    }
+    let all = all.finish(None);
+    if all.faces() == 0 {
+        return Ok(Err(NoSpace::Gone));
+    }
+    let m = transform_faces(&all, &invert_affine(&r.frame)?)?;
+    let down = match r.gravity.first() {
+        None => Some([0.0, 0.0, -1.0]),
+        Some(g) if !g.on => None,
+        Some(g) => match &g.down {
+            GravityDown::Flat { dir } => Some(unit_div_or_x(dir)),
+            GravityDown::Floor => Some([0.0, 0.0, -1.0]),
+            _ => None,
+        },
+    };
+    let at = if let Space::Hull { at, .. } = &r.seen { Some(*at) } else { None };
+    let person = PERSON_FT * players::size(w.companion());
+    let mut print = Print::new();
+    m.shape.pos.view().iter().chain(&down).for_each(|p| print.near(p));
+    // Which of the two there is.
+    print.put(f64::from(u8::from(down.is_some())));
+    at.iter().for_each(|p| print.near(p));
+    print.put(*inset_ft);
+    print.put(person);
+    let made = SPACES.get_or(print.0, || Ok(filled_for(&m, *inset_ft, down, at.as_ref(), person)?.map(Arc::new)))?;
+    // What a room keeps is in its own frame; what is told is in the ship.
+    Ok(made.map_err(|why| if let NoSpace::Open { at } = why { NoSpace::Open { at: apply_point(&r.frame, &at) } } else { why }))
 }
 
-/// The same of a part's whole faces in the room's frame. `floors_at`: the down of a room with gravity, whose floor sides stay where they are; `at`: which shell of a part that has several.
-#[allow(dead_code)]
-pub(super) fn filled_of(_: &Arc<Mesh>, _inset_ft: f64, _floors_at: Option<Vec3>, _at: Option<&Vec3>) -> Result<Result<FilledSpace, NoSpace>, SohError> {
-    Err(SohError::new("a room from a hull part isn't built yet. Nothing was changed."))
+/// The space of a part's whole faces, in the frame they are given in, `inset_ft` from them (costs.rs HULL_INSET_FT) or a little less in a narrow part (`inset_in`). `floors_at`: the down of a room with gravity, whose floor sides stay where they are; `at`: which shell of a
+/// part that has several.
+pub(super) fn filled_of(m: &Arc<Mesh>, inset_ft: f64, floors_at: Option<Vec3>, at: Option<&Vec3>) -> Result<Result<FilledSpace, NoSpace>, SohError> {
+    filled_for(m, inset_ft, floors_at, at, PERSON_FT)
+}
+
+/// How far from the hull the space in a part ends that is this wide: what is asked for, or a twentieth of the width where that is less, but never under 0.2 m.
+pub(super) fn inset_in(wide_ft: f64, asked_ft: f64) -> f64 {
+    asked_ft.min((INSET_SHARE * wide_ft).max(LEAST_INSET_FT))
+}
+
+/// The same for people of a size.
+fn filled_for(m: &Arc<Mesh>, asked_ft: f64, down: Option<Vec3>, at: Option<&Vec3>, person_ft: f64) -> Result<Result<FilledSpace, NoSpace>, SohError> {
+    let shell = match shell_at(m, at) {
+        Ok(s) => s,
+        Err(why) => return Ok(Err(why)),
+    };
+    let Some(h) = Hull::new(&shell) else { return Ok(Err(NoSpace::NoWay)) };
+    let (at, deep) = h.roomiest();
+    let inset = inset_in(2.0 * deep, asked_ft);
+    if deep < person_ft + inset {
+        return Ok(Err(NoSpace::Narrow { wide_ft: 2.0 * deep }));
+    }
+    let own = h.areas <= WALKED_FACES.note as usize;
+    let done = |shells: Vec<Shell>, form: &Arc<Mesh>, way: Way| FilledSpace { shells, way, kept_share: signed_volume(form) / h.volume, farthest_ft: h.farthest(form), at };
+    let all = |faces: Arc<Mesh>| vec![Shell { key: "in".to_owned(), faces }];
+    // Its own floors, exactly.
+    if let (Some(down), true) = (&down, own) {
+        let steepest = cos(FIT_DEFAULTS.max_slope_deg.to_radians());
+        if let Some(form) = moved_in(&shell, &|f| if dot(&f.n, down) >= steepest { 0.0 } else { inset })?.filter(|f| h.enough(f, inset)) {
+            return Ok(Ok(done(all(form.clone()), &form, Way::Faces)));
+        }
+    }
+    let faces = if own { moved_in(&shell, &|_| inset)?.filter(|f| h.enough(f, inset) && h.clear(f, inset)) } else { None };
+    let (form, way) = match faces {
+        Some(f) => (f, Way::Faces),
+        None => match h.rings(inset)?.filter(|f| h.enough(f, inset)) {
+            Some(f) => (f, Way::Rings),
+            None => return Ok(Err(NoSpace::NoWay)),
+        },
+    };
+    let shells = match &down {
+        Some(down) => h.with_floors(&form, down)?,
+        None => all(form.clone()),
+    };
+    Ok(Ok(done(shells, &form, way)))
 }
 
 /// The reason in words, `part` being the part's name.
@@ -59,5 +174,581 @@ pub(super) fn refusal(why: &NoSpace, part: &str) -> String {
         NoSpace::InsideOut => format!("{part} is inside out: its faces face inward"),
         NoSpace::Narrow { wide_ft } => format!("{part} is only {} wide inside, too narrow for a person", super::shape::long(*wide_ft)),
         NoSpace::NoWay => format!("{part} is too complex to fill in one piece. Draw a room in it"),
+        NoSpace::Gone => format!("{part} was made from a hull part that isn't in this ship any more"),
+    }
+}
+
+// ------------------------------------------------------------------ the part
+
+/// The shell of a part whose inside is meant, its faces facing away from that: the smallest round a place, else the largest. A hollow in a shell, as in a hull with two skins, is a
+/// space of its own.
+fn shell_at(m: &Arc<Mesh>, at: Option<&Vec3>) -> Result<Arc<Mesh>, NoSpace> {
+    let open = open_edges(m);
+    let sets = separate(m);
+    let n = sets.iter().max().map_or(0, |k| k + 1);
+    let mut each: Vec<MeshBuilder> = (0..n).map(|_| MeshBuilder::new(0, 0)).collect();
+    let mut t = 0;
+    for f in 0..m.faces() {
+        // A face's triangles are of one set.
+        if let Some(b) = sets.get(t).and_then(|k| each.get_mut(*k)) {
+            b.copy_face(m, f);
+        }
+        t += m.tris(f).len();
+    }
+    let mut shells: Vec<(Arc<Mesh>, f64)> = each.into_iter().map(|b| b.finish(Some(m))).filter(|s| open_edges(s).is_empty()).map(|s| (s.clone(), signed_volume(&s))).collect();
+    if open.is_empty() && shells.len() < n {
+        // Shells that close only with one another.
+        shells = vec![(m.clone(), signed_volume(m))];
+    }
+    let holds = |s: &Arc<Mesh>, p: &Vec3| skin_of_faces(s).is_some_and(|k| skin_winding(&k, p, false).abs() > 0.5);
+    let of_all = |l: &[(Arc<Mesh>, f64)]| l.iter().fold(None, |a: Option<(Arc<Mesh>, f64)>, b| if a.as_ref().is_none_or(|a| b.1.abs() > a.1.abs()) { Some(b.clone()) } else { a });
+    let round = |p: &Vec3| shells.iter().filter(|s| holds(&s.0, p)).fold(None, |a: Option<&(Arc<Mesh>, f64)>, b| if a.is_none_or(|a| b.1.abs() < a.1.abs()) { Some(b) } else { a }).cloned();
+    let mut one = at.and_then(round);
+    if let (None, Some(e)) = (&one, open.iter().map(|e| mid(&e.a, &e.b)).min_by(|a, b| at.map_or(0.0, |p| length(&sub(a, p))).total_cmp(&at.map_or(0.0, |p| length(&sub(b, p)))))) {
+        // The place may be in the shell that is open.
+        if at.is_some() || shells.is_empty() {
+            return Err(NoSpace::Open { at: e });
+        }
+    }
+    if one.is_none() {
+        one = of_all(&shells);
+        // A hull of two skins: people are in the inner one.
+        if let Some((s, v)) = one.as_ref().filter(|x| x.1 > 0.0) {
+            let inner: Vec<_> = shells.iter().filter(|x| x.1 < -0.5 * v && x.0.shape.pos.view().iter().next().is_some_and(|p| holds(s, p))).cloned().collect();
+            one = of_all(&inner).or(one);
+        }
+    }
+    let Some((s, v)) = one else { return Err(NoSpace::NoWay) };
+    if v > 0.0 {
+        return Ok(s);
+    }
+    let within_another = s.shape.pos.view().iter().next().is_some_and(|p| shells.iter().any(|x| x.1 > -v && holds(&x.0, p)));
+    if within_another { Ok(reverse_facing(&s)) } else { Err(NoSpace::InsideOut) }
+}
+
+/// One closed shell, looked at from inside.
+struct Hull {
+    mesh: Arc<Mesh>,
+    skin: Skin,
+    /// Counterclockwise from outside.
+    tris: Vec<Tri>,
+    grid: TriGrid,
+    volume: f64,
+    surface: f64,
+    /// How many flat areas it has.
+    areas: usize,
+    /// It bulges everywhere, so what lies between two places in it is in it.
+    bulges: bool,
+    size: Bounds,
+}
+
+impl Hull {
+    fn new(m: &Arc<Mesh>) -> Option<Hull> {
+        let tris: Vec<Tri> = mesh_tris(m).map(|[a, b, c]| [c, b, a]).collect();
+        let s = Solid::of_mesh(m);
+        // Each flat area once, by one of its faces.
+        let mut planes: HashMap<u32, (Vec3, f64)> = HashMap::new();
+        for f in &s.faces {
+            planes.entry(f.of).or_insert_with(|| (f.n, dot(&f.n, &s.at[f.ring[0] as usize])));
+        }
+        let bulges = planes.values().all(|(n, d)| s.at.iter().all(|p| dot(n, p) <= d + 1e-3));
+        Some(Hull {
+            skin: skin_of_faces(m)?,
+            grid: TriGrid::new(&tris),
+            volume: signed_volume(m),
+            surface: tris.iter().map(|[a, b, c]| length(&cross(&sub(b, a), &sub(c, a))) / 2.0).sum(),
+            areas: planes.len(),
+            bulges,
+            size: box_of(m.shape.pos.view().iter())?,
+            tris,
+            mesh: m.clone(),
+        })
+    }
+
+    fn holds(&self, p: &Vec3) -> bool {
+        skin_winding(&self.skin, p, false).abs() > 0.5
+    }
+
+    /// How deep in the hull a place is; under 0 outside.
+    fn deep(&self, p: &Vec3) -> f64 {
+        if self.holds(p) { skin_distance(&self.skin, p, f64::INFINITY) } else { -1.0 }
+    }
+
+    /// The place farthest from the hull, and how far that is.
+    fn roomiest(&self) -> (Vec3, f64) {
+        const SIDE: usize = 8;
+        let Bounds { min, max } = self.size;
+        let wide = sub(&max, &min);
+        let share = |i: usize| (i as f64 + 0.5) / SIDE as f64;
+        let grid = (0..SIDE.pow(3)).map(|i| [i % SIDE, i / SIDE % SIDE, i / SIDE / SIDE]).map(|c| std::array::from_fn(|k| min[k] + wide[k] * share(c[k])));
+        // Half way from a face to the one across from it, for a part so thin that the grid misses it.
+        let across = self.tris.iter().step_by(self.tris.len() / 256 + 1).filter_map(|t| {
+            let n = unit_div_or_x(&cross(&sub(&t[2], &t[0]), &sub(&t[1], &t[0])));
+            let from: Vec3 = std::array::from_fn(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0 + n[k] * 1e-3);
+            let (far, _) = crate::geometry::walls::skin_ray_hit(&self.skin, &from, &n, length(&wide))?;
+            Some(add_scaled(&from, &n, far / 2.0))
+        });
+        let (mut at, mut deep) = grid.chain(across).fold((min, -1.0), |best, p| {
+            let d = self.deep(&p);
+            if d > best.1 { (p, d) } else { best }
+        });
+        // From there on uphill, in smaller and smaller steps.
+        let mut step = wide.iter().copied().fold(0.0, f64::max) / SIDE as f64;
+        let mut left = 200;
+        while step > 0.02 && left > 0 {
+            left -= 1;
+            let next = (0..6).map(|i| std::array::from_fn(|k| at[k] + if i / 2 == k { step * (1.0 - 2.0 * (i % 2) as f64) } else { 0.0 })).map(|p| (p, self.deep(&p))).fold((at, deep), |a, b| if b.1 > a.1 { b } else { a });
+            if next.1 > deep + 1e-6 {
+                (at, deep) = next;
+            } else {
+                step /= 2.0;
+            }
+        }
+        (at, deep)
+    }
+
+    /// Whether a space keeps enough of what lies the inset in from the hull.
+    fn enough(&self, form: &Arc<Mesh>, inset: f64) -> bool {
+        signed_volume(form) >= LEAST_KEPT * (self.volume - inset * self.surface)
+    }
+
+    /// Whether a space is as far from the hull as it has to be, asked at its corners and the middles of its triangles.
+    fn clear(&self, form: &Arc<Mesh>, inset: f64) -> bool {
+        places_on(form).all(|p| !skin_within(&self.skin, &p, inset * NEARER))
+    }
+
+    fn farthest(&self, form: &Arc<Mesh>) -> f64 {
+        places_on(form).map(|p| skin_distance(&self.skin, &p, f64::INFINITY)).fold(0.0, f64::max)
+    }
+
+    /// Whether a triangle goes through one of the hull's.
+    fn crosses(&self, t: &Tri) -> bool {
+        box_of(t).is_some_and(|b| self.grid.near(&b.min, &b.max).into_iter().map(|j| &self.tris[j as usize]).any(|o| goes_through(t, o).is_some() || goes_through(o, t).is_some()))
+    }
+}
+
+/// The corners of a mesh and the middles of its triangles.
+fn places_on(m: &Arc<Mesh>) -> impl Iterator<Item = Vec3> + '_ {
+    m.shape.pos.view().iter().copied().chain(mesh_tris(m).map(|t| std::array::from_fn(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0)))
+}
+
+// ------------------------------------------------------------------ its own faces, moved in
+
+/// The least move x with n·x = r for each side (n, r) that meets in a corner: exact where three meet, the nearest to it where more do.
+pub(super) fn corner_move(sides: &[(Vec3, f64)]) -> Vec3 {
+    // (Σ n nᵀ + a tiny share of one) x = Σ r n: the tiny share picks the least move where fewer than three sides meet.
+    let mut a = [[1e-9, 0.0, 0.0], [0.0, 1e-9, 0.0], [0.0, 0.0, 1e-9]];
+    let mut b = [0.0; 3];
+    for (n, r) in sides {
+        for i in 0..3 {
+            (0..3).for_each(|j| a[i][j] += n[i] * n[j]);
+            b[i] += n[i] * r;
+        }
+    }
+    let of = cross(&a[1], &a[2]);
+    let det = dot(&a[0], &of);
+    if det == 0.0 {
+        return [0.0; 3];
+    }
+    // By Cramer's rule, the rows being the columns too.
+    let x = [dot(&b, &of) / det, dot(&b, &cross(&a[2], &a[0])) / det, dot(&b, &cross(&a[0], &a[1])) / det];
+    // The point of a needle would go by any length.
+    let (far, most) = (length(&x), 8.0 * sides.iter().map(|s| s.1.abs()).fold(0.0, f64::max));
+    if far > most { scale(&x, most / far) } else { x }
+}
+
+/// A closed solid with every flat side moved in by what `by` says of it, each corner to where its sides meet then. A side too narrow to be left, as a bevel's, closes up. None when
+/// no sound solid comes of it: one that runs through itself or through what it was made of, or that lies outside of it.
+pub(super) fn moved_in(m: &Arc<Mesh>, by: &dyn Fn(&Flat) -> f64) -> Result<Option<Arc<Mesh>>, SohError> {
+    let Ok(s) = Solid::of_mesh(m).tidy() else { return Ok(None) };
+    let Some(moved) = sides_moved(&s, by) else { return Ok(None) };
+    // Asked for before `done`, which turns a solid inside out the right way.
+    if moved.volume() <= 0.0 {
+        return Ok(None);
+    }
+    let mut b = Build::default();
+    for f in &moved.faces {
+        let q: Vec<Vec3> = f.ring.iter().map(|i| moved.at[*i as usize]).collect();
+        match &q[..] {
+            [p, q, r, s] => b.add_bent(&[*p, *q, *r, *s]),
+            q => b.add(q),
+        }
+    }
+    let Ok(out) = b.done().mesh("the walkable space") else { return Ok(None) };
+    Ok(lies_within(&out, m).then_some(out))
+}
+
+fn sides_moved(s: &Solid, by: &dyn Fn(&Flat) -> f64) -> Option<Solid> {
+    let mut at = s.at.clone();
+    let mut faces = s.faces.clone();
+    // Where each side has to go: n·x = d.
+    let mut goal: HashMap<u32, (Vec3, f64)> = HashMap::new();
+    for f in &faces {
+        goal.entry(f.of).or_insert_with(|| (f.n, dot(&f.n, &at[f.ring[0] as usize]) - by(f)));
+    }
+    for _ in 0..12 {
+        let mut meet: Vec<Vec<u32>> = vec![vec![]; at.len()];
+        for f in &faces {
+            for i in &f.ring {
+                let l = &mut meet[*i as usize];
+                // Two areas of one plane that is moved alike are one side.
+                if !l.iter().any(|o| dot(&goal[o].0, &f.n) > 1.0 - 1e-9 && (goal[o].1 - goal[&f.of].1).abs() < 1e-6) {
+                    l.push(f.of);
+                }
+            }
+        }
+        let to: Vec<Vec3> = at
+            .iter()
+            .zip(&meet)
+            .map(|(p, l)| {
+                let sides: Vec<(Vec3, f64)> = l.iter().map(|o| (goal[o].0, goal[o].1 - dot(&goal[o].0, p))).collect();
+                let x = corner_move(&sides);
+                // Where more than three meet, none may be nearer than it was to be.
+                let short = if sides.len() > 3 { sides.iter().map(|(n, r)| (r, dot(n, &x))).filter(|(r, d)| **r < 0.0 && *d < 0.0).map(|(r, d)| r / d).fold(1.0, f64::max) } else { 1.0 };
+                add_scaled(p, &x, short.min(1.5))
+            })
+            .collect();
+        // Edges between two sides that would be turned round: their ends become one corner.
+        let mut of: HashMap<(u32, u32), u32> = HashMap::new();
+        for f in &faces {
+            for (i, a) in f.ring.iter().enumerate() {
+                of.insert((*a, f.ring[(i + 1) % f.ring.len()]), f.of);
+            }
+        }
+        let mut one: Vec<u32> = (0..at.len() as u32).collect();
+        let mut any = false;
+        for f in &faces {
+            for (i, a) in f.ring.iter().enumerate() {
+                let b = f.ring[(i + 1) % f.ring.len()];
+                if of.get(&(b, *a)) == Some(&f.of) || a > &b || one[*a as usize] != *a || one[b as usize] != b {
+                    continue;
+                }
+                if dot(&sub(&to[b as usize], &to[*a as usize]), &sub(&at[b as usize], &at[*a as usize])) <= 0.0 {
+                    one[b as usize] = *a;
+                    at[*a as usize] = mid(&at[*a as usize], &at[b as usize]);
+                    any = true;
+                }
+            }
+        }
+        if !any {
+            let sound = |f: &Flat| {
+                let n = newell(&f.ring.iter().map(|i| to[*i as usize]).collect::<Vec<_>>());
+                dot(&n, &f.n) >= 0.5 * length(&n)
+            };
+            let mut out = s.clone();
+            if !faces.iter().all(sound) {
+                return None;
+            }
+            (out.at, out.faces) = (to, faces);
+            return Some(out);
+        }
+        // A corner taken in by one that another took in goes along.
+        let root = |i: u32| { let j = one[i as usize]; one[j as usize] };
+        faces.retain_mut(|f| {
+            f.ring.iter_mut().for_each(|i| *i = root(*i));
+            f.ring.dedup();
+            while f.ring.len() > 1 && f.ring.first() == f.ring.last() {
+                f.ring.pop();
+            }
+            f.ring.len() >= 3
+        });
+    }
+    None
+}
+
+/// Whether a shape is closed, runs neither through itself nor through a hull, and lies in that hull.
+fn lies_within(m: &Arc<Mesh>, hull: &Arc<Mesh>) -> bool {
+    /// More pairs than this are nobody's walked space.
+    const MOST_PAIRS: usize = 4_000_000;
+    if m.faces() == 0 || !open_edges(m).is_empty() {
+        return false;
+    }
+    let tris: Vec<Tri> = mesh_tris(m).collect();
+    let round: Vec<Tri> = mesh_tris(hull).collect();
+    let (own, other) = (TriGrid::new(&tris), TriGrid::new(&round));
+    let mut pairs = 0;
+    for (i, t) in tris.iter().enumerate() {
+        let Some(b) = box_of(t) else { continue };
+        let near = own.near(&b.min, &b.max).into_iter().filter(|j| *j as usize > i).map(|j| &tris[j as usize]);
+        for o in near.chain(other.near(&b.min, &b.max).into_iter().map(|j| &round[j as usize])) {
+            pairs += 1;
+            if pairs > MOST_PAIRS || goes_through(t, o).is_some() || goes_through(o, t).is_some() {
+                return false;
+            }
+        }
+    }
+    let Some(skin) = skin_of_faces(hull) else { return false };
+    // Of each of its shells the corner farthest from the hull tells for all of it, as none of it crosses.
+    Solid::of_mesh(m).separate().iter().all(|s| {
+        let far = s.corners().map(|p| (p, skin_distance(&skin, p, f64::INFINITY))).fold(None, |a: Option<(&Vec3, f64)>, b| if a.is_none_or(|a| b.1 > a.1) { Some(b) } else { a });
+        far.is_some_and(|(p, d)| d < 1e-6 || skin_winding(&skin, p, true).abs() > 0.5)
+    })
+}
+
+// ------------------------------------------------------------------ rings along it
+
+/// Where a ring may be: the middle of a section, how large it is there, and the ring.
+struct Station {
+    along: f64,
+    size: f64,
+    ring: [Vec3; POINTS],
+}
+
+/// Rings along one line, all of one outline, and what of them may be used: asked for only where the best way through them goes.
+struct Line<'a> {
+    hull: &'a Hull,
+    inset: f64,
+    stations: Vec<Station>,
+    /// What a ring of size 1 holds.
+    area: f64,
+    /// For two stations whether what lies between them is clear of the hull; for one alone, whether its end is.
+    clear: HashMap<(usize, usize), bool>,
+}
+
+impl Hull {
+    /// The largest space of rings along one of the part's own directions, else along the room's.
+    fn rings(&self, inset: f64) -> Result<Option<Arc<Mesh>>, SohError> {
+        let own = directions(&self.mesh);
+        let plain = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let mut best: Option<(f64, Vec<[Vec3; POINTS]>)> = None;
+        for axes in [own, plain] {
+            for k in 0..3 {
+                let axes = [axes[k], axes[(k + 1) % 3], axes[(k + 2) % 3]];
+                if let Some(x) = self.stations(&axes, inset).and_then(|mut l| l.best()).filter(|x| best.as_ref().is_none_or(|b| x.0 > b.0)) {
+                    best = Some(x);
+                }
+            }
+            if best.as_ref().is_some_and(|b| b.0 >= LEAST_KEPT * (self.volume - inset * self.surface)) {
+                break;
+            }
+        }
+        let Some((_, rings)) = best else { return Ok(None) };
+        let mut b = Build::default();
+        if let [first, .., last] = &rings[..] {
+            b.add_outline(&first.iter().rev().copied().collect::<Vec<_>>())?;
+            b.add_outline(last)?;
+        }
+        for w in rings.windows(2) {
+            for k in 0..POINTS {
+                let n = (k + 1) % POINTS;
+                b.add_bent(&[w[0][k], w[0][n], w[1][n], w[1][k]]);
+            }
+        }
+        let out = b.done().mesh("the walkable space")?;
+        Ok(lies_within(&out, &self.mesh).then_some(out))
+    }
+
+    /// The stations along the first of three directions square to each other. None where fewer than two places on the line are inside.
+    fn stations(&self, axes: &[Vec3; 3], inset: f64) -> Option<Line<'_>> {
+        let ends = axes.map(|a| self.tris.iter().flatten().map(|p| dot(p, &a)).fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], x| [lo.min(x), hi.max(x)]));
+        let [from, to] = [ends[0][0] + 1.02 * inset, ends[0][1] - 1.02 * inset];
+        let wide = [ends[1][1] - ends[1][0], ends[2][1] - ends[2][0]];
+        // As a round ring stretched to the part's own box.
+        let ways: [Vec2; POINTS] = std::array::from_fn(|k| {
+            let a = 2.0 * PI * (k as f64 + 0.5) / POINTS as f64;
+            let (x, y) = (cos(a) * wide[0], sin(a) * wide[1]);
+            let l = crate::js::jsmath::hypot2(x, y).max(1e-9);
+            [x / l, y / l]
+        });
+        let dirs = ways.map(|[x, y]| add(&scale(&axes[1], x), &scale(&axes[2], y)));
+        let mut found: Vec<(f64, Vec3, [f64; POINTS])> = vec![];
+        for i in 0..STATIONS {
+            // Closer together toward the ends.
+            let along = from + (to - from) * (0.5 - 0.5 * cos(PI * i as f64 / (STATIONS - 1) as f64));
+            let Some(c) = self.middle(axes, along) else { continue };
+            let deep = self.deep(&c);
+            if deep < inset {
+                continue;
+            }
+            let out = dirs.map(|d| self.reach(&c, &d, deep, inset));
+            if out.iter().all(|r| *r > 0.05) {
+                found.push((along, c, out));
+            }
+        }
+        if found.len() < 2 {
+            return None;
+        }
+        // One outline for all of them, so that the sides between two are flat: for each way the middle one of its shares.
+        let shape: [f64; POINTS] = std::array::from_fn(|k| {
+            let mut l: Vec<f64> = found.iter().map(|x| x.2[k] / (x.2.iter().sum::<f64>() / POINTS as f64)).collect();
+            l.sort_by(f64::total_cmp);
+            l[l.len() / 2]
+        });
+        let area = area_twice(&(0..POINTS).map(|k| [ways[k][0] * shape[k], ways[k][1] * shape[k]]).collect::<Vec<_>>()) / 2.0;
+        let stations = found
+            .into_iter()
+            .map(|(along, c, r)| {
+                let size = (0..POINTS).map(|k| r[k] / shape[k]).fold(f64::INFINITY, f64::min);
+                Station { along, size, ring: std::array::from_fn(|k| add_scaled(&c, &dirs[k], size * shape[k])) }
+            })
+            .collect();
+        Some(Line { hull: self, inset, stations, area, clear: HashMap::new() })
+    }
+
+    /// The middle of the section square to the first direction.
+    fn middle(&self, axes: &[Vec3; 3], along: f64) -> Option<Vec3> {
+        let mut area = 0.0;
+        let mut sum = [0.0; 2];
+        let mut from: Option<Vec2> = None;
+        for t in &self.tris {
+            let off = t.map(|p| dot(&p, &axes[0]) - along);
+            let mut q: Vec<Vec2> = Vec::with_capacity(2);
+            for k in 0..3 {
+                let (a, b) = (off[k], off[(k + 1) % 3]);
+                if (a > 0.0) != (b > 0.0) {
+                    let p = lerp(&t[k], &t[(k + 1) % 3], a / (a - b));
+                    q.push([dot(&p, &axes[1]), dot(&p, &axes[2])]);
+                }
+            }
+            let [mut a, mut b] = q[..] else { continue };
+            // With the inside on the left.
+            let n = cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0]));
+            if (b[0] - a[0]) * dot(&n, &axes[2]) - (b[1] - a[1]) * dot(&n, &axes[1]) > 0.0 {
+                (a, b) = (b, a);
+            }
+            let o = *from.get_or_insert(a);
+            let z = (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+            area += z;
+            (0..2).for_each(|k| sum[k] += z * (o[k] + a[k] + b[k]) / 3.0);
+        }
+        if area < 1e-6 {
+            return None;
+        }
+        Some(add(&scale(&axes[0], along), &add(&scale(&axes[1], sum[0] / area), &scale(&axes[2], sum[1] / area))))
+    }
+
+    /// How far one gets from a place along a way before the hull is `inset` near. No step is longer than what is free all round.
+    fn reach(&self, from: &Vec3, way: &Vec3, deep: f64, inset: f64) -> f64 {
+        let (mut r, mut free) = (0.0, deep - inset);
+        for _ in 0..60 {
+            if free < 0.002 {
+                break;
+            }
+            r += free;
+            free = skin_distance(&self.skin, &add_scaled(from, way, r), f64::INFINITY) - inset;
+        }
+        r
+    }
+}
+
+impl Line<'_> {
+    /// What the most of the line's rings hold in a few stretches, and those rings, each stretch and both ends clear of the hull.
+    fn best(&mut self) -> Option<(f64, Vec<[Vec3; POINTS]>)> {
+        loop {
+            let (volume, way) = self.longest()?;
+            let ends = [(way[0], way[0]), (way[way.len() - 1], way[way.len() - 1])];
+            let stretches = way.windows(2).map(|w| (w[0], w[1]));
+            // Each new answer takes one more away, or ends it.
+            let new: Vec<(usize, usize)> = ends.into_iter().chain(stretches).filter(|x| !self.clear.contains_key(x)).collect();
+            if new.is_empty() {
+                return Some((volume, way.iter().map(|i| self.stations[*i].ring).collect()));
+            }
+            for x in new {
+                let free = self.hull.bulges || if x.0 == x.1 { self.end_clear(x.0) } else { self.stretch_clear(x.0, x.1) };
+                self.clear.insert(x, free);
+            }
+        }
+    }
+
+    /// The way through the stations that holds the most, by what is known of them.
+    fn longest(&self) -> Option<(f64, Vec<usize>)> {
+        let n = self.stations.len();
+        let may = |i: usize, j: usize| self.clear.get(&(i, j)) != Some(&false);
+        let holds = |i: usize, j: usize| {
+            let (a, b) = (&self.stations[i], &self.stations[j]);
+            self.area * (b.along - a.along) * (a.size * a.size + a.size * b.size + b.size * b.size) / 3.0
+        };
+        // best[m][j]: the most held by m stretches up to station j, and the station before it.
+        let mut best = vec![vec![(f64::NEG_INFINITY, 0usize); n]; STRETCHES + 1];
+        (0..n).filter(|i| may(*i, *i)).for_each(|i| best[0][i].0 = 0.0);
+        for m in 1..=STRETCHES {
+            for j in 0..n {
+                for i in 0..j {
+                    let v = best[m - 1][i].0 + holds(i, j);
+                    if v > best[m][j].0 && may(i, j) {
+                        best[m][j] = (v, i);
+                    }
+                }
+            }
+        }
+        let mut top = (0.0, 0, 0);
+        for m in 1..=STRETCHES {
+            for j in (0..n).filter(|j| may(*j, *j)) {
+                // Another ring has to be worth it.
+                if best[m][j].0 > top.0 * 1.0001 {
+                    top = (best[m][j].0, m, j);
+                }
+            }
+        }
+        let (volume, mut m, mut j) = top;
+        if m == 0 {
+            return None;
+        }
+        let mut way = vec![j];
+        while m > 0 {
+            j = best[m][j].1;
+            way.push(j);
+            m -= 1;
+        }
+        way.reverse();
+        Some((volume, way))
+    }
+
+    fn free(&self, p: &Vec3) -> bool {
+        !skin_within(&self.hull.skin, p, self.inset * NEARER)
+    }
+
+    fn stretch_clear(&self, i: usize, j: usize) -> bool {
+        const STEPS: usize = 8;
+        let (a, b) = (&self.stations[i].ring, &self.stations[j].ring);
+        (0..POINTS).all(|k| {
+            let n = (k + 1) % POINTS;
+            let place = |u: usize, v: usize| {
+                let [u, v] = [u, v].map(|x| x as f64 / STEPS as f64);
+                lerp(&lerp(&a[k], &b[k], u), &lerp(&a[n], &b[n], u), v)
+            };
+            (0..=STEPS).all(|u| (0..STEPS).all(|v| self.free(&place(u, v)))) && ![[a[k], a[n], b[n]], [a[k], b[n], b[k]]].iter().any(|t| self.hull.crosses(t))
+        })
+    }
+
+    fn end_clear(&self, i: usize) -> bool {
+        let ring = &self.stations[i].ring;
+        let c: Vec3 = std::array::from_fn(|k| ring.iter().map(|p| p[k]).sum::<f64>() / POINTS as f64);
+        (0..POINTS).all(|k| {
+            let n = (k + 1) % POINTS;
+            [0.25, 0.5, 0.75].iter().all(|u| self.free(&lerp(&c, &ring[k], *u))) && self.free(&mid(&ring[k], &ring[n])) && !self.hull.crosses(&[c, ring[k], ring[n]])
+        })
+    }
+}
+
+// ------------------------------------------------------------------ gravity in a round hull
+
+impl Hull {
+    /// People on the hull's own floors, by a fit in cells of the part's size, and the form from a little under the lowest of its tops up to the hull. Both have one gravity, so it
+    /// makes no difference which the game picks where they overlap.
+    fn with_floors(&self, form: &Arc<Mesh>, down: &Vec3) -> Result<Vec<Shell>, SohError> {
+        // The fit's down is -z.
+        let up = scale(down, -1.0);
+        let level = up[2] > 1.0 - 1e-12;
+        let [x, y] = plane_axes(&up);
+        let to: Mat4 = [x[0], x[1], x[2], 0.0, y[0], y[1], y[2], 0.0, up[0], up[1], up[2], 0.0, 0.0, 0.0, 0.0, 1.0];
+        let back: Mat4 = [x[0], y[0], up[0], 0.0, x[1], y[1], up[1], 0.0, x[2], y[2], up[2], 0.0, 0.0, 0.0, 0.0, 1.0];
+        let turned = |m: &Arc<Mesh>, by: &Mat4| if level { Ok(m.clone()) } else { transform_faces(m, by) };
+        let long = (0..3).map(|k| self.size.max[k] - self.size.min[k]).fold(0.0, f64::max);
+        let floors = fit_walked(&turned(&self.mesh, &to)?, &FIT_DEFAULTS, (long / 64.0).max(CELL_FT), &mut |_, _| true)?.shells;
+        let mut over = Solid::of_mesh(&*turned(form, &to)?);
+        let lowest = floors.iter().filter_map(|s| box_of(s.faces.shape.pos.view().iter())).map(|b| b.max[2]).fold(f64::INFINITY, f64::min);
+        if lowest.is_finite() {
+            over = over.clip(&[0.0, 0.0, -1.0], PATCH_OVERLAP_FT - lowest)?;
+        }
+        let mut out: Vec<Shell> = vec![];
+        for (i, s) in bodies(&over).iter().enumerate() {
+            let key = if i == 0 { "in".to_owned() } else { format!("in {}", i + 1) };
+            out.push(Shell { key, faces: turned(&s.mesh("the walkable space")?, &back)? });
+        }
+        for s in floors {
+            out.push(Shell { faces: turned(&s.faces, &back)?, ..s });
+        }
+        Ok(out)
     }
 }
