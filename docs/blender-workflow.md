@@ -345,7 +345,8 @@ Check the shape:
 npm run soh -- check --shape out/ship/ship-hull.SoH
 ```
 
-The shape notes are for faces lit from behind, collapsed and sliver faces, and T-junctions in hulls. The check itself
+The shape notes are for faces lit from behind, collapsed and sliver faces, T-junctions in hulls, ragged seams, thin
+wedges, flat bands on a smooth part and breaks in the light. The check itself
 (`piece-inside-out`) finds a closed piece whose faces look inward. It cannot tell this of an open sheet: look at it with
 the face orientation display. A clean hull has
 no shape notes; its only notes are the memory estimates and the triangle count. A bare hull also gets errors for
@@ -362,14 +363,15 @@ npm run soh -- render out/ship/ship-hull.SoH out/ship/ship.png --view three-quar
 
 `soh fit` scores the design's outline against drawings of the ship, one view at a time.
 
-1. **Make the references.** Crop each view (front, side, top) from the drawings into a PNG of its own: the ship as a
+1. **Make the references.** Crop each view (front, side, top, bottom) from the drawings into a PNG of its own: the ship as a
    solid dark shape on a plain light background, with nothing else touching it, and at least about 1,000 px along
    the ship's length (step 3 says why).
    - The **top** view goes nose up the page.
    - A **side** view can face either way: it is tried as drawn and mirrored, and the better one is used and named.
      Name it `left` (seen from port, nose to the left) or `right` (from starboard, nose to the right).
    - The **front** view is seen from ahead.
-2. **Run the fit** with the sizes you chose (section 3), in feet: `--length-ft` for side and top drawings, and
+   - The **bottom** view is seen from below, nose up the page, so starboard is on the left (`--ref bottom=…`).
+2. **Run the fit** with the sizes you chose (section 3), in feet: `--length-ft` for side, top and bottom drawings, and
    `--beam-ft` for front ones. `--height-ft` is only checked against the scaled drawings, which shows whether the
    drawings agree with each other. The example ship is 12 m long, 8 m wide across the nacelles and 4 m tall:
 
@@ -386,11 +388,13 @@ npm run soh -- fit out/ship/ship-hull.SoH --ref top=out/ship/refs/top.png --ref 
    each drawing and their sizes. It keeps every piece at least 5 % the size of the largest, so separate nacelles stay
    and small labels drop out, but a large label or arrow, or one touching the ship, is kept and lowers the score. It
    warns when a drawing looks like line art rather than a solid shape: fill the shape in before you trust that view's
-   score.
+   score. A part of a drawing nearly as pale as the paper is read as background: `--contrast n` (1 to 441, 40 when left
+   out) sets how far from the paper a pixel must be, and a lower number reads a pale drawing.
 4. **Read the overlays** in the `--out` folder, one `<view>-overlay.png` each: **red** is the reference only (the
    design is missing something), **blue** the design only (the design sticks out), **gray** both. A thin, even red
    fringe all round is the drawing's own edge pixels (step 3), not a hull that's too thin: don't fatten the hull to
-   close it. Red that is thicker in one place, or blue anywhere, is the shape to work on.
+   close it. Red that is thicker in one place, or blue anywhere, is the shape to work on. The score is center on center; for
+   the overlay the reference is moved to where most edges agree, and `soh fit` prints how far.
 5. **Adjust the model** in Blender (or in the script), export, import into `ship-hull.SoH` again (section 7), and fit again,
    until each view's score stops improving. Keep the anchors from section 2 where they belong while you do.
 

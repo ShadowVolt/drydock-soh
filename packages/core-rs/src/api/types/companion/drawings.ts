@@ -49,11 +49,20 @@ export interface FormStep {
     readonly op: string;
     /** In the drawing's own frame. */
     readonly args: readonly unknown[];
+    /** Only on a cut that isn't made now, as it doesn't fit: how its walls were lit when it last was. It is made again as soon as it fits. */
+    readonly notMade?: 'smooth' | 'flat';
 }
 export interface FormDrawing extends FormShape {
     readonly kind: 'form';
     readonly steps: readonly FormStep[];
+    /**
+     * What its faces were when a step of Drydock's own last made or cut them: the eleven numbers of the surface, as a body's print has them, then how many
+     * triangles, and the length of all their edges in feet. Left out: it was saved before there were any.
+     */
+    readonly print?: readonly number[];
 }
+/** What the places of a form's sections are when it is given: its corners, or where its rounded edge passes. */
+export type PlacesOn = 'corners' | 'edge';
 
 /** A point of a body. Ids count up over its points, lines, areas and steps together, and none is given twice. */
 export interface BodyPoint {

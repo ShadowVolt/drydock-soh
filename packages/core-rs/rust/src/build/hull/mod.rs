@@ -28,6 +28,7 @@ pub mod falloff;
 pub mod fillet;
 pub mod fillet_trim;
 pub mod fold;
+pub mod form_edge;
 pub mod form_ways;
 pub mod forms;
 pub mod frames;

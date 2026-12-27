@@ -73,7 +73,7 @@ describe('paint layers and the file tools', () => {
     expect(b.unsaved).toBe(true);
     const r = await call('save_design', {}, b);
     expect(b.unsaved).toBe(false);
-    expect(r.text).toContain('Saved "Ship" to Ship.SoH');
+    expect(r.text).toContain(`Saved "Ship" to ${at('Ship.SoH')}`);
     expect(api.hasUncommitted(b.doc!.design, b.doc!.companion as never)).toBe(false);
     const c = open();
     await call('open_design', { path: 'Ship.SoH' }, c);
@@ -405,14 +405,14 @@ describe('paint layers and the file tools', () => {
   it("render_u_v draws a texture's whole layout, and saves a picture as a new file only", async () => {
     const id = painted().id;
     const r = await call('render_u_v', { texture: id, save_png: 'layout.png' });
-    expect(r.text).toBe('The UV layout of Plate, 64 x 64 px, clear behind the lines. Saved as layout.png.');
+    expect(r.text).toBe(`The UV layout of Plate, 64 x 64 px, clear behind the lines. Saved as ${at('layout.png')}.`);
     expect(new Uint8Array(readFileSync(at('layout.png')))).toEqual(r.images![0]!.png);
     expect(api.pngSize(r.images![0]!.png)).toEqual([64, 64]);
     const before = readFileSync(at('textures/plate.png'));
     await expect(call('render_u_v', { texture: id, picture: true, save_png: 'textures/plate.png' })).rejects.toThrow(/there is a file at textures\/plate\.png already/);
     expect(readFileSync(at('textures/plate.png'))).toEqual(before);
     const part = s.doc!.design.parts.at(-1)!.id;
-    expect((await call('render_u_v', { faces: [{ part }], save_png: 'faces.png' })).text).toContain('Saved as faces.png.');
+    expect((await call('render_u_v', { faces: [{ part }], save_png: 'faces.png' })).text).toContain(`Saved as ${at('faces.png')}.`);
     for (const bad of [{}, { faces: [{ part }], texture: id }, { faces: [{ part }], picture: true }, { texture: id, size: 64 }, { texture: id, save_png: 'layout.exe' }]) {
       await expect(call('render_u_v', bad)).rejects.toThrow(/^render_u_v: /);
     }

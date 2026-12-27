@@ -29,7 +29,7 @@ export function pngName(name: string): string {
 /** The longest side a picture is kept at: under WebGL's usual largest texture. */
 const PICTURE_LIMIT_PX = 4096;
 /** The views a new picture can go on, in the row's order; Left is the default, as set_reference's. */
-const VIEWS: readonly api.ReferenceView[] = ['front', 'back', 'left', 'right', 'top'];
+const VIEWS: readonly api.ReferenceView[] = ['front', 'back', 'left', 'right', 'top', 'bottom'];
 
 /**
  * A JPEG's EXIF orientation, 1 to 8, from the Orientation tag (0x0112) in IFD0 of its APP1 Exif block, in either byte
@@ -339,7 +339,7 @@ export class ReferencesPanel {
     const add = document.createElement('div');
     add.className = 'ref-add';
     const addButton = button(TEXT.reference.add, 'image', TEXT.reference.addTip, { action: 'add-picture' }, () => void this.add());
-    // Five views are more than a segmented row holds (look brief §5.4), so a dropdown, which shows the one chosen.
+    // Six views are more than a segmented row holds (look brief §5.4), so a dropdown, which shows the one chosen.
     const views = document.createElement('select');
     views.dataset.group = 'add-view';
     views.title = TEXT.reference.addOn;

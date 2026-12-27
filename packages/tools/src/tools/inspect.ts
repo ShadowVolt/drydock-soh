@@ -91,6 +91,8 @@ const getDesignSummary: ToolDef = {
     const c = result.calculated;
     const lines: string[] = [];
     const parts = questions.partTable(d);
+    lines.push(`File: ${s.path ?? 'none yet'}${s.unsaved ? ', unsaved changes' : ''}`);
+    lines.push(`Project folder: ${s.projectRoot ?? 'none'}`);
     lines.push(`${d.name ? clip(d.name, 80) : 'Unnamed design'}: ${d.designType === 1 ? 'spacecraft' : 'design'}, ${plural(parts.id.length, 'part')}.`);
 
     const of = d.designType === 1 && r ? designProperties(d) : null;
@@ -432,7 +434,7 @@ const fitReportTool: ToolDef = {
 const CHECK_FIELDS = {
   details: { type: 'boolean', description: 'true to list every problem by itself, with its number, parts and repair, in place of the causes; so do severity, offset and limit' },
   ignored: { type: 'boolean', description: 'true to list what the user ignores, and nothing else' },
-  shape_notes: { type: 'boolean', description: 'true to add the shape faults (the field keeps its old name): faces lit from behind, collapsed and sliver faces, T-junctions, void shells the inside test misreads, the triangle budget' },
+  shape_notes: { type: 'boolean', description: 'true to add the shape faults (the field keeps its old name): faces lit from behind, collapsed and sliver faces, T-junctions, void shells the inside test misreads, ragged seams, thin wedges, flat bands, breaks in the light, the triangle budget' },
   severity: { type: 'string', description: "only 'error', 'warning' or 'note' problems" },
   offset: { type: 'integer', description: 'how many listed problems to skip; 0 when left out' },
   limit: { type: 'integer', description: 'how many to list, at most 200; 40 when left out' },

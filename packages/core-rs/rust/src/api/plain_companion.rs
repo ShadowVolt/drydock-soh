@@ -361,7 +361,7 @@ impl Js for DesignState {
 }
 names!(DoorsAre { Closed "closed", Open "open", Stored "stored" });
 names!(GearIs { Retracted "retracted", Extended "extended", Stored "stored" });
-names!(FitView { Front "front", Back "back", Left "left", Right "right", Top "top" });
+names!(FitView { Front "front", Back "back", Left "left", Right "right", Top "top", Bottom "bottom" });
 record!(ReferencePlane {
     id = "id", file = "file", view = "view", origin = "origin", u = "u", v = "v", width_ft = "widthFt", height_ft = "heightFt", opacity = "opacity", locked = "locked", shown = "shown", extra ? "extra",
 });

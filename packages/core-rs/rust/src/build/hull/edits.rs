@@ -981,7 +981,11 @@ impl CutPart {
             notes.push(format!("moved {} onto an edge to clear a thin face", count(r.moved_to_edge, "seam point")));
         }
         if r.thin_kept != 0.0 {
-            notes.push(format!("kept {} along the seam (each at least {} across)", count(r.thin_kept, "thin face"), metric(THIN_FLOOR_FT)));
+            let n = count(r.thin_kept, "thin face");
+            notes.push(match &r.thin_along {
+                Some(x) => format!("kept {n} {} to clear {}", x.said(), if r.thin_kept == 1.0 { "it" } else { "them" }),
+                None => format!("kept {n} along the seam (each at least {} across)", metric(THIN_FLOOR_FT)),
+            });
         }
         let max_deg = match o.merge_flat {
             Some(CutOptionsMergeFlat::Flag(true)) => Some(0.3),

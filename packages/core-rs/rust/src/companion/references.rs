@@ -55,6 +55,7 @@ fn view_of(view: FitView) -> crate::companion::FitView {
         FitView::Left => C::Left,
         FitView::Right => C::Right,
         FitView::Top => C::Top,
+        FitView::Bottom => C::Bottom,
     }
 }
 

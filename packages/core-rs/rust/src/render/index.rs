@@ -460,6 +460,26 @@ impl<'a> Job<'a> {
         self.pictures.get().map_or(&[], |p| p)
     }
 
+    /// The reference pictures, checked and decoded when first asked for.
+    fn read_pictures(&self) -> Result<&[Texture], SohError> {
+        if self.pictures.get().is_none() {
+            let _ = self.pictures.set(read_references(self.o.references.as_deref().unwrap_or(&[]))?);
+        }
+        Ok(self.pictures())
+    }
+
+    /// The corners of the reference pictures, for a view to fit where nothing of the ship is drawn.
+    fn picture_corners(&self) -> Result<Vec<f64>, SohError> {
+        let mut out = vec![];
+        for (r, tex) in self.o.references.iter().flatten().zip(self.read_pictures()?) {
+            let (right, up) = (r.width_ft / 2.0, r.width_ft * f64::from(tex.h) / f64::from(tex.w) / 2.0);
+            for (s, t) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                out.extend([0, 1, 2].map(|k| r.origin[k] + s * right * r.u[k] + t * up * r.v[k]));
+            }
+        }
+        Ok(out)
+    }
+
     /// The look a render draws in and the state its doors and gear are in. An explicit `state` (such as `GearIs::Stored`
     /// in `Look::Preview`) is always honored; when left out, Preview uses `preview_state()` and Edit/Flight use
     /// `designer_state()`. The flat picture draws in the edit look, and Form the parts that Preview shows.
@@ -565,14 +585,17 @@ impl<'a> Job<'a> {
         Ok((build_scene(&self.d, &state, &so)?, false))
     }
 
-    /// The scene, the overlays over it and every point the view should fit.
+    /// The scene, the overlays over it and every point the view should fit: the reference pictures' when there is nothing else.
     fn shot(&self, view: Option<&RenderOptionsView>) -> Result<Shot, SohError> {
         let (scene, inside) = self.scene(view)?;
         let mut overlays = collect_overlays(&self.d, self.wanted());
         for (i, p) in self.problems().iter().enumerate() {
             overlays.problems.extend(p.points.iter().flatten().filter(|at| finite(&at[..])).map(|at| PointShown { at: *at, num: i + 1 }));
         }
-        let points = fit_points(&scene, &overlays);
+        let mut points = fit_points(&scene, &overlays);
+        if points.is_empty() {
+            points = self.picture_corners()?;
+        }
         Ok(Shot { scene, inside, overlays, points })
     }
 
@@ -610,9 +633,7 @@ impl<'a> Job<'a> {
         if let Some(RenderOptionsView::CustomView(v)) = view {
             custom_camera(v, 16.0)?;
         }
-        if self.pictures.get().is_none() {
-            let _ = self.pictures.set(read_references(o.references.as_deref().unwrap_or(&[]))?);
-        }
+        self.read_pictures()?;
         if !self.clip().iter().all(|c| finite(&c.normal[..]) && c.normal.iter().any(|x| *x != 0.0) && c.offset.is_finite()) {
             return refuse("clip is a list of planes, each { normal: [x, y, z] (not all 0), offset } in feet, keeping normal·p ≤ offset");
         }
@@ -1078,9 +1099,9 @@ fn render_rgb<'a>(job: &'a Job<'_>, view: Option<&RenderOptionsView>, size: u32,
         markers,
         refs,
     };
+    // Nothing of the ship, and no reference picture either (shot): the background alone.
     if points.is_empty() {
-        let refs = (!references.is_empty()).then(|| RefsSeen { names: ref_names, on_cut: vec![], covered: vec![] });
-        let seen = describe.then(|| seen_of(vec![], BTreeMap::new(), refs));
+        let seen = describe.then(|| seen_of(vec![], BTreeMap::new(), None));
         return Ok(Picture { rgb: downsample(&f, ss), notes, seen });
     }
     let cam = match view {

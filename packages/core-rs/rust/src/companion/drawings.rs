@@ -6,12 +6,14 @@
 //!
 //! - **A drawing is in its own frame,** which goes along when the part is moved whole.
 //! - **Of linked copies one alone has it,** and it is all of theirs: `drawing_of` gives it with the way from that one to the part asked for.
-//! - **It says nothing of what was done to the part by hand.** forms.rs makes the part again and compares, whenever that is asked.
+//! - **It says nothing of what was done to the part by hand.** forms.rs finds that out whenever it is asked: by the print, or by making the part again and comparing.
+//! - **A form's print** (`FormPrint`) says what its faces were when a step of Drydock's own last made or cut them, as a body's does (body.rs `Print`). An edit by hand
+//!   leaves it as it was, so that it doesn't match any more.
 //! - **It knows its part** by number and by its faces. A part number is given again after its part is gone, by an older Drydock too: where none of
 //!   the drawing's corners lie on the part, the record goes (`forget_strangers`).
 //! - An edit that moves, copies, pastes, joins, parts or removes parts calls the functions here, one line each.
 
-use super::body::{body_problem, read_body, write_body, BodyDrawing};
+use super::body::{body_problem, read_body, write_body, BodyDrawing, PRINT};
 use super::drop::Ids;
 use super::given::{flag, id, id_key, id_record, list, num, num_list, nums, obj, one_of, rest, some_map, str_value, text, text_list, text_value, word, Out};
 use super::links::placement;
@@ -119,7 +121,27 @@ pub struct FormDrawing {
     pub holes: Vec<FormHole>,
     /// What was done to it afterward, played again after each change (build/hull/steps.rs).
     pub steps: Vec<FormStep>,
+    pub print: FormPrint,
     pub extra: Extra,
+}
+
+/// How many numbers a form's print has in the file: the surface's, then the triangles, then the edges.
+const FORM_PRINT: usize = PRINT + 2;
+
+/// What the faces of a form were when a step of Drydock's own last made or cut them, with the holes of its doors and windows closed. A part that still has its
+/// print was shaped by nobody. The surface alone doesn't tell of a line that was cut into it by hand, so the other two are there as well.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum FormPrint {
+    /// It has none: a form that a caller gave, or one saved before there were any.
+    #[default]
+    None,
+    Of {
+        /// The print of the surface, as a body has it (build/body/print.rs).
+        surface: [f64; PRINT],
+        triangles: u32,
+        /// The length of all their edges.
+        edges: f64,
+    },
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -133,7 +155,7 @@ pub struct FormSection {
     pub extra: Extra,
 }
 
-/// `{ op, args }`, in the drawing's own frame (build/hull/steps.rs).
+/// `{ op, args }`, in the drawing's own frame (build/hull/steps.rs). A cut that isn't made now, as it doesn't fit, says so in `extra` (`notMade`).
 #[derive(Clone, PartialEq, Debug)]
 pub struct FormStep {
     pub op: String,
@@ -501,7 +523,7 @@ fn form_problem(f: &FormDrawing) -> Option<String> {
 const AXES: [(&str, Axis); 3] = [("x", Axis::X), ("y", Axis::Y), ("z", Axis::Z)];
 const ENDS: [(&str, FormEnds); 4] = [("both", FormEnds::Both), ("start", FormEnds::Start), ("end", FormEnds::End), ("none", FormEnds::None)];
 const HOLE_MODES: [(&str, HoleMode); 2] = [("follow", HoleMode::Follow), ("custom", HoleMode::Custom)];
-const FORM_KEYS: [&str; 10] = ["kind", "axis", "frame", "corners", "half", "sections", "smooth", "ends", "holes", "steps"];
+const FORM_KEYS: [&str; 11] = ["kind", "axis", "frame", "corners", "half", "sections", "smooth", "ends", "holes", "steps", "print"];
 
 /// What a text's `drawings` gave.
 #[derive(Default)]
@@ -629,9 +651,23 @@ fn read_form(m: &Map) -> Result<FormDrawing, String> {
             Some(v) => list(Some(v)).ok_or("a form's holes must be a list")?.iter().map(read_hole).collect::<Result<_, _>>()?,
         },
         steps: vec![],
+        print: read_print(m.get("print")),
         extra: rest(m, &FORM_KEYS),
     };
     form_problem(&f).map_or(Ok(f), Err)
+}
+
+/// One that can't be read is none: the form is made again and compared then, as one from before there were any.
+fn read_print(v: Option<&Value>) -> FormPrint {
+    let Some([surface @ .., triangles, edges]) = nums::<FORM_PRINT>(v) else { return FormPrint::None };
+    let whole = triangles.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&triangles);
+    if whole { FormPrint::Of { surface, triangles: triangles as u32, edges } } else { FormPrint::None }
+}
+
+fn write_print(x: &FormPrint) -> Option<Value> {
+    let FormPrint::Of { surface, triangles, edges } = x else { return None };
+    let all: Vec<f64> = surface.iter().copied().chain([f64::from(*triangles), *edges]).collect();
+    Some(num_list(&all))
 }
 
 fn read_hole(v: &Value) -> Result<FormHole, String> {
@@ -708,15 +744,16 @@ fn write_form(f: &FormDrawing) -> Value {
         .put("ends", word(f.ends, &ENDS))
         .maybe("holes", holes)
         .put("steps", Value::List(f.steps.iter().map(step).collect()))
+        .maybe("print", write_print(&f.print))
         .done()
 }
 
-/// A form as a caller draws it (the api's `FormShape`). A whole drawing passes too, as the page has one in its hands: its steps are left out, as
-/// those are the core's alone.
+/// A form as a caller draws it (the api's `FormShape`). A whole drawing passes too, as the page has one in its hands: its steps and its print are left
+/// out, as those are the core's alone.
 impl FromValue for FormDrawing {
     fn from_value(v: &Value, place: &str) -> Result<FormDrawing, SohError> {
         let read = obj(v).ok_or_else(|| "it must be an object: { axis, frame, corners, half, sections, smooth, ends }".to_owned()).and_then(read_form);
-        read.map_err(|why| SohError::new(format!("{place}: {why}")))
+        read.map(|f| FormDrawing { print: FormPrint::None, ..f }).map_err(|why| SohError::new(format!("{place}: {why}")))
     }
 }
 

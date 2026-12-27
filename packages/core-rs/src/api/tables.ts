@@ -417,6 +417,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
         type: 'object',
         properties: {
           creaseDeg: { type: 'number', minimum: 0, maximum: 180, description: 'degrees, 40 by default' },
+          keepFlat: { type: 'boolean', description: 'a flat field much larger than what it bends into keeps its own light; off by default' },
           state: {
             type: 'integer',
             minimum: 0,
@@ -6212,7 +6213,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           width: {
             type: 'number',
             exclusiveMinimum: 0,
-            description: "feet each face beside an edge is cut back, measured in that face; refused with the widest that fits where it would pass a face's far end. Known limits: on lofts whose columns curve, a rim bevel can't run past the first section where sections near the rim are closer together than the width (refused with a width that builds); an edge that ends at a corner of four or more faces gets a flat face across its end, and is refused where the faces past it leave no room for one",
+            description: "feet each face beside an edge is cut back, measured in that face. Beside a cut or a union, where the faces are too small for that, the edge is rounded over the surface instead; an edge at an inner corner, or with no room, stays crisp and is named in the note. Refused where nothing can be rounded, with the widest that fits where the width would pass a face's far end. Known limits: on lofts whose columns curve, a rim bevel can't run past the first section where sections near the rim are closer together than the width (refused with a width that builds); an edge that ends at a corner of four or more faces gets a flat face across its end, and is refused where the faces past it leave no room for one",
             "x-unit": 'ft',
           },
           segments: {
@@ -11637,7 +11638,7 @@ In the Drydock app, add_reference_from_url puts pictures from links on planes, o
 
     add_or_change_reference { "id": "ref-1", "view": "left", "width_ft": 120 }
 
-view is front, back, left, right or top. Give the width at the size the ship will have, so all planes agree. The user may also draw over a picture in the app: list_sketches reads what they drew, and a drawn line says more than ten words.
+view is front, back, left, right, top or bottom (from below, nose up, so starboard is on the picture's left). Give the width at the size the ship will have, so all planes agree. Put each picture on its own side of the ship: front ahead of the bow (+y), back astern (−y), top above (+z), bottom below (−z), left to port (−x), right to starboard (+x). The user may also draw over a picture in the app: list_sketches reads what they drew, and a drawn line says more than ten words.
 
 ## Read them well
 - Measure before the first section: measure_reference gives a drawing's outline station by station and its edges to a tenth of a pixel, in feet once the picture has its size. Build from those numbers, not from what the eye makes of the picture.
@@ -11647,7 +11648,7 @@ view is front, back, left, right or top. Give the width at the size the ship wil
 - Photos of a studio model show its form and paint. Its lights were often added later: take those from frames of the film.
 - If there are no pictures, describe the big forms back to the user in words, build them as plain blocks, and let them point.
 
-For the score in the hull step, a drawing must be a PNG of one view, cropped to the ship, a solid dark shape on a light ground, about 1,000 pixels long or more, the top view with its nose up.
+For the score in the hull step, a drawing must be a PNG of one view, cropped to the ship, a solid dark shape on a light ground, about 1,000 pixels long or more, the top and bottom views with their nose up.
 
 ## Choose the size
 Published dimensions give proportions. The size is a choice, made for play. One factor for the whole ship; stretching one axis changes the shape.
@@ -11715,9 +11716,9 @@ Each line says what must be there together. Leave one out, and the rest is dead 
 
 ## A ship that fights
 What does it fight, and does it want to win, to escape, or to last until help comes?
-- Weapon bays: a fire control station for each, with its module and volume. They need sensors to lock on. More volume means more rounds at a time. Each station keeps the point its weapon fires from, so that point needs open space ahead of it.
+- Weapon bays: a fire control station for each, with its module and volume. They need sensors to lock on. More volume means more rounds at a time. Each station keeps the point its weapon fires from, which may lie anywhere, inside the hull too: its shots pass through your own ship, and the bay fires to every side.
 - Bay types: ballistic and launcher bays use ammunition. An energy bay draws on the capacitor for every shot. A deployment bay drops bombs.
-- Turrets: a module and a gunner with a troop berth, no volume. They follow a target, reach much less far than bays, and reach farther outside gravity. At most 30.
+- Turrets: a module and a gunner with a troop berth, no volume. They follow a target, reach much less far than bays, and reach farther outside gravity. Unlike a bay, a turret worked by crew holds fire while your own hull is in the way. At most 30.
 - Shields: a shield station with its module, and volume. Energy shields hold energy weapons better, kinetic shields hold solid hits better, a cloaking shield holds a little less of everything. They draw power all the time.
 - Armor volume makes the hull harder to hurt and multiplies its hits, and its mass with them.
 - Framework volume adds structural hits. It is also what is left when nothing else asks for the volume.
@@ -11812,11 +11813,11 @@ When a form and an anchor meet, one has to give. Show the user both, and let the
     does: 'Get the big forms of the hull right, each as a part of its own, before any detail.',
     route: 'native',
     routeWhy: "Drydock's hull tools build the shape in the design itself, where each change can be seen, measured and undone.",
-    tools: ['add_section_loft', 'add_part_of_type', 'render_view', 'keep_symmetric', 'keep_on_both_sides', 'copy_parts_to_point', 'duplicate_linked', 'name_part', 'compare_with_reference', 'set_design_properties'],
+    tools: ['add_section_loft', 'add_loft_by_corners', 'add_part_of_type', 'render_view', 'keep_symmetric', 'keep_on_both_sides', 'copy_parts_to_point', 'duplicate_linked', 'name_part', 'compare_with_reference', 'set_design_properties'],
     page: `
 ## Large to small
 A wrong form breaks the look of a ship; an outline a few inches off does not. So:
-1. Name the big forms with the user: body, wings, pods, neck, tower. Five to ten.
+1. Name the big forms with the user, in their words for this ship: the few masses that make its outline, and what stands out from them. Often five to ten; a simple ship has fewer.
 2. Make each as a part of its own, simple, at its true place and size.
 3. Look from the top, the side, the front and one angle from above. Correct the forms until these views agree.
 4. Only then cut, bevel and add (hull-detail).
@@ -11834,6 +11835,8 @@ Most bodies are a loft: outlines across the ship, one behind the other. For a bo
 - Put a section where the shape changes, and none where it runs straight.
 - A profile can also be a rounded rectangle, a smooth curve, half a shape to mirror, or plain points; tool_help has the rest.
 - Change a loft with the same call and "opts": { "replace": 1 }: it keeps its name, twin, smoothing and cuts.
+
+When a section must lean, a form must be hollow or have a pocket, or a corner needs a true radius, use add_loft_by_corners.
 
 A plain solid, such as a cylinder for a pipe, from its base:
 
@@ -11878,6 +11881,8 @@ A high outline score proves nothing about what lies inside the outline. Look at 
 
     render_view { "join": { "parts": [1, 2] } }
     render_view { "section": { "y": 0 } }
+
+A join is shown close, 20 ft high or so. For a wider look, say how high: "join": { "parts": [1, 2], "height_ft": 120 }.
 
 What the references don't show, ask the user; don't guess. highlight marks parts in a picture. In the app, view "window" shows what the user sees, get_selection what they picked.
 
@@ -11940,6 +11945,7 @@ Detail the hull skin directly instead of stacking separate lofts:
 - Split topology: loop_cut (quad ring), knife_cut (custom outline, project: true for 3D points), slice_part (plane trim or chine split).
 - Booleans and joins: cut_part (pocket, hole, subtract, intersect, union; union makes two parts one skin, and on a loft, form or body change_or_remove_cut takes it out again), fillet_parts (radius: "max" for largest fit), bridge_openings (tube between openings).
 - Edges, shells and smoothing: bevel_edges, subdivide_parts (weighted creases), extrude_edges (lip/flange), shell_part (wall thickness), add_plates (raised plates/blocks), conform_to_surface, make_canopy_window.
+- Edges beside a cut or a union: bevel_edges rounds them too. Where the faces there are too small to cut back, it goes over the surface instead. At an inner corner the two edges of one kind are rounded and the odd one stays crisp, and a round that ends partway narrows to a point over about twice its width. The note names every edge left crisp.
 - Turned shapes with a groove (nozzle, collar): a profile with the groove in it, revolved (add_part_of_type's shape "revolve", or api.revolve in a script).
 - Whole-part and element edits: deform_part (taper/twist/bend), array_part (line/radial), move_elements (with falloff for soft bulges), slide_elements (keeps flat sides flat), join_parts, separate_parts.
 
@@ -11957,7 +11963,7 @@ A refused edit changes nothing and says why (often the max width that fits); rea
 ## After each round
     find_shape_faults {}
 
-Look at each join the answer names before you call the hull clean (hull-form). Fix lit-from-behind, inconsistent-winding, or collapsed faces at once. Slivers and T-junctions cause streaks or cracks—usually from cuts just missing an edge; move cuts onto edges. Inspect from four views and close up; undo rather than patching a bad cut.
+Look at each join the answer names before you call the hull clean (hull-form). Fix lit-from-behind, inconsistent-winding, or collapsed faces at once. A ragged seam, thin wedges, flat bands on a round wall or a break in the light name the part and the place: look there in Preview. Slivers and T-junctions cause streaks or cracks—usually from cuts just missing an edge; move cuts onto edges. Inspect from four views and close up; undo rather than patching a bad cut.
 `,
     checks: [
       'find_shape_faults lists nothing that the user has not seen and accepted.',
@@ -13349,7 +13355,7 @@ Do you need more at all? More volume means more mass, so a slower ship, and a la
 
 What works, from the least change to the most:
 1. Close the body. Parts that should touch, touch. Openings that nobody sees are closed.
-2. Thicken wings, pods and necks a little where the look allows. Ask the user.
+2. Thicken the thin forms a little where the look allows. Ask the user.
 3. Make the whole ship larger. Before the interior is made this is easy (references-and-scale); afterwards it is not.
 
 Hull that cannot be seen, outside the visible shape, also counts, but it stops people and shots, and other players bump into nothing. Do that only when the user asks for it.
@@ -14073,6 +14079,26 @@ export const PROBLEM_IDS: Readonly<Record<string, ProblemIdInfo>> = freeze({
   },
   "void-shell-open": {
     source: "shape: a vertical line crossing a void's faces an odd number of times, three or more, which the straight-down parity test misreads (OpenShoresMain@5972fc2 src/lib/math/auscface.cpp:3995-4019; OpenShoresMain@5972fc2 src/lib/math/aupoint.h:1952-1961)",
+    severity: 'note',
+    blocksFinalize: false,
+  },
+  "ragged-seam": {
+    source: "shape: a crisp line whose points go to and fro about it in teeth of about one size (Drydock's test; the game source has none)",
+    severity: 'note',
+    blocksFinalize: false,
+  },
+  "thin-wedges": {
+    source: "shape: long narrow triangles side by side with a jump in the light over both of their long sides, in a part that is otherwise lit smooth (Drydock's test; the game source has none)",
+    severity: 'note',
+    blocksFinalize: false,
+  },
+  "flat-bands": {
+    source: "shape: rows of edges with a small bend that are lit flat, in a part that is otherwise lit smooth (Drydock's test; the game source has none)",
+    severity: 'note',
+    blocksFinalize: false,
+  },
+  "light-breaks": {
+    source: "shape: an edge with next to no bend whose stored normals differ by more than that, in a part that is otherwise lit smooth (Drydock's test; the game source has none)",
     severity: 'note',
     blocksFinalize: false,
   },

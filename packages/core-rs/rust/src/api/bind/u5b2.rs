@@ -217,6 +217,7 @@ pub fn fit_reference(a: &mut [Value]) -> Res<Value> {
             ("sizeCheck", or_null(f.size_check.as_ref(), check)),
             ("warnings", texts(&f.warnings)),
             ("off", all(&f.off, off)),
+            ("laid", or_null(f.laid.as_deref(), text)),
             ("overlay", bytes(&f.overlay)),
             ("description", text(&*f.description)),
         ])

@@ -43,6 +43,10 @@ describe('get_guide', () => {
     expect(guide).toBeDefined();
   });
 
+  it('the hull-form page names add_loft_by_corners', async () => {
+    expect((await guide.handler(session(), { id: 'hull-form' })).text).toContain('add_loft_by_corners');
+  });
+
   it('every tool a step names is in the registry', () => {
     const names = new Set(tools.map((t) => t.name));
     for (const s of GUIDE_STEPS) for (const t of s.tools) expect(names.has(t), `${s.id}: ${t}`).toBe(true);

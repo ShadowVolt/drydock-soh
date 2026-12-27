@@ -52,7 +52,8 @@ describe(`finalize_design${have ? '' : ' (skipped: Scout.SoH not found; set SOH_
     const r = await call(s, 'finalize_design');
     const out = join(root, 'Ship.final.SoH');
     expect(finalPathOf('Ship.SoH')).toBe('Ship.final.SoH');
-    expect(r.text).toMatch(/^Wrote Ship\.final\.SoH \([\d,]+ bytes\)\. The design itself is unchanged\./);
+    expect(r.text.startsWith(`Wrote ${out} (`)).toBe(true);
+    expect(r.text).toMatch(/\([\d,]+ bytes\)\. The design itself is unchanged\./);
     const final = api.loadDesign(new Uint8Array(readFileSync(out)));
     expect(api.checkDesign(final).finalizeBlocked).toBe(false);
     // The design's file, its unsaved state, and no companion beside the final copy.
@@ -147,6 +148,6 @@ describe(`final copies only from finalize_design${have ? '' : ' (skipped: Scout.
     expect(readFileSync(join(root, 'Ship.final.SoH'))).toEqual(readFileSync(SCOUT));
     // Under another name it saves, and that one finalizes.
     expect((await call(s, 'save_design', { path: 'Renamed.SoH' })).text).not.toMatch(/refused/i);
-    expect((await call(s, 'finalize_design')).text).toMatch(/^Wrote Renamed\.final\.SoH/);
+    expect((await call(s, 'finalize_design')).text).toContain(`Wrote ${join(root, 'Renamed.final.SoH')}`);
   }, T);
 });

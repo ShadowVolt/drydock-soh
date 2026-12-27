@@ -166,7 +166,8 @@ export function replaceGeometry(id: number, faces: readonly Face[], opts?: {
 /**
  * Edit smoothParts(ids, opts?): smooths the normals of parts `ids`, so round shapes read as round: corners shared by
  * neighbouring faces whose facings differ by `opts.creaseDeg` (40 degrees by default) or less get one averaged normal,
- * and sharper edges stay sharp. Every face of each part changes, or for a door, landing gear, lift or turret the faces
+ * and sharper edges stay sharp. With `opts.keepFlat`, where a flat field much larger than what it bends into shares a
+ * corner with the bend, the light there is the field's own, and the bend takes up the turn. Every face of each part changes, or for a door, landing gear, lift or turret the faces
  * of state `opts.state` (its current state by default). Each part is smoothed on its own; a single-quad part (a
  * screen, station or console) is flattened, as the game's Smooth does. Only normals change. Refused, naming the part,
  * for an id the design doesn't have, a part with no faces, a void or barrier (the game doesn't smooth those), or a
@@ -174,6 +175,7 @@ export function replaceGeometry(id: number, faces: readonly Face[], opts?: {
  */
 export function smoothParts(ids: readonly number[], opts?: {
     readonly creaseDeg?: number;
+    readonly keepFlat?: boolean;
     readonly state?: number;
 }): Edit {
   return edit('smoothParts', ids, opts);
@@ -1082,7 +1084,15 @@ export function subdivideParts(ids: readonly number[], opts?: SubdivideOptions):
  * off the rest of the design, or, of more than one named edge, how many of the first named (one that could add more than
  * four times that is refused before it is built, with the same edge count and the segments it counted with). The note
  * gives the edges bevelled, the profile,
- * width and segments, and the triangles added. Refused, changing nothing and naming the place, at an edge on an open
+ * width and segments, and the triangles added.
+ *
+ * Where that way is refused, it goes without the odd edge at each inner corner, and then over the surface, walking back
+ * from the edge on both sides as a fillet does, so that an edge beside a cut or a union can be rounded. An edge at an
+ * inner corner, with no room, or too short stays crisp, and a round that ends partway narrows to a point over about twice
+ * its width. The note says which way the bevel was made and names each edge left crisp. The call is refused only when
+ * nothing at all can be rounded.
+ *
+ * A way is refused, changing nothing and naming the place, at an edge on an open
  * rim or on faces bent less than 1 degree, at a corner of four or more bevelled edges or three and a plain one (with
  * an edge to leave out where the rest then builds), at an end where the faces past it leave no room for that flat face (10
  * degrees) or a face beside the edge turns inwards, at an edge of three faces or more on or beside the faces it changes

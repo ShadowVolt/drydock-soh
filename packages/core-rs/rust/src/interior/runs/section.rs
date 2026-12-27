@@ -131,7 +131,7 @@ fn as_form(run: &Run, shape: &RunShape) -> FormDrawing {
         radii: s.radii.iter().map(|r| r * run.height).collect(),
         extra: None,
     };
-    FormDrawing { axis: Axis::Y, frame: identity(), corners: shape.corners.clone(), half: shape.half, sections: shape.sections.iter().map(section).collect(), smooth: false, ends: FormEnds::None, holes: vec![], steps: vec![], extra: None }
+    FormDrawing { axis: Axis::Y, frame: identity(), corners: shape.corners.clone(), half: shape.half, sections: shape.sections.iter().map(section).collect(), smooth: false, ends: FormEnds::None, holes: vec![], steps: vec![], print: Default::default(), extra: None }
 }
 
 /// Refuses a section whose line crosses itself.

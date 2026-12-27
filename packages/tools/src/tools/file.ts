@@ -131,7 +131,7 @@ async function companionFile(s: Session, path: string): Promise<{ text: string |
 }
 
 const OPEN_FIELDS = {
-  path: { type: 'string', required: true, description: 'the .SoH file, relative to the project folder or absolute' },
+  path: { type: 'string', required: true, description: "the .SoH file: a full path, or relative to the design's folder (the project folder with no design file)" },
   discard_changes: DISCARD,
   put_notes_back: {
     type: 'boolean',
@@ -146,8 +146,10 @@ const openDesignTool: ToolDef = {
     "Drydock's names, rooms, textures and notes come out of the same file (for an older ship, out of the .drydock.json file beside it). When a save outside Drydock dropped them, the answer says so and from when Drydock's copy is. In a ship the user didn't build, odd or unused parts are often meant: read its description, and ask before you repair or delete them. Buildings are refused.",
   inputSchema: objectSchema(OPEN_FIELDS),
   async handler(s, input) {
-    const { path, discard_changes, put_notes_back } = readInput('open_design', OPEN_FIELDS, input);
+    const { path: given, discard_changes, put_notes_back } = readInput('open_design', OPEN_FIELDS, input);
     guardUnsaved(s, 'open_design', discard_changes);
+    // In full from here on: the design's folder, and so what a relative path means, changes with the open.
+    const path = s.files.locate ? await s.files.locate(given) : given;
     const bytes = await s.files.read(path);
     // The api's load refuses a building (and anything that isn't a design) before the session changes.
     const file = splitSoh(bytes);
@@ -348,7 +350,7 @@ function layerSaid(l: LayerStored): string[] {
 const SAVE_FIELDS = {
   path: {
     type: 'string',
-    description: "where to save, relative to the project folder or absolute; left out, the design's file",
+    description: "where to save: a full path, or relative to the design's folder (the project folder with no design file); left out, the design's file",
   },
   copy: { type: 'boolean', description: 'true for a copy at path: the design keeps its own file' },
   replace_changed: {
@@ -399,7 +401,8 @@ const saveDesignTool: ToolDef = {
     const { path, copy, replace_changed, without_notes } = readInput('save_design', SAVE_FIELDS, input);
     const doc = s.requireDoc('save_design');
     if (copy === true && path === undefined) throw new ToolRefused(COPY_NEEDS_PATH);
-    const target = path ?? s.path;
+    // In full, so it means the same file once the design has moved there.
+    const target = path === undefined ? s.path : (s.files.full?.(path) ?? path);
     if (target === null) throw new ToolRefused("save_design: this design hasn't been saved yet, so it needs a path to save to");
     // A final copy is written only by finalize_design, which runs every check Finalize does on it first: a plain save
     // could write one over its hull volume, with no offset and no check.

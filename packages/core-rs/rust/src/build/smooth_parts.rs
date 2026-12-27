@@ -49,7 +49,8 @@ named! {
 
 /// Smooths or flattens the normals of parts `ids`: every face of each part, or of a door's, landing gear's, lift's or
 /// turret's state `opts.state` (its current state by default). Smoothing is at `opts.creaseDeg`, SMOOTH_CREASE_DEG by
-/// default; a single-quad part is flattened. Flattening gives every triangle's corners that triangle's own normal. Refuses,
+/// default, with `opts.keepFlat` flat fields
+/// keeping their own light; a single-quad part is flattened. Flattening gives every triangle's corners that triangle's own normal. Refuses,
 /// changing nothing, an id the design doesn't have, a part with no faces, a void or barrier to be smoothed, and a state for
 /// a part without states. Parts whose normals come out the same are left as they are.
 #[derive(Clone)]
@@ -99,8 +100,8 @@ fn mesh_of(p: &Part, how: How, state: Option<StateId>) -> Result<(&Arc<Mesh>, Op
 }
 
 impl ShadeParts {
-    /// The crease angle and the state asked for. Null counts as left out, as JSON gives it.
-    fn read(&self) -> Result<(f64, Option<StateId>), SohError> {
+    /// The crease angle, whether flat fields stay flat, and the state asked for. Null counts as left out, as JSON gives it.
+    fn read(&self) -> Result<(f64, bool, Option<StateId>), SohError> {
         let given = |k: &str| self.opts.get(k).filter(|v| !matches!(v, Value::Null | Value::Undef));
         let crease = match given("creaseDeg") {
             None => SMOOTH_CREASE_DEG,
@@ -108,12 +109,18 @@ impl ShadeParts {
             Some(_) if self.how == How::Flatten => SMOOTH_CREASE_DEG,
             v => return Err(SohError::new(format!("can't smooth parts: the crease angle must be 0 to 180 degrees, got {}", js_text(v)))),
         };
+        let keep_flat = match given("keepFlat") {
+            None => false,
+            Some(Value::Bool(x)) => *x,
+            Some(_) if self.how == How::Flatten => false,
+            v => return Err(SohError::new(format!("can't smooth parts: keepFlat is true or false, got {}", js_text(v)))),
+        };
         let state = match given("state") {
             None => None,
             Some(Value::Num(x)) if x.trunc() == *x && (0.0..=255.0).contains(x) => Some(StateId(*x as u8)),
             v => return Err(SohError::new(format!("can't {} parts: a state is a whole number from 0 to 255, got {}", self.how.name(), js_text(v)))),
         };
-        Ok((crease, state))
+        Ok((crease, keep_flat, state))
     }
 }
 
@@ -129,7 +136,7 @@ impl Op for ShadeParts {
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
         let d = before.design();
         let how = self.how.name();
-        let (crease, state) = self.read()?;
+        let (crease, keep_flat, state) = self.read()?;
         let mut ids = JsSet::new();
         self.ids.iter().for_each(|id| {
             ids.add(*id);
@@ -141,7 +148,7 @@ impl Op for ShadeParts {
             // A single quad is flattened by Smooth, as the game does.
             let out = if self.how == How::Smooth && p.kind() != PartKind::Quad {
                 // A corner that isn't a finite position: say which part.
-                smooth_normals(mesh, &SmoothNormalsOpts { crease_deg: Some(crease), ..SmoothNormalsOpts::default() }).map_err(|e| SohError::new(format!("can't {how} {}: {}", describe_part(p), e.message)))?
+                smooth_normals(mesh, &SmoothNormalsOpts { crease_deg: Some(crease), keep_flat: Some(keep_flat), ..SmoothNormalsOpts::default() }).map_err(|e| SohError::new(format!("can't {how} {}: {}", describe_part(p), e.message)))?
             } else {
                 flat_normals(mesh)
             };

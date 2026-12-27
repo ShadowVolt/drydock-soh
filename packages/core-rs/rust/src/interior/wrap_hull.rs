@@ -454,6 +454,7 @@ fn build_wrap_form(tris: &[[Vec3; 3]], pad: f64, n_sections: usize) -> FormDrawi
         ends: FormEnds::Both,
         holes: vec![],
         steps: vec![],
+        print: Default::default(),
         extra: None,
     }
 }

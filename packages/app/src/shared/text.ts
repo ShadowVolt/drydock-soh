@@ -468,6 +468,14 @@ const CAUSE_WORDS: Readonly<Record<string, CauseWords>> = {
     'Two faces meeting at an edge face opposite ways, so some vanish from outside or show dark creases.',
     'Flip the backwards faces, then shade them anew under Mesh › Shading.',
   ),
+  'ragged-seam': cause(
+    'Ragged seam',
+    'The edge of a cut or a union runs in small teeth where it should be straight. You see it close up.',
+    'Make the cut or the union again, or merge the points that stand off the line into the next ones.',
+  ),
+  'thin-wedges': cause('Thin wedges', 'Long, narrow faces side by side catch the light as a fan of streaks.', 'Shade the part anew: Shade Smooth, under Mesh › Shading.'),
+  'flat-bands': cause('Flat bands on a round surface', 'A round wall shows flat stripes, while the rest of the part is smooth.', 'Pick the faces of that wall and use Shade Smooth, under Mesh › Shading.'),
+  'light-breaks': cause('Broken shading', 'A line shows in the light where the surface has no edge.', 'Shade the part anew: Shade Smooth, under Mesh › Shading.'),
 };
 
 /** The app's words, by place; TEXT below adds the keymap's. */
@@ -2479,7 +2487,7 @@ const BASE = {
     /** A jump left out parts outside local view (not framed either), and the key that ends local view. */
     outsideLocal: (n: number | string) => `${n} of the parts ${Number(n) === 1 ? 'is' : 'are'} outside local view. {key:view.localView} shows every part again.`,
     shapeNotes: 'Shape notes',
-    shapeNotesTip: 'Also check the shape: faces lit from behind, slivers, T-junctions and the triangle budget. Slower on big designs.',
+    shapeNotesTip: 'Also check the shape: faces lit from behind, slivers, T-junctions, ragged seams, broken shading and the triangle budget. Slower on big designs.',
     notChecked: 'Not checked',
     isNew: 'new',
     blocksFinalize: 'Blocks finalize',
@@ -3061,7 +3069,7 @@ const BASE = {
         takeOutStep: 'Remove Cut',
         /** One that no longer meets the body. It stays in the list and comes back when it does again. */
         noFit: 'Not touching',
-        noFitTip: 'Move the body or the cut back and it is made again.',
+        noFitTip: 'Change the part or the cut back and it is made again.',
         changed: 'Another program changed this part since it was shaped here.',
         keep: 'Keep Current Shape',
         keepTip: 'Goes on from the part as it is now, with straight edges.',
@@ -3264,8 +3272,8 @@ const BASE = {
     addTip: 'Choose a PNG, JPEG or WebP image. A copy goes in the references folder beside the design.',
     addOn: 'View',
     none: 'No images yet.',
-    /** The five views a new picture can go on, and a plane turned off them. */
-    views: { front: 'Front', back: 'Back', left: 'Left', right: 'Right', top: 'Top' },
+    /** The six views a new picture can go on, and a plane turned off them. */
+    views: { front: 'Front', back: 'Back', left: 'Left', right: 'Right', top: 'Top', bottom: 'Bottom' },
     chosen: 'Custom',
     viewLabel: 'View',
     opacity: 'Opacity',
@@ -6054,6 +6062,7 @@ const BASE = {
       'deleteElements.id': 'Part',
       'decimateParts.ids': 'Parts',
       'smoothParts.ids': 'Parts',
+      'smoothParts.opts.keepFlat': 'Keep flat faces',
       'filletParts.a': 'First part',
       'filletParts.b': 'Second part',
       'cutPart.opts.mergeFlat.maxDeg': 'Angle',

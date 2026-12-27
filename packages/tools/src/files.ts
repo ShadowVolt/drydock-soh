@@ -4,7 +4,7 @@
 // the conversation (spec 2026-12-02-claude-tools-v2-design.md §3, "File access").
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { link, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { companionPathOf } from '@drydock-soh/core/api';
 import { replaceWhole, storeLayers, type LayersStored, type LayerWrite, type StoreLayersOptions } from './layer-files';
 
@@ -18,6 +18,8 @@ export interface FileAccess {
   read(path: string, o?: { readonly maxBytes?: number }): Promise<Uint8Array>;
   /** The full path `read` reads `path` at, by the same rule; rejects where the path is refused or, with two folders to look in, neither has it. Left out, a host's paths are its own. */
   locate?(path: string): Promise<string>;
+  /** The full path a relative `path` stands for, as `write` takes it: the text alone, with no permission judged. Refused where there is no folder to take it from. Left out, a host's paths are its own. */
+  full?(path: string): string;
   /**
    * Writes the file, making its folder if needed. Rejects when the path is not one this access allows. With `o.whole`,
    * through a temporary file renamed over it, so the file is the old one or the new one and never part of either.
@@ -163,7 +165,9 @@ export const deviceName = (part: string): boolean =>
   /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$/i.test((part.split(/[.:]/)[0] ?? '').replace(/ +$/, ''));
 
 /**
- * File access inside `root` (a folder that must exist): a relative path is taken from the root, and a path is allowed
+ * File access inside `root` (a folder that must exist): a relative path is taken from the open design's folder (`beside`)
+ * when that lies in the root, else from the root; one that already starts with the design folder's path from the root
+ * is taken from the root, so the folder isn't doubled. A path is allowed
  * when it is in the root's subtree, or is one of the files given to allow(), both judged by where it leads once every
  * link (symbolic link or junction) on the way is followed. So `..`, an absolute path elsewhere and a link out of the
  * root are refused with a message that names the root (and, when the host gives `outsideHint`, how the user can allow a file). A path through a link whose target is missing is refused too,
@@ -181,8 +185,8 @@ export const deviceName = (part: string): boolean =>
  * in the root, and the tools give the model no way to. A symbolic link already in the root that points at a network
  * path is followed when a path through it is checked.
  *
- * With `beside` (the open design's folder), a relative path that names no file in the root is read there instead, when
- * the path it makes is allowed by the rule above: nothing more can be reached. Writing keeps to the root.
+ * A file to read that isn't where the rule puts it is looked for in the root, and then beside a design that is outside
+ * the root, each only when the path it makes is allowed by the rule above: nothing more can be reached.
  *
  * With `root` null (a host window with no project folder) only the files given to allow() pass, a relative path is
  * refused since there is no folder to take it from, and no refusal names a folder: each ends with `outsideHint`.
@@ -211,21 +215,44 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
   const allowedText = new Set<string>();
   const allowedReal = new Set<string>();
 
-  const pathArg = (p: unknown, what: string): string => {
-    if (typeof p !== 'string' || p === '') throw new FileRefused(`${what} needs a file path (a non-empty string)`);
-    if (rootPath === null) {
-      if (!isAbsolute(p)) throw new FileRefused(`${p} is a relative path, and no project folder is open to take it from.${hint}`);
-      return resolve(p);
-    }
-    return resolve(rootPath, p);
-  };
-
   /** Whether `p` is `folder` or in its subtree, on the text alone (relative() ignores case on Windows). */
   const within = (folder: string | null, p: string): boolean => {
     if (folder === null) return false;
     const rel = relative(folder, p);
     return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`));
   };
+  /**
+   * The open design's folder when it is in the root, by its text and by where it leads, with its path from the root;
+   * else null. Only a folder whose text is in the root is looked up on the disk.
+   */
+  const designPlace = (): { folder: string; fromRoot: string } | null => {
+    const beside = options.beside?.() ?? null;
+    if (rootPath === null || beside === null) return null;
+    const folder = resolve(rootPath, beside);
+    const under = within(rootPath, folder) ? rootPath : within(rootReal, folder) ? rootReal! : null;
+    if (under === null) return null;
+    try {
+      if (!within(rootReal, realpathSync.native(folder))) return null;
+    } catch {
+      // No such folder yet, or it can't be looked up: its text says where it is, and check() judges the path.
+    }
+    return { folder, fromRoot: relative(under, folder) };
+  };
+
+  const pathArg = (p: unknown, what: string): string => {
+    if (typeof p !== 'string' || p === '') throw new FileRefused(`${what} needs a file path (a non-empty string)`);
+    if (rootPath === null) {
+      if (!isAbsolute(p)) throw new FileRefused(`${p} is a relative path, and no project folder is open to take it from.${hint}`);
+      return resolve(p);
+    }
+    if (isAbsolute(p)) return resolve(p);
+    const design = designPlace();
+    if (design === null) return resolve(rootPath, p);
+    const written = key(normalize(p)), own = key(design.fromRoot);
+    const fromRoot = own === '' || written === own || written.startsWith(own + sep);
+    return resolve(fromRoot ? rootPath : design.folder, p);
+  };
+
   /** How a message names `abs`: from the root when it is inside, else as the caller wrote it. */
   const shown = (abs: string, given: string): string =>
     rootPath !== null && within(rootPath, abs) && relative(rootPath, abs) !== '' ? relative(rootPath, abs) : given;
@@ -349,34 +376,45 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
   /** Whether nothing is at `abs`; any other trouble with it is for the read to say. */
   const nothingAt = (abs: string): Promise<boolean> => stat(abs).then(() => false, missing);
 
-  /** The path `path` is read at: its own, or for a relative one with no file there, the one beside the open design. */
+  /**
+   * The path `path` is read at: where the rule puts it, or for a relative one with no file there, in the root, and then
+   * beside the open design (which the rule has passed over when the design is outside the root).
+   */
   const locate = async (path: string): Promise<string> => {
-    let abs: string | null = null, refused: unknown;
+    const found: string[] = [];
+    let refused: unknown;
     try {
-      abs = check(path, 'reading', 'read');
-      if (!(await nothingAt(abs))) return abs;
+      found.push(check(path, 'reading', 'read'));
+      if (!(await nothingAt(found[0]!))) return found[0]!;
     } catch (e) {
       refused = e;
     }
     const folder = options.beside?.() ?? null;
-    let other: string | null = null;
-    if (folder !== null && typeof path === 'string' && path !== '' && !isAbsolute(path)) {
-      try {
-        other = check(resolve(folder, path), 'reading', 'read');
-      } catch {
-        // Not a place that may be read, so it isn't looked at.
+    if (typeof path === 'string' && path !== '' && !isAbsolute(path)) {
+      for (const from of [rootPath, folder]) {
+        if (from === null) continue;
+        try {
+          const other = check(resolve(rootPath ?? '.', from, path), 'reading', 'read');
+          if (found.some((f) => key(f) === key(other))) continue;
+          if (!(await nothingAt(other))) return other;
+          found.push(other);
+        } catch {
+          // Not a place that may be read, so it isn't looked at.
+        }
       }
     }
-    if (other !== null && (abs === null || key(other) !== key(abs))) {
-      if (!(await nothingAt(other))) return other;
-      if (abs !== null) throw new FileRefused(`there is no file ${path} in the project folder ${rootPath} or in the open design's folder ${folder}`, { missing: true });
+    if (refused !== undefined) throw refused;
+    if (found.length > 1) {
+      const project = `in the project folder ${rootPath}`, design = `in the open design's folder ${resolve(rootPath ?? '.', folder!)}`;
+      const places = designPlace() === null ? [project, design] : [design, project];
+      throw new FileRefused(`there is no file ${path} ${places.join(' or ')}`, { missing: true });
     }
-    if (abs === null) throw refused;
-    return abs;
+    return found[0]!;
   };
 
   return {
     locate,
+    full: (path) => pathArg(path, 'naming'),
     async read(path, o) {
       const abs = await locate(path);
       const max = o?.maxBytes;

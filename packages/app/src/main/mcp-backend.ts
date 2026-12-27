@@ -216,12 +216,12 @@ export function appToolHost(o: AppToolHostOptions): ToolHost {
     return tab;
   };
 
-  /** Where a relative path to open leads: in the project folder, else beside the open design. A place outside is refused by its full path. */
+  /** Where a relative path to open leads: by the rule's locate. A place outside is refused by its full path. */
   const beside = async (wf: WindowFiles, p: string): Promise<string> => {
     try {
       return await wf.files.locate!(p);
     } catch (e) {
-      if (wf.base !== null && !(e instanceof FileRefused && e.missing)) wf.files.check(resolve(wf.base, p));
+      if (wf.base !== null && !(e instanceof FileRefused && e.missing)) wf.files.check(wf.files.full!(p));
       throw e;
     }
   };
@@ -231,7 +231,7 @@ export function appToolHost(o: AppToolHostOptions): ToolHost {
     if (typeof p !== 'string' || p.trim() === '') throw new ToolRefused(`${tool} needs a file path (a non-empty string).`);
     const wf = rule();
     // With no project folder the rule itself refuses a relative path, naming no folder.
-    const abs = reads && !isAbsolute(p) ? await beside(wf, p) : wf.base === null ? (wf.files.check(p), resolve(p)) : resolve(wf.base, p);
+    const abs = isAbsolute(p) ? resolve(p) : reads ? await beside(wf, p) : wf.base === null ? (wf.files.check(p), resolve(p)) : wf.files.full!(p);
     wf.files.check(abs);
     wf.allow(abs);
     return abs;

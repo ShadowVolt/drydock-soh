@@ -10,24 +10,27 @@ import { checkSize } from './cameras';
 
 export const JOIN_SCHEMA: JsonSchema = {
   type: 'object',
-  properties: { parts: { type: 'array', items: { type: 'integer' }, minItems: 2, maxItems: 2 }, at: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 } },
+  properties: { parts: { type: 'array', items: { type: 'integer' }, minItems: 2, maxItems: 2 }, at: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 }, height_ft: { type: 'number' } },
   required: ['parts'],
   additionalProperties: false,
 };
 
-export interface JoinArgs { readonly a: number; readonly b: number; readonly at: Vec3 | null }
+export interface JoinArgs { readonly a: number; readonly b: number; readonly at: Vec3 | null; readonly heightFt: number | null }
 
 export function joinArgs(given: Record<string, unknown>): JoinArgs {
-  const { parts, at, ...rest } = given;
+  const { parts, at, height_ft: high, ...rest } = given;
   const extra = Object.keys(rest)[0];
-  if (extra !== undefined) throw new ToolRefused(`render_view: join has no field "${extra}"; its fields are parts, at`);
+  if (extra !== undefined) throw new ToolRefused(`render_view: join has no field "${extra}"; its fields are parts, at, height_ft`);
   if (!Array.isArray(parts) || parts.length !== 2 || !parts.every((x) => Number.isInteger(x)) || parts[0] === parts[1]) throw new ToolRefused('render_view: join parts must be the ids of two parts, like [12, 14]');
   if (at !== undefined && at !== null && !(Array.isArray(at) && at.length === 3 && at.every((x) => typeof x === 'number' && Number.isFinite(x)))) throw new ToolRefused('render_view: join at must be three numbers, [x, y, z] in feet');
-  return { a: parts[0] as number, b: parts[1] as number, at: (at as Vec3 | undefined | null) ?? null };
+  if (high !== undefined && high !== null && !(typeof high === 'number' && high >= 1 && high <= MAX_HIGH_FT)) throw new ToolRefused(`render_view: join height_ft must be from 1 to ${MAX_HIGH_FT}, how many feet high each picture is`);
+  return { a: parts[0] as number, b: parts[1] as number, at: (at as Vec3 | undefined | null) ?? null, heightFt: (high as number | undefined | null) ?? null };
 }
 
 /** A strip half a foot wide is at least 4 pixels: a picture shows no more feet than its size in pixels over this. */
 const MIN_PX_PER_FT = 8;
+/** The tallest picture that may be asked for by height_ft, which is taken as given, however few pixels a foot gets. */
+const MAX_HIGH_FT = 5000;
 /** A place shown this far from the one asked for is said to be another. */
 const MOVED_FT = 0.5;
 
@@ -38,7 +41,7 @@ function sideText(d: Vec3): string {
 }
 
 /**
- * The pictures: questions.joinPlace says where and from which sides; each is a render without perspective, `showFt` high, with colorParts [a, b] and the look `opts` has ('form' when
+ * The pictures: questions.joinPlace says where and from which sides; each is a render without perspective, `height_ft` high or else `showFt`, with colorParts [a, b] and the look `opts` has ('form' when
  * the call named none), and lines over faces that lie in one plane; questions.sideBySide puts two together. The text says the place, and how far it is from the one asked for; the sides, the
  * colors, and the faults of these two parts, in the words of `check`. Where the join check can't look at a part, or left pairs unlooked at, that is said, and never that nothing is wrong.
  */
@@ -48,7 +51,7 @@ export async function joinView(s: Session, join: JoinArgs, opts: RenderOptions):
   checkSize(opts.size);
   const names = pair.companion.names;
   const place = questions.joinPlace(pair, join.a, join.b, join.at);
-  const high = Math.min(place.showFt, size / MIN_PX_PER_FT);
+  const high = join.heightFt ?? Math.min(place.showFt, size / MIN_PX_PER_FT);
   const d = committedDesign(pair.design as never, pair.companion as never);
   const shots = place.from.map((from) => {
     const view: CustomView = {

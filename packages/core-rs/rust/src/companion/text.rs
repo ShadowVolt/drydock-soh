@@ -22,7 +22,7 @@ const MAX_DEPTH: usize = 64;
 
 const DOORS: [(&str, DoorsAre); 3] = [("closed", DoorsAre::Closed), ("open", DoorsAre::Open), ("stored", DoorsAre::Stored)];
 const GEAR: [(&str, GearIs); 3] = [("retracted", GearIs::Retracted), ("extended", GearIs::Extended), ("stored", GearIs::Stored)];
-const VIEWS: [(&str, FitView); 5] = [("front", FitView::Front), ("back", FitView::Back), ("left", FitView::Left), ("right", FitView::Right), ("top", FitView::Top)];
+const VIEWS: [(&str, FitView); 6] = [("front", FitView::Front), ("back", FitView::Back), ("left", FitView::Left), ("right", FitView::Right), ("top", FitView::Top), ("bottom", FitView::Bottom)];
 const AXES: [(&str, Axis); 3] = [("x", Axis::X), ("y", Axis::Y), ("z", Axis::Z)];
 const KEEPS: [(&str, bool); 2] = [("positive", true), ("negative", false)];
 const REFERENCE_KEYS: [&str; 11] = ["id", "file", "view", "origin", "u", "v", "widthFt", "heightFt", "opacity", "locked", "shown"];
@@ -56,6 +56,7 @@ pub(super) fn axis_frame(view: FitView) -> (Vec3, Vec3) {
         FitView::Left => ([0.0, -1.0, 0.0], [0.0, 0.0, 1.0]),
         FitView::Right => ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
         FitView::Top => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        FitView::Bottom => ([-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
     }
 }
 
@@ -69,7 +70,7 @@ pub(super) fn read_plane(v: &Value) -> Result<ReferencePlane, String> {
     };
     let view = match o.get("view") {
         Some(Value::Null) => None,
-        v => Some(one_of(v, &VIEWS).ok_or("its view must be one of front, back, left, right, top, or null")?),
+        v => Some(one_of(v, &VIEWS).ok_or("its view must be one of front, back, left, right, top, bottom, or null")?),
     };
     let origin = nums::<3>(o.get("origin")).ok_or("its origin must be a point [x, y, z] in feet")?;
     // JSON keeps doubles exactly, so this only allows hand edits' rounding.

@@ -2992,7 +2992,8 @@ export function settingSpecs(part: Part): readonly SettingSpec[] {
  * checkDesign(design, options?): every ship check the designer ports (the game's Finalize checks, then the designer's
  * collision and pathing diagnostics), with the problems each found and their repairs. The compressed-size estimate
  * uses the game's own zlib (1.3.2) at level 6. `{ shapeNotes: true }` adds the shape notes (faces lit from behind, collapsed and
- * sliver faces, T-junctions, void shells the inside test misreads, the triangle budget); they are off by default.
+ * sliver faces, T-junctions, void shells the inside test misreads, ragged seams, thin wedges, flat bands, breaks in the
+ * light, the triangle budget); they are off by default.
  * `{ exactCompressed: false }` is for the edit path: a design whose v2 payload passes the compressed-size bound gets the
  * quick level-3 figure, marked `compressed.exact` false, in place of the level-19 one (seconds on a large payload).
  * SohError for any other option. Never throws on a well-formed design. The result is cached per design and must not
@@ -4221,8 +4222,8 @@ export function memoryBreakdown(d: Design, opts?: {
 
 /**
  * shapeNotes(design): the shape notes alone, as checkDesign(design, { shapeNotes: true }) adds them: faces lit from
- * behind, collapsed and sliver faces, T-junctions, void shells the inside test misreads, and the triangle budget. All
- * are designer notes that don't block Finalize.
+ * behind, collapsed and sliver faces, T-junctions, void shells the inside test misreads, ragged seams, thin wedges,
+ * flat bands, breaks in the light, and the triangle budget. All are designer notes that don't block Finalize.
  */
 export function shapeNotes(d: Design): Problem[] {
   return ask('shapeNotes', [d]);
@@ -4231,7 +4232,8 @@ export function shapeNotes(d: Design): Problem[] {
 /**
  * referenceFrame(view): the right (u) and up (v) of a picture put on the axis view `view`, facing the camera the
  * renderer uses for that view, so the side a fit scores and the side the view draws agree. left: u [0, -1, 0]; right:
- * [0, 1, 0]; front: [-1, 0, 0]; back: [1, 0, 0] (v [0, 0, 1] for these four); top: u [1, 0, 0], v [0, 1, 0].
+ * [0, 1, 0]; front: [-1, 0, 0]; back: [1, 0, 0] (v [0, 0, 1] for these four); top: u [1, 0, 0]; bottom:
+ * [-1, 0, 0] (v [0, 1, 0] for these two).
  */
 export function referenceFrame(view: ReferenceView): {
     readonly u: Vec3;
