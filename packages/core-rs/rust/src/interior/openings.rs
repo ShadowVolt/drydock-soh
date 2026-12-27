@@ -52,7 +52,7 @@ pub const ROUND_OPENING_FT: f64 = 0.05;
 /// A corner of an opening this near a wall's end goes to it, so no strip a few thousandths wide is left (build/doors.rs SNAP_FT).
 const TO_EDGE_FT: f64 = 0.05;
 /// A face turned further from the opening's axis than this share isn't cut (build/windows.rs FACING).
-const FACING: f64 = 0.2;
+pub(super) const FACING: f64 = 0.2;
 /// A point this near an outline is on it: the plan's grid, on a face as slanted as FACING lets it be.
 const ON_RIM_FT: f64 = 0.004;
 

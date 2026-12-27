@@ -17,7 +17,7 @@ use super::follow::{after_transform, wall_notes};
 use super::given::Outline;
 use super::links::{cant_cut, change_made, gap_words, heal_cuts, room_name, rooms_of, LinkPatch, SetRoomLink};
 use super::make::{remake, Remake};
-use super::openings::{cut_part_faces, facets, healed, on_rim, straight_corners, Opening, ROUND_OPENING_FT};
+use super::openings::{cut_part_faces, facets, healed, on_rim, straight_corners, Opening, FACING, ROUND_OPENING_FT};
 use super::outer::outer_set;
 use super::shape::straight_outline;
 use super::work::Work;
@@ -71,7 +71,15 @@ impl Flat {
 
     /// The same, whichever way the triangle faces when `n` is None.
     fn holds_facing(&self, p: &Vec3, n: Option<&Vec3>) -> bool {
-        if (0..3).any(|k| p[k] < self.lo[k] - NEAR_FT || p[k] > self.hi[k] + NEAR_FT) {
+        self.holds_seen(p, n, None)
+    }
+
+    /// The same for a corner of a hole's rim, with the hole's axis. The rim stands on the plan's grid (plan.rs), seen along that axis: on a face that slants
+    /// away from it, a step of the grid is longer, and so the corner may lie farther beside the face it was cut from.
+    fn holds_seen(&self, p: &Vec3, n: Option<&Vec3>, axis: Option<&Vec3>) -> bool {
+        let slack = |across: f64| NEAR_FT / across.clamp(FACING, 1.0);
+        let most = axis.map_or(NEAR_FT, |_| slack(0.0));
+        if (0..3).any(|k| p[k] < self.lo[k] - most || p[k] > self.hi[k] + most) {
             return false;
         }
         self.tris.iter().any(|(t, m)| {
@@ -82,16 +90,18 @@ impl Flat {
                 let e = sub(&t[(i + 1) % 3], &t[i]);
                 dot(&cross(&e, &sub(p, &t[i])), &round) / length(&e).max(1e-9)
             };
-            n.is_none_or(|n| dot(m, n) > 0.999) && dot(&sub(p, &t[0]), m).abs() < NEAR_FT && (0..3).all(|i| beside(i) > -NEAR_FT)
+            let off = axis.map_or(NEAR_FT, |a| slack(dot(m, a).abs()));
+            n.is_none_or(|n| dot(m, n) > 0.999) && dot(&sub(p, &t[0]), m).abs() < NEAR_FT && (0..3).all(|i| beside(i) > -off)
         })
     }
 
-    /// Whether a triangle is a piece of it. Corner by corner: a piece may lie across the line between two of the face's own triangles.
-    fn has(&self, t: &[Vec3; 3]) -> bool {
+    /// Whether a triangle is a piece of it. Corner by corner: a piece may lie across the line between two of the face's own triangles. With a hole's
+    /// axis, the corners `at_rim` tells may lie as far off as its rim can.
+    fn has(&self, t: &[Vec3; 3], axis: Option<&Vec3>, at_rim: &dyn Fn(&Vec3) -> bool) -> bool {
         // A sliver a grid step wide says nothing of the way it faces.
         let long = (0..3).map(|i| length(&sub(&t[(i + 1) % 3], &t[i]))).fold(0.0, f64::max);
         let n = (area(t) > 5.0 * NEAR_FT * long).then(|| tri_normal(t));
-        t.iter().all(|p| self.holds_facing(p, n.as_ref()))
+        t.iter().all(|p| self.holds_facing(p, n.as_ref()) || axis.is_some() && self.holds_seen(p, n.as_ref(), axis) && at_rim(p))
     }
 }
 
@@ -108,15 +118,18 @@ fn tris(m: &Mesh, f: u32) -> impl Iterator<Item = [Vec3; 3]> + '_ {
     m.shape.pos.view().tris_of(m.tris(f)).map(|t| t.map(|p| *p))
 }
 
-/// Which faces of a mesh are pieces of each of some others. A face is one's alone.
-fn pieces(m: &Mesh, of: &[Flat]) -> Vec<Vec<u32>> {
+/// Which faces of a mesh are pieces of each of some others that a hole with this rim went through. A face is one's alone.
+fn pieces(m: &Mesh, of: &[Flat], inv: &Mat4, rim: &[Vec2]) -> Vec<Vec<u32>> {
+    let axis = [inv[8], inv[9], inv[10]];
+    let at_rim = |p: &Vec3| { let q = apply_point(inv, p); on_rim(rim, &[q[0], q[1]]) };
     let mut out = vec![vec![]; of.len()];
     for f in 0..m.faces() {
         // One with no triangle is no piece of anything.
         if m.tris(f).is_empty() {
             continue;
         }
-        if let Some(i) = of.iter().position(|w| tris(m, f).all(|t| w.has(&t))) {
+        let one = |axis: Option<&Vec3>| of.iter().position(|w| tris(m, f).all(|t| w.has(&t, axis, &at_rim)));
+        if let Some(i) = one(None).or_else(|| one(Some(&axis))) {
             out[i].push(f);
         }
     }
@@ -281,7 +294,7 @@ pub(super) fn cut_hole(m: &Arc<Mesh>, part: PartId, o: &Opening, range: &Vec2) -
         });
     }
     let flats: Vec<Flat> = whole.iter().map(|w| Flat::new(&w.corners.iter().map(|p| apply_point(&o.at, p)).collect::<Vec<_>>())).collect();
-    for (w, mine) in whole.iter_mut().zip(pieces(&faces, &flats)) {
+    for (w, mine) in whole.iter_mut().zip(pieces(&faces, &flats, &inv, &rim)) {
         w.left = area_of(&faces, &mine);
     }
     let mut cut = CutMade { part, at: o.at, rim: straight_corners(&rim), range: *range, lined, whole, more: None };
@@ -309,7 +322,7 @@ pub(super) fn closed(m: &Arc<Mesh>, cut: &CutMade) -> Result<Option<Arc<Mesh>>, 
         cut.lined && tris(m, f).all(|t| steep(&t) && t.iter().all(on))
     };
     let flats: Vec<Flat> = cut.whole.iter().map(|w| Flat::new(&w.corners.iter().map(|p| apply_point(&cut.at, p)).collect::<Vec<_>>())).collect();
-    let mine = pieces(m, &flats);
+    let mine = pieces(m, &flats, &inv, &rim);
     for (w, l) in cut.whole.iter().zip(&mine) {
         let as_left = (area_of(m, l) - w.left).abs() <= 1e-6 * w.left.max(1.0);
         if !as_left || l.windows(2).any(|f| m.attr(f[0]) != m.attr(f[1])) || (l.is_empty() && w.looks.is_none()) {
@@ -377,7 +390,7 @@ fn as_it_looked(m: &Mesh, pieces: &[u32], w: &Whole, x: &Looks, at: &Mat4) -> bo
         .collect();
     pieces.iter().flat_map(|f| m.corners(*f)).all(|c| {
         let c = corner_of(m, c);
-        tris.iter().filter(|(_, flat)| flat.holds_facing(&c.pos, None)).any(|(k, _)| {
+        tris.iter().filter(|(_, flat)| flat.holds_seen(&c.pos, None, Some(&[at[2], at[6], at[10]]))).any(|(k, _)| {
             let was = field_corner(k, &c.pos);
             let near = |a: f64, b: f64| (a - b).abs() <= SAME * b.abs().max(1.0);
             (0..2).all(|i| near(c.uv[i], was.uv[i])) && (0..3).all(|i| near(c.normal[i], was.normal[i])) && k.iter().any(|k| k.extra == c.extra)

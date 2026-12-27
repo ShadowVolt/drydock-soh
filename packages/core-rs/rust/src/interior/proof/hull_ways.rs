@@ -7,6 +7,7 @@ use super::hands::{ask, by, key};
 use super::joints::standing;
 use super::kit::{door, edit_on, gaps, links, room, rooms};
 use super::{after, bytes, edits_of, empty_ship};
+use crate::build::hull::kernel::signed_volume;
 use crate::companion::{LinkEnd, OwnedJob, RoomRecord, Space};
 use crate::format::parts::PartId;
 use crate::geometry::movement::height_above_floor;
@@ -187,24 +188,71 @@ fn a_hallway_out_of_any_wall_can_be_walked() {
     }
 }
 
-/// A long round hull that tapers to both ends.
-fn spindle() -> String {
-    const ROUND: usize = 32;
-    const LONG: usize = 41;
+/// A hull round the ship's length: rings of so many corners, each at a place along it with its radius.
+fn round_hull(rings: &[[f64; 2]], round: usize) -> String {
+    let long = rings.len();
     let (mut at, mut faces) = (vec![], vec![]);
-    for i in 0..LONG {
-        let u = -1.0 + i as f64 / 20.0;
-        let r = (13.0 * (1.0 - pow(u.abs(), 1.6))).max(0.05);
-        at.extend((0..ROUND).map(|k| std::f64::consts::TAU * k as f64 / ROUND as f64).map(|a| [r * cos(a), 90.0 * u, r * sin(a)]));
+    for [y, r] in rings {
+        at.extend((0..round).map(|k| std::f64::consts::TAU * k as f64 / round as f64).map(|a| [r * cos(a), *y, r * sin(a)]));
     }
-    at.extend([[0.0, -90.0, 0.0], [0.0, 90.0, 0.0]]);
-    for k in 0..ROUND {
-        let id = |i: usize, k: usize| i * ROUND + k % ROUND;
-        faces.push(vec![LONG * ROUND, id(0, k), id(0, k + 1)]);
-        faces.push(vec![LONG * ROUND + 1, id(LONG - 1, k + 1), id(LONG - 1, k)]);
-        faces.extend((0..LONG - 1).map(|i| vec![id(i, k), id(i + 1, k), id(i + 1, k + 1), id(i, k + 1)]));
+    at.extend([[0.0, rings[0][0], 0.0], [0.0, rings[long - 1][0], 0.0]]);
+    for k in 0..round {
+        let id = |i: usize, k: usize| i * round + k % round;
+        faces.push(vec![long * round, id(0, k), id(0, k + 1)]);
+        faces.push(vec![long * round + 1, id(long - 1, k + 1), id(long - 1, k)]);
+        faces.extend((0..long - 1).map(|i| vec![id(i, k), id(i + 1, k), id(i + 1, k + 1), id(i, k + 1)]));
     }
     format!(r#"{{"shape":"mesh","args":[{at:?},{faces:?}]}}"#)
+}
+
+/// A long round hull that tapers to both ends.
+fn spindle() -> String {
+    round_hull(&(0..41).map(|i| -1.0 + f64::from(i) / 20.0).map(|u: f64| [90.0 * u, (13.0 * (1.0 - pow(u.abs(), 1.6))).max(0.05)]).collect::<Vec<_>>(), 32)
+}
+
+/// A pipe 28 ft thick with half a ball at both ends.
+fn pill() -> String {
+    let end: Vec<[f64; 2]> = (0..12).map(|i| std::f64::consts::FRAC_PI_2 * (f64::from(i) + 0.5) / 12.0).map(|a| [31.0 + 14.0 * sin(a), 14.0 * cos(a)]).collect();
+    round_hull(&end.iter().rev().map(|[y, r]| [-y, *r]).chain(end.iter().copied()).collect::<Vec<_>>(), 36)
+}
+
+/// Thick at both ends and narrow between them.
+fn waist() -> String {
+    let r = |u: f64| 7.0 + 15.0 * pow(sin(std::f64::consts::PI * (u.abs() * 1.15).min(1.0)), 2.0) * if u.abs() < 0.95 { 1.0 } else { 0.6 };
+    round_hull(&(0..41).map(|i| -1.0 + f64::from(i) / 20.0).map(|u: f64| [60.0 * u, r(u)]).collect::<Vec<_>>(), 36)
+}
+
+/// The hull part as it is, holes and all.
+fn hull_of(x: &Ship) -> Arc<Mesh> {
+    x.s().design().parts.held(HULL).unwrap().meshes().next().unwrap().clone()
+}
+
+/// Where the hole's side crosses a face that slants far away from it, its corner there lay a little beside that face, and the hull stayed open for good.
+#[test]
+fn a_hole_in_a_round_hull_closes_again() {
+    let end = |x: f64, z: f64| ([x, -42.7, z], [0.0, -1.0, 0.0]);
+    let side = ([-4.523062814723989, 55.281207203865044, 3.452553497511067], [-0.9788128936203161, 0.2047567319592294, 0.0]);
+    for (shape, kind, (at, out), w, h) in [
+        (pill(), "opening", end(-5.0, 5.8), 4.0, 7.0),
+        (pill(), "opening", end(-5.0, 5.5), 4.0, 7.0),
+        (pill(), "opening", end(-4.9, 5.8), 4.0, 7.0),
+        (waist(), "window", side, 3.250729560852051, 3.772416114807129),
+    ] {
+        let what = format!("a {kind} at {at:?}");
+        let mut x = Ship::new(&shape, false);
+        let was = hull_of(&x);
+        assert!(open_edges(&was).is_empty(), "{what}");
+        x.go(&format!(r#"{{"op":"addRoomLink","args":[{{"kind":"{kind}","from":"$Big","to":"outside","at":{:?},"outline":{}}}]}}"#, door(at, scale(&out, -1.0), [0.0, 0.0, 1.0]), standing(w, h)));
+        assert_eq!(gaps(x.s()), [None], "{what}");
+        assert!(!open_edges(&hull_of(&x)).is_empty(), "{what}: no hole");
+        // What the room is made from: with an open edge in it, the room stops following.
+        assert_eq!(open_edges(&whole_of(x.s(), HULL).unwrap().unwrap()).len(), 0, "{what}: the hull isn't closed but for its hole");
+        x.go(r##"{"op":"removeRoomLink","args":["#0"]}"##);
+        let now = hull_of(&x);
+        assert_eq!(open_edges(&now).len(), 0, "{what}: the hull stays open");
+        assert_eq!((now.faces(), now.corners_len()), (was.faces(), was.corners_len()), "{what}: the hull isn't as it was");
+        assert!((signed_volume(&now) / signed_volume(&was) - 1.0).abs() < 1e-9, "{what}: the hull has another volume");
+    }
 }
 
 /// Before a wall at a slant, high over the room's floor: the way goes as far in at every height up its sides, so there is floor under people until they are in the room.
