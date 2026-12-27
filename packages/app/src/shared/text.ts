@@ -3067,9 +3067,9 @@ const BASE = {
         cantOpen: 'Made with plain faces, so it can only be taken out.',
         takeOut: 'Remove Cut',
         takeOutStep: 'Remove Cut',
-        /** One that no longer meets the body. It stays in the list and comes back when it does again. */
-        noFit: 'Not touching',
-        noFitTip: 'Change the part or the cut back and it is made again.',
+        /** One that can't be made in the part as it is now: it misses the part, or would break through it. It stays in the list and is made again as soon as it can be. */
+        notMade: 'Not made',
+        notMadeTip: 'Change the part or the cut back and it is made again.',
         changed: 'Another program changed this part since it was shaped here.',
         keep: 'Keep Current Shape',
         keepTip: 'Goes on from the part as it is now, with straight edges.',
