@@ -226,7 +226,7 @@ impl Op for SetForm {
         let changed = by_hand || to != old;
         let copy = copy_across(before.companion(), part);
         let Some(on) = self.opts.both_sides.filter(|on| *on != copy.is_some()) else {
-            return if changed { remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, all_fit: false, notes: vec![], tell: 0..0 }) } else { Ok(Made::unchanged(before)) };
+            return if changed { remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, all_fit: false, notes: vec![], tell: 0..usize::MAX }) } else { Ok(Made::unchanged(before)) };
         };
         // Its own edits, one after the other, each with all that follows it.
         if on && has_holes(before, part) {
@@ -387,7 +387,7 @@ fn remade<'a>(before: &'a State, part: PartId, x: Change) -> Result<Made<'a>, So
         let drawn = ways.moves(&[&was.mesh.faces]);
         let played = played(State::new(design, s.companion().clone()), part, whole, &drawn, [&x.old, &x.to])?;
         if x.all_fit && !played.notes.is_empty() {
-            return Err(SohError::new(played.notes.join(" ")));
+            return Err(SohError::new(played.refused.join(" ")));
         }
         motions.extend(played.motions);
         let mut told = left_out(told, part, played.notes);

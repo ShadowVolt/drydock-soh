@@ -28,7 +28,6 @@ export function joinArgs(given: Record<string, unknown>): JoinArgs {
 
 /** A strip half a foot wide is at least 4 pixels: a picture shows no more feet than its size in pixels over this. */
 const MIN_PX_PER_FT = 8;
-/** The sizes a render takes, in pixels. */
 /** A place shown this far from the one asked for is said to be another. */
 const MOVED_FT = 0.5;
 
