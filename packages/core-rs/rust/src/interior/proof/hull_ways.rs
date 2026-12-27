@@ -14,6 +14,7 @@ use crate::geometry::state::flight_state;
 use crate::geometry::voids::{is_inside_faces, open_edges};
 use crate::geometry::walls::{skin_distance, skin_of_faces, skin_winding};
 use crate::interior::checks::interior_problems;
+use crate::interior::costs::HULL_INSET_FT;
 use crate::interior::cuts::whole_of;
 use crate::interior::given::RoomRef;
 use crate::interior::hands::grab::room_grab;
@@ -33,6 +34,8 @@ const BOX: &str = r#"{"shape":"box","args":[[-20,-40,-12],[20,40,12]]}"#;
 const WEDGE: &str = r#"{"shape":"mesh","args":[[[-30,-45,-12],[30,-45,-12],[16,50,-8],[-16,50,-8],[-18,-45,14],[18,-45,14],[8,40,8],[-8,40,8]],[[3,2,1,0],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]]]}"#;
 const DOWN: &str = r#"{"mode":"on","down":{"kind":"flat","dir":[0,0,-1]},"middle":"nobody","pieces":null}"#;
 const HULL: PartId = PartId(1);
+/// So far behind a hull's wall somebody is in the room on the level: a round wall leans, and its space ends a few feet farther in than people stay from it.
+const INTO_FT: f64 = HULL_INSET_FT + 8.0;
 
 struct Ship {
     doc: DesignDocument,
@@ -41,10 +44,15 @@ struct Ship {
 impl Ship {
     /// A hull part of a shape, all of its inside the room Big.
     fn new(shape: &str, gravity: bool) -> Ship {
+        Ship::apart(shape, gravity, HULL_INSET_FT)
+    }
+
+    /// The same with people so many feet from the hull.
+    fn apart(shape: &str, gravity: bool, inset_ft: f64) -> Ship {
         let s = after(&empty_ship().unwrap(), edits_of(&format!(r#"[{{"op":"addPartOfType","args":["Hull",{{"faces":{{"shapes":[{shape}]}}}}]}}]"#))).unwrap();
         let mut x = Ship { doc: DesignDocument::new(s.design().clone(), Some(s.companion().clone())).unwrap() };
         let more = if gravity { format!(r#","gravity":[{DOWN}]"#) } else { String::new() };
-        x.go(&format!(r#"{{"op":"makeRoom","args":[{{"inside":{HULL}}},{{"name":"Big"{more}}}]}}"#));
+        x.go(&format!(r#"{{"op":"makeRoom","args":[{{"inside":{HULL},"insetFt":{inset_ft}}},{{"name":"Big"{more}}}]}}"#));
         x
     }
 
@@ -91,7 +99,7 @@ impl Ship {
         r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| self.s().design().parts.held(p.part?)).flat_map(|p| p.meshes()).cloned().collect()
     }
 
-    /// From near the hallway's far end along its middle to 6 ft into the room and back, at the height of somebody's middle, whatever the order of the parts in the file.
+    /// From near the hallway's far end along its middle to INTO_FT into the room and back, at the height of somebody's middle, whatever the order of the parts in the file.
     #[track_caller]
     fn walks_in(&self, what: &str) {
         assert_eq!(gaps(self.s()), [None], "{what}");
@@ -118,7 +126,7 @@ impl Ship {
         let round = |l: &[Arc<Mesh>]| box_of(l.iter().flat_map(|m| m.shape.pos.view().iter())).unwrap();
         let (space, part) = (round(&self.walked()), round(&[whole]));
         for k in 0..3 {
-            assert!(space.min[k] - part.min[k] < 8.0 && part.max[k] - space.max[k] < 8.0, "{what}: the room ends at {:?} to {:?}, its part at {:?} to {:?}", space.min, space.max, part.min, part.max);
+            assert!(space.min[k] - part.min[k] < INTO_FT && part.max[k] - space.max[k] < INTO_FT, "{what}: the room ends at {:?} to {:?}, its part at {:?} to {:?}", space.min, space.max, part.min, part.max);
         }
         let said: Vec<String> = interior_problems(self.s().design(), self.s().companion()).unwrap().into_iter().map(|p| p.title.to_string()).filter(|t| t.contains("follow")).collect();
         assert_eq!(said, Vec::<String>::new(), "{what}");
@@ -137,7 +145,7 @@ fn middle_line(r: &RoomRecord) -> Vec<Vec3> {
     let mut l: Vec<Vec3> = std::iter::once(run.start).chain(run.legs.iter().map(|x| x.to)).map(|p| apply_point(&r.frame, &[p[0], p[1], p[2] + 3.1])).rev().collect();
     l[0] = lerp(&l[0], &l[1], 0.15);
     let (a, b) = (l[l.len() - 2], l[l.len() - 1]);
-    l.push(add_scaled(&b, &sub(&b, &a), 6.0 / distance(&a, &b)));
+    l.push(add_scaled(&b, &sub(&b, &a), INTO_FT / distance(&a, &b)));
     l
 }
 
@@ -210,15 +218,15 @@ fn a_way_before_a_slanting_wall_is_as_deep_at_every_height() {
     }
 }
 
-/// Where the game lets people through the hull beside a hole, the room holds them at its edge with a barrier 12 ft high; under a mouth over the floor it ends there, and whoever comes by the hallway
-/// gets in.
+/// With people half as far from the hull as they are by themselves, the game lets them through it beside a hole. There the room holds them at its edge with a barrier 12 ft high; under a mouth over the
+/// floor it ends there, and whoever comes by the hallway gets in.
 #[test]
 fn a_hallway_that_begins_over_the_floor() {
     let mut barriers = 0;
     for gravity in [false, true] {
         for z in [-7.0, -6.5, -5.0, -3.0] {
             for ft in [14.0, 18.0, 22.0, 24.0, 30.0] {
-                let mut x = Ship::new(BOX, gravity);
+                let mut x = Ship::apart(BOX, gravity, HULL_INSET_FT / 2.0);
                 x.pull_by([20.0, 0.0, z], ft).unwrap();
                 let what = format!("{ft} ft at {z}, gravity {gravity}");
                 x.walks_in(&what);

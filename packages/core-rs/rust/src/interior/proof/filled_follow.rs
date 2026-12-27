@@ -119,7 +119,10 @@ impl Ship {
     #[track_caller]
     fn fills(&self, name: &str, hull: PartId) {
         let r = room(self.s(), name);
-        assert!(matches!(walked_space(&r), Some(Space::Filled { of, .. }) if of[..] == [hull]), "{name} is made from {:?}", r.walked);
+        let inset = match walked_space(&r) {
+            Some(Space::Filled { of, inset_ft }) if of[..] == [hull] => *inset_ft,
+            _ => panic!("{name} is made from {:?}", r.walked),
+        };
         assert!(!matches!(&r.seen, Space::Hull { ids, .. } if ids[..] != [hull]));
         let whole = whole_of(self.s(), hull).unwrap().unwrap();
         let skin = skin_of_faces(&whole).unwrap();
@@ -133,7 +136,7 @@ impl Ship {
         let round = |l: Vec<Arc<Mesh>>| box_of(&l.iter().flat_map(|m| m.shape.pos.view().iter()).map(|p| apply_point(&to, p)).collect::<Vec<Vec3>>()).unwrap();
         let (space, part) = (round(self.walked(name)), round(vec![whole]));
         for k in 0..3 {
-            assert!(space.min[k] - part.min[k] < 1.6 && part.max[k] - space.max[k] < 1.6, "{name} ends at {:?} to {:?}, part {hull} at {:?} to {:?}", space.min, space.max, part.min, part.max);
+            assert!(space.min[k] - part.min[k] < inset + 0.4 && part.max[k] - space.max[k] < inset + 0.4, "{name} ends at {:?} to {:?}, part {hull} at {:?} to {:?}", space.min, space.max, part.min, part.max);
         }
     }
 
