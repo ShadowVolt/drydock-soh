@@ -12834,11 +12834,7 @@ Two rooms that touch let nobody through until they are joined. join_rooms cuts t
     join_rooms { "from": "Room A", "to": "Room B", "by": "door" }
     join_rooms { "from": "Room A", "to": "Room C", "by": "corridor" }
 
-To space without a door:
-
-    join_rooms { "from": "Bay", "to": "outside", "by": "opening", "at": [0, 0, -40], "width": 55, "height": 120 }
-
-at may lie in a wall, on a floor or on a ceiling (in says which, where a wall is near), and shape gives any outline, seen from above in a floor or a ceiling. The bay keeps its air: the game lets air out only through open hull doors. Its rim is open: with hold true an unseen barrier 6 ft high stands round a rim in a floor, or across the foot of an opening in a wall, so nobody steps off. The game moves a ship by its pivot alone, so a ship comes up through the middle, goes over the barrier, aside and down.
+To space without a door, as an open bay has: interior-bays.
 
 - by is "door", "opening", "window" or "corridor". to may be "outside". No tool puts in a door that was not asked for: a corridor opens into its rooms, and set_room_joint with door true or false puts a door into an opening or takes it out. So ask the user where they want doors.
 - To the outside, outer gives the shape the opening has at the hull. The shaft between the two is made again when the hull is reshaped.
@@ -12937,6 +12933,13 @@ at is the middle of the sill, facing points into the ship, and the outline stand
 4. Try the craft again, now with the door.
 
 Tell the user how it is flown: the pilot presses Door Remote before flying in. It works the nearest such door, within 1500 ft of the ship, and a second press shuts it. The door does not open by itself for a ship. A raised shield throws back a craft that comes in fast.
+
+## A bay without a door
+join_rooms opens a bay to space:
+
+    join_rooms { "from": "Bay", "to": "outside", "by": "opening", "at": [0, 0, -40], "width": 55, "height": 120 }
+
+at may lie in a wall, on a floor or on a ceiling (in says which, where a wall is near), and shape gives any outline, seen from above in a floor or a ceiling. The bay keeps its air: the game lets air out only through open hull doors. Its rim is open: with hold true an unseen barrier 6 ft high stands round a rim in a floor, or across the foot of an opening in a wall, so nobody steps off. The game moves a ship by its pivot alone, so a ship comes up through the middle, goes over the barrier, aside and down.
 
 ## Vehicles
 - parking holds one vehicle of the spot's kind. The game takes a vehicle to the nearest spot of its kind within 7 m (23 ft), if its middle is from 0 to 3.5 m over the spot. So put spots near where vehicles come to a stop. A room has to be over each spot.
@@ -13089,6 +13092,8 @@ Ask what the ship should do with nobody but the user aboard, then give it the st
 - Somebody besides the pilot should see the time to arrival: a command station does it, or a Mission Status screen.
 
 list_crew_roles names the station that a missing job needs.
+
+A fire control station or console fires from its own middle unless set_firing_point moves that (interior-bays).
 
 ## Put one in
 Model the desk and seat first (interior-contents), then the station on it:
