@@ -29,6 +29,7 @@ use crate::build::shapes::reverse_facing;
 use crate::companion::{Companion, RoomRecord, RoomsEntry, Space, Text};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
+use crate::format::parts::PartId;
 use crate::geometry::rasterise::{mesh_tris, tri_normal};
 use crate::mesh::{Mesh, MeshBuilder};
 use crate::model::edit::{Cx, Made, Op, State};
