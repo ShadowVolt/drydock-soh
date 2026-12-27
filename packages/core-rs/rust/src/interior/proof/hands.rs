@@ -460,7 +460,7 @@ fn means_says_what_pull_does() {
     let floor = held(&s, "Hall", "p1.floor", None, false);
     let rows = [
         (&wall, by(&wall, 5.0, 0.0), As::Bay, "Pull Bay"), (&wall, by(&wall, 12.0, 0.0), As::Hallway, "Pull Hallway"), (&wall, by(&wall, -5.0, 0.0), As::Ledge, "Pull Ledge"),
-        (&low, by(&low, -5.0, 0.0), As::Platform, "Pull Platform"), (&whole, by(&whole, 5.0, 0.0), As::Wall, "Move Wall"), (&foot, by(&foot, 0.0, 2.0), As::Slope, "Slope Floor"), (&foot, by(&foot, 2.0, 0.0), As::Wall, "Move Wall"),
+        (&low, by(&low, -5.0, 0.0), As::Raised, "Pull Raised Floor"), (&whole, by(&whole, 5.0, 0.0), As::Wall, "Move Wall"), (&foot, by(&foot, 0.0, 2.0), As::Slope, "Slope Floor"), (&foot, by(&foot, 2.0, 0.0), As::Wall, "Move Wall"),
         (&head, by(&head, 0.0, 2.0), As::Height, "Change Height"), (&edge, by(&edge, 2.0, 0.0), As::Ledge, "Pull Ledge"), (&edge, by(&edge, 0.0, -2.0), As::Stairs, "Pull Stairs"),
         (&floor, PullTo { by: Some([5.0, 0.0, 0.0]), ..PullTo::default() }, As::Move, "Move Room"),
     ];
@@ -487,7 +487,7 @@ fn ys(p: &Piece) -> [f64; 2] {
 }
 
 #[test]
-fn a_platform() {
+fn a_raised_floor() {
     for frame in frames() {
         for high in [12.0, 20.0] {
             let s = hall([40.0, 30.0, high], &frame);
@@ -495,8 +495,8 @@ fn a_platform() {
             let to = by(&g, -6.0, 0.0);
             let means = pull_means(s.design(), s.companion(), &g, &to).unwrap();
             // A low ledge is the user's to want: players come in all sizes (players.rs).
-            assert_eq!((means.what, means.others, means.feet), (As::Platform, vec![As::Ledge], 6.0));
-            assert_eq!(crate::model::edit::Op::label(&PullRoom { grab: g.clone(), to: to.clone() }), "Pull Platform");
+            assert_eq!((means.what, means.others, means.feet), (As::Raised, vec![As::Ledge], 6.0));
+            assert_eq!(crate::model::edit::Op::label(&PullRoom { grab: g.clone(), to: to.clone() }), "Pull Raised Floor");
             let now = pulled(&s, &g, &to);
             let l = pieces(&room(&now, "Hall"));
             assert_eq!(l.iter().map(level).collect::<Vec<_>>(), [[0.0, high], [3.0, high]]);
@@ -526,7 +526,7 @@ fn a_platform() {
 }
 
 #[test]
-fn a_platform_from_wall_to_wall() {
+fn a_raised_floor_from_wall_to_wall() {
     for frame in frames() {
         let s = hall([40.0, 30.0, 12.0], &frame);
         let g = taken(&s, "p1.1", [-15.0, 15.0], 3.0);
@@ -553,7 +553,7 @@ fn opening(s: &State, frame: &Mat4) -> [f64; 2] {
 }
 
 #[test]
-fn a_platform_keeps_the_room_behind_it() {
+fn a_raised_floor_keeps_the_room_behind_it() {
     for frame in frames() {
         let there = |p: Vec3| multiply(&frame, &at(p));
         let place = multiply(&frame, &super::kit::door([0.0, -15.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]));
@@ -577,7 +577,7 @@ fn a_platform_keeps_the_room_behind_it() {
 }
 
 #[test]
-fn a_hallway_climbs_to_a_platform() {
+fn a_hallway_climbs_to_a_raised_floor() {
     for frame in frames() {
         let s = hall([40.0, 30.0, 14.0], &frame);
         let wall = held(&s, "Hall", "p1.0", Some([-4.0, 4.0]), false);
@@ -623,7 +623,7 @@ fn what_stands_on_a_floor_goes_with_it() {
         assert!(same(&box_in(&down, hangs, &frame), &lamp));
         let g = held(&down, "Hall", "p1.2/floor", None, false);
         assert!(same(&box_in(&pulled(&down, &g, &by(&g, 0.0, 5.0)), stands, &frame), &was));
-        // And up onto a platform.
+        // And up onto a raised floor.
         let g = taken(&s, "p1.1", [-18.0, 18.0], 3.0);
         let up = box_in(&pulled(&s, &g, &by(&g, -12.0, 0.0)), stands, &frame);
         assert!((up.min[2] - 3.0).abs() < 0.01 && (up.min[1] - was.min[1]).abs() < 0.01, "{up:?}");
@@ -745,7 +745,7 @@ fn across_the_middle_it_goes_once() {
         assert!(near(level(&pieces(&room(&high, "Hall"))[0])[1], 12.2));
         let front = pull("p1.0", [7.0, -15.0, 6.0], true, [0.0, -1.0, 0.0], 0.2);
         assert!(near(ys(&pieces(&room(&front, "Hall"))[0])[0], -15.2));
-        // Two bays in the one wall across the middle, and two platforms.
+        // Two bays in the one wall across the middle, and two raised floors.
         let two = |g: Grab, to: PullTo| pieces(&room(&pulled(&s, &g, &PullTo { twin: Some(true), ..to }), "Hall"));
         let g = held(&s, "Hall", "p1.0", Some([6.0, 12.0]), false);
         assert_eq!(two(g.clone(), by(&g, 5.0, 0.0)).len(), 3);

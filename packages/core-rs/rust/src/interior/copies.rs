@@ -155,6 +155,8 @@ impl Source {
             let r = w.room(k)?;
             let of_hull = match &r.seen {
                 Space::Hull { .. } => true,
+                // Its own lining may be all that one sees of it.
+                _ if super::extent::is_filled(&r) => true,
                 Space::Parts(l) | Space::Fit { of: l, .. } => l.iter().any(|id| w.design().parts.held(*id).is_some_and(|p| p.ty == HULL)),
                 _ => false,
             };

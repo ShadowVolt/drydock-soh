@@ -176,7 +176,7 @@ pub(super) fn carry(w: &mut Work, moves: &[(Text, Mat4)], apart: Apart) -> Resul
     for (k, _) in moves {
         let r = w.room(k)?;
         stay.extend(left_in(w.design(), w.companion(), k)?);
-        if matches!(r.seen, Space::Hull { .. }) {
+        if matches!(r.seen, Space::Hull { .. }) || super::extent::is_filled(&r) {
             return refuse(format!("{} can't move: its walls are the hull's own inside, which would stay behind. Move the hull parts with the Model tools, or reshape the room first", r.name));
         }
     }
@@ -479,7 +479,7 @@ pub(super) fn with_sides(r: &RoomRecord, sides: &[(&Text, f64)]) -> Result<(Spac
             Space::Run(_) => return refuse(format!("{} is a hallway: change its path or its width instead", r.name)),
             // Its areas move by body_room.rs `pull_body`.
             Space::Body(_) => return refuse(format!("{} is shaped by its points, edges and faces, so there is no side to move. Pull its faces instead", r.name)),
-            Space::Parts(_) | Space::Fit { .. } | Space::Hull { .. } => return refuse(format!("the walls of {} are a model, not drawn, so there is no side to move. Edit the model, or scale the room", r.name)),
+            Space::Parts(_) | Space::Fit { .. } | Space::Hull { .. } | Space::Filled { .. } => return refuse(format!("the walls of {} are a model, not drawn, so there is no side to move. Edit the model, or scale the room", r.name)),
         };
         outs.push((which, out));
     }
@@ -643,7 +643,7 @@ impl Op for ScaleRoom {
             return refuse(format!("people walk in {}, so what stands in it keeps its size: only a look-only room is scaled with its contents", r.name));
         }
         match r.seen {
-            Space::Hull { .. } => return refuse(format!("the walls of {} are the hull's own inside; scale the hull with the Model tools", r.name)),
+            _ if matches!(r.seen, Space::Hull { .. }) || super::extent::is_filled(&r) => return refuse(format!("the walls of {} are the hull's own inside; scale the hull with the Model tools", r.name)),
             Space::Run(_) => return refuse(format!("{} is a hallway: change its path, its width or its height instead", r.name)),
             _ => {}
         }

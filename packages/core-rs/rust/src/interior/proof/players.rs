@@ -12,7 +12,7 @@ use crate::model::edit::{Command, Cx, Done, Edit, State};
 use std::sync::Arc;
 
 fn set(s: &State, eye_ft: Option<f64>, largest_eye_ft: Option<f64>) -> Result<Done, String> {
-    Command::one(Edit::internal(Arc::new(SetPlayers { sizes: PlayerSizes { eye_ft, largest_eye_ft } }))).run(s, &mut Cx::default()).map_err(|e| e.message)
+    Command::one(Edit::internal(Arc::new(SetPlayers { sizes: PlayerSizes { eye_ft, largest_eye_ft, largest_middle_ft: None } }))).run(s, &mut Cx::default()).map_err(|e| e.message)
 }
 
 #[test]
@@ -44,7 +44,7 @@ fn what_is_low_is_made_and_said() {
     let s = space(&[made("box", "Cabin", [40.0, 40.0, 8.0], &UPRIGHT)]);
     let g = held(&s, "Cabin", "p1.1", Some([-4.0, 4.0]), false);
     let at = crate::interior::hands::Grab { at: [g.at[0], g.at[1], 4.0], ..g };
-    // 4 ft of room over a platform: nobody of a human's size stands up there, and it is theirs to want.
+    // 4 ft of room over a raised floor: nobody of a human's size stands up there, and it is theirs to want.
     let done = Command::one(Edit::internal(Arc::new(crate::interior::hands::PullRoom { grab: at.clone(), to: by(&at, -6.0, 0.0) }))).run(&s, &mut Cx::default()).unwrap();
     assert!(done.told.notes.iter().any(|n| n.contains("headroom")), "{:?}", done.told.notes);
     // For players who are half as tall it is high enough, and nothing is said.

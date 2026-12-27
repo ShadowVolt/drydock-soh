@@ -6,7 +6,7 @@
 
 use super::grab::{room_grab, room_named, thing, Room};
 use super::{pieces, As, Grab, GrabAsk, Held, PullMeans, PullTo, WalkedCost, Which};
-use crate::companion::{Companion, GravityArea, Piece, RoomRecord, Run, Space, Text, Walked};
+use crate::companion::{Companion, Corner, GravityArea, Piece, RoomRecord, Run, Space, Text, Walked};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::interior::corridors::DrawnCorridor;
@@ -38,7 +38,7 @@ pub(super) enum Do {
     Nothing,
     /// Another shape for one of a room's spaces. `gravity` is in the frame the room has now.
     Space { room: Option<Text>, which: Which, space: Space, frame: Option<Mat4>, gravity: Option<Vec<GravityArea>> },
-    /// The seen space with a level floor that went up or down, or got another edge: a platform. The openings that stand on it go with it.
+    /// The seen space with a level floor that went up or down, or got another edge: a raised floor. The openings that stand on it go with it.
     Floors(Vec<Piece>),
     /// One round room round an axis, walked on its wall.
     Drum(Vec<Piece>),
@@ -59,6 +59,9 @@ pub(super) enum Do {
     Room(Mat4),
     Joint { link: Text, patch: Box<LinkPatch> },
     Stairs { from: Vec3, to: Vec3, width: f64 },
+    /// A platform in the room `host`. `frame` leads to the ship, with its origin on the platform's floor and +z up there; `joint` opens onto the platform from then on.
+    #[allow(dead_code)]
+    Platform { host: Text, frame: Mat4, outline: Vec<Corner>, joint: Option<Text> },
     Many(Vec<Do>),
 }
 
@@ -209,7 +212,7 @@ fn made_there(d: &Arc<Design>, c: &Arc<Companion>, grab: &Grab, to: &PullTo) -> 
         Held::Wall | Held::Stretch if !grab.whole || !matches!(to.what, None | Some(As::Wall)) => {
             let what = to.what.unwrap_or(if far < 0.0 { pulled_in(grab, pieces::ledge_clear(c)) } else if far > wide { As::Hallway } else { As::Bay });
             match what {
-                As::Ledge | As::Platform => {
+                As::Ledge | As::Raised => {
                     // The nearest open edge to where the wall was taken to.
                     let to_room = invert_affine(&room.r.frame)?;
                     let want = apply_point(&to_room, &add_scaled(&grab.at, &grab.out, far));
@@ -249,7 +252,7 @@ fn made_there(d: &Arc<Design>, c: &Arc<Companion>, grab: &Grab, to: &PullTo) -> 
 /// What a stretch of wall that is pulled in becomes: by how high over its foot it was taken.
 fn pulled_in(grab: &Grab, clear: f64) -> As {
     let foot = grab.lines.first().filter(|l| l.len() >= 2).map(|l| mid(&l[0], &l[l.len() - 1]));
-    if foot.is_some_and(|p| dot(&sub(&grab.at, &p), &grab.up) < clear - 1e-6) { As::Platform } else { As::Ledge }
+    if foot.is_some_and(|p| dot(&sub(&grab.at, &p), &grab.up) < clear - 1e-6) { As::Raised } else { As::Ledge }
 }
 
 /// What a thing is pulled into when nobody says otherwise, as far as that hangs on what is held and which way it goes.
@@ -282,6 +285,7 @@ pub(super) fn label(grab: &Grab, to: &PullTo) -> &'static str {
         As::Hallway => "Pull Hallway",
         As::Room => "Pull Room",
         As::Ledge => "Pull Ledge",
+        As::Raised => "Pull Raised Floor",
         As::Platform => "Pull Platform",
         As::Wall => "Move Wall",
         As::Slope => "Slope Floor",

@@ -42,7 +42,7 @@ export function unlinkRooms(rooms: readonly RoomRef[]): Edit {
 }
 
 const HELD: readonly Held[] = ['wall', 'floor', 'ceiling', 'end', 'edge', 'break', 'post', 'rim', 'sill', 'middle', 'stretch'];
-const AS: readonly As[] = ['bay', 'hallway', 'room', 'ledge', 'platform', 'wall', 'slope', 'stairs', 'tiers', 'balcony', 'height', 'opening', 'move', 'longer', 'bend', 'twist', 'closed'];
+const AS: readonly As[] = ['bay', 'hallway', 'room', 'ledge', 'raised', 'platform', 'wall', 'slope', 'stairs', 'tiers', 'balcony', 'height', 'opening', 'move', 'longer', 'bend', 'twist', 'closed'];
 
 const object = (properties: Readonly<Record<string, S>>, description: string, optional: readonly string[] = []): S => ({
   type: 'object', properties, required: Object.keys(properties).filter((k) => !optional.includes(k)), additionalProperties: false, description,

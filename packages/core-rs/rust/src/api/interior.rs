@@ -11,12 +11,13 @@ use super::plain::{self, must_be};
 use super::plain_companion::{companion, Js};
 use super::plain_in::{at, design_of, field, mesh, Res};
 use super::plain_out::{plain, plain_names, Plain};
+use crate::build::firing_point;
 use crate::checks::causes;
 use crate::companion::{Companion, FitOptions, GearIs, Gap, Piece, RoomBox, RoomSurfaces, Run, Text};
 use crate::format::design::Design;
 use crate::format::parts::PartId;
 use crate::format::view::{num, object, or_null, text};
-use crate::interior::{aboard, arrange, bays, checks, contents, corridors, dim_fixes, edges, entrances, fit, floors, follow, load, openings, part_places, paths, place, read, room_cost, room_light, routes, save_room, saved_rooms, solids, surfaces, twins, uses, void_rules, work};
+use crate::interior::{aboard, arrange, bays, checks, contents, corridors, dim_fixes, edges, entrances, extent, fit, floors, follow, load, openings, part_places, paths, place, platforms, read, room_cost, room_light, routes, save_room, saved_rooms, solids, surfaces, twins, uses, void_rules, work};
 use crate::interior::given::{Outline, RoomRef};
 use crate::js::json::Map;
 use crate::model::args::{read_field, FromValue};
@@ -122,7 +123,10 @@ plain_names!(
     routes::GameTakes, arrange::Base, saved_rooms::Own
 );
 plain! {
-    read::RoomRow { key, parts, name, kind, floor_ft, maybe_corridor }
+    read::RoomRow { key, parts, name, kind, floor_ft, maybe_corridor, platform, within }
+    extent::FilledAs { way, farthest_ft }
+    platforms::PlatformHeight { ft, shown }
+    firing_point::FiringPoint { at, at_station, part, lost }
     read::Leak { at, width_ft }
     read::Proposal { pieces, frame, leaks }
     edges::RoomEdge { key, holds, a, b, by }
@@ -211,6 +215,24 @@ pub fn not_recovered(a: Vec<Value>) -> Res<Value> {
 pub fn room_edges(a: Vec<Value>) -> Res<Value> {
     let (d, c, key) = of_room(&a, "roomEdges")?;
     Ok(edges::room_edges(&d, &c, &key)?.out())
+}
+/// How the space of a room from a hull part was worked out, or null for any other room.
+pub fn room_space(a: Vec<Value>) -> Res<Value> {
+    let (d, c, key) = of_room(&a, "roomSpace")?;
+    Ok(or_null(extent::filled_as(&d, &c, &key)?, |x| x.out()))
+}
+pub fn platform_height(a: Vec<Value>) -> Res<Value> {
+    let (d, c, key) = of_room(&a, "platformHeight")?;
+    Ok(platforms::platform_height(&d, &c, &key)?.out())
+}
+pub fn whole_floor(a: Vec<Value>) -> Res<Value> {
+    let (d, c, key) = of_room(&a, "wholeFloor")?;
+    Ok(or_null(platforms::whole_floor(&d, &c, &key, &Vec3::from_value(at(&a, 3), "wholeFloor: at")?)?, |l| l.out()))
+}
+/// Where a fire control station or console fires from.
+pub fn firing_point_of(a: Vec<Value>) -> Res<Value> {
+    let (d, c) = two(&a)?;
+    Ok(firing_point::firing_point(&d, &c, part_id(&a, 2, "firingPoint: station")?)?.out())
 }
 pub fn void_troubles(a: Vec<Value>) -> Res<Value> {
     let (d, c) = two(&a)?;

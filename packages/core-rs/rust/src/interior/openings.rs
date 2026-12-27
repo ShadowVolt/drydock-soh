@@ -420,7 +420,7 @@ pub(super) fn skin_of(w: &Work, r: &RoomRecord) -> Result<Skin, SohError> {
         Space::Run(run) => return super::runs::run_surfaces(run, &all).map(drawn),
         s if !pieces_of(s).is_empty() => return piece_surfaces(pieces_of(s), &all).map(drawn),
         Space::Body(b) => return super::body_room::body_surfaces(r, b, &all).map(drawn),
-        Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } => ids,
+        Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } | Space::Filled { of: ids, .. } => ids,
         Space::Pieces(_) => &[][..],
     };
     let inv = invert_affine(&r.frame)?;

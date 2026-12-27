@@ -647,7 +647,7 @@ pub fn walked_record(c: &Companion, key: &Text, r: &Arc<RoomRecord>) -> Result<A
 pub fn pieces_of(s: &Space) -> &[Piece] {
     match s {
         Space::Pieces(p) | Space::Fit { pieces: p, .. } => p,
-        Space::Run(_) | Space::Parts(_) | Space::Hull { .. } | Space::Body(_) => &[],
+        Space::Run(_) | Space::Parts(_) | Space::Hull { .. } | Space::Filled { .. } | Space::Body(_) => &[],
     }
 }
 
