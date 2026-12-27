@@ -6424,7 +6424,7 @@ const BASE = {
         wayIn: { ramp: 'Ramp', stairs: 'Stairs', ladder: 'Ladder', hatch: 'Hatch', open: 'Open to Space', mark: 'Placeholder' },
       },
       kindTips: {
-        ball: 'Walked on the inside, weightless in the middle', model: 'The whole inside of a hull part, or of a model', hull: 'Uses the space inside the hull', floor: 'Reaches the walls all around',
+        ball: 'Walked on the inside, weightless in the middle', model: 'The whole inside of a hull part, or of a model', hull: 'The space that several hull parts enclose', floor: 'Reaches the walls all around',
         gap: 'Open, no door', wallWindow: 'Cut a window into a wall, floor or ceiling', canopyWindow: 'Turn a hull or mesh shape into a 3D window',
         hatch: 'Hull door or hatch without a ramp or ladder', open: 'Open to space, no door', mark: 'Reserves the place without building it',
       },
