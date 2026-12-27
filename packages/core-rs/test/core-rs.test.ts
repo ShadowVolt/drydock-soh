@@ -50,8 +50,8 @@ describe('core-rs', () => {
     // Hull forms that keep their sections, what stands on them, outfits, pieces and working places (2026-12-23).
     // A new hull form in one flat color (2026-12-24).
     // Hulls of one body, rooms by hand, hallways with cross-sections, player size; outfits and decks out (2026-12-24).
-    expect(CORE_RS_WASM_SHA256).toBe('2dd00e83cde2f83361a624b66bb934f8e28370bfcf61e82f48135c865c337c7a');
-    expect(CORE_RS_HARNESS_WASM_SHA256).toBe('1706b6ee54e71e6858ed3b42c8e72a25e4d4c793eddde154a729d8374f3b1eeb');
+    expect(CORE_RS_WASM_SHA256).toBe('a072c847aecf492dfd48c927b423ab59e2520bd538853f4c978c6098e87e788b');
+    expect(CORE_RS_HARNESS_WASM_SHA256).toBe('24dafc50e64a966b5f6f555d1cb05fc3707da1b5423096278d9d66caa10c9fa4');
   });
 
   it('each opens a design, saves it and opens what it saved', () => {
