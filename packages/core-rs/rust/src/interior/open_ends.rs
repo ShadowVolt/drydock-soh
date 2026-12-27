@@ -7,7 +7,7 @@
 
 use super::corridors::{door_at, end_outline};
 use super::cuts::link_closes;
-use super::extent::{grown, holds, is_filled, refuse, room_bounds};
+use super::extent::{grown, holds, is_filled, refuse, room_bounds, walked_space};
 use super::follow::end_of;
 use super::given::{Outline, RoomRef};
 use super::contents::is_joint;
@@ -16,7 +16,7 @@ use super::openings::{box2, on_wall, size_of, straight_corners, upright, wall_un
 use super::platforms::{host_of, platform_of, platforms_in};
 use super::players::middle_ft;
 use super::runs::RunEnd;
-use super::shape::{pieces_of, MIDDLE_FT};
+use super::shape::{ceiling_at, pieces_of, MIDDLE_FT};
 use super::solids::clipped;
 use super::work::Work;
 use crate::build::hull::kernel::inside2;
@@ -336,7 +336,9 @@ fn opens_onto(w: &Work, l: &RoomLink, platform: &Text, end: usize, at: &Mat4) ->
     let floor = pieces_of(&r.seen).first().map_or(0.0, |p| p.floor.z);
     let there = Opening { at: multiply(&invert_affine(&r.frame)?, at), outline: l.outline.clone() };
     let foot = there.straight().iter().map(|p| apply_point(&there.at, &[p[0], p[1], 0.0])[2]).fold(f64::INFINITY, f64::min);
-    if (foot - floor).abs() > AT_FLOOR_FT {
+    // Where its gravity goes up higher, as in a room with gravity, its space and not the room's is before a mouth farther over its floor too.
+    let top = walked_space(&r).and_then(|s| pieces_of(s).first()).map_or(floor, |p| ceiling_at(p, &[0.0, 0.0]));
+    if foot < floor - AT_FLOOR_FT || foot > floor + AT_FLOOR_FT.max(top - floor - MIDDLE_FT) {
         return Ok(false);
     }
     let Some(o) = lies_on(w, &r, l, end, at)? else { return Ok(false) };

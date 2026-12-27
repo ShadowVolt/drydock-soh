@@ -1644,10 +1644,9 @@ pub fn remake(w: &mut Work, what: &Remake) -> Result<(), SohError> {
     if w.puts_off(what) {
         return Ok(());
     }
-    let near = remake_once(w, what)?;
-    let mut again: Vec<Text> = vec![];
+    let (near, mut again) = remake_once(w, what)?;
     for k in near {
-        if w.rooms().rooms.get(&k).is_some() && settle_fixes(w, &k)? {
+        if w.rooms().rooms.get(&k).is_some() && settle_fixes(w, &k)? && !again.contains(&k) {
             again.push(k);
         }
     }
@@ -1657,8 +1656,8 @@ pub fn remake(w: &mut Work, what: &Remake) -> Result<(), SohError> {
     Ok(())
 }
 
-/// The rooms it made again, with those near them.
-fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
+/// The rooms it made again, with those near them; and those whose walls were made before one of their joints came apart or met again: only the new space of a room tells that of some.
+fn remake_once(w: &mut Work, what: &Remake) -> Result<(Vec<Text>, Vec<Text>), SohError> {
     let mut rooms: Vec<Text> = vec![];
     what.rooms.iter().for_each(|k| if !rooms.contains(k) { rooms.push(k.clone()) });
     let asked = rooms.len();
@@ -1728,8 +1727,14 @@ fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
             ends.into_iter().for_each(|r| if !near.contains(r) { near.push(r.clone()) });
         }
     }
+    let mut late: Vec<Text> = vec![];
     for k in &links {
+        let was = w.link(k)?.gap.is_some();
         remake_link(w, k, back(k))?;
+        let l = w.link(k)?;
+        if l.gap.is_some() != was {
+            rooms_cut_by(w, &l).into_iter().filter(|r| w.room(r).is_ok()).for_each(|r| if !late.contains(&r) { late.push(r) });
+        }
     }
     // The edges of a room, and what stops people in it, go by the ways of its platforms and by what is cut out of it.
     let e = w.rooms();
@@ -1765,7 +1770,7 @@ fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
             remake_paths(w, &k, back(&k))?;
         }
     }
-    Ok(near)
+    Ok((near, late))
 }
 
 /// How far the tops of these rooms, and of those near them, are held down for a slab under another room.
