@@ -1502,6 +1502,8 @@ const BASE = {
   outliner: {
     group: 'Parts',
     filter: 'Search',
+    groupTip: 'Group selected parts ({key:object.group}).',
+    ungroupTip: 'Ungroup selected group ({key:object.ungroup}).',
     /** The handle under the list. */
     taller: 'Drag to change the height of the list. The up and down arrow keys do the same.',
     filterTip: 'Search by kind, place, room or name, such as door, port or cockpit. A part is found by its group too.',
@@ -6210,6 +6212,16 @@ const BASE = {
       design: (bytes: string) => `Design data: ${bytes} bytes`,
       ship: (bytes: string) => `Ship data: ${bytes} bytes`,
       total: (bytes: string, limit: string) => `Total: ${bytes} of ${limit} bytes`,
+    },
+    /** Hull volume appended to the status bar budget, from the last check's ShipReport. */
+    hullVolume: {
+      figure: (m3: string) => `hull ${m3} m³`,
+      overLimit: (m3: string) => `hull ${m3} m³ (over limit)`,
+      notComputed: 'hull over 800 m limit',
+      tip: (m3: string, limit: string) => `Hull volume: ${m3} of ${limit} m³`,
+      tipOver: 'Over the hull volume limit.',
+      tipZero: 'Add a Hull part to get hull volume.',
+      tipNotComputed: 'Hull volume: not computed (a hull reaches past the 800 m limit).',
     },
   },
   /** The banner when the open design's file changed or went away outside Drydock. */

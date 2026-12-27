@@ -80,7 +80,7 @@ import { applyStartRightWidth, doorTabShown, exportModel, importModel, modelView
 import { bindExclusive, planeOf, ReferenceSelection } from './model/reference-selection';
 import { addPictures } from './model/references-panel';
 import { approveLinks } from './view/link-approval';
-import { breakdownText, budgetLevel, budgetOf, budgetText, paletteFromChecks, paletteText, paletteTip } from './status-budget';
+import { breakdownText, budgetOf, budgetText, hullVolumeOf, hullVolumeText, hullVolumeTip, paletteFromChecks, paletteText, paletteTip, statusBudgetLevel } from './status-budget';
 import { lastPalette, onPalette, surfaceWorkspace } from './surface/surface-workspace';
 import { OverlayNote } from './surface/overlay-note';
 import { openRoomDialog } from './surface/room-dialog';
@@ -711,10 +711,11 @@ async function start(): Promise<void> {
     const label = (): void => {
       tabs.name(launchWorkspace.id, checksTabTitle(shownCauses(h)));
       const b = budgetOf(h.checks);
+      const v = hullVolumeOf(h.checks);
       // The palette line joins the budget on every tab: the Surface tab's last palette report for the design shown, else
-      // the check result's figures with the slots counted here (no zstd on the page).
-      statusBudget.textContent = [budgetText(b), paletteText(lastPalette(h) ?? paletteFromChecks(h.checks, h.design, h.companion))].filter(Boolean).join('; ');
-      statusBudget.dataset.level = budgetLevel(b);
+      // the check result's figures with the slots counted here (no zstd on the page). Hull volume follows from the report.
+      statusBudget.textContent = [budgetText(b), paletteText(lastPalette(h) ?? paletteFromChecks(h.checks, h.design, h.companion)), hullVolumeText(v)].filter(Boolean).join('; ');
+      statusBudget.dataset.level = statusBudgetLevel(b, v);
       statusBudget.classList.toggle('updating', h.checks.updating);
     };
     const offChecks = h.onChecks(label);
@@ -755,7 +756,8 @@ async function start(): Promise<void> {
     const h = session.host;
     try {
       const pal = paletteTip(lastPalette(h) ?? paletteFromChecks(h.checks, h.design, h.companion));
-      statusBudget.title = [budgetOf(h.checks) ? breakdownText(api.memoryBreakdown(h.design, { compressed: h.checks.result?.compressed ?? null })) : '', pal].filter(Boolean).join('\n\n');
+      const hv = hullVolumeTip(hullVolumeOf(h.checks));
+      statusBudget.title = [budgetOf(h.checks) ? breakdownText(api.memoryBreakdown(h.design, { compressed: h.checks.result?.compressed ?? null })) : '', pal, hv].filter(Boolean).join('\n\n');
     } catch (err) {
       noAnswer('the memory by kind', err);
       statusBudget.title = ''; // a design core can't size (the checks say why)

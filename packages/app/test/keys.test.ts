@@ -448,9 +448,12 @@ describe('keys', () => {
     expect(KEYMAP.find((b) => b.action === 'mode.toggle')).toMatchObject({ group: 'Edit mode' });
   });
 
-  it('Shift+G is Select Similar in edit mode, Shift+L Select Linked in object mode, and neither in the other', () => {
+  it('Shift+G is Select Similar in edit mode and Group in object mode (alongside Ctrl+G); Shift+L is Select Linked in object mode', () => {
     expect(act({ code: 'KeyG', ctrl: false, shift: true, alt: false }, EDIT)).toBe('select.similar');
-    expect(act({ code: 'KeyG', ctrl: false, shift: true, alt: false }, OBJECT)).toBeNull();
+    expect(act({ code: 'KeyG', ctrl: false, shift: true, alt: false }, OBJECT)).toBe('object.group');
+    expect(act({ code: 'KeyG', ctrl: true, shift: false, alt: false }, OBJECT)).toBe('object.group');
+    expect(menuAccelerator(KEYMAP.find((b) => b.action === 'object.group')!)).toBe('CmdOrCtrl+G');
+    expect(clashes(KEYMAP)).toEqual([]);
     expect(act({ code: 'KeyL', ctrl: false, shift: true, alt: false }, OBJECT)).toBe('select.linked');
     expect(act({ code: 'KeyL', ctrl: false, shift: true, alt: false }, EDIT)).toBeNull();
     expect(act({ code: 'KeyG', ctrl: false, shift: false, alt: false }, EDIT)).toBe('transform.move');

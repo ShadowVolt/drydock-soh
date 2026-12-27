@@ -101,6 +101,8 @@ function ofProp(r: OutlinerRow): HTMLElement[] {
 export class Outliner {
   readonly element: HTMLElement;
   private readonly filterBox: HTMLInputElement;
+  private readonly groupBtn: HTMLButtonElement;
+  private readonly ungroupBtn: HTMLButtonElement;
   private readonly list: HTMLElement;
   private readonly spacer: HTMLElement;
   private readonly note: HTMLElement;
@@ -136,6 +138,23 @@ export class Outliner {
       this.render();
     });
     field.append(icon('search'), this.filterBox);
+    const actionsRow = document.createElement('div');
+    actionsRow.className = 'ol-actions';
+    const makeAction = (dataAction: 'group' | 'ungroup', actionId: 'object.group' | 'object.ungroup'): HTMLButtonElement => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.action = dataAction;
+      b.textContent = TEXT.actions[actionId];
+      b.addEventListener('mousedown', (e) => {
+        if (document.activeElement === this.filterBox) this.filterBox.blur();
+        e.preventDefault();
+      });
+      b.addEventListener('click', () => void ctx.actions.run(actionId, ctx.view.mode));
+      return b;
+    };
+    this.groupBtn = makeAction('group', 'object.group');
+    this.ungroupBtn = makeAction('ungroup', 'object.ungroup');
+    actionsRow.append(this.groupBtn, this.ungroupBtn);
     this.list = document.createElement('div');
     this.list.className = 'ol-list';
     this.list.setAttribute('role', 'listbox');
@@ -157,7 +176,7 @@ export class Outliner {
     show.addEventListener('click', () => ctx.gameParts?.set(true));
     show.hidden = !ctx.gameParts;
     this.unlisted.append(this.unlistedText, ' ', show);
-    this.element.append(field, this.list, this.grip(), this.note, this.unlisted);
+    this.element.append(field, actionsRow, this.list, this.grip(), this.note, this.unlisted);
     if (tall !== null) this.setHeight(tall);
     // Also when the list is first laid out: it is built before it is on the page, and a pick made elsewhere waits till then.
     if (typeof ResizeObserver !== 'undefined') {
@@ -195,6 +214,10 @@ export class Outliner {
       ctx.selection.onChange(() => this.render()),
       ctx.view.shown.onLocal(() => this.render()),
       ctx.view.things.onWithin(() => this.render()),
+      ctx.view.edit?.onChange(() => this.syncActions()) ?? (() => undefined),
+      ctx.actions?.onChange(() => this.syncActions()) ?? (() => undefined),
+      ctx.keyTip?.(this.groupBtn, () => this.actionTip('object.group', TEXT.outliner.groupTip)) ?? (() => undefined),
+      ctx.keyTip?.(this.ungroupBtn, () => this.actionTip('object.ungroup', TEXT.outliner.ungroupTip)) ?? (() => undefined),
       ctx.gameParts?.onChange(() => this.render()) ?? (() => undefined),
     );
     // A library read or a change of its standing redraws the marks; a step that changed none was drawn by onState.
@@ -355,7 +378,24 @@ export class Outliner {
       this.shownActive = sel.active;
       this.wanted = this.scrollTo(sel.active) ? null : sel.active;
     }
+    this.syncActions();
     this.draw();
+  }
+
+  private actionTip(id: 'object.group' | 'object.ungroup', tip: string): string {
+    const avail = this.ctx.actions?.available(id, this.ctx.view.mode);
+    return typeof avail === 'string' ? avail : withKeys(tip, this.ctx.keymap());
+  }
+
+  private syncActions(): void {
+    for (const [id, btn, tip] of [
+      ['object.group', this.groupBtn, TEXT.outliner.groupTip],
+      ['object.ungroup', this.ungroupBtn, TEXT.outliner.ungroupTip],
+    ] as const) {
+      const avail = this.ctx.actions?.available(id, this.ctx.view.mode);
+      btn.disabled = avail !== true;
+      btn.title = typeof avail === 'string' ? avail : withKeys(tip, this.ctx.keymap());
+    }
   }
 
   /** Each placed prop's standing now, as one text (the open design's companion and the libraries' last reads). */
