@@ -163,6 +163,8 @@ pub struct FitReferenceO {
     pub by_place: bool,
     /// A pixel on the background of the one reference, for a picture whose corners don't show it.
     pub background: Option<Vec2>,
+    /// How far a pixel's color is from the background's to be of the ship (mask_from_image's threshold); MASK_THRESHOLD when None.
+    pub contrast: Option<f64>,
 }
 
 /// A reference mask filling less than this share of its bounding box is warned about as a likely outline drawing: a line
@@ -425,7 +427,7 @@ pub fn fit_reference(d: &Arc<Design>, refs: &[FitReferenceRef], o: &FitReference
     let mut images: Vec<(FitView, Outline, Option<FitSize>, Option<Place>)> = vec![];
     for r in refs {
         let name = r.view.name();
-        let from = MaskFromImageO { background: o.background, ..MaskFromImageO::default() };
+        let from = MaskFromImageO { threshold: o.contrast, background: o.background, ..MaskFromImageO::default() };
         let PlacedOutline { outline: m, at, picture } = mask_from_image_placed(&r.png, &from).map_err(|e| if e.kind == "SohError" { SohError::new(format!("the {name} reference can't be read: {}", e.message)) } else { e })?;
         if m.width == 0 {
             let ground = if o.background.is_some() { "at the background pixel" } else { "at its corners" };

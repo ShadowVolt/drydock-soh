@@ -197,7 +197,7 @@ pub fn fit_reference(a: &mut [Value]) -> Res<Value> {
     };
     let m = map(at(a, 2))?;
     let x = |k: &str| opt(field(m, k), float);
-    let o = FitReferenceO { length_ft: x("lengthFt")?, beam_ft: x("beamFt")?, height_ft: x("heightFt")?, parts: opt(field(m, "parts"), |v| one(v, FitParts::from_name))?, only: opt(field(m, "only"), |v| each(v, |x| int(x).map(PartId)))?, by_place: flag(field(m, "byPlace")), background: opt(field(m, "background"), floats::<2>)? };
+    let o = FitReferenceO { length_ft: x("lengthFt")?, beam_ft: x("beamFt")?, height_ft: x("heightFt")?, parts: opt(field(m, "parts"), |v| one(v, FitParts::from_name))?, only: opt(field(m, "only"), |v| each(v, |x| int(x).map(PartId)))?, by_place: flag(field(m, "byPlace")), background: opt(field(m, "background"), floats::<2>)?, contrast: x("contrast")? };
     let r = reference::fit_reference(&design(a, 0)?, &each(at(a, 1), one_ref)?, &o)?;
     let check = |c: &reference::ReferenceViewFitSizeCheck| object([("what", text(c.what.name())), ("scaledFt", num(c.scaled_ft)), ("givenFt", num(c.given_ft)), ("offPercent", num(c.off_percent))]);
     let axis = |a: Axis| text(match a { Axis::X => "x", Axis::Y => "y", Axis::Z => "z" });

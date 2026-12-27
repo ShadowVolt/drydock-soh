@@ -48,6 +48,12 @@ describe('a fit in feet', () => {
     await expect(fit(s, { background: [5000, 5000] })).rejects.toThrow('outside');
   });
 
+  it('takes a contrast from 1 to 441, 40 when left out', async () => {
+    const { s } = await withBox();
+    expect((await fit(s, { contrast: 40 })).text).toBe((await fit(s)).text);
+    await expect(fit(s, { contrast: 500 })).rejects.toThrow('a number from 1 to 441');
+  });
+
   it('a fit without the new fields scores as one that names every part', async () => {
     const { s, hull } = await withBox();
     const score = async (more: object): Promise<string> => /silhouette score ([\d.]+)/.exec((await fit(s, more)).text)![1]!;

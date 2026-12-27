@@ -836,7 +836,7 @@ fn is_id(v: &Value) -> bool {
     matches!(v, Value::Num(x) if x.trunc() == *x && (0.0..=65535.0).contains(x))
 }
 
-const FIT_OPTIONS: [&str; 7] = ["lengthFt", "beamFt", "heightFt", "parts", "only", "byPlace", "background"];
+const FIT_OPTIONS: [&str; 8] = ["lengthFt", "beamFt", "heightFt", "parts", "only", "byPlace", "background", "contrast"];
 pub fn fit_to_reference(mut a: Vec<Value>) -> Res<Value> {
     a.resize(3, Value::Undef);
     let refs = match &a[1] {
@@ -870,6 +870,9 @@ pub fn fit_to_reference(mut a: Vec<Value>) -> Res<Value> {
     }
     if !matches!(field(o, "background"), Value::Undef) && !(is_place(field(o, "background"), 2) && refs.len() == 1) {
         return Err(must_be("fitToReference: opts.background", "a pixel [x, y], with one reference alone"));
+    }
+    if !matches!(field(o, "contrast"), Value::Undef) && !matches!(field(o, "contrast"), Value::Num(x) if (1.0..=441.0).contains(x)) {
+        return Err(must_be("fitToReference: opts.contrast", "a number from 1 to 441"));
     }
     let by_place = matches!(field(o, "byPlace"), Value::Bool(true));
     let mut seen: Vec<&str> = vec![];

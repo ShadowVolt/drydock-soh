@@ -2647,6 +2647,7 @@ export declare function withCursor(c: Companion, at: Vec3): Companion;
  * drawings) and `beamFt` (front and back drawings need it); `heightFt` is only checked against the side and front drawings. Each 0.1 to 10,000 ft.
  * `parts` 'hull+mesh' counts Mesh parts in the design's outline as well as Hull parts; `only` takes these parts alone in its place. `byPlace` lays the ship on each
  * picture by its coordinates (every reference then needs `ftPerPx` and `origin`), not center on center. `background`: a pixel on the background of the one reference.
+ * `contrast`: the color distance from the background that counts as ship, 1 to 441; 40 when left out.
  */
 export interface ReferenceFitOptions {
     readonly lengthFt?: number;
@@ -2656,6 +2657,7 @@ export interface ReferenceFitOptions {
     readonly only?: readonly number[];
     readonly byPlace?: boolean;
     readonly background?: readonly [number, number];
+    readonly contrast?: number;
 }
 
 /** How a design fits its reference drawings (see fitToReference). */
