@@ -98,6 +98,8 @@ class DownRow implements CardRow {
     downRows(f, of);
     this.typed = [...f.element.querySelectorAll<HTMLInputElement>('input')].filter((i) => i.type === 'text');
     for (const i of this.typed) i.addEventListener('blur', () => void draft.take('gravity'));
+    // Esc takes the typing back, so what was held for the step goes with it.
+    f.onCancel(() => draft.drop('gravity'));
     f.words(() => (placed() ? t.dragIt : ''));
     middleRows(f, of);
 

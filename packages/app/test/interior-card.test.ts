@@ -456,6 +456,23 @@ describe('what the old panels could do', () => {
       await is(to);
     }
   });
+  it("Esc in a place field of a gravity's middle makes no step", async () => {
+    const x = await card();
+    await x.press('down', c.down.away);
+    await vi.waitFor(() => expect(x.record('Bridge').gravity[0]).toMatchObject({ mode: 'on', down: { kind: 'line' } }));
+    const row = await x.open('down');
+    const across = under(row).find((e) => e.attrs['aria-label'] === TEXT.interior.gravity.place[0] && e.tagName.toLowerCase() === 'input')!;
+    const [steps, was] = [x.ops().length, across.value];
+    across.focus();
+    across.value = '7';
+    across.fire('input');
+    across.fire('keydown', { key: 'Escape' });
+    across.blur();
+    across.fire('blur');
+    await settle();
+    await settle();
+    expect([x.ops().length, across.value]).toEqual([steps, was]);
+  });
   it('Light: brightness and sunlit at once, and baked light under them', async () => {
     const x = await card();
     await x.press('light', c.light.dim);
