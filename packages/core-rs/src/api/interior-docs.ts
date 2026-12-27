@@ -277,7 +277,7 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
     },
   },
   setRoomLink: {
-    summary: 'Moves or changes a door, opening or window.',
+    summary: 'Moves or changes a door, opening or window. The old hole closes and the new one is cut.',
     params: { patch: object({ 'at?': place("the outline's plane in the ship"), 'outline?': OUTLINE, 'door?': DOOR_OR_NONE, 'crew?': flag('crew use it'), 'outer?': OUTER }, 'what to change') },
   },
   removeRoomLink: { summary: 'Deletes any link between rooms, with the parts Drydock keeps for it, and closes the hole in the wall.', params: {} },
@@ -415,7 +415,7 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
     },
   },
   setPropFoot: {
-    summary: 'Where a library prop stands on what is under it.',
+    summary: 'In a prop library: where a prop stands on what is under it.',
     params: { foot: orNull(place("in the prop's own frame, +z up out of its base"), 'its foot, or null for the box round it') },
   },
   bakeRoomLight: {

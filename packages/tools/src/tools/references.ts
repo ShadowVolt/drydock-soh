@@ -97,7 +97,8 @@ const READ_FIELDS = {
 
 const readReference: ToolDef = {
   name: 'read_reference',
-  description: "One reference's picture, at most size pixels (512), with its line from list_references. ",
+  description: "One reference's picture, at most size pixels (512), with its line from list_references. Only this returns it. ",
+  more: 'One reference plane\'s picture, scaled down to fit size pixels (512 when left out), with its line from list_references. Only this tool returns the picture.',
   inputSchema: objectSchema(READ_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const { id, size = 512, beside, mark } = readInput('read_reference', READ_FIELDS, input);
@@ -130,7 +131,7 @@ const readReference: ToolDef = {
 const VIEW_CHOICES = [...REFERENCE_VIEWS, 'chosen'] as const;
 const POINT = { type: 'array', items: { type: 'number' } } as const;
 const SET_FIELDS = {
-  id: { type: 'string', description: 'left out: a new plane' },
+  id: { type: 'string', description: 'to change; left out: a new plane' },
   file: { type: 'string', description: 'for a new plane, a PNG or JPEG in the project folder, copied into the references folder unless it is there' },
   view: { type: 'string', description: "front, back, left, right or top: puts the plane on that axis view's plane; or chosen, with u and v. A new plane goes on left when left out", schema: { type: 'string', enum: VIEW_CHOICES } },
   origin: { type: 'array', items: { type: 'number' }, description: "the picture's center, [x, y, z] in feet" },
@@ -204,6 +205,7 @@ const setReferenceTool: ToolDef = {
   description:
     'Adds, changes or removes a reference plane. Without id it adds one from file (a PNG or JPEG in the project folder). ' +
     'A locked plane takes no move or size until locked: false is sent.',
+  more: 'Adds, changes or removes a reference plane. Without id it adds one from file, a PNG or JPEG in the project folder; a PNG copy is kept in references.',
   inputSchema: objectSchema(SET_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const f = readInput('set_reference', SET_FIELDS, input);
@@ -411,7 +413,7 @@ export function sketchLine(k: Sketch, refs: readonly ReferencePlane[] = []): str
 const listSketches: ToolDef = {
   name: 'list_sketches',
   description:
-    'Lists the sketches, one line each: id, what it is on, strokes, and whether hidden or locked. ' +
+    'Lists the sketches on reference pictures or in the view, one line each: id, what it is on, strokes, hidden or locked. ' +
     'set_sketch draws, erases, hides and locks them; render_view with sketches: true shows them.',
   inputSchema: objectSchema({}),
   async handler(s: Session, input): Promise<ToolResult> {
@@ -461,7 +463,7 @@ const setSketchTool = companionTool(
 const removeSketchTool = companionTool(
   'remove_sketch',
   'Removes a sketch and its strokes, as the bin beside it in the Sketches group does. Locked sketches can be removed too.',
-  { id: { type: 'string', required: true, description: 'like sketch-1' } },
+  { id: { type: 'string', required: true, description: 'the sketch, like sketch-1 (list_sketches lists them)' } },
   (v) => removeSketch(v.id as string),
   { oneLine: true },
 );

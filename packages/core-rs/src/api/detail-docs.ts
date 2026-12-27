@@ -60,7 +60,7 @@ export const DETAIL_DOCS: Readonly<Record<DetailOp, EditDoc>> = {
           clamp: flag('true (the default) stops points at the end of their rail; false lets them go past it'),
           clip: {
             type: 'array',
-            items: object({ axis: { enum: ['x', 'y', 'z'], description: 'feet; 0 by default' }, at: { type: 'number', description: 'feet; 0 by default', 'x-unit': 'ft' } }, 'a plane', ['axis', 'at']),
+            items: object({ axis: { enum: ['x', 'y', 'z'], description: 'square to the plane' }, at: { type: 'number', description: 'feet; 0 by default', 'x-unit': 'ft' } }, 'a plane', ['axis', 'at']),
             description: 'planes whose points stay on them; live symmetry adds its own',
           },
         },

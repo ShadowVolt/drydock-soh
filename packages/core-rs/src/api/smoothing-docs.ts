@@ -70,7 +70,7 @@ export const SMOOTHING_DOCS: Readonly<Record<SmoothingOp, EditDoc>> = {
         description: '{ edges: [edge, ...] }, { points: [[x, y, z], ...] } (the edges between them) or faces (all their edges). A sharp edge shows only where its line reaches another sharp edge, an open edge or its start: mark it whole',
       },
       opts: object(
-        { how: { enum: ['sharp', 'smooth'], description: "'sharp': light breaks at the edge; 'smooth': runs over it. Flat edges can't stay sharp" } },
+        { how: { enum: ['sharp', 'smooth'], description: "'sharp': light breaks at the edge; 'smooth': runs over it. An edge in one plane can't stay sharp" } },
         'how to mark them',
       ),
     },

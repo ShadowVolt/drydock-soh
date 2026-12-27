@@ -206,7 +206,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setPartSettings: {
-    summary: "Changes a part's settings by name.",
+    summary: "Changes a part's settings by name; a choice takes its number.",
     params: {
       values: {
         type: 'object',
@@ -451,7 +451,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
       opts: {
         type: 'object',
         properties: {
-          size: { type: 'number', description: 'feet per tile; for planar, cylindrical' },
+          size: { type: 'number', description: 'feet per tile; needed for planar, cylindrical' },
           reps: { type: 'integer', minimum: 0, maximum: 65535, description: 'per turn; 10 by default' },
           state: {
             type: 'integer',
@@ -726,7 +726,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   pinSlot: {
-    summary: 'Pins a slot against repacking, or unpins it.',
+    summary: 'Pins a slot so Pack and repacking never move it, or unpins it.',
     params: { on: { type: 'boolean', description: 'true to pin, false to unpin' } },
   },
   replaceTextureImage: {
@@ -772,7 +772,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   addLayer: {
-    summary: 'Adds a layer to a texture, or a copy of layer like. The sheet changes at the next commit.',
+    summary: 'Adds a layer to texture `texture` (its id, like tex-3), or with `like` a copy of a layer. Its sheet changes at the next commit (commitTexture).',
     params: {
       layer: {
         type: 'object',
@@ -1004,7 +1004,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setLayer: {
-    summary: "Changes a layer's name, visibility, opacity, blend, mask, fill, text or display.",
+    summary: 'Changes layer `layer` (its id, like layer-2) of texture `texture`: its name, whether it shows, its opacity, blend, mask, fill, text or display.',
     params: {
       patch: {
         type: 'object',
@@ -2268,7 +2268,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           doorBits: { type: 'integer', minimum: 0, maximum: 7, description: 'InitLocked 1, RemoteSpacecraft 2, RemoteVehicle 4, added together' },
         },
         additionalProperties: false,
-        description: "the door's options",
+        description: "the door's options; left out: a new door's",
       },
     },
   },
@@ -3040,7 +3040,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setLiftStops: {
-    summary: "Replaces a lift's stops.",
+    summary: "Replaces a lift's stops; they read back in name order.",
     params: {
       stops: {
         type: 'array',
@@ -3562,7 +3562,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           repair: { type: 'string', description: 'its repair' },
         },
         required: ['id', 'severity', 'blocksFinalize', 'source', 'shownByGame', 'title', 'detail', 'fix', 'parts'],
-        description: 'as checkDesign gave it',
+        description: 'as checkDesign gave it, whole',
       },
     },
   },
@@ -3624,7 +3624,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   revertPropOverrides: {
-    summary: "Resets a placed prop or part to the library's. Not in run_script.",
+    summary: "Resets a placed prop or part to the library's; deleted parts come back. Not in run_script.",
     params: {
       target: {
         oneOf: [
@@ -3717,7 +3717,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     params: {},
   },
   setStationPads: {
-    summary: "Sets a transporter station's pads, where people beam from and to: how many, or where each is.",
+    summary: "Sets a transporter station's pads, where people beam from and to: how many (those there stay), or where each is.",
     params: {
       pads: {
         anyOf: [
@@ -5105,7 +5105,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   slicePart: {
-    summary: 'Slices a Hull or Mesh part with a plane: trims and caps a side, or splits for a line.',
+    summary: 'Slices a Hull or Mesh part with a plane: trims and caps a side, or splits for a panel line or chine.',
     params: {
       plane: {
         type: 'object',
@@ -6366,7 +6366,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   bridge: {
-    summary: 'Joins two face regions or openings of Hull or Mesh parts with a tube; a second part on endB is joined in.',
+    summary: 'Joins two face regions or openings of Hull or Mesh parts with a tube; a second part on endB is joined in and deleted.',
     params: {
       endA: {
         anyOf: [
@@ -7839,7 +7839,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     params: {},
   },
   joinParts: {
-    summary: "Joins Hull and Mesh parts into one: the others' faces and ties move to part into.",
+    summary: "Joins Hull and Mesh parts into one: the others' faces and ties move to part into, and they go.",
     params: {},
   },
   separateParts: {
@@ -8423,7 +8423,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   makeWindowFromPart: {
-    summary: 'Makes a Hull or Mesh part a 3D Window part, such as a canopy.',
+    summary: 'Makes a Hull or Mesh part a 3D Window part, such as a canopy, optionally cutting the hull.',
     params: {
       opts: {
         type: 'object',
@@ -8473,7 +8473,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           paddingFt: { type: 'number', exclusiveMinimum: 0.05, maximum: 20, 'x-unit': 'ft', description: 'feet (0.75)' },
           sections: { type: 'integer', minimum: 3, maximum: 15, description: 'cross-section stations along Y for loft style, 3 to 15 (default 7)' },
           style: { enum: ['loft', 'shrinkwrap'], description: "'loft' (default, editable) or 'shrinkwrap' (tight hull hugging the rooms)" },
-          flatColor: { type: 'boolean', description: 'flat color, no slot (default true)' },
+          flatColor: { type: 'boolean', description: 'flat color, no slot (default true); false: hull material' },
           name: { type: 'string', description: 'display name for the new Hull part' },
         },
         additionalProperties: false,
@@ -8511,7 +8511,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
       opts: {
         type: 'object',
         properties: {
-          axis: { enum: ['x', 'y', 'z'], description: "axis sections stack along ('z' by default)" },
+          axis: { enum: ['x', 'y', 'z'], description: "local axis the sections stack along ('z' by default)" },
           sections: { type: 'integer', minimum: 2, maximum: 15, description: 'sections (3; sphere and capsule 5)' },
           corners: { type: 'integer', minimum: 4, maximum: 32, description: 'optional corner count override' },
           smooth: { type: 'boolean', description: 'smooth curve interpolation between sections' },
