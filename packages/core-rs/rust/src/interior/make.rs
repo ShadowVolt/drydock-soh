@@ -5,18 +5,19 @@
 use super::aboard::aboard_shell;
 use super::contents::{own_parts, room_contents, Why};
 use super::edges::edge_barriers;
-use super::extent::{refuse, walked_space};
+use super::extent::{is_filled, meets, middle_of, part_bounds, refuse, walked_bounds, walked_space};
 use super::follow::{attached_go_along, beside};
 use super::given::RoomRef;
-use super::filled::{filled, refusal};
-use super::fit::fit_of;
+use super::filled::{filled, inset_for, FilledSpace};
 use super::gravity::{carry_patches, gravity_notes, is_player_space, walked_parts};
-use super::inside::{has_middle, in_the_middle_of, rooms_within, seen_round_inner, without_rooms};
+use super::inside::{cutters_of, gives_way, has_middle, in_the_middle_of, seen_round_inner, whole_space, without, Cutter};
 use super::dim_fixes::settle_fixes;
 use super::slabs::lowered_tops;
 use super::light::light_carriers;
 use super::lifts::car_pieces;
 use super::keep::made_of;
+use super::kept::{MeshKept, Print};
+use super::costs::WALKED_FACES;
 use super::looks::{hand_on, retie, say_gone, untie_walls, wear, worn, Left, Worn};
 use super::links::{change_made, remake_link, remove_link, rooms_of, settle_link};
 use super::moves::{down_by, piece_by};
@@ -25,19 +26,21 @@ use super::openings::{cut_openings, openings_of, Opening};
 use super::paths::{keeps_paths, wanted_paths};
 use super::platforms::{PlatformOpts, Reach};
 use super::read::found_rooms;
-use super::room_hull::{at_hull, heal_room_hull_cuts, sync_rooms_hull_cuts, with_at_hull, RoomHull};
+use super::room_hull::{at_hull, heal_room_hull_cuts, hull_inset_of, sync_rooms_hull_cuts, walked_at_hull, with_at_hull, with_hull_inset, RoomHull};
 use super::room_light::ambient_of;
-use super::shape::{ceiling_at, floor_at, listed, long, next_piece_id, outline_fault, pieces_of, shells_held, shells_of, ball, starter, straight_outline, walked_record, Shells, Starter};
+use super::shape::{ceiling_at, floor_at, listed, long, next_piece_id, outline_fault, pieces_of, shells_of, ball, starter, straight_outline, Shells, Starter};
 use super::sides::{drawn_of, rename_sides, Sides};
-use super::solids::{sight_barriers, solid_barriers};
+use super::solids::{barrier, sheet_in, sight_barriers, solid_barriers};
+use super::split::split_under;
 use super::surfaces::{carry_surface, corners_moved, cut_to_hull, hull_lining, in_look, laid_again, hull_round, paint_lost, plain_surfaces, Surfaces};
 use super::theirs::{is_users, not_over_theirs, outgrown_walked, say_outgrown, space_of_parts, users_walked, with_walked};
 use super::work::Work;
 use crate::build::fresh_look::{Picture, CEILING, FLOOR, TILE_FT};
 use crate::build::new_part::void_faces;
 use crate::build::room_owned::{as_it_is, held_surfaces, in_other_frame, matches_written, room_parts, states_of, written_of, HeldSurface, KeptOwned, OwnedState, WantedPart};
-use crate::build::rooms::{group_text, is_tied, part_of_faces, settings, RoomCeiling, RoomSpec};
+use crate::build::rooms::{group_text, is_tied, list_mesh, part_of_faces, settings, RoomCeiling, RoomSpec};
 use crate::companion::drop::{drop_room_parts, link_part_ids, room_part_ids};
+use crate::companion::part_names::part_name;
 use crate::companion::room_look::{look_in, with_key, with_look, RoomLook};
 use crate::companion::rooms::with_new_room;
 use crate::companion::{
@@ -50,6 +53,7 @@ use crate::format::geometry::{decode_face_attr, encode_face_attr, FaceAttr};
 use crate::format::header::{masked_tex_index, PALETTE_SIZE};
 use crate::format::part_types::{HULL, MESH, ROOM, ROOM_VOID};
 use crate::format::parts::PartId;
+use crate::geometry::voids::is_inside_stored_faces;
 use crate::js::map::JsMap;
 use crate::mesh::{Columns, Mesh, MeshBuilder};
 use crate::model::args::FromValue;
@@ -107,10 +111,10 @@ bag! {
 
 bag! {
     /// All of the inside of a hull part (`Space::Filled`), without gravity and with the hull itself for walls where nobody says otherwise. `at`: a place in the ship inside it, for a
-    /// part that has several insides; the roomiest when left out.
+    /// part that has several insides; the roomiest when left out. `inset_ft`: how far people stay from the hull, from 0 up; by the part's width when left out (costs.rs `hull_inset_ft`).
     pub struct InsideShape {
         needs { inside: PartId = "inside" }
-        may { at: Vec3 = "at", frame: Mat4 = "frame" }
+        may { at: Vec3 = "at", inset_ft: f64 = "insetFt", frame: Mat4 = "frame" }
     }
 }
 
@@ -206,6 +210,8 @@ bag! {
             gravity_height: Reach = "gravityHeight",
             /// A room from a hull part has walls of its own, copied from the hull's inner faces, or none.
             inner_walls: bool = "innerWalls",
+            /// How far people stay from the hull, in a room from a hull part or one trimmed to the hull: from 0 to what there is room for.
+            inset_ft: f64 = "insetFt",
         }
     }
 }
@@ -294,7 +300,7 @@ impl RoomShape {
                 (starter(s.kind, &s.size), s.frame)
             }
             // What it is made of takes the ship, so an edit turns it into a space first.
-            RoomShape::Inside(_) => return refuse("a room from a hull part isn't built yet"),
+            RoomShape::Inside(_) => return refuse("a room from a hull part is made by itself, not as a twin or as a part of another edit"),
             RoomShape::Old(spec) => {
                 let (piece, frame) = piece_of_spec(spec);
                 (vec![piece], Some(frame))
@@ -359,7 +365,11 @@ fn check_space(s: &Space) -> Result<(), SohError> {
 
 /// Says what a new space means for the people in it.
 fn space_notes(w: &mut Work, r: &RoomRecord) {
-    if matches!(r.seen, Space::Hull { .. }) {
+    if is_filled(r) {
+        if matches!(r.seen, Space::Hull { .. }) {
+            w.note(format!("{} goes with its hull part when that is moved or reshaped. From inside one looks out through the hull, since the game draws no face from behind; inner walls close the view.", r.name));
+        }
+    } else if matches!(r.seen, Space::Hull { .. }) {
         w.note("This room is the hull's own inside. It can't be moved, and its walls take the light from outside.");
     }
     if r.walked == Walked::Nowhere {
@@ -391,12 +401,158 @@ impl Op for MakeRoom {
     }
 }
 
-/// What a shape's down is where nobody said: its floor's, but in a ball away from the middle, where nobody weighs anything.
+/// What a shape's down is where nobody said: its floor's, but in a ball away from the middle, where nobody weighs anything. In a hull part people float.
 fn own_down(shape: &RoomShape) -> GravityArea {
     match shape {
         RoomShape::Starter(s) if s.kind == Starter::Ball => GravityArea { on: true, down: GravityDown::Point { at: [0.0, 0.0, s.size[2] / 2.0], inward: false }, weightless: true, pieces: None, turn_deg: None },
-        _ => GravityArea { on: true, down: DOWN, weightless: false, pieces: None, turn_deg: None },
+        _ => GravityArea { on: !matches!(shape, RoomShape::Inside(_)), down: DOWN, weightless: false, pieces: None, turn_deg: None },
     }
+}
+
+/// What the answers call a part: the name somebody gave it, else its number and kind.
+pub(super) fn called(w: &Work, id: PartId) -> String {
+    part_name(w.companion(), id).map(|n| n.to_string()).or_else(|| w.design().parts.held(id).map(|p| describe_part(p))).unwrap_or_else(|| format!("part {id}"))
+}
+
+/// All of the inside of a hull part as a space of the record's, its frame upright under the part's middle where nobody said. `take_inside` then asks whether the part gives that space.
+fn space_inside(w: &Work, s: &InsideShape) -> Result<SpaceShape, SohError> {
+    let Some(p) = w.design().parts.held(s.inside) else { return refuse(format!("there is no part {} in this ship", s.inside)) };
+    let Some(b) = part_bounds(p).filter(|_| p.ty == HULL) else { return refuse(format!("{} isn't a hull part, and only a closed hull part has an inside that can be a room", called(w, s.inside))) };
+    let middle = middle_of(&b);
+    let frame = s.frame.unwrap_or_else(|| translation(&[middle[0], middle[1], b.min[2]]));
+    let inset_ft = match s.inset_ft {
+        Some(x) => distance_to_hull(x)?,
+        None => inset_for(w, s.inside, s.at.as_ref())?,
+    };
+    let at = apply_point(&invert_affine(&frame)?, &s.at.unwrap_or(middle));
+    Ok(SpaceShape { seen: Space::Hull { ids: vec![s.inside], at }, walked: Some(Walked::Space(Box::new(Space::Filled { of: vec![s.inside], inset_ft }))), frame: Some(frame) })
+}
+
+fn distance_to_hull(ft: f64) -> Result<f64, SohError> {
+    if ft.is_finite() && ft >= 0.0 { Ok(ft) } else { refuse("the distance to the hull is a length in feet, 0 or more") }
+}
+
+/// A room whose people stay this far from the hull.
+fn with_inset(mut r: RoomRecord, ft: f64) -> Result<RoomRecord, SohError> {
+    let ft = distance_to_hull(ft)?;
+    let of = if let Some(Space::Filled { of, .. }) = walked_space(&r) { Some(of.clone()) } else { None };
+    match of {
+        Some(of) => r.walked = Walked::Space(Box::new(Space::Filled { of, inset_ft: ft })),
+        None if at_hull(&r) == RoomHull::Trim => r.extra = with_hull_inset(r.extra.take(), Some(ft)),
+        None => return refuse(format!("{} is neither the inside of a hull part nor trimmed to the hull, so it keeps no distance to it", r.name)),
+    }
+    Ok(r)
+}
+
+/// Refuses an edit that asks for a space the hull doesn't give the room. Made again later for another reason, such a room keeps the walked parts it has (`walked_drawn`).
+fn check_space_there(w: &Work, key: &Text) -> Result<(), SohError> {
+    match whole_space(w, key, &w.room(key)?, None)? {
+        Ok(_) => Ok(()),
+        Err(why) => refuse(why),
+    }
+}
+
+/// The space of a room from a hull part, or an error where that part gives none.
+fn inside_of(w: &Work, key: &Text) -> Result<Arc<FilledSpace>, SohError> {
+    check_space_there(w, key)?;
+    filled(w, &*w.room(key)?)?.map_or_else(|_| refuse("this hull part has no inside that could be a room"), Ok)
+}
+
+/// Settles a room that is to have all of a hull part's inside: its place is the roomiest there. Refused where the part has none, or is another room's already.
+fn take_inside(w: &mut Work, key: &Text) -> Result<(), SohError> {
+    let f = inside_of(w, key)?;
+    let r = w.room(key)?;
+    let Some(Space::Filled { of, .. }) = walked_space(&r) else { return Ok(()) };
+    let part = of.first().map_or_else(String::new, |id| called(w, *id));
+    let at = apply_point(&r.frame, &f.at);
+    for (_, o) in w.rooms().rooms.iter().filter(|(k, _)| *k != key) {
+        match walked_space(o) {
+            Some(Space::Fit { of: l, .. }) if l == of => return refuse(format!("{} is made of {part} already. Have its walkable space fitted again, and it is all of that part's inside", o.name)),
+            Some(Space::Filled { of: l, .. }) if l.iter().any(|id| of.contains(id)) => {
+                let p = apply_point(&invert_affine(&o.frame)?, &at);
+                if filled(w, o)?.is_ok_and(|g| g.shells.iter().any(|s| is_inside_stored_faces(&s.faces, &p))) {
+                    return refuse(format!("{} is the room inside {part} already", o.name));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Space::Hull { ids, .. } = &r.seen {
+        w.set_room(key, RoomRecord { seen: Space::Hull { ids: ids.clone(), at: f.at }, ..(*r).clone() });
+    }
+    Ok(())
+}
+
+/// Says which rooms a new room of a hull part goes round, and from which of its kind it keeps its distance.
+fn say_goes_round(w: &mut Work, key: &Text) -> Result<(), SohError> {
+    let r = w.room(key)?;
+    let Some(Space::Filled { inset_ft, .. }) = walked_space(&r) else { return Ok(()) };
+    let e = w.rooms();
+    let (of_hull, others): (Vec<Arc<RoomRecord>>, Vec<Arc<RoomRecord>>) = in_the_middle_of(w, key)?.iter().filter_map(|k| e.rooms.get(k).cloned()).partition(|o| is_filled(o));
+    let names = |l: &[Arc<RoomRecord>]| listed(&l.iter().map(|o| o.name.to_string()).collect::<Vec<_>>());
+    if !others.is_empty() {
+        w.note(format!("{} {} in this hull part, so {} goes round {}.", names(&others), if others.len() == 1 { "stands" } else { "stand" }, r.name, if others.len() == 1 { "it" } else { "them" }));
+    }
+    if !of_hull.is_empty() {
+        w.note(format!("The hull part of {} runs into this one. {} stays {} from {}: an opening joins them.", names(&of_hull), r.name, long(*inset_ft), if of_hull.len() == 1 { "it" } else { "them" }));
+    }
+    Ok(())
+}
+
+/// The inner faces of a room's own hull part, to be its walls, and the joints whose holes in that part they cover.
+fn lining(w: &Work, key: &Text) -> Result<(Arc<Mesh>, Vec<Text>), SohError> {
+    let f = inside_of(w, key)?;
+    let r = w.room(key)?;
+    let Some(Space::Filled { of, .. }) = walked_space(&r) else { return Ok((MeshBuilder::new(0, 0).finish(None), vec![])) };
+    // Another hull part round the same place is none of this room's walls.
+    let d = w.design();
+    let own: Vec<_> = d.parts.iter().filter(|p| of.contains(&p.id)).cloned().collect();
+    hull_lining(&Work::reading(&State::new(d.with_parts(d.parts.after(own.into())), w.companion().clone()))?, &apply_point(&r.frame, &f.at))
+}
+
+/// Gives a room from a hull part walls of its own, copied from the hull's inner faces, or takes them away. The joints that have to be made again, to go through them too.
+fn set_inner_walls(w: &mut Work, key: &Text, on: bool) -> Result<Vec<Text>, SohError> {
+    let r = w.room(key)?;
+    let of = match walked_space(&r) {
+        Some(Space::Filled { of, .. }) => of.clone(),
+        _ => return refuse(format!("{} isn't the inside of a hull part, so there are no inner walls to add or take away", r.name)),
+    };
+    match (&r.seen, on) {
+        (Space::Hull { .. }, true) => {
+            let (faces, links) = lining(w, key)?;
+            let group = r.light.first().map_or_else(|| r.name.to_string(), |l| l.group.to_string());
+            let part = part_of_faces(w.design(), MESH, &faces, &JsMap::new(), Some(&group))?;
+            let id = w.add(&part)?;
+            w.set_room(key, RoomRecord { seen: Space::Parts(vec![id]), ..(*w.room(key)?).clone() });
+            Ok(links)
+        }
+        (Space::Parts(ids), false) => {
+            let place = || walked_bounds(Some(w.design()), &r).map(|b| middle_of(&b));
+            let at = match filled(w, &r)? {
+                Ok(f) => f.at,
+                Err(_) => apply_point(&invert_affine(&r.frame)?, &place().unwrap_or([r.frame[3], r.frame[7], r.frame[11]])),
+            };
+            w.set_room(key, RoomRecord { seen: Space::Hull { ids: of, at }, ..(*r).clone() });
+            for id in ids {
+                if w.design().parts.held(*id).is_some() {
+                    w.delete(*id)?;
+                }
+            }
+            Ok(vec![])
+        }
+        _ => Ok(vec![]),
+    }
+}
+
+/// The inner walls of a room whose hull part has another shape now, copied from it again. The joints that have to be made again; none for a room without inner walls.
+#[allow(dead_code)]
+pub(super) fn relined(w: &mut Work, key: &Text) -> Result<Vec<Text>, SohError> {
+    let r = w.room(key)?;
+    let (Space::Parts(ids), true) = (&r.seen, is_filled(&r)) else { return Ok(vec![]) };
+    let Some(id) = ids.iter().copied().find(|id| w.design().parts.held(*id).is_some_and(|p| p.ty == MESH)) else { return Ok(vec![]) };
+    let (faces, links) = lining(w, key)?;
+    w.replace_faces(id, &faces)?;
+    Ok(links)
 }
 
 /// Adds a room on the work so far: `MakeRoom`, and a corridor before its doors.
@@ -404,13 +560,18 @@ pub(super) fn make_room(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Result
     if o.platform.is_some() {
         return refuse("a platform isn't built yet");
     }
+    if let RoomShape::Inside(s) = shape {
+        let gravity = Some(o.gravity.clone().unwrap_or_else(|| vec![own_down(shape)]));
+        return make_room(w, &RoomShape::Space(space_inside(w, s)?), &RoomOpts { gravity, ..o.clone() });
+    }
     let (mut seen, frame) = shape.space("p1")?;
     let frame = frame.unwrap_or_else(identity);
     let model = matches!(seen, Space::Parts(_) | Space::Hull { .. } | Space::Filled { .. });
     let mut covered = vec![];
+    let inside = matches!(shape.walked(), Some(Walked::Space(s)) if matches!(**s, Space::Filled { .. }));
     let name = named(w, o.name.as_ref().unwrap_or(&Text::from("Room")))?;
     let group = Text::from(free_group(w, &name));
-    if let (Space::Hull { at, .. }, Some(true)) = (&seen, o.line) {
+    if let (Space::Hull { at, .. }, Some(true), false) = (&seen, o.line, inside) {
         let (faces, links) = hull_lining(w, &apply_point(&frame, at))?;
         covered = links;
         let part = part_of_faces(w.design(), MESH, &faces, &JsMap::new(), Some(&group.to_string()))?;
@@ -456,6 +617,14 @@ pub(super) fn make_room(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Result
     let start = w.rooms();
     let (e, key) = with_new_room(&start, record);
     w.set_rooms(e);
+    if inside {
+        take_inside(w, &key)?;
+        if o.line == Some(true) {
+            covered = set_inner_walls(w, &key, true)?;
+        }
+    } else {
+        check_space_there(w, &key)?;
+    }
     let r = w.room(&key)?;
     if o.crew.is_none() && down_turns(&r) {
         let shells = shells_of(&r)?.shells;
@@ -467,6 +636,9 @@ pub(super) fn make_room(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Result
         }
     }
     space_notes(w, &r);
+    if inside {
+        say_goes_round(w, &key)?;
+    }
     // A lining stands across the ways out through its hull until they are cut through it.
     remake_beside(w, &start, Remake { rooms: vec![key.clone()], links: covered, ..Remake::default() })?;
     Ok(key)
@@ -535,9 +707,9 @@ fn follow_sun(w: &mut Work, key: &Text, quiet: bool) -> Result<(), SohError> {
     Ok(())
 }
 
-/// How many patches a room's walked space is in. What another room cuts out of one doesn't make it two.
+/// How many patches a room's walked space is in. What another room cuts out of one doesn't make it two, nor does a cut for its many faces.
 fn patch_count(r: &RoomRecord) -> usize {
-    r.parts.iter().filter(|p| p.job == OwnedJob::Walked && !p.key.to_string().contains(" cut ")).count()
+    r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter(|p| !p.key.as_str().is_some_and(|k| k.contains(" cut ") || k.contains(" part "))).count()
 }
 
 /// Turns crew off in a room this edit brings past the patches crew find their way in, when the user hasn't chosen. `had`: its patches before.
@@ -672,6 +844,9 @@ pub fn reshape_room<'a>(before: &State, room: &RoomRef, shape: &RoomShape, opts:
 
 /// The same on the work so far, for a pull (interior/hands).
 pub(super) fn reshape(w: &mut Work, key: &Text, shape: &RoomShape, opts: &NewShapeOpts) -> Result<(), SohError> {
+    if let RoomShape::Inside(s) = shape {
+        return reshape(w, key, &RoomShape::Space(space_inside(w, s)?), opts);
+    }
     let (before, key) = (w.state(), key.clone());
     let r = w.room(&key)?;
     // One outline in the place of one is the same piece: its walls keep their names, and what was done to them.
@@ -700,6 +875,11 @@ pub(super) fn reshape(w: &mut Work, key: &Text, shape: &RoomShape, opts: &NewSha
     let of_floor = Sides::of_walked([&was[0], &was[1]], &of_walls, &mut next);
     w.set_room(&key, next);
     rename_sides(w, &key, &of_walls, &of_floor)?;
+    if is_filled(&*w.room(&key)?) && shape.walked().is_some() {
+        take_inside(w, &key)?;
+    } else {
+        check_space_there(w, &key)?;
+    }
     let now = w.room(&key)?;
     space_notes(w, &now);
     walked_too(w, &key, opts)?;
@@ -799,8 +979,8 @@ impl Op for SetRoom {
         let key = w.key(&self.room)?;
         let was = w.room(&key)?;
         let p = &self.patch;
-        if p.gravity_height.is_some() || p.inner_walls.is_some() {
-            return refuse("gravityHeight and innerWalls aren't built yet");
+        if p.gravity_height.is_some() {
+            return refuse("gravityHeight isn't built yet");
         }
         let mut r = (*was).clone();
         if let Some(name) = p.name.as_ref().filter(|n| **n != was.name) {
@@ -822,6 +1002,9 @@ impl Op for SetRoom {
         }
         if let Some(h) = p.at_hull {
             r.extra = with_at_hull(r.extra.take(), h);
+        }
+        if let Some(ft) = p.inset_ft {
+            r = with_inset(r, ft)?;
         }
         let flat = p.flat_color == Some(true);
         // No longer flat, and nothing said of pictures: a room that isn't flat stays as it is.
@@ -872,11 +1055,20 @@ impl Op for SetRoom {
         r.note = p.note.clone().unwrap_or_else(|| was.note.clone());
         r.belongs = p.belongs.clone().unwrap_or_else(|| was.belongs.clone());
         // What no part is made from.
-        let parts_same = r.surfaces == was.surfaces && look_in(&r.extra) == look_in(&was.extra) && ceiling_glows(&r) == ceiling_glows(&was) && at_hull(&r) == at_hull(&was) && r.light == was.light && r.gravity == was.gravity && r.access == was.access && r.sight == was.sight && r.crawl == was.crawl && (r.crew == was.crew || !r.crawl);
+        let space_same = r.walked == was.walked && walked_at_hull(&r) == walked_at_hull(&was) && hull_inset_of(&r) == hull_inset_of(&was);
+        let parts_same = space_same && r.surfaces == was.surfaces && look_in(&r.extra) == look_in(&was.extra) && ceiling_glows(&r) == ceiling_glows(&was) && at_hull(&r) == at_hull(&was) && r.light == was.light && r.gravity == was.gravity && r.access == was.access && r.sight == was.sight && r.crawl == was.crawl && (r.crew == was.crew || !r.crawl);
         let gravity = r.gravity != was.gravity;
         let crew_left = was.crew && !r.crew;
         let renamed = r.name != was.name;
         w.set_room(&key, r);
+        if !space_same || gravity && is_filled(&was) {
+            check_space_there(&w, &key)?;
+        }
+        let links = match p.inner_walls {
+            Some(on) => set_inner_walls(&mut w, &key, on)?,
+            None => vec![],
+        };
+        let walls_same = w.room(&key)?.seen == was.seen;
         if renamed {
             super::rename::rename_parts(&mut w, &key, &was.name)?;
             // Lift stops that go by this room take its name, on their doors and the lift too.
@@ -886,10 +1078,10 @@ impl Op for SetRoom {
         if crew_left {
             drop_laid_paths(&mut w, &key)?;
         }
-        if !parts_same {
+        if !(parts_same && walls_same) {
             let start = w.design().clone();
             let rooms = w.rooms();
-            remake_beside(&mut w, &rooms, Remake { rooms: vec![key.clone()], ..Remake::default() })?;
+            remake_beside(&mut w, &rooms, Remake { rooms: vec![key.clone()], links, ..Remake::default() })?;
             if gravity {
                 let notes = gravity_notes(&start, w.design(), w.companion(), &key)?;
                 w.notes(notes);
@@ -932,6 +1124,9 @@ pub fn remove_room<'a>(before: &State, room: &RoomRef, opts: &RemoveRoomOpts) ->
     let recut_links = heal_room_hull_cuts(&mut w, &key)?;
     if !recut_links.is_empty() {
         super::cuts::cut_again(&mut w, recut_links)?;
+    }
+    if is_filled(&*w.room(&key)?) {
+        set_inner_walls(&mut w, &key, false)?;
     }
     let r = w.room(&key)?;
     let (whole, contents_too) = (opts.parts == Some(true), opts.contents == Some(true));
@@ -1114,6 +1309,25 @@ pub fn refit_walked<'a>(before: &State, room: &RoomRef) -> Result<Made<'a>, SohE
     if matches!(walked_space(&r), Some(Space::Parts(_) | Space::Hull { .. })) {
         return refuse(format!("the walkable space of {} is a model of your own, so there is no drawing to fit it to again. To replace it, draw where people walk, or fit it to the room's model", r.name));
     }
+    // Made from one hull part before there were rooms of all of its inside: people were kept near its floors.
+    let hull = match (&r.seen, walked_space(&r)) {
+        (Space::Parts(seen) | Space::Fit { of: seen, .. }, Some(Space::Fit { of, .. })) if seen == of && down_is_straight(&r) => match of[..] {
+            [id] if w.design().parts.held(id).is_some_and(|p| p.ty == HULL) => Some(id),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(id) = hull {
+        let s = space_inside(&w, &InsideShape { inside: id, at: None, inset_ft: None, frame: Some(r.frame) })?;
+        w.set_room(&key, RoomRecord { seen: s.seen, walked: s.walked.unwrap_or(Walked::Seen), ..(*r).clone() });
+        take_inside(&mut w, &key)?;
+        w.note(format!("{} is all of the inside of {} now, and goes with it.", r.name, called(&w, id)));
+    } else {
+        if at_hull(&r) == RoomHull::Trim {
+            w.set_room(&key, RoomRecord { extra: with_at_hull(r.extra.clone(), RoomHull::Trim), ..(*r).clone() });
+        }
+        check_space_there(&w, &key)?;
+    }
     let owns = r.parts.iter().any(|p| p.job == OwnedJob::Walked);
     let bring_back = if owns { take_back(&mut w, &key, OwnedJob::Walked, None)? } else { vec![] };
     let start = w.rooms();
@@ -1277,7 +1491,7 @@ fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
     }
     for (k, ft) in held.iter().filter(|h| !rooms.contains(&h.0)) {
         let r = w.room(k)?;
-        let made = walked_wanted(w, k, &r, Some(*ft))?;
+        let Some(made) = walked_wanted(w, k, &r, Some(*ft))? else { continue };
         let was = walked_box(w, k)?;
         w.rebuild_jobs(k, &[OwnedJob::Walked], &made.0, &[])?;
         say_held(w, k, *ft, &was)?;
@@ -1314,8 +1528,8 @@ fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
             let kept = w.rebuild_jobs(&k, &[OwnedJob::Sight], &wanted, back(&k))?;
             say_kept(w, &r, &kept);
         }
-        if has(w, &k, OwnedJob::Solid) {
-            let wanted = solid_barriers(w, &k)?;
+        if has(w, &k, OwnedJob::Solid) || is_filled(&r) {
+            let wanted = solids_wanted(w, &k)?;
             let kept = w.rebuild_jobs(&k, &[OwnedJob::Solid], &wanted, back(&k))?;
             say_kept(w, &r, &kept);
         }
@@ -1342,21 +1556,43 @@ fn remake_paths(w: &mut Work, key: &Text, bring_back: &[String]) -> Result<(), S
     Ok(())
 }
 
-/// The weightless middles of the rooms not made again: another room that came into one, moved in it or left it changes what is cut out of
-/// it. A room whose middle comes out as it is keeps its parts.
+/// What stops people at things in a room, and in one from a hull part at the other hull parts that stick into it.
+fn solids_wanted(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError> {
+    static SHEETS: MeshKept<Option<Arc<Mesh>>> = MeshKept::new(512);
+    let r = w.room(key)?;
+    let mut out = solid_barriers(w, key)?;
+    let (Some(Space::Filled { of, .. }), Some(b)) = (walked_space(&r), walked_bounds(Some(w.design()), &r)) else { return Ok(out) };
+    // Never the blocks an object gets, which would stop people far from anything they see.
+    let hull = |id: PartId| w.design().parts.held(id).is_some_and(|p| p.ty == HULL);
+    out.retain(|x| !x.key.split('.').next().and_then(|n| n.parse().ok()).is_some_and(|n| hull(PartId(n))));
+    let Ok(space) = filled(w, &r)? else { return Ok(out) };
+    let mut round = Print::new();
+    space.shells.iter().flat_map(|s| s.faces.shape.pos.view().iter()).for_each(|p| round.near(p));
+    r.frame.iter().for_each(|x| round.put(*x));
+    for p in w.design().parts.iter().filter(|p| p.ty == HULL && !of.contains(&p.id) && part_bounds(p).is_some_and(|x| meets(&x, &b))) {
+        let Some(m) = list_mesh(p) else { continue };
+        let faces = SHEETS.get_or(m, round.0, || Ok(sheet_in(w, &r, &space, p.id)?.and_then(|x| x.faces)))?;
+        out.extend(faces.map(|faces| barrier(OwnedJob::Solid, format!("{}.0", p.id), faces)));
+    }
+    Ok(out)
+}
+
+/// The rooms not made again that others are cut out of without being told so: a weightless middle, and a room that gives way (inside.rs `gives_way`). Another room that came into
+/// one, moved in it or left it changes what is cut out of it. One whose space comes out as it is keeps its parts.
 fn remake_middles(w: &mut Work, made: &[Text]) -> Result<(), SohError> {
-    let round: Vec<Text> = w.rooms().rooms.iter().filter(|(k, r)| !made.contains(k) && has_middle(r)).map(|(k, _)| k.clone()).collect();
+    let round: Vec<Text> = w.rooms().rooms.iter().filter(|(k, r)| !made.contains(k) && (has_middle(r) || gives_way(r))).map(|(k, _)| k.clone()).collect();
     for k in round {
         let r = w.room(&k)?;
-        let (wanted, notes) = walked_wanted(w, &k, &r, None)?;
+        let Some((wanted, notes)) = walked_wanted(w, &k, &r, None)? else { continue };
         let same = |x: &WantedPart| -> Result<bool, SohError> {
             let held = r.parts.iter().find(|p| p.job == x.job && *p.key.to_string() == x.key).and_then(|p| w.design().parts.held(p.part?)?.meshes().next());
             let (Some(held), Some(faces)) = (held, &x.faces) else { return Ok(false) };
             let now = transform_faces(faces, &r.frame)?;
             Ok(now.faces() == held.faces() && now.shape.pos.view().iter().zip(held.shape.pos.view().iter()).all(|(a, b)| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-6)))
         };
-        // Only the middle depends on other rooms.
-        let middle = |k: &str| k.contains(".middle");
+        // Only the middle depends on other rooms, or all of one that gives way.
+        let all = gives_way(&r);
+        let middle = |k: &str| all || k.contains(".middle");
         let mut changed = wanted.iter().filter(|x| middle(&x.key)).count() != r.parts.iter().filter(|p| p.job == OwnedJob::Walked && middle(&p.key.to_string())).count();
         for x in wanted.iter().filter(|x| middle(&x.key)) {
             changed = changed || !same(x)?;
@@ -1381,7 +1617,12 @@ pub(super) fn say_kept(w: &mut Work, r: &RoomRecord, kept: &[KeptOwned]) {
 fn remake_space(w: &mut Work, key: &Text, held: Option<f64>, bring_back: &[String], quiet: bool) -> Result<(), SohError> {
     let r = w.room(key)?;
     let was = walked_box(w, key)?;
-    let (mut wanted, mut notes) = walked_wanted(w, key, &r, held)?;
+    let walked = walked_wanted(w, key, &r, held)?;
+    let mut jobs = vec![OwnedJob::Surfaces, OwnedJob::Light];
+    if walked.is_some() {
+        jobs.push(OwnedJob::Walked);
+    }
+    let (mut wanted, mut notes) = walked.unwrap_or_default();
     let (mut surfaces, mut surface_notes) = surfaces_wanted_with_notes(w, key, &r)?;
     if other_parts(&r, &surfaces) {
         // Another light area has some of them now.
@@ -1401,7 +1642,7 @@ fn remake_space(w: &mut Work, key: &Text, held: Option<f64>, bring_back: &[Strin
     };
     say_gone(w, &gone.into_iter().filter(on).collect::<Vec<_>>());
     wanted.extend(surfaces);
-    let kept = w.rebuild_jobs(key, &[OwnedJob::Walked, OwnedJob::Surfaces, OwnedJob::Light], &wanted, bring_back)?;
+    let kept = w.rebuild_jobs(key, &jobs, &wanted, bring_back)?;
     super::body_room::light_by_curves(w, key)?;
     // Rooms within it that fill it are walked in themselves, and the notes say so.
     if was.is_some() && r.walked != Walked::Nowhere && r.inside.is_empty() && walked_box(w, key)?.is_none() {
@@ -1543,34 +1784,27 @@ pub(super) fn down_is_straight(r: &RoomRecord) -> bool {
     r.gravity.iter().all(|g| !g.on || matches!(g.down, GravityDown::Flat { .. } | GravityDown::Floor))
 }
 
-/// The walked parts a room wants, and what its shape has to say. None over a part of the user's.
-fn walked_wanted(w: &Work, key: &Text, r: &Arc<RoomRecord>, held: Option<f64>) -> Result<(Vec<WantedPart>, Vec<String>), SohError> {
-    let (wanted, notes) = walked_drawn(w, key, r, held)?;
-    Ok((not_over_theirs(w, key, wanted)?, notes))
+/// The walked parts of a room, and what its shape has to say.
+type Walks = (Vec<WantedPart>, Vec<String>);
+
+/// The walked parts a room wants, none over a part of the user's. None at all: its hull gives it no space any more, and it keeps the parts it has (keeps_to_part.rs says so).
+fn walked_wanted(w: &Work, key: &Text, r: &Arc<RoomRecord>, held: Option<f64>) -> Result<Option<Walks>, SohError> {
+    let Some((wanted, notes)) = walked_drawn(w, key, r, held)? else { return Ok(None) };
+    Ok(Some((not_over_theirs(w, key, wanted)?, notes)))
 }
 
-fn walked_drawn(w: &Work, key: &Text, r: &Arc<RoomRecord>, held: Option<f64>) -> Result<(Vec<WantedPart>, Vec<String>), SohError> {
-    let Some(space) = walked_space(r) else { return Ok((vec![], vec![])) };
-    let Shells { mut shells, mut notes } = shells_held(&walked_record(w.companion(), key, r)?, held)?;
+fn walked_drawn(w: &Work, key: &Text, r: &Arc<RoomRecord>, held: Option<f64>) -> Result<Option<Walks>, SohError> {
+    let Some(space) = walked_space(r) else { return Ok(Some((vec![], vec![]))) };
+    let Ok(Shells { mut shells, mut notes }) = whole_space(w, key, r, held)? else { return Ok(None) };
     let straight = down_is_straight(r);
-    if let (Space::Fit { of, options, .. }, true) = (space, straight) {
-        shells = fit_of(w.design(), of, &r.frame, options, &mut |_, _| true)?.shells.clone();
-    }
-    if let (Space::Filled { of, .. }, true) = (space, straight) {
-        match filled(w, r)? {
-            Ok(f) => shells = f.shells.clone(),
-            Err(why) => {
-                let part = of.first().and_then(|id| w.design().parts.held(*id)).map_or_else(|| r.name.to_string(), |p| describe_part(p));
-                return refuse(refusal(&why, &part));
-            }
-        }
-    }
     // A fit under a turning down is made patch by patch, so what stands in it is cut out of its patches; out of any other space before it
     // is cut up. The slices of a corridor that rolls or climbs are made from its path, so it is the same with them.
     let fit = matches!(space, Space::Fit { .. } | Space::Filled { .. } | Space::Body(_)) && !straight || matches!(space, Space::Run(_)) && down_turns(r);
-    let inner = if r.inside.is_empty() { vec![] } else { rooms_within(&w.rooms(), key) };
+    let inner = cutters_of(w, key)?;
+    // A drawn room was never cut up for its faces, and stays as it is.
+    let split = is_filled(r) && straight;
     if !inner.is_empty() && !fit {
-        let cut = without_rooms(w, key, shells, &inner)?;
+        let cut = without(w, key, shells, &inner)?;
         shells = cut.shells;
         notes.extend(cut.notes);
     }
@@ -1579,28 +1813,33 @@ fn walked_drawn(w: &Work, key: &Text, r: &Arc<RoomRecord>, held: Option<f64>) ->
     let middle = if made.parts.iter().any(|p| p.middle) { in_the_middle_of(w, key)? } else { vec![] };
     let mut out: Vec<WantedPart> = vec![];
     for p in made.parts {
-        let others: Vec<Text> = if fit { inner.iter() } else { [].iter() }.chain(if p.middle { middle.iter() } else { [].iter() }).cloned().collect();
-        let cut = if others.is_empty() {
+        let mut others: Vec<Cutter> = if fit { inner.clone() } else { vec![] };
+        if p.middle {
+            others.extend(middle.iter().cloned().map(Cutter::Room).filter(|c| !inner.contains(c)));
+        }
+        let mut cut = if others.is_empty() {
             vec![p.shell]
         } else {
-            let cut = without_rooms(w, key, vec![p.shell], &others)?;
+            let cut = without(w, key, vec![p.shell], &others)?;
             notes.extend(cut.notes);
             cut.shells
         };
+        if split {
+            cut = split_under(cut, WALKED_FACES.quiet, &p.up.unwrap_or([0.0, 0.0, 1.0]))?;
+        }
         let gravity = f64::from(if p.up.is_some() { G_ARTIFICIAL } else { G_ZERO });
         let up = apply_vector(&r.frame, &p.up.unwrap_or([0.0, 0.0, 1.0])).map(|x| x + 0.0);
         let group = r.light.get(p.light).map_or_else(|| r.name.to_string(), |l| l.group.to_string());
-        for (i, s) in cut.iter().enumerate() {
+        for s in &cut {
             let settings = settings([
                 ("gravity", SettingValue::Num(gravity)),
                 ("gravity_up", SettingValue::Vec3(up)),
                 ("access", SettingValue::Num(f64::from(r.access))),
             ]);
-            let key = if i == 0 { p.key.clone() } else { format!("{} cut {}", p.key, i + 1) };
-            out.push(WantedPart { job: OwnedJob::Walked, key, ty: ROOM_VOID, faces: Some(void_faces(&s.faces)?), ends: None, facing: None, group: group.clone(), settings, surfaces: None });
+            out.push(WantedPart { job: OwnedJob::Walked, key: s.key.clone(), ty: ROOM_VOID, faces: Some(void_faces(&s.faces)?), ends: None, facing: None, group: group.clone(), settings, surfaces: None });
         }
     }
-    Ok((out, notes))
+    Ok(Some((out, notes)))
 }
 
 /// Total triangle area of all plain `"floor ..."` surfaces in `s`.
@@ -1786,7 +2025,7 @@ fn looked(w: &Work, r: &RoomRecord, mut plain: Surfaces) -> Result<Surfaces, Soh
 pub fn wanted_of_room(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError> {
     let r = w.room(key)?;
     let held = if w.rooms().rooms.len() > 1 { lowered_tops(w, key)?.into_iter().find(|h| h.0 == *key).map(|h| h.1) } else { None };
-    let mut out = walked_wanted(w, key, &r, held)?.0;
+    let mut out = walked_wanted(w, key, &r, held)?.unwrap_or_default().0;
     out.extend(surfaces_wanted(w, key, &r)?);
     Ok(out)
 }

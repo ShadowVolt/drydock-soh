@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: MIT
 //! A room inside another: the inner walked space, a hair larger, cut out of the outer one, never added as a
 //! second shell, since the game's inside test then fails twice (look-ups §1.5). Also what keeps walked spaces of different downs
-//! from ever sharing a place (bend 18): a weightless middle has every other room cut out of it.
+//! from ever sharing a place (bend 18): a weightless middle has every other room cut out of it, and so has a room that is all of the inside
+//! of a hull part (`gives_way`). Of two such rooms whose parts run into each other the later one stays as far from the other as from its hull.
 //!
 //! **How it is cut.** The inner shell is grown by moving each corner until every flat side that meets there has gone out by the same
 //! amount, so walls stay parallel to where they were. Grown, it also sticks out through a floor both rooms stand on, and no two faces
 //! lie on each other. The solids are then cut by build/hull/boolean.rs, which refuses near touches: another size is tried then. One
 //! that touches nothing is wholly inside, a hollow and right for a walked space, or wholly outside.
 
-use super::extent::{meets, refuse, walked_bounds, walked_space};
-use super::filled::filled;
+use super::extent::{is_filled, meets, refuse, walked_bounds, walked_space};
+use super::filled::{corner_move, filled, refusal, NoSpace, PERSON_FT};
 use super::fit::fit_of;
 use super::given::RoomRef;
-use super::make::{down_is_straight, remake, Remake};
-use super::shape::{shells_of, walked_record, Shell};
+use super::kept::{Print, PrintKept};
+use super::make::{called, down_is_straight, remake, Remake};
+use super::shape::{long, shells_held, walked_record, Shell, Shells};
+use super::trim::walked_in_hull;
 use super::slabs::{slab_between, walked_now, Walk, SHARED_FT};
 use super::solid::{Build, Flat, Solid};
 use super::surfaces::{cut_flat, plain_surfaces, Surfaces};
@@ -32,13 +35,12 @@ use crate::model::edit::{Cx, Made, Op, State};
 use crate::model::mat4::{invert_affine, multiply};
 use crate::model::transform::transform_faces;
 use crate::planned::Makers;
-use crate::vec3::{add, box_of, cross, dot, length, scale, sub, Vec3};
+use crate::vec3::{add, box_of, dot, sub, Vec3};
 use std::sync::Arc;
 
-/// How much larger than the inner space the hole is.
-pub const HOLE_FT: f64 = 0.1;
-/// What is tried when a cut that large would leave two faces a hair apart.
-const OTHER_HOLES_FT: [f64; 3] = [0.13, 0.08, 0.17];
+/// How much larger than the inner space the hole is, and what is tried when a cut that large would leave two faces a hair apart.
+pub(super) const HOLES_FT: [f64; TRIES] = [0.1, 0.13, 0.08, 0.17];
+pub(super) const TRIES: usize = 4;
 /// What is left of a space and holds less than this is no place to be, in cubic feet.
 const CRUMB: f64 = 0.01;
 const WHAT: &str = "can't cut the room out";
@@ -129,6 +131,7 @@ pub(super) fn rooms_within(e: &RoomsEntry, key: &Text) -> Vec<Text> {
 
 /// What is cut out of a room's space: each kind meets it in its own way.
 #[allow(dead_code)]
+#[derive(Clone, PartialEq, Debug)]
 pub(super) enum Cutter {
     /// A room that stands in it.
     Room(Text),
@@ -145,36 +148,72 @@ pub struct CutOut {
     pub notes: Vec<String>,
 }
 
-/// Shells of a room, in its frame, with some other rooms' walked spaces cut out: the rooms inside it (`rooms_within`), and for a weightless
-/// middle those of `in_the_middle_of`. A shell cut in two keeps its key for the larger part. A hollow is right for a walked space.
-pub fn without_rooms(w: &Work, key: &Text, shells: Vec<Shell>, others: &[Text]) -> Result<CutOut, SohError> {
+/// One thing to cut out, in the frame of the room it is cut out of.
+struct Cut {
+    name: String,
+    /// The space that is there, to tell whether the two share a place at all.
+    space: Arc<Mesh>,
+    /// The place it takes, a little other at each of the `TRIES`: what is tried when a cut would leave two faces a hair apart. None where there is no such place.
+    hole: Hole,
+}
+type Hole = Box<dyn Fn(usize) -> Option<Arc<Mesh>>>;
+
+/// Everything that is cut out of a room's space whatever its down: the rooms inside it (`rooms_within`), and for one that gives way every other room that reaches into it.
+pub(super) fn cutters_of(w: &Work, key: &Text) -> Result<Vec<Cutter>, SohError> {
+    let mut out: Vec<Cutter> = rooms_within(&w.rooms(), key).into_iter().map(Cutter::Room).collect();
+    if gives_way(&*w.room(key)?) {
+        out.extend(in_the_middle_of(w, key)?.into_iter().map(Cutter::Room));
+    }
+    Ok(out)
+}
+
+fn cuts_of(w: &Work, key: &Text, cutters: &[Cutter]) -> Result<Vec<Cut>, SohError> {
     let own = w.room(key)?;
     let to_own = invert_affine(&own.frame)?;
-    // Each cutter as it is, with the room it is of.
-    let mut cutters: Vec<(&Text, Arc<Mesh>)> = vec![];
-    let mut holes: Vec<Solid> = vec![];
-    for k in others {
-        let to = multiply(&to_own, &w.room(k)?.frame);
+    let mut out: Vec<Cut> = vec![];
+    let mut taken: Vec<Solid> = vec![];
+    for c in cutters {
+        let Cutter::Room(k) = c else { continue };
+        let r = w.room(k)?;
+        let to = multiply(&to_own, &r.frame);
+        let sizes = match walked_space(&own) {
+            Some(Space::Filled { inset_ft, .. }) if is_filled(&r) => apart_by(*inset_ft),
+            _ => HOLES_FT,
+        };
         for m in shells_now(w, k)? {
             let m = transform_faces(&m, &to)?;
             // One that stands wholly in a room cut out already takes nothing more.
-            if holes.iter().any(|h| m.shape.pos.view().iter().all(|p| h.holds(p))) {
+            if taken.iter().any(|h| m.shape.pos.view().iter().all(|p| h.holds(p))) {
                 continue;
             }
-            holes.push(Solid::of_mesh(&*grown(&m, &|_| HOLE_FT)?));
-            cutters.push((k, m));
+            let of = m.clone();
+            let hole: Hole = Box::new(move |i| grown(&of, &|_| sizes[i]).ok());
+            taken.extend(hole(0).map(|h| Solid::of_mesh(&h)));
+            out.push(Cut { name: r.name.to_string(), space: m, hole });
         }
     }
+    Ok(out)
+}
+
+/// How much larger than an earlier room's space its place in a later one is, both being of hull parts: the hull between them is as thick as the later one stays from its own hull.
+fn apart_by(inset_ft: f64) -> [f64; TRIES] {
+    [0.0, 0.03, 0.07, -0.02].map(|x| (inset_ft + x).max(0.0))
+}
+
+/// Shells of a room, in its frame, with other things cut out. A shell cut in two keeps its key for the larger part. A hollow is right for a walked space.
+pub(super) fn without(w: &Work, key: &Text, shells: Vec<Shell>, cutters: &[Cutter]) -> Result<CutOut, SohError> {
+    let own = w.room(key)?;
+    let cuts = cuts_of(w, key, cutters)?;
     let mut out = CutOut::default();
     for s in shells {
         let mut left = vec![s.faces.clone()];
-        for (k, cutter) in &cutters {
+        for c in &cuts {
             let mut next = vec![];
             for m in left {
-                match cut_out(&m, cutter)? {
+                match cut_out(&m, c)? {
                     Some(l) => next.extend(l),
                     None => {
-                        let name = &w.room(k)?.name;
+                        let name = &c.name;
                         let text = format!("Drydock couldn't cut {name} out of {}, so both are walked where they overlap. Move {name} a little and it is tried again.", own.name);
                         if !out.notes.contains(&text) {
                             out.notes.push(text);
@@ -189,14 +228,26 @@ pub fn without_rooms(w: &Work, key: &Text, shells: Vec<Shell>, others: &[Text]) 
             out.shells.push(Shell { key: if i == 0 { s.key.clone() } else { format!("{} cut {}", s.key, i + 1) }, faces });
         }
     }
-    if out.shells.is_empty() && !cutters.is_empty() {
+    if out.shells.is_empty() && !cuts.is_empty() {
         out.notes.push(format!("The rooms inside {} fill all of it, so nobody can walk in {} itself.", own.name, own.name));
     }
     Ok(out)
 }
 
-/// The rooms that have to be cut out of a weightless middle of this one: every room whose walked space reaches into it, but for those it
-/// is cut round anyway and those it stands in itself. Of two rooms with such a middle the smaller keeps its own.
+/// Whether every other room that reaches into this one's space is cut out of it, without being told so: a room that is all of the inside of a hull part. The weightless middle of a
+/// turned space gives way too, but that is one part of its room (`has_middle`).
+pub(super) fn gives_way(r: &RoomRecord) -> bool {
+    is_filled(r)
+}
+
+/// The number in a room's key: of two the one made later has the larger.
+pub(super) fn made_as(key: &Text) -> f64 {
+    key.to_string().rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or(f64::INFINITY)
+}
+
+/// The rooms that have to be cut out of a weightless middle of this one, or of all of one that gives way (`gives_way`): every room whose walked space reaches
+/// into it, but for those it is cut round anyway and those it stands in itself. Of two rooms with such a middle the smaller keeps its own, and of two of hull parts
+/// the one made first.
 pub fn in_the_middle_of(w: &Work, key: &Text) -> Result<Vec<Text>, SohError> {
     let (e, r) = (w.rooms(), w.room(key)?);
     let Some(own) = walk_of(w, key)? else { return Ok(vec![]) };
@@ -207,9 +258,13 @@ pub fn in_the_middle_of(w: &Work, key: &Text) -> Result<Vec<Text>, SohError> {
         if !walked_bounds(Some(w.design()), o).is_some_and(|b| meets(&b, &own.bounds)) || rooms_within(&e, k).contains(key) {
             continue;
         }
+        // One of a hull part gives way to every other room, and to another of its kind that was there before it.
+        if is_filled(o) && !(is_filled(&r) && made_as(k) < made_as(key)) {
+            continue;
+        }
         let Some(walk) = walk_of(w, k)? else { continue };
         let larger = || (size(&walk), k.to_string()) > (size(&own), key.to_string());
-        if has_middle(o) && has_middle(&r) && larger() {
+        if !is_filled(&r) && has_middle(o) && has_middle(&r) && larger() {
             continue;
         }
         if share(&own, &walk)? {
@@ -244,21 +299,50 @@ pub(super) fn cut_from(d: &Arc<Design>, c: &Arc<Companion>, key: &Text) -> Resul
 /// The farthest a cut's side is from the room it was made for.
 pub(super) const CUT_OFF_FT: f64 = 0.2;
 
+/// A room's space before anything is cut out of it or into patches, in its frame, its tops held down to `held`. The inner Err is the reason, in words, why its hull parts give it none
+/// any more: such a room keeps the parts it has.
+pub(super) fn whole_space(w: &Work, key: &Text, r: &Arc<RoomRecord>, held: Option<f64>) -> Result<Result<Shells, String>, SohError> {
+    let Shells { mut shells, notes } = shells_held(&walked_record(w.companion(), key, r)?, held)?;
+    match walked_space(r) {
+        Some(Space::Fit { of, options, .. }) if down_is_straight(r) => shells = fit_of(w.design(), of, &r.frame, options, &mut |_, _| true)?.shells.clone(),
+        Some(Space::Filled { of, inset_ft }) => match filled(w, r)? {
+            Ok(f) => shells = f.shells.clone(),
+            Err(why) => return Ok(Err(no_space(w, &why, of.first().copied(), *inset_ft))),
+        },
+        _ => {}
+    }
+    Ok(walked_in_hull(w, r, shells)?.map(|shells| Shells { shells, notes }))
+}
+
+/// Why a hull part gives a room no space, in words. Where people would have room if they were let nearer to the hull, how near.
+fn no_space(w: &Work, why: &NoSpace, part: Option<PartId>, inset_ft: f64) -> String {
+    let name = part.map_or_else(|| "the hull part".to_owned(), |id| called(w, id));
+    if let NoSpace::Narrow { wide_ft } = why {
+        // Down to the hundredth, so that the number does.
+        let most = ((wide_ft / 2.0 - PERSON_FT * super::players::size(w.companion())) * 100.0 - 1e-6).floor() / 100.0;
+        if most >= 0.0 && inset_ft > most {
+            return format!("nobody has room in {name} at {} from the hull: {} is the most there", long(inset_ft), long(most));
+        }
+    }
+    refusal(why, &name)
+}
+
 /// The space people walk in, before anything is cut out of it or into patches, in the room's frame: from the record where it says, else
 /// from the parts there are.
-fn shells_now(w: &Work, key: &Text) -> Result<Vec<Arc<Mesh>>, SohError> {
+pub(super) fn shells_now(w: &Work, key: &Text) -> Result<Vec<Arc<Mesh>>, SohError> {
     let r = w.room(key)?;
-    Ok(match walked_space(&r) {
-        None => vec![],
-        Some(Space::Pieces(_) | Space::Run(_)) => shells_of(&walked_record(w.companion(), key, &r)?)?.shells.into_iter().map(|s| s.faces).collect(),
-        Some(Space::Fit { of, options, .. }) if down_is_straight(&r) => fit_of(w.design(), of, &r.frame, options, &mut |_, _| true)?.shells.iter().map(|s| s.faces.clone()).collect(),
-        Some(Space::Filled { .. }) if down_is_straight(&r) => match filled(w, &r)? {
-            Ok(f) => f.shells.iter().map(|s| s.faces.clone()).collect(),
-            // Its part can't be filled any more, so it keeps the parts it has (keeps_to_part.rs).
-            Err(_) => parts_now(w, &r)?,
-        },
-        Some(_) => parts_now(w, &r)?,
-    })
+    let told = match walked_space(&r) {
+        None => return Ok(vec![]),
+        Some(Space::Pieces(_) | Space::Run(_) | Space::Filled { .. }) => true,
+        Some(Space::Fit { .. }) => down_is_straight(&r),
+        Some(_) => false,
+    };
+    if told {
+        if let Ok(s) = whole_space(w, key, &r, None)? {
+            return Ok(s.shells.into_iter().map(|s| s.faces).collect());
+        }
+    }
+    parts_now(w, &r)
 }
 
 /// The walked parts a room has, in its frame.
@@ -300,33 +384,21 @@ pub(super) fn grown(m: &Arc<Mesh>, by: &dyn Fn(&Flat) -> f64) -> Result<Arc<Mesh
     b.done().mesh("the hole for the inner room")
 }
 
-/// Where a corner goes when each of its sides goes out by its own amount.
-fn corner_move(sides: &[(Vec3, f64)]) -> Vec3 {
-    // (Σ n nᵀ + a tiny share of one) x = Σ by n: the tiny share picks the least move where fewer than three sides meet.
-    let mut a = [[1e-9, 0.0, 0.0], [0.0, 1e-9, 0.0], [0.0, 0.0, 1e-9]];
-    let mut b = [0.0; 3];
-    for (n, by_ft) in sides {
-        for i in 0..3 {
-            (0..3).for_each(|j| a[i][j] += n[i] * n[j]);
-            b[i] += n[i] * by_ft;
-        }
+/// What is left of a closed solid after a place is cut out of it, the largest part first. None when it can't be cut.
+fn cut_out(m: &Arc<Mesh>, cut: &Cut) -> Result<Option<Vec<Arc<Mesh>>>, SohError> {
+    // A room that gives way is cut again whenever a room near it changes, and most often by the same things.
+    static LEFT: PrintKept<Option<Vec<Arc<Mesh>>>> = PrintKept::new(1024);
+    let Some(first) = (cut.hole)(0) else { return cut_anew(m, cut) };
+    let mut print = Print::new();
+    for x in [m, &first] {
+        print.put(f64::from(x.faces()));
+        x.shape.pos.view().iter().for_each(|p| print.near(p));
     }
-    let of = cross(&a[1], &a[2]);
-    let det = dot(&a[0], &of);
-    if det == 0.0 {
-        return [0.0; 3];
-    }
-    // By Cramer's rule, the rows being the columns too.
-    let x = [dot(&b, &of) / det, dot(&b, &cross(&a[2], &a[0])) / det, dot(&b, &cross(&a[0], &a[1])) / det];
-    // The point of a needle would go out by any length.
-    let (far, most) = (length(&x), 8.0 * sides.iter().fold(0.0, |m: f64, (_, by_ft)| m.max(by_ft.abs())));
-    if far > most { scale(&x, most / far) } else { x }
+    LEFT.get_or(print.0, || cut_anew(m, cut))
 }
 
-/// What is left of a closed solid after another, grown a hair, is cut out of it, the largest part first. None when it can't be cut.
-fn cut_out(m: &Arc<Mesh>, cutter: &Arc<Mesh>) -> Result<Option<Vec<Arc<Mesh>>>, SohError> {
-    for by in std::iter::once(HOLE_FT).chain(OTHER_HOLES_FT) {
-        let Ok(hole) = grown(cutter, &|_| by) else { continue };
+fn cut_anew(m: &Arc<Mesh>, cut: &Cut) -> Result<Option<Vec<Arc<Mesh>>>, SohError> {
+    for hole in (0..TRIES).filter_map(|i| (cut.hole)(i)) {
         let (Some(a), Some(b)) = (box_of(m.shape.pos.view().iter()), box_of(hole.shape.pos.view().iter())) else { return Ok(Some(vec![m.clone()])) };
         if !meets(&a, &b) {
             return Ok(Some(vec![m.clone()]));
@@ -351,7 +423,7 @@ fn cut_out(m: &Arc<Mesh>, cutter: &Arc<Mesh>) -> Result<Option<Vec<Arc<Mesh>>>, 
     }
     // Two spaces that only touch are no trouble, and the solids' cut refuses to take nothing away.
     let walk = |m: &Arc<Mesh>| Walk::new(vec![m.clone()], [0.0, 0.0, 1.0]);
-    let apart = match (walk(m), walk(cutter)) {
+    let apart = match (walk(m), walk(&cut.space)) {
         (Some(a), Some(b)) => !share(&a, &b)?,
         _ => true,
     };

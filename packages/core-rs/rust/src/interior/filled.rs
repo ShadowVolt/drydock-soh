@@ -36,7 +36,7 @@ use std::f64::consts::PI;
 use std::sync::Arc;
 
 /// How far from the hull somebody's middle needs to be, beside the step the space is moved in by: 1 ft for the default human.
-const PERSON_FT: f64 = 1.0;
+pub(super) const PERSON_FT: f64 = 1.0;
 /// The least step a space is moved in by, and the share of a part's width that the step is where that is less than what is asked for: so a small ship keeps its room.
 const LEAST_INSET_FT: f64 = FIT_DEFAULTS.inset_ft;
 const INSET_SHARE: f64 = 1.0 / 20.0;

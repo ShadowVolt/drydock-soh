@@ -32,6 +32,8 @@ export interface SpaceShape {
 export interface InsideShape {
   readonly inside: number;
   readonly at?: Vec3;
+  /** How far people stay from the hull, from 0 to what there is room for. Left out: 1.5 ft, and less in a part under 30 ft wide. */
+  readonly insetFt?: number;
   readonly frame?: Mat4;
 }
 /** A room's shape: a starter, a space, the inside of a hull part, or a box or footprint in the ship as addRoom takes it. */
@@ -104,6 +106,8 @@ export interface RoomPatch {
   readonly gravityHeight?: GravityHeight;
   /** Of a room made from a hull part: walls of its own, copied from the hull's inner faces, or none. */
   readonly innerWalls?: boolean;
+  /** Of a room made from a hull part, or trimmed to the hull: how far people stay from the hull, from 0 to what there is room for. */
+  readonly insetFt?: number;
   /** Corrections to which parts move with the room. */
   readonly belongs?: { readonly add?: readonly number[]; readonly remove?: readonly number[] };
 }

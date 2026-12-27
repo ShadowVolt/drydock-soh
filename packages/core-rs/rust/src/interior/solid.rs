@@ -304,6 +304,21 @@ impl Solid {
         Ok(out)
     }
 
+    /// Where the plane n·x = `d` cuts it: closed outlines, each with the solid on its left as one looks against `n`, so a hole in it runs the other way round.
+    pub fn section(&self, n: &Vec3, d: f64) -> Result<Vec<Vec<Vec3>>, SohError> {
+        // The cap that closes a clip has a flat area of its own.
+        let c = self.clip(n, d)?;
+        let cap: Vec<Edge> = c.faces.iter().filter(|f| f.of == self.next).flat_map(|f| edges(&f.ring).collect::<Vec<_>>()).collect();
+        let all: std::collections::HashSet<Edge> = cap.iter().copied().collect();
+        let rim: Vec<Edge> = cap.into_iter().filter(|e| !all.contains(&(e.1, e.0))).collect();
+        let bare = |l: Vec<u32>| -> Vec<Vec3> {
+            let k = l.len();
+            let at = |i: usize| &c.at[l[i % k] as usize];
+            (0..k).filter(|i| !straight(at(i + k - 1), at(*i), at(i + 1))).map(|i| *at(i)).collect()
+        };
+        Ok(loops_of(&c.at, &rim, n).into_iter().map(bare).filter(|l| l.len() >= 3).collect())
+    }
+
     /// The same solid with its short edges closed, every flat area joined, corners on straight runs taken out, and each area cut into
     /// three- and four-sided faces.
     pub fn tidy(&self) -> Result<Solid, SohError> {
