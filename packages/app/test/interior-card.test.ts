@@ -310,29 +310,22 @@ describe('what the old panels could do', () => {
     await x.press('what', c.people.own);
     expect(x.state.tool).toBe('walkedSpace');
   });
-  it('Gravity: every down, set up first and made by its button, with a price in parts', async () => {
+  it('a gravity choice is one step at once', async () => {
     const x = await card();
-    /** Nothing is made before its price is known: the button waits for that. */
-    const set = async (): Promise<void> => {
-      await vi.waitFor(async () => expect(saying(await x.open('down'), c.down.set).find((e) => e.tagName.toLowerCase() === 'button')!.disabled).toBe(false));
-      await x.press('down', c.down.set);
-    };
+    const is = (to: object): Promise<void> => vi.waitFor(() => expect(x.record('Bridge').gravity[0]).toMatchObject(to));
     await x.press('down', c.down.away);
-    expect(x.ops()).toEqual([]);
+    await is({ mode: 'on', down: { kind: 'line', to: 'out' } });
+    expect(x.ops()).toEqual(['setRoom']);
+    expect(x.says('down')).toBe(c.down.away);
     const row = await x.open('down');
     const slider = row.querySelectorAll('input').find((i) => i.type === 'range')!;
     await vi.waitFor(() => expect(slider.attrs['aria-valuetext']).toContain(TEXT.interior.hands.parts(24)));
-    await set();
-    expect(x.record('Bridge').gravity[0]).toMatchObject({ mode: 'on', down: { kind: 'line', to: 'out' } });
-    expect(x.says('down')).toBe(c.down.away);
     slider.value = slider.attrs.max ?? '1';
     slider.fire('change');
-    await set();
-    expect(x.record('Bridge').gravity[0]!.turnDeg).toBeGreaterThan(api.TURNS_PER_PATCH_DEG[0]!);
-    for (const [word, is] of [[c.down.toward, { mode: 'on', down: { to: 'in' } }], [c.down.floor, { mode: 'on', down: { kind: 'floor' } }], [c.down.none, { mode: 'none' }], [c.down.ship, { mode: 'on', down: { kind: 'flat' } }]] as const) {
+    await vi.waitFor(() => expect(x.record('Bridge').gravity[0]!.turnDeg).toBeGreaterThan(api.TURNS_PER_PATCH_DEG[0]!));
+    for (const [word, to] of [[c.down.toward, { mode: 'on', down: { to: 'in' } }], [c.down.floor, { mode: 'on', down: { kind: 'floor' } }], [c.down.none, { mode: 'none' }], [c.down.ship, { mode: 'on', down: { kind: 'flat' } }]] as const) {
       await x.press('down', word);
-      await set();
-      expect(x.record('Bridge').gravity[0], word).toMatchObject(is);
+      await is(to);
     }
   });
   it('Light: brightness and sunlit at once, and baked light under them', async () => {
