@@ -203,6 +203,7 @@ pub fn register_harness(ops: &mut Ops) {
                 sharp_edges: option(a, 1, "sharpEdges", pair_list)?,
                 sharp_ends: option(a, 1, "sharpEnds", pair_list)?,
                 vote: option(a, 1, "vote", |v| named(v, normals::SmoothNormalsOptsVote::from_name))?,
+                ..normals::SmoothNormalsOpts::default()
             };
             Ok(mesh_value(&normals::smooth_normals(&faces(a, 0)?, &o)?))
         },

@@ -71,6 +71,9 @@ pub struct SmoothNormalsOpts {
     pub sharp_edges: Option<Vec<[Vec3; 2]>>,
     pub sharp_ends: Option<Vec<[Vec3; 2]>>,
     pub vote: Option<SmoothNormalsOptsVote>,
+    /// Where a flat field, much larger than all else that meets at a corner, meets a bend there, the light is the field's
+    /// own and the bend takes up the turn. Off when left out.
+    pub keep_flat: Option<bool>,
 }
 
 named! {
@@ -184,9 +187,90 @@ pub(crate) fn smooth_normals_told(faces: &Arc<Mesh>, opts: &SmoothNormalsOpts) -
             });
         }
     }
+    if opts.keep_flat == Some(true) {
+        keep_flat(&tris, &uses, &welder, &mut out);
+    }
     // All of it is done with before the mesh is made: on a large import that is 400 bytes a triangle.
     drop((tris, uses, welder, fans, sums, settled));
     Ok((with_normals(faces, out), parted))
+}
+
+// ------------------------------------------------------------------ flat fields
+
+/// Triangles this close to one way, in degrees, and joined edge to edge are one flat field.
+const FLAT_DEG: f64 = 0.5;
+/// A field lights a corner only where its area is this many times that of the other fields there, so that the strips of a
+/// round side, all about one size, stay as they are.
+const FLAT_SHARE: f64 = 2.0;
+
+/// Gives the corners that share a normal with a flat field larger than all else there that field's own normal. `out` has
+/// the smooth normals, three a triangle.
+fn keep_flat(tris: &[Lit], uses: &[Use], welder: &Welder, out: &mut [Vec3]) {
+    let area: Vec<f64> = tris
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.ids.map(|id| welder.at(id));
+            len(&cross(&sub(&b, &a), &sub(&c, &a))) / 2.0
+        })
+        .collect();
+    // Who is beside whom: each pair of an edge's users, both ways round.
+    let mut beside: Vec<(u32, u32)> = vec![];
+    for list in uses.chunk_by(|a, b| a.edge == b.edge).filter(|l| l.len() <= PAIRED_USERS) {
+        for (k, i) in list.iter().enumerate() {
+            for j in &list[k + 1..] {
+                let (a, b) = (i.lo / 3, j.lo / 3);
+                beside.extend([(a, b), (b, a)]);
+            }
+        }
+    }
+    beside.sort_unstable();
+    // Each field is known by its largest triangle, which the others are measured against, so that a fine curve isn't one.
+    let flat = cos((FLAT_DEG * PI) / 180.0);
+    let mut order: Vec<u32> = (0..tris.len() as u32).filter(|g| tris[*g as usize].w.is_some()).collect();
+    order.sort_by(|a, b| area[*b as usize].total_cmp(&area[*a as usize]).then(a.cmp(b)));
+    let mut field = vec![u32::MAX; tris.len()];
+    let mut size = vec![0.0; tris.len()];
+    let mut work = vec![];
+    for seed in order {
+        if field[seed as usize] != u32::MAX {
+            continue;
+        }
+        field[seed as usize] = seed;
+        work.push(seed);
+        while let Some(g) = work.pop() {
+            size[seed as usize] += area[g as usize];
+            for &(_, next) in beside[beside.partition_point(|x| x.0 < g)..].iter().take_while(|x| x.0 == g) {
+                let t = &tris[next as usize];
+                if field[next as usize] == u32::MAX && t.w.is_some() && dot(&t.n, &tris[seed as usize].n) >= flat {
+                    field[next as usize] = seed;
+                    work.push(next);
+                }
+            }
+        }
+    }
+    // The corners that share a normal at a place.
+    let shared = |c: u32, out: &[Vec3]| (tris[c as usize / 3].ids[c as usize % 3], out[c as usize].map(f64::to_bits));
+    let mut corners: Vec<u32> = (0..tris.len() as u32 * 3).filter(|c| tris[*c as usize / 3].w.is_some()).collect();
+    corners.sort_by_cached_key(|c| shared(*c, out));
+    let least = fallback_min_dot();
+    let mut start = 0;
+    while start < corners.len() {
+        let key = shared(corners[start], out);
+        let end = start + corners[start..].iter().take_while(|c| shared(**c, out) == key).count();
+        let group = &corners[start..end];
+        start = end;
+        let mut here: Vec<u32> = group.iter().map(|c| field[*c as usize / 3]).collect();
+        here.sort_unstable();
+        here.dedup();
+        let all: f64 = here.iter().map(|f| size[*f as usize]).sum();
+        let Some(&top) = here.iter().find(|f| here.len() > 1 && size[**f as usize] > FLAT_SHARE * (all - size[**f as usize])) else { continue };
+        let n = tris[top as usize].n;
+        for &c in group {
+            if dot(&n, &tris[c as usize / 3].n) >= least {
+                out[c as usize] = n;
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------------ the parts
@@ -458,4 +542,53 @@ fn cut_bent_fans(tris: &[Lit], each_join: &dyn Fn(&mut dyn FnMut(&Use, &Use, f64
         work.extend(parts.into_entries().map(|x| x.1));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::hull::kernel::{faces_from_corners, Corner, Poly};
+    use crate::js::jsmath::sin;
+
+    /// A flat top 10 ft wide, a round edge of 1 ft in five strips and a side 4 ft high, 20 ft long.
+    fn rounded() -> Arc<Mesh> {
+        let turn = |i: i32| f64::from(i) * PI / 10.0;
+        let mut profile = vec![[0.0, 0.0]];
+        profile.extend((0..=5).map(|i| [10.0 + sin(turn(i)), cos(turn(i)) - 1.0]));
+        profile.push([11.0, -5.0]);
+        let corner = |p: [f64; 2], y: f64| Corner { pos: [p[0], y, p[1]], uv: [p[0], y], normal: [0.0, 0.0, 1.0], extra: vec![0] };
+        // Counter-clockwise seen from outside.
+        let strip = |w: &[[f64; 2]]| Poly { corners: vec![corner(w[0], 0.0), corner(w[1], 0.0), corner(w[1], 20.0), corner(w[0], 20.0)], attr: vec![0] };
+        let polys: Vec<Poly> = profile.windows(2).map(strip).collect();
+        faces_from_corners(&polys, "test").unwrap_or_else(|e| panic!("{}", e.message))
+    }
+
+    fn lit(keep_flat: Option<bool>) -> Arc<Mesh> {
+        smooth_normals(&rounded(), &SmoothNormalsOpts { keep_flat, ..Default::default() }).unwrap_or_else(|e| panic!("{}", e.message))
+    }
+
+    /// The furthest, in degrees, that a corner of the faces whose own way is `way` is lit from it.
+    fn lean(m: &Arc<Mesh>, way: usize) -> f64 {
+        let own = flat_normals(m);
+        let corners = (0..m.corners_len() as u32).filter(|c| own.nrm.view().at(*c)[way].abs() > 0.999999);
+        corners.fold(0.0, |most: f64, c| {
+            let (n, f) = (m.nrm.view().at(c), own.nrm.view().at(c));
+            most.max(atan2(len(&cross(n, f)), dot(n, f)) * 180.0 / PI)
+        })
+    }
+
+    #[test]
+    fn a_flat_top_beside_a_round_edge_is_lit_flat_with_keep_flat() {
+        let (plain, kept) = (lit(None), lit(Some(true)));
+        // Way 2 is up, the top's; way 0 is +x, the side's.
+        assert!(lean(&plain, 2) > 1.0 && lean(&plain, 0) > 1.0);
+        assert!(lean(&kept, 2) < 1e-4 && lean(&kept, 0) < 1e-4);
+    }
+
+    #[test]
+    fn without_it_nothing_changes() {
+        assert!(lit(None).nrm.same_bits(&lit(Some(false)).nrm));
+        let unrounded = smooth_normals(&rounded(), &SmoothNormalsOpts::default()).unwrap_or_else(|e| panic!("{}", e.message));
+        assert!(lit(None).nrm.same_bits(&unrounded.nrm));
+    }
 }
