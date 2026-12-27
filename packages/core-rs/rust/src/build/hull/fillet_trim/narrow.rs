@@ -58,9 +58,13 @@ const FAN_FROM_DEG: f64 = 15.0;
 /// The least turn of the seam that is looked at, in radians.
 const LEAST_TURN: f64 = 0.02;
 /// How far a rim given by width may lie off the straight line between two stations, as a share of the width.
-const OFF_SHARE: f64 = 0.03;
+const OFF_SHARE: f64 = 0.015;
+/// And the least that is, in feet.
+const LEAST_OFF_FT: f64 = 0.004;
 /// The most the rim, or the surface beside it, turns between two stations with a corner of the rim between them, in degrees.
 const KNOT_DEG: f64 = 8.0;
+/// How far the width of a strip that narrows may be off a straight line between two stations, as a share of it.
+const EVEN_SHARE: f64 = 0.05;
 /// The sharpest corner of a rim a section is put on, as half of the turn there, in degrees.
 const SHARPEST_DEG: f64 = 65.0;
 /// A hard edge this near the way back from a corner, in degrees, is the way back.
@@ -456,7 +460,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         // Round a ring from the corner farthest from its first to itself.
         let far = (0..n).fold(0, |b, i| if distance(&p(i), &p(0)) > distance(&p(b), &p(0)) { i } else { b });
         let (from, to) = if open { (0, n - 1) } else { (far, far + n) };
-        let off = js_max(SNAP_FT, OFF_SHARE * w);
+        let off = js_max(LEAST_OFF_FT, OFF_SHARE * w);
         let most = cos(KNOT_DEG * PI / 180.0);
         let mut picked: Vec<usize> = if open { vec![] } else { vec![far] };
         let mut todo = vec![(from, to)];
@@ -494,7 +498,6 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         }
         picked.sort_unstable();
         picked.dedup();
-        // No two nearer than a station may stand to the next: the one the rim turns less at goes.
         let count = picked.len();
         (0..count)
             .filter_map(|q| {
@@ -622,7 +625,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
                 for i in 0..m as usize {
                     let at = lo + (hi - lo) * (i as f64 + 0.5) / m;
                     if let Some(setback) = self.stopped(&e, at / long, x) {
-                        out.push(Room { s: seam.starts[k] + at, q: setback, w: 0.0, why: Why::Edge });
+                        out.push(Room { s: seam.starts[k] + at, q: setback, w: (hi - lo) / m / 2.0, why: Why::Edge });
                     }
                 }
             }
@@ -664,6 +667,24 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         Some(Walked { trim: ends.map(|e| t.add_point(e.s, e.p, w)), dir, nrm, run: None, x: k.s, mitred: Some(k.theta) })
     }
 
+    /// Of places in order, those between which the width goes evenly, to EVEN_SHARE of it; the first and the last always.
+    fn kinks(&self, rooms: &[Room], at: &[f64]) -> Vec<f64> {
+        let wide: Vec<f64> = at.iter().map(|s| self.radius_at(rooms, *s)).collect();
+        let mut kept: Vec<usize> = vec![];
+        for i in 0..at.len() {
+            let even = kept.last().is_some_and(|&a| {
+                i + 1 < at.len() && (a + 1..=i).all(|k| {
+                    let line = wide[a] + (wide[i + 1] - wide[a]) * (at[k] - at[a]) / (at[i + 1] - at[a]);
+                    (line - wide[k]).abs() <= EVEN_SHARE * wide[k]
+                })
+            });
+            if !even {
+                kept.push(i);
+            }
+        }
+        kept.into_iter().map(|i| at[i]).collect()
+    }
+
     /// The stations of a rim given by width from lo to hi, in order, or all round it: at its knots, at the strip's ends, and where
     /// the strip starts or stops narrowing.
     fn straight(&self, plan: &Plan, knots: &[Knot], [lo, hi]: [f64; 2], round: bool) -> Vec<(f64, Walked)> {
@@ -687,7 +708,8 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
             plain.extend(mids);
         }
         plain.sort_by(f64::total_cmp);
-        for s in plain {
+        plain.dedup();
+        for s in self.kinks(rooms, &plain) {
             let here = self.radius_at(rooms, s);
             let near = |(o, k): &(f64, Option<&Knot>)| {
                 let lost = k.map_or(0.0, |k| js_max(0.0, js_max(k.lost[0], k.lost[1])) * self.radius_at(rooms, *o));
