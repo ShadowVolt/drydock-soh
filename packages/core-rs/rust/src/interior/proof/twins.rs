@@ -226,6 +226,63 @@ fn deleting_one_deletes_the_other() {
     assert!(d.state().same(&was));
 }
 
+/// A hall on each side made as twins, and a platform in each made so too. `later`: the two halls were linked after the two platforms.
+fn halls(later: bool) -> DesignDocument {
+    let twin = |name: &str, size: Vec3, p: Vec3, more: &str| format!(r#"{{"op":"makeRoom","args":[{{"starter":"box","size":{size:?},"frame":{:?}}},{{"name":"{name}","twin":true{more}}}]}}"#, at(p));
+    let mut d = doc(&ship([-60.0, -60.0, -20.0], [60.0, 60.0, 40.0], &[twin("Hall", [20.0, 30.0, 20.0], [25.0, 0.0, 0.0], "")]));
+    step(&mut d, &[&twin("Deck", [8.0, 8.0, 7.0], [25.0, 5.0, 8.0], r#","platform":{"in":"$Hall, starboard"}"#)]);
+    if later {
+        step(&mut d, &[r#"{"op":"unpairRooms","args":["$Hall, port"]}"#]);
+        step(&mut d, &[r#"{"op":"pairRooms","args":["$Hall, starboard","$Hall, port"]}"#]);
+    }
+    assert!(["Hall, port", "Deck, port"].iter().all(|n| paired(d.state(), n)));
+    d
+}
+
+#[test]
+fn platforms_go_once_with_the_halls_they_stand_in() {
+    for later in [false, true] {
+        for (edit, by) in [
+            (r#"{"op":"moveRooms","args":[["$Hall, starboard"],[1,0,0,3,0,1,0,4,0,0,1,2,0,0,0,1]]}"#, [3.0, 4.0, 2.0]),
+            (r#"{"op":"moveRooms","args":[["$Deck, starboard"],[1,0,0,1,0,1,0,2,0,0,1,3,0,0,0,1]]}"#, [1.0, 2.0, 3.0]),
+        ] {
+            let mut d = halls(later);
+            let whole = edit.contains("Hall");
+            // On each platform, and on the floor beside it.
+            let things: Vec<(Vec3, bool)> = [1.0_f64, -1.0].iter().flat_map(|side| [([25.0 * side, 5.0, 8.5], true), ([25.0 * side, -8.0, 0.5], whole)]).collect();
+            things.iter().for_each(|(p, _)| _ = step(&mut d, &[&super::following::crate_at(*p, "")]));
+            let ids: Vec<_> = d.state().design().parts.iter().rev().take(4).map(|p| p.id).collect::<Vec<_>>().into_iter().rev().collect();
+            let was = d.state().clone();
+            step(&mut d, &[edit]);
+            for (id, (p, goes)) in ids.iter().zip(&things) {
+                let now = part_bounds(d.state().design().parts.held(*id).unwrap()).map(|b| crate::vec3::mid(&b.min, &b.max)).unwrap();
+                let to: Vec3 = if *goes { [p[0] + by[0] * p[0].signum(), p[1] + by[1], p[2] + by[2]] } else { *p };
+                assert!(distance(&now, &to) < 1e-4, "{edit}, linked later: {later}: what stood at {p:?} is at {now:.2?} and not at {to:?}");
+            }
+            for name in ["Hall", "Deck"] {
+                mirrored(edit, d.state(), &format!("{name}, starboard"), &format!("{name}, port"));
+                assert!(paired(d.state(), &format!("{name}, port")), "{edit}: {name}");
+            }
+            is_sound(edit, d.state());
+            d.undo().unwrap();
+            assert!(d.state().same(&was));
+        }
+    }
+}
+
+/// A hall and its platform changed in one step, each its own way: the other platform goes both ways too.
+#[test]
+fn a_platform_moved_on_in_the_step_that_moved_its_hall() {
+    let mut d = halls(false);
+    step(&mut d, &[&super::following::crate_at([-25.0, 5.0, 8.5], "")]);
+    let id = d.state().design().parts.iter().last().unwrap().id;
+    step(&mut d, &[r#"{"op":"moveRooms","args":[["$Hall, starboard"],[1,0,0,0,0,1,0,4,0,0,1,0,0,0,0,1]]}"#, r#"{"op":"moveRooms","args":[["$Deck, starboard"],[1,0,0,1,0,1,0,2,0,0,1,0,0,0,0,1]]}"#]);
+    mirrored("both", d.state(), "Hall, starboard", "Hall, port");
+    mirrored("both", d.state(), "Deck, starboard", "Deck, port");
+    let b = part_bounds(d.state().design().parts.held(id).unwrap()).unwrap();
+    assert!(distance(&crate::vec3::mid(&b.min, &b.max), &[-26.0, 11.0, 8.5]) < 1e-4, "{b:?}");
+}
+
 /// Whatever the other can't follow ends the pair, with a note that names both; what the user did stands.
 #[test]
 fn what_the_other_cant_follow_ends_the_pair() {
