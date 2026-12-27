@@ -157,10 +157,11 @@ describe('the Surface tools', () => {
     expect(written.surface!.textures.at(-1)).toMatchObject({ source: { file: crop.file }, crop });
   });
 
-  it("rename_texture's and set_texture_kind's descriptions say what each argument is", () => {
+  it("rename_texture's and set_texture_kind's help says what each argument is", async () => {
     const tool = (n: string) => editTools.find((t) => t.name === n)!;
-    expect(tool('rename_texture').description).toMatch(/texture `id`.*tex-3.*`name`/);
-    expect(tool('set_texture_kind').description).toMatch(/texture `id`.*tex-3/);
+    const help = async (n: string) => (await run('tool_help', { name: n })).text;
+    expect(await help('rename_texture')).toMatch(/texture `id`.*tex-3.*`name`/);
+    expect(await help('set_texture_kind')).toMatch(/texture `id`.*tex-3/);
     expect(Object.keys((tool('rename_texture').inputSchema as { properties: object }).properties)).toEqual(['id', 'name']);
   });
 });

@@ -635,7 +635,7 @@ describe('the edits between two reads are one group, built once at the read', ()
     // The push of the far face came before the withSymmetry in its group, and ran as given: the far side alone moved.
     expect(spanOf(s, id, 0)).toEqual([-6, 5]);
     expect(spanOf(s, other, 0)).toEqual([8, 16]);
-    expect(r.text).toMatch(/but this call has its own with_symmetry/);
+    expect(r.text).toMatch(/but this call has its own edit_with_symmetry/);
     expect(r.text).toMatch(/so this ran with it/);
     expectTrialIsCommit(s);
   });

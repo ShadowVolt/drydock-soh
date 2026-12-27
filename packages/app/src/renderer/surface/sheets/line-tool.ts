@@ -16,6 +16,7 @@ import { formatLength, parseLength } from '../../units';
 import { isClick } from '../../view/navigation';
 import { commitEditsOrReport, type WorkspaceContext } from '../../workspaces';
 import { button, checkField, colorField, dotsObject, lineObject, mirrorFor, note, PLAIN_COLOR, REFUSED_COLOR, rgbOf, row, selectField, textField, ViewTool, type Plane, type Px } from './mark-tool';
+import { VIEW_COLOURS, css } from '../../theme';
 
 /** How near a network's point a press takes it, px. */
 const GRAB_PX = 8;
@@ -30,7 +31,7 @@ interface LineOptions {
   mirror: boolean | null;
 }
 
-const kept: LineOptions = { mode: 'lines', inkFt: null, opacity: 0.25, color: '#000000', mirror: null };
+const kept: LineOptions = { mode: 'lines', inkFt: null, opacity: 0.25, color: css(VIEW_COLOURS.black), mirror: null };
 
 type Network = NonNullable<NonNullable<api.Companion['surface']>['lines']>[string];
 type Look = api.LineLook & { mirror?: Plane };

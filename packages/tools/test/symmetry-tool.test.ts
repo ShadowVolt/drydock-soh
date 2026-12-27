@@ -100,7 +100,7 @@ describe('keep_symmetric', () => {
     // Off when it is already off: nothing changes, no step.
     expect((await run({ part: 1, on: false })).text).toBe('Part 1 has no live symmetry, so nothing changed.');
     expect(doc.canUndo).toBe(false);
-    expect(await refusal(run({ part: 2, on: true }))).toMatch(/^set_live_symmetry: part 2 is a .*; live symmetry works on Hull and Mesh parts only$/);
+    expect(await refusal(run({ part: 2, on: true }))).toMatch(/^keep_symmetric: part 2 is a .*; live symmetry works on Hull and Mesh parts only$/);
     expect(await refusal(run({ part: 99, on: true }))).toBe('keep_symmetric: the design has no part 99');
   });
 

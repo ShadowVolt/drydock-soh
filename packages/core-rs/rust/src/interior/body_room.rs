@@ -990,14 +990,14 @@ pub(super) fn body_shells(r: &RoomRecord, b: &BodyDrawing, o: &ShellOptions) -> 
     let base = fit_options(r, o);
     let cell = cell_now();
     let mut fit = fit_walked(&faces, &base, cell, &mut |_, _| true)?;
-    let mut relaxed_headroom = false;
+    let mut bent_headroom = false;
     if fit.shells.is_empty() && base.inset_ft > 0.0 {
         fit = fit_walked(&faces, &crate::companion::FitOptions { inset_ft: 0.0, ..base }, cell, &mut |_, _| true)?;
     }
     if fit.shells.is_empty() && base.headroom_ft > PLAYER_CRAWL_FT {
         fit = fit_walked(&faces, &crate::companion::FitOptions { headroom_ft: PLAYER_CRAWL_FT, inset_ft: 0.0, ..base }, cell, &mut |_, _| true)?;
         if !fit.shells.is_empty() {
-            relaxed_headroom = true;
+            bent_headroom = true;
         }
     }
     let mut shells = vec![];
@@ -1013,7 +1013,7 @@ pub(super) fn body_shells(r: &RoomRecord, b: &BodyDrawing, o: &ShellOptions) -> 
         shells.push(Shell { key: s.key.clone(), faces });
     }
     let mut notes = fit_notes(&fit);
-    if relaxed_headroom {
+    if bent_headroom {
         notes.push(format!("{} has low headroom in its current shape, so its walkable space was fitted with reduced clearance ({:.1} ft).", r.name, PLAYER_CRAWL_FT));
     }
     Ok(Shells { shells, notes })

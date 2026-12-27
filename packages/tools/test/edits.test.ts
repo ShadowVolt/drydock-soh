@@ -8,6 +8,8 @@ import { Session } from '../src/session';
 import { rootedFiles } from '../src/files';
 import { CLIP_TOOL_OPS, editTools, LOFT_TOOL_OPS, PATH_TOOL_OPS, ROOM_TOOL_OPS, THING_TOOL_OPS, TURRET_TOOL_OPS, WRAPPER_OPS } from '../src/tools/edits';
 import { newParts } from '../src/tool';
+import { toolName } from '../src/names';
+import { thinTools } from '../src/tools/thin';
 import { contentsTools } from '../src/tools/contents';
 import { GEAR_EDIT_TEXTS, gearTools } from '../src/tools/gear';
 import { thingTools } from '../src/tools/things';
@@ -48,7 +50,8 @@ const find = (list: readonly ToolDef[], name: string): ToolDef => {
   return t;
 };
 const call = (s: Session, name: string, input: unknown = {}) => find(tools, name).handler(s, input);
-const snake = (op: string): string => op.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+/** The name an edit's tool is listed under. */
+const snake = (op: string): string => toolName(op.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`));
 /** The edits with a tool of their own here: all but those a path-taking tool or a room tool stands in for, and the wrapper the session adds. */
 const TOOL_OPS = EDIT_OPS.filter((op) => !PATH_TOOL_OPS.includes(op) && !CLIP_TOOL_OPS.includes(op) && !WRAPPER_OPS.includes(op) && !ROOM_TOOL_OPS.includes(op) && !THING_TOOL_OPS.includes(op) && !TURRET_TOOL_OPS.includes(op) && !LOFT_TOOL_OPS.includes(op) && !SHEET_TOOL_OPS.includes(op));
 
@@ -98,7 +101,7 @@ describe('the edit tools', () => {
     // withLinked is added by the session round edits on a linked copy (api.handEdits); apply_edits still takes it.
     expect([...WRAPPER_OPS]).toEqual(['withLinked', 'clearSlots']);
     expect(new Set(tools.map((t) => t.name)).size).toBe(tools.length);
-    expect(tools.length).toBe(fileTools.length + inspectTools.length + sampleTools.length + interiorTools.length + seeTools.length + editTools.length + copyPartsTools.length + pipelineTools.length + surfaceTools.length + paintTools.length + sheetTools.length + drawTools.length + uvTools.length + referenceTools.length + symmetryTools.length + systemsTools.length + linkTools.length + propTools.length + partNameTools.length + hideElementTools.length + scriptTools.length + guideTools.length + roomTools.length + jointTools.length + useTools.length + gearTools.length + contentsTools.length + thingTools.length + turretTools.length + previewTools.length + handTools.length + measurePictureTools.length + 1); // tool_help
+    expect(tools.length).toBe(fileTools.length + inspectTools.length + sampleTools.length + interiorTools.length + seeTools.length + editTools.length + copyPartsTools.length + pipelineTools.length + surfaceTools.length + paintTools.length + sheetTools.length + drawTools.length + uvTools.length + referenceTools.length + symmetryTools.length + systemsTools.length + linkTools.length + propTools.length + partNameTools.length + hideElementTools.length + scriptTools.length + guideTools.length + roomTools.length + jointTools.length + useTools.length + gearTools.length + contentsTools.length + thingTools.length + turretTools.length + previewTools.length + handTools.length + measurePictureTools.length + thinTools.length + 1); // tool_help
   });
 
   // Final review I4: a field that only bytes can fill can't be sent over MCP (JSON). Only add_part still needs one,
@@ -148,7 +151,8 @@ describe('the edit tools', () => {
     for (const op of TOOL_OPS) {
       const t = find(editTools, snake(op));
       const params = EDIT_SIGNATURES[op];
-      expect(Object.keys(t.inputSchema.properties ?? {})).toEqual(params.map((p) => p.name));
+      // add_section_loft also takes preview, which makes nothing and so is no argument of the edit.
+      expect(Object.keys(t.inputSchema.properties ?? {})).toEqual([...params.map((p) => p.name), ...(op === 'addSectionLoft' ? ['preview'] : [])]);
       expect([...(t.inputSchema.required ?? [])]).toEqual(params.filter((p) => !p.optional).map((p) => p.name));
       expect(t.inputSchema.additionalProperties).toBe(false);
     }
@@ -265,14 +269,14 @@ describe('the edit tools', () => {
     expect(await refusal(call(s, 'inset', { id, region: { faces: [0] }, opts: { width: 2 } }))).toMatch(/inset is wider than the region allows/);
   });
 
-  it('bridge is a generated tool: joins two boxes from JSON in one undo step, the second part deleted', async () => {
-    const t = find(editTools, 'bridge');
+  it('bridge_openings is a generated tool: joins two boxes from JSON in one undo step, the second part deleted', async () => {
+    const t = find(editTools, 'bridge_openings');
     expect(t.inputSchema.required).toEqual(['id', 'endA', 'endB']);
     const s = await fresh();
     const one = (await call(s, 'add_part_of_type', JSON.parse(JSON.stringify({ type: 'Hull', geom: { faces: { shapes: [{ shape: 'box', args: [[0, 0, 0], [2, 2, 2]] }] } } })))).changed![0]!;
     const two = (await call(s, 'add_part_of_type', JSON.parse(JSON.stringify({ type: 'Hull', geom: { faces: { shapes: [{ shape: 'box', args: [[4, 0, 0], [6, 2, 2]] }] } } })))).changed![0]!;
     const ends = { endA: { region: { box: [[2, 0, 0], [2, 2, 2]] } }, endB: { part: two, region: { box: [[4, 0, 0], [4, 2, 2]] } } };
-    const r = await call(s, 'bridge', JSON.parse(JSON.stringify({ id: one, ...ends, opts: { curve: 'smooth', segments: 2 } })));
+    const r = await call(s, 'bridge_openings', JSON.parse(JSON.stringify({ id: one, ...ends, opts: { curve: 'smooth', segments: 2 } })));
     expect((r.warnings ?? []).join(' ')).toContain(`part ${one} holds the result and part ${two} is deleted`);
     const doc = s.requireDoc('t');
     expect(doc.design.parts.map((p) => p.id)).toEqual([one]);
@@ -281,7 +285,7 @@ describe('the edit tools', () => {
     expect(doc.undoLabel).toBe('bridge');
     doc.undo();
     expect(doc.design.parts.length).toBe(2);
-    expect(await refusal(call(s, 'bridge', { id: one, endA: { part: two, region: { faces: [0] } }, endB: { region: { faces: [1] } } }))).toMatch(/endA is on part \d+, the part that keeps the result/);
+    expect(await refusal(call(s, 'bridge_openings', { id: one, endA: { part: two, region: { faces: [0] } }, endB: { region: { faces: [1] } } }))).toMatch(/endA is on part \d+, the part that keeps the result/);
   });
 
   it('deform_part is a generated tool: bends a fin from JSON in one undo step, noting the coarse edges', async () => {

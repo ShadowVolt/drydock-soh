@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import type { SkyMade } from '../../shared/sky-protocol';
 import { cosineBetween, GALAXY } from '../../worker/sky/place';
 import { NOISE, PER_PARTICLE, VOLUME } from '../../worker/sky/shapes';
+import { VIEW_COLOURS } from '../theme';
 
 /** Pixels a side (AuGlobal::SkyBoxPaneSize, src/lib/global/core/auglobal.cpp:281-284). */
 const PANE = 1024;
@@ -152,7 +153,7 @@ export class SkyBake {
     this.cube.scissorTest = strip !== undefined;
     if (strip !== undefined) this.cube.scissor.set(0, (strip * PANE) / STRIPS, PANE, PANE / STRIPS);
     if (step === 0) {
-      renderer.setClearColor(0x000000, 1);
+      renderer.setClearColor(VIEW_COLOURS.black, 1);
       renderer.setRenderTarget(this.cube, face);
       renderer.clear(true, false, false);
     }

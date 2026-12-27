@@ -263,7 +263,8 @@ describe('plan_textures and paint_atlas_sheet', () => {
   // Surface A Task 3: a slot no face uses counts as free, whatever it holds.
   it('plan_textures says a slot no face uses is free', async () => {
     const tool = pipelineTools.find((t) => t.name === 'plan_textures')!;
-    expect(tool.description).toContain('A slot no face uses is free');
+    // The list's entry is brief; the rule is in what tool_help adds.
+    expect(tool.more).toMatch(/no face uses is free/);
     expect(JSON.stringify(tool.inputSchema)).toContain('pins');
     const { s, hull } = await withHull();
     // The default palette: every slot holds a library texture, and only slot 0 is used. Nothing named, the plan still fits.
@@ -342,7 +343,7 @@ describe('plan_textures and paint_atlas_sheet', () => {
     const before = doc.design;
     for (const name of ['Sheet.final.SoH', 'Other.FINAL.soh']) {
       const msg = await refusal(call(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 3, image_px: 64, material: { colour: [1, 2, 3] }, save_png: name }));
-      expect(msg).toMatch(/^bake_textures: save_png .* ends in \.final\.SoH.*only finalize_design writes those.*Nothing was written\.$/);
+      expect(msg).toMatch(/^paint_atlas_sheet: save_png .* ends in \.final\.SoH.*only finalize_design writes those.*Nothing was written\.$/);
       expect(existsSync(join(root, name))).toBe(false);
     }
     expect(doc.design).toBe(before);
@@ -358,10 +359,10 @@ describe('plan_textures and paint_atlas_sheet', () => {
     mkdirSync(join(root, 'big'), { recursive: true });
     writeFileSync(join(root, 'big', 'wide.png'), onePng(8192, 4096));
     const msg = await underAlloc(4_000_000, () => refusal(call(s, 'paint_atlas_sheet', { faces, slot: 3, image_px: 64, material: { generate: big, tileFt: 8 }, marks })));
-    expect(msg).toMatch(/^bake_textures: marks\[15\]\.generate would draw 4,194,304 pixels, and with the 67,108,864 already counted.*Nothing was drawn/);
+    expect(msg).toMatch(/^paint_atlas_sheet: marks\[15\]\.generate would draw 4,194,304 pixels, and with the 67,108,864 already counted.*Nothing was drawn/);
     // A PNG file the call reads counts in the same budget: 8,192 x 4,096 of it leaves room for eight generated ones.
     const msg2 = await underAlloc(4_000_000, () => refusal(call(s, 'paint_atlas_sheet', { faces, slot: 3, image_px: 64, material: { image: 'big/wide.png', tileFt: 8 }, marks })));
-    expect(msg2).toMatch(/^bake_textures: marks\[8\]\.generate would draw 4,194,304 pixels, and with the 67,108,864 already counted/);
+    expect(msg2).toMatch(/^paint_atlas_sheet: marks\[8\]\.generate would draw 4,194,304 pixels, and with the 67,108,864 already counted/);
     expect(doc.design).toBe(before);
   });
 
@@ -516,7 +517,7 @@ describe('paint_atlas_sheet refuses a bad material field and is all or nothing',
       expect(await bake(bad), JSON.stringify(bad)).toBe('paint_atlas_sheet: material.colour must be a color [r, g, b] or [r, g, b, a], each 0 to 255');
     }
     expect(await refusedUntouched(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 6, material: { pattern: 'hullPlating', seed: 'x' } })).toBe('paint_atlas_sheet: material.seed must be a whole number');
-    expect(await refusedUntouched(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 6, material: { colour: [1, 2, 3] }, marks: [{ ...MARK, at: [1, 2], generate: { kind: 'grating' } }] })).toMatch(/^bake_textures: marks\[0\]\.at must be a point/);
+    expect(await refusedUntouched(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 6, material: { colour: [1, 2, 3] }, marks: [{ ...MARK, at: [1, 2], generate: { kind: 'grating' } }] })).toMatch(/^paint_atlas_sheet: marks\[0\]\.at must be a point/);
   });
 
   it('leaves the design and its history as they were when save_png is outside the project folder', async () => {
@@ -580,10 +581,10 @@ describe('every path a pipeline tool takes goes through the project folder', () 
     return out.sort();
   };
 
-  it('has a row for each path field of the eight tools, and the reports take no input', () => {
+  it('has a row for each path field of the eight tools, and the reports take no path', () => {
     expect(Object.keys(rows(0)).sort()).toEqual(pathFields());
-    for (const name of ['hull_volume', 'memory_breakdown', 'find_shape_faults']) {
-      expect(Object.keys(pipelineTools.find((t) => t.name === name)!.inputSchema.properties ?? {}), name).toEqual([]);
+    for (const [name, takes] of [['hull_volume', ['by_part']], ['memory_breakdown', []], ['find_shape_faults', []]] as const) {
+      expect(Object.keys(pipelineTools.find((t) => t.name === name)!.inputSchema.properties ?? {}), name).toEqual(takes);
     }
   });
 

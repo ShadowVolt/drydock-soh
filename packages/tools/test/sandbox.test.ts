@@ -353,7 +353,7 @@ describe('the sandbox reaches no host object', () => {
   ];
 
   it.each([
-    ['globalThis holds the language and the four sandbox globals only', 'return Object.getOwnPropertyNames(globalThis).sort();', [...ES_GLOBALS, 'api', 'console', 'design', 'inputs'].sort()],
+    ['globalThis holds the language and the five sandbox globals only', 'return Object.getOwnPropertyNames(globalThis).sort();', [...ES_GLOBALS, 'api', 'console', 'design', 'inputs', 'values'].sort()],
     [
       "Function('return this')() is the sandbox's own global",
       "const g = Function('return this')(); return [g === globalThis, typeof g.process, typeof g.require, typeof g.hostCall];",

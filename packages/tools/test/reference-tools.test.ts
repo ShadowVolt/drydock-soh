@@ -163,8 +163,8 @@ describe('the reference planes', () => {
   });
 
   it('a file outside is refused as before', async () => {
-    await expect(run('add_or_change_reference', { file: '../elsewhere/references/side.png' })).rejects.toThrow(/^set_reference: .*outside the project folder/);
-    await expect(run('add_or_change_reference', { file: 'gone.png' })).rejects.toThrow(/^set_reference: there is no file gone\.png/);
+    await expect(run('add_or_change_reference', { file: '../elsewhere/references/side.png' })).rejects.toThrow(/^add_or_change_reference: .*outside the project folder/);
+    await expect(run('add_or_change_reference', { file: 'gone.png' })).rejects.toThrow(/^add_or_change_reference: there is no file gone\.png/);
     writeFileSync(join(root, 'notes.png'), 'notes');
     await expect(run('add_or_change_reference', { file: 'notes.png' })).rejects.toThrow(/PNG or JPEG/);
     // A call refused for another reason leaves no copy behind.
@@ -196,7 +196,7 @@ describe('the reference planes', () => {
     await expect(run('add_or_change_reference', { id: 'ref-9', opacity: 0.8 })).rejects.toThrow(/ref-1, ref-2/);
     await expect(run('add_or_change_reference', { id: 'ref-2', view: 'chosen', u: [1, 0, 0], v: [1, 0, 0] })).rejects.toThrow(/unit and square/);
     await expect(run('add_or_change_reference', { id: 'ref-2', remove: true, opacity: 1 })).rejects.toThrow(/remove/);
-    await expect(run('add_or_change_reference', { id: 'ref-2', width_ft: 4, scale: { a: [0, 0], b: [1, 0], real_ft: 2 } })).rejects.toThrow(/set_reference: /);
+    await expect(run('add_or_change_reference', { id: 'ref-2', width_ft: 4, scale: { a: [0, 0], b: [1, 0], real_ft: 2 } })).rejects.toThrow(/add_or_change_reference: /);
     await expect(run('add_or_change_reference', { view: 'top' })).rejects.toThrow(/file/);
   });
 
@@ -266,7 +266,7 @@ describe('the reference planes', () => {
   it('compare_with_reference from the planes scores at the plane\'s scale, with no length given', async () => {
     const r = await run('compare_with_reference', { from_planes: true }); expect(r.text).toMatch(/left/); expect(r.images!.length).toBe(1);
     expect(r.text).toMatch(/left: silhouette score 0\.9/);
-    await expect(run('compare_with_reference', { from_planes: true, references: [] })).rejects.toThrow(/fit_to_reference/);
+    await expect(run('compare_with_reference', { from_planes: true, references: [] })).rejects.toThrow(/compare_with_reference/);
     await run('add_or_change_reference', { file: 'references/side.png', view: 'left' });   // a second shown plane on the left view
     await expect(run('compare_with_reference', { from_planes: true })).rejects.toThrow('compare_with_reference: ref-1 and ref-3 are both on the left view; hide one');
     const none = sessionOn(join(root, 'Ship.SoH'), { references: [planeChosen] }, root, root);

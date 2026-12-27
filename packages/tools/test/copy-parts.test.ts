@@ -73,8 +73,8 @@ describe('copy_parts_to_point', () => {
   it('refuses an id the design lacks, changing nothing', async () => {
     const doc = s.requireDoc('test');
     const before = doc.design;
-    expect(await refusal(call('copy_parts_to_point', { ids: [1, 99], to: [0, 0, 0] }))).toMatch(/^copy_parts: .*99/);
-    expect(await refusal(call('copy_parts_to_point', { ids: [1], to: [0, 0] }))).toMatch(/^copy_parts: to/);
+    expect(await refusal(call('copy_parts_to_point', { ids: [1, 99], to: [0, 0, 0] }))).toMatch(/^copy_parts_to_point: .*99/);
+    expect(await refusal(call('copy_parts_to_point', { ids: [1], to: [0, 0] }))).toMatch(/^copy_parts_to_point: to/);
     expect(doc.design).toBe(before);
   });
 });
