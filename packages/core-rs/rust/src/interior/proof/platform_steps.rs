@@ -3,7 +3,7 @@
 //! held where the platform's edges are held.
 
 use super::far_doors::{orders, stopped};
-use super::kit::{also, at, links, made, room, rooms, ship};
+use super::kit::{also, at, gaps, links, made, room, rooms, ship};
 use super::sound;
 use crate::build::rooms::num_setting;
 use crate::checks::geometry_checks::room_void_containing_loc;
@@ -13,6 +13,7 @@ use crate::format::parts::PartId;
 use crate::format::units::FEET_PER_METER;
 use crate::geometry::movement::height_above_floor;
 use crate::geometry::state::flight_state;
+use crate::interior::steps::steps_problems;
 use crate::model::edit::State;
 use crate::vec3::{distance, lerp, Vec3};
 use std::sync::Arc;
@@ -96,6 +97,26 @@ fn up_and_down_without_a_break() {
     }
 }
 
+/// Flat ones and steep ones, with their feet a hair in from the edges: the place each takes in the room is cut out of it, or whoever goes down floats off.
+#[test]
+fn flat_or_steep_down_as_well_as_up() {
+    for (rise, run) in [(3.0, 5.0), (3.0, 9.0), (4.0, 10.0), (5.0, 10.0), (5.0, 12.5), (6.0, 12.0), (6.0, 18.0), (7.0, 17.5), (9.0, 14.0)] {
+        for (width, wide) in [(4.0, 8.0), (5.0, 9.3), (8.0, 8.0)] {
+            let small = |name: &str, y: f64, z: f64| platform(name, [y, y + 8.0], z).replace("[12.0,", &format!("[{wide:?},"));
+            let stairs = steps("stairs", [0.0, -10.1, 10.0], [0.0, -9.9 + run, 10.0 + rise]).replace(r#""width":5"#, &format!(r#""width":{width}"#));
+            let s = floating(&[small("Low", -18.0, 10.0), small("High", -10.0 + run, 10.0 + rise), stairs]);
+            let what = format!("{rise} ft up in {run}, {width} wide");
+            assert_eq!(gaps(&s), [None], "{what}");
+            assert!(steps_problems(s.design(), s.companion()).unwrap().is_empty(), "{what}");
+            for x in [0.3, 0.4 * width] {
+                let way = [[x, -16.0, 10.0 + MIDDLE], [x, -10.1, 10.0 + MIDDLE], [x, -9.9 + run, 10.0 + rise + MIDDLE], [x, -4.0 + run, 10.0 + rise + MIDDLE]];
+                walks(&s, &way);
+                walks(&s, &way.iter().rev().copied().collect::<Vec<_>>());
+            }
+        }
+    }
+}
+
 #[test]
 fn off_its_side_and_back() {
     let (s, run) = two(35.0);
@@ -123,8 +144,8 @@ fn held_edges_hold_there_too() {
             assert!(stopped(&d, &[OFF_FT, on[1], on[2]], &[x, on[1], on[2]], STEP_FT, flight_state()).is_some());
         }
     }
-    // The edge it leaves by lets people onto it all the same.
-    walks(&s, &[[0.0, -20.0, 10.0 + MIDDLE], [0.0, -10.0, 10.0 + MIDDLE], [0.0, -10.0 + run, 20.0 + MIDDLE], [0.0, run, 20.0 + MIDDLE]]);
+    // The edge it leaves by lets people onto it all the same. Its barrier has a gap there, but stops whoever begins a way in its very plane.
+    walks(&s, &[[0.0, -20.0, 10.0 + MIDDLE], [0.0, -9.993, 10.0 + MIDDLE], [0.0, -10.0 + run, 20.0 + MIDDLE], [0.0, run, 20.0 + MIDDLE]]);
     // It goes by the edge that it leaves, which is the one toward +y, and by no other.
     let s = also(&s, r#"{"op":"setRoomEdge","args":["$Low","all",true]}"#);
     let sides = |s: &State| keys(s).iter().filter(|k| *k == "left" || *k == "right").count();
