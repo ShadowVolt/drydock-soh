@@ -732,7 +732,7 @@ export class FinishPanel {
 
   private drawPreview(): void {
     const h = this.deps.host();
-    const r = this.next ? previewEdit(h.design, h.companion, linkedEdits(h.companion, [this.next])) : null;
+    const r = this.next ? previewEdit(h.design, h.companion, linkedEdits(h, [this.next])) : null;
     // A refusal is said at the release, by the step.
     if (!r || !('design' in r)) return;
     for (const part of linkedParts(h.companion, this.faces.map((x) => x.part))) {
@@ -809,7 +809,7 @@ export class FinishPanel {
       this.deps.status(TEXT.surface.pickFirst, 'problem');
       return false;
     }
-    return (await commitEditsOrReport(on.host, label, linkedEdits(on.host.companion, edits), this.deps.status, say)) === null;
+    return (await commitEditsOrReport(on.host, label, linkedEdits(on.host, edits), this.deps.status, say)) === null;
   }
 
   private finish(patch: api.FinishPatch): Promise<boolean> {
@@ -887,7 +887,7 @@ export class FinishPanel {
     const steps = TEXT.surface.finish.steps;
     const edit = what === 'glow' ? api.setCornerGlow(faces, value as api.Rgb | api.Fade<api.Rgb>, at) : api.setEffectIntensity(faces, value as number | api.Fade<number>, at);
     // Run on the page first: whether it changes anything, and the values the fade leaves.
-    const r = faces.length ? previewEdit(h.design, h.companion, linkedEdits(h.companion, [edit])) : null;
+    const r = faces.length ? previewEdit(h.design, h.companion, linkedEdits(h, [edit])) : null;
     const left = r && 'design' in r ? cornerValues(r.design, faces, what, at) : null;
     const none = r !== null && 'design' in r && r.design === h.design;
     if (r && 'design' in r) letGo(r.design, h.design);
@@ -979,7 +979,7 @@ export class FinishPanel {
     const label = TEXT.surface.finish.steps.look(TEXT.surface.looks.lamp ?? 'lamp');
     if (lamp.host === this.deps.host()) {
       try {
-        const r = await lamp.host.amend(lamp.version, label, linkedEdits(lamp.host.companion, [api.applyLook(lamp.faces, 'lamp'), api.setFinish(lamp.faces, paint)]));
+        const r = await lamp.host.amend(lamp.version, label, linkedEdits(lamp.host, [api.applyLook(lamp.faces, 'lamp'), api.setFinish(lamp.faces, paint)]));
         if (r !== 'stale') return true;
       } catch (err) {
         return (await commitEditsOrReport(lamp.host, label, () => {

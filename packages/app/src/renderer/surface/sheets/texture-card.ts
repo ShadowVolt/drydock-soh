@@ -116,7 +116,7 @@ export class TextureCard {
         const h = this.d.host();
         // For the repack when no slot is free. Without them it draws from the pictures as the design stores them.
         const read = this.d.sources().catch((err: unknown): api.SurfaceSources => (noAnswer('the source pictures', err), {}));
-        void read.then((sources) => this.d.host() === h && this.d.commit(step, linkedEdits(h.companion, [edit(sources)]), h));
+        void read.then((sources) => this.d.host() === h && this.d.commit(step, linkedEdits(h, [edit(sources)]), h));
       });
     const out = [put(c.place, t.placeTip, t.steps.place(texture.name), (sources) => api.applyTexture(faces, texture.id, { projection: 'fit', sources }))];
     if (lettering) out.push(put(c.decal, t.decalTip, t.steps.decal(texture.name), (sources) => api.placeDecal(texture.id, { faces }, { sources })));

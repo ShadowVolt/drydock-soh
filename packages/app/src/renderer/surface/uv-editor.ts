@@ -1522,12 +1522,12 @@ export class UvEditor {
     const edit = (t: UvMove, look?: { sources?: api.SurfaceSources }): readonly api.Edit[] => {
       const c = host.companion;
       const p = plan(t);
-      if (!p) return linkedEdits(c, [transformEdit(v.sel, refs, t, layer, all)]);
+      if (!p) return linkedEdits(host, [transformEdit(v.sel, refs, t, layer, all)]);
       const out = [liveUnwrapEdit(p.liveSel, p.inLive, t, layer, { allStates: all, ...(look ? look : { keepLook: false }) })];
       // A corner dragged on two linked copies is one corner: what the unwrap moves isn't moved again.
       const rest = linkedCorners(c, [...p.inLive, ...p.rest]).slice(linkedCorners(c, p.inLive).length);
       if (rest.length) out.push(transformEdit(v.sel, rest, t, layer, all));
-      return linkedEdits(c, out);
+      return linkedEdits(host, out);
     };
     this.unhover();
     // A turn keeps the island's shape on the image shown (its width over its height); a square image needs no saying.
@@ -1611,7 +1611,7 @@ export class UvEditor {
 
   /** One step on the design open now, or on `host`, the one an edit was begun on before a wait. */
   private async commit(label: string, edits: api.Edit[], host = this.ctx.session.host): Promise<boolean> {
-    return (await commitEditsOrReport(host, label, linkedEdits(host.companion, edits), this.ctx.status)) === null;
+    return (await commitEditsOrReport(host, label, linkedEdits(host, edits), this.ctx.status)) === null;
   }
 
   private async sources(): Promise<api.SurfaceSources> {

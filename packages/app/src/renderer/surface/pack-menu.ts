@@ -133,7 +133,7 @@ export class PackMenu {
     const last: Last = { faces, settings: { ...this.defaults }, authored, version: null, before, after: null };
     let change: api.ChangeEvent | null;
     try {
-      change = await h.edit(TEXT.surface.uv.pack.step, linkedEdits(h.companion, [await this.editOf(last)]));
+      change = await h.edit(TEXT.surface.uv.pack.step, linkedEdits(h, [await this.editOf(last)]));
     } catch (err) {
       reportRefusal(err, this.d.status);
       return false;
@@ -162,7 +162,7 @@ export class PackMenu {
     const h = this.d.host();
     let r: api.ChangeEvent | null | 'stale';
     try {
-      r = await h.amend(last.version, TEXT.surface.uv.pack.step, linkedEdits(h.companion, [await this.editOf(next)]));
+      r = await h.amend(last.version, TEXT.surface.uv.pack.step, linkedEdits(h, [await this.editOf(next)]));
     } catch (err) {
       reportRefusal(err, this.d.status);
       this.refreshPanel();

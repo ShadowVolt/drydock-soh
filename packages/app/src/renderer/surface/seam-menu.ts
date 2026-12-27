@@ -15,6 +15,7 @@ import { FloatingMenu } from '../view/floating-menu';
 import type { StatusFn } from '../status-message';
 import { commitEditsOrReport } from '../workspaces';
 import type { ActionRegistry } from '../actions/registry';
+import { linkedEdits } from './linked-paint';
 
 export type SeamId = 'mark' | 'clear' | 'angle' | 'islands';
 
@@ -122,7 +123,7 @@ export class SeamMenu {
     }
     const s = TEXT.surface.uv.seams.steps;
     const label = id === 'mark' ? s.mark : id === 'clear' ? s.clear : id === 'angle' ? s.angle(String(deg)) : s.islands;
-    return (await commitEditsOrReport(h as never, label, edits, this.d.status)) === null;
+    return (await commitEditsOrReport(h as never, label, linkedEdits(h, edits), this.d.status)) === null;
   }
 
   close(): void {

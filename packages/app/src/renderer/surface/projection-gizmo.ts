@@ -522,7 +522,7 @@ export class ProjectionGizmo {
   private preview(): void {
     this.previews++;
     const h = this.ctx.session.host;
-    const r = previewEdit(h.design, h.companion, linkedEdits(h.companion, [this.edit()]));
+    const r = previewEdit(h.design, h.companion, linkedEdits(h, [this.edit()]));
     this.o.preview?.('design' in r ? r.design : null);
     if (!('design' in r)) {
       // Refused mid-drag: the 3D view's preview goes as the UV editor's does (review N5).
@@ -566,13 +566,13 @@ export class ProjectionGizmo {
     try {
       const version = this.versions.get(session) ?? null;
       if (version !== null) {
-        const r = await h.amend(version, label, linkedEdits(host.companion, [e]));
+        const r = await h.amend(version, label, linkedEdits(host, [e]));
         if (r !== 'stale') {
           if (r !== null) this.versions.set(session, h.lastVersion);
           return true;
         }
       }
-      const r = await h.edit(label, linkedEdits(host.companion, [e]));
+      const r = await h.edit(label, linkedEdits(host, [e]));
       this.versions.set(session, r === null ? null : h.lastVersion);
       return true;
     } catch (err) {

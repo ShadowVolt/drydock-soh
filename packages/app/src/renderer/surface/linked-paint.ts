@@ -4,16 +4,24 @@
 // corners, and it refuses a copy that was turned away from its mate's symmetry plane, which paint has nothing to do with.
 //
 // Copies have the same faces in the same order, so faces picked on several copies are one pick on one of them, and the core carries
-// that one's faces to the others (api.withLinked), texture, UVs, finish and glow included.
+// that one's faces to the others (api.withLinked), texture, UVs, finish and glow included. Pins and marked seams aren't on the faces, so
+// they are put on every copy here: a corner pinned on one holds on all, whichever is picked.
 import * as api from '@drydock-soh/core/api';
+import { cornerRefs, pinnedCorners, uvViewOf } from './uv-pick';
 
 type Links = Pick<api.Companion, 'links'>;
+type On = { readonly design: api.Design; readonly companion: api.Companion };
 
 /** The edits that change how faces look. Each has the faces, or the corners of them, as its first argument. */
 const PAINTS: ReadonlySet<string> = new Set<api.EditOp>([
   'applyTexture', 'applyLook', 'setFinish', 'setCornerGlow', 'setEffectIntensity', 'setEffectUV', 'tieToSystem', 'mapToStrip', 'mapToBest', 'snapToStrip',
   'unwrap', 'packIslands', 'projectUV', 'transformUV', 'stitchUVs', 'weldUVs', 'alignUVs', 'snapUVsToTexel', 'flipUVs',
 ]);
+
+/** Those of them that lay UVs and leave every face as it is, so that a corner has the same number after them. */
+const LAYS: ReadonlySet<string> = new Set<api.EditOp>(['applyTexture', 'snapToStrip', 'unwrap', 'packIslands', 'projectUV', 'transformUV', 'stitchUVs', 'weldUVs', 'alignUVs', 'snapUVsToTexel', 'flipUVs']);
+/** The edits that mark faces, corners or edges and change no face. */
+const MARKS: ReadonlySet<string> = new Set<api.EditOp>(['pinUVs', 'markSeams', 'seamsFromAngle', 'clearPendingSeams']);
 
 type Target = readonly api.UvSelection[] | { readonly corners: readonly api.UvCornerRef[] };
 const isCorners = (t: unknown): t is { readonly corners: readonly api.UvCornerRef[] } => Array.isArray((t as { corners?: unknown } | null | undefined)?.corners);
@@ -88,13 +96,80 @@ export function linkedParts(c: Links, parts: Iterable<number>): Set<number> {
   return out;
 }
 
+/** `faces` and the same faces of every copy. */
+const facesOnAll = (groups: readonly api.LinkGroup[], faces: readonly api.UvSelection[]): api.UvSelection[] => faces.flatMap((f) => [f, ...matesOf(groups, f.part).map((part) => ({ ...f, part }))]);
+
+/** The other copies of `part`. */
+const matesOf = (groups: readonly api.LinkGroup[], part: number): number[] => (groups.find((g) => g.parts.some((p) => p.id === part))?.parts ?? []).map((p) => p.id).filter((id) => id !== part);
+
+/** `corners` on their leads, on every other copy of those. */
+const cornersOnMates = (groups: readonly api.LinkGroup[], corners: readonly api.UvCornerRef[]): api.UvCornerRef[] =>
+  corners.flatMap((c) => matesOf(groups, c.part).flatMap((part) => cornersOn(groups, new Map([[c.part, part]]), [c])));
+
+/** A pin or a seam put on, or taken off, every copy of the parts that `e` names. */
+function markedOnAll(h: On, groups: readonly api.LinkGroup[], e: api.Edit): api.Edit[] {
+  const [t, ...rest] = e.args as readonly [unknown, ...unknown[]];
+  const on = (target: unknown): api.Edit => ({ ...e, args: [target, ...rest] }) as unknown as api.Edit;
+  if (isCorners(t)) {
+    const own = cornersOn(groups, leadsOf(groups, t.corners.map((c) => c.part)), t.corners);
+    return [on({ ...t, corners: [...own, ...cornersOnMates(groups, own)] })];
+  }
+  if (Array.isArray(t)) {
+    const faces = t as readonly api.UvSelection[];
+    return [on(facesOnAll(groups, facesOn(leadsOf(groups, faces.map((f) => f.part)), faces)))];
+  }
+  // Edges of a part, by their ends: a copy's are found by the corners that lie there.
+  const { part, edges } = t as { readonly part: number; readonly edges: readonly (readonly [api.Vec3, api.Vec3])[] };
+  const mates = matesOf(groups, part);
+  if (!mates.length) return [e];
+  const { faces } = uvViewOf(h.design, [part, ...mates].map((id) => ({ part: id, include: 'all' })), 'base');
+  const near = (p: api.Vec3, q: api.Vec3): boolean => p.every((x, k) => Math.abs(x - q[k]!) <= 1e-4);
+  const cornerAt = (p: api.Vec3): api.UvCornerRef | null => {
+    for (const f of faces) if (f.part === part) for (let corner = 0; corner < f.pos.length; corner++) if (near(f.pos[corner]!, p)) return { part, face: f.face, corner };
+    return null;
+  };
+  const there = (p: api.Vec3, mate: number): api.Vec3 | null => {
+    const c = cornerAt(p), m = c && cornersOn(groups, new Map([[part, mate]]), [c])[0]!;
+    return (m && faces.find((f) => f.part === mate && f.face === m.face)?.pos[m.corner]) ?? null;
+  };
+  return [e, ...mates.flatMap((mate) => {
+    const moved = edges.flatMap(([a, b]) => {
+      const p = there(a, mate), q = there(b, mate);
+      return p && q ? [[p, q] as const] : [];
+    });
+    return moved.length ? [on({ part: mate, edges: moved })] : [];
+  })];
+}
+/** What goes round an edit of the leads for its pins and seams: a corner pinned on any copy is pinned on the lead first, and on every copy after it. */
+function marksRound(h: On, groups: readonly api.LinkGroup[], touched: readonly api.LinkGroup[], leads: ReadonlyMap<number, number>, edits: readonly api.Edit[]): { before: api.Edit[]; after: api.Edit[] } {
+  const before: api.Edit[] = [], after: api.Edit[] = [];
+  // An unwrap uses up the seams of the faces it lays, so those of the copies go too.
+  const used = edits.flatMap((e) => (e.op === 'unwrap' ? (e.args[0] as readonly api.UvSelection[]).flatMap((f) => matesOf(groups, f.part).map((part) => ({ ...f, part }))) : []));
+  if (used.length) before.push(api.clearPendingSeams(used));
+  const pins = h.companion.surface?.uvPins ?? [];
+  if (!pins.length || !edits.some((e) => LAYS.has(e.op))) return { before, after };
+  for (const layer of ['base', 'effect'] as const) {
+    const parts = touched.flatMap((g) => g.parts).filter((p) => pins.some((x) => x.part === p.id && x.layer === layer));
+    if (!parts.length) continue;
+    const view = uvViewOf(h.design, parts.map((p) => ({ part: p.id, include: 'all' })), layer);
+    const own = cornersOn(groups, leads, cornerRefs(view, pinnedCorners(view, pins)));
+    if (!own.length) continue;
+    const mates = cornersOnMates(groups, own);
+    // The copies' UVs are about to be the lead's: they are pinned to those, not to what they were.
+    before.push(api.pinUVs({ corners: own }, true, layer), api.pinUVs({ corners: mates }, false, layer));
+    after.push(api.pinUVs({ corners: mates }, true, layer));
+  }
+  return { before, after };
+}
+
 /**
  * `edits` as one that changes every copy of the linked parts whose faces they paint; `edits` themselves where they paint none.
- * Every hand edit of the Surface tab that takes faces or corners goes through here, its previews too.
+ * Every hand edit of the Surface tab that takes faces, corners or edges goes through here, its previews too.
  */
-export function linkedEdits(c: Links, edits: readonly api.Edit[]): readonly api.Edit[] {
-  const groups = groupsIn(c);
+export function linkedEdits(h: On, edits: readonly api.Edit[]): readonly api.Edit[] {
+  const groups = groupsIn(h.companion);
   if (!groups.length) return edits;
+  if (edits.some((e) => MARKS.has(e.op))) return edits.flatMap((e) => (MARKS.has(e.op) ? markedOnAll(h, groups, e) : [e]));
   const targetOf = (e: api.Edit): Target | null => {
     const t = PAINTS.has(e.op) ? e.args[0] : null;
     return Array.isArray(t) || isCorners(t) ? (t as Target) : null;
@@ -110,7 +185,7 @@ export function linkedEdits(c: Links, edits: readonly api.Edit[]): readonly api.
   // one. Separate would lay each by itself, only for the lead's place to be taken by all.
   const together = (faces: readonly api.UvSelection[], opts: unknown): api.UvSelection[] => {
     if ((opts as api.PackIslandsOptions | undefined)?.overlaps === 'separate') return [...faces];
-    return faces.flatMap((f) => [f, ...(groups.find((g) => g.parts.some((p) => p.id === f.part))?.parts ?? []).filter((p) => p.id !== f.part).map((p) => ({ ...f, part: p.id }))]);
+    return facesOnAll(groups, faces);
   };
   const onLead = (e: api.Edit): api.Edit => {
     const t = targetOf(e);
@@ -127,5 +202,7 @@ export function linkedEdits(c: Links, edits: readonly api.Edit[]): readonly api.
     const lead = g.parts.find((p) => leads.get(p.id) === p.id);
     return lead ? [{ parts: [lead, ...g.parts.filter((p) => p !== lead)] }] : [];
   });
-  return [api.withLinked(touched, edits.map(onLead))];
+  const onLeads = edits.map(onLead);
+  const { before, after } = marksRound(h, groups, touched, leads, onLeads);
+  return [...before, api.withLinked(touched, onLeads), ...after];
 }

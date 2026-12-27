@@ -169,7 +169,7 @@ export async function applyToFaces(d: PaletteDeps, faces: readonly api.UvSelecti
   }
   const sources = await sourcesById(d);
   const h = d.host();
-  return (await commitEditsOrReport(h, TEXT.surface.steps.apply(name), linkedEdits(h.companion, [api.applyTexture(faces, texture, { ...o, sources })]), d.status, proportionsLine)) === null;
+  return (await commitEditsOrReport(h, TEXT.surface.steps.apply(name), linkedEdits(h, [api.applyTexture(faces, texture, { ...o, sources })]), d.status, proportionsLine)) === null;
 }
 
 /** Renames texture `id` as one step; an empty or unchanged name does nothing. */
@@ -295,7 +295,7 @@ export function rowMenu(row: Pick<TextureRow, 'kind' | 'slot' | 'used'>, view: I
  */
 export async function commitPlaced(d: PaletteDeps, label: string, edit: api.Edit, created: readonly string[]): Promise<boolean> {
   const h = d.host();
-  const r = await commitEditsOrReport(h, label, linkedEdits(h.companion, [edit]), d.status, proportionsLine);
+  const r = await commitEditsOrReport(h, label, linkedEdits(h, [edit]), d.status, proportionsLine);
   if (r !== null && created.length) await d.unplace(created);
   // Accepted: main hears the files are the list's now, so it never takes them back.
   if (r === null && created.length) d.keep(created);

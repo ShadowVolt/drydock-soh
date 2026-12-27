@@ -11,6 +11,7 @@ import { PackMenu } from '../src/renderer/surface/pack-menu';
 import { applyToFaces, commitPlaced } from '../src/renderer/surface/palette-panel';
 import { ProjectionGizmo } from '../src/renderer/surface/projection-gizmo';
 import { SurfaceFacePick } from '../src/renderer/surface/face-pick';
+import { SeamMenu } from '../src/renderer/surface/seam-menu';
 import type { SheetsDeps } from '../src/renderer/surface/sheets/form';
 import { forgetBest, mapBest, mapFaces, tryAnother } from '../src/renderer/surface/sheets/strips';
 import { TextureCard } from '../src/renderer/surface/sheets/texture-card';
@@ -201,7 +202,7 @@ describe.each(['both sides', 'beside'] as const)('a linked part, its copy %s', (
       expect(await m2.set('density', 40), w2.said.join()).toBe(true);
     });
     // One island smaller than the rest, so that a pack has something to do.
-    await w2.host.edit('Small', linkedEdits(w2.host.companion, [api.transformUV([{ part: w2.b, faces: [0] }], { scale: [0.3, 0.3], keepLook: false })]));
+    await w2.host.edit('Small', linkedEdits(w2.host, [api.transformUV([{ part: w2.b, faces: [0] }], { scale: [0.3, 0.3], keepLook: false })]));
     const pack = new PackMenu({ host: () => w2.host, status: w2.status, sources: async () => ({}) } as never);
     await onBoth(w2, async () => {
       expect(await pack.run(faces2, 'base'), w2.said.join()).toBe(true);
@@ -251,17 +252,17 @@ it('faces picked on both sides are picked on both, wherever each was picked', as
   expect(slots(w.lone).map((x) => x === red)).toEqual([false, false, true, false, false, false]);
 });
 
-describe('the UV editor on a pair', () => {
-  async function editor(w: World, faces: api.UvSelection[]) {
-    const c = rigCtx(w.host, fakeEdit(null));
-    const pick = new SurfaceFacePick({ design: () => w.host.design, edit: fakeEdit(null), hitAt: () => null, facesInBox: () => [], parts: () => c.selection.ids, ctrl: () => false, status: () => undefined } as never);
-    const s = manualSchedule(), el = new FakeEl('div');
-    const ed = new UvEditor(c.ctx, el as never, pick, { renderer: () => new CountingRenderer(), schedule: s.schedule, chosen: () => w.texture, onChosen: () => () => undefined, faces: () => faces, ...rigOpen(w.host, w.texture) } as never);
-    await tick();
-    ed.boxPick([-1e6, -1e6, 1e6, 1e6], 'replace');
-    return { ed, el, said: c.said };
-  }
+async function editor(w: World, faces: api.UvSelection[]) {
+  const c = rigCtx(w.host, fakeEdit(null));
+  const pick = new SurfaceFacePick({ design: () => w.host.design, edit: fakeEdit(null), hitAt: () => null, facesInBox: () => [], parts: () => c.selection.ids, ctrl: () => false, status: () => undefined } as never);
+  const s = manualSchedule(), el = new FakeEl('div');
+  const ed = new UvEditor(c.ctx, el as never, pick, { renderer: () => new CountingRenderer(), schedule: s.schedule, chosen: () => w.texture, onChosen: () => () => undefined, faces: () => faces, ...rigOpen(w.host, w.texture) } as never);
+  await tick();
+  ed.boxPick([-1e6, -1e6, 1e6, 1e6], 'replace');
+  return { ed, el, said: c.said };
+}
 
+describe('the UV editor on a pair', () => {
   it.each([false, true])('a drag moves the corners picked on both once (pinned: %s)', async (pinned) => {
     const w = world('both sides', true);
     if (pinned) await w.host.edit('Pin', [api.pinUVs({ corners: [{ part: w.b, face: 0, corner: 0 }] }, true)]);
@@ -276,7 +277,7 @@ describe('the UV editor on a pair', () => {
       ev('pointermove', by);
       ev('pointerdown', by);
       await tick();
-      const inner = w.host.sent.at(-1)!.edits.flatMap((e) => e.args[1] as readonly api.Edit[]);
+      const inner = w.host.sent.at(-1)!.edits.flatMap((e) => (e.op === 'withLinked' ? (e.args[1] as readonly api.Edit[]) : []));
       expect(inner.map((e) => e.op)).toEqual([pinned ? 'unwrap' : 'transformUV']);
     });
     uvs().forEach((x, i) => expect(x[0]! - was[i]![0]!).toBeCloseTo(0.1, 2));
@@ -298,12 +299,84 @@ describe('the UV editor on a pair', () => {
   });
 });
 
+describe.each([['a', 'b'], ['b', 'a']] as const)('marks made on one of a pair (%s), and an edit of the other', (made, other) => {
+  const FACES = [0, 1, 2, 3, 4, 5];
+  const uvsOf = (w: World, part: number): number[][] => api.facesOf(w.host.design, part)[4]!.tris.flat().map((c) => [...c.uv]);
+  const pins = (w: World) => (w.host.companion.surface?.uvPins ?? []) as readonly api.UvPin[];
+  /** Which of the corners of face 4 a pin holds. */
+  const held = (w: World, part: number): boolean[] =>
+    api.facesOf(w.host.design, part)[4]!.tris.flat().map((c) => pins(w).some((p) => p.part === part && close(p.at, c.pos) && Math.abs(p.uv[0] - c.uv[0]) < 1e-6 && Math.abs(p.uv[1] - c.uv[1]) < 1e-6));
+  const unwrapMenu = (w: World) => new UnwrapMenu({ host: () => w.host, status: w.status, sources: async () => ({}), camera: () => ({ eye: [0, -50, 0], right: [1, 0, 0], up: [0, 0, 1] }), project: () => undefined });
+
+  it.each(['both sides', 'beside'] as const)('a pinned face stays through an unwrap and a pack, in one step (%s)', async (pair) => {
+    for (const what of ['unwrap', 'pack'] as const) {
+      const w = world(pair, true);
+      const { ed } = await editor(w, [{ part: w[made], faces: [4] }]);
+      await ed.pin(true);
+      const was = [w.a, w.b].map((p) => uvsOf(w, p));
+      const faces = [{ part: w[other], faces: FACES }];
+      await onBoth(w, async () => {
+        if (what === 'unwrap') return unwrapMenu(w).choose('conformal', faces, 'base');
+        const pack = new PackMenu({ host: () => w.host, status: w.status, sources: async () => ({}) } as never);
+        return pack.run(faces, 'base');
+      });
+      expect([w.a, w.b].map((p) => uvsOf(w, p)), what).toEqual(was);
+      for (const p of [w.a, w.b]) expect(held(w, p), what).toEqual([true, true, true, true, true, true]);
+    }
+  });
+
+  it('a pin that only one of them has, as in a ship saved before, holds as well', async () => {
+    const w = world('both sides', true);
+    await w.host.edit('Pin', [api.pinUVs({ corners: [0, 1, 2, 3, 4, 5].map((corner) => ({ part: w[made], face: 4, corner })) }, true)]);
+    const was = [w.a, w.b].map((p) => uvsOf(w, p));
+    await onBoth(w, () => unwrapMenu(w).choose('conformal', [{ part: w[other], faces: FACES }], 'base'));
+    expect([w.a, w.b].map((p) => uvsOf(w, p))).toEqual(was);
+  });
+
+  it('a pin goes along with a corner moved by hand, on both, and comes off both', async () => {
+    const w = world('both sides', true);
+    await (await editor(w, [{ part: w[made], faces: [4] }])).ed.pin(true);
+    const { ed } = await editor(w, [{ part: w[other], faces: [4] }]);
+    await onBoth(w, () => ed.rotate90());
+    for (const p of [w.a, w.b]) expect(held(w, p)).toEqual([true, true, true, true, true, true]);
+    await ed.pin(false);
+    expect(pins(w)).toEqual([]);
+  });
+
+  it('a pinned corner is one corner, the same place on both', async () => {
+    const w = world('both sides', true);
+    const at4 = (part: number) => api.facesOf(w.host.design, part)[4]!.tris.flat();
+    for (const e of linkedEdits(w.host, [api.pinUVs({ corners: [{ part: w[made], face: 4, corner: 0 }] }, true)])) await w.host.edit('Pin', [e]);
+    expect(pins(w)).toHaveLength(2);
+    expect(pins(w).map((p) => p.part).sort()).toEqual([w.a, w.b].sort());
+    expect(close(pins(w).find((p) => p.part === w[other])!.at, at(ACROSS, at4(w[made])[0]!.pos as api.Vec3))).toBe(true);
+  });
+
+  it.each(['edges', 'angle'] as const)('a seam marked (%s) cuts the unwrap, and is used up on both', async (how) => {
+    const uvs = async (mark: 'none' | 'here' | 'there'): Promise<number> => {
+      const w = world('both sides', true);
+      const [p, q] = api.facesOf(w.host.design, w[mark === 'here' ? other : made])[4]!.tris[0]!.map((c) => c.pos) as [api.Vec3, api.Vec3];
+      const part = w[mark === 'here' ? other : made];
+      const menu = new SeamMenu({ host: () => w.host, status: w.status, target: () => ({ part, edges: [[p, q]], faces: [{ part, faces: FACES }] }) });
+      if (mark !== 'none') {
+        expect(await menu.run(how === 'edges' ? 'mark' : 'angle'), w.said.join()).toBe(true);
+        for (const x of [w.a, w.b]) expect((w.host.companion.surface!.seams ?? []).some((s) => s.part === x)).toBe(true);
+      }
+      await unwrapMenu(w).choose('conformal', [{ part: w[other], faces: FACES }], 'base');
+      expect(w.host.companion.surface!.seams ?? []).toEqual([]);
+      expectSame(w);
+      return (api.uvIslands(w.host.design, w.host.companion, [{ part: w[other], faces: FACES }], 'base') as api.Island[]).length;
+    };
+    expect(await uvs('there')).toBe(await uvs('here'));
+  });
+});
+
 describe('corners named on a mirror image', () => {
   it('are the same places on the part that takes the edit', () => {
     const w = world();
     const place = (part: number, face: number, corner: number): readonly number[] => api.facesOf(w.host.design, part)[face]!.tris.flat()[corner]!.pos;
     for (let corner = 0; corner < 6; corner++) {
-      const [e] = linkedEdits(w.host.companion, [api.alignUVs({ corners: [{ part: w.a, face: 0, corner: 0 }, { part: w.b, face: 1, corner }] }, 'u')]);
+      const [e] = linkedEdits(w.host, [api.alignUVs({ corners: [{ part: w.a, face: 0, corner: 0 }, { part: w.b, face: 1, corner }] }, 'u')]);
       const inner = (e!.args[1] as readonly api.Edit[])[0]!;
       const { corners } = inner.args[0] as { corners: api.UvCornerRef[] };
       expect(corners[1]).toMatchObject({ part: w.a, face: 1 });
@@ -334,10 +407,10 @@ describe('what stays as it was', () => {
   it('edits of parts that are linked to nothing, and edits that paint no face', () => {
     const w = world();
     const lone = [api.setFinish([{ part: w.lone, faces: [0] }, { part: w.lone, faces: [0] }], {}), api.flipUVs({ corners: [{ part: w.lone, face: 0, corner: 1 }] }, 'u')];
-    expect(linkedEdits(w.host.companion, lone)).toEqual(lone);
-    const others = [api.placeDecal(w.texture, { faces: [{ part: w.a, faces: [0] }] }), api.pinUVs({ corners: [{ part: w.a, face: 0, corner: 0 }] }, true)];
-    expect(linkedEdits(w.host.companion, others)).toEqual(others);
-    expect(linkedEdits(api.EMPTY_COMPANION, [api.setFinish([{ part: w.a, faces: [0] }], {})])).toHaveLength(1);
+    expect(linkedEdits(w.host, lone)).toEqual(lone);
+    const others = [api.placeDecal(w.texture, { faces: [{ part: w.a, faces: [0] }] }), api.pinUVs({ corners: [{ part: w.lone, face: 0, corner: 0 }] }, true)];
+    expect(linkedEdits(w.host, others)).toEqual(others);
+    expect(linkedEdits({ design: w.host.design, companion: api.EMPTY_COMPANION }, [api.setFinish([{ part: w.a, faces: [0] }], {})])).toHaveLength(1);
   });
 
   it('symmetry on a linked pair: one face painted is one face on each, not its mirror image too', async () => {

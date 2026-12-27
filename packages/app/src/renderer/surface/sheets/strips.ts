@@ -250,7 +250,7 @@ export async function mapFaces(d: Pick<SheetsDeps, 'host' | 'faces' | 'status' |
   mapping.last = { texture, strip };
   const sources = await sourcesFor(d, asked.got.texture);
   // A step may have come while it was asked or read, and put the strips in the notes.
-  const edits = linkedEdits(h.companion, [...keeping(h, texture, use), api.mapToStrip(faces, texture, strip, { ...opts, ...sources })]);
+  const edits = linkedEdits(h, [...keeping(h, texture, use), api.mapToStrip(faces, texture, strip, { ...opts, ...sources })]);
   if (!(await d.commit(TEXT.surface.sheets.steps.map(name), edits, h))) return false;
   noteMapped(h, texture);
   return true;
@@ -357,7 +357,7 @@ export async function mapBest(d: SheetsDeps, texture: string, use: api.TrimUse |
   }
   const none = countFaces(got.none, before.design);
   if (!got.faces) return d.status([t.nothingLaid(grouped(none), none), ...(got.textured ? [t.textured(grouped(got.textured), got.textured)] : [])].join(' '), 'note'), false;
-  if (!(await d.commit(t.bestStep, linkedEdits(h.companion, [...first, api.mapToBest(faces, texture, opts)]), h))) return false;
+  if (!(await d.commit(t.bestStep, linkedEdits(h, [...first, api.mapToBest(faces, texture, opts)]), h))) return false;
   noteMapped(h, texture);
   best = { host: h, texture, faces, before, first, opts, version: h.lastVersion, attempt: 0, got };
   d.status(sayBest(got, before.design), 'note');
@@ -375,7 +375,7 @@ export async function tryAnother(d: SheetsDeps): Promise<boolean> {
   try {
     const attempt = b.attempt + 1, opts = { ...b.opts, attempt };
     const got = api.bestStrips(b.before.design, b.before.companion, b.faces, b.texture, opts);
-    const r = await b.host.amend(b.version, t.bestStep, linkedEdits(b.before.companion, [...b.first, api.mapToBest(b.faces, b.texture, opts)]));
+    const r = await b.host.amend(b.version, t.bestStep, linkedEdits(b.before, [...b.first, api.mapToBest(b.faces, b.texture, opts)]));
     if (r === 'stale') {
       best = null;
       return d.status(t.noLastBest, 'note'), false;
