@@ -20,8 +20,9 @@ use super::shape::{pieces_of, straight_outline, ROUND_WALL_FT};
 use super::surfaces::{piece_surfaces, Surfaces};
 use crate::build::cdt::{orient, triangulate};
 use crate::build::doorway::SIDE_REACH_FT;
-use crate::build::hull::boolean::{boolean_faces, BooleanMode, BooleanOptions, BooleanOptionsNewFaces};
+use crate::build::hull::boolean::{boolean_under, BooleanMode, BooleanOptions, BooleanOptionsNewFaces};
 use crate::build::hull::kernel::{check_closed_solid, corner_of, inside2, to_mesh, Corner as MeshCorner, HullMesh};
+use crate::build::hull::lying::Diagonals;
 use crate::build::hull::regions::{corners_of, field_corner, holder_of};
 use crate::build::rooms::list_mesh;
 use crate::build::shapes::faces_from_polygons;
@@ -898,7 +899,8 @@ pub(super) fn cut_part_faces(m: &Arc<Mesh>, o: &Opening, range: &Vec2) -> Result
         Some(Way::Through(z)) => {
             let cutter = prism(o, z[0] - PAST_FT, z[1] + PAST_FT)?;
             let opts = BooleanOptions { new_faces: Some(BooleanOptionsNewFaces::FromCut { from_cut: AttrPatch::default() }), what: Some("can't cut the opening".to_owned()) };
-            Some((boolean_faces(m, &cutter, BooleanMode::Difference, &opts)?.faces, outline, true))
+            // A side that is left out of its plane couldn't be closed to what it was (cuts.rs), and what lies beside the hole would no longer lie on it.
+            Some((boolean_under(m, &cutter, BooleanMode::Difference, &opts, false, &Diagonals::Stay)?.faces, outline, true))
         }
     })
 }

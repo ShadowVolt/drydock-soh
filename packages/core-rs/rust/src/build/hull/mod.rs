@@ -43,6 +43,7 @@ pub mod loft;
 pub mod loft_jumps;
 pub mod loft_round;
 pub mod loop_cut;
+pub(crate) mod lying;
 pub mod merge;
 pub mod merge_flat;
 pub mod mirror;

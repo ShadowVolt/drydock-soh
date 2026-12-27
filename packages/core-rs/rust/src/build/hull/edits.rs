@@ -15,7 +15,7 @@ use crate::build::hull::both_sides::copy_across;
 use crate::build::hull::contacts::metric;
 use crate::build::hull::cut_opens::opened_by_slip;
 use crate::build::hull::cut_told::cut_told;
-use crate::build::hull::boolean::{boolean_joined, BooleanMode, BooleanOptions, BooleanOptionsNewFaces, THIN_FLOOR_FT};
+use crate::build::hull::boolean::{boolean_under, BooleanMode, BooleanOptions, BooleanOptionsNewFaces, THIN_FLOOR_FT};
 use crate::build::hull::bridge::{bridge_faces, BridgeEndFaces, BridgeOptions};
 use crate::build::hull::decimate::{check_decimate_options, decimate_meshes, split_share, surface_distance, target_count, DecimateMeshesOpts, DecimatePlan, DecimatePlanForm, DecimateStop};
 use crate::build::hull::deform::{deform_faces, read_deform, DeformRange, DeformSpec, DeformSpecTaperScale};
@@ -26,6 +26,7 @@ use crate::build::hull::extrude_edges::{extrude_edges_as, ExtrudeEdgesOptions, E
 use crate::build::hull::faces::faces_of;
 use crate::build::hull::fillet::{fillet_faces, fillet_floor};
 use crate::build::hull::fillet_trim::{ft_text, read_fillet_options, FilletOptions};
+use crate::build::hull::lying::Diagonals;
 use crate::build::hull::forms::{loft_as_form, lost_cuts, open_notes, sections_from_now};
 use crate::build::hull::frames::{point_text, Frame};
 use crate::build::hull::inset::{inset_as, InsetOptions, InsetOptionsMode};
@@ -894,9 +895,9 @@ impl Op for CutPart {
         let mut parts = vec![self.id];
         parts.extend(if let CutterSpec::Part { part } = &self.cutter { Some(*part) } else { None });
         // A hull with Drydock's own doors cut in it isn't closed: the holes close for the cut and are cut again after it.
-        match with_walls_whole(before, &parts, |s| self.on(s))? {
+        match with_walls_whole(before, &parts, |s| self.on(s, cx))? {
             Some(made) => Ok(made),
-            None => self.on(before),
+            None => self.on(before, cx),
         }
     }
 }
@@ -919,7 +920,7 @@ impl CutPart {
     }
 
     /// The edit on the parts as they stand.
-    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
+    fn on(&self, before: &State, cx: &Cx) -> Result<Made<'static>, SohError> {
         let (id, d, o) = (self.id, before.design(), &self.opts);
         let what = format!("can't cut part {id}");
         let refuse = |text: String| Err(SohError::new(format!("{what}: {text}")));
@@ -957,7 +958,13 @@ impl CutPart {
             _ => BooleanMode::Difference,
         };
         let new_faces = if o.mode == CutOptionsMode::Union && o.face_attributes.is_none() { BooleanOptionsNewFaces::Own } else { BooleanOptionsNewFaces::FromCut { from_cut: o.face_attributes.clone().unwrap_or_default() } };
-        let r = boolean_joined(faces, cutter, mode, &BooleanOptions { new_faces: Some(new_faces), what: Some(what.clone()) });
+        let diagonals = cx.diagonals().cloned().unwrap_or_else(|| {
+            // What lies on a part that is united stays on it.
+            let (on, but): (Vec<PartId>, Vec<PartId>) = [id].into_iter().chain(by).partition(|p| *p == id || mode == BooleanMode::Union);
+            Diagonals::under_things(d, before.companion(), &on, &but)
+        });
+        let diagonals = if let Some(s) = cx.alike(id) { diagonals.on_both_sides(s) } else { diagonals };
+        let r = boolean_under(faces, cutter, mode, &BooleanOptions { new_faces: Some(new_faces), what: Some(what.clone()) }, true, &diagonals);
         let r = r.map_err(|e| match cut_already(before.companion(), id, cutter).filter(|_| mode == BooleanMode::Difference && e.message.contains("the cut would remove nothing")) {
             Some(n) => SohError::new(format!("{what}: cut {n}, which part {id} keeps and makes again when its shape changes, already took away what this cutter reaches. Leave this cut out, or take cut {n} out first (setCutter with null)")),
             None => e,

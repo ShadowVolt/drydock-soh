@@ -1685,6 +1685,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | loft_jumps.rs | What a loft tells of a point that jumps: one that moves far sideways between two sections close together, which leaves a spike or a fold in the skin. |
 | loft_round.rs | A loft's end rounded by a radius: the sections that make the rounding, put in before the loft is made, so that all that follows (the loft, the drawing it keeps, its cuts) sees plain sections. |
 | loop_cut.rs | Loops cut round a ring of four-sided faces (build/hull/loop-cut.ts), and the ring's walk, which the face loop of the selection takes too. |
+| lying.rs | What lies on a part's skin, for a cut that has a choice where the skin under it goes: a straight seam (boolean.rs `leave_out_diagonals`) lets the skin beside it move by as much as a bent side bends. |
 | merge.rs | Points of a mesh merged: those named, or every two closer than a distance (build/hull/merge.ts). |
 | merge_flat.rs | The flat-face merge (build/hull/merge-flat.ts): faces joined edge to edge that lie in one plane, look the same and share one texture map are a region; the points inside it that only it uses are dropped, and it is triangulated again from what is left. |
 | mirror.rs | Points, directions and moves across a mirror plane, and values found by where they are (build/hull/mirror.ts). |
