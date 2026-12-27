@@ -476,7 +476,7 @@ export type RustRequest =
   | { type: 'whole'; id: number } // from the page: its copy is lost
   | { type: 'saveBegin'; id: number; include: readonly string[]; /** Begin a companion of the session's own, where the design's couldn't be read. */ anew?: boolean } // from the page
   | { type: 'saveText'; id: number; written: SaveWritten } // main only, in the middle of its write: answered by 'saveTexts'
-  | { type: 'saveDone'; id: number; written: SaveWritten } // from the page, once main has written
+  | { type: 'saveDone'; id: number; written: SaveWritten; /** Where the design was written. */ path?: string; /** Something of the design didn't reach the disk, so it stays unsaved. */ left?: boolean } // from the page, once main has written
   | { type: 'saveDrop'; id: number; save: number }; // from the page: the write failed
 
 /**
