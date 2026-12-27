@@ -88,7 +88,7 @@ mod split;
 pub mod steps;
 pub mod surfaces;
 mod theirs;
-mod trim;
+pub mod trim;
 pub mod twins;
 pub mod uses;
 pub mod void_rules;

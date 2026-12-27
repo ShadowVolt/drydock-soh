@@ -721,7 +721,7 @@ pub(super) fn rooms_again(w: &Work, host: &Text) -> Result<Vec<Again>, SohError>
             for b in bodies(&within(within(s, &d.wide())?, &ring)?) {
                 let n = shells.len();
                 let key = if n == 0 { format!("over {k}") } else { format!("over {k} more {}", n + 1) };
-                shells.push(Shell { key, faces: transform_faces(&*b.mesh(SPACE)?, &to_room)? });
+                shells.push(Shell { key, faces: transform_faces(&b.mesh(SPACE)?, &to_room)? });
             }
         }
         if !shells.is_empty() {
@@ -736,7 +736,7 @@ fn in_the_same_place(w: &Work, key: &Text) -> Result<Option<Text>, SohError> {
     let e = w.rooms();
     let Some(h) = Host::of(w, &e, key)? else { return Ok(None) };
     let Some(own) = lone_deck(w, &e, &h, key)? else { return Ok(None) };
-    let walk = |d: &Deck| -> Result<Option<Walk>, SohError> { Ok(Walk::new(vec![transform_faces(&*d.bare_slab()?, &d.frame)?], col(&d.frame, 2))) };
+    let walk = |d: &Deck| -> Result<Option<Walk>, SohError> { Ok(Walk::new(vec![transform_faces(&d.bare_slab()?, &d.frame)?], col(&d.frame, 2))) };
     let Some(a) = walk(&own)? else { return Ok(None) };
     for k in platforms_in(&e, &h.key).iter().filter(|k| *k != key) {
         let Some(b) = lone_deck(w, &e, &h, k)?.map(|o| walk(&o)).transpose()?.flatten() else { continue };

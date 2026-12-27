@@ -1045,3 +1045,21 @@ fn said(run: &Run, s: &Said) -> Value {
         Said::NoAir => object([("kind", text("noAir"))]),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interior::walker::MIDDLE_OVER_FEET_FT;
+    use crate::knowledge::eye_height::DEFAULT_EYE_FT;
+
+    #[test]
+    fn a_character_file_tells_eyes_and_middle() {
+        // The game's default human.
+        let file = [0x11, 1, 0, 0, 0, 24, 0x65, 0x0d, 0x80, 0x92, 0x80, 0x10, 0x71, 0x16, 0x82, 0x77, 0x58, 0x6a, 0x54, 0x46, 0x05, 0x82, 0xa2, 0x54, 0xc2, 0x72, 0x56, 0x14, 0x14, 0x00, 1, 0];
+        let one = character(CharacterAsk { file: Arc::from(file) }).unwrap();
+        assert!((one.eye_ft - DEFAULT_EYE_FT).abs() < 0.1 && (one.middle_ft - MIDDLE_OVER_FEET_FT).abs() < 0.2, "{} {}", one.eye_ft, one.middle_ft);
+        // In the suit it is no lower.
+        let bare = measures(&Character::DEFAULT_HUMAN, false);
+        assert!(one.middle_ft >= f64::from(bare.poses[Pose::Stand as usize].middle_over_feet));
+    }
+}

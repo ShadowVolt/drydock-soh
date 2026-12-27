@@ -5,7 +5,7 @@
 
 use super::extent::refuse;
 use super::given::RoomRef;
-use super::make::remake_edges;
+use super::make::{remake, remake_edges, Remake};
 use super::openings::openings_of;
 use super::platforms::{floats_at, held_edges, platform_of, with_held_edges};
 use super::raise::Of;
@@ -129,7 +129,12 @@ impl Op for SetRoomEdge {
         w.set_room(&key, with_chosen_edges(&r, chosen));
         // A barrier somebody deleted comes back to an edge that is to be held.
         let back: Vec<String> = r.parts.iter().filter(|p| !self.open && p.job == OwnedJob::Edge && p.part.is_none() && (all || p.key == self.edge)).map(|p| p.key.to_string()).collect();
-        remake_edges(&mut w, &key, &back)?;
+        if platform_of(&r).is_some() {
+            // Its place in the room round it goes by which of its sides are held (inside.rs).
+            remake(&mut w, &Remake { rooms: vec![key.clone()], bring_back: back, ..Remake::default() })?;
+        } else {
+            remake_edges(&mut w, &key, &back)?;
+        }
         Ok(w.finish(before))
     }
 }
