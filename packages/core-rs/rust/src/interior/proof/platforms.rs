@@ -742,6 +742,80 @@ fn two_in_one_place_are_refused_by_name() {
     }
 }
 
+/// Laid nearer to a hull's bottom than people are kept off it, where that slopes, is round or comes to a keel, and overhead with its floor down: one stands on all of its slab, the room keeps all that
+/// lies beside it, and one goes off it and back.
+#[test]
+fn low_over_a_hulls_bottom() {
+    const HULL_BOX: &str = r#"{"op":"addPartOfType","args":["Hull",{"faces":{"shapes":[{"shape":"box","args":[[-40,-30,-20],[40,30,25]]}]}}]}"#;
+    let turned = |m: Mat4| also(&also(&also(&empty_ship().unwrap(), HULL_BOX), &format!(r#"{{"op":"transformParts","args":[[1],{m:?}]}}"#)), CUPOLA);
+    let (c, s) = (8f64.to_radians().cos(), 8f64.to_radians().sin());
+    let slope = turned([1.0, 0.0, 0.0, 0.0, 0.0, c, -s, 0.0, 0.0, s, c, 0.0, 0.0, 0.0, 0.0, 1.0]);
+    // Its lowest edge at x 26, with a side of 28 degrees to port of it and one of 62 to starboard.
+    let (c, s) = (28f64.to_radians().cos(), 28f64.to_radians().sin());
+    let keel = turned([c, 0.0, s, 0.0, 0.0, 1.0, 0.0, 0.0, -s, 0.0, c, 0.0, 0.0, 0.0, 0.0, 1.0]);
+    let overhead = axes([1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [3.0, 4.0, 0.0]);
+    // The last is how far to starboard the room beside it is asked for: past that is a wall.
+    for (what, bare, frame, [wide, long], ask_to) in [
+        ("a sloping one", &slope, at([3.0, 4.0, 0.0]), [12.0, 12.0], 30.0),
+        ("a round one", &round_cupola(), at([0.4, -0.3, 0.0]), [12.0, 12.0], 30.0),
+        ("a side of a keel", &keel, at([15.0, 2.0, 0.0]), [4.0, 14.0], 5.0),
+        ("a keel", &keel, at([22.0, 2.0, 0.0]), [4.0, 14.0], -2.0),
+        ("a sloping one overhead", &slope, overhead, [12.0, 12.0], 30.0),
+    ] {
+        let there = |s: &State, p: &Vec3, name: &str| holding(s, p).iter().any(|n| n == name);
+        // Where the room begins, up from the hull.
+        let first = (0..1400).map(|i| -70.0 + f64::from(i) * 0.05).find(|z| there(bare, &apply_point(&frame, &[0.0, 0.0, *z]), "Cupola")).unwrap();
+        for under in [-1.0, 0.3, 0.6, 0.9] {
+            println!("{what}, {under} ft under the room's own foot");
+            let k = Deck::new("Low", "Cupola", crate::model::mat4::multiply(&frame, &at([0.0, 0.0, first - under])), rect(wide, long));
+            let s = k.put_in(bare);
+            let w = Walks::of(&s);
+            for (x, y) in (0..25).map(|i| (f64::from(i % 5) - 2.0, f64::from(i / 5) - 2.0)) {
+                w.stands("Low", &k.over([x * wide * 0.23, y * long * 0.23], STANDS_FT));
+            }
+            let mut kept = 0;
+            for (x, y) in (0..121).map(|i| (f64::from(i % 11) * 4.1 - 20.4, f64::from(i / 11) * 4.1 - 20.6)) {
+                if x > ask_to || x.abs() < wide / 2.0 + 0.3 && y.abs() < long / 2.0 + 0.3 {
+                    continue;
+                }
+                for h in [0.4, 2.3, 4.9] {
+                    let p = k.over([x, y], h);
+                    if there(bare, &p, "Cupola") {
+                        kept += 1;
+                        assert!(there(&s, &p, "Cupola") && !there(&s, &p, "Low"), "the room lost the place beside it at {p:.2?}, {h} ft over its floor");
+                    }
+                }
+            }
+            assert!(kept > 10, "only {kept} places beside it were asked");
+            // Up, and off over each side where the room goes on, clear of the room's own foot there, which would put one up; and back.
+            let up = |p: &Vec3, ft: f64| add(p, &crate::vec3::scale(&[frame[2], frame[6], frame[10]], ft));
+            for (i, t) in k.sides(&[0.3, 0.6]) {
+                let [on, off] = k.at_side(i, t);
+                let (over, off) = (up(&on, 2.2 + under), up(&off, 2.2 + under));
+                if there(bare, &up(&off, -STANDS_FT), "Cupola") {
+                    w.goes(&on, &over);
+                    w.goes(&over, &off);
+                    w.floats("Cupola", &off);
+                    w.goes(&off, &over);
+                    w.goes(&over, &on);
+                    w.stands("Low", &on);
+                }
+            }
+            assert!(!problems(&s).iter().any(|id| id == "rooms-overlap" || id == "platform-outside"), "{:?}", problems(&s));
+        }
+    }
+}
+
+/// With no more than a corner in its room it has its gravity there, and the rest of the room none of it.
+#[test]
+fn with_a_corner_in_its_room_it_leaves_the_room_alone() {
+    let s = Deck::new("Deck", "Hall", at([31.5, 31.5, 15.2]), rect(8.0, 8.0)).put_in(&hall());
+    let w = Walks::of(&s);
+    for p in [[0.4, 0.3, 16.5], [-25.0, 20.0, 18.0], [20.0, 26.0, 16.0], [26.0, 20.0, 16.0]] {
+        w.floats("Hall", &p);
+    }
+}
+
 /// One that touches no wall of its room is a hollow in the room's space, and stays one when that is divided: by a second area of gravity or of light, or between the patches of a down that turns.
 #[test]
 fn free_in_a_room_that_is_divided() {
