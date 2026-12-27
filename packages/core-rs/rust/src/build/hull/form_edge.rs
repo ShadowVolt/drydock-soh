@@ -8,7 +8,7 @@
 //!   are moved out until it does, to 0.001 ft. It is refused, with the section and the corner, where that doesn't settle.
 //! - **Only what the caller gave is moved,** once: the corners that come out are what the part keeps, and the file knows nothing of the choice.
 
-use super::rings::{form_rings, Layout, Ring};
+use super::rings::{section_rings, Layout};
 use crate::build::shapes::MAX_LOFT_POINTS;
 use crate::companion::drawings::{drawing_problem, section_axes, Drawing, FormDrawing};
 use crate::format::errors::SohError;
@@ -33,11 +33,6 @@ named! {
 }
 
 by_name!(PlacesOn);
-
-/// The rings of the sections alone, without those of the curve between them.
-fn section_rings(f: &FormDrawing, layout: &Layout) -> Vec<Ring> {
-    form_rings(&FormDrawing { smooth: false, ..f.clone() }, layout)
-}
 
 /// Whether there is anything to work out: a drawing that can be stored, with a round corner, of no more points than a form can have.
 fn rounded(f: &FormDrawing) -> Option<Layout> {

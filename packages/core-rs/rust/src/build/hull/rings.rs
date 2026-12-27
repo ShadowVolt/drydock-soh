@@ -381,17 +381,22 @@ fn to_ship_ring(section: usize, on: f64, places: &[Vec3], sharp: &[Vec3], axes: 
     }
 }
 
-/// The places in the ship of a form's sections, roundings included.
-pub fn drawn_places(f: &FormDrawing) -> Vec<Vec3> {
-    let (layout, axes, map) = (Layout::of(f), section_axes(f.axis), PointMap::new(&f.frame));
+/// The rings of a form's sections alone, in the ship, roundings included: without those of the curve between them.
+pub(super) fn section_rings(f: &FormDrawing, layout: &Layout) -> Vec<Ring> {
+    let (axes, map) = (section_axes(f.axis), PointMap::new(&f.frame));
     let at: Vec<f64> = f.sections.iter().map(|s| s.at).collect();
-    let line = Line::outline(f, &layout, &at, Rounds::ByPoint);
+    let line = Line::outline(f, layout, &at, Rounds::ByPoint);
     (0..f.sections.len())
-        .flat_map(|s| {
+        .map(|s| {
             let (places, sharp) = line.ring((s, 0.0));
-            to_ship_ring(s, 0.0, &places, &sharp, axes, &map).places
+            to_ship_ring(s, 0.0, &places, &sharp, axes, &map)
         })
         .collect()
+}
+
+/// The places in the ship of a form's sections, roundings included.
+pub fn drawn_places(f: &FormDrawing) -> Vec<Vec3> {
+    section_rings(f, &Layout::of(f)).into_iter().flat_map(|r| r.places).collect()
 }
 
 /// Why a form has more points than one can have, with what of it would fit; None for one that hasn't.
