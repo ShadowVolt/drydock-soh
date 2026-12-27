@@ -26,10 +26,11 @@ mod ways;
 
 use self::grab::{room_grab, room_named, thing};
 use self::means::{Do, Pull};
+use super::cuts::link_closes;
 use super::corridors::{draw, give_run, join_end, run_notes};
 use super::extent::{is_filled, refuse, room_bounds};
 use super::given::{Outline, RoomRef};
-use super::links::{add_joint, JointKind, LinkSpec, SetRoomLink, Side};
+use super::links::{add_joint, shut, JointKind, LinkSpec, SetRoomLink, Side};
 use super::make::{look_now, make_room, reshape, NewShapeOpts, RoomOpts, RoomShape, SpaceShape, StarterShape};
 use super::moves::{and_inside, move_rooms, move_shapes};
 use super::platforms::{platform_of, with_platform, Platform, PlatformOpts};
@@ -540,10 +541,17 @@ fn make(w: &mut Work, room: &Text, does: Do, along: &NewShapeOpts) -> Result<(),
         Do::Hall(spec) => {
             let key = draw(w, &spec)?;
             // The end of it that is drawn at a hull's wall may find too little of that before it.
-            let joined = w.rooms().links.values().any(|l| l.ends.iter().any(|x| matches!(x, LinkEnd::Room { room, .. } if *room == key)));
+            let joined = w.rooms().links.iter().find(|(_, l)| l.ends.iter().any(|x| matches!(x, LinkEnd::Room { room, .. } if *room == key))).map(|x| x.0.clone());
             let r = w.room(room)?;
-            if !joined && spec.walled != Some(true) && is_filled(&r) {
+            if spec.walled == Some(true) || !is_filled(&r) {
+                return Ok(());
+            }
+            let Some(link) = joined else {
                 return refuse(format!("the hallway wouldn't open into {}: the hull leans or bends too far there over the hallway's height. Pull it out where the hull is steeper, or where it is higher", r.name));
+            };
+            // Near the end of a hull the hole takes so much of it that nothing can close it again, and the room would lose its shape.
+            if shut(w, &link)? || !link_closes(w, &w.link(&link)?)? {
+                return refuse(format!("the hallway wouldn't open into {}: the hull is too narrow there for people to walk through. Pull it out where the hull is wider", r.name));
             }
             Ok(())
         }

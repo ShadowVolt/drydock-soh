@@ -9,7 +9,7 @@
 //! What a link needs to remember beside its record (where it cut a wall, what rides with it) is in keep.rs.
 
 use super::entrances::DownBy;
-use super::extent::refuse;
+use super::extent::{is_filled, refuse};
 use super::given::{Outline, RoomRef};
 use super::cuts::{close, closes_as_cut, hole_is_there, open};
 use super::keep::{made_of, with_made, CutMade, Held, LinkMade};
@@ -494,13 +494,16 @@ fn joined(w: &mut Work, s: &LinkSpec, whole: bool, keeps: bool) -> Result<Text, 
         *l = with_hold(l.clone(), s.hold);
     });
     w.set_rooms(e);
+    let mut gap = None;
     if whole {
         w.set_link(&key, with_open((*w.link(&key)?).clone(), true));
-        follow_open(w, &key)?;
+        gap = follow_open(w, &key)?;
     } else {
         mark_open(w, &key)?;
     }
-    let gap = joint_gap(w, &key)?;
+    if gap.is_none() {
+        gap = joint_gap(w, &key)?;
+    }
     w.set_link(&key, RoomLink { gap, ..(*w.link(&key)?).clone() });
     // The walls and walked spaces first: the door is as thick as what it stands in, and its switches need the floor.
     remake_with_rooms(w, &key)?;
@@ -1180,18 +1183,51 @@ fn is_a_links_part(e: &RoomsEntry, id: PartId) -> bool {
     e.links.values().any(|l| l.part == Some(id) || l.parts.iter().any(|p| p.part == Some(id)))
 }
 
+/// Whether nobody would get through a joint: the spaces people walk in on its two sides don't lie before it, or hardly any of it is over the floor.
+pub(super) fn shut(w: &Work, key: &Text) -> Result<bool, SohError> {
+    let l = RoomLink { gap: None, ..(*w.link(key)?).clone() };
+    let j = joint_of(w, &l)?;
+    if j.sides.iter().any(|s| matches!(s, Beyond::Walked(v) if v.is_empty())) {
+        return Ok(false);
+    }
+    Ok(passage_of(w, &l, &j)?.amiss.iter().any(|x| matches!(x, Amiss::Apart | Amiss::Small)))
+}
+
+/// Takes a hallway apart from a room in a hull part where nobody gets through any more, now that both are made, and joins those that came apart so where people do again.
+pub(super) fn settle_shut(w: &mut Work, links: &[Text]) -> Result<(), SohError> {
+    for key in links {
+        let l = w.link(key)?;
+        let e = w.rooms();
+        if l.planned || !is_open(&l) || !rooms_of(&l).iter().any(|r| e.rooms.get(r).is_some_and(|r| is_filled(r))) {
+            continue;
+        }
+        let gap = match l.gap {
+            None if shut(w, key)? => Some(Gap { why: GapReason::TooNarrow, at: link_frame(&e, &l).map_or([0.0; 3], |at| Opening { at, outline: l.outline.clone() }.middle()) }),
+            Some(g) if g.why == GapReason::TooNarrow && !shut(w, key)? => None,
+            _ => continue,
+        };
+        w.set_link(key, RoomLink { gap, ..(*l).clone() });
+        // Quiet, as after any step in Model.
+        let rooms: Vec<Text> = rooms_cut_by(w, &*w.link(key)?).into_iter().filter(|r| w.room(r).is_ok()).collect();
+        remake(w, &Remake { quiet: rooms.clone(), rooms, links: vec![key.clone()], ..Remake::default() })?;
+    }
+    Ok(())
+}
+
 /// Has the record say whether a link is joined. A reason already given stays while it isn't.
 pub(super) fn refresh_gap(w: &mut Work, key: &Text) -> Result<(), SohError> {
-    follow_open(w, key)?;
+    let amiss = follow_open(w, key)?;
     let l = w.link(key)?;
     // A deleted room left its place as an outside end (make.rs `remove_room`): that is no way out of the ship, and there is nothing to try.
     if l.gap.is_some_and(|g| g.why == GapReason::FarEndGone) && l.ends.iter().any(|x| matches!(x, LinkEnd::Outside { .. })) {
         return Ok(());
     }
-    let gap = match (joint_gap(w, key)?, &l.gap) {
+    let now = if amiss.is_some() { amiss } else { joint_gap(w, key)? };
+    let gap = match (now, &l.gap) {
         (Some(now), Some(was)) => Some(Gap { why: was.why, at: now.at }),
         // A hull that couldn't be cut any more: until it can be.
         (None, Some(was)) if was.why == GapReason::ThroughHull && cant_cut(w, key)?.is_some() => Some(*was),
+        (None, Some(was)) if was.why == GapReason::TooNarrow && is_open(&l) && shut(w, key)? => Some(*was),
         (now, _) => now,
     };
     if gap != l.gap {

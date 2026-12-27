@@ -13,7 +13,7 @@
 //! (FreeCAD, "Topological naming problem"). Pitfall: a later feature that can't be built again on the changed solid: here that joint becomes a gap.
 
 use super::keep::{made_of, CutMade, Looks, Whole};
-use super::follow::after_transform;
+use super::follow::{after_transform, wall_notes};
 use super::given::Outline;
 use super::links::{cant_cut, change_made, gap_words, heal_cuts, room_name, rooms_of, LinkPatch, SetRoomLink};
 use super::make::{remake, Remake};
@@ -779,7 +779,9 @@ fn capped(m: &Arc<Mesh>, places: &[Vec3]) -> Result<Arc<Mesh>, SohError> {
     // They face the way the wall beside them does: whichever way leaves the fewest open edges.
     let with = |caps: &Arc<Mesh>| {
         let mut b = MeshBuilder::new(0, 0);
-        [m, caps].iter().for_each(|x| drop(b.copy_faces(x, 0..x.faces())));
+        for x in [m, caps] {
+            b.copy_faces(x, 0..x.faces());
+        }
         b.finish(None)
     };
     let (one, other) = (with(&caps), with(&reverse_facing(&caps)));
@@ -1175,7 +1177,9 @@ pub(super) fn cut_again(w: &mut Work, keys: Vec<Text>) -> Result<(), SohError> {
             w.note(format!("{of} can't be cut again in part {part} after this change, so its two sides aren't joined there any more: {}. {} The place is kept as a gap; Join tries it again.", gap_words(GapReason::ThroughHull), said(&why)));
         }
     }
-    remake(w, &Remake { links: keys, ..Remake::default() })
+    let was = w.rooms();
+    remake(w, &Remake { links: keys.clone(), ..Remake::default() })?;
+    wall_notes(w, &keys, &was)
 }
 
 /// A refusal's reason as a sentence of its own.
