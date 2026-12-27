@@ -551,12 +551,12 @@ fn set_inner_walls(w: &mut Work, key: &Text, on: bool) -> Result<Vec<Text>, SohE
 }
 
 /// What the paint on a room's inner walls is called where it would go, or went.
-pub(crate) const INNER_PAINT: &str = "the paint on the inner walls";
+pub const INNER_PAINT: &str = "the paint on the inner walls";
 /// The look of a face copied from the hull (surfaces.rs `hull_lining`): none of its own.
 const LINING_LOOK: &[u8] = &[0];
 
 /// Whether somebody painted the inner walls of a room from a hull part: a copy of the hull has no color and no texture of its own.
-pub(crate) fn is_lining_painted(d: &Design, r: &RoomRecord) -> bool {
+pub fn is_lining_painted(d: &Design, r: &RoomRecord) -> bool {
     let (Space::Parts(ids), true) = (&r.seen, is_filled(r)) else { return false };
     ids.iter().filter_map(|id| d.parts.held(*id)).flat_map(|p| p.meshes()).any(|m| (0..m.faces()).any(|f| m.attr(f) != LINING_LOOK))
 }
