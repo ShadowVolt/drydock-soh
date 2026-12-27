@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// What Delete takes while a thing of a room is picked, and not the room: an opening goes by its rim, and a bay or a raised floor while it is what was just pulled out. A plain
-// wall or floor is no thing by itself, so nothing goes, and the status bar says how the room is picked.
+// What Delete takes while a thing of a room is picked, and not the room: an opening goes by its rim, a platform by its floor, and it, a bay or a raised floor while it is what was
+// just pulled out. A plain wall or floor is no thing by itself, so nothing goes, and the status bar says how the room is picked.
 import * as api from '@drydock-soh/core/api';
 import { TEXT } from '../../../shared/text';
 import type { InteriorDeps } from '../deps';
@@ -46,6 +46,11 @@ export function deleteHeld(d: InteriorDeps): boolean {
     const l = linkRecord(d, link);
     const rooms = l?.ends.flatMap((e) => ('room' in e ? [e.room] : [])) ?? [];
     void inTurn(d, async () => (await commitJoint(d, TEXT.interior.links.label.remove, rooms, [l?.planned ? api.unmarkEntrance(link) : api.removeRoomLink(link)])) !== null);
+    return true;
+  }
+  // The floor is all that there is of a platform.
+  if (record?.extra?.platform !== undefined && (g.held === 'floor' || made?.what === 'platform')) {
+    void inTurn(d, () => commitRooms(d, t.label.takeBack.platform, [room], [api.removeRoom(g.room)]));
     return true;
   }
   const shape = made?.what === 'bay' && made.added && record ? without(record, made.added) : null;

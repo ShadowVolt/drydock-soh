@@ -10,7 +10,9 @@ import type { InteriorDeps, InteriorPanel } from '../deps';
 import type { InteriorChange } from '../state';
 import { costRow } from './card-cost';
 import { downRow } from './card-down';
+import { edgesRow } from './card-edges';
 import { CardHead } from './card-head';
+import { heightRow } from './card-height';
 import { joinedRow } from './card-joined';
 import { lightRow } from './card-light';
 import { CARD_ROWS, type CardRow, type CardRowId, type MakeRow } from './card-row';
@@ -21,7 +23,8 @@ import { yoursRow } from './card-yours';
 import { cardRowOpen, cardStands, turnCardRow } from './open-rows';
 export type { CardRow, CardRowId } from './card-row';
 
-const MAKE: Readonly<Record<CardRowId, MakeRow>> = { what: whatRow, down: downRow, light: lightRow, joined: joinedRow, uses: usesRow, who: whoRow, cost: costRow, yours: yoursRow };
+const MAKE: Readonly<Record<CardRowId, MakeRow>> = { what: whatRow, down: downRow, height: heightRow, light: lightRow, edges: edgesRow, joined: joinedRow, uses: usesRow, who: whoRow, cost: costRow, yours: yoursRow };
+const WORDS: Readonly<Record<CardRowId, string>> = { ...TEXT.interior.card.rows, height: TEXT.interior.platform.gravityHeight };
 
 /** Nothing changed but which rows are open. */
 const TURNED: ReadonlySet<InteriorChange> = new Set();
@@ -49,7 +52,7 @@ export class Card implements InteriorPanel {
     this.head = new CardHead(d);
     this.element.append(this.head.element);
     for (const id of CARD_ROWS) {
-      const word = TEXT.interior.card.rows[id];
+      const word = WORDS[id];
       const s: Shown = { root: el('section', 'card-row closed'), head: el('button', 'card-row-head'), says: el('span', 'says'), chevron: el('span', 'chevron'), row: null, open: null };
       s.root.dataset.row = id;
       s.head.type = 'button';

@@ -23,6 +23,10 @@ export interface LineMore {
   readonly ledge?: boolean;
   /** The edge is that of a raised floor. */
   readonly raised?: boolean;
+  /** Pulled into the room, the wall or the sill makes a platform. */
+  readonly platform?: boolean;
+  /** The thing is a platform's own. */
+  readonly ofPlatform?: boolean;
   /** The pointer is on the ring round a hallway's end. */
   readonly ring?: boolean;
   /** Closed so, the floor of one end meets the ceiling of the other (rooms-place.ts, turnsOver). */
@@ -52,13 +56,17 @@ export function lineFor(g: api.Grab, means: api.PullMeans | null, u: Units, more
 }
 
 /** At rest. */
-function over(g: api.Grab, { ledge, raised, ring }: LineMore): string {
+function over(g: api.Grab, { ledge, raised, platform, ofPlatform, ring }: LineMore): string {
   const t = TEXT.interior.hands;
   if (ring) return t.ring;
   if (isFloorHeightGrab(g)) return t.floorHeight;
   if (/^a\d+$/.test(g.of)) return t.area;
   if (/^n\d+$/.test(g.of)) return t.line;
   if (g.held === 'wall' && g.whole) return t.wholeWall;
+  if (g.held === 'wall' && platform) return t.over.wallPlatform;
+  if (g.held === 'sill' && platform) return t.over.sillPlatform;
+  if (g.held === 'floor' && ofPlatform) return t.platformFloor;
+  if (g.held === 'edge' && ofPlatform) return t.platformEdge;
   if (g.held === 'edge') return ledge ? t.ledgeEdge : raised ? t.raisedEdge : g.of.endsWith('/floor') ? t.floorEdge : g.of.endsWith('/ceiling') ? t.ceilingEdge : t.over.edge;
   return t.over[g.held];
 }

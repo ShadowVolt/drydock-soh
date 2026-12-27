@@ -8,6 +8,7 @@ import { Shelf } from '../src/renderer/interior/shelf';
 import { BUTTONS } from '../src/renderer/interior/shelf-kinds';
 import { asMeshNow, toggleAsMesh } from '../src/renderer/model/new-part-choice';
 import type { InteriorJob } from '../src/shared/interior-menu';
+import { TEXT } from '../src/shared/text';
 import { FakeEl, installFakeDom } from './helpers/fake-dom';
 import { settle } from './helpers/loop-host';
 
@@ -90,6 +91,20 @@ describe('a press on a button of the shelf', () => {
     expect([t.state.tool, t.menu(), t.button('room').getAttribute('aria-pressed')]).toEqual([null, null, 'false']);
     await t.press('room');
     expect([t.state.tool, t.listed()[0]]).toEqual([null, 'box']);
+  });
+
+  it('begins each kind of platform, and none in a ship without a room', async () => {
+    const t = open('layout');
+    for (const kind of ['box', 'corners', 'floor']) {
+      await t.press('platform');
+      t.choose(kind);
+      expect([t.state.tool, t.state.toolWith, t.button('platform').getAttribute('aria-pressed')]).toEqual(['platform', { platform: kind }, 'true']);
+      await t.press('platform');
+      expect(t.state.tool).toBeNull();
+    }
+    Object.assign(t.state, { view: { rooms: [] } });
+    await t.press('platform');
+    expect(t.menu()!.querySelectorAll('button').map((b) => [b.disabled, b.title])).toEqual([1, 2, 3].map(() => [true, TEXT.interior.platform.noRoom]));
   });
 
   it('begins what Crew has at once', async () => {
