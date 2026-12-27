@@ -381,7 +381,7 @@ impl Tag {
     }
 
     fn fix(self) -> &'static str {
-        if self == Tag::O { "move the outline about 0.02 ft" } else { "move the outline about 0.02 ft, or change the chamfer" }
+        if self == Tag::O { "move the outline a little" } else { "move the outline a little, or change the chamfer" }
     }
 
     fn event(self, edge: usize, t: f64, node: Node) -> Ev {
