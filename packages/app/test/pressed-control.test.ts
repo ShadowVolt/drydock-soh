@@ -3,6 +3,7 @@
 // (renderer/pressed-control.ts).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { followsPresses, pressed } from '../src/renderer/pressed-control';
+import { SurfaceTools } from '../src/renderer/surface/surface-tools';
 import { inField, typingInField } from '../src/renderer/typing';
 
 /** An element as far as the listeners ask: `inside` holds what closest() finds for each kind of thing looked for. */
@@ -12,6 +13,9 @@ class El {
   open = false;
   control: El | null = null;
   constructor(readonly tag: string, readonly type = '', readonly parent: El | null = null, readonly role = '') {}
+  get tagName(): string {
+    return this.tag.toUpperCase();
+  }
   matches(sel: string): boolean {
     if (sel === ':open') return this.open;
     return sel.split(',').some((s) => {
@@ -159,5 +163,24 @@ describe('a control used with the mouse', () => {
     p.tab(slider);
     p.focus(list);
     expect(pressed(list as never)).toBe(false);
+  });
+});
+
+describe('a strip kept lit on the Surface tab', () => {
+  /** Whether the strip takes `code` pressed on `at`, which was just used with the mouse. */
+  function taken(at: El, code: string): boolean {
+    const did: unknown[] = [];
+    const open = { held: { place: 'band-1' }, sheet: true, step: (n: number) => did.push(n), hold: (x: unknown) => did.push(x) };
+    page().press(at);
+    const state = { editor: null, open, detailing: true, editorOpen: false, aims: new Set(), faces: () => [] };
+    const e = { ...key(at, code), shiftKey: false, altKey: false, preventDefault: () => undefined };
+    const took = SurfaceTools.prototype['lookKey'].call(state as never, e as never) as boolean;
+    expect(did).toHaveLength(took ? 1 : 0);
+    return took;
+  }
+
+  it('leaves Up and Down to a slider, a radio button and a menu of choices used with the mouse, and takes them from a check box', () => {
+    for (const c of [new Input('input', 'range'), new Input('input', 'radio'), new Select('select')]) expect([taken(c, 'ArrowUp'), taken(c, 'ArrowDown'), taken(c, 'Escape')], `${c.tag} ${c.type}`).toEqual([false, false, true]);
+    expect([taken(new Input('input', 'checkbox'), 'ArrowUp'), taken(new El('div'), 'ArrowDown')]).toEqual([true, true]);
   });
 });

@@ -428,8 +428,10 @@ export class SurfaceTools {
     if (e.code !== 'Escape' && e.code !== 'ArrowUp' && e.code !== 'ArrowDown') return false;
     if (ctrlHeld(e) || e.shiftKey || e.altKey) return false;
     if (!(this.detailing || this.editorOpen) || this.aims.size || this.faces().length) return false;
-    const at = e.target as { tagName?: string; isContentEditable?: boolean } | null;
+    const at = e.target as { tagName?: string; type?: string; isContentEditable?: boolean } | null;
     if (at && !leavesKeys(e.target) && (at.tagName === 'INPUT' || at.tagName === 'SELECT' || at.tagName === 'TEXTAREA' || at.isContentEditable)) return false;
+    // A slider or a list of choices moves with the arrows, also when it was used with the mouse and leaves the view its other keys.
+    if (e.code !== 'Escape' && at && (at.tagName === 'SELECT' || (at.tagName === 'INPUT' && (at.type === 'range' || at.type === 'radio')))) return false;
     if (editor && (editor.stage !== 'looking' || editor.escapes)) return false;
     if (e.code === 'Escape') {
       if (!open.held) return false;
