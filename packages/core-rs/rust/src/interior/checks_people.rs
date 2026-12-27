@@ -2,6 +2,7 @@
 //! The checks about people and what they ride in (checks.rs, lane 5): where they leave the ship, seats they can't arrive at, floors
 //! nobody meant, launchers, runways and parking. None suggests a berth, or says anything of one that stands on a station.
 
+use super::checks::or_say;
 use super::aboard::overboard;
 use super::bays::{launchers_for_door, PARKS_OVER_FT};
 use super::edges::has_hull;
@@ -45,7 +46,8 @@ pub fn people_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Proble
     let mut out = vec![];
     // Without a hull there is no ship to leave yet.
     for (key, r) in c.rooms.iter().filter(|_| has_hull(d)).flat_map(|e| e.rooms.iter()) {
-        let off = overboard(d, c, key)?;
+        let mut off = vec![];
+        or_say(Some(r), &mut out, |_| { off = overboard(d, c, key)?; Ok(()) })?;
         if off.is_empty() {
             continue;
         }
@@ -72,8 +74,10 @@ pub fn people_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Proble
     seat_arrival(d, &mut out)?;
     for (key, r) in c.rooms.iter().flat_map(|e| e.rooms.iter()) {
         // As people walk it: a flight within the room was drawn too.
-        let cut = if r.inside.is_empty() { vec![] } else { cut_from(d, c, key)? };
-        floors_not_meant(d, &super::shape::walked_record(c, key, r)?, &cut, &mut out)?;
+        or_say(Some(r), &mut out, |out| {
+            let cut = if r.inside.is_empty() { vec![] } else { cut_from(d, c, key)? };
+            floors_not_meant(d, &super::shape::walked_record(c, key, r)?, &cut, out)
+        })?;
     }
     vehicles(d, &mut out)?;
     Ok(out)

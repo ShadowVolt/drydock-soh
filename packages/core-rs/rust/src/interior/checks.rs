@@ -9,12 +9,12 @@
 
 use super::checks_curves::patch_problems;
 use super::checks_light::light_problems;
-use super::checks_shape::shape_problems;
+use super::checks_shape::{interior_problem, shape_problems};
 use super::checks_links::link_problems;
 use crate::checks::problem::{Problem, Severity};
-use crate::companion::Companion;
+use crate::companion::{Companion, RoomRecord};
 use crate::format::design::Design;
-use crate::format::errors::SohError;
+use crate::format::errors::{guarded, SohError};
 use std::sync::Arc;
 
 /// A check's id, how bad it is, and what it finds. The op a fix runs, when there is one.
@@ -38,6 +38,7 @@ pub const INTERIOR_CHECKS: &[InteriorCheck] = &[
     check("corridor-folds", Severity::Warning, "a hallway whose path folds over at a corner, bends too tightly or runs through itself", None),
     check("walked-short", Severity::Warning, "a room divided into areas whose walkable parts leave out some of it, or hold one place twice", Some("refitWalked")),
     check("trim-short", Severity::Warning, "a room trimmed to the hull whose walkable space goes on outside it", Some("refitWalked")),
+    check("room-not-checked", Severity::Warning, "a room for which some checks couldn't be worked out, so that they are left out of the list", None),
     check("filled-kept", Severity::Warning, "a room from a hull part that can't be filled any more, so it keeps the space it had", None),
     // Lane 2
     check("patch-gap", Severity::Warning, "a place in a turned room that no patch holds, between two that nearly do", Some("refitWalked")),
@@ -78,16 +79,38 @@ pub const INTERIOR_CHECKS: &[InteriorCheck] = &[
 
 /// Every problem of the interior, in the list's order, then by part.
 pub fn interior_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem>, SohError> {
-    let mut all = shape_problems(d, c)?;
-    all.extend(patch_problems(d, c)?);
-    all.extend(light_problems(d, c)?);
-    all.extend(place_problems(d, c)?);
-    all.extend(link_problems(d, c)?);
-    all.extend(super::steps::steps_problems(d, c)?);
-    all.extend(people_problems(d, c)?);
-    all.extend(super::checks_ways::way_problems(d, c)?);
-    all.extend(super::checks_furnished::furnished_problems(d, c)?);
+    type Lane = fn(&Arc<Design>, &Arc<Companion>) -> Result<Vec<Problem>, SohError>;
+    let steps: Lane = |d, c| super::steps::steps_problems(d, c);
+    let lanes: [Lane; 9] = [shape_problems, patch_problems, light_problems, place_problems, link_problems, steps, people_problems, super::checks_ways::way_problems, super::checks_furnished::furnished_problems];
+    let mut all: Vec<Problem> = vec![];
+    for lane in lanes {
+        let mut found = vec![];
+        or_say(None, &mut found, |out| { out.extend(lane(d, c)?); Ok(()) })?;
+        // Several of them may stumble over the same room.
+        found.retain(|p| p.id != UNCHECKED || !all.iter().any(|q| q.id == p.id && q.title == p.title));
+        all.extend(found);
+    }
     Ok(all)
+}
+
+const UNCHECKED: &str = "room-not-checked";
+
+/// Runs some checks of one room, or without a room some of them all. What can't be worked out is left out and said so: the list is of use without it, and no room takes those of the others along.
+/// Only a fault of the call itself is passed on.
+pub(super) fn or_say(room: Option<&RoomRecord>, out: &mut Vec<Problem>, checks: impl FnOnce(&mut Vec<Problem>) -> Result<(), SohError>) -> Result<(), SohError> {
+    let mut why = None;
+    guarded(|| checks(out).inspect_err(|e| why = Some(e.message.trim_end_matches(" Nothing was changed.").trim_end_matches('.').to_owned())), ())?;
+    if let Some(why) = why {
+        out.push(interior_problem(
+            UNCHECKED,
+            room.map_or_else(|| "Some rooms couldn't be checked in full.".to_owned(), |r| format!("{} couldn't be checked in full.", r.name)),
+            format!("Drydock couldn't work this out: {why}. Some problems may be missing from the list."),
+            "Move or change the room a little, and it is checked again.",
+            room.map_or_else(Vec::new, |r| r.parts.iter().filter_map(|p| p.part).collect()),
+            room.map_or_else(Vec::new, |r| vec![[r.frame[3], r.frame[7], r.frame[11]]]),
+        ));
+    }
+    Ok(())
 }
 
 // One function a lane. When a lane writes its own it moves to a file of the lane's (checks_shape.rs, ...) and is called from there.
@@ -99,4 +122,21 @@ pub use super::checks_people::people_problems;
 /// `interior_problems`.
 pub fn unanswered(d: &Arc<Design>, c: &Arc<Companion>, found: Vec<Problem>) -> Result<Vec<Problem>, SohError> {
     Ok(super::checks_shape::unanswered(d, c, found))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A room that can't be worked out is named, with what was found before, and a fault of the call is passed on.
+    #[test]
+    fn one_room_takes_no_others_along() {
+        let mut out = vec![];
+        let found = || interior_problem("rooms-gap", "One before it.".to_owned(), String::new(), "", vec![], vec![]);
+        or_say(None, &mut out, |out| { out.push(found()); Err(SohError::new("it is too thin. Nothing was changed.")) }).unwrap();
+        or_say(None, &mut out, |out| { out.push(found()); Ok(()) }).unwrap();
+        assert_eq!(out.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["rooms-gap", UNCHECKED, "rooms-gap"]);
+        assert!(out[1].detail.contains("work this out: it is too thin. Some"), "{}", out[1].detail);
+        assert_eq!(or_say(None, &mut out, |_| Err(SohError::arg("wrong"))).unwrap_err().kind, "ArgError");
+    }
 }

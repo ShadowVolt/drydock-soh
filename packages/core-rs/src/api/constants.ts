@@ -1670,6 +1670,7 @@ export const INTERIOR_CHECKS: Readonly<Record<string, InteriorCheckInfo>> = free
   'corridor-folds': { severity: 'warning', what: 'a hallway whose path folds over at a corner, bends too tightly or runs through itself', fix: null },
   'walked-short': { severity: 'warning', what: 'a room divided into areas whose walkable parts leave out some of it, or hold one place twice', fix: 'refitWalked' },
   'trim-short': { severity: 'warning', what: 'a room trimmed to the hull whose walkable space goes on outside it', fix: 'refitWalked' },
+  'room-not-checked': { severity: 'warning', what: "a room for which some checks couldn't be worked out, so that they are left out of the list", fix: null },
   'filled-kept': { severity: 'warning', what: "a room from a hull part that can't be filled any more, so it keeps the space it had", fix: null },
   'patch-gap': { severity: 'warning', what: 'a place in a turned room that no patch holds, between two that nearly do', fix: 'refitWalked' },
   'rooms-overlap': { severity: 'warning', what: 'two walkable parts that differ in group, gravity or access share a place', fix: 'keepInside' },
