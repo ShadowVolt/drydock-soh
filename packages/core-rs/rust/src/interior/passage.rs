@@ -315,10 +315,12 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
     let doorway = match &through {
         Some(w) => {
             let end = |i: usize| w.iter().map(|q| { let [x, y] = on_floor(floors[i], q.at[0], q.at[1], q.at[1]); [x, y, q.end[i]] }).collect::<Vec<_>>();
-            // Bent so far that no solid comes of it, it goes straight through: no step in Model is refused for it.
+            // Bent so far that no solid comes of it, it goes straight through, as far in as any corner of it has to: a wall that leans begins farther in over people's middle than at it. No step
+            // in Model is refused for it.
+            let farthest = |i: usize| w.iter().map(|q| q.end[i]).fold(met[i].end, |a, b| if i == 0 { a.max(b) } else { a.min(b) });
             match solid(end(0), end(1)) {
                 Ok(x) => x,
-                Err(_) => solid(end_of(true, floors[0], met[0].end), end_of(true, floors[1], met[1].end)).unwrap_or(None),
+                Err(_) => solid(end_of(true, floors[0], farthest(0)), end_of(true, floors[1], farthest(1))).unwrap_or(None),
             }
         }
         // To another outline at the hull.
