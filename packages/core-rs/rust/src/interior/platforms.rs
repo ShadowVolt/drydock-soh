@@ -296,24 +296,6 @@ struct Deck {
 }
 
 impl Deck {
-    /// Cuts its sides at the corners of another outline that lie on them.
-    fn cut_sides(&mut self, other: &[Vec2]) {
-        let (mut ring, mut of) = (vec![], vec![]);
-        for (i, a) in self.ring.iter().enumerate() {
-            let b = &self.ring[(i + 1) % self.ring.len()];
-            let (d, l) = ([b[0] - a[0], b[1] - a[1]], hypot2(b[0] - a[0], b[1] - a[1]).max(1e-9));
-            let along = |p: &Vec2| ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l;
-            let mut cuts: Vec<f64> = other.iter().filter(|p| ((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0]).abs() / l < 2.0 * PATCH_OVERLAP_FT).map(along).filter(|t| *t > 2.0 * PATCH_OVERLAP_FT && *t < l - 2.0 * PATCH_OVERLAP_FT).collect();
-            cuts.sort_by(f64::total_cmp);
-            cuts.dedup_by(|x, y| *x - *y < 2.0 * PATCH_OVERLAP_FT);
-            for t in std::iter::once(0.0).chain(cuts) {
-                ring.push([0, 1].map(|k| a[k] + d[k] * t / l));
-                of.push(self.of[i]);
-            }
-        }
-        (self.ring, self.of) = (ring, of);
-    }
-
     fn all_on(&self) -> bool {
         !self.round.is_empty() && self.on.iter().all(|x| x[0] >= PAST_WALL_FT)
     }
@@ -477,15 +459,10 @@ fn is_convex(ring: &[Vec2]) -> bool {
 }
 
 /// What of a solid lies over an outline, or under it.
-fn within(mut s: Solid, ring: &[Vec2]) -> Result<Solid, SohError> {
+fn within(s: Solid, ring: &[Vec2]) -> Result<Solid, SohError> {
     let n = ring.len();
     if is_convex(ring) {
-        for (i, a) in ring.iter().enumerate() {
-            if let Some(n) = outward(a, &ring[(i + 1) % n]) {
-                s = s.clip(&[n[0], n[1], 0.0], n[0] * a[0] + n[1] * a[1])?;
-            }
-        }
-        return Ok(s);
+        return over_convex(s, ring);
     }
     // An outline that turns inward somewhere is no matter of flat cuts.
     let Some(b) = box_of(s.corners()) else { return Ok(s) };
@@ -498,7 +475,22 @@ fn within(mut s: Solid, ring: &[Vec2]) -> Result<Solid, SohError> {
             Err(e) => why = why.or(Some(e)),
         }
     }
-    why.map_or_else(|| Ok(Solid::default()), Err)
+    // A solid beside the outline is refused too, and there nothing of it is over it.
+    for part in level_parts(ring)? {
+        if !is_convex(&part) || !bodies(&over_convex(s.clone(), &part)?).is_empty() {
+            return why.map_or_else(|| Ok(Solid::default()), Err);
+        }
+    }
+    Ok(Solid::default())
+}
+
+fn over_convex(mut s: Solid, ring: &[Vec2]) -> Result<Solid, SohError> {
+    for (i, a) in ring.iter().enumerate() {
+        if let Some(n) = outward(a, &ring[(i + 1) % ring.len()]) {
+            s = s.clip(&[n[0], n[1], 0.0], n[0] * a[0] + n[1] * a[1])?;
+        }
+    }
+    Ok(s)
 }
 
 /// A body of a platform's space without what leans out over the rim of its floor. The game takes whatever face of a space is under somebody for their floor, however steep, so whoever walked up to
@@ -694,9 +686,9 @@ fn deck(w: &Work, key: &Text) -> Result<Option<Deck>, SohError> {
             beside.push(outline_in(&d, &o, &o.ring)?);
         }
     }
-    // Where only some of a side runs along another platform's, that stretch is by itself. Of two sides that lie along each other the later one's goes on, or the two would share more than they may.
-    beside.iter().for_each(|ring| d.cut_sides(ring));
     d.on = goes_on(&round, &h.room.frame, &d)?;
+    // Of two sides that lie along each other the later one's goes on, or the two would share more than they may. All of it does, past the end of a shorter one too: a step in it where that one ends is as
+    // small as what a cut can still tell apart, and then neither can be cut out of the room.
     if !beside.is_empty() {
         let mut on = (*d.on).clone();
         for (i, on) in on.iter_mut().enumerate().filter(|x| x.1[0] == 0.0) {
@@ -872,10 +864,19 @@ fn outline_in(a: &Deck, b: &Deck, ring: &[Vec2]) -> Result<Vec<Vec2>, SohError> 
     Ok(ring.iter().map(|p| apply_point(&to, &[p[0], p[1], 0.0])).map(|p| [p[0], p[1]]).collect())
 }
 
-/// Whether another outline goes on right behind the whole of one's side.
+/// Whether another outline goes on right behind some of one's side.
 fn runs_along(ring: &[Vec2], side: usize, other: &[Vec2]) -> bool {
+    const NEAR_FT: f64 = 2.0 * PATCH_OVERLAP_FT;
     let (a, b) = (&ring[side], &ring[(side + 1) % ring.len()]);
-    outward(a, b).is_some_and(|n| [0.02, 0.25, 0.5, 0.75, 0.98].iter().all(|t| in_ring(other, &[0, 1].map(|k| a[k] + (b[k] - a[k]) * t + n[k] * 2.0 * PATCH_OVERLAP_FT))))
+    let Some(n) = outward(a, b) else { return false };
+    let long = hypot2(b[0] - a[0], b[1] - a[1]);
+    // How far along the side, and how far out of it.
+    let at = |p: &Vec2| ((p[0] - a[0]) * -n[1] + (p[1] - a[1]) * n[0], (p[0] - a[0]) * n[0] + (p[1] - a[1]) * n[1]);
+    (0..other.len()).any(|i| {
+        let ((from, x), (to, y)) = (at(&other[i]), at(&other[(i + 1) % other.len()]));
+        // Both outlines run counterclockwise, so of two that lie beside each other the sides run opposite ways.
+        x.abs() < NEAR_FT && y.abs() < NEAR_FT && from.min(long) - to.max(0.0) > NEAR_FT
+    })
 }
 
 fn ups(a: &Deck, b: &Deck) -> f64 {
@@ -1313,3 +1314,21 @@ pub(super) fn under(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Result<Option<
 
 /// The key of that barrier, among a platform's edges.
 const UNDER: &str = "under";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A room's space may be of several bodies, and an outline that turns inward need not meet each of them.
+    #[test]
+    fn what_lies_beside_an_outline_is_nothing_and_no_fault() {
+        let turned = [[0.0, 0.0], [10.0, 0.0], [10.0, 4.0], [4.0, 4.0], [4.0, 10.0], [0.0, 10.0]];
+        let block = |x: f64, y: f64| column(&[[x, y], [x + 3.0, y], [x + 3.0, y + 3.0], [x, y + 3.0]], 0.0, 5.0).unwrap();
+        for (x, y) in [(20.0, 1.0), (6.0, 6.0), (-9.0, -9.0)] {
+            assert!(within(block(x, y), &turned).unwrap().is_empty(), "{x}, {y}");
+        }
+        for (x, y, ft3) in [(1.0, 1.0, 45.0), (9.0, 1.0, 15.0), (3.0, 3.0, 25.0)] {
+            assert!((within(block(x, y), &turned).unwrap().volume().abs() - ft3).abs() < 0.2, "{x}, {y}");
+        }
+    }
+}
