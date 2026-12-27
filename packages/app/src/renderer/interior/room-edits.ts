@@ -54,11 +54,15 @@ const NEW_SHAPE: Readonly<Record<string, number>> = { resizeRoom: 3, reshapeRoom
 
 /**
  * `edits` as the user's settings have them: with Preferences › Rooms on 'remake', one that gives a room another shape also makes a walked
- * space made outside Drydock again. Previews show the same list a release sends.
+ * space made outside Drydock again, and so does a platform, which is cut out of the walked space of its room. Previews show the same list a release sends.
  */
 export function asSet(edits: readonly api.Edit[], s: Pick<Settings, 'resizeWalked'> | null): readonly api.Edit[] {
   if (s?.resizeWalked !== 'remake') return edits;
-  return edits.map((e) => (NEW_SHAPE[e.op] === e.args.length ? ({ ...e, args: [...e.args, { walkedToo: true }] } as api.Edit) : e));
+  return edits.map((e) => {
+    if (NEW_SHAPE[e.op] === e.args.length) return { ...e, args: [...e.args, { walkedToo: true }] } as api.Edit;
+    const made = e.op === 'makeRoom' ? (e.args[1] as api.MakeRoomOptions | undefined) : undefined;
+    return made?.platform ? ({ ...e, args: [e.args[0], { ...made, platform: { ...made.platform, walkedToo: true } }] } as api.Edit) : e;
+  });
 }
 
 /** Core's note that a walked space of the user's was replaced (interior/make.rs `walked_too`): always shown, whatever else a step says. */
