@@ -166,7 +166,8 @@ export function replaceGeometry(id: number, faces: readonly Face[], opts?: {
 /**
  * Edit smoothParts(ids, opts?): smooths the normals of parts `ids`, so round shapes read as round: corners shared by
  * neighbouring faces whose facings differ by `opts.creaseDeg` (40 degrees by default) or less get one averaged normal,
- * and sharper edges stay sharp. Every face of each part changes, or for a door, landing gear, lift or turret the faces
+ * and sharper edges stay sharp. With `opts.keepFlat`, where a flat field much larger than what it bends into shares a
+ * corner with the bend, the light there is the field's own, and the bend takes up the turn. Every face of each part changes, or for a door, landing gear, lift or turret the faces
  * of state `opts.state` (its current state by default). Each part is smoothed on its own; a single-quad part (a
  * screen, station or console) is flattened, as the game's Smooth does. Only normals change. Refused, naming the part,
  * for an id the design doesn't have, a part with no faces, a void or barrier (the game doesn't smooth those), or a
@@ -174,6 +175,7 @@ export function replaceGeometry(id: number, faces: readonly Face[], opts?: {
  */
 export function smoothParts(ids: readonly number[], opts?: {
     readonly creaseDeg?: number;
+    readonly keepFlat?: boolean;
     readonly state?: number;
 }): Edit {
   return edit('smoothParts', ids, opts);

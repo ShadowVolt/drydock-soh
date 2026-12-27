@@ -417,6 +417,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
         type: 'object',
         properties: {
           creaseDeg: { type: 'number', minimum: 0, maximum: 180, description: 'degrees, 40 by default' },
+          keepFlat: { type: 'boolean', description: 'a flat field much larger than what it bends into keeps its own light; off by default' },
           state: {
             type: 'integer',
             minimum: 0,

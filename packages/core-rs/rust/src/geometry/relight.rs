@@ -504,7 +504,7 @@ const SETTLE_ROUNDS: u32 = 8;
 /// fan is cut at them and smoothed again without it, up to `rounds` times. Without that the others would keep leaning
 /// towards a face they no longer run on into, and a later relighting, which reads the sharp edges, would light them otherwise.
 fn settled(faces: &Arc<Mesh>, points: &PointMap<()>, creases: Vec<[Vec3; 2]>, sharp: Vec<[Vec3; 2]>, vote: SmoothNormalsOptsVote, rounds: u32) -> Result<Arc<Mesh>, SohError> {
-    let mut opts = SmoothNormalsOpts { crease_deg: Some(180.0), sharp_edges: Some(creases), sharp_ends: Some(sharp), vote: Some(vote) };
+    let mut opts = SmoothNormalsOpts { crease_deg: Some(180.0), sharp_edges: Some(creases), sharp_ends: Some(sharp), vote: Some(vote), ..SmoothNormalsOpts::default() };
     let mut left = rounds;
     loop {
         let (smooth, parted) = smooth_normals_told(faces, &opts)?;
