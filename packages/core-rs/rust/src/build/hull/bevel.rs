@@ -88,7 +88,7 @@ pub mod strips;
 pub use crate::build::hull::bevel::common::{BevelOptions, MAX_BEVEL_SEGMENTS};
 pub use crate::build::hull::bevel::select::{EdgeSelector, check_edge_selector, select_edges};
 
-use crate::build::hull::bevel::checks::{BevelWithInfo, Made, bevel_with, budget_hint, corner_hint, fewer_edges, most_added};
+use crate::build::hull::bevel::checks::{BevelWithInfo, Made, bevel_if_it_fits, bevel_with, budget_hint, corner_hint, fewer_edges, most_added};
 use crate::build::hull::bevel::common::{bevel_options, checked};
 use crate::build::hull::bevel::over::{Crisp, Unfit, crisp_text, over_surface, unfit_for, without_odd};
 use crate::build::hull::frames::point_text as at;
@@ -212,6 +212,14 @@ pub fn bevel_as(faces: &Arc<Mesh>, sel: &EdgeSelector, opts: &BevelOptions, what
         ))
         .into());
     }
+    // A refusal's advice takes many tries, so it is looked for only where no other way builds either.
+    let fits = |list: &[[u32; 2]]| -> Result<Option<Made>, Stop> {
+        let mut info = BevelWithInfo::default();
+        let Some(out) = bevel_if_it_fits(&m, list, &o, what, &mut info)? else { return Ok(None) };
+        let out = mesh_faces(&out, Some(faces), Some(what))?;
+        let tris = out.corners_len() as u32 / 3;
+        Ok(Some(Made { faces: out, segments: info.segments, tris }))
+    };
     // The refusal of the edges but for the odd ones at inner corners, which stay crisp whatever the width: it tells of the width.
     let refusal = |unfit: Option<Unfit>| -> Stop {
         let list = without_odd(&m, &ids).map_or_else(|| ids.clone(), |x| x.0);
@@ -221,11 +229,10 @@ pub fn bevel_as(faces: &Arc<Mesh>, sel: &EdgeSelector, opts: &BevelOptions, what
             _ => e.into(),
         }
     };
-    let r = match made(opts, &ids) {
-        Ok(r) => r,
-        Err(Stop::Refused(e)) if e.kind != "SohError" => return Err(e.into()),
-        Err(_) => {
-            let without = without_odd(&m, &ids).and_then(|(rest, crisp)| Some((made(opts, &rest).ok()?, rest.len() as u32, crisp)));
+    let r = match fits(&ids)? {
+        Some(r) => r,
+        None => {
+            let without = without_odd(&m, &ids).and_then(|(rest, crisp)| Some((fits(&rest).ok()??, rest.len() as u32, crisp)));
             let (r, edges, over, crisp) = match without {
                 Some((r, edges, crisp)) => (r, edges, false, crisp),
                 None => {

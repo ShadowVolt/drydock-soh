@@ -361,6 +361,16 @@ fn a_corner_of_three_beveled_edges_is_never_drawn_to_a_point() {
 }
 
 #[test]
+fn what_is_far_from_the_rim_stays_as_it_was() {
+    let m = cut(16, 0);
+    let r = made(&m, &run(), &of(0.3, None, None));
+    assert!(r.over);
+    let now = tris(&r.faces);
+    let far: Vec<Tri> = tris(&m).into_iter().filter(|t| t.iter().all(|p| p[1] < 6.0)).collect();
+    assert!(far.len() > 50 && far.iter().all(|t| now.contains(t)));
+}
+
+#[test]
 fn what_bevels_today_is_the_same() {
     let square = block(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]], 4.0);
     let top = |high: f64| EdgeSelector::SharperThanDeg { sharper_than_deg: 45.0, within: Some([[-40.0, -40.0, high], [40.0, 40.0, high]]) };

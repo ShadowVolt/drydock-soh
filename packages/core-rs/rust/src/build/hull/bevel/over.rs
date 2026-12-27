@@ -49,6 +49,11 @@ const LEAST_FULL: f64 = 0.25;
 /// The most work for all runs together, as a multiple of what one may take.
 const MOST_WORK: f64 = 4.0;
 
+/// Faces this near an edge, in widths, are worked on, and the rest of the part is put back as it was: a rim is worked out many
+/// times over, each time as dear as what it is given. And how many rows of their neighbors come along.
+const NEAR_WIDTHS: f64 = 3.0;
+const NEAR_ROWS: usize = 2;
+
 /// The faces beveled, how many edges that took, how many steps a section has, and the edges left crisp.
 pub(crate) struct Over {
     pub faces: Arc<Mesh>,
@@ -338,6 +343,45 @@ fn runs_of(m: &HullMesh, links: &[Link], out: &HashSet<usize>) -> Vec<Run> {
     found
 }
 
+/// Which faces are within NEAR_WIDTHS of these edges by their boxes, or next to one that is, or next to that, as a face cut may
+/// need a corner on an edge it shares, however far off; with all of each flat face of several.
+fn near_faces(faces: &Arc<Mesh>, m: &HullMesh, uses: &EdgeUses, edges: &[[Vec3; 2]], width: f64) -> HashSet<u32> {
+    let boxed = |ps: &[&Vec3], by: f64| -> [Vec3; 2] {
+        let of = |pick: fn(f64, f64) -> f64, from: f64, by: f64| std::array::from_fn(|k| ps.iter().fold(from, |m, p| pick(m, p[k])) + by);
+        [of(js_min, f64::INFINITY, -by), of(js_max, f64::NEG_INFINITY, by)]
+    };
+    let rims: Vec<[Vec3; 2]> = edges.iter().map(|[a, b]| boxed(&[a, b], NEAR_WIDTHS * width)).collect();
+    let pos = faces.shape.pos.view();
+    let is_near = |f: &u32| faces.tris(*f).any(|t| {
+        let [lo, hi] = boxed(&pos.tri(t), 0.0);
+        rims.iter().any(|[l, h]| (0..3).all(|k| lo[k] <= h[k] && hi[k] >= l[k]))
+    });
+    let mut near: HashSet<u32> = (0..faces.faces()).filter(is_near).collect();
+    for row in 0..=NEAR_ROWS {
+        let groups: HashSet<u32> = near.iter().map(|f| faces.group_of(*f)).collect();
+        near = (0..faces.faces()).filter(|f| groups.contains(&faces.group_of(*f))).collect();
+        if row < NEAR_ROWS {
+            let beside: Vec<u32> = uses.values().filter(|l| l.iter().any(|t| near.contains(&m.tris[*t as usize].face))).flatten().map(|t| m.tris[*t as usize].face).collect();
+            near.extend(beside);
+        }
+    }
+    near
+}
+
+/// These faces of a mesh as a mesh of their own.
+fn some_faces(m: &Arc<Mesh>, is: impl Fn(u32) -> bool) -> Arc<Mesh> {
+    let mut b = MeshBuilder::new(0, 0);
+    (0..m.faces()).filter(|f| is(*f)).for_each(|f| { b.copy_face(m, f); });
+    b.finish(Some(m))
+}
+
+/// The edges of a mesh with a face on one side alone, by their places.
+fn open_edges(m: &Arc<Mesh>) -> HashSet<[[u64; 3]; 2]> {
+    let h = to_mesh(m);
+    let bits = |v: u32| h.pos[v as usize].map(|x| (x + 0.0).to_bits());
+    edge_uses(&h).iter().filter(|(_, l)| l.len() == 1).map(|(k, _)| { let (a, b) = (bits(k.0), bits(k.1)); if a < b { [a, b] } else { [b, a] } }).collect()
+}
+
 /// The solid with every face turned the other way, its light with it. Twice gives the same solid.
 fn inside_out(faces: &Arc<Mesh>) -> Arc<Mesh> {
     let (pos, nrm) = (faces.shape.pos.view(), faces.nrm.view());
@@ -509,6 +553,17 @@ pub(crate) fn over_surface(faces: &Arc<Mesh>, edges: &[[u32; 2]], o: &BevelOptio
     let segments = if o.round { o.segments.unwrap_or_else(|| js_max(MIN_SEGMENTS, (sharpest / SEGMENT_TURN_DEG - 1e-9).ceil())) } else { 1.0 };
     let runs = runs_of(&m, &links, &odd);
     let done = |x: Rounded| Over { faces: x.faces, edges: x.edges, segments, crisp: crisp.iter().cloned().chain(x.crisp).collect() };
+    let near = near_faces(faces, &m, &edge_uses(&m), &links.iter().map(|l| l.ends.map(|v| m.pos[v as usize])).collect::<Vec<_>>(), o.width);
+    if near.len() < faces.faces() as usize {
+        let part = some_faces(faces, |f| near.contains(&f));
+        let x = round_runs(&part, runs.clone(), o, segments, what)?;
+        if open_edges(&part) == open_edges(&x.faces) {
+            let far = some_faces(faces, |f| !near.contains(&f));
+            let mut all = MeshBuilder::new(0, 0);
+            [&far, &x.faces].into_iter().for_each(|m| { all.copy_faces(m, 0..m.faces()); });
+            return Ok(done(Rounded { faces: all.finish(Some(faces)), ..x }));
+        }
+    }
     Ok(done(round_runs(faces, runs, o, segments, what)?))
 }
 
