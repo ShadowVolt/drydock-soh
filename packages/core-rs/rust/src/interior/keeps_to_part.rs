@@ -14,7 +14,7 @@ use super::filled::{filled, refusal, NoSpace};
 use super::follow::{beside, wall_notes};
 use super::keep::made_of;
 use super::links::{change_made, rooms_of};
-use super::make::{down_is_straight, relined, remake, Remake};
+use super::make::{down_is_straight, is_lining_painted, relined, remake, Remake};
 use super::twins::take;
 use super::work::{rooms_locked, Work};
 use crate::build::hull::kernel::signed_volume;
@@ -262,6 +262,7 @@ fn line_again(w: &mut Work, key: &Text) -> Result<Vec<Text>, SohError> {
     let r = w.room(key)?;
     let Space::Parts(walls) = &r.seen else { return Ok(vec![]) };
     let through: Vec<Text> = w.rooms().links.iter().filter(|(_, l)| made_of(l).cuts.iter().any(|c| walls.contains(&c.part))).map(|(k, _)| k.clone()).collect();
+    let painted = is_lining_painted(w.design(), &r);
     let mut links = relined(w, key)?;
     for k in through {
         change_made(w, &k, |m| m.cuts.retain(|c| !walls.contains(&c.part)))?;
@@ -269,7 +270,14 @@ fn line_again(w: &mut Work, key: &Text) -> Result<Vec<Text>, SohError> {
             links.push(k);
         }
     }
-    w.note(format!("The inner walls of {} were copied from the hull again, so anything painted on them is gone. Undo brings it back.", r.name));
+    if painted {
+        w.warn(
+            format!("The inner walls of {} were copied from the hull again, and the paint on them is gone. Undo brings it back.", r.name),
+            format!("The paint on the inner walls of {} is gone. Undo brings it back.", r.name),
+        );
+    } else {
+        w.note(format!("The inner walls of {} were copied from the hull again, so anything changed on them by hand is gone. Undo brings it back.", r.name));
+    }
     Ok(links)
 }
 

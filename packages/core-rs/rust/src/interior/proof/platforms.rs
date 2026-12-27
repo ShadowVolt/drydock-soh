@@ -620,6 +620,10 @@ fn it_goes_by_its_rooms_name_in_the_game() {
     assert!(notes.is_empty(), "{notes:?}");
     assert_eq!((game_light(&stage, "Tank").0, game_light(&stage, "Stage").0), ("Tank".to_owned(), "Tank".to_owned()));
     assert_eq!(game_light(&lit(&stage, "Stage", "Dim"), "Stage"), ("Stage".to_owned(), 2.0));
+    // Given a name and a light in one step, it is a room of its own to the game, and nobody is told that it isn't.
+    let (garden, notes) = says(&s, r#"{"op":"setRoom","args":["$Deck",{"name":"Garden","light":[{"group":"Hall","light":"Dim","sunlit":false,"pieces":null}]}]}"#).unwrap();
+    assert!(!notes.iter().any(|n| n.contains("for one room")), "{notes:?}");
+    assert_eq!((game_light(&garden, "Garden"), game_light(&garden, "Hall")), (("Garden".to_owned(), 2.0), ("Hall".to_owned(), 1.0)));
 }
 
 /// What stands on a platform is the platform's though its group is the room's: it goes along when that is moved, and into its light when it gets one of its own.
@@ -1305,7 +1309,7 @@ fn a_walked_part_of_the_users_is_cut_when_they_said_so() {
     let why = says(&s, &k.edit("")).err().expect("their part would lie over the platform's");
     assert!(why.contains("Rebuild walkable space") && why.contains(&name), "{why}");
     let (now, notes) = says(&s, &k.edit(r#","walkedToo":true"#)).unwrap();
-    assert!(notes.iter().any(|n| n.contains("Drydock made it again to fit the room")), "{notes:?}");
+    assert!(notes.iter().any(|n| n.contains("Drydock made it again in the same shape")), "{notes:?}");
     for (x, y) in [(0.3, 0.2), (-6.9, 4.8), (7.2, -5.1)] {
         assert_eq!(holding(&now, &k.over([x, y], 1.3)), ["Deck"]);
     }
@@ -1323,4 +1327,56 @@ fn a_walked_part_of_the_users_is_cut_when_they_said_so() {
         assert!(why.contains("Fit Room to Walkable Space"), "{why}");
     }
     assert!(says(&also(&drawn, r#"{"op":"fitRoomToWalked","args":["$Hall"]}"#), &k.edit(r#","walkedToo":true"#)).is_ok());
+}
+
+/// A walked part that Drydock made and somebody changed is cut with their yes as well, while it has the room's shape. In another shape it would come out as another space than they agreed to, so it is refused,
+/// with what there is for it on the room's card.
+#[test]
+fn a_walked_part_changed_by_hand_is_cut_in_the_same_shape_or_not_at_all() {
+    let k = deck();
+    let s = aboard(&[made("box", "Hall", [60.0, 60.0, 40.0], &at([0.0; 3]))]);
+    let id = room(&s, "Hall").parts.iter().find(|p| p.job == OwnedJob::Walked).and_then(|p| p.part).unwrap();
+    let yes = k.edit(r#","walkedToo":true"#);
+    let is_cut = |s: &State| {
+        assert_eq!(holding(s, &k.over([0.3, 0.2], 1.3)), ["Deck"]);
+        assert_eq!(holding(s, &[28.3, 1.2, 5.1]), ["Hall"]);
+    };
+    // Only what the part says of itself is changed.
+    let set = also(&s, &format!(r#"{{"op":"setPartSettings","args":[{id},{{"access":3}}]}}"#));
+    let why = says(&set, &k.edit("")).err().expect("their part would lie over the platform's");
+    assert!(why.contains("Rebuild walkable space in Preferences"), "{why}");
+    let (now, notes) = says(&set, &yes).unwrap();
+    assert!(notes.iter().any(|n| n.contains("Drydock made it again in the same shape")), "{notes:?}");
+    is_cut(&now);
+    let narrow = also(&s, &format!(r#"{{"op":"transformParts","args":[[{id}],[0.8,0,0,0,0,0.8,0,0,0,0,1,0,0,0,0,1]]}}"#));
+    assert_eq!(holding(&narrow, &[28.3, 1.2, 5.1]), Vec::<String>::new());
+    for edit in [&k.edit(""), &yes] {
+        let why = says(&narrow, edit).err().expect("the room is wider than their part");
+        assert!(why.contains("Refit to Room") && !why.contains("same shape"), "{why}");
+    }
+    is_cut(&also(&also(&narrow, r#"{"op":"refitWalked","args":["$Hall"]}"#), &k.edit("")));
+}
+
+/// On the floor of its room, where people weigh the same way already, a platform would change nothing and nobody would see it. Where people float, a floor with gravity is something.
+#[test]
+fn on_the_floor_of_its_room_it_is_refused() {
+    let (own, floats, found) = (aboard(&[made("box", "Hall", [60.0, 60.0, 40.0], &at([0.0; 3]))]), hall(), found_hall());
+    let on = |z: f64| Deck::new("Deck", "Hall", at([0.3, -0.4, z]), rect(16.0, 12.0));
+    for (s, z, more) in [(&own, 0.0, ""), (&own, 0.04, ""), (&own, 0.0, r#","whole":true"#), (&found, 0.0, r#","walkedToo":true"#)] {
+        let why = says(s, &on(z).edit(more)).err().unwrap_or_else(|| panic!("made at {z} {more}"));
+        assert!(why.contains("on the floor of Hall itself") && why.contains("Raised Floor"), "{why}");
+    }
+    for (s, z) in [(&own, 3.2), (&floats, 0.0)] {
+        assert!(says(s, &on(z).edit("")).is_ok(), "at {z}");
+    }
+}
+
+/// So near the ceiling that nobody can stand on it, which is said when it is made.
+#[test]
+fn too_little_height_over_it_is_told() {
+    let s = aboard(&[made("box", "Hall", [60.0, 60.0, 40.0], &at([0.0; 3]))]);
+    for (z, low) in [(37.0, true), (15.2, false)] {
+        let (_, notes) = says(&s, &Deck::new("Deck", "Hall", at([0.3, -0.4, z]), rect(16.0, 12.0)).edit("")).unwrap();
+        assert_eq!(notes.iter().filter(|n| n.contains("too little to stand upright")).count(), usize::from(low), "at {z}: {notes:?}");
+    }
 }
