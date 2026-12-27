@@ -74,7 +74,8 @@ describe("Claude's tools for hull rooms and platforms", () => {
       const { text } = await platform(s, shape);
       expect(text).toMatch(/^Made Deck, a platform in Pod/);
       expect(rowOf(s, 'Deck')).toMatchObject({ platform: true, within: rowOf(s, 'Pod').key });
-      expect((await call(s, 'list_rooms')).text).toMatch(/1 room, 1 platform\.\nPod[^\n]*\n {2}Deck[^\n]*platform in Pod/);
+      // The pod has no way in yet, which the list says as well.
+      expect((await call(s, 'list_rooms')).text).toMatch(/1 room, 1 platform\b[^\n]*\nPod[^\n]*\n {2}Deck[^\n]*platform in Pod/);
       await call(s, 'undo');
       expect(s.doc!.design.parts).toEqual(before);
     }

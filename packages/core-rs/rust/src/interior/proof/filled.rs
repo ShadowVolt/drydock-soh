@@ -264,10 +264,10 @@ fn a_large_round_part_keeps_85_percent() {
 fn the_shell_that_was_asked_for() {
     let (small, large) = (a_box([200.0, 0.0, 0.0], [260.0, 30.0, 12.0]), a_box([0.0; 3], [100.0, 60.0, 20.0]));
     let m = both(&[&small, &large]);
-    let mid = |s: &FilledSpace| round(&s.shells[0].faces).min[0];
-    assert!(mid(&space(&m, None, Some(&[230.0, 15.0, 6.0]))) > 200.0);
-    assert!(mid(&space(&m, None, Some(&[50.0, 30.0, 10.0]))) < 1.0);
-    assert!(mid(&space(&m, None, None)) < 1.0, "the largest where none is asked for");
+    let west = |s: &FilledSpace| round(&s.shells[0].faces).min[0];
+    assert!(west(&space(&m, None, Some(&[230.0, 15.0, 6.0]))) > 200.0);
+    assert!(west(&space(&m, None, Some(&[50.0, 30.0, 10.0]))) < 1.0);
+    assert!(west(&space(&m, None, None)) < 1.0, "the largest where none is asked for");
     // A hull of two skins: people are within the inner one.
     let skins = both(&[&large, &reverse_facing(&a_box([2.0; 3], [98.0, 58.0, 18.0]))]);
     let inset = hull_inset_ft(20.0);

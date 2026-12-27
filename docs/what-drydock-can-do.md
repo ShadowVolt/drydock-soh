@@ -48,7 +48,7 @@
 
 ## Edits nobody can reach by hand
 
-The core has these 37 and the app's own code never names them. Those marked with a star Claude's tools use.
+The core has these 36 and the app's own code never names them. Those marked with a star Claude's tools use.
 
 | Edit | What it does |
 |---|---|
@@ -86,7 +86,6 @@ The core has these 37 and the app's own code never names them. Those marked with
 | `scaleShip(s)` | * scales the whole ship by `s` about the origin, its allocations and reference pictures with it, in one step. |
 | `addSectionLoft(spec, opts)` | * lofts a hull section as sectionLoft(spec) does and adds it as a new part, a Hull ('Hull', the default: it blocks walking and holds the ship's volume) or a Mesh (type 'Mesh'), in group `group`; or, with `replace`, gives that Hull … |
 | `pairRooms(a, b)` | * makes two rooms twins across the ship's middle, each the other's mirror image. |
-| `setFiringPoint(station, to)` | * where a fire control station or console fires from: |
 | `placeRoom(lib, prop, at, opts)` | * places a saved room. |
 | `setPropFoot(prop, foot)` | * where the prop stands on what is under it, a frame in the prop's own frame with +z up out of its base; null for the box round it. |
 
@@ -660,18 +659,22 @@ The core has these 37 and the app's own code never names them. Those marked with
 |---|---|---|
 | New Room | Click where a new room goes: a box, a round or a domed room, or a ball. | Room on the shelf, Interior › Layout |
 | Room by Corners | Click a room's corners on the floor, and drag a side to bend it. | Room, By Corners on the shelf, Interior › Layout |
-| Room from Model or Hull | Makes a room of parts you modeled, or of a spot inside the hull. | Room, From Model or Hull Interior on the shelf, Interior › Layout |
+| Room from Model or Hull | From Model makes a room of a hull part's whole inside at one click, or of parts you modeled. | Room, From Model or Hull Interior on the shelf, Interior › Layout |
 | Mark Entrance | Click the hull where people come in. | Entrance on the shelf, Interior › Layout |
 | Door | Click a wall to put a door in it. | Opening, Door on the shelf, Interior › Layout |
 | Opening | Click a wall to cut an open doorway through it. | Opening on the shelf, Interior › Layout |
 | Window | Click a wall to put a window in it. | Opening, Window on the shelf, Interior › Layout |
+| Platform Box | Drag inside a room to draw a floor with its own gravity. | Platform, Box on the shelf, Interior › Layout |
+| Platform by Corners | Click a platform's corners inside a room. | Platform, By Corners on the shelf, Interior › Layout |
+| Whole Floor Platform | Click a height in a room to put a platform there that reaches the walls all round. | Platform, Whole Floor on the shelf, Interior › Layout |
+| Select Behind | Goes on to the next part or room behind the one under the pointer. | While a room, hallway or platform is being placed |
 | Hallway | Click two doorways to join them, or click the corners of the way the hallway takes. | Hallway on the shelf, Interior › Layout |
 | Ladder Ramp | Click a floor, then another at a different height, to join them on foot. | Stairs and Lifts on the shelf, Interior › Layout |
 | Lift | Click the floor of each room where the lift stops. | Stairs and Lifts, Lift on the shelf, Interior › Layout |
 | Join Rooms | Joins the two selected rooms by a door, an opening or a hallway. | Interior › Join Rooms |
 | Merge Rooms | Makes the selected rooms one room. | Interior › Merge Rooms |
 | Split Room | Click a line across the selected room to make two rooms of it. | Interior › Split Room |
-| Test Ship Fit | Shows whether a ship or a vehicle fits the selected room, at rest and on its way in. | Interior › Test Ship Fit |
+| Test Ship Fit | Shows whether a ship or a vehicle fits the selected room, at rest and on its way in, and the place on the floor nearest the opening where it does. | Interior › Test Ship Fit |
 | Align View to Floor | Turns the view and the cut square to the selected room's own floor. | Interior › Align View to Floor |
 | Bake Room Light | Writes the light of the glowing faces in the selected rooms into the walls and objects around them, as the card has it set. | Interior › Bake Room Light, or Light on the card of the room |
 | Clear Baked Light | Takes the baked light off the selected rooms again. | Interior › Clear Baked Light, or Light on the card of the room |
@@ -924,7 +927,7 @@ The core has these 37 and the app's own code never names them. Those marked with
 |---|---|
 | `makeRoom(shape, opts)` | adds a room Drydock keeps track of, in one step: its record, its plain surfaces and its hidden parts. |
 | `reshapeRoom(room, shape, opts)` | gives a room another shape. |
-| `setRoom(room, patch)` | changes a room's name, surfaces, light, gravity, crew use, access, sight, note or which parts belong to it, how high a platform's gravity goes, or whether a room from a hull part has inner walls. |
+| `setRoom(room, patch)` | changes a room's name, surfaces, light, gravity, crew use, access, sight, note or which parts belong to it, how high a platform's gravity goes, whether a room from a hull part has inner walls, or how far people stay from the hull … |
 | `removeRoom(room, opts)` | deletes a room with the parts Drydock keeps for it, with `contents` what stands in it, and with `parts` its own parts whoever made them. |
 | `letDrydockKeep(owner, job, key)` | hands a part or surface changed or deleted by hand back to Drydock, which makes it again. |
 | `setRoomEdge(room, edge, open)` | leaves an edge of a room open on purpose, or has Drydock hold people there again. |
@@ -1596,7 +1599,7 @@ The core has these 37 and the app's own code never names them. Those marked with
 | moves.rs | Rooms moved, resized, split and merged. |
 | open_ends.rs | Hallways that open into what they meet: no door, wall or frame between. |
 | openings.rs | Holes in walls, and what goes through them: any outline, at any place and angle. |
-| outer.rs | What goes through the hull stays with it: a window or an opening to the outside, with the shaft lofted to the skin and the glass in it. |
+| outer.rs | What goes through the hull stays with it: a window, an opening, a door or an entrance to the outside, with the shaft lofted to the skin and the glass or the door in it. |
 | part_places.rs | Where each part is, for the names the app shows it by ("Hull, port, aft", "Door, Corridor"): the room it stands in or joins, and its place on the ship. |
 | passage.rs | The way through an opening: the void that joins two walked spaces, the hull void outside, and the crew's path, for a door of any outline facing any way. |
 | path_plan.rs | The fewest joints and legs that serve one room: |
@@ -1608,7 +1611,7 @@ The core has these 37 and the app's own code never names them. Those marked with
 | raise.rs | Outlines with floors and ceilings raised once into closed shells. shape.rs calls it for walked spaces, surfaces.rs for what is seen, edges.rs for the sides. |
 | read.rs | Ships made elsewhere: rooms read from their walked spaces, which are what the game itself counts as rooms, never guessed from walls. |
 | rename.rs | The game's name of a room follows the name the user gives it. |
-| rim.rs | The rim of an opening to space without a door: what keeps people from stepping off it, and lets a ship in. |
+| rim.rs | The rim of an opening to space without a door: open, or on request with a barrier that keeps people from stepping off it and lets a ship in. |
 | room_cost.rs | What each room costs of the ship's memory and drawing, by the game's own count of a part (checks/memory.rs). |
 | room_hull.rs | How a room meets closed Hull parts (`atHull`: |
 | room_light.rs | Bake room light: glow on the corners of a room's faces, which the game adds to its light (H_SunLight.glsl has the light, Sc.v.glsl the glow: render/lighting.rs `lit_channel`). |
@@ -1627,7 +1630,7 @@ The core has these 37 and the app's own code never names them. Those marked with
 | steps.rs | Ladders, stairs and slopes between two floors, of two rooms or of one. |
 | surfaces.rs | A room's plain floor, walls and ceiling: one Room part for them all, each surface known by its key, so one wall painted or pushed out by hand leaves the others Drydock's. |
 | theirs.rs | Doors of a ship that was made without Drydock, kept track of with the rooms they join (read.rs `adopt_joints`). |
-| trim.rs | Where people can be in a room that is trimmed to the hull (room_hull.rs `RoomHull::Trim`): its walked space cut to the hull parts it crosses, each moved in by the step the game stops people at, as filled.rs moves one in. |
+| trim.rs | Where people can be in a room that is trimmed to the hull (room_hull.rs `RoomHull::Trim`): its walked space cut to the hull parts it crosses, each moved in by how far people stay from a hull (costs.rs `hull_inset_ft`, or the room's own number). |
 | twins.rs | Twins: two rooms across the ship's middle that follow each other, whoever changes one of them and by whatever edit. |
 | uses.rs | What a room does for the game: stations, seats, berths, pads, bays. |
 | void_rules.rs | What is wrong with a walked space, a hull void or a barrier while the user shapes it by hand. |

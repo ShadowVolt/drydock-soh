@@ -70,7 +70,7 @@ fn faults(s: &State, name: &str) -> Vec<String> {
 }
 
 /// The box round all walked parts of one area.
-fn bounds(s: &State, name: &str, area: usize) -> Bounds {
+fn area_box(s: &State, name: &str, area: usize) -> Bounds {
     let all = walked(s, name).into_iter().filter(|x| x.0 == area).filter_map(|x| part_bounds(s.design().parts.held(x.1)?));
     crate::interior::extent::joined(all).unwrap()
 }
@@ -103,7 +103,7 @@ fn one_space_at_every_place() {
                         assert_eq!(there(&s, "Hall", p), [area], "{what}: {place}, {p:?}");
                     }
                     // Its own space ends at its own floor, and reaches no farther than its neighbor needs to take over.
-                    let b = bounds(&s, "Hall", platform);
+                    let b = area_box(&s, "Hall", platform);
                     assert!((b.min[2] - floor).abs() < 1e-6 && b.max[0] < PLATFORM / 2.0 + reach, "{what}: from {:?} to {:?}", b.min, b.max);
                     // Where one goes on into the other both hold.
                     assert_eq!(there(&s, "Hall", [PLATFORM / 2.0 + 0.03, y, floor + 3.0]).len(), 2, "{what}: on its edge");
@@ -129,10 +129,10 @@ fn a_low_step_between_two_areas_is_walked_and_a_ledge_is_its_own() {
     let step = areas(&two(1.5), "Hall", "light", true, r#"["p2"]"#);
     is_sound("a step between two lights", &step);
     assert_eq!(said(&step, "walked-short"), Vec::<String>::new());
-    assert!(bounds(&step, "Hall", 1).min[2].abs() < 1e-6, "on the lower floor too, where both hold");
+    assert!(area_box(&step, "Hall", 1).min[2].abs() < 1e-6, "on the lower floor too, where both hold");
     let ledge = areas(&two(6.0), "Hall", "gravity", false, r#"["p2"]"#);
     assert_eq!(faults(&ledge, "Hall"), Vec::<String>::new());
-    assert!((bounds(&ledge, "Hall", 1).min[2] - 6.0).abs() < 1e-6);
+    assert!((area_box(&ledge, "Hall", 1).min[2] - 6.0).abs() < 1e-6);
     assert_eq!([[-5.0, 0.0, 3.0], [-0.03, 0.0, 3.0], [5.0, 0.0, 9.0]].map(|p| there(&ledge, "Hall", p)), [vec![0], vec![0], vec![1]]);
 }
 
@@ -212,7 +212,7 @@ fn a_platform_room_from_before_is_named_and_mended() {
 fn staged(by: f64, walls: &str) -> State {
     let stage = format!(r#"{{"op":"makeRoom","args":[{{"starter":"box","size":[8,10,6],"frame":{}}},{{"name":"Stage","surfaces":{{"floor":"none","walls":"{walls}","ceiling":"none"}}}}]}}"#, at(0.0, 0.0, 1.0));
     let s = made(&[hull("[-40,-40,-10]", "[40,40,50]"), room("Hall", &at(0.0, 0.0, 0.0), &[rect("p1", [-15.0, -15.0, 15.0, 15.0], 0.0, 12.0)]), stage, r#"{"op":"keepInside","args":["@Stage","@Hall"]}"#.to_owned()]);
-    let [round, inner] = ["Hall", "Stage"].map(|name| bounds(&s, name, 0));
+    let [round, inner] = ["Hall", "Stage"].map(|name| area_box(&s, name, 0));
     let mut b = MeshBuilder::new(0, 0);
     for m in [block(round.min, round.max), reverse_facing(&block(inner.min.map(|x| x - by), inner.max.map(|x| x + by)))] {
         b.copy_faces(&m, 0..m.faces());
