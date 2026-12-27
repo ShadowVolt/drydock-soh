@@ -940,13 +940,7 @@ pub fn remade<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed
     if let Some(NetHome::Room(room)) = net_home(before, part) {
         return remade_room(before, &room, old, x);
     }
-    let stored = drawing_of(before.companion(), part).and_then(|x| x.body());
-    // Ids that were given on the way and not used say nothing.
-    if stored.as_ref() == Some(old) && x.to.steps == old.steps && (BodyDrawing { next: old.next, ..x.to.clone() }) == *old {
-        let named = names(part, x.notes);
-        return Ok(Made::new(before.design().clone(), ChangeEvent::nothing().with_notes(named)));
-    }
-    again(before, part, old, x, false, None)
+    remade_part(before, part, old, x, None)
 }
 
 /// `remade`, where Claude is told again what the cut of step `step` does.
@@ -954,7 +948,17 @@ pub fn remade_telling<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x:
     if matches!(net_home(before, part), Some(NetHome::Room(_))) {
         return remade(before, part, old, x);
     }
-    again(before, part, old, x, false, Some(step))
+    remade_part(before, part, old, x, Some(step))
+}
+
+fn remade_part<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, tell: Option<u32>) -> Result<Made<'a>, SohError> {
+    let stored = drawing_of(before.companion(), part).and_then(|x| x.body());
+    // Ids that were given on the way and not used say nothing.
+    if stored.as_ref() == Some(old) && x.to.steps == old.steps && (BodyDrawing { next: old.next, ..x.to.clone() }) == *old {
+        let named = names(part, x.notes);
+        return Ok(Made::new(before.design().clone(), ChangeEvent::nothing().with_notes(named)));
+    }
+    again(before, part, old, x, false, tell)
 }
 
 /// Notes of a tool with the part they are of.
