@@ -52,8 +52,9 @@ describe("a new form's handles", () => {
     expect(loftHandleAt(two, front10, at([0, 10, 4]))).toEqual({ kind: 'top', index: 1, sign: 1 });
     expect(loftHandleAt(two, front10, at([0, 10, 0]))).toEqual({ kind: 'top', index: 1, sign: -1 });
     expect(loftHandleAt(two, front10, at([0, 0, 1]))).toEqual({ kind: 'centre', index: 0, sign: 1 });
-    // on the first ring, away from its dots
-    expect(loftHandleAt(two, front10, at(ringWorld(two, 0)[2]!))).toEqual({ kind: 'ring', index: 0, sign: 1 });
+    // On the first ring, up to starboard, away from every dot. The ring begins at the bottom, and its place 2 lies under a side dot of the second one, which goes first.
+    expect(loftHandleAt(two, front10, at(ringWorld(two, 0)[2]!))).toEqual({ kind: 'side', index: 1, sign: -1 });
+    expect(loftHandleAt(two, front10, at(ringWorld(two, 0)[6]!))).toEqual({ kind: 'ring', index: 0, sign: 1 });
     expect(loftHandleAt(two, front10, [5, 5])).toBeNull();
   });
 
