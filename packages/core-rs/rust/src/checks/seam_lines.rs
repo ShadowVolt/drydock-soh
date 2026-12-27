@@ -2,7 +2,8 @@
 //! Four faults of a part's surface that show in the light and in nothing else, for the shape notes (diagnostics_shape.rs, which has their words):
 //!
 //! - **`ragged-seam`:** the points of a crisp line go to and fro about it in teeth of about one size, as where a cut runs through sides that aren't flat.
-//!   A polygon, a curve and a zigzag that was drawn aren't.
+//!   A polygon, a curve and a zigzag that was drawn aren't, nor is a polygon with more points on its sides, as where a cutter's round corner runs over the
+//!   faces of a hull.
 //! - **`thin-wedges`:** long narrow triangles side by side, with a jump in the light over both of their long sides, which show as a fan of streaks. A strip
 //!   of four-sided faces isn't, and neither is the tip of a cone.
 //! - **`flat-bands`:** rows of edges at which the surface bends a little and is lit flat, so that a round wall shows in bands.
@@ -373,7 +374,8 @@ fn teeth(line: &[Point]) -> Vec<(Range<usize>, f64)> {
         let mut from = 1;
         for i in 1..n {
             // Half the tooth that would do for the middle one: a smaller one ends the run. The line's last point always does.
-            let tooth = i + 1 < n && stands[i].abs() >= TOOTH * distance(&line[i - 1].at, &line[i + 1].at) / 4.0;
+            // So does a point on the straight line between its neighbors: about a curve it is on a polygon's side, and the points beside it are the corners.
+            let tooth = i + 1 < n && js_min(stands[i].abs(), off[i].abs()) >= TOOTH * distance(&line[i - 1].at, &line[i + 1].at) / 4.0;
             if tooth && (i == from || (stands[i] > 0.0) != (stands[i - 1] > 0.0)) {
                 continue;
             }
@@ -637,8 +639,8 @@ mod tests {
     fn teeth_are_told_and_a_polygon_a_curve_and_a_drawn_zigzag_are_not() {
         // Twelve points, of which the first and the last have no neighbor on one side.
         assert_eq!(figures(&told(&straight(12, |i| to_and_fro(i, 0.05))).ragged), Some((10.0, 18.0, 10.0)));
-        let curved = told(&about(14, 11.46, |i| 5.0 + to_and_fro(i, 0.05))).ragged;
-        assert_eq!(figures(&curved).map(|f| (f.0, f.2)), Some((10.0, 10.0)));
+        let curved = told(&about(14, 11.46, |i| 5.0 + to_and_fro(i, 0.03))).ragged;
+        assert_eq!(figures(&curved).map(|f| (f.0, f.2)), Some((10.0, 6.0)));
 
         assert!(quiet(&straight(12, |_| 0.0)), "a straight line");
         assert!(quiet(&straight(6, |i| to_and_fro(i, 0.05))), "four teeth");
@@ -647,6 +649,8 @@ mod tests {
         assert!(quiet(&straight(40, |i| 3.0 * sin(i as f64 / 6.0))), "a wave");
         assert!(quiet(&about(25, 15.0, |_| 6.0)), "a circle of 24 points");
         assert!(quiet(&about(9, 45.0, |_| 6.0)), "an octagon");
+        // Every other point is in the middle of a side: the corners stand off by 0.6 ft, the others not at all.
+        assert!(quiet(&about(17, 11.25, |i| if i % 2 == 0 { 16.0 } else { 16.0 * cos(PI / 16.0) })), "a round corner in eight pieces that crosses an edge on each");
     }
 
     /// Six wedges, 20 ft long and 0.4 ft wide, that meet in a point of a flat field, each lit its own way there.
