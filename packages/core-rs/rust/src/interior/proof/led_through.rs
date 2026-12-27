@@ -2,10 +2,11 @@
 //! A room from a hull part into which another hull part reaches: people are stopped at that part, but not where a joint, a hallway, a platform or steps lead through it (solids.rs
 //! `led_through`), and no edge of the room is held where a way goes on (edges.rs). Walked by the game's own step rule, and again after what the ways go by was changed.
 
+use super::bytes;
 use super::far_doors::{orders, stopped};
-use super::kit::{at, door, edit_on, gaps, made, room, rooms, ship};
+use super::kit::{at, door, edit_on, gaps, links, made, room, rooms, ship};
 use super::platforms::walk::Walks;
-use crate::companion::OwnedJob;
+use crate::companion::{LinkEnd, OwnedJob};
 use crate::geometry::state::flight_state;
 use crate::model::change::Who;
 use crate::model::document::DesignDocument;
@@ -92,6 +93,52 @@ fn a_hallway_and_a_platform_through_a_hull_part() {
     go(&mut d, r#"{"op":"removeRoom","args":["$Stage"]}"#);
     go(&mut d, r#"{"op":"removeRoom","args":["$Hallway"]}"#);
     assert_eq!(held(d.state()).0, ["2.0", "3.0"]);
+}
+
+/// A hallway out of the cabin with a platform at its mouth, through a second hull part or in the open.
+fn with_a_stage(more: &[[Vec3; 2]]) -> DesignDocument {
+    let mut d = cabin(more);
+    go(&mut d, r#"{"op":"addCorridor","args":[{"run":{"start":[-30,0,-5],"legs":[{"id":"l1","to":[-90,0,-5]}],"closed":false,"width":8,"height":10},"name":"Hallway"}]}"#);
+    go(&mut d, &platform("Stage", [32.0, 8.0, 5.0], [-14.0, 0.0, -5.0], r##","joint":"#0""##));
+    d
+}
+
+/// What the only joint opens into beside the hallway, None where it is apart, and whether the lowest and the highest body walk through it and back, whatever the order of the parts.
+fn led(s: &State) -> (Option<String>, bool) {
+    let l = links(s)[0].clone();
+    let into = l.ends.iter().filter_map(|x| if let LinkEnd::Room { room, .. } = x { Some(rooms(s).rooms.get(room)?.name.to_string()) } else { None }).find(|n| n != "Hallway");
+    let ships = orders(s.design());
+    let walks = [2.95_f64, 3.15].into_iter().all(|h| {
+        let [a, b] = [[-38.0, 0.3, -5.0 + h], [-18.0, 0.3, -5.0 + h]];
+        ships.iter().all(|d| stopped(d, &a, &b, 0.02, flight_state()).is_none() && stopped(d, &b, &a, 0.02, flight_state()).is_none())
+    });
+    (into.filter(|_| l.gap.is_none()), walks)
+}
+
+/// The cabin's part goes up or down with the platform in it, and the hallway stays: it can be walked, or it is apart and that is said. So it is when the platform goes by itself.
+#[test]
+fn a_mouth_whose_platform_goes_up_or_down() {
+    let into = |x: &str| Some(x.to_owned());
+    let whole = [(-3.3, into("Cabin")), (-2.0, into("Cabin")), (-1.0, into("Stage")), (1.0, into("Stage")), (2.0, None), (3.3, None), (5.0, into("Cabin"))];
+    for more in [vec![MAIN], vec![]] {
+        for alone in [false, true] {
+            let mut d = with_a_stage(&more);
+            assert_eq!(led(d.state()), (into("Stage"), true));
+            let start = bytes(d.state()).unwrap();
+            for (up, wanted) in &whole {
+                let what = format!("{} hull parts, up by {up}, the platform alone: {alone}", more.len() + 1);
+                let step = |z: f64| if alone { format!(r#"{{"op":"moveRooms","args":[["$Stage"],{:?}]}}"#, at([0.0, 0.0, z])) } else { format!(r#"{{"op":"transformParts","args":[[1],{:?}]}}"#, at([0.0, 0.0, z])) };
+                let e = edit_on(d.state(), &step(*up));
+                let told = d.apply(&Command::one(e), Who(0), &mut Cx::default()).unwrap_or_else(|why| panic!("{what}: {}", why.message)).event.notes.clone();
+                assert_eq!(led(d.state()), (wanted.clone(), wanted.is_some()), "{what}: {told:?}");
+                assert_eq!(told.iter().any(|t| t.contains("came apart")), wanted.is_none(), "{what}: {told:?}");
+                // Moved back it is as it was, and undone the ship is.
+                go(&mut d, &step(-up));
+                assert_eq!(led(d.state()), (into("Stage"), true), "{what}, and back");
+                assert!(d.undo().is_some() && d.undo().is_some() && bytes(d.state()).unwrap() == start, "{what}: undone, it is another ship");
+            }
+        }
+    }
 }
 
 /// The room's space over a platform's gravity ends in the wall with the mouth, and its lowest line there is no edge to hold anybody at.

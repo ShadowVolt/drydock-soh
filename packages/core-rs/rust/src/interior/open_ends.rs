@@ -11,23 +11,35 @@ use super::extent::{grown, holds, is_filled, refuse, room_bounds};
 use super::follow::end_of;
 use super::given::{Outline, RoomRef};
 use super::contents::is_joint;
-use super::links::{add_open, end_on, heal_cuts, joint_of, parts_from, room_name, JointKind, LinkSpec, Side};
+use super::links::{add_open, end_on, heal_cuts, joint_of, parts_from, room_name, walked_parts, JointKind, LinkSpec, Side};
 use super::openings::{box2, on_wall, size_of, straight_corners, upright, wall_under, OnWall, Opening};
-use super::platforms::{host_of, platform_of};
+use super::platforms::{host_of, platform_of, platforms_in};
+use super::players::middle_ft;
 use super::runs::RunEnd;
 use super::shape::{pieces_of, MIDDLE_FT};
+use super::solids::clipped;
 use super::work::Work;
 use crate::build::hull::kernel::inside2;
 use crate::build::path_frames::col;
+use crate::build::room_owned::WantedPart;
+use crate::build::rooms::list_mesh;
 use crate::companion::room_look::with_key;
 use crate::companion::rooms::link_frame;
 use crate::companion::{Gap, GapReason, Leg, LinkEnd, RoomLink, RoomLinkKind, RoomRecord, RoomsEntry, Run, Space, Text};
 use crate::format::errors::SohError;
+use crate::format::part_types::ROOM_VOID;
 use crate::format::parts::PartId;
 use crate::format::units::FEET_PER_METER;
+use crate::geometry::movement::path_blocker_in;
+use crate::geometry::obstruction::obstruction_model;
+use crate::geometry::rays::find_nearest_face;
+use crate::geometry::state::flight_state;
+use crate::geometry::voids::is_inside_stored_faces;
 use crate::js::jsmath::{atan, cos, hypot2, sin, tan};
+use crate::mesh::Mesh;
 use crate::model::mat4::{apply_point, identity, invert_affine, multiply, Mat4};
-use crate::vec3::{area_twice, lerp, Vec2, Vec3};
+use crate::model::transform::transform_faces;
+use crate::vec3::{add_scaled, area_twice, distance, lerp, Vec2, Vec3};
 use crate::wire::Value;
 use std::sync::Arc;
 
@@ -125,6 +137,74 @@ fn out_of_reach(r: &RoomRecord, open: &[Vec2], end: &[Vec2]) -> Option<GapReason
     } else {
         (b[1] <= middle).then_some(GapReason::TooShort)
     }
+}
+
+/// Whether whoever walks in a hallway is stopped before they are in the room in a hull part that it opens into, or whoever comes from there before they are in the hallway. In none of the spaces people walk
+/// in the game stops them at any hull part they are in, the room's own or another one that the hallway leads through (geometry/movement.rs): so it is where a platform's slab lies before the mouth at the height
+/// of their middle. A floor that goes up on the way takes them up. Barriers aren't asked, since those go by what is joined. `way`: the parts the connection wants, in its frame `at`; one that came apart has none
+/// in the ship. `up` is the room's.
+pub(super) fn stopped_between(w: &Work, l: &RoomLink, at: &Mat4, up: &Vec3, way: &[WantedPart]) -> Result<bool, SohError> {
+    /// How high somebody's middle is over the floor, in the lowest and the highest body of the usual size; the ship's largest player is asked for too.
+    const MIDDLES_FT: [f64; 2] = [2.95, 3.15];
+    const STEP_FT: f64 = 0.02;
+    const MOST_FT: f64 = 30.0;
+    /// So far into a space somebody has to get: a sliver of the room may lie before a slab.
+    const INTO_FT: f64 = 0.5;
+    let e = w.rooms();
+    let [a, b] = &l.ends[..] else { return Ok(false) };
+    for (mine, other, into) in [(b, a, 1.0), (a, b, -1.0)] {
+        let (Some((run, frame, end)), LinkEnd::Room { room: hallway, .. }, LinkEnd::Room { room, .. }) = (run_end(&e, mine)?, mine, other) else { continue };
+        let host = host_of(&e, room).unwrap_or_else(|| room.clone());
+        let (Some(end), true) = (whole_end(&run, &frame, end, at)?, e.rooms.get(&host).is_some_and(|r| is_filled(r))) else { continue };
+        let walked = |k: &Text| -> Vec<Arc<Mesh>> { e.rooms.get(k).into_iter().flat_map(|r| walked_parts(w.design(), r)).filter_map(|p| list_mesh(&p).cloned()).collect() };
+        // From the mouth one comes into the room itself or onto a platform in it.
+        let there: Vec<Arc<Mesh>> = std::iter::once(&host).chain(&platforms_in(&e, &host)).flat_map(walked).collect();
+        let here = walked(hallway);
+        let way = way.iter().filter(|x| x.ty == ROOM_VOID).filter_map(|x| x.faces.as_ref()).map(|m| transform_faces(m, at)).collect::<Result<Vec<_>, _>>()?;
+        let all: Vec<&Arc<Mesh>> = way.iter().chain(&there).chain(&here).collect();
+        let model = obstruction_model(w.design(), flight_state())?;
+        let down = up.map(|x| -x);
+        // How far the floor is under a place, through each space that goes on into another. None in no space.
+        let over_floor = |p: &Vec3| -> Option<f64> {
+            let mut q = *p;
+            for _ in 0..all.len() {
+                let Some(floor) = all.iter().find(|m| is_inside_stored_faces(m, &q)).and_then(|m| find_nearest_face(m, &q, &down)) else { break };
+                q = add_scaled(&floor.loc, up, -0.01);
+            }
+            (q != *p).then(|| distance(p, &q))
+        };
+        let gets = |from: Vec3, h: f64, k: f64, to: &[Arc<Mesh>]| -> Result<bool, SohError> {
+            let (ahead, mut p, mut far) = (col(at, 2), from, 0.0);
+            for _ in 0..(MOST_FT / STEP_FT) as usize {
+                let next = add_scaled(&p, &ahead, k * STEP_FT);
+                if !way.iter().any(|m| is_inside_stored_faces(m, &next)) && path_blocker_in(&model, &p, &next, flight_state(), &|x| Ok(!x.barrier))?.is_some() {
+                    return Ok(false);
+                }
+                p = add_scaled(&next, up, over_floor(&next).map_or(0.0, |x| (h - x).max(0.0)));
+                if far > 0.0 || to.iter().any(|m| is_inside_stored_faces(m, &p)) {
+                    far += STEP_FT;
+                }
+                if far > INTO_FT {
+                    break;
+                }
+            }
+            Ok(true)
+        };
+        let ([lo, hi], [from, to]) = (box2(&end), box2(&Opening { at: identity(), outline: l.outline.clone() }.straight()));
+        let [low, high] = MIDDLES_FT;
+        for h in [low, high, middle_ft(w.companion())].map(|h| h.min((hi[1] - lo[1]) / 2.0)) {
+            let mut free = false;
+            for k in [0.5, 0.25, 0.75, 0.1, 0.9] {
+                let p = apply_point(at, &[from[0] + k * (to[0] - from[0]), lo[1] + h, 0.0]);
+                free = free || gets(p, h, into, &there)? && gets(p, h, -into, &here)?;
+            }
+            if !free {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
+    Ok(false)
 }
 
 /// Whether two outlines have the same corners within `by` feet, wherever each begins.
@@ -249,15 +329,25 @@ pub(super) fn walled_by(w: &Work, l: &RoomLink, end: usize) -> Result<Option<Arc
     Ok(w.rooms().rooms.get(key.as_ref().unwrap_or(room)).cloned())
 }
 
-/// Whether the opening at one end of a joint, there in the ship, lies on a platform's edge: at its floor, and all of it, or whoever comes through would walk past the platform.
+/// Whether the opening at one end of a joint, there in the ship, lies on a platform's edge: at its floor, and all of it that is over the floor, or whoever comes through would walk past the platform.
+/// The opening's own foot counts, and not its place: that stays with the wall when a hull part goes up or down, while the opening stays with the hallway.
 fn opens_onto(w: &Work, l: &RoomLink, platform: &Text, end: usize, at: &Mat4) -> Result<bool, SohError> {
     let r = w.room(platform)?;
     let floor = pieces_of(&r.seen).first().map_or(0.0, |p| p.floor.z);
-    if (apply_point(&invert_affine(&r.frame)?, &col(at, 3))[2] - floor).abs() > AT_FLOOR_FT {
+    let there = Opening { at: multiply(&invert_affine(&r.frame)?, at), outline: l.outline.clone() };
+    let foot = there.straight().iter().map(|p| apply_point(&there.at, &[p[0], p[1], 0.0])[2]).fold(f64::INFINITY, f64::min);
+    if (foot - floor).abs() > AT_FLOOR_FT {
         return Ok(false);
     }
     let Some(o) = lies_on(w, &r, l, end, at)? else { return Ok(false) };
-    Ok(wall_under(w, &r, &o)?.is_ok())
+    if foot > floor - SAME_FT {
+        return Ok(wall_under(w, &r, &o)?.is_ok());
+    }
+    // It begins a little under the floor, and one steps up onto the platform.
+    let line: Vec<Vec3> = o.straight().iter().map(|p| apply_point(&o.at, &[p[0], p[1], 0.0])).collect();
+    let back = invert_affine(&o.at)?;
+    let over: Vec<Vec2> = clipped(&line, 2, floor, true).iter().map(|p| apply_point(&back, p)).map(|p| [p[0], p[1]]).collect();
+    Ok(over.len() > 2 && wall_under(w, &r, &Opening { at: o.at, outline: straight_corners(&over) })?.is_ok())
 }
 
 /// Puts an end of a joint on another room, where it is in the ship. Its parts stay as they are.

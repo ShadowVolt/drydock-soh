@@ -15,6 +15,7 @@ use super::follow::{beside, wall_notes};
 use super::keep::made_of;
 use super::links::{change_made, rooms_of};
 use super::make::{down_is_straight, is_lining_painted, relined, remake, Remake};
+use super::platforms::host_of;
 use super::twins::take;
 use super::work::{rooms_locked, Work};
 use crate::build::hull::kernel::signed_volume;
@@ -245,7 +246,9 @@ impl Op for KeepToPart {
         let mut rooms = vec![self.room.clone()];
         beside(&start, &w.rooms(), &w.design().clone(), &mut rooms);
         remake(&mut w, &Remake { quiet: rooms.clone(), rooms, links, ..Remake::default() })?;
-        let own: Vec<Text> = start.links.iter().filter(|(_, l)| rooms_of(l).contains(&self.room)).map(|x| x.0.clone()).collect();
+        // What opens onto a platform is in the walls of its room.
+        let here = |k: &Text| *k == self.room || host_of(&start, k).as_ref() == Some(&self.room);
+        let own: Vec<Text> = start.links.iter().filter(|(_, l)| rooms_of(l).iter().any(here)).map(|x| x.0.clone()).collect();
         wall_notes(&mut w, &own, &start)?;
         Ok(w.finish(before))
     }

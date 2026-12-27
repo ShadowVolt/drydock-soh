@@ -13,7 +13,7 @@ use super::contents::{is_joint, own_parts, reference_point, room_contents, RoomS
 use super::cuts::lay_mirrored;
 use super::extent::{grown, holds, is_filled, room_bounds, space_corners, turned, walked_space};
 use super::lifts::follow_stops;
-use super::links::{gap_words, refresh_gap, settle_shut};
+use super::links::{gap_words, refresh_gap, rooms_of, settle_shut};
 use super::make::Remake;
 use super::open_ends::{lies_on, walls_round};
 use super::platforms::{host_of, platform_of};
@@ -737,6 +737,16 @@ fn between(e: &RoomsEntry, l: &RoomLink) -> String {
     l.ends.iter().map(name).collect::<Vec<_>>().join(" and ")
 }
 
+/// Makes again what a move changed. The hallways of these rooms that nobody gets through any more after it come apart, and a sentence says so.
+pub(super) fn remake_and_tell(w: &mut Work, what: &Remake) -> Result<(), SohError> {
+    let settled = w.rooms();
+    super::make::remake(w, what)?;
+    let links: Vec<Text> = settled.links.iter().filter(|(k, l)| what.links.contains(k) || rooms_of(l).iter().any(|r| what.rooms.contains(r))).map(|x| x.0.clone()).collect();
+    settle_shut(w, &links)?;
+    gap_notes(w, &links, &settled);
+    Ok(())
+}
+
 /// A sentence for each new gap. Draft for the owner's text pass.
 fn gap_notes(w: &mut Work, links: &[Text], before: &RoomsEntry) {
     let e = w.rooms();
@@ -852,10 +862,7 @@ fn rooms_go_along(w: &mut Work, start: &State, moved: &mut HashSet<PartId>, m: &
     if rigid {
         // Quiet: a step in Model isn't refused for what is in the way of a platform.
         what.quiet.extend(with_hulls);
-        let settled = w.rooms();
-        super::make::remake(w, &what)?;
-        settle_shut(w, &what.links)?;
-        gap_notes(w, &what.links, &settled);
+        remake_and_tell(w, &what)?;
         return Ok((true, what.rooms));
     }
     for k in &inside {
