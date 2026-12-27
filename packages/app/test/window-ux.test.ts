@@ -5,6 +5,7 @@
 import * as api from '@drydock-soh/core/api';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ContentsPanel } from '../src/renderer/interior/contents-panel';
+import { cutterEdgesOf } from '../src/renderer/interior/canopy-marks';
 import type { InteriorDeps } from '../src/renderer/interior/deps';
 import { entranceBuilds } from '../src/renderer/interior/entrance-tool';
 import { LinkTool, windowFrom, windowNow } from '../src/renderer/interior/link-tool';
@@ -351,13 +352,28 @@ describe('ThingCard Make Window button, Window Card, and ContentsPanel hiding', 
     root.querySelector('[data-action="editWindowShape"]')!.click();
     expect(r.editToggle).toHaveBeenCalledTimes(1);
 
-    // Opacity slider reads 25% and commits 60% via setFaceAttributes.
+    // Opacity slider reads 25% and commits 60% via setCanopyWindow.
     const opacityInput = root.querySelector('[data-field="windowOpacity"]')!;
     expect(opacityInput.value).toBe('25');
     opacityInput.value = '60';
     opacityInput.fire('change');
     await r.wait(3);
+    expect(r.host.undoLabel).toBe(TEXT.interior.windowCard.label.opacity);
     expect(api.faceAttributes(api.facesOf(r.host.design, canopyBox)[0]!).opacity).toBeCloseTo(0.6, 2);
+
+    // Style dropdown switches between Flush cutout and Raised canopy via setCanopyWindow.
+    const styleSelect = root.querySelector('[data-field="windowStyle"]')!;
+    expect(styleSelect.parentElement!.hidden).toBe(false);
+    expect(styleSelect.value).toBe('flush');
+    styleSelect.value = 'canopy';
+    styleSelect.fire('change');
+    await r.wait(4);
+    expect(r.host.undoLabel).toBe(TEXT.interior.windowCard.label.style);
+    const cutsCanopy = r.host.companion.rooms?.extra?.canopyCuts as readonly { window: number; style?: string }[] | undefined;
+    expect(cutsCanopy?.find((c) => c.window === canopyBox)?.style).toBe('canopy');
+
+    // cutterEdgesOf returns the tracked window's cutter wireframe edges.
+    expect(cutterEdgesOf(r.host.design, r.host.companion, canopyBox).length).toBeGreaterThan(0);
 
     // Room dropdown updates header.group to Port cabin via setCanopyWindow and preserves canopyCuts!
     const roomSelect = root.querySelector('[data-field="windowRoom"]')!;
@@ -453,6 +469,44 @@ describe('ThingCard Make Window button, Window Card, and ContentsPanel hiding', 
       label: TEXT.interior.windowCard.label.room,
       edits: [api.setCanopyWindow(winId, { room: portRoom })],
     });
+  });
+
+  it('opens Loft when Edit Shape is clicked on a Loft Window', async () => {
+    const r = await openRig();
+    const shape: api.FormDrawing = {
+      kind: 'form',
+      axis: 'y',
+      frame: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      corners: ['c1', 'c2', 'c3', 'c4'],
+      half: false,
+      smooth: false,
+      ends: 'both',
+      holes: [],
+      steps: [],
+      sections: [
+        { id: 's1', at: -2, radii: [0, 0, 0, 0], places: [[-2, -2, 8], [2, -2, 8], [2, -2, 14], [-2, -2, 14]] },
+        { id: 's2', at: 2, radii: [0, 0, 0, 0], places: [[-2, 2, 8], [2, 2, 8], [2, 2, 14], [-2, 2, 14]] },
+      ],
+    };
+    const before = new Set(partRows(r.host.design).map((p) => p.id));
+    await r.host.edit('add loft window', [api.addForm(shape, { type: 'Window' })]);
+    await r.wait(2);
+    const loftWinId = partRows(r.host.design).find((p) => !before.has(p.id))!.id;
+
+    const card = r.put(new ThingCard(r.d));
+    disposables.push(card);
+    const root = card.element as unknown as FakeEl;
+
+    openForm.mockClear();
+    r.editToggle.mockClear();
+    r.ctx.selection.ids = [loftWinId];
+    await r.wait(2);
+
+    const editBtn = root.querySelector('[data-action="editWindowShape"]')!;
+    expect(editBtn.title).toBe(TEXT.interior.windowCard.editLoftTip);
+    editBtn.click();
+    expect(openForm).toHaveBeenCalledTimes(1);
+    expect(r.editToggle).not.toHaveBeenCalled();
   });
 });
 

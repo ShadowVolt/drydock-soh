@@ -12,14 +12,16 @@ use super::room_hull::{
 use super::surfaces::{cut_flat, Flat, Surfaces};
 use super::winding::Winding;
 use super::work::Work;
-use crate::build::hull::boolean::{boolean_joined, BooleanMode, BooleanOptions, BooleanOptionsNewFaces};
-use crate::build::hull::kernel::signed_volume;
+use crate::build::hull::boolean::{boolean_joined, BooleanMode, BooleanOptions, BooleanOptionsNewFaces, BooleanResult};
+use crate::build::hull::kernel::{signed_volume, TriGrid};
+use crate::build::hull::rings::form_mesh;
 use crate::build::hull::slice::json_text;
 use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
-use crate::given::TypeOrName;
+use crate::given::{TypeOrName, Which};
 use crate::build::rooms::{group_text, list_mesh};
-use crate::build::shapes::reverse_facing;
+use crate::build::shapes::{faces_from_polygons, reverse_facing};
 use crate::build::windows::WINDOW_OPACITY;
+use crate::companion::drawings::{drawing_of, Drawing};
 use crate::companion::room_look::with_key;
 use crate::companion::{Extra, RoomRecord, RoomsEntry, Space, Text, Walked};
 use crate::format::design::Design;
@@ -28,24 +30,28 @@ use crate::format::geometry::{decode_face_attr, encode_face_attr, FaceAttr};
 use crate::format::part_types::{HULL, MESH, ROOM, ROOM_VOID, WINDOW};
 use crate::format::parts::PartId;
 use crate::geometry::normals::Welder;
-use crate::geometry::rasterise::{mesh_tris, part_faces, tri_collapsed};
+use crate::geometry::rasterise::{mesh_tris, part_faces, tri_collapsed, tri_normal};
 use crate::geometry::voids::open_edges;
 use crate::js::json::Map;
-use crate::mesh::{Columns, Mesh};
+use crate::mesh::{Columns, Mesh, MeshBuilder};
 use crate::model::args::{is_int, FromValue};
 use crate::model::change::ChangeEvent;
 use crate::model::commands::{replace_parts, AttrPatch};
 use crate::model::edit::{Cx, Made, Op, State};
-use crate::model::mat4::invert_affine;
+use crate::model::mat4::{apply_point, invert_affine, Mat4};
 use crate::model::names::check_options;
 use crate::model::transform::transform_faces;
 use crate::planned::Makers;
-use crate::vec3::{box_of, distance, dot, lerp, sub, Bounds, Vec2, Vec3};
+use crate::vec3::{add, box_of, cross, distance, dot, length, lerp, sub, unit_div_over, Bounds, Vec2, Vec3};
 use crate::wire::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 const CANOPY_CUTS_KEY: &str = "canopyCuts";
+/// Thickness offset (ft) for the inner sheet of projected two-sided window glass (matches `interior/outer.rs`).
+const GLASS_THICK_FT: f64 = 0.02;
+/// Proximity tolerance (ft) when matching faces back to a base surface across sequential booleans.
+const SURFACE_MATCH_FT: f64 = 2e-3;
 
 /// Adds the edits this file brings.
 pub fn register(makers: &mut Makers) {
@@ -65,6 +71,33 @@ fn refuse(message: &str) -> SohError {
     SohError::new(message)
 }
 
+/// How a 3D canopy window's glass relates to the cutter volume and intersecting hulls.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum CanopyStyle {
+    /// Cutter acts as a boolean negative; rendered glass is the cut-out hull skin (`Hull ∩ Cutter`).
+    #[default]
+    Flush,
+    /// Cutter exterior is the rendered glass dome (`Cutter \ Hull`, or the full shell outside all hulls).
+    Canopy,
+}
+
+impl CanopyStyle {
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s {
+            "flush" => Some(Self::Flush),
+            "canopy" => Some(Self::Canopy),
+            _ => None,
+        }
+    }
+
+    pub fn as_name(self) -> &'static str {
+        match self {
+            Self::Flush => "flush",
+            Self::Canopy => "canopy",
+        }
+    }
+}
+
 /// Options for converting a part into a 3D Window part.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct MakeWindowOptions {
@@ -76,6 +109,8 @@ pub struct MakeWindowOptions {
     pub cut_hull: Option<bool>,
     /// Whether to keep the source part instead of replacing it with the Window part.
     pub keep_source: Option<bool>,
+    /// Whether the cutter yields flush hull glass (`Flush`, default) or a raised exterior dome (`Canopy`).
+    pub style: Option<CanopyStyle>,
 }
 
 /// Converts Hull or Mesh part `part` into a Window part.
@@ -94,9 +129,11 @@ pub struct SetCanopyWindowOptions {
     pub opacity: Option<f64>,
     /// `None` leaves the group unchanged; `Some(None)` clears the group to `""`; `Some(Some(room))` assigns the room's group.
     pub room: Option<Option<RoomRef>>,
+    /// Window glass style: `Flush` (cut-out hull skin) or `Canopy` (raised exterior shell).
+    pub style: Option<CanopyStyle>,
 }
 
-/// Updates an existing Window part's hull-cutting behavior, opacity, and/or room group.
+/// Updates an existing Window part's hull-cutting behavior, opacity, room group, and/or style.
 #[derive(Clone)]
 pub struct SetCanopyWindow {
     pub part: PartId,
@@ -109,10 +146,86 @@ pub struct CanopyRecord {
     pub window: PartId,
     /// Kept source part ID when `keep_source: true` so the canopy does not subtract itself from its source.
     pub skip: Option<PartId>,
+    /// Projection style (`Flush` default for legacy records too).
+    pub style: CanopyStyle,
+    /// Closed cutter polygon loops for non-Loft converted meshes (omitted for Loft forms, which rebuild from `FormDrawing`).
+    pub source: Option<Vec<Vec<Vec3>>>,
+    /// Deterministic geometry hash of the last auto-projected glass faces (positions/triangles only).
+    pub glass_hash: Option<u64>,
     pub cuts: Vec<RoomHullCut>,
 }
 
 // ------------------------------------------------------------------ companion persistence
+
+fn read_source_polys(v: Option<&Value>) -> Option<Vec<Vec<Vec3>>> {
+    let Value::List(list) = v? else { return None };
+    let mut polys = Vec::with_capacity(list.len());
+    for poly_v in list {
+        let Value::List(pts_v) = poly_v else { continue };
+        let mut pts = Vec::with_capacity(pts_v.len());
+        for p_v in pts_v {
+            let Value::List(coords) = p_v else { break };
+            if coords.len() != 3 {
+                break;
+            }
+            let (Value::Num(x), Value::Num(y), Value::Num(z)) = (&coords[0], &coords[1], &coords[2]) else {
+                break;
+            };
+            if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+                break;
+            }
+            pts.push([*x, *y, *z]);
+        }
+        if pts.len() >= 3 {
+            polys.push(pts);
+        }
+    }
+    (!polys.is_empty()).then_some(polys)
+}
+
+fn write_source_polys(polys: &[Vec<Vec3>]) -> Value {
+    Value::List(
+        polys
+            .iter()
+            .map(|poly| {
+                Value::List(
+                    poly.iter()
+                        .map(|p| Value::List(vec![Value::Num(p[0]), Value::Num(p[1]), Value::Num(p[2])]))
+                        .collect(),
+                )
+            })
+            .collect(),
+    )
+}
+
+fn mesh_to_source_polys(m: &Mesh) -> Vec<Vec<Vec3>> {
+    mesh_tris(m)
+        .filter(|t| !tri_collapsed(t))
+        .map(|t| t.to_vec())
+        .collect()
+}
+
+/// Deterministic FNV-1a 64-bit hash over quantized triangle positions (ignores attributes/UVs so painting keeps glass live).
+pub(super) fn mesh_geom_hash(m: &Mesh) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let feed = |h: &mut u64, bytes: &[u8]| {
+        for &b in bytes {
+            *h ^= u64::from(b);
+            *h = h.wrapping_mul(0x100000001b3);
+        }
+    };
+    feed(&mut h, &m.faces().to_le_bytes());
+    feed(&mut h, &(m.corners_len() as u64).to_le_bytes());
+    for t in mesh_tris(m) {
+        for p in &t {
+            for &c in p {
+                let q = (c * 1e4).round() as i64;
+                feed(&mut h, &q.to_le_bytes());
+            }
+        }
+    }
+    h
+}
 
 /// Reads all live canopy window records from `RoomsEntry.extra`.
 pub fn canopy_records(e: &RoomsEntry) -> Vec<CanopyRecord> {
@@ -122,8 +235,17 @@ pub fn canopy_records(e: &RoomsEntry) -> Vec<CanopyRecord> {
         let Value::Obj(m) = item else { continue };
         let Some(window) = is_int(m.get("window"), 1.0, 65535.0).map(|x| PartId(x as u16)) else { continue };
         let skip = is_int(m.get("skip"), 1.0, 65535.0).map(|x| PartId(x as u16));
+        let style = match m.get("style") {
+            Some(Value::Str(s)) => CanopyStyle::from_name(s).unwrap_or(CanopyStyle::Flush),
+            _ => CanopyStyle::Flush,
+        };
+        let source = read_source_polys(m.get("source"));
+        let glass_hash = match m.get("glassHash") {
+            Some(Value::Str(s)) => s.parse::<u64>().ok(),
+            _ => None,
+        };
         let cuts = read_cuts_list(m.get("cuts"));
-        out.push(CanopyRecord { window, skip, cuts });
+        out.push(CanopyRecord { window, skip, style, source, glass_hash, cuts });
     }
     out
 }
@@ -140,6 +262,13 @@ fn with_canopy_records(extra: Extra, records: &[CanopyRecord]) -> Extra {
                 m.insert("window".to_owned(), Value::Num(f64::from(rec.window.0)));
                 if let Some(skip) = rec.skip {
                     m.insert("skip".to_owned(), Value::Num(f64::from(skip.0)));
+                }
+                m.insert("style".to_owned(), Value::Str(rec.style.as_name().to_owned()));
+                if let Some(polys) = &rec.source {
+                    m.insert("source".to_owned(), write_source_polys(polys));
+                }
+                if let Some(hash) = rec.glass_hash {
+                    m.insert("glassHash".to_owned(), Value::Str(hash.to_string()));
                 }
                 if !rec.cuts.is_empty() {
                     m.insert("cuts".to_owned(), write_cuts_list(&rec.cuts));
@@ -202,12 +331,10 @@ pub fn any_canopies(s: &State) -> bool {
     s.companion().rooms.as_ref().is_some_and(|e| !canopy_records(e).is_empty())
 }
 
-// ------------------------------------------------------------------ canopy solid helpers
+// ------------------------------------------------------------------ canopy solid & glass projection helpers
 
-/// Returns the outward-wound closed solid mesh of a canopy window, or `None` if missing, non-Window, or open.
-fn canopy_solid(d: &Design, window: PartId) -> Option<Arc<Mesh>> {
-    let p = d.parts.held(window).filter(|p| p.ty == WINDOW)?;
-    let m = list_mesh(p)?;
+/// Ensures a closed mesh is wound outward (positive signed volume). Returns `None` if open or degenerate.
+fn outward_closed(m: &Arc<Mesh>) -> Option<Arc<Mesh>> {
     if m.faces() == 0 || !open_edges(m).is_empty() {
         return None;
     }
@@ -216,6 +343,193 @@ fn canopy_solid(d: &Design, window: PartId) -> Option<Arc<Mesh>> {
         return None;
     }
     Some(if vol < 0.0 { reverse_facing(m) } else { m.clone() })
+}
+
+/// Resolves the authoritative outward-wound closed cutter solid for a tracked canopy record:
+/// 1. `Drawing::Form` (Loft canopies rebuild from sections with zero companion bloat),
+/// 2. stored `rec.source` polygon loops (non-Loft converted meshes),
+/// 3. fallback to the Window part's current mesh if closed (legacy records).
+fn canopy_cutter_solid(d: &Design, c: &Arc<crate::companion::Companion>, rec: &CanopyRecord) -> Option<Arc<Mesh>> {
+    if let Some(Drawing::Form(f)) = drawing_of(c, rec.window).map(|x| x.here()) {
+        if let Ok(m) = form_mesh(&f) {
+            if let Some(solid) = outward_closed(&m.faces) {
+                return Some(solid);
+            }
+        }
+    }
+    if let Some(polys) = &rec.source {
+        if let Ok(m) = faces_from_polygons(polys, Some("canopy cutter")) {
+            if let Some(solid) = outward_closed(&m) {
+                return Some(solid);
+            }
+        }
+    }
+    let p = d.parts.held(rec.window).filter(|p| p.ty == WINDOW)?;
+    let m = list_mesh(p)?;
+    outward_closed(m)
+}
+
+/// Whether a tracked canopy window's current mesh geometry differs from its last auto-projected glass.
+pub(super) fn is_glass_hand_edited(d: &Design, rec: &CanopyRecord) -> bool {
+    let Some(expected) = rec.glass_hash else { return false };
+    let Some(m) = d.parts.held(rec.window).and_then(|p| part_faces(p)) else { return false };
+    mesh_geom_hash(m) != expected
+}
+
+/// Copies only faces from `res` that originated from solid A (`Which::A`), preserving exact attributes/UVs/groups.
+fn filter_origin_a(res: &BooleanResult) -> Arc<Mesh> {
+    let mut b = MeshBuilder::new(res.faces.corners_len() / 3, res.faces.faces() as usize);
+    for (f, which) in res.origin.iter().enumerate() {
+        if *which == Which::A {
+            b.copy_face(&res.faces, f as u32);
+        }
+    }
+    b.finish(Some(&res.faces))
+}
+
+fn point_to_tri_dist(p: &Vec3, t: &[Vec3; 3]) -> f64 {
+    let n = cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0]));
+    let len = length(&n);
+    if len < 1e-12 {
+        return distance(p, &t[0]);
+    }
+    let u = [n[0] / len, n[1] / len, n[2] / len];
+    let plane_d = dot(&sub(p, &t[0]), &u).abs();
+    let proj = [p[0] - u[0] * dot(&sub(p, &t[0]), &u), p[1] - u[1] * dot(&sub(p, &t[0]), &u), p[2] - u[2] * dot(&sub(p, &t[0]), &u)];
+    let inside = (0..3).all(|i| {
+        let e = sub(&t[(i + 1) % 3], &t[i]);
+        dot(&cross(&e, &sub(&proj, &t[i])), &u) >= -SURFACE_MATCH_FT * length(&e)
+    });
+    if inside {
+        plane_d
+    } else {
+        let mut best = f64::INFINITY;
+        for i in 0..3 {
+            let a = t[i];
+            let b = t[(i + 1) % 3];
+            let ab = sub(&b, &a);
+            let denom = dot(&ab, &ab);
+            let s = if denom > 1e-12 { (dot(&sub(p, &a), &ab) / denom).clamp(0.0, 1.0) } else { 0.0 };
+            let q = [a[0] + ab[0] * s, a[1] + ab[1] * s, a[2] + ab[2] * s];
+            best = best.min(distance(p, &q));
+        }
+        best
+    }
+}
+
+/// Keeps only faces of `candidate` whose triangles lie on `base`'s surface (within `SURFACE_MATCH_FT` and aligned normal).
+fn filter_on_base_surface(base: &Mesh, candidate: &Arc<Mesh>) -> Arc<Mesh> {
+    let base_tris: Vec<[Vec3; 3]> = mesh_tris(base).filter(|t| !tri_collapsed(t)).collect();
+    if base_tris.is_empty() {
+        return MeshBuilder::new(0, 0).finish(None);
+    }
+    let base_norms: Vec<Vec3> = base_tris.iter().map(tri_normal).collect();
+    let grid = TriGrid::new(&base_tris);
+    let pad = [SURFACE_MATCH_FT; 3];
+    let mut out = MeshBuilder::new(candidate.corners_len() / 3, candidate.faces() as usize);
+    let pos = candidate.shape.pos.view();
+    for f in 0..candidate.faces() {
+        let mut keep = true;
+        let mut saw_tri = false;
+        for t in pos.tris_of(candidate.tris(f)) {
+            let pts = t.map(|p| *p);
+            if tri_collapsed(&pts) {
+                continue;
+            }
+            saw_tri = true;
+            let n = tri_normal(&pts);
+            let mid = [(pts[0][0] + pts[1][0] + pts[2][0]) / 3.0, (pts[0][1] + pts[1][1] + pts[2][1]) / 3.0, (pts[0][2] + pts[1][2] + pts[2][2]) / 3.0];
+            let lo = [mid[0] - pad[0], mid[1] - pad[1], mid[2] - pad[2]];
+            let hi = [mid[0] + pad[0], mid[1] + pad[1], mid[2] + pad[2]];
+            let on_base = grid.near(&lo, &hi).iter().any(|&i| {
+                let idx = i as usize;
+                dot(&n, &base_norms[idx]) > 0.99 && point_to_tri_dist(&mid, &base_tris[idx]) <= SURFACE_MATCH_FT
+            });
+            if !on_base {
+                keep = false;
+                break;
+            }
+        }
+        if saw_tri && keep {
+            out.copy_face(candidate, f);
+        }
+    }
+    out.finish(Some(candidate))
+}
+
+/// Builds a two-sided glass sheet by adding an inward-offset reversed copy (`GLASS_THICK_FT`) along unit average vertex normals.
+fn double_sided_glass(outer: &Arc<Mesh>) -> Arc<Mesh> {
+    let mut welder = Welder::new();
+    let mut sums: Vec<Vec3> = vec![];
+    for t in mesh_tris(outer).filter(|t| !tri_collapsed(t)) {
+        let n = tri_normal(&t);
+        for p in &t {
+            let i = welder.id(p) as usize;
+            if i >= sums.len() {
+                sums.resize(i + 1, [0.0; 3]);
+            }
+            sums[i][0] += n[0];
+            sums[i][1] += n[1];
+            sums[i][2] += n[2];
+        }
+    }
+    let pos = outer.shape.pos.view();
+    let mut inner = MeshBuilder::new(outer.corners_len() / 3, outer.faces() as usize);
+    for f in 0..outer.faces() {
+        for c in outer.corners(f) {
+            let p = *pos.at(c);
+            let step = welder
+                .find(&p)
+                .and_then(|i| sums.get(i as usize))
+                .and_then(|s| unit_div_over(s, length(s), 1e-12))
+                .map_or([0.0; 3], |u| [-u[0] * GLASS_THICK_FT, -u[1] * GLASS_THICK_FT, -u[2] * GLASS_THICK_FT]);
+            inner.corner(add(&p, &step), *outer.nrm.view().at(c), outer.uv.at(c), outer.trailer(c));
+        }
+        inner.face(outer.kind(f), outer.attr(f), &[], None);
+        inner.as_in(outer, f);
+    }
+    let inner_rev = reverse_facing(&inner.finish(None));
+    let mut combined = MeshBuilder::new(outer.corners_len() * 2 / 3, outer.faces() as usize * 2);
+    combined.copy_faces(outer, 0..outer.faces());
+    combined.copy_faces(&inner_rev, 0..inner_rev.faces());
+    combined.finish(None)
+}
+
+/// Reads the window part's look (`FaceAttr`) and effective opacity, applying `explicit_opacity` if provided.
+fn read_window_look(d: &Design, window: PartId, explicit_opacity: Option<f64>) -> (FaceAttr, f64) {
+    let mut attr = d
+        .parts
+        .held(window)
+        .and_then(|p| part_faces(p))
+        .filter(|m| m.faces() > 0)
+        .and_then(|m| decode_face_attr(m.attr(0)).ok())
+        .unwrap_or(FaceAttr {
+            tex_index: None,
+            color_theme: None,
+            opacity: None,
+            paint: None,
+            reflectivity: None,
+            self_illumination: None,
+            shine: None,
+            surface_effect: None,
+        });
+    let opacity = match explicit_opacity {
+        Some(op) => op,
+        None => attr.opacity.map(f64::from).unwrap_or(WINDOW_OPACITY),
+    };
+    attr.opacity = Some(opacity as f32);
+    (attr, opacity)
+}
+
+/// Applies a single `FaceAttr` to every face of `m`.
+fn apply_face_attr_all(m: &Arc<Mesh>, attr: &FaceAttr) -> Arc<Mesh> {
+    if m.faces() == 0 {
+        return m.clone();
+    }
+    let encoded = encode_face_attr(attr);
+    let mut cols = Columns::of(m);
+    cols.set_attrs((0..m.faces()).map(|f| (f, &encoded[..])));
+    cols.finish(Some(m))
 }
 
 /// Applies glass opacity to every face of `m`. When `explicit` is `None`, leaves faces that are already transparent alone.
@@ -437,7 +751,8 @@ pub fn close_canopy_cuts_in(w: &mut Work, part: PartId) -> Result<bool, SohError
     Ok(true)
 }
 
-/// Applies all active closed canopies overlapping `part` (in window PartId order), returning whether `now` changed and newly recorded cuts.
+/// Applies all active closed canopies overlapping `part` (in window PartId order) as **open** hull holes
+/// (dropping boolean pocket cap faces), recording LIFO healable cuts so healing restores the exact closed hull.
 pub(super) fn apply_canopies_to_hull(
     w: &mut Work,
     part: PartId,
@@ -446,27 +761,27 @@ pub(super) fn apply_canopies_to_hull(
 ) -> (bool, Vec<(PartId, Vec<RoomHullCut>)>) {
     let mut recs = canopy_records(&w.rooms());
     recs.sort_by_key(|r| r.window);
-    let mut changed = false;
-    let mut added_by_window: Vec<(PartId, Vec<RoomHullCut>)> = vec![];
     let opts = BooleanOptions {
         new_faces: Some(BooleanOptionsNewFaces::FromCut { from_cut: AttrPatch::default() }),
         what: Some("cut hull for canopy window".to_owned()),
     };
+    let base_before = now.clone();
+    let mut closed_cur = base_before.clone();
+    let mut steps: Vec<(PartId, Arc<Mesh>, Arc<Mesh>, BooleanResult)> = vec![];
     for rec in &recs {
         if rec.window == part || rec.skip == Some(part) {
             continue;
         }
-        let Some(solid) = canopy_solid(w.design(), rec.window) else { continue };
+        let Some(solid) = canopy_cutter_solid(w.design(), w.companion(), rec) else { continue };
         let Some(sb) = mesh_bounds(&solid) else { continue };
         if !meets(base_box, &sb) {
             continue;
         }
-        match boolean_joined(now, &solid, BooleanMode::Difference, &opts) {
+        match boolean_joined(&closed_cur, &solid, BooleanMode::Difference, &opts) {
             Ok(res) if res.first_cut_face.is_some() => {
-                let cut = record_cut(part, now, &res.faces);
-                *now = res.faces;
-                changed = true;
-                added_by_window.push((rec.window, vec![cut]));
+                let next_closed = res.faces.clone();
+                let prev = std::mem::replace(&mut closed_cur, next_closed.clone());
+                steps.push((rec.window, prev, next_closed, res));
             }
             Ok(_) => {}
             Err(e) if is_non_crossing_refusal(&e.message) => {}
@@ -475,7 +790,23 @@ pub(super) fn apply_canopies_to_hull(
             }
         }
     }
-    (changed, added_by_window)
+    if steps.is_empty() {
+        return (false, vec![]);
+    }
+    let open_final = if steps.len() == 1 {
+        filter_origin_a(&steps[0].3)
+    } else {
+        let last_closed = &steps[steps.len() - 1].2;
+        filter_on_base_surface(&base_before, last_closed)
+    };
+    let mut added_by_window: Vec<(PartId, Vec<RoomHullCut>)> = Vec::with_capacity(steps.len());
+    for (i, (win, prev, next_closed, _)) in steps.iter().enumerate() {
+        let after = if i + 1 == steps.len() { &open_final } else { next_closed };
+        let cut = record_cut(part, prev, after);
+        added_by_window.push((*win, vec![cut]));
+    }
+    *now = open_final;
+    (true, added_by_window)
 }
 
 /// Appends newly made hull cuts to their respective canopy records in `RoomsEntry.extra`.
@@ -503,6 +834,177 @@ pub(super) fn prune_deleted_canopies(w: &mut Work) {
     write_canopy_records(w, &kept);
 }
 
+/// Projects a tracked canopy window's glass mesh from its cutter solid and intersecting closed hulls.
+/// - `CanopyStyle::Flush`: glass = cut-out hull skin (`Hull ∩ Cutter`, `Which::A`).
+/// - `CanopyStyle::Canopy`: glass = exterior dome (`Cutter \ Hull`, `Which::A` outside intersecting hulls).
+/// Adds a `GLASS_THICK_FT` inward reversed copy when projected and `opacity > 1e-4`.
+pub fn project_canopy_glass(w: &mut Work, window: PartId, explicit_opacity: Option<f64>, force: bool) -> Result<(), SohError> {
+    let recs = canopy_records(&w.rooms());
+    let Some(pos) = recs.iter().position(|r| r.window == window) else { return Ok(()) };
+    let rec = recs[pos].clone();
+    if !force && is_glass_hand_edited(w.design(), &rec) {
+        return Ok(());
+    }
+    let Some(cutter) = canopy_cutter_solid(w.design(), w.companion(), &rec) else { return Ok(()) };
+    let Some(cb) = mesh_bounds(&cutter) else { return Ok(()) };
+
+    let mut hull_solids: Vec<(PartId, Arc<Mesh>)> = vec![];
+    for p in w.design().parts.iter().filter(|p| p.ty == HULL && p.id != window && rec.skip != Some(p.id)) {
+        let Some(hs) = super::cuts::hull_closed_before_canopies(w, p.id)? else { continue };
+        if let Some(hb) = mesh_bounds(&hs) {
+            if meets(&hb, &cb) {
+                hull_solids.push((p.id, hs));
+            }
+        }
+    }
+    hull_solids.sort_by_key(|(id, _)| *id);
+
+    let opts = BooleanOptions {
+        new_faces: Some(BooleanOptionsNewFaces::FromCut { from_cut: AttrPatch::default() }),
+        what: Some("project canopy glass".to_owned()),
+    };
+
+    let (outer, is_projected) = match rec.style {
+        CanopyStyle::Flush => {
+            if hull_solids.is_empty() {
+                (cutter.clone(), false)
+            } else {
+                let mut combined = MeshBuilder::new(0, 0);
+                let mut total_faces = 0usize;
+                for (_, hs) in &hull_solids {
+                    if let Ok(res) = boolean_joined(hs, &cutter, BooleanMode::Intersect, &opts) {
+                        let patch = filter_origin_a(&res);
+                        if patch.faces() > 0 {
+                            total_faces += patch.faces() as usize;
+                            combined.copy_faces(&patch, 0..patch.faces());
+                        }
+                    }
+                }
+                if total_faces > 0 {
+                    (combined.finish(None), true)
+                } else {
+                    (cutter.clone(), false)
+                }
+            }
+        }
+        CanopyStyle::Canopy => {
+            if hull_solids.is_empty() {
+                (cutter.clone(), false)
+            } else {
+                let mut cur = cutter.clone();
+                let mut single_res: Option<BooleanResult> = None;
+                let mut cut_count = 0usize;
+                for (_, hs) in &hull_solids {
+                    match boolean_joined(&cur, hs, BooleanMode::Difference, &opts) {
+                        Ok(res) if res.first_cut_face.is_some() => {
+                            cur = res.faces.clone();
+                            cut_count += 1;
+                            single_res = Some(res);
+                        }
+                        Ok(_) => {}
+                        Err(e) if is_non_crossing_refusal(&e.message) => {}
+                        Err(e) => {
+                            w.note(format!("Couldn't trim canopy window {window} against hull: {}", e.message));
+                        }
+                    }
+                }
+                if cut_count == 0 {
+                    (cutter.clone(), false)
+                } else {
+                    let shell = if cut_count == 1 {
+                        filter_origin_a(single_res.as_ref().unwrap())
+                    } else {
+                        filter_on_base_surface(&cutter, &cur)
+                    };
+                    if shell.faces() > 0 {
+                        (shell, true)
+                    } else {
+                        (cutter.clone(), false)
+                    }
+                }
+            }
+        }
+    };
+
+    let (attr, opacity) = read_window_look(w.design(), window, explicit_opacity);
+    let final_mesh = if !is_projected && rec.glass_hash.is_none() {
+        // Freshly registered outside-hull window: keep its original faces (e.g. clean quads) untouched.
+        if let Some(existing) = w.design().parts.held(window).and_then(|p| part_faces(p)).cloned() {
+            apply_glass_opacity(&existing, explicit_opacity)?
+        } else {
+            apply_face_attr_all(&outer, &attr)
+        }
+    } else {
+        let raw_final = if is_projected && opacity > 1e-4 {
+            double_sided_glass(&outer)
+        } else {
+            outer
+        };
+        apply_face_attr_all(&raw_final, &attr)
+    };
+    let next_hash = mesh_geom_hash(&final_mesh);
+    w.replace_faces(window, &final_mesh)?;
+
+    let mut next_recs = canopy_records(&w.rooms());
+    if let Some(r) = next_recs.iter_mut().find(|r| r.window == window) {
+        r.glass_hash = Some(next_hash);
+    }
+    write_canopy_records(w, &next_recs);
+    Ok(())
+}
+
+/// Re-projects glass for each unique tracked canopy window ID in `windows`.
+pub fn project_affected_canopies(w: &mut Work, windows: &[PartId], force: bool) -> Result<(), SohError> {
+    let mut seen = HashSet::new();
+    for &win in windows {
+        if seen.insert(win) {
+            project_canopy_glass(w, win, None, force)?;
+        }
+    }
+    Ok(())
+}
+
+/// Returns the authoritative closed cutter solid for `part` when `part` is a tracked canopy window whose glass has not been hand-edited.
+pub fn restore_canopy_source_mesh(w: &Work, part: PartId) -> Option<Arc<Mesh>> {
+    let rec = canopy_records(&w.rooms()).into_iter().find(|r| r.window == part)?;
+    if is_glass_hand_edited(w.design(), &rec) {
+        return None;
+    }
+    canopy_cutter_solid(w.design(), w.companion(), &rec)
+}
+
+/// Restores a tracked canopy window's mesh in `w` to its closed cutter solid (preserving current face attributes).
+pub fn restore_canopy_source_in(w: &mut Work, part: PartId) -> Result<bool, SohError> {
+    let Some(rec) = canopy_records(&w.rooms()).into_iter().find(|r| r.window == part) else {
+        return Ok(false);
+    };
+    let Some(cutter) = canopy_cutter_solid(w.design(), w.companion(), &rec) else {
+        return Ok(false);
+    };
+    let (attr, _) = read_window_look(w.design(), part, None);
+    let restored = apply_face_attr_all(&cutter, &attr);
+    w.replace_faces(part, &restored)?;
+    Ok(true)
+}
+
+/// Transforms a tracked non-Loft canopy window's stored `source` cutter polygons by `m`.
+pub fn transform_canopy_source(w: &mut Work, part: PartId, m: &Mat4) -> Result<(), SohError> {
+    let mut recs = canopy_records(&w.rooms());
+    let Some(rec) = recs.iter_mut().find(|r| r.window == part) else {
+        return Ok(());
+    };
+    let Some(polys) = &mut rec.source else {
+        return Ok(());
+    };
+    for poly in polys.iter_mut() {
+        for p in poly.iter_mut() {
+            *p = apply_point(m, p);
+        }
+    }
+    write_canopy_records(w, &recs);
+    Ok(())
+}
+
 /// Hull parts currently cut by `windows` or intersecting their closed solids.
 pub fn hulls_affected_by_canopies(w: &Work, windows: &[PartId]) -> Vec<PartId> {
     if windows.is_empty() {
@@ -512,6 +1014,7 @@ pub fn hulls_affected_by_canopies(w: &Work, windows: &[PartId]) -> Vec<PartId> {
     let mut out = vec![];
     for &win in windows {
         let mut skip = None;
+        let mut cutter_bounds = None;
         if let Some(rec) = recs.iter().find(|r| r.window == win) {
             skip = rec.skip;
             for c in &rec.cuts {
@@ -519,14 +1022,15 @@ pub fn hulls_affected_by_canopies(w: &Work, windows: &[PartId]) -> Vec<PartId> {
                     out.push(c.part);
                 }
             }
+            if let Some(solid) = canopy_cutter_solid(w.design(), w.companion(), rec) {
+                cutter_bounds = mesh_bounds(&solid);
+            }
         }
-        if let Some(solid) = canopy_solid(w.design(), win) {
-            if let Some(sb) = mesh_bounds(&solid) {
-                for p in w.design().parts.iter().filter(|p| p.ty == HULL && p.id != win && Some(p.id) != skip) {
-                    if let Some(hb) = part_bounds(p) {
-                        if meets(&hb, &sb) && !out.contains(&p.id) {
-                            out.push(p.id);
-                        }
+        if let Some(sb) = cutter_bounds {
+            for p in w.design().parts.iter().filter(|p| p.ty == HULL && p.id != win && Some(p.id) != skip) {
+                if let Some(hb) = part_bounds(p) {
+                    if meets(&hb, &sb) && !out.contains(&p.id) {
+                        out.push(p.id);
                     }
                 }
             }
@@ -536,7 +1040,7 @@ pub fn hulls_affected_by_canopies(w: &Work, windows: &[PartId]) -> Vec<PartId> {
 }
 
 /// Moved `Hull` parts whose canopy cutouts need healing before the move and re-cutting after.
-pub fn moved_hull_parts_needing_sync(before: &Arc<RoomsEntry>, d_after: &Design, ids: &[PartId]) -> Vec<PartId> {
+pub fn moved_hull_parts_needing_sync(before: &Arc<RoomsEntry>, c_after: &Arc<crate::companion::Companion>, d_after: &Design, ids: &[PartId]) -> Vec<PartId> {
     let moved_hulls: Vec<PartId> = ids.iter().copied().filter(|id| d_after.parts.held(*id).is_some_and(|p| p.ty == HULL)).collect();
     if moved_hulls.is_empty() {
         return vec![];
@@ -549,7 +1053,7 @@ pub fn moved_hull_parts_needing_sync(before: &Arc<RoomsEntry>, d_after: &Design,
                 out.push(c.part);
             }
         }
-        let Some(solid) = canopy_solid(d_after, rec.window) else { continue };
+        let Some(solid) = canopy_cutter_solid(d_after, c_after, rec) else { continue };
         let Some(sb) = mesh_bounds(&solid) else { continue };
         for &id in &moved_hulls {
             if out.contains(&id) || rec.skip == Some(id) {
@@ -565,14 +1069,22 @@ pub fn moved_hull_parts_needing_sync(before: &Arc<RoomsEntry>, d_after: &Design,
     out
 }
 
-/// Tracked rooms whose bounds meet any of `windows`.
+/// Tracked rooms whose bounds meet any of `windows` (using each canopy's cutter solid bounds when tracked).
 pub fn rooms_near_canopies(w: &Work, windows: &[PartId]) -> Vec<Text> {
     if windows.is_empty() {
         return vec![];
     }
+    let recs = canopy_records(&w.rooms());
     let boxes: Vec<Bounds> = windows
         .iter()
-        .filter_map(|id| w.design().parts.held(*id).and_then(|p| part_bounds(p)))
+        .filter_map(|id| {
+            if let Some(rec) = recs.iter().find(|r| r.window == *id) {
+                if let Some(b) = canopy_cutter_solid(w.design(), w.companion(), rec).and_then(|m| mesh_bounds(&m)) {
+                    return Some(b);
+                }
+            }
+            w.design().parts.held(*id).and_then(|p| part_bounds(p))
+        })
         .collect();
     if boxes.is_empty() {
         return vec![];
@@ -710,7 +1222,7 @@ pub(super) fn cut_surfaces_around_canopies(w: &Work, r: &RoomRecord, s: &Surface
     let to_room = invert_affine(&r.frame)?;
     let mut solids: Vec<Arc<Mesh>> = vec![];
     for rec in &recs {
-        let Some(solid) = canopy_solid(w.design(), rec.window) else { continue };
+        let Some(solid) = canopy_cutter_solid(w.design(), w.companion(), rec) else { continue };
         let Some(sb) = mesh_bounds(&solid) else { continue };
         if !meets(&rb, &sb) {
             continue;
@@ -747,18 +1259,33 @@ pub(super) fn cut_surfaces_around_canopies(w: &Work, r: &RoomRecord, s: &Surface
     )
 }
 
-/// Registers `window_id` in `canopyCuts` and carves matching openings in intersecting closed Hull parts and room surfaces.
-/// Emits a note if the window is open or outside all closed hulls.
-fn cut_canopy_into_hulls(w: &mut Work, window_id: PartId, skip: Option<PartId>) -> Result<(), SohError> {
-    let Some(faces) = w.design().parts.held(window_id).and_then(|p| part_faces(p)).cloned() else {
-        w.note("This canopy window has no faces, so no hull opening was cut.");
-        return Ok(());
+/// Registers `window_id` in `canopyCuts`, carves open openings in intersecting closed Hull parts,
+/// projects the window's glass mesh (`Flush` or `Canopy`), and cuts intersecting room surfaces.
+fn cut_canopy_into_hulls(
+    w: &mut Work,
+    window_id: PartId,
+    skip: Option<PartId>,
+    style: CanopyStyle,
+    source: Option<Vec<Vec<Vec3>>>,
+    explicit_opacity: Option<f64>,
+) -> Result<(), SohError> {
+    let has_form = matches!(drawing_of(w.companion(), window_id).map(|x| x.here()), Some(Drawing::Form(_)));
+    let raw_faces = w.design().parts.held(window_id).and_then(|p| part_faces(p)).cloned();
+    let is_closed = if has_form {
+        if let Some(Drawing::Form(f)) = drawing_of(w.companion(), window_id).map(|x| x.here()) {
+            form_mesh(&f).ok().and_then(|m| outward_closed(&m.faces)).is_some()
+        } else {
+            false
+        }
+    } else if source.is_some() {
+        true
+    } else {
+        raw_faces.as_ref().is_some_and(|m| outward_closed(m).is_some())
     };
-    let is_closed = open_edges(&faces).is_empty() && signed_volume(&faces).abs() > 1e-6;
     if is_closed {
         let mut recs = canopy_records(&w.rooms());
         recs.retain(|r| r.window != window_id);
-        recs.push(CanopyRecord { window: window_id, skip, cuts: vec![] });
+        recs.push(CanopyRecord { window: window_id, skip, style, source, glass_hash: None, cuts: vec![] });
         write_canopy_records(w, &recs);
 
         let hull_parts = hulls_affected_by_canopies(w, &[window_id]);
@@ -767,17 +1294,24 @@ fn cut_canopy_into_hulls(w: &mut Work, window_id: PartId, skip: Option<PartId>) 
             if !recut_links.is_empty() {
                 super::cuts::cut_again(w, recut_links)?;
             }
-        } else if !any_vertex_inside_hull(w.design(), &faces, skip) {
-            w.note("This canopy window is outside all closed hulls, so no hull opening was cut.");
+        } else if let Some(faces) = raw_faces.as_ref() {
+            if !any_vertex_inside_hull(w.design(), faces, skip) {
+                w.note("This canopy window is outside all closed hulls, so no hull opening was cut.");
+            }
         }
+        project_canopy_glass(w, window_id, explicit_opacity, true)?;
         let rooms = rooms_near_canopies(w, &[window_id]);
         if !rooms.is_empty() {
             remake(w, &Remake { rooms: rooms.clone(), quiet: rooms, ..Remake::default() })?;
         }
-    } else if !any_vertex_inside_hull(w.design(), &faces, skip) {
-        w.note("This canopy is an open shell with no vertex inside a hull (outside-hull), so no hull opening was cut.");
+    } else if let Some(faces) = raw_faces.as_ref() {
+        if !any_vertex_inside_hull(w.design(), faces, skip) {
+            w.note("This canopy is an open shell with no vertex inside a hull (outside-hull), so no hull opening was cut.");
+        } else {
+            w.note("This canopy is an open shell, so no hull opening was cut; close its mesh to carve intersecting hulls automatically.");
+        }
     } else {
-        w.note("This canopy is an open shell, so no hull opening was cut; close its mesh to carve intersecting hulls automatically.");
+        w.note("This canopy window has no faces, so no hull opening was cut.");
     }
     Ok(())
 }
@@ -879,7 +1413,14 @@ impl Op for MakeWindowFromPart {
         let cut_hull = self.opts.cut_hull.unwrap_or(true);
         if cut_hull {
             let skip = keep_source.then_some(self.part);
-            cut_canopy_into_hulls(&mut w, window_id, skip)?;
+            let style = self.opts.style.unwrap_or(CanopyStyle::Flush);
+            let has_form = matches!(drawing_of(w.companion(), window_id).map(|x| x.here()), Some(Drawing::Form(_)));
+            let source = if !has_form {
+                outward_closed(&raw_faces).map(|m| mesh_to_source_polys(&m))
+            } else {
+                None
+            };
+            cut_canopy_into_hulls(&mut w, window_id, skip, style, source, self.opts.opacity)?;
         }
 
         Ok(w.finish(before))
@@ -906,15 +1447,6 @@ impl Op for SetCanopyWindow {
 
         let mut w = Work::begin(before)?;
 
-        if let Some(opacity) = self.opts.opacity {
-            if let Some(faces) = w.design().parts.held(self.part).and_then(|p| part_faces(p)).cloned() {
-                let updated = apply_glass_opacity(&faces, Some(opacity))?;
-                if !Arc::ptr_eq(&updated, &faces) {
-                    w.replace_faces(self.part, &updated)?;
-                }
-            }
-        }
-
         if let Some(room_opt) = &self.opts.room {
             let new_group_str = match room_opt {
                 Some(rref) => resolve_room_group(&w, rref)?,
@@ -930,15 +1462,68 @@ impl Op for SetCanopyWindow {
             }
         }
 
-        if let Some(cut_hull) = self.opts.cut_hull {
-            let currently_cutting = is_canopy_window(&w.state(), self.part);
-            if !cut_hull && currently_cutting {
-                let recut_links = heal_canopy_cuts(&mut w, self.part, &[])?;
-                if !recut_links.is_empty() {
-                    super::cuts::cut_again(&mut w, recut_links)?;
+        let was_cutting = is_canopy_window(&w.state(), self.part);
+        let target_cutting = self.opts.cut_hull.unwrap_or(was_cutting);
+
+        if was_cutting && !target_cutting {
+            // Restore cutter solid before removing the record so the Window returns to its full unclipped shape.
+            let _ = restore_canopy_source_in(&mut w, self.part)?;
+            let recut_links = heal_canopy_cuts(&mut w, self.part, &[])?;
+            if !recut_links.is_empty() {
+                super::cuts::cut_again(&mut w, recut_links)?;
+            }
+            if let Some(opacity) = self.opts.opacity {
+                if let Some(faces) = w.design().parts.held(self.part).and_then(|p| part_faces(p)).cloned() {
+                    let updated = apply_glass_opacity(&faces, Some(opacity))?;
+                    if !Arc::ptr_eq(&updated, &faces) {
+                        w.replace_faces(self.part, &updated)?;
+                    }
                 }
-            } else if cut_hull && !currently_cutting {
-                cut_canopy_into_hulls(&mut w, self.part, None)?;
+            }
+        } else if !was_cutting && target_cutting {
+            let style = self.opts.style.unwrap_or(CanopyStyle::Flush);
+            let has_form = matches!(drawing_of(w.companion(), self.part).map(|x| x.here()), Some(Drawing::Form(_)));
+            let source = if !has_form {
+                w.design()
+                    .parts
+                    .held(self.part)
+                    .and_then(|p| part_faces(p))
+                    .and_then(outward_closed)
+                    .map(|m| mesh_to_source_polys(&m))
+            } else {
+                None
+            };
+            cut_canopy_into_hulls(&mut w, self.part, None, style, source, self.opts.opacity)?;
+        } else if was_cutting {
+            if let Some(new_style) = self.opts.style {
+                let mut recs = canopy_records(&w.rooms());
+                if let Some(r) = recs.iter_mut().find(|r| r.window == self.part) {
+                    r.style = new_style;
+                }
+                write_canopy_records(&mut w, &recs);
+                project_canopy_glass(&mut w, self.part, self.opts.opacity, true)?;
+            } else if let Some(opacity) = self.opts.opacity {
+                let hand_edited = canopy_records(&w.rooms())
+                    .iter()
+                    .find(|r| r.window == self.part)
+                    .is_some_and(|r| is_glass_hand_edited(w.design(), r));
+                if hand_edited {
+                    if let Some(faces) = w.design().parts.held(self.part).and_then(|p| part_faces(p)).cloned() {
+                        let updated = apply_glass_opacity(&faces, Some(opacity))?;
+                        if !Arc::ptr_eq(&updated, &faces) {
+                            w.replace_faces(self.part, &updated)?;
+                        }
+                    }
+                } else {
+                    project_canopy_glass(&mut w, self.part, Some(opacity), false)?;
+                }
+            }
+        } else if let Some(opacity) = self.opts.opacity {
+            if let Some(faces) = w.design().parts.held(self.part).and_then(|p| part_faces(p)).cloned() {
+                let updated = apply_glass_opacity(&faces, Some(opacity))?;
+                if !Arc::ptr_eq(&updated, &faces) {
+                    w.replace_faces(self.part, &updated)?;
+                }
             }
         }
 
@@ -950,9 +1535,20 @@ fn given<'v>(o: &'v Map, k: &str) -> Option<&'v Value> {
     o.get(k).filter(|v| !matches!(v, Value::Null | Value::Undef))
 }
 
+fn parse_style(v: Option<&Value>, place: &str) -> Result<Option<CanopyStyle>, SohError> {
+    match v {
+        None => Ok(None),
+        Some(Value::Str(s)) => match CanopyStyle::from_name(s) {
+            Some(st) => Ok(Some(st)),
+            None => Err(SohError::new(format!("{place}: style must be 'flush' or 'canopy', got \"{s}\""))),
+        },
+        other => Err(SohError::new(format!("{place}: style must be 'flush' or 'canopy', got {}", json_text(other)))),
+    }
+}
+
 impl FromValue for MakeWindowOptions {
     fn from_value(v: &Value, place: &str) -> Result<Self, SohError> {
-        check_options(Some(v), &["room", "opacity", "cutHull", "keepSource"], "the options", place, &[], None)?;
+        check_options(Some(v), &["room", "opacity", "cutHull", "keepSource", "style"], "the options", place, &[], None)?;
         let Value::Obj(o) = v else {
             return Ok(MakeWindowOptions::default());
         };
@@ -972,13 +1568,14 @@ impl FromValue for MakeWindowOptions {
             Some(Value::Bool(b)) => Some(*b),
             v => return Err(SohError::new(format!("{place}: keepSource must be true or false, got {}", json_text(v)))),
         };
-        Ok(MakeWindowOptions { room, opacity, cut_hull, keep_source })
+        let style = parse_style(given(o, "style"), place)?;
+        Ok(MakeWindowOptions { room, opacity, cut_hull, keep_source, style })
     }
 }
 
 impl FromValue for SetCanopyWindowOptions {
     fn from_value(v: &Value, place: &str) -> Result<Self, SohError> {
-        check_options(Some(v), &["room", "opacity", "cutHull"], "the options", place, &[], None)?;
+        check_options(Some(v), &["room", "opacity", "cutHull", "style"], "the options", place, &[], None)?;
         let Value::Obj(o) = v else {
             return Ok(SetCanopyWindowOptions::default());
         };
@@ -997,7 +1594,8 @@ impl FromValue for SetCanopyWindowOptions {
             Some(Value::Bool(b)) => Some(*b),
             v => return Err(SohError::new(format!("{place}: cutHull must be true or false, got {}", json_text(v)))),
         };
-        Ok(SetCanopyWindowOptions { cut_hull, opacity, room })
+        let style = parse_style(given(o, "style"), place)?;
+        Ok(SetCanopyWindowOptions { cut_hull, opacity, room, style })
     }
 }
 
@@ -1060,8 +1658,11 @@ mod tests {
         }
 
         let hull_after = list_mesh(done.state.design().parts.held(hull_id).unwrap()).unwrap();
-        assert!(signed_volume(hull_after) < vol_before - 10.0, "expected canopy boolean subtraction to carve hull");
+        assert!(!open_edges(hull_after).is_empty(), "expected open hull cutout edges instead of closed pocket cap");
         assert!(has_canopy_cuts_in(&done.state, hull_id));
+        let win_box = mesh_bounds(wm).unwrap();
+        assert!(win_box.max[2] <= 12.01, "expected flush cutout glass to stay on hull roof, got max z {}", win_box.max[2]);
+        let _ = vol_before;
     }
 
     #[test]
@@ -1147,8 +1748,8 @@ mod tests {
         .state;
         assert!(has_canopy_cuts_in(&s2, hull_id));
         assert!(is_canopy_window(&s2, canopy_id));
-        let carved_vol = signed_volume(list_mesh(s2.design().parts.held(hull_id).unwrap()).unwrap());
-        assert!(carved_vol < orig_vol - 10.0);
+        let cut_open_count = open_edges(list_mesh(s2.design().parts.held(hull_id).unwrap()).unwrap()).len();
+        assert!(cut_open_count > 0, "expected open cutout edges on cut hull");
 
         // Toggle cut_hull: false -> heals Hull back to exact original face count & volume while keeping the Window part.
         let s3 = run(
@@ -1181,8 +1782,7 @@ mod tests {
         .state;
         assert!(is_canopy_window(&s4, canopy_id));
         assert!(has_canopy_cuts_in(&s4, hull_id));
-        let recarved_vol = signed_volume(list_mesh(s4.design().parts.held(hull_id).unwrap()).unwrap());
-        assert!((recarved_vol - carved_vol).abs() < 1e-3);
+        assert_eq!(open_edges(list_mesh(s4.design().parts.held(hull_id).unwrap()).unwrap()).len(), cut_open_count);
 
         // Update opacity + room (Some(room_ref)) while leaving cut_hull omitted.
         let s5 = run(
@@ -1192,6 +1792,7 @@ mod tests {
                     cut_hull: None,
                     opacity: Some(0.55),
                     room: Some(Some(RoomRef::Key("Lounge".into()))),
+                    style: None,
                 },
             })),
             &s4,
@@ -1212,7 +1813,7 @@ mod tests {
         let s6 = run(
             &Edit::internal(Arc::new(SetCanopyWindow {
                 part: canopy_id,
-                opts: SetCanopyWindowOptions { opacity: Some(0.3), room: None, cut_hull: None },
+                opts: SetCanopyWindowOptions { opacity: Some(0.3), room: None, cut_hull: None, style: None },
             })),
             &s5,
             &mut Cx::default(),
@@ -1245,6 +1846,320 @@ mod tests {
         .err()
         .expect("should refuse non-Window part");
         assert!(err.message.contains("not a Window part"));
+    }
+
+    fn box_form(min: Vec3, max: Vec3) -> crate::companion::drawings::FormDrawing {
+        use crate::companion::drawings::{FormDrawing, FormEnds, FormSection};
+        use crate::companion::Axis;
+        use crate::model::mat4::identity;
+        FormDrawing {
+            axis: Axis::Y,
+            frame: identity(),
+            corners: vec!["c1".into(), "c2".into(), "c3".into(), "c4".into()],
+            half: false,
+            smooth: false,
+            ends: FormEnds::Both,
+            holes: vec![],
+            steps: vec![],
+            extra: None,
+            sections: vec![
+                FormSection {
+                    id: "s1".into(),
+                    at: min[1],
+                    radii: vec![0.0; 4],
+                    places: vec![[min[0], min[1], min[2]], [max[0], min[1], min[2]], [max[0], min[1], max[2]], [min[0], min[1], max[2]]],
+                    extra: None,
+                },
+                FormSection {
+                    id: "s2".into(),
+                    at: max[1],
+                    radii: vec![0.0; 4],
+                    places: vec![[min[0], max[1], min[2]], [max[0], max[1], min[2]], [max[0], max[1], max[2]], [min[0], max[1], max[2]]],
+                    extra: None,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn flush_cutout_punches_open_hull_hole_and_projects_flush_glass() {
+        let (s0, hull_id) = base_state_with_hull_and_room();
+        // Oversized cutter sticking out past both the hull roof (z=12) and bow (y=20).
+        let (s1, cutter_id) = add_box(&s0, MESH, [-4.0, 10.0, 6.0], [4.0, 28.0, 18.0]);
+        let s2 = run(
+            &Edit::internal(Arc::new(MakeWindowFromPart {
+                part: cutter_id,
+                opts: MakeWindowOptions { style: Some(CanopyStyle::Flush), ..MakeWindowOptions::default() },
+            })),
+            &s1,
+            &mut Cx::default(),
+        )
+        .unwrap()
+        .state;
+
+        let hull_after = list_mesh(s2.design().parts.held(hull_id).unwrap()).unwrap();
+        assert!(!open_edges(hull_after).is_empty(), "hull must have open edges around flush window cutout");
+        for f in 0..hull_after.faces() {
+            let mut mid = [0.0; 3];
+            let mut n = 0.0;
+            for t in mesh_tris(hull_after).skip(hull_after.tris(f).start as usize).take(hull_after.tris(f).len()) {
+                for p in &t {
+                    mid[0] += p[0];
+                    mid[1] += p[1];
+                    mid[2] += p[2];
+                    n += 1.0;
+                }
+            }
+            if n > 0.0 {
+                mid = [mid[0] / n, mid[1] / n, mid[2] / n];
+                let inside = mid[0] > -3.99 && mid[0] < 3.99 && mid[1] > 10.01 && mid[1] < 27.99 && mid[2] > 6.01 && mid[2] < 17.99;
+                assert!(!inside, "found opaque hull face capping inside cutter at {:?}", mid);
+            }
+        }
+
+        let wm = list_mesh(s2.design().parts.held(cutter_id).unwrap()).unwrap();
+        let wb = mesh_bounds(wm).unwrap();
+        assert!(wb.max[1] <= 20.01, "flush glass must not protrude past hull bow (max y={})", wb.max[1]);
+        assert!(wb.max[2] <= 12.01, "flush glass must not protrude above hull roof (max z={})", wb.max[2]);
+        assert!(wm.faces() >= 4, "expected two-sided projected glass faces");
+        // Verify two-sided: at least one face pointing +Z and one pointing -Z.
+        let mut has_pos_z = false;
+        let mut has_neg_z = false;
+        for t in mesh_tris(wm) {
+            let n = tri_normal(&t);
+            if n[2] > 0.9 {
+                has_pos_z = true;
+            }
+            if n[2] < -0.9 {
+                has_neg_z = true;
+            }
+        }
+        assert!(has_pos_z && has_neg_z, "expected both outward and inward glass faces");
+    }
+
+    #[test]
+    fn raised_canopy_clips_buried_half_and_punches_open_hull_hole() {
+        let (s0, hull_id) = base_state_with_hull_and_room();
+        let (s1, cutter_id) = add_box(&s0, MESH, [-4.0, -4.0, 6.0], [4.0, 4.0, 16.0]);
+        let s2 = run(
+            &Edit::internal(Arc::new(MakeWindowFromPart {
+                part: cutter_id,
+                opts: MakeWindowOptions { style: Some(CanopyStyle::Canopy), ..MakeWindowOptions::default() },
+            })),
+            &s1,
+            &mut Cx::default(),
+        )
+        .unwrap()
+        .state;
+
+        let hull_after = list_mesh(s2.design().parts.held(hull_id).unwrap()).unwrap();
+        assert!(!open_edges(hull_after).is_empty(), "hull must have open cutout edges under raised canopy");
+
+        let wm = list_mesh(s2.design().parts.held(cutter_id).unwrap()).unwrap();
+        let wb = mesh_bounds(wm).unwrap();
+        assert!(wb.min[2] >= 12.0 - GLASS_THICK_FT - 0.02, "buried canopy bottom should be clipped at hull roof (min z={})", wb.min[2]);
+        assert!(wb.max[2] >= 15.95, "raised canopy dome top should stay intact (max z={})", wb.max[2]);
+    }
+
+    #[test]
+    fn style_toggle_and_cut_hull_off_are_reversible_for_loft_and_non_loft() {
+        use crate::build::hull::forms::{form_state, AddForm, FormState, NewFormOpts};
+        let (s0, hull_id) = base_state_with_hull_and_room();
+        let hull_orig = list_mesh(s0.design().parts.held(hull_id).unwrap()).unwrap().clone();
+        let orig_faces = hull_orig.faces();
+        let orig_vol = signed_volume(&hull_orig);
+
+        // Loft Window canopy
+        let loft_done = run(
+            &Edit::internal(Arc::new(AddForm {
+                shape: box_form([-3.0, -3.0, 6.0], [3.0, 3.0, 16.0]),
+                opts: NewFormOpts { ty: Some("Window".into()), ..NewFormOpts::default() },
+            })),
+            &s0,
+            &mut Cx::default(),
+        )
+        .unwrap();
+        let loft_id = loft_done.told.ids.as_ref().unwrap().added[0];
+        let s1 = run(
+            &Edit::internal(Arc::new(SetCanopyWindow {
+                part: loft_id,
+                opts: SetCanopyWindowOptions { cut_hull: Some(true), style: Some(CanopyStyle::Flush), ..SetCanopyWindowOptions::default() },
+            })),
+            &loft_done.state,
+            &mut Cx::default(),
+        )
+        .unwrap()
+        .state;
+        assert_eq!(form_state(s1.design(), s1.companion(), loft_id).unwrap(), Some(FormState::Drawn));
+        assert!(mesh_bounds(list_mesh(s1.design().parts.held(loft_id).unwrap()).unwrap()).unwrap().max[2] <= 12.01);
+
+        let s2 = run(
+            &Edit::internal(Arc::new(SetCanopyWindow {
+                part: loft_id,
+                opts: SetCanopyWindowOptions { style: Some(CanopyStyle::Canopy), ..SetCanopyWindowOptions::default() },
+            })),
+            &s1,
+            &mut Cx::default(),
+        )
+        .unwrap()
+        .state;
+        assert_eq!(form_state(s2.design(), s2.companion(), loft_id).unwrap(), Some(FormState::Drawn));
+        assert!(mesh_bounds(list_mesh(s2.design().parts.held(loft_id).unwrap()).unwrap()).unwrap().min[2] >= 12.0 - GLASS_THICK_FT - 0.02);
+
+        let s3 = run(
+            &Edit::internal(Arc::new(SetCanopyWindow {
+                part: loft_id,
+                opts: SetCanopyWindowOptions { style: Some(CanopyStyle::Flush), ..SetCanopyWindowOptions::default() },
+            })),
+            &s2,
+            &mut Cx::default(),
+        )
+        .unwrap()
+        .state;
+        assert_eq!(form_state(s3.design(), s3.companion(), loft_id).unwrap(), Some(FormState::Drawn));
+
+        let s4 = run(
+            &Edit::internal(Arc::new(SetCanopyWindow {
+                part: loft_id,
+                opts: SetCanopyWindowOptions { cut_hull: Some(false), ..SetCanopyWindowOptions::default() },
+            })),
+            &s3,
+            &mut Cx::default(),
+        )
+        .unwrap()
+        .state;
+        let hull_healed = list_mesh(s4.design().parts.held(hull_id).unwrap()).unwrap();
+        assert_eq!(hull_healed.faces(), orig_faces);
+        assert!((signed_volume(hull_healed) - orig_vol).abs() < 1e-4);
+        assert!(mesh_bounds(list_mesh(s4.design().parts.held(loft_id).unwrap()).unwrap()).unwrap().max[2] >= 15.99);
+    }
+
+    #[test]
+    fn multiple_canopies_on_same_hull_both_open_and_heal_cleanly() {
+        let (s0, hull_id) = base_state_with_hull_and_room();
+        let hull_orig = list_mesh(s0.design().parts.held(hull_id).unwrap()).unwrap().clone();
+        let orig_faces = hull_orig.faces();
+        let orig_vol = signed_volume(&hull_orig);
+
+        let (s1, c1) = add_box(&s0, MESH, [-12.0, -3.0, 6.0], [-6.0, 3.0, 15.0]);
+        let (s2, c2) = add_box(&s1, MESH, [6.0, -3.0, 6.0], [12.0, 3.0, 15.0]);
+        let s3 = run(&Edit::internal(Arc::new(MakeWindowFromPart { part: c1, opts: MakeWindowOptions::default() })), &s2, &mut Cx::default()).unwrap().state;
+        let s4 = run(&Edit::internal(Arc::new(MakeWindowFromPart { part: c2, opts: MakeWindowOptions::default() })), &s3, &mut Cx::default()).unwrap().state;
+        assert!(!open_edges(list_mesh(s4.design().parts.held(hull_id).unwrap()).unwrap()).is_empty());
+
+        let s5 = run(&Edit::internal(Arc::new(DeletePart { id: c1 })), &s4, &mut Cx::default()).unwrap().state;
+        assert!(!open_edges(list_mesh(s5.design().parts.held(hull_id).unwrap()).unwrap()).is_empty());
+        assert!(has_canopy_cuts_in(&s5, hull_id));
+
+        let s6 = run(&Edit::internal(Arc::new(DeletePart { id: c2 })), &s5, &mut Cx::default()).unwrap().state;
+        let hull_done = list_mesh(s6.design().parts.held(hull_id).unwrap()).unwrap();
+        assert_eq!(hull_done.faces(), orig_faces);
+        assert!((signed_volume(hull_done) - orig_vol).abs() < 1e-4);
+    }
+
+    #[test]
+    fn hull_edit_reconforms_flush_glass_and_canopy_move_updates_cut() {
+        use crate::build::hull::forms::{AddForm, NewFormOpts, SetForm, SetFormOpts};
+        let s0 = State::new(new_design(DesignType::Spacecraft, None).unwrap(), empty_companion());
+        let hull_done = run(
+            &Edit::internal(Arc::new(AddForm {
+                shape: box_form([-15.0, -15.0, 0.0], [15.0, 15.0, 10.0]),
+                opts: NewFormOpts { ty: Some("Hull".into()), ..NewFormOpts::default() },
+            })),
+            &s0,
+            &mut Cx::default(),
+        )
+        .unwrap();
+        let hull_id = hull_done.told.ids.as_ref().unwrap().added[0];
+        let (s1, cutter_id) = add_box(&hull_done.state, MESH, [-3.0, -3.0, 5.0], [3.0, 3.0, 18.0]);
+        let s2 = run(&Edit::internal(Arc::new(MakeWindowFromPart { part: cutter_id, opts: MakeWindowOptions::default() })), &s1, &mut Cx::default()).unwrap().state;
+        assert!((mesh_bounds(list_mesh(s2.design().parts.held(cutter_id).unwrap()).unwrap()).unwrap().max[2] - 10.0).abs() < 0.05);
+
+        // Raise the hull roof to z=14 via setForm -> flush glass should follow up to z=14!
+        let s3 = run(
+            &Edit::internal(Arc::new(SetForm {
+                part: hull_id,
+                shape: box_form([-15.0, -15.0, 0.0], [15.0, 15.0, 14.0]),
+                opts: SetFormOpts::default(),
+            })),
+            &s2,
+            &mut Cx::default(),
+        )
+        .unwrap()
+        .state;
+        assert!((mesh_bounds(list_mesh(s3.design().parts.held(cutter_id).unwrap()).unwrap()).unwrap().max[2] - 14.0).abs() < 0.05);
+
+        // Move canopy far outside hull -> hull heals closed, window falls back to non-empty cutter solid.
+        let moved = super::super::cuts::moved_with_holes(&s3, &[cutter_id], &translation(&[100.0, 0.0, 0.0])).unwrap().unwrap();
+        let (moved_design, ..) = moved.of_the_parts();
+        assert!(open_edges(list_mesh(moved_design.parts.held(hull_id).unwrap()).unwrap()).is_empty());
+        assert!(list_mesh(moved_design.parts.held(cutter_id).unwrap()).unwrap().faces() > 0);
+    }
+
+    #[test]
+    fn invisible_outside_hull_enclosure_keeps_full_shell() {
+        let (s0, hull_id) = base_state_with_hull_and_room();
+        let (s1, win_id) = add_box(&s0, MESH, [40.0, -3.0, 0.0], [46.0, 3.0, 6.0]);
+        let s2 = run(
+            &Edit::internal(Arc::new(MakeWindowFromPart {
+                part: win_id,
+                opts: MakeWindowOptions { opacity: Some(0.0), style: Some(CanopyStyle::Canopy), ..MakeWindowOptions::default() },
+            })),
+            &s1,
+            &mut Cx::default(),
+        )
+        .unwrap()
+        .state;
+        let wm = list_mesh(s2.design().parts.held(win_id).unwrap()).unwrap();
+        assert_eq!(wm.faces(), 6, "outside-hull enclosure should keep its full single-sided shell");
+        assert!(open_edges(wm).is_empty());
+        assert!(!has_canopy_cuts_in(&s2, hull_id));
+    }
+
+    #[test]
+    fn trim_room_still_trims_against_hull_with_open_canopy_cutout() {
+        use crate::build::hull::forms::{AddForm, NewFormOpts};
+        use crate::interior::room_hull::RoomHull;
+        let s0 = State::new(new_design(DesignType::Spacecraft, None).unwrap(), empty_companion());
+        let hull_done = run(
+            &Edit::internal(Arc::new(AddForm {
+                shape: {
+                    let mut f = box_form([-8.0, -15.0, 0.0], [8.0, 15.0, 10.0]);
+                    f.sections[1].places = vec![[-8.0, 15.0, 0.0], [8.0, 15.0, 0.0], [8.0, 15.0, 4.0], [-8.0, 15.0, 4.0]];
+                    f
+                },
+                opts: NewFormOpts { ty: Some("Hull".into()), ..NewFormOpts::default() },
+            })),
+            &s0,
+            &mut Cx::default(),
+        )
+        .unwrap();
+        let room_op = MakeRoom {
+            shape: RoomShape::Starter(StarterShape { kind: Starter::Box, size: [8.0, 17.0, 8.0], frame: Some(translation(&[0.0, 3.5, 1.0])) }),
+            opts: RoomOpts { name: Some("Deck".into()), at_hull: Some(RoomHull::Trim), ..RoomOpts::default() },
+        };
+        let s1 = run(&Edit::internal(Arc::new(room_op)), &hull_done.state, &mut Cx::default()).unwrap().state;
+        let room_part_id = s1.design().parts.iter().find(|p| p.ty == ROOM).unwrap().id;
+        let max_z_before = mesh_bounds(list_mesh(s1.design().parts.held(room_part_id).unwrap()).unwrap()).unwrap().max[2];
+        assert!(max_z_before < 8.5, "expected Trim room to clip against closed sloped hull (max_z={max_z_before})");
+
+        // Open a canopy cutout on the same hull, then remake/re-trim the room.
+        let (s2, canopy_id) = add_box(&s1, MESH, [-2.0, -10.0, 6.0], [2.0, -7.0, 12.0]);
+        let s3 = run(
+            &Edit::internal(Arc::new(MakeWindowFromPart { part: canopy_id, opts: MakeWindowOptions::default() })),
+            &s2,
+            &mut Cx::default(),
+        )
+        .unwrap()
+        .state;
+        let room_key = s3.companion().rooms.as_ref().unwrap().rooms.iter().next().unwrap().0.clone();
+        let s4 = {
+            let mut w = Work::begin(&s3).unwrap();
+            remake(&mut w, &Remake { rooms: vec![room_key], ..Remake::default() }).unwrap();
+            w.state()
+        };
+        let max_z_after = mesh_bounds(list_mesh(s4.design().parts.held(room_part_id).unwrap()).unwrap()).unwrap().max[2];
+        assert!(max_z_after < 8.5, "expected Trim room to keep trimming against hull with open canopy cutout (max_z={max_z_after})");
     }
 
     #[test]

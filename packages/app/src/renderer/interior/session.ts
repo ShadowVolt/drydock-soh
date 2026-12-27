@@ -30,6 +30,7 @@ import { RoomCorners } from './hands/room-corners';
 import { LevelView } from './look/level-view';
 import { SolidMarks } from './people-panel';
 import { BerthMarks } from './berth-marks';
+import { CanopyMarks } from './canopy-marks';
 import { DownArrows } from './look/down-arrows';
 import { GlassHull } from './look/glass-hull';
 import { NearWalls } from './look/near-walls';
@@ -125,6 +126,7 @@ export class InteriorSession {
     draw(new DragLinks(d));
     draw(new SolidMarks(d));
     draw(new BerthMarks(d));
+    draw(new CanopyMarks(d));
     const hands = (this.hands = draw(new Hands(d, this.held)));
     const corners = new RoomCorners(d);
     const grips: GripSource[] = [

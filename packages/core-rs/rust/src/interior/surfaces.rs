@@ -492,6 +492,26 @@ fn holes_print(w: &Work, part: PartId) -> Option<u64> {
             c.at.iter().chain(link_frame(&e, l).iter().flatten()).chain(c.rim.iter().flat_map(|r| &r.at)).for_each(|x| h.put(*x));
         }
     }
+    let hash_room_cut = |h: &mut Print, c: &super::room_hull::RoomHullCut| {
+        h.put(c.whole.len() as f64);
+        h.put(c.made.len() as f64);
+        for s in &c.made {
+            s.mid.iter().chain(&s.nrm).chain([&s.area]).for_each(|x| h.put(*x));
+        }
+    };
+    for rec in super::canopy::canopy_records(&e) {
+        for c in rec.cuts.iter().filter(|c| c.part == part) {
+            any = true;
+            h.put(f64::from(rec.window.0));
+            hash_room_cut(&mut h, c);
+        }
+    }
+    for r in e.rooms.values() {
+        for c in super::room_hull::room_hull_cuts(r).iter().filter(|c| c.part == part) {
+            any = true;
+            hash_room_cut(&mut h, c);
+        }
+    }
     any.then_some(h.0)
 }
 

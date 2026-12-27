@@ -35,7 +35,7 @@ export { CheckClient, CheckHost, CheckServer, PointLookup } from './host';
 export type {
   AddTextureOptions, AddTextureSource, AddWindowOptions, Allocation, ApplySource, ApplyTextureOptions, ArgKind, ArraySpec, AtlasMark, AtlasMarkSpec,
   AtlasMaterial, AtlasMaterialSpec, AtlasOptions, AtlasPattern, AtlasPlan, AutoDensity, BevelOptions, BoardingRampSpec, BooleanMode, BooleanOptions,
-  BooleanResult, Box, BridgeEnd, BridgeEndFaces, BridgeOptions, CachedDoorRecord, CachedProp, CeilingPlane, ChangeEvent, CheckAnswer, CheckDelta,
+  BooleanResult, Box, BridgeEnd, BridgeEndFaces, BridgeOptions, CachedDoorRecord, CachedProp, CanopyStyle, CeilingPlane, ChangeEvent, CheckAnswer, CheckDelta,
   CheckHostOptions, CheckJob, CheckResult, CheckServerOptions, Colour, CombatValues, CommittedSheets, Companion, CompanionEdit, CompanionOp, CompressedSizeCheck, ConformOptions, ConvertToFormOptions, CreaseEdge,
   CrewDoor, CrewJob, CrewRoles, CrewRow, CrewSpot, CrewSpotKind, CustomView, CutOptions, CutterSpec, DecimatePartsOptions, Decimated,
   DeepReadonly, DeformRange, DeformSpec, Deformed, DensityRole, Design, DesignFields, DesignModuleSlot, DesignPatch,

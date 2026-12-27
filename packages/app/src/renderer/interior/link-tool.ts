@@ -139,6 +139,7 @@ export class LinkTool implements InteriorTool {
   private readonly canopyOpacityText = el('span', 'unit');
   private readonly canopyOpacityRow: HTMLElement;
   private readonly canopyCutHull: Switch;
+  private readonly canopyStyle: Choice<api.CanopyStyle>;
   private readonly canopyKeepSource: Switch;
   private readonly canopyRoom: Select;
   private readonly offPicked: () => void;
@@ -146,6 +147,7 @@ export class LinkTool implements InteriorTool {
   private windowOf: WindowOf = 'wall';
   private canopyOpacityVal = 0.25;
   private canopyCutHullVal = true;
+  private canopyStyleVal: api.CanopyStyle = 'flush';
   private canopyKeepSourceVal = false;
   private canopyRoomVal = '';
   private canopyRoomPicked = false;
@@ -199,6 +201,14 @@ export class LinkTool implements InteriorTool {
       this.canopyCutHullVal = on;
       this.show();
     });
+    this.canopyStyle = new Choice<api.CanopyStyle>(
+      T.canopyStyle,
+      [['flush', T.canopyStyles.flush], ['canopy', T.canopyStyles.canopy]],
+      (s) => {
+        this.canopyStyleVal = s;
+        this.show();
+      },
+    );
     this.canopyKeepSource = new Switch(T.canopyKeepSource, (on) => {
       this.canopyKeepSourceVal = on;
       this.show();
@@ -218,7 +228,7 @@ export class LinkTool implements InteriorTool {
       this.shapes,
       this.width,
       this.height,
-      ...(win ? [this.canopyOpacityRow, this.canopyCutHull, this.canopyKeepSource, this.canopyRoom] : [this.line]),
+      ...(win ? [this.canopyOpacityRow, this.canopyCutHull, this.canopyStyle, this.canopyKeepSource, this.canopyRoom] : [this.line]),
       ...(door ? [this.use] : []),
       ...(win ? [this.useWindow, this.loftCanopy] : []),
       this.lines,
@@ -377,6 +387,7 @@ export class LinkTool implements InteriorTool {
       opacity: this.canopyOpacityVal,
       cutHull: this.canopyCutHullVal,
       keepSource: this.canopyKeepSourceVal,
+      ...(this.canopyCutHullVal ? { style: this.canopyStyleVal } : {}),
       ...(room !== undefined ? { room } : {}),
     };
     const notes: string[] = [];
@@ -407,7 +418,12 @@ export class LinkTool implements InteriorTool {
     }
     const shape = newShape('roundedBox', 'y', at);
     const room = chosenRoom !== null && !isFound(chosenRoom) ? roomRefOf(chosenRoom) : undefined;
-    const settings = { opacity: this.canopyOpacityVal, cutHull: this.canopyCutHullVal, ...(room !== undefined ? { room } : {}) };
+    const settings: api.SetCanopyWindowOptions = {
+      opacity: this.canopyOpacityVal,
+      cutHull: this.canopyCutHullVal,
+      ...(this.canopyCutHullVal ? { style: this.canopyStyleVal } : {}),
+      ...(room !== undefined ? { room } : {}),
+    };
     const form = api.addForm(shape, { type: 'Window' });
     const host = this.d.host();
     let id: number | undefined;
@@ -440,6 +456,7 @@ export class LinkTool implements InteriorTool {
       shown(this.height, wall);
       shown(this.canopyOpacityRow, !wall);
       shown(this.canopyCutHull, !wall);
+      shown(this.canopyStyle, !wall && this.canopyCutHullVal);
       shown(this.canopyKeepSource, !wall);
       shown(this.canopyRoom, !wall);
       shown(this.useWindow, !wall);
@@ -450,6 +467,7 @@ export class LinkTool implements InteriorTool {
         this.canopyOpacityInput.value = String(pct);
         setText(this.canopyOpacityText, `${pct}%`);
         this.canopyCutHull.show(this.canopyCutHullVal);
+        this.canopyStyle.show(this.canopyStyleVal);
         this.canopyKeepSource.show(this.canopyKeepSourceVal);
         const rooms = this.d.state.view?.rooms ?? [];
         if (!this.canopyRoomPicked && this.canopyRoomVal === '' && this.d.state.rooms[0]) this.canopyRoomVal = this.d.state.rooms[0];

@@ -613,8 +613,11 @@ pub(super) fn close(w: &mut Work, key: &Text, part: PartId) -> Result<bool, SohE
 }
 
 /// A part's faces with every hole Drydock keeps in it closed, the part itself left as it is: what a room's walls are cut to, and what lining
-/// is made from. A hole that isn't as it was cut stays open.
+/// is made from. A hole that isn't as it was cut stays open. For a tracked canopy window whose glass is not hand-edited, returns its cutter solid.
 pub(super) fn part_whole(w: &Work, part: PartId) -> Result<Option<Arc<Mesh>>, SohError> {
+    if let Some(src) = super::canopy::restore_canopy_source_mesh(w, part) {
+        return Ok(Some(src));
+    }
     let Some(m) = w.design().parts.held(part).and_then(|p| list_mesh(p)) else { return Ok(None) };
     let mut now = m.clone();
     for h in holes_in(w, part)?.iter().rev() {
@@ -625,13 +628,37 @@ pub(super) fn part_whole(w: &Work, part: PartId) -> Result<Option<Arc<Mesh>>, So
     Ok(Some(now))
 }
 
+/// Read-only helper returning a Hull part's closed solid with link holes and canopy cuts healed (keeping room cuts intact).
+pub(super) fn hull_closed_before_canopies(w: &Work, part: PartId) -> Result<Option<Arc<Mesh>>, SohError> {
+    let Some(m) = w.design().parts.held(part).and_then(|p| list_mesh(p)) else { return Ok(None) };
+    let mut now = m.clone();
+    for h in holes_in(w, part)?.iter().rev() {
+        now = closed_or_healed(&now, &h.cut)?.unwrap_or(now);
+    }
+    now = super::canopy::heal_all_canopy_cuts_in(w, part, &now);
+    if now.faces() == 0
+        || !crate::geometry::voids::open_edges(&now).is_empty()
+        || crate::build::hull::kernel::signed_volume(&now) <= 0.0
+    {
+        return Ok(None);
+    }
+    Ok(Some(now))
+}
+
 /// `part_whole`, kept for the next one who asks: many joints ask it of one hull. The part's own faces where no hole is kept in it.
 pub(super) fn whole_kept(w: &Work, part: PartId) -> Result<Option<Arc<Mesh>>, SohError> {
     static WHOLE: super::kept::MeshKept<Option<Arc<Mesh>>> = super::kept::MeshKept::new(200);
     let Some(m) = w.design().parts.held(part).and_then(|p| list_mesh(p)) else { return Ok(None) };
     let holes = holes_in(w, part)?;
-    if holes.is_empty() {
+    let st = w.state();
+    let has_other = super::canopy::has_canopy_cuts_in(&st, part)
+        || super::room_hull::has_room_cuts_in(&st, part)
+        || super::canopy::is_canopy_window(&st, part);
+    if holes.is_empty() && !has_other {
         return Ok(Some(m.clone()));
+    }
+    if has_other {
+        return part_whole(w, part);
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for x in &holes {
@@ -675,11 +702,12 @@ pub(crate) fn with_walls_whole<'a>(before: &State, parts: &[PartId], tool: impl 
     with_walls_whole_then(before, parts, |s| Ok((tool(s)?, ())), |c, ()| Ok(c))
 }
 
-/// Whether Drydock keeps a link hole, canopy cutout, or room hull cutout in a part.
+/// Whether Drydock keeps a link hole, canopy cutout, room hull cutout, or projected canopy cutter in a part.
 pub(crate) fn has_holes(s: &State, part: PartId) -> bool {
     s.companion().rooms.as_ref().is_some_and(|e| e.links.values().any(|l| made_of(l).cuts.iter().any(|c| c.part == part)))
         || super::room_hull::has_room_cuts_in(s, part)
         || super::canopy::has_canopy_cuts_in(s, part)
+        || super::canopy::is_canopy_window(s, part)
 }
 
 /// A part's faces with every hole Drydock keeps in it closed (`part_whole`), for one who has no work in hand. None for a part without a list of faces.
@@ -716,6 +744,9 @@ pub(crate) fn with_walls_whole_then<'a, T>(
     if keys.is_empty() && !had_room_cut && !any_cut && edited_canopies.is_empty() {
         return Ok(None);
     }
+    for &win in &edited_canopies {
+        let _ = super::canopy::restore_canopy_source_in(&mut w, win)?;
+    }
     let whole = w.state();
     let (made, kept) = tool(&whole)?;
     w.after_tool(made)?;
@@ -747,6 +778,9 @@ pub(crate) fn with_walls_whole_then<'a, T>(
                 keys.push(k);
             }
         }
+    }
+    if !edited_canopies.is_empty() {
+        super::canopy::project_affected_canopies(&mut w, &edited_canopies, true)?;
     }
     if !canopy_rooms.is_empty() {
         remake(&mut w, &Remake { rooms: canopy_rooms.clone(), quiet: canopy_rooms, ..Remake::default() })?;
@@ -846,7 +880,7 @@ pub(crate) fn moved_with_holes<'a>(before: &'a State, ids: &[PartId], m: &Mat4) 
     let astray = holes_astray(&before_rooms, &w.rooms(), ids, m);
     let mut hull_sync = super::room_hull::moved_hull_parts_needing_sync(&before_rooms, &w.rooms(), w.design(), ids, m);
     let moved_canopies: Vec<PartId> = ids.iter().copied().filter(|id| super::canopy::is_canopy_window(before, *id)).collect();
-    for h in super::canopy::moved_hull_parts_needing_sync(&before_rooms, w.design(), ids) {
+    for h in super::canopy::moved_hull_parts_needing_sync(&before_rooms, w.companion(), w.design(), ids) {
         if !hull_sync.contains(&h) {
             hull_sync.push(h);
         }
@@ -869,7 +903,7 @@ pub(crate) fn moved_with_holes<'a>(before: &'a State, ids: &[PartId], m: &Mat4) 
             }
         }
     }
-    if astray.is_empty() && hull_sync.is_empty() && canopy_rooms.is_empty() {
+    if astray.is_empty() && hull_sync.is_empty() && canopy_rooms.is_empty() && moved_canopies.is_empty() {
         return Ok(followed.then(|| w.finish(before)));
     }
     let mut w = Work::begin(before)?;
@@ -886,16 +920,37 @@ pub(crate) fn moved_with_holes<'a>(before: &'a State, ids: &[PartId], m: &Mat4) 
     for key in &recut_links {
         heal_cuts(&mut w, key)?;
     }
+    for &win in &moved_canopies {
+        let _ = super::canopy::restore_canopy_source_in(&mut w, win)?;
+    }
     let start = w.state();
     w.move_parts(ids, m)?;
+    for &win in &moved_canopies {
+        super::canopy::transform_canopy_source(&mut w, win, m)?;
+    }
     lay_mirrored(&mut w, &start, ids, m)?;
     after_transform(&mut w, &start, ids, m)?;
+    if !moved_canopies.is_empty() {
+        for h in super::canopy::hulls_affected_by_canopies(&w, &moved_canopies) {
+            if !hull_sync.contains(&h) {
+                hull_sync.push(h);
+            }
+        }
+        for r in super::canopy::rooms_near_canopies(&w, &moved_canopies) {
+            if !canopy_rooms.contains(&r) {
+                canopy_rooms.push(r);
+            }
+        }
+    }
     if !hull_sync.is_empty() {
         for k in super::room_hull::sync_hull_parts(&mut w, &hull_sync, &[])? {
             if !recut_links.contains(&k) {
                 recut_links.push(k);
             }
         }
+    }
+    if !moved_canopies.is_empty() {
+        super::canopy::project_affected_canopies(&mut w, &moved_canopies, true)?;
     }
     if !canopy_rooms.is_empty() {
         remake(&mut w, &Remake { rooms: canopy_rooms.clone(), quiet: canopy_rooms, ..Remake::default() })?;

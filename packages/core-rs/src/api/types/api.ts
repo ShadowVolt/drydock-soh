@@ -2114,19 +2114,24 @@ export interface ConformOptions {
     readonly maxDistance?: number;
 }
 
-/** Options for makeWindowFromPart: optional room, opacity, cutHull, and keepSource. */
+/** Glass projection style for a 3D canopy window: 'flush' (cut-out hull skin) or 'canopy' (raised exterior dome). */
+export type CanopyStyle = 'flush' | 'canopy';
+
+/** Options for makeWindowFromPart: optional room, opacity, cutHull, keepSource, and style. */
 export interface MakeWindowOptions {
     readonly room?: string | number;
     readonly opacity?: number;
     readonly cutHull?: boolean;
     readonly keepSource?: boolean;
+    readonly style?: CanopyStyle;
 }
 
-/** Options for setCanopyWindow: optional cutHull, opacity, and room (null clears the room group). */
+/** Options for setCanopyWindow: optional cutHull, opacity, room (null clears the room group), and style. */
 export interface SetCanopyWindowOptions {
     readonly cutHull?: boolean;
     readonly opacity?: number;
     readonly room?: string | number | null;
+    readonly style?: CanopyStyle;
 }
 
 /** Options for wrapHull: optional paddingFt, sections, style, flatColor, and name. */
