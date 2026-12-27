@@ -24,6 +24,7 @@ use super::keep::made_of;
 use super::links::{add_joint_like, as_it_was, remake_with_rooms, rooms_of, shape_door, JointKind, LinkPatch, LinkSpec, RemoveRoomLink, SetRoomLink, Side};
 use super::make::{make_room, numbered, reshape, NewShapeOpts, RemoveRoom, RemoveRoomOpts, RoomOpts, RoomPatch, RoomShape, SetRoom, SpaceShape};
 use super::outer::outer_set;
+use super::rim::{hold_like, is_to_space};
 use super::moves::{and_inside, down_by, move_rooms, move_sides, with_sides, SideMoved};
 use super::shape::{ceiling_at, floor_at, pieces_of};
 use super::work::Work;
@@ -1035,12 +1036,19 @@ fn joints(before: &State, user: &State, done: &mut Done) -> Result<(), SohError>
     }
     for (key, l) in is.links.iter().filter(|(_, l)| is_joint(l) && l.gap.is_none() && rooms_of(l).iter().any(&paired)) {
         let old = was.links.get(key);
-        if old.is_some_and(|x| Arc::ptr_eq(x, l) || same_rim(&was, x, &is, l)) {
+        // What was said of its rim in this step: whether it holds people.
+        let hold = old.filter(|x| hold_like(x) != hold_like(l)).and_then(|_| hold_like(l));
+        if hold.is_none() && old.is_some_and(|x| Arc::ptr_eq(x, l) || same_rim(&was, x, &is, l)) {
             continue;
         }
         let Some(e) = done.state.companion().rooms.clone() else { continue };
         // Made on both sides in one step, taken along by its room's twin, or in the middle itself.
-        if e.links.values().any(|m| is_joint(m) && joints_across(&is, l, &e, m)) {
+        if let Some((link, m)) = e.links.iter().find(|(_, m)| is_joint(m) && joints_across(&is, l, &e, m)) {
+            // One whose own rim the user set as well is as they want it.
+            let said = matches!((was.links.get(link), is.links.get(link)), (Some(x), Some(y)) if hold_like(x) != hold_like(y));
+            if hold.is_some() && link != key && !said && is_to_space(m) && hold_like(m) != hold {
+                also(done, SetRoomLink { link: link.clone(), patch: LinkPatch { hold, ..LinkPatch::default() } })?;
+            }
             continue;
         }
         let Some(place) = link_frame(&is, l) else { continue };
@@ -1053,7 +1061,7 @@ fn joints(before: &State, user: &State, done: &mut Done) -> Result<(), SohError>
                 // Its first room may be the one on the far side: then its place looks the other way.
                 let there = e.links.get(&link).and_then(|m| link_frame(&e, m)).unwrap_or(at);
                 let (at, outline) = if dot(&col(&there, 2), &col(&at, 2)) < 0.0 { (turned_about(&at), Outline(outline_across(&outline.0))) } else { (at, outline) };
-                also(done, SetRoomLink { link, patch: LinkPatch { at: Some(at), outline: Some(outline), ..LinkPatch::default() } })
+                also(done, SetRoomLink { link, patch: LinkPatch { at: Some(at), outline: Some(outline), hold, ..LinkPatch::default() } })
             }
             None if old.is_some() => continue,
             None => {
