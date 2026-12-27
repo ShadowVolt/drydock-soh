@@ -955,7 +955,8 @@ pub(super) fn reshape(w: &mut Work, key: &Text, shape: &RoomShape, opts: &NewSha
     let r = w.room(&key)?;
     let walked = if shape.walked().is_some() { walked } else { r.walked.clone() };
     let mut next = RoomRecord { seen, walked, ..(*r).clone() };
-    let of_floor = Sides::of_walked([&was[0], &was[1]], &of_walls, &mut next);
+    // A platform's space takes its new outline when it is made again (platforms.rs `settle`): until then the record has the old one, with the old sides.
+    let of_floor = if platform.is_some() { of_walls.clone() } else { Sides::of_walked([&was[0], &was[1]], &of_walls, &mut next) };
     // A Whole Floor that somebody gave another outline is one no more.
     let outline = |s: &Space| pieces_of(s).first().map(|p| p.outline.clone());
     if let Some(p) = platform.filter(|p| p.whole && outline(&next.seen) != outline(&r.seen)) {

@@ -30,8 +30,9 @@ fn holds(s: &State, name: &str) -> Vec<(String, Holds)> {
     out
 }
 
+/// The edges with a barrier of their own. The one in the middle of a platform is none.
 fn sheets(s: &State, name: &str) -> Vec<String> {
-    let mut out: Vec<String> = named(s, name).parts.iter().filter(|p| p.job == OwnedJob::Edge && p.part.is_some()).map(|p| p.key.to_string()).collect();
+    let mut out: Vec<String> = named(s, name).parts.iter().filter(|p| p.job == OwnedJob::Edge && p.part.is_some() && p.key != *"under").map(|p| p.key.to_string()).collect();
     out.sort();
     out
 }
