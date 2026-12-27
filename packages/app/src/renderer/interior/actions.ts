@@ -208,6 +208,8 @@ export function registerInteriorActions(r: ActionRegistry): () => void {
       run: () => (page ? runNow(page, action) : undefined),
     }),
   );
+  // It is about what is being placed, so it begins no session of its own.
+  offs.push(r.register('interior.behind', { available: () => sessionNow()?.placing || TEXT.interior.hands.nothingPlaced, run: () => sessionNow()?.behind() }));
   return () => offs.forEach((off) => off());
 }
 

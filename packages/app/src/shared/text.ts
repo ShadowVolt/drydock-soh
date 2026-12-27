@@ -6475,6 +6475,8 @@ const BASE = {
       hullTurns: "This room is the hull's own inside. Move the part in Model.",
       /** While something is placed, at the edge of the view after the name of what is lit; the key goes in (shared/keys.ts withKeys). */
       behind: '{key:interior.behind}: behind',
+      /** The same key where nothing is. */
+      nothingPlaced: 'Nothing is being placed at the pointer.',
       /** A drag that made nothing. */
       tooShort: 'Nothing drawn: the drag was too short.', edgeOn: 'Nothing drawn: the floor is seen from its edge. Turn the view.',
       /** Undo steps that the page names itself. */

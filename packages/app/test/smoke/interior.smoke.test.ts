@@ -437,6 +437,12 @@ describe('the Interior tab', () => {
     await a.tool('interior.platformBox');
     await a.hover([-25, -25, 20]);
     await a.shot('platform-1-before');
+    // The key for the part behind goes on to the hull part round the room, and back.
+    expect(await a.line()).toMatch(/^Hold\./);
+    await a.key('t');
+    await expect.poll(a.line.bind(a), { timeout: 5_000 }).not.toMatch(/^Hold\./);
+    await a.key('t');
+    await expect.poll(a.line.bind(a), { timeout: 5_000 }).toMatch(/^Hold\./);
     await made(() => a.drag([-25, -25, 20], [-8, -8, 20]));
     await a.tool('interior.platformCorners');
     for (const p of [[8, -25, 20], [25, -25, 20], [25, -8, 20]] as const) await a.click(p);
