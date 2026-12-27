@@ -346,7 +346,7 @@ const CAUSE_WORDS: Readonly<Record<string, CauseWords>> = {
   'floor-thin': cause('Thin floor', 'The game sees through a floor this thin. Crew may set out for a path in the other room, which they never reach.', 'Make the slab between the rooms thicker, or lay a barrier floor in it.'),
   'walked-short': cause('Missing walkable space', 'Part of the room has no floor or air for the game, so people fall where they should stand or float.', 'Have the walkable space fitted to the room again.'),
   'rooms-apart': cause('Gap between rooms', 'People are stopped where one room is cut out of the other.', 'Have the walkable space of the outer room fitted to it again.'),
-  'trim-short': cause('Half trimmed room', 'The walls are trimmed to the hull and the walkable space is not, so people can walk out through the hull.', 'Trim the room again.'),
+  'trim-short': cause('Half-trimmed room', 'The walls are trimmed to the hull and the walkable space is not, so people can walk out through the hull.', 'Trim the room again.'),
   'platform-outside': cause('Platform outside its room', 'The part of it past the room holds nobody.', 'Move the platform back into the room, or make it smaller.'),
   'room-not-checked': cause('Room not fully checked', "Drydock couldn't work out some checks of the room, so problems of it may be missing from this list.", 'Move or change the room a little, and it is checked again.'),
   'filled-kept': cause('Room behind its hull part', 'The hull part has changed and the room has not, so its walkable space no longer keeps to the hull.', 'Change the part until it can be a room again, or draw the room by hand.'),

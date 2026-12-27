@@ -1073,7 +1073,7 @@ export function subdivideParts(ids: readonly number[], opts?: SubdivideOptions):
 /**
  * Edit bevelEdges(id, edges, { width, segments?, profile? }): bevels the edges of Hull or Mesh part `id` that `edges`
  * picks ({ edges: [...] } by name, or { sharperThanDeg, within? } by angle), as bevelFaces does, in one undo step. Each
- * face beside a bevelled edge is cut back `width` feet in its own plane, so it stays flat, and a strip joins the cut
+ * face beside a beveled edge is cut back `width` feet in its own plane, so it stays flat, and a strip joins the cut
  * lines: round (the default, in `segments` steps, by default enough that each turns at most 20 degrees; lit smooth into
  * its faces) or a chamfer (one flat band). Edges meeting end to end run on as one strip, turning at a mitre; where three
  * meet at a corner of three faces a corner patch closes them; where two meet beside a plain edge, a small patch fills
@@ -1083,7 +1083,7 @@ export function subdivideParts(ids: readonly number[], opts?: SubdivideOptions):
  * with what it adds and the room there is, and what fits, each found by building: fewer segments, the triangles to take
  * off the rest of the design, or, of more than one named edge, how many of the first named (one that could add more than
  * four times that is refused before it is built, with the same edge count and the segments it counted with). The note
- * gives the edges bevelled, the profile,
+ * gives the edges beveled, the profile,
  * width and segments, and the triangles added.
  *
  * Where that way is refused, it goes without the odd edge at each inner corner, and then over the surface, walking back
@@ -1093,7 +1093,7 @@ export function subdivideParts(ids: readonly number[], opts?: SubdivideOptions):
  * nothing at all can be rounded.
  *
  * A way is refused, changing nothing and naming the place, at an edge on an open
- * rim or on faces bent less than 1 degree, at a corner of four or more bevelled edges or three and a plain one (with
+ * rim or on faces bent less than 1 degree, at a corner of four or more beveled edges or three and a plain one (with
  * an edge to leave out where the rest then builds), at an end where the faces past it leave no room for that flat face (10
  * degrees) or a face beside the edge turns inwards, at an edge of three faces or more on or beside the faces it changes
  * (elsewhere on the part they don't matter), at a width that would pass a face's far end or leave a piece under

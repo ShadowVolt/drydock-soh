@@ -553,7 +553,7 @@ impl<'a> Once<'a> {
             // points, by at most half the gap). Elsewhere it is refused. The sections grow in proportion to the width, so no other
             // width would do.
             let Some(nt) = &j.notch else {
-                let said = SohError::new(format!("{}: the two bevelled edges at {} can't turn the corner there, as the faces between them don't meet both strips at the same points", self.what, at(&x)));
+                let said = SohError::new(format!("{}: the two beveled edges at {} can't turn the corner there, as the faces between them don't meet both strips at the same points", self.what, at(&x)));
                 return Err(Caught::Corner { said, v }.into());
             };
             let top = self.meet(v, nt.top, e, f);

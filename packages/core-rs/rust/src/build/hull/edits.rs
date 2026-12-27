@@ -1374,7 +1374,7 @@ impl Op for BevelEdges {
         let width = metres(o.width, None);
         let how = if o.profile == Some(BevelOptionsProfile::Chamfer) { format!("chamfered {width}") } else { format!("rounded {width} in {}", count(r.segments, "segment")) };
         let more = if r.added >= 0.0 { format!("adding {}", count(r.added, "triangle")) } else { format!("with {} fewer triangle{}", -r.added, if r.added == -1.0 { "" } else { "s" }) };
-        let note = format!("bevelled {} of part {id}, {how}, {more}; the design now has {}", count(f64::from(r.edges), "edge"), triangles(rest + tris(&out)));
+        let note = format!("beveled {} of part {id}, {how}, {more}; the design now has {}", count(f64::from(r.edges), "edge"), triangles(rest + tris(&out)));
         replaced(before, id, &out, std::iter::once(note).chain(r.note()).collect())
     }
 }

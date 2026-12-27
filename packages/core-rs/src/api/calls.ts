@@ -2409,7 +2409,7 @@ export const subdivideFaces: (faces: readonly {
 }[] = (...args) => ask('subdivideFaces', args);
 
 /**
- * bevelFaces(faces, edges, opts): `faces` (one part's mesh) with the edges `edges` picks bevelled ({ edges: [...] } or
+ * bevelFaces(faces, edges, opts): `faces` (one part's mesh) with the edges `edges` picks beveled ({ edges: [...] } or
  * { sharperThanDeg, within? }), as the bevelEdges edit does with `opts` ({ width, segments?, profile? }): each face beside
  * an edge cut back `width` feet in its own plane, and a round or chamfered strip between, with corner patches where
  * edges meet. Faces it doesn't reach come back as the same objects. Refused as the edit is, naming the place.
