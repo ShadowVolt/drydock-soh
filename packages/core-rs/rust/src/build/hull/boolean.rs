@@ -9,6 +9,11 @@
 //! cutter's may bend by under SNAP_FT), and nothing is moved onto or out of an untouched face. A thin triangle that is
 //! left is kept and counted when it is at least THIN_FLOOR_FT across, has area and is lit from the front; else refused.
 //!
+//! **Straight seams** (`leave_out_diagonals`): a side whose four corners aren't in one plane is two triangles. The meeting line bends at
+//! their diagonal and back at the side's edge, and a row of such sides gives a seam with teeth. So the points on the diagonals of bent sides
+//! are left out after the repair, and the line runs straight from edge to edge. Those sides then leave the planes they were cut from, by no
+//! more than they bend themselves; no other side does.
+//!
 //! **Faces** (FACES.md): what is left of a face the cut touched is one face again, or one for each piece of it. `boolean_joined`
 //! also cuts each of these once more, whole, without the points that only the triangles inside the two faces put there: so cut
 //! after cut leaves no more triangles than the shape needs.
@@ -18,14 +23,14 @@
 use crate::build::cdt::{refine, Fatten};
 use crate::build::hull::arrange::{adjacency, arrange, ekey, Arranged, EdgeKey, Piece, PieceOn};
 use crate::build::hull::bevel::cut::orient2;
-use crate::build::hull::contacts::{contacts_or_near_miss, edges_of, metric, other, taken_first, ContactError, Contacts, NearMiss, WedgeRelation, WALL_FT};
-use crate::build::hull::faces::{faces_of, number_by_stored};
-use crate::build::hull::fold::flat_together;
+use crate::build::hull::contacts::{contacts_or_near_miss, edges_of, metric, other, taken_first, ContactError, Contacts, NearMiss, PointKey, WedgeRelation, WALL_FT};
+use crate::build::hull::faces::{faces_of, number_by_stored, two_at};
+use crate::build::hull::fold::{flat_together, FACE_FLAT_FT};
 use crate::build::hull::frames::point_text;
-use crate::build::hull::kernel::{bary_corner, closest_on_tri, corner_of, edge_uses, face_faults, group_ids, lerp_corner, mesh_faces, new_group, plane_axes, segment_distance, signed_volume, to_mesh, winding_number, Corner, EdgeUses, FaceFaults, HullMesh, MeshTri, Tri, TriGrid, NO_GROUP, SNAP_FT};
-use crate::build::hull::recut::{cut_again, hidden_lines, loops_in, pieces_of, NewOutline, OldFace};
+use crate::build::hull::kernel::{bary_corner, closest_on_tri, corner_of, edge_crossing, edge_uses, face_faults, group_ids, lerp_corner, mesh_faces, new_group, plane_axes, segment_distance, signed_volume, to_mesh, winding_number, Corner, EdgeUses, FaceFaults, HullMesh, MeshTri, Tri, TriGrid, NO_GROUP, SNAP_FT};
+use crate::build::hull::recut::{cut_again, hidden_lines, loops_in, pieces_of, NewOutline, OldFace, HIDDEN_UV};
 use crate::build::hull::regions::sliver2;
-use crate::build::hull::thin::{faults_by_face, first_noted, same_places, FlatFaces};
+use crate::build::hull::thin::{faults_by_face, first_noted, noted_faults, same_places, FlatFaces};
 use crate::build::hull::welded_view::welded_view;
 use crate::build::shapes::MIN_EDGE_FT;
 use crate::checks::diagnostics_shape::is_sliver;
@@ -37,16 +42,16 @@ use crate::geometry::relight::behind_dot;
 use crate::geometry::rasterise::{tri_collapsed, tri_normal, FUZZ};
 use crate::given::Which;
 use crate::js::jsmath;
-use crate::js::jsnum::{js_max, js_min, js_round};
+use crate::js::jsnum::{js_max, js_min, js_round, to_fixed};
 use crate::js::map::{JsMap, JsSet};
 use crate::mesh::{Mesh, MeshBuilder};
 use crate::model::commands::{patched_attr, AttrPatch};
 use crate::model::mat4::{multiply, scaling, translation};
 use crate::model::transform::transform_faces;
 use crate::planned::Makers;
-use crate::vec3::{add, add_scaled, cross, distance, dot, length, mid, same_bytes, scale, sub, Vec2, Vec3};
+use crate::vec3::{add, add_scaled, box_of, cross, distance, dot, length, lerp, mid, same_bytes, scale, sub, unit_recip_or_zero as unit, Vec2, Vec3};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -66,7 +71,16 @@ const REPAIR_ROUNDS: u32 = 3;
 const STEINER_EXTRA: f64 = 16.0;
 /// The most triangles one face may hold for the repair to triangulate it again: a bound on the work.
 const PATCH_MOST: usize = 600;
-const MOVE: &str = "move the cutter about 0.02 ft";
+/// How far a point left out of the meeting line may be, square to the bent side it is on, off the line without it: as far as the side's
+/// fourth corner is off the plane of the other three, and at most this.
+const BEND_MOST_FT: f64 = 1.0;
+/// The most a triangle may turn, in degrees, where a point is left out of the meeting line.
+const TURN_MOST_DEG: f64 = 25.0;
+/// How near the cutter's wall an edge of the target runs along it, in feet.
+const ALONG_FT: f64 = 0.5;
+/// How far such an edge is off the wall, in feet, once the cutter is moved as advised.
+const CLEAR_FT: f64 = 0.05;
+const MOVE: &str = "move the cutter a little";
 
 named! {
     pub enum BooleanMode {
@@ -98,6 +112,48 @@ pub struct BooleanResult {
     pub cutter_moved: f64,
     /// Corners of the cutter just under the target's surface, at the edge of the cut, that were moved onto it.
     pub corners_moved: f64,
+    /// Points on the diagonals of bent sides that were left out of the meeting line, with those beside them inside a side.
+    pub left_out: f64,
+    /// The edge of the target that all of the thin triangles kept come from, and what clears them; None where there are none, or no one move of the cutter does.
+    pub thin_along: Option<ThinAlong>,
+}
+
+/// An edge of the target that a wall of the cutter runs along, so near that thin faces are left between the two.
+#[derive(Clone, Debug)]
+pub struct ThinAlong {
+    /// From end to end, as far as it goes on beside the wall.
+    pub edge: [Vec3; 2],
+    /// The way to move the cutter, and how far, for the wall to be CLEAR_FT off that edge and those joined to it.
+    pub clear: Vec3,
+}
+
+impl ThinAlong {
+    /// "where the cutter's wall runs along the edge from (8.0, 10.0, 5.4) to (8.0, 40.0, 6.6); move it 0.06 ft toward +x"
+    pub(crate) fn said(&self) -> String {
+        let [a, b] = self.edge.each_ref().map(point_text);
+        format!("where the cutter's wall runs along the edge from {a} to {b}; move it {} toward {}", metric(length(&self.clear)), way_text(&self.clear))
+    }
+
+    /// The same for the cutter as it was before it was moved by `delta`. None where it was clear there.
+    fn before(self, delta: &Vec3) -> Option<ThinAlong> {
+        let way = unit(&self.clear);
+        let by = length(&self.clear) + dot(&way, delta);
+        (by > 0.0).then(|| ThinAlong { clear: scale(&way, hundredths(by)), ..self })
+    }
+}
+
+/// A length rounded up to a hundredth of a foot, as it is told.
+fn hundredths(ft: f64) -> f64 {
+    (ft * 100.0 - 1e-3).ceil() / 100.0
+}
+
+/// A direction for a message: "+x", or by its shares of the three axes where it runs along none of them.
+fn way_text(way: &Vec3) -> String {
+    let u = unit(way);
+    match (0..3).find(|k| u[*k].abs() > 0.9998) {
+        Some(k) => format!("{}{}", if u[k] > 0.0 { '+' } else { '-' }, ['x', 'y', 'z'][k]),
+        None => format!("({})", u.map(|x| to_fixed(js_round(x * 100.0) / 100.0 + 0.0, 2)).join(", ")),
+    }
 }
 
 #[derive(Clone)]
@@ -196,7 +252,7 @@ struct OTri {
     dead: bool,
     /// Bit k set when the edge from corner k to the next lies on an edge of the solid's own triangles as given.
     rim: u8,
-    /// The corners of the source triangle it lies in, as the result has them (a reversed cutter's turned): a corner added or moved inside it takes its UV, normal and trailer from these. None where they are its own (`c`), as they are on a fixed one.
+    /// The corners of the source triangle it lies in, as the result has them (a reversed cutter's turned): a corner added or moved inside it takes its UV, normal and trailer from these. None where they are its own (`c`), as they are on a fixed one and on one that left its source triangle's plane (leave_out_diagonals).
     src: Option<Rc<Corners>>,
     /// Whether it lies where the target's own shells overlap (kept more than once there, or an inner face of the target).
     overlap: bool,
@@ -302,7 +358,11 @@ fn boolean_by(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOpt
         res.cutter_moved = given.pos.iter().zip(&now.pos).fold(0.0, |far, (p, q)| js_max(far, distance(p, q)));
         Ok(res)
     };
-    let try_shift = |delta: Vec3| try_with(transform_faces(b, &translation(&delta))?);
+    let try_shift = |delta: Vec3| -> Result<BooleanResult, BooleanAttemptError> {
+        let mut res = try_with(transform_faces(b, &translation(&delta))?)?;
+        res.thin_along = res.thin_along.and_then(|x| x.before(&delta));
+        Ok(res)
+    };
 
     // 1. Iterative exact micro-snap onto the near-missed corner/surface (preserves user alignment), or off a thin wall.
     let mut total = [0.0; 3];
@@ -561,7 +621,9 @@ fn boolean_once(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanO
             }
         }
     }
-    let mut mesh = Repair { origins: pos.iter().map(|p| vec![*p]).collect(), pos, tris, corner, seam_of, what, moved: 0, flipped: 0 };
+    let numbers = [a, b].map(|m| number_by_stored(faces_of(welded_view(m)), m.faces()));
+    let inner = inner_points(&c, [a, b].map(|m| &welded_view(m).uses), &numbers, &|p| w.find(p).filter(|g| *g < count));
+    let mut mesh = Repair { origins: pos.iter().map(|p| vec![*p]).collect(), pos, tris, corner, seam_of, inner, what, moved: 0, flipped: 0 };
     let repaired_t_junctions = mesh.t_junctions()?;
     // Moves and flips first (a move can take away a thin strip that no triangulation could), then each face holding a
     // sliver triangulated again with points added inside; again while either changes something.
@@ -578,12 +640,17 @@ fn boolean_once(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanO
     // The cutter's own corners, which are points of the shape as the target's are.
     let mut own = mesh.corner.clone();
     own.extend(c.b.pos.iter().map(|p| w.id(p)).filter(|g| *g < count));
-    let numbers = [a, b].map(|m| number_by_stored(faces_of(welded_view(m)), m.faces()));
+    let left_out = mesh.leave_out_diagonals(&numbers);
     mesh.faces_again(&numbers, &own, &given_behind, join);
     // Those too thin to keep as they are, judged once the faces are made.
-    let (thin_kept, mut thinner) = mesh.thin_left();
+    let (kept, mut thinner) = mesh.thin_left();
+    let thin_kept = kept.len() as u32;
+    let too_thin = |t: TooThin| {
+        let along = thin_along(&c, &numbers, &[t.at]);
+        BooleanAttemptError::Other(t.refusal(along))
+    };
     if !by_face && !thinner.is_empty() {
-        return Err(BooleanAttemptError::Other(thinner.swap_remove(0).1));
+        return Err(too_thin(thinner.swap_remove(0).1));
     }
     let thinner_count = thinner.len();
     let given_thin = mesh.given_thin();
@@ -625,8 +692,8 @@ fn boolean_once(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanO
     }
     let faces = made.finish(Some(a));
 
-    if let Some(e) = first_noted(&faces, thinner) {
-        return Err(BooleanAttemptError::Other(e));
+    if let Some(t) = first_noted(&faces, thinner) {
+        return Err(too_thin(t));
     }
 
     // ---- the final checks (a guard on this code: what passed the repair should pass them)
@@ -666,8 +733,10 @@ fn boolean_once(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanO
 
     let seams = seams_of(&faces, &origin);
     // Whole faces are cut as they are cut: only a thin triangle that is a fault of the shape is worth telling.
+    let told: Vec<Tri> = if join { kept.iter().zip(noted_faults(&faces, &kept)).filter(|x| x.1).map(|x| *x.0).collect() } else { kept };
     let thin_kept = if join && thin_kept > 0 { js_min(thin_kept as f64, faults_by_face(&faces).slivers) } else { thin_kept as f64 };
-    Ok(BooleanResult { faces, origin, seams, first_cut_face, repaired_t_junctions: repaired_t_junctions as f64, moved_to_edge: mesh.moved as f64, flipped: mesh.flipped as f64, thin_kept, cutter_moved: 0.0, corners_moved })
+    let thin_along = thin_along(&c, &numbers, &told);
+    Ok(BooleanResult { faces, origin, seams, first_cut_face, repaired_t_junctions: repaired_t_junctions as f64, moved_to_edge: mesh.moved as f64, flipped: mesh.flipped as f64, thin_kept, cutter_moved: 0.0, corners_moved, left_out: left_out as f64, thin_along })
 }
 
 /// Which of a triangle's corners are lit from behind, as `face_faults` has it.
@@ -1034,11 +1103,161 @@ fn seg_dist2(q: &Vec2, a: &Vec2, b: &Vec2) -> f64 {
     jsmath::hypot2(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy)
 }
 
+/// A thin triangle that can't stay: where it is, the start of its refusal, and why it is there as far as its own shape tells.
+struct TooThin {
+    at: Tri,
+    leaves: String,
+    why: String,
+}
+
+impl TooThin {
+    /// `along`: the edge of the target it comes from, where one was found. Only then is a distance advised.
+    fn refusal(self, along: Option<ThinAlong>) -> SohError {
+        SohError::new(format!("{}, {}", self.leaves, along.map_or(self.why, |x| format!("{} to clear it", x.said()))))
+    }
+}
+
+/// The edge of the target the thin triangles `thin` come from, and the move of the cutter that clears them all: they all stand on one
+/// wall of the cutter, and each is beside an edge that runs along it.
+fn thin_along(c: &Contacts, numbers: &[Vec<u32>; 2], thin: &[Tri]) -> Option<ThinAlong> {
+    // The cutter's sides a thin triangle stands on: with two corners, or with one where it runs along the side as a whole.
+    let walls = |t: &Tri| -> BTreeSet<u32> {
+        let mut on: BTreeMap<u32, u8> = BTreeMap::new();
+        for s in &c.b.tris {
+            let q = s.v.map(|g| c.b.pos[g as usize]);
+            let there = (0..3).filter(|k| distance(&closest_on_tri(&t[*k], &q), &t[*k]) < SNAP_FT).fold(0, |bits, k| bits | 1 << k);
+            if there != 0 {
+                let n = unit(&facing(&q));
+                let runs_along = t.iter().all(|p| dot(&n, &sub(p, &q[0])).abs() <= ALONG_FT);
+                *on.entry(numbers[1][s.face as usize]).or_default() |= there | u8::from(runs_along) << 3;
+            }
+        }
+        on.into_iter().filter(|x| x.1.count_ones() > 1).map(|x| x.0).collect()
+    };
+    let mut all = walls(thin.first()?);
+    for t in &thin[1..] {
+        if all.is_empty() {
+            return None;
+        }
+        let its = walls(t);
+        all.retain(|w| its.contains(w));
+    }
+    all.into_iter().find_map(|w| along_wall(c, numbers, w, thin))
+}
+
+/// The same for one wall of the cutter, by its side's number.
+fn along_wall(c: &Contacts, numbers: &[Vec<u32>; 2], wall: u32, thin: &[Tri]) -> Option<ThinAlong> {
+    let (m, at) = (&c.a, |g: u32| &c.a.pos[g as usize]);
+    let face: Vec<Tri> = c.b.tris.iter().filter(|t| numbers[1][t.face as usize] == wall).map(|t| t.v.map(|g| c.b.pos[g as usize])).collect();
+    let widest = face.iter().max_by(|x, y| order(length(&facing(x)), length(&facing(y))))?;
+    let n = unit(&facing(widest));
+    let off = |g: u32| dot(&n, &sub(at(g), &widest[0]));
+    let apart = |[x, y]: [u32; 2], t: &Tri| {
+        let sides = (0..3).map(|k| segment_distance(at(x), at(y), &t[k], &t[(k + 1) % 3]).d);
+        sides.chain([x, y].map(|g| distance(&closest_on_tri(at(g), t), at(g)))).fold(f64::INFINITY, js_min)
+    };
+    // The target's edges beside the wall, and of them those beside the thin triangles and the ones joined to these.
+    let number = |i: u32| numbers[0][m.tris[i as usize].face as usize];
+    let uses = edge_uses(m);
+    let edge = |e: &(u32, u32), users: &[u32]| two_at(m, *e, users).is_none_or(|[(i, _), (j, _)]| number(i) != number(j));
+    let beside = |e: [u32; 2]| e.iter().all(|g| off(*g).abs() <= ALONG_FT) && face.iter().any(|t| apart(e, t) <= ALONG_FT);
+    let all: Vec<[u32; 2]> = uses.iter().filter(|(e, users)| beside([e.0, e.1]) && edge(e, users)).map(|(e, _)| [e.0, e.1]).collect();
+    if !thin.iter().all(|t| all.iter().any(|e| apart(*e, t) <= ALONG_FT)) {
+        return None;
+    }
+    let (mut row, mut rest): (Vec<[u32; 2]>, Vec<[u32; 2]>) = all.into_iter().partition(|e| thin.iter().any(|t| apart(*e, t) <= ALONG_FT));
+    loop {
+        let ends: HashSet<u32> = row.iter().flatten().copied().collect();
+        let more: Vec<[u32; 2]>;
+        (more, rest) = rest.into_iter().partition(|e| e.iter().any(|g| ends.contains(g)));
+        if more.is_empty() {
+            break;
+        }
+        row.extend(more);
+    }
+    let (lo, hi) = row.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), g| (js_min(lo, off(*g)), js_max(hi, off(*g))));
+    // The wall goes past all of them, the shorter way.
+    let (up, down) = (hi + CLEAR_FT, CLEAR_FT - lo);
+    if !(up > 0.0 && down > 0.0) {
+        return None;
+    }
+    let clear = if up <= down { scale(&n, hundredths(up)) } else { scale(&n, -hundredths(down)) };
+    // From the edge nearest the first of them, on both ways as long as it goes on in line.
+    let middle = |e: &[u32; 2]| mid(at(e[0]), at(e[1]));
+    let to_first = |e: &[u32; 2]| distance(&closest_on_tri(&middle(e), &thin[0]), &middle(e));
+    let first = row.iter().copied().min_by(|x, y| order(to_first(x), to_first(y)))?;
+    let end = |[mut from, mut to]: [u32; 2]| {
+        let mut seen = HashSet::from([from, to]);
+        loop {
+            let way = unit(&sub(at(to), at(from)));
+            let next = row.iter().filter_map(|[x, y]| if *x == to { Some(*y) } else { (*y == to).then_some(*x) }).filter(|g| !seen.contains(g));
+            let ahead = next.map(|g| (dot(&unit(&sub(at(g), at(to))), &way), g)).filter(|x| x.0 > 0.7);
+            let Some((_, g)) = ahead.max_by(|x, y| order(x.0, y.0).then(y.1.cmp(&x.1))) else { return *at(to) };
+            seen.insert(g);
+            (from, to) = (to, g);
+        }
+    };
+    Some(ThinAlong { edge: [end([first[1], first[0]]), end(first)], clear })
+}
+
+/// The diagonal of a side the meeting line crosses: the way the side faces there, and how far its fourth corner is off the plane of the
+/// other three.
+#[derive(Clone)]
+struct Bend {
+    n: Vec3,
+    off: f64,
+}
+
+/// The points of the meeting line that lie inside a side of either solid, by their welded ids, each with the diagonals it is on. Only the
+/// triangles inside the sides ask for them. Not among them: a corner of either solid, and a point on an edge of one.
+fn inner_points(c: &Contacts, uses: [&EdgeUses; 2], numbers: &[Vec<u32>; 2], id: &dyn Fn(&Vec3) -> Option<u32>) -> HashMap<u32, Vec<Bend>> {
+    let on = |x: Which, e: [u32; 2]| diagonal(if x == Which::A { &c.a } else { &c.b }, uses[x as usize], &numbers[x as usize], (e[0], e[1]));
+    let mut out: HashMap<u32, Option<Vec<Bend>>> = HashMap::new();
+    for p in &c.points {
+        let Some(g) = id(&p.pos) else { continue };
+        let bends = match p.key {
+            PointKey::Corner { .. } => None,
+            PointKey::EdgeTri { of, edge, .. } => on(of, edge).map(|b| vec![b]),
+            PointKey::EdgeEdge { a, b } => on(Which::A, a).zip(on(Which::B, b)).map(|(a, b)| vec![a, b]),
+        };
+        let had = out.entry(g).or_insert_with(|| Some(vec![]));
+        *had = had.take().zip(bends).map(|(mut had, more)| {
+            had.extend(more);
+            had
+        });
+    }
+    out.into_iter().filter_map(|(g, bends)| Some((g, bends?))).collect()
+}
+
+/// An edge inside a side of a solid (`number`: each stored face's side). None for an edge between two sides, and for one the texture or the
+/// paint breaks at: a point on that is seen.
+fn diagonal(m: &HullMesh, uses: &EdgeUses, number: &[u32], e: EdgeKey) -> Option<Bend> {
+    let [(i, k), (j, l)] = two_at(m, e, uses.get(&e)?)?;
+    let (t, u) = (&m.tris[i as usize], &m.tris[j as usize]);
+    let goes_on = |x: usize, y: usize| (0..2).all(|d| (t.c[x].uv[d] - u.c[y].uv[d]).abs() <= HIDDEN_UV) && same_bytes(&t.c[x].extra, &u.c[y].extra);
+    if number[t.face as usize] != number[u.face as usize] || !goes_on(k, (l + 1) % 3) || !goes_on((k + 1) % 3, l) {
+        return None;
+    }
+    let [p, q] = [t, u].map(|t| t.v.map(|g| m.pos[g as usize]));
+    let [n, o] = [&p, &q].map(|t| unit(&facing(t)));
+    let off = js_min(dot(&n, &sub(&q[(l + 2) % 3], &p[0])).abs(), dot(&o, &sub(&p[(k + 2) % 3], &q[0])).abs());
+    Some(Bend { n: unit(&add(&n, &o)), off })
+}
+
 /// The live triangles using each edge, each with the corner the edge starts at.
 type Uses = HashMap<EdgeKey, Vec<(usize, usize)>>;
 
 /// How a triangle was before a move: its facing, and whether it was a sliver.
 type Before = Vec<(usize, Vec3, bool)>;
+
+/// A triangle as it was before points of the meeting line beside it were left out, and the stretches of the line they were in.
+struct Was {
+    v: [u32; 3],
+    c: Corners,
+    rim: u8,
+    src: Option<Rc<Corners>>,
+    by: Vec<usize>,
+}
 
 /// The result's triangles being repaired.
 struct Repair<'a> {
@@ -1048,6 +1267,8 @@ struct Repair<'a> {
     corner: HashSet<u32>,
     /// For each point of the meeting line, which of arrange's seams it is on (merges carry it along).
     seam_of: HashMap<u32, HashSet<u32>>,
+    /// The points of the meeting line inside a side of each solid (inner_points; merges carry their bends along).
+    inner: HashMap<u32, Vec<Bend>>,
     /// Where each point was before the repair, and every point merged into it: a move or merge may take none of them further than SNAP_FT in all (fits).
     origins: Vec<Vec<Vec3>>,
     what: &'a str,
@@ -1192,9 +1413,9 @@ impl Repair<'_> {
         done
     }
 
-    /// The slivers left, each kept when it has area, is at least THIN_FLOOR_FT across and has every corner normal within 89 degrees of its own (the game's facing): gives how many. And those that aren't, each with its refusal, should it be at fault by the face it lies in (hull/thin.rs).
-    fn thin_left(&self) -> (u32, Vec<(Tri, SohError)>) {
-        let (mut kept, mut thinner) = (0, vec![]);
+    /// The slivers left, each kept when it has area, is at least THIN_FLOOR_FT across and has every corner normal within 89 degrees of its own (the game's facing). And those that aren't, each with what its refusal says, should it be at fault by the face it lies in (hull/thin.rs).
+    fn thin_left(&self) -> (Vec<Tri>, Vec<(Tri, TooThin)>) {
+        let (mut kept, mut thinner) = (vec![], vec![]);
         for i in self.alive() {
             let t = &self.tris[i];
             let at = self.tri(i);
@@ -1203,7 +1424,7 @@ impl Repair<'_> {
             }
             let h = altitude(&at).0;
             if !tri_collapsed(&at) && h >= THIN_FLOOR_FT && t.c.iter().all(|c| dot(&c.normal, &tri_normal(&at)) >= fallback_min_dot()) {
-                kept += 1;
+                kept.push(at);
                 continue;
             }
             let k = long_edge(&at);
@@ -1215,7 +1436,8 @@ impl Repair<'_> {
             } else {
                 format!("where the cutter and the target meet at a shallow angle near {place}")
             };
-            thinner.push((at, SohError::new(format!("{}: the cut would leave a face {} wide at {}, {why}; move the cutter by about 0.02 ft", self.what, metric(h), point_text(&center3(&at))))));
+            let leaves = format!("{}: the cut would leave a face {} wide at {}", self.what, metric(h), point_text(&center3(&at)));
+            thinner.push((at, TooThin { at, leaves, why }));
         }
         (kept, thinner)
     }
@@ -1481,6 +1703,9 @@ impl Repair<'_> {
         if let Some(sp) = self.seam_of.get(&p).cloned() {
             self.seam_of.entry(w).or_default().extend(sp);
         }
+        if let Some(bends) = self.inner.get(&p).cloned() {
+            self.inner.entry(w).and_modify(|l| l.extend(bends));
+        }
         self.moved += 1;
         true
     }
@@ -1720,6 +1945,211 @@ impl Repair<'_> {
         Some(())
     }
 
+    /// Leaves out the points of the meeting line that lie on the diagonals of bent sides, each merged into the next point of the line, so
+    /// that the line runs straight from one edge of such a side to the next. Gives how many. `numbers` as in faces_again. Where two skins
+    /// would cross after it, that stretch of the line keeps its points.
+    fn leave_out_diagonals(&mut self, numbers: &[Vec<u32>; 2]) -> u32 {
+        let mut stretches = self.bent_stretches(numbers);
+        while !stretches.is_empty() {
+            // The triangles at each point of these stretches.
+            let mut at: HashMap<u32, Vec<usize>> = stretches.iter().flatten().map(|g| (*g, vec![])).collect();
+            for i in self.alive() {
+                for g in self.tris[i].v {
+                    if let Some(l) = at.get_mut(&g) {
+                        l.push(i);
+                    }
+                }
+            }
+            let mut was: BTreeMap<usize, Was> = BTreeMap::new();
+            let count = stretches.iter().enumerate().map(|(s, l)| self.straighten(l, s, &mut at, &mut was)).sum();
+            let crossed = self.newly_crossed(&was);
+            if crossed.is_empty() {
+                return count;
+            }
+            for (i, x) in was {
+                let t = &mut self.tris[i];
+                (t.v, t.c, t.rim, t.src, t.dead) = (x.v, x.c, x.rim, x.src, false);
+            }
+            let mut s = 0..;
+            stretches.retain(|_| s.next().is_none_or(|s| !crossed.contains(&s)));
+        }
+        0
+    }
+
+    /// The stretches of the meeting line that the diagonal of a bent side puts a tooth in: each from one point that stays to the next, with
+    /// the points inside the sides between them. Those on the lines inside a flat side go too, or they would bend the line in their turn.
+    fn bent_stretches(&self, numbers: &[Vec<u32>; 2]) -> Vec<Vec<u32>> {
+        if !self.inner.values().flatten().any(|b| b.off > FACE_FLAT_FT) {
+            return vec![];
+        }
+        // The meeting line as it is now, and the sides at each inner point: the repair may have moved it onto an edge, which has two.
+        let mut next: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for ((x, y), on) in self.edge_map() {
+            if matches!(on[..], [(i, _), (j, _)] if self.tris[i].from != self.tris[j].from) {
+                next.entry(x).or_default().push(y);
+                next.entry(y).or_default().push(x);
+            }
+        }
+        next.values_mut().for_each(|l| l.sort_unstable());
+        let mut sides: HashMap<u32, HashSet<(usize, u32)>> = HashMap::new();
+        for t in self.tris.iter().filter(|t| !t.dead) {
+            let side = (t.from as usize, numbers[t.from as usize][t.face as usize]);
+            for g in t.v.iter().filter(|g| self.inner.contains_key(g)) {
+                sides.entry(*g).or_default().insert(side);
+            }
+        }
+        let inside = |g: u32| sides.get(&g).is_some_and(|s| s.len() == 2) && !self.corner.contains(&g) && next.get(&g).is_some_and(|l| l.len() == 2);
+        let mut seen: HashSet<u32> = HashSet::new();
+        let mut out = vec![];
+        for (&from, l) in next.iter().filter(|x| !inside(*x.0)) {
+            for &to in l {
+                let (mut line, mut last) = (vec![from, to], to);
+                while inside(last) && seen.insert(last) {
+                    let before = line[line.len() - 2];
+                    last = next[&last].iter().copied().find(|g| *g != before).unwrap_or(from);
+                    line.push(last);
+                }
+                if self.has_tooth(&line) {
+                    // From the same end for a cut and its mirror image across the ship.
+                    if taken_first((0.0, self.at(last)), (0.0, self.at(from))) {
+                        line.reverse();
+                    }
+                    out.push(line);
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether the diagonal of a bent side takes a stretch of the meeting line off the straight line between its ends, by no more than that
+    /// side bends itself. It is measured square to the side: where the solids meet at a shallow angle, a small bend makes a long tooth.
+    fn has_tooth(&self, line: &[u32]) -> bool {
+        let [first, points @ .., last] = line else { return false };
+        let (a, b) = (self.at(*first), self.at(*last));
+        let bends: Vec<&Bend> = points.iter().filter_map(|g| self.inner.get(g)).flatten().filter(|b| b.off > FACE_FLAT_FT).collect();
+        let off: Vec<Vec3> = points.iter().map(|g| sub(self.at(*g), &lerp(a, b, segment_distance(self.at(*g), self.at(*g), a, b).t))).collect();
+        first != last
+            && !bends.is_empty()
+            && off.iter().any(|d| length(d) > FUZZ)
+            && off.iter().all(|d| bends.iter().all(|b| dot(d, &b.n).abs() <= js_min(b.off, BEND_MOST_FT)))
+    }
+
+    /// Leaves out what it can of the points inside a stretch, number `s`: each goes into the nearer of the two beside it, or else the other.
+    /// Again while one goes, as that can make room for the next. Gives how many.
+    fn straighten(&mut self, line: &[u32], s: usize, at: &mut HashMap<u32, Vec<usize>>, was: &mut BTreeMap<usize, Was>) -> u32 {
+        let mut line = line.to_vec();
+        let given = line.len();
+        loop {
+            let (had, mut k) = (line.len(), 1);
+            while k + 1 < line.len() {
+                let (a, p, b) = (line[k - 1], line[k], line[k + 1]);
+                let far = |g: u32| distance(self.at(g), self.at(p));
+                let near = if far(b) < far(a) { [b, a] } else { [a, b] };
+                if near.into_iter().any(|w| self.leave_out(p, w, s, at, was)) {
+                    line.remove(k);
+                } else {
+                    k += 1;
+                }
+            }
+            if line.len() == had {
+                return (given - had) as u32;
+            }
+        }
+    }
+
+    /// Merges point `p` of stretch `s` into `w`, the next point of it, where `without` allows it.
+    fn leave_out(&mut self, p: u32, w: u32, s: usize, at: &mut HashMap<u32, Vec<usize>>, was: &mut BTreeMap<usize, Was>) -> bool {
+        let Some((on, made)) = self.without(p, w, at, was) else { return false };
+        let mut note = |i: usize, t: &OTri| {
+            let x = was.entry(i).or_insert_with(|| Was { v: t.v, c: t.c.clone(), rim: t.rim, src: t.src.clone(), by: vec![] });
+            if !x.by.contains(&s) {
+                x.by.push(s);
+            }
+        };
+        for i in on {
+            note(i, &self.tris[i]);
+            self.tris[i].dead = true;
+        }
+        for (i, k, c) in made {
+            note(i, &self.tris[i]);
+            let t = &mut self.tris[i];
+            // One that leaves the plane it was cut from is of no source triangle any more: faces_again joins the others by theirs.
+            if !SrcPlane::of(t.src()).is_some_and(|pl| pl.off(&c.pos) <= FUZZ) {
+                t.src = None;
+            }
+            (t.v[k], t.c[k]) = (w, c);
+            t.rim &= !(1 << k | 1 << ((k + 2) % 3));
+            at.entry(w).or_default().push(i);
+        }
+        true
+    }
+
+    /// What merging point `p` into `w` does: the two triangles on the edge between them go, and each other one at `p` has its corner there (by
+    /// its number) at `w`. None where it can't be: where `p` and `w` aren't joined by one edge of the seam alone, at a face the cut never
+    /// touched or where the target's shells overlap, and where a triangle would turn by more than TURN_MOST_DEG from how it was, lose its
+    /// area, become a sliver or be lit from behind.
+    fn without(&self, p: u32, w: u32, at: &HashMap<u32, Vec<usize>>, was: &BTreeMap<usize, Was>) -> Option<(Vec<usize>, Vec<(usize, usize, Corner)>)> {
+        let live = |g: u32| at.get(&g).into_iter().flatten().copied().filter(|i| !self.tris[*i].dead);
+        let (on, rest): (Vec<usize>, Vec<usize>) = live(p).partition(|i| self.tris[*i].v.contains(&w));
+        let stays = |i: &usize| self.tris[*i].fixed || self.tris[*i].overlap || self.tris[*i].quad_of.is_some();
+        let beside = |g: u32| -> HashSet<u32> { live(g).flat_map(|i| self.tris[i].v).filter(|x| *x != p && *x != w).collect() };
+        if on.len() != 2 || on.iter().chain(&rest).any(stays) || beside(p).intersection(&beside(w)).count() != 2 {
+            return None;
+        }
+        let least = jsmath::cos(TURN_MOST_DEG * std::f64::consts::PI / 180.0);
+        let to = *self.at(w);
+        let moved = |i: usize| {
+            let t = &self.tris[i];
+            let corner = |t: &OTri, g: u32| t.v.iter().position(|v| *v == g);
+            let k = corner(t, p)?;
+            // The triangle of its side that has both points says what the side carries at `w`. Its own light goes on over its own half where
+            // the two halves are lit apart.
+            let half = on.iter().map(|j| &self.tris[*j]).find(|o| o.from == t.from)?;
+            let (there, here) = (&half.c[corner(half, w)?], &half.c[corner(half, p)?]);
+            let one_light = dot(&here.normal, &t.c[k].normal) > 1.0 - 1e-6;
+            let c = Corner { pos: to, normal: if one_light { there.normal } else { corner_in(t.src(), &to).normal }, ..there.clone() };
+            let (now, mut new) = (self.tri(i), self.tri(i));
+            new[k] = to;
+            let normals = [0, 1, 2].map(|x| &t.c[x].normal);
+            let mut lit = normals;
+            lit[k] = &c.normal;
+            let (n, first) = (facing(&new), facing(&was.get(&i).map_or(now, |x| x.v.map(|g| *self.at(g)))));
+            let sound = !tri_collapsed(&new)
+                && dot(&n, &first) > least * length(&n) * length(&first)
+                && (!sliver(&new) || sliver(&now))
+                && (corners_behind(&new, lit).is_empty() || !corners_behind(&now, normals).is_empty());
+            sound.then_some((i, k, c))
+        };
+        let made = rest.into_iter().map(moved).collect::<Option<Vec<_>>>()?;
+        Some((on, made))
+    }
+
+    /// The stretches whose triangles go through another one now that they didn't go through before.
+    fn newly_crossed(&self, was: &BTreeMap<usize, Was>) -> HashSet<usize> {
+        let mut out = HashSet::new();
+        if was.is_empty() {
+            return out;
+        }
+        let live: Vec<usize> = self.alive().collect();
+        let grid = TriGrid::new(&live.iter().map(|i| self.tri(*i)).collect::<Vec<Tri>>());
+        // An edge of one through the inside of the other, but for edges that end at a corner of it.
+        let through = |x: [u32; 3], y: [u32; 3]| {
+            let t = y.map(|g| *self.at(g));
+            (0..3).map(|k| (x[k], x[(k + 1) % 3])).any(|(p, q)| !y.contains(&p) && !y.contains(&q) && edge_crossing(self.at(p), self.at(q), &t).is_some())
+        };
+        let cross = |x: [u32; 3], y: [u32; 3]| through(x, y) || through(y, x);
+        let given = |i: usize| was.get(&i).map_or(self.tris[i].v, |x| x.v);
+        for (&i, x) in was.iter().filter(|x| !self.tris[*x.0].dead) {
+            let Some(round) = box_of(&self.tri(i)) else { continue };
+            for j in grid.near(&round.min, &round.max).into_iter().map(|j| live[j as usize]).filter(|j| *j != i) {
+                if cross(self.tris[i].v, self.tris[j].v) && !cross(given(i), given(j)) {
+                    out.extend(x.by.iter().chain(was.get(&j).into_iter().flat_map(|y| &y.by)));
+                }
+            }
+        }
+        out
+    }
+
     /// Names what is left of each face the cut touched as one face, or as one for each piece of it; `numbers` has the face of
     /// each stored face of the two solids. With `join`, each is then cut again whole (`Join`) where that leaves fewer triangles.
     fn faces_again(&mut self, numbers: &[Vec<u32>; 2], own: &HashSet<u32>, given_behind: &HashSet<u32>, join: bool) {
@@ -1747,7 +2177,8 @@ impl Repair<'_> {
         for piece in left.values().flat_map(|l| pieces_of(&m, l)) {
             match Patch::of(&m, &uses, piece) {
                 Ok(p) => patches.push(p),
-                // A bent face cut through: each of its triangles as given is flat.
+                // A bent face cut through: each of its triangles as given is flat. Those that left their planes for a straight seam
+                // have none (null), and are one face where two of them make a four-sided one.
                 Err(piece) => {
                     let mut by: JsMap<*const Corners, Vec<u32>> = JsMap::new();
                     for k in piece {
@@ -1958,7 +2389,12 @@ impl<'a> Join<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::build::hull::kernel::{faces_from_corners, Poly};
+    use crate::build::hull::faces::{face_numbers, is_inner};
+    use crate::build::hull::kernel::{check_closed_solid, faces_from_corners, Poly};
+    use crate::build::hull::loft::{section_loft, LoftCommon, LoftForm, LoftSection, SectionLoftSpec};
+    use crate::build::hull::profiles::ProfileSpec;
+    use crate::build::shapes::{mirror, Shading};
+    use crate::companion::Axis;
     use crate::format::build::box_faces;
     use crate::mesh::Columns;
     use crate::vec3::{newell, unit_div};
@@ -2102,5 +2538,266 @@ mod tests {
         };
         let d4 = op_pocket_del.run(&s3, &mut Cx::default()).unwrap_or_else(|e| panic!("{}", e.message)).of_the_parts().0;
         assert!(d4.parts.held(pocket_explicit_id).is_none(), "explicit keepCutter: false must delete cutter");
+    }
+
+    // ------------------------------------------------------------------ straight seams
+
+    fn lofted(shading: Option<Shading>, sections: Vec<LoftSection>) -> Arc<Mesh> {
+        let common = LoftCommon { shading, ..LoftCommon::default() };
+        section_loft(&SectionLoftSpec { common, form: LoftForm::Axis { axis: Axis::Y, sections } }).unwrap_or_else(|e| panic!("{}", e.message))
+    }
+
+    /// A bar along y through `n` sections `step` ft apart, `w` ft to either side of its middle in z and `h` in x, each turned `deg` degrees
+    /// on from the last. Its sides are bent unless `deg` is 0.
+    fn bar_of(n: u32, step: f64, [w, h]: Vec2, deg: f64, shading: Option<Shading>) -> Arc<Mesh> {
+        let section = |i: u32| {
+            let a = ((f64::from(i) - f64::from(n - 1) / 2.0) * deg).to_radians();
+            let (c, s) = (jsmath::cos(a), jsmath::sin(a));
+            let profile = ProfileSpec::Vec2s([[-w, -h], [w, -h], [w, h], [-w, h]].map(|[u, v]| [u * c - v * s, u * s + v * c]).to_vec());
+            LoftSection { profile, at: f64::from(i) * step }
+        };
+        lofted(shading, (0..n).map(section).collect())
+    }
+
+    /// 10 ft wide and 16 ft high, 40 ft long.
+    fn bar(deg: f64) -> Arc<Mesh> {
+        bar_of(11, 4.0, [8.0, 5.0], deg, None)
+    }
+
+    /// Takes off all of the bar past x = 4.
+    fn wall() -> Arc<Mesh> {
+        block([4.0, -10.0, -30.0], [30.0, 60.0, 30.0])
+    }
+
+    /// A deck that twists a little, and a wedge that stands up through it.
+    fn deck_and_wedge() -> [Arc<Mesh>; 2] {
+        let t = jsmath::tan(40.0_f64.to_radians());
+        let section = |at: f64| LoftSection { at, profile: ProfileSpec::Vec2s(vec![[-3.0, -14.0], [5.0 - 6.0 * t, -14.0], [5.0 + 24.0 * t, 16.0], [-3.0, 16.0]]) };
+        [bar_of(13, 5.0, [5.0, 20.0], 1.5, None), lofted(None, vec![section(8.0), section(52.0)])]
+    }
+
+    #[track_caller]
+    fn done(r: Result<BooleanResult, SohError>) -> BooleanResult {
+        r.unwrap_or_else(|e| panic!("{}", e.message))
+    }
+
+    #[track_caller]
+    fn cut_by(a: &Arc<Mesh>, b: &Arc<Mesh>) -> BooleanResult {
+        done(boolean_joined(a, b, BooleanMode::Difference, &BooleanOptions::default()))
+    }
+
+    /// The seams' points, each with how far it is off the line between its neighbors.
+    fn seam_points(r: &BooleanResult) -> Vec<(Vec3, f64)> {
+        let off = |l: &[Vec3], i: usize| segment_distance(&l[i], &l[i], &l[(i + l.len() - 1) % l.len()], &l[(i + 1) % l.len()]).d;
+        r.seams.iter().flat_map(|s| (0..s.pos.len()).map(|i| (s.pos[i], off(&s.pos, i)))).collect()
+    }
+
+    /// The points where a seam turns that are on no edge between two sides of either solid: the teeth.
+    fn teeth(r: &BooleanResult, solids: [&Arc<Mesh>; 2]) -> Vec<Vec3> {
+        let on_edge = |m: &Arc<Mesh>, p: &Vec3| {
+            let v = welded_view(m);
+            let numbers = face_numbers(v);
+            v.uses.iter().any(|(e, users)| {
+                let [x, y] = [e.0, e.1].map(|g| &v.m.pos[g as usize]);
+                segment_distance(p, p, x, y).d < SNAP_FT && !is_inner(&v.m, &numbers, *e, users)
+            })
+        };
+        seam_points(r).into_iter().filter(|(p, off)| *off > 1e-3 && !solids.iter().any(|m| on_edge(m, p))).map(|x| x.0).collect()
+    }
+
+    #[test]
+    fn a_wall_through_a_twisted_side_leaves_a_straight_seam() {
+        let (bar, wall) = (bar(8.0), wall());
+        let r = cut_by(&bar, &wall);
+        assert_eq!(teeth(&r, [&bar, &wall]), Vec::<Vec3>::new());
+        assert!(r.left_out > 0.0);
+        // Along the sides that lean least from the wall, where the line hardly curves: at each section from the middle to an end.
+        let run: Vec<(Vec3, f64)> = seam_points(&r).into_iter().filter(|([_, y, z], _)| if *z > 0.0 { (19.0..37.0).contains(y) } else { (3.0..21.0).contains(y) }).collect();
+        assert_eq!(run.len(), 10, "{run:?}");
+        for (p, off) in run {
+            assert!((p[1] / 4.0 - (p[1] / 4.0).round()).abs() < 1e-3 && off < 0.12, "{p:?} is {off} ft off");
+        }
+    }
+
+    #[test]
+    fn a_union_with_a_twisted_deck_has_no_teeth() {
+        let [deck, wedge] = deck_and_wedge();
+        let r = done(boolean_joined(&deck, &wedge, BooleanMode::Union, &BooleanOptions::default()));
+        assert_eq!(teeth(&r, [&deck, &wedge]), Vec::<Vec3>::new());
+        assert!(r.left_out > 0.0);
+    }
+
+    #[test]
+    fn closed_and_the_same_volume_within_2_percent() {
+        let [deck, wedge] = deck_and_wedge();
+        let cut = |f: BooleanFn| [done(f(&bar(8.0), &wall(), BooleanMode::Difference, &BooleanOptions::default())), done(f(&deck, &wedge, BooleanMode::Union, &BooleanOptions::default()))];
+        for f in [boolean_faces as BooleanFn, boolean_joined] {
+            // The volumes with every point left in.
+            for (r, was) in cut(f).iter().zip([5392.1, 34296.7]) {
+                check_closed_solid("test", &r.faces, "the result").unwrap_or_else(|e| panic!("{}", e.message));
+                let f = face_faults(&r.faces);
+                assert_eq!((f.open, f.t_junctions, f.degenerate, f.lit_behind, f.odd_edges), (0.0, 0.0, 0.0, 0.0, 0.0), "{:?}", f.points);
+                let now = signed_volume(&r.faces);
+                assert!((now - was).abs() < 0.02 * was, "{now} and not {was}");
+            }
+        }
+    }
+
+    #[test]
+    fn paint_and_uvs_at_the_seam_stay() {
+        // Painted from one end to the other, so that the color at a place says where it was painted.
+        let red = |y: f64| 6000.0 + 1000.0 * y;
+        let bar = bar(8.0);
+        let pos = bar.shape.pos.view();
+        let paint: Vec<Vec<u8>> = pos.iter().map(|p| {
+            let mut t = vec![0x10, 1, 0xff, 0xff];
+            t.extend((red(p[1]) as u16).to_be_bytes());
+            t.extend([0x20, 0, 0x40, 0]);
+            t
+        }).collect();
+        let mut c = Columns::of(&bar);
+        c.set_trailers(paint.iter().enumerate().map(|(k, t)| (k as u32, &t[..])));
+        let bar = c.finish(Some(&bar));
+        let r = cut_by(&bar, &wall());
+        assert!(r.left_out > 0.0);
+        let pos = bar.shape.pos.view();
+        // What the bar carries at a place, by each of its triangles there.
+        let carried = |p: &Vec3| -> Vec<Corner> {
+            (0..bar.corners_len() as u32 / 3)
+                .filter(|t| distance(&closest_on_tri(p, &pos.tri(*t).map(|q| *q)), p) < 1e-3)
+                .map(|t| corner_in(&[0, 1, 2].map(|k| corner_of(&bar, t * 3 + k)), p))
+                .collect()
+        };
+        let seam: Vec<Vec3> = r.seams.iter().flat_map(|s| s.pos.iter().copied()).collect();
+        let mut seen = 0;
+        for f in (0..r.faces.faces()).filter(|f| r.origin[*f as usize] == Which::A) {
+            assert_eq!(r.faces.attr(f), bar.attr(0));
+            for k in r.faces.corners(f) {
+                let c = corner_of(&r.faces, k);
+                let painted = f64::from(u16::from_be_bytes([c.extra[4], c.extra[5]]));
+                assert!(c.extra[0] == 0x10 && (painted - red(c.pos[1])).abs() < 3.0, "{painted} at {:?}", c.pos);
+                if seam.iter().any(|p| distance(p, &c.pos) < 1e-4) {
+                    seen += 1;
+                    let had = carried(&c.pos);
+                    assert!(had.iter().any(|h| (0..2).all(|d| (h.uv[d] - c.uv[d]).abs() < 1e-3)), "{:?} at {:?}", c.uv, c.pos);
+                }
+            }
+        }
+        assert!(seen > 20);
+    }
+
+    #[test]
+    fn a_side_lit_flat_keeps_the_light_of_its_halves() {
+        let r = cut_by(&bar_of(11, 4.0, [8.0, 5.0], 8.0, Some(Shading::Flat)), &wall());
+        assert!(r.left_out > 0.0);
+        let (pos, nrm) = (r.faces.shape.pos.view(), r.faces.nrm.view());
+        let least = jsmath::cos(TURN_MOST_DEG.to_radians()) - 1e-3;
+        for t in 0..r.faces.corners_len() as u32 / 3 {
+            let n = tri_normal(&pos.tri(t).map(|p| *p));
+            assert!(nrm.tri(t).iter().all(|l| dot(l, &n) > least));
+        }
+    }
+
+    #[test]
+    fn mirror_images_on_both_sides() {
+        // Two bars, one the mirror image of the other across the ship, and one cutter over both.
+        let port = transform_faces(&bar(8.0), &translation(&[20.0, 0.0, 0.0])).unwrap();
+        let hull = together(&[&port, &mirror(&port, &Axis::X, None).unwrap()]);
+        let r = cut_by(&hull, &block([-60.0, -10.0, 4.0], [60.0, 60.0, 30.0]));
+        assert!(r.left_out > 0.0);
+        let points: Vec<Vec3> = seam_points(&r).into_iter().filter(|x| x.1 > 1e-3).map(|x| x.0).collect();
+        assert!(points.len() > 40);
+        for p in &points {
+            assert!(points.iter().any(|q| distance(&[-p[0], p[1], p[2]], q) < 1e-3), "{p:?} has no mirror image");
+        }
+    }
+
+    #[test]
+    fn an_untwisted_side_is_cut_as_before() {
+        // Nothing is left out, so nothing is touched: as many triangles as before there was anything to leave out.
+        let r = done(boolean_faces(&bar(0.0), &wall(), BooleanMode::Difference, &BooleanOptions::default()));
+        assert_eq!((r.left_out, r.faces.corners_len() / 3), (0.0, 132));
+        assert!((signed_volume(&r.faces) - 5760.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_stretch_keeps_its_points_where_the_skin_would_run_through_another() {
+        let alone = cut_by(&bar(8.0), &wall());
+        // A post whose foot is a little over the bent side, in the notch of one tooth.
+        let r = cut_by(&together(&[&bar(8.0), &block([3.5, 25.9, 7.42], [3.9, 26.1, 9.5])]), &wall());
+        assert_eq!(r.left_out, alone.left_out - 1.0);
+        let notch = |r: &BooleanResult| seam_points(r).iter().any(|x| distance(&x.0, &[4.0, 26.89, 6.952]) < 0.01);
+        assert!(notch(&r) && !notch(&alone));
+    }
+
+    /// Several solids in one mesh.
+    fn together(parts: &[&Arc<Mesh>]) -> Arc<Mesh> {
+        let mut out = MeshBuilder::new(0, 0);
+        for p in parts {
+            out.copy_faces(p, 0..p.faces());
+        }
+        out.finish(None)
+    }
+
+    type BooleanFn = fn(&Arc<Mesh>, &Arc<Mesh>, BooleanMode, &BooleanOptions) -> Result<BooleanResult, SohError>;
+
+    // ------------------------------------------------------------------ thin faces, and the move that clears them
+
+    /// A hull whose row of corners at x = 8 wanders by `bow` ft from section to section.
+    fn row(bow: f64) -> Arc<Mesh> {
+        let section = |i: u32| {
+            let (n, x) = (f64::from(i), 8.0 + bow * jsmath::sin(f64::from(i) * 1.7));
+            let z = 5.0 + 0.2 * n;
+            LoftSection { at: n * 5.0, profile: ProfileSpec::Vec2s(vec![[-5.0, -20.0], [z - 1.0, -20.0], [z, x], [z - 2.5, 20.0], [-5.0, 20.0], [-6.0 - 0.3 * n, x]]) }
+        };
+        lofted(None, (0..9).map(section).collect())
+    }
+
+    #[test]
+    fn the_advised_move_clears_the_thin_faces() {
+        let mut advised = 0;
+        for bow in [0.0003, 0.01, 0.03] {
+            let hull = row(bow);
+            for off in [0.0, 0.002, 0.004, 0.008, 0.01, 0.015, 0.02, 0.04] {
+                let cut = |by: Vec3| cut_by(&hull, &block(add(&[8.0 + off, 12.0, -30.0], &by), add(&[40.0, 60.0, 30.0], &by)));
+                let r = cut([0.0; 3]);
+                let Some(x) = r.thin_along else {
+                    assert_eq!(r.thin_kept, 0.0, "bow {bow}, wall {off} ft beside the row: no move is advised");
+                    continue;
+                };
+                advised += 1;
+                assert!(r.thin_kept > 0.0 && length(&x.clear) < 0.2 && x.edge.iter().all(|p| (p[0] - 8.0).abs() < 0.05), "{x:?}");
+                assert_eq!(cut(x.clear).thin_kept, 0.0, "bow {bow}, wall {off} ft beside the row, moved by {:?}", x.clear);
+            }
+        }
+        assert!(advised > 0);
+    }
+
+    #[test]
+    fn a_thin_face_names_the_edge_and_the_shorter_way_off_it() {
+        // The wall takes 0.02 ft off the plate's end; 0.03 ft further in, it is 0.05 ft from it.
+        let (plate, cutter) = (block([0.0; 3], [10.0, 10.0, 4.0]), block([9.98, -1.0, -1.0], [12.0, 11.0, 5.0]));
+        let c = crate::build::hull::contacts::contacts(&plate, &cutter, "test").unwrap_or_else(|e| panic!("{}", e.message));
+        let numbers = [&plate, &cutter].map(|m| number_by_stored(faces_of(welded_view(m)), m.faces()));
+        let thin = [[10.0, 0.0, 4.0], [10.0, 10.0, 4.0], [9.98, 0.0, 4.0]];
+        let x = thin_along(&c, &numbers, &[thin]).unwrap();
+        assert!(distance(&x.clear, &[-0.03, 0.0, 0.0]) < 1e-9, "{x:?}");
+        assert!(x.edge == [[10.0, 0.0, 4.0], [10.0, 10.0, 4.0]] || x.edge == [[10.0, 10.0, 4.0], [10.0, 0.0, 4.0]], "{x:?}");
+        assert!(x.said().ends_with("move it 0.03 ft toward -x"), "{}", x.said());
+        // A cutter that was moved 0.01 ft that way for the cut has 0.04 ft to go from where it was given.
+        assert!(distance(&x.clone().before(&[-0.01, 0.0, 0.0]).unwrap().clear, &[-0.04, 0.0, 0.0]) < 1e-9);
+        // One in the middle of the plate comes from no edge: its refusal gives no distance.
+        let inside = [[5.0, 5.0, 4.0], [5.0, 6.0, 4.0], [5.001, 5.0, 4.0]];
+        assert!(thin_along(&c, &numbers, &[inside]).is_none() && thin_along(&c, &numbers, &[thin, inside]).is_none());
+        let refused = |along| TooThin { at: thin, leaves: "a thin face".into(), why: "at a shallow angle".into() }.refusal(along).message;
+        assert_eq!(refused(None), "a thin face, at a shallow angle");
+        assert_eq!(refused(Some(x.clone())), format!("a thin face, {} to clear it", x.said()));
+    }
+
+    #[test]
+    fn a_way_is_told_by_its_axis_or_its_shares_of_them() {
+        assert_eq!(way_text(&[0.0, 0.06, 0.0]), "+y");
+        assert_eq!(way_text(&[0.0, 0.0, -2.0]), "-z");
+        assert_eq!(way_text(&[1.0, 0.0, -1.0]), "(0.71, 0.00, -0.71)");
     }
 }
