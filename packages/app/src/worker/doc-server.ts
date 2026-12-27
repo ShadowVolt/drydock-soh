@@ -297,7 +297,7 @@ export class DocServer {
     this.makeFiles =
       o.files ??
       ((root, allow, hint) => {
-        const f = rootedFiles(root, { outsideHint: hint, beside: () => (this.session.path === null ? null : dirname(this.session.path)) });
+        const f = rootedFiles(root, { outsideHint: hint, beside: () => (this.session.madeAt === null ? null : dirname(this.session.madeAt)) });
         for (const a of allow) f.allow(a);
         return f;
       });
@@ -510,6 +510,7 @@ export class DocServer {
         return;
       case 'meta':
         this.session.path = m.path;
+        this.session.madeAt = m.madeAt === undefined ? m.path : m.madeAt;
         this.session.companionPath = m.path === null ? null : companionPathOf(m.path);
         return;
       case 'snapshot':

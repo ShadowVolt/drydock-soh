@@ -162,9 +162,9 @@ export function createToolServer(host: ToolHost, o: { instructions?: string } = 
 /** The server and the session its tools work on. */
 export function createDrydockServer(options: ServerOptions): { server: Server; session: Session } {
   const log = options.log ?? ((m: string): void => void process.stderr.write(`${m}\n`));
-  // Made below, over these files; a relative path is taken from its design's folder.
+  // Made below, over these files; a relative path is taken from the folder its design was opened from.
   let opened: Session | null = null;
-  const beside = (): string | null => (opened?.path == null ? null : dirname(opened.path));
+  const beside = (): string | null => (opened?.madeAt == null ? null : dirname(opened.madeAt));
   const files = options.files ?? (options.root !== undefined ? rootedFiles(options.root, { outsideHint: 'If the user wants this file opened, ask them with request_file_access, or start the server with --allow <file>.', beside }) : undefined);
   if (!files) throw new Error('createDrydockServer needs a root folder or file access');
   for (const given of options.allow ?? []) {

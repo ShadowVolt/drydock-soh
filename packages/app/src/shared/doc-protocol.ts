@@ -56,7 +56,7 @@ export type DocRequest =
   | { type: 'thumbnail'; id: number; camera?: WindowView['camera'] } // main only: the library thumbnail from the tab's view (ThumbnailEvent)
   | { type: 'tool'; id: number; name: string; args: Record<string, unknown> } // main only
   | { type: 'files'; root: string | null; allow: string[]; hint: string } // main only: root null is a window with no project folder
-  | { type: 'meta'; path: string | null } // main only
+  | { type: 'meta'; path: string | null; /** The file the design was opened from (Session.madeAt); left out, `path`. */ madeAt?: string | null } // main only
   | { type: 'snapshot'; id: number } // main only
   | { type: 'shape'; id: number } // main only: the design as numbers, for Help › Copy Diagnostics (ShapeEvent)
   | { type: 'layerStates'; id: number } // main only: how the disk has each paint layer (LayerStates)

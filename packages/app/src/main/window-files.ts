@@ -46,7 +46,7 @@ export class WindowFiles {
       tellWorker(root: string | null, allow: string[], hint: string): void;
       /** Grants a file to the window's PathGrants. */
       grant(file: string): void;
-      /** The open design's file, or null: a relative path is taken from its folder, by rootedFiles' rule. */
+      /** The file the open design was opened from, or null: a relative path is taken from its folder, by rootedFiles' rule. */
       design?(): string | null;
       /** Said after every refusal, in place of the outside and no-project hints. */
       hint?: string;
