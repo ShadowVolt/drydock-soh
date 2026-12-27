@@ -51,9 +51,9 @@ pub(crate) struct Skin {
     runs: Runs,
     /// Every edge has a triangle on both sides.
     closed: bool,
-    /// Where its triangles go through each other, and its blades, as a cut leaves them that goes by just under a face; each found when
+    /// The lines along which its triangles go through each other, and its blades, as a cut leaves them that goes by just under a face; each found when
     /// it is first asked for.
-    crossed: OnceCell<Vec<Vec3>>,
+    crossed: OnceCell<Vec<[Vec3; 2]>>,
     blades: OnceCell<Vec<[Vec3; 2]>>,
 }
 
@@ -98,17 +98,17 @@ impl Skin {
                 }
             }
         }
-        each_crossing(&shapes, &tris, &fresh, &mut |p| {
+        each_crossing(&shapes, &tris, &fresh, &mut |line| {
             let before = self.crossed.get_or_init(|| {
                 let (mut all, mut found) = ((0..self.tris.len() as u32).collect::<Vec<u32>>(), vec![]);
                 all.retain(|i| whole(&self.tris[*i as usize]));
-                each_crossing(&self.shapes, &self.tris, &all, &mut |p| {
-                    found.push(p);
+                each_crossing(&self.shapes, &self.tris, &all, &mut |line| {
+                    found.push(line);
                     false
                 });
                 found
             });
-            before.iter().all(|q| distance(q, &p) > near)
+            before.iter().all(|[a, b]| line.iter().all(|p| distance2_to_segment(p, a, b) > near * near))
         })
     }
 }
@@ -153,8 +153,9 @@ fn facing(t: &Tri) -> Option<Vec3> {
     (area2 > FOLD_FT * longest).then(|| n.map(|x| x / area2))
 }
 
-/// Calls `found` with each place where a triangle of `some` goes through any other, until it says true, and gives that place.
-fn each_crossing(shapes: &[Tri], ids: &[[u32; 3]], some: &[u32], found: &mut dyn FnMut(Vec3) -> bool) -> Option<Vec3> {
+/// Calls `found` with the ends of each line along which a triangle of `some` goes through any other, until it says true, and gives
+/// the first end of that one.
+fn each_crossing(shapes: &[Tri], ids: &[[u32; 3]], some: &[u32], found: &mut dyn FnMut([Vec3; 2]) -> bool) -> Option<Vec3> {
     let least = |t: &Tri| -> Vec3 { std::array::from_fn(|k| js_min(js_min(t[0][k], t[1][k]), t[2][k])) };
     let most = |t: &Tri| -> Vec3 { std::array::from_fn(|k| js_max(js_max(t[0][k], t[1][k]), t[2][k])) };
     let of: Vec<Tri> = some.iter().map(|i| shapes[*i as usize]).collect();
@@ -173,24 +174,23 @@ fn each_crossing(shapes: &[Tri], ids: &[[u32; 3]], some: &[u32], found: &mut dyn
             if i == j || (one_of[j] && i > j) || ids[i].iter().filter(|v| ids[j].contains(v)).count() > 1 {
                 continue;
             }
-            if let Some(p) = through(&shapes[i], t).or_else(|| through(t, &shapes[i])).filter(|p| found(*p)) {
-                return Some(p);
+            let mut ends = through(&shapes[i], t).chain(through(t, &shapes[i]));
+            let Some(first) = ends.next() else { continue };
+            if found([first, ends.last().unwrap_or(first)]) {
+                return Some(first);
             }
         }
     }
     None
 }
 
-/// Where an edge of `a` goes through `b`.
-fn through(a: &Tri, b: &Tri) -> Option<Vec3> {
+/// Where edges of `a` go through `b`; nowhere where that one has no area.
+fn through<'a>(a: &'a Tri, b: &'a Tri) -> impl Iterator<Item = Vec3> + 'a {
     let n = cross(&sub(&b[1], &b[0]), &sub(&b[2], &b[0]));
     let l = len(&n);
-    if !(l > 0.0) {
-        return None;
-    }
     let n = n.map(|x| x / l);
     let high = a.each_ref().map(|p| dot(&sub(p, &b[0]), &n));
-    (0..3).find_map(|k| {
+    (0..3).filter_map(move |k| {
         let (p, q) = (high[k], high[(k + 1) % 3]);
         if !(js_min(p, q) < -THROUGH_FT && js_max(p, q) > THROUGH_FT) {
             return None;
