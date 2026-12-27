@@ -551,6 +551,7 @@ impl Op for KeepToHull {
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
         let mut w = Work::begin(before)?;
         let mut rooms: Vec<Text> = vec![];
+        let mut apart: Vec<(&Text, String)> = vec![];
         for key in &self.links {
             for c in made_of(&*w.link(key)?).cuts {
                 let p = w.design().parts.held(c.part).and_then(|p| list_mesh(p)).cloned();
@@ -573,16 +574,22 @@ impl Op for KeepToHull {
                     _ => "opening",
                 };
                 let of = rooms_of(&l).first().map_or_else(|| key.to_string(), |r| super::links::room_name(&w, r));
-                w.note(match room {
+                apart.push((key, match room {
                     Some(r) => format!("The {what} of {of} to the outside is a gap now: {} is in the way. It is joined again once the way is free.", super::links::room_name(&w, &r)),
                     None => format!("The {what} of {of} to the outside is a gap now: {NO_HULL}. It is joined again once there is."),
-                });
+                }));
             }
             rooms_of(&l).into_iter().filter(|r| w.room(r).is_ok()).for_each(|r| if !rooms.contains(&r) { rooms.push(r) });
         }
         remake(&mut w, &Remake { quiet: rooms.clone(), rooms, links: self.links.clone(), ..Remake::default() })?;
         for key in &self.links {
             fresh_glass(&mut w, key)?;
+        }
+        // Said of what is still apart: a wall that only came nearer has its door in it again by now.
+        for (key, note) in apart {
+            if w.link(key)?.gap.is_some() {
+                w.note(note);
+            }
         }
         Ok(w.finish(before))
     }
