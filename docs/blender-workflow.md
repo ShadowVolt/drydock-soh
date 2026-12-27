@@ -346,7 +346,7 @@ npm run soh -- check --shape out/ship/ship-hull.SoH
 ```
 
 The shape notes are for faces lit from behind, collapsed and sliver faces, T-junctions in hulls, ragged seams, thin
-wedges, flat bands on a smooth part and breaks in the light. The check itself
+wedges, flat bands on a smooth part and shading lines. The check itself
 (`piece-inside-out`) finds a closed piece whose faces look inward. It cannot tell this of an open sheet: look at it with
 the face orientation display. A clean hull has
 no shape notes; its only notes are the memory estimates and the triangle count. A bare hull also gets errors for

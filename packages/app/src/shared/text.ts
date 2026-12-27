@@ -2496,7 +2496,7 @@ const BASE = {
     /** A jump left out parts outside local view (not framed either), and the key that ends local view. */
     outsideLocal: (n: number | string) => `${n} of the parts ${Number(n) === 1 ? 'is' : 'are'} outside local view. {key:view.localView} shows every part again.`,
     shapeNotes: 'Shape notes',
-    shapeNotesTip: 'Also check the shape: faces lit from behind, slivers, T-junctions, ragged seams, broken shading and the triangle budget. Slower on big designs.',
+    shapeNotesTip: 'Also check the shape: faces lit from behind, slivers, T-junctions, ragged seams, shading lines and the triangle budget. Slower on big designs.',
     notChecked: 'Not checked',
     isNew: 'new',
     blocksFinalize: 'Blocks finalize',

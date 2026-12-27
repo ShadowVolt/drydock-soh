@@ -4223,7 +4223,7 @@ export function memoryBreakdown(d: Design, opts?: {
 /**
  * shapeNotes(design): the shape notes alone, as checkDesign(design, { shapeNotes: true }) adds them: faces lit from
  * behind, collapsed and sliver faces, T-junctions, void shells the inside test misreads, ragged seams, thin wedges,
- * flat bands, breaks in the light, and the triangle budget. All are designer notes that don't block Finalize.
+ * flat bands, shading lines, and the triangle budget. All are designer notes that don't block Finalize.
  */
 export function shapeNotes(d: Design): Problem[] {
   return ask('shapeNotes', [d]);
