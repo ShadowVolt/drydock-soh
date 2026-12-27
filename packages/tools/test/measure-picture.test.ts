@@ -155,3 +155,14 @@ describe('measure_reference', () => {
     expect(JSON.stringify(listed.inputSchema).length).toBeLessThan(1500);
   });
 });
+
+describe('measure_reference on a soft picture', () => {
+  it('says how soft the edges are, and nothing of sharp ones', async () => {
+    const fade = (v: number, from: number, to: number) => Math.min(1, Math.max(0, (v + 0.5 - (from - 5)) / 10)) * Math.min(1, Math.max(0, (to + 5 - v - 0.5) / 10));
+    writeFileSync(join(s.projectRoot!, 'soft.png'), picture((x, y) => Math.round(235 - 195 * fade(x, 150, 250) * fade(y, 60, 140))));
+    const soft = await text({ file: 'soft.png', outline: { along: 'rows', stations: 3 } });
+    expect(Number(/(\d+) px/.exec(soft.split('\n')[2]!)![1])).toBeGreaterThanOrEqual(5);
+    const sharp = await text({ file: 'side.png', outline: { along: 'rows', stations: 3 } });
+    expect(sharp.split('\n')[2]).toMatch(/^y \d/);
+  });
+});

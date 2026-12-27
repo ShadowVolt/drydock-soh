@@ -2,7 +2,7 @@
 // measure_picture: a drawing or a photo measured by the pixel, by the core's reading of it (pictureZoom, pictureEdges,
 // pictureOutline), with feet beside the pixels where a scale is known: two points and their real distance, or a reference
 // picture in the scene, which has its own size and place. It changes nothing, and never guesses a scale.
-import { pictureEdges, pictureOutline, pictureSize, pictureZoom, type ReferencePlane, type Vec3 } from '@drydock-soh/core/api';
+import { pictureEdges, pictureOutline, pictureSize, readPicture, pictureZoom, type ReferencePlane, type Vec3 } from '@drydock-soh/core/api';
 import type { Session } from '../session';
 import { objectSchema, readInput, ToolRefused, type JsonSchema, type ToolDef, type ToolResult } from '../tool';
 import { planeById, readPlanePicture } from './references';
@@ -12,6 +12,8 @@ const NAME = 'measure_reference';
 const MAX_BYTES = 64 * 1024 * 1024;
 /** The most edges told; a line over a rough photo can meet hundreds. */
 const MAX_EDGES = 100;
+/** A fade of so many pixels is told of: a sharp edge has one, an antialiased one two. */
+const SOFT_PX = 3;
 
 type Pair = [number, number];
 const POINT: JsonSchema = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 };
@@ -148,6 +150,34 @@ function tellLine(bytes: Uint8Array, v: Record<string, unknown>, size: Pair, con
   return `${said}:\n${rows.join('\n')}`;
 }
 
+/** How many pixels the color takes to go from a tenth to nine tenths of a piece's own at its ends: the middle one of all of them. */
+function fadeAtEnds(bytes: Uint8Array, background: readonly number[], stations: readonly { at: number; spans: readonly (readonly [number, number])[] }[], rows: boolean): number {
+  const { width, height, pixels } = readPicture(bytes);
+  const long = rows ? width : height;
+  const fades: number[] = [];
+  for (const s of stations) {
+    const line = Math.floor(s.at);
+    const far = (k: number): number => {
+      if (k < 0 || k >= long) return 0;
+      const i = 4 * (rows ? line * width + k : k * width + line);
+      return Math.hypot(...background.map((b, c) => pixels[i + c]! - b));
+    };
+    for (const [a, b] of s.spans) {
+      for (const [first, into] of [[Math.floor(a), 1], [Math.ceil(b) - 1, -1]] as const) {
+        let top = first;
+        while (Math.abs(top - first) < 32 && far(top + into) - far(top) > 0.05 * far(top + into)) top += into;
+        const full = far(top);
+        let fade = 0;
+        // Outward from the full color, down to the ground.
+        for (let k = top; Math.abs(top - k) < 32 && far(k) > 0.1 * full && far(k) <= far(k + into); k -= into) if (far(k) < 0.9 * full) fade++;
+        fades.push(fade);
+      }
+    }
+  }
+  fades.sort((x, y) => x - y);
+  return fades[Math.floor(fades.length / 2)] ?? 0;
+}
+
 function tellOutline(bytes: Uint8Array, v: Record<string, unknown>, contrast: number | undefined, scale: Scale | null): { unclear: string } | { text: string } {
   const o = given(v, OUTLINE, 'outline');
   if (o.along !== 'rows' && o.along !== 'columns') no('outline.along is rows or columns');
@@ -172,6 +202,8 @@ function tellOutline(bytes: Uint8Array, v: Record<string, unknown>, contrast: nu
   });
   const faint = r.stations.filter((s) => s.faint.length).length;
   if (faint) lines.unshift(`At ${faint} of ${r.stations.length} stations a gap holds faint traces, so it may be a pale part of the shape and no gap: look with zoom, and try a lower contrast.`);
+  const fade = fadeAtEnds(bytes, r.background, r.stations, rows);
+  if (fade >= SOFT_PX) lines.unshift(`The edges are soft, fading over about ${fade} px${scale ? ` (${ft(fade * scale.each[across])} ft)` : ''}: each is told half way through its fade, and may be up to ${px(fade / 2)} px either way.`);
   return { text: `Outline along ${String(o.along)}, against the background ${color(r.background)}; ${Math.round(r.unsure * 100)}% of the edge is unsure:\n${lines.join('\n')}` };
 }
 
@@ -186,7 +218,7 @@ const measurePicture: ToolDef = {
     'A photo taken at an angle has no single scale: what is nearer is larger. Take only pixels and proportions from it, and feet from a drawing or a photo square to the ship.\n' +
     'contrast is the distance of two colors in red, green and blue levels, 1 to 441. zoom keeps pixels as sharp squares; a region of over about 1,000 pixels is shown smaller. ' +
     'line finds changes between two level colors, over up to a few pixels; a slow shading is no edge. Edges closer than about three pixels, going the same way, count as one. ' +
-    'outline takes all that differs from the background by contrast, labels and arrows too: give range to keep to one view of a sheet. The inside of a line drawing that is as white as its paper is a gap. ' +
+    'outline takes all that differs from the background by contrast, labels and arrows too: give range to keep to one view of a sheet. An end is told half way between the background and the line or fill there, at any contrast. Lone specks of a few pixels are paper grain, and left out. The inside of a line drawing that is as white as its paper is a gap. ' +
     'A part painted nearly as pale as the background comes out as a gap or a notch. Where traces of it show, the answer says at which stations: look there with zoom, and try a lower contrast (10, or 5 on a clean drawing), or a background point where the ground has a color of its own. Where it is quite as white as the ground no setting finds it: go by the stations beside it, the other side of the ship, or another view. ' +
     'The background is the color of the corners, or at the background point given. The unsure share is the edge that could be a pixel or more away; when the shape can\'t be told, the answer says so and gives no numbers. ' +
     'A photo is measured upright, clear pixels as white. run_script\'s api.readPicture gives the pixels themselves.',
