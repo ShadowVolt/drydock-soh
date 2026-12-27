@@ -22,7 +22,7 @@ export const APP_INSTRUCTIONS =
   'Drydock designs spaceships for Shores of Hazeron. This server works on the design in the active tab of the Drydock window the user used last, ' +
   "and every answer starts with that design's name. open_design and new_design may open a new tab or switch to the tab that has the file, and the calls after them work there. " +
   'While that window has no tab, only new_design and open_design work for designs (read-only reference tools — get_guide, tool_help, list_part_types, describe_part_type, and catalog list_modules — still work): new_design starts a design in a new tab there, and open_design opens the file in a new tab there or switches to the tab that has it. ' +
-  `${GUIDE_WORDS} ${TOOL_WORDS}`;
+  `${GUIDE_WORDS} ${TOOL_WORDS} What the user has picked in their window: get_selection; to show them a part: render_view with highlight.`;
 
 /** request_file_access's words in the app. */
 export const APP_FILE_WORDS: Readonly<FileRequestWords> = {
