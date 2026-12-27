@@ -88,7 +88,10 @@ describe('the Interior tab', () => {
     await a.drag([2, -38, 0], [2, -44, 0]);
     await expect.poll(async () => at(await a.room('Cabin'))[1]! < was[1]! - 4, { timeout: 10_000 }).toBe(true);
     const run = (await a.room('Hallway 1')).seen;
-    expect(run.kind === 'run' && run.run.legs).toHaveLength(1); // straight on, with no bend put in
+    // Straight on, with no bend put in: every place it goes through is on the line it began on, its own x.
+    if (run.kind !== 'run') throw new Error('the hallway is no run any more');
+    const places = runPoints(run.run);
+    expect(Math.max(...places.map((p) => Math.abs(p[1] - places[0]![1]))), JSON.stringify(places)).toBeLessThan(0.01);
     expect((await a.joints()).filter((j) => !/^(door|opening) [\w -]+$/.test(j)), 'still joined').toEqual([]);
     expect(await a.status(), 'nothing of the drag is left in the bar').toBe('');
     await a.shot('7-dragged');

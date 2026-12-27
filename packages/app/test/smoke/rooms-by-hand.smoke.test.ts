@@ -840,7 +840,7 @@ group('rooms 3: shapes, the hull and groups', (made) => {
     await a.nothing();
     const ceiling = await a.thing(r, 'p1.ceiling');
     const at: P3 = [0, 0, ceiling.at[2]];
-    await a.kind('layout', 'opening', 'window');
+    await a.kind('layout', 'window', 'wall');
     await a.look(at, [0.2, -0.3, -1], 50);
     await a.hover(at);
     await a.step('a window in the ceiling', () => a.click(at));
