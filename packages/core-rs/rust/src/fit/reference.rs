@@ -535,10 +535,16 @@ fn paler(contrast: f64) -> Option<f64> {
 /// How far past the shape read a paler one has to reach to be told, in pixels of the drawing: over a soft edge.
 const PAST_PX: f64 = 2.0;
 
-/// What a drawing has too pale to be read as ship. Marks the stretches of `off` where it goes on in such a color, and gives the warning where its whole shape does, with
-/// a contrast that reads it. Quiet where the lower contrast tells no clear shape: that is the grain of a scan. `reference_at` is where the reference lies for `off`.
-fn pale_places(laid: &Laid, read: &DrawingRead<'_>, background: Option<Vec2>, reference_at: &Vec2, off: &mut [Mismatch], least_ft: f64) -> Option<String> {
-    let (contrast, pale) = read.pale.as_ref()?;
+/// A drawing with its pale places: the shape as the lower contrast reads it, where it lies beside the shape read, and how far it goes on past that.
+struct Whole {
+    /// Its mask and top left corner; None for one too large for a mask.
+    laid: Option<(Mask, Vec2)>,
+    past: Vec<String>,
+}
+
+/// The whole of a drawing, when the shape read is at `reference_at`. None without a lower contrast to read it at.
+fn whole_drawing(laid: &Laid, read: &DrawingRead<'_>, reference_at: &Vec2) -> Option<Whole> {
+    let (_, pale) = read.pale.as_ref()?;
     let (f, shape) = (&laid.fit, &read.shape);
     let size = |m: &Outline| [f64::from(m.width), f64::from(m.height)];
     let ([w, h], [pale_w, pale_h]) = (size(&shape.outline), size(&pale.outline));
@@ -560,16 +566,41 @@ fn pale_places(laid: &Laid, read: &DrawingRead<'_>, background: Option<Vec2>, re
         .filter(|(px, _)| *px > PAST_PX && px * true_ft >= LEAST_OFF_FT)
         .map(|(px, side)| format!("{} ft {side}", to_fixed(px * true_ft, 1)))
         .collect();
-    // Where the paler shape goes past the one read, both at one scale; nothing for one too large for a mask.
-    let fades = scale_mask(&pale.outline, pale_w * px_ft, ScaleMaskAxis::X, f.ref_.ft_per_px).map_or_else(
-        |_| vec![],
-        |m| {
-            let (m, aside) = if f.flipped { (mirror_mask(&m), right) } else { (m, left) };
-            let pale_at = [reference_at[0] - aside * px_ft, reference_at[1] + top * px_ft];
-            let over = LaidOutlines { reference: &m, design: &f.ref_, reference_at: pale_at, design_at: *reference_at, view: read.view, by_place: true, part_only: false };
-            mismatches(&over, &[0.0, 0.0], least_ft)
-        },
-    );
+    // Both at one scale.
+    let laid = scale_mask(&pale.outline, pale_w * px_ft, ScaleMaskAxis::X, f.ref_.ft_per_px).ok().map(|m| {
+        let (m, aside) = if f.flipped { (mirror_mask(&m), right) } else { (m, left) };
+        (m, [reference_at[0] - aside * px_ft, reference_at[1] + top * px_ft])
+    });
+    Some(Whole { laid, past })
+}
+
+/// Whether the lower contrast tells a clear shape: one that doesn't is the grain of a scan.
+fn reads_clear(read: &DrawingRead<'_>, background: Option<Vec2>, contrast: f64) -> bool {
+    matches!(picture_outline(read.png, &OutlineOptions { background, contrast: Some(contrast), ..OutlineOptions::default() }), Ok(Outlined::Clear(_)))
+}
+
+/// How far the reference is slid for the edges and the overlay. A drawing with a scale of its own that goes on in a pale color is laid by all of it: the shape
+/// read alone is short at that end, and would be laid by it as if it were whole, the difference then told of the other end.
+fn laid_slide(laid: &Laid, read: &DrawingRead<'_>, background: Option<Vec2>, outlines: &LaidOutlines<'_>) -> Vec2 {
+    let whole = read.size.as_ref().and_then(|_| whole_drawing(laid, read, &outlines.reference_at));
+    match (whole, read.pale.as_ref()) {
+        (Some(Whole { laid: Some((mask, at)), past }), Some((contrast, _))) if !past.is_empty() && reads_clear(read, background, *contrast) => {
+            slid(&LaidOutlines { reference: &mask, reference_at: at, ..*outlines })
+        }
+        _ => slid(outlines),
+    }
+}
+
+/// What a drawing has too pale to be read as ship. Marks the stretches of `off` where it goes on in such a color, and gives the warning where its whole shape does, with
+/// a contrast that reads it. Quiet where the lower contrast tells no clear shape: that is the grain of a scan. `reference_at` is where the reference lies for `off`.
+fn pale_places(laid: &Laid, read: &DrawingRead<'_>, background: Option<Vec2>, reference_at: &Vec2, off: &mut [Mismatch], least_ft: f64) -> Option<String> {
+    let (contrast, _) = read.pale.as_ref()?;
+    let Whole { laid: whole, past } = whole_drawing(laid, read, reference_at)?;
+    // Where the paler shape goes past the one read.
+    let fades = whole.map_or_else(Vec::new, |(mask, at)| {
+        let over = LaidOutlines { reference: &mask, design: &laid.fit.ref_, reference_at: at, design_at: *reference_at, view: read.view, by_place: true, part_only: false };
+        mismatches(&over, &[0.0, 0.0], least_ft)
+    });
     // It tells of a stretch where the ship lies outside the drawing when it goes at least half as far there, along half of it or more.
     let explains = |m: &Mismatch, p: &Mismatch| {
         !p.ship_outside() && (p.along, p.upper) == (m.along, m.upper) && p.by_ft.abs() >= m.by_ft.abs() / 2.0 && js_min(p.to, m.to) - js_max(p.from, m.from) >= (m.to - m.from) / 2.0
@@ -578,8 +609,7 @@ fn pale_places(laid: &Laid, read: &DrawingRead<'_>, background: Option<Vec2>, re
     if past.is_empty() && marked.is_empty() {
         return None;
     }
-    let clear = picture_outline(read.png, &OutlineOptions { background, contrast: Some(*contrast), ..OutlineOptions::default() });
-    if !matches!(clear, Ok(Outlined::Clear(_))) {
+    if !reads_clear(read, background, *contrast) {
         return None;
     }
     marked.iter().for_each(|i| off[*i].pale = true);
@@ -624,7 +654,7 @@ fn one_view(laid: &Laid, read: &DrawingRead<'_>, o: &FitReferenceO, parts: FitPa
         part_only: o.by_place && o.only.is_some(),
     };
     let least = js_max(LEAST_OFF_FT, 2.0 * js_max(drawn_px, ft_per_px));
-    let slide = slid(&outlines);
+    let slide = laid_slide(laid, read, o.background, &outlines);
     let mut off = mismatches(&outlines, &slide, least);
     // A slide under half of what is worth a line can't make one line of two fringes: the overlay then stays as it is scored.
     let moved = slide.map(|by| if by.abs() >= least / 2.0 { by } else { 0.0 });
