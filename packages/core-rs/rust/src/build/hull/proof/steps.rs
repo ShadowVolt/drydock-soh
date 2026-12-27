@@ -12,7 +12,7 @@ use crate::build::finalize::finalize_refusals;
 use crate::build::hull::forms::FormState;
 use crate::build::hull::kernel::{check_closed_solid, closest_on_tri};
 use crate::build::hull::steps::{not_made, play_again, Played};
-use crate::companion::drawings::{drawing_of, with_drawing, write_drawing, Drawing, FormDrawing, FormEnds, FormPrint};
+use crate::companion::drawings::{drawing_of, with_drawing, write_drawing, Drawing, FormDrawing, FormEnds, FormPrint, FormStep};
 use crate::companion::index::ReadCompanionO;
 use crate::companion::text::{read, write};
 use crate::checks::blueprint_v2::Compressor;
@@ -437,9 +437,10 @@ fn what_an_older_version_painted_on_a_cut_that_it_made_again_stays() {
     let low = with_roof(&painted(3), id, 3.0).state;
     let waits = form_of(&low, id).steps[0].clone();
     assert!(not_made(&waits.extra).is_some());
-    // Its steps with the mark and the walls, the faces with the cut in another paint, and no print.
+    // Its step with the mark and the walls, but where the roof has it again, the faces with the cut in another paint, and no print.
     let made = painted(4);
-    let old = Drawing::Form(FormDrawing { print: FormPrint::None, steps: vec![waits], ..form_of(&made, id) });
+    let step = FormStep { extra: waits.extra, ..form_of(&made, id).steps[0].clone() };
+    let old = Drawing::Form(FormDrawing { print: FormPrint::None, steps: vec![step], ..form_of(&made, id) });
     let old = State::new(made.design().clone(), with_drawing(made.companion(), id, Some(old)).unwrap());
     assert!(rows(&old, id)[0].fits);
     let slot = |s: &State, z: f64| {
