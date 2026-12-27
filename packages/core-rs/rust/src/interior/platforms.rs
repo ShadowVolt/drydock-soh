@@ -764,6 +764,10 @@ impl Host {
                 all = of(&s.shells.into_iter().map(|s| s.faces).collect::<Vec<_>>());
             }
         }
+        if all.is_empty() && matches!(walked_space(&self.room), Some(Space::Filled { .. })) {
+            // One whose hull part can't be filled any more goes as high as the parts it still has.
+            all = of(&shells_now(w, &self.key)?);
+        }
         if all.is_empty() {
             // The ship's corners of what one sees of it, its parts' among them.
             let to_room = invert_affine(&self.room.frame)?;
