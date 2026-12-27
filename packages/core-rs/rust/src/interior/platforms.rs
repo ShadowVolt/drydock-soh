@@ -9,8 +9,10 @@
 //!
 //! **The two spaces** (`Deck`). A platform's own is its outline from its floor to where its gravity ends, as far as the room goes, less the places of the platforms over it. Its place in the
 //! room is `PATCH_OVERLAP_FT` smaller at the sides and the top, so that people step from one to the other, and reaches a slab's thickness under the floor, so that nobody comes through it from
-//! below. A side near the room's wall goes on to it in both, and the slab with it: else a sliver of the room would be left behind the platform. A side somebody holds is no other here: what holds
-//! people there is its barrier (edges.rs). Of two platforms side by side at one height one goes on into the other where they touch, with nothing of the room between them. Where the wall leans
+//! below. A side near the room's wall goes on to it in both, and the slab with it: else a sliver of the room would be left behind the platform. A hull's bottom that rises gently from the side is no
+//! wall (`goes_on`): the room goes on over it. Where every side ends at a wall and the outline holds all of the room at the floor's height, the place is a layer right through the room
+//! (`right_through`). A hull keeps people off by the room's distance, and on a platform that lies lower than that one stands on the slab all the same (`down_to_floor`). A side somebody holds is no
+//! other here: what holds people there is its barrier (edges.rs). Of two platforms side by side at one height one goes on into the other where they touch, with nothing of the room between them. Where the wall leans
 //! outward the platform's space goes straight up from its foot (`straight_up`), and its place in the room still goes on to the wall. One on which nobody can stand anywhere in the room is out of it
 //! (`Deck::out`): it has no space, no place in the room and no slab, whatever its record says, until it is in the room again.
 //!
@@ -306,6 +308,8 @@ struct Deck {
     under: f64,
     /// Where people can be in the room, whole; nothing where that isn't known without the parts there are, out of which the platforms are cut already.
     round: Vec<Solid>,
+    /// How far a hull keeps people in the room off, which it doesn't do on a platform; 0 in a room that has a floor of its own.
+    off: f64,
     /// Nobody can stand on it anywhere in its room.
     out: bool,
     /// All of this as one number, wherever the two stand; 0 where the room round it isn't known.
@@ -313,8 +317,23 @@ struct Deck {
 }
 
 impl Deck {
-    fn all_on(&self) -> bool {
-        !self.round.is_empty() && self.on.iter().all(|x| x[0] >= PAST_WALL_FT)
+    /// Whether it goes right through its room: each side ends at a wall, and its outline holds all of the room at the height of its floor. Of a room that it stands beside, or lies under, it holds
+    /// nothing there, or a part.
+    fn right_through(&self) -> Result<bool, SohError> {
+        if self.round.is_empty() || self.on.iter().any(|x| x[0] < PAST_WALL_FT) {
+            return Ok(false);
+        }
+        let wide = widened(&self.ring, &vec![NEAR_WALL_FT + OUTLINE_FT; self.ring.len()]);
+        let mut some = false;
+        for s in &self.round {
+            for p in s.section(&[0.0, 0.0, 1.0], 0.1)?.iter().flatten() {
+                if !in_ring(&wide, &[p[0], p[1]]) {
+                    return Ok(false);
+                }
+                some = true;
+            }
+        }
+        Ok(some)
     }
 
     fn holds(&self, p: &Vec3) -> bool {
@@ -334,6 +353,7 @@ impl Deck {
         let mut print = Print::new();
         [round.print >> 32, round.print & 0xffff_ffff].iter().for_each(|x| print.put(*x as f64));
         multiply(&invert_affine(room)?, &self.frame).as_chunks::<4>().0.iter().for_each(|r| { print.near(&[r[0], r[1], r[2]]); print.near(&[r[3], self.top, self.lid]) });
+        print.put(self.off);
         self.ring.iter().zip(self.on.iter().map(|x| x[0]).chain(std::iter::repeat(0.0))).for_each(|(p, on)| print.near(&[p[0], p[1], on]));
         Ok(print.0)
     }
@@ -351,12 +371,12 @@ impl Deck {
         if self.round.is_empty() {
             return Ok(vec![column(&self.ring, 0.0, self.top.min(self.lid))?.mesh(SPACE)?]);
         }
-        let (ring, places) = (self.wide(), self.places());
+        let (ring, places, through) = (self.wide(), self.places(), self.right_through()?);
         let mut out = vec![];
         for s in &self.round {
             // The record's height may be a hair under the room's own, and a cut there would leave a film.
             let mut s = s.clip(&[0.0, 0.0, 1.0], self.top.min(self.lid + 2.0 * SAME_FT))?.clip(&[0.0, 0.0, -1.0], 0.0)?;
-            if !(self.all_on() && bodies(&s).len() == 1) {
+            if !(through && bodies(&s).len() == 1) {
                 s = within(s, &ring)?;
             }
             // What the room has beyond a wall at the platform's height is no part of it.
@@ -364,7 +384,7 @@ impl Deck {
             let on_it = |b: &Solid| places.iter().any(|p| b.holds(&[p[0], p[1], 0.05]));
             let some = all.iter().any(on_it);
             for b in all.iter().filter(|b| !some || on_it(b)) {
-                for s in straight_up(b)? {
+                for s in down_to_floor(b, self.off)? {
                     out.push(s.mesh(SPACE)?);
                 }
             }
@@ -372,7 +392,7 @@ impl Deck {
         Ok(out)
     }
 
-    /// The place it takes in its room, in its frame, a little other at each try. Where every side goes on to the wall it is a layer right through the room.
+    /// The place it takes in its room, in its frame, a little other at each try. One that goes right through its room takes a layer of it instead.
     fn place(&self, i: usize) -> Result<Solid, SohError> {
         let less = LESS_FT[i];
         // Beside an earlier platform it begins in the very plane in which that one's place ends. A hair of overlap would leave a step as thin as that where one of the two is longer, and no cut can make it.
@@ -393,7 +413,7 @@ pub(super) fn place_of(w: &Work, key: &Text, to: &Mat4, under: Option<&Mat4>) ->
     let column = transform_faces(&d.place(0)?.mesh("the place of the platform")?, &m)?;
     // A layer has none of the many sides that a Whole Floor's outline has, and needs no solids' cut. Not where the room has another part at that height, which isn't the platform's.
     let one = || -> Result<bool, SohError> { Ok(d.round.iter().map(|s| Ok(bodies(&s.clip(&[0.0, 0.0, 1.0], d.top)?.clip(&[0.0, 0.0, -1.0], d.under)?).len())).sum::<Result<usize, SohError>>()? <= 1) };
-    if d.all_on() && one()? {
+    if d.right_through()? && one()? {
         let up = apply_vector(&m, &[0.0, 0.0, 1.0]);
         let o = dot(&up, &col(&m, 3));
         let to = if d.top > d.lid { d.lid + 1.0 } else { d.top - PATCH_OVERLAP_FT };
@@ -509,6 +529,43 @@ fn over_convex(mut s: Solid, ring: &[Vec2]) -> Result<Solid, SohError> {
         }
     }
     Ok(s)
+}
+
+/// A body of a platform's space from the platform's own floor up. Over a hull's bottom the room begins as far over the hull as people are kept off it (`off`), so over a platform that lies lower than
+/// that it began in the air, or stopped people in the middle of the slab. What is under it is moved down no farther than that, and so stays within the hull.
+fn down_to_floor(b: &Solid, off: f64) -> Result<Vec<Solid>, SohError> {
+    /// What faces down more than this is a floor, up to 45 degrees; the rest are walls.
+    const FLOOR: f64 = 0.7;
+    /// What is left of the space's height at least, to be moved down.
+    const LEAST_FT: f64 = 0.3;
+    let floors = b.faces.iter().filter(|f| f.n[2] < -FLOOR).flat_map(|f| f.ring.iter().map(|i| b.at[*i as usize][2]));
+    let from = floors.fold(0.0, f64::max).min(off).min(b.corners().map(|p| p[2]).fold(0.0, f64::max) - LEAST_FT);
+    if from < SAME_FT {
+        return straight_up(b);
+    }
+    let by = |s: &Solid, z: f64| s.moved(&translation(&[0.0, 0.0, z]));
+    Ok(straight_up(&by(&b.clip(&[0.0, 0.0, -1.0], -from)?, -from))?.iter().map(|s| with_foot(&by(s, from), from)).collect())
+}
+
+/// A solid whose flat underside at this height is brought down to 0, with upright sides.
+fn with_foot(s: &Solid, from: f64) -> Solid {
+    let at = |i: u32| s.at[i as usize];
+    let down = |i: u32| [at(i)[0], at(i)[1], 0.0];
+    let sides = |f: &Flat| (0..f.ring.len()).map(|i| (f.ring[i], f.ring[(i + 1) % f.ring.len()])).collect::<Vec<_>>();
+    let (low, rest): (Vec<&Flat>, Vec<&Flat>) = s.faces.iter().partition(|f| f.n[2] < -0.9999 && f.ring.iter().all(|i| (at(*i)[2] - from).abs() < 1e-6));
+    if low.is_empty() {
+        return s.clone();
+    }
+    let all: HashSet<(u32, u32)> = low.iter().flat_map(|f| sides(f)).collect();
+    let mut b = Build::default();
+    rest.iter().for_each(|f| b.add(&f.ring.iter().map(|i| at(*i)).collect::<Vec<_>>()));
+    for f in low {
+        b.add(&f.ring.iter().map(|i| down(*i)).collect::<Vec<_>>());
+        for (i, j) in sides(f).into_iter().filter(|e| !all.contains(&(e.1, e.0))) {
+            b.add(&[down(j), down(i), at(i), at(j)]);
+        }
+    }
+    b.done()
 }
 
 /// A body of a platform's space without what leans out over the rim of its floor. The game takes whatever face of a space is under somebody for their floor, however steep, so whoever walked up to
@@ -678,6 +735,7 @@ fn deck(w: &Work, key: &Text) -> Result<Option<Deck>, SohError> {
     let round = round_of(w, &h.key)?;
     let seen_from = |d: &Deck| -> Result<Vec<Solid>, SohError> { let to = multiply(&invert_affine(&d.frame)?, &h.room.frame); Ok(round.within.iter().map(|s| s.moved(&to)).collect()) };
     d.round = seen_from(&d)?;
+    d.off = kept_off(&h.room, &*w.room(key)?);
     d.out = is_out(&d)?;
     if d.out {
         return Ok(Some(d));
@@ -724,6 +782,19 @@ fn deck(w: &Work, key: &Text) -> Result<Option<Deck>, SohError> {
     }
     d.print = if d.round.is_empty() { 0 } else { d.printed(&round, &h.room.frame)? };
     Ok(Some(d))
+}
+
+/// How far a hull keeps people in a room off, for a platform `r` in it: all round in one from a hull part, and in one shaped by its points where they float (body_room.rs `body_shells`). Nothing
+/// where the room has the same down: people walk on from the platform there, and a floor lower than the room's would be a pit.
+fn kept_off(h: &RoomRecord, r: &RoomRecord) -> f64 {
+    if !own_gravity(h, r) {
+        return 0.0;
+    }
+    match walked_space(h) {
+        Some(Space::Filled { inset_ft, .. }) => *inset_ft,
+        Some(Space::Body(_)) if !h.gravity.is_empty() && h.gravity.iter().all(|g| !g.on) => super::fit::FIT_DEFAULTS.inset_ft,
+        _ => 0.0,
+    }
 }
 
 /// Whether nobody can stand on a platform anywhere in its room: none of its floor is in it, nor what is a foot over it, as over one that is sunk into the room's own floor. One of which some is in the
@@ -807,7 +878,7 @@ fn lone_deck(w: &Work, h: &Host, r: &RoomRecord) -> Result<Option<Deck>, SohErro
     // What would be left over it is too low for anybody.
     let top = asked.filter(|x| *x < lid - NEAR_WALL_FT).unwrap_or(lid + 1.0);
     let (on, beside) = (Arc::new(vec![[0.0; 2]; ring.len()]), vec![None; ring.len()]);
-    Ok(Some(Deck { frame, ring, of, on, beside, top, lid, under: SLAB_FT, round: vec![], out: false, print: 0 }))
+    Ok(Some(Deck { frame, ring, of, on, beside, top, lid, under: SLAB_FT, round: vec![], off: 0.0, out: false, print: 0 }))
 }
 
 /// The floor of a platform as its record has it: its place in the ship, its outline counterclockwise from above with the curves cut straight, and which side of it each stretch is of.
@@ -843,7 +914,8 @@ fn goes_on(round: &Round, room: &Mat4, d: &Deck) -> Result<Arc<Vec<[f64; 2]>>, S
             let at = |t: f64, z: f64, far: f64| [a[0] + (b[0] - a[0]) * t + n[0] * far, a[1] + (b[1] - a[1]) * t + n[1] * far, z];
             let count = (hypot2(b[0] - a[0], b[1] - a[1]) / 3.0).ceil().clamp(2.0, 8.0);
             let along: Vec<f64> = (0..count as usize).map(|k| (k as f64 + 0.5) / count).collect();
-            let near = along.iter().all(|t| !d.holds(&at(*t, 0.1, NEAR_WALL_FT)));
+            // At a wall the room ends, and as high as somebody's middle no farther out than a wall at 45 degrees would let it. Past a floor that rises from here it goes on.
+            let near = along.iter().all(|t| [0.0_f64, 1.0, 2.0, 3.0].iter().all(|up| !d.holds(&at(*t, 0.1 + up, NEAR_WALL_FT + up))));
             let past = along.iter().all(|t| !d.holds(&at(*t, 0.1, -0.05)));
             let by_wall = along.iter().all(|t| !sees(&at(*t, -0.1, NEAR_WALL_FT)));
             // The farthest place over or under the side that still lies in the room.
