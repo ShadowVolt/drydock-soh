@@ -44,6 +44,7 @@ import { countWhole, type SurfaceFacePick } from './face-pick';
 import type { Looked, OpenTexture } from './open-texture';
 import type { SheetsDeps } from './sheets/form';
 import { systemOf } from './finish-panel';
+import { linkedCorners, linkedEdits } from './linked-paint';
 import { LIBRARY_FULL_PX, sourcesById } from './palette-panel';
 import { paletteRow, slotPicture } from './palette-pictures';
 import { pickedFaces } from './picked-faces';
@@ -1517,12 +1518,15 @@ export class UvEditor {
     const layer = this.layerNow;
     const all = this.sameInAllStates;
     const host = this.ctx.session.host;
-    const edit = (t: UvMove, look?: { sources?: api.SurfaceSources }): api.Edit[] => {
+    const edit = (t: UvMove, look?: { sources?: api.SurfaceSources }): readonly api.Edit[] => {
+      const c = host.companion;
       const p = plan(t);
-      if (!p) return [transformEdit(v.sel, refs, t, layer, all)];
+      if (!p) return linkedEdits(c, [transformEdit(v.sel, refs, t, layer, all)]);
       const out = [liveUnwrapEdit(p.liveSel, p.inLive, t, layer, { allStates: all, ...(look ? look : { keepLook: false }) })];
-      if (p.rest.length) out.push(transformEdit(v.sel, p.rest, t, layer, all));
-      return out;
+      // A corner dragged on two linked copies is one corner: what the unwrap moves isn't moved again.
+      const rest = linkedCorners(c, [...p.inLive, ...p.rest]).slice(linkedCorners(c, p.inLive).length);
+      if (rest.length) out.push(transformEdit(v.sel, rest, t, layer, all));
+      return linkedEdits(c, out);
     };
     this.unhover();
     // A turn keeps the island's shape on the image shown (its width over its height); a square image needs no saying.
@@ -1606,7 +1610,7 @@ export class UvEditor {
 
   /** One step on the design open now, or on `host`, the one an edit was begun on before a wait. */
   private async commit(label: string, edits: api.Edit[], host = this.ctx.session.host): Promise<boolean> {
-    return (await commitEditsOrReport(host, label, edits, this.ctx.status)) === null;
+    return (await commitEditsOrReport(host, label, linkedEdits(host.companion, edits), this.ctx.status)) === null;
   }
 
   private async sources(): Promise<api.SurfaceSources> {

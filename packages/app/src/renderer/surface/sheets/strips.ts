@@ -13,6 +13,7 @@ import { icon } from '../../icons';
 import { grouped } from '../../status-budget';
 import { formatLength } from '../../units';
 import { countWhole } from '../face-pick';
+import { linkedEdits, linkedFaces } from '../linked-paint';
 import { listOf } from '../paint/layer-rules';
 import { bandsOf } from '../use-faces';
 import { givenName } from '../use-words';
@@ -125,7 +126,7 @@ export function bandsIn(h: On, id: string): api.TrimBandsInput | null {
 
 /** Core's notes on `edits`, with each strip called as the page calls it: core has the names as they are stored. */
 export function notesShown(h: On, edits: readonly api.Edit[], notes: readonly string[]): string[] {
-  const names = edits.flatMap((e): (readonly [string, string])[] => {
+  const names = edits.flatMap((e) => (e.op === 'withLinked' ? (e.args[1] as readonly api.Edit[]) : [e])).flatMap((e): (readonly [string, string])[] => {
     const [texture, strip] = e.op === 'mapToStrip' ? [e.args[1], e.args[2]] : e.op === 'refitStrip' ? [e.args[0], e.args[1]] : [];
     const at = typeof texture === 'string' ? storedOn(h, texture) : null;
     const was = at?.strips.find((x) => x.id === strip)?.name, now = at && shownNames(at.strips).get(strip as string);
@@ -230,7 +231,7 @@ export async function mapFaces(d: Pick<SheetsDeps, 'host' | 'faces' | 'status' |
     if (!sheet || !s) return null;
     let tall: api.TooTall | null = null;
     try {
-      if (opts.lay === 'true') tall = api.tooTall(on.design, on.companion, faces, texture, strip, opts);
+      if (opts.lay === 'true') tall = api.tooTall(on.design, on.companion, linkedFaces(on.companion, faces), texture, strip, opts);
     } catch (err) {
       // The map itself says why it can't be, in core's words.
       noAnswer('the faces taller than a strip', err);
@@ -249,7 +250,7 @@ export async function mapFaces(d: Pick<SheetsDeps, 'host' | 'faces' | 'status' |
   mapping.last = { texture, strip };
   const sources = await sourcesFor(d, asked.got.texture);
   // A step may have come while it was asked or read, and put the strips in the notes.
-  const edits = [...keeping(h, texture, use), api.mapToStrip(faces, texture, strip, { ...opts, ...sources })];
+  const edits = linkedEdits(h.companion, [...keeping(h, texture, use), api.mapToStrip(faces, texture, strip, { ...opts, ...sources })]);
   if (!(await d.commit(TEXT.surface.sheets.steps.map(name), edits, h))) return false;
   noteMapped(h, texture);
   return true;
@@ -337,7 +338,7 @@ export function bestLines(b: Best): string[] {
 export async function mapBest(d: SheetsDeps, texture: string, use: api.TrimUse | null = null): Promise<boolean> {
   const t = TEXT.surface.sheets.strips;
   const h = d.host();
-  const faces = d.faces();
+  const faces = linkedFaces(h.companion, d.faces());
   if (!faces.length) return d.status(TEXT.surface.sheets.pickFaces, 'note'), false;
   const first = keeping(h, texture, use);
   const kept = asKept(h, first, (on): On => ({ design: on.design, companion: on.companion }));
@@ -356,7 +357,7 @@ export async function mapBest(d: SheetsDeps, texture: string, use: api.TrimUse |
   }
   const none = countFaces(got.none, before.design);
   if (!got.faces) return d.status([t.nothingLaid(grouped(none), none), ...(got.textured ? [t.textured(grouped(got.textured), got.textured)] : [])].join(' '), 'note'), false;
-  if (!(await d.commit(t.bestStep, [...first, api.mapToBest(faces, texture, opts)], h))) return false;
+  if (!(await d.commit(t.bestStep, linkedEdits(h.companion, [...first, api.mapToBest(faces, texture, opts)]), h))) return false;
   noteMapped(h, texture);
   best = { host: h, texture, faces, before, first, opts, version: h.lastVersion, attempt: 0, got };
   d.status(sayBest(got, before.design), 'note');
@@ -374,7 +375,7 @@ export async function tryAnother(d: SheetsDeps): Promise<boolean> {
   try {
     const attempt = b.attempt + 1, opts = { ...b.opts, attempt };
     const got = api.bestStrips(b.before.design, b.before.companion, b.faces, b.texture, opts);
-    const r = await b.host.amend(b.version, t.bestStep, api.handEdits([...b.first, api.mapToBest(b.faces, b.texture, opts)], b.before.companion));
+    const r = await b.host.amend(b.version, t.bestStep, linkedEdits(b.before.companion, [...b.first, api.mapToBest(b.faces, b.texture, opts)]));
     if (r === 'stale') {
       best = null;
       return d.status(t.noLastBest, 'note'), false;

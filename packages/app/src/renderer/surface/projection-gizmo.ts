@@ -30,6 +30,7 @@ import { VIEW_COLOURS } from '../theme';
 import { letGo, previewEdit } from './uv-transform';
 import { questions } from '../../shared/questions';
 import { hasPicture } from './palette-pictures';
+import { linkedEdits, linkedParts } from './linked-paint';
 import { pickedBox, pickedMeshes, pickedSlots } from './picked-meshes';
 import type { DrawArrays, UvUnit } from '@drydock-soh/core-rs';
 import { noAnswer } from '../core-log';
@@ -521,7 +522,7 @@ export class ProjectionGizmo {
   private preview(): void {
     this.previews++;
     const h = this.ctx.session.host;
-    const r = previewEdit(h.design, h.companion, this.edit());
+    const r = previewEdit(h.design, h.companion, linkedEdits(h.companion, [this.edit()]));
     this.o.preview?.('design' in r ? r.design : null);
     if (!('design' in r)) {
       // Refused mid-drag: the 3D view's preview goes as the UV editor's does (review N5).
@@ -530,7 +531,7 @@ export class ProjectionGizmo {
       this.ctx.view.viewport.invalidate();
       return this.ctx.status(r.refused, 'problem');
     }
-    for (const part of new Set(this.faces.map((x) => x.part))) {
+    for (const part of linkedParts(h.companion, this.faces.map((x) => x.part))) {
       this.scenePreview(part, r.design);
       this.previewed.add(part);
     }
@@ -565,13 +566,13 @@ export class ProjectionGizmo {
     try {
       const version = this.versions.get(session) ?? null;
       if (version !== null) {
-        const r = await h.amend(version, label, [e]);
+        const r = await h.amend(version, label, linkedEdits(host.companion, [e]));
         if (r !== 'stale') {
           if (r !== null) this.versions.set(session, h.lastVersion);
           return true;
         }
       }
-      const r = await h.edit(label, [e]);
+      const r = await h.edit(label, linkedEdits(host.companion, [e]));
       this.versions.set(session, r === null ? null : h.lastVersion);
       return true;
     } catch (err) {

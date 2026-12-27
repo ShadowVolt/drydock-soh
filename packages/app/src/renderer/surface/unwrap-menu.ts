@@ -33,6 +33,7 @@ import { reportRefusal } from '../workspaces';
 import { formatLength, parseLength } from '../units';
 import type { Units } from '../../shared/ipc';
 import { noAnswer } from '../core-log';
+import { linkedEdits } from './linked-paint';
 import { layNow, mapping, noteMapped, notesShown, stripSheets } from './sheets/strips';
 import { mapNotes } from './sheets/trim-editor';
 
@@ -255,7 +256,7 @@ export class UnwrapMenu {
       const strip = s?.strips.find((x) => c.id === `${s.texture.id} ${x.id}`);
       if (!s || !strip || h !== this.d.host()) return;
       mapping.last = { texture: s.texture.id, strip: strip.id };
-      const edits = [api.mapToStrip(faces, s.texture.id, strip.id, layNow())];
+      const edits = linkedEdits(h.companion, [api.mapToStrip(faces, s.texture.id, strip.id, layNow())]);
       void h.edit(TEXT.surface.sheets.steps.map(strip.name), edits).then(
         (change) => {
           noteMapped(h, s.texture.id);
@@ -299,7 +300,7 @@ export class UnwrapMenu {
     const label = TEXT.surface.uv.steps.unwrapBy(TEXT.surface.uv.unwrap.items[item]);
     let change: api.ChangeEvent | null;
     try {
-      change = await h.edit(label, [await this.editOf(last)]);
+      change = await h.edit(label, linkedEdits(h.companion, [await this.editOf(last)]));
     } catch (err) {
       reportRefusal(err, this.d.status);
       return false;
@@ -334,7 +335,7 @@ export class UnwrapMenu {
     const label = TEXT.surface.uv.steps.unwrapBy(TEXT.surface.uv.unwrap.items[last.item]);
     let r: api.ChangeEvent | null | 'stale';
     try {
-      r = await h.amend(last.version, label, [await this.editOf(next)]);
+      r = await h.amend(last.version, label, linkedEdits(h.companion, [await this.editOf(next)]));
     } catch (err) {
       reportRefusal(err, this.d.status);
       this.refreshPanel();

@@ -29,6 +29,7 @@ import { freeColorName, swatches } from './paint/colors-panel';
 import { faceUvMarks, type FaceUvMarks } from './face-uv-marks';
 import { FadeMemory, type FadeKind, type FadePlace, type FadeValue, type FadeWhat, type SentFade } from './fade-memory';
 import { proportionsLine, sourcesById } from './palette-panel';
+import { linkedEdits, linkedFaces, linkedParts } from './linked-paint';
 import { pickedBox, pickedMeshes } from './picked-meshes';
 import { letGo, previewEdit } from './uv-transform';
 import { noAnswer } from '../core-log';
@@ -707,7 +708,8 @@ export class FinishPanel {
     if (!this.faces.length || !Number.isFinite(a)) return null;
     const kind = this.fields.get('intensityFade')!.value as 'none' | FadeKind;
     const b = Number(this.fields.get('intensityEnd')!.value);
-    const value = kind === 'none' ? a : fadeOver(this.deps.host().design, this.faces, kind, [a, Number.isFinite(b) ? b : a] as const);
+    const h = this.deps.host();
+    const value = kind === 'none' ? a : fadeOver(h.design, linkedFaces(h.companion, this.faces), kind, [a, Number.isFinite(b) ? b : a] as const);
     return value === null ? null : api.setEffectIntensity(this.faces, value as number | api.Fade<number>);
   }
 
@@ -730,10 +732,10 @@ export class FinishPanel {
 
   private drawPreview(): void {
     const h = this.deps.host();
-    const r = this.next ? previewEdit(h.design, h.companion, this.next) : null;
+    const r = this.next ? previewEdit(h.design, h.companion, linkedEdits(h.companion, [this.next])) : null;
     // A refusal is said at the release, by the step.
     if (!r || !('design' in r)) return;
-    for (const part of new Set(this.faces.map((x) => x.part))) {
+    for (const part of linkedParts(h.companion, this.faces.map((x) => x.part))) {
       this.scenePreview(part, r.design);
       this.previewed.add(part);
     }
@@ -798,7 +800,7 @@ export class FinishPanel {
 
   /**
    * Sends `edits` as one step named `label`; a refusal shows core's sentence. Nothing without faces. `on` is the design
-   * and the faces an edit was asked on before a wait: a design closed meanwhile refuses it, saying so.
+   * and the faces an edit was asked on before a wait: a design closed meanwhile refuses it, saying so. Linked copies take it too.
    */
   private async commit(label: string, edits: api.Edit[], on: { host: DocumentHost; faces: readonly api.UvSelection[] } = { host: this.deps.host(), faces: this.faces }, say: (notes: readonly string[]) => string | null = proportionsLine): Promise<boolean> {
     // Any other change ends Lamp's wait for its color: a color picked after it is a step of its own.
@@ -807,7 +809,7 @@ export class FinishPanel {
       this.deps.status(TEXT.surface.pickFirst, 'problem');
       return false;
     }
-    return (await commitEditsOrReport(on.host, label, edits, this.deps.status, say)) === null;
+    return (await commitEditsOrReport(on.host, label, linkedEdits(on.host.companion, edits), this.deps.status, say)) === null;
   }
 
   private finish(patch: api.FinishPatch): Promise<boolean> {
@@ -880,12 +882,12 @@ export class FinishPanel {
   private async sendCorner(place: FadePlace, faces: api.UvSelection[], at: api.Vec3[] | undefined, v: FadeValue | SentFade): Promise<boolean> {
     const { host: h, what } = place;
     const f = typeof v === 'object' && 'kind' in v ? v : null;
-    const value = f ? fadeOver(h.design, faces, f.kind, [f.start, f.end] as const) : v;
+    const value = f ? fadeOver(h.design, linkedFaces(h.companion, faces), f.kind, [f.start, f.end] as const) : v;
     if (value === null) return false;
     const steps = TEXT.surface.finish.steps;
     const edit = what === 'glow' ? api.setCornerGlow(faces, value as api.Rgb | api.Fade<api.Rgb>, at) : api.setEffectIntensity(faces, value as number | api.Fade<number>, at);
     // Run on the page first: whether it changes anything, and the values the fade leaves.
-    const r = faces.length ? previewEdit(h.design, h.companion, edit) : null;
+    const r = faces.length ? previewEdit(h.design, h.companion, linkedEdits(h.companion, [edit])) : null;
     const left = r && 'design' in r ? cornerValues(r.design, faces, what, at) : null;
     const none = r !== null && 'design' in r && r.design === h.design;
     if (r && 'design' in r) letGo(r.design, h.design);
@@ -977,7 +979,7 @@ export class FinishPanel {
     const label = TEXT.surface.finish.steps.look(TEXT.surface.looks.lamp ?? 'lamp');
     if (lamp.host === this.deps.host()) {
       try {
-        const r = await lamp.host.amend(lamp.version, label, [api.applyLook(lamp.faces, 'lamp'), api.setFinish(lamp.faces, paint)]);
+        const r = await lamp.host.amend(lamp.version, label, linkedEdits(lamp.host.companion, [api.applyLook(lamp.faces, 'lamp'), api.setFinish(lamp.faces, paint)]));
         if (r !== 'stale') return true;
       } catch (err) {
         return (await commitEditsOrReport(lamp.host, label, () => {
