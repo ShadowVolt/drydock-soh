@@ -51,8 +51,8 @@ const likeness = (p: InteriorProblem): string => `${p.problem.id}:${p.problem.pa
 const HERE: ReadonlySet<api.CauseTopic> = new Set(['rooms', 'doors', 'crew']);
 
 /**
- * `own`, and after them what else the check has of rooms, doors and crew: no details, and nothing the user ignores. The
- * interior's own are in the check's list too, so as many of a kind as `own` has are left out of it.
+ * `own`, and with them what else the check has of rooms, doors and crew, the worst first and of one weight `own` before the
+ * check's: no details, and nothing the user ignores. The interior's own are in the check's list too, so as many of a kind as `own` has are left out of it.
  */
 function withChecks(host: DocumentHost, own: readonly InteriorProblem[]): readonly InteriorProblem[] {
   const list: readonly ChecksProblem[] = shownChecks(host).result?.problems ?? [];
@@ -69,7 +69,7 @@ function withChecks(host: DocumentHost, own: readonly InteriorProblem[]): readon
     have.set(likeness(p), n - 1);
     return n > 0 ? [] : [p];
   });
-  return [...own, ...more];
+  return [...own, ...more].sort((a, b) => RANK[a.problem.severity] - RANK[b.problem.severity]);
 }
 
 /** The strip's lines, the first the one it shows: those of the `picked` rooms and of what is picked `too`, then the rest, each errors first and a broken route before the other warnings. */
