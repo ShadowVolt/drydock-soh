@@ -11,7 +11,6 @@ export interface FinalizeAsk {
   readonly bytes: Uint8Array;
   readonly companionText: string;
   readonly held: api.HeldPaint;
-  readonly accept: readonly string[];
 }
 export type FinalizeSaid =
   | { readonly type: 'step'; readonly step: api.FinalizeStep }
@@ -25,11 +24,11 @@ export interface Apart {
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e)) || 'unknown error';
 
 /** The pass, a step each time it is asked for more, up to its one end. `log` hears of a failure that isn't a refusal of core's. */
-export function* finalizeSays(design: api.Design, companion: api.Companion, accept: readonly string[], log: (m: string) => void): Generator<FinalizeSaid> {
+export function* finalizeSays(design: api.Design, companion: api.Companion, log: (m: string) => void): Generator<FinalizeSaid> {
   const refused = (e: unknown): FinalizeSaid => ({ type: 'end', answer: { ok: false, refused: message(e) } });
   let gen: Generator<api.FinalizeStep, api.FinalizeResult>;
   try {
-    gen = api.finalizeCopy(design, companion, { accept: [...accept] });
+    gen = api.finalizeCopy(design, companion);
   } catch (e) {
     return yield { type: 'end', answer: { ok: false, refused: message(e).replace(/^finalizeCopy: /, '') } };
   }
@@ -58,9 +57,9 @@ export function* finalizeSays(design: api.Design, companion: api.Companion, acce
 }
 
 /** What the thread of its own is sent, of the state shown: the file not packed, which is quicker at both ends. */
-export function finalizeAsk(doc: { readonly design: api.Design; readonly companion: api.Companion }, accept: readonly string[]): FinalizeAsk {
+export function finalizeAsk(doc: { readonly design: api.Design; readonly companion: api.Companion }): FinalizeAsk {
   const { pixels, unsaved } = doc.companion.surface ?? {};
-  return { bytes: designBytes(doc.design, 1), companionText: api.writeCompanion(doc.companion), held: { pixels: { ...pixels }, images: { ...unsaved }, onDisk: [] }, accept };
+  return { bytes: designBytes(doc.design, 1), companionText: api.writeCompanion(doc.companion), held: { pixels: { ...pixels }, images: { ...unsaved }, onDisk: [] } };
 }
 
 /** The pass in that thread: each thing it says goes to `say`, the end last. */
@@ -70,5 +69,5 @@ export function finalizeApart(ask: FinalizeAsk, say: (s: FinalizeSaid) => void, 
   const some = (o: object): boolean => Object.keys(o).length > 0;
   const surface = companion.surface && { ...companion.surface, ...(some(images) ? { unsaved: images } : {}), ...(some(pixels) ? { pixels } : {}) };
   const whole = surface && (some(images) || some(pixels)) ? { ...companion, surface } : companion;
-  for (const s of finalizeSays(designFrom(ask.bytes), whole, ask.accept, log)) say(s);
+  for (const s of finalizeSays(designFrom(ask.bytes), whole, log)) say(s);
 }

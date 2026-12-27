@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // What joins Finalize and the Library panel to the page (Systems S1 Task 8): both live as long as it does and stand in the
 // Launch column (launch/launch-workspace.ts). Here too: File › Finalize… and Save to Library… from any tab, which open that tab,
-// the way from a refusal to its cause, Show on a hidden box, the hook's state for the
+// the way from a refusal to its cause, the hook's state for the
 // status bar while the panel or the save is open, and Claude's finalize and library calls, which run through the page
 // so the user's own questions and buttons show there.
 import * as api from '@drydock-soh/core/api';
@@ -18,7 +18,6 @@ import { setLaunchParts, showCause, showProblems } from '../launch/launch-worksp
 import { el } from '../systems/dom';
 import { mountLibraryPanel, type LibraryPanel } from './library-panel';
 
-const FEET_PER_METER = 3.28083989501312;
 
 export interface FinalizeWiringDeps {
   bridge: DrydockBridge;
@@ -83,16 +82,6 @@ export function wireFinalize(d: FinalizeWiringDeps): FinalizeWiring {
     d.status(t.said ?? '');
   };
 
-  /** Show on a hidden box: the view frames it, marking its corners. A preview; nothing is added to the design. */
-  const showBox = (from: readonly number[], to: readonly number[]): void => {
-    const lo = from.map((v) => v * FEET_PER_METER) as unknown as api.Vec3;
-    const hi = to.map((v) => v * FEET_PER_METER) as unknown as api.Vec3;
-    const corners: api.Vec3[] = [];
-    for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) corners.push([x, y, z]);
-    d.view.showMarkers(corners);
-    d.view.frameOn({ min: lo, max: hi });
-  };
-
   const dialog = mountFinalize({
     parent: d.dialogEl,
     session: d.session,
@@ -102,7 +91,6 @@ export function wireFinalize(d: FinalizeWiringDeps): FinalizeWiring {
     showCause: (key, first) => {
       if (!showCause(key)) jump(first);
     },
-    showBox,
     openChecks: showProblems,
     openChanged: (open) => void (idle.hidden = open),
     gameStatus: setGame,
@@ -176,7 +164,7 @@ export function wireFinalize(d: FinalizeWiringDeps): FinalizeWiring {
     async claude(cmd) {
       forClaude(cmd.kind === 'finalize' || cmd.kind === 'library-save' ? place : d.panelEl);
       if (cmd.kind === 'finalize') {
-        const r = await dialog.openFinalize({ accept: cmd.accept ?? [], byClaude: true });
+        const r = await dialog.openFinalize({ byClaude: true });
         if (r.kind === 'written') return { ok: true, text: [TEXT.finalize.claudeWrote(r.path), ...(r.lines ?? [])].join('\n') };
         return { ok: false, text: r.kind === 'closed' ? TEXT.finalize.claudeClosed : TEXT.finalize.claudeRefused(r.text) };
       }

@@ -9,7 +9,7 @@
 // user's approval in the tab, and its page adds the pictures. No Electron here: main.ts passes the tabs in.
 import { basename, isAbsolute, resolve } from 'node:path';
 import { GUIDE_WORDS, requestFileWith, TOOL_WORDS, type FileRequests, type FileRequestWords, type ToolHost } from '@drydock-soh/mcp';
-import { COPY_NEEDS_PATH, FileRefused, helpTool, listedTool, ToolRefused, toolName, tools, urlArgs, viewTools, type JsonSchema, type Session, type ToolDef, type ToolResult } from '@drydock-soh/tools';
+import { COPY_NEEDS_PATH, FileRefused, helpTool, listedTool, NO_ACCEPT, ToolRefused, toolName, tools, urlArgs, viewTools, type JsonSchema, type Session, type ToolDef, type ToolResult } from '@drydock-soh/tools';
 import { APP_FILE_TOOLS } from '../shared/doc-protocol';
 import type { ClaudeFileCommand } from '../shared/ipc';
 import type { LibraryListView } from '../shared/library';
@@ -55,7 +55,7 @@ export const APP_DESCRIPTIONS: Readonly<Record<string, string>> = {
     IN_WINDOW,
   finalize_design:
     "Opens Finalize in Drydock's Launch tab on the design in the active tab and runs it, which writes the final copy as Name.final.SoH beside the design's file; the design itself stays as it is. " +
-    'It commits the paint, adds the hidden boxes in accept (ids from suggest_hull_volume), fits the volumes to the measured hull volume and runs every check on the copy. ' +
+    'It commits the paint, fits the volumes to the measured hull volume and runs every check on the copy. ' +
     'Refused, writing nothing, when the design is a final copy already or a check refuses Finalize (the answer lists them, and Finalize stays open for the user). ' +
     'Drydock asks the user its own questions in the tab (save first? replace a final copy changed elsewhere?); replace does nothing in the app.',
   save_to_library:
@@ -263,9 +263,8 @@ export function appToolHost(o: AppToolHostOptions): ToolHost {
   /** finalize_design and the library tools: the page runs them, the user's own windows and questions. */
   const pageTool = async (id: TabId, name: string, args: Record<string, unknown>): Promise<ToolResult> => {
     if (name === 'finalize_design') {
-      const accept = args.accept;
-      if (accept !== undefined && !(Array.isArray(accept) && accept.every((x) => typeof x === 'string'))) throw new ToolRefused('finalize_design: accept is a list of suggestion ids as suggest_hull_volume gives them, like ["core@-3,2,1..4,6,3"].');
-      return { text: (await o.page(id, accept === undefined ? { kind: 'finalize' } : { kind: 'finalize', accept: [...(accept as string[])] })).text };
+      if (args.accept !== undefined) throw new ToolRefused(NO_ACCEPT);
+      return { text: (await o.page(id, { kind: 'finalize' })).text };
     }
     const why = o.library ? o.library.unavailable() : TEXT.library.linux;
     if (why !== null) return { text: why };

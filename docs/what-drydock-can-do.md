@@ -1275,7 +1275,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `hullVolumeParts(d)` | the three estimates the game's HullVolume takes the least of, in cubic metres (AuScParts::HullVolume, OpenShoresMain@5972fc2 src/lib/data/designs/auscparts.cpp:5252-5285): |
 | `gridCountAt(d, offsetFt)` | the grid corners the hulls would hold if the whole design were moved by `offsetFt` feet, as hullVolumeParts(moved).voxels counts them, without moving it (each hull keeps its silhouette; its grid is rounded again on the game's … |
 | `searchOffset(d)` | the off-grid offset, under a meter on each axis, that gives the hulls the most of the game's whole-meter grid corners: one offset tested inside each interval between the events where the count can change, at most 1,024 counts, … |
-| `volumeSuggestions(d)` | what Finalize would offer for `design`: its off-grid offset, and the hidden core boxes and stacked parts for the design moved by it, each with its gain measured, and notes on why some are missing. |
+| `volumeSuggestions(d)` | what Finalize would do to raise the hull volume of `design`: its off-grid offset, and notes on why there is none. |
 | `finalNotes(d, c, offset)` | the companion's text for the design's final copy, which finalizeCopy moved by `offset` feet. |
 | `finalizeRefusals(check)` | what refuses Finalize in a check: each blocking problem, and each blocking check that couldn't run. |
 | `finalizeCopy(d, c, opts)` | the finalize pass, on a copy: the paint sheets committed first (hasUncommitted, commitAll; a sheet that can't be committed keeps its last picture, with a note naming it), then the off-grid offset, the accepted suggestions … |
@@ -1424,7 +1424,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `belongings(d, c)` | what belongs to which part, by id, those with nothing left out. |
 | `linesOn(d, c, parts)` | the panel lines on hulls `parts`, those that lie on other hulls too with only the faces on these. |
 | `carriedBy(d, c, parts)` | of `parts`, those that an edit of another of them takes along by itself (what lies on it, what is attached to it, what stops people at it), each with the one it goes with in the end. |
-| `volumeParts(d)` | the boxes Finalize added for hull volume, known by how it makes them; one that was moved or reshaped since isn't. |
+| `volumeParts(d)` | the boxes an earlier Finalize added for hull volume, known by how it made them; one that was moved or reshaped since isn't. |
 
 ### hands.ts
 
@@ -1740,12 +1740,11 @@ The core has these 36 and the app's own code never names them. Those marked with
 | door_motion.rs | How a door moves (build/door-motion.ts): its eleven state meshes from one motion (a slide, a swing or a split), whether a motion fits the leaves, and the motion a new door gets. |
 | doors.rs | A door between two rooms, or between a room and the hull (build/doors.ts): the opening cut in both walls, the slab that fills it with its motion, the lining, the doorway and hull voids, the walk path and the switches, as one step. |
 | doorway.rs | What a door stands between (build/doorway.ts): the room voids or the hull on its two sides, the doorway and hull voids and the walk path that join them, and where its switches go. |
-| finalize.rs | The finalize pass, on a copy (build/finalize.ts): the off-grid offset (offset_search.rs), the volume suggestions the caller accepts (hull_suggestions.rs), the measured hull volume stored and the gain put into the framework by the game designer's rule … |
+| finalize.rs | The finalize pass, on a copy (build/finalize.ts): the off-grid offset (offset_search.rs), the measured hull volume stored and the gain put into the framework by the game designer's rule (checks/volumes.rs fit_to_hull), then the whole check with the exact compressed size. |
 | fit.rs | Whether a design's rooms fit inside its hull (build/fit.ts): each room's corners against the hull's skin, its headroom and its doors against the builders' clearances, and the scale that would clear every shortfall. |
 | fresh_look.rs | What a new part looks like before anybody has textured it: the same feet a tile on every face, upright, and a picture made for its place. |
 | gear_builder.rs | Landing gear made from parts, and changed later (build/GEAR.md, "The edits"): its pieces and their moves, its states made from the landed mesh, its pieces taken out and put back, and the leg on the other side. |
 | hinge_line.rs | The line something turns about, found on a shape: along an edge, through two points, or through the middle of a round loop. |
-| hull_suggestions.rs | The finalize pass's volume suggestions (build/hull-suggestions.ts): closed Hull boxes that add grid volume where nobody sees them. |
 | kit.rs | Kit pieces (build/kit.ts): groups of parts in a library design, copied into rooms, and the palette slots copied faces need, which pastes and props carry the same way. |
 | lens.rs | Parts made into Light, Nav, Beacon or Strobe lenses (job 3), as the game's designer makes them: |
 | lifts.rs | Lifts (build/lifts.ts): a car and the room void that rides with it, and the stops they stand at. |

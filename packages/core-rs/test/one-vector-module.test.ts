@@ -57,7 +57,6 @@ const HELD: Readonly<Record<string, string>> = {
   'build/hull/select.rs': 'to_segment',
   'build/hull/shell.rs': 'negated plus',
   'build/hull/surface_walk.rs': 'on_segment',
-  'build/hull_suggestions.rs': 'corners_in',
   'build/new_part.rs': 'direction reject unit_or_none',
   'build/offset_search.rs': 'least',
   'build/paths.rs': 'gap2',

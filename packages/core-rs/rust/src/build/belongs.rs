@@ -10,7 +10,6 @@
 //! A part is in one place only: what stands in a station's set isn't looked at as lines.
 
 use crate::build::hull::overlay_follow::{attach_overlays, overlays_among, AttachOverlaysO, BoxArea};
-use crate::build::hull_suggestions::BOX_FACE_PAST_M;
 use crate::build::station_sets::station_sets;
 use crate::checks::report::box_of_faces;
 use crate::companion::drop::solid_object;
@@ -264,14 +263,18 @@ pub fn carried_by(d: &Arc<Design>, c: &Arc<Companion>, ids: &[PartId]) -> Result
 
 // ------------------------------------------------------------------ parts that are there for volume alone
 
-/// The boxes that Finalize added for hull volume, ascending. The file has no place to say so, and a group name would be the game's to read,
-/// so they are known by how they are made (`hull_suggestions::box_part`): a Hull part of six quads square to the axes, each side of it
-/// BOX_FACE_PAST_M past a whole meter. One that somebody moved or reshaped is theirs from then on.
+/// The boxes that an earlier Finalize added for hull volume, ascending: final copies written then are still read, and these are
+/// hidden in them. The file has no place to say so, and a group name would be the game's to read, so they are known by how
+/// they were made: a Hull part of six quads square to the axes, each side of it BOX_FACE_PAST_M past a whole meter. One that
+/// somebody moved or reshaped is theirs from then on.
 pub fn volume_parts(d: &Design) -> Vec<PartId> {
     let mut out: Vec<PartId> = d.parts.iter().filter(|p| p.ty == HULL && own_mesh(p).is_some_and(|m| is_volume_box(m))).map(|p| p.id).collect();
     out.sort_unstable();
     out
 }
+
+/// How far a box's faces stood past its outermost grid corners, in meters.
+const BOX_FACE_PAST_M: f64 = 0.35;
 
 /// How far off a whole meter a side may be: a file keeps its corners in 32 bits.
 const OFF_GRID_M: f64 = 5e-4;
@@ -290,7 +293,6 @@ fn is_volume_box(m: &Mesh) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::build::hull_suggestions::box_part;
     use crate::companion::SurfaceEntry;
     use crate::format::build::box_faces;
     use crate::format::parts::PartBody;
@@ -344,8 +346,9 @@ mod tests {
     #[test]
     fn a_box_made_for_volume_is_known_until_it_is_moved() {
         let d = design(vec![boxed(1, HULL, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])]);
-        let made = box_part(&d, &[-3.0, 2.0, 0.0], &[4.0, 6.0, 2.0], None).unwrap();
-        let id = made.id;
+        let at = |p: Vec3, past: f64| p.map(|v| (v + past) * FEET_PER_METER);
+        let id = PartId(2);
+        let made = boxed(id.0, HULL, at([-3.0, 2.0, 0.0], -BOX_FACE_PAST_M), at([4.0, 6.0, 2.0], BOX_FACE_PAST_M));
         let d = crate::model::commands::add_part(&d, &made).unwrap().0;
         assert_eq!(volume_parts(&d), [id]);
         let moved = transform_parts(&d, &[id], &translation(&[0.5, 0.0, 0.0])).unwrap().0;

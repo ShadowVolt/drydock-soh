@@ -12,7 +12,6 @@ import type { FinalizeAnswer } from '../src/shared/doc-protocol';
 import type { Question } from '../src/shared/ipc';
 import type { LibraryOutcome } from '../src/shared/library';
 import { TEXT } from '../src/shared/text';
-import { partWords } from '../src/renderer/view/part-names';
 import { pngDataUrl } from '../src/renderer/systems/dom';
 import { FakeEl, installFakeDom } from './helpers/fake-dom';
 import { flush } from './helpers/fake-hook';
@@ -28,14 +27,10 @@ const problem = (id: string, o: Partial<api.Problem> = {}): api.Problem => ({
 const checkOf = (problems: api.Problem[]): api.CheckResult =>
   ({ problems, report: null, calculated: null, notCheckable: [], finalizeBlocked: problems.some((p) => p.blocksFinalize), complete: true, memory: null, compressed: null }) as api.CheckResult;
 
-const suggestion = (id: string, kind: 'core' | 'stacked', gain: number, near: number, by: 'outlines' | 'grid' | 'box' = 'outlines') => ({ id, kind, gain, near, from: [0, 0, 0], to: [2, 2, 2], by, part: {}, points: 0 });
-const CORE = suggestion('core@0,0,0..2,2,2', 'core', 1_206_400, 3);
-const STACK = suggestion('stacked-5@1,1,1..3,3,3', 'stacked', 88_000, 5);
-
 type Plan = Extract<FinalizeAnswer, { ok: true }>['plan'];
 const planOf = (o: Record<string, unknown> = {}): Plan =>
   ({
-    offset: { offsetFt: [0.2 * 3.28084, -0.1 * 3.28084, 0.05 * 3.28084], gain: 412_880 }, passedOver: null, suggestions: [CORE, STACK], accepted: [],
+    offset: { offsetFt: [0.2 * 3.28084, -0.1 * 3.28084, 0.05 * 3.28084], gain: 412_880 }, passedOver: null,
     volume: { before: 89_094_560, after: 89_507_440 }, framework: { before: 7_814_360, after: 8_227_240 }, check: checkOf([problem('w', { severity: 'warning', blocksFinalize: false, title: 'A warning' })]),
     refusals: [], refusedAt: null, nearLimit: null, notes: [], ...o,
   }) as unknown as Plan;
@@ -46,7 +41,7 @@ class ScriptHost implements FinalizeHost {
   readonly design = api.loadDesign(sampleBytes());
   companion = api.EMPTY_COMPANION;
   checks: { result: api.CheckResult | null; updating: boolean; failed: string | null } = { result: checkOf([]), updating: false, failed: null };
-  passes: { accept: string[]; resolve(a: FinalizeAnswer): void; step(s: api.FinalizeStep): void }[] = [];
+  passes: { resolve(a: FinalizeAnswer): void; step(s: api.FinalizeStep): void }[] = [];
   /** Like the worker: a pass asked for while another is still running is refused at once, in the worker's words. */
   oneAtATime = false;
   private open = 0;
@@ -54,10 +49,10 @@ class ScriptHost implements FinalizeHost {
   edits: [string, api.Edit[]][] = [];
   private changeFns = new Set<(e: api.ChangeEvent) => void>();
   private checkFns = new Set<() => void>();
-  finalizePlan(accept: readonly string[], onStep?: (s: api.FinalizeStep) => void): Promise<FinalizeAnswer> {
+  finalizePlan(onStep?: (s: api.FinalizeStep) => void): Promise<FinalizeAnswer> {
     if (this.oneAtATime && this.open > 0) return Promise.resolve({ ok: false, refused: TEXT.finalize.running });
     this.open += 1;
-    return new Promise((resolve) => this.passes.push({ accept: [...accept], resolve: (a) => { this.open -= 1; resolve(a); }, step: (s) => onStep?.(s) }));
+    return new Promise((resolve) => this.passes.push({ resolve: (a) => { this.open -= 1; resolve(a); }, step: (s) => onStep?.(s) }));
   }
   finalizeStop(): void {
     this.stops += 1;
@@ -195,7 +190,6 @@ describe('the Finalize dialog', () => {
   let bridge: Bridge;
   let said: string[];
   let jumps: [string, api.Problem][];
-  let shown: [readonly number[], readonly number[]][];
   let tells: number;
   let checksOpened: number;
   let game: [string, string | null][];
@@ -208,7 +202,6 @@ describe('the Finalize dialog', () => {
     bridge = new Bridge();
     said = [];
     jumps = [];
-    shown = [];
     tells = 0;
     checksOpened = 0;
     game = [];
@@ -218,7 +211,7 @@ describe('the Finalize dialog', () => {
   const dialog = () => {
     const deps: FinalizeDeps = {
       parent: parent as never, session, bridge, status: (t: string) => void said.push(t), tellView: () => void (tells += 1),
-      showCause: (key, first) => void jumps.push([key, first]), showBox: (a, b) => void shown.push([a, b]), openChecks: () => void (checksOpened += 1),
+      showCause: (key, first) => void jumps.push([key, first]), openChecks: () => void (checksOpened += 1),
       gameStatus: (key, text) => void game.push([key, text]),
     };
     return mountFinalize(deps);
@@ -464,30 +457,20 @@ describe('the Finalize dialog', () => {
     expect((await done).kind).toBe('closed');
   });
 
-  it('stage 2 shows the offset, the suggestions unticked with their gain, the volume, the framework and the checks', async () => {
+  it('stage 2 shows the offset, no boxes to add, the volume, the framework and the checks', async () => {
     await toPlan();
     expect(q('.offset-line').text()).toContain('412,880');
     expect(q('.offset-line').text()).toContain('+0.200');
     expect(q('.offset-line').text()).toContain('-0.100');
     expect(shownNow('.next-best')).toBe(false);
-    const rows = all('.suggestion');
-    expect(rows.map((r) => r.dataset.id)).toEqual([CORE.id, STACK.id]);
-    for (const r of rows) expect(r.querySelector('.tick')!.checked).toBe(false);
-    expect(rows[0]!.text()).toContain(TEXT.finalize.coreRow(partWords(host.design, host.companion, 3) ?? TEXT.finalize.aHull));
-    expect(rows[0]!.text()).toContain('1,206,400');
-    // A stacked box says the gain is the same space counted twice, in its own row.
-    expect(rows[1]!.text()).toContain(TEXT.finalize.stackedWhy.outlines);
-    expect(rows[0]!.text()).not.toContain(TEXT.finalize.stackedWhy.outlines);
     expect(q('.volume-line').text()).toBe(TEXT.finalize.volumeAfter('89,507,440', '89,094,560'));
     expect(q('.framework-line').text()).toBe(TEXT.finalize.frameworkAfter('7,814,360', '8,227,240'));
     expect(q('.checks-line').text()).toBe(TEXT.finalize.checksHead);
     expect(q('.check-list').text()).toContain(TEXT.causes.groups.breaks);
     expect(q('.check-list').text()).toContain('A warning');
     expect(q('.write').textContent).toBe(TEXT.finalize.write('Morrigan.final.SoH'));
-    // Show frames a box in the view, and is only a preview.
-    rows[0]!.querySelector('.show')!.click();
-    expect(shown).toHaveLength(1);
-    expect(host.edits).toEqual([]);
+    expect(all('.suggestion')).toEqual([]);
+    expect(parent.querySelector('.tick')).toBeNull();
   });
 
   it("stage 2 counts what is ignored as the list's Ignored line does, also what the pass's checks don't have", async () => {
@@ -510,53 +493,6 @@ describe('the Finalize dialog', () => {
     await toPlan(planOf({ offset: null, notes: ['No offset under a meter gives the hulls more grid points.'] }));
     expect(q('.offset-line').text()).toBe(TEXT.finalize.offsetNone);
     expect(q('.notes').text()).toContain('No offset under a meter');
-  });
-
-  it('ticking, unticking and ticking again gives the first result, and the boxes are not rebuilt', async () => {
-    await toPlan();
-    const tick = q('.tick');
-    const first = q('.plan').text();
-    // Tick: the pass runs again with that id, and the box stays the same element.
-    tick.checked = true;
-    tick.fire('change');
-    await flush();
-    expect(host.passes).toHaveLength(2);
-    expect(host.last.accept).toEqual([CORE.id]);
-    expect(q('.stale').hidden).toBe(false);
-    await answer(answerOf(planOf({ accepted: [CORE.id], volume: { before: 89_094_560, after: 90_713_840 } })));
-    expect(q('.tick')).toBe(tick);
-    expect(q('.plan').text()).not.toBe(first);
-    expect(q('.tick').checked).toBe(true);
-    // Untick, and tick again: the same answers as before.
-    tick.checked = false;
-    tick.fire('change');
-    await flush();
-    expect(host.last.accept).toEqual([]);
-    await answer(answerOf(planOf()));
-    expect(q('.plan').text()).toBe(first);
-    tick.checked = true;
-    tick.fire('change');
-    await flush();
-    expect(host.last.accept).toEqual([CORE.id]);
-    expect(q('.tick')).toBe(tick);
-  });
-
-  it('a tick made while a pass runs is not lost: the pass runs again after it', async () => {
-    await toPlan();
-    const tick = q('.tick');
-    tick.checked = true;
-    tick.fire('change');
-    await flush();
-    const second = all('.tick')[1]!;
-    second.checked = true;
-    second.fire('change');
-    await flush();
-    expect(host.passes).toHaveLength(2);
-    await answer(answerOf(planOf({ accepted: [CORE.id] })));
-    expect(host.passes).toHaveLength(3);
-    expect(host.last.accept.sort()).toEqual([CORE.id, STACK.id].sort());
-    expect(shownNow('.write')).toBe(true);
-    expect(q('.write').disabled).toBe(true);
   });
 
   it('an edit during the pass starts over and says so', async () => {
@@ -836,18 +772,16 @@ describe('the Finalize dialog', () => {
     expect(bridge.asked.length).toBeGreaterThan(0);
   });
 
-  it('Claude: the ids it ticks are run, the copy is written without a press, and the answer names what was added', async () => {
+  it('Claude: the copy is written without a press, and the answer tells the figures', async () => {
     const d = dialog();
-    const done = d.openFinalize({ accept: [CORE.id], byClaude: true });
+    const done = d.openFinalize({ byClaude: true });
     await flush();
-    expect(host.last.accept).toEqual([CORE.id]);
-    await answer(answerOf(planOf({ accepted: [CORE.id] })));
+    await answer(answerOf(planOf()));
     expect(bridge.writes).toHaveLength(1);
     const out = await done;
     expect(out.kind).toBe('written');
     if (out.kind !== 'written') throw new Error('not written');
     expect(out.path).toBe(FINAL);
-    expect(out.lines?.join('\n')).toContain(TEXT.finalize.claudeAdded(CORE.id, '1,206,400'));
     expect(out.lines?.join('\n')).toContain('412,880');
     // The dialog stays open at stage 3 for the user.
     expect(shownNow('.stage-three')).toBe(true);
@@ -1075,51 +1009,11 @@ describe('the Finalize dialog', () => {
     void d;
   });
 
-  it("an edit takes back what the user ticked (Claude's ids too): the new pass starts from none", async () => {
-    const d = dialog();
-    void d.openFinalize({ accept: [CORE.id] });
-    await flush();
-    expect(host.last.accept).toEqual([CORE.id]);
-    await answer(answerOf(planOf({ accepted: [CORE.id] })));
-    host.change();
-    await flush();
-    expect(host.passes).toHaveLength(2);
-    expect(host.last.accept).toEqual([]);
-    void d;
-  });
-
   it('a copy the pass refused cannot be written, even by a press that gets through', async () => {
     await toPlan(planOf({ refusals: [problem('compressed-size-exceeded', { title: 'Too big.' })], refusedAt: 'check' }));
     q('.write').click();
     await flush();
     expect(bridge.writes).toEqual([]);
-  });
-
-  it('a tick while a pass runs stops that pass, and the pass for the new set starts when it ends', async () => {
-    await toPlan();
-    const ticks = all('.tick');
-    ticks[0]!.checked = true;
-    ticks[0]!.fire('change');
-    await flush();
-    expect(host.passes).toHaveLength(2);
-    expect(host.stops).toBe(0);
-    ticks[1]!.checked = true;
-    ticks[1]!.fire('change');
-    await flush();
-    expect(host.stops).toBe(1);
-    // A third change in the same wait doesn't stop it again.
-    ticks[1]!.checked = false;
-    ticks[1]!.fire('change');
-    await flush();
-    expect(host.stops).toBe(1);
-    ticks[1]!.checked = true;
-    ticks[1]!.fire('change');
-    await flush();
-    await answer({ ok: false, refused: TEXT.finalize.stopped });
-    expect(host.passes).toHaveLength(3);
-    expect(host.last.accept.sort()).toEqual([CORE.id, STACK.id].sort());
-    expect(q('.progress').text()).not.toContain(TEXT.finalize.stoppedLine);
-    expect(q('.note').hidden).toBe(true);
   });
 
   it("the dialog's title follows the tab's design name, without starting over", async () => {
@@ -1137,7 +1031,7 @@ describe('the Finalize dialog', () => {
 
   it.skipIf(process.env.DRYDOCK_OTHER_WORDS)('the words: American spelling, the next best offset in the conditional, and no gain claimed when there is none', async () => {
     expect(TEXT.finalize.offsetNextBest('412,880', '520,000')).toBe('The best offset would add a check problem, so the next best was used: +412,880 m³ instead of +520,000 m³.');
-    await toPlan(planOf({ offset: null, suggestions: [], volume: { before: 89_094_560, after: 89_094_560 }, framework: { before: 7_814_360, after: 7_814_360 } }));
+    await toPlan(planOf({ offset: null, volume: { before: 89_094_560, after: 89_094_560 }, framework: { before: 7_814_360, after: 7_814_360 } }));
     expect(q('.framework-line').text()).toContain('7,814,360');
     expect(q('.framework-line').text()).not.toMatch(/gain/i);
     expect(TEXT.finalize.frameworkAfter('7,814,360', '8,227,240')).toContain('The gain goes to the framework.');
@@ -1172,7 +1066,7 @@ describe(`the Finalize dialog over the real worker${existsSync(SCOUT) ? '' : ' (
     const session = { host, path: 'C:/ships/Scout.SoH', name: 'Scout', dirty: false, save: async () => true, onState: () => () => undefined } as unknown as FinalizeSession;
     const parent = new FakeEl('section');
     const d = mountFinalize({
-      parent: parent as never, session, bridge, status: () => undefined, tellView: () => undefined, showCause: () => undefined, showBox: () => undefined, openChecks: () => undefined, gameStatus: () => undefined,
+      parent: parent as never, session, bridge, status: () => undefined, tellView: () => undefined, showCause: () => undefined, openChecks: () => undefined, gameStatus: () => undefined,
     });
     const before = { bytes: api.saveDesign(host.design), mark: host.mark, undo: host.undoLabel, redo: host.redoLabel, design: host.design };
     const done = d.openFinalize();

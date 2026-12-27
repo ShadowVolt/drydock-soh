@@ -263,7 +263,7 @@ const NAMED: &[Row] = &[
         if let h @ Value::Handle(_) = field(&m, "moved") {
             handles::close(h)?;
         }
-        Ok(object(["offset", "suggestions", "notes"].map(|k| (k, field(&m, k).clone()))))
+        Ok(object(["offset", "notes"].map(|k| (k, field(&m, k).clone()))))
     })),
     ("heightAboveFloor", &[D, Point("p"), S, Up("gravityUp")], To("h:movement.heightAboveFloor")),
     ("heightOfCeiling", &[D, Point("p"), S, Up("gravityUp")], To("h:movement.heightOfCeiling")),

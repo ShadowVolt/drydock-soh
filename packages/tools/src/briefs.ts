@@ -626,7 +626,7 @@ const FIELDS: Readonly<Record<string, Texts>> = {
   'volumes rebalance': { volumes: 'cubic meters, set in this order', rebalance: 'true by default' },
   'armor framework ...': { bays: 'by part id', ftl: 'by part id' },
   'slot part module dry_run': { module: "by name ('Fusion Reactor') or id", dry_run: 'only say what would change' },
-  'accept replace': { accept: 'ids suggest_hull_volume gave since the last edit', replace: "write over a .final.SoH this session didn't write" },
+  'replace': { replace: "write over a .final.SoH this session didn't write" },
   'part edges points': { edges: 'one edge, or all those round a round end: { a, b } or { near }, points in feet', points: 'or two corners [x, y, z]' },
   'prop at matrix ...': {
     prop: "'prop-1' or its name", at: "its box's bottom center; not with matrix", matrix: '4x4, row by row, in place of at', linked: 'follow the library; true by default',

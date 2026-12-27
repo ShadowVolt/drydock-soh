@@ -263,7 +263,6 @@ pub const MODULES: &[fn(&mut Makers)] = &[
     crate::build::repairs::register,
     crate::build::finalize::register,
     crate::build::systems_edits::register,
-    crate::build::hull_suggestions::register,
     crate::build::offset_search::register,
     // 5A-1
     crate::texture::charts::register,

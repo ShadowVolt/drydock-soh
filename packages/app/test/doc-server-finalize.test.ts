@@ -47,7 +47,7 @@ describe('finalizePlan in the worker', () => {
     const { host } = await open(sampleBytes());
     const before = host.design;
     const steps: unknown[] = [];
-    const a = await host.finalizePlan([], (s) => steps.push(s));
+    const a = await host.finalizePlan((s) => steps.push(s));
     expect(a.ok).toBe(false);
     if (a.ok || !('refusals' in a)) throw new Error('not refused at the start');
     expect(a.refusals.length).toBeGreaterThan(0);
@@ -59,9 +59,9 @@ describe('finalizePlan in the worker', () => {
   it('a design with unsaved changes is refused, and undoing them back to the file lets it run', async () => {
     const { host } = await open(sampleBytes());
     await host.edit('move', [api.transformParts([host.design.parts[0]!.id], api.translation([1, 0, 0]))]);
-    expect(await host.finalizePlan([])).toEqual({ ok: false, refused: TEXT.finalize.unsaved });
+    expect(await host.finalizePlan()).toEqual({ ok: false, refused: TEXT.finalize.unsaved });
     await host.undo();
-    const a = await host.finalizePlan([]);
+    const a = await host.finalizePlan();
     expect(a.ok === false && 'refusals' in a).toBe(true);
   });
 
@@ -87,7 +87,7 @@ describe('finalizePlan in the worker', () => {
       await settle();
       expect(tab.s.dirty).toBe(false);
       // The pass runs (to the design's own refusals), not "save your changes first".
-      const a = await tab.s.host.finalizePlan([]);
+      const a = await tab.s.host.finalizePlan();
       expect(a).not.toEqual({ ok: false, refused: TEXT.finalize.unsaved });
       expect(a.ok === false && 'refusals' in a).toBe(true);
       expect(api.saveDesign(tab.s.host.design)).toEqual(api.saveDesign(api.loadDesign(changed)));
@@ -100,12 +100,12 @@ describe('finalizePlan in the worker', () => {
   it("a tick in the guide during the pass leaves its answer good; an edit doesn't", async () => {
     const { host } = await open(scout());
     let ticked: Promise<unknown> | null = null;
-    const a = await host.finalizePlan([], () => (ticked ??= host.companionEdit(api.setGuideStep('volume', true))));
+    const a = await host.finalizePlan(() => (ticked ??= host.companionEdit(api.setGuideStep('volume', true))));
     await ticked;
     expect(api.guideStepsDone(host.companion).has('volume')).toBe(true);
     expect(a.ok).toBe(true);
     let edited: Promise<unknown> | null = null;
-    const b = await host.finalizePlan([], () => (edited ??= host.edit('move', [api.transformParts([host.design.parts[0]!.id], api.translation([1, 0, 0]))])));
+    const b = await host.finalizePlan(() => (edited ??= host.edit('move', [api.transformParts([host.design.parts[0]!.id], api.translation([1, 0, 0]))])));
     await edited;
     expect(b).toEqual({ ok: false, stale: true });
   });
@@ -114,10 +114,10 @@ describe('finalizePlan in the worker', () => {
     const bytes = scout();
     const { host } = await open(bytes);
     const steps: api.FinalizeStep[] = [];
-    const a = await host.finalizePlan([], (s) => steps.push(s));
+    const a = await host.finalizePlan((s) => steps.push(s));
     if (!a.ok) throw new Error(`refused: ${JSON.stringify(a).slice(0, 300)}`);
     // Whole steps: the core tells nothing of how far it is inside one (FinalizeStep.within, which the dialog can show).
-    expect(steps).toEqual((['offset', 'suggestion', 'framework', 'check'] as const).map((kind, done) => ({ kind, done, of: 4 })));
+    expect(steps).toEqual((['offset', 'framework', 'check'] as const).map((kind, done) => ({ kind, done, of: 3 })));
     expect(a.plan.refusals).toEqual([]);
     expect('passedOver' in a.plan).toBe(true);
     expect('design' in a.plan).toBe(false);
@@ -128,7 +128,7 @@ describe('finalizePlan in the worker', () => {
     expect(a.source).toBe(sha(bytes));
     // Stopped at its first step, the pass ends there with the stop's words, and nothing comes after.
     let stopped = 0;
-    const b = await host.finalizePlan([], () => {
+    const b = await host.finalizePlan(() => {
       stopped += 1;
       if (stopped === 1) host.finalizeStop();
     });
@@ -139,7 +139,7 @@ describe('finalizePlan in the worker', () => {
   it('an edit during the pass answers stale', async () => {
     const { host } = await open(scout());
     let edited: Promise<unknown> | null = null;
-    const a = await host.finalizePlan([], () => {
+    const a = await host.finalizePlan(() => {
       edited ??= host.edit('rename', [api.setDesignProperties({ name: 'Scout B' })]);
     });
     await edited;
@@ -152,7 +152,7 @@ describe('finalizePlan in the worker', () => {
     const mark = host.mark;
     const undo = host.undoLabel;
     const bytesBefore = sha(api.saveDesign(design));
-    const a = await host.finalizePlan([]);
+    const a = await host.finalizePlan();
     expect(a.ok).toBe(true);
     await settle();
     expect(host.design).toBe(design);
@@ -161,16 +161,13 @@ describe('finalizePlan in the worker', () => {
     expect(sha(api.saveDesign(host.design))).toBe(bytesBefore);
   });
 
-  it('a second pass while one runs is refused, and a plan for a stale mark answers stale at once', async () => {
-    const { doc, host } = await open(sampleBytes());
+  it('a plan for a stale mark answers stale at once', async () => {
+    const { doc } = await open(sampleBytes());
     const answers: unknown[] = [];
-    doc.server.raw.handle({ type: 'finalizePlan', id: 900, mark: 'not-this-one', accept: [] });
+    doc.server.raw.handle({ type: 'finalizePlan', id: 900, mark: 'not-this-one' });
     await settle();
     for (const e of doc.server.sent) if (e.type === 'finalizePlanned') answers.push(e.answer);
     expect(answers).toEqual([{ ok: false, stale: true }]);
-    // Accept must be a list of ids.
-    const bad = await host.finalizePlan([3 as unknown as string]);
-    expect(bad.ok).toBe(false);
   });
 });
 

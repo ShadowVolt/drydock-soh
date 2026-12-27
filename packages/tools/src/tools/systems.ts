@@ -8,7 +8,7 @@ import {
   type CrewJob, type CrewRoles, type Design, type DesignModuleSlot, type ModuleInfo, type ModuleSystemName, type PartModule, type Problem, type ReportLine, type ReportSection, type VolumeKey,
 } from '@drydock-soh/core/api';
 import { basename, dirname, join } from 'node:path';
-import { finalizeCopy, saveDesign, volumeSuggestions, type FinalizeResult, type HullSuggestion } from '@drydock-soh/core/api';
+import { finalizeCopy, saveDesign, volumeSuggestions, type FinalizeResult } from '@drydock-soh/core/api';
 import { FileRefused } from '../files';
 import { hashOf } from '../layer-files';
 import { questions } from '../questions';
@@ -475,27 +475,7 @@ const crewRolesTool: ToolDef = {
   },
 };
 
-// ------------------------------------------------------------------ volume_suggestions, finalize_design
-
-/** Which estimate sets the hull volume, in words, as HullVolume picks it. */
-const ESTIMATE_WORDS = { outlines: 'the summed outlines of the hull parts', grid: 'the grid corners', box: 'the box round the hulls' } as const;
-
-/** Where a box sits: the grid corners it spans, in meters. */
-const placeWords = (x: HullSuggestion): string => `over the grid corners from (${x.from.join(', ')}) to (${x.to.join(', ')}) m`;
-
-/**
- * A suggestion in a line: "core@-3,2,1..4,6,3: a hidden core box inside Hull part 3, over the grid corners from
- * (-3, 2, 1) to (4, 6, 3) m, +1,485 m³". A stacked box says why it gains: the estimate that sets the volume counts the
- * same space twice.
- */
-export const suggestionLine = (x: HullSuggestion): string =>
-  x.kind === 'core'
-    ? `${x.id}: a hidden core box inside Hull part ${x.near}, ${placeWords(x)}, +${num(x.gain)} ${M3}`
-    : `${x.id}: a box stacked inside Hull part ${x.near}, ${placeWords(x)}, +${num(x.gain)} ${M3}. It gains because ${ESTIMATE_WORDS[x.by]}, which set${x.by === 'box' ? 's' : ''} the hull volume, count${x.by === 'box' ? 's' : ''} the same space twice`;
-
-/** An accepted box in the final copy's answer: where it sits and what it gained. */
-export const addedLine = (x: HullSuggestion): string =>
-  `Added ${x.id}: ${x.kind === 'core' ? 'a hidden core box' : 'a stacked box'} inside Hull part ${x.near}, ${placeWords(x)}; it gained ${num(x.gain)} ${M3} measured alone.`;
+// ------------------------------------------------------------------ suggest_hull_volume, finalize_design
 
 /** The offset as words, in meters. */
 const metres = (t: readonly number[]): string => t.map((v) => (v / 3.28083989501312).toFixed(3)).join(', ');
@@ -503,8 +483,7 @@ const metres = (t: readonly number[]): string => t.map((v) => (v / 3.28083989501
 const volumeSuggestionsTool: ToolDef = {
   name: 'suggest_hull_volume',
   description:
-    "What finalize_design would do to raise the open design's hull volume, and changes nothing: the off-grid offset it moves the copy by (under a meter on each axis), and the closed Hull boxes it can add, by id: hidden core boxes inside a skin of thin hull parts, and stacked parts, which gain only because the game counts the same space twice. Pass the ids you want to finalize_design's accept.",
-  more: "Each with where it sits and its gain measured; an id names the grid corners its box spans.",
+    "What finalize_design would do to raise the open design's hull volume, and changes nothing: the off-grid offset it moves the copy by (under a meter on each axis), and what that gains.",
   inputSchema: objectSchema({}),
   async handler(s, input): Promise<ToolResult> {
     readInput('suggest_hull_volume', {}, input);
@@ -515,8 +494,6 @@ const volumeSuggestionsTool: ToolDef = {
     lines.push(`Hull volume now: ${now === null ? 'not measured' : `${num(now)} ${M3}`}.`);
     if (v.offset.found) lines.push(`Offset: ${metres(v.offset.found.offsetFt)} m, +${num(v.offset.found.gain)} ${M3} (${v.offset.counts} grid counts).`);
     else lines.push(`No offset: ${v.offset.why ?? 'none gains.'}`);
-    if (v.suggestions.length) lines.push('Boxes to accept, after the offset:', ...v.suggestions.map((x) => `- ${suggestionLine(x)}`));
-    else lines.push('No boxes to suggest.');
     lines.push(...v.notes);
     return { text: lines.join('\n') };
   },
@@ -544,21 +521,23 @@ function finish(gen: Generator<unknown, FinalizeResult>): FinalizeResult {
   }
 }
 
+/** A call from before the boxes inside the hull went. */
+export const NO_ACCEPT = "finalize_design: there is no accept any more, as Finalize adds no boxes inside the hull: they don't work in the game. Call it without accept. Nothing was written.";
+
 const FINALIZE_FIELDS = {
-  accept: { type: 'array', items: { type: 'string' }, description: 'the ids from suggest_hull_volume to add, as it gives them, like ["core@-3,2,1..4,6,3"]; none when left out. An id names where its box sits, so after an edit an id that no longer fits is refused' },
   replace: { type: 'boolean', description: 'true to write over a .final.SoH this session did not write, or one changed since' },
 } as const;
 
 const finalizeDesignTool: ToolDef = {
   name: 'finalize_design',
   description:
-    "Makes the final copy of the open design, the file that goes into the game, as Name.final.SoH beside the design's file; the design itself stays as it is. It commits the paint, adds the boxes in accept (ids from suggest_hull_volume), stores the measured hull volume and runs every check on the copy. ",
+    "Makes the final copy of the open design, the file that goes into the game, as Name.final.SoH beside the design's file; the design itself stays as it is. It commits the paint, stores the measured hull volume and runs every check on the copy. ",
   more: "Refused, writing nothing, when a check refuses Finalize (the answer lists them), when the design has unsaved changes (save_design first) or was opened from a final copy. " +
-    "The copy also gets the off-grid offset, and the volume gained goes into the framework. An accepted id that is not offered is refused. The answer says where each added box sits, what it gained, and for a refusal the step that brought the problem. No companion file is written beside the copy. A .final.SoH this session didn't write is kept unless replace is true. Near the game's compressed-size limit it writes and says so.",
+    "The copy also gets the off-grid offset, and the volume gained goes into the framework. The answer says, for a refusal, the step that brought the problem. No companion file is written beside the copy. A .final.SoH this session didn't write is kept unless replace is true. Near the game's compressed-size limit it writes and says so.",
   inputSchema: objectSchema(FINALIZE_FIELDS),
   async handler(s, input): Promise<ToolResult> {
-    const { accept, replace } = readInput('finalize_design', FINALIZE_FIELDS, input);
-    if (accept && !accept.every((x): x is string => typeof x === 'string')) throw new ToolRefused('finalize_design: accept is a list of suggestion ids as suggest_hull_volume gives them, like ["core@-3,2,1..4,6,3"]');
+    if (input !== null && typeof input === 'object' && 'accept' in input) throw new ToolRefused(NO_ACCEPT);
+    const { replace } = readInput('finalize_design', FINALIZE_FIELDS, input);
     const doc = s.requireDoc('finalize_design');
     if (s.path === null) throw new ToolRefused('finalize_design: the design has no file yet. Save it with save_design first; the final copy goes beside it.');
     if (isFinalCopy(s.path)) {
@@ -569,7 +548,7 @@ const finalizeDesignTool: ToolDef = {
     s.files.check(target);
     let r: FinalizeResult;
     try {
-      r = finish(finalizeCopy(doc.design, doc.companion as never, accept ? { accept: accept as string[] } : {}));
+      r = finish(finalizeCopy(doc.design, doc.companion as never));
     } catch (e) {
       throw new ToolRefused(`finalize_design: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -601,7 +580,6 @@ const finalizeDesignTool: ToolDef = {
     const lines = [`Wrote ${target} (${num(bytes.length)} bytes). The design itself is unchanged.`];
     lines.push(`Hull volume: ${num(r.volume.before)} to ${num(r.volume.after)} ${M3}; framework ${num(r.framework.before)} to ${num(r.framework.after)} ${M3}.`);
     if (r.offset) lines.push(`Moved by ${metres(r.offset.offsetFt)} m, +${num(r.offset.gain)} ${M3}.`);
-    for (const id of r.accepted) lines.push(addedLine(r.suggestions.find((y) => y.id === id)!));
     if (r.nearLimit) lines.push(`${r.nearLimit.title} ${r.nearLimit.detail}`);
     lines.push(...r.notes);
     return { text: lines.join('\n') };

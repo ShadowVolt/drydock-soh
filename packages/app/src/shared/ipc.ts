@@ -396,8 +396,8 @@ export type ClaudeFileCommand =
   | { kind: 'open'; path: string }
   /** `withoutNotes`: what Claude answers, for the user, to the question whether to save a ship whose notes can't be had. */
   | { kind: 'save'; path?: string; withoutNotes?: boolean; copy?: boolean }
-  /** finalize_design: Finalize runs on the page, `accept` the suggestion ids Claude ticks (Systems S1 Task 8). */
-  | { kind: 'finalize'; accept?: string[] }
+  /** finalize_design: Finalize runs on the page (Systems S1 Task 8). */
+  | { kind: 'finalize' }
   /** save_to_library: the page's Finalize at its library stage, and the answer once the user has pressed Save there. */
   | { kind: 'library-save'; mode?: 'anywhere' | 'designer' }
   /** open_from_library and media_save: the Library panel asks the user to press its button; the answer is what the game said. */

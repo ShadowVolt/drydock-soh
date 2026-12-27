@@ -43,7 +43,7 @@ export type {
   DoorRecord, DoorSide, EdgeRef, EdgeSelector, Edit, EditDoc, EditLights, EditOp, EditParam, EditResult, EffectClock, EffectState, ExportedFaces, Falloff, FalloffShape, ExportOptions, Face,
   FaceAttributes, FaceAttributesPatch, FaceColour, FaceColourOptions, FaceFigures, FaceRef, FaceSelector, FaceTexture, FacesAsShapes, FacesWhere, Fade,
   FilletOptions, FinalizeResult, FinalizeStep, FinishPatch, FitReport, FontOption, Frame, GuideSource, GuideStep, HandProjection, HeldPaint, HostEvent,
-  HostRequest, HullPartOptions, HullSuggestion, HullVolumeParts, IconParts, ImageCallBudget, ImageCompressor, ImagePreview, ImportOptions, ImportReport, InsetOptions, Island,
+  HostRequest, HullPartOptions, HullVolumeParts, IconParts, ImageCallBudget, ImageCompressor, ImagePreview, ImportOptions, ImportReport, InsetOptions, Island,
   IslandPackReport, KitPiece, KitPlacement, KnifeCut, KnifeLine, LaidLayer, LayerBytes, LayerPatch, LayerToSave, LayerTrouble, LeafFrame, LibraryInput, LibraryRef, MaskAsIf,
   LibraryTextureImage, LibraryTextureRule, LiftSpec, LiftStop, LiftStopSpec, LinkGroup, LiveSymmetry, LookName, LoopCutOptions, MakeDoorOptions, MakeWindowOptions, Mat4,
   MeasureFacts, MemoryReport, MergeAt, MergeFlatOptions, MergedFlat, MeshElements, MeshFormat, MeshTopology, MirrorPlane, MisplacedLayers, ModuleInfo, ModuleSlot, ModuleSystemName,

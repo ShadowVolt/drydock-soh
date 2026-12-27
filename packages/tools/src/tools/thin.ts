@@ -2,7 +2,7 @@
 // Tools with a name of their own for what is an option of another tool: a name is often all that is read of a tool, and an
 // option of one is then never found. Each hands its input to the tool that has the option, which does the work and says
 // what is wrong with it; only the name a refusal opens with is this tool's.
-import { objectSchema, readInput, ToolRefused, type ToolDef } from '../tool';
+import { objectSchema, readInput, type ToolDef } from '../tool';
 import type { Session } from '../session';
 import { editTools } from './edits';
 import { inspectTools } from './inspect';
@@ -29,7 +29,9 @@ function thin<F extends Fields>(name: string, description: string, fields: F, fa
         return await base.handler(s, JSON.parse(JSON.stringify(given)));
       } catch (e) {
         if (!(e instanceof Error)) throw e;
-        throw new ToolRefused(e.message.replace(prefix, `${name}: `).replace(`${under}: `, `${name}: `));
+        // The same error with other words: its class says what kind of refusal it is (the app leaves its own note out for one).
+        e.message = e.message.replace(prefix, `${name}: `).replace(`${under}: `, `${name}: `);
+        throw e;
       }
     },
   };

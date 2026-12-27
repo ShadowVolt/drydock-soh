@@ -262,11 +262,10 @@ export interface DocumentHost {
   /** The Crew section of the design shown, from its checks: they take seconds on a large ship, so this answers after `systems` (stale if the design moved on first). */
   systemsCrew(quality: number): Promise<SystemsCrewAnswer>;
   /**
-   * The finalize pass on a copy of the design as the page shows it (FinalizeAnswer, Systems S1 Task 7), with the
-   * suggestions `accept` names taken; `onStep` hears each step as it starts. The design itself is never changed. Stale
+   * The finalize pass on a copy of the design as the page shows it (FinalizeAnswer, Systems S1 Task 7); `onStep` hears each step as it starts. The design itself is never changed. Stale
    * when a step comes during the pass, the worker is lost first or the host retired. One pass at a time.
    */
-  finalizePlan(accept: readonly string[], onStep?: (s: api.FinalizeStep) => void): Promise<FinalizeAnswer>;
+  finalizePlan(onStep?: (s: api.FinalizeStep) => void): Promise<FinalizeAnswer>;
   /** Stops the running finalize pass between two of its steps; its answer is then refused with TEXT.finalize.stopped. Nothing when none runs. */
   finalizeStop(): void;
   /**
@@ -641,11 +640,11 @@ class Link {
   private lastFinalize = 0;
 
   /** Posts a 'finalizePlan' and waits for its answer (stale if the worker is lost first). */
-  finalizePlan(mark: string, accept: readonly string[], onStep?: (s: api.FinalizeStep) => void): Promise<FinalizeAnswer> {
+  finalizePlan(mark: string, onStep?: (s: api.FinalizeStep) => void): Promise<FinalizeAnswer> {
     const id = ++this.lastFinalize;
     return new Promise((done) => {
       this.finalizes.set(id, { done, ...(onStep ? { step: onStep } : {}) });
-      this.port.postMessage({ type: 'finalizePlan', id, mark, accept: [...accept] } satisfies DocRequest);
+      this.port.postMessage({ type: 'finalizePlan', id, mark } satisfies DocRequest);
     });
   }
 
@@ -1128,9 +1127,9 @@ class Shown implements DocumentHost {
     const mark = this.mark;
     return (await this.link.surfaceAsk<SystemsCrewAnswer>((id) => ({ type: 'systemsCrew', id, mark, quality }))) ?? { ok: false, stale: true };
   }
-  async finalizePlan(accept: readonly string[], onStep?: (s: api.FinalizeStep) => void): Promise<FinalizeAnswer> {
+  async finalizePlan(onStep?: (s: api.FinalizeStep) => void): Promise<FinalizeAnswer> {
     if (this.retired || this.link.dead) return { ok: false, stale: true };
-    return this.link.finalizePlan(this.mark, accept, onStep);
+    return this.link.finalizePlan(this.mark, onStep);
   }
   finalizeStop(): void {
     if (!this.retired && !this.link.dead) this.link.finalizeStop();

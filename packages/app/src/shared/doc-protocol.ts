@@ -48,7 +48,7 @@ export type DocRequest =
   | { type: 'trimUse'; id: number; mark: string; texture: string } // from the page: what each strip and piece of a texture is used for on the ship (TrimUseAnswer)
   | { type: 'uvDisplay'; id: number; mark: string; items: UvDisplayItem[] } // from the page: the view's UV displays' corners, figures and seams for picked faces (UvDisplayAnswer), worked out a slice at a time
   | { type: 'planAtlas'; id: number; mark: string; target: api.UvSelection[] | { textures: string[] }; sources: Record<string, Uint8Array>; opts: AtlasPlanOptions } // from the page: what Atlas into One Sheet would do (AtlasPlanAnswer), changing nothing
-  | { type: 'finalizePlan'; id: number; mark: string; accept: string[] } // from the page: the finalize pass on a copy of the design as the page shows it (FinalizeAnswer), its steps told as finalizeProgress
+  | { type: 'finalizePlan'; id: number; mark: string } // from the page: the finalize pass on a copy of the design as the page shows it (FinalizeAnswer), its steps told as finalizeProgress
   | { type: 'finalizeStop'; id: number } // from the page: stops the finalize pass `id` between two steps; it answers refused (TEXT.finalize.stopped)
   | { type: 'panelFiles'; id: number } // from the page: the pictures and fonts Preview's station panels are painted with, whose worker reads no files (PanelFilesAnswer)
   | { type: 'previewLoad'; id: number; mark: string } // from the page: the file of the design as the page shows it, for Preview to run a copy of (PreviewLoadAnswer)
