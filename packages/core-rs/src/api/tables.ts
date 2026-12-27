@@ -6234,7 +6234,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           width: {
             type: 'number',
             exclusiveMinimum: 0,
-            description: "feet each face beside an edge is cut back, measured in that face. Beside a cut or a union, where the faces are too small for that, the edge is rounded over the surface instead; an edge at an inner corner, or with no room, stays crisp and is named in the note. Refused where nothing can be rounded, with the widest that fits where the width would pass a face's far end. A run of edges shorter than about four widths is too short; where less than half of a run has room, it stays crisp as a whole. Known limits: an edge that ends at a corner of four or more faces gets a flat face across its end, and is refused where the faces past it leave no room for one",
+            description: "feet each face beside an edge is cut back, measured in that face. Beside a cut or a union, where the faces are too small for that, the edge is rounded over the surface instead; an edge at an inner corner, or with no room, stays crisp and is named in the note. Refused where nothing can be rounded, with the widest that fits where the width would pass a face's far end. A run of edges shorter than about four widths is too short; where less than a quarter of a run has room, it stays crisp as a whole. Known limits: an edge that ends at a corner of four or more faces gets a flat face across its end, and is refused where the faces past it leave no room for one",
             "x-unit": 'ft',
           },
           segments: {

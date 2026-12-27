@@ -1100,7 +1100,7 @@ export function subdivideParts(ids: readonly number[], opts?: SubdivideOptions):
  * (elsewhere on the part they don't matter), at a width that would pass a face's far end or leave a piece under
  * 3 mm or a strip turned over (with a width or segment count that builds, found by building it), at a selector that
  * picks no edge, at a part that isn't a Hull or Mesh part, and past Drydock's safety limit on triangles. A run of edges
- * shorter than about four widths is too short; where less than half of a run has room, it stays crisp as a whole.
+ * shorter than about four widths is too short; where less than a quarter of a run has room, it stays crisp as a whole.
  */
 export function bevelEdges(id: number, edges: EdgeSelector, opts: BevelOptions): Edit {
   return edit('bevelEdges', id, edges, opts);
