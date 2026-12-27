@@ -12,6 +12,7 @@ use crate::format::part_types::HULL;
 use crate::format::parts::PartId;
 use crate::geometry::walls::{skin_distance, skin_of_faces, skin_winding};
 use crate::interior::contents::reference_point;
+use crate::interior::costs::LEAST_HULL_INSET_FT;
 use crate::interior::cuts::whole_of;
 use crate::interior::extent::{part_bounds, piece_corners, walked_space};
 use crate::interior::platforms::{host_of, platforms_in};
@@ -426,6 +427,38 @@ fn what_cannot_be_filled_keeps_the_space_and_says_so() {
     x.go(&reshaped(id, LO, HI));
     x.fills("Cabin", id);
     x.all_follow();
+}
+
+/// A part made so low that nobody has room at the distance the room keeps from the hull: people come nearer it, and the room stays.
+#[test]
+fn a_part_made_small_keeps_its_room() {
+    let mut x = Ship::new(&[]);
+    let id = x.hulls()[0];
+    x.go(&reshaped(id, [-30.0, -20.0, -2.0], [30.0, 20.0, 2.0]));
+    x.fills("Cabin", id);
+    x.all_follow();
+    assert!(matches!(walked_space(&x.cabin()), Some(Space::Filled { inset_ft, .. }) if *inset_ft == LEAST_HULL_INSET_FT));
+}
+
+/// Walls copied from the hull are copied again when it is reshaped, with the doorway through them, and stretched with it when it is.
+#[test]
+fn inner_walls_go_with_the_hull() {
+    let mut x = with_hallway();
+    let id = x.hulls()[0];
+    x.go(r#"{"op":"setRoom","args":["$Cabin",{"innerWalls":true}]}"#);
+    let walls = |x: &Ship| if let Space::Parts(ids) = &x.cabin().seen { x.s().design().parts.held(ids[0]).unwrap().clone() } else { panic!("no inner walls") };
+    let fit = |x: &Ship| {
+        let (a, b) = (part_bounds(&walls(x)).unwrap(), part_bounds(x.s().design().parts.held(id).unwrap()).unwrap());
+        distance(&a.min, &b.min) < 0.5 && distance(&a.max, &b.max) < 0.5
+    };
+    let holes = |x: &Ship| crate::geometry::voids::open_edges(walls(x).meshes().next().unwrap()).len();
+    assert!(fit(&x) && holes(&x) > 0);
+    x.go(&reshaped(id, [-50.0, -20.0, -15.0], [30.0, 20.0, 25.0]));
+    assert!(fit(&x) && holes(&x) > 0);
+    assert_eq!(gaps(x.s()), [None; 2]);
+    x.fills("Cabin", id);
+    let notes = x.put(id, &[1.0, 0.0, 0.0, 0.0, 0.0, 1.5, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+    assert!(fit(&x), "{notes:?}");
 }
 
 #[test]
