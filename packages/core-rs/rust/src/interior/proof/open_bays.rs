@@ -129,13 +129,15 @@ fn an_open_bay_in_a_floor_a_ceiling_and_a_wall() {
     }
 }
 
+/// The middle of the box round it is its inner corner.
+const AN_L: &str = r#"[{"at":[-10,-15]},{"at":[10,-15]},{"at":[10,0]},{"at":[0,0]},{"at":[0,15]},{"at":[-10,15]}]"#;
+const A_WEDGE: &str = r#"[{"at":[-10,-15]},{"at":[10,-15]},{"at":[0,15]}]"#;
+
 #[test]
 fn any_outline() {
-    let l = r#"[{"at":[-10,-15]},{"at":[10,-15]},{"at":[10,0]},{"at":[0,0]},{"at":[0,15]},{"at":[-10,15]}]"#;
     let round = r#"[{"at":[10,0],"bulge":0.41421356237},{"at":[0,10],"bulge":0.41421356237},{"at":[-10,0],"bulge":0.41421356237},{"at":[0,-10],"bulge":0.41421356237}]"#;
-    let wedge = r#"[{"at":[-10,-15]},{"at":[10,-15]},{"at":[0,15]}]"#;
     // Each with a place in it, and one in the box round it that isn't.
-    for (name, outline, inside, beside) in [("an L", l, [-5.0, -5.0], [5.0, 8.0]), ("a circle", round, [3.0, -3.0], [8.5, 8.5]), ("a wedge", wedge, [0.0, 0.0], [8.0, 10.0])] {
+    for (name, outline, inside, beside) in [("an L", AN_L, [-5.0, -5.0], [5.0, 8.0]), ("a circle", round, [3.0, -3.0], [8.5, 8.5]), ("a wedge", A_WEDGE, [0.0, 0.0], [8.0, 10.0])] {
         for at_ in [In::Floor, In::Ceiling] {
             let s = with(at_, outline, "");
             assert!(the_link(&s).gap.is_none(), "{name}, {at_:?}");
@@ -249,6 +251,34 @@ fn a_ship_comes_in_past_the_rim() {
         let f = tried(&s, [8.0, 10.0, 6.0]);
         assert!(f.game.joins && f.game.rests && f.hull.clear, "{}", why(&f));
     }
+}
+
+#[test]
+fn a_ship_comes_through_where_the_outline_has_room_for_it() {
+    for (name, outline) in [("an L", AN_L), ("a wedge", A_WEDGE)] {
+        for at_ in [In::Floor, In::Ceiling] {
+            let s = with(at_, outline, "");
+            let f = tried(&s, [6.0, 10.0, 5.0]);
+            assert!(f.game.joins && f.game.rests && f.hull.clear, "{name}, {at_:?}: {}", why(&f));
+            // All of it, a foot off the edge.
+            let by = f.way.unwrap()[0];
+            let k = if at_ == In::Ceiling { -1.0 } else { 1.0 };
+            let line = straight(&s);
+            for [x, y] in [[-4.0, -6.0], [4.0, -6.0], [4.0, 6.0], [-4.0, 6.0]].map(|c| [by[0] + c[0] * 0.99, by[1] + c[1] * 0.99]) {
+                assert!(inside2(&[x, k * y], &line), "{name}, {at_:?}: it comes in by {by:?}");
+            }
+            // It fits the box round the outline and not the outline.
+            assert!(!tried(&s, [16.0, 26.0, 5.0]).hull.clear, "{name}, {at_:?}");
+        }
+    }
+}
+
+/// Another hull hangs under the middle of the opening.
+#[test]
+fn a_ship_comes_through_beside_what_is_in_the_way() {
+    let s = then(&with(In::Floor, &about(20.0, 40.0), ""), &hull("[-2,-3,-26]", "[2,3,-22]"));
+    let f = tried(&s, [6.0, 8.0, 5.0]);
+    assert!(f.game.joins && f.game.rests && f.hull.clear, "{}", why(&f));
 }
 
 #[test]
