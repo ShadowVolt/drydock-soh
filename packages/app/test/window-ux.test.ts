@@ -16,6 +16,10 @@ import { TEXT } from '../src/shared/text';
 import { FakeEl, installFakeDom } from './helpers/fake-dom';
 import { furnishRig, type FurnishRig } from './helpers/furnish-rig';
 
+// Loft's own panel needs a drawn view; here only that it is opened counts.
+const openForm = vi.hoisted(() => vi.fn());
+vi.mock('../src/renderer/model/form/form-pane', async (original) => ({ ...(await original<object>()), formTools: () => ({ open: openForm }) }));
+
 let dom: ReturnType<typeof installFakeDom>;
 let rig: FurnishRig | null = null;
 const disposables: { dispose(): void }[] = [];
@@ -223,6 +227,39 @@ describe('LinkTool canopy window mode and controls', () => {
     const winId = windows[0]!.id;
     expect(api.getPart(r.host.design, winId)?.header.group).toBe('Starboard cabin');
     expect(api.faceAttributes(api.facesOf(r.host.design, winId)[0]!).opacity).toBeCloseTo(0.4, 2);
+  });
+
+  it('lofts a new canopy with the opacity and room set in the panel, picks it and opens its form, in one undo step', async () => {
+    const r = await openRig();
+    const stbdRoom = r.room('Starboard cabin');
+    const picked: number[][] = [];
+    Object.assign(r.ctx.selection, { set: (ids: number[]) => void picked.push([...ids]) });
+    openForm.mockClear();
+    windowFrom('picked');
+    const tool = new LinkTool(r.d, 'window');
+    disposables.push(tool);
+    const panel = tool.panel as unknown as FakeEl;
+    const opacityInput = panel.querySelector('[data-field="canopyOpacity"]')!;
+    opacityInput.value = '40';
+    opacityInput.fire('change');
+    const roomSelect = panel.querySelector('select')!;
+    roomSelect.value = stbdRoom;
+    roomSelect.fire('change');
+    const before = partRows(r.host.design).length;
+
+    panel.querySelectorAll('button').find((b) => b.textContent === TEXT.interior.links.loftCanopy)!.click();
+    await r.wait(6);
+
+    const windows = partRows(r.host.design).filter((p) => p.type === api.PART_TYPES.Window);
+    expect(windows).toHaveLength(1);
+    const id = windows[0]!.id;
+    expect(api.getPart(r.host.design, id)?.header.group).toBe('Starboard cabin');
+    expect(api.faceAttributes(api.facesOf(r.host.design, id)[0]!).opacity).toBeCloseTo(0.4, 2);
+    expect(picked).toEqual([[id]]);
+    expect(openForm).toHaveBeenCalledOnce();
+    await r.host.undo();
+    await r.wait(2);
+    expect(partRows(r.host.design)).toHaveLength(before);
   });
 });
 

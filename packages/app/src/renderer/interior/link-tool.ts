@@ -406,17 +406,20 @@ export class LinkTool implements InteriorTool {
       if (b) at = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2] - 1];
     }
     const shape = newShape('roundedBox', 'y', at);
-    const added = await commitEditsOrReport(this.d.host(), T.label.add.canopy, [api.addForm(shape, { type: 'Window' })], this.d.ctx.status);
-    if (this.over || !added) return;
-    const id = added.ids?.added?.[0];
-    if (id === undefined) return;
     const room = chosenRoom !== null && !isFound(chosenRoom) ? roomRefOf(chosenRoom) : undefined;
-    await commitEditsOrReport(
-      this.d.host(),
-      T.label.add.canopy,
-      [api.setCanopyWindow(id, { opacity: this.canopyOpacityVal, cutHull: this.canopyCutHullVal, ...(room !== undefined ? { room } : {}) })],
-      this.d.ctx.status,
-    );
+    const settings = { opacity: this.canopyOpacityVal, cutHull: this.canopyCutHullVal, ...(room !== undefined ? { room } : {}) };
+    const form = api.addForm(shape, { type: 'Window' });
+    const host = this.d.host();
+    let id: number | undefined;
+    try {
+      const change = await host.edit(T.label.add.canopy, [form]);
+      id = change && 'added' in change ? change.added?.[0] : undefined;
+      // Its number is known only now: the same step again, with the panel's settings.
+      if (id !== undefined && host.lastVersion !== null) await host.amend(host.lastVersion, T.label.add.canopy, [form, api.setCanopyWindow(id, settings)]);
+    } catch (err) {
+      reportRefusal(err, this.d.ctx.status);
+    }
+    if (id === undefined) return;
     if (this.over) return;
     this.d.ctx.selection.set([id]);
     formTools(this.d.ctx).open();
