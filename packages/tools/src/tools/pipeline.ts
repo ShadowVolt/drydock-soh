@@ -268,8 +268,6 @@ const fitToReferenceTool: ToolDef = {
       if (typeof o.path !== 'string' || o.path === '') throw new ToolRefused(`compare_with_reference: references[${i}].path must be a file path`);
       refs.push({ view: o.view as ReferenceView, png: await s.files.read(o.path) });
     }
-    // The user may have opened another design while the drawings were read: refuse before anything is worked out or written.
-    s.requireDoc('compare_with_reference');
     const fit = fitToReference(d, refs, {
       ...(f.length_ft === undefined ? {} : { lengthFt: f.length_ft }),
       ...(f.beam_ft === undefined ? {} : { beamFt: f.beam_ft }),

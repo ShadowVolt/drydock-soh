@@ -63,7 +63,7 @@ function pngName(name: string): string {
 export async function placeTexture(s: Session, tool: string, folder: string, name: string, png: Uint8Array, avoid: readonly string[] = []): Promise<string> {
   const plain = pngName(name);
   const stem = plain.slice(0, -4);
-  const layers = new Set([...(s.doc ? layerFiles(s.doc.companion as never) : []), ...avoid].map((f) => f.toLowerCase()));
+  const layers = new Set([...layerFiles(s.requireOpen(tool).companion as never), ...avoid].map((f) => f.toLowerCase()));
   for (let n = 1; n <= MAX_NUMBERED; n++) {
     const file = `${TEXTURE_FOLDER}/${n === 1 ? plain : `${stem} ${n}.png`}`;
     if (layers.has(file.toLowerCase())) continue;

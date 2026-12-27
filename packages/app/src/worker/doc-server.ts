@@ -97,6 +97,9 @@ const PANEL_FONTS = ['LiberationSans-Regular.ttf', 'LiberationSans-Bold.ttf'] as
 const NO_FOLDER = "no project folder is set yet, so files can't be read or written";
 const OPENED_DURING_RUN =
   'The user opened another design in this window while this ran, so the change above went with the design that was open before. Call get_design_summary to see the one open now.';
+/** The same after a call that changed nothing. */
+export const OPENED_MEANWHILE =
+  'The user opened another design in this window while this ran. The answer above is about the design that was open before. Call get_design_summary to see the one open now.';
 /** A check job failed because the check worker was replaced or its copy is being loaded again: asking again gets an answer. */
 class ChecksRestarted extends Error {
   override name = 'ChecksRestarted';
@@ -1918,8 +1921,9 @@ export class DocServer {
       if (started !== null && base) this.session.setBaseline(started.design, base.problems);
       const call: Call = { name, started, lastSeen: started?.design ?? null };
       this.call = call;
-      // Pinned: a handler that waits before it applies (a file read, say) is refused if the user opens another design meanwhile.
+      // Pinned, with its file: the call works on this design to its end, and a change that waited (for a file read, say) is refused if the user opened another meanwhile.
       this.session.callDoc = started as api.DesignDocument | null;
+      this.session.callPath = this.session.path;
       this.session.callChanged = false;
       let result: ToolResult;
       try {
@@ -1931,12 +1935,9 @@ export class DocServer {
       }
       const changed = this.session.callChanged;
       this.session.callChanged = false;
-      // A call that made no change and finds another design open after a wait would answer about a design no longer
-      // open: it refuses.
-      if (this.doc !== started && !changed) throw this.session.openedAnother();
       const lines = [note !== null ? `${note}\n\n${result.text}` : result.text];
-      // The design was replaced after the change was applied, while the call waited for its own check.
-      if (this.doc !== started) lines.push(OPENED_DURING_RUN);
+      // The user opened another design while the call waited (for its own check, say).
+      if (this.doc !== started) lines.push(changed ? OPENED_DURING_RUN : OPENED_MEANWHILE);
       this.post({ type: 'toolResult', id, ok: true, result: { ...result, text: lines.join('\n') } });
     } catch (e) {
       let lead = note;

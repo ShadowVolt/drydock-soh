@@ -350,6 +350,7 @@ async function storeNamed(s: Session, dir: string, folder: string, name: string,
 
 /** A new plane's picture in the design's references folder: its path from the design's folder. */
 async function storeReference(s: Session, pic: NewPicture): Promise<string> {
+  s.requireOpen('add_or_change_reference');
   try {
     return await storeNamed(s, join(folderOf(s, 'add_or_change_reference'), 'references'), 'references', pic.file.slice('references/'.length), pic.png);
   } catch (e) {

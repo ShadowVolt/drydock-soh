@@ -85,13 +85,15 @@ const getDesignSummary: ToolDef = {
     readInput('get_design_summary', {}, input);
     const doc = s.requireDoc('get_design_summary');
     const d = doc.design;
+    // Of the ship as it is now, whatever the user opens while the check runs.
+    const file = `File: ${s.shipPath ?? 'none yet'}${s.unsaved ? ', unsaved changes' : ''}`;
     // The same problems check lists: the session's check (allChecks), with the operator notes.
     const result = await s.checkNow();
     const r = result.report;
     const c = result.calculated;
     const lines: string[] = [];
     const parts = questions.partTable(d);
-    lines.push(`File: ${s.path ?? 'none yet'}${s.unsaved ? ', unsaved changes' : ''}`);
+    lines.push(file);
     lines.push(`Project folder: ${s.projectRoot ?? 'none'}`);
     lines.push(`${d.name ? clip(d.name, 80) : 'Unnamed design'}: ${d.designType === 1 ? 'spacecraft' : 'design'}, ${plural(parts.id.length, 'part')}.`);
 

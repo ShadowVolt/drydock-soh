@@ -294,14 +294,15 @@ export class Session {
   private told = false;
   /**
    * The document the tool call running now started on, set by a host whose user can open another design while a call
-   * waits (the app); null otherwise. While it is set and another document is open, requireDoc refuses (OpenedAnother),
-   * so a handler that waited (a file read, say) never applies its change to the design the user opened meanwhile.
+   * waits (the app); null otherwise. The call works on it to its end, and its files go beside `callPath`. Once another
+   * document is open a change is refused (OpenedAnother), as the call's own design is gone and the other isn't its.
    */
   callDoc: DesignDocument | null = null;
+  /** The file callDoc had as the call began; null for none. */
+  callPath: string | null = null;
   /**
    * The call running now has changed its design (the session sets it when it applies a change; the host may too, and
-   * clears it at the start of each call). Once it has, requireDoc gives the call's own document even when another is
-   * open, so what the call reports after its change is about the design the change went into.
+   * clears it at the start of each call). What it goes on to change then isn't refused.
    */
   callChanged = false;
   /** The cameras render_view keeps under a name (tools/see/cameras.ts): for the session, whatever design is open. */
@@ -326,7 +327,8 @@ export class Session {
    */
   designFolder(): string | null {
     // The tools and the app keep `path` in full; one set otherwise is from the project folder.
-    if (this.path !== null) return dirname(this.projectRoot === null ? resolve(this.path) : resolve(this.projectRoot, this.path));
+    const path = this.shipPath;
+    if (path !== null) return dirname(this.projectRoot === null ? resolve(path) : resolve(this.projectRoot, path));
     return this.projectRoot;
   }
 
@@ -443,14 +445,25 @@ export class Session {
     this.saved = became.find(([was]) => was === this.saved)?.[1] ?? this.saved;
   }
 
-  /** The open design's document; refuses, naming `tool`, when none is open. */
+  /** The design the tools work on: in a call the one it began with, else the open one. */
+  get ship(): DesignDocument | null {
+    return this.callDoc ?? this.doc;
+  }
+  /** That design's file; null for none. */
+  get shipPath(): string | null {
+    return this.callDoc === null ? this.path : this.callPath;
+  }
+
+  /** The document of `ship`; refuses, naming `tool`, when no design is open. */
   requireDoc(tool: string): DesignDocument {
-    if (this.callDoc !== null && this.doc !== this.callDoc) {
-      if (this.callChanged) return this.callDoc;
-      throw this.openedAnother();
-    }
-    if (!this.doc) throw new ToolRefused(`${tool}: no design is open; open one with open_design or start one with new_design`);
-    return this.doc;
+    if (!this.ship) throw new ToolRefused(`${tool}: no design is open; open one with open_design or start one with new_design`);
+    return this.ship;
+  }
+
+  /** requireDoc for a change, or for a file only a change needs: refused once the user opened another design in the middle of the call. */
+  requireOpen(tool: string): DesignDocument {
+    if (this.callDoc !== null && this.doc !== this.callDoc && !this.callChanged) throw this.openedAnother();
+    return this.requireDoc(tool);
   }
 
   /**
@@ -619,9 +632,10 @@ export class Session {
 
   /** The open design's check, through `checker` when there is one. Every tool that needs the problems calls this; none calls allChecks itself. */
   checkNow(o: { shapeNotes?: boolean } = {}): Promise<CheckResult> {
-    const doc = this.doc;
+    const doc = this.ship;
     if (!doc) return Promise.reject(new ToolRefused('check: no design is open; open one with open_design or start one with new_design'));
-    if (this.checker) return this.checker(o);
+    // The host's checker has the open design only.
+    if (this.checker && doc === this.doc) return this.checker(o);
     try {
       return Promise.resolve(checked(doc.design, o));
     } catch (e) {
@@ -706,7 +720,7 @@ export class Session {
    * the companion file is unreadable: the edit could never be saved without writing over that file.
    */
   async companionEdit(edit: CompanionEdit): Promise<ToolResult> {
-    const doc = this.requireDoc('edit');
+    const doc = this.requireOpen('edit');
     this.refuseUnreadableCompanion();
     const cmd = commandOfCompanionEdit(edit);
     const before = this.pairNow(doc);
@@ -753,7 +767,7 @@ export class Session {
     // The edits that redraw a picture get the texture list's source images, read through FileAccess before anything
     // else is worked out (Surface A Task 3); the rest of the edit is applied in one turn, as before.
     const edits = needsSources(given) ? (await this.sourcesForEdits())(given) : given;
-    const doc = this.requireDoc('edit');
+    const doc = this.requireOpen('edit');
     if (o.companion !== undefined) this.refuseUnreadableCompanion();
     const before = doc.design;
     for (const e of edits) refuseOnKeptRoom({ design: before, companion: doc.companion }, e);
@@ -779,7 +793,7 @@ export class Session {
    * the design and companion its trial had then. Nothing here is awaited before they are applied.
    */
   async applySteps(label: string, steps: readonly Step[]): Promise<ToolResult> {
-    const doc = this.requireDoc('edit');
+    const doc = this.requireOpen('edit');
     const before = doc.design;
     const was = this.pairNow(doc);
     this.baselineAt(before);
@@ -801,11 +815,11 @@ export class Session {
    * write with files.check before it reads or works out anything, so a path it may not write is refused first.
    */
   async editThenWrite(label: string, edits: Edit[], write: () => Promise<void>): Promise<ToolResult> {
-    const doc = this.requireDoc('edit');
+    const doc = this.requireOpen('edit');
     const apply = questions.prepared(doc, label, edits);
     await write();
-    // The user may have opened another design while the files were written: then nothing is applied (requireDoc refuses).
-    this.requireDoc('edit');
+    // The user may have opened another design while the files were written: then nothing is applied.
+    this.requireOpen('edit');
     const atApply = this.pairNow(doc);
     this.baselineAt(atApply.design);
     return this.applied(label, atApply, apply());

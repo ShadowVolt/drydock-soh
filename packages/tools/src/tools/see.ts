@@ -303,7 +303,7 @@ const renderView: ToolDef = {
     if (opts.look === 'edit') {
       const images = new Map<number, Uint8Array>(), misses = new Map<number, string>();
       for (const { part, path } of questions.sketches(d)) {
-        const got = await readSketch(s.files, path, s.path === null ? null : s.projectRoot === null ? resolve(s.path) : resolve(s.projectRoot, s.path));
+        const got = await readSketch(s.files, path, s.shipPath === null ? null : resolve(s.projectRoot ?? '.', s.shipPath));
         if (got.ok) images.set(part, got.bytes);
         else misses.set(part, sketchMissWhy(got.why));
       }
