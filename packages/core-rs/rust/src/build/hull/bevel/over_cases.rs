@@ -4,7 +4,7 @@
 //! for each foot at a right angle.
 
 use crate::build::hull::bevel::common::{BevelOptions, BevelOptionsProfile, checked};
-use crate::build::hull::bevel::over::{CrispWhy, over_surface};
+use crate::build::hull::bevel::over::{CrispWhy, over_surface, without_odd};
 use crate::build::hull::bevel::{Bevelled, EdgeSelector, bevel_as, bevel_mesh, select_edges};
 use crate::build::hull::boolean::{BooleanMode, BooleanOptions, boolean_faces};
 use crate::build::hull::faces::tests::joined;
@@ -17,6 +17,7 @@ use crate::format::errors::SohError;
 use crate::given::OneOrFour;
 use crate::mesh::{Columns, Mesh};
 use crate::vec3::{Vec3, cross, distance, dot, length, newell, sub, unit_recip};
+use crate::wire::Value;
 use std::sync::Arc;
 
 /// A box form with rounded corners along y, 24 by 12 ft and narrowing over 30 ft, of `n` sections.
@@ -183,7 +184,9 @@ fn nothing_at_all_is_refused_as_now() {
     // Wider than the whole form.
     let (m, o) = (cut(16, 0), of(20.0, None, None));
     let h = Arc::new(to_mesh(&m));
-    let now = bevel_mesh(&h, &select_edges(&h, &rim(), "test").unwrap(), &o, "test", None).map_err(SohError::from).err().unwrap();
+    // As the edges without the upright are, which stays crisp at any width.
+    let (rest, _) = without_odd(&h, &select_edges(&h, &rim(), "test").unwrap()).unwrap();
+    let now = bevel_mesh(&h, &rest, &o, "test", None).map_err(SohError::from).err().unwrap();
     assert_eq!(bevel_as(&m, &rim(), &o, "test", None).map_err(SohError::from).err().unwrap().message, now.message);
 }
 
@@ -334,6 +337,27 @@ fn a_wide_bevel_on_a_narrow_end_leaves_no_spike() {
         let near = now.iter().flatten().map(|q| distance(p, q)).fold(f64::INFINITY, f64::min);
         assert!(near > 0.25, "the old edge still stands {near} ft from {p:?}");
     }
+}
+
+/// 30 by 40 by 10 ft with a corner 10 by 13 ft cut down to half the height.
+fn stepped_block() -> Arc<Mesh> {
+    let whole = box_faces(&[-15.0, -20.0, -5.0], &[15.0, 20.0, 5.0]);
+    boolean_faces(&whole, &box_faces(&[5.0, 7.0, 0.0], &[25.0, 30.0, 15.0]), BooleanMode::Difference, &BooleanOptions::default()).unwrap().faces
+}
+
+#[test]
+fn a_corner_of_three_beveled_edges_is_never_drawn_to_a_point() {
+    // The step is 5 ft thick: too little for 3.3 ft from above and from below.
+    let (m, sel) = (stepped_block(), EdgeSelector::SharperThanDeg { sharper_than_deg: 30.0, within: None });
+    let e = bevel_as(&m, &sel, &of(3.3, None, None), "test", None).map_err(SohError::from).err().unwrap();
+    assert!(e.message.contains("the widest that fits is") && e.message.contains("three or more of them meet at"), "{}", e.message);
+    // The width it names builds with the same edges, and turns every such corner.
+    let Some(Value::Obj(o)) = &e.suggest else { panic!("no width is suggested") };
+    let Some(Value::Num(w)) = o.get("value") else { panic!("no number is suggested") };
+    assert!(*w > 2.0 && *w < 2.5, "{w}");
+    let r = made(&m, &sel, &of(*w, None, None));
+    check_closed(&r.faces);
+    assert!(!r.over && r.crisp.len() == 3 && r.crisp.iter().all(|c| c.why == CrispWhy::InnerCorner), "{:?}", r.crisp);
 }
 
 #[test]

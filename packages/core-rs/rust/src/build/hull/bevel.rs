@@ -62,7 +62,8 @@
 //! flat face; the other faces there keep their shape. When that is right, and what it refuses: bevel/ENDS.md.
 //!
 //! Where all of this is refused, the edges are beveled without the odd one at each inner corner, and where that is refused too,
-//! over whatever surface lies beside them (bevel/over.rs). What builds the first way never comes to the others.
+//! over whatever surface lies beside them (bevel/over.rs), but not round a corner where three or more of them meet: there every
+//! strip would run out to a point. What builds the first way never comes to the others.
 //!
 //! This file is the bevel's front: bevel_mesh, bevel_as and bevel_faces. The work is in bevel/: select.rs chooses the
 //! edges (by name, or by angle within a box); plan.rs works out what doesn't depend on the width (the faces, spans,
@@ -89,7 +90,8 @@ pub use crate::build::hull::bevel::select::{EdgeSelector, check_edge_selector, s
 
 use crate::build::hull::bevel::checks::{BevelWithInfo, Made, bevel_with, budget_hint, corner_hint, fewer_edges, most_added};
 use crate::build::hull::bevel::common::{bevel_options, checked};
-use crate::build::hull::bevel::over::{Crisp, crisp_text, over_surface, without_odd};
+use crate::build::hull::bevel::over::{Crisp, Unfit, crisp_text, over_surface, unfit_for, without_odd};
+use crate::build::hull::frames::point_text as at;
 use crate::build::hull::kernel::{HullMesh, mesh_faces, to_mesh};
 use crate::build::hull::refusal::{Caught, Stop};
 use crate::build::hull::surface_walk::key_of;
@@ -174,7 +176,8 @@ impl Bevelled {
 /// it counted with. Refused, with `what` first, as select_edges and bevel_mesh refuse.
 ///
 /// Where bevel_mesh refuses the edges, they are tried without the odd one at each inner corner, then over the surface
-/// (bevel/over.rs). Bevelled.crisp has what stays crisp then. Where none of that builds, bevel_mesh's refusal stands.
+/// (bevel/over.rs). Bevelled.crisp has what stays crisp then. Where none of that builds, the refusal is bevel_mesh's for the
+/// edges without the odd ones, which names a width that fits where there is one, and that width builds with all of them.
 pub fn bevel_as(faces: &Arc<Mesh>, sel: &EdgeSelector, opts: &BevelOptions, what: &str, others: Option<f64>) -> Result<Bevelled, Stop> {
     let others = others.unwrap_or(0.0);
     let o = checked(opts, what)?;
@@ -209,17 +212,29 @@ pub fn bevel_as(faces: &Arc<Mesh>, sel: &EdgeSelector, opts: &BevelOptions, what
         ))
         .into());
     }
+    // The refusal of the edges but for the odd ones at inner corners, which stay crisp whatever the width: it tells of the width.
+    let refusal = |unfit: Option<Unfit>| -> Stop {
+        let list = without_odd(&m, &ids).map_or_else(|| ids.clone(), |x| x.0);
+        let e = made(opts, &list).err().map_or_else(|| SohError::new(format!("{what}: these edges can't be beveled")), SohError::from);
+        match unfit {
+            Some(Unfit::Corner(p)) => SohError { message: format!("{}; over the surface beside the edges it can't be made either, as three or more of them meet at {}", e.message, at(&p)), ..e }.into(),
+            _ => e.into(),
+        }
+    };
     let r = match made(opts, &ids) {
         Ok(r) => r,
         Err(Stop::Refused(e)) if e.kind != "SohError" => return Err(e.into()),
-        Err(e) => {
+        Err(_) => {
             let without = without_odd(&m, &ids).and_then(|(rest, crisp)| Some((made(opts, &rest).ok()?, rest.len() as u32, crisp)));
             let (r, edges, over, crisp) = match without {
                 Some((r, edges, crisp)) => (r, edges, false, crisp),
-                None => match over_surface(faces, &ids, &o, what) {
-                    Ok(x) => (Made { tris: x.faces.corners_len() as u32 / 3, segments: x.segments, faces: x.faces }, x.edges, true, x.crisp),
-                    Err(_) => return Err(e),
-                },
+                None => {
+                    let unfit = unfit_for(&m, &ids, o.width);
+                    match if unfit.is_none() { over_surface(faces, &ids, &o, what).ok() } else { None } {
+                        Some(x) => (Made { tris: x.faces.corners_len() as u32 / 3, segments: x.segments, faces: x.faces }, x.edges, true, x.crisp),
+                        None => return Err(refusal(unfit)),
+                    }
+                }
             };
             let tris = f64::from(r.tris);
             if others + tris > max_shape_triangles() {

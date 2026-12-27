@@ -9,7 +9,8 @@
 //!
 //! Corners. Where two edges of a kind meet they are one run. The odd edge of the other kind there, as the upright of an L's
 //! inner corner between the two edges of its rim, stays crisp (`odd_edges`). Where three or more of a kind meet, the two that
-//! run nearly straight on are one run, and the rest end there; with no such two, all end there. A run that ends narrows to a
+//! run nearly straight on are one run, and the rest end there; a corner with no such two can't be made this way (`unfit_for`),
+//! nor is a straight edge between flat faces, which only its ends stop. A run that ends narrows to a
 //! point on its edge over about twice its width.
 //!
 //! Needles, faces so narrow that near their tip no line can cross them, are taken off the rim first: bevel/needles.rs.
@@ -21,13 +22,14 @@ use crate::build::hull::fillet_trim::{Joined, NARROW_WORK, Side, ft_text};
 use crate::build::hull::frames::point_text as at;
 use crate::build::hull::kernel::{EdgeUses, HullMesh, edge_uses, mesh_faces, to_mesh};
 use crate::build::hull::refusal::Stop;
-use crate::build::hull::surface_walk::{key_of, on_segment};
+use crate::build::hull::slice::SurfacePoint;
+use crate::build::hull::surface_walk::{Around, WalkResult, key_of, on_segment, walk_on};
 use crate::format::errors::SohError;
 use crate::geometry::rasterise::{tri_collapsed, tri_normal};
 use crate::js::jsmath::{atan2, cos};
 use crate::js::jsnum::{js_max, js_min};
 use crate::mesh::{Mesh, MeshBuilder};
-use crate::vec3::{Vec3, cross, distance, dot, length as len, lerp_weighted as lerp, mid, sub, unit_recip as unit};
+use crate::vec3::{Vec3, cross, distance, dot, length as len, lerp_weighted as lerp, mid, scale, sub, unit_recip as unit};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -256,6 +258,43 @@ fn through(m: &HullMesh, v: u32, links: &[Link], l: &[usize]) -> Option<[usize; 
 fn kinds_at(links: &[Link], out: &HashSet<usize>) -> Vec<(u32, Vec<usize>)> {
     let of = |all: &[usize], outer: bool| all.iter().copied().filter(|i| links[*i].outer == outer && !out.contains(i)).collect();
     at_corners(links).iter().flat_map(|(v, all)| [(*v, of(all, true)), (*v, of(all, false))]).collect()
+}
+
+/// Why these edges aren't for the surface beside them, though the flat faces refuse them.
+pub(crate) enum Unfit {
+    /// Three or more of a kind meet here and no two go on in one another. Each strip would run out to a point, and leave the
+    /// corner standing as a spike.
+    Corner(Vec3),
+    /// Each is one straight edge that ends, between flat faces with room for the width: what stops it is how it ends, and here it
+    /// would only run out to a point at both ends.
+    Flat,
+}
+
+pub(crate) fn unfit_for(m: &HullMesh, edges: &[[u32; 2]], width: f64) -> Option<Unfit> {
+    let links = links_of(m, edges)?;
+    let odd = odd_links(m, &links);
+    if let Some((v, _)) = kinds_at(&links, &odd).iter().find(|(v, l)| l.len() > 2 && through(m, *v, &links, l).is_none()) {
+        return Some(Unfit::Corner(m.pos[*v as usize]));
+    }
+    let straight = |r: &Run| {
+        let all = unit(&sub(&r.line[r.line.len() - 1], &r.line[0]));
+        !r.closed && r.edges().all(|[a, b]| dot(&unit(&sub(&b, &a)), &all) > cos(DEG))
+    };
+    if !runs_of(m, &links, &odd).iter().all(straight) {
+        return None;
+    }
+    // From the middle of each edge a width back into both faces: the way there is flat.
+    let around = Around::of(m);
+    let flat = |t: u32, [a, b]: [u32; 2]| -> bool {
+        let tri = &m.tris[t as usize].v;
+        let (p, q) = (&m.pos[a as usize], &m.pos[b as usize]);
+        let Some(third) = tri.iter().find(|v| **v != a && **v != b) else { return false };
+        let (along, into) = (unit(&sub(q, p)), sub(&m.pos[*third as usize], p));
+        let back = unit(&sub(&into, &scale(&along, dot(&into, &along))));
+        let from = SurfacePoint { tri: t, w: tri.map(|v| if v == *third { 0.0 } else { 0.5 }) };
+        matches!(walk_on(m, &around, &from, &back, width), Ok(WalkResult::WalkEnd { dir, .. }) if dot(&dir, &back) > cos(MIN_BEND_DEG * DEG))
+    };
+    links.iter().all(|l| around.on(key_of(l.ends[0], l.ends[1])).iter().all(|t| flat(*t, l.ends))).then_some(Unfit::Flat)
 }
 
 /// The runs of the links but for those left `out`, the longest first.
