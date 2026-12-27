@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { linkedWith, roomList } from '@drydock-soh/core/api';
+import { linkedWith, roomGrab, roomList } from '@drydock-soh/core/api';
 import { rootedFiles } from '../src/files';
 import { tools } from '../src/index';
 import { Session } from '../src/session';
@@ -53,6 +53,16 @@ describe("Claude's hands on rooms", () => {
     expect(taken.text).toMatch(/^Only tried, nothing was changed\. It would be refused: .*two platforms can't be in one place/);
     expect(s.doc!.design).toBe(before);
     await expect(call(s, 'pull_room_wall', wall)).rejects.toThrow(/two platforms can't be in one place/);
+  });
+
+  it("apply_edits and run_script say what as: 'platform' means too", async () => {
+    for (const name of ['apply_edits', 'run_script']) {
+      const s = await ship();
+      const grab = roomGrab(s.doc!.design, s.doc!.companion, { room: keyOf(s, 'Hall'), at: [15, 0, 4], toward: [-15, 0, -3], nearFt: 0.5 })!;
+      const to = { by: grab.out.map((x) => x * -6), as: 'platform' };
+      const r = await call(s, name, name === 'apply_edits' ? { edits: [{ op: 'pullRoom', args: [grab, to] }] } : { description: 'pull', code: 'api.pullRoom(values.grab, values.to);', values: { grab, to } });
+      expect(r.warnings?.join(' '), name).toMatch(/The low step is as: 'raised'/);
+    }
   });
 
   it('pull_room_wall raises a part of the floor', async () => {
