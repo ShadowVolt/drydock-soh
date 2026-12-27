@@ -1654,7 +1654,9 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
     let own = face_faults(&part_of(&faces, ns..faces.faces()));
     if whole.open > t.had[0] || whole.t_junctions > t.had[1] {
         // face_faults lists the T-junctions' points and then the open edges' last.
-        let bad = &whole.points[whole.points.len() - whole.open as usize - whole.t_junctions as usize];
+        let faulty = &whole.points[whole.points.len() - whole.open as usize - whole.t_junctions as usize..];
+        // (Of a solid that had some before, the first at the strip.)
+        let bad = faulty.iter().find(|p| t.had == [0.0; 2] || strip_tris.iter().flatten().flatten().any(|q| same_point(p, q))).unwrap_or(&faulty[0]);
         return Err(SohError::new(format!(
             "{what}: the blend strip leaves a fault at {} (open edges {}, T-junctions {}); this is a fault in the fillet",
             at(bad),
