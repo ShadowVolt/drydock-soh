@@ -10,7 +10,7 @@ use super::follow::{attached_go_along, beside};
 use super::given::RoomRef;
 use super::filled::{filled, inset_for, FilledSpace};
 use super::gravity::{carry_patches, gravity_notes, is_player_space, walked_parts};
-use super::inside::{cutters_of, gives_way, has_middle, in_the_middle_of, seen_round_inner, whole_space, without, Cutter};
+use super::inside::{cutters_of, gives_way, has_middle, in_the_middle_of, meet_again, seen_round_inner, whole_space, without, Cutter};
 use super::dim_fixes::settle_fixes;
 use super::slabs::lowered_tops;
 use super::light::light_carriers;
@@ -19,12 +19,12 @@ use super::keep::made_of;
 use super::kept::{MeshKept, Print};
 use super::costs::WALKED_FACES;
 use super::looks::{hand_on, retie, say_gone, untie_walls, wear, worn, Left, Worn};
-use super::links::{change_made, remake_link, remove_link, rooms_of, settle_link};
+use super::links::{change_made, end_on, remake_link, remove_link, rooms_of, settle_link};
 use super::moves::{down_by, piece_by};
 use super::twins::make_twins;
 use super::openings::{cut_openings, openings_of, Opening};
 use super::paths::{keeps_paths, wanted_paths};
-use super::platforms::{PlatformOpts, Reach};
+use super::platforms::{check_host, check_outline, check_place, has_floor, host_of, openings_under, platform_of, platforms_in, settle, slab, under, with_platform, Platform, PlatformOpts, Reach};
 use super::read::found_rooms;
 use super::room_hull::{at_hull, heal_room_hull_cuts, hull_inset_of, sync_rooms_hull_cuts, walked_at_hull, with_at_hull, with_hull_inset, RoomHull};
 use super::room_light::ambient_of;
@@ -557,8 +557,8 @@ pub(super) fn relined(w: &mut Work, key: &Text) -> Result<Vec<Text>, SohError> {
 
 /// Adds a room on the work so far: `MakeRoom`, and a corridor before its doors.
 pub(super) fn make_room(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Result<Text, SohError> {
-    if o.platform.is_some() {
-        return refuse("a platform isn't built yet");
+    if let Some(p) = &o.platform {
+        return make_platform(w, shape, o, p);
     }
     if let RoomShape::Inside(s) = shape {
         let gravity = Some(o.gravity.clone().unwrap_or_else(|| vec![own_down(shape)]));
@@ -644,6 +644,55 @@ pub(super) fn make_room(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Result
     Ok(key)
 }
 
+/// Adds a platform: a room of one level outline that the room it stands in names, so that the two are made together. It has the light of that room, and shows its slab alone.
+fn make_platform(w: &mut Work, shape: &RoomShape, o: &RoomOpts, p: &PlatformOpts) -> Result<Text, SohError> {
+    let at = w.key(&p.room)?;
+    // One put on another platform stands in the room of both.
+    let host = host_of(&w.rooms(), &at).unwrap_or(at);
+    let h = w.room(&host)?;
+    check_host(&h)?;
+    let (seen, frame) = shape.space("p1")?;
+    let frame = frame.unwrap_or_else(identity);
+    check_outline(&seen)?;
+    let whole = p.whole == Some(true);
+    let floor = pieces_of(&seen).first().map_or(0.0, |p| p.floor.z);
+    if whole && !has_floor(w, &host, &multiply(&frame, &translation(&[0.0, 0.0, floor])))? {
+        let [x, y, z] = [frame[3], frame[7], frame[11]];
+        return refuse(format!("{} has no floor from wall to wall at ({x:.1}, {y:.1}, {z:.1}) ft. Give a place inside the room", h.name));
+    }
+    let like = h.light.first();
+    let opts = RoomOpts {
+        name: Some(o.name.clone().unwrap_or_else(|| Text::from("Platform"))),
+        surfaces: Some(o.surfaces.unwrap_or(RoomSurfaces { floor: true, walls: false, ceiling: false })),
+        light: o.light.or(like.map(|l| l.light)),
+        access: Some(o.access.unwrap_or(h.access)),
+        platform: None,
+        ..o.clone()
+    };
+    w.made_once(|w| {
+        let key = make_room(w, &RoomShape::Space(SpaceShape { seen, walked: None, frame: Some(frame) }), &opts)?;
+        let r = w.room(&key)?;
+        let mark = Platform { reach: p.gravity_height.unwrap_or(Reach::JumpOut), whole };
+        w.set_room(&key, RoomRecord { extra: with_platform(r.extra.clone(), Some(&mark)), ..(*r).clone() });
+        w.set_room(&host, RoomRecord { inside: h.inside.iter().chain([&key]).cloned().collect(), ..(*h).clone() });
+        let mut links = vec![];
+        if let Some(k) = &p.joint {
+            let l = w.link(k)?;
+            let mut ends = l.ends.clone();
+            let mine = ends.iter_mut().find_map(|x| match x {
+                LinkEnd::Room { room, at, .. } if *room == host => Some((multiply(&h.frame, at), x)),
+                _ => None,
+            });
+            let Some((at, end)) = mine else { return refuse(format!("{k} doesn't open into {}, so no platform there can be joined to it", h.name)) };
+            *end = end_on(&w.rooms(), &key, &at)?;
+            w.set_link(k, RoomLink { ends, ..(*l).clone() });
+            links.push(k.clone());
+        }
+        remake(w, &Remake { rooms: vec![key.clone(), host.clone()], links, ..Remake::default() })?;
+        Ok(key)
+    })
+}
+
 /// The key of a room's record that says the user chose whether crew use it, so that Drydock doesn't.
 pub(super) const CREW_CHOSEN: &str = "crewChosen";
 
@@ -694,22 +743,28 @@ fn follow_sun(w: &mut Work, key: &Text, quiet: bool) -> Result<(), SohError> {
         return Ok(());
     }
     let e = w.rooms();
-    let out = |l: &RoomLink| l.kind == RoomLinkKind::Window && !l.planned && l.gap.is_none() && rooms_of(l).contains(key) && l.ends.iter().any(|x| matches!(x, LinkEnd::Outside { .. }));
-    let sunlit = e.links.values().any(|l| out(l));
+    // A platform has the sun of its room.
+    let host = host_of(&e, key);
+    let of = host.as_ref().unwrap_or(key);
+    let out = |l: &RoomLink| l.kind == RoomLinkKind::Window && !l.planned && l.gap.is_none() && rooms_of(l).contains(of) && l.ends.iter().any(|x| matches!(x, LinkEnd::Outside { .. }));
+    let sunlit = match host.as_ref().and_then(|h| e.rooms.get(h)).filter(|h| !sun_follows(h)) {
+        Some(h) => h.light.first().is_some_and(|l| l.sunlit),
+        None => e.links.values().any(|l| out(l)),
+    };
     if r.light.iter().all(|l| l.fix.is_some() || l.sunlit == sunlit) {
         return Ok(());
     }
     let light = r.light.iter().map(|l| if l.fix.is_some() { l.clone() } else { LightArea { sunlit, ..l.clone() } }).collect();
     w.set_room(key, RoomRecord { light, ..(*r).clone() });
-    if !quiet {
+    if !quiet && host.is_none() {
         w.note(if sunlit { format!("The sun lights {} now, through its window.", r.name) } else { format!("{} is no longer sunlit: it has no window to the outside.", r.name) });
     }
     Ok(())
 }
 
-/// How many patches a room's walked space is in. What another room cuts out of one doesn't make it two, nor does a cut for its many faces.
+/// How many patches a room's walked space is in. What another room or its hull cuts out of one doesn't make it two, nor does a cut for its many faces.
 fn patch_count(r: &RoomRecord) -> usize {
-    r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter(|p| !p.key.as_str().is_some_and(|k| k.contains(" cut ") || k.contains(" part "))).count()
+    r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter(|p| !p.key.as_str().is_some_and(|k| [" cut ", " part ", " hull ", " more "].iter().any(|x| k.contains(x)))).count()
 }
 
 /// Turns crew off in a room this edit brings past the patches crew find their way in, when the user hasn't chosen. `had`: its patches before.
@@ -855,6 +910,10 @@ pub(super) fn reshape(w: &mut Work, key: &Text, shape: &RoomShape, opts: &NewSha
         _ => next_piece_id(&r),
     };
     let (mut seen, frame) = shape.space(&id)?;
+    let platform = platform_of(&r);
+    if platform.is_some() {
+        check_outline(&seen)?;
+    }
     let walked = shape.walked().cloned().unwrap_or_else(|| r.walked.clone());
     if let Walked::Space(s) = &walked {
         check_space(s)?;
@@ -873,6 +932,11 @@ pub(super) fn reshape(w: &mut Work, key: &Text, shape: &RoomShape, opts: &NewSha
     let walked = if shape.walked().is_some() { walked } else { r.walked.clone() };
     let mut next = RoomRecord { seen, walked, ..(*r).clone() };
     let of_floor = Sides::of_walked([&was[0], &was[1]], &of_walls, &mut next);
+    // A Whole Floor that somebody gave another outline is one no more.
+    let outline = |s: &Space| pieces_of(s).first().map(|p| p.outline.clone());
+    if let Some(p) = platform.filter(|p| p.whole && outline(&next.seen) != outline(&r.seen)) {
+        next.extra = with_platform(next.extra.take(), Some(&Platform { whole: false, ..p }));
+    }
     w.set_room(&key, next);
     rename_sides(w, &key, &of_walls, &of_floor)?;
     if is_filled(&*w.room(&key)?) && shape.walked().is_some() {
@@ -979,10 +1043,11 @@ impl Op for SetRoom {
         let key = w.key(&self.room)?;
         let was = w.room(&key)?;
         let p = &self.patch;
-        if p.gravity_height.is_some() {
-            return refuse("gravityHeight isn't built yet");
-        }
         let mut r = (*was).clone();
+        if let Some(reach) = p.gravity_height {
+            let Some(now) = platform_of(&was) else { return refuse(format!("{} is no platform: its gravity goes up to its ceiling", was.name)) };
+            r.extra = with_platform(r.extra.take(), Some(&Platform { reach, ..now }));
+        }
         if let Some(name) = p.name.as_ref().filter(|n| **n != was.name) {
             r.name = named(&w, name)?;
         }
@@ -1056,7 +1121,7 @@ impl Op for SetRoom {
         r.belongs = p.belongs.clone().unwrap_or_else(|| was.belongs.clone());
         // What no part is made from.
         let space_same = r.walked == was.walked && walked_at_hull(&r) == walked_at_hull(&was) && hull_inset_of(&r) == hull_inset_of(&was);
-        let parts_same = space_same && r.surfaces == was.surfaces && look_in(&r.extra) == look_in(&was.extra) && ceiling_glows(&r) == ceiling_glows(&was) && at_hull(&r) == at_hull(&was) && r.light == was.light && r.gravity == was.gravity && r.access == was.access && r.sight == was.sight && r.crawl == was.crawl && (r.crew == was.crew || !r.crawl);
+        let parts_same = space_same && r.surfaces == was.surfaces && look_in(&r.extra) == look_in(&was.extra) && ceiling_glows(&r) == ceiling_glows(&was) && at_hull(&r) == at_hull(&was) && platform_of(&r) == platform_of(&was) && r.light == was.light && r.gravity == was.gravity && r.access == was.access && r.sight == was.sight && r.crawl == was.crawl && (r.crew == was.crew || !r.crawl);
         let gravity = r.gravity != was.gravity;
         let crew_left = was.crew && !r.crew;
         let renamed = r.name != was.name;
@@ -1114,28 +1179,47 @@ fn painted_ceilings(w: &mut Work, key: &Text, on: bool) -> Result<(), SohError> 
     Ok(())
 }
 
-/// `RemoveRoom` on a state.
+/// `RemoveRoom` on a state. The platforms in the room go with it.
 pub fn remove_room<'a>(before: &State, room: &RoomRef, opts: &RemoveRoomOpts) -> Result<Made<'a>, SohError> {
     let mut w = Work::begin(before)?;
     let key = w.key(room)?;
     let start = w.rooms();
+    let mut what = Remake::default();
+    let mut found: Vec<(Text, Vec<PartId>)> = vec![];
+    for k in platforms_in(&start, &key).into_iter().chain([key]) {
+        let name = w.room(&k)?.name.clone();
+        let changed = take_away(&mut w, &k, opts, &mut what)?;
+        found.push((name, changed));
+    }
+    remake_beside(&mut w, &start, what)?;
+    for (name, changed) in found {
+        if found_rooms(w.design(), w.companion()).iter().any(|f| f.parts.iter().any(|id| changed.contains(id))) {
+            w.note(format!("With its own parts still in the ship, {name} is listed again as a room Drydock doesn't keep track of."));
+        }
+    }
+    Ok(w.finish(before))
+}
+
+/// Takes one room out of the record, with its parts, and adds what has to be made again for it. Gives its parts that stayed.
+fn take_away(w: &mut Work, key: &Text, opts: &RemoveRoomOpts, again: &mut Remake) -> Result<Vec<PartId>, SohError> {
+    let (start, key) = (w.rooms(), key.clone());
     // A window with a fix is one part again, and what joined a fix's group is in the room's.
-    super::dim_fixes::lift(&mut w, &key)?;
-    let recut_links = heal_room_hull_cuts(&mut w, &key)?;
+    super::dim_fixes::lift(w, &key)?;
+    let recut_links = heal_room_hull_cuts(w, &key)?;
     if !recut_links.is_empty() {
-        super::cuts::cut_again(&mut w, recut_links)?;
+        super::cuts::cut_again(w, recut_links)?;
     }
     if is_filled(&*w.room(&key)?) {
-        set_inner_walls(&mut w, &key, false)?;
+        set_inner_walls(w, &key, false)?;
     }
     let r = w.room(&key)?;
     let (whole, contents_too) = (opts.parts == Some(true), opts.contents == Some(true));
-    let lost: Vec<String> = worn(&w, std::slice::from_ref(&key))?.iter().flat_map(|x| x.lost(whole)).collect();
+    let lost: Vec<String> = worn(w, std::slice::from_ref(&key))?.iter().flat_map(|x| x.lost(whole)).collect();
     let mut went: Vec<PartId> = vec![];
     // What joins it to nothing else goes with it, its holes in the hull healed: a way out, its own stairs, a lift that is its floor.
     let alone = |l: &RoomLink| rooms_of(l) == [key.clone()] || made_of(l).car.is_some_and(|c| c.0 == key);
     for (k, l) in start.links.iter().filter(|(_, l)| rooms_of(l).contains(&key) && alone(l)) {
-        remove_link(&mut w, k)?;
+        remove_link(w, k)?;
         if whole {
             went.extend(l.parts.iter().filter(|p| p.users).filter_map(|p| p.part));
         }
@@ -1145,7 +1229,7 @@ pub fn remove_room<'a>(before: &State, room: &RoomRef, opts: &RemoveRoomOpts) ->
     let own: Vec<PartId> = own_parts(&r);
     w.rebuild(&key, &[], &[])?;
     let here = |w: &Work, l: &[PartId]| -> Vec<PartId> { l.iter().copied().filter(|id| w.design().parts.held(*id).is_some()).collect() };
-    let (changed, stood) = (here(&w, &own), here(&w, &contents));
+    let (changed, stood) = (here(w, &own), here(w, &contents));
     let count = |n: usize| format!("{n} part{}", if n == 1 { "" } else { "s" });
     // Its joints keep the place they had, now with nothing on this side.
     let mut touched = vec![];
@@ -1172,14 +1256,14 @@ pub fn remove_room<'a>(before: &State, room: &RoomRef, opts: &RemoveRoomOpts) ->
         if let Some(id) = door {
             // What is tied to the door goes before it, or it would read as changed by the door's going.
             w.rebuild(k, &[], &[])?;
-            change_made(&mut w, k, |m| m.held.retain(|h| h.part != id))?;
+            change_made(w, k, |m| m.held.retain(|h| h.part != id))?;
             if w.design().parts.held(id).is_some() {
                 w.delete(id)?;
             }
         }
         if lift {
             // A stop named after this room keeps the name it had.
-            change_made(&mut w, k, |m| m.stops.iter_mut().zip(&mine).filter(|x| *x.1).for_each(|(s, _)| s.typed = true))?;
+            change_made(w, k, |m| m.stops.iter_mut().zip(&mine).filter(|x| *x.1).for_each(|(s, _)| s.typed = true))?;
             w.note("A lift still stops where the room was. Take the stop out of it if nothing comes there.");
         }
         if whole && !lift {
@@ -1192,7 +1276,7 @@ pub fn remove_room<'a>(before: &State, room: &RoomRef, opts: &RemoveRoomOpts) ->
         touched.push(k.clone());
     }
     let (changed, shared): (Vec<PartId>, Vec<PartId>) = if whole {
-        let others = used_elsewhere(&w, &key, &changed);
+        let others = used_elsewhere(w, &key, &changed);
         went.extend(&changed);
         went.sort_unstable();
         went.dedup();
@@ -1205,7 +1289,7 @@ pub fn remove_room<'a>(before: &State, room: &RoomRef, opts: &RemoveRoomOpts) ->
         if !names.is_empty() {
             w.note(format!("Deleted with it: {}.", listed(&names)));
         }
-        (vec![], here(&w, &changed).into_iter().filter(|id| others.contains(id)).collect())
+        (vec![], here(w, &changed).into_iter().filter(|id| others.contains(id)).collect())
     } else {
         (changed, vec![])
     };
@@ -1249,11 +1333,9 @@ pub fn remove_room<'a>(before: &State, room: &RoomRef, opts: &RemoveRoomOpts) ->
     // `beside` finds those it was cut out of by the record before.
     let mut rooms: Vec<Text> = vec![key.clone()];
     rooms.extend(start.rooms.iter().filter(|(_, o)| o.inside.contains(&key)).map(|(k, _)| k.clone()));
-    remake_beside(&mut w, &start, Remake { rooms, links: touched, ..Remake::default() })?;
-    if found_rooms(w.design(), w.companion()).iter().any(|f| f.parts.iter().any(|id| changed.contains(id))) {
-        w.note(format!("With its own parts still in the ship, {} is listed again as a room Drydock doesn't keep track of.", r.name));
-    }
-    Ok(w.finish(before))
+    again.rooms.extend(rooms);
+    again.links.extend(touched);
+    Ok(changed)
 }
 
 /// Those of a room's parts that other rooms have a use for: named by their records or joints, or a light and walls by a name another room's
@@ -1328,6 +1410,7 @@ pub fn refit_walked<'a>(before: &State, room: &RoomRef) -> Result<Made<'a>, SohE
         }
         check_space_there(&w, &key)?;
     }
+    meet_again(&mut w, &key)?;
     let owns = r.parts.iter().any(|p| p.job == OwnedJob::Walked);
     let bring_back = if owns { take_back(&mut w, &key, OwnedJob::Walked, None)? } else { vec![] };
     let start = w.rooms();
@@ -1453,6 +1536,12 @@ pub fn remake(w: &mut Work, what: &Remake) -> Result<(), SohError> {
 fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
     let mut rooms: Vec<Text> = vec![];
     what.rooms.iter().for_each(|k| if !rooms.contains(k) { rooms.push(k.clone()) });
+    let asked = rooms.len();
+    settle(w, &mut rooms)?;
+    let quiet: Vec<Text> = what.quiet.iter().chain(&rooms[asked..]).cloned().collect();
+    for k in rooms.iter().filter(|k| !quiet.contains(k)) {
+        check_place(w, k)?;
+    }
     for k in &rooms {
         settle_fixes(w, k)?;
     }
@@ -1464,9 +1553,9 @@ fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
         }
     }
     for k in &rooms {
-        follow_sun(w, k, what.quiet.contains(k))?;
+        follow_sun(w, k, quiet.contains(k))?;
     }
-    let mut recut_links = sync_rooms_hull_cuts(w, &rooms, &what.quiet)?;
+    let mut recut_links = sync_rooms_hull_cuts(w, &rooms, &quiet)?;
     // 1 and 2. A top held down for another room's floor is that room's to say, so it is asked for every one that is made.
     let mut held: Vec<(Text, f64)> = vec![];
     if w.rooms().rooms.len() > 1 {
@@ -1479,11 +1568,11 @@ fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
             }
         }
     }
-    let back = |k: &Text| -> &[String] { if (what.rooms.contains(k) || what.links.contains(k)) && !what.quiet.contains(k) { &what.bring_back } else { &[] } };
+    let back = |k: &Text| -> &[String] { if (what.rooms.contains(k) || what.links.contains(k)) && !quiet.contains(k) { &what.bring_back } else { &[] } };
     for k in &rooms {
         let at = held.iter().find(|h| h.0 == *k).map(|h| h.1);
         let had = patch_count(&*w.room(k)?);
-        remake_space(w, k, at, back(k), what.quiet.contains(k))?;
+        remake_space(w, k, at, back(k), quiet.contains(k))?;
         if leave_to_players(w, k, had)? {
             // Its patches no longer mind where crew come to a seat from.
             remake_space(w, k, at, back(k), true)?;
@@ -1580,7 +1669,8 @@ fn solids_wanted(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError> {
 /// The rooms not made again that others are cut out of without being told so: a weightless middle, and a room that gives way (inside.rs `gives_way`). Another room that came into
 /// one, moved in it or left it changes what is cut out of it. One whose space comes out as it is keeps its parts.
 fn remake_middles(w: &mut Work, made: &[Text]) -> Result<(), SohError> {
-    let round: Vec<Text> = w.rooms().rooms.iter().filter(|(k, r)| !made.contains(k) && (has_middle(r) || gives_way(r))).map(|(k, _)| k.clone()).collect();
+    let e = w.rooms();
+    let round: Vec<Text> = e.rooms.iter().filter(|(k, r)| !made.contains(k) && (has_middle(r) || gives_way(&e, k))).map(|(k, _)| k.clone()).collect();
     for k in round {
         let r = w.room(&k)?;
         let Some((wanted, notes)) = walked_wanted(w, &k, &r, None)? else { continue };
@@ -1591,7 +1681,7 @@ fn remake_middles(w: &mut Work, made: &[Text]) -> Result<(), SohError> {
             Ok(now.faces() == held.faces() && now.shape.pos.view().iter().zip(held.shape.pos.view().iter()).all(|(a, b)| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-6)))
         };
         // Only the middle depends on other rooms, or all of one that gives way.
-        let all = gives_way(&r);
+        let all = gives_way(&e, &k);
         let middle = |k: &str| all || k.contains(".middle");
         let mut changed = wanted.iter().filter(|x| middle(&x.key)).count() != r.parts.iter().filter(|p| p.job == OwnedJob::Walked && middle(&p.key.to_string())).count();
         for x in wanted.iter().filter(|x| middle(&x.key)) {
@@ -1636,7 +1726,8 @@ fn remake_space(w: &mut Work, key: &Text, held: Option<f64>, bring_back: &[Strin
     let gone = carry_paint(w, key, &surfaces)?;
     // One the user turned off is told by the edit that did.
     let on = |k: &String| match k.split(' ').next() {
-        Some("floor") => r.surfaces.floor,
+        // A platform's slab goes by its floor.
+        Some("floor" | "side" | "under") => r.surfaces.floor,
         Some("ceiling") => r.surfaces.ceiling,
         _ => r.surfaces.walls,
     };
@@ -1646,7 +1737,9 @@ fn remake_space(w: &mut Work, key: &Text, held: Option<f64>, bring_back: &[Strin
     super::body_room::light_by_curves(w, key)?;
     // Rooms within it that fill it are walked in themselves, and the notes say so.
     if was.is_some() && r.walked != Walked::Nowhere && r.inside.is_empty() && walked_box(w, key)?.is_none() {
-        if matches!(r.seen, Space::Body(_)) {
+        if host_of(&w.rooms(), key).is_some() {
+            w.note(format!("{} lies outside the walkable space of its room now, so nobody can stand on it.", r.name));
+        } else if matches!(r.seen, Space::Body(_)) {
             w.note(format!("{} has too little headroom or space in its new shape to fit a walkable space (low-headroom). Raise the ceiling, widen the room, or set Walkable to Separate shape.", r.name));
         } else {
             return refuse(format!("this would leave {} with no walkable space, so nobody could walk in it: nothing in its new shape is wide and high enough for people", r.name));
@@ -1692,7 +1785,8 @@ fn say_held(w: &mut Work, key: &Text, ft: f64, was: &Option<Bounds>) -> Result<(
 /// The edge barriers of a room, made again.
 pub fn remake_edges(w: &mut Work, key: &Text, bring_back: &[String]) -> Result<(), SohError> {
     let r = w.room(key)?;
-    let wanted = edge_barriers(w.design(), w.companion(), key, &r)?;
+    let mut wanted = edge_barriers(w.design(), w.companion(), key, &r)?;
+    wanted.extend(under(w, key, &r)?);
     let kept = w.rebuild_jobs(key, &[OwnedJob::Edge], &wanted, bring_back)?;
     say_kept(w, &r, &kept);
     Ok(())
@@ -1801,8 +1895,8 @@ fn walked_drawn(w: &Work, key: &Text, r: &Arc<RoomRecord>, held: Option<f64>) ->
     // is cut up. The slices of a corridor that rolls or climbs are made from its path, so it is the same with them.
     let fit = matches!(space, Space::Fit { .. } | Space::Filled { .. } | Space::Body(_)) && !straight || matches!(space, Space::Run(_)) && down_turns(r);
     let inner = cutters_of(w, key)?;
-    // A drawn room was never cut up for its faces, and stays as it is.
-    let split = is_filled(r) && straight;
+    // A drawn room that no platform is cut out of was never cut up for its faces, and stays as it is.
+    let split = straight && (is_filled(r) || host_of(&w.rooms(), key).is_some() || inner.iter().any(|c| !matches!(c, Cutter::Room(_))));
     if !inner.is_empty() && !fit {
         let cut = without(w, key, shells, &inner)?;
         shells = cut.shells;
@@ -1867,7 +1961,8 @@ pub(super) fn surfaces_wanted(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Resu
 }
 
 fn surfaces_wanted_with_notes(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Result<(Vec<WantedPart>, Vec<String>), SohError> {
-    let mut plain = plain_surfaces(r)?;
+    let platform = host_of(&w.rooms(), key).is_some();
+    let mut plain = if platform { slab(w, key, r)? } else { plain_surfaces(r)? };
     let bare = Surfaces { of: JsMap::new(), ..plain.clone() };
     let mut notes = vec![];
     if !plain.of.is_empty() {
@@ -1890,7 +1985,10 @@ fn surfaces_wanted_with_notes(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Resu
         }
         plain = super::canopy::cut_surfaces_around_canopies(w, r, &plain)?;
         if !w.rooms().links.is_empty() {
-            let openings: Vec<Opening> = openings_of(w.companion(), key)?.into_iter().map(|o| o.1).collect();
+            let mut openings: Vec<Opening> = openings_of(w.companion(), key)?.into_iter().map(|o| o.1).collect();
+            if platform {
+                openings.extend(openings_under(&openings));
+            }
             if !openings.is_empty() {
                 plain = cut_openings(&plain, &openings)?;
             }

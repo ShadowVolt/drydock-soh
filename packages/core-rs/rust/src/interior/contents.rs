@@ -8,6 +8,7 @@
 //! (`uses`). `belongs.remove` takes out any but its own. A part two rooms would have goes to the smaller, unless the other names it.
 
 use super::extent::{grown, holds, middle_of, part_bounds, piece_corners, rough_outline, slope_at, space_corners, walked_space};
+use super::platforms::host_of;
 use super::runs::run_shells;
 use super::shape::{pieces_hold, pieces_of};
 use crate::build::rooms::{group_units, is_tied, list_mesh};
@@ -138,7 +139,7 @@ fn work_out(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Owners, SohError> {
             by_group.insert(p.id, *at);
         }
     }
-    let inside = inside_rooms(d, &spaces, &of_links);
+    let inside = inside_rooms(d, e, &spaces, &of_links);
 
     // 3. Station sets, whole, where their station is.
     for set in station_sets(d, Some(c))?.sets {
@@ -258,8 +259,17 @@ fn room_of_door(c: &Companion, p: &Arc<Part>, spaces: &[(&Text, &RoomRecord, Roo
     spaces.iter().position(|(_, _, s)| s.near(&at, WALL_FT))
 }
 
-/// The room each part stands in, by its reference point: the smallest that holds it, else the smallest whose border it is on.
-fn inside_rooms(d: &Arc<Design>, spaces: &[(&Text, &RoomRecord, RoomSpace)], but: &HashSet<PartId>) -> BTreeMap<PartId, usize> {
+/// The room each part stands in, by its reference point: the smallest that holds it, else the smallest whose border it is on. On a platform it is the platform's before the room's round it, and of
+/// platforms over one another the one's whose floor is nearest under it.
+fn inside_rooms(d: &Arc<Design>, e: &RoomsEntry, spaces: &[(&Text, &RoomRecord, RoomSpace)], but: &HashSet<PartId>) -> BTreeMap<PartId, usize> {
+    // The room round each platform, and how far a place is over its floor.
+    let round: Vec<Option<usize>> = spaces.iter().map(|x| host_of(e, x.0).and_then(|h| spaces.iter().position(|y| *y.0 == h))).collect();
+    let over = |at: usize, pts: &[Vec3]| {
+        let (_, r, s) = &spaces[at];
+        let floor = pieces_of(&r.seen).first().map_or(0.0, |p| p.floor.z);
+        pts.iter().map(|p| apply_point(&s.to_room, p)[2] - floor).fold(f64::INFINITY, f64::min)
+    };
+    let goes_first = |at: usize, was: usize, pts: &[Vec3]| round[at].is_some_and(|h| h == was || round[was] == Some(h) && over(at, pts) < over(was, pts));
     let mut strict: BTreeMap<PartId, usize> = BTreeMap::new();
     let mut near: BTreeMap<PartId, usize> = BTreeMap::new();
     let tree = d.parts.index().parts(&d.parts);
@@ -268,12 +278,12 @@ fn inside_rooms(d: &Arc<Design>, spaces: &[(&Text, &RoomRecord, RoomSpace)], but
     for (at, (_, _, s)) in spaces.iter().enumerate() {
         let Some(b) = &s.bounds else { continue };
         let mut test = |id: PartId, pts: &[Vec3]| {
-            if strict.contains_key(&id) || pts.is_empty() {
+            if pts.is_empty() || strict.get(&id).is_some_and(|was| !goes_first(at, *was, pts)) {
                 return;
             }
             if pts.iter().all(|p| s.has(p)) {
                 strict.insert(id, at);
-            } else if !near.contains_key(&id) && pts.iter().all(|p| s.near(p, NEAR_FT)) {
+            } else if !strict.contains_key(&id) && !near.contains_key(&id) && pts.iter().all(|p| s.near(p, NEAR_FT)) {
                 near.insert(id, at);
             }
         };

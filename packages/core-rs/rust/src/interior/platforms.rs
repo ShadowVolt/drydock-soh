@@ -18,7 +18,7 @@
 use super::costs::PATCH_OVERLAP_FT;
 use super::cuts::whole_kept;
 use super::edges::has_hull;
-use super::extent::{is_filled, refuse, walked_space};
+use super::extent::{refuse, space_corners, walked_space};
 use super::given::RoomRef;
 use super::inside::{made_as, shells_now, Place, TRIES};
 use super::kept::{MeshKept, Print, PrintKept};
@@ -39,7 +39,7 @@ use crate::build::path_frames::col;
 use crate::build::room_owned::WantedPart;
 use crate::build::rooms::num_setting;
 use crate::companion::room_look::with_key;
-use crate::companion::{Ceiling, Companion, Corner, DesignState, DoorsAre, Extra, GearIs, GravityDown, OwnedJob, Piece, RoomRecord, RoomsEntry, Slope, Space, Text, Walked};
+use crate::companion::{Ceiling, Companion, Corner, DesignState, DoorsAre, Extra, GearIs, GravityDown, OwnedJob, Piece, RoomRecord, RoomSurfaces, RoomsEntry, Slope, Space, Text, Walked};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::BARRIER;
@@ -57,7 +57,7 @@ use crate::model::edit::State;
 use crate::model::mat4::{apply_point, apply_vector, invert_affine, multiply, translation, Mat4};
 use crate::model::state_parts::G_ARTIFICIAL;
 use crate::model::transform::transform_faces;
-use crate::vec3::{area_twice, box_of, dot, Vec2, Vec3};
+use crate::vec3::{area_twice, dot, Vec2, Vec3};
 use crate::wire::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -540,7 +540,9 @@ fn lone_deck(w: &Work, e: &RoomsEntry, h: &Host, key: &Text) -> Result<Option<De
         lid = lid.max(top_of(&mut m.shape.pos.view().iter().copied()));
     }
     if !lid.is_finite() {
-        lid = top_of(&mut space_corners(Some(w.design()), &identity(), &h.room.seen).into_iter());
+        // The ship's corners of what one sees of it, its parts' among them.
+        let to_room = invert_affine(&h.room.frame)?;
+        lid = top_of(&mut space_corners(Some(w.design()), &h.room.frame, &h.room.seen).iter().map(|p| apply_point(&to_room, p)));
     }
     let lid = if lid.is_finite() { lid.max(0.5) } else { super::shape::MIDDLE_FT * 2.0 };
     let asked = if own_gravity(&h.room, r) { height_ft(w.companion(), &p) } else { None };
@@ -843,7 +845,7 @@ pub fn platform_height(d: &Arc<Design>, c: &Arc<Companion>, room: &Text) -> Resu
 pub(super) fn slab(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Result<Surfaces, SohError> {
     let (Some(d), Some(piece), Some(host)) = (deck(w, key)?, piece_of(r), host_of(&w.rooms(), key)) else { return plain_surfaces(r) };
     if !r.surfaces.floor {
-        return plain_surfaces(r);
+        return plain_surfaces(&Arc::new(RoomRecord { surfaces: RoomSurfaces { floor: false, walls: false, ceiling: false }, ..(**r).clone() }));
     }
     let ring = widened(&d.ring, &d.on.iter().map(|x| x[1]).collect::<Vec<_>>());
     let z = piece.floor.z;
@@ -885,11 +887,11 @@ pub(super) fn slab(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Result<Surfaces
 
 /// The holes in a platform's underside: those in its floor, a slab lower and seen from below.
 pub(super) fn openings_under(all: &[Opening]) -> Vec<Opening> {
-    all.iter().map(|o| o.moved(&translation(&[0.0, 0.0, -SLAB_FT])).turned()).collect()
+    all.iter().filter(|o| in_floor(o)).map(|o| o.moved(&translation(&[0.0, 0.0, -SLAB_FT])).turned()).collect()
 }
 
 /// Whether an opening goes through the platform's floor and not through one of its unseen walls.
-pub(super) fn in_floor(o: &Opening) -> bool {
+fn in_floor(o: &Opening) -> bool {
     o.at[10].abs() > 0.7
 }
 
@@ -916,7 +918,7 @@ pub(super) fn under(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Result<Option<
     let low: Vec<Vec<Vec3>> = s.faces.iter().filter(|f| f.n[2] < -0.5).map(|f| f.ring.iter().map(|i| s.at[*i as usize]).collect()).collect();
     let mut sheet = surfaces_from([(UNDER.to_owned(), low)])?;
     // Not across the stairs and ladders that come up through it.
-    let holes: Vec<Opening> = openings_of(w.companion(), key)?.into_iter().map(|o| o.1).filter(in_floor).map(|o| o.moved(&translation(&[0.0, 0.0, -SLAB_FT / 2.0])).turned()).collect();
+    let holes: Vec<Opening> = openings_of(w.companion(), key)?.into_iter().map(|o| o.1).filter(|o| in_floor(o)).map(|o| o.moved(&translation(&[0.0, 0.0, -SLAB_FT / 2.0])).turned()).collect();
     if !holes.is_empty() {
         sheet = cut_openings(&sheet, &holes)?;
     }
