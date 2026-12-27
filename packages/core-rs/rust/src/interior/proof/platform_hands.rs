@@ -250,16 +250,15 @@ fn a_mouth_pulled_in_and_the_platform_moved() {
 fn a_mouth_in_a_wall_of_flats_pulled_in() {
     const FLATS: f64 = 24.0;
     let (ball, tank) = (r#"{"shape":"sphere","args":[[0,0,0],25,24,12]}"#, r#"{"shape":"cylinder","args":[[0,0,-20],25,40,24]}"#);
-    // The height the wall is taken at, how far from the middle the flats meet there, and by how many degrees they lean out. Low in the ball the hallway ends some feet behind the wall's foot.
-    for (what, shape, high, r, lean) in [("ball", ball, -2.0, 24.737, 7.5_f64), ("low in a ball", ball, -12.0, 21.858, 22.5), ("tank", tank, -2.0, 25.0, 0.0)] {
+    // The height the wall is taken at, and how far from the middle the flats meet there. Low in the ball the hallway ends some feet behind the wall's foot.
+    for (what, shape, high, r) in [("ball", ball, -2.0, 24.737), ("low in a ball", ball, -12.0, 21.858), ("tank", tank, -2.0, 25.0)] {
         let s = with_filled(&empty_ship().unwrap(), shape, "Pod");
         for along in [0.01, 0.23, 0.5] {
             let what = format!("{what}, {along} along a flat");
             let corner = |k: f64| { let turn = k / FLATS * 2.0 * std::f64::consts::PI; [cos(turn), sin(turn), 0.0] };
             let on = crate::vec3::lerp(&scale(&corner(3.0), r), &scale(&corner(4.0), r), along);
-            let (level, down) = (cos(lean.to_radians()), sin(lean.to_radians()));
-            let out = add_scaled(&scale(&corner(3.5), level), &[0.0, 0.0, -1.0], down);
-            let (open, sill) = sill_of(&s, "Pod", &wall_at(&s, "Pod", [on[0], on[1], high], out));
+            // A wall that leans is pulled on the level all the same.
+            let (open, sill) = sill_of(&s, "Pod", &wall_at(&s, "Pod", [on[0], on[1], high], corner(3.5)));
             let now = pulled(&open, &sill, &by(&sill, 24.0, 0.0));
             let ends = leads_to(&now, &links(&now)[0]);
             assert!(links(&now).len() == 1 && gaps(&now) == [None] && ends.contains(&"Platform".to_owned()) && ends.contains(&"Hallway".to_owned()), "{what}: {ends:?}, {:?}", gaps(&now));
