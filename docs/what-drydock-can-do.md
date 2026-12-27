@@ -1596,6 +1596,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | raise.rs | Outlines with floors and ceilings raised once into closed shells. shape.rs calls it for walked spaces, surfaces.rs for what is seen, edges.rs for the sides. |
 | read.rs | Ships made elsewhere: rooms read from their walked spaces, which are what the game itself counts as rooms, never guessed from walls. |
 | rename.rs | The game's name of a room follows the name the user gives it. |
+| rim.rs | The rim of an opening to space without a door: what keeps people from stepping off it, and lets a ship in. |
 | room_cost.rs | What each room costs of the ship's memory and drawing, by the game's own count of a part (checks/memory.rs). |
 | room_hull.rs | How a room meets closed Hull parts (`atHull`: |
 | room_light.rs | Bake room light: glow on the corners of a room's faces, which the game adds to its light (H_SunLight.glsl has the light, Sc.v.glsl the glow: render/lighting.rs `lit_channel`). |
@@ -1713,7 +1714,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | make.rs | Bodies made, picked on and changed in place, with what stands on them (the pattern is build/hull/forms.rs, which does it for forms). |
 | net.rs | A body's points, lines and areas with their neighbors, for reading (`Net`), and what everything built on it goes by: where a line runs on, what a side of an area is, which areas a ring crosses, what lies on the other side of a body that is kept alike, and the … |
 | patch.rs | The patch of a four-sided area: bicubic, its rim the curves of its four sides (curve.rs). |
-| print.rs | The print of a body's faces (companion/body.rs `Print`): a few numbers that say which surface they are, and nothing of the rules that made them. |
+| print.rs | The print of a part's faces: a few numbers that say which faces they are, and nothing of the rules that made them. |
 | shapes.rs | The shapes of Add as nets: box 8 points, wedge 6, cylinder two rings of 4, cone a ring of 4 and a tip, sphere 8, capsule four rings of 4, torus 4 rings of 4. |
 | skin.rs | The faces the game gets for a body: its areas divided as finely as their lines bend, with the normals of the true curve. |
 | surface.rs | What the tools ask of an area's true surface beyond a place on it (`skin::Surface`): the place nearest to a point, and the inner points that let a new area lie on an old one. |
