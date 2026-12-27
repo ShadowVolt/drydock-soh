@@ -215,7 +215,7 @@ impl Op for SetForm {
         let changed = by_hand || to != old;
         let copy = copy_across(before.companion(), part);
         let Some(on) = self.opts.both_sides.filter(|on| *on != copy.is_some()) else {
-            return if changed { remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, all_fit: false, notes: vec![] }) } else { Ok(Made::unchanged(before)) };
+            return if changed { remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, all_fit: false, notes: vec![], tell: 0..0 }) } else { Ok(Made::unchanged(before)) };
         };
         // Its own edits, one after the other, each with all that follows it.
         if on && has_holes(before, part) {
@@ -244,7 +244,7 @@ impl Op for Redraw {
         if form_state(before.design(), before.companion(), part)? == Some(FormState::Drawn) {
             return Ok(Made::unchanged(before));
         }
-        remade(before, part, Change { to: old.clone(), old, by_hand: true, flat: None, flat_color: None, note_replayed: false, all_fit: false, notes: vec![] })
+        remade(before, part, Change { to: old.clone(), old, by_hand: true, flat: None, flat_color: None, note_replayed: false, all_fit: false, notes: vec![], tell: 0..0 })
     }
 }
 
@@ -265,7 +265,7 @@ pub(crate) fn remove_form_step<'a>(before: &'a State, part: PartId, old: FormDra
     let mut to = old.clone();
     to.steps.remove(idx);
     let by_hand = form_state(before.design(), before.companion(), part)? == Some(FormState::ByHand);
-    remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, all_fit: false, notes: vec![format!("part {part}: the cut is taken out")] })
+    remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, all_fit: false, notes: vec![format!("part {part}: the cut is taken out")], tell: 0..0 })
 }
 
 /// Cuts a form's step `step` with `solid` instead, which is in the ship.
@@ -276,7 +276,7 @@ pub(crate) fn change_form_step<'a>(before: &'a State, part: PartId, old: FormDra
     let mut to = old.clone();
     to.steps[idx] = changed;
     let by_hand = form_state(before.design(), before.companion(), part)? == Some(FormState::ByHand);
-    remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, all_fit: true, notes: vec![] })
+    remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, all_fit: true, notes: vec![], tell: idx..idx + 1 })
 }
 
 // ------------------------------------------------------------------ made again in place
@@ -296,6 +296,8 @@ struct Change {
     /// Whether a step that doesn't fit any more refuses the change, in place of being left out.
     all_fit: bool,
     notes: Vec<String>,
+    /// The steps, by their place in the list, whose cut Claude is told of again.
+    tell: std::ops::Range<usize>,
 }
 
 /// The faces of a new form in the look of an earlier one's, for what has no face to take its look from: plain when any of it still is, as it began so, and on
@@ -378,6 +380,7 @@ fn remade<'a>(before: &'a State, part: PartId, x: Change) -> Result<Made<'a>, So
         }
         motions.extend(played.motions);
         let mut told = left_out(told, part, played.notes);
+        told.told.extend(played.told.into_iter().filter(|(k, _)| x.tell.contains(k)).map(|t| t.1));
         if x.note_replayed && !played.steps.is_empty() {
             let n = played.steps.len();
             let what = if n == 1 { "1 saved cut was".to_owned() } else { format!("{n} saved cuts were") };
@@ -727,7 +730,7 @@ pub(super) fn loft_as_form<'a>(spec: &SectionLoftSpec, opts: &HullPartOptions, b
         let what = if n == 1 { "1 saved cut was".to_owned() } else { format!("{n} saved cuts were") };
         notes.push(format!("{what} cleared from part {part}."));
     }
-    remade(before, part, Change { old, to, by_hand, flat, flat_color: opts.flat_color, note_replayed: !clear_cuts, all_fit: false, notes }).map(Some)
+    remade(before, part, Change { old, to, by_hand, flat, flat_color: opts.flat_color, note_replayed: !clear_cuts, all_fit: false, notes, tell: 0..usize::MAX }).map(Some)
 }
 
 /// Whether a loft's faces are those of its drawing. A thin one may be missing in one of the two, or parted otherwise.

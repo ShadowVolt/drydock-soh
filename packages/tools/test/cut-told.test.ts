@@ -105,3 +105,26 @@ describe('a twisted face', () => {
     await expect(add({ shape: 'twisted', args: [LOW, [HIGH[1], HIGH[0]], 2] })).rejects.toThrow(/run through itself; give one edge's ends the other way round/);
   });
 });
+
+describe('a cut made again', () => {
+  /** A loft along y, w wide each way and 5 high, with two pockets 4 ft deep in its top. */
+  const loft = (w: number): api.SectionLoftSpec => ({ axis: 'y', sections: [-20, 20].map((at) => ({ at, profile: [[-5, -w], [5, -w], [5, w], [-5, w]] })) }) as api.SectionLoftSpec;
+  const pocket = (y: number): unknown => ({ shapes: [box([-2, y - 2, 1], [2, y + 2, 9])] });
+  const stops = (lines: readonly string[]): number => lines.filter((l) => l.startsWith('Stops ')).length;
+  beforeEach(async () => {
+    await call('add_section_loft', { spec: loft(8) });
+    for (const y of [-10, 10]) await call('cut_part', { id: 1, cutter: pocket(y), opts: { mode: 'subtract' } });
+  });
+
+  it('a loft replaced tells each cut once', async () => {
+    expect(stops(await call('add_section_loft', { spec: loft(9), opts: { replace: 1 } }))).toBe(2);
+  });
+
+  it('set_cutter tells the changed cut alone, and nothing of one taken out', async () => {
+    const { companion } = s.requireDoc('test') as unknown as { companion: api.Companion };
+    const shape = api.cutShape(companion, 1, 1)!;
+    const moved = { ...shape, frame: api.multiply(api.translation([0, 0, 1]), shape.frame) };
+    expect(stops(await call('set_cutter', { part: 1, step: 1, shape: moved }))).toBe(1);
+    expect(stops(await call('set_cutter', { part: 1, step: 2, shape: null }))).toBe(0);
+  });
+});

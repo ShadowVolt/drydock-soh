@@ -931,7 +931,15 @@ pub fn remade<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed
         let named = names(part, x.notes);
         return Ok(Made::new(before.design().clone(), ChangeEvent::nothing().with_notes(named)));
     }
-    again(before, part, old, x, false)
+    again(before, part, old, x, false, None)
+}
+
+/// `remade`, where Claude is told again what the cut of step `step` does.
+pub fn remade_telling<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, step: u32) -> Result<Made<'a>, SohError> {
+    if matches!(net_home(before, part), Some(NetHome::Room(_))) {
+        return remade(before, part, old, x);
+    }
+    again(before, part, old, x, false, Some(step))
 }
 
 /// Notes of a tool with the part they are of.
@@ -945,7 +953,7 @@ fn bare(e: SohError) -> SohError {
 }
 
 /// `by_hand`: the part isn't as its net has it, which is lost.
-fn again<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, by_hand: bool) -> Result<Made<'a>, SohError> {
+fn again<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, by_hand: bool, tell: Option<u32>) -> Result<Made<'a>, SohError> {
     let Changed { to, went, notes } = x;
     let mut notes = names(part, notes);
     let Some(with_holes) = before.design().parts.held(part).and_then(|p| part_faces(p)).cloned() else { return Err(SohError::new(format!("part {part} has no faces"))) };
@@ -1015,6 +1023,7 @@ fn again<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, by_
         let own = if points.is_empty() { HullMotion::Reseat { part, points: None } } else { HullMotion::Moved { part, points } };
         let steps = cuts.kept_looks(played.steps, &played.fits, whole)?;
         let mut told = left_out(told.with_notes(notes.clone()), part, played.notes);
+        told.told.extend(played.told.into_iter().filter(|(k, _)| to.steps.get(*k).map(|s| s.id) == tell && tell.is_some()).map(|t| t.1));
         // Lines that the skin bends under. The rest of what lies on it goes along by the motion.
         let (lines, sheets) = if same { (vec![], vec![]) } else { lines_draped(d, s.companion(), part, &Moves::new(&ways, &was, &lies, &kept, vec![]).of_older(older.as_ref()), &now) };
         for (id, faces) in &lines {
@@ -1108,7 +1117,7 @@ pub fn redrawn<'a>(before: &'a State, part: PartId) -> Result<Option<Made<'a>>, 
     }
     let x = Changed::plain(b.clone(), vec!["what was changed elsewhere is gone: it is as its points and edges have it".to_owned()]);
     let name = format!("Go back to the points and edges of part {part}");
-    again(before, part, &b, x, true).map(|made| Some(made.named(name))).map_err(|e| SohError { message: format!("can't draw part {part} again: {}", e.message), ..e })
+    again(before, part, &b, x, true, None).map(|made| Some(made.named(name))).map_err(|e| SohError { message: format!("can't draw part {part} again: {}", e.message), ..e })
 }
 
 // ------------------------------------------------------------------ tools that can't keep the lines

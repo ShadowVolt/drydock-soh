@@ -13,7 +13,7 @@
 use super::from_mesh::net_of;
 use super::lies::{middle_of, uv_at, Lies, On, SAME_FT};
 use super::looks::{dressed, Look, Worn};
-use super::make::{areas_within, body_here, mean2, reach_in, remade, settled_whole, state_of};
+use super::make::{areas_within, body_here, mean2, reach_in, remade_telling, settled_whole, state_of};
 use super::net::{placed, unplaced, way_by, Net};
 use super::skin::{skin, Skin, Surface};
 use super::went::{numbers_of, Changed, CutWent, Ways, Went};
@@ -95,7 +95,7 @@ impl Op for SetCutter {
             }
             None => None,
         };
-        remade(before, part, &b, cutter_set(&b, self.step, shape).map_err(what)?).map_err(what)
+        remade_telling(before, part, &b, cutter_set(&b, self.step, shape).map_err(what)?, self.step).map_err(what)
     }
 }
 

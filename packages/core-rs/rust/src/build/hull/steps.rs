@@ -531,6 +531,8 @@ pub struct Played {
     pub steps: Vec<FormStep>,
     /// Those left out, a sentence each for the user.
     pub notes: Vec<String>,
+    /// What the cuts made again did (cut_told.rs), a sentence at most for each, with its step's place in the list that was given.
+    pub told: Vec<(usize, String)>,
 }
 
 /// The same for a body.
@@ -543,6 +545,8 @@ pub struct PlayedOn {
     /// For each of those the way it went, in the ship.
     pub ways: Vec<Mat4>,
     pub notes: Vec<String>,
+    /// As in `Played`.
+    pub told: Vec<(usize, String)>,
 }
 
 /// What has steps, before a change or after it: a form or a body.
@@ -578,7 +582,7 @@ struct Mirror {
 /// tells it, none with `from` the same as `to`. forms.rs calls it.
 pub fn play_again(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], from: &FormDrawing, to: &FormDrawing) -> Result<Played, SohError> {
     if to.steps.is_empty() {
-        return Ok(Played { state: now, motions: vec![], steps: vec![], notes: vec![] });
+        return Ok(Played { state: now, motions: vec![], steps: vec![], notes: vec![], told: vec![] });
     }
     let steps: Vec<BodyStep> = to.steps.iter().map(|s| BodyStep { id: 0, op: s.op.clone(), args: s.args.clone(), cutter: None, extra: s.extra.clone() }).collect();
     let none = MeshBuilder::new(0, 0).finish(None);
@@ -586,12 +590,12 @@ pub fn play_again(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]],
     let owners = [Owner { frame: &from.frame, half: from.half, skin: &a }, Owner { frame: &to.frame, half: to.half, skin: &b }];
     let p = play_on(now, part, was, ways, &steps, owners, false)?;
     let steps = p.steps.into_iter().map(|s| FormStep { op: s.op, args: s.args, extra: s.extra }).collect();
-    Ok(Played { state: p.state, motions: vec![], steps, notes: p.notes })
+    Ok(Played { state: p.state, motions: vec![], steps, notes: p.notes, told: p.told })
 }
 
 /// The same for the steps of anything that has some. `cuts_stay`: a cut that doesn't fit now stays in the list, as a body's does.
 pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], steps: &[BodyStep], [from, to]: [Owner<'_>; 2], cuts_stay: bool) -> Result<PlayedOn, SohError> {
-    let mut out = PlayedOn { state: now, steps: vec![], fits: vec![], ways: vec![], notes: vec![] };
+    let mut out = PlayedOn { state: now, steps: vec![], fits: vec![], ways: vec![], notes: vec![], told: vec![] };
     if steps.is_empty() {
         return Ok(out);
     }
@@ -624,7 +628,7 @@ pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], st
         let alike = |p: &&Playing<'_>| p.op == PLATES && p.mirror.is_none();
         let row = left.iter().take_while(alike).count();
         if row > 1 {
-            if let Ok(state) = played(&out.state, part, was, &left[..row]) {
+            if let Ok((state, _)) = played(&out.state, part, was, &left[..row]) {
                 out.state = state;
                 for p in &left[..row] {
                     out.keep(p, true, from, to, &back)?;
@@ -636,8 +640,9 @@ pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], st
         // One of them doesn't fit: each for itself.
         for p in &left[..row.max(1)] {
             match played(&out.state, part, was, std::slice::from_ref(p)) {
-                Ok(state) => {
+                Ok((state, told)) => {
                     out.state = state;
+                    out.told.extend(steps.iter().position(|s| std::ptr::eq(s, p.step)).zip(told));
                     out.keep(p, true, from, to, &back)?;
                 }
                 Err(e) if cuts_stay && p.op == CUT => {
@@ -768,8 +773,8 @@ impl Playing<'_> {
 }
 
 /// The ship with some steps done to form `part`, the paint of its faces before (`was`) on those they made. An error where one can't be done, or
-/// changes nothing.
-fn played(s: &State, part: PartId, was: &Arc<Mesh>, steps: &[Playing<'_>]) -> Result<State, SohError> {
+/// changes nothing. With the state, what the first edit that was a cut did; one done on both sides is told once.
+fn played(s: &State, part: PartId, was: &Arc<Mesh>, steps: &[Playing<'_>]) -> Result<(State, Option<String>), SohError> {
     let mesh = |d: &Design| d.parts.held(part).and_then(|p| own_mesh(p)).cloned();
     let edits = if let [one] = steps {
         one.edits(part)?
@@ -780,10 +785,13 @@ fn played(s: &State, part: PartId, was: &Arc<Mesh>, steps: &[Playing<'_>]) -> Re
     };
     // On a context of its own, or the change that has them played would be taken for a wrapper. Inside a wrapper nothing follows yet, and no step
     // is remembered twice.
+    let mut said_of_it = None;
     let (design, _) = Cx::default().inside_wrapper(|cx| {
         let mut at = s.clone();
         for e in edits {
-            at = edit::run(&Edit::read(e, Side::Design, &mut Budget::default())?, &at, cx)?.state;
+            let done = edit::run(&Edit::read(e, Side::Design, &mut Budget::default())?, &at, cx)?;
+            said_of_it = said_of_it.take().or_else(|| done.told.told.first().cloned());
+            at = done.state;
         }
         Ok(at.design().clone())
     })?;
@@ -796,7 +804,7 @@ fn played(s: &State, part: PartId, was: &Arc<Mesh>, steps: &[Playing<'_>]) -> Re
     let made: Vec<Made> = painted_here.map(|p| Made::of(p, before.faces())).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect();
     let painted = made.iter().try_fold(after.clone(), |m, x| repainted(&m, x, was))?;
     let design = if Arc::ptr_eq(&painted, &after) { design } else { replace_geometry(&design, part, &painted, &ReplaceGeometryOpts::default())?.0 };
-    Ok(s.with(design, s.companion().clone()))
+    Ok((s.with(design, s.companion().clone()), said_of_it))
 }
 
 /// Why an edit was refused, without the names of the edit and the part in front, and without its end.
