@@ -338,6 +338,16 @@ describe('a room Drydock does not keep yet', () => {
     expect(r.asked).toHaveLength(1);
     expect(r.made[0]!.edits.map((e) => e.op)).toEqual(['adoptRoom', 'pullRoom']);
   });
+  it('may have a walked space made outside Drydock made again for a platform where Preferences say so, and tells the core that before the release too', async () => {
+    for (const [resizeWalked, walkedToo] of [['remake', true], ['leave', undefined]] as const) {
+      settings.resizeWalked = resizeWalked;
+      r.press(ON, [440, 300])!.release();
+      await r.settle();
+      settings.resizeWalked = 'leave';
+      expect((pulls(r).at(-1)!.args[1] as api.PullTo).walkedToo).toBe(walkedToo);
+      expect((core.pullMeans.mock.calls.at(-1)![3] as api.PullTo).walkedToo).toBe(walkedToo);
+    }
+  });
   it('stays as it is with a no', async () => {
     r.end();
     core.roomGrab.mockImplementation(() => wall({ room: 11, found: true }));

@@ -10,7 +10,7 @@ import type { StatusFn } from '../status-message';
 import { commitEditsOrReport } from '../workspaces';
 import type { Settings } from '../../shared/ipc';
 import type { DocumentHost } from '../document';
-import { appSettings } from './app-settings';
+import { appSettings, hallwayEnds, settingsSoFar } from './app-settings';
 import type { InteriorDeps } from './deps';
 import { pathsAfter } from './keep-paths';
 
@@ -64,6 +64,9 @@ export function asSet(edits: readonly api.Edit[], s: Pick<Settings, 'resizeWalke
     return made?.platform ? ({ ...e, args: [e.args[0], { ...made, platform: { ...made.platform, walkedToo: true } }] } as api.Edit) : e;
   });
 }
+
+/** What every pull takes along of the user's settings, for its preview, for what it is said to be, and for the edit: whether a hallway's ends stay closed, and whether a platform may be cut out of a walked space made outside Drydock. */
+export const pullSettings = (): Pick<api.PullTo, 'walled' | 'walkedToo'> => ({ ...hallwayEnds(), ...(settingsSoFar()?.resizeWalked === 'remake' ? { walkedToo: true } : {}) });
 
 /** Core's note that a walked space of the user's was replaced (interior/make.rs `walked_too`): always shown, whatever else a step says. */
 const replaced = (notes: readonly string[]): string => notes.filter((n) => n.includes('Drydock made it again to fit the room')).join(' ');

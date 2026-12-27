@@ -14,11 +14,10 @@ import type { DocumentHost } from '../../document';
 import { el, setText } from '../../systems/dom';
 import { partHit } from '../../view/landing';
 import { isClick } from '../../view/navigation';
-import { hallwayEnds } from '../app-settings';
 import type { InteriorDeps, InteriorDrawing, Mods, Px } from '../deps';
 import { EditDrag, type ActiveDrag, type GripSource, type Press } from '../drag';
 import { FinePointer, dot, minus, plus, shifted, size } from '../draw';
-import { commitRooms, inTurn } from '../room-edits';
+import { commitRooms, inTurn, pullSettings } from '../room-edits';
 import { RoomPick } from '../room-pick';
 import { SNAP_PX, Snapper } from '../snaps';
 import type { InteriorChange } from '../state';
@@ -334,7 +333,7 @@ export class Hands implements GripSource, InteriorDrawing {
     if (!way) return snapper.dispose(), null;
     const t = TEXT.interior.hands;
     const degrees = ring || grab.held === 'middle';
-    const twin = { ...(bothSides() ? { twin: true } : {}), ...hallwayEnds() };
+    const twin = { ...(bothSides() ? { twin: true } : {}), ...pullSettings() };
     const toOf = (p: Pulled, typed: number | null): api.PullTo => ({ ...lifted(typedTo(grab, p.to, typed), p, typed), ...twin });
     let means: api.PullMeans | null = null;
     let sent: api.PullTo | null = null;
@@ -498,7 +497,7 @@ export class Hands implements GripSource, InteriorDrawing {
   pull(to: api.PullTo): Promise<boolean> {
     return inTurn(this.d, () => {
       const grab = this.held.picked;
-      return grab ? this.send(grab, { ...(bothSides() ? { twin: true } : {}), ...hallwayEnds(), ...to }) : Promise.resolve(false);
+      return grab ? this.send(grab, { ...(bothSides() ? { twin: true } : {}), ...pullSettings(), ...to }) : Promise.resolve(false);
     });
   }
   /** Makes what was just pulled into something else that the pull could mean: the card's Bay, Hallway, Room. The pull is taken back and made anew, and one undo takes back both. */
