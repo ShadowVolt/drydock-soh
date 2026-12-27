@@ -8,7 +8,7 @@
 // The design, its companion and the history are in the core (Rust): one document, which says of each change what it was,
 // who made it and what became of the history's states.
 import { NOTES_UNREAD } from '../shared/notes-unread';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import * as api from '@drydock-soh/core/api';
 import { CLAUDE, CoreLost, RustCheckHost, askedSoFar, drop, handleCount, hostFile, op, questions, sectionsOf, PART_CHANGED, type Answer, type Asked, type RustDocument } from '@drydock-soh/core-rs';
 import {
@@ -288,7 +288,7 @@ export class DocServer {
     this.makeFiles =
       o.files ??
       ((root, allow, hint) => {
-        const f = rootedFiles(root, { outsideHint: hint });
+        const f = rootedFiles(root, { outsideHint: hint, beside: () => (this.session.path === null ? null : dirname(this.session.path)) });
         for (const a of allow) f.allow(a);
         return f;
       });

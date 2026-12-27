@@ -3097,6 +3097,8 @@ describe('the app', () => {
       expect(await call('save_design', { path: two })).toContain(T.saved(two));
       expect(await call('save_design', { path: file })).toContain(T.saved(file));
       expect(await call('save_design', { path: copy, copy: true })).toContain(T.copied(copy, file));
+      // Beside the open design, in a folder of the project.
+      await expect(call('open_design', { path: 'None.SoH' })).rejects.toThrow(join(root, 'run'));
 
       const saving = call('save_design', { path: other });
       let page: Page | undefined;

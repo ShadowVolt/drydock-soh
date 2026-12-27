@@ -3,13 +3,14 @@
 // (picked in the open dialog or Save As, or said yes to in request_file_access). The document worker's Session holds
 // the same rule; main keeps this copy so it can check open_design and save_design paths without asking the worker, and
 // the one `files` message (tellWorker) is how the two stay in step.
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { FileRefused, rootedFiles, type FileAccess } from '@drydock-soh/tools';
 import { TEXT } from '../shared/text';
 
 /** A FileAccess that refuses everything with `why`, as the worker's is when its project folder can't be used. */
 const refusing = (why: string): FileAccess => ({
   read: () => Promise.reject(new FileRefused(why)),
+  locate: () => Promise.reject(new FileRefused(why)),
   write: () => Promise.reject(new FileRefused(why)),
   writeNew: () => Promise.reject(new FileRefused(why)),
   storeLayers: () => Promise.reject(new FileRefused(why)),
@@ -44,6 +45,8 @@ export class WindowFiles {
       tellWorker(root: string | null, allow: string[], hint: string): void;
       /** Grants a file to the window's PathGrants. */
       grant(file: string): void;
+      /** The open design's file, or null: a relative path that isn't in the project folder is looked for beside it. */
+      design?(): string | null;
       /** Said after every refusal, in place of the outside and no-project hints. */
       hint?: string;
     },
@@ -51,6 +54,7 @@ export class WindowFiles {
     this.current = this.make();
     this.files = {
       read: (p) => this.current.read(p),
+      locate: (p) => this.current.locate!(p),
       write: (p, b, o) => this.current.write(p, b, o),
       writeNew: (p, b) => this.current.writeNew(p, b),
       storeLayers: (...a) => this.current.storeLayers(...a),
@@ -90,7 +94,11 @@ export class WindowFiles {
 
   private make(): FileAccess {
     try {
-      const f = rootedFiles(this.root, { outsideHint: this.hint });
+      const beside = (): string | null => {
+        const design = this.o.design?.() ?? null;
+        return design === null ? null : dirname(design);
+      };
+      const f = rootedFiles(this.root, { outsideHint: this.hint, beside });
       for (const a of this.allowed) f.allow(a);
       return f;
     } catch {

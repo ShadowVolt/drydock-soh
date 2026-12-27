@@ -576,6 +576,7 @@ function start(): void {
       new WindowFiles({
         tellWorker: (root, allow, hint) => docs.send(id, { type: 'files', root, allow, hint }),
         grant: (f) => grants.grantFile(f),
+        design: () => registry.pathOf(id),
       }),
   });
 
