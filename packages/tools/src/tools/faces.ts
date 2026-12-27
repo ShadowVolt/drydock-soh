@@ -96,7 +96,7 @@ export const KEEPS_NUMBERS: ReadonlySet<string> = new Set([
   'commitTexture', 'commitTextures', 'smoothParts', 'flattenParts', 'shadeFaces', 'markEdges', 'setOverlay', 'addPart', 'addPartOfType',
   'duplicatePart', 'duplicateLinked', 'addScreenPlate', 'addBarrierBox', 'addLandingGear', 'addDoor', 'pasteParts', 'placeKit',
   'duplicatePlacedProps', 'transformParts', 'transformDesign', 'scaleShip', 'moveTurretPiece', 'setPartFlags', 'setPartSettings', 'setPathEnds',
-  'setOperatorPlace', 'setStationPads', 'setPartModule', 'setDesignProperties', 'setVolumes', 'fitVolumes', 'setModule', 'groupParts', 'groupRooms', 'unlinkRooms', 'setGroup',
+  'setOperatorPlace', 'setStationPads', 'setFiringPoint', 'setPartModule', 'setDesignProperties', 'setVolumes', 'fitVolumes', 'setModule', 'groupParts', 'groupRooms', 'unlinkRooms', 'setGroup',
   'ungroup', 'setPropFoot', 'setTurretPoints', 'setTrimSheet', 'mapToStrip', 'snapToStrip', 'setTrimBands', 'refitStrip', 'mapToBest', 'mirrorTwin', 'addScreen', 'setScreenStyle', 'setDesignColors',
   'addMark', 'placeDecal', 'copyToDecal', 'addForm', 'setStandsOn', 'addBody', 'wrapHull',
 ]);

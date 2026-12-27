@@ -9,12 +9,13 @@
 //! that touches nothing is wholly inside, a hollow and right for a walked space, or wholly outside.
 
 use super::extent::{meets, refuse, walked_bounds, walked_space};
+use super::filled::filled;
 use super::fit::fit_of;
 use super::given::RoomRef;
 use super::make::{down_is_straight, remake, Remake};
 use super::shape::{shells_of, walked_record, Shell};
 use super::slabs::{slab_between, walked_now, Walk, SHARED_FT};
-use super::solid::{Build, Solid};
+use super::solid::{Build, Flat, Solid};
 use super::surfaces::{cut_flat, plain_surfaces, Surfaces};
 use super::work::Work;
 use crate::build::path_frames::col;
@@ -126,6 +127,17 @@ pub(super) fn rooms_within(e: &RoomsEntry, key: &Text) -> Vec<Text> {
 
 // ------------------------------------------------------------------ the cut
 
+/// What is cut out of a room's space: each kind meets it in its own way.
+#[allow(dead_code)]
+pub(super) enum Cutter {
+    /// A room that stands in it.
+    Room(Text),
+    /// A platform: its column, a hair smaller than its own space where people step across, and as deep as its slab.
+    Platform(Text),
+    /// The steps up to a platform or down from one, by their link.
+    Flight(Text),
+}
+
 /// What is left of some shells, and sentences for the answer.
 #[derive(Default)]
 pub struct CutOut {
@@ -149,7 +161,7 @@ pub fn without_rooms(w: &Work, key: &Text, shells: Vec<Shell>, others: &[Text]) 
             if holes.iter().any(|h| m.shape.pos.view().iter().all(|p| h.holds(p))) {
                 continue;
             }
-            holes.push(Solid::of_mesh(&*grown(&m, HOLE_FT)?));
+            holes.push(Solid::of_mesh(&*grown(&m, &|_| HOLE_FT)?));
             cutters.push((k, m));
         }
     }
@@ -240,11 +252,19 @@ fn shells_now(w: &Work, key: &Text) -> Result<Vec<Arc<Mesh>>, SohError> {
         None => vec![],
         Some(Space::Pieces(_) | Space::Run(_)) => shells_of(&walked_record(w.companion(), key, &r)?)?.shells.into_iter().map(|s| s.faces).collect(),
         Some(Space::Fit { of, options, .. }) if down_is_straight(&r) => fit_of(w.design(), of, &r.frame, options, &mut |_, _| true)?.shells.iter().map(|s| s.faces.clone()).collect(),
-        Some(_) => {
-            let to = invert_affine(&r.frame)?;
-            walked_now(w.design(), &r).iter().filter_map(|id| list_mesh(w.design().parts.held(*id)?)).map(|m| transform_faces(m, &to)).collect::<Result<_, _>>()?
-        }
+        Some(Space::Filled { .. }) if down_is_straight(&r) => match filled(w, &r)? {
+            Ok(f) => f.shells.iter().map(|s| s.faces.clone()).collect(),
+            // Its part can't be filled any more, so it keeps the parts it has (keeps_to_part.rs).
+            Err(_) => parts_now(w, &r)?,
+        },
+        Some(_) => parts_now(w, &r)?,
     })
+}
+
+/// The walked parts a room has, in its frame.
+fn parts_now(w: &Work, r: &RoomRecord) -> Result<Vec<Arc<Mesh>>, SohError> {
+    let to = invert_affine(&r.frame)?;
+    walked_now(w.design(), r).iter().filter_map(|id| list_mesh(w.design().parts.held(*id)?)).map(|m| transform_faces(m, &to)).collect()
 }
 
 fn walk_of(w: &Work, key: &Text) -> Result<Option<Walk>, SohError> {
@@ -253,20 +273,22 @@ fn walk_of(w: &Work, key: &Text) -> Result<Option<Walk>, SohError> {
     Ok(Walk::new(shells, col(&r.frame, 2)))
 }
 
-/// A closed shell with every flat side moved out by `by_ft`. A corner goes to where its sides meet then: the least move x with n·x = by_ft
-/// for each different side n, exact where three meet, the nearest to it where more do.
-fn grown(m: &Arc<Mesh>, by_ft: f64) -> Result<Arc<Mesh>, SohError> {
+/// A closed shell with every flat side moved out by what `by` gives for it, in feet; in where that is under 0. A corner goes to where its sides meet then: the least move x with
+/// n·x = by(n) for each different side n, exact where three meet, the nearest to it where more do. Moved in so far that it folds through itself, a shell still comes out facing the
+/// right way (`Build::done`): what moves one in has to look.
+pub(super) fn grown(m: &Arc<Mesh>, by: &dyn Fn(&Flat) -> f64) -> Result<Arc<Mesh>, SohError> {
     let s = Solid::of_mesh(m).tidy()?;
-    let mut sides: Vec<Vec<Vec3>> = vec![vec![]; s.at.len()];
+    let mut sides: Vec<Vec<(Vec3, f64)>> = vec![vec![]; s.at.len()];
     for f in &s.faces {
+        let by_ft = by(f);
         for i in &f.ring {
             let l = &mut sides[*i as usize];
-            if !l.iter().any(|n| dot(n, &f.n) > 1.0 - 1e-9) {
-                l.push(f.n);
+            if !l.iter().any(|(n, _)| dot(n, &f.n) > 1.0 - 1e-9) {
+                l.push((f.n, by_ft));
             }
         }
     }
-    let at: Vec<Vec3> = s.at.iter().zip(&sides).map(|(p, l)| add(p, &corner_move(l, by_ft))).collect();
+    let at: Vec<Vec3> = s.at.iter().zip(&sides).map(|(p, l)| add(p, &corner_move(l))).collect();
     let mut b = Build::default();
     for f in &s.faces {
         let q: Vec<Vec3> = f.ring.iter().map(|i| at[*i as usize]).collect();
@@ -278,11 +300,12 @@ fn grown(m: &Arc<Mesh>, by_ft: f64) -> Result<Arc<Mesh>, SohError> {
     b.done().mesh("the hole for the inner room")
 }
 
-fn corner_move(sides: &[Vec3], by_ft: f64) -> Vec3 {
-    // (Σ n nᵀ + a tiny share of one) x = by Σ n: the tiny share picks the least move where fewer than three sides meet.
+/// Where a corner goes when each of its sides goes out by its own amount.
+fn corner_move(sides: &[(Vec3, f64)]) -> Vec3 {
+    // (Σ n nᵀ + a tiny share of one) x = Σ by n: the tiny share picks the least move where fewer than three sides meet.
     let mut a = [[1e-9, 0.0, 0.0], [0.0, 1e-9, 0.0], [0.0, 0.0, 1e-9]];
     let mut b = [0.0; 3];
-    for n in sides {
+    for (n, by_ft) in sides {
         for i in 0..3 {
             (0..3).for_each(|j| a[i][j] += n[i] * n[j]);
             b[i] += n[i] * by_ft;
@@ -296,14 +319,14 @@ fn corner_move(sides: &[Vec3], by_ft: f64) -> Vec3 {
     // By Cramer's rule, the rows being the columns too.
     let x = [dot(&b, &of) / det, dot(&b, &cross(&a[2], &a[0])) / det, dot(&b, &cross(&a[0], &a[1])) / det];
     // The point of a needle would go out by any length.
-    let far = length(&x);
-    if far > 8.0 * by_ft { scale(&x, 8.0 * by_ft / far) } else { x }
+    let (far, most) = (length(&x), 8.0 * sides.iter().fold(0.0, |m: f64, (_, by_ft)| m.max(by_ft.abs())));
+    if far > most { scale(&x, most / far) } else { x }
 }
 
 /// What is left of a closed solid after another, grown a hair, is cut out of it, the largest part first. None when it can't be cut.
 fn cut_out(m: &Arc<Mesh>, cutter: &Arc<Mesh>) -> Result<Option<Vec<Arc<Mesh>>>, SohError> {
     for by in std::iter::once(HOLE_FT).chain(OTHER_HOLES_FT) {
-        let Ok(hole) = grown(cutter, by) else { continue };
+        let Ok(hole) = grown(cutter, &|_| by) else { continue };
         let (Some(a), Some(b)) = (box_of(m.shape.pos.view().iter()), box_of(hole.shape.pos.view().iter())) else { return Ok(Some(vec![m.clone()])) };
         if !meets(&a, &b) {
             return Ok(Some(vec![m.clone()]));

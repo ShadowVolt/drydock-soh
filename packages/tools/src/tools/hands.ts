@@ -17,7 +17,7 @@ const newRooms = (after: Pair, before: Pair): string[] => madeIn('rooms', before
 
 // ------------------------------------------------------------------ pull_room
 
-const AS: readonly As[] = ['bay', 'hallway', 'room', 'ledge', 'platform', 'wall', 'slope', 'stairs', 'tiers', 'balcony', 'height', 'opening', 'move', 'longer', 'bend', 'twist', 'closed'];
+const AS: readonly As[] = ['bay', 'hallway', 'room', 'ledge', 'raised', 'platform', 'wall', 'slope', 'stairs', 'tiers', 'balcony', 'height', 'opening', 'move', 'longer', 'bend', 'twist', 'closed'];
 /** How near to an edge still takes it, for a place given in feet. */
 const NEAR_FT = 0.5;
 

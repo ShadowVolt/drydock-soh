@@ -65,7 +65,15 @@ export interface RoomRecord {
     readonly parts: readonly OwnedPart[];
     /** A crawlspace: the defaults' heights, no headroom warning. A record without it reads as false. */
     readonly crawl: boolean;
+    /** Keys beside the record's own. A platform has `platform` (PlatformMark), and a room whose edges were held by hand `heldEdges`, their keys. */
     readonly extra?: Extra;
+}
+/** How high a platform's gravity goes: so high that the ship's largest player can jump out of it, up to the top of its room, or this many feet. */
+export type GravityHeight = 'jump-out' | 'full' | number;
+/** What makes a room a platform, in its record's `extra.platform`. `whole`: it goes from wall to wall of its room. */
+export interface PlatformMark {
+    readonly gravity: GravityHeight;
+    readonly whole?: true;
 }
 
 export type Space = {
@@ -92,6 +100,12 @@ export type Space = {
     readonly of: readonly number[];
     readonly options: FitOptions;
     readonly pieces: readonly Piece[];
+}
+/** All of the inside of closed hull parts, `insetFt` in from them: where people can be in a room made from a hull part, whose seen space is the hull's own inside. Worked out from the parts as they are without Drydock's holes. */
+ | {
+    readonly kind: 'filled';
+    readonly of: readonly number[];
+    readonly insetFt: number;
 }
 /** Points, lines and areas that stay open to change (roomToBody). Its frame leads to the room's, and its areas face into the room. */
  | {

@@ -75,6 +75,9 @@ pub struct RoomRow {
     pub floor_ft: Option<f64>,
     /// Two doors and over three times as long as wide: it may be a corridor. Never marked by itself.
     pub maybe_corridor: bool,
+    /// It is a platform (platforms.rs), and the room it stands in; None where no room names it any more.
+    pub platform: bool,
+    pub within: Option<Text>,
 }
 
 // ------------------------------------------------------------------ the list
@@ -95,12 +98,14 @@ pub fn room_list(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<RoomRow>, So
             kind: if r.corridor { RoomKind::Corridor } else if look_only { RoomKind::LookOnly } else { RoomKind::Room },
             floor_ft: if look_only { None } else { floor_of_record(d, r, &walked)? },
             maybe_corridor: !r.corridor && !look_only && joints.max(doors_of(d, &walked, &doors)) == 2 && is_long(d, &walked)?,
+            platform: super::platforms::platform_of(r).is_some(),
+            within: c.rooms.as_ref().and_then(|e| super::platforms::host_of(e, k)),
         });
     }
     for f in found_rooms(d, c) {
         let floor_ft = if f.look_only { None } else { floor_of_parts(d, &f.parts)? };
         let maybe_corridor = !f.look_only && doors_of(d, &f.parts, &doors) == 2 && is_long(d, &f.parts)?;
-        out.push(RoomRow { key: None, name: f.name, kind: if f.look_only { RoomKind::LookOnly } else { RoomKind::Room }, floor_ft, maybe_corridor, parts: f.parts });
+        out.push(RoomRow { key: None, name: f.name, kind: if f.look_only { RoomKind::LookOnly } else { RoomKind::Room }, floor_ft, maybe_corridor, parts: f.parts, platform: false, within: None });
     }
     Ok(out)
 }

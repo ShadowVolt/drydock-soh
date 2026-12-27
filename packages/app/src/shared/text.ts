@@ -6431,13 +6431,13 @@ const BASE = {
         sill: 'Balcony', middle: 'Bend', stretch: 'Width of the pull',
       },
       /** Of a wall picked whole, a floor's and a ceiling's edge and a ledge's, where the pull means something of its own. */
-      wholeWall: 'Move wall', floorEdge: 'Up or down: slope. Out: move wall. Double-click: add corner.', ceilingEdge: 'Up or down: height. Out: move wall. Double-click: add corner.', ledgeEdge: 'Out: depth. Down: stairs.', platformEdge: 'Up or down: height. Out: depth.',
+      wholeWall: 'Move wall', floorEdge: 'Up or down: slope. Out: move wall. Double-click: add corner.', ceilingEdge: 'Up or down: height. Out: move wall. Double-click: add corner.', ledgeEdge: 'Out: depth. Down: stairs.', raisedEdge: 'Up or down: height. Out: depth.',
       area: 'Move area', line: 'Move line', floorHeight: 'Floor height',
       /** At the ring round a hallway's end. */
       ring: 'Twist',
       /** What a pull makes, on the line while it is held, on the card and in the menu. */
       as: {
-        bay: 'Bay', hallway: 'Hallway', room: 'Room', ledge: 'Ledge', platform: 'Platform', wall: 'Move Wall', slope: 'Slope', stairs: 'Stairs', tiers: 'Tiers', balcony: 'Balcony', height: 'Height', opening: 'Opening', move: 'Move', longer: 'Length', bend: 'Bend', twist: 'Twist',
+        bay: 'Bay', hallway: 'Hallway', room: 'Room', ledge: 'Ledge', raised: 'Raised Floor', platform: 'Platform', wall: 'Move Wall', slope: 'Slope', stairs: 'Stairs', tiers: 'Tiers', balcony: 'Balcony', height: 'Height', opening: 'Opening', move: 'Move', longer: 'Length', bend: 'Bend', twist: 'Twist',
         closed: 'Close Ring',
       },
       holding: (what: string, length: string) => `${what}, ${length}`,
@@ -6466,10 +6466,10 @@ const BASE = {
       /** Undo steps that the page names itself. */
       label: {
         pull: {
-          bay: 'Pull Bay', hallway: 'Pull Hallway', room: 'Pull Room', ledge: 'Pull Ledge', platform: 'Pull Platform', wall: 'Move Wall', slope: 'Slope Floor', stairs: 'Pull Stairs', tiers: 'Make Tiers', balcony: 'Pull Balcony', height: 'Change Height', opening: 'Change Opening', move: 'Move Room',
+          bay: 'Pull Bay', hallway: 'Pull Hallway', room: 'Pull Room', ledge: 'Pull Ledge', raised: 'Pull Raised Floor', platform: 'Pull Platform', wall: 'Move Wall', slope: 'Slope Floor', stairs: 'Pull Stairs', tiers: 'Make Tiers', balcony: 'Pull Balcony', height: 'Change Height', opening: 'Change Opening', move: 'Move Room',
           longer: 'Change Length', bend: 'Bend Hallway', twist: 'Twist Hallway', closed: 'Close Ring',
         },
-        move: (n: number) => (Number(n) === 1 ? 'Move Room' : 'Move Rooms'), turn: (n: number) => (Number(n) === 1 ? 'Turn Room' : 'Turn Rooms'), scale: (n: number) => (Number(n) === 1 ? 'Resize Room' : 'Resize Rooms'), duplicate: (n: number) => (Number(n) === 1 ? 'Duplicate Room' : 'Duplicate Rooms'), linked: (n: number) => (Number(n) === 1 ? 'Duplicate Linked Room' : 'Duplicate Linked Rooms'), takeBack: { bay: 'Delete Bay', platform: 'Delete Platform' }, unlink: (n: number) => (Number(n) === 1 ? 'Unlink Room' : 'Unlink Rooms'), array: 'Array of Rooms', group: 'Group Rooms', ungroup: 'Ungroup Rooms', cutOut: 'Cut Out Room', newRoom: 'New Room',
+        move: (n: number) => (Number(n) === 1 ? 'Move Room' : 'Move Rooms'), turn: (n: number) => (Number(n) === 1 ? 'Turn Room' : 'Turn Rooms'), scale: (n: number) => (Number(n) === 1 ? 'Resize Room' : 'Resize Rooms'), duplicate: (n: number) => (Number(n) === 1 ? 'Duplicate Room' : 'Duplicate Rooms'), linked: (n: number) => (Number(n) === 1 ? 'Duplicate Linked Room' : 'Duplicate Linked Rooms'), takeBack: { bay: 'Delete Bay', raised: 'Delete Raised Floor' }, unlink: (n: number) => (Number(n) === 1 ? 'Unlink Room' : 'Unlink Rooms'), array: 'Array of Rooms', group: 'Group Rooms', ungroup: 'Ungroup Rooms', cutOut: 'Cut Out Room', newRoom: 'New Room',
       },
       /** While a new room is drawn: its width and length stand at the pointer. */
       newRoom: 'Type width, Tab, length. Ctrl: no snap. Esc: cancel.',

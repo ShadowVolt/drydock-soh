@@ -439,6 +439,8 @@ pub fn walked_parts(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, shells: &[S
     let together = if one && !turned { vec![] } else { places_together(d, c, key)? };
     let fitted = match (walked_from(r), &r.gravity[..]) {
         (Some((Space::Fit { of, options, .. }, _)), [g]) if g.on && !matches!(g.down, GravityDown::Flat { .. } | GravityDown::Floor) => Some((of, options, g)),
+        // Under a down that turns people stand on the hull itself, as in a model of the user's.
+        (Some((Space::Filled { of, .. }, _)), [g]) if !super::make::down_is_straight(r) => Some((of, &super::fit::FIT_DEFAULTS, g)),
         _ => None,
     };
     let round_body = match (walked_from(r), &r.gravity[..]) {

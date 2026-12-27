@@ -42,10 +42,10 @@ describe("Claude's hands on rooms", () => {
     expect(names(s)).toEqual(['Hall']);
   });
 
-  it('pull_room_wall raises a part of the floor as a platform', async () => {
+  it('pull_room_wall raises a part of the floor', async () => {
     const s = await ship();
-    const { text } = await call(s, 'pull_room_wall', { room: 'Hall', at: [15, 0, 2], stretch: [-4, 4], out: -6, as: 'platform' });
-    expect(text).toMatch(/of Hall: platform\./);
+    const { text } = await call(s, 'pull_room_wall', { room: 'Hall', at: [15, 0, 2], stretch: [-4, 4], out: -6, as: 'raised' });
+    expect(text).toMatch(/of Hall: raised\./);
     const { seen } = records(s).rooms[keyOf(s, 'Hall')]!;
     expect(seen.kind === 'pieces' && seen.pieces.some((p) => Math.abs(p.floor.z - 2) < 0.01)).toBe(true);
   });
