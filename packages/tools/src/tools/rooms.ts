@@ -397,7 +397,7 @@ const addRoomFromHull = roomTool(
     at: { type: 'array', description: 'a place inside it, in the ship, for a part with several insides; the roomiest when left out', schema: POINT },
     gravity: { type: 'object', description: "which way is down; at and along are in the ship, path is in the room's x and y. People float when left out", schema: GRAVITY },
     inner_walls: { type: 'boolean', description: INNER_WALLS },
-    hull_distance: { type: 'number', description: `${HULL_DISTANCE}; left out: 1.5, and less in a part under 30 ft wide` },
+    hull_distance: { type: 'number', description: `${HULL_DISTANCE}; left out: 2.35, and less in a part under 6.7 ft wide` },
     name: { type: 'string', description: 'unique in the ship' },
     light: { type: 'string', description: "'Bright', 'Dim' or 'Dark'; Bright when left out", schema: LIGHT },
   },

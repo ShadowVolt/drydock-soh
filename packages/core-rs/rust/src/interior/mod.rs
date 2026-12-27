@@ -85,6 +85,7 @@ mod solid;
 pub mod slabs;
 pub mod solids;
 mod split;
+mod stand;
 pub mod steps;
 pub mod surfaces;
 mod theirs;

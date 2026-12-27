@@ -12,7 +12,7 @@ use crate::format::part_types::HULL;
 use crate::format::parts::PartId;
 use crate::geometry::walls::{skin_distance, skin_of_faces, skin_winding};
 use crate::interior::contents::reference_point;
-use crate::interior::costs::LEAST_HULL_INSET_FT;
+use crate::interior::costs::hull_inset_ft;
 use crate::interior::cuts::whole_of;
 use crate::interior::extent::{part_bounds, piece_corners, walked_space};
 use crate::interior::platforms::{host_of, platforms_in};
@@ -440,7 +440,7 @@ fn a_part_made_small_keeps_its_room() {
     x.go(&reshaped(id, [-30.0, -20.0, -2.0], [30.0, 20.0, 2.0]));
     x.fills("Cabin", id);
     x.all_follow();
-    assert!(matches!(walked_space(&x.cabin()), Some(Space::Filled { inset_ft, .. }) if *inset_ft == LEAST_HULL_INSET_FT));
+    assert!(matches!(walked_space(&x.cabin()), Some(Space::Filled { inset_ft, .. }) if (*inset_ft - hull_inset_ft(4.0)).abs() < 0.01));
 }
 
 /// Walls copied from the hull are copied again when it is reshaped, with the doorway through them, and stretched with it when it is.

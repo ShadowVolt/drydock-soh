@@ -32,7 +32,7 @@ export interface SpaceShape {
 export interface InsideShape {
   readonly inside: number;
   readonly at?: Vec3;
-  /** How far people stay from the hull, from 0 to what there is room for. Left out: 1.5 ft, and less in a part under 30 ft wide. */
+  /** How far people stay from the hull, from 0 to what there is room for. Left out: 2.35 ft, and less in a part under 6.7 ft wide. */
   readonly insetFt?: number;
   readonly frame?: Mat4;
 }

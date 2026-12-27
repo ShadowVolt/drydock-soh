@@ -7,10 +7,10 @@
 //!
 //! Pitfall: `Build::done` turns a solid the right way out, so a shape that folded through itself comes out of it looking sound. Its volume is asked for before that.
 
-use super::costs::{hull_inset_ft, PATCH_OVERLAP_FT, WALKED_FACES};
+use super::costs::{hull_inset_ft, LEAST_HULL_INSET_FT, PATCH_OVERLAP_FT, WALKED_FACES};
 use super::cuts::whole_for_rooms;
 use super::extent::walked_space;
-use super::fit::{fit_walked, CELL_FT, FIT_DEFAULTS};
+use super::fit::FIT_DEFAULTS;
 use super::gravity::MIDDLE_FROM_FT;
 use super::kept::{Print, PrintKept};
 use super::players;
@@ -18,22 +18,24 @@ use super::shape::{separate, Shell, MIDDLE_FT};
 use super::solid::{Build, Flat, Solid};
 use super::solids::directions;
 use super::split::bodies;
+use super::stand::{long_way, stands_in};
 use super::work::Work;
 use crate::build::hull::kernel::{plane_axes, signed_volume, Tri, TriGrid};
 use crate::build::hull::rings::goes_through;
 use crate::build::shapes::reverse_facing;
-use crate::companion::{FitOptions, GravityDown, RoomRecord, Space};
+use crate::companion::{GravityDown, RoomRecord, Space};
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
 use crate::geometry::rasterise::mesh_tris;
 use crate::geometry::voids::open_edges;
-use crate::geometry::walls::{skin_distance, skin_of_faces, skin_winding, skin_within, Skin};
+use crate::geometry::walls::{skin_distance, skin_of_faces, skin_segment_hits, skin_winding, skin_within, Skin};
 use crate::js::jsmath::{cos, sin};
 use crate::mesh::{Mesh, MeshBuilder};
 use crate::model::mat4::{apply_point, invert_affine, Mat4};
 use crate::model::transform::transform_faces;
 use crate::texture::charts::eigen_sym;
-use crate::vec3::{add, add_scaled, area_twice, box_of, cross, dot, length, lerp, mid, newell, scale, sub, unit_div_or_x, Bounds, Vec2, Vec3};
+use crate::vec3::{add, add_scaled, box_of, cross, dot, length, lerp, mid, newell, scale, sub, unit_div_or_x, Bounds, Vec2, Vec3};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -42,11 +44,15 @@ use std::sync::Arc;
 pub(super) const PERSON_FT: f64 = 1.0;
 /// The least of what lies the step in from the hull that a space may keep.
 const LEAST_KEPT: f64 = 2.0 / 3.0;
-/// A floor with less room over it than this share of the largest one's is a scrap.
-const SCRAP: f64 = 0.05;
+/// And as much of it as is good enough to look no further.
+const GOOD: f64 = 0.9;
 /// A ring's corners, the stretches between rings, and the places a ring may be at.
 const POINTS: usize = 12;
 const STRETCHES: usize = 5;
+/// What is tried where those hold too little, as in a hull with a waist or a notch: more stretches, and rings each of an outline of its own, whose sides are bent and take two faces each.
+const FINER: [(usize, bool); 2] = [(10, false), (9, true)];
+/// How large a ring may be there, of what it could be: where a hull is narrower between two rings than at either, smaller ones have their straight sides clear of it.
+const SMALLER: [f64; 3] = [1.0, 0.88, 0.76];
 const STATIONS: usize = 24;
 /// A ring stretch may come this much nearer to the hull than its corners do, as a share.
 const NEARER: f64 = 0.95;
@@ -135,7 +141,10 @@ pub(super) fn down_of(r: &RoomRecord) -> Option<Vec3> {
 #[allow(dead_code)]
 pub(super) fn inset_for(w: &Work, part: PartId, at: Option<&Vec3>) -> Result<f64, SohError> {
     let shell = whole_for_rooms(w, part)?.and_then(|m| shell_at(&m, at).ok());
-    Ok(hull_inset_ft(shell.and_then(|m| Hull::new(&m)).map_or(0.0, |h| 2.0 * h.roomiest().1)))
+    let deep = shell.and_then(|m| Hull::new(&m)).map_or(0.0, |h| h.roomiest().1);
+    // Larger people have room no farther from the hull than this.
+    let most = deep - 1.02 * PERSON_FT * players::size(w.companion());
+    Ok(hull_inset_ft(2.0 * deep).min(most.max(LEAST_HULL_INSET_FT)))
 }
 
 /// The space of a part's whole faces, in the frame they are given in, `inset_ft` from them: 0 is the hull's own faces, or rings up to them. `floors_at`: the down of a room with gravity, whose floor sides stay where they are; `at`: which shell of a
@@ -174,7 +183,7 @@ fn filled_for(shell: &Arc<Mesh>, inset: f64, down: Option<Vec3>, person_ft: f64)
         },
     };
     let shells = match &down {
-        Some(down) => with_floors(shell, &form, down, inset)?,
+        Some(down) => with_floors(shell, &form, down, inset, person_ft / PERSON_FT)?,
         None => all(vec![form.clone()]),
     };
     Ok(Ok(done(shells, &form, way)))
@@ -189,6 +198,12 @@ pub(super) fn refusal(why: &NoSpace, part: &str) -> String {
         NoSpace::NoWay => format!("{part} is too complex to fill in one piece. Draw a room in it"),
         NoSpace::Gone => format!("{part} was made from a hull part that isn't in this ship any more"),
     }
+}
+
+/// The same for one who asks for a room of the part, with what works for it as it is. A part that isn't closed may still have floors, and may have none, so nothing is promised.
+pub(super) fn refusal_to_make(why: &NoSpace, part: &str) -> String {
+    let why_not = refusal(why, part);
+    if let NoSpace::Open { .. } = why { format!("{why_not}. Close it there, or Shift+click the part to fit a room to the floors it has, or draw a room in it") } else { why_not }
 }
 
 // ------------------------------------------------------------------ the part
@@ -255,6 +270,8 @@ struct Hull {
     /// It bulges everywhere, so what lies between two places in it is in it.
     bulges: bool,
     size: Bounds,
+    /// What `deeper` found, by the inset it was asked for.
+    held: RefCell<Vec<(f64, f64)>>,
 }
 
 impl Hull {
@@ -275,6 +292,7 @@ impl Hull {
             areas: planes.len(),
             bulges,
             size: box_of(m.shape.pos.view().iter())?,
+            held: RefCell::default(),
             tris,
             mesh: m.clone(),
         })
@@ -324,7 +342,50 @@ impl Hull {
 
     /// Whether a space keeps enough of what lies the inset in from the hull.
     fn enough(&self, form: &Arc<Mesh>, inset: f64) -> bool {
-        signed_volume(form) >= LEAST_KEPT * (self.volume - inset * self.surface)
+        signed_volume(form) >= self.least(inset)
+    }
+
+    /// The least a space may hold.
+    fn least(&self, inset: f64) -> f64 {
+        LEAST_KEPT * self.deeper(inset)
+    }
+
+    /// What lies the inset in from the hull, measured along lines across the part's thinnest way: the volume less the inset times the surface comes to nothing in a thin part, whatever there
+    /// is in it, and is counted only where it is more.
+    fn deeper(&self, inset: f64) -> f64 {
+        const LINES: usize = 24;
+        const PLACES: usize = 6;
+        let mut held = self.held.borrow_mut();
+        if let Some(x) = held.iter().find(|x| x.0 == inset) {
+            return x.1;
+        }
+        let Bounds { min, max } = self.size;
+        let wide = sub(&max, &min);
+        let k = (0..3).min_by(|a, b| wide[*a].total_cmp(&wide[*b])).unwrap_or(0);
+        let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+        let part = wide[i] * wide[j] / (LINES * LINES) as f64;
+        let mut deeper = 0.0;
+        for n in 0..LINES * LINES {
+            let mut a = min;
+            // Off the round numbers, where a part's own edges are.
+            a[i] += wide[i] * ((n % LINES) as f64 + 0.4983) / LINES as f64;
+            a[j] += wide[j] * ((n / LINES) as f64 + 0.5021) / LINES as f64;
+            a[k] -= 1.0;
+            let mut b = a;
+            b[k] = max[k] + 1.0;
+            let mut met: Vec<f64> = vec![];
+            skin_segment_hits(&self.skin, &a, &b, false, |w, _| met.push(w));
+            met.sort_by(f64::total_cmp);
+            for w in met.chunks_exact(2) {
+                let one = (w[1] - w[0]) / PLACES as f64;
+                let free = (0..PLACES).map(|q| lerp(&a, &b, w[0] + one * (q as f64 + 0.5))).filter(|p| !skin_within(&self.skin, p, inset)).count();
+                deeper += free as f64 * one * (wide[k] + 2.0) * part;
+            }
+        }
+        // A little less than was measured, for the lines there are not.
+        let deeper = f64::max(0.95 * deeper, self.volume - inset * self.surface);
+        held.push((inset, deeper));
+        deeper
     }
 
     /// Whether a space is as far from the hull as it has to be, asked at its corners and the middles of its triangles.
@@ -472,7 +533,7 @@ fn sides_moved(s: &Solid, by: &dyn Fn(&Flat) -> f64) -> Option<Solid> {
 }
 
 /// Whether a shape is closed, runs neither through itself nor through a hull, and lies in that hull.
-fn lies_within(m: &Arc<Mesh>, hull: &Arc<Mesh>) -> bool {
+pub(super) fn lies_within(m: &Arc<Mesh>, hull: &Arc<Mesh>) -> bool {
     /// More pairs than this are nobody's walked space.
     const MOST_PAIRS: usize = 4_000_000;
     if m.faces() == 0 || !open_edges(m).is_empty() {
@@ -502,22 +563,32 @@ fn lies_within(m: &Arc<Mesh>, hull: &Arc<Mesh>) -> bool {
 
 // ------------------------------------------------------------------ rings along it
 
-/// Where a ring may be: the middle of a section, how large it is there, and the ring.
+/// Where a ring may be: how far its corners are from the middle of the section, and the ring.
 struct Station {
     along: f64,
-    size: f64,
+    out: [f64; POINTS],
     ring: [Vec3; POINTS],
 }
 
-/// Rings along one line, all of one outline, and what of them may be used: asked for only where the best way through them goes.
+/// The sections along a line at which there is room for a ring: how far along, the middle, and how far from it the ring's corners may be.
+struct Sections {
+    dirs: [Vec3; POINTS],
+    /// Twice the area between two ways next to one another, 1 long each.
+    between: [f64; POINTS],
+    found: Vec<(f64, Vec3, [f64; POINTS])>,
+}
+
+/// Rings along one line, and what of them may be used: asked for only where the best way through them goes.
 struct Line<'a> {
     hull: &'a Hull,
     inset: f64,
     stations: Vec<Station>,
-    /// What a ring of size 1 holds.
-    area: f64,
-    /// For two stations whether what lies between them is clear of the hull; for one alone, whether its end is.
-    clear: HashMap<(usize, usize), bool>,
+    /// The most stretches.
+    most: usize,
+    /// What the stretch from one station to a later one holds, by both their numbers.
+    held: Vec<f64>,
+    /// For two stations whether what lies between them is clear of the hull; for one alone, whether its end is. None where it wasn't asked.
+    clear: Vec<Option<bool>>,
 }
 
 impl Hull {
@@ -545,16 +616,40 @@ impl Hull {
     fn rings(&self, inset: f64) -> Result<Option<Arc<Mesh>>, SohError> {
         let own = directions(&self.mesh);
         let plain = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let (least, good) = (self.least(inset), GOOD * self.deeper(inset));
+        // Along the part's longest way first: in a long part nothing else comes near it.
+        let ways: Vec<[Vec3; 3]> = [own, self.spread(), plain]
+            .iter()
+            .flat_map(|axes| {
+                let long = |a: &Vec3| self.tris.iter().flatten().map(|p| dot(p, a)).fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], x| [lo.min(x), hi.max(x)]);
+                let mut l: Vec<(f64, [Vec3; 3])> = (0..3).map(|k| { let [lo, hi] = long(&axes[k]); (hi - lo, [axes[k], axes[(k + 1) % 3], axes[(k + 2) % 3]]) }).collect();
+                l.sort_by(|a, b| b.0.total_cmp(&a.0));
+                l.into_iter().map(|x| x.1)
+            })
+            .collect();
         let mut best: Option<(f64, Vec<[Vec3; POINTS]>)> = None;
-        for (i, axes) in [own, self.spread(), plain].into_iter().enumerate() {
-            for k in 0..3 {
-                let axes = [axes[k], axes[(k + 1) % 3], axes[(k + 2) % 3]];
-                if let Some(x) = self.stations(&axes, inset).and_then(|mut l| l.best()).filter(|x| best.as_ref().is_none_or(|b| x.0 > b.0)) {
+        let holds = |b: &Option<(f64, Vec<[Vec3; POINTS]>)>, x: f64| b.as_ref().is_some_and(|b| b.0 >= x);
+        let mut all: Vec<Option<Sections>> = vec![];
+        for (i, axes) in ways.iter().enumerate() {
+            if holds(&best, good) || i == 6 && holds(&best, least) {
+                break;
+            }
+            all.push(self.sections(axes, inset));
+            if let Some(x) = all[i].as_ref().and_then(|s| self.line(s, inset, STRETCHES, false).best()).filter(|x| !holds(&best, x.0)) {
+                best = Some(x);
+            }
+        }
+        for (most, alone) in FINER {
+            if holds(&best, least) {
+                break;
+            }
+            // What each could hold at the most is known before the hull is asked, and only the two best are.
+            let mut lines: Vec<(f64, Line<'_>)> = all.iter().flatten().map(|s| self.line(s, inset, most, alone)).filter_map(|l| Some((l.longest()?.0, l))).filter(|x| x.0 >= least).collect();
+            lines.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (_, l) in lines.iter_mut().take(2) {
+                if let Some(x) = l.best().filter(|x| !holds(&best, x.0)) {
                     best = Some(x);
                 }
-            }
-            if i == 1 && best.as_ref().is_some_and(|b| b.0 >= LEAST_KEPT * (self.volume - inset * self.surface)) {
-                break;
             }
         }
         let Some((_, rings)) = best else { return Ok(None) };
@@ -573,8 +668,8 @@ impl Hull {
         Ok(lies_within(&out, &self.mesh).then_some(out))
     }
 
-    /// The stations along the first of three directions square to each other. None where fewer than two places on the line are inside.
-    fn stations(&self, axes: &[Vec3; 3], inset: f64) -> Option<Line<'_>> {
+    /// The sections along the first of three directions square to each other. None where fewer than two places on the line are inside.
+    fn sections(&self, axes: &[Vec3; 3], inset: f64) -> Option<Sections> {
         let ends = axes.map(|a| self.tris.iter().flatten().map(|p| dot(p, &a)).fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], x| [lo.min(x), hi.max(x)]));
         let [from, to] = [ends[0][0] + 1.02 * inset, ends[0][1] - 1.02 * inset];
         let wide = [ends[1][1] - ends[1][0], ends[2][1] - ends[2][0]];
@@ -586,12 +681,17 @@ impl Hull {
             [x / l, y / l]
         });
         let dirs = ways.map(|[x, y]| add(&scale(&axes[1], x), &scale(&axes[2], y)));
+        let between = std::array::from_fn(|k| { let (a, b) = (ways[k], ways[(k + 1) % POINTS]); a[0] * b[1] - a[1] * b[0] });
         let mut found: Vec<(f64, Vec3, [f64; POINTS])> = vec![];
         for i in 0..STATIONS {
             // Closer together toward the ends.
             let along = from + (to - from) * (0.5 - 0.5 * cos(PI * i as f64 / (STATIONS - 1) as f64));
-            let Some(c) = self.middle(axes, along) else { continue };
-            let deep = self.deep(&c);
+            let Some(mut c) = self.middle(axes, along) else { continue };
+            let mut deep = self.deep(&c);
+            // By a notch, or beside a hole, the middle of a section is no place to look round from.
+            if deep < 0.1 * wide[0].min(wide[1]) {
+                (c, deep) = self.roomier(&c, deep, axes, wide[0].max(wide[1]) / 6.0);
+            }
             if deep < inset {
                 continue;
             }
@@ -600,24 +700,62 @@ impl Hull {
                 found.push((along, c, out));
             }
         }
-        if found.len() < 2 {
-            return None;
-        }
-        // One outline for all of them, so that the sides between two are flat: for each way the middle one of its shares.
+        (found.len() >= 2).then_some(Sections { dirs, between, found })
+    }
+
+    /// Rings in these sections. `alone`: each as large as it can be; else all of one outline, larger and smaller, so that the sides between two are flat.
+    fn line(&self, s: &Sections, inset: f64, most: usize, alone: bool) -> Line<'_> {
+        // For each way the middle one of its shares.
         let shape: [f64; POINTS] = std::array::from_fn(|k| {
-            let mut l: Vec<f64> = found.iter().map(|x| x.2[k] / (x.2.iter().sum::<f64>() / POINTS as f64)).collect();
+            let mut l: Vec<f64> = s.found.iter().map(|x| x.2[k] / (x.2.iter().sum::<f64>() / POINTS as f64)).collect();
             l.sort_by(f64::total_cmp);
             l[l.len() / 2]
         });
-        let area = area_twice(&(0..POINTS).map(|k| [ways[k][0] * shape[k], ways[k][1] * shape[k]]).collect::<Vec<_>>()) / 2.0;
-        let stations = found
-            .into_iter()
-            .map(|(along, c, r)| {
+        let sizes = if most > STRETCHES || alone { &SMALLER[..] } else { &SMALLER[..1] };
+        let stations: Vec<Station> = s
+            .found
+            .iter()
+            .flat_map(|(along, c, r)| {
                 let size = (0..POINTS).map(|k| r[k] / shape[k]).fold(f64::INFINITY, f64::min);
-                Station { along, size, ring: std::array::from_fn(|k| add_scaled(&c, &dirs[k], size * shape[k])) }
+                let out = if alone { *r } else { shape.map(|x| size * x) };
+                sizes.iter().map(move |by| out.map(|x| by * x)).map(move |out| Station { along: *along, out, ring: std::array::from_fn(|k| add_scaled(c, &s.dirs[k], out[k])) })
             })
             .collect();
-        Some(Line { hull: self, inset, stations, area, clear: HashMap::new() })
+        // Between two rings the outline goes over from one to the other.
+        let twice = |a: &[f64; POINTS], b: &[f64; POINTS]| (0..POINTS).map(|k| s.between[k] * a[k] * b[(k + 1) % POINTS]).sum::<f64>();
+        let own: Vec<f64> = stations.iter().map(|x| twice(&x.out, &x.out)).collect();
+        let n = stations.len();
+        let (mut held, mut clear) = (vec![0.0; n * n], vec![None; n * n]);
+        for i in 0..n {
+            for j in i + 1..n {
+                let (a, b) = (&stations[i], &stations[j]);
+                held[i * n + j] = (b.along - a.along) * (own[i] + own[j] + (twice(&a.out, &b.out) + twice(&b.out, &a.out)) / 2.0) / 6.0;
+                if a.along >= b.along {
+                    // Two sizes of one ring have nothing between them.
+                    clear[i * n + j] = Some(false);
+                }
+            }
+        }
+        Line { hull: self, inset, stations, most, held, clear }
+    }
+
+    /// From a place on to where there is more room, square to the first direction, in steps that get smaller.
+    fn roomier(&self, from: &Vec3, deep: f64, axes: &[Vec3; 3], mut step: f64) -> (Vec3, f64) {
+        let (mut at, mut deep) = (*from, deep);
+        let least = step / 40.0;
+        for _ in 0..60 {
+            if step < least {
+                break;
+            }
+            let round = (0..8).map(|k| PI * f64::from(k) / 4.0).map(|a| add(&at, &add(&scale(&axes[1], step * cos(a)), &scale(&axes[2], step * sin(a)))));
+            let next = round.map(|p| (p, self.deep(&p))).fold((at, deep), |a, b| if b.1 > a.1 { b } else { a });
+            if next.1 > deep + 1e-6 {
+                (at, deep) = next;
+            } else {
+                step /= 2.0;
+            }
+        }
+        (at, deep)
     }
 
     /// The middle of the section square to the first direction.
@@ -656,7 +794,7 @@ impl Hull {
     fn reach(&self, from: &Vec3, way: &Vec3, deep: f64, inset: f64) -> f64 {
         let (mut r, mut free) = (0.0, deep - inset);
         for _ in 0..60 {
-            if free < 0.002 {
+            if free < 0.01 {
                 break;
             }
             r += free;
@@ -669,48 +807,49 @@ impl Hull {
 impl Line<'_> {
     /// What the most of the line's rings hold in a few stretches, and those rings, each stretch and both ends clear of the hull.
     fn best(&mut self) -> Option<(f64, Vec<[Vec3; POINTS]>)> {
-        loop {
+        /// No hull that can be filled takes nearly as many tries.
+        const TRIES: usize = 400;
+        for _ in 0..TRIES {
             let (volume, way) = self.longest()?;
             let ends = [(way[0], way[0]), (way[way.len() - 1], way[way.len() - 1])];
             let stretches = way.windows(2).map(|w| (w[0], w[1]));
             // Each new answer takes one more away, or ends it.
-            let new: Vec<(usize, usize)> = ends.into_iter().chain(stretches).filter(|x| !self.clear.contains_key(x)).collect();
+            let n = self.stations.len();
+            let new: Vec<(usize, usize)> = ends.into_iter().chain(stretches).filter(|x| self.clear[x.0 * n + x.1].is_none()).collect();
             if new.is_empty() {
                 return Some((volume, way.iter().map(|i| self.stations[*i].ring).collect()));
             }
             for x in new {
                 let free = self.hull.bulges || if x.0 == x.1 { self.end_clear(x.0) } else { self.stretch_clear(x.0, x.1) };
-                self.clear.insert(x, free);
+                self.clear[x.0 * n + x.1] = Some(free);
             }
         }
+        None
     }
 
     /// The way through the stations that holds the most, by what is known of them.
     fn longest(&self) -> Option<(f64, Vec<usize>)> {
         let n = self.stations.len();
-        let may = |i: usize, j: usize| self.clear.get(&(i, j)) != Some(&false);
-        let holds = |i: usize, j: usize| {
-            let (a, b) = (&self.stations[i], &self.stations[j]);
-            self.area * (b.along - a.along) * (a.size * a.size + a.size * b.size + b.size * b.size) / 3.0
-        };
+        let may = |i: usize, j: usize| self.clear[i * n + j] != Some(false);
         // best[m][j]: the most held by m stretches up to station j, and the station before it.
-        let mut best = vec![vec![(f64::NEG_INFINITY, 0usize); n]; STRETCHES + 1];
+        let mut best = vec![vec![(f64::NEG_INFINITY, 0usize); n]; self.most + 1];
         (0..n).filter(|i| may(*i, *i)).for_each(|i| best[0][i].0 = 0.0);
-        for m in 1..=STRETCHES {
+        for m in 1..=self.most {
             for j in 0..n {
                 for i in 0..j {
-                    let v = best[m - 1][i].0 + holds(i, j);
+                    let v = best[m - 1][i].0 + self.held[i * n + j];
                     if v > best[m][j].0 && may(i, j) {
                         best[m][j] = (v, i);
                     }
                 }
             }
         }
+        // Another ring has to be worth it, and more so where there are many.
+        let worth = if self.most > STRETCHES { 1.01 } else { 1.0001 };
         let mut top = (0.0, 0, 0);
-        for m in 1..=STRETCHES {
+        for m in 1..=self.most {
             for j in (0..n).filter(|j| may(*j, *j)) {
-                // Another ring has to be worth it.
-                if best[m][j].0 > top.0 * 1.0001 {
+                if best[m][j].0 > top.0 * if m > top.1 { worth } else { 1.0 } {
                     top = (best[m][j].0, m, j);
                 }
             }
@@ -770,7 +909,7 @@ pub(super) fn held_upright(form: &Arc<Mesh>, down: &Vec3) -> Result<Vec<Arc<Mesh
     if let Some(l) = upright(form, down)? {
         return Ok(l);
     }
-    Ok(with_floors(form, form, down, 0.0)?.into_iter().map(|s| s.faces).collect())
+    Ok(with_floors(form, form, down, 0.0, 1.0)?.into_iter().map(|s| s.faces).collect())
 }
 
 /// The same by its own floors' edges, exactly: what is over the floors first, then what is out of reach. None for a space that turns inward somewhere, where an edge's plane would cut
@@ -813,34 +952,30 @@ fn upright(form: &Arc<Mesh>, down: &Vec3) -> Result<Option<Vec<Arc<Mesh>>>, SohE
     Ok(Some(vec![low.clip(&up, top)?.mesh("the walkable space")?, s.clip(down, PATCH_OVERLAP_FT - top)?.mesh("the walkable space")?]))
 }
 
-/// People on the floors of some faces, by a fit in cells of their size, and the form from a little under the lowest of its tops on. Both have one gravity, so it makes no difference
-/// which the game picks where they overlap.
-fn with_floors(faces: &Arc<Mesh>, form: &Arc<Mesh>, down: &Vec3, inset_ft: f64) -> Result<Vec<Shell>, SohError> {
-    // The fit's down is -z.
+/// People on the floors of a closed hull (stand.rs), and the form over them from out of reach on. Both have one gravity, so it makes no difference which the game picks where they
+/// overlap. A hull that nobody could stand in gives the form alone.
+fn with_floors(faces: &Arc<Mesh>, form: &Arc<Mesh>, down: &Vec3, inset_ft: f64, people: f64) -> Result<Vec<Shell>, SohError> {
+    // The floors go along x with down at -z.
     let up = scale(down, -1.0);
-    let level = up[2] > 1.0 - 1e-12;
-    let [x, y] = plane_axes(&up);
+    let flat = plane_axes(&up);
+    let [c, s] = long_way(faces, &flat);
+    let x = add_scaled(&scale(&flat[0], c), &flat[1], s);
+    let y = cross(&up, &x);
     let to: Mat4 = [x[0], x[1], x[2], 0.0, y[0], y[1], y[2], 0.0, up[0], up[1], up[2], 0.0, 0.0, 0.0, 0.0, 1.0];
     let back: Mat4 = [x[0], y[0], up[0], 0.0, x[1], y[1], up[1], 0.0, x[2], y[2], up[2], 0.0, 0.0, 0.0, 0.0, 1.0];
-    let turned = |m: &Arc<Mesh>, by: &Mat4| if level { Ok(m.clone()) } else { transform_faces(m, by) };
-    let long = box_of(faces.shape.pos.view().iter()).map_or(0.0, |b| (0..3).map(|k| b.max[k] - b.min[k]).fold(0.0, f64::max));
-    let options = FitOptions { inset_ft, max_faces: WALKED_FACES.note, ..FIT_DEFAULTS };
-    let mut floors = fit_walked(&turned(faces, &to)?, &options, (long / 64.0).max(CELL_FT), &mut |_, _| true)?.shells;
-    // In cells that large a slope's rim breaks up into scraps, which don't lie on the hull.
-    let most = floors.iter().map(|s| signed_volume(&s.faces)).fold(0.0, f64::max);
-    floors.retain(|s| signed_volume(&s.faces) > SCRAP * most);
-    let mut over = Solid::of_mesh(&*turned(form, &to)?);
-    let lowest = floors.iter().filter_map(|s| box_of(s.faces.shape.pos.view().iter())).map(|b| b.max[2]).fold(f64::INFINITY, f64::min);
-    if lowest.is_finite() {
-        over = over.clip(&[0.0, 0.0, -1.0], PATCH_OVERLAP_FT - lowest)?;
+    let turned = transform_faces(form, &to)?;
+    let stands = stands_in(&transform_faces(faces, &to)?, &turned, inset_ft, people)?;
+    let mut over = Solid::of_mesh(&turned);
+    if let Some(s) = &stands {
+        over = s.over.of(&over)?;
     }
     let mut out: Vec<Shell> = vec![];
     for (i, s) in bodies(&over).iter().enumerate() {
         let key = if i == 0 { "in".to_owned() } else { format!("in {}", i + 1) };
-        out.push(Shell { key, faces: turned(&s.mesh("the walkable space")?, &back)? });
+        out.push(Shell { key, faces: transform_faces(&s.mesh("the walkable space")?, &back)? });
     }
-    for s in floors {
-        out.push(Shell { faces: turned(&s.faces, &back)?, ..s });
+    for (i, m) in stands.iter().flat_map(|s| &s.floors).enumerate() {
+        out.push(Shell { key: format!("f{}", i + 1), faces: transform_faces(m, &back)? });
     }
     Ok(out)
 }

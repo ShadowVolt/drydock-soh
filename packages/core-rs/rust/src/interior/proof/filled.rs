@@ -25,7 +25,7 @@ use crate::geometry::voids::{is_inside_stored_faces, open_edges};
 use crate::geometry::walls::{skin_distance, skin_of_faces, skin_winding};
 use crate::given::TypeOrName;
 use crate::interior::costs::{hull_inset_ft, WALKED_FACES};
-use crate::interior::filled::{filled, filled_of, refusal, FilledSpace, NoSpace, Way};
+use crate::interior::filled::{filled, filled_of, refusal, refusal_to_make, FilledSpace, NoSpace, Way};
 use crate::interior::shape::{shell_fault, Shell};
 use crate::interior::solid::Build;
 use crate::interior::solids::sheet_of;
@@ -125,10 +125,15 @@ fn ring() -> Arc<Mesh> {
 
 // ------------------------------------------------------------------ what is asked of a space
 
+/// A distance to the hull for a shape this wide where it is narrowest. What a shape keeps is measured at these.
+fn distance_for(wide: f64) -> f64 {
+    (wide / 20.0).clamp(0.6562, 1.5)
+}
+
 fn tried(m: &Arc<Mesh>, down: Option<Vec3>, at: Option<&Vec3>) -> Result<FilledSpace, NoSpace> {
     let b = round(m);
     let least = (0..3).map(|k| b.max[k] - b.min[k]).fold(f64::INFINITY, f64::min);
-    filled_of(m, hull_inset_ft(least), down, at).unwrap()
+    filled_of(m, distance_for(least), down, at).unwrap()
 }
 
 fn space_at(m: &Arc<Mesh>, inset_ft: f64) -> Result<FilledSpace, NoSpace> {
@@ -221,7 +226,7 @@ fn a_ball_a_pill_a_box_a_wedge_a_flat_hall_and_a_hall_with_a_corner() {
         let [one] = &s.shells[..] else { panic!("{what} has {} shells", s.shells.len()) };
         assert_eq!(shell_fault(&one.faces), None, "{what}");
         let near = nearest(&one.faces, &m);
-        let inset = hull_inset_ft(wide);
+        let inset = distance_for(wide);
         assert!((0.94 * inset..=1.07 * inset).contains(&near), "{what} comes {near} ft from its hull, and {inset} are wanted");
         assert!((s.kept_share - signed_volume(&one.faces) / signed_volume(&m)).abs() < 1e-9 && s.kept_share > least, "{what} keeps {}", s.kept_share);
         assert!(s.farthest_ft >= near && is_inside_stored_faces(&one.faces, &s.at), "{what}");
@@ -270,7 +275,7 @@ fn the_shell_that_was_asked_for() {
     assert!(west(&space(&m, None, None)) < 1.0, "the largest where none is asked for");
     // A hull of two skins: people are within the inner one.
     let skins = both(&[&large, &reverse_facing(&a_box([2.0; 3], [98.0, 58.0, 18.0]))]);
-    let inset = hull_inset_ft(20.0);
+    let inset = distance_for(20.0);
     for at in [None, Some([50.0, 30.0, 10.0])] {
         let b = round(&space(&skins, None, at.as_ref()).shells[0].faces);
         assert!((b.min[0] - 2.0 - inset).abs() < 1e-3 && (b.max[2] - 18.0 + inset).abs() < 1e-3, "{b:?}");
@@ -287,6 +292,10 @@ fn refused_each_for_its_own_reason() {
     assert!(matches!(why(&ring()), NoSpace::NoWay));
     let NoSpace::Open { at } = why(&open) else { panic!("an open shell") };
     assert!(open_edges(&open).iter().any(|e| distance(&at, &lerp(&e.a, &e.b, 0.5)) < 1e-9), "{at:?}");
+    // Whoever asks for a room of it is told as well what can be done with it as it is.
+    let (short, long) = (refusal(&NoSpace::Open { at }, "it"), refusal_to_make(&NoSpace::Open { at }, "it"));
+    assert!(long.starts_with(&short) && long.len() > short.len() + 40, "{long}");
+    assert_eq!(refusal(&NoSpace::NoWay, "it"), refusal_to_make(&NoSpace::NoWay, "it"));
     assert!(matches!(why(&reverse_facing(&hall)), NoSpace::InsideOut));
     let NoSpace::Narrow { wide_ft } = why(&a_box([0.0; 3], [60.0, 30.0, 2.0])) else { panic!("a crawl space") };
     assert!((wide_ft - 2.0).abs() < 0.05, "{wide_ft}");
@@ -297,6 +306,64 @@ fn a_part_that_keeps_too_little_is_refused() {
     let m = three_arms();
     assert!(m.faces() > 128);
     assert!(matches!(tried(&m, None, None), Err(NoSpace::NoWay)), "rings along one arm hold a third of it");
+}
+
+/// A round ring 240 ft across and 13 ft thick, 3.5 ft in from its hull: a straight space in it is a scrap of it, however little the ring holds that far in.
+#[test]
+fn a_scrap_is_no_space() {
+    let at = |i: usize, k: usize| {
+        let (a, b) = (2.0 * PI * (i % 48) as f64 / 48.0, 2.0 * PI * (k % 12) as f64 / 12.0);
+        let r = 120.0 + 6.5 * cos(b);
+        [r * cos(a), r * sin(a), 6.5 * sin(b)]
+    };
+    let mut b = Build::default();
+    (0..48).for_each(|i| (0..12).for_each(|k| b.add(&[at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)])));
+    let m = b.done().mesh("a ring").unwrap();
+    for inset in [1.0, 2.35, 3.5, 4.5] {
+        assert!(matches!(space_at(&m, inset), Err(NoSpace::NoWay)), "{inset}");
+    }
+}
+
+/// A hull that is narrow in its middle, one with a slot across its top, and one with a shaft from its top down to its middle: rings of one outline in a few stretches hold too little of them.
+#[test]
+fn a_hull_with_a_waist_or_a_notch_is_filled() {
+    let rows: Vec<Vec2> = (0..=40).map(|i| -1.0 + f64::from(i) / 20.0).map(|u| [60.0 * u, if u.abs() > 0.99 { 0.0 } else { 7.0 + 15.0 * sin(PI * (u.abs() * 1.15).min(1.0)).powi(2) }]).collect();
+    let round = pill(98.4, 65.6, 48, 12);
+    let less = |min: Vec3, max: Vec3| boolean_faces(&round, &a_box(min, max), BooleanMode::Difference, &BooleanOptions::default()).unwrap().faces;
+    let (slot, shaft) = (less([-5.0, -100.0, 50.0], [5.0, 100.0, 80.0]), less([-5.0, -5.0, 0.0], [5.0, 5.0, 80.0]));
+    for (what, m) in [("a waist", turned(&rows, 36)), ("a slot", slot), ("a shaft", shaft)] {
+        for down in [None, Some(DOWN)] {
+            let s = filled_of(&m, 2.35, down, None).unwrap().unwrap_or_else(|why| panic!("{what}: {}", refusal(&why, "it")));
+            assert!(s.shells.iter().all(|x| shell_fault(&x.faces).is_none() && nearest(&x.faces, &m) >= 0.0), "{what}");
+            let held: f64 = signed_volume(&s.shells[0].faces) / signed_volume(&m);
+            assert!(held > 0.45, "{what} keeps {held}");
+        }
+    }
+}
+
+/// At the distance a room starts with nobody gets out of a thin plate that lies askew, nor of a small pod: the game stops a step by a coarse picture of the hull.
+#[test]
+fn nobody_gets_out_where_a_room_starts() {
+    let askew = multiply(&rotation(&[1.0, 0.0, 0.0], 38.0).unwrap(), &rotation(&[0.0, 1.0, 0.0], 27.0).unwrap());
+    let plate = transform_faces(&a_box([-24.0, -20.0, -3.6], [24.0, 20.0, 3.6]), &askew).unwrap();
+    for (what, m, wide) in [("a plate", plate, 7.2), ("a pod", pill(10.0, 5.0, 32, 10), 10.0)] {
+        let s = space_at(&m, hull_inset_ft(wide)).unwrap_or_else(|why| panic!("{what}: {}", refusal(&why, "it")));
+        let all: Vec<(Arc<Mesh>, bool)> = split_wide(s.shells, WALKED_FACES.quiet).unwrap().into_iter().map(|s| (s.faces, false)).collect();
+        let d = ship(&m, &all, &[]);
+        let (b, mut chance) = (round(&all[0].0), Chance(11));
+        let mut flown = 0;
+        while flown < 600 {
+            let from = chance.within(&b);
+            if !all.iter().any(|x| is_inside_stored_faces(&x.0, &from)) {
+                continue;
+            }
+            flown += 1;
+            let (a, z) = (2.0 * PI * chance.next(), 2.0 * chance.next() - 1.0);
+            let r = (1.0 - z * z).sqrt();
+            let end = stopped(&d, &from, &add_scaled(&from, &[r * cos(a), r * sin(a), z], 90.0));
+            assert!(end.is_some_and(|e| is_inside_stored_faces(&m, &e)), "out of {what} from {from:?} by {a} and {z}: {end:?}");
+        }
+    }
 }
 
 #[test]
@@ -327,7 +394,7 @@ fn with_gravity_the_box_stands_on_the_hull() {
     let s = space(&m, Some(DOWN), None);
     assert_eq!((s.shells.len(), s.way), (1, Way::Faces));
     let b = round(&s.shells[0].faces);
-    let inset = hull_inset_ft(12.0);
+    let inset = distance_for(12.0);
     assert!(b.min[2].abs() < 1e-9 && (b.max[2] - 12.0 + inset).abs() < 1e-3 && (b.min[0] - inset).abs() < 1e-3, "{b:?}");
 }
 
@@ -377,6 +444,101 @@ fn with_gravity_a_ball_has_the_fits_floor_and_goes_up_to_the_hull() {
             let z = floor + 4.0 + f64::from(z);
             let h = height_above_floor(&d, &[x, y, z], flight_state(), None).unwrap();
             assert!((z - h - floor).abs() < 0.85, "from {z} one falls {h} ft");
+        }
+    }
+}
+
+/// Halls of 360 to 600 ft, in which floors laid in steps of the part's length hung out through the hull: a spindle, a long pill, and one under a ridge, whose roof comes down to both sides.
+fn long_hulls() -> Vec<(&'static str, Arc<Mesh>)> {
+    let spindle: Vec<Vec2> = (0..=40).map(|i| -1.0 + f64::from(i) / 20.0).map(|u| [180.0 * u, 24.0 * (1.0 - u.abs().powf(1.6))]).collect();
+    let mut b = Build::default();
+    let at = |i: usize, k: usize| {
+        let u = -1.0 + i as f64 / 20.0;
+        let wide = 1.0 - 0.35 * u * u;
+        let [y, z] = [[-26.0, 0.0], [26.0, 0.0], [26.0, 9.0], [0.0, 30.0], [-26.0, 9.0]][k % 5];
+        [240.0 * u, y * wide, z * (1.0 - 0.1 * u * u)]
+    };
+    (0..40).for_each(|i| (0..5).for_each(|k| b.add_bent(&[at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)])));
+    b.add_outline(&(0..5).map(|k| at(40, k)).collect::<Vec<_>>()).unwrap();
+    b.add_outline(&(0..5).rev().map(|k| at(0, k)).collect::<Vec<_>>()).unwrap();
+    vec![("a spindle", turned(&spindle, 32)), ("a long pill", pill(300.0, 25.0, 36, 10)), ("a hall under a ridge", b.done().mesh("a hall").unwrap())]
+}
+
+/// Somebody whose middle is 3 ft over the floor goes level from a place, their feet on whatever floor the game finds under them, up as well as down. Where they are stopped, if they are.
+fn walks(d: &Arc<Design>, from: &Vec3, way: &Vec2, far: f64) -> Option<Vec3> {
+    let mut p = *from;
+    for _ in 0..(far / 0.05) as usize {
+        let q = add(&p, &[way[0] * 0.05, way[1] * 0.05, 0.0]);
+        if path_blocked(d, &p, &q, flight_state()).unwrap() {
+            return Some(p);
+        }
+        let up = height_above_floor(d, &q, flight_state(), None).unwrap();
+        p = add(&q, &[0.0, 0.0, if up > 0.0 { 3.0 - up } else { 0.0 }]);
+    }
+    None
+}
+
+/// Whatever the size of a part, nothing of its space is outside, and whoever walks up to a wall in it is stopped as far from the hull as was asked for.
+#[test]
+fn with_gravity_a_long_hull_keeps_people_in() {
+    let inset = 2.35;
+    for (what, m) in long_hulls() {
+        let s = filled_of(&m, inset, Some(DOWN), None).unwrap().unwrap_or_else(|why| panic!("{what}: {}", refusal(&why, "it")));
+        for x in &s.shells {
+            let near = nearest(&x.faces, &m);
+            assert!(near >= 0.0, "{what}: {} hangs out", x.key);
+        }
+        let all: Vec<(Arc<Mesh>, bool)> = split_wide(s.shells, WALKED_FACES.quiet).unwrap().into_iter().map(|s| (s.faces, true)).collect();
+        let skin = skin_of_faces(&m).unwrap();
+        let mut stood = 0;
+        for d in orders(&all).map(|l| ship(&m, &l, &[])) {
+            for x in [-150.3, -60.7, 0.4, 90.6] {
+                // The middle of somebody who stands on the hull's bottom there, where the hull is high enough for one.
+                let low = [x, 0.3, if what == "a hall under a ridge" { 3.5 } else { 0.0 }];
+                let up = height_above_floor(&d, &low, flight_state(), None).unwrap();
+                if up == 0.0 {
+                    continue;
+                }
+                stood += 1;
+                let from = add(&low, &[0.0, 0.0, 3.0 - up]);
+                for deg in (0..360).step_by(20).map(|a| (f64::from(a) + 3.0).to_radians()) {
+                    let Some(end) = walks(&d, &from, &[cos(deg), sin(deg)], 60.0) else {
+                        // Only along it does nobody come to a wall in 60 ft.
+                        assert!(sin(deg).abs() < 0.8, "{what}: not stopped from {from:?} at {deg}");
+                        continue;
+                    };
+                    assert!(is_inside_stored_faces(&m, &end) && skin_distance(&skin, &end, 9.0) > 0.6 * inset, "{what}: out at {end:?}");
+                }
+            }
+        }
+        assert!(stood >= 9, "{what}: hardly a place to stand");
+    }
+}
+
+/// Whoever comes in over the floor, out of a hallway, comes down onto the hull and along it to the floor, and is at no place far over it. From the floor nobody gets up there.
+#[test]
+fn who_comes_in_over_the_floor_comes_down_to_the_hull() {
+    let r = 40.0;
+    let m = pill(r, r, 48, 12);
+    let s = filled_of(&m, 2.35, Some(DOWN), None).unwrap().unwrap_or_else(|why| panic!("{}", refusal(&why, "it")));
+    let all: Vec<(Arc<Mesh>, bool)> = split_wide(s.shells, WALKED_FACES.quiet).unwrap().into_iter().map(|s| (s.faces, true)).collect();
+    for d in orders(&all).map(|l| ship(&m, &l, &[])) {
+        for deg in (0..360).step_by(15).map(|a| (f64::from(a) + 2.0).to_radians()) {
+            let out = |far: f64, z: f64| [far * cos(deg), far * sin(deg), z];
+            let hull = |far: f64| -(r * r - far * far).sqrt();
+            let mut last = f64::INFINITY;
+            for i in 0..=130 {
+                let far = 34.0 - f64::from(i) * 0.1;
+                let p = out(far, -10.0);
+                let feet = p[2] - height_above_floor(&d, &p, flight_state(), None).unwrap();
+                assert!(feet - hull(far) < 9.0, "{} ft over the hull {far} ft out at {deg}", feet - hull(far));
+                assert!(feet < last + 0.1, "it goes up again {far} ft out at {deg}");
+                last = feet;
+            }
+            assert!(last - hull(21.0) < 1.0, "on the floor in the end");
+            let end = walks(&d, &out(2.0, hull(2.0) + 3.0), &[cos(deg), sin(deg)], 60.0).expect("the hull is there");
+            let (far, feet) = ((end[0] * end[0] + end[1] * end[1]).sqrt(), end[2] - 3.0);
+            assert!(far > 20.0 && far < 29.0 && feet - hull(far) < 1.0, "from the floor one gets to {far} ft out and {} over the hull at {deg}", feet - hull(far));
         }
     }
 }
