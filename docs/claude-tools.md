@@ -261,6 +261,21 @@ A landing gear can have pieces that turn on hinges or slide, and a piece can rid
 
 `check` also lists the problems that Drydock finds from the record of a gear.
 
+## Tools for one option
+
+Claude often reads only the name of a tool. Thus these options also have a tool with a name of their own. The tool with the option stays.
+
+| Tool | What it does | The same as |
+|---|---|---|
+| `see_section` | Draws the ship cut at one station, with the gaps, depths and heights in feet. | `render_view` with `section` |
+| `see_join` | Draws where two parts meet, from both sides, and tells what is wrong there. | `render_view` with `join` |
+| `see_before_after` | Draws the ship before the last change and the ship now. | `render_view` with `before_after` |
+| `see_loft_sections` | Draws the profiles of a loft, with numbered points. It makes no part. | `add_section_loft` with `preview` |
+| `see_beside_reference` | Draws a reference picture and the ship beside it, at the same scale. | `read_reference` with `beside` |
+| `measure_between_parts` | Gives the gap between two parts, or how deep one is in the other. | `measure` with `apart` |
+| `unite_parts` | Joins two parts into one skin. | `cut_part` with the mode `union` |
+| `replace_loft` | Makes a loft again from new sections and keeps the part. | `add_section_loft` with `replace` |
+
 ## Other fields
 
 Some existing tools have more fields:

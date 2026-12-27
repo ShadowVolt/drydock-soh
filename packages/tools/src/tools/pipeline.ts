@@ -223,8 +223,8 @@ function shownAxisPlanes(s: Session): ReferencePlane[] {
 const fitToReferenceTool: ToolDef = {
   name: 'compare_with_reference',
   description:
-    "Scores how well the open design's outline matches reference drawings, one view at a time. The score is the overlap of the two outlines over their union, laid center on center at the size given: 1 is a perfect match. Returns an overlay for each view (gray both, red the reference only, blue the design only) and says where, and by how many feet, the ship's edges are off. Changes nothing.",
-  more: "from_planes: true uses the shown reference planes, each at its own scale. " +
+    "Scores how well the open design's outline matches reference drawings, one view at a time. The score is the overlap of the two outlines over their union, laid center on center at the size given: 1 is a perfect match. Returns an overlay for each view and says where, and by how many feet, the edges are off. Changes nothing.",
+  more: "An overlay is gray where both are, red the reference only, blue the design only. from_planes: true uses the shown reference planes, each at its own scale. " +
     "A drawing's soft edge keeps the score a little under 1. Edges off by under 1 ft, or two pixels of the drawing, are not listed. The reference is slid to where most edges agree before they are compared, unless by_place. A pale ship on white paper can read with gaps: try contrast 5. Only the outer edge is compared, so a floor and an opening inside the outline score alike: look at those with render_view's section and look: 'form'.",
   inputSchema: objectSchema(FIT_FIELDS),
   async handler(s, input): Promise<ToolResult> {
@@ -416,9 +416,9 @@ const bakeTexturesTool: ToolDef = {
   name: 'paint_atlas_sheet',
   description:
     'Paints an atlas sheet for faces and puts it in a palette slot. ' +
-    'By default the faces are first laid out as islands on one sheet at one texel density (atlas_u_v), and the sheet is then painted from the material: a flat color, procedural hull plating, or a tiling image (a PNG file or a generated texture) projected at world scale. Markings land on every island they cross. ' +
+    'The material is a flat color, procedural hull plating or a tiling image. ' +
     'No shading is baked in. Returns the sheet with a description. ',
-  more: "A call that is refused, or whose save_png cannot be written, changes nothing.",
+  more: "By default the faces are first laid out as islands on one sheet at one texel density (atlas_u_v), and the sheet is then painted from the material: a flat color, procedural hull plating, or a tiling image (a PNG file or a generated texture) projected at world scale. Markings land on every island they cross. A call that is refused, or whose save_png cannot be written, changes nothing.",
   inputSchema: withGenerate(objectSchema(BAKE_FIELDS)),
   async handler(s, input): Promise<ToolResult> {
     const f = readInput('paint_atlas_sheet', BAKE_FIELDS, input);
@@ -594,14 +594,14 @@ const memoryBreakdownTool: ToolDef = {
 const shapeNotesTool: ToolDef = {
   name: 'find_shape_faults',
   description:
-    "The shape notes on the open design: faces lit from behind (their stored normals point away from the side they show), collapsed and sliver faces, T-junctions, void shells the game's inside test misreads, and the triangle budget. " +
+    "The shape faults of the open design: faces lit from behind (their stored normals point away from the side they show), collapsed and sliver faces, T-junctions, void shells the game's inside test misreads, and the triangle budget. " +
     "They don't block Finalize but show as dark faces, seams or holes in the game. Changes nothing.",
   more: "Pieces turned inside out are in check (piece-inside-out); an open sheet that looks the wrong way is in neither, and render_view with face_orientation shows it.",
   inputSchema: objectSchema({}),
   async handler(s, input): Promise<ToolResult> {
     readInput('find_shape_faults', {}, input);
     const notes = shapeNotes(s.requireDoc('find_shape_faults').design);
-    if (!notes.length) return { text: 'No shape notes.' };
+    if (!notes.length) return { text: 'No shape faults.' };
     const lines = [`${plural(notes.length, 'shape note')}:`];
     for (const p of notes) {
       const parts = p.parts.length > 12 ? `${p.parts.slice(0, 12).join(', ')} and ${p.parts.length - 12} more` : p.parts.join(', ');

@@ -472,7 +472,7 @@ describe('hull_volume, memory_breakdown and find_shape_faults', () => {
 
   it('find_shape_faults lists the core notes, changing nothing', async () => {
     const s = await fresh();
-    expect((await reportOnly(s, 'find_shape_faults')).text).toBe('No shape notes.');
+    expect((await reportOnly(s, 'find_shape_faults')).text).toBe('No shape faults.');
     // A box wound inside out is lit from behind.
     await call(s, 'apply_edits', { edits: [addPartOfType('Hull', { faces: reverseFacing(box([0, 0, 0], [4, 4, 4])) })] });
     const notes = shapeNotes(s.requireDoc('test').design);

@@ -98,3 +98,15 @@ describe('after a step on the ship', () => {
     expect(await apply(s, box([-24, 0, 0], [-20, 10, 4]))).toContain('keep_on_both_sides');
   });
 });
+
+describe('a part deleted and made again in one script', () => {
+  it('tells of replacing, though the id is given again', async () => {
+    const spec = (w: number) => `{ axis: 'y', sections: [{ at: 0, profile: [[-${w},0],[${w},0],[${w},8],[-${w},8]] }, { at: 40, profile: [[-${w},0],[${w},0],[${w},8],[-${w},8]] }] }`;
+    const s = session();
+    s.attach(api.DesignDocument.load(api.saveDesign(api.newDesign('spacecraft', 'Hints'))), null, { companionUnreadable: false });
+    const run = async (code: string): Promise<string> => (await tools.find((t) => t.name === 'run_script')!.handler(s, { code, description: 'loft' })).text;
+    await run(`api.addSectionLoft(${spec(10)});`);
+    const id = s.doc!.design.parts[0]!.id;
+    expect(await run(`api.deletePart(${id}); api.addSectionLoft(${spec(9)});`)).toContain('replace_loft');
+  });
+});

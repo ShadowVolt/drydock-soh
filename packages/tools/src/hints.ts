@@ -101,7 +101,7 @@ const mirrored = (a: Box, b: Box): boolean =>
 const MOST_NEW = 4, MOST_PARTS = 400;
 
 /** What the step of this call, from `before` to the design now, gives rise to. */
-function afterStep(s: Session, m: Memory, name: string, input: Input, before: { design: Design; companion: Companion }): string[] {
+function afterStep(s: Session, m: Memory, name: string, before: { design: Design; companion: Companion }): string[] {
   const doc = s.doc;
   if (!doc || name === 'undo' || name === 'redo') return [];
   const now = s.pairNow(doc);
@@ -120,8 +120,8 @@ function afterStep(s: Session, m: Memory, name: string, input: Input, before: { 
   if (!replace && !mirror) return out;
   const was = new Set(before.design.parts.map((p) => p.id));
   const is = now.design.parts.map((p) => p.id);
-  // A deleted part's id is given again, so apply_edits' deletions are read from its edits too.
-  const deleted = new Set(name === 'apply_edits' ? editsOf(input).filter((e) => e.op === 'deletePart').map((e) => e.args[0]) : []);
+  // A deleted part's id is given again, so the deletions of apply_edits and of a script are read from their edits too.
+  const deleted = new Set<unknown>(s.lastEdits.filter((x) => scriptName(x.op) === 'deletePart').map((x) => (x as { args: readonly unknown[] }).args[0]));
   const added = is.filter((id) => !was.has(id) || deleted.has(id));
   if (!added.length || added.length > MOST_NEW) return out;
 
@@ -241,6 +241,7 @@ export function hinting(t: ToolDef): ToolDef {
       const name = toolName(t.name);
       const m = memoryOf(s);
       const step = s.lastChange;
+      s.lastEdits = [];
       let r: ToolResult;
       try {
         r = await t.handler(s, given);
@@ -260,7 +261,7 @@ export function hinting(t: ToolDef): ToolDef {
       const lines: string[] = [];
       try {
         lines.push(...ofCall(m, name, input, r));
-        if (s.lastChange && s.lastChange !== step) lines.push(...afterStep(s, m, name, input, s.lastChange.before));
+        if (s.lastChange && s.lastChange !== step) lines.push(...afterStep(s, m, name, s.lastChange.before));
       } catch {
         // The answer stands without them.
       }

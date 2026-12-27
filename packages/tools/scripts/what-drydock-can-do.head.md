@@ -30,7 +30,7 @@
 
 ## Rooms by hand
 
-`roomGrab` says what is under the pointer, `pullRoom` makes what a pull of it means, and `pullMeans` says so beforehand; the page's hands and Claude's `pull_room` use the same. Each case below is built from an empty ship by mouse, without a typed number, in `packages/app/test/smoke/rooms-by-hand.smoke.test.ts`: look there how it is done.
+`roomGrab` says what is under the pointer, `pullRoom` makes what a pull of it means, and `pullMeans` says so beforehand; the page's hands and Claude's `pull_room_wall` use the same. Each case below is built from an empty ship by mouse, without a typed number, in `packages/app/test/smoke/rooms-by-hand.smoke.test.ts`: look there how it is done.
 
 - **Made by pulling:** bays, hallways (joined and open where they meet something), ledges, platforms, slopes with landings, stairs, tiers, balconies; a T and a +; a spiral; a hallway twisted, bent sideways, up or down, and closed to a ring; a room bent to a cylinder walked on its inside or outside.
 - **From the shelf and the card:** a ball walked on its inside; a model walked on its outside; a room without walls, only to look into, or seen larger than it is walked; a room upside down over another with a ladder; a room let go inside another; openings to space and skylights that keep to the hull.

@@ -2,7 +2,7 @@
 
 Drydock is a beta version. This page tells you what to know before you use it for your own ships, and what makes a report helpful. Anyone can try it and send a report. You do not have to know how to write programs.
 
-To get Drydock and start it, refer to [Download](../README.md#download) and [First start](../README.md#first-start).
+To get Drydock and start it, refer to [Download](../README.md#download).
 
 ## Notes
 

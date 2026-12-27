@@ -432,7 +432,7 @@ const fitReportTool: ToolDef = {
 const CHECK_FIELDS = {
   details: { type: 'boolean', description: 'true to list every problem by itself, with its number, parts and repair, in place of the causes; so do severity, offset and limit' },
   ignored: { type: 'boolean', description: 'true to list what the user ignores, and nothing else' },
-  shape_notes: { type: 'boolean', description: 'true to add the shape notes: faces lit from behind, collapsed and sliver faces, T-junctions, void shells the inside test misreads, the triangle budget' },
+  shape_notes: { type: 'boolean', description: 'true to add the shape faults (the field keeps its old name): faces lit from behind, collapsed and sliver faces, T-junctions, void shells the inside test misreads, the triangle budget' },
   severity: { type: 'string', description: "only 'error', 'warning' or 'note' problems" },
   offset: { type: 'integer', description: 'how many listed problems to skip; 0 when left out' },
   limit: { type: 'integer', description: 'how many to list, at most 200; 40 when left out' },
@@ -543,7 +543,7 @@ const checkTool: ToolDef = {
     }
     const { at: left, said } = ignoredOf(causes);
     const counts = s.listed.problems.filter((_, i) => !left.has(i) && i < all.length);
-    lines.unshift(`Check${shape_notes ? ' with shape notes' : ''}: ${severityLine(counts)}; ${blocking} block Finalize.`, ...said);
+    lines.unshift(`Check${shape_notes ? ' with shape faults' : ''}: ${severityLine(counts)}; ${blocking} block Finalize.`, ...said);
     if (!(details ?? (severity !== undefined || asked !== undefined || offset > 0))) {
       return { text: [...lines, ...causeLines(causes, s.listed.problems, result.complete), ...shipJoinLines(open)].join('\n') };
     }

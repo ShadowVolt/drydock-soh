@@ -1295,7 +1295,7 @@ export function mirrorMatrix(m: Mat4, s: Pick<MirrorPlane, 'axis' | 'at'>): Mat4
 
 /**
  * livePlaneFor(faces, axis): the plane live symmetry takes on a part of `faces` square to `axis`, as the app's switch
- * and set_live_symmetry turn it on. A part across the ship's centerline on that axis (or whose middle is within
+ * and keep_symmetric turn it on. A part across the ship's centerline on that axis (or whose middle is within
  * SNAP_FT of it) gets 0; a part wholly to one side gets the middle of its box on the axis. The kept half is the side
  * holding more of the part's area, 'positive' on a tie.
  */
@@ -3160,7 +3160,7 @@ export function contactSheet(d: Design, views: readonly ViewName[], opts?: Omit<
  * gives the colour, { pattern: 'hullPlating', panelFt?, seed?, tone? } the procedural plating, { image, tileFt, tint? }
  * the tiling image. Refuses a name it doesn't take, a value of the wrong kind, none or more than one of colour, pattern
  * and image, and an image without tileFt, naming each field from `where` (default "atlasMaterial: spec"), so a caller
- * can name its own field ("bake_textures: material.colour must be a colour ...").
+ * can name its own field ("paint_atlas_sheet: material.colour must be a colour ...").
  */
 export function atlasMaterial(spec: AtlasMaterialSpec, where?: string): readonly number[] | AtlasMaterial | AtlasPattern {
   return ask('atlasMaterial', [spec, where]);
@@ -3697,7 +3697,7 @@ class PixelCount {
 
 /**
  * imageBudget(what): a count for a host call that reads PNGs and generates textures before handing them to the core
- * (a tool's plan_textures or bake_textures), against MAX_IMAGE_PIXELS, the same budget the core's own image calls keep.
+ * (a tool's plan_textures or paint_atlas_sheet), against MAX_IMAGE_PIXELS, the same budget the core's own image calls keep.
  * Count everything first (png, reserve), then draw: a call that asks for too much is refused, naming `what`, before
  * anything is drawn. A texture drawn larger than its options suggested is refused once drawn, so at most one gets past.
  */

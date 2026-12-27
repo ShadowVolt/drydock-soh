@@ -263,9 +263,9 @@ const bottomCenter = (p: PropListing): Vec3 => [(p.bounds.min[0]! + p.bounds.max
 const placePropTool: ToolDef = {
   name: 'place_prop',
   description:
-    "Places a prop from a prop library, its box's bottom center on `at` (the 3D cursor when left out). Linked (the default), the placed parts follow the library: reload_library brings later changes in and keeps the design's own paint and shape. linked: false makes plain parts. Not for a prop library design. " +
+    "Places a prop from a prop library, its box's bottom center on `at` (the 3D cursor when left out). Linked (the default), the placed parts follow the library; linked: false makes plain parts. Not for a prop library design. " +
     `${FURNITURE_NAME} (library "${FURNITURE}") is always there; its pieces are plain parts, not linked.`,
-  more: "Its room parts join the room it stands in unless room_group says otherwise; a door prop brings its doorway and walk path and joins the rooms on its two sides. Its pictures go onto shared palette sheets, none twice, and the reply gives the slots in use. " +
+  more: "For linked parts, reload_library brings later changes of the library in and keeps the design's own paint and shape. Its room parts join the room it stands in unless room_group says otherwise; a door prop brings its doorway and walk path and joins the rooms on its two sides. Its pictures go onto shared palette sheets, none twice, and the reply gives the slots in use. " +
     "The room is the one holding the prop's middle (in a doorway, the room on the side of the door the middle stands on). A door prop places a whole door with its doorway void, lining and walk path, and takes room_group for its front side and back_group for its back, by default the rooms found on each side. A side with no room keeps the library's groups, with a note. A door's walk path isn't joined to the rooms' paths: generate_walk_paths joins it.",
   inputSchema: objectSchema(PLACE_FIELDS),
   async handler(s, input): Promise<ToolResult> {

@@ -120,7 +120,7 @@ describe('the edit tools', () => {
     }
     const needBytes = tools.filter((t) => bytesOnly(t.inputSchema as unknown as S)).map((t) => t.name);
     expect(needBytes).toEqual(['add_raw_part']);
-    expect(find(tools, 'add_raw_part').description).toMatch(/with only JSON, use addPartOfType or duplicatePart/);
+    expect(find(tools, 'add_raw_part').description).toMatch(/with only JSON, use add_part_of_type or duplicate_part/);
   });
 
   it('find_hinge_line gives a slanted direction finely enough to be given back', async () => {

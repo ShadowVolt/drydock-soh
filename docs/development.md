@@ -72,7 +72,7 @@ openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey key.der -in SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-The app gets the list and its signature from the address in `RELEASES`, and examines them with the key in `UPDATE_KEY`. Both are in `packages/app/src/main/update.ts`. While `RELEASES` is empty, the app asks nothing. For what the user sees, refer to [Privacy](../README.md#privacy).
+The app gets the list and its signature from the address in `RELEASES`, and examines them with the key in `UPDATE_KEY`. Both are in `packages/app/src/main/update.ts`. While `RELEASES` is empty, the app asks nothing. For what the user sees, refer to [Privacy](../README.md#download).
 
 ## Claude from a checkout
 

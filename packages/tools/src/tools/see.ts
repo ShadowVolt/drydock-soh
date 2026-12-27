@@ -143,10 +143,11 @@ const renderView: ToolDef = {
   name: 'render_view',
   description:
     'Draws the open design, textured and lit as the game\'s Preview unless look says otherwise. ' +
-    'Returns the picture and a description in words: the view, the parts that show by type, the reference pictures drawn and the parts they cover, the overlays, and the problem markers with their ids. cutaway looks inside; cut_height cuts at a height: 5 ft over a floor, from above, shows its rooms as a plan. models, alert, ship_state and damage show the ship as in play (not with look \'edit\' or \'form\'). ' +
-    'section gives gaps and depths in feet. ' +
-    "Give camera to look from a point of your own, or view: 'window' to see what the user sees in their design tab. Every part is drawn, hidden ones too, unless as_user is true, which also follows the user's local view and, with view: 'window', their tab's display mode and cuts.",
+    'Returns the picture and a description of it in words. cutaway and cut_height look inside. ' +
+    "Give camera to look from a point of your own, or view: 'window' to see what the user sees in their design tab. Every part is drawn, hidden ones too, unless as_user is true.",
   more:
+    "The description gives the view, the parts that show by type, the reference pictures drawn and the parts they cover, the overlays, and the problem markers with their ids. cut_height 5 ft over a floor, from above, shows its rooms as a plan. models, alert, ship_state and damage show the ship as in play (not with look 'edit' or 'form'). " +
+    "as_user also follows the user's local view and, with view: 'window', their tab's display mode and cuts.\n" +
     "section says in words which parts it cuts, the gaps between them, how deep one lies in another and how far one stands above another, and draws each part in a color of its own, overlaps hatched. { x } is seen from starboard with y right and z up, { y } from astern with x right, { z } from above with y up: the numbers are the ship's own. " +
     'join finds the place by itself when at is left out; the text says what is wrong there, if anything. Look at every join before you call a form done: an outline that fits says nothing of what happens inside it.\n' +
     "look: 'form' takes no part in how the ship looks in the game. color_parts and only work in every look. camera_name is kept for this session, not in the ship's file. before_after is of the last step, undone or done.",

@@ -65,13 +65,13 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `resizeStack(texture, size)` | * every layer resampled once to a new size, 1 to 2048 px a side, in any shape. |
 | `commitTexture(texture, opts)` | * a texture's layers drawn to its sheet as the game will show it: |
 | `stripUV(faces, strip, opts)` | * lays the faces along one strip of a repeating texture, U running on across their shared edges. |
-| `makeDoorFromPart(id, opts)` | turns part `id` (a Mesh, say) into a door whose Closed state is its faces, as the game's Make Door does. |
+| `makeDoorFromPart(id, opts)` | * turns part `id` (a Mesh, say) into a door whose Closed state is its faces, as the game's Make Door does. |
 | `addDoor(faces, opts)` | * adds a door whose Closed state is `faces` and whose Open state is empty. |
 | `addLandingGear(faces, opts)` | * adds landing gear whose Extended state is `faces`, stored Extended, with an empty Retracted state. |
 | `addScreenPlate(screen, opts)` | * adds screenPlate(screen, opts) as a Mesh part in `group`. |
 | `addRoom(spec, opts)` | * adds a room, with inner faces only and its room void set in from them: a box { box: [min, max] }, or { footprint, floor, ceiling } with a polygon of [x, y] corners and the ceiling a height or a sloped plane { z, slopeX, slopeY }. … |
 | `addBarrierBox(min, max, opts)` | * adds an invisible Barrier part filling the box min..max, in `opts.group` when given. |
-| `generateRoomVoid(roomId)` | rebuilds room `roomId`'s room void from its walls, floor and ceiling. |
+| `generateRoomVoid(roomId)` | * rebuilds room `roomId`'s room void from its walls, floor and ceiling. |
 | `editRoom(roomId, spec)` | * reshapes room `roomId` to `spec` (as addRoom takes it) and regenerates its room voids in the same undo step. |
 | `addLift(spec, opts)` | * adds a lift: its Car and RoomVoid state meshes (LIFT_STATES) are `spec.car` and `spec.roomVoid`, given in the lift's own frame (where they stand at offset (0, 0, 0)), and each of `spec.stops` is a stop, { name, offset } or { … |
 | `setLiftStops(liftId, stops)` | * replaces lift `liftId`'s stops with `stops`, as addLift takes them; they read back in name order. |
@@ -1331,6 +1331,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `propFingerprints(lib)` | each prop of library `lib` (prop key to text) fingerprinted as propStatus compares it, so a page can tell which props changed since it last read the library: a rename, a prop moved whole or a slot no member uses leaves a … |
 | `cachePart(p)` | `part` as a cached prop member: base64 of a one-part design saved under a fixed blank header. |
 | `renameLibraryPathsIn(c, renamed)` | the companion with each library ref whose path `renamed` names (old relative path to new) under its new path; the same companion when none is. |
+| `partsNamed(d, name, c)` | the ids of the parts whose display name (setPartName) is `name`, upper and lower case alike, in ascending order; none when no part has it. |
 | `partName(c, id)` | part `id`'s display name (setPartName), or null when it has none. |
 | `hiddenFaceIndices(p, c)` | the indices of the part's faces hidden in edit mode (hideFaces), ascending: each face whose corners all match a hidden face's within FUZZ (through a PointLookup). |
 | `facesOfElements(p, e)` | the indices of the part's faces that `elements` reach, ascending, as Blender's edit-mode Hide takes them: points give every face using one, edges every face using one, faces themselves (any face selector), each with the tri face … |
@@ -1636,6 +1637,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | contacts.rs | Where two closed solids meet, the first part of the solid cut (build/hull/contacts.ts). |
 | correct_uv.rs | Correct UVs for a move of some points (moveElements with uv: |
 | cut_opens.rs | Whether a cut opens a side of the part it probably wasn't meant to: a recess wider than the side it is cut in where a corner of that side is trimmed off, or so deep that its floor comes out at the back. |
+| cut_told.rs | What a cut did, in a sentence: that it goes through, or how deep it stops and how much is left behind it. |
 | decimate.rs | Decimation: fewer triangles for nearly the same shape, by half-edge collapse. |
 | deform.rs | Deformers for a whole part over a range along an axis: taper, twist and bend. |
 | delete.rs | Faces of a mesh taken out by points, edges or faces (build/hull/delete.ts). |
@@ -1659,6 +1661,8 @@ The core has these 36 and the app's own code never names them. Those marked with
 | knife.rs | The knife: lines cut into the faces of a part, as seen from where the user looks (DETAIL.md, "Knife"). |
 | live_plane.rs | Where live symmetry puts a part's plane when it is turned on, and which half it keeps (build/hull/live-plane.ts). |
 | loft.rs | The section loft (build/hull/loft.ts): a closed solid through 2D sections placed along a world axis, on given frames, or along a path on twist-free mitred frames, capped at either end or both, with simple UVs that run round each section and along the loft. |
+| loft_jumps.rs | What a loft tells of a point that jumps: one that moves far sideways between two sections close together, which leaves a spike or a fold in the skin. |
+| loft_round.rs | A loft's end rounded by a radius: the sections that make the rounding, put in before the loft is made, so that all that follows (the loft, the drawing it keeps, its cuts) sees plain sections. |
 | loop_cut.rs | Loops cut round a ring of four-sided faces (build/hull/loop-cut.ts), and the ring's walk, which the face loop of the selection takes too. |
 | merge.rs | Points of a mesh merged: those named, or every two closer than a distance (build/hull/merge.ts). |
 | merge_flat.rs | The flat-face merge (build/hull/merge-flat.ts): faces joined edge to edge that lie in one plane, look the same and share one texture map are a region; the points inside it that only it uses are dropped, and it is triangulated again from what is left. |
@@ -1687,6 +1691,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | symmetry.rs | Symmetry: a part rebuilt from one half, or the mirror image of a part as a twin. |
 | thin.rs | Which thin triangles are at fault. |
 | to_form.rs | Converts an Added primitive (`BodyDrawing.primitive`) or a compatible single-loop mesh/Body into an editable sectioned `FormDrawing`. |
+| twisted.rs | A twisted face between two edges in space, as a solid: the shape 'twisted', to build with and to cut with. |
 | welded_view.rs | A mesh as the hull tools and the page's edit mode take it apart (build/hull/welded-view.ts), kept with the mesh, so a row of questions about one mesh welds it once. |
 
 ### build/body

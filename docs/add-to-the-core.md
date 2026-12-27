@@ -181,4 +181,4 @@ From the root of the repository:
 3. Build [a quick module](core.md#quick-module) and set `SOH_CORE_WASM`.
 4. Run your TypeScript test. Then try the change in the app with `npm run app`.
 
-**Limits of the harness.** The harness does not test new work. It compares the core with the core of the last release, which does not have your edit, question or check. Thus your own tests are the only proof of it. But if you change an edit that was in the last release, the harness finds the difference. If the difference is intended, add it to the list of changes ([Testing](testing.md#harness)).
+**Limits of the harness.** The harness does not test new work. It compares the core with the core of the last release, which does not have your edit, question or check. Thus your own tests are the only proof of it. But if you change an edit that was in the last release, the harness finds the difference.

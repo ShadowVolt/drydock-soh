@@ -307,6 +307,8 @@ export class Session {
   readonly cameras = new Map<string, CustomView | ViewName>();
   /** The ship before the last step that changed it, for render_view's before_after; null since another design was opened. */
   lastChange: { readonly before: Pair; readonly what: string; readonly changed: readonly number[] } | null = null;
+  /** The edits of the running call's step, as given: what says that a part was deleted, whose id may be given again. */
+  lastEdits: readonly Edit[] = [];
   /** The offers for room on the palette that the running call was given (make-room.ts). */
   makeRoom: readonly string[] = [];
 
@@ -766,6 +768,7 @@ export class Session {
       throw withOffers(e, before, companion as never, edits);
     }
     const { change, symmetric } = made;
+    this.lastEdits = edits;
     return this.said(label, { design: before, companion }, change, [symmetric]);
   }
 
@@ -778,6 +781,7 @@ export class Session {
     const before = doc.design;
     const was = this.pairNow(doc);
     this.baselineAt(before);
+    this.lastEdits = steps.flatMap((x) => x.given);
     return this.said(label, was, questions.applySteps(doc, label, steps), steps);
   }
 

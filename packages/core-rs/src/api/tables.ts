@@ -114,7 +114,7 @@ const FACE_FORMS: readonly ParamSchema[] = [
  */
 export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
   addPart: {
-    summary: 'Adds a whole part under a free id. Its fields are bytes; with only JSON, use addPartOfType or duplicatePart.',
+    summary: 'Adds a whole part under a free id. Its fields are bytes; with only JSON, use add_part_of_type or duplicate_part.',
     params: {
       part: {
         type: 'object',
