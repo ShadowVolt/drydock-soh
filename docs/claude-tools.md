@@ -353,6 +353,8 @@ Lengths are in feet. `tool_help` with the name of a tool gives all its inputs wi
 
 **Outside openings.** In `join_rooms` and `set_room_joint`, `outer` gives the shape of an opening or a window at the hull. If you change the shape of the hull, Drydock makes the hole and the shaft again.
 
+**Open bays.** `join_rooms` with `to: "outside"` and `by: "opening"` opens a room to space, in a floor, a ceiling or a wall. `shape` gives the outline, and `hold: true` keeps people from going over the rim.
+
 **Dry run.** `move_rooms`, `pull_room_wall` and `fit_walked_space` take `try: true`. They then tell what would occur, and change nothing. `try_ship_in_room` never changes the design.
 
 **Required settings.** `add_room` must have the walls (plain or none) and the light. If you did not say them, Claude must ask you. With `own_pictures: false`, the plain floor and ceiling show the texture of the walls and use no slots of their own (also in `add_corridor` and `set_room`). With `flat_color: true`, the plain walls, floor and ceiling have one flat color and no texture. The plain ceiling of a new room glows, because the game's room light does not reach a ceiling. `set_room` with `ceiling_glow` changes this, also in an older room. Give the shape in one way: a size, an outline with a height, parts that are there, or a place inside the ship.
