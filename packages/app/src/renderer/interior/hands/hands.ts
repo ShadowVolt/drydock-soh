@@ -29,6 +29,7 @@ import { PointerLine, bindPointerLine, lineFor, pointerHint, showPointerHint, un
 import { Marks, isOf, type Mark } from './marks';
 import { portalAt, type PortalHit } from './portal-hit';
 import { anchorsOf, ceilingUnder, placeOf, recordOf, refsOf, turnsOver } from './rooms-place';
+import { hullHas } from './rooms-session';
 import { again, alone, under, type Under } from './under';
 import { linedUp, type WallMarks } from './wall-line';
 import { gone, overFloor, still, typedTo, wayOf, type Pulled, type Way } from './ways';
@@ -317,7 +318,7 @@ export class Hands implements GripSource, InteriorDrawing {
   private pulled(grab: api.Grab, at: api.Vec3, ring: boolean, from: Px): ActiveDrag | null {
     const { d } = this;
     const room = roomOfGrab(grab);
-    if (grab.held === 'floor' && recordOf(d, room)?.seen.kind === 'hull') return this.stays();
+    if (grab.held === 'floor' && hullHas(d, room)) return this.stays();
     const snapper = this.snapper(at, [grab.room]);
     const own = wayOf(d, { grab, at, ring }, grab.held === 'floor' ? [placeOf(d, [room])?.at ?? at, ...anchorsOf(d, room)] : [], from, snapper);
     const way = own && grab.held === 'floor' ? this.ontoCeilings(own, [room], at, snapper) : own;
@@ -361,7 +362,7 @@ export class Hands implements GripSource, InteriorDrawing {
   private moved(rooms: readonly RoomId[], at: api.Vec3, from: Px): ActiveDrag | null {
     const { d } = this;
     const place = placeOf(d, rooms);
-    if (rooms.some((r) => recordOf(d, r)?.seen.kind === 'hull')) return this.stays();
+    if (rooms.some((r) => hullHas(d, r))) return this.stays();
     const refs = refsOf(rooms);
     const snapper = this.snapper(at, refs);
     const own = place && overFloor(d, at, place.up, [place.at, ...rooms.flatMap((r) => anchorsOf(d, r))], from, snapper);
