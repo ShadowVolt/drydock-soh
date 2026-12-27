@@ -7,12 +7,10 @@ use crate::geometry::joins::solid::Solid;
 use crate::geometry::section::apart::apart;
 use crate::geometry::section::relate::{relate, Relation, RelationKind};
 use crate::geometry::section::slice::{slice, sliced, SectionPart, SectionPlane};
-use crate::geometry::voids::open_edges;
-use crate::geometry::walls::skin_of_faces;
 use crate::js::jsmath::{cos, sin};
 use crate::mesh::{Mesh, MeshBuilder};
 use crate::rev::Rev;
-use crate::vec3::{area_twice, box_of, dot, Vec2, Vec3};
+use crate::vec3::{area_twice, dot, Vec2, Vec3};
 use std::sync::Arc;
 
 fn mesh(tris: &[[Vec3; 3]]) -> Arc<Mesh> {
@@ -36,9 +34,7 @@ pub(crate) fn joined(parts: &[(&Arc<Mesh>, bool)]) -> Arc<Mesh> {
 }
 
 pub(crate) fn solid_of(id: u16, mesh: Arc<Mesh>) -> Solid {
-    let skin = skin_of_faces(&mesh).unwrap();
-    let box_ = box_of(mesh.shape.pos.view().iter()).unwrap();
-    Solid { part: PartId(id), rev: Rev::mint(), skin, box_, closed: open_edges(&mesh).is_empty(), mesh }
+    Solid::of_mesh(PartId(id), Rev::mint(), mesh).unwrap()
 }
 
 pub(crate) fn solid(id: u16, min: Vec3, max: Vec3) -> Solid {

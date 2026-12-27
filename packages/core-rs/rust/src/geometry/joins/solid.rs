@@ -85,12 +85,18 @@ fn shown_mesh(p: &Part) -> Option<&Arc<Mesh>> {
 
 /// None for a part with no faces, or with a corner that is nowhere.
 fn solid_of(p: &Part) -> Option<Solid> {
-    let mesh = in_ship(p, shown_mesh(p)?);
-    let facts = facts_of(&mesh);
-    let skin = skin_of_faces(&mesh).filter(|_| facts.finite)?;
-    let at = |k: usize| skin.node.get(k).copied();
-    let box_ = Bounds { min: [at(0)?, at(1)?, at(2)?], max: [at(3)?, at(4)?, at(5)?] };
-    Some(Solid { part: p.id, rev: p.rev, mesh, skin, box_, closed: facts.closed, out: facts.out })
+    Solid::of_mesh(p.id, p.rev, in_ship(p, shown_mesh(p)?))
+}
+
+impl Solid {
+    /// Faces that are in the ship's coordinates already.
+    pub(crate) fn of_mesh(part: PartId, rev: Rev, mesh: Arc<Mesh>) -> Option<Solid> {
+        let facts = facts_of(&mesh);
+        let skin = skin_of_faces(&mesh).filter(|_| facts.finite)?;
+        let at = |k: usize| skin.node.get(k).copied();
+        let box_ = Bounds { min: [at(0)?, at(1)?, at(2)?], max: [at(3)?, at(4)?, at(5)?] };
+        Some(Solid { part, rev, mesh, skin, box_, closed: facts.closed, out: facts.out })
+    }
 }
 
 /// The solids of a ship, in file order; those with no faces are left out.
