@@ -67,7 +67,7 @@ const EDIT_MORE: Readonly<Partial<Record<EditOp, string>>> = Object.freeze({
   wrapHull:
     'Wrap all rooms in an editable Hull form: { "opts": { "paddingFt": 0.75, "sections": 7, "name": "Main Hull" } }.',
   setCutter:
-    'Inspect steps with list_cuts first. Pass shape: null to remove a cut, or a BodyShape to replace and re-cut.',
+    'list_cuts gives the steps. shape: null takes that cut out of a loft, form or body; the others stay. A BodyShape cuts with that instead: in a script, api.setCutter(1, 3, api.shapeBody(\'box\', [min, max])).',
   setPrimitive:
     'Update a parametric primitive in place while keeping its pose and cuts: { "part": 4, "primitive": { "kind": "cylinder", "radiusFt": 2.5, "heightFt": 6, "sides": 16, "axis": "z" } }. Omit sides for smooth round curves.',
   convertToForm:

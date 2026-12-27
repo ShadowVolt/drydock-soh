@@ -557,10 +557,10 @@ fn a_loft_across_an_axis_keeps_its_sections_and_replace_goes_the_same_way() {
     let now = sent(&linked, vec![loft(8.0, 30.0, Some(id))]).unwrap_or_else(|e| panic!("{}", e.message)).state;
     assert!(is_mirror_of(&mesh(&now, id), &mesh(&now, port)) && state(&now, port) == Some(FormState::Drawn));
     assert_eq!(form(&now, id).sections.iter().map(|s| (s.id.to_string(), s.at)).collect::<Vec<_>>(), [("s1".to_owned(), 0.0), ("s2".to_owned(), 30.0)]);
-    // On a part that wasn't drawn it is what it was.
+    // A part that wasn't drawn keeps them from then on.
     let (none, plain) = with_faces(&s, &[vec![[0.0, 0.0, 30.0], [1.0, 0.0, 30.0], [1.0, 1.0, 30.0]]]);
     let replaced = sent(&none, vec![loft(8.0, 30.0, Some(plain))]).unwrap_or_else(|e| panic!("{}", e.message)).state;
-    assert_eq!(state(&replaced, plain), None);
+    assert_eq!(state(&replaced, plain), Some(FormState::Drawn));
 }
 
 /// Edits as a caller with JSON has them, the form's number in place of ID.

@@ -5085,7 +5085,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
             type: 'integer',
             minimum: 0,
             maximum: 65535,
-            description: 'a Hull or Mesh part whose faces the loft takes, in place of a new part; it keeps its id, type and group',
+            description: 'a Hull or Mesh part whose faces the loft takes, in place of a new part; it keeps its id, type, group and cuts',
           },
           flatColor: {
             type: 'boolean',

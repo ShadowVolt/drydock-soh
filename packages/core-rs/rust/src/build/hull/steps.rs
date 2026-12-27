@@ -341,6 +341,50 @@ fn outline_of(m: &Mesh, f: u32) -> Option<Vec<Vec3>> {
     (0..ring.len()).all(|k| dot(&turn(k), &n) > 0.0).then_some(ring)
 }
 
+// ------------------------------------------------------------------ the solid of a cut
+
+/// What a form's step was cut with, in the ship. `frame`: the form's. None for a step that isn't a cut.
+pub(crate) fn cutter_in_ship(step: &FormStep, frame: &Mat4) -> Result<Option<Arc<Mesh>>, SohError> {
+    let (op, args) = unwrapped_op(&step.op, &step.args);
+    if op != CUT || args.len() < 3 {
+        return Ok(None);
+    }
+    cutter_faces(&solid_moved(&args[1], frame), &mut Budget::default())
+}
+
+/// The step cut with `solid` instead, which is in the ship. None for a step that isn't a cut.
+pub(super) fn with_cutter(step: &FormStep, frame: &Mat4, solid: &Mesh) -> Result<Option<FormStep>, SohError> {
+    let (op, args) = unwrapped_op(&step.op, &step.args);
+    if op != CUT || args.len() < 3 {
+        return Ok(None);
+    }
+    let mut own = args.to_vec();
+    own[1] = solid_moved(&solid_value(solid), &invert_affine(frame)?);
+    let args = if step.op == MIRRORED { vec![step.args[0].clone(), Value::List(vec![edit_of(op, own)])] } else { own };
+    Ok(Some(FormStep { args, ..step.clone() }))
+}
+
+/// The number of the cut that part `part` keeps and that has taken away all that `cutter` could: its own cutter holds this one's box. As cuts_of counts them.
+pub(super) fn cut_already(c: &Companion, part: PartId, cutter: &Mesh) -> Option<u32> {
+    const OFF_FT: f64 = 0.05;
+    let own = box_of(cutter.shape.pos.view().iter())?;
+    let takes = |op: &str, args: &[Value]| op == CUT && ![CutOptionsMode::Union, CutOptionsMode::Intersect].iter().any(|m| m.name() == name_of(args.get(2).and_then(|o| field(o, "mode"))));
+    let holds = |m: &Mesh| box_of(m.shape.pos.view().iter()).is_some_and(|b| (0..3).all(|k| b.min[k] <= own.min[k] + OFF_FT && b.max[k] >= own.max[k] - OFF_FT));
+    match drawing_of(c, part)?.here() {
+        Drawing::Form(f) => f.steps.iter().enumerate().rev().find_map(|(i, s)| {
+            let (op, args) = unwrapped_op(&s.op, &s.args);
+            let solid = cutter_in_ship(s, &f.frame).ok()??;
+            (takes(op, args) && holds(&solid)).then_some(i as u32 + 1)
+        }),
+        Drawing::Body(b) => b.steps.iter().rev().find_map(|s| {
+            let op = unwrapped(s).0;
+            let args = whole_args(s).ok()?;
+            let solid = cutter_faces(&solid_moved(args.get(1)?, &b.frame), &mut Budget::default()).ok()??;
+            (takes(op, &args) && holds(&solid)).then_some(s.id)
+        }),
+    }
+}
+
 // ------------------------------------------------------------------ steps moved
 
 /// Mean linear scale of a 4x4 affine matrix's upper-left 3x3 columns (1.0 when orthonormal).

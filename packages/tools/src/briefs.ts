@@ -244,7 +244,7 @@ const FIELDS: Readonly<Record<string, Texts>> = {
   },
   'through points': { through: '', points: 'how many sections' },
   perPoint: { perPoint: 'one per path point' },
-  'type group replace flatColor clearCuts': { type: "'Hull' (the default) or 'Mesh'", replace: 'a Hull or Mesh part that takes the faces and keeps its id', flatColor: 'one flat color, no texture', clearCuts: 'with replace on a form, clear recorded cuts' },
+  'type group replace flatColor clearCuts': { type: "'Hull' (the default) or 'Mesh'", replace: 'a Hull or Mesh part that takes the faces and keeps its id and cuts', flatColor: 'one flat color, no texture', clearCuts: 'with replace, drops its cuts' },
   'host plates opts': { plates: '1 to 500' },
   'outline frame lift sink kind chamferDeg chamfer': {
     frame: 'the outline goes onto the host along -(u × v)', lift: 'feet above the skin', sink: 'feet its base goes below it; lift by default',

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Surface sampling and cut inspection tools.
-import { cutsOf, sampleSurface, type SurfaceHit, type SurfaceRay, type Vec3 } from '@drydock-soh/core/api';
+import { cutsOf, drawingOf, sampleSurface, type SurfaceHit, type SurfaceRay, type Vec3 } from '@drydock-soh/core/api';
 import { questions } from '../questions';
 import type { Session } from '../session';
 import { objectSchema, readInput, ToolRefused, type ToolDef, type ToolResult } from '../tool';
@@ -219,18 +219,21 @@ const LIST_CUTS_FIELDS = {
 const listCutsTool: ToolDef = {
   name: 'list_cuts',
   description:
-    'Lists recorded cuts, slices and plates on a form or body with step ids (for set_cutter), ops, modes and fit. Changes nothing.',
-  more: 'Pass a step id with shape: null to set_cutter to remove that cut, or pass a new BodyShape to edit it. In a script: api.cutsOf(design, companion, part).',
+    'Lists the cuts, slices and plates a loft, form or body keeps, by step, to take out or change one with set_cutter. Changes nothing.',
+  more: 'set_cutter with a step and shape: null takes that cut out, with no new loft; with a BodyShape it cuts with that instead. In a script: api.cutsOf(design, null, part) and api.setCutter(part, step, api.shapeBody(\'box\', [min, max])).',
   inputSchema: objectSchema(LIST_CUTS_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const { part } = readInput('list_cuts', LIST_CUTS_FIELDS, input);
     const doc = s.requireDoc('list_cuts');
     if (!questions.part(doc.design, part)) throw new ToolRefused(`list_cuts: the design has no part ${part}; list_parts shows the ids`);
     const rows = cutsOf(doc.design, doc.companion as never, part);
-    if (!rows.length) return { text: `Part ${part} has no recorded cuts.` };
+    if (!rows.length) {
+      const kept = drawingOf(doc.companion as never, part) !== null;
+      return { text: kept ? `Part ${part} has no recorded cuts.` : `Part ${part} keeps no record of cuts, so none can be taken out. Lofts along an axis or on frames, forms and bodies keep them; lofts along a path and other parts don't.` };
+    }
     const lines = [
       `Recorded cuts on part ${part} (${rows.length}):`,
-      ...rows.map((r) => `- step ${r.step}: ${r.op}${r.mode ? ` (${r.mode})` : ''}, ${r.open ? 'editable cutter' : 'no stored cutter'}, ${r.fits ? 'fits' : 'misses part'}`),
+      ...rows.map((r) => `- step ${r.step}: ${r.op}${r.mode ? ` (${r.mode})` : ''}, ${r.open ? 'can be changed or taken out' : 'can only be taken out'}, ${r.fits ? 'fits' : 'misses part'}`),
     ];
     return { text: lines.join('\n') };
   },

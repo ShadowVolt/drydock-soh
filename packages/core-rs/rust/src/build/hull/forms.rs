@@ -16,7 +16,7 @@
 use super::both_sides::{copy_across, done_of, edit, id_value, made_of, put_on_both_sides, taken_off_one_side, SetBothSides};
 use super::edits::{check_grown, editable_part, made, replaced_moving, HullPartOptions, HullPartOptionsType};
 use super::form_ways::{in_old_looks, Looks, Ways};
-use super::frames::{axis_frames, on_frame};
+use super::frames::{axis_frames, normalize_frames, on_frame, Frame};
 use super::elements::topology;
 use super::faces::is_inner;
 use super::kernel::{signed_volume, TriGrid, NO_GROUP};
@@ -24,7 +24,7 @@ use super::welded_view::welded_view;
 use super::loft::{section_loft, LoftCaps, LoftCommonMatch, LoftForm, SectionLoftSpec};
 use super::profiles::{match_counts, profile_of, ProfileSpec};
 use super::rings::{build, build_like, clear_build, form_mesh, Built, FaceOf, Skin};
-use super::steps::{play_again, Played};
+use super::steps::{play_again, with_cutter, Played};
 use super::symmetry::{checked, is_mirrored, plane_text, SymmetrySpec};
 use crate::build::body::lies::one_surface;
 use crate::build::body::make::{body_state, carries, redrawn};
@@ -32,7 +32,7 @@ use crate::build::fresh_look::{all_plain, is_plain, on_hull_material, HULL_SLOT}
 use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
 use crate::build::shapes::Shading;
 use crate::build::tiles_kept::{tiles_kept, Went};
-use crate::companion::drawings::{drawing_of, newer_has_it, section_axes, with_drawing, write_drawing, Drawing, FormDrawing, FormEnds, FormHole, FormSection, FormStep, HoleMode, IMAGE};
+use crate::companion::drawings::{drawing_of, drawing_problem, newer_has_it, section_axes, with_drawing, write_drawing, Drawing, FormDrawing, FormEnds, FormHole, FormSection, FormStep, HoleMode, IMAGE};
 use crate::companion::outline::FROM_MIDDLE;
 use crate::companion::drop::unlink_parts;
 use crate::companion::links::group_key_of;
@@ -53,9 +53,9 @@ use crate::model::change::{ChangeEvent, NoteWarning};
 use crate::model::commands::{add_part, replace_geometry, ReplaceGeometryOpts};
 use crate::model::edit::{Cx, Made, Op, State};
 use crate::model::hull_motion::HullMotion;
-use crate::model::mat4::{identity, invert_affine, multiply};
+use crate::model::mat4::{identity, invert_affine, multiply, Mat4};
 use crate::planned::Makers;
-use crate::vec3::{distance, distance2_to_segment, lerp, Moved, Vec3};
+use crate::vec3::{cross, distance, distance2_to_segment, dot, lerp, scale, sub, unit_recip, Moved, Vec3};
 use crate::wire::Value;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
@@ -216,7 +216,7 @@ impl Op for SetForm {
         let changed = by_hand || to != old;
         let copy = copy_across(before.companion(), part);
         let Some(on) = self.opts.both_sides.filter(|on| *on != copy.is_some()) else {
-            return if changed { remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, notes: vec![] }) } else { Ok(Made::unchanged(before)) };
+            return if changed { remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, all_fit: false, notes: vec![] }) } else { Ok(Made::unchanged(before)) };
         };
         // Its own edits, one after the other, each with all that follows it.
         if on && has_holes(before, part) {
@@ -245,7 +245,7 @@ impl Op for Redraw {
         if form_state(before.design(), before.companion(), part)? == Some(FormState::Drawn) {
             return Ok(Made::unchanged(before));
         }
-        remade(before, part, Change { to: old.clone(), old, by_hand: true, flat: None, flat_color: None, note_replayed: false, notes: vec![] })
+        remade(before, part, Change { to: old.clone(), old, by_hand: true, flat: None, flat_color: None, note_replayed: false, all_fit: false, notes: vec![] })
     }
 }
 
@@ -266,7 +266,18 @@ pub(crate) fn remove_form_step<'a>(before: &'a State, part: PartId, old: FormDra
     let mut to = old.clone();
     to.steps.remove(idx);
     let by_hand = form_state(before.design(), before.companion(), part)? == Some(FormState::ByHand);
-    remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, notes: vec![format!("part {part}: the cut is taken out")] })
+    remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, all_fit: false, notes: vec![format!("part {part}: the cut is taken out")] })
+}
+
+/// Cuts a form's step `step` with `solid` instead, which is in the ship.
+pub(crate) fn change_form_step<'a>(before: &'a State, part: PartId, old: FormDrawing, step: u32, solid: &Mesh) -> Result<Made<'a>, SohError> {
+    let no = |why: String| Err(SohError::new(why));
+    let Some(idx) = step.checked_sub(1).map(|i| i as usize).filter(|&i| i < old.steps.len()) else { return no(format!("it keeps no cut with the number {step}")) };
+    let Some(changed) = with_cutter(&old.steps[idx], &old.frame, solid)? else { return no(format!("number {step} is a slice, a shell or plates, which can only be taken out")) };
+    let mut to = old.clone();
+    to.steps[idx] = changed;
+    let by_hand = form_state(before.design(), before.companion(), part)? == Some(FormState::ByHand);
+    remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, all_fit: true, notes: vec![] })
 }
 
 // ------------------------------------------------------------------ made again in place
@@ -283,6 +294,8 @@ struct Change {
     flat_color: Option<bool>,
     /// Whether to emit a note reporting how many saved steps were replayed.
     note_replayed: bool,
+    /// Whether a step that doesn't fit any more refuses the change, in place of being left out.
+    all_fit: bool,
     notes: Vec<String>,
 }
 
@@ -361,6 +374,9 @@ fn remade<'a>(before: &'a State, part: PartId, x: Change) -> Result<Made<'a>, So
         // By the drawn corners, all of them: some may have been cut away.
         let drawn = ways.moves(&[&was.mesh.faces]);
         let played = played(State::new(design, s.companion().clone()), part, whole, &drawn, [&x.old, &x.to])?;
+        if x.all_fit && !played.notes.is_empty() {
+            return Err(SohError::new(played.notes.join(" ")));
+        }
         motions.extend(played.motions);
         let mut told = left_out(told, part, played.notes);
         if x.note_replayed && !played.steps.is_empty() {
@@ -671,8 +687,8 @@ pub(crate) fn end_link_for_hole(w: &mut Work, part: PartId) -> Result<(), SohErr
 
 // ------------------------------------------------------------------ lofts that keep their sections
 
-/// addSectionLoft across an axis, new or in place of a part's faces, as a form that keeps its sections. None for what gets no drawing: a loft along a path or on
-/// frames of its own, and `replace` on a part that has none. Every addSectionLoft asks it first.
+/// addSectionLoft across an axis or on frames, new or in place of a form's faces, as a form that keeps its sections. None for a loft along a path, which gets no
+/// drawing, and for `replace` on a part that has none (`sections_from_now`). Every addSectionLoft asks it first.
 ///
 /// A new one has the very faces a loft always had, and only keeps the drawing beside them. One that is refused is left to the loft, whose words they are.
 pub(super) fn loft_as_form<'a>(spec: &SectionLoftSpec, opts: &HullPartOptions, before: &'a State) -> Result<Option<Made<'a>>, SohError> {
@@ -683,7 +699,7 @@ pub(super) fn loft_as_form<'a>(spec: &SectionLoftSpec, opts: &HullPartOptions, b
         let Ok(faces) = section_loft(spec) else { return Ok(None) };
         let Some(shape) = drawn_loft(spec, None) else { return Ok(None) };
         let Ok(own) = build(&shape) else { return Ok(None) };
-        if !alike(&faces, &own.mesh.faces) {
+        if !same_skin(&faces, &own.mesh.faces) {
             return Ok(None);
         }
         let ty = opts.ty.unwrap_or(HullPartOptionsType::Hull);
@@ -712,7 +728,44 @@ pub(super) fn loft_as_form<'a>(spec: &SectionLoftSpec, opts: &HullPartOptions, b
         let what = if n == 1 { "1 saved cut was".to_owned() } else { format!("{n} saved cuts were") };
         notes.push(format!("{what} cleared from part {part}."));
     }
-    remade(before, part, Change { old, to, by_hand, flat, flat_color: opts.flat_color, note_replayed: !clear_cuts, notes }).map(Some)
+    remade(before, part, Change { old, to, by_hand, flat, flat_color: opts.flat_color, note_replayed: !clear_cuts, all_fit: false, notes }).map(Some)
+}
+
+/// Whether a loft's faces are those of its drawing. A thin one may be missing in one of the two, or parted otherwise.
+fn same_skin(loft: &Arc<Mesh>, drawn: &Arc<Mesh>) -> bool {
+    alike(loft, drawn) || one_surface(loft, drawn)
+}
+
+/// The sections of a loft that takes the place of a part without any, whose faces are now `faces`: from then on the part keeps them, and the cuts made in it. None
+/// where they can't be kept.
+pub(super) fn sections_from_now(spec: &SectionLoftSpec, before: &State, part: PartId, faces: &Arc<Mesh>) -> Option<FormDrawing> {
+    if newer_has_it(before.companion()) || has_holes(before, part) {
+        return None;
+    }
+    let shape = kept_alike(before.companion(), part, drawn_loft(spec, None)?, "").ok()?;
+    same_skin(faces, &build(&shape).ok()?.mesh.faces).then_some(shape)
+}
+
+/// What the notes say of the cuts of a part that a loft takes the place of, when they can't be made again.
+pub(super) fn lost_cuts(c: &Companion, part: PartId) -> Option<String> {
+    match drawing_of(c, part).map(|x| x.steps()) {
+        None => Some(format!("Part {part} kept no record of cuts, so any it had are gone. Make them again.")),
+        Some(0) => None,
+        Some(1) => Some(format!("The cut in part {part} is gone, as this loft can't take it over. Make it again.")),
+        Some(n) => Some(format!("The {n} cuts in part {part} are gone, as this loft can't take them over. Make them again.")),
+    }
+}
+
+/// What the notes say after `gone` were joined into `into`, of cuts that can't be taken out one by one any more. `c`: the companion before.
+pub(crate) fn joined_cuts(c: &Companion, into: &[PartId], gone: &[PartId]) -> Option<String> {
+    let cut = |l: &[PartId]| -> Vec<PartId> { l.iter().copied().filter(|id| drawing_of(c, *id).is_some_and(|x| x.steps() > 0)).collect() };
+    let lost = cut(gone);
+    if !lost.is_empty() {
+        let (s, ids) = (if lost.len() == 1 { "" } else { "s" }, crate::companion::links::list_ids(&lost));
+        return Some(format!("The cuts in part{s} {ids} can't be changed or taken out any more, as the join keeps no record of them."));
+    }
+    let kept = into.iter().find(|id| drawing_of(c, **id).is_some_and(|x| x.form().is_some_and(|f| !f.steps.is_empty())))?;
+    Some(format!("Part {kept} keeps its cuts, but changing or taking one out makes it again without what was joined to it."))
 }
 
 fn form_ends(caps: Option<LoftCaps>) -> FormEnds {
@@ -724,11 +777,14 @@ fn form_ends(caps: Option<LoftCaps>) -> FormEnds {
     }
 }
 
-/// The sections of a loft across an axis. `old`: the form it takes the place of, whose ids those get that are in the same place among as many. None for any
-/// other loft, and for one that isn't right.
+/// The sections of a loft across an axis or on frames that follow one another. `old`: the form it takes the place of, whose ids those get that are in the same place
+/// among as many. None for any other loft, and for one that isn't right.
 fn drawn_loft(spec: &SectionLoftSpec, old: Option<&FormDrawing>) -> Option<FormDrawing> {
-    let LoftForm::Axis { axis, sections } = &spec.form else { return None };
-    let specs: Vec<&ProfileSpec> = sections.iter().map(|s| &s.profile).collect();
+    let specs: Vec<&ProfileSpec> = match &spec.form {
+        LoftForm::Axis { sections, .. } => sections.iter().map(|s| &s.profile).collect(),
+        LoftForm::Frames(l) => l.iter().map(|s| &s.profile).collect(),
+        LoftForm::Path(_) => return None,
+    };
     let mut profiles: Vec<Vec<crate::vec3::Vec2>> = specs.iter().map(|s| profile_of(s, "sectionLoft").ok()).collect::<Option<_>>()?;
     if spec.common.match_ == Some(LoftCommonMatch::ArcLength) {
         profiles = match_counts(&profiles).ok()?;
@@ -737,11 +793,18 @@ fn drawn_loft(spec: &SectionLoftSpec, old: Option<&FormDrawing>) -> Option<FormD
     if profiles.iter().any(|p| p.len() != n) {
         return None;
     }
-    let ats: Vec<f64> = sections.iter().map(|s| s.at + 0.0).collect();
-    let mut all: Vec<(f64, Vec<Vec3>)> = axis_frames(*axis, &ats).iter().zip(&profiles).zip(&ats).map(|((f, p), at)| (*at, p.iter().map(|q| on_frame(f, q)).collect())).collect();
+    let (axis, frame, mut all) = match &spec.form {
+        LoftForm::Axis { axis, sections } => {
+            let ats: Vec<f64> = sections.iter().map(|s| s.at + 0.0).collect();
+            let all = axis_frames(*axis, &ats).iter().zip(&profiles).zip(&ats).map(|((f, p), at)| (*at, p.iter().map(|q| on_frame(f, q)).collect())).collect();
+            (*axis, identity(), all)
+        }
+        LoftForm::Frames(l) => placed_sections(&l.iter().map(|s| s.frame.clone()).collect::<Vec<_>>(), &profiles)?,
+        LoftForm::Path(_) => return None,
+    };
     let mut ends = form_ends(spec.common.caps);
     // Each section at or after the one before.
-    if ats.len() > 1 && ats[1] < ats[0] {
+    if all.len() > 1 && all[1].0 < all[0].0 {
         all.reverse();
         ends = match ends {
             FormEnds::Start => FormEnds::End,
@@ -758,7 +821,40 @@ fn drawn_loft(spec: &SectionLoftSpec, old: Option<&FormDrawing>) -> Option<FormD
         None => new_id("s", i, None),
     };
     let sections = all.iter().enumerate().map(|(i, (at, places))| FormSection { id: id(i, *at), at: *at, radii: vec![0.0; n], places: places.clone(), extra: None }).collect();
-    Some(FormDrawing { axis: *axis, frame: identity(), corners, half: false, sections, smooth: false, ends, holes: vec![], steps: vec![], extra: None })
+    let shape = Drawing::Form(FormDrawing { axis, frame, corners, half: false, sections, smooth: false, ends, holes: vec![], steps: vec![], extra: None });
+    if drawing_problem(&shape).is_some() {
+        return None;
+    }
+    if let Drawing::Form(f) = shape { Some(f) } else { None }
+}
+
+/// Where each section is along a form's axis, and its corners in the form's own frame.
+type Sections = Vec<(f64, Vec<Vec3>)>;
+
+/// Sections on frames of their own, as a form's: its axis is the ship's that the first section looks along most, turned to look along it exactly. None where one
+/// section doesn't follow the other along that, as in a loft that goes round a bend.
+fn placed_sections(frames: &[Frame], profiles: &[Vec<crate::vec3::Vec2>]) -> Option<(Axis, Mat4, Sections)> {
+    /// The cosine of the most that a section may lean.
+    const LEAST: f64 = 0.2;
+    let frames = normalize_frames("sectionLoft", frames, profiles).ok()?;
+    let ways: Vec<Vec3> = frames.iter().map(|f| cross(&f.u, &f.v)).collect();
+    let k = (0..3).max_by(|a, b| ways[0][*a].abs().total_cmp(&ways[0][*b].abs()))?;
+    let along = scale(&ways[0], if ways[0][k] < 0.0 { -1.0 } else { 1.0 });
+    // The ship's up is the form's too; for one that stands upright, the bow is.
+    let up = if k == 2 { [0.0, 1.0, 0.0] } else { [0.0, 0.0, 1.0] };
+    let up = unit_recip(&sub(&up, &scale(&along, dot(&up, &along))));
+    let axis = [Axis::X, Axis::Y, Axis::Z][k];
+    let mut own = [[0.0; 3]; 3];
+    (own[k], own[section_axes(axis)[1]]) = (along, up);
+    let i = section_axes(axis)[0];
+    own[i] = cross(&own[(i + 1) % 3], &own[(i + 2) % 3]);
+    let mut frame = identity();
+    (0..9).for_each(|n| frame[4 * (n / 3) + n % 3] = own[n % 3][n / 3] + 0.0);
+    let here = |p: &Vec3| own.map(|a| dot(&a, p) + 0.0);
+    let all: Sections = frames.iter().zip(profiles).map(|(f, p)| (here(&f.origin)[k], p.iter().map(|q| here(&on_frame(f, q))).collect())).collect();
+    let ahead = dot(&ways[0], &along);
+    let follow = all.windows(2).all(|w| (w[1].0 - w[0].0) * ahead > 0.0) && ways.iter().all(|w| dot(w, &ways[0]) > LEAST);
+    follow.then_some((axis, frame, all))
 }
 
 /// The id of the new corner or section `i`: a number after those of `taken`.

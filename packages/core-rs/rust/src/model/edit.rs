@@ -34,6 +34,7 @@ use crate::api::plain::refuse_building;
 use crate::build::body::make::{printed, without_lines, LOSE_LINES};
 use crate::build::body::tools::OnNet;
 use crate::build::hull::bodies::follow_bodies;
+use crate::build::hull::forms::joined_cuts;
 use crate::build::hull::overlay_follow::{drop_gone_overlay_marks, follow_overlays, gone_overlay_marks, motion_by_points, with_follow, CarriedMarks, FollowOverlaysO};
 use crate::companion::face_marks::{marks_by_face, FacesFrom};
 use crate::build::hull::steps;
@@ -549,6 +550,9 @@ fn run_on(edit: &Edit, before: &State, cx: &mut Cx) -> Result<Done, SohError> {
     }
     if let Some((op, ids)) = edit.row.map(|r| r.name).filter(|op| matches!(*op, "joinParts" | "slicePart" | "separateParts")).zip(told.ids.as_ref()) {
         companion = drawings_by_new(companion, &before.companion, op, ids);
+        if op == "joinParts" {
+            told.notes.extend(joined_cuts(&before.companion, &made_of, &ids.removed));
+        }
     }
     // A body can't keep its lines through some tools: they go, and a note says so.
     if let Some(op) = edit.row.map(|r| r.name).filter(|op| LOSE_LINES.contains(op) && before.companion.drawings.is_some()) {

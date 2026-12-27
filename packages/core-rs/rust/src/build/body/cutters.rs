@@ -10,14 +10,15 @@
 //! - **The walls of a cut** wear what the user sees on them, area for area, whatever became of the cutter (`Cuts`). In a cut that was done on both sides of the body's
 //!   middle both walls are of the same area.
 
+use super::from_mesh::net_of;
 use super::lies::{middle_of, uv_at, Lies, On, SAME_FT};
 use super::looks::{dressed, Look, Worn};
 use super::make::{areas_within, body_here, mean2, reach_in, remade, settled_whole, state_of};
 use super::net::{placed, unplaced, way_by, Net};
 use super::skin::{skin, Skin, Surface};
 use super::went::{numbers_of, Changed, CutWent, Ways, Went};
-use crate::build::hull::forms::{like, remove_form_step, FormState};
-use crate::build::hull::steps::{mirror_of_step, unwrapped, unwrapped_op, PlayedOn};
+use crate::build::hull::forms::{like, change_form_step, remove_form_step, FormState};
+use crate::build::hull::steps::{cutter_in_ship, mirror_of_step, unwrapped, unwrapped_op, PlayedOn, CUT};
 use crate::build::tiles_kept::tiled_faces;
 use crate::companion::body::{BodyDrawing, BodyStep};
 use crate::companion::drawings::{drawing_of, with_drawing, Drawing};
@@ -76,10 +77,11 @@ impl Op for SetCutter {
         let part = self.part;
         let what = |e: SohError| SohError { message: format!("can't change a cut in part {part}: {}", e.message), ..e };
         if let Some(Drawing::Form(old)) = drawing_of(before.companion(), part).map(|x| x.here()) {
-            if self.shape.is_some() {
-                return Err(what(SohError::new("a form's cut was made with plain faces, which can't be opened; take it out with shape: null and cut again")));
+            return match &self.shape {
+                Some(x) => change_form_step(before, part, old, self.step, &skin(x)?.faces),
+                None => remove_form_step(before, part, old, self.step),
             }
-            return remove_form_step(before, part, old, self.step).map_err(what);
+            .map_err(what);
         }
         let Some(b) = body_here(before, part) else {
             return Err(what(SohError::new("it keeps no cuts that can be changed: it has no points and edges of its own, or was changed elsewhere since")));
@@ -104,7 +106,13 @@ pub fn cutter_of(b: &BodyDrawing, step: u32) -> Option<&Arc<BodyDrawing>> {
 
 /// The same for part `part` as this part has it, in the ship: what the page opens, draws and gives back to setCutter.
 pub fn shape_of(c: &Companion, part: PartId, step: u32) -> Option<BodyDrawing> {
-    let b = drawing_of(c, part).and_then(|x| x.body()).or_else(|| room_net(c, part))?;
+    let own = drawing_of(c, part);
+    // A form keeps the faces of its cutters: their body is read from those.
+    if let Some(f) = own.as_ref().and_then(|x| x.form()) {
+        let step = f.steps.get((step as usize).checked_sub(1)?)?;
+        return net_of(&cutter_in_ship(step, &f.frame).ok()??).ok();
+    }
+    let b = own.and_then(|x| x.body()).or_else(|| room_net(c, part))?;
     let cutter = cutter_of(&b, step)?;
     Some(BodyDrawing { frame: crate::model::mat4::multiply(&b.frame, &cutter.frame), ..(**cutter).clone() })
 }
@@ -245,7 +253,7 @@ pub fn cuts_of(d: &Arc<Design>, c: &Arc<Companion>, part: PartId) -> Result<Vec<
             let (op, args) = unwrapped_op(&s.op, &s.args);
             let mode = args.get(2).and_then(|o| if let Value::Obj(m) = o { m.get("mode") } else { None });
             let mode = if let Some(Value::Str(m)) = mode { Some(m.clone()) } else { None };
-            CutRow { step: (i + 1) as u32, op: op.to_owned(), mode, open: false, fits: true }
+            CutRow { step: (i + 1) as u32, op: op.to_owned(), mode, open: op == CUT, fits: true }
         };
         return Ok(f.steps.iter().enumerate().map(row).collect());
     }

@@ -934,7 +934,7 @@ export function setPartModule(id: number, cid: number): Edit {
  * Edit addSectionLoft(spec, { type?, group?, replace? }?): lofts a hull section as sectionLoft(spec) does and adds it
  * as a new part, a Hull ('Hull', the default: it blocks walking and holds the ship's volume) or a Mesh (type 'Mesh'), in
  * group `group`; or, with `replace`, gives that Hull or Mesh part the loft's faces in place of its own (it keeps its id,
- * type and group). A loft across an axis keeps its sections as a form, which setForm changes in place (forms.ts); a
+ * type and group). A loft across an axis or on frames keeps its sections as a form, which setForm changes in place (forms.ts); a
  * `replace` of such a form goes that way too, so what stands on it, its paint and its cuts stay.
  * One undo step. The loft is built when the edit is made, and its triangles count against the call's
  * budget (MAX_SHAPE_TRIANGLES for one applyEdits, commandOfEdits or script). A loft left open at an end (caps other than

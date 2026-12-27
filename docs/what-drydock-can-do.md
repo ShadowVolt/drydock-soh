@@ -1016,7 +1016,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `bodyLoop(shape, line, what)` | through the line with this id, the lines that run on into each other ('lines'), or the areas that a ring across its middle crosses ('areas'), by their ids. |
 | `bodyReading(d, c, part, elements, step)` | what a pick is, for a part with a net and without one. |
 | `bodyFaces(d, c, part)` | null for a part without a net. |
-| `cutsOf(d, c, part)` | what was done to a body and is done again after each change, in order. |
+| `cutsOf(d, c, part)` | what was done to a body or a form and is done again after each change, in order. |
 | `cutShape(c, part, step)` | the body that a part was cut with, in the ship; null for a step that keeps none. |
 
 ### calls.ts

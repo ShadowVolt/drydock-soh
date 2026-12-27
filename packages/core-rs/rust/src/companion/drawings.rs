@@ -175,6 +175,14 @@ impl DrawingOf {
         moved_by(&self.drawing, &self.matrix)
     }
 
+    /// How many cuts, slices and plates it keeps.
+    pub fn steps(&self) -> usize {
+        match &*self.drawing {
+            Drawing::Form(f) => f.steps.len(),
+            Drawing::Body(b) => b.steps.len(),
+        }
+    }
+
     /// The same when it is a form.
     pub fn form(&self) -> Option<FormDrawing> {
         if let Drawing::Form(f) = self.here() { Some(f) } else { None }

@@ -265,17 +265,17 @@ export interface CutRow {
   readonly op: 'cutPart' | 'slicePart' | 'addPlates';
   /** A cut's or a slice's. */
   readonly mode?: string;
-  /** Whether it keeps the body it was made with, so that it can be opened. */
+  /** Whether what it was made with can be opened and changed. */
   readonly open: boolean;
   /** Whether it still meets the body. */
   readonly fits: boolean;
 }
-/** cutsOf(design, companion, part): what was done to a body and is done again after each change, in order. */
+/** cutsOf(design, companion, part): what was done to a body or a form and is done again after each change, in order. */
 export function cutsOf(d: Design, c: Companion, part: number): readonly CutRow[] {
   return ask('cutsOf', [d, c, part]);
 }
 
-/** cutShape(companion, part, step): the body that a part was cut with, in the ship; null for a step that keeps none. */
+/** cutShape(companion, part, step): the body that a part was cut with, in the ship; null for a step that keeps none. A form's is read from the faces it keeps. */
 export function cutShape(c: Companion, part: number, step: number): BodyShape | null {
   return ask('cutShape', [c, part, step]);
 }

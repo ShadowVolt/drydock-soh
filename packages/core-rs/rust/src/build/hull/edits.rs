@@ -22,7 +22,7 @@ use crate::build::hull::extrude_edges::{extrude_edges_as, ExtrudeEdgesOptions, E
 use crate::build::hull::faces::faces_of;
 use crate::build::hull::fillet::{fillet_faces, fillet_floor};
 use crate::build::hull::fillet_trim::{read_fillet_options, FilletOptions};
-use crate::build::hull::forms::{loft_as_form, open_notes};
+use crate::build::hull::forms::{loft_as_form, lost_cuts, open_notes, sections_from_now};
 use crate::build::hull::frames::{point_text, Frame};
 use crate::build::hull::inset::{inset_as, InsetOptions, InsetOptionsMode};
 use crate::build::hull::hints::builds_hint;
@@ -40,6 +40,7 @@ use crate::build::hull::quads::quad_pairs;
 use crate::build::hull::select::{edge_resolver, resolve_faces, EdgeRef, EdgeResolver, FaceSelector};
 use crate::build::hull::shell::{shell_faces, ShellOptions, ShellOptionsSide};
 use crate::build::hull::slice::{json_text, slice_as, Plane, SliceOptions};
+use crate::build::hull::steps::cut_already;
 use crate::build::hull::subdivide::{check_subdivide_budget, levels_text, subdivide_counts, subdivide_mesh_faces, subdivide_options, subdivided_total, BudgetPart, Checked, SubdivideOptions};
 use crate::build::hull::symmetry::{check_symmetry, crossing_of, plane_text, side_text, symmetrize_faces, Symmetry, SymmetrySpec};
 use crate::build::hull::welded_view::welded_view;
@@ -59,7 +60,7 @@ use crate::format::geometry::decode_face_attr;
 use crate::format::part_types::{BARRIER, HULL, HULL_VOID, MESH, ROOM, ROOM_VOID, WINDOW};
 use crate::format::parts::{Part, PartBody, PartId};
 use crate::interior::cuts::{same_face, with_walls_whole};
-use crate::companion::drawings::{drawing_of, with_drawing};
+use crate::companion::drawings::{drawing_of, with_drawing, Drawing};
 use crate::given::{plural, AxisOrDirection, Twin, TypeOrName};
 use crate::js::jsmath::{hypot3, pow};
 use crate::js::jsnum::{js_max, js_min, js_round, js_sign, parse_js_number, to_fixed, to_js_string, to_locale_en_us, to_precision};
@@ -770,12 +771,19 @@ impl Op for AddSectionLoft {
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
         let what = "can't loft a hull section";
+        if let Some(p) = self.opts.replace.and_then(|id| before.design().parts.held(id)) {
+            let ty = [HullPartOptionsType::Hull, HullPartOptionsType::Mesh].into_iter().find(|t| p.ty == if t.name() == "Hull" { HULL } else { MESH });
+            let group = p.header.group.as_deref().unwrap_or(&[]);
+            if self.opts.ty.is_some_and(|t| ty.is_none_or(|own| own.name() != t.name())) || self.opts.group.as_deref().is_some_and(|g| !g.encode_utf16().eq(group.iter().copied())) {
+                return Err(SohError::new(format!("{what}: replace keeps the part's own type and group, and {} has others; leave type and group out, or add a new part without replace", describe_part(p))));
+            }
+        }
         if let Some(form) = loft_as_form(&self.spec, &self.opts, before)? {
             return Ok(form);
         }
         let d = before.design();
         let faces = section_loft(&self.spec).map_err(|e| SohError::new(format!("{what}: {}", e.message)))?;
-        let notes = open_notes(self.spec.common.caps);
+        let mut notes = open_notes(self.spec.common.caps);
         if let Some(id) = self.opts.replace {
             // Made again on the hull material when it was on it.
             let old = editable_part(d, id, what)?;
@@ -793,9 +801,16 @@ impl Op for AddSectionLoft {
                 Some(s) => symmetrize_faces(&faces, &SymmetrySpec { axis: Some(s.axis), at: Some(s.at), keep: Some(s.keep_positive), twin: None }, what, None, None)?.faces,
                 None => faces,
             };
-            // What it was drawn with goes: this loft has no sections to keep (forms.rs `loft_as_form`).
+            // What it was drawn with goes, and its cuts: this loft has none that they could go along with (forms.rs `loft_as_form`).
+            if self.opts.clear_cuts != Some(true) {
+                notes.extend(lost_cuts(before.companion(), id));
+            }
             let drawn = drawing_of(before.companion(), id).map(|x| x.part);
-            return Ok(replaced(before, id, &faces, notes)?.recording(move |c, _| drawn.map_or(Ok(c.clone()), |part| with_drawing(&c, part, None))));
+            let sections = sections_from_now(&self.spec, before, id, &faces);
+            return Ok(replaced(before, id, &faces, notes)?.recording(move |c, _| {
+                let c = drawn.map_or(Ok(c.clone()), |part| with_drawing(&c, part, None))?;
+                sections.map_or(Ok(c.clone()), |f| with_drawing(&c, id, Some(Drawing::Form(f))))
+            }));
         }
         let ty = self.opts.ty.unwrap_or(HullPartOptionsType::Hull);
         let faces = match ty {
@@ -915,7 +930,11 @@ impl CutPart {
             _ => BooleanMode::Difference,
         };
         let new_faces = if o.mode == CutOptionsMode::Union && o.face_attributes.is_none() { BooleanOptionsNewFaces::Own } else { BooleanOptionsNewFaces::FromCut { from_cut: o.face_attributes.clone().unwrap_or_default() } };
-        let r = boolean_joined(faces, cutter, mode, &BooleanOptions { new_faces: Some(new_faces), what: Some(what.clone()) })?;
+        let r = boolean_joined(faces, cutter, mode, &BooleanOptions { new_faces: Some(new_faces), what: Some(what.clone()) });
+        let r = r.map_err(|e| match cut_already(before.companion(), id, cutter).filter(|_| mode == BooleanMode::Difference && e.message.contains("the cut would remove nothing")) {
+            Some(n) => SohError::new(format!("{what}: cut {n}, which part {id} keeps and makes again when its shape changes, already took away what this cutter reaches. Leave this cut out, or take cut {n} out first (setCutter with null)")),
+            None => e,
+        })?;
         let seams = r.seams.len();
         let seam_at = |k: usize| r.seams.get(k).and_then(|s| s.pos.first()).map_or("no point".to_owned(), point_text);
         if o.mode == CutOptionsMode::Pocket && seams != 1 {
@@ -2050,9 +2069,6 @@ impl FromValue for HullPartOptions {
             Some(Value::Bool(b)) => Some(*b),
             v => return no(place, format!("clearCuts must be true or false, got {}", json_text(v))),
         };
-        if replace.is_some() && (ty.is_some() || group.is_some()) {
-            return no(place, "replace keeps the part's own type and group; leave type and group out, or add a new part without replace".into());
-        }
         Ok(HullPartOptions { ty, group, replace, flat_color, clear_cuts })
     }
 }
