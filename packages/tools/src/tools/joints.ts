@@ -162,7 +162,7 @@ function spotFor(tool: string, pair: Pair, from: KeptRoom, to: KeptRoom | null, 
 
 /** The words for a joint's own outline, where a box won't do. */
 const SHAPE = { type: 'array', description: `its outline in the room, in place of width, height and sill: ${BULGE}. In a wall x and y from the middle on the floor; in a floor or a ceiling seen from above, x along the room's x and y along its y, from at`, schema: { ...CORNERS, minItems: 3 } } as const;
-const HOLD = { type: 'boolean', description: "an opening to the outside: an unseen barrier keeps people from stepping off its rim, and a ship comes in over it. Left out: held in a floor, open in a wall" } as const;
+const HOLD = { type: 'boolean', description: "an opening to the outside: an unseen barrier keeps people from stepping off its rim, and a ship comes in over it. Left out: nobody is held" } as const;
 const WIDTH = { type: 'number', description: "in feet; in a floor or a ceiling along the room's x" } as const;
 const HEIGHT = { type: 'number', description: "in feet; in a floor or a ceiling along the room's y" } as const;
 /** For a joint to the outside: the shape it has where it comes out of the hull. */

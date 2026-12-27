@@ -6,6 +6,8 @@ The two floors can be in different rooms or in one. When a floor moves, the step
 
 In a room with a ledge, you can also pull the ledge's edge down. That makes stairs.
 
+Between [platforms](rooms.md#platforms), stairs, ramps and ladders have gravity of their own. Nobody can jump off them there.
+
 ## Lift
 
 1. Choose **Lift** and click the floor by a wall for each stop.

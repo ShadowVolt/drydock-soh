@@ -24,7 +24,7 @@ A client that loads all the tools sends the full list with each request. Thus th
 - `tool_help` gives all the data of one tool: each limit of its inputs, and the cases that occur less frequently. It also gives the arguments of an edit for `apply_edits` and `run_script`, and the options of each texture that Drydock draws.
 - The server instructions tell one time what is true for all the tools.
 
-The list has less than 220,000 characters (approximately 50,000 tokens). A test holds this limit. It is best to use a client that does not load all the tools at the start:
+The list has less than 225,000 characters (approximately 50,000 tokens). A test holds this limit. It is best to use a client that does not load all the tools at the start:
 
 - **Claude Code.** It does this by default. It loads only the names of the tools and the server instructions, and finds a tool when it is necessary. Refer to [Scale with MCP tool search](https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search).
 - **Claude desktop app.** It has a setting for each conversation. With Auto, which is the default, Claude selects the connectors to load. With On demand, Claude searches for them. Refer to [Manage Claude's tool access](https://support.claude.com/en/articles/13730515-manage-claude-s-tool-access). That page does not tell if the setting also applies to desktop extensions.
@@ -329,7 +329,8 @@ Lengths are in feet. `tool_help` with the name of a tool gives all its inputs wi
 | Work | Tools |
 |---|---|
 | Look | `list_rooms` lists the rooms, those with problems first. With a room, it gives all about that room: size, joints, sides, uses, cost and what is wrong. `preview_room` looks at the space round a place inside the ship and tells what room it would make. |
-| Make and change a room | `add_room`, `set_room_shape` (a different outline or height, or a scale), `resize_room` (moves one side), `set_room` (name, walls, light, gravity, crew use, storage, note), `move_rooms`, `split_room`, `merge_rooms`, `delete_room` |
+| Make and change a room | `add_room`, `add_room_from_hull` (the whole inside of a hull part), `set_room_shape` (a different outline or height, or a scale), `resize_room` (moves one side), `set_room` (name, walls, light, gravity, crew use, storage, note, the inner walls of a room from a hull part), `move_rooms`, `split_room`, `merge_rooms`, `delete_room` |
+| Platforms and edges | `add_platform` (a floor with its own gravity, by size, by corners or as a whole floor), `set_room` with `gravity_height`, `set_room_edges` (holds people at edges, or leaves the edges open) |
 | Shape a room by hand | `pull_room_wall` pulls a wall, an edge, a floor, the rim of an opening or the end of a hallway, as you do with the mouse. `convert_room_to_shape` makes the shape of a room one that the hull tools can change. |
 | Copy a room | `duplicate_rooms`, `array_rooms` (a row, also along a wall, or a ring). Linked copies follow each other. `duplicate_rooms` with `unlink: true` ends that. |
 | Walkable space | `fit_walked_space` fits it to a modeled room, and tells how good the fit is. |
@@ -338,7 +339,9 @@ Lengths are in feet. `tool_help` with the name of a tool gives all its inputs wi
 | Joints | `join_rooms` (a door, an opening, a window or a corridor), `add_corridor` (along a path), `set_room_joint` (the place, the size, with or without a door), `delete_room_joint`, `rejoin_rooms` |
 | Floors at different heights | `add_steps` (stairs, a ladder or a ramp), `add_lift`, `set_lift` |
 | Entrances and bays | `add_entrance` marks an entrance or builds it. `try_ship_in_room` tells if a ship, a box or a vehicle fits. |
-| People | `add_station_or_berth` (a station, screen, seat, berth, post, launcher, runway or parking spot), `attach_to_object`, `set_collision` (how people meet an object), `generate_walk_paths`, `check_crew_route` |
+| People | `add_station_or_berth` (a station, screen, seat, berth, post, launcher, runway or parking spot), `attach_to_object`, `set_collision` (how people meet an object), `generate_walk_paths`, `check_crew_route`, `set_firing_point` (where a bay fires from) |
+
+**Platforms.** A platform is a room. All the room tools take its name, and `list_rooms` shows it below its room. Its edges are open until Claude holds them. This is also true for the rim of an opening to space in a floor.
 
 **Turned rooms.** `list_rooms` with a room gives its corners in the axes of the room. If the room is not square to the ship, the first line tells how far it is turned, where its front points and the directions of its axes in the ship.
 

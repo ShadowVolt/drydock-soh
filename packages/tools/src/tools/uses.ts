@@ -1,13 +1,25 @@
 // SPDX-License-Identifier: MIT
 // Claude's tools for what rooms are for and how people move: uses, solid objects and crew paths, each change one undo step.
 // explain_route stays in interior.ts, with single doors and lifts and the way with lifts.
-import { addUse as addUseEdit, attachUse as attachUseEdit, berthHere, keepCrewPaths, layCrewPaths, pathScore, PART_TYPES, roomUses, setSolid as setSolidEdit, useFrame, type RoomRecord, type Solidity, type UseSpec, type Vec3 } from '@drydock-soh/core/api';
+import { addUse as addUseEdit, attachUse as attachUseEdit, berthHere, keepCrewPaths, firingPoint, layCrewPaths, pathScore, PART_TYPES, roomUses, setFiringPoint, setSolid as setSolidEdit, useFrame, type Companion, type Design, type Edit, type FireFrom, type RoomRecord, type Solidity, type UseSpec, type Vec3 } from '@drydock-soh/core/api';
 import { questions, type Pair } from '../questions';
 import type { ToolDef } from '../tool';
 import { axis, facing } from './room-shapes';
 import { at3, keptRoom, keptRooms, listed, pairOf, plural, point, POINT, recordsOf, refuse, ROOM, roomsOf, roomStep, roomTool } from './room-tool';
 
 const roomOf = (pair: Pair, key: string): RoomRecord => recordsOf(pair.companion)!.rooms[key]! as RoomRecord;
+
+/** The stations that fire a bay, which have a firing point. */
+const FIRES: ReadonlySet<number> = new Set([PART_TYPES.StationFireControl, PART_TYPES.ConsoleFireControl]);
+/** Where `station` fires from, in words; null for a part that fires nothing. */
+export function firingWords(d: Design, c: Companion, station: number): string | null {
+  const type = questions.part(d, station)?.type;
+  if (type === undefined || !FIRES.has(type)) return null;
+  const f = firingPoint(d, c, station);
+  const where = f.atStation ? 'at the station' : f.lost ? 'where it was; the part it was picked on is deleted' : f.part === null ? 'in open space' : `on part ${f.part}, which it goes with`;
+  return `Firing point ${point(f.at)}, ${where}.`;
+}
+const PICKED_PART = { type: 'integer', description: 'the part the point is on, such as a crystal in front of the bay: the point goes with it when it moves' } as const;
 
 // addUse, berthHere, and setRoom's access for storage. What was added and what is still wrong with it (roomUses).
 const addUse = roomTool(
@@ -22,11 +34,15 @@ const addUse = roomTool(
     attach_to: { type: 'integer', description: 'a part it takes its place from and moves with' },
     whole_place: { type: 'boolean', description: 'for a station: with a plain desk under its screen, and a seat where its user sits, all in one step' },
     on_station: { type: 'integer', description: 'for a berth, in place of at: the station whose crew member starts there' },
+    firing_point: { type: 'array', description: 'for a fire control station or console: where its shots start, in the ship; at the station when left out', schema: POINT },
+    firing_part: PICKED_PART,
   },
   (s, v) => {
     const tool = 'add_station_or_berth';
     const pair = pairOf(s, tool);
     const { key, row } = keptRoom(tool, pair, v.room);
+    if (v.firing_part !== undefined && !v.firing_point) refuse(tool, 'firing_part goes with a firing_point.');
+    if (v.firing_point && v.kind !== 'station') refuse(tool, 'firing_point goes with a fire control station or console.');
     if (v.on_station !== undefined) {
       if (v.kind !== 'berth') refuse(tool, 'on_station goes with a berth.');
       if (v.at || v.type !== undefined || v.facing_deg !== undefined || v.attach_to !== undefined) refuse(tool, 'a berth on a station takes its kind and place from the station: give on_station alone.');
@@ -41,11 +57,42 @@ const addUse = roomTool(
     const type = v.type === undefined ? undefined : /^\d+$/.test(v.type) ? Number(v.type) : v.type;
     const number = typeof type === 'number' ? type : (PART_TYPES as Readonly<Record<string, number>>)[type ?? 'SpaceVehicleLauncher'] ?? 0;
     const spec: UseSpec = { kind: v.kind as UseSpec['kind'], at: useFrame(number, at3(v.at), facing(v.facing_deg ?? 0, up), up), ...(type === undefined ? {} : { type }), ...(v.whole_place ? { desk: 'block' as const, ...(STANDING.has(number) ? {} : { seat: 'block' as const }) } : {}), ...(v.attach_to === undefined ? {} : { attachTo: v.attach_to }) };
-    return roomStep(s, tool, 'Add to room', [addUseEdit(key, spec)], (after, before) => {
+    const add = addUseEdit(key, spec);
+    const edits: Edit[] = [add];
+    if (v.firing_point) {
+      // The station's id is what a trial gives it.
+      const tried = questions.applied(pair, { one: add });
+      const had = new Set(roomUses(pair.design, pair.companion, key).flatMap((u) => u.parts));
+      const station = roomUses(tried.design, tried.companion, key).flatMap((u) => u.parts).find((id) => !had.has(id) && questions.part(tried.design, id)?.type === number)!;
+      edits.push(setFiringPoint(station, { at: at3(v.firing_point), ...(v.firing_part === undefined ? {} : { part: v.firing_part }) }));
+    }
+    return roomStep(s, tool, 'Add to room', edits, (after, before) => {
       const had = new Set(roomUses(before.design, before.companion, key).flatMap((u) => u.parts));
       const made = roomUses(after.design, after.companion, key).filter((u) => u.parts.some((p) => !had.has(p)));
-      return [`Added a ${v.kind}${v.type === undefined ? '' : ` (${v.type})`} to ${row.name} at ${point(v.at as number[])}${made.length ? `, part ${made[0]!.parts[0]}` : ''}.`, ...(MARKS[v.kind] ? [MARKS[v.kind]!] : []), ...made.flatMap((u) => u.troubles)];
+      const fires = v.firing_point ? made.flatMap((u) => u.parts).map((id) => firingWords(after.design, after.companion, id)).filter((w) => w !== null) : [];
+      return [`Added a ${v.kind}${v.type === undefined ? '' : ` (${v.type})`} to ${row.name} at ${point(v.at as number[])}${made.length ? `, part ${made[0]!.parts[0]}` : ''}.`, ...fires, ...(MARKS[v.kind] ? [MARKS[v.kind]!] : []), ...made.flatMap((u) => u.troubles)];
     });
+  },
+);
+
+// setFiringPoint.
+const setFiring = roomTool(
+  'set_firing_point',
+  "Moves where a fire control station or console fires from: its shots, flash and sound start there. Any place will do, since shots pass through your own ship. Give at, with part to tie the point to what is there, or at_station: true to put it back. Moving the station leaves a picked point where it is.",
+  {
+    station: { type: 'integer', required: true, description: 'the fire control station or console, by part id' },
+    at: { type: 'array', description: 'the point, in the ship', schema: POINT },
+    part: PICKED_PART,
+    at_station: { type: 'boolean', description: 'back to the middle of the station, and with it from then on' },
+  },
+  (s, v) => {
+    const tool = 'set_firing_point';
+    if ((v.at === undefined) === (v.at_station !== true)) refuse(tool, 'give at, or at_station: true, one of the two.');
+    if (v.part !== undefined && !v.at) refuse(tool, 'part goes with at.');
+    const { design } = pairOf(s, tool);
+    for (const id of [v.station, v.part]) if (id !== undefined && !questions.part(design, id)) refuse(tool, `the ship has no part ${id}.`);
+    const from: FireFrom = v.at ? { at: at3(v.at), ...(v.part === undefined ? {} : { part: v.part }) } : 'station';
+    return roomStep(s, tool, 'Move firing point', [setFiringPoint(v.station, from)], (after) => `Part ${v.station}: ${firingWords(after.design, after.companion, v.station) ?? 'its firing point is moved.'}`);
   },
 );
 
@@ -98,4 +145,4 @@ const generateWalkPaths = roomTool('generate_walk_paths', "Lays the crew's paths
   });
 });
 
-export const useTools: readonly ToolDef[] = Object.freeze([addUse, attachUse, setSolid, generateWalkPaths]);
+export const useTools: readonly ToolDef[] = Object.freeze([addUse, setFiring, attachUse, setSolid, generateWalkPaths]);

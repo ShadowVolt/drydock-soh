@@ -16,6 +16,9 @@
 | detail on a hull | Plates, panel lines, trim sheets and strips, decals, lettering, displays |
 | a room of any plan | **pieces:** outlines with straight or bent sides, each with a floor and a ceiling of its own height and slope, side by side or above one another; round rooms and domes |
 | a room from a model or the hull's inside | **Use a Shape:** the walked space is fitted to it |
+| a hull part's whole inside as a room | **From Model**, one click (`makeRoom({ inside })`, `add_room_from_hull`): at any size, floating unless given gravity; it goes with its part |
+| a floor with its own gravity | **platforms:** Box, By Corners, Whole Floor, or pulled out of a wall (`add_platform`); Gravity Height, open or held edges; stairs between them carry gravity |
+| a bay that fires from somewhere else | **Firing Point**, picked on any part (`setFiringPoint`) |
 | a room or a hallway by hand | **point at a room and pull:** see "Rooms by hand" below |
 | a hallway | legs straight, curved, sloped, rolled, closed to a ring; it stretches when rooms move |
 | to join rooms | Door, Opening and Window of any outline at any angle; Join Rooms; stairs, ladder, ramp, also inside one room; lifts whose stops may face any way |
@@ -32,8 +35,8 @@
 
 `roomGrab` says what is under the pointer, `pullRoom` makes what a pull of it means, and `pullMeans` says so beforehand; the page's hands and Claude's `pull_room_wall` use the same. Each case below is built from an empty ship by mouse, without a typed number, in `packages/app/test/smoke/rooms-by-hand.smoke.test.ts`: look there how it is done.
 
-- **Made by pulling:** bays, hallways (joined and open where they meet something), ledges, platforms, slopes with landings, stairs, tiers, balconies; a T and a +; a spiral; a hallway twisted, bent sideways, up or down, and closed to a ring; a room bent to a cylinder walked on its inside or outside.
-- **From the shelf and the card:** a ball walked on its inside; a model walked on its outside; a room without walls, only to look into, or seen larger than it is walked; a room upside down over another with a ladder; a room let go inside another; openings to space and skylights that keep to the hull.
+- **Made by pulling:** bays, hallways (joined and open where they meet something), ledges, raised floors, platforms, slopes with landings, stairs, tiers, balconies; a T and a +; a spiral; a hallway twisted, bent sideways, up or down, and closed to a ring; a room bent to a cylinder walked on its inside or outside.
+- **From the shelf and the card:** a room from a hull part by one click; platforms; a ball walked on its inside; a model walked on its outside; a room without walls, only to look into, or seen larger than it is walked; a room upside down over another with a ladder; a room let go inside another; openings to space and skylights that keep to the hull.
 - **A hallway with a shape:** cross-sections along it, as a form's (`Run.shape`, `interior/runs/section.rs`); its open ends have that outline. `walled` leaves the ends closed.
 - **With the hull's tools:** Tab on a room; `cutPart` on a room's walls makes it larger by the cutter (Cut Out of Room on a shape's card). **Many of one:** Alt+D and Array, all following.
 - **Limits:** a hallway closed after half a turn has a seam nobody walks past; bending up and sideways in one pull; a room larger inside than its hull; rooms that move but for lifts, doors and gear.

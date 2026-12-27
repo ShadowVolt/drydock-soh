@@ -436,6 +436,8 @@ export const ROOM_TOOL_OPS: readonly EditOp[] = Object.freeze([
   'pullRoom', 'roomToBody', 'duplicateRooms', 'arrayRooms', 'unlinkRooms',
   'addCorridor', 'editCorridor', 'findAnotherWay', 'addRoomLink', 'setRoomLink', 'removeRoomLink', 'closeGap', 'addLiftLink', 'setLiftLink', 'addSteps', 'markEntrance', 'unmarkEntrance', 'addEntrance',
   'addUse', 'attachUse', 'berthHere', 'setSolid', 'keepAboard', 'layCrewPaths', 'keepCrewPaths',
+  // uses.ts: set_firing_point.
+  'setFiringPoint',
   // contents.ts: arrange_contents.
   'arrayContents', 'mirrorContents', 'alignContents', 'spaceContents',
   // interior.ts: bake_room_light, clear_baked_light, dim_room_fixes.
