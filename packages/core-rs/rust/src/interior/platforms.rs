@@ -943,7 +943,9 @@ fn goes_on(round: &Round, room: &Mat4, d: &Deck) -> Result<Arc<Vec<[f64; 2]>>, S
             let count = (hypot2(b[0] - a[0], b[1] - a[1]) / 3.0).ceil().clamp(2.0, 8.0);
             let along: Vec<f64> = (0..count as usize).map(|k| (k as f64 + 0.5) / count).collect();
             // At a wall the room ends, and as high as somebody's middle no farther out than a wall at 45 degrees would let it. Past a floor that rises from here it goes on.
-            let near = along.iter().all(|t| [0.0_f64, 1.0, 2.0, 3.0].iter().all(|up| !d.holds(&at(*t, 0.1 + up, NEAR_WALL_FT + up))));
+            // Rises are counted from where the room begins over the side: over a slab laid lower than a hull keeps people off, that is higher than the slab.
+            let foot = |t: f64| (0..=(15.0 * d.off) as usize).map(|k| 0.1 * k as f64).find(|z| d.holds(&at(t, 0.1 + z, -0.05))).unwrap_or(0.0);
+            let near = along.iter().all(|t| { let foot = foot(*t); [0.0_f64, 1.0, 2.0, 3.0].iter().all(|up| !d.holds(&at(*t, foot + 0.1 + up, NEAR_WALL_FT + up))) });
             let past = along.iter().all(|t| !d.holds(&at(*t, 0.1, -0.05)));
             let by_wall = along.iter().all(|t| !sees(&at(*t, -0.1, NEAR_WALL_FT)));
             // The farthest place over or under the side that still lies in the room.
