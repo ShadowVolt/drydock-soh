@@ -456,12 +456,16 @@ const addPlatform = roomTool(
     edges: { type: 'string', description: "'open' (left out) or 'held': unseen barriers at its edges", schema: { type: 'string', enum: ['open', 'held'] } },
     joined_to: { type: 'string', description: 'a joint of the room, "link-4" or "Galley - Hall", that opens onto it from now on' },
     name: { type: 'string', description: 'unique in the ship' },
-    light: { type: 'string', description: "'Bright', 'Dim' or 'Dark'; Bright when left out", schema: LIGHT },
+    light: { type: 'string', description: "'Bright', 'Dim' or 'Dark': a light of its own; the room's, and with it, when left out", schema: LIGHT },
+    replace_walked: { type: 'boolean', description: 'the user agreed that a walkable space of the room made outside Drydock is made again in the same shape, with the platform cut out of it. Without it a platform there is refused' },
   },
   (s, v) => {
     const tool = 'add_platform';
     const pair = pairOf(s, tool);
     const host = keptRoom(tool, pair, v.room);
+    if (!v.replace_walked && recordOf(pair.companion, host.key).parts.some((p) => p.job === 'walked' && p.whose === 'user')) {
+      refuse(tool, `where people walk in ${host.row.name} was made outside Drydock, and a platform has to be cut out of it. Ask the user, then give replace_walked: Drydock makes that space again in the same shape, with the platform cut out.`);
+    }
     const given = [v.size && 'size', v.outline && 'outline', v.whole_floor && 'whole_floor'].filter(Boolean) as string[];
     if (given.length !== 1) refuse(tool, given.length ? `give one of them, not ${listed(given)}.` : 'give its shape: a size, an outline, or whole_floor: true.');
     if (v.outline && v.outline.length < 3) tooFew(tool, 'outline');
@@ -478,6 +482,7 @@ const addPlatform = roomTool(
         ...(v.gravity_height === undefined ? {} : { gravityHeight: gravityHeight(tool, v.gravity_height) }),
         ...(v.whole_floor ? { whole: true } : {}),
         ...(v.joined_to === undefined ? {} : { joint: linkNamed(tool, pair.design, pair.companion, v.joined_to) }),
+        ...walkedToo(v.replace_walked),
       },
     });
     const edits: Edit[] = [make];

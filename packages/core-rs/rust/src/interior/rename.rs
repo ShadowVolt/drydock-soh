@@ -4,6 +4,7 @@
 //! 3425-3429, 3546-3564), and is the name people see (:86-96). Nothing in a design names a room otherwise, so where every part with the
 //! old name takes the new one in one step, all of it holds: doors, status displays and station sets by part number, the rest by being equal.
 
+use super::platforms::light_follows;
 use super::read::found_rooms;
 use super::shape::listed;
 use super::work::Work;
@@ -30,7 +31,8 @@ pub const TAKEN_GROUPS: [&str; 6] = ["Hull", "Post", "Section", "Barriers", "Cre
 /// found. Where the room had no name in the game, its own parts get one.
 pub fn rename_parts(w: &mut Work, key: &Text, was: &Text) -> Result<(), SohError> {
     let r = w.room(key)?;
-    let Some(old) = r.light.first().map(|l| l.group.clone()) else { return Ok(()) };
+    // A platform in its room's light has that one's name in the game.
+    let Some(old) = r.light.first().filter(|_| !light_follows(&r)).map(|l| l.group.clone()) else { return Ok(()) };
     let (rooms, old_text) = (w.rooms(), old.to_string());
     let found = found_rooms(w.design(), w.companion());
     let mut nameless: Vec<Text> = vec![];
@@ -50,7 +52,7 @@ pub fn rename_parts(w: &mut Work, key: &Text, was: &Text) -> Result<(), SohError
         }
         // One that is only found has its light and its walls by the name too.
         let has_it = |id: &PartId| w.design().parts.held(*id).is_some_and(|p| *group_units(p) == *l.group.to_units());
-        let kept = rooms.rooms.iter().filter(|(k, o)| *k != key && o.light.iter().any(|x| x.group == l.group)).map(|(_, o)| o.name.to_string());
+        let kept = rooms.rooms.iter().filter(|(k, o)| *k != key && !light_follows(o) && o.light.iter().any(|x| x.group == l.group)).map(|(_, o)| o.name.to_string());
         let others: Vec<String> = kept.chain(found.iter().filter(|f| f.parts.iter().any(has_it)).map(|f| f.name.to_string())).collect();
         if !others.is_empty() {
             w.note(format!("The parts of {} keep the name {g}, which {} {} too: the game takes them for one room, with one light.", r.name, listed(&others), if others.len() == 1 { "has" } else { "have" }));
@@ -148,7 +150,7 @@ pub(super) fn regroup(w: &mut Work, key: &Text, was: &Text, named: &[(Text, Text
         };
         for (k, o) in e.rooms.clone().iter() {
             let parts = kept(&o.parts);
-            if k == key || parts.is_some() {
+            if k == key || parts.is_some() || light_follows(o) && o.light.iter().any(|l| to(&l.group.to_units()).is_some()) {
                 e.rooms.insert(k.clone(), Arc::new(RoomRecord { light: light(o), parts: parts.unwrap_or_else(|| o.parts.clone()), ..(**o).clone() }));
             }
         }
