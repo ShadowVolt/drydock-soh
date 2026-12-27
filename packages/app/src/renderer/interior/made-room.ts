@@ -18,14 +18,14 @@ async function roomsMade(d: InteriorDeps, step: () => Promise<boolean>): Promise
 }
 
 /**
- * Makes the room `edit` gives from the options a new room has, and picks it; of two twins made at once, the first. Null when none was made: the question about walls was
+ * Makes the room, or the two of both sides, that `edit` gives from the options a new room has, and picks it; of two twins made at once, the first. Null when none was made: the question about walls was
  * closed, the design moved on meanwhile, or core refused, which the status bar has said.
  * `tells`: who hears what is said in place of the status bar, and the line that core's notes give.
  */
-export async function makeOne(d: InteriorDeps, label: string, edit: (o: api.MakeRoomOptions) => api.Edit, how?: NewRoomHow, tells?: { readonly status: StatusFn; say?(notes: readonly string[]): string | null }): Promise<RoomId | null> {
+export async function makeOne(d: InteriorDeps, label: string, edit: (o: api.MakeRoomOptions) => api.Edit | readonly api.Edit[], how?: NewRoomHow, tells?: { readonly status: StatusFn; say?(notes: readonly string[]): string | null }): Promise<RoomId | null> {
   const host = d.host();
   const options = await newRoomOptions(d, how);
   if (!options || d.host() !== host) return null;
   const on = tells ? { ctx: { status: tells.status }, state: d.state, host: () => d.host() } : d;
-  return (await roomsMade(d, () => commitRooms(on, label, [], [edit(options)], tells?.say)))[0] ?? null;
+  return (await roomsMade(d, () => commitRooms(on, label, [], [edit(options)].flat(), tells?.say)))[0] ?? null;
 }
