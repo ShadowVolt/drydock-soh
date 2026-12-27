@@ -11,4 +11,5 @@ export const COMPANION_WORDS = Object.freeze({
   rooms: 'the rooms changed', groups: 'the groups changed', folding: 'how the landing gear folds changed', drawings: 'what parts are drawn with changed',
   guide: "the guide's ticked steps changed",
   ignored: 'the ignored checks changed',
+  firingPoints: 'the firing points changed',
 } as const);

@@ -181,7 +181,7 @@ export class Hands implements GripSource, InteriorDrawing {
     const u = mark ? null : under(this.d, px, this.held.over);
     const g = u?.grab ?? null;
     const p = this.held.picked;
-    // On the picked thing it is that which is held, all of it or the stretch that was set, at the place that is pressed now: low down a wall makes a platform, high up a ledge.
+    // On the picked thing it is that which is held, all of it or the stretch that was set, at the place that is pressed now: low down a wall makes a raised floor, high up a ledge.
     const own = g && p && g.held === p.held && g.of === p.of && (g.held !== 'post' || dot(g.out, p.out) > 0) && isOf(this.d, g, roomOfGrab(p));
     const at = g && !own ? linedUp(this.d, g, px, this.free) : null;
     const ray = this.d.ctx.view.viewport.ray(px);
@@ -193,10 +193,10 @@ export class Hands implements GripSource, InteriorDrawing {
   }
 
   /** The open edge of a ledge pulls out to a deeper ledge, and that of a raised floor to a larger one: the core knows, and it is asked once for each edge. */
-  private edgeOf(g: api.Grab): { readonly ledge: boolean; readonly platform: boolean } {
-    if (g.held !== 'edge' || !g.of.endsWith('/floor')) return { ledge: false, platform: false };
+  private edgeOf(g: api.Grab): { readonly ledge: boolean; readonly raised: boolean } {
+    if (g.held !== 'edge' || !g.of.endsWith('/floor')) return { ledge: false, raised: false };
     if (!this.edge || !sameThing(this.edge.of, g)) this.edge = { of: g, makes: meansOf(this.d.host(), g, { by: g.out })?.what ?? null };
-    return { ledge: this.edge.makes === 'ledge', platform: this.edge.makes === 'platform' };
+    return { ledge: this.edge.makes === 'ledge', raised: this.edge.makes === 'raised' };
   }
 
   // ------------------------------------------------------------------ picking

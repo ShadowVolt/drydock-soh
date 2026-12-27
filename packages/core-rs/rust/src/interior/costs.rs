@@ -39,3 +39,7 @@ pub const PATCH_OVERLAP_FT: f64 = 0.05;
 /// A route longer than this is said to be long, in feet: the game tests sight in steps of 1 ft, each over every part
 /// (OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:5030-5090).
 pub const LONG_ROUTE_FT: f64 = 1000.0;
+
+/// How far inside the hull a walked space made from it ends, in feet (0.2 m). The game stops a step into a solid only if 2.33 ft further on is still in the part's picture, which ends 2 ft
+/// past the skin in pixels of 1.64 ft (OpenShoresMain@063e763 src/lib/math/auscsilhouette.cpp:114-148): so nearer than some 1.5 ft it goes by the hull's size whether a flat wall holds.
+pub const HULL_INSET_FT: f64 = 0.6562;

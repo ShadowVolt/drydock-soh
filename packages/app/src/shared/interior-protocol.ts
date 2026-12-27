@@ -61,7 +61,11 @@ export interface RoomsView {
   readonly lost: readonly string[];
 }
 /** A problem as the Checks tab gets it: core's own, and its words as the user says them, shown while the game's parts are out of sight. */
-export type ChecksProblem = api.Problem & { readonly said?: { readonly title: string; readonly detail: string; readonly fix: string } };
+export type ChecksProblem = api.Problem & {
+  readonly said?: { readonly title: string; readonly detail: string; readonly fix: string };
+  /** What the line under the view has of one of the interior's own problems: its rooms, its place, its joint and its ways out. */
+  readonly about?: Pick<InteriorProblem, 'rooms' | 'at' | 'link' | 'mend'>;
+};
 
 export interface InteriorProblem {
   readonly problem: api.Problem;
@@ -100,6 +104,8 @@ export interface RoomView {
   readonly name: string;
   /** Width, length and height, in its own frame. */
   readonly size: api.Vec3;
+  /** The middle of its floor, in the ship: what Position says and a typed one moves. */
+  readonly middle: api.Vec3;
   readonly frame: api.Mat4;
   /** What its walls enclose, and where people can be: for a found room as they would be once Drydock keeps track of it. */
   readonly seen: api.Space;
@@ -273,6 +279,8 @@ export interface InteriorAsks {
   roomCosts: { ask: object; answer: readonly api.RoomCost[] };
   // joints.ts
   lifts: { ask: object; answer: readonly api.LiftDependents[] };
+  /** Every edge of a room's walked space, and what holds people there (roomEdges). */
+  edges: { ask: { readonly room: api.RoomRef }; answer: readonly api.RoomEdge[] };
   // placing.ts
   /** `leave`: rooms on the move, whose own points are left out. */
   snaps: { ask: { readonly near: api.Box; readonly leave: readonly api.RoomRef[] }; answer: SnapPoints };
@@ -319,6 +327,8 @@ export interface InteriorAsks {
   crew: { ask: { readonly state: api.DesignState }; answer: CrewNow };
   route: { ask: { readonly from: RouteEnd; readonly to: RouteEnd; readonly state: api.DesignState }; answer: api.ShipRoute };
   savedRoutes: { ask: object; answer: readonly SavedRoute[] };
+  /** Where a fire control station or console fires from (firingPoint); refused for any other part. */
+  firing: { ask: { readonly part: number }; answer: api.FiringPoint };
   /** How many path segments a room adds if crew use it. */
   crewSegments: { ask: { readonly room: api.RoomRef }; answer: number };
   pathScore: { ask: object; answer: api.PathScore };

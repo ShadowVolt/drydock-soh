@@ -338,7 +338,7 @@ pub(crate) fn read_run(v: Option<&Value>, what: &str) -> Read<Run> {
 }
 
 pub(crate) fn read_space(v: Option<&Value>, what: &str) -> Read<Space> {
-    const KINDS: &str = "'pieces', 'run', 'parts', 'hull', 'fit' or 'body'";
+    const KINDS: &str = "'pieces', 'run', 'parts', 'hull', 'fit', 'filled' or 'body'";
     let m = v.and_then(obj).ok_or_else(|| format!("{what} must be an object with a kind ({KINDS})"))?;
     let kind = match m.get("kind") {
         Some(Value::Str(k)) => k.as_str(),
@@ -373,6 +373,11 @@ pub(crate) fn read_space(v: Option<&Value>, what: &str) -> Read<Space> {
             }
             let options = FitOptions { headroom_ft: x[0], max_slope_deg: x[1], inset_ft: x[2], floor_ft: x[3], side_ft: x[4], max_faces: x[5] };
             Space::Fit { of, options, pieces: read_pieces(m.get("pieces"), what, 0)? }
+        }
+        "filled" => {
+            only(m, &["kind", "of", "insetFt"], what)?;
+            let of = part_ids(m.get("of"), &format!("{what}'s of"))?;
+            Space::Filled { of, inset_ft: num(m.get("insetFt")).filter(|x| *x >= 0.0).ok_or_else(|| format!("{what}'s insetFt must be a number, 0 or more"))? }
         }
         "body" => {
             only(m, &["kind", "body"], what)?;
@@ -973,7 +978,8 @@ impl Change {
                 down: r.down.as_ref().map(|d| self.down(d)),
                 shape: r.shape.as_ref().map(|s| if self.mirror { Arc::new(s.mirrored()) } else { s.clone() }),
             }),
-            Space::Parts(_) => s.clone(),
+            // How far people stay from a hull goes by the game's own step, not by the ship's size.
+            Space::Parts(_) | Space::Filled { .. } => s.clone(),
             Space::Hull { ids, at } => Space::Hull { ids: ids.clone(), at: self.pt(at) },
             Space::Fit { of, options, pieces: l } => Space::Fit { of: of.clone(), options: *options, pieces: pieces(l) },
             // Its points stay as they are and its frame takes the change, a mirror too (`net::placed` turns the areas about then).
@@ -1059,7 +1065,7 @@ impl Change {
             light: r.light.iter().map(|l| LightArea { fix: l.fix.as_ref().map(|f| self.fix(f)), ..l.clone() }).collect(),
             parts: self.owned(&r.parts),
             open_edges: r.open_edges.iter().map(|k| self.name(k)).collect(),
-            extra: look_scaled(&r.extra, self.s),
+            extra: crate::interior::platforms::extra_changed(look_scaled(&r.extra, self.s), self.s, &|k| self.name(k)),
             ..r.clone()
         }
     }

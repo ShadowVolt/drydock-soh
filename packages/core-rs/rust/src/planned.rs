@@ -169,6 +169,7 @@ pub const MODULES: &[fn(&mut Makers)] = &[
     crate::build::clean::register,
     crate::build::smooth_parts::register,
     crate::build::new_part::register,
+    crate::build::firing_point::register,
     crate::build::scale::register,
     crate::build::barriers::register,
     crate::knowledge::fresh_part::register,
@@ -383,6 +384,7 @@ pub const MODULES: &[fn(&mut Makers)] = &[
     crate::export::mesh::register,
     // The interior: no TypeScript came before it (interior/OUTLINE.md)
     crate::interior::make::register,
+    crate::interior::edges::register,
     crate::interior::players::register,
     crate::interior::moves::register,
     crate::interior::shared_walls::register,

@@ -181,7 +181,7 @@ pub fn room_grab(d: &Arc<Design>, c: &Arc<Companion>, ask: &GrabAsk) -> Result<O
         }
         let b = BOUNDS.get_or(r, which as u64, || Ok(space_of(r, which).and_then(|s| if which == Which::Seen { room_bounds(Some(d), r) } else { box_of(&crate::interior::extent::space_corners(Some(d), &r.frame, s)) })))?;
         // A model's box is of its parts, which change without the record.
-        let model = matches!(space_of(r, which), Some(Space::Parts(_) | Space::Hull { .. } | Space::Fit { .. }));
+        let model = matches!(space_of(r, which), Some(Space::Parts(_) | Space::Hull { .. } | Space::Fit { .. } | Space::Filled { .. }));
         if model || b.is_some_and(|b| holds(&grown(&b, ask.near_ft.max(ON_FT)), &ask.at)) {
             let room = Room { name: RoomRef::Key(k.clone()), key: Some(k.clone()), r: r.clone(), which };
             take(if model { model_there(d, &room, ask) } else { there(d, c, &room, ask)? });
@@ -201,7 +201,7 @@ pub fn room_grab(d: &Arc<Design>, c: &Arc<Companion>, ask: &GrabAsk) -> Result<O
 
 /// A room of a model, or of the hull's inside: it is held as a whole, by the floor's name.
 fn model_there(d: &Design, room: &Room, ask: &GrabAsk) -> Option<There> {
-    let (Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. }) = room.space()? else { return None };
+    let (Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } | Space::Filled { of: ids, .. }) = room.space()? else { return None };
     let mut best: Option<(f64, Vec3)> = None;
     for p in ids.iter().filter_map(|id| d.parts.held(*id)).filter(|p| part_bounds(p).is_some_and(|b| holds(&grown(&b, ON_FT), &ask.at))) {
         for t in list_mesh(p).iter().flat_map(|m| mesh_tris(m)) {

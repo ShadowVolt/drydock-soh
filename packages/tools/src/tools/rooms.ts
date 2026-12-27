@@ -811,14 +811,17 @@ const fitWalkedSpace = roomTool(
 const WHY: Readonly<Record<BayWhy, string>> = {
   'pivot-not-in-room': "the ship's pivot doesn't come to rest in the room", 'no-floor': 'there is no floor under its pivot', 'starts-inside-hull': 'the way in starts inside the hull', 'door-shut-on-line': 'a door on the way in stays shut', 'line-blocked': 'something blocks the way in', 'height-not-known': "the vehicle's height isn't known, so neither where its pivot rests nor the ceiling is judged",
 };
-function bayLines(room: string, craft: string, f: BayFit): string[] {
+function bayLines(room: string, craft: string, f: BayFit, hasWay: boolean): string[] {
   const { game: g, hull: h } = f;
   const takes = g.joins && g.rests;
+  const at = f.rest && point(placeOf(f.rest));
   return [
     `${craft} in ${room}:`,
+    ...(f.tried > 1 && at ? [takes && h.clear ? `Its place: pivot at ${at}, of ${f.tried} places tried on the floor the nearest to the opening that does.` : `None of ${f.tried} places on the floor does. The one that comes nearest to it, pivot at ${at}:`] : []),
+    ...(f.way && f.way.length > 2 ? [`Its pivot's way in: ${f.way.map(point).join(', then ')}.`] : []),
     `The game's rule: ${takes ? 'it goes in and rests' : 'it does not work'}${g.why.length ? `${takes ? ', but' : ', since'} ${listed(g.why.map((w) => WHY[w]))}` : ''}. ${g.moors === true ? 'It moors.' : g.moors === false ? "It doesn't moor." : "Without a gravity module aboard it moors only in an atmosphere."} The game follows the ship's pivot alone and never tests its size.`,
-    `Drydock's rule, the whole hull with 1 ft to spare: ${h.clear ? 'clear' : 'not clear'}. The tightest place has ${num(h.tightestFt)} ft${h.at ? ` at ${point(h.at)}` : ''}${h.alongFt === null ? '' : `, ${num(h.alongFt)} ft along the way in`}.${h.hits.length ? ` It meets ${plural(h.hits.length, 'part')}.` : ''}`,
-    ...(f.door === null && f.rest !== null ? ['The room has no door for it.'] : []),
+    `Drydock's rule, the whole hull with 1 ft to spare: ${h.clear ? 'clear' : 'not clear'}. The tightest place has ${num(h.tightestFt)} ft${h.at ? ` at ${point(h.at)}` : ''}${h.alongFt === null ? '' : `, ${num(h.alongFt)} ft along the way in`}.${h.hits.length ? ` It meets ${plural(h.hits.length, 'part')}.` : h.clear ? '' : " That is the room's own wall, floor or ceiling."}`,
+    ...(hasWay ? [] : ['The room has no door or opening for it.']),
     ...(f.launchers.some((l) => !l.clear) ? [`${plural(f.launchers.filter((l) => !l.clear).length, 'launcher')} here ${f.launchers.filter((l) => !l.clear).length === 1 ? 'has' : 'have'} no clear line out.`] : []),
     'Nothing was changed.',
   ];
@@ -827,7 +830,7 @@ function bayLines(room: string, craft: string, f: BayFit): string[] {
 // bayFit with the file read through s.files, which asks for access. Both rules with their reasons, the tightest place, and that the game checks only the pivot.
 const tryShipInRoom = roomTool(
   'try_ship_in_room',
-  "Says whether a ship, a box or a vehicle fits a room, at rest and on its way in, by the game's rule and by Drydock's stricter one. Changes nothing.",
+  "Says whether a ship, a box or a vehicle fits a room, at rest and on its way in, by the game's rule and by Drydock's stricter one. It tries places all over the floor where the middle doesn't do, or lies over the opening, and gives the one that works, or why none does. Changes nothing.",
   {
     room: ROOM,
     file: { type: 'string', description: 'a design file' },
@@ -858,7 +861,8 @@ const tryShipInRoom = roomTool(
     const live = pairOf(s, tool);
     const { row } = roomNamed(tool, live.design, live.companion, v.room);
     const pair = asKept(live, row);
-    return { text: fitted(bayLines(row.name, called, bayFit(pair.design, pair.companion, pair.key, craft)), '') };
+    const hasWay = Object.values(recordsOf(pair.companion)?.links ?? {}).some((l) => ['entrance', 'door', 'opening'].includes(l.kind) && l.ends.some((e) => 'room' in e && e.room === pair.key));
+    return { text: fitted(bayLines(row.name, called, bayFit(pair.design, pair.companion, pair.key, craft), hasWay), '') };
   },
 );
 

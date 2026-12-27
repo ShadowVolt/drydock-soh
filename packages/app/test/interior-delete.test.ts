@@ -103,15 +103,15 @@ describe('Delete with a thing of a room picked', () => {
     }
   });
 
-  it('takes a platform back to the floor beside it, and leaves no solid block where it stood', async () => {
+  it('takes a raised floor back to the floor beside it, and leaves no solid block where it stood', async () => {
     const t = await ship(box('A', 0));
     const a = t.id('A');
     const g = t.pick(a, t.wallTo(a, 1), { stretch: [-4, 4] });
     t.held.pick({ ...g, at: [g.at[0], g.at[1], 2] });
-    expect(await t.hands.pull({ by: [-6, 0, 0], as: 'platform' })).toBe(true);
+    expect(await t.hands.pull({ by: [-6, 0, 0], as: 'raised' })).toBe(true);
     await t.wait();
     expect(pieces(t.records()[a]!).some((p) => p.floor.z > 1)).toBe(true);
-    expect(t.held.made?.what).toBe('platform');
+    expect(t.held.made?.what).toBe('raised');
     expect(deleteHeld(t.d)).toBe(true);
     await t.wait();
     const now = pieces(t.records()[a]!);
@@ -119,7 +119,7 @@ describe('Delete with a thing of a room picked', () => {
     // The whole floor is there: 20 by 30 ft.
     const area = (p: api.Piece): number => Math.abs(p.outline.reduce((n, c, i) => { const e = p.outline[(i + 1) % p.outline.length]!.at; return n + c.at[0] * e[1] - e[0] * c.at[1]; }, 0)) / 2;
     expect(now.reduce((n, p) => n + area(p), 0)).toBeCloseTo(600, 1);
-    expect(t.host.undoLabel).toBe(T.label.takeBack.platform);
+    expect(t.host.undoLabel).toBe(T.label.takeBack.raised);
   });
 
   it('takes nothing of a plain wall or floor and says so, and once Esc picked the room the rooms are what goes', async () => {

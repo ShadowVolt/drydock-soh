@@ -125,6 +125,7 @@ fn renumbered_space(s: &Space, to: To) -> Space {
         Space::Parts(l) => Space::Parts(ids(l)),
         Space::Hull { ids: l, at } => Space::Hull { ids: ids(l), at: *at },
         Space::Fit { of, options, pieces } => Space::Fit { of: ids(of), options: *options, pieces: pieces.clone() },
+        Space::Filled { of, inset_ft } => Space::Filled { of: ids(of), inset_ft: *inset_ft },
         s => s.clone(),
     }
 }

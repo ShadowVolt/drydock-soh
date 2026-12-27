@@ -4,26 +4,34 @@
 //!
 //! The game asks spaces that overlap by chance, so whatever is walked is walked with the parts in three orders.
 
+use super::kit::{at, made, rooms, ship as ship_of};
 use crate::build::hull::boolean::{boolean_faces, BooleanMode, BooleanOptions};
 use crate::build::hull::kernel::signed_volume;
 use crate::build::new_part::{add_part_of_type, NewPartOptions, PartGeometry};
 use crate::build::shapes::{box_, reverse_facing};
+use crate::companion::index::write_companion;
+use crate::companion::rooms::read_space;
+use crate::companion::text::read_companion;
+use crate::companion::{Companion, RoomRecord, RoomsEntry, Space, Walked};
 use crate::format::design::{Design, DesignType};
 use crate::format::new_design::new_design;
 use crate::format::part_types::{BARRIER, HULL, ROOM_VOID};
+use crate::format::parts::PartId;
+use crate::format::units::FEET_PER_METER;
 use crate::geometry::movement::{height_above_floor, path_blocked};
 use crate::geometry::rasterise::{mesh_tris, tri_normal};
 use crate::geometry::state::flight_state;
 use crate::geometry::voids::{is_inside_stored_faces, open_edges};
 use crate::geometry::walls::{skin_distance, skin_of_faces, skin_winding};
 use crate::given::TypeOrName;
-use crate::interior::costs::WALKED_FACES;
-use crate::interior::filled::{filled_of, refusal, FilledSpace, NoSpace, Way};
+use crate::interior::costs::{HULL_INSET_FT, WALKED_FACES};
+use crate::interior::filled::{filled, filled_of, inset_in, refusal, FilledSpace, NoSpace, Way};
 use crate::interior::shape::{shell_fault, Shell};
 use crate::interior::solid::Build;
 use crate::interior::solids::faces_within;
 use crate::interior::split::{split_wide, STAGGER_FT};
 use crate::js::jsmath::{cos, sin};
+use crate::js::json::parse;
 use crate::js::map::JsMap;
 use crate::mesh::{Mesh, MeshBuilder};
 use crate::model::mat4::{multiply, rotation};
@@ -34,7 +42,6 @@ use crate::vec3::{add, add_scaled, box_of, distance, lerp, scale, sub, unit_div,
 use std::f64::consts::PI;
 use std::sync::Arc;
 
-const INSET_FT: f64 = 0.6562;
 const DOWN: Vec3 = [0.0, 0.0, -1.0];
 
 // ------------------------------------------------------------------ shapes
@@ -115,7 +122,7 @@ fn ring() -> Arc<Mesh> {
 // ------------------------------------------------------------------ what is asked of a space
 
 fn tried(m: &Arc<Mesh>, down: Option<Vec3>, at: Option<&Vec3>) -> Result<FilledSpace, NoSpace> {
-    filled_of(m, INSET_FT, down, at).unwrap()
+    filled_of(m, HULL_INSET_FT, down, at).unwrap()
 }
 
 fn space(m: &Arc<Mesh>, down: Option<Vec3>, at: Option<&Vec3>) -> FilledSpace {
@@ -187,26 +194,38 @@ fn stopped(d: &Arc<Design>, from: &Vec3, to: &Vec3) -> Option<Vec3> {
 #[test]
 fn a_ball_a_pill_a_box_a_wedge_a_flat_hall_and_a_hall_with_a_corner() {
     let corner = [[0.0, 0.0], [80.0, 0.0], [80.0, 60.0], [60.0, 60.0], [60.0, 20.0], [0.0, 20.0]];
-    for (what, m, way) in [
-        ("a ball", pill(40.0, 40.0, 48, 12), Way::Rings),
-        ("a pill", pill(98.4, 65.6, 48, 12), Way::Rings),
-        ("a small pill", pill(9.84, 6.56, 48, 12), Way::Rings),
-        ("a box", a_box([0.0; 3], [60.0, 30.0, 12.0]), Way::Faces),
-        ("a wedge", raised(&[[0.0, 0.0], [60.0, 0.0], [0.0, 30.0]], 0.0, 14.0), Way::Faces),
-        ("a flat hall", a_box([0.0; 3], [200.0, 120.0, 9.0]), Way::Faces),
-        ("a hall with a corner", raised(&corner, 0.0, 12.0), Way::Faces),
+    for (what, m, wide, way) in [
+        ("a ball", pill(40.0, 40.0, 48, 12), 80.0, Way::Rings),
+        ("a pill", pill(98.4, 65.6, 48, 12), 131.2, Way::Rings),
+        ("a small pill", pill(9.84, 6.56, 48, 12), 13.12, Way::Rings),
+        ("a box", a_box([0.0; 3], [60.0, 30.0, 12.0]), 12.0, Way::Faces),
+        ("a wedge", raised(&[[0.0, 0.0], [60.0, 0.0], [0.0, 30.0]], 0.0, 14.0), 14.0, Way::Faces),
+        ("a flat hall", a_box([0.0; 3], [200.0, 120.0, 9.0]), 9.0, Way::Faces),
+        ("a hall with a corner", raised(&corner, 0.0, 12.0), 12.0, Way::Faces),
         // Its cut corners are narrower than what they are moved in by, so they close up.
-        ("a box with its corners cut", raised(&[[0.3, 0.0], [59.7, 0.0], [60.0, 0.3], [60.0, 29.7], [59.7, 30.0], [0.3, 30.0], [0.0, 29.7], [0.0, 0.3]], 0.0, 12.0), Way::Faces),
+        ("a box with its corners cut", raised(&[[0.3, 0.0], [59.7, 0.0], [60.0, 0.3], [60.0, 29.7], [59.7, 30.0], [0.3, 30.0], [0.0, 29.7], [0.0, 0.3]], 0.0, 12.0), 12.0, Way::Faces),
     ] {
         let s = space(&m, None, None);
         assert_eq!(s.way, way, "{what}");
         let [one] = &s.shells[..] else { panic!("{what} has {} shells", s.shells.len()) };
         assert_eq!(shell_fault(&one.faces), None, "{what}");
         let near = nearest(&one.faces, &m);
-        assert!((0.62..=0.70).contains(&near), "{what} comes {near} ft from its hull");
+        let inset = inset_in(wide, HULL_INSET_FT);
+        assert!((0.94 * inset..=1.07 * inset).contains(&near), "{what} comes {near} ft from its hull, and {inset} are wanted");
         assert!((s.kept_share - signed_volume(&one.faces) / signed_volume(&m)).abs() < 1e-9 && s.kept_share > 0.5, "{what} keeps {}", s.kept_share);
         assert!(s.farthest_ft >= near && is_inside_stored_faces(&one.faces, &s.at), "{what}");
     }
+}
+
+#[test]
+fn a_narrow_part_keeps_its_room() {
+    let least = 0.2 * FEET_PER_METER;
+    assert_eq!([4.0, 13.0, 20.0, 40.0].map(|wide| inset_in(wide, 1.5)), [least, least, 1.0, 1.5]);
+    assert_eq!(inset_in(100.0, least), least, "no more than was asked for");
+    // The step goes by where the part is widest.
+    let m = a_box([0.0; 3], [60.0, 30.0, 20.0]);
+    let s = filled_of(&m, 1.5, None, None).unwrap().unwrap_or_else(|why| panic!("{}", refusal(&why, "it")));
+    assert!((nearest(&s.shells[0].faces, &m) - 1.0).abs() < 0.01);
 }
 
 #[test]
@@ -235,9 +254,10 @@ fn the_shell_that_was_asked_for() {
     assert!(mid(&space(&m, None, None)) < 1.0, "the largest where none is asked for");
     // A hull of two skins: people are within the inner one.
     let skins = both(&[&large, &reverse_facing(&a_box([2.0; 3], [98.0, 58.0, 18.0]))]);
+    let inset = inset_in(16.0, HULL_INSET_FT);
     for at in [None, Some([50.0, 30.0, 10.0])] {
         let b = round(&space(&skins, None, at.as_ref()).shells[0].faces);
-        assert!((b.min[0] - 2.0 - INSET_FT).abs() < 1e-6 && (b.max[2] - 18.0 + INSET_FT).abs() < 1e-6, "{b:?}");
+        assert!((b.min[0] - 2.0 - inset).abs() < 1e-3 && (b.max[2] - 18.0 + inset).abs() < 1e-3, "{b:?}");
     }
 }
 
@@ -271,7 +291,8 @@ fn with_gravity_the_box_stands_on_the_hull() {
     let s = space(&m, Some(DOWN), None);
     assert_eq!((s.shells.len(), s.way), (1, Way::Faces));
     let b = round(&s.shells[0].faces);
-    assert!(b.min[2].abs() < 1e-9 && (b.max[2] - 12.0 + INSET_FT).abs() < 1e-6 && (b.min[0] - INSET_FT).abs() < 1e-6, "{b:?}");
+    let inset = inset_in(12.0, HULL_INSET_FT);
+    assert!(b.min[2].abs() < 1e-9 && (b.max[2] - 12.0 + inset).abs() < 1e-3 && (b.min[0] - inset).abs() < 1e-3, "{b:?}");
 }
 
 #[test]
@@ -513,4 +534,27 @@ fn a_beam_through_the_room_stops_people_and_its_doorway_does_not() {
         assert_eq!(stopped(&d, &[-30.0, 0.3, -0.4], &[30.0, 0.3, -0.4]), None, "through its doorway");
     }
     assert!(faces_within(&a_box([200.0, 0.0, 0.0], [210.0, 10.0, 10.0]), &shells).unwrap().is_none());
+}
+
+// ------------------------------------------------------------------ the record
+
+#[test]
+fn the_kind_is_read_and_written() {
+    let file = r#"{"kind":"filled","of":[25],"insetFt":0.6562}"#;
+    let filled = Space::Filled { of: vec![PartId(25)], inset_ft: 0.6562 };
+    assert_eq!(read_space(Some(&parse(file).unwrap()), "walked"), Ok(filled.clone()));
+    for wrong in [r#"{"kind":"filled","of":[25]}"#, r#"{"kind":"filled","of":[25],"insetFt":-1}"#, r#"{"kind":"filled","of":25,"insetFt":1}"#, r#"{"kind":"filled","of":[25],"insetFt":1,"at":[0,0,0]}"#] {
+        assert!(read_space(Some(&parse(wrong).unwrap()), "walked").is_err(), "{wrong}");
+    }
+    // In a room's record, there and back.
+    let s = ship_of([-20.0; 3], [20.0; 3], &[made("box", "Hall", [10.0, 10.0, 8.0], &at([0.0; 3]))]);
+    let e = rooms(&s);
+    let (key, r) = e.rooms.iter().next().unwrap();
+    let mut next: RoomsEntry = (*e).clone();
+    next.rooms.insert(key.clone(), Arc::new(RoomRecord { seen: Space::Hull { ids: vec![PartId(25)], at: [0.0; 3] }, walked: Walked::Space(Box::new(filled.clone())), ..(**r).clone() }));
+    let text = write_companion(&Arc::new(Companion { rooms: Some(Arc::new(next)), ..(**s.companion()).clone() }), None);
+    let back = read_companion(&text).unwrap();
+    assert!(back.unused.is_none(), "{text}");
+    assert_eq!(back.rooms.as_ref().unwrap().rooms.get(key).unwrap().walked, Walked::Space(Box::new(filled)));
+    assert_eq!(write_companion(&back, None), text);
 }

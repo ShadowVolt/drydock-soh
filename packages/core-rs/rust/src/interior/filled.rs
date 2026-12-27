@@ -8,21 +8,27 @@
 //! Pitfall: `Build::done` turns a solid the right way out, so a shape that folded through itself comes out of it looking sound. Its volume is asked for before that.
 
 use super::costs::{PATCH_OVERLAP_FT, WALKED_FACES};
+use super::cuts::whole_kept;
+use super::extent::walked_space;
 use super::fit::{fit_walked, CELL_FT, FIT_DEFAULTS};
+use super::kept::{Print, PrintKept};
+use super::players;
 use super::shape::{separate, Shell};
 use super::solid::{Build, Flat, Solid};
 use super::solids::directions;
 use super::split::bodies;
+use super::work::Work;
 use crate::build::hull::kernel::{plane_axes, signed_volume, Tri, TriGrid};
 use crate::build::hull::rings::goes_through;
 use crate::build::shapes::reverse_facing;
+use crate::companion::{GravityDown, RoomRecord, Space};
 use crate::format::errors::SohError;
 use crate::geometry::rasterise::mesh_tris;
 use crate::geometry::voids::open_edges;
 use crate::geometry::walls::{skin_distance, skin_of_faces, skin_winding, skin_within, Skin};
 use crate::js::jsmath::{cos, sin};
 use crate::mesh::{Mesh, MeshBuilder};
-use crate::model::mat4::Mat4;
+use crate::model::mat4::{apply_point, invert_affine, Mat4};
 use crate::model::transform::transform_faces;
 use crate::vec3::{add, add_scaled, area_twice, box_of, cross, dot, length, lerp, mid, newell, scale, sub, unit_div_or_x, Bounds, Vec2, Vec3};
 use std::collections::HashMap;
@@ -31,7 +37,10 @@ use std::sync::Arc;
 
 /// How far from the hull somebody's middle needs to be, beside the step the space is moved in by: 1 ft for the default human.
 const PERSON_FT: f64 = 1.0;
-/// The least of what lies `inset` in from the hull that a space may keep.
+/// The least step a space is moved in by, and the share of a part's width that the step is where that is less than what is asked for: so a small ship keeps its room.
+const LEAST_INSET_FT: f64 = FIT_DEFAULTS.inset_ft;
+const INSET_SHARE: f64 = 1.0 / 20.0;
+/// The least of what lies the step in from the hull that a space may keep.
 const LEAST_KEPT: f64 = 2.0 / 3.0;
 /// A ring's corners, the stretches between rings, and the places a ring may be at.
 const POINTS: usize = 12;
@@ -68,22 +77,68 @@ pub(super) enum NoSpace {
     Narrow { wide_ft: f64 },
     /// Neither way gives a sound space that is large enough.
     NoWay,
+    /// The part isn't in the ship any more.
+    Gone,
 }
 
-/// The space of a part's whole faces, in the frame they are given in. `floors_at`: the down of a room with gravity, whose floor sides stay where they are; `at`: which shell of a
+/// The space of a room whose walked space is `Space::Filled`, before anything is cut out of it. With no gravity, and under a down that turns, it is the whole form.
+pub(super) fn filled(w: &Work, r: &RoomRecord) -> Result<Result<Arc<FilledSpace>, NoSpace>, SohError> {
+    static SPACES: PrintKept<Result<Arc<FilledSpace>, NoSpace>> = PrintKept::new(64);
+    let Some(Space::Filled { of, inset_ft }) = walked_space(r) else { return Ok(Err(NoSpace::NoWay)) };
+    let mut all = MeshBuilder::new(0, 0);
+    for id in of {
+        if let Some(m) = whole_kept(w, *id)? {
+            all.copy_faces(&m, 0..m.faces());
+        }
+    }
+    let all = all.finish(None);
+    if all.faces() == 0 {
+        return Ok(Err(NoSpace::Gone));
+    }
+    let m = transform_faces(&all, &invert_affine(&r.frame)?)?;
+    let down = match r.gravity.first() {
+        None => Some([0.0, 0.0, -1.0]),
+        Some(g) if !g.on => None,
+        Some(g) => match &g.down {
+            GravityDown::Flat { dir } => Some(unit_div_or_x(dir)),
+            GravityDown::Floor => Some([0.0, 0.0, -1.0]),
+            _ => None,
+        },
+    };
+    let at = if let Space::Hull { at, .. } = &r.seen { Some(*at) } else { None };
+    let person = PERSON_FT * players::size(w.companion());
+    let mut print = Print::new();
+    m.shape.pos.view().iter().chain(&down).for_each(|p| print.near(p));
+    // Which of the two there is.
+    print.put(f64::from(u8::from(down.is_some())));
+    at.iter().for_each(|p| print.near(p));
+    print.put(*inset_ft);
+    print.put(person);
+    let made = SPACES.get_or(print.0, || Ok(filled_for(&m, *inset_ft, down, at.as_ref(), person)?.map(Arc::new)))?;
+    // What a room keeps is in its own frame; what is told is in the ship.
+    Ok(made.map_err(|why| if let NoSpace::Open { at } = why { NoSpace::Open { at: apply_point(&r.frame, &at) } } else { why }))
+}
+
+/// The space of a part's whole faces, in the frame they are given in, `inset_ft` from them (costs.rs HULL_INSET_FT) or a little less in a narrow part (`inset_in`). `floors_at`: the down of a room with gravity, whose floor sides stay where they are; `at`: which shell of a
 /// part that has several.
 pub(super) fn filled_of(m: &Arc<Mesh>, inset_ft: f64, floors_at: Option<Vec3>, at: Option<&Vec3>) -> Result<Result<FilledSpace, NoSpace>, SohError> {
     filled_for(m, inset_ft, floors_at, at, PERSON_FT)
 }
 
+/// How far from the hull the space in a part ends that is this wide: what is asked for, or a twentieth of the width where that is less, but never under 0.2 m.
+pub(super) fn inset_in(wide_ft: f64, asked_ft: f64) -> f64 {
+    asked_ft.min((INSET_SHARE * wide_ft).max(LEAST_INSET_FT))
+}
+
 /// The same for people of a size.
-fn filled_for(m: &Arc<Mesh>, inset: f64, down: Option<Vec3>, at: Option<&Vec3>, person_ft: f64) -> Result<Result<FilledSpace, NoSpace>, SohError> {
+fn filled_for(m: &Arc<Mesh>, asked_ft: f64, down: Option<Vec3>, at: Option<&Vec3>, person_ft: f64) -> Result<Result<FilledSpace, NoSpace>, SohError> {
     let shell = match shell_at(m, at) {
         Ok(s) => s,
         Err(why) => return Ok(Err(why)),
     };
     let Some(h) = Hull::new(&shell) else { return Ok(Err(NoSpace::NoWay)) };
     let (at, deep) = h.roomiest();
+    let inset = inset_in(2.0 * deep, asked_ft);
     if deep < person_ft + inset {
         return Ok(Err(NoSpace::Narrow { wide_ft: 2.0 * deep }));
     }
@@ -119,6 +174,7 @@ pub(super) fn refusal(why: &NoSpace, part: &str) -> String {
         NoSpace::InsideOut => format!("{part} is inside out: its faces face inward"),
         NoSpace::Narrow { wide_ft } => format!("{part} is only {} wide inside, too narrow for a person", super::shape::long(*wide_ft)),
         NoSpace::NoWay => format!("{part} is too complex to fill in one piece. Draw a room in it"),
+        NoSpace::Gone => format!("{part} was made from a hull part that isn't in this ship any more"),
     }
 }
 

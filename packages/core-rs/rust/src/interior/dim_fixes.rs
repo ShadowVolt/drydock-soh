@@ -332,7 +332,7 @@ struct Seat {
 /// Whether Drydock cuts this room's walked space by its light areas (gravity.rs `walked_parts`): one of the user's, or one fitted under a
 /// turning down, can't be.
 fn is_cut_by_light(r: &RoomRecord) -> bool {
-    let fitted = matches!(super::extent::walked_space(r), Some(Space::Fit { .. })) && !down_is_straight(r);
+    let fitted = matches!(super::extent::walked_space(r), Some(Space::Fit { .. } | Space::Filled { .. })) && !down_is_straight(r);
     !fitted && r.parts.iter().any(|p| p.job == OwnedJob::Walked && !p.users && p.part.is_some())
 }
 
