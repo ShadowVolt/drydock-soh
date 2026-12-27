@@ -11,9 +11,9 @@ use super::costs::hull_inset_ft;
 use super::cuts::whole_for_rooms;
 use super::extent::{is_filled, meets, part_bounds, walked_space};
 use super::filled::{filled, refusal, NoSpace};
-use super::follow::beside;
+use super::follow::{beside, wall_notes};
 use super::keep::made_of;
-use super::links::change_made;
+use super::links::{change_made, rooms_of};
 use super::make::{down_is_straight, relined, remake, Remake};
 use super::twins::take;
 use super::work::{rooms_locked, Work};
@@ -245,6 +245,8 @@ impl Op for KeepToPart {
         let mut rooms = vec![self.room.clone()];
         beside(&start, &w.rooms(), &w.design().clone(), &mut rooms);
         remake(&mut w, &Remake { quiet: rooms.clone(), rooms, links, ..Remake::default() })?;
+        let own: Vec<Text> = start.links.iter().filter(|(_, l)| rooms_of(l).contains(&self.room)).map(|x| x.0.clone()).collect();
+        wall_notes(&mut w, &own, &start)?;
         Ok(w.finish(before))
     }
 }

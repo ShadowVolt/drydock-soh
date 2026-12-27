@@ -12,11 +12,12 @@ use super::arrange::whole_set;
 use super::contents::{is_joint, own_parts, reference_point, room_contents, RoomSpace};
 use super::extent::{grown, holds, is_filled, room_bounds, space_corners, turned, walked_space};
 use super::lifts::follow_stops;
-use super::links::{gap_words, refresh_gap};
+use super::links::{gap_words, refresh_gap, settle_shut};
 use super::make::Remake;
 use super::open_ends::{lies_on, walls_round};
 use super::platforms::{host_of, platform_of};
 use super::moves::and_inside;
+use super::openings::size_of;
 use super::runs::{leg_place, run_length, run_place, short_leg, stretch_run, RunEnd, RunPlace, ShortLeg};
 use super::shape::carry_shells;
 use super::uses::follow_uses;
@@ -38,7 +39,7 @@ use crate::model::bodies::path_ends;
 use crate::model::commands::no_scale;
 use crate::model::edit::State;
 use crate::model::mat4::{apply_point, determinant3, identity, invert_affine, multiply, Mat4};
-use crate::vec3::{add_scaled, box_of, distance, dot, mid, sub, Vec3};
+use crate::vec3::{add_scaled, box_of, distance, dot, mid, sub, Vec2, Vec3};
 use crate::wire::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -726,20 +727,40 @@ fn too_short(e: &RoomsEntry, l: &RoomLink) -> Result<Option<(Text, ShortLeg)>, S
     Ok(None)
 }
 
-/// A sentence for each new gap. Draft for the owner's text pass.
-fn gap_notes(w: &mut Work, links: &[Text], before: &RoomsEntry) {
-    let e = w.rooms();
+/// What a link is between, in words.
+fn between(e: &RoomsEntry, l: &RoomLink) -> String {
     let name = |x: &LinkEnd| match x {
         LinkEnd::Room { room, .. } => e.rooms.get(room).map_or_else(|| "a room that is gone".to_owned(), |r| r.name.to_string()),
         LinkEnd::Outside { .. } => "the outside".to_owned(),
     };
+    l.ends.iter().map(name).collect::<Vec<_>>().join(" and ")
+}
+
+/// A sentence for each new gap. Draft for the owner's text pass.
+fn gap_notes(w: &mut Work, links: &[Text], before: &RoomsEntry) {
+    let e = w.rooms();
     for k in links {
         let (Some(l), was) = (e.links.get(k), before.links.get(k).and_then(|l| l.gap)) else { continue };
         if let Some(g) = l.gap.filter(|g| was.is_none_or(|x| x.why != g.why)) {
-            let between = l.ends.iter().map(name).collect::<Vec<_>>().join(" and ");
-            w.note(format!("The connection between {between} came apart: {}.", gap_says(&e, l, g.why)));
+            w.note(format!("The connection between {} came apart: {}.", between(&e, l), gap_says(&e, l, g.why)));
         }
     }
+}
+
+/// The same after a hull part was reshaped, with the hallways nobody gets through any more taken apart, and a sentence for each opening of which that left less than three quarters across or up.
+pub(super) fn wall_notes(w: &mut Work, links: &[Text], before: &RoomsEntry) -> Result<(), SohError> {
+    settle_shut(w, links)?;
+    gap_notes(w, links, before);
+    let e = w.rooms();
+    for k in links {
+        let (Some(l), Some(was)) = (e.links.get(k), before.links.get(k)) else { continue };
+        let (now, had) = (size_of(&l.outline), size_of(&was.outline));
+        if l.gap.is_none() && was.gap.is_none() && (0..2).any(|i| now[i] < 0.75 * had[i]) {
+            let by = |s: Vec2| format!("{} by {}", super::shape::long(s[0]), super::shape::long(s[1]));
+            w.note(format!("The opening between {} is only {} now, and was {}: the rest of it has no wall any more. Move one of the two to where there is more wall.", between(&e, l), by(now), by(had)));
+        }
+    }
+    Ok(())
 }
 
 /// Has what is attached to the parts that moved go along (uses.rs), and adds it to them. Whether anything changed by it. Before `follow`,
@@ -826,7 +847,10 @@ fn rooms_go_along(w: &mut Work, start: &State, moved: &mut HashSet<PartId>, m: &
     if rigid {
         // Quiet: a step in Model isn't refused for what is in the way of a platform.
         what.quiet.extend(with_hulls);
+        let settled = w.rooms();
         super::make::remake(w, &what)?;
+        settle_shut(w, &what.links)?;
+        gap_notes(w, &what.links, &settled);
         return Ok((true, what.rooms));
     }
     for k in &inside {

@@ -542,11 +542,31 @@ fn open_way(p: &Place, met: &[Met], at: &Vec2, most_off: &Vec2, sides: &[Beyond;
 
 /// The corners of a way with more of them up its sides, where the walked space beyond is farther off between two corners than a straight line from one to the other goes: a wall that bends, or a space that
 /// has a step in it because its floor and what is over it are two parts. A person is a point halfway up, so the way has to reach the space there too. `begins`: how far off that begins and ends.
-fn followed(corners: Vec<Through>, at: &Vec2, begins: &dyn Fn(usize, &Vec2) -> Option<[f64; 2]>) -> Vec<Through> {
+fn followed(mut corners: Vec<Through>, at: &Vec2, begins: &dyn Fn(usize, &Vec2) -> Option<[f64; 2]>) -> Vec<Through> {
     /// How far apart places up a side are asked, by how much the way has to reach in, and the most corners a side gets.
     const EVERY_FT: f64 = 0.5;
     const IN_FT: f64 = 0.3;
     const MOST: usize = 4;
+    // Has the way reach the space at one place up a side, there and in the middle at a height; by how much it was short.
+    let reach = |here: &mut Through, y: f64| {
+        let mut short = 0.0_f64;
+        for (i, k) in [1.0, -1.0].into_iter().enumerate() {
+            let near = [here.at[0] + (at[0] - here.at[0]) * 0.03, y];
+            let Some([entry, exit]) = [near, [at[0], y]].iter().filter_map(|q| begins(i, q)).max_by(|a, b| a[0].total_cmp(&b[0])) else { continue };
+            let by = entry + IN_FT.min((exit - entry) / 2.0) - k * here.end[i];
+            if by > 0.0 {
+                short = short.max(by);
+                here.entry[i] = k * entry;
+                here.end[i] = k * (entry + INTO_ROOM_FT).min((entry + exit) / 2.0);
+            }
+        }
+        short
+    };
+    // Every corner by the same measure, a little off the floor and the ceiling: before a wall at a slant the way would be deep and shallow by turns, with nothing to stand on in between.
+    for c in &mut corners {
+        let y = c.at[1] + (at[1] - c.at[1]).clamp(-0.1, 0.1);
+        reach(c, y);
+    }
     let n = corners.len();
     let mut out: Vec<Through> = vec![];
     for (i, c) in corners.iter().enumerate() {
@@ -570,18 +590,8 @@ fn followed(corners: Vec<Through>, at: &Vec2, begins: &dyn Fn(usize, &Vec2) -> O
                 let u = (t - t0) / (t1 - t0);
                 let mix = |a: &Vec2, b: &Vec2| [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
                 let mut here = Through { at: mix(&a.at, &b.at), entry: mix(&a.entry, &b.entry), end: mix(&a.end, &b.end) };
-                let mut short = 0.0_f64;
-                for (i, k) in [1.0, -1.0].into_iter().enumerate() {
-                    // At this side, and in the middle at this height.
-                    let near = [here.at[0] + (at[0] - here.at[0]) * 0.03, here.at[1]];
-                    let Some([entry, exit]) = [near, [at[0], here.at[1]]].iter().filter_map(|q| begins(i, q)).max_by(|a, b| a[0].total_cmp(&b[0])) else { continue };
-                    let by = entry + IN_FT.min((exit - entry) / 2.0) - k * here.end[i];
-                    if by > 0.0 {
-                        short = short.max(by);
-                        here.entry[i] = k * entry;
-                        here.end[i] = k * (entry + INTO_ROOM_FT).min((entry + exit) / 2.0);
-                    }
-                }
+                let y = here.at[1];
+                let short = reach(&mut here, y);
                 if short > 0.0 && worst.as_ref().is_none_or(|w| short > w.0) {
                     worst = Some((short, j, t, here));
                 }

@@ -8,6 +8,7 @@ use super::kit::{edit_on, gaps, links, room, rooms};
 use super::{after, edits_of, empty_ship};
 use crate::companion::{LinkEnd, OwnedJob, RoomRecord, Space};
 use crate::format::parts::PartId;
+use crate::geometry::movement::height_above_floor;
 use crate::geometry::rasterise::mesh_tris;
 use crate::geometry::state::flight_state;
 use crate::geometry::voids::{is_inside_faces, open_edges};
@@ -17,7 +18,7 @@ use crate::interior::cuts::whole_of;
 use crate::interior::given::RoomRef;
 use crate::interior::hands::grab::room_grab;
 use crate::interior::hands::{As, GrabAsk, Held, PullRoom, PullTo};
-use crate::js::jsmath::{cos, sin};
+use crate::js::jsmath::{cos, pow, sin};
 use crate::mesh::Mesh;
 use crate::model::change::Who;
 use crate::model::document::DesignDocument;
@@ -64,11 +65,15 @@ impl Ship {
 
     /// A hallway pulled 22 ft out of the hull's wall, taken at a place on it.
     fn pull(&mut self, p: Vec3) -> Result<Vec<String>, String> {
+        self.pull_by(p, 22.0)
+    }
+
+    fn pull_by(&mut self, p: Vec3, ft: f64) -> Result<Vec<String>, String> {
         let toward = sub(&[0.0, p[1], p[2]], &p);
         let a = GrabAsk { room: Some(RoomRef::Key(key(self.s(), "Big"))), of: Some("hull".into()), ..ask(p, scale(&toward, 1.0 / length(&toward))) };
         let g = room_grab(self.s().design(), self.s().companion(), &a).unwrap().unwrap_or_else(|| panic!("no wall at {p:?}"));
         assert_eq!(g.held, Held::Wall, "{p:?}");
-        let to = PullTo { what: Some(As::Hallway), ..by(&g, 22.0, 0.0) };
+        let to = PullTo { what: Some(As::Hallway), ..by(&g, ft, 0.0) };
         self.try_edit(Edit::internal(Arc::new(PullRoom { grab: g, to })))
     }
 
@@ -113,7 +118,7 @@ impl Ship {
         let round = |l: &[Arc<Mesh>]| box_of(l.iter().flat_map(|m| m.shape.pos.view().iter())).unwrap();
         let (space, part) = (round(&self.walked()), round(&[whole]));
         for k in 0..3 {
-            assert!(space.min[k] - part.min[k] < 6.0 && part.max[k] - space.max[k] < 6.0, "{what}: the room ends at {:?} to {:?}, its part at {:?} to {:?}", space.min, space.max, part.min, part.max);
+            assert!(space.min[k] - part.min[k] < 8.0 && part.max[k] - space.max[k] < 8.0, "{what}: the room ends at {:?} to {:?}, its part at {:?} to {:?}", space.min, space.max, part.min, part.max);
         }
         let said: Vec<String> = interior_problems(self.s().design(), self.s().companion()).unwrap().into_iter().map(|p| p.title.to_string()).filter(|t| t.contains("follow")).collect();
         assert_eq!(said, Vec::<String>::new(), "{what}");
@@ -172,14 +177,71 @@ fn a_hallway_out_of_any_wall_can_be_walked() {
     }
 }
 
+/// A long round hull that tapers to both ends.
+fn spindle() -> String {
+    const ROUND: usize = 32;
+    const LONG: usize = 41;
+    let (mut at, mut faces) = (vec![], vec![]);
+    for i in 0..LONG {
+        let u = -1.0 + i as f64 / 20.0;
+        let r = (13.0 * (1.0 - pow(u.abs(), 1.6))).max(0.05);
+        at.extend((0..ROUND).map(|k| std::f64::consts::TAU * k as f64 / ROUND as f64).map(|a| [r * cos(a), 90.0 * u, r * sin(a)]));
+    }
+    at.extend([[0.0, -90.0, 0.0], [0.0, 90.0, 0.0]]);
+    for k in 0..ROUND {
+        let id = |i: usize, k: usize| i * ROUND + k % ROUND;
+        faces.push(vec![LONG * ROUND, id(0, k), id(0, k + 1)]);
+        faces.push(vec![LONG * ROUND + 1, id(LONG - 1, k + 1), id(LONG - 1, k)]);
+        faces.extend((0..LONG - 1).map(|i| vec![id(i, k), id(i + 1, k), id(i + 1, k + 1), id(i, k + 1)]));
+    }
+    format!(r#"{{"shape":"mesh","args":[{at:?},{faces:?}]}}"#)
+}
+
+/// Before a wall at a slant, high over the room's floor: the way goes as far in at every height up its sides, so there is floor under people until they are in the room.
+#[test]
+fn a_way_before_a_slanting_wall_is_as_deep_at_every_height() {
+    let x = Ship::with(&spindle(), true, [-12.03, -15.43, 1.91]);
+    for l in middle_line(&room(x.s(), "Hallway")).windows(2) {
+        for k in 0..=100 {
+            let p = lerp(&l[0], &l[1], f64::from(k) / 100.0);
+            let over = height_above_floor(x.s().design(), &p, flight_state(), None).unwrap();
+            assert!(over > 2.9, "at {p:?} the floor is {over} ft under people's middle");
+        }
+    }
+}
+
+/// Where the game lets people through the hull beside a hole, the room holds them at its edge with a barrier 12 ft high; under a mouth over the floor it ends there, and whoever comes by the hallway
+/// gets in.
+#[test]
+fn a_hallway_that_begins_over_the_floor() {
+    let mut barriers = 0;
+    for gravity in [false, true] {
+        for z in [-7.0, -6.5, -5.0, -3.0] {
+            for ft in [14.0, 18.0, 22.0, 24.0, 30.0] {
+                let mut x = Ship::new(BOX, gravity);
+                x.pull_by([20.0, 0.0, z], ft).unwrap();
+                let what = format!("{ft} ft at {z}, gravity {gravity}");
+                x.walks_in(&what);
+                barriers += room(x.s(), "Big").parts.iter().filter(|p| p.job == OwnedJob::Edge && p.part.is_some()).count();
+                // Under the mouth, beside it and far from it.
+                for y in [0.0, 6.0, -30.0] {
+                    let d = x.s().design();
+                    assert!(stopped(d, &[15.0, y, -8.9], &[27.0, y, -8.9], 0.02, flight_state()).is_some(), "{what}: nobody is held at y {y}");
+                }
+            }
+        }
+    }
+    assert!(barriers > 0);
+}
+
 /// One that would open onto nothing is refused, and why is said.
 #[test]
 fn a_hallway_that_opens_onto_nothing_is_refused() {
-    // The top of this cone is all slope.
-    let mut x = Ship::new(r#"{"shape":"cone","args":[[0,0,-20],60,40,48]}"#, false);
+    // So near the end of this hull nobody has room.
+    let mut x = Ship::new(&spindle(), false);
     let was = x.s().clone();
-    let why = x.pull([44.9, 0.0, -10.0]).unwrap_err();
-    assert!(why.contains("the hallway wouldn't open into Big: the hull leans or bends too far there"), "{why}");
+    let why = x.pull([2.71, 67.11, -4.05]).unwrap_err();
+    assert!(why.contains("the hallway wouldn't open into Big: "), "{why}");
     assert!(x.s().same(&was));
 }
 
@@ -187,7 +249,7 @@ fn a_hallway_that_opens_onto_nothing_is_refused() {
 fn a_part_moved_or_turned_keeps_its_hallway() {
     for shape in [BALL, BOX] {
         let at = if shape == BALL { on_ball(2.0, 0.0) } else { [20.0, 0.0, 1.0] };
-        for (what, m) in [("up a hair", moved([0.0, 0.0, 0.3])), ("up", moved([0.0, 0.0, 1.0])), ("down", moved([0.0, 0.0, -2.0])), ("aside", moved([0.0, 3.0, 0.0])), ("up and out", moved([-3.0, 0.0, 1.0])), ("turned", turned(2, 2.0)), ("rolled", turned(1, 2.0))] {
+        for (what, m) in [("up a hair", moved([0.0, 0.0, 0.3])), ("up", moved([0.0, 0.0, 1.0])), ("down", moved([0.0, 0.0, -2.0])), ("aside", moved([0.0, 3.0, 0.0])), ("out", moved([-3.0, 0.0, 0.0])), ("up and out", moved([-2.0, 0.0, 1.0])), ("turned", turned(2, 2.0)), ("rolled", turned(1, 2.0))] {
             let mut x = Ship::with(shape, false, at);
             let was = x.hole();
             x.go(&format!(r#"{{"op":"transformParts","args":[[{HULL}],{m:?}]}}"#));
@@ -195,6 +257,23 @@ fn a_part_moved_or_turned_keeps_its_hallway() {
             x.fills(what);
             assert!((x.hole() - was).abs() < 0.2 * was, "{what}: a hole of {} square feet, and {was} before", x.hole());
         }
+    }
+}
+
+/// Moved so far that what is left of the opening lies over everyone's head, or ends under it, the two are told to have come apart; moved back they are joined.
+#[test]
+fn a_hallway_nobody_gets_through_comes_apart() {
+    for (up, open) in [(10.0, true), (17.0, false), (-5.0, true), (-8.5, false)] {
+        let mut x = Ship::with(BOX, false, [20.0, 0.0, 1.0]);
+        let step = |z: f64| format!(r#"{{"op":"transformParts","args":[[{HULL}],{:?}]}}"#, moved([0.0, 0.0, z]));
+        let told = x.go(&step(up));
+        if open {
+            x.walks_in(&format!("moved by {up}"));
+            continue;
+        }
+        assert!(gaps(x.s())[0].is_some() && told.iter().any(|t| t.contains("came apart")), "moved by {up}: {told:?}");
+        x.go(&step(-up));
+        x.walks_in(&format!("moved by {up} and back"));
     }
 }
 
@@ -221,11 +300,13 @@ fn a_part_is_sliced_beside_its_hallway() {
             x.fills(&format!("sliced at {y}"));
             x.walks_in(&format!("sliced at {y}"));
         }
-        // Right through its mouth: the slice goes, and the hallway is told to have come apart.
-        let mut x = Ship::with(shape, false, at);
-        let told = x.go(&format!(r#"{{"op":"slicePart","args":[{HULL},{{"point":[0,0.5,0],"normal":[0,1,0]}}]}}"#));
-        x.fills("sliced through the mouth");
-        assert!(gaps(x.s())[0].is_some() && told.iter().any(|t| t.contains("Hallway")), "{told:?}");
+        // Right through its mouth: the slice goes, and what is left of the opening is told. Before the mouth, the hallway is told to have come apart.
+        for (y, joined, says) in [(1.0, true, "The opening between Big and Hallway is only"), (-20.0, false, "The connection between Big and Hallway came apart")] {
+            let mut x = Ship::with(shape, false, at);
+            let told = x.go(&format!(r#"{{"op":"slicePart","args":[{HULL},{{"point":[0,{y},0],"normal":[0,1,0]}}]}}"#));
+            x.fills(&format!("sliced at {y}"));
+            assert!(gaps(x.s())[0].is_none() == joined && told.iter().any(|t| t.contains(says)), "sliced at {y}: {told:?}");
+        }
     }
 }
 

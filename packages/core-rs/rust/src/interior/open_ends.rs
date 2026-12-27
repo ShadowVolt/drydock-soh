@@ -15,13 +15,13 @@ use super::links::{add_open, end_on, heal_cuts, joint_of, parts_from, room_name,
 use super::openings::{box2, on_wall, size_of, straight_corners, upright, wall_under, OnWall, Opening};
 use super::platforms::{host_of, platform_of};
 use super::runs::RunEnd;
-use super::shape::pieces_of;
+use super::shape::{pieces_of, MIDDLE_FT};
 use super::work::Work;
 use crate::build::hull::kernel::inside2;
 use crate::build::path_frames::col;
 use crate::companion::room_look::with_key;
 use crate::companion::rooms::link_frame;
-use crate::companion::{Leg, LinkEnd, RoomLink, RoomLinkKind, RoomRecord, RoomsEntry, Run, Space, Text};
+use crate::companion::{Gap, GapReason, Leg, LinkEnd, RoomLink, RoomLinkKind, RoomRecord, RoomsEntry, Run, Space, Text};
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
 use crate::format::units::FEET_PER_METER;
@@ -83,9 +83,9 @@ fn whole_end(run: &Run, frame: &Mat4, end: RunEnd, link: &Mat4) -> Result<Option
     Ok(Some(p))
 }
 
-/// The outline a link has as a hallway's whole end, in its own frame: what of that end lies on the other room's wall. None where neither of its ends is a hallway's, or no wall is
-/// there.
-fn open_outline(w: &Work, l: &Arc<RoomLink>) -> Result<Option<Vec<Vec2>>, SohError> {
+/// The outline a link has as a hallway's whole end, in its own frame: what of that end lies on the other room's wall, and why nobody walks through it, if so. None where neither of its ends
+/// is a hallway's, or no wall is there.
+fn open_outline(w: &Work, l: &Arc<RoomLink>) -> Result<Option<(Vec<Vec2>, Option<GapReason>)>, SohError> {
     let e = w.rooms();
     let (Some(at), [a, b]) = (link_frame(&e, l), &l.ends[..]) else { return Ok(None) };
     // By the second room where both end there: that is the one that was drawn to the first.
@@ -95,11 +95,14 @@ fn open_outline(w: &Work, l: &Arc<RoomLink>) -> Result<Option<Vec<Vec2>>, SohErr
         let r = &r;
         if !matches!(r.seen, Space::Pieces(_) | Space::Run(_) | Space::Body(_)) && !link_closes(w, l)? {
             // A modeled wall whose hole somebody changed can't be told from its hole any more.
-            return Ok(Some(Opening { at, outline: l.outline.clone() }.straight()));
+            return Ok(Some((Opening { at, outline: l.outline.clone() }.straight(), None)));
         }
         let o = Opening { at, outline: straight_corners(&p) }.moved(&invert_affine(&r.frame)?);
         let on = on_wall(w, r, &if i == 1 { o } else { o.turned() })?;
-        return Ok(on.filter(large_enough).map(|on| if i == 1 { on.outline } else { on.outline.iter().rev().map(|q| [-q[0], q[1]]).collect() }));
+        return Ok(on.filter(large_enough).map(|on| {
+            let amiss = out_of_reach(r, &on.outline, &p);
+            (if i == 1 { on.outline } else { on.outline.iter().rev().map(|q| [-q[0], q[1]]).collect() }, amiss)
+        }));
     }
     Ok(None)
 }
@@ -107,6 +110,21 @@ fn open_outline(w: &Work, l: &Arc<RoomLink>) -> Result<Option<Vec<Vec2>>, SohErr
 fn large_enough(on: &OnWall) -> bool {
     let [lo, hi] = box2(&on.outline);
     hi[0] - lo[0] >= LEAST_FT && hi[1] - lo[1] >= LEAST_FT
+}
+
+/// Why nobody who walks in a hallway comes through what is open of its end into a room in a hull part, if so: their middle has to be before it, and in a low hallway half its height, or they stand
+/// before the hull. Between drawn rooms such an opening stays, as a step that is told of (passage.rs `Amiss::Step`).
+fn out_of_reach(r: &RoomRecord, open: &[Vec2], end: &[Vec2]) -> Option<GapReason> {
+    if !is_filled(r) {
+        return None;
+    }
+    let ([a, b], [lo, hi]) = (box2(open), box2(end));
+    let middle = lo[1] + MIDDLE_FT.min((hi[1] - lo[1]) / 2.0);
+    if a[1] >= middle {
+        Some(GapReason::Height)
+    } else {
+        (b[1] <= middle).then_some(GapReason::TooShort)
+    }
 }
 
 /// Whether two outlines have the same corners within `by` feet, wherever each begins.
@@ -126,7 +144,7 @@ fn covers_same(a: &[Vec2], b: &[Vec2]) -> bool {
 pub(super) fn mark_open(w: &mut Work, key: &Text) -> Result<(), SohError> {
     let l = w.link(key)?;
     let now = if l.kind == RoomLinkKind::Opening { open_outline(w, &l)? } else { None };
-    let on = now.filter(|now| covers_same(&Opening { at: identity(), outline: l.outline.clone() }.straight(), now));
+    let on = now.map(|x| x.0).filter(|now| covers_same(&Opening { at: identity(), outline: l.outline.clone() }.straight(), now));
     if on.is_none() && !is_open(&l) {
         return Ok(());
     }
@@ -138,22 +156,26 @@ pub(super) fn mark_open(w: &mut Work, key: &Text) -> Result<(), SohError> {
     Ok(())
 }
 
-/// Gives an open end the outline it has now that its rooms may have another shape. One that came apart keeps what it had.
-pub(super) fn follow_open(w: &mut Work, key: &Text) -> Result<(), SohError> {
+/// Gives an open end the outline it has now that its rooms may have another shape. One that came apart keeps what it had. What is told is the gap where so little of it is left, or so high up,
+/// that nobody walks through.
+pub(super) fn follow_open(w: &mut Work, key: &Text) -> Result<Option<Gap>, SohError> {
     // What moved by less than this is only rounding.
     const MOVED_FT: f64 = 2e-3;
     let l = w.link(key)?;
     if !is_open(&l) {
-        return Ok(());
+        return Ok(None);
     }
-    let Some(now) = open_outline(w, &l)? else { return Ok(()) };
+    let Some((now, amiss)) = open_outline(w, &l)? else { return Ok(None) };
+    if let (Some(why), Some(at)) = (amiss, link_frame(&w.rooms(), &l)) {
+        return Ok(Some(Gap { why, at: Opening { at, outline: l.outline.clone() }.middle() }));
+    }
     if same(&Opening { at: identity(), outline: l.outline.clone() }.straight(), &now, MOVED_FT) {
-        return Ok(());
+        return Ok(None);
     }
     // A hole in a hull or a model closes as it was cut.
     heal_cuts(w, key)?;
     w.set_link(key, RoomLink { outline: straight_corners(&now), ..(*w.link(key)?).clone() });
-    Ok(())
+    Ok(None)
 }
 
 /// The outline of a door in an opening, in the link's frame: as large as their own door, or a plain one's size, on the middle of its sill and within it.
@@ -336,7 +358,7 @@ pub(super) fn meets(w: &Work, but: Option<&Text>, run: &Run, frame: &Mat4, end: 
             continue;
         }
         let o = Opening { at: multiply(&to_room, &at), outline: outline.0.clone() };
-        let Some(on) = on_wall(w, r, &o)?.filter(large_enough) else { continue };
+        let Some(on) = on_wall(w, r, &o)?.filter(|on| large_enough(on) && out_of_reach(r, &on.outline, &o.straight()).is_none()) else { continue };
         let far = on.middle.abs();
         if far <= meets_ft(r) && best.as_ref().is_none_or(|b| nearer(far, k, b)) {
             best = Some((far, Meets { room: k.clone(), back: (-on.low).max(0.0) }));
