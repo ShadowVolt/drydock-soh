@@ -1008,7 +1008,9 @@ impl Js for Companion {
         put!(m, ?, self.drawings, "drawings");
         put!(m, ?, self.guide, "guide");
         put!(m, ?, self.ignored, "ignored");
-        put!(m, =, self.frames, "frames");
+        if !self.frames.is_empty() {
+            put!(m, =, self.frames, "frames");
+        }
         put!(m, =, self.other, "other");
         put!(m, ?, self.unused, "unused");
         Value::Obj(m)
