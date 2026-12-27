@@ -268,6 +268,6 @@ pub(super) fn open_joint(w: &mut Work, room: &Text, hallway: &Text, end: RunEnd,
     let r = w.room(hallway)?;
     let Space::Run(run) = &r.seen else { return refuse(format!("{} is not a hallway", r.name)) };
     let outline = whole_end(run, &r.frame, end, at)?.map_or_else(|| upright(run.width, run.height), |p| straight_corners(&p));
-    let spec = LinkSpec { kind: JointKind::Opening, from: RoomRef::Key(room.clone()), to: Side::Room(RoomRef::Key(hallway.clone())), at: *at, outline: Outline(outline), door: None, crew: None, outer: None };
+    let spec = LinkSpec { kind: JointKind::Opening, from: RoomRef::Key(room.clone()), to: Side::Room(RoomRef::Key(hallway.clone())), at: *at, outline: Outline(outline), door: None, crew: None, outer: None, hold: None };
     add_open(w, &spec)
 }

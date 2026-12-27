@@ -163,8 +163,10 @@ export interface RoomLinkSpec {
   readonly crew?: boolean;
   /** To the outside alone: the opening's outline at the hull, in the plane of `outline`. The way between the two is lofted, and keeps to the hull when that is reshaped. Left out: the same one. */
   readonly outer?: readonly Corner[];
+  /** An opening to the outside alone: whether an unseen barrier keeps people from stepping off its rim, in a floor all round it, in a wall across its foot. A ship comes in over the barrier. Left out: held in a floor, open in a wall. */
+  readonly hold?: boolean;
 }
-export type RoomLinkPatch = Partial<Pick<RoomLinkSpec, 'at' | 'outline' | 'crew' | 'outer'>> & {
+export type RoomLinkPatch = Partial<Pick<RoomLinkSpec, 'at' | 'outline' | 'crew' | 'outer' | 'hold'>> & {
   /** A door for the opening, or 'none' to take its door out and leave the opening. In a hallway's whole end a door gets wall round it, unless `outline` says how large. */
   readonly door?: RoomLinkSpec['door'] | 'none';
 };
@@ -385,9 +387,9 @@ export type BayCraft =
   | { readonly box: Vec3 }
   | { readonly vehicle: 'ground' | 'water' | 'space' | 'rocket' };
 export interface BayTry {
-  /** Its place at rest. Left out: the middle of the floor, facing out of the door. */
+  /** Its place at rest. Left out: the middle of the floor, facing out of the door; where that doesn't do, or the way in is in the floor or the ceiling, the place nearest the opening that does. */
   readonly rest?: Mat4;
-  /** The way in, from outside to the rest. Left out: straight along the door's axis. */
+  /** The way in, from outside to the rest. Left out: straight along the door's axis; through an opening in a floor or a ceiling, or over a barrier at its rim, through its middle, aside and down. */
   readonly way?: readonly Vec3[];
 }
 export type BayWhy = 'pivot-not-in-room' | 'no-floor' | 'starts-inside-hull' | 'door-shut-on-line' | 'line-blocked' | 'height-not-known';
@@ -405,6 +407,8 @@ export interface BayFit {
   readonly door: number | null;
   /** The bay's launchers, and whether each has a clear line out. */
   readonly launchers: readonly { readonly part: number; readonly clear: boolean }[];
+  /** How many places on the floor were tried. With more than one and no clear answer none of them does, and this is the one that comes nearest to it. */
+  readonly tried: number;
 }
 /** Why a fit is poor: drawing the space by hand is the better way then. */
 export type FitTrouble = 'little-floor' | 'split-floors' | 'rough-floor' | 'leaky' | 'no-floor' | 'edge';

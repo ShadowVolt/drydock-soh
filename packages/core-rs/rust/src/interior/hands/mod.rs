@@ -551,7 +551,7 @@ fn turn_down(w: &mut Work, room: &Text, gravity: Option<Vec<GravityArea>>) -> Re
 
 /// An opening from one room into another, its +z into the first.
 fn open(w: &mut Work, from: &Text, to: &Text, at: Mat4, outline: Outline) -> Result<(), SohError> {
-    let spec = LinkSpec { kind: JointKind::Opening, from: RoomRef::Key(from.clone()), to: Side::Room(RoomRef::Key(to.clone())), at, outline, door: None, crew: None, outer: None };
+    let spec = LinkSpec { kind: JointKind::Opening, from: RoomRef::Key(from.clone()), to: Side::Room(RoomRef::Key(to.clone())), at, outline, door: None, crew: None, outer: None, hold: None };
     add_joint(w, &spec).map(|_| ())
 }
 

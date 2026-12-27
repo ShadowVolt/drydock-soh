@@ -257,7 +257,7 @@ fn nearest_sheet(all: &[Facet], outline: &[Vec2]) -> Vec<Facet> {
 }
 
 /// How far a point is from a line between two others, and where on it.
-fn to_segment(p: &Vec2, a: &Vec2, b: &Vec2) -> (f64, Vec2) {
+pub(super) fn to_segment(p: &Vec2, a: &Vec2, b: &Vec2) -> (f64, Vec2) {
     let d = [b[0] - a[0], b[1] - a[1]];
     let l2 = d[0] * d[0] + d[1] * d[1];
     let t = if l2 > 0.0 { (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0) } else { 0.0 };
