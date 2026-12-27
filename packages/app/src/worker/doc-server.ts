@@ -12,7 +12,7 @@ import { dirname, resolve } from 'node:path';
 import * as api from '@drydock-soh/core/api';
 import { CLAUDE, CoreLost, RustCheckHost, askedSoFar, drop, handleCount, hostFile, op, questions, sectionsOf, PART_CHANGED, type Answer, type Asked, type RustDocument } from '@drydock-soh/core-rs';
 import {
-  companionPathOf, describeChange, FileRefused, hashOf, librarySources, OpenedAnother, readSketch, rootedFiles, Session, tools, viewTools, type FileAccess, type StepOwner, type ToolDef, type ToolResult,
+  companionPathOf, describeChange, FileRefused, hashOf, librarySources, OpenedAnother, readSketch, rootedFiles, Session, toolName, tools, viewTools, type FileAccess, type StepOwner, type ToolDef, type ToolResult,
 } from '@drydock-soh/tools';
 import { askedSteps, unitBuffers, type UvDisplayUnit } from '../shared/uv-display';
 import { APP_FILE_TOOLS, type Became, type CheckMirrorJob, type DocEvent, type DocRequest, type StepData, type DoorDefaultsAnswer, type HistoryAnswer, type ImagePreviewAnswer, type ImportAnswer, type LaidLayersAnswer, type PackPlanAnswer, type RoomAnswer, type PaintDueAnswer, type PaletteAnswer, type PickAnswer, type PreviewAnswer, type FigureAnswer, type PanelFilesAnswer, type PreviewLoadAnswer, type SystemsAnswer, type SystemsView, type StarterAnswer, type SystemsCrewAnswer, type SweepAnswer, type FinalizeAnswer, type UvIslandsAnswer, type TrimUseAnswer, type UvDisplayAnswer, type AtlasPlanAnswer, ATLAS_THUMB_PX } from '../shared/doc-protocol';
@@ -1844,7 +1844,7 @@ export class DocServer {
   // ------------------------------------------------------------------ tool calls
 
   private tool(m: Extract<DocRequest, { type: 'tool' }>): void {
-    const def = BY_NAME.get(m.name);
+    const def = BY_NAME.get(toolName(m.name));
     if (!def) {
       this.post({ type: 'toolResult', id: m.id, ok: false, error: `There is no tool "${m.name}" here.` });
       return;

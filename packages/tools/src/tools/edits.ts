@@ -5,6 +5,7 @@
 // and its history as they were (Session.edit builds every edit's command before applying any).
 import { DETAIL_WRITTEN } from '@drydock-soh/core-rs';
 import { allocatedTotal, allocations, EDIT_DOCS, EDIT_OPS, EDIT_SIGNATURES, hullVolume, type ArgKind, type Design, type Edit, type EditOp } from '@drydock-soh/core/api';
+import { coreEdit, coreName, scriptName } from '../names';
 import { ToolRefused, withoutExtensions, type JsonSchema, type ToolDef } from '../tool';
 import { wholeEdits } from './faces';
 import { GEAR_EDIT_TEXTS } from './gear';
@@ -304,7 +305,7 @@ function editTool(op: EditOp): ToolDef {
     name,
     // What every edit does (one undo step, a check after it, nothing changed when refused) is in the host's instructions.
     description: GEAR_EDIT_TEXTS[op]?.description ?? EDIT_DOCS[op].summary,
-    more: `${GEAR_EDIT_TEXTS[op] ? `${GEAR_EDIT_TEXTS[op]!.more}\n` : ''}${EDIT_MORE[op] ? `${EDIT_MORE[op]}\n` : ''}In a script: api.${signature}. In apply_edits: { op: '${op}', args: [${params.map((p) => p.name).join(', ')}] }.`,
+    more: `${GEAR_EDIT_TEXTS[op] ? `${GEAR_EDIT_TEXTS[op]!.more}\n` : ''}${EDIT_MORE[op] ? `${EDIT_MORE[op]}\n` : ''}In a script: api.${scriptName(op)}${signature.slice(op.length)}. In apply_edits: { op: '${scriptName(op)}', args: [${params.map((p) => p.name).join(', ')}] }.`,
     inputSchema: editSchema(op),
     async handler(s, input) {
       const given = input ?? {};
@@ -339,7 +340,7 @@ const applyEditsTool: ToolDef = {
     "op is an edit's name (moveElements) and args its arguments, mostly those of the tool move_elements. " +
     'Room and joint tools send other names (add_room: makeRoom; addRoom keeps no room), and sheet, mark and panel-line tools have their own fields. ' +
     'tool_help apply_edits lists every op and what those send.',
-  more: `The ops: ${TOLD_OPS.join(', ')}.\nThe room and joint tools send: ${SENDS}.\n${SHEET_FORMS}\nIn UV and texture edits a face number takes the whole face, until an edit before them in the list may have changed, joined or deleted faces; from there on just the stored faces listed.`,
+  more: `The ops: ${TOLD_OPS.map(scriptName).join(', ')}.\nThe room and joint tools send: ${SENDS}.\n${SHEET_FORMS}\nIn UV and texture edits a face number takes the whole face, until an edit before them in the list may have changed, joined or deleted faces; from there on just the stored faces listed.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -347,7 +348,7 @@ const applyEditsTool: ToolDef = {
         type: 'array',
         items: {
           type: 'object',
-          properties: { op: { type: 'string', enum: TOLD_OPS }, args: { type: 'array' } },
+          properties: { op: { type: 'string', enum: TOLD_OPS.map(scriptName) }, args: { type: 'array' } },
           required: ['op', 'args'],
           additionalProperties: false,
         },
@@ -366,7 +367,14 @@ const applyEditsTool: ToolDef = {
     if (!Array.isArray(edits)) throw new ToolRefused('apply_edits: edits is needed: a list of { op, args }');
     if (label !== undefined && label !== null && (typeof label !== 'string' || label === '')) throw new ToolRefused('apply_edits: label must be a non-empty string');
     // Each edit is checked, copied and named by the api when the command is built, so nothing runs until all are fine.
-    return s.edit(typeof label === 'string' ? label : 'edits', wholeEdits(s.requireDoc('apply_edits').design, edits as Edit[]));
+    const given = edits as Edit[];
+    try {
+      return await s.edit(typeof label === 'string' ? label : 'edits', wholeEdits(s.requireDoc('apply_edits').design, given.map(coreEdit)));
+    } catch (e) {
+      // The core names a refused edit by its own name: say the one the caller wrote.
+      if (e instanceof Error) e.message = e.message.replace(/\bedit (\d+) \((\w+)\)/, (all, n, op) => (coreName(given[n - 1]?.op ?? '') === op ? `edit ${n} (${given[n - 1]!.op})` : all));
+      throw e;
+    }
   },
 };
 

@@ -12,6 +12,7 @@ import { newEngine, runSandbox, SCRIPT_LIMITS, type SandboxOutcome, type ScriptL
 import type { Session } from '../session';
 import { ToolRefused, type ToolDef, type ToolResult } from '../tool';
 import { SHEET_FORMS } from './sheets';
+import { listedNames } from '../names';
 
 export interface RunScriptInput {
   /** The script; exactly one of code and file. */
@@ -209,7 +210,7 @@ export const runScriptTool: ToolDef = {
     `The edits of sheets, marks and panel lines take what the core takes, not the fields of their tools. ${SHEET_FORMS} ` +
     'uvIslands, markSpot, flatAreas, previewPanelLines and renderTexture take null for their second argument, the companion, and get the design\'s own: api.markSpot(design, null, mark). ' +
     `Console output is kept up to ${SCRIPT_LIMITS.consoleChars / 1024} KB, and the returned value up to ${SCRIPT_LIMITS.valueChars / 1024 / 1024} MB as JSON. ` +
-    `The api functions: ${SCRIPT_FUNCTIONS.join(', ')}. The api tables: ${SCRIPT_DATA.join(', ')}.`,
+    `The api functions: ${listedNames(SCRIPT_FUNCTIONS).join(', ')}. The api tables: ${SCRIPT_DATA.join(', ')}.`,
   inputSchema: {
     type: 'object',
     properties: {

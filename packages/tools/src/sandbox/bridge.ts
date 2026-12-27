@@ -20,6 +20,7 @@ import * as api from '@drydock-soh/core/api';
 import { EDIT_OPS, EMPTY_COMPANION, HOST_ONLY, MAX_SHAPE_TRIANGLES, pictureSize, TEXTURE_OPTION_SCHEMAS, texturePixels, type Companion, type Design, type Edit, type TextureKind } from '@drydock-soh/core/api';
 import { questions, type Pair, type Step } from '../questions';
 import { refuseOnKeptRoom } from '../kept-walls';
+import { coreEdit, coreName, NAMES } from '../names';
 import { Trial, type PrepareEdits } from './trial';
 
 export const TAG_BYTES = '\u0000b';
@@ -36,9 +37,11 @@ export interface Wire {
 const exported = Object.entries(api as Record<string, unknown>).filter(([name]) => !HOST_ONLY.includes(name));
 
 /** The api functions a script calls, by name (every api export but HOST_ONLY's that is a function). */
-const FUNCTIONS: ReadonlyMap<string, (...args: unknown[]) => unknown> = new Map(
+const FUNCTIONS = new Map<string, (...args: unknown[]) => unknown>(
   exported.filter(([, v]) => typeof v === 'function') as [string, (...args: unknown[]) => unknown][],
 );
+// A function or edit that has a new name answers to both.
+for (const [, , fn, listed] of NAMES) if (fn && FUNCTIONS.has(fn)) FUNCTIONS.set(listed!, FUNCTIONS.get(fn)!);
 /** The api's data exports (constants and tables), by name. */
 const DATA: ReadonlyMap<string, unknown> = new Map(exported.filter(([, v]) => typeof v !== 'function'));
 const EDIT_NAMES: ReadonlySet<string> = new Set(EDIT_OPS);
@@ -51,7 +54,7 @@ const COMPANION_AT: Readonly<Record<string, number>> = Object.freeze({
   cutsOf: 1, partsNamed: 2,
 });
 
-/** The api function names a script can call, sorted. */
+/** The api function names a script can call, sorted, old and new (run_script lists the new: listedNames). */
 export const SCRIPT_FUNCTIONS: readonly string[] = Object.freeze([...FUNCTIONS.keys()].sort());
 /** The api data names a script can read, sorted. */
 export const SCRIPT_DATA: readonly string[] = Object.freeze([...DATA.keys()].sort());
@@ -354,7 +357,7 @@ export class Bridge {
     const companion = this.companionOf(first);
     this.companions.set(first, companion);
     if (name === 'applyEdit' || (name === 'applyEdits' && Array.isArray(args[1]))) {
-      const made = questions.applied({ design: first, companion }, name === 'applyEdit' ? { one: args[1] as Edit } : { list: args[1] as Edit[] });
+      const made = questions.applied({ design: first, companion }, name === 'applyEdit' ? { one: coreEdit(args[1] as Edit) } : { list: (args[1] as Edit[]).map(coreEdit) });
       this.companions.set(made.design, made.companion);
       return { design: made.design, change: made.change };
     }
@@ -373,7 +376,17 @@ export class Bridge {
    * edits since the last read, which are built into the working pair when the script next reads it; a refused edit
    * throws the core's error and is not added, so a script that catches the refusal carries on as it was.
    */
-  call(name: string, args: unknown[]): unknown {
+  call(asked: string, args: unknown[]): unknown {
+    const name = coreName(asked);
+    try {
+      return this.run(name, args);
+    } catch (e) {
+      if (e instanceof Error && asked !== name) e.message = e.message.replaceAll(`api.${name}`, `api.${asked}`);
+      throw e;
+    }
+  }
+
+  private run(name: string, args: unknown[]): unknown {
     const f = FUNCTIONS.get(name);
     if (!f) {
       throw new Error(DATA.has(name) ? `api.${name} is data, not a function` : `there is no api function named ${JSON.stringify(name)}`);
@@ -444,7 +457,9 @@ export class Bridge {
     this.imagePixels += decoded + (generated ?? 0);
     if (px !== null) this.pixels += px;
     this.stepPixels += drawn;
-    const out = this.answer(name, f, args);
+    // An edit built from others (api.withSymmetry) may hold them under their new names.
+    const answered = this.answer(name, f, args);
+    const out = EDIT_NAMES.has(name) ? coreEdit(answered as Edit) : answered;
     if (generated !== null) {
       // The texture's real size in place of the estimate (a tall wallPanels, long lettering): the next call sees it.
       const size = (out as { size?: unknown }).size;

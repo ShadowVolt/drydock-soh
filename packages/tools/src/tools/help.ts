@@ -4,6 +4,7 @@
 // `more`. It also tells of an edit by its name in the api, for apply_edits and run_script, and of the textures Drydock draws.
 import { EDIT_DOCS, EDIT_OPS, EDIT_SIGNATURES, type EditOp } from '@drydock-soh/core/api';
 import { inlineRefs, textureKinds, wholeNotation } from '../listing';
+import { coreName, listedNames, scriptName, toolName } from '../names';
 import { objectSchema, readInput, ToolRefused, type JsonSchema, type ToolDef, type ToolResult } from '../tool';
 import { editSchema } from './edits';
 
@@ -38,18 +39,18 @@ export function helpTool(all: () => readonly ToolDef[]): ToolDef {
     inputSchema: objectSchema(FIELDS),
     async handler(_s, input): Promise<ToolResult> {
       const name = readInput('tool_help', FIELDS, input).name.trim();
-      const tool = all().find((t) => t.name === name);
+      const tool = all().find((t) => t.name === toolName(name));
       if (tool) return { text: [tool.name, tool.description, ...(tool.more ? [tool.more] : []), inputs(tool.inputSchema)].join('\n') };
-      if ((EDIT_OPS as readonly string[]).includes(name)) {
-        const op = name as EditOp;
-        const call = `${op}(${EDIT_SIGNATURES[op].map((p) => p.name + (p.optional ? '?' : '')).join(', ')})`;
+      if ((EDIT_OPS as readonly string[]).includes(coreName(name))) {
+        const op = coreName(name) as EditOp;
+        const call = `${scriptName(op)}(${EDIT_SIGNATURES[op].map((p) => p.name + (p.optional ? '?' : '')).join(', ')})`;
         return { text: [call, EDIT_DOCS[op].summary, inputs(editSchema(op))].join('\n') };
       }
       const kinds = kindsIn(all());
       if (name === 'textures') return { text: `generate is { kind, options }. The options of each kind:\n\n${[...kinds].map(([k, s]) => kindText(k, s)).join('\n\n')}` };
       const kind = kinds.get(name);
       if (kind) return { text: `generate: { kind: '${name}', options }, the options:\n${kindText(name, kind)}` };
-      const near = [...all().map((t) => t.name), ...EDIT_OPS, ...kinds.keys()].filter((n) => n.toLowerCase().includes(name.toLowerCase().replace(/^.*__/, ''))).slice(0, 12);
+      const near = [...all().map((t) => t.name), ...listedNames(EDIT_OPS), ...kinds.keys()].filter((n) => n.toLowerCase().includes(name.toLowerCase().replace(/^.*__/, ''))).slice(0, 12);
       throw new ToolRefused(`tool_help: there is no tool, edit or texture kind "${name}"${near.length ? `; near it: ${near.join(', ')}` : ''}. A tool that isn't here has all there is to say in the list.`);
     },
   };
