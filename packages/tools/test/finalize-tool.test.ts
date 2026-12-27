@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// finalize_design and volume_suggestions (tools/systems.ts, Systems S1 Task 6). The design is the archive's Scout (a
+// finalize_design and suggest_hull_volume (tools/systems.ts, Systems S1 Task 6). The design is the archive's Scout (a
 // ship the game finalizes), from SOH_FIXTURES; each case is skipped by name without it.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { Session } from '../src/session';
 import { rootedFiles, type FileAccess } from '../src/files';
 import { replaceWhole } from '../src/layer-files';
 import { tools } from '../src/index';
-import { addedLine, finalPathOf, suggestionLine } from '../src/tools/systems';
+import { finalPathOf, NO_ACCEPT } from '../src/tools/systems';
 
 const fixtures = process.env.SOH_FIXTURES ? resolve(process.env.SOH_FIXTURES) : resolve(__dirname, '../../../resources/Shores-of-Hazeron-v.7b2/Blueprints');
 const SCOUT = join(fixtures, 'Spacecraft', 'Scout.SoH');
@@ -118,9 +118,9 @@ describe(`finalize_design${have ? '' : ' (skipped: Scout.SoH not found; set SOH_
     expect(s.unsaved).toBe(false);
   }, T);
 
-  itScout('an id that is not offered refuses the run, writing nothing', async () => {
+  itScout('a call that still picks boxes is refused, writing nothing', async () => {
     const s = await opened();
-    expect(await refusal(call(s, 'finalize_design', { accept: ['core-7'] }))).toMatch(/"core-7" isn't offered for this design.*Nothing was changed\./);
+    for (const accept of [[], ['core@0,0,0..1,1,1']]) await expect(call(s, 'finalize_design', { accept })).rejects.toThrow(NO_ACCEPT);
     expect(existsSync(join(root, 'Ship.final.SoH'))).toBe(false);
   }, T);
 });
@@ -149,23 +149,4 @@ describe(`final copies only from finalize_design${have ? '' : ' (skipped: Scout.
     expect((await call(s, 'save_design', { path: 'Renamed.SoH' })).text).not.toMatch(/refused/i);
     expect((await call(s, 'finalize_design')).text).toMatch(/^Wrote Renamed\.final\.SoH/);
   }, T);
-});
-
-describe('the boxes in words', () => {
-  const part = {} as never;
-  const box = (over: Partial<api.HullSuggestion>): api.HullSuggestion =>
-    ({ id: 'stacked-14@0,-2,1..5,2,3', kind: 'stacked', gain: 4815, near: 14, from: [0, -2, 1], to: [5, 2, 3], by: 'outlines', part, points: 0, ...over }) as api.HullSuggestion;
-
-  it('a stacked box names the estimate that counts the same space twice', () => {
-    expect(suggestionLine(box({}))).toBe(
-      'stacked-14@0,-2,1..5,2,3: a box stacked inside Hull part 14, over the grid corners from (0, -2, 1) to (5, 2, 3) m, +4,815 m³. It gains because the summed outlines of the hull parts, which set the hull volume, count the same space twice',
-    );
-    expect(suggestionLine(box({ by: 'grid' }))).toMatch(/because the grid corners, which set the hull volume, count the same space twice$/);
-  });
-
-  it('an added box says where it sits and what it gained', () => {
-    const core = box({ id: 'core@-3,2,1..4,6,3', kind: 'core', near: 3, from: [-3, 2, 1], to: [4, 6, 3], gain: 1485, by: 'grid' });
-    expect(suggestionLine(core)).toBe('core@-3,2,1..4,6,3: a hidden core box inside Hull part 3, over the grid corners from (-3, 2, 1) to (4, 6, 3) m, +1,485 m³');
-    expect(addedLine(core)).toBe('Added core@-3,2,1..4,6,3: a hidden core box inside Hull part 3, over the grid corners from (-3, 2, 1) to (4, 6, 3) m; it gained 1,485 m³ measured alone.');
-  });
 });

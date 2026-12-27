@@ -4301,7 +4301,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   addSectionLoft: {
-    summary: 'Lofts sections along an axis, frames or a path into a new or replaced Hull or Mesh part.',
+    summary: "Lofts sections along an axis, frames or a path into a new or replaced Hull or Mesh part. Along an axis, a profile's [u, v] is [y, z] for x, [z, x] for y, [x, y] for z.",
     params: {
       spec: {
         anyOf: [
@@ -13328,7 +13328,7 @@ list_crew_roles then says whether each of these is worked, and what the transpor
     does: 'Get the volume that the systems need from the shape there is, without spoiling its look.',
     route: 'native',
     routeWhy: "hull_volume gives the game's three estimates and says which one decides; the last gains are made by finalize_design on a copy only.",
-    tools: ['hull_volume', 'add_part_of_type', 'fit_volumes', 'suggest_hull_volume', 'check'],
+    tools: ['hull_volume', 'fit_volumes', 'suggest_hull_volume', 'check'],
     page: `
 ## How the game measures
     hull_volume {}
@@ -13349,12 +13349,8 @@ Do you need more at all? More volume means more mass, so a slower ship, and a la
 
 What works, from the least change to the most:
 1. Close the body. Parts that should touch, touch. Openings that nobody sees are closed.
-2. Fill what is hollow. A plain Hull box inside a skin of thin parts, out of sight, fills the space for systems. Keep it out of the rooms' way: a room's walkable space lets people through a solid part, so rooms may cross it.
-
-    add_part_of_type { "type": "Hull", "geom": { "faces": { "shapes": [{ "shape": "box", "args": [[-8, -30, 1], [8, 20, 9]] }] } } }
-
-3. Thicken wings, pods and necks a little where the look allows. Ask the user.
-4. Make the whole ship larger. Before the interior is made this is easy (references-and-scale); afterwards it is not.
+2. Thicken wings, pods and necks a little where the look allows. Ask the user.
+3. Make the whole ship larger. Before the interior is made this is easy (references-and-scale); afterwards it is not.
 
 Hull that cannot be seen, outside the visible shape, also counts, but it stops people and shots, and other players bump into nothing. Do that only when the user asks for it.
 
@@ -13363,7 +13359,7 @@ Faces that lie exactly on whole meters lose their points: a cube 10 m wide count
 
     suggest_hull_volume {}
 
-This says what the shift would gain, and offers hidden boxes by their ids. A "core" box fills a hollow. A "stacked" box gains only because the game counts the same space twice; tell the user that, and let them choose. The ids go to finalize_design (test-in-game).
+This says what the shift would gain (test-in-game).
 
 ## After every gain
 The volume changes what the drives need. So:
@@ -13452,12 +13448,12 @@ After each cut, make the same render as before it, from where people stand, and 
 4. save_design. Finalize works on what is saved.
 
 ## The final copy
-See what Finalize can add, let the user choose, and make the copy:
+See what Finalize can gain, and make the copy:
 
     suggest_hull_volume {}
-    finalize_design { "accept": [] }
+    finalize_design {}
 
-accept takes the ids the user chose from suggest_hull_volume; an empty list adds no boxes. The copy gets the paint layers drawn into their sheets, the best small shift for volume, and a full check of its own. It is written beside the design as Name.final.SoH. If it is refused, nothing is written, and the answer says which problem stopped it and at which step.
+The copy gets the paint layers drawn into their sheets, the best small shift for volume, and a full check of its own. It is written beside the design as Name.final.SoH. If it is refused, nothing is written, and the answer says which problem stopped it and at which step.
 
 Two files now, and they are not the same:
 - Name.SoH is the design. All further work happens here.

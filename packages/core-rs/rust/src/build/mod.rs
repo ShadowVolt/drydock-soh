@@ -21,7 +21,6 @@ pub mod tiles_kept;
 pub mod gear_builder;
 pub mod hinge_line;
 pub mod hull;
-pub mod hull_suggestions;
 pub mod kit;
 pub mod lifts;
 pub mod new_part;

@@ -1306,7 +1306,6 @@ export class DocServer {
     const doc = this.doc;
     if (!doc || this.mark() !== m.mark) return answer({ ok: false, stale: true });
     if (this.finalizing) return answer({ ok: false, refused: TEXT.finalize.running });
-    if (!Array.isArray(m.accept) || !m.accept.every((a) => typeof a === 'string')) return answer({ ok: false, refused: TEXT.finalize.badAccept });
     // The file's hash when the design shown is the one on disk: main writes the final copy only while the file has it.
     const source = this.savedSource(doc);
     if (source === null) return answer({ ok: false, refused: TEXT.finalize.unsaved });
@@ -1333,7 +1332,7 @@ export class DocServer {
       else job.end(s.answer.ok ? { ...s.answer, source } : s.answer);
     };
     try {
-      run = this.o.finalize ? this.o.finalize(finalizeAsk(doc, m.accept), hear) : this.finalizeHere(shown(doc), m.accept, hear);
+      run = this.o.finalize ? this.o.finalize(finalizeAsk(doc), hear) : this.finalizeHere(shown(doc), hear);
     } catch (e) {
       if (e instanceof CoreLost) throw e;
       job.end({ ok: false, refused: message(e) });
@@ -1341,8 +1340,8 @@ export class DocServer {
   }
 
   /** The pass with no thread for it: a step a turn. */
-  private finalizeHere({ design, companion }: Shown, accept: readonly string[], hear: (s: FinalizeSaid) => void): Apart {
-    const says = finalizeSays(design, companion, accept, (m) => this.o.log(m));
+  private finalizeHere({ design, companion }: Shown, hear: (s: FinalizeSaid) => void): Apart {
+    const says = finalizeSays(design, companion, (m) => this.o.log(m));
     let over = false;
     const next = (): void => {
       if (over) return;

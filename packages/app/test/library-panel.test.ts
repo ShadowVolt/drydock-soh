@@ -384,7 +384,7 @@ describe('the chain from the dialog to the library service', () => {
       librarySave: (o) => service.save(tab, o),
       libraryCancel: async () => service.cancel(tab),
     };
-    const d = mountFinalize({ parent: parent as never, session, bridge, status: () => undefined, tellView: () => undefined, showCause: () => undefined, showBox: () => undefined, openChecks: () => undefined, gameStatus: () => undefined });
+    const d = mountFinalize({ parent: parent as never, session, bridge, status: () => undefined, tellView: () => undefined, showCause: () => undefined, openChecks: () => undefined, gameStatus: () => undefined });
     return { d, parent, press: (sel: string) => parent.querySelector(sel)!.click() };
   }
 

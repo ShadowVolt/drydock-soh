@@ -80,7 +80,7 @@ export { runScript, scriptTools, ScriptFailed, type RunScriptInput, type RunScri
 export { SCRIPT_LIMITS, type ScriptLimits } from './sandbox/run';
 export { seeTools } from './tools/see';
 export { symmetryTools } from './tools/symmetry';
-export { systemsTools } from './tools/systems';
+export { NO_ACCEPT, systemsTools } from './tools/systems';
 export { turretTools } from './tools/turrets';
 export { sheetTools } from './tools/sheets';
 export { surfaceTools } from './tools/surface';

@@ -68,10 +68,12 @@ describe('a line that brings a feature up', () => {
 
   it('follows a refusal each time where there is a way that works', async () => {
     const s = session();
-    const apart = fake('see_join', new ToolRefused("parts 1 and 2 don't meet; they are 3.00 ft apart at the nearest, at (0.0, 0.0, 0.0)"));
+    const apart = fake('see_join', new ToolRefused("part 1 lies wholly inside part 2, so there is no join"));
     expect(await refusal(s, apart)).toHaveLength(1);
     expect(await refusal(s, apart)).toHaveLength(1);
     expect(await refusal(s, fake('see_join', new ToolRefused('see_join: parts must be two ids')))).toHaveLength(0);
+    // A refusal that says the gap already is not followed by the tool that gives it.
+    expect(await refusal(s, fake('see_join', new ToolRefused("parts 1 and 2 don't meet; they are 3.00 ft apart at the nearest")))).toHaveLength(0);
   });
 });
 
@@ -87,10 +89,12 @@ describe('after a step on the ship', () => {
   /** The lines of the answer that bring a feature up. */
   const lines = (text: string): string[] => text.split('\n').filter((l) => l.startsWith('Also: '));
 
-  it('tells of the hull volume when it moves, once', async () => {
+  it('tells of the hull volume at each step that changes it by a tenth or more', async () => {
     const s = on(box([-10, 0, 0], [10, 40, 10]));
-    expect(lines(await apply(s, box([-10, 50, 0], [10, 90, 10])))).toHaveLength(1);
-    expect(lines(await apply(s, box([-10, 100, 0], [10, 140, 10])))).toHaveLength(0);
+    const told = (text: string): boolean => /^Hull volume: [\d,]+ to [\d,]+ m³\.$/m.test(text);
+    expect(told(await apply(s, box([-10, 50, 0], [10, 90, 10])))).toBe(true);
+    expect(told(await apply(s, box([-10, 100, 0], [10, 140, 10])))).toBe(true);
+    expect(told(await apply(s, box([-10, 150, 0], [-9, 151, 1])))).toBe(false);
   });
 
   it('tells of both sides when a part is mirrored by hand', async () => {

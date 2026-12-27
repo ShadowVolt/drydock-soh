@@ -101,7 +101,7 @@ const ROUTE_FIELDS = {
   from: { type: 'object', description: 'where the walk starts, one of part, at and room; needed with to unless probe is given', schema: ROUTE_END },
   to: { type: 'object', description: 'where it ends, given the same way', schema: ROUTE_END },
   state: STATE_FIELD,
-  probe: { type: 'string', description: 'a saved probe by name, in place of the rest' },
+  probe: { type: 'string', description: 'a saved route by name, in place of the rest' },
   all: { type: 'boolean', description: 'every leg, however long the answer' },
 } as const;
 
@@ -130,18 +130,18 @@ const explainRouteTool: ToolDef = {
     let st: DesignState;
     if (probe !== undefined) {
       if (from !== undefined || to !== undefined || state !== undefined) {
-        throw new ToolRefused('check_crew_route: give a saved probe by name, or from and to, not both');
+        throw new ToolRefused('check_crew_route: give a saved route by name, or from and to, not both');
       }
       const saved = doc.companion.probes.find((p) => p.name === probe);
       if (!saved) {
         const names = doc.companion.probes.map((p) => `"${p.name}"`);
-        throw new ToolRefused(`check_crew_route: there is no saved probe "${probe}"${names.length ? `; the saved probes are ${names.join(', ')}` : ' (none are saved; save_route keeps one)'}`);
+        throw new ToolRefused(`check_crew_route: there is no saved route "${probe}"${names.length ? `; the saved routes are ${names.join(', ')}` : ' (none are saved; save_route keeps one)'}`);
       }
       a = saved.from;
       b = saved.to;
       st = saved.state;
     } else {
-      if (from === undefined || to === undefined) throw new ToolRefused('check_crew_route: give from and to, or the name of a saved probe (list_routes shows them)');
+      if (from === undefined || to === undefined) throw new ToolRefused('check_crew_route: give from and to, or the name of a saved route (list_routes shows them)');
       a = routeEnd(doc.design, doc.companion as unknown as Companion, 'from', from);
       b = routeEnd(doc.design, doc.companion as unknown as Companion, 'to', to);
       st = stateOf(state);
@@ -265,7 +265,7 @@ const saveProbeTool = companionTool(
   'save_route',
   'Keeps a route probe by name, to walk again later with check_crew_route: its two ends and the state of doors and gear. A probe of the same name is replaced.',
   {
-    name: { type: 'string', required: true, description: "the probe's name" },
+    name: { type: 'string', required: true, description: "the route's name" },
     from: { type: 'object', required: true, description: 'where the walk starts: { part: id } or { at: [x, y, z] }', schema: END_SCHEMA },
     to: { type: 'object', required: true, description: 'where the walk ends: { part: id } or { at: [x, y, z] }', schema: END_SCHEMA },
     state: STATE_FIELD,
@@ -281,8 +281,8 @@ const saveProbeTool = companionTool(
 
 const deleteProbeTool = companionTool(
   'delete_route',
-  'Removes a saved probe by its name.',
-  { name: { type: 'string', required: true, description: "the probe's name" } },
+  'Removes a saved route by its name.',
+  { name: { type: 'string', required: true, description: "the route's name" } },
   (v) => deleteProbe(v.name as string),
 );
 
@@ -300,11 +300,11 @@ const listProbesTool: ToolDef = {
   async handler(s: Session, input): Promise<ToolResult> {
     readInput('list_routes', {}, input);
     const probes = s.requireDoc('list_routes').companion.probes;
-    if (!probes.length) return { text: 'There are no saved probes. save_route keeps one.' };
+    if (!probes.length) return { text: 'There are no saved routes. save_route keeps one.' };
     const end = (e: ProbeEnd): string => ('part' in e ? `part ${e.part}` : point(e.at));
     return {
       text: [
-        `${plural(probes.length, 'saved probe')}:`,
+        `${plural(probes.length, 'saved route')}:`,
         ...probes.map((p) => `- "${p.name}": from ${end(p.from)} to ${end(p.to)}, ${stateText(p.state)}`),
       ].join('\n'),
     };

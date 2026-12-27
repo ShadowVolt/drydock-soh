@@ -12,7 +12,7 @@ import type {
   Allocation, AtlasMark, AtlasMarkSpec, AtlasMaterial, AtlasMaterialSpec, AtlasOptions, AtlasPattern, AtlasPlan, AutoDensity, Box, CheckDelta, CheckResult,
   CombatValues, CommittedSheets, Companion, CompanionEdit, CompressedSizeCheck, CrewRoles, CrewSpot, DensityRole, Design, DesignFields,
   DesignModuleSlot, DesignPatch, DesignState, DesignerFaces, DoorAddedPart, DoorDefaults, DoorInfo, DoorRecord, DrawnFrom, DrawnPicture, Edit, EditLights, EditResult, ExportedFaces, ExportOptions, Face,
-  FaceAttributes, FaceColourOptions, FaceFigures, FaceRef, FaceTexture, FinalizeResult, FinalizeStep, FitReport, HullSuggestion, HullVolumeParts, ImageCallBudget,
+  FaceAttributes, FaceColourOptions, FaceFigures, FaceRef, FaceTexture, FinalizeResult, FinalizeStep, FitReport, HullVolumeParts, ImageCallBudget,
   ImageCompressor, ImagePreview, ImportOptions, ImportReport, Island, KitPiece, KitPlacement, LaidLayer, LayerBytes, LayerTrouble, LeafFrame, LibraryInput, LibraryRef, MaskAsIf,
   LiftStop, LiveSymmetry, Mat4, MeasureFacts, MemoryReport, MeshElements, MirrorPlane, MisplacedLayers, ModuleInfo, ModuleSystemName, NewPartOptions, NewPartType, OffsetSearch,
   OwnedJob, OwnedState, PackOptions, PackPlan, PaletteReport, RoomOffers, Part, PartFamily, PartGeometry, PartModule, PartOverride, PathBlock, PathGraph, PathNetwork,
@@ -4104,13 +4104,11 @@ export function searchOffset(d: Design): OffsetSearch {
 }
 
 /**
- * volumeSuggestions(design): what Finalize would offer for `design`: its off-grid offset, and the hidden core boxes and
- * stacked parts for the design moved by it, each with its gain measured, and notes on why some are missing. A stacked
- * part's gain is the game's double count of the same space. Changes nothing.
+ * volumeSuggestions(design): what Finalize would do to raise the hull volume of `design`: its off-grid offset, and notes on why
+ * there is none. Changes nothing.
  */
 export function volumeSuggestions(d: Design): {
     readonly offset: OffsetSearch;
-    readonly suggestions: readonly HullSuggestion[];
     readonly notes: readonly string[];
 } {
   return ask('volumeSuggestions', [d]);
@@ -4133,15 +4131,13 @@ export function finalizeRefusals(check: CheckResult): readonly Problem[] {
 /**
  * finalizeCopy(design, companion, opts?): the finalize pass, on a copy: the paint sheets committed first (hasUncommitted,
  * commitAll; a sheet that can't be committed keeps its last picture, with a note naming it), then the off-grid offset,
- * the accepted suggestions (`opts.accept`, ids volumeSuggestions gives), the measured hull volume stored with the gain
+ * the measured hull volume stored with the gain
  * put into the framework, and the whole check with the exact compressed size. A generator: it yields each step as it
  * starts, so a host can stop between them, and returns the result. Refused at the start, with the design's own check,
  * when anything blocks Finalize (finalizeRefusals), and at the call while landing gear is taken apart (gearOutRefusal). The
- * design and companion given are never changed.
+ * design and companion given are never changed. `opts` takes nothing: an old call with `accept` is refused.
  */
-export function finalizeCopy(d: Design, c: Companion, opts: {
-    readonly accept?: readonly string[];
-} = {}): Generator<FinalizeStep, FinalizeResult> {
+export function finalizeCopy(d: Design, c: Companion, opts: Record<string, never> = {}): Generator<FinalizeStep, FinalizeResult> {
   // Refused at the call, and not at its first step. Whether a sheet is due is asked here, as that looks at both.
   const out = ask('gearOutRefusal', [c]);
   if (out !== null) throw new SohError(out);
@@ -4152,9 +4148,11 @@ export function finalizeCopy(d: Design, c: Companion, opts: {
     throw e instanceof SohError ? new SohError(e.message.replace(/^hasUncommitted/, 'finalizeCopy'), e.suggest) : e;
   }
   if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) throw new SohError('finalizeCopy: opts must be an object of names and values, e.g. { name: 1 }');
-  for (const key of Object.keys(opts)) if (key !== 'accept') throw new SohError(`finalizeCopy: opts.${key} must be left out; the one option is accept, a list of suggestion ids`);
+  for (const key of Object.keys(opts)) {
+    if (key === 'accept') throw new SohError("can't finalize: there is no accept any more, as Finalize adds no boxes inside the hull: they don't work in the game. Call it without accept. Nothing was changed.");
+    throw new SohError(`finalizeCopy: opts.${key} must be left out`);
+  }
   function* steps(): Generator<FinalizeStep, FinalizeResult> {
-    const accept = opts.accept ? [...opts.accept] : [];
     let design = d;
     const notes: string[] = [];
     if (due) {
@@ -4162,18 +4160,16 @@ export function finalizeCopy(d: Design, c: Companion, opts: {
       design = sheets.design;
       notes.push(...sheets.notes, ...sheets.uncommitted.map((u) => `${u.name} keeps its last committed sheet in the final copy, as ${u.why}.`));
     }
-    if (accept.some((x) => typeof x !== 'string')) throw new SohError(`can't finalize: accept is a list of suggestion ids as suggest_hull_volume gives them, like ["core@-3,2,1..4,6,3"]. Nothing was changed.`);
     // The pass in as many calls as leave their work with the design: the first check, the search, and the rest in one.
-    const of = 4;
-    if (op('read.finalize', { design, accept, until: 'start' })) {
+    const of = 3;
+    if (op('read.finalize', { design, until: 'start' })) {
       yield { kind: 'offset', done: 0, of };
-      op('read.finalize', { design, accept, until: 'search' });
-      yield { kind: 'suggestion', done: 1, of };
-      yield { kind: 'framework', done: 2, of };
-      yield { kind: 'check', done: 3, of };
+      op('read.finalize', { design, until: 'search' });
+      yield { kind: 'framework', done: 1, of };
+      yield { kind: 'check', done: 2, of };
     }
     // The sheets are committed, so the companion has nothing left to say.
-    const r: FinalizeResult = ask('finalizeCopy', [design, EMPTY_COMPANION, { accept }]);
+    const r: FinalizeResult = ask('finalizeCopy', [design, EMPTY_COMPANION, {}]);
     return { ...r, notes: [...notes, ...r.notes] };
   }
   return steps();

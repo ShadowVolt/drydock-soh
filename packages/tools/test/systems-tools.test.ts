@@ -390,7 +390,7 @@ describe('move_turret_piece', () => {
     await call(s, 'undo');
     expect(bytes()).toBe(before);
     expect(await refusal(call(s, 'move_turret_piece', { id: turret, piece: 'screen', matrix: api.translation([0, 0, 1]) })))
-      .toBe(`edit 1 (moveTurretPiece): can't move the gunner screen of part ${turret}: it has no gunner screen. Nothing was changed.`);
+      .toBe(`move_turret_piece: can't move the gunner screen of part ${turret}: it has no gunner screen. Nothing was changed.`);
     expect(bytes()).toBe(before);
   });
 });

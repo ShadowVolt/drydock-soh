@@ -48,7 +48,7 @@ const EDIT_NAMES: ReadonlySet<string> = new Set(EDIT_OPS);
 
 /** The api functions whose companion argument may be left out, or given as null where more follow it, and its place: a script's call gets the design's own. */
 const COMPANION_AT: Readonly<Record<string, number>> = Object.freeze({
-  stationSets: 1, stationSetOf: 2, turretSetSides: 2, placedRooms: 4,
+  formState: 1, stationSets: 1, stationSetOf: 2, turretSetSides: 2, placedRooms: 4,
   uvIslands: 1, markSpot: 1, flatAreas: 1, previewPanelLines: 1, renderTexture: 1,
   trimOf: 1, stripsOfFaces: 1, placementOf: 1, proposeTrim: 1, stripRun: 1, tooTall: 1, bestStrips: 1,
   cutsOf: 1, partsNamed: 2,
@@ -352,6 +352,11 @@ export class Bridge {
    * pair, and a function that may take a companion gets it when the script passes none.
    */
   private answer(name: string, f: (...a: unknown[]) => unknown, args: unknown[]): unknown {
+    // drawingOf takes the companion alone, which a script never holds: the design, or null, stands for its own.
+    if (name === 'drawingOf') {
+      const of = args[0] !== null && typeof args[0] === 'object' && questions.isDesign(args[0]) ? this.companionOf(args[0]) : args[0] === null ? this.read().companion : null;
+      if (of !== null) return f(of, ...args.slice(1));
+    }
     const first = args[0];
     if (first === null || typeof first !== 'object' || !questions.isDesign(first)) return f(...args);
     const companion = this.companionOf(first);
@@ -457,6 +462,8 @@ export class Bridge {
     this.imagePixels += decoded + (generated ?? 0);
     if (px !== null) this.pixels += px;
     this.stepPixels += drawn;
+    // A part's name is kept beside the design, which a script's edits don't reach: said, and not passed over.
+    if (name === 'setPartName') throw new Error('api.setPartName changes nothing in a script: name a part with the tool name_part, after the script that made it; api.partsNamed finds it by name in later ones');
     // An edit built from others (api.withSymmetry) may hold them under their new names.
     const answered = this.answer(name, f, args);
     const out = EDIT_NAMES.has(name) ? coreEdit(answered as Edit) : answered;

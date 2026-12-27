@@ -79,9 +79,9 @@ const EDIT_MORE: Readonly<Partial<Record<EditOp, string>>> = Object.freeze({
   addForm:
     'Create an editable sectioned Loft directly: { "shape": { "axis": "z", "frame": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1], "corners": ["c1","c2"], "half": true, "sections": [...], "smooth": false, "ends": "none", "holes": [{ "id": "hole-1", "mode": "follow", "thickness": 0.4 }] } }. Use ends "none", "start", or "end" when holes are present.',
   setForm:
-    'Update a Loft\'s sections or holes in place (preserving cuts, paint, and linked copies): { "part": 4, "shape": { ... }, "opts": { "bothSides": false } }. Custom hole sections must match outer sections 1-to-1.',
+    'Update a Loft\'s sections or holes in place (preserving cuts, paint, and linked copies): { "part": 4, "shape": { ... }, "opts": { "bothSides": false } }. Custom hole sections must match outer sections 1-to-1.\nA part\'s shape as it is, sections and all, in a script: const { drawing } = api.drawingOf(null, part); change it and call api.editLoft(part, drawing). api.formState(design, null, part) says whether it is still as drawn.',
   addBody:
-    'Pass a full BodyShape, or use primitive shorthand to create a parametric Add shape (box, wedge, cylinder, cone, sphere, capsule, torus) without raw points/lines/areas.',
+    "A ready-made shape: { \"shape\": { \"primitive\": { \"kind\": \"cylinder\", \"radiusFt\": 5, \"heightFt\": 30, \"axis\": \"y\" } } }. box and wedge take sizeFt (a wedge also slope); cylinder, cone and capsule radiusFt and heightFt; sphere radiusFt; torus ringRadiusFt and tubeRadiusFt. It is centered at (0, 0, 0): frame moves it, e.g. to (0, 30, 5) with [1,0,0,0, 0,1,0,30, 0,0,1,5, 0,0,0,1]; axis turns it only where there is no frame. It keeps what it is, so set_primitive resizes it. Or give shape as a net of points, lines and areas.",
   duplicatePart:
     'Copies a part under the lowest free id, moved by the matrix when one is given.',
   duplicateLinked:
@@ -255,13 +255,24 @@ const snake = (op: string): string => op.replace(/[A-Z]/g, (c) => `_${c.toLowerC
 /** "addRoom" as "add room", for an undo step's name. */
 const words = (op: string): string => snake(op).replace(/_/g, ' ');
 
+/** `schema` with each choice of edits named as they are listed. */
+function inListedNames(schema: JsonSchema): JsonSchema {
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (v === null || typeof v !== 'object') return v;
+    return Object.fromEntries(Object.entries(v).map(([k, x]) =>
+      [k, k === 'enum' && Array.isArray(x) && x.every((n) => (EDIT_OPS as readonly unknown[]).includes(n)) ? x.map((n) => scriptName(n as string)) : walk(x)]));
+  };
+  return walk(schema) as JsonSchema;
+}
+
 /**
  * The schema of one argument: the core's for a structured one (EDIT_DOCS, its x- keys left out), else its kind's, with its
  * name in the description.
  */
 const paramSchema = (op: EditOp, name: string, kind: ArgKind): JsonSchema => {
   const doc = EDIT_DOCS[op].params[name] as JsonSchema | undefined;
-  const k = doc ? withoutExtensions(doc) : KIND_SCHEMA[kind];
+  const k = doc ? inListedNames(withoutExtensions(doc)) : KIND_SCHEMA[kind];
   return { ...k, description: `${name}: ${k.description ?? ''}`.replace(/: $/, '') } as JsonSchema;
 };
 
@@ -321,7 +332,7 @@ function editTool(op: EditOp): ToolDef {
         args.push(v ?? undefined);
       }
       while (args.length && args[args.length - 1] === undefined) args.pop();
-      const r = await s.edit(words(op), wholeEdits(s.requireDoc(name).design, [{ op, args } as Edit]));
+      const r = await s.edit(words(op), wholeEdits(s.requireDoc(name).design, [coreEdit({ op, args } as Edit)]));
       if (op === 'setDesignProperties') {
         const over = overHullLine(s.requireDoc(name).design);
         if (over !== null) return { ...r, text: `${r.text}\n${over}` };

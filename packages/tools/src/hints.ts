@@ -3,8 +3,8 @@
 // a session and only while the feature hasn't been used in it; and on a refusal, the way that works, each time. The
 // lines about joins are join-words.ts', said each time. A condition reads what the call was given, what it answered and
 // the ship before and after its step: nothing is rendered or checked for a hint, and a hint never costs an answer.
-import { drawingOf, hullVolume, measureDesign, type Companion, type Design } from '@drydock-soh/core/api';
-import { scriptName, toolName } from './names';
+import { cutsOf, drawingOf, hullVolume, measureDesign, type Companion, type Design } from '@drydock-soh/core/api';
+import { coreName, inNewNames, scriptName, toolName } from './names';
 import type { Session } from './session';
 import type { ToolDef, ToolResult } from './tool';
 
@@ -17,12 +17,14 @@ interface Memory {
   readonly told: Set<string>;
   /** The lines of the last long script. */
   script: ReadonlySet<string> | null;
+  /** Where the lofts stood that the last deletion took, until a part is added. */
+  gone: readonly Box[];
 }
 
 const memories = new WeakMap<Session, Memory>();
 function memoryOf(s: Session): Memory {
   let m = memories.get(s);
-  if (!m) memories.set(s, (m = { used: new Set(), told: new Set(), script: null }));
+  if (!m) memories.set(s, (m = { used: new Set(), told: new Set(), script: null, gone: [] }));
   return m;
 }
 
@@ -97,6 +99,9 @@ const mirrored = (a: Box, b: Box): boolean =>
     return Math.abs(b.min[k]! - min) <= 0.05 && Math.abs(b.max[k]! - max) <= 0.05;
   });
 
+/** A step that changes the hull volume by this share or more is told. */
+const VOLUME_SHARE = 0.1;
+
 /** At most this many new parts are compared with the others, in a design of at most this many parts. */
 const MOST_NEW = 4, MOST_PARTS = 400;
 
@@ -108,11 +113,10 @@ function afterStep(s: Session, m: Memory, name: string, before: { design: Design
   if (now.design === before.design) return [];
   const out: string[] = [];
 
-  if (open(m, 'volume', 'by_part')) {
-    const [was, is] = [hullVolume(before.design), hullVolume(now.design)];
-    if (was !== null && is !== null && was > 0 && Math.abs(is - was) > was * 0.02) {
-      out.push(...hint(m, 'volume', ['by_part', `the hull volume went from ${Math.round(was)} to ${Math.round(is)} m3; hull_volume with by_part: true shows each hull part's share`]));
-    }
+  // A plain fact, at every step that changes it this much: whether to mind is the builder's to say.
+  const [had, has] = [hullVolume(before.design), hullVolume(now.design)];
+  if (had !== null && has !== null && had > 0 && has > 0 && Math.abs(has - had) >= had * VOLUME_SHARE) {
+    out.push(`Hull volume: ${Math.round(had).toLocaleString('en-US')} to ${Math.round(has).toLocaleString('en-US')} m³.`);
   }
 
   const replace = open(m, 'replace', 'replace_loft');
@@ -123,18 +127,26 @@ function afterStep(s: Session, m: Memory, name: string, before: { design: Design
   // A deleted part's id is given again, so the deletions of apply_edits and of a script are read from their edits too.
   const deleted = new Set<unknown>(s.lastEdits.filter((x) => scriptName(x.op) === 'deletePart').map((x) => (x as { args: readonly unknown[] }).args[0]));
   const added = is.filter((id) => !was.has(id) || deleted.has(id));
-  if (!added.length || added.length > MOST_NEW) return out;
-
+  // The lofts this step deleted, by where they stood: a new loft there may come in this step or in a later one.
+  let lost: Box[] = [];
   if (replace) {
     const left = new Set(is);
-    const gone = [...was].filter((id) => (!left.has(id) || deleted.has(id)) && isLoft(before.companion, id)).slice(0, MOST_NEW);
-    const again = gone.length > 0 && added.some((id) => {
+    lost = [...was].filter((id) => (!left.has(id) || deleted.has(id)) && isLoft(before.companion, id)).slice(0, MOST_NEW)
+      .flatMap((id) => boxOf(before.design, id) ?? []);
+  }
+  if (!added.length) {
+    if (lost.length) m.gone = lost;
+    return out;
+  }
+  const gone = [...m.gone, ...lost];
+  m.gone = [];
+  if (added.length > MOST_NEW) return out;
+
+  if (replace && gone.length) {
+    const again = added.some((id) => {
       if (!isLoft(now.companion, id)) return false;
       const b = boxOf(now.design, id);
-      return b !== null && gone.some((old) => {
-        const a = boxOf(before.design, old);
-        return a !== null && alike(a, b);
-      });
+      return b !== null && gone.some((a) => alike(a, b));
     });
     if (again) out.push(...hint(m, 'replace', ['replace_loft', 'replace_loft changes a loft in place and keeps its name, its twin, its smoothing and its cuts']));
   }
@@ -180,12 +192,22 @@ function fromBelow(input: Input): boolean {
 const GOOD_SCORE = 0.9;
 
 /** What the call itself gives rise to: its input and its answer. */
-function ofCall(m: Memory, name: string, input: Input, r: ToolResult): string[] {
+/** Whether a part that this call cut keeps its cuts, to change or take out. A script's cuts aren't looked up. */
+function keepsCuts(s: Session, name: string, input: Input): boolean {
+  const doc = s.doc;
+  if (!doc) return false;
+  const ids = name === 'apply_edits' ? editsOf(input).filter((e) => e.op === 'cutPart').map((e) => e.args[0]) : [input.id];
+  const pair = s.pairNow(doc);
+  return ids.some((id) => typeof id === 'number' && cutsOf(pair.design, pair.companion, id).length > 0);
+}
+
+function ofCall(s: Session, m: Memory, name: string, input: Input, r: ToolResult): string[] {
   const out: string[] = [];
   const told = r.warnings ?? [];
   // The core's words for a cut that stops short (cut_told.rs).
   if (told.some((w) => /^(Stops |Goes through in part)/.test(w))) {
-    out.push(...hint(m, 'cut', ['see_section', 'see_section shows how deep the cut goes and what is left behind it'], ['change_or_remove_cut', 'change_or_remove_cut deepens, moves or takes out a cut the part keeps']));
+    out.push(...hint(m, 'cut', ['see_section', 'see_section shows how deep the cut goes and what is left behind it'],
+      keepsCuts(s, name, input) ? ['change_or_remove_cut', 'change_or_remove_cut deepens, moves or takes out a cut the part keeps'] : ['recut', 'to go deeper, cut again with a deeper cutter']));
   }
   // The core's words for a point that jumps (loft_jumps.rs).
   if (told.some((w) => / moves .* sideways between sections /.test(w))) {
@@ -211,7 +233,7 @@ function ofCall(m: Memory, name: string, input: Input, r: ToolResult): string[] 
 const WAYS: readonly (readonly [refusal: RegExp, way: string])[] = [
   [/cutter doesn't reach the target/, 'see_section shows where the cutter and the part are.'],
   [/pocket breaks through|hole stops inside/, 'see_section shows how deep the part is there.'],
-  [/parts( \d+ and \d+)? don't meet/, 'measure_between_parts gives the gap between them and where it is narrowest.'],
+  [/opts is needed \(cutPart|needs its opts: cutPart/, "opts says what the cut does: { mode: 'subtract' }, or pocket, hole, intersect or union."],
   [/lies wholly inside part \d+, so there is no join/, 'see_section shows one inside the other.'],
   [/there is no reference plane .* the design has none/, 'add_or_change_reference with file adds one.'],
 ];
@@ -232,7 +254,46 @@ function ofRefusal(s: Session, m: Memory, name: string, input: Input, message: s
   return out;
 }
 
-/** `t` with the hints after its answers and the ways after its refusals. */
+/** The builder's own names in the open design: what they call a part, a room or a texture is never reworded. */
+function ownWords(s: Session): string[] {
+  const doc = s.doc;
+  if (!doc) return [];
+  const pair = s.pairNow(doc);
+  const out: string[] = [];
+  const walk = (v: unknown, named: boolean): void => {
+    if (typeof v === 'string') {
+      if (named && v !== '') out.push(v);
+      return;
+    }
+    if (v === null || typeof v !== 'object' || ArrayBuffer.isView(v)) return;
+    for (const [k, x] of Object.entries(v)) walk(x, named || k === 'name' || k === 'names' || k === 'group');
+  };
+  walk(pair.companion, false);
+  walk(pair.design.parts.map((p) => ({ group: (p as { group?: unknown }).group })), false);
+  return out;
+}
+
+/** The answers that pass on the check's own sentences, which name edits. */
+const PROBLEM_TOOLS: ReadonlySet<string> = new Set(['check', 'explain_problem']);
+
+/** A refusal or a warning of the tool `name`, with the tools and edits named as they are called now. */
+function said(name: string, text: string, own: readonly string[]): string {
+  // What a script wrote to the console is its own.
+  const at = text.indexOf('\nConsole:\n');
+  const [head, rest] = at < 0 ? [text, ''] : [text.slice(0, at), text.slice(at)];
+  // A cut that is changed has no mode to choose: the way to another one is to cut again.
+  const cut = head.includes("can't change a cut")
+    ? head.replace(/use mode (hole|pocket)/, "for a $1, take this cut out (shape: null) and cut again with cut_part, mode '$1'").replace(' was left out, as it no longer fits: ', " doesn't fit: ")
+    : head;
+  // apply_edits names a refused edit as the caller wrote it: that opening stays.
+  const opening = name === 'apply_edits' ? (/^edit \d+ \(\w+\): /.exec(cut)?.[0] ?? '') : '';
+  return opening + inNewNames(cut.slice(opening.length), own)
+    // A tool that is one edit is refused under its own name, and so is a picture.
+    .replace(/^edit 1 \((\w+)\): /, (all, op: string) => (toolName(coreName(op).replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)) === name ? `${name}: ` : all))
+    .replace(/^(?:renderWithDescription|renderWithNotes|contactSheetWithDescription): /, `${name}: `) + rest;
+}
+
+/** `t` with the hints after its answers and the ways after its refusals, both in the names of today. */
 export function hinting(t: ToolDef): ToolDef {
   return {
     ...t,
@@ -250,7 +311,7 @@ export function hinting(t: ToolDef): ToolDef {
         if (e instanceof Error) {
           try {
             const ways = ofRefusal(s, m, name, input, e.message);
-            if (ways.length) e.message = [e.message, ...ways].join('\n');
+            e.message = [said(name, e.message, ownWords(s)), ...ways].join('\n');
           } catch {
             // The refusal stands as it is.
           }
@@ -260,10 +321,19 @@ export function hinting(t: ToolDef): ToolDef {
       for (const f of featuresOf(name, input)) m.used.add(f);
       const lines: string[] = [];
       try {
-        lines.push(...ofCall(m, name, input, r));
+        lines.push(...ofCall(s, m, name, input, r));
         if (s.lastChange && s.lastChange !== step) lines.push(...afterStep(s, m, name, s.lastChange.before));
       } catch {
         // The answer stands without them.
+      }
+      try {
+        const problems = PROBLEM_TOOLS.has(name);
+        if (problems || r.warnings?.length) {
+          const own = ownWords(s);
+          r = { ...r, ...(problems ? { text: said(name, r.text, own) } : {}), ...(r.warnings ? { warnings: r.warnings.map((w) => said(name, w, own)) } : {}) };
+        }
+      } catch {
+        // As it was written.
       }
       return lines.length ? { ...r, text: [r.text, ...lines].join('\n') } : r;
     },

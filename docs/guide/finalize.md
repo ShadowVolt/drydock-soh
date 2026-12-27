@@ -4,8 +4,7 @@ On the **Launch** tab, click **Finalize**. Drydock checks the ship and writes a 
 
 1. If something blocks it, you get a list. **Show** takes you to each problem.
 2. Drydock works on a copy. It moves the ship by less than a meter if that gains hull volume, and gives the gain to **Framework**.
-3. Under **Optional hull volume** it may offer hidden boxes inside the hull. Tick the ones you want.
-4. Look at **Checks on the copy**, then click **Write Name.final.SoH**.
+3. Look at **Checks on the copy**, then click **Write Name.final.SoH**.
 
 Always go on working in the design, never in the final copy. After a change, finalize again.
 

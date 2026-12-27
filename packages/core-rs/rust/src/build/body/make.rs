@@ -199,6 +199,14 @@ fn read_add_body_args(v0: &Value, v1: Option<&Value>) -> Result<(BodyDrawing, Op
             }
         }
     }
+    // A shape named the short way, or anything else that is no net: said with the form that works.
+    if let Value::Obj(m) = v0 {
+        if m.get("points").is_none() {
+            return Err(SohError::new(
+                "addBody: shape is a ready-made shape, { primitive: { kind: 'box', sizeFt: [20, 40, 10] }, frame? } (kinds: box, wedge, cylinder, cone, sphere, capsule, torus), or a net { points, lines, areas }",
+            ));
+        }
+    }
     Ok((BodyDrawing::from_value(v0, "addBody: shape")?, opts_out))
 }
 

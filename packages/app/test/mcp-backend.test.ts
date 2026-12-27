@@ -792,15 +792,13 @@ describe('the game library tools', () => {
     for (const name of ['save_to_library', 'list_library', 'open_from_library', 'media_save']) expect(APP_DESCRIPTIONS[name]).toMatch(/\S/);
   });
 
-  it('finalize_design goes to the page with the ids Claude ticks, never to the worker', async () => {
-    const r = await host.call('finalize_design', { accept: ['core@1,2,3..4,5,6'] });
-    expect(pageCalls).toEqual([[2, { kind: 'finalize', accept: ['core@1,2,3..4,5,6'] }]]);
+  it('finalize_design goes to the page, never to the worker; a call that still picks boxes is refused', async () => {
+    const r = await host.call('finalize_design', {});
+    expect(pageCalls).toEqual([[2, { kind: 'finalize' }]]);
     expect(toolCalls).toEqual([]);
     expect(r.text).toBe(`Design: Sample\n${pageText}`);
-    await host.call('finalize_design', {});
-    expect(pageCalls.at(-1)).toEqual([2, { kind: 'finalize' }]);
-    await expect(host.call('finalize_design', { accept: [3] })).rejects.toThrow(/accept is a list/);
-    expect(pageCalls).toHaveLength(2);
+    await expect(host.call('finalize_design', { accept: [] })).rejects.toThrow(/accept/);
+    expect(pageCalls).toHaveLength(1);
   });
 
   it("save_to_library opens the page's box in the tab used last and answers with what the page says; the mode is checked", async () => {

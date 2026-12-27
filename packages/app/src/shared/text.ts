@@ -7492,7 +7492,6 @@ const BASE = {
     /** Save or Save As to a name ending in .final.SoH: that name is kept for Finalize's copy. */
     notForSave: (file: string) => `${file} wasn't saved. Names ending in .final.SoH are kept for the final copy Finalize writes, so choose another name for the design.`,
     running: 'Finalize is running on this design already. Wait for it to end, or stop it.',
-    badAccept: 'The suggestions to take are a list of their ids.',
     /**
      * Finalize in the Launch column, three stages: what refuses it, the pass on a copy, the file and the library. Draft for the
      * owner's text pass. Makers take figures already grouped by the page ("1,250,000").
@@ -7517,7 +7516,6 @@ const BASE = {
     step: {
       design: 'Checking the design',
       offset: 'Looking for an offset to add volume',
-      suggestion: 'Looking for room for more hull',
       framework: 'Fitting the volumes',
       check: 'Checking the copy',
     },
@@ -7530,19 +7528,6 @@ const BASE = {
     offsetMoved: (by: string, gain: string) => `Moved the whole ship by ${by}: +${gain} m³. The grid points decide the volume here, so a move under a meter adds some.`,
     offsetNextBest: (used: string, best: string) => `The best offset would add a check problem, so the next best was used: +${used} m³ instead of +${best} m³.`,
     offsetNone: 'The ship stays where it is.',
-    suggestionsHead: 'Optional hull volume',
-    /** `part` in words: "Hull, port, aft". */
-    coreRow: (part: string) => `Hidden core inside ${part}`,
-    stackedRow: (part: string) => `Stacked hull in ${part}`,
-    /** In place of its words, for a part the design has lost since. */
-    aHull: 'a hull part',
-    gainOf: (m3: string) => `+${m3} m³`,
-    stackedWhy: {
-      outlines: 'It gains because the game adds up the outlines of the hull parts, which counts the same space twice.',
-      grid: 'It gains because the game counts a grid point twice when two hull parts reach it, so this is the same space counted twice.',
-      box: 'It gains because the game measures the box around the hulls, which counts the same space twice.',
-    },
-    noSuggestions: 'No hidden core or stacked hull is offered for this design.',
     volumeAfter: (after: string, before: string) => `Hull volume after: ${after} m³ (was ${before} m³)`,
     frameworkAfter: (from: string, to: string) =>
       from === to ? `Framework on the copy: ${from} m³, as it was.` : `Framework on the copy: ${from} m³ to ${to} m³. The gain goes to the framework.`,
@@ -7576,7 +7561,6 @@ const BASE = {
     fileStays: (path: string) => `The final copy is at ${path}. When the game is ready, press Save to library again, or open the file in the game's designer.`,
     /** What Claude is told. */
     claudeWrote: (path: string) => `Wrote ${path}. The design itself is unchanged.`,
-    claudeAdded: (id: string, gain: string) => `Added ${id}, which gained ${gain} m³ measured alone.`,
     claudeRefused: (what: string) => `Finalize wasn't done. ${what}`,
     claudeClosed: 'The user closed Finalize, so nothing was written.',
   },
@@ -8625,7 +8609,7 @@ const BASE = {
         todo: [
           'See whether you need more at all. If everything on your list fits, go on to the next step.',
           'Read what the hull volume is counted from. That tells you what helps.',
-          'Grid points: fill hollow places with a plain Hull box nobody sees. Outlines: close the gaps between parts.',
+          'Outlines: close the gaps between parts.',
           'The box around the hull: only a larger ship helps. Or drop a job from your list.',
         ],
         doneWhen: [
@@ -8635,8 +8619,7 @@ const BASE = {
         ],
         where: [
           'Systems tab, Volumes and modules: Hull volume and its tooltip',
-          'Model tab, Add menu: Box, with Part type at Hull',
-          'Launch tab, Finalize…, which offers hidden boxes of its own',
+          'Launch tab, Finalize…',
         ],
         why: 'More volume also means more mass, a slower ship and a larger FTL drive. Rooms don\'t take any volume away. The last bit comes by itself, because Drydock shifts the final copy to where the game counts the most.',
       },

@@ -11,7 +11,6 @@ import type { DoorAt as CoreDoorAt, DoorBetweenOptions as CoreDoorBetweenOptions
 import type { DoorSide as CoreDoorSide } from './build/doorway';
 import type { FinalizeResult as CoreFinalizeResult, FinalizeStep as CoreFinalizeStep } from './build/finalize';
 import type { FitReport as CoreFitReport } from './build/fit';
-import type { HullSuggestion as CoreHullSuggestion } from './build/hull-suggestions';
 import type { ArraySpec as ArraySpec_ } from './build/hull/array';
 import type { BevelOptions as BevelOptions_ } from './build/hull/bevel/common';
 import type { EdgeSelector as EdgeSelector_ } from './build/hull/bevel/select';
@@ -2582,8 +2581,6 @@ export type OffsetSearch = DeepReadonly<CoreOffsetSearch>;
  * A volume suggestion: a closed Hull box hidden inside the hull (`core@-3,2,1..4,6,3`) or stacked inside a Hull part
  * (`stacked-14@0,-2,1..5,2,3`). Its id names the grid corners it spans, so after an edit it means the same box or none.
  */
-export type HullSuggestion = DeepReadonly<CoreHullSuggestion>;
-
 /** A step of the finalize pass as it starts (see finalizeCopy). */
 export type FinalizeStep = DeepReadonly<CoreFinalizeStep>;
 

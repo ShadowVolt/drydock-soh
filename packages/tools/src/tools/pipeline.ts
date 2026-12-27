@@ -220,6 +220,13 @@ function shownAxisPlanes(s: Session): ReferencePlane[] {
   return planes;
 }
 
+/** The shown planes a fit by the planes can't use, as they are on no axis view: said, so none is taken to be in the score. */
+function leftOut(s: Session): string[] {
+  const off = s.requireDoc('compare_with_reference').companion.references.filter((p) => p.shown && p.view === null).map((p) => p.id);
+  if (!off.length) return [];
+  return [`Left out: ${off.join(', ')}, on a chosen plane. Only planes on an axis view are compared.`];
+}
+
 const fitToReferenceTool: ToolDef = {
   name: 'compare_with_reference',
   description:
@@ -281,7 +288,7 @@ const fitToReferenceTool: ToolDef = {
         written.push(file);
       }
     }
-    const text = [fit.description, '', ...fit.views.map((v) => v.description), ...(written.length ? ['', `Wrote ${written.join(', ')}.`] : [])].join(NL);
+    const text = [fit.description, ...(f.from_planes === true ? leftOut(s) : []), '', ...fit.views.map((v) => v.description), ...(written.length ? ['', `Wrote ${written.join(', ')}.`] : [])].join(NL);
     return { text, images: fit.views.map((v) => ({ png: v.overlay, description: v.description })) };
   },
 };

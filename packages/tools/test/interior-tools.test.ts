@@ -146,7 +146,7 @@ describe('the interior tools', () => {
 
   it('list_routes shows the saved probes after a reopen, and check_crew_route walks one by its name', async () => {
     const { s, helm } = await twoRooms();
-    expect((await call(s, 'list_routes')).text).toMatch(/no saved probes/i);
+    expect((await call(s, 'list_routes')).text).toMatch(/no saved routes/i);
     await call(s, 'save_route', { name: 'up', from: { part: helm }, to: { at: [10, 8, 13] }, state: { doors: 'closed' } });
     const file = join(root, 'Stack.SoH');
     await call(s, 'save_design', { path: file });
@@ -159,7 +159,7 @@ describe('the interior tools', () => {
     const byName = await call(t, 'check_crew_route', { probe: 'up' });
     const byEnds = await call(t, 'check_crew_route', { from: { part: helm }, to: { at: [10, 8, 13] }, state: { doors: 'closed' } });
     expect(byName.text).toBe(byEnds.text);
-    expect(await refusal(call(t, 'check_crew_route', { probe: 'nope' }))).toMatch(/no saved probe "nope".*up/);
+    expect(await refusal(call(t, 'check_crew_route', { probe: 'nope' }))).toMatch(/no saved route "nope".*up/);
     expect(await refusal(call(t, 'check_crew_route', { probe: 'up', from: { part: helm } }))).toMatch(/probe|from/);
     expect(await refusal(call(t, 'check_crew_route', {}))).toMatch(/from and to|probe/);
   });

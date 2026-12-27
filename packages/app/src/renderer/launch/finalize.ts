@@ -4,12 +4,11 @@
 //   Stage 1 lists what refuses Finalize, a line a cause, from the page's own check of the design, and follows the design
 //     as the user fixes it; Volumes over the hull offers Fit to hull volume. When nothing blocks, unsaved changes are saved (asked
 //     once) and the pass starts.
-//   Stage 2 shows the pass on a copy in the document worker with Stop: the offset, the hidden boxes each with a
-//     checkbox, the volume and framework before and after, and the checks on the copy in the groups of the list of problems. Ticking a box runs the pass again.
+//   Stage 2 shows the pass on a copy in the document worker with Stop: the offset, the volume and framework before and after, and the checks on the copy in the groups of the list of problems.
 //   Stage 3 names the file Finalize wrote and offers the library: the thumbnail with Reframe, the mode, Save to library.
 // Every answer carries the epoch of the design it was made for (a count of the changes the page has seen): an answer
 // for an earlier epoch is dropped and the dialog starts over, saying so, so nothing from an older run is shown over a
-// newer design. The panel is built once and updated in place (el and syncChildren, dom.ts), so a box the user ticked
+// newer design. The panel is built once and updated in place (el and syncChildren, dom.ts), so a row the user is on
 // keeps its focus when a new answer comes. Everything the game or the hook said is set as text, never as markup.
 import * as api from '@drydock-soh/core/api';
 import type { FinalizeAnswer } from '../../shared/doc-protocol';
@@ -29,8 +28,6 @@ import type { DocumentHost } from '../document';
 export type FinalizeOutcome = { kind: 'written'; path: string; lines?: string[] } | { kind: 'refused' | 'closed' | 'failed'; text: string };
 
 export interface OpenOptions {
-  /** The suggestion ids to take, as Claude ticks them (the user ticks their own in the dialog). */
-  accept?: string[];
   /** The Library panel's Save to library: with a final copy made from the design as saved, stage 3 opens at once. */
   thenLibrary?: boolean;
   /** Claude's finalize_design: what refuses it is the answer, and a copy the pass accepts is written without a press. */
@@ -43,7 +40,7 @@ export interface OpenOptions {
 export interface FinalizeHost {
   /** The design as shown: what its causes are told from. */
   readonly design: api.Design;
-  finalizePlan(accept: readonly string[], onStep?: (s: api.FinalizeStep) => void): Promise<FinalizeAnswer>;
+  finalizePlan(onStep?: (s: api.FinalizeStep) => void): Promise<FinalizeAnswer>;
   finalizeStop(): void;
   onChange(fn: (e: api.ChangeEvent) => void): () => void;
   readonly checks: { readonly result: api.CheckResult | null; readonly updating: boolean; readonly failed: string | null };
@@ -77,8 +74,6 @@ export interface FinalizeDeps {
   tellView(): void;
   /** Show on a refusal: opens its cause in the list of problems by `key`, or goes to its `first` place when the list has none like it. */
   showCause(key: string, first: api.Problem): void;
-  /** Show on a suggestion: frames its box, low and high corner in meters. A preview; nothing is added. */
-  showBox(from: readonly number[], to: readonly number[]): void;
   /** See All: the list of problems. */
   openChecks(): void;
   /** Finalize opened or closed. */
@@ -134,15 +129,6 @@ interface RefusalEls {
   line: CauseLine;
 }
 
-interface SuggestionEls {
-  root: HTMLElement;
-  tick: HTMLInputElement;
-  name: HTMLElement;
-  gain: HTMLElement;
-  why: HTMLElement;
-  show: HTMLButtonElement;
-}
-
 class Part implements FinalizePart {
   private readonly root: HTMLElement;
   private readonly bridge: FinalizeBridge;
@@ -169,9 +155,6 @@ class Part implements FinalizePart {
   private readonly offsetEl = el('p', 'offset-line');
   private readonly nextBestEl = el('p', 'next-best');
   private readonly notesEl = el('div', 'notes');
-  private readonly suggestionsHead = el('p', 'suggestions-head', TEXT.finalize.suggestionsHead);
-  private readonly suggestionsEl = el('div', 'suggestions');
-  private readonly noSuggestionsEl = el('p', 'no-suggestions', TEXT.finalize.noSuggestions);
   private readonly volumeEl = el('p', 'volume-line');
   private readonly frameworkEl = el('p', 'framework-line');
   private readonly checksEl = el('p', 'checks-line');
@@ -181,7 +164,6 @@ class Part implements FinalizePart {
   private readonly nearEl = el('p', 'near-line');
   private readonly refusedEl = el('div', 'refused');
   private readonly writeBtn: HTMLButtonElement;
-  private readonly suggestionEls = new Map<string, SuggestionEls>();
   // stage 3
   private readonly stageThree = el('div', 'stage-three');
   private readonly wroteEl = el('p', 'wrote');
@@ -227,8 +209,6 @@ class Part implements FinalizePart {
   private sending = false;
   /** The question for the hook's folder is up. */
   private choosing = false;
-  private ticked = false;
-  private accept = new Set<string>();
   private plan: { plan: Plan; bytes: Uint8Array; source: string; epoch: number } | null = null;
   private stoppedText: string | null = null;
   private errorText: string | null = null;
@@ -268,7 +248,7 @@ class Part implements FinalizePart {
     this.againBtn = button('again', TEXT.finalize.again, () => this.again());
     this.writeBtn = button('write', '', () => void this.write());
     this.planEl.append(
-      this.offsetEl, this.nextBestEl, this.notesEl, this.suggestionsHead, this.suggestionsEl, this.noSuggestionsEl,
+      this.offsetEl, this.nextBestEl, this.notesEl,
       this.volumeEl, this.frameworkEl, this.checksEl, this.checkListEl, this.nearEl, this.refusedEl,
     );
     this.stageTwo.append(el('p', 'pass-head', TEXT.finalize.passHead), this.progressEl, this.staleEl, this.stopBtn, this.errorEl, this.againBtn, this.planEl, this.writeBtn);
@@ -329,8 +309,6 @@ class Part implements FinalizePart {
     this.writing = false;
     this.sending = false;
     this.choosing = false;
-    this.ticked = false;
-    this.accept = new Set(o.accept ?? []);
     this.plan = null;
     this.stoppedText = null;
     this.errorText = null;
@@ -373,7 +351,6 @@ class Part implements FinalizePart {
       if (this.running) was.finalizeStop();
       this.epoch += 1;
       this.consent = false;
-      this.accept.clear();
       this.restart(TEXT.finalize.restarted);
     });
   }
@@ -506,7 +483,6 @@ class Part implements FinalizePart {
         break;
       case 'two':
         this.consent = false;
-        this.accept.clear();
         if (this.running) this.host.finalizeStop();
         else if (!this.writing) this.restart(TEXT.finalize.restarted);
         break;
@@ -541,7 +517,6 @@ class Part implements FinalizePart {
   }
 
   private again(): void {
-    this.accept.clear();
     this.restart('');
   }
 
@@ -699,7 +674,6 @@ class Part implements FinalizePart {
     const run = ++this.runSeq;
     this.stage = 'two';
     this.running = true;
-    this.ticked = false;
     this.stoppedText = null;
     this.errorText = null;
     this.step = null;
@@ -711,7 +685,7 @@ class Part implements FinalizePart {
     }
     let ans: FinalizeAnswer;
     try {
-      const asked = host.finalizePlan([...this.accept], (s) => {
+      const asked = host.finalizePlan((s) => {
         if (run !== this.runSeq || !this.live(t)) return;
         this.step = { kind: s.kind, done: s.done, of: s.of, ...(s.within ? { within: { done: s.within.done, of: s.within.of } } : {}) };
         this.drawTwo();
@@ -726,13 +700,8 @@ class Part implements FinalizePart {
     this.running = false;
     // An edit came while the pass ran, or the worker found the design moved on: the answer is for an older design.
     if (this.epoch !== epoch || ('stale' in ans && ans.stale)) {
-      this.accept.clear();
       this.consent = false;
       this.restart(TEXT.finalize.restarted);
-      return;
-    }
-    if (this.ticked) {
-      void this.runPass();
       return;
     }
     if (ans.ok) {
@@ -776,46 +745,6 @@ class Part implements FinalizePart {
     return finalNameOf(this.session.path, this.session.name);
   }
 
-  private suggestionRow(s: Plan['suggestions'][number]): HTMLElement {
-    let r = this.suggestionEls.get(s.id);
-    if (!r) {
-      const root = el('div', 'suggestion');
-      root.dataset.id = s.id;
-      const tick = el('input', 'tick');
-      tick.type = 'checkbox';
-      tick.addEventListener('change', () => this.tickChanged(s.id, tick.checked));
-      const name = el('span', 'suggestion-name');
-      const gain = el('span', 'gain');
-      const show = button('show', TEXT.finalize.show, () => this.deps.showBox(s.from, s.to));
-      const why = el('p', 'why');
-      root.append(tick, name, gain, show, why);
-      r = { root, tick, name, gain, why, show };
-      this.suggestionEls.set(s.id, r);
-    }
-    const near = partWords(this.host.design, this.host.companion, s.near) ?? TEXT.finalize.aHull;
-    setText(r.name, s.kind === 'core' ? TEXT.finalize.coreRow(near) : TEXT.finalize.stackedRow(near));
-    setText(r.gain, TEXT.finalize.gainOf(groupDigits(s.gain)));
-    setText(r.why, s.kind === 'stacked' ? TEXT.finalize.stackedWhy[s.by] : '');
-    r.why.hidden = s.kind !== 'stacked';
-    if (r.tick.checked !== this.accept.has(s.id)) r.tick.checked = this.accept.has(s.id);
-    return r.root;
-  }
-
-  /** The user ticked or unticked a box: the pass runs again for the new set, after the one running, if any. */
-  private tickChanged(id: string, on: boolean): void {
-    if (on) this.accept.add(id);
-    else this.accept.delete(id);
-    const waiting = this.ticked;
-    this.ticked = true;
-    if (!this.running) {
-      void this.runPass();
-      return;
-    }
-    // The pass running is for the old set: stop it (once), and the pass for the new set starts when it answers.
-    if (!waiting) this.host.finalizeStop();
-    this.drawTwo();
-  }
-
   /** Draws stage 2 from the state: the progress or what stopped it, and the plan when there is one. */
   private drawTwo(): void {
     if (this.stage !== 'two') return;
@@ -839,7 +768,7 @@ class Part implements FinalizePart {
     const refused = p !== null && p.plan.refusals.length > 0;
     this.writeBtn.hidden = p === null || refused;
     setText(this.writeBtn, this.writing ? TEXT.finalize.writing : TEXT.finalize.write(this.finalName()));
-    this.writeBtn.disabled = running || this.writing || this.ticked;
+    this.writeBtn.disabled = running || this.writing;
   }
 
   private drawPlan(plan: Plan): void {
@@ -849,11 +778,6 @@ class Part implements FinalizePart {
     this.nextBestEl.hidden = !next;
     if (next) setText(this.nextBestEl, TEXT.finalize.offsetNextBest(groupDigits(plan.offset!.gain), groupDigits(plan.passedOver!.gain)));
     this.notesEl.replaceChildren(...plan.notes.map((n) => el('p', 'note-line', n)));
-    syncChildren(this.suggestionsEl, plan.suggestions.map((s) => this.suggestionRow(s)));
-    const ids = new Set(plan.suggestions.map((s) => s.id));
-    for (const k of [...this.suggestionEls.keys()]) if (!ids.has(k)) this.suggestionEls.delete(k);
-    this.noSuggestionsEl.hidden = plan.suggestions.length > 0;
-    this.suggestionsHead.hidden = plan.suggestions.length === 0;
     setText(this.volumeEl, TEXT.finalize.volumeAfter(groupDigits(plan.volume.after), groupDigits(plan.volume.before)));
     setText(this.frameworkEl, TEXT.finalize.frameworkAfter(groupDigits(plan.framework.before), groupDigits(plan.framework.after)));
     this.nearEl.hidden = plan.nearLimit === null;
@@ -890,7 +814,7 @@ class Part implements FinalizePart {
   /** Writes the pass's copy beside the design; near the compressed limit it asks once more. */
   private async write(): Promise<void> {
     const cur = this.plan;
-    if (!cur || this.writing || this.running || this.ticked || cur.plan.refusals.length > 0) return;
+    if (!cur || this.writing || this.running || cur.plan.refusals.length > 0) return;
     this.writing = true;
     const t = this.token;
     this.errorText = null;
@@ -951,15 +875,11 @@ class Part implements FinalizePart {
     }
   }
 
-  /** What Claude is told besides the path: the figures, the offset, each box added, the size warning and the pass's notes. */
+  /** What Claude is told besides the path: the figures, the offset, the size warning and the pass's notes. */
   private claudeLines(plan: Plan): string[] {
     const out: string[] = [TEXT.finalize.volumeAfter(groupDigits(plan.volume.after), groupDigits(plan.volume.before)), TEXT.finalize.frameworkAfter(groupDigits(plan.framework.before), groupDigits(plan.framework.after))];
     if (plan.offset) out.push(TEXT.finalize.offsetMoved(offsetWords(plan.offset.offsetFt), groupDigits(plan.offset.gain)));
     if (plan.offset && plan.passedOver) out.push(TEXT.finalize.offsetNextBest(groupDigits(plan.offset.gain), groupDigits(plan.passedOver.gain)));
-    for (const id of plan.accepted) {
-      const s = plan.suggestions.find((x) => x.id === id);
-      if (s) out.push(TEXT.finalize.claudeAdded(id, groupDigits(s.gain)));
-    }
     if (plan.nearLimit) out.push(`${plan.nearLimit.title} ${plan.nearLimit.detail}`.trim());
     out.push(...plan.notes);
     return out;

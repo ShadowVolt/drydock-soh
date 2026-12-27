@@ -130,3 +130,30 @@ export function coreEdit(edit: Edit): Edit {
   const args = wrapped ? (e.args as unknown[]).map((a) => (Array.isArray(a) ? a.map((x) => coreEdit(x as Edit)) : a)) : e.args;
   return { ...e, op, args } as Edit;
 }
+
+/** Old names by the new: tools and api functions in one. */
+const RENAMED: ReadonlyMap<string, string> = new Map([...NAMES.map(([tool, listed]) => [tool, listed] as const), ...WITH_FN.map((r) => [r[2]!, r[3]!] as const)].filter(([a, b]) => a !== b));
+/** Old names that are plain words (repair, bridge, redraw): a name only where they are written as a call. */
+const PLAIN: readonly string[] = [...RENAMED.keys()].filter((n) => /^[a-z]+$/.test(n));
+const MARKED: readonly string[] = [...RENAMED.keys()].filter((n) => !PLAIN.includes(n));
+/** Not inside a longer word, a path or a file's name. */
+const OLD_NAME = new RegExp(`(?<![\\w/\\\\-])(?:(?:${MARKED.join('|')})(?![\\w/\\\\-]|\\.\\w)|(?:${PLAIN.join('|')})(?=\\(| needs its ))|(?<=\\bedit \\d+ \\()(?:${PLAIN.join('|')})(?=\\))`, 'g');
+
+/**
+ * `text`, a refusal or a warning, with the tools and edits named as they are called now. `own` are the builder's words
+ * (part, room and texture names), which stay as they are.
+ */
+export function inNewNames(text: string, own: readonly string[] = []): string {
+  // The longest first, so that one name inside another doesn't cut it in two.
+  const kept = own.filter((w) => w.search(OLD_NAME) >= 0).sort((a, b) => b.length - a.length);
+  if (kept.length) {
+    const w = kept[0]!;
+    return text.split(w).map((piece) => inNewNames(piece, kept.slice(1))).join(w);
+  }
+  return text
+    // The edit list, which names every edit by its old name.
+    .replace(/(there is no edit named [^;]*; the edits are )([\w, ]+)/g, (_all, head: string, list: string) => head + listedNames(list.split(', ')).join(', '))
+    .replace(OLD_NAME, (n) => RENAMED.get(n)!)
+    .replace(/\bsaved probe/g, 'saved route')
+    .replace(/\bprobe's name/g, "route's name");
+}

@@ -53,6 +53,7 @@ use crate::model::commands::{add_part, replace_geometry, ReplaceGeometryOpts};
 use crate::model::edit::{Cx, Made, Op, State};
 use crate::model::hull_motion::HullMotion;
 use crate::model::mat4::{identity, invert_affine, multiply, Mat4};
+use crate::model::args::{Args, FromValue};
 use crate::planned::Makers;
 use crate::vec3::{cross, distance, distance2_to_segment, dot, lerp, scale, sub, unit_recip, Moved, Vec3};
 use crate::wire::Value;
@@ -61,10 +62,20 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+/// The loft of addForm and setForm. A file's form is read without looking at what else it says, but a caller who asks for
+/// rounded ends here would get square ones without a word.
+fn form_given(a: &mut Args, i: usize, name: &str) -> Result<FormDrawing, SohError> {
+    let v = a.value(i)?.unwrap_or(Value::Undef);
+    if matches!(&v, Value::Obj(m) if m.get("round").is_some()) {
+        return Err(SohError::new(format!("{name}: there is no round here, as a loft by corners has no rounded ends; add_section_loft takes round: {{ start?, end? }} in its spec. Nothing was changed.")));
+    }
+    FormDrawing::from_value(&v, name)
+}
+
 /// Adds the edits this file brings.
 pub fn register(makers: &mut Makers) {
-    makers.own("addForm", |a, _| Ok(Arc::new(AddForm { shape: a.typed(0, "addForm: shape")?, opts: a.typed_or_default(1, "addForm: opts")? })));
-    makers.own("setForm", |a, _| Ok(Arc::new(SetForm { part: a.id(0)?, shape: a.typed(1, "setForm: shape")?, opts: a.typed_or_default(2, "setForm: opts")? })));
+    makers.own("addForm", |a, _| Ok(Arc::new(AddForm { shape: form_given(a, 0, "addForm: shape")?, opts: a.typed_or_default(1, "addForm: opts")? })));
+    makers.own("setForm", |a, _| Ok(Arc::new(SetForm { part: a.id(0)?, shape: form_given(a, 1, "setForm: shape")?, opts: a.typed_or_default(2, "setForm: opts")? })));
     makers.own("setBothSides", |a, _| {
         let Some(Value::Bool(on)) = a.value(1)? else { return Err(crate::api::plain::must_be("setBothSides: on", "true or false")) };
         Ok(Arc::new(SetBothSides { part: a.id(0)?, on }))

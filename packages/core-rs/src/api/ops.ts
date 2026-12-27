@@ -1555,7 +1555,7 @@ export interface Ops {
   /** One that isn't there is no fault. */
   'read.stackDrop': { ask: { readonly drawer: number }; answer: null };
   /** Runs the finalize pass up to where its first step starts (`start`), or its framework step (`search`), and keeps what it found with the design: false when the pass ends there, refused. */
-  'read.finalize': { ask: { readonly design: Design; readonly accept: readonly string[]; readonly until: 'start' | 'search' }; answer: boolean };
+  'read.finalize': { ask: { readonly design: Design; readonly until: 'start' | 'search' }; answer: boolean };
   /** generateTexture's checks of its arguments, and nothing drawn. */
   'read.textureOptions': { ask: { readonly kind: string; readonly opts: unknown }; answer: null };
   'handles.drop': { ask: { readonly handles: readonly Handled[] }; answer: null };

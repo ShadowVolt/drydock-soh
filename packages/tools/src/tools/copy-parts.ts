@@ -5,7 +5,7 @@
 // The copies are parts of their own: never linked, with no names or live symmetry (the companion doesn't change).
 //
 // Prior art: the game's own Copy and Paste, and Blender's Copy and Paste Objects; here the place is given as a point.
-import { clipCenter, clipOf, linesOn, pasteParts, translation, type Vec3 } from '@drydock-soh/core/api';
+import { clipCenter, clipOf, clipSheets, linesOn, pasteParts, translation, type Vec3 } from '@drydock-soh/core/api';
 import { questions } from '../questions';
 import { objectSchema, readInput, ToolRefused, type ToolDef, type ToolResult } from '../tool';
 import { partsText, withSets } from './things';
@@ -52,7 +52,7 @@ const copyPartsTool: ToolDef = {
       throw new ToolRefused(`${NAME}: ${e instanceof Error ? e.message : String(e)}`);
     }
     const [x, y, z] = to as [number, number, number];
-    const edit = pasteParts(clip, translation([x - center[0], y - center[1], z - center[2]]));
+    const edit = pasteParts(clip, translation([x - center[0], y - center[1], z - center[2]]), null, clipSheets(doc.design, doc.companion, ids));
     const n = questions.partTable(clip).id.length;
     const label = n === 1 ? 'Paste' : `Paste ${n} parts`;
     const r = await s.edit(label, [edit]);

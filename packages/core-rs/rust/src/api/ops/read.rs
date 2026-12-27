@@ -138,7 +138,6 @@ pub struct DrawerAsk {
 }
 pub struct FinalizeAsk {
     pub design: Arc<Design>,
-    pub accept: Vec<String>,
     /// 'start' or 'search'.
     pub until: String,
 }
@@ -163,7 +162,7 @@ plain! {
     GiveAsk { give, back }
     TileAsk { drawer, tile }
     DrawerAsk { drawer }
-    FinalizeAsk { design, accept, until }
+    FinalizeAsk { design, until }
     TextureAsk { kind, opts }
     CompanionAsk { companion, have }
     DropAsk { handles }
@@ -416,7 +415,7 @@ pub fn finalize(a: FinalizeAsk) -> Result<bool, SohError> {
         "search" => true,
         u => return Err(SohError::arg(format!("read.finalize goes until 'start' or 'search', not {u}"))),
     };
-    let o = FinalizeOptions { accept: a.accept, notes: vec![], check: None };
+    let o = FinalizeOptions { notes: vec![], check: None };
     match finalize_pass(&a.design, &o, &mut |s| past_search && s.kind != FinalizeStepKind::Framework) {
         Ok(_) => Ok(false),
         Err(e) if e.kind == "Stopped" => Ok(true),

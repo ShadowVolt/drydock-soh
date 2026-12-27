@@ -419,14 +419,14 @@ These tools work on the volumes, the modules and the ship report, as the [System
 
 Each edit is one undo step.
 
-**Finalize.** `suggest_hull_volume` tells what Finalize can do to increase the hull volume, and changes nothing. It gives the offset (less than one meter on each axis) and the closed Hull boxes that Finalize can add, each with an id, its position and its gain. `finalize_design` makes the final copy and writes it as `Name.final.SoH` next to the design file. It never changes the design. Give the ids of the boxes to add in `accept`. Refer to [Finalize](guide/finalize.md) for the steps.
+**Finalize.** `suggest_hull_volume` tells what Finalize can do to increase the hull volume, and changes nothing. It gives the offset (less than one meter on each axis) and what the offset gains. `finalize_design` makes the final copy and writes it as `Name.final.SoH` next to the design file. It never changes the design. Refer to [Finalize](guide/finalize.md) for the steps.
 
 `finalize_design` refuses, and writes nothing, in these conditions:
 
 - The design has no file, or it has unsaved changes. Save it first.
 - The design is a final copy.
 - A check refuses Finalize, on the design or on the copy. The reply lists the problems and the step that caused them. Volumes over the hull volume are one of these problems: use `fit_volumes` or `set_volumes` first.
-- An id in `accept` is not offered now.
+- The call gives `accept`. Finalize adds no boxes inside the hull: they do not work in the game.
 
 In the app, `finalize_design` opens Finalize in the Launch column and does the pass there. Your own questions show in the tab: to save the design first, to replace a final copy that changed outside Drydock, and to write a copy near the size limit of the game. On the standalone server, `finalize_design` keeps a `.final.SoH` file that this session did not write, or that changed since. To write over it, give `replace: true`.
 

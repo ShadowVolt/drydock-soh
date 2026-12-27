@@ -492,14 +492,18 @@ pub fn quality_gap(a: Vec<Value>) -> Res<Value> {
     core("h:report-text.qualityGap", vec![a[0].clone(), a[1].clone(), Value::List(found)])
 }
 
+/// An old call that still picks boxes to add.
+const NO_ACCEPT: &str = "can't finalize: there is no accept any more, as Finalize adds no boxes inside the hull: they don't work in the game. Call it without accept. Nothing was changed.";
+
 /// The finalize pass on a copy, run to its end: the sheets that are out of date committed first. Its steps are the host's to
 /// show (packages/core-rs/src/api/calls.ts `finalizeCopy`).
 pub fn finalize_copy(a: Vec<Value>) -> Res<Value> {
-    let mut accept: Vec<String> = vec![];
     if *at(&a, 2) != Value::Undef {
         let m = plain::object(&a[2], "finalizeCopy: opts")?;
-        only("finalizeCopy: opts", m, &["accept"], "left out; the one option is accept, a list of suggestion ids")?;
-        accept = opt(field(m, "accept"), Plain::read)?.unwrap_or_default();
+        if m.get("accept").is_some() {
+            return Err(SohError::new(NO_ACCEPT));
+        }
+        only("finalizeCopy: opts", m, &[], "left out")?;
     }
     let (mut d, c) = (design_of(&a[0])?, companion(&a, 1)?);
     if let Some(why) = crate::companion::folding::out_refusal(&c) {
@@ -512,7 +516,7 @@ pub fn finalize_copy(a: Vec<Value>) -> Res<Value> {
         notes = sheets.notes;
         notes.extend(sheets.uncommitted.iter().map(|u| format!("{} keeps its last committed sheet in the final copy, as {}.", u.name, u.why)));
     }
-    finalized(&finalize_pass(&d, &FinalizeOptions { accept, notes, check: None }, &mut |_| true)?)
+    finalized(&finalize_pass(&d, &FinalizeOptions { notes, check: None }, &mut |_| true)?)
 }
 
 // ------------------------------------------------------------------ the companion
