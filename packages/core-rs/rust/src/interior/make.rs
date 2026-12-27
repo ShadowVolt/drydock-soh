@@ -1230,7 +1230,7 @@ pub fn remove_room<'a>(before: &State, room: &RoomRef, opts: &RemoveRoomOpts) ->
 
 /// Takes one room out of the record, with its parts, and adds what has to be made again for it. Gives its parts that stayed.
 fn take_away(w: &mut Work, key: &Text, opts: &RemoveRoomOpts, again: &mut Remake) -> Result<Vec<PartId>, SohError> {
-    let (start, key) = (w.rooms(), key.clone());
+    let key = key.clone();
     // A window with a fix is one part again, and what joined a fix's group is in the room's.
     super::dim_fixes::lift(w, &key)?;
     let recut_links = heal_room_hull_cuts(w, &key)?;
