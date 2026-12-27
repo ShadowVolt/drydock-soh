@@ -288,6 +288,9 @@ describe('the card of a room of a hull part', () => {
     expect(x.edits.at(-1)).toMatchObject([{ op: 'setRoom', args: [x.room('Hall'), { innerWalls: true }] }]);
     await vi.waitFor(() => expect(x.record('Hall').seen.kind).toBe('parts'));
     expect(x.words()).not.toContain(h.seeThrough);
+    // Nor is it offered to lay it another way, which the core would refuse.
+    const lay = saying(await x.open('down'), c.down.lies.side).filter((e) => e.tagName.toLowerCase() === 'button');
+    expect(lay.every((e) => { let at: FakeEl | null = e; while (at && !at.hidden) at = at.parent; return at !== null; })).toBe(true);
     // It is where its hull part is all the same.
     expect(x.field(t.width).disabled).toBe(true);
   });
