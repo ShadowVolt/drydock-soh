@@ -285,6 +285,47 @@ it('two rooms that overlap in several places are said to once', () => {
   expect(w.said.filter((s) => s.kind === 'roomsOverlap')).toEqual([{ kind: 'roomsOverlap', rooms: ['Bridge', 'Hold'] }]);
 });
 
+describe('a room void tied to a door or the gear', () => {
+  const HOLD_TO = 36;
+  /** The Bridge from x 0 to 20 and the Hold from `from` to 36, in either part order, with a shut door 18 ft past where they overlap, which the Hold is tied to. */
+  function tied(from: number, order: readonly string[]): api.Design {
+    const spans: Readonly<Record<string, readonly [number, number]>> = { Bridge: [0, 20], Hold: [from, HOLD_TO] };
+    const d = api.applyEdits(api.newDesign('spacecraft', 'Walk'), [HULL, ...order.map((name) => api.addRoom({ box: [[spans[name]![0], 0, 0], [spans[name]![1], 16, 12]] }, { name })), api.addDoor(api.box([38, 5, 0], [38.5, 11, 8]))]).design;
+    return api.applyEdits(d, [api.setPartSettings(voidOf(d, 'Hold'), { assoc_part: d.parts.find((p) => api.partTypeName(p.type) === 'Door')!.id })]).design;
+  }
+  const voidOf = (d: api.Design, group: string): number => d.parts.find((p) => api.partTypeName(p.type) === 'RoomVoid' && p.header.group === group)!.id;
+  const overlaps = (w: Walk): string[][] => w.said.flatMap((s) => (s.kind === 'roomsOverlap' ? [[...s.rooms].sort()] : []));
+
+  it.each([
+    ['12 ft of it', 8, ['Bridge', 'Hold']],
+    ['12 ft of it, the other way round', 8, ['Hold', 'Bridge']],
+    // As deep as a doorway's space goes, but far from the door.
+    ['the last of it', 15, ['Bridge', 'Hold']],
+    ['the last of it, the other way round', 15, ['Hold', 'Bridge']],
+  ] as const)('is said to overlap the room it stands in, though it is tied: %s', (_what, from, order) => {
+    const w = new Walk(tied(from, order), 'ground');
+    for (let i = 0; i < 160; i++) w.go(5, H.forward).go(10);
+    expect(w.x).toBeGreaterThan(25);
+    expect(overlaps(w)).toEqual([['Bridge', 'Hold']]);
+  });
+
+  it('is the way between two rooms where it reaches a little into them, at the gear as at a door', () => {
+    const rooms = api.applyEdits(api.newDesign('spacecraft', 'Walk'), [
+      HULL,
+      api.addRoom({ box: [[0, 0, 0], [20, 16, 12]] }, { name: 'Bridge' }),
+      api.addRoom({ box: [[21.5, 0, 0], [41.5, 16, 12]] }, { name: 'Hold' }),
+      // Under the way between them, whose space goes 2 ft into where one walks in each.
+      api.addLandingGear(api.box([20, 4, -1], [21.5, 12, 0])),
+      api.addPartOfType('RoomVoid', { faces: api.box([16.4, 4, 0], [25.1, 12, 9]) }, {}, { group: 'Ramp' }),
+    ]).design;
+    const gear = rooms.parts.find((p) => api.partTypeName(p.type) === 'LandingGear')!.id;
+    const w = new Walk(api.applyEdits(rooms, [api.setPartSettings(voidOf(rooms, 'Ramp'), { assoc_part: gear })]).design, 'ground');
+    for (let i = 0; i < 200; i++) w.go(5, H.forward).go(10);
+    expect(w.frame.room).toBe('Hold');
+    expect(overlaps(w)).toEqual([]);
+  });
+});
+
 describe('a hallway pulled from one room to another', () => {
   /** The Cockpit, 20 ft along x about 0, and the Quarters, about 50, with the hallway pulled out of the Cockpit's wall between them. */
   function joined(): api.DesignDocument {

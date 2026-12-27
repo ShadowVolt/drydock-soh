@@ -499,7 +499,7 @@ fn use_what_is_there(w: &mut World<'_>, you: &mut You, said: &mut Vec<Said>, kee
         return Ok(true);
     }
     // The game does this with its Modern keys alone (`modern`, OpenShoresMain@063e763 src/lib/designer/core/audesignerview.cpp:8184, :8253); with Classic doors have only their own key, O.
-    // Left out on purpose, by the owner's choice: most who play with Classic put doors on this key themselves. So E works doors with both sets, and O does too.
+    // Left out on purpose: most who play with Classic put doors on this key themselves. So E works doors with both sets, and O does too.
     if let Some((id, at)) = door_in_sight(w.ask, &w.ship.states, &you.body)? {
         if within_press(&you.body, &at) {
             work_door(w, you, id, said)?;

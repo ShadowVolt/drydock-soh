@@ -89,7 +89,7 @@ pub trait Asks {
     fn blocked(&self, s: &ShipStates, from: &Vec3, to: &Vec3) -> Result<Option<Hit>, SohError>;
 
     /// What holds the place, asked 0.1 ft up, along each room's own stored up, as RoomVoidContainingLocLive is (OpenShoresMain@063e763 src/lib/atom/entities/vehicles/dasc.cpp:6649-6780, OpenShoresMain@063e763 src/lib/data/designs/auscdesign.cpp:2765).
-    /// Where rooms overlap, the first in part order: the game takes its hash's first, which can differ from run to run (the owner's O5).
+    /// Where rooms overlap, the first in part order: the game takes its hash's first, which can differ from run to run.
     fn room_at(&self, s: &ShipStates, at: &Vec3) -> Result<Where, SohError>;
 
     /// The way up for a body in `room` (the first half of AuScParts::RoomVoidHeightAboveFloor, OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:6346-6350). `own`: the room's

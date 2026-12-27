@@ -286,7 +286,6 @@ fn report_of(copy: &Arc<Design>, volumes: &[Allocation], quality: Option<u8>) ->
     let Some(DesignProps::Spacecraft(pre, tail)) = decode_props(&copy.head)? else { return Err(unread()) };
     let keys = |a: &[Allocation]| a.iter().map(|a| a.key.text()).collect::<BTreeSet<_>>();
     if keys(&allocations(copy)?) != keys(volumes) {
-        // Draft for the owner's text pass.
         return Err(SohError::new("The ship's bays or FTL drives have changed. Start Preview again to fly with them."));
     }
     let d = with_props(copy, &DesignProps::Spacecraft(pre, with_volumes(tail, volumes)?))?;

@@ -48,22 +48,25 @@ use super::turning::{out_of, place, place_out_of};
 use super::wish::{KeySet, Wish};
 use super::works::Motion;
 use super::world::World as Worlds;
+use crate::build::doorway::SIDE_REACH_FT;
 use crate::checks::geometry_checks::operator_loc;
 use crate::checks::report::{build_ship_report, live, BuildShipReportO, ShipReport};
-use crate::companion::drop::link_part_ids;
 use crate::companion::{Companion, IdMap, InteriorLight, LinkEnd, Text};
 use crate::figure::bones::{Shown, Skeleton};
 use crate::figure::Outfit;
 use crate::format::design::Design;
 use crate::format::errors::SohError;
-use crate::format::part_types::{LIFT, ROOM_VOID};
-use crate::format::parts::{PartId, StateId};
-use crate::geometry::rasterise::FUZZ;
-use crate::geometry::voids::{tie_of, void_data};
+use crate::format::part_types::{DOOR, LIFT, ROOM_VOID};
+use crate::format::parts::{Part, PartId, StateId};
+use crate::geometry::leaf_frame::{leaf_frame, LeafFrame};
+use crate::geometry::rasterise::{state_mesh, FUZZ};
+use crate::geometry::rays::find_nearest_face;
+use crate::geometry::state::DOOR_CLOSED;
+use crate::geometry::voids::{is_inside_faces, tie_of, void_data};
 use crate::interior::slabs::walked_now;
 use crate::js::jsmath::asin;
 use crate::model::mat4::Mat4;
-use crate::vec3::{add, add_scaled, box_of, clamp, cross, distance, dot, length, scale, Vec3};
+use crate::vec3::{add, add_scaled, box_of, clamp, cross, distance, dot, length, scale, sub, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -731,7 +734,7 @@ impl Run {
         }
     }
 
-    /// Says it once a pair of names when two rooms hold the body: the game takes either (the owner's O5). Voids of one name are one room, and a room of
+    /// Says it once a pair of names when two rooms hold the body: the game takes the first its hash gives, which can differ from run to run. Voids of one name are one room, and a room of
     /// several voids is said once with each neighbor, not once a void. A doorway's own space lies in the rooms it joins on purpose (`Passages`).
     fn overlap(&mut self) -> Result<(), SohError> {
         let b = &self.you.body;
@@ -744,7 +747,7 @@ impl Run {
         let here = self.own.asks.rooms_at(&self.own.ship.states, &at)?;
         for (i, (p, name)) in here.iter().enumerate() {
             for (q, other) in &here[i + 1..] {
-                if name == other || self.passages.join(*p, *q) || self.told_overlaps.iter().any(|[a, b]| (a == name && b == other) || (a == other && b == name)) {
+                if name == other || self.passages.join(*p, *q, &at) || self.told_overlaps.iter().any(|[a, b]| (a == name && b == other) || (a == other && b == name)) {
                     continue;
                 }
                 self.told_overlaps.push([name.clone(), other.clone()]);
@@ -755,40 +758,68 @@ impl Run {
     }
 }
 
+/// How far into a room the space of a doorway goes at most, from the room's edge on the door's side. Drydock's own goes 1 ft, and of some 240 in
+/// players' designs all that end at their door go under 3.6 ft (measured); a void that goes further is a room of its own.
+const DOORWAY_INTO_FT: f64 = 4.0;
+
 /// The voids that are the way from one room to another. Each reaches a little into both (interior/passage.rs), so that people get across: whichever of the
 /// two the game takes there, one is on the way from the one to the other, and its name, light, air and down change within a step anyway.
 struct Passages {
-    /// Those of Drydock's own links, with the link's other parts and the walked parts of the rooms it joins.
+    design: Arc<Design>,
+    /// Those Drydock made for its links, with the link's other parts and the walked parts of the rooms it joins.
     of_links: IdMap<Arc<BTreeSet<PartId>>>,
-    /// Those tied to a door or the gear, of which nobody wrote down what they join.
-    tied: BTreeSet<PartId>,
+    /// The other voids that are tied to a door or the gear, with the shut leaf, or the gear as it stands. The tie alone makes no doorway: a whole room can have one.
+    tied: IdMap<LeafFrame>,
 }
 
 impl Passages {
-    fn of(d: &Design, c: &Companion) -> Passages {
+    fn of(d: &Arc<Design>, c: &Companion) -> Passages {
         let mut of_links = IdMap::new();
         for (e, l) in c.rooms.iter().flat_map(|e| e.links.values().map(move |l| (e, l))) {
-            let mut joined: BTreeSet<PartId> = link_part_ids(l).collect();
+            let own = || l.parts.iter().filter(|p| !p.users).filter_map(|p| p.part);
+            let mut joined: BTreeSet<PartId> = l.part.into_iter().chain(own()).collect();
             for end in &l.ends {
                 if let LinkEnd::Room { room, .. } = end {
                     joined.extend(e.rooms.get(room).iter().flat_map(|r| walked_now(d, r)));
                 }
             }
             let joined = Arc::new(joined);
-            of_links.extend(l.parts.iter().filter_map(|p| p.part).map(|id| (id, joined.clone())));
+            of_links.extend(own().map(|id| (id, joined.clone())));
         }
-        let tied = d.parts.iter().filter(|p| p.ty == ROOM_VOID && tie_of(p).0 != PartId(0) && !of_links.contains_key(&p.id)).map(|p| p.id).collect();
-        Passages { of_links, tied }
+        let leaf = |p: &Part| {
+            let (to, state) = tie_of(p);
+            let to = d.parts.held(to)?;
+            let stands = if to.ty == DOOR { DOOR_CLOSED } else { state };
+            leaf_frame(state_mesh(to, stands)?, None, None, None).ok()
+        };
+        let tied = d.parts.iter().filter(|p| p.ty == ROOM_VOID && !of_links.contains_key(&p.id)).filter_map(|p| Some((p.id, leaf(p)?))).collect();
+        Passages { design: d.clone(), of_links, tied }
     }
 
-    /// Whether two voids share a place only because one is a way into the other, or both lead into the same room.
-    fn join(&self, a: PartId, b: PartId) -> bool {
+    /// Whether two voids share the place only because one is a way into the other, or both lead into the same room.
+    fn join(&self, a: PartId, b: PartId, at: &Vec3) -> bool {
         let (p, q) = (self.of_links.get(&a), self.of_links.get(&b));
-        self.tied.contains(&a)
-            || self.tied.contains(&b)
+        self.doorway_into(a, b, at)
+            || self.doorway_into(b, a, at)
             || p.is_some_and(|p| p.contains(&b))
             || q.is_some_and(|q| q.contains(&a))
             || p.zip(q).is_some_and(|(p, q)| !p.is_disjoint(q))
+    }
+
+    /// Whether tied void `a` is at `at` no more than a doorway's space in room `b`: straight to the door one is soon out of the room, and then soon at the door.
+    fn doorway_into(&self, a: PartId, b: PartId, at: &Vec3) -> bool {
+        let (Some(leaf), Some(room)) = (self.tied.get(&a), self.design.parts.held(b).and_then(void_data)) else { return false };
+        let from = sub(at, &leaf.center);
+        let near = [(leaf.n, leaf.thick), (leaf.t, leaf.width), (leaf.up, leaf.height)].iter().fold(leaf.center, |p, (axis, size)| add_scaled(&p, axis, clamp(dot(&from, axis), -size / 2.0, size / 2.0)));
+        let way = sub(&near, at);
+        let far = length(&way);
+        if far < FUZZ {
+            return true;
+        }
+        let way = scale(&way, 1.0 / far);
+        // Of a lift's stops the one that holds the place. A door inside the room ends the way there.
+        let out = room.all_places().iter().filter(|m| is_inside_faces(m, at)).filter_map(|m| find_nearest_face(m, at, &way)).map(|h| distance(at, &h.loc)).fold(0.0, f64::max).min(far);
+        out <= DOORWAY_INTO_FT && far - out <= SIDE_REACH_FT
     }
 }
 

@@ -99,7 +99,7 @@ pub enum Pressed {
     /// CloseDoor found somebody in a void tied to the door's Open state: it stays open and the game says nothing.
     HeldOpen,
     Lift(super::lifts::Called),
-    /// "The door is locked." Not met while the user is the commander (the owner's O2).
+    /// "The door is locked." Not met while the user is the commander, whom every door lets through.
     Locked,
     WillNotOpen,
     WillNotClose,

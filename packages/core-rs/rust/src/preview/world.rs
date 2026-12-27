@@ -92,7 +92,7 @@ impl Rolled {
     }
 }
 
-/// The three worlds, by `HOME`, `MOON`, `OTHER`. **Fixed in version 1.** Home's land is the owner's pick by eye: candidate 44 of fifty the game's own code drew (a recorder of the game code (not in this repository)).
+/// The three worlds, by `HOME`, `MOON`, `OTHER`. **Fixed in version 1.** Home's land was picked by eye: candidate 44 of fifty the game's own code drew (by a recorder that isn't in this repository).
 pub static ROLLED: [Rolled; 3] = [
     Rolled {
         name: "Example I",

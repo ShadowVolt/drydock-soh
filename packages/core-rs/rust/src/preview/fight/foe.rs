@@ -114,7 +114,6 @@ impl Foe {
 
 /// The running copy of a design that is to be the other ship, its figures and what it has to take. The inner refusal is in words for the user, the same for one with a crew and one without.
 pub(super) fn copy_of(d: &Arc<Design>, quality: Option<u8>) -> Result<Result<(RunningCopy, Arc<ShipReport>, Hurt), String>, SohError> {
-    // Drafts for the owner's text pass.
     if d.head.design_type != DesignType::Spacecraft {
         return Ok(Err("That design is a building. Choose a ship.".into()));
     }

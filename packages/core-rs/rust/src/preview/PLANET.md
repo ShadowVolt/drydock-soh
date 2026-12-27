@@ -7,7 +7,7 @@ FLIGHT.md holds here too: the frames, the field, the tiles, "at rest all is as i
 ## The worlds
 `world::ROLLED`, by HOME, MOON, OTHER: all the game rolls for a world and we have chosen. Fixed in version 1. Home looks like Earth, the other star's planet is red rock; the moon has craters, and nobody else a landform. Snow and frost, never rain.
 - **The look is chosen, not rolled** (`Wanted`): a row of the biomes, a row of the earth families. All of the game's rolls are still made, in its order, so `Wanted::default()` gives the game's answer for an id, which the box can check.
-- **Home is the owner's pick** of fifty the game's own code drew: number 44. Its seed and Neighbor I's were chosen by how much of the sky they cloud (weather/recorded.rs). Moon and Neighbor I have first picks of offsets and frequency.
+- **Home was picked by eye** from fifty the game's own code drew: number 44. Its seed and Neighbor I's were chosen by how much of the sky they cloud (weather/recorded.rs). Moon and Neighbor I have first picks of offsets and frequency.
 - `Terrain::of(k)` makes a land once a process and keeps it (some 10 ms, reasoned). `Globe::terrain` is None while the switch is off.
 
 **The start.** The field stays: flat to the bit within 1,000 ft, the land from 3,000 on, now at the land's own height at a chosen place. `Terrain::level_place` and `deep_place` have the rules and find it. The answers are written in: `START_ON_LAND`, 5 ft over the sea with the sea ahead, and `START_AT_SEA`, over 1,629 ft of water.
@@ -76,7 +76,7 @@ Position, normal and UV as before, and `corners`, three floats: **feet over the 
 | Haze | by pixel | by pixel | by corners | flying.ts `draw` |
 | Bumps, finest grain | yes | no | no | `GroundOf.level` |
 
-**Old and new** are the game's own two (its CloudMode 0 and 1, auglobal.cpp:265-268): the setting `previewClouds`, Old by default, by the owner's choice; the game's is New. Old is DrawClouds 1, one bare shell where the new ones' floor is, moved by the same map. With it the game draws neither the second air nor a shadow (daworldglobe.cpp:5583-5600); the first air and the haze stay. Two things are ours: the haze ends at the shell, and in the view from above the clouds stay but for the gap, where the game leaves all of them out.
+**Old and new** are the game's own two (its CloudMode 0 and 1, auglobal.cpp:265-268): the setting `previewClouds`, Old by default, where the game's is New. Old is DrawClouds 1, one bare shell where the new ones' floor is, moved by the same map. With it the game draws neither the second air nor a shadow (daworldglobe.cpp:5583-5600); the first air and the haze stay. Two things are ours: the haze ends at the shell, and in the view from above the clouds stay but for the gap, where the game leaves all of them out.
 - The near globe's shell is a pass after the haze (`PASS.flat`), each pixel with its own haze to where it is. That is the same as one haze that ends at the cloud, and needs nothing from the haze's pass. Other globes, and all at Simple, have a sphere among the far things.
 
 **`auto`** starts at Full and only goes down, by the page's time from picture to picture and the card's own for the stage's part (`card-time.ts`): over 20 ms for long enough, 36 on a screen of 30 a second. How quick the screen is, is kept for the page (`SCREEN`) and first seen while it waits for the shaders. With the new clouds: Medium, then the old clouds, then Simple. Another choice begins again from the top.

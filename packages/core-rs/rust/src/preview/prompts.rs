@@ -65,7 +65,7 @@ pub enum Said {
     StationNotYet(PartId),
     /// The grab was refused: something is between the eye and the ladder.
     LadderBlocked,
-    /// More than one room void holds the place, so the game itself may take either (the owner's O5). Once a pair of names.
+    /// More than one room void holds the place, so the game itself may take either, by its hash's order. Once a pair of names.
     RoomsOverlap(Text, Text),
     /// They float from here on: in this room, whose gravity is set to none, or for None in the whole ship, which has gravity in space only with a working life
     /// support that has the gravity module (OpenShoresMain@063e763 src/lib/atom/entities/vehicles/dasc.cpp:5620-5641). Once as it begins, and a room once a setting.
