@@ -6979,7 +6979,7 @@ const BASE = {
       why: { 'pivot-not-in-room': "its pivot isn't in the room.", 'no-floor': "It doesn't rest on the floor there.", 'starts-inside-hull': 'the approach starts inside the ship.', 'door-shut-on-line': 'The door has to be opened first.', 'line-blocked': 'something solid stands on the approach.', 'height-not-known': "The vehicle's height isn't known, so the ceiling isn't checked." },
       noHold: "The ship has no gravity module, so away from an atmosphere nothing holds it to the floor.",
       /** Before why it doesn't fit, where no place on the floor takes it and the one that comes nearest is shown. */
-      noneOf: (n: number) => `None of ${n} places on the floor does.`,
+      noneOf: (n: number, where: string) => `The whole ship fits at none of ${n} places on the floor. At the nearest to fitting, ${where}`,
       fits: (gap: string) => `The whole ship fits, with ${gap} or more free all around.`, fitsNot: (where: string) => `The whole ship doesn't fit: ${where}`,
       touchesAtRest: 'it touches something where it rests, marked in the view.', nearAtRest: (gap: string) => `only ${gap} is free at the tightest place where it rests.`, touchesOnWay: (along: string) => `it touches something on the approach, ${along} from the start.`, nearOnWay: (gap: string, along: string) => `the approach gets too tight ${along} from the start, and ${gap} is left at the tightest place.`,
       launchers: (clear: number, all: number) => `${clear} of ${all} launchers have a clear way out.`,
