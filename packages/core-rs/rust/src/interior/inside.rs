@@ -13,7 +13,7 @@
 
 use super::costs::PATCH_OVERLAP_FT;
 use super::extent::{is_filled, meets, refuse, walked_bounds, walked_space};
-use super::filled::{corner_move, filled, refusal, NoSpace, PERSON_FT};
+use super::filled::{corner_move, filled, refusal_to_make, NoSpace, PERSON_FT};
 use super::fit::fit_of;
 use super::given::RoomRef;
 use super::kept::{Print, PrintKept};
@@ -431,7 +431,7 @@ fn no_space(w: &Work, why: &NoSpace, part: Option<PartId>, inset_ft: f64) -> Str
             return format!("nobody has room in {name} at {} from the hull: {} is the most there", long(inset_ft), long(most));
         }
     }
-    refusal(why, &name)
+    refusal_to_make(why, &name)
 }
 
 /// The space people walk in, before anything is cut out of it or into patches, in the room's frame: from the record where it says, else

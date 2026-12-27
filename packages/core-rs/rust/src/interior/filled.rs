@@ -193,6 +193,12 @@ pub(super) fn refusal(why: &NoSpace, part: &str) -> String {
     }
 }
 
+/// The same for one who asks for a room of the part, with what works for it as it is. A part that isn't closed may still have floors, and may have none, so nothing is promised.
+pub(super) fn refusal_to_make(why: &NoSpace, part: &str) -> String {
+    let why_not = refusal(why, part);
+    if let NoSpace::Open { .. } = why { format!("{why_not}. Close it there, or Shift+click the part to fit a room to the floors it has, or draw a room in it") } else { why_not }
+}
+
 // ------------------------------------------------------------------ the part
 
 /// The shell of a part whose inside is meant, its faces facing away from that: the smallest round a place, else the largest. A hollow in a shell, as in a hull with two skins, is a

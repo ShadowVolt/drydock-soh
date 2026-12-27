@@ -25,7 +25,7 @@ use crate::geometry::voids::{is_inside_stored_faces, open_edges};
 use crate::geometry::walls::{skin_distance, skin_of_faces, skin_winding};
 use crate::given::TypeOrName;
 use crate::interior::costs::{hull_inset_ft, WALKED_FACES};
-use crate::interior::filled::{filled, filled_of, refusal, FilledSpace, NoSpace, Way};
+use crate::interior::filled::{filled, filled_of, refusal, refusal_to_make, FilledSpace, NoSpace, Way};
 use crate::interior::shape::{shell_fault, Shell};
 use crate::interior::solid::Build;
 use crate::interior::solids::sheet_of;
@@ -292,6 +292,10 @@ fn refused_each_for_its_own_reason() {
     assert!(matches!(why(&ring()), NoSpace::NoWay));
     let NoSpace::Open { at } = why(&open) else { panic!("an open shell") };
     assert!(open_edges(&open).iter().any(|e| distance(&at, &lerp(&e.a, &e.b, 0.5)) < 1e-9), "{at:?}");
+    // Whoever asks for a room of it is told as well what can be done with it as it is.
+    let (short, long) = (refusal(&NoSpace::Open { at }, "it"), refusal_to_make(&NoSpace::Open { at }, "it"));
+    assert!(long.starts_with(&short) && long.len() > short.len() + 40, "{long}");
+    assert_eq!(refusal(&NoSpace::NoWay, "it"), refusal_to_make(&NoSpace::NoWay, "it"));
     assert!(matches!(why(&reverse_facing(&hall)), NoSpace::InsideOut));
     let NoSpace::Narrow { wide_ft } = why(&a_box([0.0; 3], [60.0, 30.0, 2.0])) else { panic!("a crawl space") };
     assert!((wide_ft - 2.0).abs() < 0.05, "{wide_ft}");
