@@ -19,7 +19,7 @@ use crate::checks::ship_parts::{check_ship_parts, PartCheckOptions};
 use crate::companion::index::write_companion;
 use crate::companion::text::read_companion;
 use crate::companion::{Companion, LinkEnd, OwnedJob, RoomRecord, RoomsEntry, Text};
-use crate::format::part_types::{MESH, ROOM, ROOM_VOID};
+use crate::format::part_types::{HULL, MESH, ROOM, ROOM_VOID};
 use crate::format::parts::{Part, PartId};
 use crate::geometry::rays::find_nearest_face;
 use crate::geometry::sightable::{stops_shots, StopsShots};
@@ -1049,6 +1049,19 @@ fn outside_its_room_it_does_nothing() {
     let (now, notes) = says(&s, pulled).unwrap();
     assert_eq!(notes.iter().filter(|n| n.contains(outside)).count(), 1, "{notes:?}");
     assert!(spaces(&now, "Hall") == spaces(&also(&hall(), pulled), "Hall"));
+}
+
+/// A hull part that can't be filled any more leaves its room the space it had, out of which the platforms are cut already: none of them is taken for one outside its room then.
+#[test]
+fn an_open_hull_part_takes_no_platform_away() {
+    let s = also(&round_cupola(), &Deck::new("Ground", "Cupola", at([1.0, 0.6, -14.0]), rect(4.0, 4.0)).edit(r#","whole":true"#));
+    let s = Deck::new("Deck", "Cupola", at([3.0, -2.0, 9.3]), rect(8.0, 8.0)).put_in(&s);
+    let hull = s.design().parts.iter().find(|p| p.ty == HULL).unwrap().id;
+    let (open, _) = says(&s, &format!(r#"{{"op":"deleteElements","args":[{hull},{{"faces":[200]}}]}}"#)).unwrap();
+    let (now, notes) = says(&open, &moves("Deck", [1.0, 0.0, 0.0])).unwrap();
+    assert!(!notes.iter().any(|n| n.contains("is outside its room")), "{notes:?}");
+    assert_eq!(spaces(&now, "Ground").len(), spaces(&s, "Ground").len());
+    assert!(!spaces(&now, "Deck").is_empty());
 }
 
 /// Drawn edge to edge, as snapping puts them, two platforms at one height are made, whichever is first, and one walks across with weight all the way. Of sides of unlike length, where they touch.
