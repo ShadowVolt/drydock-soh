@@ -17,7 +17,7 @@
 //! at most three times that of either stretch beside it keeps the curve between their ends.
 
 use super::frames::MAX_SWEEP_PAIRS;
-use super::kernel::{closest_on_tri, faces_of_polys, planar_uv, Corner, Poly, Tri, TriGrid};
+use super::kernel::{closest_on_tri, faces_of_polys, lerp_corner, planar_uv, Corner, Poly, Tri, TriGrid};
 use super::rim::{hole_inside_outer, holes_disjoint, inset_polygon, is_simple_polygon, signed_area2, triangulate_with_holes};
 use crate::build::clean::clean_faces;
 use crate::build::fresh_look::{laid_polygon, tiles_round, TILE_FT};
@@ -35,7 +35,8 @@ use crate::js::jsnum::{fround, js_round};
 use crate::mesh::{Columns, Mesh};
 use crate::model::index::QuickMap;
 use crate::model::mat4::{apply_vector, invert_affine, Mat4, PointMap};
-use crate::vec3::{add, area_twice, box_of, cross, distance, dot, length, lerp, newell, scale, sub, unit_div_over, Vec2, Vec3};
+use crate::vec3::{add, area_twice, box_of, cross, distance, distance2_to_segment, dot, length, lerp, newell, scale, sub, unit_div_over, Vec2, Vec3};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// A form's faces, and what each is of.
@@ -1353,6 +1354,7 @@ fn parted_as(f: &FormDrawing, part: Option<&Mesh>, dress: &Dress) -> Result<Buil
             }
         }
     }
+    let (polys, of) = split_at_steps(&rings, polys, of);
     let (made, poly) = faces_of_polys(&polys, "can't make this form")?;
     let of: Vec<FaceOf> = poly.iter().map(|p| of[*p as usize]).collect();
 
@@ -1371,6 +1373,66 @@ fn parted_as(f: &FormDrawing, part: Option<&Mesh>, dress: &Dress) -> Result<Buil
     }
     let sides = layout.spots.iter().map(|(stop, _)| layout.stops[*stop].key.clone()).collect();
     Ok(Built { mesh: FormMesh { faces, of, rings, sides }, layout, out, turned, holes: hole_builts })
+}
+
+/// The faces beside a step with their edges split where a corner of the step's other section lies on them: where the two share a side in part, the faces before
+/// and behind the step would meet there without a corner in common, and no cut goes over that.
+fn split_at_steps(rings: &[Ring], polys: Vec<Poly>, of: Vec<FaceOf>) -> (Vec<Poly>, Vec<FaceOf>) {
+    let key = |p: &Vec3| p.map(|x| (x + 0.0).to_bits());
+    let at_step = |w: &[Ring]| w[0].on == 0.0 && w[1].on == 0.0 && w[1].section == w[0].section + 1;
+    let level = |w: &[Ring]| {
+        // Both in one plane, the first's: no place of the second is off it.
+        let n = newell(&w[0].places);
+        let l = length(&n);
+        l > 0.0 && w[1].places.iter().all(|p| dot(&sub(p, &w[0].places[0]), &n).abs() < MIN_EDGE_FT * l)
+    };
+    let mut known: HashSet<[u64; 3]> = HashSet::new();
+    let places: Vec<Vec3> = rings.windows(2).filter(|w| at_step(w) && level(w)).flat_map(|w| w[0].places.iter().chain(&w[1].places)).filter(|p| known.insert(key(p))).copied().collect();
+    if places.is_empty() {
+        return (polys, of);
+    }
+    // Those inside an edge, as shares of the way along it.
+    let inside = |a: &Vec3, b: &Vec3| -> Vec<(f64, Vec3)> {
+        if !known.contains(&key(a)) || !known.contains(&key(b)) {
+            return vec![];
+        }
+        let (e, long) = (sub(b, a), distance(a, b));
+        let on = |p: &&Vec3| distance(p, a) > MIN_EDGE_FT && distance(p, b) > MIN_EDGE_FT && distance2_to_segment(p, a, b) < MIN_EDGE_FT * MIN_EDGE_FT;
+        let mut l: Vec<(f64, Vec3)> = places.iter().filter(on).map(|p| (dot(&sub(p, a), &e) / (long * long), *p)).collect();
+        l.sort_by(|x, y| x.0.total_cmp(&y.0));
+        l
+    };
+    let outline = |c: &[Corner]| -> Vec<Corner> {
+        let with = |k: usize| {
+            let (a, b) = (&c[k], &c[(k + 1) % c.len()]);
+            std::iter::once(a.clone()).chain(inside(&a.pos, &b.pos).into_iter().map(|(t, pos)| {
+                let mid = lerp_corner(a, b, t);
+                Corner { pos, uv: mid.uv.map(stored_uv), ..mid }
+            })).collect::<Vec<_>>()
+        };
+        (0..c.len()).flat_map(with).collect()
+    };
+    let (mut out, mut out_of) = (Vec::with_capacity(polys.len()), Vec::with_capacity(of.len()));
+    for (p, is) in polys.into_iter().zip(of) {
+        let whole = outline(&p.corners);
+        if whole.len() == p.corners.len() {
+            out.push(p);
+            out_of.push(is);
+            continue;
+        }
+        let c = &p.corners;
+        let bent = c.len() == 4 && {
+            let n = unit(&cross(&sub(&c[1].pos, &c[0].pos), &sub(&c[2].pos, &c[0].pos)));
+            dot(&sub(&c[3].pos, &c[0].pos), &n).abs() >= MIN_EDGE_FT
+        };
+        // A bent side is parted as it would have been.
+        let pieces: Vec<Vec<Corner>> = if bent { parted(&[0, 1, 2, 3], |k: &usize| c[*k].pos).into_iter().map(|t| outline(&t.map(|k| c[k].clone()))).collect() } else { vec![whole] };
+        for corners in pieces {
+            out.push(Poly { corners, attr: p.attr.clone() });
+            out_of.push(is);
+        }
+    }
+    (out, out_of)
 }
 
 /// The middle of the area inside a ring; of one that has none, of its places.

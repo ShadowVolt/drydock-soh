@@ -190,7 +190,7 @@ pub fn path_frames(path: &[Vec3], up: Option<&Vec3>, max_mitre: Option<f64>, wha
         if !(len(&d) >= MIN_EDGE_FT) {
             return refuse(match sampled {
                 true => format!("samples {k} and {} of the path's curve are the same point (closer than {least} ft); give the path fewer points", k + 1),
-                false => format!("path points {k} and {} are the same point (closer than {least} ft); remove one", k + 1),
+                false => format!("path points {k} and {} are the same point (closer than {least} ft); remove one. A step, two sections at one place, is made with sections along an axis or on frames, not along a path", k + 1),
             });
         }
         dirs.push(unit(&d));

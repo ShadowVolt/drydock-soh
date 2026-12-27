@@ -1003,6 +1003,28 @@ mod step_tests {
     }
 
     #[test]
+    fn a_step_that_shares_a_side_can_be_cut_across() {
+        use crate::build::hull::boolean::{boolean_joined, BooleanMode, BooleanOptions};
+        use crate::build::hull::kernel::face_faults;
+        // Half as wide behind the step, one side running on, given from either end; and one whose sides before it are bent.
+        let half = || boxed([-5.0, 0.0], 5.0);
+        let up = stepped_to(half());
+        let down = along(vec![(0.0, half()), (10.0, half()), (10.0, boxed([-5.0, 5.0], 5.0)), (20.0, boxed([-5.0, 5.0], 5.0))]);
+        let leaning = ProfileSpec::Vec2s(vec![[-5.0, -5.0], [4.0, -7.0], [5.0, 5.0], [-6.0, 4.0]]);
+        let bent = along(vec![(0.0, leaning), (20.0, boxed([-5.0, 5.0], 5.0)), (20.0, half()), (30.0, half())]);
+        for (spec, y) in [(up, 20.0), (down, 10.0), (bent, 20.0)] {
+            let m = closed(&spec);
+            let f = face_faults(&m);
+            assert_eq!((f.open, f.t_junctions, f.degenerate, f.lit_behind, f.odd_edges), (0.0, 0.0, 0.0, 0.0, 0.0), "{:?}", f.points);
+            for (lo, hi) in [([-1.0, y - 2.0, -9.0], [1.0, y + 2.0, 9.0]), ([-1.1, y - 1.9, -9.0], [1.3, y + 2.2, 9.0]), ([1.1, y - 1.9, -9.0], [2.3, y + 2.2, 9.0])] {
+                let cutter = crate::build::shapes::box_(&lo, &hi).unwrap_or_else(|e| panic!("{}", e.message));
+                let r = boolean_joined(&m, &cutter, BooleanMode::Difference, &BooleanOptions::default()).unwrap_or_else(|e| panic!("{}", e.message));
+                check_closed_solid("test", &r.faces, "the cut loft").unwrap_or_else(|e| panic!("{}", e.message));
+            }
+        }
+    }
+
+    #[test]
     fn a_step_with_other_shapes_inward_corners_and_a_groove() {
         let ring = |r: f64, turn: f64| ProfileSpec::Vec2s((0..12).map(|i| f64::from(i) * std::f64::consts::PI / 6.0 + turn).map(|a| [r * a.cos(), r * a.sin()]).collect());
         let l = |t: f64, by: f64| ProfileSpec::Vec2s(vec![[by, by], [20.0 - by, by], [20.0 - by, t - by], [t - by, t - by], [t - by, 16.0 - by], [by, 16.0 - by]]);
