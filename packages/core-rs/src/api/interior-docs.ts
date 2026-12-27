@@ -283,6 +283,7 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
           outline: OUTLINE,
           'door?': DOOR,
           'crew?': flag('crew use it'), 'outer?': OUTER,
+          'hold?': flag('an opening to space only: a barrier keeps people from going over its rim; left out, the rim is open'),
         },
         'the joint',
       ),
@@ -290,7 +291,7 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
   },
   setRoomLink: {
     summary: 'Moves or changes a door, opening or window. The old hole closes and the new one is cut.',
-    params: { patch: object({ 'at?': place("the outline's plane in the ship"), 'outline?': OUTLINE, 'door?': DOOR_OR_NONE, 'crew?': flag('crew use it'), 'outer?': OUTER }, 'what to change') },
+    params: { patch: object({ 'at?': place("the outline's plane in the ship"), 'outline?': OUTLINE, 'door?': DOOR_OR_NONE, 'crew?': flag('crew use it'), 'outer?': OUTER, 'hold?': flag('an opening to space only: true puts a barrier at its rim, false takes it away; left out, the rim stays as it is') }, 'what to change') },
   },
   removeRoomLink: { summary: 'Deletes any link between rooms, with the parts Drydock keeps for it, and closes the hole in the wall.', params: {} },
   closeGap: { summary: 'Joins the two sides of a gap again, when they meet.', params: {} },

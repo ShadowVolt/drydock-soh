@@ -1180,7 +1180,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `pushPullFaces(faces, region, opts)` | `faces` (one part's mesh) with the faces at indices `region` moved `opts.distance` feet (positive outward), each face square to itself ('normals', the default) or all along `opts.direction` [x, y, z], and walls grown from the … |
 | `insetFaces(faces, region, opts)` | `faces` (one part's mesh) with the faces at indices `region` inset by `opts.width` feet, as the inset edit does: one border round the region's edge ('region', the default) or one round each face ('each', the whole part allowed). |
 | `subdivideFaces(faces, opts)` | `faces` (one part's mesh) subdivided as the subdivideParts edit does: |
-| `bevelFaces(faces, edges, opts)` | `faces` (one part's mesh) with the edges `edges` picks bevelled ({ edges: [...] } or { sharperThanDeg, within? }), as the bevelEdges edit does with `opts` ({ width, segments?, profile? }): each face beside an edge cut back … |
+| `bevelFaces(faces, edges, opts)` | `faces` (one part's mesh) with the edges `edges` picks beveled ({ edges: [...] } or { sharperThanDeg, within? }), as the bevelEdges edit does with `opts` ({ width, segments?, profile? }): each face beside an edge cut back `width` … |
 | `filletFaces(a, b, opts)` | the closed solids `a` and `b` joined with a fillet of `opts.radius` feet (`opts.segments`, 1 to 64, steps to a section; `opts.paint` 'a', 'b' or 'split', whose paint the strip takes), as the filletParts edit does it: their union … |
 | `bridgeFaces(a, endA, b, endB, opts)` | `a` (one part's mesh) with a tube from `endA` ({ region: [face numbers] }, removed, or { opening: |
 | `deformFaces(faces, deform, range)` | `faces` (one part's mesh) tapered, twisted or bent over `range`, as the deformPart edit does. |
@@ -1290,7 +1290,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `compressedSizeCheck(d, opts)` | the game's compressed-size check, AuBpV2::CheckSize (OpenShoresMain@1c4a45c src/lib/data/designs/aubpv2.cpp:466-471), as Finalize and checkDesign run it. |
 | `exactCanMatter(compressed)` | whether the game's own compressed size (zstd at level 19) could change what a check made with `{ exactCompressed: false }` says. |
 | `memoryBreakdown(d, opts)` | the design's memory as the game's Finalize counts it (AuScDesign::MemoryUsage, OpenShoresMain@1c4a45c src/lib/data/designs/auscdesign.cpp:3115-3138), split into the design's fields, the decoded images, the parts and the … |
-| `shapeNotes(d)` | the shape notes alone, as checkDesign(design, { shapeNotes: true }) adds them: faces lit from behind, collapsed and sliver faces, T-junctions, void shells the inside test misreads, ragged seams, thin wedges, flat bands, breaks in … |
+| `shapeNotes(d)` | the shape notes alone, as checkDesign(design, { shapeNotes: true }) adds them: faces lit from behind, collapsed and sliver faces, T-junctions, void shells the inside test misreads, ragged seams, thin wedges, flat bands, shading … |
 | `referenceFrame(view)` | the right (u) and up (v) of a picture put on the axis view `view`, facing the camera the renderer uses for that view, so the side a fit scores and the side the view draws agree. left: u [0, -1, 0]; right: [0, 1, 0]; front: [-1, … |
 | `newReferencePlane(d, c, file, view, aspect)` | a new reference picture as the References panel makes one: the next id, `file` (relative to the design's folder), the frame of `view`, width the design's size along its right (10 m when it has none), height that times `aspect` … |
 | `scaleReference(p, a, b, realFt)` | the plane scaled so the points `a` and `b` ([right, up] feet from its origin, as picked on the picture) are `realFt` apart, about `a`: the picture's point at `a` stays where it is, and width and height scale together. |
@@ -1627,6 +1627,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | solid.rs | Closed solids of flat faces, as walked parts are made of: cut by a plane and closed again, their flat areas joined and cut anew into few faces, and given as a part's mesh. |
 | solids.rs | Objects that stop people, and walls that block sight: both are barriers, and a barrier always blocks sight. |
 | split.rs | Walked spaces of many faces cut into several, since the game takes 64 faces a part well and more badly. |
+| stand.rs | Where people stand under gravity in a hull part whose sides lean (filled.rs, trim.rs): its floors as closed spaces that go straight up, and the height from which on the rest of the room's space may begin. |
 | steps.rs | Ladders, stairs and slopes between two floors, of two rooms or of one. |
 | surfaces.rs | A room's plain floor, walls and ceiling: one Room part for them all, each surface known by its key, so one wall painted or pushed out by hand leaves the others Drydock's. |
 | theirs.rs | Doors of a ship that was made without Drydock, kept track of with the rooms they join (read.rs `adopt_joints`). |

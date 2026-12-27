@@ -27,7 +27,7 @@ When you change the landing gear, Drydock lays the ramp, stairs or ladder again.
 4. Tick **Hangar door**, and **Vehicle access** if vehicles should open it too.
 5. Press **Build**.
 
-Pilots open the door by remote, from inside or from up to 457 m away.
+Pilots open the door by remote, from inside or from up to 457 m away. A hangar can also be open to space, without a door: choose **Open to Space** under **Entrance**.
 
 In space, a ship stays in the hangar only if there is gravity. Choose the **Life Support Gravity Module** under **Modules**, on the **Systems** tab.
 

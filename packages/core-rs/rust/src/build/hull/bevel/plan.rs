@@ -582,15 +582,15 @@ pub fn prepare(m: &Arc<HullMesh>, list: &[[u32; 2]], what: &str, soft: bool, by_
         }
         if es.len() >= 4 || (es.len() == 3 && around.len() != 3) {
             let more = if es.len() == 3 { format!(" and {} plain one{}", around.len() as i64 - 3, if around.len() == 4 { "" } else { "s" }) } else { String::new() };
-            return Err(corner(format!("this version can't bevel a corner where {} bevelled edges{more} meet, at {p}", es.len()), v));
+            return Err(corner(format!("this version can't bevel a corner where {} beveled edges{more} meet, at {p}", es.len()), v));
         }
         // Past a lone end at a corner of four faces or more only the two faces next to the edge's own change.
         if es.len() == 1 && around.iter().filter(|r| !edges[es[0]].beside(**r)).count() > 1 {
             if !far.allow {
                 far.met.set(true);
-                return Err(refuse(format!("the bevelled edge ends at {p}, a corner of {} faces", around.len())));
+                return Err(refuse(format!("the beveled edge ends at {p}, a corner of {} faces", around.len())));
             }
-            let (cap, plane) = far_end(&f, v, &edges[es[0]]).map_err(|why| refuse(format!("the bevelled edge ends at {p}, {why}")))?;
+            let (cap, plane) = far_end(&f, v, &edges[es[0]]).map_err(|why| refuse(format!("the beveled edge ends at {p}, {why}")))?;
             touched.extend(cap.faces);
             joints.set(v, Joint { v, edges: es, plane, smooth: false, notch: None, cap: Some(cap) });
             continue;
@@ -615,11 +615,11 @@ pub fn prepare(m: &Arc<HullMesh>, list: &[[u32; 2]], what: &str, soft: bool, by_
             let Some(&end) = others.first() else { return Err(refuse(format!("the bevel stops partway along a crease at {p}; bevel the crease on past that point, or end it at a corner"))) };
             // The end section lies in the end face's plane, so that face must be flat at the corner.
             if f.regions[end].soft && round.iter().any(|t| f.region_of[*t as usize] == Some(end) && f.facet_of[*t as usize] != 0) {
-                return Err(refuse(format!("the bevelled edge ends at {p}, in a face that is not flat there; this version ends a bevel only in a flat face, so bevel on along one of that face's edges")));
+                return Err(refuse(format!("the beveled edge ends at {p}, in a face that is not flat there; this version ends a bevel only in a flat face, so bevel on along one of that face's edges")));
             }
             let plane = f.regions[end].n;
             if !(dot(&plane, &e.u).abs() > 1e-6) {
-                return Err(refuse(format!("the face at the end of the bevelled edge at {p} runs along the edge, so the bevel can't end in it")));
+                return Err(refuse(format!("the face at the end of the beveled edge at {p} runs along the edge, so the bevel can't end in it")));
             }
             joints.set(v, Joint { v, edges: es, plane, smooth: false, notch: None, cap: None });
             continue;
@@ -629,7 +629,7 @@ pub fn prepare(m: &Arc<HullMesh>, list: &[[u32; 2]], what: &str, soft: bool, by_
         let u_out = g.away(v);
         let s = add(&u_in, &u_out);
         if !(len(&s) > 1e-6) {
-            return Err(refuse(format!("the two bevelled edges at {p} fold back on each other; leave one of them out")));
+            return Err(refuse(format!("the two beveled edges at {p} fold back on each other; leave one of them out")));
         }
         let turn = acos(js_max(-1.0, js_min(1.0, dot(&u_in, &u_out))));
         joints.set(v, Joint { v, edges: es, plane: unit(&s), smooth: turn < SMOOTH_CREASE_DEG * DEG, notch: None, cap: None });
@@ -663,7 +663,7 @@ pub fn prepare(m: &Arc<HullMesh>, list: &[[u32; 2]], what: &str, soft: bool, by_
         if let Some(fan) = fan_of(&plan, j.v, e, g, &around) {
             notches.push((j.v, fan));
         } else if around.iter().any(|r| !e.beside(*r) && !g.beside(*r)) {
-            return Err(corner(format!("the two bevelled edges at {} can't turn the corner there, as the faces between them don't meet both strips at the same points", at(pos(j.v))), j.v));
+            return Err(corner(format!("the two beveled edges at {} can't turn the corner there, as the faces between them don't meet both strips at the same points", at(pos(j.v))), j.v));
         }
     }
     for (v, fan) in notches {
@@ -685,7 +685,7 @@ pub fn prepare(m: &Arc<HullMesh>, list: &[[u32; 2]], what: &str, soft: bool, by_
             let d = sub(i, &scale(&e.u, dot(i, &j.plane) / dot(&e.u, &j.plane)));
             if !(dot(&d, &sub(pos(x), pos(j.v))) > 0.0) {
                 return Err(refuse(format!(
-                    "the bevelled edge ends at the inner corner at {}, where the face at its end runs on into the face beside it; this version ends a bevel only at an outer corner, so bevel on round that corner or leave that edge out",
+                    "the beveled edge ends at the inner corner at {}, where the face at its end runs on into the face beside it; this version ends a bevel only at an outer corner, so bevel on round that corner or leave that edge out",
                     at(pos(j.v))
                 )));
             }

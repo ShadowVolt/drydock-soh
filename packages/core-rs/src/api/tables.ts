@@ -6234,7 +6234,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           width: {
             type: 'number',
             exclusiveMinimum: 0,
-            description: "feet each face beside an edge is cut back, measured in that face. Beside a cut or a union, where the faces are too small for that, the edge is rounded over the surface instead; an edge at an inner corner, or with no room, stays crisp and is named in the note. Refused where nothing can be rounded, with the widest that fits where the width would pass a face's far end. Known limits: on lofts whose columns curve, a rim bevel can't run past the first section where sections near the rim are closer together than the width (refused with a width that builds); an edge that ends at a corner of four or more faces gets a flat face across its end, and is refused where the faces past it leave no room for one",
+            description: "feet each face beside an edge is cut back, measured in that face. Beside a cut or a union, where the faces are too small for that, the edge is rounded over the surface instead; an edge at an inner corner, or with no room, stays crisp and is named in the note. Refused where nothing can be rounded, with the widest that fits where the width would pass a face's far end. A run of edges shorter than about four widths is too short; where less than half of a run has room, it stays crisp as a whole. Known limits: an edge that ends at a corner of four or more faces gets a flat face across its end, and is refused where the faces past it leave no room for one",
             "x-unit": 'ft',
           },
           segments: {
@@ -11987,7 +11987,7 @@ A refused edit changes nothing and says why (often the max width that fits); rea
 ## After each round
     find_shape_faults {}
 
-Look at each join the answer names before you call the hull clean (hull-form). Fix lit-from-behind, inconsistent-winding, or collapsed faces at once. A ragged seam, thin wedges, flat bands on a round wall or a break in the light name the part and the place: look there in Preview. Slivers and T-junctions cause streaks or cracks—usually from cuts just missing an edge; move cuts onto edges. Inspect from four views and close up; undo rather than patching a bad cut.
+Look at each join the answer names before you call the hull clean (hull-form). Fix lit-from-behind, inconsistent-winding, or collapsed faces at once. A ragged seam, thin wedges, flat bands on a round wall or a shading line name the part and the place: look there in Preview. Slivers and T-junctions cause streaks or cracks—usually from cuts just missing an edge; move cuts onto edges. Inspect from four views and close up; undo rather than patching a bad cut.
 `,
     checks: [
       'find_shape_faults lists nothing that the user has not seen and accepted.',
@@ -12969,7 +12969,7 @@ Volume alone does not let anybody reach the hold. A person opens it while standi
 `,
     checks: [
       "Every craft the bay is for has been tried with the door in place, and Drydock's rule says clear, or the user has accepted where it is not.",
-      "The bay's door is a hangar door, and check shows nothing on it, on a launcher or on a parking spot.",
+      "The bay has a hangar door or is open to space, and check shows nothing on it, its launchers or parking spots.",
       'Every store the ship has volume for can be opened from a room people reach (no hold-no-access note).',
     ],
     show: [

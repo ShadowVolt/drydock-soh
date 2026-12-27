@@ -601,7 +601,7 @@ const memoryBreakdownTool: ToolDef = {
 const shapeNotesTool: ToolDef = {
   name: 'find_shape_faults',
   description:
-    "The shape faults of the open design: faces lit from behind (their stored normals point away from the side they show), collapsed and sliver faces, T-junctions, void shells the game's inside test misreads, ragged seams, thin wedges, flat bands on a smooth part, breaks in the light, and the triangle budget. " +
+    "The shape faults of the open design: faces lit from behind (their stored normals point away from the side they show), collapsed and sliver faces, T-junctions, void shells the game's inside test misreads, ragged seams, thin wedges, flat bands on a smooth part, shading lines, and the triangle budget. " +
     "They don't block Finalize but show as dark faces, seams or holes in the game. Changes nothing.",
   more: "Pieces turned inside out are in check (piece-inside-out); an open sheet that looks the wrong way is in neither, and render_view with face_orientation shows it.",
   inputSchema: objectSchema({}),
