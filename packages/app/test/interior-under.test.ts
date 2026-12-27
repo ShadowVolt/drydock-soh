@@ -30,3 +30,26 @@ describe('a room that is small on the screen', () => {
     });
   }
 });
+
+/** A hull box, and the room that is all of its inside. */
+function pod(): { design: api.Design; companion: api.Companion } {
+  const doc = new api.DesignDocument(api.newDesign('spacecraft', 'Ship') as never);
+  doc.apply(api.commandOf(api.addPartOfType('Hull', { faces: api.box([-20, -20, 0], [20, 20, 20]) })) as never);
+  doc.apply(api.commandOf(api.makeRoom({ inside: doc.design.parts[0]!.id }, { name: 'Pod' })) as never);
+  return { design: doc.design as unknown as api.Design, companion: doc.companion as unknown as api.Companion };
+}
+
+describe('a room made of a hull part', () => {
+  it('has its wall taken from inside the part', () => {
+    const { d, project } = drawnRooms(pod(), [-5, 0, 8], [20, 0, 8]);
+    const px = project([20, 3, 6]);
+    const got = under(d, px, null)!;
+    expect(got.grab).toMatchObject({ held: 'wall', of: 'hull' });
+    expect(got.at[0]).toBeCloseTo(20, 3);
+  });
+
+  it('is not taken through the hull that one sees from outside', () => {
+    const { d, project } = drawnRooms(pod(), [-80, 0, 8], [0, 0, 8]);
+    expect(under(d, project([-20, 3, 6]), null)).toBeNull();
+  });
+});
