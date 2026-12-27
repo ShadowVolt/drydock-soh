@@ -57,24 +57,28 @@ const failed = (e: unknown): string => `Joins: not looked at (${e instanceof Err
  * The lines for an edit, '' for none, each after a line break, as they follow the check's own:
  *   "\nJoins: 2 new faults."
  *   "\n+ tongue: part 12 (Nacelle) sticks out of part 4, 6.2 ft long, 0.4 ft wide and 0.3 ft high, at (40.0, 12.0, -6.0); the same on the other side at (-40.0, 12.0, -6.0)"
- * and last how to look: render_view with join. At most 5 faults, then how many more. Gone faults are said only beside new ones or when all of them are gone. It never throws: an edit stands
- * whatever this finds, so what goes wrong here is said in one line. Pairs of parts there was no time for are said too.
+ * and last how to look: render_view with join. At most 5 faults, then how many more. An edit that touched a join with faults and made no new one has one line, "Joins: 1 resolved, 2 as before.",
+ * so that a repair shows what it did. It never throws: an edit stands whatever this finds, so what goes wrong here is said in one line. Pairs of parts there was no time for are said too.
  */
 export function joinLines(before: Pair, now: Pair): string {
   if (before.design === now.design) return '';
   try {
     const { added, resolved, known, left } = look(now, before, EDIT_MS);
-    const lines: string[] = [];
+    const counts = [
+      ...(added.length ? [count(added.length, 'new fault')] : []),
+      ...(resolved ? [`${resolved} resolved`] : []),
+      ...(known ? [`${known} as before`] : []),
+      ...(resolved && !known && !added.length && !left ? ['none left'] : []),
+    ];
+    const lines = counts.length ? [`Joins: ${counts.join(', ')}.`] : [];
     if (added.length) {
-      const names = now.companion.names;
       lines.push(
-        `Joins: ${[count(added.length, 'new fault'), ...(resolved ? [`${resolved} resolved`] : []), ...(known ? [`${known} as before`] : [])].join(', ')}.`,
-        ...added.slice(0, EDIT_FAULTS).map((t) => `+ ${faultText(names, t)}`),
+        ...added.slice(0, EDIT_FAULTS).map((t) => `+ ${faultText(now.companion.names, t)}`),
         ...(added.length > EDIT_FAULTS ? [`and ${added.length - EDIT_FAULTS} more; check lists them.`] : []),
         howToLook(added[0]!),
       );
-    } else if (resolved && !known && !left) lines.push(`Joins: ${resolved === 1 ? 'the fault there was is gone' : `all ${resolved} faults there were are gone`}.`);
-    if (left) lines.push(`${added.length ? '' : 'Joins: '}${notLooked(left)}; check goes on from there.`);
+    }
+    if (left) lines.push(`${lines.length ? '' : 'Joins: '}${notLooked(left)}; check goes on from there.`);
     return lines.map((l) => `\n${l}`).join('');
   } catch (e) {
     return `\n${failed(e)}`;

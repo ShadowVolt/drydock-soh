@@ -69,7 +69,7 @@ describe('the joins beside the check', () => {
     for (const [road, go] of roads) {
       const s = on(SLAB, bar(3));
       expect(joinsOf((await go(s, ids(s)[1]!)).text)[0], road).toBe('Joins: 1 new fault.');
-      expect(joinsOf((await call(s, 'undo')).text), road).toEqual(['Joins: the fault there was is gone.']);
+      expect(joinsOf((await call(s, 'undo')).text), road).toEqual(['Joins: 1 resolved, none left.']);
       expect(joinsOf((await call(s, 'redo')).text)[0], road).toBe('Joins: 1 new fault.');
     }
   });
@@ -125,10 +125,14 @@ describe('the words for the joins', () => {
     expect(ship).toContain('and 3 more.');
   });
 
-  it('says that all are gone, and nothing while some are left', () => {
+  it('says in one line what a repair did, and nothing where no fault was touched', () => {
     says(told({ resolved: 2 }));
-    expect(joinLines(pair(), pair())).toBe('\nJoins: all 2 faults there were are gone.');
-    says(told({ resolved: 2, known: 1 }));
+    expect(joinLines(pair(), pair())).toBe('\nJoins: 2 resolved, none left.');
+    says(told({ resolved: 1, known: 2 }));
+    expect(joinLines(pair(), pair())).toBe('\nJoins: 1 resolved, 2 as before.');
+    says(told({ known: 2 }));
+    expect(joinLines(pair(), pair())).toBe('\nJoins: 2 as before.');
+    says(told());
     expect(joinLines(pair(), pair())).toBe('');
   });
 
@@ -139,6 +143,8 @@ describe('the words for the joins', () => {
     let now = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => (now += 500));
     says(told({ left: 9, resolved: 1 }));
+    expect(joinLines(pair(), pair())).toMatch(/^\nJoins: 1 resolved\.\n9 pairs of parts weren't looked at/);
+    says(told({ left: 9 }));
     expect(joinLines(pair(), pair())).toBe("\nJoins: 9 pairs of parts weren't looked at, as it would take too long; check goes on from there.");
     says(told({ added: [fault()], left: 1 }));
     expect(joinLines(pair(), pair()).split('\n').at(-1)).toBe("1 pair of parts wasn't looked at, as it would take too long; check goes on from there.");

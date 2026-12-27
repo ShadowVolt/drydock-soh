@@ -22,6 +22,7 @@ use crate::mesh::Mesh;
 use crate::model::edit::State;
 use crate::model::index::{is_omitted, Box3, BoxTree, Kind, Reads};
 use crate::model::mat4::{apply_point, identity, invert_affine, multiply, Mat4};
+use crate::model::transform::reversed;
 use crate::rev::Rev;
 use crate::vec3::{cross, distance, dot, length, mirror_x, sub, Bounds, Vec3};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -210,7 +211,7 @@ fn corners(b: &Bounds) -> impl Iterator<Item = Vec3> {
     (0..8).map(move |i| std::array::from_fn(|k| if i >> k & 1 == 0 { b.min[k] } else { b.max[k] }))
 }
 
-/// How an edit moved, turned or scaled a part as a whole; None when it did more to its shape than that, or turned it inside out as a mirror does.
+/// How an edit moved, turned, scaled or mirrored a part as a whole; None when it did more to its shape than that.
 fn motion(was: &Mesh, now: &Mesh) -> Option<Mat4> {
     let (p, q) = (was.shape.pos.view(), now.shape.pos.view());
     if was.shape.topo != now.shape.topo || p.iter().len() != q.iter().len() {
@@ -224,14 +225,17 @@ fn motion(was: &Mesh, now: &Mesh) -> Option<Mat4> {
     let c = farthest(&|x| length(&cross(&along, &sub(x, &a))))?;
     let square = cross(&along, &sub(p.at(c), &a));
     let d = farthest(&|x| dot(&square, &sub(x, &a)).abs())?;
-    let frame = |m: &Mesh| -> Mat4 {
-        let v = m.shape.pos.view();
-        let o = v.at(0);
-        let [x, y, z] = [b, c, d].map(|i| sub(v.at(i), o));
+    let frame = |at: &dyn Fn(u32) -> Vec3| -> Mat4 {
+        let o = at(0);
+        let [x, y, z] = [b, c, d].map(|i| sub(&at(i), &o));
         [x[0], y[0], z[0], o[0], x[1], y[1], z[1], o[1], x[2], y[2], z[2], o[2], 0.0, 0.0, 0.0, 1.0]
     };
-    let m = multiply(&frame(now), &invert_affine(&frame(was)).ok()?);
-    p.iter().zip(q.iter()).all(|(x, y)| distance(&apply_point(&m, x), y) < SAME_FT).then_some(m)
+    let back = invert_affine(&frame(&|i| *p.at(i))).ok()?;
+    // A mirror turns each triangle's corners round as well.
+    [|i| i, reversed].into_iter().find_map(|to: fn(u32) -> u32| {
+        let m = multiply(&frame(&|i| *q.at(to(i))), &back);
+        (0u32..).zip(p.iter()).all(|(i, x)| distance(&apply_point(&m, x), q.at(to(i))) < SAME_FT).then_some(m)
+    })
 }
 
 // ------------------------------------------------------------------ their faults, kept
@@ -395,7 +399,7 @@ mod tests {
     fn two_parts_that_move_together_are_not_looked_at() {
         let turned = multiply(&translation(&[3.0, -7.0, 2.0]), &rotation(&[0.0, 0.0, 1.0], 30.0).unwrap_or_else(|e| panic!("{}", e.message)));
         let bad = [slab(), bar(4.0)];
-        for m in [translation(&[0.0, 12.0, 0.0]), turned, scaling(&[2.0, 2.0, 2.0])] {
+        for m in [translation(&[0.0, 12.0, 0.0]), turned, scaling(&[2.0, 2.0, 2.0]), scaling(&[-1.0, 1.0, 1.0])] {
             let moved = ship(&[by(&bad[0], 1, &m), by(&bad[1], 2, &m)]);
             assert_eq!(pairs(&moved, &ship(&bad)), 0);
         }
