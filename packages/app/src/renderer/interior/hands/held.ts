@@ -74,8 +74,10 @@ export class HeldThing {
   }
 
   point(g: api.Grab | null, marks: WallMarks | null = null): void {
-    // A stretch of a wall goes along with the pointer.
-    const moved = g !== null && this.overNow !== null && g.held === 'wall' && g.stretch.some((x, i) => Math.abs(x - this.overNow!.stretch[i]!) > 1e-3);
+    // A stretch of a wall goes along with the pointer. The wall of a model or of a hull counts it from the pointer, so there only the lines tell where it is.
+    const was = this.overNow;
+    const off = (a: readonly number[], b: readonly number[] | undefined): boolean => a.some((x, i) => Math.abs(x - (b?.[i] ?? Infinity)) > 1e-3);
+    const moved = g !== null && was !== null && g.held === 'wall' && (off(g.stretch, was.stretch) || g.lines.some((l, i) => l.length > 0 && off(l[0]!, was.lines[i]?.[0])));
     if (this.roomNow === null && sameThing(g, this.overNow) && !moved && (marks?.caught?.on ?? null) === (this.marksNow?.caught?.on ?? null)) return;
     this.marksNow = marks;
     this.roomNow = null;
