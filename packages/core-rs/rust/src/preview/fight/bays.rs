@@ -313,4 +313,26 @@ mod tests {
         let v = led(&[0.0, 1000.0, 0.0], &[0.0; 3], &[250.0, 0.0, 0.0], 500.0);
         assert!((v[0] / v[1] - 0.5).abs() < 1e-12, "{v:?}");
     }
+
+    #[test]
+    fn preview_fires_from_it() {
+        use crate::build::firing_point::{FireFrom, SetFiringPoint};
+        use crate::build::new_part::{add_part_of_type, NewPartOptions, PartGeometry};
+        use crate::format::design::DesignType;
+        use crate::format::new_design::new_design;
+        use crate::given::TypeOrName;
+        use crate::model::change::Who;
+        use crate::model::document::DesignDocument;
+        use crate::model::edit::{Command, Cx, Edit};
+
+        let d = new_design(DesignType::Spacecraft, None).unwrap();
+        let at = PartGeometry::AtFacing { at: [10.0, 20.0, 5.0], facing: [0.0, -1.0, 0.0], size: None, up: None };
+        let (d, told) = add_part_of_type(&d, &TypeOrName::Name("StationFireControl".into()), &at, None, &NewPartOptions::default()).unwrap();
+        let station = told.ids.unwrap().added[0];
+        let mut doc = DesignDocument::new(d, None).unwrap();
+        let tip = [30.0, 40.0, 8.0];
+        let pick = SetFiringPoint { station, to: FireFrom::Picked { at: tip, part: None } };
+        doc.apply(&Command::one(Edit::internal(Arc::new(pick))), Who::USER, &mut Cx::default()).unwrap();
+        assert!(distance(&emit_loc(doc.design(), station).unwrap(), &tip) < 1e-9);
+    }
 }
