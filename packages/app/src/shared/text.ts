@@ -474,8 +474,8 @@ const CAUSE_WORDS: Readonly<Record<string, CauseWords>> = {
     'Make the cut or the union again, or merge the points that stand off the line into the next ones.',
   ),
   'thin-wedges': cause('Thin wedges', 'Long, narrow faces side by side catch the light as a fan of streaks.', 'Shade the part anew: Shade Smooth, under Mesh › Shading.'),
-  'flat-bands': cause('Flat bands on a round surface', 'A round wall shows flat stripes, while the rest of the part is smooth.', 'Pick the faces of that wall and use Shade Smooth, under Mesh › Shading.'),
-  'light-breaks': cause('Broken shading', 'A line shows in the light where the surface has no edge.', 'Shade the part anew: Shade Smooth, under Mesh › Shading.'),
+  'flat-bands': cause('Flat bands', 'A round wall shows flat stripes, while the rest of the part is smooth.', 'Pick the faces of that wall and use Shade Smooth, under Mesh › Shading.'),
+  'light-breaks': cause('Shading line', 'A line shows in the light where the surface has no edge.', 'Shade the part anew: Shade Smooth, under Mesh › Shading.'),
 };
 
 /** The app's words, by place; TEXT below adds the keymap's. */
