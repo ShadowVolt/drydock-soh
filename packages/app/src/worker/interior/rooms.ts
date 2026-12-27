@@ -122,7 +122,10 @@ export function checksWords(on: On, problems: readonly api.Problem[]): readonly 
     const out = inUserWords(on, said, (p) => rows.find((r) => r.id === roomOf.get(p))?.name ?? null, linkOf);
     return out === said ? said : out.charAt(0).toUpperCase() + out.slice(1);
   };
-  return problems.map((p) => ({ ...p, said: { title: words.get(p)!.words, detail: plain(p.detail), fix: plain(p.fix) } }));
+  return problems.map((p) => {
+    const { rooms, at, link, mend, words: title } = words.get(p)!;
+    return { ...p, said: { title, detail: plain(p.detail), fix: plain(p.fix) }, about: { rooms, at, link, mend } };
+  });
 }
 
 /** The room each part is in; its own parts over what only stands in it. */
@@ -256,11 +259,13 @@ export function roomView(on: InteriorOn, room: api.RoomRef): RoomView {
       api.roomEdges(o.design, o.companion, room); // refuses a room that isn't there
       throw new Error(`the room ${key} has no record`);
     }
+    const box = boxInFrame(o, r);
     return structuredClone({
       id: found ? `read:${room}` : key,
       record: found ? null : r,
       name: r.name,
-      size: sizeOf(o, r),
+      size: sizeOf(r, box),
+      middle: middleOf(r, box),
       frame: r.frame,
       seen: r.seen,
       walked: r.walked,
@@ -273,11 +278,30 @@ export function roomView(on: InteriorOn, room: api.RoomRef): RoomView {
 }
 
 /** Width, length and height in the room's frame: of what was drawn, a corridor's along its way, a model's as it is. */
-function sizeOf(on: On, r: api.RoomRecord): api.Vec3 {
+function sizeOf(r: api.RoomRecord, box: api.Box | null): api.Vec3 {
   const s = r.seen;
   if (s.kind === 'run') return [s.run.width, runLength(s.run), s.run.height];
+  return box ? [box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]] : [0, 0, 0];
+}
+
+/** The middle of a room's floor in the ship: halfway across what was drawn, at its lowest. The frame's origin only marks where the drawing began. */
+function middleOf(r: api.RoomRecord, box: api.Box | null): api.Vec3 {
+  const f = r.frame;
+  const [x, y, z] = box ? [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, box.min[2]] : [0, 0, 0];
+  return [f[0]! * x + f[1]! * y + f[2]! * z + f[3]!, f[4]! * x + f[5]! * y + f[6]! * z + f[7]!, f[8]! * x + f[9]! * y + f[10]! * z + f[11]!];
+}
+
+/** The box of what was drawn, in the room's frame; null when there is nothing to measure. */
+function boxInFrame(on: On, r: api.RoomRecord): api.Box | null {
+  const s = r.seen;
   const at: api.Vec3[] = [];
-  if (s.kind === 'body') {
+  if (s.kind === 'run') {
+    // Along its way, curves as they bulge; its width is left out, as it reaches to both sides alike.
+    const { start, legs, height } = s.run;
+    const way = [start, ...legs.map((l) => l.to)];
+    const low = way.reduce((m, p) => Math.min(m, p[2]), Infinity);
+    for (const [x, y] of outlinePoints(way.map((p, i) => ({ at: [p[0], p[1]], bulge: legs[i]?.bulge ?? 0 })))) at.push([x, y, low], [x, y, low + height]);
+  } else if (s.kind === 'body') {
     // As it is drawn, since a curve goes farther out than its points.
     const { positions } = api.bodyView(s.body);
     for (let i = 0; i < positions.length; i += 3) at.push([positions[i]!, positions[i + 1]!, positions[i + 2]!]);
@@ -291,7 +315,7 @@ function sizeOf(on: On, r: api.RoomRecord): api.Vec3 {
   } else {
     // Where people walk counts too: the hull's own inside has no size of its own, and the one Room part of a found room may
     // be there for its light alone.
-    const ids = new Set([...(s.kind === 'parts' ? s.ids : s.kind === 'fit' ? s.of : []), ...r.parts.flatMap((p) => (p.job === 'walked' && p.part !== null ? [p.part] : []))]);
+    const ids = new Set([...(s.kind === 'parts' ? s.ids : s.kind === 'fit' || s.kind === 'filled' ? s.of : []), ...r.parts.flatMap((p) => (p.job === 'walked' && p.part !== null ? [p.part] : []))]);
     const f = r.frame;
     for (const id of ids) {
       if (!api.getPart(on.design, id)) continue;
@@ -302,8 +326,9 @@ function sizeOf(on: On, r: api.RoomRecord): api.Vec3 {
       }
     }
   }
-  const span = (k: 0 | 1 | 2): number => at.reduce((m, p) => Math.max(m, p[k]), -Infinity) - at.reduce((m, p) => Math.min(m, p[k]), Infinity);
-  return at.length ? [span(0), span(1), span(2)] : [0, 0, 0];
+  if (!at.length) return null;
+  const end = (pick: (a: number, b: number) => number, from: number): api.Vec3 => [0, 1, 2].map((k) => at.reduce((m, p) => pick(m, p[k]!), from)) as unknown as api.Vec3;
+  return { min: end(Math.min, Infinity), max: end(Math.max, -Infinity) };
 }
 
 /** An outline's corners, and enough of its curves between them to see how far they reach. */
@@ -324,7 +349,8 @@ function outlinePoints(outline: readonly api.Corner[]): api.Vec2[] {
   });
 }
 
-export const roomAnswers: AnswersOf<'rooms' | 'room' | 'contents' | 'paintLost' | 'problems' | 'roomCosts'> = {
+export const roomAnswers: AnswersOf<'rooms' | 'room' | 'contents' | 'paintLost' | 'problems' | 'roomCosts' | 'edges'> = {
+  edges: (on, a) => withKept(on, a.room, (o, key) => api.roomEdges(o.design, o.companion, key)),
   roomCosts: (on) => api.roomCosts(on.design, on.companion),
   rooms: (on) => roomsView(on),
   room: (on, a) => roomView(on, a.room),

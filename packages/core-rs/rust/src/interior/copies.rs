@@ -155,6 +155,8 @@ impl Source {
             let r = w.room(k)?;
             let of_hull = match &r.seen {
                 Space::Hull { .. } => true,
+                // Its own lining may be all that one sees of it.
+                _ if super::extent::is_filled(&r) => true,
                 Space::Parts(l) | Space::Fit { of: l, .. } => l.iter().any(|id| w.design().parts.held(*id).is_some_and(|p| p.ty == HULL)),
                 _ => false,
             };
@@ -390,7 +392,7 @@ pub(super) fn joint_like(w: &mut Work, e: &Arc<RoomsEntry>, like: &Text, l: &Arc
     let [Side::Room(from), far] = &ends[..] else { return Ok(None) };
     let (kind, door, lost) = kind_like(w, l, m);
     let outer = outer_set(l).filter(|_| *far == Side::Outside).map(|o| joint_by(m, &place, &o.0).1);
-    let spec = LinkSpec { kind, from: from.clone(), to: far.clone(), at, outline, door, crew: Some(l.crew), outer };
+    let spec = LinkSpec { kind, from: from.clone(), to: far.clone(), at, outline, door, crew: Some(l.crew), outer, hold: None };
     let key = w.quietly(|w| add_joint_like(w, &spec, l))?;
     if w.link(&key)?.gap.is_some() {
         return Ok(None);

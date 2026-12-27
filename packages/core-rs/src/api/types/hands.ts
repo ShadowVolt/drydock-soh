@@ -26,7 +26,8 @@ export type Held =
 
 /** What a pull makes, or is told to make. */
 export type As =
-  | 'bay' | 'hallway' | 'room' | 'ledge' | 'platform' | 'wall' | 'slope' | 'stairs' | 'tiers' | 'balcony' | 'height' | 'opening' | 'move' | 'longer' | 'bend' | 'twist' | 'closed';
+  /** 'raised': a part of the floor that lies higher, solid beneath. 'platform': a floor that stands in the room by itself, with a gravity of its own. */
+  | 'bay' | 'hallway' | 'room' | 'ledge' | 'raised' | 'platform' | 'wall' | 'slope' | 'stairs' | 'tiers' | 'balcony' | 'height' | 'opening' | 'move' | 'longer' | 'bend' | 'twist' | 'closed';
 
 /** Where the pointer is. */
 export interface GrabAsk {

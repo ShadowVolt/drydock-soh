@@ -2096,6 +2096,10 @@ const BASE = {
     'interior.block': 'New Room',
     'interior.outline': 'Room by Corners',
     'interior.useShape': 'Room from Model or Hull',
+    'interior.platformBox': 'Platform Box',
+    'interior.platformCorners': 'Platform by Corners',
+    'interior.wholeFloor': 'Whole Floor Platform',
+    'interior.behind': 'Select Behind',
     'interior.markEntrance': 'Mark Entrance',
     'interior.door': 'Door',
     'interior.opening': 'Opening',
@@ -6431,13 +6435,13 @@ const BASE = {
         sill: 'Balcony', middle: 'Bend', stretch: 'Width of the pull',
       },
       /** Of a wall picked whole, a floor's and a ceiling's edge and a ledge's, where the pull means something of its own. */
-      wholeWall: 'Move wall', floorEdge: 'Up or down: slope. Out: move wall. Double-click: add corner.', ceilingEdge: 'Up or down: height. Out: move wall. Double-click: add corner.', ledgeEdge: 'Out: depth. Down: stairs.', platformEdge: 'Up or down: height. Out: depth.',
+      wholeWall: 'Move wall', floorEdge: 'Up or down: slope. Out: move wall. Double-click: add corner.', ceilingEdge: 'Up or down: height. Out: move wall. Double-click: add corner.', ledgeEdge: 'Out: depth. Down: stairs.', raisedEdge: 'Up or down: height. Out: depth.',
       area: 'Move area', line: 'Move line', floorHeight: 'Floor height',
       /** At the ring round a hallway's end. */
       ring: 'Twist',
       /** What a pull makes, on the line while it is held, on the card and in the menu. */
       as: {
-        bay: 'Bay', hallway: 'Hallway', room: 'Room', ledge: 'Ledge', platform: 'Platform', wall: 'Move Wall', slope: 'Slope', stairs: 'Stairs', tiers: 'Tiers', balcony: 'Balcony', height: 'Height', opening: 'Opening', move: 'Move', longer: 'Length', bend: 'Bend', twist: 'Twist',
+        bay: 'Bay', hallway: 'Hallway', room: 'Room', ledge: 'Ledge', raised: 'Raised Floor', platform: 'Platform', wall: 'Move Wall', slope: 'Slope', stairs: 'Stairs', tiers: 'Tiers', balcony: 'Balcony', height: 'Height', opening: 'Opening', move: 'Move', longer: 'Length', bend: 'Bend', twist: 'Twist',
         closed: 'Close Ring',
       },
       holding: (what: string, length: string) => `${what}, ${length}`,
@@ -6466,10 +6470,10 @@ const BASE = {
       /** Undo steps that the page names itself. */
       label: {
         pull: {
-          bay: 'Pull Bay', hallway: 'Pull Hallway', room: 'Pull Room', ledge: 'Pull Ledge', platform: 'Pull Platform', wall: 'Move Wall', slope: 'Slope Floor', stairs: 'Pull Stairs', tiers: 'Make Tiers', balcony: 'Pull Balcony', height: 'Change Height', opening: 'Change Opening', move: 'Move Room',
+          bay: 'Pull Bay', hallway: 'Pull Hallway', room: 'Pull Room', ledge: 'Pull Ledge', raised: 'Pull Raised Floor', platform: 'Pull Platform', wall: 'Move Wall', slope: 'Slope Floor', stairs: 'Pull Stairs', tiers: 'Make Tiers', balcony: 'Pull Balcony', height: 'Change Height', opening: 'Change Opening', move: 'Move Room',
           longer: 'Change Length', bend: 'Bend Hallway', twist: 'Twist Hallway', closed: 'Close Ring',
         },
-        move: (n: number) => (Number(n) === 1 ? 'Move Room' : 'Move Rooms'), turn: (n: number) => (Number(n) === 1 ? 'Turn Room' : 'Turn Rooms'), scale: (n: number) => (Number(n) === 1 ? 'Resize Room' : 'Resize Rooms'), duplicate: (n: number) => (Number(n) === 1 ? 'Duplicate Room' : 'Duplicate Rooms'), linked: (n: number) => (Number(n) === 1 ? 'Duplicate Linked Room' : 'Duplicate Linked Rooms'), takeBack: { bay: 'Delete Bay', platform: 'Delete Platform' }, unlink: (n: number) => (Number(n) === 1 ? 'Unlink Room' : 'Unlink Rooms'), array: 'Array of Rooms', group: 'Group Rooms', ungroup: 'Ungroup Rooms', cutOut: 'Cut Out Room', newRoom: 'New Room',
+        move: (n: number) => (Number(n) === 1 ? 'Move Room' : 'Move Rooms'), turn: (n: number) => (Number(n) === 1 ? 'Turn Room' : 'Turn Rooms'), scale: (n: number) => (Number(n) === 1 ? 'Resize Room' : 'Resize Rooms'), duplicate: (n: number) => (Number(n) === 1 ? 'Duplicate Room' : 'Duplicate Rooms'), linked: (n: number) => (Number(n) === 1 ? 'Duplicate Linked Room' : 'Duplicate Linked Rooms'), takeBack: { bay: 'Delete Bay', raised: 'Delete Raised Floor' }, unlink: (n: number) => (Number(n) === 1 ? 'Unlink Room' : 'Unlink Rooms'), array: 'Array of Rooms', group: 'Group Rooms', ungroup: 'Ungroup Rooms', cutOut: 'Cut Out Room', newRoom: 'New Room',
       },
       /** While a new room is drawn: its width and length stand at the pointer. */
       newRoom: 'Type width, Tab, length. Ctrl: no snap. Esc: cancel.',
@@ -6624,6 +6628,7 @@ const BASE = {
     /** The tools on the shelf. */
     tools: {
       'interior.block': 'Block', 'interior.outline': 'Outline', 'interior.useShape': 'Use a shape', 'interior.markEntrance': 'Mark an entrance',
+      'interior.platformBox': 'Platform Box', 'interior.platformCorners': 'Platform by Corners', 'interior.wholeFloor': 'Whole Floor',
       'interior.door': 'Door', 'interior.opening': 'Opening', 'interior.window': 'Window', 'interior.corridor': 'Hallway', 'interior.steps': 'Stairs', 'interior.lift': 'Lift',
       'interior.layPaths': 'Lay Crew Paths', 'interior.route': 'Test Route', 'interior.snap': 'Snap Rooms',
       'add.furniture': 'Furniture', 'add.prop': 'Prop', 'file.import': 'Import a model',
@@ -6861,6 +6866,14 @@ const BASE = {
       whole: 'Whole ship', wholeTip: 'Shows the ship uncut again.', up: 'Floor up', down: 'Floor down',
       lifts: 'Lifts', liftNone: (name: string) => `${name}: everyone can walk instead`,
       lift: (name: string, berths: number, stations: number) => `${name}: ${berths} ${Number(berths) === 1 ? 'berth' : 'berths'} and ${stations} ${Number(stations) === 1 ? 'station' : 'stations'} depend on it`,
+    },
+    // ---- platforms (renderer/interior/platform-tool.ts)
+    platform: {
+      prompt: 'Draw a platform inside a room. Esc closes the tool.',
+    },
+    // ---- the firing point (renderer/interior/firing-tool.ts)
+    firing: {
+      prompt: 'Click a place on the ship. Esc keeps the old point.',
     },
     // ---- lane C: drawing and dragging
     place: {
@@ -9632,9 +9645,13 @@ const KEYMAP_TEXT = {
     way: `${BASE.menu.view} › ${BASE.menu.gameParts}`,
     what: "Shows the parts only the game reads, inside and on the hull, each kind in a color of its own: walkable spaces, crew paths, barriers, hull voids, see-through hull and switch points. They can then be selected and edited, and names of parts end in their numbers. Drydock keeps the choice for next time.",
   },
-  'interior.block': { way: 'Room on the shelf, Interior › Layout', what: 'Click where a new room goes: a box, a round or a domed room, or a ball. It stands on the floor shown, or at the ship\'s zero height.' },
+  'interior.block': { way: 'Room on the shelf, Interior › Layout', what: 'Click where a new room goes: a box, a round or a domed room, or a ball. It stands on the floor shown, and without one inside the room or hull part under the pointer.' },
   'interior.outline': { way: 'Room, By Corners on the shelf, Interior › Layout', what: "Click a room's corners on the floor, and drag a side to bend it. Backspace takes the last corner back. Enter, or a click on the first corner, closes the outline. With Snap on, sides go to steps of 15 degrees; or type a length, press Tab and type an angle. A double click ends it there, and a right click or Esc stops it from following the pointer." },
-  'interior.useShape': { way: 'Room, From Model or Hull Interior on the shelf, Interior › Layout', what: 'Makes a room of parts you modeled, or of a spot inside the hull. Then you draw where people can walk.' },
+  'interior.useShape': { way: 'Room, From Model or Hull Interior on the shelf, Interior › Layout', what: 'From Model makes a room of a hull part\'s whole inside at one click, or of parts you modeled. Hull Interior makes one of a space that several parts enclose.' },
+  'interior.platformBox': { way: 'Platform, Box on the shelf, Interior › Layout', what: 'Drag inside a room to draw a floor with its own gravity.' },
+  'interior.platformCorners': { way: 'Platform, By Corners on the shelf, Interior › Layout', what: "Click a platform's corners inside a room. Enter closes the outline." },
+  'interior.wholeFloor': { way: 'Platform, Whole Floor on the shelf, Interior › Layout', what: 'Click a height in a room to put a platform there that reaches the walls all round.' },
+  'interior.behind': { way: 'While a room, hallway or platform is being placed', what: 'Goes on to the next part or room behind the one under the pointer.' },
   'interior.markEntrance': { way: 'Entrance on the shelf, Interior › Layout', what: 'Click the hull where people come in. With Ramp, Stairs or Ladder, Drydock cuts the hull there and builds the door and the way down. Placeholder adds no parts: the mark moves with its room, and shows how far down the ground is when the ship has landed.' },
   'interior.door': { way: 'Opening, Door on the shelf, Interior › Layout', what: 'Click a wall to put a door in it. The view shows both sides first, and whether the wall can be cut.' },
   'interior.opening': { way: 'Opening on the shelf, Interior › Layout', what: 'Click a wall to cut an open doorway through it.' },

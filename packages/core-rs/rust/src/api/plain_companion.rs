@@ -811,6 +811,7 @@ record!(UnusedEntries {
     rooms ? "rooms", rooms_value ? "roomsValue", groups ? "groups", groups_value ? "groupsValue", folding ? "folding", folding_keys ? "foldingKeys", folding_value ? "foldingValue",
     drawings ? "drawings", drawings_keys ? "drawingsKeys", drawings_value ? "drawingsValue",
     guide ? "guide", guide_value ? "guideValue", ignored ? "ignored", ignored_value ? "ignoredValue", frames = "frames",
+    firing_points ? "firingPoints",
 });
 
 // ------------------------------------------------------------------ rooms
@@ -887,6 +888,7 @@ impl Js for Space {
             Space::Parts(ids) => tagged("parts", [("ids", ids.js())]),
             Space::Hull { ids, at } => tagged("hull", [("ids", ids.js()), ("at", at.js())]),
             Space::Fit { of, options, pieces } => tagged("fit", [("of", of.js()), ("options", options.js()), ("pieces", pieces.js())]),
+            Space::Filled { of, inset_ft } => tagged("filled", [("of", of.js()), ("insetFt", inset_ft.js())]),
             Space::Body(b) => tagged("body", [("body", crate::companion::body::write_body(b))]),
         }
     }
@@ -898,6 +900,7 @@ impl Js for Space {
             "parts" => Space::Parts(field(m, "ids")?),
             "hull" => Space::Hull { ids: field(m, "ids")?, at: field(m, "at")? },
             "body" => Space::Body(Arc::new(crate::companion::body::read_body(obj(super::plain_in::field(m, "body"))?).map_err(crate::format::errors::SohError::new)?)),
+            "filled" => Space::Filled { of: field(m, "of")?, inset_ft: field(m, "insetFt")? },
             _ => Space::Fit { of: field(m, "of")?, options: field(m, "options")?, pieces: field(m, "pieces")? },
         })
     }
@@ -1011,6 +1014,9 @@ impl Js for Companion {
         if !self.frames.is_empty() {
             put!(m, =, self.frames, "frames");
         }
+        if !self.firing_points.is_empty() {
+            put!(m, =, self.firing_points, "firingPoints");
+        }
         put!(m, =, self.other, "other");
         put!(m, ?, self.unused, "unused");
         Value::Obj(m)
@@ -1043,6 +1049,7 @@ impl Js for Companion {
             guide: take!(m, ?, "guide"),
             ignored: take!(m, ?, "ignored"),
             frames: field(m, "frames").unwrap_or_default(),
+            firing_points: take!(m, ?, "firingPoints").unwrap_or_default(),
             other: field(m, "other")?,
             unused: take!(m, ?, "unused"),
         })

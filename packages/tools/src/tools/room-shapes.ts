@@ -134,6 +134,19 @@ export function sizeOf(pair: Pair, row: RoomRow): Vec3 | null {
   return [side(0), side(1), side(2)];
 }
 
+/** The floor and the ceiling of a drawn room over a place in it: where each is, and the way into the room there. Null beside its pieces, and for a corridor or a model. */
+export function floorAndCeilingAt(r: RoomRecord, at: Vec3): Readonly<Record<'floor' | 'ceiling', { readonly at: Vec3; readonly into: Vec3 }>> | null {
+  if (r.seen.kind !== 'pieces') return null;
+  const p = applied(inverse(r.frame), at);
+  const q: Vec2 = [p[0], p[1]];
+  // Of pieces over each other the one the place is nearest to.
+  const off = (x: Piece): number => Math.min(Math.abs(heightAt(x.floor, q) - p[2]), Math.abs(heightAt(x.ceiling, q) - p[2]));
+  const piece = r.seen.pieces.filter((x) => inside(q, flats(x.outline))).sort((a, b) => off(a) - off(b))[0];
+  if (!piece || 'rise' in piece.ceiling) return null;
+  const one = (s: { z: number; x?: number; y?: number }, k: 1 | -1): { at: Vec3; into: Vec3 } => ({ at: applied(r.frame, [q[0], q[1], heightAt(s, q)]), into: turned(r.frame, unit([-k * (s.x ?? 0), -k * (s.y ?? 0), k])!) });
+  return { floor: one(piece.floor, 1), ceiling: one(piece.ceiling, -1) };
+}
+
 /** A corridor's length along its path. */
 export const runLength = (run: Run): number => runPoints(run).reduce((n, p, i, all) => (i ? n + long(sub(p.at, all[i - 1]!.at)) : 0), 0);
 

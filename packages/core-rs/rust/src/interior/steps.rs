@@ -390,7 +390,7 @@ fn walls_left_whole(w: &Work, l: &RoomLink, s: &Steps, made: &LinkMade) -> Resul
     let mut modeled: Vec<PartId> = vec![];
     for x in &l.ends {
         let LinkEnd::Room { room, .. } = x else { continue };
-        if let Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } = &w.room(room)?.seen {
+        if let Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } | Space::Filled { of: ids, .. } = &w.room(room)?.seen {
             modeled.extend(ids);
         }
     }

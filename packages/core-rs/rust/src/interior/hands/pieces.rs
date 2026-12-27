@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Pulls on rooms of pieces, on openings and on whole rooms: bay, hallway out of a wall, ledge, platform, wall, slope, landing, height, stairs, tiers, balcony, the rim of an opening, and the
+//! Pulls on rooms of pieces, on openings and on whole rooms: bay, hallway out of a wall, ledge, raised floor, wall, slope, landing, height, stairs, tiers, balcony, the rim of an opening, and the
 //! room itself by its floor. Pieces are parted and joined in their own plan, in the room's frame, and sides.rs carries the names of the sides, so paint, joints and what
 //! stands there stay where they were.
 //!
@@ -29,7 +29,7 @@ use crate::vec3::{add_scaled, cross, dot, scale, sub, Vec2, Vec3};
 pub(super) const LEAST_FT: f64 = 0.5;
 /// A hallway is no higher than this, however high the wall it comes out of; for a human, as the next.
 const HALLWAY_HIGH_FT: f64 = 10.0;
-/// A wall taken lower than this is pulled in to a platform, and higher up to a ledge that people walk under.
+/// A wall taken lower than this is pulled in to a raised floor, and higher up to a ledge that people walk under.
 pub(super) const LEDGE_CLEAR_FT: f64 = 7.0;
 pub(super) fn ledge_clear(c: &Companion) -> f64 {
     LEDGE_CLEAR_FT * crate::interior::players::largest(c)
@@ -38,8 +38,8 @@ pub(super) fn ledge_clear(c: &Companion) -> f64 {
 pub(super) const SLAB_FT: f64 = 1.0;
 /// A ledge takes the height of one beside it from this near.
 const SAME_LEDGE_FT: f64 = 1.5;
-/// And a platform from this near.
-const SAME_PLATFORM_FT: f64 = 0.5;
+/// And a raised floor from this near.
+const SAME_RAISED_FT: f64 = 0.5;
 /// An end pulled to within this of another room's wall goes on to it.
 pub(super) const REACH_FT: f64 = 2.0;
 /// Two walls no farther apart than this are the two sides of one.
@@ -117,26 +117,27 @@ fn wall(x: &Pull) -> Result<Plan, SohError> {
     let [from, to] = x.grab.stretch.map(|v| v.clamp(-half, half));
     let mid = s.on((from + to) / 2.0);
     let (far, wide) = (dot(&x.by, &mid.out), to - from);
-    if let (Some(Space::Pieces(l)), None | Some(As::Platform)) = (x.room.space(), x.to.what) {
-        // The front of a platform is its edge.
+    if let (Some(Space::Pieces(l)), None | Some(As::Raised)) = (x.room.space(), x.to.what) {
+        // The front of a raised floor is its edge.
         if let Some((q, n)) = find_piece(l, &x.grab.of).and_then(|(p, i)| front_of(l, p, i)) {
-            return Ok(Plan::new(As::Platform, far.abs(), side_ends(q, n).ok_or_else(|| no_such(x)).and_then(|(.., out)| deeper(x, l, q, n, x.by[0] * out[0] + x.by[1] * out[1]))));
+            return Ok(Plan::new(As::Raised, far.abs(), side_ends(q, n).ok_or_else(|| no_such(x)).and_then(|(.., out)| deeper(x, l, q, n, x.by[0] * out[0] + x.by[1] * out[1]))));
         }
     }
     // How high over its foot the wall was taken.
     let taken = dot(&sub(&taken_at(x)?, &mid.foot), &mid.up);
     let low = taken < ledge_clear(x.c) - 1e-6;
-    let by_itself = if x.grab.whole { As::Wall } else if far < 0.0 { if low { As::Platform } else { As::Ledge } } else if far > wide { As::Hallway } else { As::Bay };
+    let by_itself = if x.grab.whole { As::Wall } else if far < 0.0 { if low { As::Raised } else { As::Ledge } } else if far > wide { As::Hallway } else { As::Bay };
     let what = x.to.what.unwrap_or(by_itself);
     let could = |l: &[As], but: As| l.iter().copied().filter(|w| *w != but).collect::<Vec<_>>();
     let out = [As::Bay, As::Hallway, As::Room];
     match what {
         As::Wall => Ok(Plan::new(As::Wall, far.abs(), push_wall(x, far))),
-        As::Ledge => Ok(Plan { others: if low { vec![As::Platform] } else { vec![] }, ..Plan::new(As::Ledge, far.abs(), ledge(x, &s, -far)) }),
-        As::Platform => {
+        As::Ledge => Ok(Plan { others: if low { vec![As::Raised] } else { vec![] }, ..Plan::new(As::Ledge, far.abs(), ledge(x, &s, -far)) }),
+        As::Raised => {
             let high = dot(&sub(&mid.head, &mid.foot), &mid.up);
-            Ok(Plan { others: if high >= 2.0 * LEAST_FT + SLAB_FT { vec![As::Ledge] } else { vec![] }, ..Plan::new(As::Platform, far.abs(), platform(x, &s, [from, to], -far)) })
+            Ok(Plan { others: if high >= 2.0 * LEAST_FT + SLAB_FT { vec![As::Ledge] } else { vec![] }, ..Plan::new(As::Raised, far.abs(), raise_floor(x, &s, [from, to], -far)) })
         }
+        As::Platform => Ok(Plan::new(As::Platform, far.abs(), refuse("a platform out of a wall isn't built yet"))),
         As::Bay | As::Hallway | As::Room => {
             let near = if far >= LEAST_FT { beyond(x, &s, [from, to], far)? } else { None };
             // Pulled through to another room, it is the way there.
@@ -394,24 +395,24 @@ fn plain(x: f64) -> f64 {
 }
 
 /// A part of the floor before a stretch of wall, raised to where the wall was taken. Nothing is under it: its front goes down to the floor as a wall.
-fn platform(x: &Pull, s: &Strip, [from, to]: Vec2, deep: f64) -> Result<Do, SohError> {
+fn raise_floor(x: &Pull, s: &Strip, [from, to]: Vec2, deep: f64) -> Result<Do, SohError> {
     let pieces = drawn(x)?;
     let (p, _) = find_piece(pieces, &x.grab.of).ok_or_else(|| no_such(x))?;
     if deep < LEAST_FT {
-        return refuse(format!("a platform that is {} deep is too narrow. Pull it in farther", long(deep.max(0.0))));
+        return refuse(format!("a raised floor that is {} deep is too narrow. Pull it in farther", long(deep.max(0.0))));
     }
     if to - from < LEAST_FT {
-        return refuse("there is no free wall there for a platform");
+        return refuse("there is no free wall there for a raised floor");
     }
     let (a, b, mid) = (s.on(from), s.on(to), s.on((from + to) / 2.0));
     let foot = mid.foot[2];
     let mut z = taken_at(x)?[2];
-    let beside = pieces.iter().filter(|q| steepness(q) == 0.0).map(|q| q.floor.z).filter(|h| (h - z).abs() < SAME_PLATFORM_FT && *h > foot + LEAST_FT);
+    let beside = pieces.iter().filter(|q| steepness(q) == 0.0).map(|q| q.floor.z).filter(|h| (h - z).abs() < SAME_RAISED_FT && *h > foot + LEAST_FT);
     if let Some(h) = beside.min_by(|a, b| (a - z).abs().total_cmp(&(b - z).abs())) {
         z = h;
     }
     if z - foot < LEAST_FT + 1e-6 {
-        return refuse(format!("a platform there would be only {} high. Take the wall higher up", long((z - foot).max(0.0))));
+        return refuse(format!("a raised floor there would be only {} high. Take the wall higher up", long((z - foot).max(0.0))));
     }
     let out = two(&cross(&crate::vec3::unit_square_to(&sub(&b.foot, &a.foot), &UP), &UP));
     let way = [-out[1], out[0]];
@@ -428,12 +429,12 @@ fn platform(x: &Pull, s: &Strip, [from, to]: Vec2, deep: f64) -> Result<Do, SohE
     }
     let before = |k: f64| at(&a.foot, (to - from) * k, front - 0.05);
     if ![0.1, 0.5, 0.9].iter().any(|k| pieces.iter().any(|q| outline_holds(&q.outline, &before(*k)))) {
-        return refuse("the platform would go through the wall across from it");
+        return refuse("the raised floor would go through the wall across from it");
     }
     let mut names = Names::of(&x.room.r);
     let (mut next, mut any) = (vec![], false);
     for q in pieces {
-        // What opens off the wall lies beyond it, and what is over the platform or far under it stays.
+        // What opens off the wall lies beyond it, and what is over the raised floor or far under it stays.
         let beyond = q.id != p.id && off(&inner_point(&rough_outline(&q.outline))) > bows_out;
         let cut = if beyond { None } else { Some(parted(std::slice::from_ref(q), &region)?) };
         let stays = |c: &Piece| { let [_, floor, ceiling, _] = heights(c); floor > z - 0.01 || ceiling < z + 0.01 || floor < z - ledge_clear(x.c) };
@@ -443,7 +444,7 @@ fn platform(x: &Pull, s: &Strip, [from, to]: Vec2, deep: f64) -> Result<Do, SohE
         };
         any = true;
         if let Some(c) = cut.left.iter().map(|c| heights(c)[2]).reduce(f64::min).filter(|c| c - z < LEAST_FT) {
-            return refuse(format!("there would be only {} over the platform. Take the wall lower down", long((c - z).max(0.0))));
+            return refuse(format!("there would be only {} over the raised floor. Take the wall lower down", long((c - z).max(0.0))));
         }
         let raised = cut.left.into_iter().map(|c| Piece { floor: Slope { z, x: 0.0, y: 0.0 }, ..c });
         next.extend(cut.right.into_iter().chain(raised).enumerate().map(|(i, c)| Piece { id: if i == 0 { q.id.clone() } else { names.next() }, ..c }));
@@ -455,16 +456,16 @@ fn platform(x: &Pull, s: &Strip, [from, to]: Vec2, deep: f64) -> Result<Do, SohE
 }
 
 /// Whether a piece's floor is level and nothing of the room is under it.
-fn is_platform(pieces: &[Piece], p: &Piece) -> bool {
+fn is_raised(pieces: &[Piece], p: &Piece) -> bool {
     let c = inner_point(&rough_outline(&p.outline));
     steepness(p) < 1e-9 && !pieces.iter().any(|q| q.id != p.id && outline_holds(&q.outline, &c) && floor_at(&q.floor, &c) < p.floor.z - 0.01)
 }
 
-/// The platform whose front this side of the lower floor is, and which side of it that is.
+/// The raised floor whose front this side of the lower floor is, and which side of it that is.
 fn front_of<'a>(pieces: &'a [Piece], p: &Piece, side: usize) -> Option<(&'a Piece, usize)> {
     let (a, b, _) = side_ends(p, side)?;
     let l = hypot2(b[0] - a[0], b[1] - a[1]);
-    pieces.iter().filter(|q| q.id != p.id && is_platform(pieces, q)).find_map(|q| {
+    pieces.iter().filter(|q| q.id != p.id && is_raised(pieces, q)).find_map(|q| {
         let n = (0..q.outline.len()).find(|n| {
             shared(p, side, q, *n).is_some_and(|[c, d]| hypot2(d[0] - c[0], d[1] - c[1]) > l - 0.1 && [c, d].iter().all(|e| q.floor.z - floor_at(&p.floor, e) > LEAST_FT))
         })?;
@@ -472,7 +473,7 @@ fn front_of<'a>(pieces: &'a [Piece], p: &Piece, side: usize) -> Option<(&'a Piec
     })
 }
 
-/// A platform's floor so much higher or lower, with all that is one floor with it. Down at the floor beside it, it is that floor.
+/// A raised floor so much higher or lower, with all that is one floor with it. Down at the floor beside it, it is that floor.
 fn raised(x: &Pull, pieces: &[Piece], p: &Piece, side: usize, high: f64) -> Result<Do, SohError> {
     if high.abs() < 0.01 {
         return Ok(Do::Nothing);
@@ -495,7 +496,7 @@ fn raised(x: &Pull, pieces: &[Piece], p: &Piece, side: usize, high: f64) -> Resu
         let now = Piece { floor, ..g.clone() };
         let [_, top, ceiling, _] = heights(&now);
         if high > 0.0 && ceiling - top < LEAST_FT {
-            return refuse(format!("there would be only {} over the platform", long((ceiling - top).max(0.0))));
+            return refuse(format!("there would be only {} over the raised floor", long((ceiling - top).max(0.0))));
         }
         next = with_piece(&next, now)?;
     }
@@ -639,17 +640,17 @@ fn edge(x: &Pull) -> Result<Plan, SohError> {
         });
     }
     let drop = drop_beside(pieces, p, side);
-    if x.grab.held != Held::Break && matches!(x.to.what, None | Some(As::Platform | As::Ledge)) {
-        if drop.is_some() && is_platform(pieces, p) {
+    if x.grab.held != Held::Break && matches!(x.to.what, None | Some(As::Raised | As::Ledge)) {
+        if drop.is_some() && is_raised(pieces, p) {
             return Ok(if sideways {
-                Plan::new(As::Platform, aside.abs(), deeper(x, pieces, p, side, aside))
+                Plan::new(As::Raised, aside.abs(), deeper(x, pieces, p, side, aside))
             } else {
-                Plan { others: vec![As::Slope, As::Stairs], ..Plan::new(As::Platform, high.abs(), raised(x, pieces, p, side, high)) }
+                Plan { others: vec![As::Slope, As::Stairs], ..Plan::new(As::Raised, high.abs(), raised(x, pieces, p, side, high)) }
             });
         }
         // The foot of its front, seen from the lower floor.
         if let Some((q, n)) = front_of(pieces, p, side).filter(|_| sideways) {
-            return Ok(Plan::new(As::Platform, aside.abs(), deeper(x, pieces, q, n, -aside)));
+            return Ok(Plan::new(As::Raised, aside.abs(), deeper(x, pieces, q, n, -aside)));
         }
     }
     let slope = |others: Vec<As>| Plan { others, ..Plan::new(As::Slope, high.abs(), sloped(x, pieces, p, side, high)) };

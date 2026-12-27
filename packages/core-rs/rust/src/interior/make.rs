@@ -4,10 +4,11 @@
 
 use super::aboard::aboard_shell;
 use super::contents::{own_parts, room_contents, Why};
-use super::edges::{edge_barriers, room_edges};
+use super::edges::edge_barriers;
 use super::extent::{refuse, walked_space};
 use super::follow::{attached_go_along, beside};
 use super::given::RoomRef;
+use super::filled::{filled, refusal};
 use super::fit::fit_of;
 use super::gravity::{carry_patches, gravity_notes, is_player_space, walked_parts};
 use super::inside::{has_middle, in_the_middle_of, rooms_within, seen_round_inner, without_rooms};
@@ -22,6 +23,7 @@ use super::moves::{down_by, piece_by};
 use super::twins::make_twins;
 use super::openings::{cut_openings, openings_of, Opening};
 use super::paths::{keeps_paths, wanted_paths};
+use super::platforms::{PlatformOpts, Reach};
 use super::read::found_rooms;
 use super::room_hull::{at_hull, heal_room_hull_cuts, sync_rooms_hull_cuts, with_at_hull, RoomHull};
 use super::room_light::ambient_of;
@@ -60,7 +62,7 @@ use crate::model::transform::transform_faces;
 use crate::planned::Makers;
 use crate::vec3::{add, box_of, length, Bounds, Vec3};
 use crate::wire::Value;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 /// Adds the edits this file brings.
@@ -70,7 +72,6 @@ pub fn register(makers: &mut Makers) {
     makers.own("setRoom", |a, _| Ok(Arc::new(SetRoom { room: a.typed(0, "setRoom: room")?, patch: a.typed(1, "setRoom: patch")? })));
     makers.own("removeRoom", |a, _| Ok(Arc::new(RemoveRoom { room: a.typed(0, "removeRoom: room")?, opts: a.typed_or_default(1, "removeRoom: opts")? })));
     makers.own("letDrydockKeep", |a, _| Ok(Arc::new(LetDrydockKeep { owner: a.typed(0, "letDrydockKeep: owner")?, job: a.typed(1, "letDrydockKeep: job")?, key: a.typed(2, "letDrydockKeep: key")? })));
-    makers.own("setRoomEdge", |a, _| Ok(Arc::new(SetRoomEdge { room: a.typed(0, "setRoomEdge: room")?, edge: a.typed(1, "setRoomEdge: edge")?, open: a.typed(2, "setRoomEdge: open")? })));
     makers.own("fitRoomToWalked", |a, _| Ok(Arc::new(FitRoomToWalked { room: a.typed(0, "fitRoomToWalked: room")? })));
     makers.own("refitWalked", |a, _| Ok(Arc::new(RefitWalked { room: a.typed(0, "refitWalked: room")? })));
 }
@@ -83,6 +84,7 @@ pub fn register(makers: &mut Makers) {
 pub enum RoomShape {
     Starter(StarterShape),
     Space(SpaceShape),
+    Inside(InsideShape),
     Old(RoomSpec),
 }
 
@@ -103,14 +105,27 @@ bag! {
     }
 }
 
-/// Told apart by the field each has: `starter`, `seen`, or neither.
+bag! {
+    /// All of the inside of a hull part (`Space::Filled`), without gravity and with the hull itself for walls where nobody says otherwise. `at`: a place in the ship inside it, for a
+    /// part that has several insides; the roomiest when left out.
+    pub struct InsideShape {
+        needs { inside: PartId = "inside" }
+        may { at: Vec3 = "at", frame: Mat4 = "frame" }
+    }
+}
+
+/// Told apart by the field each has: `starter`, `seen`, `inside`, or none of them.
 impl FromValue for RoomShape {
     fn from_value(v: &Value, place: &str) -> Result<RoomShape, SohError> {
         let m = crate::api::plain::object(v, place)?;
-        Ok(match (m.get("starter"), m.get("seen")) {
-            (Some(_), _) => RoomShape::Starter(StarterShape::from_value(v, place)?),
-            (None, Some(_)) => RoomShape::Space(SpaceShape::from_value(v, place)?),
-            (None, None) => RoomShape::Old(RoomSpec::from_value(v, place)?),
+        Ok(if m.get("starter").is_some() {
+            RoomShape::Starter(StarterShape::from_value(v, place)?)
+        } else if m.get("seen").is_some() {
+            RoomShape::Space(SpaceShape::from_value(v, place)?)
+        } else if m.get("inside").is_some() {
+            RoomShape::Inside(InsideShape::from_value(v, place)?)
+        } else {
+            RoomShape::Old(RoomSpec::from_value(v, place)?)
         })
     }
 }
@@ -145,6 +160,8 @@ bag! {
             twin: bool = "twin",
             /// How the room meets closed Hull parts: 'whole' (default), 'cut' (boolean-subtract from crossing hulls), or 'trim' (clip room to hull).
             at_hull: RoomHull = "atHull",
+            /// It is a platform in another room (platforms.rs).
+            platform: PlatformOpts = "platform",
         }
     }
 }
@@ -185,6 +202,10 @@ bag! {
             ceiling_glows: bool = "ceilingGlows",
             /// How the room meets closed Hull parts: 'whole', 'cut', or 'trim'.
             at_hull: RoomHull = "atHull",
+            /// How high a platform's gravity goes.
+            gravity_height: Reach = "gravityHeight",
+            /// A room from a hull part has walls of its own, copied from the hull's inner faces, or none.
+            inner_walls: bool = "innerWalls",
         }
     }
 }
@@ -249,15 +270,6 @@ pub struct LetDrydockKeep {
     pub key: Text,
 }
 
-/// Leaves an edge open on purpose, or has Drydock hold it again.
-#[derive(Clone)]
-pub struct SetRoomEdge {
-    pub room: RoomRef,
-    /// An edge's key (edges.rs).
-    pub edge: Text,
-    pub open: bool,
-}
-
 /// Has the walked space made again from the record, the user's edit of it included: "Fit to the room again".
 #[derive(Clone)]
 pub struct RefitWalked {
@@ -281,6 +293,8 @@ impl RoomShape {
                 }
                 (starter(s.kind, &s.size), s.frame)
             }
+            // What it is made of takes the ship, so an edit turns it into a space first.
+            RoomShape::Inside(_) => return refuse("a room from a hull part isn't built yet"),
             RoomShape::Old(spec) => {
                 let (piece, frame) = piece_of_spec(spec);
                 (vec![piece], Some(frame))
@@ -387,9 +401,12 @@ fn own_down(shape: &RoomShape) -> GravityArea {
 
 /// Adds a room on the work so far: `MakeRoom`, and a corridor before its doors.
 pub(super) fn make_room(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Result<Text, SohError> {
+    if o.platform.is_some() {
+        return refuse("a platform isn't built yet");
+    }
     let (mut seen, frame) = shape.space("p1")?;
     let frame = frame.unwrap_or_else(identity);
-    let model = matches!(seen, Space::Parts(_) | Space::Hull { .. });
+    let model = matches!(seen, Space::Parts(_) | Space::Hull { .. } | Space::Filled { .. });
     let mut covered = vec![];
     let name = named(w, o.name.as_ref().unwrap_or(&Text::from("Room")))?;
     let group = Text::from(free_group(w, &name));
@@ -782,6 +799,9 @@ impl Op for SetRoom {
         let key = w.key(&self.room)?;
         let was = w.room(&key)?;
         let p = &self.patch;
+        if p.gravity_height.is_some() || p.inner_walls.is_some() {
+            return refuse("gravityHeight and innerWalls aren't built yet");
+        }
         let mut r = (*was).clone();
         if let Some(name) = p.name.as_ref().filter(|n| **n != was.name) {
             r.name = named(&w, name)?;
@@ -1082,30 +1102,6 @@ impl Op for LetDrydockKeep {
         if let Some(bring_back) = path {
             remake_paths(&mut w, &self.owner, &bring_back)?;
         }
-        Ok(w.finish(before))
-    }
-}
-
-impl Op for SetRoomEdge {
-    fn label(&self) -> String {
-        "Change an edge".to_owned()
-    }
-
-    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
-        let mut w = Work::begin(before)?;
-        let key = w.key(&self.room)?;
-        let r = w.room(&key)?;
-        let mut open_edges = r.open_edges.clone();
-        open_edges.retain(|k| *k != self.edge);
-        if self.open {
-            let known: BTreeSet<String> = room_edges(w.design(), w.companion(), &key)?.into_iter().map(|e| e.key).collect();
-            if !known.contains(&self.edge.to_string()) {
-                return refuse(format!("{} has no edge {}; its edges are {}", r.name, self.edge, listed(&known.into_iter().collect::<Vec<_>>())));
-            }
-            open_edges.push(self.edge.clone());
-        }
-        w.set_room(&key, RoomRecord { open_edges, ..(*r).clone() });
-        remake_edges(&mut w, &key, &[])?;
         Ok(w.finish(before))
     }
 }
@@ -1560,9 +1556,18 @@ fn walked_drawn(w: &Work, key: &Text, r: &Arc<RoomRecord>, held: Option<f64>) ->
     if let (Space::Fit { of, options, .. }, true) = (space, straight) {
         shells = fit_of(w.design(), of, &r.frame, options, &mut |_, _| true)?.shells.clone();
     }
+    if let (Space::Filled { of, .. }, true) = (space, straight) {
+        match filled(w, r)? {
+            Ok(f) => shells = f.shells.clone(),
+            Err(why) => {
+                let part = of.first().and_then(|id| w.design().parts.held(*id)).map_or_else(|| r.name.to_string(), |p| describe_part(p));
+                return refuse(refusal(&why, &part));
+            }
+        }
+    }
     // A fit under a turning down is made patch by patch, so what stands in it is cut out of its patches; out of any other space before it
     // is cut up. The slices of a corridor that rolls or climbs are made from its path, so it is the same with them.
-    let fit = matches!(space, Space::Fit { .. } | Space::Body(_)) && !straight || matches!(space, Space::Run(_)) && down_turns(r);
+    let fit = matches!(space, Space::Fit { .. } | Space::Filled { .. } | Space::Body(_)) && !straight || matches!(space, Space::Run(_)) && down_turns(r);
     let inner = if r.inside.is_empty() { vec![] } else { rooms_within(&w.rooms(), key) };
     if !inner.is_empty() && !fit {
         let cut = without_rooms(w, key, shells, &inner)?;

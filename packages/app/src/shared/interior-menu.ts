@@ -5,7 +5,7 @@
 import type { ListedActionId } from './keys';
 import type { JobOf } from './layout';
 
-export type InteriorAction = Extract<ListedActionId, `interior.${string}`>;
+export type InteriorAction = Exclude<Extract<ListedActionId, `interior.${string}`>, 'interior.behind'>;
 /** What an action needs before it can run: nothing, a picked room, two or more, things picked in a room (one, or two and more), or either. */
 export type InteriorNeeds = null | 'room' | 'twoRooms' | 'things' | 'twoThings' | 'roomOrThings';
 /** The set of tools it belongs to, and the heading it stands under in the menu: the switch over the view has the same three. */
@@ -25,7 +25,7 @@ const of = (job: InteriorJob, place: InteriorPlace, list: Readonly<Partial<Recor
 
 /** In the order every list shows them; a list draws a line where the place changes, and a heading where the job does. */
 export const INTERIOR_ENTRIES: readonly InteriorEntry[] = Object.freeze([
-  ...of('layout', 'shape', { 'interior.block': null, 'interior.outline': null, 'interior.useShape': null, 'interior.markEntrance': null }),
+  ...of('layout', 'shape', { 'interior.block': null, 'interior.outline': null, 'interior.useShape': null, 'interior.platformBox': null, 'interior.platformCorners': null, 'interior.wholeFloor': null, 'interior.markEntrance': null }),
   ...of('layout', 'joint', { 'interior.door': null, 'interior.opening': null, 'interior.window': null, 'interior.corridor': null, 'interior.steps': null, 'interior.lift': null, 'interior.snap': null }),
   ...of('layout', 'room', {
     'interior.joinRooms': 'twoRooms', 'interior.mergeRooms': 'twoRooms', 'interior.splitRoom': 'room', 'interior.tryShip': 'room',
