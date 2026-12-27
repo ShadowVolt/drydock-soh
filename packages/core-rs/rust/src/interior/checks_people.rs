@@ -8,7 +8,7 @@ use super::edges::has_hull;
 use super::extent::walked_space;
 use super::floors::G_ZERO;
 use super::inside::{cut_from, CUT_OFF_FT};
-use super::paths::{places, walked_ids};
+use super::paths::{crew_walk, places, walked_ids};
 use super::walker::room_of_place;
 use crate::build::hull::kernel::closest_on_tri;
 use crate::build::rooms::{list_mesh, num_setting};
@@ -30,6 +30,7 @@ use crate::geometry::voids::{is_inside_void, void_containing, VoidKind};
 use crate::mesh::Mesh;
 use crate::model::mat4::{apply_point, invert_affine};
 use crate::vec3::{add_scaled, cross, distance, dot, scale, sub, Vec3};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// A floor this far over the room's own, and smaller than this, wasn't meant.
@@ -78,6 +79,36 @@ pub fn people_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Proble
     }
     vehicles(d, &mut out)?;
     Ok(out)
+}
+
+/// Which findings about crew paths are nothing to tell of yet, by the record, for each of `found`.
+/// - Crew don't walk where nothing pulls them down, nor in a room they don't use, and Drydock lays no paths there (paths.rs `crew_walk`).
+/// - A hallway, a door and stairs bring a path of their own. While the ship has no others none are laid yet, and what those few don't reach matters only where one of the crew has a place. That
+///   a place can't be reached is told of itself.
+pub(super) fn crew_answered(d: &Arc<Design>, c: &Companion, found: &[Problem]) -> Result<Vec<bool>, SohError> {
+    const OF_ROOMS: [&str; 2] = ["room-uncovered", "room-node-dead-end"];
+    const OF_ALL: [&str; 2] = ["network-split", "room-no-crossing"];
+    let asked = |p: &Problem| OF_ROOMS.iter().chain(&OF_ALL).any(|id| p.id == *id);
+    let Some(e) = c.rooms.as_ref().filter(|_| found.iter().any(asked)) else { return Ok(vec![false; found.len()]) };
+    let of = |walks: bool| -> HashSet<PartId> { e.rooms.values().filter(|r| crew_walk(r) == walks).flat_map(|r| walked_ids(r)).collect() };
+    let (walked, unwalked) = (of(true), of(false));
+    let joints: HashSet<PartId> = e.links.values().flat_map(|l| l.part.into_iter().chain(l.parts.iter().filter(|p| !p.users).filter_map(|p| p.part))).collect();
+    let unlaid = live_of(d, &[PATH_WALK, PATH_LADDER]).iter().all(|p| joints.contains(&p.id));
+    let mut theirs: HashSet<PartId> = HashSet::new();
+    if unlaid {
+        for (_, at) in places(d)? {
+            theirs.extend(room_of_place(d, &at, flight_state())?);
+        }
+    }
+    let answered = |p: &Problem| {
+        if OF_ALL.iter().any(|id| p.id == *id) {
+            return unlaid;
+        }
+        // A doorway and a flight of stairs have a space of their own that goes by a room's name.
+        let voids: Vec<&PartId> = p.parts.iter().filter(|id| d.parts.held(**id).is_some_and(|x| x.ty == ROOM_VOID) && !joints.contains(id)).collect();
+        asked(p) && !voids.is_empty() && (voids.iter().all(|id| unwalked.contains(id)) || unlaid && voids.iter().all(|id| walked.contains(id) && !theirs.contains(id)))
+    };
+    Ok(found.iter().map(answered).collect())
 }
 
 /// A place whose walked part isn't the one its last path joint is in. Crew count as arrived only in the room of the place

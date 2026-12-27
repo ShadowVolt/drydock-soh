@@ -14,6 +14,7 @@ use super::rooms::hull;
 use super::{bytes, empty_ship, sound, there_and_back};
 use crate::build::rooms::num_setting;
 use crate::checks::diagnostics_collision::collision_diagnostics;
+use crate::checks::diagnostics_pathing::pathing_diagnostics;
 use crate::checks::problem::Problem;
 use crate::checks::report::build_ship_report;
 use crate::checks::ship_parts::{check_ship_parts, PartCheckOptions};
@@ -955,6 +956,45 @@ fn a_slab_is_not_the_walls_of_the_room_round_it() {
     let out = also(&hall, &format!(r#"{{"op":"transformParts","args":[[{}],{:?}]}}"#, void.0, at([4.0, 0.0, 0.0])));
     let all = collision_diagnostics(out.design()).unwrap();
     assert_eq!(past(unanswered(out.design(), out.companion(), all).unwrap()), 1);
+}
+
+/// What the checks of crew paths say of some rooms: a line for each finding, by its walked parts.
+fn of_crew(found: Vec<Problem>) -> Vec<(String, Vec<PartId>)> {
+    let ids = ["room-uncovered", "room-node-dead-end", "network-split", "room-no-crossing"];
+    found.into_iter().filter(|p| ids.contains(&p.id.as_str())).map(|p| (p.id, p.parts)).collect()
+}
+
+/// A hallway brings a path of its own. That alone says nothing of rooms crew have no place in; and where people float, crew walk nowhere, whatever is laid.
+#[test]
+fn crew_paths_are_missed_where_crew_go() {
+    let way = r#"{"op":"addCorridor","args":[{"run":{"start":[30,0,15.2],"legs":[{"id":"l1","to":[70,0,15.2]}],"closed":false,"width":8,"height":9},"name":"Way"}]}"#;
+    let s = Deck::new("Deck", "Hall", at([24.0, 0.0, 15.2]), rect(12.0, 8.0)).put_in(&also(&hall(), way));
+    let s = Deck::new("Far", "Hall", at([-20.0, -20.0, 3.2]), rect(10.0, 10.0)).put_in(&s);
+    let voids = |s: &State, name: &str| -> Vec<PartId> { room(s, name).parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| p.part).collect() };
+    let both = |s: &State| {
+        let all = pathing_diagnostics(s.design()).unwrap();
+        (of_crew(all.clone()), of_crew(unanswered(s.design(), s.companion(), all).unwrap()))
+    };
+    let (raw, told) = both(&s);
+    assert!(raw.iter().any(|x| voids(&s, "Hall").iter().any(|v| x.1.contains(v))), "{raw:?}");
+    assert_eq!(told, vec![]);
+    // Stairs bring a space and a path of their own too.
+    let up = Deck::new("Up", "Hall", at([-20.0, 0.0, 8.2]), rect(10.0, 10.0)).put_in(&s);
+    let stairs = also(&up, r#"{"op":"addSteps","args":[{"kind":"stairs","from":{"room":"$Far","at":[-20,-15.1,3.2]},"to":{"room":"$Up","at":[-20,-4.9,8.2]},"width":4}]}"#);
+    let (raw, told) = both(&stairs);
+    assert!(!raw.is_empty());
+    assert_eq!(told, vec![]);
+    // With a place for one of them on the far platform it is told of that one.
+    let berth = also(&s, r#"{"op":"addUse","args":["$Far",{"kind":"berth","type":"BerthCrew","place":{"at":[-20,-20,4.2],"facing":[0,1,0],"posture":"Sit"}}]}"#);
+    let (raw, told) = both(&berth);
+    let of = |s: &State, name: &str, l: &[(String, Vec<PartId>)]| -> Vec<(String, Vec<PartId>)> { l.iter().filter(|x| x.0.starts_with("room-") && voids(s, name).iter().any(|v| x.1.contains(v))).cloned().collect() };
+    assert!(!told.is_empty() && told == of(&berth, "Far", &raw), "{told:?} of {raw:?}");
+    // With a path that somebody laid it is told of every room but the one people float in.
+    let laid = also(&s, r#"{"op":"addPartOfType","args":["PathWalk",{"from":[24,-2,16.8],"to":[24,2,16.8]}]}"#);
+    let (raw, told) = both(&laid);
+    let floats = of(&laid, "Hall", &raw);
+    assert!(!floats.is_empty() && !told.is_empty(), "{raw:?}");
+    assert_eq!(told, raw.into_iter().filter(|x| !floats.contains(x)).collect::<Vec<_>>());
 }
 
 /// The game counts rooms by the group names of room voids (auscreport.cpp:1128-1134, 1659-1660), so a platform is a second one to it, and Finalize says so.

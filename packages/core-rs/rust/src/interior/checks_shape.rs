@@ -343,8 +343,8 @@ fn outgrown(d: &Arc<Design>, c: &Arc<Companion>, key: &str, r: &Arc<RoomRecord>)
 }
 
 /// The problems of `check_design` that the record answers, taken out: a low ceiling in a crawlspace, a window's light or a platform's
-/// space with no room round it, one measured against another room's walls. What is left is shown with `interior_problems`.
-pub fn unanswered(d: &Arc<Design>, c: &Arc<Companion>, found: Vec<Problem>) -> Vec<Problem> {
+/// space with no room round it, one measured against another room's walls, crew paths where crew don't go. What is left is shown with `interior_problems`.
+pub fn unanswered(d: &Arc<Design>, c: &Arc<Companion>, found: Vec<Problem>) -> Result<Vec<Problem>, SohError> {
     let crawl: Vec<PartId> = c.rooms.iter().flat_map(|e| e.rooms.iter()).filter(|(_, r)| r.crawl).flat_map(|(_, r)| r.parts.iter().filter_map(|p| p.part)).collect();
     // Walked spaces that have no walls to be checked against: one that only carries a window's light, and a platform's, which lies over its slab.
     let mut unwalled = super::dim_fixes::carriers(d, c);
@@ -371,5 +371,6 @@ pub fn unanswered(d: &Arc<Design>, c: &Arc<Companion>, found: Vec<Problem>) -> V
             _ => false,
         }
     };
-    found.into_iter().filter(|p| !answered(p)).collect()
+    let crew = super::checks_people::crew_answered(d, c, &found)?;
+    Ok(found.into_iter().zip(crew).filter(|(p, of_crew)| !of_crew && !answered(p)).map(|x| x.0).collect())
 }

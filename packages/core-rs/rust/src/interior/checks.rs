@@ -94,8 +94,8 @@ pub fn interior_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Prob
 pub use super::checks_places::place_problems;
 pub use super::checks_people::people_problems;
 
-/// The problems of `check_design` that the record answers, taken out: a low ceiling in a crawlspace. What is left is shown with
+/// The problems of `check_design` that the record answers, taken out (checks_shape.rs). What is left is shown with
 /// `interior_problems`.
 pub fn unanswered(d: &Arc<Design>, c: &Arc<Companion>, found: Vec<Problem>) -> Result<Vec<Problem>, SohError> {
-    Ok(super::checks_shape::unanswered(d, c, found))
+    super::checks_shape::unanswered(d, c, found)
 }
