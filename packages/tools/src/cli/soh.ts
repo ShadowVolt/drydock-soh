@@ -1124,14 +1124,14 @@ function fitResolution(d: Design, sizes: readonly number[], parts: 'hull' | 'hul
  * to an empty design at a tenth of a foot a pixel: seen from ahead it is scaled by its width, from above by its height,
  * which then come out whole however large it is.
  */
-function shapeSize(png: Uint8Array): { width: number; height: number } {
-  const none = newDesign('spacecraft'), at = (view: ReferenceView): readonly [number, number] => fitToReference(none, [{ view, png, ftPerPx: FIT_MIN_FT }], {}).views[0]!.referenceFt;
+function shapeSize(png: Uint8Array, read: { contrast?: number }): { width: number; height: number } {
+  const none = newDesign('spacecraft'), at = (view: ReferenceView): readonly [number, number] => fitToReference(none, [{ view, png, ftPerPx: FIT_MIN_FT }], read).views[0]!.referenceFt;
   return { width: Math.round(at('front')[0] / FIT_MIN_FT), height: Math.round(at('top')[1] / FIT_MIN_FT) };
 }
 
 /** The largest reference file read: far more than a PNG of decodePng's most pixels needs. A choice. */
 const MAX_REFERENCE_BYTES = 512 * 1024 * 1024;
-const FIT_USAGE = 'fit <design.SoH> --ref <view>=<png>... --length-ft <n> [--beam-ft <n>] [--height-ft <n>] [--out <dir>] [--parts hull|hull+mesh]';
+const FIT_USAGE = 'fit <design.SoH> --ref <view>=<png>... --length-ft <n> [--beam-ft <n>] [--height-ft <n>] [--contrast <n>] [--out <dir>] [--parts hull|hull+mesh]';
 const FIT_HELP = [
   `soh ${FIT_USAGE}`,
   '',
@@ -1139,15 +1139,18 @@ const FIT_HELP = [
   '',
   '  --ref view=file.png  a drawing of the ship from one side, as a solid shape on a plain background. The view is front',
   '                       (seen from ahead), back, left (from port, nose to the left), right (from starboard, nose to',
-  '                       the right) or top (from above, nose up the page). Give each view you have, once. A side',
-  '                       view drawn facing the other way is fine: it is tried as drawn and mirrored, and the better',
-  '                       one is used and named.',
-  '  --length-ft n        the length you have chosen for the ship, nose to tail; side and top drawings are scaled to it.',
-  '                       Each size is from 0.1 to 10,000 ft (no design the game takes is over 5,249 ft across)',
+  '                       the right), top (from above, nose up the page) or bottom (from below, nose up the page, so',
+  '                       starboard is on the left). Give each view you have, once. A side view drawn facing the other',
+  '                       way is fine: it is tried as drawn and mirrored, and the better one is used and named.',
+  '  --length-ft n        the length you have chosen for the ship, nose to tail; side, top and bottom drawings are scaled',
+  '                       to it. Each size is from 0.1 to 10,000 ft (no design the game takes is over 5,249 ft across)',
   '  --beam-ft n          its width; front and back drawings are scaled to it, so they need it',
   "  --height-ft n        its height: not used for scaling, only checked against each scaled front, back or side drawing",
+  "  --contrast n         how far a pixel's color is from the background's to count as ship, 1 to 441; 40 when left out.",
+  '                       A lower one reads a pale drawing',
   '  --out dir            writes <view>-overlay.png for each view: gray where the two agree, red where only the',
-  '                       drawing is, blue where only the design is',
+  '                       drawing is, blue where only the design is. The two are laid where most of their edges agree;',
+  '                       when that is not center on center, as they are scored, the distance is printed',
   '  --parts hull+mesh    counts Mesh parts in the outline as well as Hull parts',
   '',
   "The sizes are the ship's size as you've chosen it. They needn't match any published figure: the ship has to work in",
@@ -1201,7 +1204,7 @@ function cmdFit(args: readonly string[]): number {
     console.log(FIT_HELP);
     return 0;
   }
-  const o = parseOptions(args, [], ['--ref', '--length-ft', '--beam-ft', '--height-ft', '--out', '--parts'], ['--ref']);
+  const o = parseOptions(args, [], ['--ref', '--length-ft', '--beam-ft', '--height-ft', '--contrast', '--out', '--parts'], ['--ref']);
   if (o.pos.length !== 1) throw new Error(`soh fit takes one design file, and was given ${o.pos.length} (soh fit --help)`);
   const feet = (flag: string, what: string): number | undefined => {
     const v = o.values.get(flag)?.[0];
@@ -1215,6 +1218,9 @@ function cmdFit(args: readonly string[]): number {
   const length = feet('--length-ft', 'length');
   const beam = feet('--beam-ft', 'width');
   const height = feet('--height-ft', 'height');
+  const contrast = o.values.get('--contrast')?.[0];
+  if (contrast !== undefined && !(Number(contrast) >= 1 && Number(contrast) <= 441)) throw new Error(`--contrast is a number from 1 to 441, not ${contrast}`);
+  const read = contrast === undefined ? {} : { contrast: Number(contrast) };
   const parts = o.values.get('--parts')?.[0] ?? 'hull';
   if (parts !== 'hull' && parts !== 'hull+mesh') throw new Error(`--parts is hull or hull+mesh, not ${parts}`);
   const refs = o.values.get('--ref') ?? [];
@@ -1225,7 +1231,7 @@ function cmdFit(args: readonly string[]): number {
     const at = r.indexOf('=');
     const view = r.slice(0, at), file = r.slice(at + 1);
     if (at < 1 || !file) throw new Error(`--ref is view=file.png, not ${r}`);
-    if (!(REFERENCE_VIEWS as readonly string[]).includes(view)) throw new Error(`--ref's view is front, back, left, right or top, not ${view}`);
+    if (!(REFERENCE_VIEWS as readonly string[]).includes(view)) throw new Error(`--ref's view is front, back, left, right, top or bottom, not ${view}`);
     if (views.has(view as ReferenceView)) throw new Error(`--ref ${view} is given twice`);
     if ((view === 'front' || view === 'back') && beam === undefined) {
       throw new Error(`the ${view} view is scaled to the ship's width, so it needs --beam-ft`);
@@ -1251,7 +1257,7 @@ function cmdFit(args: readonly string[]): number {
     const png = readInput(file, what, MAX_REFERENCE_BYTES);
     let m: { width: number; height: number };
     try {
-      m = shapeSize(png);
+      m = shapeSize(png, read);
     } catch (e) {
       if (!refused(e)) throw e;
       const why = e.message.replace(/^(fitToReference: )?the \w+ reference /, '');
@@ -1269,7 +1275,7 @@ function cmdFit(args: readonly string[]): number {
   const results = images.map(({ view, file, png, m }) => {
     // One view a call, so that each drawing is held to the limits alone.
     const f = plainly(['fitToReference'], () => fitToReference(d, [{ view, png }], {
-      lengthFt: length, ...(beam === undefined ? {} : { beamFt: beam }), ...(height === undefined ? {} : { heightFt: height }), parts,
+      lengthFt: length, ...(beam === undefined ? {} : { beamFt: beam }), ...(height === undefined ? {} : { heightFt: height }), ...read, parts,
     })).views[0]!;
     // Which way the drawing faces, said as where its nose is: a left view has it on the left, a right view on the right.
     const nose = view === 'left' ? 'left' : 'right', away = view === 'left' ? 'right' : 'left';
@@ -1296,9 +1302,10 @@ function cmdFit(args: readonly string[]): number {
       const got = px * ftPerPx, off = (100 * (got - given)) / given;
       console.log(`${view}: ${what} check: the scaled reference is ${got.toFixed(1)} ft ${word}, against the ${given} ft given (${off >= 0 ? '+' : ''}${off.toFixed(1)} %)`);
     };
-    if (view === 'top') {
+    if (view === 'top' || view === 'bottom') {
       if (beam !== undefined) check('width', ref.width, beam, 'across');
     } else if (height !== undefined) check('height', ref.height, height, 'tall');
+    if (s.laid !== null) console.log(`${view}: ${s.laid}`);
     // A kept piece well under the largest may be a label or a mark the 5 % keep rule let through; it counts in the score.
     for (const w of s.warnings) console.log(`warning: ${w}`);
   }

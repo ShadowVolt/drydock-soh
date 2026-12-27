@@ -5,7 +5,7 @@ use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::{HULL, MESH};
 use crate::format::parts::{Part, PartBody, PartId};
-use crate::geometry::png::{decode_png, pixel_rgba};
+use crate::geometry::png::{decode_png, pixel_rgba, DecodedPng};
 use crate::geometry::png_encode::encode_png;
 use crate::geometry::rasterise::face_triangles;
 use crate::js::jsnum::{js_max, js_min, js_round, js_sign, to_js_string};
@@ -557,37 +557,59 @@ pub fn mask_from_image_placed(png: &[u8], o: &MaskFromImageO) -> Result<PlacedOu
     if !threshold.is_finite() || threshold < 0.0 {
         return Err(SohError::new(format!("maskFromImage: the threshold is a number from 0, not {}", to_js_string(threshold))));
     }
-    let img = decode_png(png, None)?;
-    let (w, h) = (img.width as usize, img.height as usize);
+    Ok(outline_at(&Drawing::read(png, o.background)?, threshold, o.flip_x == Some(true)))
+}
+
+/// A drawing decoded, with the color of its background: its outline can be read at more than one threshold.
+pub struct Drawing {
+    img: DecodedPng,
+    background: Vec3,
+    /// The background's pixel, when one was chosen.
+    chosen: Option<(usize, usize)>,
+}
+
+impl Drawing {
+    pub fn read(png: &[u8], background: Option<Vec2>) -> Result<Drawing, SohError> {
+        let img = decode_png(png, None)?;
+        let (w, h) = (img.width as usize, img.height as usize);
+        let chosen = match background {
+            None => None,
+            Some([x, y]) if x >= 0.0 && y >= 0.0 && x < w as f64 && y < h as f64 => Some((x as usize, y as usize)),
+            Some([x, y]) => {
+                return Err(SohError::new(format!("the background pixel [{}, {}] is outside the {w} x {h} picture", to_js_string(x), to_js_string(y))));
+            }
+        };
+        let background = match chosen {
+            Some((x, y)) => rgb_at(&img, x, y),
+            None => {
+                let corners = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)].map(|(x, y)| rgb_at(&img, x, y));
+                [0, 1, 2].map(|c| {
+                    let mut v = corners.map(|k| k[c]);
+                    v.sort_by(f64::total_cmp);
+                    (v[1] + v[2]) / 2.0
+                })
+            }
+        };
+        Ok(Drawing { img, background, chosen })
+    }
+}
+
+/// A pixel's red, green and blue in 0..255 levels, laid over white.
+fn rgb_at(img: &DecodedPng, x: usize, y: usize) -> Vec3 {
+    let [r, g, b, a] = pixel_rgba(img, x as u32, y as u32);
+    [r, g, b].map(|c| 255.0 * (c * a + (1.0 - a)))
+}
+
+/// The outline of what is more than `threshold` from the background's color, as mask_from_image tells.
+pub fn outline_at(d: &Drawing, threshold: f64, flip_x: bool) -> PlacedOutline {
+    let (bg, chosen) = (&d.background, d.chosen);
+    let (w, h) = (d.img.width as usize, d.img.height as usize);
     let n = w * h;
-    // A pixel's red, green and blue in 0..255 levels, laid over white.
-    let rgb_at = |x: usize, y: usize| {
-        let [r, g, b, a] = pixel_rgba(&img, x as u32, y as u32);
-        [r, g, b].map(|c| 255.0 * (c * a + (1.0 - a)))
-    };
-    let corners = [rgb_at(0, 0), rgb_at(w - 1, 0), rgb_at(0, h - 1), rgb_at(w - 1, h - 1)];
-    let chosen = match o.background {
-        None => None,
-        Some([x, y]) if x >= 0.0 && y >= 0.0 && x < w as f64 && y < h as f64 => Some((x as usize, y as usize)),
-        Some([x, y]) => {
-            return Err(SohError::new(format!("the background pixel [{}, {}] is outside the {w} x {h} picture", to_js_string(x), to_js_string(y))));
-        }
-    };
-    let bg = chosen.map_or_else(
-        || {
-            [0, 1, 2].map(|c| {
-                let mut v = corners.map(|k| k[c]);
-                v.sort_by(f64::total_cmp);
-                (v[1] + v[2]) / 2.0
-            })
-        },
-        |(x, y)| rgb_at(x, y),
-    );
     let t2 = threshold * threshold;
     // 1 = foreground, then 2 = background reached from the border.
     let mut lab = vec![0u8; n];
     for (p, l) in lab.iter_mut().enumerate() {
-        let here = rgb_at(p % w, p / w);
+        let here = rgb_at(&d.img, p % w, p / w);
         let [dr, dg, db] = [0, 1, 2].map(|c| here[c] - bg[c]);
         *l = u8::from(dr * dr + dg * dg + db * db > t2);
     }
@@ -617,7 +639,7 @@ pub fn mask_from_image_placed(png: &[u8], o: &MaskFromImageO) -> Result<PlacedOu
     }
     let nothing = || PlacedOutline { outline: Outline::default(), at: [0.0, 0.0], picture: [w as f64, h as f64] };
     if largest == 0 {
-        return Ok(nothing());
+        return nothing();
     }
     // Then each piece is flooded again (marked 5) for its size, and a third time (marked 4) when it is kept: at least a
     // KEEP_PIECE_DIVISOR-th of the largest, compared in whole numbers. Each pixel is visited three times at most, and nothing
@@ -627,14 +649,14 @@ pub fn mask_from_image_placed(png: &[u8], o: &MaskFromImageO) -> Result<PlacedOu
             piece(&mut lab, s, |v| v == 5, 4);
         }
     }
-    let Some([x0, x1, y0, y1]) = bounds(&lab, w, |v| v == 4) else { return Ok(nothing()) };
+    let Some([x0, x1, y0, y1]) = bounds(&lab, w, |v| v == 4) else { return nothing() };
     let (width, height) = (x1 - x0 + 1, y1 - y0 + 1);
     let mut bits = Vec::with_capacity(width * height);
     for y in y0..=y1 {
         let row = lab[y * w + x0..=y * w + x1].iter().map(|v| u8::from(*v == 4));
-        if o.flip_x == Some(true) { bits.extend(row.rev()) } else { bits.extend(row) }
+        if flip_x { bits.extend(row.rev()) } else { bits.extend(row) }
     }
-    Ok(PlacedOutline { outline: Outline { width: width as u32, height: height as u32, bits }, at: [x0 as f64, y0 as f64], picture: [w as f64, h as f64] })
+    PlacedOutline { outline: Outline { width: width as u32, height: height as u32, bits }, at: [x0 as f64, y0 as f64], picture: [w as f64, h as f64] }
 }
 
 /// The bounds of the pixels `is` accepts, inclusive: x0, x1, y0, y1; None when there are none.
