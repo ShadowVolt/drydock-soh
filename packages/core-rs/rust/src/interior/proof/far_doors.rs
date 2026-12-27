@@ -2,7 +2,7 @@
 //! Doors in a wall that stands far behind the hull (interior/outer.rs), and what is said of a way that isn't one (interior/passage.rs `Amiss`).
 
 use super::joints::{passes, standing};
-use super::kit::{also, at, door, edit_on, links, made, says, ship};
+use super::kit::{also, at, door, edit_on, links, made, room, says, ship};
 use super::rooms::rect;
 use super::{bytes, sound, there_and_back};
 use crate::companion::{DesignState, DoorsAre, OwnedJob};
@@ -14,10 +14,14 @@ use crate::geometry::obstruction::obstruction_model;
 use crate::geometry::rays::find_nearest_face;
 use crate::geometry::state::flight_state;
 use crate::interior::extent::part_bounds;
-use crate::interior::passage::Amiss;
+use crate::interior::links::walked_parts;
+use crate::interior::openings::{straight_corners, Opening};
+use crate::interior::passage::{passage, place_of, walked_reach, Amiss, Beyond, PassageSpec, Place};
+use crate::interior::work::Work;
 use crate::model::change::Who;
 use crate::model::document::DesignDocument;
 use crate::model::edit::{Command, Cx, State};
+use crate::model::mat4::invert_affine;
 use crate::model::state_parts::DOOR_CLOSED;
 use crate::vec3::{distance, lerp, Vec3};
 use std::sync::Arc;
@@ -208,4 +212,22 @@ fn no_note_is_dropped() {
     let s = ship([-60.0, -60.0, -20.0], [-40.0, 60.0, 40.0], &[made("box", "West", [20.0, 20.0, 12.0], &at([-10.5, 0.0, 0.0]))]);
     let l = said(&s, &format!(r#"{{"op":"addRoomLink","args":[{{"kind":"door","from":"$West","to":"outside","at":{:?},"outline":{}}}]}}"#, door([-0.5, 0.0, 0.0], [-1.0, 0.0, 0.0], UP), standing(4.0, 8.0)));
     assert!(any(&l, Amiss::NoHull, [-0.5, 0.0, 4.0]), "{l:?}");
+}
+
+/// In a room from a hull part people may stop many feet from the wall: a door there reaches as far as its room says (`walked_reach`).
+#[test]
+fn a_door_into_a_filled_room_13_ft_from_its_wall() {
+    let s = pair(&format!(r#","walked":{{"kind":"pieces","pieces":[{}]}}"#, rect("p1", [13.0, -10.0, 20.0, 10.0], 0.0, 11.0)));
+    let w = Work::reading(&s).unwrap();
+    let voids = |name: &str| Beyond::Walked(walked_parts(s.design(), &room(&s, name)));
+    let o = Opening { at: door([-0.5, 0.0, 0.0], [-1.0, 0.0, 0.0], UP), outline: straight_corners(&[[-2.0, 0.0], [2.0, 0.0], [2.0, 8.0], [-2.0, 8.0]]) };
+    let near = place_of(&o, &UP).unwrap();
+    let far = Place { reach: [walked_reach(&w, &room(&s, "West")).unwrap(), 13.0 + 1.64], ..near.clone() };
+    let through = |place: &Place| {
+        let spec = PassageSpec { place, sides: [voids("West"), voids("East")], door: None, prefix: "", path: true, path_into_ft: None, to_owner: invert_affine(&o.at).unwrap() };
+        passage(s.design(), &spec).unwrap()
+    };
+    assert_eq!(through(&near).amiss, [Amiss::Apart]);
+    let p = through(&far);
+    assert!(p.amiss.is_empty() && p.wanted.iter().any(|x| x.key == "doorway"), "{:?}", p.amiss);
 }

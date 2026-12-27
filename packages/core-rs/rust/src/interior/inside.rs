@@ -246,7 +246,7 @@ pub(super) const CUT_OFF_FT: f64 = 0.2;
 
 /// The space people walk in, before anything is cut out of it or into patches, in the room's frame: from the record where it says, else
 /// from the parts there are.
-fn shells_now(w: &Work, key: &Text) -> Result<Vec<Arc<Mesh>>, SohError> {
+pub(super) fn shells_now(w: &Work, key: &Text) -> Result<Vec<Arc<Mesh>>, SohError> {
     let r = w.room(key)?;
     Ok(match walked_space(&r) {
         None => vec![],
