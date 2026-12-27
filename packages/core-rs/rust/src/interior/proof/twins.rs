@@ -283,6 +283,29 @@ fn a_platform_moved_on_in_the_step_that_moved_its_hall() {
     assert!(distance(&crate::vec3::mid(&b.min, &b.max), &[-26.0, 11.0, 8.5]) < 1e-4, "{b:?}");
 }
 
+/// How high its gravity goes, and which of its edges are held.
+#[test]
+fn what_a_platform_is_told_goes_to_the_other() {
+    use crate::interior::platforms::{held_edges, platform_of, Reach};
+    let mut d = halls(false);
+    let [a, b] = ["Deck, starboard", "Deck, port"];
+    let reach = |d: &DesignDocument, name: &str| platform_of(&room(d.state(), name)).unwrap().reach;
+    let bare = d.state().clone();
+    for (one, other) in [(a, b), (b, a)] {
+        step(&mut d, &[&format!(r#"{{"op":"setRoom","args":["${one}",{{"gravityHeight":5}}]}}"#)]);
+        assert_eq!((reach(&d, one), reach(&d, other)), (Reach::Feet(5.0), Reach::Feet(5.0)));
+        // The side away from the middle has another name on each.
+        let (mine, theirs) = if one == a { ("p1.1", "p1.3") } else { ("p1.3", "p1.1") };
+        step(&mut d, &[&format!(r#"{{"op":"setRoomEdge","args":["${one}","{mine}",false]}}"#)]);
+        assert_eq!((held_edges(&room(d.state(), one)), held_edges(&room(d.state(), other))), (vec![Text::from(mine)], vec![Text::from(theirs)]));
+        is_sound(one, d.state());
+        step(&mut d, &[&format!(r#"{{"op":"setRoomEdge","args":["${one}","{mine}",true]}}"#)]);
+        assert!(held_edges(&room(d.state(), other)).is_empty() && reach(&d, other) == Reach::Feet(5.0) && paired(d.state(), one));
+        (0..3).for_each(|_| _ = d.undo().unwrap());
+        assert!(d.state().same(&bare));
+    }
+}
+
 #[test]
 fn a_hall_with_platforms_is_deleted_on_both_sides() {
     for later in [false, true] {

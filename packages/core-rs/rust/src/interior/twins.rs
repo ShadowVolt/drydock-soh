@@ -9,8 +9,8 @@
 //!
 //! **How one follows the other** (`follow_twins`): from the ship before a step and after it. A room that moved whole moves its twin with all
 //! that is in it; sides that moved move the twin's own (moves.rs `move_sides`), so what stands by them and the doors in them go along; any other
-//! shape is given to the twin whole, and so is where people can be, when that has a shape of its own. Names follow by their first part, and doors, openings and windows by their place. What nobody
-//! listed doesn't follow: light, looks, what stands in a room. Linked copies follow in those too (copies_follow.rs).
+//! shape is given to the twin whole, and so is where people can be, when that has a shape of its own. A platform's gravity height and held edges follow too. Names follow by their first part, and
+//! doors, openings and windows by their place. What nobody listed doesn't follow: light, looks, what stands in a room. Linked copies follow in those too (copies_follow.rs).
 
 use super::copies::{kind_like, leave, say_open, sets_in};
 use super::copies_follow::{follow_copies, is_redrawn};
@@ -22,9 +22,9 @@ use super::extent::{grown, meets, refuse, room_bounds, space_corners};
 use super::given::{Outline, RoomRef};
 use super::keep::made_of;
 use super::links::{add_joint_like, as_it_was, remake_with_rooms, rooms_of, shape_door, JointKind, LinkPatch, LinkSpec, RemoveRoomLink, SetRoomLink, Side};
-use super::make::{make_room, numbered, reshape, NewShapeOpts, RemoveRoom, RemoveRoomOpts, RoomOpts, RoomPatch, RoomShape, SetRoom, SpaceShape};
+use super::make::{make_room, numbered, remake, reshape, NewShapeOpts, Remake, RemoveRoom, RemoveRoomOpts, RoomOpts, RoomPatch, RoomShape, SetRoom, SpaceShape};
 use super::outer::outer_set;
-use super::platforms::{host_of, PlatformOpts};
+use super::platforms::{held_edges, host_of, platform_of, with_held_edges, with_platform, Platform, PlatformOpts};
 use super::moves::{and_inside, down_by, move_rooms, move_sides, with_sides, SideMoved};
 use super::shape::{ceiling_at, floor_at, pieces_of};
 use super::work::Work;
@@ -646,6 +646,9 @@ fn one_pair(before: &State, user: &State, p: &Pair, done: &mut Done) -> Result<(
             }
         }
     }
+    if let Err(why) = marks_across(p, [&a0, &b0], [&a1, &b1], done) {
+        return ends(done, Some(clause(&why)));
+    }
     names_across(p, [&a0, &b0], [&a1, &b1], done)?;
     Ok(())
 }
@@ -940,6 +943,51 @@ fn places_in(r: &RoomRecord, own: &RoomSpace) -> Result<Vec<Vec3>, SohError> {
         }
     }
     Ok(out)
+}
+
+// ------------------------------------------------------------------ what a platform is told
+
+/// Gives a platform how high its gravity goes, and the edges of it that are held.
+struct TakeMarks {
+    room: Text,
+    mark: Platform,
+    held: Vec<Text>,
+}
+
+impl Op for TakeMarks {
+    fn label(&self) -> String {
+        "Change the mirror copy".to_owned()
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        let mut w = Work::begin(before)?;
+        let r = w.room(&self.room)?;
+        w.set_room(&self.room, RoomRecord { extra: with_held_edges(with_platform(r.extra.clone(), Some(&self.mark)), &self.held), ..(*r).clone() });
+        remake(&mut w, &Remake { rooms: vec![self.room.clone()], ..Remake::default() })?;
+        Ok(w.finish(before))
+    }
+}
+
+/// The gravity height that a platform was given, and the edges of it that were held or let go, are the other's too. Its sides are told by where they are, since the two don't call them alike.
+fn marks_across(p: &Pair, was: [&Arc<RoomRecord>; 2], is: [&Arc<RoomRecord>; 2], done: &mut Done) -> Result<(), SohError> {
+    let first = match [0, 1].map(|i| (platform_of(was[i]), held_edges(was[i])) != (platform_of(is[i]), held_edges(is[i]))) {
+        [true, false] => 0,
+        [false, true] => 1,
+        _ => return Ok(()),
+    };
+    let (was, is) = (was[first], is[first]);
+    let Some(other) = room_in(&done.state, &p[1 - first]) else { return Ok(()) };
+    let (Some(given), Some(own), Some(map)) = (platform_of(is), platform_of(&other), sides_across(is, &other)) else { return Ok(()) };
+    let there = |side: &Text| match read_side(side) {
+        Some(SideOf::Wall { piece, side }) => map.iter().find(|(s, _)| *s == (piece.clone(), side)).map(|(_, (piece, side))| Text::from(format!("{piece}.{side}"))),
+        _ => None,
+    };
+    let mark = if platform_of(was) == Some(given) { own } else { given };
+    let held = if held_edges(was) == held_edges(is) { held_edges(&other) } else { held_edges(is).iter().filter_map(there).collect() };
+    if mark != own || held != held_edges(&other) {
+        also(done, TakeMarks { room: p[1 - first].clone(), mark, held })?;
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------------ names, doors
