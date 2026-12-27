@@ -132,8 +132,8 @@ export interface ToolQuestions {
 
   // Parts against each other and against reference pictures (core-rs's api/ops/shapes.rs). Feet, in the ship's coordinates. Each refuses in words a tool can pass on.
 
-  /** The faults where parts meet, seen from outside. With `before`, those the change from it to `now` made. */
-  joins(now: Pair, before: Pair | null): JoinsTold;
+  /** The faults where parts meet, seen from outside. With `before`, those the change from it to `now` made. `only`: between these two parts alone. */
+  joins(now: Pair, before: Pair | null, only?: readonly [number, number] | null): JoinsTold;
   /** Where to look at a join from, near `near` when given; refused when the two parts don't meet. */
   joinPlace(on: Pair, a: number, b: number, near: Vec3 | null): JoinPlace;
   /** `parts` null: every Hull and Mesh part. */

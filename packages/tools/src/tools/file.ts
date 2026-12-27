@@ -648,7 +648,7 @@ const undoTool: ToolDef = {
     const before = s.pairNow(doc);
     const change = doc.undo();
     if (!change) return { text: 'Nothing to undo.' };
-    return s.recheck(`Undid ${named}`, change, before);
+    return s.recheck(`Undid ${named}`, change, before, true);
   },
 };
 
@@ -664,7 +664,7 @@ const redoTool: ToolDef = {
     const before = s.pairNow(doc);
     const change = doc.redo();
     if (!change) return { text: 'Nothing to redo.' };
-    return s.recheck(`Redid ${named}`, change, before);
+    return s.recheck(`Redid ${named}`, change, before, true);
   },
 };
 

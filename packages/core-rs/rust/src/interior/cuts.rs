@@ -1027,3 +1027,11 @@ fn said(why: &str) -> String {
     let mut c = why.chars();
     c.next().map_or_else(String::new, |f| format!("{}{}.", f.to_uppercase(), c.as_str()))
 }
+
+/// A part's closed solid as it was before windows and doors opened it; None when Drydock keeps no hole in it, or it isn't closed even so.
+pub(crate) fn hull_before_windows(s: &State, part: PartId) -> Result<Option<Arc<Mesh>>, SohError> {
+    if !has_holes(s, part) {
+        return Ok(None);
+    }
+    hull_closed_before_canopies(&Work::reading(s)?, part)
+}

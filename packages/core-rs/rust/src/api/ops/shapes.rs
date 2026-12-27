@@ -10,6 +10,7 @@ use crate::checks::part_volume::{part_volumes, PartVolume, PartVolumes, SharedVo
 use crate::fit::lay::{Lay, LaidPicture};
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
+use crate::geometry::joins::drawn::hiders_of;
 use crate::geometry::joins::faults::{JoinFault, JoinFaultKind};
 use crate::geometry::joins::place::{join_place, JoinPlace};
 use crate::geometry::joins::solid::{solids_named, solids_of, Solids};
@@ -45,6 +46,8 @@ pub struct JoinsAsk {
     pub on: On,
     /// The ship before an edit: only what the edit made wrong is told then.
     pub before: Option<On>,
+    /// These two parts alone.
+    pub only: Option<[PartId; 2]>,
 }
 pub struct PlaceAsk {
     pub on: On,
@@ -121,26 +124,26 @@ pub struct CameraOut {
 }
 plain_names!(JoinFaultKind, RelationKind);
 plain! {
-    JoinsAsk { on, before }
+    JoinsAsk { on, before, only }
     JoinFault { kind, part, of, at, size_ft, box_, count }
     JoinAlso { part, of, at }
     JoinTold { fault, also }
-    JoinsTold { added, resolved, known, left }
+    JoinsTold { added, resolved, known, left, skipped }
     PlaceAsk { on, a, b, near }
-    JoinPlace { at, show_ft, from, box_ }
+    JoinPlace { at, show_ft, from, box_, gap_ft, marks }
     PlaneAsk { at, normal }
     SectionAsk { on, plane, parts }
     SectionPlane { at, u, v, normal }
     SectionLoop { points, closed, hole }
     SectionPart { part, loops, area_ft2 }
-    Relation { kind, a, b, ft, from, to, loops, area_ft2, stands_out, out_ft }
-    Section { plane, parts, relations }
+    Relation { kind, a, b, ft, from, to, loops, area_ft2, stands_out, out_ft, other_out_ft }
+    Section { plane, parts, relations, left }
     NameOf { part, name }
     LaidPicture { png, origin, u, v, width_ft, name }
     SectionPictureAsk { on, plane, parts, names, reference, size }
     SectionPictureOut { png, section, colors }
     ApartAsk { on, a, b, points }
-    Apart { at, on_a, on_b, ft, stands_out, out_ft }
+    Apart { at, on_a, on_b, ft, stands_out, out_ft, out_at, inside }
     VolumesAsk { on, parts }
     PartVolume { part, m3 }
     SharedVolume { a, b, m3 }
@@ -156,13 +159,13 @@ plain! {
 }
 
 fn joins(a: JoinsAsk) -> Result<JoinsTold, SohError> {
-    joins_told(&a.on.0, a.before.as_ref().map(|b| &b.0))
+    joins_told(&a.on.0, a.before.as_ref().map(|b| &b.0), a.only)
 }
 
 fn place(a: PlaceAsk) -> Result<JoinPlace, SohError> {
     let two = solids_named(&a.on.0, &[a.a, a.b])?;
     let [first, second] = &two[..] else { return Err(SohError::new("a join is of two parts")) };
-    join_place(first, second, a.near.as_ref(), &solids_of(&a.on.0, Solids::Joining)?)
+    join_place(first, second, a.near.as_ref(), &hiders_of(&a.on.0))
 }
 
 fn slice(a: SectionAsk) -> Result<Section, SohError> {
@@ -188,7 +191,7 @@ fn volumes(a: VolumesAsk) -> Result<PartVolumes, SohError> {
     // Hull parts alone hold the ship's volume, so they are what is asked for when none are named.
     part_volumes(&match &a.parts {
         Some(ids) => solids_named(&a.on.0, ids)?,
-        None => solids_of(&a.on.0, Solids::Joining)?,
+        None => solids_of(&a.on.0, Solids::Hulls)?,
     })
 }
 

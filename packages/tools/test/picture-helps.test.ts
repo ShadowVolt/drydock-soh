@@ -77,12 +77,40 @@ describe('the pictures of a join', () => {
     expect(r.text).toContain('Part colors: part 1 blue, part 2 yellow.');
   });
   it('never says nothing is wrong while pairs were not looked at', async () => {
-    vi.spyOn(questions, 'joins').mockReturnValue({ added: [], resolved: 0, known: 0, left: 3 });
-    let now = 0;
-    vi.spyOn(performance, 'now').mockImplementation(() => (now += 5000));
+    vi.spyOn(questions, 'joins').mockReturnValue({ added: [], resolved: 0, known: 0, left: 3, skipped: [] });
     const r = await render({ join: { parts: [1, 2] }, size: 256 });
     expect(r.text).not.toContain('nothing wrong');
     expect(r.text).toContain("3 pairs of parts weren't looked at");
+  });
+  /** Boxes as Hull parts 1, 2, ... */
+  const ship = (...boxes: (readonly [api.Vec3, api.Vec3])[]): void => {
+    const d = api.applyEdits(api.newDesign('spacecraft', 'Boxes'), boxes.map(([a, b]) => api.addPartOfType('Hull', { faces: api.box(a, b) }))).design;
+    s = new Session(rootedFiles(null));
+    s.attach(new api.DesignDocument(d as never, { companion: api.EMPTY_COMPANION } as never), null, { companionUnreadable: false });
+  };
+  it('says how far a place is from the one asked for', async () => {
+    expect((await render({ join: { parts: [1, 2], at: [9999, 0, 0] }, size: 128 })).text).toContain('(9999.0, 0.0, 0.0)');
+    expect((await render({ join: { parts: [1, 2], at: [10, 2, 0] }, size: 128 })).text).not.toContain('asked');
+  });
+  it('shows a narrow gap, with its width', async () => {
+    ship([[0, 0, 0], [10, 10, 10]], [[10.3, 0, 0], [20, 10, 10]]);
+    const r = await render({ join: { parts: [1, 2] }, size: 128 });
+    expect(r.images).toHaveLength(1);
+    expect(r.text).toContain('0.30 ft apart');
+  });
+  it('marks faces in one plane', async () => {
+    ship([[20, 0, 0], [30, 10, 4]], [[28, 2, 1], [34, 8, 4]]);
+    const marked = await render({ join: { parts: [1, 2] }, size: 256 });
+    expect(marked.text).toContain('same plane');
+    const place = questions.joinPlace(s.pairNow(s.doc!), 1, 2, null);
+    expect(place.marks.length).toBeGreaterThan(3);
+    vi.spyOn(questions, 'joinPlace').mockReturnValue({ ...place, marks: [] });
+    expect((await render({ join: { parts: [1, 2] }, size: 256 })).images![0]!.png).not.toEqual(marked.images![0]!.png);
+  });
+  it('says what it takes in the words of the call', async () => {
+    await expect(run('see_join', { parts: [1] })).rejects.toThrow(/^see_join: parts must/);
+    await expect(run('see_join', { parts: [1, 2], size: 3 })).rejects.toThrow(/^see_join: size must.*16.*4096/);
+    await expect(run('see_section', {})).rejects.toThrow(/^see_section: needs/);
   });
   it('refuses two parts that do not meet with their distance', async () => {
     await expect(render({ join: { parts: [1, 3] } })).rejects.toThrow(/don't meet/);

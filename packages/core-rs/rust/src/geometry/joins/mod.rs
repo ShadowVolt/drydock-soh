@@ -4,6 +4,7 @@
 //! there too. What a join check tells after an edit, and what it keeps, is checks/joins.rs.
 
 pub mod cross;
+pub mod drawn;
 pub mod faults;
 pub mod place;
 pub mod solid;

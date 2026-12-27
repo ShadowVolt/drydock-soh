@@ -134,6 +134,8 @@ pub struct PngMemo {
     pub pixels: OnceLock<Option<crate::companion::Text>>,
     /// 5B-1: the texture it decodes to, while somebody holds that (render/sampler.rs).
     pub texture: crate::render::sampler::Decoded,
+    /// How much of it is clear (geometry/joins/drawn.rs).
+    pub clear: OnceLock<crate::geometry::joins::drawn::Clear>,
 }
 
 impl Stored {

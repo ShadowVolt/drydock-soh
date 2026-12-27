@@ -13,6 +13,7 @@ use crate::format::parts::{Part, PartBody, PartId};
 use crate::geometry::rasterise::{part_faces, Tri};
 use crate::geometry::voids::{open_edges, welded_open_edges, WeldedOpenEdgesOpts};
 use crate::geometry::walls::{boxes_meet, in_box, skin_distance, skin_of_faces, skin_winding, Skin, EXACT_BAND};
+use crate::interior::cuts::hull_before_windows;
 use crate::mesh::Mesh;
 use crate::model::bodies::in_ship;
 use crate::model::edit::State;
@@ -41,10 +42,10 @@ pub struct Solid {
 /// Which parts are asked for when none are named.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Solids {
-    /// For the join check: the closed Hull parts of the finished ship (`is_omitted` left out), without panel lines and other
+    /// For the join check and volumes: the Hull parts of the finished ship (`is_omitted` left out), open ones too, without panel lines and other
     /// overlays (`SurfaceEntry::overlays` of the companion, and what build/hull/overlay_follow.rs takes for one).
-    Joining,
-    /// For a section, a distance and volumes: every Hull and Mesh part of the finished ship, open ones and overlays too.
+    Hulls,
+    /// For a section: every Hull and Mesh part of the finished ship, open ones and overlays too.
     Built,
 }
 
@@ -75,7 +76,7 @@ fn facts_of(m: &Arc<Mesh>) -> Facts {
 }
 
 /// The faces a part shows: its own, or those of the state it is stored in (of its first with faces where that has none).
-fn shown_mesh(p: &Part) -> Option<&Arc<Mesh>> {
+pub(super) fn shown_mesh(p: &Part) -> Option<&Arc<Mesh>> {
     part_faces(p).or_else(|| {
         let PartBody::State(s) = &p.body else { return None };
         let filled = || s.meshes.iter().filter(|m| m.mesh.faces() > 0);
@@ -84,8 +85,11 @@ fn shown_mesh(p: &Part) -> Option<&Arc<Mesh>> {
 }
 
 /// None for a part with no faces, or with a corner that is nowhere.
-fn solid_of(p: &Part) -> Option<Solid> {
-    Solid::of_mesh(p.id, p.rev, in_ship(p, shown_mesh(p)?))
+/// A hull that a window or a door opened is taken as it was before that.
+fn solid_of(on: &State, p: &Part) -> Result<Option<Solid>, SohError> {
+    let own = || Some(in_ship(p, shown_mesh(p)?));
+    let mesh = if p.ty == HULL { hull_before_windows(on, p.id)?.or_else(own) } else { own() };
+    Ok(mesh.and_then(|m| Solid::of_mesh(p.id, p.rev, m)))
 }
 
 impl Solid {
@@ -105,11 +109,10 @@ pub fn solids_of(on: &State, which: Solids) -> Result<Vec<Solid>, SohError> {
     // Of the Hull parts only those marked so are overlays (texture/overlay_parts.rs).
     let laid = |id: PartId| marks.is_some_and(|m| m.get(&id) == Some(&OverlayMode::Follow));
     let wanted = |p: &Part| match which {
-        Solids::Joining => p.ty == HULL && !laid(p.id),
+        Solids::Hulls => p.ty == HULL && !laid(p.id),
         Solids::Built => matches!(p.ty, HULL | MESH),
     };
-    let parts = on.design().parts.iter().filter(|p| !is_omitted(p) && wanted(p));
-    Ok(parts.filter_map(|p| solid_of(p)).filter(|s| s.closed || which == Solids::Built).collect())
+    on.design().parts.iter().filter(|p| !is_omitted(p) && wanted(p)).filter_map(|p| solid_of(on, p).transpose()).collect()
 }
 
 /// The parts named, in that order, each once. Any part with faces of its own or of a state will do (a door, gear or a lift in
@@ -121,7 +124,7 @@ pub fn solids_named(on: &State, parts: &[PartId]) -> Result<Vec<Solid>, SohError
             continue;
         }
         let Some(p) = on.design().parts.held(*id) else { return Err(SohError::new(format!("there is no part {id} in this design"))) };
-        out.push(solid_of(p).ok_or_else(|| SohError::new(format!("part {id} has no faces")))?);
+        out.push(solid_of(on, p)?.ok_or_else(|| SohError::new(format!("part {id} has no faces")))?);
     }
     Ok(out)
 }
@@ -172,7 +175,7 @@ impl Solid {
     }
 
     /// A node of the tree: its box, with the triangles of a leaf or the two nodes below it.
-    fn node(&self, n: u32) -> (Bounds, Result<&[i32], [u32; 2]>) {
+    pub(crate) fn node(&self, n: u32) -> (Bounds, Result<&[i32], [u32; 2]>) {
         // Its numbers are written at walls.rs `SkinData`.
         const NUMBERS: usize = 13;
         let n = n as usize;
