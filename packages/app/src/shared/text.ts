@@ -345,6 +345,11 @@ const CAUSE_WORDS: Readonly<Record<string, CauseWords>> = {
   'walked-off-ship': cause('Open edge to the outside', 'In flight, whoever does is left behind in space.', 'Use Add Outer Barrier, which puts a barrier around the room.'),
   'floor-on-room-below': cause('No slab between floors', 'Nothing lies between this floor and the room below it, so whoever steps on it drops down.', 'Leave a slab between the two rooms, or lay a barrier in the floor.'),
   'floor-thin': cause('Thin floor', 'The game sees through a floor this thin. Crew may set out for a path in the other room, which they never reach.', 'Make the slab between the rooms thicker, or lay a barrier floor in it.'),
+  'walked-short': cause('Missing walkable space', 'Part of the room has no floor or air for the game, so people fall where they should stand or float.', 'Have the walkable space fitted to the room again.'),
+  'rooms-apart': cause('Gap between rooms', 'People are stopped where one room is cut out of the other.', 'Cut the inner room out of the outer one again.'),
+  'trim-short': cause('Half trimmed room', 'The walls are trimmed to the hull and the walkable space is not, so people can walk out through the hull.', 'Trim the room again.'),
+  'platform-outside': cause('Platform outside its room', 'The part of it past the room holds nobody.', 'Move the platform back into the room, or make it smaller.'),
+  'filled-kept': cause('Room behind its hull part', 'The hull part has changed and the room has not, so its walkable space no longer keeps to the hull.', 'Change the part until it can be a room again, or draw the room by hand.'),
   'rooms-gap': cause('Separated rooms', "Nobody can walk from one to the other: their connection couldn't follow when a room moved.", 'Move the room back, draw the hallway another way, or delete the connection.'),
   'rooms-overlap': cause('Overlapping rooms', "Whoever stands there may get the other room's light and name, and its gravity where that differs.", 'Move one of them, or put the inner room inside the outer one.'),
   'corridor-folds': cause('Self-crossing hallway', 'Its walls stand in its own way there, and people can fall out of it.', 'Move its corners, make it narrower, or draw it again.'),
@@ -6398,21 +6403,22 @@ const BASE = {
       /** What Snap over the view names while rooms snap: "Snap: Rooms". */
       snap: 'Rooms',
       /** The buttons. A click on one lists its kinds. */
-      buttons: { room: 'Room', hallway: 'Hallway', opening: 'Opening', window: 'Window', between: 'Stairs and Lifts', wayIn: 'Entrance' },
+      buttons: { room: 'Room', hallway: 'Hallway', platform: 'Platform', opening: 'Opening', window: 'Window', between: 'Stairs and Lifts', wayIn: 'Entrance' },
       tips: {
-        room: 'New room', hallway: 'By corners, or from room to room', opening: 'Doors and openings in a wall, floor or ceiling',
+        room: 'New room', hallway: 'By corners, or from room to room', platform: 'Floor with its own gravity, in a room', opening: 'Doors and openings in a wall, floor or ceiling',
         window: 'Wall windows and 3D canopies',
         between: 'Within a room or between rooms', wayIn: 'Ramps, stairs, ladders, hatches and hangar doors from outside',
       },
       kinds: {
         room: { box: 'Box', round: 'Round', dome: 'Dome', ball: 'Ball', corners: 'By Corners', model: 'From Model', hull: 'Hull Interior' },
+        platform: { box: 'Box', corners: 'By Corners', floor: 'Whole Floor' },
         opening: { gap: 'Opening', door: 'Door', window: 'Window' },
         window: { wall: 'Wall Window', canopy: 'Canopy Window' },
         between: { stairs: 'Stairs', ramp: 'Ramp', ladder: 'Ladder', lift: 'Lift' },
         wayIn: { ramp: 'Ramp', stairs: 'Stairs', ladder: 'Ladder', hatch: 'Hatch', open: 'Open to Space', mark: 'Placeholder' },
       },
       kindTips: {
-        ball: 'Walked on the inside, weightless in the middle', model: 'Uses a built or imported model', hull: 'Uses the space inside the hull',
+        ball: 'Walked on the inside, weightless in the middle', model: 'The whole inside of a hull part, or of a model', hull: 'Uses the space inside the hull', floor: 'Reaches the walls all round',
         gap: 'Open, no door', wallWindow: 'Cut a window into a wall, floor or ceiling', canopyWindow: 'Turn a hull or mesh shape into a 3D window',
         hatch: 'Hull door or hatch without a ramp or ladder', open: 'Open to space, no door', mark: 'Reserves the place without building it',
       },
@@ -6430,7 +6436,7 @@ const BASE = {
     hands: {
       /** The one line at the pointer: what a pull of the thing there would mean. */
       over: {
-        wall: 'Out: bay, hallway. In: ledge, platform.', floor: 'Move room', ceiling: 'Ceiling height', end: 'Extend. Up first: climb.',
+        wall: 'Out: bay, hallway. In: ledge, raised floor.', wallPlatform: 'Out: hallway. In: platform.', sillPlatform: 'Platform', floor: 'Move room', ceiling: 'Ceiling height', end: 'Extend. Up first: climb.',
         edge: 'Move edge', break: 'Along: landing. Up or down: slope.', post: 'Widen into a room', rim: 'Resize. Along the wall: slide.',
         sill: 'Balcony', middle: 'Bend', stretch: 'Width of the pull',
       },
@@ -6466,17 +6472,21 @@ const BASE = {
       space: { both: 'Whole room', seen: 'Visible space', walked: 'Walkable space' },
       /** One of them is held by itself: in front of what the line says. */
       only: { seen: 'Visible only', walked: 'Walkable only' },
-      hullTurns: "This room is the hull's own inside, so it moves and turns with the hull.",
+      hullTurns: "This room is the hull's own inside. Move the part in Model.",
+      /** While something is placed, at the edge of the view after the name of what is lit; the key goes in (shared/keys.ts withKeys). */
+      behind: '{key:interior.behind}: behind',
+      /** A drag that made nothing. */
+      tooShort: 'Nothing drawn: the drag was too short.', edgeOn: 'Nothing drawn: the floor is seen from its edge. Turn the view.',
       /** Undo steps that the page names itself. */
       label: {
         pull: {
           bay: 'Pull Bay', hallway: 'Pull Hallway', room: 'Pull Room', ledge: 'Pull Ledge', raised: 'Pull Raised Floor', platform: 'Pull Platform', wall: 'Move Wall', slope: 'Slope Floor', stairs: 'Pull Stairs', tiers: 'Make Tiers', balcony: 'Pull Balcony', height: 'Change Height', opening: 'Change Opening', move: 'Move Room',
           longer: 'Change Length', bend: 'Bend Hallway', twist: 'Twist Hallway', closed: 'Close Ring',
         },
-        move: (n: number) => (Number(n) === 1 ? 'Move Room' : 'Move Rooms'), turn: (n: number) => (Number(n) === 1 ? 'Turn Room' : 'Turn Rooms'), scale: (n: number) => (Number(n) === 1 ? 'Resize Room' : 'Resize Rooms'), duplicate: (n: number) => (Number(n) === 1 ? 'Duplicate Room' : 'Duplicate Rooms'), linked: (n: number) => (Number(n) === 1 ? 'Duplicate Linked Room' : 'Duplicate Linked Rooms'), takeBack: { bay: 'Delete Bay', raised: 'Delete Raised Floor' }, unlink: (n: number) => (Number(n) === 1 ? 'Unlink Room' : 'Unlink Rooms'), array: 'Array of Rooms', group: 'Group Rooms', ungroup: 'Ungroup Rooms', cutOut: 'Cut Out Room', newRoom: 'New Room',
+        move: (n: number) => (Number(n) === 1 ? 'Move Room' : 'Move Rooms'), turn: (n: number) => (Number(n) === 1 ? 'Turn Room' : 'Turn Rooms'), scale: (n: number) => (Number(n) === 1 ? 'Resize Room' : 'Resize Rooms'), duplicate: (n: number) => (Number(n) === 1 ? 'Duplicate Room' : 'Duplicate Rooms'), linked: (n: number) => (Number(n) === 1 ? 'Duplicate Linked Room' : 'Duplicate Linked Rooms'), takeBack: { bay: 'Delete Bay', raised: 'Delete Raised Floor', platform: 'Delete Platform' }, unlink: (n: number) => (Number(n) === 1 ? 'Unlink Room' : 'Unlink Rooms'), array: 'Array of Rooms', group: 'Group Rooms', ungroup: 'Ungroup Rooms', cutOut: 'Cut Out Room', newRoom: 'New Room',
       },
       /** While a new room is drawn: its width and length stand at the pointer. */
-      newRoom: 'Type width, Tab, length. Ctrl: no snap. Esc: cancel.',
+      newRoom: 'Type width, Tab, length, Tab, height. Ctrl: no snap. Esc: cancel.',
       /** Added while the drag began over a hull that is glass. The name in it is the button's. */
       throughHull: 'Drawing inside the hull. Turn on Solid Hull to draw on it.',
       /** The switch over the view, for rooms. */
@@ -6510,11 +6520,17 @@ const BASE = {
     // ---- end B
     // ---- T: the card (renderer/interior/column/)
     card: {
-      rows: { what: 'Shape', down: 'Gravity', light: 'Light', joined: 'Connections', uses: 'Equipment', who: 'Crew Access', cost: 'Cost', yours: 'Manual Edits' },
+      rows: { what: 'Shape', down: 'Gravity', light: 'Light', edges: 'Edges', joined: 'Connections', uses: 'Equipment', who: 'Crew Access', cost: 'Cost', yours: 'Manual Edits' },
       name: 'Name', size: 'Size', note: 'Note', several: (n: number) => `${n} rooms`, differs: 'Differs', open: 'Show more', close: 'Show less',
       /** After a pull: what it was taken for, and the other things it could be. */
       tookFor: 'Made as', orMake: 'Change to',
-      kind: { bay: 'Bay', hallway: 'Hallway', room: 'Room' },
+      kind: { bay: 'Bay', hallway: 'Hallway', room: 'Room', ledge: 'Ledge', platform: 'Platform' },
+      /** The sides of a floor, each Open or Held. */
+      edges: {
+        all: 'All Sides', side: (n: number) => `Side ${n}`, open: 'Open', held: 'Held', joined: 'Joined', openTip: 'People can step off.', heldTip: 'An unseen barrier stops people.',
+        /** In the closed row. */
+        said: (held: number, sides: number) => `${held} of ${sides} held`, label: { open: 'Open Edge', hold: 'Hold Edge' },
+      },
       slope: { slope: 'Slope', stairs: 'Stairs', tiers: 'Tiers' },
       sees: {
         title: 'Visible', floor: 'Plain floor', walls: 'Plain walls', ceiling: 'Plain ceiling', model: 'Model', nothing: 'Nothing',
@@ -6718,7 +6734,7 @@ const BASE = {
       madeElsewhere: (n: number) => (Number(n) === 1 ? 'This room was made outside Drydock. Its parts stay as they are until you change it.' : `${n} of these rooms were made outside Drydock. Their parts stay as they are until you change them.`),
       keepApart: (n: number) => `Track as ${n} Rooms`, keepApartTip: 'The room has several walkable spaces. This makes a room of each one.',
       width: 'Width', length: 'Length', height: 'Height', overZero: 'A size has to be more than 0.',
-      hullSize: "This room is the hull's own inside. Change the hull to change its size.", corridorLength: 'A hallway is as long as its path. Pull its end to change that.',
+      hullSize: "This room is the hull's own inside. Change the part in Model to change its size.", corridorLength: 'A hallway is as long as its path. Pull its end to change that.',
       walls: 'Walls', floor: 'Floor', sides: 'Walls', ceiling: 'Ceiling', plain: 'Plain', none: 'None',
       plainOnes: 'Plain', plainTip: 'Drydock draws the ones you tick as plain surfaces that follow the room. Leave out the ones you model yourself.',
       paintLost: { ask: (what: string) => `This takes away your work on ${what}. Undo brings it back. Go on?`, yes: 'Remove', no: 'Cancel', of: (what: string, room: string) => `${what} in ${room}` },
@@ -6727,7 +6743,7 @@ const BASE = {
       crawl: 'Crawlspace', crawlTip: "For a crawlspace: Drydock doesn't warn about its height. Players crouch in it. Crew walk upright, so their heads go through the ceiling.",
       corridor: 'Hallway', corridorTip: 'A hallway stretches when a room at its end moves.', maybeCorridor: 'This room is long and has two doors.',
       sight: 'Blocks sight', sightTip: "Modeled walls don't stop sight or shots in the game.",
-      place: 'Position', placeTip: 'Where the room stands in the ship: across, along and up, at the point its outline was drawn from. What is joined to it follows.', hullPlace: "This room is the hull's own inside, so it stays where the hull is.",
+      place: 'Position', placeTip: "Where the middle of the room's floor is in the ship: across, along and up. What is joined to it follows.", hullPlace: "This room is the hull's own inside. Move the part in Model.",
       floorHeight: 'Floor height', floorHeightTip: 'Floor elevation without moving the ceiling.',
       noFlatFloor: 'No flat floor area found to move. Use Edit Shape to adjust sloped floors.',
       editShape: 'Edit Shape', editShapeTip: 'Edit this room in 3D edit mode (Tab).',
@@ -6772,11 +6788,11 @@ const BASE = {
       pictures: 'Textures', ownPictures: 'Separate', asWalls: 'Same as walls', flat: 'Plain',
       ownTip: 'Floor and ceiling have textures of their own. Uses up to 2 of the 15 slots.', wallsTip: 'One texture on every surface.', flatTip: 'One color, no texture.',
       picturesCost: 'Separate gives floor and ceiling textures of their own and uses up to 2 of the 15 texture slots.',
-      name: (n: number) => `Room ${n}`, corridorName: (n: number) => `Hallway ${n}`,
+      name: (n: number) => `Room ${n}`, corridorName: (n: number) => `Hallway ${n}`, platformName: (n: number) => `Platform ${n}`,
       prefs: { walls: 'Walls of new rooms', pictures: 'Textures of new rooms', light: 'Light in new rooms', bright: 'Bright', dim: 'Dim', dark: 'Dark', note: 'Rooms you have already made stay as they are.' },
     },
     problems: {
-      none: 'Nothing is wrong here.', more: (n: number) => `${n} more`, fewer: 'Show Less', showMe: 'Show', gotIt: 'Dismiss',
+      none: 'Nothing is wrong here.', checking: 'Checking', more: (n: number) => `${n} more`, fewer: 'Show Less', showMe: 'Show', gotIt: 'Dismiss',
       peeked: "Some of these parts are the game's and are usually out of sight. They show until you select something else.",
       lost: (what: string) => `Drydock's own file for this design couldn't be read. The rooms were read from the ship, and these are not in it: ${what}.`,
       route: (name: string) => `The saved route ${name} no longer gets there.`,
@@ -6793,7 +6809,7 @@ const BASE = {
         alone: (kind: string) => `the ${kind}`, inRoom: (kind: string, room: string) => `the ${kind} in ${room}`,
       },
       /** A remedy's button, by the edit that mends the problem. */
-      mend: { refitWalked: 'Refit Walkable Space', setRoomEdge: 'Add Edge Barrier', letDrydockKeep: 'Reset Manual Edit', fitRoomToWalked: 'Fit Room to Walkable Space', keepInside: 'Cut Out Room', layBarrierFloor: 'Add Floor Barrier', keepAboard: 'Add Outer Barrier', bakeRoomLight: 'Bake Room Light', setRoom: 'Add Ceiling Glow' },
+      mend: { refitWalked: 'Refit Walkable Space', setRoomEdge: 'Add Edge Barrier', letDrydockKeep: 'Reset Manual Edit', fitRoomToWalked: 'Fit Room to Walkable Space', keepInside: 'Cut Out Room', layBarrierFloor: 'Add Floor Barrier', keepAboard: 'Add Outer Barrier', bakeRoomLight: 'Bake Room Light', setRoom: 'Add Ceiling Glow', trimRoom: 'Trim Room' },
     },
     uses: {
       /** Core's own sentence (interior/uses.rs no_module_said), which is no trouble: the panel shows it as a note. */
@@ -6870,10 +6886,19 @@ const BASE = {
     // ---- platforms (renderer/interior/platform-tool.ts)
     platform: {
       prompt: 'Draw a platform inside a room. Esc closes the tool.',
+      boxPrompt: 'Drag a platform inside a room. Esc closes the tool.', floorPrompt: 'Click at a height inside a room. Esc closes the tool.',
+      noRoom: 'A platform stands in a room, and there is none here.',
+      gravityHeight: 'Gravity Height', jumpOut: 'Jump Out', fullHeight: 'Full Height', height: 'Height',
+      jumpOutTip: "Gravity ends just over the largest player, so a jump leaves the platform. The game's default human can't jump out at any height.",
+      fullTip: 'Gravity goes up to the ceiling or the platform above, so nobody leaves by jumping.',
+      edges: 'Edges',
+      label: { add: 'Add Platform', height: 'Set Gravity Height' },
     },
     // ---- the firing point (renderer/interior/firing-tool.ts)
     firing: {
-      prompt: 'Click a place on the ship. Esc keeps the old point.',
+      title: 'Firing Point', prompt: 'Click a place on the ship. Esc keeps the old point.',
+      atStation: 'At Station', pick: 'Pick', place: ['Across', 'Along', 'Up'], on: (part: string) => `On ${part}`, lost: 'Its part was deleted', nowhere: 'There is no surface there.',
+      label: { set: 'Set Firing Point' },
     },
     // ---- lane C: drawing and dragging
     place: {
@@ -6881,16 +6906,20 @@ const BASE = {
       prompt: 'Click to place the room.', nowhere: "There's nothing under the pointer to stand a room on.", label: { add: 'Add room' },
     },
     outline: {
-      title: { room: 'Room by Corners', walked: 'Walkable Area', ramp: 'Ramp Path', tube: 'Tube Path', gravity: 'Gravity Curve' },
+      title: { room: 'Room by Corners', platform: 'Platform by Corners', walked: 'Walkable Area', ramp: 'Ramp Path', tube: 'Tube Path', gravity: 'Gravity Curve' },
       prompt: 'Click the corners. Enter: close. Backspace: remove last corner.', walked: 'Click the corners of the walkable area on the floor. Enter: finish.', path: 'Click the path. Enter: finish.',
       closed: 'Drag a corner to move it, or a side to bend it. Enter: create the room.', walkedClosed: 'Drag a corner to move it, or a side to bend it. Enter: finish.', bend: 'Drag a segment to bend it.',
+      platform: 'Click the corners of the platform. Enter: close. Backspace: remove last corner.', platformClosed: 'Drag a corner to move it, or a side to bend it. Enter: create the platform.',
+      makePlatform: 'Create Platform', noHost: 'A platform stands in a room, and there is none here.',
       noRoom: 'Select the room first.', waiting: "The room's shape is on its way.", offSurface: 'That place is off the surface being drawn on.',
       tooFew: 'An outline needs three corners or more.', shortPath: 'A path needs two points or more.', unfinished: 'Close the outline first: press Enter, or click the first corner.',
       piece: 'Add Piece', pieces: 'Pieces', pieceNumber: (n: number) => String(n), removePiece: 'Remove Piece', floor: 'Floor height', ceiling: 'Ceiling height', slope: 'Slope', slopeOf: { none: 'Off', floor: 'Floor', ceiling: 'Ceiling' },
-      make: 'Create Room', finish: 'Finish', close: 'Close Outline', use: 'End Path', label: { walked: 'Draw walkable space' },
+      make: 'Create Room', finish: 'Finish', close: 'Close Outline', use: 'End Path', label: { walked: 'Draw walkable space', platform: 'Add Platform' },
     },
     shape: {
-      title: 'Room from Model or Hull', from: 'Source', parts: 'Selected parts', hull: 'Hull interior', prompt: 'Select the parts of a room, or click inside the hull.',
+      title: 'Room from Model or Hull', from: 'Source', parts: 'Selected parts', hull: 'Hull interior', prompt: 'Click a hull part to make it a room. Shift+click: select several parts. Or click inside the hull.',
+      /** A hull part's whole inside as a room: the one click, and its card. */
+      hasRoom: 'That part has a room already. It is selected.', seeThrough: 'From inside, one sees out through the hull.', stopsAt: (far: string) => `People stop up to ${far} from the hull.`, refit: 'Refit Walkable Space',
       /** Of a model: where people are to be, and what is there while it is worked out. */
       onModel: 'Model surface', onModelTip: 'Drydock finds where people can stand on it, by the down below.', nowhere: 'None', nowhereTip: 'A room only to look into. You can let people in later, on its card.',
       fits: 'The view shows where people will be.', takes: (n: number) => (Number(n) === 1 ? 'It takes 1 walkable part.' : `It takes ${Number(n).toLocaleString('en-US')} walkable parts.`), noStand: 'Nobody can stand on this model with that down. Choose another down, or draw where people walk.',
@@ -6956,6 +6985,7 @@ const BASE = {
       canopyOpacity: 'Opacity', canopyCutHull: 'Cut hull', canopyKeepSource: 'Keep original', canopyRoom: 'Room', canopyRoomNone: 'None',
       canopyStyle: 'Style', canopyStyles: { flush: 'Flush cutout', canopy: 'Raised canopy' },
       needsPicked: 'Click a door, or the parts of its leaf, first.', useIt: 'Use as Door', prop: 'Prop', noDoorProps: 'The prop library has no doors in it.',
+      rimBarrier: 'Rim Barrier', rimBarrierTip: 'An unseen barrier keeps people from stepping off the rim of an opening to space. A ship comes in over it.',
       shape: 'Shape', shapes: { square: 'Straight', arched: 'Rounded top', round: 'Round' },
       width: 'Width', height: 'Height', lineUp: 'Align doors', lineUpTip: 'Moves a new door a little so that it is in line with another door of the room. Crew take fewer turns between doors in line.',
       inLine: 'In line with another door.', inMiddle: 'Middle of wall.', between: (a: string, b: string) => `${a} to ${b}`, outside: 'Outside', solid: 'the inside of the hull', noRoom: 'no room',

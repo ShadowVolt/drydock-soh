@@ -107,7 +107,7 @@ function namesakes(on: On, rows: readonly RoomListRow[]): ReadonlyMap<RoomId, st
 
 const RANK: Readonly<Record<api.Problem['severity'], number>> = { error: 0, warning: 1, note: 2 };
 /** The problems that keep people from where they are going, or drop them out of the ship. */
-const STOPS = new Set(['room-not-walked', 'room-edge-open', 'steps-not-walked', 'patch-gap', 'corridor-folds', 'walked-faces-coincide', 'walked-stacked', 'rooms-gap', 'floor-on-room-below', 'lift-stop-name-twice', 'lift-doorway-in-car', 'lift-doorway-idle', 'walked-off-ship', 'seat-arrival', 'room-no-way-in']);
+const STOPS = new Set(['room-not-walked', 'room-edge-open', 'steps-not-walked', 'patch-gap', 'corridor-folds', 'walked-faces-coincide', 'walked-stacked', 'rooms-gap', 'floor-on-room-below', 'lift-stop-name-twice', 'lift-doorway-in-car', 'lift-doorway-idle', 'walked-off-ship', 'seat-arrival', 'room-no-way-in', 'walked-short', 'trim-short', 'rooms-apart']);
 
 /** The Checks tab's problems, each with its words as the user says them, in the order given. The words are the strip's. */
 export function checksWords(on: On, problems: readonly api.Problem[]): readonly ChecksProblem[] {
@@ -189,7 +189,8 @@ function mendsOf(on: On, p: api.Problem, rooms: readonly RoomId[], roomOf: Reado
   const edits = mendOf(on, p, rooms, roomOf);
   if (!edits?.length || p.repair === undefined) return [];
   const own = p.repair === 'letDrydockKeep' && edits.some((e) => e.args[1] === 'walked');
-  return [{ by: p.repair, edits }, ...(own ? [{ by: 'fitRoomToWalked', edits: [api.fitRoomToWalked(roomRefOf(rooms[0]!))] }] : [])];
+  // Its button says what it does here: setRoom is the dark ceilings' glow as well.
+  return [{ by: p.id === 'trim-short' && p.repair === 'setRoom' ? 'trimRoom' : p.repair, edits }, ...(own ? [{ by: 'fitRoomToWalked', edits: [api.fitRoomToWalked(roomRefOf(rooms[0]!))] }] : [])];
 }
 
 /** The edits that mend a problem, or null when only the user can: a name to choose, a wall to move. A gap's remedies are its offers, which cost a search. */
@@ -208,6 +209,7 @@ function mendOf(on: On, p: api.Problem, rooms: readonly RoomId[], roomOf: Readon
       return [api.keepAboard(ref)];
     case 'setRoom':
       // The dark ceilings: one finding for all their rooms, and one step.
+      if (p.id === 'trim-short') return [api.setRoom(ref, { atHull: 'trim' })];
       return p.id === 'room-dark-ceiling' ? rooms.filter((r) => !isFound(r)).map((r) => api.setRoom(roomRefOf(r), { ceilingGlows: true })) : null;
     case 'letDrydockKeep': {
       // Its title names the parts and surfaces that no longer fit, by their keys.
