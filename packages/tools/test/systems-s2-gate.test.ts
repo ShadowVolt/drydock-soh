@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import * as api from '@drydock-soh/core/api';
 import { Session } from '../src/session';
 import { rootedFiles } from '../src/files';
+import { rooted } from './helpers/rooted';
 import { tools } from '../src/index';
 // The turret is built as the game's designer stores one, with every piece; the api builds a turret's Base state only.
 import { boxFaces, decodeTurret, encodeTurret, type TurretBody } from '../../../tools/test/parts';
@@ -319,7 +320,7 @@ describe('Systems S2 part 1 gate', () => {
     // Each console copy: its own station, its panel tied to that station, the notes on what the new station needs.
     const stations: number[] = [];
     for (const [i, r] of consoles.entries()) {
-      expect(r.text.split('\n')[0]).toMatch(/^Placed prop "Gunnery console" \(prop-\d+\) from Props\.SoH, linked: parts /);
+      expect(rooted(r.text, root).split('\n')[0]).toMatch(/^Placed prop "Gunnery console" \(prop-\d+\) from <root>\/Props\.SoH, linked: parts /);
       const made = r.changed!;
       const station = made.find((id) => api.getPart(d, id)!.type === api.PART_TYPES.StationFireControl)!;
       const panel = made.find((id) => api.getPart(d, id)!.type === api.PART_TYPES.PanelWeapon)!;
@@ -338,7 +339,7 @@ describe('Systems S2 part 1 gate', () => {
     // Each door copy: its own door, every helper tied to it, none to the other copy's door or the library's.
     const placedDoors: number[] = [];
     for (const [i, r] of doors.entries()) {
-      expect(r.text.split('\n')[0], `door ${i}`).toMatch(/^Placed prop "Door" \(prop-\d+\) from Props\.SoH, linked: parts /);
+      expect(rooted(r.text, root).split('\n')[0], `door ${i}`).toMatch(/^Placed prop "Door" \(prop-\d+\) from <root>\/Props\.SoH, linked: parts /);
       const made = r.changed!;
       const door = made.find((id) => api.getPart(d, id)!.type === api.PART_TYPES.Door)!;
       const tied = made.filter((id) => id !== door && Number(settingOf(d, id, 'assoc_part') ?? 0) !== 0);
