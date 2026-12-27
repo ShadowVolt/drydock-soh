@@ -439,6 +439,30 @@ fn with_gravity_nobody_is_carried_up_a_leaning_side() {
     assert!(all.iter().any(|x| is_inside_stored_faces(&x.0, &[0.0, 13.0, 5.0])), "for a platform up there");
 }
 
+/// A hull with a wing on one side, all of its sides leaning outward: people stand on its bottom in both arms, go from one into the other, and are carried up no side.
+#[test]
+fn with_gravity_nobody_is_carried_up_beside_a_wing() {
+    let side = [[-8.0, -10.0], [8.0, -10.0], [18.0, 10.0], [-18.0, 10.0]];
+    let along_x = transform_faces(&raised(&side, -30.0, 30.0), &[0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]).unwrap();
+    let along_y = transform_faces(&raised(&side, -45.0, 0.0), &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]).unwrap();
+    let m = boolean_faces(&along_x, &along_y, BooleanMode::Union, &BooleanOptions::default()).unwrap().faces;
+    let s = filled_of(&m, 2.35, Some(DOWN), None).unwrap().unwrap_or_else(|why| panic!("{}", refusal(&why, "it")));
+    assert!(s.shells.iter().all(|x| shell_fault(&x.faces).is_none() && nearest(&x.faces, &m) >= 0.0));
+    let all: Vec<(Arc<Mesh>, bool)> = split_wide(s.shells, WALKED_FACES.quiet).unwrap().into_iter().map(|s| (s.faces, true)).collect();
+    for d in orders(&all).map(|l| ship(&m, &l, &[])) {
+        let up = height_above_floor(&d, &[0.3, 0.2, -7.0], flight_state(), None).unwrap();
+        assert!((up - 3.0).abs() < 0.1, "{up} ft over a floor, and not 3 ft over the hull");
+        for deg in (0..360).step_by(15).map(|a| (f64::from(a) + 1.0).to_radians()) {
+            let end = walks(&d, &[0.3, 0.2, -7.0], &[cos(deg), sin(deg)], 60.0).expect("the hull is there");
+            assert!((end[2] + 7.0).abs() < 0.1, "carried to {end:?}");
+        }
+        // To the ends of the arms, and out of the wing round the corner.
+        let far = |from: Vec3, way: Vec2| walks(&d, &from, &way, 90.0).expect("the hull is there");
+        assert!(far([0.3, 0.2, -7.0], [1.0, 0.0])[0] > 26.0 && far([0.3, 0.2, -7.0], [0.0, 1.0])[1] > 41.0, "short of an end");
+        assert!(far([0.3, 40.0, -7.0], [0.0, -1.0])[1] < -5.0, "stopped where the wing begins");
+    }
+}
+
 #[test]
 fn with_gravity_a_ball_has_the_fits_floor_and_goes_up_to_the_hull() {
     let r = 40.0;
