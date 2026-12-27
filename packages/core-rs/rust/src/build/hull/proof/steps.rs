@@ -18,6 +18,7 @@ use crate::companion::text::{read, write};
 use crate::checks::blueprint_v2::Compressor;
 use crate::checks::index::{check_design, CheckOptions};
 use crate::companion::{Axis, Companion, LinkGroup, LinkMember, Text};
+use crate::build::fresh_look::on_hull_material;
 use crate::format::build::box_faces;
 use crate::format::part_types::HULL;
 use crate::format::parts::PartId;
@@ -25,7 +26,7 @@ use crate::format::view::nums;
 use crate::interior::proof::edits_of;
 use crate::js::jsmath::{cos, sin};
 use crate::js::json::stringify;
-use crate::mesh::{Mesh, MeshBuilder};
+use crate::mesh::{Columns, Mesh, MeshBuilder};
 use crate::model::commands::{replace_geometry, transform_parts, ReplaceGeometryOpts};
 use crate::model::edit::{read_list, run_list, Budget, Cx, Done, State};
 use crate::model::mat4::{identity, scaling, translation, Mat4};
@@ -33,7 +34,7 @@ use crate::model::testing::design;
 use crate::model::transform::transform_faces;
 use crate::vec3::{box_of, cross, dot, sub, unit_div_hypot, Vec3};
 use crate::wire::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// A dent in the roof, 2 ft square and 1 ft deep, on the starboard side of the front half.
@@ -289,6 +290,38 @@ fn a_cut_that_doesnt_fit_stays_and_comes_back() {
     assert!(rows(&back.state, id)[0].fits && form_of(&back.state, id).steps[0].extra.is_none(), "{:?}", back.told.notes);
     super::outlines::same_outlines(&mesh(&back.state, id), &mesh(&s, id)).unwrap();
     assert_eq!(state(&back.state, id), Some(FormState::Drawn));
+}
+
+#[test]
+fn a_seam_from_before_is_nobodys_hand() {
+    let (s, id) = ship(&twisted());
+    // On a picture whose place breaks at every triangle, a seam keeps its points on the diagonals, as all seams did once.
+    let m = mesh(&s, id);
+    let mut c = Columns::of(&on_hull_material(s.design(), &m));
+    c.uv = m.uv.set((0..m.corners_len() as u32).map(|k| (k, [f64::from(k / 3), f64::from(k % 3)])));
+    let broken = replace_geometry(s.design(), id, &c.finish(Some(&m)), &ReplaceGeometryOpts::default()).unwrap().0;
+    let cut = done(&State::new(broken, s.companion().clone()), id, WALL).state;
+    let before = |s: &State| {
+        let old = Drawing::Form(FormDrawing { print: FormPrint::None, ..form_of(s, id) });
+        State::new(s.design().clone(), with_drawing(s.companion(), id, Some(old)).unwrap())
+    };
+    let old = before(&cut);
+    let points = |s: &State| mesh(s, id).shape.pos.view().iter().filter(|p| (p[0] - 4.0).abs() < 1e-6).map(|p| p.map(|x| (x * 1e4).round() as i64)).collect::<HashSet<_>>().len();
+    assert_eq!(state(&old, id), Some(FormState::Drawn));
+    assert_eq!(by_hand(&set(&old, id, 1, |p| p[2] *= 1.02)), None);
+    // Going back to the sections still makes it again, and says nothing of a hand.
+    let again = done(&old, id, r#"{"op":"redraw","args":[ID]}"#);
+    assert!(by_hand(&again).is_none() && !Arc::ptr_eq(again.state.design(), old.design()));
+    // What a hand did to such a form is still told: a corner moved, a line cut.
+    let moved = r#"{"op":"moveElements","args":[ID,{"points":[[-8,0,-5]]},[1,0,0,-0.5,0,1,0,0,0,0,1,0,0,0,0,1]]}"#;
+    let line = r#"{"op":"knifeCut","args":[ID,{"lines":[{"points":[[-8,0,1],[4,0,1]],"along":[0,1,0]}]}]}"#;
+    for (edit, says) in [(moved, "1 corner moved by 0.5 ft"), (line, "a line cut into it near (")] {
+        let by = before(&done(&cut, id, edit).state);
+        assert_eq!(state(&by, id), Some(FormState::ByHand), "{edit}");
+        let next = set(&by, id, 1, |p| p[2] *= 1.02);
+        assert!(by_hand(&next).is_some_and(|n| n.contains(says)), "{edit}: {:?}", next.told.notes);
+    }
+    assert!(points(&cut) > points(&done(&ship(&twisted()).0, id, WALL).state));
 }
 
 #[test]

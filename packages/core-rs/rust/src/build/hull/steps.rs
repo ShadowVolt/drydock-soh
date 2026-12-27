@@ -386,6 +386,19 @@ pub(crate) fn cutter_in_ship(step: &FormStep, frame: &Mat4) -> Result<Option<Arc
     cutter_faces(&solid_moved(&args[1], frame), &mut Budget::default())
 }
 
+/// The surfaces that a form was cut with, in the ship: one for each cut, and its mirror image where it was done on both sides.
+pub(super) fn cutters_of(f: &FormDrawing) -> Result<Vec<Arc<Mesh>>, SohError> {
+    let mut out = vec![];
+    for s in &f.steps {
+        let Some(solid) = cutter_in_ship(s, &f.frame)? else { continue };
+        if let Some(p) = list(s.args.first()).first().filter(|_| s.op == MIRRORED) {
+            out.push(transform_faces(&solid, &reflection(&plane_moved(&Plane::from_value(p, MIRRORED)?, &f.frame)?))?);
+        }
+        out.push(solid);
+    }
+    Ok(out)
+}
+
 /// The solid that a step united with the form or body, in the ship. None for any other step.
 pub(crate) fn united_solid(op: &str, args: &[Value], frame: &Mat4) -> Result<Option<Arc<Mesh>>, SohError> {
     let (op, args) = unwrapped_op(op, args);
