@@ -3,8 +3,8 @@
 //! loft joins them, with a ruler and a key that gives each section's place.
 
 use crate::build::hull::loft::{section_loft, LoftCommonMatch, LoftForm, PathLoft, PathLoftPath, PathLoftProfile, PathLoftScale, PathLoftScalePerPoint, SectionLoftSpec};
+use crate::build::hull::loft_jumps::given_point;
 use crate::build::hull::profiles::{match_counts, profile_of, ProfileSpec};
-use crate::build::shapes::{signed_area, MAX_LOFT_POINTS};
 use crate::companion::Axis;
 use crate::format::errors::SohError;
 use crate::js::jsmath::hypot2;
@@ -45,9 +45,11 @@ impl Place {
     }
 }
 
-/// What the loft says of a spec it refuses, in its own words.
+/// Refuses what the loft refuses, in its own words and order, by lofting it. Sections that differ in points are let through: the preview says of them that the loft needs match 'arc-length'.
 fn refused_as_loft(spec: &SectionLoftSpec) -> Result<(), SohError> {
-    section_loft(spec).map(drop)
+    let mut matched = spec.clone();
+    matched.common.match_ = Some(LoftCommonMatch::ArcLength);
+    section_loft(&matched).map(drop)
 }
 
 /// The scale of the path point `i`, along u and v.
@@ -65,6 +67,7 @@ fn scale_of(p: &PathLoft, i: usize) -> Vec2 {
 }
 
 fn read(spec: &SectionLoftSpec) -> Result<Read, SohError> {
+    refused_as_loft(spec)?;
     let how = spec.common.match_.unwrap_or(LoftCommonMatch::Exact);
     let (specs, places, called, axes): (Vec<&ProfileSpec>, Vec<Place>, _, _) = match &spec.form {
         LoftForm::Axis { axis, sections } => {
@@ -85,34 +88,11 @@ fn read(spec: &SectionLoftSpec) -> Result<Read, SohError> {
                 PathLoftProfile::ProfileSpec(one) => points.iter().map(|_| one).collect(),
                 PathLoftProfile::PerPoint { per_point } => per_point.iter().collect(),
             };
-            let scales_off = matches!(&p.scale, Some(PathLoftScale::PerPoint { per_point }) if per_point.len() != points.len());
-            if specs.len() != points.len() || scales_off {
-                refused_as_loft(spec)?;
-            }
             (specs, points.iter().map(|q| Place::Point(*q)).collect(), called, ["u", "v"])
         }
     };
-    // A loft past its size is refused before its profiles are checked, which takes long for large ones.
-    if specs.len() < 2 || specs.len() != places.len() || specs.len() as f64 > MAX_LOFT_POINTS / 3.0 {
-        refused_as_loft(spec)?;
-    }
-    let what = |i: usize| match &spec.form {
-        LoftForm::Path(p) if matches!(p.profile, PathLoftProfile::ProfileSpec(_)) => "sectionLoft".to_owned(),
-        LoftForm::Path(_) => format!("sectionLoft ({called} {i})"),
-        _ => format!("sectionLoft (section {i})"),
-    };
-    let mut profiles = Vec::with_capacity(specs.len());
-    for (i, s) in specs.iter().enumerate() {
-        profiles.push(profile_of(s, &what(i))?);
-    }
-    let ccw: Vec<bool> = specs.iter().map(|p| if let ProfileSpec::Vec2s(l) = p { signed_area(l) > 0.0 } else { true }).collect();
-    if ccw.iter().any(|c| Some(c) != ccw.first()) {
-        refused_as_loft(spec)?;
-    }
+    let profiles = specs.iter().map(|s| profile_of(s, "sectionLoft")).collect::<Result<Vec<_>, _>>()?;
     let most = profiles.iter().map(Vec::len).max().unwrap_or(0);
-    if (profiles.len() * most) as f64 > MAX_LOFT_POINTS {
-        refused_as_loft(spec)?;
-    }
     let uneven = how == LoftCommonMatch::Exact && profiles.iter().any(|p| p.len() != most);
     let mut profiles = match_counts(&profiles)?;
     if let LoftForm::Path(p) = &spec.form {
@@ -148,13 +128,13 @@ fn numbered(n: usize) -> impl Iterator<Item = usize> {
 }
 
 /// Puts each shown point's number outward from its section's middle, further out where another number is in the way. The same number already there serves both.
-fn number(sheet: &mut Sheet, points: &[Vec2], c: [u8; 3], taken: &mut Vec<([f64; 4], String)>) {
+fn number(sheet: &mut Sheet, points: &[Vec2], at: impl Fn(usize) -> usize, c: [u8; 3], taken: &mut Vec<([f64; 4], String)>) {
     let k = sheet.k;
     let [lo, hi] = extent(points);
     let middle = sheet.px(&[(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]);
     let side = f64::from(sheet.img.width);
     for j in numbered(points.len()) {
-        let p = sheet.px(&points[j]);
+        let p = sheet.px(&points[at(j)]);
         let out = [p[0] - middle[0], p[1] - middle[1]];
         let far = hypot2(out[0], out[1]);
         let way = if far > 1e-9 { [out[0] / far, out[1] / far] } else { [0.0, -1.0] };
@@ -180,7 +160,8 @@ fn number(sheet: &mut Sheet, points: &[Vec2], c: [u8; 3], taken: &mut Vec<([f64;
     }
 }
 
-/// Draws the profiles of `spec`. Its sections are read as the loft reads them (`profile_of`, `match_counts` with 'arc-length'), so a profile the loft refuses is refused in the same words. Where
+/// Draws the profiles of `spec`. Its sections are read as the loft reads them (`profile_of`, `match_counts` with 'arc-length'), and what the loft refuses is refused in the same words. A point's
+/// number is the one it has in the list that was given, as in what the loft tells of a jump (`given_point`). Where
 /// more than 40 points stand in a section every fifth has its number, and the first always.
 /// `size`: pixels a side, 256 to 2048.
 pub fn draw_profiles(spec: &SectionLoftSpec, size: u32) -> Result<ProfilesDrawn, SohError> {
@@ -203,6 +184,7 @@ pub fn draw_profiles(spec: &SectionLoftSpec, size: u32) -> Result<ProfilesDrawn,
         key.push((name, Some(color(g))));
     }
     let (far, point, at) = largest_move(&r.profiles);
+    let point = given_point(spec, at, point, r.profiles.get(at).map_or(0, Vec::len)).unwrap_or(point);
     let moved = if far < 0.005 {
         "No point moves between neighbors.".to_owned()
     } else {
@@ -229,7 +211,8 @@ pub fn draw_profiles(spec: &SectionLoftSpec, size: u32) -> Result<ProfilesDrawn,
     }
     let mut taken = vec![];
     for (g, &(first, _)) in runs.iter().enumerate() {
-        number(&mut sheet, &r.profiles[first], color(g), &mut taken);
+        let n = r.profiles[first].len();
+        number(&mut sheet, &r.profiles[first], |j| given_point(spec, first, j, n).unwrap_or(j), color(g), &mut taken);
     }
     Ok(ProfilesDrawn { png: sheet.png()?, lines })
 }

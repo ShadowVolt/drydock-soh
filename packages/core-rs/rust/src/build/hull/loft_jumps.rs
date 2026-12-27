@@ -124,7 +124,7 @@ fn told(spec: &SectionLoftSpec, loft: &Laid, j: &Jump) -> String {
 }
 
 /// The number that a point of the loft has in its section's own list: another one in a list that goes round clockwise, and none that is sure where points were added to the section.
-fn given_point(spec: &SectionLoftSpec, section: usize, point: usize, count: usize) -> Option<usize> {
+pub(crate) fn given_point(spec: &SectionLoftSpec, section: usize, point: usize, count: usize) -> Option<usize> {
     let profile = match &spec.form {
         LoftForm::Axis { sections, .. } => &sections.get(section)?.profile,
         LoftForm::Frames(l) => &l.get(section)?.profile,

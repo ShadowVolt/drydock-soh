@@ -14,7 +14,7 @@ function profilesView(spec: unknown): ToolResult {
 export function withLoftPreview(tool: ToolDef): ToolDef {
   return {
     ...tool,
-    more: `preview: true draws every section's profile over the others, its points numbered as the loft joins them, and makes no part: look at it before a loft of many sections. Two sections at the same place make a step, a shoulder in the hull. round ends a loft in a quarter circle and keeps its length. A point that moves far sideways between two sections close together is told in the answer.\n${tool.more ?? ''}`,
+    more: `preview: true draws every section's profile over the others, its points numbered from 0 as their lists have them, and makes no part: look at it before a loft of many sections. Two sections at the same place make a step, a shoulder in the hull. round ends a loft in a quarter circle and keeps its length. A point that moves far sideways between two sections close together is told in the answer.\n${tool.more ?? ''}`,
     inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, preview: { type: 'boolean', description: 'true to draw the profiles, points numbered, and make nothing' } } },
     async handler(s, input): Promise<ToolResult> {
       if (input === null || typeof input !== 'object' || Array.isArray(input) || !Object.hasOwn(input, 'preview')) return tool.handler(s, input);

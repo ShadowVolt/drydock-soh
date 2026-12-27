@@ -61,3 +61,21 @@ describe('a section and a preview as pictures', () => {
     expect(told).toContain(previewed);
   });
 });
+
+describe('the preview and the loft', () => {
+  it('refuse a step at an end in the same words', async () => {
+    const { s } = await bar();
+    const spec = { axis: 'y', sections: [{ profile: square(4), at: 0 }, { profile: square(3), at: 0 }, { profile: square(3), at: 20 }] };
+    const told = await call(s, 'add_section_loft', { spec }).then(() => '', (e: Error) => e.message);
+    const previewed = await call(s, 'add_section_loft', { spec, preview: true }).then(() => '', (e: Error) => e.message);
+    expect(previewed).toContain('at an end of the loft');
+    expect(told).toContain(previewed);
+  });
+
+  it('number the points of a clockwise list the same way', async () => {
+    const { s } = await bar();
+    const out = (x: number): readonly (readonly [number, number])[] => [[-5, -5], [-5, 5], [5, 5], [5 + x, -5]];
+    const r = await call(s, 'add_section_loft', { spec: { axis: 'y', sections: [{ profile: out(0), at: 0 }, { profile: out(20), at: 2 }] }, preview: true });
+    expect(r.text).toContain('20.0 ft, point 3 from section 0');
+  });
+});
