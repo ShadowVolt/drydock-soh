@@ -79,7 +79,7 @@ const getDesignSummary: ToolDef = {
   name: 'get_design_summary',
   description:
     'A short summary of the open design: its kind, description, hull size, rooms, stations and berths, mass and performance, and the check problems by severity. ' +
-    'Read it first; list_parts, check and fit_report give the detail. It stays under 4,000 characters whatever the design\'s size.',
+    'Read it first; list_parts, check and check_rooms_in_hull give the detail. It stays under 4,000 characters whatever the design\'s size.',
   inputSchema: objectSchema({}),
   async handler(s: Session, input): Promise<ToolResult> {
     readInput('get_design_summary', {}, input);
@@ -153,7 +153,7 @@ const getDesignSummary: ToolDef = {
       lines.push(`Blocking: ${shown.join(', ')}${byId.size > 12 ? `, and ${byId.size - 12} more` : ''}.`);
     }
     if (!result.complete) lines.push(`${plural(result.notCheckable.length, 'check')} could not run on this design.`);
-    lines.push('check tells what causes them; fit_report says how the interior sits in the hull.');
+    lines.push('check tells what causes them; check_rooms_in_hull says how the interior sits in the hull.');
     return { text: lines.join('\n') };
   },
 };
@@ -167,14 +167,15 @@ const LIST_FIELDS = {
   limit: { type: 'integer', description: 'how many to list, at most 500; 100 when left out' },
   material: { type: 'integer', description: 'only parts with a face on this palette slot, 0 to 14 (every state of a door, gear or lift counted)' },
   like_part: { type: 'integer', description: "only parts sharing a palette slot with this part (it is listed too); not with material" },
-  hidden: { type: 'boolean', description: "true: only the parts hidden with the game's designer flag (set_part_flags); false: only those shown" },
+  hidden: { type: 'boolean', description: "true: only the parts hidden with the game's designer flag (hide_or_lock_parts); false: only those shown" },
   locked: { type: 'boolean', description: "true: only the locked parts; false: only those not locked" },
 } as const;
 
 const listParts: ToolDef = {
   name: 'list_parts',
   description:
-    "Lists the open design's parts, one per line: id, its name in quotes when it has one (name_part), type, group, count of faces (as list_faces has them) and of triangles, then what it is a piece of or comes with (panel lines, a station's set, the user's own group), and ', hidden' or ', locked' at the end for the game's designer flags (set_part_flags). Filter by type, group, palette slot (material), the slots another part uses (like_part), hidden or locked. Long lists are paged: the result says the offset for the next page.",
+    "Lists the open design's parts, one per line: id, its name in quotes when it has one (name_part), type, group, count of faces (as list_faces has them) and of triangles, then what it is a piece of or comes with (panel lines, a station's set, the user's own group), and ', hidden' or ', locked' at the end for the game's designer flags (hide_or_lock_parts). Long lists are paged: the result says the offset for the next page.",
+  more: "Filter by type, group, palette slot (material), the slots another part uses (like_part), hidden or locked.",
   inputSchema: objectSchema(LIST_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const { type, group, offset = 0, limit = 100, material, like_part, hidden, locked } = readInput('list_parts', LIST_FIELDS, input);
@@ -239,7 +240,7 @@ const GET_PART_FIELDS = { id: { type: 'integer', required: true, description: "t
 const getPartTool: ToolDef = {
   name: 'get_part',
   description:
-    "One part in detail: its type, name (name_part), group, architect, whether it is hidden or locked in the designer (set_part_flags), face and triangle counts, bounds and every setting with its value (a choice shown by name). list_faces lists the faces.",
+    "One part in detail: its type, name (name_part), group, architect, whether it is hidden or locked in the designer (hide_or_lock_parts), face and triangle counts, bounds and every setting with its value (a choice shown by name). list_faces lists the faces.",
   inputSchema: objectSchema(GET_PART_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const { id } = readInput('get_part', GET_PART_FIELDS, input);
@@ -392,14 +393,14 @@ const measureTool: ToolDef = {
 // ------------------------------------------------------------------ fit_report
 
 const fitReportTool: ToolDef = {
-  name: 'fit_report',
+  name: 'check_rooms_in_hull',
   description:
     'How the interior sits in the hull: each room\'s vertices outside the hull, its headroom, clearances under the builders\' minimums, and the smallest uniform scale-up that clears the headroom and clearance shortfalls. ' +
     'Use it before deciding whether to scale a hull up; the scale grows hull and interior together.',
   inputSchema: objectSchema({}),
   async handler(s: Session, input): Promise<ToolResult> {
-    readInput('fit_report', {}, input);
-    const d = s.requireDoc('fit_report').design;
+    readInput('check_rooms_in_hull', {}, input);
+    const d = s.requireDoc('check_rooms_in_hull').design;
     const fit = fitReport(d);
     const lines = [fit.fits ? `The interior fits the hull (${plural(fit.rooms.length, 'room')}).` : 'The interior does not fit the hull.'];
     if (fit.scaleToFit !== null) {

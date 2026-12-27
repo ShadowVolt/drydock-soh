@@ -65,12 +65,12 @@ describe('the Surface tools', () => {
     expect(s.doc!.companion.surface!.textures.at(-1)!.source).toEqual({ file: 'textures/plate.png' });
   });
 
-  it('add_mark and place_decal place a picture that no face shows yet', async () => {
+  it('add_lettering and place_decal place a picture that no face shows yet', async () => {
     await run('add_part_of_type', { type: 'Hull', geom: { faces: { shapes: [{ shape: 'box', args: [[-10, -10, 0], [10, 10, 1]] }] } } });
     await run('add_texture', { image: 'plate.png', name: 'Logo', repeats: false });
     const of = () => s.doc!.companion.surface!.textures.at(-1)!;
     const id = of().id;
-    await run('add_mark', { texture: id, at: [0, 0, 1], height_ft: 1 });
+    await run('add_lettering', { texture: id, at: [0, 0, 1], height_ft: 1 });
     expect(of().place).not.toBeNull();
     expect(Object.values(s.doc!.companion.surface!.marks!)).toHaveLength(1);
     s.doc!.undo();
@@ -79,17 +79,17 @@ describe('the Surface tools', () => {
     expect(of().place).not.toBeNull();
   });
 
-  it('preview_image returns numbers and no image unless render is true', async () => {
-    const plain = await run('preview_image', { image: 'plate.png', depth: 8 });
+  it('preview_texture_import returns numbers and no image unless render is true', async () => {
+    const plain = await run('preview_texture_import', { image: 'plate.png', depth: 8 });
     expect(plain.images).toBeUndefined();
     expect(plain.text).toMatch(/64 x 64 px at 8-bit/);
     expect(plain.text).toMatch(/bytes of the 120,000,000-byte memory limit/);
-    const shown = await run('preview_image', { image: 'plate.png', render: true });
+    const shown = await run('preview_texture_import', { image: 'plate.png', render: true });
     expect(shown.images).toHaveLength(1);
     expect(api.pngSize(shown.images![0]!.png)).toEqual([64, 64]);
     // Nothing changed.
     expect(s.doc!.companion.surface).toBeUndefined();
-    await expect(run('preview_image', { image: 'plate.png', depth: 7 })).rejects.toThrow(/depth must be/);
+    await expect(run('preview_texture_import', { image: 'plate.png', depth: 7 })).rejects.toThrow(/depth must be/);
   });
 
   it('the Session fills sources through FileAccess and never past it', async () => {
@@ -264,13 +264,13 @@ describe('the Surface tools that place and pack', () => {
     expect(api.readCompanion(api.writeCompanion(s.doc!.companion)).companion.surface!.stacks!['stack-1']!.unknown).toBeUndefined();
   });
 
-  it('start_stack begins layers from the source file, and from the game\'s own picture for a library texture', async () => {
+  it('start_texture_layers begins layers from the source file, and from the game\'s own picture for a library texture', async () => {
     await withPictures();
     const full = api.generateTexture('hullPlating', { sizePx: 64, panels: 2 }).png;
     s.doc!.apply(api.commandOf(api.applyTexture([{ part: 1, faces: [0] }], { library: 44 })) as never);
     const lib = s.doc!.companion.surface!.textures.find((t) => 'library' in t.source)!;
     const own = api.pngSize(api.libraryTexturePng(44)!);
-    const r = await run('start_stack', { texture: lib.id });
+    const r = await run('start_texture_layers', { texture: lib.id });
     expect((r.warnings ?? []).join(' ')).toMatch(/was one of the game's own textures; it is the design's own image now/);
     const stack = s.doc!.companion.surface!.stacks!['stack-1']!;
     expect(stack.size[0] / stack.size[1]).toBeCloseTo(own[0] / own[1], 1);
@@ -279,7 +279,7 @@ describe('the Surface tools that place and pack', () => {
     writeFileSync(join(root, 'textures', 'plates.png'), full);
     s.doc!.apply(api.commandOf(api.applyTexture([{ part: 1, faces: [1] }], { png: full, name: 'Plates', file: 'textures/plates.png', repeats: false })) as never);
     const id = s.doc!.companion.surface!.textures.find((t) => t.name === 'Plates')!.id;
-    const q = await run('start_stack', { texture: id });
+    const q = await run('start_texture_layers', { texture: id });
     expect((q.warnings ?? []).join(' ')).not.toMatch(/couldn't be read/);
     await run('add_layer', { texture: id, layer: { kind: 'fill', fill: { rgba: [200, 0, 0, 90] } } });
     const c = await run('commit_texture', { texture: id });

@@ -30,7 +30,7 @@
 
 ## Rooms by hand
 
-`roomGrab` says what is under the pointer, `pullRoom` makes what a pull of it means, and `pullMeans` says so beforehand; the page's hands and Claude's `pull_room` use the same. Each case below is built from an empty ship by mouse, without a typed number, in `packages/app/test/smoke/rooms-by-hand.smoke.test.ts`: look there how it is done.
+`roomGrab` says what is under the pointer, `pullRoom` makes what a pull of it means, and `pullMeans` says so beforehand; the page's hands and Claude's `pull_room_wall` use the same. Each case below is built from an empty ship by mouse, without a typed number, in `packages/app/test/smoke/rooms-by-hand.smoke.test.ts`: look there how it is done.
 
 - **Made by pulling:** bays, hallways (joined and open where they meet something), ledges, platforms, slopes with landings, stairs, tiers, balconies; a T and a +; a spiral; a hallway twisted, bent sideways, up or down, and closed to a ring; a room bent to a cylinder walked on its inside or outside.
 - **From the shelf and the card:** a ball walked on its inside; a model walked on its outside; a room without walls, only to look into, or seen larger than it is walked; a room upside down over another with a ladder; a room let go inside another; openings to space and skylights that keep to the hull.
@@ -1126,7 +1126,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `mirrorPoint(p, s)` | point `p` mirrored across the plane { axis, at }; a point on the plane stays where it is. |
 | `mirrorDirection(v, axis)` | direction `v` mirrored across a plane square to `axis`. |
 | `mirrorMatrix(m, s)` | S·M·S, with S the mirror across the plane { axis, at }: the move `m` as seen in the mirror. |
-| `livePlaneFor(faces, axis)` | the plane live symmetry takes on a part of `faces` square to `axis`, as the app's switch and set_live_symmetry turn it on. |
+| `livePlaneFor(faces, axis)` | the plane live symmetry takes on a part of `faces` square to `axis`, as the app's switch and keep_symmetric turn it on. |
 | `identity()` | the identity matrix, which moves nothing. |
 | `translation(v)` | a matrix that moves by `v` = [dx, dy, dz] feet. |
 | `scaling(s)` | a matrix that scales by `s` = [sx, sy, sz] about the origin. |
@@ -1248,7 +1248,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `resizeToLimit(png, limit)` | the PNG scaled down, keeping its aspect ratio, so neither side is over `limit` pixels (default 2048, the size Drydock writes a palette image up to: the game's own limit; at most 4096, the size a reference picture is kept at); one … |
 | `tileNoise(width, height, cells, opts)` | soft, seeded noise that repeats without a seam both ways, as gray pixels: a byte each, rows from the top, the darkest 0 and the lightest 255. |
 | `drawPicture(picture, opts)` | a picture of any size (1 to 2048 px a side, each side by itself) drawn from a list of simple steps, bottom first, as a palette PNG (more than 256 colors: full color). |
-| `imageBudget(what)` | a count for a host call that reads PNGs and generates textures before handing them to the core (a tool's plan_textures or bake_textures), against MAX_IMAGE_PIXELS, the same budget the core's own image calls keep. |
+| `imageBudget(what)` | a count for a host call that reads PNGs and generates textures before handing them to the core (a tool's plan_textures or paint_atlas_sheet), against MAX_IMAGE_PIXELS, the same budget the core's own image calls keep. |
 | `renderScreen(layout, style, opts)` | a display screen as PNG bytes: |
 | `screenPlate(screen, opts)` | the faces of a thin closed plate cut to the outline of `screen` (renderScreen's result, or any { size, outline, flat }): rounded where the art is, a rectangle where it isn't. |
 | `bakeAtlas(d, faces, opts)` | paints the atlas sheet for faces atlasUV has laid out, with nothing done by hand; faces that aren't one atlas (two slots, UVs outside 0-1, overlapping islands) are refused. |

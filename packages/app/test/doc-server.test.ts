@@ -738,8 +738,8 @@ describe('DocServer', () => {
     expect(!r.ok && r.error).toContain('The user opened another design in this window, so nothing was done. Call get_design_summary to see it. The design open now is Other.');
     expect(!r.ok && r.error).not.toContain('went with the design that was open before');
   });
-  it('fit_to_reference refuses, writing no overlay, when the user opens another design while it reads', async () => {
-    const p = tool('fit_to_reference', { references: [{ view: 'left', path: cubeObj }], length_ft: 40, save_overlays: 'out' }); await settle();
+  it('compare_with_reference refuses, writing no overlay, when the user opens another design while it reads', async () => {
+    const p = tool('compare_with_reference', { references: [{ view: 'left', path: cubeObj }], length_ft: 40, save_overlays: 'out' }); await settle();
     page({ id: 2, type: 'open', bytes: other });
     gate.open(); await settle(); const r = await p;
     expect(r.ok).toBe(false); expect(!r.ok && r.error).toContain('The design open now is Other.');
@@ -808,11 +808,11 @@ describe('DocServer', () => {
     const rgb = new Uint8Array(60 * 20 * 3).fill(255);
     for (let y = 5; y < 15; y++) rgb.fill(30, (y * 60 + 10) * 3, (y * 60 + 50) * 3);
     writeFileSync(join(root, 'plan.png'), encodePng(60, 20, rgb));
-    const measured = await tool('measure_picture', { file: 'plan.png', line: { row: 10 }, scale: { a: [0, 0], b: [60, 0], feet: 30 } });
+    const measured = await tool('measure_reference', { file: 'plan.png', line: { row: 10 }, scale: { a: [0, 0], b: [60, 0], feet: 30 } });
     expect(measured.ok && measured.result.text).toMatch(/x 50 .*40 px after the last \(20 ft\)/);
-    const zoomed = await tool('measure_picture', { file: 'plan.png', zoom: [5, 0, 10, 10] });
+    const zoomed = await tool('measure_reference', { file: 'plan.png', zoom: [5, 0, 10, 10] });
     expect(zoomed.ok && zoomed.result.images!.length).toBe(1);
-    const laid = await tool('set_reference', { file: 'plan.png', view: 'top', width_ft: 30 });
+    const laid = await tool('add_or_change_reference', { file: 'plan.png', view: 'top', width_ft: 30 });
     expect(laid.ok && laid.result.text).toContain('references/plan.png');
   });
   it('a second open drops the first document\'s listener', async () => {

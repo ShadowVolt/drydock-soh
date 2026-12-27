@@ -86,9 +86,9 @@ The crew path ends 0.05 ft past the join plane (where the ramp meets the ground)
 
 ## Hull tools
 
-The library has eighteen tools for shaping the hull itself, each one an undoable edit. Scripts and Claude can use them: `add_section_loft`, `slice_part`, `cut_part`, `add_plates`, `loop_cut`, `push_pull`, `inset`, `subdivide_parts`, `bevel_edges`, `fillet_parts`, `symmetrize_part`, `with_symmetry`, `array_part`, `bridge`, `deform_part`, `decimate_parts`, `shell_part` and `knife_cut`.
+The library has eighteen tools for shaping the hull itself, each one an undoable edit. Scripts and Claude can use them: `add_section_loft`, `slice_part`, `cut_part`, `add_plates`, `loop_cut`, `push_pull`, `inset`, `subdivide_parts`, `bevel_edges`, `fillet_parts`, `symmetrize_part`, `edit_with_symmetry`, `array_part`, `bridge_openings`, `deform_part`, `decimate_parts`, `shell_part` and `knife_cut`.
 
-Live symmetry is the `with_symmetry` wrapper. It runs a list of edits, then rebuilds the far half of each linked part from the half it kept. A small deform can push corners off the plane (up to 5 cm, a twist of a degree or two). The wrapper snaps them back onto it, the way Blender's Mirror modifier holds them with Clipping, and the edit's notes say how many corners moved and how far.
+Live symmetry is the `edit_with_symmetry` wrapper. It runs a list of edits, then rebuilds the far half of each linked part from the half it kept. A small deform can push corners off the plane (up to 5 cm, a twist of a degree or two). The wrapper snaps them back onto it, the way Blender's Mirror modifier holds them with Clipping, and the edit's notes say how many corners moved and how far.
 
 Every tool refuses to make faulty geometry. Sometimes a refusal suggests a working value (a radius, a width), and the tool builds the edit with that value before suggesting it. Every edit is plain data and replays to the same bytes, so you can keep a list of edits as a recipe, and `run_script` can run the whole list at once.
 

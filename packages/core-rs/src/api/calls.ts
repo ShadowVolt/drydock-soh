@@ -4162,7 +4162,7 @@ export function finalizeCopy(d: Design, c: Companion, opts: {
       design = sheets.design;
       notes.push(...sheets.notes, ...sheets.uncommitted.map((u) => `${u.name} keeps its last committed sheet in the final copy, as ${u.why}.`));
     }
-    if (accept.some((x) => typeof x !== 'string')) throw new SohError(`can't finalize: accept is a list of suggestion ids as volume_suggestions gives them, like ["core@-3,2,1..4,6,3"]. Nothing was changed.`);
+    if (accept.some((x) => typeof x !== 'string')) throw new SohError(`can't finalize: accept is a list of suggestion ids as suggest_hull_volume gives them, like ["core@-3,2,1..4,6,3"]. Nothing was changed.`);
     // The pass in as many calls as leave their work with the design: the first check, the search, and the rest in one.
     const of = 4;
     if (op('read.finalize', { design, accept, until: 'start' })) {

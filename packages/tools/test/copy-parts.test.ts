@@ -44,13 +44,13 @@ async function refusal(p: Promise<unknown>): Promise<string> {
   throw new Error('expected a refusal, got none');
 }
 
-describe('copy_parts', () => {
-  it('copy_parts makes the design api.pasteParts makes, in one line, and the copies are not linked', async () => {
+describe('copy_parts_to_point', () => {
+  it('copy_parts_to_point makes the design api.pasteParts makes, in one line, and the copies are not linked', async () => {
     const doc = s.requireDoc('test');
     const before = doc.design;
     const links = doc.companion.links;
     expect(Object.keys(links).length).toBe(1);
-    const r = await call('copy_parts', { ids: [1, 3], to: [0, 20, 2] });
+    const r = await call('copy_parts_to_point', { ids: [1, 3], to: [0, 20, 2] });
     // The clip's box runs x -2 to 12, y -2 to 2, z 0 to 4: its center (5, 0, 2) goes to (0, 20, 2).
     const clip = api.clipOf(before, [1, 3]);
     expect(api.clipCenter(clip)).toEqual([5, 0, 2]);
@@ -65,7 +65,7 @@ describe('copy_parts', () => {
     expect(doc.design).toBe(before);
     doc.redo();
     // A tie to a part not copied is cleared, and the line says so.
-    const tied = await call('copy_parts', { ids: [2], to: [0, -20, 0] });
+    const tied = await call('copy_parts_to_point', { ids: [2], to: [0, -20, 0] });
     expect(api.readSettings(api.getPart(doc.design, 6)!).assoc_part).toBe(0);
     expect(tied.text.split('\n')[0]).toBe('Copied 1 part to (0, -20, 0): part 6; ties to parts not copied were cleared.');
   });
@@ -73,8 +73,8 @@ describe('copy_parts', () => {
   it('refuses an id the design lacks, changing nothing', async () => {
     const doc = s.requireDoc('test');
     const before = doc.design;
-    expect(await refusal(call('copy_parts', { ids: [1, 99], to: [0, 0, 0] }))).toMatch(/^copy_parts: .*99/);
-    expect(await refusal(call('copy_parts', { ids: [1], to: [0, 0] }))).toMatch(/^copy_parts: to/);
+    expect(await refusal(call('copy_parts_to_point', { ids: [1, 99], to: [0, 0, 0] }))).toMatch(/^copy_parts: .*99/);
+    expect(await refusal(call('copy_parts_to_point', { ids: [1], to: [0, 0] }))).toMatch(/^copy_parts: to/);
     expect(doc.design).toBe(before);
   });
 });

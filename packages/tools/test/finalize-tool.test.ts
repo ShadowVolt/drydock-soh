@@ -108,11 +108,11 @@ describe(`finalize_design${have ? '' : ' (skipped: Scout.SoH not found; set SOH_
     expect(readdirSync(root).filter((n) => n.endsWith('.part'))).toEqual([]);
   }, T);
 
-  itScout('volume_suggestions changes nothing', async () => {
+  itScout('suggest_hull_volume changes nothing', async () => {
     const s = await opened();
     const doc = s.requireDoc('t');
     const before = { bytes: api.saveDesign(doc.design), companion: api.writeCompanion(doc.companion), undo: doc.undoLabel };
-    const r = await call(s, 'volume_suggestions');
+    const r = await call(s, 'suggest_hull_volume');
     expect(r.text).toMatch(/^Hull volume now: [\d,]+ m³\./);
     expect({ bytes: api.saveDesign(doc.design), companion: api.writeCompanion(doc.companion), undo: doc.undoLabel }).toEqual(before);
     expect(s.unsaved).toBe(false);

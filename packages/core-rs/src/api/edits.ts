@@ -1112,7 +1112,8 @@ export function bevelEdges(id: number, edges: EdgeSelector, opts: BevelOptions):
  * not refused, and the notes say where, how far off a round fillet it is, and what would round it. Refused, changing
  * nothing and naming the part or the place, for the same part twice, for a part that isn't a Hull or Mesh part, for
  * parts that don't meet, for a radius too large for the bend or too near a face's corner (with a radius that builds,
- * found by building it, or what to move), and past Drydock's safety limit on triangles.
+ * found by building it, or what to move; where none builds, the strip narrows to nothing there and the note says where),
+ * and past Drydock's safety limit on triangles.
  */
 export function filletParts(a: number, b: number, opts: FilletOptions): Edit {
   return edit('filletParts', a, b, opts);

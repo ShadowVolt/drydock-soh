@@ -74,7 +74,8 @@ const makeTool: ToolDef = {
   name: 'make_turret',
   description:
     'Makes Mesh and Hull parts into one turret: a base that turns all the way round and a gun that tilts up and down on it. Drydock proposes the pivots, axes and muzzle (feet; x starboard, y bow, z up) and says them. ' +
-    'A turret is no hull, so hull volume goes down when Hull parts go in. Then call set_turret with gunner.on to place the gunner, and turret_sweep to see what it can hit.',
+    'Then call set_turret with gunner.on to place the gunner, and check_turret_arcs to see what it can hit.',
+  more: "A turret is no hull, so hull volume goes down when Hull parts go in.",
   inputSchema: objectSchema(MAKE_FIELDS),
   async handler(s, input): Promise<ToolResult> {
     const v = readInput('make_turret', MAKE_FIELDS, input);
@@ -112,8 +113,9 @@ const setTool: ToolDef = {
   name: 'set_turret',
   description:
     'Reads or changes one turret: with only id, says its pieces, points, range, gunner and which way the gun points, and changes nothing. points moves where it turns, tilts and fires (feet; directions any length); gunner places who mans it, and gunner.on, a floor point inside the ship, is all that is usually needed. ' +
-    'The gun turns to the way the gunner faces when they sit down. gear_hinge gives the line through edges of the base or gun, for an axis; of the two ways along it, baseAxis is the one away from the hull, the side crew fire on. ' +
-    "transform_parts on the turret moves the gunner's place and screen with it, but not their seat or console: to move only the gun outside, use move_turret_piece on 'base' and 'gun'. Then call turret_sweep.",
+    'The gun turns to the way the gunner faces when they sit down. ' +
+    "Then call check_turret_arcs.",
+  more: "transform_parts on the turret moves the gunner's place and screen with it, but not their seat or console: to move only the gun outside, use move_turret_piece on 'base' and 'gun'. " + "find_hinge_line gives the line through edges of the base or gun, for an axis; of the two ways along it, baseAxis is the one away from the hull, the side crew fire on.",
   inputSchema: objectSchema(SET_FIELDS),
   async handler(s, input): Promise<ToolResult> {
     const { id, points, gunner, drop_frames } = readInput('set_turret', SET_FIELDS, input);
@@ -140,17 +142,18 @@ const PIECE_FIELDS = {
 } as const;
 
 const pieceTool: ToolDef = {
-  name: 'turret_piece',
+  name: 'edit_turret_piece',
   description:
-    "Takes the base or the gun out of a turret as a Mesh part that every modeling tool works on (action 'out'), or makes parts the base or the gun (action 'in'; a shape that was there comes out as a Mesh part). The pivots and muzzle stay, except that a first gun, on a turret that had none, gets its gun pivot, muzzle and direction proposed from its shape, and loses a gunner camera that was set. " +
+    "Takes the base or the gun out of a turret as a Mesh part that every modeling tool works on (action 'out'), or makes parts the base or the gun (action 'in'; a shape that was there comes out as a Mesh part). " +
     "After 'out', change the Mesh part, then call this with 'in'. While a piece is out the turret has no shape there.",
+  more: "The pivots and muzzle stay, except that a first gun, on a turret that had none, gets its gun pivot, muzzle and direction proposed from its shape, and loses a gunner camera that was set.",
   inputSchema: objectSchema(PIECE_FIELDS),
   async handler(s, input): Promise<ToolResult> {
-    const { id, action, piece, ids } = readInput('turret_piece', PIECE_FIELDS, input);
-    if (action !== 'out' && action !== 'in') throw new ToolRefused("turret_piece: action is 'out' or 'in'");
-    if (piece !== 'base' && piece !== 'gun') throw new ToolRefused("turret_piece: piece is 'base' or 'gun'");
-    if ((action === 'in') !== (ids !== undefined && ids.length > 0)) throw new ToolRefused("turret_piece: ids names the parts to use, with action 'in' only");
-    s.requireDoc('turret_piece');
+    const { id, action, piece, ids } = readInput('edit_turret_piece', PIECE_FIELDS, input);
+    if (action !== 'out' && action !== 'in') throw new ToolRefused("edit_turret_piece: action is 'out' or 'in'");
+    if (piece !== 'base' && piece !== 'gun') throw new ToolRefused("edit_turret_piece: piece is 'base' or 'gun'");
+    if ((action === 'in') !== (ids !== undefined && ids.length > 0)) throw new ToolRefused("edit_turret_piece: ids names the parts to use, with action 'in' only");
+    s.requireDoc('edit_turret_piece');
     return s.edit(action === 'out' ? `take out the turret's ${piece}` : `use as the turret's ${piece}`, [action === 'out' ? takeOutTurretPiece(id, piece) : useAsTurretPiece(id, piece, ids as number[])]);
   },
 };
@@ -256,23 +259,24 @@ const SWEEP_FIELDS = {
 } as const;
 
 const sweepTool: ToolDef = {
-  name: 'turret_sweep',
+  name: 'check_turret_arcs',
   description:
     "Where a turret can shoot past its own ship: the shares of its aim that are clear and that hit the ship, for a player (aims anywhere) and for crew (fire only on the side the base axis points to), up to 12 blocked arcs, and the parts in the way, largest first. " +
-    "Turn is in degrees, 0 as modeled, positive to the gunner's left; tilt is positive toward the base axis. An arc's turn runs leftward from the first number to the second. Only energy turrets can hit their own ship; Mesh parts stop no shot. Takes some seconds on a large ship. " +
-    "To open an arc, move the parts in the way, or move the turret outside without its gunner: apply_edits with { op: 'moveTurretPiece', args: [id, 'base', matrix] } and the same matrix for 'gun', both in one call. Then call this again. Changes nothing.",
+    "Only energy turrets can hit their own ship; Mesh parts stop no shot. Takes some seconds on a large ship. " +
+    "Changes nothing.",
+  more: "To open an arc, move the parts in the way, or move the turret outside without its gunner: apply_edits with { op: 'moveTurretPiece', args: [id, 'base', matrix] } and the same matrix for 'gun', both in one call. Then call this again. " + "Turn is in degrees, 0 as modeled, positive to the gunner's left; tilt is positive toward the base axis. An arc's turn runs leftward from the first number to the second.",
   inputSchema: objectSchema(SWEEP_FIELDS),
   async handler(s, input): Promise<ToolResult> {
-    const { id, state = 'flight', fine = false } = readInput('turret_sweep', SWEEP_FIELDS, input);
-    if (!Object.hasOwn(STATES, state)) throw new ToolRefused(`turret_sweep: state is ${Object.keys(STATES).join(', ')}`);
-    const { design, companion } = pairOf(s, 'turret_sweep');
+    const { id, state = 'flight', fine = false } = readInput('check_turret_arcs', SWEEP_FIELDS, input);
+    if (!Object.hasOwn(STATES, state)) throw new ToolRefused(`check_turret_arcs: state is ${Object.keys(STATES).join(', ')}`);
+    const { design, companion } = pairOf(s, 'check_turret_arcs');
     // Throws the turret's own reason when its shots can't be worked out.
     let sweep = turretSweep(design, id, STATES[state], 6);
     let cut = false;
     if (fine) {
       // The user's edits and saves get their turn before the long part.
       await otherWork();
-      cut = s.requireDoc('turret_sweep').design !== design;
+      cut = s.requireDoc('check_turret_arcs').design !== design;
       if (!cut) sweep = turretSweep(design, id, STATES[state], 2);
     }
     const lines = [

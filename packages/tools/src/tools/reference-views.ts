@@ -39,7 +39,7 @@ function squared(bytes: Uint8Array, size: number): Uint8Array {
  */
 export async function besideShip(s: Session, plane: ReferencePlane, size: number): Promise<ToolResult> {
   if (!(Number.isFinite(plane.widthFt) && plane.widthFt > 0)) {
-    throw new ToolRefused(`read_reference: ${plane.id} has no scale; give it one with set_reference (width_ft, or scale by two points)`);
+    throw new ToolRefused(`read_reference: ${plane.id} has no scale; give it one with add_or_change_reference (width_ft, or scale by two points)`);
   }
   const laid = await laidPicture(s, 'read_reference', plane);
   const design = s.requireDoc('read_reference').design;

@@ -102,19 +102,19 @@ describe('the prop tools', () => {
 
   it('with no library, the refusals say who makes one', async () => {
     const { s } = await session();
-    for (const [name, input] of [['place_prop', { prop: 'Table' }], ['save_room', { rooms: ['Cabin'], name: 'Cabin' }], ['set_prop', { name: 'Table', ids: [1] }]] as const) {
+    for (const [name, input] of [['place_prop', { prop: 'Table' }], ['save_room_to_library', { rooms: ['Cabin'], name: 'Cabin' }], ['define_prop', { name: 'Table', ids: [1] }]] as const) {
       expect(await refusal(call(s, name, input)), name).toMatch(/The user makes the library.*File > Prop Library > Open Prop Library/);
     }
   });
 
-  it('save_room takes a room from a ship file into the open library', async () => {
+  it('save_room_to_library takes a room from a ship file into the open library', async () => {
     const ship = new api.DesignDocument(api.newDesign('spacecraft', 'Ship') as never);
     ship.apply(api.commandOf(api.makeRoom({ starter: 'box', size: [12, 10, 9] }, { name: 'Cabin' })));
     writeLibrary(base, 'Ship.SoH', ship as never);
     writeLibrary(base, 'Props.SoH', libraryDoc());
     const { s } = await session();
     await call(s, 'open_design', { path: 'Props.SoH' });
-    await call(s, 'save_room', { rooms: ['Cabin'], name: 'Cabin', from: 'Ship.SoH' });
+    await call(s, 'save_room_to_library', { rooms: ['Cabin'], name: 'Cabin', from: 'Ship.SoH' });
     expect(Object.values(api.libraryOf(s.requireDoc('test').companion as never)!.props).map((p) => p.name)).toContain('Cabin');
   });
 
@@ -251,17 +251,17 @@ describe('the prop tools', () => {
     expect(propTools.map((t) => t.name).filter((n) => generated.has(n))).toEqual([]);
     expect(generated.has('place_props')).toBe(false);
     expect(generated.has('update_props')).toBe(false);
-    expect(propTools.map((t) => t.name)).toEqual(['list_props', 'place_prop', 'make_prop_local', 'reload_library', 'relocate_library', 'set_prop', 'save_room', 'place_room']);
+    expect(propTools.map((t) => t.name)).toEqual(['list_props', 'place_prop', 'make_prop_local', 'reload_library', 'relocate_library', 'define_prop', 'save_room_to_library', 'place_saved_room']);
     for (const t of propTools) expect(tools.filter((x) => x.name === t.name).length).toBe(1);
   });
 
-  it('set_prop makes a prop in a library design, redefines one only when prop is named, and refuses in a design without a library key', async () => {
+  it('define_prop makes a prop in a library design, redefines one only when prop is named, and refuses in a design without a library key', async () => {
     const s = new Session(rootedFiles(base));
     s.projectRoot = base;
     await call(s, 'new_design', {});
     const plain = s.requireDoc('t');
     await call(s, 'add_part_of_type', { type: 'Mesh', geom: { faces: { shapes: [{ shape: 'box', args: [[0, 0, 0], [1, 1, 1]] }] } } });
-    expect(await refusal(call(s, 'set_prop', { name: 'Chair', ids: [1] }))).toMatch(/isn't a prop library/);
+    expect(await refusal(call(s, 'define_prop', { name: 'Chair', ids: [1] }))).toMatch(/isn't a prop library/);
     expect(plain.companion.library).toBeUndefined();
     // A library design: one with the library key and two parts.
     let d = api.newDesign('spacecraft', 'Props');
@@ -269,16 +269,16 @@ describe('the prop tools', () => {
     const lib = new api.DesignDocument(d as never, { companion: { ...api.EMPTY_COMPANION, library: { id: 'x', next: 1, props: {} } } as never });
     s.attach(lib, null, { companionUnreadable: false });
     s.setBaseline(lib.design, api.allChecks(lib.design).problems);
-    const made = await call(s, 'set_prop', { name: 'Chair', ids: [1] });
+    const made = await call(s, 'define_prop', { name: 'Chair', ids: [1] });
     expect(made.text).toMatch(/^[^\n]*"Chair"/);
     expect(Object.keys(api.libraryOf(lib.companion as never)!.props)).toEqual(['prop-1']);
     // Making another from the same part is refused; redefining names the prop and gives the notes.
-    expect(await refusal(call(s, 'set_prop', { name: 'Seat', ids: [1] }))).toMatch(/already belongs to the prop "Chair"/);
-    const redefined = await call(s, 'set_prop', { name: 'Chair', ids: [1, 2], prop: 'prop-1' });
+    expect(await refusal(call(s, 'define_prop', { name: 'Seat', ids: [1] }))).toMatch(/already belongs to the prop "Chair"/);
+    const redefined = await call(s, 'define_prop', { name: 'Chair', ids: [1, 2], prop: 'prop-1' });
     expect(redefined.warnings?.join(' ')).toMatch(/joined the prop "Chair"/);
     expect(Object.keys(api.libraryOf(lib.companion as never)!.props)).toEqual(['prop-1']);
-    expect(await refusal(call(s, 'set_prop', { name: 'x', ids: null }))).toMatch(/prop \(its key\) is needed/);
-    await call(s, 'set_prop', { name: 'Chair', ids: null, prop: 'prop-1' });
+    expect(await refusal(call(s, 'define_prop', { name: 'x', ids: null }))).toMatch(/prop \(its key\) is needed/);
+    await call(s, 'define_prop', { name: 'Chair', ids: null, prop: 'prop-1' });
     expect(Object.keys(api.libraryOf(lib.companion as never)!.props)).toEqual([]);
     expect(lib.design.parts.length).toBe(2);
   });
@@ -315,7 +315,7 @@ describe('the prop tools', () => {
     lib.apply(api.commandOf(api.addPartOfType('Mesh', { faces: api.box([20, 0, 0], [21, 1, 1]) })) as never);
     s.attach(lib, null, { companionUnreadable: false });
     s.setBaseline(lib.design, api.allChecks(lib.design).problems);
-    const r = await call(s, 'set_prop', { name: 'Table', ids: [1, 2, 4], prop: 'prop-1' });
+    const r = await call(s, 'define_prop', { name: 'Table', ids: [1, 2, 4], prop: 'prop-1' });
     expect(r.warnings?.join(' ')).toMatch(/Part 4 joined the prop "Table"/);
   });
 
@@ -434,8 +434,8 @@ describe('the prop tools', () => {
     expect((await call(empty.s, 'reload_library')).text).toMatch(/places no linked props/);
   });
 
-  it('set_prop allows null for ids in its schema, answers with the new prop key, and relocate_library says how many undo steps it made', async () => {
-    const schema = find('set_prop').inputSchema.properties!.ids as { anyOf: { type: string }[] };
+  it('define_prop allows null for ids in its schema, answers with the new prop key, and relocate_library says how many undo steps it made', async () => {
+    const schema = find('define_prop').inputSchema.properties!.ids as { anyOf: { type: string }[] };
     expect(schema.anyOf.map((x) => x.type)).toEqual(['array', 'null']);
     const s = new Session(rootedFiles(base));
     s.projectRoot = base;
@@ -444,10 +444,10 @@ describe('the prop tools', () => {
     s.attach(lib, null, { companionUnreadable: false });
     s.setBaseline(lib.design, api.allChecks(lib.design).problems);
     lib.apply(api.commandOf(api.addPartOfType('Mesh', { faces: api.box([20, 0, 0], [21, 1, 1]) })) as never);
-    const made = await call(s, 'set_prop', { name: 'Stool', ids: [4] });
+    const made = await call(s, 'define_prop', { name: 'Stool', ids: [4] });
     const key = Object.entries(api.libraryOf(lib.companion as never)!.props).find(([, p]) => p.name === 'Stool')![0];
     expect(made.text.split('\n')[0]).toContain(`(${key} "Stool")`);
-    expect((await call(s, 'set_prop', { name: 'Stool', ids: [4], prop: key })).text.split('\n')[0]).toContain(`(${key} "Stool")`);
+    expect((await call(s, 'define_prop', { name: 'Stool', ids: [4], prop: key })).text.split('\n')[0]).toContain(`(${key} "Stool")`);
 
     const t = libraryDoc();
     writeLibrary(base, 'Props.SoH', t);

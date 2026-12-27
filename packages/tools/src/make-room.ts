@@ -7,8 +7,8 @@ import { ToolRefused, type JsonSchema, type ToolDef } from './tool';
 
 /** The tools whose edits can be refused for want of slots. test/make-room.test.ts holds each to be a tool. */
 export const ROOM_TAKERS: readonly string[] = Object.freeze([
-  'add_mark', 'add_panel_lines', 'add_screen', 'apply_edits', 'apply_texture', 'atlas_textures', 'auto_u_v', 'commit_textures', 'copy_parts', 'draw_picture', 'map_to_strip', 'pack_islands', 'place_decal', 'place_kit', 'place_prop', 'place_room',
-  'reload_library', 'replace_texture_image', 'revert_prop_overrides', 'save_room', 'set_mark', 'start_stack', 'unwrap',
+  'add_lettering', 'add_panel_lines', 'add_screen', 'apply_edits', 'apply_texture', 'atlas_textures', 'auto_u_v', 'commit_all_textures', 'copy_parts_to_point', 'draw_picture', 'map_to_strip', 'pack_islands', 'place_decal', 'place_kit', 'place_prop', 'place_saved_room',
+  'reload_library', 'replace_texture_image', 'revert_prop_overrides', 'save_room_to_library', 'set_lettering', 'start_texture_layers', 'unwrap',
 ]);
 
 const FIELD: JsonSchema = { type: 'array', items: { type: 'string' }, description: 'offers for room on the palette that a refusal of this call named, once the user agreed' };

@@ -2790,7 +2790,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
   },
   generateRoomVoid: { summary: "Rebuilds a room's void from its walls.", params: {} },
   editRoom: {
-    summary: 'Reshapes a room, and rebuilds its void to fit, in one undo step; the room and its voids keep their ids. For a room Drydock keeps: edit_room.',
+    summary: 'Reshapes a room, and rebuilds its void to fit, in one undo step; the room and its voids keep their ids. For a room Drydock keeps: set_room_shape.',
     params: {
       spec: {
         anyOf: [
@@ -6240,7 +6240,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
               { type: 'number', exclusiveMinimum: 0, "x-unit": 'ft', description: 'feet, of a ball rolled along the join' },
               { const: 'max', description: 'largest that fits' },
             ],
-            description: "feet; the radius of the ball that rolls along the join. Refused with a radius that builds where a fixed radius is too large for the bend in the join or runs into the part. Or 'max' for the largest radius that fits",
+            description: "feet; the radius of the ball that rolls along the join. Refused with a radius that builds where a fixed radius is too large for the bend in the join or runs into the part; where none builds, the strip narrows to nothing there and the note says where. Or 'max' for the largest radius that fits",
           },
           segments: { type: 'integer', minimum: 1, maximum: 64, description: 'steps across the round strip; by default enough that each turns at most 20 degrees' },
           paint: {
@@ -8195,7 +8195,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           description: 'one edit, as applyEdits takes it',
         },
         minItems: 1,
-        description: 'the edits to run, in order, as one step, at least one; any edit but withSymmetry itself. The far half of each linked part is rebuilt from the kept half afterwards, so face selectors by number must be read again. Far-half changes made alongside kept-half changes are rebuilt over',
+        description: 'the edits to run, in order, as one step, at least one; any edit but editWithSymmetry itself. The far half of each linked part is rebuilt from the kept half afterwards, so face selectors by number must be read again. Far-half changes made alongside kept-half changes are rebuilt over',
       },
     },
   },
@@ -11618,7 +11618,7 @@ export const GUIDE_STEPS: readonly CoreGuideStep[] = freeze([
     does: 'Settle what the ship is, which pictures decide its shape, and how large it is built.',
     route: 'native',
     routeWhy: 'Pictures lie in the scene as planes the hull is judged against, and the size is arithmetic on a few limits of the game.',
-    tools: ['new_design', 'add_reference_from_url', 'set_reference', 'list_references', 'read_reference', 'measure_picture', 'list_sketches', 'set_design_properties', 'scale_ship'],
+    tools: ['new_design', 'add_reference_from_url', 'add_or_change_reference', 'list_references', 'read_reference', 'measure_reference', 'list_sketches', 'set_design_properties', 'scale_ship'],
     page: `
 ## Ask first
 A ship that nobody can walk, crew or build misses the point, however good it looks. Before any shape, ask:
@@ -11633,14 +11633,14 @@ Write the answers down in a few lines, show them, and keep to them.
     set_design_properties { "patch": { "description": "What it is for, in the user's words." } }
 
 ## Lay the pictures in the scene
-In the Drydock app, add_reference_from_url puts pictures from links on planes, once the user has said yes to the download. They can add files of their own in the References panel, and set_reference takes a PNG or JPEG from the project folder. list_references lists them, and read_reference shows you one.
+In the Drydock app, add_reference_from_url puts pictures from links on planes, once the user has said yes to the download. They can add files of their own in the References panel, and add_or_change_reference takes a PNG or JPEG from the project folder. list_references lists them, and read_reference shows you one.
 
-    set_reference { "id": "ref-1", "view": "left", "width_ft": 120 }
+    add_or_change_reference { "id": "ref-1", "view": "left", "width_ft": 120 }
 
 view is front, back, left, right or top. Give the width at the size the ship will have, so all planes agree. The user may also draw over a picture in the app: list_sketches reads what they drew, and a drawn line says more than ten words.
 
 ## Read them well
-- Measure before the first section: measure_picture gives a drawing's outline station by station and its edges to a tenth of a pixel, in feet once the picture has its size. Build from those numbers, not from what the eye makes of the picture.
+- Measure before the first section: measure_reference gives a drawing's outline station by station and its edges to a tenth of a pixel, in feet once the picture has its size. Build from those numbers, not from what the eye makes of the picture.
 - Check every claim about the shape in the top, side and front views together. A shape can look right from one side and be wrong from above.
 - Side and front views hide how a body is rounded. Take that from pictures at an angle from above, or end-on. Have at least one such picture among those you judge by.
 - Two drawings often disagree. Pick the one that decides heights, the one that decides widths, and so on, tell the user, and keep to it.
@@ -11687,7 +11687,7 @@ That scales people's doors and seats too, so do it before there are any.
     does: 'Agree on the jobs the ship does, and list the stations, modules and volumes that they need.',
     route: 'native',
     routeWhy: "The game's report, worked out by Drydock, says what each choice does to the ship before it is made.",
-    tools: ['systems_report', 'list_modules', 'crew_roles', 'hull_volume', 'set_design_properties'],
+    tools: ['systems_report', 'list_modules', 'list_crew_roles', 'hull_volume', 'set_design_properties'],
     page: `
 Ask what the ship does on an ordinary day with this user. Then go through the list with them. No ship does it all: volume, crew and power are shared by everything on board.
 
@@ -11736,7 +11736,7 @@ Drydock publishes no figures for what a good warship or freighter has: they depe
 ## Write the list
 For each system: station, module, volume wanted. Compare the sum with hull_volume once there is a hull; before that, let it help to choose the size. If it is too much, let the user drop a job rather than shave a little off each.
 
-Then say what the ship is with set_design_properties: "structure" is "Starship" for a ship with an FTL drive, "Spaceship" for one without, or "Station" for one that stays in orbit. list_modules shows what each module changes in the report, and crew_roles who is missing once the stations stand.
+Then say what the ship is with set_design_properties: "structure" is "Starship" for a ship with an FTL drive, "Spaceship" for one without, or "Station" for one that stays in orbit. list_modules shows what each module changes in the report, and list_crew_roles who is missing once the stations stand.
 `,
     checks: [
       'The user has agreed to the jobs, and to what was left out.',
@@ -11755,7 +11755,7 @@ Then say what the ship is with set_design_properties: "structure" is "Starship" 
     does: 'Fix the few places that decide how the ship plays, so that the hull is shaped round them and not across them.',
     route: 'native',
     routeWhy: 'A marked entrance and a plain room are kept in the design, move with it, and can be tested against the hull after every change.',
-    tools: ['add_entrance', 'add_room', 'move_rooms', 'fit_report', 'render_view', 'list_rooms', 'try_ship_in_room', 'remove_link', 'measure'],
+    tools: ['add_entrance', 'add_room', 'move_rooms', 'check_rooms_in_hull', 'render_view', 'list_rooms', 'try_ship_in_room', 'delete_room_joint', 'measure'],
     page: `
 ## What to place
 Ask the user how people will come aboard and who flies, then place these and nothing more.
@@ -11782,7 +11782,7 @@ Do this each time a large form was moved, cut or added, not at the end.
 
 1. Rooms in the hull: the answer names each room with corners outside, and those too low.
 
-    fit_report {}
+    check_rooms_in_hull {}
 
 2. The way through: look at each entrance and along the bow, with the hull cut open.
 
@@ -11792,11 +11792,11 @@ No form may lie across an entrance, the cockpit's view, or the way into a bay. t
 
 3. The height of each sill over the planned feet of the gear: measure, with the two points.
 
-When a form and an anchor meet, one has to give. Show the user both, and let them choose: a ship they cannot board is worse than a curve that is a little off. Then move the anchor with its tool (move_rooms for a room; for a mark, remove_link, then mark it anew), so that the design holds what was decided.
+When a form and an anchor meet, one has to give. Show the user both, and let them choose: a ship they cannot board is worse than a curve that is a little off. Then move the anchor with its tool (move_rooms for a room; for a mark, delete_room_joint, then mark it anew), so that the design holds what was decided.
 `,
     checks: [
       'Every entrance, the bridge, the transporter room and each bay the user wants is in the design, at its real size.',
-      'After the last change of the hull, fit_report shows them inside it and nothing lies across a way in or the view ahead.',
+      'After the last change of the hull, check_rooms_in_hull shows them inside it and nothing lies across a way in or the view ahead.',
       "Each sill's height over the planned gear feet is known, and is under 6.56 ft where crew are to board on foot.",
     ],
     show: [
@@ -11812,7 +11812,7 @@ When a form and an anchor meet, one has to give. Show the user both, and let the
     does: 'Get the big forms of the hull right, each as a part of its own, before any detail.',
     route: 'native',
     routeWhy: "Drydock's hull tools build the shape in the design itself, where each change can be seen, measured and undone.",
-    tools: ['add_section_loft', 'add_part_of_type', 'render_view', 'set_live_symmetry', 'set_both_sides', 'copy_parts', 'duplicate_linked', 'name_part', 'fit_to_reference', 'set_design_properties'],
+    tools: ['add_section_loft', 'add_part_of_type', 'render_view', 'keep_symmetric', 'keep_on_both_sides', 'copy_parts_to_point', 'duplicate_linked', 'name_part', 'compare_with_reference', 'set_design_properties'],
     page: `
 ## Large to small
 A wrong form breaks the look of a ship; an outline a few inches off does not. So:
@@ -11853,13 +11853,13 @@ Red is a face's back. Mend any seen from outside before you copy the piece.
 ## Two sides alike
 Build one half, and have the other follow:
 
-    set_live_symmetry { "part": 1, "on": true }
+    keep_symmetric { "part": 1, "on": true }
 
-From then on every edit keeps both halves alike. For a pair of separate parts (two pods), set_both_sides gives one a twin that follows it:
+From then on every edit keeps both halves alike. For a pair of separate parts (two pods), keep_on_both_sides gives one a twin that follows it:
 
-    set_both_sides { "part": 2, "on": true }
+    keep_on_both_sides { "part": 2, "on": true }
 
-duplicate_linked makes a copy that changes with the first, copy_parts copies that do not. name_part names each form for you and the user; a script finds it with api.partsNamed.
+duplicate_linked makes a copy that changes with the first, copy_parts_to_point copies that do not. name_part names each form for you and the user; a script finds it with api.partsNamed.
 
 ## Judge it
 After each form, four views in one picture:
@@ -11868,7 +11868,7 @@ After each form, four views in one picture:
 
 With drawings, score the outline at the size agreed:
 
-    fit_to_reference { "from_planes": true }
+    compare_with_reference { "from_planes": true }
 
 - A thin even red edge is the drawing's soft edge. Thick red is hull missing; blue is hull too much.
 - Stop when a round no longer raises the scores.
@@ -11891,7 +11891,7 @@ Streamlining is set on the ship, not by its shape. Unstreamlined, it is destroye
     checks: [
       'Every loft has the same number of points in each section, and no side twists.',
       'Every big form is there, as its own named part, and the user has agreed to them in the top, side, front and angled views.',
-      'face_orientation shows no red on the outside, check lists no piece-inside-out, and shape_notes lists nothing about faces lit from behind.',
+      'face_orientation shows no red on the outside, check lists no piece-inside-out, and find_shape_faults lists nothing about faces lit from behind.',
       'Every join the answers name has been looked at, and one section where parts meet.',
       'measure gives the length, width and height that were agreed.',
       'The entrances and the bridge are still clear, and the origin is inside the hull.',
@@ -11909,7 +11909,7 @@ Streamlining is set on the ship, not by its shape. Unstreamlined, it is destroye
     does: 'Bring the big forms to their final shape with cuts, bevels and raised or sunk detail, without breaking what is right.',
     route: 'native',
     routeWhy: 'Each hull tool makes one kind of change, relights the faces round it, and refuses what would leave slivers or holes.',
-    tools: ['list_faces', 'sample_surface', 'push_pull', 'inset', 'loop_cut', 'slice_part', 'cut_part', 'list_cuts', 'set_cutter', 'bevel_edges', 'fillet_parts', 'subdivide_parts', 'conform_to_surface', 'make_window_from_part', 'bridge', 'extrude_edges', 'shell_part', 'add_plates', 'deform_part', 'array_part', 'join_parts', 'separate_parts', 'join_flat_faces', 'move_elements', 'slide_elements', 'knife_cut', 'decimate_parts', 'shape_notes', 'get_design_summary'],
+    tools: ['list_faces', 'measure_surface', 'push_pull', 'inset', 'loop_cut', 'slice_part', 'cut_part', 'list_cuts', 'change_or_remove_cut', 'bevel_edges', 'fillet_parts', 'subdivide_parts', 'conform_to_surface', 'make_canopy_window', 'bridge_openings', 'extrude_edges', 'shell_part', 'add_plates', 'deform_part', 'array_part', 'join_parts', 'separate_parts', 'join_flat_faces', 'move_elements', 'slide_elements', 'knife_cut', 'decimate_parts', 'find_shape_faults', 'get_design_summary'],
     page: `
 ## Name a face
 Shaping tools accept spatial selectors or face numbers:
@@ -11927,19 +11927,19 @@ Face numbers change whenever an edit adds, cuts or removes faces—never reuse o
 
 ## Hard-surface workflow
 Detail the hull skin directly instead of stacking separate lofts:
-1. Inspect exact surface points, normals and faces with sample_surface, or cut outlines into flat or curved faces with knife_cut ({ project: true } projects off-surface 3D points) or loop_cut.
+1. Inspect exact surface points, normals and faces with measure_surface, or cut outlines into flat or curved faces with knife_cut ({ project: true } projects off-surface 3D points) or loop_cut.
 2. Select new faces spatially with { box } or { seed, maxAngleDeg }.
 3. Frame and recess or raise panels with inset, push_pull and bevel_edges (or subdivide_parts with weighted creases).
 4. Drape flush cowls, fairings or armor shells onto a hull with conform_to_surface.
-5. Shape a Hull or Mesh canopy shell and convert it into a 3D Window with make_window_from_part.
-6. Inspect or edit recorded cuts on a form or body with list_cuts and set_cutter (shape: null removes a step).
+5. Shape a Hull or Mesh canopy shell and convert it into a 3D Window with make_canopy_window.
+6. Inspect or edit recorded cuts on a form or body with list_cuts and change_or_remove_cut (shape: null removes a step).
 
 ## Tools by change
-- Surface sampling: sample_surface.
+- Surface sampling: measure_surface.
 - Extrude or border faces: push_pull; inset then push_pull.
 - Split topology: loop_cut (quad ring), knife_cut (custom outline, project: true for 3D points), slice_part (plane trim or chine split).
-- Booleans and joins: cut_part (pocket, hole, subtract, intersect, union; union makes two parts one skin, and on a loft, form or body set_cutter takes it out again), fillet_parts (radius: "max" for largest fit), bridge (tube between openings).
-- Edges, shells and smoothing: bevel_edges, subdivide_parts (weighted creases), extrude_edges (lip/flange), shell_part (wall thickness), add_plates (raised plates/blocks), conform_to_surface, make_window_from_part.
+- Booleans and joins: cut_part (pocket, hole, subtract, intersect, union; union makes two parts one skin, and on a loft, form or body change_or_remove_cut takes it out again), fillet_parts (radius: "max" for largest fit), bridge_openings (tube between openings).
+- Edges, shells and smoothing: bevel_edges, subdivide_parts (weighted creases), extrude_edges (lip/flange), shell_part (wall thickness), add_plates (raised plates/blocks), conform_to_surface, make_canopy_window.
 - Turned shapes with a groove (nozzle, collar): a profile with the groove in it, revolved (add_part_of_type's shape "revolve", or api.revolve in a script).
 - Whole-part and element edits: deform_part (taper/twist/bend), array_part (line/radial), move_elements (with falloff for soft bulges), slide_elements (keeps flat sides flat), join_parts, separate_parts.
 
@@ -11955,12 +11955,12 @@ A refused edit changes nothing and says why (often the max width that fits); rea
 - Each triangle costs 171-243 bytes of the 120,000,000-byte ship limit (1,000 triangles ≈ 0.2%). Check get_design_summary after each round, and run decimate_parts before texturing to strip unneeded triangles while keeping hard edges.
 
 ## After each round
-    shape_notes {}
+    find_shape_faults {}
 
 Look at each join the answer names before you call the hull clean (hull-form). Fix lit-from-behind, inconsistent-winding, or collapsed faces at once. Slivers and T-junctions cause streaks or cracks—usually from cuts just missing an edge; move cuts onto edges. Inspect from four views and close up; undo rather than patching a bad cut.
 `,
     checks: [
-      'shape_notes lists nothing that the user has not seen and accepted.',
+      'find_shape_faults lists nothing that the user has not seen and accepted.',
       'The big forms still look right from the four views, and the scores against the drawings have not dropped.',
       'The triangle count is within the share agreed for the hull.',
     ],
@@ -11977,7 +11977,7 @@ Look at each join the answer names before you call the hull clean (hull-form). F
     does: 'Bring in a hull modeled in another program, right way round, at the right size, with nothing the game cannot draw.',
     route: 'blender',
     routeWhy: 'The user models in the program they know; Drydock reads the file, checks it, and does all that belongs to the game.',
-    tools: ['import_mesh', 'render_view', 'shape_notes', 'measure'],
+    tools: ['import_mesh', 'render_view', 'find_shape_faults', 'measure'],
     page: `
 Drydock has hull tools of its own (hull-form), and the ship is easier to keep right when it is made there. Take this way when the user has a model already or asks for it.
 
@@ -12015,7 +12015,7 @@ Into a new design first, so that it can be replaced as often as needed. Ask what
 Then the same without preview, and check it as if it had been made here:
 
     render_view { "display": "face_orientation" }
-    shape_notes {}
+    find_shape_faults {}
 
 Red on the outside is a piece turned inside out: turn it in the other program and import again, or import with "orient": "outward" for closed pieces. measure gives the size: compare it with the one agreed.
 
@@ -12023,7 +12023,7 @@ If the user goes on modeling, import again into a design with nothing else in it
 `,
     checks: [
       'The bow is along +y, up is +z, and the size is the one agreed.',
-      'face_orientation shows no red on the outside, and shape_notes lists nothing the user has not accepted.',
+      'face_orientation shows no red on the outside, and find_shape_faults lists nothing the user has not accepted.',
       'The user knows that the design in Drydock is the ship from now on, and the model file is not.',
     ],
     show: [
@@ -12038,7 +12038,7 @@ If the user goes on modeling, import again into a design with nothing else in it
     does: "Make gear that holds the ship at the right height, folds into the hull, and does not stand in anybody's way.",
     route: 'native',
     routeWhy: 'Drydock makes every state between landed and flying from the hinges and slides you name, and its checks look at both poses.',
-    tools: ['gear_defaults', 'gear_hinge', 'make_gear', 'gear_info', 'set_gear_motion', 'take_out_gear', 'put_back_gear', 'mirror_gear', 'set_part_state', 'render_view', 'check'],
+    tools: ['preview_gear', 'find_hinge_line', 'make_gear', 'gear_info', 'set_gear_motion', 'take_gear_apart', 'put_back_gear', 'mirror_gear', 'set_door_or_gear_state', 'render_view', 'check'],
     page: `
 ## What the game does with gear
 - A landed ship rests on the lowest point of its hull and its gear, and stays level. So the longest leg carries it, and every other leg must be as long, or it hangs in the air.
@@ -12055,8 +12055,8 @@ Make each thing that moves by itself a Mesh part of its own, in the place where 
 ## Say how it folds
 First what it would do, then the line of each hinge, from an edge or two corners of the part:
 
-    gear_defaults { "ids": [40, 41, 42] }
-    gear_hinge { "part": 40, "points": [[6, -10, 2], [6, -8, 2]] }
+    preview_gear { "ids": [40, 41, 42] }
+    find_hinge_line { "part": 40, "points": [[6, -10, 2], [6, -8, 2]] }
 
 Then make it. Time runs from 0, landed, to 1, flying:
 
@@ -12075,13 +12075,13 @@ Read gear_info after every change: the box round each piece, landed and flying, 
 ## Look at it on its way
 State 0 is landed and 10 is flying; put it back to 0 when you have looked.
 
-    set_part_state { "id": 50, "state": 5 }
+    set_door_or_gear_state { "id": 50, "state": 5 }
     render_view { "view": "front" }
 
 Look at a few steps, not only at the ends: the leg must clear its cover, and both must clear the hull.
 
 - To change the timing or a hinge: set_gear_motion. A piece that you name keeps what you leave out, except its moves, which are given whole.
-- To change a shape: take_out_gear with what "pieces" gives the pieces as parts; model on them, then put_back_gear. The hinges stay where they were. Finalize waits until all pieces are back.
+- To change a shape: take_gear_apart with what "pieces" gives the pieces as parts; model on them, then put_back_gear. The hinges stay where they were. Finalize waits until all pieces are back.
 - For the other side of the ship: mirror_gear. Used again after a change, it brings that side up to date.
 - Gear somebody else made has no record, only its states. gear_info says so. Ask before you change how it moves.
 - To save memory, give fewer steps with "between". The gear then moves in larger jumps.
@@ -12110,7 +12110,7 @@ Then look at the entrances again. Building one with add_entrance gives the heigh
     does: 'Settle that the shape is finished, because every later step is built on it.',
     route: 'native',
     routeWhy: 'Renders, notes and scores come from the open design.',
-    tools: ['render_view', 'shape_notes', 'fit_report', 'check', 'hull_volume', 'fit_to_reference', 'save_design'],
+    tools: ['render_view', 'find_shape_faults', 'check_rooms_in_hull', 'check', 'hull_volume', 'compare_with_reference', 'save_design'],
     page: `
 After this step, textures are laid on the faces, rooms are cut to the walls, and systems are sized to the volume. Each change of shape then costs all of that again. So look hard now.
 
@@ -12119,11 +12119,11 @@ After this step, textures are laid on the faces, rooms are cut to the walls, and
     render_view { "views": ["top", "left", "front", "back", "three-quarter"] }
     render_view { "display": "face_orientation" }
 
-Ask yourself of each view what looks invented, too thin, or flat where the reference is round. With drawings, fit_to_reference once more.
+Ask yourself of each view what looks invented, too thin, or flat where the reference is round. With drawings, compare_with_reference once more.
 
-2. The surface: shape_notes, for what is lit from behind, collapsed or cracked, and check, for closed pieces turned inside out (piece-inside-out, which has a repair). Neither can tell which way an open sheet should look: face_orientation shows that.
+2. The surface: find_shape_faults, for what is lit from behind, collapsed or cracked, and check, for closed pieces turned inside out (piece-inside-out, which has a repair). Neither can tell which way an open sheet should look: face_orientation shows that.
 
-3. The use: fit_report, for the bridge, the bays and the other rooms placed so far. Is there height for every floor that was planned? Are the entrances clear?
+3. The use: check_rooms_in_hull, for the bridge, the bays and the other rooms placed so far. Is there height for every floor that was planned? Are the entrances clear?
 
 4. The volume: hull_volume. Compare it with what the ship must carry (ship-roles, ship-systems). This is the last cheap moment to make the hull larger. If a drive or a hold will not fit, say so now.
 
@@ -12141,7 +12141,7 @@ Give the ship's own path in the second call. The app asks the user there whether
     checks: [
       'The user has said that the shape is finished.',
       "The shape is saved in a file of its own, and the last save was to the ship's own file.",
-      "shape_notes and the hull's part of check show nothing they have not accepted.",
+      "find_shape_faults and the hull's part of check show nothing they have not accepted.",
       'The volume is enough for what the ship must carry, or the user has chosen what to leave out.',
     ],
     show: [
@@ -12203,8 +12203,8 @@ Say the brief back as the list above. Later pages ask of it: is this material in
     summary: 'Put each material\'s base color on its faces as flat paint and judge the whole from the distance of the brief, before any texture is planned. It is the first look, not the finished surface.',
     does: "Give every face its material's base color as flat paint, so the user sees the whole thing in its colors early and can change them cheaply. This is the first of the layers, and what comes after it is what makes the materials look like themselves.",
     route: 'native',
-    routeWhy: "Paint is a face's own color, set with set_finish. No picture is involved.",
-    tools: ['set_finish', 'list_faces', 'apply_look', 'render_view'],
+    routeWhy: "Paint is a face's own color, set with paint_faces. No picture is involved.",
+    tools: ['paint_faces', 'list_faces', 'apply_look', 'render_view'],
     page: `
 ## Why first
 A flat color on a face needs no UVs, survives small shape edits, and is changed in one call. So the questions that are cheap to answer now are answered now: are the bases right, do neighbors differ enough, does the eye go where the brief says. Answer them before any picture exists.
@@ -12214,7 +12214,7 @@ It is not the surface. A thing left at this stage is all one smooth plastic, bec
 ## How
 Paint is a color with an alpha, each from 0 to 65535 (multiply 0 to 255 by 257). The alpha is how much the paint covers the face's texture: 65535 covers it wholly.
 
-    set_finish { "faces": [{ "part": 12, "faces": [0, 1, 4] }], "patch": { "paint": { "spec": 1, "a": 65535, "r": 30840, "g": 30840, "b": 30840, "pad": 0 } } }
+    paint_faces { "faces": [{ "part": 12, "faces": [0, 1, 4] }], "patch": { "paint": { "spec": 1, "a": 65535, "r": 30840, "g": 30840, "b": 30840, "pad": 0 } } }
 
 - list_faces { "part": 12 } gives the face numbers, with size and the way each looks. A whole part is { "part": 12 }.
 - Faces that already show a texture take apply_look { "faces": [{ "part": 12 }], "look": "flat colour" } first, so the paint shows plainly.
@@ -12246,7 +12246,7 @@ When a face gets a texture later, paint at full alpha would hide it. Then either
     does: 'Make the plan: for every material and feature of the brief, the carrier that shows it at its distance for the least cost. The plan is a short table the user sees before any UV is laid.',
     route: 'native',
     routeWhy: 'Every carrier is made with Drydock\'s own tools, and palette_report and memory_breakdown give the costs.',
-    tools: ['palette_report', 'memory_breakdown', 'draw_picture', 'pack_palette', 'atlas_textures', 'set_trim_sheet', 'add_mark', 'place_decal', 'add_panel_lines', 'add_screen', 'make_lens'],
+    tools: ['palette_report', 'memory_breakdown', 'draw_picture', 'pack_palette', 'atlas_textures', 'set_trim_sheet', 'add_lettering', 'place_decal', 'add_panel_lines', 'add_screen', 'make_ship_light'],
     page: `
 ## The budget
 A design has 15 texture slots, 120,000,000 bytes of memory and 14,000,000 bytes compressed, for everything in it. A picture costs its pixels times its depth: 1 byte a pixel stored indexed (256 colors, the default), an eighth of that at 1 bit (two colors), 4 bytes in full color. A picture is 1 to 2048 pixels a side, in any shape.
@@ -12263,11 +12263,11 @@ A slot is there to be used: a free one at the end is no gain. Spend it when it l
 - A repeating texture, in a slot of its own: for a material that covers much area and whose grain is too fine for a sheet. Many texels a foot for few bytes; draw_picture draws one from steps and puts it on faces (texture-picture). It cannot carry anything there is only one of.
 - A shared sheet: several small pictures laid once (signs, panels, patches) packed on one sheet in one slot. pack_palette { "dry_run": true } shows what a pack would do, and atlas_textures puts the looks of named textures on one new sheet.
 - A trim sheet (set_trim_sheet): strips one above the other, each a material, border or rail that runs on along its length, with its own grain, lines and pattern. Many materials in one slot, for few bytes, and changed later in one place. Right for rooms, frames, edges and anything built of long pieces.
-- Marks (add_mark): names, numbers and emblems on flat hull. They stay sharp close up at an eighth of a byte a pixel, and many share a slot. place_decal lays any picture over a face in the same way.
+- Marks (add_lettering): names, numbers and emblems on flat hull. They stay sharp close up at an eighth of a byte a pixel, and many share a slot. place_decal lays any picture over a face in the same way.
 - Panel lines (add_panel_lines): lines finer than a sheet can hold, as thin strips off the hull. All share one tiny picture in one slot, however many there are; they cost triangles.
 - Displays (add_screen): lit panels with words, several on one sheet.
 - A sheet painted for this one thing (texture-uvs, texture-picture): every face has its own texels. Right for what is unique: wear placed by its cause, variation over the whole thing, marks. It costs a slot and the most bytes, and its density is its pixels spread over all the faces, so fine grain does not fit on it.
-- Finish and glow (texture-finish): numbers on the faces. They cost nothing and add what no picture can: the answer to light. A lamp that follows the ship's light switch is a part (make_lens).
+- Finish and glow (texture-finish): numbers on the faces. They cost nothing and add what no picture can: the answer to light. A lamp that follows the ship's light switch is a part (make_ship_light).
 
 ## Choosing
 Go down the brief. A material that covers a lot, or has fine grain: a repeating texture, with paint tints and geometry for its joins. Long pieces and edges: a trim sheet. Many small pictures: a shared sheet. The one place the eye goes, and anything with a history: a painted sheet. Most things want two or three carriers together.
@@ -12293,7 +12293,7 @@ Write the plan as a table: material or feature, carrier, the slot it uses, pictu
     does: 'Lay the faces on their pictures so that every texture has the density its distance asks for, no pattern is stretched, and no seam or shared texel shows.',
     route: 'native',
     routeWhy: 'Drydock unwraps, marks seams, packs and measures density and stretch itself.',
-    tools: ['uv_islands', 'render_u_v', 'apply_texture', 'unwrap', 'seams_from_angle', 'mark_seams', 'pack_islands', 'set_detail', 'set_own_texels', 'map_to_strip', 'snap_to_strip', 'mirror_twin'],
+    tools: ['uv_islands', 'render_u_v', 'apply_texture', 'unwrap', 'seams_from_angle', 'mark_seams', 'pack_islands', 'set_texel_detail', 'set_own_texels', 'map_to_strip', 'snap_u_vs_to_strip', 'copy_to_other_side'],
     page: `
 ## The density
 Density is texels a foot (px per foot). The right density puts about one texel on one screen pixel at the nearest ordinary view from the brief. At 1080p:
@@ -12314,14 +12314,14 @@ puts a 256 px image at 128 px/ft. Repeat height follows image aspect ratio (exce
 lays faces along a strip across parts—give a whole wall one row of faces at a time.
 - Strip height maps across face height; beyond 25% difference it suggests a closer strip, or set "keep_proportions": true so round holes stay round.
 - A closed band jumps once; lay the hidden side last in its own call so the jump lands there.
-- Unwrap bent/odd shapes first, then fit islands with snap_to_strip.
+- Unwrap bent/odd shapes first, then fit islands with snap_u_vs_to_strip.
 
 ## A painted sheet
     unwrap { "faces": [{ "part": 12 }], "opts": { "method": "painting", "density": 58, "role": "kit" } }
 gives each face unique texels on a new sheet, returning its texture, slot, size and achieved density. "density": "auto" targets 50 ft for hulls and 5 ft for kit/props within remaining memory. Unseen faces get 1 texel. Whole-part unwrap skips flat-color, effect and decal/panel-line faces unless "include": "all" is set beside "part".
 - Put seams on sharp corners, material joins or hidden sides—not across smooth visible faces. seams_from_angle { "faces": [{ "part": 12 }], "deg": 40 } marks sharp edges; mark_seams marks chosen edges for the next unwrap.
-- Mirrored faces share texels by default, halving bytes—fine unless sides differ (text reverses, stains repeat; mirror_twin copies read right). Give unique texels before unwrap: set_own_texels { "faces": [{ "part": 12, "faces": [7] }], "own": true }.
-- set_detail { "faces": [{ "part": 12, "faces": [7] }], "weight": "high" } doubles density ("low" halves it).
+- Mirrored faces share texels by default, halving bytes—fine unless sides differ (text reverses, stains repeat; copy_to_other_side copies read right). Give unique texels before unwrap: set_own_texels { "faces": [{ "part": 12, "faces": [7] }], "own": true }.
+- set_texel_detail { "faces": [{ "part": 12, "faces": [7] }], "weight": "high" } doubles density ("low" halves it).
 - pack_islands { "target": [{ "part": 12 }], "opts": { "rotate": false } } repacks without rotating islands, keeping directional grain aligned.
 
 ## Up and down
@@ -12348,7 +12348,7 @@ On a picture, u runs left (0) to right (1) and v runs bottom (0) to top (1); scr
     does: 'Draw each sheet and each repeating texture of the plan, so that every material of the brief can be told from the others at the distance it is seen from.',
     route: 'native',
     routeWhy: 'Drydock paints a texture in layers: fills, masks by face and by the shape of the ship, and pictures it draws from a list of steps. The game gets the sheet the layers make. A picture painted in another program comes in as a layer too.',
-    tools: ['start_stack', 'add_layer', 'set_layer', 'list_faces', 'render_view', 'render_u_v', 'draw_picture', 'tool_help'],
+    tools: ['start_texture_layers', 'add_layer', 'set_layer', 'list_faces', 'render_view', 'render_u_v', 'draw_picture', 'tool_help'],
     page: `
 ## What a material is known by
 A flat color gives one of five things, so cloth, metal, wood and plastic all look like the same smooth plastic. Before you draw, write a line on each, for every material:
@@ -12363,7 +12363,7 @@ Two materials with the same five lines look like one: change a line until they d
 A sheet is painted in layers, largest shapes first, each on its own layer. Contrast falls with size: bases differ most, grain least. After each layer, look from the distance chosen in texture-uvs (render_view draws the layers with no commit). One that does not show from there comes off.
 
 1. Base. Start the layers, then one fill layer for each material, on its faces only:
-    start_stack { "texture": "tex-3" }
+    start_texture_layers { "texture": "tex-3" }
     add_layer { "texture": "tex-3", "layer": { "kind": "fill", "name": "base: cloth", "fill": { "rgba": [128, 128, 128, 255] }, "mask": { "faces": [{ "part": 12, "at": [[0, 0, 3], [2, 0, 3], [2, 1.5, 3], [0, 1.5, 3]] }] } } }
   A mask names a face by its corners in feet (list_faces { "part": 12, "numbers": [4, 5] } gives them). add_layer answers with the layer's id.
 2. Variation and joins. draw_picture draws from a list of steps: noise, lines, threads, shapes. With px_per_ft every length is in inches, so give it the sheet's density and the picture fits the thing. With texture it becomes a new layer:
@@ -12405,7 +12405,7 @@ The tile has no landmark (nothing there is only one of) and is quiet at the scal
     does: 'Make the things Drydock draws from a few settings. They stay editable: change the words, a height or a color later, and what shows them follows.',
     route: 'native',
     routeWhy: 'Strips, texts, displays, marks and panel lines are kept as settings, and Drydock draws them and places them on the faces.',
-    tools: ['set_trim_sheet', 'map_to_strip', 'sheet_info', 'add_layer', 'set_layer', 'add_mark', 'set_mark', 'place_decal', 'add_screen', 'set_screen_style', 'add_panel_lines', 'edit_panel_lines', 'design_colors'],
+    tools: ['set_trim_sheet', 'map_to_strip', 'list_sheets_and_marks', 'add_layer', 'set_layer', 'add_lettering', 'set_lettering', 'place_decal', 'add_screen', 'set_screen_style', 'add_panel_lines', 'edit_panel_lines', 'design_colors'],
     page: `
 ## A trim sheet
 One strip for each long material, border and rail of the plan, as high as the faces it will cover:
@@ -12417,13 +12417,13 @@ Then map_to_strip puts faces on each strip (texture-uvs).
 
 To change it, name every strip in order, each with only what changes. One left out is removed:
     set_trim_sheet { "texture": "tex-5", "strips": [{ "name": "tall", "heightFt": 5 }, { "name": "low" }] }
-Faces stay on their strips. sheet_info lists what a sheet has, for this and for everything below.
+Faces stay on their strips. list_sheets_and_marks lists what a sheet has, for this and for everything below.
 
 ## Lettering
 Take the words, the lettering and the color from the brief. "font" is "sans", "lcars" (narrow) or the user's font file.
 - On the hull, a mark. Try the place first:
-    add_mark { "text": "12", "at": [6, 20, 4], "height_ft": 1.5, "dry_run": true }
-  It answers whether the hull is flat and free there, the largest height that fits, and where else there is room. Send it again without dry_run to make it. "mirror": { "axis": "x" } puts one on the other side that reads right. "over_bends" is for a gently curved hull; set_mark changes the words later. For the name of the ship, its captain or its empire, take the game's own name decals, which it fills in.
+    add_lettering { "text": "12", "at": [6, 20, 4], "height_ft": 1.5, "dry_run": true }
+  It answers whether the hull is flat and free there, the largest height that fits, and where else there is room. Send it again without dry_run to make it. "mirror": { "axis": "x" } puts one on the other side that reads right. "over_bends" is for a gently curved hull; set_lettering changes the words later. For the name of the ship, its captain or its empire, take the game's own name decals, which it fills in.
 - On a sheet, a layer: add_layer with kind text, as texture-picture shows. The text is as large as fits its box.
 - On one face of a thing, as a label: put the picture there with place_decal { "texture": "tex-6", "faces": [{ "part": 12, "faces": [3] }] }. What is under it keeps its texture.
 
@@ -12438,13 +12438,13 @@ Ask what the display is for, who reads it and from where. The words come from th
 ## Panel lines
 Lines go where the references have them, or where plates would be joined: along the structure, few on calm areas. Give all lines that meet in one call, and the point where they meet to each of them:
     add_panel_lines { "points": [[[6, 0, 4], [6, 5, 4], [6, 10, 4]], [[6, 5, 4], [6, 5, 8]]], "mirror": { "axis": "x" }, "dry_run": true }
-Points lie on the hull, and the line runs over its bends between them. The width comes from the ship's length; look before you change it. edit_panel_lines moves points and removes lines by the numbers sheet_info gives, and changes the look of all of them.
+Points lie on the hull, and the line runs over its bends between them. The width comes from the ship's length; look before you change it. edit_panel_lines moves points and removes lines by the numbers list_sheets_and_marks gives, and changes the look of all of them.
 
 ## Colors that change together
 design_colors { "set": { "base": [128, 128, 128] } } names a color. Give { "name": "base" } in place of rgba in fills, strips and texts, and a later design_colors with "repaint": true changes them all, with the faces painted in it. Ask before you repaint.
 `,
     checks: [
-      'Every strip has a height that suits its faces and a grain of its own, and sheet_info shows what the plan says.',
+      'Every strip has a height that suits its faces and a grain of its own, and list_sheets_and_marks shows what the plan says.',
       'A render shows no jump along a wall, every word reads the right way round on both sides, and no display has filler where the user expected words.',
       'Fonts, words and the style of displays are the user\'s or their references\'.',
     ],
@@ -12458,7 +12458,7 @@ design_colors { "set": { "base": [128, 128, 128] } } names a color. Give { "name
     does: 'Draw in run_script what draw_picture cannot: work that repeats over many textures, pictures that depend on the design, and pixels that follow a rule of your own.',
     route: 'native',
     routeWhy: 'A script works out or asks for the pixels, and a layer or a new texture takes the PNG as it is. No file and no other program is needed.',
-    tools: ['run_script', 'draw_picture', 'set_layer', 'resize_stack', 'start_stack', 'uv_islands'],
+    tools: ['run_script', 'draw_picture', 'set_layer', 'resize_texture_layers', 'start_texture_layers', 'uv_islands'],
     page: `
 ## When a script is right
 draw_picture (texture-picture) draws most pictures from its steps and needs no script. Write a script when:
@@ -12475,7 +12475,7 @@ If none of these holds, use draw_picture. It is shorter, and it shows the pictur
 A PNG goes on a layer with api.addLayer(texture, { kind: 'image', name, png, mask }), into a layer again with api.setLayerImage(texture, layer, png), or onto faces as a new repeating texture with api.applyTexture(faces, { png, name, repeats: true }, { size, projection: 'repeat' }).
 
 ## A rule of your own
-This script makes patches where two noises are both high, as alpha over one color, and puts them on a new layer of tex-3 that shows low on the walls only. The layers are 512 x 512 here; start_stack told their size.
+This script makes patches where two noises are both high, as alpha over one color, and puts them on a new layer of tex-3 that shows low on the walls only. The layers are 512 x 512 here; start_texture_layers told their size.
 
     const w = 512, h = 512, a = api.tileNoise(w, h, 5, { seed: 3 }), b = api.tileNoise(w, h, 40, { seed: 4, octaves: 2 });
     const px = new Uint8Array(w * h * 4);
@@ -12487,7 +12487,7 @@ This script makes patches where two noises are both high, as alpha over one colo
     api.addLayer('tex-3', { kind: 'image', name: 'settled', png: api.pixelsPng(w, h, px), mask: { rules: [{ kind: 'height', to: 1, over: 'floor' }] } });
     return 'drawn';
 
-run_script takes { "code": "...", "description": "settled dust, low on the walls" }. Layers are numbered as they are made: start_stack leaves layer-1 and layer-2, so the first one added is layer-3.
+run_script takes { "code": "...", "description": "settled dust, low on the walls" }. Layers are numbered as they are made: start_texture_layers leaves layer-1 and layer-2, so the first one added is layer-3.
 
 ## The same work many times
     for (const t of ['tex-3', 'tex-4', 'tex-5']) {
@@ -12497,7 +12497,7 @@ run_script takes { "code": "...", "description": "settled dust, low on the walls
 Blend and opacity are set afterwards, with set_layer or api.setLayer(texture, layer, { blend: 'overlay', opacity: 0.3 }).
 
 ## It has to fit
-- On a layer, a picture must be the layers' size, unless fit is given: 'resample' stretches it, 'middle' keeps its pixels, centered. Stretch only soft variation: anything with an edge in it blurs. resize_stack { "texture": "tex-3", "size": [512, 512] } changes the layers' size.
+- On a layer, a picture must be the layers' size, unless fit is given: 'resample' stretches it, 'middle' keeps its pixels, centered. Stretch only soft variation: anything with an edge in it blurs. resize_texture_layers { "texture": "tex-3", "size": [512, 512] } changes the layers' size.
 - Lengths are true only when pxPerFt is the density the faces really have (uv_islands gives it, texture-uvs).
 - A new repeating texture is at its true size when size is its width in pixels over its px per foot, and projection is 'repeat'. Faces that keep older UVs show it at whatever size those give.
 - On a picture v runs up, and a script's rows run down: row 0 is the top.
@@ -12522,8 +12522,8 @@ Blend and opacity are set afterwards, with set_layer or api.setLayer(texture, la
     summary: "What the game's light does with a face: shine and reflectivity, self-illumination, glow, opacity and cut-outs, and why a room changes all of it. What a picture must never hold: shade, shadows, highlights.",
     does: 'Set how each material answers light, face by face, and keep out of the pictures everything the light does by itself.',
     route: 'native',
-    routeWhy: 'Finish is numbers on faces and corners, set with set_finish and set_corner_glow, and render_view lights the result as the game does.',
-    tools: ['set_finish', 'set_corner_glow', 'apply_look', 'tie_to_system', 'make_lens', 'render_view', 'list_parts'],
+    routeWhy: 'Finish is numbers on faces and corners, set with paint_faces and set_corner_glow, and render_view lights the result as the game does.',
+    tools: ['paint_faces', 'set_corner_glow', 'apply_look', 'set_system_effect', 'make_ship_light', 'render_view', 'list_parts'],
     page: `
 ## What the light does
 For every face the game adds up three things, caps the sum at full light, and multiplies the picture by it:
@@ -12538,7 +12538,7 @@ Three things follow.
 ## Shine
 Two numbers make the highlight. shine is how tight it is: under 1 there is none, 4 to 10 is a broad sheen, 30 to 100 a small hard glint. reflectivity is how strong it is, from 0 to 1.
 
-    set_finish { "faces": [{ "part": 12, "faces": [0, 1] }], "patch": { "shine": 40, "reflectivity": 0.7 } }
+    paint_faces { "faces": [{ "part": 12, "faces": [0, 1] }], "patch": { "shine": 40, "reflectivity": 0.7 } }
 
 Sort the materials of the brief into three kinds first: rough (no highlight), between (broad and weak) and polished (tight and strong). Rubbed places are more polished.
 - A highlight needs a sun or a lamp. Outside there is one. In a room there is none, unless the room is marked sunlit: in a closed room shine does nothing at all, and the materials differ by their pictures alone.
@@ -12549,11 +12549,11 @@ Sort the materials of the brief into three kinds first: rough (no highlight), be
 - selfIllumination, 0 to 1, lifts the face's light toward full whatever falls on it: at 1 it shows its picture at full brightness everywhere, in shadow too. Use it for what gives light and, at 0.4 to 1, for ceilings and undersides in rooms. At 1 a face has no shading left, so it is wrong for an ordinary material.
 - Glow is a color added at the corners of faces, after the light: set_corner_glow { "faces": [{ "part": 12, "faces": [3] }], "glow": [255, 140, 40] }. It fades between corners, so it can make a pool of colored light on a wall. It shows little on dark texels and in a bright room.
 - A display (add_screen) has 1 already.
-- make_lens { "parts": [40], "kind": "light", "color": [255, 240, 210] } makes a lamp that goes on and off with the ship's light switch. The game shows all light lenses of a ship in one color, all beacons in one and all strobes in one; only nav lenses keep their own. If others have another color, ask the user which holds.
-- apply_look gives faces a ready set: "lamp", "light strip", "glass", "animated sign", "flat colour". tie_to_system { "faces": [{ "part": 12, "faces": [3] }], "system": "maneuver" } makes faces show a ship system's effect, so a strip glows only while the drive runs.
+- make_ship_light { "parts": [40], "kind": "light", "color": [255, 240, 210] } makes a lamp that goes on and off with the ship's light switch. The game shows all light lenses of a ship in one color, all beacons in one and all strobes in one; only nav lenses keep their own. If others have another color, ask the user which holds.
+- apply_look gives faces a ready set: "lamp", "light strip", "glass", "animated sign", "flat colour". set_system_effect { "faces": [{ "part": 12, "faces": [3] }], "system": "maneuver" } makes faces show a ship system's effect, so a strip glows only while the drive runs.
 
 ## Glass and cut-outs
-- opacity under 1 makes a face see-through and puts it among the blended faces: "opacity": 0.3 in a set_finish patch. Panes one behind another may be drawn in the wrong order, so keep glass one layer deep. Marks have 0.99, as their soft edges blend only under 1.
+- opacity under 1 makes a face see-through and puts it among the blended faces: "opacity": 0.3 in a paint_faces patch. Panes one behind another may be drawn in the wrong order, so keep glass one layer deep. Marks have 0.99, as their soft edges blend only under 1.
 - A texel whose alpha is 0 is cut out of the face, which is how a grille or a mesh is made from one flat face. On an opaque face a half-clear texel is drawn solid, so the edges of cut-outs are hard.
 
 ## In a room
@@ -12578,7 +12578,7 @@ render_view with "look": "preview" shows the ship under three suns with its room
     does: 'Look at the surface the way a player will, find what is wrong by what is seen, mend it at its cause, and stop when the brief is met.',
     route: 'native',
     routeWhy: 'render_view draws the design with the game\'s light and its layers as they are, and the measuring tools name the cause.',
-    tools: ['render_view', 'render_u_v', 'render_texture', 'uv_islands', 'add_mark', 'palette_report', 'memory_breakdown', 'commit_texture', 'commit_textures', 'save_design'],
+    tools: ['render_view', 'render_u_v', 'render_texture', 'uv_islands', 'add_lettering', 'palette_report', 'memory_breakdown', 'commit_texture', 'commit_all_textures', 'save_design'],
     page: `
 ## What to render
 A render through a camera at the brief's distance shows what a player sees. Put the eye that many feet from the thing, at the height of a head (about 5.5 feet over the floor), and look at its middle:
@@ -12601,8 +12601,8 @@ render_view shows the layers without a commit.
 - A line in steps, or broken. It is under 2 texels wide. Make it wider, or a panel line (texture-sheets).
 - A dark spot where panel lines meet. They were given apart, with two looks. Give them in one call, sharing the point where they meet.
 - Letters unreadable. Under 10 texels high, or over a seam. Make them larger, or a mark.
-- A mark refused. add_mark with "dry_run": true says what is in the way, the height that fits and where there is room.
-- Letters backwards, or one stain in two places. Mirror images share texels. Give the faces their own and unwrap again; copy a part with mirror_twin (texture-uvs).
+- A mark refused. add_lettering with "dry_run": true says what is in the way, the height that fits and where there is room.
+- Letters backwards, or one stain in two places. Mirror images share texels. Give the faces their own and unwrap again; copy a part with copy_to_other_side (texture-uvs).
 - Round holes gone oval. A strip over faces of another height. Map again with keep_proportions, or on a nearer strip.
 - A jump in a strip. The parts share no edge there, or the way round closes there. Lay the hidden side last.
 - The repeats can be counted. The tile has a landmark, or too much contrast. Take it out, and vary the faces by paint (texture-picture).
@@ -12621,7 +12621,7 @@ Mend the cause, then render the same view again.
 - Everything in the brief can be pointed at in a render, and nothing is there that the brief does not have.
 - None of the faults above is seen in the set of renders.
 - The last layer you added made a difference at the brief's distance. If not, take it off.
-Then draw the sheets and save: commit_textures { } draws every sheet that is out of date, and save_design writes the design and its layers. Read the notes of both: they say which colors a sheet could not hold. Show the user the renders and the figures of memory_breakdown. The last word is theirs, and after that the game's (test-in-game).
+Then draw the sheets and save: commit_all_textures { } draws every sheet that is out of date, and save_design writes the design and its layers. Read the notes of both: they say which colors a sheet could not hold. Show the user the renders and the figures of memory_breakdown. The last word is theirs, and after that the game's (test-in-game).
 `,
     checks: [
       'The set of renders was made and looked at: the brief\'s distance from two sides, half and four times that distance, and both lights.',
@@ -12639,7 +12639,7 @@ Then draw the sheets and save: commit_textures { } draws every sheet that is out
     does: 'Make the spaces people walk in, each a room that Drydock keeps track of, with the hidden parts the game needs.',
     route: 'native',
     routeWhy: 'The room tools make a room with its walkable space, walls, light and barriers, keep them right as the room changes, and name the mend for each problem.',
-    tools: ['propose_room', 'add_room', 'fit_walked_space', 'edit_room', 'resize_room', 'move_rooms', 'set_room', 'pull_room', 'room_to_body', 'duplicate_rooms', 'array_rooms', 'adopt_room', 'list_rooms', 'mend_room', 'room_cost'],
+    tools: ['preview_room', 'add_room', 'fit_walked_space', 'set_room_shape', 'resize_room', 'move_rooms', 'set_room', 'pull_room_wall', 'convert_room_to_shape', 'duplicate_rooms', 'array_rooms', 'take_over_room', 'list_rooms', 'fix_room', 'room_cost'],
     page: `
 ## What a room is to the game
 - People walk inside an unseen walkable space—visible floors and walls hold nobody. Drydock creates and updates that space with the room.
@@ -12665,7 +12665,7 @@ shape can be "round" or "dome"; outline corners are [x, y] about at (optional 3r
 
 Inside a hull—inspect from ~3 ft above the floor first:
 
-    propose_room { "at": [0, 20, 7] }
+    preview_room { "at": [0, 20, 7] }
     add_room { "name": "Room A", "walls": "none", "light": "Dim", "inside": [0, 20, 7] }
 
 With "line": true, Drydock copies the hull's inner faces as room-lit walls.
@@ -12675,7 +12675,7 @@ From already-modeled parts—name them, then test-fit the walkable space:
     add_room { "name": "Room A", "walls": "none", "light": "Dim", "parts": [40, 41] }
     fit_walked_space { "room": "Room A", "try": true }
 
-Run without try to apply, or use edit_room with an outline and height if fit is poor. For a "found" room made outside Drydock, ask before calling adopt_room.
+Run without try to apply, or use set_room_shape with an outline and height if fit is poor. For a "found" room made outside Drydock, ask before calling take_over_room.
 
 ## Change a room
 Always use room tools (not transform_parts) so walkable space, doors and contents move together; hand-edited parts stay untouched:
@@ -12683,17 +12683,17 @@ Always use room tools (not transform_parts) so walkable space, doors and content
     resize_room { "room": "Room A", "side": "front", "by": 2 }
     move_rooms { "rooms": ["Room A"], "by": [0, 4, 0], "try": true }
 
-edit_room changes outline, height or scale; set_room changes name, walls, light, gravity, note and crew access. pull_room pulls walls into bays/hallways, floor edges into slopes, or widens openings—run with try first and report what it makes:
+set_room_shape changes outline, height or scale; set_room changes name, walls, light, gravity, note and crew access. pull_room_wall pulls walls into bays/hallways, floor edges into slopes, or widens openings—run with try first and report what it makes:
 
-    pull_room { "room": "Room A", "of": "p1.1", "stretch": [-4, 4], "out": 20, "try": true }
+    pull_room_wall { "room": "Room A", "of": "p1.1", "stretch": [-4, 4], "out": 20, "try": true }
 
-duplicate_rooms and array_rooms copy rooms with contents (linked copies stay synchronized). room_to_body converts a room for hull tools (ask first: hallways lose path bending). Gravity defaults straight down; weightless rooms need ladders (interior-decks), and space gravity requires a suitable life support module (ship-systems).
+duplicate_rooms and array_rooms copy rooms with contents (linked copies stay synchronized). convert_room_to_shape converts a room for hull tools (ask first: hallways lose path bending). Gravity defaults straight down; weightless rooms need ladders (interior-decks), and space gravity requires a suitable life support module (ship-systems).
 
 ## Read what is wrong, then mend it
 list_rooms puts rooms with problems first; for one room it names the mend call or explain_problem key:
 
     list_rooms { "room": "Room A" }
-    mend_room { "room": "Room A", "how": "refit" }
+    fix_room { "room": "Room A", "how": "refit" }
 
 - refit: rebuild missing/bad walkable space from the room.
 - fit_room: fit the room to a good walkable space.
@@ -12723,7 +12723,7 @@ replace_theirs and replace_walked discard external geometry—ask the user first
     does: "Set the ship's floors at heights that fit, and give people a way between them that works when a lift does not.",
     route: 'native',
     routeWhy: "The game knows floors by their heights alone, and add_steps and add_lift make each way with the holes, doors and paths it needs.",
-    tools: ['list_rooms', 'move_rooms', 'add_steps', 'add_lift', 'set_lift', 'set_room', 'explain_route', 'render_view'],
+    tools: ['list_rooms', 'move_rooms', 'add_steps', 'add_lift', 'set_lift', 'set_room', 'check_crew_route', 'render_view'],
     page: `
 ## Floors
 A floor is a height that rooms share. list_rooms gives the height of each room's floor.
@@ -12764,7 +12764,7 @@ Crew cannot move up or down in a weightless room, except on a ladder. In a weigh
 ## Prove it
 Crew walk on paths, which the crew step lays (interior-crew). Once they are laid, walk each floor to the next:
 
-    explain_route { "from": { "room": "Room A" }, "to": { "room": "Room B" } }
+    check_crew_route { "from": { "room": "Room A" }, "to": { "room": "Room B" } }
 
 The answer says whether crew get there on foot or by which lift, and where the way breaks if they do not. list_rooms names each lift that crew depend on, with how many berths and stations need it.
 `,
@@ -12787,7 +12787,7 @@ The answer says whether crew get there on foot or by which lift, and where the w
     does: 'Make every way through the ship and into it work, for players and crew.',
     route: 'native',
     routeWhy: 'join_rooms and add_entrance make a door with its switches, doorway and path in one step and cut the walls, and check tests each as the game does.',
-    tools: ['join_rooms', 'add_corridor', 'set_link', 'close_gap', 'add_entrance', 'place_prop', 'set_part_settings', 'set_part_state', 'check', 'list_rooms'],
+    tools: ['join_rooms', 'add_corridor', 'set_room_joint', 'rejoin_rooms', 'add_entrance', 'place_prop', 'set_part_settings', 'set_door_or_gear_state', 'check', 'list_rooms'],
     page: `
 ## Join two rooms
 Two rooms that touch let nobody through until they are joined. join_rooms cuts the walls and adds what the game needs: the doorway, the crew path and a switch on each side.
@@ -12795,7 +12795,7 @@ Two rooms that touch let nobody through until they are joined. join_rooms cuts t
     join_rooms { "from": "Room A", "to": "Room B", "by": "door" }
     join_rooms { "from": "Room A", "to": "Room C", "by": "corridor" }
 
-- by is "door", "opening", "window" or "corridor". to may be "outside". No tool puts in a door that was not asked for: a corridor opens into its rooms, and set_link with door true or false puts a door into an opening or takes it out. So ask the user where they want doors.
+- by is "door", "opening", "window" or "corridor". to may be "outside". No tool puts in a door that was not asked for: a corridor opens into its rooms, and set_room_joint with door true or false puts a door into an opening or takes it out. So ask the user where they want doors.
 - To the outside, outer gives the shape the opening has at the hull. The shaft between the two is made again when the hull is reshaped.
 - It goes in the middle of the wall they share, unless at says where, on the floor in that wall.
 - Left alone, a door inside is 38 by 80 in and one to the outside 40 by 80 in: sizes proven in play. Keep passages at least 42 in wide. People catch on less.
@@ -12805,7 +12805,7 @@ Two rooms that touch let nobody through until they are joined. join_rooms cuts t
 
 A door the user keeps in their prop library is placed whole with place_prop; list_rooms then tells whether both rooms have it.
 
-Joints have keys. list_rooms with a room lists them with their place and size; set_link moves or resizes one. When a room moves, corridors stretch, and a joint that cannot follow is kept as a gap with its reason. close_gap joins it again, and "another_way": true lays a blocked corridor round what is in its way.
+Joints have keys. list_rooms with a room lists them with their place and size; set_room_joint moves or resizes one. When a room moves, corridors stretch, and a joint that cannot follow is kept as a gap with its reason. rejoin_rooms joins it again, and "another_way": true lays a blocked corridor round what is in its way.
 
 ## How a door behaves
 - An Automatic door opens when somebody comes within about 6.5 ft of one of its switches, and people can work a switch from less than about 10 ft. So the switches decide it, not the leaf. They belong on the door itself.
@@ -12837,7 +12837,7 @@ A bay for smaller ships is an entrance too, with more to it: interior-bays.
 ## Look at both states
 Set a door to 10 (Open), look, and set it back to 0 (Closed):
 
-    set_part_state { "id": 12, "state": 10 }
+    set_door_or_gear_state { "id": 12, "state": 10 }
 
 The leaf must not swing or slide through a wall, a station or another door. check tests this, and also whether crew can work the switches.
 `,
@@ -12860,7 +12860,7 @@ The leaf must not swing or slide through a wall, a station or another door. chec
     does: 'Make the places where ships and vehicles come aboard, and give people a room from which to open each store.',
     route: 'native',
     routeWhy: 'add_entrance makes a hangar door that opens from the cockpit, try_ship_in_room tests a craft against the room, and set_room opens a store.',
-    tools: ['add_entrance', 'try_ship_in_room', 'add_use', 'set_room'],
+    tools: ['add_entrance', 'try_ship_in_room', 'add_station_or_berth', 'set_room'],
     page: `
 ## How a ship comes aboard
 The game follows one point of the arriving ship, its pivot. The ship is aboard when that point goes from outside the hull to a place inside it with nothing solid on the line between. It then stands on its own gear on the floor of the room it is in, and is carried along.
@@ -12898,7 +12898,7 @@ Tell the user how it is flown: the pilot presses Door Remote before flying in. I
 
 One call makes all three. type names the kind of spot; leave it out, and the refusal lists the kinds.
 
-    add_use { "room": "Bay", "kind": "launcher", "at": [0, 10, 1], "facing_deg": 90 }
+    add_station_or_berth { "room": "Bay", "kind": "launcher", "at": [0, 10, 1], "facing_deg": 90 }
 
 facing_deg is 0 along the ship's +x and 90 along +y, the bow.
 
@@ -12930,8 +12930,8 @@ Volume alone does not let anybody reach the hold. A person opens it while standi
     summary: "Put furniture and fittings where they belong: the user's own props first, then models; stand, line up and repeat them, make them solid where people should be stopped, and save a room to use it again.",
     does: 'Furnish the rooms the user wants furnished, with things that stand right, stop people where they should, and are paid for once in work, not once for each room.',
     route: 'native',
-    routeWhy: 'Props, saved rooms and the arranging tools place and repeat things without a matrix, and set_solid makes the barrier a thing needs.',
-    tools: ['list_props', 'place_prop', 'import_mesh', 'add_part_of_type', 'place_on', 'arrange_contents', 'set_solid', 'room_cost', 'save_room', 'place_room', 'reload_library', 'list_things'],
+    routeWhy: 'Props, saved rooms and the arranging tools place and repeat things without a matrix, and set_collision makes the barrier a thing needs.',
+    tools: ['list_props', 'place_prop', 'import_mesh', 'add_part_of_type', 'place_on', 'arrange_in_room', 'set_collision', 'room_cost', 'save_room_to_library', 'place_saved_room', 'reload_library', 'list_assemblies'],
     page: `
 ## Before anything goes in
 - Read the room's note (list_rooms with the room) and what the user said of it. A name is not an order: a room called a store may be meant empty. Ask.
@@ -12962,18 +12962,18 @@ place_on puts things on a room's floor, ceiling or wall, or on the face of anoth
 
     place_on { "ids": [51], "on": { "room": "Room A", "side": "floor" } }
     place_on { "ids": [52], "on": { "room": "Room A", "side": "p1.3" } }
-    arrange_contents { "parts": [51], "how": "row", "count": 4, "step": [3, 0, 0] }
+    arrange_in_room { "parts": [51], "how": "row", "count": 4, "step": [3, 0, 0] }
 
 - how is "row", "ring", "mirror", "align" or "space". What belongs to a thing comes along: its prop, or a station with its desk and seat.
 - For a row, count includes the first one. step is in the room's own axes: x across, y forward. For a turned room, list_rooms says where they point.
-- list_things lists what counts as one thing.
+- list_assemblies lists what counts as one thing.
 
 Leave people their way: 42 in of clear floor where they pass, and the floor in front of each door free.
 
 ## Say what stops people
 To the game a Mesh is a picture: people walk through it. Decide it for each kind of thing.
 
-    set_solid { "parts": [51, 52], "how": "block" }
+    set_collision { "parts": [51, 52], "how": "block" }
 
 - "block": one unseen box. For a table, a crate, a bed.
 - "shape": a few flat pieces along the shape. For an arch, or anything people pass under or round.
@@ -12989,12 +12989,12 @@ A cabin or a corridor that comes back many times is made once. The library is a 
 1. In the ship: save_design.
 2. open_design the library, then take the room from the ship's file:
 
-    save_room { "rooms": ["Room A"], "name": "Cabin", "from": "Ship.SoH" }
+    save_room_to_library { "rooms": ["Room A"], "name": "Cabin", "from": "Ship.SoH" }
 
 3. save_design the library, and open_design the ship again.
 4. Place it. at is the middle of its floor. Each copy gets a name of its own, and "mirror": true swaps left and right.
 
-    place_room { "prop": "Cabin", "at": [0, 40, 4], "turn_deg": 180 }
+    place_saved_room { "prop": "Cabin", "at": [0, 40, 4], "turn_deg": 180 }
 
 Doors to rooms not saved with it are gaps in the copy; join each (interior-access). A copy saves work, not memory: every copy costs all of its triangles.
 
@@ -13019,8 +13019,8 @@ After each room, room_cost says its share of the ship's memory, its triangles an
     summary: 'Give the crew their places: stations at desks and seats of your own, berths as starting points, a transporter with its pads; then lay the crew paths and prove that everyone gets to work.',
     does: 'Put in the places people work from, so that the ship can be flown and commanded, and make sure the crew reach them.',
     route: 'native',
-    routeWhy: 'add_use makes a station or a berth with what it needs, generate_walk_paths lays the paths, and crew_roles and explain_route say who gets where and why not.',
-    tools: ['add_use', 'attach_use', 'set_operator_place', 'crew_spots', 'crew_roles', 'generate_walk_paths', 'explain_route', 'walk_crew', 'set_station_pads', 'dim_room_fixes'],
+    routeWhy: 'add_station_or_berth makes a station or a berth with what it needs, generate_walk_paths lays the paths, and list_crew_roles and check_crew_route say who gets where and why not.',
+    tools: ['add_station_or_berth', 'attach_to_object', 'set_operator_place', 'list_crew_spots', 'list_crew_roles', 'generate_walk_paths', 'check_crew_route', 'walk_crew', 'set_station_pads', 'fix_dim_room'],
     page: `
 ## What the game's places are
 A station, a berth and a post are markers. They say where somebody works, starts or stands guard.
@@ -13036,21 +13036,21 @@ Ask what the ship should do with nobody but the user aboard, then give it the st
 - Whoever flies by hand needs a clear view straight ahead.
 - Somebody besides the pilot should see the time to arrival: a command station does it, or a Mission Status screen.
 
-crew_roles names the station that a missing job needs.
+list_crew_roles names the station that a missing job needs.
 
 ## Put one in
 Model the desk and seat first (interior-contents), then the station on it:
 
-    add_use { "room": "Room A", "kind": "station", "type": "StationHelm", "at": [0, 44, 7], "facing_deg": 270, "attach_to": 61 }
+    add_station_or_berth { "room": "Room A", "kind": "station", "type": "StationHelm", "at": [0, 44, 7], "facing_deg": 270, "attach_to": 61 }
 
 - at is the middle of the screen, and facing_deg the way the screen looks, toward its operator: 270 is toward the stern, so the operator looks forward. 0 is the ship's +x, 90 its +y.
-- attach_to makes it move with the desk. attach_use does this later.
-- crew_spots gives the operator's place. A sitting body has its hips 20 in over the floor; put the seat there, or it floats. set_operator_place moves or turns the operator.
+- attach_to makes it move with the desk. attach_to_object does this later.
+- list_crew_spots gives the operator's place. A sitting body has its hips 20 in over the floor; put the seat there, or it floats. set_operator_place moves or turns the operator.
 - A station's module (a drive, a weapon, sensors) comes in ship-systems.
 
 Berths: one for each crew member.
 
-    add_use { "room": "Room B", "kind": "berth", "type": "BerthCrew", "at": [6, 10, 0] }
+    add_station_or_berth { "room": "Room B", "kind": "berth", "type": "BerthCrew", "at": [6, 10, 0] }
 
 Several berths can stand in a small space. A berth can also go on a station: "on_station": 70 in place of at. That crew member sits down at once and never walks to work. It is a fair choice for a small ship, but tell the user the price: crew with no paths cannot close a jammed door, go to the sick bay or face an intruder. So lay the paths all the same.
 
@@ -13072,25 +13072,25 @@ Players walk anywhere. Crew take the straight line when nothing is in the way, a
 - set_room with "crew": false keeps paths out of a room.
 - Then test the walks that matter, by part or by room:
 
-    explain_route { "from": { "part": 80 }, "to": { "part": 70 } }
+    check_crew_route { "from": { "part": 80 }, "to": { "part": 70 } }
 
 The answer says where a walk breaks. Usual causes: no door or steps between two rooms, a solid thing across the only way, a lift that is for players, or two sets of paths that do not meet.
 
 Last, walk_crew runs the whole crew and says who reached a station and what stopped the others.
 
 ## Light on the crew
-People take the light of the walkable space they are in. In a Dim room, dim_room_fixes can light each seat and says what it adds (interior-light).
+People take the light of the walkable space they are in. In a Dim room, fix_dim_room can light each seat and says what it adds (interior-light).
 
 Then ask the user to walk it: Play in Drydock (F5) for doors, heights and sight lines, and the game's own Preview People for the crew.
 `,
     checks: [
-      'crew_roles says the ship does what the user asked for: flies itself, has an officer, or neither.',
+      'list_crew_roles says the ship does what the user asked for: flies itself, has an officer, or neither.',
       'check shows no station-unreachable, berth-unreachable or no-mission-status problem, and nothing on a badly placed operator.',
       'Every station has a desk and a seat, unless the user wants it bare.',
-      'explain_route gets from each berth to its station, and from each entrance and the transporter to the bridge.',
+      'check_crew_route gets from each berth to its station, and from each entrance and the transporter to the bridge.',
     ],
     show: [
-      'Who crews what (crew_roles), and which stations nobody will crew.',
+      'Who crews what (list_crew_roles), and which stations nobody will crew.',
       "The view from each command station and the helm: render_view with a camera at the operator's eyes.",
     ],
     source: [],
@@ -13101,8 +13101,8 @@ Then ask the user to walk it: Play in Drydock (F5) for doors, heights and sight 
     summary: 'The game gives a room one even light and no lamps. Make lamps of bright faces, bake their light into the room, then set it to Dim and keep windows and seats readable. Do it when the room is furnished.',
     does: 'Give each room light that has a place and a source, with nothing important left black.',
     route: 'native',
-    routeWhy: "bake_room_light works out what lamp faces give and writes it into the room's corners, and dim_room_fixes offers what a Dim room needs.",
-    tools: ['set_room', 'set_finish', 'list_faces', 'list_rooms', 'bake_room_light', 'clear_baked_light', 'dim_room_fixes', 'subdivide_parts', 'render_view'],
+    routeWhy: "bake_room_light works out what lamp faces give and writes it into the room's corners, and fix_dim_room offers what a Dim room needs.",
+    tools: ['set_room', 'paint_faces', 'list_faces', 'list_rooms', 'bake_room_light', 'clear_baked_light', 'fix_dim_room', 'subdivide_parts', 'render_view'],
     page: `
 ## What the game does
 - A room is Bright, Dim or Dark, all of it alike. Bright is strong and cool, and hides any light you add. Dim is weak and a little warm. Dark is next to nothing. The crew's light switch changes it in play.
@@ -13119,7 +13119,7 @@ Do it after the room is furnished and painted. A wall or thing that changes shap
 1. Lamps. Give the faces that should shine a self-illumination of 0.5 or more; those are what the bake takes for lamps. Their paint or texture is the color of their light. Find the faces with list_faces (facing "-z" for those that look down):
 
     list_faces { "part": 90, "facing": "-z" }
-    set_finish { "faces": [{ "part": 90, "faces": [5] }], "patch": { "selfIllumination": 1 } }
+    paint_faces { "faces": [{ "part": 90, "faces": [5] }], "patch": { "selfIllumination": 1 } }
 
 2. Ceilings. Give the rest of the ceiling a self-illumination of about 0.2 to 0.4: enough to be seen, and under the 0.5 that would make the whole ceiling a lamp. The ceiling is in the room's Room part, or in your model of it; list_rooms with "parts": true gives the ids.
 
@@ -13138,7 +13138,7 @@ Every bake replaces the last one there and is one undo step. Paint and textures 
 
 5. Keep it readable. A Dim room leaves its windows dull and the people in its seats dark. Ask what can be done, and what each fix costs:
 
-    dim_room_fixes { "room": "Room A" }
+    fix_dim_room { "room": "Room A" }
 
 Nothing changes until make is given the keys from the answer. Offer them to the user; each adds parts.
 
@@ -13171,7 +13171,7 @@ Never paint light or shade into a texture to help. The game lights the surface a
     does: 'Give the ship power, fuel, life support and drive in the right proportion, and modules for its stations.',
     route: 'native',
     routeWhy: "set_volumes follows the rule of the game's own dialog, and systems_report gives the game's report at any quality.",
-    tools: ['hull_volume', 'systems_report', 'set_quality', 'set_design_properties', 'set_volumes', 'fit_volumes', 'list_modules', 'swap_module', 'check', 'crew_roles', 'make_turret', 'set_turret', 'turret_piece', 'turret_sweep'],
+    tools: ['hull_volume', 'systems_report', 'set_parts_quality', 'set_design_properties', 'set_volumes', 'fit_volumes', 'list_modules', 'swap_module', 'check', 'list_crew_roles', 'make_turret', 'set_turret', 'edit_turret_piece', 'check_turret_arcs'],
     page: `
 ## Two qualities, and why it matters
 Every module has a quality from 1 to 255, and most figures grow with it: slowly from 1 to about 200, steeply near the top. The game works a design out twice, in effect:
@@ -13180,7 +13180,7 @@ Every module has a quality from 1 to 255, and most figures grow with it: slowly 
 
 Ask what quality of parts the user can get. If they do not know, take 125, a fair floor for bought or made parts, and what Drydock uses when nobody has chosen.
 
-    set_quality { "quality": 125 }
+    set_parts_quality { "quality": 125 }
     systems_report {}
 
 That only sets what Drydock's figures show. If the ship passes at 125 but not at 1, there are two ways. Give the system more volume, or raise Min Quality, which stops Finalize from judging by parts nobody will use:
@@ -13219,10 +13219,10 @@ Six belong to the ship: hull, cnc, lifeSupport, maneuverDrive, powerPlant, capac
 - What is fitted in the design is a plan. The player buys the modules in the game, and may fit others. Tell them how many: an FTL drive takes one for each full 7.25 m3 of its volume; the maneuver drive, power plant, life support, sensors and shields take one for each 7.25 m3 or part of it.
 
 ## Turrets
-make_turret makes Mesh and Hull parts into a turret. set_turret places its gunner and moves where it turns and fires. turret_sweep says where it can shoot and what of the ship is in the way. turret_piece takes its base or gun out, to model it further. swap_module fits its weapon.
+make_turret makes Mesh and Hull parts into a turret. set_turret places its gunner and moves where it turns and fires. check_turret_arcs says where it can shoot and what of the ship is in the way. edit_turret_piece takes its base or gun out, to model it further. swap_module fits its weapon.
 
 ## Read the result
-check names what is refused or short: no-power-plant, no-capacitor, no-fuel, power-plant-inadequate, capacitor-inadequate, engineer-needed. crew_roles names every station's module and what is still missing. The answer to set_volumes gives new and cleared problems at once.
+check names what is refused or short: no-power-plant, no-capacitor, no-fuel, power-plant-inadequate, capacitor-inadequate, engineer-needed. list_crew_roles names every station's module and what is still missing. The answer to set_volumes gives new and cleared problems at once.
 
 An error at Min Quality that is gone at the user's quality is the gap described above. The report names it.
 `,
@@ -13230,7 +13230,7 @@ An error at Min Quality that is gone at the user's quality is the gap described 
       'check shows no error about power, capacitor, fuel, life support or modules at Min Quality, and Min Quality is one the user can build at.',
       "systems_report at the user's quality shows acceleration, endurance and range that the user has seen and accepts.",
       'The volumes add up to no more than the hull volume.',
-      'crew_roles shows every station with the module that ship-roles asked for.',
+      'list_crew_roles shows every station with the module that ship-roles asked for.',
     ],
     show: [
       "Each system: its volume, its module, and what it gives at the user's quality and at Min Quality.",
@@ -13245,7 +13245,7 @@ An error at Min Quality that is gone at the user's quality is the gap described 
     does: 'Make sure that the ship can leave its system and stay in warp, and that people can beam aboard.',
     route: 'native',
     routeWhy: "check works out the drive and the capacitor by the game's formulas and names the figure that is missing.",
-    tools: ['add_use', 'swap_module', 'set_volumes', 'hull_volume', 'systems_report', 'check', 'set_station_pads', 'generate_walk_paths', 'crew_roles'],
+    tools: ['add_station_or_berth', 'swap_module', 'set_volumes', 'hull_volume', 'systems_report', 'check', 'set_station_pads', 'generate_walk_paths', 'list_crew_roles'],
     page: `
 ## Which drive
 - Warp travels at a warp factor, 1 to 9 by its module. Warp 1 is slow.
@@ -13254,7 +13254,7 @@ An error at Min Quality that is gone at the user's quality is the gap described 
 
 Each drive is a module in an engineer station or console of its own, which crew must reach:
 
-    add_use { "room": "Room A", "kind": "station", "type": "StationEngineer", "at": [4, -20, 7], "facing_deg": 90 }
+    add_station_or_berth { "room": "Room A", "kind": "station", "type": "StationEngineer", "at": [4, -20, 7], "facing_deg": 90 }
     swap_module { "part": 70, "module": "Warp 2 FTL Drive Module" }
 
 Ask which module the player will really buy: the warp factor comes from that.
@@ -13307,7 +13307,7 @@ After adding a station, lay the crew's paths again:
 
     generate_walk_paths {}
 
-crew_roles then says whether each of these is worked, and what the transporter still lacks.
+list_crew_roles then says whether each of these is worked, and what the transporter still lacks.
 `,
     checks: [
       'check shows no ftl-drive-inadequate, ftl-capacitor-inadequate, multiple-warp-drives or multiple-wormhole-drives problem.',
@@ -13328,7 +13328,7 @@ crew_roles then says whether each of these is worked, and what the transporter s
     does: 'Get the volume that the systems need from the shape there is, without spoiling its look.',
     route: 'native',
     routeWhy: "hull_volume gives the game's three estimates and says which one decides; the last gains are made by finalize_design on a copy only.",
-    tools: ['hull_volume', 'add_part_of_type', 'fit_volumes', 'volume_suggestions', 'check'],
+    tools: ['hull_volume', 'add_part_of_type', 'fit_volumes', 'suggest_hull_volume', 'check'],
     page: `
 ## How the game measures
     hull_volume {}
@@ -13361,7 +13361,7 @@ Hull that cannot be seen, outside the visible shape, also counts, but it stops p
 ## The last gains come by themselves
 Faces that lie exactly on whole meters lose their points: a cube 10 m wide counts 729 m3 there, and 1,000 m3 when moved a little. Do not move the ship for that. When the ship is done, finalize_design finds the best small shift and makes it in the final copy.
 
-    volume_suggestions {}
+    suggest_hull_volume {}
 
 This says what the shift would gain, and offers hidden boxes by their ids. A "core" box fills a hollow. A "stacked" box gains only because the game counts the same space twice; tell the user that, and let them choose. The ids go to finalize_design (test-in-game).
 
@@ -13443,7 +13443,7 @@ After each cut, make the same render as before it, from where people stand, and 
     does: 'Turn the design into the file the game takes, get it there, and learn from flying it.',
     route: 'native',
     routeWhy: "Finalize runs in Drydock and writes the copy; saving to the library and flying the ship are the user's to do.",
-    tools: ['check', 'save_design', 'volume_suggestions', 'finalize_design', 'systems_report'],
+    tools: ['check', 'save_design', 'suggest_hull_volume', 'finalize_design', 'systems_report'],
     page: `
 ## Before the copy
 1. check, and go through every error and warning with the user: mended, or accepted. An error marked as blocking stops Finalize.
@@ -13454,10 +13454,10 @@ After each cut, make the same render as before it, from where people stand, and 
 ## The final copy
 See what Finalize can add, let the user choose, and make the copy:
 
-    volume_suggestions {}
+    suggest_hull_volume {}
     finalize_design { "accept": [] }
 
-accept takes the ids the user chose from volume_suggestions; an empty list adds no boxes. The copy gets the paint layers drawn into their sheets, the best small shift for volume, and a full check of its own. It is written beside the design as Name.final.SoH. If it is refused, nothing is written, and the answer says which problem stopped it and at which step.
+accept takes the ids the user chose from suggest_hull_volume; an empty list adds no boxes. The copy gets the paint layers drawn into their sheets, the best small shift for volume, and a full check of its own. It is written beside the design as Name.final.SoH. If it is refused, nothing is written, and the answer says which problem stopped it and at which step.
 
 Two files now, and they are not the same:
 - Name.SoH is the design. All further work happens here.
@@ -13504,11 +13504,11 @@ If the game disagrees with a figure of Drydock's, do not explain it away: tell t
     does: "Change somebody's ship without spoiling what they meant by it.",
     route: 'native',
     routeWhy: 'Everything here is reading the open design, and asking.',
-    tools: ['open_design', 'get_design_summary', 'list_things', 'list_rooms', 'check', 'explain_problem', 'explain_route', 'get_part', 'delete_part', 'repair', 'adopt_room', 'save_design', 'set_design_properties', 'undo', 'render_view'],
+    tools: ['open_design', 'get_design_summary', 'list_assemblies', 'list_rooms', 'check', 'explain_problem', 'check_crew_route', 'get_part', 'delete_part', 'fix_problem', 'take_over_room', 'save_design', 'set_design_properties', 'undo', 'render_view'],
     page: `
 ## Read before you touch
 1. open_design, then get_design_summary: size, crew, volumes, problems. The name and the description say what the ship is for and what its builder thought unusual about it. Read them first; they outrank every guess of yours.
-2. render_view from a few sides, and one cutaway. list_things names hulls with their panel lines, and stations with the furniture that goes with them.
+2. render_view from a few sides, and one cutaway. list_assemblies names hulls with their panel lines, and stations with the furniture that goes with them.
 3. list_rooms. Rooms marked "found" were made outside Drydock.
 4. check. Read its list as facts about the ship, not as a list of work.
 
@@ -13533,9 +13533,9 @@ If you cannot say what a part does, say so: "Part 212 is a turret with no gunner
 
 ## Ask before
 Undo brings back anything in this session, but only what somebody notices. Ask first, naming the parts and what will change to the eye or in play, before:
-- repair, on any problem the user did not bring up;
+- fix_problem, on any problem the user did not bring up;
 - delete_part, on anything you did not make;
-- adopt_room: Drydock then keeps track of that room. Its parts stay as they are, yet later changes to the room move them;
+- take_over_room: Drydock then keeps track of that room. Its parts stay as they are, yet later changes to the room move them;
 - joining, simplifying or smoothing parts, or packing textures, across the ship;
 - finalize or save over the file. Save to a new name first, so the ship as it came is still there:
 
@@ -13546,7 +13546,7 @@ Some of what check finds stops the game's Finalize ("blocks Finalize"). Tell the
 ## Mend one thing
 1. explain_problem with the number check gave: what is wrong, and what the player would see.
 2. get_part on each part it names, and a look at the place (render_view with highlight).
-3. For a walk that fails, explain_route between the two places.
+3. For a walk that fails, check_crew_route between the two places.
 4. Say what you would change, and wait for the answer.
 5. Change that. Then check again: the answer to every edit lists the problems it added and cleared. If it added one, undo it.
 

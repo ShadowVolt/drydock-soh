@@ -8,7 +8,7 @@ import {
 import { questions, type Pair } from '../questions';
 import type { Session } from '../session';
 import { newParts, objectSchema, readInput, ToolRefused, type JsonSchema, type ToolDef, type ToolResult } from '../tool';
-import { scriptName, toolName } from '../names';
+import { scriptName } from '../names';
 
 /** What Claude reads of the choice, in every tool that makes a room or changes one. */
 export const OWN_PICTURES = "plain floor and ceiling show default pictures of their own (left out: true), up to two of the 15 slots, given back when a texture needs them; false: what the walls show";
@@ -86,28 +86,28 @@ export function roomTool<F extends Fields>(name: string, description: string, fi
 
 /** What a core refusal calls an edit, as the tool that makes it. */
 const TOOL_OF: Readonly<Record<string, string>> = Object.freeze({
-  adoptRoom: 'adopt_room', reshapeRoom: 'edit_room', scaleRoom: 'edit_room', setRoom: 'set_room', splitRoom: 'split_room', mergeRooms: 'merge_rooms', resizeRoom: 'resize_room', moveRooms: 'move_rooms', makeRoom: 'add_room', removeRoom: 'delete_room',
-  letDrydockKeep: 'mend_room', refitWalked: 'mend_room', fitRoomToWalked: 'mend_room', setRoomEdge: 'mend_room', keepAboard: 'mend_room', keepInside: 'mend_room', layBarrierFloor: 'mend_room',
-  editCorridor: 'add_corridor', addCorridor: 'add_corridor', findAnotherWay: 'close_gap', closeGap: 'close_gap', addRoomLink: 'join_rooms', setRoomLink: 'set_link', removeRoomLink: 'remove_link', unmarkEntrance: 'remove_link',
-  addLiftLink: 'add_lift', setLiftLink: 'set_lift', addSteps: 'add_steps', markEntrance: 'add_entrance', addEntrance: 'add_entrance', addUse: 'add_use', attachUse: 'attach_use', berthHere: 'add_use', setSolid: 'set_solid', layCrewPaths: 'generate_walk_paths', keepCrewPaths: 'generate_walk_paths',
-  bakeRoomLight: 'bake_room_light', clearBakedLight: 'clear_baked_light', applyDimFixes: 'dim_room_fixes', removeDimFix: 'dim_room_fixes',
-  arrayContents: 'arrange_contents', mirrorContents: 'arrange_contents', alignContents: 'arrange_contents', spaceContents: 'arrange_contents', saveRoom: 'save_room', placeRoom: 'place_room',
-  pullRoom: 'pull_room', roomToBody: 'room_to_body', duplicateRooms: 'duplicate_rooms', unlinkRooms: 'duplicate_rooms', arrayRooms: 'array_rooms',
+  adoptRoom: 'take_over_room', reshapeRoom: 'set_room_shape', scaleRoom: 'set_room_shape', setRoom: 'set_room', splitRoom: 'split_room', mergeRooms: 'merge_rooms', resizeRoom: 'resize_room', moveRooms: 'move_rooms', makeRoom: 'add_room', removeRoom: 'delete_room',
+  letDrydockKeep: 'fix_room', refitWalked: 'fix_room', fitRoomToWalked: 'fix_room', setRoomEdge: 'fix_room', keepAboard: 'fix_room', keepInside: 'fix_room', layBarrierFloor: 'fix_room',
+  editCorridor: 'add_corridor', addCorridor: 'add_corridor', findAnotherWay: 'rejoin_rooms', closeGap: 'rejoin_rooms', addRoomLink: 'join_rooms', setRoomLink: 'set_room_joint', removeRoomLink: 'delete_room_joint', unmarkEntrance: 'delete_room_joint',
+  addLiftLink: 'add_lift', setLiftLink: 'set_lift', addSteps: 'add_steps', markEntrance: 'add_entrance', addEntrance: 'add_entrance', addUse: 'add_station_or_berth', attachUse: 'attach_to_object', berthHere: 'add_station_or_berth', setSolid: 'set_collision', layCrewPaths: 'generate_walk_paths', keepCrewPaths: 'generate_walk_paths',
+  bakeRoomLight: 'bake_room_light', clearBakedLight: 'clear_baked_light', applyDimFixes: 'fix_dim_room', removeDimFix: 'fix_dim_room',
+  arrayContents: 'arrange_in_room', mirrorContents: 'arrange_in_room', alignContents: 'arrange_in_room', spaceContents: 'arrange_in_room', saveRoom: 'save_room_to_library', placeRoom: 'place_saved_room',
+  pullRoom: 'pull_room_wall', roomToBody: 'convert_room_to_shape', duplicateRooms: 'duplicate_rooms', unlinkRooms: 'duplicate_rooms', arrayRooms: 'array_rooms',
 });
 const OPS = new RegExp(`\\b(${Object.keys(TOOL_OF).join('|')})\\b`, 'g');
 /** Which edits each tool sends, for apply_edits and a script, which name the edits. */
-export const SENDS: string = [...new Set(Object.values(TOOL_OF))].map((tool) => `${toolName(tool)}: ${Object.keys(TOOL_OF).filter((op) => TOOL_OF[op] === tool).map(scriptName).join(', ')}`).join('; ');
+export const SENDS: string = [...new Set(Object.values(TOOL_OF))].map((tool) => `${tool}: ${Object.keys(TOOL_OF).filter((op) => TOOL_OF[op] === tool).map(scriptName).join(', ')}`).join('; ');
 /** The app's buttons in the core's notes, as the tools that do the same (interior/{links,cuts}.rs, build/prop_update.rs). */
 const BUTTONS: readonly (readonly [string, string])[] = [
-  ['Let Drydock keep this again hands them back', `${toolName('mend_room')} keep_again hands them back`],
-  ['Join tries it again', `${toolName('close_gap')} tries it again`],
+  ['Let Drydock keep this again hands them back', 'fix_room keep_again hands them back'],
+  ['Join tries it again', 'rejoin_rooms tries it again'],
   ['Use Relocate to choose the file it came from', 'relocate_library points it at the file it came from'],
   ['Make Local turns them', 'make_prop_local turns them'],
 ];
 /** A note of the core's as Claude can follow it. */
 export const claudeWords = (note: string): string => BUTTONS.reduce((t, [button, tool]) => t.replaceAll(button, tool), note);
 /** A sentence of the core's with the edits it names as the tools that make them. */
-const toolWords = (text: string): string => claudeWords(text).replace(OPS, (op) => toolName(TOOL_OF[op]!));
+const toolWords = (text: string): string => claudeWords(text).replace(OPS, (op) => TOOL_OF[op]!);
 
 /** The core's refusal as this tool's: without the edit's place in the list, which the caller never wrote. */
 function refusalOf(tool: string, e: unknown): ToolRefused {
@@ -241,7 +241,7 @@ export function keptRooms(tool: string, { design, companion }: Pair, names: read
   if (found.length) {
     const called = found.map((r) => calledOf(r, roomsOf(design, companion)));
     const one = found.length === 1;
-    refuse(tool, `${listed(called)} ${one ? 'was' : 'were'} made outside Drydock, and Drydock doesn't keep track of ${one ? 'it' : 'them'} yet. Ask the user whether it may: ${one ? 'its' : 'their'} parts stay as they are. With a yes, call adopt_room, then this again.`);
+    refuse(tool, `${listed(called)} ${one ? 'was' : 'were'} made outside Drydock, and Drydock doesn't keep track of ${one ? 'it' : 'them'} yet. Ask the user whether it may: ${one ? 'its' : 'their'} parts stay as they are. With a yes, call take_over_room, then this again.`);
   }
   return rows.map((row) => ({ key: row.key!, row }));
 }
@@ -357,7 +357,7 @@ function gapLines(before: Companion, after: Companion): string[] {
   const opened = Object.keys(now).filter((k) => now[k]!.gap && was[k] && !was[k]!.gap);
   const closed = Object.keys(now).filter((k) => !now[k]!.gap && was[k]?.gap);
   return [
-    ...opened.map((k) => `Apart now: ${linkWords(after, k)}.${now[k]!.gap!.why === 'height' ? ' add_steps or add_lift can join the two floors.' : now[k]!.gap!.why === 'through-room' || now[k]!.gap!.why === 'through-hull' ? ' close_gap with another_way looks for a way round.' : ''}`),
+    ...opened.map((k) => `Apart now: ${linkWords(after, k)}.${now[k]!.gap!.why === 'height' ? ' add_steps or add_lift can join the two floors.' : now[k]!.gap!.why === 'through-room' || now[k]!.gap!.why === 'through-hull' ? ' rejoin_rooms with another_way looks for a way round.' : ''}`),
     ...(closed.length ? [`Joined again: ${listed(closed.map((k) => linkWords(after, k)))}.`] : []),
   ];
 }

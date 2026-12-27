@@ -6,6 +6,7 @@ import { Session } from '../src/session';
 import { rootedFiles } from '../src/files';
 import { inlineRefs, listedTool, shortSchema, tools, viewTools } from '../src/index';
 import type { JsonSchema } from '../src/tool';
+import { scriptName } from '../src/names';
 
 const all = [...tools, ...viewTools];
 const help = async (name: string): Promise<string> => (await tools.find((t) => t.name === 'tool_help')!.handler(new Session(rootedFiles('.')), { name })).text;
@@ -108,7 +109,7 @@ describe('tool_help', () => {
   });
 
   it('tells of every edit, those with no tool too, and of the textures', async () => {
-    for (const op of EDIT_OPS) expect(await help(op), op).toContain(`${op}(`);
+    for (const op of EDIT_OPS) expect(await help(op), op).toContain(`${scriptName(op)}(`);
     expect(await help('windowStrip')).toMatch(/^windowFt\?: /m);
     expect(await help('textures')).toContain('hullPlating');
     expect((await help('apply_texture')).length).toBeLessThan(6000);

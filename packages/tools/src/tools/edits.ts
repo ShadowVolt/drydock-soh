@@ -5,7 +5,7 @@
 // and its history as they were (Session.edit builds every edit's command before applying any).
 import { DETAIL_WRITTEN } from '@drydock-soh/core-rs';
 import { allocatedTotal, allocations, EDIT_DOCS, EDIT_OPS, EDIT_SIGNATURES, hullVolume, type ArgKind, type Design, type Edit, type EditOp } from '@drydock-soh/core/api';
-import { coreEdit, coreName, scriptName } from '../names';
+import { coreEdit, coreName, scriptName, toolName } from '../names';
 import { ToolRefused, withoutExtensions, type JsonSchema, type ToolDef } from '../tool';
 import { wholeEdits } from './faces';
 import { GEAR_EDIT_TEXTS } from './gear';
@@ -71,7 +71,7 @@ const EDIT_MORE: Readonly<Partial<Record<EditOp, string>>> = Object.freeze({
   wrapHull:
     'Wrap all rooms in an editable Hull form: { "opts": { "paddingFt": 0.75, "sections": 7, "name": "Main Hull" } }.\nWraps all (or selected) rooms in a closed, editable Drawing::Form Hull part with outward wall clearance, tapered ends and flat color.\nopts.paddingFt: outward wall clearance in feet (default 0.75)\nopts.style: \'loft\' (default, editable Loft form) or \'shrinkwrap\' (tight decimated hull hugging concave rooms)\nopts.flatColor: flat color with 0 palette slots (default true); false uses hull material',
   setCutter:
-    'list_cuts gives the steps. shape: null takes that cut out of a loft, form or body; the others stay. A BodyShape cuts with that instead: in a script, api.setCutter(1, 3, api.shapeBody(\'box\', [min, max])).',
+    'list_cuts gives the steps. shape: null takes that cut out of a loft, form or body; the others stay. A BodyShape cuts with that instead: in a script, api.changeOrRemoveCut(1, 3, api.shapeBody(\'box\', [min, max])).',
   setPrimitive:
     'Update a parametric primitive in place while keeping its pose and cuts: { "part": 4, "primitive": { "kind": "cylinder", "radiusFt": 2.5, "heightFt": 6, "sides": 16, "axis": "z" } }. Omit sides for smooth round curves.\nRebuilds a parametric Added primitive in place, preserving its moved/rotated frame and attached cuts/steps.',
   convertToForm:
@@ -245,7 +245,7 @@ const EDIT_MORE: Readonly<Partial<Record<EditOp, string>>> = Object.freeze({
   withSymmetry:
     'Runs a list of edits as one step, then rebuilds each linked part so its mirrored half follows the half the edits changed.',
   shadeFaces:
-    'Shades faces of a Hull or Mesh part smooth or flat (Blender\'s Shade Smooth and Shade Flat). Only normals change. For whole parts by an angle, use smoothParts.\nelements: the faces: { faces: [i, ...] }, { seed, maxAngleDeg? }, { box: [low, high] } or { like, by }. Smooth joins them over the edges between them, so name the faces on both sides of an edge; edges to other faces keep their look\nopts: \'smooth\': lit as one surface, but for edges marked sharp between faces that are smooth already; \'flat\': each face lit by itself',
+    'Shades faces of a Hull or Mesh part smooth or flat (Blender\'s Shade Smooth and Shade Flat). Only normals change. For whole parts by an angle, use shade_parts_smooth.\nelements: the faces: { faces: [i, ...] }, { seed, maxAngleDeg? }, { box: [low, high] } or { like, by }. Smooth joins them over the edges between them, so name the faces on both sides of an edge; edges to other faces keep their look\nopts: \'smooth\': lit as one surface, but for edges marked sharp between faces that are smooth already; \'flat\': each face lit by itself',
   markEdges:
     'Makes edges of a Hull or Mesh part sharp or smooth (Blender\'s Mark Sharp and Clear Sharp). Only normals change, and later edits keep the marks however far an edge bends.\nopts: \'sharp\': the light breaks at the edge; \'smooth\': it runs on over it. An edge between two faces in one plane can\'t keep a sharp mark, and the note counts those',
 });
@@ -299,7 +299,7 @@ export function editSchema(op: EditOp): JsonSchema {
 
 function editTool(op: EditOp): ToolDef {
   const params = EDIT_SIGNATURES[op];
-  const name = snake(op);
+  const name = toolName(snake(op));
   const signature = `${op}(${params.map((p) => p.name + (p.optional ? '?' : '')).join(', ')})`;
   return {
     name,

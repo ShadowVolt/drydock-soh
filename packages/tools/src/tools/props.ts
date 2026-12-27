@@ -263,9 +263,9 @@ const bottomCenter = (p: PropListing): Vec3 => [(p.bounds.min[0]! + p.bounds.max
 const placePropTool: ToolDef = {
   name: 'place_prop',
   description:
-    "Places a prop from a prop library, its box's bottom center on `at` (the 3D cursor when left out). Linked (the default), the placed parts follow the library: reload_library brings later changes in and keeps the design's own paint and shape. linked: false makes plain parts. Its room parts join the room it stands in unless room_group says otherwise; a door prop brings its doorway and walk path and joins the rooms on its two sides. Its pictures go onto shared palette sheets, none twice, and the reply gives the slots in use. Not for a prop library design. " +
+    "Places a prop from a prop library, its box's bottom center on `at` (the 3D cursor when left out). Linked (the default), the placed parts follow the library: reload_library brings later changes in and keeps the design's own paint and shape. linked: false makes plain parts. Not for a prop library design. " +
     `${FURNITURE_NAME} (library "${FURNITURE}") is always there; its pieces are plain parts, not linked.`,
-  more:
+  more: "Its room parts join the room it stands in unless room_group says otherwise; a door prop brings its doorway and walk path and joins the rooms on its two sides. Its pictures go onto shared palette sheets, none twice, and the reply gives the slots in use. " +
     "The room is the one holding the prop's middle (in a doorway, the room on the side of the door the middle stands on). A door prop places a whole door with its doorway void, lining and walk path, and takes room_group for its front side and back_group for its back, by default the rooms found on each side. A side with no room keeps the library's groups, with a note. A door's walk path isn't joined to the rooms' paths: generate_walk_paths joins it.",
   inputSchema: objectSchema(PLACE_FIELDS),
   async handler(s, input): Promise<ToolResult> {
@@ -412,7 +412,7 @@ const SET_FIELDS = {
 } as const;
 
 const setPropTool: ToolDef = {
-  name: 'set_prop',
+  name: 'define_prop',
   description:
     'In a prop library design, makes a prop from parts (name and ids), redefines an existing prop as other parts (name, ids and prop: its key and its links stay, and the notes name the parts joining and leaving), or dissolves one (ids null and prop: its parts stay). ' +
     'A door brings its doorway void, lining and walk path. Refused in a design that is not a prop library, for a part already in a prop (when making one), and for parts a prop can\'t hold.',
@@ -421,20 +421,20 @@ const setPropTool: ToolDef = {
     const raw = (input ?? {}) as Record<string, unknown>;
     // ids may be null here: that is the call, not a field left out.
     const dissolving = Object.hasOwn(raw, 'ids') && raw.ids === null;
-    const f = readInput('set_prop', SET_FIELDS, dissolving ? { ...raw, ids: undefined } : raw);
-    const doc = s.requireDoc('set_prop');
-    if (libraryOf(doc.companion as Companion) === null) throw new ToolRefused(`set_prop: the open design isn't a prop library. open_design it (${LIBRARY_FILE} in the project folder). ${MADE_BY} Nothing was changed.`);
+    const f = readInput('define_prop', SET_FIELDS, dissolving ? { ...raw, ids: undefined } : raw);
+    const doc = s.requireDoc('define_prop');
+    if (libraryOf(doc.companion as Companion) === null) throw new ToolRefused(`define_prop: the open design isn't a prop library. open_design it (${LIBRARY_FILE} in the project folder). ${MADE_BY} Nothing was changed.`);
     const keysBefore = new Set(Object.keys(libraryOf(doc.companion as Companion)?.props ?? {}));
     if (dissolving) {
-      if (f.prop === undefined) throw new ToolRefused('set_prop: ids null dissolves a prop, so prop (its key) is needed');
+      if (f.prop === undefined) throw new ToolRefused('define_prop: ids null dissolves a prop, so prop (its key) is needed');
       return finish(await s.companionEdit(dissolveProp(f.prop)), f.name, f.prop);
     }
-    if (f.ids === undefined) throw new ToolRefused('set_prop: ids is needed: the parts the prop holds, or null with prop to dissolve one');
+    if (f.ids === undefined) throw new ToolRefused('define_prop: ids is needed: the parts the prop holds, or null with prop to dissolve one');
     const ids = f.ids as number[];
-    if (!ids.every((id) => Number.isInteger(id))) throw new ToolRefused('set_prop: ids must be whole part ids');
+    if (!ids.every((id) => Number.isInteger(id))) throw new ToolRefused('define_prop: ids must be whole part ids');
     const r = await s.companionEdit(f.prop === undefined ? makeProp(f.name, ids) : updateProp(f.prop, f.name, ids, []));
     // A new prop's key is the one the library didn't have: Claude needs it to redefine or dissolve the prop later.
-    const made = Object.keys(libraryOf(s.requireDoc('set_prop').companion as Companion)?.props ?? {}).find((k) => !keysBefore.has(k));
+    const made = Object.keys(libraryOf(s.requireDoc('define_prop').companion as Companion)?.props ?? {}).find((k) => !keysBefore.has(k));
     return finish(r, f.name, f.prop ?? made);
   },
 };
@@ -448,7 +448,7 @@ function finish(r: ToolResult, name: string, prop: string | undefined): ToolResu
 // ------------------------------------------------------------------ saved rooms
 
 const saveRoomTool = roomTool(
-  'save_room',
+  'save_room_to_library',
   'Keeps one room, or several with the joints between them, as a saved room of a prop library, with what stands in them, or takes in what stands in a saved room now. The open design must be the library (open_design it); ' +
     'for rooms of a ship, save the ship first and give its file as from. One undo step in the library, which save_design then writes.',
   {
@@ -458,8 +458,8 @@ const saveRoomTool = roomTool(
     shared: { type: 'array', items: { type: 'string' }, description: 'names of things that every copy keeps as they are, without numbers' },
   },
   async (s, v) => {
-    const tool = 'save_room';
-    if (libraryOf(pairOf(s, tool).companion) === null) throw new ToolRefused('save_room: the open design is not a prop library. Save the ship, open_design the library (Props.SoH), and call save_room with from set to the ship file. ' + `${MADE_BY} Nothing was changed.`);
+    const tool = 'save_room_to_library';
+    if (libraryOf(pairOf(s, tool).companion) === null) throw new ToolRefused('save_room_to_library: the open design is not a prop library. Save the ship, open_design the library (Props.SoH), and call save_room_to_library with from set to the ship file. ' + `${MADE_BY} Nothing was changed.`);
     // With the pictures of its layers, so that painted sheets come with them.
     let from: LibraryInput | undefined;
     if (v.from !== undefined) {
@@ -468,7 +468,7 @@ const saveRoomTool = roomTool(
     const source = from ?? pairOf(s, tool);
     const refs = (v.rooms as string[]).map((name) => {
       const { row } = roomNamed(tool, source.design, source.companion, name);
-      if (row.key === null) throw new ToolRefused(`save_room: ${row.name} was made outside Drydock. Take it over with adopt_room first. Nothing was changed.`);
+      if (row.key === null) throw new ToolRefused(`save_room_to_library: ${row.name} was made outside Drydock. Take it over with take_over_room first. Nothing was changed.`);
       return row.key;
     });
     return roomStep(s, tool, 'Save room', [saveRoom(refs, v.name, { ...(from ? { from } : {}), ...(v.shared === undefined ? {} : { shared: v.shared as string[] }) })], () => `Saved room "${v.name}" is in this library. save_design makes it available to ships.`);
@@ -476,7 +476,7 @@ const saveRoomTool = roomTool(
 );
 
 const placeRoomTool = roomTool(
-  'place_room',
+  'place_saved_room',
   "Places a saved room of a prop library (list_props lists it among the props) as rooms of this ship, with names of their own, linked so that it follows the library unless linked is false. at is where the middle of its first room's floor goes.",
   {
     prop: { type: 'string', required: true, description: "the saved room's name or key" },
@@ -488,11 +488,11 @@ const placeRoomTool = roomTool(
     library: PLACE_FIELDS.library,
   },
   async (s, v) => {
-    const tool = 'place_room';
+    const tool = 'place_saved_room';
     const lib = await readLibrary(s, tool, v.library);
     const all = savedRooms(lib.input.design, lib.input.companion);
     const hit = all.find((r) => r.prop === v.prop) ?? all.find((r) => r.name === v.prop);
-    if (!hit) throw new ToolRefused(`place_room: ${lib.input.path} has no saved room "${v.prop}"${all.length ? `; it has ${all.map((r) => r.name).join(', ')}` : ''}. Nothing was changed.`);
+    if (!hit) throw new ToolRefused(`place_saved_room: ${lib.input.path} has no saved room "${v.prop}"${all.length ? `; it has ${all.map((r) => r.name).join(', ')}` : ''}. Nothing was changed.`);
     const [x, y, z] = (v.at as number[] | undefined) ?? s.requireDoc(tool).cursor;
     const turn = ((v.turn_deg ?? 0) * Math.PI) / 180;
     const [c, sin] = [Math.cos(turn), Math.sin(turn)];

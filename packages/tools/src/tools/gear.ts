@@ -25,7 +25,7 @@ const sizes = (list: GearInfo['sizes']): string => list.map((s) => `${s.between.
 export const GEAR_EDIT_TEXTS: Partial<Record<EditOp, { readonly description: string; readonly more: string }>> = {
   makeGear: {
     description:
-      'Makes Mesh and Hull parts into one landing gear that folds, a piece each. Call gear_defaults first for the cost, and gear_hinge for the point and direction of a hinge. ' +
+      'Makes Mesh and Hull parts into one landing gear that folds, a piece each. Call preview_gear first for the cost, and find_hinge_line for the point and direction of a hinge. ' +
       'In spec, a piece is named by the id of its part, and every move is given as the gear stands landed, even for a part modeled flying (say modeled: "flying" for it). Then read gear_info to see that each piece ends where you meant.',
     more:
       'Time runs from 0, landed, to 1, flying. A move has go [start, end]; a cover that opens and shuts again has back [start, end] too. "on" makes a piece ride on another. ' +
@@ -132,13 +132,13 @@ const DEFAULTS_FIELDS = {
 } as const;
 
 const defaultsTool: ToolDef = {
-  name: 'gear_defaults',
+  name: 'preview_gear',
   description:
     'What make_gear would do with these parts, before it does: the panel lines that go with each, where a hinge would start, the hull volume before and after, what stands inside them and does not move, and the size by number of steps. It refuses what make_gear refuses. Changes nothing.',
   inputSchema: objectSchema(DEFAULTS_FIELDS),
   async handler(s, input): Promise<ToolResult> {
-    const { ids } = readInput('gear_defaults', DEFAULTS_FIELDS, input);
-    const { design, companion } = pairOf(s, 'gear_defaults');
+    const { ids } = readInput('preview_gear', DEFAULTS_FIELDS, input);
+    const { design, companion } = pairOf(s, 'preview_gear');
     const d = gearDefaults(design, companion, ids as number[]);
     const lines = d.picks.map((p) => `- part ${p.part}${p.lines.length ? `, with panel lines and decals ${p.lines.join(', ')}` : ''}${p.hinge ? `; a hinge could start at ${place(p.hinge.at)}, axis ${direction(p.hinge.axis)}` : ''}`);
     const volume = (v: number | null): string => (v === null ? 'not measured' : `${v.toLocaleString('en-US')} m³`);
@@ -158,14 +158,14 @@ const HINGE_FIELDS = {
 } as const;
 
 const hingeTool: ToolDef = {
-  name: 'gear_hinge',
+  name: 'find_hinge_line',
   description:
     'The point and direction of a hinge line, for a hinge in make_gear or set_gear_motion, or an axis of a turret (set_turret), along edges of its base or gun: along one edge, through two corners, or through the middle of a round end. Give edges or points, not both. Changes nothing.',
   inputSchema: objectSchema(HINGE_FIELDS),
   async handler(s, input): Promise<ToolResult> {
-    const { part, edges, points } = readInput('gear_hinge', HINGE_FIELDS, input);
-    if ((edges === undefined) === (points === undefined)) throw new ToolRefused('gear_hinge: give edges or points, one of the two');
-    const { design } = pairOf(s, 'gear_hinge');
+    const { part, edges, points } = readInput('find_hinge_line', HINGE_FIELDS, input);
+    if ((edges === undefined) === (points === undefined)) throw new ToolRefused('find_hinge_line: give edges or points, one of the two');
+    const { design } = pairOf(s, 'find_hinge_line');
     const h = gearHinge(design, part, (edges ? { edges } : { points }) as unknown as MeshElements);
     return { text: `at ${place(h.at)}, axis ${direction(h.axis)}. A turn about it is counterclockwise seen from the end the axis points to; negate the axis to turn the other way.` };
   },

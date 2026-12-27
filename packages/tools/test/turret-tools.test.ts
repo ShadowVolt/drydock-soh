@@ -16,7 +16,7 @@ function map(marks: readonly (readonly [turn: number, tilt: number, kind: 1 | 2,
   return { turns: 8, tilts: 4, cells, parts };
 }
 
-describe("turret_sweep's arcs", () => {
+describe("check_turret_arcs's arcs", () => {
   it('joins the cells that touch across the back of the circle', () => {
     const [a, ...more] = sweepArcs(map([[7, 1, 1, 3], [0, 1, 1, 3]]));
     expect(more).toEqual([]);
@@ -62,9 +62,9 @@ async function armed(): Promise<{ s: Session; id: number }> {
 }
 
 describe('the long tools and the user', () => {
-  it('turret_sweep lets an edit in before its finer map, and says that it stopped there', async () => {
+  it('check_turret_arcs lets an edit in before its finer map, and says that it stopped there', async () => {
     const { s, id } = await armed();
-    const sweep = call(s, 'turret_sweep', { id, fine: true });
+    const sweep = call(s, 'check_turret_arcs', { id, fine: true });
     await call(s, 'add_part_of_type', box([20, 20, 0], [21, 21, 1]));
     expect((await sweep).text).toMatch(/^Cut short: the design changed .*cells of 6 degrees/);
   });
@@ -77,9 +77,9 @@ describe('the long tools and the user', () => {
     expect((await walk).text).toMatch(/Cut short after 1 of 60 s of ship time: the design changed/);
   });
 
-  it('turret_sweep names the edit that opens an arc and leaves the gunner in their seat', () => {
-    expect(tool('turret_sweep').description).toContain("{ op: 'moveTurretPiece', args: [id, 'base', matrix] }");
-    expect(tool('turret_sweep').description).not.toContain('raise the muzzle');
+  it('check_turret_arcs names the edit that opens an arc and leaves the gunner in their seat', () => {
+    expect(tool('check_turret_arcs').description).toContain("{ op: 'moveTurretPiece', args: [id, 'base', matrix] }");
+    expect(tool('check_turret_arcs').description).not.toContain('raise the muzzle');
     expect(tool('set_turret').description).toContain('move_turret_piece');
   });
 });

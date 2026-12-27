@@ -124,10 +124,10 @@ describe('drydock-mcp through a real client over stdio', () => {
     const room2 = await call('add_room', { name: 'Mess', walls: 'plain', light: 'Bright', at: [19, 5, 0], size: [10, 10, 8] });
     expect(failed(room2.r)).toBe(false);
     // Final review I4: a door and landing gear go in over JSON, their faces given as shapes.
-    const door = await call('add_door', { faces: { shapes: [{ shape: 'box', args: [[12, 4, 0], [12.5, 6, 7]] }] }, opts: { group: 'Hold' } });
+    const door = await call('add_vanishing_door', { faces: { shapes: [{ shape: 'box', args: [[12, 4, 0], [12.5, 6, 7]] }] }, opts: { group: 'Hold' } });
     expect(failed(door.r)).toBe(false);
     expect(door.text).toMatch(/^add door: /);
-    const gear = await call('add_landing_gear', { faces: { shapes: [{ shape: 'cylinder', args: [[6, 5, -3], 0.4, 3, 12] }] }, opts: { group: 'Gear' } });
+    const gear = await call('add_vanishing_gear', { faces: { shapes: [{ shape: 'cylinder', args: [[6, 5, -3], 0.4, 3, 12] }] }, opts: { group: 'Gear' } });
     expect(failed(gear.r)).toBe(false);
     expect(gear.text).toMatch(/^add landing gear: /);
     const summary = (await call('get_design_summary')).text;

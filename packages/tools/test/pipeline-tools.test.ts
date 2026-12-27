@@ -130,7 +130,7 @@ async function reportOnly(s: Session, name: string, input: unknown = {}): Promis
 
 describe('the pipeline tools', () => {
   it('are listed with every other tool, each name once, every input schema closed', () => {
-    expect(pipelineTools.map((t) => t.name)).toEqual(['import_mesh', 'fit_to_reference', 'place_kit', 'plan_textures', 'bake_textures', 'hull_volume', 'memory_breakdown', 'shape_notes']);
+    expect(pipelineTools.map((t) => t.name)).toEqual(['import_mesh', 'compare_with_reference', 'place_kit', 'plan_textures', 'paint_atlas_sheet', 'hull_volume', 'memory_breakdown', 'find_shape_faults']);
     for (const t of pipelineTools) {
       expect(tools.filter((x) => x.name === t.name)).toHaveLength(1);
       expect(t.inputSchema.type).toBe('object');
@@ -185,12 +185,12 @@ describe('import_mesh', () => {
   });
 });
 
-describe('fit_to_reference', () => {
+describe('compare_with_reference', () => {
   it("returns the core's silhouette score, an overlay a view and its description, changing nothing", async () => {
     const { s } = await withHull();
     const d = s.requireDoc('test').design;
     writeFileSync(join(root, 'top-ref.png'), render(d, { view: 'top', textures: 'flat', labels: false, size: 400 }));
-    const r = await reportOnly(s, 'fit_to_reference', { references: [{ view: 'top', path: 'top-ref.png' }], length_ft: 20, beam_ft: 8, save_overlays: 'overlays' });
+    const r = await reportOnly(s, 'compare_with_reference', { references: [{ view: 'top', path: 'top-ref.png' }], length_ft: 20, beam_ft: 8, save_overlays: 'overlays' });
     const core = fitToReference(d, [{ view: 'top', png: readFileSync(join(root, 'top-ref.png')) }], { lengthFt: 20, beamFt: 8 });
     expect(core.views[0]!.iou).toBeGreaterThan(0.9);
     expect(r.text).toContain(core.description);
@@ -204,8 +204,8 @@ describe('fit_to_reference', () => {
   it('refuses a front view without the width, naming the core field', async () => {
     const { s } = await withHull();
     writeFileSync(join(root, 'front-ref.png'), render(s.requireDoc('test').design, { view: 'front', textures: 'flat', labels: false, size: 200 }));
-    expect(await refusal(call(s, 'fit_to_reference', { references: [{ view: 'front', path: 'front-ref.png' }], length_ft: 20 }))).toMatch(/fitToReference: opts\.beamFt/);
-    expect(await refusal(call(s, 'fit_to_reference', { references: [{ view: 'top', file: 'x.png' }], length_ft: 20 }))).toMatch(/references\[0\] has no field "file"/);
+    expect(await refusal(call(s, 'compare_with_reference', { references: [{ view: 'front', path: 'front-ref.png' }], length_ft: 20 }))).toMatch(/fitToReference: opts\.beamFt/);
+    expect(await refusal(call(s, 'compare_with_reference', { references: [{ view: 'top', file: 'x.png' }], length_ft: 20 }))).toMatch(/references\[0\] has no field "file"/);
   });
 });
 
@@ -259,7 +259,7 @@ describe("the core's notes", () => {
   });
 });
 
-describe('plan_textures and bake_textures', () => {
+describe('plan_textures and paint_atlas_sheet', () => {
   // Surface A Task 3: a slot no face uses counts as free, whatever it holds.
   it('plan_textures says a slot no face uses is free', async () => {
     const tool = pipelineTools.find((t) => t.name === 'plan_textures')!;
@@ -289,7 +289,7 @@ describe('plan_textures and bake_textures', () => {
   // Re-review 2, section 5: each file is read as its own bytes, so eight copies of a 2 KB PNG of 4,083 px decode eight
   // times. The core refuses from the headers before decoding any, past MAX_IMAGE_PIXELS a call; these pin that the
   // tools' file paths reach that check (written with the core's fix, so they don't show it failing before).
-  it('plan_textures, bake_textures and fit_to_reference refuse PNG files over the decoded-pixel budget, changing nothing', async () => {
+  it('plan_textures, paint_atlas_sheet and compare_with_reference refuse PNG files over the decoded-pixel budget, changing nothing', async () => {
     const side = 4083, rowBytes = 1 + Math.ceil(side / 8);
     const chunk = (type: string, data: Buffer): Buffer => {
       const len = Buffer.alloc(4);
@@ -314,9 +314,9 @@ describe('plan_textures and bake_textures', () => {
     const requests = Array.from({ length: 8 }, (_, i) => ({ name: `t${i}`, image: `big/${i}.png`, tiles: false, faces: [{ part: hull, include: 'all' }] }));
     expect(await refusal(call(s, 'plan_textures', { requests, apply: true }))).toMatch(budget);
     const marks = Array.from({ length: 5 }, (_, i) => ({ image: `big/${i}.png`, at: [0, 0, 0], up: [0, 0, 1], normal: [1, 0, 0], sizeFt: [1, 1] }));
-    expect(await refusal(call(s, 'bake_textures', { faces: [{ part: hull, include: 'all' }], slot: 3, image_px: 64, material: { colour: [1, 2, 3] }, marks }))).toMatch(budget);
+    expect(await refusal(call(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 3, image_px: 64, material: { colour: [1, 2, 3] }, marks }))).toMatch(budget);
     const references = (['top', 'left', 'front', 'back', 'right'] as const).map((view, i) => ({ view, path: `big/${i}.png` }));
-    expect(await refusal(call(s, 'fit_to_reference', { references, length_ft: 40, beam_ft: 20 }))).toMatch(budget);
+    expect(await refusal(call(s, 'compare_with_reference', { references, length_ft: 40, beam_ft: 20 }))).toMatch(budget);
     expect(doc.design).toBe(before);
   });
 
@@ -336,19 +336,19 @@ describe('plan_textures and bake_textures', () => {
     expect(doc.design).toBe(before);
   });
 
-  it('bake_textures refuses a save_png that ends in .final.SoH, in any case, writing nothing and changing nothing', async () => {
+  it('paint_atlas_sheet refuses a save_png that ends in .final.SoH, in any case, writing nothing and changing nothing', async () => {
     const { s, hull } = await withHull();
     const doc = s.requireDoc('test');
     const before = doc.design;
     for (const name of ['Sheet.final.SoH', 'Other.FINAL.soh']) {
-      const msg = await refusal(call(s, 'bake_textures', { faces: [{ part: hull, include: 'all' }], slot: 3, image_px: 64, material: { colour: [1, 2, 3] }, save_png: name }));
+      const msg = await refusal(call(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 3, image_px: 64, material: { colour: [1, 2, 3] }, save_png: name }));
       expect(msg).toMatch(/^bake_textures: save_png .* ends in \.final\.SoH.*only finalize_design writes those.*Nothing was written\.$/);
       expect(existsSync(join(root, name))).toBe(false);
     }
     expect(doc.design).toBe(before);
   });
 
-  it('bake_textures counts a generated material and generated marks in the same budget, drawing none', async () => {
+  it('paint_atlas_sheet counts a generated material and generated marks in the same budget, drawing none', async () => {
     const { s, hull } = await withHull();
     const doc = s.requireDoc('test');
     const before = doc.design;
@@ -357,10 +357,10 @@ describe('plan_textures and bake_textures', () => {
     const faces = [{ part: hull, include: 'all' }];
     mkdirSync(join(root, 'big'), { recursive: true });
     writeFileSync(join(root, 'big', 'wide.png'), onePng(8192, 4096));
-    const msg = await underAlloc(4_000_000, () => refusal(call(s, 'bake_textures', { faces, slot: 3, image_px: 64, material: { generate: big, tileFt: 8 }, marks })));
+    const msg = await underAlloc(4_000_000, () => refusal(call(s, 'paint_atlas_sheet', { faces, slot: 3, image_px: 64, material: { generate: big, tileFt: 8 }, marks })));
     expect(msg).toMatch(/^bake_textures: marks\[15\]\.generate would draw 4,194,304 pixels, and with the 67,108,864 already counted.*Nothing was drawn/);
     // A PNG file the call reads counts in the same budget: 8,192 x 4,096 of it leaves room for eight generated ones.
-    const msg2 = await underAlloc(4_000_000, () => refusal(call(s, 'bake_textures', { faces, slot: 3, image_px: 64, material: { image: 'big/wide.png', tileFt: 8 }, marks })));
+    const msg2 = await underAlloc(4_000_000, () => refusal(call(s, 'paint_atlas_sheet', { faces, slot: 3, image_px: 64, material: { image: 'big/wide.png', tileFt: 8 }, marks })));
     expect(msg2).toMatch(/^bake_textures: marks\[8\]\.generate would draw 4,194,304 pixels, and with the 67,108,864 already counted/);
     expect(doc.design).toBe(before);
   });
@@ -387,7 +387,7 @@ describe('plan_textures and bake_textures', () => {
     expect(await refusal(call(s, 'plan_textures', req({ generate: { kind: 'grating', options: { panels: 3 } } })))).toMatch(/generateTexture: opts\.panels is not an option of grating/);
   });
 
-  it('bake_textures refused because the user opened another design during its write says the image stays where it was written', async () => {
+  it('paint_atlas_sheet refused because the user opened another design during its write says the image stays where it was written', async () => {
     const base = rootedFiles(root);
     let onWrite: (() => void) | null = null;
     const files: FileAccess = {
@@ -397,16 +397,16 @@ describe('plan_textures and bake_textures', () => {
     const s = new Session(files); await call(s, 'new_design', {}); const hull = (await call(s, 'import_mesh', IMPORT)).changed![0]!;
     const doc = s.doc!; const mine = doc.design; const other = DesignDocument.load(saveDesign(mine));
     s.callDoc = doc; s.callChanged = false; onWrite = () => s.attach(other, null, { companionUnreadable: false });
-    const msg = await refusal(call(s, 'bake_textures', { faces: [{ part: hull, include: 'all' }], slot: 3, image_px: 32, material: { colour: [1, 2, 3] }, save_png: 'sheets/opened.png' }));
+    const msg = await refusal(call(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 3, image_px: 32, material: { colour: [1, 2, 3] }, save_png: 'sheets/opened.png' }));
     expect(msg).toContain('The user opened another design in this window, so nothing was done to the design.');
     expect(msg).toContain('The image was already written and stays at sheets/opened.png.');
     expect(existsSync(join(root, 'sheets', 'opened.png'))).toBe(true);
     expect(doc.design).toBe(mine); expect(other.undoLabel).toBeNull();
   });
 
-  it('bake_textures lays out, paints and sets the slot as one undo step, and returns the sheet with its description', async () => {
+  it('paint_atlas_sheet lays out, paints and sets the slot as one undo step, and returns the sheet with its description', async () => {
     const { s, hull } = await withHull();
-    const r = await oneStep(s, 'bake_textures', {
+    const r = await oneStep(s, 'paint_atlas_sheet', {
       faces: [{ part: hull, include: 'all' }], slot: 3, image_px: 64, material: { pattern: 'hullPlating', panelFt: 2 }, save_png: 'sheets/atlas3.png',
     }, 'bake textures into slot 3');
     const d = s.requireDoc('test').design;
@@ -420,32 +420,32 @@ describe('plan_textures and bake_textures', () => {
     expect(readFileSync(join(root, 'sheets', 'atlas3.png'))).toEqual(Buffer.from(r.images![0]!.png));
   });
 
-  it('bake_textures refuses a slot that other faces show, naming their part and the free slots, unless replace says so', async () => {
+  it('paint_atlas_sheet refuses a slot that other faces show, naming their part and the free slots, unless replace says so', async () => {
     const { s, hull } = await withHull();
     const other = (await call(s, 'import_mesh', IMPORT)).changed![0]!;
     const bake = { slot: 3, image_px: 64, material: { colour: [1, 2, 3] } };
-    await call(s, 'bake_textures', { ...bake, faces: [{ part: hull, include: 'all' }] });
+    await call(s, 'paint_atlas_sheet', { ...bake, faces: [{ part: hull, include: 'all' }] });
     const d = s.requireDoc('test').design;
-    const msg = await refusal(call(s, 'bake_textures', { ...bake, faces: [{ part: other, include: 'all' }] }));
-    expect(msg).toMatch(new RegExp(`^bake_textures: 12 faces outside faces show slot 3 \\(part ${hull}\\).*Slots no face uses: .*replace: true\\. Nothing was changed\\.$`));
+    const msg = await refusal(call(s, 'paint_atlas_sheet', { ...bake, faces: [{ part: other, include: 'all' }] }));
+    expect(msg).toMatch(new RegExp(`^paint_atlas_sheet: 12 faces outside faces show slot 3 \\(part ${hull}\\).*Slots no face uses: .*replace: true\\. Nothing was changed\\.$`));
     expect(s.requireDoc('test').design).toBe(d);
     // The same faces again are no strangers.
-    await call(s, 'bake_textures', { ...bake, faces: [{ part: hull, include: 'all' }] });
-    const r = await call(s, 'bake_textures', { ...bake, faces: [{ part: other, include: 'all' }], replace: true });
+    await call(s, 'paint_atlas_sheet', { ...bake, faces: [{ part: hull, include: 'all' }] });
+    const r = await call(s, 'paint_atlas_sheet', { ...bake, faces: [{ part: other, include: 'all' }], replace: true });
     expect(r.text).toMatch(/24 faces of the design show the slot/);
   });
 
-  it('bake_textures paints a generated tiling image at its own repeat, and needs tileFt for a file', async () => {
+  it('paint_atlas_sheet paints a generated tiling image at its own repeat, and needs tileFt for a file', async () => {
     const { s, hull } = await withHull();
-    const r = await call(s, 'bake_textures', { faces: [{ part: hull, include: 'all' }], slot: 4, image_px: 64, material: { generate: { kind: 'grating', options: { sizePx: 32 } } } });
+    const r = await call(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 4, image_px: 64, material: { generate: { kind: 'grating', options: { sizePx: 32 } } } });
     expect(r.images![0]!.description).toMatch(/painted with a generated grating tiled every \d+(\.\d+)? ft/);
     writeFileSync(join(root, 'tile.png'), readFileSync(join(root, 'sheets', 'atlas3.png')));
-    expect(await refusal(call(s, 'bake_textures', { faces: [{ part: hull, include: 'all' }], slot: 5, material: { image: 'tile.png' } }))).toMatch(/material\.tileFt is needed/);
-    expect(await refusal(call(s, 'bake_textures', { faces: [{ part: hull, include: 'all' }], slot: 5, material: { colour: [1, 2, 3], pattern: 'hullPlating' } }))).toMatch(/exactly one of colour, pattern, image and generate/);
+    expect(await refusal(call(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 5, material: { image: 'tile.png' } }))).toMatch(/material\.tileFt is needed/);
+    expect(await refusal(call(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 5, material: { colour: [1, 2, 3], pattern: 'hullPlating' } }))).toMatch(/exactly one of colour, pattern, image and generate/);
   });
 });
 
-describe('hull_volume, memory_breakdown and shape_notes', () => {
+describe('hull_volume, memory_breakdown and find_shape_faults', () => {
   it('hull_volume gives the core figure and its estimates, changing nothing', async () => {
     const { s } = await withHull();
     const r = await reportOnly(s, 'hull_volume');
@@ -470,14 +470,14 @@ describe('hull_volume, memory_breakdown and shape_notes', () => {
     expect(compressedLine(() => { throw new Error('zstd: out of memory'); })).toBe('Compressed: not measured: the size check failed (zstd: out of memory).');
   });
 
-  it('shape_notes lists the core notes, changing nothing', async () => {
+  it('find_shape_faults lists the core notes, changing nothing', async () => {
     const s = await fresh();
-    expect((await reportOnly(s, 'shape_notes')).text).toBe('No shape notes.');
+    expect((await reportOnly(s, 'find_shape_faults')).text).toBe('No shape notes.');
     // A box wound inside out is lit from behind.
     await call(s, 'apply_edits', { edits: [addPartOfType('Hull', { faces: reverseFacing(box([0, 0, 0], [4, 4, 4])) })] });
     const notes = shapeNotes(s.requireDoc('test').design);
     expect(notes.length).toBeGreaterThan(0);
-    const r = await reportOnly(s, 'shape_notes');
+    const r = await reportOnly(s, 'find_shape_faults');
     for (const n of notes) expect(r.text).toContain(`- ${n.id}: ${n.title}`);
   });
 });
@@ -508,20 +508,20 @@ const OUT = '../outside-pipeline';
 /** A marking on the top of the box (z = 6), at its middle. */
 const MARK = { at: [0, 10, 6], up: [0, 1, 0], normal: [0, 0, 1], sizeFt: [4, 2] };
 
-describe('bake_textures refuses a bad material field and is all or nothing', () => {
+describe('paint_atlas_sheet refuses a bad material field and is all or nothing', () => {
   it("refuses a colour that isn't one, naming the field, with nothing changed", async () => {
     const { s, hull } = await withHistory();
-    const bake = (colour: unknown) => refusedUntouched(s, 'bake_textures', { faces: [{ part: hull, include: 'all' }], slot: 6, image_px: 32, material: { colour } });
+    const bake = (colour: unknown) => refusedUntouched(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 6, image_px: 32, material: { colour } });
     for (const bad of ['red', [1, 2], ['a', 'b', 'c']]) {
-      expect(await bake(bad), JSON.stringify(bad)).toBe('bake_textures: material.colour must be a color [r, g, b] or [r, g, b, a], each 0 to 255');
+      expect(await bake(bad), JSON.stringify(bad)).toBe('paint_atlas_sheet: material.colour must be a color [r, g, b] or [r, g, b, a], each 0 to 255');
     }
-    expect(await refusedUntouched(s, 'bake_textures', { faces: [{ part: hull, include: 'all' }], slot: 6, material: { pattern: 'hullPlating', seed: 'x' } })).toBe('bake_textures: material.seed must be a whole number');
-    expect(await refusedUntouched(s, 'bake_textures', { faces: [{ part: hull, include: 'all' }], slot: 6, material: { colour: [1, 2, 3] }, marks: [{ ...MARK, at: [1, 2], generate: { kind: 'grating' } }] })).toMatch(/^bake_textures: marks\[0\]\.at must be a point/);
+    expect(await refusedUntouched(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 6, material: { pattern: 'hullPlating', seed: 'x' } })).toBe('paint_atlas_sheet: material.seed must be a whole number');
+    expect(await refusedUntouched(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 6, material: { colour: [1, 2, 3] }, marks: [{ ...MARK, at: [1, 2], generate: { kind: 'grating' } }] })).toMatch(/^bake_textures: marks\[0\]\.at must be a point/);
   });
 
   it('leaves the design and its history as they were when save_png is outside the project folder', async () => {
     const { s, hull } = await withHistory();
-    const msg = await refusedUntouched(s, 'bake_textures', { faces: [{ part: hull, include: 'all' }], slot: 6, image_px: 32, material: { colour: [1, 2, 3] }, save_png: `${OUT}/sheet.png` });
+    const msg = await refusedUntouched(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 6, image_px: 32, material: { colour: [1, 2, 3] }, save_png: `${OUT}/sheet.png` });
     expect(msg).toMatch(/outside the project folder/);
     expect(existsSync(resolve(root, OUT))).toBe(false);
   });
@@ -530,14 +530,14 @@ describe('bake_textures refuses a bad material field and is all or nothing', () 
     const { s, hull } = await withHistory();
     // A folder where the file would go: the path passes the check, and the write itself fails.
     mkdirSync(join(root, 'taken.png'), { recursive: true });
-    const msg = await refusedUntouched(s, 'bake_textures', { faces: [{ part: hull, include: 'all' }], slot: 6, image_px: 32, material: { colour: [1, 2, 3] }, save_png: 'taken.png' });
+    const msg = await refusedUntouched(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 6, image_px: 32, material: { colour: [1, 2, 3] }, save_png: 'taken.png' });
     expect(msg).toMatch(/couldn't write taken\.png/);
   });
 
   it('bakes a generated marking onto the sheet', async () => {
     const { s, hull } = await withHull();
-    const plain = await call(s, 'bake_textures', { faces: [{ part: hull, include: 'all' }], slot: 7, image_px: 64, material: { colour: [200, 200, 200] } });
-    const r = await oneStep(s, 'bake_textures', {
+    const plain = await call(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 7, image_px: 64, material: { colour: [200, 200, 200] } });
+    const r = await oneStep(s, 'paint_atlas_sheet', {
       faces: [{ part: hull, include: 'all' }], slot: 7, image_px: 64, material: { colour: [200, 200, 200] },
       marks: [{ ...MARK, generate: { kind: 'registry', options: { text: 'NCC', sizePx: 64 } } }],
     }, 'bake textures into slot 7');
@@ -553,13 +553,13 @@ describe('every path a pipeline tool takes goes through the project folder', () 
     const out = `${OUT}/x.png`;
     return {
       'import_mesh path': ['import_mesh', { ...IMPORT, path: `${OUT}/x.obj` }],
-      'fit_to_reference references[].path': ['fit_to_reference', { references: [{ view: 'top', path: out }], length_ft: 20 }],
-      'fit_to_reference save_overlays': ['fit_to_reference', { references: [{ view: 'top', path: 'top-ref.png' }], length_ft: 20, save_overlays: OUT }],
+      'compare_with_reference references[].path': ['compare_with_reference', { references: [{ view: 'top', path: out }], length_ft: 20 }],
+      'compare_with_reference save_overlays': ['compare_with_reference', { references: [{ view: 'top', path: 'top-ref.png' }], length_ft: 20, save_overlays: OUT }],
       'place_kit library': ['place_kit', { library: `${OUT}/kit.SoH`, placements: [] }],
       'plan_textures requests[].image': ['plan_textures', { requests: [{ name: 'n', image: out, tiles: false, faces }], apply: true }],
-      'bake_textures material.image': ['bake_textures', { faces, slot: 6, image_px: 32, material: { image: out, tileFt: 2 } }],
-      'bake_textures marks[].image': ['bake_textures', { faces, slot: 6, image_px: 32, material: { colour: [1, 2, 3] }, marks: [{ ...MARK, image: out }] }],
-      'bake_textures save_png': ['bake_textures', { faces, slot: 6, image_px: 32, material: { colour: [1, 2, 3] }, save_png: out }],
+      'paint_atlas_sheet material.image': ['paint_atlas_sheet', { faces, slot: 6, image_px: 32, material: { image: out, tileFt: 2 } }],
+      'paint_atlas_sheet marks[].image': ['paint_atlas_sheet', { faces, slot: 6, image_px: 32, material: { colour: [1, 2, 3] }, marks: [{ ...MARK, image: out }] }],
+      'paint_atlas_sheet save_png': ['paint_atlas_sheet', { faces, slot: 6, image_px: 32, material: { colour: [1, 2, 3] }, save_png: out }],
     };
   };
 
@@ -582,7 +582,7 @@ describe('every path a pipeline tool takes goes through the project folder', () 
 
   it('has a row for each path field of the eight tools, and the reports take no input', () => {
     expect(Object.keys(rows(0)).sort()).toEqual(pathFields());
-    for (const name of ['hull_volume', 'memory_breakdown', 'shape_notes']) {
+    for (const name of ['hull_volume', 'memory_breakdown', 'find_shape_faults']) {
       expect(Object.keys(pipelineTools.find((t) => t.name === name)!.inputSchema.properties ?? {}), name).toEqual([]);
     }
   });
@@ -605,7 +605,7 @@ describe("the nested schemas are the core's", () => {
   const tool = (name: string) => pipelineTools.find((t) => t.name === name)!.inputSchema;
 
   it('takes the core material, marking and request schemas, a path or a generated texture in place of the bytes', () => {
-    const bake = props(tool('bake_textures'));
+    const bake = props(tool('paint_atlas_sheet'));
     const material = (bake.material as { properties: Record<string, unknown> }).properties;
     const mark = ((bake.marks as { items: { properties: Record<string, unknown>; required: string[] } }).items);
     const request = ((props(tool('plan_textures')).requests as { items: { properties: Record<string, unknown>; required: string[] } }).items);

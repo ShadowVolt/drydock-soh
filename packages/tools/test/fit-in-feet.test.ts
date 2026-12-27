@@ -25,7 +25,7 @@ async function withBox(): Promise<{ s: Session; hull: number }> {
   return { s, hull: r.changed![0]! };
 }
 const fit = (s: Session, more: object = {}): Promise<ToolResult> =>
-  call(s, 'fit_to_reference', { references: [{ view: 'top', path: 'top.png' }], length_ft: 20, beam_ft: 20, ...more });
+  call(s, 'compare_with_reference', { references: [{ view: 'top', path: 'top.png' }], length_ft: 20, beam_ft: 20, ...more });
 
 describe('a fit in feet', () => {
   it('says that the inside of an outline is not compared', async () => {

@@ -98,7 +98,7 @@ export function byRoom({ design, companion }: Pair, rows: readonly RoomRow[], al
 
 /** The way to mend each problem of the interior that has one, by the check's fix (INTERIOR_CHECKS); explain_problem for the rest. */
 const FIXES: Readonly<Record<string, string>> = {
-  refitWalked: 'mend_room refit', setRoomEdge: 'mend_room hold_edge or open_edge', letDrydockKeep: "mend_room fit_room keeps the part; keep_again makes it anew", keepInside: 'mend_room cut_out', closeGap: 'close_gap', layBarrierFloor: 'mend_room thicken', setLiftLink: 'set_lift', keepAboard: 'mend_room keep_aboard', bakeRoomLight: 'bake_room_light', setRoom: 'set_room ceiling_glow',
+  refitWalked: 'fix_room refit', setRoomEdge: 'fix_room hold_edge or open_edge', letDrydockKeep: "fix_room fit_room keeps the part; keep_again makes it anew", keepInside: 'fix_room cut_out', closeGap: 'rejoin_rooms', layBarrierFloor: 'fix_room thicken', setLiftLink: 'set_lift', keepAboard: 'fix_room keep_aboard', bakeRoomLight: 'bake_room_light', setRoom: 'set_room ceiling_glow',
 };
 const fixOf = (p: Problem): string => {
   const fix = INTERIOR_CHECKS[p.id]?.fix;
@@ -134,7 +134,7 @@ function roomLines(s: Session, live: Pair, row: RoomRow, withParts: boolean): (s
   const lines: (string | (() => string))[] = [
     `${row.name}: ${row.kind === 'look-only' ? 'a room only for looks' : row.kind === 'corridor' ? 'a corridor' : 'a room'}, ${floorWords(row)}, ${sizeWords(pair, rowOf(pair, key))}, floor at (${placeOf(r.frame).map((k) => to(k, 2)).join(', ')})${turnWords(r.frame)}.`,
   ];
-  if (row.key === null) lines.push('Found: it was made outside Drydock. Ask the user before adopt_room takes it over; what follows is how it would be then.');
+  if (row.key === null) lines.push('Found: it was made outside Drydock. Ask the user before take_over_room takes it over; what follows is how it would be then.');
   if (row.maybeCorridor) lines.push('It may be a corridor: it is long and has two doors.');
   const wrong = problemsByRoom(s, live, [row])[0]!;
   if (wrong.length) lines.push(`Wrong with it: ${wrong.length}.`, ...wrong.map((p) => `- ${p.title}${fixOf(p)}`));
@@ -164,7 +164,7 @@ function roomLines(s: Session, live: Pair, row: RoomRow, withParts: boolean): (s
   }
   if (row.key !== null) {
     const changed = [key, ...links.map(([k]) => k)].flatMap((k) => ownedStates(design, companion, k).filter((o) => o.state === 'edited' || o.state === 'deleted').map((o) => `"${k === key ? '' : `${k} `}${o.job} ${o.key}" ${o.state === 'edited' ? 'changed' : 'deleted'}`));
-    if (changed.length) lines.push(`By hand, so Drydock leaves them: ${listed(changed)}. mend_room keep_again gives one back.`);
+    if (changed.length) lines.push(`By hand, so Drydock leaves them: ${listed(changed)}. fix_room keep_again gives one back.`);
   }
   if (withParts) {
     const parts = roomContents(design, companion, key);
@@ -249,12 +249,12 @@ const INSIDE = 'a place in the open inside a hull or a modeled space, 3 ft or so
 
 // proposeRoom. What add_room with inside would make there, and where the space is open.
 const proposeRoomTool = roomTool(
-  'propose_room',
+  'preview_room',
   'Looks at the space round a place inside the ship and says what room add_room with inside would make of it. Changes nothing.',
   { at: { ...POINT, required: true, description: INSIDE } },
   (s, v) => {
     const at = at3(v.at);
-    const { hull, space, leaks } = roundOf(pairOf(s, 'propose_room'), at);
+    const { hull, space, leaks } = roundOf(pairOf(s, 'preview_room'), at);
     if (!hull.length && !space) return { text: fitted([`No closed space was found round ${point(at)}: it is outside the ship, inside something solid, or open on a side.`, ...leakWords(leaks)], '') };
     const all = space?.pieces.flatMap((p) => p.outline.map((c) => c.at)) ?? [];
     const wide = (k: 0 | 1): number => Math.max(...all.map((c) => c[k])) - Math.min(...all.map((c) => c[k]));
@@ -264,7 +264,7 @@ const proposeRoomTool = roomTool(
         [
           space
             ? `People could walk in ${num(wide(0))} by ${num(wide(1))} ft there, up to ${num(high)} ft high, floor at ${point(placeOf(space.frame))}${space.pieces.length > 1 ? `, in ${space.pieces.length} pieces` : ''}.`
-            : 'No floor was found that people could walk on: after add_room, edit_room with an outline and a height draws it.',
+            : 'No floor was found that people could walk on: after add_room, set_room_shape with an outline and a height draws it.',
           hull.length ? `It is inside hull ${listed(hull.map((id) => `#${id}`))}, whose inner faces would be the walls. With line: true the room gets a copy of them as its own.` : 'No closed hull is round it: the room is that space alone, and the parts round it stay as they are.',
           ...leakWords(leaks),
           'Nothing was changed.',
@@ -291,7 +291,7 @@ const addRoom = roomTool(
     outline: { type: 'array', description: `corners of its floor about at: ${BULGE}`, schema: CORNERS },
     height: { type: 'number', description: 'for outline' },
     parts: { type: 'array', items: { type: 'integer' }, description: 'Room and Mesh parts that are the room; then use fit_walked_space' },
-    inside: { type: 'array', description: `the space round ${INSIDE}: propose_room says what it is. Needs walls 'none'`, schema: POINT },
+    inside: { type: 'array', description: `the space round ${INSIDE}: preview_room says what it is. Needs walls 'none'`, schema: POINT },
     line: { type: 'boolean', description: "with inside, in a hull: copy the hull's inner faces as the room's own walls" },
     crew: { type: 'boolean', description: 'crew use it' },
     crawl: { type: 'boolean', description: 'a crawlspace: a low ceiling is meant' },
@@ -310,7 +310,7 @@ const addRoom = roomTool(
     if (v.inside && (v.at || v.up || v.turn_deg !== undefined)) refuse(tool, 'a room made of the space inside stands where that is: leave at, up and turn_deg out.');
     if (v.inside && v.walls !== 'none') refuse(tool, "the space inside has walls of its own: walls is 'none' there. In a hull, line: true copies its inner faces.");
     const round = v.inside ? roundOf(pair, at3(v.inside)) : null;
-    if (round && !round.hull.length && !round.space) refuse(tool, `no closed space was found round ${point(at3(v.inside))}. propose_room says where it is open.`);
+    if (round && !round.hull.length && !round.space) refuse(tool, `no closed space was found round ${point(at3(v.inside))}. preview_room says where it is open.`);
     if (round && v.line && !round.hull.length) refuse(tool, 'no closed hull is round that place, so there is nothing to line it with.');
     if (!v.parts && !v.at && !round) refuse(tool, 'say where it stands: at, the middle of its floor.');
     const frame = round ? (round.space?.frame ?? standing(at3(v.inside), [0, 0, 1], 0)) : standing(v.at ? at3(v.at) : underParts(tool, pair, v.parts as number[]), unit(v.up ? at3(v.up) : [0, 0, 1]) ?? refuse(tool, 'up is a direction, not [0, 0, 0].'), v.turn_deg ?? 0);
@@ -335,7 +335,7 @@ const addRoom = roomTool(
       return [
         `Made ${r.name}, ${sizeWords(after, rowOf(after, key))}, floor at ${point(placeOf(r.frame))}: walls ${v.walls}, light ${lightWords(r.light[0]!)}${r.gravity[0] && r.gravity[0].down.kind !== 'flat' ? `, down ${gravityWords(r.gravity[0])}` : ''}.`,
         ...(round?.hull.length ? [`Its walls are ${v.line ? 'a lining copied from' : 'the inner faces of'} hull ${listed(round.hull.map((id) => `#${id}`))}.`] : []),
-        ...(round && !round.space ? ['Nobody can walk in it yet: draw where people walk with edit_room, an outline and a height.'] : []),
+        ...(round && !round.space ? ['Nobody can walk in it yet: draw where people walk with set_room_shape, an outline and a height.'] : []),
         ...leakWords(round?.leaks ?? []),
         ...(v.parts && walls === 'plain' ? ['Its walls are the model: Drydock draws plain ones only for a room with an outline.'] : []),
         `${broughtWords(r)} ${r.crew ? 'Crew use it.' : 'Crew stay out of it.'}`,
@@ -368,7 +368,7 @@ function reshaped(tool: string, r: RoomRecord, piece: string | undefined, outlin
 
 // reshapeRoom, scaleRoom. The new size, and what was changed by hand and so left as it was.
 const editRoom = roomTool(
-  'edit_room',
+  'set_room_shape',
   'Gives a room another floor outline or height, or scales a modeled one. Paint, joints and what was changed by hand stay. In a modeled room the outline is where people walk.',
   {
     room: ROOM,
@@ -380,7 +380,7 @@ const editRoom = roomTool(
     replace_walked: REPLACE_WALKED,
   },
   (s, v) => {
-    const tool = 'edit_room';
+    const tool = 'set_room_shape';
     const pair = pairOf(s, tool);
     const { key, row } = keptRoom(tool, pair, v.room);
     const shape = v.outline !== undefined || v.height !== undefined;
@@ -664,11 +664,11 @@ const deleteRoom = roomTool(
 
 // adoptRoom.
 const adoptRoom = roomTool(
-  'adopt_room',
+  'take_over_room',
   'Has Drydock keep track of rooms made outside it, so that the room tools can change them. Their parts stay as they are. Ask the user first.',
   { rooms: { ...ROOMS, required: false }, all: { type: 'boolean', description: 'every found room' }, name: { type: 'string', description: "one room's name from now on" }, split: { type: 'boolean', description: 'a room for each of its walked parts' }, corridor: { type: 'boolean', description: 'it is a corridor' } },
   (s, v) => {
-    const tool = 'adopt_room';
+    const tool = 'take_over_room';
     const pair = pairOf(s, tool);
     const every = roomsOf(pair.design, pair.companion);
     if ((v.rooms !== undefined) === (v.all === true)) refuse(tool, 'name the rooms, or give all: true, one of the two.');
@@ -691,7 +691,7 @@ return names.length === 1
 
 // letDrydockKeep, refitWalked, setRoomEdge, keepAboard, keepInside, layBarrierFloor: the remedies the interior's problems name.
 const mendRoom = roomTool(
-  'mend_room',
+  'fix_room',
   'Does the one thing that mends a problem of a room; list_rooms with the room says which.',
   {
     room: ROOM,
@@ -705,7 +705,7 @@ const mendRoom = roomTool(
     other: { type: 'string', description: "the other room's name" },
   },
   (s, v) => {
-    const tool = 'mend_room';
+    const tool = 'fix_room';
     const pair = pairOf(s, tool);
     const { key, row } = keptRoom(tool, pair, v.room);
     const other = (): { ref: string | number; name: string } => {
@@ -785,7 +785,7 @@ const POOR: Readonly<Record<FitTrouble, string>> = {
 const fitWords = (f: FitResult): string[] => [
   `The floor people walk on is at most ${num(f.floorErrorFt)} ft off the model's, and ${Math.round(f.keptShare * 100)}% of the floor they could stand on is kept, in ${plural(f.shells.reduce((n, x) => n + x.faces.length, 0), 'face')}.`,
   ...(f.mended ? [`${plural(f.mended, 'open place')} of the model ${f.mended === 1 ? 'was' : 'were'} taken as closed.`] : []),
-  ...(f.poor.length ? [`It fits poorly: ${listed(f.poor.map((p) => POOR[p]))}. Drawing the walkable space is better: edit_room with an outline and a height.`] : []),
+  ...(f.poor.length ? [`It fits poorly: ${listed(f.poor.map((p) => POOR[p]))}. Drawing the walkable space is better: set_room_shape with an outline and a height.`] : []),
 ];
 
 // fitWalked, then reshapeRoom with { seen: { kind: 'fit' } }. How far off it is, how many faces, and what makes it poor.
@@ -799,7 +799,7 @@ const fitWalkedSpace = roomTool(
     const row = v.try ? roomNamed(tool, live.design, live.companion, v.room).row : keptRoom(tool, live, v.room).row;
     const pair = asKept(live, row);
     const r = recordOf(pair.companion, pair.key);
-    const of = r.seen.kind === 'parts' ? r.seen.ids : r.seen.kind === 'fit' ? r.seen.of : refuse(tool, r.seen.kind === 'hull' ? `${r.name} is the hull's own inside: draw where people walk with edit_room.` : `${r.name} is drawn, not modeled, so its walkable space follows its walls.`);
+    const of = r.seen.kind === 'parts' ? r.seen.ids : r.seen.kind === 'fit' ? r.seen.of : refuse(tool, r.seen.kind === 'hull' ? `${r.name} is the hull's own inside: draw where people walk with set_room_shape.` : `${r.name} is drawn, not modeled, so its walkable space follows its walls.`);
     const options = { ...FIT_DEFAULTS, ...(r.seen.kind === 'fit' ? r.seen.options : {}), ...(v.headroom === undefined ? {} : { headroomFt: v.headroom }), ...(v.slope_deg === undefined ? {} : { maxSlopeDeg: v.slope_deg }) };
     const fit = fitWalked(pair.design, of, { frame: r.frame, options });
     if (v.try) return { text: fitted([`Only tried on ${r.name}, nothing was changed.`, ...fitWords(fit)], '') };

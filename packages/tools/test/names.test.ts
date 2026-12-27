@@ -113,6 +113,6 @@ describe('with a design open', () => {
     const [old, now, a, b] = r.value as unknown[];
     expect(now).toEqual(old);
     expect([a, b]).toEqual(['function', 'function']);
-    await expect(runScript(s, { code: 'api.hideOrLockParts([77], { hidden: true });', description: 'refused' })).rejects.toThrow('at hideOrLockParts');
+    await expect(runScript(s, { code: 'api.hideOrLockParts([77], { hidden: true });', description: 'refused' })).rejects.toThrow('there is no part 77');
   });
 });

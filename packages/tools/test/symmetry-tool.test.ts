@@ -29,8 +29,8 @@ beforeEach(() => {
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
 const run = (args: unknown) => {
-  const t = tools.find((x) => x.name === 'set_live_symmetry');
-  if (!t) throw new Error('no tool set_live_symmetry');
+  const t = tools.find((x) => x.name === 'keep_symmetric');
+  if (!t) throw new Error('no tool keep_symmetric');
   return t.handler(s, args);
 };
 async function refusal(p: Promise<unknown>): Promise<string> {
@@ -42,7 +42,7 @@ async function refusal(p: Promise<unknown>): Promise<string> {
   throw new Error('expected a refusal, got none');
 }
 
-describe('set_live_symmetry', () => {
+describe('keep_symmetric', () => {
   it("make_symmetric's answer drops only the session's own line for the step, whatever comes before it", async () => {
     doc.apply(api.commandOf(api.moveElements(1, { points: [[-2, -2, -2]] }, api.translation([-1, 0, 0]))));
     // A lead line the session might put first (as it does for an edit under live symmetry) stays in the answer.
@@ -58,7 +58,7 @@ describe('set_live_symmetry', () => {
     expect(lines.some((l) => l.startsWith('Check: '))).toBe(true);
   });
 
-  it('set_live_symmetry turns it on, refuses differing halves, and makes symmetric as one step', async () => {
+  it('keep_symmetric turns it on, refuses differing halves, and makes symmetric as one step', async () => {
     // On a symmetric part: the plane at 0 on x, +x kept (a tie), one undo step; the answer is one line.
     const on = await run({ part: 1, on: true });
     expect(doc.companion.symmetry['1']).toEqual({ axis: 'x', at: 0, keep: 'positive' });
@@ -71,7 +71,7 @@ describe('set_live_symmetry', () => {
     doc.apply(api.commandOf(api.moveElements(1, { points: [[-2, -2, -2]] }, api.translation([-1, 0, 0]))));
     const design = doc.design, companion = doc.companion, label = doc.undoLabel;
     const why = await refusal(run({ part: 1, on: true }));
-    expect(why).toBe("set_live_symmetry: part 1's halves differ about x = 0 ft; give make_symmetric: true to rebuild it from the -x half first");
+    expect(why).toBe("keep_symmetric: part 1's halves differ about x = 0 ft; give make_symmetric: true to rebuild it from the -x half first");
     expect(doc.design).toBe(design);
     expect(doc.companion).toBe(companion);
     expect(doc.undoLabel).toBe(label);
@@ -101,7 +101,7 @@ describe('set_live_symmetry', () => {
     expect((await run({ part: 1, on: false })).text).toBe('Part 1 has no live symmetry, so nothing changed.');
     expect(doc.canUndo).toBe(false);
     expect(await refusal(run({ part: 2, on: true }))).toMatch(/^set_live_symmetry: part 2 is a .*; live symmetry works on Hull and Mesh parts only$/);
-    expect(await refusal(run({ part: 99, on: true }))).toBe('set_live_symmetry: the design has no part 99');
+    expect(await refusal(run({ part: 99, on: true }))).toBe('keep_symmetric: the design has no part 99');
   });
 
   it('make_symmetric is refused, with nothing changed, while the companion file is unreadable', async () => {

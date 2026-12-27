@@ -5,7 +5,7 @@ import { questions } from '../questions';
 import type { Session } from '../session';
 import { objectSchema, readInput, ToolRefused, type ToolDef, type ToolResult } from '../tool';
 
-const NAME = 'sample_surface';
+const NAME = 'measure_surface';
 
 type AxisName = 'x' | 'y' | 'z';
 type SideName = 'positive' | 'negative';
@@ -219,8 +219,8 @@ const LIST_CUTS_FIELDS = {
 const listCutsTool: ToolDef = {
   name: 'list_cuts',
   description:
-    'Lists the cuts, slices and plates a loft, form or body keeps, by step, to take out or change one with set_cutter. Changes nothing.',
-  more: 'set_cutter with a step and shape: null takes that cut out, with no new loft; with a BodyShape it cuts with that instead. In a script: api.cutsOf(design, null, part) and api.setCutter(part, step, api.shapeBody(\'box\', [min, max])).',
+    'Lists the cuts, slices and plates a loft, form or body keeps, by step, to take out or change one with change_or_remove_cut. Changes nothing.',
+  more: 'change_or_remove_cut with a step and shape: null takes that cut out, with no new loft; with a BodyShape it cuts with that instead. In a script: api.cutsOf(design, null, part) and api.changeOrRemoveCut(part, step, api.shapeBody(\'box\', [min, max])).',
   inputSchema: objectSchema(LIST_CUTS_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const { part } = readInput('list_cuts', LIST_CUTS_FIELDS, input);

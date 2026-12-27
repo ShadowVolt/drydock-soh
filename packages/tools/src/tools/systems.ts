@@ -61,14 +61,14 @@ function gapLines(d: Design, quality: number): string[] {
 // ------------------------------------------------------------------ systems_report
 
 const REPORT_FIELDS = {
-  quality: { type: 'integer', description: "the quality to work the numbers out at, 1 to 255; the design's chosen quality (set_quality) when left out" },
+  quality: { type: 'integer', description: "the quality to work the numbers out at, 1 to 255; the design's chosen quality (set_parts_quality) when left out" },
   sections: { type: 'array', items: { type: 'string', enum: REPORT_SECTIONS }, description: `only these sections: ${REPORT_SECTIONS.join(', ')}` },
 } as const;
 
 const systemsReportTool: ToolDef = {
   name: 'systems_report',
   description:
-    "The game's ship report for the open design, its lines as the game prints them, worked out at the design's chosen quality (set_quality) or the one given: hull, engineering, fuel, sensors, shields, weapons, damage control, quarters and hold. " +
+    "The game's ship report for the open design, its lines as the game prints them, worked out at the design's chosen quality (set_parts_quality) or the one given: hull, engineering, fuel, sensors, shields, weapons, damage control, quarters and hold. " +
     "A line Drydock can't compute says \"not computed\" and why; Drydock's own lines are marked. Changes nothing: a quality given here is for this answer only.",
   inputSchema: objectSchema(REPORT_FIELDS),
   async handler(s, input): Promise<ToolResult> {
@@ -91,7 +91,7 @@ const systemsReportTool: ToolDef = {
 // ------------------------------------------------------------------ set_quality
 
 const setQualityTool = companionTool(
-  'set_quality',
+  'set_parts_quality',
   "Sets the quality the open design's Systems numbers are worked out at, 1 to 255: what the ship does with parts of that quality. Kept in the companion; the design's own Min Quality, which Finalize checks, stays as it is (set_design_properties sets it). The answer says when Min Quality refuses what this quality passes.",
   { quality: { type: 'integer', required: true, description: 'the quality, 1 to 255' } },
   (v) => setQuality(v.quality as number),
@@ -102,8 +102,8 @@ const setQualityWithGap: ToolDef = {
   ...setQualityTool,
   async handler(s, input) {
     const r = await setQualityTool.handler(s, input);
-    const d = s.requireDoc('set_quality').design;
-    const gap = gapLines(d, qualityOf(s.requireDoc('set_quality').companion));
+    const d = s.requireDoc('set_parts_quality').design;
+    const gap = gapLines(d, qualityOf(s.requireDoc('set_parts_quality').companion));
     return gap.length ? { ...r, text: [r.text, ...gap].join('\n') } : r;
   },
 };
@@ -164,9 +164,8 @@ function totalLine(d: Design): string {
 const setVolumesTool: ToolDef = {
   name: 'set_volumes',
   description:
-    "Sets the open design's volumes, in the order given, as the game's Spacecraft Design Properties dialog takes each slider: over the hull volume the others give way (the framework first, then shares of the rest), under it the framework takes the spare. " +
-    'A value is held to 0 through the hull volume. With rebalance: false they are stored as given, and a total over the hull volume is refused. Says what moved, the framework included. ' +
-    "Refused on a design whose hull volume isn't measured (a hull past the 800 m size limit).",
+    "Sets the open design's volumes, in the order given, as the game's Spacecraft Design Properties dialog takes each slider: over the hull volume the others give way (the framework first, then shares of the rest), under it the framework takes the spare. ",
+  more: "A value is held to 0 through the hull volume. With rebalance: false they are stored as given, and a total over the hull volume is refused. Says what moved, the framework included. Refused on a design whose hull volume isn't measured (a hull past the 800 m size limit).",
   inputSchema: objectSchema(VOLUME_FIELDS),
   async handler(s, input): Promise<ToolResult> {
     const { volumes, rebalance } = readInput('set_volumes', VOLUME_FIELDS, input);
@@ -461,17 +460,17 @@ export function crewText(r: CrewRoles): string {
 }
 
 const crewRolesTool: ToolDef = {
-  name: 'crew_roles',
+  name: 'list_crew_roles',
   description:
     "Who crews the open design: whether it flies itself, whether an officer can run its orders, what each station, console and turret does, the bays crewed, the transporter, the berths, how many people the life support keeps, and what the ship's systems make of each door. A missing flight job names the station to add. Changes nothing.",
   more:
     "It flies itself with navigator, helm and engineer stations that crew can reach. An officer needs an officer berth and a command seat. Worked out at the design's chosen quality.",
   inputSchema: objectSchema({}),
   async handler(s, input): Promise<ToolResult> {
-    readInput('crew_roles', {}, input);
-    const doc = s.requireDoc('crew_roles');
+    readInput('list_crew_roles', {}, input);
+    const doc = s.requireDoc('list_crew_roles');
     const r = crewRoles(doc.design, { quality: qualityOf(doc.companion) });
-    if (r === null) throw new ToolRefused("crew_roles: this design's properties can't be read, so there are no crew roles to show");
+    if (r === null) throw new ToolRefused("list_crew_roles: this design's properties can't be read, so there are no crew roles to show");
     return { text: crewText(r) };
   },
 };
@@ -502,13 +501,14 @@ export const addedLine = (x: HullSuggestion): string =>
 const metres = (t: readonly number[]): string => t.map((v) => (v / 3.28083989501312).toFixed(3)).join(', ');
 
 const volumeSuggestionsTool: ToolDef = {
-  name: 'volume_suggestions',
+  name: 'suggest_hull_volume',
   description:
-    "What finalize_design would do to raise the open design's hull volume, and changes nothing: the off-grid offset it moves the copy by (under a meter on each axis), and the closed Hull boxes it can add, by id: hidden core boxes inside a skin of thin hull parts, and stacked parts, which gain only because the game counts the same space twice. Each with where it sits and its gain measured; an id names the grid corners its box spans. Pass the ids you want to finalize_design's accept.",
+    "What finalize_design would do to raise the open design's hull volume, and changes nothing: the off-grid offset it moves the copy by (under a meter on each axis), and the closed Hull boxes it can add, by id: hidden core boxes inside a skin of thin hull parts, and stacked parts, which gain only because the game counts the same space twice. Pass the ids you want to finalize_design's accept.",
+  more: "Each with where it sits and its gain measured; an id names the grid corners its box spans.",
   inputSchema: objectSchema({}),
   async handler(s, input): Promise<ToolResult> {
-    readInput('volume_suggestions', {}, input);
-    const d = s.requireDoc('volume_suggestions').design;
+    readInput('suggest_hull_volume', {}, input);
+    const d = s.requireDoc('suggest_hull_volume').design;
     const v = volumeSuggestions(d);
     const lines: string[] = [];
     const now = hullVolume(d);
@@ -545,20 +545,20 @@ function finish(gen: Generator<unknown, FinalizeResult>): FinalizeResult {
 }
 
 const FINALIZE_FIELDS = {
-  accept: { type: 'array', items: { type: 'string' }, description: 'the ids from volume_suggestions to add, as it gives them, like ["core@-3,2,1..4,6,3"]; none when left out. An id names where its box sits, so after an edit an id that no longer fits is refused' },
+  accept: { type: 'array', items: { type: 'string' }, description: 'the ids from suggest_hull_volume to add, as it gives them, like ["core@-3,2,1..4,6,3"]; none when left out. An id names where its box sits, so after an edit an id that no longer fits is refused' },
   replace: { type: 'boolean', description: 'true to write over a .final.SoH this session did not write, or one changed since' },
 } as const;
 
 const finalizeDesignTool: ToolDef = {
   name: 'finalize_design',
   description:
-    "Makes the final copy of the open design, the file that goes into the game, as Name.final.SoH beside the design's file; the design itself stays as it is. It commits the paint, adds the boxes in accept (ids from volume_suggestions), stores the measured hull volume and runs every check on the copy. Refused, writing nothing, when a check refuses Finalize (the answer lists them), when the design has unsaved changes (save_design first) or was opened from a final copy.",
-  more:
+    "Makes the final copy of the open design, the file that goes into the game, as Name.final.SoH beside the design's file; the design itself stays as it is. It commits the paint, adds the boxes in accept (ids from suggest_hull_volume), stores the measured hull volume and runs every check on the copy. ",
+  more: "Refused, writing nothing, when a check refuses Finalize (the answer lists them), when the design has unsaved changes (save_design first) or was opened from a final copy. " +
     "The copy also gets the off-grid offset, and the volume gained goes into the framework. An accepted id that is not offered is refused. The answer says where each added box sits, what it gained, and for a refusal the step that brought the problem. No companion file is written beside the copy. A .final.SoH this session didn't write is kept unless replace is true. Near the game's compressed-size limit it writes and says so.",
   inputSchema: objectSchema(FINALIZE_FIELDS),
   async handler(s, input): Promise<ToolResult> {
     const { accept, replace } = readInput('finalize_design', FINALIZE_FIELDS, input);
-    if (accept && !accept.every((x): x is string => typeof x === 'string')) throw new ToolRefused('finalize_design: accept is a list of suggestion ids as volume_suggestions gives them, like ["core@-3,2,1..4,6,3"]');
+    if (accept && !accept.every((x): x is string => typeof x === 'string')) throw new ToolRefused('finalize_design: accept is a list of suggestion ids as suggest_hull_volume gives them, like ["core@-3,2,1..4,6,3"]');
     const doc = s.requireDoc('finalize_design');
     if (s.path === null) throw new ToolRefused('finalize_design: the design has no file yet. Save it with save_design first; the final copy goes beside it.');
     if (isFinalCopy(s.path)) {

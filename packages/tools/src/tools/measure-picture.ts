@@ -7,7 +7,7 @@ import type { Session } from '../session';
 import { objectSchema, readInput, ToolRefused, type JsonSchema, type ToolDef, type ToolResult } from '../tool';
 import { planeById, readPlanePicture } from './references';
 
-const NAME = 'measure_picture';
+const NAME = 'measure_reference';
 /** The largest file read: what the app takes for a reference picture. */
 const MAX_BYTES = 64 * 1024 * 1024;
 /** The most edges told; a line over a rough photo can meet hundreds. */
@@ -195,7 +195,7 @@ const measurePicture: ToolDef = {
     const f = readInput(NAME, FIELDS, input);
     if ((f.file === undefined) === (f.reference === undefined)) no('give file or reference, one of them');
     if ([f.zoom, f.line, f.outline].filter((x) => x !== undefined).length !== 1) no('give one of zoom, line and outline');
-    if (f.reference !== undefined && f.scale !== undefined) no('a reference picture has a scale of its own; leave out scale, or change the picture\'s size with set_reference');
+    if (f.reference !== undefined && f.scale !== undefined) no('a reference picture has a scale of its own; leave out scale, or change the picture\'s size with add_or_change_reference');
     const plane = f.reference === undefined ? null : planeById(s, NAME, f.reference);
     let bytes: Uint8Array;
     if (plane) bytes = await readPlanePicture(s, NAME, plane);

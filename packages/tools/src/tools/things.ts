@@ -105,14 +105,14 @@ const LIST_FIELDS = { game: { type: 'boolean', description: "true to list the ga
 const MAX_LINES = 60;
 
 const listThingsTool: ToolDef = {
-  name: 'list_things',
+  name: 'list_assemblies',
   description:
     "Lists the open design as the user sees it: the groups they named, hulls with their panel lines, stations, consoles and turrets with their sets, and how many other parts there are by type. " +
-    "The game's own parts (walkable spaces, crew paths, barriers, voids, unseen hull) are only counted; game: true lists their ids. Act on a thing by its main part's id: delete_part and copy_parts bring what belongs to it. list_parts lists every part.",
+    "The game's own parts (walkable spaces, crew paths, barriers, voids, unseen hull) are only counted; game: true lists their ids. Act on a thing by its main part's id: delete_part and copy_parts_to_point bring what belongs to it. list_parts lists every part.",
   inputSchema: objectSchema(LIST_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
-    const { game } = readInput('list_things', LIST_FIELDS, input);
-    const { design: d, companion: c } = s.requireDoc('list_things');
+    const { game } = readInput('list_assemblies', LIST_FIELDS, input);
+    const { design: d, companion: c } = s.requireDoc('list_assemblies');
     const t = questions.partTable(d);
     const types = new Map(Array.from(t.id, (id, i) => [id, t.type[i]!] as const));
     const title = (id: number): string => {

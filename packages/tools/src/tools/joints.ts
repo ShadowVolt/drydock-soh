@@ -160,12 +160,12 @@ const joinRooms = roomTool(
 );
 
 // setRoomLink.
-const setLink = roomTool('set_link', 'Moves or changes a door, opening or window. The old hole closes and the new one is cut. A new width or height makes its shape a plain box. door puts a plain door into an opening, or takes the door out and leaves the opening.', { link: JOINT, at: { type: 'array', description: 'its new place, on the floor in the wall', schema: POINT }, width: FEET, height: FEET, door: { type: 'boolean', description: 'with a door or without' }, outer: OUTER, crew: CREW }, (s, v) => {
-  const tool = 'set_link';
+const setLink = roomTool('set_room_joint', 'Moves or changes a door, opening or window. The old hole closes and the new one is cut. A new width or height makes its shape a plain box. door puts a plain door into an opening, or takes the door out and leaves the opening.', { link: JOINT, at: { type: 'array', description: 'its new place, on the floor in the wall', schema: POINT }, width: FEET, height: FEET, door: { type: 'boolean', description: 'with a door or without' }, outer: OUTER, crew: CREW }, (s, v) => {
+  const tool = 'set_room_joint';
   const pair = pairOf(s, tool);
   const key = linkNamed(tool, pair.design, pair.companion, v.link);
   const l = linkOf(pair, key);
-  if (!['door', 'opening', 'window', 'entrance'].includes(l.kind)) refuse(tool, `${key} is ${l.kind === 'lift' ? 'a lift: set_lift changes it' : 'steps: remove_link and add_steps lay them anew'}.`);
+  if (!['door', 'opening', 'window', 'entrance'].includes(l.kind)) refuse(tool, `${key} is ${l.kind === 'lift' ? 'a lift: set_lift changes it' : 'steps: delete_room_joint and add_steps lay them anew'}.`);
   const sized = v.width !== undefined || v.height !== undefined;
   if (!v.at && !sized && !v.outer && v.door === undefined && v.crew === undefined) refuse(tool, 'say what to change: at, width, height, door, outer or crew.');
   if (v.outer && !l.ends.some((e) => 'outside' in e)) refuse(tool, `${key} doesn't go to the outside, so it has no outer.`);
@@ -194,8 +194,8 @@ const setLink = roomTool('set_link', 'Moves or changes a door, opening or window
 });
 
 // removeRoomLink, unmarkEntrance.
-const removeLink = roomTool('remove_link', 'Deletes a joint of any kind with the parts Drydock keeps for it, and closes the hole in the wall.', { link: JOINT }, (s, v) => {
-  const tool = 'remove_link';
+const removeLink = roomTool('delete_room_joint', 'Deletes a joint of any kind with the parts Drydock keeps for it, and closes the hole in the wall.', { link: JOINT }, (s, v) => {
+  const tool = 'delete_room_joint';
   const pair = pairOf(s, tool);
   const key = linkNamed(tool, pair.design, pair.companion, v.link);
   const planned = linkOf(pair, key).planned;
@@ -203,8 +203,8 @@ const removeLink = roomTool('remove_link', 'Deletes a joint of any kind with the
 });
 
 // closeGap, findWay and findAnotherWay. Joined, or the one reason why not and what is offered.
-const closeGap = roomTool('close_gap', 'Joins the two sides of a gap again, or says why they do not meet.', { link: JOINT, another_way: { type: 'boolean', description: "lay a blocked corridor round what is in its way" } }, (s, v) => {
-  const tool = 'close_gap';
+const closeGap = roomTool('rejoin_rooms', 'Joins the two sides of a gap again, or says why they do not meet.', { link: JOINT, another_way: { type: 'boolean', description: "lay a blocked corridor round what is in its way" } }, (s, v) => {
+  const tool = 'rejoin_rooms';
   const pair = pairOf(s, tool);
   const key = linkNamed(tool, pair.design, pair.companion, v.link);
   const gap = linkOf(pair, key).gap;
@@ -273,7 +273,7 @@ const addCorridor = roomTool(
     const old = v.corridor === undefined ? null : keptRoom(tool, pair, v.corridor);
     const r = old && roomOf(pair, old.key);
     const was = r?.seen.kind === 'run' ? r.seen.run : null;
-    if (r && !was) refuse(tool, `${r.name} isn't drawn as a path, so it has none to change; edit_room gives it another outline.`);
+    if (r && !was) refuse(tool, `${r.name} isn't drawn as a path, so it has none to change; set_room_shape gives it another outline.`);
     if (old && (v.name !== undefined || v.walls !== undefined || v.own_pictures !== undefined || v.flat_color !== undefined)) refuse(tool, 'name, walls, own_pictures and flat_color are for a new corridor; set_room changes them on one that is there.');
     if (!old && v.replace_walked !== undefined) refuse(tool, 'replace_walked is for a corridor that is there.');
     if (!old && v.walls === undefined) refuse(tool, "say its walls: 'plain' (Drydock draws them) or 'none' (an open space to model in). Ask the user when they have not said.");

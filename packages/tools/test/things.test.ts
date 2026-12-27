@@ -47,15 +47,15 @@ describe("the user's things", () => {
     expect(ids()).toEqual([2, 3]);
   });
 
-  it('copy_parts brings the panel lines', async () => {
-    const r = await call('copy_parts', { ids: [1], to: [0, 30, 2] });
+  it('copy_parts_to_point brings the panel lines', async () => {
+    const r = await call('copy_parts_to_point', { ids: [1], to: [0, 30, 2] });
     expect(r.text).toContain('With what was named came part 2');
     expect(ids()).toHaveLength(5);
   });
 
-  it('list_things and list_parts name what goes with what, and the groups', async () => {
+  it('list_assemblies and list_parts name what goes with what, and the groups', async () => {
     await call('group_parts', { ids: [1, 3], name: 'Left nacelle' });
-    const things = (await call('list_things', {})).text;
+    const things = (await call('list_assemblies', {})).text;
     expect(things).toContain('group-1 "Left nacelle": parts 1 and 3');
     expect(things).toContain('1 Hull: part 2');
     expect((await call('list_parts', {})).text).toContain('panel lines of part 1');

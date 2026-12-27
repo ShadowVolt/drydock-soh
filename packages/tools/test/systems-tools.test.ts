@@ -75,18 +75,18 @@ describe('the Systems tools', () => {
     expect(r.text).not.toEqual((await call(s, 'systems_report')).text);
   });
 
-  it('set_quality sets the chosen quality as one undo step, and the report follows it', async () => {
+  it('set_parts_quality sets the chosen quality as one undo step, and the report follows it', async () => {
     const { s } = await opened();
-    const r = await call(s, 'set_quality', { quality: 252 });
+    const r = await call(s, 'set_parts_quality', { quality: 252 });
     expect(r.text).toBe('Set quality 252: the chosen quality changed.');
     expect(api.qualityOf(s.requireDoc('t').companion)).toBe(252);
     expect((await call(s, 'systems_report')).text.split('\n')[0]).toMatch(/^Report at Q252 \(the chosen quality\)/);
     await call(s, 'undo');
     expect(api.qualityOf(s.requireDoc('t').companion)).toBe(125);
-    expect(await refusal(call(s, 'set_quality', { quality: 300 }))).toMatch(/1 to 255/);
+    expect(await refusal(call(s, 'set_parts_quality', { quality: 300 }))).toMatch(/1 to 255/);
   });
 
-  it("set_quality's answer says what Min Quality refuses and the chosen quality passes", async () => {
+  it("set_parts_quality's answer says what Min Quality refuses and the chosen quality passes", async () => {
     // A warp ship whose capacitor engages its drive at Q252 and not at its Min Quality 1 (core checks-combat.test.ts).
     const station = (type: string, x: number, module: number): api.Edit => api.addPartOfType(type, { at: [x, 0, 3], facing: [0, -1, 0] }, { module });
     let d = api.applyEdits(api.newDesign('spacecraft', 'Warp'), [
@@ -105,12 +105,12 @@ describe('the Systems tools', () => {
     await call(s, 'open_design', { path: 'Warp.SoH' });
     const gap = api.qualityGap(d, 252);
     expect(gap.map((p) => p.id)).toEqual(['ftl-capacitor-inadequate']);
-    const r = await call(s, 'set_quality', { quality: 252 });
+    const r = await call(s, 'set_parts_quality', { quality: 252 });
     expect(r.text).toMatch(/\nIf the ship will be built from parts of Q252 or better, raise Min Quality/);
     expect(r.text.split('\n').slice(0, 2).join('\n')).toBe(`Set quality 252: the chosen quality changed.\nFinalize checks at the design's Min Quality 1, and there it refuses: ${gap[0]!.title.replace(/\.$/, '')}. At Q252 these pass.`);
     expect((await call(s, 'systems_report')).text.split('\n')[1]).toBe(r.text.split('\n')[1]);
     // At a quality that passes nothing more, there is no such line.
-    expect((await call(s, 'set_quality', { quality: 1 })).text).toBe('Set quality 1: the chosen quality changed.');
+    expect((await call(s, 'set_parts_quality', { quality: 1 })).text).toBe('Set quality 1: the chosen quality changed.');
   });
 
   it('set_volumes applies in order and says what moved, framework included', async () => {
@@ -272,9 +272,9 @@ describe('the Systems tools', () => {
     expect(await refusal(call(s, 'list_modules', { part: ids[0]!, slot: 'hull' }))).toMatch(/give a slot or a part, not both/);
   });
 
-  it('crew_roles says who crews the ship, names the station a missing flight job needs, and reads no officer as optional', async () => {
+  it('list_crew_roles says who crews the ship, names the station a missing flight job needs, and reads no officer as optional', async () => {
     const { s } = await withParts(['StationHelm']);
-    const r = await call(s, 'crew_roles', {});
+    const r = await call(s, 'list_crew_roles', {});
     expect(r.text).toContain('Flies itself: no. No station for navigator, engineer; add a Navigator Station, an Engineer Station.');
     expect(r.text).toContain('Officer: optional, none yet.');
     expect(r.text).not.toMatch(/\b(add|more|extra)\b[^\n]{0,24}\b(berths?|beds?)\b/i);
@@ -283,7 +283,7 @@ describe('the Systems tools', () => {
     expect(s.requireDoc('t').undoLabel).toBeNull();
     // With the three flight stations the line says what is true of reach, not of what is missing.
     const full = await withParts(['StationHelm', 'StationNavigator', 'StationEngineer']);
-    const f = await call(full.s, 'crew_roles', {});
+    const f = await call(full.s, 'list_crew_roles', {});
     expect(f.text).not.toContain('No station for');
     expect(f.text).toMatch(/^Flies itself: (yes|no)/);
   });
@@ -338,7 +338,7 @@ describe('save_design', () => {
 
   it('refuses to save over a file changed on disk since it was opened, unless told to replace it', async () => {
     const { s } = await opened();
-    await call(s, 'set_quality', { quality: 200 });
+    await call(s, 'set_parts_quality', { quality: 200 });
     const theirs = api.saveDesign(api.newDesign('spacecraft', 'Theirs'));
     writeFileSync(join(root, 'Ship.SoH'), theirs);
     const msg = await refusal(call(s, 'save_design'));
@@ -349,14 +349,14 @@ describe('save_design', () => {
     await call(s, 'save_design', { path: 'Ship.SoH', replace_changed: true });
     expect(api.loadDesign(new Uint8Array(readFileSync(join(root, 'Ship.SoH')))).name).toBe('Tender');
     // After its own save the file is its own again: the next save needs nothing.
-    await call(s, 'set_quality', { quality: 210 });
+    await call(s, 'set_parts_quality', { quality: 210 });
     await call(s, 'save_design');
     expect(s.unsaved).toBe(false);
   });
 
   it("refuses with the reason when the design's file can't be read to compare, and writes nothing; a file that is gone is saved again", async () => {
     const { s } = await opened();
-    await call(s, 'set_quality', { quality: 200 });
+    await call(s, 'set_parts_quality', { quality: 200 });
     const before = new Uint8Array(readFileSync(join(root, 'Ship.SoH')));
     const read = s.files.read.bind(s.files);
     s.files.read = async (p, o) => (s.files.sameFile(p, 'Ship.SoH') ? Promise.reject(new FileRefused('Ship.SoH could not be read (EBUSY)')) : read(p, o));
