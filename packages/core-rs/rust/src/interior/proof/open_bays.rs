@@ -75,11 +75,12 @@ fn free_both_ways(s: &State, a: Vec3, b: Vec3) -> bool {
     !blocked(s, a, b) && !blocked(s, b, a)
 }
 
-/// A line through the opening, from inside the bay to outside the hull. `off`: beside its middle.
+/// A line through the opening, from inside the bay to outside the hull. `off`: beside its middle. The game stops a single move that passes a hull's middle, here z 20, and
+/// ends outside it, open or not, so the one through the ceiling begins past it.
 fn through(at_: In, off: Vec2) -> [Vec3; 2] {
     match at_ {
         In::Floor => [[off[0], off[1], 15.0], [off[0], off[1], -40.0]],
-        In::Ceiling => [[off[0], off[1], 15.0], [off[0], off[1], 80.0]],
+        In::Ceiling => [[off[0], off[1], 25.0], [off[0], off[1], 80.0]],
         In::Wall => [[off[0], 30.0, 8.0], [off[0], 80.0, 8.0]],
     }
 }
