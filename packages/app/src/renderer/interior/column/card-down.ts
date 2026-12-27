@@ -120,7 +120,8 @@ class DownRow implements CardRow {
     });
     f.words(() => (turns() ? `${turnOf(this.area()) > api.TURNS_PER_PATCH_DEG[0]! ? c.facets(turnOf(this.area())) : c.smoothest} ${c.dark}` : ''));
 
-    costRows(f, () => this.costNow(), () => null, () => (draft.has('gravity') ? this.live : null));
+    // Flat gravity makes no parts, so it has no figures here: the room's are in its Cost row.
+    costRows(f, () => (turns() ? this.costNow() : null), () => null, () => (draft.has('gravity') ? this.live : null));
     f.words(() => {
       const r = draft.record;
       const cost = this.costNow();
