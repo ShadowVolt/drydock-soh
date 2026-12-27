@@ -109,7 +109,11 @@ fn a_hangar_door_13_ft_behind_the_hull() {
         let (from, to) = ([0.3, 60.0 - behind - 6.0, 3.0], [0.3, 56.0, 3.0]);
         for d in orders(s.design()) {
             assert_eq!(stopped(&d, &from, &to, 0.02, &shut()), None);
-            assert!((height_above_floor(&d, &to, &shut(), None).unwrap() - 3.0).abs() < 0.3);
+            // On the floor one sees, all the way.
+            for y in [from[1], 60.0 - behind - 1.0, 50.0, to[1], 58.8] {
+                let up = height_above_floor(&d, &[0.3, y, 3.0], &shut(), None).unwrap();
+                assert!((up - 3.0).abs() < 1e-3, "{up} ft over a floor at y {y}, not 3");
+            }
         }
         ok(&s);
         assert_eq!(there_and_back(&s).unwrap(), Vec::<String>::new());
