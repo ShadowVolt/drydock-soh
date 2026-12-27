@@ -283,6 +283,24 @@ fn a_platform_moved_on_in_the_step_that_moved_its_hall() {
     assert!(distance(&crate::vec3::mid(&b.min, &b.max), &[-26.0, 11.0, 8.5]) < 1e-4, "{b:?}");
 }
 
+#[test]
+fn a_hall_with_platforms_is_deleted_on_both_sides() {
+    for later in [false, true] {
+        let mut d = halls(later);
+        let was = d.state().clone();
+        step(&mut d, &[r#"{"op":"removeRoom","args":["$Hall, starboard"]}"#]);
+        assert_eq!(rooms(d.state()).rooms.len(), 0);
+        assert!(rooms(d.state()).extra.as_ref().is_none_or(|x| x.get("twins").is_none()));
+        assert_eq!(d.state().design().parts.len(), 1, "the hull alone is left");
+        d.undo().unwrap();
+        assert!(d.state().same(&was));
+        // The platforms alone.
+        step(&mut d, &[r#"{"op":"removeRoom","args":["$Deck, port"]}"#]);
+        assert_eq!(rooms(d.state()).rooms.len(), 2);
+        assert!(paired(d.state(), "Hall, port"));
+    }
+}
+
 /// Whatever the other can't follow ends the pair, with a note that names both; what the user did stands.
 #[test]
 fn what_the_other_cant_follow_ends_the_pair() {

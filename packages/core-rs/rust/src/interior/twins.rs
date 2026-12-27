@@ -600,6 +600,10 @@ fn one_pair(before: &State, user: &State, p: &Pair, done: &mut Done) -> Result<(
     let [a, b] = p;
     let ends = |done: &mut Done, why: Option<String>| also(done, Ends { pair: p.clone(), why });
     let (Some(a0), Some(b0)) = (room_in(before, a), room_in(before, b)) else { return ends(done, None) };
+    // One that stood in a room went with it, when that room's own mirror copy was deleted.
+    if p.iter().any(|k| room_in(user, k).is_some() && room_in(&done.state, k).is_none()) {
+        return ends(done, None);
+    }
     let (a1, b1) = match (room_in(user, a), room_in(user, b)) {
         (Some(x), Some(y)) => (x, y),
         (None, None) => return ends(done, None),
