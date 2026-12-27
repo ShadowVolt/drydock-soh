@@ -459,8 +459,9 @@ fn long_hulls() -> Vec<(&'static str, Arc<Mesh>)> {
         [240.0 * u, y * wide, z * (1.0 - 0.1 * u * u)]
     };
     (0..40).for_each(|i| (0..5).for_each(|k| b.add_bent(&[at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)])));
-    b.add_outline(&(0..5).map(|k| at(40, k)).collect::<Vec<_>>()).unwrap();
-    b.add_outline(&(0..5).rev().map(|k| at(0, k)).collect::<Vec<_>>()).unwrap();
+    // Its two ends face the way its sides do: with them the other way round, a place next to an end counts as outside.
+    b.add_outline(&(0..5).rev().map(|k| at(40, k)).collect::<Vec<_>>()).unwrap();
+    b.add_outline(&(0..5).map(|k| at(0, k)).collect::<Vec<_>>()).unwrap();
     vec![("a spindle", turned(&spindle, 32)), ("a long pill", pill(300.0, 25.0, 36, 10)), ("a hall under a ridge", b.done().mesh("a hall").unwrap())]
 }
 
