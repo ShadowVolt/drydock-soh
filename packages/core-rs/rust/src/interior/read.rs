@@ -617,19 +617,34 @@ impl Walls {
         Walls(found.iter().filter_map(|i| wall(d.parts.get(*i as usize)?)).collect())
     }
 
-    /// How much of a straight way is in the ship: up to the first hull on it, or where it meets none to the last wall. None where it meets nothing.
-    fn in_ship(&self, a: &Vec3, b: &Vec3) -> Option<f64> {
-        let q = box_of([a, b])?;
-        let (mut hull, mut last): (Option<f64>, Option<f64>) = (None, None);
+    /// How much of a straight way is in the ship: up to the first face of a hull on it (where it meets none, to the last wall), and through every
+    /// hull its start lies in and those that go on from there. 0 where it meets nothing.
+    fn in_ship(&self, a: &Vec3, b: &Vec3) -> (f64, f64) {
+        let Some(q) = box_of([a, b]) else { return (0.0, 0.0) };
+        // Two faces met this close together are one, met on their shared edge.
+        let same = PAST_FT / length(&sub(b, a));
+        let (mut hull, mut last) = (None::<f64>, 0.0f64);
+        let mut spans: Vec<(f64, f64)> = vec![];
         for w in self.0.iter().filter(|w| meets(&w.around, &grown(&q, 0.01))) {
-            skin_segment_hits(&w.skin, a, b, true, |t, _| {
-                last = Some(last.map_or(t, |x| x.max(t)));
-                if w.hull {
-                    hull = Some(hull.map_or(t, |x| x.min(t)));
-                }
-            });
+            let mut met: Vec<f64> = vec![];
+            skin_segment_hits(&w.skin, a, b, true, |t, _| met.push(t));
+            last = met.iter().copied().fold(last, f64::max);
+            if !w.hull || met.is_empty() {
+                continue;
+            }
+            met.sort_by(f64::total_cmp);
+            met.dedup_by(|t, before| *t - *before < same);
+            hull = Some(hull.map_or(met[0], |x| x.min(met[0])));
+            // An odd number of faces on the way out: it starts in this hull.
+            if met.len() % 2 == 1 {
+                met.insert(0, 0.0);
+            }
+            spans.extend(met.chunks_exact(2).map(|x| (x[0], x[1])));
         }
-        hull.or(last)
+        spans.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let through = spans.iter().fold(0.0f64, |end, x| if x.0 <= end + same { end.max(x.1) } else { end });
+        let first = hull.unwrap_or(last);
+        (first, first.max(through))
     }
 
     /// The nearest face between two places, the far one included: its share of the way and its normal, whichever way it shows.
@@ -648,63 +663,76 @@ impl Walls {
     }
 }
 
-/// The most of a proposed room that may lie past the hull. The corners of one with upright walls and flat ends do in any round hull; one whose ends slope goes on out, the farther the wider it is.
+/// The most of a proposed room that may lie past the hull. The corners of one with upright walls and flat ends do in any round hull. One whose ends slope goes on out, the farther the wider it
+/// is: where it leads out farther than SLOPING_OUT_FT, only a tenth of it may.
 const OUT_SHARE: f64 = 1.0 / 3.0;
 const SLOPING_OUT_SHARE: f64 = 0.1;
+const SLOPING_OUT_FT: f64 = 15.0;
+/// The least height of a room people stand in. A lower one is proposed only where the hull leaves none so high.
+const STANDING_FT: f64 = 7.0;
 /// The most places the hull over and under a proposed room is asked for.
 const MOST_COLUMNS: usize = 160;
 
-/// A place of the region, and from where to where the ship goes over and under it. Heights are over the floor under the point asked about.
+/// A place of the region: how high the nearest faces of a hull are under and over it, and from where to where the ship goes, through every hull there. Heights are over the floor under the point
+/// asked about.
 struct Column {
     at: Vec2,
     low: f64,
     high: f64,
+    bottom: f64,
+    top: f64,
 }
 
-/// How much of a piece between two planes is in the ship, and how much is out of it, in feet of height over all these places.
-fn in_and_out(columns: &[Column], floor: &Slope, ceiling: &Slope) -> (f64, f64) {
-    columns.iter().fold((0.0, 0.0), |(inside, out), c| {
+/// How much of a piece between two planes is in the ship and how much is out of it, in feet of height over all these places, and how far it leads out at most.
+fn in_and_out(columns: &[Column], floor: &Slope, ceiling: &Slope) -> (f64, f64, f64) {
+    columns.iter().fold((0.0, 0.0, 0.0), |(inside, out, far), c| {
         let (a, b) = (super::shape::floor_at(floor, &c.at), super::shape::floor_at(ceiling, &c.at));
         let all = (b - a).max(0.0);
-        let within = (b.min(c.high) - a.max(c.low)).clamp(0.0, all);
-        (inside + within, out + all - within)
+        let within = (b.min(c.top) - a.max(c.bottom)).clamp(0.0, all);
+        (inside + within, out + all - within, f64::max(far, f64::max(b - c.top, c.bottom - a)))
     })
 }
 
-/// The floor and the ceiling of a proposed room: the faces under and over the point, drawn on over all of it. In a round hull those soon leave it, however slightly they slope at the point, so there the
-/// two are level: as high as at the point, or as the hull leaves free over nine tenths of the region, whichever keeps more of the room in the hull and less of it out. `over`: the point's own
-/// height. None where the ship ends too near for that as well.
+/// The floor and the ceiling of a proposed room: the faces under and over the point, drawn on over all of it, where that stays in the ship. In a round hull they soon leave it, so there one of them or
+/// both are level, as high as at the point. Where nobody could stand in that, or it is out of the ship as well, they may also be as low and as high as the hull is in the middle of all the
+/// region's places. Of those people can stand in, the one that has the most in the ship and the least out of it. `over`: the point's own height. None where the ship ends too near for all of them.
 fn floor_and_ceiling(columns: &[Column], floor: Slope, ceiling: Slope, over: f64) -> Option<(Slope, Slope)> {
     /// A slope of less is a rounding in the hull's points.
     const LEVEL: f64 = 0.01;
-    /// What is out of the hull counts so many times what is in it.
-    const OUT_COUNTS: f64 = 4.0;
+    // Whether people can stand in it, and how much more of it is in the ship than out. None where too much is out.
     let fits = |f: &Slope, c: &Slope| {
-        let (inside, out) = in_and_out(columns, f, c);
-        let most = if [f.x, f.y, c.x, c.y].iter().any(|x| x.abs() > LEVEL) { SLOPING_OUT_SHARE } else { OUT_SHARE };
-        (inside > 0.0 && out <= (inside + out) * most).then_some(inside - OUT_COUNTS * out)
+        let (inside, out, far) = in_and_out(columns, f, c);
+        let slopes = [f.x, f.y, c.x, c.y].iter().any(|x| x.abs() > LEVEL);
+        let most = if slopes && far > SLOPING_OUT_FT { SLOPING_OUT_SHARE } else { OUT_SHARE };
+        (inside > 0.0 && out <= (inside + out) * most).then_some((c.z - f.z >= STANDING_FT, inside - out))
     };
     if fits(&floor, &ceiling).is_some() {
         return Some((floor, ceiling));
     }
-    let level = |z: f64| Slope { z, x: 0.0, y: 0.0 };
-    // How high all but a tenth of the hull's floor lies at most, and all but a tenth of its ceiling at least.
-    let mut lows: Vec<f64> = columns.iter().map(|c| c.low).collect();
-    let mut highs: Vec<f64> = columns.iter().map(|c| c.high).collect();
-    lows.sort_by(|a, b| b.total_cmp(a));
-    highs.sort_by(f64::total_cmp);
-    let low = lows.get(lows.len() / 10).copied().filter(|z| *z < over).map(level);
-    let high = highs.get(highs.len() / 10).copied().filter(|z| *z > over).map(level);
-    let mut best: Option<(f64, Slope, Slope)> = None;
-    for f in [Some(floor), Some(level(floor.z)), low].into_iter().flatten() {
-        for c in [Some(ceiling), Some(level(ceiling.z)), high].into_iter().flatten() {
-            let crossed = columns.iter().any(|q| super::shape::floor_at(&c, &q.at) <= super::shape::floor_at(&f, &q.at));
-            if let Some(much) = fits(&f, &c).filter(|x| !crossed && best.as_ref().is_none_or(|b| *x > b.0)) {
-                best = Some((much, f, c));
+    let best = |floors: &[Slope], ceilings: &[Slope]| {
+        let mut best: Option<((bool, f64), Slope, Slope)> = None;
+        for (f, c) in floors.iter().flat_map(|f| ceilings.iter().map(move |c| (f, c))) {
+            let crossed = columns.iter().any(|q| super::shape::floor_at(c, &q.at) <= super::shape::floor_at(f, &q.at));
+            if let Some(how) = fits(f, c).filter(|x| !crossed && best.as_ref().is_none_or(|b| *x > b.0)) {
+                best = Some((how, *f, *c));
             }
         }
+        best
+    };
+    let level = |z: f64| Slope { z, x: 0.0, y: 0.0 };
+    let middle = |of: fn(&Column) -> f64| {
+        let mut l: Vec<f64> = columns.iter().map(of).collect();
+        l.sort_by(f64::total_cmp);
+        l.get(l.len() / 2).copied()
+    };
+    let (mut floors, mut ceilings) = (vec![floor, level(floor.z)], vec![ceiling, level(ceiling.z)]);
+    let mut found = best(&floors, &ceilings);
+    if !found.as_ref().is_some_and(|b| b.0 .0) {
+        floors.extend(middle(|c| c.low).filter(|z| *z < over).map(level));
+        ceilings.extend(middle(|c| c.high).filter(|z| *z > over).map(level));
+        found = best(&floors, &ceilings);
     }
-    best.map(|b| (b.1, b.2))
+    found.map(|b| (b.1, b.2))
 }
 
 /// A room for a space with no walked part: filled outward from a point to the solid and Mesh faces round it. Never over a whole ship. The
@@ -762,8 +790,9 @@ pub fn propose_room(d: &Arc<Design>, at: &Vec3) -> Result<Proposal, SohError> {
     // Out of the ship right away where nothing is over or under a place.
     let column = |c: &[i32; 2]| {
         let from = place(*c);
-        let goes = |up: f64| hulls.in_ship(&from, &[from[0], from[1], from[2] + up * far]).map_or(0.0, |t| t * far);
-        Column { at: [from[0] - at[0], from[1] - at[1]], low: z - goes(-1.0) - fz, high: z + goes(1.0) - fz }
+        let goes = |up: f64| hulls.in_ship(&from, &[from[0], from[1], from[2] + up * far]);
+        let ((down, bottom), (up, top)) = (goes(-1.0), goes(1.0));
+        Column { at: [from[0] - at[0], from[1] - at[1]], low: z - down * far - fz, high: z + up * far - fz, bottom: z - bottom * far - fz, top: z + top * far - fz }
     };
     let columns: Vec<Column> = super::checks_places::spread(&cells, MOST_COLUMNS).map(column).collect();
     let Some((floor, ceiling)) = floor_and_ceiling(&columns, plane(fz, &floor.1), plane(tz, &top.1), at[2] - fz) else {

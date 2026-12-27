@@ -143,6 +143,53 @@ fn a_room_in_a_round_hull_ends_at_the_hull() {
     }
 }
 
+/// A round hull part along y, from -30 to 30, of 24 flat sides.
+fn tube(radius: f64) -> String {
+    const N: usize = 24;
+    let ring = |y: f64| (0..N).map(move |k| (k as f64 * std::f64::consts::TAU / N as f64).sin_cos()).map(move |(s, c)| [radius * c, y, radius * s]);
+    let corners: Vec<Vec3> = ring(-30.0).chain(ring(30.0)).chain([[0.0, -30.0, 0.0], [0.0, 30.0, 0.0]]).collect();
+    let faces: Vec<Vec<usize>> = (0..N).map(|k| (k, (k + 1) % N)).flat_map(|(a, b)| [vec![a, a + N, b + N, b], vec![2 * N, a, b], vec![2 * N + 1, b + N, a + N]]).collect();
+    hull("mesh", &format!("[{corners:?},{faces:?}]"))
+}
+/// How high a proposed room with a level floor and ceiling is, how much of it lies out of a tube, and how far from the tube's middle line it goes.
+fn in_tube(p: &Proposal, radius: f64) -> (f64, f64, f64) {
+    let crate::companion::Ceiling::Slope(top) = p.pieces[0].ceiling else { panic!("no slope") };
+    let floor = p.pieces[0].floor;
+    assert!([floor.x, floor.y, top.x, top.y].iter().all(|x| x.abs() < 1e-9), "{floor:?} {top:?}");
+    let off: Vec<f64> = all_over(p).iter().map(|q| q[0].hypot(q[2])).collect();
+    (top.z - floor.z, off.iter().filter(|x| **x > radius).count() as f64 / off.len() as f64, off.iter().copied().fold(0.0, f64::max))
+}
+
+/// By the side of a round hull its floor and its ceiling are close together. The room is as high as the hull is farther in: one people can stand in, whose corners the hull hides.
+#[test]
+fn a_click_near_the_side_makes_a_room_to_stand_in() {
+    for x in [9.6, 9.0, -9.6] {
+        let p = asked(&[tube(10.0)], [x, 0.2, 0.3]).unwrap_or_else(|e| panic!("{x}: {}", e.message));
+        let (high, out, far) = in_tube(&p, 10.0);
+        assert!(high >= 7.0 && out < 1.0 / 3.0 && far < 15.0, "{x}: {high:.1} ft high, {out:.2} of it out, {far:.1} ft from the middle");
+    }
+}
+
+/// In a hull nobody can stand up in, the room is as high as the hull lets it be, and none is refused for that.
+#[test]
+fn a_low_hull_has_a_low_room() {
+    let p = asked(&[tube(3.2)], [3.0, 0.2, 0.1]).unwrap_or_else(|e| panic!("{}", e.message));
+    let (high, out, _) = in_tube(&p, 3.2);
+    assert!(high > 4.5 && high < 6.4 && out < 1.0 / 3.0, "{high:.1} ft high, {out:.2} of it out");
+    for at in [[0.1, 0.2, 2.0], [19.0, -19.0, 0.5]] {
+        is(asked(&[hull("box", "[[-20,-20,0],[20,20,4]]")], at), [-20.0, -20.0, 20.0, 20.0, 4.0]);
+    }
+}
+
+/// A second hull part that reaches down into the first takes nothing from the room under it: what is in either of them is in the ship.
+#[test]
+fn a_hull_part_through_another_is_no_end_of_the_ship() {
+    let wedge = hull("mesh", "[[[-30,-45,-8],[30,-45,-8],[30,50,-2],[-30,50,-2],[-30,-45,14],[30,-45,14],[30,50,6],[-30,50,6]],[[3,2,1,0],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]]]");
+    let p = asked(&[wedge, hull("box", "[[-25,-20,1],[25,45,30]]")], [0.1, -40.0, 0.0]).unwrap_or_else(|e| panic!("{}", e.message));
+    let crate::companion::Ceiling::Slope(top) = p.pieces[0].ceiling else { panic!("no slope") };
+    assert!((p.pieces[0].floor.y - 6.0 / 95.0).abs() < 1e-6 && (top.y + 8.0 / 95.0).abs() < 1e-6, "{:?} {top:?}", p.pieces[0].floor);
+}
+
 /// Slanting floors and ceilings that are flat are the room's as they are.
 #[test]
 fn a_flat_slope_stays_a_slope() {
