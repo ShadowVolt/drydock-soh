@@ -500,6 +500,65 @@ fn a_copied_platform_stands_in_the_same_room() {
     }
 }
 
+/// One that is made or copied in one of two linked halls comes into the other as the platform it is, whichever of the two that was.
+#[test]
+fn a_platform_new_in_one_linked_hall_stands_in_the_other() {
+    let mut d = doc(&hall(&[stage("Stage", [-15.0, 0.0, 10.0])]));
+    step(&mut d, &[&copied(r#""$Hall""#, [0.0, 60.0, 0.0], true)]);
+    let bare = d.state().clone();
+    let whole = |what: &str, s: &State, count: [usize; 2]| {
+        let e = rooms(s);
+        for (name, count) in ["Hall", "Hall 2"].iter().zip(count) {
+            let all = platforms_in(&e, &key(s, name));
+            assert_eq!(all.len(), count, "{what}: in {name}");
+            for r in all.iter().map(|k| e.rooms.get(k).unwrap()) {
+                let [x, y, z] = [r.frame[3], r.frame[7], r.frame[11]];
+                assert!(r.parts.iter().any(|p| p.key == "under" && p.part.is_some()), "{what}: {} has no underside", r.name);
+                assert_eq!(holding(s, &[x, y, z + 1.0]), [r.name.to_string()], "{what}: over {}", r.name);
+                assert!(holding(s, &[x, y, z - 0.5]).is_empty(), "{what}: in the slab of {}", r.name);
+            }
+        }
+        is_sound(what, s);
+    };
+    whole("linked", &bare, [1, 1]);
+    for (what, edit) in [
+        ("made in the first", stage("Shelf", [15.0, 0.0, 14.0])),
+        ("made in the second", stage("Shelf", [15.0, 60.0, 14.0]).replace("$Hall\"", "$Hall 2\"")),
+        ("copied in the first", copied(r#""$Stage""#, [30.0, 0.0, 4.0], false)),
+    ] {
+        let mut d = doc(&bare);
+        step(&mut d, &[&edit]);
+        let made = d.state().clone();
+        whole(what, &made, [2, 2]);
+        // The new one of each hall, by its height.
+        let shelf = |s: &State, hall: &str| -> Text { let e = rooms(s); platforms_in(&e, &key(s, hall)).into_iter().find(|k| e.rooms.get(k).unwrap().frame[11] > 13.0).unwrap() };
+        let stands = |s: &State, k: &Text| -> Vec3 { let m = rooms(s).rooms.get(k).unwrap().frame; [m[3], m[7], m[11]] };
+        let [one, two] = ["Hall", "Hall 2"].map(|h| shelf(&made, h));
+        assert!(distance(&stands(&made, &one), &[15.0, 0.0, 14.0]) < 1e-6 && distance(&stands(&made, &two), &[15.0, 60.0, 14.0]) < 1e-6);
+        let moved = |k: &Text, by: Vec3| format!(r#"{{"op":"moveRooms","args":[["{k}"],{:?}]}}"#, at(by));
+        for k in [&one, &two] {
+            step(&mut d, &[&moved(k, [-2.0, 3.0, 1.0])]);
+            whole(what, d.state(), [2, 2]);
+            assert!(distance(&stands(d.state(), &one), &[13.0, 3.0, 15.0]) < 1e-6 && distance(&stands(d.state(), &two), &[13.0, 63.0, 15.0]) < 1e-6, "{what}: moved");
+            d.undo().unwrap();
+            assert!(d.state().same(&made));
+        }
+        // A hall goes by itself, with its own two.
+        step(&mut d, &[&moved(&key(&made, "Hall 2"), [0.0, 5.0, 0.0])]);
+        whole(what, d.state(), [2, 2]);
+        assert!(distance(&stands(d.state(), &one), &[15.0, 0.0, 14.0]) < 1e-6 && distance(&stands(d.state(), &two), &[15.0, 65.0, 14.0]) < 1e-6, "{what}: the second hall moved");
+        d.undo().unwrap();
+        // Deleted in one, it stays in the other.
+        for (k, count) in [(&one, [1, 2]), (&two, [2, 1])] {
+            step(&mut d, &[&format!(r#"{{"op":"removeRoom","args":["{k}"]}}"#)]);
+            whole(what, d.state(), count);
+            d.undo().unwrap();
+        }
+        d.undo().unwrap();
+        assert!(d.state().same(&bare), "{what}: undone");
+    }
+}
+
 #[test]
 fn a_platform_copied_with_its_room_stands_in_the_rooms_copy() {
     let (s, _) = says(&hall(&[stage("Stage", [0.0, 0.0, 10.0])]), &copied(r#""$Hall","$Stage""#, [0.0, 60.0, 0.0], false)).unwrap();
