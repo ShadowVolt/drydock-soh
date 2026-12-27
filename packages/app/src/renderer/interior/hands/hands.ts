@@ -14,21 +14,21 @@ import type { DocumentHost } from '../../document';
 import { el, setText } from '../../systems/dom';
 import { partHit } from '../../view/landing';
 import { isClick } from '../../view/navigation';
-import { hallwayEnds } from '../app-settings';
 import type { InteriorDeps, InteriorDrawing, Mods, Px } from '../deps';
 import { EditDrag, type ActiveDrag, type GripSource, type Press } from '../drag';
 import { FinePointer, dot, minus, plus, shifted, size } from '../draw';
-import { commitRooms, inTurn } from '../room-edits';
+import { commitRooms, inTurn, pullSettings } from '../room-edits';
 import { RoomPick } from '../room-pick';
 import { SNAP_PX, Snapper } from '../snaps';
 import type { InteriorChange } from '../state';
 import { bothSides } from './both-sides';
 import { piecesNow } from './delete-held';
-import { linkOf, roomOfGrab, sameThing, type Added, type HeldThing, type Made } from './held';
-import { PointerLine, bindPointerLine, lineFor, pointerHint, showPointerHint, unbindPointerLine } from './line';
+import { linkOf, roomOfGrab, type Added, type HeldThing, type Made } from './held';
+import { PointerLine, bindPointerLine, lineFor, pointerHint, showPointerHint, unbindPointerLine, type LineMore } from './line';
 import { Marks, isOf, type Mark } from './marks';
 import { portalAt, type PortalHit } from './portal-hit';
 import { anchorsOf, ceilingUnder, placeOf, recordOf, refsOf, turnsOver } from './rooms-place';
+import { hullHas } from './rooms-session';
 import { again, alone, under, type Under } from './under';
 import { linedUp, type WallMarks } from './wall-line';
 import { gone, overFloor, still, typedTo, wayOf, type Pulled, type Way } from './ways';
@@ -66,6 +66,8 @@ interface Look {
   readonly portal?: PortalHit | null;
   /** Of a wall: where on it a pull can begin. */
   readonly lined?: WallMarks | null;
+  /** In Crew, where nothing is pulled: the room that a click picks. */
+  readonly room?: RoomId;
 }
 
 export class Hands implements GripSource, InteriorDrawing {
@@ -81,8 +83,8 @@ export class Hands implements GripSource, InteriorDrawing {
   private last: { readonly host: DocumentHost; readonly mark: string; readonly grab: api.Grab; readonly to: api.PullTo; readonly was: Added | null } | null = null;
   /** A double click went inside this room, to this part of it. */
   private inside: { readonly room: RoomId; readonly part: number } | null = null;
-  /** What an edge of a floor makes when it is pulled out: asked once for each edge. */
-  private edge: { readonly of: api.Grab; readonly makes: string | null } | null = null;
+  /** What the thing at the pointer makes when it is pulled the way that tells: asked once for each in each state of the design. */
+  private makes: { readonly of: string; readonly what: api.As | null } | null = null;
 
   constructor(private readonly d: InteriorDeps, private readonly held: HeldThing) {
     this.marks = new Marks(d, held);
@@ -108,9 +110,9 @@ export class Hands implements GripSource, InteriorDrawing {
     return !this.keys.snaps(this.d.state);
   }
 
-  takes(px: Px, how: Press = {}): boolean {
+  takes(px: Px, _how?: Press): boolean {
     // Where the crew are looked at nothing is pulled; and a wall is not to be dragged out of its room by the view either.
-    if (this.crew) return !how.rest && this.usable && this.picker.under(px).some((u, i) => i === 0 && 'room' in u);
+    if (this.crew) return this.look(px).room !== undefined;
     const l = this.look(px);
     return l.mark !== null || l.under !== null;
   }
@@ -122,6 +124,7 @@ export class Hands implements GripSource, InteriorDrawing {
     this.rests = px;
     const l = px && !this.drag ? this.look(px) : null;
     this.marks.light(l?.mark ?? null);
+    if (l?.room !== undefined) return this.held.pointRoom(l.room);
     if (l?.mark || !l?.under) this.held.point(null);
     else if (l.under.grab) this.held.point(l.under.grab, l.lined ?? null);
     else this.held.pointRoom(l.under.room);
@@ -135,7 +138,7 @@ export class Hands implements GripSource, InteriorDrawing {
     if (portal) return TEXT.interior.hands.portalHover(portal.label);
     if (mark?.kind === 'ring') return lineFor(mark.grab, null, this.d.ctx.units(), { ring: true });
     const g = mark?.grab ?? u?.grab;
-    return g ? lineFor(g, null, this.d.ctx.units(), { ...this.edgeOf(g), lined: mark || !lined?.caught ? null : TEXT.interior.hands.lined[lined.caught.on] }) : null;
+    return g ? lineFor(g, null, this.d.ctx.units(), { ...this.moreOf(g), lined: mark || !lined?.caught ? null : TEXT.interior.hands.lined[lined.caught.on] }) : null;
   }
 
   /** Says a line for the resting pointer, null for none. What is held has the line to itself. */
@@ -155,33 +158,39 @@ export class Hands implements GripSource, InteriorDrawing {
 
   /** What a right click at `px` is about: the thing there, or in Crew the room alone. */
   there(px: Px): { readonly room: RoomId; readonly grab: api.Grab | null } | null {
-    const { mark, under: u } = this.look(px);
+    const { mark, under: u, room } = this.look(px);
     if (mark) return { room: roomOfGrab(mark.grab), grab: mark.end === undefined ? mark.grab : this.held.picked };
-    if (u || !this.crew) return u;
-    const first = this.picker.under(px)[0];
-    return first && 'room' in first ? { room: first.room, grab: null } : null;
+    return room === undefined ? u : { room, grab: null };
   }
 
   private get usable(): boolean {
     const { state, ctx } = this.d;
     return state.tool === null && !ctx.view.edit.on && TOOLS.has(ctx.view.activeTool);
   }
+  /** In Crew: whether somebody, a door or a lift is there, whose click it is (crew/crew-view.ts). */
+  crewHas: (px: Px) => boolean = () => false;
   private get crew(): boolean {
     return this.d.ctx.jobs.interior.now === 'crew';
   }
 
   /** What is at `px`, asked once for each place: the view asks for the same one to light it, to name it and to take it. */
   private look(px: Px): Look {
-    if (!this.usable || this.crew) return { mark: null, under: null };
+    if (!this.usable) return { mark: null, under: null };
     const host = this.d.host();
-    const of = [host, host.mark, this.d.ctx.view.viewport.orbit, this.held.picked, this.d.state.space, this.d.state.view, this.d.state.floor, this.free];
+    const of = [host, host.mark, this.d.ctx.view.viewport.orbit, this.held.picked, this.d.state.space, this.d.state.view, this.d.state.floor, this.free, this.crew];
     const s = this.seen;
     if (s && s.px[0] === px[0] && s.px[1] === px[1] && s.of.every((x, i) => x === of[i]) && performance.now() - s.at < KEEP_MS) return s.look;
+    if (this.crew) {
+      const first = this.crewHas(px) ? undefined : this.picker.under(px)[0];
+      const look: Look = { mark: null, under: null, ...(first && 'room' in first ? { room: first.room } : {}) };
+      this.seen = { px, of, at: performance.now(), look };
+      return look;
+    }
     const mark = this.marks.at(px);
     const u = mark ? null : under(this.d, px, this.held.over);
     const g = u?.grab ?? null;
     const p = this.held.picked;
-    // On the picked thing it is that which is held, all of it or the stretch that was set, at the place that is pressed now: low down a wall makes a platform, high up a ledge.
+    // On the picked thing it is that which is held, all of it or the stretch that was set, at the place that is pressed now: low down a wall makes a raised floor, high up a ledge.
     const own = g && p && g.held === p.held && g.of === p.of && (g.held !== 'post' || dot(g.out, p.out) > 0) && isOf(this.d, g, roomOfGrab(p));
     const at = g && !own ? linedUp(this.d, g, px, this.free) : null;
     const ray = this.d.ctx.view.viewport.ray(px);
@@ -192,11 +201,19 @@ export class Hands implements GripSource, InteriorDrawing {
     return look;
   }
 
-  /** The open edge of a ledge pulls out to a deeper ledge, and that of a raised floor to a larger one: the core knows, and it is asked once for each edge. */
-  private edgeOf(g: api.Grab): { readonly ledge: boolean; readonly platform: boolean } {
-    if (g.held !== 'edge' || !g.of.endsWith('/floor')) return { ledge: false, platform: false };
-    if (!this.edge || !sameThing(this.edge.of, g)) this.edge = { of: g, makes: meansOf(this.d.host(), g, { by: g.out })?.what ?? null };
-    return { ledge: this.edge.makes === 'ledge', platform: this.edge.makes === 'platform' };
+  /**
+   * What the line needs to know that the thing itself doesn't tell. The open edge of a ledge pulls out to a deeper ledge, and that of a raised floor to a larger one; a wall or a
+   * sill pulled in is a platform where the room floats, is round or is a model. The core knows.
+   */
+  private moreOf(g: api.Grab): Pick<LineMore, 'ledge' | 'raised' | 'platform' | 'ofPlatform'> {
+    if (this.d.state.row(roomOfGrab(g))?.platform) return { ofPlatform: true };
+    const edge = g.held === 'edge' && g.of.endsWith('/floor');
+    if (!edge && g.held !== 'sill' && (g.held !== 'wall' || g.whole)) return {};
+    const host = this.d.host();
+    const of = [host.mark, g.room, g.of, g.held].join(' ');
+    if (this.makes?.of !== of) this.makes = { of, what: meansOf(host, g, { by: edge ? g.out : minus([0, 0, 0], g.out) })?.what ?? null };
+    const { what } = this.makes;
+    return { ledge: edge && what === 'ledge', raised: edge && what === 'raised', platform: !edge && what === 'platform' };
   }
 
   // ------------------------------------------------------------------ picking
@@ -309,14 +326,14 @@ export class Hands implements GripSource, InteriorDrawing {
   private pulled(grab: api.Grab, at: api.Vec3, ring: boolean, from: Px): ActiveDrag | null {
     const { d } = this;
     const room = roomOfGrab(grab);
-    if (grab.held === 'floor' && recordOf(d, room)?.seen.kind === 'hull') return this.stays();
+    if (grab.held === 'floor' && hullHas(d, room)) return this.stays();
     const snapper = this.snapper(at, [grab.room]);
     const own = wayOf(d, { grab, at, ring }, grab.held === 'floor' ? [placeOf(d, [room])?.at ?? at, ...anchorsOf(d, room)] : [], from, snapper);
     const way = own && grab.held === 'floor' ? this.ontoCeilings(own, [room], at, snapper) : own;
     if (!way) return snapper.dispose(), null;
     const t = TEXT.interior.hands;
     const degrees = ring || grab.held === 'middle';
-    const twin = { ...(bothSides() ? { twin: true } : {}), ...hallwayEnds() };
+    const twin = { ...(bothSides() ? { twin: true } : {}), ...pullSettings() };
     const toOf = (p: Pulled, typed: number | null): api.PullTo => ({ ...lifted(typedTo(grab, p.to, typed), p, typed), ...twin });
     let means: api.PullMeans | null = null;
     let sent: api.PullTo | null = null;
@@ -353,7 +370,7 @@ export class Hands implements GripSource, InteriorDrawing {
   private moved(rooms: readonly RoomId[], at: api.Vec3, from: Px): ActiveDrag | null {
     const { d } = this;
     const place = placeOf(d, rooms);
-    if (rooms.some((r) => recordOf(d, r)?.seen.kind === 'hull')) return this.stays();
+    if (rooms.some((r) => hullHas(d, r))) return this.stays();
     const refs = refsOf(rooms);
     const snapper = this.snapper(at, refs);
     const own = place && overFloor(d, at, place.up, [place.at, ...rooms.flatMap((r) => anchorsOf(d, r))], from, snapper);
@@ -480,7 +497,7 @@ export class Hands implements GripSource, InteriorDrawing {
   pull(to: api.PullTo): Promise<boolean> {
     return inTurn(this.d, () => {
       const grab = this.held.picked;
-      return grab ? this.send(grab, { ...(bothSides() ? { twin: true } : {}), ...hallwayEnds(), ...to }) : Promise.resolve(false);
+      return grab ? this.send(grab, { ...(bothSides() ? { twin: true } : {}), ...pullSettings(), ...to }) : Promise.resolve(false);
     });
   }
   /** Makes what was just pulled into something else that the pull could mean: the card's Bay, Hallway, Room. The pull is taken back and made anew, and one undo takes back both. */

@@ -6,7 +6,7 @@
 use super::theirs::{leaf_of, place_of_leaf, walked_beside};
 use super::contents::{own_parts, RoomSpace};
 use super::floors::{floor_of_parts, floor_of_record, floor_point};
-use super::extent::{grown, joined, meets, middle_of, part_bounds, refuse, rough_outline};
+use super::extent::{grown, holds, joined, meets, middle_of, part_bounds, refuse, rough_outline};
 use super::given::RoomRef;
 use super::links::wanted_of_link;
 use super::make::{free_name, named, wanted_of_room};
@@ -17,7 +17,7 @@ use super::slabs::{found_voids, measure_frame, walked_now};
 use super::work::{room_key, Work};
 use crate::build::path_frames::{col, frame_of};
 use crate::build::room_owned::written_of;
-use crate::build::rooms::{group_text, is_tied, list_mesh, num_setting};
+use crate::build::rooms::{f2, group_text, is_tied, list_mesh, num_setting};
 use crate::checks::geometry_checks::room_void_gravity_up;
 use crate::companion::part_names::part_name;
 use crate::companion::{Belongs, Ceiling, Companion, Corner, GravityArea, GravityDown, InteriorLight, LightArea, LinkEnd, OwnedJob, OwnedPart, Piece, RoomLink, RoomLinkKind, RoomRecord, RoomSurfaces, Slope, Space, Text, Walked};
@@ -28,6 +28,7 @@ use crate::format::parts::{Part, PartBody, PartId};
 use crate::geometry::voids::tie_of;
 use crate::geometry::walls::{skin_of_faces, skin_segment_hits, Skin};
 use crate::js::jsmath::hypot2;
+use crate::mesh::Mesh;
 use crate::model::bodies::path_ends;
 use crate::model::edit::{Cx, Made, Op, State};
 use crate::model::index::Box3;
@@ -75,6 +76,9 @@ pub struct RoomRow {
     pub floor_ft: Option<f64>,
     /// Two doors and over three times as long as wide: it may be a corridor. Never marked by itself.
     pub maybe_corridor: bool,
+    /// It is a platform (platforms.rs), and the room it stands in; None where no room names it any more.
+    pub platform: bool,
+    pub within: Option<Text>,
 }
 
 // ------------------------------------------------------------------ the list
@@ -95,12 +99,14 @@ pub fn room_list(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<RoomRow>, So
             kind: if r.corridor { RoomKind::Corridor } else if look_only { RoomKind::LookOnly } else { RoomKind::Room },
             floor_ft: if look_only { None } else { floor_of_record(d, r, &walked)? },
             maybe_corridor: !r.corridor && !look_only && joints.max(doors_of(d, &walked, &doors)) == 2 && is_long(d, &walked)?,
+            platform: super::platforms::platform_of(r).is_some(),
+            within: c.rooms.as_ref().and_then(|e| super::platforms::host_of(e, k)),
         });
     }
     for f in found_rooms(d, c) {
         let floor_ft = if f.look_only { None } else { floor_of_parts(d, &f.parts)? };
         let maybe_corridor = !f.look_only && doors_of(d, &f.parts, &doors) == 2 && is_long(d, &f.parts)?;
-        out.push(RoomRow { key: None, name: f.name, kind: if f.look_only { RoomKind::LookOnly } else { RoomKind::Room }, floor_ft, maybe_corridor, parts: f.parts });
+        out.push(RoomRow { key: None, name: f.name, kind: if f.look_only { RoomKind::LookOnly } else { RoomKind::Room }, floor_ft, maybe_corridor, parts: f.parts, platform: false, within: None });
     }
     Ok(out)
 }
@@ -570,60 +576,238 @@ pub struct Proposal {
     pub leaks: Vec<Leak>,
 }
 
-/// How far from the point a proposal looks, and the size of its cells.
+/// How far from the point a proposal looks at first, and the size of its cells then. A space that goes on past it is looked at twice as
+/// far, and so on to the ends of the ship, in cells of a 240th of the width.
 const LOOK_FT: f64 = 60.0;
 const LOOK_CELL_FT: f64 = 0.5;
+/// Cells across at most.
+const LOOK_CELLS: f64 = 240.0;
 /// How far past its end a step still meets a wall: well over any rounding of feet made from meters, well under any gap.
 const PAST_FT: f64 = 0.001;
 /// The widest opening that is taken for one: past this the space is open on that side.
 const WIDEST_LEAK_FT: f64 = 12.0;
 
-/// A room for a space with no walked part: filled outward from a point to the solid and Mesh faces round it. Never over a whole ship. The
-/// fill goes level, at a body's middle, a cell at a time; where it gets out, the narrowest way it got out by is taken for an opening
-/// (the fill of a wider and wider body, until one stays in) and named.
-pub fn propose_room(d: &Arc<Design>, at: &Vec3) -> Result<Proposal, SohError> {
-    let near = Bounds { min: at.map(|x| x - LOOK_FT), max: at.map(|x| x + LOOK_FT) };
-    let mut found = vec![];
-    d.parts.index().parts(&d.parts).meeting(&Box3::around(&near), &mut found);
-    let solid = |p: &&Arc<Part>| matches!(p.ty, HULL | MESH | ROOM | WINDOW | DOOR);
-    let skins: Vec<(Bounds, Skin)> = found
-        .iter()
-        .filter_map(|i| d.parts.get(*i as usize))
-        .filter(solid)
-        .filter_map(|p| {
-            let m = match &p.body {
-                PartBody::State(s) => s.meshes.iter().find(|m| m.state == DOOR_CLOSED).map(|m| &m.mesh)?,
-                _ => p.meshes().next()?,
-            };
-            Some((box_of(m.shape.pos.view().iter())?, skin_of_faces(m)?))
-        })
-        .collect();
-    // The nearest face between two places, the far one included: its share of the way and its normal, whichever way it shows.
-    // `skin_segment_hits` leaves both ends of a way out, so a wall lying on a cell's place would stop neither the step onto it nor
-    // the one off it. The way is asked for PAST_FT longer: a wall on a cell's place, or off it by a rounding, stops the step that
-    // comes there, from either side, and nobody is ever on it to step off.
-    let hit = |a: &Vec3, b: &Vec3| -> Option<(f64, Vec3)> {
+/// The faces of a part that can bound a room.
+fn wall_faces(p: &Part) -> Option<&Arc<Mesh>> {
+    match &p.body {
+        _ if !matches!(p.ty, HULL | MESH | ROOM | WINDOW | DOOR) => None,
+        PartBody::State(s) => s.meshes.iter().find(|m| m.state == DOOR_CLOSED).map(|m| &m.mesh),
+        _ => p.meshes().next(),
+    }
+}
+
+/// A part that can bound a room.
+struct Wall {
+    around: Bounds,
+    skin: Skin,
+    hull: bool,
+}
+
+/// The parts that can bound a room near a place.
+struct Walls(Vec<Wall>);
+
+impl Walls {
+    fn within(d: &Design, near: &Bounds) -> Walls {
+        let mut found = vec![];
+        d.parts.index().parts(&d.parts).meeting(&Box3::around(near), &mut found);
+        let wall = |p: &Arc<Part>| {
+            let m = wall_faces(p)?;
+            Some(Wall { around: box_of(m.shape.pos.view().iter())?, skin: skin_of_faces(m)?, hull: p.ty == HULL })
+        };
+        Walls(found.iter().filter_map(|i| wall(d.parts.get(*i as usize)?)).collect())
+    }
+
+    /// How much of a straight way is in the ship: up to the first face of a hull on it (where it meets none, to the last wall), and through every
+    /// hull its start lies in and those that go on from there. 0 where it meets nothing.
+    fn in_ship(&self, a: &Vec3, b: &Vec3) -> (f64, f64) {
+        let Some(q) = box_of([a, b]) else { return (0.0, 0.0) };
+        // Two faces met this close together are one, met on their shared edge.
+        let same = PAST_FT / length(&sub(b, a));
+        let (mut hull, mut last) = (None::<f64>, 0.0f64);
+        let mut spans: Vec<(f64, f64)> = vec![];
+        for w in self.0.iter().filter(|w| meets(&w.around, &grown(&q, 0.01))) {
+            let mut met: Vec<f64> = vec![];
+            skin_segment_hits(&w.skin, a, b, true, |t, _| met.push(t));
+            last = met.iter().copied().fold(last, f64::max);
+            if !w.hull || met.is_empty() {
+                continue;
+            }
+            met.sort_by(f64::total_cmp);
+            met.dedup_by(|t, before| *t - *before < same);
+            hull = Some(hull.map_or(met[0], |x| x.min(met[0])));
+            // An odd number of faces on the way out: it starts in this hull.
+            if met.len() % 2 == 1 {
+                met.insert(0, 0.0);
+            }
+            spans.extend(met.chunks_exact(2).map(|x| (x[0], x[1])));
+        }
+        spans.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let through = spans.iter().fold(0.0f64, |end, x| if x.0 <= end + same { end.max(x.1) } else { end });
+        let first = hull.unwrap_or(last);
+        (first, first.max(through))
+    }
+
+    /// The nearest face between two places, the far one included: its share of the way and its normal, whichever way it shows.
+    /// `skin_segment_hits` leaves both ends of a way out, so a wall lying on a cell's place would stop neither the step onto it nor
+    /// the one off it. The way is asked for PAST_FT longer: a wall on a cell's place, or off it by a rounding, stops the step that
+    /// comes there, from either side, and nobody is ever on it to step off.
+    fn hit(&self, a: &Vec3, b: &Vec3) -> Option<(f64, Vec3)> {
         let more = 1.0 + PAST_FT / length(&sub(b, a));
         let b = add_scaled(a, &sub(b, a), more);
         let q = box_of([a, &b])?;
         let mut best: Option<(f64, Vec3)> = None;
-        for (_, s) in skins.iter().filter(|(x, _)| meets(x, &grown(&q, 0.01))) {
-            skin_segment_hits(s, a, &b, true, |t, n| if best.is_none_or(|x| t < x.0) { best = Some((t, n)) });
+        for w in self.0.iter().filter(|w| meets(&w.around, &grown(&q, 0.01))) {
+            skin_segment_hits(&w.skin, a, &b, true, |t, n| if best.is_none_or(|x| t < x.0) { best = Some((t, n)) });
         }
         best.map(|(t, n)| (t * more, n))
+    }
+}
+
+/// The most of a proposed room that may lie past the hull. The corners of one with upright walls and flat ends do in any round hull. One whose ends slope goes on out, the farther the wider it
+/// is: where it leads out farther than SLOPING_OUT_FT, only a tenth of it may.
+const OUT_SHARE: f64 = 1.0 / 3.0;
+const SLOPING_OUT_SHARE: f64 = 0.1;
+const SLOPING_OUT_FT: f64 = 15.0;
+/// The least height of a room people stand in. A lower one is proposed only where the hull leaves none so high.
+const STANDING_FT: f64 = 7.0;
+/// The most places the hull over and under a proposed room is asked for.
+const MOST_COLUMNS: usize = 160;
+
+/// A place of the region: how high the nearest faces of a hull are under and over it, and from where to where the ship goes, through every hull there. Heights are over the floor under the point
+/// asked about.
+struct Column {
+    at: Vec2,
+    low: f64,
+    high: f64,
+    bottom: f64,
+    top: f64,
+}
+
+/// How much of a piece between two planes is in the ship and how much is out of it, in feet of height over all these places, and how far it leads out at most.
+fn in_and_out(columns: &[Column], floor: &Slope, ceiling: &Slope) -> (f64, f64, f64) {
+    columns.iter().fold((0.0, 0.0, 0.0), |(inside, out, far), c| {
+        let (a, b) = (super::shape::floor_at(floor, &c.at), super::shape::floor_at(ceiling, &c.at));
+        let all = (b - a).max(0.0);
+        let within = (b.min(c.top) - a.max(c.bottom)).clamp(0.0, all);
+        (inside + within, out + all - within, f64::max(far, f64::max(b - c.top, c.bottom - a)))
+    })
+}
+
+/// The floor and the ceiling of a proposed room: the faces under and over the point, drawn on over all of it, where that stays in the ship. In a round hull they soon leave it, so there one of them or
+/// both are level, as high as at the point. Where nobody could stand in that, or it is out of the ship as well, they may also be as low and as high as the hull is in the middle of all the
+/// region's places. Of those people can stand in, the one that has the most in the ship and the least out of it. `over`: the point's own height. None where the ship ends too near for all of them.
+fn floor_and_ceiling(columns: &[Column], floor: Slope, ceiling: Slope, over: f64) -> Option<(Slope, Slope)> {
+    /// A slope of less is a rounding in the hull's points.
+    const LEVEL: f64 = 0.01;
+    // Whether people can stand in it, and how much more of it is in the ship than out. None where too much is out.
+    let fits = |f: &Slope, c: &Slope| {
+        let (inside, out, far) = in_and_out(columns, f, c);
+        let slopes = [f.x, f.y, c.x, c.y].iter().any(|x| x.abs() > LEVEL);
+        let most = if slopes && far > SLOPING_OUT_FT { SLOPING_OUT_SHARE } else { OUT_SHARE };
+        (inside > 0.0 && out <= (inside + out) * most).then_some((c.z - f.z >= STANDING_FT, inside - out))
     };
-    let down = [at[0], at[1], at[2] - LOOK_FT];
-    let above = [at[0], at[1], at[2] + LOOK_FT];
-    let (Some(floor), Some(top)) = (hit(at, &down), hit(at, &above)) else {
-        return refuse("there is no floor under that place, or nothing over it, so there is no room to fill");
+    if fits(&floor, &ceiling).is_some() {
+        return Some((floor, ceiling));
+    }
+    let best = |floors: &[Slope], ceilings: &[Slope]| {
+        let mut best: Option<((bool, f64), Slope, Slope)> = None;
+        for (f, c) in floors.iter().flat_map(|f| ceilings.iter().map(move |c| (f, c))) {
+            let crossed = columns.iter().any(|q| super::shape::floor_at(c, &q.at) <= super::shape::floor_at(f, &q.at));
+            if let Some(how) = fits(f, c).filter(|x| !crossed && best.as_ref().is_none_or(|b| *x > b.0)) {
+                best = Some((how, *f, *c));
+            }
+        }
+        best
     };
-    let (fz, tz) = (at[2] - floor.0 * LOOK_FT, at[2] + top.0 * LOOK_FT);
+    let level = |z: f64| Slope { z, x: 0.0, y: 0.0 };
+    let middle = |of: fn(&Column) -> f64| {
+        let mut l: Vec<f64> = columns.iter().map(of).collect();
+        l.sort_by(f64::total_cmp);
+        l.get(l.len() / 2).copied()
+    };
+    let (mut floors, mut ceilings) = (vec![floor, level(floor.z)], vec![ceiling, level(ceiling.z)]);
+    let mut found = best(&floors, &ceilings);
+    if !found.as_ref().is_some_and(|b| b.0 .0) {
+        floors.extend(middle(|c| c.low).filter(|z| *z < over).map(level));
+        ceilings.extend(middle(|c| c.high).filter(|z| *z > over).map(level));
+        found = best(&floors, &ceilings);
+    }
+    found.map(|b| (b.1, b.2))
+}
+
+/// A room for a space with no walked part: filled outward from a point to the solid and Mesh faces round it. Never over a whole ship. The
+/// fill goes level, at a body's middle, a cell at a time; where it gets out, the narrowest way it got out by is taken for an opening
+/// (the fill of a wider and wider body, until one stays in) and named.
+pub fn propose_room(d: &Arc<Design>, at: &Vec3) -> Result<Proposal, SohError> {
+    let asked = || format!("({}, {}, {}) ft", f2(at[0]), f2(at[1]), f2(at[2]));
+    let outside = || refuse(format!("{} is outside the ship, so there is no room to fill. Give a place inside the hull", asked()));
+    let Some(ship) = joined(d.parts.iter().filter_map(|p| box_of(wall_faces(p)?.shape.pos.view().iter()))) else { return outside() };
+    if !holds(&ship, at) {
+        return outside();
+    }
+    // Straight up and down, and to eight sides, as far as the ship goes.
+    let far = length(&sub(&ship.max, &ship.min)) + 1.0;
+    let ray = |way: Vec3| {
+        let to = add_scaled(at, &way, far);
+        box_of([at, &to]).and_then(|b| Walls::within(d, &grown(&b, 0.1)).hit(at, &to)).map(|(t, n)| (t * far, n))
+    };
+    let (floor, top) = match (ray([0.0, 0.0, -1.0]), ray([0.0, 0.0, 1.0])) {
+        (Some(floor), Some(top)) => (floor, top),
+        (None, None) => return outside(),
+        (floor, _) => {
+            // Under a hull or on its top there is open space to most sides too.
+            let h = std::f64::consts::FRAC_1_SQRT_2;
+            let round = [[1.0, 0.0], [h, h], [0.0, 1.0], [-h, h], [-1.0, 0.0], [-h, -h], [0.0, -1.0], [h, -h]];
+            if round.iter().filter(|w| ray([w[0], w[1], 0.0]).is_some()).count() <= round.len() / 2 {
+                return outside();
+            }
+            return refuse(format!("there is {} {}, so there is no room to fill. Close the hull there, or draw the room", if floor.is_none() { "no floor under" } else { "nothing over" }, asked()));
+        }
+    };
+    let (fz, tz) = (at[2] - floor.0, at[2] + top.0);
     let plane = |z: f64, n: &Vec3| if n[2].abs() > 0.05 * crate::vec3::length(n) { Slope { z: z - fz, x: -n[0] / n[2] + 0.0, y: -n[1] / n[2] + 0.0 } } else { Slope { z: z - fz, x: 0.0, y: 0.0 } };
     let z = fz + 3.0f64.min((tz - fz) / 2.0);
+    // Past the ship on every side: who gets there is out of it.
+    let most = (0..2).map(|k| (at[k] - ship.min[k]).max(ship.max[k] - at[k])).fold(0.0, f64::max) * (1.0 + 4.0 / LOOK_CELLS) + 2.0 * LOOK_CELL_FT;
+    let mut look = LOOK_FT;
+    let (region, leaks, cell, walls) = loop {
+        let cell = LOOK_CELL_FT.max(2.0 * look / LOOK_CELLS);
+        let walls = Walls::within(d, &Bounds { min: [at[0] - look, at[1] - look, z - 1.0], max: [at[0] + look, at[1] + look, z + 1.0] });
+        if let Some((region, leaks)) = filled_from(&walls, &|c| [at[0] + f64::from(c[0]) * cell, at[1] + f64::from(c[1]) * cell, z], cell, (look / cell) as i32) {
+            break (region, leaks, cell, walls);
+        }
+        if look >= most {
+            return refuse(format!("the space round {} isn't closed: it is open for more than 12 ft (3.66 m) on some side, so there is no room to fill. Close the hull there, or draw the room", asked()));
+        }
+        look = (2.0 * look).min(most);
+    };
+    let place = |c: [i32; 2]| -> Vec3 { [at[0] + f64::from(c[0]) * cell, at[1] + f64::from(c[1]) * cell, z] };
+    let outline = walls_round(&region, &place, cell, &|a, b| walls.hit(a, b), at)?;
+    let reach = f64::from(region.iter().flatten().map(|c| c.abs()).max().unwrap_or(0)) * cell + 1.0;
+    let hulls = Walls::within(d, &Bounds { min: [at[0] - reach, at[1] - reach, ship.min[2] - 1.0], max: [at[0] + reach, at[1] + reach, ship.max[2] + 1.0] });
+    let mut cells: Vec<[i32; 2]> = region.iter().copied().collect();
+    cells.sort_unstable();
+    // Out of the ship right away where nothing is over or under a place.
+    let column = |c: &[i32; 2]| {
+        let from = place(*c);
+        let goes = |up: f64| hulls.in_ship(&from, &[from[0], from[1], from[2] + up * far]);
+        let ((down, bottom), (up, top)) = (goes(-1.0), goes(1.0));
+        Column { at: [from[0] - at[0], from[1] - at[1]], low: z - down * far - fz, high: z + up * far - fz, bottom: z - bottom * far - fz, top: z + top * far - fz }
+    };
+    let columns: Vec<Column> = super::checks_places::spread(&cells, MOST_COLUMNS).map(column).collect();
+    let Some((floor, ceiling)) = floor_and_ceiling(&columns, plane(fz, &floor.1), plane(tz, &top.1), at[2] - fz) else {
+        return refuse(format!("the hull round {} leaves no space with a floor and a ceiling there: a third of it or more would be outside. Make a room of all of the hull part's inside, or draw the room", asked()));
+    };
+    // The frame stands on the floor.
+    let up = floor.z;
+    let on_floor = |s: Slope| Slope { z: s.z - up, ..s };
+    let piece = Piece { id: "p1".into(), outline: outline.into_iter().map(|at| Corner { at, bulge: None }).collect(), floor: on_floor(floor), ceiling: Ceiling::Slope(on_floor(ceiling)) };
+    Ok(Proposal { pieces: vec![piece], frame: Some(crate::model::mat4::translation(&[at[0], at[1], fz + up])), leaks })
+}
 
-    // The cells a level line can reach, and how far each is from what stops it.
-    let n = (LOOK_FT / LOOK_CELL_FT) as i32;
-    let place = |c: [i32; 2]| -> Vec3 { [at[0] + f64::from(c[0]) * LOOK_CELL_FT, at[1] + f64::from(c[1]) * LOOK_CELL_FT, z] };
+/// The cells a level line can reach from the middle one, with the openings it was kept from going out by. None when it goes on past `n`
+/// cells by more than an opening.
+fn filled_from(walls: &Walls, place: &dyn Fn([i32; 2]) -> Vec3, cell: f64, n: i32) -> Option<(HashSet<[i32; 2]>, Vec<Leak>)> {
     const WAYS: [[i32; 2]; 4] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
     let mut open: HashMap<[i32; 2], [bool; 4]> = HashMap::new();
     let mut next = VecDeque::from([[0, 0]]);
@@ -632,10 +816,7 @@ pub fn propose_room(d: &Arc<Design>, at: &Vec3) -> Result<Proposal, SohError> {
         if open.contains_key(&c) {
             continue;
         }
-        let ways = WAYS.map(|w| {
-            let to = [c[0] + w[0], c[1] + w[1]];
-            hit(&place(c), &place(to)).is_none()
-        });
+        let ways = WAYS.map(|w| walls.hit(&place(c), &place([c[0] + w[0], c[1] + w[1]])).is_none());
         open.insert(c, ways);
         for (w, _) in WAYS.iter().zip(ways).filter(|x| x.1) {
             let to = [c[0] + w[0], c[1] + w[1]];
@@ -646,25 +827,13 @@ pub fn propose_room(d: &Arc<Design>, at: &Vec3) -> Result<Proposal, SohError> {
             }
         }
     }
-    let clear = clearance(&open);
-    let mut region: HashSet<[i32; 2]> = open.keys().copied().collect();
-    let mut leaks = vec![];
-    if out_of_reach {
-        let mut wide = 1;
-        region = loop {
-            if f64::from(2 * wide) * LOOK_CELL_FT > WIDEST_LEAK_FT {
-                return refuse("the space round that place isn't closed: it is open for more than 12 ft (3.66 m) on some side, so there is no room to fill");
-            }
-            if let Some(r) = held_by(&open, &clear, wide, n) {
-                break r;
-            }
-            wide += 1;
-        };
-        leaks = ways_out(&open, &region, &place);
+    if !out_of_reach {
+        return Some((open.keys().copied().collect(), vec![]));
     }
-    let outline = walls_round(&region, &place, &hit, at)?;
-    let piece = Piece { id: "p1".into(), outline: outline.into_iter().map(|at| Corner { at, bulge: None }).collect(), floor: plane(fz, &floor.1), ceiling: Ceiling::Slope(plane(tz, &top.1)) };
-    Ok(Proposal { pieces: vec![piece], frame: Some(crate::model::mat4::translation(&[at[0], at[1], fz])), leaks })
+    let clear = clearance(&open);
+    let region = (1..).take_while(|wide| f64::from(2 * wide) * cell <= WIDEST_LEAK_FT).find_map(|wide| held_by(&open, &clear, wide, n))?;
+    let leaks = ways_out(&open, &region, place, cell);
+    Some((region, leaks))
 }
 
 /// How many cells each one is from the nearest stopped way, square steps.
@@ -734,7 +903,7 @@ fn walk(open: &HashMap<[i32; 2], [bool; 4]>, from: [i32; 2], may: &dyn Fn(&[i32;
 }
 
 /// Where the fill goes on past the region: each stretch of its border that is open, with its middle and its width.
-fn ways_out(open: &HashMap<[i32; 2], [bool; 4]>, region: &HashSet<[i32; 2]>, place: &dyn Fn([i32; 2]) -> Vec3) -> Vec<Leak> {
+fn ways_out(open: &HashMap<[i32; 2], [bool; 4]>, region: &HashSet<[i32; 2]>, place: &dyn Fn([i32; 2]) -> Vec3, cell: f64) -> Vec<Leak> {
     let mut over: BTreeSet<([i32; 2], usize)> = BTreeSet::new();
     for c in region {
         for (k, w) in [[1, 0], [0, 1], [-1, 0], [0, -1]].iter().enumerate() {
@@ -758,7 +927,7 @@ fn ways_out(open: &HashMap<[i32; 2], [bool; 4]>, region: &HashSet<[i32; 2]>, pla
         }
         let pts: Vec<Vec3> = all.iter().map(|x| place(x.0)).collect();
         if let Some(b) = box_of(&pts) {
-            out.push(Leak { at: middle_of(&b), width_ft: hypot2(b.max[0] - b.min[0], b.max[1] - b.min[1]) + LOOK_CELL_FT });
+            out.push(Leak { at: middle_of(&b), width_ft: hypot2(b.max[0] - b.min[0], b.max[1] - b.min[1]) + cell });
         }
     }
     out
@@ -766,7 +935,7 @@ fn ways_out(open: &HashMap<[i32; 2], [bool; 4]>, region: &HashSet<[i32; 2]>, pla
 
 /// The region's outline on the walls themselves: its border is walked, each step's wall is asked for, and the corners are where one
 /// wall's line meets the next one's. An opening is bridged by the walls on both sides of it.
-fn walls_round(region: &HashSet<[i32; 2]>, place: &dyn Fn([i32; 2]) -> Vec3, hit: &dyn Fn(&Vec3, &Vec3) -> Option<(f64, Vec3)>, from: &Vec3) -> Result<Vec<Vec2>, SohError> {
+fn walls_round(region: &HashSet<[i32; 2]>, place: &dyn Fn([i32; 2]) -> Vec3, cell: f64, hit: &dyn Fn(&Vec3, &Vec3) -> Option<(f64, Vec3)>, from: &Vec3) -> Result<Vec<Vec2>, SohError> {
     const WAYS: [[i32; 2]; 4] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
     // The border, counterclockwise: from the lowest cell's lower side on, the region always to the left.
     let Some(start) = region.iter().copied().min_by_key(|c| (c[1], c[0])) else { return refuse("there is no space round that place") };
@@ -774,7 +943,7 @@ fn walls_round(region: &HashSet<[i32; 2]>, place: &dyn Fn([i32; 2]) -> Vec3, hit
     let mut lines: Vec<(Vec2, Vec2)> = vec![];
     for _ in 0..region.len() * 4 + 4 {
         let (a, w) = (place(c), WAYS[out]);
-        let b = [a[0] + f64::from(w[0]) * LOOK_CELL_FT * 1.5, a[1] + f64::from(w[1]) * LOOK_CELL_FT * 1.5, a[2]];
+        let b = [a[0] + f64::from(w[0]) * cell * 1.5, a[1] + f64::from(w[1]) * cell * 1.5, a[2]];
         if let Some((t, n)) = hit(&a, &b) {
             let l = hypot2(n[0], n[1]);
             if l > 0.1 * crate::vec3::length(&n) {

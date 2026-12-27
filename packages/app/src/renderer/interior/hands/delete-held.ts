@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// What Delete takes while a thing of a room is picked, and not the room: an opening goes by its rim, and a bay or a platform while it is what was just pulled out. A plain
-// wall or floor is no thing by itself, so nothing goes, and the status bar says how the room is picked.
+// What Delete takes while a thing of a room is picked, and not the room: an opening goes by its rim, a platform by its floor, and it, a bay or a raised floor while it is what was
+// just pulled out. A plain wall or floor is no thing by itself, so nothing goes, and the status bar says how the room is picked.
 import * as api from '@drydock-soh/core/api';
 import { TEXT } from '../../../shared/text';
 import type { InteriorDeps } from '../deps';
@@ -11,7 +11,7 @@ import { bothSides } from './both-sides';
 import { linkOf, roomOfGrab, type Added } from './held';
 import { recordOf } from './rooms-place';
 
-/** Farther down than any platform is high: the core stops at the floor beside it. */
+/** Farther down than any raised floor is high: the core stops at the floor beside it. */
 const DOWN_FT = 10_000;
 
 /** A room's record by what a grab names it by: one that was just taken over still goes by the number of a part. */
@@ -48,18 +48,23 @@ export function deleteHeld(d: InteriorDeps): boolean {
     void inTurn(d, async () => (await commitJoint(d, TEXT.interior.links.label.remove, rooms, [l?.planned ? api.unmarkEntrance(link) : api.removeRoomLink(link)])) !== null);
     return true;
   }
+  // The floor is all that there is of a platform.
+  if (record?.extra?.platform !== undefined && (g.held === 'floor' || made?.what === 'platform')) {
+    void inTurn(d, () => commitRooms(d, t.label.takeBack.platform, [room], [api.removeRoom(g.room)]));
+    return true;
+  }
   const shape = made?.what === 'bay' && made.added && record ? without(record, made.added) : null;
   if (shape) {
     void inTurn(d, () => commitRooms(d, t.label.takeBack.bay, [room], [api.reshapeRoom(g.room, shape)]));
     return true;
   }
-  if (made?.what === 'platform') {
+  if (made?.what === 'raised') {
     // Without its piece there would be solid wall up to the ceiling where it stood: its floor goes down to the one beside it, and the doors on it with it.
     const to: api.PullTo = { by: plus([0, 0, 0], g.up, -DOWN_FT), ...(bothSides() ? { twin: true } : {}) };
     const { design, companion } = d.host();
     const means = api.pullMeans(design, companion, g, to);
-    if (means.what === 'platform' && means.why === null) {
-      void inTurn(d, () => commitRooms(d, t.label.takeBack.platform, [room], [api.pullRoom(g, to)]));
+    if (means.what === 'raised' && means.why === null) {
+      void inTurn(d, () => commitRooms(d, t.label.takeBack.raised, [room], [api.pullRoom(g, to)]));
       return true;
     }
   }

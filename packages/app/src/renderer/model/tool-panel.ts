@@ -287,7 +287,9 @@ export class ToolPanel {
       pick: () => this.carried(),
       took: (change) => {
         const warned = (change.warnings ?? []).map((w) => w.short).join(', ');
-        if (warned) ctx.status(warned, 'warning', (change.notes ?? []).join('; '));
+        const told = this.tool.told?.(change.notes ?? [], ctx.units());
+        if (warned) ctx.status([told, warned].filter(Boolean).join(' '), 'warning', (change.notes ?? []).join('; '));
+        else if (told) ctx.status(told, 'note');
       },
       closed: () => {
         if (!this.disposed) this.done();
@@ -1357,7 +1359,8 @@ export class ToolPanel {
     const pick = this.tool.handle ? this.carried() : null;
     const mark = host.mark;
     pick?.moves.expect(pick.to(this.values), mark, { oneWay: true, pickBefore: pick.selection.snapshot() });
-    const r = await commitEditsOrReport(host, this.ctx.view.edit.body.step(this.tool.name), edits, this.ctx.status, left);
+    const said = (notes: readonly string[]): string | null => [left?.(), this.tool.told?.(notes, this.ctx.units())].filter(Boolean).join(' ') || null;
+    const r = await commitEditsOrReport(host, this.ctx.view.edit.body.step(this.tool.name), edits, this.ctx.status, said);
     if (host.mark === mark) pick?.moves.drop();
     if (r !== null && !this.disposed) {
       this.applied = false;

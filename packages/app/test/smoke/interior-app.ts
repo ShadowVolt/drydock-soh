@@ -31,6 +31,7 @@ type Px = readonly [number, number];
 /** Where Layout's tools stand on the shelf: the button, and the kind in its list; null where it has one alone. */
 const KINDS: Readonly<Partial<Record<InteriorAction, readonly [button: string, kind: string | null]>>> = {
   'interior.block': ['room', 'box'], 'interior.outline': ['room', 'corners'], 'interior.useShape': ['room', 'hull'], 'interior.corridor': ['hallway', null], 'interior.door': ['opening', 'door plain'], 'interior.opening': ['opening', 'gap'],
+  'interior.platformBox': ['platform', 'box'], 'interior.platformCorners': ['platform', 'corners'], 'interior.wholeFloor': ['platform', 'floor'],
   'interior.window': ['window', 'wall'], 'interior.steps': ['between', 'stairs'], 'interior.lift': ['between', 'lift'], 'interior.markEntrance': ['wayIn', 'mark'],
 };
 
@@ -509,15 +510,22 @@ export class InteriorApp {
 
   // ------------------------------------------------------------------ rooms by hand: the ship as it is saved, and walked
 
-  /** The ship as Save As writes it, read again. */
-  async saved(): Promise<api.Design> {
-    const before = await this.stamp();
-    const path = join(this.shared.data, `by-hand-${++this.shared.saves}.SoH`);
+  /** The bytes that Save As writes to `path`. */
+  async savedAs(path: string): Promise<Buffer> {
     await this.app.evaluate(({ dialog }, p) => {
       dialog.showSaveDialog = (async () => ({ canceled: false, filePath: p })) as unknown as typeof dialog.showSaveDialog;
     }, path);
     await this.key('Control+Shift+S');
-    await expect.poll(() => existsSync(path) && textInside(path) !== null, { timeout: 30_000 }).toBe(true);
+    // A file is put in place whole, so once it is there it is all there.
+    await expect.poll(() => existsSync(path) && readFileSync(path).length > 0, { timeout: 30_000 }).toBe(true);
+    return readFileSync(path);
+  }
+  /** The ship as Save As writes it, read again. */
+  async saved(): Promise<api.Design> {
+    const before = await this.stamp();
+    const path = join(this.shared.data, `by-hand-${++this.shared.saves}.SoH`);
+    await this.savedAs(path);
+    await expect.poll(() => textInside(path) !== null, { timeout: 30_000 }).toBe(true);
     // The first save names the ship after its file, and that is a step of its own (document.ts, firstSave).
     if (!this.named) {
       this.named = true;
@@ -649,6 +657,35 @@ export class InteriorApp {
       if (o.crouched) await this.win.keyboard.up('CapsLock');
       await this.leave();
     }
+  }
+
+  /** Somebody walks from one place toward another for some seconds and is stopped on the way: on the same floor, over `least` ft short of it. */
+  async held(from: P3, to: P3, least: number): Promise<void> {
+    await this.enter(from, to);
+    try {
+      const start = (await this.walker())!.at;
+      await this.win.keyboard.down('KeyW');
+      let last = start;
+      // They have stopped once a second brings them no further.
+      await expect.poll(async () => {
+        const at = (await this.walker())!.at;
+        const still = far(at, last) < 0.05 && far(at, start) > 1;
+        last = at;
+        return still;
+      }, { timeout: 30_000, interval: 1000 }).toBe(true);
+      const told = `from ${from.map((x) => x.toFixed(1)).join(', ')} toward ${to.map((x) => x.toFixed(1)).join(', ')} they come to ${last.map((x) => x.toFixed(1)).join(', ')}`;
+      expect(Math.abs(last[2] - start[2]), told).toBeLessThan(1);
+      expect(far([last[0], last[1], 0], [to[0], to[1], 0]), told).toBeGreaterThan(least);
+    } finally {
+      await this.win.keyboard.up('KeyW');
+      await this.leave();
+    }
+  }
+  /** Whether a box of this size, [width, length, height], comes into a room of the ship as it is saved. */
+  async fits(room: string, box: P3): Promise<api.BayFit> {
+    const design = await this.saved();
+    const { companion } = api.readCompanion(textInside(join(this.shared.data, `by-hand-${this.shared.saves}.SoH`))!);
+    return api.bayFit(design, companion, room, { box });
   }
 
   /** A picture of the window, in $INTERIOR_SHOTS. */

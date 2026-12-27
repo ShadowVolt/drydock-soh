@@ -76,7 +76,7 @@ function generated(budget: ImageCallBudget, tool: string, where: string, spec: u
 }
 
 export const IMAGE_SOURCE = {
-  image: { type: 'string', description: 'a PNG file, relative to the project folder or one the user named' },
+  image: { type: 'string', description: "a PNG file: a full path, or relative to the design's folder" },
   generate: GENERATE_SCHEMA,
 } as const;
 
@@ -139,7 +139,7 @@ const importMeshTool: ToolDef = {
   inputSchema: {
     type: 'object',
     properties: {
-      path: { type: 'string', description: 'the model file, relative to the project folder or one the user named' },
+      path: { type: 'string', description: "the model file: a full path, or relative to the design's folder" },
       preview: { type: 'boolean', description: 'true to report what the import would make and cost, changing nothing' },
       ...IMPORT_OPTS.properties,
       format: { ...IMPORT_OPTS.properties.format!, description: "the file's format; taken from the file's extension when left out" },
@@ -165,14 +165,15 @@ const importMeshTool: ToolDef = {
     if (preview === true) {
       const r = previewImport(doc.design, data, opts as unknown as ImportOptions);
       const lines = [
-        `Preview of ${path} (nothing changed): ${plural(r.parts, 'part')}, ${plural(r.triangles, 'triangle')}${r.dropped ? `, ${r.dropped} degenerate dropped` : ''}${r.flippedToCw ? `, ${r.flippedToCw} turned to match their shell` : ''}.`,
+        `Preview of ${await s.readPath(path)} (nothing changed): ${plural(r.parts, 'part')}, ${plural(r.triangles, 'triangle')}${r.dropped ? `, ${r.dropped} degenerate dropped` : ''}${r.flippedToCw ? `, ${r.flippedToCw} turned to match their shell` : ''}.`,
         `It adds about ${bytes(r.bytesEstimate)} to the design's memory, leaving ${bytes(r.budgetLeftAfter)} of the 120,000,000-byte limit${r.budgetLeftAfter < 0 ? ' (over it)' : ''}.`,
         ...(r.materialsUsed.length ? [`Materials: ${r.materialsUsed.join(', ')}.`] : []),
         ...(r.warning ? [`Warning: ${r.warning}`] : []),
       ];
       return { text: lines.join(NL) };
     }
-    return s.edit(`import ${path}`, [importMesh(data, opts as unknown as ImportOptions)]);
+    const r = await s.edit(`import ${path}`, [importMesh(data, opts as unknown as ImportOptions)]);
+    return { ...r, text: `Read ${await s.readPath(path)}.${NL}${r.text}` };
   },
 };
 
@@ -187,7 +188,7 @@ const FIT_FIELDS = {
       items: {
         type: 'object',
         properties: {
-          view: { enum: REFERENCE_VIEWS, description: 'front (from ahead), back, left (from port, nose left), right (nose right) or top (from above, nose up)' },
+          view: { enum: REFERENCE_VIEWS, description: 'front (from ahead), back, left (from port, nose left), right (nose right), top (from above, nose up) or bottom (from below, nose up, starboard on the left)' },
           path: { type: 'string', description: 'the PNG file' },
         },
         required: ['view', 'path'],
@@ -196,7 +197,7 @@ const FIT_FIELDS = {
     },
   },
   from_planes: { type: 'boolean', description: "true to fit to the shown reference planes on axis views, each at its own scale (its width over its picture's width), so references, length_ft and beam_ft may be left out" },
-  length_ft: { type: 'number', description: "the ship's length as chosen, nose to tail; side and top drawings are scaled to it (needed unless from_planes)" },
+  length_ft: { type: 'number', description: "the ship's length as chosen, nose to tail; side, top and bottom drawings are scaled to it (needed unless from_planes)" },
   beam_ft: { type: 'number', description: 'its width; front and back drawings are scaled to it, so they need it' },
   height_ft: { type: 'number', description: 'its height: only checked against the side and front drawings, not used to scale' },
   parts: { type: 'string', description: "'hull' (the default) or 'hull+mesh' to count Mesh parts in the outline too", schema: { enum: ['hull', 'hull+mesh'] } },
@@ -232,7 +233,7 @@ const fitToReferenceTool: ToolDef = {
   description:
     "Scores how well the open design's outline matches reference drawings, one view at a time. The score is the overlap of the two outlines over their union, laid center on center at the size given: 1 is a perfect match. Returns an overlay for each view and says where, and by how many feet, the edges are off. Changes nothing.",
   more: "An overlay is gray where both are, red the reference only, blue the design only. from_planes: true uses the shown reference planes, each at its own scale. " +
-    "A drawing's soft edge keeps the score a little under 1. Edges off by under 1 ft, or two pixels of the drawing, are not listed. The reference is slid to where most edges agree before they are compared, unless by_place. A pale ship on white paper can read with gaps: try contrast 5. Only the outer edge is compared, so a floor and an opening inside the outline score alike: look at those with render_view's section and look: 'form'.",
+    "A drawing's soft edge keeps the score a little under 1. Edges off by under 1 ft, or two pixels of the drawing, are not listed. The score is center on center. For the edges and the overlay the reference is slid to where most edges agree, unless by_place, and the answer says how far; where the sizes differ and neither end agrees better, it says that each end shows half. A part of the drawing nearly as pale as the paper is read as background: the answer warns how far it goes on and names a contrast that reads it, and an edge line ends with '(the drawing is pale there)'. White on white can't be found. Only the outer edge is compared, so a floor and an opening inside the outline score alike: look at those with render_view's section and look: 'form'.",
   inputSchema: objectSchema(FIT_FIELDS),
   async handler(s, input): Promise<ToolResult> {
     const f = readInput('compare_with_reference', FIT_FIELDS, input);
@@ -258,7 +259,7 @@ const fitToReferenceTool: ToolDef = {
       try {
         [w] = pngSize(png);
       } catch (e) {
-        throw new ToolRefused(`compare_with_reference: ${p.file} can't be read: ${(e as Error).message}`);
+        throw new ToolRefused(`compare_with_reference: ${s.fullPath(p.file)} can't be read: ${(e as Error).message}`);
       }
       refs.push({ view: p.view as ReferenceView, png, ftPerPx: p.widthFt / w, origin: p.origin });
     }
@@ -268,8 +269,6 @@ const fitToReferenceTool: ToolDef = {
       if (typeof o.path !== 'string' || o.path === '') throw new ToolRefused(`compare_with_reference: references[${i}].path must be a file path`);
       refs.push({ view: o.view as ReferenceView, png: await s.files.read(o.path) });
     }
-    // The user may have opened another design while the drawings were read: refuse before anything is worked out or written.
-    s.requireDoc('compare_with_reference');
     const fit = fitToReference(d, refs, {
       ...(f.length_ft === undefined ? {} : { lengthFt: f.length_ft }),
       ...(f.beam_ft === undefined ? {} : { beamFt: f.beam_ft }),
@@ -288,7 +287,7 @@ const fitToReferenceTool: ToolDef = {
         written.push(file);
       }
     }
-    const text = [fit.description, ...(f.from_planes === true ? leftOut(s) : []), '', ...fit.views.map((v) => v.description), ...(written.length ? ['', `Wrote ${written.join(', ')}.`] : [])].join(NL);
+    const text = [fit.description, ...(f.from_planes === true ? leftOut(s) : []), '', ...fit.views.map((v) => v.description), ...(written.length ? ['', `Wrote ${written.map((f) => s.files.full?.(f) ?? f).join(', ')}.`] : [])].join(NL);
     return { text, images: fit.views.map((v) => ({ png: v.overlay, description: v.description })) };
   },
 };
@@ -319,9 +318,10 @@ const placeKitTool: ToolDef = {
         const size = [0, 1, 2].map((a) => num(p.bounds.max[a]! - p.bounds.min[a]!)).join(' x ');
         return `- ${p.name === '' ? '(no group)' : `"${p.name}"`}: ${plural(p.partIds.length, 'part')}, ${size} ft, from (${p.bounds.min.map(num).join(', ')})`;
       });
-      return { text: [`${f.library}: ${plural(pieces.length, 'kit piece')} (nothing changed).`, ...rows].join(NL) };
+      return { text: [`${await s.readPath(f.library)}: ${plural(pieces.length, 'kit piece')} (nothing changed).`, ...rows].join(NL) };
     }
-    return s.edit(`place kit from ${f.library}`, [placeKit(library, f.placements as unknown as KitPlacement[], gameTexturesOf(bytes))]);
+    const r = await s.edit(`place kit from ${f.library}`, [placeKit(library, f.placements as unknown as KitPlacement[], gameTexturesOf(bytes))]);
+    return { ...r, text: `Read ${await s.readPath(f.library)}.${NL}${r.text}` };
   },
 };
 
@@ -464,7 +464,7 @@ const bakeTexturesTool: ToolDef = {
     const what =
       kinds[0] === 'colour' ? `the color [${(material as readonly number[]).join(', ')}]`
       : kinds[0] === 'pattern' ? `procedural ${String(m.pattern)}`
-      : `${kinds[0] === 'image' ? String(m.image) : `a generated ${String((m.generate as { kind?: unknown }).kind)}`} tiled every ${num((material as { tileFt: number }).tileFt)} ft`;
+      : `${kinds[0] === 'image' ? await s.readPath(String(m.image)) : `a generated ${String((m.generate as { kind?: unknown }).kind)}`} tiled every ${num((material as { tileFt: number }).tileFt)} ft`;
     const marks: AtlasMark[] = pendingMarks.map(({ rest, where, draw }) => atlasMark({ ...rest, image: draw().png } as never, `${tool}: ${where}`));
     const faces = wholeSelections(s.requireDoc(tool).design, f.faces as unknown as UvSelection[]);
     // Default floors and ceilings of rooms make way for the sheet.
@@ -510,7 +510,7 @@ const bakeTexturesTool: ToolDef = {
       });
     } catch (e) {
       // The user opened another design while the sheet was written: the design is untouched, the file stays.
-      if (e instanceof OpenedAnother && wrote && f.save_png !== undefined) throw s.openedAnother(f.save_png);
+      if (e instanceof OpenedAnother && wrote && f.save_png !== undefined) throw s.openedAnother(s.files.full?.(f.save_png) ?? f.save_png);
       throw e;
     }
     const shown = slotReport(s.requireDoc(tool).design).find((x) => x.slot === f.slot)?.faces ?? 0;
@@ -520,7 +520,7 @@ const bakeTexturesTool: ToolDef = {
       `${shown === 0 ? ": none were laid out on it (a whole part skips flat-color faces with no UVs unless its selection has include: 'all')" : ''}. ` +
       "Space between the islands takes the nearest island's color." +
       `${sheet.notes.length ? ` Notes: ${sheet.notes.join(' ')}` : ''}`;
-    return { ...r, text: `${description}${f.save_png ? ` Wrote ${f.save_png}.` : ''}${NL}${r.text}`, images: [{ png: sheet.png, description }] };
+    return { ...r, text: `${description}${f.save_png ? ` Wrote ${s.files.full?.(f.save_png) ?? f.save_png}.` : ''}${NL}${r.text}`, images: [{ png: sheet.png, description }] };
   },
 };
 
@@ -601,7 +601,7 @@ const memoryBreakdownTool: ToolDef = {
 const shapeNotesTool: ToolDef = {
   name: 'find_shape_faults',
   description:
-    "The shape faults of the open design: faces lit from behind (their stored normals point away from the side they show), collapsed and sliver faces, T-junctions, void shells the game's inside test misreads, and the triangle budget. " +
+    "The shape faults of the open design: faces lit from behind (their stored normals point away from the side they show), collapsed and sliver faces, T-junctions, void shells the game's inside test misreads, ragged seams, thin wedges, flat bands on a smooth part, shading lines, and the triangle budget. " +
     "They don't block Finalize but show as dark faces, seams or holes in the game. Changes nothing.",
   more: "Pieces turned inside out are in check (piece-inside-out); an open sheet that looks the wrong way is in neither, and render_view with face_orientation shows it.",
   inputSchema: objectSchema({}),

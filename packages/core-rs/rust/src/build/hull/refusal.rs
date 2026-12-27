@@ -5,6 +5,7 @@
 //! plain refusal of a `Stop` where nobody catches it.
 
 use crate::build::hull::bevel::common::{FanKind, Plan};
+use crate::build::hull::frames::point_text;
 use crate::build::hull::surface_walk::NarrowTip;
 use crate::format::errors::SohError;
 use crate::vec3::Vec3;
@@ -21,6 +22,8 @@ pub enum Caught {
     TooWide { edge: u32, p: Option<Vec3>, hole: Option<bool>, plan: Option<Plan> },
     /// The bevel makes a sliver at a point.
     Thin(Thin),
+    /// The bevel was built, and is folded at this place (bevel/sound.rs).
+    Folded(Vec3),
     /// A corner of the bevel that can't be made.
     Corner { said: SohError, v: u32 },
     /// A fillet's fan: the refusal, and the points that were fanned, by key and place.
@@ -47,6 +50,8 @@ pub struct Thin {
 pub enum Turned {
     Strip,
     Patch,
+    /// A patch that hangs back over a strip beside it.
+    Under,
 }
 
 impl From<SohError> for Stop {
@@ -70,9 +75,10 @@ impl From<Stop> for SohError {
         };
         match c {
             Caught::Corner { said, .. } | Caught::Fan { said, .. } | Caught::CloseOutline { said, .. } | Caught::Sliver { said, .. } | Caught::Tip { said, .. } | Caught::SeamSliver { said, .. } => said,
-            // The bevel catches both itself: one that gets out is a fault of the core, as in the TypeScript core.
+            // The bevel catches these itself: one that gets out is a fault of the core, as in the TypeScript core.
             Caught::TooWide { edge, .. } => SohError::arg(format!("the bevel is too wide at edge {edge}")),
             Caught::Thin(_) => SohError::arg("the bevel makes a sliver"),
+            Caught::Folded(p) => SohError::arg(format!("the bevel folds the surface at {}", point_text(&p))),
         }
     }
 }

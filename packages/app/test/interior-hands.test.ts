@@ -10,6 +10,8 @@ import { setBothSides } from '../src/renderer/interior/hands/both-sides';
 import { sameThing } from '../src/renderer/interior/hands/held';
 import { lineFor } from '../src/renderer/interior/hands/line';
 import { NEW_ROOM_FT, NewRoomDrag } from '../src/renderer/interior/hands/new-room';
+import { behindAt } from '../src/renderer/interior/land-aim';
+import { KEYMAP, withKeys } from '../src/shared/keys';
 import { bendOf, linesOf, roomTurnAt, still, turnAt, typedTo, wayOf } from '../src/renderer/interior/hands/ways';
 import { PX, handsRig, key, means, wall, type HandsRig } from './helpers/hands-rig';
 
@@ -17,10 +19,20 @@ const core = vi.hoisted(() => ({ roomGrab: vi.fn(), pullMeans: vi.fn(), pullMade
 const view = vi.hoisted(() => ({ hit: null as null | { part: number; point: [number, number, number]; face: number; distance: number; normal: [number, number, number] } }));
 vi.mock('@drydock-soh/core/api', async (own) => ({ ...(await own<typeof import('@drydock-soh/core/api')>()), ...core }));
 vi.mock('../src/renderer/view/landing', async (own) => ({ ...(await own<object>()), surfaceHit: () => view.hit, partHit: () => view.hit }));
-vi.mock('../src/renderer/view/picking', async (own) => ({ ...(await own<object>()), hitsAt: () => (view.hit ? [view.hit.part] : []) }));
+vi.mock('../src/renderer/view/picking', async (own) => ({ ...(await own<object>()), hitsAt: () => (view.hit ? [view.hit.part] : []), labelOf: (_host: unknown, id: number) => `Hull ${id}` }));
+vi.mock('../src/shared/questions', async (own) => {
+  const { questions } = await own<typeof import('../src/shared/questions')>();
+  return { questions: { ...questions, corners: () => new Float64Array(9) } };
+});
 const hulls = vi.hoisted(() => new Set<number>());
 // The ship of the rig has no part table: a part is a hull where the test says so.
-vi.mock('../src/renderer/view/part-rows', async (own) => ({ ...(await own<object>()), rowOf: (_d: unknown, id: number) => ({ id, type: hulls.has(id) ? 4 : 1 }) }));
+vi.mock('../src/renderer/view/part-rows', async (own) => ({ ...(await own<object>()), rowOf: (_d: unknown, id: number) => ({ id, type: hulls.has(id) ? 4 : 1 }), ownBox: () => ({ min: [-50, -50, -50], max: [50, 50, 50] }) }));
+/** The hull parts along every line of the view, each with its top and its bottom; the eye is 100 ft up. */
+const hullParts = vi.hoisted(() => [] as { readonly part: number; readonly top: number; readonly bottom: number }[]);
+vi.mock('../src/renderer/view/ship-ray', async (own) => ({
+  ...(await own<object>()),
+  castInAndOut: () => hullParts.flatMap(({ part, top, bottom }) => [[top, true], [bottom, false]].map(([z, into]) => ({ object: { visible: true, parent: null, userData: { partId: part } }, at: 100 - (z as number), into }))),
+}));
 const whole = vi.hoisted(() => ({ on: false }));
 vi.mock('../src/renderer/interior/look/glass-hull', async (own) => ({ ...(await own<object>()), hullWhole: () => whole.on }));
 const settings = vi.hoisted(() => ({ resizeWalked: 'leave', newRoomWalls: 'plain', newRoomPictures: 'own', newRoomLight: 'Bright' }));
@@ -79,6 +91,15 @@ describe('pointing', () => {
     expect(r.held.over?.stretch).toEqual([-4, 4]);
   });
 
+  it('goes along the wall of a hull, whose stretch is counted from the pointer', () => {
+    core.roomGrab.mockImplementation((_d: unknown, _c: unknown, a: api.GrabAsk) => (a.of === 'l1' ? null : wall({ of: 'hull', at: a.at, stretch: [-4, 4], lines: [0, 8].map((z): api.Vec3[] => [[10, a.at[1] - 4, z], [10, a.at[1] + 4, z]]) })));
+    const at = (y: number): readonly [number, number] => ((view.hit = { ...view.hit!, point: [10, y, 4] }), [500, 300 - y * PX]);
+    r.hands.hover(at(9));
+    expect(r.held.over?.lines[0]![0]![1]).toBe(5);
+    r.hands.hover(at(12));
+    expect(r.held.over?.lines[0]![0]![1]).toBe(8);
+  });
+
   it('offers the room alone where the wall is too small to be told on the screen', () => {
     core.roomGrab.mockImplementation(() => wall({}, 1));
     r.hands.hover(ON);
@@ -93,8 +114,11 @@ describe('pointing', () => {
     let asked = 0;
     Object.defineProperty(view, 'hit', { configurable: true, get: () => (asked++ === 0 ? null : beside) });
     core.roomGrab.mockImplementation((_d: unknown, _c: unknown, a: api.GrabAsk) => (a.of === 'l1' ? null : wall({ held: 'edge', of: 'p1.1/ceiling' })));
-    r.hands.hover([503, 300]);
-    Object.defineProperty(view, 'hit', { configurable: true, writable: true, enumerable: true, value: beside });
+    try {
+      r.hands.hover([503, 300]);
+    } finally {
+      Object.defineProperty(view, 'hit', { configurable: true, writable: true, enumerable: true, value: beside });
+    }
     expect(r.held.over?.held).toBe('edge');
   });
 
@@ -114,11 +138,22 @@ describe('pointing', () => {
     expect(r.hands.takes(ON)).toBe(false);
   });
 
-  it('in Crew a press on a room pulls nothing, and moves no wall out of it either', () => {
+  it('in Crew the room as a whole turns white, a press pulls nothing, and moves no wall out of it either', () => {
+    // The wall stands there as it is drawn: what is glass is met by the line of sight alone.
+    const drawn = new THREE.Mesh(new THREE.PlaneGeometry(40, 40));
+    drawn.userData.partId = 11;
+    r.pane.scene.root.add(drawn);
     r.setJob('crew');
-    expect(r.hands.takes(ON, { rest: true })).toBe(false);
+    expect(r.hands.takes(ON, { rest: true })).toBe(true);
+    r.hands.hover(ON);
+    expect(r.held.overRoom).toBe('room-1');
+    expect(r.held.over).toBeNull();
     expect(r.hands.takes(ON)).toBe(true);
     expect(r.hands.start(ON)).toBeNull();
+    // Somebody of the crew there has the click.
+    r.hands.crewHas = () => true;
+    r.hands.hover([501, 300]);
+    expect(r.held.overRoom).toBeNull();
   });
 });
 
@@ -312,6 +347,16 @@ describe('a room Drydock does not keep yet', () => {
     expect(r.asked).toHaveLength(1);
     expect(r.made[0]!.edits.map((e) => e.op)).toEqual(['adoptRoom', 'pullRoom']);
   });
+  it('may have a walked space made outside Drydock made again for a platform where Preferences say so, and tells the core that before the release too', async () => {
+    for (const [resizeWalked, walkedToo] of [['remake', true], ['leave', undefined]] as const) {
+      settings.resizeWalked = resizeWalked;
+      r.press(ON, [440, 300])!.release();
+      await r.settle();
+      settings.resizeWalked = 'leave';
+      expect((pulls(r).at(-1)!.args[1] as api.PullTo).walkedToo).toBe(walkedToo);
+      expect((core.pullMeans.mock.calls.at(-1)![3] as api.PullTo).walkedToo).toBe(walkedToo);
+    }
+  });
   it('stays as it is with a no', async () => {
     r.end();
     core.roomGrab.mockImplementation(() => wall({ room: 11, found: true }));
@@ -431,10 +476,17 @@ describe('picking', () => {
 });
 
 describe('empty space', () => {
-  const typed: (number | null)[] = [null, null];
+  const typed: (number | null)[] = [null, null, null];
+  const free = { ctrl: true, shift: false };
   const drag = (): NewRoomDrag => {
     typed.fill(null);
     view.hit = null;
+    hullParts.splice(0);
+    // Of what was pressed before nothing counts here.
+    behindAt([-100, -100]);
+    Object.assign(r.d.ctx, { keymap: () => KEYMAP });
+    // The rig's room has no space of its own along the lines here.
+    Object.assign(r.state.view!.rooms[0]!, { parts: [] });
     Object.assign(r.pane, { pull: { number: { at: (i: number) => typed[i] ?? null, show: () => undefined, typed: () => undefined, clear: () => undefined, hide: () => undefined } } });
     return new NewRoomDrag(r.d);
   };
@@ -495,6 +547,98 @@ describe('empty space', () => {
     expect(d.takes([400, 300])).toBe(true);
     expect(await draw([0, 0, 1])).toEqual([1, 20]);
     whole.on = false;
+    hulls.clear();
+  });
+  /** The hull parts 12, from 40 ft down to 20, and 13 behind it, from 0 to -30: glass, which the pointer goes through. */
+  const throughHulls = (): NewRoomDrag => {
+    const d = drag();
+    hulls.add(12).add(13);
+    hullParts.push({ part: 12, top: 40, bottom: 20 }, { part: 13, top: 0, bottom: -30 });
+    return d;
+  };
+  const heightOf = (i: number): number => (r.made[i]!.edits[0]!.args[0] as api.StarterShape).frame![11]!;
+  it('starts halfway through the hull part under the press', async () => {
+    const a = throughHulls().start([400, 300])!;
+    a.move([500, 100], free);
+    a.release();
+    await r.settle();
+    // Its middle is halfway, and the far corner is where the pointer went.
+    expect(made().frame![11]).toBe(30 - NEW_ROOM_FT / 2);
+    expect([made().size![0], made().size![1]]).toEqual([expect.closeTo(10, 6), expect.closeTo(20, 6)]);
+    hulls.clear();
+  });
+  it('goes on to the part behind with the key, before the drag and during it', async () => {
+    const d = throughHulls();
+    const draw = async (keys: number): Promise<void> => {
+      const a = d.start([400, 300])!;
+      a.move([500, 100], free);
+      for (let i = 0; i < keys; i++) expect(a.key!(key('KeyT'))).toBe(true);
+      expect(a.key!(key('KeyY'))).toBe(false);
+      a.release();
+      await r.settle();
+    };
+    expect(d.behind([400, 300])).toBe(true);
+    expect(r.line()).toContain(withKeys(T.behind, KEYMAP));
+    await draw(0);
+    // And round again to the first.
+    await draw(1);
+    expect([heightOf(0), heightOf(1)]).toEqual([-15 - NEW_ROOM_FT / 2, 30 - NEW_ROOM_FT / 2]);
+    hulls.clear();
+  });
+  it('stands at the height that is typed third', async () => {
+    const a = throughHulls().start([400, 300])!;
+    a.move([500, 100], free);
+    typed[2] = -7.5;
+    a.release();
+    await r.settle();
+    expect(made().frame![11]).toBe(-7.5);
+    hulls.clear();
+  });
+  it('asks for the floor height third only where the drawing has that field', async () => {
+    const T = TEXT.interior.hands;
+    throughHulls().start([400, 300])!.cancel();
+    expect(r.said.at(-2)).toBe(T.newRoom);
+    whole.on = true;
+    const d = drag();
+    view.hit = { part: 12, point: [0, 0, 40], face: 0, distance: 60, normal: [0, 0, 1] };
+    d.start([400, 300]);
+    expect(r.said.at(-1)).toBe(T.newRoomOnFloor);
+    whole.on = false;
+    hulls.clear();
+  });
+  it('solid hull keeps the surface', async () => {
+    const d = throughHulls();
+    whole.on = true;
+    view.hit = { part: 12, point: [0, 0, 40], face: 0, distance: 60, normal: [0, 0, 1] };
+    const a = d.start([400, 300])!;
+    a.move([500, 100], free);
+    // There the height is the hull's own, and no number of it is asked for.
+    typed[2] = -7.5;
+    a.release();
+    await r.settle();
+    expect(made().frame![11]).toBe(40);
+    whole.on = false;
+    hulls.clear();
+  });
+  it('too short, or on a floor seen from its edge, it makes none and says so until the pointer moves on', async () => {
+    const d = drag();
+    const a = d.start([400, 300])!;
+    a.move([403, 303], free);
+    a.release();
+    expect(r.said.at(-1)).toBe(T.tooShort);
+    expect(r.line()).toBe(T.tooShort);
+    d.hover();
+    expect(r.element.querySelector('.hands-line')!.hidden).toBe(true);
+    // Looking along the floor, 5 ft over it, into a hull part.
+    hulls.add(12);
+    hullParts.push({ part: 12, top: 40, bottom: 20 });
+    Object.assign(r.pane.viewport, { ray: (px: readonly [number, number]) => new THREE.Ray(new THREE.Vector3(-100, 0, (300 - px[1]) / PX), new THREE.Vector3(1, 0, 0)), project: () => [400, 300] });
+    const b = d.start([400, 300])!;
+    b.move([500, 300], free);
+    b.release();
+    expect(r.said.at(-1)).toBe(T.edgeOn);
+    await r.settle();
+    expect(r.made).toEqual([]);
     hulls.clear();
   });
   it('with B or Shift, over something, or in Furnish it is no room', () => {
@@ -603,7 +747,7 @@ describe('the line at the pointer', () => {
     expect(lineFor(wall({ whole: true }), null, 'ft')).toBe(T.wholeWall);
     expect(lineFor(wall({ held: 'edge', of: 'p1.1/floor' }), null, 'ft')).toBe(T.floorEdge);
     expect(lineFor(wall({ held: 'edge', of: 'p1.1/floor' }), null, 'ft', { ledge: true })).toBe(T.ledgeEdge);
-    expect(lineFor(wall({ held: 'edge', of: 'p1.1/floor' }), null, 'ft', { platform: true })).toBe(T.platformEdge);
+    expect(lineFor(wall({ held: 'edge', of: 'p1.1/floor' }), null, 'ft', { raised: true })).toBe(T.raisedEdge);
     expect(lineFor(wall({ held: 'edge', of: 'p1.1/ceiling' }), null, 'ft')).toBe(T.ceilingEdge);
     expect(lineFor(wall({ of: 'a7' }), null, 'ft')).toBe(T.area);
   });

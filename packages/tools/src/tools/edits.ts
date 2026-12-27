@@ -10,7 +10,7 @@ import { ToolRefused, withoutExtensions, type JsonSchema, type ToolDef } from '.
 import { wholeEdits } from './faces';
 import { GEAR_EDIT_TEXTS } from './gear';
 import { withLoftPreview } from './loft-preview';
-import { SENDS } from './room-tool';
+import { claudeWords, SENDS } from './room-tool';
 import { SHEET_FORMS, SHEET_TOOL_OPS } from './sheets';
 
 /**
@@ -71,15 +71,15 @@ const EDIT_MORE: Readonly<Partial<Record<EditOp, string>>> = Object.freeze({
   wrapHull:
     'Wrap all rooms in an editable Hull form: { "opts": { "paddingFt": 0.75, "sections": 7, "name": "Main Hull" } }.\nWraps all (or selected) rooms in a closed, editable Drawing::Form Hull part with outward wall clearance, tapered ends and flat color.\nopts.paddingFt: outward wall clearance in feet (default 0.75)\nopts.style: \'loft\' (default, editable Loft form) or \'shrinkwrap\' (tight decimated hull hugging concave rooms)\nopts.flatColor: flat color with 0 palette slots (default true); false uses hull material',
   setCutter:
-    'list_cuts gives the steps. shape: null takes that cut out of a loft, form or body; the others stay. A BodyShape cuts with that instead: in a script, api.changeOrRemoveCut(1, 3, api.shapeBody(\'box\', [min, max])).',
+    'list_cuts gives the steps. shape: null takes that cut out of a loft, form or body; the others stay. One that list_cuts calls not made now doesn\'t fit the shape as it is: it comes back by itself when it does, or give it a shape that fits. A BodyShape cuts with that instead: in a script, api.changeOrRemoveCut(1, 3, api.shapeBody(\'box\', [min, max])).',
   setPrimitive:
     'Update a parametric primitive in place while keeping its pose and cuts: { "part": 4, "primitive": { "kind": "cylinder", "radiusFt": 2.5, "heightFt": 6, "sides": 16, "axis": "z" } }. Omit sides for smooth round curves.\nRebuilds a parametric Added primitive in place, preserving its moved/rotated frame and attached cuts/steps.',
   convertToForm:
     'Convert a parametric primitive (except torus) or single-loop Mesh/Body into an editable Loft: { "part": 4, "opts": { "axis": "z", "sections": 3 } }. Axis is in the part\'s local frame.\nConverts a parametric primitive (except torus) or single-loop Mesh/Body into an editable sectioned Drawing::Form.\nopts.axis: local frame axis along which sections stack (default \'z\' for primitives)\nopts.sections: number of cross-sections (default 3, or 5 for sphere/capsule)',
   addForm:
-    'Create an editable sectioned Loft directly: { "shape": { "axis": "z", "frame": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1], "corners": ["c1","c2"], "half": true, "sections": [...], "smooth": false, "ends": "none", "holes": [{ "id": "hole-1", "mode": "follow", "thickness": 0.4 }] } }. Use ends "none", "start", or "end" when holes are present.',
+    'Create an editable sectioned Loft directly: { "shape": { "axis": "z", "frame": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1], "corners": ["c1","c2"], "half": true, "sections": [...], "smooth": false, "ends": "none", "holes": [{ "id": "hole-1", "mode": "follow", "thickness": 0.4 }] } }. Use ends "none", "start", or "end" when holes are present.\nopts.placesOn: \'corners\' (when left out): the places are the corners, and a rounded edge lies inside them; \'edge\': the places are where the rounded edge passes, and the corners are moved out until it does: { "opts": { "placesOn": "edge" } }',
   setForm:
-    'Update a Loft\'s sections or holes in place (preserving cuts, paint, and linked copies): { "part": 4, "shape": { ... }, "opts": { "bothSides": false } }. Custom hole sections must match outer sections 1-to-1.\nA part\'s shape as it is, sections and all, in a script: const { drawing } = api.drawingOf(null, part); change it and call api.editLoft(part, drawing). api.formState(design, null, part) says whether it is still as drawn.',
+    'Update a Loft\'s sections or holes in place (preserving cuts, paint, and linked copies): { "part": 4, "shape": { ... }, "opts": { "bothSides": false } }. Custom hole sections must match outer sections 1-to-1. A cut that doesn\'t fit the new sections stays in list_cuts and is made again as soon as it fits. What was shaped by hand is lost, and the answer says how many corners were moved, how far and where.\nopts.placesOn: as in add_loft_by_corners: \'corners\' when left out, or \'edge\' for places on the rounded edge.\nA part\'s shape as it is, sections and all, in a script: const { drawing } = api.drawingOf(null, part); change it and call api.editLoft(part, drawing). api.formState(design, null, part) says whether it is still as drawn.',
   addBody:
     "A ready-made shape: { \"shape\": { \"primitive\": { \"kind\": \"cylinder\", \"radiusFt\": 5, \"heightFt\": 30, \"axis\": \"y\" } } }. box and wedge take sizeFt (a wedge also slope); cylinder, cone and capsule radiusFt and heightFt; sphere radiusFt; torus ringRadiusFt and tubeRadiusFt. It is centered at (0, 0, 0): frame moves it, e.g. to (0, 30, 5) with [1,0,0,0, 0,1,0,30, 0,0,1,5, 0,0,0,1]; axis turns it only where there is no frame. It keeps what it is, so set_primitive resizes it. Or give shape as a net of points, lines and areas.",
   duplicatePart:
@@ -101,7 +101,7 @@ const EDIT_MORE: Readonly<Partial<Record<EditOp, string>>> = Object.freeze({
   replaceGeometry:
     'Gives a part new faces, or one state of a door, landing gear, lift or turret.',
   smoothParts:
-    'opts.creaseDeg: edges whose faces differ by more than this stay sharp; 0 to 180, 40 by default',
+    'opts.creaseDeg: edges whose faces differ by more than this stay sharp; 0 to 180, 40 by default\nopts.keepFlat: true keeps a flat face\'s own light where a much smaller round meets it, and the round takes up the turn; off by default',
   projectPartUV:
     'Projects the texture onto the listed parts as the game designer\'s planar, cylindrical or spherical tools do.\nopts.reps: tiles round a full turn, 0 to 65535; 10 by default',
   setDesignProperties:
@@ -344,6 +344,12 @@ function editTool(op: EditOp): ToolDef {
   };
 }
 
+/** What as: 'platform' is told: the word had another meaning before, and an old script may still mean that. */
+export const PLATFORM_WORD = "A platform is a floor with its own gravity. The low step is as: 'raised'.";
+/** The note for pulls among `edits` that ask for a platform; no list without one. */
+export const platformNotes = (edits: readonly Edit[]): string[] =>
+  edits.some((e) => e.op === 'pullRoom' && (e.args[1] as { readonly as?: unknown } | undefined)?.as === 'platform') ? [PLATFORM_WORD] : [];
+
 const applyEditsTool: ToolDef = {
   name: 'apply_edits',
   description:
@@ -380,10 +386,13 @@ const applyEditsTool: ToolDef = {
     // Each edit is checked, copied and named by the api when the command is built, so nothing runs until all are fine.
     const given = edits as Edit[];
     try {
-      return await s.edit(typeof label === 'string' ? label : 'edits', wholeEdits(s.requireDoc('apply_edits').design, given.map(coreEdit)));
+      const made = given.map(coreEdit);
+      const r = await s.edit(typeof label === 'string' ? label : 'edits', wholeEdits(s.requireDoc('apply_edits').design, made));
+      const notes = platformNotes(made);
+      return notes.length ? { ...r, warnings: [...(r.warnings ?? []), ...notes] } : r;
     } catch (e) {
       // The core names a refused edit by its own name: say the one the caller wrote.
-      if (e instanceof Error) e.message = e.message.replace(/\bedit (\d+) \((\w+)\)/, (all, n, op) => (coreName(given[n - 1]?.op ?? '') === op ? `edit ${n} (${given[n - 1]!.op})` : all));
+      if (e instanceof Error) e.message = claudeWords(e.message).replace(/\bedit (\d+) \((\w+)\)/, (all, n, op) => (coreName(given[n - 1]?.op ?? '') === op ? `edit ${n} (${given[n - 1]!.op})` : all));
       throw e;
     }
   },
@@ -436,6 +445,8 @@ export const ROOM_TOOL_OPS: readonly EditOp[] = Object.freeze([
   'pullRoom', 'roomToBody', 'duplicateRooms', 'arrayRooms', 'unlinkRooms',
   'addCorridor', 'editCorridor', 'findAnotherWay', 'addRoomLink', 'setRoomLink', 'removeRoomLink', 'closeGap', 'addLiftLink', 'setLiftLink', 'addSteps', 'markEntrance', 'unmarkEntrance', 'addEntrance',
   'addUse', 'attachUse', 'berthHere', 'setSolid', 'keepAboard', 'layCrewPaths', 'keepCrewPaths',
+  // uses.ts: set_firing_point.
+  'setFiringPoint',
   // contents.ts: arrange_contents.
   'arrayContents', 'mirrorContents', 'alignContents', 'spaceContents',
   // interior.ts: bake_room_light, clear_baked_light, dim_room_fixes.

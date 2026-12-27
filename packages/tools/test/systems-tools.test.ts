@@ -342,7 +342,7 @@ describe('save_design', () => {
     const theirs = api.saveDesign(api.newDesign('spacecraft', 'Theirs'));
     writeFileSync(join(root, 'Ship.SoH'), theirs);
     const msg = await refusal(call(s, 'save_design'));
-    expect(msg).toBe("save_design: Ship.SoH was changed outside Drydock since the design was opened or last saved, so it wasn't saved over: saving now would replace those changes. Call save_design again with replace_changed: true to save over them, or give another path. Nothing was written.");
+    expect(msg).toBe(`save_design: ${join(root, 'Ship.SoH')} was changed outside Drydock since the design was opened or last saved, so it wasn't saved over: saving now would replace those changes. Call save_design again with replace_changed: true to save over them, or give another path. Nothing was written.`);
     expect(new Uint8Array(readFileSync(join(root, 'Ship.SoH')))).toEqual(theirs);
     expect(s.unsaved).toBe(true);
     // Another path is fine, and so is the same one when told.
@@ -361,7 +361,7 @@ describe('save_design', () => {
     const read = s.files.read.bind(s.files);
     s.files.read = async (p, o) => (s.files.sameFile(p, 'Ship.SoH') ? Promise.reject(new FileRefused('Ship.SoH could not be read (EBUSY)')) : read(p, o));
     const msg = await refusal(call(s, 'save_design'));
-    expect(msg).toBe("save_design: Drydock couldn't read Ship.SoH to see whether another program changed it, so it wasn't saved over: Ship.SoH could not be read (EBUSY). Try again once it can be read, or give another path. Nothing was written.");
+    expect(msg).toBe(`save_design: Drydock couldn't read ${join(root, 'Ship.SoH')} to see whether another program changed it, so it wasn't saved over: Ship.SoH could not be read (EBUSY). Try again once it can be read, or give another path. Nothing was written.`);
     expect(new Uint8Array(readFileSync(join(root, 'Ship.SoH')))).toEqual(before);
     expect(s.unsaved).toBe(true);
     s.files.read = read;

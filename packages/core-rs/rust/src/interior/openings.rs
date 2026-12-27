@@ -20,8 +20,9 @@ use super::shape::{pieces_of, straight_outline, ROUND_WALL_FT};
 use super::surfaces::{piece_surfaces, Surfaces};
 use crate::build::cdt::{orient, triangulate};
 use crate::build::doorway::SIDE_REACH_FT;
-use crate::build::hull::boolean::{boolean_faces, BooleanMode, BooleanOptions, BooleanOptionsNewFaces};
+use crate::build::hull::boolean::{boolean_under, BooleanMode, BooleanOptions, BooleanOptionsNewFaces};
 use crate::build::hull::kernel::{check_closed_solid, corner_of, inside2, to_mesh, Corner as MeshCorner, HullMesh};
+use crate::build::hull::lying::Diagonals;
 use crate::build::hull::regions::{corners_of, field_corner, holder_of};
 use crate::build::rooms::list_mesh;
 use crate::build::shapes::faces_from_polygons;
@@ -51,7 +52,7 @@ pub const ROUND_OPENING_FT: f64 = 0.05;
 /// A corner of an opening this near a wall's end goes to it, so no strip a few thousandths wide is left (build/doors.rs SNAP_FT).
 const TO_EDGE_FT: f64 = 0.05;
 /// A face turned further from the opening's axis than this share isn't cut (build/windows.rs FACING).
-const FACING: f64 = 0.2;
+pub(super) const FACING: f64 = 0.2;
 /// A point this near an outline is on it: the plan's grid, on a face as slanted as FACING lets it be.
 const ON_RIM_FT: f64 = 0.004;
 
@@ -257,7 +258,7 @@ fn nearest_sheet(all: &[Facet], outline: &[Vec2]) -> Vec<Facet> {
 }
 
 /// How far a point is from a line between two others, and where on it.
-fn to_segment(p: &Vec2, a: &Vec2, b: &Vec2) -> (f64, Vec2) {
+pub(super) fn to_segment(p: &Vec2, a: &Vec2, b: &Vec2) -> (f64, Vec2) {
     let d = [b[0] - a[0], b[1] - a[1]];
     let l2 = d[0] * d[0] + d[1] * d[1];
     let t = if l2 > 0.0 { (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0) } else { 0.0 };
@@ -420,7 +421,7 @@ pub(super) fn skin_of(w: &Work, r: &RoomRecord) -> Result<Skin, SohError> {
         Space::Run(run) => return super::runs::run_surfaces(run, &all).map(drawn),
         s if !pieces_of(s).is_empty() => return piece_surfaces(pieces_of(s), &all).map(drawn),
         Space::Body(b) => return super::body_room::body_surfaces(r, b, &all).map(drawn),
-        Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } => ids,
+        Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } | Space::Filled { of: ids, .. } => ids,
         Space::Pieces(_) => &[][..],
     };
     let inv = invert_affine(&r.frame)?;
@@ -622,15 +623,30 @@ pub(super) fn on_wall(w: &Work, r: &RoomRecord, o: &Opening) -> Result<Option<On
     if outline.len() < 3 {
         return Ok(None);
     }
-    let outline = sheet.bent(&outline);
+    let outline = apart(&sheet.bent(&outline));
     let z = |p: &Vec2| sheet.at(p).map_or(0.0, |x| x.2);
     let middle = z(&middle2(&outline));
     let low = outline.iter().map(z).fold(middle, f64::min);
     Ok(Some(OnWall { outline, low, middle }))
 }
 
+/// An outline without corners so near the one before that no face can be made between the two: where a wall bends right beside a corner.
+fn apart(l: &[Vec2]) -> Vec<Vec2> {
+    const APART_FT: f64 = 0.01;
+    let mut out: Vec<Vec2> = vec![];
+    for p in l {
+        if out.last().is_none_or(|q| hypot2(p[0] - q[0], p[1] - q[1]) > APART_FT) {
+            out.push(*p);
+        }
+    }
+    while out.len() > 3 && hypot2(out[0][0] - out[out.len() - 1][0], out[0][1] - out[out.len() - 1][1]) <= APART_FT {
+        out.pop();
+    }
+    out
+}
+
 /// An outline without the corners on a straight stretch of it.
-fn straightened(l: &[Vec2]) -> Vec<Vec2> {
+pub(super) fn straightened(l: &[Vec2]) -> Vec<Vec2> {
     const OFF_FT: f64 = 0.003;
     let mut out = l.to_vec();
     let mut i = 0;
@@ -883,7 +899,8 @@ pub(super) fn cut_part_faces(m: &Arc<Mesh>, o: &Opening, range: &Vec2) -> Result
         Some(Way::Through(z)) => {
             let cutter = prism(o, z[0] - PAST_FT, z[1] + PAST_FT)?;
             let opts = BooleanOptions { new_faces: Some(BooleanOptionsNewFaces::FromCut { from_cut: AttrPatch::default() }), what: Some("can't cut the opening".to_owned()) };
-            Some((boolean_faces(m, &cutter, BooleanMode::Difference, &opts)?.faces, outline, true))
+            // A side that is left out of its plane couldn't be closed to what it was (cuts.rs), and what lies beside the hole would no longer lie on it.
+            Some((boolean_under(m, &cutter, BooleanMode::Difference, &opts, false, &Diagonals::Stay)?.faces, outline, true))
         }
     })
 }
@@ -1000,8 +1017,8 @@ fn plane_of(hm: &HullMesh, at: &[Vec3], tri: u32) -> Option<Plane> {
 }
 
 /// The triangles that fill a ring, each with the triangle beside it whose plane, paint and texture it takes. The planes that meet
-/// the ring go on under it to where they meet: across it, for two planes that both leave it again, or at one corner. None when
-/// they do neither.
+/// the ring go on under it to where they meet: across it, for two planes that both leave it again, or at one corner. Where they do
+/// neither, as in a round hull or a wall that was bent, the ring is filled straight across.
 fn fill_ring(hm: &HullMesh, at: &[Vec3], ring: &[u32], owner: &[Option<u32>]) -> Result<Option<Vec<([Vec3; 3], u32)>>, SohError> {
     let n = ring.len();
     let mut planes: Vec<Plane> = vec![];
@@ -1036,6 +1053,7 @@ fn fill_ring(hm: &HullMesh, at: &[Vec3], ring: &[u32], owner: &[Option<u32>]) ->
     let mut across: HashMap<[usize; 2], Vec<usize>> = HashMap::new();
     turns.iter().for_each(|(i, p)| across.entry(pair(p)).or_default().push(*i));
     let mut chords: Vec<[u32; 2]> = vec![];
+    let mut straight = false;
     if turns.is_empty() {
     } else if across.values().all(|l| l.len() == 2) {
         chords.extend(across.values().map(|l| [l[0] as u32, l[1] as u32]));
@@ -1043,19 +1061,16 @@ fn fill_ring(hm: &HullMesh, at: &[Vec3], ring: &[u32], owner: &[Option<u32>]) ->
     } else if across.values().all(|l| l.len() == 1) && planes.len() >= 3 {
         let ([a, da], [b, db], [c, dc]) = ([planes[0].0, [planes[0].1; 3]], [planes[1].0, [planes[1].1; 3]], [planes[2].0, [planes[2].1; 3]]);
         let det = dot(&a, &cross(&b, &c));
-        if det.abs() < 1e-6 {
-            return Ok(None);
-        }
         let (u, v, w) = (cross(&b, &c), cross(&c, &a), cross(&a, &b));
         let p: Vec3 = std::array::from_fn(|k| (da[0] * u[k] + db[0] * v[k] + dc[0] * w[k]) / det);
         let flat: Vec<Vec2> = points.iter().map(|q| [q[0], q[1]]).collect();
-        if planes.iter().any(|q| (dot(&q.0, &p) - q.1).abs() > 0.01) || !inside2(&[p[0], p[1]], &flat) {
-            return Ok(None);
+        straight = det.abs() < 1e-6 || planes.iter().any(|q| (dot(&q.0, &p) - q.1).abs() > 0.01) || !inside2(&[p[0], p[1]], &flat);
+        if !straight {
+            points.push(p);
+            chords.extend(turns.iter().map(|(i, _)| [*i as u32, n as u32]));
         }
-        points.push(p);
-        chords.extend(turns.iter().map(|(i, _)| [*i as u32, n as u32]));
     } else {
-        return Ok(None);
+        straight = true;
     }
     let flat: Vec<Vec2> = points.iter().map(|q| [q[0], q[1]]).collect();
     let mut segments: Vec<[u32; 2]> = (0..n as u32).map(|i| [i, (i + 1) % n as u32]).collect();
@@ -1101,8 +1116,8 @@ fn fill_ring(hm: &HullMesh, at: &[Vec3], ring: &[u32], owner: &[Option<u32>]) ->
         let Some(p) = p else { return Ok(None) };
         let q = t.map(|i| points[i as usize]);
         let m = [(q[0][0] + q[1][0] + q[2][0]) / 3.0, (q[0][1] + q[1][1] + q[2][1]) / 3.0];
-        // The nearest face of that plane round the hole gives the looks.
-        let near = (0..n).filter(|i| of[*i] == p).filter_map(|i| owner[i].map(|t| (to_segment(&m, &flat[i], &flat[(i + 1) % n]).0, t)));
+        // The nearest face of that plane round the hole gives the looks; of any plane where none goes on under it.
+        let near = (0..n).filter(|i| straight || of[*i] == p).filter_map(|i| owner[i].map(|t| (to_segment(&m, &flat[i], &flat[(i + 1) % n]).0, t)));
         let Some((_, looks)) = near.min_by(|a, b| a.0.total_cmp(&b.0)) else { return Ok(None) };
         let [a, b, c] = hm.tris[looks as usize].v.map(|v| [at[v as usize][0], at[v as usize][1]]);
         out.push((if orient(&a, &b, &c) < 0.0 { [q[0], q[2], q[1]] } else { q }, looks));

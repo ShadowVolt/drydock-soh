@@ -8,7 +8,8 @@ use super::keep::{made_of, DownMade, Treads};
 use super::links::{as_it_was, change_made, check_outline, end_on, heal_cuts, joint_gap, joint_notes, joint_of, lining_part, passage_of, remake_with_rooms, shape_door};
 use super::make::fresh_look;
 use super::openings::{box2, size_of, solid_between, straight_corners};
-use super::passage::frame_of;
+use super::outer::{at_hull, keeps_to_hull, with_keeping};
+use super::passage::{frame_of, hull_skin};
 use super::shape::long;
 use crate::build::path_frames::col;
 use super::work::Work;
@@ -209,13 +210,16 @@ impl Op for AddEntrance {
                     return refuse("this entrance was marked with no room behind it: mark it again on the room it opens into");
                 }
                 heal_cuts(&mut w, &m.link)?;
-                w.set_link(&m.link, RoomLink { planned: false, ..(*w.link(&m.link)?).clone() });
+                w.set_link(&m.link, with_keeping(RoomLink { planned: false, ..(*w.link(&m.link)?).clone() }));
                 m.link.clone()
             }
             EntranceSpec::New(n) => {
                 check_outline(&n.outline)?;
                 let ends = vec![end_on(&w.rooms(), &w.key(&n.room)?, &n.at)?, LinkEnd::Outside { at: n.at }];
-                let (e, key) = with_new_link(&w.rooms(), RoomLinkKind::Entrance, ends, &mut |l| l.outline = n.outline.0.clone());
+                let (e, key) = with_new_link(&w.rooms(), RoomLinkKind::Entrance, ends, &mut |l| {
+                    l.outline = n.outline.0.clone();
+                    *l = with_keeping(l.clone());
+                });
                 w.set_rooms(e);
                 key
             }
@@ -270,12 +274,15 @@ pub(super) fn doorway_of(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohErr
     let p = passage_of(w, &l, &j)?;
     let mut out = p.wanted;
     let hangar = made_of(&l).down.is_some_and(|d| d.hangar.is_some());
-    if let (true, Some([near, far])) = (hangar, p.skin) {
+    // No lane through a hull that isn't cut, as with a room between.
+    let cut = j.out.is_some() || !keeps_to_hull(&l) || hull_skin(w.design(), &j.place)?.is_some();
+    let line = at_hull(&j.place).outline;
+    if let (true, Some([_, far])) = (hangar && cut, p.skin) {
         let mut m = obstruction_model(w.design(), flight_state())?;
         // The lane as last made is no reason to end it sooner.
         let own = |id| l.parts.iter().any(|p| p.job == OwnedJob::Doorway && p.part == Some(id));
         m.hull_voids = m.hull_voids.iter().filter(|v| !own(v.id)).cloned().collect();
-        let [lo, hi] = box2(&j.place.outline);
+        let [lo, hi] = box2(&line);
         let places = [[(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0], lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
         let (mut end, mut clear, mut z) = (far, 0.0, far);
         while z > far - LANE_FT && clear < 4.0 {
@@ -289,7 +296,7 @@ pub(super) fn doorway_of(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohErr
         }
         if end < far - HULL_DOOR_OUTSIDE_FT {
             let to = multiply(&invert_affine(&j.at)?, &j.place.frame);
-            let (a, b) = (super::openings::at_z(&j.place.outline, near + VOID_OVERLAP_FT), super::openings::at_z(&j.place.outline, end - VOID_OVERLAP_FT));
+            let (a, b) = (super::openings::at_z(&line, far + VOID_OVERLAP_FT), super::openings::at_z(&line, end - VOID_OVERLAP_FT));
             if let Some(x) = out.iter_mut().find(|x| x.ty == HULL_VOID) {
                 x.faces = Some(solid_between(&a, &b, &to, "can't make the lane to the hangar door")?);
             }
@@ -316,7 +323,7 @@ fn way_down(w: &Work, key: &Text) -> Result<Result<WayMade, String>, SohError> {
     let (Some(down), Some(door)) = (made.down, l.part) else { return Ok(Ok(WayMade { parts: vec![], seen: None, notes: vec![] })) };
     let j = joint_of(w, &l)?;
     let d = w.design();
-    let [lo, hi] = box2(&j.place.outline);
+    let [lo, hi] = box2(&at_hull(&j.place).outline);
     let low = apply_point(&j.place.frame, &[(lo[0] + hi[0]) / 2.0, lo[1], j.walls[0]]);
     let drop = entrance_drop(d, &frame_of(&col(&j.place.frame, 0), &col(&j.place.frame, 1), &col(&j.place.frame, 2), &low))?;
     let mut notes = vec![drop_words(&drop)];
@@ -356,7 +363,7 @@ fn way_down(w: &Work, key: &Text) -> Result<Result<WayMade, String>, SohError> {
     let askew = (!aligned).then_some(Turn { cos, sin });
     let turn: Mat4 = [cos, -sin, 0.0, 0.0, sin, cos, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
     let sill = apply_point(&turn, &low);
-    let half = down.width.unwrap_or(size_of(&l.outline)[0]) / 2.0;
+    let half = down.width.unwrap_or(if j.out.is_some() { hi[0] - lo[0] } else { size_of(&l.outline)[0] }) / 2.0;
     let fall = if down.by == DownBy::Ramp { RAMP_FALL } else { STAIR_FALL };
     let (z0, run, tall) = (sill[2], high / fall, hi[1] - lo[1]);
     // How far along the ship's axis a place is that lies `u` out from the sill.

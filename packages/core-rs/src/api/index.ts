@@ -28,7 +28,7 @@ export { addForm, drawingOf, formFaces, formState, redraw, setBothSides, setForm
 export type { DrawingOf, NewFormOptions, StandsOnForm } from './forms';
 export { addBody, bodyAfter, bodyFaces, bodyLoop, bodyReading, bodyView, cutShape, cutsOf, setAreas, setBody, setCutter, setLines, setPoints, shapeBody } from './bodies';
 export type { AreaWay, BodyArgs, BodyFaces, BodyKind, BodyReading, BodyView, CutRow, LineWay, NewBodyOptions } from './bodies';
-export type { BodyArea, BodyDrawing, BodyLine, BodyPoint, BodyPrimitive, BodyShape, BodyStep, Drawing, Drawings, FormDrawing, FormHole, FormSection, FormShape, FormStep, HoleMode, PrimitiveKind } from './types/companion/drawings';
+export type { BodyArea, BodyDrawing, BodyLine, BodyPoint, BodyPrimitive, BodyShape, BodyStep, Drawing, Drawings, FormDrawing, FormHole, FormSection, FormShape, FormStep, HoleMode, PlacesOn, PrimitiveKind } from './types/companion/drawings';
 export type { Folding, FoldingPiece, GearHow, GearMove, GearOut } from './types/companion/folding';
 export { DesignDocument, commandOf, commandOfCompanionEdit, commandOfEdits, commandWithCompanion, commitSheets, settleHullVolume } from './document';
 export { CheckClient, CheckHost, CheckServer, PointLookup } from './host';
@@ -63,6 +63,7 @@ export type {
 } from './types/api';
 export type { Corner, FitOptions, Gap, GapReason, GravityArea, GravityDown, Leg, LightArea, LinkEnd, Piece, Run, RunSection, RunShape, Space } from './types/api';
 export type * from './types/interior';
+export type { GravityHeight, PlatformMark } from './types/companion/rooms';
 export type { IgnoredCause, ProblemCause, ProblemCauses } from './types/api';
 export type { IgnoreMark } from './types/companion';
 export type { CauseTopic, Weight as ProblemWeight } from './types/checks/problem';

@@ -22,7 +22,7 @@ const MAX_DEPTH: usize = 64;
 
 const DOORS: [(&str, DoorsAre); 3] = [("closed", DoorsAre::Closed), ("open", DoorsAre::Open), ("stored", DoorsAre::Stored)];
 const GEAR: [(&str, GearIs); 3] = [("retracted", GearIs::Retracted), ("extended", GearIs::Extended), ("stored", GearIs::Stored)];
-const VIEWS: [(&str, FitView); 5] = [("front", FitView::Front), ("back", FitView::Back), ("left", FitView::Left), ("right", FitView::Right), ("top", FitView::Top)];
+const VIEWS: [(&str, FitView); 6] = [("front", FitView::Front), ("back", FitView::Back), ("left", FitView::Left), ("right", FitView::Right), ("top", FitView::Top), ("bottom", FitView::Bottom)];
 const AXES: [(&str, Axis); 3] = [("x", Axis::X), ("y", Axis::Y), ("z", Axis::Z)];
 const KEEPS: [(&str, bool); 2] = [("positive", true), ("negative", false)];
 const REFERENCE_KEYS: [&str; 11] = ["id", "file", "view", "origin", "u", "v", "widthFt", "heightFt", "opacity", "locked", "shown"];
@@ -56,6 +56,7 @@ pub(super) fn axis_frame(view: FitView) -> (Vec3, Vec3) {
         FitView::Left => ([0.0, -1.0, 0.0], [0.0, 0.0, 1.0]),
         FitView::Right => ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
         FitView::Top => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        FitView::Bottom => ([-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
     }
 }
 
@@ -69,7 +70,7 @@ pub(super) fn read_plane(v: &Value) -> Result<ReferencePlane, String> {
     };
     let view = match o.get("view") {
         Some(Value::Null) => None,
-        v => Some(one_of(v, &VIEWS).ok_or("its view must be one of front, back, left, right, top, or null")?),
+        v => Some(one_of(v, &VIEWS).ok_or("its view must be one of front, back, left, right, top, bottom, or null")?),
     };
     let origin = nums::<3>(o.get("origin")).ok_or("its origin must be a point [x, y, z] in feet")?;
     // JSON keeps doubles exactly, so this only allows hand edits' rounding.
@@ -415,6 +416,20 @@ fn read_value(text: &str, o: &ReadCompanionO) -> Result<ReadCompanionResult, Str
             w.push("Left out the local frames: they aren't an object.".to_owned());
         }
     }
+    let mut firing = None;
+    if let Some(v) = raw.get("firingPoints") {
+        if let Some(m) = obj(v) {
+            let (good, bad) = split(m, &mut w, "firing point of", |k, v| {
+                let part = if *v == Value::Null { None } else { Some(id(Some(v)).ok_or_else(|| "it must be a part id, or null where that part is gone".to_owned())?) };
+                Ok((by_id(k, "station")?, part))
+            });
+            c.firing_points = Arc::new(good.into_iter().collect());
+            u.firing_points = some_map(bad);
+        } else {
+            w.push("Left out the firing points: they aren't an object.".to_owned());
+            firing = Some(v.clone());
+        }
+    }
     let joined = raw.get(faces::FACES_KEY).map(faces::read).unwrap_or_default();
     w.extend(joined.warnings);
     let known: Vec<&str> = ["drydock", "cursor", faces::FACES_KEY, game_textures::GAME_KEY].into_iter().chain(CompanionKey::ALL.iter().map(|k| k.name())).collect();
@@ -426,6 +441,9 @@ fn read_value(text: &str, o: &ReadCompanionO) -> Result<ReadCompanionResult, Str
     if let Some(v) = kept_images {
         Arc::make_mut(&mut c.other).insert(game_textures::GAME_KEY.to_owned(), v);
     }
+    if let Some(v) = firing {
+        Arc::make_mut(&mut c.other).insert(CompanionKey::FiringPoints.name().to_owned(), v);
+    }
     c.unused = any_unused(&u).then(|| Arc::new(u));
     Ok(ReadCompanionResult { companion: Arc::new(c), readable: true, warnings: w, faces: joined.record })
 }
@@ -436,7 +454,7 @@ fn text_of(v: &Value) -> Option<Text> {
 
 fn any_unused(u: &UnusedEntries) -> bool {
     let maps = [&u.station_sets, &u.symmetry, &u.frames].iter().any(|m| !m.is_empty());
-    let extras = [&u.links, &u.part_names, &u.hidden_faces, &u.doors, &u.library, &u.library_keys, &u.props_keys, &u.surface_keys, &u.groups, &u.folding, &u.folding_keys, &u.drawings, &u.drawings_keys, &u.guide].iter().any(|m| m.is_some());
+    let extras = [&u.links, &u.part_names, &u.hidden_faces, &u.doors, &u.library, &u.library_keys, &u.props_keys, &u.surface_keys, &u.groups, &u.folding, &u.folding_keys, &u.drawings, &u.drawings_keys, &u.guide, &u.firing_points].iter().any(|m| m.is_some());
     let values = [&u.cursor, &u.library_value, &u.props_value, &u.surface_value, &u.systems_value, &u.new_part_type_value, &u.rooms_value, &u.groups_value, &u.folding_value, &u.drawings_value, &u.guide_value, &u.ignored_value].iter().any(|v| v.is_some());
     maps || extras || values || !u.probes.is_empty() || !u.references.is_empty() || u.sketches.is_some() || u.props.is_some() || u.surface.is_some() || u.rooms.is_some() || u.ignored.is_some()
 }
@@ -575,6 +593,7 @@ pub fn write_beside(c: &Companion, joined: Option<&faces::FaceRecord>, o: Option
         .maybe("guide", some(record(u.guide.as_deref(), c.guide.as_deref().unwrap_or(&Rec::new()), guide::write_mark)).or_else(|| u.guide_value.clone()))
         .maybe("ignored", some_list(all(c.ignored.as_ref().map_or(&[][..], |l| l), ignored::write_mark, u.ignored.as_deref().unwrap_or(&[]))).or_else(|| u.ignored_value.clone()))
         .maybe("frames", some(id_record(Some(&u.frames), &c.frames, |m| num_list(m))))
+        .maybe("firingPoints", some(id_record(u.firing_points.as_deref(), &c.firing_points, |p| p.map_or(Value::Null, |p| Value::Num(f64::from(p.0))))))
         .maybe(game_textures::GAME_KEY, game_textures::written(c))
         .maybe(faces::FACES_KEY, faces::written(joined, c.other.get(faces::FACES_KEY)))
         .maybe("cursor", c.cursor.filter(|p| *p != [0.0; 3]).map(|p| num_list(&p)).or_else(|| u.cursor.clone()));

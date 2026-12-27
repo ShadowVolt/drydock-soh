@@ -3,27 +3,31 @@
 //! person takes the light of the walked part they stand in.
 
 use super::costs::PATCH_OVERLAP_FT;
-use super::extent::walked_space;
+use super::extent::{refuse, walked_space};
 use super::gravity::Together;
-use super::shape::{pieces_of, straight_outline, Shell, ROUND_WALL_FT};
-use super::solid::{inside, Build, Solid};
+use super::platforms::light_follows;
+use super::shape::{floor_at, pieces_of, straight_outline, Shell, MIDDLE_FT, ROUND_WALL_FT};
+use super::solid::{Build, Solid};
+use super::split::bodies;
 use super::surfaces::plain_surfaces;
+use crate::build::hull::kernel::inside2;
 use crate::build::room_owned::WantedPart;
 use crate::build::new_part::void_faces;
-use crate::build::rooms::{group_text, settings};
+use crate::build::rooms::{f2, group_text, settings};
 use crate::build::shapes::faces_from_polygons;
-use crate::companion::{Ceiling, Companion, FixBox, InteriorLight, LightArea, LightFixKind, OwnedJob, Piece, RoomRecord, RoomSurfaces, Space, Text};
+use crate::companion::{Ceiling, Companion, FixBox, InteriorLight, LightArea, LightFixKind, OwnedJob, Piece, RoomRecord, RoomSurfaces, Slope, Space, Text};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::{ROOM, ROOM_VOID};
 use crate::format::units::FEET_PER_METER;
+use crate::geometry::voids::open_edges;
 use crate::js::jsmath::hypot2;
 use crate::mesh::Mesh;
 use crate::model::mat4::{apply_point, multiply};
 use crate::model::settings::SettingValue;
 use crate::model::state_parts::G_ARTIFICIAL;
-use crate::vec3::{area_twice, dot, scale, Vec2, Vec3};
-use std::collections::HashSet;
+use crate::vec3::{area_twice, clamp, dot, mid, scale, Vec2, Vec3};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// How far one light area's walked part reaches into its neighbor's.
@@ -37,33 +41,73 @@ const MOST_DETOUR_FT: f64 = 12.0;
 /// The shells of each light area, by its place in the room's `light`: the first has what the others don't name. One entry when
 /// the room has one light. Borders give way to `together` as patches' do.
 pub fn cut_to_lights(r: &Arc<RoomRecord>, shells: &[Shell], together: &[Together]) -> Result<Vec<(usize, Vec<Shell>)>, SohError> {
-    let boxes: Vec<&[FixBox]> = r.light.iter().map(|l| l.fix.as_ref().filter(|f| f.kind == LightFixKind::Seat).map_or(&[][..], |f| &f.boxes)).collect();
-    share_out(r, shells, &r.light.iter().map(|l| l.pieces.as_deref()).collect::<Vec<_>>(), &boxes, LIGHT_OVERLAP_FT / 2.0, together)
+    share_out(r, shells, by_light(r, together))
 }
 
 /// The same by the room's `gravity`.
 pub(super) fn cut_to_areas(r: &Arc<RoomRecord>, shells: &[Shell], together: &[Together]) -> Result<Vec<(usize, Vec<Shell>)>, SohError> {
-    share_out(r, shells, &r.gravity.iter().map(|g| g.pieces.as_deref()).collect::<Vec<_>>(), &[], PATCH_OVERLAP_FT, together)
+    share_out(r, shells, by_gravity(r, together))
 }
 
-/// Some floor of a named area, from above: its outline, grown or drawn in, and between which heights when that matters.
-struct Plot {
-    outline: Vec<Vec2>,
-    /// The planes under and over it, normals outward, each with its distance.
-    low_high: Option<[(Vec3, f64); 2]>,
-    /// In place of an outline: the planes a box of a fix lies between, normals outward.
-    planes: Vec<(Vec3, f64)>,
+fn by_light<'a>(r: &'a RoomRecord, together: &[Together]) -> Option<Areas<'a>> {
+    let boxes: Vec<&[FixBox]> = r.light.iter().map(|l| l.fix.as_ref().filter(|f| f.kind == LightFixKind::Seat).map_or(&[][..], |f| &f.boxes)).collect();
+    areas_of(r, &r.light.iter().map(|l| l.pieces.as_deref()).collect::<Vec<_>>(), boxes, LIGHT_OVERLAP_FT / 2.0, together)
 }
 
-impl Plot {
-    fn holds(&self, p: &Vec3) -> bool {
-        if !self.planes.is_empty() {
-            return self.planes.iter().all(|(n, d)| dot(p, n) <= *d);
+fn by_gravity<'a>(r: &'a RoomRecord, together: &[Together]) -> Option<Areas<'a>> {
+    areas_of(r, &r.gravity.iter().map(|g| g.pieces.as_deref()).collect::<Vec<_>>(), vec![], PATCH_OVERLAP_FT, together)
+}
+
+/// How a room is divided, for whoever compares its walked parts with it.
+pub(super) struct Divided<'a>([Option<Areas<'a>>; 2]);
+
+impl Divided<'_> {
+    /// The one area of light and the one of gravity that a place in the room's frame is in, by their places in the record. None on a border, where two hold.
+    pub fn at(&self, p: &Vec3) -> Option<[usize; 2]> {
+        let mut out = [0; 2];
+        for (out, areas) in out.iter_mut().zip(&self.0) {
+            let Some(areas) = areas else { continue };
+            let mut in_it = (0..areas.count).filter(|i| areas.has(*i, p));
+            *out = in_it.next()?;
+            if in_it.next().is_some() {
+                return None;
+            }
         }
-        let n = self.outline.len() as u32;
-        let sides: Vec<[u32; 2]> = (0..n).map(|i| [i, (i + 1) % n]).collect();
-        inside(&[p[0], p[1]], &self.outline, &sides) && self.low_high.iter().flatten().all(|(n, d)| dot(p, n) <= *d)
+        Some(out)
     }
+}
+
+/// None for a room with one light and one gravity all through.
+pub(super) fn divided<'a>(r: &'a RoomRecord, together: &[Together]) -> Option<Divided<'a>> {
+    let both = [by_light(r, together), by_gravity(r, together)];
+    both.iter().any(|a| a.is_some()).then_some(Divided(both))
+}
+
+/// A straight side of an outline, counterclockwise: its ends, and its line with the normal outward.
+struct Side {
+    a: Vec2,
+    b: Vec2,
+    n: Vec2,
+    d: f64,
+}
+
+impl Side {
+    /// How far a place is out over its line; less than 0 inside.
+    fn off(&self, p: &Vec3) -> f64 {
+        p[0] * self.n[0] + p[1] * self.n[1] - self.d
+    }
+}
+
+fn sides_of(outline: &[Vec2]) -> Vec<Side> {
+    let n = outline.len();
+    (0..n)
+        .filter_map(|i| {
+            let (a, b) = (outline[i], outline[(i + 1) % n]);
+            let l = hypot2(b[0] - a[0], b[1] - a[1]);
+            let out = [(b[1] - a[1]) / l, -(b[0] - a[0]) / l];
+            (l > 1e-6).then(|| Side { a, b, n: out, d: out[0] * a[0] + out[1] * a[1] })
+        })
+        .collect()
 }
 
 /// An outline with every side moved out by `by` feet, in when it is less than 0; counterclockwise.
@@ -93,82 +137,286 @@ fn moved_out(outline: &[Vec2], by: f64) -> Vec<Vec2> {
         .collect()
 }
 
-fn plot(p: &Piece, by: f64, stacked: bool, lap: f64) -> Plot {
-    let up = |z: f64, x: f64, y: f64, s: f64, out: f64| (scale(&[-x, -y, 1.0], s), s * z + out);
-    let c = match p.ceiling {
-        Ceiling::Slope(s) => up(s.z, s.x, s.y, 1.0, STORY_FT + lap),
-        Ceiling::Dome { z, rise } => up(z + rise, 0.0, 0.0, 1.0, STORY_FT + lap),
-    };
-    let f = up(p.floor.z, p.floor.x, p.floor.y, -1.0, STORY_FT + lap);
-    Plot { outline: moved_out(&straight_outline(&p.outline, ROUND_WALL_FT).0, by), low_high: stacked.then_some([f, c]), planes: vec![] }
+/// A piece of the room as the areas are told apart by it.
+struct Plot {
+    /// The first area that names it, else 0.
+    area: usize,
+    outline: Vec<Vec2>,
+    sides: Vec<Side>,
+    floor: Slope,
+    /// A dome's is its highest place.
+    top: Slope,
+    /// A piece of another area is over or under it.
+    stacked: bool,
+    /// The box round its outline.
+    min: Vec2,
+    max: Vec2,
 }
 
-/// A fix's box: its four sides out by `by`, its top and bottom by `lap`.
-fn plot_of_box(b: &FixBox, by: f64, lap: f64) -> Plot {
+impl Plot {
+    fn new(p: &Piece, area: usize, stacked: bool) -> Plot {
+        let outline = moved_out(&straight_outline(&p.outline, ROUND_WALL_FT).0, 0.0);
+        let min = [0, 1].map(|k| outline.iter().map(|q| q[k]).fold(f64::INFINITY, f64::min));
+        let max = [0, 1].map(|k| outline.iter().map(|q| q[k]).fold(f64::NEG_INFINITY, f64::max));
+        let top = match p.ceiling {
+            Ceiling::Slope(s) => s,
+            Ceiling::Dome { z, rise } => Slope { z: z + rise, x: 0.0, y: 0.0 },
+        };
+        Plot { area, sides: sides_of(&outline), outline, floor: p.floor, top, stacked, min, max }
+    }
+
+    fn near(&self, at: &Vec2, by: f64) -> bool {
+        (0..2).all(|k| at[k] >= self.min[k] - by && at[k] <= self.max[k] + by)
+    }
+
+    fn over(&self, at: &Vec2) -> bool {
+        self.near(at, 0.0) && inside2(at, &self.outline)
+    }
+
+    /// Whether a place is between the planes of its floor and its top, or `more` past them.
+    fn between(&self, p: &Vec3, more: f64) -> bool {
+        let at = [p[0], p[1]];
+        p[2] >= floor_at(&self.floor, &at) - more && p[2] <= floor_at(&self.top, &at) + more
+    }
+
+    /// The places just over those sides of it that `p` is within `by` of, square corners and all.
+    fn across(&self, p: &Vec3, by: f64, mut each: impl FnMut(Vec2) -> bool) -> bool {
+        const PAST: f64 = 1e-3;
+        let n = self.sides.len();
+        (0..n).any(|i| {
+            let s = &self.sides[i];
+            if s.off(p).abs() > by {
+                return false;
+            }
+            let (d, w) = ([s.b[0] - s.a[0], s.b[1] - s.a[1]], [p[0] - s.a[0], p[1] - s.a[1]]);
+            let t = (w[0] * d[0] + w[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]);
+            // Past an end it is near the corner only when it is near the next side's line too.
+            let next = if t < 0.0 { Some((i + n - 1) % n) } else if t > 1.0 { Some((i + 1) % n) } else { None };
+            if next.is_some_and(|k| self.sides[k].off(p).abs() > by) {
+                return false;
+            }
+            let t = clamp(t, 0.0, 1.0);
+            let c = [s.a[0] + d[0] * t, s.a[1] + d[1] * t];
+            let way = [c[0] - p[0], c[1] - p[1]];
+            let l = hypot2(way[0], way[1]);
+            l > 1e-9 && each([c[0] + way[0] / l * PAST, c[1] + way[1] / l * PAST])
+        })
+    }
+}
+
+/// The planes a fix's box lies between, normals outward, each with its distance: its four sides out by `by`, its top and bottom by `lap`.
+fn planes_of_box(b: &FixBox, by: f64, lap: f64) -> Vec<(Vec3, f64)> {
     let at = [b.at[3], b.at[7], b.at[11]];
     let side = |k: usize, s: f64| -> (Vec3, f64) {
         let n = scale(&[b.at[k], b.at[4 + k], b.at[8 + k]], s);
         (n, dot(&n, &at) + b.size[k] / 2.0 + if k == 2 { lap } else { by })
     };
-    Plot { outline: vec![], low_high: None, planes: (0..3).flat_map(|k| [side(k, 1.0), side(k, -1.0)]).collect() }
+    (0..3).flat_map(|k| [side(k, 1.0), side(k, -1.0)]).collect()
 }
 
-/// What some named pieces take of the room, or what they leave: cut along their borders, and put together again on each side.
-fn share_out(r: &Arc<RoomRecord>, shells: &[Shell], areas: &[Option<&[Text]>], fixes: &[&[FixBox]], by: f64, together: &[Together]) -> Result<Vec<(usize, Vec<Shell>)>, SohError> {
+fn in_planes(planes: &[(Vec3, f64)], p: &Vec3) -> bool {
+    planes.iter().all(|(n, d)| dot(p, n) <= *d)
+}
+
+/// Where each area of a room is. Every answer is the same all over a cell between the planes of `borders`.
+struct Areas<'a> {
+    count: usize,
+    plots: Vec<Plot>,
+    /// The boxes of each area's fix.
+    fixes: Vec<&'a [FixBox]>,
+    /// Where a border runs between two places that belong together: the area that takes in both, and the outline round them.
+    detours: Vec<(usize, [Vec2; 4])>,
+    /// How far an area reaches over its border.
+    by: f64,
+}
+
+impl Areas<'_> {
+    /// Whether a place in plan is an area's at the height of `p`. Pieces of one area over and beside each other are as one here, with
+    /// nothing left between them.
+    fn owns(&self, area: usize, at: &Vec2, p: &Vec3) -> bool {
+        let of = |q: &Plot, more: f64| q.over(at) && (!q.stacked || q.between(p, more));
+        // An area begins this far past the end of the piece under or over it, which reaches out PATCH_OVERLAP_FT more.
+        let before = |last: usize| self.plots.iter().any(|q| (1..last).contains(&q.area) && of(q, STORY_FT - PATCH_OVERLAP_FT));
+        if area == 0 { !before(usize::MAX) } else { self.plots.iter().any(|q| q.area == area && of(q, STORY_FT)) && !before(area) }
+    }
+
+    /// Whether an area goes on over its border to `p`, from the place `at` beside it. Only where the room itself goes on there, so what
+    /// reaches past a platform's edge ends at the platform's floor. A floor or a top that is no more than a step off is gone on over: people
+    /// walk it.
+    fn reaches(&self, area: usize, at: &Vec2, p: &Vec3) -> bool {
+        if self.plots.iter().any(|q| q.between(p, 0.0) && q.over(at)) {
+            return self.owns(area, at, p);
+        }
+        let here = [p[0], p[1]];
+        let ends = |s: fn(&Plot) -> &Slope| self.plots.iter().filter(move |q| q.over(at)).map(move |q| floor_at(s(q), &here));
+        let (low, high) = (ends(|q| &q.floor).fold(f64::INFINITY, f64::min), ends(|q| &q.top).fold(f64::NEG_INFINITY, f64::max));
+        let goes_on = |to: &dyn Fn(&Plot) -> bool| self.plots.iter().any(|q| q.between(p, 0.0) && to(q) && q.over(&here));
+        let z = if p[2] < low && low - p[2] <= MIDDLE_FT && goes_on(&|q| floor_at(&q.floor, &here) >= low - MIDDLE_FT) {
+            low + 2.0 * STORY_FT
+        } else if p[2] > high && p[2] - high <= MIDDLE_FT && goes_on(&|q| floor_at(&q.top, &here) <= high + MIDDLE_FT) {
+            high - 2.0 * STORY_FT
+        } else {
+            return false;
+        };
+        self.owns(area, at, &[p[0], p[1], z])
+    }
+
+    fn detours_hold(&self, area: usize, own: bool, p: &Vec3) -> bool {
+        let by = if own { self.by } else { -self.by };
+        self.detours.iter().filter(|d| (d.0 == area) == own).any(|d| inside2(&[p[0], p[1]], &moved_out(&d.1, by)))
+    }
+
+    /// Whether a place is in what an area gets.
+    fn has(&self, area: usize, p: &Vec3) -> bool {
+        if self.detours_hold(area, false, p) {
+            return false;
+        }
+        if self.detours_hold(area, true, p) {
+            return true;
+        }
+        let boxes = |i: usize, by: f64, lap: f64| self.fixes.get(i).is_some_and(|l| l.iter().any(|b| in_planes(&planes_of_box(b, by, lap), p)));
+        if (1..if area == 0 { self.fixes.len() } else { area }).any(|i| boxes(i, -self.by, -PATCH_OVERLAP_FT)) {
+            return false;
+        }
+        let here = [p[0], p[1]];
+        self.owns(area, &here, p)
+            || self.plots.iter().filter(|q| q.near(&here, self.by)).any(|q| q.across(p, self.by, |at| self.reaches(area, &at, p)))
+            || area > 0 && boxes(area, self.by, 0.0) && !self.plots.iter().any(|q| (1..area).contains(&q.area) && q.over(&here) && (!q.stacked || q.between(p, 0.0)))
+    }
+
+    /// The area a place is in, borders sharp.
+    fn at(&self, p: &Vec3) -> usize {
+        let here = [p[0], p[1]];
+        let holds = |i: usize| self.plots.iter().any(|q| q.area == i && q.over(&here) && (!q.stacked || q.between(p, STORY_FT))) || self.fixes.get(i).is_some_and(|l| l.iter().any(|b| in_planes(&planes_of_box(b, 0.0, 0.0), p)));
+        let last = self.plots.iter().map(|q| q.area).fold(self.fixes.len(), usize::max);
+        (1..=last).find(|i| holds(*i)).unwrap_or(0)
+    }
+
+    /// A height in every story at a place in plan: between each two floors and tops there, one under them all and one over them.
+    fn stories(&self, at: &Vec2) -> Vec<f64> {
+        let mut z: Vec<f64> = self.plots.iter().filter(|q| q.near(at, 2.0 * self.by)).flat_map(|q| [floor_at(&q.floor, at), floor_at(&q.top, at)]).collect();
+        z.sort_by(f64::total_cmp);
+        z.dedup_by(|a, b| *a - *b < 1e-6);
+        let (Some(first), Some(last)) = (z.first().copied(), z.last().copied()) else { return vec![0.0] };
+        std::iter::once(first - 1.0).chain(z.windows(2).map(|w| (w[0] + w[1]) / 2.0)).chain([last + 1.0]).collect()
+    }
+
+    /// The planes along which what an area gets ends somewhere. A side is asked about in every story at each place along it: in the middle of
+    /// a piece alone, a platform beside it that begins higher is never seen.
+    fn borders(&self, area: usize) -> Vec<(Vec3, f64)> {
+        const ASIDE: f64 = 1e-3;
+        let mut out: Vec<(Vec3, f64)> = vec![];
+        let there = |out: &[(Vec3, f64)], n: &Vec3, d: f64| out.iter().any(|o| dot(&o.0, n).abs() > 1.0 - 1e-12 && (o.1 - d * dot(&o.0, n).signum()).abs() < 1e-6);
+        for (i, l) in self.fixes.iter().enumerate().skip(1) {
+            let (by, lap) = if i == area { (self.by, 0.0) } else { (-self.by, -PATCH_OVERLAP_FT) };
+            for (n, d) in l.iter().filter(|_| i <= area || area == 0).flat_map(|b| planes_of_box(b, by, lap)) {
+                if !there(&out, &n, d) {
+                    out.push((n, d));
+                }
+            }
+        }
+        // Only what is near a piece of the area has a border of it; of the first area, what is near a named one.
+        let by_it = |q: &Plot| self.plots.iter().any(|o| (if area == 0 { o.area > 0 } else { o.area == area }) && (0..2).all(|k| q.min[k] - self.by <= o.max[k] && o.min[k] <= q.max[k] + self.by));
+        let near: Vec<&Plot> = self.plots.iter().filter(|q| by_it(q)).collect();
+        let steps = |s: &Side, ft: f64| -> Vec<Vec2> {
+            let n = clamp((hypot2(s.b[0] - s.a[0], s.b[1] - s.a[1]) / ft).ceil(), 2.0, 200.0);
+            (0..n as usize).map(|k| (k as f64 + 0.5) / n).map(|t| [s.a[0] + (s.b[0] - s.a[0]) * t, s.a[1] + (s.b[1] - s.a[1]) * t]).collect()
+        };
+        let aside = |q: &Vec2, s: &Side, by: f64| [q[0] + s.n[0] * by, q[1] + s.n[1] * by];
+        let mut side = |s: &Side, by: f64| {
+            let n = [s.n[0], s.n[1], 0.0];
+            let changes = |q: &Vec2| {
+                let (a, b) = (aside(q, s, by + ASIDE), aside(q, s, by - ASIDE));
+                self.stories(&aside(q, s, by)).iter().any(|z| self.has(area, &[a[0], a[1], *z]) != self.has(area, &[b[0], b[1], *z]))
+            };
+            if !there(&out, &n, s.d + by) && steps(s, 1.0).iter().any(changes) {
+                out.push((n, s.d + by));
+            }
+        };
+        for s in near.iter().flat_map(|q| &q.sides) {
+            [0.0, self.by, -self.by].iter().for_each(|by| side(s, *by));
+        }
+        for (a, o) in &self.detours {
+            sides_of(&moved_out(o, if *a == area { self.by } else { -self.by })).iter().for_each(|s| side(s, 0.0));
+        }
+        // Floors and tops: to either side of every outline, since each stretch of floor ends at one.
+        let spots: Vec<Vec2> = near.iter().flat_map(|q| &q.sides).flat_map(|s| steps(s, 4.0).into_iter().flat_map(|q| [aside(&q, s, self.by / 2.0), aside(&q, s, -self.by / 2.0)]).collect::<Vec<_>>()).collect();
+        for q in &near {
+            let more: &[f64] = if q.stacked { &[0.0, STORY_FT - PATCH_OVERLAP_FT, STORY_FT] } else { &[0.0] };
+            for (s, way) in [(&q.floor, -1.0), (&q.top, 1.0)] {
+                let l = crate::vec3::length(&[s.x, s.y, 1.0]);
+                let n = scale(&[-s.x, -s.y, 1.0], 1.0 / l);
+                for more in more {
+                    let z = s.z + way * more;
+                    let changes = |at: &Vec2| {
+                        let h = z + s.x * at[0] + s.y * at[1];
+                        q.near(at, self.by) && self.has(area, &[at[0], at[1], h + ASIDE]) != self.has(area, &[at[0], at[1], h - ASIDE])
+                    };
+                    if !there(&out, &n, z / l) && spots.iter().any(changes) {
+                        out.push((n, z / l));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// A room's areas, by the pieces each of them names; None where there is one all through.
+fn areas_of<'a>(r: &'a RoomRecord, areas: &[Option<&[Text]>], fixes: Vec<&'a [FixBox]>, by: f64, together: &[Together]) -> Option<Areas<'a>> {
     let pieces = walked_space(r).map_or(&[][..], pieces_of);
-    let named = |i: usize| -> Vec<&Piece> { areas[i].iter().flat_map(|a| a.iter()).filter_map(|id| pieces.iter().find(|p| p.id == *id)).collect() };
     if areas.len() <= 1 || (pieces.is_empty() && fixes.iter().all(|b| b.is_empty())) {
-        return Ok(vec![(0, shells.to_vec())]);
+        return None;
     }
     let boxes = |p: &Piece| straight_outline(&p.outline, 1.0).0.iter().fold([[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]], |b, q| [[b[0][0].min(q[0]), b[0][1].min(q[1])], [b[1][0].max(q[0]), b[1][1].max(q[1])]]);
-    let of: Vec<Vec<&Piece>> = (0..areas.len()).map(|i| if i == 0 { vec![] } else { named(i) }).collect();
-    // Whether a piece of another area is over or under this one.
-    let stacked = |p: &Piece, area: usize| {
-        let a = boxes(p);
-        pieces.iter().filter(|q| q.id != p.id && !of[area].iter().any(|o| o.id == q.id)).any(|q| {
-            let b = boxes(q);
-            (0..2).all(|k| a[0][k] < b[1][k] - 0.1 && b[0][k] < a[1][k] - 0.1)
-        })
-    };
-    let plots = |area: usize, by: f64, lap: f64| -> Vec<Plot> { of[area].iter().map(|p| plot(p, by, stacked(p, area), lap)).chain(fixes.get(area).into_iter().flat_map(|b| b.iter()).map(|b| plot_of_box(b, by, lap))).collect() };
-    let area_of = |p: &Vec3| (1..areas.len()).find(|i| plots(*i, 0.0, 0.0).iter().any(|q| q.holds(p))).unwrap_or(0);
+    // A piece named twice is the first area's.
+    let area_of = |p: &Piece| (1..areas.len()).find(|i| areas[*i].is_some_and(|a| a.contains(&p.id))).unwrap_or(0);
+    let all: Vec<(&Piece, usize, [Vec2; 2])> = pieces.iter().map(|p| (p, area_of(p), boxes(p))).collect();
+    let stacked = |area: usize, a: &[Vec2; 2]| all.iter().any(|(_, o, b)| *o != area && (0..2).all(|k| a[0][k] < b[1][k] - 0.1 && b[0][k] < a[1][k] - 0.1));
+    let plots = all.iter().map(|(p, area, b)| Plot::new(p, *area, stacked(*area, b))).collect();
+    let mut map = Areas { count: areas.len(), plots, fixes, detours: vec![], by };
     // Where a border runs between two places that belong together, the first one's area takes in the second.
     let mut detours: Vec<(usize, [Vec2; 4])> = vec![];
     for t in together {
-        let a = area_of(&t.at);
+        let a = map.at(&t.at);
         let d = [t.with[0] - t.at[0], t.with[1] - t.at[1]];
         let l = hypot2(d[0], d[1]);
-        if a == area_of(&t.with) || !(1e-6..=MOST_DETOUR_FT).contains(&l) {
+        if a == map.at(&t.with) || !(1e-6..=MOST_DETOUR_FT).contains(&l) {
             continue;
         }
         let u = [d[0] / l * 1.5, d[1] / l * 1.5];
         let (p, q) = (t.at, t.with);
         detours.push((a, [[p[0] - u[0] + u[1], p[1] - u[1] - u[0]], [q[0] + u[0] + u[1], q[1] + u[1] - u[0]], [q[0] + u[0] - u[1], q[1] + u[1] + u[0]], [p[0] - u[0] - u[1], p[1] - u[1] + u[0]]]));
     }
-    let detour = |area: usize, own: bool| -> Vec<Plot> {
-        let some = detours.iter().filter(|d| (d.0 == area) == own);
-        some.map(|d| Plot { outline: moved_out(&d.1, if own { by } else { -by }), low_high: None, planes: vec![] }).collect()
-    };
+    map.detours = detours;
+    Some(map)
+}
 
+/// What each area gets of some shells: cut along its borders, and put together again on each side.
+fn share_out(r: &RoomRecord, shells: &[Shell], areas: Option<Areas>) -> Result<Vec<(usize, Vec<Shell>)>, SohError> {
+    let Some(map) = areas else { return Ok(vec![(0, shells.to_vec())]) };
     let mut out = vec![];
-    for area in 0..areas.len() {
-        // What it takes, grown; what the others take of it, drawn in. A piece named twice is the first area's.
-        let takes: Vec<Plot> = plots(area, by, 0.0);
-        let gives: Vec<Plot> = (1..if area == 0 { areas.len() } else { area }).flat_map(|i| plots(i, -by, -PATCH_OVERLAP_FT)).collect();
-        let (more, less) = (detour(area, true), detour(area, false));
-        if area > 0 && takes.is_empty() && more.is_empty() {
+    for area in 0..map.count {
+        let none = area > 0 && !map.plots.iter().any(|q| q.area == area) && map.fixes.get(area).is_none_or(|b| b.is_empty()) && !map.detours.iter().any(|d| d.0 == area);
+        if none {
             out.push((area, vec![]));
             continue;
         }
-        let here = |p: &Vec3| (more.iter().any(|q| q.holds(p)) || area == 0 || takes.iter().any(|q| q.holds(p))) && !less.iter().any(|q| q.holds(p)) && (!gives.iter().any(|q| q.holds(p)) || more.iter().any(|q| q.holds(p)));
-        let planes = borders(&[&takes, &gives, &more, &less], &here);
+        let planes = map.borders(area);
+        let here = |p: &Vec3| map.has(area, p);
         let mut mine: Vec<Shell> = vec![];
         for s in shells {
             let whole = Solid::of_mesh(&s.faces);
-            let some: Vec<Solid> = glued(&whole, &planes, &here)?.separate().into_iter().filter(|x| x.volume() > 0.5).collect();
+            // A platform that touches no side of its room is a hollow in the space, which stays with it.
+            let some: Vec<Solid> = bodies(&glued(&whole, &planes, &here)?).into_iter().filter(|x| x.volume() > 0.5).collect();
             for (i, x) in some.iter().enumerate() {
                 let key = if i == 0 { s.key.clone() } else { format!("{}.{}", s.key, i + 1) };
-                mine.push(Shell { key, faces: x.mesh("the walkable space")? });
+                let faces = x.mesh("the walkable space")?;
+                if let Some(e) = open_edges(&faces).first().filter(|_| open_edges(&s.faces).is_empty()) {
+                    let at = apply_point(&r.frame, &mid(&e.a, &e.b)).map(f2);
+                    return refuse(format!("the walkable space of {} can't be divided between its areas: it would be left open at ({}, {}, {}) ft. Put the pieces that meet there in one area, or move the border between them", r.name, at[0], at[1], at[2]));
+                }
+                mine.push(Shell { key, faces });
             }
         }
         out.push((area, mine));
@@ -176,78 +424,46 @@ fn share_out(r: &Arc<RoomRecord>, shells: &[Shell], areas: &[Option<&[Text]>], f
     Ok(out)
 }
 
-/// The planes a border runs along: each side of the plots across which `here` changes somewhere.
-fn borders(all: &[&Vec<Plot>], here: &dyn Fn(&Vec3) -> bool) -> Vec<(Vec3, f64)> {
-    let mut out: Vec<(Vec3, f64)> = vec![];
-    let mut put = |n: Vec3, d: f64| {
-        let same = |o: &(Vec3, f64)| (dot(&o.0, &n).abs() > 1.0 - 1e-12) && (o.1 - d * dot(&o.0, &n).signum()).abs() < 1e-6;
-        if !out.iter().any(same) {
-            out.push((n, d));
-        }
-    };
-    for p in all.iter().flat_map(|l| l.iter()) {
-        p.planes.iter().for_each(|(n, d)| put(*n, *d));
-        // A place in every story it has to do with.
-        let zs: Vec<f64> = match &p.low_high {
-            None => vec![0.0],
-            Some([f, c]) => {
-                let at = |q: &(Vec3, f64), o: &Vec2| (q.1 - q.0[0] * o[0] - q.0[1] * o[1]) / q.0[2];
-                p.outline.first().map_or(vec![], |o| vec![(at(f, o) + at(c, o)) / 2.0])
-            }
-        };
-        let n = p.outline.len();
-        for i in 0..n {
-            let (a, b) = (&p.outline[i], &p.outline[(i + 1) % n]);
-            let l = hypot2(b[0] - a[0], b[1] - a[1]);
-            if l < 1e-6 {
-                continue;
-            }
-            let o = [(b[1] - a[1]) / l, -(b[0] - a[0]) / l];
-            let steps = l.ceil().clamp(2.0, 200.0);
-            let changes = (0..steps as usize).any(|k| {
-                let t = (k as f64 + 0.5) / steps;
-                let q = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-                zs.iter().any(|z| here(&[q[0] + o[0] * 1e-3, q[1] + o[1] * 1e-3, *z]) != here(&[q[0] - o[0] * 1e-3, q[1] - o[1] * 1e-3, *z]))
-            });
-            if changes {
-                put([o[0], o[1], 0.0], o[0] * a[0] + o[1] * a[1]);
-            }
-        }
-        for (n, d) in p.low_high.iter().flatten() {
-            let l = crate::vec3::length(n);
-            put(scale(n, 1.0 / l), d / l);
-        }
-    }
-    out
-}
-
-/// What of a solid is `here`: cut by all the planes, the cells that are kept put together again without the cuts between them.
+/// What of a solid is `here`: cut by all the planes, the cells that are kept put together again without the cuts between them. Each cell is
+/// asked about once and is known by the sides of the planes it lies on, so two neighbors always agree on what is between them, and
+/// what comes out is closed.
 fn glued(s: &Solid, planes: &[(Vec3, f64)], here: &dyn Fn(&Vec3) -> bool) -> Result<Solid, SohError> {
-    let mut cells = vec![s.clone()];
+    let mut cells: Vec<(Vec<bool>, Solid)> = vec![(vec![], s.clone())];
     for (n, d) in planes {
         let mut next = Vec::with_capacity(cells.len() + 4);
-        for c in cells {
-            for part in [c.clip(n, *d)?, c.clip(&scale(n, -1.0), -d)?] {
+        for (on, c) in cells {
+            for (far, part) in [(false, c.clip(n, *d)?), (true, c.clip(&scale(n, -1.0), -d)?)] {
                 if !part.is_empty() {
-                    next.push(part);
+                    next.push(([&on[..], &[far]].concat(), part));
                 }
             }
         }
         cells = next;
     }
-    let mut b = Build::default();
-    for c in &cells {
-        // A place inside: a little in from the middle of a face.
-        let Some(mid) = c.faces.iter().map(|f| c.middle_of(f, -1e-3)).find(|p| c.holds(p)) else { continue };
-        if !here(&mid) {
+    let mut kept: HashMap<&[bool], bool> = HashMap::new();
+    for (on, c) in &cells {
+        if kept.contains_key(&on[..]) {
             continue;
         }
+        // A place inside: a little in from the middle of a face.
+        let mid = [1e-3, 1e-5].iter().find_map(|by| c.faces.iter().map(|f| c.middle_of(f, -by)).find(|p| c.holds(p)));
+        if let Some(p) = mid {
+            kept.insert(on, here(&p));
+        }
+    }
+    let is_kept = |on: &[bool]| kept.get(on).copied().unwrap_or(false);
+    let mut b = Build::default();
+    for (on, c) in cells.iter().filter(|c| is_kept(&c.0)) {
         for f in &c.faces {
             let ring: Vec<Vec3> = f.ring.iter().map(|i| c.at[*i as usize]).collect();
-            let cut = planes.iter().any(|(n, d)| dot(&f.n, n).abs() > 1.0 - 1e-9 && (dot(&ring[0], n) - d).abs() < 1e-5);
-            let on = c.middle_of(f, 1e-3);
             // A cut with the same space beyond it isn't a wall.
-            if !(cut && here(&on) && s.holds(&on)) {
+            let cut = planes.iter().position(|(n, d)| dot(&f.n, n).abs() > 1.0 - 1e-9 && (dot(&ring[0], n) - d).abs() < 1e-5);
+            let goes_on = cut.is_some_and(|k| {
+                let mut beyond = on.clone();
+                beyond[k] = !beyond[k];
+                is_kept(&beyond) && s.holds(&c.middle_of(f, 1e-3))
+            });
+            if !goes_on {
                 b.add(&ring);
             }
         }
@@ -270,7 +486,8 @@ pub fn light_carriers(d: &Arc<Design>, c: &Arc<Companion>, key: &Text) -> Result
     let ours: HashSet<_> = e.rooms.iter().flat_map(|(_, r)| r.parts.iter()).filter(|p| p.job == OwnedJob::Light).filter_map(|p| p.part).collect();
     let mut out = vec![];
     for (i, l) in r.light.iter().enumerate() {
-        if has_surfaces(r, l) {
+        // A platform in its room's light has it by that one's part.
+        if has_surfaces(r, l) || i == 0 && light_follows(r) {
             continue;
         }
         if let Some(f) = l.fix.as_ref().filter(|f| f.kind == LightFixKind::Window) {
@@ -279,7 +496,7 @@ pub fn light_carriers(d: &Arc<Design>, c: &Arc<Companion>, key: &Text) -> Result
         }
         let mut before = r.light[..i].iter().any(|o| o.group == l.group);
         let mut mine = false;
-        for (k, o) in e.rooms.iter() {
+        for (k, o) in e.rooms.iter().filter(|(_, o)| !light_follows(o)) {
             mine = mine || k == key;
             // A room with walls carries it; else the first room that has the group.
             before = before || o.light.iter().any(|x| x.group == l.group && (has_surfaces(o, x) || !mine));

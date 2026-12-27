@@ -2,8 +2,9 @@
 // The answers behind the room list, the room panel and the problem strip.
 import { runLength } from '../../shared/run-length';
 import * as api from '@drydock-soh/core/api';
-import { questions } from '@drydock-soh/core-rs';
-import { isFound, nowOf, roomIdOf, roomRefOf, type ChecksProblem, type InteriorProblem, type Mend, type RoomId, type RoomListRow, type RoomsView, type RoomView } from '../../shared/interior-protocol';
+import { questions, type PlacedRoom } from '@drydock-soh/core-rs';
+import { into } from '../../shared/joint-math';
+import { isFound, nowOf, platformOf, roomIdOf, roomRefOf, type ChecksProblem, type InteriorProblem, type Mend, type RoomId, type RoomListRow, type RoomsView, type RoomView } from '../../shared/interior-protocol';
 import type { AnswersOf, InteriorOn } from './index';
 import { spaceParts, withKept } from './kept';
 import { tellApart } from './namesakes';
@@ -107,7 +108,7 @@ function namesakes(on: On, rows: readonly RoomListRow[]): ReadonlyMap<RoomId, st
 
 const RANK: Readonly<Record<api.Problem['severity'], number>> = { error: 0, warning: 1, note: 2 };
 /** The problems that keep people from where they are going, or drop them out of the ship. */
-const STOPS = new Set(['room-not-walked', 'room-edge-open', 'steps-not-walked', 'patch-gap', 'corridor-folds', 'walked-faces-coincide', 'walked-stacked', 'rooms-gap', 'floor-on-room-below', 'lift-stop-name-twice', 'lift-doorway-in-car', 'lift-doorway-idle', 'walked-off-ship', 'seat-arrival', 'room-no-way-in']);
+const STOPS = new Set(['room-not-walked', 'steps-not-walked', 'patch-gap', 'corridor-folds', 'walked-faces-coincide', 'walked-stacked', 'rooms-gap', 'floor-on-room-below', 'lift-stop-name-twice', 'lift-doorway-in-car', 'lift-doorway-idle', 'walked-off-ship', 'seat-arrival', 'room-no-way-in', 'walked-short', 'trim-short', 'rooms-apart']);
 
 /** The Checks tab's problems, each with its words as the user says them, in the order given. The words are the strip's. */
 export function checksWords(on: On, problems: readonly api.Problem[]): readonly ChecksProblem[] {
@@ -122,7 +123,10 @@ export function checksWords(on: On, problems: readonly api.Problem[]): readonly 
     const out = inUserWords(on, said, (p) => rows.find((r) => r.id === roomOf.get(p))?.name ?? null, linkOf);
     return out === said ? said : out.charAt(0).toUpperCase() + out.slice(1);
   };
-  return problems.map((p) => ({ ...p, said: { title: words.get(p)!.words, detail: plain(p.detail), fix: plain(p.fix) } }));
+  return problems.map((p) => {
+    const { rooms, at, link, mend, words: title } = words.get(p)!;
+    return { ...p, said: { title, detail: plain(p.detail), fix: plain(p.fix) }, about: { rooms, at, link, mend } };
+  });
 }
 
 /** The room each part is in; its own parts over what only stands in it. */
@@ -214,14 +218,6 @@ function mendOf(on: On, p: api.Problem, rooms: readonly RoomId[], roomOf: Readon
       const edits = theirs.filter((s, i) => s.job !== 'walked' || theirs.findIndex((x) => x.job === 'walked') === i).map((s) => api.letDrydockKeep(String(ref), s.job, s.key));
       return edits.length ? edits : null;
     }
-    case 'setRoomEdge': {
-      if (typeof ref !== 'string') return null;
-      const open = new Set(api.roomEdges(on.design, on.companion, ref).filter((e) => e.holds === 'no').map((e) => e.key));
-      // A barrier deleted or changed by hand has to be handed back; the others come with any one of them.
-      const theirs = states().filter((s) => s.job === 'edge' && s.state !== 'follows' && open.has(s.key));
-      const rest = [...open].filter((k) => !theirs.some((s) => s.key === k));
-      return [...theirs.map((s) => api.letDrydockKeep(ref, s.job, s.key)), ...rest.map((k) => api.setRoomEdge(ref, k, false))];
-    }
     case 'layBarrierFloor': {
       const [low, high] = p.parts.map((x) => roomOf.get(x));
       return low !== undefined && high !== undefined && low !== high ? [api.layBarrierFloor(roomRefOf(low), roomRefOf(high))] : null;
@@ -256,28 +252,64 @@ export function roomView(on: InteriorOn, room: api.RoomRef): RoomView {
       api.roomEdges(o.design, o.companion, room); // refuses a room that isn't there
       throw new Error(`the room ${key} has no record`);
     }
+    const box = boxInFrame(o, r);
     return structuredClone({
       id: found ? `read:${room}` : key,
       record: found ? null : r,
       name: r.name,
-      size: sizeOf(o, r),
+      size: sizeOf(r, box),
+      middle: middleOf(r, box),
       frame: r.frame,
       seen: r.seen,
       walked: r.walked,
       now: nowOf(r),
       owned: found ? [] : api.ownedStates(o.design, o.companion, key),
-      placed: questions.roomPlaced(o, key),
+      placed: floorOutside(questions.roomPlaced(o, key), r),
       load: api.gameLoad(o.design, o.companion, { room: key }),
     });
   });
 }
 
+/** So near to its floor a corner of a platform is one of the floor's, in feet. */
+const FLOOR_FT = 0.1;
+/**
+ * How a room fits, of a platform by its floor alone: its record goes up to the room's ceiling all round, where the hull may be long since narrower, and nothing of it is there. A
+ * Whole Floor ends at the walls, so no corner of it is outside.
+ */
+export function floorOutside(p: PlacedRoom, r: api.RoomRecord | undefined): PlacedRoom {
+  const platform = platformOf(r);
+  if (!r || !platform || !p.outsideHull.length) return p;
+  const s = r.seen;
+  const low = Math.min(...(s.kind === 'pieces' ? s.pieces.map((x) => x.floor.z) : [0]));
+  const corners = Array.from({ length: Math.floor(p.outsideHull.length / 3) }, (_, i) => [p.outsideHull[3 * i]!, p.outsideHull[3 * i + 1]!, p.outsideHull[3 * i + 2]!] as const);
+  return { ...p, outsideHull: Float64Array.from(platform.whole ? [] : corners.filter((c) => Math.abs(into(r.frame, c)[2] - low) < FLOOR_FT).flat()) };
+}
+
 /** Width, length and height in the room's frame: of what was drawn, a corridor's along its way, a model's as it is. */
-function sizeOf(on: On, r: api.RoomRecord): api.Vec3 {
+function sizeOf(r: api.RoomRecord, box: api.Box | null): api.Vec3 {
   const s = r.seen;
   if (s.kind === 'run') return [s.run.width, runLength(s.run), s.run.height];
+  return box ? [box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]] : [0, 0, 0];
+}
+
+/** The middle of a room's floor in the ship: halfway across what was drawn, at its lowest. The frame's origin only marks where the drawing began. */
+function middleOf(r: api.RoomRecord, box: api.Box | null): api.Vec3 {
+  const f = r.frame;
+  const [x, y, z] = box ? [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, box.min[2]] : [0, 0, 0];
+  return [f[0]! * x + f[1]! * y + f[2]! * z + f[3]!, f[4]! * x + f[5]! * y + f[6]! * z + f[7]!, f[8]! * x + f[9]! * y + f[10]! * z + f[11]!];
+}
+
+/** The box of what was drawn, in the room's frame; null when there is nothing to measure. */
+function boxInFrame(on: On, r: api.RoomRecord): api.Box | null {
+  const s = r.seen;
   const at: api.Vec3[] = [];
-  if (s.kind === 'body') {
+  if (s.kind === 'run') {
+    // Along its way, curves as they bulge; its width is left out, as it reaches to both sides alike.
+    const { start, legs, height } = s.run;
+    const way = [start, ...legs.map((l) => l.to)];
+    const low = way.reduce((m, p) => Math.min(m, p[2]), Infinity);
+    for (const [x, y] of outlinePoints(way.map((p, i) => ({ at: [p[0], p[1]], bulge: legs[i]?.bulge ?? 0 })))) at.push([x, y, low], [x, y, low + height]);
+  } else if (s.kind === 'body') {
     // As it is drawn, since a curve goes farther out than its points.
     const { positions } = api.bodyView(s.body);
     for (let i = 0; i < positions.length; i += 3) at.push([positions[i]!, positions[i + 1]!, positions[i + 2]!]);
@@ -291,7 +323,7 @@ function sizeOf(on: On, r: api.RoomRecord): api.Vec3 {
   } else {
     // Where people walk counts too: the hull's own inside has no size of its own, and the one Room part of a found room may
     // be there for its light alone.
-    const ids = new Set([...(s.kind === 'parts' ? s.ids : s.kind === 'fit' ? s.of : []), ...r.parts.flatMap((p) => (p.job === 'walked' && p.part !== null ? [p.part] : []))]);
+    const ids = new Set([...(s.kind === 'parts' ? s.ids : s.kind === 'fit' || s.kind === 'filled' ? s.of : []), ...r.parts.flatMap((p) => (p.job === 'walked' && p.part !== null ? [p.part] : []))]);
     const f = r.frame;
     for (const id of ids) {
       if (!api.getPart(on.design, id)) continue;
@@ -302,8 +334,9 @@ function sizeOf(on: On, r: api.RoomRecord): api.Vec3 {
       }
     }
   }
-  const span = (k: 0 | 1 | 2): number => at.reduce((m, p) => Math.max(m, p[k]), -Infinity) - at.reduce((m, p) => Math.min(m, p[k]), Infinity);
-  return at.length ? [span(0), span(1), span(2)] : [0, 0, 0];
+  if (!at.length) return null;
+  const end = (pick: (a: number, b: number) => number, from: number): api.Vec3 => [0, 1, 2].map((k) => at.reduce((m, p) => pick(m, p[k]!), from)) as unknown as api.Vec3;
+  return { min: end(Math.min, Infinity), max: end(Math.max, -Infinity) };
 }
 
 /** An outline's corners, and enough of its curves between them to see how far they reach. */
@@ -324,11 +357,13 @@ function outlinePoints(outline: readonly api.Corner[]): api.Vec2[] {
   });
 }
 
-export const roomAnswers: AnswersOf<'rooms' | 'room' | 'contents' | 'paintLost' | 'problems' | 'roomCosts'> = {
+export const roomAnswers: AnswersOf<'rooms' | 'room' | 'contents' | 'paintLost' | 'problems' | 'roomCosts' | 'edges' | 'hullSpace'> = {
+  hullSpace: (on, a) => api.roomSpace(on.design, on.companion, a.room),
+  edges: (on, a) => withKept(on, a.room, (o, key) => api.roomEdges(o.design, o.companion, key)),
   roomCosts: (on) => api.roomCosts(on.design, on.companion),
   rooms: (on) => roomsView(on),
   room: (on, a) => roomView(on, a.room),
   contents: (on, a) => withKept(on, a.room, (o, key) => api.roomContents(o.design, o.companion, key).map((c) => c.part)),
-  paintLost: (on, a) => withKept(on, a.room, (o, key) => api.paintLost(o.design, o.companion, key, a.surfaces)),
+  paintLost: (on, a) => withKept(on, a.room, (o, key) => api.paintLost(o.design, o.companion, key, a.surfaces, a.innerWalls)),
   problems: (on, a) => checksWords(asked(on), [...api.unanswered(on.design, on.companion, a.checks), ...interiorProblems(asked(on)), ...(on.companion.folding ? api.gearProblems(on.design, on.companion) : [])]),
 };

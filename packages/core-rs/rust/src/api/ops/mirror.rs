@@ -1138,6 +1138,7 @@ fn value_of(c: &Companion, k: CompanionKey) -> Value {
         Guide => or_gone(&c.guide),
         Ignored => or_gone(&c.ignored),
         Frames => c.frames.js(),
+        FiringPoints => if c.firing_points.is_empty() { Value::Undef } else { c.firing_points.js() },
     }
 }
 
@@ -1147,7 +1148,7 @@ pub fn sections(before: Option<&Companion>, after: &Companion) -> Result<Vec<Sec
     // A new field of the companion is a `CompanionKey` or has a `put` of its own below; it doesn't compile until it is named here.
     let Companion {
         station_sets: _, probes: _, references: _, symmetry: _, links: _, sketches: _, names: _, hidden_faces: _, doors: _, library: _, props: _, surface: _, systems: _,
-        new_part_type: _, rooms: _, groups: _, folding: _, drawings: _, guide: _, ignored: _, frames: _, cursor, other, unused,
+        new_part_type: _, rooms: _, groups: _, folding: _, drawings: _, guide: _, ignored: _, frames: _, firing_points: _, cursor, other, unused,
     } = after;
     let same = |b: &Companion, k: CompanionKey| b.same(after, k) || k == CompanionKey::Surface && same_but_paint(&b.surface, &after.surface);
     let mut out: Vec<Section> =
@@ -1239,6 +1240,7 @@ fn set(c: &mut Companion, s: &Section) -> Result<(), SohError> {
         Some(Guide) => c.guide = maybe(v)?,
         Some(Ignored) => c.ignored = maybe(v)?,
         Some(Frames) => c.frames = always(v)?,
+        Some(FiringPoints) => c.firing_points = always(v)?,
         None => match &s.key[..] {
             "cursor" => c.cursor = maybe(v)?,
             "other" => c.other = always(v)?,

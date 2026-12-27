@@ -5,8 +5,8 @@ import type { RoomListRow } from '../../../shared/interior-protocol';
 import type { InteriorDeps } from '../deps';
 import type { InteriorChange } from '../state';
 
-/** From the top down. Their headings are TEXT.interior.card.rows. */
-export const CARD_ROWS = ['what', 'down', 'light', 'joined', 'uses', 'who', 'cost', 'yours'] as const;
+/** From the top down. Their headings are TEXT.interior.card.rows, and that of `height` a platform's own (card.ts). */
+export const CARD_ROWS = ['what', 'down', 'height', 'light', 'edges', 'joined', 'uses', 'who', 'cost', 'yours'] as const;
 export type CardRowId = (typeof CARD_ROWS)[number];
 
 export interface CardRow {

@@ -65,6 +65,12 @@ impl Strip {
         Strip { foot, head, at }
     }
 
+    /// A line on a wall that has no foot of its own, and so much of the wall over it.
+    pub fn over(line: Vec<Vec3>, up: &Vec3, high: f64) -> Strip {
+        let head = line.iter().map(|p| add_scaled(p, up, high)).collect();
+        Strip::new(line, head, false)
+    }
+
     /// Half its length.
     pub fn half(&self) -> f64 {
         self.at.last().copied().unwrap_or(0.0)
@@ -99,6 +105,24 @@ impl Strip {
             }
         }
         best.1
+    }
+
+    /// How far along the place is that lies as far to the side as a point, `side` being the way it runs: where the wall bends away beside the point, the nearest place is short of that. Where it gets
+    /// that far nowhere near, the nearest.
+    pub fn across(&self, p: &Vec3, side: &Vec3) -> f64 {
+        const SAME_FT: f64 = 1e-4;
+        const TRIES: u32 = 40;
+        let near = self.nearest(p);
+        let mut t = near;
+        for _ in 0..TRIES {
+            // No more than what is missing: along a wall at a slant that is short of it again, and never past it.
+            let short = dot(&sub(p, &self.on(t).foot), side);
+            if short.abs() <= SAME_FT {
+                return t;
+            }
+            t = (t + short).max(-self.half()).min(self.half());
+        }
+        near
     }
 
     /// Its foot and its head from one place to another.

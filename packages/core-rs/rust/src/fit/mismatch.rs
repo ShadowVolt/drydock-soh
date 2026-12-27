@@ -3,9 +3,9 @@
 
 use crate::companion::Axis;
 use crate::fit::outline::Mask;
-use crate::fit::reference::FitView;
+use crate::fit::reference::{view_name, FitView};
 use crate::js::jsnum::{js_max, js_min, js_round, to_fixed, to_js_string};
-use crate::render::cameras::{view_basis, ViewName};
+use crate::render::cameras::view_basis;
 use crate::vec3::{Vec2, Vec3};
 
 /// Two outlines at one scale laid over each other, and what their pixels are in the ship.
@@ -38,6 +38,15 @@ pub struct Mismatch {
     pub by_ft: f64,
     /// Which edge of the outline: the one toward the greater end of `off`, or toward the lesser.
     pub upper: bool,
+    /// The drawing goes on there in a color too pale to be read as ship (reference.rs `pale_places`).
+    pub pale: bool,
+}
+
+impl Mismatch {
+    /// The ship's edge lies outside the reference's there.
+    pub fn ship_outside(&self) -> bool {
+        (self.by_ft > 0.0) == self.upper
+    }
 }
 
 /// The share of the outline's length a stretch has to run to be told.
@@ -92,14 +101,7 @@ fn median(mut v: Vec<f64>) -> f64 {
 
 /// The view's right and up, each as the ship's axis it runs along and which way.
 fn view_axes(view: FitView) -> [(Axis, f64); 2] {
-    let name = match view {
-        FitView::Front => ViewName::Front,
-        FitView::Back => ViewName::Back,
-        FitView::Left => ViewName::Left,
-        FitView::Right => ViewName::Right,
-        FitView::Top => ViewName::Top,
-    };
-    let basis = view_basis(name);
+    let basis = view_basis(view_name(view));
     let axis = |v: &Vec3| {
         let (k, a) = [Axis::X, Axis::Y, Axis::Z].into_iter().enumerate().fold((0, Axis::X), |best, (k, a)| if v[k].abs() > v[best.0].abs() { (k, a) } else { best });
         (a, if v[k] < 0.0 { -1.0 } else { 1.0 })
@@ -107,25 +109,35 @@ fn view_axes(view: FitView) -> [(Axis, f64); 2] {
     [axis(&basis.right), axis(&basis.up)]
 }
 
-/// The stretches where an edge is off by `least_ft` or more over at least 2 % of the outline's length, the worst first, at most 8. Only the outer edges are compared: the
-/// inside of an outline says nothing, so a floor and an opening look alike.
-pub fn mismatches(o: &LaidOutlines<'_>, least_ft: f64) -> Vec<Mismatch> {
+/// Both outlines read across and along the view: the ship's, then the reference's.
+fn profiles(o: &LaidOutlines<'_>) -> [[Profile; 2]; 2] {
+    [(o.design, o.design_at), (o.reference, o.reference_at)].map(|(m, at)| [profile(m, at, true), profile(m, at, false)])
+}
+
+/// How far the reference is slid from center on center to where most of the edges agree, in feet right and up on the view; nothing by place.
+pub fn slid(o: &LaidOutlines<'_>) -> Vec2 {
+    let (ft, mut slid) = (o.design.ft_per_px, [0.0, 0.0]);
+    if o.by_place || ft.is_nan() || ft <= 0.0 {
+        return slid;
+    }
+    let [design, reference] = profiles(o);
+    // The columns settle up and down, the rows left and right; each needs the other to pair its lines, so twice.
+    for way in [0, 1, 0, 1] {
+        let over = 1 - way;
+        let differences = paired(&design[way], &reference[way], slid[way], slid[over], ft).flat_map(|(_, d, r)| [d[0] - r[0], d[1] - r[1]]).collect();
+        slid[over] += median(differences);
+    }
+    slid
+}
+
+/// The stretches where an edge is off by `least_ft` or more over at least 2 % of the outline's length, the reference slid by `slid`: the worst first, at most 8. Only the
+/// outer edges are compared: the inside of an outline says nothing, so a floor and an opening look alike.
+pub fn mismatches(o: &LaidOutlines<'_>, slid: &Vec2, least_ft: f64) -> Vec<Mismatch> {
     let ft = o.design.ft_per_px;
     if !(ft > 0.0 && least_ft > 0.0) {
         return vec![];
     }
-    let design = [profile(o.design, o.design_at, true), profile(o.design, o.design_at, false)];
-    let reference = [profile(o.reference, o.reference_at, true), profile(o.reference, o.reference_at, false)];
-    // How far the reference is slid, right and up.
-    let mut slid = [0.0, 0.0];
-    if !o.by_place {
-        // The columns settle up and down, the rows left and right; each needs the other to pair its lines, so twice.
-        for way in [0, 1, 0, 1] {
-            let over = 1 - way;
-            let differences = paired(&design[way], &reference[way], slid[way], slid[over], ft).flat_map(|(_, d, r)| [d[0] - r[0], d[1] - r[1]]).collect();
-            slid[over] += median(differences);
-        }
-    }
+    let [design, reference] = profiles(o);
     let axes = view_axes(o.view);
     let mut found = vec![];
     for way in [0, 1] {
@@ -153,6 +165,7 @@ pub fn mismatches(o: &LaidOutlines<'_>, least_ft: f64) -> Vec<Mismatch> {
                     off,
                     by_ft: by * off_sign,
                     upper: (side == 1) == (off_sign > 0.0),
+                    pale: false,
                 });
             }
         }
@@ -160,6 +173,45 @@ pub fn mismatches(o: &LaidOutlines<'_>, least_ft: f64) -> Vec<Mismatch> {
     found.sort_by(|a, b| b.by_ft.abs().total_cmp(&a.by_ft.abs()).then((b.to - b.from).total_cmp(&(a.to - a.from))));
     found.truncate(MOST);
     found
+}
+
+/// What lies further along an axis, toward its greater end or its lesser.
+fn farther(axis: Axis, greater: bool) -> &'static str {
+    match (axis, greater) {
+        (Axis::X, true) => "farther to starboard",
+        (Axis::X, false) => "farther to port",
+        (Axis::Y, true) => "farther forward",
+        (Axis::Y, false) => "farther aft",
+        (Axis::Z, true) => "higher",
+        (Axis::Z, false) => "lower",
+    }
+}
+
+/// How the reference was laid for the edges and the overlay, in words: slid by `slid` from center on center, or left there though the two sizes differ by `least_ft` or
+/// more. None when neither is so, and by place.
+pub fn laid_words(o: &LaidOutlines<'_>, slid: &Vec2, least_ft: f64) -> Option<String> {
+    if o.by_place || o.design.outline.width == 0 {
+        return None;
+    }
+    let axes = view_axes(o.view);
+    let ways: Vec<String> = axes.iter().zip(slid).filter(|(_, by)| **by != 0.0).map(|((axis, sign), by)| format!("{} ft {}", to_fixed(by.abs(), 1), farther(*axis, by * sign > 0.0))).collect();
+    let mut out = vec![];
+    if !ways.is_empty() {
+        out.push(format!("The edges and the overlay are laid where most of the edges agree, with the reference {} than center on center; the score is center on center.", ways.join(" and ")));
+    }
+    let (r, d) = (&o.reference.outline, &o.design.outline);
+    for (((axis, _), by), (r, d)) in axes.iter().zip(slid).zip([(r.width, d.width), (r.height, d.height)]) {
+        let differ = (f64::from(r) - f64::from(d)).abs() * o.design.ft_per_px;
+        if *by == 0.0 && differ >= least_ft {
+            let (what, ends) = match axis {
+                Axis::X => ("widths", "neither side agrees better, so each side shows half of it"),
+                Axis::Y => ("lengths", "neither end agrees better, so each end shows half of it"),
+                Axis::Z => ("heights", "neither the top nor the bottom agrees better, so each shows half of it"),
+            };
+            out.push(format!("The {what} differ by {} ft and {ends}.", to_fixed(differ, 1)));
+        }
+    }
+    (!out.is_empty()).then(|| out.join(" "))
 }
 
 /// What the fit's text says of them, a sentence each. INSIDE_NOT_COMPARED goes with the whole fit, once. `parts` is how many parts the outline is of, 0 the whole ship.
@@ -178,18 +230,11 @@ pub fn mismatch_lines(found: &[Mismatch], parts: usize) -> Vec<String> {
     found
         .iter()
         .map(|m| {
-            let way = match (m.off, m.upper) {
-                (Axis::X, true) => "farther to starboard",
-                (Axis::X, false) => "farther to port",
-                (Axis::Y, true) => "farther forward",
-                (Axis::Y, false) => "farther aft",
-                (Axis::Z, true) => "higher",
-                (Axis::Z, false) => "lower",
-            };
+            let way = farther(m.off, m.upper);
             let by = to_fixed(m.by_ft.abs(), 1);
-            let at = format!("from {} {} to {}", axis(m.along), feet(m.from), feet(m.to));
-            // The ship's edge lies outside the reference's, or inside it.
-            if (m.by_ft > 0.0) == m.upper {
+            let pale = if m.pale { " (the drawing is pale there)" } else { "" };
+            let at = format!("from {} {} to {}{pale}", axis(m.along), feet(m.from), feet(m.to));
+            if m.ship_outside() {
                 format!("The {who} {reaches} {by} ft {way} than the reference {at}.")
             } else {
                 format!("The reference reaches {by} ft {way} than the {who} {at}.")
@@ -216,12 +261,18 @@ mod tests {
         Mask { outline: Outline { width: w, height: h, bits }, ft_per_px: 1.0 }
     }
 
-    /// The words for a reference and a ship laid center on center, the ship's bottom left corner at the view's [0, 0].
-    fn said(reference: &Mask, design: &Mask, view: FitView) -> Vec<String> {
+    /// A reference and a ship laid center on center, the ship's bottom left corner at the view's [0, 0].
+    fn centered<'a>(reference: &'a Mask, design: &'a Mask, view: FitView) -> LaidOutlines<'a> {
         let (dx, dy) = center_offset(reference, design).unwrap();
         let design_at = [0.0, f64::from(design.outline.height)];
         let reference_at = [design_at[0] - dx as f64, design_at[1] + dy as f64];
-        mismatch_lines(&mismatches(&LaidOutlines { reference, design, reference_at, design_at, view, by_place: false, part_only: false }, 2.0), 0)
+        LaidOutlines { reference, design, reference_at, design_at, view, by_place: false, part_only: false }
+    }
+
+    /// The words for a reference and a ship laid so.
+    fn said(reference: &Mask, design: &Mask, view: FitView) -> Vec<String> {
+        let o = centered(reference, design, view);
+        mismatch_lines(&mismatches(&o, &slid(&o), 2.0), 0)
     }
 
     #[test]
@@ -240,18 +291,42 @@ mod tests {
     }
 
     #[test]
+    fn a_reference_longer_at_one_end_is_said_to_be_moved_there() {
+        // Nose up: 8 ft more at the tail, over 10 of the 40 ft across and then over all of them.
+        let ship = mask(40, 200, &[[0, 40, 0, 200]]);
+        let told = |reference: &Mask, view: FitView| {
+            let o = centered(reference, &ship, view);
+            laid_words(&o, &slid(&o), 2.0)
+        };
+        let tail = mask(40, 208, &[[0, 40, 8, 208], [15, 25, 0, 8]]);
+        let moved = "The edges and the overlay are laid where most of the edges agree, with the reference 4.0 ft farther aft than center on center; the score is center on center.";
+        assert_eq!(told(&tail, FitView::Top).as_deref(), Some(moved));
+        assert_eq!(told(&tail, FitView::Bottom).as_deref(), Some(moved));
+        let longer = mask(40, 208, &[[0, 40, 0, 208]]);
+        assert_eq!(told(&longer, FitView::Top).as_deref(), Some("The lengths differ by 8.0 ft and neither end agrees better, so each end shows half of it."));
+        assert_eq!(told(&ship, FitView::Top), None);
+        // By place nothing is moved.
+        let o = LaidOutlines { by_place: true, ..centered(&tail, &ship, FitView::Top) };
+        assert_eq!((slid(&o), laid_words(&o, &slid(&o), 2.0)), ([0.0, 0.0], None));
+    }
+
+    #[test]
     fn each_view_names_the_ships_axes_and_signs() {
         assert_eq!(view_axes(FitView::Right), [(Axis::Y, 1.0), (Axis::Z, 1.0)]);
         assert_eq!(view_axes(FitView::Left), [(Axis::Y, -1.0), (Axis::Z, 1.0)]);
         assert_eq!(view_axes(FitView::Front), [(Axis::X, -1.0), (Axis::Z, 1.0)]);
         assert_eq!(view_axes(FitView::Back), [(Axis::X, 1.0), (Axis::Z, 1.0)]);
         assert_eq!(view_axes(FitView::Top), [(Axis::X, 1.0), (Axis::Y, 1.0)]);
+        assert_eq!(view_axes(FitView::Bottom), [(Axis::X, -1.0), (Axis::Y, 1.0)]);
     }
 
     #[test]
     fn by_place_a_ship_moved_forward_is_too_far_forward_at_both_ends() {
         let m = mask(100, 20, &[[0, 100, 0, 20]]);
-        let at = |design_at: Vec2, by_place: bool| mismatches(&LaidOutlines { reference: &m, design: &m, reference_at: [0.0, 20.0], design_at, view: FitView::Right, by_place, part_only: false }, 2.0);
+        let at = |design_at: Vec2, by_place: bool| {
+            let o = LaidOutlines { reference: &m, design: &m, reference_at: [0.0, 20.0], design_at, view: FitView::Right, by_place, part_only: false };
+            mismatches(&o, &slid(&o), 2.0)
+        };
         let found = at([5.0, 20.0], true);
         assert_eq!(found.len(), 2);
         assert!(found.iter().all(|f| f.off == Axis::Y && f.by_ft == 5.0));
@@ -263,7 +338,7 @@ mod tests {
         // A part 40 ft long and 10 ft high, and the reference as cut to its box: all of it, then but for the part's aft end.
         let part = mask(40, 10, &[[0, 40, 0, 10]]);
         let told = |reference: &Mask| {
-            let found = mismatches(&LaidOutlines { reference, design: &part, reference_at: [20.0, 16.0], design_at: [20.0, 16.0], view: FitView::Right, by_place: true, part_only: true }, 2.0);
+            let found = mismatches(&LaidOutlines { reference, design: &part, reference_at: [20.0, 16.0], design_at: [20.0, 16.0], view: FitView::Right, by_place: true, part_only: true }, &[0.0, 0.0], 2.0);
             mismatch_lines(&found, 1)
         };
         assert!(told(&part).is_empty());

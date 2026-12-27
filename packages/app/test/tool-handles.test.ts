@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import * as api from '@drydock-soh/core/api';
 import type { KnifeShown } from '@drydock-soh/core-rs';
-import { alongEdge, ValueDrag, type ToolView } from '../src/renderer/model/hull-tools';
+import { alongEdge, hullTool, ValueDrag, type ToolView } from '../src/renderer/model/hull-tools';
 import { crossing, guided, type KnifeFace } from '../src/renderer/model/knife-guides';
 import { knifePointer, type KnifeHost } from '../src/renderer/model/knife-tool';
 import { asideOf, planeStraight, planeValue, planeWith, wayLit } from '../src/renderer/model/slice-rows';
@@ -284,6 +284,57 @@ describe('the pull arrow', () => {
     expect(r.host.undoLabel).toBe('box');
     expect(start).not.toBe('3.000');
     r.dispose();
+  });
+
+  it("keeps the core's own notes to itself after a step, by Apply and by the dot's drag", async () => {
+    for (const how of ['apply', 'drag'] as const) {
+      const r = await toolRig();
+      const edit = r.host.edit.bind(r.host);
+      vi.spyOn(r.host, 'edit').mockImplementation(async (...a) => {
+        const change = await edit(...a);
+        return change && ({ ...change, warnings: [], notes: ['NOTE-ONE', 'NOTE-TWO'] } as unknown as api.ChangeEvent);
+      });
+      r.pick([1, 0, 0]);
+      r.open('inset');
+      if (how === 'apply') {
+        await r.settle();
+        r.rows.querySelector('button[data-action="apply"]')!.click();
+      } else {
+        r.pull.place();
+        const at = r.pull.group.position;
+        const dot: Px = r.viewport.project([at.x, at.y, at.z]);
+        const [x, y] = [200 - dot[0], 200 - dot[1]];
+        r.toolPointer.dragged(dot, [dot[0] + (x / Math.hypot(x, y)) * 10, dot[1] + (y / Math.hypot(x, y)) * 10], still);
+        r.toolPointer.dragEnded(true);
+      }
+      await r.settle();
+      expect(r.host.undoLabel).toBe(TEXT.hullTools.inset);
+      expect(r.said.join(' ')).not.toContain('NOTE-');
+      r.dispose();
+    }
+  });
+
+  it('a bevel says in its own words which edges it left sharp, in the unit shown', async () => {
+    const T = TEXT.toolPanel.bevel;
+    const r = await toolRig({ mode: 'edges' });
+    // A slot along the top: the bevel turns out of its two inner edges at the ends.
+    await r.host.edit('slot', [api.cutPart(r.part, { faces: api.box([-1, -6, 3], [1, 6, 6]) } as api.CutterSpec, { mode: 'subtract' })]);
+    await r.settle();
+    r.sel.setMany(r.sel.topology.edges.map((_, i) => i), 'replace');
+    r.open('bevelEdges');
+    await r.type('opts.width', '0.3');
+    r.rows.querySelector('button[data-action="apply"]')!.click();
+    await r.settle();
+    expect(r.host.undoLabel).toBe(TEXT.hullTools.bevelEdges);
+    expect(r.said.at(-1)).toBe(T.sharp(2, ['at (1, 0, 3) ft', 'at (-1, 0, 3) ft'], 0));
+    r.dispose();
+    // One with no room on the faces beside its edges goes over the surface, and leaves more than the line names.
+    const ship = api.applyEdits(api.newDesign('spacecraft', 'T'), [
+      api.addPartOfType('Hull', { faces: api.cylinder([0, 0, -5], 5, 10, 8) }), api.cutPart(1, { faces: api.box([-1, -1, 4.4], [1, 1, 6]) } as api.CutterSpec, { mode: 'subtract' }),
+    ]).design;
+    const { notes } = api.applyEdits(ship, [api.bevelEdges(1, { sharperThanDeg: 60 }, { width: 0.5 })]).change;
+    expect(hullTool('bevelEdges').told!(notes!, 'm')).toBe(`${T.over} ${T.sharp(4, ['at (0.3, 0.3, 1.43) m', 'at (0.3, -0.3, 1.43) m', 'at (-0.3, 0.3, 1.43) m'], 1)}`);
+    expect(hullTool('bevelEdges').told!(notes!.slice(0, 1), 'm')).toBeNull();
   });
 
   it('an inset goes by its white dot, and leaves the inner faces picked', async () => {

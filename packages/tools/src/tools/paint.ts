@@ -27,7 +27,7 @@ async function pictureFor(s: Session, tool: string, texture: string, path: strin
   const [w, h] = pngSize(png);
   // With no layers there, the edit's own refusal says so.
   if (stack && fit === undefined && (w !== stack.size[0] || h !== stack.size[1])) {
-    throw new ToolRefused(`${tool}: ${path} is ${px(w, h)} px, and the layers of ${t!.name} are ${px(stack.size[0], stack.size[1])}. Call again with fit: 'resample' to stretch it over them, or 'middle' to keep its pixels, centered. Nothing was changed.`);
+    throw new ToolRefused(`${tool}: ${await s.readPath(path)} is ${px(w, h)} px, and the layers of ${t!.name} are ${px(stack.size[0], stack.size[1])}. Call again with fit: 'resample' to stretch it over them, or 'middle' to keep its pixels, centered. Nothing was changed.`);
   }
   return png;
 }
@@ -48,7 +48,7 @@ const LAYER_SCHEMA = ((): JsonSchema => {
 const ADD_FIELDS = {
   texture: { type: 'string', required: true, description: 'the texture, by id (like tex-3); it has to be painted in layers (start_texture_layers)' },
   layer: { type: 'object', required: true, description: "the layer; an 'image' layer takes its picture from image", schema: LAYER_SCHEMA },
-  image: { type: 'string', description: "an image layer's picture: a PNG file, relative to the project folder or one the user named" },
+  image: { type: 'string', description: "an image layer's picture: a PNG file, a full path or relative to the design's folder" },
   fit: FIT,
 } as const;
 
@@ -97,7 +97,7 @@ const setLayerTool: ToolDef = {
 const SET_FIELDS = {
   texture: { type: 'string', required: true, description: 'the texture, by id (like tex-3)' },
   layer: { type: 'string', required: true, description: 'the layer, by id (like layer-2): a paint or an image layer' },
-  image: { type: 'string', required: true, description: 'the picture: a PNG file, relative to the project folder or one the user named' },
+  image: { type: 'string', required: true, description: "the picture: a PNG file, a full path or relative to the design's folder" },
   fit: FIT,
 } as const;
 

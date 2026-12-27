@@ -150,6 +150,9 @@ impl Field {
                         shapes.extend(round(&l));
                     }
                 }
+                _ if super::extent::is_filled(r) => {
+                    shapes.extend(super::extent::walked_space(r).and_then(|s| round(&space_corners(Some(d), &r.frame, s).iter().map(|p| apply_point(&to, p)).collect::<Vec<_>>())));
+                }
                 s @ (Space::Body(_) | Space::Fit { .. }) if super::shape::pieces_of(s).is_empty() => {
                     shapes.extend(round(&space_corners(Some(d), &r.frame, s).iter().map(|p| apply_point(&to, p)).collect::<Vec<_>>()));
                 }

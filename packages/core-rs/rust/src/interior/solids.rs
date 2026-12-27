@@ -8,33 +8,43 @@
 
 use super::contents::owners;
 use super::costs::SOLID_FACES;
-use super::extent::{refuse, walked_space};
+use super::cuts::whole_kept;
+use super::extent::{meets, part_bounds, refuse, walked_space};
+use super::filled::FilledSpace;
 use super::kept::{Print, PrintKept};
-use super::openings::{cut_openings, openings_of};
+use super::links::rooms_of;
+use super::openings::{cut_openings, openings_of, Opening};
+use super::platforms::platforms_in;
 use super::runs::run_surfaces;
 use super::shape::pieces_of;
-use super::surfaces::piece_surfaces;
+use super::solid::Solid;
+use super::surfaces::{cut_to_hull, piece_surfaces, HullRound, Surfaces};
 use super::work::Work;
 use crate::build::hull::kernel::plane_axes;
+use crate::build::path_frames::col;
 use crate::build::room_owned::{KeptOwned, WantedPart};
 use crate::build::shapes::{box_, faces_from_polygons};
-use crate::companion::{Companion, OwnedJob, OwnedPart, RoomRecord, RoomSurfaces, Space, Text};
+use crate::companion::rooms::link_frame;
+use crate::companion::{Companion, LinkEnd, OwnedJob, OwnedPart, RoomLinkKind, RoomRecord, RoomSurfaces, Space, Text};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
-use crate::format::part_types::{BARRIER, HULL};
+use crate::format::part_types::{BARRIER, HULL, ROOM_VOID};
 use crate::format::parts::{Part, PartBody, PartId};
 use crate::format::units::FEET_PER_METER;
-use crate::geometry::rays::face_normal;
+use crate::geometry::rasterise::mesh_tris;
+use crate::geometry::rays::{face_normal, find_nearest_face};
+use crate::geometry::voids::open_edges;
+use crate::geometry::walls::{skin_of_faces, skin_winding};
 use crate::js::map::JsMap;
 use crate::mesh::{Mesh, MeshBuilder};
 use crate::model::change::{merge_changes, ChangeEvent};
 use crate::model::commands::delete_part;
 use crate::model::edit::{Cx, Made, Op, State};
 use crate::model::hull_motion::HullMotion;
-use crate::model::mat4::{invert_affine, translation, Mat4};
+use crate::model::mat4::{apply_point, invert_affine, translation, Mat4};
 use crate::model::transform::transform_faces;
 use crate::planned::Makers;
-use crate::vec3::{box_of, cross, cross2, dot, sub, unit_across, unit_div_or_x, Bounds, Vec2, Vec3};
+use crate::vec3::{add_scaled, box_of, cross, cross2, distance, dot, length, mid, sub, unit_across, unit_div_or_x, Bounds, Vec2, Vec3};
 use std::sync::Arc;
 
 pub const MOST_PIECES: usize = 4;
@@ -116,7 +126,7 @@ fn object_mesh(p: &Arc<Part>) -> Option<&Arc<Mesh>> {
 
 /// The object's own directions: square to the most of its surface, and along the edge there whose box round the whole object is smallest, the
 /// longer edge where two are as small. A flat side's diagonal is an edge of its triangles too, and lies askew. They turn with the object.
-fn directions(m: &Mesh) -> [Vec3; 3] {
+pub(super) fn directions(m: &Mesh) -> [Vec3; 3] {
     let mut sums: Vec<(Vec3, f64)> = vec![];
     for t in m.shape.pos.view().tris() {
         let Some((n, area)) = facing(&t.map(|p| *p)) else { continue };
@@ -432,6 +442,113 @@ fn barriers_for(d: &Arc<Design>, r: &RoomRecord, id: PartId, how: Solidity) -> R
 /// A barrier Drydock keeps for a room.
 pub(super) fn barrier(job: OwnedJob, key: String, faces: Arc<Mesh>) -> WantedPart {
     WantedPart { job, key, ty: BARRIER, faces: Some(faces), ends: None, facing: None, group: "Barriers".to_owned(), settings: JsMap::new(), surfaces: None }
+}
+
+/// What of another hull part lies in the space of a room from a hull part, as one unseen sheet that people stop at: without it they would go through that part. It is made of the
+/// part's own faces and not of blocks, which would stop people far from anything they see. The part is taken with its holes, so a way through it stays open. Where it goes on out of the
+/// space the sheet is closed along the space's border: the game stops a step by the filled picture of a barrier from three sides, and one with open ends has only an outline in one of
+/// them (OpenShoresMain@063e763 src/lib/math/auscsilhouette.cpp:114-148). None where nothing of it lies in the space.
+pub(super) fn sheet_in(w: &Work, r: &RoomRecord, space: &FilledSpace, part: PartId) -> Result<Option<WantedPart>, SohError> {
+    let Some(m) = w.design().parts.held(part).and_then(object_mesh) else { return Ok(None) };
+    let to_room = invert_affine(&r.frame)?;
+    let shells: Vec<&Arc<Mesh>> = space.shells.iter().map(|s| &s.faces).collect();
+    let whole = whole_kept(w, part)?.map(|m| transform_faces(&m, &to_room)).transpose()?;
+    Ok(sheet_of(&transform_faces(m, &to_room)?, whole.as_ref(), &shells)?.map(|faces| barrier(OwnedJob::Solid, format!("{part}.0"), faces)))
+}
+
+/// The same of faces in one frame: a part's, those it has without holes, and the space's.
+pub(super) fn sheet_of(m: &Arc<Mesh>, whole: Option<&Arc<Mesh>>, shells: &[&Arc<Mesh>]) -> Result<Option<Arc<Mesh>>, SohError> {
+    let Some(within) = faces_within(m, shells)? else { return Ok(None) };
+    let mut b = MeshBuilder::new(0, 0);
+    b.copy_faces(&within, 0..within.faces());
+    if let Some(whole) = whole.filter(|m| open_edges(m).is_empty()) {
+        for s in shells {
+            if let Some(border) = faces_within(s, &[whole])? {
+                b.copy_faces(&border, 0..border.faces());
+            }
+        }
+    }
+    Ok(Some(b.finish(None)))
+}
+
+/// What of a shape's faces lies in some closed shells, its flat areas joined.
+fn faces_within(m: &Arc<Mesh>, shells: &[&Arc<Mesh>]) -> Result<Option<Arc<Mesh>>, SohError> {
+    let (Some(a), Some(b)) = (box_of(m.shape.pos.view().iter()), box_of(shells.iter().flat_map(|s| s.shape.pos.view().iter()))) else { return Ok(None) };
+    if !meets(&a, &b) {
+        return Ok(None);
+    }
+    let joined = Solid::of_mesh(m).mesh("what stops people at a hull part")?;
+    let mut near = MeshBuilder::new(0, 0);
+    let pos = joined.shape.pos.view();
+    let mut of = vec![];
+    for f in 0..joined.faces() {
+        if box_of(pos.tris_of(joined.tris(f)).flatten()).is_some_and(|x| meets(&x, &b)) {
+            of.push(near.copy_face(&joined, f));
+        }
+    }
+    let mut all = JsMap::new();
+    all.set("in".to_owned(), of);
+    let cut = cut_to_hull(&Surfaces { faces: near.finish(None), of: all }, &HullRound::of(shells.iter().copied()))?;
+    Ok((cut.faces.faces() > 0).then_some(cut.faces))
+}
+
+/// Whether people come through a hull part in a room on purpose, so that nothing is to stop them at it: a joint of the room, or of a platform in it, opens in the part or leads through its
+/// skin, a platform stands in the part, or `sheet`, what would stop them, runs through another walked space. A sheet with a way cut through it isn't made in its place: it would stand
+/// before whoever leaves that way to one side. `sheet` is in the room's frame.
+pub(super) fn led_through(w: &Work, key: &Text, r: &RoomRecord, part: PartId, sheet: &Arc<Mesh>) -> Result<bool, SohError> {
+    /// How far before and behind a joint somebody is asked for, and how high over the ends of one without an outline.
+    const BESIDE_FT: f64 = 2.0;
+    const OVER_FT: f64 = 3.0;
+    /// A sheet of which less than this lies in a space only touches it, in square feet.
+    const LEAST_FT2: f64 = 1.0;
+    let (d, e) = (w.design(), w.rooms());
+    if let Some(whole) = whole_kept(w, part)? {
+        let skin = skin_of_faces(&whole);
+        let within = |p: &Vec3| skin.as_ref().is_some_and(|s| skin_winding(s, p, false).abs() > 0.5);
+        let through = |a: &Vec3, b: &Vec3| within(a) || within(b) || find_nearest_face(&whole, a, &unit_div_or_x(&sub(b, a))).is_some_and(|f| distance(&f.loc, a) <= distance(a, b));
+        let platforms = platforms_in(&e, key);
+        let here = |k: &Text| k == key || platforms.contains(k);
+        for l in e.links.values().filter(|l| !l.planned && l.gap.is_none() && l.kind != RoomLinkKind::Window && rooms_of(l).iter().any(here)) {
+            let led = if l.outline.is_empty() {
+                let ends: Vec<Vec3> = l.ends.iter().filter_map(|x| match x {
+                    LinkEnd::Room { room, at, .. } => Some(apply_point(&e.rooms.get(room)?.frame, &add_scaled(&col(at, 3), &[0.0, 0.0, 1.0], OVER_FT))),
+                    LinkEnd::Outside { at } => Some(col(at, 3)),
+                }).collect();
+                ends.windows(2).any(|x| through(&x[0], &x[1]))
+            } else {
+                let Some(at) = link_frame(&e, l) else { continue };
+                let line = Opening { at, outline: l.outline.clone() }.straight();
+                let middle: Vec2 = [0, 1].map(|k| line.iter().map(|p| p[k]).sum::<f64>() / line.len().max(1) as f64);
+                // Its corners a little in from the rim, or one that only touches the part would be in it.
+                let near = line.iter().map(|p| [0, 1].map(|k| p[k] + 0.1 * (middle[k] - p[k]))).chain([middle]).collect::<Vec<Vec2>>();
+                near.iter().any(|p| through(&apply_point(&at, &[p[0], p[1], BESIDE_FT]), &apply_point(&at, &[p[0], p[1], -BESIDE_FT])))
+            };
+            if led {
+                return Ok(true);
+            }
+        }
+        for r in platforms.iter().filter_map(|k| e.rooms.get(k)) {
+            let l: Vec<Vec3> = walked_meshes(d, r).flat_map(|m| m.shape.pos.view().iter().copied().collect::<Vec<_>>()).collect();
+            if box_of(&l).is_some_and(|b| within(&mid(&b.min, &b.max))) {
+                return Ok(true);
+            }
+        }
+    }
+    let sheet = transform_faces(sheet, &r.frame)?;
+    let Some(b) = box_of(sheet.shape.pos.view().iter()) else { return Ok(false) };
+    let own: Vec<PartId> = r.parts.iter().filter_map(|p| p.part).collect();
+    for m in d.parts.iter().filter(|p| p.ty == ROOM_VOID && !own.contains(&p.id) && part_bounds(p).is_some_and(|x| meets(&x, &b))).flat_map(|p| p.meshes()) {
+        let area = |m: &Arc<Mesh>| mesh_tris(m).map(|t| length(&cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0]))) / 2.0).sum::<f64>();
+        if faces_within(&sheet, &[m])?.is_some_and(|m| area(&m) > LEAST_FT2) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The faces of a room's walked parts, in the ship.
+fn walked_meshes<'a>(d: &'a Design, r: &'a RoomRecord) -> impl Iterator<Item = &'a Arc<Mesh>> {
+    r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| d.parts.held(p.part?)).flat_map(|p| p.meshes())
 }
 
 /// The barriers of every object of a room, each as `how` says.

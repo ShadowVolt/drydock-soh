@@ -2,15 +2,19 @@
 //! Where rooms and parts are in the ship, in boxes and corners: from the record alone where it has shapes, from the parts it names
 //! where it has a model. Bounds, never the shape itself: shape.rs has that.
 
+use super::filled::filled;
+use super::work::Work;
 use crate::build::path_frames::{path_at, path_steps};
-use crate::companion::{Ceiling, Corner, Piece, RoomRecord, Run, Slope, Space, Walked};
+use crate::companion::{Ceiling, Companion, Corner, Piece, RoomRecord, Run, Slope, Space, Text, Walked};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::parts::{Part, PartId};
 use crate::js::jsmath::{atan, atan2, hypot2};
+use crate::model::edit::State;
 use crate::model::mat4::{apply_point, Mat4};
 use crate::vec3::{box_of, Bounds, Vec2, Vec3};
 use std::f64::consts::{FRAC_PI_2, TAU};
+use std::sync::Arc;
 
 /// The box of all corners of a part, in every state; None for one without faces.
 pub fn part_bounds(p: &Part) -> Option<Bounds> {
@@ -50,6 +54,29 @@ pub fn walked_space(r: &RoomRecord) -> Option<&Space> {
         Walked::Space(s) => Some(s),
         Walked::Nowhere => None,
     }
+}
+
+/// Whether people have all of a hull part's inside there. The walls are the hull's then, though what one sees may be a lining of the room's own.
+pub fn is_filled(r: &RoomRecord) -> bool {
+    matches!(walked_space(r), Some(Space::Filled { .. }))
+}
+
+/// How the space of a room from a hull part was worked out, and how far from the hull people stop in it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct FilledAs {
+    /// 'faces' or 'rings'.
+    pub way: String,
+    pub farthest_ft: f64,
+}
+
+/// The same for a room of the ship; None for any other room, and where its part can't be filled any more.
+pub fn filled_as(d: &Arc<Design>, c: &Arc<Companion>, key: &Text) -> Result<Option<FilledAs>, SohError> {
+    let w = Work::reading(&State::new(d.clone(), c.clone()))?;
+    let r = w.room(key)?;
+    if !is_filled(&r) {
+        return Ok(None);
+    }
+    Ok(filled(&w, &r)?.ok().map(|f| FilledAs { way: f.way.name().to_owned(), farthest_ft: f.farthest_ft }))
 }
 
 /// An outline's corners with its arcs cut every 15 degrees or so: enough for a box or a rough test.
@@ -134,15 +161,23 @@ pub fn space_corners(d: Option<&Design>, frame: &Mat4, s: &Space) -> Vec<Vec3> {
         Space::Fit { of, pieces, .. } => if pieces.is_empty() { of_parts(of) } else { drawn(pieces) },
         Space::Run(r) => run_corners(r).iter().map(|p| apply_point(frame, p)).collect(),
         Space::Parts(ids) => of_parts(ids),
+        // A hallway's end finds the room by this box, so it is the part's and not one place in it.
+        Space::Filled { of, .. } => of_parts(of),
         Space::Body(b) => super::body_room::body_corners(frame, b),
         // The hull is far more than the room inside it.
         Space::Hull { at, .. } => vec![apply_point(frame, at)],
     }
 }
 
+/// The places of a room's skin between its points, where that is shaped by them: a ball of eight points goes out nearly twice as far as those.
+fn bowed_out(frame: &Mat4, s: &Space) -> Vec<Vec3> {
+    let Space::Body(b) = s else { return vec![] };
+    super::body_room::air_in(b).map_or_else(|_| vec![], |m| m.shape.pos.view().iter().map(|p| apply_point(frame, p)).collect())
+}
+
 /// The box round a room: its seen space, with the walked one for the hull's own inside.
 pub fn room_bounds(d: Option<&Design>, r: &RoomRecord) -> Option<Bounds> {
-    let mut all = space_corners(d, &r.frame, &r.seen);
+    let mut all = [space_corners(d, &r.frame, &r.seen), bowed_out(&r.frame, &r.seen)].concat();
     if let (Space::Hull { .. }, Walked::Space(s)) = (&r.seen, &r.walked) {
         all.extend(space_corners(d, &r.frame, s));
     }
@@ -151,7 +186,8 @@ pub fn room_bounds(d: Option<&Design>, r: &RoomRecord) -> Option<Bounds> {
 
 /// The box round where people can be in a room.
 pub fn walked_bounds(d: Option<&Design>, r: &RoomRecord) -> Option<Bounds> {
-    box_of(&space_corners(d, &r.frame, walked_space(r)?))
+    let s = walked_space(r)?;
+    box_of(&[space_corners(d, &r.frame, s), bowed_out(&r.frame, s)].concat())
 }
 
 /// Refused in the words every edit ends with.

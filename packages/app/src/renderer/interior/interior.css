@@ -88,6 +88,9 @@
 .card-row-body > .prop { display: grid; grid-template-columns: 2fr 3fr; gap: 8px; align-items: baseline; min-height: 22px; }
 .card-row-body > .prop > .name { text-align: right; color: var(--text-dim); }
 .card-row-body > .prop > .seg { display: flex; flex-wrap: wrap; gap: 4px; }
+/* A number keeps its unit beside it. */
+.card-row-body > .prop > .num { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+.card-row-body > .prop > .num > input { flex: 1; min-width: 0; }
 .card-row-body > .prop > .seg button.on { background: var(--accent-bg); color: var(--accent-strong); }
 .card-head { margin-top: 8px; font-weight: 600; }
 .joint-card { padding: 4px 8px 8px; }

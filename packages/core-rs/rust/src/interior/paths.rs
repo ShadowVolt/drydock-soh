@@ -7,8 +7,10 @@
 //! link's, a ladder's and one laid or moved by hand are all joined where they end, whoever made them.
 
 use super::given::RoomRef;
+use super::openings::box2;
 use super::passage::tied;
 use super::path_plan::{is_square, plan, still_passes, Ask, Ground, Plan, Sees};
+use super::rim::{holes_in_floor, Hole};
 use super::runs::run_stations;
 use super::walker::{all_get_over, room_of_place, shut_door, walk_toward, WalkEnd, PLACE_RISE_FT};
 use super::work::Work;
@@ -52,6 +54,9 @@ pub const SHORT_LEG_FT: f64 = super::walker::RUN_FROM_FT;
 pub const TINY_LEG_FT: f64 = super::walker::REACHED_FT;
 /// A leg may pass over a floor this far below it: people step up as much as this, and drop it unhurt (shape.rs MIDDLE_FT).
 const OVER_FLOOR_FT: f64 = PATH_HEIGHT_FT + super::shape::MIDDLE_FT;
+/// How near the rim of an opening to space a joint or a leg is laid without the game's own walk being asked, and how far from it the lines beside one run that joints are tried on.
+const NEAR_RIM_FT: f64 = 1.0;
+const BESIDE_RIM_FT: [f64; 2] = [3.0, 1.5];
 /// How often the floor under a leg is looked at.
 const LOOK_EVERY_FT: f64 = 1.0;
 /// A leg lies in one down: this many degrees between the downs along it, at most, but at its very ends.
@@ -200,7 +205,7 @@ pub struct RoomPaths {
 }
 
 /// Whether paths are laid in a room unasked: crew use it, and it has a floor somewhere.
-fn crew_walk(r: &RoomRecord) -> bool {
+pub(super) fn crew_walk(r: &RoomRecord) -> bool {
     r.crew && r.walked != Walked::Nowhere && (r.gravity.is_empty() || r.gravity.iter().any(|g| g.on))
 }
 
@@ -222,6 +227,8 @@ pub struct Walks {
     spots: Vec<Vec3>,
     /// The room's own corners, for a corridor.
     corners: Vec<Vec3>,
+    /// The openings to space in its floors: paths go round them, whether or not a barrier holds people at the rim.
+    holes: Vec<Hole>,
 }
 
 /// The parts Drydock keeps as rooms' crew paths, as it laid them.
@@ -256,7 +263,7 @@ impl Walks {
         for p in voids.iter().filter_map(|id| d.parts.held(*id)).filter(|p| p.ty == ROOM_VOID) {
             floors.push(Floor { part: p.clone(), up: unit_div_or_x(&up_of(p)?) });
         }
-        let mut w = Walks { floors, frame: *frame, fixed: vec![], laid: vec![], spots: vec![], corners };
+        let mut w = Walks { floors, frame: *frame, fixed: vec![], laid: vec![], spots: vec![], corners, holes: vec![] };
         for p in live_of(d, &[PATH_WALK, PATH_LADDER]).into_iter().filter(|p| !not.contains(&p.id)) {
             let Some(ends) = path_segment_ends(p)? else { continue };
             let mut inside = vec![];
@@ -295,6 +302,10 @@ impl Walks {
         Ok(None)
     }
 
+    fn over_a_hole(&self, p: &Vec3) -> bool {
+        self.holes.iter().any(|h| h.is_under(p, NEAR_RIM_FT))
+    }
+
     fn holds(&self, d: &Arc<Design>, p: &Vec3) -> Result<bool, SohError> {
         Ok(self.floor_at(d, p)?.is_some())
     }
@@ -308,6 +319,9 @@ impl Walks {
         let floor = if game < distance(p, &hit.loc) - 0.01 { add_scaled(p, &f.up, -game) } else { hit.loc };
         let local = apply_point(&invert_affine(&self.frame)?, &add_scaled(&floor, &f.up, rise)).map(|x| (x * STEP).round() / STEP);
         let q = apply_point(&self.frame, &local);
+        if self.over_a_hole(&q) {
+            return Ok(None);
+        }
         Ok((is_inside_void(d, &f.part, &q, flight_state())? && !path_blocked(d, &q, &q, flight_state())? && !in_a_sheet(d, &q)).then_some(q))
     }
 
@@ -361,6 +375,13 @@ impl Walks {
             walls[k].dedup_by(|a, b| (*a - *b).abs() < 0.3);
             lines.push((at((b.min[k] + b.max[k]) / 2.0), way, 1));
             lines.extend(walls[k].windows(2).take(MOST_LINES).map(|w| (at((w[0] + w[1]) / 2.0), way, 1)));
+            // On both sides of an opening to space.
+            for h in self.holes.iter().take(MOST_LINES) {
+                let [lo, hi] = box2(&h.outline.iter().map(|q| flat(&apply_point(&h.at, &[q[0], q[1], 0.0]))).collect::<Vec<_>>());
+                for (i, off) in BESIDE_RIM_FT.iter().enumerate() {
+                    lines.extend([lo[k] - off, hi[k] + off].into_iter().filter(|x| *x > b.min[k] && *x < b.max[k]).map(|x| (at(x), way, 1 + i)));
+                }
+            }
         }
         let near: Vec<Vec3> = self.spots.iter().filter(|s| (0..2).all(|k| flat(s)[k] >= b.min[k] && flat(s)[k] <= b.max[k])).copied().collect();
         for s in spread(&near, MOST_LINES) {
@@ -585,7 +606,7 @@ impl OnFoot<'_> {
                 },
             };
             let hit = list_mesh(&f.part).and_then(|m| find_nearest_face(m, &p, &f.up.map(|x| -x)));
-            if hit.is_none_or(|h| distance(&h.loc, &p) > OVER_FLOOR_FT) {
+            if self.w.over_a_hole(&p) || hit.is_none_or(|h| distance(&h.loc, &p) > OVER_FLOOR_FT) {
                 return Ok(false);
             }
             if t * long > AT_THE_END_FT && (1.0 - t) * long > AT_THE_END_FT {
@@ -713,7 +734,7 @@ fn walks_of(d: &Arc<Design>, c: &Arc<Companion>, key: &Text) -> Result<Walks, So
             corners.push(apply_point(&r.frame, &apply_point(&p.frame, &[0.0, 0.0, PATH_HEIGHT_FT])));
         }
     }
-    Walks::of(d, &walked_ids(r), &r.frame, corners, &kept_paths(d, c)?)
+    Ok(Walks { holes: holes_in_floor(d, c, key)?, ..Walks::of(d, &walked_ids(r), &r.frame, corners, &kept_paths(d, c)?)? })
 }
 
 /// Joints that can't move: a door's on both sides, a ladder's ends, a lift's car where crew ride it, the ends of paths laid by hand.

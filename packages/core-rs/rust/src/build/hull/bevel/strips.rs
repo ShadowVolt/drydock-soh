@@ -40,6 +40,13 @@ pub fn register(_: &mut Makers) {}
 ///
 const FAN_MERGE_FT: f64 = 2.0 * SLIVER_ALTITUDE_FT;
 
+/// Where a notch's patch would hang back over a strip, the two strips share a point halfway between their own ends, but at most
+/// MOST_SHARED times as far from the corner as the nearer one. The strip whose own end is the farther gets narrower towards the
+/// corner there: that is told from TOLD_UNDER of the width down, and under LEAST_SHARED of it the corner is refused.
+const MOST_SHARED: f64 = 1.5;
+const TOLD_UNDER: f64 = 0.95;
+const LEAST_SHARED: f64 = 0.25;
+
 ///.
 /// const FAN_TILT_DEG = 5;
 ///
@@ -176,19 +183,25 @@ fn on_surface(plan: &Plan, r: usize, p: Vec3) -> Vec3 {
     add(&p, &scale(&reg.n, dot(&sub(a, &p), &n) / dot(&reg.n, &n)))
 }
 
-/// The bevel at one width and segment count; `trial` stops once every face is made (a hint's try needs no mesh). Where it leaves
+/// A bevel built: the mesh, and the narrowest its strips get, with the place, where that is less than the width asked for.
+pub struct Built {
+    pub mesh: HullMesh,
+    pub least: Option<(f64, Vec3)>,
+}
+
+/// The bevel at one width and segment count. Where it leaves
 /// a piece too thin and has a fan corner whose patch could instead be closed onto one point (build_once), it is built again that
 /// way; if that fails too, the first refusal stands. `way` is how flat faces are cut back; where that may leave
-/// thin triangles, the result, trial or not, is refused where one of those is at fault by the face it lies in (hull/thin.rs).
-pub fn build(plan: &Plan, width: f64, steps: usize, round: bool, what: &str, trial: bool, way: FlatCut) -> Result<Option<HullMesh>, Stop> {
+/// thin triangles, the result is refused where one of those is at fault by the face it lies in (hull/thin.rs).
+pub fn build(plan: &Plan, width: f64, steps: usize, round: bool, what: &str, way: FlatCut) -> Result<Built, Stop> {
     let mut state = FanState::default();
     // A try that leaves a strip or patch triangle turned over at fan corners is made again without the patch shape used at each,
     // so the next shape, the merge or the refusal takes over there. Each round rules out a shape at a corner, so there are at
     // most three for a corner, and as a rule every corner that folds is found in one.
     let attempt = |state: &mut FanState, merge: bool| loop {
-        let e = match Once::new(plan, width, steps, round, way, what).run(trial, merge, state) {
+        let e = match Once::new(plan, width, steps, round, way, what).run(merge, state) {
             Err(e) => as_thin(e)?,
-            made => return made,
+            Ok(mesh) => return Ok(Built { mesh, least: state.least }),
         };
         let mut fresh = false;
         for &(v, kind) in &e.folds {
@@ -400,6 +413,7 @@ impl<'a> Once<'a> {
     /// The end sections at every joint.
     fn join(&mut self, merge_fans: bool, state: &mut FanState) -> Result<(), Stop> {
         let (plan, s, width) = (self.plan, self.steps, self.width);
+        state.least = None;
         for j in plan.joints.values() {
             let v = j.v;
             let x = *plan.pos(v);
@@ -553,14 +567,14 @@ impl<'a> Once<'a> {
             // points, by at most half the gap). Elsewhere it is refused. The sections grow in proportion to the width, so no other
             // width would do.
             let Some(nt) = &j.notch else {
-                let said = SohError::new(format!("{}: the two bevelled edges at {} can't turn the corner there, as the faces between them don't meet both strips at the same points", self.what, at(&x)));
+                let said = SohError::new(format!("{}: the two beveled edges at {} can't turn the corner there, as the faces between them don't meet both strips at the same points", self.what, at(&x)));
                 return Err(Caught::Corner { said, v }.into());
             };
             let top = self.meet(v, nt.top, e, f);
             let pe = add(&x, &scale(&nt.dir[0], width * nt.ke));
             let pf = add(&x, &scale(&nt.dir[0], width * nt.kf));
             // A notch only before the plain edge's next corner; the shared point may lie past corners on its straight run.
-            let m = mid(&pe, &pf);
+            let mut m = mid(&pe, &pf);
             if !(distance(&m, &x) <= nt.reach[0] - MIN_EDGE_FT) {
                 return Err(too_wide(if nt.ke > nt.kf { ei } else { fi }, None));
             }
@@ -572,8 +586,22 @@ impl<'a> Once<'a> {
                     Err(err) => {
                         // A patch turned over is no sliver: the strips share a point only where their ends are close enough that
                         // it moves each under 3 mm (as at a fan corner), else it is refused, for fewer segments or another width.
+                        // One that hangs back over a strip does so at every width, as where the plain edge meets the bevelled ones
+                        // at a slant: there the strips share a point too, but not where they would end far apart.
                         let t = as_thin(err)?;
-                        if t.fold && !(distance(&pe, &pf) < FAN_MERGE_FT) {
+                        let (near, far) = (js_min(nt.ke, nt.kf), js_max(nt.ke, nt.kf));
+                        if t.turned == Some(Turned::Under) {
+                            let to = js_min((near + far) / 2.0, MOST_SHARED * near);
+                            let share = to / far;
+                            if !(share >= LEAST_SHARED) {
+                                let said = SohError::new(format!("{}: the two bevelled edges at {} can't turn the corner there, as the plain edge between their faces leaves it at too sharp a slant", self.what, at(&x)));
+                                return Err(Caught::Corner { said, v }.into());
+                            }
+                            m = add(&x, &scale(&nt.dir[0], width * to));
+                            if share < TOLD_UNDER && state.least.is_none_or(|l| width * share < l.0) {
+                                state.least = Some((width * share, x));
+                            }
+                        } else if t.fold && !(distance(&pe, &pf) < FAN_MERGE_FT) {
                             return Err(Caught::Thin(t).into());
                         }
                     }
@@ -1146,8 +1174,8 @@ impl<'a> Once<'a> {
         Err(SohError::arg("bevel: a patch kept growing").into())
     }
 
-    /// build's one try. `trial` gives no mesh.
-    fn run(&mut self, trial: bool, merge_fans: bool, state: &mut FanState) -> Result<Option<HullMesh>, Stop> {
+    /// build's one try.
+    fn run(&mut self, merge_fans: bool, state: &mut FanState) -> Result<HullMesh, Stop> {
         let plan = self.plan;
         let m = &*plan.m;
         for e in &plan.edges {
@@ -1250,23 +1278,21 @@ impl<'a> Once<'a> {
         }
         folds.refuse()?;
         if !self.way.thin_too() && !self.outlined.get() {
-            return self.assemble(&faces, &removed, trial);
+            return self.assemble(&faces, &removed);
         }
-        let made = self.assemble(&faces, &removed, false)?;
-        if let Some(m) = &made {
-            let flat = FlatFaces::new(m);
-            if let Some(i) = (0..m.tris.len() as u32).find(|i| m.tris[*i as usize].face == NEW_FACE && flat.fault(*i).is_some()) {
-                return Err(thin_cut(center(&m.tris[i as usize].v.map(|v| m.pos[v as usize]))));
-            }
+        let m = self.assemble(&faces, &removed)?;
+        let flat = FlatFaces::new(&m);
+        if let Some(i) = (0..m.tris.len() as u32).find(|i| m.tris[*i as usize].face == NEW_FACE && flat.fault(*i).is_some()) {
+            return Err(thin_cut(center(&m.tris[i as usize].v.map(|v| m.pos[v as usize]))));
         }
-        Ok(made.filter(|_| !trial))
+        Ok(m)
     }
 
     /// The faces and the kept triangles as a mesh. Points are moved here where a fan corner's strips end on one point: a triangle
     /// the move would leave a sliver, collapsed, turned over or tilted more than FAN_TILT_DEG is refused as too thin there. A
     /// moved corner's normal turns as its triangle's does, so it is lit by the triangle it is now in. Faces moved are kept as
     /// triangles (a quad may no longer be flat).
-    fn assemble(&self, faces: &[Arc<Mesh>], removed: &[bool], trial: bool) -> Result<Option<HullMesh>, Stop> {
+    fn assemble(&self, faces: &[Arc<Mesh>], removed: &[bool]) -> Result<HullMesh, Stop> {
         let plan = self.plan;
         let m = &*plan.m;
         let shift: HashMap<PosKey, Vec3> = self.moves.iter().map(|[p, m]| (pos_key(&self.pts[*p]), self.pts[*m])).collect();
@@ -1292,9 +1318,6 @@ impl<'a> Once<'a> {
                     bent.insert((fi, t), [0, 1, 2].map(|k: usize| to[k].map(|_| turned(n[k], &n0, &n1))));
                 }
             }
-        }
-        if trial {
-            return Ok(None);
         }
         let mut pos = m.pos.clone();
         let mut ids: HashMap<PosKey, u32> = HashMap::new();
@@ -1335,6 +1358,6 @@ impl<'a> Once<'a> {
                 }
             }
         }
-        Ok(Some(HullMesh { pos, tris }))
+        Ok(HullMesh { pos, tris })
     }
 }

@@ -507,6 +507,7 @@ mod tests {
     use crate::companion::Axis;
     use crate::format::errors::SohError;
     use crate::mesh::MeshBuilder;
+    use crate::model::testing::numbers;
 
     fn made(m: Result<Arc<Mesh>, SohError>) -> Arc<Mesh> {
         m.unwrap_or_else(|e| panic!("{}", e.message))
@@ -533,11 +534,6 @@ mod tests {
 
     fn told(part: &Arc<Mesh>, cutter: &Arc<Mesh>) -> String {
         cut_told(part, cutter, &cut(part, cutter)).unwrap_or_default()
-    }
-
-    /// The numbers in a sentence.
-    fn numbers(text: &str) -> Vec<f64> {
-        text.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).filter_map(|x| x.trim_end_matches('.').parse().ok()).collect()
     }
 
     #[test]

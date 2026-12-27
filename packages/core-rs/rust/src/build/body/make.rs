@@ -20,6 +20,7 @@ use super::net::{mirrored, placed, unplaced, Net, OnLine, Picked};
 use super::patch::{AreaKind, Surfaces};
 use super::skin::{skin, Skin};
 use super::print::{print, same as same_print};
+pub(crate) use super::print::{form_print, has_form_print};
 use super::went::{filled, still_known, Changed, Moves, Older, Piece, Ways, Went};
 use crate::build::fresh_look::{all_plain, on_hull_material};
 use crate::build::hull::bodies::stood_on;
@@ -30,14 +31,14 @@ use crate::build::hull::forms::{left_out, like, tris, FormState};
 use crate::build::hull::frames::point_text;
 use crate::build::hull::kernel::to_mesh;
 use crate::build::hull::select::{resolve_faces, EdgeRef, FaceSelector};
-use crate::build::hull::steps::{play_on, Owner};
+use crate::build::hull::steps::{not_made, play_on, waits_over, Owner};
 use crate::build::hull::symmetry::{checked, SymmetrySpec};
 use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
 use crate::build::tiles_kept::tiled_faces;
 use crate::companion::body::{BodyDrawing, BodyLine, BodyPrimitive, BodyStep, PrimitiveKind, Print};
 use crate::companion::drawings::{drawing_of, with_drawing, with_stands_on, write_drawing, Drawing, StandsOn};
 use crate::companion::surface_sheets::{move_sheets, SheetMove};
-use crate::companion::types::LiveSymmetry;
+use crate::companion::types::{Extra, LiveSymmetry};
 use crate::companion::{Axis, Companion, CompanionKey, Space, Text};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
@@ -278,7 +279,7 @@ impl Op for SetPrimitive {
                 Owner { frame: &tool_shape.old_frame, half: false, skin: &tool_shape.was_skin },
                 Owner { frame: &tool_shape.new_frame, half: false, skin: &tool_shape.now_skin },
             ];
-            let played = play_on(State::new(design, s.companion().clone()), part, whole, &[], &tool_shape.steps, owners, true)?;
+            let played = play_on(State::new(design, s.companion().clone()), part, whole, &[], &tool_shape.steps, owners)?;
             let told = left_out(told, part, played.notes);
             Ok((Made::new(played.state.design().clone(), told).moving(vec![HullMotion::Reseat { part, points: None }]), (played.steps, played.fits)))
         };
@@ -747,7 +748,7 @@ fn by_the_rules(d: &Arc<Design>, c: &Arc<Companion>, part: PartId, b: &BodyDrawi
         }
         let (design, _) = replace_geometry(d, part, &own, &ReplaceGeometryOpts::default())?;
         let owner = Owner { frame: &b.frame, half: false, skin: &own };
-        let played = play_on(State::new(design, c.clone()), part, &whole, &[], &b.steps, [owner, owner], true)?;
+        let played = play_on(State::new(design, c.clone()), part, &whole, &[], &b.steps, [owner, owner])?;
         let now = played.state.design().parts.held(part).and_then(|p| part_faces(p)).cloned().unwrap_or(own);
         // One that was left out isn't in the list, and the faces have what it made.
         let same = played.steps.len() == b.steps.len() && one_surface(&now, &whole);
@@ -763,6 +764,12 @@ fn keep_state(d: &Arc<Design>, c: &Arc<Companion>, part: PartId, fits: Vec<bool>
     if let Some((m, b)) = of() {
         let _ = STATES.get_or(m, print_of(&b), || Ok((FormState::Drawn, fits.into())));
     }
+}
+
+/// How far each of some places is off some faces. For forms.rs, which tells by it what was shaped by hand.
+pub(crate) fn off_faces(places: &[Vec3], faces: &Mesh) -> Vec<f64> {
+    let on = Lies::on(faces);
+    places.iter().map(|p| on.near(p, None, f64::INFINITY).map_or(0.0, |x| x.off)).collect()
 }
 
 /// Whether a line of a drawn part bends: such a body, and every form, stands on another part only when it was set to. The answer goes with the drawing, whose frame says
@@ -933,13 +940,7 @@ pub fn remade<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed
     if let Some(NetHome::Room(room)) = net_home(before, part) {
         return remade_room(before, &room, old, x);
     }
-    let stored = drawing_of(before.companion(), part).and_then(|x| x.body());
-    // Ids that were given on the way and not used say nothing.
-    if stored.as_ref() == Some(old) && x.to.steps == old.steps && (BodyDrawing { next: old.next, ..x.to.clone() }) == *old {
-        let named = names(part, x.notes);
-        return Ok(Made::new(before.design().clone(), ChangeEvent::nothing().with_notes(named)));
-    }
-    again(before, part, old, x, false, None)
+    remade_part(before, part, old, x, None)
 }
 
 /// `remade`, where Claude is told again what the cut of step `step` does.
@@ -947,7 +948,17 @@ pub fn remade_telling<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x:
     if matches!(net_home(before, part), Some(NetHome::Room(_))) {
         return remade(before, part, old, x);
     }
-    again(before, part, old, x, false, Some(step))
+    remade_part(before, part, old, x, Some(step))
+}
+
+fn remade_part<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, tell: Option<u32>) -> Result<Made<'a>, SohError> {
+    let stored = drawing_of(before.companion(), part).and_then(|x| x.body());
+    // Ids that were given on the way and not used say nothing.
+    if stored.as_ref() == Some(old) && x.to.steps == old.steps && (BodyDrawing { next: old.next, ..x.to.clone() }) == *old {
+        let named = names(part, x.notes);
+        return Ok(Made::new(before.design().clone(), ChangeEvent::nothing().with_notes(named)));
+    }
+    again(before, part, old, x, false, tell)
 }
 
 /// Notes of a tool with the part they are of.
@@ -962,7 +973,11 @@ fn bare(e: SohError) -> SohError {
 
 /// `by_hand`: the part isn't as its net has it, which is lost.
 fn again<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, by_hand: bool, tell: Option<u32>) -> Result<Made<'a>, SohError> {
-    let Changed { to, went, notes } = x;
+    let Changed { mut to, went, notes } = x;
+    if let Some(now) = state_of(before.design(), before.companion(), part, old).filter(|x| x.state == FormState::Drawn && old.steps.iter().any(|s| not_made(&s.extra).is_some())) {
+        let all: Vec<Extra> = old.steps.iter().map(|s| s.extra.clone()).collect();
+        waits_over(&all, &now.fits, to.steps.iter_mut().map(|s| &mut s.extra));
+    }
     let mut notes = names(part, notes);
     let Some(with_holes) = before.design().parts.held(part).and_then(|p| part_faces(p)).cloned() else { return Err(SohError::new(format!("part {part} has no faces"))) };
     let (here, there) = (placed(old)?, placed(&to)?);
@@ -1016,7 +1031,7 @@ fn again<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, by_
         // The steps go with the skin under them.
         let drawn = if same { vec![] } else { Moves::new(&ways, &was, &lies, &kept, vec![]).of(&[&was.faces]) };
         let owners = [Owner { frame: &old.frame, half: false, skin: &was.faces }, Owner { frame: &to.frame, half: false, skin: &now.faces }];
-        let played = play_on(State::new(design, s.companion().clone()), part, whole, &drawn, &to.steps, owners, true)?;
+        let played = play_on(State::new(design, s.companion().clone()), part, whole, &drawn, &to.steps, owners)?;
         let mesh_of = |d: &Design| d.parts.held(part).and_then(|p| part_faces(p)).cloned();
         let Some(cut) = mesh_of(played.state.design()) else { return Err(SohError::new(format!("part {part} has no faces"))) };
         let cuts = Cuts::between(old, &to, &played, reach)?;
@@ -1031,6 +1046,7 @@ fn again<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, by_
         let own = if points.is_empty() { HullMotion::Reseat { part, points: None } } else { HullMotion::Moved { part, points } };
         let steps = cuts.kept_looks(played.steps, &played.fits, whole)?;
         let mut told = left_out(told.with_notes(notes.clone()), part, played.notes);
+        told.notes.extend(played.unpainted);
         told.told.extend(played.told.into_iter().filter(|(k, _)| to.steps.get(*k).map(|s| s.id) == tell && tell.is_some()).map(|t| t.1));
         // Lines that the skin bends under. The rest of what lies on it goes along by the motion.
         let (lines, sheets) = if same { (vec![], vec![]) } else { lines_draped(d, s.companion(), part, &Moves::new(&ways, &was, &lies, &kept, vec![]).of_older(older.as_ref()), &now) };

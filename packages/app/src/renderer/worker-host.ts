@@ -106,7 +106,7 @@ export interface DocumentHost {
    * Says what main wrote for a save: every state of the undo history takes the names and hashes the files have, with no
    * step, and `saved` moves along where it names one of them. Refused, no state has any of it.
    */
-  saveDone(written: SaveWritten): Promise<void>;
+  saveDone(written: SaveWritten, path?: string, left?: boolean): Promise<void>;
   /** Ends save `save` with nothing written, or after a saveDone that was refused. One that is over is no fault. */
   saveDrop(save: number): void;
   /**
@@ -779,7 +779,7 @@ class Link {
 /** The page's copy of one opened document, and the host the page uses on it. */
 class Shown implements DocumentHost {
   mark: string;
-  saved: string | null;
+  private savedMark: string | null = null;
   /** The layers' pixels as their files on disk hold them, by file: the same objects while they are unchanged. */
   private onDisk = new Map<string, api.Raster>();
   /** Whether a step has changed the companion since the open. */
@@ -856,6 +856,15 @@ class Shown implements DocumentHost {
         if (e.ms >= 250) console.info(`check: ${Math.round(e.ms)} ms, ${e.parts} parts`);
       }),
     );
+  }
+
+  get saved(): string | null {
+    return this.savedMark;
+  }
+  set saved(mark: string | null) {
+    // The worker counts for Claude by itself, but only the page knows of this.
+    if (mark === null && this.savedMark !== null && !this.retired && !this.link.dead) this.link.port.postMessage({ type: 'unsaved' } satisfies DocRequest);
+    this.savedMark = mark;
   }
 
   get design(): api.Design {
@@ -991,9 +1000,9 @@ class Shown implements DocumentHost {
     if (!('begun' in a)) throw new Error(TEXT.save.workerStopped);
     return a.begun;
   }
-  async saveDone(written: SaveWritten): Promise<void> {
+  async saveDone(written: SaveWritten, path?: string, left?: boolean): Promise<void> {
     this.live();
-    await this.link.saveAsk((id) => ({ type: 'saveDone', id, written }));
+    await this.link.saveAsk((id) => ({ type: 'saveDone', id, written, ...(path === undefined ? {} : { path }), ...(left ? { left } : {}) }));
   }
   saveDrop(save: number): void {
     if (!this.retired && !this.link.dead) this.link.port.postMessage({ type: 'saveDrop', id: 0, save } satisfies DocRequest);

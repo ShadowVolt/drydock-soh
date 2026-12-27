@@ -271,7 +271,7 @@ describe('the Interior tab', () => {
     expect(a.complaints.join('\n')).toBe('');
   }, 120_000);
 
-  it('sizes typed one on the other both hold, a refused door size goes back, and a set-up left behind is told of', async () => {
+  it('sizes typed one on the other both hold, a refused door size goes back, and a gravity choice holds when another room is picked', async () => {
     const file = join(folder(), 'Sizes.SoH');
     const doc = new api.DesignDocument(api.newDesign('spacecraft', 'Sizes') as never);
     for (const [name, x] of [['Bridge', 0], ['Mess', 20.5]] as const) {
@@ -318,9 +318,10 @@ describe('the Interior tab', () => {
     const key = (await a.now())!.rooms[0]!;
     expect((await a.ask<'room'>({ kind: 'room', room: key })).found.size[1]).toBeCloseTo(8 * FT, 2);
 
+    // A choice of Down is one step at once: another room picked straight after leaves nothing behind.
     await (await a.card('down')).getByText(TEXT.interior.card.down.none, { exact: true }).first().click();
     await a.pick('Bridge');
-    expect(await a.status()).toBe(TEXT.interior.gravity.left);
+    await expect.poll(async () => (await a.record(key)).gravity[0]?.mode, { timeout: 10_000 }).toBe('none');
     expect(a.complaints.join('\n')).toBe('');
   }, 120_000);
 
@@ -409,6 +410,52 @@ describe('the Interior tab', () => {
     await a.win.mouse.move(700, 300);
     await a.key('Control+z');
     await expect.poll(async () => (await link()).planned, { timeout: 15_000 }).toBe(true);
+    expect(a.complaints.join('\n')).toBe('');
+  }, 240_000);
+
+  it('a platform of each kind in the middle of a room made from a hull part, while Show Game Parts is off', async () => {
+    const doc = new api.DesignDocument(api.newDesign('spacecraft', 'Hold') as never);
+    doc.apply(api.commandOf(api.addPartOfType('Hull', { faces: api.box([-40, -40, 0], [40, 40, 40]) })));
+    doc.apply(api.commandOf(api.makeRoom({ inside: doc.design.parts[0]!.id }, { name: 'Hold', gravity: [{ mode: 'none', down: { kind: 'flat', dir: [0, 0, -1] }, middle: 'weightless', pieces: null }] })));
+    const file = join(folder(), 'Hold.SoH');
+    writeFileSync(file, api.saveDesign(doc.design as api.Design));
+    writeFileSync(file.replace(/\.SoH$/, '.drydock.json'), api.writeCompanion(doc.companion));
+    const a = (app = await InteriorApp.start(file));
+    await expect.poll(a.names, { timeout: 20_000 }).toEqual(['Hold']);
+    expect(await a.win.evaluate(async () => (await window.drydock.settings()).gameParts)).toBe(false);
+    await a.look([0, 0, 20], [0.2, -0.5, 1], 110);
+
+    /** The record of the platform that `run` makes: it stands in the room, halfway up. */
+    const made = async (run: () => Promise<unknown>): Promise<api.RoomRecord> => {
+      const [key, ...more] = await a.making('a platform', run);
+      expect(more).toEqual([]);
+      const r = await a.record(key!);
+      expect(r.extra?.platform, await a.status()).toBeDefined();
+      expect(r.frame[11]).toBeCloseTo(20, 0);
+      await a.nothing();
+      return r;
+    };
+    await a.tool('interior.platformBox');
+    await a.hover([-25, -25, 20]);
+    await a.shot('platform-1-before');
+    // The key for the part behind goes on to the hull part round the room, and back.
+    expect(await a.line()).toMatch(/^Hold\./);
+    await a.key('t');
+    await expect.poll(a.line.bind(a), { timeout: 5_000 }).not.toMatch(/^Hold\./);
+    await a.key('t');
+    await expect.poll(a.line.bind(a), { timeout: 5_000 }).toMatch(/^Hold\./);
+    await made(() => a.drag([-25, -25, 20], [-8, -8, 20]));
+    await a.tool('interior.platformCorners');
+    for (const p of [[8, -25, 20], [25, -25, 20], [25, -8, 20]] as const) await a.click(p);
+    await a.key('Enter');
+    await made(() => a.key('Enter'));
+    await a.shot('platform-2-two');
+    await a.key('Control+z');
+    await a.key('Control+z');
+    await a.settled();
+    await a.tool('interior.wholeFloor');
+    await made(() => a.click([0, 0, 20]));
+    await a.shot('platform-3-whole');
     expect(a.complaints.join('\n')).toBe('');
   }, 240_000);
 

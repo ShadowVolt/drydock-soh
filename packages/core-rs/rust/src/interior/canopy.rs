@@ -15,8 +15,9 @@ use super::surfaces::{cut_flat, Flat, Surfaces};
 use super::winding::Winding;
 use super::work::Work;
 use crate::build::body::lies::one_surface;
-use crate::build::hull::boolean::{boolean_joined, BooleanMode, BooleanOptions, BooleanOptionsNewFaces, BooleanResult};
+use crate::build::hull::boolean::{boolean_joined, boolean_under, BooleanMode, BooleanOptions, BooleanOptionsNewFaces, BooleanResult};
 use crate::build::hull::kernel::{corner_of, signed_volume, TriGrid};
+use crate::build::hull::lying::Diagonals;
 use crate::build::hull::regions::field_corner;
 use crate::build::hull::rings::form_mesh;
 use crate::build::hull::slice::json_text;
@@ -870,7 +871,8 @@ pub(super) fn apply_canopies_to_hull(
         if !meets(base_box, &sb) {
             continue;
         }
-        match boolean_joined(&closed_cur, &solid, BooleanMode::Difference, &opts) {
+        let diagonals = Diagonals::under_things(w.design(), w.companion(), &[part], &[rec.window]);
+        match boolean_under(&closed_cur, &solid, BooleanMode::Difference, &opts, true, &diagonals) {
             Ok(res) if res.first_cut_face.is_some() => {
                 let next_closed = res.faces.clone();
                 let prev = std::mem::replace(&mut closed_cur, next_closed.clone());
@@ -2005,6 +2007,7 @@ mod tests {
             ends: FormEnds::Both,
             holes: vec![],
             steps: vec![],
+            print: Default::default(),
             extra: None,
             sections: vec![
                 FormSection {

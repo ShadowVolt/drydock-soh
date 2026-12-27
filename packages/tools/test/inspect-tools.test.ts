@@ -270,6 +270,16 @@ describe('get_design_summary', () => {
     }, 60_000);
   }
 
+  it('names the file and the project folder first', async () => {
+    const s = await hold();
+    expect((await call(s, 'get_design_summary')).text.split('\n').slice(0, 2)).toEqual([expect.stringMatching(/^File: none yet(, unsaved changes)?$/), 'Project folder: none']);
+    s.path = join(resources, 'Ship.SoH');
+    s.projectRoot = resources;
+    const lines = (await call(s, 'get_design_summary')).text.split('\n');
+    expect(lines[0]!.startsWith(`File: ${s.path}`)).toBe(true);
+    expect(lines[1]).toBe(`Project folder: ${resources}`);
+  });
+
   it('refuses when no design is open', async () => {
     expect(await refusal(call(new Session(rootedFiles('.')), 'get_design_summary'))).toMatch(/no design is open/);
   });

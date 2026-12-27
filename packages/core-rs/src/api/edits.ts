@@ -166,7 +166,8 @@ export function replaceGeometry(id: number, faces: readonly Face[], opts?: {
 /**
  * Edit smoothParts(ids, opts?): smooths the normals of parts `ids`, so round shapes read as round: corners shared by
  * neighbouring faces whose facings differ by `opts.creaseDeg` (40 degrees by default) or less get one averaged normal,
- * and sharper edges stay sharp. Every face of each part changes, or for a door, landing gear, lift or turret the faces
+ * and sharper edges stay sharp. With `opts.keepFlat`, where a flat field much larger than what it bends into shares a
+ * corner with the bend, the light there is the field's own, and the bend takes up the turn. Every face of each part changes, or for a door, landing gear, lift or turret the faces
  * of state `opts.state` (its current state by default). Each part is smoothed on its own; a single-quad part (a
  * screen, station or console) is flattened, as the game's Smooth does. Only normals change. Refused, naming the part,
  * for an id the design doesn't have, a part with no faces, a void or barrier (the game doesn't smooth those), or a
@@ -174,6 +175,7 @@ export function replaceGeometry(id: number, faces: readonly Face[], opts?: {
  */
 export function smoothParts(ids: readonly number[], opts?: {
     readonly creaseDeg?: number;
+    readonly keepFlat?: boolean;
     readonly state?: number;
 }): Edit {
   return edit('smoothParts', ids, opts);
@@ -1071,7 +1073,7 @@ export function subdivideParts(ids: readonly number[], opts?: SubdivideOptions):
 /**
  * Edit bevelEdges(id, edges, { width, segments?, profile? }): bevels the edges of Hull or Mesh part `id` that `edges`
  * picks ({ edges: [...] } by name, or { sharperThanDeg, within? } by angle), as bevelFaces does, in one undo step. Each
- * face beside a bevelled edge is cut back `width` feet in its own plane, so it stays flat, and a strip joins the cut
+ * face beside a beveled edge is cut back `width` feet in its own plane, so it stays flat, and a strip joins the cut
  * lines: round (the default, in `segments` steps, by default enough that each turns at most 20 degrees; lit smooth into
  * its faces) or a chamfer (one flat band). Edges meeting end to end run on as one strip, turning at a mitre; where three
  * meet at a corner of three faces a corner patch closes them; where two meet beside a plain edge, a small patch fills
@@ -1081,16 +1083,24 @@ export function subdivideParts(ids: readonly number[], opts?: SubdivideOptions):
  * with what it adds and the room there is, and what fits, each found by building: fewer segments, the triangles to take
  * off the rest of the design, or, of more than one named edge, how many of the first named (one that could add more than
  * four times that is refused before it is built, with the same edge count and the segments it counted with). The note
- * gives the edges bevelled, the profile,
- * width and segments, and the triangles added. Refused, changing nothing and naming the place, at an edge on an open
- * rim or on faces bent less than 1 degree, at a corner of four or more bevelled edges or three and a plain one (with
+ * gives the edges beveled, the profile,
+ * width and segments, and the triangles added.
+ *
+ * Where that way is refused, it goes without the odd edge at each inner corner, and then over the surface, walking back
+ * from the edge on both sides as a fillet does, so that an edge beside a cut or a union can be rounded. An edge at an
+ * inner corner, with no room, or too short stays crisp, and a round that ends partway narrows to a point over about twice
+ * its width. The note says which way the bevel was made, how narrow the strip gets and where, if that is less than the width
+ * asked for, a width that fits all the way where one is known, and each edge left crisp. The call is refused only when nothing
+ * at all can be rounded. A way that would leave the surface folded counts as refused, and the next one is tried.
+ *
+ * A way is refused, changing nothing and naming the place, at an edge on an open
+ * rim or on faces bent less than 1 degree, at a corner of four or more beveled edges or three and a plain one (with
  * an edge to leave out where the rest then builds), at an end where the faces past it leave no room for that flat face (10
  * degrees) or a face beside the edge turns inwards, at an edge of three faces or more on or beside the faces it changes
  * (elsewhere on the part they don't matter), at a width that would pass a face's far end or leave a piece under
  * 3 mm or a strip turned over (with a width or segment count that builds, found by building it), at a selector that
- * picks no edge, at a part that isn't a Hull or Mesh part, and past Drydock's safety limit on triangles. Known
- * limits: on lofts whose columns curve, a rim bevel can't run past the first section where the sections near the rim
- * are closer together than the width (refused with a width that builds).
+ * picks no edge, at a part that isn't a Hull or Mesh part, and past Drydock's safety limit on triangles. A run of edges
+ * shorter than about four widths is too short; where less than a quarter of a run has room, it stays crisp as a whole.
  */
 export function bevelEdges(id: number, edges: EdgeSelector, opts: BevelOptions): Edit {
   return edit('bevelEdges', id, edges, opts);

@@ -9,17 +9,19 @@
 //! What a link needs to remember beside its record (where it cut a wall, what rides with it) is in keep.rs.
 
 use super::entrances::DownBy;
-use super::extent::refuse;
+use super::extent::{is_filled, refuse};
 use super::given::{Outline, RoomRef};
-use super::cuts::{close, hole_is_there, open};
+use super::cuts::{close, closes_as_cut, hole_is_there, open};
 use super::keep::{made_of, with_made, CutMade, Held, LinkMade};
 use super::leaf::{held_at, make_leaf, record_door, ride, LeafSpec};
 use super::make::{fresh_look, remake, Remake};
 use super::surfaces::{grid_of, Grid};
-use super::open_ends::{door_in, follow_open, is_open, mark_open, with_open};
+use super::open_ends::{door_in, follow_open, is_open, mark_open, stopped_between, walled_by, with_open};
 use super::outer::{glass_in_skin, has_skin, keeps_to_hull, outline_at, room_in_the_way, shaft, way_out, with_keeping, with_outer, WayOut};
 use super::openings::{at_z, facets, plain_part, size_of, skin_of, solid_between, straight_corners, wall_under, walls_between, Opening, WallAt};
-use super::passage::{group_name, hull_skin, passage, place_of, Beyond, Passage, PassageSpec, Place, HATCH};
+use super::passage::{group_name, hull_skin, passage, place_of, walked_reach, Amiss, Beyond, Passage, PassageSpec, Place, HATCH};
+use super::platforms::host_of;
+use super::rim::{hold_like, is_shut_to_people, is_to_space, rim_note, rim_part, with_hold};
 use crate::build::path_frames::col;
 use super::theirs::{ends_at_door, is_theirs, is_users, their_gap};
 use super::work::Work;
@@ -112,6 +114,8 @@ bag! {
             door: LinkDoor = "door", crew: bool = "crew",
             /// To the outside: the opening's outline at the hull, in the plane of `outline`, which it is when left out (outer.rs).
             outer: Outline = "outer",
+            /// An opening to the outside: whether a barrier keeps people from stepping off its rim (rim.rs). Left out: no.
+            hold: bool = "hold",
         }
     }
 }
@@ -119,7 +123,7 @@ bag! {
 bag! {
     #[derive(Default)]
     pub struct LinkPatch {
-        may { at: Mat4 = "at", outline: Outline = "outline", door: LinkDoor = "door", crew: bool = "crew", outer: Outline = "outer" }
+        may { at: Mat4 = "at", outline: Outline = "outline", door: LinkDoor = "door", crew: bool = "crew", outer: Outline = "outer", hold: bool = "hold" }
     }
 }
 
@@ -202,15 +206,31 @@ pub(super) fn room_name(w: &Work, key: &Text) -> String {
     w.room(key).map_or_else(|_| key.to_string(), |r| r.name.to_string())
 }
 
+/// The rooms whose parts depend on a link: those it is on, and for a flight those round the platforms it is on, which it is cut out of (steps.rs `flight_hole`).
+pub(super) fn rooms_cut_by(w: &Work, l: &RoomLink) -> Vec<Text> {
+    let mut out = rooms_of(l);
+    if matches!(l.kind, RoomLinkKind::Ladder | RoomLinkKind::Stairs | RoomLinkKind::Slope) {
+        let e = w.rooms();
+        for host in rooms_of(l).iter().filter_map(|r| host_of(&e, r)) {
+            if !out.contains(&host) {
+                out.push(host);
+            }
+        }
+    }
+    out
+}
+
 /// Has a link's rooms and its own parts made again.
 pub(super) fn remake_with_rooms(w: &mut Work, key: &Text) -> Result<(), SohError> {
-    let rooms = rooms_of(&*w.link(key)?).into_iter().filter(|r| w.room(r).is_ok()).collect();
+    let rooms = rooms_cut_by(w, &*w.link(key)?).into_iter().filter(|r| w.room(r).is_ok()).collect();
     remake(w, &Remake { rooms, links: vec![key.clone()], ..Remake::default() })
 }
 
 fn make_options(v: &Value) -> Result<MakeDoorOptions, SohError> {
     MakeDoorOptions::from_value(v, "can't make the door")
 }
+
+const NOT_HELD: &str = "only an opening to the outside has a rim to hold: a door and a window hold people themselves, and between rooms people walk through";
 
 /// What an outline has to be: three corners or more round some area.
 pub(super) fn check_outline(o: &Outline) -> Result<(), SohError> {
@@ -273,8 +293,9 @@ pub(super) fn shape_door(w: &mut Work, key: &Text, opts: &MakeDoorOptions) -> Re
     let floor = passage(w.design(), &spec_of(&j, &l, None, &made)?)?.floor;
     let bits = hangar.map_or(0, |vehicles| 0x02 | if vehicles { 0x04 } else { 0 });
     let voids = [0, 1].map(|i| if let Beyond::Walked(v) = &j.sides[i] { v.clone() } else { vec![] });
+    let place = super::outer::at_hull(&j.place);
     let spec = LeafSpec {
-        place: &j.place,
+        place: &place,
         walls: j.walls,
         at_far: hull,
         floor,
@@ -290,7 +311,7 @@ pub(super) fn shape_door(w: &mut Work, key: &Text, opts: &MakeDoorOptions) -> Re
     };
     let id = make_leaf(w, l.part.filter(|id| w.design().parts.held(*id).is_some()), &spec)?;
     let held = held_at(w, id, &j.at, None, true);
-    w.set_link(key, RoomLink { part: Some(id), ..(*w.link(key)?).clone() });
+    w.set_link(key, super::outer::with_fresh_leaf(RoomLink { part: Some(id), ..(*w.link(key)?).clone() }));
     change_made(w, key, |m| {
         m.held.retain(|h| h.stop.is_some());
         m.held.extend(held);
@@ -341,12 +362,21 @@ pub(super) fn joint_notes(w: &mut Work, key: &Text) -> Result<(), SohError> {
         w.note(format!("The two sides aren't joined there: {}. The place is kept as a gap; Join tries it again.", super::follow::gap_says(&w.rooms(), &l, g.why)));
         return Ok(());
     }
+    passage_notes(w, &l)?;
     let j = joint_of(w, &l)?;
-    if let Some(r) = if j.out.is_none() && matches!(j.sides[1], Beyond::Outside) && hull_skin(w.design(), &j.place)?.is_none() { room_in_the_way(w, &l, &j.at)? } else { None } {
-        w.note(format!("{} is between this and the hull, so the hull isn't cut: only the wall is open.", room_name(w, &r)));
+    let between = if j.out.is_none() && matches!(j.sides[1], Beyond::Outside) && hull_skin(w.design(), &j.place)?.is_none() { room_in_the_way(w, &l, &j.at)? } else { None };
+    if let Some(r) = &between {
+        w.note(format!("{} is between this and the hull, so the hull isn't cut: only the wall is open.", room_name(w, r)));
     }
     if matches!(l.kind, RoomLinkKind::Window) {
         return Ok(());
+    }
+    if is_to_space(&l) {
+        let held = rim_note(w.companion(), &l, &j).filter(|_| between.is_none());
+        w.notes(held);
+        if j.place.level {
+            return Ok(());
+        }
     }
     if j.place.level {
         let same = |x: &RoomLink| {
@@ -360,6 +390,23 @@ pub(super) fn joint_notes(w: &mut Work, key: &Text) -> Result<(), SohError> {
     } else if l.kind == RoomLinkKind::Opening && size_of(&l.outline)[1] < DOOR_MIN_HEIGHT_FT {
         w.note(format!("The opening is {} high, lower than the {} of the lowest door Drydock makes: people may get stuck in it.", long(size_of(&l.outline)[1]), long(DOOR_MIN_HEIGHT_FT)));
     }
+    Ok(())
+}
+
+/// Why people or crew can't go through a joint as it is, and whether there is a hull before it. Nothing of a window, of a door that came with its own way through, and of a room to look
+/// at alone. A room in the way of the hull is `joint_notes`' to name.
+fn passage_notes(w: &mut Work, l: &RoomLink) -> Result<(), SohError> {
+    if l.kind == RoomLinkKind::Window || is_theirs(l) {
+        return Ok(());
+    }
+    let j = joint_of(w, l)?;
+    if j.sides.iter().any(|s| matches!(s, Beyond::Walked(v) if v.is_empty())) {
+        return Ok(());
+    }
+    let between = room_in_the_way(w, l, &j.at)?.is_some();
+    let at = Opening { at: j.at, outline: l.outline.clone() }.middle();
+    let amiss = passage_of(w, l, &j)?.amiss;
+    w.notes(amiss.into_iter().filter(|x| !(between && *x == Amiss::NoHull)).map(|x| x.words(&at)));
     Ok(())
 }
 
@@ -403,7 +450,7 @@ pub(super) fn add_joint(w: &mut Work, s: &LinkSpec) -> Result<Text, SohError> {
 
 /// The same for the counterpart of a joint that is there, a twin's or a copy's: it keeps to the hull only if that one does.
 pub(super) fn add_joint_like(w: &mut Work, s: &LinkSpec, like: &RoomLink) -> Result<Text, SohError> {
-    joined(w, s, false, keeps_to_hull(like))
+    joined(w, &LinkSpec { hold: if s.kind == JointKind::Opening { hold_like(like) } else { None }, ..s.clone() }, false, keeps_to_hull(like))
 }
 
 /// The same for the whole end of a hallway: the outline is what of that end lies on the other room's wall, now and whenever they change.
@@ -434,6 +481,9 @@ fn joined(w: &mut Work, s: &LinkSpec, whole: bool, keeps: bool) -> Result<Text, 
     if s.outer.is_some() && !matches!(s.to, Side::Outside) {
         return refuse("only a connection to the outside has an outline at the hull");
     }
+    if s.hold.is_some() && !(s.kind == JointKind::Opening && matches!(s.to, Side::Outside)) {
+        return refuse(NOT_HELD);
+    }
     let (e, key) = with_new_link(&w.rooms(), joint_kind(s.kind), ends, &mut |l| {
         l.outline = s.outline.0.clone();
         l.crew = s.crew.unwrap_or(true);
@@ -442,15 +492,19 @@ fn joined(w: &mut Work, s: &LinkSpec, whole: bool, keeps: bool) -> Result<Text, 
         if keeps {
             *l = with_keeping(l.clone());
         }
+        *l = with_hold(l.clone(), s.hold);
     });
     w.set_rooms(e);
+    let mut gap = None;
     if whole {
         w.set_link(&key, with_open((*w.link(&key)?).clone(), true));
-        follow_open(w, &key)?;
+        gap = follow_open(w, &key)?;
     } else {
         mark_open(w, &key)?;
     }
-    let gap = joint_gap(w, &key)?;
+    if gap.is_none() {
+        gap = joint_gap(w, &key)?;
+    }
     w.set_link(&key, RoomLink { gap, ..(*w.link(&key)?).clone() });
     // The walls and walked spaces first: the door is as thick as what it stands in, and its switches need the floor.
     remake_with_rooms(w, &key)?;
@@ -507,6 +561,9 @@ impl SetRoomLink {
         if p.outer.is_some() && !l.ends.iter().any(|e| matches!(e, LinkEnd::Outside { .. })) {
             return refuse("only a connection to the outside has an outline at the hull");
         }
+        if p.hold.is_some() && !is_to_space(&l) {
+            return refuse(NOT_HELD);
+        }
         let moved = p.at.is_some() || outline.is_some() || p.outer.is_some();
         if let Some((at, was)) = p.at.as_ref().zip(place_in_ship(&w, key).ok()).filter(|_| is_theirs(&l)) {
             // Their door goes there with all it has.
@@ -542,6 +599,9 @@ impl SetRoomLink {
             }
             w.set_link(key, with_keeping(next));
             mark_open(&mut w, key)?;
+        }
+        if p.hold.is_some() {
+            w.set_link(key, with_hold((*w.link(key)?).clone(), p.hold));
         }
         if let Some(crew) = p.crew {
             w.set_link(key, RoomLink { crew, ..(*w.link(key)?).clone() });
@@ -651,7 +711,7 @@ pub(super) fn remove_link(w: &mut Work, key: &Text) -> Result<(), SohError> {
     if made.held.iter().any(|h| !h.shaped && w.design().parts.held(h.part).is_some()) {
         w.note("Its door stays in the ship, since Drydock didn't make it.");
     }
-    let rooms: Vec<Text> = rooms_of(&l).into_iter().filter(|r| w.room(r).is_ok()).collect();
+    let rooms: Vec<Text> = rooms_cut_by(w, &l).into_iter().filter(|r| w.room(r).is_ok()).collect();
     for id in mine {
         if w.design().parts.held(id).is_some() {
             w.delete(id)?;
@@ -691,6 +751,8 @@ pub(super) struct Joint {
     /// In the ship.
     pub at: Mat4,
     pub place: Place,
+    /// The up of the first room there.
+    pub up: Vec3,
     pub sides: [Beyond; 2],
     /// Where its two bare walls are along the axis: the far one's, then the first room's. Equal where they touch.
     pub walls: Vec2,
@@ -741,20 +803,25 @@ pub(super) fn joint_of(w: &Work, l: &RoomLink) -> Result<Joint, SohError> {
     let mut first: Option<Arc<RoomRecord>> = None;
     let mut sides = [Beyond::Outside, Beyond::Outside];
     let mut rims: [Option<Vec<Vec3>>; 2] = [None, None];
+    let mut reach = [0.0; 2];
     let (mut attr, mut grid) = (None, None);
     for (i, x) in l.ends.iter().take(2).enumerate() {
         let LinkEnd::Room { room, .. } = x else { continue };
         let Some(r) = e.rooms.get(room) else { continue };
         sides[i] = Beyond::Walked(walked_parts(d, r));
-        let here = o.moved(&invert_affine(&r.frame)?);
+        reach[i] = walked_reach(w, r)?;
+        // What opens onto a platform is in the wall of its room.
+        let in_wall = walled_by(w, l, i)?;
+        let of = in_wall.as_ref().unwrap_or(r);
+        let here = o.moved(&invert_affine(&of.frame)?);
         let here = if i == 0 { here } else { here.turned() };
-        let wall = wall_under(w, r, &here)?;
+        let wall = wall_under(w, of, &here)?;
         // A room that shows no walls there has none to line or to stand a door in.
-        let shown = r.surfaces.walls || !matches!(r.seen, Space::Pieces(_) | Space::Run(_) | Space::Body(_));
+        let shown = of.surfaces.walls || !matches!(of.seen, Space::Pieces(_) | Space::Run(_) | Space::Body(_));
         if let Ok(wall) = wall {
             if shown && attr.is_none() {
                 attr = Some(wall.attr.clone());
-                grid = if wall.key.is_some() { grid_of(r)? } else { None };
+                grid = if wall.key.is_some() { grid_of(of)? } else { None };
             }
             // As the first room sees it: the far wall's corners were read from the other side.
             let rim: Vec<Vec3> = if i == 0 { wall.rim } else { wall.rim.iter().rev().map(|p| [-p[0], p[1], -p[2]]).collect() };
@@ -766,7 +833,7 @@ pub(super) fn joint_of(w: &Work, l: &RoomLink) -> Result<Joint, SohError> {
         Some(r) => up_at(d, r, &middle)?,
         None => [0.0, 0.0, 1.0],
     };
-    let mut place = Place { open: is_open(l), ..place_of(&o, &up)? };
+    let mut place = Place { open: is_open(l), reach, ..place_of(&o, &up)? };
     let mut skin = if matches!(sides[1], Beyond::Outside) { hull_skin(d, &place)? } else { None };
     let out = way_out(w, l, &at, skin.is_some())?;
     if let Some(x) = &out {
@@ -787,7 +854,7 @@ pub(super) fn joint_of(w: &Work, l: &RoomLink) -> Result<Joint, SohError> {
         (None, None) => [0.0, 0.0],
     };
     let group = first.as_ref().map(|r| group_of_room(d, r)).unwrap_or_default();
-    Ok(Joint { at, place, sides, walls, rims, group, attr, grid, out })
+    Ok(Joint { at, place, up, sides, walls, rims, group, attr, grid, out })
 }
 
 fn spec_of<'a>(j: &'a Joint, l: &RoomLink, door: Option<PartId>, made: &LinkMade) -> Result<PassageSpec<'a>, SohError> {
@@ -797,7 +864,7 @@ fn spec_of<'a>(j: &'a Joint, l: &RoomLink, door: Option<PartId>, made: &LinkMade
         sides: j.sides.clone(),
         door,
         prefix: "",
-        path: l.crew || hangar,
+        path: (l.crew && !is_shut_to_people(l, j)) || hangar,
         path_into_ft: hangar.then_some(super::entrances::INTO_HANGAR_FT),
         to_owner: invert_affine(&j.at)?,
     })
@@ -821,7 +888,7 @@ pub(super) fn passage_of(w: &Work, l: &RoomLink, j: &Joint) -> Result<Passage, S
 
 // ------------------------------------------------------------------ making it again
 
-fn wanted(job: OwnedJob, key: &str, ty: u8, faces: Arc<Mesh>, group: &str) -> WantedPart {
+pub(super) fn wanted(job: OwnedJob, key: &str, ty: u8, faces: Arc<Mesh>, group: &str) -> WantedPart {
     WantedPart { job, key: key.to_owned(), ty, faces: Some(faces), ends: None, facing: None, group: group.to_owned(), settings: JsMap::new(), surfaces: None }
 }
 
@@ -977,7 +1044,11 @@ pub fn wanted_of_link(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError>
         RoomLinkKind::Entrance => super::entrances::wanted_of_entrance(w, key),
         RoomLinkKind::Door | RoomLinkKind::Opening | RoomLinkKind::Window => {
             let j = joint_of(w, &l)?;
-            let mut out = if l.kind == RoomLinkKind::Window { vec![] } else { passage_of(w, &l, &j)?.wanted };
+            let through = if l.kind == RoomLinkKind::Window { Passage::default() } else { passage_of(w, &l, &j)? };
+            let mut out = through.wanted;
+            if !out.is_empty() {
+                out.extend(rim_part(w.companion(), &l, &j, through.floor)?);
+            }
             let look = look_in(&l.extra);
             // Drawn with y up, as every joint is.
             out.extend(lining_part(w, &l, &j)?.map(|x| WantedPart { faces: x.faces.map(|m| look.map_or(m.clone(), |k| laid_flat(&m, Up::Y, k.feet))), ..x }));
@@ -1035,8 +1106,9 @@ pub(super) fn cut_walls(w: &mut Work, key: &Text) -> Result<(), SohError> {
     }
     let Some(at) = link_frame(&w.rooms(), &l) else { return heal_cuts(w, key) };
     if made.cuts.iter().any(|c| !as_cut(&c.at, &at)) {
-        // Moved with everything round it, the hole is where it should be already.
-        let along = made.cuts.iter().all(|c| hole_is_at(w, c, &at).unwrap_or(false));
+        // Moved with everything round it, the hole is where it should be already. Along the door's own axis a hole looks the same from the old place and from the new one: one that still
+        // closes to its very faces from where it was cut has stayed there.
+        let along = made.cuts.iter().all(|c| !closes_as_cut(w, key, c.part).unwrap_or(true) && hole_is_at(w, c, &at).unwrap_or(false));
         if along {
             return change_made(w, key, |m| m.cuts.iter_mut().for_each(|c| c.at = at));
         }
@@ -1112,18 +1184,53 @@ fn is_a_links_part(e: &RoomsEntry, id: PartId) -> bool {
     e.links.values().any(|l| l.part == Some(id) || l.parts.iter().any(|p| p.part == Some(id)))
 }
 
+/// Whether nobody would get through a joint: the spaces people walk in on its two sides don't lie before it, hardly any of it is over the floor, or people are stopped on the way from a hallway into a room in a
+/// hull part or back (`stopped_between`).
+pub(super) fn shut(w: &Work, key: &Text) -> Result<bool, SohError> {
+    let l = RoomLink { gap: None, ..(*w.link(key)?).clone() };
+    let j = joint_of(w, &l)?;
+    if j.sides.iter().any(|s| matches!(s, Beyond::Walked(v) if v.is_empty())) {
+        return Ok(false);
+    }
+    let p = passage_of(w, &l, &j)?;
+    Ok(p.amiss.iter().any(|x| matches!(x, Amiss::Apart | Amiss::Small)) || !j.place.level && stopped_between(w, &l, &j.at, &j.up, &p.wanted)?)
+}
+
+/// Takes a hallway apart from a room in a hull part, or from a platform in one, where nobody gets through any more, now that both are made, and joins those that came apart so where people do again.
+pub(super) fn settle_shut(w: &mut Work, links: &[Text]) -> Result<(), SohError> {
+    for key in links {
+        let l = w.link(key)?;
+        let e = w.rooms();
+        if l.planned || !is_open(&l) || !rooms_of(&l).iter().any(|r| e.rooms.get(host_of(&e, r).as_ref().unwrap_or(r)).is_some_and(|r| is_filled(r))) {
+            continue;
+        }
+        let gap = match l.gap {
+            None if shut(w, key)? => Some(Gap { why: GapReason::TooNarrow, at: link_frame(&e, &l).map_or([0.0; 3], |at| Opening { at, outline: l.outline.clone() }.middle()) }),
+            Some(g) if g.why == GapReason::TooNarrow && !shut(w, key)? => None,
+            _ => continue,
+        };
+        w.set_link(key, RoomLink { gap, ..(*l).clone() });
+        // Quiet, as after any step in Model.
+        let rooms: Vec<Text> = rooms_cut_by(w, &*w.link(key)?).into_iter().filter(|r| w.room(r).is_ok()).collect();
+        remake(w, &Remake { quiet: rooms.clone(), rooms, links: vec![key.clone()], ..Remake::default() })?;
+    }
+    Ok(())
+}
+
 /// Has the record say whether a link is joined. A reason already given stays while it isn't.
 pub(super) fn refresh_gap(w: &mut Work, key: &Text) -> Result<(), SohError> {
-    follow_open(w, key)?;
+    let amiss = follow_open(w, key)?;
     let l = w.link(key)?;
     // A deleted room left its place as an outside end (make.rs `remove_room`): that is no way out of the ship, and there is nothing to try.
     if l.gap.is_some_and(|g| g.why == GapReason::FarEndGone) && l.ends.iter().any(|x| matches!(x, LinkEnd::Outside { .. })) {
         return Ok(());
     }
-    let gap = match (joint_gap(w, key)?, &l.gap) {
+    let now = if amiss.is_some() { amiss } else { joint_gap(w, key)? };
+    let gap = match (now, &l.gap) {
         (Some(now), Some(was)) => Some(Gap { why: was.why, at: now.at }),
         // A hull that couldn't be cut any more: until it can be.
         (None, Some(was)) if was.why == GapReason::ThroughHull && cant_cut(w, key)?.is_some() => Some(*was),
+        (None, Some(was)) if was.why == GapReason::TooNarrow && is_open(&l) && shut(w, key)? => Some(*was),
         (now, _) => now,
     };
     if gap != l.gap {
@@ -1216,7 +1323,10 @@ pub fn remake_link(w: &mut Work, key: &Text, bring_back: &[String]) -> Result<()
         RoomLinkKind::Lift => super::lifts::follow_stops(w, key)?,
         // The holes round their door are theirs too.
         RoomLinkKind::Door if is_theirs(&*w.link(key)?) => {}
-        RoomLinkKind::Door | RoomLinkKind::Opening | RoomLinkKind::Window | RoomLinkKind::Entrance => cut_walls(w, key)?,
+        RoomLinkKind::Door | RoomLinkKind::Opening | RoomLinkKind::Window | RoomLinkKind::Entrance => {
+            cut_walls(w, key)?;
+            super::outer::door_to_hull(w, key)?;
+        }
         RoomLinkKind::Ladder | RoomLinkKind::Stairs | RoomLinkKind::Slope => {}
     }
     let l = w.link(key)?;
@@ -1310,9 +1420,9 @@ pub fn joint_gap(w: &Work, key: &Text) -> Result<Option<Gap>, SohError> {
             }
             continue;
         };
-        let Some(r) = e.rooms.get(room) else { continue };
+        let Some(r) = walled_by(w, &l, i)?.or_else(|| e.rooms.get(room).cloned()) else { continue };
         let here = o.moved(&invert_affine(&r.frame)?);
-        if let Err(why) = wall_under(w, r, &if i == 0 { here } else { here.turned() })? {
+        if let Err(why) = wall_under(w, &r, &if i == 0 { here } else { here.turned() })? {
             return gap(why, o.middle());
         }
     }

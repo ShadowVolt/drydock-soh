@@ -189,8 +189,8 @@ fn topside() -> Vec<String> {
 #[test]
 fn crew_climb_out_onto_a_walkway_and_stay_aboard() {
     let s = ship(&topside());
-    // Out past the hull the game tries no step against anything, so nothing can hold people at the far walk's edges: that is said, and right.
-    let faults: Vec<String> = sound(&s).unwrap().into_iter().filter(|f| !(f.starts_with("room-edge-open") && f.contains("of Far walk"))).collect();
+    // Out past the hull the game tries no step against anything, so nothing can hold people at the far walk's edges.
+    let faults: Vec<String> = sound(&s).unwrap().into_iter().filter(|f| !(f.starts_with("nothing holds people at") && f.ends_with("of Far walk"))).collect();
     // Over the ladder's open shaft, a meter each way, the game's floor is the Lock's: only being in reach of the ladder holds anyone there.
     let walk = named(s.companion(), "Walk").0;
     let faults: Vec<String> = faults.into_iter().filter(|f| !(f.starts_with(&format!("{walk}: 12 places are over a floor at another height")) || f.starts_with(&format!("{walk}: a middle 3.000 ft over the record's floor is 15.000 ft")))).collect();
@@ -342,7 +342,15 @@ fn a_box_of_walked_space_nobody_drew_is_not_meant() {
     let walked = |s: &State| walked_ids(named(s.companion(), "Cabin").1)[0];
     let faces = drawn.design().parts.held(walked(&drawn)).unwrap().meshes().next().unwrap().clone();
     let by_hand = replace_geometry(plain.design(), walked(&plain), &faces, &ReplaceGeometryOpts::default()).unwrap().0;
-    assert_eq!(problems(&State::new(by_hand, plain.companion().clone())), ["floor-not-meant"]);
+    let by_hand = State::new(by_hand, plain.companion().clone());
+    assert_eq!(problems(&by_hand), ["floor-not-meant"]);
+    // Where people float nobody climbs onto it.
+    let floats = sent(&by_hand, &[r#"{"op":"setPartSettings","args":[__,{"gravity":2}]}"#.replace("__", &walked(&plain).0.to_string())]).unwrap();
+    assert_eq!(problems(&floats), Vec::<String>::new());
+    // A round hull part's inside has the hull's own floors, at many heights.
+    let ball = r#"{"op":"addPartOfType","args":["Hull",{"faces":{"shapes":[{"shape":"sphere","args":[[0,0,0],45,48,24]}]}}]}"#.to_owned();
+    let round = ship(&[ball, r#"{"op":"makeRoom","args":[{"inside":1},{"name":"Cupola","gravity":[{"mode":"on","down":{"kind":"flat","dir":[0,0,-1]},"middle":"nobody","pieces":null}]}]}"#.to_owned()]);
+    assert_eq!(problems(&round), Vec::<String>::new());
 }
 
 /// The top of a booth kept inside a hall is a floor of the hall somebody put there. Any other small floor in that hall is told as before.

@@ -5,12 +5,15 @@
 //! back. The move always happens; what couldn't follow is a marked gap with its one reason.
 
 use super::contents::{is_joint, left_in, on_side, own_parts, read_side, reference_point, room_contents, side_ends, RoomSpace, SideOf};
+use super::edges::{chosen_edges, with_chosen_edges};
 use super::extent::{part_bounds, refuse, rough_outline, slope_at, walked_space};
-use super::follow::{attached_go_along, follow, plan_shift, Shift};
+use super::follow::{attached_go_along, follow, plan_shifted, remake_and_tell, Shift};
 use super::given::RoomRef;
 use super::looks::{hand_on, retie, take_off, without, worn};
 use super::make::{free_group, free_name, hand_on_anew, named, remake, walked_too, worn_anew, NewShapeOpts, Remake};
 use super::plan::{arrange, PlanMap, PlanOutline};
+use super::open_ends::mouths_back;
+use super::platforms::{host_of, platform_of, platforms_in, say_nowhere, say_rooms, to_their_rooms, with_platform, Platform};
 use super::shape::{ceiling_at, pieces_of, straight_outline};
 use super::sides::{drawn_of, rename_sides, Sides};
 use super::slabs::{slab_between, walked_now, walks_near, Walk, Who};
@@ -146,10 +149,19 @@ impl Op for MoveRooms {
     }
 }
 
-/// Moves rooms with all that belongs to them, each by its own matrix, then has links follow and parts made again.
+/// Moves rooms with all that belongs to them, each by its own matrix, then has links follow and parts made again. A platform that went without its room stands in the one it came to.
 pub fn move_rooms(w: &mut Work, moves: &[(Text, Mat4)]) -> Result<(), SohError> {
-    let what = carry_rooms(w, moves)?;
-    remake(w, &what)?;
+    let mut what = carry_rooms(w, moves)?;
+    let e = w.rooms();
+    let alone = |k: &Text| e.rooms.get(k).is_some_and(|r| platform_of(r).is_some()) && host_of(&e, k).is_none_or(|h| !moves.iter().any(|m| m.0 == h));
+    let alone: Vec<Text> = moves.iter().map(|m| m.0.clone()).filter(alone).collect();
+    let went = to_their_rooms(w, &alone)?;
+    went.join(&mut what);
+    remake_and_tell(w, &what)?;
+    say_rooms(w, &went.platforms);
+    // One that is out of its own room is told as it is made.
+    let e = w.rooms();
+    say_nowhere(w, &alone.into_iter().filter(|k| host_of(&e, k).is_none()).collect::<Vec<_>>())?;
     move_notes(w, &moves.iter().map(|m| m.0.clone()).collect::<Vec<_>>())
 }
 
@@ -176,13 +188,12 @@ pub(super) fn carry(w: &mut Work, moves: &[(Text, Mat4)], apart: Apart) -> Resul
     for (k, _) in moves {
         let r = w.room(k)?;
         stay.extend(left_in(w.design(), w.companion(), k)?);
-        if matches!(r.seen, Space::Hull { .. }) {
+        if matches!(r.seen, Space::Hull { .. }) || super::extent::is_filled(&r) {
             return refuse(format!("{} can't move: its walls are the hull's own inside, which would stay behind. Move the hull parts with the Model tools, or reshape the room first", r.name));
         }
     }
     let Apart { parts, ends, spaces } = apart;
-    let shift = Shift { rooms: moves.to_vec(), ends };
-    let plan = plan_shift(start.design(), start.companion(), &shift)?;
+    let (shift, plan) = plan_shifted(&start, Shift { rooms: moves.to_vec(), ends })?;
     let of = |k: &Text| moves.iter().find(|(x, _)| x == k).map(|(_, m)| *m);
     let mut by: Vec<(Mat4, Vec<PartId>)> = vec![];
     let mut moved: HashSet<PartId> = HashSet::new();
@@ -360,9 +371,14 @@ pub(super) struct PieceMoved {
 
 /// `move_sides` with pieces that go along.
 pub(super) fn move_shapes(w: &mut Work, moves: &[SideMoved], along: &[PieceMoved], opts: &NewShapeOpts) -> Result<(), SohError> {
-    let start = w.state();
     let mut keys: Vec<Text> = vec![];
     moves.iter().for_each(|m| if !keys.contains(&m.room) { keys.push(m.room.clone()) });
+    // An opening goes with the wall it is in, onto whatever platform it opens.
+    for key in &keys {
+        let platforms = platforms_in(&w.rooms(), key);
+        mouths_back(w, &platforms)?;
+    }
+    let start = w.state();
     let of_links: HashSet<PartId> = w.rooms().links.values().flat_map(|l| link_part_ids(l).collect::<Vec<_>>()).collect();
     // What stands by the sides and the joints in them, each with how it goes in the ship. In a corner of two sides that go, a thing goes both ways.
     let mut things: Vec<(PartId, Vec3)> = vec![];
@@ -433,8 +449,7 @@ pub(super) fn move_shapes(w: &mut Work, moves: &[SideMoved], along: &[PieceMoved
         w.move_parts(ids, &translation(v))?;
     }
     attached_go_along(w, &start, &mut moved)?;
-    let shift = Shift { ends: ends.into_iter().map(|(k, i, v)| (k, i, translation(&v))).collect(), ..Shift::default() };
-    let plan = plan_shift(start.design(), start.companion(), &shift)?;
+    let (shift, plan) = plan_shifted(&start, Shift { ends: ends.into_iter().map(|(k, i, v)| (k, i, translation(&v))).collect(), ..Shift::default() })?;
     let mut what = follow(w, &start, &shift, &moved, &plan)?;
     for key in &keys {
         touch(w, &start, key, &mut what)?;
@@ -479,7 +494,7 @@ pub(super) fn with_sides(r: &RoomRecord, sides: &[(&Text, f64)]) -> Result<(Spac
             Space::Run(_) => return refuse(format!("{} is a hallway: change its path or its width instead", r.name)),
             // Its areas move by body_room.rs `pull_body`.
             Space::Body(_) => return refuse(format!("{} is shaped by its points, edges and faces, so there is no side to move. Pull its faces instead", r.name)),
-            Space::Parts(_) | Space::Fit { .. } | Space::Hull { .. } => return refuse(format!("the walls of {} are a model, not drawn, so there is no side to move. Edit the model, or scale the room", r.name)),
+            Space::Parts(_) | Space::Fit { .. } | Space::Hull { .. } | Space::Filled { .. } => return refuse(format!("the walls of {} are a model, not drawn, so there is no side to move. Edit the model, or scale the room", r.name)),
         };
         outs.push((which, out));
     }
@@ -643,10 +658,12 @@ impl Op for ScaleRoom {
             return refuse(format!("people walk in {}, so what stands in it keeps its size: only a look-only room is scaled with its contents", r.name));
         }
         match r.seen {
-            Space::Hull { .. } => return refuse(format!("the walls of {} are the hull's own inside; scale the hull with the Model tools", r.name)),
+            _ if matches!(r.seen, Space::Hull { .. }) || super::extent::is_filled(&r) => return refuse(format!("the walls of {} are the hull's own inside; scale the hull with the Model tools", r.name)),
             Space::Run(_) => return refuse(format!("{} is a hallway: change its path, its width or its height instead", r.name)),
             _ => {}
         }
+        let platforms = platforms_in(&w.rooms(), &key);
+        mouths_back(&mut w, &platforms)?;
         let start = w.state();
         let s: Mat4 = [by[0], 0.0, 0.0, 0.0, 0.0, by[1], 0.0, 0.0, 0.0, 0.0, by[2], 0.0, 0.0, 0.0, 0.0, 1.0];
         let m = multiply(&multiply(&r.frame, &s), &invert_affine(&r.frame)?);
@@ -696,8 +713,7 @@ impl Op for ScaleRoom {
             w.move_parts(&own, m)?;
         }
         attached_go_along(&mut w, &start, &mut moved)?;
-        let shift = Shift { ends, ..Shift::default() };
-        let plan = plan_shift(start.design(), start.companion(), &shift)?;
+        let (shift, plan) = plan_shifted(&start, Shift { ends, ..Shift::default() })?;
         let mut what = follow(&mut w, &start, &shift, &moved, &plan)?;
         touch(&w, &start, &key, &mut what)?;
         rename_sides(&mut w, &key, &of_walls, &of_floor)?;
@@ -820,10 +836,11 @@ impl Op for SplitRoom {
         let fix_right = |l: &LightArea| l.fix.as_ref().and_then(|f| f.boxes.first()).map(|b| side_of(&line, &[b.at[3], b.at[7]]) < 0.0);
         let light = |half: &[Piece], right: bool| -> Vec<LightArea> { light(half).into_iter().filter(|l| fix_right(l).is_none_or(|r| r == right)).collect() };
         let gravity = |half: &[Piece]| -> Vec<GravityArea> { r.gravity.iter().enumerate().filter_map(|(i, g)| if i == 0 { Some(g.clone()) } else { Some(GravityArea { pieces: of(&g.pieces, half, was)?, ..g.clone() }) }).collect() };
-        let edges = |half: &[Piece]| -> Vec<Text> {
-            // Only a side of a piece that wasn't cut is the side it was.
-            r.open_edges.iter().filter(|k| read_side(k).is_some_and(|s| matches!(s, SideOf::Wall { piece, .. } if half.iter().any(|p| p.id == piece && was.iter().any(|q| q == p))))).cloned().collect()
-        };
+        // What was chosen of an edge stays with every side all of which lies on it.
+        let edges = |walked: &Walked, seen: &[Piece]| -> Vec<Text> { Sides::cut(drawn_of(&r)[1].clone(), Some(of_a(walked, seen))).keep(&chosen_edges(&r)) };
+        let (edges_a, edges_b) = (edges(&walked_a, &seen.left), edges(&walked_b, &seen.right));
+        // Half of a Whole Floor goes from wall to wall no more.
+        let extra = not_whole(&r);
         let mut light_b = light(&seen.right, true);
         for (i, l) in light_b.iter_mut().enumerate().filter(|(_, l)| l.fix.is_none()) {
             l.group = if i == 0 { group.clone() } else { format!("{group} {}", i + 1).into() };
@@ -836,12 +853,13 @@ impl Op for SplitRoom {
             gravity: gravity(&seen.right),
             inside: inside_b,
             belongs: Belongs { add: add_b, remove: r.belongs.remove.clone() },
-            open_edges: edges(&seen.right),
+            extra: extra.clone(),
             note: None,
             uses: uses_b,
             parts: without(&parts_b, &had),
             ..(*r).clone()
         };
+        let b = with_chosen_edges(&b, edges_b);
         let a = RoomRecord {
             seen: Space::Pieces(seen.left.clone()),
             walked: walked_a,
@@ -849,12 +867,12 @@ impl Op for SplitRoom {
             gravity: gravity(&seen.left),
             inside: inside_a,
             belongs: Belongs { add: add_a, remove: r.belongs.remove.clone() },
-            open_edges: edges(&seen.left),
+            extra,
             uses: uses_a,
             parts: without(&parts_a, &had),
             ..(*r).clone()
         };
-        w.set_room(&key, a);
+        w.set_room(&key, with_chosen_edges(&a, vec![]));
         let (e, other) = crate::companion::rooms::with_new_room(&w.rooms(), b);
         w.set_rooms(e);
         // A room it was cut out of is cut by both halves now.
@@ -883,6 +901,9 @@ impl Op for SplitRoom {
         // The barriers the user changed or took away stay with the sides they were at; every other side is guarded.
         let ([seen_was, walked_was], [seen_now, walked_now]) = (drawn_of(&r), drawn_of(&*w.room(&key)?));
         rename_sides(&mut w, &key, &Sides::cut(seen_was, seen_now), &Sides::cut(walked_was, walked_now))?;
+        // By their new names already.
+        let named = with_chosen_edges(&*w.room(&key)?, edges_a);
+        w.set_room(&key, named);
         // Paint and what the user changed of its walls, each on the side it stands.
         let halves = [key.clone(), other.clone()];
         let left = hand_on(&mut w, &had, &halves, &|p| usize::from(on_right(p)), &[None, Some(group)])?;
@@ -1124,7 +1145,32 @@ fn with_arcs(pts: &[Vec2], was: &[Corner], (straight, sides): (&[Vec2], &[u32]))
     out
 }
 
+/// What a room's record holds beside its fields, a Whole Floor's as a platform's with an outline of its own.
+fn not_whole(r: &RoomRecord) -> crate::companion::Extra {
+    match platform_of(r).filter(|p| p.whole) {
+        Some(p) => with_platform(r.extra.clone(), Some(&Platform { whole: false, ..p })),
+        None => r.extra.clone(),
+    }
+}
+
 // ------------------------------------------------------------------ merging
+
+/// Refuses to make a platform one with a room, or with another platform: of several pieces it would have no slab, and nothing would stop people who come up from below.
+fn no_platforms(w: &Work, keys: &[Text]) -> Result<(), SohError> {
+    let mut kinds = vec![];
+    for k in keys {
+        let r = w.room(k)?;
+        kinds.push((r.name.clone(), platform_of(&r).is_some()));
+    }
+    match (kinds.iter().find(|x| x.1), kinds.iter().find(|x| !x.1)) {
+        (Some(p), Some(r)) => refuse(format!("{} is a platform, which stands in a room and has its own gravity, so it can't be one with {}", p.0, r.0)),
+        (Some(_), None) => {
+            let names: Vec<String> = kinds.iter().map(|x| x.0.to_string()).collect();
+            refuse(format!("{} are platforms, and a platform is one level outline, so they can't be made one. Edge to edge at one height people walk from one to the other. For a single platform, delete all but one and pull its sides out", listed(&names)))
+        }
+        _ => Ok(()),
+    }
+}
 
 impl Op for MergeRooms {
     fn label(&self) -> String {
@@ -1138,6 +1184,7 @@ impl Op for MergeRooms {
         if others.is_empty() {
             return refuse("mergeRooms: name two rooms or more");
         }
+        no_platforms(&w, &keys)?;
         let start = w.state();
         for k in &keys {
             let_go(&mut w, k, "was joined with another room")?;
@@ -1159,6 +1206,7 @@ impl Op for MergeRooms {
         let to_first = invert_affine(&a.frame)?;
         let mut seen = pieces(&a)?;
         let mut merged = (*a).clone();
+        let mut chosen = chosen_edges(&a);
         let mut walked: Vec<Piece> = walked_space(&a).map_or(vec![], |s| pieces_of(s).to_vec());
         let same_walk = |r: &RoomRecord| r.walked == Walked::Seen;
         let all_seen = same_walk(&a) && others.iter().all(|k| w.room(k).is_ok_and(|r| same_walk(&r)));
@@ -1241,9 +1289,9 @@ impl Op for MergeRooms {
             theirs.extend(own.iter().map(|p| OwnedPart { part: p.part, job: p.job, key: keyed(p), users: true, written: None, settings: Text::from(""), surfaces: None }));
             w.set_owned(k, rest);
             // In the order the room has them: `ids` has none.
-            for (piece, side) in r.open_edges.iter().filter_map(|k| k.as_str()?.split_once('.')) {
+            for (piece, side) in chosen_edges(&r).iter().filter_map(|k| k.as_str()?.split_once('.')) {
                 if let Some(new) = ids.get(&Text::from(piece)) {
-                    merged.open_edges.push(format!("{new}.{side}").into());
+                    chosen.push(format!("{new}.{side}").into());
                 }
             }
             for (old, new) in &ids {
@@ -1253,6 +1301,7 @@ impl Op for MergeRooms {
                 merged.note.clone_from(&r.note);
             }
         }
+        merged = with_chosen_edges(&merged, chosen);
         merged.inside.retain(|k| !others.contains(k));
         merged.seen = Space::Pieces(seen);
         if !all_seen && a.walked != Walked::Nowhere {

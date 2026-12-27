@@ -115,6 +115,7 @@ export const EDIT_OPS: readonly EditOp[] = freeze([
   'setModule',
   'setPartModule',
   'setStationPads',
+  'setFiringPoint',
   'autoUV',
   'transformUV',
   'splitLengthwise',
@@ -458,6 +459,7 @@ export const NO_HULL_SHAPE_OPS: readonly EditOp[] = freeze([
   'setModule',
   'setPartModule',
   'setStationPads',
+  'setFiringPoint',
   'setPaletteSlot',
   'addTexture',
   'renameTexture',
@@ -1380,7 +1382,7 @@ export const ORBIT_ORIENTATIONS: Readonly<{
 }> = freeze({ Random: 0, Upright: 1, "Upside Down": 2, "Nose Down": 3, "Tail Down": 4, "Port Side Down": 5, "Starboard Side Down": 6 });
 
 /** The views fitToReference takes. Frozen. */
-export const REFERENCE_VIEWS: readonly ReferenceView[] = freeze(['front', 'back', 'left', 'right', 'top']);
+export const REFERENCE_VIEWS: readonly ReferenceView[] = freeze(['front', 'back', 'left', 'right', 'top', 'bottom']);
 
 /**
  * BIT_HIDE: the game's hide flag in a part's header bits (AuScPart BIT_Hide,
@@ -1663,11 +1665,16 @@ export const AMEND_STALE: string = 'the step to adjust is no longer the last one
 export const INTERIOR_CHECKS: Readonly<Record<string, InteriorCheckInfo>> = freeze({
   'walked-faces-coincide': { severity: 'warning', what: "two faces of one walkable part lie on one another, so the game's inside test goes wrong there", fix: 'refitWalked' },
   'walked-stacked': { severity: 'warning', what: 'one walkable part holds shells that touch or stand on one another', fix: 'refitWalked' },
-  'room-edge-open': { severity: 'warning', what: "nothing holds people at an edge that wasn't left open", fix: 'setRoomEdge' },
   'room-outgrown': { severity: 'warning', what: 'a part edited by hand no longer fits its room', fix: 'letDrydockKeep' },
   'corridor-folds': { severity: 'warning', what: 'a hallway whose path folds over at a corner, bends too tightly or runs through itself', fix: null },
+  'walked-short': { severity: 'warning', what: 'a room divided into areas whose walkable parts leave out some of it, or hold one place twice', fix: 'refitWalked' },
+  'trim-short': { severity: 'warning', what: 'a room trimmed to the hull whose walkable space goes on outside it', fix: 'refitWalked' },
+  'room-not-checked': { severity: 'warning', what: "a room for which some checks couldn't be worked out, so that they are left out of the list", fix: null },
+  'filled-kept': { severity: 'warning', what: "a room from a hull part that can't be filled any more, so it keeps the space it had", fix: null },
   'patch-gap': { severity: 'warning', what: 'a place in a turned room that no patch holds, between two that nearly do', fix: 'refitWalked' },
   'rooms-overlap': { severity: 'warning', what: 'two walkable parts that differ in group, gravity or access share a place', fix: 'keepInside' },
+  'rooms-apart': { severity: 'warning', what: 'a gap in no room between a room and the one it is cut out of, where people walk from one into the other', fix: 'refitWalked' },
+  'platform-outside': { severity: 'warning', what: 'a platform that reaches out of its room, or whose room is gone', fix: null },
   'rooms-gap': { severity: 'warning', what: "a connection that couldn't follow", fix: 'closeGap' },
   'floor-on-room-below': { severity: 'warning', what: 'a walked floor touches the walked top of another room: people fall through, or jump into it', fix: null },
   'floor-thin': { severity: 'warning', what: "a slab the game's sight test sees through", fix: 'layBarrierFloor' },

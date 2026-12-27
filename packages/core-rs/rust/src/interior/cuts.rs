@@ -13,33 +13,37 @@
 //! (FreeCAD, "Topological naming problem"). Pitfall: a later feature that can't be built again on the changed solid: here that joint becomes a gap.
 
 use super::keep::{made_of, CutMade, Looks, Whole};
-use super::follow::after_transform;
+use super::follow::{after_transform, wall_notes};
 use super::given::Outline;
 use super::links::{cant_cut, change_made, gap_words, heal_cuts, room_name, rooms_of, LinkPatch, SetRoomLink};
 use super::make::{remake, Remake};
-use super::openings::{cut_part_faces, facets, healed, on_rim, straight_corners, Opening, ROUND_OPENING_FT};
+use super::openings::{cut_part_faces, facets, healed, on_rim, straight_corners, Opening, FACING, ROUND_OPENING_FT};
 use super::outer::outer_set;
 use super::shape::straight_outline;
 use super::work::Work;
 use crate::build::hull::faces::{faces_of, rounding, same_paint, twice_area, Walk};
 use crate::build::hull::fold::FACE_FLAT_FT;
 use crate::build::hull::forms::end_link_for_hole;
-use crate::build::hull::kernel::{corner_of, Corner as MeshCorner, NO_GROUP};
+use crate::build::cdt::triangulate;
+use crate::build::hull::kernel::{corner_of, inside2, plane_axes, to_mesh, Corner as MeshCorner, NO_GROUP};
 use crate::build::hull::regions::field_corner;
 use crate::build::hull::welded_view::welded_view;
 use crate::build::room_owned::{owned_states, OwnedState};
 use crate::build::rooms::list_mesh;
+use crate::build::shapes::{faces_from_polygons, reverse_facing};
 use crate::companion::rooms::link_frame;
 use crate::companion::{Companion, Corner, Gap, GapReason, OwnedJob, RoomLink, RoomLinkKind, RoomsEntry, Text};
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
 use crate::geometry::rasterise::tri_normal;
+use crate::geometry::voids::{open_edges, COLLINEAR_TOL_FT};
 use crate::mesh::{Columns, Mesh, MeshBuilder};
 use crate::model::change::ChangeEvent;
+use crate::model::commands::no_scale;
 use crate::model::edit::{Made, State};
 use crate::model::mat4::{apply_point, apply_vector, invert_affine, multiply, translation, Mat4};
-use crate::vec3::{cross, dot, length, sub, unit_div_over, Vec2, Vec3};
-use std::collections::HashSet;
+use crate::vec3::{cross, dot, length, newell, sub, unit_div_over, Vec2, Vec3};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 /// A corner this near a face is on it.
@@ -67,7 +71,15 @@ impl Flat {
 
     /// The same, whichever way the triangle faces when `n` is None.
     fn holds_facing(&self, p: &Vec3, n: Option<&Vec3>) -> bool {
-        if (0..3).any(|k| p[k] < self.lo[k] - NEAR_FT || p[k] > self.hi[k] + NEAR_FT) {
+        self.holds_seen(p, n, None)
+    }
+
+    /// The same for a corner of a hole's rim, with the hole's axis. The rim stands on the plan's grid (plan.rs), seen along that axis: on a face that slants
+    /// away from it, a step of the grid is longer, and so the corner may lie farther beside the face it was cut from.
+    fn holds_seen(&self, p: &Vec3, n: Option<&Vec3>, axis: Option<&Vec3>) -> bool {
+        let slack = |across: f64| NEAR_FT / across.clamp(FACING, 1.0);
+        let most = axis.map_or(NEAR_FT, |_| slack(0.0));
+        if (0..3).any(|k| p[k] < self.lo[k] - most || p[k] > self.hi[k] + most) {
             return false;
         }
         self.tris.iter().any(|(t, m)| {
@@ -78,16 +90,18 @@ impl Flat {
                 let e = sub(&t[(i + 1) % 3], &t[i]);
                 dot(&cross(&e, &sub(p, &t[i])), &round) / length(&e).max(1e-9)
             };
-            n.is_none_or(|n| dot(m, n) > 0.999) && dot(&sub(p, &t[0]), m).abs() < NEAR_FT && (0..3).all(|i| beside(i) > -NEAR_FT)
+            let off = axis.map_or(NEAR_FT, |a| slack(dot(m, a).abs()));
+            n.is_none_or(|n| dot(m, n) > 0.999) && dot(&sub(p, &t[0]), m).abs() < NEAR_FT && (0..3).all(|i| beside(i) > -off)
         })
     }
 
-    /// Whether a triangle is a piece of it. Corner by corner: a piece may lie across the line between two of the face's own triangles.
-    fn has(&self, t: &[Vec3; 3]) -> bool {
+    /// Whether a triangle is a piece of it. Corner by corner: a piece may lie across the line between two of the face's own triangles. With a hole's
+    /// axis, the corners `at_rim` tells may lie as far off as its rim can.
+    fn has(&self, t: &[Vec3; 3], axis: Option<&Vec3>, at_rim: &dyn Fn(&Vec3) -> bool) -> bool {
         // A sliver a grid step wide says nothing of the way it faces.
         let long = (0..3).map(|i| length(&sub(&t[(i + 1) % 3], &t[i]))).fold(0.0, f64::max);
         let n = (area(t) > 5.0 * NEAR_FT * long).then(|| tri_normal(t));
-        t.iter().all(|p| self.holds_facing(p, n.as_ref()))
+        t.iter().all(|p| self.holds_facing(p, n.as_ref()) || axis.is_some() && self.holds_seen(p, n.as_ref(), axis) && at_rim(p))
     }
 }
 
@@ -104,15 +118,18 @@ fn tris(m: &Mesh, f: u32) -> impl Iterator<Item = [Vec3; 3]> + '_ {
     m.shape.pos.view().tris_of(m.tris(f)).map(|t| t.map(|p| *p))
 }
 
-/// Which faces of a mesh are pieces of each of some others. A face is one's alone.
-fn pieces(m: &Mesh, of: &[Flat]) -> Vec<Vec<u32>> {
+/// Which faces of a mesh are pieces of each of some others that a hole with this rim went through. A face is one's alone.
+fn pieces(m: &Mesh, of: &[Flat], inv: &Mat4, rim: &[Vec2]) -> Vec<Vec<u32>> {
+    let axis = [inv[8], inv[9], inv[10]];
+    let at_rim = |p: &Vec3| { let q = apply_point(inv, p); on_rim(rim, &[q[0], q[1]]) };
     let mut out = vec![vec![]; of.len()];
     for f in 0..m.faces() {
         // One with no triangle is no piece of anything.
         if m.tris(f).is_empty() {
             continue;
         }
-        if let Some(i) = of.iter().position(|w| tris(m, f).all(|t| w.has(&t))) {
+        let one = |axis: Option<&Vec3>| of.iter().position(|w| tris(m, f).all(|t| w.has(&t, axis, &at_rim)));
+        if let Some(i) = one(None).or_else(|| one(Some(&axis))) {
             out[i].push(f);
         }
     }
@@ -277,7 +294,7 @@ pub(super) fn cut_hole(m: &Arc<Mesh>, part: PartId, o: &Opening, range: &Vec2) -
         });
     }
     let flats: Vec<Flat> = whole.iter().map(|w| Flat::new(&w.corners.iter().map(|p| apply_point(&o.at, p)).collect::<Vec<_>>())).collect();
-    for (w, mine) in whole.iter_mut().zip(pieces(&faces, &flats)) {
+    for (w, mine) in whole.iter_mut().zip(pieces(&faces, &flats, &inv, &rim)) {
         w.left = area_of(&faces, &mine);
     }
     let mut cut = CutMade { part, at: o.at, rim: straight_corners(&rim), range: *range, lined, whole, more: None };
@@ -305,7 +322,7 @@ pub(super) fn closed(m: &Arc<Mesh>, cut: &CutMade) -> Result<Option<Arc<Mesh>>, 
         cut.lined && tris(m, f).all(|t| steep(&t) && t.iter().all(on))
     };
     let flats: Vec<Flat> = cut.whole.iter().map(|w| Flat::new(&w.corners.iter().map(|p| apply_point(&cut.at, p)).collect::<Vec<_>>())).collect();
-    let mine = pieces(m, &flats);
+    let mine = pieces(m, &flats, &inv, &rim);
     for (w, l) in cut.whole.iter().zip(&mine) {
         let as_left = (area_of(m, l) - w.left).abs() <= 1e-6 * w.left.max(1.0);
         if !as_left || l.windows(2).any(|f| m.attr(f[0]) != m.attr(f[1])) || (l.is_empty() && w.looks.is_none()) {
@@ -373,7 +390,7 @@ fn as_it_looked(m: &Mesh, pieces: &[u32], w: &Whole, x: &Looks, at: &Mat4) -> bo
         .collect();
     pieces.iter().flat_map(|f| m.corners(*f)).all(|c| {
         let c = corner_of(m, c);
-        tris.iter().filter(|(_, flat)| flat.holds_facing(&c.pos, None)).any(|(k, _)| {
+        tris.iter().filter(|(_, flat)| flat.holds_seen(&c.pos, None, Some(&[at[2], at[6], at[10]]))).any(|(k, _)| {
             let was = field_corner(k, &c.pos);
             let near = |a: f64, b: f64| (a - b).abs() <= SAME * b.abs().max(1.0);
             (0..2).all(|i| near(c.uv[i], was.uv[i])) && (0..3).all(|i| near(c.normal[i], was.normal[i])) && k.iter().any(|k| k.extra == c.extra)
@@ -431,7 +448,7 @@ fn put_together(m: &Arc<Mesh>, cut: &CutMade) -> Result<Arc<Mesh>, SohError> {
 }
 
 /// A hole closed: to its very faces, or by its rim where they have changed since. None when the hole itself has.
-fn closed_or_healed(m: &Arc<Mesh>, cut: &CutMade) -> Result<Option<Arc<Mesh>>, SohError> {
+pub(super) fn closed_or_healed(m: &Arc<Mesh>, cut: &CutMade) -> Result<Option<Arc<Mesh>>, SohError> {
     if let Some(x) = closed(m, cut)? {
         return Ok(Some(x));
     }
@@ -469,26 +486,38 @@ pub(super) fn hole_is_there(w: &Work, cut: &CutMade) -> Result<bool, SohError> {
     Ok(closed_or_healed(m, cut)?.is_some())
 }
 
+/// Whether every hole of a link can be closed: where it was cut, or where the link is now, since a hull part that is moved takes both along.
+pub(super) fn link_closes(w: &Work, l: &Arc<RoomLink>) -> Result<bool, SohError> {
+    let now = link_frame(&w.rooms(), l);
+    for c in &made_of(l).cuts {
+        if !hole_is_there(w, c)? && !now.map_or(Ok(false), |at| hole_is_there(w, &CutMade { at, ..c.clone() }))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 // ------------------------------------------------------------------ the holes of a part
 
 /// A hole with the link it is of, and that link's outline.
 #[derive(Clone)]
-struct Hole {
-    link: Text,
+pub(super) struct Hole {
+    pub link: Text,
     outline: Vec<crate::companion::Corner>,
-    cut: CutMade,
+    pub cut: CutMade,
 }
 
 /// The holes in a part, in the order of the links, which is the order they are cut in.
-fn holes_in(w: &Work, part: PartId) -> Result<Vec<Hole>, SohError> {
+pub(super) fn holes_in(w: &Work, part: PartId) -> Result<Vec<Hole>, SohError> {
     let e = w.rooms();
     let mut out = vec![];
     for (key, l) in e.links.iter() {
         for mut cut in made_of(l).cuts.into_iter().filter(|c| c.part == part) {
-            // The whole ship may have moved since, the hole with it.
+            // The whole ship may have moved since, the hole with it. Along its axis a hole can be closed by its rim from either place, so its very faces are asked first.
             if let Some(now) = link_frame(&e, l).filter(|now| !super::links::as_cut(now, &cut.at)) {
                 let there = CutMade { at: now, ..cut.clone() };
-                if !hole_is_there(w, &cut)? && hole_is_there(w, &there)? {
+                let exact = |c: &CutMade| w.design().parts.held(part).and_then(|p| list_mesh(p)).map_or(Ok(None), |m| closed(m, c)).map(|x| x.is_some());
+                if !exact(&cut)? && (exact(&there)? || !hole_is_there(w, &cut)? && hole_is_there(w, &there)?) {
                     cut = there;
                 }
             }
@@ -612,6 +641,17 @@ pub(super) fn close(w: &mut Work, key: &Text, part: PartId) -> Result<bool, SohE
     Ok(true)
 }
 
+/// Whether a link's hole in a part closes to the very faces it went through, from the place it was cut at.
+pub(super) fn closes_as_cut(w: &Work, key: &Text, part: PartId) -> Result<bool, SohError> {
+    let Some(m) = w.design().parts.held(part).and_then(|p| list_mesh(p)) else { return Ok(false) };
+    let mut all = vec![];
+    for (k, l) in w.rooms().links.iter() {
+        all.extend(made_of(l).cuts.into_iter().filter(|c| c.part == part).map(|cut| Hole { link: k.clone(), outline: vec![], cut }));
+    }
+    let first = all.iter().map(|h| h.link == *key).collect();
+    Ok(all_closed(m, &sharing(&all, first))?.is_some())
+}
+
 /// A part's faces with every hole Drydock keeps in it closed, the part itself left as it is: what a room's walls are cut to, and what lining
 /// is made from. A hole that isn't as it was cut stays open. For a tracked canopy window whose glass is not hand-edited, returns its cutter solid.
 pub(super) fn part_whole(w: &Work, part: PartId) -> Result<Option<Arc<Mesh>>, SohError> {
@@ -687,6 +727,104 @@ pub(super) fn whole_kept(w: &Work, part: PartId) -> Result<Option<Arc<Mesh>>, So
     WHOLE.get_or(m, std::hash::Hasher::finish(&h), || part_whole(w, part))
 }
 
+/// `whole_kept` for the space of a room in a hull part, with the holes closed as well that aren't as Drydock cut them any more, since the wall beside them was shaped: each straight across from its rim
+/// as that is now. A hull is no less closed for a hallway that comes in through it. What the user opened stays open.
+pub(super) fn whole_for_rooms(w: &Work, part: PartId) -> Result<Option<Arc<Mesh>>, SohError> {
+    static CLOSED: super::kept::MeshKept<Arc<Mesh>> = super::kept::MeshKept::new(200);
+    let Some(m) = whole_kept(w, part)? else { return Ok(None) };
+    if !has_link_holes(&w.state(), part) {
+        return Ok(Some(m));
+    }
+    let holes = holes_in(w, part)?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for x in &holes {
+        std::hash::Hash::hash(&format!("{:?}{:?}", x.cut.at, x.cut.rim), &mut h);
+    }
+    let whole = m.clone();
+    CLOSED
+        .get_or(&m, std::hash::Hasher::finish(&h), || {
+            let (mut now, mut lost) = (w.design().parts.held(part).and_then(|p| list_mesh(p)).unwrap_or(&whole).clone(), vec![]);
+            for x in holes.iter().rev() {
+                match closed_or_healed(&now, &x.cut)? {
+                    Some(x) => now = x,
+                    None => lost.push(Opening { at: x.cut.at, outline: x.cut.rim.clone() }.middle()),
+                }
+            }
+            // A rim that can't be closed leaves the part as it is, which the room then says: no step in Model is refused for it.
+            Ok(capped(&whole, &lost).unwrap_or(whole))
+        })
+        .map(Some)
+}
+
+/// A mesh with the opening nearest each of some places closed straight across from its rim. As it is where there is none.
+fn capped(m: &Arc<Mesh>, places: &[Vec3]) -> Result<Arc<Mesh>, SohError> {
+    if places.is_empty() {
+        return Ok(m.clone());
+    }
+    let hm = to_mesh(m);
+    let sides = || hm.tris.iter().flat_map(|t| (0..3).map(move |k| (t.v[k], t.v[(k + 1) % 3]))).filter(|(a, b)| a != b);
+    let used: HashSet<(u32, u32)> = sides().collect();
+    let next: BTreeMap<u32, u32> = sides().filter(|(a, b)| !used.contains(&(*b, *a))).collect();
+    // Once round each opening, as its faces go round.
+    let mut rims: Vec<Vec<Vec3>> = vec![];
+    let mut done: HashSet<u32> = HashSet::new();
+    for from in next.keys() {
+        let (mut at, mut rim) = (*from, vec![]);
+        while let Some(to) = next.get(&at).filter(|_| done.insert(at)) {
+            rim.push(hm.pos[at as usize]);
+            at = *to;
+        }
+        if at == *from && rim.len() > 2 {
+            rims.push(rim);
+        }
+    }
+    let far = |rim: &[Vec3], p: &Vec3| length(&sub(&std::array::from_fn(|k| rim.iter().map(|q| q[k]).sum::<f64>() / rim.len() as f64), p));
+    let mut polys: Vec<Vec<Vec3>> = vec![];
+    for p in places {
+        let Some(i) = (0..rims.len()).min_by(|a, b| far(&rims[*a], p).total_cmp(&far(&rims[*b], p))) else { break };
+        let rim = rims.swap_remove(i);
+        polys.extend(across(&rim)?);
+    }
+    if polys.is_empty() {
+        return Ok(m.clone());
+    }
+    let caps = faces_from_polygons(&polys, Some("the wall as it is without its holes"))?;
+    // They face the way the wall beside them does: whichever way leaves the fewest open edges.
+    let with = |caps: &Arc<Mesh>| {
+        let mut b = MeshBuilder::new(0, 0);
+        for x in [m, caps] {
+            b.copy_faces(x, 0..x.faces());
+        }
+        b.finish(None)
+    };
+    let (one, other) = (with(&caps), with(&reverse_facing(&caps)));
+    Ok(if open_edges(&one).len() <= open_edges(&other).len() { one } else { other })
+}
+
+/// The triangles that fill a rim, seen along the way it faces.
+fn across(rim: &[Vec3]) -> Result<Vec<Vec<Vec3>>, SohError> {
+    // Corners nearer each other than an open edge is asked about have no face between them.
+    let mut kept: Vec<Vec3> = vec![];
+    for p in rim {
+        if kept.last().is_none_or(|q| length(&sub(p, q)) > COLLINEAR_TOL_FT) {
+            kept.push(*p);
+        }
+    }
+    while kept.len() > 3 && length(&sub(&kept[0], &kept[kept.len() - 1])) <= COLLINEAR_TOL_FT {
+        kept.pop();
+    }
+    let rim = &kept[..];
+    let n = newell(rim);
+    let Some(n) = unit_div_over(&n, length(&n), 1e-9) else { return Ok(vec![]) };
+    let [x, y] = plane_axes(&n);
+    let flat: Vec<Vec2> = rim.iter().map(|p| [dot(p, &x), dot(p, &y)]).collect();
+    let k = flat.len() as u32;
+    let sides: Vec<[u32; 2]> = (0..k).map(|i| [i, (i + 1) % k]).collect();
+    let cut = triangulate(&flat, &sides, "can't close the hole")?;
+    let inside = |t: &[u32; 3]| { let [a, b, c] = t.map(|i| flat[i as usize]); inside2(&[(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0], &flat) };
+    Ok(cut.tris.iter().filter(|t| t.iter().all(|i| *i < k) && inside(t)).map(|t| t.iter().map(|i| rim[*i as usize]).collect()).collect())
+}
+
 /// Closes every link hole Drydock keeps in a part that is still as it was cut, and gives the links they are of.
 pub(super) fn close_link_holes(w: &mut Work, part: PartId) -> Result<Vec<Text>, SohError> {
     let Some(m) = w.design().parts.held(part).and_then(|p| list_mesh(p)).cloned() else { return Ok(vec![]) };
@@ -722,9 +860,14 @@ pub(crate) fn with_walls_whole<'a>(before: &State, parts: &[PartId], tool: impl 
     with_walls_whole_then(before, parts, |s| Ok((tool(s)?, ())), |c, ()| Ok(c))
 }
 
+/// Whether Drydock keeps the hole of a door, a window or a hallway in a part.
+pub(crate) fn has_link_holes(s: &State, part: PartId) -> bool {
+    s.companion().rooms.as_ref().is_some_and(|e| e.links.values().any(|l| made_of(l).cuts.iter().any(|c| c.part == part)))
+}
+
 /// Whether Drydock keeps a link hole, canopy cutout, room hull cutout, or projected canopy cutter in a part.
 pub(crate) fn has_holes(s: &State, part: PartId) -> bool {
-    s.companion().rooms.as_ref().is_some_and(|e| e.links.values().any(|l| made_of(l).cuts.iter().any(|c| c.part == part)))
+    has_link_holes(s, part)
         || super::room_hull::has_room_cuts_in(s, part)
         || super::canopy::has_canopy_cuts_in(s, part)
         || super::canopy::is_canopy_window(s, part)
@@ -989,7 +1132,7 @@ pub(crate) fn moved_with_holes<'a>(before: &'a State, ids: &[PartId], m: &Mat4) 
 }
 
 /// Lays the plain walls of rooms that were just mirrored whole as Drydock does (mirrored.rs). Whether there were any.
-fn lay_mirrored(w: &mut Work, start: &State, ids: &[PartId], m: &Mat4) -> Result<bool, SohError> {
+pub(super) fn lay_mirrored(w: &mut Work, start: &State, ids: &[PartId], m: &Mat4) -> Result<bool, SohError> {
     let Some(laid) = super::mirrored::walls_laid_again(start, w.design(), ids, m)? else { return Ok(false) };
     let c = laid.record(w.companion());
     w.change_companion(|x| *x = (*c).clone());
@@ -1009,9 +1152,11 @@ fn holes_astray(before: &Arc<RoomsEntry>, now: &Arc<RoomsEntry>, ids: &[PartId],
         };
         length(&sub(&at, &column(is, 3))) < 1e-6 && (0..3).all(turned)
     };
+    // A part of another size has its hole in that size too, of no use to a door that kept its own.
+    let kept_size = |key: &Text, l: &RoomLink| !no_scale(m) && now.links.get(key).is_some_and(|n| n.outline == l.outline);
     let gone = |key: &Text, l: &RoomLink| {
         let is = now.links.get(key).and_then(|l| link_frame(now, l));
-        made_of(l).cuts.iter().filter(|c| ids.contains(&c.part)).any(|c| !is.is_some_and(|is| went(&c.at, &is)))
+        made_of(l).cuts.iter().filter(|c| ids.contains(&c.part)).any(|c| kept_size(key, l) || !is.is_some_and(|is| went(&c.at, &is)))
     };
     before.links.iter().filter(|(k, l)| gone(k, l)).map(|(k, _)| k.clone()).collect()
 }
@@ -1045,7 +1190,9 @@ pub(super) fn cut_again(w: &mut Work, keys: Vec<Text>) -> Result<(), SohError> {
             w.note(format!("{of} can't be cut again in part {part} after this change, so its two sides aren't joined there any more: {}. {} The place is kept as a gap; Join tries it again.", gap_words(GapReason::ThroughHull), said(&why)));
         }
     }
-    remake(w, &Remake { links: keys, ..Remake::default() })
+    let was = w.rooms();
+    remake(w, &Remake { links: keys.clone(), ..Remake::default() })?;
+    wall_notes(w, &keys, &was)
 }
 
 /// A refusal's reason as a sentence of its own.

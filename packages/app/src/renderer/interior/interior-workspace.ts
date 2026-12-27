@@ -47,6 +47,7 @@ import { Shelf } from './shelf';
 import { ThingCard } from './things/thing-card';
 import { deleteHeld } from './hands/delete-held';
 import { handEntries } from './hands/menu';
+import { extent, outlineOf } from './hands/rooms-place';
 import './interior.css';
 
 /** Which groups of the columns are closed, kept while the window is open. */
@@ -54,10 +55,11 @@ const shut = new Set<string>(PANELS.filter((p) => p.shut).map((p) => `interior-$
 const menu = new FloatingMenu();
 
 /** What the interior has, in figures; what it has none of is left out, but for rooms. */
-export function interiorFigures(v: RoomsView): readonly (readonly ['rooms' | 'corridors' | 'problems', number])[] {
-  const corridors = v.rooms.filter((r) => r.kind === 'corridor').length;
-  const more = [['corridors', corridors], ['problems', v.rooms.filter((r) => r.worst !== null).length]] as const;
-  return [['rooms', v.rooms.length - corridors], ...more.filter(([, n]) => n > 0)];
+export function interiorFigures(v: RoomsView): readonly (readonly ['rooms' | 'corridors' | 'platforms' | 'problems', number])[] {
+  const platforms = v.rooms.filter((r) => r.platform).length;
+  const corridors = v.rooms.filter((r) => r.kind === 'corridor' && !r.platform).length;
+  const more = [['corridors', corridors], ['platforms', platforms], ['problems', v.rooms.filter((r) => r.worst !== null).length]] as const;
+  return [['rooms', v.rooms.length - corridors - platforms], ...more.filter(([, n]) => n > 0)];
 }
 
 /** The tab as it is while it shows. */
@@ -305,10 +307,16 @@ class InteriorTab {
   /** Frames the picked rooms with what is in them, or the picked parts. */
   private frame(): void {
     const { view, selection } = this.ctx;
-    const rooms = this.state.rooms.flatMap((r) => this.state.row(r)?.contents ?? []);
-    const ids = rooms.length ? rooms : selection.ids;
+    const { rooms } = this.state;
+    if (rooms.length) {
+      // A room that nothing is drawn of is where people can be in it.
+      const within = view.scene.boxOf(rooms.flatMap((r) => this.state.row(r)?.contents ?? []));
+      const places = [...rooms.flatMap((r) => outlineOf(this.d, r).flat()), ...(within ? [within.min, within.max] : [])];
+      return places.length ? view.frameOn(extent(places)) : undefined;
+    }
+    const { ids } = selection;
     if (!ids.length) return;
-    const box = !rooms.length && operatorOf(this.d).part === ids[0] ? view.scene.boxOf(ids) : null;
+    const box = operatorOf(this.d).part === ids[0] ? view.scene.boxOf(ids) : null;
     if (box) return void frameWorked(this.d, ids[0]!, box);
     view.viewport.frameSelected(ids);
     view.cameraMoved();

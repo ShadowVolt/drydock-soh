@@ -19,6 +19,7 @@ import { DragLinks } from './drag-links';
 import { CrewView } from './crew/crew-view';
 import { FitMarks } from './fit-marks';
 import { GravityGrips } from './gravity-grips';
+import { goBehind } from './land-aim';
 import { Hands } from './hands/hands';
 import { HeldThing } from './hands/held';
 import { NewRoomDrag } from './hands/new-room';
@@ -92,6 +93,7 @@ export class InteriorSession {
   readonly picker: RoomPick;
   readonly held = new HeldThing();
   readonly hands: Hands;
+  private readonly newRoom: NewRoomDrag;
   /** The hull as glass, whose button stands in the view's row while the tab shows. */
   readonly glass: GlassHull;
   /** The ship as its crew have it: the view and the column of Crew read it. */
@@ -128,10 +130,13 @@ export class InteriorSession {
     draw(new BerthMarks(d));
     draw(new CanopyMarks(d));
     const hands = (this.hands = draw(new Hands(d, this.held)));
+    hands.crewHas = (px) => crew.has(px);
     const corners = new RoomCorners(d);
+    const newRoom = (this.newRoom = new NewRoomDrag(d));
+    this.offs.push(() => newRoom.dispose());
     const grips: GripSource[] = [
       draw(new OperatorGrips(d)), draw(new GravityGrips(d)), draw(new LiftGrips(d)), draw(new ThingGrips(d, draw(new AtPointer(d)))), draw(new CorridorCorners(d)), draw(corners), hands,
-      new NewRoomDrag(d),
+      newRoom,
     ];
 
     const picker = (this.picker = new RoomPick(d));
@@ -149,11 +154,11 @@ export class InteriorSession {
       double: (px) => this.tab && (corners.double(px) || hands.double(px)),
       box: (ids, rect, how) => (this.tab ? boxRooms(d, ids, rect, how) : ids),
       name: (px) => {
-        // A tool draws what the click would do and says whose place it is.
-        if (this.tools.current) return '';
+        // A tool draws what the click would do and says whose place it is: the thing it goes by, where there is one.
+        if (this.tools.current) return this.tools.current.name?.(px) ?? '';
         if (!this.tab) return null;
-        // What a room is and does is said at the edge of the view (`pointed`).
-        return null;
+        // What a room is and does is said at the edge of the view (`pointed`). After the key for what lies behind, it is that thing's name.
+        return this.newRoom.name;
       },
     });
 
@@ -180,7 +185,7 @@ export class InteriorSession {
     // What a pull there would mean, or whose room it is, in one line at the edge of the view.
     this.ctx.view.pointed = (px) => {
       const said = px && !this.busy && this.tools.current === null ? (this.form?.panel.grips?.says(px) ?? this.hands.says(px)) : null;
-      const first = said === null && px && !this.busy && this.tools.current === null ? this.picker.under(px)[0] : undefined;
+      const first = said === null && px && !this.busy && this.tools.current === null && !this.crew.has(px) ? this.picker.under(px)[0] : undefined;
       const words = said || (first && 'room' in first ? (this.state.row(first.room)?.name ?? null) : null);
       this.hands.tell(words);
       return words ? 'elsewhere' : null;
@@ -244,6 +249,25 @@ export class InteriorSession {
     return true;
   }
 
+  /** Whether something is being placed at the pointer: by the open tool, or by a drag that would draw a room. */
+  get placing(): boolean {
+    const px = this.ctx.view.pointer;
+    if (!px || this.ctx.view.edit.on) return false;
+    return this.tools.current !== null || (this.tab && !this.ctx.slot.now && this.newRoom.takes(px));
+  }
+  /** What lies behind the thing at the pointer is meant from now on. A drag that runs has the key itself (hands/new-room.ts). */
+  behind(): void {
+    const px = this.ctx.view.pointer;
+    const tool = this.tools.current;
+    if (!px || !this.placing) return;
+    if (!tool) this.newRoom.behind(px);
+    else {
+      goBehind(px);
+      tool.hover?.(px);
+    }
+    this.ctx.view.retip();
+  }
+
   /** Ends once nothing needs it: looked at after what runs now, as one tool or form often opens another. */
   private maybeOver(): void {
     queueMicrotask(() => {
@@ -295,7 +319,7 @@ async function floorPicked(ctx: WorkspaceContext): Promise<readonly [number, num
   const { rooms } = interiorState(ctx);
   if (rooms.length === 1) {
     const a = await ctx.session.host.interior<'room'>({ kind: 'room', room: roomRefOf(rooms[0]!) });
-    if (a.ok) return [a.found.frame[3]!, a.found.frame[7]!, a.found.frame[11]!];
+    if (a.ok) return a.found.middle;
   }
   const { viewport, scene } = ctx.view;
   const [w, h] = viewport.cssSize;

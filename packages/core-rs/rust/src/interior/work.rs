@@ -16,7 +16,7 @@ use crate::format::part_types::HULL;
 use crate::format::parts::{Part, PartId};
 use crate::mesh::Mesh;
 use crate::model::body_common::describe_part;
-use crate::model::change::{merge_changes, ChangeEvent};
+use crate::model::change::{merge_changes, ChangeEvent, NoteWarning};
 use crate::model::commands::{add_part, delete_part, motions_with_reseats, replace_geometry, transform_parts, ReplaceGeometryOpts};
 use crate::model::edit::{Made, State};
 use crate::model::hull_motion::{HullMotion, MadeFrom};
@@ -30,6 +30,8 @@ pub struct Work {
     design: Arc<Design>,
     /// The companion as the edit leaves it: removed parts' entries dropped, moved parts' followed.
     companion: Arc<Companion>,
+    /// The rooms before the edit.
+    before: Option<Arc<RoomsEntry>>,
     change: ChangeEvent,
     /// Parts the edit removed that its own record accounts for.
     own: Vec<PartId>,
@@ -66,7 +68,7 @@ impl Work {
 
     /// The same for a question, which changes nothing.
     pub fn reading(before: &State) -> Result<Work, SohError> {
-        Ok(Work { design: before.design().clone(), companion: before.companion().clone(), change: ChangeEvent::nothing(), own: vec![], motions: vec![], made_from: vec![], rooms_as: vec![], later: None, outside_later: false })
+        Ok(Work { design: before.design().clone(), companion: before.companion().clone(), before: before.companion().rooms.clone(), change: ChangeEvent::nothing(), own: vec![], motions: vec![], made_from: vec![], rooms_as: vec![], later: None, outside_later: false })
     }
 
     pub fn design(&self) -> &Arc<Design> {
@@ -87,6 +89,11 @@ impl Work {
     /// The rooms record; an empty one when the ship has none yet.
     pub fn rooms(&self) -> Arc<RoomsEntry> {
         self.companion.rooms.clone().unwrap_or_else(|| Arc::new(RoomsEntry { next: 1.0, ..RoomsEntry::default() }))
+    }
+
+    /// The rooms record as it was before the edit; None when the ship had none.
+    pub fn rooms_before(&self) -> Option<&Arc<RoomsEntry>> {
+        self.before.as_ref()
     }
 
     /// Puts another record in its place: what the `with_new_*` functions of companion/rooms.rs give.
@@ -335,11 +342,20 @@ impl Work {
         }
     }
 
+    /// A note that somebody's work is gone. The app shows `short` in its status bar, whichever tool made the step.
+    pub(super) fn warn(&mut self, note: String, short: String) {
+        self.note(note.clone());
+        if !self.change.warnings.iter().any(|w| w.note == note) {
+            self.change.warnings.push(NoteWarning { note, short, parts: None });
+        }
+    }
+
     /// Does something and leaves out what it has to say.
     pub fn quietly<T>(&mut self, f: impl FnOnce(&mut Work) -> Result<T, SohError>) -> Result<T, SohError> {
-        let said = self.change.notes.len();
+        let (said, warned) = (self.change.notes.len(), self.change.warnings.len());
         let out = f(self);
         self.change.notes.truncate(said);
+        self.change.warnings.truncate(warned);
         out
     }
 
@@ -395,7 +411,8 @@ impl Work {
     }
 
     /// What the op's `run` gives.
-    pub fn finish<'a>(self, before: &State) -> Made<'a> {
+    pub fn finish<'a>(mut self, before: &State) -> Made<'a> {
+        self.notes(super::platforms::not_cut_anew(before, &self.design, &self.companion));
         let Work { design, companion, change, own, motions, made_from, rooms_as, .. } = self;
         let there = companion.rooms.clone();
         let is = |k: &Text| there.as_ref().is_some_and(|e| e.rooms.get(k).is_some());

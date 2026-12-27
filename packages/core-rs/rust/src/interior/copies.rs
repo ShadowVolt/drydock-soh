@@ -12,8 +12,10 @@ use super::extent::{grown, holds, middle_of, refuse, room_bounds};
 use super::given::{Outline, RoomRef};
 use super::keep::made_of;
 use super::links::{add_joint_like, as_it_was, remake_with_rooms, room_name, rooms_of, shape_door, JointKind, LinkDoor, LinkSpec, Side};
+use super::make::{remake_beside, Remake};
 use super::moves::and_inside;
 use super::outer::outer_set;
+use super::platforms::{host_of, platform_of, say_nowhere, to_their_rooms};
 use super::save_room::parts_and_joints;
 use super::saved_rooms::{is_within, standing_notes, touches};
 use super::shape::listed;
@@ -24,7 +26,7 @@ use crate::companion::groups::{copy_groups, copy_room_groups};
 use crate::companion::placed_props::placed_props_of;
 use crate::companion::room_look::with_key;
 use crate::companion::rooms::link_frame;
-use crate::companion::{Companion, Corner, LinkEnd, PlacedPart, PlacedProp, PlacedRoom, PropDef, PropLibrary, PropRoom, Rec, RoomLink, RoomLinkKind, RoomsEntry, Space, Text};
+use crate::companion::{Companion, Corner, LinkEnd, PlacedPart, PlacedProp, PlacedRoom, PropDef, PropLibrary, PropRoom, Rec, RoomLink, RoomLinkKind, RoomRecord, RoomsEntry, Space, Text};
 use crate::format::errors::SohError;
 use crate::format::part_types::{DOOR, HULL};
 use crate::format::parts::{Part, PartId};
@@ -155,6 +157,8 @@ impl Source {
             let r = w.room(k)?;
             let of_hull = match &r.seen {
                 Space::Hull { .. } => true,
+                // Its own lining may be all that one sees of it.
+                _ if super::extent::is_filled(&r) => true,
                 Space::Parts(l) | Space::Fit { of: l, .. } => l.iter().any(|id| w.design().parts.held(*id).is_some_and(|p| p.ty == HULL)),
                 _ => false,
             };
@@ -224,8 +228,10 @@ impl Copy {
 fn copy_to(w: &mut Work, from: &Source, places: &[Mat4], linked: bool) -> Result<(), SohError> {
     let start = w.state();
     let mut made: Vec<Copy> = vec![];
+    let mut platforms: Vec<Text> = vec![];
     for m in places {
         let copy = w.quietly(|w| copy_one(w, from, m))?;
+        platforms.extend(in_their_rooms(w, &start, from, &copy)?);
         with_joints_beside(w, &start, from, &copy, m)?;
         let c = with_props(w.companion(), start.companion(), &copy, m)?;
         let c = copy_groups(&c, &copy.parts);
@@ -241,6 +247,7 @@ fn copy_to(w: &mut Work, from: &Source, places: &[Mat4], linked: bool) -> Result
     if let [copy] = &made[..] {
         standing_notes(w, &copy.rooms.iter().map(|x| x.1.clone()).collect::<Vec<_>>())?;
     }
+    say_nowhere(w, &platforms)?;
     if linked {
         let sets = with_copies(sets_in(&w.rooms()), from, &made);
         put_sets(w, &sets);
@@ -259,6 +266,36 @@ fn copy_one(w: &mut Work, from: &Source, m: &Mat4) -> Result<Copy, SohError> {
     parts.sort_unstable();
     let list = |l: &Rec<Text>| l.iter().map(|(a, b)| (a.clone(), b.clone())).collect();
     Ok(Copy { rooms: list(&r.rooms), links: list(&r.links), parts, names: r.names })
+}
+
+/// A platform copied without the room it stands in stands in the room it came to, and in the first one's where no other holds it: it is cut out of it like the first. Gives those platforms.
+fn in_their_rooms(w: &mut Work, start: &State, from: &Source, copy: &Copy) -> Result<Vec<Text>, SohError> {
+    let Some(e) = start.companion().rooms.clone() else { return Ok(vec![]) };
+    let mut out: Vec<Text> = vec![];
+    for (of, new) in &copy.rooms {
+        let host = host_of(&e, of);
+        if platform_of(&*w.room(new)?).is_none() || host.as_ref().is_some_and(|h| from.keys.contains(h)) {
+            continue;
+        }
+        if let Some(host) = host {
+            let h = w.room(&host)?;
+            w.set_room(&host, RoomRecord { inside: h.inside.iter().filter(|k| *k != new).chain([new]).cloned().collect(), ..(*h).clone() });
+        }
+        out.push(new.clone());
+    }
+    if out.is_empty() {
+        return Ok(out);
+    }
+    to_their_rooms(w, &out)?;
+    let now = w.rooms();
+    let mut rooms = out.clone();
+    for host in out.iter().filter_map(|k| host_of(&now, k)) {
+        if !rooms.contains(&host) {
+            rooms.push(host);
+        }
+    }
+    w.quietly(|w| remake_beside(w, &now, Remake { rooms, ..Remake::default() }))?;
+    Ok(out)
 }
 
 /// The placed props among the parts a copy was made of, and the saved rooms among its rooms, as ones of their own that follow the same library. One of which something stayed behind is
@@ -390,7 +427,7 @@ pub(super) fn joint_like(w: &mut Work, e: &Arc<RoomsEntry>, like: &Text, l: &Arc
     let [Side::Room(from), far] = &ends[..] else { return Ok(None) };
     let (kind, door, lost) = kind_like(w, l, m);
     let outer = outer_set(l).filter(|_| *far == Side::Outside).map(|o| joint_by(m, &place, &o.0).1);
-    let spec = LinkSpec { kind, from: from.clone(), to: far.clone(), at, outline, door, crew: Some(l.crew), outer };
+    let spec = LinkSpec { kind, from: from.clone(), to: far.clone(), at, outline, door, crew: Some(l.crew), outer, hold: None };
     let key = w.quietly(|w| add_joint_like(w, &spec, l))?;
     if w.link(&key)?.gap.is_some() {
         return Ok(None);

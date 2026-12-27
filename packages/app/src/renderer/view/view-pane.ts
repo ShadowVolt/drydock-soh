@@ -152,6 +152,7 @@ export class ViewPane {
   /** What an open hull tool waits for from a press in the view: a line drawn across it, or a click (ViewPress). */
   readonly toolPointer = new ToolPointer();
   /** Asked once a frame while the pointer moves with no button held, and with null as it leaves the view: its words stand at the pointer in place of the part's name (hover-tip.ts). */
+  retip(): void { this.tip.again(); }
   set pointed(fn: Pointed | null) {
     this.tip.pointed = fn;
   }

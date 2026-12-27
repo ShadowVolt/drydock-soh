@@ -11,6 +11,7 @@ import { Session, type WindowView } from '../src/session';
 import { rootedFiles } from '../src/files';
 import { tools, viewTools } from '../src/index';
 import { encodePng } from '../../../tools/test/png';
+import { rooted } from './helpers/rooted';
 
 /** The app's sample design: Hull #1, a 20 x 40 x 10 ft box, and Mesh #2 "Fin", a 2 x 4 x 4 ft box beside it. */
 const sampleDesign = api.applyEdits(api.newDesign('spacecraft', 'Sample'), [
@@ -93,15 +94,15 @@ const mirrorX = (p: readonly number[]): number[] => [-p[0]!, p[1]!, p[2]!];
 
 describe('the reference planes', () => {
   it('list_references names each plane in one line', async () => {
-    expect((await run('list_references', {})).text.split('\n')).toEqual([
-      'ref-1: references/side.png, left side, 60.37 ft wide, center (0, 0, 3.94) ft, 50% opaque, locked, shown',
-      'ref-2: references/top.png, chosen plane, right (1, 0, 0), up (0, 1, 0), 30.18 ft wide, center (0, 0, 0) ft, 100% opaque, not locked, hidden']);
+    expect(rooted((await run('list_references', {})).text, root).split('\n')).toEqual([
+      'ref-1: <root>/references/side.png, left side, 60.37 ft wide, center (0, 0, 3.94) ft, 50% opaque, locked, shown',
+      'ref-2: <root>/references/top.png, chosen plane, right (1, 0, 0), up (0, 1, 0), 30.18 ft wide, center (0, 0, 0) ft, 100% opaque, not locked, hidden']);
     expect((await runOn(sessionOn(null, {}, root, root), 'list_references', {})).text).toBe('There are no reference pictures.');
   });
 
   it('add_or_change_reference adds a plane from a picture in references/, as one undo step', async () => {
     const r = await run('add_or_change_reference', { file: 'references/top.png', view: 'top' });
-    expect(r.text).toMatch(/^Added ref-3: references\/top\.png, top side, /); expect(s.doc!.companion.references.length).toBe(3);
+    expect(rooted(r.text, root)).toMatch(/^Added ref-3: <root>\/references\/top\.png, top side, /); expect(s.doc!.companion.references.length).toBe(3);
     expect(planeOf(s, 'ref-3').heightFt / planeOf(s, 'ref-3').widthFt).toBeCloseTo(api.pngSize(top)[1] / api.pngSize(top)[0], 9);
     s.doc!.undo(); expect(s.doc!.companion.references.length).toBe(2);
   });
@@ -113,16 +114,16 @@ describe('the reference planes', () => {
     await run('add_or_change_reference', { id: 'ref-2', scale: { a: [1, 1], b: [3, 1], real_ft: 4 } });
     expect(planeOf(s, 'ref-2')).toEqual(api.scaleReference(planeBefore, [1, 1], [3, 1], 4));
     const r = await run('add_or_change_reference', { id: 'ref-2', width_ft: 10, origin: [1, 2, 3] });
-    expect(r.text).toBe('Changed ref-2: references/top.png, chosen plane, right (1, 0, 0), up (0, 1, 0), 10 ft wide, center (1, 2, 3) ft, 25% opaque, not locked, shown.');
+    expect(rooted(r.text, root)).toBe('Changed ref-2: <root>/references/top.png, chosen plane, right (1, 0, 0), up (0, 1, 0), 10 ft wide, center (1, 2, 3) ft, 25% opaque, not locked, shown.');
     expect(planeOf(s, 'ref-2').heightFt).toBeCloseTo(10, 9);
     const turned = await run('add_or_change_reference', { id: 'ref-2', view: 'chosen', u: [0, 1, 0], v: [0, 0, 1] });
     expect(planeOf(s, 'ref-2').u).toEqual([0, 1, 0]);
-    expect(turned.text).toMatch(/^Changed ref-2: references\/top\.png, chosen plane, right \(0, 1, 0\), up \(0, 0, 1\), /);
+    expect(rooted(turned.text, root)).toMatch(/^Changed ref-2: <root>\/references\/top\.png, chosen plane, right \(0, 1, 0\), up \(0, 0, 1\), /);
     // A turned plane's frame to two decimals; an axis plane's line names only its side.
     expect((await run('read_reference', { id: 'ref-2' })).text).toContain('chosen plane, right (0, 1, 0), up (0, 0, 1),');
     const tilted = Math.SQRT1_2;
     await run('add_or_change_reference', { id: 'ref-2', view: 'chosen', u: [tilted, tilted, 0], v: [0, 0, 1] });
-    expect((await run('list_references', {})).text).toContain('ref-2: references/top.png, chosen plane, right (0.71, 0.71, 0), up (0, 0, 1), ');
+    expect(rooted((await run('list_references', {})).text, root)).toContain('ref-2: <root>/references/top.png, chosen plane, right (0.71, 0.71, 0), up (0, 0, 1), ');
     await run('add_or_change_reference', { id: 'ref-2', view: 'front' });
     expect(planeOf(s, 'ref-2').view).toBe('front'); expect(planeOf(s, 'ref-2').u).toEqual(api.referenceFrame('front').u);
   });
@@ -131,27 +132,29 @@ describe('the reference planes', () => {
     mkdirSync(join(root, 'refs'));
     writeFileSync(join(root, 'refs', 'plan.png'), top);
     const r = await run('add_or_change_reference', { file: 'refs/plan.png', view: 'top', width_ft: 40 });
-    expect(r.text).toMatch(/^Added ref-3: references\/plan\.png, top side, 40 ft wide, /);
+    expect(rooted(r.text, root)).toMatch(/^Added ref-3: <root>\/references\/plan\.png, top side, 40 ft wide, /);
     expect(new Uint8Array(readFileSync(join(root, 'references', 'plan.png')))).toEqual(top);
     expect(new Uint8Array(readFileSync(join(root, 'refs', 'plan.png')))).toEqual(top);
     s.doc!.undo();
     expect(s.doc!.companion.references.length).toBe(2);
     // The same picture again is the same file.
-    expect((await run('add_or_change_reference', { file: 'refs/plan.png' })).text).toContain('references/plan.png');
+    expect(rooted((await run('add_or_change_reference', { file: 'refs/plan.png' })).text, root)).toContain('<root>/references/plan.png');
+    // By the full path that an answer gives, it is the design's own picture, not one to copy.
+    expect(rooted((await run('add_or_change_reference', { file: join(root, 'references', 'plan.png') })).text, root)).toContain('<root>/references/plan.png');
     expect(readdirSync(join(root, 'references')).filter((f) => f.startsWith('plan'))).toEqual(['plan.png']);
   });
 
   it('a second picture of the same name gets a name of its own', async () => {
     mkdirSync(join(root, 'refs'));
     writeFileSync(join(root, 'refs', 'side.png'), top);
-    expect((await run('add_or_change_reference', { file: 'refs/side.png' })).text).toMatch(/^Added ref-3: references\/side 2\.png, /);
+    expect(rooted((await run('add_or_change_reference', { file: 'refs/side.png' })).text, root)).toMatch(/^Added ref-3: <root>\/references\/side 2\.png, /);
     expect(new Uint8Array(readFileSync(join(root, 'references', 'side.png')))).toEqual(side);
   });
 
   it('add_or_change_reference keeps a JPEG as a PNG, and a very large picture at 4096 px', async () => {
     writeFileSync(join(root, 'drawing.jpg'), readFileSync(new URL('../../core-rs/test/fixtures/drawing.jpg', import.meta.url)));
     const r = await run('add_or_change_reference', { file: 'drawing.jpg', width_ft: 20 });
-    expect(r.text).toMatch(/^Added ref-3: references\/drawing\.png, /);
+    expect(rooted(r.text, root)).toMatch(/^Added ref-3: <root>\/references\/drawing\.png, /);
     expect(planeOf(s, 'ref-3').heightFt).toBeCloseTo(10, 9);
     const png = new Uint8Array(readFileSync(join(root, 'references', 'drawing.png')));
     expect(api.pngSize(png)).toEqual([200, 100]);
@@ -164,7 +167,7 @@ describe('the reference planes', () => {
 
   it('a file outside is refused as before', async () => {
     await expect(run('add_or_change_reference', { file: '../elsewhere/references/side.png' })).rejects.toThrow(/^add_or_change_reference: .*outside the project folder/);
-    await expect(run('add_or_change_reference', { file: 'gone.png' })).rejects.toThrow(/^add_or_change_reference: there is no file gone\.png/);
+    await expect(run('add_or_change_reference', { file: 'gone.png' })).rejects.toThrow(`add_or_change_reference: there is no file ${join(root, 'gone.png')}`);
     writeFileSync(join(root, 'notes.png'), 'notes');
     await expect(run('add_or_change_reference', { file: 'notes.png' })).rejects.toThrow(/PNG or JPEG/);
     // A call refused for another reason leaves no copy behind.
@@ -177,7 +180,7 @@ describe('the reference planes', () => {
     const r = await run('render_view', { view: 'top', size: 64, save: 'renders/top.png' });
     const saved = new Uint8Array(readFileSync(join(root, 'renders', 'top.png')));
     expect(saved).toEqual(r.images![0]!.png);
-    expect(r.text).toContain('Saved as renders/top.png.');
+    expect(r.text).toContain(`Saved as ${join(root, 'renders', 'top.png')}.`);
     const again = await run('render_view', { views: ['left', 'top'], size: 64, save: 'renders/top.png' });
     expect(new Uint8Array(readFileSync(join(root, 'renders', 'top.png')))).toEqual(again.images![0]!.png);
     writeFileSync(join(root, 'list.png'), 'not a picture');
@@ -202,7 +205,7 @@ describe('the reference planes', () => {
 
   it('add_or_change_reference puts a new plane on the left view when no view is given, as the panel does', async () => {
     const r = await run('add_or_change_reference', { file: 'references/top.png' });
-    expect(r.text).toMatch(/^Added ref-3: references\/top\.png, left side, /);
+    expect(rooted(r.text, root)).toMatch(/^Added ref-3: <root>\/references\/top\.png, left side, /);
     expect(planeOf(s, 'ref-3').u).toEqual(api.referenceFrame('left').u);
   });
 
@@ -211,7 +214,7 @@ describe('the reference planes', () => {
   });
 
   it('add_or_change_reference removes a plane and leaves its file', async () => {
-    expect((await run('add_or_change_reference', { id: 'ref-2', remove: true })).text).toBe('Removed ref-2; references/top.png stays in the folder.');
+    expect(rooted((await run('add_or_change_reference', { id: 'ref-2', remove: true })).text, root)).toBe('Removed ref-2; <root>/references/top.png stays in the folder.');
     expect(existsSync(join(root, 'references/top.png'))).toBe(true);
     expect(s.doc!.companion.references.map((p) => p.id)).toEqual(['ref-1']);
   });
@@ -225,11 +228,11 @@ describe('the reference planes', () => {
   it('read_reference returns the picture only when asked, scaled down', async () => {
     const r = await run('read_reference', { id: 'ref-1', size: 256 }); expect(r.images!.length).toBe(1); expect(pngWidth(r.images![0]!.png)).toBeLessThanOrEqual(256);
     expect(api.sharedBufferViews(r)).toEqual([]);   // PR #24's guard: the PNG bytes own their buffer
-    expect(r.text.split('\n')[0]).toBe('ref-1: references/side.png, left side, 60.37 ft wide, center (0, 0, 3.94) ft, 50% opaque, locked, shown');
+    expect(rooted(r.text, root).split('\n')[0]).toBe('ref-1: <root>/references/side.png, left side, 60.37 ft wide, center (0, 0, 3.94) ft, 50% opaque, locked, shown');
     await expect(run('read_reference', { id: 'ref-9' })).rejects.toThrow(/ref-1, ref-2/);
     await expect(run('read_reference', { id: 'ref-1', size: 32 })).rejects.toThrow(/64 to 1024/);
     rmSync(join(root, 'references', 'side.png'));
-    await expect(run('read_reference', { id: 'ref-1' })).rejects.toThrow(/^read_reference: references\/side\.png can't be read: /);
+    await expect(run('read_reference', { id: 'ref-1' })).rejects.toThrow(`read_reference: ${join(root, 'references', 'side.png')} can't be read: `);
   });
 
   it('render_view with references draws the shown planes', async () => {
@@ -237,7 +240,7 @@ describe('the reference planes', () => {
     expect(withRefs.images![0]!.png).not.toEqual(without.images![0]!.png);
     rmSync(join(root, 'references', 'side.png'));
     const missing = await run('render_view', { view: 'left', references: true });
-    expect(missing.text).toMatch(/ref-1 \(references\/side\.png\) was left out: it can't be read/);
+    expect(rooted(missing.text, root)).toMatch(/ref-1 \(<root>\/references\/side\.png\) was left out: it can't be read/);
   });
 
   it('render_view names the pictures it drew and the parts they cover', async () => {
@@ -260,7 +263,7 @@ describe('the reference planes', () => {
     const r = await runOn(o, 'render_view', { view: 'left', references: true });
     expect(r.images!.length).toBe(1);
     expect(r.text).toContain('Reference pictures: ref-1 (left side, 50% opaque) drawn, unlit.');
-    expect(r.text).toContain('ref-3 (references/huge.png) was left out: with the pictures before it, they would come to more than 67,108,864 pixels once decoded, the most one render takes.');
+    expect(rooted(r.text, root)).toContain('ref-3 (<root>/references/huge.png) was left out: with the pictures before it, they would come to more than 67,108,864 pixels once decoded, the most one render takes.');
   });
 
   it('compare_with_reference from the planes scores at the plane\'s scale, with no length given', async () => {
@@ -272,6 +275,129 @@ describe('the reference planes', () => {
     const none = sessionOn(join(root, 'Ship.SoH'), { references: [planeChosen] }, root, root);
     await expect(runOn(none, 'compare_with_reference', { from_planes: true })).rejects.toThrow('compare_with_reference: there is no shown reference plane on an axis view; set one with add_or_change_reference or the References panel');
     await expect(run('compare_with_reference', {})).rejects.toThrow(/references/);
+  });
+});
+
+/** A gray picture, each pixel's gray from `at`. */
+const drawn = (w: number, h: number, at: (x: number, y: number) => number): Uint8Array =>
+  encodePng(w, h, Uint8Array.from({ length: 3 * w * h }, (_, i) => at(Math.floor(i / 3) % w, Math.floor(i / 3 / w))));
+/** Black in the boxes [x0, y0, x1, y1] on white. */
+const boxes = (w: number, h: number, ...of: [number, number, number, number][]): Uint8Array =>
+  drawn(w, h, (x, y) => (of.some(([x0, y0, x1, y1]) => x >= x0 && x < x1 && y >= y0 && y < y1) ? 0 : 255));
+const hulls = (...of: [number[], number[]][]): api.Design =>
+  api.applyEdits(api.newDesign('spacecraft'), of.map(([lo, hi]) => api.addPartOfType('Hull', { faces: api.box(lo as never, hi as never) }))).design;
+const scoreOf = (text: string, view: string): number => Number(new RegExp(`^${view}: silhouette score ([\\d.]+)`, 'm').exec(text)![1]);
+
+describe('reference pictures as they are', () => {
+  it('render_view draws a reference on a design with no parts', async () => {
+    // 400 ft wide, far larger than the view of an empty design would be.
+    const plane: api.ReferencePlane = { ...planeLeft, view: 'top', ...api.referenceFrame('top'), origin: [0, 0, 0], widthFt: 400, heightFt: 400, opacity: 1 };
+    writeFileSync(join(root, 'references', 'side.png'), boxes(64, 64, [0, 0, 64, 64]));
+    const o = sessionOn(join(root, 'Ship.SoH'), { references: [plane] }, root, root, api.newDesign('spacecraft'));
+    /** The share of the picture that the references change. */
+    const changed = async (args: object): Promise<number> => {
+      const [a, b] = [true, false].map((references) => runOn(o, 'render_view', { ...args, references, size: 64 }));
+      const [p, q] = [await a!, await b!].map((r) => api.readPicture(r.images![0]!.png).pixels);
+      let n = 0;
+      for (let i = 0; i < p!.length; i += 4) if (p![i] !== q![i]) n++;
+      return n / (p!.length / 4);
+    };
+    expect(await changed({ view: 'top' })).toBeGreaterThan(0.6);
+    expect(await changed({ view: 'bottom' })).toBeGreaterThan(0.6);
+    expect(await changed({ views: ['top', 'bottom'] })).toBeGreaterThan(0.3);
+    expect(await changed({ camera: { eye: [0, 0, 900], target: [0, 0, 0], up: [0, 1, 0], orthoHeight: 800 } })).toBeGreaterThan(0.2);
+  });
+
+  it("a bottom plane has starboard on the picture's left, and compare scores it", async () => {
+    // A hull with a block to starboard at the stern, drawn from below at 4 pixels a foot, and the same picture mirrored.
+    const d = hulls([[-10, -20, -5], [10, 20, 5]], [[10, -20, -5], [20, -10, 5]]);
+    writeFileSync(join(root, 'references', 'below.png'), boxes(140, 180, [50, 10, 130, 170], [10, 130, 50, 170]));
+    writeFileSync(join(root, 'references', 'mirrored.png'), boxes(140, 180, [10, 10, 90, 170], [90, 130, 130, 170]));
+    const compared = async (file: string, more: object = {}): Promise<string> => {
+      const o = sessionOn(join(root, 'Ship.SoH'), {}, root, root, d);
+      const added = await runOn(o, 'add_or_change_reference', { file: `references/${file}`, view: 'bottom', width_ft: 35 });
+      expect(rooted(added.text, root)).toMatch(/^Added ref-1: <root>\/references\/\w+\.png, bottom side, 35 ft wide, /);
+      expect([planeOf(o, 'ref-1').u, planeOf(o, 'ref-1').v]).toEqual([[-1, 0, 0], [0, 1, 0]]);
+      return (await runOn(o, 'compare_with_reference', { from_planes: true, ...more })).text;
+    };
+    const text = await compared('below.png');
+    expect(scoreOf(text, 'bottom')).toBeGreaterThan(0.99);
+    expect(text).toContain('seen from below, nose up the picture');
+    expect(text).not.toContain('Left out');
+    expect(scoreOf(await compared('below.png', { by_place: true }), 'bottom')).toBeGreaterThan(0.99);
+    expect(scoreOf(await compared('mirrored.png'), 'bottom')).toBeLessThan(0.9);
+    // The picture that render_view gives from below is one of that side.
+    writeFileSync(join(root, 'own.png'), api.render(d, { view: 'bottom', textures: 'flat', labels: false, outlines: false, size: 800 }));
+    const own = await runOn(sessionOn(join(root, 'Ship.SoH'), {}, root, root, d), 'compare_with_reference', { references: [{ view: 'bottom', path: 'own.png' }], length_ft: 40 });
+    expect(scoreOf(own.text, 'bottom')).toBeGreaterThan(0.97);
+  });
+
+  it('the answer says how far the reference was moved', async () => {
+    // A hull 200 ft long, and two drawings of 208 ft at 4 pixels a foot, nose up: longer aft over 10 of the 40 ft of width, and over all of it.
+    const o = sessionOn(join(root, 'Ship.SoH'), {}, root, root, hulls([[-20, -100, 0], [20, 100, 20]]));
+    writeFileSync(join(root, 'nub.png'), boxes(200, 880, [20, 20, 180, 820], [80, 820, 120, 852]));
+    writeFileSync(join(root, 'long.png'), boxes(200, 880, [20, 20, 180, 852]));
+    const fit = (path: string) => runOn(o, 'compare_with_reference', { references: [{ view: 'top', path }], length_ft: 208 });
+    /** The pixels of the overlay that only the design covers. */
+    const blue = (png: Uint8Array): number => {
+      const p = api.readPicture(png).pixels;
+      let n = 0;
+      for (let i = 0; i < p.length; i += 4) if (p[i] === 0 && p[i + 2] === 255) n++;
+      return n;
+    };
+    const nub = await fit('nub.png');
+    expect(nub.text).toContain('with the reference 4.0 ft farther aft than center on center; the score is center on center.');
+    expect(nub.text).toContain('The reference reaches 8.0 ft farther aft than the ship from x -5 to 5.');
+    expect(blue(nub.images![0]!.png)).toBe(0);
+    // Center on center, 7,880 square feet are in both and 8,200 in either.
+    expect(scoreOf(nub.text, 'top')).toBeCloseTo(7880 / 8200, 2);
+    const long = await fit('long.png');
+    expect(long.text).toContain('The lengths differ by 8.0 ft and neither end agrees better, so each end shows half of it.');
+    expect(long.text).not.toContain('farther aft than center on center');
+    expect(long.text).toContain('The reference reaches 4.0 ft farther aft than the ship');
+    expect(long.text).toContain('The reference reaches 4.0 ft farther forward than the ship');
+  });
+
+  // A hull 200 ft long and 20 ft high, drawn from starboard at 4 pixels a foot.
+  const SIDE = [20, 20, 820, 100] as const;
+  const sideOf = (gray: (x: number, y: number, ship: boolean) => number): Uint8Array =>
+    drawn(840, 120, (x, y) => gray(x, y, x >= SIDE[0] && y >= SIDE[1] && x < SIDE[2] && y < SIDE[3]));
+  const long = (): Session => sessionOn(join(root, 'Ship.SoH'), {}, root, root, hulls([[-20, -100, 0], [20, 100, 20]]));
+
+  it('a pale end of a drawing is warned about', async () => {
+    // The foremost 40 ft are a gray near the white of the paper.
+    const png = sideOf((x, _, ship) => (!ship ? 255 : x >= 660 ? 240 : 0));
+    writeFileSync(join(root, 'pale.png'), png);
+    writeFileSync(join(root, 'references', 'pale.png'), png);
+    const o = long();
+    const fit = async (more: object = {}): Promise<string> => (await runOn(o, 'compare_with_reference', { references: [{ view: 'right', path: 'pale.png' }], length_ft: 200, ...more })).text;
+    const text = await fit();
+    expect(text).toContain('Warning: the right reference has pale places past the shape that was read: 40.0 ft at the right.');
+    // The contrast it names reads the whole drawing.
+    const contrast = Number(/Contrast ([\d.]+) reads them/.exec(text)![1]);
+    const read = await fit({ contrast });
+    expect(scoreOf(read, 'right')).toBeGreaterThan(0.99);
+    expect(read).not.toContain('pale');
+    // On a plane the drawing keeps its scale. All of it is laid on the ship, so the end that is pale is the one told, and the other matches.
+    await runOn(o, 'add_or_change_reference', { file: 'references/pale.png', view: 'right', width_ft: 210 });
+    const plane = (await runOn(o, 'compare_with_reference', { from_planes: true })).text;
+    expect(plane).toMatch(/The ship reaches 40\.0 ft farther forward than the reference from z \S+ to \S+ \(the drawing is pale there\)\./);
+    expect(plane).not.toContain('farther aft than the reference');
+    expect(plane).not.toContain('scaled without them');
+  });
+
+  it('a grainy scan is not', async () => {
+    let seed = 7;
+    const random = (): number => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const grains = Array.from({ length: 840 * 120 }, () => Math.round(random() * 14));
+    writeFileSync(join(root, 'scan.png'), sideOf((x, y, ship) => (ship ? grains[y * 840 + x]! : 255 - grains[y * 840 + x]!)));
+    const o = long();
+    const fit = async (more: object = {}): Promise<string> => (await runOn(o, 'compare_with_reference', { references: [{ view: 'right', path: 'scan.png' }], length_ft: 200, ...more })).text;
+    const text = await fit();
+    expect(scoreOf(text, 'right')).toBeGreaterThan(0.99);
+    expect(text).not.toContain('pale');
+    // The grain is enough to read as ship at a quarter of the contrast.
+    expect(scoreOf(await fit({ contrast: 10 }), 'right')).toBeLessThan(0.99);
   });
 });
 
@@ -472,7 +598,7 @@ describe('add_reference_from_url (1b-2b Task 16)', () => {
     expect(asked[1]![1]).toBe('left');
   });
 
-  it('checks its input: 1 to 10 links, a view of the five', async () => {
+  it('checks its input: 1 to 10 links, a view of the six', async () => {
     s.fetchPictures = async () => [];
     await expect(run('add_reference_from_url', { urls: [] })).rejects.toThrow(/1 to 10/);
     await expect(run('add_reference_from_url', { urls: range(11).map((i) => `https://a.test/${i}.png`) })).rejects.toThrow(/1 to 10/);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Layout's buttons: Room, Hallway, Opening, Between Floors and Way In, each with its kinds. They are for whoever looks for a button, and for what no pull can start. The kinds
+// Layout's buttons: Room, Hallway, Platform, Opening, Between Floors and Way In, each with its kinds. They are for whoever looks for a button, and for what no pull can start. The kinds
 // open today's tools with what they are to be: what ToolWith has no word for is told to the tool's own file first (blockOf, doorFrom, shapeFrom, entranceWith).
 import type * as api from '@drydock-soh/core/api';
 import { TEXT } from '../../shared/text';
@@ -48,6 +48,18 @@ const ROOMS: readonly ShelfKind[] = [
 ];
 
 const HALLWAY: readonly ShelfKind[] = [{ id: 'hallway', word: T.buttons.hallway, icon: 'corridor', run: (d) => begin(d, 'corridor'), on: (d) => d.state.tool === 'corridor' }];
+
+/** A platform stands in a room, so a ship with none has no place for one. */
+const platform = (id: NonNullable<ToolWith['platform']>, icon: ShelfKind['icon'], tip?: string): ShelfKind => ({
+  id,
+  word: T.kinds.platform[id],
+  ...(tip ? { tip } : {}),
+  icon,
+  run: (d) => begin(d, 'platform', { platform: id }),
+  on: (d) => d.state.tool === 'platform' && (d.state.toolWith.platform ?? 'box') === id,
+  can: (d) => (d.state.view?.rooms.length === 0 ? TEXT.interior.platform.noRoom : true),
+});
+const PLATFORMS: readonly ShelfKind[] = [platform('box', 'platform'), platform('corners', 'outline'), platform('floor', 'wholeFloor', T.kindTips.floor)];
 
 /** An opening to the outside is the same tool as a gap between rooms, opened to go there. */
 const gap = (space: boolean): Pick<ShelfKind, 'icon' | 'run' | 'on'> => ({
@@ -140,11 +152,12 @@ const WAYS_IN: readonly ShelfKind[] = [
   { id: 'mark', word: T.kinds.wayIn.mark, tip: T.kindTips.mark, icon: 'entrance', run: (d) => (entranceWith(null), begin(d, 'markEntrance')), on: (d) => d.state.tool === 'markEntrance' && entranceBuilds() === null },
 ];
 
-const button = (id: 'room' | 'hallway' | 'opening' | 'window' | 'between' | 'wayIn', icon: ShelfButton['icon'], kinds: ShelfButton['kinds'], ready?: ShelfButton['ready']): ShelfButton => ({ id, word: T.buttons[id], tip: T.tips[id], icon, kinds, ...(ready ? { ready } : {}) });
+const button = (id: 'room' | 'hallway' | 'platform' | 'opening' | 'window' | 'between' | 'wayIn', icon: ShelfButton['icon'], kinds: ShelfButton['kinds'], ready?: ShelfButton['ready']): ShelfButton => ({ id, word: T.buttons[id], tip: T.tips[id], icon, kinds, ...(ready ? { ready } : {}) });
 
 export const LAYOUT_BUTTONS: readonly ShelfButton[] = [
   button('room', 'block', () => ROOMS),
   button('hallway', 'corridor', () => HALLWAY),
+  button('platform', 'platform', () => PLATFORMS),
   button('opening', 'opening', () => [{ id: 'gap', word: T.kinds.opening.gap, tip: T.kindTips.gap, ...gap(false) }, ...doorKinds()], () => readDoors()),
   button('window', 'window', () => WINDOWS),
   button('between', 'stairs', () => BETWEEN),

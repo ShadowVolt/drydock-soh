@@ -9,8 +9,8 @@
 //!
 //! **How one follows the other** (`follow_twins`): from the ship before a step and after it. A room that moved whole moves its twin with all
 //! that is in it; sides that moved move the twin's own (moves.rs `move_sides`), so what stands by them and the doors in them go along; any other
-//! shape is given to the twin whole, and so is where people can be, when that has a shape of its own. Names follow by their first part, and doors, openings and windows by their place. What nobody
-//! listed doesn't follow: light, looks, what stands in a room. Linked copies follow in those too (copies_follow.rs).
+//! shape is given to the twin whole, and so is where people can be, when that has a shape of its own. A platform's gravity height and held edges follow too. Names follow by their first part, and
+//! doors, openings and windows by their place. What nobody listed doesn't follow: light, looks, what stands in a room. Linked copies follow in those too (copies_follow.rs).
 
 use super::copies::{kind_like, leave, say_open, sets_in};
 use super::copies_follow::{follow_copies, is_redrawn};
@@ -22,8 +22,10 @@ use super::extent::{grown, meets, refuse, room_bounds, space_corners};
 use super::given::{Outline, RoomRef};
 use super::keep::made_of;
 use super::links::{add_joint_like, as_it_was, remake_with_rooms, rooms_of, shape_door, JointKind, LinkPatch, LinkSpec, RemoveRoomLink, SetRoomLink, Side};
-use super::make::{make_room, numbered, reshape, NewShapeOpts, RemoveRoom, RemoveRoomOpts, RoomOpts, RoomPatch, RoomShape, SetRoom, SpaceShape};
+use super::make::{make_room, numbered, remake, reshape, NewShapeOpts, Remake, RemoveRoom, RemoveRoomOpts, RoomOpts, RoomPatch, RoomShape, SetRoom, SpaceShape};
 use super::outer::outer_set;
+use super::rim::{hold_like, is_to_space};
+use super::platforms::{apart_from_room, held_edges, host_of, platform_of, with_held_edges, with_platform, Platform, PlatformOpts};
 use super::moves::{and_inside, down_by, move_rooms, move_sides, with_sides, SideMoved};
 use super::shape::{ceiling_at, floor_at, pieces_of};
 use super::work::Work;
@@ -311,8 +313,10 @@ fn sides_across(a: &RoomRecord, b: &RoomRecord) -> Option<Vec<(SideKey, SideKey)
     Some(out)
 }
 
-/// Whether two rooms are each other's mirror image.
+/// Whether two rooms are each other's mirror image. Two platforms are, however high the rooms they stand in.
 pub(super) fn is_across(a: &RoomRecord, b: &RoomRecord) -> bool {
+    let (a, b) = (apart_from_room(a), apart_from_room(b));
+    let (a, b): (&RoomRecord, &RoomRecord) = (&a, &b);
     match (&a.seen, &b.seen) {
         (Space::Pieces(_), _) => sides_across(a, b).is_some(),
         _ => one_place(a, b, &over_middle, TWIN_FT),
@@ -408,6 +412,8 @@ fn same_shape(a: &Arc<RoomRecord>, b: &Arc<RoomRecord>) -> bool {
     if Arc::ptr_eq(a, b) || a.frame == b.frame && a.seen == b.seen {
         return true;
     }
+    let (a, b) = (apart_from_room(a), apart_from_room(b));
+    let (a, b): (&RoomRecord, &RoomRecord) = (&a, &b);
     let (Space::Pieces(l), Space::Pieces(m)) = (&a.seen, &b.seen) else { return one_place(a, b, &|p| *p, 1e-6) };
     let same = |p: &Piece, q: &Piece| {
         let (x, y) = (corners(a, p), corners(b, q));
@@ -442,7 +448,8 @@ fn without_side(name: &str) -> &str {
 
 // ------------------------------------------------------------------ made as two
 
-/// `makeRoom` with `twin`: the room, and its mirror image on the ship's other side, as twins. The two are called by one name and their sides.
+/// `makeRoom` with `twin`: the room, and its mirror image on the ship's other side, as twins. The two are called by one name and their sides. A platform's mirror image stands in the twin of
+/// its room, or in that room itself; where it has none there, as when it lies across the middle or goes from wall to wall, the one platform is made.
 pub(super) fn make_twins(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Result<(), SohError> {
     let (seen, frame) = shape.space("p1")?;
     let frame = frame.unwrap_or_else(identity);
@@ -455,10 +462,22 @@ pub(super) fn make_twins(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Resul
     };
     let across_x: Vec<f64> = if !matches!(seen, Space::Pieces(_)) { space_corners(None, &frame, &seen).iter().map(|p| p[0]).collect() } else { pieces_of(&seen).iter().flat_map(|p| p.outline.iter().map(|c| apply_point(&frame, &[c.at[0], c.at[1], floor_at(&p.floor, &c.at)])[0])).collect() };
     let [lo, hi] = across_x.iter().fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], x| [lo.min(*x), hi.max(*x)]);
-    if lo < -TWIN_FT && hi > TWIN_FT {
+    let over_middle = lo < -TWIN_FT && hi > TWIN_FT;
+    let mut there_too = o.platform.clone();
+    if let Some(p) = &mut there_too {
+        let at = w.key(&p.room)?;
+        let host = host_of(&w.rooms(), &at).unwrap_or(at);
+        let twin = twin_of(&w.rooms(), &host)?;
+        if twin.is_none() && (over_middle || p.whole == Some(true)) {
+            return make_room(w, shape, &RoomOpts { twin: None, ..o.clone() }).map(|_| ());
+        }
+        // The joint is on this side.
+        *p = PlatformOpts { room: RoomRef::Key(twin.unwrap_or(host)), joint: None, ..p.clone() };
+    }
+    if over_middle {
         return refuse("a room that lies across the ship's middle has no mirror copy on the other side");
     }
-    let given = o.name.as_ref().map_or_else(|| "Room".to_owned(), Text::to_string);
+    let given = o.name.as_ref().map_or_else(|| if o.platform.is_some() { "Platform" } else { "Room" }.to_owned(), Text::to_string);
     let used: Vec<String> = w.rooms().rooms.values().map(|r| r.name.to_string().to_lowercase()).collect();
     let name = numbered(without_side(&given), &|n| SIDES.iter().any(|s| used.contains(&format!("{n}{s}").to_lowercase())));
     let side = usize::from(lo + hi < 0.0);
@@ -467,7 +486,7 @@ pub(super) fn make_twins(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Resul
     let names = if given.trim().is_empty() { [o.name.clone(), o.name.clone()] } else { [named(side), named(1 - side)] };
     let [here, beyond] = names;
     let a = make_room(w, &RoomShape::Space(SpaceShape { seen, walked, frame: Some(frame) }), &RoomOpts { name: here, twin: None, ..o.clone() })?;
-    let opts = RoomOpts { name: beyond, twin: None, gravity: gravity.flatten(), ..o.clone() };
+    let opts = RoomOpts { name: beyond, twin: None, gravity: gravity.flatten(), platform: there_too, ..o.clone() };
     let b = make_room(w, &RoomShape::Space(SpaceShape { seen: mirrored, walked: there.flatten(), frame: Some(across(&frame)) }), &opts)?;
     pair(w, &a, &b);
     Ok(())
@@ -516,11 +535,13 @@ fn follow_pairs(before: &State, mut done: Done) -> Result<Done, SohError> {
     let same = Arc::ptr_eq(&was, &now) && done.state.design().parts.same(&before.design().parts);
     // A pair made in this step is two mirror images already.
     let had = pairs_in(&was);
-    let pairs: Vec<Pair> = pairs_in(&now).into_iter().filter(|p| had.contains(p)).collect();
+    let mut pairs: Vec<Pair> = pairs_in(&now).into_iter().filter(|p| had.contains(p)).collect();
     if same || pairs.is_empty() {
         return Ok(done);
     }
     let user = done.state.clone();
+    // A pair of rooms before the pairs that stand in them, which go along with it.
+    pairs.sort_by_cached_key(|p| std::cmp::Reverse(and_inside(&now, p.to_vec()).len()));
     for p in &pairs {
         one_pair(before, &user, p, &mut done)?;
     }
@@ -584,6 +605,10 @@ fn one_pair(before: &State, user: &State, p: &Pair, done: &mut Done) -> Result<(
     let [a, b] = p;
     let ends = |done: &mut Done, why: Option<String>| also(done, Ends { pair: p.clone(), why });
     let (Some(a0), Some(b0)) = (room_in(before, a), room_in(before, b)) else { return ends(done, None) };
+    // One that stood in a room went with it, when that room's own mirror copy was deleted.
+    if p.iter().any(|k| room_in(user, k).is_some() && room_in(&done.state, k).is_none()) {
+        return ends(done, None);
+    }
     let (a1, b1) = match (room_in(user, a), room_in(user, b)) {
         (Some(x), Some(y)) => (x, y),
         (None, None) => return ends(done, None),
@@ -625,6 +650,9 @@ fn one_pair(before: &State, user: &State, p: &Pair, done: &mut Done) -> Result<(
                 Ok(l) => l.into_iter().for_each(|x| take(done, x)),
             }
         }
+    }
+    if let Err(why) = marks_across(p, [&a0, &b0], [&a1, &b1], done) {
+        return ends(done, Some(clause(&why)));
     }
     names_across(p, [&a0, &b0], [&a1, &b1], done)?;
     Ok(())
@@ -672,15 +700,19 @@ impl Op for Follow {
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
         let mut w = Work::begin(before)?;
         let (Some(was), Some(twin)) = (room_in(&self.start, &self.from), room_in(&self.start, &self.to)) else { return Ok(Made::unchanged(before)) };
-        let is = w.room(&self.from)?;
+        let (is, here) = (w.room(&self.from)?, w.room(&self.to)?);
         let m = multiply(&is.frame, &invert_affine(&was.frame)?);
         // One drawn anew in another frame, such as one that was bent up, went nowhere: `shape_across` gives the twin its shape.
         if m.iter().zip(identity()).any(|(x, y)| (x - y).abs() > 1e-9) && !is_redrawn(&was, &is) {
-            let there = across(&m);
-            let rooms = and_inside(&w.rooms(), vec![self.to.clone()]);
-            move_rooms(&mut w, &rooms.into_iter().map(|k| (k, there)).collect::<Vec<_>>())?;
+            // One that went along with the room it stands in has only the rest of the way to go, and what stands in it too.
+            let there = if here.frame == twin.frame { across(&m) } else { multiply(&multiply(&across(&m), &twin.frame), &invert_affine(&here.frame)?) };
+            if there.iter().zip(identity()).any(|(x, y)| (x - y).abs() > 1e-9) {
+                let rooms = and_inside(&w.rooms(), vec![self.to.clone()]);
+                move_rooms(&mut w, &rooms.into_iter().map(|k| (k, there)).collect::<Vec<_>>())?;
+            }
         }
-        if let (Some(moved), Some(map)) = (sides_moved(&was, &is), sides_across(&was, &twin)) {
+        // Nor do its sides go twice, where they went with its room's.
+        if let (Some(moved), Some(map), true) = (sides_moved(&was, &is), sides_across(&was, &twin), here.seen == twin.seen) {
             let there = |side: &Text| match read_side(side) {
                 Some(SideOf::Wall { piece, side }) => map.iter().find(|(s, _)| *s == (piece.clone(), side)).map(|(_, (piece, side))| Text::from(format!("{piece}.{side}"))),
                 _ => Some(side.clone()),
@@ -696,6 +728,10 @@ impl Op for Follow {
 
 /// How far each side of a room went, when that is all that makes one of its records of the other. None when it isn't.
 fn sides_moved(was: &RoomRecord, is: &RoomRecord) -> Option<Vec<(Text, f64)>> {
+    // A Whole Floor's are where its room's are.
+    if platform_of(is).is_some_and(|p| p.whole) {
+        return Some(vec![]);
+    }
     let (Space::Pieces(l), Space::Pieces(m)) = (&was.seen, &is.seen) else { return None };
     if l.len() != m.len() || l.iter().zip(m).any(|(p, q)| p.id != q.id || p.outline.len() != q.outline.len()) {
         return None;
@@ -722,7 +758,8 @@ fn sides_moved(was: &RoomRecord, is: &RoomRecord) -> Option<Vec<(Text, f64)>> {
     };
     let (p, q) = (l.first()?, m.first()?);
     let levels = [("floor", p.floor.z - q.floor.z), ("ceiling", top(q) - top(p))];
-    out.extend(levels.into_iter().filter(|x| x.1.abs() > 1e-9).map(|(side, by)| (Text::from(side), by)));
+    // How high a platform's space goes is its room's to say.
+    out.extend(levels.into_iter().filter(|x| x.1.abs() > 1e-9 && (x.0 == "floor" || platform_of(is).is_none())).map(|(side, by)| (Text::from(side), by)));
     // Done to the old one, it has to give the new one.
     let sides: Vec<(&Text, f64)> = out.iter().map(|(s, by)| (s, *by)).collect();
     let made = Arc::new(RoomRecord { seen: with_sides(was, &sides).ok()?.0, ..was.clone() });
@@ -918,6 +955,51 @@ fn places_in(r: &RoomRecord, own: &RoomSpace) -> Result<Vec<Vec3>, SohError> {
     Ok(out)
 }
 
+// ------------------------------------------------------------------ what a platform is told
+
+/// Gives a platform how high its gravity goes, and the edges of it that are held.
+struct TakeMarks {
+    room: Text,
+    mark: Platform,
+    held: Vec<Text>,
+}
+
+impl Op for TakeMarks {
+    fn label(&self) -> String {
+        "Change the mirror copy".to_owned()
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        let mut w = Work::begin(before)?;
+        let r = w.room(&self.room)?;
+        w.set_room(&self.room, RoomRecord { extra: with_held_edges(with_platform(r.extra.clone(), Some(&self.mark)), &self.held), ..(*r).clone() });
+        remake(&mut w, &Remake { rooms: vec![self.room.clone()], ..Remake::default() })?;
+        Ok(w.finish(before))
+    }
+}
+
+/// The gravity height that a platform was given, and the edges of it that were held or let go, are the other's too. Its sides are told by where they are, since the two don't call them alike.
+fn marks_across(p: &Pair, was: [&Arc<RoomRecord>; 2], is: [&Arc<RoomRecord>; 2], done: &mut Done) -> Result<(), SohError> {
+    let first = match [0, 1].map(|i| (platform_of(was[i]), held_edges(was[i])) != (platform_of(is[i]), held_edges(is[i]))) {
+        [true, false] => 0,
+        [false, true] => 1,
+        _ => return Ok(()),
+    };
+    let (was, is) = (was[first], is[first]);
+    let Some(other) = room_in(&done.state, &p[1 - first]) else { return Ok(()) };
+    let (Some(given), Some(own), Some(map)) = (platform_of(is), platform_of(&other), sides_across(is, &other)) else { return Ok(()) };
+    let there = |side: &Text| match read_side(side) {
+        Some(SideOf::Wall { piece, side }) => map.iter().find(|(s, _)| *s == (piece.clone(), side)).map(|(_, (piece, side))| Text::from(format!("{piece}.{side}"))),
+        _ => None,
+    };
+    let mark = if platform_of(was) == Some(given) { own } else { given };
+    let held = if held_edges(was) == held_edges(is) { held_edges(&other) } else { held_edges(is).iter().filter_map(there).collect() };
+    if mark != own || held != held_edges(&other) {
+        also(done, TakeMarks { room: p[1 - first].clone(), mark, held })?;
+    }
+    Ok(())
+}
+
 // ------------------------------------------------------------------ names, doors
 
 /// A new name for one is the other's too, each with its own side at the end.
@@ -1035,12 +1117,19 @@ fn joints(before: &State, user: &State, done: &mut Done) -> Result<(), SohError>
     }
     for (key, l) in is.links.iter().filter(|(_, l)| is_joint(l) && l.gap.is_none() && rooms_of(l).iter().any(&paired)) {
         let old = was.links.get(key);
-        if old.is_some_and(|x| Arc::ptr_eq(x, l) || same_rim(&was, x, &is, l)) {
+        // What was said of its rim in this step: whether it holds people.
+        let hold = old.filter(|x| hold_like(x) != hold_like(l)).and_then(|_| hold_like(l));
+        if hold.is_none() && old.is_some_and(|x| Arc::ptr_eq(x, l) || same_rim(&was, x, &is, l)) {
             continue;
         }
         let Some(e) = done.state.companion().rooms.clone() else { continue };
         // Made on both sides in one step, taken along by its room's twin, or in the middle itself.
-        if e.links.values().any(|m| is_joint(m) && joints_across(&is, l, &e, m)) {
+        if let Some((link, m)) = e.links.iter().find(|(_, m)| is_joint(m) && joints_across(&is, l, &e, m)) {
+            // One whose own rim the user set as well is as they want it.
+            let said = matches!((was.links.get(link), is.links.get(link)), (Some(x), Some(y)) if hold_like(x) != hold_like(y));
+            if hold.is_some() && link != key && !said && is_to_space(m) && hold_like(m) != hold {
+                also(done, SetRoomLink { link: link.clone(), patch: LinkPatch { hold, ..LinkPatch::default() } })?;
+            }
             continue;
         }
         let Some(place) = link_frame(&is, l) else { continue };
@@ -1053,7 +1142,7 @@ fn joints(before: &State, user: &State, done: &mut Done) -> Result<(), SohError>
                 // Its first room may be the one on the far side: then its place looks the other way.
                 let there = e.links.get(&link).and_then(|m| link_frame(&e, m)).unwrap_or(at);
                 let (at, outline) = if dot(&col(&there, 2), &col(&at, 2)) < 0.0 { (turned_about(&at), Outline(outline_across(&outline.0))) } else { (at, outline) };
-                also(done, SetRoomLink { link, patch: LinkPatch { at: Some(at), outline: Some(outline), ..LinkPatch::default() } })
+                also(done, SetRoomLink { link, patch: LinkPatch { at: Some(at), outline: Some(outline), hold, ..LinkPatch::default() } })
             }
             None if old.is_some() => continue,
             None => {
@@ -1067,7 +1156,7 @@ fn joints(before: &State, user: &State, done: &mut Done) -> Result<(), SohError>
                     RoomLinkKind::Opening => JointKind::Opening,
                     _ => JointKind::Window,
                 };
-                let spec = LinkSpec { kind, from: from.clone(), to: to.clone(), at, outline, door: None, crew: Some(l.crew), outer: outer_set(l).map(|o| Outline(outline_across(&o.0))) };
+                let spec = LinkSpec { kind, from: from.clone(), to: to.clone(), at, outline, door: None, crew: Some(l.crew), outer: outer_set(l).map(|o| Outline(outline_across(&o.0))), hold: None };
                 also(done, JointAcross { like: key.clone(), spec })
             }
         };

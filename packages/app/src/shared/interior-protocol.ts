@@ -61,7 +61,11 @@ export interface RoomsView {
   readonly lost: readonly string[];
 }
 /** A problem as the Checks tab gets it: core's own, and its words as the user says them, shown while the game's parts are out of sight. */
-export type ChecksProblem = api.Problem & { readonly said?: { readonly title: string; readonly detail: string; readonly fix: string } };
+export type ChecksProblem = api.Problem & {
+  readonly said?: { readonly title: string; readonly detail: string; readonly fix: string };
+  /** What the line under the view has of one of the interior's own problems: its rooms, its place, its joint and its ways out. */
+  readonly about?: Pick<InteriorProblem, 'rooms' | 'at' | 'link' | 'mend'>;
+};
 
 export interface InteriorProblem {
   readonly problem: api.Problem;
@@ -100,6 +104,8 @@ export interface RoomView {
   readonly name: string;
   /** Width, length and height, in its own frame. */
   readonly size: api.Vec3;
+  /** The middle of its floor, in the ship: what Position says and a typed one moves. */
+  readonly middle: api.Vec3;
   readonly frame: api.Mat4;
   /** What its walls enclose, and where people can be: for a found room as they would be once Drydock keeps track of it. */
   readonly seen: api.Space;
@@ -109,6 +115,11 @@ export interface RoomView {
   readonly owned: readonly OwnedState[];
   readonly placed: PlacedRoom;
   readonly load: api.GameLoad;
+}
+/** What a platform's record says of it; null for any other room. `whole`: it reaches the walls all round, wherever they are. */
+export function platformOf(r: api.RoomRecord | undefined): { readonly whole: boolean } | null {
+  const p = r?.extra?.platform as api.PlatformMark | undefined;
+  return p ? { whole: p.whole === true } : null;
 }
 /** What a room's panel shows of its record. */
 export function nowOf(r: api.RoomRecord): RoomView['now'] {
@@ -263,16 +274,20 @@ export interface InteriorAsks {
   // rooms.ts
   rooms: { ask: object; answer: RoomsView };
   room: { ask: { readonly room: api.RoomRef }; answer: RoomView };
+  /** How far from the hull people stop in a room from a hull part (roomSpace); null for any other room. Apart from `room`, as working it out may take a while. */
+  hullSpace: { ask: { readonly room: api.RoomRef }; answer: api.RoomSpaceAs | null };
   /** The painted or hand-made surfaces lost with these surfaces, by name. */
   /** Everything a room holds, its own parts among them; a found one's as they will be once Drydock keeps track of it. */
   contents: { ask: { readonly room: api.RoomRef }; answer: readonly number[] };
-  paintLost: { ask: { readonly room: api.RoomRef; readonly surfaces: api.RoomSurfaces }; answer: readonly string[] };
+  paintLost: { ask: { readonly room: api.RoomRef; readonly surfaces: api.RoomSurfaces; /** False: the walls copied from its hull part go. */ readonly innerWalls?: boolean }; answer: readonly string[] };
   /** The Checks tab's list with the interior in it: checkDesign's problems that no room answers, and the interior's own. */
   problems: { ask: { readonly checks: readonly api.Problem[] }; answer: readonly ChecksProblem[] };
   /** What every kept room takes of the ship, and last the rest of it (core's roomCosts). */
   roomCosts: { ask: object; answer: readonly api.RoomCost[] };
   // joints.ts
   lifts: { ask: object; answer: readonly api.LiftDependents[] };
+  /** Every edge of a room's walked space, and what holds people there (roomEdges). */
+  edges: { ask: { readonly room: api.RoomRef }; answer: readonly api.RoomEdge[] };
   // placing.ts
   /** `leave`: rooms on the move, whose own points are left out. */
   snaps: { ask: { readonly near: api.Box; readonly leave: readonly api.RoomRef[] }; answer: SnapPoints };
@@ -319,6 +334,8 @@ export interface InteriorAsks {
   crew: { ask: { readonly state: api.DesignState }; answer: CrewNow };
   route: { ask: { readonly from: RouteEnd; readonly to: RouteEnd; readonly state: api.DesignState }; answer: api.ShipRoute };
   savedRoutes: { ask: object; answer: readonly SavedRoute[] };
+  /** Where a fire control station or console fires from (firingPoint); refused for any other part. */
+  firing: { ask: { readonly part: number }; answer: api.FiringPoint };
   /** How many path segments a room adds if crew use it. */
   crewSegments: { ask: { readonly room: api.RoomRef }; answer: number };
   pathScore: { ask: object; answer: api.PathScore };

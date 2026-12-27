@@ -541,7 +541,7 @@ const finalizeDesignTool: ToolDef = {
     const doc = s.requireDoc('finalize_design');
     if (s.path === null) throw new ToolRefused('finalize_design: the design has no file yet. Save it with save_design first; the final copy goes beside it.');
     if (isFinalCopy(s.path)) {
-      throw new ToolRefused(`finalize_design: ${basename(s.path)} is a final copy already, so it isn't finalized again. Open the design it was made from and finalize that one. Nothing was written.`);
+      throw new ToolRefused(`finalize_design: ${s.path} is a final copy already, so it isn't finalized again. Open the design it was made from and finalize that one. Nothing was written.`);
     }
     if (s.unsaved) throw new ToolRefused('finalize_design: the design has unsaved changes. Save them with save_design first, so the final copy matches the saved design.');
     const target = finalPathOf(s.path);

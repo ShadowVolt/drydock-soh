@@ -2,7 +2,7 @@
 //! The same room many times (interior/copies.rs, copies_follow.rs), one case for each thing that can change in one of them. All of it goes by the document, since that is what has the
 //! others follow, once a step.
 
-use super::kit::{at, door, edit_on, links, made, read_on, room, rooms, says, ship};
+use super::kit::{also, at, door, edit_on, holding, links, made, read_on, room, rooms, says, ship};
 use super::room_edits::is_sound;
 use super::saved::read_again;
 use crate::companion::{InteriorLight, RoomLinkKind, RoomRecord, Space, Text};
@@ -11,6 +11,7 @@ use crate::format::part_types::MESH;
 use crate::format::parts::PartId;
 use crate::interior::copies::{linked_with, sets_in, CopySet};
 use crate::interior::extent::part_bounds;
+use crate::interior::platforms::{held_edges, host_of, platform_of, platforms_in};
 use crate::interior::twins::twin_of;
 use crate::model::change::Who;
 use crate::model::document::DesignDocument;
@@ -452,5 +453,154 @@ fn a_door_of_the_users_own_is_in_every_copy() {
         x.sort_by(f64::total_cmp);
         assert!(x[0].abs() < 1e-3 && (x[1] - 20.0).abs() < 1e-3, "{x:?}");
         is_sound("hung", s);
+    }
+}
+
+// ------------------------------------------------------------------ platforms
+
+/// A platform 10 ft square, its floor's middle at a place in the hall.
+fn stage(name: &str, at_: Vec3) -> String {
+    made("box", name, [10.0, 10.0, 4.0], &at(at_)).replace(&format!(r#"{{"name":"{name}"}}"#), &format!(r#"{{"name":"{name}","platform":{{"in":"$Hall"}}}}"#))
+}
+
+/// A hall 60 by 40 ft and 30 high with these platforms in it.
+fn hall(stages: &[String]) -> State {
+    let hall = made("box", "Hall", [60.0, 40.0, 30.0], &at([0.0; 3]));
+    ship([-150.0; 3], [150.0; 3], &[vec![hall], stages.to_vec()].concat())
+}
+
+fn copied(names: &str, by: Vec3, linked: bool) -> String {
+    format!(r#"{{"op":"duplicateRooms","args":[[{names}],{:?},{{"linked":{linked}}}]}}"#, at(by))
+}
+
+#[test]
+fn a_copied_platform_stands_in_the_same_room() {
+    let s = also(&hall(&[stage("Stage", [-15.0, 0.0, 10.0])]), r#"{"op":"setRoomEdge","args":["$Stage","p1.1",false]}"#);
+    for linked in [false, true] {
+        let mut d = doc(&s);
+        step(&mut d, &[&copied(r#""$Stage""#, [30.0, 0.0, 0.0], linked)]);
+        let now = d.state();
+        let e = rooms(now);
+        let [hall, one, two] = ["Hall", "Stage", "Stage 2"].map(|n| key(now, n));
+        assert_eq!((platforms_in(&e, &hall), host_of(&e, &two)), (vec![one, two], Some(hall)));
+        // Whoever is on it is in it and not in the hall, and nobody is in its slab.
+        for x in [-15.0, 15.0] {
+            assert_eq!(holding(now, &[x, 0.0, 13.0]), [if x < 0.0 { "Stage" } else { "Stage 2" }]);
+            assert!(holding(now, &[x, 0.0, 9.5]).is_empty());
+        }
+        assert_eq!(held_edges(&room(now, "Stage 2")), [Text::from("p1.1")]);
+        is_sound("a platform copied", now);
+        // What is changed of a linked one goes on, and both still stand there.
+        step(&mut d, &[r#"{"op":"resizeRoom","args":["$Stage","p1.0",3]}"#]);
+        let now = d.state();
+        let [a, b] = ["Stage", "Stage 2"].map(|n| outline(&room(now, n)));
+        assert_eq!(a.iter().zip(&b).all(|(p, q)| distance(p, q) < 1e-4), linked);
+        assert_eq!(platforms_in(&rooms(now), &key(now, "Hall")).len(), 2);
+        is_sound("and one changed", now);
+    }
+}
+
+/// One that is made or copied in one of two linked halls comes into the other as the platform it is, whichever of the two that was.
+#[test]
+fn a_platform_new_in_one_linked_hall_stands_in_the_other() {
+    let mut d = doc(&hall(&[stage("Stage", [-15.0, 0.0, 10.0])]));
+    step(&mut d, &[&copied(r#""$Hall""#, [0.0, 60.0, 0.0], true)]);
+    let bare = d.state().clone();
+    let whole = |what: &str, s: &State, count: [usize; 2]| {
+        let e = rooms(s);
+        for (name, count) in ["Hall", "Hall 2"].iter().zip(count) {
+            let all = platforms_in(&e, &key(s, name));
+            assert_eq!(all.len(), count, "{what}: in {name}");
+            for r in all.iter().map(|k| e.rooms.get(k).unwrap()) {
+                let [x, y, z] = [r.frame[3], r.frame[7], r.frame[11]];
+                assert!(r.parts.iter().any(|p| p.key == "under" && p.part.is_some()), "{what}: {} has no underside", r.name);
+                assert_eq!(holding(s, &[x, y, z + 1.0]), [r.name.to_string()], "{what}: over {}", r.name);
+                assert!(holding(s, &[x, y, z - 0.5]).is_empty(), "{what}: in the slab of {}", r.name);
+            }
+        }
+        is_sound(what, s);
+    };
+    whole("linked", &bare, [1, 1]);
+    for (what, edit) in [
+        ("made in the first", stage("Shelf", [15.0, 0.0, 14.0])),
+        ("made in the second", stage("Shelf", [15.0, 60.0, 14.0]).replace("$Hall\"", "$Hall 2\"")),
+        ("copied in the first", copied(r#""$Stage""#, [30.0, 0.0, 4.0], false)),
+    ] {
+        let mut d = doc(&bare);
+        step(&mut d, &[&edit]);
+        let made = d.state().clone();
+        whole(what, &made, [2, 2]);
+        // The new one of each hall, by its height.
+        let shelf = |s: &State, hall: &str| -> Text { let e = rooms(s); platforms_in(&e, &key(s, hall)).into_iter().find(|k| e.rooms.get(k).unwrap().frame[11] > 13.0).unwrap() };
+        let stands = |s: &State, k: &Text| -> Vec3 { let m = rooms(s).rooms.get(k).unwrap().frame; [m[3], m[7], m[11]] };
+        let [one, two] = ["Hall", "Hall 2"].map(|h| shelf(&made, h));
+        assert!(distance(&stands(&made, &one), &[15.0, 0.0, 14.0]) < 1e-6 && distance(&stands(&made, &two), &[15.0, 60.0, 14.0]) < 1e-6);
+        let moved = |k: &Text, by: Vec3| format!(r#"{{"op":"moveRooms","args":[["{k}"],{:?}]}}"#, at(by));
+        for k in [&one, &two] {
+            step(&mut d, &[&moved(k, [-2.0, 3.0, 1.0])]);
+            whole(what, d.state(), [2, 2]);
+            assert!(distance(&stands(d.state(), &one), &[13.0, 3.0, 15.0]) < 1e-6 && distance(&stands(d.state(), &two), &[13.0, 63.0, 15.0]) < 1e-6, "{what}: moved");
+            d.undo().unwrap();
+            assert!(d.state().same(&made));
+        }
+        // A hall goes by itself, with its own two.
+        step(&mut d, &[&moved(&key(&made, "Hall 2"), [0.0, 5.0, 0.0])]);
+        whole(what, d.state(), [2, 2]);
+        assert!(distance(&stands(d.state(), &one), &[15.0, 0.0, 14.0]) < 1e-6 && distance(&stands(d.state(), &two), &[15.0, 65.0, 14.0]) < 1e-6, "{what}: the second hall moved");
+        d.undo().unwrap();
+        // Deleted in one, it stays in the other.
+        for (k, count) in [(&one, [1, 2]), (&two, [2, 1])] {
+            step(&mut d, &[&format!(r#"{{"op":"removeRoom","args":["{k}"]}}"#)]);
+            whole(what, d.state(), count);
+            d.undo().unwrap();
+        }
+        d.undo().unwrap();
+        assert!(d.state().same(&bare), "{what}: undone");
+    }
+}
+
+/// What stood on a platform that is deleted stays in its hall, and doesn't come into the linked one, where the platform with its own things is.
+#[test]
+fn what_stood_on_a_deleted_platform_isnt_doubled_in_the_linked_hall() {
+    let s = also(&hall(&[stage("Stage", [-15.0, 0.0, 10.0])]), &super::following::crate_at([-15.0, 1.0, 10.5], ""));
+    let mut d = doc(&s);
+    step(&mut d, &[&copied(r#""$Hall""#, [0.0, 60.0, 0.0], true)]);
+    let crates = |s: &State| -> Vec<Vec3> {
+        let all = s.design().parts.iter().filter(|p| p.ty == MESH).filter_map(|p| part_bounds(p)).filter(|b| (0..3).all(|k| (b.max[k] - b.min[k] - 1.0).abs() < 1e-3));
+        let mut l: Vec<Vec3> = all.map(|b| crate::vec3::mid(&b.min, &b.max)).collect();
+        l.sort_by(|a, b| a[1].total_cmp(&b[1]));
+        l
+    };
+    let there = crates(d.state());
+    assert_eq!(there.len(), 2);
+    for name in ["Stage", "Stage 2"] {
+        step(&mut d, &[&format!(r#"{{"op":"removeRoom","args":["${name}"]}}"#)]);
+        assert_eq!(crates(d.state()), there, "{name} deleted");
+        is_sound(name, d.state());
+    }
+}
+
+#[test]
+fn a_platform_copied_with_its_room_stands_in_the_rooms_copy() {
+    let (s, _) = says(&hall(&[stage("Stage", [0.0, 0.0, 10.0])]), &copied(r#""$Hall","$Stage""#, [0.0, 60.0, 0.0], false)).unwrap();
+    let e = rooms(&s);
+    for (hall, stage) in [("Hall", "Stage"), ("Hall 2", "Stage 2")] {
+        assert_eq!(platforms_in(&e, &key(&s, hall)), [key(&s, stage)], "{hall}");
+        assert!(platform_of(&room(&s, stage)).is_some());
+    }
+    is_sound("both copied", &s);
+}
+
+/// It is one level outline with a slab under it, and stays that: neither joined with another nor shaped by its points.
+#[test]
+fn a_platform_stays_one_level_outline() {
+    let s = hall(&[stage("Stage", [-5.0, 0.0, 10.0]), stage("Wing", [5.0, 0.0, 10.0])]);
+    for (edit, names) in [
+        (r#"{"op":"mergeRooms","args":[["$Hall","$Stage"]]}"#, ["Hall", "Stage"]),
+        (r#"{"op":"mergeRooms","args":[["$Stage","$Wing"]]}"#, ["Stage", "Wing"]),
+        (r#"{"op":"roomToBody","args":["$Stage"]}"#, ["Stage", "platform"]),
+    ] {
+        let why = says(&s, edit).err().unwrap_or_else(|| panic!("{edit} went through"));
+        assert!(names.iter().all(|n| why.contains(n)) && why.ends_with("Nothing was changed."), "{why}");
     }
 }

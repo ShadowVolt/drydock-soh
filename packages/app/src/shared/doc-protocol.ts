@@ -19,6 +19,7 @@ export type DocRequest =
   | { type: 'view'; view: WindowView } // from the page
   | { type: 'busy'; on: boolean } // from the page: a transform or handle drag is running
   | { type: 'editing'; part: number | null } // from the page: the part edit mode is open on, or null
+  | { type: 'unsaved' } // from the page: no state of the design counts as the one on disk (a recovery copy was restored, a layer's file is gone), for what Claude is told
   | { type: 'pick'; id: number; mark: string; part: number; ask: PickAsk } // from the page: a loop or Select Similar on the edited part
   | { type: 'preview'; id: number; mark: string; edits: api.Edit[]; want?: PreviewWant } // from the page: a hull tool's result before it is applied; Interior's drags ask for figures beside it (`want`)
   | { type: 'interior'; id: number; mark: string; ask: InteriorAsk } // from the page: a question of the Interior tab (shared/interior-protocol.ts), answered as interiorFound
@@ -70,7 +71,7 @@ export type DocRequest =
 export type DoorDefaultsAnswer = { ok: true; defaults: api.DoorDefaults } | { ok: false; stale: true } | { ok: false; refused: string };
 
 /** The requests the page may send; main passes on no other type from the page. */
-export const PAGE_REQUESTS = Object.freeze(['open', 'whole', 'edit', 'companionEdit', 'renameReferences', 'renameLibraryPaths', 'loadLayers', 'takeOutside', 'commitSheets', 'undo', 'redo', 'save', 'saveBegin', 'saveDone', 'saveDrop', 'setShapeNotes', 'setCursor', 'amend', 'view', 'busy', 'editing', 'pick', 'preview', 'wire', 'doorDefaults', 'holdImport', 'dropImport', 'importReport', 'history', 'libraryTexture', 'effectFrame', 'ownTexture', 'paletteReport', 'systems', 'systemsStarter', 'systemsCrew', 'previewImage', 'planPack', 'roomOffers', 'paintDue', 'laidLayers', 'uvIslands', 'trimUse', 'uvDisplay', 'planAtlas', 'finalizePlan', 'finalizeStop', 'interior', 'fitWalked', 'fitStop', 'sweep', 'sweepStop', 'previewLoad', 'panelFiles', 'figure'] as const);
+export const PAGE_REQUESTS = Object.freeze(['open', 'whole', 'edit', 'companionEdit', 'renameReferences', 'renameLibraryPaths', 'loadLayers', 'takeOutside', 'commitSheets', 'undo', 'redo', 'save', 'saveBegin', 'saveDone', 'saveDrop', 'setShapeNotes', 'setCursor', 'amend', 'view', 'busy', 'editing', 'unsaved', 'pick', 'preview', 'wire', 'doorDefaults', 'holdImport', 'dropImport', 'importReport', 'history', 'libraryTexture', 'effectFrame', 'ownTexture', 'paletteReport', 'systems', 'systemsStarter', 'systemsCrew', 'previewImage', 'planPack', 'roomOffers', 'paintDue', 'laidLayers', 'uvIslands', 'trimUse', 'uvDisplay', 'planAtlas', 'finalizePlan', 'finalizeStop', 'interior', 'fitWalked', 'fitStop', 'sweep', 'sweepStop', 'previewLoad', 'panelFiles', 'figure'] as const);
 
 /**
  * What edit mode asks the document worker to work out on the part it is open on: an edge loop or a face loop through
@@ -476,7 +477,7 @@ export type RustRequest =
   | { type: 'whole'; id: number } // from the page: its copy is lost
   | { type: 'saveBegin'; id: number; include: readonly string[]; /** Begin a companion of the session's own, where the design's couldn't be read. */ anew?: boolean } // from the page
   | { type: 'saveText'; id: number; written: SaveWritten } // main only, in the middle of its write: answered by 'saveTexts'
-  | { type: 'saveDone'; id: number; written: SaveWritten } // from the page, once main has written
+  | { type: 'saveDone'; id: number; written: SaveWritten; /** Where the design was written. */ path?: string; /** Something of the design didn't reach the disk, so it stays unsaved. */ left?: boolean } // from the page, once main has written
   | { type: 'saveDrop'; id: number; save: number }; // from the page: the write failed
 
 /**

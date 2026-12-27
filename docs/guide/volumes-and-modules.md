@@ -39,8 +39,9 @@ For gravity aboard, choose the **Life Support Gravity Module**.
 The game counts Hull parts only, usually on a grid with a point every meter. Mesh parts, landing gear and turrets add nothing, and rooms take nothing away.
 
 - Make the hull wider or higher. A part thinner than a meter can miss the points and count for nothing.
-- If the hull is a shell of thin plates, put a closed Hull box inside, where nobody sees it.
-- Let [Finalize](finalize.md) look for more. It moves the copy a little on the grid and offers boxes for empty places.
+- Build the hull as closed bodies. A closed body counts what is inside it, while a shell of thin plates counts little more than the plates. A box put inside such a shell does nothing in the game.
+- Close the gaps: parts that should touch must touch.
+- [Finalize](finalize.md) moves its copy by less than a meter if that gains volume. It adds nothing to the ship.
 
 More hull also weighs more.
 

@@ -17,6 +17,7 @@ export type ToolId =
   | 'block' | 'outline' | 'useShape' | 'markEntrance' // place-tool.ts, outline-tool.ts, shape-tool.ts, entrance-tool.ts
   | 'door' | 'opening' | 'window' | 'corridor' | 'steps' | 'lift' // link-tool.ts, corridor-tool.ts, steps-tool.ts, lift-tool.ts
   | 'splitRoom' | 'tryShip' // split-tool.ts, ship-in-room.ts
+  | 'platform' | 'firingPoint' // platform-tool.ts, firing-tool.ts
   | 'gravityCurve' // outline-tool.ts drawing a path for a room's down
   | 'walkedSpace' // outline-tool.ts drawing where people can walk
   | 'roomPieces' // pieces-tool.ts picking pieces of a room for an area of gravity or light
@@ -29,11 +30,13 @@ export type ToolId =
 export interface ToolWith {
   /** The steps tool: which kind it starts as (a gap's offer). */
   readonly steps?: api.StepsSpec['kind'];
+  /** 'platform' (platform-tool.ts): how it is drawn. */
+  readonly platform?: 'box' | 'corners' | 'floor';
   /** The lift tool: the lift a stop is added to; left out, it makes a new one. */
   readonly lift?: string;
   /** The steps and lift tools: the gap they are to close. It goes in the same step when they join its rooms. */
   readonly gap?: string;
-  /** 'attach' (uses-panel.ts): the part that takes its place from the next click's object; or what is put where the next click is. */
+  /** 'attach' (uses-panel.ts): the part that takes its place from the next click's object; or what is put where the next click is. 'firingPoint' (firing-tool.ts): the station. */
   readonly part?: number;
   /** `room`: the picked one; null: whichever the click falls in. */
   readonly use?: { readonly room: RoomId | null; readonly kind: api.UseSpec['kind']; readonly type: number };
@@ -130,6 +133,10 @@ export class InteriorState {
   /** The heights the rooms' floors are at, the lowest first. */
   get floors(): readonly api.RoomFloor[] {
     return this.viewNow?.floors ?? [];
+  }
+  /** Whether there is a floor to cut over. The row with the arrows and Whole Ship is there by this, and so is the cut. */
+  get hasFloors(): boolean {
+    return this.floors.length > 0;
   }
   /** The floor shown with the rooms on it; null for none, or where no room stands at that height any more. */
   get floorRow(): api.RoomFloor | null {
@@ -286,6 +293,11 @@ export class InteriorState {
     const [was, is] = [before?.rooms.find((r) => r.id === active)?.floorFt ?? null, v.rooms.find((r) => r.id === this.activeRoom)?.floorFt ?? null];
     if (this.floorNow !== null && was !== null && is !== null && was !== is && Math.abs(was - this.floorNow) <= SAME_FLOOR_FT) {
       this.floorNow = is;
+      what.push('floor');
+    }
+    // With the last level floor gone, so is Whole Ship: the ship is whole again.
+    if (this.floorNow !== null && !this.hasFloors) {
+      this.floorNow = null;
       what.push('floor');
     }
     if (this.linkNow !== null && !Object.hasOwn(this.o.host().companion.rooms?.links ?? {}, this.linkNow)) {

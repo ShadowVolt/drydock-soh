@@ -8,7 +8,7 @@
 // The design, its companion and the history are in the core (Rust): one document, which says of each change what it was,
 // who made it and what became of the history's states.
 import { NOTES_UNREAD } from '../shared/notes-unread';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import * as api from '@drydock-soh/core/api';
 import { CLAUDE, CoreLost, RustCheckHost, askedSoFar, drop, handleCount, hostFile, op, questions, sectionsOf, PART_CHANGED, type Answer, type Asked, type RustDocument } from '@drydock-soh/core-rs';
 import {
@@ -97,6 +97,9 @@ const PANEL_FONTS = ['LiberationSans-Regular.ttf', 'LiberationSans-Bold.ttf'] as
 const NO_FOLDER = "no project folder is set yet, so files can't be read or written";
 const OPENED_DURING_RUN =
   'The user opened another design in this window while this ran, so the change above went with the design that was open before. Call get_design_summary to see the one open now.';
+/** The same after a call that changed nothing. */
+export const OPENED_MEANWHILE =
+  'The user opened another design in this window while this ran. The answer above is about the design that was open before. Call get_design_summary to see the one open now.';
 /** A check job failed because the check worker was replaced or its copy is being loaded again: asking again gets an answer. */
 class ChecksRestarted extends Error {
   override name = 'ChecksRestarted';
@@ -151,6 +154,13 @@ class SwappableFiles implements FileAccess {
   read(path: string, o?: { readonly maxBytes?: number }): Promise<Uint8Array> {
     return this.current ? this.current.read(path, o) : Promise.reject(this.refused());
   }
+  locate(path: string): Promise<string> {
+    return this.current ? this.current.locate!(path) : Promise.reject(this.refused());
+  }
+  full(path: string): string {
+    if (!this.current) throw this.refused();
+    return this.current.full!(path);
+  }
   write(path: string, bytes: Uint8Array, o?: { readonly whole?: boolean }): Promise<void> {
     return this.current ? this.current.write(path, bytes, o) : Promise.reject(this.refused());
   }
@@ -175,6 +185,8 @@ class SwappableFiles implements FileAccess {
 /** A FileAccess that refuses everything with `why` (a project folder that couldn't be used). */
 const refusingFiles = (why: string): FileAccess => ({
   read: () => Promise.reject(new FileRefused(why)),
+  locate: () => Promise.reject(new FileRefused(why)),
+  full: (p) => resolve(p),
   write: () => Promise.reject(new FileRefused(why)),
   writeNew: () => Promise.reject(new FileRefused(why)),
   storeLayers: () => Promise.reject(new FileRefused(why)),
@@ -288,7 +300,7 @@ export class DocServer {
     this.makeFiles =
       o.files ??
       ((root, allow, hint) => {
-        const f = rootedFiles(root, { outsideHint: hint, beside: () => (this.session.path === null ? null : dirname(this.session.path)) });
+        const f = rootedFiles(root, { outsideHint: hint, beside: () => this.session.designFolder() });
         for (const a of allow) f.allow(a);
         return f;
       });
@@ -355,6 +367,9 @@ export class DocServer {
         return;
       case 'editing':
         this.editing = typeof m.part === 'number' ? m.part : null;
+        return;
+      case 'unsaved':
+        this.session.saved = null;
         return;
       case 'pick':
         this.pick(m);
@@ -642,7 +657,7 @@ export class DocServer {
    * it, and the design in its file. A number is never given twice, not by a worker started again either, so what main asks
    * in the middle of a write is answered for that very save or refused.
    */
-  private readonly saves = new Map<number, { readonly doc: OpenDoc; readonly save: number; readonly design: api.Design; readonly file: string; readonly anew: boolean }>();
+  private readonly saves = new Map<number, { readonly doc: OpenDoc; readonly save: number; readonly design: api.Design; readonly mark: string; readonly file: string; readonly anew: boolean }>();
   private lastSave = Math.floor(Math.random() * 2 ** 40);
   /** A design no longer open whose save main is still writing: it is let go once its companion's text was asked for. */
   private leaving: OpenDoc | null = null;
@@ -666,7 +681,7 @@ export class DocServer {
     const s = this.host.beginSave(m.include, m.anew === true);
     const doc = this.doc!;
     const save = ++this.lastSave;
-    this.saves.set(save, { doc, save: s.save, design: doc.design, file: hashOf(s.bytes), anew: m.anew === true && s.readable === true });
+    this.saves.set(save, { doc, save: s.save, design: doc.design, mark: doc.mark, file: hashOf(s.bytes), anew: m.anew === true && s.readable === true });
     // The core keeps its last four: those before are gone there too.
     for (const n of [...this.saves.keys()].slice(0, -4)) this.dropSave(n);
     this.post({
@@ -685,8 +700,20 @@ export class DocServer {
     if (!of || of.doc !== this.doc) throw new Error(TEXT.save.replaced);
     // The file has the design whatever the core makes of the names.
     this.saved = { design: of.design, file: of.file, bytes: of.file };
+    // The state in the file is the saved one, whatever edit came since, and stays it under the names it takes in (changedInPlace).
+    this.session.saved = of.mark;
     this.host.saveDone({ ...m.written, save: of.save }, of.anew);
     if (of.anew) this.session.companionUnreadable = false;
+    // The tools' session hears of it too, or Claude is told the design has unsaved changes.
+    const path = m.path ?? this.session.path;
+    if (path !== null) {
+      try {
+        this.session.savedTo(path, m.left !== true, this.session.saved);
+      } catch (e) {
+        if (e instanceof CoreLost) throw e;
+        this.o.log(`the tools couldn't be told of a save: ${message(e)}`); // the file is written all the same
+      }
+    }
     this.saves.delete(m.written.save);
     this.post({ type: 'saveAnswer', id: m.id, ok: true, done: true, onDisk: this.onDisk(of.doc), ...this.became() });
   }
@@ -755,6 +782,7 @@ export class DocServer {
   /** What the document answered to a part of the request being handled. */
   private changedInPlace(a: Answer): void {
     if (this.handling === null || !FROM_DISK.has(this.handling.type)) return;
+    this.session.follow(a.became);
     for (const [was, now] of a.became) {
       const [from, to] = [`${this.run}.${was}`, `${this.run}.${now}`];
       // One changed twice before it is told is told once.
@@ -1893,8 +1921,9 @@ export class DocServer {
       if (started !== null && base) this.session.setBaseline(started.design, base.problems);
       const call: Call = { name, started, lastSeen: started?.design ?? null };
       this.call = call;
-      // Pinned: a handler that waits before it applies (a file read, say) is refused if the user opens another design meanwhile.
+      // Pinned, with its file: the call works on this design to its end, and a change that waited (for a file read, say) is refused if the user opened another meanwhile.
       this.session.callDoc = started as api.DesignDocument | null;
+      this.session.callPath = this.session.path;
       this.session.callChanged = false;
       let result: ToolResult;
       try {
@@ -1906,12 +1935,9 @@ export class DocServer {
       }
       const changed = this.session.callChanged;
       this.session.callChanged = false;
-      // A call that made no change and finds another design open after a wait would answer about a design no longer
-      // open: it refuses.
-      if (this.doc !== started && !changed) throw this.session.openedAnother();
       const lines = [note !== null ? `${note}\n\n${result.text}` : result.text];
-      // The design was replaced after the change was applied, while the call waited for its own check.
-      if (this.doc !== started) lines.push(OPENED_DURING_RUN);
+      // The user opened another design while the call waited (for its own check, say).
+      if (this.doc !== started) lines.push(changed ? OPENED_DURING_RUN : OPENED_MEANWHILE);
       this.post({ type: 'toolResult', id, ok: true, result: { ...result, text: lines.join('\n') } });
     } catch (e) {
       let lead = note;

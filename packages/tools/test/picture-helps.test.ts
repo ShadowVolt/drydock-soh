@@ -156,6 +156,11 @@ describe('the pictures of a join', () => {
     vi.spyOn(questions, 'joinPlace').mockReturnValue({ ...place, marks: [] });
     expect((await render({ join: { parts: [1, 2] }, size: 256 })).images![0]!.png).not.toEqual(marked.images![0]!.png);
   });
+  it('see_join with height_ft 200 draws pictures 200 ft high', async () => {
+    expect((await run('see_join', { parts: [1, 2], height_ft: 200, size: 128 })).text).toMatch(/200(\.0+)? ft high/);
+    expect((await run('see_join', { parts: [1, 2], size: 128 })).text).not.toMatch(/200(\.0+)? ft high/);
+    for (const height_ft of [0, 5001]) await expect(run('see_join', { parts: [1, 2], height_ft })).rejects.toThrow(/^see_join: .*height_ft/);
+  });
   it('says what it takes in the words of the call', async () => {
     await expect(run('see_join', { parts: [1] })).rejects.toThrow(/^see_join: parts must/);
     await expect(run('see_join', { parts: [1, 2], size: 3 })).rejects.toThrow(/^see_join: size must.*16.*4096/);

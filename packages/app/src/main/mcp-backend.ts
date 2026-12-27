@@ -9,7 +9,7 @@
 // user's approval in the tab, and its page adds the pictures. No Electron here: main.ts passes the tabs in.
 import { basename, isAbsolute, resolve } from 'node:path';
 import { GUIDE_WORDS, requestFileWith, TOOL_WORDS, type FileRequests, type FileRequestWords, type ToolHost } from '@drydock-soh/mcp';
-import { COPY_NEEDS_PATH, FileRefused, helpTool, listedTool, NO_ACCEPT, ToolRefused, toolName, tools, urlArgs, viewTools, type JsonSchema, type Session, type ToolDef, type ToolResult } from '@drydock-soh/tools';
+import { COPY_NEEDS_PATH, helpTool, listedTool, NO_ACCEPT, ToolRefused, toolName, tools, urlArgs, viewTools, type JsonSchema, type Session, type ToolDef, type ToolResult } from '@drydock-soh/tools';
 import { APP_FILE_TOOLS } from '../shared/doc-protocol';
 import type { ClaudeFileCommand } from '../shared/ipc';
 import type { LibraryListView } from '../shared/library';
@@ -216,22 +216,13 @@ export function appToolHost(o: AppToolHostOptions): ToolHost {
     return tab;
   };
 
-  /** Where a relative path to open leads: in the project folder, else beside the open design. A place outside is refused by its full path. */
-  const beside = async (wf: WindowFiles, p: string): Promise<string> => {
-    try {
-      return await wf.files.locate!(p);
-    } catch (e) {
-      if (wf.base !== null && !(e instanceof FileRefused && e.missing)) wf.files.check(resolve(wf.base, p));
-      throw e;
-    }
-  };
-
-  /** The path argument from the rule's base, checked by the rule and then allowed (granted) by it. */
-  const checkedPath = async (rule: () => WindowFiles, tool: string, p: unknown, reads = false): Promise<string> => {
+  /** The path argument in full, a relative one from the project folder whatever design is open, checked by the rule and then allowed (granted) by it. */
+  const checkedPath = (rule: () => WindowFiles, tool: string, p: unknown): string => {
     if (typeof p !== 'string' || p.trim() === '') throw new ToolRefused(`${tool} needs a file path (a non-empty string).`);
     const wf = rule();
     // With no project folder the rule itself refuses a relative path, naming no folder.
-    const abs = reads && !isAbsolute(p) ? await beside(wf, p) : wf.base === null ? (wf.files.check(p), resolve(p)) : resolve(wf.base, p);
+    if (wf.base === null) wf.files.check(p);
+    const abs = resolve(wf.base ?? '.', p);
     wf.files.check(abs);
     wf.allow(abs);
     return abs;
@@ -250,7 +241,7 @@ export function appToolHost(o: AppToolHostOptions): ToolHost {
       if (n !== undefined && typeof n !== 'string') throw new ToolRefused('new_design: name is a string.');
       return n === undefined ? { kind: 'new' } : { kind: 'new', name: n };
     }
-    return { kind: 'open', path: await checkedPath(rule, 'open_design', args.path, true) };
+    return { kind: 'open', path: checkedPath(rule, 'open_design', args.path) };
   };
 
   /** The answer about tab `about`, named after the design it holds now; an open that opened adds that tab's summary. */
@@ -291,7 +282,7 @@ export function appToolHost(o: AppToolHostOptions): ToolHost {
     const withoutNotes = args.without_notes === true;
     const copy = args.copy === true;
     if (copy && args.path === undefined) throw new ToolRefused(COPY_NEEDS_PATH);
-    const cmd: ClaudeFileCommand = args.path === undefined ? { kind: 'save', withoutNotes } : { kind: 'save', path: await checkedPath(() => o.files(id), 'save_design', args.path), withoutNotes, ...(copy ? { copy } : {}) };
+    const cmd: ClaudeFileCommand = args.path === undefined ? { kind: 'save', withoutNotes } : { kind: 'save', path: checkedPath(() => o.files(id), 'save_design', args.path), withoutNotes, ...(copy ? { copy } : {}) };
     return { text: (await o.page(id, cmd)).text };
   };
 

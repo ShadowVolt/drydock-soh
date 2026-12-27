@@ -8,10 +8,9 @@
 
 use crate::build::cdt::triangulate;
 use crate::build::hull::kernel::plane_axes;
-use crate::build::shapes::{faces_from_polygons, is_good_quad};
+use crate::build::shapes::{collapsed, faces_from_polygons, is_good_quad};
 use crate::format::errors::SohError;
 use crate::geometry::normals::Welder;
-use crate::geometry::rasterise::tri_collapsed;
 use crate::mesh::Mesh;
 use crate::model::mat4::{apply_point, apply_vector, Mat4};
 use crate::vec3::{add_scaled, area_twice, cross, dot, length, lerp, newell, sub, unit_div_over, Vec2, Vec3};
@@ -304,6 +303,21 @@ impl Solid {
         Ok(out)
     }
 
+    /// Where the plane n·x = `d` cuts it: closed outlines, each with the solid on its left as one looks against `n`, so a hole in it runs the other way round.
+    pub fn section(&self, n: &Vec3, d: f64) -> Result<Vec<Vec<Vec3>>, SohError> {
+        // The cap that closes a clip has a flat area of its own.
+        let c = self.clip(n, d)?;
+        let cap: Vec<Edge> = c.faces.iter().filter(|f| f.of == self.next).flat_map(|f| edges(&f.ring).collect::<Vec<_>>()).collect();
+        let all: std::collections::HashSet<Edge> = cap.iter().copied().collect();
+        let rim: Vec<Edge> = cap.into_iter().filter(|e| !all.contains(&(e.1, e.0))).collect();
+        let bare = |l: Vec<u32>| -> Vec<Vec3> {
+            let k = l.len();
+            let at = |i: usize| &c.at[l[i % k] as usize];
+            (0..k).filter(|i| !straight(at(i + k - 1), at(*i), at(i + 1))).map(|i| *at(i)).collect()
+        };
+        Ok(loops_of(&c.at, &rim, n).into_iter().map(bare).filter(|l| l.len() >= 3).collect())
+    }
+
     /// The same solid with its short edges closed, every flat area joined, corners on straight runs taken out, and each area cut into
     /// three- and four-sided faces.
     pub fn tidy(&self) -> Result<Solid, SohError> {
@@ -437,7 +451,7 @@ fn straight(p: &Vec3, q: &Vec3, r: &Vec3) -> bool {
 }
 
 /// Closed loops along some edges, their area on the left seen against `n`. Where loops touch at a corner each is kept to itself.
-fn loops_of(at: &[Vec3], rim: &[Edge], n: &Vec3) -> Vec<Vec<u32>> {
+pub(super) fn loops_of(at: &[Vec3], rim: &[Edge], n: &Vec3) -> Vec<Vec<u32>> {
     let mut from: HashMap<u32, Vec<usize>> = HashMap::new();
     for (i, e) in rim.iter().enumerate() {
         from.entry(e.0).or_default().push(i);
@@ -528,23 +542,60 @@ pub(super) fn inside(p: &Vec2, points: &[Vec2], segments: &[[u32; 2]]) -> bool {
     k
 }
 
+/// How thick a triangle is: its height over its longest side.
+fn thick(at: &[Vec3], t: [u32; 3]) -> f64 {
+    let [a, b, c] = t.map(|i| &at[i as usize]);
+    let longest = [(a, b), (b, c), (c, a)].map(|(p, q)| length(&sub(q, p))).into_iter().fold(0.0, f64::max);
+    if longest > 0.0 { length(&cross(&sub(b, a), &sub(c, a))) / longest } else { 0.0 }
+}
+
+/// A ring that turns inward nowhere cut into triangles, the thinnest of which is as thick as it can be.
+fn thickest(at: &[Vec3], ring: &[u32]) -> Vec<[u32; 3]> {
+    let n = ring.len();
+    // How thick the thinnest is of what lies between two corners, and the corner that its triangle on the line between them has.
+    let mut best = vec![vec![(f64::INFINITY, 0_usize); n]; n];
+    for wide in 2..n {
+        for i in 0..n - wide {
+            let j = i + wide;
+            let of = |k: usize| (thick(at, [ring[i], ring[k], ring[j]]).min(best[i][k].0).min(best[k][j].0), k);
+            best[i][j] = (i + 2..j).map(of).fold(of(i + 1), |a, b| if b.0 > a.0 { b } else { a });
+        }
+    }
+    let (mut out, mut open) = (vec![], vec![(0, n - 1)]);
+    while let Some((i, j)) = open.pop() {
+        if j - i > 1 {
+            let k = best[i][j].1;
+            out.push([ring[i], ring[k], ring[j]]);
+            open.extend([(i, k), (k, j)]);
+        }
+    }
+    out
+}
+
 /// Faces of one flat area with three and four corners: longer ones cut, triangles joined two by two where they make a good quad.
+///
+/// Where three corners of an area lie in one line no triangle may have all three: the solids' cut takes nothing out of a solid with a face as thin as that, wherever the two meet. By the rule of whoever
+/// makes the faces (build/shapes.rs) three such corners pass for a face by a rounding.
 fn paired(at: &[Vec3], faces: Vec<Flat>, n: &Vec3) -> Vec<Flat> {
+    /// A triangle this thick is taken as it comes.
+    const THICK_FT: f64 = 1e-3;
     let mut tris: Vec<Flat> = vec![];
     let mut out: Vec<Flat> = vec![];
     for f in faces {
-        if f.ring.len() == 4 && is_good_quad(&[0, 1, 2, 3].map(|i| at[f.ring[i] as usize]), n) {
+        let k = f.ring.len();
+        // Fans from one corner.
+        let fan = |s: usize| (1..k - 1).map(|j| [s, s + j, s + j + 1].map(|i| f.ring[i % k])).collect::<Vec<_>>();
+        let good = |l: &Vec<[u32; 3]>| l.iter().all(|t| thick(at, *t) >= THICK_FT);
+        let first = Some(fan(0)).filter(good);
+        if k == 4 && first.is_some() && is_good_quad(&[0, 1, 2, 3].map(|i| at[f.ring[i] as usize]), n) {
             out.push(f);
             continue;
         }
-        // Fans from the corner that leaves no triangle flat on a straight run.
-        let k = f.ring.len();
-        let ok = |s: usize| (1..k - 1).all(|j| !tri_collapsed(&[s, s + j, s + j + 1].map(|i| at[f.ring[i % k] as usize])));
-        let s = (0..k).find(|s| ok(*s)).unwrap_or(0);
-        for j in 1..k - 1 {
-            let ring = [s, s + j, s + j + 1].map(|i| f.ring[i % k]).to_vec();
-            if !tri_collapsed(&[0, 1, 2].map(|i| at[ring[i] as usize])) {
-                tris.push(Flat { ring, ..f });
+        let cut = first.or_else(|| (1..k).map(fan).find(good)).unwrap_or_else(|| thickest(at, &f.ring));
+        for ring in cut {
+            let [a, b, c] = ring.map(|i| &at[i as usize]);
+            if !collapsed(a, b, c) {
+                tris.push(Flat { ring: ring.to_vec(), ..f });
             }
         }
     }

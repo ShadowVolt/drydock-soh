@@ -8,8 +8,11 @@
 //!   edit goes on with `make`.
 //! - **What is held names the thing and not a place on it** (`Grab::of`), so a pull means the same when a step has come between. `of` is one of
 //!   'p1.2' (side 2 of piece p1), 'p1.floor', 'p1.ceiling', 'p1.2/floor' and 'p1.2/ceiling' (edges), 'l3' (a leg), 'start' and 'end' (of a run), 'l3.left' and 'l3.right' (a leg's
-//!   walls), 'l3.floor', 'link-4.top', '.bottom', '.left', '.right' (a rim's sides, seen from inside the room held), 'a7' and 'n12' (an area and a line of a body). `Named` reads it.
+//!   walls), 'l3.floor', 'link-4.top', '.bottom', '.left', '.right' (a rim's sides, seen from inside the room held), 'a7' and 'n12' (an area and a line of a body), 'hull' (a wall of a
+//!   model, by the place alone). `Named` reads it.
 //! - **Everything works in the room's frame** and by the down there, so a tilted room and one upside down are pulled as an upright one is.
+//! - **A platform is a room of its own** (platforms.rs) that is held by its floor and that floor's edges. It is what a wall or a sill pulled inward becomes where the room can't have a
+//!   ledge or a balcony of its own, or shouldn't: where people float, and at a round wall, a hallway's or a model's.
 //! - **A pull that comes to nonsense** is refused with its reason, in a sentence, and `pull_means` says the same words in `why`.
 
 pub(super) mod along;
@@ -17,20 +20,24 @@ pub mod grab;
 mod legs;
 pub mod means;
 mod pieces;
+mod section;
 pub(super) mod skin;
 mod ways;
 
 use self::grab::{room_grab, room_named, thing};
 use self::means::{Do, Pull};
+use super::cuts::link_closes;
 use super::corridors::{draw, give_run, join_end, run_notes};
+use super::extent::{is_filled, refuse, room_bounds};
 use super::given::{Outline, RoomRef};
-use super::links::{add_joint, JointKind, LinkSpec, SetRoomLink, Side};
-use super::make::{look_now, make_room, reshape, NewShapeOpts, RoomOpts, RoomShape, SpaceShape, StarterShape};
+use super::links::{add_joint, shut, JointKind, LinkSpec, SetRoomLink, Side};
+use super::make::{look_now, make_room, remake, reshape, Remake, NewShapeOpts, RoomOpts, RoomShape, SpaceShape, StarterShape};
 use super::moves::{and_inside, move_rooms, move_shapes};
+use super::platforms::{platform_of, with_platform, Platform, PlatformOpts};
 use super::shape::{own_walked, pieces_of, Starter};
 use super::steps::{add_steps, Foot, StepsKind, StepsSpec};
 use super::work::Work;
-use crate::companion::{GravityArea, InteriorLight, RoomRecord, RoomSurfaces, Space, Text, Walked};
+use crate::companion::{Ceiling, GravityArea, InteriorLight, LinkEnd, Piece, RoomRecord, RoomSurfaces, Slope, Space, Text, Walked};
 use crate::format::errors::SohError;
 use crate::model::edit::{run, Cx, Edit, Made, Op, State};
 use crate::model::mat4::{apply_point, invert_affine, Mat4};
@@ -55,7 +62,7 @@ named! {
         Break = "break",
         /// The upright edge beside a hallway's end.
         Post = "post",
-        /// A side of an opening's rim; its foot, in an opening more than 3 ft over the far room's floor, is the sill.
+        /// A side of an opening's rim; its foot, more than 3 ft over the floor of the room it opens into or where people float there, is the sill.
         Rim = "rim", Sill = "sill",
         /// The middle of a hallway's leg.
         Middle = "middle",
@@ -69,6 +76,8 @@ named! {
     pub enum As {
         Bay = "bay", Hallway = "hallway", Room = "room", Ledge = "ledge",
         /// A part of the floor that lies higher, solid beneath.
+        Raised = "raised",
+        /// A floor that stands in the room by itself, with a gravity of its own (platforms.rs).
         Platform = "platform",
         Wall = "wall", Slope = "slope", Stairs = "stairs", Tiers = "tiers", Balcony = "balcony", Height = "height",
         Opening = "opening", Move = "move", Longer = "longer", Bend = "bend", Twist = "twist", Closed = "closed",
@@ -150,6 +159,8 @@ bag! {
             twin: bool = "twin",
             /// A hallway's ends stay closed where they meet a room.
             walled: bool = "walled",
+            /// Where a platform comes of it: the walked parts of its room that the user made are made again by Drydock, cut round the platform. The user's yes, as in `makeRoom`.
+            walked_too: bool = "walkedToo",
         }
     }
 }
@@ -211,6 +222,7 @@ pub fn named_in(of: &Text) -> Option<Named> {
     match s {
         "start" => return Some(Named::Start),
         "end" => return Some(Named::End),
+        grab::HULL => return Some(Named::Wall(of.clone())),
         _ => {}
     }
     let Some((of, what)) = s.rsplit_once('.') else {
@@ -243,8 +255,13 @@ impl Op for PullRoom {
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
         let mut w = Work::begin(before)?;
         let room = w.key(&self.grab.room)?;
+        // Whether people float there and what stands behind a wall are known only now.
+        let what = match self.to.what {
+            Some(what) => what,
+            None => means::pull_means(before.design(), before.companion(), &self.grab, &self.to)?.what,
+        };
         pull(&mut w, &room, &self.grab, &self.to)?;
-        Ok(w.finish(before))
+        Ok(w.finish(before).named(means::name(what).to_owned()))
     }
 }
 
@@ -328,7 +345,7 @@ fn bend_both(w: &mut Work, room: &Text, twin: &Text, grab: &Grab, to: &PullTo) -
     let Some((there, left)) = there else { return Ok(()) };
     // To the left of the one's way is to the right of the other's, unless that runs the other way.
     let side = if dot(&over(&left), &there.out) < 0.0 { -1.0 } else { 1.0 };
-    let to = PullTo { by: to.by.map(|v| over(&v)), turn_deg: None, bend_deg: to.bend_deg.map(|b| [b[0] * side, b[1]]), what: to.what, twin: None, walled: to.walled };
+    let to = PullTo { by: to.by.map(|v| over(&v)), turn_deg: None, bend_deg: to.bend_deg.map(|b| [b[0] * side, b[1]]), what: to.what, twin: None, walled: to.walled, walked_too: to.walked_too };
     let mut tried = w.clone();
     match one_side(&mut tried, twin, &Grab { space: grab.space, ..there }, &to) {
         Ok(()) => *w = tried,
@@ -361,7 +378,12 @@ fn other_side(w: &Work, room: &Text, grab: &Grab, to: &PullTo) -> Result<Other, 
     let key = match super::twins::twin_of(&e, room)? {
         Some(k) => k,
         None => {
-            let [lo, hi] = super::twins::reach(&*w.room(room)?);
+            let r = w.room(room)?;
+            // A model lies where its parts do.
+            let [lo, hi] = match section::model_of(&r.seen).and_then(|_| room_bounds(Some(w.design()), &r)) {
+                Some(b) => [b.min[0], b.max[0]],
+                None => super::twins::reach(&r),
+            };
             if lo > -0.01 || hi < 0.01 {
                 return Ok(Other::Nothing { whole: false });
             }
@@ -384,10 +406,12 @@ fn other_side(w: &Work, room: &Text, grab: &Grab, to: &PullTo) -> Result<Other, 
         space: grab.space,
     };
     // A hallway's side is its left on both sides of the ship.
-    let to = PullTo { by: to.by.map(|v| over(&v)), turn_deg: to.turn_deg.map(|x| -x), bend_deg: to.bend_deg.map(|b| [-b[0], b[1]]), what: to.what, twin: None, walled: to.walled };
+    let to = PullTo { by: to.by.map(|v| over(&v)), turn_deg: to.turn_deg.map(|x| -x), bend_deg: to.bend_deg.map(|b| [-b[0], b[1]]), what: to.what, twin: None, walled: to.walled, walked_too: to.walked_too };
     let held = if grab.held == Held::Stretch { Held::Wall } else { grab.held };
     let Some(was) = room_grab(w.design(), w.companion(), &ask)?.filter(|g| g.held == held) else { return Ok(Other::Nothing { whole: key == *room }) };
-    let apart = held == Held::Wall && !grab.whole && was.stretch[1].min(grab.stretch[1]) - was.stretch[0].max(grab.stretch[0]) < 0.01;
+    // A model's wall counts its stretch from the place it was taken at, any other from its middle.
+    let far = if grab.of == *grab::HULL { distance(&was.at, &grab.at) } else { 0.0 };
+    let apart = held == Held::Wall && !grab.whole && was.stretch[1].min(grab.stretch[1]) - was.stretch[0].max(grab.stretch[0]) - far < 0.01;
     if key == *room && was.of == grab.of && !apart {
         return Ok(Other::Itself);
     }
@@ -398,7 +422,7 @@ fn other_side(w: &Work, room: &Text, grab: &Grab, to: &PullTo) -> Result<Other, 
 fn untouched(w: &Work, x: &Across) -> Result<Option<Grab>, SohError> {
     let (d, c) = (w.design(), w.companion());
     let Some(mut g) = room_grab(d, c, &x.ask)?.filter(|g| g.held == x.was.held) else { return Ok(None) };
-    if let (Held::Wall, false, Some([a, .., b])) = (g.held, g.whole, x.was.lines.first().map(|l| &l[..])) {
+    if let (Held::Wall, false, true, Some([a, .., b])) = (g.held, g.whole, g.of != *grab::HULL, x.was.lines.first().map(|l| &l[..])) {
         // The wall may be another by now, with another middle: the stretch is told by its places.
         let Some(r) = room_named(d, c, &g.room, g.space.unwrap_or(Which::Seen))? else { return Ok(None) };
         let to_room = invert_affine(&r.r.frame)?;
@@ -413,10 +437,10 @@ fn untouched(w: &Work, x: &Across) -> Result<Option<Grab>, SohError> {
 }
 
 fn one_side(w: &mut Work, room: &Text, grab: &Grab, to: &PullTo) -> Result<(), SohError> {
-    if matches!(w.room(room)?.seen, Space::Body(_)) && !matches!(grab.held, Held::Rim | Held::Sill) {
+    let was = w.room(room)?;
+    if means::by_its_points(&was.seen, grab, to) {
         return super::body_room::pull_body(w, room, grab, to);
     }
-    let was = w.room(room)?;
     let does = {
         let (d, c) = (w.design().clone(), w.companion().clone());
         pieces::plan(&Pull::new(&d, &c, &Grab { room: RoomRef::Key(room.clone()), ..grab.clone() }, to)?)?.does?
@@ -426,6 +450,11 @@ fn one_side(w: &mut Work, room: &Text, grab: &Grab, to: &PullTo) -> Result<(), S
     let alone = grab.space == Some(Which::Seen) && shapes(&does);
     if alone {
         stays_walked(w, room)?;
+    }
+    if let Some(p) = platform_of(&was).filter(|p| p.whole && shapes(&does)) {
+        // One that goes from wall to wall has the outline of its room, and no edge of its own to pull.
+        let r = w.room(room)?;
+        w.set_room(room, RoomRecord { extra: with_platform(r.extra.clone(), Some(&Platform { whole: false, ..p })), ..(*r).clone() });
     }
     w.outside_later = stood.is_some();
     make(w, room, does, if alone { &STAYS } else { &ALONG })?;
@@ -511,7 +540,26 @@ fn make(w: &mut Work, room: &Text, does: Do, along: &NewShapeOpts) -> Result<(),
             make(w, room, *bent, along)?;
             keys.iter().zip(&rest).try_for_each(|(k, (.., end))| join_end(w, k, *end).map(|_| ()))
         }
-        Do::Hall(spec) => draw(w, &spec).map(|_| ()),
+        Do::Hall(spec) => {
+            let key = draw(w, &spec)?;
+            // The end of it that is drawn at a hull's wall may find too little of that before it.
+            let joined = w.rooms().links.iter().find(|(_, l)| l.ends.iter().any(|x| matches!(x, LinkEnd::Room { room, .. } if *room == key))).map(|x| x.0.clone());
+            let r = w.room(room)?;
+            if spec.walled == Some(true) || !is_filled(&r) {
+                return Ok(());
+            }
+            let Some(link) = joined else {
+                return refuse(format!("the hallway wouldn't open into {}: the hull leans or bends too far there over the hallway's height. Pull it out where the hull is steeper, or where it is higher", r.name));
+            };
+            // A hole that can't be closed as it was cut is closed across its rim for the room's space, which may end elsewhere then: near the end of a hull as far off as nobody gets to it.
+            if !link_closes(w, &w.link(&link)?)? {
+                remake(w, &Remake { rooms: vec![room.clone()], links: vec![link.clone()], quiet: vec![room.clone()], ..Remake::default() })?;
+            }
+            if shut(w, &link)? {
+                return refuse(format!("the hallway wouldn't open into {}: in the hull right behind it people have no room to walk. Pull it out higher up the wall, or where the hull is wider", r.name));
+            }
+            Ok(())
+        }
         Do::Beside { size, frame, at, outline, end } => {
             let r = w.room(room)?;
             let plain = look_now(w.design(), &r.extra, &r.parts).is_some_and(|l| l.plain);
@@ -532,6 +580,22 @@ fn make(w: &mut Work, room: &Text, does: Do, along: &NewShapeOpts) -> Result<(),
             move_rooms(w, &moves)
         }
         Do::Joint { link, patch } => also(w, SetRoomLink { link, patch: *patch }),
+        Do::Platform { host, frame, outline, joint, walked_too } => {
+            let r = w.room(&host)?;
+            let level = |z| Slope { z, x: 0.0, y: 0.0 };
+            // Its top goes up to that of its room, which platforms.rs `settle` knows.
+            let floor = Piece { id: "p1".into(), outline, floor: level(0.0), ceiling: Ceiling::Slope(level(pieces::LEDGE_CLEAR_FT)) };
+            let shape = SpaceShape { seen: Space::Pieces(vec![floor]), walked: None, frame: Some(frame) };
+            let opts = RoomOpts {
+                name: Some("Platform".into()),
+                surfaces: Some(RoomSurfaces { floor: true, walls: false, ceiling: false }),
+                light: Some(r.light.first().map_or(InteriorLight::Bright, |l| l.light)),
+                flat_color: Some(look_now(w.design(), &r.extra, &r.parts).is_some_and(|l| l.plain)),
+                platform: Some(PlatformOpts { room: RoomRef::Key(host), gravity_height: None, whole: None, joint, walked_too }),
+                ..RoomOpts::default()
+            };
+            make_room(w, &RoomShape::Space(shape), &opts).map(|_| ())
+        }
         Do::Stairs { from, to, width } => {
             let foot = |at: Vec3| Foot { room: RoomRef::Key(room.clone()), at };
             add_steps(w, &StepsSpec { kind: StepsKind::Stairs, from: foot(from), to: foot(to), width: Some(width), riser: None }).map(|_| ())
@@ -551,7 +615,7 @@ fn turn_down(w: &mut Work, room: &Text, gravity: Option<Vec<GravityArea>>) -> Re
 
 /// An opening from one room into another, its +z into the first.
 fn open(w: &mut Work, from: &Text, to: &Text, at: Mat4, outline: Outline) -> Result<(), SohError> {
-    let spec = LinkSpec { kind: JointKind::Opening, from: RoomRef::Key(from.clone()), to: Side::Room(RoomRef::Key(to.clone())), at, outline, door: None, crew: None, outer: None };
+    let spec = LinkSpec { kind: JointKind::Opening, from: RoomRef::Key(from.clone()), to: Side::Room(RoomRef::Key(to.clone())), at, outline, door: None, crew: None, outer: None, hold: None };
     add_joint(w, &spec).map(|_| ())
 }
 

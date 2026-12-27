@@ -114,14 +114,17 @@ export function piecesOf(r: RoomRecord): readonly Piece[] {
   return seen.length ? seen : of(r.walked);
 }
 
-/** A room's size in its own frame, [width, length, height]; a found or modeled one's is that of the box round its parts in the ship. */
-export function sizeOf(pair: Pair, row: RoomRow): Vec3 | null {
+/** The corners of the box round a room: in its own frame, or for a found or modeled one (`own` false) round its parts in the ship. */
+function roomBox(pair: Pair, row: RoomRow): { readonly lo: Vec3; readonly hi: Vec3; readonly own: Mat4 | null } | null {
   const r = row.key === null ? undefined : pair.companion.rooms?.rooms[row.key];
   const pts: Vec3[] = [];
+  let own: Mat4 | null = null;
   if (r?.seen.kind === 'run') {
+    own = r.frame;
     const w = r.seen.run.width / 2;
     for (const { at } of runPoints(r.seen.run)) pts.push([at[0] - w, at[1] - w, at[2]], [at[0] + w, at[1] + w, at[2] + r.seen.run.height]);
   } else if (r && piecesOf(r).length) {
+    own = r.frame;
     for (const p of piecesOf(r)) for (const { a } of flats(p.outline)) pts.push([a[0], a[1], heightAt(p.floor, a)], [a[0], a[1], heightAt(p.ceiling, a) + ('rise' in p.ceiling ? p.ceiling.rise : 0)]);
   } else {
     for (const id of r?.seen.kind === 'parts' ? r.seen.ids : row.parts) {
@@ -130,8 +133,33 @@ export function sizeOf(pair: Pair, row: RoomRow): Vec3 | null {
     }
   }
   if (!pts.length) return null;
-  const side = (k: 0 | 1 | 2): number => pts.reduce((m, p) => Math.max(m, p[k]), -Infinity) - pts.reduce((m, p) => Math.min(m, p[k]), Infinity);
-  return [side(0), side(1), side(2)];
+  const end = (k: 0 | 1 | 2, of: (a: number, b: number) => number): number => pts.reduce((m, p) => of(m, p[k]), pts[0]![k]);
+  return { lo: [end(0, Math.min), end(1, Math.min), end(2, Math.min)], hi: [end(0, Math.max), end(1, Math.max), end(2, Math.max)], own };
+}
+/** A room's size in its own frame, [width, length, height]; a found or modeled one's is that of the box round its parts in the ship. */
+export function sizeOf(pair: Pair, row: RoomRow): Vec3 | null {
+  const b = roomBox(pair, row);
+  return b ? sub(b.hi, b.lo) : null;
+}
+/** The middle of a room's floor in the ship, by the box round it as it is now: its frame's place stays behind when a side moves. */
+export function middleOf(pair: Pair, row: RoomRow): Vec3 | null {
+  const b = roomBox(pair, row);
+  if (!b) return null;
+  const at: Vec3 = [(b.lo[0] + b.hi[0]) / 2, (b.lo[1] + b.hi[1]) / 2, b.lo[2]];
+  return b.own ? applied(b.own, at) : at;
+}
+
+/** The floor and the ceiling of a drawn room over a place in it: where each is, and the way into the room there. Null beside its pieces, and for a corridor or a model. */
+export function floorAndCeilingAt(r: RoomRecord, at: Vec3): Readonly<Record<'floor' | 'ceiling', { readonly at: Vec3; readonly into: Vec3 }>> | null {
+  if (r.seen.kind !== 'pieces') return null;
+  const p = applied(inverse(r.frame), at);
+  const q: Vec2 = [p[0], p[1]];
+  // Of pieces over each other the one the place is nearest to.
+  const off = (x: Piece): number => Math.min(Math.abs(heightAt(x.floor, q) - p[2]), Math.abs(heightAt(x.ceiling, q) - p[2]));
+  const piece = r.seen.pieces.filter((x) => inside(q, flats(x.outline))).sort((a, b) => off(a) - off(b))[0];
+  if (!piece || 'rise' in piece.ceiling) return null;
+  const one = (s: { z: number; x?: number; y?: number }, k: 1 | -1): { at: Vec3; into: Vec3 } => ({ at: applied(r.frame, [q[0], q[1], heightAt(s, q)]), into: turned(r.frame, unit([-k * (s.x ?? 0), -k * (s.y ?? 0), k])!) });
+  return { floor: one(piece.floor, 1), ceiling: one(piece.ceiling, -1) };
 }
 
 /** A corridor's length along its path. */

@@ -17,12 +17,12 @@ use super::make::{areas_within, body_here, mean2, reach_in, remade_telling, sett
 use super::net::{placed, unplaced, way_by, Net};
 use super::skin::{skin, Skin, Surface};
 use super::went::{numbers_of, Changed, CutWent, Ways, Went};
-use crate::build::hull::forms::{like, change_form_step, remove_form_step, FormState};
-use crate::build::hull::steps::{cutter_in_ship, in_paint_of, mirror_of_step, united_solid, unwrapped, unwrapped_op, PlayedOn, CUT};
+use crate::build::hull::forms::{like, change_form_step, remove_form_step, steps_made, FormState};
+use crate::build::hull::steps::{cutter_in_ship, in_paint_of, mirror_of_step, not_made, united_solid, unwrapped, unwrapped_op, walls_on_slots, PlayedOn, CUT};
 use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
 use crate::build::tiles_kept::tiled_faces;
 use crate::companion::body::{BodyDrawing, BodyStep};
-use crate::companion::drawings::{drawing_of, with_drawing, Drawing};
+use crate::companion::drawings::{drawing_of, with_drawing, Drawing, FormDrawing, FormStep};
 use crate::companion::types::Extra;
 use crate::companion::Companion;
 use crate::format::design::Design;
@@ -256,7 +256,7 @@ pub struct CutRow {
     pub mode: Option<String>,
     /// Whether it has a cutter that can be opened.
     pub open: bool,
-    /// Whether it still meets the body.
+    /// Whether it fits the body or form as it is now. One that doesn't isn't made, and is as soon as it does.
     pub fits: bool,
 }
 
@@ -266,11 +266,12 @@ pub fn cuts_of(d: &Arc<Design>, c: &Arc<Companion>, part: PartId) -> Result<Vec<
         if f.steps.is_empty() {
             return Ok(vec![]);
         }
+        let made = steps_made(d, c, part, &f);
         let row = |(i, s): (usize, &crate::companion::drawings::FormStep)| {
             let (op, args) = unwrapped_op(&s.op, &s.args);
             let mode = args.get(2).and_then(|o| if let Value::Obj(m) = o { m.get("mode") } else { None });
             let mode = if let Some(Value::Str(m)) = mode { Some(m.clone()) } else { None };
-            CutRow { step: (i + 1) as u32, op: op.to_owned(), mode, open: op == CUT, fits: true }
+            CutRow { step: (i + 1) as u32, op: op.to_owned(), mode, open: op == CUT, fits: made.get(i) != Some(&false) }
         };
         return Ok(f.steps.iter().enumerate().map(row).collect());
     }
@@ -528,18 +529,28 @@ fn looks_in(s: &BodyStep) -> HashMap<u32, Wore> {
     s.extra.as_ref().map_or_else(HashMap::new, |m| list(m.get(LOOKS)).iter().filter_map(one).collect())
 }
 
-/// The companion with the looks that bodies keep for cuts that don't fit now on the slots that their pictures went to; None for a picture that is on no slot of its
+/// The companion with the looks that bodies and forms keep for cuts that don't fit now on the slots that their pictures went to; None for a picture that is on no slot of its
 /// own any more, whose walls come back as a new cut's. Whoever moves pictures between slots asks it (texture/slots.rs).
 pub(crate) fn looks_on_slots(c: &Arc<Companion>, to: impl Fn(u8) -> Option<u8>) -> Result<Arc<Companion>, SohError> {
     let Some(all) = &c.drawings else { return Ok(c.clone()) };
     let mut out = c.clone();
     for (id, x) in all.parts.iter() {
-        let Drawing::Body(b) = &**x else { continue };
-        if !b.steps.iter().any(|s| s.extra.as_ref().is_some_and(|m| m.get(LOOKS).is_some())) {
+        let b = match &**x {
+            Drawing::Body(b) => b,
+            Drawing::Form(f) => {
+                if f.steps.iter().any(|s| not_made(&s.extra).is_some()) {
+                    let steps = f.steps.iter().map(|s| FormStep { extra: walls_on_slots(&s.extra, &to), ..s.clone() }).collect();
+                    out = with_drawing(&out, *id, Some(Drawing::Form(FormDrawing { steps, ..f.clone() })))?;
+                }
+                continue;
+            }
+        };
+        if !b.steps.iter().any(|s| not_made(&s.extra).is_some() || s.extra.as_ref().is_some_and(|m| m.get(LOOKS).is_some())) {
             continue;
         }
         let mut b = b.clone();
         for s in &mut b.steps {
+            s.extra = walls_on_slots(&s.extra, &to);
             let was = looks_in(s);
             if was.is_empty() {
                 continue;
@@ -564,7 +575,7 @@ pub(crate) fn looks_on_slots(c: &Arc<Companion>, to: impl Fn(u8) -> Option<u8>) 
     Ok(out)
 }
 
-fn without(extra: &Extra, key: &str) -> Extra {
+pub(crate) fn without(extra: &Extra, key: &str) -> Extra {
     let mut out = Map::new();
     extra.iter().flat_map(|m| m.iter()).filter(|(k, _)| *k != key).for_each(|(k, v)| drop(out.insert_key(k.clone(), v.clone())));
     (!out.is_empty()).then(|| Arc::new(out))

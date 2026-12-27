@@ -6,6 +6,7 @@
 //! this does too: upright lines every foot over the area the two have in common, and at every corner of either, just inside it.
 
 use super::extent::{grown, joined, meets, rough_outline, slope_at, walked_bounds, walked_space};
+use super::platforms::platform_of;
 use super::shape::{pieces_of, shells_of, CREW_CRAWL_FT, PLAYER_CRAWL_FT};
 use super::work::Work;
 use crate::build::path_frames::{col, frame_of, square_to};
@@ -50,8 +51,12 @@ impl Walk {
         Some(Walk { shells, up: unit_div_hypot(&up), bounds })
     }
 
-    /// A room's walked space as its record has it, nothing held down and nothing cut out.
+    /// A room's walked space as its record has it, nothing held down and nothing cut out. None for a platform: it lies in its room, so nothing has to be between the two or between it and
+    /// another one there, and its record goes on past the hull.
     pub fn of_record(r: &Arc<RoomRecord>) -> Result<Option<Walk>, SohError> {
+        if platform_of(r).is_some() {
+            return Ok(None);
+        }
         let shells = shells_of(r)?.shells.iter().map(|s| transform_faces(&s.faces, &r.frame)).collect::<Result<Vec<_>, _>>()?;
         Ok(Walk::new(shells, col(&r.frame, 2)))
     }
@@ -161,7 +166,8 @@ pub fn each_line(a: &Walk, b: &Walk, reach: f64, found: &mut dyn FnMut(Slab)) ->
                 let (up, down) = (y[0] - x[1], x[0] - y[1]);
                 let (ft, over, from_z) = if up >= down { (up, true, x[1]) } else { (down, false, x[0]) };
                 if ft <= reach {
-                    let z = if over { x[1] + ft / 2.0 } else { x[0] - ft / 2.0 };
+                    // The middle of what is between them, or of what they share.
+                    let z = if ft < 0.0 { (x[0].max(y[0]) + x[1].min(y[1])) / 2.0 } else if over { x[1] + ft / 2.0 } else { x[0] - ft / 2.0 };
                     found(Slab { ft, at: apply_point(&to_ship, &[q[0], q[1], z]), over, from_z });
                 }
             }

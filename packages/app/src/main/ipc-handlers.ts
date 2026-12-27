@@ -1619,7 +1619,7 @@ export function createHandlers(d: HandlerDeps) {
       return (d.writeExport ?? ((p, b) => writeExport(p, b, d.platform)))(picked.path, png);
     },
 
-    async storeReference(id: TabId, name: unknown, png: unknown): Promise<{ ok: true; file: string } | { ok: false; reason: string }> {
+    async storeReference(id: TabId, name: unknown, png: unknown): Promise<{ ok: true; file: string; at: string } | { ok: false; reason: string }> {
       const c = ctxOf(id);
       const w = pictureState(c);
       const r = await storeReferenceHandler(w, name, png);

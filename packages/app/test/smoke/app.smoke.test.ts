@@ -3097,8 +3097,8 @@ describe('the app', () => {
       expect(await call('save_design', { path: two })).toContain(T.saved(two));
       expect(await call('save_design', { path: file })).toContain(T.saved(file));
       expect(await call('save_design', { path: copy, copy: true })).toContain(T.copied(copy, file));
-      // Beside the open design, in a folder of the project.
-      await expect(call('open_design', { path: 'None.SoH' })).rejects.toThrow(join(root, 'run'));
+      // A relative path to open counts from the project folder, not from beside the open design, and the answer gives it in full.
+      expect(await call('open_design', { path: 'None.SoH' })).toContain(join(root, 'None.SoH'));
 
       const saving = call('save_design', { path: other });
       let page: Page | undefined;
@@ -4690,7 +4690,8 @@ describe('the app', () => {
       expect([...readFileSync(stored).subarray(0, 8)]).toEqual(PNG_SIGNATURE);
       expect(api.pngSize(new Uint8Array(readFileSync(stored)))).toEqual([400, 200]);
       const first = planeFacts(await call('list_references'), 'ref-1');
-      expect(first.line).toMatch(/^ref-1: references\/side\.png, left side, /);
+      // An answer to Claude names a file by its full path.
+      expect(first.line).toContain(`ref-1: ${stored}, left side, `);
       const w0 = first.width;
       expect(w0).toBeCloseTo(10 * FEET_PER_METER, 1); // an empty design's 10 m
 
@@ -4888,9 +4889,9 @@ describe('the app', () => {
       const added = call('add_reference_from_url', { urls: ['https://pics.test/top.png'], view: 'top' });
       await expect.poll(() => approval.isVisible(), { timeout: 10_000 }).toBe(true);
       await approval.locator('button[data-action="approve-links"]').click();
-      expect(await added).toContain(TEXT.reference.added('https://pics.test/top.png', 'references/top.png'));
+      expect(await added).toContain(TEXT.reference.added('https://pics.test/top.png', join(project, 'references', 'top.png')));
       await expect.poll(() => refs.getAttribute('data-count'), { timeout: 10_000 }).toBe('3');
-      expect(await call('list_references')).toMatch(/ref-3: references\/top\.png, top side/);
+      expect(await call('list_references')).toContain(`ref-3: ${join(project, 'references', 'top.png')}, top side`);
 
       // Ctrl+Z twice: Claude's picture, then the whole batch
       await win.keyboard.press('Control+Z');
@@ -5143,7 +5144,7 @@ describe('the app', () => {
       await expect.poll(async () => planeFacts(await call('list_references'), 'ref-1').centre[2], { timeout: 10_000 }).toBe(Number((2 * FEET_PER_METER).toFixed(2)));
       await item.locator('[data-field="turn"]').fill('30');
       await item.locator('button[data-apply="all"]').click();
-      await expect.poll(async () => planeFacts(await call('list_references'), 'ref-1').line, { timeout: 10_000 }).toMatch(/ref-1: references\/side\.png, chosen plane, /);
+      await expect.poll(async () => planeFacts(await call('list_references'), 'ref-1').line, { timeout: 10_000 }).toContain(`ref-1: ${join(project, 'references', 'side.png')}, chosen plane, `);
 
       // lock it → no handles, its rows disabled
       await win.locator('#references [data-ref="ref-1"] button[data-action="locked"]').click();

@@ -266,6 +266,7 @@ pub static ROWS: &[OpRow] = &[
     edit("setModule", &[arg("slot", Text), arg("cid", Whole)], PLAIN, "4C-6"),
     edit("setPartModule", &[arg("id", Id), arg("cid", Whole)], PLAIN, "4C-5"),
     edit("setStationPads", &[arg("part", Id), arg("pads", Any)], PLAIN, ""),
+    edit("setFiringPoint", &[arg("station", Id), arg("to", Any)], PLAIN, ""),
     edit("autoUV", &[arg("faces", Any), arg("opts", Object)], PLAIN, "5A"),
     edit("transformUV", &[arg("faces", Any), arg("t", Object)], PLAIN, "5A"),
     edit("splitLengthwise", &[arg("faces", Any), opt("opts", Object)], FOLLOWS, "4A-1"),
@@ -459,7 +460,7 @@ mod tests {
 
     #[test]
     fn every_op_has_one_row_and_its_name_leads_to_it() {
-        assert_eq!((ROWS.iter().filter(|r| r.side == Side::Design).count(), ROWS.iter().filter(|r| r.side == Side::Companion).count()), (239, 25));
+        assert_eq!((ROWS.iter().filter(|r| r.side == Side::Design).count(), ROWS.iter().filter(|r| r.side == Side::Companion).count()), (240, 25));
         assert!(ROWS.iter().all(|r| std::ptr::eq(find(r.name).unwrap(), r)));
         assert!(find("noSuchOp").is_none());
         assert_eq!(find("duplicatePart").unwrap().signature(), "duplicatePart(id, matrix?)");

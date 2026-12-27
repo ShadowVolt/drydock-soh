@@ -5,6 +5,7 @@ import type {
   Companion,
   Box, Corner, Design, DesignState, Face, FitOptions, GapReason, GravityArea, LightArea, MakeDoorOptions, Mat4, Piece, Problem, RoomRecord, RoomSpec, RouteExplanation, Run, Space, UvSelection, Vec2, Vec3,
 } from './api';
+import type { GravityHeight, Players } from './companion/rooms';
 
 // ------------------------------------------------------------------ what the edits take
 
@@ -27,12 +28,35 @@ export interface SpaceShape {
   readonly walked?: Space | 'seen' | null;
   readonly frame?: Mat4;
 }
-/** A room's shape: a starter, a space, or a box or footprint in the ship as addRoom takes it. */
-export type RoomShape = StarterShape | SpaceShape | RoomSpec;
+/** All of the inside of a hull part, with the hull itself for walls. `at`: a place in the ship inside it, for a part that has several insides; the roomiest when left out. */
+export interface InsideShape {
+  readonly inside: number;
+  readonly at?: Vec3;
+  /** How far people stay from the hull, from 0 to what there is room for. Left out: 2.35 ft, and less in a part under 6.7 ft wide. */
+  readonly insetFt?: number;
+  readonly frame?: Mat4;
+}
+/** A room's shape: a starter, a space, the inside of a hull part, or a box or footprint in the ship as addRoom takes it. */
+export type RoomShape = StarterShape | SpaceShape | InsideShape | RoomSpec;
+/** For a room that is a platform in another one: a floor with a gravity of its own. */
+export interface PlatformOptions {
+  readonly in: RoomRef;
+  /** Left out: 'jump-out'. */
+  readonly gravityHeight?: GravityHeight;
+  /** From wall to wall of its room, at the height of the shape's frame; the shape's outline doesn't matter then. */
+  readonly whole?: boolean;
+  /** A joint of its room, by its key, that opens onto the platform from then on. */
+  readonly joint?: string;
+  /**
+   * Where people walk in its room by parts that were made outside Drydock, or changed by hand, those are made again in the same shape with the platform cut out of them, and the answer says so. Left
+   * out, the platform is refused there. Only with the user's yes.
+   */
+  readonly walkedToo?: boolean;
+}
 /** What a new room has besides its shape. */
 export interface MakeRoomOptions {
   readonly name?: string;
-  /** Left out: all plain. */
+  /** Left out: all plain, and none for the inside of a hull part. */
   readonly surfaces?: RoomSurfaces;
   /** Floor and ceiling show pictures of their own, which take two of the ship's slots, or false: what the walls show. Left out: true. */
   readonly ownPictures?: boolean;
@@ -41,7 +65,7 @@ export interface MakeRoomOptions {
   /** Left out: 'Bright'. */
   readonly light?: LightArea['light'];
   readonly sunlit?: boolean;
-  /** Left out: straight down. */
+  /** Left out: straight down, and none in the inside of a hull part. */
   readonly gravity?: readonly GravityArea[];
   /** Crew use it. Left out: yes, but for a room cut into so many patches of gravity that it is a space for players. */
   readonly crew?: boolean;
@@ -59,6 +83,8 @@ export interface MakeRoomOptions {
   readonly twin?: boolean;
   /** How the room meets closed Hull parts: 'whole' (default), 'cut' (boolean-subtract from crossing hulls), or 'trim' (clip room to hull). */
   readonly atHull?: RoomHull;
+  /** It is a platform. */
+  readonly platform?: PlatformOptions;
 }
 /** What to change of a room; what is left out stays. Lists are given whole. */
 export interface RoomPatch {
@@ -81,9 +107,17 @@ export interface RoomPatch {
   readonly ceilingGlows?: boolean;
   /** How the room meets closed Hull parts: 'whole', 'cut', or 'trim'. */
   readonly atHull?: RoomHull;
+  /** Of a platform. */
+  readonly gravityHeight?: GravityHeight;
+  /** Of a room made from a hull part: walls of its own, copied from the hull's inner faces, or none. */
+  readonly innerWalls?: boolean;
+  /** Of a room made from a hull part, or trimmed to the hull: how far people stay from the hull, from 0 to what there is room for. */
+  readonly insetFt?: number;
   /** Corrections to which parts move with the room. */
   readonly belongs?: { readonly add?: readonly number[]; readonly remove?: readonly number[] };
 }
+/** Eye heights of the players a ship is for, in feet, and how high the largest one's middle is over the floor, which a character file tells (`largestMiddleFt`). */
+export type PlayerSizes = Partial<Players> & { readonly largestMiddleFt?: number };
 export interface RemoveRoomOptions {
   /** Delete what stands in it too. Left out: only the parts Drydock keeps for it go. */
   readonly contents?: boolean;
@@ -163,8 +197,10 @@ export interface RoomLinkSpec {
   readonly crew?: boolean;
   /** To the outside alone: the opening's outline at the hull, in the plane of `outline`. The way between the two is lofted, and keeps to the hull when that is reshaped. Left out: the same one. */
   readonly outer?: readonly Corner[];
+  /** An opening to the outside alone: whether an unseen barrier keeps people from stepping off its rim, in a floor all round it, in a wall across its foot. A ship comes in over the barrier. Left out: nobody is held. */
+  readonly hold?: boolean;
 }
-export type RoomLinkPatch = Partial<Pick<RoomLinkSpec, 'at' | 'outline' | 'crew' | 'outer'>> & {
+export type RoomLinkPatch = Partial<Pick<RoomLinkSpec, 'at' | 'outline' | 'crew' | 'outer' | 'hold'>> & {
   /** A door for the opening, or 'none' to take its door out and leave the opening. In a hallway's whole end a door gets wall round it, unless `outline` says how large. */
   readonly door?: RoomLinkSpec['door'] | 'none';
 };
@@ -284,7 +320,33 @@ export interface RoomRow {
   readonly floorFt: number | null;
   /** Two doors, and over three times as long as wide: it may be a corridor. */
   readonly maybeCorridor: boolean;
+  /** It is a platform: a floor in another room with a gravity of its own. */
+  readonly platform: boolean;
+  /** The key of the room a platform stands in; null for every other room. */
+  readonly within: string | null;
 }
+/** How high a platform's gravity goes now, and whether it can be chosen: not where the room round it has the same down. */
+export interface PlatformHeight {
+  readonly ft: number;
+  readonly shown: boolean;
+}
+/** How the space of a room from a hull part was worked out: by the part's own faces moved in, or by rings along it; and how far from the hull people stop at most. */
+export interface RoomSpaceAs {
+  readonly way: 'faces' | 'rings';
+  readonly farthestFt: number;
+}
+/** Where a bay fires from, in the ship. */
+export interface FiringPoint {
+  readonly at: Vec3;
+  /** It is the station's own middle, and goes with it. */
+  readonly atStation: boolean;
+  /** The part it was picked on, which it goes with; null at the station, in open space, and where that part is gone. */
+  readonly part: number | null;
+  /** The part it was picked on was deleted. */
+  readonly lost: boolean;
+}
+/** Where setFiringPoint puts it: back at the station, or at a place in the ship, on `part` when it is to go with one. */
+export type FireFrom = 'station' | { readonly at: Vec3; readonly part?: number };
 export interface RoomProposal {
   /** For makeRoom: { seen: { kind: 'pieces', pieces }, frame }. None when no closed space was found there. */
   readonly pieces: readonly Piece[];
@@ -385,9 +447,9 @@ export type BayCraft =
   | { readonly box: Vec3 }
   | { readonly vehicle: 'ground' | 'water' | 'space' | 'rocket' };
 export interface BayTry {
-  /** Its place at rest. Left out: the middle of the floor, facing out of the door. */
+  /** Its place at rest. Left out: the middle of the floor, facing out of the door; where that doesn't do, or the way in is in the floor or the ceiling, the place nearest the opening that does. */
   readonly rest?: Mat4;
-  /** The way in, from outside to the rest. Left out: straight along the door's axis. */
+  /** The way in, from outside to the rest. Left out: straight along the door's axis; through an opening in a floor or a ceiling, or over a barrier at its rim, through its middle, aside and down. */
   readonly way?: readonly Vec3[];
 }
 export type BayWhy = 'pivot-not-in-room' | 'no-floor' | 'starts-inside-hull' | 'door-shut-on-line' | 'line-blocked' | 'height-not-known';
@@ -405,6 +467,8 @@ export interface BayFit {
   readonly door: number | null;
   /** The bay's launchers, and whether each has a clear line out. */
   readonly launchers: readonly { readonly part: number; readonly clear: boolean }[];
+  /** How many places on the floor were tried. With more than one and no clear answer none of them does, and this is the one that comes nearest to it. */
+  readonly tried: number;
 }
 /** Why a fit is poor: drawing the space by hand is the better way then. */
 export type FitTrouble = 'little-floor' | 'split-floors' | 'rough-floor' | 'leaky' | 'no-floor' | 'edge';

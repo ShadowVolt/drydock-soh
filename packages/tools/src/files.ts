@@ -4,7 +4,7 @@
 // the conversation (spec 2026-12-02-claude-tools-v2-design.md §3, "File access").
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { link, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { companionPathOf } from '@drydock-soh/core/api';
 import { replaceWhole, storeLayers, type LayersStored, type LayerWrite, type StoreLayersOptions } from './layer-files';
 
@@ -18,6 +18,8 @@ export interface FileAccess {
   read(path: string, o?: { readonly maxBytes?: number }): Promise<Uint8Array>;
   /** The full path `read` reads `path` at, by the same rule; rejects where the path is refused or, with two folders to look in, neither has it. Left out, a host's paths are its own. */
   locate?(path: string): Promise<string>;
+  /** The full path a relative `path` stands for, as `write` takes it: the text alone, with no permission judged. Refused where there is no folder to take it from. Left out, a host's paths are its own. */
+  full?(path: string): string;
   /**
    * Writes the file, making its folder if needed. Rejects when the path is not one this access allows. With `o.whole`,
    * through a temporary file renamed over it, so the file is the old one or the new one and never part of either.
@@ -163,7 +165,9 @@ export const deviceName = (part: string): boolean =>
   /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$/i.test((part.split(/[.:]/)[0] ?? '').replace(/ +$/, ''));
 
 /**
- * File access inside `root` (a folder that must exist): a relative path is taken from the root, and a path is allowed
+ * File access inside `root` (a folder that must exist): a relative path is taken from the open design's folder (`beside`;
+ * open_design and save_design make theirs full from the root before they ask here) when that lies in the root, else from the root; one that already starts with the design folder's path from the root
+ * is taken from the root, so the folder isn't doubled. A path is allowed
  * when it is in the root's subtree, or is one of the files given to allow(), both judged by where it leads once every
  * link (symbolic link or junction) on the way is followed. So `..`, an absolute path elsewhere and a link out of the
  * root are refused with a message that names the root (and, when the host gives `outsideHint`, how the user can allow a file). A path through a link whose target is missing is refused too,
@@ -181,8 +185,8 @@ export const deviceName = (part: string): boolean =>
  * in the root, and the tools give the model no way to. A symbolic link already in the root that points at a network
  * path is followed when a path through it is checked.
  *
- * With `beside` (the open design's folder), a relative path that names no file in the root is read there instead, when
- * the path it makes is allowed by the rule above: nothing more can be reached. Writing keeps to the root.
+ * A file to read that isn't where the rule puts it is looked for in the root, and then beside a design that is outside
+ * the root, each only when the path it makes is allowed by the rule above: nothing more can be reached.
  *
  * With `root` null (a host window with no project folder) only the files given to allow() pass, a relative path is
  * refused since there is no folder to take it from, and no refusal names a folder: each ends with `outsideHint`.
@@ -211,42 +215,62 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
   const allowedText = new Set<string>();
   const allowedReal = new Set<string>();
 
-  const pathArg = (p: unknown, what: string): string => {
-    if (typeof p !== 'string' || p === '') throw new FileRefused(`${what} needs a file path (a non-empty string)`);
-    if (rootPath === null) {
-      if (!isAbsolute(p)) throw new FileRefused(`${p} is a relative path, and no project folder is open to take it from.${hint}`);
-      return resolve(p);
-    }
-    return resolve(rootPath, p);
-  };
-
   /** Whether `p` is `folder` or in its subtree, on the text alone (relative() ignores case on Windows). */
   const within = (folder: string | null, p: string): boolean => {
     if (folder === null) return false;
     const rel = relative(folder, p);
     return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`));
   };
-  /** How a message names `abs`: from the root when it is inside, else as the caller wrote it. */
-  const shown = (abs: string, given: string): string =>
-    rootPath !== null && within(rootPath, abs) && relative(rootPath, abs) !== '' ? relative(rootPath, abs) : given;
+  /**
+   * The open design's folder when it is in the root, by its text and by where it leads, with its path from the root;
+   * else null. Only a folder whose text is in the root is looked up on the disk.
+   */
+  const designPlace = (): { folder: string; fromRoot: string } | null => {
+    const beside = options.beside?.() ?? null;
+    if (rootPath === null || beside === null) return null;
+    const folder = resolve(rootPath, beside);
+    const under = within(rootPath, folder) ? rootPath : within(rootReal, folder) ? rootReal! : null;
+    if (under === null) return null;
+    try {
+      if (!within(rootReal, realpathSync.native(folder))) return null;
+    } catch {
+      // No such folder yet, or it can't be looked up: its text says where it is, and check() judges the path.
+    }
+    return { folder, fromRoot: relative(under, folder) };
+  };
+
+  const pathArg = (p: unknown, what: string): string => {
+    if (typeof p !== 'string' || p === '') throw new FileRefused(`${what} needs a file path (a non-empty string)`);
+    if (rootPath === null) {
+      if (!isAbsolute(p)) throw new FileRefused(`${p} is a relative path, and no project folder is open to take it from.${hint}`);
+      return resolve(p);
+    }
+    if (isAbsolute(p)) return resolve(p);
+    const design = designPlace();
+    if (design === null) return resolve(rootPath, p);
+    const written = key(normalize(p)), own = key(design.fromRoot);
+    const fromRoot = own === '' || written === own || written.startsWith(own + sep);
+    return resolve(fromRoot ? rootPath : design.folder, p);
+  };
+
   /** " against the project folder <root>", or nothing with no root. */
   const againstRoot = rootPath === null ? '' : ` against the project folder ${rootPath}`;
 
-  const outside = (given: string, via = ''): FileRefused =>
+  const outside = (abs: string, via = ''): FileRefused =>
     rootPath === null
       ? // With no project folder no refusal names a folder: not even where a link leads.
-        new FileRefused(`${given} isn't a file the user allowed, and no project folder is open, so it can't be read or written.${hint}`)
+        new FileRefused(`${abs} isn't a file the user allowed, and no project folder is open, so it can't be read or written.${hint}`)
       : new FileRefused(
-          `${given} is outside the project folder ${rootPath}${via}. Only files inside that folder, or files you name, can be read or written.${hint}`,
+          `${abs} is outside the project folder ${rootPath}${via}. Only files inside that folder, or files you name, can be read or written.${hint}`,
         );
 
   /**
    * Where `abs` leads: the nearest part of it that exists, with every link followed, and the rest of the path after
-   * it. `given` is the path as the caller wrote it, for the refusal. Only called for a path whose text could pass.
+   * it. Only called for a path whose text could pass.
    */
-  const realOf = (abs: string, given: string): string => {
+  const realOf = (abs: string): string => {
     const failed = (e: unknown): FileRefused =>
-      new FileRefused(`${shown(abs, given)} couldn't be checked${againstRoot} (${codeOf(e)})`);
+      new FileRefused(`${abs} couldn't be checked${againstRoot} (${codeOf(e)})`);
     const rest: string[] = [];
     for (let p = abs; ; ) {
       try {
@@ -264,7 +288,7 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
       } catch (e) {
         if (!missing(e)) throw failed(e);
         throw new FileRefused(
-          `${given} goes through a link to a place that doesn't exist, so it can't be checked${againstRoot}`,
+          `${abs} goes through a link to a place that doesn't exist, so it can't be checked${againstRoot}`,
         );
       }
     }
@@ -312,83 +336,81 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
       const abs = pathArg(p, what);
       if (!inReferences(abs)) throw e;
       if (mode === 'read') return abs;
-      throw new FileRefused(`${p} is in the ${basename(dirname(abs))} folder of a design outside the project folder, which can be read but not written`);
+      throw new FileRefused(`${abs} is in the ${basename(dirname(abs))} folder of a design outside the project folder, which can be read but not written`);
     }
   };
 
   /** The resolved path, when `p` is allowed by the project folder or allow(); else the refusal. The disk is touched only once the text has passed. */
   const checkPlace = (p: unknown, what: string): string => {
     const abs = pathArg(p, what);
-    const given = p as string;
     const exact = allowedText.has(key(abs));
     if (!exact) {
-      if (DEVICE_NAMESPACE.test(abs) || !(within(rootPath, abs) || within(rootReal, abs))) throw outside(given);
+      if (DEVICE_NAMESPACE.test(abs) || !(within(rootPath, abs) || within(rootReal, abs))) throw outside(abs);
       if (onWindows && abs.split(/[\\/]/).some(deviceName)) {
-        throw new FileRefused(`${given} names a Windows device, not a file, so it can't be read or written${rootPath === null ? '' : ` in the project folder ${rootPath}`}`);
+        throw new FileRefused(`${abs} names a Windows device, not a file, so it can't be read or written${rootPath === null ? '' : ` in the project folder ${rootPath}`}`);
       }
     }
-    const real = realOf(abs, given);
+    const real = realOf(abs);
     if ((rootReal !== null && within(rootReal, real)) || allowedReal.has(key(real)) || (exact && key(real) === key(abs))) return abs;
-    throw outside(given, key(real) === key(abs) ? '' : ` (it leads to ${real})`);
+    throw outside(abs, key(real) === key(abs) ? '' : ` (it leads to ${real})`);
   };
 
   /** A system error from reading or writing a path that passed the check, as a refusal. */
-  const failedOn = (e: unknown, verb: 'read' | 'write', abs: string, given: string): FileRefused => {
-    const inRoot = within(rootPath, abs);
-    if (verb === 'read' && missing(e)) {
-      return new FileRefused(
-        inRoot ? `there is no file ${shown(abs, given)} in the project folder ${rootPath}` : `there is no file ${given}`,
-        { missing: true },
-      );
-    }
-    return new FileRefused(
-      `couldn't ${verb} ${shown(abs, given)}${inRoot ? ` in the project folder ${rootPath}` : ''} (${codeOf(e)})`,
-    );
-  };
+  const failedOn = (e: unknown, verb: 'read' | 'write', abs: string): FileRefused =>
+    verb === 'read' && missing(e)
+      ? new FileRefused(`there is no file ${abs}`, { missing: true })
+      : new FileRefused(`couldn't ${verb} ${abs} (${codeOf(e)})`);
 
   /** Whether nothing is at `abs`; any other trouble with it is for the read to say. */
   const nothingAt = (abs: string): Promise<boolean> => stat(abs).then(() => false, missing);
 
-  /** The path `path` is read at: its own, or for a relative one with no file there, the one beside the open design. */
+  /**
+   * The path `path` is read at: where the rule puts it, or for a relative one with no file there, in the root, and then
+   * beside the open design (which the rule has passed over when the design is outside the root).
+   */
   const locate = async (path: string): Promise<string> => {
-    let abs: string | null = null, refused: unknown;
+    const found: string[] = [];
+    let refused: unknown;
     try {
-      abs = check(path, 'reading', 'read');
-      if (!(await nothingAt(abs))) return abs;
+      found.push(check(path, 'reading', 'read'));
+      if (!(await nothingAt(found[0]!))) return found[0]!;
     } catch (e) {
       refused = e;
     }
     const folder = options.beside?.() ?? null;
-    let other: string | null = null;
-    if (folder !== null && typeof path === 'string' && path !== '' && !isAbsolute(path)) {
-      try {
-        other = check(resolve(folder, path), 'reading', 'read');
-      } catch {
-        // Not a place that may be read, so it isn't looked at.
+    if (typeof path === 'string' && path !== '' && !isAbsolute(path)) {
+      for (const from of [rootPath, folder]) {
+        if (from === null) continue;
+        try {
+          const other = check(resolve(rootPath ?? '.', from, path), 'reading', 'read');
+          if (found.some((f) => key(f) === key(other))) continue;
+          if (!(await nothingAt(other))) return other;
+          found.push(other);
+        } catch {
+          // Not a place that may be read, so it isn't looked at.
+        }
       }
     }
-    if (other !== null && (abs === null || key(other) !== key(abs))) {
-      if (!(await nothingAt(other))) return other;
-      if (abs !== null) throw new FileRefused(`there is no file ${path} in the project folder ${rootPath} or in the open design's folder ${folder}`, { missing: true });
-    }
-    if (abs === null) throw refused;
-    return abs;
+    if (refused !== undefined) throw refused;
+    if (found.length > 1) throw new FileRefused(`there is no file ${found.join(', nor ')}`, { missing: true });
+    return found[0]!;
   };
 
   return {
     locate,
+    full: (path) => pathArg(path, 'naming'),
     async read(path, o) {
       const abs = await locate(path);
       const max = o?.maxBytes;
       try {
         if (max !== undefined) {
           const size = (await stat(abs)).size;
-          if (size > max) throw new FileRefused(`${shown(abs, path)} is ${size} bytes, more than the ${max} this read takes`, { tooLarge: true });
+          if (size > max) throw new FileRefused(`${abs} is ${size} bytes, more than the ${max} this read takes`, { tooLarge: true });
         }
         return new Uint8Array(await readFile(abs));
       } catch (e) {
         if (e instanceof FileRefused) throw e;
-        throw failedOn(e, 'read', abs, path);
+        throw failedOn(e, 'read', abs);
       }
     },
     async write(path, bytes, o) {
@@ -397,11 +419,11 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
       try {
         await mkdir(dirname(abs), { recursive: true });
         // Through a link to the file it leads to, as a plain write goes.
-        if (o?.whole) await replaceWhole(realOf(abs, path), bytes);
+        if (o?.whole) await replaceWhole(realOf(abs), bytes);
         else await writeFile(abs, bytes);
       } catch (e) {
         if (e instanceof FileRefused) throw e;
-        throw failedOn(e, 'write', abs, path);
+        throw failedOn(e, 'write', abs);
       }
     },
     async writeNew(path, bytes) {
@@ -411,7 +433,7 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
         await mkdir(dirname(abs), { recursive: true });
         return await placeWhole(abs, bytes);
       } catch (e) {
-        throw failedOn(e, 'write', abs, path);
+        throw failedOn(e, 'write', abs);
       }
     },
     async storeLayers(dir, layers, o) {
@@ -422,7 +444,7 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
     },
     async setAside(path) {
       const abs = check(path, 'renaming');
-      if (!/\.drydock\.json$/i.test(abs)) throw new FileRefused(`${path} is no companion file, so it isn't renamed`);
+      if (!/\.drydock\.json$/i.test(abs)) throw new FileRefused(`${abs} is no companion file, so it isn't renamed`);
       return setAside(abs);
     },
     sameFile(a, b) {
@@ -434,7 +456,7 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
           return p; // a relative path with no root: compared as written
         }
         try {
-          return realOf(check(p, 'comparing', 'read'), p);
+          return realOf(check(p, 'comparing', 'read'));
         } catch {
           return abs;
         }
@@ -449,7 +471,7 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
       let designReal: string | null = null;
       allowedText.add(key(abs));
       try {
-        designReal = realOf(abs, path);
+        designReal = realOf(abs);
         allowedReal.add(key(designReal));
       } catch {
         // Where it leads can't be told yet; check() looks again, and refuses, when the path is used.
@@ -462,7 +484,7 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
       allowedText.add(key(companion));
       if (designReal === null) return;
       try {
-        const real = realOf(companion, companionPathOf(path));
+        const real = realOf(companion);
         if (key(real) === key(join(dirname(designReal), basename(companion)))) allowedReal.add(key(real));
       } catch {
         // As above.

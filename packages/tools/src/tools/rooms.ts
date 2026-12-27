@@ -2,19 +2,19 @@
 // Claude's room tools: rooms by name, each change one undo step. They take the place of the plain tools of the same edits
 // (edits.ts ROOM_TOOL_OPS); apply_edits still names every edit. Over each tool: the api's calls behind it, and its answer.
 import {
-  adoptRoom as adoptRoomEdit, bayFit, facesOf, FIT_DEFAULTS, fitWalked, gameLoad, liftDependents, INTERIOR_CHECKS, isInsideFaces, keepAboard, keepInside, layBarrierFloor, letDrydockKeep, loadDesign, makeRoom, mergeRooms as mergeRoomsEdit, moveRooms as moveRoomsEdit,
+  adoptRoom as adoptRoomEdit, bayFit, facesOf, FIT_DEFAULTS, fitWalked, gameLoad, liftDependents, INTERIOR_CHECKS, isInsideFaces, platformHeight, roomSpace, keepAboard, keepInside, layBarrierFloor, letDrydockKeep, loadDesign, makeRoom, mergeRooms as mergeRoomsEdit, moveRooms as moveRoomsEdit,
   fitRoomToWalked, ownedStates, PART_TYPES, planFollow, problemKey, proposeRoom, refitWalked, removeRoom, reshapeRoom, resizeRoom as resizeRoomEdit, roomContents, roomEdges, roomPlaced, roomUses, scaleRoom, setRoom as setRoomEdit, setRoomEdge, splitRoom as splitRoomEdit,
-  type BayCraft, type BayFit, type BayWhy, type Companion, type Corner, type Edit, type FitResult, type FitTrouble, type GravityArea, type GravityDown, type LightArea, type Mat4, type OwnedJob, type Piece, type Problem, type RoomLink, type RoomPatch,
+  type BayCraft, type BayFit, type BayWhy, type Companion, type Corner, type Edit, type GravityHeight, type MakeRoomOptions, type FitResult, type FitTrouble, type GravityArea, type GravityDown, type LightArea, type Mat4, type OwnedJob, type Piece, type Problem, type RoomEdge, type RoomLink, type RoomPatch,
   type RoomProposal, type RoomRecord, type RoomRow, type RoomShape, type RoomSurfaces, type Space, type Vec2, type Vec3,
 } from '@drydock-soh/core/api';
 import { questions, type Pair } from '../questions';
 import type { Session } from '../session';
 import type { ToolDef, ToolResult } from '../tool';
-import { jointLines } from './joints';
-import { axis, applied, cornersOf, inverse, placeOf, runLength, sidesOf, sizeOf, standing, sub, turnAbout, turned, piecesOf, unit } from './room-shapes';
+import { jointLines, openRims } from './joints';
+import { axis, applied, cornersOf, inverse, middleOf, placeOf, runLength, sidesOf, sizeOf, standing, sub, turnAbout, turned, piecesOf, unit } from './room-shapes';
 import {
-  asKept, at3, BULGE, calledOf, CORNERS, fitted, freeName, GAP_WORDS, keptRoom, keptRooms, linkWords, listed, madeIn, num, OWN_PICTURES, FLAT_COLOR, pairOf, plural, point, POINT, problemsOf, recordsOf, refuse, REPLACE_WALKED, ROOM,
-  roomNamed, ROOMS, roomsOf, roomStep, roomTool, walkedToo,
+  asKept, at3, BULGE, calledOf, CORNERS, fitted, freeName, GAP_WORDS, keptRoom, keptRooms, linkNamed, linkWords, listed, madeIn, num, OWN_PICTURES, FLAT_COLOR, pairOf, plural, point, POINT, problemsOf, recordsOf, refuse, REPLACE_WALKED, ROOM,
+  CUT_WALKED, roomNamed, ROOMS, roomsOf, roomStep, roomTool, walkedToo,
 } from './room-tool';
 
 const WALLS = { type: 'string', enum: ['plain', 'none'] } as const;
@@ -38,6 +38,17 @@ const GRAVITY = {
 const SIZE = { ...POINT, description: 'width, length, height in feet' } as const;
 
 const FLAT: GravityDown = { kind: 'flat', dir: [0, 0, -1] };
+const GRAVITY_HEIGHT = { anyOf: [{ type: 'string', enum: ['jump_out', 'full'] }, { type: 'number' }] } as const;
+const GRAVITY_HEIGHT_WORDS = "how high a platform's gravity goes: 'jump_out', so that the largest player can jump out of it (a new platform has this); 'full', up to the top of its room or the platform above; or feet";
+const INNER_WALLS = "a room from a hull part: walls of its own, copied from the hull's inner faces. Without them nothing of it is seen, and from inside one looks through the hull into space. Taken away, they go with the paint on them";
+const HULL_DISTANCE = 'feet people stay from the hull, from 0 to what there is room for';
+function gravityHeight(tool: string, v: unknown): GravityHeight {
+  if (v === 'jump_out') return 'jump-out';
+  if (v === 'full') return 'full';
+  if (typeof v === 'number' && v > 0 && Number.isFinite(v)) return v;
+  return refuse(tool, "gravity_height is 'jump_out', 'full' or a height in feet over 0.");
+}
+const platformOf = (pair: Pair, key: string): boolean => rowOf(pair, key).platform;
 const recordOf = (c: Companion, key: string): RoomRecord => recordsOf(c)!.rooms[key]! as RoomRecord;
 
 // ------------------------------------------------------------------ words about a room
@@ -56,6 +67,17 @@ function sizeWords(pair: Pair, row: RoomRow): string {
   return s ? `${s.map(num).join(' by ')} ft` : 'no size of its own';
 }
 const floorWords = (row: RoomRow): string => (row.floorFt === null ? 'no level floor' : `floor at ${num(row.floorFt)} ft`);
+/** Where a room is, by the middle of its floor. */
+const middleWords = (pair: Pair, row: RoomRow): string => {
+  const at = middleOf(pair, row);
+  return at ? `, middle ${point(at.map((k) => to(k, 2)))}` : '';
+};
+/** A room made from a hull part, whose space Drydock works out from the part. */
+const isFilled = (r: RoomRecord): boolean => r.walked !== null && r.walked !== 'seen' && r.walked.kind === 'filled';
+const gravityHeightWords = ({ design, companion }: Pair, key: string): string => {
+  const h = platformHeight(design, companion, key);
+  return h.shown ? `its gravity goes ${num(h.ft)} ft up` : 'its room has the same down, so it has no gravity height of its own';
+};
 const rowOf = ({ design, companion }: Pair, key: string): RoomRow => roomsOf(design, companion).find((r) => r.key === key)!;
 const nameOf = (pair: Pair, key: string): string => recordOf(pair.companion, key).name;
 
@@ -63,11 +85,17 @@ const JOBS: Readonly<Record<OwnedJob, readonly [string, string]>> = {
   walked: ['walkable space', 'walkable spaces'], surfaces: ['set of surfaces', 'sets of surfaces'], light: ['light carrier', 'light carriers'], edge: ['edge barrier', 'edge barriers'], sight: ['sight barrier', 'sight barriers'], solid: ['object barrier', 'object barriers'],
   doorway: ['doorway part', 'doorway parts'], path: ['crew path', 'crew paths'], lining: ['lining', 'linings'], steps: ['flight of steps', 'flights of steps'], use: ['part of a use', 'parts of uses'], aboard: ['aboard shell', 'aboard shells'],
 };
+const IN_SLAB: readonly [string, string] = ['barrier in the slab', 'barriers in the slab'];
 /** What a room brought with it, counted by what it is for. */
 function broughtWords(r: RoomRecord): string {
-  const by = new Map<OwnedJob, number>();
-  for (const p of r.parts) if (p.part !== null) by.set(p.job, (by.get(p.job) ?? 0) + 1);
-  return by.size ? `It brought ${listed([...by].map(([job, n]) => `${n} ${JOBS[job][n === 1 ? 0 : 1]}`), 12)}.` : 'It brought no parts.';
+  const by = new Map<readonly [string, string], number>();
+  for (const p of r.parts) {
+    if (p.part === null) continue;
+    // A platform's barrier in the middle of its slab holds nobody at an edge.
+    const words = p.job === 'edge' && p.key === 'under' ? IN_SLAB : JOBS[p.job];
+    by.set(words, (by.get(words) ?? 0) + 1);
+  }
+  return by.size ? `It brought ${listed([...by].map(([words, n]) => `${n} ${words[n === 1 ? 0 : 1]}`), 12)}.` : 'It brought no parts.';
 }
 
 /** What is wrong with each room, by the row's place in the list: the interior's problems, and the last check's errors and warnings about its parts. */
@@ -98,7 +126,7 @@ export function byRoom({ design, companion }: Pair, rows: readonly RoomRow[], al
 
 /** The way to mend each problem of the interior that has one, by the check's fix (INTERIOR_CHECKS); explain_problem for the rest. */
 const FIXES: Readonly<Record<string, string>> = {
-  refitWalked: 'fix_room refit', setRoomEdge: 'fix_room hold_edge or open_edge', letDrydockKeep: "fix_room fit_room keeps the part; keep_again makes it anew", keepInside: 'fix_room cut_out', closeGap: 'rejoin_rooms', layBarrierFloor: 'fix_room thicken', setLiftLink: 'set_lift', keepAboard: 'fix_room keep_aboard', bakeRoomLight: 'bake_room_light', setRoom: 'set_room ceiling_glow',
+  refitWalked: 'fix_room refit', setRoomEdge: 'set_room_edges', letDrydockKeep: "fix_room fit_room keeps the part; keep_again makes it anew", keepInside: 'fix_room cut_out', closeGap: 'rejoin_rooms', layBarrierFloor: 'fix_room thicken', setLiftLink: 'set_lift', keepAboard: 'fix_room keep_aboard', bakeRoomLight: 'bake_room_light', setRoom: 'set_room ceiling_glow',
 };
 const fixOf = (p: Problem): string => {
   const fix = INTERIOR_CHECKS[p.id]?.fix;
@@ -132,7 +160,7 @@ function roomLines(s: Session, live: Pair, row: RoomRow, withParts: boolean): (s
   const { design, companion, key } = pair;
   const r = recordOf(companion, key);
   const lines: (string | (() => string))[] = [
-    `${row.name}: ${row.kind === 'look-only' ? 'a room only for looks' : row.kind === 'corridor' ? 'a corridor' : 'a room'}, ${floorWords(row)}, ${sizeWords(pair, rowOf(pair, key))}, floor at (${placeOf(r.frame).map((k) => to(k, 2)).join(', ')})${turnWords(r.frame)}.`,
+    `${row.name}: ${row.platform ? `a platform${row.within === null ? '' : ` in ${nameOf(pair, row.within)}`}` : row.kind === 'look-only' ? 'a room only for looks' : row.kind === 'corridor' ? 'a corridor' : 'a room'}, ${floorWords(row)}, ${sizeWords(pair, rowOf(pair, key))}${middleWords(pair, rowOf(pair, key))}${turnWords(r.frame)}.`,
   ];
   if (row.key === null) lines.push('Found: it was made outside Drydock. Ask the user before take_over_room takes it over; what follows is how it would be then.');
   if (row.maybeCorridor) lines.push('It may be a corridor: it is long and has two doors.');
@@ -140,6 +168,11 @@ function roomLines(s: Session, live: Pair, row: RoomRow, withParts: boolean): (s
   if (wrong.length) lines.push(`Wrong with it: ${wrong.length}.`, ...wrong.map((p) => `- ${p.title}${fixOf(p)}`));
   const more = [r.crew ? 'crew use it' : 'crew stay out', r.crawl ? 'a crawlspace' : '', r.sight ? 'its walls block sight' : '', r.access ? `it opens the ${STORES[r.access & 15] ?? 'store'}` : ''].filter(Boolean);
   lines.push(`${surfaceWords(r.surfaces)}; light ${r.light.filter((l) => l.pieces === null || l.pieces.length).map(lightWords).join('; ')}; down ${r.gravity.length ? r.gravity.map(gravityWords).join('; ') : 'straight down'}; ${more.join(', ')}.`);
+  if (row.platform) lines.push(`Platform: ${gravityHeightWords(pair, key)}.`);
+  if (isFilled(r)) {
+    const space = roomSpace(design, companion, key);
+    lines.push(`From a hull part${space ? `: people stop up to ${num(space.farthestFt)} ft from the hull` : ''}; ${r.seen.kind === 'hull' ? 'no walls of its own' : 'walls of its own'}.`);
+  }
   if (r.note) lines.push(`Note: ${r.note.text}`);
   const links = Object.entries(recordsOf(companion)?.links ?? {}).filter(([, l]) => l.ends.some((e) => 'room' in e && e.room === key));
   lines.push(links.length ? 'Joints:' : 'It has no joints.', ...links.flatMap(([k]) => jointLines(pair, k, key)));
@@ -158,8 +191,10 @@ function roomLines(s: Session, live: Pair, row: RoomRow, withParts: boolean): (s
     lines.push(`${p.id}: sides ${sidesOf(p).map((x) => `${x.key}${sideName(x.out) ? ` ${sideName(x.out)}` : ''} ${num(x.length)} ft`).join(', ')}; corners ${p.outline.map((c) => `[${[...c.at.map((x) => to(x, 2)), ...(c.bulge ? [to(c.bulge, 4)] : [])].join(', ')}]`).join(' ')}`);
   }
   const edges = row.kind === 'look-only' ? [] : roomEdges(design, companion, key);
-  for (const [how, words] of [['no', 'Nobody is held at'], ['open', row.key === null ? 'Open edges' : 'Left open on purpose']] as const) {
-    const at = [...new Set(edges.filter((e) => e.holds === how).map((e) => e.key))];
+  // A platform's edges are open until somebody holds them: open is no choice anybody made there.
+  const chosen = row.key !== null && !row.platform;
+  for (const [how, words] of [['no', 'Nobody is held at'], ['open', chosen ? 'Left open on purpose' : 'Open edges'], ...(row.platform ? ([['barrier', 'Held edges']] as const) : [])] as const) {
+    const at = edgesSaid(edges.filter((e) => e.holds === how));
     if (at.length) lines.push(`${words}: ${listed(at)}.`);
   }
   if (row.key !== null) {
@@ -176,7 +211,7 @@ function roomLines(s: Session, live: Pair, row: RoomRow, withParts: boolean): (s
 // roomList, roomContents, ownedStates, gameLoad. A line a room: name, floor, size, "found" for one not kept track of, what is wrong; with `room`, that one whole, its joints with their names among it.
 const listRooms = roomTool(
   'list_rooms',
-  'Lists rooms by name with the height of their floor, size and what is wrong, those with problems first, and the lifts crew need; with room, everything about that one, its joints and sides by key. Every room tool also takes "#81", the room part 81 is of.',
+  'Lists rooms by name with the height of their floor, size, middle and what is wrong, those with problems first, platforms under their room, and the lifts crew need; with room, everything about that one, its joints and sides by key. Every room tool also takes "#81", the room part 81 is of.',
   {
     room: { ...ROOM, required: false },
     search: { type: 'string', description: 'only names with this in them' },
@@ -199,17 +234,26 @@ const listRooms = roomTool(
     const search = v.search?.toLowerCase() ?? '';
     const rows = every.filter((r) => r.name.toLowerCase().includes(search));
     const wrong = problemsByRoom(s, pair, rows);
-    const order = rows.map((row, i) => ({ row, wrong: wrong[i]! })).sort((a, b) => Number(b.wrong.length > 0) - Number(a.wrong.length > 0));
+    const all = rows.map((row, i) => ({ row, wrong: wrong[i]! }));
+    // A platform stands under its room, and its problems bring the room up with it.
+    const platformsOf = (key: string | null): typeof all => (key === null ? [] : all.filter((x) => x.row.within === key).flatMap((x) => [x, ...platformsOf(x.row.key)]));
+    const troubled = (x: (typeof all)[number]): number => Number([x, ...platformsOf(x.row.key)].some((y) => y.wrong.length > 0));
+    const order = all
+      .filter((x) => x.row.within === null || !rows.some((r) => r.key === x.row.within))
+      .sort((a, b) => troubled(b) - troubled(a))
+      .flatMap((x) => [x, ...platformsOf(x.row.key)]);
     const found = rows.filter((r) => r.key === null).length;
     const bad = wrong.filter((w) => w.length).length;
-    const head = [plural(rows.length, 'room'), found ? `${found} found (made outside Drydock)` : '', bad ? `${bad} with problems` : ''].filter(Boolean).join(', ');
+    const platforms = rows.filter((r) => r.platform).length;
+    const head = [plural(rows.length - platforms, 'room'), platforms ? plural(platforms, 'platform') : '', found ? `${found} found (made outside Drydock)` : '', bad ? `${bad} with problems` : ''].filter(Boolean).join(', ');
     return told(
       [
         `${head}.`,
         ...order.map(({ row, wrong: w }) => () => {
-          const kind = row.kind === 'corridor' ? ', corridor' : row.kind === 'look-only' ? ', for looks' : '';
+          const host = row.within === null ? undefined : every.find((r) => r.key === row.within);
+          const kind = row.platform ? `, platform${host ? ` in ${host.name}` : ''}` : row.kind === 'corridor' ? ', corridor' : row.kind === 'look-only' ? ', for looks' : '';
           const parts = v.parts ? `, parts ${row.parts.join(' ')}` : '';
-          return `${calledOf(row, every)}, ${floorWords(row)}, ${sizeWords(pair, row)}${kind}${row.key === null ? ', found' : ''}${parts}${w.length ? `; ${plural(w.length, 'problem')}: ${w[0]!.title}` : ''}`;
+          return `${host ? '  ' : ''}${calledOf(row, every)}, ${floorWords(row)}, ${sizeWords(pair, row)}${middleWords(pair, row)}${kind}${row.key === null ? ', found' : ''}${parts}${w.length ? `; ${plural(w.length, 'problem')}: ${w[0]!.title}` : ''}`;
         }),
         ...(search ? [] : liftDependents(design, companion).flatMap((l) => (l.berths + l.stations ? [`Lift ${l.lift}: ${plural(l.berths, 'berth')} and ${plural(l.stations, 'station')} can't be reached on foot${l.players ? ", and crew don't ride it" : ', and need it'}.`] : []))),
       ],
@@ -344,6 +388,161 @@ const addRoom = roomTool(
   },
 );
 
+/** The room made from hull part `part` already, or null. */
+function roomOfPart(companion: Companion, part: number): string | null {
+  const has = (r: RoomRecord): boolean => (isFilled(r) && r.walked !== null && r.walked !== 'seen' && r.walked.kind === 'filled' && r.walked.of.includes(part)) || (r.seen.kind === 'hull' && r.seen.ids.length === 1 && r.seen.ids[0] === part);
+  return Object.values(recordsOf(companion)?.rooms ?? {}).find((r) => has(r as RoomRecord))?.name ?? null;
+}
+
+// makeRoom({ inside }). One room that is the whole inside of a hull part.
+const addRoomFromHull = roomTool(
+  'add_room_from_hull',
+  "Makes the whole inside of a Hull part one room, at any size: a cupola, a pod, a dome. People can be up to the hull, and float unless gravity is given. Nothing that shows is added. The room goes with the part when that is moved or reshaped in the model. A part that isn't closed, is too narrow for a person or is too complex is refused with the reason: then draw a room in it with add_room.",
+  {
+    part: { type: 'integer', required: true, description: 'the Hull part' },
+    at: { type: 'array', description: 'a place inside it, in the ship, for a part with several insides; the roomiest when left out', schema: POINT },
+    gravity: { type: 'object', description: "which way is down; at and along are in the ship, path is in the room's x and y. People float when left out", schema: GRAVITY },
+    inner_walls: { type: 'boolean', description: INNER_WALLS },
+    hull_distance: { type: 'number', description: `${HULL_DISTANCE}; left out: 2.35, and less in a part under 6.7 ft wide` },
+    name: { type: 'string', description: 'unique in the ship' },
+    light: { type: 'string', description: "'Bright', 'Dim' or 'Dark'; Bright when left out", schema: LIGHT },
+  },
+  (s, v) => {
+    const tool = 'add_room_from_hull';
+    const pair = pairOf(s, tool);
+    if (!questions.part(pair.design, v.part)) refuse(tool, `the ship has no part ${v.part}.`);
+    const there = roomOfPart(pair.companion, v.part);
+    if (there !== null) refuse(tool, `${there} is made from part ${v.part} already. set_room changes it.`);
+    const shape: RoomShape = { inside: v.part, ...(v.at ? { at: at3(v.at) } : {}), ...(v.hull_distance === undefined ? {} : { insetFt: v.hull_distance }) };
+    const opts: MakeRoomOptions = {
+      ...(v.name === undefined ? {} : { name: freeName(tool, pair, v.name) }),
+      ...(v.light === undefined ? {} : { light: v.light as LightArea['light'] }),
+      ...(v.inner_walls ? { line: true } : {}),
+    };
+    let gravity: GravityArea | undefined;
+    if (v.gravity) {
+      // A place in the ship is kept in the room's own frame, which the room has only once it is made: so it is made on trial first.
+      const placed = v.gravity.at !== undefined || v.gravity.along !== undefined || v.gravity.path !== undefined;
+      const tried = placed ? triedNotes(pair, makeRoom(shape, opts)).after.companion : null;
+      const frame = tried ? recordOf(tried, madeIn('rooms', pair.companion, tried)[0]!).frame : standing([0, 0, 0], [0, 0, 1]);
+      gravity = gravityArea(tool, { name: 'The room', frame } as RoomRecord, v.gravity);
+    }
+    return roomStep(s, tool, 'Add room', [makeRoom(shape, { ...opts, ...(gravity ? { gravity: [gravity] } : {}) })], (after, before) => {
+      const key = madeIn('rooms', before.companion, after.companion)[0]!;
+      const r = recordOf(after.companion, key);
+      const row = rowOf(after, key);
+      const space = roomSpace(after.design, after.companion, key);
+      const down = r.gravity.length ? r.gravity.map(gravityWords).join('; ') : 'straight down';
+      return [
+        `Made ${r.name} from part ${v.part}, ${sizeWords(after, row)}${middleWords(after, row)}: light ${lightWords(r.light[0]!)}, ${down === 'weightless' ? 'weightless' : `down ${down}`}.`,
+        ...(space ? [`People stop up to ${num(space.farthestFt)} ft from the hull.`] : []),
+        v.inner_walls ? 'It has walls of its own, copied from the hull.' : 'Nothing of it is seen: from inside one looks through the hull into space. set_room inner_walls adds walls.',
+        `${broughtWords(r)} ${r.crew ? 'Crew use it.' : 'Crew stay out of it.'}`,
+      ];
+    });
+  },
+);
+
+/** How high the form of a platform is drawn to begin with: the core works it out from the room, up to whose top what one sees of it goes. */
+const PLATFORM_DRAWN_FT = 9;
+
+// makeRoom({ platform }). A floor with its own gravity in a room.
+const addPlatform = roomTool(
+  'add_platform',
+  "Adds a platform to a room: a 1 ft slab to stand on, with a gravity of its own, for a room where people float or whose down is another way. It is a room of its own, named in every tool that takes one; move_rooms moves and turns it, delete_room gives its place back. Its edges are open: nobody is held until set_room_edges holds them. Give one of size, outline or whole_floor. A hallway or an opening joins it with joined_to.",
+  {
+    room: ROOM,
+    at: { type: 'array', required: true, description: 'the middle of its top, in the ship; with whole_floor any place in the room at the height of its top', schema: POINT },
+    size: { type: 'array', description: 'a box: [width, length] in feet', schema: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 } },
+    outline: { type: 'array', description: `corners of its top about at: ${BULGE}`, schema: { ...CORNERS, minItems: 3 } },
+    whole_floor: { type: 'boolean', description: 'a floor from wall to wall of the room, out to the hull, which follows them' },
+    turn_deg: { type: 'number', description: 'its turn about its up' },
+    down: { type: 'array', description: "the way people on it fall, [x, y, z] in the ship; its floor is square to it. The room's own down when left out; [0, 0, 1] turns it over", schema: POINT },
+    gravity_height: { type: 'any', description: GRAVITY_HEIGHT_WORDS, schema: GRAVITY_HEIGHT },
+    edges: { type: 'string', description: "'open' (left out) or 'held': unseen barriers at its edges", schema: { type: 'string', enum: ['open', 'held'] } },
+    joined_to: { type: 'string', description: 'a joint of the room, "link-4" or "Galley - Hall", that opens onto it from now on' },
+    name: { type: 'string', description: 'unique in the ship' },
+    light: { type: 'string', description: "'Bright', 'Dim' or 'Dark': a light of its own; the room's, and with it, when left out", schema: LIGHT },
+    replace_walked: CUT_WALKED,
+  },
+  (s, v) => {
+    const tool = 'add_platform';
+    const pair = pairOf(s, tool);
+    const host = keptRoom(tool, pair, v.room);
+    const given = [v.size && 'size', v.outline && 'outline', v.whole_floor && 'whole_floor'].filter(Boolean) as string[];
+    if (given.length !== 1) refuse(tool, given.length ? `give one of them, not ${listed(given)}.` : 'give its shape: a size, an outline, or whole_floor: true.');
+    if (v.outline && v.outline.length < 3) tooFew(tool, 'outline');
+    const up = v.down ? (unit(at3(v.down).map((x) => -x) as unknown as Vec3) ?? refuse(tool, 'down is a direction, not [0, 0, 0].')) : axis(recordOf(pair.companion, host.key).frame, 2);
+    const frame = standing(at3(v.at), up, v.turn_deg ?? 0);
+    const shape: RoomShape = v.outline
+      ? { seen: { kind: 'pieces', pieces: [pieceOf('p1', cornersOf(v.outline), PLATFORM_DRAWN_FT)] }, frame }
+      : { starter: 'box', size: [...((v.size as [number, number] | undefined) ?? [4, 4]), PLATFORM_DRAWN_FT], frame };
+    const make = makeRoom(shape, {
+      ...(v.name === undefined ? {} : { name: freeName(tool, pair, v.name) }),
+      ...(v.light === undefined ? {} : { light: v.light as LightArea['light'] }),
+      platform: {
+        in: host.key,
+        ...(v.gravity_height === undefined ? {} : { gravityHeight: gravityHeight(tool, v.gravity_height) }),
+        ...(v.whole_floor ? { whole: true } : {}),
+        ...(v.joined_to === undefined ? {} : { joint: linkNamed(tool, pair.design, pair.companion, v.joined_to) }),
+        ...walkedToo(v.replace_walked),
+      },
+    });
+    const edits: Edit[] = [make];
+    // Held edges are asked of the platform by its key, which a trial gives.
+    if (v.edges === 'held') edits.push(setRoomEdge(madeIn('rooms', pair.companion, triedNotes(pair, make).after.companion)[0]!, 'all', false));
+    return roomStep(s, tool, 'Add platform', edits, (after, before) => {
+      const key = madeIn('rooms', before.companion, after.companion)[0]!;
+      const row = rowOf(after, key);
+      return [
+        `Made ${row.name}, a platform in ${host.row.name}, ${sizeWords(after, row)}${middleWords(after, row)}: ${gravityHeightWords(after, key)}. Its edges are ${v.edges === 'held' ? 'held' : 'open'}.`,
+        broughtWords(recordOf(after.companion, key)),
+      ];
+    });
+  },
+);
+
+/** An edge as Claude reads it: by its key, or by its middle in the ship where the key is a place in the room's own frame (rust/src/interior/edges.rs name_at). */
+const edgeSaid = (e: RoomEdge): string => (e.key.startsWith('at ') ? point(e.a.map((x, k) => (x + e.b[k]!) / 2)) : e.key);
+const edgesSaid = (edges: readonly RoomEdge[]): string[] => [...new Set(edges.map(edgeSaid))];
+const noEdge = (tool: string, room: string, edges: readonly RoomEdge[], name: string): never => refuse(tool, `${room} has no edge ${name}; ${edges.length ? `its edges are ${listed(edgesSaid(edges), 16)}` : 'it has none'}.`);
+/** The key of the edge called `name`, as it is said or as the core has it; undefined for none. */
+function edgeNamed(edges: readonly RoomEdge[], name: string): string | undefined {
+  const bare = (s: string): string => s.replace(/[\s()]/g, '');
+  return edges.find((e) => e.key === name || bare(edgeSaid(e)) === bare(name))?.key;
+}
+
+// setRoomEdge.
+const setRoomEdges = roomTool(
+  'set_room_edges',
+  "Holds people at edges of a room or a platform with unseen barriers, or leaves those edges open, so that one steps or jumps off. A platform's edges are open until held. list_rooms with room gives the open edges by key, or by their place. The rim of an opening to space is no edge: set_room_joint with hold holds people there.",
+  {
+    room: ROOM,
+    edges: { type: 'array', required: true, items: { type: 'string' }, description: "their keys, such as 'p1.3', or places, such as '(-38, 0, 2)', as list_rooms gives them; or ['all']" },
+    open: { type: 'boolean', required: true, description: 'true: nobody is held there; false: people are held' },
+  },
+  (s, v) => {
+    const tool = 'set_room_edges';
+    const pair = pairOf(s, tool);
+    const { key, row } = keptRoom(tool, pair, v.room);
+    const names = [...new Set(v.edges as string[])];
+    const all = names.includes('all');
+    if (!names.length || (all && names.length > 1)) refuse(tool, "give the edges' keys, or 'all' alone.");
+    const edges = roomEdges(pair.design, pair.companion, key);
+    const keys = all ? ['all'] : [...new Set(names.map((n) => edgeNamed(edges, n) ?? noEdge(tool, row.name, edges, n)))];
+    const what = all ? `all edges of ${row.name}` : `${listed(names)} of ${row.name}`;
+    return roomStep(s, tool, keys.length === 1 && !all ? 'Change an edge' : 'Change edges', keys.map((k) => setRoomEdge(key, k, v.open)), (after) => {
+      if (v.open) return `Open now: ${what}.`;
+      const bare = edgesSaid(roomEdges(after.design, after.companion, key).filter((e) => (all || keys.includes(e.key)) && e.holds === 'no'));
+      const rims = openRims(after, key);
+      return [
+        bare.length ? `Drydock is to hold ${what}, but people still fall off somewhere along ${listed(bare)}.` : `People are held at ${what}.`,
+        ...(rims.length ? [`Still open to space, so people can fall out there: ${listed(rims)}. set_room_joint with hold: true holds them at ${rims.length === 1 ? 'it' : 'each'}.`] : []),
+      ];
+    });
+  },
+);
+
 /** A room's drawn space with one piece in another shape: what people walk in for a model, else what its walls enclose. */
 function reshaped(tool: string, r: RoomRecord, piece: string | undefined, outline: readonly unknown[] | undefined, height: number | undefined): RoomShape {
   if (r.seen.kind === 'run') refuse(tool, `${r.name} is a corridor: add_corridor changes its path, width and height.`);
@@ -453,6 +652,9 @@ const setRoom = roomTool(
     flat_color: { type: 'boolean', description: FLAT_COLOR },
     ceiling_glow: { type: 'boolean', description: "its plain ceiling glows as a new room's does, about as bright as the walls; without it a ceiling is black, since the game's room light comes from above only" },
     note: { type: 'string', description: "'-' takes it away" },
+    gravity_height: { type: 'any', description: GRAVITY_HEIGHT_WORDS, schema: GRAVITY_HEIGHT },
+    inner_walls: { type: 'boolean', description: INNER_WALLS },
+    hull_distance: { type: 'number', description: `a room from a hull part, or one trimmed to the hull: ${HULL_DISTANCE}` },
     add_parts: { type: 'array', items: { type: 'integer' }, description: 'parts that move with it from now on' },
     drop_parts: { type: 'array', items: { type: 'integer' }, description: 'parts that no longer do' },
   },
@@ -500,6 +702,20 @@ const setRoom = roomTool(
       }
       patch.gravity = v.turn_deg === undefined ? areas : areas.map((a) => ({ ...a, turnDeg: v.turn_deg! }));
       said.push(`down ${patch.gravity.map(gravityWords).join('; ')}`);
+    }
+    if (v.gravity_height !== undefined) {
+      if (!platformOf(pair, key)) refuse(tool, `gravity_height is for a platform, and ${r.name} is none. add_platform makes one.`);
+      patch.gravityHeight = gravityHeight(tool, v.gravity_height);
+      said.push(`gravity height ${patch.gravityHeight === 'jump-out' ? 'Jump Out' : patch.gravityHeight === 'full' ? 'Full Height' : `${num(patch.gravityHeight)} ft`}`);
+    }
+    if (v.inner_walls !== undefined) {
+      if (!isFilled(r) && r.seen.kind !== 'hull') refuse(tool, `inner_walls is for a room made from a hull part, and ${r.name} is none. walls sets what it has.`);
+      patch.innerWalls = v.inner_walls;
+      said.push(v.inner_walls ? 'walls of its own, copied from the hull' : 'no walls of its own');
+    }
+    if (v.hull_distance !== undefined) {
+      patch.insetFt = v.hull_distance;
+      said.push(`${num(v.hull_distance)} ft from the hull`);
     }
     if (v.crew !== undefined) said.push((patch.crew = v.crew) ? 'crew use it' : 'crew stay out');
     if (v.crawl !== undefined) said.push((patch.crawl = v.crawl) ? 'a crawlspace' : 'no crawlspace');
@@ -565,7 +781,7 @@ const moveRooms = roomTool(
     ];
     const edit = moveRoomsEdit(rooms.map((r) => r.key), matrix);
     const names = listed(rooms.map((r) => r.row.name));
-    const where = (after: Pair): string[] => rooms.map(({ key, row }) => `${row.name} at ${point(placeOf(recordOf(after.companion, key).frame))}`);
+    const where = (after: Pair): string[] => rooms.map(({ key, row }) => `${row.name} at ${point(middleOf(after, rowOf(after, key)) ?? placeOf(recordOf(after.companion, key).frame))}`);
     if (v.try) {
       const { after, notes } = triedNotes(pair, edit);
       const out = rooms.filter(({ key }) => roomPlaced(after.design, after.companion, key).outsideHull.length > 0).map((r) => r.row.name);
@@ -646,7 +862,7 @@ const mergeRooms = roomTool('merge_rooms', 'Makes several rooms one.', { rooms: 
 // removeRoom. What went with it, and the joints that are gaps now. A room made outside Drydock is deleted only as the user says.
 const deleteRoom = roomTool(
   'delete_room',
-  'Deletes a room with the parts Drydock keeps for it. What stands in it stays unless contents is true.',
+  'Deletes a room with the parts Drydock keeps for it; its platforms go with it. What stands in it stays unless contents is true.',
   { room: ROOM, contents: { type: 'boolean', description: 'delete what stands in it too' }, parts: { type: 'boolean', description: "for a room made outside Drydock, the user's choice: true deletes its own parts too, false only stops keeping track" } },
   (s, v) => {
     const tool = 'delete_room';
@@ -658,7 +874,14 @@ const deleteRoom = roomTool(
     const theirs = recordOf(pair.companion, key).parts.some((p) => p.job === main && p.whose === 'user' && p.part !== null);
     if (theirs && v.parts === undefined) refuse(tool, `${row.name} was made outside Drydock. Ask the user which they want: parts: true deletes its parts too; parts: false only stops keeping track of it, and it is listed again.`);
     const opts = { ...(v.contents ? { contents: true } : {}), ...(v.parts ? { parts: true } : {}) };
-    return roomStep(s, tool, 'Delete room', [removeRoom(key, Object.keys(opts).length ? opts : undefined)], () => (theirs && !v.parts ? `Drydock no longer keeps track of ${row.name}. Its own parts stay, and it is listed again.` : `Deleted ${row.name}.`));
+    const rows = roomsOf(pair.design, pair.companion);
+    // Its platforms, and those that stand on them.
+    const platformsOf = (host: string): RoomRow[] => rows.filter((r) => r.within === host).flatMap((r) => [r, ...(r.key === null ? [] : platformsOf(r.key))]);
+    return roomStep(s, tool, 'Delete room', [removeRoom(key, Object.keys(opts).length ? opts : undefined)], (after) => {
+      const gone = platformsOf(key).filter((r) => r.key !== null && !Object.hasOwn(recordsOf(after.companion)?.rooms ?? {}, r.key)).map((r) => r.name);
+      const along = gone.length ? ` ${gone.length === 1 ? 'Its platform' : 'Its platforms'} ${listed(gone)} went with it.` : '';
+      return (theirs && !v.parts ? `Drydock no longer keeps track of ${row.name}. Its own parts stay, and it is listed again.` : `Deleted ${row.name}.`) + along;
+    });
   },
 );
 
@@ -719,11 +942,11 @@ const mendRoom = roomTool(
     };
     const edge = (open: boolean): Promise<ToolResult> => {
       const name = v.edge ?? refuse(tool, `${v.how} needs the edge's key, in edge.`);
-      const keys = [...new Set(roomEdges(pair.design, pair.companion, key).map((e) => e.key))];
-      if (!keys.includes(name)) refuse(tool, `${row.name} has no edge ${name}; ${keys.length ? `its edges are ${listed(keys, 16)}` : 'it has none'}.`);
-      return roomStep(s, tool, 'Change an edge', [setRoomEdge(key, name, open)], (after) => {
+      const edges = roomEdges(pair.design, pair.companion, key);
+      const at = edgeNamed(edges, name) ?? noEdge(tool, row.name, edges, name);
+      return roomStep(s, tool, 'Change an edge', [setRoomEdge(key, at, open)], (after) => {
         if (open) return `${name} of ${row.name} is open on purpose.`;
-        const bare = roomEdges(after.design, after.companion, key).some((e) => e.key === name && e.holds === 'no');
+        const bare = roomEdges(after.design, after.companion, key).some((e) => e.key === at && e.holds === 'no');
         return bare ? `Drydock is to hold ${name} of ${row.name}, but people still fall off somewhere along it.` : `People are held at ${name} of ${row.name}.`;
       });
     };
@@ -811,14 +1034,17 @@ const fitWalkedSpace = roomTool(
 const WHY: Readonly<Record<BayWhy, string>> = {
   'pivot-not-in-room': "the ship's pivot doesn't come to rest in the room", 'no-floor': 'there is no floor under its pivot', 'starts-inside-hull': 'the way in starts inside the hull', 'door-shut-on-line': 'a door on the way in stays shut', 'line-blocked': 'something blocks the way in', 'height-not-known': "the vehicle's height isn't known, so neither where its pivot rests nor the ceiling is judged",
 };
-function bayLines(room: string, craft: string, f: BayFit): string[] {
+function bayLines(room: string, craft: string, f: BayFit, hasWay: boolean): string[] {
   const { game: g, hull: h } = f;
   const takes = g.joins && g.rests;
+  const at = f.rest && point(placeOf(f.rest));
   return [
     `${craft} in ${room}:`,
+    ...(f.tried > 1 && at ? [takes && h.clear ? `Its place: pivot at ${at}, of ${f.tried} places tried on the floor the nearest to the opening that does.` : `None of ${f.tried} places on the floor does. The one that comes nearest to it, pivot at ${at}:`] : []),
+    ...(f.way && f.way.length > 2 ? [`Its pivot's way in: ${f.way.map(point).join(', then ')}.`] : []),
     `The game's rule: ${takes ? 'it goes in and rests' : 'it does not work'}${g.why.length ? `${takes ? ', but' : ', since'} ${listed(g.why.map((w) => WHY[w]))}` : ''}. ${g.moors === true ? 'It moors.' : g.moors === false ? "It doesn't moor." : "Without a gravity module aboard it moors only in an atmosphere."} The game follows the ship's pivot alone and never tests its size.`,
-    `Drydock's rule, the whole hull with 1 ft to spare: ${h.clear ? 'clear' : 'not clear'}. The tightest place has ${num(h.tightestFt)} ft${h.at ? ` at ${point(h.at)}` : ''}${h.alongFt === null ? '' : `, ${num(h.alongFt)} ft along the way in`}.${h.hits.length ? ` It meets ${plural(h.hits.length, 'part')}.` : ''}`,
-    ...(f.door === null && f.rest !== null ? ['The room has no door for it.'] : []),
+    `Drydock's rule, the whole hull with 1 ft to spare: ${h.clear ? 'clear' : 'not clear'}. The tightest place has ${num(h.tightestFt)} ft${h.at ? ` at ${point(h.at)}` : ''}${h.alongFt === null ? '' : `, ${num(h.alongFt)} ft along the way in`}.${h.hits.length ? ` It meets ${plural(h.hits.length, 'part')}.` : h.clear ? '' : " That is the room's own wall, floor or ceiling."}`,
+    ...(hasWay ? [] : ['The room has no door or opening for it.']),
     ...(f.launchers.some((l) => !l.clear) ? [`${plural(f.launchers.filter((l) => !l.clear).length, 'launcher')} here ${f.launchers.filter((l) => !l.clear).length === 1 ? 'has' : 'have'} no clear line out.`] : []),
     'Nothing was changed.',
   ];
@@ -827,7 +1053,7 @@ function bayLines(room: string, craft: string, f: BayFit): string[] {
 // bayFit with the file read through s.files, which asks for access. Both rules with their reasons, the tightest place, and that the game checks only the pivot.
 const tryShipInRoom = roomTool(
   'try_ship_in_room',
-  "Says whether a ship, a box or a vehicle fits a room, at rest and on its way in, by the game's rule and by Drydock's stricter one. Changes nothing.",
+  "Says whether a ship, a box or a vehicle fits a room, at rest and on its way in, by the game's rule and by Drydock's stricter one. It tries places all over the floor where the middle doesn't do, or lies over the opening, and gives the one that works, or why none does. Changes nothing.",
   {
     room: ROOM,
     file: { type: 'string', description: 'a design file' },
@@ -847,7 +1073,7 @@ const tryShipInRoom = roomTool(
     if (v.file !== undefined) {
       const design = loadDesign(await s.files.read(v.file));
       craft = { design, gear: v.gear === 'up' ? 'retracted' : 'extended' };
-      called = `${design.name || v.file}, gear ${v.gear ?? 'down'},`;
+      called = `${design.name || (await s.readPath(v.file))}, gear ${v.gear ?? 'down'},`;
     } else if (v.size) {
       craft = { box: at3(v.size) };
       called = `A box of ${(v.size as number[]).map(num).join(' by ')} ft`;
@@ -858,8 +1084,9 @@ const tryShipInRoom = roomTool(
     const live = pairOf(s, tool);
     const { row } = roomNamed(tool, live.design, live.companion, v.room);
     const pair = asKept(live, row);
-    return { text: fitted(bayLines(row.name, called, bayFit(pair.design, pair.companion, pair.key, craft)), '') };
+    const hasWay = Object.values(recordsOf(pair.companion)?.links ?? {}).some((l) => ['entrance', 'door', 'opening'].includes(l.kind) && l.ends.some((e) => 'room' in e && e.room === pair.key));
+    return { text: fitted(bayLines(row.name, called, bayFit(pair.design, pair.companion, pair.key, craft), hasWay), '') };
   },
 );
 
-export const roomTools: readonly ToolDef[] = Object.freeze([listRooms, proposeRoomTool, addRoom, editRoom, setRoom, moveRooms, resizeRoom, splitRoom, mergeRooms, deleteRoom, adoptRoom, mendRoom, fitWalkedSpace, tryShipInRoom]);
+export const roomTools: readonly ToolDef[] = Object.freeze([listRooms, proposeRoomTool, addRoom, addRoomFromHull, addPlatform, setRoomEdges, editRoom, setRoom, moveRooms, resizeRoom, splitRoom, mergeRooms, deleteRoom, adoptRoom, mendRoom, fitWalkedSpace, tryShipInRoom]);

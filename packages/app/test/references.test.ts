@@ -204,7 +204,7 @@ describe('reference pictures on disk', () => {
 
   it('the store handler refuses with the words the panel shows when there is no folder', async () => {
     expect(await storeReferenceHandler({ designPath: null, projectRoot: null }, 'side.png', A)).toEqual({ ok: false, reason: TEXT.reference.needsFolder });
-    expect(await storeReferenceHandler({ designPath: null, projectRoot: dir }, 'side.png', A)).toEqual({ ok: true, file: 'references/side.png' });
+    expect(await storeReferenceHandler({ designPath: null, projectRoot: dir }, 'side.png', A)).toEqual({ ok: true, file: 'references/side.png', at: join(dir, 'references', 'side.png') });
     expect(await storeReferenceHandler({ designPath: null, projectRoot: dir }, 7, A)).toMatchObject({ ok: false });
   });
 
@@ -219,7 +219,7 @@ describe('reference pictures on disk', () => {
     expect(await storeReferenceHandler(w, 'side.png', big)).toEqual({ ok: false, reason: TEXT.reference.tooBigToKeep('side.png') });
     expect(existsSync(join(dir, 'references'))).toBe(false);
     // A capital .PNG is still a PNG name.
-    expect(await storeReferenceHandler(w, 'Side.PNG', A)).toEqual({ ok: true, file: 'references/Side.PNG' });
+    expect(await storeReferenceHandler(w, 'Side.PNG', A)).toEqual({ ok: true, file: 'references/Side.PNG', at: join(dir, 'references', 'Side.PNG') });
     for (const s of [TEXT.reference.notPng('side.jpg'), TEXT.reference.tooBigToKeep('side.png')]) expect(s).toMatch(/^side\.(jpg|png)\b/); // each names the file
   });
 });

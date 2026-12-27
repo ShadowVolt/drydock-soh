@@ -1,16 +1,25 @@
 // SPDX-License-Identifier: MIT
 // The look Form (shared/display-state.ts `shading: 'form'`): one gray for everything, light from the upper left that goes with the eye, and a dark line where
-// the surface bends by more than 32 degrees. display-modes.ts asks here for the parts' material and their lines; the tool preview and the loft's draw in it too
+// the surface bends (bendLines). display-modes.ts asks here for the parts' material and their lines; the tool preview and the loft's draw in it too
 // while it is on, each with materials of its own, as each is clipped by planes of its own.
 //
-// The gray is lit by the corners' stored normals, as the game lights them, so a side that is shaded round looks round. The lines go by the triangles alone.
+// The gray is lit by the corners' stored normals, as the game lights them, so a side that is shaded round looks round. The lines go by the triangles, and by the normals only for whether
+// a short one shows.
 //
 // Prior art: matcap and clay shading, whose light goes with the eye, and Blender's cavity and outline options of its Solid shading.
 import * as THREE from 'three';
 import { channels, VIEW_ALPHA, VIEW_COLOURS } from '../theme';
 
-/** A line stands where two faces turn away from each other by more than this. */
+/** A line starts where two faces turn away from each other by more than this. */
 export const BEND_DEG = 32;
+/** A line that has started goes on over bends of more than this. */
+const GOES_ON_DEG = 20;
+/** An edge goes on from another where it turns from its direction by less than this. */
+const TURN_DEG = 45;
+/** Light breaks at an edge where the two sides' corner normals differ by more than this. */
+const LIGHT_BREAK_DEG = 3;
+/** A line shorter than this, in feet, shows only where the light breaks on it. */
+const SHORT_FT = 2;
 
 const f = (n: number): string => n.toFixed(4);
 /** The way to a light from what it falls on, in the eye's own directions: x right, y up, z toward the eye. */
@@ -90,15 +99,17 @@ export function bendMaterial(): THREE.LineBasicMaterial {
 
 /**
  * The lines of a part where it bends, for its drawn geometry (three corners a triangle, no index): pairs of its corners over its own position buffer, so
- * that they go along when its corners are dragged. An edge that only one triangle has is a line too, as the skin ends there. `leaves`: the looks, by the
- * groups' material index, that aren't drawn.
+ * that they go along when its corners are dragged. A line starts at a bend over BEND_DEG and goes on, edge to edge in one direction, while the bend stays
+ * over GOES_ON_DEG; one shorter than SHORT_FT whose light doesn't break is left out. An edge that only one triangle has is a line too, as the skin ends
+ * there. `leaves`: the looks, by the groups' material index, that aren't drawn.
  *
  * The buffer stays the part's: who frees the lines and not the part gives them a copy of it first, or takes the attribute out.
  */
 export function bendLines(g: THREE.BufferGeometry, leaves: (look: number) => boolean = () => false): THREE.BufferGeometry {
   const at = g.getAttribute('position') as THREE.BufferAttribute;
+  const light = g.getAttribute('normal') as THREE.BufferAttribute | undefined;
   const runs = g.groups.length ? g.groups.filter((x) => !leaves(x.materialIndex ?? 0)) : [{ start: 0, count: at.count }];
-  return new THREE.BufferGeometry().setAttribute('position', at).setIndex(new THREE.BufferAttribute(bendIndex(at.array, runs), 1));
+  return new THREE.BufferGeometry().setAttribute('position', at).setIndex(new THREE.BufferAttribute(bendIndex(at.array, light?.array, runs), 1));
 }
 
 /** Corners nearer than about this are one, in parts of a foot: 0.3 mm. */
@@ -133,8 +144,8 @@ function welded(at: ArrayLike<number>, runs: readonly { readonly start: number; 
   return first;
 }
 
-/** The edges where the triangles in `runs` bend, two corners each. In flat arrays: a big part has some hundred thousand edges, and a drag asks at every move. */
-function bendIndex(at: ArrayLike<number>, runs: readonly { readonly start: number; readonly count: number }[]): Uint32Array {
+/** The edges that are lines (bendLines), two corners each; `light` is the corners' normals, if they have any. In flat arrays: a big part has some hundred thousand edges, and a drag asks at every move. */
+function bendIndex(at: ArrayLike<number>, light: ArrayLike<number> | undefined, runs: readonly { readonly start: number; readonly count: number }[]): Uint32Array {
   const corners = at.length / 3;
   const place = welded(at, runs);
   /** Each triangle's way, of length 1, or 0 for one without a surface. */
@@ -175,7 +186,8 @@ function bendIndex(at: ArrayLike<number>, runs: readonly { readonly start: numbe
       }
     }
   }
-  const most = Math.cos((BEND_DEG * Math.PI) / 180);
+  const cosOf = (deg: number): number => Math.cos((deg * Math.PI) / 180);
+  const starts = cosOf(BEND_DEG), goesOn = cosOf(GOES_ON_DEG), sameLight = cosOf(LIGHT_BREAK_DEG), straight = -cosOf(TURN_DEG);
   const isNone = (v: number): boolean => way[v] === 0 && way[v + 1] === 0 && way[v + 2] === 0;
   /** How far the triangles of two sides look the same way; 1 where one of them has no surface, as it says nothing of a bend. */
   const alike = (s: number, t: number): number => {
@@ -183,21 +195,82 @@ function bendIndex(at: ArrayLike<number>, runs: readonly { readonly start: numbe
     const d = way[a]! * way[b]! + way[a + 1]! * way[b + 1]! + way[a + 2]! * way[b + 2]!;
     return d === 0 && (isNone(a) || isNone(b)) ? 1 : d;
   };
-  const bends = (s: number): boolean => {
+  /** 2 where a line starts, 1 where one can go on, 0 for no line. */
+  const strength = (s: number): number => {
     const t = before[s]!;
-    if (t < 0) return true;
-    if (before[t]! < 0) return alike(s, t) < most;
+    if (t < 0) return 2;
+    let least = 1;
+    if (before[t]! < 0) least = alike(s, t);
     // More than two: a sheet with a front and a back has four at each edge, and is as flat as one.
-    for (let a = s; a >= 0; a = before[a]!) for (let b = before[a]!; b >= 0; b = before[b]!) if (Math.abs(alike(a, b)) < most) return true;
-    return false;
+    else for (let a = s; a >= 0; a = before[a]!) for (let b = before[a]!; b >= 0; b = before[b]!) least = Math.min(least, Math.abs(alike(a, b)));
+    return least < starts ? 2 : least < goesOn ? 1 : 0;
   };
-  const out = new Uint32Array(2 * edges);
-  let n = 0;
+  /** Whether two corners' normals are alike; none says so where one is missing. */
+  const sameAt = (v: number, w: number): boolean => {
+    if (!light) return false;
+    const i = 3 * v, j = 3 * w;
+    const ax = light[i]!, ay = light[i + 1]!, az = light[i + 2]!, bx = light[j]!, by = light[j + 1]!, bz = light[j + 2]!;
+    return ax * bx + ay * by + az * bz > sameLight * Math.hypot(ax, ay, az) * Math.hypot(bx, by, bz);
+  };
+  /** Whether the light on one side of an edge of two isn't the light on the other, or the edge has not two sides. */
+  const breaks = (s: number): boolean => {
+    const t = before[s]!;
+    if (t < 0 || before[t]! >= 0) return true;
+    const turned = place[s] !== place[t];
+    return !sameAt(s, turned ? after(t) : t) || !sameAt(after(s), turned ? t : after(t));
+  };
+
+  // The edges that are or can be part of a line, each by a side of it.
+  const side = new Int32Array(edges), least = new Uint8Array(edges);
+  let found = 0;
   for (let e = 0; e < edges; e++) {
     const s = last[e]!;
-    if (!bends(s)) continue;
-    out[n++] = s;
-    out[n++] = after(s);
+    const k = strength(s);
+    if (!k) continue;
+    side[found] = s;
+    least[found++] = k;
+  }
+  // Edges that go on from one another are one line, known by the root of its edges. At each place, the edge ends there: 2 i for edge i's first end, 2 i + 1 for its second.
+  const up = Int32Array.from({ length: found }, (_, i) => i);
+  const root = (i: number): number => {
+    while (up[i] !== i) i = up[i] = up[up[i]!]!;
+    return i;
+  };
+  const head = new Int32Array(corners).fill(-1), next = new Int32Array(2 * found);
+  const length = new Float64Array(found);
+  /** The direction from the end `n` to the edge's other end, of length 1, or along `axis`. */
+  const away = (n: number, axis: number): number => {
+    const s = side[n >> 1]!;
+    const from = n & 1 ? after(s) : s, to = n & 1 ? s : after(s);
+    return (at[3 * to + axis]! - at[3 * from + axis]!) / length[n >> 1]!;
+  };
+  for (let i = 0; i < found; i++) {
+    const s = side[i]!, t = after(s);
+    length[i] = Math.hypot(at[3 * t]! - at[3 * s]!, at[3 * t + 1]! - at[3 * s + 1]!, at[3 * t + 2]! - at[3 * s + 2]!);
+    for (const n of [2 * i, 2 * i + 1]) {
+      const p = place[n & 1 ? t : s]!;
+      for (let m = head[p]!; m >= 0; m = next[m]!) {
+        if (away(n, 0) * away(m, 0) + away(n, 1) * away(m, 1) + away(n, 2) * away(m, 2) < straight) up[root(i)] = root(m >> 1);
+      }
+      next[n] = head[p]!;
+      head[p] = n;
+    }
+  }
+  // Each line's: whether it starts anywhere, how long it is, whether the light breaks on it.
+  const begins = new Uint8Array(found), long = new Float64Array(found), broken = new Uint8Array(found);
+  for (let i = 0; i < found; i++) {
+    const r = root(i);
+    if (least[i] === 2) begins[r] = 1;
+    long[r] = long[r]! + length[i]!;
+    if (breaks(side[i]!)) broken[r] = 1;
+  }
+  const out = new Uint32Array(2 * found);
+  let n = 0;
+  for (let i = 0; i < found; i++) {
+    const r = root(i);
+    if (!begins[r] || (long[r]! < SHORT_FT && !broken[r])) continue;
+    out[n++] = side[i]!;
+    out[n++] = after(side[i]!);
   }
   return out.slice(0, n);
 }

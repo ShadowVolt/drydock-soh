@@ -36,6 +36,9 @@ pub struct Companion {
     pub doors: Arc<IdMap<DoorRecord>>,
     /// By part id: pure right-handed orthonormal local orientation matrix (zero translation; identity omitted).
     pub frames: Arc<IdMap<crate::model::mat4::Mat4>>,
+    /// By the id of a fire control station or console whose firing point was picked on a part: that part, which the point goes with. None for one that was deleted since. A point picked in
+    /// open space has no entry (build/firing_point.rs).
+    pub firing_points: Arc<IdMap<Option<PartId>>>,
     /// The 3D cursor, None at the origin and in a document's own companion, which keeps it beside the history.
     pub cursor: Option<Vec3>,
     pub library: Option<Arc<PropLibrary>>,
@@ -90,12 +93,13 @@ pub enum CompanionKey {
     Guide,
     Ignored,
     Frames,
+    FiringPoints,
 }
 
 impl CompanionKey {
-    pub const ALL: [CompanionKey; 21] = {
+    pub const ALL: [CompanionKey; 22] = {
         use CompanionKey::*;
-        [StationSets, Probes, References, Symmetry, Links, Sketches, Names, HiddenFaces, Doors, Library, Props, Surface, Systems, NewPartType, Rooms, Groups, Folding, Drawings, Guide, Ignored, Frames]
+        [StationSets, Probes, References, Symmetry, Links, Sketches, Names, HiddenFaces, Doors, Library, Props, Surface, Systems, NewPartType, Rooms, Groups, Folding, Drawings, Guide, Ignored, Frames, FiringPoints]
     };
 
     /// The TypeScript core's name for it, which is the file's too.
@@ -123,6 +127,7 @@ impl CompanionKey {
             Guide => "guide",
             Ignored => "ignored",
             Frames => "frames",
+            FiringPoints => "firingPoints",
         }
     }
 }
@@ -161,6 +166,7 @@ impl Companion {
             Guide => same_opt(&self.guide, &o.guide),
             Ignored => same_opt(&self.ignored, &o.ignored),
             Frames => Arc::ptr_eq(&self.frames, &o.frames),
+            FiringPoints => Arc::ptr_eq(&self.firing_points, &o.firing_points),
         }
     }
 }
@@ -265,6 +271,7 @@ pub enum FitView {
     Left,
     Right,
     Top,
+    Bottom,
 }
 
 /// A picture placed round the design to model from. Feet.
@@ -898,6 +905,7 @@ pub struct UnusedEntries {
     /// The `ignored` of a file when it isn't a list.
     pub ignored_value: Option<Value>,
     pub frames: Map,
+    pub firing_points: Extra,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -990,6 +998,9 @@ pub enum Space {
     /// The hull's own inside; it can't move. `at` is a place inside it, in the room's frame.
     Hull { ids: Vec<PartId>, at: Vec3 },
     Fit { of: Vec<PartId>, options: FitOptions, pieces: Vec<Piece> },
+    /// All of the inside of closed hull parts, moved in from them. It is worked out from the parts as they are without Drydock's holes (interior/filled.rs), and is where people
+    /// can be in a room that is seen as the hull's own inside.
+    Filled { of: Vec<PartId>, inset_ft: f64 },
     /// Points, lines and areas that stay open to change. The net is in the room's frame, its areas facing into the room (interior/body_room.rs).
     Body(Arc<super::body::BodyDrawing>),
 }

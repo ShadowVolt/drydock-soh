@@ -518,6 +518,15 @@ fn holes_print(w: &Work, part: PartId) -> Option<u64> {
 /// The closed hull round a room, in its frame.
 pub struct HullRound(Solid);
 
+impl HullRound {
+    /// Some closed shapes, in one frame.
+    pub(super) fn of<'a>(shapes: impl IntoIterator<Item = &'a Arc<Mesh>>) -> HullRound {
+        let mut all = Solid::default();
+        shapes.into_iter().for_each(|m| all.add(&Solid::new(m), &identity()));
+        HullRound(all)
+    }
+}
+
 /// The Hull parts round a room: None where the room meets no hull, and for a room that stands on the outside of it.
 pub fn hull_round(w: &Work, r: &RoomRecord) -> Result<Option<HullRound>, SohError> {
     let Some(b) = room_bounds(Some(w.design()), r) else { return Ok(None) };
@@ -691,7 +700,8 @@ pub fn paint_lost(d: &Arc<Design>, r: &RoomRecord, after: &RoomSurfaces) -> Resu
     let mut out = vec![];
     for s in states_of(d, &Owner { frame: r.frame, parts, others: None })? {
         let gone = match s.key.split(' ').next() {
-            Some("floor") => r.surfaces.floor && !after.floor,
+            // A platform's slab goes by its floor.
+            Some("floor" | "side" | "under") => r.surfaces.floor && !after.floor,
             Some("ceiling") => r.surfaces.ceiling && !after.ceiling,
             Some("wall") => r.surfaces.walls && !after.walls,
             _ => false,

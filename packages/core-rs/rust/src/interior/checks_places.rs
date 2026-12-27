@@ -3,26 +3,36 @@
 //! space, and joints that came apart. By the parts as they are, so any ship is checked, whoever made it; look-only rooms have no walked
 //! part and raise nothing.
 
+use super::checks::or_say;
 use super::checks_shape::interior_problem;
 use super::slabs::LEAST_SLAB_FT;
-use super::extent::{grown, part_bounds};
+use super::edges::{room_edges, Holds};
+use super::extent::part_bounds;
 use super::follow::gap_says;
+use super::inside::{grown, rooms_within};
+use super::platforms::{another_room, host_of, out_of_room, platform_of};
 use super::read::found_rooms;
 use super::slabs::{each_line, walked_now, Slab, Walk, SHARED_FT};
 use super::shape::long;
-use crate::build::rooms::{group_text, is_tied, list_mesh, num_setting};
+use super::work::Work;
+use crate::build::path_frames::col;
+use crate::build::rooms::{f2, group_text, is_tied, list_mesh, num_setting};
 use crate::checks::problem::{Problem, Weight};
 use crate::companion::drop::link_part_ids;
-use crate::companion::{Companion, LinkEnd, Text};
+use crate::companion::{Companion, LinkEnd, OwnedJob, RoomsEntry, Text};
 use crate::format::design::Design;
 use crate::format::errors::{guarded, SohError};
 use crate::geometry::movement::height_above_floor;
 use crate::geometry::state::flight_state;
+use crate::geometry::voids::{is_inside_faces, is_inside_void, void_containing, VoidKind};
+use crate::geometry::walls::{skin_of_faces, skin_within};
 use crate::format::part_types::{BARRIER, ROOM_VOID};
 use crate::format::parts::PartId;
 use crate::geometry::rays::sight_hits;
+use crate::mesh::Mesh;
+use crate::model::edit::State;
 use crate::model::index::Box3;
-use crate::vec3::{add_scaled, distance, dot};
+use crate::vec3::{add_scaled, cross, distance, dot, mid, sub, unit_recip_or_zero, Vec3};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -72,14 +82,16 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
     let of_links: HashSet<PartId> = c.rooms.iter().flat_map(|e| e.links.values()).flat_map(|l| link_part_ids(l)).collect();
     of.retain(|id, _| !of_links.contains(id) && d.parts.held(*id).is_some_and(|p| p.ty == ROOM_VOID && !is_tied(p)));
     let e = c.rooms.clone().unwrap_or_default();
-    let cut_out = |a: &Of, b: &Of| -> bool {
-        let holds = |x: &Of, y: &Of| x.key.as_ref().and_then(|k| e.rooms.get(k)).zip(y.key.as_ref()).is_some_and(|(r, k)| r.inside.contains(k));
-        holds(a, b) || holds(b, a)
-    };
+    // Whether the second stands in the first, which is cut round it.
+    let stands_in = |a: &Of, b: &Of| a.key.as_ref().zip(b.key.as_ref()).is_some_and(|(a, b)| rooms_within(&e, a).contains(b));
+
+    let beside = |a: &Of, b: &Of| a.key.as_ref().zip(b.key.as_ref()).and_then(|(a, b)| host_of(&e, a).zip(host_of(&e, b))).is_some_and(|(a, b)| a == b);
 
     let index = d.parts.index();
     let tree = index.parts(&d.parts);
     let mut walks: HashMap<PartId, Option<Walk>> = HashMap::new();
+    // The same drawn in, for a room that stands in another and for one of two platforms of a room: where one can step from one into the other, they overlap by a hair on purpose.
+    let mut drawn_in: HashMap<PartId, Option<Walk>> = HashMap::new();
     let mut near = vec![];
     // The worst place of each pair of rooms, for each kind.
     let mut found: BTreeMap<(Near, usize, usize), (Slab, PartId, PartId, bool)> = BTreeMap::new();
@@ -88,7 +100,7 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
     for (id, a) in &of {
         let Some(b) = d.parts.held(*id).and_then(|p| part_bounds(p)) else { continue };
         near.clear();
-        tree.meeting(&Box3::around(&grown(&b, LEAST_SLAB_FT)), &mut near);
+        tree.meeting(&Box3::around(&super::extent::grown(&b, LEAST_SLAB_FT)), &mut near);
         let mut others: Vec<PartId> = near.iter().filter_map(|i| d.parts.get(*i as usize)).map(|p| p.id).filter(|x| x > id).collect();
         others.sort_unstable();
         others.dedup();
@@ -103,8 +115,21 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
                     walks.insert(*x, Walk::of_void(d, *x)?);
                 }
             }
-            let (Some(Some(p)), Some(Some(q))) = (walks.get(id), walks.get(&other)) else { continue };
+            let inner = if stands_in(a, b) { Some(other) } else { stands_in(b, a).then_some(*id) };
+            let hair = inner.or_else(|| beside(a, b).then_some(other));
+            if let Some(x) = hair.filter(|x| !drawn_in.contains_key(x)) {
+                let less = |m: &Arc<Mesh>| grown(m, &|_| -SHARED_FT).unwrap_or_else(|_| m.clone());
+                drawn_in.insert(x, walks.get(&x).cloned().flatten().and_then(|w| Walk::new(w.shells.iter().map(less).collect(), w.up)));
+            }
+            let of_part = |x: &PartId| (if hair == Some(*x) { &drawn_in } else { &walks }).get(x);
+            let (Some(Some(p)), Some(Some(q))) = (of_part(id), of_part(&other)) else { continue };
             let turned = dot(&p.up, &q.up);
+            // That hair again, where drawing in didn't take it away: a film along an upright side is as deep as the side is high, and at a corner where many sides meet drawing in can move a side out. So a place
+            // counts only where it is in both as they are, and farther than this from the sides of each.
+            let in_hair = |at: &Vec3| {
+                let well_in = |m: &Arc<Mesh>| is_inside_faces(m, at) && skin_of_faces(m).is_some_and(|s| !skin_within(&s, at, SHARED_FT / 2.0));
+                hair.is_some() && [*id, other].iter().any(|x| !walks.get(x).into_iter().flatten().flat_map(|w| &w.shells).any(well_in))
+            };
             let mut worst: BTreeMap<Near, Slab> = BTreeMap::new();
             let mut barriers = None;
             let mut touching = vec![];
@@ -123,7 +148,7 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
                     if kind == Near::Touching && turned > 0.0 {
                         touching.push((s, *id, other));
                     }
-                    if worst.get(&kind).is_some_and(|w| w.ft <= s.ft) {
+                    if worst.get(&kind).is_some_and(|w| w.ft <= s.ft) || kind == Near::Shared && in_hair(&s.at) {
                         return;
                     }
                     if kind == Near::Thin {
@@ -140,7 +165,7 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
             }
             // A place both are in says all there is to say.
             let Some((kind, s)) = worst.into_iter().next() else { continue };
-            if kind != Near::Shared && cut_out(a, b) || kind == Near::Shared && !differ(d, *id, other)? {
+            if kind != Near::Shared && inner.is_some() || kind == Near::Shared && !differ(d, *id, other)? {
                 continue;
             }
             let (ka, kb) = (a.room.min(b.room), a.room.max(b.room));
@@ -162,7 +187,7 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
         let mut fall = f64::INFINITY;
         if kind == Near::Touching && !opposite {
             fall = f64::NEG_INFINITY;
-            for (at, p, q) in spread(lying.get(&(ka, kb)).map_or(&[], |l| l)) {
+            for (at, p, q) in spread(lying.get(&(ka, kb)).map_or(&[], |l| l), MOST_FALLS) {
                 let up = crate::checks::geometry_checks::room_void_gravity_up(d, if at.over { *q } else { *p })?;
                 let from = add_scaled(&at.at, &up, FEET_OVER_FT);
                 let ft = guarded(|| height_above_floor(d, &from, flight_state(), Some(&up)), f64::INFINITY)? - FEET_OVER_FT;
@@ -213,6 +238,8 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
         out.push(Problem { far: Some(if fall.is_finite() { fall.max(0.0) } else { s.ft.abs() }).filter(|x| *x > 0.0), ..found.weighing(weight) });
     }
 
+    out.extend(rooms_apart(d, c, &e)?);
+    out.extend(platforms_outside(d, c, &e)?);
     for l in e.links.values().filter(|l| !l.planned) {
         let Some(g) = &l.gap else { continue };
         let ends: Vec<String> = l
@@ -235,10 +262,100 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
     Ok(out)
 }
 
-/// All of them, or MOST_FALLS spread over them. The lines run in rows, so a step that fits a row would give one column alone: these go by the golden ratio.
-fn spread<T>(l: &[T]) -> impl Iterator<Item = &T> {
+/// Rooms cut out of another with a gap round them that people can't step over, where nothing else holds them: how Drydock cut every room out once.
+fn rooms_apart(d: &Arc<Design>, c: &Arc<Companion>, e: &RoomsEntry) -> Result<Vec<Problem>, SohError> {
+    let mut out = vec![];
+    for r in e.rooms.values().filter(|r| !r.inside.is_empty() && !r.parts.iter().any(|p| p.job == OwnedJob::Walked && p.users)) {
+        let round = walked_now(d, r);
+        for k in &r.inside {
+            // Its own walls stand in the gap, and hold people there on purpose; so does a platform's edge that somebody had held.
+            let Some(inner) = e.rooms.get(k).filter(|i| !i.surfaces.walls && platform_of(i).is_none()) else { continue };
+            or_say(Some(inner), &mut out, |out| {
+                let mine = walked_now(d, inner);
+                let within = |ids: &[PartId], p: &Vec3| -> Result<bool, SohError> {
+                    for v in ids.iter().filter_map(|id| d.parts.held(*id)) {
+                        if is_inside_void(d, v, p, flight_state())? {
+                            return Ok(true);
+                        }
+                    }
+                    Ok(false)
+                };
+                let up = col(&inner.frame, 2);
+                let mut at = vec![];
+                for x in room_edges(d, c, k)?.into_iter().filter(|x| matches!(x.holds, Holds::GoesOn | Holds::Open)) {
+                    let foot = add_scaled(&mid(&x.a, &x.b), &up, 1.5);
+                    let across = unit_recip_or_zero(&cross(&sub(&x.b, &x.a), &up));
+                    let mut way = None;
+                    for out in [across, across.map(|x| -x)] {
+                        if within(&mine, &add_scaled(&foot, &out, -0.3))? && !within(&mine, &add_scaled(&foot, &out, 0.3))? && within(&round, &add_scaled(&foot, &out, 0.6))? {
+                            way = Some(out);
+                        }
+                    }
+                    let Some(out) = way else { continue };
+                    for i in -5..25 {
+                        let p = add_scaled(&foot, &out, f64::from(i) * 0.02);
+                        if !within(&mine, &p)? && !within(&round, &p)? && void_containing(d, &p, flight_state(), Some(&[VoidKind::Room]), None)?.is_none() {
+                            at.push(p);
+                            break;
+                        }
+                    }
+                }
+                let Some(p) = at.first() else { return Ok(()) };
+                out.push(interior_problem(
+                    "rooms-apart",
+                    format!("People are stopped between {} and {}.", inner.name, r.name),
+                    format!("At ({}, {}, {}) ft a gap that is in neither room runs along the edge of {}. The game lets nobody step into it.", f2(p[0]), f2(p[1]), f2(p[2]), inner.name),
+                    &format!("Have the walkable space of {} fitted to the room again. The two then meet.", r.name),
+                    round.iter().chain(&mine).copied().collect(),
+                    at.clone(),
+                ));
+                Ok(())
+            })?;
+        }
+    }
+    Ok(out)
+}
+
+/// Platforms that stand in no room any more, or are out of theirs for a good part, as after the room took another shape. One that goes on into a wall is as it should be, and a Whole Floor
+/// follows its room.
+fn platforms_outside(d: &Arc<Design>, c: &Arc<Companion>, e: &RoomsEntry) -> Result<Vec<Problem>, SohError> {
+    let mut out = vec![];
+    if !e.rooms.values().any(|r| platform_of(r).is_some()) {
+        return Ok(out);
+    }
+    let w = Work::reading(&State::new(d.clone(), c.clone()))?;
+    for (k, r) in e.rooms.iter().filter(|(_, r)| platform_of(r).is_some()) {
+        let mine = || r.parts.iter().filter_map(|p| p.part).filter(|id| d.parts.held(*id).is_some()).collect::<Vec<_>>();
+        let Some(host) = host_of(e, k).and_then(|h| e.rooms.get(&h)) else {
+            let at = vec![col(&r.frame, 3)];
+            // A ship from before a platform went with the room it was moved into.
+            let mut round = None;
+            or_say(Some(r), &mut out, |_| { round = another_room(&w, k, None)?.and_then(|h| e.rooms.get(&h)); Ok(()) })?;
+            out.push(match round {
+                Some(h) => interior_problem("platform-outside", format!("{} isn't cut out of {}.", r.name, h.name), "Both are walked where it lies, and the game takes whoever is there to be in one of the two by chance.".to_owned(), &format!("Move it a little. It stands in {} then.", h.name), mine(), at),
+                None => interior_problem("platform-outside", format!("{} stands in no room.", r.name), "It isn't where people can be in any room, so there is nowhere to step or float to from it.".to_owned(), "Move it into a room, or delete it.", mine(), at),
+            });
+            continue;
+        };
+        let mut outside = vec![];
+        or_say(Some(r), &mut out, |_| { outside = out_of_room(&w, k)?; Ok(()) })?;
+        let Some(p) = outside.first() else { continue };
+        out.push(interior_problem(
+            "platform-outside",
+            format!("{} reaches out of {}.", r.name, host.name),
+            format!("At ({}, {}, {}) ft it is outside the room it stands in, so nobody can stand there.", f2(p[0]), f2(p[1]), f2(p[2])),
+            "Move it back into its room, or pull its edges in.",
+            mine(),
+            outside.clone(),
+        ));
+    }
+    Ok(out)
+}
+
+/// All of them, or `most` spread over them. The lines run in rows, so a step that fits a row would give one column alone: these go by the golden ratio.
+pub(super) fn spread<T>(l: &[T], most: usize) -> impl Iterator<Item = &T> {
     let n = l.len();
-    (0..n.min(MOST_FALLS)).map(move |i| &l[if n <= MOST_FALLS { i } else { (((i as f64 * 0.618_033_988_749_894_9) % 1.0) * n as f64) as usize }])
+    (0..n.min(most)).map(move |i| &l[if n <= most { i } else { (((i as f64 * 0.618_033_988_749_894_9) % 1.0) * n as f64) as usize }])
 }
 
 /// Whether it matters which of two walked parts the game takes someone to be in.

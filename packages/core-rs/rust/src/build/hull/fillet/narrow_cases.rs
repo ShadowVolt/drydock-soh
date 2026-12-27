@@ -157,7 +157,7 @@ fn a_box_over_the_edge_of_a_slab_with_a_corner_on_it_narrows_there_and_no_furthe
     let slab = swept(&[[-6.0, 0.0], [6.0, 0.0], [6.0, 8.0], [-6.0, 8.0]], [-4.0, 0.0], 0, |[x, y], z| [x, y, z]);
     let post = up(&[[-2.0, 0.0], [-1.0, -1.732], [2.0, -1.732], [2.0, 2.954], [-2.521, 2.954]], [-2.0, 3.0], 0);
     let u = Joined::union(&slab, &post, &of(FilletRadius::Fixed(0.5)), "fillet").unwrap_or_else(|e| panic!("{}", e.message));
-    let (blended, _, told) = narrowed(&u, 0.5, &of(FilletRadius::Fixed(0.5)), "fillet").expect("it narrows");
+    let (blended, _, told) = narrowed(&u, 0.5, &of(FilletRadius::Fixed(0.5)), "fillet", &|_| None).expect("it narrows");
     check_sound(&blended.faces);
     assert!(added(&slab, &post, &blended.faces) > 0.0);
     // At most the corner on the edge stays as it was.

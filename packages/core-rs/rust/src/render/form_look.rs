@@ -192,7 +192,7 @@ pub fn draw_form(f: &mut Frame, scene: &Scene, cam: &Camera, o: &FormDrawOptions
         }
     };
     if o.outlines {
-        let mut marks = ends(f, cam, &normals, &slopes);
+        let mut marks = ends(f, scene, cam, &normals, &slopes);
         // Where a solid sheet ends on another surface nothing bends: a strip laid on a hull has no line.
         let edges = edges_of(scene, order.iter().copied().filter(|i| shaped(*i) && !is_glass(*i)), false);
         bends(&mut marks, w, h, &f.depth, cam, o.planes, o.opened, &edges);
@@ -223,8 +223,21 @@ fn nearer(a: &[f32], b: &[f32]) -> Vec<f32> {
 fn edges_of(scene: &Scene, tris: impl Iterator<Item = usize>, open: bool) -> Vec<BendEdge> {
     let mut of: std::collections::BTreeMap<i32, Vec<usize>> = std::collections::BTreeMap::new();
     tris.filter(|i| !is_clear(scene, *i)).for_each(|i| of.entry(scene.part[i]).or_default().push(i));
-    let corners = |i: &usize| -> [Vec3; 3] { std::array::from_fn(|k| std::array::from_fn(|a| scene.pos[9 * i + 3 * k + a])) };
-    of.values().flat_map(|l| bend_edges(l.iter().map(corners))).filter(|e| open || !e.open).collect()
+    let lit = |i: &usize| -> ([Vec3; 3], [Vec3; 3]) {
+        (corners(scene, *i), std::array::from_fn(|k| std::array::from_fn(|a| f64::from(scene.normal[9 * i + 3 * k + a]))))
+    };
+    of.values().flat_map(|l| bend_edges(l.iter().map(lit))).filter(|e| open || !e.open).collect()
+}
+
+fn corners(scene: &Scene, i: usize) -> [Vec3; 3] {
+    std::array::from_fn(|k| std::array::from_fn(|a| scene.pos[9 * i + 3 * k + a]))
+}
+
+/// Whether two triangles of one part have a side in common: `edges_of` says whether it has a line.
+fn share_a_side(scene: &Scene, a: usize, b: usize) -> bool {
+    let near = |p: &Vec3, q: &Vec3| (0..3).all(|k| (p[k] - q[k]).abs() < 1.0 / 1024.0);
+    let other = corners(scene, b);
+    scene.part[a] == scene.part[b] && corners(scene, a).iter().filter(|p| other.iter().any(|q| near(p, q))).count() >= 2
 }
 
 /// Whether a triangle's picture is clear at its corners and its middle.
@@ -266,8 +279,8 @@ fn on_picture(s: [Vec3; 2], w: f64, h: f64) -> Option<[Vec3; 2]> {
     sides.iter().try_fold(s, |s, side| clip_segment_to(s, side))
 }
 
-/// The lines found in the picture: round the outside, where a surface ends in front of another, and where two that turn away from each other meet, each at least two pixels wide there.
-fn ends(f: &Frame, cam: &Camera, normals: &[f32], slopes: &[[f64; 2]]) -> Vec<bool> {
+/// The lines found in the picture: round the outside, where a surface ends in front of another, and where two that turn away from each other meet, each at least two pixels wide there. The bends between triangles of one part with a side in common are `edges_of`'s.
+fn ends(f: &Frame, scene: &Scene, cam: &Camera, normals: &[f32], slopes: &[[f64; 2]]) -> Vec<bool> {
     let (w, h) = (f.w as usize, f.h as usize);
     let most = cos((BEND_DEG * PI) / 180.0);
     let mut marks = vec![false; w * h];
@@ -296,7 +309,7 @@ fn ends(f: &Frame, cam: &Camera, normals: &[f32], slopes: &[[f64; 2]]) -> Vec<bo
                 }
                 let line = a < 0 || b < 0 || apart(i, j, axis) || {
                     let same = |p: usize, t: i32| f.id[p] >= 0 && !turns(f.id[p], t);
-                    turns(a, b) && at > 0 && at + 2 < long && same(i - by, a) && same(j + by, b)
+                    turns(a, b) && at > 0 && at + 2 < long && same(i - by, a) && same(j + by, b) && !share_a_side(scene, a as usize, b as usize)
                 };
                 if line {
                     (marks[i], marks[j]) = (true, true);

@@ -198,8 +198,11 @@ fn a_hangar_floor() {
     let opening = format!(r#"{{"op":"addRoomLink","args":[{{"kind":"opening","from":"$Hangar","to":"outside","at":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],"outline":{}}}]}}"#, square(6.0));
     let barrier = r#"{"op":"addPartOfType","args":["Barrier",{"faces":{"shapes":[{"shape":"box","args":[[-6,-6,-0.2],[6,6,0]]}]}}]}"#.to_owned();
     let mut ship = Ship::new(&[body_box([-30.0, -30.0, -20.0], [30.0, 30.0, 22.0]), made("box", "Hangar", [24.0, 24.0, 12.0], &at([0.0; 3])), opening, barrier]);
-    let kept = |ship: &Ship| ship.s().design().parts.iter().filter(|p| p.ty == BARRIER).map(|p| (p.id, p.rev)).collect::<Vec<_>>();
+    // The rim has one too, Drydock's own, which is made again with the opening.
+    let own = |ship: &Ship| ship.link().parts.iter().filter_map(|p| p.part).collect::<Vec<_>>();
+    let kept = |ship: &Ship| ship.s().design().parts.iter().filter(|p| p.ty == BARRIER && !own(ship).contains(&p.id)).map(|p| (p.id, p.rev)).collect::<Vec<_>>();
     let barriers = kept(&ship);
+    assert_eq!(barriers.len(), 1);
     let down = |ship: &Ship| {
         // Straight down through the opening nothing is met but the barrier.
         let of = |p: &&Arc<crate::format::parts::Part>| p.ty != BARRIER && matches!(p.ty, HULL | crate::format::part_types::MESH | crate::format::part_types::ROOM);
@@ -346,4 +349,38 @@ fn a_room_between_stops_it() {
     ship.go(r#"{"op":"moveRooms","args":[["$Loft"],[1,0,0,-20,0,1,0,0,0,0,1,0,0,0,0,1]]}"#);
     assert_eq!(ship.link().gap.map(|g| g.why), Some(GapReason::ThroughRoom));
     assert!(untouched(&ship));
+}
+
+/// A hull's wall that comes into the room, by a little or by much, has its door, opening and window in it again at once, and none of them is called a gap. When the hull is gone, each is.
+#[test]
+fn only_what_is_a_gap_is_called_one() {
+    let joint = |kind: &str, y: f64| format!(r#"{{"op":"addRoomLink","args":[{{"kind":"{kind}","from":"$Cabin","to":"outside","at":[0,0,1,-20,1,0,0,{y},0,1,0,-8,0,0,0,1],"outline":[{{"at":[-2,0]}},{{"at":[2,0]}},{{"at":[2,7]}},{{"at":[-2,7]}}]}}]}}"#);
+    let edits = [
+        r#"{"op":"addPartOfType","args":["Hull",{"faces":{"shapes":[{"shape":"box","args":[[-20,-40,-12],[20,40,12]]}]}}]}"#.to_owned(),
+        r#"{"op":"makeRoom","args":[{"inside":1},{"name":"Cabin"}]}"#.to_owned(),
+        joint("door", -10.0),
+        joint("opening", 0.0),
+        joint("window", 10.0),
+    ];
+    let wall = |x: &Ship| -> Vec<Vec3> {
+        let mut l: Vec<Vec3> = x.mesh(PartId(1)).shape.pos.view().iter().filter(|p| (p[0] + 20.0).abs() < 1e-6).copied().collect();
+        l.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        l.dedup();
+        l
+    };
+    let gaps = |x: &Ship| links(x.s()).iter().map(|l| l.gap.map(|g| g.why)).collect::<Vec<_>>();
+    let called = |notes: &[String]| notes.iter().filter(|n| n.contains("is a gap now")).cloned().collect::<Vec<_>>();
+    let points = wall(&Ship::new(&edits));
+    for step in [
+        format!(r#"{{"op":"moveElements","args":[1,{{"points":{points:?}}},{:?}]}}"#, at([0.5, 0.0, 0.0])),
+        r#"{"op":"slicePart","args":[1,{"point":[-19.5,0,0],"normal":[-1,0,0]}]}"#.to_owned(),
+        r#"{"op":"slicePart","args":[1,{"point":[-15,0,0],"normal":[-1,0,0]}]}"#.to_owned(),
+    ] {
+        let mut x = Ship::new(&edits);
+        let notes = x.go(&step);
+        assert_eq!((called(&notes), gaps(&x)), (vec![], vec![None; 3]), "{}", &step[..40]);
+    }
+    let mut x = Ship::new(&edits);
+    let notes = x.go(r#"{"op":"deletePart","args":[1]}"#);
+    assert_eq!((called(&notes).len(), gaps(&x)), (3, vec![Some(GapReason::NoWall); 3]), "{notes:?}");
 }

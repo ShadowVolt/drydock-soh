@@ -24,6 +24,9 @@ const INTERIOR_TOOL_MENU: Readonly<Record<InteriorJob, readonly InteriorAction[]
   layout: [
     'interior.block',
     'interior.outline',
+    'interior.platformBox',
+    'interior.platformCorners',
+    'interior.wholeFloor',
     'interior.corridor',
     'interior.door',
     'interior.opening',

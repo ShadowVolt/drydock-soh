@@ -2,7 +2,7 @@
 // Cut Out of Room: what a shape takes up becomes a part of the room it stands in or reaches into, a niche or a recess in its walls, floor or ceiling. It is the hull's Cut
 // (cutPart, interior/body_room.rs `cut_room`) on the room's own shape; the shape goes with the cut and can be opened again there in edit mode.
 import * as api from '@drydock-soh/core/api';
-import { roomRefOf, type RoomId } from '../../../shared/interior-protocol';
+import { platformOf, roomRefOf, type RoomId } from '../../../shared/interior-protocol';
 import { TEXT } from '../../../shared/text';
 import { keptRoomOf, roomPartOf } from '../../model/body/room-net';
 import { rowOf } from '../../view/part-rows';
@@ -11,17 +11,21 @@ import type { InteriorDeps } from '../deps';
 import { recordOf } from '../hands/rooms-place';
 import { commitRooms } from '../room-edits';
 
-/** The room that part `id` would be cut out of: the one it stands in, or else the one whose box it reaches farthest into. Null for what is no plain shape, and where no room is. */
+/**
+ * The room that part `id` would be cut out of: the one it stands in, or else, for a Mesh part, the one whose box it reaches farthest into. A Hull part that stands in no room is
+ * the ship's outside, and a platform is nothing to cut. Null for what is no plain shape, and where no room is.
+ */
 export function roomToCut(d: InteriorDeps, id: number): RoomId | null {
   const kind = rowOf(d.host().design, id)?.typeName;
   if (kind !== 'Mesh' && kind !== 'Hull') return null;
   const can = (room: RoomId): boolean => {
     const r = recordOf(d, room);
     const part = r && roomPartOf(r);
-    return part !== null && part !== undefined && keptRoomOf(d.host().companion, part) !== null;
+    return !platformOf(r) && part !== null && part !== undefined && keptRoomOf(d.host().companion, part) !== null;
   };
   const own = roomOfThing(d, id);
   if (own && can(own.id)) return own.id;
+  if (kind === 'Hull') return null;
   const { scene } = d.ctx.view;
   const box = scene.boxOf([id]);
   if (!box) return null;

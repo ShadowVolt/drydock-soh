@@ -41,6 +41,7 @@ use super::lifts::put_part;
 use super::links::{change_made, heal_cuts, parts_from, remove_link};
 use super::make::{remake_beside, say_kept, some_faces, surfaces_wanted, Remake};
 use super::room_light::{also_dimmed, baked_in, baked_of, unlit_parts};
+use super::platforms::{apart_from_room, held_edges, host_of, light_follows, platform_of, say_nowhere, to_their_rooms, with_held_edges, with_platform};
 use super::rename::{written_as, TAKEN_GROUPS};
 use super::save_room::users_of;
 use super::shape::listed;
@@ -125,6 +126,7 @@ fn renumbered_space(s: &Space, to: To) -> Space {
         Space::Parts(l) => Space::Parts(ids(l)),
         Space::Hull { ids: l, at } => Space::Hull { ids: ids(l), at: *at },
         Space::Fit { of, options, pieces } => Space::Fit { of: ids(of), options: *options, pieces: pieces.clone() },
+        Space::Filled { of, inset_ft } => Space::Filled { of: ids(of), inset_ft: *inset_ft },
         s => s.clone(),
     }
 }
@@ -381,7 +383,7 @@ pub(super) fn stops_in(p: &Part) -> Vec<Text> {
 }
 
 /// The names of rooms and of what stands in them that a ship may have only once: the rooms' own, those of their lights (by which the game
-/// knows a room), and the stops of their lifts.
+/// knows a room), and the stops of their lifts. Of a platform saved without its room the light is that room's, and no name of its own.
 fn names_in<'a>(r: &Rooms, parts: impl Iterator<Item = &'a Arc<Part>>) -> Vec<Text> {
     let mut out: Vec<Text> = r.rooms.values().map(|x| x.name.clone()).collect();
     out.extend(r.rooms.values().flat_map(|x| &x.light).map(|l| l.group.clone()));
@@ -391,7 +393,9 @@ fn names_in<'a>(r: &Rooms, parts: impl Iterator<Item = &'a Arc<Part>>) -> Vec<Te
         }
         out.extend(stops_in(p));
     }
-    out.retain(|n| !TAKEN_GROUPS.iter().any(|t| n == t));
+    let of_host = |n: &Text| r.rooms.values().any(|x| light_follows(x) && x.light.first().is_some_and(|l| l.group == *n));
+    let own = |n: &Text| r.rooms.values().any(|x| x.name == *n || x.light.iter().skip(usize::from(light_follows(x))).any(|l| l.group == *n));
+    out.retain(|n| !TAKEN_GROUPS.iter().any(|t| n == t) && (own(n) || !of_host(n)));
     out
 }
 
@@ -726,7 +730,7 @@ named! {
 /// The fields of a room's record that each is.
 fn fields_of(own: Own) -> &'static [&'static str] {
     match own {
-        Own::Shape => &["seen", "walked", "gravity", "openEdges", "inside", "corridor"],
+        Own::Shape => &["seen", "walked", "gravity", "openEdges", "inside", "corridor", "platform", "heldEdges"],
         Own::Surfaces => &["surfaces"],
         Own::Light => &["light"],
         Own::Rules => &["crew", "access", "sight", "crawl", "note"],
@@ -736,9 +740,10 @@ fn fields_of(own: Own) -> &'static [&'static str] {
 /// How far apart two numbers of a record may be and still be the same, in feet.
 const SAME: f64 = 1e-6;
 
-/// Which of these a room has otherwise than `was`. The names of its lights are its own, always, and a fix is no change of its light.
+/// Which of these a room has otherwise than `was`. The names of its lights are its own, always, and a fix is no change of its light. What a platform has of the room it stands in is no change of
+/// the platform.
 fn own_of(room: &RoomRecord, was: &RoomRecord) -> Vec<Own> {
-    let bare = |r: &RoomRecord| room_value(&RoomRecord { light: areas_of(r).map(|l| LightArea { group: Text::from(""), ..l.clone() }).collect(), ..r.clone() });
+    let bare = |r: &RoomRecord| room_value(&RoomRecord { light: areas_of(r).map(|l| LightArea { group: Text::from(""), ..l.clone() }).collect(), ..apart_from_room(r).into_owned() });
     let (Value::Obj(a), Value::Obj(b)) = (bare(room), bare(was)) else { return vec![] };
     Own::ALL.iter().copied().filter(|o| fields_of(*o).iter().any(|f| !same_values(a.get(f), b.get(f), SAME))).collect()
 }
@@ -808,13 +813,19 @@ fn expected(c: &Companion, pp: &PlacedProp, of: &CachedProp) -> Result<Option<Ex
     }
     let to: To = &|id| ids.get(&id).copied();
     let (rooms, links) = moved(&r.rooms, &r.links, &at)?;
-    let room = |x: &Arc<RoomRecord>| {
+    // What stands in a room of the copy and is none of the library's, as a platform that was put there or that the library has no more, stays in it, and is no change of the room.
+    let known: Vec<&Text> = r.rooms.iter().filter_map(|(k, _)| here.rooms.get(k)).collect();
+    let room = |k: &Text, x: &Arc<RoomRecord>| {
         let x = named_room(&renumbered(x, to), &here.names);
-        let inside = x.inside.iter().filter_map(|k| here.rooms.get(k).cloned()).collect();
+        let named: Vec<Text> = x.inside.iter().filter_map(|k| here.rooms.get(k).cloned()).collect();
+        let now = here.rooms.get(k).and_then(|h| c.rooms.as_ref()?.rooms.get(h));
+        let mut inside: Vec<Text> = now.map_or_else(Vec::new, |r| r.inside.iter().filter(|i| named.contains(i) || !known.contains(i)).cloned().collect());
+        let more: Vec<Text> = named.into_iter().filter(|i| !inside.contains(i)).collect();
+        inside.extend(more);
         Arc::new(RoomRecord { inside, ..x })
     };
     let link = |x: &Arc<RoomLink>| Arc::new(on_rooms(&named_link(&renumbered_link(x, to), &here.names), &here.rooms, &rooms));
-    let named = rooms.iter().map(|(k, x)| (k.clone(), room(x))).collect();
+    let named = rooms.iter().map(|(k, x)| (k.clone(), room(k, x))).collect();
     let links = links.iter().map(|(k, x)| (k.clone(), link(x))).collect();
     Ok(Some(Expected { rooms: named, links, at }))
 }
@@ -1365,6 +1376,7 @@ fn followed(now: &RoomRecord, was: &RoomRecord, new: &RoomRecord, force: bool) -
     let mut r = now.clone();
     if takes(Own::Shape) {
         (r.seen, r.walked, r.gravity, r.open_edges, r.inside, r.corridor) = (new.seen.clone(), new.walked.clone(), new.gravity.clone(), new.open_edges.clone(), new.inside.clone(), new.corridor);
+        r.extra = with_held_edges(with_platform(r.extra.take(), platform_of(new).as_ref()), &held_edges(new));
     }
     if takes(Own::Surfaces) {
         r.surfaces = new.surfaces;
@@ -1495,6 +1507,14 @@ pub(crate) fn bring_rooms(w: &mut Work, key: &Text, was: &CachedProp, now: &Cach
         }
         rooms.push(h.clone());
     }
+    if force {
+        // A platform that was taken to another room of the ship is back in its own.
+        let back: Vec<Text> = here.rooms.values().filter_map(|h| w.room(h).ok()).flat_map(|r| r.inside.clone()).collect();
+        for (k, r) in w.rooms().rooms.iter().filter(|(k, r)| !here.rooms.values().any(|h| h == *k) && r.inside.iter().any(|i| back.contains(i))) {
+            w.set_room(k, RoomRecord { inside: r.inside.iter().filter(|i| !back.contains(i)).cloned().collect(), ..(**r).clone() });
+            rooms.push(k.clone());
+        }
+    }
     for (k, h) in here.rooms.iter().filter(|(k, _)| new.rooms.get(k).is_none()) {
         placed.rooms.remove(k);
         if let Some(r) = start.rooms.get(h) {
@@ -1578,6 +1598,25 @@ pub(crate) fn bring_rooms(w: &mut Work, key: &Text, was: &CachedProp, now: &Cach
         links.extend(put.links.values().cloned());
         put.rooms.iter().for_each(|(k, h)| placed.rooms.insert(k.clone(), h.clone()));
         put.links.iter().for_each(|(k, h)| placed.links.insert(k.clone(), h.clone()));
+        // What stands in a room there, as a platform does, stands in it here too. The record of a room that was here already had no key for it until now.
+        let came: Vec<Text> = put.rooms.values().cloned().collect();
+        for (k, x) in cached.rooms.iter().filter(|(_, x)| x.inside.iter().any(|i| put.rooms.get(i).is_some())) {
+            let Some(h) = placed.rooms.get(k).cloned() else { continue };
+            let Ok(r) = w.room(&h) else { continue };
+            let mut inside: Vec<Text> = x.inside.iter().filter_map(|i| placed.rooms.get(i)).filter(|i| came.contains(i) || r.inside.contains(i)).cloned().collect();
+            let own: Vec<Text> = r.inside.iter().filter(|i| !inside.contains(i) && w.room(i).is_ok()).cloned().collect();
+            inside.extend(own);
+            if inside != r.inside {
+                w.set_room(&h, RoomRecord { inside, ..(*r).clone() });
+            }
+            if !rooms.contains(&h) {
+                rooms.push(h);
+            }
+        }
+        // A platform saved without the room it stood in stands in the one it comes to.
+        let e = w.rooms();
+        let alone: Vec<Text> = came.into_iter().filter(|k| host_of(&e, k).is_none()).collect();
+        to_their_rooms(w, &alone)?;
     }
     if !rooms.is_empty() || !links.is_empty() {
         remake_beside(w, &start, Remake { rooms, links, ..Remake::default() })?;
@@ -1683,7 +1722,10 @@ pub fn copy_rooms(w: &mut Work, keys: &[Text], shared: &[Text], m: &Mat4, ids: &
     let copies: Vec<PartId> = ids.values().copied().collect();
     rename_parts(w, &copies, &names)?;
     let out = put_rooms(w, &r, &Placing { at: m, ids, names: &names, palette: None, known: &Rec::new() })?;
-    remake_beside(w, &start, Remake { rooms: out.rooms.values().cloned().collect(), links: out.links.values().cloned().collect(), ..Remake::default() })?;
+    let new: Vec<Text> = out.rooms.values().cloned().collect();
+    to_their_rooms(w, &new)?;
+    remake_beside(w, &start, Remake { rooms: new.clone(), links: out.links.values().cloned().collect(), ..Remake::default() })?;
+    say_nowhere(w, &new)?;
     Ok(out)
 }
 

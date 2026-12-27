@@ -14,11 +14,18 @@ import { reportRefusal } from '../../workspaces';
 import type { InteriorDeps } from '../deps';
 import { EditDrag } from '../drag';
 import { column, minus, placed, shifted, size, times } from '../draw';
+import { staysWithHull } from '../room-edits';
 import { SNAP_PX, Snapper } from '../snaps';
 import { roomToEdit } from './edit-room';
 import { PointerLine } from './line';
 import { ceilingUnder, placeOf, recordOf, refsOf, turned, type RoomsPlace } from './rooms-place';
 import { roomTurnAt } from './ways';
+
+/** Whether a room stays where its hull part is, and is moved with that in Model. */
+export const hullHas = (d: InteriorDeps, id: RoomId): boolean => {
+  const r = recordOf(d, id);
+  return r !== undefined && staysWithHull(r);
+};
 
 /** Nearer than this to nothing at all it is no move. */
 const still = (m: api.Mat4): boolean => m.every((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0)) < (i % 4 === 3 ? 1e-4 : 1e-7));
@@ -48,7 +55,7 @@ export function roomsSession(d: InteriorDeps, rooms: readonly RoomId[], tool: 'm
   const place = placeOf(d, rooms);
   if (!place) return { refused: TEXT.interior.needs.room };
   // The hull's inside is where the hull is. A copy of it would be too.
-  if (rooms.some((r) => recordOf(d, r)?.seen.kind === 'hull')) return { refused: t.hullTurns };
+  if (rooms.some((r) => hullHas(d, r))) return { refused: t.hullTurns };
   const n = rooms.length;
   const label = copies === 'linked' ? t.label.linked(n) : copies === 'own' ? t.label.duplicate(n) : t.label[tool === 'move' ? 'move' : tool === 'rotate' ? 'turn' : 'scale'](n);
   // Only for whether it snaps: Ctrl turns that about, as everywhere.
@@ -143,7 +150,7 @@ export function roomsSubject(d: InteriorDeps): SubjectSource {
   return {
     spot: (tool) => {
       const { state, held } = d;
-      if (!state.rooms.length || state.tool !== null || held.holding || state.rooms.some((r) => !state.atFloor(r) || recordOf(d, r)?.seen.kind === 'hull')) return null;
+      if (!state.rooms.length || state.tool !== null || held.holding || state.rooms.some((r) => !state.atFloor(r) || hullHas(d, r))) return null;
       // Round the picked end of a hallway stands the ring that twists it.
       if (tool === 'rotate' && held.picked?.held === 'end') return null;
       const p = placeNow();

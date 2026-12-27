@@ -13,20 +13,21 @@ import { edit } from './plain';
 import { PART_REFERENCE } from './tables';
 import type { Box, Companion, Design, DesignState, Edit, Face, LibraryInput, Mat4, OwnedJob, Problem, ProblemCauses, Run, Vec2, Vec3 } from './types/api';
 import type {
-  AdoptRoomOptions, BakeOn, BakeRoomLightOptions, BakeStep, BayCraft, BayFit, BayTry, BerthReach, Contact, ContentsArray, ContentsFrame, ContentsSurface, CorridorSpec,
+  AdoptRoomOptions, FireFrom, FiringPoint, PlatformHeight, PlayerSizes, RoomSpaceAs, BakeOn, BakeRoomLightOptions, BakeStep, BayCraft, BayFit, BayTry, BerthReach, Contact, ContentsArray, ContentsFrame, ContentsSurface, CorridorSpec,
   ShipRoute, DimFix, EntranceDrop, EntranceSpec, FacesOfPart, FitAsk, FitResult, FitStep, FollowPlan, GameLoad,
   LayPathsOptions, LiftDependents, LiftLinkPatch, LiftLinkSpec, LoadOf, MakeRoomOptions, MirrorPlane, NewShapeOptions, PathScore, PlaceOnOptions,
   PlaceRoomOptions, RemoveRoomOptions, RoomCopy, RoomCost, RoomDoes, RoomEdge, RoomLinkPatch, RoomLinkSpec, RoomMove, RoomPart, RoomPatch, RoomPlaced,
   RoomFloor, RoomProposal, RoomRef, RoomRow, RoomShape, RoomSide, RoomSurfaces, SavedRoom, SaveRoomOptions, ScaleRoomOptions, SnapPoint, Solidity, SpaceOptions,
   StepsSpec, UseSpec, VoidTrouble, WallAt, WallMove, WayDown, } from './types/interior';
-import type { Players } from './types/companion/rooms';
 
 // ------------------------------------------------------------------ edits: rooms
 
 /**
  * Edit makeRoom(shape, opts?): adds a room Drydock keeps track of, in one step: its record, its plain surfaces and its hidden parts. They are made again whenever the room changes, but for those somebody has
  * changed by hand. Its shape is a starter ({ starter: 'box', size, frame }), a space of any form ({ seen, walked?, frame? }),
- * or a box or footprint in the ship, as addRoom takes it. addRoom adds the same parts and keeps no record.
+ * all of the inside of a hull part ({ inside: part, at?, insetFt? }), which has no gravity and no surfaces unless `opts` gives them,
+ * or a box or footprint in the ship, as addRoom takes it. With `platform` it is a floor in another room with a gravity of
+ * its own: `{ platform: { in: 'room-1', gravityHeight: 'jump-out' } }`. addRoom adds the same parts and keeps no record.
  */
 export function makeRoom(shape: RoomShape, opts?: MakeRoomOptions): Edit {
   return edit('makeRoom', shape, opts);
@@ -37,7 +38,7 @@ export function reshapeRoom(room: RoomRef, shape: RoomShape, opts?: NewShapeOpti
   return edit('reshapeRoom', room, shape, opts);
 }
 
-/** Edit setRoom(room, patch): changes a room's name, surfaces, light, gravity, crew use, access, sight, note or which parts belong to it. What is left out stays; lists are given whole. */
+/** Edit setRoom(room, patch): changes a room's name, surfaces, light, gravity, crew use, access, sight, note or which parts belong to it, how high a platform's gravity goes, whether a room from a hull part has inner walls, or how far people stay from the hull in it. What is left out stays; lists are given whole. */
 export function setRoom(room: RoomRef, patch: RoomPatch): Edit {
   return edit('setRoom', room, patch);
 }
@@ -52,7 +53,7 @@ export function letDrydockKeep(owner: string, job: OwnedJob, key: string): Edit 
   return edit('letDrydockKeep', owner, job, key);
 }
 
-/** Edit setRoomEdge(room, edge, open): leaves an edge of a room open on purpose, or has Drydock hold people there again. `edge` is a key of roomEdges, such as 'p1.3'. */
+/** Edit setRoomEdge(room, edge, open): leaves an edge of a room open on purpose, or has Drydock hold people there again. `edge` is a key of roomEdges, such as 'p1.3', or 'all'. */
 export function setRoomEdge(room: RoomRef, edge: string, open: boolean): Edit {
   return edit('setRoomEdge', room, edge, open);
 }
@@ -65,8 +66,8 @@ export function fitRoomToWalked(room: RoomRef): Edit {
   return edit('fitRoomToWalked', room);
 }
 
-/** Edit setPlayers(players): the eye heights the ship is made for, `eyeFt` and of the largest `largestEyeFt`, 0.5 to 7.5 ft; {}: the game's default human. Rooms that are there stay as they are. */
-export function setPlayers(players: Partial<Players>): Edit {
+/** Edit setPlayers(players): the eye heights the ship is made for, `eyeFt` and of the largest `largestEyeFt`, 0.5 to 7.5 ft, and how high the middle of the largest is over the floor, `largestMiddleFt`, from a character file; {}: the game's default human. Rooms that are there stay as they are, but for platforms that a jump leaves. */
+export function setPlayers(players: PlayerSizes): Edit {
   return edit('setPlayers', players);
 }
 /** Edit refitWalked(room): makes a room's walked space again from its record, in place of one changed by hand. */
@@ -206,6 +207,11 @@ export function addEntrance(spec: EntranceSpec, down: WayDown): Edit {
 
 // ------------------------------------------------------------------ edits: people
 
+/** Edit setFiringPoint(station, to): where a fire control station or console fires from: 'station', its own middle, or { at, part? }, a place in the ship that stays there when the station moves and goes with `part` when that moves. */
+export function setFiringPoint(station: number, to: FireFrom): Edit {
+  return edit('setFiringPoint', station, to);
+}
+
 /** Edit addUse(room, spec): adds what a room is for: a station, screen, seat, berth, post, parking spot, launcher or runway. */
 export function addUse(room: RoomRef, spec: UseSpec): Edit {
   return edit('addUse', room, spec);
@@ -339,6 +345,26 @@ export function roomEdges(d: Design, c: Companion, room: RoomRef): readonly Room
   return ask('roomEdges', [d, c, room]);
 }
 
+/** roomSpace(design, companion, room): how the space of a room from a hull part was worked out, and how far from the hull people stop; null for any other room. */
+export function roomSpace(d: Design, c: Companion, room: RoomRef): RoomSpaceAs | null {
+  return ask('roomSpace', [d, c, room]);
+}
+
+/** platformHeight(design, companion, room): how high a platform's gravity goes, and whether it can be chosen there (setRoom's gravityHeight). */
+export function platformHeight(d: Design, c: Companion, room: RoomRef): PlatformHeight {
+  return ask('platformHeight', [d, c, room]);
+}
+
+/** wholeFloor(design, companion, room, at): the outline of a floor from wall to wall of a room at the height of `at`, a closed ring in the ship; null where the room has none there. */
+export function wholeFloor(d: Design, c: Companion, room: RoomRef, at: Vec3): readonly Vec3[] | null {
+  return ask('wholeFloor', [d, c, room, at]);
+}
+
+/** firingPoint(design, companion, station): where a fire control station or console fires from. Refused for any other part. */
+export function firingPoint(d: Design, c: Companion, station: number): FiringPoint {
+  return ask('firingPoint', [d, c, station]);
+}
+
 /** voidTroubles(design, companion, part, faces): what would be wrong with hidden part `part` if it had these faces, as a drag has them, each with the faces to mark. */
 export function voidTroubles(d: Design, c: Companion, part: number, faces: readonly Face[]): readonly VoidTrouble[] {
   return ask('voidTroubles', [d, c, part, faces]);
@@ -349,9 +375,9 @@ export function roomContents(d: Design, c: Companion, room: RoomRef): readonly R
   return ask('roomContents', [d, c, room]);
 }
 
-/** paintLost(design, companion, room, surfaces): the painted surfaces a room would lose with these set to 'none', by name. Surfaces changed by hand stay. Empty when nothing would be lost. */
-export function paintLost(d: Design, c: Companion, room: RoomRef, surfaces: RoomSurfaces): readonly string[] {
-  return ask('paintLost', [d, c, room, surfaces]);
+/** paintLost(design, companion, room, surfaces, innerWalls): the painted surfaces a room would lose with these set to 'none', by name, and with innerWalls false the paint on walls copied from its hull part. Surfaces changed by hand stay. Empty when nothing would be lost. */
+export function paintLost(d: Design, c: Companion, room: RoomRef, surfaces: RoomSurfaces, innerWalls = true): readonly string[] {
+  return ask('paintLost', [d, c, room, surfaces, innerWalls]);
 }
 
 /** roomPlaced(design, companion, room): how a room sits in the ship: corners outside the hull, its least height, rooms it overlaps, and its edges. */

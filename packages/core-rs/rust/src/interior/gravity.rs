@@ -16,6 +16,7 @@ use super::light::{cut_to_areas, cut_to_lights};
 use super::runs::{run_borders, run_part, run_up, run_up_turn};
 use super::shape::{long, walked_from, Shell};
 use super::solid::Solid;
+use super::split::bodies;
 use crate::build::hull::slice::Plane;
 use crate::checks::geometry_checks::operator_loc;
 use crate::companion::rooms::turn_deg_of;
@@ -33,6 +34,7 @@ use crate::js::jsnum::js_round;
 use crate::model::index::Box3;
 use crate::model::mat4::{apply_point, invert_affine, Mat4};
 use crate::vec3::{add, add_scaled, box_of, clamp, cross, dot, length, scale, sub, unit_recip_or_zero, Bounds, Vec3};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Patches that run to a center are cut off this far over the floor, above any jump.
@@ -387,8 +389,8 @@ pub fn cut_to_patches(shells: &[Shell], patches: &[Patch]) -> Result<Vec<(Patch,
             Some(m) => vec![(**m).clone()],
             None => cutter.cut(&p.sides)?,
         };
-        // One closed shell a part.
-        let parts: Vec<Solid> = some.iter().flat_map(Solid::separate).filter(|s| s.volume() > 0.01).collect();
+        // One closed space a part, with the hollows in it: what stands free in the room.
+        let parts: Vec<Solid> = some.iter().flat_map(bodies).collect();
         for (i, s) in parts.iter().enumerate() {
             let key = if i == 0 { p.key.clone() } else { format!("{}.{}", p.key, i + 1) };
             out.push((p.clone(), Shell { key, faces: s.mesh("the walkable space")? }));
@@ -439,6 +441,8 @@ pub fn walked_parts(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, shells: &[S
     let together = if one && !turned { vec![] } else { places_together(d, c, key)? };
     let fitted = match (walked_from(r), &r.gravity[..]) {
         (Some((Space::Fit { of, options, .. }, _)), [g]) if g.on && !matches!(g.down, GravityDown::Flat { .. } | GravityDown::Floor) => Some((of, options, g)),
+        // Under a down that turns people stand on the hull itself, as in a model of the user's.
+        (Some((Space::Filled { of, .. }, _)), [g]) if !super::make::down_is_straight(r) => Some((of, &super::fit::FIT_DEFAULTS, g)),
         _ => None,
     };
     let round_body = match (walked_from(r), &r.gravity[..]) {
@@ -803,7 +807,8 @@ pub fn gravity_notes(before: &Arc<Design>, after: &Arc<Design>, c: &Arc<Companio
     let now = walked_count(after, c, key);
     // Only the record after is at hand, so what the room had before is told by its groups.
     let groups: Vec<String> = r.light.iter().map(|l| l.group.to_string()).collect();
-    let was = before.parts.iter().filter(|p| p.ty == ROOM_VOID && groups.contains(&crate::build::rooms::group_text(p))).count();
+    let others: HashSet<PartId> = c.rooms.iter().flat_map(|e| e.rooms.iter()).filter(|(k, _)| *k != key).flat_map(|(_, o)| o.parts.iter().filter_map(|p| p.part)).collect();
+    let was = before.parts.iter().filter(|p| p.ty == ROOM_VOID && !others.contains(&p.id) && groups.contains(&crate::build::rooms::group_text(p))).count();
     if now != was && now > 1 {
         out.push(format!("{name} is now {now} walkable parts, before {was}. The game looks through all of a ship's parts for everyone aboard each time they move, so more of them cost more."));
     }

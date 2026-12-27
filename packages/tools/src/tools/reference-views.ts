@@ -47,7 +47,7 @@ export async function besideShip(s: Session, plane: ReferencePlane, size: number
   const ship = asked(() => renderWithDescription(design, { view: camera, size, look: 'form', labels: false, state: { doors: 'stored', gear: 'stored', canUnlockDoors: true } }));
   const png = asked(() => questions.sideBySide([{ png: squared(laid.png, size), title: plane.id }, { png: ship.png, title: 'ship' }]));
   const pixels = Number((size / camera.orthoHeight!).toFixed(2));
-  const text = `${planeLine(plane)}\nLeft the reference, right the ship from the same side in the Form look; 1 ft is ${pixels} pixels in both, and both are centered on the reference's center.`;
+  const text = `${planeLine(s, plane)}\nLeft the reference, right the ship from the same side in the Form look; 1 ft is ${pixels} pixels in both, and both are centered on the reference's center.`;
   return { text, images: [{ png: new Uint8Array(png), description: text }] };
 }
 

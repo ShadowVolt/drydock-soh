@@ -42,7 +42,7 @@ export function unlinkRooms(rooms: readonly RoomRef[]): Edit {
 }
 
 const HELD: readonly Held[] = ['wall', 'floor', 'ceiling', 'end', 'edge', 'break', 'post', 'rim', 'sill', 'middle', 'stretch'];
-const AS: readonly As[] = ['bay', 'hallway', 'room', 'ledge', 'platform', 'wall', 'slope', 'stairs', 'tiers', 'balcony', 'height', 'opening', 'move', 'longer', 'bend', 'twist', 'closed'];
+const AS: readonly As[] = ['bay', 'hallway', 'room', 'ledge', 'raised', 'platform', 'wall', 'slope', 'stairs', 'tiers', 'balcony', 'height', 'opening', 'move', 'longer', 'bend', 'twist', 'closed'];
 
 const object = (properties: Readonly<Record<string, S>>, description: string, optional: readonly string[] = []): S => ({
   type: 'object', properties, required: Object.keys(properties).filter((k) => !optional.includes(k)), additionalProperties: false, description,
@@ -81,8 +81,9 @@ export const HAND_DOCS: Readonly<Record<HandOp, EditDoc>> = {
           bendDeg: numbers(2, "a bend of a hallway's leg: to the side and up, degrees"),
           as: { enum: AS, description: 'what it is to be; left out, what the pull means by itself' },
           twin: flag('on both sides of the ship, as twins'),
+          walkedToo: flag('where a platform comes of it: make a walkable space of the room that was made outside Drydock again, with the platform cut out of it: ask the user first'),
         },
-        'the pull', ['by', 'turnDeg', 'bendDeg', 'as', 'twin'],
+        'the pull', ['by', 'turnDeg', 'bendDeg', 'as', 'twin', 'walkedToo'],
       ),
     },
   },

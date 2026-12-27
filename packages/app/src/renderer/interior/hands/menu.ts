@@ -16,7 +16,8 @@ import { commitRooms, inTurn } from '../room-edits';
 import type { ToolId } from '../state';
 import type { InteriorTool } from '../tools';
 import { roomOfGrab } from './held';
-import { recordOf, refsOf, roomAround, upsideDown } from './rooms-place';
+import { refsOf, roomAround, upsideDown } from './rooms-place';
+import { hullHas } from './rooms-session';
 import { again } from './under';
 
 type PullWord = keyof typeof TEXT.interior.hands.menu.pull;
@@ -56,6 +57,7 @@ export const PULLS: Readonly<Partial<Record<api.Held, readonly PullEntry[]>>> = 
     { as: 'bay', word: 'bay', asks: 'length', to: (g, ft) => ({ by: along(g.out, ft), as: 'bay' }), first: (g) => wide(g) / 2 },
     { as: 'hallway', word: 'hallway', asks: 'length', to: (g, ft) => ({ by: along(g.out, ft), as: 'hallway' }), first: (g) => wide(g) * 2 },
     { as: 'ledge', word: 'ledge', asks: 'length', to: (g, ft) => ({ by: along(g.out, -ft), as: 'ledge' }) },
+    { as: 'platform', word: 'platform', asks: 'length', to: (g, ft) => ({ by: along(g.out, -ft), as: 'platform' }) },
     { as: 'wall', word: 'wall', asks: 'length', whole: true, to: (g, ft) => ({ by: along(g.out, ft), as: 'wall' }) },
   ],
   floor: [
@@ -155,7 +157,7 @@ export function roomMoreEntries(d: InteriorDeps): readonly AddedEntry[] {
   };
   const [room, more] = state.rooms;
   const over = upsideDown(d, state.rooms);
-  const ofHull = state.rooms.some((r) => recordOf(d, r)?.seen.kind === 'hull');
+  const ofHull = state.rooms.some((r) => hullHas(d, r));
   const outer = room !== undefined && more === undefined ? roomAround(d, room) : null;
   return [
     ...act('object.duplicate', t.duplicate),

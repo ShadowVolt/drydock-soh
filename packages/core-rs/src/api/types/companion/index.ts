@@ -49,7 +49,7 @@ export interface ReferencePlane {
     readonly id: string;
     readonly file: string;
     /**
-     * The axis view it was put on ('front', 'back', 'left', 'right', 'top'), or null for a plane placed any other way. A
+     * The axis view it was put on ('front', 'back', 'left', 'right', 'top', 'bottom'), or null for a plane placed any other way. A
      * plane that names a view has that view's frame as its u and v (referenceFrame, within 1e-6); one turned off it is null.
      */
     readonly view: FitView | null;
@@ -249,6 +249,8 @@ export interface Companion {
     readonly ignored?: readonly IgnoreMark[];
     /** By part id: pure right-handed orthonormal local orientation matrix (zero translation). Left out when empty. */
     readonly frames?: Readonly<Record<string, readonly number[]>>;
+    /** By the id of a fire control station or console whose firing point was picked on a part: that part, or null for one deleted since. Ask firingPoint, not this. Left out when empty. */
+    readonly firingPoints?: Readonly<Record<string, number | null>>;
     /** Top-level keys this version doesn't know, kept on write. */
     readonly other: Readonly<Record<string, unknown>>;
     /** Left out when there is nothing: entries the file had that this version couldn't use, kept so a write loses nothing. */

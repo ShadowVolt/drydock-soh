@@ -1863,7 +1863,7 @@ describe('handlers', () => {
     const h = createHandlers(deps);
     addOne(h, 1);
     const png = pngOf('side');
-    expect(await h.storeReference(asTab(1), 'side.png', png)).toEqual({ ok: true, file: 'references/side.png' });
+    expect(await h.storeReference(asTab(1), 'side.png', png)).toEqual({ ok: true, file: 'references/side.png', at: join(project, 'references', 'side.png') });
     expect(existsSync(join(project, 'references', 'side.png'))).toBe(true);
     const other = join(base, 'other');
     mkdirSync(other);
@@ -1881,7 +1881,7 @@ describe('handlers', () => {
     h.cleared(asTab(1));
     picks.push(project);
     await h.openFolderDialog(asTab(1));
-    expect(await h.storeReference(asTab(1), 'top.png', pngOf('top'))).toEqual({ ok: true, file: 'references/top.png' });
+    expect(await h.storeReference(asTab(1), 'top.png', pngOf('top'))).toEqual({ ok: true, file: 'references/top.png', at: join(project, 'references', 'top.png') });
     expect(existsSync(join(project, 'references', 'top.png'))).toBe(true);
     picks.push(other);
     await h.openFolderDialog(asTab(1));
@@ -1891,7 +1891,7 @@ describe('handlers', () => {
   it("a save lets go of an unsaved design's picture folder: after Open Folder, the new project is the one named", async () => {
     const h = createHandlers(deps);
     addOne(h, 1);
-    expect(await h.storeReference(asTab(1), 'side.png', pngOf('side'))).toEqual({ ok: true, file: 'references/side.png' });
+    expect(await h.storeReference(asTab(1), 'side.png', pngOf('side'))).toEqual({ ok: true, file: 'references/side.png', at: join(project, 'references', 'side.png') });
     // kept: the pictures stay in the folder they went to
     expect(h.pictureStateOf(asTab(1))).toEqual({ designPath: null, projectRoot: project });
     const saved = join(project, 'Saved.SoH');

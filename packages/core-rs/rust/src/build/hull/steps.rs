@@ -9,32 +9,46 @@
 //!   would be missing: `{ op: 'withSymmetry', args: [[{ point, normal }], [step]] }`, its plane facing the half that is kept.
 //! - **A cut goes along with the skin** nearest to its cutter's middle, a plate with the skin under it. **A slice keeps its plane in the ship,** and so does a cut that
 //!   leaves only what is inside its cutter ('intersect').
-//! - **One that fails or changes nothing** is left out and named in the note. A body's cut stays in its list instead, and comes back when it fits again.
+//! - **A slice or a plate that fails or changes nothing** is left out and named in the note. **A cut stays in the list** instead, and is made again as soon as it fits: until
+//!   then the note names it, and the step says so itself (`NOT_MADE`). It keeps the walls it had, with all they wore (`WALLS`), as there is nothing to read that from while it
+//!   isn't made; what has no wall to go back to is told.
+//! - **What its walls wear** is what the walls before wore at the same place (`repainted`): paint, texture, light and what the corners carry. A wall that wasn't seen before
+//!   takes the look of the one nearest to it.
+//! - **Its light:** a cutter is kept without its own, so where the walls of a cut were lit smooth, it cuts again with a cutter that is. One with a net has the light of its
+//!   net, whose lines say themselves which of them are hard.
+//! - **A form's print** (companion/drawings.rs `FormPrint`) is taken anew with each step that is done to it as it was drawn (`remember`).
 //! - **A body's steps** (build/body) are the same but for two things: each has an id, and a cut made with a part that has a net keeps that net in place of its faces
 //!   (build/body/cutters.rs), whose walls are painted there.
 
 use super::bodies::{body_mesh, SkinWays};
-use crate::build::body::make::body_here;
+use crate::build::body::cutters::without;
+use crate::build::body::make::{body_here, form_print};
 use crate::build::body::skin::skin as body_skin;
 use super::edits::{CutOptionsMode, CutterSpec};
+use super::forms::{form_state, FormState};
 use super::frames::{point_text, Frame};
-use super::kernel::closest_on_tri;
+use super::kernel::{bary_corner, closest_on_tri, corner_of, Corner};
+use super::lying::Diagonals;
 use super::loft::{section_loft, LoftCommon, LoftForm, LoftFrame, SectionLoftSpec};
+use super::overlay_follow::{tris_in, HostTri};
 use super::plate_patch::PlateSpec;
 use super::profiles::profile_of;
-use super::rings::form_mesh;
+use super::rings::{build_like, form_mesh, weights};
 use super::slice::{Plane, SliceOptions};
-use crate::build::room_owned::{laid_of, put_with_looks, Laid};
 use crate::companion::body::{BodyDrawing, BodyStep, Print};
-use crate::companion::drawings::{drawing_of, with_drawing, Drawing, FormDrawing, FormStep};
+use crate::companion::drawings::{drawing_of, with_drawing, Drawing, DrawingOf, FormDrawing, FormPrint, FormStep};
+use crate::companion::types::Extra;
 use crate::companion::Companion;
 use crate::format::design::Design;
 use crate::format::errors::SohError;
+use crate::format::geometry::{decode_face_attr, encode_face_attr, FaceAttr};
+use crate::format::header::masked_tex_index;
 use crate::format::parts::PartId;
-use crate::format::view::{nums, object, text};
-use crate::geometry::normals::{smooth_normals, SmoothNormalsOpts};
+use crate::format::view::{faces as faces_value, nums, object, text};
+use crate::geometry::normals::{smooth_normals, SmoothNormalsOpts, SMOOTH_CREASE_DEG};
 use crate::geometry::rasterise::part_faces as own_mesh;
-use crate::js::jsmath::acos;
+use crate::interior::cuts::whole_of;
+use crate::js::jsmath::{acos, cos};
 use crate::js::json::Map;
 use crate::js::jsnum::to_fixed;
 use crate::mesh::{Mesh, MeshBuilder};
@@ -45,9 +59,10 @@ use crate::model::hull_motion::HullMotion;
 use crate::model::mat4::{apply_direction, apply_point, determinant3, identity, invert_affine, multiply, Mat4};
 use crate::model::op_table::Side;
 use crate::model::transform::transform_faces;
-use crate::vec3::{add, area_twice, box_of, cross, distance2_to_segment, dot, length, scale, sub, unit_div_hypot, Vec2, Vec3};
+use crate::vec3::{add, area_twice, box_of, cross, distance, distance2_to_segment, dot, length, scale, sub, unit_div_hypot, Vec2, Vec3};
 use crate::wire::Value;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 pub(crate) const CUT: &str = "cutPart";
@@ -61,6 +76,14 @@ const LINKED: &str = "withLinked";
 const SAME_PLACE_FT: f64 = 0.01;
 /// This near to a form's old sides a corner of a new section lies on them.
 const ON_SIDE_FT: f64 = 1e-4;
+/// Two walls whose normals are nearer to each other than this, about half a degree, are one flat wall: their light says nothing.
+const FLAT: f64 = 0.01;
+
+/// Under this key a cut that isn't made now, as it doesn't fit, has how its walls were lit when it last was: 'smooth' or 'flat'.
+const NOT_MADE: &str = "notMade";
+/// Under this key it has those walls, in the steps' own frame: `{ attrs: [[byte, ...], ...], corners: [[x, y, z, u, v, normal x, y, z, trailer byte, ...], ...], tris: [attr,
+/// corner, corner, corner, attr, ...] }`, each corner once, and without a trailer that is a single 0.
+const WALLS: &str = "walls";
 
 // ------------------------------------------------------------------ edits as data
 
@@ -230,13 +253,34 @@ pub fn remember(c: Arc<Companion>, before: &State, d: &Arc<Design>, given: &Arc<
                 Drawing::Body(b)
             }
             Drawing::Form(f) => {
-                let mut f = f.clone();
+                let print = if only_steps(given) { print_after(before, d, &c, &of, x.form)? } else { f.print };
+                let mut f = FormDrawing { print, ..f.clone() };
                 f.steps.push(FormStep { op: op.to_owned(), args, extra: None });
                 Drawing::Form(f)
             }
         };
         with_drawing(&c, of.part, Some(next))
     })
+}
+
+/// Whether an edit does steps alone. A wrapper may hold another edit beside one, which shapes the form by hand.
+fn only_steps(e: &Value) -> bool {
+    let (op, args) = parted(e);
+    if matches!(op, MIRRORED | LINKED) { list(args.get(1)).iter().all(only_steps) } else { is_step(op, args) }
+}
+
+/// The print of form `part`, drawn as `of`, after a step that took `before` to `d`. Where it was shaped by hand before that it keeps the one it had, or gets that of its bare
+/// sections: the faces have neither, so that somebody is told that this is lost with the next change. None where only making a form without a print again could tell: that
+/// takes seconds on a large hull, and its next change gives it one.
+fn print_after(before: &State, d: &Arc<Design>, c: &Arc<Companion>, of: &DrawingOf, part: PartId) -> Result<FormPrint, SohError> {
+    let Some(f) = of.form().filter(|f| f.print != FormPrint::None || f.steps.is_empty()) else { return Ok(FormPrint::None) };
+    if form_state(before.design(), before.companion(), part)? != Some(FormState::Drawn) {
+        let bare = if f.print == FormPrint::None { form_mesh(&f).ok() } else { None };
+        return Ok(bare.map_or(f.print, |b| form_print(&f, &b.faces)));
+    }
+    // One that can't be closed keeps what it had, which is no reason to refuse the step.
+    let whole = whole_of(&State::new(d.clone(), c.clone()), part).ok().flatten();
+    Ok(whole.map_or(f.print, |m| form_print(&f, &m)))
 }
 
 /// The net of the part that a cut was made with, as it is in the ship. None for a cutter without one, for one that was cut itself, which is kept as faces, and for a
@@ -372,7 +416,7 @@ fn unites(op: &str, args: &[Value]) -> bool {
 /// A solid in the paint of those faces of `was` that lie on it.
 pub(crate) fn in_paint_of(solid: &Arc<Mesh>, was: &Arc<Mesh>) -> Result<Arc<Mesh>, SohError> {
     let own = solid.shape.pos.view().tris().map(|t| t.map(|p| *p)).collect();
-    repainted(solid, &Made { by: MadeBy::Cutter(own), way: identity() }, was)
+    repainted(solid, &Made { by: MadeBy::Cutter(own), way: identity() }, was, false)
 }
 
 /// The step cut with `solid` instead, which is in the ship. None for a step that isn't a cut.
@@ -403,7 +447,7 @@ pub(super) fn cut_already(c: &Companion, part: PartId, cutter: &Mesh) -> Option<
         Drawing::Form(f) => f.steps.iter().enumerate().rev().find_map(|(i, s)| {
             let (op, args) = unwrapped_op(&s.op, &s.args);
             let solid = cutter_in_ship(s, &f.frame).ok()??;
-            (takes(op, args) && holds(&solid)).then_some(i as u32 + 1)
+            (not_made(&s.extra).is_none() && takes(op, args) && holds(&solid)).then_some(i as u32 + 1)
         }),
         Drawing::Body(b) => b.steps.iter().rev().find_map(|s| {
             let op = unwrapped(s).0;
@@ -556,12 +600,14 @@ pub struct Played {
     pub state: State,
     /// How they moved other parts than the form, of which there are none today. A cut moves no point of the form itself.
     pub motions: Vec<HullMotion>,
-    /// Those that still fit, where they are now, for the drawing.
+    /// Those the form keeps, where they are now, for the drawing: all but a slice or a plate that no longer fits.
     pub steps: Vec<FormStep>,
-    /// Those left out, a sentence each for the user.
+    /// Those that weren't done, a sentence each for the user.
     pub notes: Vec<String>,
-    /// The same for a change that is refused for them, and so leaves nothing out.
-    pub refused: Vec<String>,
+    /// Of cuts that are made again after they weren't for a while: what paint had no wall to go back to, a sentence each for the user.
+    pub unpainted: Vec<String>,
+    /// The same for a change that is refused for them, each with its step's place in the list that was given.
+    pub refused: Vec<(usize, String)>,
     /// What the cuts made again did (cut_told.rs), a sentence at most for each, with its step's place in the list that was given.
     pub told: Vec<(usize, String)>,
 }
@@ -577,7 +623,9 @@ pub struct PlayedOn {
     pub ways: Vec<Mat4>,
     pub notes: Vec<String>,
     /// As in `Played`.
-    pub refused: Vec<String>,
+    pub unpainted: Vec<String>,
+    /// As in `Played`.
+    pub refused: Vec<(usize, String)>,
     /// As in `Played`.
     pub told: Vec<(usize, String)>,
 }
@@ -596,12 +644,18 @@ pub struct Owner<'a> {
 /// A step, out of its wrapper and where it goes now.
 struct Playing<'a> {
     step: &'a BodyStep,
+    /// Its place in the list.
+    place: usize,
     op: &'a str,
     /// In the ship.
     args: Vec<Value>,
     /// From where it was to where it is.
     way: Mat4,
     mirror: Option<Mirror>,
+    /// Of a cut that wasn't made before the change, the walls it had when it last was, where they were before the change.
+    walls: Option<Arc<Mesh>>,
+    /// The faces of a cutter with a net in its own light, in the ship where the step goes.
+    net: Option<Arc<Mesh>>,
 }
 
 /// The plane of a form's own symmetry in the ship, before the change and after it.
@@ -614,16 +668,35 @@ struct Mirror {
 /// the user painted, and the holes of doors and windows closed, as they are in `now`; `ways`: where each drawn place went, as `HullMotion::Moved`
 /// tells it, none with `from` the same as `to`. forms.rs calls it.
 pub fn play_again(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], from: &FormDrawing, to: &FormDrawing) -> Result<Played, SohError> {
+    let (form, faces) = (from.clone(), was.clone());
+    // Its bent sides parted as they are in the ship.
+    let bare = move || build_like(&form, &faces).map_or_else(|_| vec![], |b| tris_in(&b.mesh.faces));
+    play_form(now, part, was, ways, from, to, Seams::Under(Rc::new(bare)))
+}
+
+/// The steps of form `f` played on it with every seam as an earlier version made it: a point on each diagonal of a bent side.
+pub(super) fn play_as_before(now: State, part: PartId, was: &Arc<Mesh>, f: &FormDrawing) -> Result<Played, SohError> {
+    play_form(now, part, was, &[], f, f, Seams::AsBefore)
+}
+
+/// What the cuts do that have a choice where the skin goes beside their seams (lying.rs).
+enum Seams {
+    /// It stays under what lay on it. With it the part's faces before any step, where they were.
+    Under(Rc<dyn Fn() -> Vec<HostTri>>),
+    AsBefore,
+}
+
+fn play_form(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], from: &FormDrawing, to: &FormDrawing, seams: Seams) -> Result<Played, SohError> {
     if to.steps.is_empty() {
-        return Ok(Played { state: now, motions: vec![], steps: vec![], notes: vec![], refused: vec![], told: vec![] });
+        return Ok(Played { state: now, motions: vec![], steps: vec![], notes: vec![], unpainted: vec![], refused: vec![], told: vec![] });
     }
     let steps: Vec<BodyStep> = to.steps.iter().map(|s| BodyStep { id: 0, op: s.op.clone(), args: s.args.clone(), cutter: None, extra: s.extra.clone() }).collect();
     let none = MeshBuilder::new(0, 0).finish(None);
     let (a, b) = if ways.is_empty() { (none.clone(), none) } else { (form_mesh(&held_at(from, to))?.faces, form_mesh(to)?.faces) };
     let owners = [Owner { frame: &from.frame, half: from.half, skin: &a }, Owner { frame: &to.frame, half: to.half, skin: &b }];
-    let p = play_on(now, part, was, ways, &steps, owners, false)?;
+    let p = play(now, part, was, ways, &steps, owners, seams)?;
     let steps = p.steps.into_iter().map(|s| FormStep { op: s.op, args: s.args, extra: s.extra }).collect();
-    Ok(Played { state: p.state, motions: vec![], steps, notes: p.notes, refused: p.refused, told: p.told })
+    Ok(Played { state: p.state, motions: vec![], steps, notes: p.notes, unpainted: p.unpainted, refused: p.refused, told: p.told })
 }
 
 /// The form `from` with those sections of `to` that it hasn't, where all their corners lie on its own sides: the skin is the same, and stays where it is there. An
@@ -651,9 +724,14 @@ fn held_at(from: &FormDrawing, to: &FormDrawing) -> FormDrawing {
     out
 }
 
-/// The same for the steps of anything that has some. `cuts_stay`: a cut that doesn't fit now stays in the list, as a body's does.
-pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], steps: &[BodyStep], [from, to]: [Owner<'_>; 2], cuts_stay: bool) -> Result<PlayedOn, SohError> {
-    let mut out = PlayedOn { state: now, steps: vec![], fits: vec![], ways: vec![], notes: vec![], refused: vec![], told: vec![] };
+/// The same for the steps of anything that has some.
+pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], steps: &[BodyStep], owners: [Owner<'_>; 2]) -> Result<PlayedOn, SohError> {
+    let bare = if steps.is_empty() { vec![] } else { tris_in(owners[0].skin) };
+    play(now, part, was, ways, steps, owners, Seams::Under(Rc::new(move || bare.clone())))
+}
+
+fn play(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], steps: &[BodyStep], [from, to]: [Owner<'_>; 2], seams: Seams) -> Result<PlayedOn, SohError> {
+    let mut out = PlayedOn { state: now, steps: vec![], fits: vec![], ways: vec![], notes: vec![], unpainted: vec![], refused: vec![], told: vec![] };
     if steps.is_empty() {
         return Ok(out);
     }
@@ -662,23 +740,23 @@ pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], st
     if let Some(x) = drawing_of(&companion, part) {
         out.state = out.state.with(out.state.design().clone(), with_drawing(&companion, x.part, None)?);
     }
-    let skin = if ways.is_empty() { None } else { Some(SkinWays::between(from.skin, to.skin, ways)) };
+    let skin = if ways.is_empty() { None } else { Some(Rc::new(SkinWays::between(from.skin, to.skin, ways))) };
+    let diagonals = match seams {
+        Seams::Under(bare) => Diagonals::under_carried(out.state.design(), &companion, part, was, bare, skin.clone()),
+        Seams::AsBefore => Diagonals::Stay,
+    };
     let back = invert_affine(to.frame)?;
     let mut playing = vec![];
-    for step in steps {
-        match placed(step, from, to, skin.as_ref())? {
+    for (place, step) in steps.iter().enumerate() {
+        match placed(place, step, from, to, skin.as_deref())? {
             Some(p) => playing.push(p),
+            // The hull it was on is gone: it is tried where it was.
+            None if unwrapped(step).0 == CUT => playing.extend(placed(place, step, from, to, None)?),
             None => {
-                let args = whole_args(step)?;
                 let op = unwrapped(step).0;
-                if cuts_stay && op == CUT {
-                    // It is tried where it was.
-                    playing.extend(placed(step, from, to, None)?);
-                    continue;
-                }
-                let step = said(op, &moved(op, &args, from.frame)?)?;
+                let step = said(op, &moved(op, &whole_args(step)?, from.frame)?)?;
                 out.notes.push(format!("{step} was left out, as the hull it was on is gone."));
-                out.refused.push(format!("{step} no longer fits: the hull it was on is gone."));
+                out.refused.push((place, format!("{step} no longer fits: the hull it was on is gone.")));
             }
         }
     }
@@ -688,10 +766,10 @@ pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], st
         let alike = |p: &&Playing<'_>| p.op == PLATES && p.mirror.is_none();
         let row = left.iter().take_while(alike).count();
         if row > 1 {
-            if let Ok((state, _)) = played(&out.state, part, was, &left[..row]) {
-                out.state = state;
+            if let Ok(done) = played(&out.state, part, was, &left[..row], &diagonals) {
+                out.state = done.state;
                 for p in &left[..row] {
-                    out.keep(p, true, from, to, &back)?;
+                    out.keep(p, None, from, to, &back)?;
                 }
                 left = &left[row..];
                 continue;
@@ -699,23 +777,23 @@ pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], st
         }
         // One of them doesn't fit: each for itself.
         for p in &left[..row.max(1)] {
-            match played(&out.state, part, was, std::slice::from_ref(p)) {
-                Ok((state, told)) => {
-                    out.state = state;
-                    if let Some(k) = steps.iter().position(|s| std::ptr::eq(s, p.step)) {
-                        let number = if p.step.id == 0 { k + 1 } else { p.step.id as usize };
-                        out.told.extend(told.or(p.went_with_skin(number)?).map(|t| (k, t)));
-                    }
-                    out.keep(p, true, from, to, &back)?;
-                }
-                Err(e) if cuts_stay && p.op == CUT => {
-                    out.keep(p, false, from, to, &back)?;
-                    out.notes.push(format!("{} doesn't fit there now and wasn't made: {}. It stays in the list, and is made again as soon as it fits.", said(p.op, &p.args)?, reason(&e.message)));
+            match played(&out.state, part, was, std::slice::from_ref(p), &diagonals) {
+                Ok(done) => {
+                    out.state = done.state;
+                    out.unpainted.extend(done.unpainted);
+                    let number = if p.step.id == 0 { p.place + 1 } else { p.step.id as usize };
+                    out.told.extend(done.told.or(p.went_with_skin(number)?).map(|t| (p.place, t)));
+                    out.keep(p, None, from, to, &back)?;
                 }
                 Err(e) => {
                     let (step, why) = (said(p.op, &p.args)?, reason(&e.message));
-                    out.notes.push(format!("{step} was left out, as it no longer fits: {why}."));
-                    out.refused.push(format!("{step} no longer fits: {why}."));
+                    out.refused.push((p.place, format!("{step} no longer fits: {why}.")));
+                    if p.op == CUT {
+                        out.keep(p, Some((p.lit_smooth(was)?, p.walls_in(was)?)), from, to, &back)?;
+                        out.notes.push(format!("{step} doesn't fit there now and wasn't made: {why}. It stays in the list, and is made again as soon as it fits."));
+                    } else {
+                        out.notes.push(format!("{step} was left out, as it no longer fits: {why}."));
+                    }
                 }
             }
         }
@@ -726,12 +804,126 @@ pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], st
 }
 
 impl PlayedOn {
-    fn keep(&mut self, p: &Playing<'_>, fits: bool, from: Owner<'_>, to: Owner<'_>, back: &Mat4) -> Result<(), SohError> {
-        self.steps.push(p.kept(from, to, back)?);
+    /// `waits`: for a cut that wasn't made, whether its walls were lit smooth, and those walls where it is now; None for a step that was.
+    fn keep(&mut self, p: &Playing<'_>, waits: Option<(bool, Arc<Mesh>)>, from: Owner<'_>, to: Owner<'_>, back: &Mat4) -> Result<(), SohError> {
+        let mut step = p.kept(from, to, back)?;
+        let fits = waits.is_none();
+        // A cutter with a net keeps the looks of its walls by its areas (build/body/cutters.rs `kept_looks`).
+        if step.cutter.is_none() && (!fits || not_made(&step.extra).is_some()) {
+            step.extra = no_wait(&step.extra);
+            if let Some((smooth, walls)) = waits {
+                let mut m = step.extra.as_ref().map_or_else(Map::new, |m| (**m).clone());
+                m.insert(NOT_MADE.to_owned(), text(if smooth { "smooth" } else { "flat" }));
+                if walls.faces() > 0 {
+                    m.insert(WALLS.to_owned(), walls_value(&*transform_faces(&walls, back)?));
+                }
+                step.extra = Some(Arc::new(m));
+            }
+        }
+        self.steps.push(step);
         self.fits.push(fits);
         self.ways.push(p.way);
         Ok(())
     }
+}
+
+/// Of a cut that isn't made now, by what its step has beside its op: whether its walls were lit smooth when it last was. None for a step that is made.
+pub(crate) fn not_made(extra: &Extra) -> Option<bool> {
+    extra.as_ref()?.get(NOT_MADE).map(|v| name_of(Some(v)) == "smooth")
+}
+
+/// What a step has beside its op and args, without all that it kept while it wasn't made.
+fn no_wait(extra: &Extra) -> Extra {
+    without(&without(extra, NOT_MADE), WALLS)
+}
+
+/// The steps `all`, of which `made` tells whether each is made now, by what they have beside their op and args. An older Drydock makes a cut again that waited here and
+/// leaves what the step says of that: its walls are in the ship then, with what was painted on them since, and the wait is over. `in_all`: the same steps in other lists.
+pub(crate) fn waits_over<'a>(all: &[Extra], made: &[bool], in_all: impl Iterator<Item = &'a mut Extra>) {
+    let over: Vec<&Arc<Map>> = all.iter().zip(made).filter(|(x, made)| **made && not_made(x).is_some()).filter_map(|x| x.0.as_ref()).collect();
+    if over.is_empty() {
+        return;
+    }
+    for x in in_all.filter(|x| x.as_ref().is_some_and(|x| over.iter().any(|y| Arc::ptr_eq(x, y)))) {
+        *x = no_wait(x);
+    }
+}
+
+/// The walls that a cut that isn't made now keeps, as a value. There may be thousands of corners, so their numbers are written short: a place to 1e-6 ft, a normal to 1e-7, and
+/// a UV as the file's four bytes have it.
+fn walls_value(m: &Mesh) -> Value {
+    let short = |x: f64, by: f64| Value::Num((x * by).round() / by + 0.0);
+    let uv = |x: f64| Value::Num((x as f32).to_string().parse().unwrap_or(x));
+    let bytes = |b: &[u8]| b.iter().map(|x| Value::Num(f64::from(*x))).collect::<Vec<_>>();
+    let mut number: HashMap<([u64; 8], Vec<u8>), usize> = HashMap::new();
+    let (mut attrs, mut corners, mut tris): (Vec<&[u8]>, Vec<Value>, Vec<Value>) = (vec![], vec![], vec![]);
+    for f in 0..m.faces() {
+        let look = attrs.iter().position(|a| *a == m.attr(f)).unwrap_or_else(|| {
+            attrs.push(m.attr(f));
+            attrs.len() - 1
+        });
+        for t in m.tris(f) {
+            tris.push(Value::Num(look as f64));
+            for c in [0, 1, 2].map(|k| corner_of(m, t * 3 + k)) {
+                let mut key = [0; 8];
+                c.pos.iter().chain(&c.uv).chain(&c.normal).zip(&mut key).for_each(|(x, k)| *k = (x + 0.0).to_bits());
+                let n = *number.entry((key, c.extra.clone())).or_insert_with(|| {
+                    let mut l: Vec<Value> = c.pos.iter().map(|x| short(*x, 1e6)).chain(c.uv.iter().map(|x| uv(*x))).chain(c.normal.iter().map(|x| short(*x, 1e7))).collect();
+                    if c.extra != [0] {
+                        l.extend(bytes(&c.extra));
+                    }
+                    corners.push(Value::List(l));
+                    corners.len() - 1
+                });
+                tris.push(Value::Num(n as f64));
+            }
+        }
+    }
+    let attrs = attrs.iter().map(|a| Value::List(bytes(a))).collect();
+    object([("attrs", Value::List(attrs)), ("corners", Value::List(corners)), ("tris", Value::List(tris))])
+}
+
+/// The walls that a step keeps, each triangle by itself, in the steps' own frame. What isn't as this version writes it is passed over: such a wall comes back as a new
+/// cut's.
+fn walls_of(extra: &Extra) -> Option<Arc<Mesh>> {
+    let v = extra.as_ref()?.get(WALLS)?;
+    let numbers = |v: Option<&Value>| list(v).iter().map(|x| if let Value::Num(x) = x { Some(*x).filter(|x| x.is_finite()) } else { None }).collect::<Option<Vec<f64>>>();
+    let bytes = |l: &[f64]| l.iter().map(|x| (x.fract() == 0.0 && (0.0..256.0).contains(x)).then_some(*x as u8)).collect::<Option<Vec<u8>>>();
+    let attrs: Vec<Option<Vec<u8>>> = list(field(v, "attrs")).iter().map(|a| bytes(&numbers(Some(a))?).filter(|a| decode_face_attr(a).is_ok())).collect();
+    let corner = |v: &Value| -> Option<Corner> {
+        let l = numbers(Some(v))?;
+        let [x, y, z, u, v, i, j, k, extra @ ..] = &l[..] else { return None };
+        let extra = if extra.is_empty() { vec![0] } else { bytes(extra)? };
+        Some(Corner { pos: [*x, *y, *z], uv: [*u, *v], normal: [*i, *j, *k], extra })
+    };
+    let corners: Vec<Option<Corner>> = list(field(v, "corners")).iter().map(corner).collect();
+    let mut out = MeshBuilder::new(0, 0);
+    for t in numbers(field(v, "tris"))?.chunks_exact(4) {
+        let Some(attr) = attrs.get(t[0] as usize).and_then(Option::as_ref) else { continue };
+        let [a, b, c] = [1, 2, 3].map(|k| corners.get(t[k] as usize).and_then(Option::as_ref));
+        let (Some(a), Some(b), Some(c)) = (a, b, c) else { continue };
+        [a, b, c].iter().for_each(|c| out.corner(c.pos, c.normal, c.uv, &c.extra));
+        out.face(1, attr, &[], None);
+    }
+    Some(out.finish(None)).filter(|m| m.faces() > 0)
+}
+
+/// What a step has beside its op and args, the walls it keeps on the slots that their pictures went to; those of a picture that is on no slot of its own any more are left out,
+/// and come back as a new cut's. For build/body/cutters.rs `looks_on_slots`.
+pub(crate) fn walls_on_slots(extra: &Extra, to: impl Fn(u8) -> Option<u8>) -> Extra {
+    let (Some(m), Some(walls)) = (extra, walls_of(extra)) else { return extra.clone() };
+    let mut out = MeshBuilder::new(walls.corners_len() / 3, walls.faces() as usize);
+    for f in 0..walls.faces() {
+        let Ok(a) = decode_face_attr(walls.attr(f)) else { continue };
+        let slot = masked_tex_index(a.tex_index);
+        let Some(there) = to(slot) else { continue };
+        let attr = if there == slot { walls.attr(f).to_vec() } else { encode_face_attr(&FaceAttr { tex_index: Some(there), ..a }) };
+        walls.corners(f).map(|c| corner_of(&walls, c)).for_each(|c| out.corner(c.pos, c.normal, c.uv, &c.extra));
+        out.face(1, &attr, &[], None);
+    }
+    let mut next = (**m).clone();
+    next.insert(WALLS.to_owned(), walls_value(&*out.finish(None)));
+    Some(Arc::new(next))
 }
 
 /// A step's op and args, out of any `withSymmetry` wrapper.
@@ -768,7 +960,7 @@ pub fn mirror_of_step(step: &BodyStep) -> Result<Option<Mat4>, SohError> {
 }
 
 /// A step where it goes with the skin. None where there is no skin any more.
-fn placed<'a>(step: &'a BodyStep, from: Owner<'_>, to: Owner<'_>, skin: Option<&SkinWays>) -> Result<Option<Playing<'a>>, SohError> {
+fn placed<'a>(place: usize, step: &'a BodyStep, from: Owner<'_>, to: Owner<'_>, skin: Option<&SkinWays>) -> Result<Option<Playing<'a>>, SohError> {
     let (op, args) = (unwrapped(step).0, whole_args(step)?);
     let min_args = if op == SHELL { 2 } else { 3 };
     if !matches!(op, CUT | SLICE | PLATES | SHELL) || args.len() < min_args {
@@ -793,7 +985,9 @@ fn placed<'a>(step: &'a BodyStep, from: Owner<'_>, to: Owner<'_>, skin: Option<&
         }
         None => None,
     };
-    Ok(Some(Playing { step, op, args: moved(op, &then, &way)?, way, mirror }))
+    let walls = walls_of(&step.extra).filter(|_| not_made(&step.extra).is_some()).map(|m| transform_faces(&m, from.frame)).transpose()?;
+    let net = step.cutter.as_ref().map(|net| transform_faces(&body_skin(net)?.faces, &multiply(&way, from.frame))).transpose()?;
+    Ok(Some(Playing { step, place, op, args: moved(op, &then, &way)?, way, mirror, walls, net }))
 }
 
 impl Playing<'_> {
@@ -833,17 +1027,101 @@ impl Playing<'_> {
         Ok(BodyStep { args, cutter, ..self.step.clone() })
     }
 
-    /// The edits that do it, on part `id`.
-    fn edits(&self, id: PartId) -> Result<Vec<Value>, SohError> {
+    /// Whether the walls it made in `was` are lit smooth where they bend: along more of their edges than are lit flat. A cutter with a net brings its own light
+    /// (`edits`).
+    fn lit_smooth(&self, was: &Mesh) -> Result<bool, SohError> {
+        if self.op != CUT || self.net.is_some() {
+            return Ok(false);
+        }
+        if let Some(smooth) = not_made(&self.step.extra) {
+            return Ok(smooth);
+        }
+        let key = |p: &Vec3| p.map(|x| (x + 0.0).to_bits());
+        let crease = cos(SMOOTH_CREASE_DEG.to_radians());
+        let (pos, nrm) = (was.shape.pos.view(), was.nrm.view());
+        // By its two ends, a wall's normal and its light at each of them.
+        let mut walls: HashMap<[[u64; 3]; 2], [Vec3; 3]> = HashMap::new();
+        let [mut smooth, mut flat] = [0.0, 0.0];
+        for x in Made::of(self, 0)? {
+            let MadeBy::Cutter(solid) = &x.by else { continue };
+            let Some(b) = box_of(solid.iter().flatten()) else { continue };
+            for (tri, light) in pos.tris().zip(nrm.tris()) {
+                let there = tri.map(|p| apply_point(&x.way, p));
+                let near = there.iter().all(|p| (0..3).all(|k| p[k] >= b.min[k] - SAME_PLACE_FT && p[k] <= b.max[k] + SAME_PLACE_FT));
+                if !near || !x.has(0, &[there]) {
+                    continue;
+                }
+                let n = unit_div_hypot(&cross(&sub(tri[2], tri[0]), &sub(tri[1], tri[0])));
+                for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                    let (i, j) = if key(tri[i]) < key(tri[j]) { (i, j) } else { (j, i) };
+                    let own = [n, *light[i], *light[j]];
+                    let Some(other) = walls.insert([key(tri[i]), key(tri[j])], own) else { continue };
+                    let [bend, a, b] = [0, 1, 2].map(|k| length(&sub(&own[k], &other[k])));
+                    if bend > FLAT && dot(&own[0], &other[0]) > crease {
+                        *if a.max(b) < bend / 2.0 { &mut smooth } else { &mut flat } += distance(tri[i], tri[j]);
+                    }
+                }
+            }
+        }
+        Ok(smooth > flat)
+    }
+
+    /// The walls that a cut has in `was`, or had when it last was made, with all they wear, where the step is now.
+    fn walls_in(&self, was: &Arc<Mesh>) -> Result<Arc<Mesh>, SohError> {
+        let was = self.walls.as_ref().unwrap_or(was);
+        let mut out = MeshBuilder::new(0, 0);
+        // A cutter with a net dresses its walls itself (build/body/cutters.rs).
+        if self.op != CUT || self.step.cutter.is_some() {
+            return Ok(out.finish(None));
+        }
+        let mut taken = vec![false; was.faces() as usize];
+        for x in Made::of(self, 0)? {
+            let MadeBy::Cutter(solid) = &x.by else { continue };
+            let Some(b) = box_of(solid.iter().flatten()) else { continue };
+            let mut own = MeshBuilder::new(0, 0);
+            for f in 0..was.faces() {
+                if taken[f as usize] {
+                    continue;
+                }
+                let there: Vec<[Vec3; 3]> = was.shape.pos.view().tris_of(was.tris(f)).map(|t| t.map(|p| apply_point(&x.way, p))).collect();
+                let near = there.iter().flatten().all(|p| (0..3).all(|k| p[k] >= b.min[k] - SAME_PLACE_FT && p[k] <= b.max[k] + SAME_PLACE_FT));
+                if near && !there.is_empty() && x.has(0, &there) {
+                    taken[f as usize] = true;
+                    own.copy_face(was, f);
+                }
+            }
+            let own = transform_faces(&own.finish(None), &x.way)?;
+            out.copy_faces(&own, 0..own.faces());
+        }
+        // Those that a step kept are its own, on its cutter or not: that may have got another shape meanwhile.
+        if self.walls.is_some() {
+            let mut own = MeshBuilder::new(0, 0);
+            for f in (0..was.faces()).filter(|f| !taken[*f as usize]) {
+                own.copy_face(was, f);
+            }
+            let own = transform_faces(&own.finish(None), &self.way)?;
+            out.copy_faces(&own, 0..own.faces());
+        }
+        Ok(out.finish(None))
+    }
+
+    /// The edits that do it, on part `id`. `smooth`: the walls of a cut are lit so.
+    fn edits(&self, id: PartId, smooth: bool) -> Result<Vec<Value>, SohError> {
         let number = || Value::Num(f64::from(id.0));
-        let one = |mut args: Vec<Value>| {
+        // `across`: from where the step is to where this one of its edits is done.
+        let one = |mut args: Vec<Value>, across: Option<&Mat4>| -> Result<Value, SohError> {
             args[0] = number();
             if self.op == PLATES {
                 args[2] = object([("into", number())]);
             }
-            edit_of(self.op, args)
+            if let Some(net) = &self.net {
+                args[1] = object([("faces", faces_value(&*across.map_or_else(|| Ok(net.clone()), |m| transform_faces(net, m))?))]);
+            } else if let Some(solid) = if smooth { cutter_faces(&args[1], &mut Budget::default())? } else { None } {
+                args[1] = object([("faces", faces_value(&*smooth_normals(&solid, &SmoothNormalsOpts::default())?))]);
+            }
+            Ok(edit_of(self.op, args))
         };
-        let first = one(self.args.clone());
+        let first = one(self.args.clone(), None)?;
         let Some(m) = &self.mirror else { return Ok(vec![first]) };
         let n = unit_div_hypot(&m.now.normal);
         match (0..3).find(|k| n[*k].abs() > 1.0 - 1e-9) {
@@ -852,17 +1130,29 @@ impl Playing<'_> {
                 Ok(vec![edit_of(MIRRORED, vec![Value::List(vec![link]), Value::List(vec![first])])])
             }
             // The form was turned since, and no symmetry can be at a slant: the same is done on the other side.
-            None => Ok(vec![first, one(moved(self.op, &self.args, &reflection(&m.now))?)]),
+            None => {
+                let across = reflection(&m.now);
+                Ok(vec![first, one(moved(self.op, &self.args, &across)?, Some(&across))?])
+            }
         }
     }
 }
 
-/// The ship with some steps done to form `part`, the paint of its faces before (`was`) on those they made. An error where one can't be done, or
-/// changes nothing. With the state, what the first edit that was a cut did; one done on both sides is told once.
-fn played(s: &State, part: PartId, was: &Arc<Mesh>, steps: &[Playing<'_>]) -> Result<(State, Option<String>), SohError> {
+/// What doing some steps again came to.
+struct Again {
+    state: State,
+    /// What the first edit that was a cut did; one done on both sides is told once.
+    told: Option<String>,
+    /// As in `Played`.
+    unpainted: Option<String>,
+}
+
+/// The ship with some steps done to form `part`, the paint and the light of its faces before (`was`) on those they made. An error where one can't be done, or
+/// changes nothing.
+fn played(s: &State, part: PartId, was: &Arc<Mesh>, steps: &[Playing<'_>], diagonals: &Diagonals) -> Result<Again, SohError> {
     let mesh = |d: &Design| d.parts.held(part).and_then(|p| own_mesh(p)).cloned();
     let edits = if let [one] = steps {
-        one.edits(part)?
+        one.edits(part, one.lit_smooth(was)?)?
     } else {
         let all: Vec<Value> = steps.iter().flat_map(|p| list(p.args.get(1)).to_vec()).collect();
         let id = Value::Num(f64::from(part.0));
@@ -871,7 +1161,7 @@ fn played(s: &State, part: PartId, was: &Arc<Mesh>, steps: &[Playing<'_>]) -> Re
     // On a context of its own, or the change that has them played would be taken for a wrapper. Inside a wrapper nothing follows yet, and no step
     // is remembered twice.
     let mut said_of_it = None;
-    let (design, _) = Cx::default().inside_wrapper(|cx| {
+    let (design, _) = Cx::of_cuts_again(diagonals.clone()).inside_wrapper(|cx| {
         let mut at = s.clone();
         for e in edits {
             let done = edit::run(&Edit::read(e, Side::Design, &mut Budget::default())?, &at, cx)?;
@@ -885,11 +1175,37 @@ fn played(s: &State, part: PartId, was: &Arc<Mesh>, steps: &[Playing<'_>]) -> Re
         return Err(SohError::new("it changes nothing"));
     }
     // What a net cut is painted by its areas, when all are done (build/body/cutters.rs `walls_dressed`).
-    let painted_here = steps.iter().filter(|p| p.step.cutter.is_none() && p.op != SHELL);
-    let made: Vec<Made> = painted_here.map(|p| Made::of(p, before.faces())).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect();
-    let painted = made.iter().try_fold(after.clone(), |m, x| repainted(&m, x, was))?;
+    let mut painted = after.clone();
+    let mut unpainted = None;
+    for p in steps.iter().filter(|p| p.step.cutter.is_none() && p.op != SHELL) {
+        let made = Made::of(p, before.faces())?;
+        for x in &made {
+            painted = repainted(&painted, x, p.walls.as_ref().unwrap_or(was), p.walls.is_some())?;
+        }
+        if p.walls.is_some() {
+            unpainted = unpainted.or(without_a_wall(p, &made, &*p.walls_in(was)?, &painted)?);
+        }
+    }
     let design = if Arc::ptr_eq(&painted, &after) { design } else { replace_geometry(&design, part, &painted, &ReplaceGeometryOpts::default())?.0 };
-    Ok((s.with(design, s.companion().clone()), said_of_it))
+    Ok(Again { state: s.with(design, s.companion().clone()), told: said_of_it, unpainted })
+}
+
+/// What the note says of the looks on the `walls` that a cut had, where it is now, that none of those it made in `now` wears.
+fn without_a_wall(p: &Playing<'_>, made: &[Made], walls: &Mesh, now: &Mesh) -> Result<Option<String>, SohError> {
+    let of = |m: &Mesh, f: u32| -> Vec<[Vec3; 3]> { m.shape.pos.view().tris_of(m.tris(f)).map(|t| t.map(|p| *p)).collect() };
+    let area = |t: &[Vec3; 3]| length(&cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0]))) / 2.0;
+    let is_wall = |f: u32| Some(of(now, f)).is_some_and(|t| !t.is_empty() && made.iter().any(|x| x.has(0, &t)));
+    let mut worn: HashMap<&[u8], bool> = (0..walls.faces()).map(|f| (walls.attr(f), false)).collect();
+    for f in 0..now.faces() {
+        if let Some(on) = worn.get_mut(now.attr(f)).filter(|on| !**on) {
+            *on = is_wall(f);
+        }
+    }
+    let gone: Vec<[Vec3; 3]> = (0..walls.faces()).filter(|f| !worn[walls.attr(*f)]).flat_map(|f| of(walls, f)).collect();
+    let Some(most) = gone.iter().max_by(|a, b| area(a).total_cmp(&area(b))) else { return Ok(None) };
+    let middle = scale(&add(&add(&most[0], &most[1]), &most[2]), 1.0 / 3.0);
+    let sum: f64 = gone.iter().map(area).sum();
+    Ok(Some(format!("{} is made again, but without the paint of {} sq ft of its walls near {}, as they aren't there any more.", said(p.op, &p.args)?, to_fixed(sum, 1), point_text(&middle))))
 }
 
 /// Why an edit was refused, without the names of the edit and the part in front, and without its end.
@@ -1001,8 +1317,9 @@ fn along(a: &[Vec3; 3], b: &[Vec3; 3]) -> f64 {
 }
 
 /// The form's faces `now` with those that `made` tells of in the paint of the faces that were at the same place before (`was`): the walls of a pocket the user
-/// painted stay as they were. One that has no counterpart keeps what the step gave it.
-fn repainted(now: &Arc<Mesh>, made: &Made, was: &Arc<Mesh>) -> Result<Arc<Mesh>, SohError> {
+/// painted stay as they were, in their light too where they had that. A wall of a cut that wasn't there takes the look of the nearest one of that cut; what else has no
+/// counterpart keeps what the step gave it. `kept`: `was` has the walls that this very cut kept, and nothing else.
+fn repainted(now: &Arc<Mesh>, made: &Made, was: &Arc<Mesh>, kept: bool) -> Result<Arc<Mesh>, SohError> {
     let tris = |m: &Mesh, f: u32| -> Vec<[Vec3; 3]> { m.shape.pos.view().tris_of(m.tris(f)).map(|t| t.map(|p| *p)).collect() };
     let faces: HashMap<u32, Vec<[Vec3; 3]>> = (0..now.faces()).map(|f| (f, tris(now, f))).filter(|(f, t)| !t.is_empty() && made.has(*f, t)).collect();
     // The old faces round where these were.
@@ -1015,21 +1332,53 @@ fn repainted(now: &Arc<Mesh>, made: &Made, was: &Arc<Mesh>) -> Result<Arc<Mesh>,
         old.copy_face(was, f);
     });
     let old = transform_faces(&old.finish(None), &made.way)?;
-    let laid: Vec<Vec<Laid>> = (0..old.faces()).map(|f| laid_of(&old, f).collect()).collect();
+    let worn: Vec<(u32, u32, [Vec3; 3])> = (0..old.faces())
+        .flat_map(|f| old.tris(f).map(move |t| (f, t)))
+        .map(|(f, t)| (f, t, old.shape.pos.view().tri(t).map(|p| *p)))
+        .filter(|(_, _, t)| length(&cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0]))) > 1e-7)
+        .collect();
+    let off = |p: &Vec3, t: &[Vec3; 3]| length(&sub(p, &closest_on_tri(p, t)));
+    let one_way = |a: &[Vec3; 3], b: &[Vec3; 3]| along(a, b) > 0.999;
+    // Those that the same cut had, for a wall that wasn't there. Few changes have any.
+    let walls = std::cell::OnceCell::new();
+    let nearest = |at: &Vec3, t: &[Vec3; 3]| {
+        let on = walls.get_or_init(|| {
+            let is = matches!(made.by, MadeBy::Cutter(_));
+            let faces: Vec<bool> = (0..old.faces()).map(|f| kept || (is && made.has(f, &tris(&old, f)))).collect();
+            (0..worn.len()).filter(|i| faces[worn[*i].0 as usize]).collect::<Vec<usize>>()
+        });
+        // On the same flat side of the cutter first.
+        let flat = |i: usize| one_way(&worn[i].2, t) && dot(&sub(at, &worn[i].2[0]), &unit_div_hypot(&cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0])))).abs() < SAME_PLACE_FT;
+        on.iter().map(|i| ((!flat(*i), off(at, &worn[*i].2)), *i)).min_by(|a, b| a.0 .0.cmp(&b.0 .0).then(a.0 .1.total_cmp(&b.0 .1))).map(|x| x.1)
+    };
+    let (pos, nrm) = (now.shape.pos.view(), now.nrm.view());
     let mut out = MeshBuilder::new(now.corners_len() / 3, now.faces() as usize);
     let mut any = false;
     for f in 0..now.faces() {
         let own = faces.get(&f).and_then(|t| {
             let at = scale(&t.iter().flatten().fold([0.0; 3], |a, p| add(&a, p)), 1.0 / (3 * t.len()) as f64);
-            laid.iter().find(|l| l.iter().any(|x| along(&x.tri, &t[0]) > 0.999 && length(&sub(&at, &closest_on_tri(&at, &x.tri))) < SAME_PLACE_FT))
+            let there = worn.iter().position(|x| one_way(&x.2, &t[0]) && off(&at, &x.2) < SAME_PLACE_FT);
+            there.or_else(|| nearest(&at, &t[0])).map(|i| (i, &t[0]))
         });
-        match own {
-            Some(l) => {
-                put_with_looks(&mut out, now, f, l, &old);
-                any = true;
-            }
-            None => drop(out.copy_face(now, f)),
+        let Some((i, side)) = own else {
+            out.copy_face(now, f);
+            continue;
+        };
+        any = true;
+        let corners = |i: usize| [0, 1, 2].map(|k| corner_of(&old, worn[i].1 * 3 + k));
+        let look = corners(i);
+        for c in now.corners(f) {
+            let p = pos.at(c);
+            // The texture goes on past the edge of the old wall; what a corner carries doesn't, and neither does the light.
+            let uv = bary_corner(&look, &weights(&worn[i].2, p)).uv;
+            let extra = bary_corner(&look, &weights(&worn[i].2, &closest_on_tri(p, &worn[i].2))).extra;
+            let on = |i: &usize| one_way(&worn[*i].2, side) && off(p, &worn[*i].2) < SAME_PLACE_FT;
+            let lit = Some(i).filter(|i| on(i)).or_else(|| (0..worn.len()).find(|i| on(i)));
+            let light = lit.map(|i| bary_corner(&corners(i), &weights(&worn[i].2, p)).normal).filter(|n| dot(n, nrm.at(c)) > 0.0);
+            out.corner(*p, light.unwrap_or(*nrm.at(c)), uv, &extra);
         }
+        out.face(now.kind(f), old.attr(worn[i].0), now.face_edges(f), None);
+        out.as_in(now, f);
     }
     Ok(if any { out.finish(Some(now)) } else { now.clone() })
 }

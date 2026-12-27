@@ -218,11 +218,27 @@ describe('run_script inputs by path', () => {
     const s = await rooted();
     const before = state(s);
     const out = await refusalOf(tool('run_script').handler(s, { code: 'api.setDesignProperties({ name: "Ran" });', description: 'x', inputs: { ref: '../elsewhere.png' } }));
-    expect(out).toMatch(/^run_script: inputs\.ref: \.\.\/elsewhere\.png is outside the project folder /);
+    expect(out).toContain(`run_script: inputs.ref: ${resolve(root, '../elsewhere.png')} is outside the project folder `);
     expect(out).toContain(resolve(root));
     const missing = await refusalOf(tool('run_script').handler(s, { code: 'return 1', description: 'x', inputs: { a: 'four.bin', ref: 'none.png' } }));
-    expect(missing).toMatch(/^run_script: inputs\.ref: there is no file none\.png in the project folder /);
+    expect(missing).toContain(`run_script: inputs.ref: there is no file ${resolve(root, 'none.png')}`);
     expectUnchanged(s, before);
+  });
+
+  it('reads a reference picture beside a ship allowed from outside the project folder, as read_reference does', async () => {
+    const away = fs.mkdtempSync(join(tmpdir(), 'drydock-inputs-away-'));
+    try {
+      fs.writeFileSync(join(away, 'ship.SoH'), 'x');
+      fs.mkdirSync(join(away, 'references'));
+      fs.writeFileSync(join(away, 'references', 'side.png'), new Uint8Array([1, 2, 3]));
+      const files = rootedFiles(root);
+      files.allow(join(away, 'ship.SoH'));
+      const s = new Session(files);
+      await tool('new_design').handler(s, {});
+      expect((await run(s, { description: 'x', inputs: { ref: join(away, 'references', 'side.png') }, code: 'return inputs.ref.length' })).value).toBe(3);
+    } finally {
+      fs.rmSync(away, { recursive: true, force: true });
+    }
   });
 
   it('reads a file outside the folder once the user has allowed it (--allow), and only that one', async () => {

@@ -647,7 +647,7 @@ pub fn walked_record(c: &Companion, key: &Text, r: &Arc<RoomRecord>) -> Result<A
 pub fn pieces_of(s: &Space) -> &[Piece] {
     match s {
         Space::Pieces(p) | Space::Fit { pieces: p, .. } => p,
-        Space::Run(_) | Space::Parts(_) | Space::Hull { .. } | Space::Body(_) => &[],
+        Space::Run(_) | Space::Parts(_) | Space::Hull { .. } | Space::Filled { .. } | Space::Body(_) => &[],
     }
 }
 
@@ -666,7 +666,7 @@ pub fn next_piece_id(r: &RoomRecord) -> String {
         see(&p.key.to_string());
         p.surfaces.iter().flat_map(|l| l.iter()).for_each(|m| see(&m.key.to_string()));
     });
-    r.open_edges.iter().for_each(|k| see(&k.to_string()));
+    r.open_edges.iter().chain(&super::platforms::held_edges(r)).for_each(|k| see(&k.to_string()));
     let areas = r.light.iter().map(|a| &a.pieces).chain(r.gravity.iter().map(|a| &a.pieces));
     areas.flatten().flatten().for_each(|k| see(&k.to_string()));
     format!("p{}", most + 1.0)

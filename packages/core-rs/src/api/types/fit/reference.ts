@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Types of the api: those its names reach, and no others.
 
-/** The sides a reference is drawn from: front (from ahead), back, left (from port, nose left), right (nose right), top (nose up). */
-export type FitView = 'front' | 'back' | 'left' | 'right' | 'top';
+/** The sides a reference is drawn from: front (from ahead), back, left (from port, nose left), right (nose right), top (nose up), bottom (from below, nose up, starboard on the left). */
+export type FitView = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom';
 
 /** How a reference view fitted, as plain data, with the overlay and a description of it in words. */
 export interface ReferenceViewFit {
@@ -45,6 +45,8 @@ export interface ReferenceViewFit {
         byFt: number;
         upper: boolean;
     }[];
+    /** How the reference was laid for `off` and the overlay, in words, when that is not simply center on center, as the score has it; null when it is. */
+    laid: string | null;
     /** The overlay as PNG bytes: grey where both are, red the reference only, blue the design only, white neither. */
     overlay: Uint8Array;
     /** The overlay and the score in words, for a reader who can't see the picture. */

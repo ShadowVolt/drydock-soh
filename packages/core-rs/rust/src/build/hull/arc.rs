@@ -103,6 +103,24 @@ pub fn arc_section(p_a: &Vec3, d_a: &Vec3, p_b: &Vec3, d_b: &Vec3, segments: f64
     Ok(out)
 }
 
+/// `segments + 1` points of the cubic from pA to pB with the handles hA and hB, from pA along the curve and from pB back along it, at
+/// even steps of its parameter, and the unit direction it runs in at each.
+pub(crate) fn section_by_handles([p_a, p_b]: &[Vec3; 2], [h_a, h_b]: &[Vec3; 2], segments: f64, what: &str) -> Result<(Vec<Vec3>, Vec<Vec3>), SohError> {
+    let n = check_segments(segments, what)?;
+    let q = [*p_a, add(p_a, h_a), add(p_b, h_b), *p_b];
+    let mix = |w: [f64; 3], v: [&Vec3; 3]| add(&add(&scale(v[0], w[0]), &scale(v[1], w[1])), &scale(v[2], w[2]));
+    let steps = [sub(&q[1], &q[0]), sub(&q[2], &q[1]), sub(&q[3], &q[2])];
+    let at = |k: usize| {
+        let t = k as f64 / segments;
+        let s = 1.0 - t;
+        let along = mix([s * s, 2.0 * s * t, t * t], [&steps[0], &steps[1], &steps[2]]);
+        // From pA, by the way along each of the three sides so far.
+        let off = mix([1.0 - s * s * s, t * t * (3.0 - 2.0 * t), t * t * t], [&steps[0], &steps[1], &steps[2]]);
+        (if k == n { *p_b } else { add(p_a, &off) }, unit(&along))
+    };
+    Ok((0..=n).map(at).unzip())
+}
+
 /// The unit direction the arc runs in at each of arcSection's points, from pA towards pB: dA (made unit) at the first, -dB at the last. (`what` is 'arcSection' when left out.)
 pub fn arc_tangents(p_a: &Vec3, d_a: &Vec3, p_b: &Vec3, d_b: &Vec3, segments: f64, what: Option<&str>) -> Result<Vec<Vec3>, SohError> {
     let what = what.unwrap_or("arcSection");

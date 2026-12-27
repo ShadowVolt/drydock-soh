@@ -1194,7 +1194,8 @@ describe('a question is looked at again only when something changed', () => {
     b.outsideFile = (f) => (++count.n > 30 ? new Promise(() => undefined) : real(f));
     return count;
   };
-  const ended = <T>(p: Promise<T>): Promise<T | 'no end'> => Promise.race([p, sleep(4000).then(() => 'no end' as const)]);
+  // Tells a save that never ends from one that ends; the wait is long, as a busy PC takes several times the usual second.
+  const ended = <T>(p: Promise<T>): Promise<T | 'no end'> => Promise.race([p, sleep(20_000).then(() => 'no end' as const)]);
   const bars = (): unknown[] => tab.s.outsideEdits().map((e) => [e.file, e.why, e.because]);
   const kind = (): Promise<unknown> => tab.s.host.edit('Kind', [api.setTextureKind(plate().id, !plate().repeats)]);
   const plate = (): ReturnType<typeof paintedOf> => entryOf(tab.s.host).textures.find((x) => x.name === 'Plate')!;

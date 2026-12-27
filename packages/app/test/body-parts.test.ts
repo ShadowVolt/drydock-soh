@@ -194,7 +194,7 @@ describe('shapes and cuts of bodies', () => {
 
   it('a cut that no longer fits says so', async () => {
     const x = await withPocket();
-    expect(x.root.text()).not.toContain(T.noFit);
+    expect(x.root.text()).not.toContain(T.notMade);
     const step = Number(x.rows()[0]!.dataset.step);
     // The body that made it, lifted off the hull.
     const lifted = api.cutShape(x.host.companion, x.part, step)!;
@@ -202,12 +202,29 @@ describe('shapes and cuts of bodies', () => {
     await settle();
     x.show();
     expect(x.rows()).toHaveLength(1);
-    expect(x.root.text()).toContain(T.noFit);
+    expect(x.root.text()).toContain(T.notMade);
     // Put back it is made again.
     await x.host.edit('back', [api.setCutter(x.part, step, lifted)]);
     await settle();
     x.show();
-    expect(x.root.text()).not.toContain(T.noFit);
+    expect(x.root.text()).not.toContain(T.notMade);
+  });
+
+  it("a pocket that would break through a loft made thinner isn't made, and the row says that", async () => {
+    const loft = (top: number): api.SectionLoftSpec => ({ axis: 'y', sections: [-20, 20].map((at) => ({ at, profile: [[-5, -8], [top, -8], [top, 8], [-5, 8]] })) }) as unknown as api.SectionLoftSpec;
+    const rig = await columnRig({ edits: [api.addSectionLoft(loft(5))] });
+    const { host, part } = rig;
+    await host.edit('pocket', [api.cutPart(part, { faces: api.box([-3, -3, 1], [3, 3, 7]) } as api.CutterSpec, { mode: 'pocket' })]);
+    const panel = new BodyParts(rig.ctx);
+    ends.push(() => panel.dispose());
+    const words = async (): Promise<string> => {
+      await settle();
+      panel.show([part]);
+      return (panel.element as unknown as FakeEl).text();
+    };
+    expect(await words()).not.toContain(T.notMade);
+    await host.edit('thinner', [api.addSectionLoft(loft(-2), { replace: part })]);
+    expect(await words()).toContain(T.notMade);
   });
 
   it('changed elsewhere offers both ways', async () => {

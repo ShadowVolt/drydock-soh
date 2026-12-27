@@ -13,6 +13,7 @@ import { byRoom } from './rooms';
 import { calledOf, pairOf, problemsOf, roomsOf } from './room-tool';
 import { liveSymmetryFeet, type Session } from '../session';
 import { thingWords } from './things';
+import { firingWords } from './uses';
 import { objectSchema, readInput, ToolRefused, type ToolDef, type ToolResult } from '../tool';
 import { shipJoinLines } from '../join-words';
 import { APART_SCHEMA, apartLines } from './part-distances';
@@ -85,12 +86,16 @@ const getDesignSummary: ToolDef = {
     readInput('get_design_summary', {}, input);
     const doc = s.requireDoc('get_design_summary');
     const d = doc.design;
+    // Of the ship as it is now, whatever the user opens while the check runs.
+    const file = `File: ${s.shipPath ?? 'none yet'}${s.unsaved ? ', unsaved changes' : ''}`;
     // The same problems check lists: the session's check (allChecks), with the operator notes.
     const result = await s.checkNow();
     const r = result.report;
     const c = result.calculated;
     const lines: string[] = [];
     const parts = questions.partTable(d);
+    lines.push(file);
+    lines.push(`Project folder: ${s.projectRoot ?? 'none'}`);
     lines.push(`${d.name ? clip(d.name, 80) : 'Unnamed design'}: ${d.designType === 1 ? 'spacecraft' : 'design'}, ${plural(parts.id.length, 'part')}.`);
 
     const of = d.designType === 1 && r ? designProperties(d) : null;
@@ -278,6 +283,8 @@ const getPartTool: ToolDef = {
       }
     }
     if (pads.length) lines.push(`Pads: ${pads.map(point).join(', ')}`);
+    const fires = firingWords(d as unknown as Design, s.requireDoc('get_part').companion as unknown as Companion, id);
+    if (fires) lines.push(fires);
     const companion = s.requireDoc('get_part').companion;
     const draw = drawingOf(companion, id);
     if (draw?.drawing.kind === 'body' && draw.drawing.primitive) {
@@ -432,7 +439,7 @@ const fitReportTool: ToolDef = {
 const CHECK_FIELDS = {
   details: { type: 'boolean', description: 'true to list every problem by itself, with its number, parts and repair, in place of the causes; so do severity, offset and limit' },
   ignored: { type: 'boolean', description: 'true to list what the user ignores, and nothing else' },
-  shape_notes: { type: 'boolean', description: 'true to add the shape faults (the field keeps its old name): faces lit from behind, collapsed and sliver faces, T-junctions, void shells the inside test misreads, the triangle budget' },
+  shape_notes: { type: 'boolean', description: 'true to add the shape faults (the field keeps its old name): faces lit from behind, collapsed and sliver faces, T-junctions, void shells the inside test misreads, ragged seams, thin wedges, flat bands, shading lines, the triangle budget' },
   severity: { type: 'string', description: "only 'error', 'warning' or 'note' problems" },
   offset: { type: 'integer', description: 'how many listed problems to skip; 0 when left out' },
   limit: { type: 'integer', description: 'how many to list, at most 200; 40 when left out' },

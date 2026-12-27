@@ -178,6 +178,31 @@ fn doors_are_made_moved_and_deleted_on_both() {
     }
 }
 
+/// Whether the rim of an opening to the outside holds people is said once for both sides, alone or as the opening goes elsewhere, and in one step for each by itself.
+#[test]
+fn what_is_said_of_a_rim_goes_to_the_other_side() {
+    let mut d = cabins();
+    let out = |y: f64| door([18.0, y, 0.0], [-1.0, 0.0, 0.0], UP);
+    let add = format!(r#"{{"op":"addRoomLink","args":[{{"kind":"opening","from":"${A}","to":"outside","at":{:?},"outline":[{{"at":[-1.5,0]}},{{"at":[1.5,0]}},{{"at":[1.5,7]}},{{"at":[-1.5,7]}}]}}]}}"#, out(-5.0));
+    step(&mut d, &[&add]);
+    let held = |s: &State| -> Vec<Option<bool>> { links(s).iter().map(|l| crate::interior::rim::hold_like(l)).collect() };
+    assert_eq!(held(d.state()), [None, None]);
+    let set = |link: u32, patch: &str| format!(r##"{{"op":"setRoomLink","args":["#{link}",{patch}]}}"##);
+    step(&mut d, &[&set(0, r#"{"hold":true}"#)]);
+    assert_eq!(held(d.state()), [Some(true); 2]);
+    // From the other side, and with a move.
+    step(&mut d, &[&set(1, r#"{"hold":false}"#)]);
+    assert_eq!(held(d.state()), [Some(false); 2]);
+    step(&mut d, &[&set(0, &format!(r#"{{"at":{:?},"hold":true}}"#, out(-3.0)))]);
+    assert_eq!(held(d.state()), [Some(true); 2]);
+    assert!(links(d.state()).iter().all(|l| (super::kit::ends(d.state(), l)[0][7] + 3.0).abs() < 1e-6));
+    // Said of both in one step, each is as it was said. That one is told what it is already can't be seen, so it is asked where neither was told anything.
+    let mut d = cabins();
+    step(&mut d, &[&add]);
+    step(&mut d, &[&set(0, r#"{"hold":false}"#), &set(1, r#"{"hold":true}"#)]);
+    assert_eq!(held(d.state()), [Some(false), Some(true)]);
+}
+
 /// Two rooms made twins after their doors were there, one door from the cabin to the corridor and one the other way about: each has its place
 /// looking into its own first room, also after it moved.
 #[test]
@@ -224,6 +249,104 @@ fn deleting_one_deletes_the_other() {
     assert!(told.iter().any(|n| n == "Cabin, starboard was deleted with its mirror copy, Cabin, port."), "{told:?}");
     d.undo().unwrap();
     assert!(d.state().same(&was));
+}
+
+/// A hall on each side made as twins, and a platform in each made so too. `later`: the two halls were linked after the two platforms.
+fn halls(later: bool) -> DesignDocument {
+    let twin = |name: &str, size: Vec3, p: Vec3, more: &str| format!(r#"{{"op":"makeRoom","args":[{{"starter":"box","size":{size:?},"frame":{:?}}},{{"name":"{name}","twin":true{more}}}]}}"#, at(p));
+    let mut d = doc(&ship([-60.0, -60.0, -20.0], [60.0, 60.0, 40.0], &[twin("Hall", [20.0, 30.0, 20.0], [25.0, 0.0, 0.0], "")]));
+    step(&mut d, &[&twin("Deck", [8.0, 8.0, 7.0], [25.0, 5.0, 8.0], r#","platform":{"in":"$Hall, starboard"}"#)]);
+    if later {
+        step(&mut d, &[r#"{"op":"unpairRooms","args":["$Hall, port"]}"#]);
+        step(&mut d, &[r#"{"op":"pairRooms","args":["$Hall, starboard","$Hall, port"]}"#]);
+    }
+    assert!(["Hall, port", "Deck, port"].iter().all(|n| paired(d.state(), n)));
+    d
+}
+
+#[test]
+fn platforms_go_once_with_the_halls_they_stand_in() {
+    for later in [false, true] {
+        for (edit, by) in [
+            (r#"{"op":"moveRooms","args":[["$Hall, starboard"],[1,0,0,3,0,1,0,4,0,0,1,2,0,0,0,1]]}"#, [3.0, 4.0, 2.0]),
+            (r#"{"op":"moveRooms","args":[["$Deck, starboard"],[1,0,0,1,0,1,0,2,0,0,1,3,0,0,0,1]]}"#, [1.0, 2.0, 3.0]),
+        ] {
+            let mut d = halls(later);
+            let whole = edit.contains("Hall");
+            // On each platform, and on the floor beside it.
+            let things: Vec<(Vec3, bool)> = [1.0_f64, -1.0].iter().flat_map(|side| [([25.0 * side, 5.0, 8.5], true), ([25.0 * side, -8.0, 0.5], whole)]).collect();
+            things.iter().for_each(|(p, _)| _ = step(&mut d, &[&super::following::crate_at(*p, "")]));
+            let ids: Vec<_> = d.state().design().parts.iter().rev().take(4).map(|p| p.id).collect::<Vec<_>>().into_iter().rev().collect();
+            let was = d.state().clone();
+            step(&mut d, &[edit]);
+            for (id, (p, goes)) in ids.iter().zip(&things) {
+                let now = part_bounds(d.state().design().parts.held(*id).unwrap()).map(|b| crate::vec3::mid(&b.min, &b.max)).unwrap();
+                let to: Vec3 = if *goes { [p[0] + by[0] * p[0].signum(), p[1] + by[1], p[2] + by[2]] } else { *p };
+                assert!(distance(&now, &to) < 1e-4, "{edit}, linked later: {later}: what stood at {p:?} is at {now:.2?} and not at {to:?}");
+            }
+            for name in ["Hall", "Deck"] {
+                mirrored(edit, d.state(), &format!("{name}, starboard"), &format!("{name}, port"));
+                assert!(paired(d.state(), &format!("{name}, port")), "{edit}: {name}");
+            }
+            is_sound(edit, d.state());
+            d.undo().unwrap();
+            assert!(d.state().same(&was));
+        }
+    }
+}
+
+/// A hall and its platform changed in one step, each its own way: the other platform goes both ways too.
+#[test]
+fn a_platform_moved_on_in_the_step_that_moved_its_hall() {
+    let mut d = halls(false);
+    step(&mut d, &[&super::following::crate_at([-25.0, 5.0, 8.5], "")]);
+    let id = d.state().design().parts.iter().last().unwrap().id;
+    step(&mut d, &[r#"{"op":"moveRooms","args":[["$Hall, starboard"],[1,0,0,0,0,1,0,4,0,0,1,0,0,0,0,1]]}"#, r#"{"op":"moveRooms","args":[["$Deck, starboard"],[1,0,0,1,0,1,0,2,0,0,1,0,0,0,0,1]]}"#]);
+    mirrored("both", d.state(), "Hall, starboard", "Hall, port");
+    mirrored("both", d.state(), "Deck, starboard", "Deck, port");
+    let b = part_bounds(d.state().design().parts.held(id).unwrap()).unwrap();
+    assert!(distance(&crate::vec3::mid(&b.min, &b.max), &[-26.0, 11.0, 8.5]) < 1e-4, "{b:?}");
+}
+
+/// How high its gravity goes, and which of its edges are held.
+#[test]
+fn what_a_platform_is_told_goes_to_the_other() {
+    use crate::interior::platforms::{held_edges, platform_of, Reach};
+    let mut d = halls(false);
+    let [a, b] = ["Deck, starboard", "Deck, port"];
+    let reach = |d: &DesignDocument, name: &str| platform_of(&room(d.state(), name)).unwrap().reach;
+    let bare = d.state().clone();
+    for (one, other) in [(a, b), (b, a)] {
+        step(&mut d, &[&format!(r#"{{"op":"setRoom","args":["${one}",{{"gravityHeight":5}}]}}"#)]);
+        assert_eq!((reach(&d, one), reach(&d, other)), (Reach::Feet(5.0), Reach::Feet(5.0)));
+        // The side away from the middle has another name on each.
+        let (mine, theirs) = if one == a { ("p1.1", "p1.3") } else { ("p1.3", "p1.1") };
+        step(&mut d, &[&format!(r#"{{"op":"setRoomEdge","args":["${one}","{mine}",false]}}"#)]);
+        assert_eq!((held_edges(&room(d.state(), one)), held_edges(&room(d.state(), other))), (vec![Text::from(mine)], vec![Text::from(theirs)]));
+        is_sound(one, d.state());
+        step(&mut d, &[&format!(r#"{{"op":"setRoomEdge","args":["${one}","{mine}",true]}}"#)]);
+        assert!(held_edges(&room(d.state(), other)).is_empty() && reach(&d, other) == Reach::Feet(5.0) && paired(d.state(), one));
+        (0..3).for_each(|_| _ = d.undo().unwrap());
+        assert!(d.state().same(&bare));
+    }
+}
+
+#[test]
+fn a_hall_with_platforms_is_deleted_on_both_sides() {
+    for later in [false, true] {
+        let mut d = halls(later);
+        let was = d.state().clone();
+        step(&mut d, &[r#"{"op":"removeRoom","args":["$Hall, starboard"]}"#]);
+        assert_eq!(rooms(d.state()).rooms.len(), 0);
+        assert!(rooms(d.state()).extra.as_ref().is_none_or(|x| x.get("twins").is_none()));
+        assert_eq!(d.state().design().parts.len(), 1, "the hull alone is left");
+        d.undo().unwrap();
+        assert!(d.state().same(&was));
+        // The platforms alone.
+        step(&mut d, &[r#"{"op":"removeRoom","args":["$Deck, port"]}"#]);
+        assert_eq!(rooms(d.state()).rooms.len(), 2);
+        assert!(paired(d.state(), "Hall, port"));
+    }
 }
 
 /// Whatever the other can't follow ends the pair, with a note that names both; what the user did stands.

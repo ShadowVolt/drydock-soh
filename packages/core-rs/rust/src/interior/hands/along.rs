@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! What goes along when a pull gives a room's floor another place: what stands in the room, when it is bent or twisted or its floor slopes or lies higher, and the openings that
-//! stand on a floor that became a platform.
+//! stand on a floor that was raised.
 //!
 //! - **A thing keeps its place along the floor:** on a path the share of its leg and how far off the middle, on a drawn floor the place in plan. Its height over the floor stays too.
 //! - **It stands by the down there** (arrange.rs `up_at`), which on a round floor is that of the walked part it is in. The highest of the floor under it is as far under it as it was,

@@ -2,12 +2,12 @@
 // Claude's tools for what joins rooms: doors, openings, windows, corridors, stairs, lifts and entrances, each change one undo
 // step. add_door_between and add_window keep working beside them. A joint is named as list_rooms with room gives it.
 import {
-  addCorridor as addCorridorEdit, addEntrance as addEntranceEdit, addLiftLink, addRoomLink, addSteps as addStepsEdit, closeGap as closeGapEdit, DOOR_PLAY_SIZES, editCorridor, findAnotherWay, markEntrance, removeRoomLink, setLiftLink, setRoomLink, unmarkEntrance, wallsAt,
+  addCorridor as addCorridorEdit, addEntrance as addEntranceEdit, addLiftLink, addRoomLink, addSteps as addStepsEdit, closeGap as closeGapEdit, DOOR_PLAY_SIZES, editCorridor, findAnotherWay, heightAboveFloor, heightOfCeiling, markEntrance, removeRoomLink, roomGrab, setLiftLink, setRoomLink, unmarkEntrance, wallsAt,
   type Corner, type Leg, type LiftLinkStop, type Mat4, type RoomLink, type RoomRecord, type RoomRow, type Run, type Vec3,
 } from '@drydock-soh/core/api';
 import type { Pair } from '../questions';
 import type { ToolDef } from '../tool';
-import { add, applied, axis, cornersOf, cross, doorway, dot, facing, facingDeg, facingWalls, frameOf, inverse, level, nearestWall, placeOf, runLength, sharedWall, sub, unit, upright, wallsOf, within } from './room-shapes';
+import { add, applied, axis, cornersOf, cross, doorway, dot, facing, facingDeg, facingWalls, floorAndCeilingAt, frameOf, inverse, level, nearestWall, placeOf, runLength, sharedWall, sub, unit, upright, wallsOf, within } from './room-shapes';
 import { at3, BULGE, calledOf, CORNERS, freeName, keptRoom, KIND_WORDS, linkNamed, linkWords, listed, madeIn, num, OWN_PICTURES, FLAT_COLOR, pairOf, plural, point, POINT, recordsOf, refuse, REPLACE_WALKED, ROOM, roomsOf, roomStep, roomTool, walkedToo, type KeptRoom } from './room-tool';
 
 const JOINT = { type: 'string', required: true, description: 'the joint\'s key, such as "link-4", or its two rooms, "Galley - Hall"' } as const;
@@ -64,9 +64,82 @@ export function jointLines(pair: Pair, key: string, from: string): string[] {
   const at = ends[0];
   if (!at || !l.outline.length) return [head];
   const box = boxOf(l.outline);
-  // The place set_link takes: on the floor under it, also for an outline drawn about its middle.
-  return [`${head}; ${fine(box.width)} by ${fine(box.height)} ft at ${finely(applied(at, [0, Math.min(box.low, 0), 0]))}${box.low > 0.01 ? `, ${fine(box.low)} ft over the floor` : ''}`];
+  const lies = liesIn(pair, l);
+  // The place set_link takes: in a floor or a ceiling the outline's own; else on the floor under it, also for an outline drawn about its middle.
+  if (lies) return [`${head}; ${fine(box.width)} by ${fine(box.height)} ft in the ${lies} at ${finely(placeOf(at))}${rimWords(l, lies)}`];
+  return [`${head}; ${fine(box.width)} by ${fine(box.height)} ft at ${finely(applied(at, [0, Math.min(box.low, 0), 0]))}${box.low > 0.01 ? `, ${fine(box.low)} ft over the floor` : ''}${rimWords(l, null)}`];
 }
+
+/** An axis this near a room's up is that of a floor or a ceiling (rust/src/interior/passage.rs HATCH). */
+const HATCH = 0.9;
+type Flat = 'floor' | 'ceiling';
+/** Whether a joint is in the floor or the ceiling of its first room; null in a wall. */
+function liesIn(pair: Pair, l: RoomLink): Flat | null {
+  const e = l.ends[0];
+  const at = e && endAt(pair, e);
+  if (!at || !('room' in e)) return null;
+  const along = dot(axis(at, 2), upOf(pair, e.room));
+  return Math.abs(along) > HATCH ? (along > 0 ? 'floor' : 'ceiling') : null;
+}
+/** What holds people at an opening to space, by the barrier that is there (rust/src/interior/rim.rs). */
+function rimWords(l: RoomLink, lies: Flat | null): string {
+  if (l.kind !== 'opening' || !l.ends.some((e) => 'outside' in e)) return '';
+  if (l.parts.some((p) => p.key === 'rim' && p.part !== null)) return ', people held at its rim';
+  return lies === 'floor' ? ', nobody held at its rim' : '';
+}
+/** The openings to space of a room by which people can fall out, each with where it is. Nobody falls out through a ceiling, nor through one that starts too high for the barrier they asked for. */
+export function openRims(pair: Pair, room: string): string[] {
+  return Object.keys(recordsOf(pair.companion)!.links).flatMap((key) => {
+    const l = linkOf(pair, key);
+    if (l.kind !== 'opening' || !l.ends.some((e) => 'outside' in e) || !l.ends.some((e) => 'room' in e && e.room === room)) return [];
+    const [rim, lies] = [l.parts.find((p) => p.key === 'rim'), liesIn(pair, l)];
+    const held = rim ? rim.part !== null : (l.extra as { hold?: unknown } | undefined)?.hold === true;
+    return held || lies === 'ceiling' ? [] : [`${key} in ${lies === 'floor' ? 'the floor' : 'a wall'}`];
+  });
+}
+
+/** A place on a room's floor or ceiling, and the way into the room there. */
+interface FlatSpot {
+  readonly lies: Flat;
+  readonly at: Vec3;
+  readonly into: Vec3;
+}
+/** The floor or the ceiling of a room by a place, the nearer one when `lies` doesn't say. */
+function flatSpot(pair: Pair, room: string, at: Vec3, lies: Flat | null): FlatSpot | null {
+  const up = upOf(pair, room);
+  const drawn = floorAndCeilingAt(roomOf(pair, room), at);
+  // A model, a corridor or a hull's inside: what the game finds under and over the place.
+  const PROBE_FT = 3;
+  const found = (which: Flat): FlatSpot | null => {
+    const k = which === 'floor' ? 1 : -1;
+    const from = add(at, up, k * PROBE_FT);
+    const far = which === 'floor' ? heightAboveFloor(pair.design, from, null, up) : heightOfCeiling(pair.design, from, null, up);
+    return far > 0 ? { lies: which, at: add(from, up, -k * far), into: k > 0 ? up : back(up) } : null;
+  };
+  const of = (which: Flat): FlatSpot | null => (drawn ? { lies: which, ...drawn[which] } : found(which));
+  const near = (['floor', 'ceiling'] as const).filter((x) => !lies || x === lies).flatMap((x) => of(x) ?? []).map((s) => ({ s, far: Math.hypot(...sub(s.at, at)) }));
+  return near.filter((x) => x.far <= NEAR_FT).sort((a, b) => a.far - b.far)[0]?.s ?? null;
+}
+/** The frame of an opening in a floor or a ceiling: its x the room's own, its z into the room. In a ceiling its y runs to the room's back. */
+function flatFrame(pair: Pair, room: string, s: FlatSpot): Mat4 {
+  const fore = axis(roomOf(pair, room).frame, 1);
+  const y = level(s.lies === 'floor' ? fore : back(fore), s.into)!;
+  return frameOf(cross(y, s.into), y, s.into, s.at);
+}
+/** Corners as a tool takes them for a floor or a ceiling, seen from above, in the frame of the opening there. */
+function flatCorners(list: readonly unknown[], lies: Flat, std: Mat4, frame: Mat4 = std): Corner[] {
+  const given = cornersOf(list);
+  const n = given.length;
+  // Seen from below the outline runs the other way round, so each bend goes with the side it was on.
+  const own = lies === 'floor' ? given : given.map((_, i) => ({ at: [given[n - 1 - i]!.at[0], -given[n - 1 - i]!.at[1]] as const, bulge: given[(2 * n - 2 - i) % n]!.bulge }));
+  const to = inverse(frame);
+  return own.map((c) => {
+    const p = frame === std ? c.at : applied(to, applied(std, [c.at[0], c.at[1], 0]));
+    return c.bulge ? { at: [p[0], p[1]] as const, bulge: c.bulge } : { at: [p[0], p[1]] as const };
+  });
+}
+/** A box round the middle of a frame. */
+const boxAbout = (width: number, height: number): Corner[] => doorway(width, height, -height / 2);
 
 /** Where a joint of the room goes: on the floor in its wall, the way into the room, and how much wall there is. */
 interface Spot {
@@ -85,6 +158,16 @@ function onWall(at: Vec3, foot: Vec3, out: Vec3, up: Vec3): Vec3 {
   const high = dot(sub(p, foot), up);
   return Math.abs(high) < 1.5 ? add(p, up, -high) : p;
 }
+/** The wall of a room from a hull part or a model at a place higher up than a foot of it is near: the one that people would run into there. Null for none, and in a drawn room. */
+function wallHigherUp(pair: Pair, room: string, at: Vec3): Spot | null {
+  const { frame, seen } = roomOf(pair, room);
+  if (seen.kind === 'pieces' || seen.kind === 'run') return null;
+  const up = axis(frame, 2);
+  const g = roomGrab(pair.design, pair.companion, { room, of: 'hull', at, toward: sub(add(placeOf(frame), up), at), nearFt: NEAR_FT });
+  const into = g && g.held === 'wall' ? level(back(g.out), up) : null;
+  if (!g || !into || Math.hypot(...sub(g.at, at)) > NEAR_FT) return null;
+  return { at: g.at, into, up, width: Infinity, height: Infinity };
+}
 function spotFor(tool: string, pair: Pair, from: KeptRoom, to: KeptRoom | null, at: Vec3 | undefined): Spot {
   const mine = wallsOf(pair, from.key);
   const shared = to && sharedWall(mine, wallsOf(pair, to.key), at);
@@ -92,28 +175,48 @@ function spotFor(tool: string, pair: Pair, from: KeptRoom, to: KeptRoom | null, 
   if (shared) return { at: at ? onWall(at, shared.at, shared.out, shared.up) : shared.at, into: back(shared.out), up: shared.up, width: shared.width, height: shared.height };
   if (!at) return refuse(tool, to ? `${from.row.name} and ${to.row.name} share no wall. by 'corridor' joins rooms that stand apart, move_rooms brings them together, and at says a place of your own.` : `say where: at, on the floor in a wall of ${from.row.name}.`);
   const near = nearestWall(mine, at);
-  if (!near || near.far > NEAR_FT) return refuse(tool, `there is no wall of ${from.row.name} at ${point(at)}${near ? `; the nearest is at ${point(near.at)}` : ''}.`);
+  if (!near || near.far > NEAR_FT) return wallHigherUp(pair, from.key, at) ?? refuse(tool, `there is no wall of ${from.row.name} at ${point(at)}${near ? `; the foot of the nearest is at ${point(near.at)}, and sill says how high over it a joint starts` : ''}.`);
   const w = near.wall;
   return { at: onWall(at, near.at, w.out, w.up), into: back(w.out), up: w.up, width: dot(sub(w.b, w.a), sub(w.b, w.a)) ** 0.5, height: w.height };
 }
 
+/** The words for a joint's own outline, where a box won't do. */
+const SHAPE = { type: 'array', description: `its outline in the room, in place of width, height and sill: ${BULGE}. In a wall x and y from the middle on the floor; in a floor or a ceiling seen from above, x along the room's x and y along its y, from at`, schema: { ...CORNERS, minItems: 3 } } as const;
+const HOLD = { type: 'boolean', description: "an opening to the outside: an unseen barrier keeps people from stepping off its rim, and a ship comes in over it. Left out: nobody is held" } as const;
+const WIDTH = { type: 'number', description: "in feet; in a floor or a ceiling along the room's x" } as const;
+const HEIGHT = { type: 'number', description: "in feet; in a floor or a ceiling along the room's y" } as const;
 /** For a joint to the outside: the shape it has where it comes out of the hull. */
-const OUTER = { type: 'array', description: `to the outside: its outline at the hull; the shaft between the two is made to fit, and again when the hull changes. In the plane of the wall, x and y from the middle on the floor: ${BULGE}. As in the room when left out`, schema: { ...CORNERS, minItems: 3 } } as const;
+const OUTER = { type: 'array', description: `to the outside: its outline at the hull; the shaft between the two is made to fit, and again when the hull changes. In the plane of the opening in the room, x and y as for shape: ${BULGE}. As in the room when left out`, schema: { ...CORNERS, minItems: 3 } } as const;
+
+/** Where a joint to the outside goes in a floor or a ceiling; null for one in a wall. */
+function flatFor(tool: string, pair: Pair, from: KeptRoom, at: Vec3 | undefined, lies: Flat | 'wall' | undefined): FlatSpot | null {
+  if (lies === 'wall') return null;
+  if (!at) return lies ? refuse(tool, `say where: at, on the ${lies} of ${from.row.name}.`) : null;
+  const near = lies ? null : nearestWall(wallsOf(pair, from.key), at);
+  if (near && near.far <= NEAR_FT) return null;
+  const spot = flatSpot(pair, from.key, at, lies ?? null);
+  if (!spot && !lies && wallHigherUp(pair, from.key, at)) return null;
+  if (!spot) return refuse(tool, `there is no ${lies ?? 'wall, floor or ceiling'} of ${from.row.name} within ${NEAR_FT} ft of ${point(at)}${near ? `; the foot of the nearest wall is at ${point(near.at)}, and sill says how high over it a joint starts` : ''}.`);
+  return spot;
+}
 
 // wallsAt, addRoomLink, addCorridor({ join }). What was made and where, or the reason it can't be, with what would.
 const joinRooms = roomTool(
   'join_rooms',
-  'Joins two rooms, or a room and the outside, by a door, opening or window in their wall or by a corridor between them, with the hidden parts it needs.',
+  'Joins two rooms, or a room and the outside, by a door, opening or window in their wall or by a corridor between them, with the hidden parts it needs. To the outside it goes through a wall, a floor or a ceiling, at any size: an opening there is a bay without a door that ships fly into.',
   {
     from: ROOM,
     to: { type: 'string', required: true, description: "the other room's name, or 'outside'" },
     by: { type: 'string', required: true, description: 'how', schema: { type: 'string', enum: ['door', 'opening', 'window', 'corridor'] } },
-    at: { type: 'array', description: 'where, on the floor in the wall; the middle of the shared wall when left out', schema: POINT },
-    width: FEET,
-    height: FEET,
+    at: { type: 'array', description: 'where in the wall: on the floor, or higher up, where it is to start; to the outside also a place on a floor or a ceiling. The middle of the shared wall when left out', schema: POINT },
+    in: { type: 'string', description: 'to the outside: what of the room it goes through. Left out: a wall within 4 ft of at, else the floor or the ceiling there', schema: { type: 'string', enum: ['wall', 'floor', 'ceiling'] } },
+    width: WIDTH,
+    height: HEIGHT,
+    shape: SHAPE,
     sill: { type: 'number', description: 'how high it starts over the floor; 3 for a window' },
     door_part: { type: 'integer', description: 'a door part that is there already' },
     outer: OUTER,
+    hold: HOLD,
     crew: CREW,
   },
   (s, v) => {
@@ -126,6 +229,10 @@ const joinRooms = roomTool(
     if (to && to.key === from.key) refuse(tool, 'name two rooms. add_steps joins two levels of one room.');
     if (v.outer && (!outside || v.by === 'corridor')) refuse(tool, 'outer goes with a joint to the outside.');
     if (v.door_part !== undefined && v.by !== 'door') refuse(tool, 'door_part goes with a door.');
+    if (v.in !== undefined && !outside) refuse(tool, 'in goes with a joint to the outside; add_steps joins two rooms through a floor.');
+    if (v.hold !== undefined && (!outside || v.by !== 'opening')) refuse(tool, 'hold goes with an opening to the outside.');
+    if (v.shape && v.by === 'corridor') refuse(tool, 'shape goes with a door, an opening or a window.');
+    if (v.shape && (v.width !== undefined || v.height !== undefined || v.sill !== undefined)) refuse(tool, 'shape says the size, so leave out width, height and sill.');
     if (v.by === 'corridor') {
       if (!to) return refuse(tool, 'a corridor runs between two rooms; add_corridor draws one that ends anywhere.');
       if (v.sill !== undefined || v.crew !== undefined) refuse(tool, "sill and crew don't go with a corridor; set_room changes who uses it.");
@@ -138,45 +245,82 @@ const joinRooms = roomTool(
       });
     }
     const kind = v.by as 'door' | 'opening' | 'window';
-    const spot = spotFor(tool, pair, from, to, v.at && at3(v.at));
+    const flat = outside ? flatFor(tool, pair, from, v.at && at3(v.at), v.in as Flat | 'wall' | undefined) : null;
     const door = outside ? DOOR_PLAY_SIZES.hatch : DOOR_PLAY_SIZES.interior;
     const [w, h] = kind === 'door' ? [door.widthFt, door.heightFt] : kind === 'opening' ? OPENING_FT : WINDOW_FT;
+    const said = (after: Pair, before: Pair, size: string, where: string): string => {
+      const key = madeIn('links', before.companion, after.companion)[0]!;
+      const by = kind === 'opening' ? 'an opening' : `a ${kind}`;
+      return `${linkOf(after, key).gap ? `Put ${names} ${by} between, but not joined` : `Joined ${names} by ${by}`}, ${key}, ${size} ${where}.`;
+    };
+    const uncut = (at: Mat4, outline: readonly Corner[]): string[] => wallsAt(pair.design, pair.companion, at, outline).filter((x) => !x.canCut)
+      .map((x) => `The wall of part ${x.part} is not cut there: ${x.whyNot ?? 'it can\'t be'}. Cut it yourself, or the opening stays shut.`);
+    const more = { ...(v.door_part === undefined ? {} : { door: v.door_part }), ...(v.hold === undefined ? {} : { hold: v.hold }), ...(v.crew === undefined ? {} : { crew: v.crew }) };
+    const sizeOf = (o: readonly Corner[]): string => `${num(boxOf(o).width)} by ${num(boxOf(o).height)} ft`;
+    if (flat) {
+      if (v.sill !== undefined) refuse(tool, `sill goes with a wall, and this is in the ${flat.lies}.`);
+      const at = flatFrame(pair, from.key, flat);
+      const [width, height] = [v.width ?? w, v.height ?? h];
+      if (width <= 0 || height <= 0) refuse(tool, 'width and height are over 0.');
+      const outline = v.shape ? flatCorners(v.shape, flat.lies, at) : boxAbout(width, height);
+      const whole = uncut(at, outline);
+      return roomStep(s, tool, `Add ${kind}`, [addRoomLink({ kind, from: from.key, to: 'outside', at, outline, ...(v.outer ? { outer: flatCorners(v.outer, flat.lies, at) } : {}), ...more })], (after, before) => [said(after, before, sizeOf(outline), `in the ${flat.lies} at ${point(flat.at)}`), ...whole]);
+    }
+    const spot = spotFor(tool, pair, from, to, v.at && at3(v.at));
     const sill = v.sill ?? (kind === 'window' ? Math.min(SILL_FT, Math.max(0, spot.height - (v.height ?? h) - 0.5)) : 0);
     // A size nobody gave is no larger than the wall; one that was given is taken as it is, and the core says what it thinks of it.
     const [width, height] = [v.width ?? Math.min(w, Math.max(spot.width - 0.5, 1)), v.height ?? Math.min(h, Math.max(spot.height - sill - 0.2, 1))];
     if (width <= 0 || height <= 0) refuse(tool, 'width and height are over 0.');
     const at = upright(spot.at, spot.into, spot.up);
-    const outline = doorway(width, height, sill);
-    const whole = wallsAt(pair.design, pair.companion, at, outline).filter((x) => !x.canCut);
+    const outline = v.shape ? cornersOf(v.shape) : doorway(width, height, sill);
+    const whole = uncut(at, outline);
     return roomStep(
       s, tool, `Add ${kind}`,
-      [addRoomLink({ kind, from: from.key, to: to ? to.key : 'outside', at, outline, ...(v.outer ? { outer: cornersOf(v.outer) } : {}), ...(v.door_part === undefined ? {} : { door: v.door_part }), ...(v.crew === undefined ? {} : { crew: v.crew }) })],
-      (after, before) => [
-        `${linkOf(after, madeIn('links', before.companion, after.companion)[0]!).gap ? 'Put' : 'Joined'} ${names}${linkOf(after, madeIn('links', before.companion, after.companion)[0]!).gap ? ` a ${kind} between, but not joined` : ` by a ${kind}`}, ${madeIn('links', before.companion, after.companion)[0]}, ${num(width)} by ${num(height)} ft at ${point(spot.at)}.`,
-        ...whole.map((x) => `The wall of part ${x.part} is not cut there: ${x.whyNot ?? 'it can\'t be'}. Cut it yourself, or the opening stays shut.`),
-      ],
+      [addRoomLink({ kind, from: from.key, to: to ? to.key : 'outside', at, outline, ...(v.outer ? { outer: cornersOf(v.outer) } : {}), ...more })],
+      (after, before) => [said(after, before, sizeOf(outline), `at ${point(spot.at)}`), ...whole],
     );
   },
 );
 
 // setRoomLink.
-const setLink = roomTool('set_room_joint', 'Moves or changes a door, opening or window. The old hole closes and the new one is cut. A new width or height makes its shape a plain box. door puts a plain door into an opening, or takes the door out and leaves the opening.', { link: JOINT, at: { type: 'array', description: 'its new place, on the floor in the wall', schema: POINT }, width: FEET, height: FEET, door: { type: 'boolean', description: 'with a door or without' }, outer: OUTER, crew: CREW }, (s, v) => {
+const setLink = roomTool('set_room_joint', 'Moves or changes a door, opening or window. The old hole closes and the new one is cut. A new width or height makes its shape a plain box. door puts a plain door into an opening, or takes the door out and leaves the opening.', { link: JOINT, at: { type: 'array', description: 'its new place, on the floor in the wall, or on the floor or the ceiling it is in', schema: POINT }, width: WIDTH, height: HEIGHT, shape: SHAPE, door: { type: 'boolean', description: 'with a door or without' }, outer: OUTER, hold: HOLD, crew: CREW }, (s, v) => {
   const tool = 'set_room_joint';
   const pair = pairOf(s, tool);
   const key = linkNamed(tool, pair.design, pair.companion, v.link);
   const l = linkOf(pair, key);
   if (!['door', 'opening', 'window', 'entrance'].includes(l.kind)) refuse(tool, `${key} is ${l.kind === 'lift' ? 'a lift: set_lift changes it' : 'steps: delete_room_joint and add_steps lay them anew'}.`);
   const sized = v.width !== undefined || v.height !== undefined;
-  if (!v.at && !sized && !v.outer && v.door === undefined && v.crew === undefined) refuse(tool, 'say what to change: at, width, height, door, outer or crew.');
+  if (!v.at && !sized && !v.shape && !v.outer && v.door === undefined && v.hold === undefined && v.crew === undefined) refuse(tool, 'say what to change: at, width, height, shape, door, outer, hold or crew.');
+  if (v.shape && sized) refuse(tool, 'shape says the size, so leave out width and height.');
   if (v.outer && !l.ends.some((e) => 'outside' in e)) refuse(tool, `${key} doesn't go to the outside, so it has no outer.`);
   const was = boxOf(l.outline);
   const [width, height] = [v.width ?? was.width, v.height ?? was.height];
   if (width <= 0 || height <= 0) refuse(tool, 'width and height are over 0.');
-  // A new size keeps the sill and the middle, and is a plain box.
-  const outline = sized ? doorway(width, height, was.low).map((c) => ({ at: [c.at[0] + was.middle, c.at[1]] as const })) : undefined;
+  const lies = liesIn(pair, l);
+  // A new size keeps the sill and the middle, and is a plain box. In a floor or a ceiling it keeps the middle both ways.
+  let outline: readonly Corner[] | undefined = sized ? doorway(width, height, lies ? was.low + (was.height - height) / 2 : was.low).map((c) => ({ at: [c.at[0] + was.middle, c.at[1]] as const })) : undefined;
+  let outer: readonly Corner[] | undefined;
   let at: Mat4 | undefined;
   let place = '';
-  if (v.at) {
+  if (lies) {
+    const end = l.ends[0] as { readonly room: string };
+    const old = endAt(pair, l.ends[0]!)!;
+    let spot: FlatSpot = { lies, at: placeOf(old), into: axis(old, 2) };
+    if (v.at) {
+      spot = flatSpot(pair, end.room, at3(v.at), lies) ?? refuse(tool, `there is no ${lies} of ${roomOf(pair, end.room).name} within ${NEAR_FT} ft of ${point(at3(v.at))}.`);
+      // Turned as it was.
+      const y = level(axis(old, 1), spot.into)!;
+      at = frameOf(cross(y, spot.into), y, spot.into, spot.at);
+      place = ` in the ${lies} at ${point(spot.at)}`;
+    }
+    const std = flatFrame(pair, end.room, spot);
+    if (v.shape) outline = flatCorners(v.shape, lies, std, at ?? old);
+    if (v.outer) outer = flatCorners(v.outer, lies, std, at ?? old);
+  } else {
+    if (v.shape) outline = cornersOf(v.shape);
+    if (v.outer) outer = cornersOf(v.outer);
+  }
+  if (v.at && !lies) {
     const end = l.ends[0];
     if (!end || !('room' in end)) return refuse(tool, `the first room of ${key} is gone, so there is no wall to put it in.`);
     const row = (k: string): KeptRoom => ({ key: k, row: { name: roomOf(pair, k).name } as RoomRow });
@@ -187,7 +331,7 @@ const setLink = roomTool('set_room_joint', 'Moves or changes a door, opening or 
     place = ` at ${point(spot.at)}`;
   }
   const boxed = sized && (l.outline.length !== 4 || l.outline.some((c) => c.bulge)) ? ' Its shape is a plain box now.' : '';
-  return roomStep(s, tool, 'Change connection', [setRoomLink(key, { ...(at ? { at } : {}), ...(outline ? { outline } : {}), ...(v.door === undefined ? {} : { door: v.door ? {} : 'none' }), ...(v.outer ? { outer: cornersOf(v.outer) } : {}), ...(v.crew === undefined ? {} : { crew: v.crew }) })], (after) => {
+  return roomStep(s, tool, 'Change connection', [setRoomLink(key, { ...(at ? { at } : {}), ...(outline ? { outline } : {}), ...(v.door === undefined ? {} : { door: v.door ? {} : 'none' }), ...(outer ? { outer } : {}), ...(v.hold === undefined ? {} : { hold: v.hold }), ...(v.crew === undefined ? {} : { crew: v.crew }) })], (after) => {
     const now = boxOf(linkOf(after, key).outline);
     return `${linkWords(after.companion, key)}, now ${num(now.width)} by ${num(now.height)} ft${place}${v.crew === undefined ? '' : v.crew ? ', for crew too' : ', not for crew'}.${boxed}`;
   });

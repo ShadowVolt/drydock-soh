@@ -40,6 +40,7 @@ pub mod qt_text;
 pub mod report;
 pub mod report_text;
 pub mod rounds;
+pub mod seam_lines;
 pub mod ship_parts;
 pub mod ship_systems;
 pub mod textures;

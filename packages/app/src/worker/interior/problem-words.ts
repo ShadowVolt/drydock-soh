@@ -48,8 +48,11 @@ export function inUserWords(on: Pick<InteriorOn, 'design' | 'companion'>, said: 
     return group === undefined || on.companion.names[String(id)] ? called : `${called} ("${group}")`;
   };
   const each = /(\d+)(?: \("([^"]*)"\))?/g;
+  // A name may go on past what reads as a mention: "Room 2, port".
+  const named = (at: number, least: number): boolean => [...roomNames].some((n) => n.length >= least && said.slice(at, at + n.length).toLowerCase() === n && !/\d/.test(said.charAt(at + n.length)));
   return said.replace(mentioned(), (all: string, offset: number) => {
-    if (roomNames.has(all.toLowerCase())) return all;
+    // A room called "Hull" alone is shorter than "Hull 1", which stays a part.
+    if (named(offset, all.length)) return all;
     const at = all.search(/\d/);
     const rest = all.slice(at);
     let known = false;
@@ -68,8 +71,7 @@ export function inUserWords(on: Pick<InteriorOn, 'design' | 'companion'>, said: 
 export function problemSentence(on: Pick<InteriorOn, 'design' | 'companion'>, p: api.Problem, rooms: readonly string[], roomOf: (part: number) => string | null, linkOf: ReadonlyMap<number, string>): string {
   const t = TEXT.interior.problems;
   const name = (id: number): string => partWords(on, id, roomOf(id), linkOf.get(id));
-  // Two titles name sides by their keys, which nobody sees.
-  if (p.id === 'room-edge-open' && rooms[0] !== undefined) return t.edgeOpen(rooms[0], /\bedge p/.test(p.title) ? 1 : 2);
+  // The title names sides by their keys, which nobody sees.
   if (p.id === 'room-outgrown' && rooms[0] !== undefined) {
     const walked = p.parts.length > 0 && p.parts.every((id) => api.getPart(on.design, id)?.type === api.PART_TYPES.RoomVoid);
     return walked ? t.outgrownWalked(rooms[0]) : t.outgrown(rooms[0]);

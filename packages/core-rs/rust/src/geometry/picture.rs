@@ -560,14 +560,23 @@ pub fn picture_outline(file: &[u8], o: &OutlineOptions) -> Result<Outlined, SohE
     let color = |line: usize, i: usize| if o.columns { p.color(line, i) } else { p.color(i, line) };
     let filled = |l: &usize| (0..long).any(|i| solid(*l, i));
     (first, last) = ((first..=last).find(filled).unwrap_or(first), (first..=last).rev().find(filled).unwrap_or(last));
-    // A soft edge along the stations ends half way too: a line at either end with under half the color of the lines just inside it is its fade.
+    // A soft edge along the stations ends half way too, by the color it comes to when it is followed inward, as in `spans`.
     let strength = |l: usize| (0..long).map(|i| distance(&color(l, i), &background)).fold(0.0, f64::max);
-    while first < last && strength(first) < 0.5 * (first + 1..=(first + 3).min(last)).map(strength).fold(0.0, f64::max) {
-        first += 1;
-    }
-    while first < last && strength(last) < 0.5 * (last.saturating_sub(3).max(first)..last).map(strength).fold(0.0, f64::max) {
-        last -= 1;
-    }
+    let half_way = |from: usize, to: usize| {
+        let line = |k: usize| if from <= to { from + k } else { from - k };
+        let (mut k, mut has) = (0, vec![strength(from)]);
+        while k < from.abs_diff(to) && k < RAMP {
+            let next = strength(line(k + 1));
+            if next - has[k] <= TAIL * next {
+                break;
+            }
+            has.push(next);
+            k += 1;
+        }
+        line(has.iter().position(|s| *s >= 0.5 * has[k]).unwrap_or(k))
+    };
+    first = half_way(first, last);
+    last = half_way(last, first);
     let unsure = unsure_share(&kinds, w, h, if o.columns { [lo, 0, hi, h] } else { [0, lo, w, hi] }).0;
     if o.range.is_none() {
         (lo, hi) = (first, last + 1);
@@ -803,7 +812,9 @@ mod tests {
         let png = drawn(100, 100, |x, y| fade(x, 30.0, 70.0) * fade(y, 30.0, 70.0));
         let edges: Vec<f64> = picture_edges(&png, [50.5, 0.0], [50.5, 100.0], None).unwrap().iter().map(|e| e.along).collect();
         assert!(edges.len() == 2 && (edges[0] - 30.0).abs() < 0.3 && (edges[1] - 70.0).abs() < 0.3, "{edges:?}");
-        for contrast in [10.0, 40.0, 100.0, 180.0] {
+        // At a limit so high that three of its pixels are near it the fade is no clear step, and the refusal names a contrast that reads it.
+        assert!(matches!(outline(&png, 180.0), Outlined::Unclear(_)));
+        for contrast in [10.0, 40.0, 100.0, working_contrast(&png, None, Some(180.0)).unwrap()] {
             let Outlined::Clear(r) = outline(&png, contrast) else { panic!("unclear at {contrast}") };
             // The stations at the two ends lie in the fade across them, and read the same.
             for s in [r.stations.first().unwrap(), r.stations.last().unwrap(), &r.stations[r.stations.len() / 2]] {

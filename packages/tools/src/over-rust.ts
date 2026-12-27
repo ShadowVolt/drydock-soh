@@ -146,7 +146,7 @@ export const overRust: ToolQuestions = {
   loadLayers(doc, files) {
     const { answer, loaded, trouble, older } = op('save.loadLayers', { doc: handle(doc), files, send: false });
     (doc as unknown as { took(a: typeof answer): unknown }).took(answer);
-    return { loaded, trouble: trouble as never, older };
+    return { loaded, trouble: trouble as never, older, became: answer?.became ?? [] };
   },
   close: (doc) => (doc as unknown as { close(): void }).close(),
 };

@@ -88,6 +88,8 @@ export class CameraMoves {
   private readonly offs: (() => void)[] = [];
   /** The camera as Stand here or a kept walk left it, while it stays there; null otherwise. */
   private stood: Orbit | null = null;
+  /** Whether that is on a floor, at eye height over it. */
+  private onFloor = false;
   /** Whether the walk under way began from a standing view. */
   private walkFromStood = false;
   private readonly standing = new Set<() => void>();
@@ -149,6 +151,14 @@ export class CameraMoves {
     return this.stood ? eyeOf(this.stood) : null;
   }
 
+  /** The feet of somebody who stands on a floor, and their up; null for a view that was walked to through the air, and while nobody stands. */
+  get standingFeet(): { readonly at: api.Vec3; readonly up: api.Vec3 } | null {
+    const pose = this.walk ? null : (this.inside?.pose ?? (this.onFloor ? this.stood : null));
+    if (!pose) return null;
+    const [eye, up, high] = [eyeOf(pose), pose.up ?? ([0, 0, 1] as const), this.d.eyeFt()];
+    return { at: [eye[0] - up[0] * high, eye[1] - up[1] * high, eye[2] - up[2] * high], up };
+  }
+
   /** Calls `fn` when standing begins or ends, and as a walk's eye moves; the returned function stops it. */
   onStanding(fn: () => void): () => void {
     this.standing.add(fn);
@@ -159,7 +169,8 @@ export class CameraMoves {
     for (const fn of [...this.standing]) fn();
   }
 
-  private setStood(o: Orbit | null): void {
+  private setStood(o: Orbit | null, onFloor = false): void {
+    this.onFloor = onFloor;
     // A copy, so the camera's own object changing in place still reads as a move away.
     this.stood = o && { ...o, target: [o.target[0], o.target[1], o.target[2]] };
     this.tellStanding();
@@ -299,7 +310,7 @@ export class CameraMoves {
     this.d.viewport.orbit = pose;
     this.d.status('');
     this.d.cameraMoved();
-    this.setStood(pose);
+    this.setStood(pose, true);
   }
 
   // ------------------------------------------------------------ standing in a room

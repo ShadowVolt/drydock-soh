@@ -15,7 +15,7 @@ use crate::build::hull::both_sides::copy_across;
 use crate::build::hull::contacts::metric;
 use crate::build::hull::cut_opens::opened_by_slip;
 use crate::build::hull::cut_told::cut_told;
-use crate::build::hull::boolean::{boolean_joined, BooleanMode, BooleanOptions, BooleanOptionsNewFaces, THIN_FLOOR_FT};
+use crate::build::hull::boolean::{boolean_under, BooleanMode, BooleanOptions, BooleanOptionsNewFaces, THIN_FLOOR_FT};
 use crate::build::hull::bridge::{bridge_faces, BridgeEndFaces, BridgeOptions};
 use crate::build::hull::decimate::{check_decimate_options, decimate_meshes, split_share, surface_distance, target_count, DecimateMeshesOpts, DecimatePlan, DecimatePlanForm, DecimateStop};
 use crate::build::hull::deform::{deform_faces, read_deform, DeformRange, DeformSpec, DeformSpecTaperScale};
@@ -26,6 +26,7 @@ use crate::build::hull::extrude_edges::{extrude_edges_as, ExtrudeEdgesOptions, E
 use crate::build::hull::faces::faces_of;
 use crate::build::hull::fillet::{fillet_faces, fillet_floor};
 use crate::build::hull::fillet_trim::{ft_text, read_fillet_options, FilletOptions};
+use crate::build::hull::lying::Diagonals;
 use crate::build::hull::forms::{loft_as_form, lost_cuts, open_notes, sections_from_now};
 use crate::build::hull::frames::{point_text, Frame};
 use crate::build::hull::inset::{inset_as, InsetOptions, InsetOptionsMode};
@@ -65,7 +66,8 @@ use crate::format::errors::SohError;
 use crate::format::geometry::decode_face_attr;
 use crate::format::part_types::{BARRIER, HULL, HULL_VOID, MESH, ROOM, ROOM_VOID, WINDOW};
 use crate::format::parts::{Part, PartBody, PartId};
-use crate::interior::cuts::{same_face, with_walls_whole};
+use crate::interior::cuts::{has_link_holes, same_face, with_walls_whole};
+use crate::geometry::voids::open_edges;
 use crate::companion::drawings::{drawing_of, with_drawing, Drawing};
 use crate::given::{plural, AxisOrDirection, Twin, TypeOrName};
 use crate::js::jsmath::{hypot3, pow};
@@ -489,18 +491,7 @@ impl BridgeEnd {
         let BridgeEnd::Region { part, region } = self else { return Some(self.clone()) };
         let id = part.unwrap_or(id);
         let (old, new) = (own_mesh(before.parts.held(id)?)?, own_mesh(now.parts.held(id)?)?);
-        let region = match region {
-            FaceSelector::Faces { faces } => {
-                let mut all: Vec<u32> = faces.iter().map(|f| same_face(old, *f, new)).collect::<Option<_>>()?;
-                all.sort_unstable();
-                all.dedup();
-                FaceSelector::Faces { faces: all }
-            }
-            FaceSelector::Seed { seed, max_angle_deg } => FaceSelector::Seed { seed: f64::from(same_face(old, *seed as u32, new)?), max_angle_deg: *max_angle_deg },
-            FaceSelector::LikeBy { like, by } => FaceSelector::LikeBy { like: like.iter().map(|f| same_face(old, *f as u32, new).map(f64::from)).collect::<Option<_>>()?, by: *by },
-            FaceSelector::BoxArea { .. } | FaceSelector::Areas { .. } => region.clone(),
-        };
-        Some(BridgeEnd::Region { part: *part, region })
+        Some(BridgeEnd::Region { part: *part, region: region_on(region, old, new)? })
     }
 
     /// The end on `faces` (its part's), face-level: a region's selector resolved on them, or the opening's edge as given.
@@ -521,6 +512,21 @@ impl Bridge {
     fn other(&self) -> Option<PartId> {
         self.end_b.part().filter(|p| *p != self.id)
     }
+}
+
+/// The faces of one mesh that a selector picks, by the numbers they have in another whose faces are the same or are cut into pieces: None where one isn't there.
+fn region_on(region: &FaceSelector, old: &Mesh, new: &Mesh) -> Option<FaceSelector> {
+    Some(match region {
+        FaceSelector::Faces { faces } => {
+            let mut all: Vec<u32> = faces.iter().map(|f| same_face(old, *f, new)).collect::<Option<_>>()?;
+            all.sort_unstable();
+            all.dedup();
+            FaceSelector::Faces { faces: all }
+        }
+        FaceSelector::Seed { seed, max_angle_deg } => FaceSelector::Seed { seed: f64::from(same_face(old, *seed as u32, new)?), max_angle_deg: *max_angle_deg },
+        FaceSelector::LikeBy { like, by } => FaceSelector::LikeBy { like: like.iter().map(|f| same_face(old, *f as u32, new).map(f64::from)).collect::<Option<_>>()?, by: *by },
+        FaceSelector::BoxArea { .. } | FaceSelector::Areas { .. } => region.clone(),
+    })
 }
 
 fn grouped(n: f64) -> String {
@@ -832,6 +838,17 @@ impl Op for AddSectionLoft {
     }
 }
 
+/// Runs a tool on hull parts with the holes of their doors, windows and hallways closed, and has each cut again where its door is: the wall is one thing to whoever slices or bends it, and its rooms
+/// go by the whole of it. For a tool that is told no faces by their numbers, which the closed holes change.
+fn on_whole_walls<'a>(before: &State, parts: &[PartId], tool: impl Fn(&State) -> Result<Made<'static>, SohError>) -> Result<Made<'a>, SohError> {
+    if parts.iter().any(|p| has_link_holes(before, *p)) {
+        if let Some(made) = with_walls_whole(before, parts, &tool)? {
+            return Ok(made);
+        }
+    }
+    tool(before)
+}
+
 /// Slices part `id` (a Hull or Mesh part) with `plane`, as sliceFaces does with `opts`: 'trim' (the default) keeps the side the normal points away from and caps the cut; 'split' adds the cut's edges for a panel line or chine.
 #[derive(Clone)]
 pub struct SlicePart {
@@ -846,6 +863,13 @@ impl Op for SlicePart {
     }
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        on_whole_walls(before, &[self.id], |s| self.on(s))
+    }
+}
+
+impl SlicePart {
+    /// The edit on the part as it stands.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
         let (id, d) = (self.id, before.design());
         let what = format!("can't slice part {id}");
         let faces = editable_part(d, id, &what)?;
@@ -876,9 +900,9 @@ impl Op for CutPart {
         let mut parts = vec![self.id];
         parts.extend(if let CutterSpec::Part { part } = &self.cutter { Some(*part) } else { None });
         // A hull with Drydock's own doors cut in it isn't closed: the holes close for the cut and are cut again after it.
-        match with_walls_whole(before, &parts, |s| self.on(s))? {
+        match with_walls_whole(before, &parts, |s| self.on(s, cx))? {
             Some(made) => Ok(made),
-            None => self.on(before),
+            None => self.on(before, cx),
         }
     }
 }
@@ -901,7 +925,7 @@ impl CutPart {
     }
 
     /// The edit on the parts as they stand.
-    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
+    fn on(&self, before: &State, cx: &Cx) -> Result<Made<'static>, SohError> {
         let (id, d, o) = (self.id, before.design(), &self.opts);
         let what = format!("can't cut part {id}");
         let refuse = |text: String| Err(SohError::new(format!("{what}: {text}")));
@@ -939,7 +963,13 @@ impl CutPart {
             _ => BooleanMode::Difference,
         };
         let new_faces = if o.mode == CutOptionsMode::Union && o.face_attributes.is_none() { BooleanOptionsNewFaces::Own } else { BooleanOptionsNewFaces::FromCut { from_cut: o.face_attributes.clone().unwrap_or_default() } };
-        let r = boolean_joined(faces, cutter, mode, &BooleanOptions { new_faces: Some(new_faces), what: Some(what.clone()) });
+        let diagonals = cx.diagonals().cloned().unwrap_or_else(|| {
+            // What lies on a part that is united stays on it.
+            let (on, but): (Vec<PartId>, Vec<PartId>) = [id].into_iter().chain(by).partition(|p| *p == id || mode == BooleanMode::Union);
+            Diagonals::under_things(d, before.companion(), &on, &but)
+        });
+        let diagonals = if let Some(s) = cx.alike(id) { diagonals.on_both_sides(s) } else { diagonals };
+        let r = boolean_under(faces, cutter, mode, &BooleanOptions { new_faces: Some(new_faces), what: Some(what.clone()) }, true, &diagonals);
         let r = r.map_err(|e| match cut_already(before.companion(), id, cutter).filter(|_| mode == BooleanMode::Difference && e.message.contains("the cut would remove nothing")) {
             Some(n) => SohError::new(format!("{what}: cut {n}, which part {id} keeps and makes again when its shape changes, already took away what this cutter reaches. Leave this cut out, or take cut {n} out first (setCutter with null)")),
             None => e,
@@ -981,7 +1011,11 @@ impl CutPart {
             notes.push(format!("moved {} onto an edge to clear a thin face", count(r.moved_to_edge, "seam point")));
         }
         if r.thin_kept != 0.0 {
-            notes.push(format!("kept {} along the seam (each at least {} across)", count(r.thin_kept, "thin face"), metric(THIN_FLOOR_FT)));
+            let n = count(r.thin_kept, "thin face");
+            notes.push(match &r.thin_along {
+                Some(x) => format!("kept {n} {} to clear {}", x.said(), if r.thin_kept == 1.0 { "it" } else { "them" }),
+                None => format!("kept {n} along the seam (each at least {} across)", metric(THIN_FLOOR_FT)),
+            });
         }
         let max_deg = match o.merge_flat {
             Some(CutOptionsMergeFlat::Flag(true)) => Some(0.3),
@@ -1148,13 +1182,37 @@ impl Op for PushPull {
     }
 
     fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
-        let (id, d) = (self.id, before.design());
+        let id = self.id;
         let what = format!("can't push or pull part {id}");
-        let o = settled(&self.opts, &what)?;
+        settled(&self.opts, &what)?;
         // A body that keeps its lines (B).
         if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
             return Ok(made);
         }
+        let stands = self.on(before);
+        let open = |d: &Design| d.parts.held(id).and_then(|p| own_mesh(p)).map_or(0, |m| open_edges(m).len());
+        if !has_link_holes(before, id) || stands.as_ref().is_ok_and(|made| open(made.design()) <= open(before.design())) {
+            return stands;
+        }
+        // Round the hole of a door or a hallway a wall is in pieces, which the push tore, or ran into each other: the wall is pushed as one, and the hole cut in it again.
+        let on_whole = |s: &State| {
+            let mesh = |s: &State| s.design().parts.held(id).and_then(|p| own_mesh(p)).cloned();
+            let region = mesh(before).zip(mesh(s)).and_then(|(old, new)| region_on(&self.region, &old, &new)).ok_or_else(|| SohError::new(format!("{what}: its faces aren't there")))?;
+            PushPull { region, ..self.clone() }.on(s)
+        };
+        match with_walls_whole(before, &[id], on_whole) {
+            Ok(Some(made)) => Ok(made),
+            _ => stands,
+        }
+    }
+}
+
+impl PushPull {
+    /// The edit on the part as it stands.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
+        let (id, d) = (self.id, before.design());
+        let what = format!("can't push or pull part {id}");
+        let o = settled(&self.opts, &what)?;
         let faces = editable_part(d, id, &what)?;
         let picked = resolve_faces(&to_mesh(faces), faces, &self.region, &what)?;
         let r = push_pull_as(faces, &picked, &self.opts, &what, &format!("part {id}"), Some(others(d, &[id])))?;
@@ -1232,6 +1290,13 @@ impl Op for SubdivideParts {
     }
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        on_whole_walls(before, &self.list(), |s| self.on(s))
+    }
+}
+
+impl SubdivideParts {
+    /// The edit on the parts as they stand.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
         let (list, d, opts) = (self.list(), before.design(), &self.opts);
         if list.is_empty() {
             return Err(SohError::new("can't subdivide parts: give at least one part id, as a list such as [3]"));
@@ -1345,8 +1410,8 @@ impl Op for BevelEdges {
         let width = metres(o.width, None);
         let how = if o.profile == Some(BevelOptionsProfile::Chamfer) { format!("chamfered {width}") } else { format!("rounded {width} in {}", count(r.segments, "segment")) };
         let more = if r.added >= 0.0 { format!("adding {}", count(r.added, "triangle")) } else { format!("with {} fewer triangle{}", -r.added, if r.added == -1.0 { "" } else { "s" }) };
-        let note = format!("bevelled {} of part {id}, {how}, {more}; the design now has {}", count(f64::from(r.edges), "edge"), triangles(rest + tris(&out)));
-        replaced(before, id, &out, vec![note])
+        let note = format!("beveled {} of part {id}, {how}, {more}; the design now has {}", count(f64::from(r.edges), "edge"), triangles(rest + tris(&out)));
+        replaced(before, id, &out, std::iter::once(note).chain(r.note()).collect())
     }
 }
 
@@ -1502,6 +1567,14 @@ impl Op for SymmetrizePart {
     }
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        // A copy on the other side has the holes too.
+        if self.s.twin.is_some() { self.on(before) } else { on_whole_walls(before, &[self.id], |s| self.on(s)) }
+    }
+}
+
+impl SymmetrizePart {
+    /// The edit on the part as it stands.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
         let (id, s, d) = (self.id, &self.s, before.design());
         let what = format!("can't symmetrize part {id}");
         let refuse = |text: String| Err(SohError::new(format!("{what}: {text}")));
@@ -1679,6 +1752,13 @@ impl Op for DeformPart {
     }
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        on_whole_walls(before, &[self.id], |s| self.on(s))
+    }
+}
+
+impl DeformPart {
+    /// The edit on the part as it stands.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
         let (id, d) = (self.id, before.design());
         let what = format!("can't deform part {id}");
         let faces = editable_part(d, id, &what)?;
@@ -1730,6 +1810,13 @@ impl Op for DecimateParts {
     }
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        on_whole_walls(before, &once(&self.ids), |s| self.on(s))
+    }
+}
+
+impl DecimateParts {
+    /// The edit on the parts as they stand.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
         let (list, d, plan) = (once(&self.ids), before.design(), &self.plan);
         if list.is_empty() {
             return Err(SohError::new("can't decimate parts: give at least one part id, as a list such as [3]"));

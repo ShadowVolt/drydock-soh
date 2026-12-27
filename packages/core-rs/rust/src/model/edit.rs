@@ -38,6 +38,7 @@ use crate::build::hull::forms::joined_cuts;
 use crate::build::hull::overlay_follow::{drop_gone_overlay_marks, follow_overlays, gone_overlay_marks, motion_by_points, with_follow, CarriedMarks, FollowOverlaysO};
 use crate::companion::face_marks::{marks_by_face, FacesFrom};
 use crate::build::hull::steps;
+use crate::build::hull::lying::Diagonals;
 use crate::build::hull::symmetry::{Symmetry, SymmetryLink};
 use crate::companion::drawings::{copy_drawings, drawings_by_new};
 use crate::companion::drop::drop_removed_parts;
@@ -60,6 +61,7 @@ use crate::model::hull_motion::{FaceRun, HullMotion, MadeFrom};
 use crate::model::op_table::{find, maker, names, OpRow, Side};
 use crate::format::header::PALETTE_SIZE;
 use crate::interior::canopy_follow::WindowsFollow;
+use crate::interior::holes_follow::HolesFollow;
 use crate::texture::make_room::{climb_with, Around};
 use crate::texture::surface_state::SurfaceSources;
 use crate::wire::{EditNamed, Value};
@@ -124,9 +126,20 @@ pub struct Cx {
     along: Vec<PartId>,
     /// Inside a withSymmetry: the parts it keeps alike on both sides, each about its plane.
     alike: Vec<(PartId, Symmetry)>,
+    /// Where a cut that is made again keeps the points on the diagonals of bent sides; None for one that finds out by itself what lies on its part.
+    diagonals: Option<Diagonals>,
 }
 
 impl Cx {
+    /// For cuts that are made again (build/hull/steps.rs).
+    pub(crate) fn of_cuts_again(diagonals: Diagonals) -> Cx {
+        Cx { diagonals: Some(diagonals), ..Cx::default() }
+    }
+
+    pub(crate) fn diagonals(&self) -> Option<&Diagonals> {
+        self.diagonals.as_ref()
+    }
+
     pub fn went_along(&mut self, ids: &[PartId]) {
         self.along.extend(ids);
     }
@@ -187,6 +200,11 @@ pub struct Made<'a> {
 impl<'a> Made<'a> {
     pub fn new(design: Arc<Design>, told: ChangeEvent) -> Made<'a> {
         Made { design, told, companion: None, removed_here: vec![], motions: vec![], made_from: vec![], face_runs: vec![], planes: None, label: None, record: None }
+    }
+
+    /// The design it leaves.
+    pub fn design(&self) -> &Arc<Design> {
+        &self.design
     }
 
     /// The design as it was, by an edit that did nothing to it.
@@ -485,7 +503,18 @@ fn run_in_list(edit: &Edit, before: &State, later: u16, cx: &mut Cx) -> Result<D
 
 fn run_on(edit: &Edit, before: &State, cx: &mut Cx) -> Result<Done, SohError> {
     let (mut done, made_from) = run_once(edit, before, cx)?;
-    if cx.is_inside_wrapper() || !WindowsFollow::is_asked(before, &done.state, &made_from) {
+    if cx.is_inside_wrapper() {
+        return Ok(done);
+    }
+    // The hole of a door goes with the wall it is in, whatever tool moved that. No edit is refused for it.
+    if let Some(follow) = HolesFollow::asked(before, &done) {
+        if let Ok((after, _)) = run_once(&Edit::internal(Arc::new(follow)), &done.state, cx) {
+            done.told = merge_changes(&done.told, &after.told);
+            done.state = after.state;
+            done.told.companion = changed_keys(&before.companion, &done.state.companion);
+        }
+    }
+    if !WindowsFollow::is_asked(before, &done.state, &made_from) {
         return Ok(done);
     }
     // A window that cuts a hull, its shape and its hole go together, whatever tool changed one of them.
@@ -538,6 +567,10 @@ fn run_once(edit: &Edit, before: &State, cx: &mut Cx) -> Result<(Done, Vec<MadeF
     }
     // Faces that no longer lie flat, or hang together, come apart.
     design = faces_kept(&before.design, &design)?;
+    // A picked firing point stays when its station moves, and goes with the part it was picked on (build/firing_point.rs).
+    if !wrapper && !every_part {
+        crate::build::firing_point::follow_moves(before, &mut design, &mut told, &made.motions)?;
+    }
     let marks = CarriedMarks { step, motions: if every_part { &[] } else { &motions }, carried: &carried, followed: followed.as_ref(), made_from: &made.made_from, from };
     let was = pins_of(&before.companion);
     let (mut gone, mut carried_pins) = marks.pins(from)?;

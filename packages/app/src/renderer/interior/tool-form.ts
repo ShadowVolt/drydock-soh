@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: MIT
 // The choices of a drawing tool, as rows in the tool slot: a pick of a few, a length or an angle to type, a line of words, a
 // button. It is built once and updated in place, so a field keeps what is typed in it; a field with something that isn't
-// a number keeps the text and is marked, and the last good value stands.
+// a number keeps the text and is marked while it has the keys. Esc, or leaving it so marked, puts back the value it had.
 import { parseLength, toDisplay } from '../units';
 import { el, setText, syncChildren } from '../systems/dom';
 import type { InteriorDeps } from './deps';
+
+/** Notes `now()` and answers what sets it again. */
+const keeping = (now: () => number, set: (v: number) => void): (() => () => void) => () => {
+  const was = now();
+  return () => set(was);
+};
 
 export type Option<T> = readonly [value: T, word: string, tip?: string];
 
@@ -12,6 +18,7 @@ export class ToolForm {
   readonly element = el('div');
   private readonly updates: (() => void)[] = [];
   private readonly offUnits: () => void;
+  private readonly cancels: (() => void)[] = [];
 
   constructor(private readonly d: InteriorDeps, title: string) {
     this.element.id = 'tool-panel'; // the tool panels' look
@@ -23,6 +30,10 @@ export class ToolForm {
   /** Writes every row again from what it shows. */
   show(): void {
     for (const fn of this.updates) fn();
+  }
+  /** `fn` hears of each field's typing being taken back, so that whoever holds it until the field is left drops it. */
+  onCancel(fn: () => void): void {
+    this.cancels.push(fn);
   }
   dispose(): void {
     this.offUnits();
@@ -60,7 +71,7 @@ export class ToolForm {
   /** A field for a length in the window's unit, held in feet; `least`: the smallest it takes. */
   length(label: string, now: () => number, set: (ft: number) => void, o: { readonly least?: number; readonly shown?: () => boolean } = {}): void {
     const units = this.d.ctx.units;
-    this.field(label, () => String(Number(toDisplay(now(), units()).toFixed(2))), (t) => parseLength(t, units()), set, () => units(), o);
+    this.field(label, () => String(Number(toDisplay(now(), units()).toFixed(2))), (t) => parseLength(t, units()), set, keeping(now, set), () => units(), o);
   }
   /** A field for an angle in degrees. */
   degrees(label: string, now: () => number, set: (deg: number) => void, o: { readonly most?: number; readonly shown?: () => boolean } = {}): void {
@@ -68,7 +79,7 @@ export class ToolForm {
       const n = Number(t.replace('°', '').trim());
       return t.trim() !== '' && Number.isFinite(n) && Math.abs(n) <= (o.most ?? Infinity) ? n : null;
     };
-    this.field(label, () => String(Number(now().toFixed(1))), read, set, () => '°', o);
+    this.field(label, () => String(Number(now().toFixed(1))), read, set, keeping(now, set), () => '°', o);
   }
 
   /** A field for how many, a whole number from 1 to `most`. */
@@ -77,7 +88,7 @@ export class ToolForm {
       const n = Number(t.trim());
       return Number.isInteger(n) && n >= 1 && n <= most ? n : null;
     };
-    this.field(label, () => String(now()), read, set, () => '', {});
+    this.field(label, () => String(now()), read, set, keeping(now, set), () => '', {});
   }
 
   /** A line of words; an empty one isn't there. */
@@ -110,7 +121,8 @@ export class ToolForm {
     });
   }
 
-  private field(label: string, text: () => string, read: (t: string) => number | null, set: (v: number) => void, unit: () => string, o: { readonly least?: number; readonly shown?: () => boolean }): void {
+  /** `keep`: notes the value as it is, and answers what puts it back. */
+  private field(label: string, text: () => string, read: (t: string) => number | null, set: (v: number) => void, keep: () => () => void, unit: () => string, o: { readonly least?: number; readonly shown?: () => boolean }): void {
     const i = el('input');
     i.type = 'text';
     i.spellcheck = false;
@@ -124,7 +136,18 @@ export class ToolForm {
       if (ok) set(v);
     };
     let typed = false;
+    let back: (() => void) | null = null;
+    const cancel = (): void => {
+      i.classList.remove('invalid');
+      i.setAttribute('aria-invalid', 'false');
+      typed = false;
+      if (!back) return;
+      back();
+      back = null;
+      for (const fn of this.cancels) fn();
+    };
     i.addEventListener('input', () => {
+      back ??= keep();
       typed = true;
       take();
     });
@@ -133,15 +156,13 @@ export class ToolForm {
       // The keys go back to the view, where the next Enter or Esc is the tool's.
       e.preventDefault();
       e.stopPropagation();
-      if (e.key === 'Escape') {
-        i.classList.remove('invalid');
-        i.setAttribute('aria-invalid', 'false');
-      }
+      if (e.key === 'Escape') cancel();
       i.blur();
     });
     i.addEventListener('blur', () => {
-      if (i.getAttribute('aria-invalid') === 'true') return;
+      if (i.getAttribute('aria-invalid') === 'true') cancel();
       typed = false;
+      back = null;
       this.show();
     });
     this.updates.push(() => {

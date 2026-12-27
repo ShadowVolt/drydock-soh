@@ -24,7 +24,7 @@
 
 ## Interior
 
-- [Rooms](rooms.md): rooms and hallways, their shape and place
+- [Rooms](rooms.md): rooms, hallways and platforms, their shape and place
 - [Doors and windows](doors-and-windows.md): openings, and doors of your own
 - [Stairs and lifts](stairs-and-lifts.md): from floor to floor
 - [Furniture](furniture.md): placing, arranging, reusing

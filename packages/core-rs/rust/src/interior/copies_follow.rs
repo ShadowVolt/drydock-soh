@@ -20,6 +20,7 @@ use super::runs::leg_place;
 use super::shape::floor_at;
 use super::links::{remove_link, rooms_of, LinkPatch, SetRoomLink};
 use super::place::overlaps;
+use super::platforms::{host_of, platform_of};
 use super::save_room::parts_and_joints;
 use super::saved_rooms::{areas_of, is_within, rooms_differ, stops_in, touches};
 use super::shape::listed;
@@ -479,7 +480,8 @@ fn follow(before: &State, user: &State, s: &CopySet, from: usize, to: &[usize], 
     let owned = owners(before.design(), before.companion())?;
     let mut kept: HashSet<PartId> = after.iter().filter_map(|k| room_in(user, k)).flat_map(|r| r.parts.iter().filter_map(|p| p.part).collect::<Vec<_>>()).collect();
     kept.extend(user.companion().rooms.iter().flat_map(|e| e.links.values()).filter(|l| touches(l, &after)).flat_map(|l| &l.parts).filter_map(|p| p.part));
-    let was_in = |id: &PartId| owned.get(id).is_some_and(|o| order.contains(&o.0)) && before.design().parts.held(*id).is_some();
+    // Nor what stood in a room that this step deleted, linked or not: it stayed, and stands in the room round it now.
+    let was_in = |id: &PartId| owned.get(id).is_some_and(|o| order.contains(&o.0) || room_in(user, &o.0).is_none()) && before.design().parts.held(*id).is_some();
     let fresh: Vec<PartId> = ids.iter().copied().filter(|id| !s.parts[from].contains(&Some(*id)) && !kept.contains(id) && !was_in(id)).collect();
     let columns = s.parts[from].len();
     let new: Vec<(Text, PartId)> = fresh.iter().enumerate().map(|(i, id)| (member(columns + i), *id)).collect();
@@ -579,14 +581,20 @@ fn follow(before: &State, user: &State, s: &CopySet, from: usize, to: &[usize], 
     Ok((now.done, set, said))
 }
 
-/// The rooms that a step made inside some rooms, with those in them.
+/// The rooms that a step made inside some rooms, with those in them; and the platforms it brought into them from other rooms, as whatever is brought in comes into the copies. Not one that is linked
+/// itself: a room is in one set.
 fn rooms_new_inside(before: &State, user: &State, rooms: &[Text]) -> Vec<Text> {
     let Some(e) = &user.companion().rooms else { return vec![] };
+    let linked: Vec<Text> = sets_in(e).into_iter().flat_map(|s| s.rooms).flatten().collect();
+    let brought = |x: &Text, into: &Text| {
+        let was = before.companion().rooms.as_ref().and_then(|e| host_of(e, x));
+        e.rooms.get(x).is_some_and(|r| platform_of(r).is_some()) && was.as_ref() != Some(into) && !linked.contains(x)
+    };
     let mut out: Vec<Text> = vec![];
     let mut todo: Vec<Text> = rooms.to_vec();
     while let Some(k) = todo.pop() {
         for x in e.rooms.get(&k).iter().flat_map(|r| &r.inside) {
-            if room_in(before, x).is_none() && e.rooms.get(x).is_some() && !out.contains(x) && !rooms.contains(x) {
+            if (room_in(before, x).is_none() || brought(x, &k)) && e.rooms.get(x).is_some() && !out.contains(x) && !rooms.contains(x) {
                 out.push(x.clone());
                 todo.push(x.clone());
             }

@@ -4,7 +4,7 @@
 use super::super::forms::FormState;
 use super::forms::{body, form, mesh, n, ship, state, then, whole_of_half, with_faces};
 use crate::build::paste::{clip_of, clip_sheets, PasteParts};
-use crate::companion::drawings::{carry_drawings, drawing_of, forget_strangers, read_drawing, with_drawing, with_stands_on, write_drawing, Drawing, FormStep, StandsOn};
+use crate::companion::drawings::{carry_drawings, drawing_of, forget_strangers, read_drawing, with_drawing, with_stands_on, write_drawing, Drawing, FormDrawing, FormPrint, FormStep, StandsOn};
 use crate::companion::game_textures::GameImages;
 use crate::companion::index::ReadCompanionO;
 use crate::companion::text::{read, write};
@@ -12,6 +12,7 @@ use crate::companion::{Companion, Text};
 use crate::format::parts::PartId;
 use crate::format::view::object;
 use crate::js::json::{parse, stringify};
+use crate::model::args::FromValue;
 use crate::model::edit::{run, Cx, Edit, State};
 use crate::model::mat4::{translation, Mat4};
 use crate::wire::Value;
@@ -111,6 +112,7 @@ fn a_part_taken_off_has_none_and_a_joined_one_counts_as_shaped_by_hand() {
 fn it_is_written_as_it_was_read_and_an_older_drydock_keeps_it() {
     let mut f = body();
     f.steps = vec![FormStep { op: "slicePart".to_owned(), args: vec![Value::Null, object([("offset", n(3.0))])], extra: None }];
+    f.print = FormPrint::Of { surface: std::array::from_fn(|k| k as f64 / 3.0), triangles: 40, joined: 18, edges: 812.25 };
     let x = Drawing::Form(f.clone());
     assert_eq!(read_drawing(&write_drawing(&x)), Ok(x));
     let c = with_drawing(&Arc::default(), PartId(3), Some(Drawing::Form(f))).unwrap();
@@ -131,6 +133,16 @@ fn it_is_written_as_it_was_read_and_an_older_drydock_keeps_it() {
     let broken = read(&whole.replace("\"parts\":{", "\"parts\":{\"5\":{\"kind\":\"cloud\"},"), &ReadCompanionO::default());
     assert_eq!((drawn_parts(&broken.companion), broken.warnings.len()), (vec![3], 1));
     assert!(compact(&broken.companion).contains("cloud"));
+}
+
+#[test]
+fn a_form_without_a_print_has_no_key_for_it_and_a_caller_cant_give_one() {
+    let bare = write_drawing(&Drawing::Form(body()));
+    assert!(matches!(&bare, Value::Obj(m) if m.get("print").is_none()));
+    let printed = FormDrawing { print: FormPrint::Of { surface: [0.5; 11], triangles: 12, joined: 6, edges: 90.0 }, ..body() };
+    let given = write_drawing(&Drawing::Form(printed));
+    assert!(matches!(&given, Value::Obj(m) if m.get("print").is_some()));
+    assert_eq!(FormDrawing::from_value(&given, "shape").unwrap(), body());
 }
 
 #[test]

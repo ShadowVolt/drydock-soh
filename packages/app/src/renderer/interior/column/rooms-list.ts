@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Rooms, where Model has Parts: the groups the user made, by name, then the other rooms, those on the highest floor first; with search, each room's area, and a mark on each that
-// something is wrong with. Under them stand the ship's ways in and its lifts. Pointing at a row turns its room white in the view (d.held.pointRoom), a click picks it, Shift adds,
+// something is wrong with. A platform stands under its room. Under them all stand the ship's ways in and its lifts. Pointing at a row turns its room white in the view (d.held.pointRoom), a click picks it, Shift adds,
 // F2 or a double click names it, and the small person at a row's end stands in it.
 //
 // It has to stay quick with 500 rooms: only the rows in sight are made, all of one height, and what a search reads is worked out once for each list the worker sends.
@@ -76,8 +76,8 @@ const WORSE: Readonly<Record<NonNullable<Worst>, number>> = { note: 1, warning: 
 export const worstOf = (rooms: readonly Pick<RoomListRow, 'worst'>[]): Worst => rooms.reduce<Worst>((m, r) => (r.worst !== null && (m === null || WORSE[r.worst] > WORSE[m]) ? r.worst : m), null);
 
 /**
- * The groups with rooms in them and the rooms, as the list has them. A closed group is one row. A search opens every group it finds something in, and one whose own name it finds
- * keeps all its rooms. By cost there are no groups: it is the largest room that is looked for.
+ * The groups with rooms in them and the rooms, as the list has them, each room with its platforms under it. A closed group is one row. A search opens every group it finds
+ * something in, and a group or a room whose own name it finds keeps all that stands under it. By cost each stands for itself: it is the largest one that is looked for.
  */
 export function roomLines(rooms: readonly RoomListRow[], groups: Groups, search: string, open: ReadonlySet<string>, bytes?: ReadonlyMap<string, number>): readonly ListLine[] {
   const line = (row: RoomListRow, depth: number): ListLine => ({ kind: 'room', id: row.id, row, depth });
@@ -87,20 +87,29 @@ export function roomLines(rooms: readonly RoomListRow[], groups: Groups, search:
   for (const [key, g] of Object.entries(groups)) for (const r of g.rooms ?? []) home.set(r, key);
   /** Whether a group, or one round it, is what the search asks for: then all in it stays. */
   const named = (key: string | undefined, seen = 0): boolean => key !== undefined && groups[key] !== undefined && seen < 32 && ((words.length > 0 && words.every((w) => groups[key]!.name.toLowerCase().includes(w))) || named(groups[key]!.within, seen + 1));
+  const homeOf = (row: RoomListRow): string | undefined => (row.key === null ? undefined : home.get(row.key));
+  const fits = new Set(inOrder(rooms).flatMap(({ row, text }) => (words.every((w) => text.includes(w)) || named(homeOf(row)) ? [row.id] : [])));
+  const hosts = new Set(rooms.flatMap((r) => (!r.platform && fits.has(r.id) ? [r.id] : [])));
   const inside = new Map<string | undefined, RoomListRow[]>();
-  for (const { row, text } of inOrder(rooms)) {
-    const key = row.key === null ? undefined : home.get(row.key);
-    if (!words.every((w) => text.includes(w)) && !named(key)) continue;
-    const list = inside.get(key);
+  const platforms = new Map<string, RoomListRow[]>();
+  const add = <K>(to: Map<K, RoomListRow[]>, key: K, row: RoomListRow): void => {
+    const list = to.get(key);
     if (list) list.push(row);
-    else inside.set(key, [row]);
+    else to.set(key, [row]);
+  };
+  for (const { row } of inOrder(rooms)) {
+    const key = homeOf(row);
+    // One that was put in a group which its room isn't in stands there.
+    if (row.platform && row.within !== null && hosts.has(row.within) && (key === undefined || key === home.get(row.within))) add(platforms, row.within, row);
+    else if (fits.has(row.id)) add(inside, key, row);
   }
   const within = new Map<string | undefined, string[]>();
   for (const [key, g] of Object.entries(groups)) {
     const round = g.within !== undefined && groups[g.within] ? g.within : undefined;
     within.set(round, [...(within.get(round) ?? []), key]);
   }
-  const all = (key: string, seen: ReadonlySet<string> = new Set()): RoomListRow[] => (seen.has(key) ? [] : [...(inside.get(key) ?? []), ...(within.get(key) ?? []).flatMap((k) => all(k, new Set([...seen, key])))]);
+  const putRoom = (r: RoomListRow, depth: number): void => void out.push(line(r, depth), ...(platforms.get(r.id) ?? []).map((p) => line(p, depth + 1)));
+  const all = (key: string, seen: ReadonlySet<string> = new Set()): RoomListRow[] => (seen.has(key) ? [] : [...(inside.get(key) ?? []).flatMap((r) => [r, ...(platforms.get(r.id) ?? []).filter((p) => homeOf(p) === key)]), ...(within.get(key) ?? []).flatMap((k) => all(k, new Set([...seen, key])))]);
   const out: ListLine[] = [];
   const put = (key: string, depth: number): void => {
     const has = all(key);
@@ -109,10 +118,10 @@ export function roomLines(rooms: readonly RoomListRow[], groups: Groups, search:
     out.push({ kind: 'group', id: key, name: groups[key]!.name, rooms: has, open: isOpen, depth });
     if (!isOpen) return;
     for (const k of byNameOf(within.get(key) ?? [], groups)) put(k, depth + 1);
-    for (const r of inside.get(key) ?? []) out.push(line(r, depth + 1));
+    for (const r of inside.get(key) ?? []) putRoom(r, depth + 1);
   };
   for (const k of byNameOf(within.get(undefined) ?? [], groups)) put(k, 0);
-  for (const r of inside.get(undefined) ?? []) out.push(line(r, 0));
+  for (const r of inside.get(undefined) ?? []) putRoom(r, 0);
   return out;
 }
 const byNameOf = (keys: readonly string[], groups: Groups): string[] => [...keys].sort((a, b) => byName.compare(groups[a]!.name, groups[b]!.name));
@@ -271,7 +280,7 @@ export class RoomsList implements InteriorPanel {
     }
     const active = what.has('rooms') ? this.d.state.activeRoom : null;
     // A room picked in the view is shown in the list, its group with it.
-    const round = active === null ? [] : groupsRound(this.groups(), active).filter((k) => !opened.has(k));
+    const round = [active, active === null ? null : (this.d.state.row(active)?.within ?? null)].flatMap((id) => (id === null ? [] : groupsRound(this.groups(), id))).filter((k) => !opened.has(k));
     for (const k of round) opened.add(k);
     // Groups come with a step, and the list of rooms a moment after it.
     if (what.has('view') || what.has('design') || round.length) this.sort();
@@ -599,8 +608,8 @@ class FloorSteps {
     this.show();
   }
   show(): void {
-    const { floors, floor } = this.d.state;
-    this.element.hidden = floors.length === 0;
+    const { floors, floor, hasFloors } = this.d.state;
+    this.element.hidden = !hasFloors;
     this.whole.disabled = floor === null;
     this.up.disabled = floor !== null && !floors.some((f) => f.z > floor + SAME_FLOOR_FT);
     this.down.disabled = floor !== null && !floors.some((f) => f.z < floor - SAME_FLOOR_FT);

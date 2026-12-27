@@ -9,9 +9,10 @@ use super::keep::{read_whole, whole_value, Looks, Whole};
 use super::runs::run_shells;
 use super::shape::{raise_pieces, ShellOptions, ROUND_WALL_FT};
 use super::work::Work;
-use crate::build::hull::boolean::{boolean_joined, BooleanMode, BooleanOptions, BooleanOptionsNewFaces};
+use crate::build::hull::boolean::{boolean_under, BooleanMode, BooleanOptions, BooleanOptionsNewFaces};
 use crate::build::hull::forms::end_link_for_hole;
 use crate::build::hull::kernel::{corner_of, signed_volume};
+use crate::build::hull::lying::Diagonals;
 use crate::build::rooms::list_mesh;
 use crate::build::shapes::{faces_from_polygons, reverse_facing};
 use crate::companion::room_look::with_key;
@@ -36,6 +37,10 @@ use std::sync::Arc;
 
 const MODE_KEY: &str = "atHull";
 const CUTS_KEY: &str = "hullCuts";
+/// Of a trimmed room: that its people stop at the hull as its walls do (trim.rs). One trimmed before that was there hasn't got it.
+const WALKED_KEY: &str = "walkedAtHull";
+/// Of a trimmed room: how far its people stay from the hull, in feet, where somebody said so.
+const INSET_KEY: &str = "hullInsetFt";
 
 /// How far a room's boolean cutter is expanded outward past its walls, floor, and ceiling so the carved hull pocket sits cleanly
 /// behind the room's own surfaces with no z-fighting (0.05 ft ≈ 15 mm).
@@ -50,7 +55,7 @@ named! {
         Whole = "whole",
         /// Boolean-subtract the room's solid volume from intersecting closed Hull parts.
         Cut = "cut",
-        /// Trim the room's plain walls, floor, and ceiling to stay inside the enclosing hull.
+        /// Trim the room's plain walls, floor, and ceiling to stay inside the enclosing hull, and where people walk (trim.rs).
         Trim = "trim",
     }
 }
@@ -119,10 +124,30 @@ pub fn at_hull(r: &RoomRecord) -> RoomHull {
     }
 }
 
-/// Sets or clears `'atHull'` in `extra`.
+/// Sets or clears `'atHull'` in `extra`. A room trimmed from now on is trimmed where people walk too.
 pub fn with_at_hull(extra: Extra, mode: RoomHull) -> Extra {
+    let trim = mode == RoomHull::Trim;
     let val = (mode != RoomHull::Whole).then(|| Value::Str(mode.name().to_owned()));
-    with_key(extra, MODE_KEY, val)
+    let extra = with_key(with_key(extra, MODE_KEY, val), WALKED_KEY, trim.then_some(Value::Bool(true)));
+    if trim { extra } else { with_key(extra, INSET_KEY, None) }
+}
+
+/// Whether people in a room stop at the hull it is trimmed to: not in one from before that was so.
+pub fn walked_at_hull(r: &RoomRecord) -> bool {
+    at_hull(r) == RoomHull::Trim && r.extra.as_ref().is_some_and(|e| e.get(WALKED_KEY) == Some(&Value::Bool(true)))
+}
+
+/// How far people stay from the hull in a trimmed room, in feet, where somebody said so.
+pub fn hull_inset_of(r: &RoomRecord) -> Option<f64> {
+    match r.extra.as_ref()?.get(INSET_KEY) {
+        Some(Value::Num(x)) if x.is_finite() && *x >= 0.0 => Some(*x),
+        _ => None,
+    }
+}
+
+/// A trimmed room's `extra` with this distance, or with the one it has by itself. It is trimmed where people walk from then on.
+pub fn with_hull_inset(extra: Extra, ft: Option<f64>) -> Extra {
+    with_key(with_key(extra, INSET_KEY, ft.map(Value::Num)), WALKED_KEY, Some(Value::Bool(true)))
 }
 
 fn num_list(l: &[f64]) -> Value {
@@ -571,7 +596,7 @@ pub fn sync_hull_parts(w: &mut Work, parts: &[PartId], quiet_rooms: &[Text]) -> 
                 if !meets(&base_box, &sb) {
                     continue;
                 }
-                match boolean_joined(&now, &solid, BooleanMode::Difference, &opts) {
+                match boolean_under(&now, &solid, BooleanMode::Difference, &opts, true, &Diagonals::under_things(w.design(), w.companion(), &[part], &[])) {
                     Ok(res) if res.first_cut_face.is_some() => {
                         mine.push(record_cut(part, &now, &res.faces));
                         now = res.faces;
