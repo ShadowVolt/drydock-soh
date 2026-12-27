@@ -6,7 +6,8 @@
 //!   faces of a hull.
 //! - **`thin-wedges`:** long narrow triangles side by side, with a jump in the light over both of their long sides, which show as a fan of streaks. A strip
 //!   of four-sided faces isn't, and neither is the tip of a cone.
-//! - **`flat-bands`:** rows of edges at which the surface bends a little and is lit flat, so that a round wall shows in bands.
+//! - **`flat-bands`:** rows of edges at which the surface bends a little and is lit flat, so that a round wall shows in bands. A chamfer along a curved
+//!   edge is lit flat on purpose, and isn't one.
 //! - **`light-breaks`:** edges at which the surface hardly bends and the light jumps, all along.
 //!
 //! The last three are told only of a part that is otherwise lit smooth: one that is shaded flat on purpose has nothing of them. A bend is in degrees between
@@ -64,6 +65,11 @@ const BANDS: usize = 8;
 const BAND_UNEVEN: f64 = 3.0;
 /// A flat face with more edges of a round surface about it than this is no band.
 const BAND_EDGES: usize = 64;
+/// A band is a piece of a chamfer where the light breaks along both of its sides and the surface bends the same way over both, by less than this: a
+/// chamfer takes the bend of the edge it was made on in two. A wall between two rims bends by 90 degrees over each, or not the same way.
+const CHAMFER_DEG: f64 = 80.0;
+/// Two sides of a band are across from each other where the cosine between the ways from them into it is under this.
+const ACROSS: f64 = -0.5;
 
 /// The light breaks where the surface bends by less than BREAK_BEND_DEG and the light jumps by more than BREAK_DEG, and by BREAK_OVER_DEG more than the
 /// bend. A row of such edges shorter than BREAK_FT is too small to matter.
@@ -482,6 +488,13 @@ fn bands(s: &Surface) -> Vec<Place> {
     if all.len() < BANDS {
         return vec![];
     }
+    // The way into a triangle from one of its edges, square to the edge.
+    let into = |e: &Edge, t: usize| {
+        let a = s.at(e.v[0]);
+        let along = unit_recip_or_zero(&sub(s.at(e.v[1]), a));
+        let w = sub(s.at(s.tris[t].v[s.tris[t].off(&e.v)]), a);
+        unit_recip_or_zero(&add_scaled(&w, &along, -dot(&w, &along)))
+    };
     // The flat faces, each a group of triangles that hardly bend from one to the next.
     let mut flat_of = vec![0; s.tris.len()];
     let level = |e: &&Edge| e.bend <= ROUND_DEG.start;
@@ -491,12 +504,8 @@ fn bands(s: &Surface) -> Vec<Place> {
     }
     let mut about: HashMap<usize, Vec<BandSide>> = HashMap::new();
     for (edge, e) in all.iter().enumerate() {
-        let (a, b) = (s.at(e.v[0]), s.at(e.v[1]));
-        let along = unit_recip_or_zero(&sub(b, a));
         for (side, t) in e.tris.into_iter().enumerate() {
-            let w = sub(s.at(s.tris[t].v[s.tris[t].off(&e.v)]), a);
-            let into = unit_recip_or_zero(&add_scaled(&w, &along, -dot(&w, &along)));
-            about.entry(flat_of[t]).or_default().push(BandSide { edge, side, into });
+            about.entry(flat_of[t]).or_default().push(BandSide { edge, side, into: into(e, t) });
         }
     }
     // For each side of each edge, the nearest one across the flat face there that bends the same way.
@@ -526,9 +535,29 @@ fn bands(s: &Surface) -> Vec<Place> {
         }
         (n, wide)
     };
+    // Whether a flat face is a piece of a chamfer, by its edges but for those to the next bands.
+    let mut number: HashMap<[u32; 2], usize> = HashMap::new();
+    number.extend(all.iter().enumerate().map(|(i, e)| (e.v, i)));
+    let chamfer = |flat: usize| {
+        let mut ways: Vec<Vec3> = vec![];
+        let mut outward = None;
+        for t in &flats[flat] {
+            for e in s.tris[*t].edges.iter().flatten().map(|e| &s.edges[*e]).filter(|e| !level(e) && e.most() > LIT_ALIKE_DEG) {
+                let side = usize::from(e.tris[0] != *t);
+                if number.get(&e.v).is_some_and(|i| across[*i][side].is_some()) {
+                    continue;
+                }
+                if e.bend >= CHAMFER_DEG || outward.replace(e.outward).is_some_and(|o| o != e.outward) {
+                    return false;
+                }
+                ways.push(into(e, *t));
+            }
+        }
+        ways.iter().any(|a| ways.iter().any(|b| dot(a, b) < ACROSS))
+    };
     let place = |(i, e): (usize, &&Edge)| {
         let (a, b) = (row(i, 0), row(i, 1));
-        (1 + a.0 + b.0 >= BANDS).then(|| Place { size: js_max(a.1, b.1), count: 1, tris: e.tris.to_vec(), points: vec![s.middle(e)] })
+        (1 + a.0 + b.0 >= BANDS && !e.tris.iter().any(|t| chamfer(flat_of[*t]))).then(|| Place { size: js_max(a.1, b.1), count: 1, tris: e.tris.to_vec(), points: vec![s.middle(e)] })
     };
     all.iter().enumerate().filter_map(place).collect()
 }
@@ -701,6 +730,34 @@ mod tests {
         assert_eq!(figures(&wall(12)), Some((11.0, 22.0, 131.0)));
         assert_eq!(figures(&wall(9)).map(|f| f.0), Some(8.0));
         assert!(wall(8).is_none(), "seven edges in a row");
+    }
+
+    /// A chamfer 1 ft wide round the top of a round post of `r` ft, `bend` degrees over the edge it was made on, the post and its lid smooth.
+    fn chamfered_post(r: f64, bend: f64) -> Vec<[Lit; 3]> {
+        let (n, [c, s]) = (48, turn(bend / 2.0));
+        let [cb, sb] = turn(bend);
+        let at = |k: usize, r: f64, z: f64, light: [f64; 2]| {
+            let [x, y] = turn((k % n) as f64 * 360.0 / n as f64);
+            ([300.0 + r * x, r * y, z], Some([light[0] * x, light[0] * y, light[1]]))
+        };
+        // The way down from the lid's rim, over the chamfer, then down the side, which leans out where the edge bends less than 90 degrees.
+        let (r1, z1) = (r + c, -s);
+        let piece = |k: usize| {
+            let chamfer = [(k, r, 0.0), (k, r1, z1), (k + 1, r1, z1), (k + 1, r, 0.0)].map(|(k, r, z)| (at(k, r, z, [0.0, 1.0]).0, None));
+            let side = [(k, r1, z1), (k, r1 + 5.0 * cb, z1 - 5.0 * sb), (k + 1, r1 + 5.0 * cb, z1 - 5.0 * sb), (k + 1, r1, z1)].map(|(k, r, z)| at(k, r, z, [sb, cb]));
+            let up = [0.0, 1.0];
+            [three(at(0, 0.0, 0.0, up), at(k, r, 0.0, up), at(k + 1, r, 0.0, up)), four(chamfer[0], chamfer[1], chamfer[2], chamfer[3]), four(side[0], side[1], side[2], side[3])].concat()
+        };
+        (0..n).flat_map(piece).collect()
+    }
+
+    #[test]
+    fn a_chamfer_round_a_curved_edge_is_not_a_banded_wall() {
+        for bend in [40.0, 60.0, 90.0, 120.0] {
+            assert!(told(&smooth_with(chamfered_post(8.0, bend))).bands.is_none(), "{bend}");
+        }
+        // As steep on both sides as a wall between two rims: 90 degrees over each.
+        assert!(told(&smooth_with(chamfered_post(8.0, 180.0))).bands.is_some());
     }
 
     #[test]

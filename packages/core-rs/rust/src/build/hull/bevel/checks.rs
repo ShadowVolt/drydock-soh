@@ -11,7 +11,8 @@ use crate::build::hull::kernel::NO_GROUP;
 use crate::build::hull::bevel::common::{BevelOptions, BevelOptionsResult, DEG, Plan};
 use crate::build::hull::bevel::plan::prepare;
 use crate::build::hull::bevel::select::bend_deg;
-use crate::build::hull::bevel::strips::build;
+use crate::build::hull::bevel::sound::Skin;
+use crate::build::hull::bevel::strips::{Built, build};
 use crate::build::hull::frames::point_text as at;
 use crate::build::hull::hints::{builds_hint, suggestion};
 use crate::build::hull::kernel::{HullMesh, a_figure, edge_uses, snap_text};
@@ -28,7 +29,7 @@ use crate::mesh::Mesh;
 use crate::planned::Makers;
 use crate::vec3::{Vec3, dot, length as len, mid, scale, sub};
 use crate::wire::Value;
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -53,6 +54,8 @@ pub type Asked = BevelOptionsResult;
 #[derive(Clone, Default)]
 pub struct BevelWithInfo {
     pub segments: f64,
+    /// The narrowest a strip gets, and where, if that is less than the width asked for.
+    pub least: Option<(f64, Vec3)>,
 }
 
 #[derive(Clone)]
@@ -67,6 +70,7 @@ pub struct Made {
     pub faces: Arc<Mesh>,
     pub segments: f64,
     pub tris: u32,
+    pub least: Option<(f64, Vec3)>,
 }
 
 /// A hint's words, and the value they name as data where it is one field's (a width, or a segment count).
@@ -108,9 +112,21 @@ fn refused(e: &Stop) -> bool {
     }
 }
 
-/// Whether a width or a thin piece stopped it.
+/// Whether a width, a thin piece or a fold stopped it.
 fn of_the_width(e: &Stop) -> bool {
-    matches!(e, Stop::Caught(c) if matches!(**c, Caught::TooWide { .. } | Caught::Thin(_)))
+    matches!(e, Stop::Caught(c) if matches!(**c, Caught::TooWide { .. } | Caught::Thin(_) | Caught::Folded(_)))
+}
+
+/// How near a place triangles may go through each other as they did before the bevel, in widths.
+pub(crate) const CROSSED_WIDTHS: f64 = 2.0;
+
+/// strips.rs's build, refused where the result is folded (sound.rs). `skin` is the plan's mesh.
+fn build_sound(plan: &Plan, skin: &Skin, width: f64, steps: usize, round: bool, what: &str, way: FlatCut) -> Result<Built, Stop> {
+    let made = build(plan, width, steps, round, what, way)?;
+    match skin.fold(&made.mesh, CROSSED_WIDTHS * width) {
+        Some(p) => Err(Caught::Folded(p).into()),
+        None => Ok(made),
+    }
 }
 
 /// A refusal of make, with the plan it came from where there is one.
@@ -125,7 +141,7 @@ fn of_a_cut(e: &Stop) -> bool {
 }
 
 /// Whether a trial build went through: a refusal is no, a fault of the code goes on.
-fn went(r: Result<Option<HullMesh>, Failed>, fault: &mut Option<Stop>) -> bool {
+fn went(r: Result<HullMesh, Failed>, fault: &mut Option<Stop>) -> bool {
     match r {
         Ok(_) => true,
         Err(e) => {
@@ -140,17 +156,18 @@ fn went(r: Result<Option<HullMesh>, Failed>, fault: &mut Option<Stop>) -> bool {
 /// How a refused plan's flat faces are cut back when a cut again stopped it, in turn.
 const OTHER_WAYS: [FlatCut; 2] = [FlatCut::Outlines, FlatCut::ThinPatches];
 
-/// The bevel of `list`, or None for a `trial` that builds: by whole faces, and where that is refused on a mesh that has faces of
+/// The bevel of `list`: by whole faces, and where that is refused on a mesh that has faces of
 /// several triangles, by its triangles alone, so nothing those can build is lost. The refusal given is the first.
 ///
 /// All of that first without ends at corners of four faces or more, and only where it is refused and met one, with them, so
 /// what builds without comes out the same. The refusal given is then the first where a width or a thin piece stopped it, as its
 /// hint can be followed, else the second.
-fn make(m: &Arc<HullMesh>, list: &[[u32; 2]], o: &Asked, what: &str, trial: bool, mut info: Option<&mut BevelWithInfo>) -> Result<Option<HullMesh>, Failed> {
+fn make(m: &Arc<HullMesh>, list: &[[u32; 2]], o: &Asked, what: &str, mut info: Option<&mut BevelWithInfo>) -> Result<HullMesh, Failed> {
+    let skin = OnceCell::new();
     let mut with = |allow: bool| {
         let far = FarEnds { allow, met: Cell::new(false) };
-        let made = match make_by(m, list, o, what, trial, info.as_deref_mut(), true, &far) {
-            Err(e) if refused(&e.stop) && m.tris.iter().any(|t| t.group != NO_GROUP) => make_by(m, list, o, what, trial, info.as_deref_mut(), false, &far).map_err(|_| e),
+        let made = match make_by(m, list, o, what, &skin, info.as_deref_mut(), true, &far) {
+            Err(e) if refused(&e.stop) && m.tris.iter().any(|t| t.group != NO_GROUP) => make_by(m, list, o, what, &skin, info.as_deref_mut(), false, &far).map_err(|_| e),
             r => r,
         };
         (made, far.met.get())
@@ -166,22 +183,24 @@ fn make(m: &Arc<HullMesh>, list: &[[u32; 2]], o: &Asked, what: &str, trial: bool
 /// faces can build is lost to the growing. Where both are refused, the refusal given is the grown faces' if a width or
 /// a thin piece stopped them (their hint reaches further), else the flat faces'. It carries the plan it came from, for
 /// its hint. Before that, where a flat face that couldn't be cut again without a thin triangle stopped either, both are tried
-/// again, in that order, the OTHER_WAYS, which let thin triangles through that are no fault by the face they lie in.
+/// again, in that order, the OTHER_WAYS, which let thin triangles through that are no fault by the face they lie in. What comes
+/// out folded is refused as any other, so the next way is tried.
 #[allow(clippy::too_many_arguments)]
-fn make_by(m: &Arc<HullMesh>, list: &[[u32; 2]], o: &Asked, what: &str, trial: bool, info: Option<&mut BevelWithInfo>, by_faces: bool, far: &FarEnds) -> Result<Option<HullMesh>, Failed> {
-    let run = |soft: bool| -> Result<(Option<HullMesh>, usize), Failed> {
+fn make_by(m: &Arc<HullMesh>, list: &[[u32; 2]], o: &Asked, what: &str, skin: &OnceCell<Skin>, info: Option<&mut BevelWithInfo>, by_faces: bool, far: &FarEnds) -> Result<HullMesh, Failed> {
+    let skin = || skin.get_or_init(|| Skin::of(m));
+    let run = |soft: bool| -> Result<(Built, usize), Failed> {
         let plan = prepare(m, list, what, soft, by_faces, far).map_err(|stop| Failed { stop, plan: None })?;
         let steps = segments_for(&plan, o);
-        match build(&plan, o.width, steps, o.round, what, trial, FlatCut::Faces) {
+        match build_sound(&plan, skin(), o.width, steps, o.round, what, FlatCut::Faces) {
             Ok(out) => Ok((out, steps)),
             Err(stop) => Err(Failed { stop, plan: Some(Box::new(plan)) }),
         }
     };
     // A refused plan once more, with thin triangles.
-    let again = |f: &Failed| -> Option<(Option<HullMesh>, usize)> {
+    let again = |f: &Failed| -> Option<(Built, usize)> {
         let plan = f.plan.as_ref().filter(|_| of_a_cut(&f.stop))?;
         let steps = segments_for(plan, o);
-        OTHER_WAYS.iter().find_map(|way| build(plan, o.width, steps, o.round, what, trial, *way).ok()).map(|out| (out, steps))
+        OTHER_WAYS.iter().find_map(|way| build_sound(plan, skin(), o.width, steps, o.round, what, *way).ok()).map(|out| (out, steps))
     };
     let (out, steps) = match run(true) {
         Ok(r) => r,
@@ -207,8 +226,9 @@ fn make_by(m: &Arc<HullMesh>, list: &[[u32; 2]], o: &Asked, what: &str, trial: b
     };
     if let Some(info) = info {
         info.segments = steps as f64;
+        info.least = out.least;
     }
-    Ok(out)
+    Ok(out.mesh)
 }
 
 /// What to change at a corner the bevel can't do at any width: the first of its edges (in the order given) without
@@ -227,7 +247,7 @@ pub fn corner_hint(m: &Arc<HullMesh>, list: &[[u32; 2]], o: &Asked, v: u32, what
             if rest.is_empty() {
                 return t.is_none();
             }
-            fault.is_none() && went(make(m, &rest, o, what, true, None), &mut fault)
+            fault.is_none() && went(make(m, &rest, o, what, None), &mut fault)
         },
         &mut most,
     );
@@ -269,7 +289,7 @@ fn leave_hint(m: &Arc<HullMesh>, list: &[[u32; 2]], o: &Asked, p: &Vec3, what: &
         &tries,
         &mut |left| {
             let rest: Vec<[u32; 2]> = list.iter().enumerate().filter(|(i, _)| i != left).map(|(_, x)| *x).collect();
-            rest.is_empty() || (fault.is_none() && went(make(m, &rest, o, what, true, None), &mut fault))
+            rest.is_empty() || (fault.is_none() && went(make(m, &rest, o, what, None), &mut fault))
         },
         &mut most,
     );
@@ -284,23 +304,43 @@ fn leave_hint(m: &Arc<HullMesh>, list: &[[u32; 2]], o: &Asked, p: &Vec3, what: &
 
 /// The bevel where it builds, as bevel_with makes it, and None where it is refused: nothing is spent on what to change.
 pub(crate) fn bevel_if_it_fits(m: &Arc<HullMesh>, edges: &[[u32; 2]], o: &Asked, what: &str, info: &mut BevelWithInfo) -> Result<Option<HullMesh>, Stop> {
-    match make(m, edges, o, what, false, Some(info)) {
+    match make(m, edges, o, what, Some(info)) {
+        Ok(out) => Ok(Some(out)),
         Err(e) if refused(&e.stop) => Ok(None),
-        r => r.map_err(|e| e.stop),
+        Err(e) => Err(e.stop),
     }
+}
+
+/// The most triangles a part has for `widest_even` to be looked for.
+pub(crate) const EVEN_UP_TO: usize = 2000;
+
+/// For edges refused for their width, the widest that builds with flat faces beside them, in feet; None where there is none, and on
+/// a part so large that it would take long to find.
+pub(crate) fn widest_even(m: &Arc<HullMesh>, edges: &[[u32; 2]], o: &Asked, what: &str) -> Option<f64> {
+    if m.tris.len() > EVEN_UP_TO {
+        return None;
+    }
+    let Err(Failed { stop, plan: Some(plan) }) = make(m, edges, o, what, None) else { return None };
+    if !of_the_width(&stop) {
+        return None;
+    }
+    let segments = segments_for(&plan, o);
+    let mut tries = Tries { plan: &plan, skin: Skin::of(m), round: o.round, what, fault: None };
+    let found = bracket_below(o.width, &mut |w| tries.attempt(w, segments), Outcome::Wide)?;
+    widest_below(found, &mut |w| tries.ok(w, segments)).map(|x| x.ft)
 }
 
 /// bevel_mesh with its options read: a refusal for the width or segment count gets its hint here.
 pub fn bevel_with(m: &Arc<HullMesh>, edges: &[[u32; 2]], o: &Asked, what: &str, info: Option<&mut BevelWithInfo>) -> Result<HullMesh, Stop> {
-    let Failed { stop, plan } = match make(m, edges, o, what, false, info) {
-        Ok(Some(out)) => return Ok(out),
-        Ok(None) => return Err(SohError::arg("the bevel built no mesh").into()),
+    let Failed { stop, plan } = match make(m, edges, o, what, info) {
+        Ok(out) => return Ok(out),
         Err(e) => e,
     };
     let Some(plan) = plan else { return Err(stop) };
     let Stop::Caught(caught) = stop else { return Err(stop) };
     let segments = segments_for(&plan, o);
     let wide = a_figure(&metres(o.width, None));
+    let kind = if o.round { format!("round in {}", plural(segments)) } else { "chamfer".into() };
     let (head, p, thin) = match *caught {
         Caught::TooWide { p: Some(p), hole: Some(hole), .. } => {
             let rim = if hole { "the edge of the hole" } else { "the outer edge of the face" };
@@ -311,12 +351,12 @@ pub fn bevel_with(m: &Arc<HullMesh>, edges: &[[u32; 2]], o: &Asked, what: &str, 
             let p = p.unwrap_or_else(|| mid_of(m, [ed.a, ed.b]));
             (format!("{what}: {wide} bevel is wider than the face next to the edge at {}", at(&p)), p, false)
         }
+        Caught::Folded(p) => (format!("{what}: {wide} {kind} would fold the surface over at {}", at(&p)), p, false),
         Caught::Thin(t) => {
-            let kind = if o.round { format!("round in {}", plural(segments)) } else { "chamfer".into() };
             // A triangle turned over is named as that; nothing there need be under 3 mm.
             let why = match t.turned {
                 Some(Turned::Strip) => "would turn part of a strip over at".to_string(),
-                Some(Turned::Patch) => "would turn part of the patch at a corner over at".to_string(),
+                Some(Turned::Patch | Turned::Under) => "would turn part of the patch at a corner over at".to_string(),
                 None => format!("leaves pieces under {} across at", snap_text()),
             };
             (format!("{what}: {wide} {kind} {why} {}", at(&t.p)), t.p, true)
@@ -345,6 +385,7 @@ enum Outcome {
 /// The tries of one hint: a plan at some width and segment count. A fault of the code is kept for the hint to give on.
 struct Tries<'a> {
     plan: &'a Plan,
+    skin: Skin,
     round: bool,
     what: &'a str,
     fault: Option<Stop>,
@@ -355,9 +396,9 @@ impl Tries<'_> {
         if self.fault.is_some() {
             return Outcome::Wide;
         }
-        match build(self.plan, width, segments, self.round, self.what, true, FlatCut::Faces) {
+        match build_sound(self.plan, &self.skin, width, segments, self.round, self.what, FlatCut::Faces) {
             Ok(_) => Outcome::Ok,
-            Err(e) if of_a_cut(&e) && OTHER_WAYS.iter().any(|way| build(self.plan, width, segments, self.round, self.what, true, *way).is_ok()) => Outcome::Ok,
+            Err(e) if of_a_cut(&e) && OTHER_WAYS.iter().any(|way| build_sound(self.plan, &self.skin, width, segments, self.round, self.what, *way).is_ok()) => Outcome::Ok,
             Err(Stop::Caught(c)) if matches!(*c, Caught::Thin(_)) => Outcome::Thin,
             Err(e) => {
                 if !refused(&e) {
@@ -444,12 +485,12 @@ fn most_segments<T>(one: T, segments: usize, find: &mut dyn FnMut(usize) -> Opti
 /// the most fewer that fit at some width; then, for a piece too thin, the narrowest width above this one that builds
 /// (rounded up as shown; narrowest_above), with this many segments or, on a round, the most fewer that build at some
 /// wider width. Else None (bevel_with then says whether leaving the edge out builds: leave_hint). Each search stops
-/// once it is finer than the figure shown, and a try stops once every face is made (no mesh), most at the strips, which
+/// once it is finer than the figure shown, and a try that is refused stops there, most at the strips, which
 /// are made first. Worst case about 650 tries at 32 segments and 390 at the default 5 (bracket_below at most 78 each).
 /// A hint that changes one field (fewer segments at this width, or a width at this many segments) carries that value as
 /// data; one that changes both carries none.
 fn hint(plan: &Plan, width: f64, segments: usize, round: bool, thin: bool, what: &str) -> Result<Option<Said>, Stop> {
-    let mut tries = Tries { plan, round, what, fault: None };
+    let mut tries = Tries { plan, skin: Skin::of(&plan.m), round, what, fault: None };
     let said = find_hint(&mut tries, width, segments, round, thin);
     match tries.fault {
         Some(e) => Err(e),

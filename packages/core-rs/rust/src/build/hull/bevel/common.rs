@@ -116,6 +116,8 @@ named! {
 #[derive(Clone, Default)]
 pub struct FanState {
     pub mergeable: bool,
+    /// The last try's narrowest strip where two of them share a point at a slanted corner, if narrower than asked for (join).
+    pub least: Option<(f64, Vec3)>,
     pub banned: HashSet<(u32, FanKind)>,
 }
 

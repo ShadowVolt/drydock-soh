@@ -41,7 +41,7 @@ fn with_info<T>(a: &mut [Value], i: usize, f: impl FnOnce(&[Value], Option<&mut 
     if matches!(at(a, i), Value::Undef) {
         return Ok(f(a, None));
     }
-    let mut info = BevelWithInfo { segments: float(field(map(at(a, i))?, "segments"))? };
+    let mut info = BevelWithInfo { segments: float(field(map(at(a, i))?, "segments"))?, ..BevelWithInfo::default() };
     let r = f(a, Some(&mut info));
     a[i] = object([("segments", num(info.segments))]);
     Ok(r)

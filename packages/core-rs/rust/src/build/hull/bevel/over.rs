@@ -13,10 +13,15 @@
 //! nor is a straight edge between flat faces, which only its ends stop. A run that ends narrows to a
 //! point on its edge over about twice its width.
 //!
+//! What a run leaves is looked at as every bevel is (sound.rs): where it folds there is less room for the strip, as anywhere it is
+//! refused.
+//!
 //! Needles, faces so narrow that near their tip no line can cross them, are taken off the rim first: bevel/needles.rs.
 
 use crate::build::hull::bevel::common::{BevelOptionsResult, DEG, MIN_BEND_DEG, flat_faces_of};
+use crate::build::hull::bevel::checks::CROSSED_WIDTHS;
 use crate::build::hull::bevel::needles::{blunt, draw_back};
+use crate::build::hull::bevel::sound::Skin;
 use crate::build::hull::fillet::round_rim;
 use crate::build::hull::fillet_trim::{Joined, NARROW_WORK, Side, ft_text};
 use crate::build::hull::frames::point_text as at;
@@ -54,11 +59,13 @@ const MOST_WORK: f64 = 4.0;
 const NEAR_WIDTHS: f64 = 3.0;
 const NEAR_ROWS: usize = 2;
 
-/// The faces beveled, how many edges that took, how many steps a section has, and the edges left crisp.
+/// The faces beveled, how many edges that took, how many steps a section has, the narrowest a strip gets and where, if that is less
+/// than the width, and the edges left crisp.
 pub(crate) struct Over {
     pub faces: Arc<Mesh>,
     pub edges: u32,
     pub segments: f64,
+    pub least: Option<(f64, Vec3)>,
     pub crisp: Vec<Crisp>,
 }
 
@@ -552,7 +559,7 @@ pub(crate) fn over_surface(faces: &Arc<Mesh>, edges: &[[u32; 2]], o: &BevelOptio
     let sharpest = links.iter().fold(0.0, |b, l| js_max(b, l.bend));
     let segments = if o.round { o.segments.unwrap_or_else(|| js_max(MIN_SEGMENTS, (sharpest / SEGMENT_TURN_DEG - 1e-9).ceil())) } else { 1.0 };
     let runs = runs_of(&m, &links, &odd);
-    let done = |x: Rounded| Over { faces: x.faces, edges: x.edges, segments, crisp: crisp.iter().cloned().chain(x.crisp).collect() };
+    let done = |x: Rounded| Over { faces: x.faces, edges: x.edges, segments, least: x.least, crisp: crisp.iter().cloned().chain(x.crisp).collect() };
     let near = near_faces(faces, &m, &edge_uses(&m), &links.iter().map(|l| l.ends.map(|v| m.pos[v as usize])).collect::<Vec<_>>(), o.width);
     if near.len() < faces.faces() as usize {
         let part = some_faces(faces, |f| near.contains(&f));
@@ -567,22 +574,24 @@ pub(crate) fn over_surface(faces: &Arc<Mesh>, edges: &[[u32; 2]], o: &BevelOptio
     Ok(done(round_runs(faces, runs, o, segments, what)?))
 }
 
-/// Runs rounded: the faces, how many edges that took, and what of them stays crisp.
+/// Runs rounded: the faces, how many edges that took, the narrowest of it, and what of them stays crisp.
 struct Rounded {
     faces: Arc<Mesh>,
     edges: u32,
+    least: Option<(f64, Vec3)>,
     crisp: Vec<Crisp>,
 }
 
 fn round_runs(faces: &Arc<Mesh>, runs: Vec<Run>, o: &BevelOptionsResult, segments: f64, what: &str) -> Result<Rounded, Stop> {
     let refuse = |text: &str| -> Stop { SohError::new(format!("{what}: {text}")).into() };
-    let (mut rounded, mut crisp) = (0, vec![]);
+    let (mut rounded, mut least, mut crisp) = (0, None::<(f64, Vec3)>, vec![]);
     let mut todo: VecDeque<Run> = runs.into();
     let mut now = faces.clone();
     let mut work = MOST_WORK * NARROW_WORK;
     while let Some(run) = todo.pop_front() {
         let mut solid = if run.outer { inside_out(&now) } else { now.clone() };
         let mut m = to_mesh(&solid);
+        let skin = Skin::of(&m);
         let line: Vec<[Vec3; 2]> = run.edges().collect();
         let drawn = draw_back(&mut m, &line, o.width);
         if blunt(&mut m, &line, o.width) || drawn {
@@ -605,7 +614,7 @@ fn round_runs(faces: &Arc<Mesh>, runs: Vec<Run>, o: &BevelOptionsResult, segment
         let u = Joined::of_rim(&solid, m, side_of, rim, !closed);
         let given = js_min(work, NARROW_WORK);
         u.give_work(Some(given));
-        let made = round_rim(&u, o.width, segments, !o.round, what);
+        let made = round_rim(&u, o.width, segments, !o.round, what, &|made| skin.fold(&to_mesh(made), CROSSED_WIDTHS * o.width));
         work -= given - u.left();
         if !(work > 0.0) {
             return Err(refuse("these edges are too long and too fine to bevel at once, it takes too long to work out; bevel fewer of them at a time"));
@@ -614,6 +623,7 @@ fn round_runs(faces: &Arc<Mesh>, runs: Vec<Run>, o: &BevelOptionsResult, segment
             Some((made, told)) if told.full >= LEAST_FULL * told.length => {
                 now = if run.outer { inside_out(&made) } else { made };
                 rounded += piece.edges().count() as u32;
+                least = least.into_iter().chain(told.least).min_by(|a, b| a.0.total_cmp(&b.0));
                 crisp.extend(told.crisp.into_iter().map(|(at, length_ft)| Crisp { at, length_ft, why: CrispWhy::NoRoom }));
             }
             _ => {
@@ -625,5 +635,5 @@ fn round_runs(faces: &Arc<Mesh>, runs: Vec<Run>, o: &BevelOptionsResult, segment
     if rounded == 0 {
         return Err(refuse("the surface beside these edges has no room for the width"));
     }
-    Ok(Rounded { faces: now, edges: rounded, crisp })
+    Ok(Rounded { faces: now, edges: rounded, least, crisp })
 }

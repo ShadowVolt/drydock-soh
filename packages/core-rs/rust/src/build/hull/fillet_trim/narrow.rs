@@ -27,7 +27,7 @@
 //! its sections, and where the strip starts or stops narrowing: between two of them the strip runs straight, however far. So a
 //! corner is turned with one section and needs no fan, and a straight stretch costs nothing.
 
-use super::{Ended, Fan, Joined, LoopPoint, Placed, Placement, Run, SHUT_DEG, FLAT_DEG, SIDES, Seam, SeamCorner, SeamEdge, Side, SquaredCorners, Trim, Trimmed, Walked, angle_of, deg, facing};
+use super::{Ended, Fan, Joined, LoopPoint, Mitred, Placed, Placement, Run, SHUT_DEG, FLAT_DEG, SIDES, Seam, SeamCorner, SeamEdge, Side, SquaredCorners, Trim, Trimmed, Walked, angle_of, deg, facing};
 use crate::build::hull::fillet::steps_of;
 use crate::build::hull::kernel::SNAP_FT;
 use crate::build::hull::refusal::Stop;
@@ -733,6 +733,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
             Ok(WalkResult::WalkEnd { at, dir, .. }) => {
                 let s = SurfacePoint { tri: sh.index[at.tri as usize], w: at.w };
                 let (s, p) = self.settled(x, s.clone(), t.point_of(&s), w);
+                let dir = self.on_smooth(&s, &dir);
                 Ok(Ended { s, p, dir })
             }
             Ok(WalkResult::WalkStop { stopped: WalkResultStopped::OpenEdge, where_ }) => Err(distance(t.pos(id), &where_) / 2.0),
@@ -751,6 +752,19 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         if t.u.side_of[s.tri as usize] == x && distance(t.pos(v), &p) < near { (t.u.at_corner(s.tri, v), *t.pos(v)) } else { (s, p) }
     }
 
+    /// A direction on the triangle that holds a point, laid along the smooth surface the triangle's light gives there, where the
+    /// triangle is a piece of one: round the pieces of a round surface it then changes evenly, and not from piece to piece.
+    fn on_smooth(&self, s: &SurfacePoint, dir: &Vec3) -> Vec3 {
+        let m = self.seam.t.m;
+        let light = m.tris[s.tri as usize].c.each_ref().map(|c| c.normal);
+        let least = cos((SMOOTH_CREASE_DEG * PI) / 180.0);
+        if !facing(m, s.tri).is_some_and(|n| light.iter().all(|l| dot(l, &n) > least * len(l))) {
+            return *dir;
+        }
+        let n = unit(&(0..3).fold([0.0; 3], |a, k| add(&a, &scale(&light[k], s.w[k]))));
+        unit(&sub(dir, &scale(&n, dot(dir, &n))))
+    }
+
     /// The station at a corner of a rim given by width.
     fn turned(&self, rooms: &[Room], k: &Knot) -> Option<Walked> {
         let (t, w) = (self.seam.t, self.radius_at(rooms, k.s));
@@ -760,7 +774,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         let ends = [self.back(k, 0, w).ok()?, self.back(k, 1, w).ok()?];
         let dir = [scale(&ends[0].dir, -1.0), scale(&ends[1].dir, -1.0)];
         let nrm = [facing(t.m, ends[0].s.tri)?, facing(t.m, ends[1].s.tri)?];
-        Some(Walked { trim: ends.map(|e| t.add_point(e.s, e.p, w)), dir, nrm, run: None, x: k.s, mitred: Some(k.theta) })
+        Some(Walked { trim: ends.map(|e| t.add_point(e.s, e.p, w)), dir, nrm, run: None, x: k.s, mitred: Some(Mitred { theta: k.theta, back: k.far.map(|f| w * f) }) })
     }
 
     /// Of places in order, those between which the width goes evenly, to EVEN_SHARE of it; the first and the last always.

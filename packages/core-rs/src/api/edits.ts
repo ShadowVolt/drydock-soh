@@ -1089,8 +1089,9 @@ export function subdivideParts(ids: readonly number[], opts?: SubdivideOptions):
  * Where that way is refused, it goes without the odd edge at each inner corner, and then over the surface, walking back
  * from the edge on both sides as a fillet does, so that an edge beside a cut or a union can be rounded. An edge at an
  * inner corner, with no room, or too short stays crisp, and a round that ends partway narrows to a point over about twice
- * its width. The note says which way the bevel was made and names each edge left crisp. The call is refused only when
- * nothing at all can be rounded.
+ * its width. The note says which way the bevel was made, how narrow the strip gets and where, if that is less than the width
+ * asked for, a width that fits all the way where one is known, and each edge left crisp. The call is refused only when nothing
+ * at all can be rounded. A way that would leave the surface folded counts as refused, and the next one is tried.
  *
  * A way is refused, changing nothing and naming the place, at an edge on an open
  * rim or on faces bent less than 1 degree, at a corner of four or more beveled edges or three and a plain one (with

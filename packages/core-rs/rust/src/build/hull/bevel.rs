@@ -63,7 +63,8 @@
 //!
 //! Where all of this is refused, the edges are beveled without the odd one at each inner corner, and where that is refused too,
 //! over whatever surface lies beside them (bevel/over.rs), but not round a corner where three or more of them meet: there every
-//! strip would run out to a point. What builds the first way never comes to the others.
+//! strip would run out to a point. What builds the first way never comes to the others. A bevel that would leave the surface folded
+//! counts as refused, whichever way it was made (bevel/sound.rs).
 //!
 //! This file is the bevel's front: bevel_mesh, bevel_as and bevel_faces. The work is in bevel/: select.rs chooses the
 //! edges (by name, or by angle within a box); plan.rs works out what doesn't depend on the width (the faces, spans,
@@ -83,16 +84,18 @@ pub(crate) mod over;
 mod over_cases;
 pub mod plan;
 pub mod select;
+pub(crate) mod sound;
 pub mod strips;
 
 pub use crate::build::hull::bevel::common::{BevelOptions, MAX_BEVEL_SEGMENTS};
 pub use crate::build::hull::bevel::select::{EdgeSelector, check_edge_selector, select_edges};
 
-use crate::build::hull::bevel::checks::{BevelWithInfo, Made, bevel_if_it_fits, bevel_with, budget_hint, corner_hint, fewer_edges, most_added};
-use crate::build::hull::bevel::common::{bevel_options, checked};
-use crate::build::hull::bevel::over::{Crisp, Unfit, crisp_text, over_surface, unfit_for, without_odd};
+use crate::build::hull::bevel::checks::{BevelWithInfo, Made, EVEN_UP_TO, bevel_if_it_fits, bevel_with, budget_hint, corner_hint, fewer_edges, most_added, widest_even};
+use crate::build::hull::bevel::common::{BevelOptionsResult, bevel_options, checked};
+use crate::build::hull::bevel::over::{Crisp, CrispWhy, Over, Unfit, crisp_text, over_surface, unfit_for, without_odd};
 use crate::build::hull::frames::point_text as at;
 use crate::build::hull::kernel::{HullMesh, mesh_faces, to_mesh};
+use crate::build::hull::push_pull::{metres, metres_below};
 use crate::build::hull::refusal::{Caught, Stop};
 use crate::build::hull::surface_walk::key_of;
 use crate::checks::triangle_budget::{max_shape_triangles, over_budget, triangles as triangles_text};
@@ -101,6 +104,7 @@ use crate::js::jsnum::{to_js_string, to_locale_en_us};
 use crate::js::map::JsMap;
 use crate::mesh::Mesh;
 use crate::planned::Makers;
+use crate::vec3::Vec3;
 use crate::wire::Value;
 use std::sync::Arc;
 
@@ -154,15 +158,21 @@ pub struct Bevelled {
     pub added: f64,
     /// Whether it was made over the surface beside the edges (bevel/over.rs).
     pub(crate) over: bool,
+    /// The narrowest a strip gets, and where, if that is less than the width asked for.
+    pub(crate) least: Option<(f64, Vec3)>,
+    /// Where a strip narrows, a width it can have all the way, if one is known.
+    pub(crate) even: Option<f64>,
     /// The edges asked for that stay crisp.
     pub(crate) crisp: Vec<Crisp>,
 }
 
 impl Bevelled {
-    /// How it was made, where not as every bevel is, and the edges it leaves crisp, for the user.
+    /// How it was made, where not as every bevel is, where it is narrower than asked for, and the edges it leaves crisp, for the user.
     pub(crate) fn note(&self) -> Option<String> {
         let how = self.over.then(|| "the flat faces beside the edges had no room for it, so it was made over the surface beside them".to_owned());
-        let said: Vec<String> = how.into_iter().chain(crisp_text(&self.crisp)).collect();
+        let least = self.least.map(|(ft, p)| format!("it narrows to {} near {}", metres(ft, None), at(&p)));
+        let even = self.even.map(|ft| format!("{} fits all the way", metres(ft, None)));
+        let said: Vec<String> = [how, least, even, crisp_text(&self.crisp)].into_iter().flatten().collect();
         (!said.is_empty()).then(|| said.join("; "))
     }
 }
@@ -193,7 +203,7 @@ pub fn bevel_as(faces: &Arc<Mesh>, sel: &EdgeSelector, opts: &BevelOptions, what
         let mut info = BevelWithInfo::default();
         let out = mesh_faces(&bevel_mesh(&m, list, opts, what, Some(&mut info))?, Some(faces), Some(what))?;
         let tris = out.corners_len() as u32 / 3;
-        Ok(Made { faces: out, segments: info.segments, tris })
+        Ok(Made { faces: out, segments: info.segments, tris, least: info.least })
     };
     let named = matches!(sel, EdgeSelector::Edges { .. });
     let fewer = |unbuilt: bool| fewer_edges(&m, &ids, named, &o, opts, &mut |p, l| made(p, l), now, others, unbuilt);
@@ -218,7 +228,7 @@ pub fn bevel_as(faces: &Arc<Mesh>, sel: &EdgeSelector, opts: &BevelOptions, what
         let Some(out) = bevel_if_it_fits(&m, list, &o, what, &mut info)? else { return Ok(None) };
         let out = mesh_faces(&out, Some(faces), Some(what))?;
         let tris = out.corners_len() as u32 / 3;
-        Ok(Some(Made { faces: out, segments: info.segments, tris }))
+        Ok(Some(Made { faces: out, segments: info.segments, tris, least: info.least }))
     };
     // The refusal of the edges but for the odd ones at inner corners, which stay crisp whatever the width: it tells of the width.
     let refusal = |unfit: Option<Unfit>| -> Stop {
@@ -229,16 +239,30 @@ pub fn bevel_as(faces: &Arc<Mesh>, sel: &EdgeSelector, opts: &BevelOptions, what
             _ => e.into(),
         }
     };
+    // Where the strip over the surface narrows, a width that fits all the way: the widest with the flat faces beside the edges, or
+    // that of the narrowest place, if it is the greater of the two and builds.
+    let even = |x: &Over| -> Option<f64> {
+        if x.least.is_none() && x.crisp.iter().all(|c| c.why != CrispWhy::NoRoom) {
+            return None;
+        }
+        let flat = widest_even(&m, &without_odd(&m, &ids).map_or_else(|| ids.clone(), |x| x.0), &o, what);
+        let least = x.least.map(|l| metres_below(l.0).1).filter(|w| m.tris.len() <= EVEN_UP_TO && flat.is_none_or(|f| f < *w));
+        let whole = |x: Over| x.least.is_none() && x.crisp.iter().all(|c| c.why == CrispWhy::InnerCorner);
+        least.filter(|w| over_surface(faces, &ids, &BevelOptionsResult { width: *w, ..o.clone() }, what).is_ok_and(whole)).or(flat)
+    };
     let r = match fits(&ids)? {
         Some(r) => r,
         None => {
             let without = without_odd(&m, &ids).and_then(|(rest, crisp)| Some((fits(&rest).ok()??, rest.len() as u32, crisp)));
-            let (r, edges, over, crisp) = match without {
-                Some((r, edges, crisp)) => (r, edges, false, crisp),
+            let (r, edges, over, even, crisp) = match without {
+                Some((r, edges, crisp)) => (r, edges, false, None, crisp),
                 None => {
                     let unfit = unfit_for(&m, &ids, o.width);
                     match if unfit.is_none() { over_surface(faces, &ids, &o, what).ok() } else { None } {
-                        Some(x) => (Made { tris: x.faces.corners_len() as u32 / 3, segments: x.segments, faces: x.faces }, x.edges, true, x.crisp),
+                        Some(x) => {
+                            let even = even(&x);
+                            (Made { tris: x.faces.corners_len() as u32 / 3, segments: x.segments, faces: x.faces, least: x.least }, x.edges, true, even, x.crisp)
+                        }
                         None => return Err(refusal(unfit)),
                     }
                 }
@@ -247,7 +271,7 @@ pub fn bevel_as(faces: &Arc<Mesh>, sel: &EdgeSelector, opts: &BevelOptions, what
             if others + tris > max_shape_triangles() {
                 return Err(over_budget(what, &format!("the bevel would leave the design with {}", triangles_text(others + tris)), Some("; round the edges in fewer segments, or bevel fewer of them"), None).into());
             }
-            return Ok(Bevelled { faces: r.faces, edges, segments: r.segments, added: tris - now, over, crisp });
+            return Ok(Bevelled { faces: r.faces, edges, segments: r.segments, added: tris - now, over, least: r.least, even, crisp });
         }
     };
     let tris = f64::from(r.tris);
@@ -256,7 +280,7 @@ pub fn bevel_as(faces: &Arc<Mesh>, sel: &EdgeSelector, opts: &BevelOptions, what
         let hint = budget_hint(&mut |p| Ok(made(p, &ids)?.tris), opts, &o, &r, now, others, &mut || fewer(false))?;
         return Err(over_budget(what, &format!("the bevel would leave {whose} with {}", triangles_text(others + tris)), Some(&format!("; {}", hint.text)), hint.suggest.as_ref()).into());
     }
-    Ok(Bevelled { faces: r.faces, edges, segments: r.segments, added: tris - now, over: false, crisp: vec![] })
+    Ok(Bevelled { faces: r.faces, edges, segments: r.segments, added: tris - now, over: false, least: r.least, even: None, crisp: vec![] })
 }
 
 /// `faces` (one part's mesh) with the edges `edges` picks bevelled (see EdgeSelector), as bevel_mesh does with `opts`
