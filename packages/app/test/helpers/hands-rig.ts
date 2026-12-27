@@ -13,6 +13,7 @@ import { HeldThing } from '../../src/renderer/interior/hands/held';
 import { InteriorState } from '../../src/renderer/interior/state';
 import type { InteriorJob } from '../../src/shared/interior-menu';
 import { FakeEl, installFakeDom } from './fake-dom';
+import { shownParts } from './shown-parts';
 
 /** Feet to pixels. */
 export const PX = 10;
@@ -45,7 +46,7 @@ export async function handsRig(core: { roomGrab: ReturnType<typeof vi.fn>; pullM
   const row = (r: { readonly id: string; readonly own: readonly number[] }): unknown => ({ name: r.id, kind: 'room', key: r.id.startsWith('read:') ? null : r.id, parts: r.own, contents: r.own, floorFt: 0, plan: null, worst: null, ...r });
   const view = { rooms: (o.rows ?? [{ id: 'room-1', own: [11] }]).map(row), floors: [], problems: [], lost: [] };
   const host = {
-    mark: 'm0', design: { parts: [] }, companion: { ...api.EMPTY_COMPANION, rooms: { rooms: o.rooms ?? {}, links: {} } },
+    mark: 'm0', design: api.newDesign('spacecraft', 'Rig'), companion: { ...api.EMPTY_COMPANION, rooms: { rooms: o.rooms ?? {}, links: {} } } as unknown as api.Companion,
     onChange: (fn: () => void) => (heard.add(fn), () => void heard.delete(fn)),
     tell: (m: { type: string; on?: boolean }) => void told.push(`${m.type} ${m.on}`),
     interior: vi.fn(async (q: { kind: string }) => (q.kind === 'rooms' ? { ok: true, found: view } : { stale: true })),
@@ -68,7 +69,7 @@ export async function handsRig(core: { roomGrab: ReturnType<typeof vi.fn>; pullM
   const draws = new Set<() => void>();
   const picked: { ids: number[]; alone: boolean } = { ids: [], alone: false };
   const viewport = {
-    orbit: {}, cssSize: SIZE, invalidate: () => undefined, inFront: () => true, feetPerPixelAt: () => 1 / PX,
+    orbit: {}, cssSize: SIZE, invalidate: () => undefined, onAfterRender: () => () => undefined, inFront: () => true, feetPerPixelAt: () => 1 / PX,
     project: (p: api.Vec3): Px => [SIZE[0] / 2 + p[0] * PX, SIZE[1] / 2 - p[1] * PX],
     ray: (px: Px) => new THREE.Ray(new THREE.Vector3((px[0] - SIZE[0] / 2) / PX, (SIZE[1] / 2 - px[1]) / PX, 100), new THREE.Vector3(0, 0, -1)),
     basis: () => ({ right: [1, 0, 0], up: [0, 1, 0], toward: [0, 0, 1] }),
@@ -77,7 +78,9 @@ export async function handsRig(core: { roomGrab: ReturnType<typeof vi.fn>; pullM
   const pane = {
     element, viewport, mode: 'object', edit: { on: false }, activeTool: 'select', pointer: null, busy: () => false,
     onDraw: (fn: () => void) => (draws.add(fn), () => void draws.delete(fn)),
-    scene: { boxOf: () => null, glass: () => false }, shown: { unpickable: () => new Set<number>(), snapSkip: () => new Set<number>() }, toolPreview: { show: () => undefined },
+    // Nothing is drawn, and nothing is cut away.
+    scene: { root: new THREE.Group(), object: () => null, boxOf: () => null, glass: () => false, behindPreview: () => false, clipPlanes: (): THREE.Plane[] => [] },
+    shown: shownParts(() => host), toolPreview: { show: () => undefined },
     things: { mainOf: (id: number) => id, at: (id: number) => ({ ids: [id] }), clicked: () => undefined },
   };
   const state = new InteriorState({ host: () => host as never });
