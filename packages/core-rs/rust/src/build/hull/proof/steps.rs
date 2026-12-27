@@ -559,7 +559,7 @@ fn a_plate_stands_on_a_form_after_a_cut_as_before() {
     assert!(was.iter().zip(&now).all(|(a, b)| (a - b).abs() < 0.004), "{was:?}\n{now:?}");
 }
 
-/// A pocket that a round body with a net was cut with keeps the light of that body when the part it is in is changed, and stays flat when somebody lit it so.
+/// A pocket that a round body with a net was cut with keeps the light of that body when the part it is in is changed.
 #[test]
 fn the_walls_of_a_round_cutter_with_a_net_keep_their_light() {
     let net = |kind: &str, args: Vec<Value>| call("addBody", vec![write_drawing(&Drawing::Body(shape_body(kind, &args).unwrap()))]);
@@ -575,13 +575,13 @@ fn the_walls_of_a_round_cutter_with_a_net_keep_their_light() {
         let of = |t: u32| m.nrm.view().tri(t).map(|l| dot(l, &tri_normal(&m.shape.pos.view().tri(t).map(|p| *p)))).into_iter().fold(1.0, f64::min);
         walls(s).iter().flat_map(|f| m.tris(*f)).map(of).filter(|x| x.is_finite()).fold(1.0, f64::min)
     };
-    let up = |s: &State| done(s, id, r#"{"op":"moveElements","args":[ID,{"points":[[12,20,8]]},[1,0,0,2,0,1,0,0,0,0,1,0,0,0,0,1]]}"#).state;
-    assert!(leans(&s) < 0.9999 && !walls(&s).is_empty());
+    // The whole roof, so that the pocket stays where it is seen from above.
+    let up = |s: &State| done(s, id, r#"{"op":"moveElements","args":[ID,{"points":[[12,20,8],[-12,20,8],[12,-20,8],[-12,-20,8]]},[1,0,0,0,0,1,0,0,0,0,1,2,0,0,0,1]]}"#).state;
+    assert!(leans(&s) < 0.9999 && walls(&s).len() > 8 && walls(&up(&s)).len() > 8);
     assert!((leans(&up(&s)) - leans(&s)).abs() < 1e-4, "{} and then {}", leans(&s), leans(&up(&s)));
-    let floor = |f: &u32| faces_on(&mesh(&s, id), |p| (p[2] - 2.0).abs() < 1e-6).contains(f);
-    let sides: Vec<u32> = walls(&s).into_iter().filter(|f| !floor(f)).collect();
-    let flat = done(&s, id, &format!(r#"{{"op":"shadeFaces","args":[ID,{{"faces":{sides:?}}},{{"how":"flat"}}]}}"#)).state;
-    assert!(leans(&flat) > 0.9999 && leans(&up(&flat)) > 0.9999);
+    // An earlier version left them flat with the first change.
+    let flat = done(&s, id, r#"{"op":"flattenParts","args":[[ID]]}"#).state;
+    assert!(leans(&flat) > 0.9999 && (leans(&up(&flat)) - leans(&s)).abs() < 1e-4, "{} and then {}", leans(&flat), leans(&up(&flat)));
 }
 
 #[test]

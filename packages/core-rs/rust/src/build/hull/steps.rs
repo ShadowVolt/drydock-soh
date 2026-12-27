@@ -15,7 +15,7 @@
 //! - **What its walls wear** is what the walls before wore at the same place (`repainted`): paint, texture, light and what the corners carry. A wall that wasn't seen before
 //!   takes the look of the one nearest to it.
 //! - **Its light:** a cutter is kept without its own, so where the walls of a cut were lit smooth, it cuts again with a cutter that is. One with a net has the light of its
-//!   net, but where somebody lit the walls flat.
+//!   net, whose lines say themselves which of them are hard.
 //! - **A form's print** (companion/drawings.rs `FormPrint`) is taken anew with each step that is done to it as it was drawn (`remember`).
 //! - **A body's steps** (build/body) are the same but for two things: each has an id, and a cut made with a part that has a net keeps that net in place of its faces
 //!   (build/body/cutters.rs), whose walls are painted there.
@@ -1027,10 +1027,10 @@ impl Playing<'_> {
         Ok(BodyStep { args, cutter, ..self.step.clone() })
     }
 
-    /// Whether the walls it made in `was` are lit smooth where they bend: along more of their edges than are lit flat. Of a cutter with a net whether they have its light: all
-    /// but those that somebody lit flat.
+    /// Whether the walls it made in `was` are lit smooth where they bend: along more of their edges than are lit flat. A cutter with a net brings its own light
+    /// (`edits`).
     fn lit_smooth(&self, was: &Mesh) -> Result<bool, SohError> {
-        if self.op != CUT {
+        if self.op != CUT || self.net.is_some() {
             return Ok(false);
         }
         if let Some(smooth) = not_made(&self.step.extra) {
@@ -1063,7 +1063,7 @@ impl Playing<'_> {
                 }
             }
         }
-        Ok(smooth > flat || self.net.is_some() && smooth == flat)
+        Ok(smooth > flat)
     }
 
     /// The walls that a cut has in `was`, or had when it last was made, with all they wear, where the step is now.
@@ -1114,7 +1114,7 @@ impl Playing<'_> {
             if self.op == PLATES {
                 args[2] = object([("into", number())]);
             }
-            if let Some(net) = self.net.as_ref().filter(|_| smooth) {
+            if let Some(net) = &self.net {
                 args[1] = object([("faces", faces_value(&*across.map_or_else(|| Ok(net.clone()), |m| transform_faces(net, m))?))]);
             } else if let Some(solid) = if smooth { cutter_faces(&args[1], &mut Budget::default())? } else { None } {
                 args[1] = object([("faces", faces_value(&*smooth_normals(&solid, &SmoothNormalsOpts::default())?))]);
