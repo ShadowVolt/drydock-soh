@@ -56,25 +56,25 @@ pub(super) fn by(g: &Grab, out: f64, up: f64) -> PullTo {
     PullTo { by: Some(add(&scale(&g.out, out), &scale(&g.up, up))), ..PullTo::default() }
 }
 
-fn pieces(r: &RoomRecord) -> Vec<Piece> {
+pub(super) fn pieces(r: &RoomRecord) -> Vec<Piece> {
     let Space::Pieces(l) = &r.seen else { panic!("{} isn't drawn", r.name) };
     l.clone()
 }
 
-fn near(a: f64, b: f64) -> bool {
+pub(super) fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-6
 }
 
-fn level(p: &Piece) -> [f64; 2] {
+pub(super) fn level(p: &Piece) -> [f64; 2] {
     let Ceiling::Slope(c) = &p.ceiling else { panic!("a dome") };
     [p.floor.z, c.z]
 }
 
-fn hall(size: Vec3, frame: &Mat4) -> State {
+pub(super) fn hall(size: Vec3, frame: &Mat4) -> State {
     space(&[made("box", "Hall", size, frame)])
 }
 
-fn well(s: &State) {
+pub(super) fn well(s: &State) {
     assert_eq!(sound(s).unwrap(), Vec::<String>::new());
     assert!(gaps(s).iter().all(Option::is_none), "{:?}", gaps(s));
 }
@@ -476,13 +476,13 @@ fn means_says_what_pull_does() {
 }
 
 /// A stretch of a wall taken so high over its foot.
-fn taken(s: &State, of: &str, stretch: [f64; 2], high: f64) -> Grab {
+pub(super) fn taken(s: &State, of: &str, stretch: [f64; 2], high: f64) -> Grab {
     let g = held(s, "Hall", of, Some(stretch), false);
     let foot = crate::vec3::mid(&g.lines[0][0], &g.lines[0][g.lines[0].len() - 1]);
     Grab { at: add_scaled(&foot, &g.up, high), ..g }
 }
 
-fn ys(p: &Piece) -> [f64; 2] {
+pub(super) fn ys(p: &Piece) -> [f64; 2] {
     p.outline.iter().map(|c| c.at[1]).fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], y| [a.min(y), b.max(y)])
 }
 
