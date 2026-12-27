@@ -88,16 +88,17 @@ const SPACE = either(
     object({ kind: one(['run'], 'a hallway'), run: RUN }, "a hallway's path"),
     object({ kind: one(['parts'], 'a model'), ids: IDS }, 'a model as it is'),
     object({ kind: one(['hull'], "the hull's inside"), ids: IDS, at: point("a place inside it, in the room's frame") }, "the hull's own inside"),
-    object({ kind: one(['filled'], "a hull part's inside"), of: IDS, insetFt: num('how far in from the hull; 0.6562, the step the game stops people at') }, "all of a hull part's inside, for walked alone; makeRoom's { inside } makes it"),
+    object({ kind: one(['filled'], "a hull part's inside"), of: IDS, insetFt: num('how far people stay from the hull, 0 or more') }, "all of a hull part's inside, for walked alone; makeRoom's { inside } makes it"),
     object({ kind: one(['fit'], 'a fit'), of: IDS, options: FIT, pieces: PIECES }, 'a space fitted to a model; pieces may be empty'),
   ],
   'a space',
 );
+const INSET = num('how far people stay from the hull, from 0 to what there is room for; left out, 1.5 ft, and less in a part under 30 ft wide');
 const SHAPE = either(
   [
     object({ starter: one(['box', 'round', 'dome', 'ball'], 'its form'), size: point('[x, y, height], feet'), 'frame?': place('room to ship') }, 'a simple room of a size'),
     object({ seen: SPACE, 'walked?': either([SPACE, one(['seen', null], "'seen': the same space; null: nobody goes in")], 'where people can be'), 'frame?': place('room to ship') }, 'a space of any form'),
-    object({ inside: { type: 'integer', minimum: 0, description: "the hull part's id" }, 'at?': point('a place in the ship inside it, for a part with several insides'), 'frame?': place('room to ship') }, "all of a hull part's inside: no gravity and no surfaces unless opts gives them"),
+    object({ inside: { type: 'integer', minimum: 0, description: "the hull part's id" }, 'at?': point('a place in the ship inside it, for a part with several insides'), 'insetFt?': INSET, 'frame?': place('room to ship') }, "all of a hull part's inside: no gravity and no surfaces unless opts gives them"),
     object({ box: list(point('[x, y, z]'), '[min, max], feet', { minItems: 2, maxItems: 2 }) }, 'a box in the ship'),
     object(
       {
@@ -203,6 +204,7 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
           'atHull?': one(['whole', 'cut', 'trim'], "how the room meets crossing hulls: 'whole', 'cut' (boolean-subtract from hulls), or 'trim' (clip room surfaces to hull)"),
           'gravityHeight?': GRAVITY_HEIGHT,
           'innerWalls?': flag("a room from a hull part has walls of its own, copied from the hull's inner faces, or none"),
+          'insetFt?': INSET,
           'belongs?': object({ 'add?': IDS, 'remove?': IDS }, 'parts that move with the room, and parts that don\'t, where the rules have it wrong'),
         },
         'what to change',

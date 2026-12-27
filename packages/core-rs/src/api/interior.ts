@@ -25,7 +25,7 @@ import type {
 /**
  * Edit makeRoom(shape, opts?): adds a room Drydock keeps track of, in one step: its record, its plain surfaces and its hidden parts. They are made again whenever the room changes, but for those somebody has
  * changed by hand. Its shape is a starter ({ starter: 'box', size, frame }), a space of any form ({ seen, walked?, frame? }),
- * all of the inside of a hull part ({ inside: part, at? }), which has no gravity and no surfaces unless `opts` gives them,
+ * all of the inside of a hull part ({ inside: part, at?, insetFt? }), which has no gravity and no surfaces unless `opts` gives them,
  * or a box or footprint in the ship, as addRoom takes it. With `platform` it is a floor in another room with a gravity of
  * its own: `{ platform: { in: 'room-1', gravityHeight: 'jump-out' } }`. addRoom adds the same parts and keeps no record.
  */
@@ -38,7 +38,7 @@ export function reshapeRoom(room: RoomRef, shape: RoomShape, opts?: NewShapeOpti
   return edit('reshapeRoom', room, shape, opts);
 }
 
-/** Edit setRoom(room, patch): changes a room's name, surfaces, light, gravity, crew use, access, sight, note or which parts belong to it, how high a platform's gravity goes, or whether a room from a hull part has inner walls. What is left out stays; lists are given whole. */
+/** Edit setRoom(room, patch): changes a room's name, surfaces, light, gravity, crew use, access, sight, note or which parts belong to it, how high a platform's gravity goes, whether a room from a hull part has inner walls, or how far people stay from the hull in it. What is left out stays; lists are given whole. */
 export function setRoom(room: RoomRef, patch: RoomPatch): Edit {
   return edit('setRoom', room, patch);
 }
