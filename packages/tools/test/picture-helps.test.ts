@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // render_view's ruler, kept cameras, before and after, and the pictures of a join.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@drydock-soh/core/api';
 import { rootedFiles } from '../src/files';
 import { tools, viewTools } from '../src/index';
+import { questions } from '../src/questions';
 import { Session } from '../src/session';
 import { ToolRefused, type ToolResult } from '../src/tool';
 
@@ -68,11 +69,20 @@ describe('before and after', () => {
 });
 
 describe('the pictures of a join', () => {
+  afterEach(() => void vi.restoreAllMocks());
   it('draws two parts from both sides in two colors', async () => {
     const r = await render({ join: { parts: [1, 2] }, size: 256 });
     expect(r.images).toHaveLength(1);
     expect(size(r)[0]).toBeGreaterThanOrEqual(512);
     expect(r.text).toContain('Part colors: part 1 blue, part 2 yellow.');
+  });
+  it('never says nothing is wrong while pairs were not looked at', async () => {
+    vi.spyOn(questions, 'joins').mockReturnValue({ added: [], resolved: 0, known: 0, left: 3 });
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += 5000));
+    const r = await render({ join: { parts: [1, 2] }, size: 256 });
+    expect(r.text).not.toContain('nothing wrong');
+    expect(r.text).toContain("3 pairs of parts weren't looked at");
   });
   it('refuses two parts that do not meet with their distance', async () => {
     await expect(render({ join: { parts: [1, 3] } })).rejects.toThrow(/don't meet/);

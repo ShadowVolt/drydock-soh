@@ -28,7 +28,7 @@ function look(now: Pair, before: Pair | null, ms: number): JoinsTold {
 export const shipJoins = (on: Pair): JoinsTold => look(on, null, SHIP_MS);
 
 /** "tongue: part 12 (Nacelle) sticks out of part 4, 6.2 ft long, 0.4 ft wide and 0.3 ft high, at (40.0, 12.0, -6.0)", with where else it is. */
-function faultText(names: Names, { fault: f, also }: Told): string {
+export function faultText(names: Names, { fault: f, also }: Told): string {
   const [part, of] = [partText(names, f.part), partText(names, f.of)];
   const [long, wide, high] = f.sizeFt.map(feetText) as [string, string, string];
   const what = {
@@ -50,7 +50,7 @@ function howToLook({ fault: f }: Told): string {
   return `Look at it: render_view with join { parts: [${f.part}, ${f.of}], at: [${f.at.map((x) => String(Math.round(x * 10) / 10 + 0)).join(', ')}] }.`;
 }
 
-const notLooked = (n: number): string => `${count(n, 'pair')} of parts ${n === 1 ? "wasn't" : "weren't"} looked at, as it would take too long`;
+export const notLooked = (n: number): string => `${count(n, 'pair')} of parts ${n === 1 ? "wasn't" : "weren't"} looked at, as it would take too long`;
 const failed = (e: unknown): string => `Joins: not looked at (${e instanceof Error ? e.message : String(e)}).`;
 
 /**

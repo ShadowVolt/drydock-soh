@@ -2,8 +2,9 @@
 // render_view's `join`: where two parts meet, seen close from either side, the two in different colors. One picture of two, side by side.
 import { committedDesign, renderWithDescription, type CustomView, type RenderOptions, type Vec3 } from '@drydock-soh/core/api';
 import type { JoinsTold } from '@drydock-soh/core-rs';
+import { faultText, notLooked, shipJoins } from '../../join-words';
 import { feetText, partText, placeText } from '../../part-words';
-import { questions } from '../../questions';
+import { questions, type Pair } from '../../questions';
 import type { Session } from '../../session';
 import { ToolRefused, type JsonSchema, type ToolResult } from '../../tool';
 
@@ -34,28 +35,23 @@ function sideText(d: Vec3): string {
   return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)!}` : words[0] ?? 'one side';
 }
 
-/** A line for each fault of parts `a` and `b`, at its own place or at one of its images. */
-function faultLines(told: JoinsTold, a: number, b: number, names: Readonly<Record<string, string>>): string[] {
+/** A line for each fault of parts `a` and `b`, at its own place or at one of its images, in the words of `check`. */
+function faultLines(told: JoinsTold, a: number, b: number, names: Pair['companion']['names']): string[] {
   const ours = (x: { readonly part: number; readonly of: number }): boolean => (x.part === a && x.of === b) || (x.part === b && x.of === a);
   return told.added.flatMap(({ fault, also }) => {
     const here = ours(fault) ? fault : also.find(ours);
-    if (!here) return [];
-    const [long, wide, out] = fault.sizeFt;
-    const part = partText(names, here.part), of = partText(names, here.of);
-    const what = fault.kind === 'same-plane'
-      ? `faces of ${part} and ${of} lie in one plane over each other, ${feetText(long)} by ${feetText(wide)}`
-      : `${fault.kind === 'teeth' ? `${fault.count === 1 ? '1 tooth' : `${fault.count} teeth`} of` : 'a tongue of'} ${part} ${fault.count === 1 ? 'sticks' : 'stick'} out of ${of}, ${feetText(long)} long, ${feetText(wide)} wide, ${feetText(out)} high`;
-    return [`- ${what}, at ${placeText(here.at)}`];
+    return here ? [`- ${faultText(names, { fault: { ...fault, part: here.part, of: here.of, at: here.at }, also: [] })}`] : [];
   });
 }
 
 /**
  * The two pictures: questions.joinPlace says where and from which sides; each is a render without perspective, `showFt` high, with colorParts [a, b] and the look `opts` has ('form' when
- * the call named none); questions.sideBySide puts them together. The text says the place, the sides, the colors, and the faults there (questions.joins on the whole ship, those of these two parts).
+ * the call named none); questions.sideBySide puts them together. The text says the place, the sides, the colors, and the faults there (shipJoins, those of these two parts).
+ * Where it left pairs unlooked at, that is said, and never that nothing is wrong.
  */
 export async function joinView(s: Session, join: JoinArgs, opts: RenderOptions): Promise<ToolResult> {
   const pair = s.pairNow(s.requireDoc('render_view'));
-  const names: Readonly<Record<string, string>> = pair.companion.names;
+  const names = pair.companion.names;
   const place = questions.joinPlace(pair, join.a, join.b, join.at);
   const size = opts.size ?? 768;
   const high = Math.min(place.showFt, size / MIN_PX_PER_FT);
@@ -72,12 +68,14 @@ export async function joinView(s: Session, join: JoinArgs, opts: RenderOptions):
     return { ...shot, side: sideText(from) };
   });
   const png = questions.sideBySide(shots.map((x) => ({ png: x.png, title: `From ${x.side}` })));
-  const faults = faultLines(questions.joins(pair, null), join.a, join.b, names);
+  const told = shipJoins(pair);
+  const faults = faultLines(told, join.a, join.b, names);
   const colors = shots[0]!.description.split('\n').find((l) => l.startsWith('Part colors:'));
   const text = [
     `The join of ${partText(names, join.a)} and ${partText(names, join.b)} at ${placeText(place.at)}, without perspective, each picture ${feetText(high)} high: left from ${shots[0]!.side}, right from ${shots[1]!.side}.`,
     ...(colors === undefined ? [] : [colors]),
-    ...(faults.length ? ['Wrong at this join:', ...faults] : ['The join check finds nothing wrong at this join.']),
+    ...(faults.length ? ['Wrong at this join:', ...faults] : told.left ? [] : ['The join check finds nothing wrong at this join.']),
+    ...(told.left ? [`${faults.length ? '' : 'This join may not have been checked: '}${notLooked(told.left)}; call check to go on.`] : []),
   ].join('\n');
   return { text, images: [{ png, description: text }] };
 }
