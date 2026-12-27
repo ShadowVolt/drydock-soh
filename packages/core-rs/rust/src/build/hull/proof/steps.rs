@@ -8,13 +8,15 @@ use super::forms::{body, call, form as form_of, mesh, n, sent, shape, ship, stat
 use super::rings::drawn as drawn_along;
 use crate::build::body::cutters::{cuts_of, CutRow};
 use crate::build::body::shapes::shape_body;
-use crate::build::finalize::{finalize_pass, FinalizeOptions};
+use crate::build::finalize::finalize_refusals;
 use crate::build::hull::forms::FormState;
 use crate::build::hull::kernel::check_closed_solid;
 use crate::build::hull::steps::{not_made, play_again, Played};
 use crate::companion::drawings::{drawing_of, with_drawing, write_drawing, Drawing, FormDrawing, FormPrint};
 use crate::companion::index::ReadCompanionO;
 use crate::companion::text::{read, write};
+use crate::checks::blueprint_v2::Compressor;
+use crate::checks::index::{check_design, CheckOptions};
 use crate::companion::{Axis, Companion, LinkGroup, LinkMember, Text};
 use crate::format::build::box_faces;
 use crate::format::part_types::HULL;
@@ -315,11 +317,17 @@ fn a_changed_cut_has_to_fit_and_one_that_waits_is_not_in_its_way() {
 fn finalize_leaves_it_out() {
     let (bare, id) = ship(&body());
     let low = with_roof(&done(&bare, id, WELL).state, id, 3.0).state;
-    let [with, without] = [&low, &with_roof(&bare, id, 3.0).state].map(|s| finalize_pass(s.design(), &FinalizeOptions::default(), &mut |_| true).unwrap_or_else(|e| panic!("{}", e.message)));
-    // It is refused for nothing more than the form without the cut, and the game gets the same faces.
-    let why = |r: &crate::build::finalize::FinalizeResult| r.refusals.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
-    assert_eq!(why(&with), why(&without));
-    super::outlines::same_outlines(&mesh_in(&with.design, id.0), &mesh_in(&without.design, id.0)).unwrap();
+    let never = with_roof(&bare, id, 3.0).state;
+    // Finalize is handed the design alone, refuses by what the check finds there, and hands its faces on. The check's compressor is the host's of the module; the one here
+    // finds everything small.
+    let why = |s: &State| {
+        let compressor = Some(Compressor { compress: Box::new(|_| vec![0; 64]), name: "none".into() });
+        let found = check_design(s.design(), &CheckOptions { compressor, ..CheckOptions::default() }).unwrap_or_else(|e| panic!("{}", e.message));
+        finalize_refusals(&found).into_iter().map(|p| (p.id, p.detail)).collect::<Vec<_>>()
+    };
+    // It is refused for nothing more than the form that never had the cut, and the game gets the same faces.
+    assert_eq!(why(&low), why(&never));
+    super::outlines::same_outlines(&mesh(&low, id), &mesh(&never, id)).unwrap();
     // The ship's own notes have it still.
     assert_eq!(form_of(&low, id).steps.len(), 1);
 }
