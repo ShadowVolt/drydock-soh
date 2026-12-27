@@ -414,8 +414,11 @@ export class LinkTool implements InteriorTool {
     try {
       const change = await host.edit(T.label.add.canopy, [form]);
       id = change && 'added' in change ? change.added?.[0] : undefined;
-      // Its number is known only now: the same step again, with the panel's settings.
-      if (id !== undefined && host.lastVersion !== null) await host.amend(host.lastVersion, T.label.add.canopy, [form, api.setCanopyWindow(id, settings)]);
+      if (id !== undefined) {
+        // Its number is known only now: the same step again, with the panel's settings, or a step of their own when another came after it.
+        const set = api.setCanopyWindow(id, settings), version = host.lastVersion;
+        if (version === null || (await host.amend(version, T.label.add.canopy, [form, set])) === 'stale') await host.edit(T.label.add.canopy, [set]);
+      }
     } catch (err) {
       reportRefusal(err, this.d.ctx.status);
     }

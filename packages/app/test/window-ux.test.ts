@@ -261,6 +261,33 @@ describe('LinkTool canopy window mode and controls', () => {
     await r.wait(2);
     expect(partRows(r.host.design)).toHaveLength(before);
   });
+
+  it('gives a new canopy its settings in a step of their own when another step came in between', async () => {
+    const r = await openRig();
+    windowFrom('picked');
+    const tool = new LinkTool(r.d, 'window');
+    disposables.push(tool);
+    const panel = tool.panel as unknown as FakeEl;
+    const opacityInput = panel.querySelector('[data-field="canopyOpacity"]')!;
+    opacityInput.value = '40';
+    opacityInput.fire('change');
+    const roomSelect = panel.querySelector('select')!;
+    roomSelect.value = r.room('Starboard cabin');
+    roomSelect.fire('change');
+    const { amend } = r.host;
+    let answer: unknown;
+    r.host.amend = async (...a: Parameters<typeof amend>) => {
+      await r.host.edit('Meanwhile', [api.addPartOfType('Mesh', { faces: api.box([60, 0, 0], [62, 2, 2]) })]);
+      return (answer = await amend.apply(r.host, a)) as Awaited<ReturnType<typeof amend>>;
+    };
+    panel.querySelectorAll('button').find((b) => b.textContent === TEXT.interior.links.loftCanopy)!.click();
+    await r.wait(8);
+    expect(answer).toBe('stale');
+    const windows = partRows(r.host.design).filter((p) => p.type === api.PART_TYPES.Window);
+    expect(windows).toHaveLength(1);
+    expect(api.getPart(r.host.design, windows[0]!.id)?.header.group).toBe('Starboard cabin');
+    expect(api.faceAttributes(api.facesOf(r.host.design, windows[0]!.id)[0]!).opacity).toBeCloseTo(0.4, 2);
+  });
 });
 
 describe('ThingCard Make Window button, Window Card, and ContentsPanel hiding', () => {
