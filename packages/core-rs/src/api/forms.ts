@@ -15,7 +15,7 @@ export interface NewFormOptions {
   readonly group?: string;
   /** A linked mirrored copy across the ship's middle, which follows every change. */
   readonly bothSides?: boolean;
-  /** One flat color with no texture, as addPartOfType's; a Hull is on the hull material when left out. */
+  /** One flat color with no texture, as addPartOfType's; a Hull has it when left out, and is on the hull material with false. */
   readonly flatColor?: boolean;
 }
 /** Edit addForm(shape, opts?): a new Hull or Mesh part from drawn sections, which it keeps. addSectionLoft along an axis makes such a form too. */

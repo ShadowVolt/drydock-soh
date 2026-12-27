@@ -42,6 +42,6 @@ export interface NewPartOptions {
     group?: string;
     /** Stations only. */
     operator?: OperatorOptions;
-    /** addPartOfType with a Hull or Mesh part: every face shows one flat color and no texture, on no slot of its own. */
+    /** addPartOfType with a Hull or Mesh part: every face shows one flat color and no texture, on no slot of its own. A Hull's bare faces do when left out; false puts them on the hull material. */
     flatColor?: boolean;
 }

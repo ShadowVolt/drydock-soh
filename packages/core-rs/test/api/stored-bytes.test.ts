@@ -16,6 +16,18 @@ type Faces = Parameters<typeof api.replaceGeometry>[1];
 /** A new ship with the streamlining the pins were taken with: new ships start Atmospheric now, and the file holds it. */
 const unstreamlined = (name?: string): api.Design => api.applyEdit(api.newDesign('spacecraft', name), api.setDesignProperties({ streamlining: 'Unstreamlined' })).design;
 
+/** The look the pins of Hull parts were taken with: a Hull's bare faces start in one flat color now, unless this is said. */
+const ON_MATERIAL = { flatColor: false } as const;
+
+it('a new Hull is in one flat color, or on the hull material when that is said', () => {
+  const looks = (opts?: api.NewPartOptions): string[] => {
+    const { parts } = api.applyEdit(unstreamlined(), api.addPartOfType('Hull', { faces: api.box([0, 0, 0], [4, 2, 1]) }, {}, opts)).design;
+    return [...new Set((parts[0] as unknown as { faces: readonly { attr: Uint8Array }[] }).faces.map((f) => f.attr.join()))];
+  };
+  const plain = ['8,1,255,255,168,169,168,169,168,169,0,0'];
+  expect([looks(), looks({ flatColor: true }), looks(ON_MATERIAL)]).toEqual([plain, plain, ['2,1']]);
+});
+
 // ------------------------------------------------------------------ doors
 
 const EMPTY = unstreamlined('Doors');
@@ -37,7 +49,7 @@ function lines(): string[] {
     }
   }
   let h = room(EMPTY, [[0, 0, 0], [20, 16, 12]], 'Bridge');
-  h = api.applyEdit(h, api.addPartOfType('Hull', { faces: api.box([-1, -1, -1], [21, 17, 13]) })).design;
+  h = api.applyEdit(h, api.addPartOfType('Hull', { faces: api.box([-1, -1, -1], [21, 17, 13]) }, {}, ON_MATERIAL)).design;
   const hull = h.parts.find((p) => p.type === api.PART_TYPES.Hull)!.id;
   for (const at of [{ center: [20.5, 8, 4] }, { center: [20.5, 5, 4], width: 4.5, height: 7.5 }] as api.DoorAt[]) out.push(`hull ${JSON.stringify(at)} ${door(h, roomId(h, 'Bridge'), hull, at, { hull: true })}`);
   let s = room(EMPTY, [[0, 0, 0], [20, 16, 12]], 'Bridge');
@@ -119,7 +131,7 @@ type Vec2 = [number, number];
 const ring = (n: number, rx: number, ry: number): Vec2[] =>
   Array.from({ length: n }, (_, i): Vec2 => [rx * Math.cos((2 * Math.PI * i) / n), ry * Math.sin((2 * Math.PI * i) / n)]);
 it('lofts', () => {
-  const asHull = (faces: Faces): string => fileHash(api.applyEdit(unstreamlined('Hull test'), api.addPartOfType('Hull', { faces })).design);
+  const asHull = (faces: Faces): string => fileHash(api.applyEdit(unstreamlined('Hull test'), api.addPartOfType('Hull', { faces }, {}, ON_MATERIAL)).design);
   const square: Vec2[] = [[1, 0], [1, 1], [-1, 1], [-1, -1], [1, -1]];
   expect([
     asHull(api.loft([{ profile: ring(12, 2, 1.5), at: 0 }, { profile: ring(12, 2.5, 2), at: 4 }, { profile: ring(12, 1, 0.8), at: 9 }], 'y')),

@@ -690,9 +690,9 @@ export function addLandingGear(faces: readonly Face[], opts?: {
  * with sensible defaults from the part reference; `geom` is how the type is placed (see partReference(type).placement),
  * its faces given as faces or as shapes ({ faces: { shapes: [{ shape: 'box', args: [...] }] } }, which is plain data
  * and replays from JSON), `settings` any settings to change, `opts.group` its group name. A station's operator sits at seat height or stands on
- * the floor, by its `posture` setting; `opts.operator` places them otherwise (see newPart). A Hull part's faces that name
- * no texture slot start on slot 1, the hull material, unless that slot holds a picture; name slot 0 to have that one.
- * With `opts.flatColor` every face of a Hull or Mesh part shows one flat color and no texture instead.
+ * the floor, by its `posture` setting; `opts.operator` places them otherwise (see newPart). A Hull part's faces with
+ * no texture slot, paint or color of their own start in one flat color; with `opts.flatColor` false they start on slot 1, the hull
+ * material, unless that slot holds a picture. With `opts.flatColor` true every face of a Hull or Mesh part shows one flat color and no texture.
  */
 export function addPartOfType(type: number | string, geom: PartGeometry | FacesAsShapes, settings?: Readonly<Record<string, SettingValue>>, opts?: NewPartOptions): Edit {
   return edit('addPartOfType', type, geom, settings, opts);

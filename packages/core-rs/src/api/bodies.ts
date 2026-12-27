@@ -16,7 +16,7 @@ export interface NewBodyOptions {
   readonly group?: string;
   /** A linked mirrored copy across the ship's middle, which follows every change. */
   readonly bothSides?: boolean;
-  /** One flat color and no texture, as addPartOfType has it; else the default texture. */
+  /** One flat color and no texture, as addPartOfType has it; a Hull has it when left out, and is on the hull material with false. */
   readonly flatColor?: boolean;
   /** Both halves alike from the start: live symmetry about the ship's middle. Not with bothSides. */
   readonly alike?: boolean;
