@@ -24,23 +24,26 @@ use super::work::Work;
 use crate::build::hull::faces::{faces_of, rounding, same_paint, twice_area, Walk};
 use crate::build::hull::fold::FACE_FLAT_FT;
 use crate::build::hull::forms::end_link_for_hole;
-use crate::build::hull::kernel::{corner_of, Corner as MeshCorner, NO_GROUP};
+use crate::build::cdt::triangulate;
+use crate::build::hull::kernel::{corner_of, inside2, plane_axes, to_mesh, Corner as MeshCorner, NO_GROUP};
 use crate::build::hull::regions::field_corner;
 use crate::build::hull::welded_view::welded_view;
 use crate::build::room_owned::{owned_states, OwnedState};
 use crate::build::rooms::list_mesh;
+use crate::build::shapes::{faces_from_polygons, reverse_facing};
 use crate::companion::rooms::link_frame;
 use crate::companion::{Companion, Corner, Gap, GapReason, OwnedJob, RoomLink, RoomLinkKind, RoomsEntry, Text};
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
 use crate::geometry::rasterise::tri_normal;
+use crate::geometry::voids::{open_edges, COLLINEAR_TOL_FT};
 use crate::mesh::{Columns, Mesh, MeshBuilder};
 use crate::model::change::ChangeEvent;
 use crate::model::commands::no_scale;
 use crate::model::edit::{Made, State};
 use crate::model::mat4::{apply_point, apply_vector, invert_affine, multiply, translation, Mat4};
-use crate::vec3::{cross, dot, length, sub, unit_div_over, Vec2, Vec3};
-use std::collections::HashSet;
+use crate::vec3::{cross, dot, length, newell, sub, unit_div_over, Vec2, Vec3};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 /// A corner this near a face is on it.
@@ -470,6 +473,17 @@ pub(super) fn hole_is_there(w: &Work, cut: &CutMade) -> Result<bool, SohError> {
     Ok(closed_or_healed(m, cut)?.is_some())
 }
 
+/// Whether every hole of a link can be closed: where it was cut, or where the link is now, since a hull part that is moved takes both along.
+pub(super) fn link_closes(w: &Work, l: &Arc<RoomLink>) -> Result<bool, SohError> {
+    let now = link_frame(&w.rooms(), l);
+    for c in &made_of(l).cuts {
+        if !hole_is_there(w, c)? && !now.map_or(Ok(false), |at| hole_is_there(w, &CutMade { at, ..c.clone() }))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 // ------------------------------------------------------------------ the holes of a part
 
 /// A hole with the link it is of, and that link's outline.
@@ -700,6 +714,102 @@ pub(super) fn whole_kept(w: &Work, part: PartId) -> Result<Option<Arc<Mesh>>, So
     WHOLE.get_or(m, std::hash::Hasher::finish(&h), || part_whole(w, part))
 }
 
+/// `whole_kept` for the space of a room in a hull part, with the holes closed as well that aren't as Drydock cut them any more, since the wall beside them was shaped: each straight across from its rim
+/// as that is now. A hull is no less closed for a hallway that comes in through it. What the user opened stays open.
+pub(super) fn whole_for_rooms(w: &Work, part: PartId) -> Result<Option<Arc<Mesh>>, SohError> {
+    static CLOSED: super::kept::MeshKept<Arc<Mesh>> = super::kept::MeshKept::new(200);
+    let Some(m) = whole_kept(w, part)? else { return Ok(None) };
+    if !has_link_holes(&w.state(), part) {
+        return Ok(Some(m));
+    }
+    let holes = holes_in(w, part)?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for x in &holes {
+        std::hash::Hash::hash(&format!("{:?}{:?}", x.cut.at, x.cut.rim), &mut h);
+    }
+    let whole = m.clone();
+    CLOSED
+        .get_or(&m, std::hash::Hasher::finish(&h), || {
+            let (mut now, mut lost) = (w.design().parts.held(part).and_then(|p| list_mesh(p)).unwrap_or(&whole).clone(), vec![]);
+            for x in holes.iter().rev() {
+                match closed_or_healed(&now, &x.cut)? {
+                    Some(x) => now = x,
+                    None => lost.push(Opening { at: x.cut.at, outline: x.cut.rim.clone() }.middle()),
+                }
+            }
+            // A rim that can't be closed leaves the part as it is, which the room then says: no step in Model is refused for it.
+            Ok(capped(&whole, &lost).unwrap_or(whole))
+        })
+        .map(Some)
+}
+
+/// A mesh with the opening nearest each of some places closed straight across from its rim. As it is where there is none.
+fn capped(m: &Arc<Mesh>, places: &[Vec3]) -> Result<Arc<Mesh>, SohError> {
+    if places.is_empty() {
+        return Ok(m.clone());
+    }
+    let hm = to_mesh(m);
+    let sides = || hm.tris.iter().flat_map(|t| (0..3).map(move |k| (t.v[k], t.v[(k + 1) % 3]))).filter(|(a, b)| a != b);
+    let used: HashSet<(u32, u32)> = sides().collect();
+    let next: BTreeMap<u32, u32> = sides().filter(|(a, b)| !used.contains(&(*b, *a))).collect();
+    // Once round each opening, as its faces go round.
+    let mut rims: Vec<Vec<Vec3>> = vec![];
+    let mut done: HashSet<u32> = HashSet::new();
+    for from in next.keys() {
+        let (mut at, mut rim) = (*from, vec![]);
+        while let Some(to) = next.get(&at).filter(|_| done.insert(at)) {
+            rim.push(hm.pos[at as usize]);
+            at = *to;
+        }
+        if at == *from && rim.len() > 2 {
+            rims.push(rim);
+        }
+    }
+    let far = |rim: &[Vec3], p: &Vec3| length(&sub(&std::array::from_fn(|k| rim.iter().map(|q| q[k]).sum::<f64>() / rim.len() as f64), p));
+    let mut polys: Vec<Vec<Vec3>> = vec![];
+    for p in places {
+        let Some(i) = (0..rims.len()).min_by(|a, b| far(&rims[*a], p).total_cmp(&far(&rims[*b], p))) else { break };
+        let rim = rims.swap_remove(i);
+        polys.extend(across(&rim)?);
+    }
+    if polys.is_empty() {
+        return Ok(m.clone());
+    }
+    let caps = faces_from_polygons(&polys, Some("the wall as it is without its holes"))?;
+    // They face the way the wall beside them does: whichever way leaves the fewest open edges.
+    let with = |caps: &Arc<Mesh>| {
+        let mut b = MeshBuilder::new(0, 0);
+        [m, caps].iter().for_each(|x| drop(b.copy_faces(x, 0..x.faces())));
+        b.finish(None)
+    };
+    let (one, other) = (with(&caps), with(&reverse_facing(&caps)));
+    Ok(if open_edges(&one).len() <= open_edges(&other).len() { one } else { other })
+}
+
+/// The triangles that fill a rim, seen along the way it faces.
+fn across(rim: &[Vec3]) -> Result<Vec<Vec<Vec3>>, SohError> {
+    // Corners nearer each other than an open edge is asked about have no face between them.
+    let mut kept: Vec<Vec3> = vec![];
+    for p in rim {
+        if kept.last().is_none_or(|q| length(&sub(p, q)) > COLLINEAR_TOL_FT) {
+            kept.push(*p);
+        }
+    }
+    while kept.len() > 3 && length(&sub(&kept[0], &kept[kept.len() - 1])) <= COLLINEAR_TOL_FT {
+        kept.pop();
+    }
+    let rim = &kept[..];
+    let n = newell(rim);
+    let Some(n) = unit_div_over(&n, length(&n), 1e-9) else { return Ok(vec![]) };
+    let [x, y] = plane_axes(&n);
+    let flat: Vec<Vec2> = rim.iter().map(|p| [dot(p, &x), dot(p, &y)]).collect();
+    let k = flat.len() as u32;
+    let sides: Vec<[u32; 2]> = (0..k).map(|i| [i, (i + 1) % k]).collect();
+    let cut = triangulate(&flat, &sides, "can't close the hole")?;
+    let inside = |t: &[u32; 3]| { let [a, b, c] = t.map(|i| flat[i as usize]); inside2(&[(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0], &flat) };
+    Ok(cut.tris.iter().filter(|t| t.iter().all(|i| *i < k) && inside(t)).map(|t| t.iter().map(|i| rim[*i as usize]).collect()).collect())
+}
+
 /// Closes every link hole Drydock keeps in a part that is still as it was cut, and gives the links they are of.
 pub(super) fn close_link_holes(w: &mut Work, part: PartId) -> Result<Vec<Text>, SohError> {
     let Some(m) = w.design().parts.held(part).and_then(|p| list_mesh(p)).cloned() else { return Ok(vec![]) };
@@ -735,9 +845,14 @@ pub(crate) fn with_walls_whole<'a>(before: &State, parts: &[PartId], tool: impl 
     with_walls_whole_then(before, parts, |s| Ok((tool(s)?, ())), |c, ()| Ok(c))
 }
 
+/// Whether Drydock keeps the hole of a door, a window or a hallway in a part.
+pub(crate) fn has_link_holes(s: &State, part: PartId) -> bool {
+    s.companion().rooms.as_ref().is_some_and(|e| e.links.values().any(|l| made_of(l).cuts.iter().any(|c| c.part == part)))
+}
+
 /// Whether Drydock keeps a link hole, canopy cutout, room hull cutout, or projected canopy cutter in a part.
 pub(crate) fn has_holes(s: &State, part: PartId) -> bool {
-    s.companion().rooms.as_ref().is_some_and(|e| e.links.values().any(|l| made_of(l).cuts.iter().any(|c| c.part == part)))
+    has_link_holes(s, part)
         || super::room_hull::has_room_cuts_in(s, part)
         || super::canopy::has_canopy_cuts_in(s, part)
         || super::canopy::is_canopy_window(s, part)

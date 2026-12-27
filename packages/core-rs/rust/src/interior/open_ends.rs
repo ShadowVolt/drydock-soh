@@ -6,8 +6,8 @@
 //! a hallway made wider or a room made lower keeps it whole. One that got an outline of its own, or a door, is an opening like any other from then on.
 
 use super::corridors::{door_at, end_outline};
-use super::cuts::hole_is_there;
-use super::extent::{grown, holds, refuse, room_bounds};
+use super::cuts::link_closes;
+use super::extent::{grown, holds, is_filled, refuse, room_bounds};
 use super::follow::end_of;
 use super::given::{Outline, RoomRef};
 use super::contents::is_joint;
@@ -38,12 +38,18 @@ const DOOR_WIDTH_FT: f64 = 1.4 * FEET_PER_METER;
 const DOOR_HEIGHT_FT: f64 = 2.3 * FEET_PER_METER;
 /// How near a hallway's end, at its middle, a room's wall has to be for the two to open into each other.
 pub(super) const MEETS_FT: f64 = 2.0;
+/// The same for the inside of a hull part, whose walls lean and bend as the hull does: at half its height a hallway's end is then farther off than at its foot.
+const MEETS_HULL_FT: f64 = 4.0;
 /// The least of the end that has to lie on the wall, across and up.
 const LEAST_FT: f64 = 1.0;
 /// How far over or under a platform's floor a hallway's may begin to open onto it.
 const AT_FLOOR_FT: f64 = 1.5;
 /// An outline this near another is the same one.
 const SAME_FT: f64 = 0.05;
+
+fn meets_ft(r: &RoomRecord) -> f64 {
+    if is_filled(r) { MEETS_HULL_FT } else { MEETS_FT }
+}
 
 /// Whether a link is a hallway's whole end.
 pub(super) fn is_open(l: &RoomLink) -> bool {
@@ -87,11 +93,7 @@ fn open_outline(w: &Work, l: &Arc<RoomLink>) -> Result<Option<Vec<Vec2>>, SohErr
         let (Some((run, frame, end)), LinkEnd::Room { room, .. }) = (run_end(&e, mine)?, other) else { continue };
         let (Some(p), Some(r)) = (whole_end(&run, &frame, end, &at)?, walled_by(w, l, 1 - i)?.or_else(|| e.rooms.get(room).cloned())) else { continue };
         let r = &r;
-        let mut closes = true;
-        for c in &super::keep::made_of(l).cuts {
-            closes = closes && hole_is_there(w, c)?;
-        }
-        if !matches!(r.seen, Space::Pieces(_) | Space::Run(_) | Space::Body(_)) && !closes {
+        if !matches!(r.seen, Space::Pieces(_) | Space::Run(_) | Space::Body(_)) && !link_closes(w, l)? {
             // A modeled wall whose hole somebody changed can't be told from its hole any more.
             return Ok(Some(Opening { at, outline: l.outline.clone() }.straight()));
         }
@@ -205,7 +207,7 @@ pub(super) fn door_in(w: &Work, l: &Arc<RoomLink>, door: Option<PartId>) -> Resu
 pub(super) fn lies_on(w: &Work, r: &RoomRecord, l: &RoomLink, end: usize, at: &Mat4) -> Result<Option<Opening>, SohError> {
     let o = Opening { at: multiply(&invert_affine(&r.frame)?, at), outline: l.outline.clone() };
     let o = if end == 0 { o } else { o.turned() };
-    Ok(on_wall(w, r, &o)?.filter(large_enough).is_some_and(|on| on.middle.abs() <= MEETS_FT).then_some(o))
+    Ok(on_wall(w, r, &o)?.filter(large_enough).is_some_and(|on| on.middle.abs() <= meets_ft(r)).then_some(o))
 }
 
 /// The room a platform stands in, where the opening onto that platform at this end of a joint is in the room's wall. None for a hallway that comes to the platform's edge in the open.
@@ -336,7 +338,7 @@ pub(super) fn meets(w: &Work, but: Option<&Text>, run: &Run, frame: &Mat4, end: 
         let o = Opening { at: multiply(&to_room, &at), outline: outline.0.clone() };
         let Some(on) = on_wall(w, r, &o)?.filter(large_enough) else { continue };
         let far = on.middle.abs();
-        if far <= MEETS_FT && best.as_ref().is_none_or(|b| nearer(far, k, b)) {
+        if far <= meets_ft(r) && best.as_ref().is_none_or(|b| nearer(far, k, b)) {
             best = Some((far, Meets { room: k.clone(), back: (-on.low).max(0.0) }));
         }
     }
