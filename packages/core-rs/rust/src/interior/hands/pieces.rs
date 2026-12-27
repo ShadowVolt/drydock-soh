@@ -762,10 +762,10 @@ fn platform(x: &Pull, b: &Back, deep: f64, joint: Option<Text>) -> Result<Do, So
     let side = cross(&b.up, &into);
     let flat = |p: &Vec3| { let v = sub(p, &mid); [dot(&v, &into), dot(&v, &side)] };
     let mut outline: Vec<Vec2> = plainer(&line, BACK_FT).iter().map(flat).collect();
+    // A round wall comes into the room toward the ends of the stretch. Pulled in less than that takes, it is looked at as deep as it would have to be, so that the first answer has the depth that does.
     let nearest = outline.iter().map(|p| p[0]).fold(0.0, f64::max);
-    if deep < nearest + LEAST_FT {
-        return refuse(format!("the wall comes {} into the room there, so a platform has to be deeper than that. Pull it in farther", long(nearest)));
-    }
+    let asked = deep;
+    let deep = deep.max(nearest + LEAST_FT);
     let ends = [outline[0][1], outline[outline.len() - 1][1]];
     outline.extend([[deep, ends[1]], [deep, ends[0]]]);
     // Its own middle is where a room of any shape has it.
@@ -778,12 +778,16 @@ fn platform(x: &Pull, b: &Back, deep: f64, joint: Option<Text>) -> Result<Do, So
     check_their_walk(x.d, x.c, &b.host, x.to.walked_too == Some(true))?;
     let place = add_scaled(&add_scaled(&mid, &into, middle[0]), &side, middle[1]);
     let frame = multiply(&b.r.frame, &frame_of(&place, &into, &side, &b.up));
-    check_reached(x, b, &frame, &outline, &middle.map(|v| -v), deep)?;
+    check_reached(x, b, &frame, &outline, &middle.map(|v| -v), [asked, deep])?;
+    if asked < deep {
+        return refuse(format!("the wall comes {} into the room there, so nobody could stand on a platform that is {} deep. Pull it in at least {}", long(nearest), long(asked), long(deep)));
+    }
     Ok(Do::Platform { host: b.host.clone(), frame, outline, joint, walked_too: x.to.walked_too })
 }
 
-/// Refuses a platform that people in the room don't get to, with what would do: they stay clear of the walls, and farther off a hull. `wall`: the middle of the stretch in the platform's plan.
-fn check_reached(x: &Pull, b: &Back, frame: &Mat4, outline: &[Corner], wall: &Vec2, deep: f64) -> Result<(), SohError> {
+/// Refuses a platform that people in the room don't get to, with what would do: they stay clear of the walls, and farther off a hull. `wall`: the middle of the stretch in the platform's plan. `asked`:
+/// how deep it was pulled, and `deep` how deep it is looked at.
+fn check_reached(x: &Pull, b: &Back, frame: &Mat4, outline: &[Corner], wall: &Vec2, [asked, deep]: [f64; 2]) -> Result<(), SohError> {
     /// How much farther than it was pulled people are looked for.
     const FARTHER_FT: f64 = 12.0;
     // The pointer asks at each of its moves, and for nearly all of them this is enough.
@@ -796,7 +800,7 @@ fn check_reached(x: &Pull, b: &Back, frame: &Mat4, outline: &[Corner], wall: &Ve
         return check_stood_on(&w, &b.host, "a platform", frame, &outline.iter().map(|c| c.at).collect::<Vec<_>>());
     };
     if deep < near + LEAST_FT - 1e-6 {
-        return refuse(format!("people in {} stay {} from the wall there, so nobody could stand on a platform that is {} deep. Pull it in at least {}", b.r.name, long(near), long(deep), long(near + LEAST_FT)));
+        return refuse(format!("people in {} stay {} from the wall there, so nobody could stand on a platform that is {} deep. Pull it in at least {}", b.r.name, long(near), long(asked), long(near + LEAST_FT)));
     }
     Ok(())
 }

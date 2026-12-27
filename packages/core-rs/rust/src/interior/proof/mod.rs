@@ -63,7 +63,8 @@ mod working_places;
 
 use super::extent::{extent_box, walked_space};
 use super::gravity::down_at;
-use super::platforms::{platform_of, SLAB_FT};
+use super::inside::gives_way;
+use super::platforms::{host_of, platform_of, SLAB_FT};
 use super::runs::{run_length, run_place, run_stations};
 use super::shape::{heights_at, outline_holds, pieces_hold, pieces_of, shell_fault, straight_outline, walked_record, MIDDLE_FT, ROUND_WALL_FT, SET_IN_FT};
 use super::work::Work;
@@ -150,15 +151,18 @@ const ASKED_AT_FT: f64 = MIDDLE_FT - 0.037;
 /// How near a wall or a floor nothing is asked.
 const NEAR_FT: f64 = 0.15;
 
+/// How far in people are kept, by plain walls and a plain ceiling.
+fn kept_in(r: &RoomRecord) -> [f64; 2] {
+    let seen = r.walked == Walked::Seen;
+    [if seen && r.surfaces.walls { SET_IN_FT } else { 0.0 }, if seen && r.surfaces.ceiling { VOID_CEILING_INSET_FT } else { 0.0 }]
+}
+
 /// Places to ask about in a room, in its frame: a body's middle over each floor on a grid of 1 ft, and round the room at the same
 /// heights. Each with what the record says, read from outlines, slopes and the run's line alone, and the floor's up there.
 fn places(r: &RoomRecord) -> Result<Vec<(Vec3, Says, Vec3)>, SohError> {
     let mut out = vec![];
     let Some(space) = walked_space(r) else { return Ok(out) };
-    // How far in people are kept, by plain walls and a plain ceiling.
-    let seen = r.walked == Walked::Seen;
-    let most = if seen && r.surfaces.walls { SET_IN_FT } else { 0.0 };
-    let under = if seen && r.surfaces.ceiling { VOID_CEILING_INSET_FT } else { 0.0 };
+    let [most, under] = kept_in(r);
     if let Space::Run(run) = space {
         let long = run_length(run);
         // Where the way turns at once, a place off the middle on the inner side, or over a floor that is rolled, may be over the next leg's floor.
@@ -292,10 +296,11 @@ pub fn sound(s: &State) -> Result<Vec<String>, SohError> {
             out.push(format!("{key} has no walked part"));
         }
         // 1.
+        let has_hollows = !r.inside.is_empty() || gives_way(&e, key);
         for id in &mine {
             for m in d.parts.held(*id).iter().flat_map(|p| p.meshes()) {
                 // A hollow is a shell of its own in the part, and right.
-                if let Some(why) = shell_fault(m).filter(|w| r.inside.is_empty() || !w.contains("shells in one part")) {
+                if let Some(why) = shell_fault(m).filter(|w| !has_hollows || !w.contains("shells in one part")) {
                     out.push(format!("{key}, walked part {id}: {why}"));
                 }
             }
@@ -309,6 +314,13 @@ pub fn sound(s: &State) -> Result<Vec<String>, SohError> {
         };
         let (mut asked, mut floors, mut worst) = (0, 0, None);
         let as_walked = walked_record(c, key, r)?;
+        // On a platform people stay as far from the walls of its room as they do beside it.
+        let host = host_of(&e, key).and_then(|h| e.rooms.get(&h).cloned());
+        let kept_off = |at: &Vec3| -> Result<bool, SohError> {
+            let Some((h, space)) = host.as_ref().and_then(|h| Some((h, pieces_of(walked_space(h)?)))).filter(|x| !x.1.is_empty()) else { return Ok(false) };
+            let [most, under] = kept_in(h);
+            Ok(says(h, space, &apply_point(&invert_affine(&h.frame)?, at), most, under) != Says::In)
+        };
         for (p, says, floor_up) in places(&as_walked)? {
             let at = apply_point(&r.frame, &p);
             let mut holding = vec![];
@@ -326,7 +338,7 @@ pub fn sound(s: &State) -> Result<Vec<String>, SohError> {
                 Says::In if !in_mine && !inner.is_some_and(|o| r.inside.contains(&o.1)) => {
                     // A hair round an inner room is left out on purpose, and a middle over a weightless one is another area's.
                     // A trimmed room's record reaches past the hull its people stop at.
-                    if r.inside.is_empty() && !crate::interior::room_hull::walked_at_hull(r) && !r.gravity.iter().any(|g| g.weightless || g.pieces.is_some()) {
+                    if r.inside.is_empty() && !crate::interior::room_hull::walked_at_hull(r) && !r.gravity.iter().any(|g| g.weightless || g.pieces.is_some()) && !kept_off(&at)? {
                         fault("not in the room, where the record has it".to_owned(), &p);
                     }
                 }

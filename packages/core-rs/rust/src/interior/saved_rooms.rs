@@ -41,7 +41,7 @@ use super::lifts::put_part;
 use super::links::{change_made, heal_cuts, parts_from, remove_link};
 use super::make::{remake_beside, say_kept, some_faces, surfaces_wanted, Remake};
 use super::room_light::{also_dimmed, baked_in, baked_of, unlit_parts};
-use super::platforms::{apart_from_room, held_edges, host_of, platform_of, say_nowhere, to_their_rooms, with_held_edges, with_platform};
+use super::platforms::{apart_from_room, held_edges, host_of, light_follows, platform_of, say_nowhere, to_their_rooms, with_held_edges, with_platform};
 use super::rename::{written_as, TAKEN_GROUPS};
 use super::save_room::users_of;
 use super::shape::listed;
@@ -383,7 +383,7 @@ pub(super) fn stops_in(p: &Part) -> Vec<Text> {
 }
 
 /// The names of rooms and of what stands in them that a ship may have only once: the rooms' own, those of their lights (by which the game
-/// knows a room), and the stops of their lifts.
+/// knows a room), and the stops of their lifts. Of a platform saved without its room the light is that room's, and no name of its own.
 fn names_in<'a>(r: &Rooms, parts: impl Iterator<Item = &'a Arc<Part>>) -> Vec<Text> {
     let mut out: Vec<Text> = r.rooms.values().map(|x| x.name.clone()).collect();
     out.extend(r.rooms.values().flat_map(|x| &x.light).map(|l| l.group.clone()));
@@ -393,7 +393,9 @@ fn names_in<'a>(r: &Rooms, parts: impl Iterator<Item = &'a Arc<Part>>) -> Vec<Te
         }
         out.extend(stops_in(p));
     }
-    out.retain(|n| !TAKEN_GROUPS.iter().any(|t| n == t));
+    let of_host = |n: &Text| r.rooms.values().any(|x| light_follows(x) && x.light.first().is_some_and(|l| l.group == *n));
+    let own = |n: &Text| r.rooms.values().any(|x| x.name == *n || x.light.iter().skip(usize::from(light_follows(x))).any(|l| l.group == *n));
+    out.retain(|n| !TAKEN_GROUPS.iter().any(|t| n == t) && (own(n) || !of_host(n)));
     out
 }
 
