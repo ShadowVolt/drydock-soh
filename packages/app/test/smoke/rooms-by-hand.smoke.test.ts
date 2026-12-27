@@ -360,7 +360,10 @@ group('wild 2: balls and models', (made) => {
     const r = box.max[2];
     await a.look([0, 0, 0], [0.2, -1, 0.4], r * 3);
     await a.kind('layout', 'room', 'model');
+    // A click alone makes the hull part's inside a room; with Shift it is only picked, and the room is made of its outside with the button.
+    await a.win.keyboard.down('Shift');
     await a.click([0, 0, r * 0.4]);
+    await a.win.keyboard.up('Shift');
     const tool = a.win.locator('.interior-tool');
     // With the ship's down nobody can stand all round it. Its down is set before there is a room; a model as wide as it is high starts with a point.
     await tool.getByText(CARD.down.toward, { exact: true }).click();
@@ -668,7 +671,7 @@ group('rooms 1: floors', (made) => {
     const both = (): Promise<void> => a.look([-6, -14, low / 2], [0.2, -0.6, 1], 80);
     await between(a, 'stairs', { at: foot!, look: both }, { at: head!, look: both });
 
-    // The stage: the low end's wall pulled in where it was taken low down, three feet over the floor.
+    // The stage: the low end's wall pulled in where it was taken low down, three feet over the floor, which is a raised floor.
     // A click takes the wall whole, and the dot at one end of it makes a stretch of nearly all of it.
     const back = await a.wall(r, E);
     await a.look(onWall(back), toward(E), 70);
@@ -676,7 +679,7 @@ group('rooms 1: floors', (made) => {
     await a.drag(onWall(back, 0, 0.5), onWall(back, 0.05, 0.5));
     const front = onWall(back, 0.5, 3 / 25);
     await a.look(front, toward(E, 0.9), 70);
-    expect(await a.pull(front, times(E, -10))).toContain(AS.platform);
+    expect(await a.pull(front, times(E, -10))).toContain(AS.raised);
     await proved(a, 'tiers', { problems: [ALONE], joints: ['stairs'] });
     await upStairs(a);
   });
@@ -811,6 +814,8 @@ group('rooms 3: shapes, the hull and groups', (made) => {
   made('a hangar open to space in its floor', async (a) => {
     await hull(a, 'box', 11);
     const r = await room(a, [-24, -24], [24, 24]);
+    // High enough for a ship to be lifted over a barrier at the rim.
+    expect(await raise(a, r, 12)).toContain(AS.height);
     await a.nothing();
     await a.kind('layout', 'wayIn', 'open');
     await above(a, [0, 0, 0], 70);
@@ -829,9 +834,28 @@ group('rooms 3: shapes, the hull and groups', (made) => {
       await a.look(at, [0.1, -0.3, 1], 40);
       expect(await a.pull(at, times(out, 6))).toContain(AS.opening);
     }
-    // People can step out over the edge, which is what a hangar without a floor is.
-    await proved(a, 'hangar', { problems: [ALONE, 'walked-off-ship'], parts: [T.Hull], joints: ['opening'], skip: [r] });
+    // Its rim holds nobody by itself: who walks on over the edge falls out, and a ship comes in.
+    const rimmed = async (): Promise<boolean> => (await a.links())[link]!.parts.some((p) => p.key === 'rim' && p.part !== null);
+    const comesIn = async (): Promise<unknown> => {
+      const f = await a.fits(r, [8, 14, 6]);
+      return { joins: f.game.joins, rests: f.game.rests, clear: f.hull.clear };
+    };
+    const IN = { joins: true, rests: true, clear: true };
+    expect(await rimmed()).toBe(false);
+    expect(await comesIn(), 'open').toEqual(IN);
+    await a.walk([-20, 0, 0], [20, 0, 0], { there: (w) => w.at[2] < -12 });
+
+    // With the Rim Barrier on they are held there, and a ship comes in over it.
+    await a.pickRooms(r);
+    const row = await a.card('joined');
+    await row.locator('.joint-head').first().click();
+    await a.step('a barrier at the rim', () => row.getByText(TEXT.interior.links.rimBarrier, { exact: true }).first().click());
+    expect(await rimmed()).toBe(true);
+    expect(await comesIn(), 'held').toEqual(IN);
+    await a.held([-20, 0, 0], [20, 0, 0], 12);
+    // Beside the opening one walks from side to side.
     await a.walk([-20, -20, 0], [20, -20, 0]);
+    await proved(a, 'hangar', { problems: [ALONE], parts: [T.Hull], joints: ['opening'], skip: [r] });
   });
 
   made('a skylight that keeps to a hull that is reshaped', async (a) => {
