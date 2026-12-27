@@ -12,6 +12,7 @@
 //
 // How an edit runs on what the ones before it left is the core's own (questions.trialRuns).
 import type { Design, Edit } from '@drydock-soh/core/api';
+import { scriptName } from '../names';
 import { questions, type Pair, type Step, type TrialRuns } from '../questions';
 
 export type { Pair };
@@ -146,7 +147,7 @@ function reworded(e: unknown, message: string): Error {
  * the script knows its edits by the order it made them in.
  */
 function groupRefusal(e: unknown, edits: readonly Pending[], step: Step): Error {
-  const name = (p: Pending): string => `${p.n} (${p.op})`;
+  const name = (p: Pending): string => `${p.n} (${scriptName(p.op)})`;
   let why = e instanceof Error ? e.message : String(e);
   if (step.inner !== step.picked) why = why.replace(/^edit 1 \(withSymmetry\): /, '');
   const at = step.wrapped === step.picked ? null : /^edit (\d+) \([^)]*\): /.exec(why);

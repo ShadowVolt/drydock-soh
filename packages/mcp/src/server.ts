@@ -4,7 +4,7 @@
 // tests give an in-memory pair), and no game logic: a tool call is the tool's handler on this server's one Session.
 import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { copiesIn, listedTool, rootedFiles, Session, tools, type FileAccess, type ListedTool, type ToolDef, type ToolResult } from '@drydock-soh/tools';
+import { copiesIn, listedTool, rootedFiles, Session, toolName, tools, type FileAccess, type ListedTool, type ToolDef, type ToolResult } from '@drydock-soh/tools';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import {
   CallToolRequestSchema, GetPromptRequestSchema, ListPromptsRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema,
@@ -118,9 +118,10 @@ export function createToolServer(host: ToolHost, o: { instructions?: string } = 
         return fail(e);
       }
     }
-    if (!known.has(req.params.name)) return fail(new Error(`There is no tool "${req.params.name}"; the tools are ${listed.map((t) => t.name).join(', ')}.`));
+    const name = toolName(req.params.name);
+    if (!known.has(name)) return fail(new Error(`There is no tool "${req.params.name}"; the tools are ${listed.map((t) => t.name).join(', ')}.`));
     try {
-      return { content: toContent(await host.call(req.params.name, req.params.arguments ?? {})) };
+      return { content: toContent(await host.call(name, req.params.arguments ?? {})) };
     } catch (e) {
       // A refusal is the tool's answer, not a server failure: the model reads the message and tries again.
       return fail(e);
@@ -193,7 +194,7 @@ export function createDrydockServer(options: ServerOptions): { server: Server; s
   const host: ToolHost = {
     listed: tools.map((t) => listedTool(t)),
     call: (name, args) => {
-      const tool = byName.get(name);
+      const tool = byName.get(toolName(name));
       if (!tool) return Promise.reject(new Error(`There is no tool "${name}"`));
       return inTurn(() => tool.handler(session, args));
     },

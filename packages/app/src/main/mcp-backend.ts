@@ -9,7 +9,7 @@
 // user's approval in the tab, and its page adds the pictures. No Electron here: main.ts passes the tabs in.
 import { basename, isAbsolute, resolve } from 'node:path';
 import { GUIDE_WORDS, requestFileWith, TOOL_WORDS, type FileRequests, type FileRequestWords, type ToolHost } from '@drydock-soh/mcp';
-import { COPY_NEEDS_PATH, FileRefused, helpTool, listedTool, ToolRefused, tools, urlArgs, viewTools, type JsonSchema, type Session, type ToolDef, type ToolResult } from '@drydock-soh/tools';
+import { COPY_NEEDS_PATH, FileRefused, helpTool, listedTool, ToolRefused, toolName, tools, urlArgs, viewTools, type JsonSchema, type Session, type ToolDef, type ToolResult } from '@drydock-soh/tools';
 import { APP_FILE_TOOLS } from '../shared/doc-protocol';
 import type { ClaudeFileCommand } from '../shared/ipc';
 import type { LibraryListView } from '../shared/library';
@@ -326,7 +326,8 @@ export function appToolHost(o: AppToolHostOptions): ToolHost {
 
   const host: ToolHost = {
     listed,
-    async call(name, args) {
+    async call(asked, args) {
+      const name = toolName(asked);
       // Read once: the call stays on this tab (or empty window) whatever the user switches to while it runs.
       const t = targetOrRefuse();
       // About the tools, not a design: it needs no tab and waits behind no call.
@@ -385,7 +386,8 @@ function told(host: ToolHost, target: AppToolHostOptions['target'], ended: NonNu
   };
   return {
     ...host,
-    async call(name, args) {
+    async call(asked, args) {
+      const name = toolName(asked);
       const tab = target()?.tab ?? null;
       const from = performance.now();
       const ms = (): number => Math.round(performance.now() - from);

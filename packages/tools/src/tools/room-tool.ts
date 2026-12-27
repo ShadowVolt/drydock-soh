@@ -8,6 +8,7 @@ import {
 import { questions, type Pair } from '../questions';
 import type { Session } from '../session';
 import { newParts, objectSchema, readInput, ToolRefused, type JsonSchema, type ToolDef, type ToolResult } from '../tool';
+import { scriptName, toolName } from '../names';
 
 /** What Claude reads of the choice, in every tool that makes a room or changes one. */
 export const OWN_PICTURES = "plain floor and ceiling show default pictures of their own (left out: true), up to two of the 15 slots, given back when a texture needs them; false: what the walls show";
@@ -95,18 +96,18 @@ const TOOL_OF: Readonly<Record<string, string>> = Object.freeze({
 });
 const OPS = new RegExp(`\\b(${Object.keys(TOOL_OF).join('|')})\\b`, 'g');
 /** Which edits each tool sends, for apply_edits and a script, which name the edits. */
-export const SENDS: string = [...new Set(Object.values(TOOL_OF))].map((tool) => `${tool}: ${Object.keys(TOOL_OF).filter((op) => TOOL_OF[op] === tool).join(', ')}`).join('; ');
+export const SENDS: string = [...new Set(Object.values(TOOL_OF))].map((tool) => `${toolName(tool)}: ${Object.keys(TOOL_OF).filter((op) => TOOL_OF[op] === tool).map(scriptName).join(', ')}`).join('; ');
 /** The app's buttons in the core's notes, as the tools that do the same (interior/{links,cuts}.rs, build/prop_update.rs). */
 const BUTTONS: readonly (readonly [string, string])[] = [
-  ['Let Drydock keep this again hands them back', 'mend_room keep_again hands them back'],
-  ['Join tries it again', 'close_gap tries it again'],
+  ['Let Drydock keep this again hands them back', `${toolName('mend_room')} keep_again hands them back`],
+  ['Join tries it again', `${toolName('close_gap')} tries it again`],
   ['Use Relocate to choose the file it came from', 'relocate_library points it at the file it came from'],
   ['Make Local turns them', 'make_prop_local turns them'],
 ];
 /** A note of the core's as Claude can follow it. */
 export const claudeWords = (note: string): string => BUTTONS.reduce((t, [button, tool]) => t.replaceAll(button, tool), note);
 /** A sentence of the core's with the edits it names as the tools that make them. */
-const toolWords = (text: string): string => claudeWords(text).replace(OPS, (op) => TOOL_OF[op]!);
+const toolWords = (text: string): string => claudeWords(text).replace(OPS, (op) => toolName(TOOL_OF[op]!));
 
 /** The core's refusal as this tool's: without the edit's place in the list, which the caller never wrote. */
 function refusalOf(tool: string, e: unknown): ToolRefused {

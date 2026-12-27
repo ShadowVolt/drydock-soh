@@ -36,6 +36,7 @@ import { useTools } from './tools/uses';
 import { uvTools } from './tools/uvs';
 import { viewTools } from './tools/view';
 import { takingRoom } from './make-room';
+import { toolName } from './names';
 import type { ToolDef } from './tool';
 
 export { nodePort, startCheckWorker } from './worker/check-worker';
@@ -85,5 +86,10 @@ export { uvTools } from './tools/uvs';
 export { librarySources, surfaceSources, TEXTURE_FOLDER } from './surface-sources';
 export { viewTools } from './tools/view';
 
+export { coreName, NAMES, scriptName, toolName } from './names';
+
+/** The tool under the name it is listed by; its family's array, above, keeps the one its code says. */
+const renamed = (t: ToolDef): ToolDef => (toolName(t.name) === t.name ? t : { ...t, name: toolName(t.name) });
+
 /** Every tool, in the order a host lists them. A host with a window (the app) lists viewTools after them. */
-export const tools: readonly ToolDef[] = Object.freeze([...[...fileTools, ...inspectTools, ...sampleTools, ...interiorTools, ...roomTools, ...handTools, ...contentsTools, ...jointTools, ...useTools, ...seeTools, ...editTools, ...thingTools, ...copyPartsTools, ...pipelineTools, ...surfaceTools, ...paintTools, ...sheetTools, ...drawTools, ...uvTools, ...measurePictureTools, ...referenceTools, ...symmetryTools, ...systemsTools, ...gearTools, ...turretTools, ...linkTools, ...propTools, ...partNameTools, ...hideElementTools, ...previewTools, ...scriptTools, ...guideTools].map(takingRoom), helpTool(() => [...tools, ...viewTools])]);
+export const tools: readonly ToolDef[] = Object.freeze([...[...fileTools, ...inspectTools, ...sampleTools, ...interiorTools, ...roomTools, ...handTools, ...contentsTools, ...jointTools, ...useTools, ...seeTools, ...editTools, ...thingTools, ...copyPartsTools, ...pipelineTools, ...surfaceTools, ...paintTools, ...sheetTools, ...drawTools, ...uvTools, ...measurePictureTools, ...referenceTools, ...symmetryTools, ...systemsTools, ...gearTools, ...turretTools, ...linkTools, ...propTools, ...partNameTools, ...hideElementTools, ...previewTools, ...scriptTools, ...guideTools].map(takingRoom).map(renamed), helpTool(() => [...tools, ...viewTools])]);
