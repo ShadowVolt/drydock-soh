@@ -166,7 +166,8 @@ pub fn each_line(a: &Walk, b: &Walk, reach: f64, found: &mut dyn FnMut(Slab)) ->
                 let (up, down) = (y[0] - x[1], x[0] - y[1]);
                 let (ft, over, from_z) = if up >= down { (up, true, x[1]) } else { (down, false, x[0]) };
                 if ft <= reach {
-                    let z = if over { x[1] + ft / 2.0 } else { x[0] - ft / 2.0 };
+                    // The middle of what is between them, or of what they share.
+                    let z = if ft < 0.0 { (x[0].max(y[0]) + x[1].min(y[1])) / 2.0 } else if over { x[1] + ft / 2.0 } else { x[0] - ft / 2.0 };
                     found(Slab { ft, at: apply_point(&to_ship, &[q[0], q[1], z]), over, from_z });
                 }
             }

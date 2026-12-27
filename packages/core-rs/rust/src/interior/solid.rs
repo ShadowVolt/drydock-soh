@@ -542,27 +542,59 @@ pub(super) fn inside(p: &Vec2, points: &[Vec2], segments: &[[u32; 2]]) -> bool {
     k
 }
 
+/// How thick a triangle is: its height over its longest side.
+fn thick(at: &[Vec3], t: [u32; 3]) -> f64 {
+    let [a, b, c] = t.map(|i| &at[i as usize]);
+    let longest = [(a, b), (b, c), (c, a)].map(|(p, q)| length(&sub(q, p))).into_iter().fold(0.0, f64::max);
+    if longest > 0.0 { length(&cross(&sub(b, a), &sub(c, a))) / longest } else { 0.0 }
+}
+
+/// A ring that turns inward nowhere cut into triangles, the thinnest of which is as thick as it can be.
+fn thickest(at: &[Vec3], ring: &[u32]) -> Vec<[u32; 3]> {
+    let n = ring.len();
+    // How thick the thinnest is of what lies between two corners, and the corner that its triangle on the line between them has.
+    let mut best = vec![vec![(f64::INFINITY, 0_usize); n]; n];
+    for wide in 2..n {
+        for i in 0..n - wide {
+            let j = i + wide;
+            let of = |k: usize| (thick(at, [ring[i], ring[k], ring[j]]).min(best[i][k].0).min(best[k][j].0), k);
+            best[i][j] = (i + 2..j).map(of).fold(of(i + 1), |a, b| if b.0 > a.0 { b } else { a });
+        }
+    }
+    let (mut out, mut open) = (vec![], vec![(0, n - 1)]);
+    while let Some((i, j)) = open.pop() {
+        if j - i > 1 {
+            let k = best[i][j].1;
+            out.push([ring[i], ring[k], ring[j]]);
+            open.extend([(i, k), (k, j)]);
+        }
+    }
+    out
+}
+
 /// Faces of one flat area with three and four corners: longer ones cut, triangles joined two by two where they make a good quad.
+///
+/// Where three corners of an area lie in one line no triangle may have all three: the solids' cut takes nothing out of a solid with a face as thin as that, wherever the two meet. By the rule of whoever
+/// makes the faces (build/shapes.rs) three such corners pass for a face by a rounding.
 fn paired(at: &[Vec3], faces: Vec<Flat>, n: &Vec3) -> Vec<Flat> {
-    // By the rule of whoever makes the faces (build/shapes.rs): three corners in a line can pass the game's own test by a rounding.
-    let flat = |t: [u32; 3]| {
-        let [a, b, c] = t.map(|i| &at[i as usize]);
-        collapsed(a, b, c)
-    };
+    /// A triangle this thick is taken as it comes.
+    const THICK_FT: f64 = 1e-3;
     let mut tris: Vec<Flat> = vec![];
     let mut out: Vec<Flat> = vec![];
     for f in faces {
-        if f.ring.len() == 4 && is_good_quad(&[0, 1, 2, 3].map(|i| at[f.ring[i] as usize]), n) {
+        let k = f.ring.len();
+        // Fans from one corner.
+        let fan = |s: usize| (1..k - 1).map(|j| [s, s + j, s + j + 1].map(|i| f.ring[i % k])).collect::<Vec<_>>();
+        let good = |l: &Vec<[u32; 3]>| l.iter().all(|t| thick(at, *t) >= THICK_FT);
+        let first = Some(fan(0)).filter(good);
+        if k == 4 && first.is_some() && is_good_quad(&[0, 1, 2, 3].map(|i| at[f.ring[i] as usize]), n) {
             out.push(f);
             continue;
         }
-        // Fans from the corner that leaves no triangle flat on a straight run.
-        let k = f.ring.len();
-        let ok = |s: usize| (1..k - 1).all(|j| !flat([s, s + j, s + j + 1].map(|i| f.ring[i % k])));
-        let s = (0..k).find(|s| ok(*s)).unwrap_or(0);
-        for j in 1..k - 1 {
-            let ring = [s, s + j, s + j + 1].map(|i| f.ring[i % k]);
-            if !flat(ring) {
+        let cut = first.or_else(|| (1..k).map(fan).find(good)).unwrap_or_else(|| thickest(at, &f.ring));
+        for ring in cut {
+            let [a, b, c] = ring.map(|i| &at[i as usize]);
+            if !collapsed(a, b, c) {
                 tris.push(Flat { ring: ring.to_vec(), ..f });
             }
         }
