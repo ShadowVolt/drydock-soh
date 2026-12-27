@@ -9,6 +9,7 @@ use super::filled::{filled, refusal};
 use super::gravity::places_together;
 use super::kept::MeshKept;
 use super::light::divided;
+use super::paths::walked_ids;
 use super::platforms::platform_of;
 use super::room_hull::{at_hull, RoomHull};
 use super::work::Work;
@@ -22,7 +23,7 @@ use crate::checks::problem::{Problem, ProblemSource, Severity};
 use crate::companion::{Companion, OwnedJob, Piece, RoomRecord, RoomSurfaces, Space, Text, Written};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
-use crate::format::part_types::{HULL, ROOM_VOID};
+use crate::format::part_types::{HULL, ROOM, ROOM_VOID};
 use crate::format::parts::{Part, PartId};
 use crate::geometry::rasterise::mesh_tris;
 use crate::geometry::state::flight_state;
@@ -341,20 +342,34 @@ fn outgrown(d: &Arc<Design>, c: &Arc<Companion>, key: &str, r: &Arc<RoomRecord>)
     Ok(out)
 }
 
-/// The problems of `check_design` that the record answers, taken out: a low ceiling in a crawlspace, a window's light or a platform's space with no room round it. What
-/// is left is shown with `interior_problems`.
+/// The problems of `check_design` that the record answers, taken out: a low ceiling in a crawlspace, a window's light or a platform's
+/// space with no room round it, one measured against another room's walls. What is left is shown with `interior_problems`.
 pub fn unanswered(d: &Arc<Design>, c: &Arc<Companion>, found: Vec<Problem>) -> Vec<Problem> {
     let crawl: Vec<PartId> = c.rooms.iter().flat_map(|e| e.rooms.iter()).filter(|(_, r)| r.crawl).flat_map(|(_, r)| r.parts.iter().filter_map(|p| p.part)).collect();
     // Walked spaces that have no walls to be checked against: one that only carries a window's light, and a platform's, which lies over its slab.
     let mut unwalled = super::dim_fixes::carriers(d, c);
     let platforms = c.rooms.iter().flat_map(|e| e.rooms.values()).filter(|r| platform_of(r).is_some());
     unwalled.extend(platforms.flat_map(|r| r.parts.iter()).filter(|p| p.job == OwnedJob::Walked).filter_map(|p| p.part));
+    let rooms = || c.rooms.iter().flat_map(|e| e.rooms.values());
+    let is_a = |id: &PartId, ty: u8| d.parts.held(*id).is_some_and(|x| x.ty == ty);
+    // The check takes the smallest Room part round a walked space for its walls. One that has none of its own is measured against a slab that hangs in it, or a hallway that reaches into it; and an
+    // opening's own space goes out through the walls of the one room into the other, which is what it is for.
+    let joints = || c.rooms.iter().flat_map(|e| e.links.values()).filter(|l| l.gap.is_none()).flat_map(|l| l.parts.iter());
+    let other_walls = |p: &Problem| {
+        let Some((void, walls)) = p.parts.split_first() else { return false };
+        let opening = joints().any(|x| !x.users && x.part == Some(*void));
+        let of = rooms().find(|r| !r.surfaces.walls && walked_ids(r).contains(void));
+        let theirs = |id: &PartId| is_a(id, ROOM) && rooms().any(|r| (opening || platform_of(r).is_some() || of.is_some_and(|o| !Arc::ptr_eq(r, o))) && r.parts.iter().any(|x| x.part == Some(*id)));
+        (opening || of.is_some()) && !walls.is_empty() && walls.iter().all(theirs)
+    };
     let answered = |p: &Problem| {
-        if p.id == "void-without-room" && !p.parts.is_empty() && p.parts.iter().all(|id| unwalled.contains(id)) {
-            return true;
+        let voids: Vec<&PartId> = p.parts.iter().filter(|id| is_a(id, ROOM_VOID)).collect();
+        match p.id.as_str() {
+            "void-without-room" => !p.parts.is_empty() && p.parts.iter().all(|id| unwalled.contains(id)),
+            "void-past-wall" => other_walls(p),
+            "low-headroom" => !voids.is_empty() && voids.iter().all(|id| crawl.contains(id)),
+            _ => false,
         }
-        let voids: Vec<&PartId> = p.parts.iter().filter(|id| d.parts.held(**id).is_some_and(|x| x.ty == ROOM_VOID)).collect();
-        p.id == "low-headroom" && !voids.is_empty() && voids.iter().all(|id| crawl.contains(id))
     };
     found.into_iter().filter(|p| !answered(p)).collect()
 }

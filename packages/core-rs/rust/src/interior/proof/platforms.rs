@@ -14,6 +14,7 @@ use super::rooms::hull;
 use super::{bytes, empty_ship, sound, there_and_back};
 use crate::build::rooms::num_setting;
 use crate::checks::diagnostics_collision::collision_diagnostics;
+use crate::checks::problem::Problem;
 use crate::checks::report::build_ship_report;
 use crate::checks::ship_parts::{check_ship_parts, PartCheckOptions};
 use crate::companion::index::write_companion;
@@ -933,6 +934,27 @@ fn two_side_by_side_share_no_place() {
     // They keep their size in a hull made smaller.
     let small = stepped(&hull, r#"{"op":"transformParts","args":[[1],[0.5,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]]}"#);
     assert_eq!(problems(&small), ["room-no-way-in", "rooms-overlap"]);
+}
+
+/// A room from a hull part draws no walls. The slab of a platform that hangs in its middle isn't them, and nobody is told that the room comes through it.
+#[test]
+fn a_slab_is_not_the_walls_of_the_room_round_it() {
+    let bare = box_cupola();
+    let past = |found: Vec<Problem>| found.into_iter().filter(|p| p.id == "void-past-wall").count();
+    let mut raw = 0;
+    for i in 0..24 {
+        let s = Deck::new("Deck", "Cupola", at([0.3, -0.4, -1.0 + f64::from(i) * 0.3]), rect(16.0, 12.0)).put_in(&bare);
+        let all = collision_diagnostics(s.design()).unwrap();
+        raw += past(all.clone());
+        assert_eq!(past(unanswered(s.design(), s.companion(), all).unwrap()), 0);
+    }
+    assert!(raw > 0, "the slab was never taken for the room's walls");
+    // A drawn room's own walls are asked about as before.
+    let hall = aboard(&[made("box", "Cabin", [20.0, 20.0, 10.0], &at([0.0; 3]))]);
+    let void = room(&hall, "Cabin").parts.iter().find(|p| p.job == OwnedJob::Walked).unwrap().part.unwrap();
+    let out = also(&hall, &format!(r#"{{"op":"transformParts","args":[[{}],{:?}]}}"#, void.0, at([4.0, 0.0, 0.0])));
+    let all = collision_diagnostics(out.design()).unwrap();
+    assert_eq!(past(unanswered(out.design(), out.companion(), all).unwrap()), 1);
 }
 
 /// The game counts rooms by the group names of room voids (auscreport.cpp:1128-1134, 1659-1660), so a platform is a second one to it, and Finalize says so.
