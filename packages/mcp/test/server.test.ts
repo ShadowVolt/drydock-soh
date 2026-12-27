@@ -2,7 +2,7 @@
 // The MCP server over the SDK's in-memory transport: the tool list is the registry, a call round-trips, a picture comes
 // back as image content with its description beside it, a refusal is the call's error, and the guide is a resource and a
 // prompt.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -129,6 +129,26 @@ describe('tools', () => {
     const r = await client.callTool({ name: 'run_script', arguments: { code: 'return Array.from(inputs.four);', description: 'read', inputs: { four: 'four.bin' } } });
     expect(textOf(r)).toMatch(/Returned: \[\s*9,\s*8,\s*7,\s*6\s*\]/);
     expect(r.isError).toBeFalsy();
+  });
+
+  it("a picture and a script count from the folder of the ship's file: a new ship's from its first save on, and after a save elsewhere", async () => {
+    const ask = async (name: string, args: Record<string, unknown>): Promise<string> => {
+      const r = await client.callTool({ name, arguments: args });
+      expect(r.isError, textOf(r)).toBeFalsy();
+      return textOf(r);
+    };
+    const draw = { view: 'top', size: 64, save: 'renders/top.png' };
+    const at = (...folder: string[]): string => join(root, ...folder, 'renders', 'top.png');
+    await ask('new_design', {});
+    expect(await ask('render_view', draw)).toContain(at());
+    rmSync(join(root, 'renders'), { recursive: true });
+    await ask('save_design', { path: 'ships/n/N.SoH' });
+    expect(await ask('render_view', draw)).toContain(at('ships', 'n'));
+    writeFileSync(join(root, 'ships', 'n', 'build.js'), 'return 7;');
+    expect(await ask('run_script', { file: 'build.js', description: 'read' })).toContain('Returned: 7');
+    await ask('save_design', { path: 'ships/m/M.SoH' });
+    expect(await ask('render_view', draw)).toContain(at('ships', 'm'));
+    expect([at(), at('ships', 'n'), at('ships', 'm')].map((p) => existsSync(p))).toEqual([false, true, true]);
   });
 
   it('serves calls sent together one after the other', async () => {

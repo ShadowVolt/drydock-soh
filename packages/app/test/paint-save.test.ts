@@ -15,7 +15,7 @@ import { settle } from './helpers/loop-host';
 import { entryOf, layersOf, paint, paintedOf, picture, pixelsOf, plated, rgba, sheetOf, startLayers } from './helpers/paint';
 import { realMain, type RealMain, type Tab } from './helpers/real-main';
 import { asOlder, putInside, textInside } from './helpers/inside';
-import { CompanionCopies, splitSoh } from '@drydock-soh/tools';
+import { CompanionCopies, splitSoh, type Session } from '@drydock-soh/tools';
 
 // Every rename and link main makes is heard here, so a test can look at the disk as it is between two writes, or refuse one.
 const disk = vi.hoisted(() => ({ after: null as (() => void) | null, refuse: null as ((op: string, to: string) => string | null) | null, look: null as ((op: string, path: string) => void) | null }));
@@ -1184,6 +1184,44 @@ describe('a companion that could not be read when the design was opened', () => 
     writeFileSync(at('Ship.recovery.SoH'), copy);
     const free = await restart(ship(), dir, [0]);
     expect(pixelsOf(free.s.host, 0)).toEqual(picture(1));
+  });
+});
+
+describe('what Claude is told of unsaved changes', () => {
+  /** Whether the tab shows unsaved changes, and whether the tools' session tells of them. */
+  const both = async (x: Tab): Promise<[boolean, boolean]> => {
+    await settle();
+    return [x.s.dirty, (x.doc.server.raw as unknown as { session: Session }).session.unsaved];
+  };
+  const [clean, unsaved] = [[false, false], [true, true]];
+
+  it('is what the tab shows: after an open with paint, a move of the 3D cursor, a stroke, a save and an undo past it', async () => {
+    const r = await restart(ship());
+    expect(await both(r)).toEqual(clean);
+    await r.s.host.setCursor([1, 2, 3]);
+    expect(await both(r)).toEqual(clean);
+    await paint(r.s.host, picture(2));
+    expect(await both(r)).toEqual(unsaved);
+    await r.s.host.undo();
+    expect(await both(r)).toEqual(clean);
+    await r.s.host.redo();
+    expect(await r.s.save()).toBe(true);
+    expect(await both(r)).toEqual(clean);
+    await r.s.host.undo();
+    expect(await both(r)).toEqual(unsaved);
+    await r.s.host.redo();
+    expect(await both(r)).toEqual(clean);
+  });
+
+  it('is told of a restored recovery copy until it is saved, and once no state counts as the one on disk', async () => {
+    await paint(t.s.host, picture(2));
+    await t.keeper.tick();
+    const r = await restart(ship(), dir, [0]); // Restore
+    expect(await both(r)).toEqual(unsaved);
+    expect(await r.s.save()).toBe(true);
+    expect(await both(r)).toEqual(clean);
+    r.s.host.saved = null; // as when a layer's file is found gone
+    expect(await both(r)).toEqual(unsaved);
   });
 });
 

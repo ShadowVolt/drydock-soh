@@ -79,7 +79,7 @@ export const requestFileTool = {
   inputSchema: {
     type: 'object',
     properties: {
-      path: { type: 'string', description: "The file, as a full path or relative to the design's folder (the project folder with no design file)." },
+      path: { type: 'string', description: "The file, as a full path or relative to the design's folder." },
       reason: { type: 'string', description: 'Why you need it, in a sentence. The user sees it as your reason.' },
     },
     required: ['path', 'reason'],

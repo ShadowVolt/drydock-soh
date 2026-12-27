@@ -389,19 +389,19 @@ describe('plan_textures and paint_atlas_sheet', () => {
   });
 
   it('paint_atlas_sheet refused because the user opened another design during its write says the image stays where it was written', async () => {
-    const base = rootedFiles(root);
+    const base = rootedFiles(root, { beside: () => s.designFolder() });
     let onWrite: (() => void) | null = null;
     const files: FileAccess = {
       read: (p) => base.read(p), allow: (p) => base.allow(p), check: (p) => base.check(p), sameFile: (a, b) => base.sameFile(a, b),
-      write: async (p, b) => { await base.write(p, b); onWrite?.(); }, writeNew: (p, b) => base.writeNew(p, b), storeLayers: (...a) => base.storeLayers(...a),
+      write: async (p, b) => { await base.write(p, b); onWrite?.(); }, writeNew: (p, b) => base.writeNew(p, b), storeLayers: (...a) => base.storeLayers(...a), full: (p) => base.full!(p),
     };
-    const s = new Session(files); await call(s, 'new_design', {}); const hull = (await call(s, 'import_mesh', IMPORT)).changed![0]!;
+    const s: Session = new Session(files); s.projectRoot = root; await call(s, 'new_design', {}); const hull = (await call(s, 'import_mesh', IMPORT)).changed![0]!;
     const doc = s.doc!; const mine = doc.design; const other = DesignDocument.load(saveDesign(mine));
-    s.callDoc = doc; s.callChanged = false; onWrite = () => s.attach(other, null, { companionUnreadable: false });
+    s.callDoc = doc; s.callPath = join(root, 'a', 'A.SoH'); s.callChanged = false; onWrite = () => s.attach(other, join(root, 'b', 'B.SoH'), { companionUnreadable: false });
     const msg = await refusal(call(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 3, image_px: 32, material: { colour: [1, 2, 3] }, save_png: 'sheets/opened.png' }));
     expect(msg).toContain('The user opened another design in this window, so nothing was done to the design.');
-    expect(msg).toContain('The image was already written and stays at sheets/opened.png.');
-    expect(existsSync(join(root, 'sheets', 'opened.png'))).toBe(true);
+    expect(msg).toContain(`The image was already written and stays at ${join(root, 'a', 'sheets', 'opened.png')}.`);
+    expect(existsSync(join(root, 'a', 'sheets', 'opened.png'))).toBe(true);
     expect(doc.design).toBe(mine); expect(other.undoLabel).toBeNull();
   });
 

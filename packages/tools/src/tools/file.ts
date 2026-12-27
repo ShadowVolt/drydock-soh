@@ -110,6 +110,10 @@ const timeOf = (copy: CompanionCopy): string => new Date(copy.savedAt).toLocaleS
 /** A path as the tools were given it, from the project folder. */
 const absolute = (s: Session, path: string): string => resolve(s.projectRoot ?? '.', path);
 
+/** The file open_design or save_design means by `path`, in full: a relative one counts from the project folder, whatever ship is open. */
+const designFile = (s: Session, path: string): string =>
+  s.files.full === undefined ? path : s.projectRoot === null ? s.files.full(path) : resolve(s.projectRoot, path);
+
 /**
  * The companion file beside the design at `path`, as Drydock wrote one before companions were kept inside: its text; text null when there is no such
  * file; or `unreadable` with the reason when it is there but couldn't be read (or isn't UTF-8 text), so it is never
@@ -131,7 +135,7 @@ async function companionFile(s: Session, path: string): Promise<{ text: string |
 }
 
 const OPEN_FIELDS = {
-  path: { type: 'string', required: true, description: "the .SoH file: a full path, or relative to the folder the design had when it was opened or made (the project folder for a new one)" },
+  path: { type: 'string', required: true, description: 'the .SoH file: a full path, or from the project folder' },
   discard_changes: DISCARD,
   put_notes_back: {
     type: 'boolean',
@@ -148,8 +152,7 @@ const openDesignTool: ToolDef = {
   async handler(s, input) {
     const { path: given, discard_changes, put_notes_back } = readInput('open_design', OPEN_FIELDS, input);
     guardUnsaved(s, 'open_design', discard_changes);
-    // In full from here on: the design's folder, and so what a relative path means, changes with the open.
-    const path = s.files.locate ? await s.files.locate(given) : given;
+    const path = designFile(s, given);
     const bytes = await s.files.read(path);
     // The api's load refuses a building (and anything that isn't a design) before the session changes.
     const file = splitSoh(bytes);
@@ -350,7 +353,7 @@ function layerSaid(l: LayerStored): string[] {
 const SAVE_FIELDS = {
   path: {
     type: 'string',
-    description: "where to save: a full path, or relative to the folder the design had when it was opened or made (the project folder for a new one), also after a save elsewhere; left out, the design's file",
+    description: "where to save: a full path, or from the project folder; left out, the design's file",
   },
   copy: { type: 'boolean', description: 'true for a copy at path: the design keeps its own file' },
   replace_changed: {
@@ -401,8 +404,7 @@ const saveDesignTool: ToolDef = {
     const { path, copy, replace_changed, without_notes } = readInput('save_design', SAVE_FIELDS, input);
     const doc = s.requireDoc('save_design');
     if (copy === true && path === undefined) throw new ToolRefused(COPY_NEEDS_PATH);
-    // In full, so it means the same file once the design has moved there.
-    const target = path === undefined ? s.path : (s.files.full?.(path) ?? path);
+    const target = path === undefined ? s.path : designFile(s, path);
     if (target === null) throw new ToolRefused("save_design: this design hasn't been saved yet, so it needs a path to save to");
     // A final copy is written only by finalize_design, which runs every check Finalize does on it first: a plain save
     // could write one over its hull volume, with no offset and no check.
@@ -511,7 +513,7 @@ const saveDesignTool: ToolDef = {
         if (moved || !sameDesign(s, target)) s.madeLayers.clear();
         for (const l of Object.values(layers)) s.ownLayers.add(l.file.toLowerCase());
         for (const f of stored!.created) s.madeLayers.add(f.toLowerCase());
-        s.savedTo(target, saved && still, state.design as never);
+        s.savedTo(target, saved && still);
       };
       // The companion's text names the files as they are now, and goes into the design's own file: one write, whole or not at
       // all. What the core would refuse of the names, it refuses here, with nothing of the design written.
@@ -594,7 +596,7 @@ const saveDesignTool: ToolDef = {
         if (samePlace) {
           s.fileHash = fileHash;
           s.keepOwnFile(ship, fileHash);
-          s.savedTo(target, false, state.design as never);
+          s.savedTo(target, false);
         }
       }
       if (untaken !== null) {

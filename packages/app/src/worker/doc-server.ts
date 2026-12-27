@@ -8,7 +8,7 @@
 // The design, its companion and the history are in the core (Rust): one document, which says of each change what it was,
 // who made it and what became of the history's states.
 import { NOTES_UNREAD } from '../shared/notes-unread';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import * as api from '@drydock-soh/core/api';
 import { CLAUDE, CoreLost, RustCheckHost, askedSoFar, drop, handleCount, hostFile, op, questions, sectionsOf, PART_CHANGED, type Answer, type Asked, type RustDocument } from '@drydock-soh/core-rs';
 import {
@@ -97,6 +97,9 @@ const PANEL_FONTS = ['LiberationSans-Regular.ttf', 'LiberationSans-Bold.ttf'] as
 const NO_FOLDER = "no project folder is set yet, so files can't be read or written";
 const OPENED_DURING_RUN =
   'The user opened another design in this window while this ran, so the change above went with the design that was open before. Call get_design_summary to see the one open now.';
+/** The same after a call that changed nothing. */
+export const OPENED_MEANWHILE =
+  'The user opened another design in this window while this ran. The answer above is about the design that was open before. Call get_design_summary to see the one open now.';
 /** A check job failed because the check worker was replaced or its copy is being loaded again: asking again gets an answer. */
 class ChecksRestarted extends Error {
   override name = 'ChecksRestarted';
@@ -297,7 +300,7 @@ export class DocServer {
     this.makeFiles =
       o.files ??
       ((root, allow, hint) => {
-        const f = rootedFiles(root, { outsideHint: hint, beside: () => (this.session.madeAt === null ? null : dirname(this.session.madeAt)) });
+        const f = rootedFiles(root, { outsideHint: hint, beside: () => this.session.designFolder() });
         for (const a of allow) f.allow(a);
         return f;
       });
@@ -364,6 +367,9 @@ export class DocServer {
         return;
       case 'editing':
         this.editing = typeof m.part === 'number' ? m.part : null;
+        return;
+      case 'unsaved':
+        this.session.saved = null;
         return;
       case 'pick':
         this.pick(m);
@@ -510,7 +516,6 @@ export class DocServer {
         return;
       case 'meta':
         this.session.path = m.path;
-        this.session.madeAt = m.madeAt === undefined ? m.path : m.madeAt;
         this.session.companionPath = m.path === null ? null : companionPathOf(m.path);
         return;
       case 'snapshot':
@@ -695,15 +700,15 @@ export class DocServer {
     if (!of || of.doc !== this.doc) throw new Error(TEXT.save.replaced);
     // The file has the design whatever the core makes of the names.
     this.saved = { design: of.design, file: of.file, bytes: of.file };
-    // An edit made while the files were written isn't in them.
-    const still = of.doc.mark === of.mark;
+    // The state in the file is the saved one, whatever edit came since, and stays it under the names it takes in (changedInPlace).
+    this.session.saved = of.mark;
     this.host.saveDone({ ...m.written, save: of.save }, of.anew);
     if (of.anew) this.session.companionUnreadable = false;
     // The tools' session hears of it too, or Claude is told the design has unsaved changes.
     const path = m.path ?? this.session.path;
     if (path !== null) {
       try {
-        this.session.savedTo(path, still && m.left !== true, still ? of.doc.design : of.design);
+        this.session.savedTo(path, m.left !== true, this.session.saved);
       } catch (e) {
         if (e instanceof CoreLost) throw e;
         this.o.log(`the tools couldn't be told of a save: ${message(e)}`); // the file is written all the same
@@ -777,6 +782,7 @@ export class DocServer {
   /** What the document answered to a part of the request being handled. */
   private changedInPlace(a: Answer): void {
     if (this.handling === null || !FROM_DISK.has(this.handling.type)) return;
+    this.session.follow(a.became);
     for (const [was, now] of a.became) {
       const [from, to] = [`${this.run}.${was}`, `${this.run}.${now}`];
       // One changed twice before it is told is told once.
@@ -1915,8 +1921,9 @@ export class DocServer {
       if (started !== null && base) this.session.setBaseline(started.design, base.problems);
       const call: Call = { name, started, lastSeen: started?.design ?? null };
       this.call = call;
-      // Pinned: a handler that waits before it applies (a file read, say) is refused if the user opens another design meanwhile.
+      // Pinned, with its file: the call works on this design to its end, and a change that waited (for a file read, say) is refused if the user opened another meanwhile.
       this.session.callDoc = started as api.DesignDocument | null;
+      this.session.callPath = this.session.path;
       this.session.callChanged = false;
       let result: ToolResult;
       try {
@@ -1928,12 +1935,9 @@ export class DocServer {
       }
       const changed = this.session.callChanged;
       this.session.callChanged = false;
-      // A call that made no change and finds another design open after a wait would answer about a design no longer
-      // open: it refuses.
-      if (this.doc !== started && !changed) throw this.session.openedAnother();
       const lines = [note !== null ? `${note}\n\n${result.text}` : result.text];
-      // The design was replaced after the change was applied, while the call waited for its own check.
-      if (this.doc !== started) lines.push(OPENED_DURING_RUN);
+      // The user opened another design while the call waited (for its own check, say).
+      if (this.doc !== started) lines.push(changed ? OPENED_DURING_RUN : OPENED_MEANWHILE);
       this.post({ type: 'toolResult', id, ok: true, result: { ...result, text: lines.join('\n') } });
     } catch (e) {
       let lead = note;

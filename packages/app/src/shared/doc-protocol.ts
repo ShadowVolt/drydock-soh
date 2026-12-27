@@ -19,6 +19,7 @@ export type DocRequest =
   | { type: 'view'; view: WindowView } // from the page
   | { type: 'busy'; on: boolean } // from the page: a transform or handle drag is running
   | { type: 'editing'; part: number | null } // from the page: the part edit mode is open on, or null
+  | { type: 'unsaved' } // from the page: no state of the design counts as the one on disk (a recovery copy was restored, a layer's file is gone), for what Claude is told
   | { type: 'pick'; id: number; mark: string; part: number; ask: PickAsk } // from the page: a loop or Select Similar on the edited part
   | { type: 'preview'; id: number; mark: string; edits: api.Edit[]; want?: PreviewWant } // from the page: a hull tool's result before it is applied; Interior's drags ask for figures beside it (`want`)
   | { type: 'interior'; id: number; mark: string; ask: InteriorAsk } // from the page: a question of the Interior tab (shared/interior-protocol.ts), answered as interiorFound
@@ -56,7 +57,7 @@ export type DocRequest =
   | { type: 'thumbnail'; id: number; camera?: WindowView['camera'] } // main only: the library thumbnail from the tab's view (ThumbnailEvent)
   | { type: 'tool'; id: number; name: string; args: Record<string, unknown> } // main only
   | { type: 'files'; root: string | null; allow: string[]; hint: string } // main only: root null is a window with no project folder
-  | { type: 'meta'; path: string | null; /** The file the design was opened from (Session.madeAt); left out, `path`. */ madeAt?: string | null } // main only
+  | { type: 'meta'; path: string | null } // main only
   | { type: 'snapshot'; id: number } // main only
   | { type: 'shape'; id: number } // main only: the design as numbers, for Help › Copy Diagnostics (ShapeEvent)
   | { type: 'layerStates'; id: number } // main only: how the disk has each paint layer (LayerStates)
@@ -70,7 +71,7 @@ export type DocRequest =
 export type DoorDefaultsAnswer = { ok: true; defaults: api.DoorDefaults } | { ok: false; stale: true } | { ok: false; refused: string };
 
 /** The requests the page may send; main passes on no other type from the page. */
-export const PAGE_REQUESTS = Object.freeze(['open', 'whole', 'edit', 'companionEdit', 'renameReferences', 'renameLibraryPaths', 'loadLayers', 'takeOutside', 'commitSheets', 'undo', 'redo', 'save', 'saveBegin', 'saveDone', 'saveDrop', 'setShapeNotes', 'setCursor', 'amend', 'view', 'busy', 'editing', 'pick', 'preview', 'wire', 'doorDefaults', 'holdImport', 'dropImport', 'importReport', 'history', 'libraryTexture', 'effectFrame', 'ownTexture', 'paletteReport', 'systems', 'systemsStarter', 'systemsCrew', 'previewImage', 'planPack', 'roomOffers', 'paintDue', 'laidLayers', 'uvIslands', 'trimUse', 'uvDisplay', 'planAtlas', 'finalizePlan', 'finalizeStop', 'interior', 'fitWalked', 'fitStop', 'sweep', 'sweepStop', 'previewLoad', 'panelFiles', 'figure'] as const);
+export const PAGE_REQUESTS = Object.freeze(['open', 'whole', 'edit', 'companionEdit', 'renameReferences', 'renameLibraryPaths', 'loadLayers', 'takeOutside', 'commitSheets', 'undo', 'redo', 'save', 'saveBegin', 'saveDone', 'saveDrop', 'setShapeNotes', 'setCursor', 'amend', 'view', 'busy', 'editing', 'unsaved', 'pick', 'preview', 'wire', 'doorDefaults', 'holdImport', 'dropImport', 'importReport', 'history', 'libraryTexture', 'effectFrame', 'ownTexture', 'paletteReport', 'systems', 'systemsStarter', 'systemsCrew', 'previewImage', 'planPack', 'roomOffers', 'paintDue', 'laidLayers', 'uvIslands', 'trimUse', 'uvDisplay', 'planAtlas', 'finalizePlan', 'finalizeStop', 'interior', 'fitWalked', 'fitStop', 'sweep', 'sweepStop', 'previewLoad', 'panelFiles', 'figure'] as const);
 
 /**
  * What edit mode asks the document worker to work out on the part it is open on: an edge loop or a face loop through

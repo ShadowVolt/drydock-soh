@@ -8,7 +8,7 @@ import {
   allChecks, checkDelta, exactCanMatter, layerNotes, layerRecords, MAX_LAYER_FILE_BYTES, MAX_LAYER_FILES, misplacedNotes, commandOfCompanionEdit, companionPathOf, DesignDocument, surfaceOf, withCursor, writeCompanion, EMPTY_COMPANION,
   type Alert, type ChangeEvent, type CheckDelta, type CheckResult, type Companion, type CompanionEdit, type CustomView, type Design, type DrawnFrom, type DrawnPicture, type Edit, type LayerBytes, type LayerTrouble, type LibraryInput, type MeshElements, type Problem, type ReferenceView, type ShipState, type Vec3, type ViewName, partName,
 } from '@drydock-soh/core/api';
-import { op, type FacesApart } from '@drydock-soh/core-rs';
+import { op, type FacesApart, type Mark } from '@drydock-soh/core-rs';
 import { dirname, join, resolve } from 'node:path';
 import type { CompanionCopies } from './companion-inside';
 import { afterRoom, withOffers } from './make-room';
@@ -181,6 +181,9 @@ function fileCompanion(doc: DesignDocument): Companion {
   return withCursor(doc.companion as Companion, doc.cursor) as Companion;
 }
 
+/** The document's state as a mark, equal only for the same design and companion. The 3D cursor isn't in it. */
+const markOf = (doc: DesignDocument): Mark => (doc as unknown as { readonly mark: Mark }).mark;
+
 /**
  * The refusal for a tool call when the user opened another design in the window while the call waited: nothing was
  * applied to either design. The host can tell it from other refusals by its class.
@@ -214,10 +217,8 @@ export class Session {
    * number into this list; it is stale once the open design is another one. A check does not touch lastProblems.
    */
   listed: { readonly design: Design; readonly problems: readonly Problem[] } | null = null;
-  /** The design as it was when opened or last saved; the open design has unsaved changes when it is another one. */
-  private saved: Design | null = null;
-  /** The companion as it was when opened or last saved; a different one counts as unsaved changes as well. */
-  private savedCompanion: Companion | null = null;
+  /** The mark of the state that the file on disk holds: as opened or last saved. Null when no state counts as that. */
+  saved: Mark | null = null;
   /** The last design the session checked, and its problems: a change that left the design as it was (a companion edit) needs no new check. */
   private checked: { readonly design: Design; readonly problems: Problem[] } | null = null;
   /**
@@ -293,14 +294,15 @@ export class Session {
   private told = false;
   /**
    * The document the tool call running now started on, set by a host whose user can open another design while a call
-   * waits (the app); null otherwise. While it is set and another document is open, requireDoc refuses (OpenedAnother),
-   * so a handler that waited (a file read, say) never applies its change to the design the user opened meanwhile.
+   * waits (the app); null otherwise. The call works on it to its end, and its files go beside `callPath`. Once another
+   * document is open a change is refused (OpenedAnother), as the call's own design is gone and the other isn't its.
    */
   callDoc: DesignDocument | null = null;
+  /** The file callDoc had as the call began; null for none. */
+  callPath: string | null = null;
   /**
    * The call running now has changed its design (the session sets it when it applies a change; the host may too, and
-   * clears it at the start of each call). Once it has, requireDoc gives the call's own document even when another is
-   * open, so what the call reports after its change is about the design the change went into.
+   * clears it at the start of each call). What it goes on to change then isn't refused.
    */
   callChanged = false;
   /** The cameras render_view keeps under a name (tools/see/cameras.ts): for the session, whatever design is open. */
@@ -319,12 +321,14 @@ export class Session {
   constructor(readonly files: FileAccess, readonly docOptions: DocumentOptions = {}) {}
 
   /**
-   * The design's folder (the folder of `path`), else projectRoot, else null. After an open, `attach` leaves `path` null
+   * The design's folder (the folder of `path`), else projectRoot, else null: where a relative path counts from in every
+   * tool but open_design and save_design (rootedFiles' `beside`). After an open, `attach` leaves `path` null
    * until main's `meta` arrives, so for that moment this is the project root; nothing writes there in that moment.
    */
   designFolder(): string | null {
     // The tools and the app keep `path` in full; one set otherwise is from the project folder.
-    if (this.path !== null) return dirname(this.projectRoot === null ? resolve(this.path) : resolve(this.projectRoot, this.path));
+    const path = this.shipPath;
+    if (path !== null) return dirname(this.projectRoot === null ? resolve(path) : resolve(this.projectRoot, path));
     return this.projectRoot;
   }
 
@@ -356,6 +360,7 @@ export class Session {
     const trouble: LayerTrouble[] = [], older: string[] = [];
     const load = (files: Record<string, LayerBytes>): void => {
       const read = questions.loadLayers(doc, files);
+      this.follow(read.became);
       for (const file of read.loaded) {
         const bytes = files[file];
         if (bytes instanceof Uint8Array && recorded.get(file) === hashOf(bytes)) this.ownLayers.add(file.toLowerCase());
@@ -374,8 +379,6 @@ export class Session {
     }
     const rest = records.slice(MAX_LAYER_FILES);
     if (rest.length) load(Object.fromEntries(rest.map((l) => [l.file, 'many' as const])));
-    // Nothing of the user's changed: the design counts as it did before.
-    this.savedCompanion = fileCompanion(doc);
     return layerNotes(trouble, older);
   }
 
@@ -434,17 +437,33 @@ export class Session {
 
   /** True when the open design differs from the one opened or last saved (an undo back to it counts as no change). */
   get unsaved(): boolean {
-    return this.doc !== null && (this.doc.design !== this.saved || fileCompanion(this.doc) !== this.savedCompanion);
+    return this.doc !== null && markOf(this.doc) !== this.saved;
   }
 
-  /** The open design's document; refuses, naming `tool`, when none is open. */
+  /** States changed in place by what is on disk (a layer's file read, a file's new name), by their marks before and now: a saved one stays saved. */
+  follow(became: readonly (readonly [Mark, Mark])[]): void {
+    this.saved = became.find(([was]) => was === this.saved)?.[1] ?? this.saved;
+  }
+
+  /** The design the tools work on: in a call the one it began with, else the open one. */
+  get ship(): DesignDocument | null {
+    return this.callDoc ?? this.doc;
+  }
+  /** That design's file; null for none. */
+  get shipPath(): string | null {
+    return this.callDoc === null ? this.path : this.callPath;
+  }
+
+  /** The document of `ship`; refuses, naming `tool`, when no design is open. */
   requireDoc(tool: string): DesignDocument {
-    if (this.callDoc !== null && this.doc !== this.callDoc) {
-      if (this.callChanged) return this.callDoc;
-      throw this.openedAnother();
-    }
-    if (!this.doc) throw new ToolRefused(`${tool}: no design is open; open one with open_design or start one with new_design`);
-    return this.doc;
+    if (!this.ship) throw new ToolRefused(`${tool}: no design is open; open one with open_design or start one with new_design`);
+    return this.ship;
+  }
+
+  /** requireDoc for a change, or for a file only a change needs: refused once the user opened another design in the middle of the call. */
+  requireOpen(tool: string): DesignDocument {
+    if (this.callDoc !== null && this.doc !== this.callDoc && !this.callChanged) throw this.openedAnother();
+    return this.requireDoc(tool);
   }
 
   /**
@@ -496,12 +515,10 @@ export class Session {
     this.openedHere = opened;
     this.doc = opened;
     this.path = path;
-    this.madeAt = path;
     this.fileHash = null;
     this.lastChange = null;
     this.ownFiles.clear();
-    this.saved = opened.design;
-    this.savedCompanion = fileCompanion(opened);
+    this.saved = markOf(opened);
     this.lastProblems = problems;
     this.checked = { design: opened.design, problems };
     this.companionPath = companionPath;
@@ -523,12 +540,6 @@ export class Session {
   }
 
   /**
-   * The design's file as it was when opened; null for a design made with none. A relative path a tool is given counts
-   * from its folder for as long as the design is open, also after a save elsewhere, so the same path stays the same file.
-   */
-  madeAt: string | null = null;
-
-  /**
    * Makes `doc` (another owner's document, used as it is: no copy) the open design. `path` is as for open(). Runs no
    * check: the host gives the baseline with setBaseline. Sets the design Claude last saw to this one, empties `hand`
    * (nothing carried) and, when another design was open before, marks that a design was opened, so the next note
@@ -547,15 +558,13 @@ export class Session {
     this.fileHash = null;
     this.lastChange = null;
     this.ownFiles.clear();
-    this.saved = doc.design;
-    this.savedCompanion = fileCompanion(doc);
+    this.saved = markOf(doc);
     this.lastProblems = [];
     this.checked = null;
     this.listed = null;
     this.companionPath = path === null ? null : companionPathOf(path);
     this.companionUnreadable = o.companionUnreadable;
     this.carried = null;
-    this.madeAt = path;
     this.bare = false;
     this.copyOf = null;
     // The host read the companion file, if any; a companion that isn't empty, or one that couldn't be read, came from one.
@@ -574,7 +583,7 @@ export class Session {
 
   /** Whether the session may still read `x`, a design or a companion of the open document: a host lets go of no other it was shown before. */
   holds(x: object): boolean {
-    return [this.seen, this.saved, this.savedCompanion, this.checked?.design, this.listed?.design, this.applyBase?.design, this.lastChange?.before.design, this.lastChange?.before.companion].includes(x as never) || this.hand.holds(x);
+    return [this.seen, this.checked?.design, this.listed?.design, this.applyBase?.design, this.lastChange?.before.design, this.lastChange?.before.companion].includes(x as never) || this.hand.holds(x);
   }
 
   /**
@@ -623,9 +632,10 @@ export class Session {
 
   /** The open design's check, through `checker` when there is one. Every tool that needs the problems calls this; none calls allChecks itself. */
   checkNow(o: { shapeNotes?: boolean } = {}): Promise<CheckResult> {
-    const doc = this.doc;
+    const doc = this.ship;
     if (!doc) return Promise.reject(new ToolRefused('check: no design is open; open one with open_design or start one with new_design'));
-    if (this.checker) return this.checker(o);
+    // The host's checker has the open design only.
+    if (this.checker && doc === this.doc) return this.checker(o);
     try {
       return Promise.resolve(checked(doc.design, o));
     } catch (e) {
@@ -671,14 +681,12 @@ export class Session {
   /**
    * Records that the open design was saved to `path`, which becomes the design's path. `companionWritten` says whether
    * the companion went with it: true when its file was written, or when it had nothing to write (companionToSave gave
-   * null); false when the write failed, so the companion still counts as unsaved. `saved`: the design in the file, when an
+   * null); false when the write failed, so the design still counts as unsaved. `saved`: the state in the file, when an
    * edit may have come since.
    */
-  savedTo(path: string, companionWritten = true, saved?: Design): void {
-    const doc = this.requireDoc('save');
+  savedTo(path: string, companionWritten = true, saved: Mark | null = markOf(this.requireDoc('save'))): void {
     this.path = path;
-    this.saved = saved ?? doc.design;
-    this.savedCompanion = companionWritten ? fileCompanion(doc) : null;
+    this.saved = companionWritten ? saved : null;
     if (!this.companionUnreadable) {
       this.companionPath = companionPathOf(path);
       // The file is there now, so a later save writes it even once the companion is empty again.
@@ -712,7 +720,7 @@ export class Session {
    * the companion file is unreadable: the edit could never be saved without writing over that file.
    */
   async companionEdit(edit: CompanionEdit): Promise<ToolResult> {
-    const doc = this.requireDoc('edit');
+    const doc = this.requireOpen('edit');
     this.refuseUnreadableCompanion();
     const cmd = commandOfCompanionEdit(edit);
     const before = this.pairNow(doc);
@@ -759,7 +767,7 @@ export class Session {
     // The edits that redraw a picture get the texture list's source images, read through FileAccess before anything
     // else is worked out (Surface A Task 3); the rest of the edit is applied in one turn, as before.
     const edits = needsSources(given) ? (await this.sourcesForEdits())(given) : given;
-    const doc = this.requireDoc('edit');
+    const doc = this.requireOpen('edit');
     if (o.companion !== undefined) this.refuseUnreadableCompanion();
     const before = doc.design;
     for (const e of edits) refuseOnKeptRoom({ design: before, companion: doc.companion }, e);
@@ -785,7 +793,7 @@ export class Session {
    * the design and companion its trial had then. Nothing here is awaited before they are applied.
    */
   async applySteps(label: string, steps: readonly Step[]): Promise<ToolResult> {
-    const doc = this.requireDoc('edit');
+    const doc = this.requireOpen('edit');
     const before = doc.design;
     const was = this.pairNow(doc);
     this.baselineAt(before);
@@ -807,11 +815,11 @@ export class Session {
    * write with files.check before it reads or works out anything, so a path it may not write is refused first.
    */
   async editThenWrite(label: string, edits: Edit[], write: () => Promise<void>): Promise<ToolResult> {
-    const doc = this.requireDoc('edit');
+    const doc = this.requireOpen('edit');
     const apply = questions.prepared(doc, label, edits);
     await write();
-    // The user may have opened another design while the files were written: then nothing is applied (requireDoc refuses).
-    this.requireDoc('edit');
+    // The user may have opened another design while the files were written: then nothing is applied.
+    this.requireOpen('edit');
     const atApply = this.pairNow(doc);
     this.baselineAt(atApply.design);
     return this.applied(label, atApply, apply());

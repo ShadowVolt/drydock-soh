@@ -2,7 +2,7 @@
 // What the tools ask of a design in place of reading its parts and faces, and how they run edits. The answers are ops of
 // core-rs (over-rust.ts).
 import type { DesignDocument, ChangeEvent, Companion, CompanionEdit, CustomView, Design, Edit, LayerBytes, LayerTrouble, MeshElements, MirrorPlane, SettingSpec, SettingValue, Vec3 } from '@drydock-soh/core/api';
-import type { Apart, JoinPlace, JoinsTold, LaidPicture, PartVolumes, PlaneAsk, ShipSection } from '@drydock-soh/core-rs';
+import type { Apart, JoinPlace, JoinsTold, LaidPicture, Mark, PartVolumes, PlaneAsk, ShipSection } from '@drydock-soh/core-rs';
 import { overRust } from './over-rust';
 
 /** A design and its companion. */
@@ -167,9 +167,9 @@ export interface ToolQuestions {
   prepared(doc: DesignDocument, label: string, edits: readonly Edit[]): () => ChangeEvent;
   /**
    * Takes paint layers' files into every state of the history, with no undo step: what can't be used, the textures whose sheet
-   * may be older than their layers, and the files that were loaded.
+   * may be older than their layers, the files that were loaded, and the marks of the states changed, before and now.
    */
-  loadLayers(doc: DesignDocument, files: Readonly<Record<string, LayerBytes>>): { readonly loaded: readonly string[]; readonly trouble: readonly LayerTrouble[]; readonly older: readonly string[] };
+  loadLayers(doc: DesignDocument, files: Readonly<Record<string, LayerBytes>>): { readonly loaded: readonly string[]; readonly trouble: readonly LayerTrouble[]; readonly older: readonly string[]; readonly became: readonly (readonly [Mark, Mark])[] };
   /** Lets a document go that nobody uses anymore, with its history: for whoever opened it. The designs it gave can still be read. */
   close(doc: DesignDocument): void;
 }

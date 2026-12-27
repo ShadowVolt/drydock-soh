@@ -107,7 +107,7 @@ const MOST_NEW = 4, MOST_PARTS = 400;
 
 /** What the step of this call, from `before` to the design now, gives rise to. */
 function afterStep(s: Session, m: Memory, name: string, before: { design: Design; companion: Companion }): string[] {
-  const doc = s.doc;
+  const doc = s.ship;
   if (!doc || name === 'undo' || name === 'redo') return [];
   const now = s.pairNow(doc);
   if (now.design === before.design) return [];
@@ -194,7 +194,7 @@ const GOOD_SCORE = 0.9;
 /** What the call itself gives rise to: its input and its answer. */
 /** Whether a part that this call cut keeps its cuts, to change or take out. A script's cuts aren't looked up. */
 function keepsCuts(s: Session, name: string, input: Input): boolean {
-  const doc = s.doc;
+  const doc = s.ship;
   if (!doc) return false;
   const ids = name === 'apply_edits' ? editsOf(input).filter((e) => e.op === 'cutPart').map((e) => e.args[0]) : [input.id];
   const pair = s.pairNow(doc);
@@ -241,7 +241,7 @@ const WAYS: readonly (readonly [refusal: RegExp, way: string])[] = [
 /** What a refused call's message is followed by. */
 function ofRefusal(s: Session, m: Memory, name: string, input: Input, message: string): string[] {
   const out = WAYS.filter(([refusal]) => refusal.test(message)).map(([, way]) => way);
-  const design = s.doc;
+  const design = s.ship;
   if (design && (name === 'bevel_edges' || name === 'fillet_parts') && open(m, 'round', 'round')) {
     const companion = s.pairNow(design).companion;
     if ([input.id, input.a, input.b].some((id) => typeof id === 'number' && isLoft(companion, id))) {
@@ -256,7 +256,7 @@ function ofRefusal(s: Session, m: Memory, name: string, input: Input, message: s
 
 /** The builder's own names in the open design: what they call a part, a room or a texture is never reworded. */
 function ownWords(s: Session): string[] {
-  const doc = s.doc;
+  const doc = s.ship;
   if (!doc) return [];
   const pair = s.pairNow(doc);
   const out: string[] = [];

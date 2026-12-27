@@ -38,6 +38,8 @@ describe('the app as a tool host', () => {
   let workerTold: { root: string | null; allow: string[]; hint: string }[];
   let wfs: Map<number, WindowFiles>;
   let host: ToolHost;
+  /** The open design's file. */
+  let shipAt: string | null;
   const server = {} as Server;
 
   const wf = (id: number): WindowFiles => {
@@ -46,6 +48,7 @@ describe('the app as a tool host', () => {
       w = new WindowFiles({
         tellWorker: (r, allow, hint) => void workerTold.push({ root: r, allow: [...allow], hint }),
         grant: (f) => void grants.push(f),
+        design: () => shipAt,
       });
       wfs.set(id, w);
     }
@@ -72,6 +75,7 @@ describe('the app as a tool host', () => {
     askAnswer = 'decline';
     grants = [];
     workerTold = [];
+    shipAt = null;
     wfs = new Map();
     wf(2).setProject(root);
     host = appToolHost({
@@ -170,6 +174,17 @@ describe('the app as a tool host', () => {
     expect(pageCalls).toEqual([[2, { kind: 'open', path: join(root, 'B.SoH') }]]);
     expect(grants).toContain(join(root, 'B.SoH'));
     expect(r.text).toBe(`Design: Sample\n${TEXT.claude.keptDesign}`);
+  });
+
+  it('open_design and save_design count a relative path from the project folder, whatever ship is open', async () => {
+    mkdirSync(join(root, 'ships'));
+    shipAt = join(root, 'ships', 'N.SoH');
+    writeFileSync(shipAt, 'n');
+    await host.call('open_design', { path: 'B.SoH' });
+    await host.call('open_design', { path: 'ships/N.SoH' });
+    await host.call('save_design', { path: 'B.SoH' });
+    await host.call('save_design', { path: 'ships/N.SoH' });
+    expect(pageCalls.map(([, c]) => (c as { path?: string }).path)).toEqual([join(root, 'B.SoH'), shipAt, join(root, 'B.SoH'), shipAt]);
   });
 
   it('open_design that opens adds the summary from the worker', async () => {

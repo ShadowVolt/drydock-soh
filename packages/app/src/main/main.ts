@@ -564,7 +564,7 @@ function start(): void {
       if (win !== null) tabWindows.pushStrip(win);
     },
     docMeta: (id, path, opened) => {
-      docs.send(id, { type: 'meta', path, madeAt: h.madeAtOf(id) });
+      docs.send(id, { type: 'meta', path });
       guide?.notes.moved(id, path, opened);
       guide?.usage.moved(id, path, opened);
     },
@@ -576,7 +576,7 @@ function start(): void {
       new WindowFiles({
         tellWorker: (root, allow, hint) => docs.send(id, { type: 'files', root, allow, hint }),
         grant: (f) => grants.grantFile(f),
-        design: () => h.madeAtOf(id),
+        design: () => registry.pathOf(id),
       }),
   });
 

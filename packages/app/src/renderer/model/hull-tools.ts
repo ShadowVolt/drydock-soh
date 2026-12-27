@@ -22,9 +22,11 @@ import * as api from '@drydock-soh/core/api';
 import { HULL_TOOL_LIST, type HullToolMode, type HullToolOp } from '../../shared/hull-tool-list';
 import { drawnNormal } from '../../shared/drawn-triangles';
 import { snapTo } from '../../shared/grid-snap';
+import type { Units } from '../../shared/ipc';
 import { TEXT } from '../../shared/text';
 import { FEET_PER_METER } from '../core-root';
 import type { IconName } from '../icons';
+import { placesIn } from '../units';
 import type { WorkspaceContext } from '../workspaces';
 import type { ActionId, KeyContext } from '../../shared/keys';
 import { knifePointer, type KnifeHost } from './knife-tool';
@@ -68,6 +70,8 @@ export interface HullTool {
   taken?(values: ReadonlyMap<string, unknown>): ReadonlyMap<string, unknown>;
   /** The tool's handle in the view, and the row that a drag on it sets, in feet. */
   handle?: { readonly kind: HandleKind; readonly key: string };
+  /** What the status bar says once the step is made, out of the core's notes in the app's own words; null for nothing. */
+  told?(notes: readonly string[], units: Units): string | null;
   /** The plane whose normal side the edit takes away, drawn shaded over the preview; null for none. */
   shade?(values: ReadonlyMap<string, unknown>): Plane | null;
   /**
@@ -435,8 +439,21 @@ const ICON: Record<HullToolOp, IconName> = {
   smoothParts: 'smooth-angle',
 };
 
+/** How many places a line of the status bar names. */
+const PLACES_SAID = 3;
+
+/** What a bevel left out or made another way: the core's note (rust: `Bevelled::note`) names each edge as "the edge at (x, y, z), why", in feet, with "2 more" at the end of a long list. */
+function bevelTold(notes: readonly string[], units: Units): string | null {
+  const T = TEXT.toolPanel.bevel;
+  const edges = notes.join('\n').match(/left crisp: (.*)/)?.[1]?.split('; ') ?? [];
+  const at = edges.flatMap((e) => e.match(/\bat \([^)]*\)/)?.[0] ?? []);
+  const n = at.length + Number(edges.at(-1)?.match(/^(\d+) more$/)?.[1] ?? 0);
+  const said = at.slice(0, PLACES_SAID).map((p) => placesIn(p, units));
+  return [...(notes.some((x) => x.includes('made over the surface')) ? [T.over] : []), ...(n ? [T.sharp(n, said, n - said.length)] : [])].join(' ') || null;
+}
+
 /** What each tool adds to the common rule: rows it leaves out, the side it shades, edits it can't make yet. */
-const OWN: { [K in HullToolOp]?: Partial<Pick<HullTool, 'note' | 'drawing' | 'hidden' | 'own' | 'taken' | 'handle' | 'shade' | 'edits' | 'idle' | 'pointer' | 'opened' | 'start' | 'drawnPlane'>> } = {
+const OWN: { [K in HullToolOp]?: Partial<Pick<HullTool, 'note' | 'drawing' | 'hidden' | 'own' | 'taken' | 'handle' | 'shade' | 'edits' | 'idle' | 'pointer' | 'opened' | 'start' | 'told' | 'drawnPlane'>> } = {
   subdivideParts: {
     // Crease weight (0..1) is held beside Sharp edges and applied onto each picked edge.
     taken: (values) => {
@@ -528,6 +545,7 @@ const OWN: { [K in HullToolOp]?: Partial<Pick<HullTool, 'note' | 'drawing' | 'hi
     idle: (values) => (values.has('edges.sharperThanDeg') || (values.get('edges.edges') as unknown[] | undefined)?.length ? null : TEXT.toolPanel.pickEdges),
     pointer: dragSets('opts.width', 'out'),
     handle: { kind: 'edge', key: 'opts.width' },
+    told: bevelTold,
   },
   // Shading only. The panel takes Hull and Mesh parts, so the edit's state (doors and their like) has nothing to name.
   smoothParts: {

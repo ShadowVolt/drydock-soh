@@ -1710,9 +1710,7 @@ describe('handlers', () => {
     saveTargets.push(target);
     expect(await h.saveAsDialog(asTab(1), 'New.SoH', bytes('y'), NO_COMPANION)).toMatchObject({ ok: true, path: target });
     expect(metas.at(-1)).toEqual([1, target]);
-    expect(h.madeAtOf(asTab(1))).toBe(inside); // a save elsewhere leaves the file the design was opened from
     h.cleared(asTab(1));
-    expect(h.madeAtOf(asTab(1))).toBeNull();
     expect(metas.at(-1)).toEqual([1, null]);
     expect(metas).toHaveLength(4);
   });

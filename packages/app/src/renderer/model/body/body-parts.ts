@@ -225,8 +225,8 @@ export class BodyParts {
       bin.dataset.takeOut = '';
       row.append(name, bin);
       if (!r.fits) {
-        const note = el('p', 'part-note', T.noFit);
-        note.title = T.noFitTip;
+        const note = el('p', 'part-note', T.notMade);
+        note.title = T.notMadeTip;
         row.append(note);
       }
       out.push(row);

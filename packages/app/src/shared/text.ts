@@ -3077,9 +3077,9 @@ const BASE = {
         cantOpen: 'Made with plain faces, so it can only be taken out.',
         takeOut: 'Remove Cut',
         takeOutStep: 'Remove Cut',
-        /** One that no longer meets the body. It stays in the list and comes back when it does again. */
-        noFit: 'Not touching',
-        noFitTip: 'Change the part or the cut back and it is made again.',
+        /** One that can't be made in the part as it is now: it misses the part, or would break through it. It stays in the list and is made again as soon as it can be. */
+        notMade: 'Not made',
+        notMadeTip: 'Change the part or the cut back and it is made again.',
         changed: 'Another program changed this part since it was shaped here.',
         keep: 'Keep Current Shape',
         keepTip: 'Goes on from the part as it is now, with straight edges.',
@@ -6032,6 +6032,12 @@ const BASE = {
     kinds: { plate: 'Plate', block: 'Block' },
     chamfer: 'Chamfer',
     removeTip: 'Takes this plate away.',
+    /** What the status bar says of a bevel once it is made. */
+    bevel: {
+      /** `n` edges, the first few by their places ("at (1.2, 0, 3.05) m"), `more` for the rest. */
+      sharp: (n: number, places: readonly string[], more: number) => `${Number(n) === 1 ? '1 edge' : `${Number(n)} edges`} stayed sharp where the bevel can't go: ${places.join(', ')}${Number(more) ? ` and ${Number(more)} more` : ''}.`,
+      over: 'The flat faces beside the edges were too small, so the bevel goes over the surface around them.',
+    },
     /** Bevel with no edge picked. */
     pickEdges: 'Select the edges to bevel in the view.',
     /** The closed group holding the options a tool can do without. */

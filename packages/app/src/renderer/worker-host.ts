@@ -779,7 +779,7 @@ class Link {
 /** The page's copy of one opened document, and the host the page uses on it. */
 class Shown implements DocumentHost {
   mark: string;
-  saved: string | null;
+  private savedMark: string | null = null;
   /** The layers' pixels as their files on disk hold them, by file: the same objects while they are unchanged. */
   private onDisk = new Map<string, api.Raster>();
   /** Whether a step has changed the companion since the open. */
@@ -856,6 +856,15 @@ class Shown implements DocumentHost {
         if (e.ms >= 250) console.info(`check: ${Math.round(e.ms)} ms, ${e.parts} parts`);
       }),
     );
+  }
+
+  get saved(): string | null {
+    return this.savedMark;
+  }
+  set saved(mark: string | null) {
+    // The worker counts for Claude by itself, but only the page knows of this.
+    if (mark === null && this.savedMark !== null && !this.retired && !this.link.dead) this.link.port.postMessage({ type: 'unsaved' } satisfies DocRequest);
+    this.savedMark = mark;
   }
 
   get design(): api.Design {
