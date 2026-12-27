@@ -83,10 +83,12 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
     // Whether the second stands in the first, which is cut round it.
     let stands_in = |a: &Of, b: &Of| a.key.as_ref().zip(b.key.as_ref()).is_some_and(|(a, b)| rooms_within(&e, a).contains(b));
 
+    let beside = |a: &Of, b: &Of| a.key.as_ref().zip(b.key.as_ref()).and_then(|(a, b)| host_of(&e, a).zip(host_of(&e, b))).is_some_and(|(a, b)| a == b);
+
     let index = d.parts.index();
     let tree = index.parts(&d.parts);
     let mut walks: HashMap<PartId, Option<Walk>> = HashMap::new();
-    // The same drawn in, for a room that stands in another: where one can step from it into that one, the two overlap by a hair on purpose.
+    // The same drawn in, for a room that stands in another and for one of two platforms of a room: where one can step from one into the other, they overlap by a hair on purpose.
     let mut drawn_in: HashMap<PartId, Option<Walk>> = HashMap::new();
     let mut near = vec![];
     // The worst place of each pair of rooms, for each kind.
@@ -112,11 +114,12 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
                 }
             }
             let inner = if stands_in(a, b) { Some(other) } else { stands_in(b, a).then_some(*id) };
-            if let Some(x) = inner.filter(|x| !drawn_in.contains_key(x)) {
+            let hair = inner.or_else(|| beside(a, b).then_some(other));
+            if let Some(x) = hair.filter(|x| !drawn_in.contains_key(x)) {
                 let less = |m: &Arc<Mesh>| grown(m, &|_| -SHARED_FT).unwrap_or_else(|_| m.clone());
                 drawn_in.insert(x, walks.get(&x).cloned().flatten().and_then(|w| Walk::new(w.shells.iter().map(less).collect(), w.up)));
             }
-            let of_part = |x: &PartId| (if inner == Some(*x) { &drawn_in } else { &walks }).get(x);
+            let of_part = |x: &PartId| (if hair == Some(*x) { &drawn_in } else { &walks }).get(x);
             let (Some(Some(p)), Some(Some(q))) = (of_part(id), of_part(&other)) else { continue };
             let turned = dot(&p.up, &q.up);
             let mut worst: BTreeMap<Near, Slab> = BTreeMap::new();

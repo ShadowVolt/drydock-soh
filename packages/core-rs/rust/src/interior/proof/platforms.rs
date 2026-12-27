@@ -920,6 +920,21 @@ fn a_platforms_space_is_no_void_left_outside_a_room() {
     assert_eq!(left_without_room(&by_hand).len(), 1);
 }
 
+/// Side by side at one height two platforms go a hair into each other, so that one walks from one to the other: that is no place they share. One that reaches well into the other is told.
+#[test]
+fn two_side_by_side_share_no_place() {
+    let two = |apart: f64| {
+        let k = |name, x| Deck::new(name, "Cupola", at([x, 0.0, 1.7]), rect(12.0, 10.0));
+        k("Port", -6.0 - apart / 2.0).put_in(&k("Starboard", 6.0 + apart / 2.0).put_in(&box_cupola()))
+    };
+    assert_eq!(problems(&two(0.0)), ["room-no-way-in"]);
+    let hull = two(3.0);
+    assert_eq!(problems(&hull), ["room-no-way-in"]);
+    // They keep their size in a hull made smaller.
+    let small = stepped(&hull, r#"{"op":"transformParts","args":[[1],[0.5,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]]}"#);
+    assert_eq!(problems(&small), ["room-no-way-in", "rooms-overlap"]);
+}
+
 /// The game counts rooms by the group names of room voids (auscreport.cpp:1128-1134, 1659-1660), so a platform is a second one to it, and Finalize says so.
 #[test]
 fn the_game_counts_a_platform_as_a_room_of_its_own() {
