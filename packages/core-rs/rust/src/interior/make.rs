@@ -9,7 +9,7 @@ use super::edges::edge_barriers;
 use super::extent::{is_filled, meets, middle_of, part_bounds, refuse, walked_bounds, walked_space};
 use super::follow::{attached_go_along, beside};
 use super::given::RoomRef;
-use super::filled::{filled, inset_for, FilledSpace};
+use super::filled::{filled, inset_for, roomiest_in, FilledSpace, NoSpace};
 use super::gravity::{carry_patches, gravity_notes, is_player_space, walked_parts};
 use super::inside::{cutters_of, gives_way, has_middle, in_the_middle_of, meet_again, seen_round_inner, whole_space, without, Cutter};
 use super::dim_fixes::settle_fixes;
@@ -506,13 +506,21 @@ fn say_goes_round(w: &mut Work, key: &Text) -> Result<(), SohError> {
 
 /// The inner faces of a room's own hull part, to be its walls, and the joints whose holes in that part they cover.
 fn lining(w: &Work, key: &Text) -> Result<(Arc<Mesh>, Vec<Text>), SohError> {
-    let f = inside_of(w, key)?;
     let r = w.room(key)?;
     let Some(Space::Filled { of, .. }) = walked_space(&r) else { return Ok((MeshBuilder::new(0, 0).finish(None), vec![])) };
+    // Walls are copied from the hull, so a part whose inside is too complex for a walkable space has them all the same: its room keeps the space it had.
+    let at = match filled(w, &r)? {
+        Ok(f) => f.at,
+        Err(NoSpace::NoWay) => match roomiest_in(w, &r)? {
+            Ok(at) => at,
+            Err(_) => inside_of(w, key)?.at,
+        },
+        Err(_) => inside_of(w, key)?.at,
+    };
     // Another hull part round the same place is none of this room's walls.
     let d = w.design();
     let own: Vec<_> = d.parts.iter().filter(|p| of.contains(&p.id)).cloned().collect();
-    hull_lining(&Work::reading(&State::new(d.with_parts(d.parts.after(own.into())), w.companion().clone()))?, &apply_point(&r.frame, &f.at))
+    hull_lining(&Work::reading(&State::new(d.with_parts(d.parts.after(own.into())), w.companion().clone()))?, &apply_point(&r.frame, &at))
 }
 
 /// Gives a room from a hull part walls of its own, copied from the hull's inner faces, or takes them away. The joints that have to be made again, to go through them too.
