@@ -1102,6 +1102,10 @@ fn they_go_in_any_order() {
         let left = rooms(d.state());
         assert!(left.rooms.is_empty() && left.links.is_empty(), "{order:?}: {:?}", left.links.iter().map(|x| x.0.clone()).collect::<Vec<_>>());
     }
+    // With the stair's other end gone first, the stair goes with the platform, and one still comes out of the hallway into the hall.
+    let gone = ["High", "Low"].iter().fold(s.clone(), |s, name| also(&s, &format!(r#"{{"op":"removeRoom","args":["${name}"]}}"#)));
+    let ends: Vec<Text> = links(&gone)[0].ends.iter().filter_map(|e| if let LinkEnd::Room { room, .. } = e { Some(room.clone()) } else { None }).collect();
+    assert!(links(&gone).len() == 1 && super::kit::gaps(&gone) == [None] && ends.contains(&key(&gone, "Hall")) && ends.contains(&key(&gone, "Way")), "{ends:?}, {:?}", super::kit::gaps(&gone));
 }
 
 /// Where the only joint of a ship is along x.

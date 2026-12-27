@@ -1356,6 +1356,8 @@ fn take_away(w: &mut Work, key: &Text, opts: &RemoveRoomOpts, again: &mut Remake
             went.extend(l.parts.iter().filter(|p| p.users).filter_map(|p| p.part));
         }
     }
+    // Its rooms were made again without each of those, and a platform took back what opens onto it.
+    again.links.extend(mouths_back(w, std::slice::from_ref(&key))?);
     let of_links: HashSet<PartId> = w.rooms().links.values().flat_map(|l| link_part_ids(l)).collect();
     let contents: Vec<PartId> = room_contents(w.design(), w.companion(), &key)?.into_iter().filter(|b| b.why != Why::Own && !of_links.contains(&b.part)).map(|b| b.part).collect();
     let own: Vec<PartId> = own_parts(&r);
