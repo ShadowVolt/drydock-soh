@@ -211,6 +211,23 @@ describe('where cuts can\'t be made again', () => {
     const long = { axis: 'y', sections: [-20, 0, 20].map((at) => ({ at, profile: box(8) })) } as api.SectionLoftSpec;
     await edits(api.addSectionLoft(long), api.cutPart(1, block(0, 18, 5), subtract));
     const short = { axis: 'y', sections: [-20, 0].map((at) => ({ at, profile: box(8) })) } as api.SectionLoftSpec;
-    expect((await edits(api.addSectionLoft(short, { replace: 1 }))).said).toMatch(/The cut at .* was left out/);
+    expect((await edits(api.addSectionLoft(short, { replace: 1 }))).said).toMatch(/The cut at .* wasn't made: .*stays in the list/);
+    expect(cuts().map((r) => r.fits)).toEqual([false]);
+    // Long again, it has it again.
+    expect((await edits(api.addSectionLoft(long, { replace: 1 }))).said).toMatch(/1 saved cut was replayed/);
+    expect(cuts().map((r) => r.fits)).toEqual([true]);
+  });
+
+  it("list_cuts says of a cut that doesn't fit that it isn't made now", async () => {
+    const tall = (z: number): api.SectionLoftSpec => ({ axis: 'y', sections: [-20, 20].map((at) => ({ at, profile: [[-5, -8], [z, -8], [z, 8], [-5, 8]] })) }) as unknown as api.SectionLoftSpec;
+    await edits(api.addSectionLoft(tall(5)), api.cutPart(1, { faces: api.box([-3, -3, 1], [3, 3, 7]) } as api.CutterSpec, { mode: 'pocket' }));
+    const whole = size();
+    expect((await call('list_cuts', { part: 1 })).text).toMatch(/step 1: cutPart \(pocket\).*, made$/m);
+    // The top 3 ft over the floor, and the pocket 4 ft deep.
+    await edits(api.addSectionLoft(tall(-2), { replace: 1 }));
+    expect((await call('list_cuts', { part: 1 })).text).toMatch(/step 1: cutPart \(pocket\).*not made now/);
+    await edits(api.addSectionLoft(tall(5), { replace: 1 }));
+    expect((await call('list_cuts', { part: 1 })).text).not.toMatch(/not made now/);
+    expect(size()).toBe(whole);
   });
 });
