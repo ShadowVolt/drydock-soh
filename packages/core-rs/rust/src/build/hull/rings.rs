@@ -1570,7 +1570,7 @@ fn crossed(m: &FormMesh) -> Result<Option<([usize; 2], Vec3)>, SohError> {
 }
 
 /// Where an edge of `a` goes through the inside of `b`, if one does.
-fn goes_through(a: &Tri, b: &Tri) -> Option<Vec3> {
+pub(crate) fn goes_through(a: &Tri, b: &Tri) -> Option<Vec3> {
     let n = cross(&sub(&b[1], &b[0]), &sub(&b[2], &b[0]));
     let n = unit_div_over(&n, length(&n), 1e-9)?;
     let far = a.each_ref().map(|p| dot(&sub(p, &b[0]), &n));
