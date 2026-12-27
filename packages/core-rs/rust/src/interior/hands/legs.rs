@@ -13,6 +13,7 @@ use crate::interior::extent::{middle_of, part_bounds, refuse};
 use crate::interior::looks::{hand_on, in_group, retie, without, worn};
 use crate::interior::make::{free_group, free_name, remake, walked_back, Remake};
 use crate::interior::moves::{down_by, listed, touch};
+use crate::interior::platforms::{held_edges, with_held_edges};
 use crate::interior::runs::shape_of_legs;
 use crate::interior::theirs::{is_users, users_walked};
 use crate::interior::work::Work;
@@ -64,6 +65,8 @@ pub(super) fn part_off(w: &mut Work, key: &Text, rest: &[&Run]) -> Result<Vec<Te
             let pieces = if k == 0 { g.pieces.clone() } else { here(&g.pieces)? };
             Some(GravityArea { down: down_by(&g.down, by), pieces, ..g.clone() })
         });
+        // The sides of a leg are named by it.
+        let mine = |k: &&Text| of_leg(&k.to_string().split('.').next().unwrap_or_default().into()) == n;
         RoomRecord {
             frame,
             seen: Space::Run(seen),
@@ -71,7 +74,8 @@ pub(super) fn part_off(w: &mut Work, key: &Text, rest: &[&Run]) -> Result<Vec<Te
             gravity: gravity.collect(),
             inside: r.inside.iter().filter(|k| e.rooms.get(k).map_or(0, |x| at(&col(&x.frame, 3))) == n).cloned().collect(),
             belongs: Belongs { add: given.iter().copied().filter(|id| of_part(*id) == n).collect(), remove: r.belongs.remove.clone() },
-            open_edges: r.open_edges.iter().filter(|k| of_leg(&k.to_string().split('.').next().unwrap_or_default().into()) == n).cloned().collect(),
+            open_edges: r.open_edges.iter().filter(mine).cloned().collect(),
+            extra: with_held_edges(r.extra.clone(), &held_edges(&r).iter().filter(mine).cloned().collect::<Vec<_>>()),
             uses: r.uses.iter().filter(|u| of_part(u.part) == n).cloned().collect(),
             parts: parts.iter().filter(|p| if is_users(p) { p.part.map_or(0, of_part) == n } else { n == 0 }).cloned().collect::<Vec<OwnedPart>>(),
             ..(*r).clone()

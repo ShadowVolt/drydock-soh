@@ -5,35 +5,47 @@
 //! - Near a corner an edge wins over a wall, and a rim over an edge. Neither is offered for a thing smaller than twice `near_ft`.
 //! - Of two rooms at one wall the one on the side the viewer looks from is meant, unless the ask names one.
 //! - A stretch of a wall is 8 ft about the pointer, or all of a wall that isn't much longer, and never goes past a corner or an opening.
+//! - A model's walls and those of a room from a hull part have no names. One is held by the place it was taken at, 8 ft about it, and its stretch counts from there.
+//! - A platform is held by its floor and the edges of that. Its walls and its top are nowhere to be seen.
 
-use super::skin::{box_run, chain_strip, end_strip, find_piece, leg_of_wall, leg_strip, nearest_on, piece_strip, skin, space_of, wall_chain, Line, Skin, Strip, UP};
+use super::pieces::{HALLWAY_HIGH_FT, SLAB_FT};
+use super::section::{mesh_box, model_of, near, plainer, Walls};
+use super::skin::{box_run, chain_strip, end_strip, find_piece, leg_of_wall, leg_strip, met_from_inside, nearest_on, piece_strip, skin, space_of, wall_chain, Line, Skin, Strip, UP};
 use super::{named_in, Grab, GrabAsk, Held, Named, RimSide, Which};
+use crate::build::hull::kernel::closest_on_tri;
 use crate::build::path_frames::col;
 use crate::build::rooms::list_mesh;
 use crate::companion::{Belongs, Companion, GravityArea, GravityDown, InteriorLight, LightArea, LinkEnd, RoomLinkKind, RoomRecord, RoomSurfaces, RoomsEntry, Run, Space, Text, Walked};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
+use crate::format::part_types::HULL as HULL_PART;
 use crate::format::parts::PartId;
-use crate::geometry::rasterise::{mesh_tris, tri_normal};
-use crate::geometry::walls::point_tri_distance;
+use crate::geometry::rasterise::tri_normal;
+use crate::geometry::walls::{point_tri_distance, skin_of_faces};
 use crate::interior::extent::{grown, holds, part_bounds, room_bounds};
 use crate::interior::given::RoomRef;
 use crate::interior::kept::RoomKept;
 use crate::interior::openings::{box2, openings_of, Opening};
+use crate::interior::platforms::{floats_at, platform_of};
 use crate::interior::read::{found_rooms, largest_first, pieces_of_set};
 use crate::interior::runs::{leg_place, RunEnd};
-use crate::interior::shape::{heights_at, pieces_of};
+use crate::interior::shape::{heights_at, pieces_hold, pieces_of};
 use crate::interior::work::room_key;
+use crate::mesh::Mesh;
 use crate::model::mat4::{apply_point, apply_vector, invert_affine, multiply, Mat4};
 use crate::vec3::{add, add_scaled, box_of, cross, dot, scale, Bounds, Vec2, Vec3};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 /// A first stretch of a wall, and up to how long a wall is taken whole, for a human (interior/players.rs).
-const STRETCH_FT: f64 = 8.0;
+pub(super) const STRETCH_FT: f64 = 8.0;
 const TAKEN_WHOLE_FT: f64 = 12.0;
 /// How far a place may be off a room's surface and still be on it. A room of a ship made elsewhere is known by where people walk in it, which stands off its walls.
 const ON_FT: f64 = 0.3;
 const FOUND_ON_FT: f64 = 3.0;
+/// What `Grab::of` calls a wall that has no name of its own: one of a model, or of the hull.
+pub(in crate::interior) const HULL: &str = "hull";
+/// A model's face is a wall when it is steeper than 45 degrees: the most that its way out goes up or down.
+const STEEP: f64 = std::f64::consts::FRAC_1_SQRT_2;
 /// An opening's foot is a sill from this far over the lower room's floor.
 pub(super) const SILL_FT: f64 = 3.0;
 
@@ -71,6 +83,16 @@ impl Room {
             Some(s) => find_piece(pieces_of(s), wall).and_then(|(p, i)| piece_strip(p, i)),
             None => None,
         })
+    }
+
+    /// Whether people float at a place of it, in its frame.
+    pub fn floats(&self, d: &Arc<Design>, at: &Vec3) -> Result<bool, SohError> {
+        if self.key.is_none() {
+            return floats_at(d, &apply_point(&self.r.frame, at));
+        }
+        let here = |g: &&GravityArea| g.pieces.as_ref().is_some_and(|l| pieces_of(&self.r.seen).iter().any(|p| l.contains(&p.id) && pieces_hold(std::slice::from_ref(p), at)));
+        // The first area is everywhere that the others aren't.
+        Ok(self.r.gravity.iter().skip(1).find(here).or(self.r.gravity.first()).is_some_and(|g| !g.on))
     }
 
     /// What was found in the room's frame, as the page has it.
@@ -162,6 +184,9 @@ pub fn room_grab(d: &Arc<Design>, c: &Arc<Companion>, ask: &GrabAsk) -> Result<O
     let which = ask.space.unwrap_or(Which::Seen);
     if let (Some(name), Some(of)) = (&ask.room, &ask.of) {
         let Some(room) = room_named(d, c, name, which)? else { return Ok(None) };
+        if *of == *HULL {
+            return Ok(model_there(d, c, &room, ask, true)?.map(|x| x.grab));
+        }
         return thing(d, c, &room, of, ask.stretch, ask.whole == Some(true));
     }
     let named = ask.room.as_ref().and_then(|r| room_key(c, r).ok());
@@ -181,10 +206,11 @@ pub fn room_grab(d: &Arc<Design>, c: &Arc<Companion>, ask: &GrabAsk) -> Result<O
         }
         let b = BOUNDS.get_or(r, which as u64, || Ok(space_of(r, which).and_then(|s| if which == Which::Seen { room_bounds(Some(d), r) } else { box_of(&crate::interior::extent::space_corners(Some(d), &r.frame, s)) })))?;
         // A model's box is of its parts, which change without the record.
-        let model = matches!(space_of(r, which), Some(Space::Parts(_) | Space::Hull { .. } | Space::Fit { .. } | Space::Filled { .. }));
-        if model || b.is_some_and(|b| holds(&grown(&b, ask.near_ft.max(ON_FT)), &ask.at)) {
+        let model = space_of(r, which).is_some_and(|s| model_of(s).is_some());
+        let most = if platform_of(r).is_some() { SLAB_FT + ON_FT } else { ON_FT };
+        if model || b.is_some_and(|b| holds(&grown(&b, ask.near_ft.max(most)), &ask.at)) {
             let room = Room { name: RoomRef::Key(k.clone()), key: Some(k.clone()), r: r.clone(), which };
-            take(if model { model_there(d, &room, ask) } else { there(d, c, &room, ask)? });
+            take(if model { model_there(d, c, &room, ask, false)? } else { there(d, c, &room, ask)? });
         }
     }
     if named.is_none() {
@@ -199,39 +225,113 @@ pub fn room_grab(d: &Arc<Design>, c: &Arc<Companion>, ask: &GrabAsk) -> Result<O
     Ok(best.map(|x| x.grab))
 }
 
-/// A room of a model, or of the hull's inside: it is held as a whole, by the floor's name.
-fn model_there(d: &Design, room: &Room, ask: &GrabAsk) -> Option<There> {
-    let (Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } | Space::Filled { of: ids, .. }) = room.space()? else { return None };
-    let mut best: Option<(f64, Vec3)> = None;
-    for p in ids.iter().filter_map(|id| d.parts.held(*id)).filter(|p| part_bounds(p).is_some_and(|b| holds(&grown(&b, ON_FT), &ask.at))) {
-        for t in list_mesh(p).iter().flat_map(|m| mesh_tris(m)) {
-            let far = point_tri_distance(&ask.at, &t[0], &t[1], &t[2]);
-            if far <= ON_FT && best.is_none_or(|b| far < b.0) {
-                best = Some((far, tri_normal(&t)));
-            }
+/// A room of a model, or of the hull's inside: a side of an opening, a steep face as a wall, and any other as the floor, by which the room is held as a whole. `named`: the wall nearest
+/// the place, however far that is.
+fn model_there(d: &Arc<Design>, c: &Arc<Companion>, room: &Room, ask: &GrabAsk, named: bool) -> Result<Option<There>, SohError> {
+    let Some(ids) = room.space().and_then(model_of) else { return Ok(None) };
+    let here = |m: &Arc<Mesh>| named || mesh_box(m).is_some_and(|b| holds(&grown(&b, ask.near_ft.max(ON_FT)), &ask.at));
+    let parts: Vec<_> = ids.iter().filter_map(|id| d.parts.held(*id)).filter_map(|p| Some((list_mesh(p).filter(|m| here(m))?, p.ty == HULL_PART))).collect();
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    if !named {
+        if let Some(rim) = rim_there(d, c, room, ask)? {
+            return Ok(Some(rim));
         }
     }
-    let (far, n) = best?;
     let up = col(&room.r.frame, 2);
-    let grab = Grab { held: Held::Floor, room: room.name.clone(), of: "p1.floor".into(), at: ask.at, out: scale(&up, -1.0), up, stretch: [0.0; 2], lines: vec![], found: false, whole: true, space: None };
-    Some(There { grab, faces: dot(&n, &ask.toward).abs() > 0.0, far, size: f64::INFINITY })
+    let mut best: Option<(f64, [Vec3; 3], bool)> = None;
+    // By its name alone it may be anywhere, though mostly the place is on it.
+    for by in [ON_FT, f64::INFINITY] {
+        if best.is_some() || by > ON_FT && !named {
+            break;
+        }
+        for (m, hull) in &parts {
+            let Some(s) = skin_of_faces(m) else { continue };
+            near(&s, &ask.at, by, |t| {
+                let far = point_tri_distance(&ask.at, &t[0], &t[1], &t[2]);
+                if far <= by && best.is_none_or(|b| far < b.0) && (!named || dot(&tri_normal(&t), &up).abs() < STEEP) {
+                    best = Some((far, t, *hull));
+                }
+            });
+        }
+    }
+    let Some((far, t, hull)) = best else { return Ok(None) };
+    let (n, at) = (tri_normal(&t), if named { closest_on_tri(&ask.at, &t) } else { ask.at });
+    let faces = dot(&n, &ask.toward).abs() > 0.0;
+    // Only what one sees has walls that something can go through.
+    if dot(&n, &up).abs() < STEEP && model_of(&room.r.seen).is_some() {
+        // A hull part's faces look out of it. Which way those of a model look nobody knows, but it is seen from its inside.
+        let out = if hull || dot(&n, &ask.toward) < 0.0 { n } else { scale(&n, -1.0) };
+        if let Some(grab) = model_wall(d, c, room, &at, &out, ask.stretch)? {
+            return Ok(Some(There { grab, faces, far, size: f64::INFINITY }));
+        }
+    }
+    let grab = Grab { held: Held::Floor, room: room.name.clone(), of: "p1.floor".into(), at, out: scale(&up, -1.0), up, stretch: [0.0; 2], lines: vec![], found: false, whole: true, space: None };
+    Ok(Some(There { grab, faces, far, size: f64::INFINITY }))
+}
+
+/// A stretch of a wall that has no name, about a place in the ship: along the wall at that height, and as high over it as a hallway goes.
+fn model_wall(d: &Arc<Design>, c: &Arc<Companion>, room: &Room, at: &Vec3, out: &Vec3, stretch: Option<Vec2>) -> Result<Option<Grab>, SohError> {
+    let back = invert_affine(&room.r.frame)?;
+    let (at, out) = (apply_point(&back, at), apply_vector(&back, out));
+    let half = STRETCH_FT * crate::interior::players::size(c) / 2.0;
+    let [from, to] = stretch.map_or([-half, half], |[a, b]| [a.min(b), a.max(b)]);
+    let walls = Walls::of(d, c, &room.r, false)?;
+    let reach = from.abs().max(to.abs()) + half;
+    let line = |p: &Vec3, out: &Vec3, reach: f64| walls.line(p, &UP, out, reach, false).filter(|l| l.len() > 1).map(|l| Strip::over(l, &UP, 1.0));
+    let Some(s) = line(&at, &out, reach) else { return Ok(None) };
+    let here = s.nearest(&at);
+    let [lo, hi] = [from, to].map(|t| (here + t).clamp(-s.half(), s.half()));
+    // A corner or an opening pushes the stretch aside, as in a drawn wall.
+    let [lo, hi] = if stretch.is_some() { [lo, hi] } else { [lo.min(hi - 2.0 * half).max(-s.half()), hi.max(lo + 2.0 * half).min(s.half())] };
+    let (foot, mid) = (plainer(&s.lines([lo, hi])[0], 0.01), s.on((lo + hi) / 2.0));
+    let most = HALLWAY_HIGH_FT * crate::interior::players::largest(c);
+    let high = walls.free(&add_scaled(&at, &mid.out, -1.0), &UP, most).unwrap_or(most);
+    // The wall may lean, so its line up there is looked for as well.
+    let top = line(&add_scaled(&mid.foot, &UP, (high - 0.1).max(0.1)), &mid.out, reach + high).map(|t| {
+        let [a, b] = [&foot[0], &foot[foot.len() - 1]].map(|p| t.nearest(p));
+        plainer(&t.lines([a.min(b), a.max(b)])[0], 0.01)
+    });
+    let head = top.filter(|l| l.len() > 1 && crate::vec3::distance(&l[0], &l[l.len() - 1]) > 0.1).unwrap_or_else(|| foot.iter().map(|p| add_scaled(p, &UP, high)).collect());
+    let grab = room.grab(Held::Wall, HULL.into(), &at, &mid.out, &UP, [lo - here, hi - here], vec![foot, head], false);
+    // It is the room's wall, whichever of the two spaces was pointed at.
+    Ok(Some(Grab { space: None, ..grab }))
+}
+
+/// The side of an opening at a place, in a room whose walls have no edges of their own by name.
+fn rim_there(d: &Arc<Design>, c: &Arc<Companion>, room: &Room, ask: &GrabAsk) -> Result<Option<There>, SohError> {
+    let at = apply_point(&invert_affine(&room.r.frame)?, &ask.at);
+    let rims = rims(d, c, room)?;
+    let long = |l: &Line| l.parts.iter().map(|[a, b]| crate::vec3::distance(a, b)).sum::<f64>();
+    let near = rims.iter().filter(|l| long(l) >= 2.0 * ask.near_ft).map(|l| (l, nearest_on(&l.parts, &at))).filter(|x| x.1.1 <= ask.near_ft);
+    Ok(near.min_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(l, (q, far))| There { grab: line_grab(room, l, &q), faces: true, far, size: f64::INFINITY }))
 }
 
 fn there(d: &Arc<Design>, c: &Arc<Companion>, room: &Room, ask: &GrabAsk) -> Result<Option<There>, SohError> {
     if matches!(room.space(), Some(Space::Body(_))) {
         let Some(key) = &room.key else { return Ok(None) };
+        if let Some(rim) = rim_there(d, c, room, ask)? {
+            return Ok(Some(rim));
+        }
         let toward = |g: &Grab| dot(&g.out, &ask.toward) < 0.0;
         let far = |g: &Grab| crate::vec3::distance(&g.at, &ask.at);
         return Ok(crate::interior::body_room::grab_body(d, key, &room.r, ask)?.map(|grab| There { faces: toward(&grab), far: far(&grab), grab, size: f64::INFINITY }));
     }
     let to_room = invert_affine(&room.r.frame)?;
-    let (at, toward) = (apply_point(&to_room, &ask.at), apply_vector(&to_room, &ask.toward));
+    let (mut at, toward) = (apply_point(&to_room, &ask.at), apply_vector(&to_room, &ask.toward));
+    let platform = platform_of(&room.r).is_some();
+    if platform && (-SLAB_FT - ON_FT..0.0).contains(&at[2]) {
+        // On its side or its underside: they go with the floor over them.
+        at[2] = 0.0;
+    }
     let s = room.skin()?;
     let most = ask.near_ft.max(if room.key.is_some() { ON_FT } else { FOUND_ON_FT });
-    let rims = rims(c, room)?;
-    let near: Vec<(&Line, Vec3, f64)> = rims.iter().chain(&s.lines).map(|l| (l, nearest_on(&l.parts, &at))).filter(|x| x.1.1 <= ask.near_ft).map(|(l, (q, far))| (l, q, far)).collect();
+    let rims = rims(d, c, room)?;
+    let own = s.lines.iter().filter(|l| !platform || l.of.to_string().ends_with("/floor"));
+    let near: Vec<(&Line, Vec3, f64)> = rims.iter().chain(own).map(|l| (l, nearest_on(&l.parts, &at))).filter(|x| x.1.1 <= ask.near_ft).map(|(l, (q, far))| (l, q, far)).collect();
     let mut face: Option<(bool, f64, &super::skin::Face)> = None;
-    for f in &s.faces {
+    for f in s.faces.iter().filter(|f| !platform || f.held == Held::Floor) {
         let off = dot(&f.n, &crate::vec3::sub(&at, &f.tri[0])).abs();
         if off > most {
             continue;
@@ -273,7 +373,7 @@ fn there(d: &Arc<Design>, c: &Arc<Companion>, room: &Room, ask: &GrabAsk) -> Res
 pub(super) fn thing(d: &Arc<Design>, c: &Arc<Companion>, room: &Room, of: &Text, stretch: Option<Vec2>, whole: bool) -> Result<Option<Grab>, SohError> {
     let named = named_in(of);
     if let Some(Named::Rim { .. }) = &named {
-        return Ok(rims(c, room)?.iter().find(|l| l.of == *of).map(|l| line_grab(room, l, &middle_of(l))));
+        return Ok(rims(d, c, room)?.iter().find(|l| l.of == *of).map(|l| line_grab(room, l, &middle_of(l))));
     }
     if matches!(room.space(), Some(Space::Body(_))) {
         let Some(key) = &room.key else { return Ok(None) };
@@ -433,7 +533,7 @@ fn holes(c: &Arc<Companion>, room: &Room) -> Result<Vec<(Text, RoomLinkKind, Ope
 }
 
 /// The four sides of an opening as somebody in the room sees it, by name.
-fn rims(c: &Arc<Companion>, room: &Room) -> Result<Vec<Line>, SohError> {
+fn rims(d: &Arc<Design>, c: &Arc<Companion>, room: &Room) -> Result<Vec<Line>, SohError> {
     let mut out = vec![];
     for (k, _, o) in holes(c, room)? {
         let [lo, hi] = box2(&o.straight());
@@ -444,7 +544,7 @@ fn rims(c: &Arc<Companion>, room: &Room) -> Result<Vec<Line>, SohError> {
         for (side, part) in sides {
             let mut line = Line { held: Held::Rim, of: format!("{k}.{}", side.name()).into(), parts: vec![part], out: away, up };
             if side == RimSide::Bottom {
-                if let Some(toward) = lower_side(c, room, &k, &crate::vec3::mid(&part[0], &part[1]), &up, &away)? {
+                if let Some(toward) = lower_side(d, c, room, &k, &crate::vec3::mid(&part[0], &part[1]), &up, &away)? {
                     (line.held, line.out) = (Held::Sill, toward);
                 }
             }
@@ -454,22 +554,42 @@ fn rims(c: &Arc<Companion>, room: &Room) -> Result<Vec<Line>, SohError> {
     Ok(out)
 }
 
-/// The way from an opening's foot to the room whose floor lies more than SILL_FT under it, in this room's frame; None where neither's does.
-fn lower_side(c: &Arc<Companion>, room: &Room, link: &Text, foot: &Vec3, up: &Vec3, away: &Vec3) -> Result<Option<Vec3>, SohError> {
+/// The way from an opening's foot to the room whose floor lies more than SILL_FT under it, or else to one that people float in, in this room's frame; None where there is neither.
+fn lower_side(d: &Arc<Design>, c: &Arc<Companion>, room: &Room, link: &Text, foot: &Vec3, up: &Vec3, away: &Vec3) -> Result<Option<Vec3>, SohError> {
     if up[2] < 0.9 {
         return Ok(None);
     }
     let Some(e) = &c.rooms else { return Ok(None) };
     let far = e.links.get(link).and_then(|l| l.ends.iter().find_map(|x| if let LinkEnd::Room { room: k, .. } = x { Some(k).filter(|k| Some(*k) != room.key.as_ref()) } else { None }));
-    let deep = |r: &RoomRecord, way: &Vec3| -> Result<f64, SohError> {
-        let m: Mat4 = multiply(&invert_affine(&r.frame)?, &room.r.frame);
-        Ok(floor_under(r, &apply_point(&m, &add_scaled(foot, way, 1.0))).unwrap_or(0.0))
-    };
-    if deep(&room.r, &scale(away, -1.0))? > SILL_FT {
-        return Ok(Some(scale(away, -1.0)));
+    let far = far.and_then(|k| Some(Room { name: RoomRef::Key(k.clone()), key: Some(k.clone()), r: room_in(e, k)?, which: Which::Seen }));
+    let mut sides = vec![];
+    for (r, way) in [(Some(room.clone()), scale(away, -1.0)), (far, *away)] {
+        let Some(r) = r else { continue };
+        let m: Mat4 = multiply(&invert_affine(&r.r.frame)?, &room.r.frame);
+        sides.push((apply_point(&m, &add_scaled(foot, &way, 1.0)), scale(&apply_vector(&m, up), -1.0), r, way));
     }
-    let Some(r) = far.and_then(|k| room_in(e, k)) else { return Ok(None) };
-    Ok((deep(&r, away)? > SILL_FT).then_some(*away))
+    for (at, down, r, way) in &sides {
+        if deep_under(d, c, r, at, down)? > SILL_FT {
+            return Ok(Some(*way));
+        }
+    }
+    for (at, _, r, way) in &sides {
+        if r.floats(d, at)? {
+            return Ok(Some(*way));
+        }
+    }
+    Ok(None)
+}
+
+/// How far the floor of a room lies under a place in its frame.
+fn deep_under(d: &Arc<Design>, c: &Arc<Companion>, room: &Room, at: &Vec3, down: &Vec3) -> Result<f64, SohError> {
+    // A little over the place, which may be on the floor itself.
+    let over = add_scaled(at, down, -0.1);
+    Ok(match &room.r.seen {
+        Space::Pieces(_) => floor_under(&room.r, at).unwrap_or(0.0),
+        Space::Run(_) => met_from_inside(&*skin(&room.r, Which::Seen)?, &over, down, 100.0).map_or(0.0, |x| x - 0.1),
+        _ => Walls::of(d, c, &room.r, false)?.free(&over, down, 2.0 * SILL_FT).map_or(2.0 * SILL_FT, |x| x - 0.1),
+    })
 }
 
 pub(super) fn room_in(e: &RoomsEntry, k: &Text) -> Option<Arc<RoomRecord>> {
