@@ -156,8 +156,8 @@ function floorsBeside(d: InteriorDeps, m: Along): number[] {
   return (d.state.view?.rooms ?? []).flatMap((r) => (r.floorFt !== null && r !== row && r.floorFt >= box.min.z && r.floorFt <= box.max.z && round.intersectsBox(boxRound(design, r.parts)) ? [r.floorFt] : []));
 }
 
-/** Whether a room's floor lies in a hull part, by the room and the part; asked once for each state of the design. */
 const UP = new THREE.Vector3(0, 0, 1);
+/** Whether a room's floor lies in a hull part, by the room and the part; asked once for each state of the design. */
 const inside = new WeakMap<api.Design, Map<string, boolean>>();
 function floorIn(d: InteriorDeps, r: RoomListRow, floorZ: number, part: number): boolean {
   const { design } = d.host();

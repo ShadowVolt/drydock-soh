@@ -19,7 +19,11 @@ const core = vi.hoisted(() => ({ roomGrab: vi.fn(), pullMeans: vi.fn(), pullMade
 const view = vi.hoisted(() => ({ hit: null as null | { part: number; point: [number, number, number]; face: number; distance: number; normal: [number, number, number] } }));
 vi.mock('@drydock-soh/core/api', async (own) => ({ ...(await own<typeof import('@drydock-soh/core/api')>()), ...core }));
 vi.mock('../src/renderer/view/landing', async (own) => ({ ...(await own<object>()), surfaceHit: () => view.hit, partHit: () => view.hit }));
-vi.mock('../src/renderer/view/picking', async (own) => ({ ...(await own<object>()), hitsAt: () => (view.hit ? [view.hit.part] : []) }));
+vi.mock('../src/renderer/view/picking', async (own) => ({ ...(await own<object>()), hitsAt: () => (view.hit ? [view.hit.part] : []), labelOf: (_host: unknown, id: number) => `Hull ${id}` }));
+vi.mock('../src/shared/questions', async (own) => {
+  const { questions } = await own<typeof import('../src/shared/questions')>();
+  return { questions: { ...questions, corners: () => new Float64Array(9) } };
+});
 const hulls = vi.hoisted(() => new Set<number>());
 // The ship of the rig has no part table: a part is a hull where the test says so.
 vi.mock('../src/renderer/view/part-rows', async (own) => ({ ...(await own<object>()), rowOf: (_d: unknown, id: number) => ({ id, type: hulls.has(id) ? 4 : 1 }), ownBox: () => ({ min: [-50, -50, -50], max: [50, 50, 50] }) }));
@@ -449,6 +453,8 @@ describe('empty space', () => {
     behindAt([-100, -100]);
     Object.assign(r.pane.scene, { root: null, clipPlanes: () => [], behindPreview: () => false });
     Object.assign(r.d.ctx, { keymap: () => KEYMAP });
+    // The rig's room has no space of its own along the lines here.
+    Object.assign(r.state.view!.rooms[0]!, { parts: [] });
     Object.assign(r.pane, { pull: { number: { at: (i: number) => typed[i] ?? null, show: () => undefined, typed: () => undefined, clear: () => undefined, hide: () => undefined } } });
     return new NewRoomDrag(r.d);
   };

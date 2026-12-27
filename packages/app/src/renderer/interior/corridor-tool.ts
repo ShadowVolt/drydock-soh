@@ -384,8 +384,8 @@ export class CorridorTool implements InteriorTool {
         if (door || !stop) this.land.clear();
       }
     }
-    if (!this.stops.length && !this.next) this.land.clear();
-    else if (this.stops.length) this.land.begun();
+    if (this.stops.length) this.land.begun();
+    else if (!this.next && !this.busy) this.land.clear();
     const all = this.next && !this.next.closes ? [...this.stops, this.next.stop] : this.stops;
     const spec = corridorSpec(all, this.next?.closes ?? false, this.d.ctx.units());
     if (spec && 'why' in spec) this.why = spec.why;

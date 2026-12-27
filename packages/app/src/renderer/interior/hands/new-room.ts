@@ -133,12 +133,12 @@ export class NewRoomDrag implements GripSource {
       const n = start.height.from === 'given' ? null : number.at(2);
       return n === null ? start.on : levelAt(fromDisplay(n, ctx.units()));
     };
-    const lay = (from: Landing): void => {
-      start = from;
+    const lay = (land: Landing): void => {
+      start = land;
       first = null;
-      corners = [from.uv, from.uv];
-      snapper.look({ min: from.at, max: from.at });
-      marks.show(from.height);
+      corners = [land.uv, land.uv];
+      snapper.look({ min: land.at, max: land.at });
+      marks.show(land.height);
     };
     lay(start);
     /** Where the pointer is on the floor: as far from the corner it began with as it went on the screen, for that one may lie a little under the press. */
