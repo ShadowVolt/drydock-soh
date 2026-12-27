@@ -830,6 +830,28 @@ fn deleted_and_the_room_is_as_it_was() {
     }
 }
 
+/// The hull part of a room is gone, and people walk there by the parts that were left: a platform that is moved or deleted then isn't cut out of them anew, and the answer says so.
+#[test]
+fn a_walked_space_of_the_users_stays_and_that_is_said() {
+    let shelf = Deck::new("Shelf", "Cupola", at([18.0, 10.0, -8.3]), rect(10.0, 8.0));
+    let s = shelf.put_in(&Deck::new("Deck", "Cupola", at([0.3, -0.4, 1.7]), rect(16.0, 12.0)).put_in(&box_cupola()));
+    const STAYED: &str = "Where people walk in Cupola is a part of your own, so it stayed as it was: ";
+    let said = |s: &State, edit: &str| -> Vec<String> { says(s, edit).unwrap().1.into_iter().filter(|n| n.starts_with(STAYED)).collect() };
+    const GONE: &str = r#"{"op":"removeRoom","args":["$Shelf"]}"#;
+    // With its hull part the room is made anew each time.
+    for edit in [moves("Deck", [2.0, 1.0, 0.0]), GONE.to_owned()] {
+        assert!(said(&s, &edit).is_empty(), "{edit}");
+    }
+    let left = stepped(&s, r#"{"op":"deletePart","args":[1]}"#);
+    let moved = said(&left, &moves("Deck", [2.0, 1.0, 0.0]));
+    assert!(moved.len() == 1 && moved[0].contains("nobody can be where Deck was, and Deck isn't cut out of it where it is now"), "{moved:?}");
+    let gone = said(&left, GONE);
+    assert!(gone.len() == 1 && gone[0].contains("nobody can be where Shelf was. "), "{gone:?}");
+    for edit in [moves("Cupola", [5.0, 0.0, 0.0]), r#"{"op":"setRoom","args":["$Deck",{"name":"Bridge"}]}"#.to_owned()] {
+        assert!(said(&left, &edit).is_empty(), "{edit}");
+    }
+}
+
 /// A slab that somebody changed by hand fits its room until the platform takes another shape.
 #[test]
 fn a_slab_changed_by_hand_fits_until_the_platform_is_changed() {

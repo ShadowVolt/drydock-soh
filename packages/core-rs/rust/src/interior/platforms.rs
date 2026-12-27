@@ -44,6 +44,7 @@ use super::slabs::{lowered_tops, SHARED_FT};
 use super::solid::{inside as in_loops, loops_of, Build, Flat, Solid};
 use super::split::bodies;
 use super::surfaces::{cut_to_hull, hull_round, plain_surfaces, surfaces_from, HullRound, Surfaces};
+use super::theirs::users_walked_in;
 use super::winding::Winding;
 use super::work::Work;
 use crate::build::hull::boolean::{boolean_faces_unless_thin, BooleanMode, BooleanOptions};
@@ -1216,6 +1217,40 @@ pub fn platform_height(d: &Arc<Design>, c: &Arc<Companion>, room: &Text) -> Resu
     let Some(h) = Host::of(&e, room) else { return Ok(PlatformHeight::default()) };
     let Some(k) = lone_deck(&w, &h, &*w.room(room)?)? else { return Ok(PlatformHeight::default()) };
     Ok(PlatformHeight { ft: k.top.min(k.lid), shown: own_gravity(&h.room, &*w.room(room)?) })
+}
+
+/// What there is to say where platforms were moved, changed or deleted in a room in which people walk by parts of the user's: those are never cut without their yes (make.rs `check_their_walk`), so
+/// they have the platforms where they were. `d` and `c`: the ship after the edit.
+pub(super) fn not_cut_anew(before: &State, d: &Arc<Design>, c: &Arc<Companion>) -> Vec<String> {
+    let (Some(was), Some(now)) = (&before.companion().rooms, &c.rooms) else { return vec![] };
+    let mut out = vec![];
+    if Arc::ptr_eq(was, now) {
+        return out;
+    }
+    // A platform as its room has it: the way from its frame to the room's, with its outline and its height.
+    let place = |e: &RoomsEntry, h: &RoomRecord, k: &Text| -> Option<(Mat4, Space, Vec<Text>)> { e.rooms.get(k).and_then(|r| Some((multiply(&invert_affine(&h.frame).ok()?, &r.frame), walked_space(r)?.clone(), held_edges(r)))) };
+    let same = |a: &(Mat4, Space, Vec<Text>), b: &(Mat4, Space, Vec<Text>)| a.0.iter().zip(&b.0).all(|(x, y)| (x - y).abs() < SAME_FT) && a.1 == b.1 && a.2 == b.2;
+    for (key, h) in now.rooms.iter() {
+        let Some(h0) = was.rooms.get(key) else { continue };
+        let (old, new) = (platforms_in(was, key), platforms_in(now, key));
+        let named = |e: &RoomsEntry, l: Vec<&Text>| -> Vec<String> { l.into_iter().map(|k| e.rooms.get(k).map_or_else(|| k.to_string(), |r| r.name.to_string())).collect() };
+        let stays = |k: &Text| new.contains(k) && matches!((place(was, h0, k), place(now, h, k)), (Some(a), Some(b)) if same(&a, &b));
+        let left = named(was, old.iter().filter(|k| !stays(k)).collect());
+        let came = named(now, new.iter().filter(|k| !stays(k)).collect());
+        if left.is_empty() && came.is_empty() || users_walked_in(d, c, key).unwrap_or_default().is_empty() {
+            continue;
+        }
+        let mut what = vec![];
+        if !left.is_empty() {
+            what.push(format!("nobody can be where {} {}", super::moves::listed(&left), if left.len() == 1 { "was" } else { "were" }));
+        }
+        if !came.is_empty() {
+            let (isnt, it_is) = if came.len() == 1 { ("isn't", "it is") } else { ("aren't", "they are") };
+            what.push(format!("{} {isnt} cut out of it where {it_is} now", super::moves::listed(&came)));
+        }
+        out.push(format!("Where people walk in {} is a part of your own, so it stayed as it was: {}. Undo, or draw the walkable space of {} anew and use Reset Manual Edit on it.", h.name, what.join(", and "), h.name));
+    }
+    out
 }
 
 // ------------------------------------------------------------------ the slab

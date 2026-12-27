@@ -402,7 +402,8 @@ impl Work {
     }
 
     /// What the op's `run` gives.
-    pub fn finish<'a>(self, before: &State) -> Made<'a> {
+    pub fn finish<'a>(mut self, before: &State) -> Made<'a> {
+        self.notes(super::platforms::not_cut_anew(before, &self.design, &self.companion));
         let Work { design, companion, change, own, motions, made_from, rooms_as, .. } = self;
         let there = companion.rooms.clone();
         let is = |k: &Text| there.as_ref().is_some_and(|e| e.rooms.get(k).is_some());
