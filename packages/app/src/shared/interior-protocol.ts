@@ -269,6 +269,8 @@ export interface InteriorAsks {
   // rooms.ts
   rooms: { ask: object; answer: RoomsView };
   room: { ask: { readonly room: api.RoomRef }; answer: RoomView };
+  /** How far from the hull people stop in a room from a hull part (roomSpace); null for any other room. Apart from `room`, as working it out may take a while. */
+  hullSpace: { ask: { readonly room: api.RoomRef }; answer: api.RoomSpaceAs | null };
   /** The painted or hand-made surfaces lost with these surfaces, by name. */
   /** Everything a room holds, its own parts among them; a found one's as they will be once Drydock keeps track of it. */
   contents: { ask: { readonly room: api.RoomRef }; answer: readonly number[] };

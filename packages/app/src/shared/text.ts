@@ -6504,7 +6504,7 @@ const BASE = {
       },
       /** The right click over a thing of a room. */
       menu: {
-        pull: { bay: 'Bay…', hallway: 'Hallway…', ledge: 'Ledge…', wall: 'Move Wall…', slope: 'Slope Floor…', height: 'Height…', floorHeight: 'Floor Height…', stairs: 'Stairs', tiers: 'Make Tiers', balcony: 'Balcony…', opening: 'Resize Opening…', slide: 'Slide Opening…', move: 'Move Room…', longer: 'Length…', climb: 'Raise End…', room: 'Widen into Room…', bendSide: 'Bend Sideways…', bendUp: 'Bend Up or Down…', twist: 'Twist…', closed: 'Close Ring', landing: 'Move Landing…', deeper: 'Deepen Ledge…', slopeCeiling: 'Slope Ceiling…' },
+        pull: { bay: 'Bay…', hallway: 'Hallway…', platform: 'Platform…', ledge: 'Ledge…', wall: 'Move Wall…', slope: 'Slope Floor…', height: 'Height…', floorHeight: 'Floor Height…', stairs: 'Stairs', tiers: 'Make Tiers', balcony: 'Balcony…', opening: 'Resize Opening…', slide: 'Slide Opening…', move: 'Move Room…', longer: 'Length…', climb: 'Raise End…', room: 'Widen into Room…', bendSide: 'Bend Sideways…', bendUp: 'Bend Up or Down…', twist: 'Twist…', closed: 'Close Ring', landing: 'Move Landing…', deeper: 'Deepen Ledge…', slopeCeiling: 'Slope Ceiling…' },
         door: 'Door…', window: 'Window', opening: 'Opening', stand: 'Stand Here', levelOff: 'Turn Off Level View', edit: 'Edit Shape', duplicate: 'Duplicate', linked: 'Duplicate Linked', unlink: 'Unlink', turnOver: 'Turn Upside Down', group: 'Group…', row: 'Row of Rooms…', ring: 'Ring of Rooms…', cutOut: 'Cut Out of Outer Room',
         length: 'Distance', angle: 'Degrees',
       },
@@ -6779,7 +6779,7 @@ const BASE = {
       letGo: 'Unlink Mirror Copy', letGoTip: 'The room on the other side stays as it is, and the two no longer follow each other.',
       viewFromFloor: 'View from its floor',
       scale: 'Scale', scaleTip: 'Scales the room with everything in it.', half: 'Half', double: 'Double', scaleBy: 'Scale by', notAScale: 'Type a number above 0, such as 0.1 for a tenth.',
-      setWhat: { pictures: 'room textures', floor: 'plain floor', walls: 'plain walls', ceiling: 'plain ceiling', atHull: 'hull overlap', crew: 'crew access', crawl: 'crawlspace', sight: 'sight blockers', storage: 'storage', note: 'room note' },
+      setWhat: { pictures: 'room textures', floor: 'plain floor', walls: 'plain walls', ceiling: 'plain ceiling', atHull: 'hull overlap', innerWalls: 'inner walls', inset: 'distance to hull', crew: 'crew access', crawl: 'crawlspace', sight: 'sight blockers', storage: 'storage', note: 'room note' },
       label: { set: (what: string) => `Set ${what}`, hallway: 'Change to hallway', roomAgain: 'Change to room', resize: 'Resize room', place: 'Move room', floorHeight: 'Change floor height', letGo: 'Unlink mirror copy', scale: 'Scale room and contents', keep: 'Track room' },
     },
     newRoom: {
@@ -6919,6 +6919,9 @@ const BASE = {
     shape: {
       title: 'Room from Model or Hull', from: 'Source', parts: 'Selected parts', hull: 'Hull interior', prompt: 'Click a hull part to make it a room. Shift+click: select several parts. Or click inside the hull.',
       /** A hull part's whole inside as a room: the one click, and its card. */
+      pointAt: 'Click a hull part to make it a room. Shift+click: select several parts.',
+      /** `insetAuto` stands in the empty field: the distance then goes by the part's width. */
+      inset: 'Distance to Hull', insetTip: (near: string) => `How far people stay from the hull. Closer than ${near}, they can get out through some walls.`, insetAuto: 'Automatic',
       hasRoom: 'That part has a room already. It is selected.', seeThrough: 'From inside, one sees out through the hull.', stopsAt: (far: string) => `People stop up to ${far} from the hull.`, refit: 'Refit Walkable Space',
       /** Of a model: where people are to be, and what is there while it is worked out. */
       onModel: 'Model surface', onModelTip: 'Drydock finds where people can stand on it, by the down below.', nowhere: 'None', nowhereTip: 'A room only to look into. You can let people in later, on its card.',
