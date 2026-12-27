@@ -2,15 +2,18 @@
 // Firing Point on the card of a fire control station or console (renderer/interior/things/firing-row.ts), and the tool that
 // picks it (firing-tool.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as THREE from 'three';
 import * as api from '@drydock-soh/core/api';
 import { TEXT } from '../src/shared/text';
 import { firingTool } from '../src/renderer/interior/firing-tool';
+import { goBehind } from '../src/renderer/interior/land-aim';
 import { FiringRow, fireControl } from '../src/renderer/interior/things/firing-row';
 import { FakeEl, installFakeDom } from './helpers/fake-dom';
 import { columnsOf, hullBox, saying, settle, under } from './helpers/column-ship';
 
 const HIT = { part: 0, point: [3, 4, 5] as api.Vec3, normal: [0, 0, 1] as api.Vec3, face: 0, distance: 1 };
-vi.mock('../src/renderer/view/landing', async (real) => ({ ...(await real<object>()), surfaceHit: () => HIT }));
+const BEHIND = { ...HIT, point: [3, 4, 9] as api.Vec3, distance: 5 };
+vi.mock('../src/renderer/view/landing', async (real) => ({ ...(await real<object>()), seenAlong: () => [HIT, BEHIND] }));
 
 let dom: ReturnType<typeof installFakeDom>;
 beforeEach(() => {
@@ -32,7 +35,7 @@ async function rig() {
   const gun = idOf(api.PART_TYPES.StationFireControl);
   HIT.part = idOf(api.PART_TYPES.Hull);
   const pick = (id: number): void => void ((x.d.ctx.selection.ids as number[]).splice(0, Infinity, id));
-  Object.assign(x.d.ctx.view, { viewport: { invalidate: () => undefined, ray: () => null }, shown: { snapSkip: () => new Set() } });
+  Object.assign(x.d.ctx.view, { element: new FakeEl('div'), viewport: { invalidate: () => undefined, ray: () => null, cssSize: [800, 600] }, shown: { snapSkip: () => new Set() } });
   const point = (): api.FiringPoint => api.firingPoint(x.host.design, x.host.companion, gun);
   const click = async (): Promise<void> => {
     x.state.openTool('firingPoint', { part: gun });
@@ -65,6 +68,34 @@ describe('Firing Point', () => {
     expect(x.host.undoLabel).toBe(t.label.set);
     await x.host.undo();
     expect(x.point().atStation).toBe(true);
+  });
+
+  it('the part at the pointer lights up with its name before the click, and the key goes on to the one behind', async () => {
+    const x = await rig();
+    x.state.openTool('firingPoint', { part: x.gun });
+    BEHIND.part = x.idOf(api.PART_TYPES.StationHelm);
+    const tool = firingTool(x.d);
+    const lit = (): number => {
+      let n = 0;
+      x.d.overlay.getObjectByName('firing point at the pointer')!.traverse((o) => void (n += o.visible && (o as THREE.Mesh).isMesh ? 1 : 0));
+      return n;
+    };
+    expect(lit()).toBe(0);
+    tool.hover!([10, 10]);
+    expect(lit()).toBe(1);
+    const first = tool.name!([10, 10]);
+    expect(first).toBeTruthy();
+    expect(x.point().atStation).toBe(true);
+    goBehind([10, 10]);
+    tool.hover!([10, 10]);
+    expect(tool.name!([10, 10])).not.toBe(first);
+    tool.click!([10, 10], { ctrl: false, shift: false });
+    await settle();
+    await settle();
+    expect(x.point()).toMatchObject({ at: BEHIND.point, part: BEHIND.part });
+    tool.left!();
+    expect(lit()).toBe(0);
+    tool.dispose();
   });
 
   it('Esc keeps the old point', async () => {

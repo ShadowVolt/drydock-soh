@@ -2,11 +2,12 @@
 // Where rooms are, as their records have them: the frame and the box of those picked, their corners, and their outlines as lines in the ship. Nothing here asks the worker.
 import * as THREE from 'three';
 import type * as api from '@drydock-soh/core/api';
-import { roomRefOf, type RoomId } from '../../../shared/interior-protocol';
+import { platformOf, roomRefOf, type RoomId } from '../../../shared/interior-protocol';
 import { alongSide, between } from '../../../shared/joint-math';
 import { runLength, sectionAt } from '../../../shared/run-length';
 import type { InteriorDeps } from '../deps';
 import { boxLines, column, cross, dot, heightOf, into, isDome, minus, pieceLines, piecesIn, placed, plus, shifted, size, turnedAbout, wallTop } from '../draw';
+import { spaceLines } from '../look/space-lines';
 
 /** Some rooms as one: the active one's frame, and the box round them all in it. */
 export interface RoomsPlace {
@@ -68,12 +69,20 @@ export function cornersOf(d: InteriorDeps, id: RoomId): readonly api.Vec3[] {
   return partsBox(d, id).flat();
 }
 
-/** A room's outline in the ship. */
+/** Of a room that is a model or the hull's own inside: the edges of the space where people can be. What it keeps besides is a lamp or a barrier, which says nothing of where it is. */
+function walkedLines(d: InteriorDeps, r: api.RoomRecord | undefined): readonly (readonly api.Vec3[])[] | null {
+  if (r?.seen.kind !== 'hull' && r?.seen.kind !== 'parts') return null;
+  const lines = spaceLines(d.host().design, r.parts.flatMap((p) => (p.job === 'walked' && p.part !== null ? [p.part] : [])));
+  return lines.length ? lines : null;
+}
+
+/** A room's outline in the ship. Of a platform it is the floor's: over it there are neither walls nor a ceiling. */
 export function outlineOf(d: InteriorDeps, id: RoomId): readonly (readonly api.Vec3[])[] {
   const r = recordOf(d, id);
   if (r?.seen.kind === 'run' && (!r.seen.run.down || r.seen.run.down.kind === 'line')) return runLines(r.frame, r.seen.run);
   const pieces = r ? drawnPieces(r) : [];
-  return r && pieces.length ? pieces.flatMap((p) => pieceLines(r.frame, p)) : partsBox(d, id);
+  if (r && platformOf(r)) return pieces.flatMap((p) => pieceLines(r.frame, p).slice(0, 1));
+  return r && pieces.length ? pieces.flatMap((p) => pieceLines(r.frame, p)) : (walkedLines(d, r) ?? partsBox(d, id));
 }
 
 function partsBox(d: InteriorDeps, id: RoomId): api.Vec3[][] {

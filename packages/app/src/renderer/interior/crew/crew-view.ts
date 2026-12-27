@@ -3,7 +3,7 @@
 // station they are meant for, red where they can't get there. A click on a person shows their way and where it breaks. A click on a door or a lift changes what it is taken for
 // (open, closed, locked; its stop), and the ways are asked for again. That is view state: nothing of it is written to the ship, and leaving Crew lets it go.
 import * as api from '@drydock-soh/core/api';
-import type { CrewAt, CrewNow } from '../../../shared/interior-protocol';
+import type { CrewAt, CrewNow, RoomId } from '../../../shared/interior-protocol';
 import { TEXT } from '../../../shared/text';
 import type { DocumentHost } from '../../document';
 import { VIEW_COLOURS } from '../../theme';
@@ -14,6 +14,7 @@ import type { InteriorDeps, InteriorDrawing, Px } from '../deps';
 import { INK, pxBetween } from '../draw';
 import { Settled } from '../fields';
 import { Follower } from '../follow';
+import { outlineOf, recordOf } from '../hands/rooms-place';
 import { JointMarks, type JointMark } from '../joint-marks';
 import { Figure } from '../operator-figure';
 import { doorName, routeWords } from '../route-panel';
@@ -105,20 +106,26 @@ export class CrewView implements InteriorDrawing {
     this.take({});
   }
 
-  /** A click in the view while Crew is on: true when it took it. */
-  click(px: Px): boolean {
-    if (!this.on) return false;
+  /** Who or what a click at `px` is for while Crew is on: somebody by their berth, a door or a lift by its part. */
+  private at(px: Px): { readonly berth: number } | { readonly door: number } | { readonly lift: number } | null {
+    if (!this.on) return null;
     const v = this.d.ctx.view;
     const near = (this.now?.people ?? []).filter((p) => v.viewport.inFront(p.at)).map((p) => ({ p, far: pxBetween(px, v.viewport.project(p.at)) })).filter((x) => x.far <= REACH_PX).sort((a, b) => a.far - b.far)[0];
-    if (near) {
-      this.show(near.p.berth === this.shownNow ? null : near.p.berth);
-      return true;
-    }
+    if (near) return { berth: near.p.berth };
     const part = partHit(v.scene, v.viewport.ray(px as [number, number]), v.shown.snapSkip())?.part;
     const type = part === undefined ? undefined : rowOf(this.d.host().design, part)?.type;
-    if (part !== undefined && type === P.Door) this.turnDoor(part);
-    else if (part !== undefined && type === P.Lift) this.turnLift(part);
-    else return false;
+    return part !== undefined && type === P.Door ? { door: part } : part !== undefined && type === P.Lift ? { lift: part } : null;
+  }
+  has(px: Px): boolean {
+    return this.at(px) !== null;
+  }
+  /** A click in the view while Crew is on: true when it took it. */
+  click(px: Px): boolean {
+    const at = this.at(px);
+    if (!at) return false;
+    if ('berth' in at) this.show(at.berth === this.shownNow ? null : at.berth);
+    else if ('door' in at) this.turnDoor(at.door);
+    else this.turnLift(at.lift);
     return true;
   }
 
@@ -137,7 +144,7 @@ export class CrewView implements InteriorDrawing {
       if (doorIs || liftAt) this.takenNow = tidy(still(doorIs, P.Door), still(liftAt, P.Lift));
     }
     if (this.on && (what.has('design') || what.has('view'))) this.again.again();
-    if (what.has('game')) this.draw();
+    if (what.has('game') || (this.on && (what.has('view') || what.has('floor')))) this.draw();
   }
   dispose(): void {
     this.offJob();
@@ -155,6 +162,8 @@ export class CrewView implements InteriorDrawing {
     return { ...api.FLIGHT_STATE, ...this.takenNow };
   }
   private turned(): void {
+    // The rooms' outlines come and go at once, whatever is known of the crew.
+    this.draw();
     if (this.on) return this.follower.changed();
     if (!this.now && !Object.keys(this.takenNow).length) return;
     this.now = null;
@@ -206,6 +215,8 @@ export class CrewView implements InteriorDrawing {
     for (const p of people) {
       if (p.to && p.berth !== this.shownNow) marks.push({ line: [p.at, p.to], colour: p.gets ? INK.quiet : INK.wrong, dashed: true });
     }
+    // Glass that lies flat can't be seen, and a click picks the room.
+    if (this.on) marks.push(...(d.state.view?.rooms ?? []).filter((r) => d.state.atFloor(r.id) && !inHull(d, r.id)).flatMap((r) => outlineOf(d, r.id)).map((line): JointMark => ({ line, colour: VIEW_COLOURS.referenceFrame })));
     const p = people.find((x) => x.berth === this.shownNow);
     if (p) marks.push(...wayOf(p));
     marks.push(...this.takenMarks());
@@ -229,6 +240,9 @@ export class CrewView implements InteriorDrawing {
     ];
   }
 }
+
+/** Whether a room is the hull's own inside: the hull shows where it is. */
+const inHull = (d: InteriorDeps, id: RoomId): boolean => recordOf(d, id)?.seen.kind === 'hull';
 
 /** Without what is taken for nothing. */
 function tidy(doorIs: Taken['doorIs'], liftAt: Taken['liftAt']): Taken {

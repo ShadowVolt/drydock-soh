@@ -79,7 +79,7 @@ export async function handsRig(core: { roomGrab: ReturnType<typeof vi.fn>; pullM
     element, viewport, mode: 'object', edit: { on: false }, activeTool: 'select', pointer: null, busy: () => false,
     onDraw: (fn: () => void) => (draws.add(fn), () => void draws.delete(fn)),
     // Nothing is drawn, and nothing is cut away.
-    scene: { root: new THREE.Group(), object: () => null, boxOf: () => null, glass: () => false, behindPreview: () => false, clipPlanes: (): THREE.Plane[] => [] },
+    scene: { root: new THREE.Group(), object: () => null, boxOf: () => null, glass: () => false, gameSide: () => null, behindPreview: () => false, clipPlanes: (): THREE.Plane[] => [] },
     shown: shownParts(() => host), toolPreview: { show: () => undefined },
     things: { mainOf: (id: number) => id, at: (id: number) => ({ ids: [id] }), clicked: () => undefined },
   };

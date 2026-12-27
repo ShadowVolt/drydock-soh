@@ -3,7 +3,7 @@
 // each area. An answer is worked out from the document as it stands, plain data the page can be sent; it never changes the
 // document. What it refuses in core's words, the page shows.
 import * as api from '@drydock-soh/core/api';
-import { questions, type RustDocument } from '@drydock-soh/core-rs';
+import { questions, type DragFigures, type RustDocument } from '@drydock-soh/core-rs';
 import type { InteriorAsk, InteriorAsks, InteriorKind, PreviewFigures, PreviewWant } from '../../shared/interior-protocol';
 import { trialEdits, type Trial } from '../trial-edits';
 import { jointAnswers } from './joints';
@@ -13,7 +13,7 @@ import { lookAnswers } from './look';
 import { peopleAnswers } from './people';
 import { operatorAnswers, operatorNow } from './operator';
 import { placingAnswers } from './placing';
-import { roomAnswers } from './rooms';
+import { floorOutside, roomAnswers } from './rooms';
 import { spaceAnswers } from './space';
 
 /** What an answer is worked out from. */
@@ -39,10 +39,11 @@ export function interiorFound(on: InteriorOn, ask: InteriorAsk): InteriorAsks[In
 /** How dragged rooms sit now. A found one is measured from how it stands once taken over, which the preview's edits begin with. */
 function dragOf(doc: RustDocument, t: Trial, rooms: readonly api.RoomRef[]): PreviewFigures['drag'] {
   const shown = { design: t.design, companion: t.companion };
-  if (rooms.every((r) => keyOf(doc, r) !== null)) return questions.dragFigures(doc.handle, shown as never, rooms);
+  const told = (f: DragFigures): DragFigures => ({ ...f, placed: f.placed.map((p) => floorOutside(p, t.companion.rooms?.rooms[p.room])) });
+  if (rooms.every((r) => keyOf(doc, r) !== null)) return told(questions.dragFigures(doc.handle, shown as never, rooms));
   const list = api.roomList(doc.design, doc.companion);
   const adopt = rooms.flatMap((r) => (keyOf(doc, r) !== null ? [] : list.filter((x) => typeof r === 'number' && x.key === null && x.parts.includes(r)).map((x) => api.adoptRoom(x.parts))));
-  return trialEdits(doc, adopt, (start) => questions.dragFigures({ design: start.design, companion: start.companion } as never, shown as never, rooms.map((r) => keyOf(start, r) ?? r)));
+  return told(trialEdits(doc, adopt, (start) => questions.dragFigures({ design: start.design, companion: start.companion } as never, shown as never, rooms.map((r) => keyOf(start, r) ?? r))));
 }
 
 /** The walked parts that a trial makes or changes, in triangles: nobody sees them, so they have no picture of their own. */

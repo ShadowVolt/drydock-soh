@@ -67,6 +67,8 @@ interface Look {
   readonly portal?: PortalHit | null;
   /** Of a wall: where on it a pull can begin. */
   readonly lined?: WallMarks | null;
+  /** In Crew, where nothing is pulled: the room that a click picks. */
+  readonly room?: RoomId;
 }
 
 export class Hands implements GripSource, InteriorDrawing {
@@ -109,9 +111,9 @@ export class Hands implements GripSource, InteriorDrawing {
     return !this.keys.snaps(this.d.state);
   }
 
-  takes(px: Px, how: Press = {}): boolean {
+  takes(px: Px, _how?: Press): boolean {
     // Where the crew are looked at nothing is pulled; and a wall is not to be dragged out of its room by the view either.
-    if (this.crew) return !how.rest && this.usable && this.picker.under(px).some((u, i) => i === 0 && 'room' in u);
+    if (this.crew) return this.look(px).room !== undefined;
     const l = this.look(px);
     return l.mark !== null || l.under !== null;
   }
@@ -123,6 +125,7 @@ export class Hands implements GripSource, InteriorDrawing {
     this.rests = px;
     const l = px && !this.drag ? this.look(px) : null;
     this.marks.light(l?.mark ?? null);
+    if (l?.room !== undefined) return this.held.pointRoom(l.room);
     if (l?.mark || !l?.under) this.held.point(null);
     else if (l.under.grab) this.held.point(l.under.grab, l.lined ?? null);
     else this.held.pointRoom(l.under.room);
@@ -156,28 +159,34 @@ export class Hands implements GripSource, InteriorDrawing {
 
   /** What a right click at `px` is about: the thing there, or in Crew the room alone. */
   there(px: Px): { readonly room: RoomId; readonly grab: api.Grab | null } | null {
-    const { mark, under: u } = this.look(px);
+    const { mark, under: u, room } = this.look(px);
     if (mark) return { room: roomOfGrab(mark.grab), grab: mark.end === undefined ? mark.grab : this.held.picked };
-    if (u || !this.crew) return u;
-    const first = this.picker.under(px)[0];
-    return first && 'room' in first ? { room: first.room, grab: null } : null;
+    return room === undefined ? u : { room, grab: null };
   }
 
   private get usable(): boolean {
     const { state, ctx } = this.d;
     return state.tool === null && !ctx.view.edit.on && TOOLS.has(ctx.view.activeTool);
   }
+  /** In Crew: whether somebody, a door or a lift is there, whose click it is (crew/crew-view.ts). */
+  crewHas: (px: Px) => boolean = () => false;
   private get crew(): boolean {
     return this.d.ctx.jobs.interior.now === 'crew';
   }
 
   /** What is at `px`, asked once for each place: the view asks for the same one to light it, to name it and to take it. */
   private look(px: Px): Look {
-    if (!this.usable || this.crew) return { mark: null, under: null };
+    if (!this.usable) return { mark: null, under: null };
     const host = this.d.host();
-    const of = [host, host.mark, this.d.ctx.view.viewport.orbit, this.held.picked, this.d.state.space, this.d.state.view, this.d.state.floor, this.free];
+    const of = [host, host.mark, this.d.ctx.view.viewport.orbit, this.held.picked, this.d.state.space, this.d.state.view, this.d.state.floor, this.free, this.crew];
     const s = this.seen;
     if (s && s.px[0] === px[0] && s.px[1] === px[1] && s.of.every((x, i) => x === of[i]) && performance.now() - s.at < KEEP_MS) return s.look;
+    if (this.crew) {
+      const first = this.crewHas(px) ? undefined : this.picker.under(px)[0];
+      const look: Look = { mark: null, under: null, ...(first && 'room' in first ? { room: first.room } : {}) };
+      this.seen = { px, of, at: performance.now(), look };
+      return look;
+    }
     const mark = this.marks.at(px);
     const u = mark ? null : under(this.d, px, this.held.over);
     const g = u?.grab ?? null;

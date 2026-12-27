@@ -3,7 +3,13 @@
 // from the station.
 import type * as api from '@drydock-soh/core/api';
 import type { InteriorDeps } from './deps';
-import { INK, Sketchpad } from './draw';
+import { INK, Sketchpad, type Stroke } from './draw';
+
+/** The line from the middle of a station to where it fires from; none for a station that isn't drawn. */
+export function firingLine(d: InteriorDeps, station: number, at: api.Vec3, color: number): readonly Stroke[] {
+  const box = d.ctx.view.scene.boxOf([station]);
+  return box ? [{ points: [[0, 1, 2].map((k) => (box.min[k]! + box.max[k]!) / 2) as unknown as api.Vec3, at], color, dashed: true }] : [];
+}
 
 export class FiringMarks {
   private readonly pad: Sketchpad;
@@ -14,9 +20,7 @@ export class FiringMarks {
 
   show(station: number | null, at: api.Vec3 | null): void {
     if (station === null || at === null) return this.pad.clear();
-    const box = this.d.ctx.view.scene.boxOf([station]);
-    const from = box && ([0, 1, 2].map((k) => (box.min[k]! + box.max[k]!) / 2) as unknown as api.Vec3);
-    this.pad.lines(from ? [{ points: [from, at], color: INK.shape, dashed: true }] : []);
+    this.pad.lines(firingLine(this.d, station, at, INK.shape));
     this.pad.dots([{ at, color: INK.shape }]);
   }
 
