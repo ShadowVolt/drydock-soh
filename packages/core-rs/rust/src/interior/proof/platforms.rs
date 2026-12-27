@@ -830,6 +830,19 @@ fn deleted_and_the_room_is_as_it_was() {
     }
 }
 
+/// A slab that somebody changed by hand fits its room until the platform takes another shape.
+#[test]
+fn a_slab_changed_by_hand_fits_until_the_platform_is_changed() {
+    let whole = also(&hall(), &deck().edit(r#","whole":true"#));
+    for (what, s) in [("in the open", deck().put_in(&hall())), ("wall to wall", whole)] {
+        let outgrown = |s: &State| problems(s).iter().any(|id| id == "room-outgrown");
+        let changed = also(&s, &format!(r#"{{"op":"transformParts","args":[[{}],{:?}]}}"#, slab_of(&s, "Deck").id, at([0.0, 0.0, 0.2])));
+        assert!(!outgrown(&s) && !outgrown(&changed), "{what}: nothing took another shape");
+        let narrower = also(&changed, r#"{"op":"resizeRoom","args":["$Deck","p1.1",-3]}"#);
+        assert!(outgrown(&narrower), "{what}: the slab stayed as it was");
+    }
+}
+
 #[test]
 fn a_room_that_is_deleted_takes_its_platforms_along() {
     let s = Deck::new("Shelf", "Hall", at([0.3, -0.4, 27.2]), rect(10.0, 8.0)).put_in(&deck().put_in(&hall()));
