@@ -65,6 +65,12 @@ impl Strip {
         Strip { foot, head, at }
     }
 
+    /// A line on a wall that has no foot of its own, and so much of the wall over it.
+    pub fn over(line: Vec<Vec3>, up: &Vec3, high: f64) -> Strip {
+        let head = line.iter().map(|p| add_scaled(p, up, high)).collect();
+        Strip::new(line, head, false)
+    }
+
     /// Half its length.
     pub fn half(&self) -> f64 {
         self.at.last().copied().unwrap_or(0.0)

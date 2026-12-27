@@ -205,7 +205,7 @@ pub struct RoomPaths {
 }
 
 /// Whether paths are laid in a room unasked: crew use it, and it has a floor somewhere.
-fn crew_walk(r: &RoomRecord) -> bool {
+pub(super) fn crew_walk(r: &RoomRecord) -> bool {
     r.crew && r.walked != Walked::Nowhere && (r.gravity.is_empty() || r.gravity.iter().any(|g| g.on))
 }
 

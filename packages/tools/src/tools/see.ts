@@ -69,7 +69,7 @@ const FIELDS = {
   ship_state: { type: 'string', schema: { type: 'string', enum: SHIP_STATES }, description: "the state the ship is in: 'rest' (parked), 'flight' (engine streaks), 'warp', a wormhole of each polarity ('wormhole+', 'wormhole-', 'wormhole0'), 'damaged', or 'shields' (the shield bubble, twice the ship's size: give a camera far enough back to see it whole). Drawn on a dark background, as the glows need one. Faces show it by their surface effects; when left out, the Preview's idling ship" },
   gear_state: { type: 'string', schema: { type: 'string', enum: GEAR_STATES }, description: "landing gear state to draw: 'stored' (the default, honors each part's state from set_door_or_gear_state), 'extended', or 'retracted'" },
   damage: { type: 'number', description: "the share of the hull that is lost, 0 to 1: the damage its faces with the hull effect show, and what the screens say; half when ship_state is 'damaged' and this is left out" },
-  save: { type: 'string', description: "a .png file to write the picture to as well, like 'renders/top.png' (relative to the design's folder, or the project folder with no design file); a file that is there is written over only if this session saved it" },
+  save: { type: 'string', description: "a .png file to write the picture to as well, like 'renders/top.png' in the design's folder; a file that is there is written over only if this session saved it" },
 } as const;
 
 /** The pictures each session wrote: where, and the hash of what it left there. */
@@ -101,7 +101,7 @@ async function savePlace(s: Session, path: string): Promise<{ readonly at: strin
     throw new ToolRefused(`render_view: ${(e as Error).message}`);
   }
   const own = ownPictures.get(s)?.find((p) => s.files.sameFile(p.path, at));
-  if (own?.sha256 !== hashOf(old)) throw new ToolRefused(`render_view: there is a file ${path} already, and it isn't a picture saved in this session; give save another name`);
+  if (own?.sha256 !== hashOf(old)) throw new ToolRefused(`render_view: there is a file ${at} already, and it isn't a picture saved in this session; give save another name`);
   return { at, isNew: false };
 }
 
@@ -110,7 +110,7 @@ async function savePlace(s: Session, path: string): Promise<{ readonly at: strin
 async function savePicture(s: Session, path: string, png: Uint8Array): Promise<string> {
   const { at, isNew } = await savePlace(s, path);
   if (!isNew) await s.files.write(at, png, { whole: true });
-  else if (!(await s.files.writeNew(at, png))) throw new ToolRefused(`render_view: there is a file ${path} already; give save another name`);
+  else if (!(await s.files.writeNew(at, png))) throw new ToolRefused(`render_view: there is a file ${at} already; give save another name`);
   const own = ownPictures.get(s) ?? [];
   ownPictures.set(s, [...own.filter((p) => !s.files.sameFile(p.path, at)), { path: at, sha256: hashOf(png) }]);
   return at;
@@ -285,14 +285,14 @@ const renderView: ToolDef = {
           const png = await readPlanePicture(s, 'render_view', p);
           const [w, h] = pngSize(png);
           if (pixels + w * h > MAX_IMAGE_PIXELS) {
-            left.push(`${p.id} (${p.file}) was left out: with the pictures before it, they would come to more than ${MAX_IMAGE_PIXELS.toLocaleString('en-US')} pixels once decoded, the most one render takes.`);
+            left.push(`${p.id} (${s.fullPath(p.file)}) was left out: with the pictures before it, they would come to more than ${MAX_IMAGE_PIXELS.toLocaleString('en-US')} pixels once decoded, the most one render takes.`);
             continue;
           }
           pixels += w * h;
           const name = `${p.id} (${p.view === null ? 'chosen plane' : `${p.view} side`}, ${Math.round(p.opacity * 100)}% opaque)`;
           drawn.push({ png, origin: p.origin, u: p.u, v: p.v, widthFt: p.widthFt, opacity: p.opacity, name });
         } catch (e) {
-          left.push(`${p.id} (${p.file}) was left out: it can't be read (${(e as Error).message.replace(/^render_view: /, '')}).`);
+          left.push(`${p.id} (${s.fullPath(p.file)}) was left out: it can't be read (${(e as Error).message.replace(/^render_view: /, '')}).`);
         }
       }
       if (drawn.length) opts.references = drawn;
@@ -303,7 +303,7 @@ const renderView: ToolDef = {
     if (opts.look === 'edit') {
       const images = new Map<number, Uint8Array>(), misses = new Map<number, string>();
       for (const { part, path } of questions.sketches(d)) {
-        const got = await readSketch(s.files, path, s.path === null ? null : s.projectRoot === null ? resolve(s.path) : resolve(s.projectRoot, s.path));
+        const got = await readSketch(s.files, path, s.shipPath === null ? null : resolve(s.projectRoot ?? '.', s.shipPath));
         if (got.ok) images.set(part, got.bytes);
         else misses.set(part, sketchMissWhy(got.why));
       }

@@ -421,7 +421,7 @@ pub(super) fn skin_of(w: &Work, r: &RoomRecord) -> Result<Skin, SohError> {
         Space::Run(run) => return super::runs::run_surfaces(run, &all).map(drawn),
         s if !pieces_of(s).is_empty() => return piece_surfaces(pieces_of(s), &all).map(drawn),
         Space::Body(b) => return super::body_room::body_surfaces(r, b, &all).map(drawn),
-        Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } => ids,
+        Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } | Space::Filled { of: ids, .. } => ids,
         Space::Pieces(_) => &[][..],
     };
     let inv = invert_affine(&r.frame)?;
@@ -623,15 +623,30 @@ pub(super) fn on_wall(w: &Work, r: &RoomRecord, o: &Opening) -> Result<Option<On
     if outline.len() < 3 {
         return Ok(None);
     }
-    let outline = sheet.bent(&outline);
+    let outline = apart(&sheet.bent(&outline));
     let z = |p: &Vec2| sheet.at(p).map_or(0.0, |x| x.2);
     let middle = z(&middle2(&outline));
     let low = outline.iter().map(z).fold(middle, f64::min);
     Ok(Some(OnWall { outline, low, middle }))
 }
 
+/// An outline without corners so near the one before that no face can be made between the two: where a wall bends right beside a corner.
+fn apart(l: &[Vec2]) -> Vec<Vec2> {
+    const APART_FT: f64 = 0.01;
+    let mut out: Vec<Vec2> = vec![];
+    for p in l {
+        if out.last().is_none_or(|q| hypot2(p[0] - q[0], p[1] - q[1]) > APART_FT) {
+            out.push(*p);
+        }
+    }
+    while out.len() > 3 && hypot2(out[0][0] - out[out.len() - 1][0], out[0][1] - out[out.len() - 1][1]) <= APART_FT {
+        out.pop();
+    }
+    out
+}
+
 /// An outline without the corners on a straight stretch of it.
-fn straightened(l: &[Vec2]) -> Vec<Vec2> {
+pub(super) fn straightened(l: &[Vec2]) -> Vec<Vec2> {
     const OFF_FT: f64 = 0.003;
     let mut out = l.to_vec();
     let mut i = 0;

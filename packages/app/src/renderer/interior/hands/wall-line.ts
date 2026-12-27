@@ -39,7 +39,7 @@ function openings(d: InteriorDeps): readonly api.Vec3[] {
 /** `g`, a stretch of a wall about the pointer at `px`, with its middle where it catches; `free`: it doesn't. Null for a thing that has no such places. */
 export function linedUp(d: InteriorDeps, g: api.Grab, px: Px, free: boolean): { readonly grab: api.Grab; readonly marks: WallMarks } | null {
   const [foot, head] = g.lines;
-  if (g.held !== 'wall' || g.whole || /^a\d+$/.test(g.of) || foot?.length !== 2 || head?.length !== 2) return null;
+  if (g.held !== 'wall' || g.whole || /^(a\d+|hull)$/.test(g.of) || foot?.length !== 2 || head?.length !== 2) return null;
   const [from, to] = g.stretch;
   const way = minus(foot[1]!, foot[0]!);
   const long = size(way);

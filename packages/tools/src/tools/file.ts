@@ -110,6 +110,10 @@ const timeOf = (copy: CompanionCopy): string => new Date(copy.savedAt).toLocaleS
 /** A path as the tools were given it, from the project folder. */
 const absolute = (s: Session, path: string): string => resolve(s.projectRoot ?? '.', path);
 
+/** The file open_design or save_design means by `path`, in full: a relative one counts from the project folder, whatever ship is open. */
+const designFile = (s: Session, path: string): string =>
+  s.files.full === undefined ? path : s.projectRoot === null ? s.files.full(path) : resolve(s.projectRoot, path);
+
 /**
  * The companion file beside the design at `path`, as Drydock wrote one before companions were kept inside: its text; text null when there is no such
  * file; or `unreadable` with the reason when it is there but couldn't be read (or isn't UTF-8 text), so it is never
@@ -131,7 +135,7 @@ async function companionFile(s: Session, path: string): Promise<{ text: string |
 }
 
 const OPEN_FIELDS = {
-  path: { type: 'string', required: true, description: "the .SoH file: a full path, or relative to the folder the design had when it was opened or made (the project folder for a new one)" },
+  path: { type: 'string', required: true, description: 'the .SoH file: a full path, or from the project folder' },
   discard_changes: DISCARD,
   put_notes_back: {
     type: 'boolean',
@@ -148,8 +152,7 @@ const openDesignTool: ToolDef = {
   async handler(s, input) {
     const { path: given, discard_changes, put_notes_back } = readInput('open_design', OPEN_FIELDS, input);
     guardUnsaved(s, 'open_design', discard_changes);
-    // In full from here on: the design's folder, and so what a relative path means, changes with the open.
-    const path = s.files.locate ? await s.files.locate(given) : given;
+    const path = designFile(s, given);
     const bytes = await s.files.read(path);
     // The api's load refuses a building (and anything that isn't a design) before the session changes.
     const file = splitSoh(bytes);
@@ -333,24 +336,26 @@ function filesOf({ source }: { readonly source: object }): string[] {
   return [file, original].filter((f) => f !== undefined);
 }
 
-/** A line for a layer that isn't in the file it had, or isn't written. */
-function layerSaid(l: LayerStored): string[] {
-  if ('failed' in l) return [`The layer ${l.file} couldn't be written (${l.failed}), so it stays unsaved; save again where its textures folder can be written.`];
+/** A line for a layer that isn't in the file it had, or isn't written; `dir` is the design's folder. */
+function layerSaid(dir: string, l: LayerStored): string[] {
+  const file = join(dir, l.file);
+  if ('failed' in l) return [`The layer ${file} couldn't be written (${l.failed}), so it stays unsaved; save again where its textures folder can be written.`];
   if (l.kept === undefined) return [];
+  const to = join(dir, l.to);
   const why = {
     changed: "isn't as this session last read or wrote it", link: 'is a link', notOurs: '', shared: 'may belong to another picture or design in the folder too',
     refused: `couldn't be replaced (${l.reason ?? 'unknown error'})`,
   }[l.kept];
   // Whatever the reason it isn't known to be: another name than Drydock gives, or other bytes than the design has on record.
-  if (l.kept === 'notOurs') return [`Drydock can't be sure that ${l.file} is its own file for this design, so it was left as it is and the layer was saved as ${l.to}.`];
+  if (l.kept === 'notOurs') return [`Drydock can't be sure that ${file} is its own file for this design, so it was left as it is and the layer was saved as ${to}.`];
   const bring = l.kept === 'changed' ? ' To bring what another program saved there into the layer, use set_layer_image with that file.' : '';
-  return [`${l.file} ${why}, so it was left as it is and the layer was saved as ${l.to}.${bring}`];
+  return [`${file} ${why}, so it was left as it is and the layer was saved as ${to}.${bring}`];
 }
 
 const SAVE_FIELDS = {
   path: {
     type: 'string',
-    description: "where to save: a full path, or relative to the folder the design had when it was opened or made (the project folder for a new one), also after a save elsewhere; left out, the design's file",
+    description: "where to save: a full path, or from the project folder; left out, the design's file",
   },
   copy: { type: 'boolean', description: 'true for a copy at path: the design keeps its own file' },
   replace_changed: {
@@ -401,8 +406,7 @@ const saveDesignTool: ToolDef = {
     const { path, copy, replace_changed, without_notes } = readInput('save_design', SAVE_FIELDS, input);
     const doc = s.requireDoc('save_design');
     if (copy === true && path === undefined) throw new ToolRefused(COPY_NEEDS_PATH);
-    // In full, so it means the same file once the design has moved there.
-    const target = path === undefined ? s.path : (s.files.full?.(path) ?? path);
+    const target = path === undefined ? s.path : designFile(s, path);
     if (target === null) throw new ToolRefused("save_design: this design hasn't been saved yet, so it needs a path to save to");
     // A final copy is written only by finalize_design, which runs every check Finalize does on it first: a plain save
     // could write one over its hull volume, with no offset and no check.
@@ -460,7 +464,7 @@ const saveDesignTool: ToolDef = {
       const told = sheets.uncommitted.filter((u) => !s.toldUncommitted.has(u.texture));
       for (const u of told) s.toldUncommitted.add(u.texture);
       const paint = [
-        ...sheets.notes, ...told.map((u) => `${u.name}'s last committed sheet was saved, as ${u.why}.`), ...stored.layers.flatMap(layerSaid), ...(fonts.missing.length ? [fontsMissingNote(fonts.missing)] : []),
+        ...sheets.notes, ...told.map((u) => `${u.name}'s last committed sheet was saved, as ${u.why}.`), ...stored.layers.flatMap((l) => layerSaid(dirname(target), l)), ...(fonts.missing.length ? [fontsMissingNote(fonts.missing, dirname(target))] : []),
       ];
       // The pictures before the design, whose notes name any stored under a new name (no undo step: the files moved).
       const pics = pictures === null ? { notes: [], renamed: {} } : await copyPictures(s, pictures, dirname(target), state.companion.references.map((p) => p.file));
@@ -488,7 +492,7 @@ const saveDesignTool: ToolDef = {
         try {
           written[f] = await placeTexture(s, 'save_design', dirname(target), f.split('/').pop()!, new Uint8Array(Buffer.from(unsaved[f]!, 'base64')), [...layerNames]);
         } catch (e) {
-          copied.notes.push(`The new source image ${f} couldn't be written (${e instanceof Error ? e.message : String(e)}), so it stays unsaved; save again where its textures folder can be written.`);
+          copied.notes.push(`The new source image ${join(dirname(target), f)} couldn't be written (${e instanceof Error ? e.message : String(e)}), so it stays unsaved; save again where its textures folder can be written.`);
         }
       }
       // Library paths are from the design's folder, so in another one they are others, in every state of the history.
@@ -511,7 +515,7 @@ const saveDesignTool: ToolDef = {
         if (moved || !sameDesign(s, target)) s.madeLayers.clear();
         for (const l of Object.values(layers)) s.ownLayers.add(l.file.toLowerCase());
         for (const f of stored!.created) s.madeLayers.add(f.toLowerCase());
-        s.savedTo(target, saved && still, state.design as never);
+        s.savedTo(target, saved && still);
       };
       // The companion's text names the files as they are now, and goes into the design's own file: one write, whole or not at
       // all. What the core would refuse of the names, it refuses here, with nothing of the design written.
@@ -594,7 +598,7 @@ const saveDesignTool: ToolDef = {
         if (samePlace) {
           s.fileHash = fileHash;
           s.keepOwnFile(ship, fileHash);
-          s.savedTo(target, false, state.design as never);
+          s.savedTo(target, false);
         }
       }
       if (untaken !== null) {
@@ -602,7 +606,9 @@ const saveDesignTool: ToolDef = {
           `save_design: ${nameOf(s)} was saved to ${target} (${file.length} bytes), but the open design couldn't take the new names of its files (${untaken}), so it isn't the open design's file yet. Open ${target} to go on from what was saved.`,
         );
       }
-      const renamed = [...Object.entries(copied.renamed), ...Object.entries(written).filter(([f, file]) => file !== f)];
+      // By their full paths: a copied one from the folder it was in.
+      const inFull = (from: string, all: [string, string][]): [string, string][] => all.map(([a, b]) => [join(from, a), join(dirname(target), b)]);
+      const renamed = [...inFull(folder ?? dirname(target), Object.entries(copied.renamed)), ...inFull(dirname(target), Object.entries(written).filter(([f, file]) => file !== f))];
       const said = [
         ...(text !== null ? ['Its names, rooms and notes are inside the file.'] : []),
         ...(s.carried !== null ? ['The notes a newer Drydock keeps inside the file were left as they are.'] : []),

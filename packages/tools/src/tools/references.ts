@@ -8,7 +8,7 @@
 // sketches) are listed, drawn, erased, hidden, locked and removed here too, as the app's Annotate tool and Sketches group
 // do (prior art: Blender's Annotate tool and Grease Pencil layers).
 import { lstatSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import {
   newReferencePlane, newSketchId, pictureSize, pngSize, referenceFrame, REFERENCE_VIEWS, removeReference, removeSketch, resizeToLimit, scaleReference, setReference, setSketch,
   type ReferencePlane, type ReferenceView, type Sketch, type Vec3,
@@ -27,13 +27,13 @@ const num = (x: number): string => {
 const point = (p: readonly number[]): string => `(${p.map(num).join(', ')})`;
 
 /**
- * One plane in a line, in feet: `ref-1: references/side.png, left side, 60.37 ft wide, centre (0, 0, 3.94) ft, 50% opaque,
+ * One plane in a line, in feet, its file in full: `ref-1: C:/ships/n/references/side.png, left side, 60.37 ft wide, centre (0, 0, 3.94) ft, 50% opaque,
  * locked, shown`. A chosen plane gives its facing too, as its picture's right and up: `chosen plane, right (0.87, 0.5, 0),
  * up (0, 0, 1)`.
  */
-export function planeLine(p: ReferencePlane): string {
+export function planeLine(s: Session, p: ReferencePlane): string {
   const facing = p.view === null ? `chosen plane, right ${point(p.u)}, up ${point(p.v)}` : `${p.view} side`;
-  return `${p.id}: ${p.file}, ${facing}, ${num(p.widthFt)} ft wide, center ${point(p.origin)} ft, ` +
+  return `${p.id}: ${s.fullPath(p.file)}, ${facing}, ${num(p.widthFt)} ft wide, center ${point(p.origin)} ft, ` +
     `${Math.round(p.opacity * 100)}% opaque, ${p.locked ? 'locked' : 'not locked'}, ${p.shown ? 'shown' : 'hidden'}`;
 }
 
@@ -67,7 +67,7 @@ export async function readPlanePicture(s: Session, tool: string, p: ReferencePla
   try {
     return await s.files.read(join(folder, p.file));
   } catch (e) {
-    throw new ToolRefused(`${tool}: ${p.file} can't be read: ${(e as Error).message}`);
+    throw new ToolRefused(`${tool}: ${s.fullPath(p.file)} can't be read: ${(e as Error).message}`);
   }
 }
 
@@ -82,7 +82,7 @@ const listReferences: ToolDef = {
   async handler(s: Session, input): Promise<ToolResult> {
     readInput('list_references', {}, input);
     const planes = planesOf(s, 'list_references');
-    return { text: planes.length ? planes.map(planeLine).join('\n') : 'There are no reference pictures.' };
+    return { text: planes.length ? planes.map((p) => planeLine(s, p)).join('\n') : 'There are no reference pictures.' };
   },
 };
 
@@ -118,10 +118,10 @@ const readReference: ToolDef = {
     try {
       png = resizeToLimit(bytes, size).png;
     } catch (e) {
-      throw new ToolRefused(`read_reference: ${p.file} can't be read: ${(e as Error).message}`);
+      throw new ToolRefused(`read_reference: ${s.fullPath(p.file)} can't be read: ${(e as Error).message}`);
     }
     // A copy that owns its buffer, as every tool result carrying PNG bytes is (PR #24).
-    const line = planeLine(p);
+    const line = planeLine(s, p);
     return { text: line, images: [{ png: new Uint8Array(png), description: line }] };
   },
 };
@@ -167,13 +167,14 @@ interface NewPicture { png: Uint8Array; file: string; store: boolean }
 /** The picture `file` names: a PNG directly in the design's references folder as it is, or any PNG or JPEG the files may read, to be copied there. */
 async function pictureIn(s: Session, file: string): Promise<NewPicture> {
   const folder = folderOf(s, 'add_or_change_reference');
-  const name = file.replace(/\\/g, '/');
+  // One of the design's own is named as list_references gives it, in full, or from the design's folder.
+  const name = isAbsolute(file) && s.files.sameFile(dirname(file), join(folder, 'references')) ? `references/${basename(file)}` : file.replace(/\\/g, '/');
   const isLink = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
   if (isLink(join(folder, 'references'))) throw new ToolRefused("add_or_change_reference: the design's references folder is a link; pictures are kept in a plain folder beside the design");
   const own = /^references\/([^/]+)$/.exec(name)?.[1];
   if (own !== undefined && own !== '.' && own !== '..') {
     const path = join(folder, 'references', own);
-    if (isLink(path)) throw new ToolRefused(`add_or_change_reference: ${file} is a link; give the picture itself`);
+    if (isLink(path)) throw new ToolRefused(`add_or_change_reference: ${path} is a link; give the picture itself`);
     let png: Uint8Array | null = null;
     try {
       png = await s.files.read(path, { maxBytes: MAX_PICTURE_BYTES });
@@ -196,7 +197,7 @@ async function pictureIn(s: Session, file: string): Promise<NewPicture> {
     const { png } = resizeToLimit(bytes, 4096);
     return { png, file: `references/${name.split('/').pop()!.replace(/\.[^.]*$/, '')}.png`, store: true };
   } catch (e) {
-    throw new ToolRefused(`add_or_change_reference: ${file} can't be read: ${(e as Error).message.replace(/^\w+: /, '')}`);
+    throw new ToolRefused(`add_or_change_reference: ${own === undefined ? await s.readPath(file) : join(folder, name)} can't be read: ${(e as Error).message.replace(/^\w+: /, '')}`);
   }
 }
 
@@ -215,7 +216,7 @@ const setReferenceTool: ToolDef = {
       if (f.remove !== true || f.id === undefined || given.length !== 2) throw new ToolRefused('add_or_change_reference: remove is true, with id alone');
       const p = planeById(s, 'add_or_change_reference', f.id);
       const r = await s.companionEdit(removeReference(p.id));
-      return { ...r, text: `Removed ${p.id}; ${p.file} stays in the folder.` };
+      return { ...r, text: `Removed ${p.id}; ${s.fullPath(p.file)} stays in the folder.` };
     }
     if (f.view !== undefined && !(VIEW_CHOICES as readonly string[]).includes(f.view)) throw new ToolRefused(`add_or_change_reference: view is one of ${VIEW_CHOICES.join(', ')}`);
     if ((f.u !== undefined || f.v !== undefined) && f.view !== 'chosen') throw new ToolRefused("add_or_change_reference: u and v go with view: 'chosen'");
@@ -269,7 +270,7 @@ const setReferenceTool: ToolDef = {
     if (pic?.store) plane = { ...plane, file: await storeReference(s, pic) };
     const r = await s.companionEdit(setReference(plane));
     const stored = s.requireDoc('add_or_change_reference').companion.references.find((p) => p.id === plane.id) ?? plane;
-    return { ...r, text: `${f.id === undefined ? 'Added' : 'Changed'} ${planeLine(stored)}.` };
+    return { ...r, text: `${f.id === undefined ? 'Added' : 'Changed'} ${planeLine(s, stored)}.` };
   },
 };
 
@@ -350,6 +351,7 @@ async function storeNamed(s: Session, dir: string, folder: string, name: string,
 
 /** A new plane's picture in the design's references folder: its path from the design's folder. */
 async function storeReference(s: Session, pic: NewPicture): Promise<string> {
+  s.requireOpen('add_or_change_reference');
   try {
     return await storeNamed(s, join(folderOf(s, 'add_or_change_reference'), 'references'), 'references', pic.file.slice('references/'.length), pic.png);
   } catch (e) {
@@ -371,7 +373,7 @@ export async function copyPictures(s: Session, fromDir: string, toDir: string, f
   for (const file of new Set(files)) {
     const name = pictureName(file, folder);
     if (name === null) {
-      notes.push(`${file} wasn't copied beside the new file: it isn't a file directly in the ${folder} folder.`);
+      notes.push(`${join(fromDir, file)} wasn't copied beside the new file: it isn't a file directly in the ${folder} folder.`);
       continue;
     }
     const from = join(fromDir, folder, name);
@@ -381,7 +383,7 @@ export async function copyPictures(s: Session, fromDir: string, toDir: string, f
       const stored = await storeNamed(s, join(toDir, folder), folder, name, bytes);
       if (stored !== file) renamed[file] = stored;
     } catch (e) {
-      notes.push(`${file} wasn't copied beside the new file: ${why(e)}`);
+      notes.push(`${from} wasn't copied beside the new file: ${why(e)}`);
     }
   }
   return { notes, renamed };

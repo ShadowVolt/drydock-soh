@@ -2,24 +2,28 @@
 //! The checks about people and what they ride in (checks.rs, lane 5): where they leave the ship, seats they can't arrive at, floors
 //! nobody meant, launchers, runways and parking. None suggests a berth, or says anything of one that stands on a station.
 
+use super::checks::or_say;
 use super::aboard::overboard;
 use super::bays::{launchers_for_door, PARKS_OVER_FT};
 use super::edges::has_hull;
 use super::extent::walked_space;
+use super::floors::G_ZERO;
 use super::inside::{cut_from, CUT_OFF_FT};
-use super::paths::{places, walked_ids};
+use super::paths::{crew_walk, places, walked_ids};
+use super::platforms::{out_of_room, platform_of};
 use super::walker::room_of_place;
+use super::work::Work;
 use crate::build::hull::kernel::closest_on_tri;
-use crate::build::rooms::list_mesh;
+use crate::build::rooms::{list_mesh, num_setting};
 use crate::checks::diagnostics_pathing::up_of;
 use crate::checks::geometry_checks::screen_center;
 use crate::checks::problem::{designer, Problem, Severity};
 use crate::checks::report::launch_line;
-use crate::companion::{Companion, GearIs, RoomRecord, Space, Walked};
+use crate::companion::{Companion, GearIs, OwnedJob, RoomRecord, Space, Walked};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::*;
-use crate::format::parts::PartId;
+use crate::format::parts::{Part, PartId};
 use crate::format::units::FEET_PER_METER;
 use crate::geometry::obstruction::{is_inside_hull, live_of, obstruction_model};
 use crate::geometry::paths::{closest_path_node, path_graph};
@@ -27,8 +31,10 @@ use crate::geometry::rasterise::{mesh_tris, tri_normal, Tri};
 use crate::geometry::state::flight_state;
 use crate::geometry::voids::{is_inside_void, void_containing, VoidKind};
 use crate::mesh::Mesh;
+use crate::model::edit::State;
 use crate::model::mat4::{apply_point, invert_affine};
 use crate::vec3::{add_scaled, cross, distance, dot, scale, sub, Vec3};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// A floor this far over the room's own, and smaller than this, wasn't meant.
@@ -45,7 +51,8 @@ pub fn people_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Proble
     let mut out = vec![];
     // Without a hull there is no ship to leave yet.
     for (key, r) in c.rooms.iter().filter(|_| has_hull(d)).flat_map(|e| e.rooms.iter()) {
-        let off = overboard(d, c, key)?;
+        let mut off = vec![];
+        or_say(Some(r), &mut out, |_| { off = overboard(d, c, key)?; Ok(()) })?;
         if off.is_empty() {
             continue;
         }
@@ -60,9 +67,13 @@ pub fn people_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Proble
         let detail = format!("In {} people leave the ship at {} of the places tried{when}. In flight they are left behind.", r.name, off.len());
         out.push(found("walked-off-ship", severity, "People here leave the ship", detail, "Add Outer Barrier puts a barrier round the room.", &walked_ids(r), off.iter().map(|o| o.at).collect()));
     }
-    for (_, r) in c.rooms.iter().flat_map(|e| e.rooms.iter()).filter(|(_, r)| r.walked != Walked::Nowhere && r.inside.is_empty()) {
+    for (key, r) in c.rooms.iter().flat_map(|e| e.rooms.iter()).filter(|(_, r)| r.walked != Walked::Nowhere && r.inside.is_empty()) {
         let theirs = if let Some(Space::Parts(ids)) = walked_space(r) { &ids[..] } else { &[] };
         if walked_ids(r).iter().chain(theirs).any(|id| d.parts.held(*id).is_some_and(|p| p.ty == ROOM_VOID)) {
+            continue;
+        }
+        // A platform outside its room has no parts, and is told as that (checks_places.rs).
+        if platform_of(r).is_some() && !out_of_room(&Work::reading(&State::new(d.clone(), c.clone()))?, key)?.is_empty() {
             continue;
         }
         let parts: Vec<PartId> = super::contents::own_parts(r).into_iter().filter(|id| d.parts.held(*id).is_some()).collect();
@@ -72,11 +83,56 @@ pub fn people_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Proble
     seat_arrival(d, &mut out)?;
     for (key, r) in c.rooms.iter().flat_map(|e| e.rooms.iter()) {
         // As people walk it: a flight within the room was drawn too.
-        let cut = if r.inside.is_empty() { vec![] } else { cut_from(d, c, key)? };
-        floors_not_meant(d, &super::shape::walked_record(c, key, r)?, &cut, &mut out)?;
+        or_say(Some(r), &mut out, |out| {
+            let cut = if r.inside.is_empty() { vec![] } else { cut_from(d, c, key)? };
+            floors_not_meant(d, &super::shape::walked_record(c, key, r)?, &cut, out)
+        })?;
     }
     vehicles(d, &mut out)?;
     Ok(out)
+}
+
+/// Which findings about crew paths are nothing to tell of yet, by the record, for each of `found`.
+/// - Crew don't walk where nothing pulls them down, nor in a room they don't use, and Drydock lays no paths there (paths.rs `crew_walk`).
+/// - A hallway, a door and stairs bring a path of their own. While the ship has no others none are laid yet, and what those few don't reach matters only where one of the crew has a place. That
+///   a place can't be reached is told of itself.
+pub(super) fn crew_answered(d: &Arc<Design>, c: &Companion, found: &[Problem]) -> Result<Vec<bool>, SohError> {
+    const OF_ROOMS: [&str; 2] = ["room-uncovered", "room-node-dead-end"];
+    const OF_ALL: [&str; 2] = ["network-split", "room-no-crossing"];
+    let asked = |p: &Problem| OF_ROOMS.iter().chain(&OF_ALL).any(|id| p.id == *id);
+    let Some(e) = c.rooms.as_ref().filter(|_| found.iter().any(asked)) else { return Ok(vec![false; found.len()]) };
+    let of = |walks: bool| -> HashSet<PartId> { e.rooms.values().filter(|r| crew_walk(r) == walks).flat_map(|r| walked_ids(r)).collect() };
+    let (walked, unwalked) = (of(true), of(false));
+    let joints: HashSet<PartId> = e.links.values().flat_map(|l| l.part.into_iter().chain(l.parts.iter().filter(|p| !p.users).filter_map(|p| p.part))).collect();
+    let unlaid = live_of(d, &[PATH_WALK, PATH_LADDER]).iter().all(|p| joints.contains(&p.id));
+    let mut theirs: HashSet<PartId> = HashSet::new();
+    if unlaid {
+        for (_, at) in places(d)? {
+            theirs.extend(room_of_place(d, &at, flight_state())?);
+        }
+    }
+    // A platform goes by the name of its room, so what is told of the two together may be about places in the room alone.
+    let floating = |p: &Problem| -> Result<bool, SohError> {
+        let Some(l) = p.points.as_ref().filter(|l| !l.is_empty()) else { return Ok(false) };
+        for at in l {
+            if !void_containing(d, at, flight_state(), Some(&[VoidKind::Room]), None)?.is_some_and(|v| unwalked.contains(&v.id)) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    let answered = |p: &Problem| -> Result<bool, SohError> {
+        if !asked(p) || OF_ALL.iter().any(|id| p.id == *id) {
+            return Ok(asked(p) && unlaid);
+        }
+        // A doorway and a flight of stairs have a space of their own that goes by a room's name.
+        let voids: Vec<&PartId> = p.parts.iter().filter(|id| d.parts.held(**id).is_some_and(|x| x.ty == ROOM_VOID) && !joints.contains(id)).collect();
+        if unlaid && !voids.is_empty() && voids.iter().all(|id| (walked.contains(id) || unwalked.contains(id)) && !theirs.contains(id)) {
+            return Ok(true);
+        }
+        Ok(!voids.is_empty() && voids.iter().all(|id| unwalked.contains(id)) || floating(p)?)
+    };
+    found.iter().map(answered).collect()
 }
 
 /// A place whose walked part isn't the one its last path joint is in. Crew count as arrived only in the room of the place
@@ -112,7 +168,10 @@ fn floors_not_meant(d: &Arc<Design>, r: &Arc<RoomRecord>, cut: &[Arc<Mesh>], out
     let tops: Vec<(Vec3, Tri)> = cut.iter().flat_map(|m| mesh_tris(m)).map(|t| (tri_normal(&t), t)).collect();
     // A cut's side runs along the inner room's, and faces it.
     let on_cut = |p: &Vec3, n: &Vec3| tops.iter().any(|(o, t)| dot(o, n) < -0.95 && distance(&closest_on_tri(p, t), p) < CUT_OFF_FT);
-    for p in walked_ids(r).into_iter().filter_map(|id| d.parts.held(id)) {
+    // Where nothing pulls people down there is no floor to climb onto. And in a room from a hull part the floors are the hull's own, which a round one has at many heights.
+    let of_hull = matches!(walked_space(r), Some(Space::Filled { .. })) && !r.parts.iter().any(|p| p.job == OwnedJob::Walked && p.users);
+    let weighs = |p: &&Arc<Part>| !of_hull && num_setting(p, "gravity") != Some(G_ZERO);
+    for p in walked_ids(r).into_iter().filter_map(|id| d.parts.held(id)).filter(weighs) {
         let (Some(m), up) = (list_mesh(p), up_of(p)?) else { continue };
         // The flat floors by height: faces of the shell that look down.
         let mut floors: Vec<(f64, f64, Vec3)> = vec![];

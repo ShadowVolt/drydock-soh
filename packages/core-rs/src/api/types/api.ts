@@ -998,6 +998,10 @@ export declare const EDITS: {
         readonly params: readonly [Param, Param];
         readonly make: (part: unknown, pads: unknown) => Command;
     };
+    readonly setFiringPoint: {
+        readonly params: readonly [Param, Param];
+        readonly make: (station: unknown, to: unknown) => Command;
+    };
     readonly setPartModule: {
         readonly params: readonly [Param, Param];
         readonly make: (id: unknown, cid: unknown) => Command;
@@ -2577,10 +2581,6 @@ export type OffsetFound = DeepReadonly<CoreOffsetFound>;
 /** What the offset search found and counted (see searchOffset). */
 export type OffsetSearch = DeepReadonly<CoreOffsetSearch>;
 
-/**
- * A volume suggestion: a closed Hull box hidden inside the hull (`core@-3,2,1..4,6,3`) or stacked inside a Hull part
- * (`stacked-14@0,-2,1..5,2,3`). Its id names the grid corners it spans, so after an edit it means the same box or none.
- */
 /** A step of the finalize pass as it starts (see finalizeCopy). */
 export type FinalizeStep = DeepReadonly<CoreFinalizeStep>;
 

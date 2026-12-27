@@ -550,6 +550,10 @@ fn run_once(edit: &Edit, before: &State, cx: &mut Cx) -> Result<(Done, Vec<MadeF
     }
     // Faces that no longer lie flat, or hang together, come apart.
     design = faces_kept(&before.design, &design)?;
+    // A picked firing point stays when its station moves, and goes with the part it was picked on (build/firing_point.rs).
+    if !wrapper && !every_part {
+        crate::build::firing_point::follow_moves(before, &mut design, &mut told, &made.motions)?;
+    }
     let marks = CarriedMarks { step, motions: if every_part { &[] } else { &motions }, carried: &carried, followed: followed.as_ref(), made_from: &made.made_from, from };
     let was = pins_of(&before.companion);
     let (mut gone, mut carried_pins) = marks.pins(from)?;

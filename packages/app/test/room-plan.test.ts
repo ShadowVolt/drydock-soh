@@ -3,9 +3,10 @@
 // pieces, a corridor, a room that was only found, and twins. And Make It Glow, whose edits the worker makes.
 import { expect, it } from 'vitest';
 import * as api from '@drydock-soh/core/api';
-import type { RoomListRow } from '../src/shared/interior-protocol';
+import { sizeEdits } from '../src/renderer/interior/column/room-size';
+import type { RoomListRow, RoomView } from '../src/shared/interior-protocol';
 import { boundary } from '../src/worker/interior/room-plan';
-import { roomRows, roomsView } from '../src/worker/interior/rooms';
+import { checksWords, roomRows, roomsView, roomView } from '../src/worker/interior/rooms';
 
 const at = (x: number, y: number, z: number, deg = 0): api.Mat4 => {
   const [c, s] = [Math.round(Math.cos((deg * Math.PI) / 180) * 1e9) / 1e9, Math.round(Math.sin((deg * Math.PI) / 180) * 1e9) / 1e9];
@@ -105,4 +106,26 @@ it('Make It Glow is one step for all rooms named', () => {
   expect(one!.mend.map((m) => [m.by, m.edits.length])).toEqual([['setRoom', 2]]);
   for (const e of one!.mend[0]!.edits) s.doc.apply(api.commandOf(e));
   expect(dark()).toEqual([]);
+});
+
+it('the middle after a typed size, turned and not, is the middle of the floor that is there', () => {
+  for (const deg of [0, 90]) {
+    const s = ship(api.makeRoom({ starter: 'box', size: [20, 20, 9], frame: at(10, 5, 1, deg) }, { name: 'Cabin' }));
+    const view = (): RoomView => roomView(s.on(), 'room-1');
+    expect(view().middle).toEqual([10, 5, 1].map((x) => expect.closeTo(x, 6)));
+    for (const e of sizeEdits(view(), [40, 60, 9])) s.doc.apply(api.commandOf(e));
+    const { outlines, floorZ } = s.row('Cabin').plan!;
+    const half = (k: 0 | 1): number => (Math.min(...outlines[0]!.map((p) => p[k]!)) + Math.max(...outlines[0]!.map((p) => p[k]!))) / 2;
+    const { middle, frame } = view();
+    expect(middle).toEqual([half(0), half(1), floorZ].map((x) => expect.closeTo(x, 6)));
+    // One side moved, so the point the drawing began at is not the middle any more.
+    expect(Math.hypot(middle[0] - frame[3]!, middle[1] - frame[7]!)).toBeGreaterThan(1);
+  }
+});
+
+it("a check's problem carries its room and the way out of it", () => {
+  const s = ship(api.makeRoom({ starter: 'box', size: [10, 20, 9], frame: at(5, 7, 1) }, { name: 'Cabin' }));
+  const problem = { id: 'walked-stacked', severity: 'warning', title: 'Two shells stand on one another', detail: '', fix: '', parts: s.row('Cabin').parts, repair: 'refitWalked' } as unknown as api.Problem;
+  const [said] = checksWords(s.on(), [problem]);
+  expect(said!.about).toMatchObject({ rooms: ['room-1'], link: null, mend: [{ by: 'refitWalked' }] });
 });

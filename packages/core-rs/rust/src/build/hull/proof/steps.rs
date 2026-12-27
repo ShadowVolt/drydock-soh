@@ -18,7 +18,7 @@ use crate::companion::text::{read, write};
 use crate::checks::blueprint_v2::Compressor;
 use crate::checks::index::{check_design, CheckOptions};
 use crate::companion::{Axis, Companion, LinkGroup, LinkMember, Text};
-use crate::build::fresh_look::on_hull_material;
+use crate::build::fresh_look::{plain_attr, HULL_SLOT};
 use crate::format::build::box_faces;
 use crate::format::geometry::decode_face_attr;
 use crate::format::part_types::HULL;
@@ -397,7 +397,8 @@ fn a_seam_from_before_is_nobodys_hand() {
     let (s, id) = ship(&twisted());
     // On a picture whose place breaks at every triangle, a seam keeps its points on the diagonals, as all seams did once.
     let m = mesh(&s, id);
-    let mut c = Columns::of(&on_hull_material(s.design(), &m));
+    let (mut c, hull) = (Columns::of(&m), plain_attr(HULL_SLOT));
+    c.set_attrs((0..m.faces()).map(|f| (f, &hull[..])));
     c.uv = m.uv.set((0..m.corners_len() as u32).map(|k| (k, [f64::from(k / 3), f64::from(k % 3)])));
     let broken = replace_geometry(s.design(), id, &c.finish(Some(&m)), &ReplaceGeometryOpts::default()).unwrap().0;
     let cut = done(&State::new(broken, s.companion().clone()), id, WALL).state;

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { addRoom, commandOf, commandOfCompanionEdit, EMPTY_COMPANION, loadDesign, setPartName, newReferencePlane, PART_TYPES, newDesign, saveDesign, setDesignProperties, withCursor, writeCompanion } from '@drydock-soh/core/api';
 // Test setup only: the curated api refuses to make a building (that is what is under test), so the building file is
 // written by the core below it.
@@ -13,6 +13,7 @@ import { rootedFiles } from '../src/files';
 import { fileTools } from '../src/tools/file';
 import type { ToolDef } from '../src/tool';
 import { textInside } from './helpers/inside';
+import { rooted } from './helpers/rooted';
 
 /** When set, link fails with this code, as a drive with no hard links does. */
 const noLink = vi.hoisted(() => ({ code: null as string | null }));
@@ -44,7 +45,8 @@ const tool = (name: string): ToolDef => {
 };
 const call = (s: Session, name: string, input: unknown = {}) => tool(name).handler(s, input);
 const session = (): Session => {
-  const s: Session = new Session(rootedFiles(root, { beside: () => (s.madeAt === null ? null : dirname(s.madeAt)) }));
+  const s: Session = new Session(rootedFiles(root, { beside: () => s.designFolder() }));
+  s.projectRoot = root;
   return s;
 };
 
@@ -96,7 +98,7 @@ describe('the file tools', () => {
     expect(existsSync(join(base, 'Saved.SoH'))).toBe(false);
   });
 
-  it('save_design after save_design with sub/x.SoH writes the same file, and a new design\'s paths stay from the project folder', async () => {
+  it("save_design counts a relative path from the project folder: a new design's, saved twice, and one beside the file it has", async () => {
     const s = session();
     await call(s, 'new_design', {});
     const file = join(root, 'sub', 'x.SoH');
@@ -108,17 +110,25 @@ describe('the file tools', () => {
     expect(existsSync(join(root, 'sub', 'sub'))).toBe(false);
   });
 
-  it("a relative path counts from the opened design's folder, also after a save elsewhere", async () => {
-    mkdirSync(join(root, 'run'));
-    spacecraft(join('run', 'Tender.SoH'));
+  it('the same relative path opens and saves the same file, whatever ship is open', async () => {
+    mkdirSync(join(root, 'ships', 'n'), { recursive: true });
+    spacecraft(join('ships', 'n', 'N.SoH'));
     const s = session();
-    await call(s, 'open_design', { path: join('run', 'Tender.SoH') });
-    const moved = join(root, 'run', 'next', 'Moved.SoH');
-    await call(s, 'save_design', { path: 'next/Moved.SoH' });
-    expect(s.path).toBe(moved);
-    await call(s, 'save_design', { path: 'next/Moved.SoH' });
-    expect(s.path).toBe(moved);
-    expect(existsSync(join(root, 'run', 'next', 'next'))).toBe(false);
+    await call(s, 'open_design', { path: 'ships/n/N.SoH' });
+    const m = join(root, 'ships', 'm', 'M.SoH');
+    for (let n = 0; n < 2; n++) {
+      expect((await call(s, 'save_design', { path: 'ships/m/M.SoH' })).text).toContain(m);
+      expect(s.path).toBe(m);
+    }
+    await call(s, 'open_design', { path: 'ships/n/N.SoH' });
+    expect(s.path).toBe(join(root, 'ships', 'n', 'N.SoH'));
+    await call(s, 'open_design', { path: 'ships/m/M.SoH' });
+    expect(s.path).toBe(m);
+    // A name alone is a file of the project folder, not one beside the ship.
+    expect(await refusal(call(s, 'open_design', { path: 'M.SoH' }))).toContain(join(root, 'M.SoH'));
+    await call(s, 'save_design', { path: 'Top.SoH', copy: true });
+    expect(existsSync(join(root, 'Top.SoH'))).toBe(true);
+    expect(existsSync(join(root, 'ships', 'n', 'ships')) || existsSync(join(root, 'ships', 'm', 'ships'))).toBe(false);
   });
 
   it('open, edit, undo, save: the bytes are saveDesign of the reopened design, and the file as it was', async () => {
@@ -232,7 +242,7 @@ describe('the file tools', () => {
     expect(s.unsaved).toBe(false);
   });
 
-  it("Claude's save keeps the 3D cursor the companion file held, and a cursor move counts as unsaved (E2 preflight F1)", async () => {
+  it("Claude's save keeps the 3D cursor the companion file held, and a cursor move doesn't count as unsaved, as in the tab", async () => {
     spacecraft('Ship.SoH');
     writeFileSync(join(root, 'Ship.drydock.json'), writeCompanion(withCursor(EMPTY_COMPANION, [3, -2, 1.5])));
     const s = session();
@@ -244,9 +254,9 @@ describe('the file tools', () => {
     const read = (): unknown => JSON.parse(textInside(join(root, 'Ship.SoH'))!).cursor;
     expect(read()).toEqual([3, -2, 1.5]);
     expect(s.unsaved).toBe(false);
-    // A cursor moved by hand in the app's worker: the next save writes it, and until then the design is unsaved.
+    // A cursor moved by hand in the app's worker: the next save writes it.
     s.doc!.setCursor([1, 2, 3]);
-    expect(s.unsaved).toBe(true);
+    expect(s.unsaved).toBe(false);
     await call(s, 'save_design', {});
     expect(read()).toEqual([1, 2, 3]);
     expect(s.unsaved).toBe(false);
@@ -297,8 +307,7 @@ describe('save_design to another folder copies the pictures (1b-2b Task 16)', ()
     writeFileSync(join(root, 'a', 'Ship.drydock.json'), writeCompanion({ ...EMPTY_COMPANION, references: [side, top] }));
     const s = session();
     await call(s, 'open_design', { path: 'a/Ship.SoH' });
-    // From the design's own folder, a.
-    const r = await call(s, 'save_design', { path: 'b/Ship.SoH' });
+    const r = await call(s, 'save_design', { path: 'a/b/Ship.SoH' });
     expect(r.text).toContain(join(root, 'a', 'b', 'Ship.SoH'));
     expect(readFileSync(join(root, 'a', 'b', 'references', 'side 2.png'))).toEqual(Buffer.from(A));
     expect(readFileSync(join(root, 'a', 'b', 'references', 'side.png'))).toEqual(Buffer.from(B));
@@ -306,7 +315,7 @@ describe('save_design to another folder copies the pictures (1b-2b Task 16)', ()
     const written = JSON.parse(textInside(join(root, 'a', 'b', 'Ship.SoH'))!) as { references: { file: string }[] };
     expect(written.references.map((p) => p.file)).toEqual(['references/side 2.png', 'references/top.png']);
     expect(s.doc!.companion.references.map((p) => p.file)).toEqual(['references/side 2.png', 'references/top.png']);
-    expect(r.text).toMatch(/references\/side 2\.png/);
+    expect(rooted(r.text, root)).toMatch(/<root>\/a\/references\/side\.png is now <root>\/a\/b\/references\/side 2\.png/);
     expect(s.unsaved).toBe(false);
     // Saving again where it is now copies nothing more.
     await call(s, 'save_design', {});
@@ -340,7 +349,7 @@ describe('save_design to another folder copies the pictures (1b-2b Task 16)', ()
     await call(s, 'open_design', { path: 'a/Ship.SoH' });
     noLink.code = 'EISDIR';
     try {
-      await call(s, 'save_design', { path: '../b/Ship.SoH' });
+      await call(s, 'save_design', { path: 'b/Ship.SoH' });
     } finally {
       noLink.code = null;
     }
@@ -356,9 +365,9 @@ describe('save_design to another folder copies the pictures (1b-2b Task 16)', ()
     const s = session();
     await call(s, 'open_design', { path: 'a/Ship.SoH' });
     const r = await call(s, 'save_design', { path: 'c/Ship.SoH' });
-    expect(existsSync(join(root, 'a', 'c', 'Ship.SoH'))).toBe(true);
-    expect(r.text).toContain(join(root, 'a', 'c', 'Ship.SoH'));
-    expect(r.text).toContain(`references/side.png wasn't copied beside the new file: there is no file ${join('a', 'references', 'side.png')}`);
+    expect(existsSync(join(root, 'c', 'Ship.SoH'))).toBe(true);
+    expect(r.text).toContain(join(root, 'c', 'Ship.SoH'));
+    expect(r.text).toContain(`${join(root, 'a', 'references', 'side.png')} wasn't copied beside the new file: there is no file ${join(root, 'a', 'references', 'side.png')}`);
   });
 });
 

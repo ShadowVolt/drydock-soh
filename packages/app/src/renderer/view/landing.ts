@@ -51,24 +51,35 @@ export type PartHit = { part: number; point: api.Vec3; face: number; distance: n
  * nearest one of glass is what it met.
  */
 export function partHit(scene: ShipScene, ray: THREE.Ray, skip: ReadonlySet<number>, through?: (part: number, face: number) => boolean, cast: Cast = castOnce(scene, ray)): PartHit | null {
-  const planes = scene.clipPlanes();
   let glass: PartHit | null = null;
+  for (const { hit, clear } of facesMet(scene, ray, skip, through, cast)) {
+    if (!clear) return hit;
+    glass ??= hit;
+  }
+  return glass;
+}
+
+/** All that one sees along `ray`, glass as well as what stands behind it: the nearest place of each part, nearest first. */
+export function seenAlong(scene: ShipScene, ray: THREE.Ray, skip: ReadonlySet<number>): readonly PartHit[] {
+  const out: PartHit[] = [];
+  for (const { hit } of facesMet(scene, ray, skip)) if (!out.some((h) => h.part === hit.part)) out.push(hit);
+  return out;
+}
+
+/** The faces that partHit goes by, nearest first, and whether each is glass now. */
+function* facesMet(scene: ShipScene, ray: THREE.Ray, skip: ReadonlySet<number>, through?: (part: number, face: number) => boolean, cast: Cast = castOnce(scene, ray)): Generator<{ readonly hit: PartHit; readonly clear: boolean }> {
+  const planes = scene.clipPlanes();
   for (const h of cast()) {
     const id = h.object.userData.partId;
     if (typeof id !== 'number' || skip.has(id) || scene.gameSide(id) !== null || !(drawnInView(h.object) || scene.behindPreview(id)) || scene.seesThrough(id, h.face?.materialIndex)) continue;
     if (planes.some((p) => p.distanceToPoint(h.point) < 0)) continue;
     const face = h.faceIndex == null ? -1 : (scene.drawnMaps(id)?.drawnToFace[h.faceIndex] ?? -1);
     if (through?.(id, face)) continue;
-    const clear = scene.only && scene.glass(id, face);
-    if (clear && glass) continue;
     const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : new THREE.Vector3();
     // A face hit from behind (drawn both sides) gives its normal turned toward the ray: the side seen.
     if (n.dot(ray.direction) > 0) n.negate();
-    const hit: PartHit = { part: id, point: [h.point.x, h.point.y, h.point.z], face, distance: h.distance, normal: [n.x, n.y, n.z] };
-    if (!clear) return hit;
-    glass = hit;
+    yield { hit: { part: id, point: [h.point.x, h.point.y, h.point.z], face, distance: h.distance, normal: [n.x, n.y, n.z] }, clear: scene.only && scene.glass(id, face) };
   }
-  return glass;
 }
 
 /** How much of a surface's normal is up for it to be a floor, and how far off a wall the floor under it is looked for, in feet. */

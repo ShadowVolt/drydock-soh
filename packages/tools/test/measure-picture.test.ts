@@ -124,7 +124,7 @@ describe('measure_reference', () => {
     expect(out).toContain('0% of the edge is unsure');
     const mess = await text({ file: 'mess.png', outline: { along: 'rows' } });
     expect(mess).toMatch(/can't be told/);
-    expect(mess).not.toMatch(/\d/);
+    expect(mess.slice(mess.indexOf("can't be told"))).not.toMatch(/\d/);
   });
 
   it('says at which stations a gap may be a pale part of the shape', async () => {

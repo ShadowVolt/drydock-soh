@@ -10,7 +10,7 @@ import type { StatusFn } from '../status-message';
 import { commitEditsOrReport } from '../workspaces';
 import type { Settings } from '../../shared/ipc';
 import type { DocumentHost } from '../document';
-import { appSettings } from './app-settings';
+import { appSettings, hallwayEnds, settingsSoFar } from './app-settings';
 import type { InteriorDeps } from './deps';
 import { pathsAfter } from './keep-paths';
 
@@ -20,6 +20,15 @@ export interface RoomsDeps {
   readonly state: Pick<InteriorDeps['state'], 'row'>;
   host(): DocumentHost;
 }
+
+/** Whether where people can be in a room is all of a hull part's inside, worked out from the part (From Model). */
+export function isFilled(walked: api.RoomRecord['walked']): walked is api.Space & { readonly kind: 'filled' } {
+  return typeof walked === 'object' && walked?.kind === 'filled';
+}
+/** Nearer to the hull than this people can get out through some walls: the game stops a step by a coarse picture of the hull (auscsilhouette.cpp:114-148). The core's own distance is the same (interior/costs.rs HULL_INSET_FT). */
+export const NEAR_HULL_FT = 2.35;
+/** Whether a room is where its hull part is, and can't be moved, turned or sized by itself: the hull is its walls, or with Inner Walls its space goes by the hull. */
+export const staysWithHull = ({ seen, walked }: Pick<api.RoomRecord, 'seen' | 'walked'>): boolean => seen.kind === 'hull' || isFilled(walked);
 
 /** Why this ship's rooms can't be changed: its record is kept as it was read, as this Drydock can't use it. Null when they can. */
 export function roomsLocked(c: api.Companion): string | null {
@@ -45,12 +54,19 @@ const NEW_SHAPE: Readonly<Record<string, number>> = { resizeRoom: 3, reshapeRoom
 
 /**
  * `edits` as the user's settings have them: with Preferences › Rooms on 'remake', one that gives a room another shape also makes a walked
- * space made outside Drydock again. Previews show the same list a release sends.
+ * space made outside Drydock again, and so does a platform, which is cut out of the walked space of its room. Previews show the same list a release sends.
  */
 export function asSet(edits: readonly api.Edit[], s: Pick<Settings, 'resizeWalked'> | null): readonly api.Edit[] {
   if (s?.resizeWalked !== 'remake') return edits;
-  return edits.map((e) => (NEW_SHAPE[e.op] === e.args.length ? ({ ...e, args: [...e.args, { walkedToo: true }] } as api.Edit) : e));
+  return edits.map((e) => {
+    if (NEW_SHAPE[e.op] === e.args.length) return { ...e, args: [...e.args, { walkedToo: true }] } as api.Edit;
+    const made = e.op === 'makeRoom' ? (e.args[1] as api.MakeRoomOptions | undefined) : undefined;
+    return made?.platform ? ({ ...e, args: [e.args[0], { ...made, platform: { ...made.platform, walkedToo: true } }] } as api.Edit) : e;
+  });
 }
+
+/** What every pull takes along of the user's settings, for its preview, for what it is said to be, and for the edit: whether a hallway's ends stay closed, and whether a platform may be cut out of a walked space made outside Drydock. */
+export const pullSettings = (): Pick<api.PullTo, 'walled' | 'walkedToo'> => ({ ...hallwayEnds(), ...(settingsSoFar()?.resizeWalked === 'remake' ? { walkedToo: true } : {}) });
 
 /** Core's note that a walked space of the user's was replaced (interior/make.rs `walked_too`): always shown, whatever else a step says. */
 const replaced = (notes: readonly string[]): string => notes.filter((n) => n.includes('Drydock made it again to fit the room')).join(' ');

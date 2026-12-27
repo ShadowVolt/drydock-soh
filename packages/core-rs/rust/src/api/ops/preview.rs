@@ -366,15 +366,17 @@ pub struct CharacterAsk {
     pub file: Arc<[u8]>,
 }
 /// `body`: the file as hex digits, for `ChoicesIn`. `eye_ft`: over the floor, standing, as the game's character screen says it. In the suit that one wears in Preview it is some more.
+/// `middle_ft`: its middle over the floor, standing, the higher of bare and in the suit: the place that the game tests for gravity.
 pub struct CharacterOut {
     pub body: String,
     pub eye_ft: f64,
+    pub middle_ft: f64,
     /// It has wings to fly with, which Preview doesn't let it.
     pub flies: bool,
 }
 plain! {
     CharacterAsk { file }
-    CharacterOut { body, eye_ft, flies }
+    CharacterOut { body, eye_ft, middle_ft, flies }
     ChoicesIn { setting, power_on, view, views, body, keys, starlight }
     EnterAsk { on, choices, quality, eye, toward, looked_at, aboard }
     Entered { run, began, began_part, dropped, lit_parts, lit_rooms, rooms, lift_cars, no_hull, not_yet, frame }
@@ -899,9 +901,10 @@ fn of_hex(s: &str) -> Result<Vec<u8>, SohError> {
 
 fn character(a: CharacterAsk) -> Result<CharacterOut, SohError> {
     let who = Character::of_chr(&a.file)?;
-    let bare = measures(&who, false);
+    let [bare, suited] = [false, true].map(|suit| measures(&who, suit));
     let stand = &bare.poses[Pose::Stand as usize];
-    Ok(CharacterOut { body: a.file.iter().map(|b| format!("{b:02x}")).collect(), eye_ft: f64::from(stand.middle_over_feet) + stand.eye[2], flies: who.dna.can_fly() })
+    let middle_ft = f64::from(stand.middle_over_feet.max(suited.poses[Pose::Stand as usize].middle_over_feet));
+    Ok(CharacterOut { body: a.file.iter().map(|b| format!("{b:02x}")).collect(), eye_ft: f64::from(stand.middle_over_feet) + stand.eye[2], middle_ft, flies: who.dna.can_fly() })
 }
 
 /// `PreviewDoes` of ops.ts.
@@ -1040,5 +1043,23 @@ fn said(run: &Run, s: &Said) -> Value {
         Said::Gear(down) => object([("kind", text("gear")), ("down", down.out())]),
         Said::HeldUp => object([("kind", text("heldUp"))]),
         Said::NoAir => object([("kind", text("noAir"))]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interior::walker::MIDDLE_OVER_FEET_FT;
+    use crate::knowledge::eye_height::DEFAULT_EYE_FT;
+
+    #[test]
+    fn a_character_file_tells_eyes_and_middle() {
+        // The game's default human.
+        let file = [0x11, 1, 0, 0, 0, 24, 0x65, 0x0d, 0x80, 0x92, 0x80, 0x10, 0x71, 0x16, 0x82, 0x77, 0x58, 0x6a, 0x54, 0x46, 0x05, 0x82, 0xa2, 0x54, 0xc2, 0x72, 0x56, 0x14, 0x14, 0x00, 1, 0];
+        let one = character(CharacterAsk { file: Arc::from(file) }).unwrap();
+        assert!((one.eye_ft - DEFAULT_EYE_FT).abs() < 0.1 && (one.middle_ft - MIDDLE_OVER_FEET_FT).abs() < 0.2, "{} {}", one.eye_ft, one.middle_ft);
+        // In the suit it is no lower.
+        let bare = measures(&Character::DEFAULT_HUMAN, false);
+        assert!(one.middle_ft >= f64::from(bare.poses[Pose::Stand as usize].middle_over_feet));
     }
 }

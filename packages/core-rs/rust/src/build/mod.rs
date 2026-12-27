@@ -15,6 +15,7 @@ pub mod door_motion;
 pub mod doors;
 pub mod doorway;
 pub mod finalize;
+pub mod firing_point;
 pub mod fit;
 pub mod fresh_look;
 pub mod tiles_kept;

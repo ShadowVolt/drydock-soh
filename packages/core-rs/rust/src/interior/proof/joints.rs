@@ -325,6 +325,31 @@ fn cabins_head_to_head_and_two_rooms_upside_down() {
     proves(&flip());
 }
 
+/// A deck over a room that hangs head down from the same slab: down turns over between the two floors, so nothing climbs from one to the other.
+#[test]
+fn floors_back_to_back_get_a_lift_and_no_steps() {
+    let under = head_down(0.0, 0.0, 0.0);
+    let two = [
+        hull("[-60,-60,-60]", "[60,60,60]"),
+        room("Deck", &at(0.0, 0.0, 8.0), &[rect("p1", [-20.0, -20.0, 20.0, 20.0], 0.0, 10.0)]),
+        room("Dome", &list_of(&under), &[rect("p1", [-20.0, -20.0, 20.0, 20.0], 0.0, 30.0)]),
+    ];
+    let s = sent(&empty_ship().unwrap(), &two).unwrap_or_else(|e| panic!("{}", e.message));
+    for kind in ["stairs", "slope", "ladder"] {
+        let x = if kind == "ladder" { 0.0 } else { 12.0 };
+        let (deck, dome) = (format!(r#"{{"room":"@Deck","at":[{x},0,8]}}"#), r#"{"room":"@Dome","at":[0,0,0]}"#.to_owned());
+        for (from, to, names) in [(&deck, &dome, "Deck and Dome"), (&dome, &deck, "Dome and Deck")] {
+            let Err(why) = sent(&s, &[format!(r#"{{"op":"addSteps","args":[{{"kind":"{kind}","from":{from},"to":{to}}}]}}"#)]) else { panic!("{kind}, {names}: made") };
+            assert!(why.message.contains(names) && why.message.contains("back to back"), "{kind}: {}", why.message);
+        }
+    }
+    let stop = |of: &str, m: &Mat4| format!(r#"{{"room":"@{of}","at":{}}}"#, list_of(m));
+    let lift = format!(r#"{{"op":"addLiftLink","args":[{{"stops":[{},{}]}}]}}"#, stop("Deck", &frame([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 8.0])), stop("Dome", &under));
+    let s = sent(&s, &[lift]).unwrap_or_else(|e| panic!("{}", e.message));
+    let l = s.companion().rooms.as_ref().unwrap().links.values().next().unwrap().clone();
+    assert!(l.kind == RoomLinkKind::Lift && l.gap.is_none() && l.part.is_some());
+}
+
 /// The plan's `wing`: a room pitched down 30 degrees, a corridor from a level hall to it, and between two floors a room of four tiers, with stairs from its foot to the upper hall.
 fn wing() -> Vec<String> {
     let (c, s) = (30f64.to_radians().cos(), 30f64.to_radians().sin());

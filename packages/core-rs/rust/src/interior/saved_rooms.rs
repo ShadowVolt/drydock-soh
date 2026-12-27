@@ -41,6 +41,7 @@ use super::lifts::put_part;
 use super::links::{change_made, heal_cuts, parts_from, remove_link};
 use super::make::{remake_beside, say_kept, some_faces, surfaces_wanted, Remake};
 use super::room_light::{also_dimmed, baked_in, baked_of, unlit_parts};
+use super::platforms::{held_edges, platform_of, with_held_edges, with_platform};
 use super::rename::{written_as, TAKEN_GROUPS};
 use super::save_room::users_of;
 use super::shape::listed;
@@ -125,6 +126,7 @@ fn renumbered_space(s: &Space, to: To) -> Space {
         Space::Parts(l) => Space::Parts(ids(l)),
         Space::Hull { ids: l, at } => Space::Hull { ids: ids(l), at: *at },
         Space::Fit { of, options, pieces } => Space::Fit { of: ids(of), options: *options, pieces: pieces.clone() },
+        Space::Filled { of, inset_ft } => Space::Filled { of: ids(of), inset_ft: *inset_ft },
         s => s.clone(),
     }
 }
@@ -726,7 +728,7 @@ named! {
 /// The fields of a room's record that each is.
 fn fields_of(own: Own) -> &'static [&'static str] {
     match own {
-        Own::Shape => &["seen", "walked", "gravity", "openEdges", "inside", "corridor"],
+        Own::Shape => &["seen", "walked", "gravity", "openEdges", "inside", "corridor", "platform", "heldEdges"],
         Own::Surfaces => &["surfaces"],
         Own::Light => &["light"],
         Own::Rules => &["crew", "access", "sight", "crawl", "note"],
@@ -1365,6 +1367,7 @@ fn followed(now: &RoomRecord, was: &RoomRecord, new: &RoomRecord, force: bool) -
     let mut r = now.clone();
     if takes(Own::Shape) {
         (r.seen, r.walked, r.gravity, r.open_edges, r.inside, r.corridor) = (new.seen.clone(), new.walked.clone(), new.gravity.clone(), new.open_edges.clone(), new.inside.clone(), new.corridor);
+        r.extra = with_held_edges(with_platform(r.extra.take(), platform_of(new).as_ref()), &held_edges(new));
     }
     if takes(Own::Surfaces) {
         r.surfaces = new.surfaces;

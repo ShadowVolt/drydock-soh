@@ -20,7 +20,7 @@ use std::sync::Arc;
 /// Floors this close are one: the game's "on the ground" distance (d_GroundTolerance, .25, OpenShoresMain@5972fc2 src/lib/atom/entities/base/daatom.h:94).
 pub const SAME_FLOOR_FT: f64 = 0.25;
 /// GRAVITY G_Zero.
-const G_ZERO: f64 = 2.0;
+pub(super) const G_ZERO: f64 = 2.0;
 
 /// A height that rooms' floors are at, with the rooms there: by key, a found one by its lowest part, and by name.
 #[derive(Clone, Debug)]

@@ -10,7 +10,7 @@
 
 use super::contents::owners;
 use super::extent::{middle_of, part_bounds};
-use super::make::{light_settings, some_faces, surfaces_wanted};
+use super::make::{seen_as, some_faces, surfaces_wanted};
 use super::shape::{listed, ROUND_WALL_FT};
 use super::surfaces::corners_moved;
 use super::uses::attach;
@@ -21,7 +21,6 @@ use crate::build::room_owned::{laid_of, looks_of, matches_written, put_with_look
 use crate::build::rooms::part_of_faces;
 use crate::companion::{OwnedJob, OwnedPart, RoomUse, SurfaceMark, Text};
 use crate::format::errors::SohError;
-use crate::format::part_types::ROOM;
 use crate::format::parts::{Part, PartHeader, PartId};
 use crate::geometry::normals::flat_normals;
 use crate::geometry::rasterise::{mesh_tris, tri_normal};
@@ -305,8 +304,8 @@ pub(super) fn hand_on(w: &mut Work, worn: &[Worn], rooms: &[Text], place: &dyn F
         }
         if !loose[i].is_empty() {
             // A room without plain surfaces: its light's part has them.
-            let l = &r.light[0];
-            let x = WantedPart { job: OwnedJob::Surfaces, key: "a1".to_owned(), ty: ROOM, faces: None, ends: None, facing: None, group: l.group.to_string(), settings: light_settings(l), surfaces: None };
+            let (l, (ty, settings)) = (&r.light[0], seen_as(&r, 0));
+            let x = WantedPart { job: OwnedJob::Surfaces, key: "a1".to_owned(), ty, faces: None, ends: None, facing: None, group: l.group.to_string(), settings, surfaces: None };
             let mut b = MeshBuilder::new(0, 0);
             for m in &loose[i] {
                 b.copy_faces(m, 0..m.faces());
@@ -354,7 +353,7 @@ fn put(w: &mut Work, id: Option<PartId>, faces: &Arc<Mesh>, x: &WantedPart) -> R
         w.replace_faces(id, faces)?;
         return Ok(id);
     }
-    let part = part_of_faces(w.design(), ROOM, faces, &x.settings, Some(&x.group))?;
+    let part = part_of_faces(w.design(), x.ty, faces, &x.settings, Some(&x.group))?;
     w.add(&part)
 }
 

@@ -24,7 +24,7 @@ A client that loads all the tools sends the full list with each request. Thus th
 - `tool_help` gives all the data of one tool: each limit of its inputs, and the cases that occur less frequently. It also gives the arguments of an edit for `apply_edits` and `run_script`, and the options of each texture that Drydock draws.
 - The server instructions tell one time what is true for all the tools.
 
-The list has less than 220,000 characters (approximately 50,000 tokens). A test holds this limit. It is best to use a client that does not load all the tools at the start:
+The list has less than 225,000 characters (approximately 50,000 tokens). A test holds this limit. It is best to use a client that does not load all the tools at the start:
 
 - **Claude Code.** It does this by default. It loads only the names of the tools and the server instructions, and finds a tool when it is necessary. Refer to [Scale with MCP tool search](https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search).
 - **Claude desktop app.** It has a setting for each conversation. With Auto, which is the default, Claude selects the connectors to load. With On demand, Claude searches for them. Refer to [Manage Claude's tool access](https://support.claude.com/en/articles/13730515-manage-claude-s-tool-access). That page does not tell if the setting also applies to desktop extensions.
@@ -34,7 +34,7 @@ Drydock does not send a small list first and add tools later. MCP has a message 
 
 ## Files
 
-A relative path is from the folder that the design had when it was opened. A save to a different folder does not change this folder. For a new design, or a design outside the project folder, a relative path is from the project folder. A file to read that isn't there is looked for in the project folder. Every answer that names a file gives its full path. `get_design_summary` begins with `File:` and `Project folder:`. Which files may be read and written does not change with this: refer to [File access during a session](#file-access-during-a-session).
+`open_design` and `save_design` take a relative path from the project folder. Thus the same path always opens and saves the same file. Each other tool takes a relative path from the folder of the design's file. Examples are a picture from `render_view`, a script and a reference picture. A new design has this folder after its first save. Before that, and for a design outside the project folder, the path is from the project folder. A file to read that isn't there is looked for in the project folder. Every answer that names a file gives its full path. `get_design_summary` begins with `File:` and `Project folder:`. Which files may be read and written does not change with this: refer to [File access during a session](#file-access-during-a-session).
 
 ## Companion
 
@@ -329,7 +329,8 @@ Lengths are in feet. `tool_help` with the name of a tool gives all its inputs wi
 | Work | Tools |
 |---|---|
 | Look | `list_rooms` lists the rooms, those with problems first. With a room, it gives all about that room: size, joints, sides, uses, cost and what is wrong. `preview_room` looks at the space round a place inside the ship and tells what room it would make. |
-| Make and change a room | `add_room`, `set_room_shape` (a different outline or height, or a scale), `resize_room` (moves one side), `set_room` (name, walls, light, gravity, crew use, storage, note), `move_rooms`, `split_room`, `merge_rooms`, `delete_room` |
+| Make and change a room | `add_room`, `add_room_from_hull` (the whole inside of a hull part), `set_room_shape` (a different outline or height, or a scale), `resize_room` (moves one side), `set_room` (name, walls, light, gravity, crew use, storage, note, the inner walls of a room from a hull part), `move_rooms`, `split_room`, `merge_rooms`, `delete_room` |
+| Platforms and edges | `add_platform` (a floor with its own gravity, by size, by corners or as a whole floor), `set_room` with `gravity_height`, `set_room_edges` (holds people at edges, or leaves the edges open) |
 | Shape a room by hand | `pull_room_wall` pulls a wall, an edge, a floor, the rim of an opening or the end of a hallway, as you do with the mouse. `convert_room_to_shape` makes the shape of a room one that the hull tools can change. |
 | Copy a room | `duplicate_rooms`, `array_rooms` (a row, also along a wall, or a ring). Linked copies follow each other. `duplicate_rooms` with `unlink: true` ends that. |
 | Walkable space | `fit_walked_space` fits it to a modeled room, and tells how good the fit is. |
@@ -338,7 +339,9 @@ Lengths are in feet. `tool_help` with the name of a tool gives all its inputs wi
 | Joints | `join_rooms` (a door, an opening, a window or a corridor), `add_corridor` (along a path), `set_room_joint` (the place, the size, with or without a door), `delete_room_joint`, `rejoin_rooms` |
 | Floors at different heights | `add_steps` (stairs, a ladder or a ramp), `add_lift`, `set_lift` |
 | Entrances and bays | `add_entrance` marks an entrance or builds it. `try_ship_in_room` tells if a ship, a box or a vehicle fits. |
-| People | `add_station_or_berth` (a station, screen, seat, berth, post, launcher, runway or parking spot), `attach_to_object`, `set_collision` (how people meet an object), `generate_walk_paths`, `check_crew_route` |
+| People | `add_station_or_berth` (a station, screen, seat, berth, post, launcher, runway or parking spot), `attach_to_object`, `set_collision` (how people meet an object), `generate_walk_paths`, `check_crew_route`, `set_firing_point` (where a bay fires from) |
+
+**Platforms.** A platform is a room. All the room tools take its name, and `list_rooms` shows it below its room. Its edges are open until Claude holds them. This is also true for the rim of an opening to space in a floor.
 
 **Turned rooms.** `list_rooms` with a room gives its corners in the axes of the room. If the room is not square to the ship, the first line tells how far it is turned, where its front points and the directions of its axes in the ship.
 
@@ -349,6 +352,8 @@ Lengths are in feet. `tool_help` with the name of a tool gives all its inputs wi
 **Doors.** No tool adds a door that you did not ask for. A corridor opens into its rooms.
 
 **Outside openings.** In `join_rooms` and `set_room_joint`, `outer` gives the shape of an opening or a window at the hull. If you change the shape of the hull, Drydock makes the hole and the shaft again.
+
+**Open bays.** `join_rooms` with `to: "outside"` and `by: "opening"` opens a room to space, in a floor, a ceiling or a wall. `shape` gives the outline, and `hold: true` keeps people from going over the rim.
 
 **Dry run.** `move_rooms`, `pull_room_wall` and `fit_walked_space` take `try: true`. They then tell what would occur, and change nothing. `try_ship_in_room` never changes the design.
 
@@ -722,7 +727,7 @@ This table shows the route of each guide step. The table is generated from the g
 | Interior: rooms | `interior-rooms` | native | The room tools make a room with its walkable space, walls, light and barriers, keep them right as the room changes, and name the mend for each problem. |
 | Interior: floors and the ways between them | `interior-decks` | native | The game knows floors by their heights alone, and add_steps and add_lift make each way with the holes, doors and paths it needs. |
 | Interior: doors and ways in | `interior-access` | native | join_rooms and add_entrance make a door with its switches, doorway and path in one step and cut the walls, and check tests each as the game does. |
-| Interior: bays and holds | `interior-bays` | native | add_entrance makes a hangar door that opens from the cockpit, try_ship_in_room tests a craft against the room, and set_room opens a store. |
+| Interior: bays and holds | `interior-bays` | native | add_entrance makes a hangar door that opens from the cockpit, join_rooms an open bay without a door, try_ship_in_room tests a craft against the room, and set_room opens a store. |
 | Interior: what stands in a room | `interior-contents` | native | Props, saved rooms and the arranging tools place and repeat things without a matrix, and set_collision makes the barrier a thing needs. |
 | Interior: crew, stations and paths | `interior-crew` | native | add_station_or_berth makes a station or a berth with what it needs, generate_walk_paths lays the paths, and list_crew_roles and check_crew_route say who gets where and why not. |
 | Interior: light | `interior-light` | native | bake_room_light works out what lamp faces give and writes it into the room's corners, and fix_dim_room offers what a Dim room needs. |

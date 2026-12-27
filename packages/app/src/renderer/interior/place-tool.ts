@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: MIT
-// Block: a box, a round or a domed room or a ball of a size, placed with a click on a level plane: the floor shown, that of the
-// picked room, else the ship's zero height. It is drawn at the pointer before the click.
+// Block: a box, a round or a domed room or a ball of a size, placed with a click inside what one points at (landOn). It is drawn at the pointer
+// before the click.
 import * as api from '@drydock-soh/core/api';
+import { appSettings } from './app-settings';
 import { FittedSizes } from './players';
+import { bothSides } from './hands/both-sides';
+import { roomRefOf, type RoomId } from '../../shared/interior-protocol';
 import { TEXT } from '../../shared/text';
 import { FEET_PER_METER } from '../../shared/grid-snap';
 import type { InteriorDeps, Mods, Px } from './deps';
 import { levelAt, type LevelSurface } from './level-surface';
+import { LandMarks, alongLine, startHeight } from './land-aim';
+import type { Height } from './land-height';
 import { INK, Sketchpad, column, pieceLines, placed, times, turnedAbout } from './draw';
 import { makeOne } from './made-room';
 import { Snapper } from './snaps';
 import type { InteriorChange } from './state';
-import { picturesChoice } from './new-room';
+import { freeName, picturesChoice, picturesOf, roomNames } from './new-room';
+import { commitRooms } from './room-edits';
 import { ToolForm } from './tool-form';
 import type { InteriorTool } from './tools';
 
@@ -21,17 +27,63 @@ export interface Landing {
   readonly on: LevelSurface;
   readonly uv: api.Vec2;
   readonly at: api.Vec3;
+  /** What its height goes by (LandMarks shows it). */
+  readonly height: Height;
+}
+export interface LandingOptions {
+  /** The corner before of the same drawing, whose surface this one stays on. */
+  readonly last?: { readonly on: LevelSurface };
+  /** How far over its floor the middle of what is drawn is: half a room's height, 0 for a platform's top. */
+  readonly middleFt?: number;
+  /** It stands round the pointer, and doesn't begin there with a corner. */
+  readonly round?: boolean;
+  /** A height that was typed: before a floor that shows. */
+  readonly typed?: number | null;
+  /** False: on the floor shown, that of the picked room, or the ship's zero height, whatever the pointer goes through. */
+  readonly inside?: boolean;
 }
 /**
- * Where a click or a drawn corner lands: on the floor shown, else that of the picked room, else the ship's zero height. Null for
- * nowhere: the sky, or a floor seen from below. Every placing tool lands through this. `last`: the corner before of the same drawing, whose
- * surface this one stays on. Snapping is the tool's to add (Snapper.onLevel).
+ * Where a click or a drawn corner lands: on the floor shown, else inside what one points at (land-height.ts has the rules). Null for nowhere: the sky, or a floor seen from
+ * below. Every placing tool lands through this. Snapping is the tool's to add (Snapper.onLevel).
  */
-export function landOn(d: InteriorDeps, px: Px, last?: { readonly on: LevelSurface }): Landing | null {
+export function landOn(d: InteriorDeps, px: Px, o: LandingOptions = {}): Landing | null {
   const { state, ctx } = d;
-  const on = last?.on ?? d.surface() ?? levelAt((state.activeRoom === null ? null : state.row(state.activeRoom)?.floorFt) ?? 0);
-  const hit = on.hit(ctx.view.viewport.ray(px));
-  return hit && { on, ...hit };
+  const typed = o.typed ?? null;
+  const met = (on: LevelSurface, height: Height): Landing | null => {
+    const hit = on.hit(ctx.view.viewport.ray(px));
+    return hit && { on, ...hit, height };
+  };
+  const plain = { at: null, of: null, more: false } as const;
+  const given = o.last?.on ?? (typed === null ? d.surface() : null);
+  if (given) return met(given, { ...plain, z: given.at[2], from: 'given' });
+  if (o.inside === false) {
+    const floor = (state.activeRoom === null ? null : state.row(state.activeRoom)?.floorFt) ?? null;
+    return met(levelAt(floor ?? 0), { ...plain, z: floor ?? 0, from: floor === null ? 'zero' : 'picked' });
+  }
+  const height = startHeight(d, px, { middleFt: o.middleFt ?? 0, typed, round: o.round ?? false });
+  const on = levelAt(height.z);
+  return height.at ? { on, uv: on.toLevel(height.at).uv, at: height.at, height } : met(on, height);
+}
+
+/** The room that a platform begun at `px` stands in, by what its height goes by, or on a floor that shows by what lies under the pointer; for a platform there the room round it. Null for none. */
+export function hostAt(d: InteriorDeps, px: Px, height: Height): RoomId | null {
+  const of = height.of ?? alongLine(d, d.ctx.view.viewport.ray(px)).find((m) => 'room' in m.of)?.of ?? null;
+  const id = of ? ('room' in of ? of.room : null) : d.state.activeRoom;
+  return id === null ? null : (d.state.row(id)?.within ?? id);
+}
+
+/** Makes a platform in one step, its top the floor of `shape`, and picks it. Null when none was made, which the status bar has said. */
+export async function makePlatform(d: InteriorDeps, shape: api.RoomShape, platform: Omit<api.PlatformOptions, 'in'> & { readonly in: RoomId }): Promise<RoomId | null> {
+  const host = d.host();
+  const s = await appSettings();
+  if (d.host() !== host) return null;
+  const before = new Set(Object.keys(host.companion.rooms?.rooms ?? {}));
+  const edit = api.makeRoom(shape, { name: freeName(roomNames(d), TEXT.interior.newRoom.platformName), ...picturesOf(s.newRoomPictures), platform: { ...platform, in: roomRefOf(platform.in) }, ...(bothSides() ? { twin: true } : {}) });
+  if (!(await commitRooms(d, TEXT.interior.outline.label.platform, [platform.in], [edit])) || d.host() !== host) return null;
+  // A room found in the ship is kept from now on as well, and is new by its key.
+  const made = Object.entries(host.companion.rooms?.rooms ?? {}).find(([k, r]) => !before.has(k) && r.extra?.platform !== undefined)?.[0] ?? null;
+  if (made !== null) d.state.pickRooms([made]);
+  return made;
 }
 
 /** What Block was last set to, kept while the window is open. */
@@ -92,6 +144,7 @@ export class PlaceTool implements InteriorTool {
   readonly panel: HTMLElement;
   private readonly form: ToolForm;
   private readonly pad: Sketchpad;
+  private readonly land: LandMarks;
   private readonly snapper: Snapper;
   private last: Px | null = null;
   private making = false;
@@ -100,6 +153,7 @@ export class PlaceTool implements InteriorTool {
     fitted.fit(d);
     const t = TEXT.interior.place;
     this.pad = new Sketchpad(d, 'block');
+    this.land = new LandMarks(d, 'where the block lands', () => this.draw());
     this.snapper = new Snapper(d, () => this.draw());
     this.form = new ToolForm(d, t.title);
     const again = <T>(fn: (v: T) => void) => (v: T): void => {
@@ -126,6 +180,9 @@ export class PlaceTool implements InteriorTool {
   follows(): boolean {
     return true;
   }
+  name(): string | null {
+    return this.land.name;
+  }
   click(px: Px): boolean {
     if (this.making) return true;
     const frame = this.frameAt(px);
@@ -142,14 +199,19 @@ export class PlaceTool implements InteriorTool {
   }
   dispose(): void {
     this.snapper.dispose();
+    this.land.dispose();
     this.pad.dispose();
     this.form.dispose();
   }
 
   /** The room's frame with the pointer at `px`: its floor's middle there, or where one of its corners meets something. */
   private frameAt(px: Px): api.Mat4 | null {
-    const land = landOn(this.d, px);
-    if (!land) return null;
+    const land = landOn(this.d, px, { middleFt: sizeNow()[2] / 2, round: true, typed: this.land.typed });
+    if (!land) {
+      this.land.clear();
+      return null;
+    }
+    this.land.ask(px, land.height);
     const { on } = land;
     const turned = (uv: api.Vec2): api.Mat4 => {
       const m = on.frameAt(uv);
@@ -164,6 +226,7 @@ export class PlaceTool implements InteriorTool {
     const frame = this.last && this.frameAt(this.last);
     if (!frame) {
       this.snapper.clear();
+      this.land.clear();
       return this.pad.clear();
     }
     this.pad.lines((chosen.kind === 'ball' ? ballLines(frame, chosen.size[0]) : pieceLines(frame, starterPiece(chosen.kind, chosen.size))).map((points) => ({ points, color: INK.shape })));

@@ -8,7 +8,7 @@ import {
 import type { Pair } from '../questions';
 import type { ToolDef } from '../tool';
 import { axis, placeOf, turnAbout } from './room-shapes';
-import { at3, keptRoom, keptRooms, listed, madeIn, num, pairOf, plural, POINT, recordsOf, refuse, ROOM, ROOMS, roomStep, roomTool, type KeptRoom } from './room-tool';
+import { at3, keptRoom, keptRooms, listed, madeIn, num, pairOf, plural, POINT, recordsOf, refuse, ROOM, ROOMS, roomStep, roomTool, walkedToo, cutOutWords, type KeptRoom } from './room-tool';
 
 const recordOf = (p: Pair, key: string) => recordsOf(p.companion)!.rooms[key]!;
 const nameOf = (p: Pair, key: string): string => recordsOf(p.companion)?.rooms[key]?.name ?? key;
@@ -17,17 +17,17 @@ const newRooms = (after: Pair, before: Pair): string[] => madeIn('rooms', before
 
 // ------------------------------------------------------------------ pull_room
 
-const AS: readonly As[] = ['bay', 'hallway', 'room', 'ledge', 'platform', 'wall', 'slope', 'stairs', 'tiers', 'balcony', 'height', 'opening', 'move', 'longer', 'bend', 'twist', 'closed'];
+const AS: readonly As[] = ['bay', 'hallway', 'room', 'ledge', 'raised', 'platform', 'wall', 'slope', 'stairs', 'tiers', 'balcony', 'height', 'opening', 'move', 'longer', 'bend', 'twist', 'closed'];
 /** How near to an edge still takes it, for a place given in feet. */
 const NEAR_FT = 0.5;
 
 const pullRoom = roomTool(
   'pull_room_wall',
-  "Pulls a wall, an edge, a floor, an opening's rim or a hallway's end, as the user does by mouse, and makes what that means: a bay, a hallway, a ledge, a slope, a bend. One undo step. Name the thing by of or by a place on it (at).",
+  "Pulls a wall, an edge, a floor, an opening's rim or a hallway's end, as the user does by mouse, and makes what that means: a bay, a hallway, a ledge, a platform (a floor with its own gravity, from a wall pulled in or an opening's rim), a raised floor, a slope, a bend. One undo step. Name the thing by of or by a place on it (at).",
   {
     room: ROOM,
-    of: { type: 'string', description: "'p1.2' a wall of piece p1, 'p1.floor', 'p1.ceiling', 'p1.2/floor' (ceiling) an edge, a hallway's 'start', 'end' or leg 'l3', 'link-4.top' (bottom, left, right) an opening's rim" },
-    at: { type: 'array', description: 'a place on it in the ship, in feet', schema: POINT },
+    of: { type: 'string', description: "'p1.2' a wall of piece p1, 'p1.floor', 'p1.ceiling', 'p1.2/floor' (ceiling) an edge, a hallway's 'start', 'end' or leg 'l3', 'link-4.top' (bottom, left, right) an opening's rim. The walls of a room made from a hull part or a model have no names: give at" },
+    at: { type: 'array', description: 'a place on it in the ship, in feet. A hallway out of a wall of a hull part or a model begins at its height', schema: POINT },
     stretch: { type: 'array', description: 'how much of a wall comes along: [from, to] in feet from its middle', schema: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 } },
     whole: { type: 'boolean', description: 'all of the wall: it moves' },
     out: { type: 'number', description: 'feet out of the room, square to the thing; under 0, inward' },
@@ -36,6 +36,7 @@ const pullRoom = roomTool(
     bend_deg: { type: 'array', description: "a hallway's leg bent [to the side, up], in degrees; 360 closes it", schema: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 } },
     as: { type: 'string', description: 'what it is to be, if it could be several', schema: { type: 'string', enum: AS } },
     twin: { type: 'boolean', description: 'on both sides of the ship, as twins' },
+    replace_walked: { type: 'boolean', description: 'for a platform: the user agreed that a walkable space of the room made outside Drydock is made again in the same shape, with the platform cut out of it. Without it a platform there is refused' },
     try: { type: 'boolean', description: 'say what it would make, and change nothing' },
   },
   async (s, v) => {
@@ -48,9 +49,12 @@ const pullRoom = roomTool(
     if (!by && v.turn_deg === undefined && !v.bend_deg && v.as === undefined) refuse(tool, 'say how far (out or by), or the turn_deg or bend_deg of a hallway.');
     const to: PullTo = {
       ...(by ? { by } : {}), ...(v.turn_deg === undefined ? {} : { turnDeg: v.turn_deg }), ...(v.bend_deg ? { bendDeg: v.bend_deg as unknown as readonly [number, number] } : {}),
-      ...(v.as === undefined ? {} : { as: v.as as As }), ...(v.twin === undefined ? {} : { twin: v.twin }),
+      ...(v.as === undefined ? {} : { as: v.as as As }), ...(v.twin === undefined ? {} : { twin: v.twin }), ...walkedToo(v.replace_walked),
     };
     const means = pullMeans(pair.design, pair.companion, grab, to);
+    if (means.what === 'platform' && !v.replace_walked && !v.try && recordOf(pair, room.key).parts.some((p) => p.job === 'walked' && p.whose === 'user')) {
+      refuse(tool, cutOutWords(room.row.name));
+    }
     if (means.why !== null && !v.try) refuse(tool, means.why);
     const other = means.others.length ? ` With as it could be ${listed(means.others, 20)}.` : '';
     const joins = means.joins === null ? '' : `, joining ${nameOf(pair, means.joins)}`;
@@ -65,14 +69,17 @@ const pullRoom = roomTool(
 
 /** The thing Claude names, by its key or by a place on it. */
 function grabOf(tool: string, pair: Pair, room: KeptRoom, of: string | undefined, at: Vec3 | undefined, whole: boolean, stretch: readonly [number, number] | undefined): Grab {
+  const noName = (): never => refuse(tool, `the walls of ${room.row.name} are a hull part's or a model's and have no names. Give a place on the wall with at.`);
+  if (of === 'hull') noName();
   if ((of === undefined) === (at === undefined)) refuse(tool, 'name the thing by of, or give a place on it with at: one of the two.');
-  const { frame } = recordOf(pair, room.key);
+  const { frame, seen } = recordOf(pair, room.key);
   const from = placeOf(frame);
   const ask = { room: room.key, ...(whole ? { whole } : {}), ...(stretch ? { stretch } : {}), nearFt: NEAR_FT };
   // By its name it is found wherever one looks from; a place is looked at from the middle of the room's floor, a little over it.
   const up = axis(frame, 2);
   const eye = from.map((x, k) => x + up[k]!) as unknown as Vec3;
   const g = of !== undefined ? roomGrab(pair.design, pair.companion, { ...ask, of, at: from, toward: up }) : roomGrab(pair.design, pair.companion, { ...ask, at: at!, toward: eye.map((x, k) => x - at![k]!) as unknown as Vec3 });
+  if (!g && of !== undefined && (seen.kind === 'hull' || seen.kind === 'parts' || seen.kind === 'fit')) noName();
   return g ?? refuse(tool, of !== undefined ? `${room.row.name} has no ${of}. list_rooms with room gives its walls by key.` : `nothing of ${room.row.name} is at (${at!.map(num).join(', ')}).`);
 }
 

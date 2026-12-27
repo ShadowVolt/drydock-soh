@@ -30,6 +30,8 @@ pub struct Work {
     design: Arc<Design>,
     /// The companion as the edit leaves it: removed parts' entries dropped, moved parts' followed.
     companion: Arc<Companion>,
+    /// The rooms before the edit.
+    before: Option<Arc<RoomsEntry>>,
     change: ChangeEvent,
     /// Parts the edit removed that its own record accounts for.
     own: Vec<PartId>,
@@ -66,7 +68,7 @@ impl Work {
 
     /// The same for a question, which changes nothing.
     pub fn reading(before: &State) -> Result<Work, SohError> {
-        Ok(Work { design: before.design().clone(), companion: before.companion().clone(), change: ChangeEvent::nothing(), own: vec![], motions: vec![], made_from: vec![], rooms_as: vec![], later: None, outside_later: false })
+        Ok(Work { design: before.design().clone(), companion: before.companion().clone(), before: before.companion().rooms.clone(), change: ChangeEvent::nothing(), own: vec![], motions: vec![], made_from: vec![], rooms_as: vec![], later: None, outside_later: false })
     }
 
     pub fn design(&self) -> &Arc<Design> {
@@ -87,6 +89,11 @@ impl Work {
     /// The rooms record; an empty one when the ship has none yet.
     pub fn rooms(&self) -> Arc<RoomsEntry> {
         self.companion.rooms.clone().unwrap_or_else(|| Arc::new(RoomsEntry { next: 1.0, ..RoomsEntry::default() }))
+    }
+
+    /// The rooms record as it was before the edit; None when the ship had none.
+    pub fn rooms_before(&self) -> Option<&Arc<RoomsEntry>> {
+        self.before.as_ref()
     }
 
     /// Puts another record in its place: what the `with_new_*` functions of companion/rooms.rs give.

@@ -11,6 +11,7 @@ import type { RoomId } from '../../src/shared/interior-protocol';
 import { KEYMAP } from '../../src/shared/keys';
 import { FakeEl } from './fake-dom';
 import { loopHost, settle } from './loop-host';
+import { shownParts } from './shown-parts';
 import { hullBox, roomAt } from './column-ship';
 
 /** The corridor is 1.6 m wide, 6 m long and 2.5 m high; the cabins are 3 by 3 m. */
@@ -40,7 +41,7 @@ export async function furnishRig(edits: readonly api.Edit[] = SHIP) {
     mode: 'object', element, pointer: null as [number, number] | null, onUnits: off, edit: { on: false, toggle: () => undefined, onChange: off },
     scene: { clipPlanes: () => [], inSight: () => false, object: () => null, root: new THREE.Group() },
     viewport: { invalidate: () => undefined, orbit: { target: [0, 0, 0] }, ray: () => new THREE.Ray(), basis: () => ({ toward: [0, -1, 0] }) },
-    shown: { snapSkip: () => new Set<number>() }, toolPreview: { show: () => undefined },
+    shown: shownParts(() => host), toolPreview: { show: () => undefined },
   };
   const ctx = {
     session: { host, onState: off }, view, units: () => 'm', keymap: () => KEYMAP, emulate: () => false, status: (t: string) => void said.push(t),

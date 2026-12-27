@@ -17,7 +17,7 @@ export type Held =
   | 'post'
   /** A side of an opening's rim. */
   | 'rim'
-  /** The foot of an opening whose far room's floor is more than 3 ft lower. */
+  /** The foot of an opening whose room's floor is more than 3 ft lower, or where people float. */
   | 'sill'
   /** The middle of a hallway's leg. */
   | 'middle'
@@ -26,7 +26,8 @@ export type Held =
 
 /** What a pull makes, or is told to make. */
 export type As =
-  | 'bay' | 'hallway' | 'room' | 'ledge' | 'platform' | 'wall' | 'slope' | 'stairs' | 'tiers' | 'balcony' | 'height' | 'opening' | 'move' | 'longer' | 'bend' | 'twist' | 'closed';
+  /** 'raised': a part of the floor that lies higher, solid beneath. 'platform': a floor that stands in the room by itself, with a gravity of its own. */
+  | 'bay' | 'hallway' | 'room' | 'ledge' | 'raised' | 'platform' | 'wall' | 'slope' | 'stairs' | 'tiers' | 'balcony' | 'height' | 'opening' | 'move' | 'longer' | 'bend' | 'twist' | 'closed';
 
 /** Where the pointer is. */
 export interface GrabAsk {
@@ -52,7 +53,7 @@ export interface Grab {
   readonly held: Held;
   /** The room's key, or for one that Drydock doesn't keep yet the lowest id of its parts. */
   readonly room: RoomRef;
-  /** What of it: 'p1.2' a wall, 'p1.floor', 'p1.2/floor' an edge, 'l3' a leg, 'start' or 'end', 'link-4.top', 'a7' an area of a body. */
+  /** What of it: 'p1.2' a wall, 'p1.floor', 'p1.2/floor' an edge, 'l3' a leg, 'start' or 'end', 'link-4.top', 'a7' an area of a body, 'hull' a wall of a model, by its place alone. */
   readonly of: string;
   readonly at: Vec3;
   /** Out of the room, and the up there. */
@@ -84,6 +85,8 @@ export interface PullTo {
   readonly twin?: boolean;
   /** A hallway's ends stay closed where they meet a room. */
   readonly walled?: boolean;
+  /** Where a platform comes of it: a walked space of the room that was made outside Drydock is made again, with the platform cut out of it. Without it such a pull is refused. */
+  readonly walkedToo?: boolean;
 }
 
 /** What a pull will make, before it is let go. */

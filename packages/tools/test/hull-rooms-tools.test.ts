@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: MIT
+// Claude's tools for rooms from hull parts, platforms, a room's edges and a bay's firing point: each is one step, a refusal says why, and what list_rooms gives is where
+// a room is now.
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Session } from '../src/session';
+import { rootedFiles } from '../src/files';
+import { tools } from '../src/index';
+import { firingPoint, PART_TYPES, platformHeight, roomEdges, roomList, type Companion, type Design, type RoomRecord } from '@drydock-soh/core/api';
+import { recordsOf } from '../src/tools/room-tool';
+
+let root: string;
+beforeEach(() => void (root = mkdtempSync(join(tmpdir(), 'drydock-hull-rooms-'))));
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const call = (s: Session, name: string, input: unknown = {}) => tools.find((t) => t.name === name)!.handler(s, input);
+const design = (s: Session): Design => s.doc!.design as unknown as Design;
+const companion = (s: Session): Companion => s.doc!.companion as unknown as Companion;
+const rows = (s: Session) => roomList(design(s), companion(s));
+const rowOf = (s: Session, name: string) => rows(s).find((r) => r.name === name)!;
+const record = (s: Session, name: string): RoomRecord => recordsOf(companion(s))!.rooms[rowOf(s, name).key!] as RoomRecord;
+
+/** A ship with one hull box, and its part's id. */
+async function hull(min = [-20, -20, 0], max = [20, 20, 20]): Promise<{ s: Session; part: number }> {
+  const s = new Session(rootedFiles(root));
+  await call(s, 'new_design', { name: 'Pod' });
+  await call(s, 'add_part_of_type', { type: 'Hull', geom: { faces: { shapes: [{ shape: 'box', args: [min, max] }] } } });
+  return { s, part: s.doc!.design.parts[0]!.id };
+}
+/** A room that floats, made of the hull box. */
+async function pod(): Promise<{ s: Session; part: number }> {
+  const made = await hull();
+  await call(made.s, 'add_room_from_hull', { part: made.part, name: 'Pod' });
+  return made;
+}
+const platform = (s: Session, more: object = {}) => call(s, 'add_platform', { room: 'Pod', at: [0, 0, 8], name: 'Deck', size: [10, 8], ...more });
+
+describe("Claude's tools for hull rooms and platforms", () => {
+  it('add_room_from_hull makes one room in one step', async () => {
+    const { s, part } = await hull();
+    const before = s.doc!.design.parts;
+    const { text } = await call(s, 'add_room_from_hull', { part, name: 'Pod' });
+    expect(text).toMatch(/^Made Pod from part /);
+    expect(text).toMatch(/weightless/);
+    expect(rows(s).map((r) => r.name)).toEqual(['Pod']);
+    await call(s, 'undo');
+    expect(s.doc!.design.parts).toEqual(before);
+  });
+
+  it('add_room_from_hull takes a gravity', async () => {
+    const { s, part } = await hull();
+    const { text } = await call(s, 'add_room_from_hull', { part, name: 'Pod', gravity: { down: 'flat' } });
+    expect(text).toMatch(/down straight down/);
+  });
+
+  it('each refusal in its own words, and nothing changes', async () => {
+    const { s, part } = await pod();
+    const before = s.doc!.design;
+    await expect(call(s, 'add_room_from_hull', { part })).rejects.toThrow(/Pod is made from part/);
+    await expect(call(s, 'add_room_from_hull', { part: 999 })).rejects.toThrow(/no part 999/);
+    expect(s.doc!.design).toBe(before);
+    const low = await hull([0, 0, 0], [20, 20, 2]);
+    await expect(call(low.s, 'add_room_from_hull', { part: low.part })).rejects.toThrow(/too narrow/);
+    expect(rows(low.s)).toEqual([]);
+  });
+
+  it('add_platform by size, by outline and as a whole floor, each one step', async () => {
+    const shapes = [{ size: [10, 8] }, { size: undefined, outline: [[-5, -4], [5, -4], [0, 4]] }, { size: undefined, whole_floor: true }];
+    for (const shape of shapes) {
+      const { s } = await pod();
+      const before = s.doc!.design.parts;
+      const { text } = await platform(s, shape);
+      expect(text).toMatch(/^Made Deck, a platform in Pod/);
+      expect(rowOf(s, 'Deck')).toMatchObject({ platform: true, within: rowOf(s, 'Pod').key });
+      // The pod has no way in yet, which the list says as well.
+      expect((await call(s, 'list_rooms')).text).toMatch(/1 room, 1 platform\b[^\n]*\nPod[^\n]*\n {2}Deck[^\n]*platform in Pod/);
+      await call(s, 'undo');
+      expect(s.doc!.design.parts).toEqual(before);
+    }
+  });
+
+  it('add_platform takes one shape', async () => {
+    const { s } = await pod();
+    await expect(platform(s, { whole_floor: true })).rejects.toThrow(/one of them/);
+    await expect(platform(s, { size: undefined })).rejects.toThrow(/give its shape/);
+  });
+
+  it('set_room sets the gravity height of a platform, and of nothing else', async () => {
+    const { s } = await pod();
+    await platform(s);
+    const key = rowOf(s, 'Deck').key!;
+    await call(s, 'set_room', { room: 'Deck', gravity_height: 6 });
+    expect(platformHeight(design(s), companion(s), key)).toMatchObject({ ft: 6, shown: true });
+    await call(s, 'set_room', { room: 'Deck', gravity_height: 'full' });
+    expect(platformHeight(design(s), companion(s), key).ft).toBeGreaterThan(6);
+    await expect(call(s, 'set_room', { room: 'Deck', gravity_height: 'high' })).rejects.toThrow(/jump_out/);
+    await expect(call(s, 'set_room', { room: 'Pod', gravity_height: 6 })).rejects.toThrow(/for a platform/);
+  });
+
+  it('set_room_edges holds and opens all of them', async () => {
+    const { s } = await pod();
+    await platform(s);
+    const holds = () => roomEdges(design(s), companion(s), rowOf(s, 'Deck').key!).map((e) => e.holds);
+    expect(holds().every((h) => h === 'open')).toBe(true);
+    await call(s, 'set_room_edges', { room: 'Deck', edges: ['all'], open: false });
+    expect(holds().every((h) => h === 'barrier')).toBe(true);
+    await call(s, 'set_room_edges', { room: 'Deck', edges: ['all'], open: true });
+    expect(holds().every((h) => h === 'open')).toBe(true);
+    await expect(call(s, 'set_room_edges', { room: 'Deck', edges: ['p9.1'], open: true })).rejects.toThrow(/has no edge p9\.1/);
+    await expect(call(s, 'set_room_edges', { room: 'Deck', edges: ['all', 'p1.1'], open: true })).rejects.toThrow(/'all' alone/);
+  });
+
+  it('set_firing_point, and back to the station', async () => {
+    const s = new Session(rootedFiles(root));
+    await call(s, 'new_design', { name: 'Gunboat' });
+    await call(s, 'add_room', { name: 'Fire', walls: 'plain', light: 'Bright', at: [0, 0, 0], size: [20, 20, 10] });
+    await call(s, 'add_station_or_berth', { room: 'Fire', kind: 'station', type: 'StationFireControl', at: [0, 5, 4], facing_deg: 270 });
+    const station = s.doc!.design.parts.find((p) => p.type === PART_TYPES.StationFireControl)!.id;
+    await call(s, 'set_firing_point', { station, at: [0, 60, 5] });
+    expect(firingPoint(design(s), companion(s), station)).toMatchObject({ at: [0, 60, 5], atStation: false, part: null });
+    expect((await call(s, 'get_part', { id: station })).text).toMatch(/Firing point \(0, 60, 5\), in open space/);
+    await call(s, 'set_firing_point', { station, at_station: true });
+    expect(firingPoint(design(s), companion(s), station).atStation).toBe(true);
+    await expect(call(s, 'set_firing_point', { station })).rejects.toThrow(/one of the two/);
+  });
+
+  it('add_station_or_berth takes a firing point in the same step', async () => {
+    const s = new Session(rootedFiles(root));
+    await call(s, 'new_design', { name: 'Gunboat' });
+    await call(s, 'add_room', { name: 'Fire', walls: 'plain', light: 'Bright', at: [0, 0, 0], size: [20, 20, 10] });
+    const before = s.doc!.design.parts;
+    const { text } = await call(s, 'add_station_or_berth', { room: 'Fire', kind: 'station', type: 'StationFireControl', at: [0, 5, 4], facing_deg: 270, firing_point: [0, 60, 5] });
+    expect(text).toMatch(/Firing point \(0, 60, 5\)/);
+    await call(s, 'undo');
+    expect(s.doc!.design.parts).toEqual(before);
+  });
+
+  it('pull_room_wall makes a platform in a room that floats', async () => {
+    const { s } = await pod();
+    await call(s, 'add_room', { name: 'Hall', walls: 'plain', light: 'Bright', at: [40, 0, 0], size: [20, 20, 10] });
+    await call(s, 'set_room', { room: 'Hall', gravity: { down: 'none' } });
+    const { text } = await call(s, 'pull_room_wall', { room: 'Hall', of: 'p1.1', stretch: [-4, 4], out: -6, as: 'platform' });
+    expect(text).toMatch(/platform/);
+    expect(rows(s).filter((r) => r.platform)).toHaveLength(1);
+  });
+
+  it('hull_distance is kept, from add_room_from_hull and from set_room', async () => {
+    const { s, part } = await hull();
+    await call(s, 'add_room_from_hull', { part, name: 'Pod', hull_distance: 3 });
+    expect(record(s, 'Pod').walked).toMatchObject({ kind: 'filled', insetFt: 3 });
+    await call(s, 'set_room', { room: 'Pod', hull_distance: 2 });
+    expect(record(s, 'Pod').walked).toMatchObject({ kind: 'filled', insetFt: 2 });
+  });
+
+  it('pull_room_wall takes a wall of a hull part by a place on it', async () => {
+    const { s } = await pod();
+    const before = s.doc!.design;
+    await expect(call(s, 'pull_room_wall', { room: 'Pod', of: 'hull', out: 10 })).rejects.toThrow(/\bat\b/);
+    await expect(call(s, 'pull_room_wall', { room: 'Pod', of: 'p1.1', out: 10 })).rejects.toThrow(/\bat\b/);
+    expect(s.doc!.design).toBe(before);
+    await call(s, 'pull_room_wall', { room: 'Pod', at: [20, 0, 4], out: 15 });
+    expect(rows(s)).toHaveLength(2);
+  });
+
+  it('list_rooms gives the middle a room has after a resize', async () => {
+    const s = new Session(rootedFiles(root));
+    await call(s, 'new_design', { name: 'Sizes' });
+    await call(s, 'add_room', { name: 'Galley', walls: 'plain', light: 'Bright', at: [0, 0, 0], size: [12, 12, 9] });
+    await call(s, 'resize_room', { room: 'Galley', side: 'front', by: 10 });
+    expect((await call(s, 'list_rooms')).text).toMatch(/middle \(0, 5, 0\)/);
+    expect((await call(s, 'list_rooms', { room: 'Galley' })).text).toMatch(/middle \(0, 5, 0\)/);
+  });
+
+  it('a room from a hull part says how far from the hull people stop, and takes inner walls', async () => {
+    const { s } = await pod();
+    expect((await call(s, 'list_rooms', { room: 'Pod' })).text).toMatch(/people stop up to [\d.]+ ft from the hull; no walls of its own/);
+    await call(s, 'set_room', { room: 'Pod', inner_walls: true });
+    expect((await call(s, 'list_rooms', { room: 'Pod' })).text).toMatch(/; walls of its own/);
+    expect(record(s, 'Pod').seen.kind).toBe('parts');
+  });
+});

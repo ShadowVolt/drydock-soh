@@ -165,14 +165,15 @@ const importMeshTool: ToolDef = {
     if (preview === true) {
       const r = previewImport(doc.design, data, opts as unknown as ImportOptions);
       const lines = [
-        `Preview of ${path} (nothing changed): ${plural(r.parts, 'part')}, ${plural(r.triangles, 'triangle')}${r.dropped ? `, ${r.dropped} degenerate dropped` : ''}${r.flippedToCw ? `, ${r.flippedToCw} turned to match their shell` : ''}.`,
+        `Preview of ${await s.readPath(path)} (nothing changed): ${plural(r.parts, 'part')}, ${plural(r.triangles, 'triangle')}${r.dropped ? `, ${r.dropped} degenerate dropped` : ''}${r.flippedToCw ? `, ${r.flippedToCw} turned to match their shell` : ''}.`,
         `It adds about ${bytes(r.bytesEstimate)} to the design's memory, leaving ${bytes(r.budgetLeftAfter)} of the 120,000,000-byte limit${r.budgetLeftAfter < 0 ? ' (over it)' : ''}.`,
         ...(r.materialsUsed.length ? [`Materials: ${r.materialsUsed.join(', ')}.`] : []),
         ...(r.warning ? [`Warning: ${r.warning}`] : []),
       ];
       return { text: lines.join(NL) };
     }
-    return s.edit(`import ${path}`, [importMesh(data, opts as unknown as ImportOptions)]);
+    const r = await s.edit(`import ${path}`, [importMesh(data, opts as unknown as ImportOptions)]);
+    return { ...r, text: `Read ${await s.readPath(path)}.${NL}${r.text}` };
   },
 };
 
@@ -258,7 +259,7 @@ const fitToReferenceTool: ToolDef = {
       try {
         [w] = pngSize(png);
       } catch (e) {
-        throw new ToolRefused(`compare_with_reference: ${p.file} can't be read: ${(e as Error).message}`);
+        throw new ToolRefused(`compare_with_reference: ${s.fullPath(p.file)} can't be read: ${(e as Error).message}`);
       }
       refs.push({ view: p.view as ReferenceView, png, ftPerPx: p.widthFt / w, origin: p.origin });
     }
@@ -268,8 +269,6 @@ const fitToReferenceTool: ToolDef = {
       if (typeof o.path !== 'string' || o.path === '') throw new ToolRefused(`compare_with_reference: references[${i}].path must be a file path`);
       refs.push({ view: o.view as ReferenceView, png: await s.files.read(o.path) });
     }
-    // The user may have opened another design while the drawings were read: refuse before anything is worked out or written.
-    s.requireDoc('compare_with_reference');
     const fit = fitToReference(d, refs, {
       ...(f.length_ft === undefined ? {} : { lengthFt: f.length_ft }),
       ...(f.beam_ft === undefined ? {} : { beamFt: f.beam_ft }),
@@ -319,9 +318,10 @@ const placeKitTool: ToolDef = {
         const size = [0, 1, 2].map((a) => num(p.bounds.max[a]! - p.bounds.min[a]!)).join(' x ');
         return `- ${p.name === '' ? '(no group)' : `"${p.name}"`}: ${plural(p.partIds.length, 'part')}, ${size} ft, from (${p.bounds.min.map(num).join(', ')})`;
       });
-      return { text: [`${f.library}: ${plural(pieces.length, 'kit piece')} (nothing changed).`, ...rows].join(NL) };
+      return { text: [`${await s.readPath(f.library)}: ${plural(pieces.length, 'kit piece')} (nothing changed).`, ...rows].join(NL) };
     }
-    return s.edit(`place kit from ${f.library}`, [placeKit(library, f.placements as unknown as KitPlacement[], gameTexturesOf(bytes))]);
+    const r = await s.edit(`place kit from ${f.library}`, [placeKit(library, f.placements as unknown as KitPlacement[], gameTexturesOf(bytes))]);
+    return { ...r, text: `Read ${await s.readPath(f.library)}.${NL}${r.text}` };
   },
 };
 
@@ -464,7 +464,7 @@ const bakeTexturesTool: ToolDef = {
     const what =
       kinds[0] === 'colour' ? `the color [${(material as readonly number[]).join(', ')}]`
       : kinds[0] === 'pattern' ? `procedural ${String(m.pattern)}`
-      : `${kinds[0] === 'image' ? String(m.image) : `a generated ${String((m.generate as { kind?: unknown }).kind)}`} tiled every ${num((material as { tileFt: number }).tileFt)} ft`;
+      : `${kinds[0] === 'image' ? await s.readPath(String(m.image)) : `a generated ${String((m.generate as { kind?: unknown }).kind)}`} tiled every ${num((material as { tileFt: number }).tileFt)} ft`;
     const marks: AtlasMark[] = pendingMarks.map(({ rest, where, draw }) => atlasMark({ ...rest, image: draw().png } as never, `${tool}: ${where}`));
     const faces = wholeSelections(s.requireDoc(tool).design, f.faces as unknown as UvSelection[]);
     // Default floors and ceilings of rooms make way for the sheet.
@@ -601,7 +601,7 @@ const memoryBreakdownTool: ToolDef = {
 const shapeNotesTool: ToolDef = {
   name: 'find_shape_faults',
   description:
-    "The shape faults of the open design: faces lit from behind (their stored normals point away from the side they show), collapsed and sliver faces, T-junctions, void shells the game's inside test misreads, ragged seams, thin wedges, flat bands on a smooth part, breaks in the light, and the triangle budget. " +
+    "The shape faults of the open design: faces lit from behind (their stored normals point away from the side they show), collapsed and sliver faces, T-junctions, void shells the game's inside test misreads, ragged seams, thin wedges, flat bands on a smooth part, shading lines, and the triangle budget. " +
     "They don't block Finalize but show as dark faces, seams or holes in the game. Changes nothing.",
   more: "Pieces turned inside out are in check (piece-inside-out); an open sheet that looks the wrong way is in neither, and render_view with face_orientation shows it.",
   inputSchema: objectSchema({}),

@@ -64,6 +64,21 @@ describe('the words at the pointer', () => {
     expect(r.says()).toBeNull();
   });
 
+  it('asks again at once for a name that shows, and brings none where none shows', () => {
+    const r = rig({ tool: 'Front' });
+    r.tip.again();
+    r.move([10, 20]);
+    r.tip.again();
+    expect(r.says()).toBeNull();
+    vi.advanceTimersByTime(HOVER_MS);
+    r.at.tool = 'Behind';
+    r.tip.again();
+    expect(r.says()).toBe('Behind');
+    r.at.tool = '';
+    r.tip.again();
+    expect(r.says()).toBeNull();
+  });
+
   it('what is pointed at stands there at once, asked once a frame', () => {
     const r = rig();
     const asked: (Px | null)[] = [];

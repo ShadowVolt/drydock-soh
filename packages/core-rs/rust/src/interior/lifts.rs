@@ -8,8 +8,8 @@ use super::given::{Outline, RoomRef};
 use super::keep::{made_of, LinkMade, StopMade};
 use super::leaf::{held_at, make_leaf, LeafSpec};
 use super::links::{change_made, check_outline, end_on, parts_from, remake_with_rooms, up_at, walked_parts};
-use super::openings::{cut_sheet, facets, size_of, upright, wall_under, Opening, ROUND_OPENING_FT};
-use super::passage::{passage, place_of, Beyond, PassageSpec, Place, HATCH};
+use super::openings::{cut_sheet, facets, middle2, size_of, upright, wall_under, Opening, ROUND_OPENING_FT};
+use super::passage::{passage, place_of, walked_reach, Beyond, Passage, PassageSpec, Place, HATCH};
 use crate::build::path_frames::col;
 use super::shape::{pieces_of, straight_outline, walked_shells, ShellOptions, LEAST_SET_IN_FT};
 use super::surfaces::{grid_of, in_look, piece_surfaces, Grid};
@@ -34,7 +34,7 @@ use crate::mesh::Mesh;
 use crate::model::change::ChangeEvent;
 use crate::model::commands::set_part_settings;
 use crate::model::edit::{Cx, Made, Op, State};
-use crate::model::mat4::{identity, invert_affine, multiply, Mat4};
+use crate::model::mat4::{apply_point, identity, invert_affine, multiply, Mat4};
 use crate::model::settings::{setting_of, SettingValue};
 use crate::model::state_parts::{decode_lift, encode_lift, LiftBody, LiftStop, DOOR_LIFT};
 use crate::model::transform::transform_faces;
@@ -271,7 +271,7 @@ fn stop_door(w: &Work, l: &RoomLink, made: &LinkMade, i: usize) -> Result<Option
     let wall = wall_under(w, &r, &here)?.ok();
     let far = wall.as_ref().map_or(0.0, |x| x.rim.iter().map(|p| p[2]).sum::<f64>() / x.rim.len() as f64);
     Ok(Some(StopDoor {
-        place: place_of(&o, &col(&at, 2))?,
+        place: Place { reach: [walked_reach(w, &r)?; 2], ..place_of(&o, &col(&at, 2))? },
         sides: [Beyond::Walked(walked_parts(d, &r)), Beyond::Car(col(&at, 3))],
         walls: [0.0, far.max(0.0)],
         group: super::links::group_of_room(d, &r),
@@ -346,13 +346,18 @@ fn panel_place(w: &Work, l: &RoomLink, made: &LinkMade, at: &Mat4, i: usize) -> 
     // +z back over the floor, +y up.
     let turn: Mat4 = [0.0, 0.0, -1.0, far - 0.4, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, SWITCH_HEIGHT_FT, 0.0, 0.0, 0.0, 1.0];
     let [x, y] = HALF;
-    Ok(Place { frame: multiply(at, &turn), outline: vec![[-x, -y], [x, -y], [x, y], [-x, y]], level: false, open: false, out: None })
+    Ok(Place { frame: multiply(at, &turn), outline: vec![[-x, -y], [x, -y], [x, y], [-x, y]], level: false, open: false, out: None, reach: [0.0; 2] })
 }
 
 // ------------------------------------------------------------------ following
 
 /// The doorways, switches' places and, with crew on, the tied paths of a lift. Each doorway stops at the car's wall.
 pub fn wanted_of_lift(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError> {
+    Ok(stop_passages(w, key)?.into_iter().flat_map(|x| x.1.wanted).collect())
+}
+
+/// The way through each stop's door, and where that is in the ship.
+fn stop_passages(w: &Work, key: &Text) -> Result<Vec<(Vec3, Passage)>, SohError> {
     let l = w.link(key)?;
     let made = made_of(&l);
     let Some(owner) = link_frame(&w.rooms(), &l) else { return Ok(vec![]) };
@@ -363,7 +368,8 @@ pub fn wanted_of_lift(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError>
         let door = made.held.iter().find(|h| h.stop.as_ref() == Some(&s.id)).map(|h| h.part);
         let prefix = format!("{}.", s.id);
         let spec = PassageSpec { place: &j.place, sides: j.sides, door, prefix: &prefix, path: l.crew, path_into_ft: None, to_owner };
-        out.extend(passage(w.design(), &spec)?.wanted);
+        let [x, y] = middle2(&j.place.outline);
+        out.push((apply_point(&j.place.frame, &[x, y, 0.0]), passage(w.design(), &spec)?));
     }
     Ok(out)
 }
@@ -530,6 +536,9 @@ fn lift_notes(w: &mut Work, key: &Text, given: &[Option<Text>]) -> Result<(), So
         if dot(&up, &col(at, 2)) < HATCH {
             w.note(format!("The car at \"{}\" doesn't stand upright in {}: people coming out of it fall to that room's floor.", made.stops[i].name, r.name));
         }
+    }
+    for (at, p) in stop_passages(w, key)? {
+        w.notes(p.amiss.iter().map(|x| x.words(&at)));
     }
     Ok(())
 }

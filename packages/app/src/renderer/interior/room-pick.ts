@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
-// What a click in the view picks where the hands leave it (hands/hands.ts): in Crew a room by its own walls, floor or shape, and anywhere what isn't of a room as the part it is, nearest
-// first. A second click in the same place picks what lies behind. While the game's parts show, walked spaces, paths and barriers are picked as parts.
+// What a click in the view picks where the hands leave it (hands/hands.ts): in Crew a room by its walls, floor or ceiling, though they are glass there or only the hull's own inside
+// (hands/under.ts roomsAlong), and anywhere what isn't of a room as the part it is, nearest first. A second click in the same place picks what lies behind. While the game's parts show, walked spaces, paths and barriers are picked as parts.
 import * as api from '@drydock-soh/core/api';
 import type { RoomId, RoomListRow } from '../../shared/interior-protocol';
 import { gameKinds } from '../view/game-parts';
 import { isClick } from '../view/navigation';
 import { rowOf } from '../view/part-rows';
 import { hitsAt } from '../view/picking';
+import { castOnce } from '../view/ship-ray';
 import type { InteriorDeps, Mods, Px } from './deps';
+import { roomsAlong } from './hands/under';
 
 export type Picked = { readonly room: RoomId } | { readonly part: number };
 
@@ -20,6 +22,7 @@ export class RoomPick {
   /** What lies under `px`, in the order clicks in place take it. */
   under(px: Px): readonly Picked[] {
     const { state, ctx } = this.d;
+    if (ctx.jobs.interior.now === 'crew') return this.underCrew(px);
     const rows = state.view?.rooms ?? [];
     const own = byPart(rows, (r) => r.own);
     const host = this.d.host();
@@ -37,6 +40,23 @@ export class RoomPick {
       if (!room || rowOf(host.design, id)?.type === api.PART_TYPES.Mesh) put(`p${id}`, { part: id });
     }
     return found;
+  }
+
+  /** The same in Crew, where the rooms are glass: a room is taken by where one looks into it all the same. */
+  private underCrew(px: Px): readonly Picked[] {
+    const { scene, viewport, shown } = this.d.ctx.view;
+    const ray = viewport.ray(px);
+    const cast = castOnce(scene, ray);
+    const rooms = roomsAlong(this.d, px, cast);
+    const own = byPart(this.d.state.view?.rooms ?? [], (r) => r.own);
+    const things = hitsAt(scene, ray, shown.unpickable(), cast).flatMap((part) => {
+      if (own.has(part) && scene.gameSide(part) === null) return [];
+      const h = cast().find((x) => x.object.userData.partId === part);
+      // The glass outside, which is taken where nothing else is, doesn't stand before a room.
+      const glass = scene.only && scene.glass(part, scene.drawnMaps(part)?.drawnToFace[h?.faceIndex ?? -1] ?? -1);
+      return rooms.length && glass ? [] : [{ part, at: h?.distance ?? Infinity }];
+    });
+    return [...rooms, ...things].sort((a, b) => a.at - b.at).map((x) => ('room' in x ? { room: x.room } : { part: x.part }));
   }
 
   /** Picks at `px`: rooms into the state, parts into the Selection. False when nothing of a room is there, and the view's own pick runs. */

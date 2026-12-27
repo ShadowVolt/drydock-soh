@@ -66,7 +66,7 @@ use crate::format::errors::SohError;
 use crate::format::geometry::decode_face_attr;
 use crate::format::part_types::{BARRIER, HULL, HULL_VOID, MESH, ROOM, ROOM_VOID, WINDOW};
 use crate::format::parts::{Part, PartBody, PartId};
-use crate::interior::cuts::{same_face, with_walls_whole};
+use crate::interior::cuts::{has_link_holes, same_face, with_walls_whole};
 use crate::companion::drawings::{drawing_of, with_drawing, Drawing};
 use crate::given::{plural, AxisOrDirection, Twin, TypeOrName};
 use crate::js::jsmath::{hypot3, pow};
@@ -833,6 +833,17 @@ impl Op for AddSectionLoft {
     }
 }
 
+/// Runs a tool on hull parts with the holes of their doors, windows and hallways closed, and has each cut again where its door is: the wall is one thing to whoever slices or bends it, and its rooms
+/// go by the whole of it. For a tool that is told no faces by their numbers, which the closed holes change.
+fn on_whole_walls<'a>(before: &State, parts: &[PartId], tool: impl Fn(&State) -> Result<Made<'static>, SohError>) -> Result<Made<'a>, SohError> {
+    if parts.iter().any(|p| has_link_holes(before, *p)) {
+        if let Some(made) = with_walls_whole(before, parts, &tool)? {
+            return Ok(made);
+        }
+    }
+    tool(before)
+}
+
 /// Slices part `id` (a Hull or Mesh part) with `plane`, as sliceFaces does with `opts`: 'trim' (the default) keeps the side the normal points away from and caps the cut; 'split' adds the cut's edges for a panel line or chine.
 #[derive(Clone)]
 pub struct SlicePart {
@@ -847,6 +858,13 @@ impl Op for SlicePart {
     }
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        on_whole_walls(before, &[self.id], |s| self.on(s))
+    }
+}
+
+impl SlicePart {
+    /// The edit on the part as it stands.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
         let (id, d) = (self.id, before.design());
         let what = format!("can't slice part {id}");
         let faces = editable_part(d, id, &what)?;
@@ -1243,6 +1261,13 @@ impl Op for SubdivideParts {
     }
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        on_whole_walls(before, &self.list(), |s| self.on(s))
+    }
+}
+
+impl SubdivideParts {
+    /// The edit on the parts as they stand.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
         let (list, d, opts) = (self.list(), before.design(), &self.opts);
         if list.is_empty() {
             return Err(SohError::new("can't subdivide parts: give at least one part id, as a list such as [3]"));
@@ -1356,7 +1381,7 @@ impl Op for BevelEdges {
         let width = metres(o.width, None);
         let how = if o.profile == Some(BevelOptionsProfile::Chamfer) { format!("chamfered {width}") } else { format!("rounded {width} in {}", count(r.segments, "segment")) };
         let more = if r.added >= 0.0 { format!("adding {}", count(r.added, "triangle")) } else { format!("with {} fewer triangle{}", -r.added, if r.added == -1.0 { "" } else { "s" }) };
-        let note = format!("bevelled {} of part {id}, {how}, {more}; the design now has {}", count(f64::from(r.edges), "edge"), triangles(rest + tris(&out)));
+        let note = format!("beveled {} of part {id}, {how}, {more}; the design now has {}", count(f64::from(r.edges), "edge"), triangles(rest + tris(&out)));
         replaced(before, id, &out, std::iter::once(note).chain(r.note()).collect())
     }
 }
@@ -1513,6 +1538,14 @@ impl Op for SymmetrizePart {
     }
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        // A copy on the other side has the holes too.
+        if self.s.twin.is_some() { self.on(before) } else { on_whole_walls(before, &[self.id], |s| self.on(s)) }
+    }
+}
+
+impl SymmetrizePart {
+    /// The edit on the part as it stands.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
         let (id, s, d) = (self.id, &self.s, before.design());
         let what = format!("can't symmetrize part {id}");
         let refuse = |text: String| Err(SohError::new(format!("{what}: {text}")));
@@ -1690,6 +1723,13 @@ impl Op for DeformPart {
     }
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        on_whole_walls(before, &[self.id], |s| self.on(s))
+    }
+}
+
+impl DeformPart {
+    /// The edit on the part as it stands.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
         let (id, d) = (self.id, before.design());
         let what = format!("can't deform part {id}");
         let faces = editable_part(d, id, &what)?;
@@ -1741,6 +1781,13 @@ impl Op for DecimateParts {
     }
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        on_whole_walls(before, &once(&self.ids), |s| self.on(s))
+    }
+}
+
+impl DecimateParts {
+    /// The edit on the parts as they stand.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
         let (list, d, plan) = (once(&self.ids), before.design(), &self.plan);
         if list.is_empty() {
             return Err(SohError::new("can't decimate parts: give at least one part id, as a list such as [3]"));

@@ -388,8 +388,8 @@ const FIELDS: Readonly<Record<string, Texts>> = {
   'text font texture at height_ft color up normal mirror over_bends dry_run': {
     text: '', font: '', texture: '', at: 'center', height_ft: '', color: '', up: '', normal: '', mirror: 'mirror across ship', over_bends: '', dry_run: 'only report',
   },
-  'room kind type at facing_deg attach_to whole_place on_station': {
-    room: '', kind: '', type: '', at: '', facing_deg: '0=+x, 90=+y', attach_to: '', whole_place: '', on_station: '',
+  'room kind type at facing_deg attach_to whole_place on_station firing_point firing_part': {
+    room: '', kind: '', type: '', at: '', facing_deg: '0=+x, 90=+y', attach_to: '', whole_place: '', on_station: '', firing_point: 'fire control: where shots start', firing_part: 'part it is on and goes with',
   },
   offset: { offset: 'feet from the picked edges, not along any of them' },
   'distanceFt elements': { distanceFt: 'feet; 1 at most', elements: 'only these points' },

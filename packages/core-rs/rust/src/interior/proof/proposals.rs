@@ -5,7 +5,7 @@
 use super::room_edits::made;
 use crate::format::units::FEET_PER_METER;
 use crate::interior::read::{propose_room, Proposal};
-use crate::vec3::Vec3;
+use crate::vec3::{distance, length, Vec3};
 use crate::wire::SohError;
 
 /// A Mesh box; `inward`: its faces show to the inside.
@@ -65,4 +65,114 @@ fn a_box_with_a_hole_is_open() {
     let gap = [&shut[..], &[slab([-1.0, -1.0, 0.0], [8.0, 0.0, 9.0]), slab([11.0, -1.0, 0.0], [21.0, 0.0, 9.0])]].concat();
     let p = asked(&gap, [10.0, 10.0, 3.0]).unwrap_or_else(|e| panic!("{}", e.message));
     assert!(p.leaks.len() == 1 && (p.leaks[0].width_ft - 3.0).abs() <= 1.0, "{:?}", p.leaks.iter().map(|l| (l.at, l.width_ft)).collect::<Vec<_>>());
+}
+
+/// The point asked about says nothing of how far the walls are.
+#[test]
+fn a_large_box_is_found_from_anywhere_in_it() {
+    let boxes: [([f64; 3], Vec3); 6] = [([40.0, 40.0, 121.0], [0.1, 0.1, 60.5]), ([40.0, 40.0, 70.0], [0.1, 0.1, 1.0]), ([121.0, 40.0, 20.0], [0.1, 0.1, 5.0]), ([100.0, 40.0, 20.0], [25.0, 0.1, 5.0]), ([200.0, 40.0, 20.0], [-90.0, 12.0, 5.0]), ([900.0, 300.0, 60.0], [0.1, 0.1, 5.0])];
+    for ([x, y, z], at) in boxes {
+        is(asked(&[slab([-x / 2.0, -y / 2.0, 0.0], [x / 2.0, y / 2.0, z])], at), [-x / 2.0, -y / 2.0, x / 2.0, y / 2.0, z]);
+    }
+    // A small room far from the ends of a long ship keeps its small cells: a niche 2 ft deep is in it.
+    let ship = [slab([-500.0, -2.0, -1.0], [500.0, 40.0, 0.0]), slab([-500.0, -2.0, 9.0], [500.0, 40.0, 10.0]), slab([-1.0, 0.0, 0.0], [0.0, 20.0, 9.0]), slab([20.0, 0.0, 0.0], [21.0, 20.0, 9.0]), slab([-1.0, 20.0, 0.0], [21.0, 21.0, 9.0]), slab([-1.0, -3.0, 0.0], [8.0, 0.0, 9.0]), slab([11.0, -3.0, 0.0], [21.0, 0.0, 9.0]), slab([8.0, -3.0, 0.0], [11.0, -2.0, 9.0])];
+    let p = asked(&ship, [10.0, 10.0, 3.0]).unwrap_or_else(|e| panic!("{}", e.message));
+    assert_eq!((p.leaks.len(), p.pieces[0].outline.len()), (0, 8));
+}
+
+fn refused(parts: &[String], at: Vec3) -> String {
+    asked(parts, at).err().unwrap_or_else(|| panic!("{at:?} has a room")).message
+}
+
+#[test]
+fn outside_is_refused_as_outside() {
+    let b = [slab([-20.0, -20.0, 0.0], [20.0, 20.0, 20.0])];
+    for at in [[30.0, 0.0, 5.0], [0.0, 0.0, 60.0], [0.0, 0.0, -5.0]] {
+        assert!(refused(&b, at).contains("is outside the ship"), "{at:?}: {}", refused(&b, at));
+    }
+    // Between two legs under a hull, and on its roof beside a tower: in the ship's own box all the same.
+    let legs = [slab([-20.0, -20.0, 10.0], [20.0, 20.0, 20.0]), slab([-20.0, -2.0, 0.0], [-18.0, 2.0, 10.0]), slab([18.0, -2.0, 0.0], [20.0, 2.0, 10.0]), slab([-20.0, -20.0, 20.0], [-10.0, 20.0, 40.0])];
+    for at in [[0.0, 0.0, 5.0], [5.0, 0.0, 25.0]] {
+        assert!(refused(&legs, at).contains("is outside the ship"), "{at:?}: {}", refused(&legs, at));
+    }
+    assert!(refused(&[], [0.0; 3]).contains("is outside the ship"));
+}
+
+/// A hull part of one shape.
+fn hull(shape: &str, args: &str) -> String {
+    format!(r#"{{"op":"addPartOfType","args":["Hull",{{"faces":{{"shapes":[{{"shape":"{shape}","args":{args}}}]}}}}]}}"#)
+}
+
+/// Places all over a proposed room, in the ship, from its floor to its ceiling.
+fn all_over(p: &Proposal) -> Vec<Vec3> {
+    let (piece, f) = (&p.pieces[0], p.frame.unwrap());
+    let l: Vec<[f64; 2]> = piece.outline.iter().map(|c| c.at).collect();
+    let ends = |k: usize| l.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[k]), b.max(q[k])));
+    let ((x0, x1), (y0, y1)) = (ends(0), ends(1));
+    let share = |i: u32| (f64::from(i) + 0.47) / 24.0;
+    let plan = (0..24).flat_map(|i| (0..24).map(move |j| (i, j))).map(|(i, j)| [x0 + (x1 - x0) * share(i), y0 + (y1 - y0) * share(j)]);
+    plan.filter(|q| crate::build::hull::kernel::inside2(q, &l))
+        .flat_map(|q| {
+            let (a, b) = (crate::interior::shape::floor_at(&piece.floor, &q), crate::interior::shape::ceiling_at(piece, &q));
+            (0..8).map(move |k| [f[3] + q[0], f[7] + q[1], f[11] + a + (b - a) * (f64::from(k) + 0.5) / 8.0])
+        })
+        .collect()
+}
+
+/// In a round hull the face under a point slopes, and drawn on over the whole room it leads far out of the ship. A room there stays in the hull, wherever it is asked for.
+#[test]
+fn a_room_in_a_round_hull_ends_at_the_hull() {
+    // A foot in from the skin, all round and at every height, as a click on the hull asks; and in the middle.
+    let ball = [hull("sphere", "[[0,0,0],65,48,24]")];
+    let mut places: Vec<Vec3> = vec![[0.1, 0.2, 0.3], [0.1, 0.2, -61.0]];
+    for up in [-70.0f64, -40.0, -10.0, 25.0, 55.0, 80.0] {
+        for round in [3.0f64, 100.0, 215.0] {
+            let (a, b) = (up.to_radians(), round.to_radians());
+            places.push([a.cos() * b.cos(), a.cos() * b.sin(), a.sin()].map(|x| x * 63.6));
+        }
+    }
+    for at in places {
+        let p = asked(&ball, at).unwrap_or_else(|e| panic!("{at:?}: {}", e.message));
+        let all = all_over(&p);
+        let out = all.iter().filter(|q| length(q) > 65.0).count();
+        let far = all.iter().map(length).fold(0.0, f64::max);
+        assert!(!all.is_empty() && out * 3 < all.len() && far < 65.0 * 1.15, "{at:?}: {out} of {} places are out of the hull, the farthest {far:.1} ft from its middle", all.len());
+        assert!(all.iter().any(|q| distance(q, &at) < 12.0), "{at:?}: not round the place");
+        let tall = all.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[2]), b.max(q[2])));
+        assert!(tall.1 - tall.0 > 7.0, "{at:?}: nobody can stand in it");
+    }
+}
+
+/// Slanting floors and ceilings that are flat are the room's as they are.
+#[test]
+fn a_flat_slope_stays_a_slope() {
+    let wedge = [hull("mesh", "[[[-30,-45,-8],[30,-45,-8],[30,50,-2],[-30,50,-2],[-30,-45,14],[30,-45,14],[30,50,6],[-30,50,6]],[[3,2,1,0],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]]]")];
+    for at in [[0.1, 0.2, 0.0], [28.5, -40.0, 2.0], [-20.0, 45.0, 1.0]] {
+        let p = asked(&wedge, at).unwrap_or_else(|e| panic!("{at:?}: {}", e.message));
+        let crate::companion::Ceiling::Slope(top) = p.pieces[0].ceiling else { panic!("no slope") };
+        let floor = p.pieces[0].floor;
+        assert!((floor.y - 6.0 / 95.0).abs() < 1e-6 && (top.y + 8.0 / 95.0).abs() < 1e-6 && floor.x.abs() + top.x.abs() < 1e-6, "{at:?}: {floor:?} {top:?}");
+    }
+}
+
+/// Between the parts of a ship, outside every hull: walls all round it, and a beam that crosses over and under the place, close nothing.
+#[test]
+fn between_hulls_there_is_no_room() {
+    let b = |a: &str| hull("box", a);
+    let yard = [b("[[-50,-50,-20],[-40,50,20]]"), b("[[40,-50,-20],[50,50,20]]"), b("[[-50,40,-20],[50,50,20]]"), b("[[-50,-50,-20],[50,-40,20]]"), b("[[-45,-3,12],[45,3,16]]"), b("[[-45,-3,-16],[45,3,-12]]")];
+    let why = refused(&yard, [0.1, 0.2, 0.0]);
+    assert!(why.contains("would be outside"), "{why}");
+}
+
+#[test]
+fn three_reasons_each_for_its_own_case() {
+    let walls = [slab([-1.0, 0.0, 0.0], [0.0, 20.0, 9.0]), slab([20.0, 0.0, 0.0], [21.0, 20.0, 9.0]), slab([-1.0, 20.0, 0.0], [21.0, 21.0, 9.0]), slab([-1.0, -1.0, 0.0], [21.0, 0.0, 9.0])];
+    let (floor, roof) = (slab([-1.0, -1.0, -1.0], [21.0, 21.0, 0.0]), slab([-1.0, -1.0, 9.0], [21.0, 21.0, 10.0]));
+    let with = |w: &[String], more: &[&String]| [w.to_vec(), more.iter().map(|x| (*x).clone()).collect()].concat();
+    let at = [10.0, 10.0, 3.0];
+    let says = [refused(&with(&walls, &[&roof]), at), refused(&with(&walls, &[&floor]), at), refused(&with(&walls[..3], &[&floor, &roof]), at)];
+    for (i, words) in ["there is no floor under", "there is nothing over", "isn't closed"].iter().enumerate() {
+        assert_eq!(says.each_ref().map(|s| s.contains(words)), std::array::from_fn(|k| k == i), "{says:?}");
+    }
+    is(asked(&with(&walls, &[&floor, &roof]), at), [0.0, 0.0, 20.0, 20.0, 9.0]);
 }

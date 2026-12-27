@@ -31,6 +31,7 @@ type Px = readonly [number, number];
 /** Where Layout's tools stand on the shelf: the button, and the kind in its list; null where it has one alone. */
 const KINDS: Readonly<Partial<Record<InteriorAction, readonly [button: string, kind: string | null]>>> = {
   'interior.block': ['room', 'box'], 'interior.outline': ['room', 'corners'], 'interior.useShape': ['room', 'hull'], 'interior.corridor': ['hallway', null], 'interior.door': ['opening', 'door plain'], 'interior.opening': ['opening', 'gap'],
+  'interior.platformBox': ['platform', 'box'], 'interior.platformCorners': ['platform', 'corners'], 'interior.wholeFloor': ['platform', 'floor'],
   'interior.window': ['window', 'wall'], 'interior.steps': ['between', 'stairs'], 'interior.lift': ['between', 'lift'], 'interior.markEntrance': ['wayIn', 'mark'],
 };
 
@@ -509,15 +510,22 @@ export class InteriorApp {
 
   // ------------------------------------------------------------------ rooms by hand: the ship as it is saved, and walked
 
-  /** The ship as Save As writes it, read again. */
-  async saved(): Promise<api.Design> {
-    const before = await this.stamp();
-    const path = join(this.shared.data, `by-hand-${++this.shared.saves}.SoH`);
+  /** The bytes that Save As writes to `path`. */
+  async savedAs(path: string): Promise<Buffer> {
     await this.app.evaluate(({ dialog }, p) => {
       dialog.showSaveDialog = (async () => ({ canceled: false, filePath: p })) as unknown as typeof dialog.showSaveDialog;
     }, path);
     await this.key('Control+Shift+S');
-    await expect.poll(() => existsSync(path) && textInside(path) !== null, { timeout: 30_000 }).toBe(true);
+    // A file is put in place whole, so once it is there it is all there.
+    await expect.poll(() => existsSync(path) && readFileSync(path).length > 0, { timeout: 30_000 }).toBe(true);
+    return readFileSync(path);
+  }
+  /** The ship as Save As writes it, read again. */
+  async saved(): Promise<api.Design> {
+    const before = await this.stamp();
+    const path = join(this.shared.data, `by-hand-${++this.shared.saves}.SoH`);
+    await this.savedAs(path);
+    await expect.poll(() => textInside(path) !== null, { timeout: 30_000 }).toBe(true);
     // The first save names the ship after its file, and that is a step of its own (document.ts, firstSave).
     if (!this.named) {
       this.named = true;

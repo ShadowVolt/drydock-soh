@@ -70,7 +70,7 @@ const uvIslandsTool: ToolDef = {
 const RENDER_FIELDS = {
   texture: { type: 'string', description: "instead of faces, a texture by id (like tex-3): its UV layout at its own size, the islands of every face that shows it, clear behind the lines (a piece of a shared sheet: the piece), for painting over in another program" },
   picture: { type: 'boolean', description: "with texture: the texture's picture under the lines" },
-  save_png: { type: 'string', description: "a new PNG file to save the picture as, relative to the design's folder (the project folder with no design file); a file that is there is never written over" },
+  save_png: { type: 'string', description: "a new PNG file to save the picture as, relative to the design's folder; a file that is there is never written over" },
   faces: { type: 'array', description: 'the faces: UV selections, e.g. [{ part: 12, faces: [0, 3] }]', schema: UV_FACES_SCHEMA },
   layer: { type: 'string', description: "'base' (the faces' UVs, the default) or 'effect' (their effect UVs, over the first face's effect frame)" },
   checker: { type: 'boolean', description: 'a checker in place of the texture, to judge stretch' },
@@ -94,8 +94,9 @@ const renderUvTool: ToolDef = {
     const save = async (png: Uint8Array): Promise<string> => {
       if (f.save_png === undefined) return '';
       if (!/\.png$/i.test(f.save_png)) throw new ToolRefused(`${tool}: save_png is a file name that ends in .png`);
-      if (!(await s.files.writeNew(f.save_png, png))) throw new ToolRefused(`${tool}: there is a file at ${f.save_png} already, and it stays as it is. Give another name.`);
-      return ` Saved as ${s.files.full?.(f.save_png) ?? f.save_png}.`;
+      const at = s.files.full?.(f.save_png) ?? f.save_png;
+      if (!(await s.files.writeNew(at, png))) throw new ToolRefused(`${tool}: there is a file at ${at} already, and it stays as it is. Give another name.`);
+      return ` Saved as ${at}.`;
     };
     if (f.texture !== undefined) {
       const other = (['layer', 'checker', 'size'] as const).find((k) => f[k] !== undefined);

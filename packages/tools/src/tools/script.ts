@@ -74,10 +74,10 @@ const MAX_SCRIPT_BYTES = 1024 * 1024;
 const MAX_HELPERS = 16;
 const MAX_VALUES_CHARS = 1024 * 1024;
 
-/** A script file as text, under the path it was named by. */
+/** A script file as text, under its full path. */
 async function source(s: Session, path: string, field: string): Promise<ScriptSource> {
   const bytes = await hostFile(() => s.files.read(path, { maxBytes: MAX_SCRIPT_BYTES }), field);
-  return { name: path, code: await hostFile(() => new TextDecoder('utf-8', { fatal: true }).decode(bytes), field) };
+  return { name: await s.readPath(path), code: await hostFile(() => new TextDecoder('utf-8', { fatal: true }).decode(bytes), field) };
 }
 
 /** Refuses anything but a non-empty string. */

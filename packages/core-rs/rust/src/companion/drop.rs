@@ -120,7 +120,7 @@ fn library_of(unread: &Value) -> Option<&str> {
 fn space_ids(s: &Space) -> &[PartId] {
     match s {
         Space::Parts(ids) | Space::Hull { ids, .. } => ids,
-        Space::Fit { of, .. } => of,
+        Space::Fit { of, .. } | Space::Filled { of, .. } => of,
         Space::Pieces(_) | Space::Run(_) | Space::Body(_) => &[],
     }
 }
@@ -191,7 +191,7 @@ pub fn drop_room_parts(c: &Arc<Companion>, removed: &Ids, own: &Ids) -> Arc<Comp
     let keep = |ids: &mut Vec<PartId>| ids.retain(|id| !gone.contains(id));
     let owned = |parts: &mut Vec<OwnedPart>| parts.iter_mut().filter(|p| p.part.is_some_and(|id| gone.contains(&id))).for_each(|p| p.part = None);
     let space = |s: &mut Space| match s {
-        Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } => keep(ids),
+        Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } | Space::Filled { of: ids, .. } => keep(ids),
         Space::Pieces(_) | Space::Run(_) | Space::Body(_) => {}
     };
     let mut next: Option<RoomsEntry> = None;
@@ -239,7 +239,7 @@ pub fn untie_parts(c: &Arc<Companion>, gone: &Ids) -> Arc<Companion> {
     let mut next: Option<RoomsEntry> = None;
     let keep = |ids: &mut Vec<PartId>| ids.retain(|id| !gone.contains(id));
     let space = |s: &mut Space| match s {
-        Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } => keep(ids),
+        Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } | Space::Filled { of: ids, .. } => keep(ids),
         Space::Pieces(_) | Space::Run(_) | Space::Body(_) => {}
     };
     for (k, r) in e.rooms.iter() {
@@ -310,7 +310,7 @@ fn marks_through(s: &Arc<SurfaceEntry>, to: &dyn Fn(PartId) -> Option<PartId>) -
 }
 
 /// The companion without what was set on these parts by their ids: names, station sets, hidden
-/// faces, the saved routes that end at one, its place in a group, the ignored places about one, and the marks of the texture list. A station's set loses the parts that are gone and keeps
+/// faces, its firing point's part, the saved routes that end at one, its place in a group, the ignored places about one, and the marks of the texture list. A station's set loses the parts that are gone and keeps
 /// the rest.
 pub fn drop_part_marks(c: &Arc<Companion>, gone: &Ids) -> Arc<Companion> {
     fn without<T: Clone>(rec: &IdMap<T>, gone: &Ids) -> Option<IdMap<T>> {
@@ -324,6 +324,12 @@ pub fn drop_part_marks(c: &Arc<Companion>, gone: &Ids) -> Arc<Companion> {
     }
     if let Some(hidden) = without(&c.hidden_faces, gone) {
         next.hidden_faces = Arc::new(hidden);
+        changed = true;
+    }
+    if c.firing_points.iter().any(|(id, on)| gone.contains(id) || on.is_some_and(|p| gone.contains(&p))) {
+        // The point stays where it is, and says that its part is gone: the number may be another part's soon.
+        let left = c.firing_points.iter().filter(|(id, _)| !gone.contains(id)).map(|(id, on)| (*id, on.filter(|p| !gone.contains(p))));
+        next.firing_points = Arc::new(left.collect());
         changed = true;
     }
     let lost = |s: &StationSet| s.add.iter().chain(&s.remove).any(|id| gone.contains(id));
@@ -366,7 +372,7 @@ pub fn drop_part_marks(c: &Arc<Companion>, gone: &Ids) -> Arc<Companion> {
     super::groups::drop_group_parts(&super::ignored::drop_ignored(&next, gone), gone)
 }
 
-/// The hidden faces and marks of parts `from` handed to part `into`, which took their faces as they were (Join): `before`
+/// The hidden faces, marks and firing points of parts `from` handed to part `into`, which took their faces as they were (Join): `before`
 /// is the companion before the edit, `c` the one without the entries of the parts that are gone.
 pub fn hand_marks_on(c: &Arc<Companion>, before: &Companion, from: &[PartId], into: PartId) -> Arc<Companion> {
     let hid: Vec<Vec<Vec3>> = from.iter().filter_map(|id| before.hidden_faces.get(id)).flatten().cloned().collect();
@@ -375,10 +381,16 @@ pub fn hand_marks_on(c: &Arc<Companion>, before: &Companion, from: &[PartId], in
     // Room light that was baked into them: their corners' numbers are others now, and Clear then goes by the glow itself.
     let lit = before.surface.as_ref().and_then(|s| s.baked_light.as_ref());
     let baked: Vec<BakedMesh> = from.iter().filter_map(|id| lit?.parts.get(id)).flatten().cloned().collect();
-    if hid.is_empty() && surface.is_none() && baked.is_empty() {
+    let fired: Vec<PartId> = before.firing_points.iter().filter(|(id, on)| on.is_some_and(|p| from.contains(&p)) && c.firing_points.contains_key(id)).map(|(id, _)| *id).collect();
+    if hid.is_empty() && surface.is_none() && baked.is_empty() && fired.is_empty() {
         return c.clone();
     }
     let mut next = (**c).clone();
+    if !fired.is_empty() {
+        let mut points = (*c.firing_points).clone();
+        points.extend(fired.into_iter().map(|id| (id, Some(into))));
+        next.firing_points = Arc::new(points);
+    }
     if !hid.is_empty() {
         let mut hidden = (*c.hidden_faces).clone();
         hidden.entry(into).or_default().extend(hid);
@@ -638,6 +650,28 @@ mod tests {
         assert_eq!(n.doors[&PartId(2)], door(&[12], &[], &[]));
         // The part of a side leaves the record as it is.
         assert!(Arc::ptr_eq(&dropped(&c, &[3], &[]), &c));
+    }
+
+    #[test]
+    fn a_firing_point_outlives_its_part_and_goes_with_its_station() {
+        let on = |l: &[(u16, Option<u16>)]| -> Arc<IdMap<Option<PartId>>> { Arc::new(l.iter().map(|(k, p)| (PartId(*k), p.map(PartId))).collect()) };
+        let c = Arc::new(Companion { firing_points: on(&[(1, Some(5)), (2, Some(6)), (3, None)]), ..Companion::default() });
+        assert_eq!(dropped(&c, &[5], &[]).firing_points, on(&[(1, None), (2, Some(6)), (3, None)]));
+        assert_eq!(dropped(&c, &[1, 3], &[]).firing_points, on(&[(2, Some(6))]));
+        assert!(Arc::ptr_eq(&dropped(&c, &[4], &[]), &c));
+        // Joined into another part, the point goes on with that one.
+        let joined = hand_marks_on(&dropped(&c, &[5], &[]), &c, &ids(&[5]), PartId(9));
+        assert_eq!(joined.firing_points, on(&[(1, Some(9)), (2, Some(6)), (3, None)]));
+        // The file has them as they are, and what can't be read stays in it.
+        let text = crate::companion::text::write(&c, None);
+        assert!(text.contains("\"3\": null"), "{text}");
+        assert_eq!(crate::companion::text::read_companion(&text).unwrap().firing_points, c.firing_points);
+        for odd in [r#"{ "drydock": 1, "firingPoints": { "7": "bow" } }"#, r#"{ "drydock": 1, "firingPoints": [7] }"#] {
+            let read = crate::companion::text::read_companion(odd).unwrap();
+            let again = crate::companion::text::write(&read, None);
+            assert!(read.firing_points.is_empty() && again.contains("\"firingPoints\"") && again.contains('7'), "{again}");
+        }
+        assert!(!crate::companion::text::write(&Companion::default(), None).contains("firingPoints"));
     }
 
     #[test]

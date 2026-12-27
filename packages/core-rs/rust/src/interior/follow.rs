@@ -8,11 +8,16 @@
 //! How the ends of a link stand to each other is never assumed: it is read from the record at the start, where a joint that isn't a gap
 //! has both ends at one place, so the same relation is asked for after the move.
 
-use super::contents::{is_joint, reference_point, room_contents, RoomSpace};
-use super::extent::{grown, holds, room_bounds};
+use super::arrange::whole_set;
+use super::contents::{is_joint, own_parts, reference_point, room_contents, RoomSpace};
+use super::extent::{grown, holds, is_filled, room_bounds, space_corners, turned, walked_space};
 use super::lifts::follow_stops;
-use super::links::{gap_words, refresh_gap};
+use super::links::{gap_words, refresh_gap, settle_shut};
 use super::make::Remake;
+use super::open_ends::{lies_on, walls_round};
+use super::platforms::{host_of, platform_of};
+use super::moves::and_inside;
+use super::openings::size_of;
 use super::runs::{leg_place, run_length, run_place, short_leg, stretch_run, RunEnd, RunPlace, ShortLeg};
 use super::shape::carry_shells;
 use super::uses::follow_uses;
@@ -24,16 +29,17 @@ use crate::companion::drop::link_part_ids;
 use crate::companion::room_look::with_key;
 use crate::companion::rooms::{read_corners, squared};
 use crate::companion::rooms_write::corners_value;
-use crate::companion::{Companion, Corner, Gap, GapReason, LinkEnd, LinkOn, OwnedJob, RoomLink, RoomLinkKind, RoomRecord, RoomsEntry, Run, Space, Text};
+use crate::companion::{Companion, Corner, Gap, GapReason, GravityArea, GravityDown, LinkEnd, LinkOn, OwnedJob, RoomLink, RoomLinkKind, RoomRecord, RoomsEntry, Run, Space, Text};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::HULL;
 use crate::format::parts::PartId;
 use crate::geometry::walls::{skin_of_faces, skin_segment_hits};
+use crate::model::bodies::path_ends;
 use crate::model::commands::no_scale;
 use crate::model::edit::State;
 use crate::model::mat4::{apply_point, determinant3, identity, invert_affine, multiply, Mat4};
-use crate::vec3::{add_scaled, distance, dot, Vec3};
+use crate::vec3::{add_scaled, box_of, distance, dot, mid, sub, Vec2, Vec3};
 use crate::wire::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -97,7 +103,42 @@ const AT_DOOR_FT: f64 = 1.5;
 /// What follows when these rooms move, each by its matrix. `c` is the companion at the start. Links wholly among the moved rooms
 /// move whole; every gap on a moved room is tried again.
 pub fn plan_follow(d: &Arc<Design>, c: &Arc<Companion>, moves: &[(Text, Mat4)]) -> Result<FollowPlan, SohError> {
-    plan_shift(d, c, &Shift { rooms: moves.to_vec(), ..Shift::default() })
+    Ok(plan_or_stay(&State::new(d.clone(), c.clone()), Shift { rooms: moves.to_vec(), ..Shift::default() }, None)?.1)
+}
+
+/// The plan, and the shift with what stays behind. A hallway follows a platform it opens onto as it does any room. Its mouth is in the wall of the platform's room, so where that would come out of
+/// the wall, or the way there folds or runs through something, it stays as it is, and so does any other opening onto the platform: `share_mouths` gives it to the room.
+fn plan_or_stay(start: &State, mut shift: Shift, went: Option<&Went>) -> Result<(Shift, FollowPlan), SohError> {
+    let (d, c) = (start.design(), start.companion());
+    let plan = plan_with(d, c, &shift, went)?;
+    let Some(e) = c.rooms.as_ref().filter(|e| e.rooms.values().any(|r| platform_of(r).is_some())) else { return Ok((shift, plan)) };
+    let w = Work::reading(start)?;
+    let by = |k: &Text| shift.rooms.iter().find(|(x, _)| x == k).map(|x| x.1);
+    let mut stay: Vec<(Text, usize, Mat4)> = vec![];
+    for (key, l) in e.links.iter().filter(|(_, l)| l.gap.is_none()) {
+        for (i, x) in l.ends.iter().enumerate() {
+            let LinkEnd::Room { room, at, .. } = x else { continue };
+            let goes = |j: usize, k: &Text| shift.ends.iter().find(|(q, n, _)| q == key && *n == j).map(|x| x.2).or_else(|| by(k));
+            let (Some(m), Some(r)) = (goes(i, room), e.rooms.get(room).filter(|r| platform_of(r).is_some())) else { continue };
+            let other = l.ends.iter().enumerate().find_map(|(j, x)| if let LinkEnd::Room { room, .. } = x { (j != i).then_some((j, room)) } else { None });
+            let Some(host) = walls_round(&w, l, i)?.filter(|h| by(h) != Some(m) && other.is_none_or(|(j, k)| goes(j, k) != Some(m))) else { continue };
+            let Some(h) = e.rooms.get(&host) else { continue };
+            let walls = by(&host).unwrap_or_else(identity);
+            let hallway = other.and_then(|(_, k)| e.rooms.get(k)).is_some_and(|r| r.corridor && matches!(&r.seen, Space::Run(run) if !run.closed));
+            // Where it comes to in the wall as that is now.
+            let there = multiply(&invert_affine(&walls)?, &multiply(&m, &multiply(&r.frame, at)));
+            if !hallway || plan.gaps.iter().any(|g| g.link == *key) || lies_on(&w, h, l, i, &there)?.is_none() {
+                stay.push((key.clone(), i, walls));
+            }
+        }
+    }
+    if stay.is_empty() {
+        return Ok((shift, plan));
+    }
+    shift.ends.retain(|(k, i, _)| !stay.iter().any(|x| x.0 == *k && x.1 == *i));
+    shift.ends.extend(stay);
+    let plan = plan_with(d, c, &shift, went)?;
+    Ok((shift, plan))
 }
 
 /// One end of a link at the start and after.
@@ -133,8 +174,25 @@ impl End<'_> {
     }
 }
 
+/// Hull parts that go in the same step, all by `m`, and the rooms that are their inside: a corridor runs into them where they are after it, or not at all.
+struct Went {
+    m: Mat4,
+    hulls: HashSet<PartId>,
+    rooms: Vec<Text>,
+}
+
+/// `plan_or_stay` for a step that takes no hull part along.
+pub(super) fn plan_shifted(start: &State, shift: Shift) -> Result<(Shift, FollowPlan), SohError> {
+    plan_or_stay(start, shift, None)
+}
+
 /// `plan_follow` for ends moved by themselves as well.
 pub fn plan_shift(d: &Arc<Design>, c: &Arc<Companion>, shift: &Shift) -> Result<FollowPlan, SohError> {
+    plan_with(d, c, shift, None)
+}
+
+/// The same while hull parts go as well.
+fn plan_with(d: &Arc<Design>, c: &Arc<Companion>, shift: &Shift, went: Option<&Went>) -> Result<FollowPlan, SohError> {
     let mut out = FollowPlan::default();
     let Some(e) = c.rooms.as_ref() else { return Ok(out) };
     let room_by = |k: &Text| shift.rooms.iter().find(|(x, _)| x == k).map(|(_, m)| *m);
@@ -237,7 +295,10 @@ pub fn plan_shift(d: &Arc<Design>, c: &Arc<Companion>, shift: &Shift) -> Result<
                 continue;
             }
         };
-        if let Some(why) = in_the_way(d, e, shift, x.room, &frame, was, &next, &[x.room, y.room])? {
+        // The way to a platform ends in the wall of its room.
+        let host = host_of(e, y.room);
+        let at_ends: Vec<&Text> = [x.room, y.room].into_iter().chain(&host).collect();
+        if let Some(why) = in_the_way(d, e, shift, went, x.room, &frame, was, &next, &at_ends)? {
             out.gaps.push(gap(why));
             continue;
         }
@@ -347,7 +408,7 @@ fn within_width(frame: &Mat4, run: &Run, end: RunEnd, d: &Arc<Design>, id: PartI
 
 /// What a stretched corridor runs into that it didn't before: another room's space, or the hull's skin.
 #[allow(clippy::too_many_arguments)]
-fn in_the_way(d: &Arc<Design>, e: &RoomsEntry, shift: &Shift, key: &Text, frame: &Mat4, was: &Run, now: &Run, ends: &[&Text]) -> Result<Option<GapReason>, SohError> {
+fn in_the_way(d: &Arc<Design>, e: &RoomsEntry, shift: &Shift, went: Option<&Went>, key: &Text, frame: &Mat4, was: &Run, now: &Run, ends: &[&Text]) -> Result<Option<GapReason>, SohError> {
     let old_frame = e.rooms.get(key).map_or(*frame, |r| r.frame);
     let (old, new) = (middle_line(was, &old_frame)?, middle_line(now, frame)?);
     let Some(b) = crate::vec3::box_of(new.iter().map(|x| &x.1)) else { return Ok(None) };
@@ -355,7 +416,8 @@ fn in_the_way(d: &Arc<Design>, e: &RoomsEntry, shift: &Shift, key: &Text, frame:
     // A room at its other end or beside it is only touched there, and which side of its wall that is is a matter of rounding.
     let beside: HashSet<&Text> = e.links.values().map(|l| l.ends.iter().filter_map(|x| if let LinkEnd::Room { room, .. } = x { Some(room) } else { None }).collect::<Vec<_>>()).filter(|l| l.contains(&key)).flatten().collect();
     for (k, r) in e.rooms.iter().filter(|(k, _)| *k != key) {
-        let by = shift.rooms.iter().find(|(x, _)| x == k).map(|x| x.1);
+        // The inside of a hull part that was stretched is where the part is, not where its frame went.
+        let by = went.filter(|x| x.rooms.contains(k)).map(|x| x.m).or_else(|| shift.rooms.iter().find(|(x, _)| x == k).map(|x| x.1));
         let back = by.map(|m| invert_affine(&m)).transpose()?;
         let here = |p: &Vec3| back.as_ref().map_or(*p, |m| apply_point(m, p));
         let Some(rb) = room_bounds(Some(d), r) else { continue };
@@ -369,15 +431,21 @@ fn in_the_way(d: &Arc<Design>, e: &RoomsEntry, shift: &Shift, key: &Text, frame:
             return Ok(Some(GapReason::ThroughRoom));
         }
     }
-    let pierces = |l: &[(f64, Vec3)]| {
-        d.parts.index().of_type(HULL).iter().filter_map(|i| d.parts.get(*i as usize)).filter_map(|p| skin_of_faces(list_mesh(p)?)).any(|skin| {
+    let back = went.map(|x| invert_affine(&x.m)).transpose()?;
+    // The hull parts whose inside it comes to.
+    let doors: HashSet<PartId> = ends.iter().filter_map(|k| walked_space(e.rooms.get(k)?)).flat_map(|s| if let Space::Filled { of, .. } = s { of.clone() } else { vec![] }).collect();
+    let pierces = |l: &[(f64, Vec3)], long: f64, after: bool| {
+        d.parts.index().of_type(HULL).iter().filter_map(|i| d.parts.get(*i as usize)).filter_map(|p| Some((p.id, skin_of_faces(list_mesh(p)?)?))).any(|(id, skin)| {
+            let goes = went.is_some_and(|x| x.hulls.contains(&id));
+            let back = back.as_ref().filter(|_| goes && after);
+            let at = |p: &Vec3| back.map_or(*p, |m| apply_point(m, p));
             let mut hit = false;
-            // Each a little past the next point, so that a skin right at one isn't missed between two.
-            l.windows(2).for_each(|w| skin_segment_hits(&skin, &w[0].1, &crate::vec3::lerp(&w[0].1, &w[1].1, 1.01), true, |_, _| hit = true));
+            // At its ends the corridor stands in the doorways of such a part. Each a little past the next point, so that a skin right at one isn't missed between two.
+            l.windows(2).filter(|w| !(goes || after && doors.contains(&id)) || w[0].0 > AT_DOOR_FT && w[1].0 < long - AT_DOOR_FT).for_each(|w| skin_segment_hits(&skin, &at(&w[0].1), &at(&crate::vec3::lerp(&w[0].1, &w[1].1, 1.01)), true, |_, _| hit = true));
             hit
         })
     };
-    Ok((pierces(&new) && !pierces(&old)).then_some(GapReason::ThroughHull))
+    Ok((pierces(&new, long, true) && !pierces(&old, run_length(was), false)).then_some(GapReason::ThroughHull))
 }
 
 /// The line down the middle of a run, a point a foot, in the ship, with how far along each is.
@@ -507,7 +575,7 @@ pub fn follow(w: &mut Work, start: &State, shift: &Shift, moved: &HashSet<PartId
             .enumerate()
             .map(|(i, x)| match (plan.ends.iter().find(|m| m.link == *k && m.end == i), x, with) {
                 (Some(m), ..) => m.now.clone(),
-                (None, LinkEnd::Outside { at }, Some(m)) => LinkEnd::Outside { at: squared(&multiply(&m, at)) },
+                (None, LinkEnd::Outside { at }, Some(m)) => LinkEnd::Outside { at: squared(&multiply(&end_by(i).unwrap_or(m), at)) },
                 _ => x.clone(),
             })
             .collect();
@@ -659,20 +727,40 @@ fn too_short(e: &RoomsEntry, l: &RoomLink) -> Result<Option<(Text, ShortLeg)>, S
     Ok(None)
 }
 
-/// A sentence for each new gap. Draft for the owner's text pass.
-fn gap_notes(w: &mut Work, links: &[Text], before: &RoomsEntry) {
-    let e = w.rooms();
+/// What a link is between, in words.
+fn between(e: &RoomsEntry, l: &RoomLink) -> String {
     let name = |x: &LinkEnd| match x {
         LinkEnd::Room { room, .. } => e.rooms.get(room).map_or_else(|| "a room that is gone".to_owned(), |r| r.name.to_string()),
         LinkEnd::Outside { .. } => "the outside".to_owned(),
     };
+    l.ends.iter().map(name).collect::<Vec<_>>().join(" and ")
+}
+
+/// A sentence for each new gap. Draft for the owner's text pass.
+fn gap_notes(w: &mut Work, links: &[Text], before: &RoomsEntry) {
+    let e = w.rooms();
     for k in links {
         let (Some(l), was) = (e.links.get(k), before.links.get(k).and_then(|l| l.gap)) else { continue };
         if let Some(g) = l.gap.filter(|g| was.is_none_or(|x| x.why != g.why)) {
-            let between = l.ends.iter().map(name).collect::<Vec<_>>().join(" and ");
-            w.note(format!("The connection between {between} came apart: {}.", gap_says(&e, l, g.why)));
+            w.note(format!("The connection between {} came apart: {}.", between(&e, l), gap_says(&e, l, g.why)));
         }
     }
+}
+
+/// The same after a hull part was reshaped, with the hallways nobody gets through any more taken apart, and a sentence for each opening of which that left less than three quarters across or up.
+pub(super) fn wall_notes(w: &mut Work, links: &[Text], before: &RoomsEntry) -> Result<(), SohError> {
+    settle_shut(w, links)?;
+    gap_notes(w, links, before);
+    let e = w.rooms();
+    for k in links {
+        let (Some(l), Some(was)) = (e.links.get(k), before.links.get(k)) else { continue };
+        let (now, had) = (size_of(&l.outline), size_of(&was.outline));
+        if l.gap.is_none() && was.gap.is_none() && (0..2).any(|i| now[i] < 0.75 * had[i]) {
+            let by = |s: Vec2| format!("{} by {}", super::shape::long(s[0]), super::shape::long(s[1]));
+            w.note(format!("The opening between {} is only {} now, and was {}: the rest of it has no wall any more. Move one of the two to where there is more wall.", between(&e, l), by(now), by(had)));
+        }
+    }
+    Ok(())
 }
 
 /// Has what is attached to the parts that moved go along (uses.rs), and adds it to them. Whether anything changed by it. Before `follow`,
@@ -698,8 +786,9 @@ pub fn attached_go_along(w: &mut Work, start: &State, moved: &mut HashSet<PartId
 
 /// For the Model tools' own move (cuts.rs `moved_with_holes`, for TransformParts and its preview): when it took every part of some rooms, the
 /// corridors leaving them stretch in the same step, and the hidden parts that depend on them are made again. `w` has the parts moved
-/// already, and `start` is the state before. What is attached to a moved part goes along, whatever the move was. False when nothing
-/// followed: it took no room whole, or scaled or mirrored them, and nothing is attached to them, stops people at them or lights them.
+/// already, and `start` is the state before. A room that is the inside of a moved hull part goes with it, whatever the move was
+/// (`insides_go_along`), and so does what is attached to a moved part. False when nothing followed: it took no room whole, or scaled or
+/// mirrored them, and nothing is attached to them, stops people at them or lights them.
 pub fn after_transform(w: &mut Work, start: &State, ids: &[PartId], m: &Mat4) -> Result<bool, SohError> {
     let mut moved: HashSet<PartId> = ids.iter().copied().collect();
     // A window whose inner side is a part of its own goes whole.
@@ -732,19 +821,193 @@ pub fn after_transform(w: &mut Work, start: &State, ids: &[PartId], m: &Mat4) ->
 /// Whether something followed, and the rooms that were made again for it.
 fn rooms_go_along(w: &mut Work, start: &State, moved: &mut HashSet<PartId>, m: &Mat4) -> Result<(bool, Vec<Text>), SohError> {
     let along = attached_go_along(w, start, moved)?;
-    let Some(e) = start.companion().rooms.as_ref().filter(|_| no_scale(m) && determinant3(m) > 0.0) else { return Ok((along, vec![])) };
-    let whole = |r: &RoomRecord| {
-        let own = super::contents::own_parts(r);
-        !own.is_empty() && own.iter().all(|id| moved.contains(id)) && !matches!(r.seen, Space::Hull { .. })
-    };
-    let m = squared(m);
-    let rooms: Vec<(Text, Mat4)> = e.rooms.iter().filter(|(_, r)| whole(r)).map(|(k, _)| (k.clone(), m)).collect();
-    if rooms.is_empty() {
+    let Some(e) = start.companion().rooms.as_ref() else { return Ok((along, vec![])) };
+    let rigid = no_scale(m) && determinant3(m) > 0.0;
+    let hulls = moved.iter().copied().filter(|id| start.design().parts.held(*id).is_some_and(|p| p.ty == HULL)).collect();
+    let (mut shift, inside) = insides_go_along(w, start, moved, m)?;
+    let with_hulls: Vec<Text> = shift.rooms.iter().map(|x| x.0.clone()).collect();
+    if rigid {
+        // The inside of a hull part goes with that alone.
+        let whole = |r: &RoomRecord| {
+            let own = own_parts(r);
+            !own.is_empty() && own.iter().all(|id| moved.contains(id)) && !matches!(r.seen, Space::Hull { .. }) && !is_filled(r)
+        };
+        let m = squared(m);
+        let more: Vec<(Text, Mat4)> = e.rooms.iter().filter(|(k, r)| whole(r) && !shift.rooms.iter().any(|x| x.0 == **k)).map(|(k, _)| (k.clone(), m)).collect();
+        shift.rooms.extend(more);
+    }
+    if shift.rooms.is_empty() {
         return Ok((along, vec![]));
     }
-    let shift = Shift { rooms, ..Shift::default() };
-    let plan = plan_shift(start.design(), start.companion(), &shift)?;
-    let what = follow(w, start, &shift, moved, &plan)?;
-    super::make::remake(w, &what)?;
+    // In a part that is stretched each opening has its place already.
+    let went = Went { m: *m, hulls, rooms: inside.clone() };
+    // In a part that is stretched each opening has its place already.
+    let (shift, plan) = if rigid { plan_or_stay(start, shift, Some(&went))? } else { let plan = plan_with(start.design(), start.companion(), &shift, Some(&went))?; (shift, plan) };
+    let mut what = follow(w, start, &shift, moved, &plan)?;
+    if rigid {
+        // Quiet: a step in Model isn't refused for what is in the way of a platform.
+        what.quiet.extend(with_hulls);
+        let settled = w.rooms();
+        super::make::remake(w, &what)?;
+        settle_shut(w, &what.links)?;
+        gap_notes(w, &what.links, &settled);
+        return Ok((true, what.rooms));
+    }
+    for k in &inside {
+        places_go_along(w, e, k, m)?;
+    }
+    // The space in a part of another shape is worked out once, at the end of the step (keeps_to_part.rs), and what there is to say of it is said then.
+    what.rooms.retain(|k| !with_hulls.contains(k));
+    w.quietly(|w| super::make::remake(w, &what))?;
     Ok((true, what.rooms))
+}
+
+/// Moves what belongs to the rooms that are the inside of hull parts among `moved`: how each of them goes, with the platforms in it and the joints' ends on its hull, and which rooms they
+/// are. A part moved or turned takes all of it along as it is. In one that is stretched or mirrored each thing goes to where its place is now, turned as the whole was, and keeps its size:
+/// a platform with all that stands on it, a station with its set, a joint with its door.
+fn insides_go_along(w: &mut Work, start: &State, moved: &mut HashSet<PartId>, m: &Mat4) -> Result<(Shift, Vec<Text>), SohError> {
+    let (d, c, mut shift) = (start.design(), start.companion(), Shift::default());
+    let Some(e) = &c.rooms else { return Ok((shift, vec![])) };
+    let rigid = no_scale(m) && determinant3(m) > 0.0;
+    // What a stretch took whole has it in its record already (companion/rooms.rs `follow_rooms`).
+    let whole = |r: &RoomRecord| {
+        let own = own_parts(r);
+        !own.is_empty() && own.iter().all(|id| moved.contains(id))
+    };
+    let goes = |r: &RoomRecord| matches!(walked_space(r), Some(Space::Filled { of, .. }) if !of.is_empty() && of.iter().all(|id| moved.contains(id)));
+    let hosts: Vec<(&Text, &Arc<RoomRecord>)> = e.rooms.iter().filter(|(_, r)| goes(r) && (rigid || !whole(r))).collect();
+    if hosts.is_empty() {
+        return Ok((shift, vec![]));
+    }
+    let turn = if rigid { squared(m) } else { turn_in(m)? };
+    // The move of what has its place at `p`.
+    let by = |p: &Vec3| -> Mat4 {
+        let mut out = turn;
+        if !rigid {
+            let to = sub(&apply_point(m, p), &turned(&turn, p));
+            (out[3], out[7], out[11]) = (to[0], to[1], to[2]);
+        }
+        out
+    };
+    let is_host = |k: &Text| hosts.iter().any(|x| x.0 == k);
+    for (k, r) in &hosts {
+        shift.rooms.push(((*k).clone(), by(&col(&r.frame, 3))));
+    }
+    for x in hosts.iter().flat_map(|(_, r)| &r.inside) {
+        let Some(r) = e.rooms.get(x) else { continue };
+        let there = by(&foot_of(&space_corners(Some(d), &r.frame, &r.seen), &r.frame, true)?.unwrap_or(col(&r.frame, 3)));
+        for k in and_inside(e, vec![x.clone()]) {
+            // The inside of another hull part stays with that one.
+            let stays = e.rooms.get(&k).is_none_or(|r| is_filled(r) || matches!(r.seen, Space::Hull { .. }));
+            if !stays && !shift.rooms.iter().any(|x| x.0 == k) {
+                shift.rooms.push((k, there));
+            }
+        }
+    }
+    for (k, l) in e.links.iter().filter(|_| !rigid) {
+        let on_hull = |x: &LinkEnd| if let LinkEnd::Room { room, at, .. } = x { e.rooms.get(room).filter(|_| is_host(room) || is_joint(l) && host_of(e, room).is_some_and(|h| is_host(&h))).map(|r| by(&apply_point(&r.frame, &col(at, 3)))) } else { None };
+        let ends: Vec<Option<Mat4>> = l.ends.iter().map(on_hull).collect();
+        let first = ends.iter().flatten().next().copied();
+        for (i, x) in l.ends.iter().enumerate() {
+            let there = if matches!(x, LinkEnd::Outside { .. }) { first } else { ends[i] };
+            shift.ends.extend(there.map(|t| (k.clone(), i, t)));
+        }
+    }
+
+    let mut groups: Vec<(Mat4, Vec<PartId>)> = vec![];
+    let mut take = |id: PartId, by: &Mat4| {
+        if d.parts.held(id).is_some() && moved.insert(id) {
+            match groups.iter_mut().find(|g| g.0 == *by) {
+                Some(g) => g.1.push(id),
+                None => groups.push((*by, vec![id])),
+            }
+        }
+    };
+    // A link's parts are kept in the frame of its first end. A lift goes only when all its stops go alike.
+    for (k, l) in e.links.iter() {
+        let own = |i: usize| shift.ends.iter().find(|(x, j, _)| x == k && *j == i).map(|x| x.2);
+        let end = |(i, x): (usize, &LinkEnd)| own(i).or_else(|| if let LinkEnd::Room { room, .. } = x { shift.rooms.iter().find(|y| y.0 == *room).map(|y| y.1) } else { None });
+        let ends: Vec<Option<Mat4>> = l.ends.iter().enumerate().map(end).collect();
+        let outside = matches!(l.ends.first(), Some(LinkEnd::Outside { .. }));
+        let Some(first) = (if outside { ends.iter().flatten().next().copied() } else { ends.first().copied().flatten() }) else { continue };
+        let all = l.kind != RoomLinkKind::Lift || ends.iter().all(|x| *x == Some(first));
+        link_part_ids(l).filter(|id| all || Some(*id) != l.part).for_each(|id| take(id, &first));
+    }
+    for (k, by_room) in &shift.rooms {
+        let Some(r) = e.rooms.get(k) else { continue };
+        let mut rest: Vec<PartId> = room_contents(d, c, k)?.into_iter().map(|b| b.part).collect();
+        if !rigid && is_host(k) {
+            // A copy of the hull's faces is as large as the hull.
+            if let Space::Parts(ids) = &r.seen {
+                ids.iter().for_each(|id| take(*id, m));
+            }
+            let own = own_parts(r);
+            own.iter().for_each(|id| take(*id, by_room));
+            let of_links: HashSet<PartId> = e.links.values().flat_map(|l| link_part_ids(l)).collect();
+            rest.retain(|id| !own.contains(id) && !of_links.contains(id));
+            while let Some(id) = rest.first().copied() {
+                let set = whole_set(d, c, &[id]).unwrap_or_default();
+                let (mut thing, others): (Vec<PartId>, Vec<PartId>) = rest.into_iter().partition(|x| *x == id || set.contains(x));
+                rest = others;
+                thing.sort_unstable();
+                let corners: Vec<Vec3> = thing.iter().filter_map(|x| d.parts.held(*x)).flat_map(|p| p.meshes().flat_map(|m| m.shape.pos.view().iter().copied().collect::<Vec<_>>()).chain(path_ends(p).into_iter().flatten().copied()).collect::<Vec<_>>()).collect();
+                if let Some(p) = foot_of(&corners, &r.frame, r.gravity.iter().any(|g| g.on))? {
+                    thing.iter().for_each(|x| take(*x, &by(&p)));
+                }
+            }
+        }
+        rest.into_iter().for_each(|id| take(id, by_room));
+    }
+    for (by, ids) in &mut groups {
+        ids.sort_unstable();
+        w.move_parts(ids, by)?;
+    }
+    Ok((shift, hosts.iter().map(|x| x.0.clone()).collect()))
+}
+
+/// The place in the ship that says where something is when all round it is stretched: the middle of its box along the room's axes, on its foot where it `stands`.
+fn foot_of(corners: &[Vec3], frame: &Mat4, stands: bool) -> Result<Option<Vec3>, SohError> {
+    let to_room = invert_affine(frame)?;
+    let own: Vec<Vec3> = corners.iter().map(|p| apply_point(&to_room, p)).collect();
+    Ok(box_of(&own).map(|b| {
+        let c = mid(&b.min, &b.max);
+        apply_point(frame, &[c[0], c[1], if stands { b.min[2] } else { c[2] }])
+    }))
+}
+
+/// The turn in a matrix that stretches: the nearest one to it (its polar decomposition), so along whatever line it stretches, nothing leans for it. No turn in one that mirrors: a thing can't be
+/// mirrored, and looks where it looked.
+fn turn_in(m: &Mat4) -> Result<Mat4, SohError> {
+    let mut r = *m;
+    (r[3], r[7], r[11]) = (0.0, 0.0, 0.0);
+    if determinant3(&r) <= 0.0 {
+        return Ok(identity());
+    }
+    // Halfway to its own inverse turned over, until it is a turn, as in uses.rs `turn_between`.
+    for _ in 0..60 {
+        let v = invert_affine(&r)?;
+        let next: Mat4 = std::array::from_fn(|i| if i / 4 < 3 && i % 4 < 3 { (r[i] + v[i % 4 * 4 + i / 4]) / 2.0 } else { r[i] });
+        let most = next.iter().zip(&r).fold(0.0_f64, |most, (a, b)| most.max((a - b).abs()));
+        r = next;
+        if most < 1e-15 {
+            break;
+        }
+    }
+    Ok(squared(&r))
+}
+
+/// The places a room from a hull part keeps in its frame, after the part was stretched by `m`: the one inside it, and the middle its down goes toward.
+fn places_go_along(w: &mut Work, before: &RoomsEntry, key: &Text, m: &Mat4) -> Result<(), SohError> {
+    let (Some(was), now) = (before.rooms.get(key), w.room(key)?) else { return Ok(()) };
+    let there = multiply(&invert_affine(&now.frame)?, &multiply(m, &was.frame));
+    let to = |p: &Vec3| apply_point(&there, p);
+    let down = |g: &GravityDown| match g {
+        GravityDown::Point { at, inward } => GravityDown::Point { at: to(at), inward: *inward },
+        GravityDown::Line { at, along, inward } => GravityDown::Line { at: to(at), along: *along, inward: *inward },
+        g => g.clone(),
+    };
+    let seen = if let Space::Hull { ids, at } = &was.seen { Space::Hull { ids: ids.clone(), at: to(at) } } else { was.seen.clone() };
+    let gravity = was.gravity.iter().map(|g| GravityArea { down: down(&g.down), ..g.clone() }).collect();
+    w.set_room(key, RoomRecord { seen, gravity, ..(*now).clone() });
+    Ok(())
 }

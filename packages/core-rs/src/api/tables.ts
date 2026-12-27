@@ -3729,6 +3729,27 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
       },
     },
   },
+  setFiringPoint: {
+    summary: "Sets where a fire control station or console fires from: its own middle, or a place anywhere on the ship, such as the tip of a crystal in front of the bay.",
+    params: {
+      to: {
+        anyOf: [
+          { enum: ['station'], description: "the station's own middle, which goes with it" },
+          {
+            type: 'object',
+            properties: {
+              at: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'the place in the ship, feet; it stays there when the station moves' },
+              part: { type: 'integer', minimum: 0, description: 'a part the point goes with when that one moves' },
+            },
+            required: ['at'],
+            additionalProperties: false,
+            description: 'a place in the ship',
+          },
+        ],
+        description: "'station', or a place",
+      },
+    },
+  },
   setPartModule: {
     summary: "Swaps the module of a station, console or turret for another of its system (partModule's fits); nothing else in the part changes.",
     params: {},
@@ -6213,7 +6234,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           width: {
             type: 'number',
             exclusiveMinimum: 0,
-            description: "feet each face beside an edge is cut back, measured in that face. Beside a cut or a union, where the faces are too small for that, the edge is rounded over the surface instead; an edge at an inner corner, or with no room, stays crisp and is named in the note. Refused where nothing can be rounded, with the widest that fits where the width would pass a face's far end. Known limits: on lofts whose columns curve, a rim bevel can't run past the first section where sections near the rim are closer together than the width (refused with a width that builds); an edge that ends at a corner of four or more faces gets a flat face across its end, and is refused where the faces past it leave no room for one",
+            description: "feet each face beside an edge is cut back, measured in that face. Beside a cut or a union, where the faces are too small for that, the edge is rounded over the surface instead; an edge at an inner corner, or with no room, stays crisp and is named in the note. Refused where nothing can be rounded, with the widest that fits where the width would pass a face's far end. A run of edges shorter than about four widths is too short; where less than half of a run has room, it stays crisp as a whole. Known limits: an edge that ends at a corner of four or more faces gets a flat face across its end, and is refused where the faces past it leave no room for one",
             "x-unit": 'ft',
           },
           segments: {
@@ -8137,6 +8158,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                 'setModule',
                 'setPartModule',
                 'setStationPads',
+                'setFiringPoint',
                 'autoUV',
                 'transformUV',
                 'splitLengthwise',
@@ -8337,6 +8359,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                 'setModule',
                 'setPartModule',
                 'setStationPads',
+                'setFiringPoint',
                 'autoUV',
                 'transformUV',
                 'splitLengthwise',
@@ -8697,6 +8720,7 @@ export const EDIT_SIGNATURES: Readonly<Record<EditOp, readonly EditParam[]>> = f
   fitVolumes: [],
   setModule: [{ name: 'slot', kind: 'text', optional: false }, { name: 'cid', kind: 'whole', optional: false }],
   setStationPads: [{ name: 'part', kind: 'id', optional: false }, { name: 'pads', kind: 'any', optional: false }],
+  setFiringPoint: [{ name: 'station', kind: 'id', optional: false }, { name: 'to', kind: 'any', optional: false }],
   setPartModule: [{ name: 'id', kind: 'id', optional: false }, { name: 'cid', kind: 'whole', optional: false }],
   autoUV: [{ name: 'faces', kind: 'any', optional: false }, { name: 'opts', kind: 'object', optional: false }],
   transformUV: [{ name: 'faces', kind: 'any', optional: false }, { name: 't', kind: 'object', optional: false }],
@@ -11963,7 +11987,7 @@ A refused edit changes nothing and says why (often the max width that fits); rea
 ## After each round
     find_shape_faults {}
 
-Look at each join the answer names before you call the hull clean (hull-form). Fix lit-from-behind, inconsistent-winding, or collapsed faces at once. A ragged seam, thin wedges, flat bands on a round wall or a break in the light name the part and the place: look there in Preview. Slivers and T-junctions cause streaks or cracks—usually from cuts just missing an edge; move cuts onto edges. Inspect from four views and close up; undo rather than patching a bad cut.
+Look at each join the answer names before you call the hull clean (hull-form). Fix lit-from-behind, inconsistent-winding, or collapsed faces at once. A ragged seam, thin wedges, flat bands on a round wall or a shading line name the part and the place: look there in Preview. Slivers and T-junctions cause streaks or cracks—usually from cuts just missing an edge; move cuts onto edges. Inspect from four views and close up; undo rather than patching a bad cut.
 `,
     checks: [
       'find_shape_faults lists nothing that the user has not seen and accepted.',
@@ -12645,7 +12669,7 @@ Then draw the sheets and save: commit_all_textures { } draws every sheet that is
     does: 'Make the spaces people walk in, each a room that Drydock keeps track of, with the hidden parts the game needs.',
     route: 'native',
     routeWhy: 'The room tools make a room with its walkable space, walls, light and barriers, keep them right as the room changes, and name the mend for each problem.',
-    tools: ['preview_room', 'add_room', 'fit_walked_space', 'set_room_shape', 'resize_room', 'move_rooms', 'set_room', 'pull_room_wall', 'convert_room_to_shape', 'duplicate_rooms', 'array_rooms', 'take_over_room', 'list_rooms', 'fix_room', 'room_cost'],
+    tools: ['preview_room', 'add_room', 'add_room_from_hull', 'add_platform', 'set_room_edges', 'fit_walked_space', 'set_room_shape', 'resize_room', 'move_rooms', 'set_room', 'pull_room_wall', 'convert_room_to_shape', 'duplicate_rooms', 'array_rooms', 'take_over_room', 'list_rooms', 'fix_room', 'room_cost'],
     page: `
 ## What a room is to the game
 - People walk inside an unseen walkable space—visible floors and walls hold nobody. Drydock creates and updates that space with the room.
@@ -12676,6 +12700,14 @@ Inside a hull—inspect from ~3 ft above the floor first:
 
 With "line": true, Drydock copies the hull's inner faces as room-lit walls.
 
+All of one hull part's inside (a cupola, a pod), at any size. People float unless gravity is given, and nothing shows unless inner_walls is true. The room goes with the part:
+
+    add_room_from_hull { "part": 25, "name": "Room A" }
+
+A platform is a floor with its own gravity in such a room, or in any room that floats or whose down is another way. Give size, outline or whole_floor; at is the middle of its top. Other room tools take its name:
+
+    add_platform { "room": "Room A", "at": [0, 20, 7], "size": [12, 8] }
+
 From already-modeled parts—name them, then test-fit the walkable space:
 
     add_room { "name": "Room A", "walls": "none", "light": "Dim", "parts": [40, 41] }
@@ -12704,7 +12736,7 @@ list_rooms puts rooms with problems first; for one room it names the mend call o
 - refit: rebuild missing/bad walkable space from the room.
 - fit_room: fit the room to a good walkable space.
 - keep_again: let Drydock rebuild a hand-edited part.
-- hold_edge / open_edge: enclose an open side or mark it intentionally open.
+- set_room_edges: hold people at edges, or leave them open. A platform's edges and the rim of a floor opening to space are open until held.
 - cut_out: resolve overlapping rooms; thicken: thicken a thin floor slab.
 - keep_aboard: prevent crew being left behind in flight.
 
@@ -12742,6 +12774,7 @@ A room whose down turns round a line, a point or a curve is cut into patches. Ea
 ## Choose the way
 - Stairs or a ramp, where crew go often. They need length: past 45 degrees the answer says they are too steep.
 - A ladder, for small spaces, weightless shafts and a second way.
+- From a platform, any of the three carries gravity of its own.
 - A lift, for players and many floors. After each move it stands still for 10 seconds, and all lifts of the ship share that wait.
 
 Give crew stairs or a ladder between every two floors they use. A lift alone fails them: somebody standing in one of its doorways holds it, and a second lift moves nobody faster, since they share the wait.
@@ -12800,6 +12833,8 @@ Two rooms that touch let nobody through until they are joined. join_rooms cuts t
 
     join_rooms { "from": "Room A", "to": "Room B", "by": "door" }
     join_rooms { "from": "Room A", "to": "Room C", "by": "corridor" }
+
+To space without a door, as an open bay has: interior-bays.
 
 - by is "door", "opening", "window" or "corridor". to may be "outside". No tool puts in a door that was not asked for: a corridor opens into its rooms, and set_room_joint with door true or false puts a door into an opening or takes it out. So ask the user where they want doors.
 - To the outside, outer gives the shape the opening has at the hull. The shaft between the two is made again when the hull is reshaped.
@@ -12865,8 +12900,8 @@ The leaf must not swing or slide through a wall, a station or another door. chec
     summary: 'Hangars that ships fly into, places for vehicles, launchers and runways, and the rooms where people open the hold and other stores. Skip what the ship does not carry.',
     does: 'Make the places where ships and vehicles come aboard, and give people a room from which to open each store.',
     route: 'native',
-    routeWhy: 'add_entrance makes a hangar door that opens from the cockpit, try_ship_in_room tests a craft against the room, and set_room opens a store.',
-    tools: ['add_entrance', 'try_ship_in_room', 'add_station_or_berth', 'set_room'],
+    routeWhy: 'add_entrance makes a hangar door that opens from the cockpit, join_rooms an open bay without a door, try_ship_in_room tests a craft against the room, and set_room opens a store.',
+    tools: ['add_entrance', 'join_rooms', 'try_ship_in_room', 'add_station_or_berth', 'set_firing_point', 'set_room'],
     page: `
 ## How a ship comes aboard
 The game follows one point of the arriving ship, its pivot. The ship is aboard when that point goes from outside the hull to a place inside it with nothing solid on the line between. It then stands on its own gear on the floor of the room it is in, and is carried along.
@@ -12885,6 +12920,8 @@ Ask which ships or vehicles it must take. Plan the bay round the largest of them
     try_ship_in_room { "room": "Bay", "file": "Shuttle.SoH" }
     try_ship_in_room { "room": "Bay", "size": [30, 45, 14] }
 
+try_ship_in_room tries places all over the floor and gives the nearest to the opening that works, with the way in, or why none does.
+
 The answer gives two verdicts. The game's rule is about the pivot alone. Drydock's rule is the whole hull with 1 ft to spare, at rest and all the way in, with the tightest place. Work to the second.
 
 3. Build the door as an entrance with an outline as large as the way in needs:
@@ -12897,6 +12934,13 @@ at is the middle of the sill, facing points into the ship, and the outline stand
 
 Tell the user how it is flown: the pilot presses Door Remote before flying in. It works the nearest such door, within 1500 ft of the ship, and a second press shuts it. The door does not open by itself for a ship. A raised shield throws back a craft that comes in fast.
 
+## A bay without a door
+join_rooms opens a bay to space:
+
+    join_rooms { "from": "Bay", "to": "outside", "by": "opening", "at": [0, 0, -40], "width": 55, "height": 120 }
+
+at may lie in a wall, on a floor or on a ceiling (in says which, where a wall is near), and shape gives any outline, seen from above in a floor or a ceiling. The bay keeps its air: the game lets air out only through open hull doors. Its rim is open: with hold true an unseen barrier 6 ft high stands round a rim in a floor, or across the foot of an opening in a wall, so nobody steps off. The game moves a ship by its pivot alone, so a ship comes up through the middle, goes over the barrier, aside and down.
+
 ## Vehicles
 - parking holds one vehicle of the spot's kind. The game takes a vehicle to the nearest spot of its kind within 7 m (23 ft), if its middle is from 0 to 3.5 m over the spot. So put spots near where vehicles come to a stop. A room has to be over each spot.
 - launcher: throws a small craft out along a line. That line must run through one door only, and each launcher needs a door of its own: the game opens a door for one launcher.
@@ -12907,6 +12951,11 @@ One call makes all three. type names the kind of spot; leave it out, and the ref
     add_station_or_berth { "room": "Bay", "kind": "launcher", "at": [0, 10, 1], "facing_deg": 90 }
 
 facing_deg is 0 along the ship's +x and 90 along +y, the bow.
+
+## Firing point
+A bay's shots start at its fire control station unless moved. Put the point on what should fire, such as a crystal:
+
+    set_firing_point { "station": 72, "at": [0, 90, 4], "part": 31 }
 
 ## Stores
 Volume alone does not let anybody reach the hold. A person opens it while standing in a room that is set to it:
@@ -12920,7 +12969,7 @@ Volume alone does not let anybody reach the hold. A person opens it while standi
 `,
     checks: [
       "Every craft the bay is for has been tried with the door in place, and Drydock's rule says clear, or the user has accepted where it is not.",
-      "The bay's door is a hangar door, and check shows nothing on it, on a launcher or on a parking spot.",
+      "The bay has a hangar door or is open to space, and check shows nothing on it, its launchers or parking spots.",
       'Every store the ship has volume for can be opened from a room people reach (no hold-no-access note).',
     ],
     show: [
@@ -13026,7 +13075,7 @@ After each room, room_cost says its share of the ship's memory, its triangles an
     does: 'Put in the places people work from, so that the ship can be flown and commanded, and make sure the crew reach them.',
     route: 'native',
     routeWhy: 'add_station_or_berth makes a station or a berth with what it needs, generate_walk_paths lays the paths, and list_crew_roles and check_crew_route say who gets where and why not.',
-    tools: ['add_station_or_berth', 'attach_to_object', 'set_operator_place', 'list_crew_spots', 'list_crew_roles', 'generate_walk_paths', 'check_crew_route', 'walk_crew', 'set_station_pads', 'fix_dim_room'],
+    tools: ['add_station_or_berth', 'set_firing_point', 'attach_to_object', 'set_operator_place', 'list_crew_spots', 'list_crew_roles', 'generate_walk_paths', 'check_crew_route', 'walk_crew', 'set_station_pads', 'fix_dim_room'],
     page: `
 ## What the game's places are
 A station, a berth and a post are markers. They say where somebody works, starts or stands guard.
@@ -13043,6 +13092,8 @@ Ask what the ship should do with nobody but the user aboard, then give it the st
 - Somebody besides the pilot should see the time to arrival: a command station does it, or a Mission Status screen.
 
 list_crew_roles names the station that a missing job needs.
+
+A fire control station or console fires from its own middle unless set_firing_point moves that (interior-bays).
 
 ## Put one in
 Model the desk and seat first (interior-contents), then the station on it:

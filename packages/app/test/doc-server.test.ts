@@ -11,7 +11,7 @@ import { op, questions } from '@drydock-soh/core-rs';
 import { rootedFiles, type FileAccess, type Session } from '@drydock-soh/tools';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APP_FILE_TOOLS, ATLAS_THUMB_PX, PAGE_REQUESTS, type DocEvent, type DocRequest, type StepEvent } from '../src/shared/doc-protocol';
-import { checkedPost, DISPLAY_SLICE_MS, DocServer } from '../src/worker/doc-server';
+import { checkedPost, DISPLAY_SLICE_MS, DocServer, OPENED_MEANWHILE } from '../src/worker/doc-server';
 import { askedSteps, figsSig, unitBuffers, type UvDisplayUnit } from '../src/shared/uv-display';
 import { TEXT } from '../src/shared/text';
 import { sampleBytes } from './helpers/sample';
@@ -206,7 +206,7 @@ beforeEach(async () => {
       throw new Error(`an event holds views into larger buffers: ${where.join('; ')}`);
     },
     files: (r, allow, hint) => {
-      const inner = rootedFiles(r, { outsideHint: hint });
+      const inner = rootedFiles(r, { outsideHint: hint, beside: () => sessionOf(server).designFolder() });
       for (const a of allow) inner.allow(a);
       const waits: FileAccess = {
         read: async (p, o) => {
@@ -219,6 +219,8 @@ beforeEach(async () => {
         allow: (p) => inner.allow(p),
         check: (p) => inner.check(p),
         sameFile: (a, b) => inner.sameFile(a, b),
+        full: (p) => inner.full!(p),
+        locate: (p) => inner.locate!(p),
       };
       return waits;
     },
@@ -729,22 +731,17 @@ describe('DocServer', () => {
     const failed = posted.filter((e) => e.type === 'checksFailed');
     expect(failed.map((e) => e.type === 'checksFailed' && e.error)).toEqual(["the check worker's copy of the design went out of step, so it is being loaded again"]);
   });
-  it('a read-only call whose own check waits is refused when the user opens another design meanwhile', async () => {
+  it('a read-only call whose own check waits answers about the ship it began with when the user opens another meanwhile, and says so', async () => {
+    main({ type: 'meta', path: join(root, 'A.SoH') });
     hold(); page({ id: 2, type: 'edit', label: 'Drag', edits: [moveHull], check: false });           // version 2, no check
     failNextCheck('out of memory');                                                                    // the baseline fails, so the summary asks again
     const p = tool('get_design_summary', {}); await settle();                                          // its own check is held
-    page({ id: 3, type: 'open', bytes: other }); for (let i = 0; i < 2; i++) { release(); await settle(); }
-    const r = await p; expect(r.ok).toBe(false);
-    expect(!r.ok && r.error).toContain('The user opened another design in this window, so nothing was done. Call get_design_summary to see it. The design open now is Other.');
-    expect(!r.ok && r.error).not.toContain('went with the design that was open before');
-  });
-  it('compare_with_reference refuses, writing no overlay, when the user opens another design while it reads', async () => {
-    const p = tool('compare_with_reference', { references: [{ view: 'left', path: cubeObj }], length_ft: 40, save_overlays: 'out' }); await settle();
-    page({ id: 2, type: 'open', bytes: other });
-    gate.open(); await settle(); const r = await p;
-    expect(r.ok).toBe(false); expect(!r.ok && r.error).toContain('The design open now is Other.');
-    expect(!r.ok && r.error).not.toContain('went with the design that was open before');
-    expect(existsSync(join(root, 'out', 'left-overlay.png'))).toBe(false);
+    page({ id: 3, type: 'open', bytes: other }); main({ type: 'meta', path: join(root, 'Other.SoH') });
+    for (let i = 0; i < 2; i++) { release(); await settle(); }
+    const r = await p; expect(r.ok).toBe(true);
+    const text = r.ok ? r.result.text : '';
+    expect(text).toContain(`File: ${join(root, 'A.SoH')}, unsaved changes`);
+    expect(text).toContain(OPENED_MEANWHILE);
   });
   it('a drag that starts during the baseline but has sent no step yet still holds the call', async () => {
     hold(); page({ id: 2, type: 'edit', label: 'Drag', edits: [moveHull], check: false });
@@ -813,7 +810,7 @@ describe('DocServer', () => {
     const zoomed = await tool('measure_reference', { file: 'plan.png', zoom: [5, 0, 10, 10] });
     expect(zoomed.ok && zoomed.result.images!.length).toBe(1);
     const laid = await tool('add_or_change_reference', { file: 'plan.png', view: 'top', width_ft: 30 });
-    expect(laid.ok && laid.result.text).toContain('references/plan.png');
+    expect(laid.ok && laid.result.text).toContain(join(root, 'references', 'plan.png'));
   });
   it('a second open drops the first document\'s listener', async () => {
     page({ id: 2, type: 'edit', label: 'Move', edits: [moveHull] }); const n = steps().length;
@@ -1777,5 +1774,25 @@ describe("a sketch step's name, through the worker", () => {
       page({ id: 600 + i, type: 'redo' });
       expect(steps().at(-1)!.undoLabel, name).toBe(name);
     });
+  });
+});
+
+// Last, as drawing leaves the game's textures in the core, which 'answers missing' above needs without them.
+describe('another ship opened in the middle of a call', () => {
+  it("a picture goes into the folder of the ship the call began with when the user opens another in the middle of it, and the answer names both", async () => {
+    main({ type: 'meta', path: join(root, 'a', 'A.SoH') });
+    hold(); page({ id: 2, type: 'edit', label: 'Drag', edits: [moveHull], check: false });           // version 2, no check
+    failNextCheck('out of memory');                                                                    // the baseline fails, so the picture's problems ask again
+    const p = tool('render_view', { view: 'top', size: 64, look: 'form', overlays: ['problems'], save: 'renders/top.png' }); await settle();
+    page({ id: 3, type: 'open', bytes: other }); main({ type: 'meta', path: join(root, 'b', 'Other.SoH') });
+    for (let i = 0; i < 2; i++) { release(); await settle(); }
+    const r = await p; expect(!r.ok && r.error).toBe(false);
+    const at = join(root, 'a', 'renders', 'top.png');
+    expect(r.ok && r.result.text).toContain(at);
+    expect(r.ok && r.result.text).toContain(OPENED_MEANWHILE);
+    expect([existsSync(at), existsSync(join(root, 'b'))]).toEqual([true, false]);
+    // The next call is about the ship open now, and starts with that.
+    const next = await tool('get_part', { id: 1 });
+    expect(next.ok && next.result.text).toMatch(/^The user opened another design in this window: Other\.SoH\./);
   });
 });

@@ -11,8 +11,9 @@
 //! - **No drawing in the companion stands for it:** the record is the room's (`NetHome::Room`, build/body/make.rs), so a copy, a move and a deletion of the room take it along.
 
 use super::contents::{own_parts, room_contents};
-use super::edges::{room_edges, Holds};
+use super::edges::{chosen_edges, room_edges, with_chosen_edges, Holds};
 use super::extent::refuse;
+use super::filled::filled_of;
 use super::fit::{fit_walked, CELL_FT, COARSE_CELL_FT, FIT_DEFAULTS};
 use super::follow::{attached_go_along, follow, plan_shift, Shift};
 use super::given::RoomRef;
@@ -22,6 +23,8 @@ use super::kept::{Kept, RoomKept};
 use super::looks::{retie, worn};
 use super::make::{hand_on_anew, remake, remake_edges, Remake};
 use super::moves::{move_rooms, outside_note, touch, WITH_WALL_FT};
+use super::open_ends::mouths_back;
+use super::platforms::{platform_of, platforms_in};
 use super::runs::{run_surfaces, run_up_turn};
 use super::shape::{pieces_of, raise_pieces, straight_outline, Shell, ShellOptions, Shells, CREW_CRAWL_FT, PLAYER_CRAWL_FT, ROUND_WALL_FT, SET_IN_FT};
 use super::solid::Solid;
@@ -326,7 +329,7 @@ fn reshaped(w: &mut Work, start: &State, key: &Text, next: RoomRecord, goes: Goe
         Some(l) => l,
         None => open_feet(w, key)?,
     };
-    w.set_room(key, RoomRecord { open_edges: vec![], ..next });
+    w.set_room(key, with_chosen_edges(&next, vec![]));
     // A joint's own parts are kept in the frame of its first end.
     for (link, _, m) in ends.iter().filter(|x| x.1 == 0) {
         for id in link_part_ids(&*w.link(link)?) {
@@ -364,20 +367,21 @@ fn reshaped(w: &mut Work, start: &State, key: &Text, next: RoomRecord, goes: Goe
     outside_note(w, start, key)
 }
 
-/// The edges of a room without a barrier because the user wanted none, in the ship.
+/// The edges of a room without a barrier because the user wanted none, in the ship; of a platform those that are held.
 fn open_feet(w: &Work, key: &Text) -> Result<Vec<[Vec3; 2]>, SohError> {
     let r = w.room(key)?;
     let taken = |k: &str| r.parts.iter().any(|p| p.job == OwnedJob::Edge && p.part.is_none() && p.key == *k);
-    if r.open_edges.is_empty() && !r.parts.iter().any(|p| p.job == OwnedJob::Edge && p.part.is_none()) {
+    let (platform, chosen) = (platform_of(&r).is_some(), chosen_edges(&r));
+    if chosen.is_empty() && (platform || !r.parts.iter().any(|p| p.job == OwnedJob::Edge && p.part.is_none())) {
         return Ok(vec![]);
     }
-    Ok(room_edges(w.design(), w.companion(), key)?.into_iter().filter(|e| matches!(e.holds, Holds::Open) || taken(&e.key)).map(|e| [e.a, e.b]).collect())
+    Ok(room_edges(w.design(), w.companion(), key)?.into_iter().filter(|e| if platform { chosen.iter().any(|k| *k == *e.key.as_str()) } else { matches!(e.holds, Holds::Open) || taken(&e.key) }).map(|e| [e.a, e.b]).collect())
 }
 
 /// How far an edge may be from where it was and be it still: where people walk is set in by another way.
 const SAME_EDGE_FT: f64 = 1.25;
 
-/// Leaves the edges open again that lie where these were.
+/// Leaves the edges open again that lie where these were, or holds a platform's.
 fn open_again(w: &mut Work, key: &Text, was: &[[Vec3; 2]]) -> Result<(), SohError> {
     if was.is_empty() {
         return Ok(());
@@ -398,12 +402,16 @@ fn open_again(w: &mut Work, key: &Text, was: &[[Vec3; 2]]) -> Result<(), SohErro
     }
     let r = w.room(key)?;
     if !found.iter().all(|x| *x) {
-        w.note(format!("{} has another shape now. Some of its edges had no barrier, and Drydock guards the edges there again. Leave them open again if that was on purpose.", r.name));
+        w.note(if platform_of(&r).is_some() {
+            format!("{} has another shape now. Some of its edges were held and are open now. Hold them again if you want that.", r.name)
+        } else {
+            format!("{} has another shape now. Some of its edges had no barrier, and Drydock guards the edges there again. Leave them open again if that was on purpose.", r.name)
+        });
     }
     if open.is_empty() {
         return Ok(());
     }
-    w.set_room(key, RoomRecord { open_edges: open, ..(*r).clone() });
+    w.set_room(key, with_chosen_edges(&r, open));
     remake_edges(w, key, &[])
 }
 
@@ -419,7 +427,6 @@ pub fn remade_room<'a>(before: &'a State, room: &Text, old: &BodyDrawing, x: Cha
 
 /// The same on the work so far; whether anything changed.
 fn remade_in(w: &mut Work, key: &Text, old: &BodyDrawing, x: Changed) -> Result<bool, SohError> {
-    let start = w.state();
     let r = w.room(key)?;
     let Space::Body(b) = &r.seen else { return refuse(format!("{} isn't shaped by its points, edges and faces", r.name)) };
     w.notes(x.notes.clone());
@@ -429,6 +436,10 @@ fn remade_in(w: &mut Work, key: &Text, old: &BodyDrawing, x: Changed) -> Result<
     if (BodyDrawing { next: b.next, ..to.clone() }) == **b {
         return Ok(false);
     }
+    // An opening goes with the wall it is in, onto whatever platform it opens.
+    let platforms = platforms_in(&w.rooms(), key);
+    mouths_back(w, &platforms)?;
+    let start = w.state();
     let next = RoomRecord { seen: Space::Body(Arc::new(to)), ..(*r).clone() };
     let open = open_feet(w, key)?;
     let goes = with_walls_went(old, &x, |went| {
@@ -978,6 +989,13 @@ pub(super) fn body_shells(r: &RoomRecord, b: &BodyDrawing, o: &ShellOptions) -> 
         return Ok(Shells::default());
     }
     let faces = skin_in_room(b)?.faces;
+    // Where people float there is no floor to be near: they get everywhere in it, as in a hull part.
+    if !r.gravity.is_empty() && r.gravity.iter().all(|g| !g.on) {
+        if let Ok(all) = filled_of(&crate::build::shapes::reverse_facing(&faces), fit_options(r, o).inset_ft, None, None)? {
+            let held = |s: Shell| -> Result<Shell, SohError> { Ok(Shell { faces: if let Some(top) = o.lowered_ft { Solid::of_mesh(&s.faces).clip(&[0.0, 0.0, 1.0], top)?.mesh("the walkable space")? } else { s.faces }, ..s }) };
+            return Ok(Shells { shells: all.shells.into_iter().map(held).collect::<Result<_, _>>()?, notes: vec![] });
+        }
+    }
     // A fit looks for floors along z, so a room with its down another way is turned for it.
     let up = up_in(r, &[0.0; 3]);
     let upright = up[2] > 1.0 - 1e-9;

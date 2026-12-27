@@ -30,7 +30,7 @@ const held = (s: Session): boolean => link(s).parts.some((p) => p.key === 'rim' 
 describe('open bays', () => {
   it('join_rooms opens a floor to space', async () => {
     const s = await bay();
-    const { text } = await call(s, 'join_rooms', { from: 'Bay', to: 'outside', by: 'opening', at: [0, 5, 0], width: 20, height: 40 });
+    const { text } = await call(s, 'join_rooms', { from: 'Bay', to: 'outside', by: 'opening', at: [0, 5, 0], width: 20, height: 40, hold: true });
     expect(text).toMatch(/in the floor at \(0, 5, 0\)/);
     expect(text).not.toMatch(/ladder/);
     expect(link(s).gap).toBeNull();

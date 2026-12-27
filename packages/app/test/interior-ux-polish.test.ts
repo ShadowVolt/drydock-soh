@@ -171,6 +171,9 @@ describe('toolMenuChoices on Interior vs Model', () => {
     expect(layoutTools.map((c) => c.id)).toEqual([
       'interior.block',
       'interior.outline',
+      'interior.platformBox',
+      'interior.platformCorners',
+      'interior.wholeFloor',
       'interior.corridor',
       'interior.door',
       'interior.opening',

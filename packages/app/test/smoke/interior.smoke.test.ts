@@ -412,6 +412,52 @@ describe('the Interior tab', () => {
     expect(a.complaints.join('\n')).toBe('');
   }, 240_000);
 
+  it('a platform of each kind in the middle of a room made from a hull part, while Show Game Parts is off', async () => {
+    const doc = new api.DesignDocument(api.newDesign('spacecraft', 'Hold') as never);
+    doc.apply(api.commandOf(api.addPartOfType('Hull', { faces: api.box([-40, -40, 0], [40, 40, 40]) })));
+    doc.apply(api.commandOf(api.makeRoom({ inside: doc.design.parts[0]!.id }, { name: 'Hold', gravity: [{ mode: 'none', down: { kind: 'flat', dir: [0, 0, -1] }, middle: 'weightless', pieces: null }] })));
+    const file = join(folder(), 'Hold.SoH');
+    writeFileSync(file, api.saveDesign(doc.design as api.Design));
+    writeFileSync(file.replace(/\.SoH$/, '.drydock.json'), api.writeCompanion(doc.companion));
+    const a = (app = await InteriorApp.start(file));
+    await expect.poll(a.names, { timeout: 20_000 }).toEqual(['Hold']);
+    expect(await a.win.evaluate(async () => (await window.drydock.settings()).gameParts)).toBe(false);
+    await a.look([0, 0, 20], [0.2, -0.5, 1], 110);
+
+    /** The record of the platform that `run` makes: it stands in the room, halfway up. */
+    const made = async (run: () => Promise<unknown>): Promise<api.RoomRecord> => {
+      const [key, ...more] = await a.making('a platform', run);
+      expect(more).toEqual([]);
+      const r = await a.record(key!);
+      expect(r.extra?.platform, await a.status()).toBeDefined();
+      expect(r.frame[11]).toBeCloseTo(20, 0);
+      await a.nothing();
+      return r;
+    };
+    await a.tool('interior.platformBox');
+    await a.hover([-25, -25, 20]);
+    await a.shot('platform-1-before');
+    // The key for the part behind goes on to the hull part round the room, and back.
+    expect(await a.line()).toMatch(/^Hold\./);
+    await a.key('t');
+    await expect.poll(a.line.bind(a), { timeout: 5_000 }).not.toMatch(/^Hold\./);
+    await a.key('t');
+    await expect.poll(a.line.bind(a), { timeout: 5_000 }).toMatch(/^Hold\./);
+    await made(() => a.drag([-25, -25, 20], [-8, -8, 20]));
+    await a.tool('interior.platformCorners');
+    for (const p of [[8, -25, 20], [25, -25, 20], [25, -8, 20]] as const) await a.click(p);
+    await a.key('Enter');
+    await made(() => a.key('Enter'));
+    await a.shot('platform-2-two');
+    await a.key('Control+z');
+    await a.key('Control+z');
+    await a.settled();
+    await a.tool('interior.wholeFloor');
+    await made(() => a.click([0, 0, 20]));
+    await a.shot('platform-3-whole');
+    expect(a.complaints.join('\n')).toBe('');
+  }, 240_000);
+
   const samples = process.env.SOH_SAMPLES ?? fileURLToPath(new URL('../../../../resources', import.meta.url));
   it('rooms made by a newer Drydock: said over the list, and nothing about them is changed or asked', async () => {
     const file = twoFloors();

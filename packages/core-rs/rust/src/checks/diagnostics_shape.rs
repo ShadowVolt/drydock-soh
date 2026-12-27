@@ -2,7 +2,7 @@
 // Portions ported from Shores of Hazeron, © Hazeron Freehold LLC, Shores of Hazeron License (see NOTICE).
 //! Shape diagnostics (checks/diagnostics-shape.ts): corner normals the client lights from behind, corner normals far from the
 //! ones their surface gives (normals-stale), faces the game drops as collapsed, T-junctions in hulls, sliver triangles, void shells
-//! whose inner faces make the game's inside test misread them, ragged seams and broken shading (seam_lines.rs), and the triangle
+//! whose inner faces make the game's inside test misread them, ragged seams and shading lines (seam_lines.rs), and the triangle
 //! budget. All are notes: source 'designer', `shown_by_game` false, never blocking Finalize. Each kind is one note for the whole design naming the parts, so a design with
 //! hundreds of such faces gets one line, not hundreds. They describe what the game will do with the geometry, not how it was made:
 //! odd-looking geometry in a community design is often deliberate. Game-source citations are to the official repo,
@@ -747,7 +747,7 @@ fn note_of(id: &str, hits: &[Hit], size_ft: f64, winding_islands: u32) -> Proble
             "Shade the faces of that wall smooth (shadeFaces), or the whole part (smoothParts).".to_owned(),
         ),
         "light-breaks" => (
-            format!("{} in {} where the light breaks and the surface hardly bends, up to {} ft in a row, near {near}.", plural(count, "edge"), plural(n_parts, "part"), num(size_ft)),
+            format!("{} in {} with a shading line where the surface hardly bends, up to {} ft in a row, near {near}.", plural(count, "edge"), plural(n_parts, "part"), num(size_ft)),
             format!(
                 "By part: {}. The normals stored on the two sides of such an edge are further apart than the surface bends there, and the game lights \
                  each point by its stored normal, so a line shows where the surface has none. Two surfaces that were shaded apart and then joined \

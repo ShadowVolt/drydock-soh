@@ -6,6 +6,7 @@
 //! instead of a test of its own wherever `sound` would see the fault.
 
 // In the order of the alphabet, one a line: so two lanes that add a file seldom meet.
+mod areas;
 mod arranging;
 mod attached;
 mod body_room;
@@ -14,6 +15,9 @@ mod copies;
 mod corridors;
 mod crew;
 mod curves;
+mod far_doors;
+mod filled;
+mod filled_follow;
 mod floors;
 mod following;
 mod fresh_looks;
@@ -22,10 +26,12 @@ mod furnished_checks;
 mod hall_shapes;
 mod game_look;
 mod hands;
+mod hull_ways;
 mod joint_cases;
 mod joints;
 mod kept_rooms;
 mod kit;
+mod led_through;
 mod looks;
 mod nested;
 mod open_bays;
@@ -33,6 +39,9 @@ mod open_joints;
 mod outer;
 mod people;
 mod placing;
+mod platform_hands;
+mod platform_steps;
+mod platforms;
 mod players;
 mod proposals;
 mod room_edges;
@@ -43,6 +52,7 @@ mod rooms;
 mod saved;
 mod saved_rooms;
 mod shared_walls;
+mod trimmed;
 mod twins;
 mod ways;
 mod wild;
@@ -50,6 +60,7 @@ mod working_places;
 
 use super::extent::{extent_box, walked_space};
 use super::gravity::down_at;
+use super::platforms::{platform_of, SLAB_FT};
 use super::runs::{run_length, run_place, run_stations};
 use super::shape::{heights_at, outline_holds, pieces_hold, pieces_of, shell_fault, straight_outline, walked_record, MIDDLE_FT, ROUND_WALL_FT, SET_IN_FT};
 use super::work::Work;
@@ -58,7 +69,7 @@ use crate::build::room_owned::{owned_states, OwnedState};
 use crate::checks::diagnostics_pathing::explain_route;
 use crate::checks::geometry_checks::room_void_gravity_up;
 use crate::companion::index::write_companion;
-use crate::companion::{LinkEnd, OwnedJob, Piece, RoomLink, RoomRecord, Space, Text, Walked};
+use crate::companion::{Ceiling, LinkEnd, OwnedJob, Piece, RoomLink, RoomRecord, Slope, Space, Text, Walked};
 use crate::format::design::{encode_design, Design, DesignType};
 use crate::format::errors::SohError;
 use crate::format::geometry::FaceListMode;
@@ -311,7 +322,8 @@ pub fn sound(s: &State) -> Result<Vec<String>, SohError> {
                 Says::Out if in_mine => fault("in the room, where the record has none of it".to_owned(), &p),
                 Says::In if !in_mine && !inner.is_some_and(|o| r.inside.contains(&o.1)) => {
                     // A hair round an inner room is left out on purpose, and a middle over a weightless one is another area's.
-                    if r.inside.is_empty() && !r.gravity.iter().any(|g| g.weightless || g.pieces.is_some()) {
+                    // A trimmed room's record reaches past the hull its people stop at.
+                    if r.inside.is_empty() && !crate::interior::room_hull::walked_at_hull(r) && !r.gravity.iter().any(|g| g.weightless || g.pieces.is_some()) {
                         fault("not in the room, where the record has it".to_owned(), &p);
                     }
                 }
@@ -340,7 +352,9 @@ pub fn sound(s: &State) -> Result<Vec<String>, SohError> {
                         let over = flight.map_or(over, |f| over.min(f));
                         let game = height_above_floor(d, &at, flying, Some(&up))?;
                         floors += 1;
-                        if (game - over).abs() > 0.02 && !down_a_shaft(d, &shafts, &at, &up, over, game, flight)? {
+                        // Out of reach a room trimmed to the hull goes out over sides that lean outward, and there the hull is what lies under.
+                        let on_hull = over > super::gravity::MIDDLE_FROM_FT && game < over && crate::interior::room_hull::walked_at_hull(r);
+                        if !on_hull && (game - over).abs() > 0.02 && !down_a_shaft(d, &shafts, &at, &up, over, game, flight)? {
                             worst = worst.or(Some(format!("{key}: a middle {over:.3} ft over the record's floor is {game:.3} ft over the game's, under the up ({:.5}, {:.5}, {:.5}); the record's is ({:.5}, {:.5}, {:.5})", up[0], up[1], up[2], -real[0], -real[1], -real[2])));
                             fault("over a floor at another height than the record's".to_owned(), &p);
                         }
@@ -353,8 +367,14 @@ pub fn sound(s: &State) -> Result<Vec<String>, SohError> {
         }
         out.extend(wrong.into_iter().map(|(what, n, at)| format!("{key}: {n} places are {what}, the first at ({:.2}, {:.2}, {:.2}) in its frame", at[0], at[1], at[2])));
         out.extend(worst);
-        // Each surface shows its front to the room: a step off its face is in the seen space, and one behind it isn't.
+        // Each surface shows its front to the room: a step off its face is in the seen space, and one behind it isn't. A platform's slab shows its sides and its underside to the
+        // room it stands in: a step off them is out of the slab, and one behind them in it.
         let pieces = pieces_of(&r.seen);
+        let slab: Vec<Piece> = if platform_of(r).is_some() { pieces.iter().map(|p| Piece { floor: Slope { z: p.floor.z - SLAB_FT, ..p.floor }, ceiling: Ceiling::Slope(p.floor), ..p.clone() }).collect() } else { vec![] };
+        let shows = |mid: &Vec3, n: &Vec3| {
+            let [front, back] = [0.02, -0.02].map(|ft| add_scaled(mid, n, ft));
+            pieces_hold(pieces, &front) || !pieces_hold(&slab, &front) && pieces_hold(&slab, &back)
+        };
         for p in r.parts.iter().filter(|p| p.job == OwnedJob::Surfaces && !pieces.is_empty()).filter_map(|p| d.parts.held(p.part?)) {
             let mut behind = 0;
             for t in p.meshes().flat_map(|m| mesh_tris(m)) {
@@ -362,7 +382,7 @@ pub fn sound(s: &State) -> Result<Vec<String>, SohError> {
                 let mid: Vec3 = std::array::from_fn(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0);
                 let n = tri_normal(&t);
                 // A curve's flats stand up to 20 cm inside it.
-                behind += usize::from(!pieces_hold(pieces, &add_scaled(&mid, &n, 0.02)));
+                behind += usize::from(!shows(&mid, &n));
             }
             if behind > 0 {
                 out.push(format!("{key}, Room part {}: {behind} triangles don't face into the room", p.id));
@@ -401,7 +421,13 @@ pub fn sound(s: &State) -> Result<Vec<String>, SohError> {
             }
         }
     }
-    // 3 is the check room-edge-open.
+    // 3.
+    for (key, r) in e.rooms.iter() {
+        let open: Vec<String> = super::edges::room_edges(d, c, key)?.into_iter().filter(|x| x.holds == super::edges::Holds::No).map(|x| x.key).collect();
+        if !open.is_empty() {
+            out.push(format!("nothing holds people at {} of {}", open.join(", "), r.name));
+        }
+    }
     out.extend(super::checks_shape::shape_problems(d, c)?.into_iter().map(|p| format!("{}: {} {}", p.id, p.title, p.detail)));
     let mut w = Work::begin(s)?;
     let all = super::make::Remake { rooms: e.rooms.iter().map(|(k, _)| k.clone()).collect(), links: e.links.iter().map(|(k, _)| k.clone()).collect(), ..Default::default() };

@@ -88,14 +88,17 @@ const SPACE = either(
     object({ kind: one(['run'], 'a hallway'), run: RUN }, "a hallway's path"),
     object({ kind: one(['parts'], 'a model'), ids: IDS }, 'a model as it is'),
     object({ kind: one(['hull'], "the hull's inside"), ids: IDS, at: point("a place inside it, in the room's frame") }, "the hull's own inside"),
+    object({ kind: one(['filled'], "a hull part's inside"), of: IDS, insetFt: num('how far people stay from the hull, 0 or more') }, "all of a hull part's inside, for walked alone; makeRoom's { inside } makes it"),
     object({ kind: one(['fit'], 'a fit'), of: IDS, options: FIT, pieces: PIECES }, 'a space fitted to a model; pieces may be empty'),
   ],
   'a space',
 );
+const INSET = num('how far people stay from the hull, from 0 to what there is room for; left out, 2.35 ft, and less in a part under 6.7 ft wide');
 const SHAPE = either(
   [
     object({ starter: one(['box', 'round', 'dome', 'ball'], 'its form'), size: point('[x, y, height], feet'), 'frame?': place('room to ship') }, 'a simple room of a size'),
     object({ seen: SPACE, 'walked?': either([SPACE, one(['seen', null], "'seen': the same space; null: nobody goes in")], 'where people can be'), 'frame?': place('room to ship') }, 'a space of any form'),
+    object({ inside: { type: 'integer', minimum: 0, description: "the hull part's id" }, 'at?': point('a place in the ship inside it, for a part with several insides'), 'insetFt?': INSET, 'frame?': place('room to ship') }, "all of a hull part's inside: no gravity and no surfaces unless opts gives them"),
     object({ box: list(point('[x, y, z]'), '[min, max], feet', { minItems: 2, maxItems: 2 }) }, 'a box in the ship'),
     object(
       {
@@ -129,6 +132,11 @@ const ROOM_FIELDS = {
   'corridor?': flag('it is a hallway'),
   'crawl?': flag('a crawlspace: its low ceiling is meant'),
 };
+const GRAVITY_HEIGHT = either([one(['jump-out', 'full'], "'jump-out': the largest player can jump out of it; 'full': up to the top of its room"), num('feet, over 0')], "how high a platform's gravity goes");
+const PLATFORM = object(
+  { in: ROOM, 'gravityHeight?': GRAVITY_HEIGHT, 'whole?': flag("from wall to wall of its room, at the height of the shape's frame"), 'joint?': text('a joint of its room that opens onto it from now on'), 'walkedToo?': flag('make a walkable space of the room that was made outside Drydock again, with the platform cut out of it: ask the user first') },
+  'it is a platform: a floor in another room with a gravity of its own',
+);
 const BOX = object({ min: point('least corner'), max: point('greatest corner') }, 'a rough area');
 const FOOT = object({ room: ROOM, at: point("a point on the room's floor, in the ship") }, 'a foot of the steps');
 const DOOR = either([{ type: 'integer', minimum: 0 }, { type: 'object' }], "the id of a door that is there already, or makeDoor's options to make one");
@@ -173,6 +181,7 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
           'line?': flag("with the hull's own inside as the space: copy the hull's inner faces as its walls"),
           'twin?': flag("make it on the ship's other side too, as its twin: what is done to one is done to the other"),
           'atHull?': one(['whole', 'cut', 'trim'], "how the room meets crossing hulls: 'whole' (default), 'cut' (boolean-subtract from hulls), or 'trim' (clip room surfaces to hull)"),
+          'platform?': PLATFORM,
         },
         'what it has besides its shape',
       ),
@@ -193,6 +202,9 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
           'note?': orNull(NOTE, 'a note, or null to take it away'),
           'ceilingGlows?': flag("its plain ceiling glows as a new room's does, or not at all"),
           'atHull?': one(['whole', 'cut', 'trim'], "how the room meets crossing hulls: 'whole', 'cut' (boolean-subtract from hulls), or 'trim' (clip room surfaces to hull)"),
+          'gravityHeight?': GRAVITY_HEIGHT,
+          'innerWalls?': flag("a room from a hull part has walls of its own, copied from the hull's inner faces, or none"),
+          'insetFt?': INSET,
           'belongs?': object({ 'add?': IDS, 'remove?': IDS }, 'parts that move with the room, and parts that don\'t, where the rules have it wrong'),
         },
         'what to change',
@@ -204,8 +216,8 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
     params: { room: ROOM, opts: object({ 'contents?': flag('delete what stands in it too'), 'parts?': flag('delete the parts it is made of too, whoever made them: walkable space, walls and light, but not what another room uses') }, 'options') },
   },
   letDrydockKeep: { summary: 'Hands a hidden part or surface that was changed or deleted by hand back to Drydock, which makes it again. ownedStates lists them.', params: {} },
-  setRoomEdge: { summary: "Leaves an edge of a room open on purpose, or has Drydock put a barrier there again. roomEdges gives the edges' keys.", params: { room: ROOM, open: flag('true: people may fall out here') } },
-  setPlayers: { summary: "Says how large the ship's players are. New rooms, doors and desks are sized by it; those that are there stay.", params: { players: { type: 'object', description: 'Eye heights in feet, 0.5 to 7.5: { eyeFt, largestEyeFt }. An empty object: the default human.' } } },
+  setRoomEdge: { summary: "Leaves an edge of a room open on purpose, or has Drydock put a barrier there again. roomEdges gives the edges' keys; 'all' is every one.", params: { room: ROOM, open: flag('true: people may fall out here') } },
+  setPlayers: { summary: "Says how large the ship's players are. New rooms, doors and desks are sized by it; those that are there stay.", params: { players: { type: 'object', description: "Eye heights in feet, 0.5 to 7.5: { eyeFt, largestEyeFt }, and largestMiddleFt, how high the largest one's middle is over the floor. An empty object: the default human." } } },
   refitWalked: { summary: "Makes a room's walkable space again to fit the room, in place of one changed by hand.", params: { room: ROOM } },
   fitRoomToWalked: { summary: "Makes the room fit its own walkable space: the room's outline is read from the walked parts again, which stay as they are.", params: { room: ROOM } },
   moveRooms: {
@@ -271,6 +283,7 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
           outline: OUTLINE,
           'door?': DOOR,
           'crew?': flag('crew use it'), 'outer?': OUTER,
+          'hold?': flag('an opening to space only: a barrier keeps people from going over its rim; left out, the rim is open'),
         },
         'the joint',
       ),
@@ -278,7 +291,7 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
   },
   setRoomLink: {
     summary: 'Moves or changes a door, opening or window. The old hole closes and the new one is cut.',
-    params: { patch: object({ 'at?': place("the outline's plane in the ship"), 'outline?': OUTLINE, 'door?': DOOR_OR_NONE, 'crew?': flag('crew use it'), 'outer?': OUTER }, 'what to change') },
+    params: { patch: object({ 'at?': place("the outline's plane in the ship"), 'outline?': OUTLINE, 'door?': DOOR_OR_NONE, 'crew?': flag('crew use it'), 'outer?': OUTER, 'hold?': flag('an opening to space only: true puts a barrier at its rim, false takes it away; left out, the rim stays as it is') }, 'what to change') },
   },
   removeRoomLink: { summary: 'Deletes any link between rooms, with the parts Drydock keeps for it, and closes the hole in the wall.', params: {} },
   closeGap: { summary: 'Joins the two sides of a gap again, when they meet.', params: {} },
