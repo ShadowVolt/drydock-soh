@@ -437,7 +437,7 @@ fn nearest_hit<'a>(faces: impl IntoIterator<Item = &'a NearFace<'a>>, from: &Vec
 
 /// The loose pieces of a door state's faces: faces sharing a corner position are one piece. A door's states are rigid copies of one mesh, so corners
 /// shared in one are shared exactly in every other (build's loose pieces weld at the game's FUZZ for meshes as the user left them).
-pub(crate) fn pieces(m: &Mesh) -> Vec<Vec<u32>> {
+pub fn pieces(m: &Mesh) -> Vec<Vec<u32>> {
     fn root(parent: &mut [u32], mut i: u32) -> u32 {
         while parent[i as usize] != i {
             parent[i as usize] = parent[parent[i as usize] as usize];

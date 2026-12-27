@@ -216,7 +216,7 @@ fn build(shape: &str, args: &[Value]) -> Result<Arc<Mesh>, SohError> {
 }
 
 /// One builder's faces, from its arguments as given: null is a value here, and a refusal has no place or name added.
-pub(crate) fn builder_faces(shape: &str, args: &[Value]) -> Result<Arc<Mesh>, SohError> {
+pub fn builder_faces(shape: &str, args: &[Value]) -> Result<Arc<Mesh>, SohError> {
     build(shape, args)
 }
 

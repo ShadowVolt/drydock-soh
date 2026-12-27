@@ -362,7 +362,7 @@ pub fn build_silhouette(faces: &Arc<Mesh>, margin: f64) -> Option<Arc<Silhouette
 // ------------------------------------------------------------------ hull folding (AuScHull::RefreshObstructionsCache)
 
 /// The faces of a part that isn't a state part or a path.
-pub(crate) fn part_faces(p: &Part) -> Option<&Arc<Mesh>> {
+pub fn part_faces(p: &Part) -> Option<&Arc<Mesh>> {
     match &p.body {
         PartBody::List { mesh, .. } | PartBody::Quad { mesh, .. } => Some(mesh),
         _ => None,
@@ -370,7 +370,7 @@ pub(crate) fn part_faces(p: &Part) -> Option<&Arc<Mesh>> {
 }
 
 /// A state part's mesh for a state, by reference.
-pub(crate) fn state_mesh(p: &Part, state: StateId) -> Option<&Arc<Mesh>> {
+pub fn state_mesh(p: &Part, state: StateId) -> Option<&Arc<Mesh>> {
     match &p.body {
         PartBody::State(s) => s.meshes.iter().find(|m| m.state == state).map(|m| &m.mesh),
         _ => None,

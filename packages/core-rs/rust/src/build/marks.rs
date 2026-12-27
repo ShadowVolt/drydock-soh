@@ -1125,7 +1125,7 @@ mod tests {
 
     /// The host gives a native test no files.
     fn sans() {
-        crate::texture::font::give_font(&crate::texture::font::FontChoice::Sans, std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/fonts/Inter.ttf")).unwrap().into());
+        crate::texture::font::give_font(&crate::texture::font::FontChoice::Sans, std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/Inter.ttf")).unwrap().into());
     }
 
     /// A sheet with more on it than its text is a picture and shown whole; lettering alone is laid by its letters.

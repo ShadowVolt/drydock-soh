@@ -44,7 +44,7 @@ use crate::model::settings::SettingValue;
 use crate::model::state_parts::G_ARTIFICIAL;
 use crate::model::transform::reversed;
 use crate::planned::Makers;
-use crate::preview::light::lit_by;
+use crate::render::preview_bridge::lit_by;
 use crate::render::face_colours::{face_colors, FaceColorOptions};
 use crate::render::lighting::{interior_ambient, interior_light};
 use crate::render::scene::room_light_of;

@@ -18,7 +18,6 @@ use crate::model::change::{ChangeEvent, ChangeKind, ChangeRecord, How, NoteWarni
 use crate::texture::paint::raster::PixelDelta;
 use crate::vec3::{Bounds, Segment};
 use crate::wire::Value;
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::hash::Hash;
 use std::sync::Arc;
@@ -214,24 +213,10 @@ impl<K: Plain + Eq + Hash + Clone> Plain for JsSet<K> {
         l.iter().map(K::read).collect()
     }
 }
-thread_local! {
-    static BY_HANDLE: Cell<bool> = const { Cell::new(false) };
-}
-/// Runs `f` so that the designs and companions in what it makes are given by their handles, as every op of the main
-/// module gives them. Without it they are given whole, as the harness compares them.
-pub fn by_handle<T>(f: impl FnOnce() -> T) -> T {
-    let was = BY_HANDLE.replace(true);
-    let out = f();
-    BY_HANDLE.set(was);
-    out
-}
-/// Whether what is made now goes to a caller of the main module, not to the harness.
-pub fn for_callers() -> bool {
-    BY_HANDLE.get()
-}
+pub use drydock_engine::ops_table::{by_handle, for_callers};
 /// A design in a result: its handle for the main module's callers, or the whole of it.
 pub fn design_value(d: &Arc<Design>) -> Res<Value> {
-    if BY_HANDLE.get() { handles::hold(Held::Design(d.clone())) } else { view::whole_design(d) }
+    if for_callers() { handles::hold(Held::Design(d.clone())) } else { view::whole_design(d) }
 }
 
 impl Plain for Arc<Design> {
@@ -308,7 +293,7 @@ as_in_a_companion!(Text, Arc<str>, Arc<Raster>, Rec<String>, Rec<Text>, Rec<Arc<
 
 /// A companion in a result, as `design_value` gives a design.
 pub fn companion_value(c: &Arc<Companion>) -> Res<Value> {
-    if BY_HANDLE.get() { handles::hold(Held::Companion(c.clone())) } else { Ok(c.js()) }
+    if for_callers() { handles::hold(Held::Companion(c.clone())) } else { Ok(c.js()) }
 }
 
 impl Plain for Arc<Companion> {

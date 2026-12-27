@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn only_the_very_bytes_are_the_font() {
-        let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/fonts/Inter.ttf")).unwrap();
+        let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/Inter.ttf")).unwrap();
         let hash = sha256(&bytes);
         let name = |sha256: &str| FontName::File { file: "textures/Mine.ttf".into(), sha256: sha256.into() };
         let other = "0".repeat(64);

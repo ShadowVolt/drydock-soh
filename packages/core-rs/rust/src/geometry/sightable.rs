@@ -56,9 +56,9 @@ pub fn stops_shots(ty: u8) -> StopsShots {
 }
 
 /// How far a console's screen is drawn off its face.
-pub(crate) const CONSOLE_LIFT_FT: f64 = 0.1;
+pub const CONSOLE_LIFT_FT: f64 = 0.1;
 /// The states of a turret whose meshes are drawn.
-pub(crate) const TURRET_STATES: [StateId; 3] = [StateId(0), StateId(1), StateId(2)];
+pub const TURRET_STATES: [StateId; 3] = [StateId(0), StateId(1), StateId(2)];
 
 /// The mesh of the state a door or landing gear is in: a locked door's closed one when it has none of its own.
 fn state_seen<'a>(p: &'a Arc<Part>, s: &DesignState) -> Result<Option<&'a Arc<Mesh>>, SohError> {

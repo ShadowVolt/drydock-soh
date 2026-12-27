@@ -279,7 +279,7 @@ pub fn is_ftl_drive(p: &Arc<Part>) -> Result<bool, SohError> {
 
 /// The parts Parts::Finalize leaves: one a part id, the last of each in the file (AuScParts is a QHash filled by insert,
 /// OpenShoresMain@5972fc2 src/lib/data/designs/auscparts.cpp:810), and of those the ones it keeps.
-pub(crate) fn live(d: &Design) -> impl Iterator<Item = &Arc<Part>> {
+pub fn live(d: &Design) -> impl Iterator<Item = &Arc<Part>> {
     last_of_each_id(&d.parts).filter(|p| kept_at_finalize(p))
 }
 
@@ -752,7 +752,7 @@ pub fn door_facts(d: &Arc<Design>) -> Result<Vec<DoorFact>, SohError> {
 }
 
 /// The same, each with the lift it opens on.
-pub(crate) fn door_facts_and_lifts(d: &Arc<Design>) -> Result<Vec<(DoorFact, Option<PartId>)>, SohError> {
+pub fn door_facts_and_lifts(d: &Arc<Design>) -> Result<Vec<(DoorFact, Option<PartId>)>, SohError> {
     let live: Vec<&Arc<Part>> = live(d).collect();
     let launchers: Vec<[Vec3; 2]> = live.iter().filter_map(|p| launch_line(p)).collect();
     let movers: Vec<&Arc<Part>> = live.iter().filter(|p| matches!(p.ty, PATH_WALK | PATH_LADDER | LIFT)).copied().collect();

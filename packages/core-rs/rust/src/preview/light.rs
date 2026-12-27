@@ -9,17 +9,17 @@ use super::outside::{Outside, Setting};
 use super::ship::Ship;
 use super::turning::{out_of, place_out_of};
 use super::world::HOME_STAR;
-use crate::checks::report::{group_name_of, live};
-use crate::companion::{IdMap, InteriorLight, Text};
+use crate::checks::report::live;
+use crate::companion::{InteriorLight, Text};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
-use crate::format::part_types::{DOOR, LANDING_GEAR, LIFT, MESH, ROOM, ROOM_VOID, TURRET, WINDOW};
-use crate::format::parts::{Part, PartId};
-use crate::geometry::state::DOOR_OPEN;
-use crate::geometry::voids::tie_of;
+use crate::format::part_types::{DOOR, LANDING_GEAR, LIFT, TURRET};
+use crate::format::parts::PartId;
 use crate::js::jsmath::log10;
-use crate::render::lighting::{facade_light, interior_light, PREVIEW_AMBIENT};
-use crate::render::scene::{preview_state, room_light_of, solid_faces, DoorsShown};
+use crate::render::lighting::{interior_light, PREVIEW_AMBIENT};
+use crate::render::preview_bridge::{switched, Lit, FRONTS};
+pub use crate::render::preview_bridge::{lit_by, WINDOW_OF};
+use crate::render::scene::{preview_state, solid_faces, DoorsShown};
 use crate::vec3::Vec3;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -74,8 +74,6 @@ pub const GROUND: &str = "\u{1}ground";
 pub const WINDOWS: &str = "\u{1}windows";
 /// The page reads the first six by their places (app: preview/aboard-light.ts). How much of the stars the day hides isn't among them: the page works that out for each picture by the eye (app: preview/flying.ts `draw`), as the game does.
 pub const FIXED: [&str; 6] = [OUTSIDE, SUN, SUN_AT, SKY, GROUND, WINDOWS];
-/// Before the name of the room that makes a window glow, or of how a window of no room is lit; `ambient` is the glow then.
-pub const WINDOW_OF: &str = "\u{1}window ";
 
 /// A yellow star's light, as the game's own sun is (DaStar::SunColor, src/lib/atom/entities/celestial/dastar.cpp).
 const SUN_COLOR: [u8; 3] = [255, 233, 213];
@@ -111,99 +109,6 @@ impl Fittings {
     pub fn of(copy: &Arc<Design>) -> Fittings {
         Fittings { lit: Lit::of(copy), switched: switched(copy) }
     }
-}
-
-/// In part order.
-struct Lit {
-    /// The groups of the room meshes, whether the sun comes in (AuScRoom::InteriorIsSunlit): m_SunlitRooms and m_RoomNames.
-    rooms: Vec<(Text, bool)>,
-    /// The groups of the lifts' cars.
-    cars: Vec<Text>,
-    /// m_DoorRooms: the group of the first room void tied to a door's Open state (OpenShoresMain@063e763 src/lib/atom/entities/vehicles/dasc.cpp:3312-3328).
-    doors: IdMap<Text>,
-    /// m_WindowRooms: the name a window's glow goes by (:3421-3425).
-    windows: IdMap<Text>,
-}
-
-fn group_of(p: &Part) -> Text {
-    group_name_of(p).map_or_else(|| "".into(), |n| Text::from_units(&n))
-}
-
-impl Lit {
-    fn of(copy: &Arc<Design>) -> Lit {
-        let mut l = Lit { rooms: vec![], cars: vec![], doors: IdMap::new(), windows: IdMap::new() };
-        for p in live(copy) {
-            match p.ty {
-                ROOM => {
-                    let sunlit = room_light_of(p).sunlit;
-                    let name = group_of(p);
-                    // m_SunlitRooms is by name: one sunlit mesh is enough for all of them (:3562-3565).
-                    match l.rooms.iter_mut().find(|r| r.0 == name) {
-                        Some(r) => r.1 |= sunlit,
-                        None => l.rooms.push((name, sunlit)),
-                    }
-                }
-                LIFT => l.cars.push(group_of(p)),
-                ROOM_VOID => {
-                    let (door, state) = tie_of(p);
-                    if door != PartId(0) && state == DOOR_OPEN {
-                        l.doors.entry(door).or_insert_with(|| group_of(p));
-                    }
-                }
-                WINDOW => {
-                    let name = group_of(p);
-                    let own = name == *"" || name == *"Hull";
-                    l.windows.insert(p.id, if own { format!("Window{}", p.id).into() } else { name });
-                }
-                _ => {}
-            }
-        }
-        l
-    }
-
-    fn is_room(&self, name: &Text) -> bool {
-        self.rooms.iter().any(|r| r.0 == *name) || self.cars.contains(name)
-    }
-
-    /// The entry a window glows by: its room's, or for a front that hides no room one of three.
-    fn window(&self, ship_has: impl Fn(&Text) -> bool, name: &Text) -> Text {
-        if self.is_room(name) || ship_has(name) {
-            let mut units: Vec<u16> = WINDOW_OF.encode_utf16().collect();
-            units.extend(name.to_units());
-            return Text::from_units(&units);
-        }
-        // Rolled when the ship's buffers are made (:3654-3682); here by the window's name, so that it stays.
-        let light = facade_light(&name.to_units());
-        FRONTS.iter().find(|f| f.1 == light).unwrap_or(&FRONTS[0]).0.into()
-    }
-}
-
-/// The lights of a window of no room.
-const FRONTS: [(&str, f64); 3] =
-    [("\u{1}front dark", interior_light::DARK), ("\u{1}front bright", interior_light::BRIGHT), ("\u{1}front dim", interior_light::DIM)];
-
-/// The names of the room voids, which are the rooms a light can be switched in (m_RoomLightStates, OpenShoresMain@063e763 src/lib/atom/entities/vehicles/dasc.cpp:14103-14112).
-fn switched(copy: &Arc<Design>) -> BTreeSet<Text> {
-    live(copy).filter(|p| matches!(p.ty, ROOM_VOID | LIFT)).map(|p| group_of(p)).filter(|n| *n != *"Hull").collect()
-}
-
-/// Which light falls on each part's faces, by the name of a `RoomLit`, as the ship's draw lists are sorted (DaSc::CreateDeviceObjects,
-/// OpenShoresMain@063e763 src/lib/atom/entities/vehicles/dasc.cpp:3286-3608): a room mesh and the plain meshes of its group by that room, a lift's car by its own group, a door by the room its open state
-/// is tied to (a name of nothing when there is none), a window by `WINDOWS` with the glow of the entry named here. A part that isn't here is lit by
-/// `OUTSIDE`: hull, gear, turrets, and also decals, screens and panels wherever they hang.
-pub fn lit_by(copy: &Arc<Design>) -> Result<Vec<(PartId, Text)>, SohError> {
-    let (l, has) = (Lit::of(copy), switched(copy));
-    let named = live(copy).filter_map(|p| {
-        let name = match p.ty {
-            ROOM | LIFT => group_of(p),
-            MESH => group_of(p),
-            DOOR => l.doors.get(&p.id).cloned().unwrap_or_else(|| "".into()),
-            WINDOW => l.window(|n| has.contains(n), l.windows.get(&p.id)?),
-            _ => return None,
-        };
-        (p.ty != MESH || l.rooms.iter().any(|r| r.0 == name)).then_some((p.id, name))
-    });
-    Ok(named.collect())
 }
 
 /// The parts the ship keeps and never draws (IsVisibleInFinalModel, OpenShoresMain@063e763 src/lib/data/designs/auscparts.h:3861 and on): icon parts, spots, posts, voids. The page draws

@@ -1289,7 +1289,7 @@ pub fn write_parts(w: &mut Writer, parts: &PartList, mut on_part: impl FnMut(usi
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod tests {
     use super::*;
     use crate::format::geometry::tests::every_type;

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 export const BINARYEN_VERSION = 'version_134.a';
 export const WASM_OPT_FLAGS = Object.freeze([
-  '-O3',
+  '-O1',
   '--enable-simd',
   '--enable-bulk-memory',
   '--enable-nontrapping-float-to-int',

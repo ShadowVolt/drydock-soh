@@ -130,7 +130,7 @@ pub fn path_blocker(d: &Arc<Design>, a: &Vec3, b: &Vec3, s: &DesignState) -> Res
 
 /// path_blocker in a model that is given, with the doors, gear and lifts as `s` has them: of the model's solids only those that `counts` says are
 /// there. So one model with every door shut answers for all the ways the doors can stand. The hull's box is the model's.
-pub(crate) fn path_blocker_in(m: &ObstructionModel, a: &Vec3, b: &Vec3, s: &dyn PartStates, counts: &dyn Fn(&Solid) -> Result<bool, SohError>) -> Result<Option<PathBlock>, SohError> {
+pub fn path_blocker_in(m: &ObstructionModel, a: &Vec3, b: &Vec3, s: &dyn PartStates, counts: &dyn Fn(&Solid) -> Result<bool, SohError>) -> Result<Option<PathBlock>, SohError> {
     if !(distance(a, b) <= max_move_ft()) {
         return Ok(None);
     }
@@ -286,7 +286,7 @@ pub fn floor_trace(d: &Arc<Design>, p: &Vec3, s: &DesignState, gravity_n: Option
 }
 
 /// Where a fall ends, with what floor_trace has no place for.
-pub(crate) struct Fall {
+pub struct Fall {
     pub height: f64,
     /// `floorN` as AuScDesign::HeightAboveFloor leaves it (OpenShoresMain@063e763 src/lib/data/designs/auscdesign.cpp:2952-2998): of the last
     /// void's face, turned against the fall, or of a barrier's as it is stored. A face that isn't found leaves the one before; zero when
@@ -298,7 +298,7 @@ pub(crate) struct Fall {
 
 /// The floor under `p` as a running ship has it: floor_trace's fall, with each lift where `s` has it set and nowhere else (floor_trace takes the
 /// first stop that holds the point). `barriers` is `barrier_parts` of the design. None where no void holds `p`.
-pub(crate) fn floor_under(d: &Arc<Design>, p: &Vec3, s: &dyn PartStates, g: &Vec3, barriers: &[Arc<Part>]) -> Result<Option<Fall>, SohError> {
+pub fn floor_under(d: &Arc<Design>, p: &Vec3, s: &dyn PartStates, g: &Vec3, barriers: &[Arc<Part>]) -> Result<Option<Fall>, SohError> {
     fall_from(d, p, s, g, barriers, |v, q| room_set(v, s, q), |_, _| {})
 }
 
@@ -414,12 +414,12 @@ impl PathData {
 }
 
 /// The solids whose collision shape holds `p`, in part order, by their boxes first (for checks/diagnostics_ramp.rs, 3A-3).
-pub(crate) fn solids_at<'m>(m: &'m ObstructionModel, p: &'m Vec3) -> Result<impl Iterator<Item = &'m Solid>, SohError> {
+pub fn solids_at<'m>(m: &'m ObstructionModel, p: &'m Vec3) -> Result<impl Iterator<Item = &'m Solid>, SohError> {
     Ok(path_data(m)?.near(m, p, p).map(|x| x.0).filter(move |x| is_inside_silhouette(&x.silhouette, p)))
 }
 
 /// The share of the way from a to c at which the line enters a box and leaves it; None when it misses.
-pub(crate) fn clip(b: &Bounds, a: &Vec3, c: &Vec3) -> Option<(f64, f64)> {
+pub fn clip(b: &Bounds, a: &Vec3, c: &Vec3) -> Option<(f64, f64)> {
     let (mut t0, mut t1) = (0.0, 1.0);
     for i in 0..3 {
         let d = c[i] - a[i];
@@ -519,7 +519,7 @@ fn room_set<'p>(v: &'p Arc<Part>, s: &dyn PartStates, p: &Vec3) -> Room<'p> {
 /// The way up in a void for one at `p`: its own when `own`, whatever its gravity type (AuScPart::GravityUp(stopM)), else its own only where
 /// that is Artificial, and `g` otherwise (GravityUp(gravityN, stopM)); a lift's turns with its stop (OpenShoresMain@063e763
 /// src/lib/data/designs/auscparts.cpp:13911-13922, :24032-24045).
-pub(crate) fn up_of(v: &Arc<Part>, s: &dyn PartStates, p: &Vec3, own: bool, g: &Vec3) -> Vec3 {
+pub fn up_of(v: &Arc<Part>, s: &dyn PartStates, p: &Vec3, own: bool, g: &Vec3) -> Vec3 {
     let mut r = room_set(v, s, p);
     if own {
         r.own_up = Some(stored_up(v));
@@ -528,7 +528,7 @@ pub(crate) fn up_of(v: &Arc<Part>, s: &dyn PartStates, p: &Vec3, own: bool, g: &
 }
 
 /// m_GravityUp of a room void or a lift, whatever its gravity type; +z for any other part.
-pub(crate) fn stored_up(v: &Arc<Part>) -> Vec3 {
+pub fn stored_up(v: &Arc<Part>) -> Vec3 {
     if v.ty == LIFT {
         return lift_body(v).map_or([0.0, 0.0, 1.0], |b| b.up);
     }
@@ -540,7 +540,7 @@ pub(crate) fn stored_up(v: &Arc<Part>) -> Vec3 {
 }
 
 /// GravityType of a void: what a room void or a lift stores, Natural for any other.
-pub(crate) fn gravity_type_of(v: &Arc<Part>) -> u8 {
+pub fn gravity_type_of(v: &Arc<Part>) -> u8 {
     match (v.ty, setting_of(v, "gravity")) {
         (LIFT, _) => lift_body(v).map_or(G_NATURAL, |b| b.gravity),
         (ROOM_VOID, Some(SettingValue::Num(x))) => *x as u8,
@@ -595,7 +595,7 @@ impl Room<'_> {
 }
 
 /// A design's barriers, and their numbers.
-pub(crate) fn barrier_parts(d: &Design) -> &(Box<[Arc<Part>]>, Arc<[Rev]>) {
+pub fn barrier_parts(d: &Design) -> &(Box<[Arc<Part>]>, Arc<[Rev]>) {
     d.parts.memo().barriers.get_or_init(|| {
         let parts: Box<[Arc<Part>]> = live_of(d, &[BARRIER]).into_iter().filter(|b| matches!(b.body, PartBody::List { .. })).cloned().collect();
         let numbers = parts.iter().map(|p| p.rev).collect();

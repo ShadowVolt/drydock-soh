@@ -43,7 +43,7 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
 }
 
 /// `raw` as a zlib stream.
-pub(crate) fn zlib(raw: &[u8], level: PngLevel) -> Vec<u8> {
+pub fn zlib(raw: &[u8], level: PngLevel) -> Vec<u8> {
     let mut z = Deflate::new(level as i32, true, 15);
     let mut scratch = vec![0; 64 << 10];
     let mut out = Vec::with_capacity(raw.len() / 4 + 64);

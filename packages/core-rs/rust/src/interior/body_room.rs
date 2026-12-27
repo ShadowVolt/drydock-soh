@@ -955,7 +955,7 @@ thread_local! {
 }
 
 /// Runs `f` for a look at what it makes, not for a step: walked spaces are fitted in large cells, which is many times quicker.
-pub(crate) fn for_a_look<T>(f: impl FnOnce() -> T) -> T {
+pub fn for_a_look<T>(f: impl FnOnce() -> T) -> T {
     struct Back(bool);
     impl Drop for Back {
         fn drop(&mut self) {

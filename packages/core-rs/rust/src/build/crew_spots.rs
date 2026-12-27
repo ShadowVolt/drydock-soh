@@ -118,7 +118,7 @@ const Z: Vec3 = [0.0, 0.0, 1.0];
 const POINT: usize = 24;
 
 /// The bytes after a list's or a quad's faces.
-pub(crate) fn suffix_of(p: &Part) -> &[u8] {
+pub fn suffix_of(p: &Part) -> &[u8] {
     match &p.body {
         PartBody::List { suffix, .. } | PartBody::Quad { suffix, .. } => suffix,
         _ => &[],
@@ -126,7 +126,7 @@ pub(crate) fn suffix_of(p: &Part) -> &[u8] {
 }
 
 /// A list's or a quad's faces.
-pub(crate) fn own_mesh(p: &Part) -> Option<&Arc<Mesh>> {
+pub fn own_mesh(p: &Part) -> Option<&Arc<Mesh>> {
     match &p.body {
         PartBody::Quad { mesh, .. } => Some(mesh),
         _ => list_mesh(p),
@@ -164,13 +164,13 @@ fn turned(o: &Vec3, x: &Vec3, y: &Vec3, facing_point: Option<&Vec3>) -> Vec3 {
 }
 
 /// The x and y of a body at `o` looking at `target`, made level with `up`: y towards the target, x = y × up, then y = up × x.
-pub(crate) fn level_frame(o: &Vec3, target: &Vec3, up: &Vec3) -> (Vec3, Vec3) {
+pub fn level_frame(o: &Vec3, target: &Vec3, up: &Vec3) -> (Vec3, Vec3) {
     let y0 = unit_div_or_x(&sub(target, o));
     let x = unit_div_or_x(&cross(&y0, up));
     (x, unit_div_or_x(&cross(up, &x)))
 }
 
-pub(crate) struct QuadFrame {
+pub struct QuadFrame {
     pub o: Vec3,
     pub x: Vec3,
     pub y: Vec3,
@@ -183,7 +183,7 @@ pub(crate) struct QuadFrame {
 /// src/lib/data/designs/auscparts.cpp:18133-18142). V0 is Tri1's first corner and V3 Tri2's second (AuScFaceQuad::Vertex,
 /// OpenShoresMain@5972fc2 src/lib/math/auscface.h:2428-2434); n is the face's facing (AuScFaceQuad::FaceNormal,
 /// OpenShoresMain@5972fc2 src/lib/math/auscface.cpp:2425-2431). Null for a face that isn't a quad.
-pub(crate) fn quad_frame(p: &Part) -> Option<QuadFrame> {
+pub fn quad_frame(p: &Part) -> Option<QuadFrame> {
     let m = own_mesh(p).filter(|m| m.faces() > 0 && m.kind(0) == 2)?;
     let mut tris = m.shape.pos.view().tris_of(m.tris(0));
     let ([a, b, _], [c, e, _]) = (tris.next()?, tris.next()?);
@@ -205,7 +205,7 @@ fn posture_at(b: &[u8], at: usize) -> u8 {
     b.get(at).copied().unwrap_or(0) & 0x7f
 }
 
-pub(crate) fn point_at(b: &[u8], off: Option<usize>) -> Result<Option<Vec3>, SohError> {
+pub fn point_at(b: &[u8], off: Option<usize>) -> Result<Option<Vec3>, SohError> {
     match off {
         Some(pos) if pos + POINT <= b.len() => Reader { data: b, pos }.point().map(Some),
         _ => Ok(None),
@@ -287,7 +287,7 @@ fn console_spots(p: &Part) -> Result<Vec<CrewSpot>, SohError> {
 const GUNNER_SCREEN: StateId = StateId(2);
 
 /// The center of a turret's gunner screen's box; None when it has none.
-pub(crate) fn gunner_screen(p: &Arc<Part>) -> Result<Option<Vec3>, SohError> {
+pub fn gunner_screen(p: &Arc<Part>) -> Result<Option<Vec3>, SohError> {
     let m = state_faces(p, GUNNER_SCREEN)?;
     let b = m.as_ref().and_then(|m| box_of(m.shape.pos.view().iter()));
     Ok(b.map(|b| std::array::from_fn(|k| (b.min[k] + b.max[k]) / 2.0)))

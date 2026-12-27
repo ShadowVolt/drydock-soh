@@ -72,10 +72,24 @@ export interface Tree {
   readonly lock: string;
   /** rust/Cargo.toml's text: the root crate. */
   readonly root: string;
+  /** Workspace member crates declared in rust/Cargo.toml's [workspace] members, keyed by `${name}-${version}`. */
+  readonly members?: ReadonlyMap<string, string | undefined>;
   /** rust/LICENSES.json, parsed. */
   readonly licenses: { readonly crates: readonly { name: string; version: string; license: string }[] };
   /** Each folder in rust/vendor by name, with its Cargo.toml's text (undefined when it has none). */
   readonly vendored: ReadonlyMap<string, string | undefined>;
+}
+
+/** The member directories listed in a root Cargo.toml's [workspace] table (excluding "."). */
+export function workspaceMemberPaths(toml: string): string[] {
+  const at = toml.search(/^\[workspace\]\s*$/m);
+  if (at < 0) return [];
+  const body = toml.slice(at).split(/\r?\n/).slice(1);
+  const end = body.findIndex((l) => /^\s*\[/.test(l));
+  const text = (end < 0 ? body : body.slice(0, end)).join('\n');
+  const m = /^members\s*=\s*\[([\s\S]*?)\]/m.exec(text);
+  if (!m) return [];
+  return [...m[1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!).filter((p) => p !== '.');
 }
 
 /** What is wrong with the tree's licenses, one line each; empty when nothing is. */
@@ -94,20 +108,26 @@ export function licenseProblems(t: Tree): string[] {
     const k = `${p.name}-${p.version}`;
     inLock.add(k);
     const isRoot = !p.source && p.name === root.name && p.version === root.version;
+    const isMember = !p.source && !isRoot && Boolean(t.members?.has(k));
     let given: string | undefined;
     if (isRoot) given = root.license;
-    else if (!p.source) out.push(`${k}: a path crate other than the root, which this check doesn't cover`);
+    else if (isMember) {
+      const toml = t.members!.get(k);
+      if (toml === undefined) out.push(`${k}: workspace member has no Cargo.toml`);
+      else given = manifestOf(toml).license;
+    } else if (!p.source) out.push(`${k}: a path crate other than the root, which this check doesn't cover`);
     else if (!t.vendored.has(k)) out.push(`${k}: in Cargo.lock but not vendored as vendor/${k}`);
     else if (t.vendored.get(k) === undefined) out.push(`${k}: vendor/${k} has no Cargo.toml`);
     else given = manifestOf(t.vendored.get(k)!).license;
     const listed = rows.get(k);
     if (listed === undefined) { out.push(`${k}: not in LICENSES.json`); continue; }
-    if (given === undefined) { if (isRoot || t.vendored.get(k)) out.push(`${k}: its Cargo.toml gives no license expression`); continue; }
+    if (given === undefined) { if (isRoot || (isMember && t.members!.get(k)) || t.vendored.get(k)) out.push(`${k}: its Cargo.toml gives no license expression`); continue; }
     if (listed !== given) out.push(`${k}: LICENSES.json says "${listed}", its Cargo.toml says "${given}"`);
     if (!allowedExpression(given)) out.push(`${k}: "${given}" is not MIT, BSD, Apache or Zlib`);
   }
   for (const k of rows.keys()) if (!inLock.has(k)) out.push(`${k}: in LICENSES.json but not in Cargo.lock`);
   for (const k of t.vendored.keys()) if (!inLock.has(k)) out.push(`${k}: vendored but not in Cargo.lock`);
+  if (t.members) for (const k of t.members.keys()) if (!inLock.has(k)) out.push(`${k}: workspace member not in Cargo.lock`);
   return out;
 }
 
@@ -122,9 +142,22 @@ function tree(): Tree {
       vendored.set(d.name, existsSync(toml) ? readFileSync(toml, 'utf8') : undefined);
     }
   }
+  const root = readFileSync(join(RUST, 'Cargo.toml'), 'utf8');
+  const members = new Map<string, string | undefined>();
+  for (const rel of workspaceMemberPaths(root)) {
+    const tomlPath = join(RUST, rel, 'Cargo.toml');
+    if (!existsSync(tomlPath)) {
+      members.set(rel, undefined);
+      continue;
+    }
+    const text = readFileSync(tomlPath, 'utf8');
+    const m = manifestOf(text);
+    members.set(`${m.name ?? rel}-${m.version ?? '0.0.0'}`, text);
+  }
   return {
     lock: readFileSync(join(RUST, 'Cargo.lock'), 'utf8'),
-    root: readFileSync(join(RUST, 'Cargo.toml'), 'utf8'),
+    root,
+    members,
     licenses: JSON.parse(readFileSync(join(RUST, 'LICENSES.json'), 'utf8')),
     vendored,
   };
@@ -189,6 +222,26 @@ describe('licenses', () => {
     const rootNamed = `\n[[package]]\nname = "drydock_core"\nversion = "0.9.0"\n`;
     const twin: Tree = { ...good, lock: good.lock + rootNamed, licenses: { crates: [...good.licenses.crates, { name: 'drydock_core', version: '0.9.0', license: 'MIT' }] } };
     expect(licenseProblems(twin)).toEqual(["drydock_core-0.9.0: a path crate other than the root, which this check doesn't cover"]);
+    // Workspace members declared in root Cargo.toml are checked against their own manifests and LICENSES.json.
+    const memberLock = `\n[[package]]\nname = "drydock_js"\nversion = "0.1.0"\n`;
+    const withMemberOk: Tree = {
+      ...good,
+      lock: good.lock + memberLock,
+      members: new Map([['drydock_js-0.1.0', crate('drydock_js', 'MIT')]]),
+      licenses: { crates: [...good.licenses.crates, { name: 'drydock_js', version: '0.1.0', license: 'MIT' }] },
+    };
+    expect(licenseProblems(withMemberOk)).toEqual([]);
+    const withMemberGpl: Tree = {
+      ...withMemberOk,
+      members: new Map([['drydock_js-0.1.0', crate('drydock_js', 'GPL-3.0')]]),
+      licenses: { crates: [...good.licenses.crates, { name: 'drydock_js', version: '0.1.0', license: 'GPL-3.0' }] },
+    };
+    expect(licenseProblems(withMemberGpl)).toEqual(['drydock_js-0.1.0: "GPL-3.0" is not MIT, BSD, Apache or Zlib']);
+    const withMemberMislisted: Tree = {
+      ...withMemberOk,
+      members: new Map([['drydock_js-0.1.0', crate('drydock_js', 'Apache-2.0')]]),
+    };
+    expect(licenseProblems(withMemberMislisted)).toEqual(['drydock_js-0.1.0: LICENSES.json says "MIT", its Cargo.toml says "Apache-2.0"']);
   });
 });
 

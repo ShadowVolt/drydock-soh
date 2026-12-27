@@ -78,7 +78,7 @@ fn packed_tile(t: &Arc<Tile>) -> Arc<str> {
 }
 
 /// A tile's bytes as a bare deflate stream.
-pub(crate) fn deflated(px: &[u8]) -> Vec<u8> {
+pub fn deflated(px: &[u8]) -> Vec<u8> {
     let mut z = Deflate::new(1, false, WINDOW_BITS);
     let (mut out, mut scratch) = (vec![], vec![0; TILE_BYTES + 256]);
     loop {

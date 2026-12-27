@@ -173,7 +173,7 @@ fn shown(v: Option<&Value>) -> String {
 }
 
 /// A door's motion as a caller gives it, or why it isn't one.
-pub(crate) fn read_motion(m: &Value) -> Result<DoorMotion, String> {
+pub fn read_motion(m: &Value) -> Result<DoorMotion, String> {
     let Value::Obj(o) = m else { return Err("a door's motion must be an object with a kind ('slide', 'swing' or 'split')".to_owned()) };
     let text = |k: &str| if let Some(Value::Str(s)) = o.get(k) { s.as_str() } else { "" };
     let number = |k: &str| match o.get(k) {

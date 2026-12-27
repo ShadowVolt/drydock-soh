@@ -81,7 +81,7 @@ const flags = remaps.map(([from, to]) => `'--remap-path-prefix=${from}=${to}'`).
 const profile = loop ? 'loop' : harness ? 'harness' : merge ? 'merge' : 'release';
 // `cargo rustc --crate-type cdylib`, not `cargo build`: the crate is an rlib too, for the documentation's tests, and with
 // that in the same build rustc compiles every public function of the crate, called or not (ten times the time).
-const args = ['rustc', '--lib', '--crate-type', 'cdylib', '--profile', profile, '--offline', '--locked', '--target', 'wasm32-unknown-unknown'];
+const args = ['rustc', '-p', 'drydock_core', '--lib', '--crate-type', 'cdylib', '--profile', profile, '--offline', '--locked', '--target', 'wasm32-unknown-unknown'];
 if (harness) args.push('--features', 'harness');
 
 const name = harness ? 'core-rs-harness.wasm' : 'core-rs.wasm';

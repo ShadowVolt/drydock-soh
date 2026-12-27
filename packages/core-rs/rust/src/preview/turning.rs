@@ -9,8 +9,8 @@
 //! matrix is a turn and a place, so the bottom row is 0 0 0 1 and the game's division by w never happens; it is left out.
 
 use super::body::{Body, In};
-use crate::geometry::rasterise::{fuzzy_eq, fuzzy_zero};
-use crate::js::jsmath::{atan2, cos, sin};
+use crate::geometry::rasterise::fuzzy_eq;
+use crate::js::jsmath::{cos, sin};
 use crate::model::mat4::Mat4;
 use crate::vec3::{cross, dot, same_point, scale, sub, unit_div_or_x, Vec3};
 use std::f64::consts::PI;
@@ -209,64 +209,7 @@ pub fn made_long(v: &Vec3, len: f64) -> Vec3 {
 
 // ------------------------------------------------------------------ the Euler angles
 
-/// The Euler angles of a plane given by its x and y (AuPoint::CalculateRotation, OpenShoresMain@063e763 src/lib/math/aupoint.cpp:599-647, with AuMatrix3x3's own division).
-pub fn rotation_of_plane(x: &Vec3, y: &Vec3) -> Vec3 {
-    // Unit gives x = 1 to a vector of no length, which is what the game's first branch writes too.
-    let fx = unit_div_or_x(x);
-    let fy = if !same_point(y, &ZERO) {
-        *y
-    } else if same_point(&fx, &[0.0, 1.0, 0.0]) {
-        [-1.0, 0.0, 0.0]
-    } else if same_point(&fx, &[0.0, -1.0, 0.0]) {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let fy = unit_div_or_x(&fy);
-    let mut rot = ZERO;
-    let fz = cross(&fx, &fy);
-    if fz[1] != 0.0 {
-        rot[0] = -atan2(fz[1], fz[2]);
-        if fz[0] != 0.0 {
-            rot[1] = atan2(fz[0], (fz[2] * fz[2] + fz[1] * fz[1]).sqrt());
-        }
-    } else if fz[0] != 0.0 {
-        rot[1] = atan2(fz[0], fz[2]);
-    } else if fz[2] < 0.0 {
-        rot[1] = PI;
-    }
-
-    // AuMatrix3x3(rot) (OpenShoresMain@063e763 src/lib/math/aumatrix3x3.h:19-61), and a point over it (OpenShoresMain@063e763 src/lib/math/aupoint.cpp:63-69).
-    let turn = |a: f64| {
-        let c = cos(a);
-        if c.abs() == 1.0 {
-            return (c, 0.0);
-        }
-        let s = sin(a);
-        (if s.abs() == 1.0 { 0.0 } else { c }, s)
-    };
-    let ((cx, sx), (cy, sy), (cz, sz)) = (turn(rot[0]), turn(rot[1]), turn(rot[2]));
-    let sysz = sy * sz;
-    let sycz = sy * cz;
-    let v = [
-        [cy * cz, -cy * sz, sy],
-        [cx * sz + sx * sycz, cx * cz - sx * sysz, -sx * cy],
-        [sx * sz - cx * sycz, sx * cz + cx * sysz, cx * cy],
-    ];
-    let tem: [f64; 2] = std::array::from_fn(|k| v[0][k] * fx[0] + v[1][k] * fx[1] + v[2][k] * fx[2]);
-    rot[2] = atan2(tem[1], tem[0]);
-
-    rot.map(|a| if fuzzy_zero(a) { 0.0 } else { a })
-}
-
-/// Rotation(): the same of a matrix (OpenShoresMain@063e763 src/lib/math/aumatrix4x4.h:500-510). The axes are found as places less the origin, so they are coarser the farther the body is from the ship's origin.
-pub fn rotation(m: &Mat4) -> Vec3 {
-    let c = flipped(m);
-    let origin = [c[12], c[13], c[14]];
-    let vx = sub(&project(&c, &[1.0, 0.0, 0.0]), &origin);
-    let vy = sub(&project(&c, &[0.0, 1.0, 0.0]), &origin);
-    rotation_of_plane(&vx, &vy)
-}
+pub use crate::render::preview_bridge::{rotation, rotation_of_plane};
 
 // ------------------------------------------------------------------ upright
 

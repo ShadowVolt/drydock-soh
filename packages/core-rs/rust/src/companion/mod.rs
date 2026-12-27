@@ -39,7 +39,7 @@ pub mod room_look;
 pub mod rooms;
 pub(crate) mod rooms_write;
 pub mod shape_mask;
-pub(crate) mod shown;
+pub mod shown;
 pub mod sketches;
 pub mod surface;
 pub mod surface_paint;

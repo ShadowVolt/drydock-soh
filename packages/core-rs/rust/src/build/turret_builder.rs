@@ -38,7 +38,7 @@ use crate::model::hull_motion::{FaceRun, MadeFrom};
 use crate::model::mat4::{identity, Mat4};
 use crate::model::state_parts::{decode_turret, encode_turret, TurretBody};
 use crate::planned::Makers;
-use crate::preview::turning::rotation;
+use crate::render::preview_bridge::rotation;
 use crate::vec3::{add, add_scaled, box_of, cross, distance, dot, length, mid, same_point, scale, sub, unit_div_or_same, unit_div_or_x, unit_div_over, unit_square_to, Bounds, Vec3};
 use crate::wire::Value;
 use std::ops::RangeInclusive;

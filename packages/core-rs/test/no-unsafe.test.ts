@@ -36,10 +36,14 @@ describe('unsafe', () => {
     expect(files.some((f) => f.path === 'boundary.rs')).toBe(true);
     expect(files.length).toBeGreaterThan(5);
     expect(unsafeOutsideBoundary(files)).toEqual([]);
-    // The compiler holds it too: the crate root denies unsafe code, and only boundary.rs allows it.
-    const lib = codeOnly(files.find((f) => f.path === 'lib.rs')!.text);
-    expect(lib).toMatch(/#!\[deny\(unsafe_code\)\]/);
-    expect(lib).not.toMatch(/forbid\s*\([^\]]*unsafe_code|(allow|warn|expect)\s*\([^\]]*unsafe_code/);
+    // The compiler holds it too: every workspace crate root denies unsafe code, and only boundary.rs allows it.
+    for (const root of ['lib.rs', 'engine.rs', 'preview_crate.rs', 'js/crate_root.rs']) {
+      const src = files.find((f) => f.path === root);
+      expect(src, root).toBeDefined();
+      const lib = codeOnly(src!.text);
+      expect(lib, root).toMatch(/#!\[deny\(unsafe_code\)\]/);
+      expect(lib, root).not.toMatch(/forbid\s*\([^\]]*unsafe_code|(allow|warn|expect)\s*\([^\]]*unsafe_code/);
+    }
     expect(codeOnly(files.find((f) => f.path === 'boundary.rs')!.text)).toMatch(/#!\[allow\(unsafe_code\)\]/);
   });
 

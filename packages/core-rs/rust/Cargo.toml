@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Drydock's core, built to one WebAssembly module (see ../README.md). Its crates are vendored (vendor/, see
 # .cargo/config.toml) and license-checked (LICENSES.json, test/licenses.test.ts); zlib-rs is the one.
+[workspace]
+members = [".", "crates/js", "crates/engine", "crates/preview"]
+resolver = "2"
+
 [package]
 name = "drydock_core"
 version = "0.1.0"
@@ -16,11 +20,15 @@ path = "src/lib.rs"
 
 [features]
 # The harness module (core-rs-harness.wasm): the boundary's own checks and the port's per-function bindings.
-harness = []
+harness = ["drydock_js/harness", "drydock_engine/harness"]
 
 [dependencies]
-# DEFLATE for the .SoH container (Zlib license). Without its default c-allocator.
-zlib-rs = { version = "=0.6.10", default-features = false, features = ["std"] }
+drydock_js = { path = "crates/js" }
+drydock_engine = { path = "crates/engine" }
+drydock_preview = { path = "crates/preview" }
+
+[dev-dependencies]
+drydock_engine = { path = "crates/engine", features = ["test-support"] }
 
 [profile.release]
 opt-level = 3
@@ -31,12 +39,15 @@ opt-level = 3
 # (2026-12-22) proves nothing about the next one. It can be looked at again once
 # https://github.com/llvm/llvm-project/pull/228048 is in LLVM and rustc uses it.
 lto = "off"
-# 16 LLVM codegen units followed by Binaryen `wasm-opt -O3` on the finished bytecode (build/local.mjs, build/build.sh).
+# 16 LLVM codegen units across the 4-crate workspace (`drydock_js`, `drydock_engine`, `drydock_preview`, `drydock_core`),
+# followed by Binaryen `wasm-opt -O1` on the finished bytecode (build/local.mjs, build/build.sh).
 # Measured 2026-12-26 (12-core PC, Marram Light + dense L4 subdivide/autoUV/decimate/OBJ import, median of 5):
-#   CGU=1:                   19 min 23 s build, 32.29 MB (11.64 MB gzip), check1 232.7 ms, save 58.7 ms, decimate 87.3 ms
-#   CGU=16 (no wasm-opt):     4 min 26 s build, 31.82 MB ( 9.78 MB gzip), check1 303.1 ms, save 67.4 ms, decimate 147.3 ms
-#   CGU=16 + wasm-opt -O3:    6 min 56 s build, 27.44 MB (10.62 MB gzip), check1 112.7 ms, save 28.4 ms, decimate 56.4 ms
-# Bit-identical save and import SHA-256 across all three; scan.mjs verifies exactly 4 allocator LIVE writers.
+#   Monolith CGU=1:              19 min 23 s build, 32.29 MB (11.64 MB gzip), check1 232.7 ms, save 58.7 ms, decimate 87.3 ms
+#   Monolith CGU=16 + -O3:        6 min 56 s build, 27.44 MB (10.62 MB gzip), check1 112.7 ms, save 28.4 ms, decimate 56.4 ms
+#   Workspace CGU=16 + -O1:       5 min 03 s clean, 28.77 MB ( 9.57 MB gzip), check1 116.9 ms, save 28.3 ms, decimate 52.1 ms
+#     - Edit in api/ (drydock_core):     1 min 02 s total (23.7 s rustc + wasm-opt -O1)
+#     - Edit in preview/ (drydock_preview): 1 min 15 s total (35.9 s rustc + wasm-opt -O1)
+# Bit-identical save and import SHA-256 across all configurations; scan.mjs verifies 0 inlined allocator methods.
 codegen-units = 16
 panic = "abort"
 debug = false

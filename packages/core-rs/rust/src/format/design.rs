@@ -316,9 +316,10 @@ pub(crate) fn replaced(d: &Design, i: u32, p: crate::format::parts::Part) -> Arc
     Design::made((*d.head).clone(), d.parts.with_replaced(&[(i, Arc::new(p))]))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod tests {
     use super::*;
+    #[cfg(test)]
     use crate::format::container::{pack_file, unpack_file};
     use crate::format::header::tests::header;
     use crate::format::parts::{tests::part, Part};

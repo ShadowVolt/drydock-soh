@@ -2,7 +2,7 @@
 //! The layer's types as the plain values the TypeScript core has them as: what `format.view` gives, and what the harness
 //! compares. Nothing in the core works on these.
 
-use crate::api::plain_out::for_callers;
+use crate::ops_table::for_callers;
 use crate::format::binary::{QColor, QStr, Writer};
 use crate::format::design::{Design, DesignHead};
 use crate::format::errors::SohError;

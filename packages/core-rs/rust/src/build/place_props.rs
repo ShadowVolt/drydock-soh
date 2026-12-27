@@ -609,7 +609,7 @@ pub const DOOR_RECORD_NEAR: f64 = 1e-6;
 
 /// Two values the same: number by number within `by`, bytes exactly, and objects by the same keys, one that is undefined
 /// going for one that isn't there.
-pub(crate) fn same_values(a: Option<&Value>, b: Option<&Value>, by: f64) -> bool {
+pub fn same_values(a: Option<&Value>, b: Option<&Value>, by: f64) -> bool {
     match (a, b) {
         (None | Some(Value::Undef), None | Some(Value::Undef)) => true,
         (Some(Value::Num(a)), Some(Value::Num(b))) => a == b || (a - b).abs() <= by,
@@ -1677,7 +1677,7 @@ fn quick_name(b: &[u8]) -> [u64; 3] {
 /// `c` with the pixels of its layers, from the PNGs of `layers`, by the files it names. What isn't given or can't be used stays unread:
 /// its sheet then comes as a picture, and a note says so (carry_stacks.rs). `lib`: the library as the host gives it. Its `fonts` are known to
 /// this copy of the core from then on, as a sheet that comes along is lettered with them.
-pub(crate) fn with_layers(c: &Arc<Companion>, lib: &Map) -> Result<Arc<Companion>, SohError> {
+pub fn with_layers(c: &Arc<Companion>, lib: &Map) -> Result<Arc<Companion>, SohError> {
     if let Some(Value::List(fonts)) = lib.get("fonts") {
         for f in fonts {
             let Value::Obj(f) = f else { continue };

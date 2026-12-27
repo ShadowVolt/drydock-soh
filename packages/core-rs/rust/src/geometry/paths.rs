@@ -61,7 +61,7 @@ pub struct Network {
     pub nodes: Vec<PathNode>,
     pub segments: Vec<PathSegment>,
     /// The segments' ends and ties, as `segments`.
-    pub(crate) segs: Vec<Seg>,
+    pub segs: Vec<Seg>,
     /// The segments that meet each, itself too, ascending.
     adj: Vec<Vec<u32>>,
     grid: EndGrid,
@@ -73,7 +73,7 @@ pub struct Network {
 
 /// What was seen from the network as the ship stands: good for as long as nothing moves.
 #[derive(Default)]
-pub(crate) struct Seen {
+pub struct Seen {
     /// The ends of `Network::paths` outside the hull.
     exits: OnceLock<Vec<Vec3>>,
     /// The end each point asked for walks to, by its place in `Network::ends`.
@@ -88,7 +88,7 @@ impl Deref for PathGraph {
 }
 
 /// The ship as a route asks about it.
-pub(crate) trait Stands {
+pub trait Stands {
     /// Its doors, gear and lifts.
     fn states(&self) -> &dyn PartStates;
     /// AuScParts::IsPathBlocked.
@@ -304,7 +304,7 @@ pub fn route(d: &Arc<Design>, from: &Vec3, to: &Vec3, s: &DesignState, trace: Op
 }
 
 /// The route where the straight line is known to be blocked. `net` and `seen` are of the ship as `ship` has it.
-pub(crate) fn route_round(d: &Design, net: &Network, seen: &Seen, ship: &dyn Stands, from: &Vec3, to: &Vec3, trace: &mut RouteTrace) -> Result<RouteResult, SohError> {
+pub fn route_round(d: &Design, net: &Network, seen: &Seen, ship: &dyn Stands, from: &Vec3, to: &Vec3, trace: &mut RouteTrace) -> Result<RouteResult, SohError> {
     let mut w = Way { points: vec![], trace };
     let Some(last) = way_round(d, net, seen, ship, from, to, &mut w)? else { return Ok(RouteResult { ok: false, points: w.points }) };
     if w.points.last().is_none_or(|p| p != to) {
@@ -332,7 +332,7 @@ pub fn skipped_paths(d: &Arc<Design>, s: &DesignState) -> Result<Vec<SkippedPath
 
 /// A segment of the network, or of a path closed off.
 #[derive(Clone)]
-pub(crate) struct Seg {
+pub struct Seg {
     pub part_id: PartId,
     pub ends: [Vec3; 2],
     pub ladder: bool,
@@ -432,7 +432,7 @@ fn make_lift_links(d: &Design) -> Result<LiftLinks, SohError> {
 }
 
 /// Every segment there is, in part order.
-pub(crate) fn all_segs(d: &Design) -> Result<Vec<Seg>, SohError> {
+pub fn all_segs(d: &Design) -> Result<Vec<Seg>, SohError> {
     let lifts = &lift_links(d)?.segs;
     let mut out = vec![];
     for (place, p) in live(d) {
@@ -468,12 +468,12 @@ fn make_graph(d: &Design, s: &DesignState) -> Result<PathGraph, SohError> {
 }
 
 /// Which of `all` RouteToNode uses, by their places. `unlocks`: the walker is of the crew, whom no locked door stops.
-pub(crate) fn open_segs(d: &Design, all: &[Seg], s: &dyn PartStates, unlocks: bool) -> Result<Vec<bool>, SohError> {
+pub fn open_segs(d: &Design, all: &[Seg], s: &dyn PartStates, unlocks: bool) -> Result<Vec<bool>, SohError> {
     all.iter().map(|sg| route_gate_open(d, sg.assoc, s, unlocks)).collect()
 }
 
 /// The network of the segments that are `open`; `all` is `all_segs`.
-pub(crate) fn network(d: &Design, all: &[Seg], open: &[bool]) -> Network {
+pub fn network(d: &Design, all: &[Seg], open: &[bool]) -> Network {
     // A node takes every end within FUZZ of the first one that made it.
     let mut nodes: Vec<PathNode> = vec![];
     let mut node_grid = EndGrid::default();
@@ -531,13 +531,13 @@ pub(crate) fn network(d: &Design, all: &[Seg], open: &[bool]) -> Network {
 
 impl Network {
     /// The end nearest to `p`, in sight or not; of two at one distance the later one.
-    pub(crate) fn nearest_end(&self, p: &Vec3) -> Option<Vec3> {
+    pub fn nearest_end(&self, p: &Vec3) -> Option<Vec3> {
         let far = |e: &Vec3| distance(p, e);
         self.ends.iter().map(|e| e.0).reduce(|a, b| if far(&b) <= far(&a) { b } else { a })
     }
 
     /// The segments that hang together with those that end at a node, by their places.
-    pub(crate) fn piece_at(&self, node: u32) -> Vec<bool> {
+    pub fn piece_at(&self, node: u32) -> Vec<bool> {
         let mut held = vec![false; self.segs.len()];
         let mut todo = self.nodes.get(node as usize).map_or(vec![], |n| n.segments.clone());
         while let Some(i) = todo.pop() {

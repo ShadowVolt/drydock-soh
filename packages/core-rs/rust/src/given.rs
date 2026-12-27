@@ -15,6 +15,7 @@ use std::sync::Arc;
 ///     pub enum Rim { Square = "square", Chamfered = "chamfered" }
 /// }
 /// ```
+#[macro_export]
 macro_rules! named {
     ($(#[$m:meta])* pub enum $name:ident { $($(#[$vm:meta])* $v:ident = $text:literal),+ $(,)? }) => {
         $(#[$m])*
@@ -38,14 +39,16 @@ macro_rules! named {
 
 /// What another writer of a piece fills in, in a function that gives a Result: it refuses by its name.
 #[allow(unused_macros)]
+#[macro_export]
 macro_rules! later {
     ($job:literal, $what:literal) => {
-        Err(crate::format::errors::SohError::new(concat!($what, " isn't written yet (", $job, ")")))
+        Err($crate::format::errors::SohError::new(concat!($what, " isn't written yet (", $job, ")")))
     };
 }
 
 /// The same in a function that gives no Result: it stops by its name. What calls it must have been refused before.
 #[allow(unused_macros)]
+#[macro_export]
 macro_rules! to_come {
     ($job:literal, $what:literal) => {
         panic!(concat!($what, " isn't written yet (", $job, ")"))

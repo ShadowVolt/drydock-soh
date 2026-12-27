@@ -205,7 +205,7 @@ fn group_of(p: &Part) -> &[u16] {
 }
 
 /// The live parts of these types, in part order.
-pub(crate) fn live_of<'a>(d: &'a Design, types: &[u8]) -> Vec<&'a Arc<Part>> {
+pub fn live_of<'a>(d: &'a Design, types: &[u8]) -> Vec<&'a Arc<Part>> {
     let index = d.parts.index();
     let mut places: Vec<u32> = types.iter().flat_map(|t| index.of_type(*t).iter().copied()).collect();
     if types.len() > 1 {

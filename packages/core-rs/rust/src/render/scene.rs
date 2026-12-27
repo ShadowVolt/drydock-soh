@@ -276,7 +276,7 @@ pub(crate) fn turret_states(has: &[StateId], current: StateId) -> Vec<StateId> {
 
 /// The stored meshes the view draws of part `part` one after another, which is the order of the list `viewFaces` gives
 /// (app/src/shared/view-faces.ts): the part's own, or its states'. Empty for a part that draws nothing.
-pub(crate) fn drawn_meshes(d: &Arc<Design>, part: PartId) -> Result<Vec<(Option<StateId>, Arc<Mesh>)>, SohError> {
+pub fn drawn_meshes(d: &Arc<Design>, part: PartId) -> Result<Vec<(Option<StateId>, Arc<Mesh>)>, SohError> {
     let Some(p) = d.parts.held(part) else { return Ok(vec![]) };
     if !drawn_in_designer(d, part) {
         return Ok(vec![]);
@@ -654,14 +654,14 @@ const HULL_GROUP: [u16; 4] = [b'H' as u16, b'u' as u16, b'l' as u16, b'l' as u16
 
 /// A room's light and whether it is sunlit.
 #[derive(Clone, Copy)]
-pub(crate) struct RoomLight {
+pub struct RoomLight {
     pub light: f64,
     pub sunlit: bool,
 }
 
 /// A room's light byte (AuScRoom::operator<<, OpenShoresMain@5972fc2 src/lib/data/designs/auscparts.cpp:10048-10065); Bright
 /// and sunlit before version 0x0C.
-pub(crate) fn room_light_of(p: &Part) -> RoomLight {
+pub fn room_light_of(p: &Part) -> RoomLight {
     match suffix_of(p).last() {
         Some(b) if body_version(p) >= 0x0c => RoomLight { light: f64::from(b & 0x0f), sunlit: b & 0x80 != 0 },
         _ => RoomLight { light: interior_light::BRIGHT, sunlit: true },
@@ -728,10 +728,10 @@ fn bulb_light(p: &Part) -> Option<PointLight> {
 }
 
 /// The picture of an engine's glow.
-pub(crate) const ENGINE_GLOW: &str = "particle.bmp";
+pub const ENGINE_GLOW: &str = "particle.bmp";
 
 /// The sprites of a picture that stands still: a strobe is lit for five pictures in a second, so it has none.
-pub(crate) fn still_sprites_of(d: &Design, contrail: Option<Vec3>) -> Vec<Sprite> {
+pub fn still_sprites_of(d: &Design, contrail: Option<Vec3>) -> Vec<Sprite> {
     let mut all = sprites_of(d, contrail);
     all.retain(|s| s.of != SpriteOf::Strobe);
     all
@@ -739,7 +739,7 @@ pub(crate) fn still_sprites_of(d: &Design, contrail: Option<Vec3>) -> Vec<Sprite
 
 /// The sprites of a ship whose lights are all lit and whose drive idles (DaSc::InitPreview; RenderLightSprites, OpenShoresMain@063e763 src/lib/atom/entities/vehicles/dasc.cpp:16074-16199;
 /// PsEngineTrail::Render).
-pub(crate) fn sprites_of(d: &Design, contrail: Option<Vec3>) -> Vec<Sprite> {
+pub fn sprites_of(d: &Design, contrail: Option<Vec3>) -> Vec<Sprite> {
     let mut out = vec![];
     let h = ship_light(d);
     let reach = if h.k_q > 0.0 { (1.0 / h.k_q).sqrt() } else { HEADLIGHT_REACH };
@@ -770,14 +770,14 @@ pub(crate) fn sprites_of(d: &Design, contrail: Option<Vec3>) -> Vec<Sprite> {
 }
 
 /// A rotating beacon's light: two beams of `txLightHeadlight.png`, opposite each other, that go round `axis` once a second (OpenShoresMain@063e763 src/lib/atom/entities/vehicles/dasc.cpp:1112, :16201-16258).
-pub(crate) struct Beacon {
+pub struct Beacon {
     pub at: Vec3,
     /// As the part has it, of any length; a beacon of a part older than the axis turns about the way up (AuScRotatingBeaconLens, OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:20492-20526).
     pub axis: Vec3,
     pub color: Vec3,
 }
 
-pub(crate) fn beacons_of(d: &Design) -> Vec<Beacon> {
+pub fn beacons_of(d: &Design) -> Vec<Beacon> {
     let axis = |p: &Part| {
         let at = match body_version(p) {
             0x0e.. => 11,
@@ -1337,7 +1337,7 @@ fn lit_options(aboard: bool) -> SceneOptions {
 }
 
 /// The ambient light of a model in each of the rooms `of`, by their group names, in a lit ship at rest.
-pub(crate) fn model_ambients<'a>(d: &Arc<Design>, of: impl IntoIterator<Item = &'a [u16]>) -> Result<Vec<Vec3>, SohError> {
+pub fn model_ambients<'a>(d: &Arc<Design>, of: impl IntoIterator<Item = &'a [u16]>) -> Result<Vec<Vec3>, SohError> {
     let o = lit_options(false);
     let at = Placer::new(d, &o)?;
     of.into_iter().map(|g| at.model_ambient(g)).collect()
@@ -1346,7 +1346,7 @@ pub(crate) fn model_ambients<'a>(d: &Arc<Design>, of: impl IntoIterator<Item = &
 /// Which light falls on each part a ship shows, for a view that draws the parts itself: the lights the scene of the Preview has,
 /// and each part's place among them, in file order. A part that isn't here isn't seen in a ship. Doors and landing gear are there
 /// in the state they are stored in.
-pub(crate) fn lit_ship(d: &Arc<Design>, aboard: bool) -> Result<(Vec<LightSet>, Vec<(PartId, u16)>), SohError> {
+pub fn lit_ship(d: &Arc<Design>, aboard: bool) -> Result<(Vec<LightSet>, Vec<(PartId, u16)>), SohError> {
     let (o, no_doors, mut parts) = (lit_options(aboard), DoorsShown::new(), vec![]);
     let mut at = Placer::new(d, &o)?;
     for p in held_parts(d) {

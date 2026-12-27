@@ -23,7 +23,7 @@ use crate::js::jsnum::js_round;
 use crate::model::settings::{setting_of, SettingValue};
 use crate::model::state_parts::{decode_door, DOOR_CLOSED};
 use crate::planned::Makers;
-use crate::preview::doors::switches_of;
+use crate::render::preview_bridge::switches_of;
 use crate::render::effect_clock::odd_second;
 use crate::render::game_models::LOWER_CONSOLE_PICTURE;
 use crate::render::pane::{solid, Lies, Pane, Rect, Rgb8, Screen, Type};
@@ -394,7 +394,7 @@ mod tests {
     /// Each of the four names and the time has ink in its own pane's lower half, and a destination elsewhere is blue.
     #[test]
     fn the_mission_screen_says_where_the_ship_is_and_goes() {
-        give_panel_font(false, std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/fonts/LiberationSans-Regular.ttf")).unwrap().into()).unwrap();
+        give_panel_font(false, std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/LiberationSans-Regular.ttf")).unwrap().into()).unwrap();
         let rest = Screens::new(None, 0.0, 0.0);
         let shown = |place| {
             let mut to = Screen::new([256, 64], [9; 3]);

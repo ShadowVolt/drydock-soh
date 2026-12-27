@@ -64,7 +64,7 @@ impl ThemeColors {
 }
 
 /// DEFAULT_THEME, in THEME_NAMES' order.
-pub(crate) const DEFAULT_THEME: [Vec3; 6] =
+pub const DEFAULT_THEME: [Vec3; 6] =
     [default_theme::EXTERIOR_PRIMARY, default_theme::EXTERIOR_SECONDARY, default_theme::EXTERIOR_TERTIARY, default_theme::INTERIOR_PRIMARY, default_theme::INTERIOR_SECONDARY, default_theme::INTERIOR_TERTIARY];
 
 fn refuse_color(name: &str) -> SohError {

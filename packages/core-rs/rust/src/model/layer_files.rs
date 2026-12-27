@@ -32,7 +32,7 @@ pub struct FileAsRead {
 
 /// What is known of the files beside a document, and its saves under way.
 #[derive(Default)]
-pub(crate) struct LayerFiles {
+pub struct LayerFiles {
     known: Known,
     /// The saves begun and not yet done or dropped, oldest first.
     under_way: VecDeque<SaveUnderWay>,
@@ -54,7 +54,7 @@ struct Known {
 
 /// A save between its calls (api/ops/save.rs): the state it is of, as the host was given it.
 #[derive(Clone)]
-pub(crate) struct SaveUnderWay {
+pub struct SaveUnderWay {
     pub number: u32,
     pub state: State,
     pub cursor: Vec3,
@@ -64,7 +64,7 @@ pub(crate) struct SaveUnderWay {
     pub pixels: JsMap<Text, Arc<Raster>>,
     /// The PNGs made for it, so that a save begun again over the same layers doesn't make them twice (`layer_png`
     /// finds them while something holds them).
-    #[expect(dead_code, reason = "held, not read")]
+    #[allow(dead_code, reason = "held, not read")]
     pub pngs: Vec<Bytes>,
 }
 
@@ -72,7 +72,7 @@ pub(crate) struct SaveUnderWay {
 const UNDER_WAY: usize = 4;
 
 /// What a save wrote, by the name each file had in it.
-pub(crate) struct Wrote<'a> {
+pub struct Wrote<'a> {
     pub renamed: &'a Rec<String>,
     pub images: &'a Rec<SavedSource>,
     pub layers: &'a Rec<RenameLayerFilesFiles>,
@@ -296,7 +296,7 @@ impl DesignDocument {
 
     /// What save `number`'s own companion becomes with all it wrote in it, and its 3D cursor. Refused where `saved` would be,
     /// so a host hears of it before it writes the companion that names the files.
-    pub(crate) fn as_saved(&self, number: u32, wrote: &Wrote<'_>) -> Result<(Arc<Companion>, Vec3), SohError> {
+    pub fn as_saved(&self, number: u32, wrote: &Wrote<'_>) -> Result<(Arc<Companion>, Vec3), SohError> {
         library_paths_fit(wrote.library_paths)?;
         let save = self.files().under_way(number)?;
         let mut met = HashSet::new();
@@ -309,7 +309,7 @@ impl DesignDocument {
     /// All that save `number` wrote, in every state undo and redo reach, as one change with no undo step: what
     /// `rename_reference_files`, `drop_saved_sources`, `saved_pixels` and `rename_library_paths` do one after another. A
     /// refusal leaves every state, and what is known of the files, as they were, and the save under way.
-    pub(crate) fn saved(&mut self, number: u32, wrote: &Wrote<'_>) -> Result<Option<Moved>, SohError> {
+    pub fn saved(&mut self, number: u32, wrote: &Wrote<'_>) -> Result<Option<Moved>, SohError> {
         library_paths_fit(wrote.library_paths)?;
         let of = self.files().under_way(number)?.pixels.clone();
         let mut known = self.files().known.clone();

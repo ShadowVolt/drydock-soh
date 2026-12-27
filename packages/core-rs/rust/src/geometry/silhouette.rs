@@ -54,7 +54,7 @@ pub struct Silhouette {
     pub xz: Plane,
     pub yz: Plane,
     /// A number for what it blocks by: movement.rs `path_deps`.
-    pub(crate) rev: Rev,
+    pub rev: Rev,
     /// The lookup's matrices, worked out once.
     look: [Mat4; 3],
 }
@@ -266,7 +266,7 @@ pub fn is_inside_plane(s: &Arc<Silhouette>, loc: &Vec3, plane: IsInsidePlanePlan
 use super::rasterise::fuzzy_eq;
 
 /// AuPoint::PointOnSegment (OpenShoresMain@5972fc2 src/lib/math/aupoint.h:1399): the point of segment a-b closest to `p`.
-pub(crate) fn point_on_segment(p: &Vec3, a: &Vec3, b: &Vec3) -> Vec3 {
+pub fn point_on_segment(p: &Vec3, a: &Vec3, b: &Vec3) -> Vec3 {
     let s = crate::vec3::sub(b, a);
     let len = crate::vec3::length(&s);
     if len == 0.0 {

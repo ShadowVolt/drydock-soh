@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "drydock_engine"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+rust-version = "1.100"
+
+[lib]
+path = "../../src/engine.rs"
+
+[features]
+harness = ["drydock_js/harness"]
+test-support = []
+
+[dependencies]
+drydock_js = { path = "../js" }
+# DEFLATE for the .SoH container (Zlib license). Without its default c-allocator.
+zlib-rs = { version = "=0.6.10", default-features = false, features = ["std"] }

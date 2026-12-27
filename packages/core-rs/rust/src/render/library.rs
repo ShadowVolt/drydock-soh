@@ -123,10 +123,10 @@ pub fn give_file(of: Bundled, name: &str, bytes: Option<Vec<u8>>) {
 }
 
 /// Bundled files from the source tree, for a native test: no host gives it any.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn give_from_tree(of: Bundled, folder: &str, names: &[&str]) {
     for name in names {
-        let bytes = std::fs::read(format!("{}/../assets/{folder}/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("{folder}/{name}: {e}"));
+        let bytes = std::fs::read(format!("{}/../../../assets/{folder}/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("{folder}/{name}: {e}"));
         give_file(of, name, Some(bytes));
     }
 }

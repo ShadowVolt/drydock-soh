@@ -29,11 +29,11 @@ pub fn register(_: &mut Makers) {}
 /// A tile's side in texels.
 pub const TILE_PX: f64 = 64.0;
 
-pub(crate) const LAYER_KINDS: [(&str, LayerKind); 6] = [
+pub const LAYER_KINDS: [(&str, LayerKind); 6] = [
     ("paint", LayerKind::Paint), ("fill", LayerKind::Fill), ("image", LayerKind::Image),
     ("strips", LayerKind::Strips), ("text", LayerKind::Text), ("screen", LayerKind::Screen),
 ];
-pub(crate) const BLENDS: [(&str, Blend); 4] = [("normal", Blend::Normal), ("multiply", Blend::Multiply), ("screen", Blend::Screen), ("overlay", Blend::Overlay)];
+pub const BLENDS: [(&str, Blend); 4] = [("normal", Blend::Normal), ("multiply", Blend::Multiply), ("screen", Blend::Screen), ("overlay", Blend::Overlay)];
 const GRADIENTS: [(&str, bool); 2] = [("linear", false), ("radial", true)];
 
 /// Whether Windows keeps this file name for a device (CON, NUL, COM1 and their like): by what comes before the first dot,
@@ -151,7 +151,7 @@ pub fn layer_color_problem(v: &Value) -> Option<String> {
     read_layer_color(Some(v)).err()
 }
 
-pub(crate) fn read_fill(v: Option<&Value>) -> Result<LayerFill, String> {
+pub fn read_fill(v: Option<&Value>) -> Result<LayerFill, String> {
     let m = v.and_then(obj).ok_or("a fill is a color or a gradient")?;
     if m.get("kind").is_none() {
         return read_layer_color(v).map(LayerFill::Color);
@@ -170,7 +170,7 @@ pub fn fill_problem(v: &Value) -> Option<String> {
     read_fill(Some(v)).err()
 }
 
-pub(crate) fn read_mask(v: &Value) -> Result<LayerMask, String> {
+pub fn read_mask(v: &Value) -> Result<LayerMask, String> {
     let what = || "a mask is { file, sha256? }, a PNG in the textures folder, { faces }, or { rules, noise?, faces? }".to_owned();
     let m = obj(v).ok_or_else(what)?;
     if m.get("rules").is_some() {

@@ -395,12 +395,12 @@ pub(crate) fn uvs_of(f: &MeshFace) -> impl ExactSizeIterator<Item = [Vec2; 3]> +
 }
 
 /// How many triangles a face has.
-pub(crate) fn tris_len(x: &FaceAt) -> usize {
+pub fn tris_len(x: &FaceAt) -> usize {
     x.f.mesh.tris(x.f.face).len()
 }
 
 /// The faces as a mesh of their own, in their order.
-pub(crate) fn mesh_of<'a>(faces: impl Iterator<Item = &'a MeshFace> + Clone) -> Arc<Mesh> {
+pub fn mesh_of<'a>(faces: impl Iterator<Item = &'a MeshFace> + Clone) -> Arc<Mesh> {
     let tris = faces.clone().map(|f| f.mesh.tris(f.face).len()).sum();
     let mut b = MeshBuilder::new(tris, faces.clone().count());
     for f in faces {
@@ -1110,7 +1110,7 @@ pub enum PackIslandsTarget {
 
 /// The faces of region `r`'s texture that aren't among `picked`, each as a pinned laying: occupied space a pack or
 /// unwrap of the picked faces lays around, so their texels and UVs never change.
-pub(crate) fn others_on(d: &Arc<Design>, entry: &Arc<SurfaceEntry>, r: &Region, picked: &HashSet<FaceKey>, what: &str) -> Result<Vec<Laying>, SohError> {
+pub fn others_on(d: &Arc<Design>, entry: &Arc<SurfaceEntry>, r: &Region, picked: &HashSet<FaceKey>, what: &str) -> Result<Vec<Laying>, SohError> {
     let mut out = vec![];
     for x in faces_by_slot(d, what)?.swap_remove(usize::from(r.slot)) {
         if picked.contains(&face_key(&x)) || !region_of(d, entry, &x)?.is_some_and(|o| o.t.id == r.t.id) {

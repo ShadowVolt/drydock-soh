@@ -9,45 +9,12 @@
 use crate::boundary::AlignedBuf;
 use crate::js::json::Map;
 use crate::wire::{encode_into, encoded_end, SohError, Value};
-use std::collections::BTreeMap;
+pub use drydock_engine::ops_table::{OpFn, Ops, ARG_ERROR};
 use std::sync::{Arc, OnceLock};
-
-/// The kind of an argument of the wrong shape: a bug of the caller, never a refusal.
-pub const ARG_ERROR: &str = "ArgError";
-
-/// An op: its argument in, its result or error out.
-pub type OpFn = fn(Value) -> Result<Value, SohError>;
-
-/// The ops by name.
-#[derive(Default)]
-pub struct Ops {
-    map: BTreeMap<&'static str, OpFn>,
-}
-
-impl Ops {
-    pub fn new() -> Ops {
-        Ops::default()
-    }
-
-    /// Adds an op. A name added twice panics: two modules claiming one name is a bug to find at load.
-    pub fn add(&mut self, name: &'static str, f: OpFn) {
-        if self.map.insert(name, f).is_some() {
-            panic!("the op {name} is registered twice");
-        }
-    }
-
-    pub fn get(&self, name: &str) -> Option<OpFn> {
-        self.map.get(name).copied()
-    }
-
-    /// Every op's name, sorted.
-    pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.map.keys().copied()
-    }
-}
 
 /// Every module's ops.
 fn build() -> Ops {
+    crate::boundary::install_hooks();
     let mut ops = Ops::new();
     register(&mut ops);
     crate::kernels::register(&mut ops);

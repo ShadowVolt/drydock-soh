@@ -189,7 +189,7 @@ pub fn face_corners(f: FaceOf<'_>) -> Vec<Vec3> {
 pub(crate) const MARK_PLACES: usize = 3;
 
 /// The mark of a face on part (state) `on_mesh`; None for a sliver whose corners lie on too few places.
-pub(crate) fn mark_of(on_mesh: MeshRef, f: FaceOf<'_>) -> Option<FaceOwn> {
+pub fn mark_of(on_mesh: MeshRef, f: FaceOf<'_>) -> Option<FaceOwn> {
     let at = face_corners(f);
     (at.len() >= MARK_PLACES).then_some(FaceOwn { on_mesh, at })
 }

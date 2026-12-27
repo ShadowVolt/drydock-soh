@@ -172,7 +172,7 @@ fn patch_mesh(base: &Arc<Mesh>, p: &PatchMesh) -> Arc<Mesh> {
 }
 
 /// The part a patch's fields make of the base's; None when the two have other kinds of body.
-pub(crate) fn patch_part(base: &Part, p: &PatchFields) -> Option<Part> {
+pub fn patch_part(base: &Part, p: &PatchFields) -> Option<Part> {
     let body = match (&base.body, &p.body) {
         (PartBody::List { mesh, .. }, PatchBody::List { mesh: m, suffix }) => PartBody::List { mesh: patch_mesh(mesh, m), suffix: suffix.clone() },
         (PartBody::Quad { mesh, .. }, PatchBody::Quad { mesh: m, suffix }) => PartBody::Quad { mesh: patch_mesh(mesh, m), suffix: suffix.clone() },

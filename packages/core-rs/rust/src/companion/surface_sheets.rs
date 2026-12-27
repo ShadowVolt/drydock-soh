@@ -628,7 +628,7 @@ pub(crate) fn rgb(v: Option<&Value>) -> Option<[u8; 3]> {
 }
 
 /// `v` as an object with none but `keys`, or `form`.
-pub(crate) fn only<'a>(v: &'a Value, keys: &[&str], form: &str) -> Result<&'a Map, String> {
+pub fn only<'a>(v: &'a Value, keys: &[&str], form: &str) -> Result<&'a Map, String> {
     let m = obj(v).ok_or(form)?;
     match m.iter().find(|(k, _)| !keys.iter().any(|n| k == n)) {
         Some((k, _)) => Err(format!("{form}, with no {}", quoted_key(k))),

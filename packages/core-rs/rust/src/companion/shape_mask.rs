@@ -186,7 +186,7 @@ fn read_noise(v: &Value) -> Result<MaskNoise, String> {
 }
 
 /// A mask by the ship's shape, from the object that has its `rules`; why it isn't one as the end of a sentence.
-pub(crate) fn read_shape_mask(m: &Map) -> Result<ShapeMask, String> {
+pub fn read_shape_mask(m: &Map) -> Result<ShapeMask, String> {
     if has_other_keys(m, &["rules", "noise", "faces"]) {
         return Err("a mask by the ship's shape is { rules, noise?, faces? }".to_owned());
     }
@@ -236,7 +236,7 @@ fn write_rule(r: &MaskRule) -> Value {
     .done()
 }
 
-pub(crate) fn write_shape_mask(s: &ShapeMask) -> Value {
+pub fn write_shape_mask(s: &ShapeMask) -> Value {
     let noise = s.noise.map(|x| Out::new().put("size", Value::Num(x.size)).put("amount", Value::Num(x.amount)).put("seed", Value::Num(f64::from(x.seed))).done());
     Out::new()
         .put("rules", Value::List(s.rules.iter().map(write_rule).collect()))

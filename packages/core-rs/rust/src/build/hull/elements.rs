@@ -177,7 +177,7 @@ pub fn mesh_topology(faces: &Arc<Mesh>) -> MeshTopology {
 }
 
 /// The same by reference, kept with the mesh.
-pub(crate) fn topology(faces: &Arc<Mesh>) -> &MeshTopology {
+pub fn topology(faces: &Arc<Mesh>) -> &MeshTopology {
     let v = welded_view(faces);
     v.elements.topology.get_or_init(|| {
         let m = &v.m;

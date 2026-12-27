@@ -4,10 +4,10 @@
 //! through the boundary (boundary.rs, the only unsafe code). Each part of the crate adds its ops to the table
 //! (ops.rs). There is no wasm-bindgen and no generated glue.
 //!
-//! It is the whole core: the file format, the design's document and its edits (model), the companion, geometry, checks,
-//! the build and hull tools, textures, renders, import and export, and the api's ops over them (api). JavaScript's number,
-//! math and string rules are in js, the plan arrangement of room outlines in kernels. It was ported file by file from a core in TypeScript,
-//! which the repository has in its release e679c7df; where a comment names a .ts file, it is that core's.
+//! It is split into four workspace crates so unchanged layers stay cached: `drydock_js` (JS number/math/string rules),
+//! `drydock_engine` (file format, document, companion, geometry, checks, build/hull, interior, texture, render,
+//! import/export), `drydock_preview` (preview simulation and figures), and this root `drydock_core` (boundary, ops,
+//! host, api bindings, and optional harness).
 //! The `harness` feature builds core-rs-harness.wasm, with the harness's ops beside the rest.
 
 #![deny(unsafe_code)]
@@ -15,41 +15,29 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity, clippy::ptr_arg, clippy::excessive_precision)]
 
 extern crate alloc;
-
 #[macro_use]
-pub mod given;
+extern crate drydock_engine;
+
+pub use drydock_engine::{
+    build, checks, companion, export, fit, format, geometry, given, handles, import, interior, kernels, knowledge, mesh, model, planned, render, rev, texture,
+    vec3, wire,
+};
+pub use drydock_preview::{figure, preview};
+
+/// JavaScript rules re-exported from `drydock_engine` (and `drydock_js`), plus the harness ops when enabled.
+pub mod js {
+    pub use drydock_engine::js::{jsmath, jsnum, jsstr, json, map};
+    #[cfg(feature = "harness")]
+    #[path = "harness_ops.rs"]
+    pub mod harness_ops;
+}
 
 pub mod api;
 pub mod boundary;
-pub mod companion;
-pub mod format;
-pub mod handles;
 pub mod host;
 #[cfg(feature = "harness")]
 mod harness;
-pub mod js;
-pub mod kernels;
-pub mod mesh;
-pub mod model;
 pub mod ops;
-pub mod rev;
-pub mod vec3;
-pub mod wire;
-
-// The layers still to come (planned.rs).
-pub mod build;
-pub mod checks;
-pub mod export;
-pub mod figure;
-pub mod fit;
-pub mod geometry;
-pub mod import;
-pub mod interior;
-pub mod knowledge;
-pub mod preview;
-pub mod render;
-pub mod texture;
-pub mod planned;
 
 // The plan's float rules, held by the compiler: whatever flags reach the build (a `[target.'cfg(...)']` section of a
 // cargo config, an environment variable, a `--config` on the command line), the wasm build has 128-bit SIMD and never

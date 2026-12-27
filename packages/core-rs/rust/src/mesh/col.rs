@@ -26,7 +26,6 @@
 //! fn f(v: Vec<drydock_core::mesh::V3>) -> drydock_core::mesh::Col<drydock_core::mesh::V3> { drydock_core::mesh::Col(v.into()) }
 //! ```
 
-use crate::boundary::Fill;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -137,7 +136,7 @@ impl<T: Val> Col<T> {
 
     /// Where the values are and how many bytes they take: for boundary.rs, which sends them, and history.rs, which counts
     /// them.
-    pub(crate) fn span(&self) -> (usize, u64) {
+    pub fn span(&self) -> (usize, u64) {
         (self.0.as_ptr() as usize, size_of_val(&self.0[..]) as u64)
     }
 
@@ -247,12 +246,12 @@ impl<'a, T: Val> ColView<'a, T> {
     }
 }
 
-/// A column being made, written straight into its last allocation when the count given at the start is right.
-pub(super) struct ColBuild<T: Val>(Fill<T>);
+/// A column being made, written into a reserved vector and converted into an `Arc` slice when done.
+pub(super) struct ColBuild<T: Val>(Vec<T>);
 
 impl<T: Val> ColBuild<T> {
     pub fn new(count: usize) -> Self {
-        ColBuild(Fill::new(count))
+        ColBuild(Vec::with_capacity(count))
     }
 
     pub fn len(&self) -> usize {
@@ -269,7 +268,7 @@ impl<T: Val> ColBuild<T> {
     }
 
     pub fn done(self) -> Col<T> {
-        Col(self.0.done())
+        Col(Arc::from(self.0))
     }
 }
 

@@ -523,7 +523,7 @@ fn shell_data(m: &Mesh) -> Option<ShellData> {
 const WINDINGS_MAX: usize = 1 << 14;
 
 /// The winding number of a Room part about a point, as a magnitude.
-pub(crate) fn shell_winding(room: &Shell, p: &Vec3) -> f64 {
+pub fn shell_winding(room: &Shell, p: &Vec3) -> f64 {
     let k = key(p);
     if let Some(w) = room.winding.lock().unwrap_or_else(PoisonError::into_inner).get(&k) {
         return *w;
@@ -546,7 +546,7 @@ pub(crate) fn shell_winding(room: &Shell, p: &Vec3) -> f64 {
 }
 
 /// The Room parts of a design that enclose a volume, in part order.
-pub(crate) fn room_shells(d: &Design) -> &[Shell] {
+pub fn room_shells(d: &Design) -> &[Shell] {
     d.parts.memo().room_shells.get_or_init(|| live_of(d, &[ROOM]).into_iter().filter_map(shell_of).filter(encloses_volume).collect())
 }
 
@@ -729,7 +729,7 @@ fn select_median(order: &mut [i32], mut lo: isize, mut hi: isize, k: isize, key:
 }
 
 /// The distance from a point to the nearest of a skin's triangles, `up_to` when none is nearer.
-pub(crate) fn skin_distance(s: &Skin, p: &Vec3, up_to: f64) -> f64 {
+pub fn skin_distance(s: &Skin, p: &Vec3, up_to: f64) -> f64 {
     let mut best = up_to;
     let mut todo = Stack::new();
     while let Some(node) = todo.pop() {
@@ -768,7 +768,7 @@ fn line_meets([a, b, c]: &[Vec3; 3], o: &Vec3, d: &Vec3, edge: f64) -> Option<(f
 
 /// Every place the piece from `a` to `b` passes through a skin, as a share of the way with the triangle's normal; with
 /// `edges` a pass through a triangle's edge counts.
-pub(crate) fn skin_segment_hits(s: &Skin, a: &Vec3, b: &Vec3, edges: bool, mut hit: impl FnMut(f64, Vec3)) {
+pub fn skin_segment_hits(s: &Skin, a: &Vec3, b: &Vec3, edges: bool, mut hit: impl FnMut(f64, Vec3)) {
     let edge = if edges { -EPS } else { EPS };
     let lo = each([0, 1, 2], |k| js_min(a[k], b[k]) - EPS);
     let hi = each([0, 1, 2], |k| js_max(a[k], b[k]) + EPS);
@@ -787,7 +787,7 @@ pub(crate) fn skin_segment_hits(s: &Skin, a: &Vec3, b: &Vec3, edges: bool, mut h
 }
 
 /// How far along a ray a skin is first met, up to `tmax`, and the sign of the met triangle's normal along the ray.
-pub(crate) fn skin_ray_hit(s: &Skin, o: &Vec3, dir: &Vec3, tmax: f64) -> Option<(f64, f64)> {
+pub fn skin_ray_hit(s: &Skin, o: &Vec3, dir: &Vec3, tmax: f64) -> Option<(f64, f64)> {
     let d = scale(dir, tmax);
     let mut best = 1.0;
     let mut facing = None;
@@ -989,14 +989,14 @@ fn wall_faces(p: &Arc<Part>, m: &Arc<Mesh>, reach: Bounds) -> MeshWallsPartFace 
 }
 
 /// A place a piece passes through a wall: how far along it, the triangle's normal, and the wall's place in `skins`.
-pub(crate) struct Crossing {
-    pub(crate) t: f64,
-    pub(crate) n: Vec3,
-    pub(crate) wall: usize,
+pub struct Crossing {
+    pub t: f64,
+    pub n: Vec3,
+    pub wall: usize,
 }
 
 /// The first place from `a` to `b` through a Mesh or Window wall that `keep` takes.
-pub(crate) fn mesh_wall_crossing(m: &MeshWalls, a: &Vec3, b: &Vec3, keep: impl Fn(&Vec3) -> bool) -> Option<Crossing> {
+pub fn mesh_wall_crossing(m: &MeshWalls, a: &Vec3, b: &Vec3, keep: impl Fn(&Vec3) -> bool) -> Option<Crossing> {
     let mut best: Option<Crossing> = None;
     for (wall, s) in m.skins.iter().enumerate() {
         skin_segment_hits(&s.skin, a, b, true, |t, n| {
@@ -1008,6 +1008,6 @@ pub(crate) fn mesh_wall_crossing(m: &MeshWalls, a: &Vec3, b: &Vec3, keep: impl F
     best
 }
 
-pub(crate) fn in_walled_void(m: &MeshWalls, x: &Vec3, eps: f64) -> bool {
+pub fn in_walled_void(m: &MeshWalls, x: &Vec3, eps: f64) -> bool {
     is_inside_stored_faces(&m.shell.faces, x) || near_shell(&m.shell, x, eps)
 }

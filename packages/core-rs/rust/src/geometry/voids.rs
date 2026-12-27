@@ -94,7 +94,7 @@ struct TriGrid {
 /// Below this many triangles a list is simply gone through.
 const GRID_MIN_TRIS: usize = 24;
 
-pub(crate) fn face_list_data(m: &Mesh) -> &FaceListData {
+pub fn face_list_data(m: &Mesh) -> &FaceListData {
     m.shape.memo.get_or_init(Box::default).face_list.get_or_init(|| FaceListData::new(m))
 }
 
@@ -291,12 +291,12 @@ pub struct VoidData {
 }
 
 /// Which part a void or a barrier is tied to (0 for none), and in which of its states it counts.
-pub(crate) fn tie_of(p: &Part) -> (PartId, StateId) {
+pub fn tie_of(p: &Part) -> (PartId, StateId) {
     let num = |name| if let Some(SettingValue::Num(x)) = setting_of(p, name) { *x } else { 0.0 };
     (PartId(num("assoc_part") as u16), StateId(num("assoc_state") as u8))
 }
 
-pub(crate) fn void_data(p: &Arc<Part>) -> Option<&Arc<VoidData>> {
+pub fn void_data(p: &Arc<Part>) -> Option<&Arc<VoidData>> {
     let kind = match p.ty {
         ENVIRONMENT_VOID => VoidKind::Environment,
         HULL_VOID => VoidKind::Hull,
@@ -343,7 +343,7 @@ fn cell_key(x: u64, y: u64, z: u64) -> u64 {
     (x * CELL_SPAN as u64 + y) * CELL_SPAN as u64 + z
 }
 
-pub(crate) fn voids_of(d: &Design) -> &Arc<VoidList> {
+pub fn voids_of(d: &Design) -> &Arc<VoidList> {
     let index = d.parts.index();
     index.voids(|| {
         let mut places: Vec<u32> = [ENVIRONMENT_VOID, HULL_VOID, ROOM_VOID, LIFT].iter().flat_map(|t| index.of_type(*t)).copied().collect();
@@ -413,7 +413,7 @@ impl VoidList {
     }
 
     /// The voids with a place whose box meets this one, in part order.
-    pub(crate) fn meeting(&self, q: &Box3) -> impl Iterator<Item = &(PartId, Rev, Arc<VoidData>)> {
+    pub fn meeting(&self, q: &Box3) -> impl Iterator<Item = &(PartId, Rev, Arc<VoidData>)> {
         let mut near = vec![];
         self.tree.meeting(q, &mut near);
         near.into_iter().map(|i| &self.all[i as usize])
@@ -436,21 +436,21 @@ pub fn assoc_gate_open(d: &Arc<Design>, assoc_part: PartId, assoc_state: StateId
 }
 
 impl VoidData {
-    pub(crate) fn gate_open(&self, d: &Arc<Design>, s: &dyn PartStates) -> Result<bool, SohError> {
+    pub fn gate_open(&self, d: &Arc<Design>, s: &dyn PartStates) -> Result<bool, SohError> {
         assoc_gate_open(d, self.assoc_part, self.assoc_state, s)
     }
 
-    pub(crate) fn kind(&self) -> VoidKind {
+    pub fn kind(&self) -> VoidKind {
         self.kind
     }
 
     /// Every place, whatever the state.
-    pub(crate) fn all_places(&self) -> &[Arc<Mesh>] {
+    pub fn all_places(&self) -> &[Arc<Mesh>] {
         &self.places
     }
 
     /// Where it is in state `s`: a lift set to a stop is at that one alone, and any other at all of them.
-    pub(crate) fn places(&self, s: &dyn PartStates) -> &[Arc<Mesh>] {
+    pub fn places(&self, s: &dyn PartStates) -> &[Arc<Mesh>] {
         self.stop_set(s).map_or(&self.places, |i| &self.places[i..=i])
     }
 
@@ -473,7 +473,7 @@ impl VoidData {
         })
     }
 
-    pub(crate) fn holds(&self, d: &Arc<Design>, p: &Vec3, s: &dyn PartStates) -> Result<bool, SohError> {
+    pub fn holds(&self, d: &Arc<Design>, p: &Vec3, s: &dyn PartStates) -> Result<bool, SohError> {
         let near = |b: &FaceListData| (0..3).all(|k| p[k] >= b.min[k] && p[k] <= b.max[k]);
         let places = self.places(s);
         if !places.iter().any(|m| near(face_list_data(m))) || !self.gate_open(d, s)? {
@@ -514,7 +514,7 @@ pub(crate) const CONVEX_INSET_FT: f64 = 1e-3;
 
 /// A convex closed shell's planes, their normals outward (n, and n · p on the plane), or None for any other mesh. Kept
 /// with its shape.
-pub(crate) fn convex_planes(m: &Mesh) -> Option<&[[f64; 4]]> {
+pub fn convex_planes(m: &Mesh) -> Option<&[[f64; 4]]> {
     m.shape.memo.get_or_init(Box::default).convex.get_or_init(|| find_convex_planes(m)).as_deref()
 }
 

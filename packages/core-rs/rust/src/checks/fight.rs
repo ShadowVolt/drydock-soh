@@ -236,7 +236,7 @@ fn i32_of(x: f64) -> f64 {
 
 /// source: OpenShoresMain@063e763 src/lib/util/audef.h:2459-2468 (QualityBoosted: roundf of a float product), held to `lo` and a quint16's
 /// limit.
-pub(crate) fn boosted(val: f64, quality: f64, lo: f64) -> f64 {
+pub fn boosted(val: f64, quality: f64, lo: f64) -> f64 {
     js_min(js_max(c_round(f(val * quality_boost_f(quality))), lo), 65535.0)
 }
 
@@ -458,7 +458,7 @@ pub fn resolve_hit(t: &Target, side: &Side, damaged: f64, v: &Volley, on_shield:
 }
 
 /// A hit with what its two effects do each, which the ship takes one after the other.
-pub(crate) struct Apart {
+pub struct Apart {
     pub hit: Hit,
     pub to_hull: Vec2,
     pub to_systems: Vec2,
@@ -466,7 +466,7 @@ pub(crate) struct Apart {
     pub stun: f64,
 }
 
-pub(crate) fn resolve_apart(t: &Target, side: &Side, damaged: f64, v: &Volley, on_shield: bool, r: &Rolls) -> Apart {
+pub fn resolve_apart(t: &Target, side: &Side, damaged: f64, v: &Volley, on_shield: bool, r: &Rolls) -> Apart {
     let mut o = Outcome { units: side.units, down: side.down, ..Outcome::default() };
     let l = load(t, v.quality, v.count, &v.round.first, v.round.second.as_ref());
     strike(&l, &mut o, damaged, on_shield && t.shield.is_some(), [r.crit, r.crit2], [r.damage, r.damage2]);

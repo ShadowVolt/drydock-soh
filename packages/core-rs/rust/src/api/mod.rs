@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! What stands between a caller and the core: the guards on what crosses into it.
 
+pub use drydock_engine::plain_api::{hand_edits, live_symmetry, plain};
 pub mod ask;
 pub mod belongs;
 pub mod bind;
@@ -9,17 +10,14 @@ pub mod composed;
 pub mod edits_in;
 pub mod forms;
 pub mod gear;
-pub mod hand_edits;
 pub mod hands;
 pub mod interior;
 pub mod live_mirror;
-pub mod live_symmetry;
 pub mod measure;
 pub mod ops;
 pub mod option_bags;
 pub mod paint;
 pub mod pictures;
-pub mod plain;
 pub mod plain_companion;
 pub mod plain_in;
 pub mod plain_out;

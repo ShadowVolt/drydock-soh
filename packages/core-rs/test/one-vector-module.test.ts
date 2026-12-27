@@ -21,7 +21,7 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
   'build/hull/bevel/common.rs: turned': 'the bevel\'s own rule for a normal turned from one edge to the next',
   'geometry/walls.rs: point_tri_distance': 'the distance to a triangle and not between two points',
   'texture/game_projections.rs: polar_incline': 'an angle the game\'s round projections use, no helper of vectors',
-  'preview/turning.rs: rotation_of_plane': 'the game\'s Euler angles of a plane, three angles and no vector',
+  'render/preview_bridge.rs: rotation_of_plane': 'the game\'s Euler angles of a plane, three angles and no vector',
   'interior/looks.rs: cross_in': 'the way into a flat shape across one of its sides, by its front',
   'interior/runs.rs: carried': 'a corridor\'s up carried from one place of its path to the next, five vectors in',
   'texture/uv_map.rs: unevenness': 'how much a UV map stretches, told of the map\'s own rows',

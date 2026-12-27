@@ -1129,7 +1129,7 @@ mod tests {
     fn a_mission_screen_is_painted_when_it_says_something_else() {
         use crate::render::library::{give_from_tree, Bundled};
         give_from_tree(Bundled::Pictures, "pictures", &["txConsole_Lower.bmp", "MissionStatus.bmp"]);
-        crate::texture::font::give_panel_font(false, std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/fonts/LiberationSans-Regular.ttf")).unwrap().into()).unwrap();
+        crate::texture::font::give_panel_font(false, std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/LiberationSans-Regular.ttf")).unwrap().into()).unwrap();
         let start = |screen: bool| {
             let (mut run, _) = run(Setting::Space, [6.0, 8.0, 6.0]);
             if screen {

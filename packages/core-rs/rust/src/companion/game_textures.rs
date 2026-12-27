@@ -262,7 +262,7 @@ mod tests {
     #[ignore = "reads the assets beside the crate, which the Linux machine's lane does not show cargo"]
     fn the_notice_is_the_licenses_text() {
         let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-        let license = words(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/textures/LICENSE")).unwrap());
+        let license = words(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/textures/LICENSE")).unwrap());
         NOTICE.iter().for_each(|p| assert!(license.contains(&words(p)), "{p}"));
     }
 

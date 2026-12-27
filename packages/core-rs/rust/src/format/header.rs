@@ -323,7 +323,7 @@ pub fn with_header(d: &Design, mut h: Header) -> Result<Arc<Design>, SohError> {
     Ok(Design::made(DesignHead { header: Arc::new(h), ..(*d.head).clone() }, d.parts.clone()))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod tests {
     use super::*;
 

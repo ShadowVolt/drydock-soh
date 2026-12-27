@@ -50,13 +50,13 @@ pub struct DesignDocument {
     /// What is known of the paint layers' files on disk (layer_files.rs).
     files: LayerFiles,
     /// What came with it when it was opened.
-    pub(crate) came_with: CameWith,
+    pub came_with: CameWith,
 }
 
 /// The companion file a document was opened with. A save asks: it writes no file for a design that never had one and still
 /// has nothing to keep, and leaves one that couldn't be read alone.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub(crate) enum CameWith {
+pub enum CameWith {
     #[default]
     NoCompanion,
     Companion,
@@ -262,10 +262,10 @@ impl DesignDocument {
         Ok(Some(self.moved(How::InPlace, Who::default(), Arc::new(ChangeEvent::companion(keys)), before)))
     }
 
-    pub(crate) fn files(&self) -> &LayerFiles {
+    pub fn files(&self) -> &LayerFiles {
         &self.files
     }
-    pub(crate) fn layer_files(&mut self) -> &mut LayerFiles {
+    pub fn layer_files(&mut self) -> &mut LayerFiles {
         &mut self.files
     }
     /// Every companion undo and redo reach, the one shown first.

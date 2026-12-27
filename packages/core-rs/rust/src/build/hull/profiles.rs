@@ -683,7 +683,7 @@ pub fn profile_bends(profile: &[Vec2], crease_deg: Option<f64>) -> Result<Vec<Pr
 const FORMS: [&str; 5] = ["roundedRect", "ellipse", "spline", "mirror", "chamfered"];
 
 /// A ProfileSpec as a caller gives it, each value of its kind; unknown names are refused. `what` names the section in a refusal.
-pub(crate) fn read_profile(v: Option<&Value>, what: &str) -> Result<ProfileSpec, SohError> {
+pub fn read_profile(v: Option<&Value>, what: &str) -> Result<ProfileSpec, SohError> {
     let spec = match v {
         Some(Value::List(_)) => return Ok(ProfileSpec::Vec2s(read_points(what, "the profile", v, 3)?)),
         Some(Value::Obj(o)) => o,

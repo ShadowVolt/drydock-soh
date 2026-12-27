@@ -21,6 +21,7 @@ pub mod own_textures;
 pub mod pane;
 pub mod picture_files;
 pub mod pixel_owners;
+pub mod preview_bridge;
 pub mod raster;
 pub mod sampler;
 pub mod scene;

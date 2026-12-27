@@ -199,28 +199,41 @@ pub fn reserve(n: usize) {
 static MOST_LIVE: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 /// While it lives, `room_for` allows `more` bytes over what was live when it was made, and no more than before.
-pub struct Bound(usize);
+pub use drydock_engine::runtime::Bound;
 
-impl Bound {
-    pub fn new(more: usize) -> Bound {
-        let before = MOST_LIVE.load(Relaxed);
-        MOST_LIVE.store(before.min(live_bytes().saturating_add(more)), Relaxed);
-        Bound(before)
-    }
-
-    /// While it lives, what reads a file or a patch is refused where it would pass `MEMORY_STOP`: for an op that makes a
-    /// design or changes one.
-    pub fn stop() -> Bound {
-        let before = MOST_LIVE.load(Relaxed);
-        MOST_LIVE.store(before.min(usize::try_from(MEMORY_STOP).unwrap_or(usize::MAX)), Relaxed);
-        Bound(before)
-    }
+fn enter_bound(more: usize) -> usize {
+    let before = MOST_LIVE.load(Relaxed);
+    MOST_LIVE.store(before.min(live_bytes().saturating_add(more)), Relaxed);
+    before
 }
 
-impl Drop for Bound {
-    fn drop(&mut self) {
-        MOST_LIVE.store(self.0, Relaxed);
-    }
+fn enter_stop() -> usize {
+    let before = MOST_LIVE.load(Relaxed);
+    MOST_LIVE.store(before.min(usize::try_from(MEMORY_STOP).unwrap_or(usize::MAX)), Relaxed);
+    before
+}
+
+fn leave_bound(prev: usize) {
+    MOST_LIVE.store(prev, Relaxed);
+}
+
+/// Wires `drydock_engine`'s safe runtime hooks to this crate's allocator and host imports (idempotent).
+pub(crate) fn install_hooks() {
+    drydock_engine::runtime::install(drydock_engine::runtime::HostHooks {
+        live_bytes,
+        memory_bytes,
+        room_for,
+        room_left,
+        reserve,
+        within_stop,
+        out_of_memory,
+        host_file,
+        zstd_size,
+        zlib_size,
+        enter_bound,
+        enter_stop,
+        leave_bound,
+    });
 }
 
 /// The bytes that may still be allocated: up to the 4 GiB of a 32-bit memory, or to the `Bound`.
@@ -505,6 +518,7 @@ mod exports {
             });
         }));
         let _ = crate::ops::table();
+        super::install_hooks();
         ABI
     }
 

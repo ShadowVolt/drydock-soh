@@ -100,7 +100,7 @@ struct Drawn {
 /// The meshes a part can show: its own, or each state's of a door, a gear leg, a lift or a turret (a door swinging
 /// open is seen in every one of them), or only the state it is saved in when `current` is asked for. Voids, paths,
 /// barriers and decals (drawn offset onto a surface) aren't drawn as solid faces.
-pub(crate) fn drawn_meshes(p: &Part, current: bool) -> Vec<(Option<StateId>, &Arc<Mesh>)> {
+pub fn drawn_meshes(p: &Part, current: bool) -> Vec<(Option<StateId>, &Arc<Mesh>)> {
     let name = part_type_name(p.ty);
     if name.ends_with("Void") || name.starts_with("Path") || name == "Barrier" || name == "Decal" {
         return vec![];

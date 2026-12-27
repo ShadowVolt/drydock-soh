@@ -79,7 +79,7 @@ impl Faces {
 
 /// The faces of a welded view, worked out once and kept with it (`WeldedView::faces`). The one answer to what a face is, by
 /// `face_numbers`.
-pub(crate) fn faces_of(v: &WeldedView) -> &Faces {
+pub fn faces_of(v: &WeldedView) -> &Faces {
     v.faces.get_or_init(|| {
         let numbers = face_numbers(v);
         let tris = &v.m.tris;
@@ -196,7 +196,7 @@ pub(crate) fn number_by_stored(faces: &Faces, stored: u32) -> Vec<u32> {
 
 /// Where a face's outline is, with its points moved by `to`: to a thousandth of a foot, in no order and whatever its cut. For
 /// finding a face's mirror image.
-pub(crate) fn outline_key(m: &HullMesh, f: &Face, to: &dyn Fn(&Vec3) -> Vec3) -> Vec<[i64; 3]> {
+pub fn outline_key(m: &HullMesh, f: &Face, to: &dyn Fn(&Vec3) -> Vec3) -> Vec<[i64; 3]> {
     let at = |p: &u32| to(&m.pos[*p as usize]).map(|x| (x * 1000.0).round() as i64);
     // One without an outline goes by all of its points.
     let mut l: Vec<[i64; 3]> = if f.loops.is_empty() { f.tris.iter().flat_map(|i| &m.tris[*i as usize].v).map(at).collect() } else { f.loops.iter().flatten().map(at).collect() };

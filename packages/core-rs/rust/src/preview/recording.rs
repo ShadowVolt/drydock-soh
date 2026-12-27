@@ -977,7 +977,7 @@ mod tests {
     #[test]
     #[ignore = "needs DRYDOCK_SAMPLES"]
     fn the_kept_walks_go_as_the_games_did() {
-        walks_go_alike(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/preview/recorded/walks"));
+        walks_go_alike(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/preview/recorded/walks"));
     }
 
     /// The ship is cold as there, also while the stations work: life support holds everybody down without power (`Power::life_support`).

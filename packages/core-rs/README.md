@@ -1,9 +1,10 @@
 # @drydock-soh/core-rs
 
-Drydock's core in Rust (`rust/`, the crate `drydock_core`), built to one WebAssembly module, `core-rs.wasm`, with its
-TypeScript loader and its api (`src/`). The app's workers and page, the Claude tools, the standalone server and the `soh`
-command line run on it. `docs/core.md` tells how these parts work together and how to build a module for daily work, and
-`docs/add-to-the-core.md` how to add an edit, a question or a check. This page has the details of the package itself.
+Drydock's core in Rust (`rust/`, a 4-crate workspace: `drydock_js`, `drydock_engine`, `drydock_preview`, and the root
+`drydock_core`), built to one WebAssembly module, `core-rs.wasm`, with its TypeScript loader and its api (`src/`). The
+app's workers and page, the Claude tools, the standalone server and the `soh` command line run on it. `docs/core.md`
+tells how these parts work together and how to build a module for daily work, and `docs/add-to-the-core.md` how to add
+an edit, a question or a check. This page has the details of the package itself.
 
 | Read | For |
 |---|---|
@@ -181,10 +182,12 @@ Installs and tests never need the toolchain: both modules and `src/core-rs.bytes
 
 There are three builds of the main module:
 
-- **`release`**, the module that is committed and that users get. It compiles with 16 codegen units and runs pinned
-  Binaryen `wasm-opt -O3` (`build/wasm-opt.mjs`), taking about 7 minutes instead of ~19 and running 1.5–2.4x faster
-  than a single codegen unit. Run `node build/wasm-opt.mjs install` once per machine. Build it alone for a release
-  with `node build/local.mjs`, or with the harness module using `node build/local.mjs --both`.
+- **`release`**, the module that is committed and that users get. It compiles the 4-crate workspace (`drydock_js`,
+  `drydock_engine`, `drydock_preview`, `drydock_core`) with 16 codegen units and runs pinned Binaryen `wasm-opt -O1`
+  (`build/wasm-opt.mjs`), taking about 5 minutes clean (about 1 minute for incremental edits in `api/` or `preview/`)
+  instead of ~19 minutes, shrinking gzipped size by ~18%, and running 1.7–2.3x faster than a single codegen unit. Run
+  `node build/wasm-opt.mjs install` once per machine. Build it alone for a release with `node build/local.mjs`, or with
+  the harness module using `node build/local.mjs --both`.
 - **`merge`**, for work that needs only the answers of the core. It has 16 codegen units and takes about 2 minutes.
   The answers are the same. A first check takes about 5 to 7 % more time, and other work, such as decimating or laying out UVs, up to half more. On this machine, with Rust 1.100.1 from rustup
   (`~/.cargo/bin/cargo`, or `$CARGO`): `node build/local.mjs --merge --out <file>`. Then set `SOH_CORE_WASM=<file>` for the

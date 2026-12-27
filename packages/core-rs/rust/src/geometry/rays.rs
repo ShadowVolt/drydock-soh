@@ -219,7 +219,7 @@ pub fn sight_faces(faces: &Arc<Mesh>, eye: &Vec3, sight: &Vec3) -> Option<FindNe
 }
 
 /// sight_faces, passing over the triangles that sight_hits does: the same answer, for a line that meets few of many.
-pub(crate) fn sight_faces_near(faces: &Arc<Mesh>, eye: &Vec3, sight: &Vec3) -> Option<FindNearestFaceResult> {
+pub fn sight_faces_near(faces: &Arc<Mesh>, eye: &Vec3, sight: &Vec3) -> Option<FindNearestFaceResult> {
     let data = faces.shape.memo.get_or_init(Box::default).sight.get_or_init(|| SightData::new(faces));
     let lo: Vec3 = std::array::from_fn(|k| js_min(eye[k], sight[k]));
     let hi: Vec3 = std::array::from_fn(|k| js_max(eye[k], sight[k]));

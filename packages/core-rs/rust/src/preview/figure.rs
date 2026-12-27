@@ -407,6 +407,20 @@ mod tests {
         assert_eq!((m.walk_ft_s, m.jump_force, m.jump_stamina, m.stamina, m.jump_under_ft_s), (5.0, 15.0, 37.0, 111, 15.0));
     }
 
+    /// Holds `checks::diagnostics_headroom::DEFAULT_WALKER_EYES_FT` to the exact bits `measures` gives.
+    #[test]
+    fn diagnostics_headroom_walker_eyes_match_measures() {
+        let m = measures(&Character::DEFAULT_HUMAN, true);
+        let walks = &m.poses[Pose::StandWalk as usize];
+        let eyes = f64::from(walks.middle_over_feet) + walks.eye[2];
+        assert_eq!(
+            eyes.to_bits(),
+            crate::checks::diagnostics_headroom::DEFAULT_WALKER_EYES_FT.to_bits(),
+            "eyes = {eyes} (0x{:016x})",
+            eyes.to_bits()
+        );
+    }
+
     /// Every body there can be has a height and an eye that are numbers, in every pose: a leg, a neck and an arm less, or a back that doesn't bend.
     #[test]
     fn odd_bodies_have_measures_too() {

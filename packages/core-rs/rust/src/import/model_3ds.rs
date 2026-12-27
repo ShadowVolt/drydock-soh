@@ -146,11 +146,11 @@ fn chunks(r: &mut In<'_>, mut left: i32, each: &mut dyn FnMut(&mut In<'_>, u16, 
     }
 }
 
-pub(crate) struct Material {
-    pub(crate) name: String,
+pub struct Material {
+    pub name: String,
     texture: String,
     transparency: f32,
-    pub(crate) shininess: f32,
+    pub shininess: f32,
 }
 
 /// LoadAmountChunk (:194-233).
@@ -198,10 +198,10 @@ fn material(r: &mut In<'_>, size: i32, ty: ModelType) -> Res<Option<Material>> {
 
 /// A vertex group: its name, the one place it stands for, and its points with their weights, in the file's order, with the one place left out.
 #[derive(Default)]
-pub(crate) struct Group {
-    pub(crate) name: String,
+pub struct Group {
+    pub name: String,
     place: Option<Vec3>,
-    pub(crate) points: Vec<(Vec3, f32)>,
+    pub points: Vec<(Vec3, f32)>,
 }
 
 impl Group {
@@ -245,23 +245,23 @@ impl Group {
     }
 }
 
-pub(crate) struct Face {
-    pub(crate) at: [u16; 3],
-    pub(crate) normals: [Vec3; 3],
+pub struct Face {
+    pub at: [u16; 3],
+    pub normals: [Vec3; 3],
 }
 
-pub(crate) struct Object {
-    pub(crate) name: String,
+pub struct Object {
+    pub name: String,
     matrix: Mat4,
-    pub(crate) vertices: Vec<Vec3>,
+    pub vertices: Vec<Vec3>,
     /// SetMappingCoords' copy, by vertex.
-    pub(crate) vertex_uv: Vec<[f32; 2]>,
+    pub vertex_uv: Vec<[f32; 2]>,
     mapping: Vec<[f32; 2]>,
-    pub(crate) faces: Vec<Face>,
+    pub faces: Vec<Face>,
     smoothing: Vec<u32>,
     /// By name in the order of the game's map: which faces each is on.
-    pub(crate) materials: BTreeMap<String, Vec<u16>>,
-    pub(crate) groups: Vec<Group>,
+    pub materials: BTreeMap<String, Vec<u16>>,
+    pub groups: Vec<Group>,
     /// Two vertices running at one place: faces are then smoothed by place rather than number.
     doubled: bool,
 }
@@ -613,7 +613,7 @@ fn read_file(bytes: &[u8], ty: ModelType) -> Res<Held> {
 }
 
 /// The objects of a body's piece (a .3dsN file) as they are stored, before anything is made of their groups. None of the game's has a matrix, and one that had is refused.
-pub(crate) fn pieces(bytes: &[u8]) -> Result<(Vec<Material>, Vec<Object>), SohError> {
+pub fn pieces(bytes: &[u8]) -> Result<(Vec<Material>, Vec<Object>), SohError> {
     let (materials, objects, _) = read_file(bytes, ModelType::Normals)?;
     for o in &objects {
         o.check_corners()?;
@@ -666,7 +666,7 @@ mod tests {
     use super::*;
 
     fn bundled(name: &str) -> GameModel {
-        let at = format!("{}/../assets/models/{name}", env!("CARGO_MANIFEST_DIR"));
+        let at = format!("{}/../../../assets/models/{name}", env!("CARGO_MANIFEST_DIR"));
         read_3ds(&std::fs::read(at).unwrap(), ModelType::of(name), 1.0).unwrap()
     }
 

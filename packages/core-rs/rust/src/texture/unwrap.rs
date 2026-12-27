@@ -924,7 +924,7 @@ const LAP_CELLS: f64 = 512.0;
 
 /// Whether an island laid at `x` (two numbers a corner) lies over itself, by the middles of a grid's cells. Its triangles are
 /// taken a little smaller, so that two side by side don't count.
-pub(crate) fn laps(mesh: &FlatMesh, x: &[f64]) -> bool {
+pub fn laps(mesh: &FlatMesh, x: &[f64]) -> bool {
     let [x0, y0, x1, y1] = extent_of(x.as_chunks::<2>().0.iter().copied());
     let k = LAP_CELLS / js_max(x1 - x0, y1 - y0);
     let mut seen = vec![false; (LAP_CELLS as usize + 1).pow(2)];

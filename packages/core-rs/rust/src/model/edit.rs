@@ -607,7 +607,7 @@ fn pins_of(c: &Companion) -> &[UvPin] {
 }
 
 /// A refusal with the name of the edit of a list that gave it in front: "edit 2 (deletePart): ...".
-pub(crate) fn named(number: usize, op: Option<&str>, e: SohError) -> SohError {
+pub fn named(number: usize, op: Option<&str>, e: SohError) -> SohError {
     if e.kind == crate::ops::ARG_ERROR {
         return e;
     }

@@ -23,8 +23,8 @@ mod packed;
 pub mod patch;
 pub mod settings;
 pub mod state_parts;
-#[cfg(test)]
-pub(crate) mod testing;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 pub mod transform;
 pub mod build;
 pub mod old_plan;

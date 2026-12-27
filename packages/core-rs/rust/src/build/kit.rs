@@ -100,7 +100,7 @@ pub const GROUP_SINCE: u8 = 0x10;
 const NOTHING_CHANGED: &str = "Nothing was changed.";
 
 /// A count as a sentence shows it: 1,234.
-pub(crate) fn grouped(n: usize) -> String {
+pub fn grouped(n: usize) -> String {
     to_locale_en_us(n as f64, 0, 3)
 }
 

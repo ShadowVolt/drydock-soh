@@ -43,7 +43,7 @@ pub mod inside;
 pub(crate) mod keep;
 pub mod kept;
 mod leaf;
-pub(crate) mod lent;
+pub mod lent;
 pub mod lifts;
 pub mod light;
 pub mod links;

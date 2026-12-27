@@ -761,7 +761,7 @@ fn whole(d: &Design, c: &Companion, id: PartId) -> Result<Held, SohError> {
 }
 
 /// The mesh of a gear's state, as stored.
-pub(crate) fn mesh_of(p: &Part, state: u8) -> Option<&Arc<Mesh>> {
+pub fn mesh_of(p: &Part, state: u8) -> Option<&Arc<Mesh>> {
     let PartBody::State(s) = &p.body else { return None };
     s.meshes.iter().find(|m| m.state.0 == state).map(|m| &m.mesh)
 }

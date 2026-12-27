@@ -25,12 +25,9 @@ use crate::mesh::Mesh;
 use crate::model::index::{Box3, BoxTree, Kind};
 use crate::model::state_parts::{decode_door, is_decor_access, DOOR_CLOSED, DOOR_OPEN};
 use crate::planned::Makers;
-use crate::preview::body::Pose;
-use crate::preview::character::Character;
-use crate::preview::figure::measures;
 use crate::vec3::Vec3;
 use std::f64::consts::PI;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 /// Adds the edits this file brings: none.
 pub fn register(_: &mut Makers) {}
@@ -53,13 +50,15 @@ const LEAF_FT: f64 = 1.0;
 /// The kinds the note doesn't read: it reads doors, what is drawn round them, and the floor.
 const NOT_READ: [Kind; 6] = [Kind::Path, Kind::Station, Kind::Crew, Kind::Turret, Kind::Light, Kind::Other];
 
+/// Eye height (ft) of the game's default human walking in an environment suit (`preview::figure::measures`, pinned by a
+/// test in `preview/figure.rs` so it cannot drift).
+pub const DEFAULT_WALKER_EYES_FT: f64 = f64::from_bits(0x4016_6fcf_1cff_4482);
+
 /// How high over the floor the default human's eyes are as they walk, and what they see reaches, ft.
 fn walker() -> &'static (f64, f64) {
-    static WALKER: OnceLock<(f64, f64)> = OnceLock::new();
+    static WALKER: std::sync::OnceLock<(f64, f64)> = std::sync::OnceLock::new();
     WALKER.get_or_init(|| {
-        let m = measures(&Character::DEFAULT_HUMAN, true);
-        let walks = &m.poses[Pose::StandWalk as usize];
-        let eyes = f64::from(walks.middle_over_feet) + walks.eye[2];
+        let eyes = DEFAULT_WALKER_EYES_FT;
         (eyes, eyes + NEAR_FT * tan(HALF_VIEW))
     })
 }

@@ -119,10 +119,10 @@ fn units(volume_m3: f64) -> f64 {
 /// src/lib/data/designs/auscreport.cpp:4469-4476 (LifeSupportPowerRate), 4504-4515 (ManeuverPowerRate), 4518-4525
 /// (ShieldPowerRate) and 4528-4535 (SensorPowerRate).
 const POWER_UNIT_RATE: f64 = U_DAYS_PER_REAL_DAY / (24.0 * 3600.0);
-pub(crate) fn power_rate(s: &SysVol) -> f64 {
+pub fn power_rate(s: &SysVol) -> f64 {
     units(s.volume) * POWER_UNIT_RATE
 }
-pub(crate) fn maneuver_power_rate(r: &ShipReport) -> f64 {
+pub fn maneuver_power_rate(r: &ShipReport) -> f64 {
     if r.maneuver_drive.module == cid::ROCKET_DRIVE_MODULE { 0.0 } else { power_rate(&r.maneuver_drive) }
 }
 

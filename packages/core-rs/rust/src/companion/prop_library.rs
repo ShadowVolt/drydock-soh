@@ -296,7 +296,7 @@ pub(super) fn is_library_id(t: &Text) -> bool {
     (1..=ID_MAX).contains(&chars(t)) && !any_char(t, |c| c < ' ')
 }
 
-pub(crate) fn read_prop(v: &Value, next: f64) -> Result<PropDef, String> {
+pub fn read_prop(v: &Value, next: f64) -> Result<PropDef, String> {
     let m = obj(v).ok_or("a prop is an object: { name, frame, members }")?;
     if let Some((k, _)) = m.iter().find(|(k, _)| !["name", "frame", "members", "room", "foot"].iter().any(|n| k == n)) {
         return Err(format!("a prop has no field {}; it is {{ name, frame, members, room?, foot? }}", quoted(Some(&string_value(&k.to_units())))));

@@ -323,7 +323,7 @@ pub(super) fn read_shape(m: &Map) -> Result<BodyDrawing, String> {
 }
 
 /// A whole body, as the file has it.
-pub(crate) fn read_body(m: &Map) -> Result<BodyDrawing, String> {
+pub fn read_body(m: &Map) -> Result<BodyDrawing, String> {
     read_deep(m, 0)
 }
 
@@ -351,7 +351,7 @@ fn whole(x: u32) -> Value {
     Value::Num(f64::from(x))
 }
 
-pub(crate) fn write_body(b: &BodyDrawing) -> Value {
+pub fn write_body(b: &BodyDrawing) -> Value {
     let yes = |on: bool| on.then_some(Value::Bool(true));
     let all = |l: &[Vec3]| Value::List(l.iter().map(|p| num_list(p)).collect());
     let numbers = |l: &[u32]| Value::List(l.iter().map(|x| whole(*x)).collect());

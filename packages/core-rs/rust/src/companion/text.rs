@@ -105,7 +105,7 @@ const DOOR_KEYS: &str = "doorIs is { door's part id: 'open', 'closed' or 'locked
 const LIFT_KEYS: &str = "liftAt is { lift's part id: the name of its stop }";
 
 /// The doors and lifts a state sets one by one (`doorIs`, `liftAt`), or why they can't be read.
-pub(crate) fn read_apart(m: &Map) -> Result<Option<&'static StatesApart>, &'static str> {
+pub fn read_apart(m: &Map) -> Result<Option<&'static StatesApart>, &'static str> {
     fn all<T>(v: Option<&Value>, read: impl Fn(&Value) -> Option<T>) -> Option<IdMap<T>> {
         match v {
             None | Some(Value::Undef) => Some(IdMap::new()),
@@ -129,7 +129,7 @@ fn lift_at(a: &StatesApart) -> Option<Value> {
     by_id(&a.lifts, text_value)
 }
 /// A state's doors and lifts set one by one, put into the state as a plain value; nothing for one that sets none.
-pub(crate) fn put_apart(m: &mut Map, s: &crate::companion::DesignState) {
+pub fn put_apart(m: &mut Map, s: &crate::companion::DesignState) {
     for (k, v) in [("doorIs", s.apart.and_then(door_is)), ("liftAt", s.apart.and_then(lift_at))] {
         if let Some(v) = v {
             m.insert(k.to_owned(), v);

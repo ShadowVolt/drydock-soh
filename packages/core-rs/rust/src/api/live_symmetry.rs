@@ -25,28 +25,28 @@ pub const LIVE_SYMMETRY_OPS: [&str; 25] = [
 
 /// The edits that move points with a clip among their options, each with the place of those options: live symmetry holds the
 /// points on a part's plane there.
-pub(super) const CLIPPED_OPS: [(&str, usize); 2] = [("moveElements", 3), ("slideElements", 2)];
+pub const CLIPPED_OPS: [(&str, usize); 2] = [("moveElements", 3), ("slideElements", 2)];
 
 /// The edits that move parts whole and take their live symmetry planes with them (model/symmetry_follow.rs).
 const WHOLE_MOVES: [&str; 3] = ["transformParts", "transformDesign", "scaleShip"];
 
-pub(super) const WRAPPER: &str = "withSymmetry";
+pub const WRAPPER: &str = "withSymmetry";
 
 /// A part id as a caller gives one. A number no part can have is none.
-pub(super) fn id_of(v: &Value) -> Option<PartId> {
+pub fn id_of(v: &Value) -> Option<PartId> {
     if let Value::Num(x) = v { (x.trunc() == *x && (0.0..=65535.0).contains(x)).then_some(PartId(*x as u16)) } else { None }
 }
 
-pub(super) fn ids_in(v: Option<&Value>) -> Vec<PartId> {
+pub fn ids_in(v: Option<&Value>) -> Vec<PartId> {
     if let Some(Value::List(l)) = v { l.iter().filter_map(id_of).collect() } else { vec![] }
 }
 
-pub(super) fn op_of(e: &Value) -> &str {
+pub fn op_of(e: &Value) -> &str {
     if let Value::Obj(m) = e { if let Some(Value::Str(op)) = m.get("op") { return op } }
     ""
 }
 
-pub(super) fn args_of(e: &Value) -> &[Value] {
+pub fn args_of(e: &Value) -> &[Value] {
     if let Value::Obj(m) = e { if let Some(Value::List(l)) = m.get("args") { return l } }
     &[]
 }

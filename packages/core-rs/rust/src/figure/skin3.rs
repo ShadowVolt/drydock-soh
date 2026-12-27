@@ -893,7 +893,7 @@ pub(crate) mod tests {
     pub(crate) fn bodies() {
         static GIVEN: Once = Once::new();
         GIVEN.call_once(|| {
-            for f in std::fs::read_dir(format!("{}/../assets/bodies", env!("CARGO_MANIFEST_DIR"))).unwrap() {
+            for f in std::fs::read_dir(format!("{}/../../../assets/bodies", env!("CARGO_MANIFEST_DIR"))).unwrap() {
                 let f = f.unwrap();
                 let name = f.file_name().into_string().unwrap();
                 if name.ends_with(".3dsN") {

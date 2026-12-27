@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "drydock_preview"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+rust-version = "1.100"
+
+[lib]
+path = "../../src/preview_crate.rs"
+
+[dependencies]
+drydock_engine = { path = "../engine" }
+
+[dev-dependencies]
+drydock_engine = { path = "../engine", features = ["test-support"] }

@@ -42,18 +42,18 @@ rustc --version
 cd /core
 if [[ -n "$check" ]]; then
   echo "== cargo test"
-  cargo test --offline --locked
-  cargo test --offline --locked --features harness
+  cargo test --workspace --offline --locked
+  cargo test --workspace --offline --locked --features harness
   echo "== cargo clippy"
-  cargo clippy --offline --locked --all-targets -- -D warnings
-  cargo clippy --offline --locked --all-targets --features harness -- -D warnings
-  cargo clippy --offline --locked --target wasm32-unknown-unknown --features harness -- -D warnings
+  cargo clippy --workspace --offline --locked --all-targets -- -D warnings
+  cargo clippy --workspace --offline --locked --all-targets --features harness -- -D warnings
+  cargo clippy --workspace --offline --locked --target wasm32-unknown-unknown --features harness -- -D warnings
 fi
 echo "== cargo build"
 # `cargo rustc --crate-type cdylib`, not `cargo build`: local.mjs says why. The two side by side: each profile has a
 # target folder of its own, so neither waits for the other.
 build() {
-  cargo rustc --lib --crate-type cdylib --profile "$1" --offline --locked --target wasm32-unknown-unknown "${@:3}" \
+  cargo rustc -p drydock_core --lib --crate-type cdylib --profile "$1" --offline --locked --target wasm32-unknown-unknown "${@:3}" \
     --config "target.wasm32-unknown-unknown.rustflags=[$remaps]"
   cp "$CARGO_TARGET_DIR/wasm32-unknown-unknown/$1/drydock_core.wasm" "$dir/$out/$2"
 }
@@ -75,7 +75,7 @@ if [[ "$main" == "release" ]]; then
   fi
   if [[ -n "$wasm_opt" ]]; then
     echo "== wasm-opt ($wasm_opt)"
-    "$wasm_opt" -O3 --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext "$dir/$out/$name" -o "$dir/$out/$name.opt"
+    "$wasm_opt" -O1 --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext "$dir/$out/$name" -o "$dir/$out/$name.opt"
     mv "$dir/$out/$name.opt" "$dir/$out/$name"
   fi
 fi

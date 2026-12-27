@@ -118,7 +118,7 @@ Do not forget the variable. If you change the Rust code and do not set it, all t
 
 ### Release module
 
-The release module is `packages/core-rs/core-rs.wasm`. It is the one that users get. It compiles with 16 LLVM codegen units and then runs pinned Binaryen `wasm-opt -O3` (`packages/core-rs/build/wasm-opt.mjs`), cutting clean build time from ~19 min to ~7 min while shrinking the module and improving runtime speed by 1.5x to 2.4x.
+The release module is `packages/core-rs/core-rs.wasm`. It is the one that users get. The Rust core is organized as a 4-crate Cargo workspace (`drydock_js`, `drydock_engine`, `drydock_preview`, and `drydock_core`) compiled with 16 LLVM codegen units and then optimized with pinned Binaryen `wasm-opt -O1` (`packages/core-rs/build/wasm-opt.mjs`), cutting clean build time from ~19 min to ~5 min (and incremental release rebuilds to ~1 min for edits in `api/` or `preview/`), shrinking gzipped size by ~18%, and running 1.7x to 2.3x faster than a single codegen unit.
 
 Install the pinned Binaryen binary once per machine (verified by SHA-256; normal builds stay offline):
 

@@ -25,7 +25,7 @@ pub fn commodity_icons() -> &'static JsMap<u32, &'static str> {
 }
 
 /// The icon file of a commodity id as a setting holds it.
-pub(crate) fn commodity_icon(id: f64) -> Option<&'static str> {
+pub fn commodity_icon(id: f64) -> Option<&'static str> {
     (id >= 0.0 && id.fract() == 0.0).then(|| commodity_icons().get(&(id as u32)).copied()).flatten()
 }
 

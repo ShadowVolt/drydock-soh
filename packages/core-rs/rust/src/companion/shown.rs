@@ -30,7 +30,7 @@ fn mark(t: &SurfaceTexture, picture: &str) -> Text {
 }
 
 /// Whether another program put the picture there that texture `t` shows, and nothing has settled which is newer, it or the file.
-pub(crate) fn by_another(d: &Design, entry: &SurfaceEntry, t: &SurfaceTexture) -> bool {
+pub fn by_another(d: &Design, entry: &SurfaceEntry, t: &SurfaceTexture) -> bool {
     let Some(was) = entry.shown.as_ref().and_then(|s| s.get(&t.id)) else { return false };
     picture(d, t).is_some_and(|now| *was == mark(t, &now))
 }

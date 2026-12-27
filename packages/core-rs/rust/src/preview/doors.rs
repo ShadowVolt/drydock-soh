@@ -15,14 +15,13 @@ use crate::companion::{IdMap, Text};
 use crate::format::design::Design;
 use crate::format::errors::{guarded, SohError};
 use crate::format::part_types::{DOOR, ROOM_VOID};
-use crate::format::parts::{Part, PartId, StateId};
+use crate::format::parts::{PartId, StateId};
 use crate::format::units::FEET_PER_METER;
-use crate::geometry::rasterise::state_mesh;
 use crate::geometry::state::{stored_state, DOOR_CLOSED, DOOR_LOCKED_CLOSED, DOOR_LOCKED_OPEN, DOOR_OPEN, DOOR_STUCK_OPEN};
 use crate::geometry::voids::tie_of;
 use crate::model::mat4::{apply_point, invert_affine, Mat4};
-use crate::model::state_parts::{decode_door, is_decor_access, DoorBody, DOOR_AUTOMATIC, DOOR_DECOR_AUTOMATIC};
-use crate::vec3::{box_of, distance2_to_segment, Vec3};
+use crate::model::state_parts::{decode_door, is_decor_access, DOOR_AUTOMATIC, DOOR_DECOR_AUTOMATIC};
+use crate::vec3::{distance2_to_segment, Vec3};
 use std::sync::Arc;
 
 /// AuScDoor::StuckClosed (OpenShoresMain@063e763 src/lib/data/designs/auscparts.h:4535-4553).
@@ -138,16 +137,7 @@ pub fn doors_of(copy: &Arc<Design>) -> Result<IdMap<Door>, SohError> {
     Ok(out)
 }
 
-/// AuScDoor::DoorOpLocs, OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:12075-12104: with neither set, both are in the middle of the box round the closed leaf; one unset beside
-/// one set is at the origin.
-pub(crate) fn switches_of(p: &Part, body: &DoorBody) -> [Vec3; 2] {
-    let set = body.switches.map(|s| s.unwrap_or([0.0; 3]));
-    if set != [[0.0; 3]; 2] {
-        return set;
-    }
-    let closed = state_mesh(p, DOOR_CLOSED).and_then(|m| box_of(m.shape.pos.view().iter()));
-    closed.map_or(set, |b| [[0, 1, 2].map(|k| (b.min[k] + b.max[k]) / 2.0); 2])
-}
+pub use crate::render::preview_bridge::switches_of;
 
 impl Door {
     /// OpenShoresMain@063e763 src/lib/data/designs/auscreporthelpers.cpp:120-123.

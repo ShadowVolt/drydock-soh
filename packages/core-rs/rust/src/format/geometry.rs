@@ -466,7 +466,7 @@ pub fn encode_face_attr(a: &FaceAttr) -> Vec<u8> {
     w.buf
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod tests {
     use super::*;
 

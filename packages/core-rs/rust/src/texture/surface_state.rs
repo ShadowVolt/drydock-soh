@@ -51,7 +51,7 @@ pub struct FaceAt {
 pub type SurfaceSources = JsMap<String, Vec<u8>>;
 
 /// The `sources` of an options object: a PNG's bytes by texture id.
-pub(crate) fn option_sources(m: &crate::js::json::Map, place: &str) -> Result<Option<SurfaceSources>, SohError> {
+pub fn option_sources(m: &crate::js::json::Map, place: &str) -> Result<Option<SurfaceSources>, SohError> {
     let Some(v) = m.get("sources").filter(|v| !matches!(v, Value::Undef | Value::Null)) else { return Ok(None) };
     let wrong = || SohError::new(format!("{place}.sources: must be PNG bytes by texture id"));
     let read = |k: String, v: &Value| if let Value::Bytes(b) = v { Ok((k, b.to_vec())) } else { Err(wrong()) };
@@ -195,7 +195,7 @@ pub(crate) type FaceEdit<'a> = (Option<u8>, Option<&'a [Vec2]>);
 
 /// `m` with some faces' slots and UVs (f32, as the file stores them) set. The faces' hints stay. The same mesh when nothing
 /// in it changes.
-pub(crate) fn with_slots_and_uvs(m: &Arc<Mesh>, edits: &BTreeMap<u32, FaceEdit<'_>>) -> Result<Arc<Mesh>, SohError> {
+pub fn with_slots_and_uvs(m: &Arc<Mesh>, edits: &BTreeMap<u32, FaceEdit<'_>>) -> Result<Arc<Mesh>, SohError> {
     let mut c = Columns::of(m);
     let new = edits.iter().filter_map(|(f, e)| Some((*f, e.1?)));
     c.uv = m.uv.set(new.flat_map(|(f, uvs)| m.corners(f).zip(uvs.iter().map(|uv| uv.map(|x| f64::from(x as f32))))));

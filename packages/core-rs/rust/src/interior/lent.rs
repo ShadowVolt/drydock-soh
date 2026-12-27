@@ -190,7 +190,7 @@ impl Lent {
 }
 
 /// How many slots a ship's faces keep from a new texture: a lent one isn't among them. None when a part can't be read.
-pub(crate) fn slots_kept(d: &Arc<Design>, c: Option<&Arc<Companion>>) -> Result<Option<usize>, SohError> {
+pub fn slots_kept(d: &Arc<Design>, c: Option<&Arc<Companion>>) -> Result<Option<usize>, SohError> {
     let Some(n) = slot_use(d)? else { return Ok(None) };
     let lent = c.map_or(Ok(vec![]), |c| lent_slots(d, c))?;
     Ok(Some(kept_of(&n.iter().map(|n| *n as usize).collect::<Vec<_>>(), &lent)))

@@ -68,14 +68,14 @@ pub fn is_omitted(p: &Part) -> bool {
 }
 
 /// live_parts, by reference and with their places.
-pub(crate) fn live(d: &Design) -> impl Iterator<Item = (u32, &Arc<Part>)> {
+pub fn live(d: &Design) -> impl Iterator<Item = (u32, &Arc<Part>)> {
     let doubles = d.parts.index().has_doubles();
     let held = move |p: &Part| !doubles || d.parts.held(p.id).is_some_and(|q| q.rev == p.rev);
     d.parts.iter().enumerate().filter(move |(_, p)| !is_omitted(p) && held(p)).map(|(i, p)| (i as u32, p))
 }
 
 /// The live parts of some types, in part order.
-pub(crate) fn live_of<'d>(d: &'d Design, types: &[u8]) -> Vec<&'d Arc<Part>> {
+pub fn live_of<'d>(d: &'d Design, types: &[u8]) -> Vec<&'d Arc<Part>> {
     let index = d.parts.index();
     let mut places: Vec<u32> = types.iter().flat_map(|t| index.of_type(*t)).copied().collect();
     places.sort_unstable();
@@ -251,7 +251,7 @@ pub fn cut_from_hull(m: &ObstructionModel, p: &Vec3) -> Result<bool, SohError> {
 
 /// cut_from_hull with the doors, gear and lifts as `s` has them, whatever state the model was made in: which voids there are doesn't
 /// depend on it, only which are in force.
-pub(crate) fn cut_from_hull_in(m: &ObstructionModel, p: &Vec3, s: &dyn PartStates) -> Result<bool, SohError> {
+pub fn cut_from_hull_in(m: &ObstructionModel, p: &Vec3, s: &dyn PartStates) -> Result<bool, SohError> {
     if m.build_zones.iter().any(|z| in_build_zone(z, p, None)) {
         return Ok(true);
     }

@@ -76,7 +76,7 @@ fn part_of(d: &Design, part: PartId) -> Option<&Arc<Part>> {
 }
 
 /// A design's name as text.
-pub(crate) fn name_of(d: &Design) -> Option<String> {
+pub fn name_of(d: &Design) -> Option<String> {
     d.head.name.as_deref().map(String::from_utf16_lossy)
 }
 

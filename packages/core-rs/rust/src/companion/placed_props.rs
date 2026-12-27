@@ -400,7 +400,7 @@ pub fn make_prop_local(c: &Arc<Companion>, targets: &MakePropLocalTargets) -> Re
 
 /// The placed props as the file has them, over the refs, the placed props and the keys a read couldn't use; None when there is
 /// nothing to write. For `write` in text.rs.
-pub(crate) fn write_placed_props(p: Option<&PlacedProps>, unused: Option<&crate::companion::UnusedProps>, keys: &crate::companion::Extra) -> Option<Value> {
+pub fn write_placed_props(p: Option<&PlacedProps>, unused: Option<&crate::companion::UnusedProps>, keys: &crate::companion::Extra) -> Option<Value> {
     if p.is_none() && unused.is_none() && keys.is_none() {
         return None;
     }
@@ -599,7 +599,7 @@ fn read_cached_door(v: &Value, parts: &Rec<Text>) -> Result<DoorRecord<Text>, St
     Ok(DoorRecord { motion: r.motion, preset: r.preset, sides: None, made, normal: r.normal, along: r.along })
 }
 
-pub(crate) fn read_cached(v: &Value) -> Result<CachedProp, String> {
+pub fn read_cached(v: &Value) -> Result<CachedProp, String> {
     let m = obj(v).ok_or("a cached prop is an object: { name, parts, doors, palette }")?;
     only(m, &["name", "parts", "doors", "palette", "room", "foot", "sets", "baked"], "a cached prop")?;
     let there = |k: &str| m.get(k).filter(|v| **v != Value::Undef);
@@ -674,7 +674,7 @@ fn read_ref(v: &Value) -> Result<LibraryRef, String> {
     Ok(LibraryRef { path, id, cache: Arc::new(cache) })
 }
 
-pub(crate) fn read_placed(v: &Value, libraries: &Rec<LibraryRef>) -> Result<PlacedProp, String> {
+pub fn read_placed(v: &Value, libraries: &Rec<LibraryRef>) -> Result<PlacedProp, String> {
     const FIELDS: [&str; 9] = ["library", "prop", "frame", "roomGroup", "backGroup", "parts", "removed", "slots", "room"];
     let m = obj(v).ok_or_else(|| format!("a placed prop is an object: {{ {} }}", FIELDS.join(", ")))?;
     only(m, &FIELDS, "a placed prop")?;

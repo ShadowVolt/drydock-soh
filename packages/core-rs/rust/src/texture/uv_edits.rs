@@ -176,7 +176,7 @@ pub(crate) fn read_mesh_ref(m: &Map) -> Option<(PartId, Option<StateId>)> {
     }
 }
 
-pub(crate) fn read_corner(v: &Value, what: &str) -> Result<UvCornerRef, SohError> {
+pub fn read_corner(v: &Value, what: &str) -> Result<UvCornerRef, SohError> {
     let read = || {
         let Value::Obj(m) = v else { return None };
         let (part, state) = read_mesh_ref(m)?;
@@ -285,7 +285,7 @@ fn face_at(m: &MeshSelection, face: u32) -> FaceAt {
 
 /// A mesh with new UVs for some faces (one per corner, tris order) on `layer`: Base ones stored as the game's floats, effect
 /// ones with each corner's effect intensity and glow kept. Hints stay.
-pub(crate) fn with_layer_uvs(m: &Arc<Mesh>, faces: &JsMap<u32, Vec<Vec2>>, layer: UvLayer) -> Arc<Mesh> {
+pub fn with_layer_uvs(m: &Arc<Mesh>, faces: &JsMap<u32, Vec<Vec2>>, layer: UvLayer) -> Arc<Mesh> {
     let mut new: Vec<(u32, Vec2)> = faces.iter().flat_map(|(f, uvs)| m.corners(*f).zip(uvs.iter().copied())).collect();
     new.sort_by_key(|n| n.0);
     let mut c = Columns::of(m);

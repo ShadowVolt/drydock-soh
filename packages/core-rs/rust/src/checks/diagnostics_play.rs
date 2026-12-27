@@ -370,7 +370,7 @@ fn opens_to_ground(door: &Part, ground: f64) -> bool {
 }
 
 /// The hull doors that open down to the ground.
-pub(crate) fn ground_doors(d: &Arc<Design>) -> Result<Vec<PartId>, SohError> {
+pub fn ground_doors(d: &Arc<Design>) -> Result<Vec<PartId>, SohError> {
     let Some(ground) = landed_ground(d)? else { return Ok(vec![]) };
     let mut out = vec![];
     for door in live_of(d, &[DOOR]) {

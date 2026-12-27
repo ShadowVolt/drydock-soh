@@ -681,7 +681,7 @@ mod tests {
     fn the_needles_of_the_height_and_the_compass() {
         // Nobody gives a native test the game's pictures.
         for name in ["pc_Altimeter.bmp", "pc_Compass.bmp"] {
-            let bytes = std::fs::read(format!("{}/../assets/pictures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            let bytes = std::fs::read(format!("{}/../../../assets/pictures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
             crate::render::library::give_file(crate::render::library::Bundled::Pictures, name, Some(bytes));
         }
         // 2,500 m: the hundreds half way round, down; the thousands a quarter.
