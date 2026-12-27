@@ -55,6 +55,7 @@ mod shared_walls;
 mod trimmed;
 mod twins;
 mod ways;
+mod ways_out;
 mod wild;
 mod working_places;
 

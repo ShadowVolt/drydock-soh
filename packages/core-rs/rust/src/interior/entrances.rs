@@ -277,7 +277,7 @@ pub(super) fn doorway_of(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohErr
     // No lane through a hull that isn't cut, as with a room between.
     let cut = j.out.is_some() || !keeps_to_hull(&l) || hull_skin(w.design(), &j.place)?.is_some();
     let line = at_hull(&j.place).outline;
-    if let (true, Some([near, far])) = (hangar && cut, p.skin) {
+    if let (true, Some([_, far])) = (hangar && cut, p.skin) {
         let mut m = obstruction_model(w.design(), flight_state())?;
         // The lane as last made is no reason to end it sooner.
         let own = |id| l.parts.iter().any(|p| p.job == OwnedJob::Doorway && p.part == Some(id));
@@ -296,7 +296,7 @@ pub(super) fn doorway_of(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohErr
         }
         if end < far - HULL_DOOR_OUTSIDE_FT {
             let to = multiply(&invert_affine(&j.at)?, &j.place.frame);
-            let (a, b) = (super::openings::at_z(&line, near + VOID_OVERLAP_FT), super::openings::at_z(&line, end - VOID_OVERLAP_FT));
+            let (a, b) = (super::openings::at_z(&line, far + VOID_OVERLAP_FT), super::openings::at_z(&line, end - VOID_OVERLAP_FT));
             if let Some(x) = out.iter_mut().find(|x| x.ty == HULL_VOID) {
                 x.faces = Some(solid_between(&a, &b, &to, "can't make the lane to the hangar door")?);
             }

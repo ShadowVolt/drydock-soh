@@ -377,9 +377,11 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
             out.wanted.push(part(OwnedJob::Edge, "sides", BARRIER, Some(faces), None, like.as_deref().map(group_name).unwrap_or_default()));
         }
     }
-    if let Some([near, far]) = skin {
+    if let Some([_, far]) = skin {
         let out_to = |z: f64| if p.out.is_some() { at_z(&out_line(p, false), z) } else { end_of(false, floors[0], z) };
-        let from = out_to(near + VOID_OVERLAP_FT);
+        // Whoever stands in a hull void isn't aboard, whatever room is there too (AuScParts::IsInsideHull, OpenShoresMain@5972fc2 src/lib/data/designs/auscparts.cpp:5125-5143). So it begins at the
+        // skin's farthest place, where the doorway ends: from the nearest one it would reach into the room wherever the wall slants or is round.
+        let from = out_to(far + VOID_OVERLAP_FT);
         let to = out_to(far - HULL_DOOR_OUTSIDE_FT - VOID_OVERLAP_FT);
         if let Some(faces) = solid(from, to)? {
             out.wanted.push(part(OwnedJob::Doorway, "outside", HULL_VOID, Some(faces), None, String::new()));
