@@ -163,8 +163,11 @@ fn an_edge_left_open_stays_so_when_the_ship_is_scaled() {
 
 /// A hall 40 by 40 ft and 30 high, in which people float or don't, with more in it. The hull's middle lies under none of the edges that are asked about.
 fn hall(floats: bool, more: &[String]) -> State {
-    let gravity = if floats { r#","gravity":[{"mode":"none","down":{"kind":"floor"},"middle":"nobody","pieces":null}]"# } else { "" };
-    let hall = format!(r#"{{"op":"makeRoom","args":[{{"starter":"box","size":[40,40,30]}},{{"name":"Hall"{gravity}}}]}}"#);
+    hall_like(if floats { r#","gravity":[{"mode":"none","down":{"kind":"floor"},"middle":"nobody","pieces":null}]"# } else { "" }, more)
+}
+
+fn hall_like(opts: &str, more: &[String]) -> State {
+    let hall = format!(r#"{{"op":"makeRoom","args":[{{"starter":"box","size":[40,40,30]}},{{"name":"Hall"{opts}}}]}}"#);
     made(&[vec![hull("[-40,-40,-20]", "[60,70,50]"), hall], more.to_vec()].concat())
 }
 
@@ -278,7 +281,8 @@ fn held_and_open_by_hand_survive_a_new_corner_a_split_and_a_copy() {
 #[test]
 fn no_other_room_changes() {
     let gallery = open_room("Gallery", 12.0, &[rect("p1", [20.0, -5.0, 28.0, 5.0], 0.0, 8.0)]);
-    let s = hall(false, &[stage(), gallery]);
+    // No walls, or those would keep people in the gallery.
+    let s = hall_like(r#","surfaces":{"floor":"plain","walls":"none","ceiling":"none"}"#, &[stage(), gallery]);
     assert_eq!(sheets(&s, "Gallery"), ["p1.3"]);
     let parts = |s: &State| -> Vec<Arc<Part>> { named(s, "Gallery").parts.iter().filter_map(|p| s.design().parts.held(p.part?).cloned()).collect() };
     let now = then(&s, &edge("Stage", "all", false));

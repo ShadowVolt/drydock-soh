@@ -280,8 +280,9 @@ fn two_hull_parts_that_meet_keep_hull_between_them() {
     assert_eq!((there(ends - 0.3), there((ends + begins) / 2.0), there(begins + 0.3)), (vec!["First".to_owned()], vec![], vec!["Second".to_owned()]));
     let w = Walks::of(&s);
     let (a, b) = ([-10.0, 1.3, 0.7], [20.0, 1.3, 0.7]);
+    // And nobody walks through what they see: from each side they come up to the skin of the other part, which stands in their room.
     let (to_second, to_first) = (w.stopped(&a, &b), w.stopped(&b, &a));
-    assert!(to_second.iter().all(|x| (x - 10.0 - ends).abs() < 0.2) && to_first.iter().all(|x| (20.0 - x - begins).abs() < 0.2), "{to_second:?} {to_first:?}");
+    assert!(to_second.iter().all(|x| (x - 10.0 + 5.0).abs() < 0.2) && to_first.iter().all(|x| (20.0 - x - 5.0).abs() < 0.2), "{to_second:?} {to_first:?}");
 }
 
 #[test]

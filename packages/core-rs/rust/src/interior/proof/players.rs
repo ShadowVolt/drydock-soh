@@ -127,7 +127,9 @@ fn a_changed_eye_height_drops_a_middle_that_is_not_its_own() {
 fn platforms_at_jump_out_follow() {
     // Three platforms in one hall: one that a jump leaves, one with 6 ft of gravity, and one with all the hall's height.
     let stage = |name: &str, x: f64, z: f64, more: &str| made("box", name, [10.0, 10.0, 4.0], &at([x, 0.0, z])).replace(&format!(r#"{{"name":"{name}"}}"#), &format!(r#"{{"name":"{name}","platform":{{"in":"$Hall"{more}}}}}"#));
-    let s = space(&[made("box", "Hall", [60.0, 40.0, 30.0], &UPRIGHT), stage("Low", -18.0, 6.0, ""), stage("Six", 0.0, 6.0, r#","gravityHeight":6"#), stage("Tall", 18.0, 6.0, r#","gravityHeight":"full""#)]);
+    // People float in it: where its own down is that of the platforms, gravity goes up to its top whatever is chosen.
+    let float = r#"{"op":"setRoom","args":["$Hall",{"gravity":[{"mode":"none","down":{"kind":"flat","dir":[0,0,-1]},"middle":"nobody","pieces":null}]}]}"#;
+    let s = space(&[made("box", "Hall", [60.0, 40.0, 30.0], &UPRIGHT), float.to_owned(), stage("Low", -18.0, 6.0, ""), stage("Six", 0.0, 6.0, r#","gravityHeight":6"#), stage("Tall", 18.0, 6.0, r#","gravityHeight":"full""#)]);
     let space_of = |s: &State, name: &str| -> Arc<Part> { room(s, name).parts.iter().find(|p| p.job == OwnedJob::Walked).and_then(|p| s.design().parts.held(p.part?).cloned()).unwrap() };
     let high = |s: &State, name: &str| part_bounds(&space_of(s, name)).map(|b| b.max[2] - 6.0).unwrap();
     assert!((high(&s, "Low") - MIDDLE_OVER_FEET_FT - JUMP_OUT_FT).abs() < 0.05, "{}", high(&s, "Low"));
