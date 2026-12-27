@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MIT
 // The areas of a room, for gravity and for light alike: the first covers what the others don't name, and each other one
-// names pieces of the walked space. An area being set up is held here until its panel's button makes it, one step, so that
-// the panel, the grips in the view and the counts all go by the same one.
-import type * as api from '@drydock-soh/core/api';
+// names pieces of the walked space. A choice is made at once, as one step. It is held here until that step is there, and a
+// down's middle while it is dragged or typed, so that the panel, the grips in the view and the counts all go by the same one.
+import * as api from '@drydock-soh/core/api';
+import { roomRefOf } from '../../shared/interior-protocol';
 import { TEXT } from '../../shared/text';
 import type { DocumentHost } from '../document';
 import { partRows } from '../view/part-rows';
 import { pickedRoom } from './costs';
 import type { InteriorDeps } from './deps';
 import { heightOf, into, piecesIn, placed, wallTop } from './draw';
+import { commitRooms, inTurn } from './room-edits';
 
 /** The down of a room nobody said another of: out of its floor. */
 export const FLAT: api.GravityArea = { mode: 'on', down: { kind: 'flat', dir: [0, 0, -1] }, middle: 'nobody', pieces: null };
@@ -104,8 +106,8 @@ export class RoomDraft {
   private readonly listeners = new Set<() => void>();
   /** The design the room is of. */
   private host: DocumentHost | null = null;
-  /** Its own step is on its way. */
-  making = false;
+  /** How many of its own steps are on their way. */
+  private making = 0;
 
   constructor(private readonly d: InteriorDeps) {}
 
@@ -129,7 +131,7 @@ export class RoomDraft {
     const r = this.record;
     return kind === 'light' ? (r?.light.filter((l) => !l.fix) ?? []) : (r?.gravity ?? []);
   }
-  /** Whether something is set up that the room doesn't have yet. */
+  /** Whether something is held that the room doesn't have yet. */
   has(kind: AreaKind): boolean {
     return this.made[kind] !== null;
   }
@@ -140,14 +142,35 @@ export class RoomDraft {
     this.at[kind] = at;
     this.tell();
   }
-  /** Sets the areas up, showing `at`; the same as the room has is nothing set up. */
+  /** Makes the areas so, one step, showing `at`. */
   set<K extends AreaKind>(kind: K, areas: Areas[K], at = this.shown(kind)): void {
+    this.hold(kind, areas, at);
+    void this.take(kind);
+  }
+  /** Shows the areas so without a step, until `take` or `drop`; the same as the room has is nothing held. */
+  hold<K extends AreaKind>(kind: K, areas: Areas[K], at = this.shown(kind)): void {
     const r = this.record;
     if (!r) return;
-    this.made[kind] = inOrder(areas) === inOrder(this.stored(kind)) ? null : (areas as never);
+    // With a step on its way, what the room has now is not what it is about to have.
+    this.made[kind] = !this.making && inOrder(areas) === inOrder(this.stored(kind)) ? null : (areas as never);
     this.from[kind] = this.basis(r, kind);
     this.at[kind] = at;
     this.tell();
+  }
+  /** Makes what is held, one step. */
+  async take(kind: AreaKind): Promise<void> {
+    const areas = this.made[kind];
+    const { room } = this;
+    if (!areas || room === null) return;
+    this.making++;
+    try {
+      await inTurn(this.d, () => commitRooms(this.d, TEXT.interior.gravity.label[kind], [room], [api.setRoom(roomRefOf(room), { [kind]: areas })], (notes) => notes.join(' ') || null));
+    } finally {
+      this.making--;
+      // A later choice may be on its way still: that one stays shown.
+      if (this.made[kind] === areas) this.made[kind] = null;
+      this.tell();
+    }
   }
   drop(kind: AreaKind): void {
     if (this.made[kind] === null) return;
@@ -161,7 +184,7 @@ export class RoomDraft {
     const room = picked?.record ? picked.id : null;
     if (room !== this.roomNow) {
       // Nothing of it is there to come back to, so that is said, but for a room that went with its design.
-      if ((this.made.gravity || this.made.light) && this.d.host() === this.host) this.d.ctx.status(TEXT.interior.gravity.left, 'warning');
+      if (!this.making && (this.made.gravity || this.made.light) && this.d.host() === this.host) this.d.ctx.status(TEXT.interior.gravity.left, 'warning');
       this.host = this.d.host();
       this.roomNow = room;
       this.made.gravity = this.made.light = null;
