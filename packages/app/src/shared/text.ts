@@ -6900,7 +6900,7 @@ const BASE = {
       boxPrompt: 'Drag a platform inside a room. Esc closes the tool.', floorPrompt: 'Click at a height inside a room. Esc closes the tool.',
       noRoom: 'A platform stands in a room, and there is none here.', noFloor: 'This room has no floor from wall to wall at this height.',
       gravityHeight: 'Gravity Height', jumpOut: 'Jump Out', fullHeight: 'Full Height', height: 'Height',
-      jumpOutTip: "Gravity ends just over the largest player, so a jump leaves the platform. The game's default human can't jump out at any height.",
+      jumpOutTip: "Gravity ends a little above the middle of the largest player, so a jump leaves the platform. The game's default human can't jump out at any height.",
       fullTip: 'Gravity goes up to the ceiling or the platform above, so nobody leaves by jumping.',
       label: { height: 'Set Gravity Height' },
     },
