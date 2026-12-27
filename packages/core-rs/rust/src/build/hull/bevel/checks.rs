@@ -70,6 +70,7 @@ pub struct Made {
     pub faces: Arc<Mesh>,
     pub segments: f64,
     pub tris: u32,
+    pub least: Option<(f64, Vec3)>,
 }
 
 /// A hint's words, and the value they name as data where it is one field's (a width, or a segment count).
@@ -308,6 +309,25 @@ pub(crate) fn bevel_if_it_fits(m: &Arc<HullMesh>, edges: &[[u32; 2]], o: &Asked,
         Err(e) if refused(&e.stop) => Ok(None),
         Err(e) => Err(e.stop),
     }
+}
+
+/// The most triangles a part has for `widest_even` to be looked for.
+pub(crate) const EVEN_UP_TO: usize = 2000;
+
+/// For edges refused for their width, the widest that builds with flat faces beside them, in feet; None where there is none, and on
+/// a part so large that it would take long to find.
+pub(crate) fn widest_even(m: &Arc<HullMesh>, edges: &[[u32; 2]], o: &Asked, what: &str) -> Option<f64> {
+    if m.tris.len() > EVEN_UP_TO {
+        return None;
+    }
+    let Err(Failed { stop, plan: Some(plan) }) = make(m, edges, o, what, None) else { return None };
+    if !of_the_width(&stop) {
+        return None;
+    }
+    let segments = segments_for(&plan, o);
+    let mut tries = Tries { plan: &plan, skin: Skin::of(m), round: o.round, what, fault: None };
+    let found = bracket_below(o.width, &mut |w| tries.attempt(w, segments), Outcome::Wide)?;
+    widest_below(found, &mut |w| tries.ok(w, segments)).map(|x| x.ft)
 }
 
 /// bevel_mesh with its options read: a refusal for the width or segment count gets its hint here.

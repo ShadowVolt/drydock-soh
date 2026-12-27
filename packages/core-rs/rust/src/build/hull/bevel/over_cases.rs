@@ -400,12 +400,16 @@ fn a_notch_at_a_slant_is_beveled_without_a_fold() {
     }
     // A wall that leaves the block's side at 29 and at 14 degrees: one strip would end two and four times as far from the corner there
     // as the other, and the point they share is one and a half times as far.
-    for (low, tip) in [(-4.0, [16.0, 14.0]), (-8.0, [12.0, 16.0])] {
+    for (low, tip, least) in [(-4.0, [16.0, 14.0], 0.2 * 1.5 * 0.4856), (-8.0, [12.0, 16.0], 0.2 * 1.5 * 0.2425)] {
         let cutter = prism(&[[6.0, low], [tip[0], low], tip], 4.0, 20.0);
         let m = boolean_faces(&box_faces(&[-10.0, -10.0, 0.0], &[10.0, 10.0, 8.0]), &cutter, BooleanMode::Difference, &BooleanOptions::default()).unwrap().faces;
         let r = made(&m, &sel, &of(0.2, Some(2.0), None));
         assert_eq!(ill_run(&r.faces), 0);
+        assert!(r.least.is_some_and(|l| (l.0 - least).abs() < 0.01), "{:?} for {least}", r.least);
     }
+    // Where the notch's edge leaves the corner at a slant the strip gets narrower, and the note says so.
+    let note = made(&slant_notched(45.0), &sel, &of(1.0, None, None)).note().unwrap();
+    assert!(note.contains("it narrows to 26 cm near ("), "{note}");
 }
 
 #[test]
@@ -416,6 +420,28 @@ fn outer_edges_picked_by_hand_are_never_folded_either() {
     let edges = rest.iter().map(|e| e.map(|v| h.pos[v as usize])).map(|[a, b]| EdgeRef::AB { a, b }).collect();
     let r = made(&m, &EdgeSelector::Edges { edges }, &of(0.5, None, None));
     assert_eq!(ill_run(&r.faces), 0);
+}
+
+#[test]
+fn a_strip_that_narrows_says_how_far_and_where() {
+    // A round hole 5 ft in radius through a deck, 0.3 ft from its edge at (10, 20).
+    let ring: Vec<[f64; 2]> = (0..32).map(|k| f64::from(k) * 11.25 * DEG).map(|a| [4.7 + 5.0 * cos(a), 20.0 + 5.0 * sin(a)]).collect();
+    let deck = box_faces(&[-10.0, 0.0, -3.0], &[10.0, 40.0, 3.0]);
+    let m = boolean_faces(&deck, &prism(&ring, -10.0, 10.0), BooleanMode::Difference, &BooleanOptions::default()).unwrap().faces;
+    let sel = EdgeSelector::SharperThanDeg { sharper_than_deg: 50.0, within: Some([[-9.0, 12.0, 1.0], [9.9, 28.0, 9.0]]) };
+    for width in [1.0, 2.0] {
+        let r = made(&m, &sel, &of(width, None, None));
+        check_closed(&r.faces);
+        let (least, at) = r.least.unwrap();
+        assert!(r.over && least < 0.3 && least > 0.1 && distance(&at, &[9.7, 20.0, 3.0]) < 1.0, "{width}: {least} at {at:?}");
+        let even = r.even.unwrap();
+        assert!(even >= least && even < 0.3, "{width}: {even}");
+        let note = r.note().unwrap();
+        assert!(note.contains("it narrows to ") && note.contains(" fits all the way"), "{note}");
+        // A bevel of that width is as wide all round.
+        let whole = made(&m, &sel, &of(even, None, None));
+        assert!(whole.least.is_none() && whole.crisp.is_empty());
+    }
 }
 
 #[test]
