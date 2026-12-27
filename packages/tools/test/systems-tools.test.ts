@@ -361,7 +361,7 @@ describe('save_design', () => {
     const read = s.files.read.bind(s.files);
     s.files.read = async (p, o) => (s.files.sameFile(p, 'Ship.SoH') ? Promise.reject(new FileRefused('Ship.SoH could not be read (EBUSY)')) : read(p, o));
     const msg = await refusal(call(s, 'save_design'));
-    expect(msg).toBe("save_design: Drydock couldn't read Ship.SoH to see whether another program changed it, so it wasn't saved over: Ship.SoH could not be read (EBUSY). Try again once it can be read, or give another path. Nothing was written.");
+    expect(msg).toBe(`save_design: Drydock couldn't read ${join(root, 'Ship.SoH')} to see whether another program changed it, so it wasn't saved over: Ship.SoH could not be read (EBUSY). Try again once it can be read, or give another path. Nothing was written.`);
     expect(new Uint8Array(readFileSync(join(root, 'Ship.SoH')))).toEqual(before);
     expect(s.unsaved).toBe(true);
     s.files.read = read;
