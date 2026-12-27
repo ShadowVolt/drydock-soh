@@ -171,6 +171,14 @@ impl Chance {
     }
 }
 
+/// What share of a hull's inside lies in any of some spaces, by places all over it.
+fn share_in(l: &[Shell], hull: &Arc<Mesh>) -> f64 {
+    let skins: Vec<_> = l.iter().map(|s| skin_of_faces(&s.faces).unwrap()).collect();
+    let (skin, b, mut chance) = (skin_of_faces(hull).unwrap(), round(hull), Chance(5));
+    let within: Vec<Vec3> = (0..20_000).map(|_| chance.within(&b)).filter(|p| skin_winding(&skin, p, false).abs() > 0.5).collect();
+    within.iter().filter(|p| skins.iter().any(|s| skin_winding(s, p, false).abs() > 0.5)).count() as f64 / within.len() as f64
+}
+
 fn round(m: &Arc<Mesh>) -> Bounds {
     box_of(m.shape.pos.view().iter()).unwrap()
 }
@@ -335,8 +343,18 @@ fn a_hull_with_a_waist_or_a_notch_is_filled() {
         for down in [None, Some(DOWN)] {
             let s = filled_of(&m, 2.35, down, None).unwrap().unwrap_or_else(|why| panic!("{what}: {}", refusal(&why, "it")));
             assert!(s.shells.iter().all(|x| shell_fault(&x.faces).is_none() && nearest(&x.faces, &m) >= 0.0), "{what}");
-            let held: f64 = signed_volume(&s.shells[0].faces) / signed_volume(&m);
+            // In all its pieces together: with gravity the space over the floors is one of several.
+            let held = share_in(&s.shells, &m);
             assert!(held > 0.45, "{what} keeps {held}");
+            if let ("a waist", Some(_)) = (what, down) {
+                // From one wide end to the other, through the narrow middle, on their feet all the way.
+                let all: Vec<(Arc<Mesh>, bool)> = split_wide(s.shells, WALKED_FACES.quiet).unwrap().into_iter().map(|s| (s.faces, true)).collect();
+                for d in orders(&all).map(|l| ship(&m, &l, &[])) {
+                    let up = height_above_floor(&d, &[-33.0, 0.3, 0.0], flight_state(), None).unwrap();
+                    let end = walks(&d, &[-33.0, 0.3, 3.0 - up], &[1.0, 0.0], 90.0).expect("the hull is there");
+                    assert!(end[0] > 36.0, "stopped at {end:?}");
+                }
+            }
         }
     }
 }
