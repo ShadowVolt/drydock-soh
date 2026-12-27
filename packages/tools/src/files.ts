@@ -165,8 +165,8 @@ export const deviceName = (part: string): boolean =>
   /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$/i.test((part.split(/[.:]/)[0] ?? '').replace(/ +$/, ''));
 
 /**
- * File access inside `root` (a folder that must exist): a relative path is taken from the open design's folder (`beside`)
- * when that lies in the root, else from the root; one that already starts with the design folder's path from the root
+ * File access inside `root` (a folder that must exist): a relative path is taken from the open design's folder (`beside`;
+ * open_design and save_design make theirs full from the root before they ask here) when that lies in the root, else from the root; one that already starts with the design folder's path from the root
  * is taken from the root, so the folder isn't doubled. A path is allowed
  * when it is in the root's subtree, or is one of the files given to allow(), both judged by where it leads once every
  * link (symbolic link or junction) on the way is followed. So `..`, an absolute path elsewhere and a link out of the

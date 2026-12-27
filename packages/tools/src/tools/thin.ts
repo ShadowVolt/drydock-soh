@@ -14,7 +14,7 @@ type Fields = Parameters<typeof objectSchema>[0];
 const POINT = { type: 'array', items: { type: 'number' } } as const;
 const TWO = { type: 'array', required: true, items: { type: 'integer' }, description: 'the two part ids' } as const;
 const SIZE = { type: 'integer', description: "the picture's size in pixels" } as const;
-const SAVE = { type: 'string', description: "a .png file to write it to as well (relative to the design's folder, or the project folder with no design file)" } as const;
+const SAVE = { type: 'string', description: "a .png file to write it to as well, relative to the design's folder" } as const;
 
 /** The tool `name`, reading `fields` and calling `under` of `family` with what `to` makes of them. */
 function thin<F extends Fields>(name: string, description: string, fields: F, family: readonly ToolDef[], under: string, to: (v: ReturnType<typeof readInput<F>>) => object, prefix = `${under}: `): ToolDef {

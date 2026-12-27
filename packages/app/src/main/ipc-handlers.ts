@@ -293,8 +293,6 @@ interface TabCtx {
   windowFiles: WindowFiles | null;
   /** The file main granted this tab when it made it (command line, a second launch, open in new window). */
   initial: string | null;
-  /** The file the design was opened from, or null for one made with none: a save elsewhere leaves it (Session.madeAt). */
-  madeAt: string | null;
   doc: DocumentState | null;
   /** Counts the document states the page sent: a change during a close question shows the tab was edited meanwhile. */
   stateSeq: number;
@@ -1311,7 +1309,7 @@ export function createHandlers(d: HandlerDeps) {
         doubt: () => ctxs.get(id)?.doubt === true,
         othersWrite: (path, hash) => ownWrites.othersWrite(id, path, hash),
       });
-      ctxs.set(id, { outside, savedAt: null, doubt: false, guard, grants, files, windowFiles, initial, madeAt: null, doc: null, stateSeq: 0, model: null, closing: false, answered: null, asking: false, saves: new Map(), writing: null, stopDisk, pending: null, companion: null, block: null, copyOf: null, follows: null, older: false, keeping: Promise.resolve(), keeper, offered: null, layers: noLayers(), copyOwed: false, ownCopy: null, picturesAt: null, libraryFolders: [], libraryAt: null });
+      ctxs.set(id, { outside, savedAt: null, doubt: false, guard, grants, files, windowFiles, initial, doc: null, stateSeq: 0, model: null, closing: false, answered: null, asking: false, saves: new Map(), writing: null, stopDisk, pending: null, companion: null, block: null, copyOf: null, follows: null, older: false, keeping: Promise.resolve(), keeper, offered: null, layers: noLayers(), copyOwed: false, ownCopy: null, picturesAt: null, libraryFolders: [], libraryAt: null });
       d.registry.add(id, null);
       // Claimed now, so the file isn't opened elsewhere before this tab's page asks for it; granted once it loads.
       if (initial !== null) d.registry.claim(id, initial);
@@ -1354,11 +1352,6 @@ export function createHandlers(d: HandlerDeps) {
 
     grantsOf(id: TabId): PathGrants {
       return ctxOf(id).grants;
-    },
-
-    /** The file tab `id`'s design was opened from; null for one made with none. */
-    madeAtOf(id: TabId): string | null {
-      return ctxs.get(id)?.madeAt ?? null;
     },
 
     /** A WindowFiles holding window `win`'s project and nothing allowed beyond it: open_design's check for a window with no tab. */
@@ -1966,7 +1959,6 @@ export function createHandlers(d: HandlerDeps) {
         c.outside.reset();
         c.picturesAt = null;
         c.libraryAt = null;
-        c.madeAt = null;
         d.docMeta?.(id, null, true);
         return;
       }
@@ -1987,7 +1979,6 @@ export function createHandlers(d: HandlerDeps) {
         // the settings folder has none beside it).
         c.picturesAt = d.recoveryDir !== undefined && samePath(dirname(p.path), d.recoveryDir, d.platform) ? null : dirname(p.path);
         c.libraryAt = null;
-        c.madeAt = null;
         d.docMeta?.(id, null, true);
         for (const [from, was] of ctxs) {
           if (was.ownCopy === null || !samePath(was.ownCopy, p.path, d.platform)) continue;
@@ -2014,8 +2005,6 @@ export function createHandlers(d: HandlerDeps) {
       c.picturesAt = null;
       c.libraryAt = null;
       d.registry.setPath(id, p.path);
-      // A re-read is the same design: it keeps the file it was opened from.
-      if (p.kind !== 'reread') c.madeAt = p.path;
       d.docMeta?.(id, p.path, true);
       // A re-read is the same file again, not an open: it keeps its place in the list.
       if (p.kind !== 'reread') noteRecentFile(p.path);
@@ -2052,7 +2041,6 @@ export function createHandlers(d: HandlerDeps) {
       c.outside.reset();
       c.picturesAt = null;
       c.libraryAt = null;
-      c.madeAt = null;
       d.docMeta?.(id, null, true);
     },
 

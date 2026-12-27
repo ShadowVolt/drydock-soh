@@ -69,7 +69,7 @@ const FIELDS = {
   ship_state: { type: 'string', schema: { type: 'string', enum: SHIP_STATES }, description: "the state the ship is in: 'rest' (parked), 'flight' (engine streaks), 'warp', a wormhole of each polarity ('wormhole+', 'wormhole-', 'wormhole0'), 'damaged', or 'shields' (the shield bubble, twice the ship's size: give a camera far enough back to see it whole). Drawn on a dark background, as the glows need one. Faces show it by their surface effects; when left out, the Preview's idling ship" },
   gear_state: { type: 'string', schema: { type: 'string', enum: GEAR_STATES }, description: "landing gear state to draw: 'stored' (the default, honors each part's state from set_door_or_gear_state), 'extended', or 'retracted'" },
   damage: { type: 'number', description: "the share of the hull that is lost, 0 to 1: the damage its faces with the hull effect show, and what the screens say; half when ship_state is 'damaged' and this is left out" },
-  save: { type: 'string', description: "a .png file to write the picture to as well, like 'renders/top.png' (relative to the design's folder, or the project folder with no design file); a file that is there is written over only if this session saved it" },
+  save: { type: 'string', description: "a .png file to write the picture to as well, like 'renders/top.png' in the design's folder; a file that is there is written over only if this session saved it" },
 } as const;
 
 /** The pictures each session wrote: where, and the hash of what it left there. */

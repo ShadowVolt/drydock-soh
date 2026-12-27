@@ -70,7 +70,7 @@ const uvIslandsTool: ToolDef = {
 const RENDER_FIELDS = {
   texture: { type: 'string', description: "instead of faces, a texture by id (like tex-3): its UV layout at its own size, the islands of every face that shows it, clear behind the lines (a piece of a shared sheet: the piece), for painting over in another program" },
   picture: { type: 'boolean', description: "with texture: the texture's picture under the lines" },
-  save_png: { type: 'string', description: "a new PNG file to save the picture as, relative to the design's folder (the project folder with no design file); a file that is there is never written over" },
+  save_png: { type: 'string', description: "a new PNG file to save the picture as, relative to the design's folder; a file that is there is never written over" },
   faces: { type: 'array', description: 'the faces: UV selections, e.g. [{ part: 12, faces: [0, 3] }]', schema: UV_FACES_SCHEMA },
   layer: { type: 'string', description: "'base' (the faces' UVs, the default) or 'effect' (their effect UVs, over the first face's effect frame)" },
   checker: { type: 'boolean', description: 'a checker in place of the texture, to judge stretch' },

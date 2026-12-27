@@ -319,7 +319,8 @@ export class Session {
   constructor(readonly files: FileAccess, readonly docOptions: DocumentOptions = {}) {}
 
   /**
-   * The design's folder (the folder of `path`), else projectRoot, else null. After an open, `attach` leaves `path` null
+   * The design's folder (the folder of `path`), else projectRoot, else null: where a relative path counts from in every
+   * tool but open_design and save_design (rootedFiles' `beside`). After an open, `attach` leaves `path` null
    * until main's `meta` arrives, so for that moment this is the project root; nothing writes there in that moment.
    */
   designFolder(): string | null {
@@ -496,7 +497,6 @@ export class Session {
     this.openedHere = opened;
     this.doc = opened;
     this.path = path;
-    this.madeAt = path;
     this.fileHash = null;
     this.lastChange = null;
     this.ownFiles.clear();
@@ -521,12 +521,6 @@ export class Session {
     this.told = true; // Claude opened it, so it knows this design
     return { problems, warnings };
   }
-
-  /**
-   * The design's file as it was when opened; null for a design made with none. A relative path a tool is given counts
-   * from its folder for as long as the design is open, also after a save elsewhere, so the same path stays the same file.
-   */
-  madeAt: string | null = null;
 
   /**
    * Makes `doc` (another owner's document, used as it is: no copy) the open design. `path` is as for open(). Runs no
@@ -555,7 +549,6 @@ export class Session {
     this.companionPath = path === null ? null : companionPathOf(path);
     this.companionUnreadable = o.companionUnreadable;
     this.carried = null;
-    this.madeAt = path;
     this.bare = false;
     this.copyOf = null;
     // The host read the companion file, if any; a companion that isn't empty, or one that couldn't be read, came from one.

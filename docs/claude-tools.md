@@ -34,7 +34,7 @@ Drydock does not send a small list first and add tools later. MCP has a message 
 
 ## Files
 
-A relative path is from the folder that the design had when it was opened. A save to a different folder does not change this folder. For a new design, or a design outside the project folder, a relative path is from the project folder. A file to read that isn't there is looked for in the project folder. Every answer that names a file gives its full path. `get_design_summary` begins with `File:` and `Project folder:`. Which files may be read and written does not change with this: refer to [File access during a session](#file-access-during-a-session).
+`open_design` and `save_design` take a relative path from the project folder. Thus the same path always opens and saves the same file. Each other tool takes a relative path from the folder of the design's file. Examples are a picture from `render_view`, a script and a reference picture. A new design has this folder after its first save. Before that, and for a design outside the project folder, the path is from the project folder. A file to read that isn't there is looked for in the project folder. Every answer that names a file gives its full path. `get_design_summary` begins with `File:` and `Project folder:`. Which files may be read and written does not change with this: refer to [File access during a session](#file-access-during-a-session).
 
 ## Companion
 
