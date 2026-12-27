@@ -725,7 +725,7 @@ This table shows the route of each guide step. The table is generated from the g
 | Interior: rooms | `interior-rooms` | native | The room tools make a room with its walkable space, walls, light and barriers, keep them right as the room changes, and name the mend for each problem. |
 | Interior: floors and the ways between them | `interior-decks` | native | The game knows floors by their heights alone, and add_steps and add_lift make each way with the holes, doors and paths it needs. |
 | Interior: doors and ways in | `interior-access` | native | join_rooms and add_entrance make a door with its switches, doorway and path in one step and cut the walls, and check tests each as the game does. |
-| Interior: bays and holds | `interior-bays` | native | add_entrance makes a hangar door that opens from the cockpit, try_ship_in_room tests a craft against the room, and set_room opens a store. |
+| Interior: bays and holds | `interior-bays` | native | add_entrance makes a hangar door that opens from the cockpit, join_rooms an open bay without a door, try_ship_in_room tests a craft against the room, and set_room opens a store. |
 | Interior: what stands in a room | `interior-contents` | native | Props, saved rooms and the arranging tools place and repeat things without a matrix, and set_collision makes the barrier a thing needs. |
 | Interior: crew, stations and paths | `interior-crew` | native | add_station_or_berth makes a station or a berth with what it needs, generate_walk_paths lays the paths, and list_crew_roles and check_crew_route say who gets where and why not. |
 | Interior: light | `interior-light` | native | bake_room_light works out what lamp faces give and writes it into the room's corners, and fix_dim_room offers what a Dim room needs. |
