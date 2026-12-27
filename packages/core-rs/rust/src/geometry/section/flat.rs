@@ -85,22 +85,24 @@ fn crossing(a: &Side, b: &Side) -> Option<Vec2> {
     ((a0 > 0.0) != (a1 > 0.0) && (b0 > 0.0) != (b1 > 0.0) && a0 != a1).then(|| on_way(a, a0 / (a0 - a1)))
 }
 
-/// The nearest places of two sides: of two that run alongside each other, the middle of where they do.
-fn sides_near(a: &Side, b: &Side) -> Near {
+/// The nearest places of two sides, and how far they run alongside each other: of two that do, the middle of where they do.
+fn sides_near(a: &Side, b: &Side) -> (Near, f64) {
     if let Some(p) = crossing(a, b) {
-        return Near { ft: 0.0, here: p, there: p };
+        return (Near { ft: 0.0, here: p, there: p }, 0.0);
     }
     let all = [Near::of(a[0], foot(&a[0], b)), Near::of(a[1], foot(&a[1], b)), Near::of(foot(&b[0], a), b[0]), Near::of(foot(&b[1], a), b[1])];
     let least = all.iter().fold(f64::INFINITY, |m, n| js_min(m, n.ft));
-    let (mut here, mut there, mut n) = ([0.0; 2], [0.0; 2], 0.0);
+    let (mut here, mut there, mut n, mut along) = ([0.0; 2], [0.0; 2], 0.0, 0.0);
+    let first = all.iter().find(|x| x.ft <= least + 1e-6).map_or(a[0], |x| x.here);
     for x in all.iter().filter(|x| x.ft <= least + 1e-6) {
         for k in 0..2 {
             here[k] += x.here[k];
             there[k] += x.there[k];
         }
+        along = js_max(along, apart(&first, &x.here));
         n += 1.0;
     }
-    Near { ft: least, here: here.map(|x| x / n), there: there.map(|x| x / n) }
+    (Near { ft: least, here: here.map(|x| x / n), there: there.map(|x| x / n) }, along)
 }
 
 impl Flat {
@@ -148,20 +150,21 @@ impl Flat {
         best
     }
 
-    /// The nearest places of the two outlines, `here` on this one.
+    /// The nearest places of the two outlines, `here` on this one: of several as near, where the two run alongside each other the farthest.
     pub fn nearest_to(&self, o: &Flat) -> Near {
         let mut pairs: Vec<(f64, &Range<usize>, &Range<usize>)> = self.runs.iter().flat_map(|(a, i)| o.runs.iter().map(move |(b, j)| (rect_gap(a, b), i, j))).collect();
         pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut best = Near { ft: f64::INFINITY, here: [0.0; 2], there: [0.0; 2] };
+        let mut most = 0.0;
         for (least, i, j) in pairs {
-            if least >= best.ft {
+            if least > best.ft + 1e-9 {
                 break;
             }
             for a in &self.sides[i.clone()] {
                 for b in &o.sides[j.clone()] {
-                    let n = sides_near(a, b);
-                    if n.ft < best.ft - 1e-9 {
-                        best = n;
+                    let (n, along) = sides_near(a, b);
+                    if n.ft < best.ft - 1e-9 || n.ft <= best.ft + 1e-9 && along > most + 1e-6 {
+                        (best, most) = (n, along);
                     }
                 }
             }
@@ -202,6 +205,11 @@ impl Flat {
             }
         }
         best
+    }
+
+    /// Whether the way from a place on this outline goes on out of the part, and not back into it.
+    pub fn is_ahead(&self, n: &Near) -> bool {
+        n.ft > 2.0 * TOUCH_FT && !self.holds(&on_way(&[n.here, n.there], TOUCH_FT / n.ft))
     }
 
     /// Where the two outlines face each other and stand farthest apart, nearer than `up_to`; `free` says whether nothing else is between.

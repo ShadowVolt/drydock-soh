@@ -105,7 +105,7 @@ export const overRust: ToolQuestions = {
     const d = x as { designType?: unknown; headRest?: unknown };
     return (d.designType === 1 || d.designType === 2) && 'parts' in x && d.headRest instanceof Uint8Array;
   },
-  joins: (now, before) => op('shapes.joins', { on: both(now), before: before && both(before) }),
+  joins: (now, before, only = null) => op('shapes.joins', { on: both(now), before: before && both(before), only }),
   joinPlace: (on, a, b, near) => op('shapes.joinPlace', { on: both(on), a, b, near }),
   section: (on, plane, parts) => op('shapes.section', { on: both(on), plane, parts }),
   sectionPicture: (on, plane, parts, reference, size) =>

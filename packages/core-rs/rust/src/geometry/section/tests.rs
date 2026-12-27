@@ -104,7 +104,7 @@ fn cut(s: &Solid, p: &SectionPlane) -> SectionPart {
 }
 
 fn relations(solids: &[Solid], p: &SectionPlane) -> Vec<Relation> {
-    relate(&solids.iter().filter_map(|s| Some((s.clone(), sliced(s, p)?))).collect::<Vec<_>>(), p)
+    relate(&solids.iter().filter_map(|s| Some((s.clone(), sliced(s, p)?))).collect::<Vec<_>>(), p).0
 }
 
 /// Its corners from the least on, by u and then v.
@@ -389,4 +389,62 @@ fn a_distance_needs_two_parts_and_real_points() {
     assert!(apart(&a, &a, &[]).is_err());
     assert!(apart(&a, &b, &[[f64::NAN, 0.0, 0.0]]).is_err());
     assert_eq!(apart(&a, &b, &[[0.0; 3], [50.0, 0.0, 0.0]]).unwrap().len(), 2);
+}
+
+/// A block 6 ft wide let into the top of a hull, whose own top rises from the hull's to 8 ft above it at the far end, which is in one plane with the hull's.
+fn ramp() -> [Solid; 2] {
+    let up = |t: [Vec3; 3]| t.map(|p| if p[2] > 9.0 { [p[0], p[1], 10.0 + 0.2 * p[1]] } else { p });
+    let m = mesh(&tris(&box_faces(&[-3.0, 0.0, 5.0], &[3.0, 40.0, 10.0])).into_iter().map(up).collect::<Vec<_>>());
+    [solid(1, [-10.0, 0.0, 0.0], [10.0, 40.0, 10.0]), solid_of(2, m)]
+}
+
+#[test]
+fn a_part_that_rises_over_another_is_told_by_its_height() {
+    let two = ramp();
+    let along = &relations(&two, &across(0, 0.0))[0];
+    assert_eq!((along.kind, along.stands_out), (RelationKind::Overlap, Some(PartId(2))));
+    close(along.out_ft, 8.0, 0.02);
+    // The ledge beside it is 7 ft wide.
+    let over = &relations(&two, &across(1, 39.0))[0];
+    assert_eq!(over.stands_out, Some(PartId(2)));
+    close(over.out_ft, 7.8, 0.02);
+    close(over.other_out_ft, 7.0, 0.02);
+    let end = &apart(&two[0], &two[1], &[[0.0, 40.0, 18.0]]).unwrap()[0];
+    assert_eq!(end.stands_out, Some(PartId(2)));
+    close(end.out_ft, 8.0, 0.05);
+    let all = &apart(&two[0], &two[1], &[]).unwrap()[0];
+    assert_eq!(all.stands_out, Some(PartId(2)));
+    close(all.out_ft, 8.0, 0.02);
+    close(all.ft, -5.0, 0.05);
+    // To one side of the hull, with a narrow ledge.
+    let two = [solid(1, [0.0; 3], [10.0; 3]), solid(2, [1.0, 0.0, 2.0], [14.0, 10.0, 18.0])];
+    let r = &relations(&two, &across(1, 5.0))[0];
+    assert_eq!(r.stands_out, Some(PartId(2)));
+    close(r.out_ft, 8.0, 0.02);
+}
+
+#[test]
+fn a_plate_is_told_by_its_thickness_without_a_point_too() {
+    let two = [solid(1, [-20.0, -20.0, -10.0], [20.0, 20.0, 0.0]), solid(2, [-3.0, -3.0, -0.7], [3.0, 3.0, 0.5])];
+    let x = &apart(&two[0], &two[1], &[]).unwrap()[0];
+    assert_eq!(x.stands_out, Some(PartId(2)));
+    close(x.out_ft, 0.5, 0.01);
+}
+
+#[test]
+fn two_far_in_each_other_are_told_by_the_way_out() {
+    let two = side_by_side(3.0);
+    close(apart(&two[0], &two[1], &[]).unwrap()[0].ft, -7.0, 0.03);
+    close(relations(&two, &across(1, 5.0))[0].ft, 7.0, 0.01);
+    let inner = [solid(1, [0.0; 3], [10.0; 3]), solid(2, [4.0; 3], [6.0; 3])];
+    assert_eq!(apart(&inner[0], &inner[1], &[]).unwrap()[0].inside, Some(PartId(2)));
+}
+
+#[test]
+fn many_parts_in_a_plane_are_quick() {
+    let at = |i: u16| [f64::from(i % 25) * 3.0, f64::from(i / 25) * 3.0];
+    let all: Vec<Solid> = (0..600).map(|i| solid(i + 1, [at(i)[0], at(i)[1], 0.0], [at(i)[0] + 2.5, at(i)[1] + 2.5, 2.5])).collect();
+    let t = std::time::Instant::now();
+    assert!(relations(&all, &across(2, 1.0)).len() > 1000);
+    assert!(t.elapsed().as_secs_f64() < 1.0, "{:?}", t.elapsed());
 }

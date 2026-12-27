@@ -9,7 +9,7 @@ use crate::geometry::joins::cross::cross_lines;
 use crate::geometry::joins::faults::{faults_between, seen_outside, JoinFault, JoinFaultKind};
 use crate::geometry::joins::place::join_place;
 use crate::geometry::joins::solid::{solids_named, solids_of, Solid, Solids};
-use crate::geometry::walls::skin_segment_hits;
+use crate::geometry::walls::{skin_segment_hits, Skin};
 use crate::js::jsmath::{cos, sin};
 use crate::mesh::{Mesh, MeshBuilder};
 use crate::model::edit::State;
@@ -76,6 +76,11 @@ fn solids(parts: Vec<Part>) -> Vec<Solid> {
     solids_of(&state(parts, Companion::default()), Solids::Built).unwrap()
 }
 
+/// What hides a place among them.
+fn skins(all: &[Solid]) -> Vec<Skin> {
+    all.iter().map(|s| s.skin.clone()).collect()
+}
+
 /// A deck 4 ft thick with its top at z = 0.
 fn deck(id: u16) -> Part {
     block(id, [-30.0, -30.0, -4.0], [30.0, 30.0, 0.0])
@@ -135,7 +140,7 @@ fn which_parts_are_asked_for() {
     let empty = part(7, HULL, mesh(&[]));
     let on = state(vec![one(1, HULL), one(2, MESH), open_box(3), omitted, one(5, HULL), one(6, HULL), empty], c);
     let ids = |which| solids_of(&on, which).unwrap().iter().map(|s| s.part.0).collect::<Vec<_>>();
-    assert_eq!(ids(Solids::Joining), [1, 6]);
+    assert_eq!(ids(Solids::Hulls), [1, 3, 6]);
     assert_eq!(ids(Solids::Built), [1, 2, 3, 5, 6]);
     let named = |ids: &[u16]| solids_named(&on, &ids.iter().map(|i| PartId(*i)).collect::<Vec<_>>()).map(|l| l.iter().map(|s| s.part.0).collect::<Vec<_>>()).map_err(|e| e.message);
     assert_eq!(named(&[6, 2, 6, 4]), Ok(vec![6, 2, 4]));
@@ -274,8 +279,8 @@ fn a_fault_under_a_third_part_is_not_seen() {
     let all = solids(vec![deck(1), wedge(2), cover]);
     let found = faults_between(&all[0], &all[1]);
     assert_eq!(found.len(), 1);
-    assert!(seen_outside(&found[0], &all[..2]));
-    assert!(!seen_outside(&found[0], &all));
+    assert!(seen_outside(&found[0], &skins(&all[..2])));
+    assert!(!seen_outside(&found[0], &skins(&all)));
 }
 
 // ------------------------------------------------------------------ where to look from
@@ -292,23 +297,23 @@ fn two_ways_to_look_at_a_join() {
     // A tower on a deck, with a wall before it that hides one side.
     let all = solids(vec![deck(1), block(2, [-5.0, -5.0, -1.0], [5.0, 5.0, 20.0]), block(3, [8.0, -30.0, -1.0], [9.0, 0.0, 30.0])]);
     for near in [None, Some([5.0, -2.0, 0.0]), Some([-9.0, 1.0, 3.0])] {
-        let p = join_place(&all[0], &all[1], near.as_ref(), &all).unwrap();
+        let p = join_place(&all[0], &all[1], near.as_ref(), &skins(&all)).unwrap();
         let on_wall = |k: usize| (p.at[k].abs() - 5.0).abs() < 1e-6;
         assert!(p.at[2].abs() < 1e-6 && (on_wall(0) || on_wall(1)), "{:?}", p.at);
         assert!((p.box_.min[0] + 5.0).abs() < 1e-6 && (p.box_.max[1] - 5.0).abs() < 1e-6, "{:?}", p.box_);
         for way in &p.from {
             assert!((length(way) - 1.0).abs() < 1e-9 && clear(&p.at, way, &all), "{near:?}: {way:?}");
         }
-        assert!(dot(&p.from[0], &p.from[1]) < 0.95, "{:?}", p.from);
+        assert!(p.from.len() == 2 && dot(&p.from[0], &p.from[1]) < 0.95, "{:?}", p.from);
     }
-    let asked = join_place(&all[0], &all[1], Some(&[-9.0, 1.0, 3.0]), &all).unwrap();
+    let asked = join_place(&all[0], &all[1], Some(&[-9.0, 1.0, 3.0]), &skins(&all)).unwrap();
     assert!(distance(&asked.at, &[-5.0, 1.0, 0.0]) < 1e-6, "{:?}", asked.at);
 }
 
 #[test]
 fn a_join_with_a_fault_is_looked_at_there() {
     let all = solids(vec![deck(1), wedge(2)]);
-    let p = join_place(&all[0], &all[1], None, &all).unwrap();
+    let p = join_place(&all[0], &all[1], None, &skins(&all)).unwrap();
     assert!(p.at[2] > 0.0 && p.at[0].abs() < 0.2, "{:?}", p.at);
     assert!(p.show_ft >= 20.0);
 }
@@ -316,7 +321,48 @@ fn a_join_with_a_fault_is_looked_at_there() {
 #[test]
 fn two_that_dont_meet_have_no_place() {
     let all = solids(vec![block(12, [0.0; 3], [1.0; 3]), block(14, [3.0, 0.0, 0.0], [4.0, 1.0, 1.0]), block(15, [0.4; 3], [0.6; 3])]);
-    let said = |a: usize, b: usize| join_place(&all[a], &all[b], None, &all).map(|_| ()).unwrap_err().message;
+    let said = |a: usize, b: usize| join_place(&all[a], &all[b], None, &skins(&all)).map(|_| ()).unwrap_err().message;
     assert!(said(0, 1).starts_with("parts 12 and 14 don't meet; they are 2.0 ft apart at the nearest, at ("), "{}", said(0, 1));
     assert_eq!(said(0, 2), "part 15 lies wholly inside part 12, so there is no join to see");
+}
+
+#[test]
+fn a_fault_is_shown_where_it_was_asked_for_and_as_large_as_it_is() {
+    // A bar whose top is in the deck's plane and that comes out of its side, where the two cross too.
+    let all = solids(vec![deck(1), block(2, [10.0, -0.5, -3.0], [40.0, 0.5, 0.0])]);
+    let p = join_place(&all[0], &all[1], Some(&[20.0, 0.0, 0.0]), &skins(&all)).unwrap();
+    assert!(distance(&p.at, &[20.0, 0.0, 0.0]) < 1e-6, "{:?}", p.at);
+    // 20 ft long, 1 ft wide, and marked there.
+    assert!(p.show_ft > 30.0 && !p.marks.is_empty(), "{}", p.show_ft);
+    assert!(p.marks.iter().flatten().all(|q| q[2].abs() < 0.2 && q[1].abs() < 0.51 && q[0] > 9.9 && q[0] < 30.1));
+    let far = join_place(&all[0], &all[1], Some(&[12.0, 0.0, 0.0]), &skins(&all)).unwrap();
+    assert!(distance(&far.at, &[12.0, 0.0, 0.0]) < 1e-6, "{:?}", far.at);
+}
+
+#[test]
+fn a_narrow_seam_is_looked_at_where_it_opens() {
+    let all = solids(vec![block(1, [0.0; 3], [10.0; 3]), block(2, [10.3, 0.0, 0.0], [20.0, 10.0, 10.0])]);
+    for near in [None, Some([10.0, 5.0, 12.0])] {
+        let p = join_place(&all[0], &all[1], near.as_ref(), &skins(&all)).unwrap();
+        assert!((p.gap_ft - 0.3).abs() < 0.01 && (p.at[0] - 10.15).abs() < 0.01, "{p:?}");
+        assert!(p.from.iter().all(|w| clear(&p.at, w, &all)), "{p:?}");
+    }
+}
+
+#[test]
+fn an_open_part_is_not_said_to_lie_inside() {
+    let whole = along_y([[5.0, 0.0], [15.0, 0.0], [15.0, 10.0], [5.0, 10.0]], 0.0, 10.0, [10.0, 5.0, 5.0]);
+    let all = solids(vec![block(1, [0.0; 3], [10.0; 3]), hull(2, &whole[..whole.len() - 2])]);
+    assert!(!all[1].closed);
+    let p = join_place(&all[0], &all[1], None, &skins(&all)).unwrap();
+    assert!(p.at[0] >= 5.0 && p.at[0] <= 10.0, "{:?}", p.at);
+}
+
+#[test]
+fn with_one_side_open_there_is_one_picture() {
+    // The deck's join with a post at the bottom of a shaft.
+    let wall = |id: u16, x: [f64; 2], y: [f64; 2]| block(id, [x[0], y[0], -1.0], [x[1], y[1], 30.0]);
+    let all = solids(vec![deck(1), block(2, [-1.0, -1.0, -1.0], [1.0, 1.0, 2.0]), wall(3, [-9.0, -3.0], [-9.0, 9.0]), wall(4, [3.0, 9.0], [-9.0, 9.0]), wall(5, [-9.0, 9.0], [-9.0, -3.0]), wall(6, [-9.0, 9.0], [3.0, 9.0])]);
+    let p = join_place(&all[0], &all[1], None, &skins(&all)).unwrap();
+    assert_eq!(p.from.len(), 1, "{:?}", p.from);
 }

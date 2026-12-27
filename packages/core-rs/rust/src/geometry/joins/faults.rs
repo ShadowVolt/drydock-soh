@@ -20,10 +20,10 @@ use crate::geometry::joins::place::open_ways;
 use crate::geometry::joins::solid::Solid;
 use crate::geometry::rasterise::{fuzzy_eq, mesh_tris, Tri};
 use crate::geometry::voids::FuzzyWeld;
-use crate::geometry::walls::{boxes_meet, in_box, skin_distance, skin_segment_hits};
+use crate::geometry::walls::{boxes_meet, in_box, skin_distance, skin_segment_hits, Skin};
 use crate::js::jsmath::atan2;
 use crate::js::jsnum::{js_max, js_min};
-use crate::vec3::{add, add_scaled, area_twice, box_of, cross, cross2, distance, dot, length, newell, scale, sub, unit_recip_over, unit_square_to, Bounds, Vec2, Vec3};
+use crate::vec3::{add, add_scaled, area_twice, box_of, clamp01, cross, cross2, distance, dot, length, newell, scale, sub, unit_across, unit_recip_over, unit_square_to, Bounds, Vec2, Vec3};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::PI;
@@ -126,10 +126,10 @@ fn largest_first(faults: &mut [JoinFault]) {
     faults.sort_by(|x, y| size(y).partial_cmp(&size(x)).unwrap_or(Ordering::Equal));
 }
 
-/// Whether a fault can be seen from outside the ship: not where it lies inside another of `all` or is shut in by them.
-pub fn seen_outside(fault: &JoinFault, all: &[Solid]) -> bool {
+/// Whether a fault can be seen from outside the ship: not where it is shut in by what hides it (drawn.rs `hiders_of`).
+pub fn seen_outside(fault: &JoinFault, hiders: &[Skin]) -> bool {
     // One way alone may be a crack between two parts.
-    open_ways(&fault.at, &all.iter().collect::<Vec<_>>(), None).len() > 1
+    open_ways(&fault.at, hiders, 2).len() > 1
 }
 
 /// Two solids, looked at for what of the first sticks out of the second.
@@ -560,8 +560,8 @@ fn overlap(t: &Tri, n: &Vec3, u: &Tri, m: &Vec3) -> Option<Shared> {
     level.then_some(Shared { points, normal: *n, area, box_ })
 }
 
-/// The places where faces of the two lie in one plane over each other and face the same way.
-fn same_plane(a: &Solid, b: &Solid) -> Vec<JoinFault> {
+/// Where faces of the two lie in one plane over each other and face the same way, a piece for every two triangles, the largest first.
+fn shared_faces(a: &Solid, b: &Solid) -> Vec<Shared> {
     let cos = coplanar_cos();
     let mut all: Vec<Shared> = vec![];
     a.pairs(b, COPLANAR_GAP_FT, |i, j| {
@@ -572,11 +572,70 @@ fn same_plane(a: &Solid, b: &Solid) -> Vec<JoinFault> {
     });
     all.sort_by(|x, y| y.area.partial_cmp(&x.area).unwrap_or(Ordering::Equal));
     all.truncate(PLANE_PIECES_MAX);
+    all
+}
+
+/// The places with such faces. Of open parts too, unlike `faults_between`.
+pub(super) fn same_plane(a: &Solid, b: &Solid) -> Vec<JoinFault> {
+    let (a, b) = ordered(a, b);
+    let cos = coplanar_cos();
+    let all = shared_faces(a, b);
     let together = |i: usize, j: usize| {
         let (x, y) = (&all[i], &all[j]);
         boxes_meet(x.box_, y.box_, Some(PLANE_APART_FT)) && dot(&x.normal, &y.normal) >= cos
     };
     groups(all.len(), together).into_iter().filter_map(|g| told_plane(a, b, &g.iter().map(|i| &all[*i]).collect::<Vec<_>>())).collect()
+}
+
+/// The place of a piece nearest to a point in its plane.
+fn nearest_in(s: &Shared, p: &Vec3) -> Vec3 {
+    let sides = || s.points.iter().zip(s.points.iter().cycle().skip(1));
+    let turn = |(a, b): (&Vec3, &Vec3)| dot(&cross(&sub(b, a), &sub(p, a)), &s.normal);
+    if sides().all(|e| turn(e) >= -1e-9) || sides().all(|e| turn(e) <= 1e-9) {
+        return *p;
+    }
+    let foot = |(a, b): (&Vec3, &Vec3)| {
+        let along = sub(b, a);
+        let whole = dot(&along, &along);
+        if whole > 0.0 { add_scaled(a, &along, clamp01(dot(&sub(p, a), &along) / whole)) } else { *a }
+    };
+    sides().map(foot).fold(s.points[0], |m, q| if distance(&q, p) < distance(&m, p) { q } else { m })
+}
+
+/// The most lines `hatching` gives.
+const HATCH_MAX: usize = 600;
+
+/// Lines over all faces of the two that lie in one plane, `step` feet apart, for a picture; a little off the faces.
+pub(super) fn hatching(a: &Solid, b: &Solid, step: f64) -> Vec<Vec<Vec3>> {
+    let (a, b) = ordered(a, b);
+    let mut out = vec![];
+    for s in shared_faces(a, b) {
+        // The same lines on every piece of a plane, so that they run on from one to the next.
+        let u = unit_across(&s.normal);
+        let v = cross(&s.normal, &u);
+        let across = unit_recip_over(&add(&u, &v), 2f64.sqrt(), 0.0).unwrap_or(u);
+        let far: Vec<f64> = s.points.iter().map(|p| dot(p, &across)).collect();
+        let (lo, hi) = far.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (js_min(lo, *x), js_max(hi, *x)));
+        let mut k = (lo / step).ceil();
+        while k * step <= hi {
+            let at = k * step;
+            let n = far.len();
+            let ends: Vec<Vec3> = (0..n)
+                .map(|i| (i, (i + 1) % n))
+                .filter(|(i, j)| (far[*i] > at) != (far[*j] > at))
+                .map(|(i, j)| crate::vec3::lerp(&s.points[i], &s.points[j], (at - far[i]) / (far[j] - far[i])))
+                .map(|p| add_scaled(&p, &s.normal, step * 0.05))
+                .collect();
+            if ends.len() == 2 {
+                out.push(ends);
+                if out.len() == HATCH_MAX {
+                    return out;
+                }
+            }
+            k += 1.0;
+        }
+    }
+    out
 }
 
 /// One such place, with the sides of the rectangle that spreads as far: a rectangle's own.
@@ -610,13 +669,9 @@ fn told_plane(a: &Solid, b: &Solid, shared: &[&Shared]) -> Option<JoinFault> {
     let (xx, yy, xy) = (spread[0] / whole - mean[0] * mean[0], spread[1] / whole - mean[1] * mean[1], spread[2] / whole - mean[0] * mean[1]);
     let (half, off) = ((xx + yy) / 2.0, ((xx - yy) * (xx - yy) / 4.0 + xy * xy).sqrt());
     let side = |x: f64| (12.0 * js_max(x, 0.0)).sqrt();
-    // Its middle may lie beside it: the middle of the bit nearest to there.
-    let center = |s: &Shared| scale(&s.points.iter().fold([0.0; 3], |m, p| add(&m, p)), 1.0 / s.points.len() as f64);
-    let off_mean = |p: &Vec3| {
-        let q = on(p);
-        (q[0] - mean[0]) * (q[0] - mean[0]) + (q[1] - mean[1]) * (q[1] - mean[1])
-    };
-    let at = shared.iter().map(|s| center(s)).fold(center(first), |m, p| if off_mean(&p) < off_mean(&m) { p } else { m });
+    // Its middle, or the place nearest to there when that lies beside it.
+    let middle = add_scaled(&add_scaled(&first.points[0], &u, mean[0]), &v, mean[1]);
+    let at = shared.iter().map(|s| nearest_in(s, &middle)).fold(None, |m: Option<Vec3>, p| m.filter(|m| distance(m, &middle) <= distance(&p, &middle)).or(Some(p)))?;
     let box_ = box_of(shared.iter().flat_map(|s| &s.points))?;
     Some(JoinFault { kind: JoinFaultKind::SamePlane, part: a.part, of: b.part, at, size_ft: [side(half + off), side(half - off), 0.0], box_, count: 1 })
 }

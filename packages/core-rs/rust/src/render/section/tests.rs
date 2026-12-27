@@ -31,11 +31,11 @@ fn rect(x0: f64, y0: f64, x1: f64, y1: f64, hole: bool) -> SectionLoop {
 fn section(parts: Vec<Vec<SectionLoop>>, relations: Vec<Relation>) -> Section {
     let plane = SectionPlane::new([0.0; 3], [1.0, 0.0, 0.0]).unwrap();
     let parts = parts.into_iter().enumerate().map(|(i, loops)| SectionPart { part: PartId(i as u16 + 1), loops, area_ft2: 0.0 }).collect();
-    Section { plane, parts, relations }
+    Section { plane, parts, relations, left: 0 }
 }
 
 fn gap() -> Relation {
-    Relation { kind: RelationKind::Gap, a: PartId(1), b: PartId(2), ft: 0.01, from: [0.0; 3], to: [0.0; 3], loops: vec![], area_ft2: 0.0, stands_out: None, out_ft: 0.0 }
+    Relation { kind: RelationKind::Gap, a: PartId(1), b: PartId(2), ft: 0.01, from: [0.0; 3], to: [0.0; 3], loops: vec![], area_ft2: 0.0, stands_out: None, out_ft: 0.0, other_out_ft: 0.0 }
 }
 
 fn drawn(s: &Section) -> Picture {

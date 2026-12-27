@@ -11,8 +11,8 @@ type Names = Pair['companion']['names'];
 /** How long the core is asked again while it has pairs left: the document waits meanwhile, in the app for the user's own edits too. A pair begun is finished. */
 const EDIT_MS = 800, SHIP_MS = 3000;
 const EDIT_FAULTS = 5, SHIP_FAULTS = 20;
-/** Of one fault, the other places named. */
-const PLACES = 3;
+/** Of one fault, the other places named; of the faults not listed, the pairs of parts; and of parts not looked at, their names. */
+const PLACES = 3, SHIP_PAIRS = 40, SKIPPED = 8;
 
 const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
@@ -24,8 +24,6 @@ function look(now: Pair, before: Pair | null, ms: number): JoinsTold {
   return told;
 }
 
-/** The faults of the whole ship. With `left` above 0 there was no time for that many pairs of parts: nothing here speaks for them, and asking again goes on from there. */
-export const shipJoins = (on: Pair): JoinsTold => look(on, null, SHIP_MS);
 
 /** "tongue: part 12 (Nacelle) sticks out of part 4, 6.2 ft long, 0.4 ft wide and 0.3 ft high, at (40.0, 12.0, -6.0)", with where else it is. */
 export function faultText(names: Names, { fault: f, also }: Told): string {
@@ -51,6 +49,13 @@ function howToLook({ fault: f }: Told): string {
 }
 
 export const notLooked = (n: number): string => `${count(n, 'pair')} of parts ${n === 1 ? "wasn't" : "weren't"} looked at, as it would take too long`;
+/** "part 3 and part 9 (Fin) aren't closed, so ...", '' for none. */
+const notClosed = (ids: readonly number[], names: Names): string => {
+  if (!ids.length) return '';
+  const said = ids.slice(0, SKIPPED).map((id) => partText(names, id)), more = ids.length - said.length;
+  const list = more ? `${said.join(', ')} and ${more} more` : said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said.at(-1)!}` : said[0]!;
+  return `Joins not looked at: ${list} ${ids.length === 1 ? "isn't" : "aren't"} closed.`;
+};
 const failed = (e: unknown): string => `Joins: not looked at (${e instanceof Error ? e.message : String(e)}).`;
 
 /**
@@ -58,19 +63,19 @@ const failed = (e: unknown): string => `Joins: not looked at (${e instanceof Err
  *   "\nJoins: 2 new faults."
  *   "\n+ tongue: part 12 (Nacelle) sticks out of part 4, 6.2 ft long, 0.4 ft wide and 0.3 ft high, at (40.0, 12.0, -6.0); the same on the other side at (-40.0, 12.0, -6.0)"
  * and last how to look: see_join. At most 5 faults, then how many more. An edit that touched a join with faults and made no new one has one line, "Joins: 1 resolved, 2 as before.",
- * so that a repair shows what it did. It never throws: an edit stands whatever this finds, so what goes wrong here is said in one line. Pairs of parts there was no time for are said too.
+ * so that a repair shows what it did. `back`: the change was an undo or a redo, so what it brings was there once and isn't called new. It never throws: an edit stands whatever this finds, so what goes wrong here is said in one line. Pairs of parts there was no time for are said too.
  */
-export function joinLines(before: Pair, now: Pair): string {
+export function joinLines(before: Pair, now: Pair, back = false): string {
   if (before.design === now.design) return '';
   try {
-    const { added, resolved, known, left } = look(now, before, EDIT_MS);
+    const { added, resolved, known, left, skipped } = look(now, before, EDIT_MS);
     const counts = [
-      ...(added.length ? [count(added.length, 'new fault')] : []),
+      ...(added.length ? [back ? `${count(added.length, 'fault')} back` : count(added.length, 'new fault')] : []),
       ...(resolved ? [`${resolved} resolved`] : []),
       ...(known ? [`${known} as before`] : []),
       ...(resolved && !known && !added.length && !left ? ['none left'] : []),
     ];
-    const lines = counts.length ? [`Joins: ${counts.join(', ')}.`] : [];
+    const lines = counts.length ? [`Joins${left ? ' so far' : ''}: ${counts.join(', ')}.`] : [];
     if (added.length) {
       lines.push(
         ...added.slice(0, EDIT_FAULTS).map((t) => `+ ${faultText(now.companion.names, t)}`),
@@ -78,21 +83,24 @@ export function joinLines(before: Pair, now: Pair): string {
         howToLook(added[0]!),
       );
     }
-    if (left) lines.push(`${lines.length ? '' : 'Joins: '}${notLooked(left)}; check goes on from there.`);
+    if (skipped.length) lines.push(notClosed(skipped, now.companion.names));
+    if (left) lines.push(`${counts.length ? '' : 'Joins: '}${notLooked(left)}; check goes on from there.`);
     return lines.map((l) => `\n${l}`).join('');
   } catch (e) {
     return `\n${failed(e)}`;
   }
 }
 
-/** The lines for the whole ship, for `check`; none when nothing is wrong. As joinLines', without the word new, at most 20 faults. */
+/** The lines for the whole ship, for `check`; none when nothing is wrong. As joinLines', without the word new, at most 20 faults, then which parts the others are between; and the hulls it can't look at. */
 export function shipJoinLines(on: Pair): string[] {
   try {
-    const { added, left } = shipJoins(on);
+    const { added, left, skipped } = look(on, null, SHIP_MS);
+    const rest = added.slice(SHIP_FAULTS), pairs = [...new Set(rest.map(({ fault: f }) => `${f.part} and ${f.of}`))];
     return [
-      ...(added.length ? [`Joins: ${count(added.length, 'fault')}.`, ...added.slice(0, SHIP_FAULTS).map((t) => `- ${faultText(on.companion.names, t)}`)] : []),
-      ...(added.length > SHIP_FAULTS ? [`and ${added.length - SHIP_FAULTS} more.`] : []),
+      ...(added.length ? [`Joins${left ? ' so far' : ''}: ${count(added.length, 'fault')}.`, ...added.slice(0, SHIP_FAULTS).map((t) => `- ${faultText(on.companion.names, t)}`)] : []),
+      ...(rest.length ? [`and ${rest.length} more, between parts ${pairs.slice(0, SHIP_PAIRS).join('; ')}${pairs.length > SHIP_PAIRS ? `; and ${pairs.length - SHIP_PAIRS} more pairs` : ''}. see_join { parts: [a, b] } lists those of two parts.`] : []),
       ...(added.length ? [howToLook(added[0]!)] : []),
+      ...(skipped.length ? [notClosed(skipped, on.companion.names)] : []),
       ...(left ? [`${added.length ? '' : 'Joins: '}${notLooked(left)}; call check again to go on.`] : []),
     ];
   } catch (e) {

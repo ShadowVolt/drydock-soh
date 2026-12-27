@@ -93,6 +93,8 @@ pub struct Section {
     /// Those the plane cuts, in the order they were asked for, else in file order. Empty when it cuts none.
     pub parts: Vec<SectionPart>,
     pub relations: Vec<Relation>,
+    /// Pairs of parts near each other that weren't looked at, as there are too many.
+    pub left: u32,
 }
 
 /// A corner this near the plane lies on it.
@@ -114,9 +116,9 @@ pub fn section(on: &State, plane: &SectionPlane, parts: Option<&[PartId]>) -> Re
         in_plane |= lies;
         cut.extend(part.map(|p| (s, p)));
     }
-    let relations = relate(&cut, plane);
+    let (relations, left) = relate(&cut, plane);
     let at = if in_plane { add_scaled(&plane.at, &plane.normal, HAIR_FT) } else { plane.at };
-    Ok(Section { plane: SectionPlane { at, ..plane.clone() }, parts: cut.into_iter().map(|(_, p)| p).collect(), relations })
+    Ok(Section { plane: SectionPlane { at, ..plane.clone() }, parts: cut.into_iter().map(|(_, p)| p).collect(), relations, left })
 }
 
 /// One solid at a plane; None where it doesn't reach the plane. A face that lies in the plane is taken as a hair to the side the normal points away from.

@@ -92,10 +92,10 @@ describe('a section in words', () => {
   /** A line of so many points. */
   const run = (n: number, closed: boolean, hole = false): SectionLoop => ({ points: Float64Array.from({ length: 2 * n }, (_, i) => (i % 2 ? i / 200 : -i / 100)), closed, hole });
   const plane = { at: [12.25, 0, 0], u: [0, 1, 0], v: [0, 0, 1], normal: [1, 0, 0] } as const;
-  const relation = (r: Partial<Relation>): Relation => ({ kind: 'gap', a: 4, b: 7, ft: 0.3, from: [1, 2, 3], to: [1, 2, 4], loops: [], areaFt2: 0, standsOut: null, outFt: 0, ...r });
+  const relation = (r: Partial<Relation>): Relation => ({ kind: 'gap', a: 4, b: 7, ft: 0.3, from: [1, 2, 3], to: [1, 2, 4], loops: [], areaFt2: 0, standsOut: null, outFt: 0, otherOutFt: 0, ...r });
 
   it('gives the outlines as numbers when asked, at most 400 points, and how many more there are', () => {
-    const section: ShipSection = { plane, parts: [{ part: 4, loops: [run(300, true), run(50, true, true)], areaFt2: 12 }, { part: 9, loops: [run(200, false)], areaFt2: 0 }], relations: [] };
+    const section: ShipSection = { plane, parts: [{ part: 4, loops: [run(300, true), run(50, true, true)], areaFt2: 12 }, { part: 9, loops: [run(200, false)], areaFt2: 0 }], relations: [], left: 0 };
     const t = sectionText(section, { 4: 'Hull' }, ['blue', 'yellow'], true);
     expect(t).toContain('Section at x 12.25, seen from starboard: 2 parts cut. Right is y, up is z, in feet.');
     expect(t).toMatch(/^- part 4 \(Hull\), blue: .*; 12\.0 sq ft, 1 hole$/m);
@@ -109,19 +109,19 @@ describe('a section in words', () => {
 
   it('tells a pair in one line: the smaller in the larger, the widest gap, and what stands out', () => {
     const parts = [{ part: 4, loops: [run(4, true)], areaFt2: 50 }, { part: 7, loops: [run(4, true)], areaFt2: 8 }, { part: 9, loops: [run(4, true)], areaFt2: 8 }];
-    const t = sectionText({ plane, parts, relations: [relation({ kind: 'overlap', ft: 1, standsOut: 7, outFt: 0.5 }), relation({ kind: 'touch', b: 9, ft: 0 }), relation({ b: 9, ft: 2, from: [5, 5, 5], to: [5, 5, 7] })] }, {}, null, false);
+    const t = sectionText({ plane, parts, relations: [relation({ kind: 'overlap', ft: 1, standsOut: 7, outFt: 0.5 }), relation({ kind: 'touch', b: 9, ft: 0 }), relation({ b: 9, ft: 2, from: [5, 5, 5], to: [5, 5, 7] })], left: 0 }, {}, null, false);
     expect(t.split('\n').slice(4)).toEqual([
       'part 7 lies 1.0 ft deep in part 4, at (1.0, 2.0, 3.5); part 7 stands out by up to 0.50 ft.',
       'part 4 and part 9 touch, at (1.0, 2.0, 3.5); up to 2.0 ft where they face each other, at (5.0, 5.0, 6.0).',
     ]);
     const many = Array.from({ length: 30 }, (_, i) => relation({ b: 100 + i }));
-    expect(sectionText({ plane, parts, relations: many }, {}, null, false)).toMatch(/And 6 more pairs\.$/);
-    expect(sectionText({ plane, parts, relations: [] }, {}, null, false)).toMatch(/No two of them meet/);
+    expect(sectionText({ plane, parts, relations: many, left: 0 }, {}, null, false)).toMatch(/And 6 more pairs\.$/);
+    expect(sectionText({ plane, parts, relations: [], left: 0 }, {}, null, false)).toMatch(/No two of them meet/);
   });
 
   it('a slanted plane is told by its point and the way it faces', () => {
     const slanted = { at: [1, 2, 3], u: [0.8, -0.6, 0], v: [0, 0, 1], normal: [-0.6, -0.8, 0] } as const;
-    const t = sectionText({ plane: slanted, parts: [{ part: 4, loops: [run(4, true)], areaFt2: 5 }], relations: [] }, {}, null, false);
+    const t = sectionText({ plane: slanted, parts: [{ part: 4, loops: [run(4, true)], areaFt2: 5 }], relations: [], left: 0 }, {}, null, false);
     expect(t).toMatch(/^Section through \(1\.0, 2\.0, 3\.0\), facing \(-0\.6, -0\.8, 0\): 1 part cut\. Right is \(0\.8, -0\.6, 0\), up is z, in feet\.$/m);
     expect(t).toMatch(/^- part 4: right .*, up /m);
   });
@@ -157,12 +157,25 @@ describe('measure apart', () => {
   });
 
   it('words each kind', () => {
-    const one = { at: [1, 2, 3], onA: [0, 0, 0], onB: [0, 0, 0], standsOut: null, outFt: 0 } as const;
+    const one = { at: [1, 2, 3], onA: [0, 0, 0], onB: [0, 0, 0], standsOut: null, outFt: 0, outAt: null, inside: null } as const;
     expect(apartText([{ ...one, ft: 0.3 }, { ...one, ft: 0 }, { ...one, ft: -2.5, standsOut: 7, outFt: 1.25 }], 4, 7, { 7: 'Fin' }).split('\n')).toEqual([
       'At (1.0, 2.0, 3.0): 0.30 ft between part 4 and part 7 (Fin).',
       'At (1.0, 2.0, 3.0): part 4 and part 7 (Fin) touch.',
       'At (1.0, 2.0, 3.0): part 4 and part 7 (Fin) lie 2.5 ft deep in each other; part 7 (Fin) stands out by 1.3 ft.',
     ]);
+  });
+});
+
+describe('one part above another', () => {
+  it('is told by the height, and the ledge beside it too', async () => {
+    await boxes([[0, 0, 0], [10, 10, 10]], [[4, 0, 2], [14, 10, 18]]);
+    expect(words(across('y', 5))).toMatch(/part 2 stands out by up to 8\.0 ft, and part 1 by up to 4\.0 ft/);
+    expect(await call('measure', { apart: { parts: [1, 2] } })).toMatch(/part 2 stands out by up to 8\.0 ft/);
+  });
+
+  it('names the one that lies wholly inside', async () => {
+    await boxes([[0, 0, 0], [10, 10, 10]], [[4, 4, 4], [6, 6, 6]]);
+    expect(await call('measure', { apart: { parts: [1, 2] } })).toMatch(/part 2 lies wholly inside part 1/);
   });
 });
 
@@ -180,6 +193,12 @@ describe('hull_volume by_part', () => {
     expect(sum).toBe(56.6);
     expect(Math.abs(twice - shared)).toBeLessThan(0.11);
     expect(Math.abs(sum - twice - both)).toBeLessThan(0.16);
+  });
+
+  it('names an open hull of the ship', async () => {
+    await boxes([[0, 0, 0], [10, 10, 10]], [[20, 0, 0], [30, 10, 10]]);
+    await call('delete_elements', { id: 2, elements: { faces: [1] } });
+    expect(await call('hull_volume', { by_part: true })).toMatch(/part 2: not closed/);
   });
 
   it('says so when nothing overlaps, and names a part that is not closed', () => {

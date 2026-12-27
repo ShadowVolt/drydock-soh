@@ -106,6 +106,7 @@ export function sectionText(section: ShipSection, names: Names, colors: readonly
   for (const { first, wide } of told.slice(0, MOST_PAIRS)) lines.push(`${relationText(first, wide, names, area)}.`);
   lines.push(...rest(told.length - MOST_PAIRS, 'pair'));
   if (parts.length > 1 && !told.length) lines.push('No two of them meet or have a gap under 10 ft between them.');
+  if (section.left) lines.push(`${plural(section.left, 'pair')} of parts near each other ${section.left === 1 ? "wasn't" : "weren't"} looked at, as there are too many; name some with parts.`);
   if (numbers) lines.push(...outlineLines(section, names, r!, u!));
   return lines.join('\n');
 }
@@ -121,7 +122,7 @@ function relationText(x: Relation, wide: Relation | null, names: Names, area: Re
     said = `${inner} lies ${feetText(x.ft)} deep in ${outer}, at ${at}`;
   } else said = x.kind === 'touch' ? `${a} and ${b} touch, at ${at}` : `${feetText(x.ft)} between ${a} and ${b}, at ${at}`;
   if (wide) said += `; up to ${feetText(wide.ft)} where they face each other, at ${placeText(middle(wide.from, wide.to))}`;
-  if (x.standsOut !== null) said += `; ${partText(names, x.standsOut)} stands out by up to ${feetText(x.outFt)}`;
+  if (x.standsOut !== null) said += `; ${partText(names, x.standsOut)} stands out by up to ${feetText(x.outFt)}${x.otherOutFt > 0 ? `, and ${partText(names, x.standsOut === x.a ? x.b : x.a)} by up to ${feetText(x.otherOutFt)}` : ''}`;
   return said;
 }
 
@@ -147,8 +148,8 @@ export function apartText(found: readonly Apart[], a: number, b: number, names: 
   const [first, second] = [partText(names, a), partText(names, b)];
   return found
     .map((x) => {
-      const how = x.ft < 0 ? `${first} and ${second} lie ${feetText(-x.ft)} deep in each other` : x.ft === 0 ? `${first} and ${second} touch` : `${feetText(x.ft)} between ${first} and ${second}`;
-      return `At ${placeText(x.at)}: ${how}${x.standsOut === null ? '' : `; ${partText(names, x.standsOut)} stands out by ${feetText(x.outFt)}`}.`;
+      const how = x.inside !== null ? `${partText(names, x.inside)} lies wholly inside ${x.inside === a ? second : first}, up to ${feetText(-x.ft)} deep` : x.ft < 0 ? `${first} and ${second} lie ${feetText(-x.ft)} deep in each other` : x.ft === 0 ? `${first} and ${second} touch` : `${feetText(x.ft)} between ${first} and ${second}`;
+      return `At ${placeText(x.at)}: ${how}${x.standsOut === null ? '' : `; ${partText(names, x.standsOut)} stands out by ${x.outAt ? `up to ${feetText(x.outFt)}, at ${placeText(x.outAt)}` : feetText(x.outFt)}`}.`;
     })
     .join('\n');
 }

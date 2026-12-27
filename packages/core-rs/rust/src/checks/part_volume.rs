@@ -10,15 +10,21 @@
 //!
 //! **How.** A closed part's own volume is exact, from its triangles. What two share is found with lines through both, side by side in one direction: along each the
 //! stretches inside both are exact, and between the lines they change evenly, but for the corners. The direction is slanted so that hardly a face runs along it.
+//! Two that are convex, as most small parts are, are cut to what they share instead, which is exact and quicker. All answers are kept by the parts' shapes.
 
 use crate::build::hull::kernel::plane_axes;
 use crate::checks::data::CUBIC_FEET_PER_CUBIC_METER;
+use crate::checks::kept::{Kept, ALWAYS};
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
 use crate::geometry::joins::solid::Solid;
 use crate::geometry::section::Welded;
 use crate::geometry::walls::boxes_meet;
 use crate::js::jsnum::{js_max, js_min};
+use crate::rev::Rev;
+use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 use crate::vec3::{cross, dot, sub, unit_div, Bounds, Vec2, Vec3};
 
 #[derive(Clone, Debug)]
@@ -52,39 +58,48 @@ pub struct PartVolumes {
 const LEAST_SHARED_M3: f64 = 0.1;
 /// Which way the lines run (made a unit vector): along no axis and on no diagonal.
 const ALONG: Vec3 = [0.4817, 0.6129, 0.6263];
-/// Lines through a region: so many at first, more in a large one so that they are a foot apart, up to the most; and through what they found.
+/// Lines through a region: this many, and `LINES_A_FT3` for each cubic foot of the box round it, up to `LINES`, as what counts is a tenth of a cubic meter or a hundredth of
+/// the volume; more in a large one so that they are a foot apart, up to the most; and through what they found `FINER` times as many.
+const LEAST_LINES: f64 = 600.0;
+const LINES_A_FT3: f64 = 2.0;
 const LINES: f64 = 10_000.0;
 const MOST_LINES: f64 = 90_000.0;
-const FINE_LINES: f64 = 40_000.0;
+const FINER: f64 = 4.0;
+/// A part with more triangles isn't tried for being convex.
+const CONVEX_TRIS: usize = 300;
+/// A corner this far past a face's plane is on it.
+const FLAT_FT: f64 = 1e-6;
 
 /// The volumes of some solids, to 1 % or 0.1 m³, whichever is more.
 pub fn part_volumes(solids: &[Solid]) -> Result<PartVolumes, SohError> {
-    let bodies: Vec<Option<Body>> = solids.iter().map(|s| s.closed.then(|| Body::of(s))).collect();
-    let closed: Vec<&Body> = bodies.iter().flatten().collect();
+    let bodies: Vec<Option<Arc<Body>>> = solids.iter().map(|s| s.closed.then(|| Body::kept(s))).collect();
+    let parts: Vec<PartId> = solids.iter().filter(|s| s.closed).map(|s| s.part).collect();
+    let closed: Vec<&Body> = bodies.iter().flatten().map(|b| &**b).collect();
     let cubic_meters = |ft3: f64| ft3 / CUBIC_FEET_PER_CUBIC_METER;
     // Every two whose boxes meet, by their places in `closed`, and what they share. Those of one part in several others are what can be in three at once.
     let mut pairs: Vec<(usize, usize, f64)> = vec![];
     for (j, b) in closed.iter().enumerate() {
         for (i, a) in closed[..j].iter().enumerate().filter(|(_, a)| boxes_meet(a.box_, b.box_, None)) {
-            let both = Bounds { min: [0, 1, 2].map(|k| js_max(a.box_.min[k], b.box_.min[k])), max: [0, 1, 2].map(|k| js_min(a.box_.max[k], b.box_.max[k])) };
-            let ft3 = through(&[a, b], seen(&both), |_, held| if held == 2 { 1.0 } else { 0.0 });
+            let ft3 = shared_by(a, b);
             if ft3 > 0.0 {
                 pairs.push((i, j, ft3));
             }
         }
     }
-    let shares = |k: usize| pairs.iter().filter(|p| p.0 == k || p.1 == k).count() > 1;
-    let several: Vec<&Body> = (0..closed.len()).filter(|k| shares(*k)).map(|k| closed[k]).collect();
+    let several: Vec<&Body> = thrice_met(&closed, &pairs).into_iter().map(|k| closed[k]).collect();
     // A place in m parts is in m (m - 1) / 2 pairs and counted m - 1 times too often: this is the difference.
     let over = |held: usize| if held > 2 { ((held - 1) * (held - 2) / 2) as f64 } else { 0.0 };
-    let all = several.iter().fold([[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]], |r, b| round_both(&r, &seen(&b.box_)));
-    let thrice = if several.len() > 2 { through(&several, all, |_, held| over(held)) } else { 0.0 };
+    let thrice = || {
+        let all = several.iter().fold([[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]], |r, b| round_both(&r, &seen(&b.box_)));
+        through(&several, all, LINES, |_, held| over(held))
+    };
+    let thrice = if several.len() > 2 { SHARED.get_or(together(several.iter().map(|b| b.shape)), ALWAYS, || Ok(thrice()))? } else { 0.0 };
 
     let twice_ft3 = js_max(pairs.iter().map(|p| p.2).sum::<f64>() - thrice, 0.0);
     let own_ft3: f64 = closed.iter().map(|b| b.ft3).sum();
     let mut shared: Vec<SharedVolume> = pairs
         .iter()
-        .map(|(i, j, ft3)| SharedVolume { a: closed[*i].part, b: closed[*j].part, m3: cubic_meters(*ft3) })
+        .map(|(i, j, ft3)| SharedVolume { a: parts[*i], b: parts[*j], m3: cubic_meters(*ft3) })
         .filter(|s| s.m3 > LEAST_SHARED_M3)
         .collect();
     shared.sort_by(|x, y| y.m3.total_cmp(&x.m3));
@@ -116,17 +131,171 @@ fn seen(b: &Bounds) -> Rect {
     corners.map(|p| [dot(&p, &u), dot(&p, &v)]).fold([[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]], |r, p| round_both(&r, &[p, p]))
 }
 
-/// A closed part.
+/// What some shapes share, by the last made of them and a number for all.
+static SHARED: Kept<f64, (Rev, u64)> = Kept::new(20_000);
+
+fn together(shapes: impl Iterator<Item = Rev>) -> (Rev, u64) {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut last = Rev(0);
+    for s in shapes {
+        s.0.hash(&mut h);
+        last = last.max(s);
+    }
+    (last, h.finish())
+}
+
+/// The cubic feet two bodies share, whose boxes meet.
+fn shared_by(a: &Body, b: &Body) -> f64 {
+    let both = Bounds { min: [0, 1, 2].map(|k| js_max(a.box_.min[k], b.box_.min[k])), max: [0, 1, 2].map(|k| js_min(a.box_.max[k], b.box_.max[k])) };
+    let size = (0..3).map(|k| both.max[k] - both.min[k]).product::<f64>();
+    if !(size > 0.0) {
+        return 0.0;
+    }
+    let find = || match (&a.planes, &b.planes) {
+        (Some(p), Some(q)) => convex_shared(a, p, b, q),
+        _ => through(&[a, b], seen(&both), lines_for(size), |_, held| if held == 2 { 1.0 } else { 0.0 }),
+    };
+    SHARED.get_or(together([a.shape, b.shape].into_iter()), ALWAYS, || Ok(find())).unwrap_or(0.0)
+}
+
+fn lines_for(ft3: f64) -> f64 {
+    js_min(LEAST_LINES + LINES_A_FT3 * ft3, LINES)
+}
+
+/// Of two convex bodies: the surface of what they share is what of each one's lies behind the other's planes, and its volume is summed from there. Of faces of the
+/// two in one plane that look the same way the second's are left out.
+fn convex_shared(a: &Body, of_a: &[Plane], b: &Body, of_b: &[Plane]) -> f64 {
+    let o = [0, 1, 2].map(|k| (js_max(a.box_.min[k], b.box_.min[k]) + js_min(a.box_.max[k], b.box_.max[k])) / 2.0);
+    let axes = axes();
+    let o = axes.map(|x| dot(&o, &x));
+    let mut six = 0.0;
+    for (body, own, other, first) in [(a, of_a, of_b, true), (b, of_b, of_a, false)] {
+        for (t, k) in body.tris.iter().zip(&body.on) {
+            let Some(n) = own.get(*k) else { continue };
+            let mut poly = vec![t[0], t[1], t[2]];
+            for m in other {
+                let level = poly.iter().all(|p| (dot(p, &m.n) - m.d).abs() <= FLAT_FT);
+                if level {
+                    if !first || dot(&m.n, &n.n) < 0.0 {
+                        poly.clear();
+                    }
+                } else {
+                    poly = behind(poly, m);
+                }
+                if poly.len() < 3 {
+                    break;
+                }
+            }
+            for k in 1..poly.len().max(1) - 1 {
+                let [p, q, r] = [poly[0], poly[k], poly[k + 1]].map(|p| sub(&p, &o));
+                six -= dot(&p, &cross(&q, &r)) * body.turn;
+            }
+        }
+    }
+    js_max(six / 6.0, 0.0)
+}
+
+/// What of a flat outline lies behind a plane.
+fn behind(poly: Vec<Vec3>, m: &Plane) -> Vec<Vec3> {
+    let off = |p: &Vec3| dot(p, &m.n) - m.d;
+    let mut out = Vec::with_capacity(poly.len() + 1);
+    for (i, p) in poly.iter().enumerate() {
+        let q = &poly[(i + 1) % poly.len()];
+        let (x, y) = (off(p), off(q));
+        if x <= 0.0 {
+            out.push(*p);
+        }
+        if (x <= 0.0) != (y <= 0.0) {
+            out.push(crate::vec3::lerp(p, q, x / (x - y)));
+        }
+    }
+    out
+}
+
+/// The bodies that may be in one place with two others: those of any three whose boxes have a place in common.
+fn thrice_met(closed: &[&Body], pairs: &[(usize, usize, f64)]) -> Vec<usize> {
+    let mut met: Vec<HashSet<usize>> = vec![HashSet::new(); closed.len()];
+    for (i, j, _) in pairs {
+        met[*i].insert(*j);
+        met[*j].insert(*i);
+    }
+    let meet = |i: usize, j: usize, k: usize| {
+        let three = [i, j, k].map(|x| closed[x].box_);
+        (0..3).all(|c| three.iter().fold(f64::NEG_INFINITY, |m, b| js_max(m, b.min[c])) < three.iter().fold(f64::INFINITY, |m, b| js_min(m, b.max[c])))
+    };
+    let mut out = vec![false; closed.len()];
+    for (i, j, _) in pairs {
+        for k in met[*i].iter().copied().filter(|k| met[*j].contains(k)) {
+            if !(out[*i] && out[*j] && out[k]) && meet(*i, *j, k) {
+                [*i, *j, k].iter().for_each(|x| out[*x] = true);
+            }
+        }
+    }
+    (0..closed.len()).filter(|k| out[*k]).collect()
+}
+
+/// A face's plane as the lines see it: the way out of the body, and how far along that it is.
+struct Plane {
+    n: Vec3,
+    d: f64,
+}
+
+/// A closed part's shape.
 struct Body {
-    part: PartId,
+    shape: Rev,
     box_: Bounds,
     /// Its triangles' corners as the lines see them: across, across, along. Welded, so that two triangles on an edge have the same numbers there.
     tris: Vec<[Vec3; 3]>,
+    /// 1, or -1 for one that is inside out.
+    turn: f64,
     /// Its own volume, each place once.
     ft3: f64,
+    /// Of a convex one its planes, each once, and for each triangle which it is in; one with no area is in none.
+    planes: Option<Vec<Plane>>,
+    on: Vec<usize>,
 }
 
+static BODIES: Kept<Arc<Body>> = Kept::new(4000);
+
 impl Body {
+    fn kept(s: &Solid) -> Arc<Body> {
+        let shape = s.mesh.shape.rev;
+        BODIES.get(shape, ALWAYS).unwrap_or_else(|| {
+            let b = Arc::new(Body::of(s));
+            BODIES.put(shape, ALWAYS, b.clone());
+            b
+        })
+    }
+
+    /// Finds the planes of one that is convex.
+    fn look_convex(&mut self, corners: &[Vec3]) {
+        if self.tris.len() > CONVEX_TRIS {
+            return;
+        }
+        let mut planes: Vec<Plane> = vec![];
+        let mut on = Vec::with_capacity(self.tris.len());
+        for [a, b, c] in &self.tris {
+            // Stored clockwise as seen from outside.
+            let n = cross(&sub(c, a), &sub(b, a)).map(|x| x * self.turn);
+            let l = dot(&n, &n).sqrt();
+            if !(l > 1e-9) {
+                on.push(usize::MAX);
+                continue;
+            }
+            let n = n.map(|x| x / l);
+            let d = dot(a, &n);
+            let known = planes.iter().position(|p| [a, b, c].iter().all(|q| (dot(q, &p.n) - p.d).abs() <= FLAT_FT) && dot(&p.n, &n) > 0.0);
+            on.push(known.unwrap_or(planes.len()));
+            if known.is_none() {
+                if corners.iter().any(|p| dot(p, &n) - d > FLAT_FT) {
+                    return;
+                }
+                planes.push(Plane { n, d });
+            }
+        }
+        (self.planes, self.on) = (Some(planes), on);
+    }
+
     fn of(s: &Solid) -> Body {
         let w = Welded::of(&s.mesh);
         let ways = axes();
@@ -134,24 +303,54 @@ impl Body {
         let o = w.at.first().copied().unwrap_or([0.0; 3]);
         // Stored clockwise as seen from outside, so the sum is the volume's opposite.
         let six = w.tris.iter().map(|t| t.map(|i| sub(&w.at[i as usize], &o))).map(|[a, b, c]| -dot(&a, &cross(&b, &c))).sum::<f64>();
-        let turn = if six < 0.0 { -1 } else { 1 };
-        let mut body = Body { part: s.part, box_: s.box_, tris: w.tris.iter().map(|t| t.map(|i| at[i as usize])).collect(), ft3: six.abs() / 6.0 };
+        let turn = if six < 0.0 { -1.0 } else { 1.0 };
+        let mut body = Body { shape: s.mesh.shape.rev, box_: s.box_, tris: w.tris.iter().map(|t| t.map(|i| at[i as usize])).collect(), turn, ft3: six.abs() / 6.0, planes: None, on: vec![] };
+        body.look_convex(&at);
+        // One plane for each face, as many pieces as there are: a convex one of two pieces is two in one place, and the sum shows it.
+        if body.planes.is_some() && body.ft3 <= around(&s.box_) * (1.0 + 1e-9) && in_one_piece(&w.tris, w.at.len()) {
+            return body;
+        }
+        body.planes = None;
         // A part of several pieces that lie in each other has that place twice in the sum.
-        let again = through(&[&body], seen(&s.box_), |w, held| f64::from(w[0] * turn) - held as f64);
+        let again = through(&[&body], seen(&s.box_), lines_for(around(&s.box_)), |w, held| f64::from(w[0]) * turn - held as f64);
         body.ft3 = js_max(body.ft3 - again, 0.0);
         body
     }
 }
 
+fn around(b: &Bounds) -> f64 {
+    (0..3).map(|k| b.max[k] - b.min[k]).product()
+}
+
+/// Whether all triangles hang together by their corners.
+fn in_one_piece(tris: &[[u32; 3]], corners: usize) -> bool {
+    let mut up: Vec<u32> = (0..corners as u32).collect();
+    fn top(up: &mut [u32], mut i: u32) -> u32 {
+        while up[i as usize] != i {
+            up[i as usize] = up[up[i as usize] as usize];
+            i = up[i as usize];
+        }
+        i
+    }
+    for t in tris {
+        for k in 0..2 {
+            let (a, b) = (top(&mut up, t[k]), top(&mut up, t[k + 1]));
+            up[a as usize] = b;
+        }
+    }
+    let first = tris.first().map_or(0, |t| top(&mut up, t[0]));
+    tris.iter().all(|t| top(&mut up, t[0]) == first)
+}
+
 /// `value` of the places in some bodies, summed over the space the lines of a region go through, in cubic feet. `value` is given how often each body is round a
 /// place, and how many are at all.
-fn through(bodies: &[&Body], over: Rect, value: impl Fn(&[i32], usize) -> f64) -> f64 {
+fn through(bodies: &[&Body], over: Rect, least: f64, value: impl Fn(&[i32], usize) -> f64) -> f64 {
     let size = |r: &Rect| (r[1][0] - r[0][0]) * (r[1][1] - r[0][1]);
-    let lines = js_min(js_max(size(&over), LINES), MOST_LINES);
+    let lines = js_min(js_max(js_min(size(&over), MOST_LINES * least / LINES), least), MOST_LINES);
     let (first, found) = lines_through(bodies, &over, lines, &value);
     match found {
         // Once more, closer together, where there is something.
-        Some(r) => lines_through(bodies, &r, FINE_LINES, &value).0,
+        Some(r) => lines_through(bodies, &r, FINER * least, &value).0,
         None => first,
     }
 }
@@ -313,6 +512,27 @@ mod tests {
         let v = of(&[solid_of(1, two)]);
         near(v.parts[0].m3.unwrap(), 1500.0);
         assert!(v.shared.is_empty());
+    }
+
+    #[test]
+    fn many_small_boxes_in_a_row_are_quick_and_right() {
+        let row: Vec<Solid> = (0..500).map(|i| solid(i + 1, [f64::from(i) * 6.0, 0.0, 0.0], [f64::from(i) * 6.0 + 10.0, 10.0, 10.0])).collect();
+        let t = std::time::Instant::now();
+        let v = of(&row);
+        assert!(t.elapsed().as_secs_f64() < 1.0, "{:?}", t.elapsed());
+        assert_eq!(v.shared.len(), 499);
+        v.shared.iter().for_each(|s| assert!((s.m3 - 400.0 * M3).abs() < 1e-6, "{}", s.m3));
+        near(v.together_m3, (499.0 * 6.0 + 10.0) * 100.0);
+        adds_up(&v);
+    }
+
+    #[test]
+    fn convex_parts_share_the_same_by_planes_and_by_lines() {
+        let (a, b) = (solid(1, [0.0; 3], [10.0; 3]), solid(2, [4.0, 0.0, -3.0], [13.0, 10.0, 6.0]));
+        let (x, y) = (Body::of(&a), Body::of(&b));
+        assert!(x.planes.as_ref().is_some_and(|p| p.len() == 6) && y.planes.is_some());
+        let by_lines = through(&[&x, &y], seen(&a.box_), LINES, |_, held| if held == 2 { 1.0 } else { 0.0 });
+        assert!((shared_by(&x, &y) - 360.0).abs() < 1e-6 && (by_lines - 360.0).abs() < 3.6, "{} {by_lines}", shared_by(&x, &y));
     }
 
     #[test]

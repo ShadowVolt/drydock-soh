@@ -1305,14 +1305,20 @@ export interface JoinsTold {
   readonly resolved: number;
   readonly known: number;
   /** Pairs of parts not looked at, as it would have taken too long. */ readonly left: number;
+  /** Parts whose joins aren't looked at at all: Hull parts that aren't closed (after an edit, those it opened); of two asked for, each that is no closed Hull part or isn't drawn. */
+  readonly skipped: readonly number[];
 }
 export interface JoinPlace {
   readonly at: Vec3;
   /** The feet a close picture shows from bottom to top. */
   readonly showFt: number;
-  /** The way from the place out to an eye, for a picture from each side. */
-  readonly from: readonly [Vec3, Vec3];
+  /** The way from the place out to an eye, for a picture from each side it can be seen from: one or two. */
+  readonly from: readonly Vec3[];
   readonly box: Box;
+  /** How far the two are apart there, 0 where they meet. */
+  readonly gapFt: number;
+  /** Lines over their faces that lie in one plane. */
+  readonly marks: readonly (readonly Vec3[])[];
 }
 /** A plane by a point on it and the way it faces: the section is seen from the side `normal` points to. */
 export interface PlaneAsk { readonly at: Vec3; readonly normal: Vec3 }
@@ -1331,16 +1337,20 @@ export interface Relation {
   readonly areaFt2: number;
   readonly standsOut: number | null;
   readonly outFt: number;
+  /** How far the other one stands out too, elsewhere or another way; 0 for none. */
+  readonly otherOutFt: number;
 }
 export interface ShipSection {
   readonly plane: { readonly at: Vec3; readonly u: Vec3; readonly v: Vec3; readonly normal: Vec3 };
   readonly parts: readonly SectionPart[];
   readonly relations: readonly Relation[];
+  /** Pairs of parts near each other not looked at, as there are too many. */
+  readonly left: number;
 }
 /** A reference picture with its place in the ship: a ReferencePlane's, and its file's bytes. */
 export interface LaidPicture { readonly png: Uint8Array; readonly origin: Vec3; readonly u: Vec3; readonly v: Vec3; readonly widthFt: number; readonly name: string }
-/** Two parts at a point: `ft` below 0 is how deep they lie in each other. */
-export interface Apart { readonly at: Vec3; readonly onA: Vec3; readonly onB: Vec3; readonly ft: number; readonly standsOut: number | null; readonly outFt: number }
+/** Two parts at a point: `ft` below 0 is how deep they lie in each other. Without a point asked for, `outAt` is where the one stands out the most, and `inside` the one wholly inside the other. */
+export interface Apart { readonly at: Vec3; readonly onA: Vec3; readonly onB: Vec3; readonly ft: number; readonly standsOut: number | null; readonly outFt: number; readonly outAt: Vec3 | null; readonly inside: number | null }
 export interface PartVolumes {
   /** Null for a part that isn't closed. */
   readonly parts: readonly { readonly part: number; readonly m3: number | null }[];
@@ -1483,7 +1493,7 @@ export interface Ops {
   'tools.triangles': { ask: { readonly on: On }; answer: number };
   'tools.weight': { ask: { readonly on: On }; answer: number };
   /** The faults where parts meet. With `before`, those the change from it made. */
-  'shapes.joins': { ask: { readonly on: On; readonly before: On | null }; answer: JoinsTold };
+  'shapes.joins': { ask: { readonly on: On; readonly before: On | null; readonly only: readonly [number, number] | null }; answer: JoinsTold };
   'shapes.joinPlace': { ask: { readonly on: On; readonly a: number; readonly b: number; readonly near: Vec3 | null }; answer: JoinPlace };
   /** `parts` null: every Hull and Mesh part. */
   'shapes.section': { ask: { readonly on: On; readonly plane: PlaneAsk; readonly parts: readonly number[] | null }; answer: ShipSection };

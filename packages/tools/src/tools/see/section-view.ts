@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // render_view's `section`: the ship sliced at a plane, as a picture and in words. The core slices and draws (questions.sectionPicture); section-words.ts says it.
-import type { PlaneAsk } from '@drydock-soh/core-rs';
+import type { LaidPicture, PlaneAsk } from '@drydock-soh/core-rs';
 import { designExtents, type Vec3 } from '@drydock-soh/core/api';
 import { questions } from '../../questions';
 import type { Session } from '../../session';
@@ -50,16 +50,26 @@ export function sectionArgs(given: Record<string, unknown>): SectionArgs {
     const on = (n: number): Vec3 => [axes[0] === 'x' ? n : 0, axes[0] === 'y' ? n : 0, axes[0] === 'z' ? n : 0];
     plane = { at: on(at as number), normal: on(1) };
   } else if (axes.length === 0 && g.point !== undefined && g.normal !== undefined) plane = { at: three('point'), normal: three('normal') };
-  else plane = no('is at one of x, y and z, in feet, or at a point with a normal');
+  else plane = no('needs one of x, y and z, in feet, or a point with a normal');
   if (g.parts !== undefined && !(Array.isArray(g.parts) && g.parts.length > 0 && g.parts.every((x) => Number.isInteger(x)))) no('parts must be a list of part ids');
   if (g.numbers !== undefined && typeof g.numbers !== 'boolean') no('numbers must be true or false');
   if (g.reference !== undefined && typeof g.reference !== 'string') no("reference must be a reference picture's id, like ref-1");
   return { plane, parts: (g.parts as number[] | undefined) ?? null, numbers: g.numbers === true, reference: (g.reference as string | undefined) ?? null };
 }
 
+/** Refuses a reference that shows the ship from another side than the section, saying which section it goes with. */
+function checkSide({ u, v, name }: LaidPicture, normal: Vec3): void {
+  const across = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+  const long = Math.hypot(...across) * Math.hypot(...normal);
+  if (Math.abs(across[0]! * normal[0] + across[1]! * normal[1] + across[2]! * normal[2]) > 0.999 * long) return;
+  const k = across.findIndex((x) => Math.abs(x) > 0.999 * Math.hypot(...across));
+  no(`can't have ${name} drawn in: that picture shows the ship from another side; it goes with a section at ${k < 0 ? `a point with normal [${across.map((x) => Math.round(x * 1000) / 1000).join(', ')}]` : `one ${'xyz'[k]!}`}`);
+}
+
 /** The section as render_view answers it: one picture `size` pixels a side, and sectionText. The reference is read with reference-lay.ts `laidPicture`. */
 export async function sectionView(s: Session, args: SectionArgs, size: number): Promise<ToolResult> {
   const reference = args.reference === null ? null : await laidPictureOf(s, 'render_view', args.reference);
+  if (reference) checkSide(reference, args.plane.normal);
   const { design, companion } = s.requireDoc('render_view');
   const r = questions.sectionPicture({ design, companion }, args.plane, args.parts, reference, size);
   // A section that cuts nothing says where the ship is: the fifth argument, which section-words.ts takes.

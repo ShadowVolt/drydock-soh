@@ -34,7 +34,7 @@ const fault = (o: Partial<JoinsTold['added'][number]['fault']> = {}, also: Joins
   fault: { kind: 'tongue', part: 12, of: 4, at: [40, 12, -6], sizeFt: [6.2, 0.4, 0.3], box: { min: [37, 12, -6], max: [43, 12, -6] }, count: 1, ...o },
   also,
 });
-const told = (o: Partial<JoinsTold> = {}): JoinsTold => ({ added: [], resolved: 0, known: 0, left: 0, ...o });
+const told = (o: Partial<JoinsTold> = {}): JoinsTold => ({ added: [], resolved: 0, known: 0, left: 0, skipped: [], ...o });
 const pair = (): Pair => ({ design: api.newDesign('spacecraft', 'Any'), companion: { ...api.EMPTY_COMPANION, names: { 12: 'Nacelle' } } as Pair['companion'] });
 const says = (...answers: JoinsTold[]) => {
   const spy = vi.spyOn(questions, 'joins');
@@ -70,7 +70,8 @@ describe('the joins beside the check', () => {
       const s = on(SLAB, bar(3));
       expect(joinsOf((await go(s, ids(s)[1]!)).text)[0], road).toBe('Joins: 1 new fault.');
       expect(joinsOf((await call(s, 'undo')).text), road).toEqual(['Joins: 1 resolved, none left.']);
-      expect(joinsOf((await call(s, 'redo')).text)[0], road).toBe('Joins: 1 new fault.');
+      // It was there once, so it isn't new.
+      expect(joinsOf((await call(s, 'redo')).text)[0], road).toMatch(/^Joins: 1 fault(?!.*new)/);
     }
   });
 
@@ -122,7 +123,8 @@ describe('the words for the joins', () => {
     expect(edit).toContain('and 18 more; check lists them.');
     const ship = shipJoinLines(pair());
     expect(ship.filter((l) => l.startsWith('- '))).toHaveLength(20);
-    expect(ship).toContain('and 3 more.');
+    // The parts of the others are named, for see_join.
+    expect(ship.find((l) => l.startsWith('and 3 more'))).toContain('12 and 4');
   });
 
   it('says in one line what a repair did, and nothing where no fault was touched', () => {
@@ -143,12 +145,20 @@ describe('the words for the joins', () => {
     let now = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => (now += 500));
     says(told({ left: 9, resolved: 1 }));
-    expect(joinLines(pair(), pair())).toMatch(/^\nJoins: 1 resolved\.\n9 pairs of parts weren't looked at/);
+    expect(joinLines(pair(), pair())).toMatch(/^\nJoins so far: 1 resolved\.\n9 pairs of parts weren't looked at/);
     says(told({ left: 9 }));
     expect(joinLines(pair(), pair())).toBe("\nJoins: 9 pairs of parts weren't looked at, as it would take too long; check goes on from there.");
     says(told({ added: [fault()], left: 1 }));
     expect(joinLines(pair(), pair()).split('\n').at(-1)).toBe("1 pair of parts wasn't looked at, as it would take too long; check goes on from there.");
     expect(shipJoinLines(pair()).at(-1)).toBe("1 pair of parts wasn't looked at, as it would take too long; call check again to go on.");
+  });
+
+  it('names the parts it could not look at', () => {
+    says(told({ skipped: [12, 9] }));
+    for (const text of [joinLines(pair(), pair()), shipJoinLines(pair()).join('\n')]) {
+      expect(text).toContain('part 12 (Nacelle) and part 9');
+      expect(text).toContain('closed');
+    }
   });
 
   it('asks nothing when the design is the same', () => {

@@ -846,16 +846,16 @@ export class Session {
    * reports the change and the delta, headed by `what`. The parts it added or changed are the change's own ids (a
    * design-level change from the core carries them too). The check is checkNow, asked in this call's first turn. When
    * it fails the change stands, the text says the check didn't finish and why, there is no delta, and the baseline is
-   * left as it was. `before`: the ship before the change, for what it did to the joins (join-words.ts) and for before_after; left out, neither is told.
+   * left as it was. `before`: the ship before the change, for what it did to the joins (join-words.ts) and for before_after; left out, neither is told. `back`: an undo or a redo.
    */
-  async recheck(what: string, change: ChangeEvent, before: Pair | null = null): Promise<ToolResult> {
+  async recheck(what: string, change: ChangeEvent, before: Pair | null = null, back = false): Promise<ToolResult> {
     const doc = this.requireDoc('check');
     // Asked before anything is awaited: both ships are at hand now.
     let joins = '';
     if (before !== null && before.design !== doc.design) {
       const ids = idsOf(change);
       this.lastChange = { before, what, changed: [...ids.added, ...ids.changed] };
-      joins = joinLines(before, this.pairNow(doc));
+      joins = joinLines(before, this.pairNow(doc), back);
     }
     const base = this.applyBase;
     this.applyBase = null;
