@@ -412,14 +412,16 @@ fn a_seam_from_before_is_nobodys_hand() {
     // Going back to the sections still makes it again, and says nothing of a hand.
     let again = done(&old, id, r#"{"op":"redraw","args":[ID]}"#);
     assert!(by_hand(&again).is_none() && !Arc::ptr_eq(again.state.design(), old.design()));
-    // What a hand did to such a form is still told: a corner moved, a line cut.
+    // Whether a hand did something to such a form nobody can tell, and the note says that; to one with a print it is told: a corner moved, a line cut.
     let moved = r#"{"op":"moveElements","args":[ID,{"points":[[-8,0,-5]]},[1,0,0,-0.5,0,1,0,0,0,0,1,0,0,0,0,1]]}"#;
     let line = r#"{"op":"knifeCut","args":[ID,{"lines":[{"points":[[-8,0,1],[4,0,1]],"along":[0,1,0]}]}]}"#;
     for (edit, says) in [(moved, "1 corner moved by 0.5 ft"), (line, "a line cut into it near (")] {
-        let by = before(&done(&cut, id, edit).state);
-        assert_eq!(state(&by, id), Some(FormState::ByHand), "{edit}");
-        let next = set(&by, id, 1, |p| p[2] *= 1.02);
-        assert!(by_hand(&next).is_some_and(|n| n.contains(says)), "{edit}: {:?}", next.told.notes);
+        let by = done(&cut, id, edit).state;
+        for (by, says, not) in [(by.clone(), says, "earlier version"), (before(&by), "was last cut by an earlier version of Drydock", says)] {
+            assert_eq!(state(&by, id), Some(FormState::ByHand), "{edit}");
+            let next = set(&by, id, 1, |p| p[2] *= 1.02);
+            assert!(by_hand(&next).is_some_and(|n| n.contains(says) && !n.contains(not)), "{edit}: {:?}", next.told.notes);
+        }
     }
     assert!(points(&cut) > points(&done(&ship(&twisted()).0, id, WALL).state));
 }
@@ -683,10 +685,15 @@ fn a_moved_corner_still_is() {
         let note = by_hand(&next).expect("nothing is said of the corner");
         assert!(note.contains(&format!("1 corner moved by 1.4 ft, near (8.0, 20.0, {z})")), "{note}");
         assert_eq!(state(&next.state, id), Some(FormState::Drawn));
-        // A cut after it, or in one edit with it, doesn't make it Drydock's own.
-        for edits in [format!("{moved},{TRAY}"), format!(r#"{{"op":"withLinked","args":[[],[{moved},{TRAY}]]}}"#)] {
-            let cut = done(&s, id, &edits).state;
-            assert_eq!((form_of(&cut, id).steps.len(), state(&cut, id)), (2, Some(FormState::ByHand)), "{edits}");
+        // A cut after it, or in one edit with it, doesn't make it Drydock's own, nor one of an earlier version: what was done to it is known.
+        let bare = done(&ship(&body()).0, id, &moved).state;
+        let unprinted = Drawing::Form(FormDrawing { print: FormPrint::None, ..form_of(&bare, id) });
+        let unprinted = State::new(bare.design().clone(), with_drawing(bare.companion(), id, Some(unprinted)).unwrap());
+        for (s, edits, steps) in [(&s, format!("{moved},{TRAY}"), 2), (&s, format!(r#"{{"op":"withLinked","args":[[],[{moved},{TRAY}]]}}"#), 2), (&unprinted, TRAY.to_owned(), 1)] {
+            let cut = done(s, id, &edits).state;
+            assert_eq!((form_of(&cut, id).steps.len(), state(&cut, id)), (steps, Some(FormState::ByHand)), "{edits}");
+            let next = set(&cut, id, 0, |p| p[0] = 9.0);
+            assert!(by_hand(&next).is_some_and(|n| n.contains("1 corner moved by 1.4 ft")), "{edits}: {:?}", next.told.notes);
         }
     }
 }

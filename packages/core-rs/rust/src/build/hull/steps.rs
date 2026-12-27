@@ -252,7 +252,7 @@ pub fn remember(c: Arc<Companion>, before: &State, d: &Arc<Design>, given: &Arc<
                 Drawing::Body(b)
             }
             Drawing::Form(f) => {
-                let print = if only_steps(given) { print_after(before, d, &c, &of, x.form)? } else { FormPrint::None };
+                let print = if only_steps(given) { print_after(before, d, &c, &of, x.form)? } else { f.print };
                 let mut f = FormDrawing { print, ..f.clone() };
                 f.steps.push(FormStep { op: op.to_owned(), args, extra: None });
                 Drawing::Form(f)
@@ -268,16 +268,18 @@ fn only_steps(e: &Value) -> bool {
     if matches!(op, MIRRORED | LINKED) { list(args.get(1)).iter().all(only_steps) } else { is_step(op, args) }
 }
 
-/// The print of form `part`, drawn as `of`, after a step that took `before` to `d`. None where it was shaped by hand before that, as nobody would be told then that this is
-/// lost with the next change, and where only making a form without a print again could tell: that takes seconds on a large hull, and its next change gives it one.
+/// The print of form `part`, drawn as `of`, after a step that took `before` to `d`. Where it was shaped by hand before that it keeps the one it had, or gets that of its bare
+/// sections: the faces have neither, so that somebody is told that this is lost with the next change. None where only making a form without a print again could tell: that
+/// takes seconds on a large hull, and its next change gives it one.
 fn print_after(before: &State, d: &Arc<Design>, c: &Arc<Companion>, of: &DrawingOf, part: PartId) -> Result<FormPrint, SohError> {
     let Some(f) = of.form().filter(|f| f.print != FormPrint::None || f.steps.is_empty()) else { return Ok(FormPrint::None) };
     if form_state(before.design(), before.companion(), part)? != Some(FormState::Drawn) {
-        return Ok(FormPrint::None);
+        let bare = if f.print == FormPrint::None { form_mesh(&f).ok() } else { None };
+        return Ok(bare.map_or(f.print, |b| form_print(&f, &b.faces)));
     }
     // One that can't be closed keeps what it had, which is no reason to refuse the step.
     let whole = whole_of(&State::new(d.clone(), c.clone()), part).ok().flatten();
-    Ok(whole.map_or(FormPrint::None, |m| form_print(&f, &m)))
+    Ok(whole.map_or(f.print, |m| form_print(&f, &m)))
 }
 
 /// The net of the part that a cut was made with, as it is in the ship. None for a cutter without one, for one that was cut itself, which is kept as faces, and for a
@@ -394,19 +396,6 @@ pub(crate) fn cutter_in_ship(step: &FormStep, frame: &Mat4) -> Result<Option<Arc
         return Ok(None);
     }
     cutter_faces(&solid_moved(&args[1], frame), &mut Budget::default())
-}
-
-/// The surfaces that a form was cut with, in the ship: one for each cut, and its mirror image where it was done on both sides.
-pub(super) fn cutters_of(f: &FormDrawing) -> Result<Vec<Arc<Mesh>>, SohError> {
-    let mut out = vec![];
-    for s in &f.steps {
-        let Some(solid) = cutter_in_ship(s, &f.frame)? else { continue };
-        if let Some(p) = list(s.args.first()).first().filter(|_| s.op == MIRRORED) {
-            out.push(transform_faces(&solid, &reflection(&plane_moved(&Plane::from_value(p, MIRRORED)?, &f.frame)?))?);
-        }
-        out.push(solid);
-    }
-    Ok(out)
 }
 
 /// The solid that a step united with the form or body, in the ship. None for any other step.

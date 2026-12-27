@@ -10,8 +10,9 @@
 //! - **Shaped by hand** is no mark. A form whose faces still have the print that Drydock's own last step gave them (`FormPrint`) was shaped by nobody, and nothing is
 //!   made to find that out. For any other, one from a ship saved before there were prints too, the form is made again and the two surfaces compared, within 0.005 ft,
 //!   whatever triangles they are parted into. Drydock's holes and the steps don't count. What is lost by the next change is told with it (`Lost`).
-//! - **Cut by an older Drydock:** seams were left with a point on each diagonal of a bent side once, and aren't any more (boolean.rs). A form without a print that differs
-//!   by such points alone is as it was drawn, but Go Back to the Sections still makes it again (`Standing::older`).
+//! - **Cut by an older Drydock:** seams were left with a point on each diagonal of a bent side once, and aren't any more (boolean.rs). A form without a print that has the
+//!   surface its steps make with such seams is as it was drawn, but Go Back to the Sections still makes it again (`Standing::older`). What else is off may be somebody's
+//!   hand or that version's own doing: the note doesn't claim to know (`is_told`).
 //! - **On both sides of the ship** is a linked mirrored copy, with what stands on the form (both_sides.rs).
 //! - **Live symmetry** isn't done by withSymmetry here, which would part every side that crosses the plane and leave the form as if shaped by hand: a form that
 //!   is kept symmetric is drawn as a half (`kept_alike`).
@@ -23,12 +24,12 @@ use super::form_edge::{corners_for_edge, rounding_notes, PlacesOn};
 use super::form_ways::{in_old_looks, Looks, Ways};
 use super::frames::{on_frame, point_text, Frame};
 use super::elements::topology;
-use super::faces::{face_numbers, is_inner};
-use super::kernel::{check_closed_solid, signed_volume, Tri, TriGrid, NO_GROUP};
+use super::faces::is_inner;
+use super::kernel::{signed_volume, Tri, TriGrid, NO_GROUP};
 use super::welded_view::welded_view;
 use super::loft::{laid, section_loft, Laid, LoftCaps, LoftForm, SectionLoftSpec};
 use super::rings::{build, build_like, clear_build, form_mesh, Built, FaceOf, Skin};
-use super::steps::{cutters_of, not_made, play_again, with_cutter, Played};
+use super::steps::{not_made, play_again, play_as_before, with_cutter, Played};
 use super::symmetry::{checked, is_mirrored, plane_text, SymmetrySpec};
 use crate::build::body::lies::one_surface;
 use crate::build::body::make::{body_state, carries, form_print, has_form_print, off_faces, redrawn};
@@ -361,6 +362,7 @@ fn remade<'a>(before: &'a State, part: PartId, x: Change) -> Result<Made<'a>, So
     let ways = Ways::new((&x.old, &old_skin), (&x.to, &new_skin));
     let back = Ways::new((&x.to, &new_skin), (&x.old, &old_skin));
 
+            _ if !is_told(&x.old) => format!("Part {part} was last cut by an earlier version of Drydock, so nobody can tell whether it was shaped by hand since. If it was, that is gone: it is as its sections and its cuts have it."),
     // Beside the part its steps, where they are now, and the print of its faces before the holes of doors and windows are cut again.
     let tool = |s: &State| -> Result<(Made<'static>, (Vec<FormStep>, FormPrint)), SohError> {
         let d = s.design();
@@ -979,52 +981,49 @@ fn by_marks(f: &FormDrawing) -> Arc<[bool]> {
 /// `f`: the drawing of form `part`, as the part has it. None for a part without faces.
 fn standing(d: &Arc<Design>, c: &Arc<Companion>, part: PartId, f: &FormDrawing) -> Option<Standing> {
     let m = d.parts.held(part).and_then(|p| part_faces(p))?;
+/// Whether it can be told of a form that somebody shaped it by hand. Not of one that an earlier version cut: that may have made its cuts a little otherwise.
+fn is_told(f: &FormDrawing) -> bool {
+    f.steps.is_empty() || f.print != FormPrint::None
+}
+
     let look = || -> Result<Standing, SohError> {
         let s = State::new(d.clone(), c.clone());
         let whole = whole_of(&s, part)?.unwrap_or_else(|| m.clone());
         if has_form_print(f, &whole) {
             return Ok(Standing { state: FormState::Drawn, made: by_marks(f), lost: None, older: false });
         }
-        let mut faces = build_like(f, &whole)?.mesh.faces;
-        let bare = faces.clone();
-        let mut made: Arc<[bool]> = Arc::new([]);
-        if !f.steps.is_empty() {
-            let (design, _) = replace_geometry(d, part, &faces, &ReplaceGeometryOpts::default())?;
-            let played = played(State::new(design, c.clone()), part, &whole, &[], [f, f])?;
-            let now = played.state.design().parts.held(part).and_then(|p| part_faces(p)).cloned();
-            faces = now.unwrap_or(faces);
-            made = (0..f.steps.len()).map(|k| played.refused.iter().all(|(of, _)| *of != k)).collect();
-        }
+        let bare = build_like(f, &whole)?.mesh.faces;
+        // The steps made on it now, or with the seams that an earlier version made.
+        let made_again = |as_before: bool| -> Result<(Arc<Mesh>, Arc<[bool]>), SohError> {
+            if f.steps.is_empty() {
+                return Ok((bare.clone(), Arc::new([])));
+            }
+            let s = State::new(replace_geometry(d, part, &bare, &ReplaceGeometryOpts::default())?.0, c.clone());
+            let played = if as_before { play_as_before(s, part, &whole, f)? } else { played(s, part, &whole, &[], [f, f])? };
+            let faces = played.state.design().parts.held(part).and_then(|p| part_faces(p)).cloned().unwrap_or_else(|| bare.clone());
+            Ok((faces, (0..f.steps.len()).map(|k| played.refused.iter().all(|(of, _)| *of != k)).collect()))
+        };
         // Not by their triangles: how a cut parts a face hangs on its texture, its light and its diagonals too, and a cutter is kept without those.
-        let same = one_surface(&faces, &whole);
+        let (mut faces, made) = made_again(false)?;
+        let mut same = one_surface(&faces, &whole);
+        let mut older = false;
         // One with a print was cut by this Drydock, and has nothing else to excuse.
-        let (seams, older) = if same || f.print != FormPrint::None { (vec![], false) } else { older_seams(f, &whole, &faces, &bare)? };
-        let line = if same || older { unknown_edge(&whole, &[&faces, &bare], &seams) } else { None };
-        if (same || older) && line.is_none() {
+        if !same && !is_told(f) {
+            let before = made_again(true)?.0;
+            older = one_surface(&before, &whole);
+            if older {
+                (same, faces) = (true, before);
+            }
+        }
+        let line = if same { unknown_edge(&whole, &[&faces, &bare]) } else { None };
+        if same && line.is_none() {
             return Ok(Standing { state: FormState::Drawn, made, lost: None, older });
         }
-        let lost = if let Some(at) = line { Some(Lost::Line { at }) } else { moved_by_hand(&whole, &faces, &seams) };
+        let lost = if let Some(at) = line { Some(Lost::Line { at }) } else { moved_by_hand(&whole, &faces) };
         Ok(Standing { state: FormState::ByHand, made, lost, older: false })
     };
     // One that can't be made again isn't as it was drawn.
     STATES.get_or(m, print_of(f), || Ok(look().unwrap_or_else(|_| Standing { state: FormState::ByHand, made: by_marks(f), lost: None, older: false }))).ok()
-}
-
-/// The corners of `is`, a form as an older Drydock cut it, that `drawn`, the same made now, hasn't, where they are points of its seams: on the line where a cutter met the
-/// skin (`bare`) or another cutter. With them whether the two differ by nothing else: neither by a corner anywhere else that lies off the new surface, nor by something that is
-/// made now and that `is` lacks. That would be somebody's hand.
-fn older_seams(f: &FormDrawing, is: &Arc<Mesh>, drawn: &Arc<Mesh>, bare: &Arc<Mesh>) -> Result<(Vec<Vec3>, bool), SohError> {
-    /// A cut moves its cutter by up to 0.0164 ft where it would leave a wall too thin to keep (boolean.rs `MAX_SHIFT`).
-    const ON_CUTTER_FT: f64 = 0.02;
-    let (points, off) = apart(is, drawn);
-    let mut met = vec![0; points.len()];
-    for m in cutters_of(f)?.iter().chain([bare]) {
-        off_faces(&points, m).into_iter().zip(&mut met).filter(|x| x.0 <= ON_CUTTER_FT).for_each(|x| *x.1 += 1);
-    }
-    let seams: Vec<Vec3> = points.into_iter().zip(met).filter(|x| x.1 > 1).map(|x| x.0).collect();
-    let closed = |m: &Arc<Mesh>| check_closed_solid("", m, "").is_ok();
-    let alone = !seams.is_empty() && off.iter().all(|(p, _)| seams.contains(p)) && (closed(is) || !closed(drawn)) && apart(drawn, is).1.is_empty();
-    Ok((seams, alone))
 }
 
 /// The corners of `a` that `b` doesn't have, and which of them are off its surface, each with how far.
@@ -1037,14 +1036,11 @@ fn apart(a: &Mesh, b: &Mesh) -> (Vec<Vec3>, Vec<(Vec3, f64)>) {
 }
 
 /// How many corners were moved by hand, and how far: those of `is`, a form as it is, that lie off what its sections and steps make (`drawn`), or those that this has
-/// and that `is` has left, whichever are more. A corner went from the nearest one that is missing now. None where every corner is still there, as when a face is gone. `seams`:
-/// points of an older cut's line, which nobody moved.
-fn moved_by_hand(is: &Mesh, drawn: &Mesh, seams: &[Vec3]) -> Option<Lost> {
+/// and that `is` has left, whichever are more. A corner went from the nearest one that is missing now. None where every corner is still there, as when a face is gone.
+fn moved_by_hand(is: &Mesh, drawn: &Mesh) -> Option<Lost> {
     /// Past so many pairs a corner is told by how far it is off the other surface.
     const MOST_PAIRS: usize = 4_000_000;
-    let ((mut new, mut now), (left, then)) = (apart(is, drawn), apart(drawn, is));
-    new.retain(|p| !seams.contains(p));
-    now.retain(|x| !seams.contains(&x.0));
+    let ((new, now), (left, then)) = (apart(is, drawn), apart(drawn, is));
     let corners = now.len().max(then.len());
     // Where each stands now, and how far it came.
     let went = |off: &[(Vec3, f64)], other: &[Vec3], here: bool| -> Vec<(f64, Vec3)> {
@@ -1060,12 +1056,12 @@ fn moved_by_hand(is: &Mesh, drawn: &Mesh, seams: &[Vec3]) -> Option<Lost> {
 }
 
 /// The middle of an edge that the user sees on `m` and that doesn't lie along those of one of these: a line that was cut into it by hand moves nothing, and would be gone
-/// with the next change of the sections all the same. None where every edge does. `seams`: points of an older cut's line, whose edges don't count.
+/// with the next change of the sections all the same. None where every edge does.
 ///
 /// A ship's file has no joined faces (FACES.md): where they weren't put back from the companion's text, a flat end of five corners or more is loose triangles, and
 /// the edges between those show. So between two loose triangles an edge may also lie along one inside a joined face. Beside a joined face it may not: there a line
 /// was cut.
-fn unknown_edge(m: &Arc<Mesh>, of: &[&Arc<Mesh>], seams: &[Vec3]) -> Option<Vec3> {
+fn unknown_edge(m: &Arc<Mesh>, of: &[&Arc<Mesh>]) -> Option<Vec3> {
     let (mut shown, mut inside): (Vec<Tri>, Vec<Tri>) = (vec![], vec![]);
     for v in of.iter().map(|m| welded_view(m)) {
         // Hide internal diagonals of explicit n-gon groups and stored quads/polygons, but keep edges between
@@ -1087,17 +1083,9 @@ fn unknown_edge(m: &Arc<Mesh>, of: &[&Arc<Mesh>], seams: &[Vec3]) -> Option<Vec3
     };
     let (t, v) = (topology(m), welded_view(m));
     let is_loose = |i: &u32| v.m.tris.get(*i as usize).is_some_and(|t| t.group == NO_GROUP && t.quad_of.is_none());
-    // A side that an older seam ran through was left as two faces there, and is one now: beside those an edge may lie inside a joined face as well.
-    let is_seam = |g: &u32| seams.iter().any(|p| distance(p, &v.m.pos[*g as usize]) <= SAME_FT);
-    let numbers = face_numbers(v);
-    let parted: HashSet<u32> = if seams.is_empty() { HashSet::new() } else { v.m.tris.iter().zip(&numbers).filter(|(t, _)| t.v.iter().any(is_seam)).map(|x| *x.1).collect() };
-    let is_parted = |i: &u32| numbers.get(*i as usize).is_some_and(|n| parted.contains(n));
     t.edges.iter().find_map(|e| {
         let [a, b] = e.map(|p| t.points[p as usize]);
-        if seams.iter().any(|p| [a, b].iter().any(|q| distance(p, q) <= SAME_FT)) {
-            return None;
-        }
-        let loose = v.uses.get(&(e[0].min(e[1]), e[0].max(e[1]))).is_some_and(|users| users.iter().all(is_loose) || users.iter().any(is_parted));
+        let loose = v.uses.get(&(e[0].min(e[1]), e[0].max(e[1]))).is_some_and(|users| users.iter().all(is_loose));
         let known = [0.25, 0.5, 0.75].iter().map(|k| lerp(&a, &b, *k)).all(|p| lies(&p, &shown, &grids[0]) || loose && lies(&p, &inside, &grids[1]));
         (!known).then(|| lerp(&a, &b, 0.5))
     })
