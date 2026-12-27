@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 // render_view's `section`: the ship sliced at a plane, as a picture and in words. The core slices and draws (questions.sectionPicture); section-words.ts says it.
 import type { PlaneAsk } from '@drydock-soh/core-rs';
-import type { Vec3 } from '@drydock-soh/core/api';
+import { designExtents, type Vec3 } from '@drydock-soh/core/api';
+import { questions } from '../../questions';
 import type { Session } from '../../session';
 import { ToolRefused, type JsonSchema, type ToolResult } from '../../tool';
+import { laidPictureOf } from '../reference-lay';
+import { sectionText } from './section-words';
 
 const POINT: JsonSchema = { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 };
 export const SECTION_SCHEMA: JsonSchema = {
@@ -56,6 +59,12 @@ export function sectionArgs(given: Record<string, unknown>): SectionArgs {
 
 /** The section as render_view answers it: one picture `size` pixels a side, and sectionText. The reference is read with reference-lay.ts `laidPicture`. */
 export async function sectionView(s: Session, args: SectionArgs, size: number): Promise<ToolResult> {
-  void [s, args, size];
-  throw new ToolRefused('render_view: not built yet: sections');
+  const reference = args.reference === null ? null : await laidPictureOf(s, 'render_view', args.reference);
+  const { design, companion } = s.requireDoc('render_view');
+  const r = questions.sectionPicture({ design, companion }, args.plane, args.parts, reference, size);
+  // A section that cuts nothing says where the ship is: the fifth argument, which section-words.ts takes.
+  const { hull, model } = designExtents(design);
+  const say: (...a: [...Parameters<typeof sectionText>, ship?: { min: Vec3; max: Vec3 } | null]) => string = sectionText;
+  const text = say(r.section, companion.names, r.colors, args.numbers, hull ?? model);
+  return { text, images: [{ png: r.png, description: text }] };
 }

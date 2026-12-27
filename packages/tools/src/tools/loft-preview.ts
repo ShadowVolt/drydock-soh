@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 // add_section_loft's `preview`: the profiles as a drawing with numbered points, before anything is made. The core draws them (questions.profiles); the edit itself is edits.ts'.
+import { questions } from '../questions';
 import { ToolRefused, type ToolDef, type ToolResult } from '../tool';
 
 /** The drawing, 768 pixels a side, and its lines; it changes nothing. A spec the core refuses is refused as the edit would be. */
 function profilesView(spec: unknown): ToolResult {
-  void spec;
-  throw new ToolRefused('add_section_loft: not built yet: a preview of the profiles');
+  const { png, lines } = questions.profiles(spec, 768);
+  const description = lines.join('\n');
+  return { text: `The loft's profiles; nothing was made.\n${description}`, images: [{ png, description }] };
 }
 
 /** add_section_loft with the field `preview`. */
