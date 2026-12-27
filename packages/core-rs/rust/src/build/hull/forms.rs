@@ -19,7 +19,7 @@ use super::form_ways::{in_old_looks, Looks, Ways};
 use super::frames::{axis_frames, normalize_frames, on_frame, Frame};
 use super::elements::topology;
 use super::faces::is_inner;
-use super::kernel::{signed_volume, TriGrid, NO_GROUP};
+use super::kernel::{signed_volume, Tri, TriGrid, NO_GROUP};
 use super::welded_view::welded_view;
 use super::loft::{section_loft, LoftCaps, LoftCommonMatch, LoftForm, SectionLoftSpec};
 use super::profiles::{match_counts, profile_of, ProfileSpec};
@@ -909,30 +909,36 @@ pub fn form_state(d: &Arc<Design>, c: &Arc<Companion>, part: PartId) -> Result<O
 
 /// Whether every edge that the user sees on `m` lies along those of one of these: a line that was cut into it by hand moves nothing, and would be gone with the next
 /// change of the sections all the same.
+///
+/// A ship's file has no joined faces (FACES.md): where they weren't put back from the companion's text, a flat end of five corners or more is loose triangles, and
+/// the edges between those show. So between two loose triangles an edge may also lie along one inside a joined face. Beside a joined face it may not: there a line
+/// was cut.
 fn edges_known(m: &Arc<Mesh>, of: &[&Arc<Mesh>]) -> bool {
-    let all: Vec<[Vec3; 2]> = of
-        .iter()
-        .flat_map(|m| {
-            let v = welded_view(m);
-            // Hide internal diagonals of explicit n-gon groups and stored quads/polygons, but keep edges between
-            // separate loose triangles: opportunistic quad_pairs depends on paint, which unpainted reference meshes lack.
-            let numbers: Vec<u32> = v.m.tris.iter().map(|t| if t.group != NO_GROUP { t.group } else { t.face }).collect();
-            v.uses
-                .iter()
-                .filter(|(e, users)| !is_inner(&v.m, &numbers, **e, users))
-                .map(|((a, b), _)| [v.m.pos[*a as usize], v.m.pos[*b as usize]])
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let grid = TriGrid::new(&all.iter().map(|[a, b]| [*a, *b, *b]).collect::<Vec<_>>());
-    let on = |p: &Vec3| {
+    let (mut shown, mut inside): (Vec<Tri>, Vec<Tri>) = (vec![], vec![]);
+    for v in of.iter().map(|m| welded_view(m)) {
+        // Hide internal diagonals of explicit n-gon groups and stored quads/polygons, but keep edges between
+        // separate loose triangles: opportunistic quad_pairs depends on paint, which unpainted reference meshes lack.
+        let numbers: Vec<u32> = v.m.tris.iter().map(|t| if t.group != NO_GROUP { t.group } else { t.face }).collect();
+        for (e, users) in v.uses.iter() {
+            let [a, b] = [e.0, e.1].map(|p| v.m.pos[p as usize]);
+            if !is_inner(&v.m, &numbers, *e, users) {
+                shown.push([a, b, b]);
+            } else if users.iter().any(|i| v.m.tris[*i as usize].group != NO_GROUP) {
+                inside.push([a, b, b]);
+            }
+        }
+    }
+    let grids = [&shown, &inside].map(|l| TriGrid::new(l));
+    let lies = |p: &Vec3, l: &[Tri], grid: &TriGrid| {
         let near = grid.near(&p.map(|x| x - SAME_FT), &p.map(|x| x + SAME_FT));
-        near.iter().any(|i| distance2_to_segment(p, &all[*i as usize][0], &all[*i as usize][1]) <= SAME_FT * SAME_FT)
+        near.iter().any(|i| distance2_to_segment(p, &l[*i as usize][0], &l[*i as usize][1]) <= SAME_FT * SAME_FT)
     };
-    let t = topology(m);
+    let (t, v) = (topology(m), welded_view(m));
+    let is_loose = |i: &u32| v.m.tris.get(*i as usize).is_some_and(|t| t.group == NO_GROUP && t.quad_of.is_none());
     t.edges.iter().all(|e| {
         let [a, b] = e.map(|p| t.points[p as usize]);
-        [0.25, 0.5, 0.75].iter().all(|k| on(&lerp(&a, &b, *k)))
+        let loose = v.uses.get(&(e[0].min(e[1]), e[0].max(e[1]))).is_some_and(|users| users.iter().all(is_loose));
+        [0.25, 0.5, 0.75].iter().map(|k| lerp(&a, &b, *k)).all(|p| lies(&p, &shown, &grids[0]) || loose && lies(&p, &inside, &grids[1]))
     })
 }
 
