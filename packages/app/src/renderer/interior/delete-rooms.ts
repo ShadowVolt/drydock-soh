@@ -48,7 +48,12 @@ export async function deleteRooms(d: InteriorDeps, named: readonly string[] = []
   const t = TEXT.interior.deleteRooms;
   const host = d.host();
   const { mark } = host;
-  const { here, kept, untracked } = madeBy(d.state.rooms, host.companion.rooms);
+  const picked = madeBy(d.state.rooms, host.companion.rooms);
+  // The core takes a room's platforms along when the room goes: one picked with its room has no edit of its own.
+  const records = host.companion.rooms?.rooms ?? {};
+  const all = [...picked.here, ...picked.kept];
+  const alone = (id: RoomId): boolean => records[id]?.extra?.platform === undefined || !all.some((o) => o !== id && records[o]?.inside.includes(id));
+  const [here, kept, untracked] = [picked.here.filter(alone), picked.kept.filter(alone), picked.untracked];
   const theirs = [...kept, ...untracked];
   const rooms = [...here, ...theirs];
   const edits = (parts: boolean, of: readonly RoomId[]): api.Edit[] => of.map((r) => api.removeRoom(roomRefOf(r), parts && theirs.includes(r) ? { parts: true } : undefined));

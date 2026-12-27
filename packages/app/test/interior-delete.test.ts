@@ -148,6 +148,14 @@ describe('Delete with a thing of a room picked', () => {
     expect(t.records()).toEqual({});
     expect(t.host.design.parts).toHaveLength(0);
   });
+  it('takes a room and its platform in one step where both are picked', async () => {
+    const t = await withPlatform();
+    t.state.pickRooms([t.hall, t.deck]);
+    expect(await deleteRooms(t.d)).toBe(true);
+    await t.wait();
+    expect(t.records()).toEqual({});
+    expect(t.host.undoLabel).toBe(TEXT.interior.label.delete(1));
+  });
 
   it('takes nothing of a plain wall or floor and says so, and once Esc picked the room the rooms are what goes', async () => {
     const t = await ship(box('A', 0));
