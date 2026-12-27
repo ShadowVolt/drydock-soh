@@ -242,7 +242,7 @@ describe('Loft', () => {
     await settle();
     expect([t.skin(), ...t.plain()]).toEqual([null, true]);
 
-    const old = await withBlock();
+    const old = await page([api.addForm(newShape('block', 'y', [0, 0, 0]), { flatColor: false })]);
     old.selection.click(old.host.design.parts[0]!.id);
     old.tools.view.take();
     await drag(old);

@@ -22,7 +22,8 @@ const NONE: ReadonlySet<number> = new Set();
 const PNG = encodePng(64, 64, new Uint8Array(64 * 64 * 3).fill(120));
 const design = (edits: readonly api.Edit[]): api.Design => api.applyEdits(api.newDesign('spacecraft', 'T'), [...edits]).design;
 const mesh = (min: api.Vec3, max: api.Vec3): api.Edit => api.addPartOfType('Mesh', { faces: api.box(min, max) });
-const hull = (min: api.Vec3, max: api.Vec3): api.Edit => api.addPartOfType('Hull', { faces: api.box(min, max) });
+/** A hull on the hull's own plate, slot 1: a new Hull part is plain unless it is told not to be. */
+const hull = (min: api.Vec3, max: api.Vec3): api.Edit => api.addPartOfType('Hull', { faces: api.box(min, max) }, {}, { flatColor: false });
 const sheet = (slot: number): api.Edit => api.setPaletteSlot(slot, { texLibId: 0, image: PNG, imageName: `s${slot}` });
 const ray = (from: api.Vec3, dir: api.Vec3): THREE.Ray => new THREE.Ray(new THREE.Vector3(...from), new THREE.Vector3(...dir).normalize());
 const shownIn = (d: api.Design, c: api.Companion, texture: string): api.UvSelection[] => api.facesWhere(d, c, { texture });
@@ -35,7 +36,7 @@ const lit = (part: number, faces: number, on: readonly number[], edges = 1) => {
   return { faces: new Map([[part, marks]]), lines: new Float32Array(6 * edges).map((_, i) => i), parts: new Int32Array(edges).fill(part) };
 };
 
-/** Part 1, a hull box, round part 2, a wall on slot 2. The core puts a new Hull part on slot 1, the hull's own plate. */
+/** Part 1, a hull box, round part 2, a wall on slot 2. The hull is on slot 1. */
 function wallInHull(): { d: api.Design; c: api.Companion } {
   return { d: design([sheet(2), hull([-5, -5, -5], [5, 5, 5]), mesh([-1, -1, -1], [1, 1, 1]), api.setFaceAttributes(2, 'all', { texIndex: 2 })]), c: listed([['Hull', 1], ['Trim', 2]]) };
 }
