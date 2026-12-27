@@ -19,7 +19,7 @@ use super::surfaces::{grid_of, Grid};
 use super::open_ends::{door_in, follow_open, is_open, mark_open, with_open};
 use super::outer::{glass_in_skin, has_skin, keeps_to_hull, outline_at, room_in_the_way, shaft, way_out, with_keeping, with_outer, WayOut};
 use super::openings::{at_z, facets, plain_part, size_of, skin_of, solid_between, straight_corners, wall_under, walls_between, Opening, WallAt};
-use super::passage::{group_name, hull_skin, passage, place_of, Amiss, Beyond, Passage, PassageSpec, Place, HATCH};
+use super::passage::{group_name, hull_skin, passage, place_of, walked_reach, Amiss, Beyond, Passage, PassageSpec, Place, HATCH};
 use super::rim::{hold_like, is_shut_to_people, is_to_space, rim_note, rim_part, with_hold};
 use crate::build::path_frames::col;
 use super::theirs::{ends_at_door, is_theirs, is_users, their_gap};
@@ -205,9 +205,23 @@ pub(super) fn room_name(w: &Work, key: &Text) -> String {
     w.room(key).map_or_else(|_| key.to_string(), |r| r.name.to_string())
 }
 
+/// The rooms whose parts depend on a link: those it is on, and for a flight those round the platforms it is on, which it is cut out of (steps.rs `flight_hole`).
+pub(super) fn rooms_cut_by(w: &Work, l: &RoomLink) -> Vec<Text> {
+    let mut out = rooms_of(l);
+    if matches!(l.kind, RoomLinkKind::Ladder | RoomLinkKind::Stairs | RoomLinkKind::Slope) {
+        let e = w.rooms();
+        for host in rooms_of(l).iter().filter_map(|r| super::platforms::host_of(&e, r)) {
+            if !out.contains(&host) {
+                out.push(host);
+            }
+        }
+    }
+    out
+}
+
 /// Has a link's rooms and its own parts made again.
 pub(super) fn remake_with_rooms(w: &mut Work, key: &Text) -> Result<(), SohError> {
-    let rooms = rooms_of(&*w.link(key)?).into_iter().filter(|r| w.room(r).is_ok()).collect();
+    let rooms = rooms_cut_by(w, &*w.link(key)?).into_iter().filter(|r| w.room(r).is_ok()).collect();
     remake(w, &Remake { rooms, links: vec![key.clone()], ..Remake::default() })
 }
 
@@ -693,7 +707,7 @@ pub(super) fn remove_link(w: &mut Work, key: &Text) -> Result<(), SohError> {
     if made.held.iter().any(|h| !h.shaped && w.design().parts.held(h.part).is_some()) {
         w.note("Its door stays in the ship, since Drydock didn't make it.");
     }
-    let rooms: Vec<Text> = rooms_of(&l).into_iter().filter(|r| w.room(r).is_ok()).collect();
+    let rooms: Vec<Text> = rooms_cut_by(w, &l).into_iter().filter(|r| w.room(r).is_ok()).collect();
     for id in mine {
         if w.design().parts.held(id).is_some() {
             w.delete(id)?;
@@ -785,11 +799,13 @@ pub(super) fn joint_of(w: &Work, l: &RoomLink) -> Result<Joint, SohError> {
     let mut first: Option<Arc<RoomRecord>> = None;
     let mut sides = [Beyond::Outside, Beyond::Outside];
     let mut rims: [Option<Vec<Vec3>>; 2] = [None, None];
+    let mut reach = [0.0; 2];
     let (mut attr, mut grid) = (None, None);
     for (i, x) in l.ends.iter().take(2).enumerate() {
         let LinkEnd::Room { room, .. } = x else { continue };
         let Some(r) = e.rooms.get(room) else { continue };
         sides[i] = Beyond::Walked(walked_parts(d, r));
+        reach[i] = walked_reach(w, r)?;
         let here = o.moved(&invert_affine(&r.frame)?);
         let here = if i == 0 { here } else { here.turned() };
         let wall = wall_under(w, r, &here)?;
@@ -810,7 +826,7 @@ pub(super) fn joint_of(w: &Work, l: &RoomLink) -> Result<Joint, SohError> {
         Some(r) => up_at(d, r, &middle)?,
         None => [0.0, 0.0, 1.0],
     };
-    let mut place = Place { open: is_open(l), ..place_of(&o, &up)? };
+    let mut place = Place { open: is_open(l), reach, ..place_of(&o, &up)? };
     let mut skin = if matches!(sides[1], Beyond::Outside) { hull_skin(d, &place)? } else { None };
     let out = way_out(w, l, &at, skin.is_some())?;
     if let Some(x) = &out {

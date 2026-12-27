@@ -1,3 +1,170 @@
 // SPDX-License-Identifier: MIT
 //! Stairs and ladders between two platforms in a room where people float (steps.rs), walked by the game's own step rule: up and down without a break, off the side and back, and
 //! held where the platform's edges are held.
+
+use super::far_doors::{orders, stopped};
+use super::kit::{also, at, links, made, room, rooms, ship};
+use super::sound;
+use crate::build::rooms::num_setting;
+use crate::checks::geometry_checks::room_void_containing_loc;
+use crate::companion::{LinkEnd, RoomLinkKind};
+use crate::format::design::Design;
+use crate::format::parts::PartId;
+use crate::format::units::FEET_PER_METER;
+use crate::geometry::movement::height_above_floor;
+use crate::geometry::state::flight_state;
+use crate::model::edit::State;
+use crate::vec3::{distance, lerp, Vec3};
+use std::sync::Arc;
+
+/// Every walk goes in steps of so many feet: longer ones jump over gaps.
+const STEP_FT: f64 = 0.02;
+/// The default human's middle over the floor.
+const MIDDLE: f64 = 3.0;
+
+/// A room 80 ft square and 60 high in which people float, its floor at 0, in a hull.
+fn floating(more: &[String]) -> State {
+    let space = made("box", "Space", [80.0, 80.0, 60.0], &at([0.0; 3])).replace(r#"{"name":"Space"}"#, r#"{"name":"Space","gravity":[{"mode":"none","down":{"kind":"floor"},"middle":"nobody","pieces":null}]}"#);
+    ship([-60.0, -60.0, -20.0], [60.0, 60.0, 80.0], &[&[space], more].concat())
+}
+
+/// A platform 12 ft wide between two places along y, its top at z.
+fn platform(name: &str, y: [f64; 2], z: f64) -> String {
+    made("box", name, [12.0, y[1] - y[0], 5.0], &at([0.0, (y[0] + y[1]) / 2.0, z])).replace(&format!(r#"{{"name":"{name}"}}"#), &format!(r#"{{"name":"{name}","platform":{{"in":"$Space"}}}}"#))
+}
+
+fn steps(kind: &str, from: Vec3, to: Vec3) -> String {
+    format!(r#"{{"op":"addSteps","args":[{{"kind":"{kind}","from":{{"room":"$Low","at":{from:?}}},"to":{{"room":"$High","at":{to:?}}},"width":5}}]}}"#)
+}
+
+/// Low with its top at 10 ft and High at 20, with stairs of some degrees from edge to edge, and how long those are.
+fn two(deg: f64) -> (State, f64) {
+    let run = 10.0 / deg.to_radians().tan();
+    let s = floating(&[platform("Low", [-30.0, -10.0], 10.0), platform("High", [-10.0 + run, 10.0 + run], 20.0), steps("stairs", [0.0, -10.0, 10.0], [0.0, -10.0 + run, 20.0])]);
+    assert!(links(&s)[0].gap.is_none());
+    (s, run)
+}
+
+/// Whether what the game takes for the room at a place has gravity.
+fn held(d: &Arc<Design>, p: &Vec3) -> bool {
+    let id = room_void_containing_loc(d, p, 0.1).unwrap();
+    id != PartId(0) && d.parts.held(id).is_some_and(|v| num_setting(v, "gravity") == Some(1.0))
+}
+
+/// Goes from place to place: nothing stops one, and gravity never lets go, whatever the order of the parts in the file.
+#[track_caller]
+fn walks(s: &State, way: &[Vec3]) {
+    for (i, d) in orders(s.design()).iter().enumerate() {
+        for l in way.windows(2) {
+            assert_eq!(stopped(d, &l[0], &l[1], STEP_FT, flight_state()), None, "order {i}, from {:?} to {:?}", l[0], l[1]);
+            let n = (distance(&l[0], &l[1]) / STEP_FT).ceil();
+            let off = (0..=n as u32).map(|k| lerp(&l[0], &l[1], f64::from(k) / n)).find(|p| !held(d, p));
+            assert_eq!(off, None, "order {i}: floats off between {:?} and {:?}", l[0], l[1]);
+        }
+    }
+}
+
+fn keys(s: &State) -> Vec<String> {
+    links(s)[0].parts.iter().filter(|p| p.part.is_some()).map(|p| p.key.to_string()).collect()
+}
+
+#[test]
+fn up_and_down_without_a_break() {
+    // The highest a tall body's middle comes over a slope, walked in the game's preview.
+    for (deg, tall) in [(25.0, 1.06), (35.0, 1.26), (45.0, 1.58)] {
+        let (s, run) = two(deg);
+        let tall = tall * FEET_PER_METER;
+        for x in [0.0, 2.3] {
+            let up = [[x, -20.0, 10.0 + MIDDLE], [x, -10.0, 10.0 + MIDDLE], [x, -10.0 + run, 20.0 + MIDDLE], [x, 0.0 + run, 20.0 + MIDDLE]];
+            walks(&s, &up);
+            // Down one goes on level over the edge first, follows the slope, and comes off its foot in the air.
+            let on = (tall - MIDDLE) * run / 10.0;
+            let down = [[x, run, 20.0 + MIDDLE], [x, -10.0 + run - on, 20.0 + MIDDLE], [x, -10.0, 10.0 + tall], [x, -12.9, 10.0 + tall], [x, -12.9, 10.0 + MIDDLE], [x, -20.0, 10.0 + MIDDLE]];
+            walks(&s, &down);
+        }
+        for d in orders(s.design()) {
+            for t in [0.1, 0.5, 0.9] {
+                let p = [0.4, -10.0 + run * t, 10.0 + 10.0 * t + MIDDLE];
+                assert!((height_above_floor(&d, &p, flight_state(), None).unwrap() - MIDDLE).abs() < 0.1, "{deg} degrees, at {p:?}");
+            }
+        }
+        assert!(!keys(&s).iter().any(|k| ["lining", "left", "right"].contains(&k.as_str())), "{:?}", keys(&s));
+        assert_eq!(sound(&s).unwrap(), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn off_its_side_and_back() {
+    let (s, run) = two(35.0);
+    let on = [0.0, -10.0 + run / 2.0, 15.0 + MIDDLE];
+    for d in orders(s.design()) {
+        for x in [-8.0, 8.0] {
+            let off = [x, on[1], on[2]];
+            assert_eq!(stopped(&d, &on, &off, STEP_FT, flight_state()), None);
+            assert_eq!(stopped(&d, &off, &on, STEP_FT, flight_state()), None);
+            assert!(held(&d, &on) && !held(&d, &off));
+        }
+        // From under it nobody comes up through the steps.
+        assert!(stopped(&d, &[0.0, on[1], 8.0], &on, STEP_FT, flight_state()).is_some());
+    }
+}
+
+#[test]
+fn held_edges_hold_there_too() {
+    let (s, run) = two(35.0);
+    let s = also(&s, r#"{"op":"setRoomEdge","args":["$Low","all",false]}"#);
+    let on = [0.0, -10.0 + run / 2.0, 15.0 + MIDDLE];
+    assert!(["left", "right"].iter().all(|k| keys(&s).iter().any(|x| x == k)), "{:?}", keys(&s));
+    for d in orders(s.design()) {
+        for x in [-8.0, 8.0] {
+            assert!(stopped(&d, &on, &[x, on[1], on[2]], STEP_FT, flight_state()).is_some());
+        }
+    }
+    // The edge it leaves by lets people onto it all the same.
+    walks(&s, &[[0.0, -20.0, 10.0 + MIDDLE], [0.0, -10.0, 10.0 + MIDDLE], [0.0, -10.0 + run, 20.0 + MIDDLE], [0.0, run, 20.0 + MIDDLE]]);
+    // It goes by the edge that it leaves, which is the one toward +y, and by no other.
+    let s = also(&s, r#"{"op":"setRoomEdge","args":["$Low","all",true]}"#);
+    let sides = |s: &State| keys(s).iter().filter(|k| *k == "left" || *k == "right").count();
+    let of = |edge: &str| sides(&also(&s, &format!(r#"{{"op":"setRoomEdge","args":["$Low","{edge}",false]}}"#)));
+    assert_eq!((sides(&s), of("p1.0"), of("p1.2")), (0, 0, 2));
+}
+
+/// One beside the upper platform, and one up through it.
+#[test]
+fn a_ladder() {
+    let beside = floating(&[platform("Low", [-30.0, -10.0], 10.0), platform("High", [-9.0, 10.0], 25.0), steps("ladder", [0.0, -12.0, 10.0], [0.0, -7.5, 25.0])]);
+    assert_eq!(links(&beside)[0].kind, RoomLinkKind::Ladder);
+    let way = [[0.0, -20.0, 10.0 + MIDDLE], [0.0, -12.0, 10.0 + MIDDLE], [0.0, -12.0, 25.0 + MIDDLE], [0.0, 0.0, 25.0 + MIDDLE]];
+    walks(&beside, &way);
+    walks(&beside, &way.iter().rev().copied().collect::<Vec<_>>());
+    let through = floating(&[platform("Low", [-30.0, -10.0], 10.0), platform("High", [-25.0, 10.0], 25.0), steps("ladder", [0.0, -15.0, 10.0], [0.0, -15.0, 25.0])]);
+    let way = [[0.0, -28.0, 10.0 + MIDDLE], [0.0, -15.0, 10.0 + MIDDLE], [0.0, -15.0, 25.0 + MIDDLE], [0.0, 0.0, 25.0 + MIDDLE]];
+    walks(&through, &way);
+}
+
+/// Taken away again, the room round them is what it was.
+#[test]
+fn deleted_and_the_room_is_as_it_was() {
+    let none = floating(&[platform("Low", [-30.0, -10.0], 10.0), platform("High", [5.0, 25.0], 20.0)]);
+    let with = also(&none, &steps("stairs", [0.0, -10.0, 10.0], [0.0, 5.0, 20.0]));
+    let without = also(&with, r##"{"op":"removeRoomLink","args":["#0"]}"##);
+    let space = |s: &State| {
+        let r = room(s, "Space");
+        let parts = r.parts.iter().filter_map(|p| s.design().parts.held(p.part?));
+        parts.flat_map(|p| p.meshes().flat_map(|m| m.shape.pos.view().iter().copied().collect::<Vec<_>>()).collect::<Vec<Vec3>>()).collect::<Vec<_>>()
+    };
+    assert!(space(&none) != space(&with) && space(&none) == space(&without));
+}
+
+/// A platform that reaches its room's wall has its edge in that wall: a hallway that begins there at its floor opens onto the platform, and one higher up into the room.
+#[test]
+fn a_hallway_at_a_platforms_edge_joins_the_platform() {
+    let low = made("box", "Low", [20.0, 20.0, 5.0], &at([30.0, 0.0, 10.0])).replace(r#"{"name":"Low"}"#, r#"{"name":"Low","platform":{"in":"$Space"}}"#);
+    for (z, joins, other) in [(10.0, "Low", "Space"), (14.0, "Space", "Low")] {
+        let way = format!(r#"{{"op":"addCorridor","args":[{{"run":{{"start":[40,0,{z}],"legs":[{{"id":"l1","to":[58,0,{z}]}}],"closed":false,"width":7,"height":9.84}},"name":"Way"}}]}}"#);
+        let s = floating(&[low.clone(), way]);
+        let e = rooms(&s);
+        let of: Vec<String> = links(&s)[0].ends.iter().filter_map(|x| if let LinkEnd::Room { room, .. } = x { e.rooms.get(room).map(|r| r.name.to_string()) } else { None }).collect();
+        assert!(links(&s).len() == 1 && of.iter().any(|n| n == joins) && !of.iter().any(|n| n == other), "at {z} ft: {of:?}");
+    }
+}

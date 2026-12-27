@@ -9,7 +9,7 @@ use super::keep::{made_of, LinkMade, StopMade};
 use super::leaf::{held_at, make_leaf, LeafSpec};
 use super::links::{change_made, check_outline, end_on, parts_from, remake_with_rooms, up_at, walked_parts};
 use super::openings::{cut_sheet, facets, middle2, size_of, upright, wall_under, Opening, ROUND_OPENING_FT};
-use super::passage::{passage, place_of, Beyond, Passage, PassageSpec, Place, HATCH};
+use super::passage::{passage, place_of, walked_reach, Beyond, Passage, PassageSpec, Place, HATCH};
 use crate::build::path_frames::col;
 use super::shape::{pieces_of, straight_outline, walked_shells, ShellOptions, LEAST_SET_IN_FT};
 use super::surfaces::{grid_of, in_look, piece_surfaces, Grid};
@@ -271,7 +271,7 @@ fn stop_door(w: &Work, l: &RoomLink, made: &LinkMade, i: usize) -> Result<Option
     let wall = wall_under(w, &r, &here)?.ok();
     let far = wall.as_ref().map_or(0.0, |x| x.rim.iter().map(|p| p[2]).sum::<f64>() / x.rim.len() as f64);
     Ok(Some(StopDoor {
-        place: place_of(&o, &col(&at, 2))?,
+        place: Place { reach: [walked_reach(w, &r)?; 2], ..place_of(&o, &col(&at, 2))? },
         sides: [Beyond::Walked(walked_parts(d, &r)), Beyond::Car(col(&at, 3))],
         walls: [0.0, far.max(0.0)],
         group: super::links::group_of_room(d, &r),
@@ -346,7 +346,7 @@ fn panel_place(w: &Work, l: &RoomLink, made: &LinkMade, at: &Mat4, i: usize) -> 
     // +z back over the floor, +y up.
     let turn: Mat4 = [0.0, 0.0, -1.0, far - 0.4, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, SWITCH_HEIGHT_FT, 0.0, 0.0, 0.0, 1.0];
     let [x, y] = HALF;
-    Ok(Place { frame: multiply(at, &turn), outline: vec![[-x, -y], [x, -y], [x, y], [-x, y]], level: false, open: false, out: None })
+    Ok(Place { frame: multiply(at, &turn), outline: vec![[-x, -y], [x, -y], [x, y], [-x, y]], level: false, open: false, out: None, reach: [0.0; 2] })
 }
 
 // ------------------------------------------------------------------ following
