@@ -171,6 +171,14 @@ impl Chance {
     }
 }
 
+/// What share of a hull's inside lies in any of some spaces, by places all over it.
+fn share_in(l: &[Shell], hull: &Arc<Mesh>) -> f64 {
+    let skins: Vec<_> = l.iter().map(|s| skin_of_faces(&s.faces).unwrap()).collect();
+    let (skin, b, mut chance) = (skin_of_faces(hull).unwrap(), round(hull), Chance(5));
+    let within: Vec<Vec3> = (0..20_000).map(|_| chance.within(&b)).filter(|p| skin_winding(&skin, p, false).abs() > 0.5).collect();
+    within.iter().filter(|p| skins.iter().any(|s| skin_winding(s, p, false).abs() > 0.5)).count() as f64 / within.len() as f64
+}
+
 fn round(m: &Arc<Mesh>) -> Bounds {
     box_of(m.shape.pos.view().iter()).unwrap()
 }
@@ -335,8 +343,18 @@ fn a_hull_with_a_waist_or_a_notch_is_filled() {
         for down in [None, Some(DOWN)] {
             let s = filled_of(&m, 2.35, down, None).unwrap().unwrap_or_else(|why| panic!("{what}: {}", refusal(&why, "it")));
             assert!(s.shells.iter().all(|x| shell_fault(&x.faces).is_none() && nearest(&x.faces, &m) >= 0.0), "{what}");
-            let held: f64 = signed_volume(&s.shells[0].faces) / signed_volume(&m);
+            // In all its pieces together: with gravity the space over the floors is one of several.
+            let held = share_in(&s.shells, &m);
             assert!(held > 0.45, "{what} keeps {held}");
+            if let ("a waist", Some(_)) = (what, down) {
+                // From one wide end to the other, through the narrow middle, on their feet all the way.
+                let all: Vec<(Arc<Mesh>, bool)> = split_wide(s.shells, WALKED_FACES.quiet).unwrap().into_iter().map(|s| (s.faces, true)).collect();
+                for d in orders(&all).map(|l| ship(&m, &l, &[])) {
+                    let up = height_above_floor(&d, &[-33.0, 0.3, 0.0], flight_state(), None).unwrap();
+                    let end = walks(&d, &[-33.0, 0.3, 3.0 - up], &[1.0, 0.0], 90.0).expect("the hull is there");
+                    assert!(end[0] > 36.0, "stopped at {end:?}");
+                }
+            }
         }
     }
 }
@@ -421,6 +439,30 @@ fn with_gravity_nobody_is_carried_up_a_leaning_side() {
     assert!(all.iter().any(|x| is_inside_stored_faces(&x.0, &[0.0, 13.0, 5.0])), "for a platform up there");
 }
 
+/// A hull with a wing on one side, all of its sides leaning outward: people stand on its bottom in both arms, go from one into the other, and are carried up no side.
+#[test]
+fn with_gravity_nobody_is_carried_up_beside_a_wing() {
+    let side = [[-8.0, -10.0], [8.0, -10.0], [18.0, 10.0], [-18.0, 10.0]];
+    let along_x = transform_faces(&raised(&side, -30.0, 30.0), &[0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]).unwrap();
+    let along_y = transform_faces(&raised(&side, -45.0, 0.0), &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]).unwrap();
+    let m = boolean_faces(&along_x, &along_y, BooleanMode::Union, &BooleanOptions::default()).unwrap().faces;
+    let s = filled_of(&m, 2.35, Some(DOWN), None).unwrap().unwrap_or_else(|why| panic!("{}", refusal(&why, "it")));
+    assert!(s.shells.iter().all(|x| shell_fault(&x.faces).is_none() && nearest(&x.faces, &m) >= 0.0));
+    let all: Vec<(Arc<Mesh>, bool)> = split_wide(s.shells, WALKED_FACES.quiet).unwrap().into_iter().map(|s| (s.faces, true)).collect();
+    for d in orders(&all).map(|l| ship(&m, &l, &[])) {
+        let up = height_above_floor(&d, &[0.3, 0.2, -7.0], flight_state(), None).unwrap();
+        assert!((up - 3.0).abs() < 0.1, "{up} ft over a floor, and not 3 ft over the hull");
+        for deg in (0..360).step_by(15).map(|a| (f64::from(a) + 1.0).to_radians()) {
+            let end = walks(&d, &[0.3, 0.2, -7.0], &[cos(deg), sin(deg)], 60.0).expect("the hull is there");
+            assert!((end[2] + 7.0).abs() < 0.1, "carried to {end:?}");
+        }
+        // To the ends of the arms, and out of the wing round the corner.
+        let far = |from: Vec3, way: Vec2| walks(&d, &from, &way, 90.0).expect("the hull is there");
+        assert!(far([0.3, 0.2, -7.0], [1.0, 0.0])[0] > 26.0 && far([0.3, 0.2, -7.0], [0.0, 1.0])[1] > 41.0, "short of an end");
+        assert!(far([0.3, 40.0, -7.0], [0.0, -1.0])[1] < -5.0, "stopped where the wing begins");
+    }
+}
+
 #[test]
 fn with_gravity_a_ball_has_the_fits_floor_and_goes_up_to_the_hull() {
     let r = 40.0;
@@ -459,8 +501,9 @@ fn long_hulls() -> Vec<(&'static str, Arc<Mesh>)> {
         [240.0 * u, y * wide, z * (1.0 - 0.1 * u * u)]
     };
     (0..40).for_each(|i| (0..5).for_each(|k| b.add_bent(&[at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)])));
-    b.add_outline(&(0..5).map(|k| at(40, k)).collect::<Vec<_>>()).unwrap();
-    b.add_outline(&(0..5).rev().map(|k| at(0, k)).collect::<Vec<_>>()).unwrap();
+    // Its two ends face the way its sides do: with them the other way round, a place next to an end counts as outside.
+    b.add_outline(&(0..5).rev().map(|k| at(40, k)).collect::<Vec<_>>()).unwrap();
+    b.add_outline(&(0..5).map(|k| at(0, k)).collect::<Vec<_>>()).unwrap();
     vec![("a spindle", turned(&spindle, 32)), ("a long pill", pill(300.0, 25.0, 36, 10)), ("a hall under a ridge", b.done().mesh("a hall").unwrap())]
 }
 
