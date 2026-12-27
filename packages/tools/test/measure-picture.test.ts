@@ -102,8 +102,8 @@ describe('measure_reference', () => {
     await expect(run({ file: 'side.png' })).rejects.toThrow(/one of zoom, line and outline/);
     await expect(run({ line: { row: 1 } })).rejects.toThrow(/file or reference/);
     await expect(run({ file: 'side.png', reference: 'ref-1', line: { row: 1 } })).rejects.toThrow(/file or reference/);
-    await expect(run({ file: '../side.png', line: { row: 1 } })).rejects.toThrow(/^measure_picture: /);
-    await expect(run({ file: 'gone.png', line: { row: 1 } })).rejects.toThrow(/^measure_picture: /);
+    await expect(run({ file: '../side.png', line: { row: 1 } })).rejects.toThrow(/^measure_reference: /);
+    await expect(run({ file: 'gone.png', line: { row: 1 } })).rejects.toThrow(/^measure_reference: /);
     await expect(run({ file: 'notes.txt', line: { row: 1 } })).rejects.toThrow(/PNG or JPEG/);
     await expect(run({ reference: 'ref-9', line: { row: 1 } })).rejects.toThrow(/ref-1, ref-2/);
     await expect(run({ file: 'side.png', line: { row: 1 }, scale: { ...scale, b: [100, 10] } })).rejects.toThrow(/same place/);

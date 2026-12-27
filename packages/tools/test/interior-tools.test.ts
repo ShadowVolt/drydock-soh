@@ -57,9 +57,9 @@ describe('the interior tools', () => {
   it('are in the tool list, each with an object schema', () => {
     expect(interiorTools.map((t) => t.name).sort()).toEqual([
       'bake_room_light', 'clear_baked_light', 'list_crew_spots', 'delete_route', 'fix_dim_room', 'delete_broken_records', 'check_crew_route', 'list_routes', 'save_route', 'set_station_set', 'list_station_sets',
-    ]);
+    ].sort());
     for (const t of interiorTools) {
-      expect(tools).toContain(t);
+      expect(tools.map((x) => x.name)).toContain(t.name);
       expect(t.inputSchema.type).toBe('object');
     }
   });
@@ -98,10 +98,10 @@ describe('the interior tools', () => {
     await call(s, 'add_part_of_type', { type: 'ConsoleHelm', geom: { at: [5, 14, 2.4], facing: [0, 1, 0] } });
     const console = s.requireDoc('t').design.parts.find((p) => p.type === PART_TYPES.ConsoleHelm)!.id;
     await call(s, 'set_station_set', { station: helm, add: [console] });
-    expect((await call(s, 'list_station_sets')).text).toMatch(/until drop_stale_entries/);
+    expect((await call(s, 'list_station_sets')).text).toMatch(/until delete_broken_records/);
     await call(s, 'delete_broken_records');
     expect(s.doc!.companion.stationSets).toEqual({});
-    expect((await call(s, 'list_station_sets')).text).not.toMatch(/drop_stale_entries/);
+    expect((await call(s, 'list_station_sets')).text).not.toMatch(/delete_broken_records/);
   });
 
   it('list_station_sets and list_crew_spots read the open design', async () => {

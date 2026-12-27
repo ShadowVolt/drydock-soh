@@ -78,8 +78,9 @@ describe('the long tools and the user', () => {
   });
 
   it('check_turret_arcs names the edit that opens an arc and leaves the gunner in their seat', () => {
-    expect(tool('check_turret_arcs').description).toContain("{ op: 'moveTurretPiece', args: [id, 'base', matrix] }");
-    expect(tool('check_turret_arcs').description).not.toContain('raise the muzzle');
-    expect(tool('set_turret').description).toContain('move_turret_piece');
+    const { description, more } = tool('check_turret_arcs');
+    expect(more).toContain("{ op: 'moveTurretPiece', args: [id, 'base', matrix] }");
+    expect(`${description} ${more}`).not.toContain('raise the muzzle');
+    expect(`${tool('set_turret').description} ${tool('set_turret').more}`).toContain('move_turret_piece');
   });
 });
