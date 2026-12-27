@@ -22,18 +22,23 @@
 //! A rim of one solid (Joined::of_rim) is given by its width in place of a radius: there a strip's size, what this file calls
 //! its radius, is its setback. A rim that ends is read as a ring all the same, closed by a last edge that is none
 //! (Seam::beyond), with no room anywhere on it: so the strip runs out before the rim does.
+//!
+//! Such a rim's stations stand where it turns (`Knot`), each on the plane that halves the turn, as the bevel of flat faces has
+//! its sections, and where the strip starts or stops narrowing: between two of them the strip runs straight, however far. So a
+//! corner is turned with one section and needs no fan, and a straight stretch costs nothing.
 
-use super::{Fan, Joined, Placed, Placement, Run, SHUT_DEG, FLAT_DEG, SIDES, Seam, SeamCorner, SeamEdge, Side, SquaredCorners, Trim, Trimmed, Walked, angle_of, deg, facing};
+use super::{Ended, Fan, Joined, Placed, Placement, Run, SHUT_DEG, FLAT_DEG, SIDES, Seam, SeamCorner, SeamEdge, Side, SquaredCorners, Trim, Trimmed, Walked, angle_of, deg, facing};
 use crate::build::hull::fillet::steps_of;
 use crate::build::hull::kernel::SNAP_FT;
 use crate::build::hull::refusal::Stop;
 use crate::build::hull::slice::SurfacePoint;
+use crate::build::hull::thin::is_thin;
 use crate::build::hull::surface_walk::{ROUTE_FT, WalkResult, WalkResultStopped, key_of, walk_on};
 use crate::build::hull::thin::ThinWays;
 use crate::geometry::normals::SMOOTH_CREASE_DEG;
 use crate::js::jsmath::{cos, tan};
 use crate::js::jsnum::{js_max, js_min};
-use crate::vec3::{Vec3, distance, dot, sub, unit_recip as unit};
+use crate::vec3::{Vec3, add, cross, distance, dot, length as len, scale, sub, unit_recip as unit};
 use std::cell::RefCell;
 use std::f64::consts::PI;
 
@@ -52,6 +57,16 @@ const APART_FT: f64 = 1.25 * ROUTE_FT;
 const FAN_FROM_DEG: f64 = 15.0;
 /// The least turn of the seam that is looked at, in radians.
 const LEAST_TURN: f64 = 0.02;
+/// How far a rim given by width may lie off the straight line between two stations, as a share of the width.
+const OFF_SHARE: f64 = 0.03;
+/// The most the rim, or the surface beside it, turns between two stations with a corner of the rim between them, in degrees.
+const KNOT_DEG: f64 = 8.0;
+/// The sharpest corner of a rim a section is put on, as half of the turn there, in degrees.
+const SHARPEST_DEG: f64 = 65.0;
+/// A hard edge this near the way back from a corner, in degrees, is the way back.
+const EDGE_NEAR_DEG: f64 = 25.0;
+/// The least a trim line goes on between two stations, as a share of the width.
+const ON_SHARE: f64 = 0.06;
 /// How much of the way from one station to the next the turn of the seam between them may take off the trim line.
 const TURN_SHARE: f64 = 0.9;
 
@@ -102,6 +117,23 @@ struct Known {
     walks: Vec<Room>,
     /// The corners the ball turns about.
     found: Vec<SeamCorner>,
+    /// Where a rim given by width turns, in order.
+    knots: Vec<Knot>,
+}
+
+/// A corner of a rim given by width that gets a station: how the trim lines turn there.
+struct Knot {
+    v: usize,
+    s: f64,
+    /// On each side the way back from the corner, on the plane that halves the turn; how far it is for a width of 1; and how much
+    /// of the rim the trim line loses there on either side of the corner for a width of 1 (under 0 where it gains).
+    way: [Vec3; 2],
+    far: [f64; 2],
+    lost: [f64; 2],
+    /// Whether the way back runs along a hard edge.
+    edge: [bool; 2],
+    /// The angle between the sides, square to the rim.
+    theta: f64,
 }
 
 struct Plan {
@@ -200,7 +232,7 @@ impl<'a> Narrowing<'a> {
             let mut rounded: Vec<[f64; 2]> = vec![];
             for span in spans {
                 let [lo, hi] = span.map_or([0.0, seam.total], |s| [s.lo, s.hi]);
-                let Some((placed, stands)) = lane.strip(&plan, &known.found, span) else {
+                let Some((placed, stands)) = lane.strip(&plan, known, span) else {
                     self.told.gaps.push((lane.point(lo), Some(lane.point(hi)), Why::Joint));
                     continue;
                 };
@@ -395,7 +427,280 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
 
     fn known(&self) -> Known {
         let found: Vec<SeamCorner> = (0..self.seam.n()).filter_map(|v| self.seam.corner_at(v).ok().flatten()).filter(|c| deg(c.omega) >= FAN_FROM_DEG).collect();
-        Known { angles: self.angles(), bends: self.bends(&found), walks: self.walks(), found }
+        if self.by_width() {
+            let knots = self.knots();
+            return Known { angles: self.angles(), bends: self.tight(&knots), walks: self.clear(&knots), found: vec![], knots };
+        }
+        Known { angles: self.angles(), bends: self.bends(&found), walks: self.walks(), found, knots: vec![] }
+    }
+
+    /// The outward normal on side x of seam edge k, where the triangle there tells one.
+    fn normal(&self, k: usize, x: Side) -> Option<Vec3> {
+        let t = self.seam.t;
+        let e = self.seam.edge(k).ok()?;
+        (!is_thin(&t.m.tris[e.tri[x] as usize].v.map(|v| *t.pos(v)))).then_some(e.n[x])
+    }
+
+    /// The place `d` along the seam from its corner v, on or back.
+    fn off(&self, v: usize, d: f64) -> Vec3 {
+        self.point(self.seam.starts[v] + d)
+    }
+
+    /// The corners of a rim given by width that get a station: as few as keep the rim within OFF_SHARE of the width of the lines
+    /// between them, and its turn and that of the surface on each side under KNOT_DEG where a corner lies between two.
+    fn knots(&self) -> Vec<Knot> {
+        let (seam, n, w) = (self.seam, self.seam.n(), self.radius());
+        let open = seam.beyond(n - 1);
+        let p = |i: usize| *seam.t.pos(seam.ids[i % n]);
+        let at = |i: usize| seam.starts[i % n] + if i >= n { seam.total } else { 0.0 };
+        // Round a ring from the corner farthest from its first to itself.
+        let far = (0..n).fold(0, |b, i| if distance(&p(i), &p(0)) > distance(&p(b), &p(0)) { i } else { b });
+        let (from, to) = if open { (0, n - 1) } else { (far, far + n) };
+        let off = js_max(SNAP_FT, OFF_SHARE * w);
+        let most = cos(KNOT_DEG * PI / 180.0);
+        let mut picked: Vec<usize> = if open { vec![] } else { vec![far] };
+        let mut todo = vec![(from, to)];
+        while let Some((i, j)) = todo.pop() {
+            if j < i + 2 {
+                continue;
+            }
+            let (a, b) = (p(i), p(j));
+            let chord = sub(&b, &a);
+            let away = |k: usize| {
+                let q = sub(&p(k), &a);
+                let f = if dot(&chord, &chord) > 0.0 { js_max(0.0, js_min(1.0, dot(&q, &chord) / dot(&chord, &chord))) } else { 0.0 };
+                len(&sub(&q, &scale(&chord, f)))
+            };
+            let worst = (i + 1..j).fold(i + 1, |b, k| if away(k) > away(b) { k } else { b });
+            let split = if away(worst) > off {
+                Some(worst)
+            } else {
+                // The rim's direction at either end, over half a width, so that a ragged one's teeth don't count.
+                let over = js_min(w / 2.0, (at(j) - at(i)) / 2.0);
+                let (s, e) = (sub(&self.off(i % n, over), &a), sub(&b, &self.off(j % n, -over)));
+                let bent = len(&s) > 0.0 && len(&e) > 0.0 && dot(&unit(&s), &unit(&e)) < most;
+                let turns = |x: &Side| {
+                    let mut all = (i..j).filter_map(|k| self.normal(k % n, *x));
+                    all.next().is_some_and(|first| all.any(|m| dot(&first, &m) < most))
+                };
+                let middle = (at(i) + at(j)) / 2.0;
+                let halfway = || (i + 1..j).fold(i + 1, |b, k| if (at(k) - middle).abs() < (at(b) - middle).abs() { k } else { b });
+                if bent { Some(if away(worst) > 1e-6 { worst } else { halfway() }) } else { SIDES.iter().any(turns).then(halfway) }
+            };
+            if let Some(k) = split {
+                picked.push(k % n);
+                todo.extend([(i, k), (k, j)]);
+            }
+        }
+        picked.sort_unstable();
+        picked.dedup();
+        // No two nearer than a station may stand to the next: the one the rim turns less at goes.
+        let count = picked.len();
+        (0..count)
+            .filter_map(|q| {
+                let v = picked[q];
+                let before = if open && q == 0 { 0 } else { picked[(q + count - 1) % count] };
+                let after = if open && q + 1 == count { n - 1 } else { picked[(q + 1) % count] };
+                self.knot(v, &p(before), &p(after))
+            })
+            .collect()
+    }
+
+    /// The station at corner v of a rim that comes straight from `before` and goes on straight to `after`.
+    fn knot(&self, v: usize, before: &Vec3, after: &Vec3) -> Option<Knot> {
+        let (seam, t) = (self.seam, self.seam.t);
+        let (k_in, k_out) = (seam.before(v), v);
+        let (e_in, e_out) = (seam.edge(k_in).ok()?, seam.edge(k_out).ok()?);
+        let p = t.pos(seam.ids[v]);
+        let (u_in, u_out) = (unit(&sub(p, before)), unit(&sub(after, p)));
+        let along = add(&u_in, &u_out);
+        if !(len(&along) > 1e-3) {
+            return None;
+        }
+        let mut out = Knot { v, s: seam.starts[v], way: [[0.0; 3]; 2], far: [1.0; 2], lost: [0.0; 2], edge: [false; 2], theta: (self.held(k_in) + self.held(k_out)) / 2.0 };
+        for x in SIDES {
+            let n = match (self.normal(k_in, x), self.normal(k_out, x)) {
+                (Some(a), Some(b)) => add(&a, &b),
+                (Some(a), None) | (None, Some(a)) => a,
+                _ => add(&e_in.n[x], &e_out.n[x]),
+            };
+            let n = unit(&n);
+            let d = unit(&cross(&n, &along));
+            let d = if dot(&d, &add(&e_in.d[x], &e_out.d[x])) < 0.0 { scale(&d, -1.0) } else { d };
+            if !(len(&d) > 0.5) {
+                return None;
+            }
+            // The turn as that side has it, over 0 towards it.
+            let flat = |u: &Vec3| unit(&sub(u, &scale(&n, dot(u, &n))));
+            let (a, b) = (flat(&u_in), flat(&u_out));
+            let half = angle_of(dot(&a, &b)) / 2.0;
+            if !(half <= SHARPEST_DEG * PI / 180.0) {
+                return None;
+            }
+            out.way[x] = d;
+            out.far[x] = 1.0 / cos(half);
+            out.lost[x] = tan(half) * if dot(&sub(&b, &a), &d) < 0.0 { -1.0 } else { 1.0 };
+            // A hard edge that goes the same way: along it, as far as the lines beside it meet it.
+            let near = cos(EDGE_NEAR_DEG * PI / 180.0);
+            let best = self.hard_edges(v, x).into_iter().fold(None, |b: Option<Vec3>, c| if dot(&c, &d) >= near && b.is_none_or(|b| dot(&c, &d) > dot(&b, &d)) { Some(c) } else { b });
+            if let Some(c) = best {
+                let slant = |u: &Vec3| 1.0 / js_max(0.2, len(&cross(&c, u)));
+                (out.way[x], out.edge[x]) = (c, true);
+                out.far[x] = (slant(&u_in) + slant(&u_out)) / 2.0;
+            }
+        }
+        Some(out)
+    }
+
+    /// The directions of the hard edges on side x that end at a corner of the seam.
+    fn hard_edges(&self, v: usize, x: Side) -> Vec<Vec3> {
+        let (t, id) = (self.seam.t, self.seam.ids[v]);
+        let least = cos((SMOOTH_CREASE_DEG * PI) / 180.0);
+        let sh = &t.u.own[x];
+        let mut ends: Vec<u32> = sh.around.round(id).iter().flat_map(|i| sh.mesh.tris[*i as usize].v).filter(|w| *w != id).collect();
+        ends.sort_unstable();
+        ends.dedup();
+        let hard = |w: &u32| match sh.around.on(key_of(id, *w)) {
+            [a, b] => matches!((t.u.facing(sh.index[*a as usize]), t.u.facing(sh.index[*b as usize])), (Some(p), Some(q)) if dot(&p, &q) < least),
+            _ => false,
+        };
+        ends.into_iter().filter(hard).map(|w| unit(&sub(t.pos(w), t.pos(id)))).collect()
+    }
+
+    /// The room where the trim lines of a rim given by width would turn back between two stations.
+    fn tight(&self, knots: &[Knot]) -> Vec<Room> {
+        let mut out = vec![];
+        let n = knots.len();
+        let rings = self.long() == self.seam.total;
+        for i in 0..n {
+            let (a, b) = (&knots[i], &knots[(i + 1) % n]);
+            if n < 2 || (!rings && i + 1 == n) {
+                break;
+            }
+            let long = distance(self.seam.t.pos(self.seam.ids[a.v]), self.seam.t.pos(self.seam.ids[b.v]));
+            for x in SIDES {
+                let need = a.lost[x] + b.lost[x] + ON_SHARE;
+                if need * self.radius() > long {
+                    out.extend([a, b].map(|k| Room { s: k.s, q: long / need, w: 0.0, why: Why::Bend }));
+                }
+            }
+        }
+        out
+    }
+
+    /// The room on both sides of a rim given by width: at its stations, and along it at places a quarter of the width apart or
+    /// more, but not where a hard edge that ends on the rim lies across the way: the trim line meets it from the next station on.
+    fn clear(&self, knots: &[Knot]) -> Vec<Room> {
+        let (seam, w) = (self.seam, self.radius());
+        let n = seam.n();
+        let mut out = vec![];
+        for k in knots {
+            for x in SIDES {
+                if let Err(far) = self.back(k, x, w) {
+                    out.push(Room { s: k.s, q: js_max(0.0, far - CLEAR_FT) / k.far[x], w: 0.0, why: Why::Edge });
+                }
+            }
+        }
+        // How far from corner v along a seam edge that leaves it in direction u hard edges lie across the way back.
+        let shade = |v: usize, u: &Vec3, x: Side| -> f64 {
+            let across = |c: Vec3| {
+                let (on, up) = (dot(&c, u), len(&cross(&c, u)));
+                if on > 0.0 { w * on / js_max(up, 0.05) } else { 0.0 }
+            };
+            let turn = knots.iter().find(|k| k.v == v).map_or(0.0, |k| js_max(0.0, k.lost[x]) * w);
+            self.hard_edges(v, x).into_iter().map(across).fold(turn, js_max) * 1.1 + APART_FT
+        };
+        for k in (0..n).filter(|k| self.rounds(*k) && seam.lens[*k] >= APART_FT) {
+            let Ok(e) = seam.edge(k) else { continue };
+            let long = seam.lens[k];
+            for x in SIDES {
+                let (lo, hi) = (shade(k, &e.t, x), long - shade((k + 1) % n, &scale(&e.t, -1.0), x));
+                if !(hi > lo) {
+                    continue;
+                }
+                let m = js_max(1.0, js_min(64.0, ((hi - lo) / (w / 4.0)).ceil()));
+                for i in 0..m as usize {
+                    let at = lo + (hi - lo) * (i as f64 + 0.5) / m;
+                    if let Some(setback) = self.stopped(&e, at / long, x) {
+                        out.push(Room { s: seam.starts[k] + at, q: setback, w: 0.0, why: Why::Edge });
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The way back on side x from a corner with a station, for a width of `w`: where it ends, or how far it goes.
+    fn back(&self, k: &Knot, x: Side, w: f64) -> Result<Ended, f64> {
+        let (seam, t) = (self.seam, self.seam.t);
+        let (id, long) = (seam.ids[k.v], w * k.far[x]);
+        if k.edge[x] {
+            let (s, p) = seam.up_edge(x, id, &k.way[x], long).map_err(|_| 0.0)?;
+            return Ok(Ended { s, p, dir: unit(&sub(&p, t.pos(id))) });
+        }
+        let sh = &t.u.own[x];
+        let Some(tri) = seam.edge(k.v).ok().map(|e| e.tri[x]) else { return Err(0.0) };
+        let from = SurfacePoint { tri: sh.local[&tri], w: t.u.at_corner(tri, id).w };
+        match walk_on(&sh.mesh, &sh.around, &from, &k.way[x], long) {
+            Ok(WalkResult::WalkEnd { at, dir, .. }) => {
+                let s = SurfacePoint { tri: sh.index[at.tri as usize], w: at.w };
+                Ok(Ended { p: t.point_of(&s), s, dir })
+            }
+            Ok(WalkResult::WalkStop { stopped: WalkResultStopped::OpenEdge, where_ }) => Err(distance(t.pos(id), &where_) / 2.0),
+            Ok(WalkResult::WalkStop { where_, .. }) => Err(distance(t.pos(id), &where_)),
+            Err(_) => Err(0.0),
+        }
+    }
+
+    /// The station at a corner of a rim given by width.
+    fn turned(&self, rooms: &[Room], k: &Knot) -> Option<Walked> {
+        let (t, w) = (self.seam.t, self.radius_at(rooms, k.s));
+        if w < 0.999 * self.least(k.v) {
+            return None;
+        }
+        let ends = [self.back(k, 0, w).ok()?, self.back(k, 1, w).ok()?];
+        let dir = [scale(&ends[0].dir, -1.0), scale(&ends[1].dir, -1.0)];
+        let nrm = [facing(t.m, ends[0].s.tri)?, facing(t.m, ends[1].s.tri)?];
+        Some(Walked { trim: ends.map(|e| t.add_point(e.s, e.p, w)), dir, nrm, run: None, x: k.s, mitred: Some(k.theta) })
+    }
+
+    /// The stations of a rim given by width from lo to hi, in order, or all round it: at its knots, at the strip's ends, and where
+    /// the strip starts or stops narrowing.
+    fn straight(&self, plan: &Plan, knots: &[Knot], [lo, hi]: [f64; 2], round: bool) -> Vec<(f64, Walked)> {
+        let (w, total, rooms) = (self.radius(), self.seam.total, &plan.rooms);
+        let mut at: Vec<(f64, Option<&Knot>)> = vec![];
+        for k in knots {
+            at.extend([k.s, k.s + total].into_iter().filter(|s| *s >= lo && (*s < hi || (*s == hi && !round))).map(|s| (s, Some(k))));
+        }
+        let mut plain: Vec<f64> = if round { vec![] } else { vec![lo, hi] };
+        for r in rooms.iter().filter(|r| r.q < w) {
+            let full = r.w + (w - r.q) / SLOPE;
+            for s in [r.s, r.s - r.w, r.s + r.w, r.s - full, r.s + full] {
+                let own = r.q + SLOPE * js_max(0.0, self.apart(s, r.s) - r.w);
+                if self.size(rooms, s) >= own - 1e-9 {
+                    plain.extend([-total, 0.0, total].map(|x| s + x).into_iter().filter(|s| *s > lo && *s < hi));
+                }
+            }
+        }
+        if round && at.len() < 4 {
+            let mids: Vec<f64> = (0..at.len()).map(|i| (at[i].0 + if i + 1 < at.len() { at[i + 1].0 } else { at[0].0 + total }) / 2.0).collect();
+            plain.extend(mids);
+        }
+        plain.sort_by(f64::total_cmp);
+        for s in plain {
+            let here = self.radius_at(rooms, s);
+            let near = |(o, k): &(f64, Option<&Knot>)| {
+                let lost = k.map_or(0.0, |k| js_max(0.0, js_max(k.lost[0], k.lost[1])) * self.radius_at(rooms, *o));
+                let d = (s - o).abs();
+                (if round { js_min(d, total - d) } else { d }) < js_max(APART_FT, here / 4.0) + lost
+            };
+            if !at.iter().any(near) {
+                at.push((s, None));
+            }
+        }
+        at.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let run = Run { from: lo, to: hi, lo, hi, first: 0, last: self.seam.n() - 1 };
+        at.into_iter().filter_map(|(s, k)| Some((s, match k { Some(k) => self.turned(rooms, k)?, None => self.station(rooms, &run, s)? }))).collect()
     }
 
     /// No room along the edges where the shells meet too flat, too nearly shut, or too flat for the radius.
@@ -700,7 +1005,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
     /// The strip of one stretch between two gaps, or the one that runs round where there are none: with its stations, and
     /// where each stands. None where too few of them can be walked.
     #[allow(clippy::type_complexity)]
-    fn strip(&self, plan: &Plan, found: &[SeamCorner], span: Option<Span>) -> Option<(Placed, Vec<(f64, [Vec3; 3])>)> {
+    fn strip(&self, plan: &Plan, known: &Known, span: Option<Span>) -> Option<(Placed, Vec<(f64, [Vec3; 3])>)> {
         let (seam, t) = (self.seam, self.seam.t);
         let (total, rooms) = (seam.total, &plan.rooms);
         let start = plan.fans.first().map_or(0.0, |f| f.s);
@@ -709,7 +1014,9 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         let mut fans: Vec<(f64, &Fanned)> = plan.fans.iter().flat_map(|f| [(f.s, f), (f.s + total, f)]).filter(|(s, _)| *s < hi && (*s > lo || (span.is_none() && *s == lo))).collect();
         fans.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut out: Vec<(f64, Walked)> = vec![];
-        if span.is_none() && fans.is_empty() {
+        if self.by_width() {
+            out = self.straight(plan, &known.knots, [lo, hi], span.is_none());
+        } else if span.is_none() && fans.is_empty() {
             // A ring with no fan: each station half a step from the next.
             let run = Run { from: lo, to: hi, lo, hi, first: 0, last: seam.n() - 1 };
             let places = self.places(rooms, lo, hi, |sum| {
@@ -765,7 +1072,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         // The corners it goes round at the whole radius, for the note on those cut square.
         let within = |s: f64| span.is_none_or(|x| (s > x.lo && s < x.hi) || (s + total > x.lo && s + total < x.hi));
         let mut corners = vec![];
-        for c in found.iter().filter(|c| within(seam.starts[c.v]) && self.radius_at(rooms, seam.starts[c.v]) >= 0.999 * self.radius()) {
+        for c in known.found.iter().filter(|c| within(seam.starts[c.v]) && self.radius_at(rooms, seam.starts[c.v]) >= 0.999 * self.radius()) {
             corners.push(seam.path_of(c, plan.fans.iter().any(|f| f.c.v == c.v)).ok()?);
         }
         let stands = kept.iter().map(|(s, w)| (*s, [t.point(w.trim[0]), t.point(w.trim[1]), self.point(*s)])).collect();

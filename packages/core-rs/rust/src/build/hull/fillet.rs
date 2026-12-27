@@ -36,7 +36,7 @@ use crate::geometry::normals::{SMOOTH_CREASE_DEG, SmoothNormalsOpts, Welder, fla
 use crate::geometry::rasterise::FUZZ;
 use crate::geometry::relight::{Relit, SAME_DEG, relit_corners};
 use crate::given::Which;
-use crate::js::jsmath::{acos, cos, tan};
+use crate::js::jsmath::{acos, cos, sin, tan};
 use crate::js::jsnum::{js_max, js_min, js_sign, parse_js_number, to_fixed, to_js_string};
 use crate::js::map::JsSet;
 use crate::mesh::{Columns, Mesh, MeshBuilder};
@@ -1031,6 +1031,32 @@ fn taper_normals(secs: &mut [Section], beside: &dyn Fn(usize) -> (usize, usize),
     }
 }
 
+/// A section's points from A to B and its directions there: the round one of that chord and turn (arc_section), or, at a corner
+/// of a rim given by width, the round one square to the rim as the plane that halves the turn cuts it (Station.mitred). A strip
+/// is a prism from one corner to the next, so there each point is the same mix of the two ways from the edge as square to it.
+fn section_of(p: &[Vec3; 2], pl: &Laid, mitred: Option<f64>, segments: f64, what: &str) -> Result<(Vec<Vec3>, Vec<Vec3>), SohError> {
+    let [pa, pb] = p;
+    let ways = [sub(pa, &pl.m), sub(pb, &pl.m)];
+    let chord = distance(pa, pb);
+    // (Where the surface bends within the width the directions can meet far off, or behind the points.)
+    let meets = |k: usize| dot(&ways[k], &pl.d[k]) < 0.0 && len(&ways[k]) < 4.0 * chord;
+    let Some(theta) = mitred.filter(|_| meets(0) && meets(1)) else {
+        let (a, b) = (&pl.d[0], &pl.d[1]);
+        return Ok((arc_section(pa, a, pb, b, segments, Some(what))?, arc_tangents(pa, a, pb, b, segments, Some(what))?));
+    };
+    let (c, s) = (cos(theta), sin(theta));
+    let (a, b) = ([1.0, 0.0, 0.0], [c, s, 0.0]);
+    let (da, db) = ([-1.0, 0.0, 0.0], [-c, -s, 0.0]);
+    let mix = |q: &Vec3| {
+        let y = q[1] / s;
+        add(&scale(&ways[0], q[0] - y * c), &scale(&ways[1], y))
+    };
+    let mut ps: Vec<Vec3> = arc_section(&a, &da, &b, &db, segments, Some(what))?.iter().map(|q| add(&pl.m, &mix(q))).collect();
+    let last = ps.len() - 1;
+    (ps[0], ps[last]) = (*pa, *pb);
+    Ok((ps, arc_tangents(&a, &da, &b, &db, segments, Some(what))?.iter().map(|q| unit(&mix(q))).collect()))
+}
+
 /// A station's plane, the point its directions meet at in it, and those directions laid into it.
 #[derive(Clone, Copy)]
 struct Laid {
@@ -1452,9 +1478,13 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
         let steps = segments as usize;
         flats.push(1.0 - cos(turn / (2.0 * segments)));
         let mut secs: Vec<Section> = vec![];
+        let mut tangents: Vec<Vec<Vec3>> = vec![];
         for (i, pl) in planes.iter().enumerate() {
-            let [pa, pb] = &p[i];
-            let ps = if is_end(i) { vec![*pa; steps + 1] } else { arc_section(pa, &pl.d[0], pb, &pl.d[1], segments, Some(what))? };
+            let pa = &p[i][0];
+            // (An open strip's first station is its end.)
+            let mitred = if open { i.checked_sub(1).and_then(|i| st.get(i)) } else { st.get(i) }.and_then(|s| s.mitred);
+            let (ps, along_it) = if is_end(i) { (vec![*pa; steps + 1], vec![]) } else { section_of(&p[i], pl, mitred, segments, what)? };
+            tangents.push(along_it);
             if let Some(q) = ps.iter().find(|q| !(dot(&sub(q, pa), &pl.n).abs() <= FUZZ)) {
                 return Err(SohError::new(format!("{what}: the section at {} doesn't lie in its plane; this is a fault in the fillet", at(q))).into());
             }
@@ -1542,8 +1572,7 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
         // ---- the strip's normals: in the section's plane and square to the arc (its tangent crossed with the plane's normal),
         // facing as the shell at A does
         for (i, sec) in secs.iter_mut().enumerate().filter(|(i, _)| !is_end(*i)) {
-            let pl = &planes[i];
-            let raw: Vec<Vec3> = arc_tangents(&p[i][0], &pl.d[0], &p[i][1], &pl.d[1], segments, Some(what))?.iter().map(|tg| cross(tg, &sec.plane)).collect();
+            let raw: Vec<Vec3> = tangents[i].iter().map(|tg| cross(tg, &sec.plane)).collect();
             let sign = if dot(&raw[0], &loop_normal[&ids[0][i]]) >= 0.0 { 1.0 } else { -1.0 };
             sec.ns = raw.iter().map(|x| scale(&unit(x), sign)).collect();
         }

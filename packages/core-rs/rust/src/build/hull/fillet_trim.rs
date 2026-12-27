@@ -19,7 +19,7 @@ use crate::build::hull::kernel::{EdgeUses, HullMesh, MeshTri, SNAP_FT, edge_uses
 use crate::build::hull::refusal::{Caught, Stop};
 use crate::build::hull::slice::SurfacePoint;
 use crate::build::hull::surface_walk::{Around, ImprintOptions, ImprintOptionsNearlyFlat, Imprinted, NarrowTip, ROUTE_FT, TOO_MUCH, WalkResult, WalkResultStopped, imprint_loops, key_of, walk_on};
-use crate::build::hull::thin::ThinWays;
+use crate::build::hull::thin::{ThinWays, is_thin};
 use crate::format::errors::SohError;
 use crate::format::units::FEET_PER_METER;
 use crate::given::Which;
@@ -103,6 +103,9 @@ pub struct Station {
     pub dir_a: Vec3,
     pub dir_b: Vec3,
     pub turn: f64,
+    /// At a corner of a rim given by width, whose section stands on the plane that halves the turn there: the angle between the
+    /// sides square to the rim. The section is the round one of that angle as that plane cuts it.
+    pub(crate) mitred: Option<f64>,
 }
 
 /// A join: its stations in order along the seam, and each shell's whole trim loop (the stations' points among the rest, in the same order; a point several stations share is in its loop once).
@@ -505,6 +508,19 @@ impl Joined {
         self.work.set(self.work.get() - n as f64);
     }
 
+    /// A triangle's outward facing. A thin one's says nothing of the surface it is of, so on a rim of one solid, which has those a
+    /// cut or a union before left, it is the one its corners are lit by.
+    fn facing(&self, i: u32) -> Option<Vec3> {
+        let t = &self.m.tris[i as usize];
+        if self.by_width && is_thin(&t.v.map(|v| self.m.pos[v as usize])) {
+            let lit = t.c.iter().fold([0.0; 3], |s, c| add(&s, &c.normal));
+            if len(&lit) > 0.0 {
+                return Some(unit(&lit));
+            }
+        }
+        facing(&self.m, i)
+    }
+
     /// The triangle of shell x on the edge between two corners.
     fn on_edge(&self, a: u32, b: u32, x: Side) -> Option<u32> {
         self.uses.get(&key_of(a, b))?.iter().copied().find(|i| self.side_of[*i as usize] == x)
@@ -640,6 +656,8 @@ struct Walked {
     run: Option<usize>,
     /// On a stretch: how far along the seam it is (see `between`). In a fan: which of the seam's corners.
     x: f64,
+    /// Station.mitred.
+    mitred: Option<f64>,
 }
 
 /// A walk's end: the surface point in the union, where it is and its direction there.
@@ -922,7 +940,7 @@ impl Trim<'_> {
                 for k in li..li + if j.ends.is_some() { 1 } else { 2 } {
                     id_of.extend(loops[k].iter().copied().zip(imp_points[k].iter().copied()));
                 }
-                let stations = j.stations.iter().map(|w| Station { a: id_of[&w.trim[0]], b: id_of[&w.trim[1]], dir_a: w.dir[0], dir_b: w.dir[1], turn: angle_of(-dot(&w.dir[0], &w.dir[1])) }).collect();
+                let stations = j.stations.iter().map(|w| Station { a: id_of[&w.trim[0]], b: id_of[&w.trim[1]], dir_a: w.dir[0], dir_b: w.dir[1], turn: angle_of(-dot(&w.dir[0], &w.dir[1])), mitred: w.mitred }).collect();
                 let ends = j.ends.map(|e| e.map(|x| id_of[&x]));
                 let (loop_a, loop_b) = match ends {
                     None => (imp_loops[li].clone(), imp_loops[li + 1].clone()),
@@ -1088,7 +1106,7 @@ impl<'t, 'a> Seam<'t, 'a> {
         let (Some(ta), Some(tb), 2) = (u.on_edge(e0, e1, 0), u.on_edge(e0, e1, 1), on) else {
             return t.refuse(format!("the seam at {} isn't an edge between one face of each part; this is a fault in the fillet", at(&p)));
         };
-        let (Some(na), Some(nb)) = (facing(t.m, ta), facing(t.m, tb)) else {
+        let (Some(na), Some(nb)) = (u.facing(ta), u.facing(tb)) else {
             return t.refuse(format!("the seam at {} runs along a face with no area; this is a fault in the fillet", at(&p)));
         };
         let theta = PI - angle_of(dot(&na, &nb));
@@ -1154,7 +1172,7 @@ impl<'t, 'a> Seam<'t, 'a> {
         let s = js_min(1.0, js_max(0.0, (along - self.starts[k]) / self.lens[k]));
         let p = add(t.pos(e.e0), &scale(&sub(t.pos(e.e1), t.pos(e.e0)), s));
         self.check_angle(&e, &p)?;
-        let mut out = Walked { trim: [0; 2], dir: [[0.0; 3]; 2], nrm: [[0.0; 3]; 2], run: None, x: 0.0 };
+        let mut out = Walked { trim: [0; 2], dir: [[0.0; 3]; 2], nrm: [[0.0; 3]; 2], run: None, x: 0.0, mitred: None };
         for x in SIDES {
             let w = t.m.tris[e.tri[x] as usize].v.map(|v| if v == e.e0 { 1.0 - s } else if v == e.e1 { s } else { 0.0 });
             let r = t.walk_on(x, &SurfacePoint { tri: e.tri[x], w }, &e.d[x], e.setback)?;
@@ -1174,7 +1192,7 @@ impl<'t, 'a> Seam<'t, 'a> {
         let e = self.edge(k)?;
         let v = if end { e.e1 } else { e.e0 };
         self.check_angle(&e, t.pos(v))?;
-        let mut out = Walked { trim: [0; 2], dir: [[0.0; 3]; 2], nrm: [[0.0; 3]; 2], run: None, x: 0.0 };
+        let mut out = Walked { trim: [0; 2], dir: [[0.0; 3]; 2], nrm: [[0.0; 3]; 2], run: None, x: 0.0, mitred: None };
         for x in SIDES {
             let d = add(&scale(&e.d[x], e.setback), &scale(&e.t, if end { mu } else { -mu }));
             let r = t.walk_on(x, &t.u.at_corner(e.tri[x], v), &d, len(&d))?;
@@ -1365,7 +1383,7 @@ impl<'t, 'a> Seam<'t, 'a> {
             let w = unit(&sub(&x.o, &py));
             let dy = unit(&sub(&scale(&to_y, -1.0), &scale(&w, -dot(&to_y, &w))));
             let ix = t.add_point(r.s, r.p, len(&d));
-            let mut made = Walked { trim: [ix, iy], dir: [dx, dy], nrm: [nx, w], run: None, x: q0 as f64 };
+            let mut made = Walked { trim: [ix, iy], dir: [dx, dy], nrm: [nx, w], run: None, x: q0 as f64, mitred: None };
             if c.x == 1 {
                 made.trim.reverse();
                 made.dir.reverse();
