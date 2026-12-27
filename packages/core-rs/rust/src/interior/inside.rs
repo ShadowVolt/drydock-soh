@@ -39,8 +39,8 @@ use crate::vec3::{add, box_of, dot, sub, Vec3};
 use std::sync::Arc;
 
 /// How much larger than the inner space the hole is, and what is tried when a cut that large would leave two faces a hair apart.
-const HOLES_FT: [f64; TRIES] = [0.1, 0.13, 0.08, 0.17];
-const TRIES: usize = 4;
+pub(super) const HOLES_FT: [f64; TRIES] = [0.1, 0.13, 0.08, 0.17];
+pub(super) const TRIES: usize = 4;
 /// What is left of a space and holds less than this is no place to be, in cubic feet.
 const CRUMB: f64 = 0.01;
 const WHAT: &str = "can't cut the room out";
@@ -241,7 +241,7 @@ pub(super) fn gives_way(r: &RoomRecord) -> bool {
 }
 
 /// The number in a room's key: of two the one made later has the larger.
-fn made_as(key: &Text) -> f64 {
+pub(super) fn made_as(key: &Text) -> f64 {
     key.to_string().rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or(f64::INFINITY)
 }
 
