@@ -138,7 +138,7 @@ describe('outliner group and ungroup buttons', () => {
   });
 
   it('enables Ungroup when a group is selected, shows Ctrl+Shift+G in tooltip, and runs object.ungroup', async () => {
-    const doc = new api.DesignDocument(api.newDesign('spacecraft', 'G'));
+    const doc = new api.DesignDocument(api.newDesign('spacecraft', 'G') as never);
     doc.apply(api.commandOfEdits([box(0), box(5)], 'Boxes') as never);
     const gIds = doc.design.parts.map((p) => p.id);
     doc.apply(api.commandOfEdits([api.groupParts(gIds, 'Nacelle')], 'Group') as never);
