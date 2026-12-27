@@ -300,12 +300,12 @@ impl Hull {
             let d = self.deep(&p);
             if d > best.1 { (p, d) } else { best }
         });
-        // From there on uphill, in smaller and smaller steps.
+        // From there on uphill, in smaller and smaller steps, aslant too: between two walls as near as one another no straight one gets on.
         let mut step = wide.iter().copied().fold(0.0, f64::max) / SIDE as f64;
         let mut left = 200;
-        while step > 0.02 && left > 0 {
+        while step > 0.005 && left > 0 {
             left -= 1;
-            let next = (0..6).map(|i| std::array::from_fn(|k| at[k] + if i / 2 == k { step * (1.0 - 2.0 * (i % 2) as f64) } else { 0.0 })).map(|p| (p, self.deep(&p))).fold((at, deep), |a, b| if b.1 > a.1 { b } else { a });
+            let next = (0..27_i32).map(|i| [i % 3, i / 3 % 3, i / 9]).map(|c| std::array::from_fn(|k| at[k] + step * f64::from(c[k] - 1))).map(|p| (p, self.deep(&p))).fold((at, deep), |a, b| if b.1 > a.1 { b } else { a });
             if next.1 > deep + 1e-6 {
                 (at, deep) = next;
             } else {

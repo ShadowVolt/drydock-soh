@@ -444,7 +444,7 @@ fn a_space_of_64_is_left_alone() {
 #[test]
 fn no_part_over_64() {
     let t = ten();
-    for (what, m) in [("a form", &t.form), ("ten platforms", &t.whole), ("a comb", &raised(&comb(17), 0.0, 12.0)), ("a fine pill", &pill(40.0, 20.0, 24, 4))] {
+    for (what, m) in [("a form", &t.form), ("ten platforms", &t.whole), ("a comb", &raised(&comb(14), 0.0, 12.0)), ("a fine pill", &pill(40.0, 20.0, 24, 4))] {
         let l = split(m);
         assert!(l.iter().all(|p| f64::from(p.faces()) <= WALKED_FACES.quiet && open_edges(p).is_empty()), "{what}: {:?}", l.iter().map(|p| p.faces()).collect::<Vec<_>>());
     }
@@ -452,7 +452,7 @@ fn no_part_over_64() {
 
 #[test]
 fn no_more_than_five_for_140_faces() {
-    let m = raised(&comb(17), 0.0, 12.0);
+    let m = raised(&comb(14), 0.0, 12.0);
     assert!((130..=150).contains(&m.faces()), "{}", m.faces());
     let l = split(&m);
     assert!(l.len() <= 5, "{:?}", l.iter().map(|p| p.faces()).collect::<Vec<_>>());

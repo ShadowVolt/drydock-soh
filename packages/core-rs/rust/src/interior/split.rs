@@ -68,8 +68,21 @@ struct Part {
     cuts: Vec<(Vec3, f64, bool)>,
 }
 
-/// The pieces of a space, the largest first.
+/// The pieces of a space, the largest first. A flat area may come to a face more once it is made, so where one does the pieces are made a little smaller.
 fn pieces_of(m: &Arc<Mesh>, most: usize, up: &Vec3) -> Result<Vec<Arc<Mesh>>, SohError> {
+    let first = pieces_aimed(m, most, up)?;
+    for spare in [2, 6] {
+        if first.iter().any(|p| p.faces() as usize > most) {
+            let l = pieces_aimed(m, most.saturating_sub(spare), up)?;
+            if l.iter().all(|p| p.faces() as usize <= most) {
+                return Ok(l);
+            }
+        }
+    }
+    Ok(first)
+}
+
+fn pieces_aimed(m: &Arc<Mesh>, most: usize, up: &Vec3) -> Result<Vec<Arc<Mesh>>, SohError> {
     let whole = Solid::of_mesh(m).tidy()?;
     let mut ways = vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     for n in directions(m).into_iter().chain([*up]) {
