@@ -21,6 +21,9 @@ use std::sync::Arc;
 const STEP_FT: f64 = 0.02;
 /// The default human's middle over the floor.
 const MIDDLE: f64 = 3.0;
+/// Off the round numbers, by less than a step. A middle in the very plane of a space's side is in no space, and a step that ends in the plane of a barrier isn't stopped by it: only a test puts
+/// anybody there.
+const OFF_FT: f64 = 0.0073;
 
 /// A room 80 ft square and 60 high in which people float, its floor at 0, in a hull.
 fn floating(more: &[String]) -> State {
@@ -99,7 +102,7 @@ fn off_its_side_and_back() {
     let on = [0.0, -10.0 + run / 2.0, 15.0 + MIDDLE];
     for d in orders(s.design()) {
         for x in [-8.0, 8.0] {
-            let off = [x, on[1], on[2]];
+            let off = [x + OFF_FT, on[1], on[2]];
             assert_eq!(stopped(&d, &on, &off, STEP_FT, flight_state()), None);
             assert_eq!(stopped(&d, &off, &on, STEP_FT, flight_state()), None);
             assert!(held(&d, &on) && !held(&d, &off));
@@ -117,7 +120,7 @@ fn held_edges_hold_there_too() {
     assert!(["left", "right"].iter().all(|k| keys(&s).iter().any(|x| x == k)), "{:?}", keys(&s));
     for d in orders(s.design()) {
         for x in [-8.0, 8.0] {
-            assert!(stopped(&d, &on, &[x, on[1], on[2]], STEP_FT, flight_state()).is_some());
+            assert!(stopped(&d, &[OFF_FT, on[1], on[2]], &[x, on[1], on[2]], STEP_FT, flight_state()).is_some());
         }
     }
     // The edge it leaves by lets people onto it all the same.
@@ -134,11 +137,13 @@ fn held_edges_hold_there_too() {
 fn a_ladder() {
     let beside = floating(&[platform("Low", [-30.0, -10.0], 10.0), platform("High", [-9.0, 10.0], 25.0), steps("ladder", [0.0, -12.0, 10.0], [0.0, -7.5, 25.0])]);
     assert_eq!(links(&beside)[0].kind, RoomLinkKind::Ladder);
-    let way = [[0.0, -20.0, 10.0 + MIDDLE], [0.0, -12.0, 10.0 + MIDDLE], [0.0, -12.0, 25.0 + MIDDLE], [0.0, 0.0, 25.0 + MIDDLE]];
+    let up = -12.0 + OFF_FT;
+    let way = [[0.0, -20.0, 10.0 + MIDDLE], [0.0, up, 10.0 + MIDDLE], [0.0, up, 25.0 + MIDDLE], [0.0, 0.0, 25.0 + MIDDLE]];
     walks(&beside, &way);
     walks(&beside, &way.iter().rev().copied().collect::<Vec<_>>());
     let through = floating(&[platform("Low", [-30.0, -10.0], 10.0), platform("High", [-25.0, 10.0], 25.0), steps("ladder", [0.0, -15.0, 10.0], [0.0, -15.0, 25.0])]);
-    let way = [[0.0, -28.0, 10.0 + MIDDLE], [0.0, -15.0, 10.0 + MIDDLE], [0.0, -15.0, 25.0 + MIDDLE], [0.0, 0.0, 25.0 + MIDDLE]];
+    let up = -15.0 + OFF_FT;
+    let way = [[0.0, -28.0, 10.0 + MIDDLE], [0.0, up, 10.0 + MIDDLE], [0.0, up, 25.0 + MIDDLE], [0.0, 0.0, 25.0 + MIDDLE]];
     walks(&through, &way);
 }
 

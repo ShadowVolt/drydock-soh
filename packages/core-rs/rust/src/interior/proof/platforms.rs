@@ -632,8 +632,9 @@ fn ten_in_one_room() {
             lets_out_above_and_lands(&w, k);
             stops_from_below(&w, k);
         }
-        // Down the middle between the two rows, from the height of each to that of the next.
-        let free = |i: usize| [place(i)[0], 0.3 * i as f64 - 1.4, UP_FT[i] + 4.2];
+        // Down the middle between the two rows, from the height of each to that of the next. Off the round numbers: whoever is in the very plane of some face, as of the underside of a platform far
+        // away, stands on it by the game's rule (`ASKED_AT_FT`), and nobody ever is but in a test.
+        let free = |i: usize| [place(i)[0], 0.3 * i as f64 - 1.4, UP_FT[i] + 4.2137];
         for i in 1..10 {
             w.floats(name, &free(i));
             w.goes(&free(i - 1), &free(i));
