@@ -559,6 +559,27 @@ fn a_platform_new_in_one_linked_hall_stands_in_the_other() {
     }
 }
 
+/// What stood on a platform that is deleted stays in its hall, and doesn't come into the linked one, where the platform with its own things is.
+#[test]
+fn what_stood_on_a_deleted_platform_isnt_doubled_in_the_linked_hall() {
+    let s = also(&hall(&[stage("Stage", [-15.0, 0.0, 10.0])]), &super::following::crate_at([-15.0, 1.0, 10.5], ""));
+    let mut d = doc(&s);
+    step(&mut d, &[&copied(r#""$Hall""#, [0.0, 60.0, 0.0], true)]);
+    let crates = |s: &State| -> Vec<Vec3> {
+        let all = s.design().parts.iter().filter(|p| p.ty == MESH).filter_map(|p| part_bounds(p)).filter(|b| (0..3).all(|k| (b.max[k] - b.min[k] - 1.0).abs() < 1e-3));
+        let mut l: Vec<Vec3> = all.map(|b| crate::vec3::mid(&b.min, &b.max)).collect();
+        l.sort_by(|a, b| a[1].total_cmp(&b[1]));
+        l
+    };
+    let there = crates(d.state());
+    assert_eq!(there.len(), 2);
+    for name in ["Stage", "Stage 2"] {
+        step(&mut d, &[&format!(r#"{{"op":"removeRoom","args":["${name}"]}}"#)]);
+        assert_eq!(crates(d.state()), there, "{name} deleted");
+        is_sound(name, d.state());
+    }
+}
+
 #[test]
 fn a_platform_copied_with_its_room_stands_in_the_rooms_copy() {
     let (s, _) = says(&hall(&[stage("Stage", [0.0, 0.0, 10.0])]), &copied(r#""$Hall","$Stage""#, [0.0, 60.0, 0.0], false)).unwrap();
