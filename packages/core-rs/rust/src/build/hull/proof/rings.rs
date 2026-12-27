@@ -4,12 +4,15 @@
 
 use super::super::kernel::{check_closed_solid, signed_volume};
 use super::super::form_ways::Ways;
-use super::super::rings::{form_mesh, FaceOf, FormMesh, Skin};
+use super::super::forms::FormState;
+use super::super::rings::{between, clear_build, drawn_places, form_mesh, FaceOf, FormMesh, Rounds, Skin};
+use super::forms::{form, mesh, n, shape, ship, state, then, with_faces};
 use crate::build::shapes::faces_from_polygons;
-use crate::companion::drawings::{section_axes, FormDrawing, FormEnds, FormSection};
+use crate::companion::drawings::{section_axes, FormDrawing, FormEnds, FormHole, FormSection, HoleMode};
 use crate::companion::{Axis, Text};
 use crate::model::mat4::{identity, Mat4};
-use crate::vec3::{distance, Vec3};
+use crate::geometry::rasterise::tri_normal;
+use crate::vec3::{add, distance, scale, sub, Vec3};
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 
@@ -254,25 +257,193 @@ fn both_sides_of_a_half_are_parted_alike() {
     }
 }
 
+/// Every place on a form's sides is found on the face it is on, and stands there with its z out of the form.
+#[track_caller]
+fn found_on_its_faces(f: &FormDrawing) {
+    let (m, skin) = (closed(f), Skin::of(f).unwrap());
+    let pos = m.faces.shape.pos.view();
+    for (i, of) in m.of.iter().enumerate() {
+        let FaceOf::Side { .. } = of else { continue };
+        for t in m.faces.tris(i as u32) {
+            let p = pos.tri(t);
+            let middle: Vec3 = std::array::from_fn(|k| (p[0][k] + p[1][k] + p[2][k]) / 3.0);
+            let near = skin.nearest(&middle, 1.0).unwrap();
+            assert!(near.far < 1e-5 && near.on == *of, "{middle:?}: {near:?}, smooth: {}", f.smooth);
+            let FaceOf::Side { ring, side } = near.on else { panic!("{near:?}") };
+            let on = skin.frame_on(ring as usize, near.t, side as usize, near.r).unwrap();
+            assert!(distance(&[on[3], on[7], on[11]], &middle) < 1e-5, "{middle:?}: {on:?}");
+            let out = tri_normal(&p.map(|p| *p));
+            assert!(crate::vec3::dot(&[on[2], on[6], on[10]], &out) > 1.0 - 1e-6, "{middle:?}: {on:?}, {out:?}");
+        }
+    }
+}
+
 #[test]
 fn a_place_on_a_form_is_found_on_the_faces_it_is_made_of() {
     for (smooth, frame) in [false, true].into_iter().flat_map(|s| FRAMES.map(|f| (s, f))) {
-        let f = FormDrawing { smooth, frame, ..sinking() };
-        let (m, skin) = (closed(&f), Skin::of(&f).unwrap());
-        let pos = m.faces.shape.pos.view();
-        for (i, of) in m.of.iter().enumerate() {
-            let FaceOf::Side { .. } = of else { continue };
-            for t in m.faces.tris(i as u32) {
-                let p = pos.tri(t);
-                let middle: Vec3 = std::array::from_fn(|k| (p[0][k] + p[1][k] + p[2][k]) / 3.0);
-                let near = skin.nearest(&middle, 1.0).unwrap();
-                assert!(near.far < 1e-5 && near.on == *of, "{middle:?}: {near:?}, smooth: {smooth}");
-                let FaceOf::Side { ring, side } = near.on else { panic!("{near:?}") };
-                let on = skin.frame_on(ring as usize, near.t, side as usize, near.r).unwrap();
-                assert!(distance(&[on[3], on[7], on[11]], &middle) < 1e-5, "{middle:?}: {on:?}");
-                let out = crate::geometry::rasterise::tri_normal(&p.map(|p| *p));
-                assert!(crate::vec3::dot(&[on[2], on[6], on[10]], &out) > 1.0 - 1e-6, "{middle:?}: {on:?}, {out:?}");
+        found_on_its_faces(&FormDrawing { smooth, frame, ..sinking() });
+    }
+}
+
+// ------------------------------------------------------------------ round corners between the sections
+
+/// A smooth half with corners top, side, foot and keel. Each section: where it is, how high its top is, where its side is, and the radii of side and foot.
+fn four(sections: [(f64, f64, [f64; 2], [f64; 2]); 3]) -> FormDrawing {
+    let of = |(at, top, [w, z], [side, foot]): (f64, f64, [f64; 2], [f64; 2])| (at, [[0.0, top, 0.0], [w, z, side], [w - 2.0, -3.0, foot], [0.0, -5.0, 0.0]]);
+    let all = sections.map(of);
+    let mut f = drawn(Axis::Y, true, &all.each_ref().map(|(at, l)| (*at, &l[..])));
+    f.corners = ["top", "side", "foot", "keel"].map(Text::from).to_vec();
+    FormDrawing { smooth: true, ..f }
+}
+/// Its side is round in the first section, sharp in the next and round again.
+fn round_and_sharp() -> FormDrawing {
+    four([(0.0, 7.0, [10.0, 0.0], [1.0, 0.0]), (11.0, 9.0, [16.0, 2.0], [0.0, 0.0]), (16.0, 8.0, [14.0, 2.0], [1.0, 0.0])])
+}
+/// The radius of its foot in the second section is longer than the side it is on.
+fn long_radius() -> FormDrawing {
+    four([(0.0, 6.0, [14.0, -1.0], [0.5, 0.5]), (12.0, 7.0, [10.0, 1.0], [0.5, 9.0]), (14.0, 9.0, [11.0, 2.0], [0.5, 0.5])])
+}
+
+fn rounds(f: &FormDrawing) -> Rounds {
+    clear_build(f).unwrap_or_else(|e| panic!("{}", e.message)).rounds
+}
+
+/// It is closed, its sections are where they were drawn, and between them every corner is on its curve.
+#[track_caller]
+fn clear_by_its_corners(f: &FormDrawing) {
+    let m = closed(f);
+    assert_eq!(rounds(f), Rounds::ByCorner);
+    let (own, was) = (m.rings.iter().filter(|r| r.on == 0.0).flat_map(|r| &r.places), drawn_places(f));
+    assert_eq!(own.clone().count(), was.len());
+    assert!(own.zip(&was).all(|(p, q)| distance(p, q) < 1e-4));
+    let at: Vec<f64> = f.sections.iter().map(|s| s.at).collect();
+    let side = m.sides.iter().position(|id| *id == *"side").unwrap();
+    for r in m.rings.iter().filter(|r| r.on > 0.0) {
+        let on = [0, 2].map(|k| between(&at, &|i| f.sections[i].places[1][k], r.section as usize, r.on, true));
+        assert!((r.sharp[side][0] - on[0]).abs() < 1e-9 && (r.sharp[side][2] - on[1]).abs() < 1e-9, "{r:?}");
+    }
+}
+
+#[test]
+fn a_corner_round_in_one_section_and_sharp_in_the_next_is_clear() {
+    clear_by_its_corners(&round_and_sharp());
+}
+
+#[test]
+fn a_radius_longer_than_its_side_is_clear() {
+    clear_by_its_corners(&long_radius());
+}
+
+#[test]
+fn a_hole_goes_by_its_corners_too() {
+    let follow = FormHole { id: Text::from("bore"), mode: HoleMode::Follow, thickness: 0.1, corners: vec![], half: false, sections: vec![], extra: None };
+    let around = FormDrawing { ends: FormEnds::None, holes: vec![follow.clone()], ..round_and_sharp() };
+    clear_by_its_corners(&around);
+    // A hole whose own corner is round here and sharp there, in a plain form.
+    let plain: [[f64; 3]; 2] = [[20.0, -12.0, 0.0], [20.0, 12.0, 0.0]];
+    let own = round_and_sharp();
+    let hole = FormHole { mode: HoleMode::Custom, thickness: 0.5, corners: own.corners.clone(), half: true, sections: own.sections.clone(), ..follow };
+    let f = FormDrawing { smooth: true, ends: FormEnds::None, holes: vec![hole], ..drawn(Axis::Y, true, &[(0.0, &plain), (11.0, &plain), (16.0, &plain)]) };
+    assert!(closed(&f).of.iter().any(|x| matches!(x, FaceOf::HoleSide { .. })));
+    assert_eq!(rounds(&f), Rounds::ByCorner);
+}
+
+#[test]
+fn a_form_through_itself_names_its_corner() {
+    // The back of a dish goes out through the side, low down, whatever its foot's radius is.
+    let outer = |r: f64| [[5.0, 0.0, r], [5.0, 10.0, 0.0]];
+    let (rim, back) = (|r: f64| [[4.0, 1.0, r], [2.0, 3.0, 0.0]], |r: f64| [[12.0, 1.0, r], [2.0, 3.0, 0.0]]);
+    for (smooth, r) in [(false, 0.0), (true, 0.0), (true, 0.5)] {
+        let mut f = FormDrawing { smooth, ..drawn(Axis::Y, true, &[(0.0, &outer(r)), (30.0, &outer(r)), (30.0, &rim(r)), (20.0, &back(r))]) };
+        f.corners = ["foot", "roof"].map(Text::from).to_vec();
+        let e = form_mesh(&f).err().unwrap_or_else(|| panic!("not refused")).message;
+        assert!(e.contains("runs through itself near section 1, at corner 'foot', around (") && !e.contains("roof"), "{e}");
+    }
+}
+
+#[test]
+fn what_builds_today_is_the_same() {
+    // A cockpit with a corner that is round in the middle alone, and a hull that narrows, with what they held before there was a second way to make them.
+    let nose: [[f64; 3]; 5] = [[1.0, 2.0, 0.0], [3.0, 3.0, 0.0], [2.5, 5.0, 0.0], [3.0, 7.0, 0.0], [1.0, 8.0, 0.0]];
+    let middle: [[f64; 3]; 5] = [[3.0, 0.0, 0.5], [7.0, 2.0, 0.5], [5.5, 5.0, 0.0], [7.0, 8.0, 1.0], [3.0, 11.0, 0.0]];
+    let cockpit = drawn(Axis::Y, true, &[(0.0, &nose), (12.0, &middle), (30.0, &middle), (40.0, &nose)]);
+    for (f, volume, tris) in [(cockpit, 4003.407214263522, 784), (sinking(), 52800.58441466022, 352)] {
+        let f = FormDrawing { smooth: true, ..f };
+        let m = closed(&f);
+        assert_eq!((rounds(&f), m.faces.corners_len() / 3), (Rounds::ByPoint, tris));
+        let is = signed_volume(&m.faces);
+        assert!((is - volume).abs() < 1e-9 * volume, "{is} and not {volume}");
+        // Each place between two sections is on the curve through its own places in all of them.
+        let sections: Vec<&Vec<Vec3>> = m.rings.iter().filter(|r| r.on == 0.0).map(|r| &r.places).collect();
+        let at: Vec<f64> = f.sections.iter().map(|s| s.at).collect();
+        for r in m.rings.iter().filter(|r| r.on > 0.0) {
+            for (j, p) in r.places.iter().enumerate() {
+                let on = [0, 2].map(|k| between(&at, &|i| sections[i][j][k], r.section as usize, r.on, true));
+                assert!((p[0] - on[0]).abs() < 1e-9 && (p[2] - on[1]).abs() < 1e-9, "place {j}: {p:?} and not {on:?}");
             }
         }
     }
+}
+
+#[test]
+fn what_stands_on_the_form_stands_on_the_new_rings() {
+    for f in [round_and_sharp(), long_radius()] {
+        found_on_its_faces(&f);
+        let (s, id) = ship(&f);
+        assert_eq!((state(&s, id), rounds(&f)), (Some(FormState::Drawn), Rounds::ByCorner));
+        // A small plate a hair over a side between two of the new rings.
+        let m = closed(&f);
+        let face = m.of.iter().position(|x| *x == FaceOf::Side { ring: 1, side: 0 }).unwrap() as u32;
+        let t = m.faces.shape.pos.view().tri(m.faces.tris(face).start).map(|p| *p);
+        let middle = scale(&add(&add(&t[0], &t[1]), &t[2]), 1.0 / 3.0);
+        let over = scale(&tri_normal(&t), 0.02);
+        let plate = t.map(|p| add(&add(&middle, &scale(&sub(&p, &middle), 0.5)), &over));
+        // A polygon goes round the other way than a stored triangle.
+        let (s, on) = with_faces(&s, &[vec![plate[0], plate[2], plate[1]]]);
+        // The form two feet higher takes it along.
+        let mut up = form(&s, id);
+        up.sections.iter_mut().flat_map(|x| &mut x.places).for_each(|p| p[2] += 2.0);
+        let now = then(&s, "setForm", vec![n(id.0), shape(&up)]);
+        assert_eq!((state(&now, id), rounds(&up)), (Some(FormState::Drawn), Rounds::ByCorner));
+        let (was, is) = (mesh(&s, on), mesh(&now, on));
+        assert_eq!(was.corners_len(), is.corners_len());
+        for (p, q) in was.shape.pos.view().iter().zip(is.shape.pos.view().iter()) {
+            assert!(distance(&add(p, &[0.0, 0.0, 2.0]), q) < 1e-5, "{p:?}: {q:?}");
+        }
+    }
+}
+
+// ------------------------------------------------------------------ the point limit
+
+/// Sections 4 ft apart, all alike and about round, the first `round` of their corners with a radius.
+fn many(sections: usize, corners: usize, round: usize, half: bool, smooth: bool) -> FormDrawing {
+    let turn = if half { PI } else { 2.0 * PI };
+    let angle = |i: usize| turn * (i as f64 + 0.5) / corners as f64 - PI / 2.0;
+    let l: Vec<[f64; 3]> = (0..corners).map(|i| [10.0 * angle(i).cos(), 10.0 * angle(i).sin(), if i < round { 0.2 } else { 0.0 }]).collect();
+    let all: Vec<Section> = (0..sections).map(|s| (4.0 * s as f64, &l[..])).collect();
+    FormDrawing { smooth, ..drawn(Axis::Y, half, &all) }
+}
+
+#[test]
+fn too_many_points_says_how_many_fit() {
+    let why = |f: &FormDrawing| form_mesh(f).err().unwrap_or_else(|| panic!("not refused")).message;
+    let e = why(&many(30, 24, 5, true, true));
+    let said = "its 30 sections of 88 points each make 10,560 points with the rings between them, and a form can have 8,192. 23 such sections fit, or these 30 with 2 round corners a side in place of 5";
+    assert!(e.ends_with(said), "{e}");
+    closed(&many(23, 24, 5, true, true));
+    closed(&many(30, 24, 2, true, true));
+    // No more than that would.
+    why(&many(24, 24, 5, true, true));
+    why(&many(30, 24, 3, true, true));
+
+    // With no round corner to give up.
+    let e = why(&many(60, 40, 0, false, true));
+    assert!(e.ends_with("make 9,600 points with the rings between them, and a form can have 8,192. 51 such sections fit, or these 60 with 34 corners in place of 40"), "{e}");
+    closed(&many(51, 40, 0, false, true));
+    closed(&many(60, 34, 0, false, true));
+
+    // Too many in one section, however few sections there are.
+    let e = why(&many(2, 200, 20, true, false));
+    assert!(e.ends_with("its 2 sections have 560 points each, and a section can have 512. These 2 fit with 14 round corners a side in place of 20"), "{e}");
+    closed(&many(2, 200, 14, true, false));
 }
