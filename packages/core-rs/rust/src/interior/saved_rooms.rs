@@ -810,13 +810,19 @@ fn expected(c: &Companion, pp: &PlacedProp, of: &CachedProp) -> Result<Option<Ex
     }
     let to: To = &|id| ids.get(&id).copied();
     let (rooms, links) = moved(&r.rooms, &r.links, &at)?;
-    let room = |x: &Arc<RoomRecord>| {
+    // What stands in a room of the copy and is none of the library's, as a platform that was put there or that the library has no more, stays in it, and is no change of the room.
+    let known: Vec<&Text> = r.rooms.iter().filter_map(|(k, _)| here.rooms.get(k)).collect();
+    let room = |k: &Text, x: &Arc<RoomRecord>| {
         let x = named_room(&renumbered(x, to), &here.names);
-        let inside = x.inside.iter().filter_map(|k| here.rooms.get(k).cloned()).collect();
+        let named: Vec<Text> = x.inside.iter().filter_map(|k| here.rooms.get(k).cloned()).collect();
+        let now = here.rooms.get(k).and_then(|h| c.rooms.as_ref()?.rooms.get(h));
+        let mut inside: Vec<Text> = now.map_or_else(Vec::new, |r| r.inside.iter().filter(|i| named.contains(i) || !known.contains(i)).cloned().collect());
+        let more: Vec<Text> = named.into_iter().filter(|i| !inside.contains(i)).collect();
+        inside.extend(more);
         Arc::new(RoomRecord { inside, ..x })
     };
     let link = |x: &Arc<RoomLink>| Arc::new(on_rooms(&named_link(&renumbered_link(x, to), &here.names), &here.rooms, &rooms));
-    let named = rooms.iter().map(|(k, x)| (k.clone(), room(x))).collect();
+    let named = rooms.iter().map(|(k, x)| (k.clone(), room(k, x))).collect();
     let links = links.iter().map(|(k, x)| (k.clone(), link(x))).collect();
     Ok(Some(Expected { rooms: named, links, at }))
 }

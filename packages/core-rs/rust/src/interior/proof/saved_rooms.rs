@@ -74,6 +74,60 @@ fn a_room_is_saved_with_its_platforms() {
     super::room_edits::is_sound("placed", &ship);
 }
 
+/// A library with these made in it, and a room of them saved.
+fn hall_saved(edits: &[String], name: &str) -> State {
+    let s = empty_ship().unwrap();
+    let library = PropLibrary { id: Text::from("a-library"), next: 1.0, props: Rec::new() };
+    let s = State::new(s.design().clone(), Arc::new(Companion { library: Some(Arc::new(library)), ..(**s.companion()).clone() }));
+    let s = edits.iter().fold(s, |s, e| super::kit::also(&s, e));
+    super::kit::also(&s, &format!(r#"{{"op":"saveRoom","args":[["${name}"],"Set"]}}"#))
+}
+
+fn stage_in_hall(name: &str, p: Vec3) -> [String; 2] {
+    use super::kit::{at, made};
+    [made("box", "Hall", [40.0, 30.0, 24.0], &at([0.0; 3])), made("box", name, [10.0, 10.0, 4.0], &at(p)).replace(&format!(r#"{{"name":"{name}"}}"#), &format!(r#"{{"name":"{name}","platform":{{"in":"$Hall"}}}}"#))]
+}
+
+/// Whoever is on it is on it alone, it is cut out of the hall, and the hall has it.
+#[track_caller]
+fn stands_in_the_hall(what: &str, s: &State, name: &str) {
+    use super::kit::{holding, room, rooms};
+    let r = room(s, name);
+    assert_eq!(holding(s, &[r.frame[3], r.frame[7], r.frame[11] + 1.0]), [name], "{what}");
+    assert!(holding(s, &[r.frame[3], r.frame[7], r.frame[11] - 0.5]).is_empty(), "{what}: in its slab");
+    let e = rooms(s);
+    let hosts: Vec<String> = e.rooms.values().filter(|h| h.inside.iter().any(|k| e.rooms.get(k).is_some_and(|x| Arc::ptr_eq(x, &r)))).map(|h| h.name.to_string()).collect();
+    assert_eq!(hosts, ["Hall"], "{what}");
+    super::room_edits::is_sound(what, s);
+}
+
+/// The library's hall without the platform it had, and a platform that was put into the hall in the ship: each stays in the hall, which follows its library as before.
+#[test]
+fn platforms_the_library_doesnt_have_stay_in_their_hall() {
+    use super::kit::{also, room, ship};
+    let lib = hall_saved(&stage_in_hall("Stage", [5.0, 0.0, 9.0]), "Hall");
+    let wide = |s: &State| -> f64 {
+        let xs: Vec<f64> = super::pieces_of(&room(s, "Hall").seen)[0].outline.iter().map(|c| c.at[0]).collect();
+        xs.iter().copied().fold(f64::MIN, f64::max) - xs.iter().copied().fold(f64::MAX, f64::min)
+    };
+    let placed = place(&ship([-60.0; 3], [60.0; 3], &[]), &lib, translation(&[-10.0, 5.0, 0.0]));
+    let gone = also(&also(&also(&lib, r#"{"op":"removeRoom","args":["$Stage"]}"#), r#"{"op":"saveRoom","args":[["$Hall"],"Set"]}"#), r#"{"op":"resizeRoom","args":["$Hall","p1.1",4]}"#);
+    let now = update(&placed, &gone);
+    stands_in_the_hall("deleted in the library", &now, "Stage");
+    assert!((wide(&now) - 44.0).abs() < 1e-6, "{}", wide(&now));
+
+    let [_, mine] = stage_in_hall("Mine", [-22.0, 5.0, 12.0]);
+    let own = also(&placed, &mine);
+    let wider = also(&lib, r#"{"op":"resizeRoom","args":["$Hall","p1.1",4]}"#);
+    let revert = |s: &State| done(s, RevertPropOverridesCommand { target: PropTarget::Placed { placed: Text::from("placed-1") } });
+    for (what, s, feet) in [("updated", update(&own, &wider), 44.0), ("reverted", revert(&also(&own, r#"{"op":"resizeRoom","args":["$Hall","p1.1",-3]}"#)), 40.0)] {
+        for name in ["Stage", "Mine"] {
+            stands_in_the_hall(what, &s, name);
+        }
+        assert!((wide(&s) - feet).abs() < 1e-6, "{what}: {}", wide(&s));
+    }
+}
+
 fn as_library(s: &State) -> LibraryInput {
     LibraryInput { design: s.design().clone(), companion: s.companion().clone(), path: "Rooms.SoH".to_owned(), whole: false }
 }
