@@ -67,8 +67,9 @@ const KNOT_DEG: f64 = 8.0;
 const EVEN_SHARE: f64 = 0.05;
 /// The sharpest corner of a rim a section is put on, as half of the turn there, in degrees.
 const SHARPEST_DEG: f64 = 65.0;
-/// A hard edge this near the way back from a corner, in degrees, is the way back.
-const EDGE_NEAR_DEG: f64 = 25.0;
+/// A hard edge this near the way back from a corner, in degrees, is the way back: the trim line on either side of it then stays
+/// on its own face. Ending beside such an edge, it would cross it and run too far out on the face beyond.
+const EDGE_NEAR_DEG: f64 = 60.0;
 /// The least a trim line goes on between two stations, as a share of the width.
 const ON_SHARE: f64 = 0.06;
 /// How much of the way from one station to the next the turn of the seam between them may take off the trim line.
@@ -547,7 +548,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
             let near = cos(EDGE_NEAR_DEG * PI / 180.0);
             let best = self.hard_edges(v, x).into_iter().fold(None, |b: Option<Vec3>, c| if dot(&c, &d) >= near && b.is_none_or(|b| dot(&c, &d) > dot(&b, &d)) { Some(c) } else { b });
             if let Some(c) = best {
-                let slant = |u: &Vec3| 1.0 / js_max(0.2, len(&cross(&c, u)));
+                let slant = |u: &Vec3| 1.0 / js_max(0.35, len(&cross(&c, u)));
                 (out.way[x], out.edge[x]) = (c, true);
                 out.far[x] = (slant(&u_in) + slant(&u_out)) / 2.0;
             }
