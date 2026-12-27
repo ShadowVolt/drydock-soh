@@ -12,6 +12,7 @@
 //! the same weights and height of that triangle after the edit. Where the triangle is gone (a cut, a bevel, a merge), the
 //! corner is read from the new surface along the old normal (Shrinkwrap's "Keep Above Surface" with an offset), within
 //! RESEAT_REACH_FT. The pitfalls, and how they are met:
+//! - A corner just past the wall of a cut or of a united solid is beside the skin and stays: put on the wall, it would pull its strip into the hull or off it.
 //! - Binding to the wrong side of a thin hull: a corner binds only to a triangle facing the same way as its face.
 //! - A solid thing that stands on a hull or touches another is no overlay, however near some of its faces lie: a Mesh part
 //!   nobody marked follows only when nearly all of it lies on hulls, or on one other part (`attach_whole`).
@@ -80,6 +81,8 @@ pub fn register(makers: &mut Makers) {
 /// How far along its old normal a corner whose triangle is gone looks for the new surface, in feet.
 /// (A choice.)
 pub const RESEAT_REACH_FT: f64 = 0.5;
+/// The cosine of 50 degrees: a surface that leans further from the skin than this may be a wall on it (`Surface::is_wall`). A bevel leans by 45.
+const WALL_FROM: f64 = 0.643;
 /// This near to where it was, a surface that was only cut otherwise is still there. A line on it stays: along the normal from a place at a face's edge one
 /// could find the skin behind instead.
 const STILL_FT: f64 = 0.01;
@@ -1111,11 +1114,24 @@ impl Surface {
                 continue;
             }
             let w = plane_weights(&h.tri, &add(s, &scale(n, t)));
-            if inside(&w) {
+            if inside(&w) && !self.is_wall(s, n, h, t) {
                 best = Some((h, w, t));
             }
         }
         best.map(|b| (b.0, b.1))
+    }
+
+    /// Whether `h`, which the line from s along n meets at `t`, is a wall that stands on the skin: the side of a cutter, or of a solid that was united. The skin goes on right up
+    /// to where the two meet, and what lay past that is beside the skin now, not on the wall. A rounded edge leaves the skin little by little.
+    fn is_wall(&self, s: &Vec3, n: &Vec3, h: &HostTri, t: f64) -> bool {
+        let along = dot(n, &h.n);
+        if along >= WALL_FROM {
+            return false;
+        }
+        let foot = add(s, &scale(&sub(&h.n, &scale(n, along)), t * along / (1.0 - along * along)));
+        // A bent side goes on a little off its own plane.
+        let off = js_max(STILL_FT, 0.2 * t.abs());
+        self.cells.near(&foot, &mut vec![]).iter().map(|i| &self.tris[*i as usize]).any(|x| dot(n, &x.n) > 0.95 && length(&sub(&foot, &closest_on_tri(&foot, &x.tri))) <= off)
     }
 }
 

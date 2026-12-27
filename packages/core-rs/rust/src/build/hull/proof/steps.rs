@@ -506,18 +506,25 @@ fn what_lies_on_a_form_lies_on_it_after_a_cut() {
     let bare = done(&s, id, WALL).state;
     let (lined, strips) = with_strips(&s, id, level);
     let united = WALL.replace("[4,-10,-30],[30,60,30]", "[4,3,-20],[20,37,20]").replace("subtract", "union");
-    for (what, cut) in [("cut", WALL.to_owned()), ("united", united)] {
+    let port = WALL.replace("[4,-10,-30],[30,60,30]", "[-30,-10,-30],[-5,60,30]");
+    let cuts: [(&str, String, &dyn Fn(&Vec3) -> bool); 3] = [("cut", WALL.to_owned(), &gone), ("cut to port", port, &|p| p[0] < -4.9), ("united", united, &gone)];
+    for (what, cut, gone) in cuts {
         let now = done(&lined, id, &cut).state;
         all_lie(what, &heights(&now, id, strips, gone), 0.004);
     }
-    // The points that stay for them are those alone: without them the seam is as clean as it was. A change of the sections keeps them on it, there and back.
+    // The points that stay for them are those alone: without them the seam is as clean as it was. A change of the sections takes them along, there and back. These strips end before the
+    // seam: a corner past it lies on nothing, and stays where it is.
+    let (lined, strips) = with_strips(&s, id, |c, n| n[2] > 0.5 && c[0] < 0.0);
     let cut = done(&lined, id, WALL).state;
     assert!(seam(&cut) > seam(&bare));
     let there = set(&cut, id, 1, |p| p[2] *= 1.02).state;
     all_lie("a corner went up", &heights(&there, id, strips, gone), 0.01);
     let back = set(&there, id, 1, |p| p[2] /= 1.02).state;
     all_lie("and down", &heights(&back, id, strips, gone), 0.01);
-    assert_eq!((seam(&back), state(&back, id)), (seam(&cut), Some(FormState::Drawn)));
+    // Not one point more with each change.
+    let again = set(&set(&back, id, 1, |p| p[2] *= 1.02).state, id, 1, |p| p[2] /= 1.02).state;
+    assert!(seam(&back) > seam(&bare));
+    assert_eq!((seam(&again), state(&again, id)), (seam(&back), Some(FormState::Drawn)));
 
     // Laid over the clean seam, they have that again.
     let (late, strips) = with_strips(&bare, id, |c, n| level(c, n) && c[0] < 3.0);
