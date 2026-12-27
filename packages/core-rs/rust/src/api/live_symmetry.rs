@@ -18,9 +18,9 @@ use std::collections::BTreeSet;
 ///
 /// A body that keeps its lines isn't parted either: its tools do both halves themselves when they run in this wrapper (build/body/tools.rs). setCutter isn't among
 /// them, as the step it changes knows whether the cut was done on both.
-pub const LIVE_SYMMETRY_OPS: [&str; 25] = [
+pub const LIVE_SYMMETRY_OPS: [&str; 24] = [
     "moveElements", "mergePoints", "mergeByDistance", "dissolve", "deleteElements", "slicePart", "cutPart", "loopCut", "pushPull", "inset", "bevelEdges", "bridge", "deformPart", "subdivideParts", "decimateParts", "shellPart",
-    "extrudeEdges", "shadeFaces", "markEdges", "slideElements", "knifeCut", "setPiece", "setPoints", "setLines", "setAreas",
+    "extrudeEdges", "shadeFaces", "markEdges", "slideElements", "knifeCut", "setPoints", "setLines", "setAreas",
 ];
 
 /// The edits that move points with a clip among their options, each with the place of those options: live symmetry holds the

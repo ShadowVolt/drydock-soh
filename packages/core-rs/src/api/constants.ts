@@ -687,7 +687,6 @@ export const LIVE_SYMMETRY_OPS: readonly EditOp[] = freeze([
   'markEdges',
   'slideElements',
   'knifeCut',
-  'setPiece',
   'setPoints',
   'setLines',
   'setAreas',
