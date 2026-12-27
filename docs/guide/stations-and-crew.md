@@ -19,7 +19,7 @@ Give every room a name. In a room without one, players can't sit down at a stati
 | **Command** | The captain or an officer gives orders | None |
 | **Sensors** | Finds and locks on to targets | Comes with it |
 | **Shields** | Works the shields | Choose one |
-| **Fire Control** | Works one [bay](turrets-and-bays.md) | Choose one |
+| **Fire Control** | Works one [bay](turrets-and-bays.md), from its [firing point](turrets-and-bays.md#firing-point) | Choose one |
 | **Medic** | Treats people | Choose one |
 | **Transporter** | Beams people in and out | Choose one |
 | **Power Relay** | Connects systems that were cut off | None |

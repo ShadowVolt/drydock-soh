@@ -60,15 +60,19 @@ pub(super) struct LeafSpec<'a> {
 pub(super) fn leaf_middle(walls: &Vec2, at_far: bool) -> (f64, f64) {
     let gap = walls[1] - walls[0];
     let thick = if (DOOR_THICKNESS_FT..=THICKEST_FT).contains(&gap) { gap } else { DOOR_THICKNESS_FT };
+    (middle_for(walls, at_far, thick), thick)
+}
+
+/// Where the middle of a leaf of some thickness stands along the axis.
+pub(super) fn middle_for(walls: &Vec2, at_far: bool, thick: f64) -> f64 {
     // Between near walls it stands proud of both by the same, so none of its faces lies in a wall's plane.
-    let mid = if gap <= THICKEST_FT {
+    if walls[1] - walls[0] <= THICKEST_FT {
         (walls[0] + walls[1]) / 2.0
     } else if at_far {
         walls[0] + thick / 2.0
     } else {
         walls[1] - thick / 2.0
-    };
-    (mid, thick)
+    }
 }
 
 fn painted(m: &Arc<Mesh>, attr: Option<&[u8]>) -> Arc<Mesh> {

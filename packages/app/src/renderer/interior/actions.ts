@@ -26,7 +26,7 @@ import { revertRoom, SaveRoomForm } from './saved-rooms';
 import { commitRooms } from './room-edits';
 import { layPaths } from './route-panel';
 import { beginSession, interiorState, sessionNow, type InteriorSession } from './session';
-import type { ToolId } from './state';
+import type { ToolId, ToolWith } from './state';
 
 /** What the tab lends its actions while it shows. */
 export interface InteriorHere {
@@ -123,10 +123,15 @@ async function viewFromFloor(h: InteriorSession): Promise<void> {
 }
 
 const tool = (id: ToolId) => (h: InteriorSession): void => h.d.state.openTool(h.d.state.tool === id ? null : id);
+const platform = (kind: NonNullable<ToolWith['platform']>) => ({ d: { state } }: InteriorSession): void =>
+  state.openTool(state.tool === 'platform' && state.toolWith.platform === kind ? null : 'platform', { platform: kind });
 const run: Readonly<Record<InteriorAction, (h: InteriorSession) => void | Promise<unknown>>> = {
   'interior.block': tool('block'),
   'interior.outline': tool('outline'),
   'interior.useShape': tool('useShape'),
+  'interior.platformBox': platform('box'),
+  'interior.platformCorners': platform('corners'),
+  'interior.wholeFloor': platform('floor'),
   'interior.markEntrance': tool('markEntrance'),
   'interior.door': tool('door'),
   'interior.opening': tool('opening'),

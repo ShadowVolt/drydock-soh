@@ -30,7 +30,9 @@ Baked light hardly shows in a Bright room, so **Set rooms to Dim** is ticked. It
 | **Floor** | Follows a floor that slopes or twists |
 | **None** | People float |
 
-Click **Apply** if it shows. **Orientation** lays the whole room on its side or upside down.
+A choice takes effect at once, and **Undo** takes it back. **Orientation** lays the whole room on its side or upside down.
+
+A room made from a hull part starts with **None**. For floors inside it, add [platforms](rooms.md#platforms). Each has its own gravity, and a **Gravity Height** where its room floats or pulls another way.
 
 In space, this needs the [**Life Support Gravity Module**](volumes-and-modules.md#modules). Without it everyone floats.
 

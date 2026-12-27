@@ -8,7 +8,6 @@ use super::room_edits::{key, made, then, told};
 use super::rooms::{at, hull, rect, room};
 use crate::build::hull::kernel::inside2;
 use crate::checks::diagnostics_pathing::explain_route;
-use crate::companion::room_look::with_key;
 use crate::companion::{OwnedJob, RoomLink, Text};
 use crate::format::part_types::{HULL, PATH_WALK};
 use crate::format::parts::PartId;
@@ -116,14 +115,14 @@ fn an_open_bay_in_a_floor_a_ceiling_and_a_wall() {
         let outline = if at_ == In::Wall { standing(20.0, 16.0) } else { about(20.0, 40.0) };
         let notes = told(&before, &opening(at_, &outline, ""));
         assert!(!notes.iter().any(|n| n.contains("ladder") || n.contains("hatch")), "{at_:?}: {notes:?}");
-        assert_eq!(notes.iter().any(|n| n.contains("can't step off its rim")), at_ == In::Floor, "{at_:?}: {notes:?}");
+        assert_eq!(notes.iter().any(|n| n.contains("fall out here, into space")), at_ == In::Floor, "{at_:?}: {notes:?}");
         let s = with(at_, &outline, "");
         assert!(the_link(&s).gap.is_none(), "{at_:?}");
         let skin = s.design().parts.iter().find(|p| p.ty == HULL).unwrap().meshes().next().unwrap().clone();
         assert!(!open_edges(&skin).is_empty(), "{at_:?}: the hull is not cut");
         let [a, b] = through(at_, [0.0, 0.0]);
         assert!(free_both_ways(&s, a, b), "{at_:?}: the way through is shut");
-        assert_eq!(rim(&s).is_some(), at_ == In::Floor, "{at_:?}");
+        assert_eq!(rim(&s), None, "{at_:?}: nobody asked for a barrier");
         assert_eq!(interior_problems(s.design(), s.companion()).unwrap().iter().map(|p| p.id.to_string()).collect::<Vec<_>>(), Vec::<String>::new(), "{at_:?}");
     }
 }
@@ -145,7 +144,7 @@ fn any_outline() {
             let [a, b] = through(at_, [beside[0], k * beside[1]]);
             assert!(blocked(&s, a, b), "{name}, {at_:?}: open beside its outline");
         }
-        let s = with(In::Floor, outline, "");
+        let s = with(In::Floor, outline, r#","hold":true"#);
         let [loose, tried] = steps_off(&s, &straight(&s));
         assert!(tried > 50 && loose * 50 <= tried, "{name}: {loose} of {tried} steps go off its rim");
     }
@@ -155,41 +154,29 @@ fn any_outline() {
     assert!(the_link(&s).gap.is_none() && free_both_ways(&s, a, b));
 }
 
-/// The ship as one from before there were rims: its opening says nothing of who is held.
-fn from_before(s: &State) -> State {
-    let mut c = (**s.companion()).clone();
-    let mut e = (**c.rooms.as_ref().unwrap()).clone();
-    for (k, l) in e.links.clone().iter() {
-        e.links.insert(k.clone(), Arc::new(RoomLink { extra: with_key(l.extra.clone(), "hold", None), ..(**l).clone() }));
-    }
-    c.rooms = Some(Arc::new(e));
-    State::new(s.design().clone(), Arc::new(c))
-}
-
 #[test]
-fn held_at_its_rim_and_open_when_asked() {
+fn open_at_its_rim_and_held_when_asked() {
     let set = |s: &State, patch: &str| format!(r#"{{"op":"setRoomLink","args":["{}",{patch}]}}"#, links_key(s));
-    let held = with(In::Floor, &about(20.0, 40.0), "");
-    let line = straight(&held);
-    assert_eq!(steps_off(&held, &line)[0], 0, "people step off the rim");
-    // Over the barrier a pivot goes to any side.
-    assert!(free_both_ways(&held, [0.0, 0.0, 7.0], [18.0, 0.0, 7.0]));
-    let open = then(&held, &set(&held, r#"{"hold":false}"#));
+    let open = with(In::Floor, &about(20.0, 40.0), "");
+    let line = straight(&open);
     let [loose, tried] = steps_off(&open, &line);
     assert_eq!((rim(&open), loose), (None, tried));
+    let held = then(&open, &set(&open, r#"{"hold":true}"#));
+    assert!(rim(&held).is_some());
+    assert_eq!(steps_off(&held, &line)[0], 0, "people step off the rim");
+    assert!(told(&open, &set(&open, r#"{"hold":true}"#)).iter().any(|n| n.contains("can't step off its rim")));
+    // Over the barrier a pivot goes to any side.
+    assert!(free_both_ways(&held, [0.0, 0.0, 7.0], [18.0, 0.0, 7.0]));
+    let again = then(&held, &set(&held, r#"{"hold":false}"#));
+    assert_eq!((rim(&again), steps_off(&again, &line)[0]), (None, tried));
     assert!(told(&held, &set(&held, r#"{"hold":false}"#)).iter().any(|n| n.contains("fall out here, into space")));
-    let again = then(&open, &set(&open, r#"{"hold":true}"#));
-    assert_eq!(steps_off(&again, &line)[0], 0);
-    assert_eq!(rim(&with(In::Floor, &about(20.0, 40.0), r#","hold":false"#)), None);
-    // What was said stays when it is moved.
-    let moved = then(&open, &set(&open, &format!(r#"{{"at":{}}}"#, at(5.0, 0.0, 0.0))));
-    assert_eq!(rim(&moved), None);
-
-    // One from before stays open when its room is made again, and is held once it is moved itself.
-    let old = from_before(&open);
-    let old = then(&old, r#"{"op":"setRoom","args":["@Bay",{"access":1}]}"#);
-    assert_eq!(rim(&old), None);
-    assert!(rim(&then(&old, &set(&old, &format!(r#"{{"at":{}}}"#, at(5.0, 0.0, 0.0))))).is_some());
+    assert!(rim(&with(In::Floor, &about(20.0, 40.0), r#","hold":true"#)).is_some());
+    // What was said stays when it is moved or its room made again, and with nothing said it stays open.
+    for (s, is_held) in [(&open, false), (&held, true), (&again, false)] {
+        let moved = then(s, &set(s, &format!(r#"{{"at":{}}}"#, at(5.0, 0.0, 0.0))));
+        assert_eq!(rim(&moved).is_some(), is_held);
+        assert_eq!(rim(&then(&moved, r#"{"op":"setRoom","args":["@Bay",{"access":1}]}"#)).is_some(), is_held);
+    }
 
     // In a wall it is open, with the crew's path; held, people stop at its foot, no path leads out, and over the barrier it is free.
     let wall = with(In::Wall, &standing(20.0, 16.0), "");
@@ -230,7 +217,7 @@ fn why(f: &BayFit) -> String {
 /// Its pivot rests 3 ft over the floor, lower than the barrier is high.
 #[test]
 fn a_ship_comes_in_past_the_rim() {
-    let s = with(In::Floor, &about(20.0, 40.0), "");
+    let s = with(In::Floor, &about(20.0, 40.0), r#","hold":true"#);
     let f = tried(&s, [8.0, 14.0, 6.0]);
     assert!(f.game.joins && f.game.rests && f.hull.clear, "{}", why(&f));
     let way = f.way.clone().unwrap();

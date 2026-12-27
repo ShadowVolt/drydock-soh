@@ -104,6 +104,33 @@ export function castThrough(root: THREE.Object3D, ray: THREE.Ray): readonly THRE
   return out.sort((a, b) => a.distance - b.distance);
 }
 
+/** A place where a ray goes through a surface, so far from its start: into what the surface closes, by its front, or out of it, by its back. */
+export interface Through {
+  readonly object: THREE.Object3D;
+  readonly at: number;
+  readonly into: boolean;
+}
+/** The far end that the ray is looked along from the other way: farther than any ship reaches, and near enough to be told to a hair. */
+const FAR_END = 1e6;
+
+/**
+ * Where `ray` goes into and out of all that is under `root`, nearest first. What is drawn has its front alone, so the way in is what the ray meets, and the way out is what one
+ * that comes back along it from the far end meets.
+ */
+export function castInAndOut(root: THREE.Object3D, ray: THREE.Ray): readonly Through[] {
+  const back = new THREE.Ray(ray.at(FAR_END, new THREE.Vector3()), ray.direction.clone().negate());
+  const out: Through[] = [];
+  const n = new THREE.Vector3();
+  for (const [cast, into] of [[ray, true], [back, false]] as const) {
+    for (const h of castThrough(root, cast)) {
+      const far = into ? h.distance : FAR_END - h.distance;
+      // A look that is drawn from both sides is met from behind as well: that is the other cast's.
+      if (far >= 0 && h.face && n.copy(h.face.normal).transformDirection(h.object.matrixWorld).dot(cast.direction) < 0) out.push({ object: h.object, at: far, into });
+    }
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
 /** One cast for all who ask about the same ray, made when the first of them does. */
 export type Cast = () => readonly THREE.Intersection[];
 export function castOnce(scene: { readonly root: THREE.Object3D }, ray: THREE.Ray): Cast {

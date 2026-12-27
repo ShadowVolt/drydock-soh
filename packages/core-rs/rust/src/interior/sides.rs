@@ -9,8 +9,10 @@
 //!   open only where all of it was.
 
 use super::contents::{read_side, SideOf};
+use super::edges::{chosen_edges, with_chosen_edges};
 use super::extent::walked_space;
 use super::moves::listed;
+use super::platforms::platform_of;
 use super::shape::{floor_at, straight_outline, ROUND_WALL_FT};
 use super::work::Work;
 use crate::build::room_owned::{owned_states, OwnedState};
@@ -261,6 +263,17 @@ impl Sides {
         matches!(read_side(key), Some(SideOf::Wall { piece, .. }) if !self.edges.contains(&piece) && piece.as_str().is_some_and(is_piece))
     }
 
+    /// Of some old sides, by their keys, the new ones that they are or that lie on them.
+    pub(super) fn keep(&self, keys: &[Text]) -> Vec<Text> {
+        let (gone, mut out): (Vec<&Text>, Vec<Text>) = (keys.iter().filter(|k| self.lost(k)).collect(), keys.iter().filter(|k| !self.lost(k) && read_side(k).is_some()).cloned().collect());
+        for k in self.over(&gone).0.into_iter().map(Text::from) {
+            if !out.contains(&k) {
+                out.push(k);
+            }
+        }
+        out
+    }
+
     /// The new sides all of which lies on these old ones, by their keys, and the old ones of which some isn't among those.
     fn over(&self, old: &[&Text]) -> (Vec<String>, Vec<String>) {
         let names: Vec<String> = old.iter().map(|k| { let k = k.to_string(); k.strip_prefix("wall ").unwrap_or(&k).to_owned() }).collect();
@@ -282,21 +295,24 @@ pub(super) fn drawn(s: Option<&Space>) -> Option<Vec<Piece>> {
     if let Some(Space::Pieces(l)) = s { Some(l.clone()) } else { None }
 }
 
-/// Has the record of a room, which has its new spaces already, name its sides anew: the edges left open, the barriers the user changed or took
+/// Has the record of a room, which has its new spaces already, name its sides anew: the edges left open or held, the barriers the user changed or took
 /// away, and the walls its joints say they are in. Says which edges are guarded again. `seen` is of its walls, `walked` of where people walk.
 /// Before `make::remake`.
 pub(super) fn rename_sides(w: &mut Work, key: &Text, seen: &Sides, walked: &Sides) -> Result<(), SohError> {
     let r = w.room(key)?;
-    let (gone, mut open): (Vec<Text>, Vec<Text>) = r.open_edges.iter().cloned().partition(|k| walked.lost(k));
-    let (on, mut shut) = walked.over(&gone.iter().collect::<Vec<_>>());
+    let had = chosen_edges(&r);
+    let (gone, mut open): (Vec<Text>, Vec<Text>) = had.iter().cloned().partition(|k| walked.lost(k));
+    let (on, mut less) = walked.over(&gone.iter().collect::<Vec<_>>());
     for k in on.iter().map(|k| Text::from(k.as_str())) {
         if !open.contains(&k) {
             open.push(k);
         }
     }
-    if open != r.open_edges {
-        w.set_room(key, RoomRecord { open_edges: open, ..(*r).clone() });
+    if open != had {
+        w.set_room(key, with_chosen_edges(&r, open));
     }
+    let platform = platform_of(&r).is_some();
+    let mut shut = if platform { vec![] } else { std::mem::take(&mut less) };
     // A sight barrier stands along the seen walls, or round where people walk in a model.
     let of_sight = if seen.drawn { seen } else { walked };
     shut.extend(rename_barriers(w, key, OwnedJob::Edge, "", walked)?);
@@ -312,7 +328,13 @@ pub(super) fn rename_sides(w: &mut Work, key: &Text, seen: &Sides, walked: &Side
             w.set_link(k, RoomLink { ends, ..(**l).clone() });
         }
     }
-    if !shut.is_empty() {
+    // Of a platform these were the held ones, and what is left out is open.
+    if !less.is_empty() {
+        let [edge, was, are, them] = if less.len() == 1 { ["edge", "was", "is", "it"] } else { ["edges", "were", "are", "them"] };
+        w.note(format!("{} has another outline now. Its {edge} {} {was} held and {are} open now. Hold {them} again if you want that.", r.name, listed(&less)));
+    }
+    // A barrier somebody took away from a platform leaves its edge open, as it is by itself.
+    if !shut.is_empty() && !platform {
         shut.sort();
         shut.dedup();
         let edge = if shut.len() == 1 { "edge" } else { "edges" };

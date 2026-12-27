@@ -490,6 +490,8 @@ export interface PreviewCharacter {
   readonly body: string;
   /** Its eyes over the floor, standing, as the game's character screen says it. In the suit it wears in Preview they are a little higher. */
   readonly eyeFt: number;
+  /** Its middle over the floor, standing, the higher of bare and in the suit: the place the game tests for gravity. */
+  readonly middleFt: number;
   /** It has wings to fly with, which Preview doesn't let it. */
   readonly flies: boolean;
 }

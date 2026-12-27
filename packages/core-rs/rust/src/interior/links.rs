@@ -19,7 +19,7 @@ use super::surfaces::{grid_of, Grid};
 use super::open_ends::{door_in, follow_open, is_open, mark_open, with_open};
 use super::outer::{glass_in_skin, has_skin, keeps_to_hull, outline_at, room_in_the_way, shaft, way_out, with_keeping, with_outer, WayOut};
 use super::openings::{at_z, facets, plain_part, size_of, skin_of, solid_between, straight_corners, wall_under, walls_between, Opening, WallAt};
-use super::passage::{group_name, hull_skin, passage, place_of, Beyond, Passage, PassageSpec, Place, HATCH};
+use super::passage::{group_name, hull_skin, passage, place_of, Amiss, Beyond, Passage, PassageSpec, Place, HATCH};
 use super::rim::{hold_like, is_shut_to_people, is_to_space, rim_note, rim_part, with_hold};
 use crate::build::path_frames::col;
 use super::theirs::{ends_at_door, is_theirs, is_users, their_gap};
@@ -113,7 +113,7 @@ bag! {
             door: LinkDoor = "door", crew: bool = "crew",
             /// To the outside: the opening's outline at the hull, in the plane of `outline`, which it is when left out (outer.rs).
             outer: Outline = "outer",
-            /// An opening to the outside: whether a barrier keeps people from stepping off its rim (rim.rs). Left out: in a floor yes, in a wall no.
+            /// An opening to the outside: whether a barrier keeps people from stepping off its rim (rim.rs). Left out: no.
             hold: bool = "hold",
         }
     }
@@ -278,8 +278,9 @@ pub(super) fn shape_door(w: &mut Work, key: &Text, opts: &MakeDoorOptions) -> Re
     let floor = passage(w.design(), &spec_of(&j, &l, None, &made)?)?.floor;
     let bits = hangar.map_or(0, |vehicles| 0x02 | if vehicles { 0x04 } else { 0 });
     let voids = [0, 1].map(|i| if let Beyond::Walked(v) = &j.sides[i] { v.clone() } else { vec![] });
+    let place = super::outer::at_hull(&j.place);
     let spec = LeafSpec {
-        place: &j.place,
+        place: &place,
         walls: j.walls,
         at_far: hull,
         floor,
@@ -295,7 +296,7 @@ pub(super) fn shape_door(w: &mut Work, key: &Text, opts: &MakeDoorOptions) -> Re
     };
     let id = make_leaf(w, l.part.filter(|id| w.design().parts.held(*id).is_some()), &spec)?;
     let held = held_at(w, id, &j.at, None, true);
-    w.set_link(key, RoomLink { part: Some(id), ..(*w.link(key)?).clone() });
+    w.set_link(key, super::outer::with_fresh_leaf(RoomLink { part: Some(id), ..(*w.link(key)?).clone() }));
     change_made(w, key, |m| {
         m.held.retain(|h| h.stop.is_some());
         m.held.extend(held);
@@ -346,6 +347,7 @@ pub(super) fn joint_notes(w: &mut Work, key: &Text) -> Result<(), SohError> {
         w.note(format!("The two sides aren't joined there: {}. The place is kept as a gap; Join tries it again.", super::follow::gap_says(&w.rooms(), &l, g.why)));
         return Ok(());
     }
+    passage_notes(w, &l)?;
     let j = joint_of(w, &l)?;
     let between = if j.out.is_none() && matches!(j.sides[1], Beyond::Outside) && hull_skin(w.design(), &j.place)?.is_none() { room_in_the_way(w, &l, &j.at)? } else { None };
     if let Some(r) = &between {
@@ -373,6 +375,23 @@ pub(super) fn joint_notes(w: &mut Work, key: &Text) -> Result<(), SohError> {
     } else if l.kind == RoomLinkKind::Opening && size_of(&l.outline)[1] < DOOR_MIN_HEIGHT_FT {
         w.note(format!("The opening is {} high, lower than the {} of the lowest door Drydock makes: people may get stuck in it.", long(size_of(&l.outline)[1]), long(DOOR_MIN_HEIGHT_FT)));
     }
+    Ok(())
+}
+
+/// Why people or crew can't go through a joint as it is, and whether there is a hull before it. Nothing of a window, of a door that came with its own way through, and of a room to look
+/// at alone. A room in the way of the hull is `joint_notes`' to name.
+fn passage_notes(w: &mut Work, l: &RoomLink) -> Result<(), SohError> {
+    if l.kind == RoomLinkKind::Window || is_theirs(l) {
+        return Ok(());
+    }
+    let j = joint_of(w, l)?;
+    if j.sides.iter().any(|s| matches!(s, Beyond::Walked(v) if v.is_empty())) {
+        return Ok(());
+    }
+    let between = room_in_the_way(w, l, &j.at)?.is_some();
+    let at = Opening { at: j.at, outline: l.outline.clone() }.middle();
+    let amiss = passage_of(w, l, &j)?.amiss;
+    w.notes(amiss.into_iter().filter(|x| !(between && *x == Amiss::NoHull)).map(|x| x.words(&at)));
     Ok(())
 }
 
@@ -563,7 +582,7 @@ impl SetRoomLink {
             w.set_link(key, with_keeping(next));
             mark_open(&mut w, key)?;
         }
-        if moved || p.hold.is_some() || matches!(p.door, Some(LinkDoor::Out)) {
+        if p.hold.is_some() {
             w.set_link(key, with_hold((*w.link(key)?).clone(), p.hold));
         }
         if let Some(crew) = p.crew {
@@ -1245,7 +1264,10 @@ pub fn remake_link(w: &mut Work, key: &Text, bring_back: &[String]) -> Result<()
         RoomLinkKind::Lift => super::lifts::follow_stops(w, key)?,
         // The holes round their door are theirs too.
         RoomLinkKind::Door if is_theirs(&*w.link(key)?) => {}
-        RoomLinkKind::Door | RoomLinkKind::Opening | RoomLinkKind::Window | RoomLinkKind::Entrance => cut_walls(w, key)?,
+        RoomLinkKind::Door | RoomLinkKind::Opening | RoomLinkKind::Window | RoomLinkKind::Entrance => {
+            cut_walls(w, key)?;
+            super::outer::door_to_hull(w, key)?;
+        }
         RoomLinkKind::Ladder | RoomLinkKind::Stairs | RoomLinkKind::Slope => {}
     }
     let l = w.link(key)?;

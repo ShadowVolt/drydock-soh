@@ -12,8 +12,10 @@ use super::extent::{grown, holds, middle_of, refuse, room_bounds};
 use super::given::{Outline, RoomRef};
 use super::keep::made_of;
 use super::links::{add_joint_like, as_it_was, remake_with_rooms, room_name, rooms_of, shape_door, JointKind, LinkDoor, LinkSpec, Side};
+use super::make::{remake_beside, Remake};
 use super::moves::and_inside;
 use super::outer::outer_set;
+use super::platforms::host_of;
 use super::save_room::parts_and_joints;
 use super::saved_rooms::{is_within, standing_notes, touches};
 use super::shape::listed;
@@ -24,7 +26,7 @@ use crate::companion::groups::{copy_groups, copy_room_groups};
 use crate::companion::placed_props::placed_props_of;
 use crate::companion::room_look::with_key;
 use crate::companion::rooms::link_frame;
-use crate::companion::{Companion, Corner, LinkEnd, PlacedPart, PlacedProp, PlacedRoom, PropDef, PropLibrary, PropRoom, Rec, RoomLink, RoomLinkKind, RoomsEntry, Space, Text};
+use crate::companion::{Companion, Corner, LinkEnd, PlacedPart, PlacedProp, PlacedRoom, PropDef, PropLibrary, PropRoom, Rec, RoomLink, RoomLinkKind, RoomRecord, RoomsEntry, Space, Text};
 use crate::format::errors::SohError;
 use crate::format::part_types::{DOOR, HULL};
 use crate::format::parts::{Part, PartId};
@@ -228,6 +230,7 @@ fn copy_to(w: &mut Work, from: &Source, places: &[Mat4], linked: bool) -> Result
     let mut made: Vec<Copy> = vec![];
     for m in places {
         let copy = w.quietly(|w| copy_one(w, from, m))?;
+        in_their_rooms(w, &start, from, &copy)?;
         with_joints_beside(w, &start, from, &copy, m)?;
         let c = with_props(w.companion(), start.companion(), &copy, m)?;
         let c = copy_groups(&c, &copy.parts);
@@ -261,6 +264,26 @@ fn copy_one(w: &mut Work, from: &Source, m: &Mat4) -> Result<Copy, SohError> {
     parts.sort_unstable();
     let list = |l: &Rec<Text>| l.iter().map(|(a, b)| (a.clone(), b.clone())).collect();
     Ok(Copy { rooms: list(&r.rooms), links: list(&r.links), parts, names: r.names })
+}
+
+/// A platform copied without the room it stands in stands in that room too: it is cut out of it like the first.
+fn in_their_rooms(w: &mut Work, start: &State, from: &Source, copy: &Copy) -> Result<(), SohError> {
+    let Some(e) = start.companion().rooms.clone() else { return Ok(()) };
+    let mut rooms: Vec<Text> = vec![];
+    for (of, new) in &copy.rooms {
+        let Some(host) = host_of(&e, of).filter(|h| !from.keys.contains(h)) else { continue };
+        let h = w.room(&host)?;
+        w.set_room(&host, RoomRecord { inside: h.inside.iter().filter(|k| *k != new).chain([new]).cloned().collect(), ..(*h).clone() });
+        rooms.push(new.clone());
+        if !rooms.contains(&host) {
+            rooms.push(host);
+        }
+    }
+    if rooms.is_empty() {
+        return Ok(());
+    }
+    let now = w.rooms();
+    w.quietly(|w| remake_beside(w, &now, Remake { rooms, ..Remake::default() }))
 }
 
 /// The placed props among the parts a copy was made of, and the saved rooms among its rooms, as ones of their own that follow the same library. One of which something stayed behind is

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MIT
 // What Down and Light share on the card: a room can have several areas of each, made of its pieces. Which one the rows are about, the way to make one of picked pieces and to give
-// one up, and the button that makes what was set up, with its price (../room-areas.ts holds it until then).
+// one up.
 import { TEXT } from '../../../shared/text';
 import { el } from '../../systems/dom';
-import { canTake, type Offer } from '../costs';
 import type { InteriorDeps } from '../deps';
 import { freeGroup, gravityWith, lightWith, walkedPieces, type AreaKind, FLAT, type RoomDraft } from '../room-areas';
-import { commitRooms } from '../room-edits';
 import type { ToolForm } from '../tool-form';
 
 /** Which area the rows below are about. */
@@ -51,33 +49,6 @@ function pickPieces(d: InteriorDeps, draft: RoomDraft, kind: AreaKind): void {
 }
 const indexOf = (areas: readonly { readonly pieces: readonly string[] | null }[], ids: readonly string[]): number =>
   Math.max(0, areas.findIndex((a, i) => i > 0 && a.pieces?.length === ids.length && ids.every((id) => a.pieces!.includes(id))));
-
-/** The button that makes what is set up, and the one that leaves it as it was. `made` runs once either is done. */
-export function areaEnds(d: InteriorDeps, draft: RoomDraft, f: ToolForm, kind: AreaKind, word: string, label: string, offer: () => Offer | null, made: () => void): void {
-  const take = async (): Promise<void> => {
-    const { room } = draft;
-    const o = offer();
-    if (!o || room === null || draft.making) return;
-    draft.making = true;
-    let done = false;
-    try {
-      done = await commitRooms(d, label, [room], o.edits);
-    } finally {
-      draft.making = false;
-    }
-    if (done && draft.room === room) draft.drop(kind);
-    draft.follow();
-    made();
-  };
-  f.button(word, () => void take(), {
-    primary: true,
-    can: () => {
-      const o = offer();
-      return o ? canTake(o) : null;
-    },
-  });
-  f.button(TEXT.interior.space.leave, () => draft.drop(kind), { can: () => (draft.has(kind) ? true : null) });
-}
 
 /** A slider in a form: its word goes along as it moves, and the value is set as it is let go of. Answers what writes it anew. */
 export function range(f: ToolForm, label: string, ends: readonly [string, string], tip: string, o: { count(): number; now(): number; word(i: number): string; set(i: number): void; shown(): boolean }): () => void {

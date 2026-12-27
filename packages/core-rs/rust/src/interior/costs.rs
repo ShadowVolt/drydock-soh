@@ -39,3 +39,26 @@ pub const PATCH_OVERLAP_FT: f64 = 0.05;
 /// A route longer than this is said to be long, in feet: the game tests sight in steps of 1 ft, each over every part
 /// (OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:5030-5090).
 pub const LONG_ROUTE_FT: f64 = 1000.0;
+
+/// How far inside the hull a walked space made from it ends, in feet, and the least of it in a narrow part (0.2 m). The game stops a step into a solid only if 2.33 ft further on is still in
+/// the part's picture, which ends 2 ft past the skin in pixels of 1.64 ft (OpenShoresMain@063e763 src/lib/math/auscsilhouette.cpp:114-148): from 1.5 ft on a flat wall holds at any size.
+pub const HULL_INSET_FT: f64 = 1.5;
+pub const LEAST_HULL_INSET_FT: f64 = 0.6562;
+
+/// The same for a part `least_width_ft` wide at its narrowest: a twentieth of that where it is under 30 ft, so that a small ship keeps its room.
+pub fn hull_inset_ft(least_width_ft: f64) -> f64 {
+    (least_width_ft / 20.0).max(LEAST_HULL_INSET_FT).min(HULL_INSET_FT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_narrow_part_has_people_nearer_its_hull() {
+        let wide = 20.0 * HULL_INSET_FT;
+        assert_eq!([wide, 10.0 * wide].map(hull_inset_ft), [HULL_INSET_FT; 2]);
+        assert_eq!([1.0, 20.0 * LEAST_HULL_INSET_FT].map(hull_inset_ft), [LEAST_HULL_INSET_FT; 2]);
+        assert_eq!(hull_inset_ft(20.0), 1.0);
+    }
+}

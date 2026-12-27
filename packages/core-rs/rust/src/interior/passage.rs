@@ -7,12 +7,12 @@
 
 use super::openings::{at_z, box2, facets, middle2, solid_between, Opening, INTO_ROOM_FT};
 use super::shape::{long, MIDDLE_FT};
-use crate::build::clearances::clearances_ft::{DOORWAY_INSET_FT, HULL_DOOR_OUTSIDE_FT, PATH_HEIGHT_FT, VOID_OVERLAP_FT};
+use crate::build::clearances::clearances_ft::{DOORWAY_INSET_FT, DOOR_THICKNESS_FT, HULL_DOOR_OUTSIDE_FT, PATH_HEIGHT_FT, VOID_OVERLAP_FT};
 use crate::build::path_frames::col;
-use crate::build::doorway::{path_up_ft, void_ahead, Reach, SIDE_REACH_FT};
+use crate::build::doorway::{f2, path_up_ft, void_ahead, Reach, SIDE_REACH_FT};
 use crate::build::hull::kernel::inside2;
 use crate::build::room_owned::WantedPart;
-use crate::build::rooms::{group_text, list_mesh};
+use crate::build::rooms::{group_text, list_mesh, num_setting};
 use crate::build::shapes::faces_from_polygons;
 use crate::checks::diagnostics_pathing::up_of;
 use crate::companion::OwnedJob;
@@ -28,7 +28,7 @@ use crate::mesh::Mesh;
 use crate::model::mat4::{apply_point, invert_affine, multiply, Mat4};
 use crate::model::settings::{setting_of, SettingValue};
 use crate::model::state_parts::DOOR_OPEN;
-use crate::vec3::{add_scaled, area_twice, cross, dot, length, sub, unit_div_over, Vec2, Vec3};
+use crate::vec3::{add_scaled, area_twice, cross, dot, length, lerp, sub, unit_div_over, Vec2, Vec3};
 use std::sync::Arc;
 
 /// An axis this near a room's up (its share of it) makes the opening a hatch.
@@ -93,10 +93,39 @@ pub(super) struct PassageSpec<'a> {
     pub to_owner: Mat4,
 }
 
+/// Why an opening isn't the way through that it looks. Each reaches whoever made or changed the opening (links.rs `passage_notes`, lifts.rs `lift_notes`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Amiss {
+    /// The walked spaces on its two sides don't lie before it.
+    Apart,
+    /// Nothing of a hull before it.
+    NoHull,
+    /// Hardly any of it is over the floor.
+    Small,
+    /// Its two floors, by how much.
+    Step(f64),
+    /// Crew's height isn't in the walked space beside it.
+    CrewOut,
+}
+
+impl Amiss {
+    /// `at`: the middle of the opening, in the ship.
+    pub fn words(&self, at: &Vec3) -> String {
+        let at = format!("at ({}, {}, {}) ft", f2(at[0]), f2(at[1]), f2(at[2]));
+        match self {
+            Amiss::Apart => format!("Nobody can walk through the opening {at}: the spaces people walk in on its two sides don't face each other there. Move it to where people can walk on both sides."),
+            Amiss::NoHull => format!("There is no hull in front of the opening {at}, so none was cut."),
+            Amiss::Small => format!("Nobody can walk through the opening {at}: too little of it is over the floor beside it. Make it larger, or move it up."),
+            Amiss::Step(by) => format!("The floors on the two sides of the opening {at} are {} apart, more than a step. Add steps or a slope there.", long(*by)),
+            Amiss::CrewOut => format!("Crew can't use the opening {at}: the space people walk in beside it doesn't reach {} over the floor, the height crew walk at. Make the room higher there, or move the opening.", long(PATH_HEIGHT_FT)),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Passage {
     pub wanted: Vec<WantedPart>,
-    pub notes: Vec<String>,
+    pub amiss: Vec<Amiss>,
     /// The first side's floor, up the place's y.
     pub floor: Option<f64>,
     /// Where the hull's skin is along the axis, its nearest and its furthest, for an outside.
@@ -169,7 +198,7 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
     let low = (lo[1] + path_up_ft()).min(mid[1]);
     let tries = [0.0, -0.25, 0.25, -0.4, 0.4].into_iter().flat_map(|k| [[mid[0] + k * wide, low], [mid[0] + k * wide, mid[1]]]);
     let Some((at, reaches)) = tries.filter(|q| inside2(q, &p.outline)).find_map(|q| Some((q, [reach(0, &q)?, reach(1, &q)?]))) else {
-        out.notes.push("The walkable spaces on its two sides don't face each other through the opening, so nobody can walk through it: check where people can walk on both sides.".to_owned());
+        out.amiss.push(Amiss::Apart);
         return Ok(out);
     };
     let skin = if s.sides.iter().any(|x| matches!(x, Beyond::Outside)) {
@@ -178,7 +207,8 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
             None => hull_skin(d, p)?,
         };
         if found.is_none() {
-            out.notes.push("There is no hull under the opening, so where the ship ends there was taken from the opening itself.".to_owned());
+            // Where the ship ends there is taken from the opening itself.
+            out.amiss.push(Amiss::NoHull);
         }
         Some(found.unwrap_or([0.0, 0.0]))
     } else {
@@ -257,14 +287,27 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
             let line: Vec<Vec2> = near.iter().map(|q| [q[0], q[1]]).collect();
             let there = out_line(p, true);
             let pairs = super::outer::lofted(&near, &line, &at_z(&there, met[1].end), &there);
-            solid(pairs.iter().map(|x| x[0]).collect(), pairs.iter().map(|x| x[1]).collect())?
+            let across = |z: f64| pairs.iter().map(|[a, b]| lerp(a, b, (met[0].end - z) / (met[0].end - met[1].end))).collect::<Vec<_>>();
+            // A door in the hull: its switch is out of reach from the room (SWITCH_REACH_FT), so people walk up to it while it is shut. Not down to one in a
+            // floor, where they would fall in.
+            let leaf = skin.filter(|_| s.door.is_some() && !p.level).map(|z| z[0] + DOOR_THICKNESS_FT).filter(|z| met[0].end - z > 2.0 * VOID_OVERLAP_FT);
+            if let Some(z) = leaf {
+                if let Some(faces) = solid(across(met[0].end), across(z))? {
+                    let settings = like.as_deref().map_or_else(JsMap::new, |v| with_gravity(JsMap::new(), v));
+                    out.wanted.push(WantedPart { settings, ..part(OwnedJob::Doorway, "shaft", ROOM_VOID, Some(faces), None, group.clone()) });
+                }
+            }
+            match leaf {
+                Some(z) => solid(across(z + VOID_OVERLAP_FT), across(met[1].end))?,
+                None => solid(pairs.iter().map(|x| x[0]).collect(), pairs.iter().map(|x| x[1]).collect())?,
+            }
         }
         None => solid(end_of(true, floors[0], met[0].end), end_of(true, floors[1], met[1].end))?,
     };
     match doorway {
         Some(faces) => out.wanted.push(part(OwnedJob::Doorway, "doorway", ROOM_VOID, Some(faces), None, group)),
         None => {
-            out.notes.push("The floor beside the opening is as high as the opening, so nobody can walk through it.".to_owned());
+            out.amiss.push(Amiss::Small);
             return Ok(out);
         }
     }
@@ -315,8 +358,10 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
         return Ok(out);
     }
     if let (Some(a), Some(b)) = (met[0].floor, met[1].floor) {
-        if (a - b).abs() > PATH_HEIGHT_FT {
-            out.notes.push(format!("The floors on its two sides are {} apart, more than a step: add steps or a slope there.", long((a - b).abs())));
+        // Who comes out of a room that floats, or goes into one, needs no floor there.
+        let floats = met.iter().filter_map(|m| m.reach.as_ref()).any(|r| num_setting(&r.part, "gravity") != Some(1.0));
+        if (a - b).abs() > PATH_HEIGHT_FT && !floats {
+            out.amiss.push(Amiss::Step((a - b).abs()));
         }
     }
     // The path: over each side's floor, through the outline; through its middle where that height misses it.
@@ -328,7 +373,9 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
     let ends = ends.map(|e| along(p, e[0], e[1], e[2]));
     for (m, e) in met.iter().zip(&ends) {
         if m.reach.as_ref().is_some_and(|r| !is_inside_faces(&r.faces, e)) {
-            out.notes.push(format!("The walkable space beside the opening doesn't reach the height crew walk at, {} over the floor, so they can't use it.", long(PATH_HEIGHT_FT)));
+            if !out.amiss.contains(&Amiss::CrewOut) {
+                out.amiss.push(Amiss::CrewOut);
+            }
         }
     }
     out.wanted.push(part(OwnedJob::Path, "path", PATH_WALK, None, Some(ends.map(|e| apply_point(&s.to_owner, &e))), String::new()));
@@ -336,7 +383,7 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
 }
 
 /// The outline at the hull of a way out, a little narrower for people when `inset`.
-fn out_line(p: &Place, inset: bool) -> Vec<Vec2> {
+pub(super) fn out_line(p: &Place, inset: bool) -> Vec<Vec2> {
     let Some((_, line)) = &p.out else { return p.outline.clone() };
     let (mid, [lo, hi]) = (middle2(line), box2(line));
     let k = [0, 1].map(|i| if inset { 1.0 - 2.0 * DOORWAY_INSET_FT.min((hi[i] - lo[i]) / 8.0) / (hi[i] - lo[i]) } else { 1.0 });
