@@ -30,7 +30,7 @@ use super::room_hull::{at_hull, heal_room_hull_cuts, hull_inset_of, sync_rooms_h
 use super::room_light::ambient_of;
 use super::shape::{ceiling_at, floor_at, listed, long, next_piece_id, outline_fault, pieces_of, shells_of, ball, starter, straight_outline, Shells, Starter};
 use super::sides::{drawn_of, rename_sides, Sides};
-use super::solids::{barrier, sheet_in, sight_barriers, solid_barriers};
+use super::solids::{barrier, led_through, sheet_in, sight_barriers, solid_barriers};
 use super::split::split_under;
 use super::surfaces::{carry_surface, corners_moved, cut_to_hull, hull_lining, in_look, laid_again, hull_round, paint_lost, plain_surfaces, Surfaces};
 use super::theirs::{is_users, not_over_theirs, outgrown_walked, say_outgrown, space_of_parts, users_walked, with_walked};
@@ -1666,7 +1666,7 @@ fn remake_paths(w: &mut Work, key: &Text, bring_back: &[String]) -> Result<(), S
     Ok(())
 }
 
-/// What stops people at things in a room, and in one from a hull part at the other hull parts that stick into it.
+/// What stops people at things in a room, and in one from a hull part at the other hull parts that stick into it and that nobody is led through.
 fn solids_wanted(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError> {
     static SHEETS: MeshKept<Option<Arc<Mesh>>> = MeshKept::new(512);
     let r = w.room(key)?;
@@ -1681,8 +1681,10 @@ fn solids_wanted(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError> {
     r.frame.iter().for_each(|x| round.put(*x));
     for p in w.design().parts.iter().filter(|p| p.ty == HULL && !of.contains(&p.id) && part_bounds(p).is_some_and(|x| meets(&x, &b))) {
         let Some(m) = list_mesh(p) else { continue };
-        let faces = SHEETS.get_or(m, round.0, || Ok(sheet_in(w, &r, &space, p.id)?.and_then(|x| x.faces)))?;
-        out.extend(faces.map(|faces| barrier(OwnedJob::Solid, format!("{}.0", p.id), faces)));
+        let Some(faces) = SHEETS.get_or(m, round.0, || Ok(sheet_in(w, &r, &space, p.id)?.and_then(|x| x.faces)))? else { continue };
+        if !led_through(w, key, &r, p.id, &faces)? {
+            out.push(barrier(OwnedJob::Solid, format!("{}.0", p.id), faces));
+        }
     }
     Ok(out)
 }
