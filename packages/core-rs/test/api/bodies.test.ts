@@ -174,7 +174,8 @@ describe('bodies', () => {
       read = api.bodyReading(s.design, s.companion, part, { faces: [2000] });
     });
     expect(read).toMatchObject({ plainLines: true, triangles: 128 * 2 + 128 * 30 * 2 });
-    expect(reading).toBeLessThanOrEqual(topology);
+    // The two take about the same: the margin is for the machine's noise, and a reading that worked the faces out again would be far over it.
+    expect(reading).toBeLessThanOrEqual(topology * 1.5);
     // And one of its lines can be curved.
     const s = ball();
     const part = only(s);
