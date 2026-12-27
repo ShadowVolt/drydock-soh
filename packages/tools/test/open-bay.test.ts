@@ -43,12 +43,13 @@ describe('open bays', () => {
 
   it('takes a ceiling, a wall near by, and an outline seen from above in both', async () => {
     const corners = [[-10, -15], [10, -15], [10, 0], [0, 0], [0, 15], [-10, 15]];
-    for (const [at, z] of [[[0, 0, 0], -40], [[0, 0, 30], 80]] as [Vec3, number][]) {
+    // Each line starts past the hull's middle, at z 20: the game stops a single move that passes a hull's middle and ends outside it, open or not.
+    for (const [at, from, to] of [[[0, 0, 0], 15, -40], [[0, 0, 30], 25, 80]] as [Vec3, number, number][]) {
       const s = await bay();
       await call(s, 'join_rooms', { from: 'Bay', to: 'outside', by: 'opening', at, shape: corners });
       expect(link(s).gap).toBeNull();
       // The foot of the L goes to starboard, its leg to the bow, whichever way one looks through it.
-      expect([[5, -8], [-5, 10], [5, 8]].map(([x, y]) => free(s, [x!, y!, 15], [x!, y!, z]))).toEqual([true, true, false]);
+      expect([[5, -8], [-5, 10], [5, 8]].map(([x, y]) => free(s, [x!, y!, from], [x!, y!, to]))).toEqual([true, true, false]);
     }
     const s = await bay();
     // 2 ft before the wall means the wall, unless the floor is asked for.
