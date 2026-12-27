@@ -27,6 +27,12 @@ describe("a check's words with the game's parts out of sight", () => {
     expect(inUserWords(two as never, 'room 2 is open.', () => null, new Map())).toBe('Fin is open.');
   });
 
+  it('still names a part where a room is called by its kind alone', () => {
+    const rooms = { a: { name: 'Hull' } } as unknown as NonNullable<api.Companion['rooms']>['rooms'];
+    const one = { design: d, companion: { ...on.companion, rooms: { rooms, links: {} } } };
+    expect(inUserWords(one as never, 'Hull 1 is open.', () => null, new Map())).toBe(said('Hull 1 is open.'));
+  });
+
   it('leaves a length in feet and a number no part has', () => {
     expect(said('It reaches past part 1 ft.')).toBe('It reaches past part 1 ft.');
     expect(said('Clear the reference to part 99.')).toBe('Clear the reference to part 99.');

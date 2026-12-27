@@ -49,9 +49,10 @@ export function inUserWords(on: Pick<InteriorOn, 'design' | 'companion'>, said: 
   };
   const each = /(\d+)(?: \("([^"]*)"\))?/g;
   // A name may go on past what reads as a mention: "Room 2, port".
-  const named = (at: number): boolean => [...roomNames].some((n) => said.slice(at, at + n.length).toLowerCase() === n && !/\d/.test(said.charAt(at + n.length)));
+  const named = (at: number, least: number): boolean => [...roomNames].some((n) => n.length >= least && said.slice(at, at + n.length).toLowerCase() === n && !/\d/.test(said.charAt(at + n.length)));
   return said.replace(mentioned(), (all: string, offset: number) => {
-    if (named(offset)) return all;
+    // A room called "Hull" alone is shorter than "Hull 1", which stays a part.
+    if (named(offset, all.length)) return all;
     const at = all.search(/\d/);
     const rest = all.slice(at);
     let known = false;
