@@ -19,7 +19,7 @@ import { recordOf } from './room-set';
 
 const T = TEXT.interior.card.edges;
 const ALL = 'all';
-/** Rows at most, and rooms: a round model has a side for every flat of its wall, and what is more goes by All Sides. */
+/** Rows at most, and rooms: a round model has a side for every flat of its wall, and what is more goes by All Edges. */
 const MOST_SIDES = 40;
 const MOST_ROOMS = 24;
 

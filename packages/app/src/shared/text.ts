@@ -6539,7 +6539,7 @@ const BASE = {
       kind: { bay: 'Bay', hallway: 'Hallway', room: 'Room' },
       /** The sides of a floor, each Open or Held. */
       edges: {
-        all: 'All Sides', side: (n: number) => `Side ${n}`, open: 'Open', held: 'Held', joined: 'Joined', openTip: 'People can step off.', heldTip: 'An unseen barrier stops people.', heldBy: (part: string) => `Held by ${part}`,
+        all: 'All Edges', side: (n: number) => `Edge ${n}`, open: 'Open', held: 'Held', joined: 'Joined', openTip: 'People can step off.', heldTip: 'An unseen barrier stops people.', heldBy: (part: string) => `Held by ${part}`,
         /** In the closed row. */
         said: (held: number, sides: number) => `${held} of ${sides} held`, label: { open: 'Open Edge', hold: 'Hold Edge' },
       },
