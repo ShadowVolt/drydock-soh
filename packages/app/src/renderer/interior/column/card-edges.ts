@@ -135,11 +135,13 @@ class EdgesRow implements CardRow {
 
   private set(key: string, open: boolean): void {
     const { d } = this;
-    const rooms = this.rooms();
+    const sides = (id: RoomId): readonly Side[] => (this.known.get(id) ?? []).filter((s) => s.is !== 'joined' && (key === ALL || s.key === key));
+    // Those that it changes something in.
+    const rooms = this.rooms().filter((id) => sides(id).some((s) => (s.is === 'open') !== open));
+    if (!rooms.length) return;
     const edits = (id: RoomId): readonly api.Edit[] => {
-      const mine = (this.known.get(id) ?? []).filter((s) => key === ALL || s.key === key);
       // A barrier that was deleted by hand comes back only when it is handed back.
-      const gone = open ? [] : (recordOf(d, id)?.parts.filter((p) => p.job === 'edge' && p.part === null && mine.some((s) => s.key === p.key)) ?? []);
+      const gone = open ? [] : (recordOf(d, id)?.parts.filter((p) => p.job === 'edge' && p.part === null && sides(id).some((s) => s.key === p.key)) ?? []);
       return [api.setRoomEdge(roomRefOf(id), key, open), ...gone.map((p) => api.letDrydockKeep(id, 'edge', p.key))];
     };
     void inTurn(d, () => commitRooms(d, open ? T.label.open : T.label.hold, rooms, rooms.flatMap(edits))).catch((e: unknown) => reportRefusal(e, d.ctx.status)).then(() => this.draw());

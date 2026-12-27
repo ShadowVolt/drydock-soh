@@ -83,7 +83,8 @@ class HeightRow implements CardRow {
   }
   private set(to: api.GravityHeight): void {
     const { d } = this;
-    const ids = this.mine().map((p) => p.id);
+    const ids = this.mine().flatMap((p) => (p.gravity === to ? [] : [p.id]));
+    if (!ids.length) return;
     void inTurn(d, () => commitRooms(d, T.label.height, ids, ids.map((id) => api.setRoom(roomRefOf(id), { gravityHeight: to })))).catch((e: unknown) => reportRefusal(e, d.ctx.status)).then(() => this.update());
   }
 }
