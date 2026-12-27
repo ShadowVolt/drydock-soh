@@ -7,7 +7,7 @@
 //!
 //! **How it is cut.** The inner shell is grown by moving each corner until every flat side that meets there has gone out by its
 //! amount, so walls stay parallel to where they were. Grown, it also sticks out through a floor both rooms stand on, and no two faces
-//! lie on each other. **A side where people can step across** goes in instead, by less than two spaces may share (`by_sides`): a gap stops every step that ends in it. That gap is all that holds
+//! lie on each other. **A side where people can step across** goes in instead, by less than two spaces may share (`open_sides`): a gap stops every step that ends in it. That gap is all that holds
 //! people at a wall the inner room draws, so it stays there. A room cut out before this was so has no mark (`meets_outer`), and its gap stays until somebody cuts it out or fits it again. The solids are then cut by build/hull/boolean.rs, which refuses near touches: another size is tried then. One
 //! that touches nothing is wholly inside, a hollow and right for a walked space, or wholly outside.
 
@@ -128,7 +128,7 @@ impl Op for KeepInside {
     }
 }
 
-/// The key of a room's record that says it is cut out of the room round it side by side (`by_sides`).
+/// The key of a room's record that says it is cut out of the room round it side by side (`open_sides`).
 const MEETS_OUTER: &str = "meetsOuter";
 
 /// Whether people can step from a room into the one it is cut out of. Not at a wall it draws.
