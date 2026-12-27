@@ -716,6 +716,11 @@ pub(super) fn add_steps(w: &mut Work, s: &StepsSpec) -> Result<Text, SohError> {
         let up = up_at(w.design(), &*w.room(&k)?, &f.at)?;
         feet.push((k, f.at, up));
     }
+    // Each floor lies under the other: on the way from one to the other down would turn over.
+    let climb = |i: usize| dot(&sub(&feet[1 - i].1, &feet[i].1), &feet[i].2);
+    if dot(&feet[0].2, &feet[1].2) < 0.0 && climb(0) < 0.01 && climb(1) < 0.01 {
+        return refuse(format!("The floors of {} and {} lie back to back, so no steps join them. Use a lift", room_name(w, &feet[0].0), room_name(w, &feet[1].0)));
+    }
     // The lower first, along the up of the one it was drawn from.
     if dot(&sub(&feet[1].1, &feet[0].1), &feet[0].2) < 0.0 {
         feet.reverse();
