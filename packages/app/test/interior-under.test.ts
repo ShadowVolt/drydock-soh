@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as api from '@drydock-soh/core/api';
 import { under } from '../src/renderer/interior/hands/under';
 import { linedUp } from '../src/renderer/interior/hands/wall-line';
+import { extent, outlineOf } from '../src/renderer/interior/hands/rooms-place';
 import { drawnRooms } from './helpers/drawn-rooms';
 
 vi.mock('../src/renderer/interior/app-settings', () => ({ appSettings: async () => ({}), settingsSoFar: () => null, hallwayEnds: () => ({}) }));
@@ -48,6 +49,18 @@ describe('a room made of a hull part', () => {
     expect(got.grab).toMatchObject({ held: 'wall', of: 'hull' });
     expect(got.at[0]).toBeCloseTo(20, 3);
     expect(linedUp(d, got.grab!, px, false)).toBeNull();
+  });
+
+  it('is drawn by the space where people can be, which reaches nearly to the hull all round', () => {
+    const { d } = drawnRooms(pod(), [-80, 0, 8], [0, 0, 8]);
+    const [id] = Object.keys(d.host().companion.rooms!.rooms);
+    const { min, max } = extent(outlineOf(d, id!).flat());
+    for (const [i, [least, most]] of ([[-20, 20], [-20, 20], [0, 20]] as const).entries()) {
+      expect(min[i]!).toBeGreaterThanOrEqual(least);
+      expect(min[i]! - least).toBeLessThan(3);
+      expect(max[i]!).toBeLessThanOrEqual(most);
+      expect(most - max[i]!).toBeLessThan(3);
+    }
   });
 
   it('is not taken through the hull that one sees from outside', () => {
