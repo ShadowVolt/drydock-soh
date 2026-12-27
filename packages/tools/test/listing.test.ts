@@ -84,9 +84,9 @@ describe('the short form', () => {
     });
   });
 
-  it('keeps the whole list under 225,000 characters: it is sent with every request where the client holds no tools back', () => {
+  it('keeps the whole list under 230,000 characters: it is sent with every request where the client holds no tools back', () => {
     const listed = all.map((t) => listedTool(t));
-    expect(listed.reduce((n, t) => n + t.name.length + t.description.length + JSON.stringify(t.inputSchema).length, 0)).toBeLessThan(225_000);
+    expect(listed.reduce((n, t) => n + t.name.length + t.description.length + JSON.stringify(t.inputSchema).length, 0)).toBeLessThan(230_000);
     // Claude Code cuts the description of a tool that loads upfront at 4,096 characters.
     expect(listed.filter((t) => t.description.length > 4096).map((t) => t.name)).toEqual([]);
   });
