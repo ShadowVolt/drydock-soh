@@ -24,8 +24,8 @@ import { SNAP_PX, Snapper } from '../snaps';
 import type { InteriorChange } from '../state';
 import { bothSides } from './both-sides';
 import { piecesNow } from './delete-held';
-import { linkOf, roomOfGrab, sameThing, type Added, type HeldThing, type Made } from './held';
-import { PointerLine, bindPointerLine, lineFor, pointerHint, showPointerHint, unbindPointerLine } from './line';
+import { linkOf, roomOfGrab, type Added, type HeldThing, type Made } from './held';
+import { PointerLine, bindPointerLine, lineFor, pointerHint, showPointerHint, unbindPointerLine, type LineMore } from './line';
 import { Marks, isOf, type Mark } from './marks';
 import { portalAt, type PortalHit } from './portal-hit';
 import { anchorsOf, ceilingUnder, placeOf, recordOf, refsOf, turnsOver } from './rooms-place';
@@ -81,8 +81,8 @@ export class Hands implements GripSource, InteriorDrawing {
   private last: { readonly host: DocumentHost; readonly mark: string; readonly grab: api.Grab; readonly to: api.PullTo; readonly was: Added | null } | null = null;
   /** A double click went inside this room, to this part of it. */
   private inside: { readonly room: RoomId; readonly part: number } | null = null;
-  /** What an edge of a floor makes when it is pulled out: asked once for each edge. */
-  private edge: { readonly of: api.Grab; readonly makes: string | null } | null = null;
+  /** What the thing at the pointer makes when it is pulled the way that tells: asked once for each in each state of the design. */
+  private makes: { readonly of: string; readonly what: api.As | null } | null = null;
 
   constructor(private readonly d: InteriorDeps, private readonly held: HeldThing) {
     this.marks = new Marks(d, held);
@@ -135,7 +135,7 @@ export class Hands implements GripSource, InteriorDrawing {
     if (portal) return TEXT.interior.hands.portalHover(portal.label);
     if (mark?.kind === 'ring') return lineFor(mark.grab, null, this.d.ctx.units(), { ring: true });
     const g = mark?.grab ?? u?.grab;
-    return g ? lineFor(g, null, this.d.ctx.units(), { ...this.edgeOf(g), lined: mark || !lined?.caught ? null : TEXT.interior.hands.lined[lined.caught.on] }) : null;
+    return g ? lineFor(g, null, this.d.ctx.units(), { ...this.moreOf(g), lined: mark || !lined?.caught ? null : TEXT.interior.hands.lined[lined.caught.on] }) : null;
   }
 
   /** Says a line for the resting pointer, null for none. What is held has the line to itself. */
@@ -192,11 +192,19 @@ export class Hands implements GripSource, InteriorDrawing {
     return look;
   }
 
-  /** The open edge of a ledge pulls out to a deeper ledge, and that of a raised floor to a larger one: the core knows, and it is asked once for each edge. */
-  private edgeOf(g: api.Grab): { readonly ledge: boolean; readonly raised: boolean } {
-    if (g.held !== 'edge' || !g.of.endsWith('/floor')) return { ledge: false, raised: false };
-    if (!this.edge || !sameThing(this.edge.of, g)) this.edge = { of: g, makes: meansOf(this.d.host(), g, { by: g.out })?.what ?? null };
-    return { ledge: this.edge.makes === 'ledge', raised: this.edge.makes === 'raised' };
+  /**
+   * What the line needs to know that the thing itself doesn't tell. The open edge of a ledge pulls out to a deeper ledge, and that of a raised floor to a larger one; a wall or a
+   * sill pulled in is a platform where the room floats, is round or is a model. The core knows.
+   */
+  private moreOf(g: api.Grab): Pick<LineMore, 'ledge' | 'raised' | 'platform' | 'ofPlatform'> {
+    if (this.d.state.row(roomOfGrab(g))?.platform) return { ofPlatform: true };
+    const edge = g.held === 'edge' && g.of.endsWith('/floor');
+    if (!edge && g.held !== 'sill' && (g.held !== 'wall' || g.whole)) return {};
+    const host = this.d.host();
+    const of = [host.mark, g.room, g.of, g.held].join(' ');
+    if (this.makes?.of !== of) this.makes = { of, what: meansOf(host, g, { by: edge ? g.out : minus([0, 0, 0], g.out) })?.what ?? null };
+    const { what } = this.makes;
+    return { ledge: edge && what === 'ledge', raised: edge && what === 'raised', platform: !edge && what === 'platform' };
   }
 
   // ------------------------------------------------------------------ picking
