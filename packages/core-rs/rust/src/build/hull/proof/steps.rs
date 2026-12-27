@@ -522,9 +522,10 @@ fn what_lies_on_a_form_lies_on_it_after_a_cut() {
     all_lie("a corner went up", &heights(&there, id, strips, gone), 0.01);
     let back = set(&there, id, 1, |p| p[2] /= 1.02).state;
     all_lie("and down", &heights(&back, id, strips, gone), 0.01);
-    // Not one point more with each change.
-    let again = set(&set(&back, id, 1, |p| p[2] *= 1.02).state, id, 1, |p| p[2] /= 1.02).state;
-    assert!(seam(&back) > seam(&bare));
+    // Not one point more with each change. Made again, the seam has a point more on each flat end of the bar, with or without anything on it.
+    let and_back = |s: &State| set(&set(s, id, 1, |p| p[2] *= 1.02).state, id, 1, |p| p[2] /= 1.02).state;
+    let (again, bare_back) = (and_back(&back), and_back(&bare));
+    assert!(seam(&back) > seam(&bare_back));
     assert_eq!((seam(&again), state(&again, id)), (seam(&back), Some(FormState::Drawn)));
 
     // Laid over the clean seam, they have that again.
@@ -533,7 +534,7 @@ fn what_lies_on_a_form_lies_on_it_after_a_cut() {
     all_lie("laid on later", &heights(&there, id, strips, gone), 0.01);
     let back = set(&there, id, 1, |p| p[2] /= 1.02).state;
     all_lie("laid on later, and back", &heights(&back, id, strips, gone), 0.01);
-    assert_eq!(seam(&back), seam(&bare));
+    assert_eq!(seam(&back), seam(&bare_back));
 
     // To port, of a cut that is made to starboard and mirrored.
     let (s, id) = ship(&shoulders());
