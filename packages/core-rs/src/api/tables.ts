@@ -11810,19 +11810,19 @@ When a form and an anchor meet, one has to give. Show the user both, and let the
     does: 'Get the big forms of the hull right, each as a part of its own, before any detail.',
     route: 'native',
     routeWhy: "Drydock's hull tools build the shape in the design itself, where each change can be seen, measured and undone.",
-    tools: ['add_section_loft', 'add_part_of_type', 'render_view', 'set_live_symmetry', 'with_symmetry', 'copy_parts', 'duplicate_linked', 'name_part', 'fit_to_reference', 'set_design_properties'],
+    tools: ['add_section_loft', 'add_part_of_type', 'render_view', 'set_live_symmetry', 'set_both_sides', 'copy_parts', 'duplicate_linked', 'name_part', 'fit_to_reference', 'set_design_properties'],
     page: `
 ## Large to small
-A wrong form breaks the look of a ship. An outline that is a few inches off does not. So:
-1. Name the big forms with the user: the body, each wing, pod, neck or tower. Five to ten, not fifty.
+A wrong form breaks the look of a ship; an outline a few inches off does not. So:
+1. Name the big forms with the user: body, wings, pods, neck, tower. Five to ten.
 2. Make each as a part of its own, simple, at its true place and size.
 3. Look from the top, the side, the front and one angle from above. Correct the forms until these views agree.
 4. Only then cut, bevel and add (hull-detail).
 
-Settle a form while it has few faces. A change to 12 points is a minute's work; to 12,000 it is a new hull.
+Settle a form while it has few faces.
 
 ## Make a form
-Use the hull tools before a script. A tool gets the facing, the light and the seams right, and says what is wrong; a script leaves all of that to you. A script is for what repeats by a rule.
+Use the hull tools before a script: they get facing, light and seams right. A script is for what repeats by a rule.
 
 Most bodies are a loft: outlines across the ship, one behind the other. For a body that runs along y, toward the bow, the first number of an outline is its height (z) and the second its breadth (x). So "width" below is how high the body is, and "height" how broad.
 
@@ -11830,31 +11830,34 @@ Most bodies are a loft: outlines across the ship, one behind the other. For a bo
 
 - Give every section the same number of points, in the same order, or the sides twist.
 - Put a section where the shape changes, and none where it runs straight.
-- A profile can also be a rounded rectangle, a smooth curve, half a shape to be mirrored, or plain points. tool_help tells the rest, and how to loft along a curved path.
+- A profile can also be a rounded rectangle, a smooth curve, half a shape to mirror, or plain points; tool_help has the rest.
+- Change a loft with the same call and "opts": { "replace": 1 }: it keeps its name, twin, smoothing and cuts.
 
 A plain solid, such as a cylinder for a pipe, from its base:
 
     add_part_of_type { "type": "Hull", "geom": { "faces": { "shapes": [{ "shape": "cylinder", "args": [[0, 0, 0], 2, 12, 16] }] } } }
 
-Hull parts stop people, stand in the way of shots, and give the ship its volume. Mesh parts are only seen. Exterior detail protruding past the hull envelope must be Hull (or Window for glass canopies), because Mesh outside Hull triggers Finalize-blocking mesh-outside-hull; reserve Mesh for interior fittings and flush or inset trim strictly inside the hull envelope. Close every body: gaps between Hull parts cost volume.
+Hull parts stop people and shots and give the ship its volume. Mesh parts are only seen, and must stay inside the hull (mesh-outside-hull blocks Finalize): outside it use Hull, or Window for canopies. Close every body: gaps cost volume.
 
 Keep the origin [0, 0, 0] inside the hull, best near its middle. The game takes it as the ship's center of gravity and refuses a ship without it.
 
 ## Prove the first piece
-The game draws each face from one side only. A piece built inside out cannot be seen from outside, and copying it copies the fault. After the first piece, and after anything made by script or import:
+The game draws one side of each face, and a copy copies the fault. After the first piece, and after a script or import:
 
     render_view { "display": "face_orientation" }
 
-Red is the back of a face. A closed piece shows no red from outside. If it does, mend it now, before you make a second one from it.
+Red is a face's back. Mend any seen from outside before you copy the piece.
 
 ## Two sides alike
 Build one half, and have the other follow:
 
     set_live_symmetry { "part": 1, "on": true }
 
-From then on every edit of the part keeps both halves alike. For a pair of separate parts (two pods), with_symmetry with a twin does the same.
+From then on every edit keeps both halves alike. For a pair of separate parts (two pods), set_both_sides gives one a twin that follows it:
 
-For a thing that comes back elsewhere, duplicate_linked makes a copy that changes with the first. copy_parts makes copies that do not. name_part gives each form a name that you and the user can both use.
+    set_both_sides { "part": 2, "on": true }
+
+duplicate_linked makes a copy that changes with the first, copy_parts copies that do not. name_part names each form for you and the user; a script finds it with api.partsNamed.
 
 ## Judge it
 After each form, four views in one picture:
@@ -11865,14 +11868,21 @@ With drawings, score the outline at the size agreed:
 
     fit_to_reference { "from_planes": true }
 
-- An even, thin red edge all round is the drawing's own soft edge. Leave the hull.
-- Red that is thick in one place is hull that is missing there; blue is hull too much.
-- Stop when a round no longer raises the scores. The outline cannot tell whether the forms are right; your eyes in the angled view can.
+- A thin even red edge is the drawing's soft edge. Thick red is hull missing; blue is hull too much.
+- Stop when a round no longer raises the scores.
 
-Test the entrances and the bridge against the hull after each large change (anchor-entry-and-cockpit).
+## Before you call it done
+A high outline score proves nothing about what lies inside the outline. Look at each join the answer names, and at one section where parts meet:
+
+    render_view { "join": { "parts": [1, 2] } }
+    render_view { "section": { "y": 0 } }
+
+What the references don't show, ask the user; don't guess. highlight marks parts in a picture. In the app, view "window" shows what the user sees, get_selection what they picked.
+
+After each large change, test the entrances and bridge (anchor-entry-and-cockpit).
 
 ## Say what air it can stand
-Streamlining is a property of the ship, not of its shape. An Unstreamlined ship is destroyed within seconds in very dense air. New designs start Atmospheric; one from elsewhere may not be. A ship that enters water needs Sea Surface or Submersible. Each step adds mass:
+Streamlining is set on the ship, not by its shape. Unstreamlined, it is destroyed within seconds in very dense air. Water needs Sea Surface or Submersible. Each step adds mass:
 
     set_design_properties { "patch": { "streamlining": "Atmospheric" } }
 `,
@@ -11880,6 +11890,7 @@ Streamlining is a property of the ship, not of its shape. An Unstreamlined ship 
       'Every loft has the same number of points in each section, and no side twists.',
       'Every big form is there, as its own named part, and the user has agreed to them in the top, side, front and angled views.',
       'face_orientation shows no red on the outside, check lists no piece-inside-out, and shape_notes lists nothing about faces lit from behind.',
+      'Every join the answers name has been looked at, and one section where parts meet.',
       'measure gives the length, width and height that were agreed.',
       'The entrances and the bridge are still clear, and the origin is inside the hull.',
     ],
@@ -11925,8 +11936,9 @@ Detail the hull skin directly instead of stacking separate lofts:
 - Surface sampling: sample_surface.
 - Extrude or border faces: push_pull; inset then push_pull.
 - Split topology: loop_cut (quad ring), knife_cut (custom outline, project: true for 3D points), slice_part (plane trim or chine split).
-- Booleans and joins: cut_part (pocket, hole, subtract, intersect, union; manage via list_cuts and set_cutter), fillet_parts (radius: "max" for largest fit), bridge (tube between openings).
+- Booleans and joins: cut_part (pocket, hole, subtract, intersect, union; union makes two parts one skin, and on a loft, form or body set_cutter takes it out again), fillet_parts (radius: "max" for largest fit), bridge (tube between openings).
 - Edges, shells and smoothing: bevel_edges, subdivide_parts (weighted creases), extrude_edges (lip/flange), shell_part (wall thickness), add_plates (raised plates/blocks), conform_to_surface, make_window_from_part.
+- Turned shapes with a groove (nozzle, collar): a profile with the groove in it, revolved (add_part_of_type's shape "revolve", or api.revolve in a script).
 - Whole-part and element edits: deform_part (taper/twist/bend), array_part (line/radial), move_elements (with falloff for soft bulges), slide_elements (keeps flat sides flat), join_parts, separate_parts.
 
     bevel_edges { "id": 1, "edges": { "sharperThanDeg": 60 }, "opts": { "width": 0.4, "segments": 3 } }
@@ -11943,7 +11955,7 @@ A refused edit changes nothing and says why (often the max width that fits); rea
 ## After each round
     shape_notes {}
 
-Fix lit-from-behind, inconsistent-winding, or collapsed faces at once. Slivers and T-junctions cause streaks or cracks—usually from cuts just missing an edge; move cuts onto edges. Inspect from four views and close up; undo rather than patching a bad cut.
+Look at each join the answer names before you call the hull clean (hull-form). Fix lit-from-behind, inconsistent-winding, or collapsed faces at once. Slivers and T-junctions cause streaks or cracks—usually from cuts just missing an edge; move cuts onto edges. Inspect from four views and close up; undo rather than patching a bad cut.
 `,
     checks: [
       'shape_notes lists nothing that the user has not seen and accepted.',

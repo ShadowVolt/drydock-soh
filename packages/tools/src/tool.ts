@@ -57,25 +57,39 @@ export interface ToolDef {
   handler(s: Session, input: unknown): Promise<ToolResult>;
 }
 
-/** At most this many runs of new part ids are written out in an answer. */
+/** At most this many runs of new part ids, and this many named parts, are written out in an answer. */
 const MAX_RUNS = 5;
+const MAX_NAMED = 8;
 /**
  * "New: parts 14 to 16, 21 and 30.": every id while there are few runs of them, then the first and how to get the rest; '' for none. `nameOf` gives a part's display name:
  * those that have one are told with it, "New: part 14 (Nacelle) and parts 15 to 18.".
  */
 export function newParts(ids: readonly number[] = [], nameOf: (id: number) => string | null = () => null): string {
-  void nameOf;
+  const named: string[] = [];
   const runs: [number, number][] = [];
+  let unnamed = 0;
+  let more = 0;
   for (const id of [...ids].sort((a, b) => a - b)) {
+    const name = nameOf(id);
+    if (name !== null) {
+      if (named.length < MAX_NAMED) named.push(`part ${id} (${name})`);
+      else more++;
+      continue;
+    }
+    unnamed++;
     const last = runs.at(-1);
     if (last && id === last[1] + 1) last[1] = id;
     else runs.push([id, id]);
   }
-  if (!runs.length) return '';
+  if (!ids.length) return '';
   const said = runs.slice(0, MAX_RUNS).flatMap(([a, b]) => (a === b ? [`${a}`] : b === a + 1 ? [`${a}`, `${b}`] : [`${a} to ${b}`]));
-  const more = runs.slice(MAX_RUNS).reduce((n, [a, b]) => n + b - a + 1, 0);
-  const list = more ? `${said.join(', ')} and ${more} more, which list_parts has` : said.length < 2 ? said[0]! : `${said.slice(0, -1).join(', ')} and ${said.at(-1)}`;
-  return `New: ${ids.length === 1 ? 'part' : 'parts'} ${list}.`;
+  more += runs.slice(MAX_RUNS).reduce((n, [a, b]) => n + b - a + 1, 0);
+  const joined = (list: readonly string[]): string => (list.length < 2 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
+  // The unnamed run together under one "part(s)"; the named come first, each by itself.
+  const word = unnamed === 1 ? 'part' : 'parts';
+  const rest = !said.length ? [] : [`${word} ${more ? said.join(', ') : joined(said)}`];
+  const items = [...named, ...rest];
+  return `New: ${more ? `${items.join(', ')} and ${more} more, which list_parts has` : joined(items)}.`;
 }
 
 /** A tool's refusal of its input or of the session's state (no design open, unsaved changes). */

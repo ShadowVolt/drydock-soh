@@ -620,6 +620,16 @@ To write the paths in the Claude Desktop JSON:
 
 If a job needs many tool calls, Claude can run a short JavaScript program on the design with `run_script`. The program runs in a QuickJS sandbox, compiled to WebAssembly. The sandbox has no access to the file system, the network or processes. The program gets to the design only through the curated `api`. `tool_help` with the name `run_script` lists its functions and tables. All the edits of the program are one undo step. If the script throws an error or gets to a limit, the design and its undo history do not change.
 
+A script can be kept in a file in the project folder. Thus Claude can change one number and run it again, and it does not send the whole script:
+
+- `file` names the script, in place of `code`. Drydock reads the file. The script cannot read files.
+- `values` gives plain data that the script reads as `values`, for example `{ "length": 120 }`.
+- `helpers` names files that run first. The script can use their functions.
+
+An error names the file and the line in it. A file has a maximum size of 1 MB, and one run takes a maximum of 16 helper files.
+
+A script finds a part by its name with `api.partsNamed(design, name)`. Set the name with `name_part`. The number of a part can change when a ship is built again, but the name stays with a part that `replace` changes. An answer that tells of new parts gives the name of each named part with its number.
+
 While a script runs, `design` includes the data in the companion: names, links, live symmetry, overlay settings, textures, layers and placed props. Thus the script reads and measures the result that it will make. `api.applyEdit` and `api.applyEdits` also use this data, and the design that they give keeps its own copy of it. Other designs from the api have no companion data. `api.stationSets` and the other functions that can take the companion get it if you do not give one.
 
 The script reads the design when it gives `design` to an api function. The edits after one read and before the next read are a group. The host builds a group one time: at the next read, or at the end of the script. Then live symmetry and linked copies follow all the edits of the group. The undo step uses the same groups. If the script calls `api.withSymmetry` itself, automatic live symmetry is off for that group of edits. Drydock rebuilds only the parts that the call names. Linked copies still follow.

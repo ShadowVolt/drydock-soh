@@ -4,16 +4,24 @@
 // design (sandbox/trial.ts), and once it has finished they become one undo step named by its description. A script that throws, runs out of time or out of memory changes nothing.
 // Files reach a script only as bytes the host passes in (`inputs`), never as paths (spec 2026-12-02-claude-tools-v2-design.md §5.5). A caller that has only
 // JSON (the MCP host) names files by path instead; the host reads them through the session's file access, so the
-// project folder and the files the user allowed are the only ones a script can be given.
+// project folder and the files the user allowed are the only ones a script can be given. The script itself, and helper
+// files run before it, can be kept in such files, so a ship is built again with one of `values` changed.
 import { checkDelta, MAX_SHAPE_TRIANGLES, withShapeBudget, type CheckDelta } from '@drydock-soh/core/api';
 import { Bridge, SCRIPT_DATA, SCRIPT_FUNCTIONS } from '../sandbox/bridge';
-import { newEngine, runSandbox, SCRIPT_LIMITS, type SandboxOutcome, type ScriptLimits, type StopKind } from '../sandbox/run';
+import { newEngine, runSandbox, SCRIPT_LIMITS, type SandboxOutcome, type ScriptLimits, type ScriptSource, type StopKind } from '../sandbox/run';
 import type { Session } from '../session';
 import { ToolRefused, type ToolDef, type ToolResult } from '../tool';
 import { SHEET_FORMS } from './sheets';
 
 export interface RunScriptInput {
-  code: string;
+  /** The script; exactly one of code and file. */
+  code?: string;
+  /** A script file's path, read by the host as an input's is. */
+  file?: string;
+  /** Plain data the script reads as `values`. */
+  values?: Readonly<Record<string, unknown>>;
+  /** Script files run before the script, in order. */
+  helpers?: readonly string[];
   description: string;
   /**
    * Bytes for the script by name: each given as bytes, or as a path the host reads through the session's file access
@@ -51,13 +59,24 @@ export class ScriptFailed extends ToolRefused {
 
 const count = (n: number): string => n.toLocaleString('en-US');
 
-/** `f`'s result, or its refusal with the input's name in front ("run_script: inputs.ref: ... is outside the project folder ..."). */
-async function inputFile<T>(f: () => T | Promise<T>, name: string): Promise<T> {
+/** `f`'s result, or its refusal with the field in front ("run_script: inputs.ref: ... is outside the project folder ..."). */
+async function hostFile<T>(f: () => T | Promise<T>, field: string): Promise<T> {
   try {
     return await f();
   } catch (e) {
-    throw new ToolRefused(`run_script: inputs.${name}: ${(e as Error).message}`);
+    throw new ToolRefused(`run_script: ${field}: ${(e as Error).message}`);
   }
+}
+
+/** A script file at most, how many helpers, and `values` as JSON at most: all of them sit in the sandbox's memory. */
+const MAX_SCRIPT_BYTES = 1024 * 1024;
+const MAX_HELPERS = 16;
+const MAX_VALUES_CHARS = 1024 * 1024;
+
+/** A script file as text, under the path it was named by. */
+async function source(s: Session, path: string, field: string): Promise<ScriptSource> {
+  const bytes = await hostFile(() => s.files.read(path, { maxBytes: MAX_SCRIPT_BYTES }), field);
+  return { name: path, code: await hostFile(() => new TextDecoder('utf-8', { fatal: true }).decode(bytes), field) };
 }
 
 /** Refuses anything but a non-empty string. */
@@ -73,7 +92,19 @@ const text = (name: string, v: unknown): string => {
  * is not in it, and the answer's warnings say so.
  */
 export async function runScript(s: Session, input: RunScriptInput, limits: Readonly<ScriptLimits> = SCRIPT_LIMITS): Promise<RunScriptResult> {
-  const code = text('code', input.code);
+  if ((input.code === undefined) === (input.file === undefined)) {
+    throw new ToolRefused(`run_script: ${input.code === undefined ? 'give the script as code, or as file, its path' : 'give code or file, not both'}`);
+  }
+  const code = input.code === undefined ? undefined : text('code', input.code);
+  const file = input.file === undefined ? undefined : text('file', input.file);
+  const helpers: unknown = input.helpers ?? [];
+  if (!Array.isArray(helpers) || helpers.length > MAX_HELPERS) throw new ToolRefused(`run_script: helpers must be a list of at most ${MAX_HELPERS} script files`);
+  const helperPaths = helpers.map((h) => text('each of helpers', h));
+  const values: unknown = input.values ?? {};
+  if (values === null || typeof values !== 'object' || Array.isArray(values) || values instanceof Uint8Array) {
+    throw new ToolRefused('run_script: values must be an object of names and plain values, e.g. { "length": 120 }');
+  }
+  if (JSON.stringify(values).length > MAX_VALUES_CHARS) throw new ToolRefused(`run_script: values come to at most ${count(MAX_VALUES_CHARS)} characters as JSON`);
   const description = text('description', input.description);
   const given = Object.entries(input.inputs ?? {});
   for (const [k, v] of given) {
@@ -83,11 +114,16 @@ export async function runScript(s: Session, input: RunScriptInput, limits: Reado
   }
   s.requireDoc('run_script');
   // Every path's place is checked before any file is read, so one refused path reads nothing.
-  for (const [k, v] of given) if (typeof v === 'string') await inputFile(() => s.files.check(v), k);
+  for (const [k, v] of given) if (typeof v === 'string') await hostFile(() => s.files.check(v), `inputs.${k}`);
+  if (file !== undefined) await hostFile(() => s.files.check(file), 'file');
+  for (const h of helperPaths) await hostFile(() => s.files.check(h), 'helpers');
+  const main = file === undefined ? undefined : await source(s, file, 'file');
+  const before: ScriptSource[] = [];
+  for (const h of helperPaths) before.push(await source(s, h, 'helpers'));
   const inputs: Record<string, Uint8Array> = {};
   let total = 0;
   for (const [k, v] of given) {
-    const bytes = typeof v === 'string' ? await inputFile(() => s.files.read(v), k) : v;
+    const bytes = typeof v === 'string' ? await hostFile(() => s.files.read(v), `inputs.${k}`) : v;
     total += bytes.length;
     // The inputs come to no more than a run may pass to the api in all: they sit in the sandbox's memory as well.
     if (total > limits.runBytes) {
@@ -104,7 +140,8 @@ export async function runScript(s: Session, input: RunScriptInput, limits: Reado
   const bridge = new Bridge(design, limits, { companion: companion as never, prepare });
   // The script's edits share one triangle budget for faces built from shapes, as one apply_edits call does.
   const outcome = withShapeBudget((): SandboxOutcome => {
-    const ran = runSandbox(engine, code, bridge, inputs, limits);
+    const extras = { values: values as Record<string, unknown>, helpers: before, ...(main ? { name: main.name } : {}) };
+    const ran = runSandbox(engine, main?.code ?? code!, bridge, inputs, limits, extras);
     if (!ran.ok) return ran;
     try {
       bridge.finish();
@@ -166,6 +203,9 @@ export const runScriptTool: ToolDef = {
     `one call takes at most ${megabytes(SCRIPT_LIMITS.callBytes)} of bytes and a run ${megabytes(SCRIPT_LIMITS.runBytes)}; the PNG and JPEG images passed to one call may come to ${SCRIPT_LIMITS.callImagePixels.toLocaleString('en-US')} pixels once decoded (counted from their headers) and those of a run ${SCRIPT_LIMITS.runImagePixels.toLocaleString('en-US')}; and a run keeps at most ${SCRIPT_LIMITS.heldDesigns} designs it got from the api, ${megabytes(SCRIPT_LIMITS.heldBytes)} in all. One builder call (array, mesh, loft and the rest) makes at most ${MAX_SHAPE_TRIANGLES.toLocaleString('en-US')} triangles, and a run ${SCRIPT_LIMITS.runTriangles.toLocaleString('en-US')} in all, counting the faces calls return and the triangles edits add. A call past these is refused with a message naming the limit. ` +
     `To measure a picture, give it as an input: api.readPicture(inputs.ref) gives { width, height, pixels }, red, green, blue and alpha for each pixel from the top left, at most ${(SCRIPT_LIMITS.callBytes / 4).toLocaleString('en-US')} pixels a call; its region and maxSide options read a part or a smaller one. api.pictureEdges and api.pictureOutline find edges as measure_picture does. ` +
     'A font is a name or bytes, never a path. ' +
+    'Keep a long script in a file, to run it again with one value changed: in place of code, file names a script in the project folder (or one the user allowed); values is read as `values` ({} when left out), as in const length = values.length ?? 120; ' +
+    `helpers are up to ${MAX_HELPERS} script files run first, in order, in the global scope, so their functions and constants are there for the script (a function of theirs can use api, design and values). Each file is at most ${megabytes(MAX_SCRIPT_BYTES)}. An error names the file and the line in it; a script given as code is script.js. ` +
+    'api.partsNamed(design, name) gives the ids of the parts with that display name (set with name_part), so a script finds them after their numbers have moved. ' +
     `The edits of sheets, marks and panel lines take what the core takes, not the fields of their tools. ${SHEET_FORMS} ` +
     'uvIslands, markSpot, flatAreas, previewPanelLines and renderTexture take null for their second argument, the companion, and get the design\'s own: api.markSpot(design, null, mark). ' +
     `Console output is kept up to ${SCRIPT_LIMITS.consoleChars / 1024} KB, and the returned value up to ${SCRIPT_LIMITS.valueChars / 1024 / 1024} MB as JSON. ` +
@@ -192,11 +232,11 @@ export const runScriptTool: ToolDef = {
     const { code, description, inputs, file, values, helpers, ...rest } = input as { code?: unknown; description?: unknown; inputs?: unknown; file?: unknown; values?: unknown; helpers?: unknown };
     const extra = Object.keys(rest);
     if (extra.length) throw new ToolRefused(`run_script: there is no field "${extra[0]}"; the fields are code, file, values, helpers, description, inputs`);
-    if ([file, values, helpers].some((x) => x !== undefined && x !== null)) throw new ToolRefused('run_script: not built yet: scripts kept in files');
     if (inputs !== undefined && inputs !== null && (typeof inputs !== 'object' || Array.isArray(inputs) || inputs instanceof Uint8Array)) {
       throw new ToolRefused('run_script: inputs must be an object of names and paths, e.g. { "ref": "refs/side.png" }');
     }
-    const r = await runScript(s, { code: code as string, description: description as string, ...(inputs ? { inputs: inputs as Record<string, Uint8Array | string> } : {}) });
+    const given = Object.fromEntries(Object.entries({ code, file, values, helpers, inputs }).filter(([, v]) => v !== undefined && v !== null));
+    const r = await runScript(s, { ...(given as Omit<RunScriptInput, 'description'>), description: description as string });
     return {
       text: `${r.text}\nReturned: ${valueText(r.value)}${r.console ? `\nConsole:\n${r.console}` : ''}`,
       changed: r.changed,
