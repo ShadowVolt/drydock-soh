@@ -14076,6 +14076,26 @@ export const PROBLEM_IDS: Readonly<Record<string, ProblemIdInfo>> = freeze({
     severity: 'note',
     blocksFinalize: false,
   },
+  "ragged-seam": {
+    source: "shape: a crisp line whose points go to and fro about it in teeth of about one size (Drydock's test; the game source has none)",
+    severity: 'note',
+    blocksFinalize: false,
+  },
+  "thin-wedges": {
+    source: "shape: a long narrow triangle with a jump in the light over both of its long sides (Drydock's test; the game source has none)",
+    severity: 'note',
+    blocksFinalize: false,
+  },
+  "flat-bands": {
+    source: "shape: rows of edges with a small bend that are lit flat, in a part that is otherwise lit smooth (Drydock's test; the game source has none)",
+    severity: 'note',
+    blocksFinalize: false,
+  },
+  "light-breaks": {
+    source: "shape: an edge with next to no bend whose stored normals differ by more than that, in a part that is otherwise lit smooth (Drydock's test; the game source has none)",
+    severity: 'note',
+    blocksFinalize: false,
+  },
   "triangle-budget": {
     source: 'shape: the triangle count and the memory left (OpenShoresMain@5972fc2 src/lib/data/designs/auscreport.cpp:351-354; OpenShoresMain@5972fc2 src/lib/math/auscface.cpp:2374-2379)',
     severity: 'note',

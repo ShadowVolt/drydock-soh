@@ -2005,6 +2005,7 @@ mod tests {
             ends: FormEnds::Both,
             holes: vec![],
             steps: vec![],
+            print: Default::default(),
             extra: None,
             sections: vec![
                 FormSection {

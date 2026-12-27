@@ -432,6 +432,7 @@ fn analytic_form(
         ends: FormEnds::Both,
         holes: vec![],
         steps: vec![],
+        print: Default::default(),
         extra: None,
     })
 }
@@ -562,6 +563,7 @@ fn slice_mesh_to_form(
         ends: FormEnds::Both,
         holes: vec![],
         steps: vec![],
+        print: Default::default(),
         extra: None,
     })
 }

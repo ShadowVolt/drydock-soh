@@ -15,6 +15,7 @@
 
 use super::both_sides::{copy_across, done_of, edit, id_value, made_of, put_on_both_sides, taken_off_one_side, SetBothSides};
 use super::edits::{check_grown, editable_part, made, replaced_moving, HullPartOptions, HullPartOptionsType};
+use super::form_edge::{corners_for_edge, rounding_notes, PlacesOn};
 use super::form_ways::{in_old_looks, Looks, Ways};
 use super::frames::{on_frame, Frame};
 use super::elements::topology;
@@ -95,6 +96,8 @@ bag! {
             both_sides: bool = "bothSides",
             /// Plain (build/fresh_look.rs), default for Hull parts; pass false for the hull material.
             flat_color: bool = "flatColor",
+            /// Whether the sections' places are its corners, as when left out, or where its rounded edge passes.
+            places_on: PlacesOn = "placesOn",
         }
     }
 }
@@ -105,6 +108,8 @@ bag! {
         may {
             /// Makes the linked mirrored copy across the ship's middle, or takes it away. Left out: as it is.
             both_sides: bool = "bothSides",
+            /// As in `NewFormOpts`.
+            places_on: PlacesOn = "placesOn",
         }
     }
 }
@@ -132,6 +137,11 @@ pub struct Redraw {
     pub part: PartId,
 }
 
+/// The shape a caller gave, by its corners.
+fn by_corners(shape: &FormDrawing, on: Option<PlacesOn>) -> Result<FormDrawing, SohError> {
+    if on == Some(PlacesOn::Edge) { corners_for_edge(shape) } else { Ok(shape.clone()) }
+}
+
 fn no<T>(what: &str, why: impl std::fmt::Display) -> Result<T, SohError> {
     Err(SohError::new(format!("{what}: {why}. Nothing was changed.")))
 }
@@ -156,15 +166,16 @@ impl Op for AddForm {
             }
         };
         let ty_name = if is_window { "Window" } else { ty.name() };
+        let shape = by_corners(&self.shape, self.opts.places_on)?;
         if self.opts.both_sides == Some(true) {
             let alone = object([("type", text(ty_name)), ("group", self.opts.group.as_deref().map_or(Value::Undef, text)), ("flatColor", self.opts.flat_color.map_or(Value::Undef, Value::Bool))]);
-            let done = done_of(before, vec![edit("addForm", vec![shape_value(&self.shape), alone])])?;
+            let done = done_of(before, vec![edit("addForm", vec![shape_value(&shape), alone])])?;
             let Some(id) = done.told.ids.as_ref().and_then(|ids| ids.added.first().copied()) else { return no(WHAT, "it came out without a number") };
             return Ok(made_of(put_on_both_sides(done, id)?));
         }
         let d = before.design();
-        check_holes_lockstep(&self.shape, WHAT)?;
-        let made = clear_build(&self.shape)?;
+        check_holes_lockstep(&shape, WHAT)?;
+        let made = clear_build(&shape)?;
         let faces = if is_window {
             let base = if self.opts.flat_color == Some(false) { made.mesh.faces } else { all_plain(&made.mesh.faces) };
             crate::interior::canopy::apply_glass_opacity(&base, None)?
@@ -176,8 +187,9 @@ impl Op for AddForm {
                 _ => made.mesh.faces,
             }
         };
-        let notes = open_end(self.shape.ends).map(|at| format!("the form is open at {at}: cuts, slices and plates need a closed one"));
-        new_form(before, ty_name, faces, self.opts.group.clone(), self.shape.clone(), notes.into_iter().collect())
+        let open = open_end(shape.ends).map(|at| format!("the form is open at {at}: cuts, slices and plates need a closed one"));
+        let notes = open.into_iter().chain(rounding_notes(&shape)).collect();
+        new_form(before, ty_name, faces, self.opts.group.clone(), shape, notes)
     }
 }
 
@@ -219,14 +231,15 @@ impl Op for SetForm {
         let part = self.part;
         let what = format!("can't change the sections of part {part}");
         let old = form_here(before, part, &what)?;
-        let to = FormDrawing { steps: old.steps.clone(), extra: self.shape.extra.clone().or_else(|| old.extra.clone()), ..self.shape.clone() };
+        let shape = by_corners(&self.shape, self.opts.places_on)?;
+        let to = FormDrawing { steps: old.steps.clone(), print: old.print, extra: shape.extra.clone().or_else(|| old.extra.clone()), ..shape };
         check_holes_lockstep(&to, &what)?;
         let to = kept_alike(before.companion(), part, to, &what)?;
         let by_hand = form_state(before.design(), before.companion(), part)? == Some(FormState::ByHand);
         let changed = by_hand || to != old;
         let copy = copy_across(before.companion(), part);
         let Some(on) = self.opts.both_sides.filter(|on| *on != copy.is_some()) else {
-            return if changed { remade(before, part, Change { old, to, by_hand, flat: None, flat_color: None, note_replayed: false, all_fit: false, notes: vec![], tell: 0..usize::MAX }) } else { Ok(Made::unchanged(before)) };
+            return if changed { remade(before, part, Change { notes: rounding_notes(&to), old, to, by_hand, flat: None, flat_color: None, note_replayed: false, all_fit: false, tell: 0..usize::MAX }) } else { Ok(Made::unchanged(before)) };
         };
         // Its own edits, one after the other, each with all that follows it.
         if on && has_holes(before, part) {
@@ -826,7 +839,7 @@ pub(super) fn drawn_loft(spec: &SectionLoftSpec, old: Option<&FormDrawing>) -> O
         None => new_id("s", i, None),
     };
     let sections = all.iter().enumerate().map(|(i, (at, places))| FormSection { id: id(i, *at), at: *at, radii: vec![0.0; n], places: places.clone(), extra: None }).collect();
-    let shape = Drawing::Form(FormDrawing { axis, frame, corners, half: false, sections, smooth: false, ends, holes: vec![], steps: vec![], extra: None });
+    let shape = Drawing::Form(FormDrawing { axis, frame, corners, half: false, sections, smooth: false, ends, holes: vec![], steps: vec![], print: Default::default(), extra: None });
     if drawing_problem(&shape).is_some() {
         return None;
     }

@@ -43,6 +43,7 @@ pub(super) fn drawn(axis: Axis, half: bool, sections: &[Section]) -> FormDrawing
         ends: FormEnds::Both,
         holes: vec![],
         steps: vec![],
+        print: Default::default(),
         extra: None,
     }
 }

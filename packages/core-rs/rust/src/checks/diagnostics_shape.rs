@@ -2,8 +2,8 @@
 // Portions ported from Shores of Hazeron, © Hazeron Freehold LLC, Shores of Hazeron License (see NOTICE).
 //! Shape diagnostics (checks/diagnostics-shape.ts): corner normals the client lights from behind, corner normals far from the
 //! ones their surface gives (normals-stale), faces the game drops as collapsed, T-junctions in hulls, sliver triangles, void shells
-//! whose inner faces make the game's inside test misread them, and the triangle budget. All are notes: source 'designer',
-//! `shown_by_game` false, never blocking Finalize. Each kind is one note for the whole design naming the parts, so a design with
+//! whose inner faces make the game's inside test misread them, ragged seams and broken shading (seam_lines.rs), and the triangle
+//! budget. All are notes: source 'designer', `shown_by_game` false, never blocking Finalize. Each kind is one note for the whole design naming the parts, so a design with
 //! hundreds of such faces gets one line, not hundreds. They describe what the game will do with the geometry, not how it was made:
 //! odd-looking geometry in a community design is often deliberate. Game-source citations are to the official repo,
 //! OpenShoresMain@5972fc2. Units are feet.
@@ -14,6 +14,7 @@ use crate::build::hull::thin::{is_thin, FlatFaces};
 use crate::checks::data::MAX_MEMORY_BYTES;
 use crate::checks::memory::{estimate_memory_usage, JIG_TYPES, QUAD_FACE_BYTES, TRI_FACE_BYTES};
 use crate::checks::problem::{designer, Problem, Severity};
+use crate::checks::seam_lines::{seam_lines, Seam, SeamLines};
 use crate::format::design::{Design, DesignType};
 use crate::format::errors::{guarded, SohError};
 use crate::format::part_types::*;
@@ -36,7 +37,7 @@ use crate::planned::Makers;
 pub fn register(_: &mut Makers) {}
 
 /// Every id shape_diagnostics emits.
-pub const SHAPE_DIAGNOSTIC_IDS: [&str; 8] = [
+pub const SHAPE_DIAGNOSTIC_IDS: [&str; 12] = [
     "normal-against-facing",
     "normals-stale",
     "degenerate-faces",
@@ -44,6 +45,10 @@ pub const SHAPE_DIAGNOSTIC_IDS: [&str; 8] = [
     "sliver-faces",
     "void-shell-open",
     "inconsistent-winding",
+    "ragged-seam",
+    "thin-wedges",
+    "flat-bands",
+    "light-breaks",
     "triangle-budget",
 ];
 
@@ -142,6 +147,7 @@ pub(crate) struct PartShape {
     winding: Option<Found>,
     /// Minimum number of flipped face islands bordering inconsistent winding edges.
     winding_islands: u32,
+    seams: SeamLines,
 }
 
 /// Whether the part's corner normals are checked against facing (choices, made on the calibration). Not for:
@@ -548,6 +554,7 @@ fn shape_of(p: &Part) -> Result<&PartShape, SohError> {
         shell,
         winding: (winding_count > 0.0).then(|| Found { faces: winding_faces, count: winding_count, points: spread(&winding_points) }),
         winding_islands,
+        seams: if check_winding { seam_lines(&meshes_of(p).iter().filter(|x| !x.1).map(|x| x.0).collect::<Vec<_>>()) } else { SeamLines::default() },
     };
     Ok(held.get_or_init(|| Box::new(made)))
 }
@@ -572,6 +579,15 @@ fn corners(f: &Found) -> String {
 fn edges(f: &Found) -> String {
     plural(f.count, "edge")
 }
+fn wedges(f: &Found) -> String {
+    plural(f.count, "thin wedge")
+}
+fn teeth(f: &Found) -> String {
+    teeth_of(f.count)
+}
+fn teeth_of(n: f64) -> String {
+    format!("{} {}", num(n), if n == 1.0 { "tooth" } else { "teeth" })
+}
 
 /// The parts with the most hits first (by count, then faces), at most MAX_NAMED, as "Hull 12 (40 faces)".
 fn named(hits: &[Hit], what: fn(&Found) -> String) -> String {
@@ -592,8 +608,8 @@ fn note(id: &str, title: String, detail: String, fix: String, hits: &[Hit], poin
     Problem { points: (!points.is_empty()).then_some(points), ..designer(id, Severity::Note, title, detail, fix, &parts) }
 }
 
-/// The note of one kind, from its hits.
-fn note_of(id: &str, hits: &[Hit], thinnest: f64, winding_islands: u32) -> Problem {
+/// The note of one kind, from its hits. `size_ft`: the thinnest sliver's width, or the largest size of a kind of seam_lines.rs.
+fn note_of(id: &str, hits: &[Hit], size_ft: f64, winding_islands: u32) -> Problem {
     let (n_faces, count, n_parts) = (sum(hits, |f| f.faces), sum(hits, |f| f.count), hits.len() as f64);
     let pts = spread(&hits.iter().flat_map(|h| h.1.points.iter().copied()).collect::<Vec<_>>());
     let near = pts.first().map(at).unwrap_or_default();
@@ -672,7 +688,7 @@ fn note_of(id: &str, hits: &[Hit], thinnest: f64, winding_islands: u32) -> Probl
                 one(n_faces, "is", "are"),
                 to_js_string(SLIVER_ALTITUDE_FT),
                 one(n_faces, "its", "their"),
-                to_precision(thinnest, 2),
+                to_precision(size_ft, 2),
                 named(hits, faces),
                 to_js_string(TRI_FACE_BYTES)
             ),
@@ -700,6 +716,45 @@ fn note_of(id: &str, hits: &[Hit], thinnest: f64, winding_islands: u32) -> Probl
                 "Flip the backwards face island with flipFaces (or turn an inside-out shell outward), then recompute normals with smoothParts or flattenParts.".to_owned(),
             )
         }
+        "ragged-seam" => (
+            format!("{} of up to {} ft along the seams of {}, near {near}.", teeth_of(count), num(size_ft), plural(n_parts, "part")),
+            format!(
+                "By part: {}. The points of such a line go to and fro where it should run straight, so the edge looks ragged close up. A cut or a \
+                 union leaves this where it crosses sides whose four corners are not in one plane: each side is two triangles, and the line bends \
+                 where it passes from one to the other. Nothing in play depends on it.",
+                named(hits, teeth)
+            ),
+            "Make the cut or the union again, which leaves those points out, or merge each point that stands off the line into the next one along it (mergePoints).".to_owned(),
+        ),
+        "thin-wedges" => (
+            format!("{} of up to {} ft in {}, near {near}.", plural(count, "thin wedge"), num(size_ft), plural(n_parts, "part")),
+            format!(
+                "By part: {}. Each is a triangle many times longer than it is wide, and the light changes over both of its long sides, so several \
+                 side by side show as a fan of streaks. A cut or a union through a curved surface can leave them. Nothing in play depends on it.",
+                named(hits, wedges)
+            ),
+            "Run smoothParts on those parts: it lights faces that bend by 40 degrees or less as one surface.".to_owned(),
+        ),
+        "flat-bands" => (
+            format!("{} in the curves of {} lit flat, in bands up to {} ft wide, near {near}.", plural(count, "edge"), plural(n_parts, "part"), num(size_ft)),
+            format!(
+                "By part: {}. The surface bends only a little at each of these edges, and the rest of the part is lit smooth, but here every face is \
+                 lit flat, so a round wall shows as a row of bands. A wall cut with a shape that is itself lit flat comes out this way. Where the \
+                 bands are meant, nothing needs doing.",
+                named(hits, edges)
+            ),
+            "Shade the faces of that wall smooth (shadeFaces), or the whole part (smoothParts).".to_owned(),
+        ),
+        "light-breaks" => (
+            format!("{} in {} where the light breaks and the surface hardly bends, up to {} ft in a row, near {near}.", plural(count, "edge"), plural(n_parts, "part"), num(size_ft)),
+            format!(
+                "By part: {}. The normals stored on the two sides of such an edge are further apart than the surface bends there, and the game lights \
+                 each point by its stored normal, so a line shows where the surface has none. Two surfaces that were shaded apart and then joined \
+                 can leave this. Where the line is meant, nothing needs doing.",
+                named(hits, edges)
+            ),
+            "Run smoothParts on those parts: it lights faces that bend by 40 degrees or less as one surface.".to_owned(),
+        ),
         _ => (
             format!("{} the game's inside test misreads, near {near}.", plural(n_parts, "void")),
             format!(
@@ -783,8 +838,8 @@ pub fn triangle_budget(d: &Arc<Design>) -> Result<Vec<Problem>, SohError> {
 }
 
 /// The shape notes for `d`, at most one of each kind, in this order: normal-against-facing, normals-stale, degenerate-faces,
-/// hull-t-junctions, sliver-faces, void-shell-open, inconsistent-winding, then triangle-budget for a spacecraft. Each part's findings are kept on it, so an edit
-/// examines again only the parts it made. The whole check gives them only when asked (its `shape_notes`).
+/// hull-t-junctions, sliver-faces, void-shell-open, inconsistent-winding, the four of seam_lines.rs, then triangle-budget for a spacecraft. Each part's findings
+/// are kept on it, so an edit examines again only the parts it made. The whole check gives them only when asked (its `shape_notes`).
 pub fn shape_diagnostics(d: &Arc<Design>) -> Result<Vec<Problem>, SohError> {
     let parts = checked(d);
     let shapes = parts.iter().map(|p| Ok((&**p, shape_of(p)?))).collect::<Result<Vec<_>, SohError>>()?;
@@ -804,6 +859,19 @@ pub fn shape_diagnostics(d: &Arc<Design>) -> Result<Vec<Problem>, SohError> {
         let hits: Vec<Hit> = shapes.iter().filter_map(|(p, s)| Some((*p, of(s)?))).collect();
         if !hits.is_empty() {
             out.push(note_of(id, &hits, thinnest, winding_islands));
+        }
+    }
+    let seams: [(&str, fn(&SeamLines) -> Option<&Seam>); 4] = [
+        ("ragged-seam", |s| s.ragged.as_ref()),
+        ("thin-wedges", |s| s.wedges.as_ref()),
+        ("flat-bands", |s| s.bands.as_ref()),
+        ("light-breaks", |s| s.breaks.as_ref()),
+    ];
+    for (id, of) in seams {
+        let found: Vec<(&Part, &Seam)> = shapes.iter().filter_map(|(p, s)| Some((*p, of(&s.seams)?))).collect();
+        if !found.is_empty() {
+            let hits: Vec<Hit> = found.iter().map(|(p, s)| (*p, &s.found)).collect();
+            out.push(note_of(id, &hits, found.iter().fold(0.0, |m, x| js_max(m, x.1.size_ft)), 0));
         }
     }
     out.extend(triangle_budget(d)?);

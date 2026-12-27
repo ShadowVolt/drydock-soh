@@ -4,7 +4,7 @@
 import { ask } from './core';
 import { edit } from './plain';
 import type { Companion, Design, Edit, EditDoc, EditOp, Face, Mat4, ParamSchema as S, Vec3 } from './types/api';
-import type { Drawing, FormShape } from './types/companion/drawings';
+import type { Drawing, FormShape, PlacesOn } from './types/companion/drawings';
 import type { RoomRef } from './types/interior';
 
 // ------------------------------------------------------------------ the edits
@@ -17,8 +17,16 @@ export interface NewFormOptions {
   readonly bothSides?: boolean;
   /** One flat color with no texture, as addPartOfType's; a Hull has it when left out, and is on the hull material with false. */
   readonly flatColor?: boolean;
+  /**
+   * What the sections' places are: the form's corners, as when left out, or with 'edge' where its rounded edge passes. A round corner's edge lies inside the
+   * corner, so with 'edge' the corners are moved out until it passes there, and those are what the part keeps.
+   */
+  readonly placesOn?: PlacesOn;
 }
-/** Edit addForm(shape, opts?): a new Hull or Mesh part from drawn sections, which it keeps. addSectionLoft along an axis makes such a form too. */
+/**
+ * Edit addForm(shape, opts?): a new Hull or Mesh part from drawn sections, which it keeps. addSectionLoft along an axis makes such a form too. `placesOn`
+ * 'edge' takes the places for where the rounded edge passes, not for the corners.
+ */
 export function addForm(shape: FormShape, opts?: NewFormOptions): Edit {
   return edit('addForm', shape, opts);
 }
@@ -28,9 +36,10 @@ export function addForm(shape: FormShape, opts?: NewFormOptions): Edit {
  * stays with its faces, its doors and windows are cut where their rooms have them, and its cuts and slices are made again; the notes name what couldn't
  * follow. `bothSides` makes the linked mirrored copy, or takes it away, each with what stands on the form; left out, it is as it was. What an edit
  * puts onto a form that is on both sides goes onto the other side in the same step. On a part shaped by hand since, that is
- * lost: ask first (formState). For a linked copy the shape is given as that copy has it (drawingOf).
+ * lost: ask first (formState). For a linked copy the shape is given as that copy has it (drawingOf). `placesOn` is as in addForm; a shape read back from
+ * the part has its corners, so it goes back without it.
  */
-export function setForm(part: number, shape: FormShape, opts?: { readonly bothSides?: boolean }): Edit {
+export function setForm(part: number, shape: FormShape, opts?: { readonly bothSides?: boolean; readonly placesOn?: PlacesOn }): Edit {
   return edit('setForm', part, shape, opts);
 }
 
@@ -90,18 +99,22 @@ const SHAPE: S = object(
   'the form',
   ['holes'],
 );
+const PLACES_ON: S = {
+  enum: ['corners', 'edge'],
+  description: "what the sections' places are: the corners, the default, or 'edge' for where the rounded edge passes, which lies inside a round corner; the corners are then moved out to fit",
+};
 export type FormOp = Extract<EditOp, 'addForm' | 'setForm' | 'redraw' | 'setStandsOn' | 'setBothSides'>;
 export const FORM_DOCS: Readonly<Record<FormOp, EditDoc>> = {
   addForm: {
     summary: 'Makes a hull form from drawn sections that stay open to change. addSectionLoft along an axis does so from profiles.',
     params: {
       shape: SHAPE,
-      opts: object({ type: { enum: ['Hull', 'Mesh', 'Window'], description: "the new part's type; 'Hull' by default" }, group: { type: 'string', description: "the new part's group" }, bothSides: flag('a linked mirrored copy on the other side of the ship'), flatColor: flag('one flat color with no texture, which takes no slot') }, 'options', ['type', 'group', 'bothSides', 'flatColor']),
+      opts: object({ type: { enum: ['Hull', 'Mesh', 'Window'], description: "the new part's type; 'Hull' by default" }, group: { type: 'string', description: "the new part's group" }, bothSides: flag('a linked mirrored copy on the other side of the ship'), flatColor: flag('one flat color with no texture, which takes no slot'), placesOn: PLACES_ON }, 'options', ['type', 'group', 'bothSides', 'flatColor', 'placesOn']),
     },
   },
   setForm: {
     summary: 'Changes the sections of a hull form in place. What stands on it goes along, and its paint, doors and cuts stay.',
-    params: { shape: SHAPE, opts: object({ bothSides: flag('make the linked mirrored copy, or take it away') }, 'options', ['bothSides']) },
+    params: { shape: SHAPE, opts: object({ bothSides: flag('make the linked mirrored copy, or take it away'), placesOn: PLACES_ON }, 'options', ['bothSides', 'placesOn']) },
   },
   redraw: { summary: 'Makes a part from its drawn sections, or from its points, edges and faces, again. What was shaped by hand since is lost.', params: {} },
   setStandsOn: {

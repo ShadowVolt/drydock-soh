@@ -1832,6 +1832,7 @@ mod hole_tests {
             ends,
             holes,
             steps: vec![],
+            print: Default::default(),
             extra: None,
         }
     }
