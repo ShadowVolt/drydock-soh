@@ -41,6 +41,8 @@ const SPECK: usize = 4;
 const TAIL: f64 = 0.05;
 /// The most pixels an edge is followed into a piece in search of its full color.
 const RAMP: usize = 32;
+/// Two faint pixels closer than this share of the full color are level with each other.
+const LEVEL: f64 = 0.01;
 
 /// RGBA, 4 bytes a pixel, rows from the top: the colors laid over white, the fourth byte the picture's own alpha.
 pub struct Picture {
@@ -733,6 +735,8 @@ fn spans(long: usize, background: Color, solid: impl Fn(usize) -> bool, color: i
         let full = sub(&color(inner), &background);
         (dot(&sub(&color(k), &background), &full) / dot(&full, &full)).clamp(0.0, 1.0)
     };
+    // A faint pixel with another like it just outside is a pale area beside the piece, and no part of its fade.
+    let level = |c: f64, beyond: Option<usize>, inner: usize| c < 0.5 && beyond.is_some_and(|b| (c - covered(b, inner)).abs() < LEVEL);
     let mut out = vec![];
     let mut i = 0;
     while i < long {
@@ -751,7 +755,7 @@ fn spans(long: usize, background: Color, solid: impl Fn(usize) -> bool, color: i
         let (mut from, mut k, mut was) = (q as f64, q, 1.0);
         while k > 0 && q - k < RAMP {
             let c = covered(k - 1, q);
-            if c <= TAIL || c > was {
+            if c <= TAIL || c > was || level(c, k.checked_sub(2), q) {
                 break;
             }
             (from, k, was) = (from - c, k - 1, c);
@@ -763,7 +767,7 @@ fn spans(long: usize, background: Color, solid: impl Fn(usize) -> bool, color: i
         let (mut to, mut k, mut was) = ((q + 1) as f64, q + 1, 1.0);
         while k < long && k - q <= RAMP {
             let c = covered(k, q);
-            if c <= TAIL || c > was {
+            if c <= TAIL || c > was || level(c, (k + 1 < long).then_some(k + 1), q) {
                 break;
             }
             (to, k, was) = (to + c, k + 1, c);

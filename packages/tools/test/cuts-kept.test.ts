@@ -84,7 +84,7 @@ describe('a loft keeps its cuts', () => {
     expect([near([5.5, -8.5, 3.5]), near([1.5, -8.5, 3.5]), near([1.5, 8.5, 3.5])]).toEqual([true, false, true]);
     // One that would cut nothing is refused, and nothing is lost.
     const off = { ...shape, frame: api.multiply(api.translation([0, 0, 80]), shape.frame) as api.Mat4 };
-    await expect(call('change_or_remove_cut', { part: 1, step: 1, shape: off })).rejects.toThrow(/doesn't fit/);
+    await expect(call('change_or_remove_cut', { part: 1, step: 1, shape: off })).rejects.toThrow(/no longer fits.*would remove nothing/s);
     expect(cuts()).toHaveLength(2);
   });
 

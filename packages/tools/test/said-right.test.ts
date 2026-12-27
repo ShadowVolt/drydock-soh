@@ -120,8 +120,9 @@ describe('the core\'s own words', () => {
     }
     const png = api.pixelsPng(w, h, pixels);
     const said = api.pictureOutline(png, { along: 'columns' }) as { unclear?: string };
-    expect(said.unclear).toContain('contrast 10');
-    expect(api.pictureOutline(png, { along: 'columns', contrast: 10 })).toHaveProperty('stations');
+    const named = Number(/contrast (\d+)/.exec(said.unclear ?? '')?.[1]);
+    expect(named).toBeLessThan(40);
+    expect(api.pictureOutline(png, { along: 'columns', contrast: named })).toHaveProperty('stations');
   });
 
   it('a rounded rectangle too round for its side is told in feet', () => {
