@@ -81,6 +81,20 @@ describe("Claude's tools for hull rooms and platforms", () => {
     }
   });
 
+  it("add_platform doesn't call the barrier in the slab an edge barrier", async () => {
+    const { s } = await pod();
+    const said = (await platform(s)).text;
+    expect(said).toContain('1 barrier in the slab');
+    expect(said).not.toContain('edge barrier');
+  });
+
+  it('delete_room names the platforms that go with the room', async () => {
+    const { s } = await pod();
+    await platform(s);
+    expect((await call(s, 'delete_room', { room: 'Pod' })).text.split('\n')[0]).toBe('Deleted Pod. Its platform Deck went with it.');
+    expect(rows(s)).toEqual([]);
+  });
+
   it('add_platform takes one shape', async () => {
     const { s } = await pod();
     await expect(platform(s, { whole_floor: true })).rejects.toThrow(/one of them/);

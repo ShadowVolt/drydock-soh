@@ -594,6 +594,18 @@ describe('empty space', () => {
     expect(made().frame![11]).toBe(-7.5);
     hulls.clear();
   });
+  it('asks for the floor height third only where the drawing has that field', async () => {
+    const T = TEXT.interior.hands;
+    throughHulls().start([400, 300])!.cancel();
+    expect(r.said.at(-2)).toBe(T.newRoom);
+    whole.on = true;
+    const d = drag();
+    view.hit = { part: 12, point: [0, 0, 40], face: 0, distance: 60, normal: [0, 0, 1] };
+    d.start([400, 300]);
+    expect(r.said.at(-1)).toBe(T.newRoomOnFloor);
+    whole.on = false;
+    hulls.clear();
+  });
   it('solid hull keeps the surface', async () => {
     const d = throughHulls();
     whole.on = true;

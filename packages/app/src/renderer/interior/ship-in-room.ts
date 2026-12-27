@@ -38,7 +38,7 @@ export function bayWords(f: api.BayFit, length: (ft: number) => string): readonl
   const { clear, tightestFt, alongFt } = f.hull;
   const touches = tightestFt < 0.01;
   const where = alongFt === null ? (touches ? t.touchesAtRest : t.nearAtRest(length(tightestFt))) : touches ? t.touchesOnWay(length(alongFt)) : t.nearOnWay(length(tightestFt), length(alongFt));
-  return [game, clear ? t.fits(length(tightestFt)) : f.tried > 1 ? `${t.noneOf(f.tried)} ${t.fitsNot(where)}` : t.fitsNot(where), t.pivotOnly(length(CLEARANCE_FT))];
+  return [game, clear ? t.fits(length(tightestFt)) : f.tried > 1 ? t.noneOf(f.tried, where) : t.fitsNot(where), t.pivotOnly(length(CLEARANCE_FT))];
 }
 
 /** What the status bar says: whether a craft is chosen, what is known of its fit, and whether that is being worked out. */

@@ -85,11 +85,17 @@ const JOBS: Readonly<Record<OwnedJob, readonly [string, string]>> = {
   walked: ['walkable space', 'walkable spaces'], surfaces: ['set of surfaces', 'sets of surfaces'], light: ['light carrier', 'light carriers'], edge: ['edge barrier', 'edge barriers'], sight: ['sight barrier', 'sight barriers'], solid: ['object barrier', 'object barriers'],
   doorway: ['doorway part', 'doorway parts'], path: ['crew path', 'crew paths'], lining: ['lining', 'linings'], steps: ['flight of steps', 'flights of steps'], use: ['part of a use', 'parts of uses'], aboard: ['aboard shell', 'aboard shells'],
 };
+const IN_SLAB: readonly [string, string] = ['barrier in the slab', 'barriers in the slab'];
 /** What a room brought with it, counted by what it is for. */
 function broughtWords(r: RoomRecord): string {
-  const by = new Map<OwnedJob, number>();
-  for (const p of r.parts) if (p.part !== null) by.set(p.job, (by.get(p.job) ?? 0) + 1);
-  return by.size ? `It brought ${listed([...by].map(([job, n]) => `${n} ${JOBS[job][n === 1 ? 0 : 1]}`), 12)}.` : 'It brought no parts.';
+  const by = new Map<readonly [string, string], number>();
+  for (const p of r.parts) {
+    if (p.part === null) continue;
+    // A platform's barrier in the middle of its slab holds nobody at an edge.
+    const words = p.job === 'edge' && p.key === 'under' ? IN_SLAB : JOBS[p.job];
+    by.set(words, (by.get(words) ?? 0) + 1);
+  }
+  return by.size ? `It brought ${listed([...by].map(([words, n]) => `${n} ${words[n === 1 ? 0 : 1]}`), 12)}.` : 'It brought no parts.';
 }
 
 /** What is wrong with each room, by the row's place in the list: the interior's problems, and the last check's errors and warnings about its parts. */
@@ -856,7 +862,7 @@ const mergeRooms = roomTool('merge_rooms', 'Makes several rooms one.', { rooms: 
 // removeRoom. What went with it, and the joints that are gaps now. A room made outside Drydock is deleted only as the user says.
 const deleteRoom = roomTool(
   'delete_room',
-  'Deletes a room with the parts Drydock keeps for it. What stands in it stays unless contents is true.',
+  'Deletes a room with the parts Drydock keeps for it; its platforms go with it. What stands in it stays unless contents is true.',
   { room: ROOM, contents: { type: 'boolean', description: 'delete what stands in it too' }, parts: { type: 'boolean', description: "for a room made outside Drydock, the user's choice: true deletes its own parts too, false only stops keeping track" } },
   (s, v) => {
     const tool = 'delete_room';
@@ -868,7 +874,14 @@ const deleteRoom = roomTool(
     const theirs = recordOf(pair.companion, key).parts.some((p) => p.job === main && p.whose === 'user' && p.part !== null);
     if (theirs && v.parts === undefined) refuse(tool, `${row.name} was made outside Drydock. Ask the user which they want: parts: true deletes its parts too; parts: false only stops keeping track of it, and it is listed again.`);
     const opts = { ...(v.contents ? { contents: true } : {}), ...(v.parts ? { parts: true } : {}) };
-    return roomStep(s, tool, 'Delete room', [removeRoom(key, Object.keys(opts).length ? opts : undefined)], () => (theirs && !v.parts ? `Drydock no longer keeps track of ${row.name}. Its own parts stay, and it is listed again.` : `Deleted ${row.name}.`));
+    const rows = roomsOf(pair.design, pair.companion);
+    // Its platforms, and those that stand on them.
+    const platformsOf = (host: string): RoomRow[] => rows.filter((r) => r.within === host).flatMap((r) => [r, ...(r.key === null ? [] : platformsOf(r.key))]);
+    return roomStep(s, tool, 'Delete room', [removeRoom(key, Object.keys(opts).length ? opts : undefined)], (after) => {
+      const gone = platformsOf(key).filter((r) => r.key !== null && !Object.hasOwn(recordsOf(after.companion)?.rooms ?? {}, r.key)).map((r) => r.name);
+      const along = gone.length ? ` ${gone.length === 1 ? 'Its platform' : 'Its platforms'} ${listed(gone)} went with it.` : '';
+      return (theirs && !v.parts ? `Drydock no longer keeps track of ${row.name}. Its own parts stay, and it is listed again.` : `Deleted ${row.name}.`) + along;
+    });
   },
 );
 

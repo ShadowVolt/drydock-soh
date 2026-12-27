@@ -29,3 +29,12 @@ describe('Test Ship Fit with nowhere to rest', () => {
     expect(bayPrompt(false, null, false)).toBe(t.prompt);
   });
 });
+
+describe('Test Ship Fit where no place takes the whole ship', () => {
+  it('says the game and the whole ship apart, the reason after the count of places', () => {
+    const t = TEXT.interior.bay;
+    const at = fit([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as unknown as api.Mat4);
+    expect(bayWords(at, length)[1]).toBe(t.noneOf(12, t.touchesAtRest));
+    expect(bayWords({ ...at, tried: 1 }, length)[1]).toBe(t.fitsNot(t.touchesAtRest));
+  });
+});

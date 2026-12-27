@@ -344,12 +344,12 @@ const CAUSE_WORDS: Readonly<Record<string, CauseWords>> = {
   'walked-off-ship': cause('Open edge to the outside', 'In flight, whoever does is left behind in space.', 'Use Add Outer Barrier, which puts a barrier around the room.'),
   'floor-on-room-below': cause('No slab between floors', 'Nothing lies between this floor and the room below it, so whoever steps on it drops down.', 'Leave a slab between the two rooms, or lay a barrier in the floor.'),
   'floor-thin': cause('Thin floor', 'The game sees through a floor this thin. Crew may set out for a path in the other room, which they never reach.', 'Make the slab between the rooms thicker, or lay a barrier floor in it.'),
-  'walked-short': cause('Missing walkable space', 'Part of the room has no floor or air for the game, so people fall where they should stand or float.', 'Have the walkable space fitted to the room again.'),
+  'walked-short': cause('Mismatched walkable space', 'Part of the room has no floor or air for the game, or two in one place, so people fall or float there.', 'Have the walkable space fitted to the room again.'),
   'rooms-apart': cause('Gap between rooms', 'People are stopped where one room is cut out of the other.', 'Have the walkable space of the outer room fitted to it again.'),
   'trim-short': cause('Half-trimmed room', 'The walls are trimmed to the hull and the walkable space is not, so people can walk out through the hull.', 'Trim the room again.'),
   'platform-outside': cause('Platform outside its room', 'The part of it past the room holds nobody.', 'Move the platform back into the room, or make it smaller.'),
   'room-not-checked': cause('Room not fully checked', "Drydock couldn't work out some checks of the room, so problems of it may be missing from this list.", 'Move or change the room a little, and it is checked again.'),
-  'filled-kept': cause('Room behind its hull part', 'The hull part has changed and the room has not, so its walkable space no longer keeps to the hull.', 'Change the part until it can be a room again, or draw the room by hand.'),
+  'filled-kept': cause('Room not following its hull part', 'The hull part has changed and the room has not, so its walkable space no longer keeps to the hull.', 'Change the part until it can be a room again, or draw the room by hand.'),
   'rooms-gap': cause('Separated rooms', "Nobody can walk from one to the other: their connection couldn't follow when a room moved.", 'Move the room back, draw the hallway another way, or delete the connection.'),
   'rooms-overlap': cause('Overlapping rooms', "Whoever stands there may get the other room's light and name, and its gravity where that differs.", 'Move one of them, or put the inner room inside the outer one.'),
   'corridor-folds': cause('Self-crossing hallway', 'Its walls stand in its own way there, and people can fall out of it.', 'Move its corners, make it narrower, or draw it again.'),
@@ -6494,7 +6494,9 @@ const BASE = {
         move: (n: number) => (Number(n) === 1 ? 'Move Room' : 'Move Rooms'), turn: (n: number) => (Number(n) === 1 ? 'Turn Room' : 'Turn Rooms'), scale: (n: number) => (Number(n) === 1 ? 'Resize Room' : 'Resize Rooms'), duplicate: (n: number) => (Number(n) === 1 ? 'Duplicate Room' : 'Duplicate Rooms'), linked: (n: number) => (Number(n) === 1 ? 'Duplicate Linked Room' : 'Duplicate Linked Rooms'), takeBack: { bay: 'Delete Bay', raised: 'Delete Raised Floor', platform: 'Delete Platform' }, unlink: (n: number) => (Number(n) === 1 ? 'Unlink Room' : 'Unlink Rooms'), array: 'Array of Rooms', group: 'Group Rooms', ungroup: 'Ungroup Rooms', cutOut: 'Cut Out Room', newRoom: 'New Room',
       },
       /** While a new room is drawn: its width and length stand at the pointer. */
-      newRoom: 'Type width, Tab, length, Tab, height. Ctrl: no snap. Esc: cancel.',
+      newRoom: 'Type width, Tab, length, Tab, floor height. Ctrl: no snap. Esc: cancel.',
+      /** The same on a floor that shows or on a solid hull, where the floor's height is given and has no field. */
+      newRoomOnFloor: 'Type width, Tab, length. Ctrl: no snap. Esc: cancel.',
       /** Ctrl+C with rooms or platforms picked: they have no clipboard. */
       noCopy: 'Copy works on parts only. Duplicate copies rooms and platforms.',
       /** Added while the drag began over a hull that is glass. The name in it is the button's. */
@@ -6898,7 +6900,7 @@ const BASE = {
       boxPrompt: 'Drag a platform inside a room. Esc closes the tool.', floorPrompt: 'Click at a height inside a room. Esc closes the tool.',
       noRoom: 'A platform stands in a room, and there is none here.', noFloor: 'This room has no floor from wall to wall at this height.',
       gravityHeight: 'Gravity Height', jumpOut: 'Jump Out', fullHeight: 'Full Height', height: 'Height',
-      jumpOutTip: "Gravity ends just over the largest player, so a jump leaves the platform. The game's default human can't jump out at any height.",
+      jumpOutTip: "Gravity ends a little above the middle of the largest player, so a jump leaves the platform. The game's default human can't jump out at any height.",
       fullTip: 'Gravity goes up to the ceiling or the platform above, so nobody leaves by jumping.',
       label: { height: 'Set Gravity Height' },
     },
@@ -6977,7 +6979,7 @@ const BASE = {
       why: { 'pivot-not-in-room': "its pivot isn't in the room.", 'no-floor': "It doesn't rest on the floor there.", 'starts-inside-hull': 'the approach starts inside the ship.', 'door-shut-on-line': 'The door has to be opened first.', 'line-blocked': 'something solid stands on the approach.', 'height-not-known': "The vehicle's height isn't known, so the ceiling isn't checked." },
       noHold: "The ship has no gravity module, so away from an atmosphere nothing holds it to the floor.",
       /** Before why it doesn't fit, where no place on the floor takes it and the one that comes nearest is shown. */
-      noneOf: (n: number) => `None of ${n} places on the floor does.`,
+      noneOf: (n: number, where: string) => `The whole ship fits at none of ${n} places on the floor. At the nearest to fitting, ${where}`,
       fits: (gap: string) => `The whole ship fits, with ${gap} or more free all around.`, fitsNot: (where: string) => `The whole ship doesn't fit: ${where}`,
       touchesAtRest: 'it touches something where it rests, marked in the view.', nearAtRest: (gap: string) => `only ${gap} is free at the tightest place where it rests.`, touchesOnWay: (along: string) => `it touches something on the approach, ${along} from the start.`, nearOnWay: (gap: string, along: string) => `the approach gets too tight ${along} from the start, and ${gap} is left at the tightest place.`,
       launchers: (clear: number, all: number) => `${clear} of ${all} launchers have a clear way out.`,
