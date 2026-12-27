@@ -10,6 +10,7 @@
 //
 // - **A room's net is its record's** (room-net.ts). One that is still drawn as an outline or a path shows the net it would have, and the first change goes out with roomToBody
 //   in front, as one step; undone, the room is drawn again and edit mode stays open on it.
+// - **A form keeps no net of its own,** and is worked on by its faces. A body it was cut with is a subject all the same (`steps`).
 // - **What of the part lies on it** (`stored` of the topology) is asked for when somebody wants it: a click, the pick as stored faces, the skin of a body with cuts.
 import * as api from '@drydock-soh/core/api';
 import type { Topology } from '../../../shared/packed-topology';
@@ -57,9 +58,12 @@ export class BodyState {
   private partNow: number | null = null;
   /** Its own body, whichever is the subject. */
   private own: Read | null = null;
+  /** The cuts that the open form keeps, null for any other part. They go by their place in this list. */
+  private steps: readonly unknown[] | null = null;
+  private formRead: { readonly record: unknown; readonly matrix: string; readonly steps: readonly unknown[] } | null = null;
   /** The cutter that is the subject. */
   private cutter: { readonly shape: api.BodyShape; readonly view: api.BodyView } | null = null;
-  private cutterRead: { readonly of: Read | null; readonly cut: number; readonly value: { readonly shape: api.BodyShape; readonly view: api.BodyView } | null } | null = null;
+  private cutterRead: { readonly of: unknown; readonly cut: number; readonly value: { readonly shape: api.BodyShape; readonly view: api.BodyView } | null } | null = null;
   /** What the last `follow` read the body from: nothing is asked again while all of it is the same. */
   private readOf: readonly unknown[] | null = null;
   private aheadNow: { readonly shape: api.BodyShape; readonly view: api.BodyView | null } | null = null;
@@ -129,19 +133,23 @@ export class BodyState {
    * while its step is there. A drag's copy goes with the net it was made of.
    */
   follow(part: number | null): void {
-    const cut = part !== null && this.partNow === part ? (this.subjectNow?.cut ?? null) : null;
+    let cut = part !== null && this.partNow === part ? (this.subjectNow?.cut ?? null) : null;
+    const steps = part === null ? null : this.formSteps(part);
+    // With another number of them the cut that is open may have another place.
+    if (steps?.length !== this.steps?.length) cut = null;
+    this.steps = steps;
     const was = this.shape;
     if (part === null) [this.own, this.readOf, this.facesNow] = [null, null, null];
     else if (!this.same(part)) this.own = this.read(part);
     this.partNow = part;
-    this.aim(this.own && part !== null ? { part, cut } : null, was);
+    this.aim(part !== null && (this.own || cut !== null) ? { part, cut } : null, was);
   }
 
   /** Makes `s` the subject, its cutter read anew, and says what changed since the net was `was`. */
   private aim(s: BodySubject | null, was: api.BodyShape | null): void {
     const before = this.subjectNow;
     this.cutter = s && s.cut !== null ? this.readCutter(s.part, s.cut) : null;
-    this.subjectNow = s && { part: s.part, cut: this.cutter ? s.cut : null };
+    this.subjectNow = s && (this.own || this.cutter) ? { part: s.part, cut: this.cutter ? s.cut : null } : null;
     if (this.shape !== was) this.show(null, null);
     if (before?.part !== this.subjectNow?.part || before?.cut !== this.subjectNow?.cut) this.tell('subject');
     else if (this.shape !== was) this.tell('shape');
@@ -153,9 +161,9 @@ export class BodyState {
    */
   open(s: BodySubject): boolean {
     if (this.partNow !== s.part) this.o.enter?.(s.part);
-    if (this.partNow !== s.part || !this.own) return false;
+    if (this.partNow !== s.part || !(this.own || this.steps)) return false;
     if (s.cut !== null && !this.readCutter(s.part, s.cut)) return false;
-    if (this.subjectNow?.cut !== s.cut) this.aim(s, this.shape);
+    if ((this.subjectNow?.cut ?? null) !== s.cut) this.aim(s, this.shape);
     return true;
   }
 
@@ -190,6 +198,22 @@ export class BodyState {
     }
   }
 
+  /** The cuts of a form, the same list as long as its record is the same. */
+  private formSteps(part: number): readonly unknown[] | null {
+    const { companion } = this.o.host();
+    if (!Object.values(companion.drawings?.parts ?? {}).some((d) => d.kind === 'form')) return null;
+    try {
+      const found = api.drawingOf(companion, part);
+      if (found?.drawing.kind !== 'form') return null;
+      const record = companion.drawings?.parts[String(found.part)];
+      if (this.formRead?.record !== record || this.formRead?.matrix !== found.matrix.join()) this.formRead = { record, matrix: found.matrix.join(), steps: [...found.drawing.steps] };
+      return this.formRead!.steps;
+    } catch (err) {
+      noAnswer('the cuts of a form', err);
+      return null;
+    }
+  }
+
   /** The net of a room, one that is still drawn too. */
   private readRoom(room: KeptRoom): Read | null {
     if (this.own?.room?.record === room.record) return this.own;
@@ -206,7 +230,8 @@ export class BodyState {
 
   /** The body that step `cut` was made with; null where it kept none, or isn't there. The same one as long as the body it is kept in is the same. */
   private readCutter(part: number, cut: number): { readonly shape: api.BodyShape; readonly view: api.BodyView } | null {
-    if (this.cutterRead?.of === this.own && this.cutterRead?.cut === cut) return this.cutterRead.value;
+    const of = this.own ?? this.steps;
+    if (this.cutterRead?.of === of && this.cutterRead?.cut === cut) return this.cutterRead.value;
     let value: { readonly shape: api.BodyShape; readonly view: api.BodyView } | null = null;
     try {
       const shape = api.cutShape(this.o.host().companion, part, cut);
@@ -214,7 +239,7 @@ export class BodyState {
     } catch (err) {
       noAnswer('the body that a cut was made with', err);
     }
-    this.cutterRead = { of: this.own, cut, value };
+    this.cutterRead = { of, cut, value };
     return value;
   }
 
@@ -292,6 +317,6 @@ export class BodyState {
 
   dispose(): void {
     this.listeners.clear();
-    this.subjectNow = this.partNow = this.own = this.cutter = this.cutterRead = this.readOf = this.aheadNow = this.topologyNow = this.facesNow = null;
+    this.subjectNow = this.partNow = this.own = this.steps = this.formRead = this.cutter = this.cutterRead = this.readOf = this.aheadNow = this.topologyNow = this.facesNow = null;
   }
 }

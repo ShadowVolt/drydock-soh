@@ -727,6 +727,31 @@ describe('edit mode on a body', () => {
     expect(em.body.subject).toBeNull();
   });
 
+  it("a form's cut opens from the list too, is changed there, and the form is worked on by its faces again", async () => {
+    const form = api.addSectionLoft({ axis: 'y', sections: [-10, 10].map((at) => ({ at, profile: [[0, -6], [4, -6], [4, 6], [0, 6]] })) } as api.SectionLoftSpec);
+    const { em, host, part } = await open([form, box([-2, -2, 2], [2, 2, 6]), api.cutPart(1, { part: 2 }, { mode: 'pocket', keepCutter: false })], { part: 1 });
+    expect(em.body.subject).toBeNull();
+    const [row] = api.cutsOf(host.design, host.companion, part);
+    expect(row).toMatchObject({ step: 1, open: true });
+    expect(em.body.open({ part, cut: 1 })).toBe(true);
+    expect([em.body.subject, isCutter(em.selection!.topology), em.selection!.topology.points.length]).toEqual([{ part, cut: 1 }, true, 8]);
+    em.setMode('faces');
+    const t = em.selection!.topology;
+    em.selection!.click(t.faces.findIndex((f) => f.every((p) => Math.abs(t.points[p]![2] - 2) < 1e-6)), false);
+    const lower = api.moveElements(part, em.selection!.elements()!, api.translation([0, 0, -1]));
+    await host.edit(em.body.step('Move'), em.body.commits(api.handEdits([lower], host.companion)));
+    expect(em.body.subject).toEqual({ part, cut: 1 });
+    const floor = (): number => Math.min(...api.facesOf(host.design, part).flatMap((f) => f.tris.flat()).filter((c) => Math.abs(c.pos[0]) < 3 && Math.abs(c.pos[1]) < 3).map((c) => c.pos[2]));
+    expect(floor()).toBeCloseTo(1, 4);
+    // Back to the form, which has no net of its own.
+    expect(em.body.open({ part, cut: null })).toBe(true);
+    expect([em.body.subject, isCutter(em.selection!.topology)]).toEqual([null, false]);
+    // Taken out while it is open, it closes.
+    expect(em.body.open({ part, cut: 1 })).toBe(true);
+    await host.edit('Remove Cut', [api.setCutter(part, 1, null)]);
+    expect([em.body.subject, api.cutsOf(host.design, host.companion, part)]).toEqual([null, []]);
+  });
+
   it('with both halves alike a click on either side takes what is under it', async () => {
     const { em, host, project, part } = await open([box([-3, -3, 0], [3, 3, 6])], { eye: [-30, 0, 3], at: [0, 0, 3] });
     await host.companionEdit(api.setLiveSymmetry(part, { axis: 'x', at: 0, keep: 'positive' }));
