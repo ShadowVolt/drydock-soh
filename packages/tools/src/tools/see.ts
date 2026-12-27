@@ -308,7 +308,8 @@ const renderView: ToolDef = {
     }
     if (camera !== undefined) {
       const one = renderWithDescription(d, { ...opts, view: camera });
-      return { text: `Rendered the view from the camera given.${NL}${one.description}${tail}`, images: [{ png: one.png, description: one.description }] };
+      const whose = given === undefined && f.camera_name !== undefined ? `kept as "${f.camera_name.trim()}"` : 'given';
+      return { text: `Rendered the view from the camera ${whose}.${NL}${one.description}${tail}`, images: [{ png: one.png, description: one.description }] };
     }
     const one = renderWithDescription(d, view ? { ...opts, view } : opts);
     return { text: `Rendered the ${view ?? 'three-quarter'} view.${NL}${one.description}${tail}`, images: [{ png: one.png, description: one.description }] };
