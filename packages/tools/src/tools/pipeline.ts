@@ -203,6 +203,7 @@ const FIT_FIELDS = {
   by_place: { type: 'boolean', description: 'with from_planes: true lays the ship on each picture by its coordinates, not center on center, so that one part can be compared before the rest is there' },
   part_ids: { type: 'array', items: { type: 'integer' }, description: 'these parts alone, in place of parts' },
   background: { type: 'array', items: { type: 'number' }, description: "a pixel [x, y] on the background, for one drawing whose corners don't show it" },
+  contrast: { type: 'number', description: 'how far from the background color counts as ship; 40' },
   save_overlays: { type: 'string', description: 'a folder to write <view>-overlay.png in, as well as returning them' },
 } as const;
 
@@ -222,9 +223,9 @@ function shownAxisPlanes(s: Session): ReferencePlane[] {
 const fitToReferenceTool: ToolDef = {
   name: 'fit_to_reference',
   description:
-    "Scores how well the open design's outline matches reference drawings, one view at a time. The score is the overlap of the two outlines over their union, laid center on center at the size given: 1 is a perfect match. Returns an overlay for each view (gray both, red the reference only, blue the design only) and says in words where most of each mismatch lies. from_planes: true uses the shown reference planes, each at its own scale. Changes nothing.",
+    "Scores how well the open design's outline matches reference drawings, one view at a time. The score is the overlap of the two outlines over their union, laid center on center at the size given: 1 is a perfect match. Returns an overlay for each view (gray both, red the reference only, blue the design only) and says where, and by how many feet, the ship's edges are off. from_planes: true uses the shown reference planes, each at its own scale. Changes nothing.",
   more:
-    "A drawing's soft edge keeps the score a little under 1. The mismatches are given in feet and in the ship's coordinates. Only the outer edge is compared, so a floor and an opening inside the outline score alike: look at those with render_view's section and look: 'form'.",
+    "A drawing's soft edge keeps the score a little under 1. Edges off by under 1 ft, or two pixels of the drawing, are not listed. The reference is slid to where most edges agree before they are compared, unless by_place. A pale ship on white paper can read with gaps: try contrast 5. Only the outer edge is compared, so a floor and an opening inside the outline score alike: look at those with render_view's section and look: 'form'.",
   inputSchema: objectSchema(FIT_FIELDS),
   async handler(s, input): Promise<ToolResult> {
     const f = readInput('fit_to_reference', FIT_FIELDS, input);
@@ -270,6 +271,7 @@ const fitToReferenceTool: ToolDef = {
       ...(f.part_ids === undefined ? {} : { only: f.part_ids as number[] }),
       ...(f.by_place === undefined ? {} : { byPlace: f.by_place }),
       ...(f.background === undefined ? {} : { background: f.background as unknown as [number, number] }),
+      ...(f.contrast === undefined ? {} : { contrast: f.contrast }),
     });
     const written: string[] = [];
     if (folder !== undefined) {

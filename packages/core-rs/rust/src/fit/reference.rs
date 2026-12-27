@@ -5,8 +5,8 @@
 //! perfect match.
 
 
-use crate::fit::mismatch::Mismatch;
-use crate::fit::outline::{design_mask, mask_from_image, mismatch_grid, overlay_png, piece_sizes, scale_mask, silhouette_score, DesignMaskO, DesignMaskOParts, Mask, MaskFromImageO, MaskView, Outline, ScaleMaskAxis, SilhouetteScoreResult, MASK_FT_PER_PX};
+use crate::fit::mismatch::{mismatch_lines, mismatches, LaidOutlines, Mismatch, INSIDE_NOT_COMPARED};
+use crate::fit::outline::{center_offset, design_mask_placed, mask_from_image_placed, mismatch_grid_laid, overlay_png_laid, piece_sizes, scale_mask, silhouette_score_laid, DesignMaskO, DesignMaskOParts, Mask, MaskFromImageO, MaskView, Offset, Outline, PlacedOutline, ScaleMaskAxis, SilhouetteScoreResult, MASK_FT_PER_PX};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::{HULL, MESH};
@@ -14,6 +14,7 @@ use crate::format::parts::{PartBody, PartId};
 use crate::js::jsnum::{js_max, js_min, js_round, parse_js_number, to_fixed, to_js_string, to_precision};
 use crate::model::index::is_omitted;
 use crate::planned::Makers;
+use crate::render::cameras::{view_basis, ViewName};
 use crate::vec3::{Vec2, Vec3};
 use std::sync::Arc;
 
@@ -162,6 +163,8 @@ pub struct FitReferenceO {
     pub by_place: bool,
     /// A pixel on the background of the one reference, for a picture whose corners don't show it.
     pub background: Option<Vec2>,
+    /// How far a pixel's color is from the background's to be of the ship (mask_from_image's threshold); MASK_THRESHOLD when None.
+    pub contrast: Option<f64>,
 }
 
 /// A reference mask filling less than this share of its bounding box is warned about as a likely outline drawing: a line
@@ -173,6 +176,8 @@ pub const OUTLINE_FILL: f64 = 0.25;
 /// A kept piece of a drawing under this share of the largest (15 %) is warned about: a choice, above the 5 % that keeps
 /// it.
 pub const SMALL_PIECE_SHARE: f64 = 0.15;
+/// An edge off by less than this many feet, or than two pixels of the drawing, isn't worth a line: a drawing's soft edge. A choice.
+pub const LEAST_OFF_FT: f64 = 1.0;
 /// The most pixels along the longest side of anything scored: the masks are at MASK_FT_PER_PX (a tenth of a foot) unless
 /// the ship, as stated or as built, is longer than 4,000 of those (400 ft); then coarser, so a mask stays within reach.
 pub const FIT_MAX_SIDE_PX: f64 = 4000.0;
@@ -208,15 +213,101 @@ pub fn fit_resolution(d: &Arc<Design>, sizes: &[f64], parts: FitParts) -> f64 {
 /// or right view is tried as drawn and mirrored, and the better kept (a tie goes to the drawing as it is). Throws
 /// SohError, naming the view, when it can't be scored.
 pub fn fit_view(d: &Arc<Design>, view: FitView, image: &Outline, size: &FitSize, ft_per_px: f64, parts: FitParts) -> Result<ViewFit, SohError> {
-    fitted(d, view, image, size, ft_per_px, parts).map_err(|e| {
-        if e.kind != "SohError" {
-            return e;
-        }
-        SohError::new(format!("the {} view can't be scored: {}", view.name(), e.message))
-    })
+    let how = How { parts, only: None, place: None };
+    Ok(fitted(d, view, image, size, ft_per_px, &how).map_err(|e| unscored(view, e))?.fit)
 }
 
-fn fitted(d: &Arc<Design>, view: FitView, image: &Outline, size: &FitSize, ft_per_px: f64, parts: FitParts) -> Result<ViewFit, SohError> {
+fn unscored(view: FitView, e: SohError) -> SohError {
+    if e.kind != "SohError" {
+        return e;
+    }
+    SohError::new(format!("the {} view can't be scored: {}", view.name(), e.message))
+}
+
+/// What a fit draws of the ship, and where the picture lies when it is laid by its place.
+struct How<'a> {
+    parts: FitParts,
+    only: Option<&'a [PartId]>,
+    place: Option<Place>,
+}
+
+/// A reference picture's place: its center in the ship, the drawing's own feet a pixel, and where the outline was cropped from.
+#[derive(Clone, Copy)]
+struct Place {
+    origin: Vec3,
+    own: f64,
+    at: Vec2,
+    picture: Vec2,
+}
+
+/// A view fitted, with where its two outlines lie.
+struct Laid {
+    fit: ViewFit,
+    /// The top left corners, in feet right and up on the view.
+    reference_at: Vec2,
+    design_at: Vec2,
+    /// How the score laid them: None, center on center.
+    offset: Option<Offset>,
+    /// The part of the reference the score counts, when not all of it.
+    judged: Option<Mask>,
+}
+
+fn view_name(view: FitView) -> ViewName {
+    match view {
+        FitView::Front => ViewName::Front,
+        FitView::Back => ViewName::Back,
+        FitView::Left => ViewName::Left,
+        FitView::Right => ViewName::Right,
+        FitView::Top => ViewName::Top,
+    }
+}
+
+/// The ship's outline from a side, with its top left corner in that view.
+fn ship_mask(d: &Arc<Design>, view: FitView, ft_per_px: f64, parts: FitParts, only: Option<&[PartId]>) -> Result<(Mask, Vec2), SohError> {
+    let parts = if parts == FitParts::Hull { DesignMaskOParts::Hull } else { DesignMaskOParts::HullMesh };
+    let from = match view {
+        FitView::Front | FitView::Back => MaskView::Front,
+        FitView::Left => MaskView::Left,
+        FitView::Right => MaskView::Right,
+        FitView::Top => MaskView::Top,
+    };
+    let (design, at) = design_mask_placed(d, from, &DesignMaskO { ft_per_px: Some(ft_per_px), parts: Some(parts), only: only.map(<[PartId]>::to_vec) })?;
+    // A silhouette from astern is the one from ahead mirrored.
+    if view != FitView::Back {
+        return Ok((design, at));
+    }
+    let right = if design.outline.width > 0 { -(at[0] + f64::from(design.outline.width) * ft_per_px) } else { at[0] };
+    Ok((mirror_mask(&design), [right, at[1]]))
+}
+
+/// Where a scaled drawing's top left corner lies when its picture is where the reference plane puts it.
+fn placed_at(p: &Place, view: FitView, crop_width: u32, mirrored: bool) -> Vec2 {
+    let basis = view_basis(view_name(view));
+    let on = |a: &Vec3| p.origin[0] * a[0] + p.origin[1] * a[1] + p.origin[2] * a[2];
+    let left = if mirrored { p.picture[0] - p.at[0] - f64::from(crop_width) } else { p.at[0] };
+    [on(&basis.right) + (left - p.picture[0] / 2.0) * p.own, on(&basis.up) + (p.picture[1] / 2.0 - p.at[1]) * p.own]
+}
+
+/// The offset between two outlines whose places are known. Bounded, so that a picture placed far off is refused for its size.
+fn place_offset(reference_at: &Vec2, design_at: &Vec2, ft_per_px: f64) -> Offset {
+    let px = |ft: f64| js_round(ft / ft_per_px).clamp(-1e9, 1e9) as i64;
+    (px(design_at[0] - reference_at[0]), px(reference_at[1] - design_at[1]))
+}
+
+/// `reference` with only what lies in the ship's outline's box, so that what the parts don't cover isn't counted.
+fn within_box(reference: &Mask, design: &Mask, (dx, dy): Offset) -> Mask {
+    let mut out = reference.clone();
+    let inside = |at: usize, from: i64, size: u32| (from..from + i64::from(size)).contains(&(at as i64));
+    let w = out.outline.width as usize;
+    for (p, bit) in out.outline.bits.iter_mut().enumerate() {
+        if !(inside(p % w, dx, design.outline.width) && inside(p / w, dy, design.outline.height)) {
+            *bit = 0;
+        }
+    }
+    out
+}
+
+fn fitted(d: &Arc<Design>, view: FitView, image: &Outline, size: &FitSize, ft_per_px: f64, how: &How<'_>) -> Result<Laid, SohError> {
     let (extent, axis) = match view {
         FitView::Front | FitView::Back => {
             let beam = size.beam_ft.ok_or_else(|| SohError::new(format!("the {} view is scaled to the ship's width, so it needs the width", view.name())))?;
@@ -226,30 +317,37 @@ fn fitted(d: &Arc<Design>, view: FitView, image: &Outline, size: &FitSize, ft_pe
         FitView::Left | FitView::Right => (size.length_ft, ScaleMaskAxis::X),
     };
     let drawing = scale_mask(image, extent, axis, ft_per_px)?;
-    let parts = if parts == FitParts::Hull { DesignMaskOParts::Hull } else { DesignMaskOParts::HullMesh };
-    let from = match view {
-        FitView::Front | FitView::Back => MaskView::Front,
-        FitView::Left => MaskView::Left,
-        FitView::Right => MaskView::Right,
-        FitView::Top => MaskView::Top,
+    let (design, design_at) = ship_mask(d, view, ft_per_px, how.parts, how.only)?;
+    // One drawing, as drawn or mirrored, scored where it lies.
+    let tried = |reference: Mask, mirrored: bool| -> Result<(Mask, Option<Offset>, Option<Mask>, SilhouetteScoreResult), SohError> {
+        let offset = how.place.as_ref().map(|p| place_offset(&placed_at(p, view, image.width, mirrored), &design_at, ft_per_px));
+        let judged = offset.filter(|_| how.only.is_some() && design.outline.width > 0).map(|o| within_box(&reference, &design, o));
+        let score = silhouette_score_laid(judged.as_ref().unwrap_or(&reference), &design, offset)?;
+        Ok((reference, offset, judged, score))
     };
-    let design = design_mask(d, from, &DesignMaskO { ft_per_px: Some(ft_per_px), parts: Some(parts), only: None })?;
-    // A silhouette from astern is the one from ahead mirrored.
-    let design = if view == FitView::Back { mirror_mask(&design) } else { design };
-    let drawn = silhouette_score(&drawing, &design)?;
-    let (mut ref_, mut score, mut flipped, mut other) = (drawing, drawn, false, None);
-    if view == FitView::Left || view == FitView::Right {
-        let turned = mirror_mask(&ref_);
-        let s = silhouette_score(&turned, &design)?;
-        if s.iou > score.iou {
-            other = Some(ViewFitOther { flipped: false, iou: score.iou });
-            (ref_, score, flipped) = (turned, s, true);
+    let turned = (view == FitView::Left || view == FitView::Right).then(|| mirror_mask(&drawing));
+    let mut best = tried(drawing, false)?;
+    let (mut flipped, mut other) = (false, None);
+    if let Some(turned) = turned {
+        let s = tried(turned, true)?;
+        if s.3.iou > best.3.iou {
+            other = Some(ViewFitOther { flipped: false, iou: best.3.iou });
+            (best, flipped) = (s, true);
         } else {
-            other = Some(ViewFitOther { flipped: true, iou: s.iou });
+            other = Some(ViewFitOther { flipped: true, iou: s.3.iou });
         }
     }
+    let (ref_, offset, judged, score) = best;
+    let reference_at = match &how.place {
+        Some(p) => placed_at(p, view, image.width, flipped),
+        None => {
+            let (dx, dy) = center_offset(&ref_, &design)?;
+            [design_at[0] - dx as f64 * ft_per_px, design_at[1] + dy as f64 * ft_per_px]
+        }
+    };
     let solid: u64 = image.bits.iter().map(|b| u64::from(*b)).sum();
-    Ok(ViewFit { view, image: image.clone(), ref_, design, score, flipped, other, fill: solid as f64 / image.bits.len() as f64 })
+    let fit = ViewFit { view, image: image.clone(), ref_, design, score, flipped, other, fill: solid as f64 / image.bits.len() as f64 };
+    Ok(Laid { fit, reference_at, design_at, offset, judged })
 }
 
 /// The warnings for a fitted view: each kept piece of the drawing under SMALL_PIECE_SHARE of the largest (a label or a
@@ -321,18 +419,25 @@ const PLACED_SHARE: f64 = 0.01;
 /// drawing is read before any is scored. Throws SohError naming the view for a drawing that can't be read or has no
 /// shape, or a view that can't be scored.
 pub fn fit_reference(d: &Arc<Design>, refs: &[FitReferenceRef], o: &FitReferenceO) -> Result<ReferenceFit, SohError> {
-    if o.only.is_some() || o.by_place || o.background.is_some() {
-        return Err(SohError::new("not built yet: a fit by place, of single parts, or with a background"));
+    if let Some(id) = o.only.iter().flatten().find(|id| !d.parts.iter().any(|p| p.id == **id)) {
+        return Err(SohError::new(format!("there is no part {} in this design", id.0)));
     }
     let parts = o.parts.unwrap_or(FitParts::Hull);
     let stated = FitSize { length_ft: o.length_ft.unwrap_or(0.0), beam_ft: o.beam_ft };
-    let mut images: Vec<(FitView, Outline, Option<FitSize>)> = vec![];
+    let mut images: Vec<(FitView, Outline, Option<FitSize>, Option<Place>)> = vec![];
     for r in refs {
         let name = r.view.name();
-        let m = mask_from_image(&r.png, &MaskFromImageO::default()).map_err(|e| if e.kind == "SohError" { SohError::new(format!("the {name} reference can't be read: {}", e.message)) } else { e })?;
+        let from = MaskFromImageO { threshold: o.contrast, background: o.background, ..MaskFromImageO::default() };
+        let PlacedOutline { outline: m, at, picture } = mask_from_image_placed(&r.png, &from).map_err(|e| if e.kind == "SohError" { SohError::new(format!("the {name} reference can't be read: {}", e.message)) } else { e })?;
         if m.width == 0 {
-            return Err(SohError::new(format!("the {name} reference has no shape in it: no pixel stands out from the color at its corners")));
+            let ground = if o.background.is_some() { "at the background pixel" } else { "at its corners" };
+            return Err(SohError::new(format!("the {name} reference has no shape in it: no pixel stands out from the color {ground}")));
         }
+        let place = match (o.by_place, r.origin, r.ft_per_px) {
+            (false, ..) => None,
+            (true, Some(origin), Some(own)) => Some(Place { origin, own, at, picture }),
+            (true, ..) => return Err(SohError::new(format!("the {name} reference has no place in the ship: by place needs its origin and feet a pixel"))),
+        };
         // A drawing with a scale of its own (a reference plane's feet a pixel) is scaled by it: its shape's extent along the
         // side it is scaled by (the width across, a top view's height) is that many pixels times its feet a pixel.
         let size = r.ft_per_px.map(|own| match r.view {
@@ -340,12 +445,19 @@ pub fn fit_reference(d: &Arc<Design>, refs: &[FitReferenceRef], o: &FitReference
             FitView::Top => FitSize { length_ft: f64::from(m.height) * own, beam_ft: o.beam_ft },
             FitView::Left | FitView::Right => FitSize { length_ft: f64::from(m.width) * own, beam_ft: o.beam_ft },
         });
-        images.push((r.view, m, size));
+        images.push((r.view, m, size, place));
     }
     let mut sizes = vec![stated.length_ft, o.beam_ft.unwrap_or(0.0), o.height_ft.unwrap_or(0.0)];
-    sizes.extend(images.iter().map(|(_, _, s)| s.as_ref().map_or(0.0, |s| js_max(s.length_ft, s.beam_ft.unwrap_or(0.0)))));
+    sizes.extend(images.iter().map(|(_, _, s, _)| s.as_ref().map_or(0.0, |s| js_max(s.length_ft, s.beam_ft.unwrap_or(0.0)))));
     let ft_per_px = fit_resolution(d, &sizes, parts);
-    let views = images.iter().map(|(view, m, size)| one_view(&fit_view(d, *view, m, size.as_ref().unwrap_or(&stated), ft_per_px, parts)?, o, parts)).collect::<Result<Vec<_>, _>>()?;
+    let views = images
+        .iter()
+        .map(|(view, m, size, place)| {
+            let how = How { parts, only: o.only.as_deref(), place: *place };
+            let laid = fitted(d, *view, m, size.as_ref().unwrap_or(&stated), ft_per_px, &how).map_err(|e| unscored(*view, e))?;
+            one_view(&laid, o, parts)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mean_iou = views.iter().fold(0.0, |t, v| t + v.iou) / views.len() as f64;
     let ship = o.length_ft.map_or_else(String::new, |l| {
         let wide = o.beam_ft.map_or_else(String::new, |b| format!(" and {} ft wide", to_js_string(b)));
@@ -369,11 +481,34 @@ pub fn fit_reference(d: &Arc<Design>, refs: &[FitReferenceRef], o: &FitReference
         "Mean silhouette score: {}. A drawing's soft edges keep the score a little under 1 even for an exact match (about 0.96 for a drawing 300 px along the length, 0.99 at 1,200 px), so read an even, thin red fringe as the drawing's edge.",
         to_fixed(mean_iou, 3)
     ));
+    lines.extend(how_compared(o));
+    if views.iter().any(|v| v.design_ft.is_some()) {
+        lines.push(INSIDE_NOT_COMPARED.to_owned());
+    }
     Ok(ReferenceFit { ft_per_px, views, mean_iou, description: lines.join("\n") })
 }
 
+/// What the new options changed about what was compared, in words.
+fn how_compared(o: &FitReferenceO) -> Option<String> {
+    let parts = o.only.as_ref().map(|ids| {
+        let list = ids.iter().map(|id| id.0.to_string()).collect::<Vec<_>>().join(", ");
+        format!("{} {list}", if ids.len() == 1 { "part" } else { "parts" })
+    });
+    match (o.by_place, parts) {
+        (false, None) => None,
+        (false, Some(p)) => Some(format!("The ship's outline is of {p} alone.")),
+        (true, None) => Some("The ship is laid on each picture by its coordinates, not center on center.".to_owned()),
+        (true, Some(p)) => Some(format!(
+            "Only {p} {} compared, laid by coordinates: the score counts the reference inside the box round that outline, and an edge is judged only where it sticks out past the reference or comes near its edge.",
+            if o.only.as_ref().is_some_and(|ids| ids.len() == 1) { "is" } else { "are" }
+        )),
+    }
+}
+
 /// A fitted view as plain data, and in words.
-fn one_view(f: &ViewFit, o: &FitReferenceO, parts: FitParts) -> Result<ReferenceViewFit, SohError> {
+fn one_view(laid: &Laid, o: &FitReferenceO, parts: FitParts) -> Result<ReferenceViewFit, SohError> {
+    let f = &laid.fit;
+    let judged = laid.judged.as_ref().unwrap_or(&f.ref_);
     let (view, ft_per_px, score) = (f.view, f.ref_.ft_per_px, &f.score);
     let (reference, design) = (&f.ref_.outline, &f.design.outline);
     let feet = |px: u32| f64::from(px) * ft_per_px;
@@ -387,13 +522,26 @@ fn one_view(f: &ViewFit, o: &FitReferenceO, parts: FitParts) -> Result<Reference
     let design_ft = (design.width > 0).then(|| [feet(design.width), feet(design.height)]);
     let design_pieces = if design.width > 0 { piece_sizes(design)?.len() } else { 0 };
     let warnings = fit_warnings(f)?;
-    let grid = mismatch_grid(&f.ref_, &f.design, None)?;
+    let grid = mismatch_grid_laid(judged, &f.design, None, laid.offset)?;
+    // A pixel of the drawing as scaled: what its soft edge can be off by.
+    let drawn_px = f64::from(reference.width) * ft_per_px / f64::from(f.image.width.max(1));
+    let outlines = LaidOutlines {
+        reference: &f.ref_,
+        design: &f.design,
+        reference_at: laid.reference_at,
+        design_at: laid.design_at,
+        view,
+        by_place: o.by_place,
+        part_only: o.by_place && o.only.is_some(),
+    };
+    let off = mismatches(&outlines, js_max(LEAST_OFF_FT, 2.0 * js_max(drawn_px, ft_per_px)));
     let facing = f.other.as_ref().map_or_else(String::new, |other| {
         format!("{} (the other facing scores {})", if f.flipped { ", mirrored, as it was drawn facing the other way" } else { ", as drawn" }, to_fixed(other.iou, 3))
     });
     let across = |ft: &Vec2| format!("{} x {} ft", to_fixed(ft[0], 1), to_fixed(ft[1], 1));
     let drawn = match &design_ft {
         Some(ft) => format!("; the design's outline is {} in {}.", across(ft), if design_pieces == 1 { "one piece".to_owned() } else { format!("{design_pieces} pieces") }),
+        None if o.only.is_some() => "; the parts named have nothing to draw from this side, so it scores 0.".to_owned(),
         None => format!("; the design has no {} faces to draw from this side, so it scores 0.", if parts == FitParts::Hull { "Hull" } else { "Hull or Mesh" }),
     };
     let mut lines = vec![
@@ -422,6 +570,7 @@ fn one_view(f: &ViewFit, o: &FitReferenceO, parts: FitParts) -> Result<Reference
         let sign = if c.off_percent >= 0.0 { "+" } else { "" };
         lines.push(format!("Its {} measures {} ft scaled, against the {} ft given ({sign}{} %).", c.what.name(), to_fixed(c.scaled_ft, 1), to_js_string(c.given_ft), to_fixed(c.off_percent, 1)));
     }
+    lines.extend(mismatch_lines(&off));
     lines.extend(warnings.iter().map(|w| format!("Warning: {w}")));
     Ok(ReferenceViewFit {
         view,
@@ -436,9 +585,9 @@ fn one_view(f: &ViewFit, o: &FitReferenceO, parts: FitParts) -> Result<Reference
         design_pieces: design_pieces as f64,
         size_check,
         warnings,
-        off: vec![],
-        // Scored as silhouette_score(reference, design) aligns them: always that order.
-        overlay: overlay_png(&f.ref_, &f.design)?,
+        off,
+        // Laid as it was scored, reference first.
+        overlay: overlay_png_laid(judged, &f.design, laid.offset)?,
         description: lines.join(" "),
     })
 }

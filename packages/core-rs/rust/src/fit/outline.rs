@@ -4,7 +4,7 @@
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::{HULL, MESH};
-use crate::format::parts::{PartBody, PartId};
+use crate::format::parts::{Part, PartBody, PartId};
 use crate::geometry::png::{decode_png, pixel_rgba};
 use crate::geometry::png_encode::encode_png;
 use crate::geometry::rasterise::face_triangles;
@@ -180,6 +180,19 @@ pub fn design_mask(d: &Arc<Design>, view: MaskView, o: &DesignMaskO) -> Result<M
 
 /// design_mask with the holes seen from this view left open, for an outline that keeps the large ones.
 pub fn design_mask_open(d: &Arc<Design>, view: MaskView, o: &DesignMaskO) -> Result<Mask, SohError> {
+    Ok(projected(d, view, o)?.0)
+}
+
+/// design_mask with where its top left corner is in the view, in feet right and up from the ship's origin ([0, 0] for an empty one).
+pub fn design_mask_placed(d: &Arc<Design>, view: MaskView, o: &DesignMaskO) -> Result<(Mask, Vec2), SohError> {
+    let (mut m, at) = projected(d, view, o)?;
+    if !m.outline.bits.is_empty() {
+        fill_holes(&mut m.outline);
+    }
+    Ok((m, at))
+}
+
+fn projected(d: &Arc<Design>, view: MaskView, o: &DesignMaskO) -> Result<(Mask, Vec2), SohError> {
     let ft_per_px = check_ft_per_px(o.ft_per_px.unwrap_or(MASK_FT_PER_PX), "designMask")?;
     let mesh_too = o.parts == Some(DesignMaskOParts::HullMesh);
     let view = match view {
@@ -194,7 +207,8 @@ pub fn design_mask_open(d: &Arc<Design>, view: MaskView, o: &DesignMaskO) -> Res
     let mut flat: Vec<Flat> = vec![];
     let mut tris: Vec<[Vec3; 3]> = vec![];
     let (mut x0, mut x1, mut y0, mut y1) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
-    for p in d.parts.iter().filter(|p| (p.ty == HULL || (mesh_too && p.ty == MESH)) && !is_omitted(p)) {
+    let wanted = |p: &Part| o.only.as_ref().map_or_else(|| p.ty == HULL || (mesh_too && p.ty == MESH), |ids| ids.contains(&p.id));
+    for p in d.parts.iter().filter(|p| wanted(p) && !is_omitted(p)) {
         let PartBody::List { mesh, .. } = &p.body else { continue };
         for f in 0..mesh.faces() {
             tris.clear();
@@ -214,7 +228,7 @@ pub fn design_mask_open(d: &Arc<Design>, view: MaskView, o: &DesignMaskO) -> Res
         }
     }
     if flat.is_empty() {
-        return Ok(Mask { outline: Outline::default(), ft_per_px });
+        return Ok((Mask { outline: Outline::default(), ft_per_px }, [0.0, 0.0]));
     }
     let mut m = sized(pixels_across(x1 - x0, ft_per_px), pixels_across(y1 - y0, ft_per_px), "designMask")?;
     // Into pixel units: column i has its center at u = i + 0.5, row j at v = j + 0.5, v growing downwards.
@@ -230,7 +244,7 @@ pub fn design_mask_open(d: &Arc<Design>, view: MaskView, o: &DesignMaskO) -> Res
     if join_pieces(&mut m, &flat) {
         bridge_diagonals(&mut m);
     }
-    Ok(Mask { outline: m, ft_per_px })
+    Ok((Mask { outline: m, ft_per_px }, [x0, y1]))
 }
 
 /// Every empty pixel the outside can't reach, 4-connected from the mask's border, set: the holes filled, as maskFromImage
@@ -528,6 +542,17 @@ pub fn fill_triangle(m: &mut Outline, t: &Flat) {
 /// lists the pieces kept. `flipX` mirrors it left to right. Empty (0×0) when there is no foreground. decodePng's limits
 /// apply; throws SohError for a bad image or threshold.
 pub fn mask_from_image(png: &[u8], o: &MaskFromImageO) -> Result<Outline, SohError> {
+    Ok(mask_from_image_placed(png, o)?.outline)
+}
+
+/// A drawing's outline with where it was cropped from: the picture's pixel at its top left (as the picture is, not mirrored), and the picture's size.
+pub struct PlacedOutline {
+    pub outline: Outline,
+    pub at: Vec2,
+    pub picture: Vec2,
+}
+
+pub fn mask_from_image_placed(png: &[u8], o: &MaskFromImageO) -> Result<PlacedOutline, SohError> {
     let threshold = o.threshold.unwrap_or(MASK_THRESHOLD);
     if !threshold.is_finite() || threshold < 0.0 {
         return Err(SohError::new(format!("maskFromImage: the threshold is a number from 0, not {}", to_js_string(threshold))));
@@ -541,11 +566,23 @@ pub fn mask_from_image(png: &[u8], o: &MaskFromImageO) -> Result<Outline, SohErr
         [r, g, b].map(|c| 255.0 * (c * a + (1.0 - a)))
     };
     let corners = [rgb_at(0, 0), rgb_at(w - 1, 0), rgb_at(0, h - 1), rgb_at(w - 1, h - 1)];
-    let bg = [0, 1, 2].map(|c| {
-        let mut v = corners.map(|k| k[c]);
-        v.sort_by(f64::total_cmp);
-        (v[1] + v[2]) / 2.0
-    });
+    let chosen = match o.background {
+        None => None,
+        Some([x, y]) if x >= 0.0 && y >= 0.0 && x < w as f64 && y < h as f64 => Some((x as usize, y as usize)),
+        Some([x, y]) => {
+            return Err(SohError::new(format!("the background pixel [{}, {}] is outside the {w} x {h} picture", to_js_string(x), to_js_string(y))));
+        }
+    };
+    let bg = chosen.map_or_else(
+        || {
+            [0, 1, 2].map(|c| {
+                let mut v = corners.map(|k| k[c]);
+                v.sort_by(f64::total_cmp);
+                (v[1] + v[2]) / 2.0
+            })
+        },
+        |(x, y)| rgb_at(x, y),
+    );
     let t2 = threshold * threshold;
     // 1 = foreground, then 2 = background reached from the border.
     let mut lab = vec![0u8; n];
@@ -562,7 +599,8 @@ pub fn mask_from_image(png: &[u8], o: &MaskFromImageO) -> Result<Outline, SohErr
         }
         mine
     }
-    let mut stack: Vec<usize> = border(w, h).filter(|p| mark(&mut lab, *p, |v| v == 0, 2)).collect();
+    // A chosen background pixel is background too where the border doesn't reach it: inside a drawn frame.
+    let mut stack: Vec<usize> = border(w, h).chain(chosen.map(|(x, y)| y * w + x)).filter(|p| mark(&mut lab, *p, |v| v == 0, 2)).collect();
     flood(&mut stack, w, n, |p| mark(&mut lab, p, |v| v == 0, 2));
     // Holes filled: solid is everything the background didn't reach (0 or 1). Now the pieces, 4-connected: each is flooded
     // once and marked 3, for the size of the largest.
@@ -577,8 +615,9 @@ pub fn mask_from_image(png: &[u8], o: &MaskFromImageO) -> Result<Outline, SohErr
             largest = largest.max(piece(&mut lab, s, |v| v < 2, 3));
         }
     }
+    let nothing = || PlacedOutline { outline: Outline::default(), at: [0.0, 0.0], picture: [w as f64, h as f64] };
     if largest == 0 {
-        return Ok(Outline::default());
+        return Ok(nothing());
     }
     // Then each piece is flooded again (marked 5) for its size, and a third time (marked 4) when it is kept: at least a
     // KEEP_PIECE_DIVISOR-th of the largest, compared in whole numbers. Each pixel is visited three times at most, and nothing
@@ -588,14 +627,14 @@ pub fn mask_from_image(png: &[u8], o: &MaskFromImageO) -> Result<Outline, SohErr
             piece(&mut lab, s, |v| v == 5, 4);
         }
     }
-    let Some([x0, x1, y0, y1]) = bounds(&lab, w, |v| v == 4) else { return Ok(Outline::default()) };
+    let Some([x0, x1, y0, y1]) = bounds(&lab, w, |v| v == 4) else { return Ok(nothing()) };
     let (width, height) = (x1 - x0 + 1, y1 - y0 + 1);
     let mut bits = Vec::with_capacity(width * height);
     for y in y0..=y1 {
         let row = lab[y * w + x0..=y * w + x1].iter().map(|v| u8::from(*v == 4));
         if o.flip_x == Some(true) { bits.extend(row.rev()) } else { bits.extend(row) }
     }
-    Ok(Outline { width: width as u32, height: height as u32, bits })
+    Ok(PlacedOutline { outline: Outline { width: width as u32, height: height as u32, bits }, at: [x0 as f64, y0 as f64], picture: [w as f64, h as f64] })
 }
 
 /// The bounds of the pixels `is` accepts, inclusive: x0, x1, y0, y1; None when there are none.
@@ -707,6 +746,18 @@ impl<'a> Aligned<'a> {
         Ok(Aligned { a, b, dx, dy, x0, y0, width, height })
     }
 
+    /// `of`, or with b's pixel (0, 0) at a's `offset` instead of the two centers matched.
+    fn laid(a: &'a Mask, b: &'a Mask, offset: Option<Offset>, what: &str) -> Result<Aligned<'a>, SohError> {
+        let mut out = Aligned::of(a, b, what)?;
+        if let Some((dx, dy)) = offset {
+            (out.dx, out.dy, out.x0, out.y0) = (dx, dy, dx.min(0), dy.min(0));
+            out.width = i64::from(out.a.width).max(i64::from(out.b.width) + dx) - out.x0;
+            out.height = i64::from(out.a.height).max(i64::from(out.b.height) + dy) - out.y0;
+            check_size(out.width as f64, out.height as f64, what)?;
+        }
+        Ok(out)
+    }
+
     /// Walks the rectangle round both, from its top left: each pixel's column and row in it, and whether it is in a and in b.
     fn walk(&self, mut cell: impl FnMut(i64, i64, bool, bool)) {
         let solid = |m: &Outline, x: i64, y: i64| x >= 0 && y >= 0 && x < i64::from(m.width) && y < i64::from(m.height) && m.bits[y as usize * m.width as usize + x as usize] != 0;
@@ -723,8 +774,22 @@ impl<'a> Aligned<'a> {
 /// union is empty), `aOnly` and `bOnly` the shares of the union in only one of them. Throws SohError when the masks don't
 /// share ftPerPx.
 pub fn silhouette_score(a: &Mask, b: &Mask) -> Result<SilhouetteScoreResult, SohError> {
+    silhouette_score_laid(a, b, None)
+}
+
+/// b's pixel (x, y) is a's (x + .0, y + .1).
+pub type Offset = (i64, i64);
+
+/// The offset that matches the two bounding-box centers, as silhouette_score lays them.
+pub fn center_offset(a: &Mask, b: &Mask) -> Result<Offset, SohError> {
+    let both = Aligned::of(a, b, "silhouetteScore")?;
+    Ok((both.dx, both.dy))
+}
+
+/// silhouette_score with the two laid at `offset`; by their centers when None.
+pub fn silhouette_score_laid(a: &Mask, b: &Mask, offset: Option<Offset>) -> Result<SilhouetteScoreResult, SohError> {
     let (mut both, mut only_a, mut only_b) = (0.0, 0.0, 0.0);
-    Aligned::of(a, b, "silhouetteScore")?.walk(|_, _, in_a, in_b| match (in_a, in_b) {
+    Aligned::laid(a, b, offset, "silhouetteScore")?.walk(|_, _, in_a, in_b| match (in_a, in_b) {
         (true, true) => both += 1.0,
         (true, false) => only_a += 1.0,
         (false, true) => only_b += 1.0,
@@ -741,8 +806,12 @@ pub fn silhouette_score(a: &Mask, b: &Mask) -> Result<SilhouetteScoreResult, Soh
 /// × `n` equal cells (row 0 at the top), and in each the pixels only `a` covers and only `b` covers. Throws SohError when
 /// the masks don't share ftPerPx.
 pub fn mismatch_grid(a: &Mask, b: &Mask, n: Option<u32>) -> Result<MismatchGridResult, SohError> {
+    mismatch_grid_laid(a, b, n, None)
+}
+
+pub fn mismatch_grid_laid(a: &Mask, b: &Mask, n: Option<u32>, offset: Option<Offset>) -> Result<MismatchGridResult, SohError> {
     let n = i64::from(n.unwrap_or(3));
-    let both = Aligned::of(a, b, "mismatchGrid")?;
+    let both = Aligned::laid(a, b, offset, "mismatchGrid")?;
     let grid = vec![vec![0.0; n as usize]; n as usize];
     let mut out = MismatchGridResult { a_only: grid.clone(), b_only: grid };
     both.walk(|x, y, in_a, in_b| {
@@ -759,12 +828,16 @@ pub fn mismatch_grid(a: &Mask, b: &Mask, n: Option<u32>) -> Result<MismatchGridR
 /// gray where both are solid, red the reference only, blue the design only, white neither. One white pixel when both are
 /// 0×0. Throws SohError when the masks don't share ftPerPx.
 pub fn overlay_png(ref_: &Mask, design: &Mask) -> Result<Vec<u8>, SohError> {
+    overlay_png_laid(ref_, design, None)
+}
+
+pub fn overlay_png_laid(ref_: &Mask, design: &Mask, offset: Option<Offset>) -> Result<Vec<u8>, SohError> {
     // In both, reference only, design only, neither.
     const BOTH: [u8; 3] = [128, 128, 128];
     const REF_ONLY: [u8; 3] = [255, 0, 0];
     const DESIGN_ONLY: [u8; 3] = [0, 0, 255];
     const NEITHER: [u8; 3] = [255, 255, 255];
-    let both = Aligned::of(ref_, design, "overlayPng")?;
+    let both = Aligned::laid(ref_, design, offset, "overlayPng")?;
     if both.width == 0 || both.height == 0 {
         return encode_png(1, 1, &NEITHER);
     }
