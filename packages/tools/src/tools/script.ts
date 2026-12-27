@@ -115,9 +115,11 @@ export async function runScript(s: Session, input: RunScriptInput, limits: Reado
   }
   s.requireDoc('run_script');
   // Every path's place is checked before any file is read, so one refused path reads nothing.
-  for (const [k, v] of given) if (typeof v === 'string') await hostFile(() => s.files.check(v), `inputs.${k}`);
-  if (file !== undefined) await hostFile(() => s.files.check(file), 'file');
-  for (const h of helperPaths) await hostFile(() => s.files.check(h), 'helpers');
+  // Checked for reading: the reference pictures of a ship allowed from outside the project folder may be read, never written.
+  const readable = async (path: string): Promise<void> => void (s.files.locate ? await s.files.locate(path) : s.files.check(path));
+  for (const [k, v] of given) if (typeof v === 'string') await hostFile(() => readable(v), `inputs.${k}`);
+  if (file !== undefined) await hostFile(() => readable(file), 'file');
+  for (const h of helperPaths) await hostFile(() => readable(h), 'helpers');
   const main = file === undefined ? undefined : await source(s, file, 'file');
   const before: ScriptSource[] = [];
   for (const h of helperPaths) before.push(await source(s, h, 'helpers'));
