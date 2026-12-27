@@ -54,6 +54,12 @@ export class HoverTip {
     });
   }
 
+  /** What is at the pointer changed without its moving, as with the key for what lies behind: a name that shows is asked for again. */
+  again(): void {
+    const at = this.d.pointer();
+    if (at && !this.element.hidden && !this.element.classList.contains('pointed')) this.tell(at);
+  }
+
   /** The pointer left the view. */
   left(): void {
     this.hide();
@@ -87,13 +93,18 @@ export class HoverTip {
     this.hide();
     this.timer = setTimeout(() => {
       this.timer = null;
-      const part = this.d.part(px);
-      const tool = part === null ? null : this.d.tool(px);
-      if (part === null || tool === '') return;
-      this.element.textContent = tool ?? part;
-      this.stand(px[0] + BESIDE, px[1] + BESIDE);
-      this.element.hidden = false;
+      this.tell(px);
     }, HOVER_MS);
+  }
+
+  /** The name of what is at `px`, now. */
+  private tell(px: Px): void {
+    const part = this.d.part(px);
+    const tool = part === null ? null : this.d.tool(px);
+    this.element.hidden = part === null || tool === '';
+    if (this.element.hidden) return;
+    this.element.textContent = tool ?? part;
+    this.stand(px[0] + BESIDE, px[1] + BESIDE);
   }
 
   private stand(x: number, y: number): void {

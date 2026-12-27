@@ -76,6 +76,10 @@ export class NewRoomDrag implements GripSource {
     this.rest = { px, marks };
     return true;
   }
+  /** What the key for the part behind went on to, until the pointer moves on; null before it. */
+  get name(): string | null {
+    return this.rest?.marks?.name ?? null;
+  }
   hover(): void {
     const px = this.d.ctx.view.pointer;
     if (this.rest && !(px && isClick(this.rest.px, px))) this.moved();
