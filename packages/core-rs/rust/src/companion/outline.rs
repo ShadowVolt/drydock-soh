@@ -210,6 +210,10 @@ fn meet(a: &Vec2, b: &Vec2, c: &Vec2, d: &Vec2) -> bool {
     if zero(t1, a, b) && between(a, b, c) || zero(t2, a, b) && between(a, b, d) || zero(t3, c, d) && between(c, d, a) || zero(t4, c, d) && between(c, d, b) {
         return true;
     }
+    // Both on one line, one after the other: which side the rounding puts them on says nothing.
+    if zero(t1, a, b) && zero(t2, a, b) || zero(t3, c, d) && zero(t4, c, d) {
+        return false;
+    }
     (t1 > 0.0) != (t2 > 0.0) && (t3 > 0.0) != (t4 > 0.0)
 }
 
@@ -276,6 +280,9 @@ mod tests {
         assert_eq!(drawn(false, &[(0.0, 0.0, 0.0), (2.0, 2.0, 0.0), (2.0, 0.0, 0.0), (0.0, 2.0, 0.0)]).why_not(), Some(WhyNot::Crosses));
         assert_eq!(drawn(false, &[(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0, 0.001, 0.0), (0.0, 2.0, 0.0)]).why_not(), Some(WhyNot::Short));
         assert_eq!(drawn(true, &[(2.0, 0.0, 0.0), (1.0, 2.0, 0.0), (3.0, 1.0, 0.0), (0.0, 1.0, 0.0)]).why_not(), Some(WhyNot::Crosses));
+        // Sides in a row on one line, as a tapering hull's flank has them.
+        let row = [(163.52, -33.38002754992853, 0.0), (194.18, -23.413592663807773, 0.0), (224.84, -13.44715777768702, 0.0), (255.5, -3.4807228915662666, 0.0), (0.0, 60.0, 0.0)];
+        assert_eq!(drawn(false, &row).why_not(), None);
         // A side that goes back over the one before it.
         assert_eq!(drawn(false, &[(0.0, 0.0, 0.0), (3.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 2.0, 0.0)]).why_not(), Some(WhyNot::Crosses));
     }
