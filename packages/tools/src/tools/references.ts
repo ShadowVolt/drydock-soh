@@ -40,7 +40,7 @@ export function planeLine(p: ReferencePlane): string {
 const planesOf = (s: Session, tool: string): readonly ReferencePlane[] => s.requireDoc(tool).companion.references;
 
 /** The plane with this id, or a refusal naming the ids there are. */
-function planeById(s: Session, tool: string, id: string): ReferencePlane {
+export function planeById(s: Session, tool: string, id: string): ReferencePlane {
   const planes = planesOf(s, tool);
   const p = planes.find((x) => x.id === id);
   if (!p) throw new ToolRefused(`${tool}: there is no reference plane ${id}; ${planes.length ? `the planes are ${planes.map((x) => x.id).join(', ')}` : 'the design has none'}`);

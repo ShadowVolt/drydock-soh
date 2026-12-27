@@ -21,6 +21,7 @@ import { referenceTools } from '../src/tools/references';
 import { symmetryTools } from '../src/tools/symmetry';
 import { systemsTools } from '../src/tools/systems';
 import { linkTools } from '../src/tools/links';
+import { measurePictureTools } from '../src/tools/measure-picture';
 import { propTools } from '../src/tools/props';
 import { partNameTools } from '../src/tools/part-names';
 import { previewTools } from '../src/tools/preview';
@@ -96,7 +97,7 @@ describe('the edit tools', () => {
     // withLinked is added by the session round edits on a linked copy (api.handEdits); apply_edits still takes it.
     expect([...WRAPPER_OPS]).toEqual(['withLinked', 'clearSlots']);
     expect(new Set(tools.map((t) => t.name)).size).toBe(tools.length);
-    expect(tools.length).toBe(fileTools.length + inspectTools.length + sampleTools.length + interiorTools.length + seeTools.length + editTools.length + copyPartsTools.length + pipelineTools.length + surfaceTools.length + paintTools.length + sheetTools.length + drawTools.length + uvTools.length + referenceTools.length + symmetryTools.length + systemsTools.length + linkTools.length + propTools.length + partNameTools.length + hideElementTools.length + scriptTools.length + guideTools.length + roomTools.length + jointTools.length + useTools.length + gearTools.length + contentsTools.length + thingTools.length + turretTools.length + previewTools.length + handTools.length + 1); // tool_help
+    expect(tools.length).toBe(fileTools.length + inspectTools.length + sampleTools.length + interiorTools.length + seeTools.length + editTools.length + copyPartsTools.length + pipelineTools.length + surfaceTools.length + paintTools.length + sheetTools.length + drawTools.length + uvTools.length + referenceTools.length + symmetryTools.length + systemsTools.length + linkTools.length + propTools.length + partNameTools.length + hideElementTools.length + scriptTools.length + guideTools.length + roomTools.length + jointTools.length + useTools.length + gearTools.length + contentsTools.length + thingTools.length + turretTools.length + previewTools.length + handTools.length + measurePictureTools.length + 1); // tool_help
   });
 
   // Final review I4: a field that only bytes can fill can't be sent over MCP (JSON). Only add_part still needs one,
