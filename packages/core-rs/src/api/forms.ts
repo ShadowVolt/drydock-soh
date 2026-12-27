@@ -70,7 +70,7 @@ const list = (items: S, description: string): S => ({ type: 'array', items, desc
 const flag = (description: string): S => ({ type: 'boolean', description });
 
 const SECTION: S = object(
-  { id: { type: 'string', description: 'its own among them' }, at: { type: 'number', description: 'where it is along the axis, feet' }, places: list(numbers(3, '[x, y, z]'), 'where each corner is, in its own frame'), radii: list({ type: 'number', minimum: 0 }, 'a radius for each corner, 0 for a sharp one') },
+  { id: { type: 'string', description: 'its own among them' }, at: { type: 'number', description: 'where it is along the axis, feet' }, places: list(numbers(3, '[x, y, z]'), 'where each corner is, in its own frame'), radii: list({ type: 'number', minimum: 0 }, 'a radius for each corner, 0 for a sharp one. A corner that is round in any section adds four points in every section, eight on a half') },
   'a section',
 );
 const HOLE: S = object(
@@ -91,7 +91,7 @@ const SHAPE: S = object(
     frame: numbers(16, 'from its own frame to the ship: 16 numbers, a 4x4 matrix row by row'),
     corners: list({ type: 'string' }, 'the ids of the corners all sections share, in order round them'),
     half: flag('drawn on one side alone, mirrored across the middle of its own frame'),
-    sections: list(SECTION, 'two or more, in order; two in one place are a step, and one that goes back makes a dish'),
+    sections: list(SECTION, 'two or more, in order; two in one place are a step, and one that goes back makes a dish. A form can have 8,192 points in all and 512 a section; a smooth form counts each section four times'),
     smooth: flag('a curve through all sections; false: straight from one to the next'),
     ends: { enum: ['both', 'start', 'end', 'none'], description: 'which ends are closed' },
     holes: list(HOLE, 'optional inner holes for hollow tubes, twin-bore pairs, or recessed pockets'),
@@ -101,7 +101,7 @@ const SHAPE: S = object(
 );
 const PLACES_ON: S = {
   enum: ['corners', 'edge'],
-  description: "what the sections' places are: the corners, the default, or 'edge' for where the rounded edge passes, which lies inside a round corner; the corners are then moved out to fit",
+  description: "what the sections' places are: the corners, the default, or 'edge' for where the rounded edge passes, which lies inside a round corner; the corners are then moved out to fit. A hole's corners stay as given",
 };
 export type FormOp = Extract<EditOp, 'addForm' | 'setForm' | 'redraw' | 'setStandsOn' | 'setBothSides'>;
 export const FORM_DOCS: Readonly<Record<FormOp, EditDoc>> = {
