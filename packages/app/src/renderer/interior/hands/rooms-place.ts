@@ -2,7 +2,7 @@
 // Where rooms are, as their records have them: the frame and the box of those picked, their corners, and their outlines as lines in the ship. Nothing here asks the worker.
 import * as THREE from 'three';
 import type * as api from '@drydock-soh/core/api';
-import { roomRefOf, type RoomId } from '../../../shared/interior-protocol';
+import { platformOf, roomRefOf, type RoomId } from '../../../shared/interior-protocol';
 import { alongSide, between } from '../../../shared/joint-math';
 import { runLength, sectionAt } from '../../../shared/run-length';
 import type { InteriorDeps } from '../deps';
@@ -76,11 +76,12 @@ function walkedLines(d: InteriorDeps, r: api.RoomRecord | undefined): readonly (
   return lines.length ? lines : null;
 }
 
-/** A room's outline in the ship. */
+/** A room's outline in the ship. Of a platform it is the floor's: over it there are neither walls nor a ceiling. */
 export function outlineOf(d: InteriorDeps, id: RoomId): readonly (readonly api.Vec3[])[] {
   const r = recordOf(d, id);
   if (r?.seen.kind === 'run' && (!r.seen.run.down || r.seen.run.down.kind === 'line')) return runLines(r.frame, r.seen.run);
   const pieces = r ? drawnPieces(r) : [];
+  if (r && platformOf(r)) return pieces.flatMap((p) => pieceLines(r.frame, p).slice(0, 1));
   return r && pieces.length ? pieces.flatMap((p) => pieceLines(r.frame, p)) : (walkedLines(d, r) ?? partsBox(d, id));
 }
 

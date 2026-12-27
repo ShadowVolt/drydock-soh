@@ -2,8 +2,9 @@
 // The answers behind the room list, the room panel and the problem strip.
 import { runLength } from '../../shared/run-length';
 import * as api from '@drydock-soh/core/api';
-import { questions } from '@drydock-soh/core-rs';
-import { isFound, nowOf, roomIdOf, roomRefOf, type ChecksProblem, type InteriorProblem, type Mend, type RoomId, type RoomListRow, type RoomsView, type RoomView } from '../../shared/interior-protocol';
+import { questions, type PlacedRoom } from '@drydock-soh/core-rs';
+import { into } from '../../shared/joint-math';
+import { isFound, nowOf, platformOf, roomIdOf, roomRefOf, type ChecksProblem, type InteriorProblem, type Mend, type RoomId, type RoomListRow, type RoomsView, type RoomView } from '../../shared/interior-protocol';
 import type { AnswersOf, InteriorOn } from './index';
 import { spaceParts, withKept } from './kept';
 import { tellApart } from './namesakes';
@@ -271,10 +272,25 @@ export function roomView(on: InteriorOn, room: api.RoomRef): RoomView {
       walked: r.walked,
       now: nowOf(r),
       owned: found ? [] : api.ownedStates(o.design, o.companion, key),
-      placed: questions.roomPlaced(o, key),
+      placed: floorOutside(questions.roomPlaced(o, key), r),
       load: api.gameLoad(o.design, o.companion, { room: key }),
     });
   });
+}
+
+/** So near to its floor a corner of a platform is one of the floor's, in feet. */
+const FLOOR_FT = 0.1;
+/**
+ * How a room fits, of a platform by its floor alone: its record goes up to the room's ceiling all round, where the hull may be long since narrower, and nothing of it is there. A
+ * Whole Floor ends at the walls, so no corner of it is outside.
+ */
+export function floorOutside(p: PlacedRoom, r: api.RoomRecord | undefined): PlacedRoom {
+  const platform = platformOf(r);
+  if (!r || !platform || !p.outsideHull.length) return p;
+  const s = r.seen;
+  const low = Math.min(...(s.kind === 'pieces' ? s.pieces.map((x) => x.floor.z) : [0]));
+  const corners = Array.from({ length: Math.floor(p.outsideHull.length / 3) }, (_, i) => [p.outsideHull[3 * i]!, p.outsideHull[3 * i + 1]!, p.outsideHull[3 * i + 2]!] as const);
+  return { ...p, outsideHull: Float64Array.from(platform.whole ? [] : corners.filter((c) => Math.abs(into(r.frame, c)[2] - low) < FLOOR_FT).flat()) };
 }
 
 /** Width, length and height in the room's frame: of what was drawn, a corridor's along its way, a model's as it is. */

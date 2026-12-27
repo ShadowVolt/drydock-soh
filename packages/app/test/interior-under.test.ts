@@ -7,6 +7,7 @@ import { RoomPick } from '../src/renderer/interior/room-pick';
 import { glassOf } from '../src/renderer/interior/look/glass-hull';
 import { linedUp } from '../src/renderer/interior/hands/wall-line';
 import { extent, outlineOf } from '../src/renderer/interior/hands/rooms-place';
+import { floorOutside } from '../src/worker/interior/rooms';
 import { drawnRooms } from './helpers/drawn-rooms';
 
 vi.mock('../src/renderer/interior/app-settings', () => ({ appSettings: async () => ({}), settingsSoFar: () => null, hallwayEnds: () => ({}) }));
@@ -68,6 +69,29 @@ describe('a room made of a hull part', () => {
   it('is not taken through the hull that one sees from outside', () => {
     const { d, project } = drawnRooms(pod(), [-80, 0, 8], [0, 0, 8]);
     expect(under(d, project([-20, 3, 6]), null)).toBeNull();
+  });
+});
+
+describe('a platform', () => {
+  it('is drawn by its floor, and is outside the hull only where its floor is', () => {
+    const doc = new api.DesignDocument(api.newDesign('spacecraft', 'Ship') as never);
+    const make = (e: api.Edit): void => void doc.apply(api.commandOf(e) as never);
+    // A ball: over a platform low in it the hull closes in again long before the ceiling.
+    make(api.addPartOfType('Hull', { faces: api.sphere([0, 0, 0], 30, 24, 12) }));
+    make(api.makeRoom({ inside: doc.design.parts[0]!.id }, { name: 'Tank' }));
+    make(api.makeRoom({ starter: 'box', size: [30, 30, 8], frame: api.translation([0, 0, 0]) }, { name: 'Deck', platform: { in: 'room-1' } }));
+    const ship = { design: doc.design as unknown as api.Design, companion: doc.companion as unknown as api.Companion };
+    const [deck, r] = Object.entries(ship.companion.rooms!.rooms).find(([, x]) => x.name === 'Deck')!;
+    const { d } = drawnRooms(ship, [-80, 0, 8], [0, 0, 8]);
+    const lines = outlineOf(d, deck);
+    expect(lines.length).toBe(1);
+    for (const p of lines.flat()) expect(p[2]).toBeCloseTo(0, 6);
+    const out = (...at: number[]) => ({ room: deck, outsideHull: Float64Array.from(at), lowestFt: null, overlaps: [], edges: { key: [], holds: new Uint8Array(), by: new Int32Array(), ends: new Float64Array() } });
+    expect([...floorOutside(out(15, 15, 0, 15, 15, 20), r).outsideHull]).toEqual([15, 15, 0]);
+    const whole = { ...r, extra: { ...r.extra, platform: { ...(r.extra!.platform as api.PlatformMark), whole: true } } } as api.RoomRecord;
+    expect([...floorOutside(out(15, 15, 0, 15, 15, 20), whole).outsideHull]).toEqual([]);
+    const tank = Object.values(ship.companion.rooms!.rooms).find((x) => x.name === 'Tank')!;
+    expect([...floorOutside(out(15, 15, 20), tank).outsideHull]).toEqual([15, 15, 20]);
   });
 });
 

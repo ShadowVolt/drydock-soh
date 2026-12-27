@@ -116,6 +116,11 @@ export interface RoomView {
   readonly placed: PlacedRoom;
   readonly load: api.GameLoad;
 }
+/** What a platform's record says of it; null for any other room. `whole`: it reaches the walls all round, wherever they are. */
+export function platformOf(r: api.RoomRecord | undefined): { readonly whole: boolean } | null {
+  const p = r?.extra?.platform as api.PlatformMark | undefined;
+  return p ? { whole: p.whole === true } : null;
+}
 /** What a room's panel shows of its record. */
 export function nowOf(r: api.RoomRecord): RoomView['now'] {
   // Beside the record's own fields, as core keeps it for older versions (rust/src/companion/room_look.rs): the slots of floor and ceiling, 0 for the walls', and whether all of it is flat.
