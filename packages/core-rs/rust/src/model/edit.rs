@@ -58,6 +58,7 @@ use crate::model::gear_kept::gear_kept;
 use crate::model::hull_motion::{FaceRun, HullMotion, MadeFrom};
 use crate::model::op_table::{find, maker, names, OpRow, Side};
 use crate::format::header::PALETTE_SIZE;
+use crate::interior::canopy_follow::WindowsFollow;
 use crate::texture::make_room::{climb_with, Around};
 use crate::texture::surface_state::SurfaceSources;
 use crate::wire::{EditNamed, Value};
@@ -472,6 +473,25 @@ fn run_in_list(edit: &Edit, before: &State, later: u16, cx: &mut Cx) -> Result<D
 }
 
 fn run_on(edit: &Edit, before: &State, cx: &mut Cx) -> Result<Done, SohError> {
+    let (mut done, made_from) = run_once(edit, before, cx)?;
+    if cx.is_inside_wrapper() || !WindowsFollow::is_asked(before, &done.state, &made_from) {
+        return Ok(done);
+    }
+    // A window that cuts a hull, its shape and its hole go together, whatever tool changed one of them.
+    let whole_ship = matches!(edit.moves_whole(), crate::companion::links::MovedWhole::All);
+    let follow = Edit { row: find("setCanopyWindow"), op: Arc::new(WindowsFollow { before: before.clone(), made_from, whole_ship }), slots: 0, given: None };
+    let (after, _) = run_once(&follow, &done.state, cx)?;
+    if !after.state.same(&done.state) {
+        done.told = merge_changes(&done.told, &after.told);
+        done.motions.extend(after.motions);
+        done.state = after.state;
+        done.told.companion = changed_keys(&before.companion, &done.state.companion);
+    }
+    Ok(done)
+}
+
+/// One edit and what follows it, but for the windows. With it, which parts it made of others.
+fn run_once(edit: &Edit, before: &State, cx: &mut Cx) -> Result<(Done, Vec<MadeFrom>), SohError> {
     if let Some(row) = edit.row {
         refuse_building(before.design.head.design_type, row.name)?;
     }
@@ -603,7 +623,8 @@ fn run_on(edit: &Edit, before: &State, cx: &mut Cx) -> Result<Done, SohError> {
     if cx.is_inside_wrapper() {
         cx.last = Some(design.clone());
     }
-    Ok(Done { state: State { design, companion, alone: before.alone }, told, removed_here: made.removed_here, motions: made.motions, label, copies })
+    let done = Done { state: State { design, companion, alone: before.alone }, told, removed_here: made.removed_here, motions: made.motions, label, copies };
+    Ok((done, made.made_from))
 }
 
 /// A draft for the owner's text pass.

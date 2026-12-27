@@ -139,20 +139,21 @@ pub struct PasteParts {
 fn sheets_given(v: Option<&Value>) -> Option<Arc<Companion>> {
     let Some(Value::Str(s)) = v else { return None };
     // The layers in it become files of this design. They are from a window of Drydock's own, as an unsaved layer in a recovery copy is.
-    Some(read(s, &ReadCompanionO { unsaved: Some(true), ..ReadCompanionO::default() }).companion).filter(|c| c.surface.is_some() || c.drawings.is_some())
+    Some(read(s, &ReadCompanionO { unsaved: Some(true), ..ReadCompanionO::default() }).companion).filter(|c| c.surface.is_some() || c.drawings.is_some() || c.rooms.is_some())
 }
 
 /// What a clip of the parts `ids` of `d` takes along besides itself, as text for pasteParts: the sheets painted in layers that they show,
-/// the marks and panel lines among them, and what they were drawn with. None when there is nothing of the kind.
+/// the marks and panel lines among them, what they were drawn with, and what windows cut with. None when there is nothing of the kind.
 pub fn clip_sheets(d: &Arc<Design>, c: &Arc<Companion>, ids: &[PartId]) -> Result<Option<String>, SohError> {
     let parts: Vec<&Arc<Part>> = held_parts(d).filter(|p| ids.contains(&p.id)).collect();
     let (surface, drawings) = (Sheets::of(d, c, None, &parts)?.alone(ids), drawings_alone(c, ids));
-    if surface.is_none() && drawings.is_none() {
+    let rooms = crate::interior::canopy::windows_alone(c, ids);
+    if surface.is_none() && drawings.is_none() && rooms.is_none() {
         return Ok(None);
     }
     let layers = surface.iter().filter_map(|s| s.pixels.as_ref()).flat_map(|p| p.iter()).map(|(f, _)| f.to_string()).collect();
     let mut o = WriteCompanionOptions { unsaved: true, recovery: true, layers: Some(layers), warnings: None, left_out: None };
-    Ok(Some(write(&Companion { surface: surface.map(Arc::new), drawings: drawings.map(Arc::new), ..(*empty_companion()).clone() }, Some(&mut o))))
+    Ok(Some(write(&Companion { surface: surface.map(Arc::new), drawings: drawings.map(Arc::new), rooms, ..(*empty_companion()).clone() }, Some(&mut o))))
 }
 
 impl Op for PasteParts {

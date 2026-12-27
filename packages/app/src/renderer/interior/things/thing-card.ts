@@ -17,32 +17,15 @@ import { cutOutOfRoom, roomToCut } from './cut-out';
 import type { InteriorDeps, InteriorPanel } from '../deps';
 import { operatorOf } from '../operator-place';
 import { PeoplePanel } from '../people-panel';
+import { findCanopyRecord } from '../canopy-marks';
 import type { InteriorChange } from '../state';
 import { meets } from './drag-thing';
 
 const RAW_GROUP_PREFIX = '__group:';
 
-interface CanopyRecordView {
-  readonly window?: number;
-  readonly style?: api.CanopyStyle;
-  readonly glassHash?: string;
-}
-
-/** Reads the tracked canopy record for Window part `id`, or null when it is not cutting hulls. */
-function canopyRecordOf(companion: api.Companion, id: number): CanopyRecordView | null {
-  const cuts = companion.rooms?.extra?.canopyCuts;
-  if (!Array.isArray(cuts)) return null;
-  for (const item of cuts) {
-    if (item && typeof item === 'object' && (item as CanopyRecordView).window === id) {
-      return item as CanopyRecordView;
-    }
-  }
-  return null;
-}
-
 /** Whether Window part `id` is currently tracked as a live hull cutter in `companion.rooms.extra.canopyCuts`. */
 function hasCanopyCut(companion: api.Companion, id: number): boolean {
-  return canopyRecordOf(companion, id) !== null;
+  return findCanopyRecord(companion, id) !== null;
 }
 
 /** Reads opacity (0..1) from the Window part's first face; defaults to 1 when unset or 0.25 if it has no faces. */
@@ -267,7 +250,7 @@ export class ThingCard implements InteriorPanel {
     this.windowBadge.title = isByHand ? kb.editedFormTip : isLoft ? kb.loftWindowTip : kb.customWindowTip;
     this.windowBadge.classList.toggle('auto', isLoft && !isByHand);
     this.windowBadge.classList.toggle('edited', isByHand);
-    const rec = canopyRecordOf(companion, id);
+    const rec = findCanopyRecord(companion, id);
     this.styleRow.hidden = rec === null;
     if (rec !== null) {
       const style: api.CanopyStyle = rec.style === 'canopy' ? 'canopy' : 'flush';

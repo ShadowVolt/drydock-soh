@@ -27,7 +27,7 @@ use crate::mesh::{Mesh, MeshBuilder};
 use crate::model::args::is_int;
 use crate::model::commands::AttrPatch;
 use crate::model::edit::State;
-use crate::model::mat4::Mat4;
+use crate::model::mat4::{apply_point, determinant3, invert_affine, Mat4};
 use crate::model::transform::transform_faces;
 use crate::vec3::{add, add_scaled, box_of, cross, dot, length, sub, unit_div_over, Bounds, Vec3};
 use crate::wire::Value;
@@ -70,6 +70,45 @@ pub struct RoomHullCut {
     pub part: PartId,
     pub whole: Vec<Whole>,
     pub made: Vec<FaceSig>,
+}
+
+impl RoomHullCut {
+    /// The same for a hull that was moved whole by `m`.
+    pub(super) fn moved(&self, m: &Mat4) -> Result<RoomHullCut, SohError> {
+        let mut b = MeshBuilder::new(self.whole.iter().map(|w| w.corners.len() / 3).sum(), self.whole.len());
+        for w in &self.whole {
+            for (k, p) in w.corners.iter().enumerate() {
+                match w.looks.as_ref().and_then(|l| l.corners.get(k)) {
+                    Some((n, uv, extra)) => b.corner(*p, *n, *uv, extra),
+                    None => b.corner(*p, [0.0, 0.0, 1.0], [0.0; 2], &[]),
+                }
+            }
+            let edges: Vec<[u8; 48]> = w.edges.iter().map(edge_bytes).collect();
+            b.face((w.corners.len() / 3).min(3) as u8, w.looks.as_ref().map_or(&[0][..], |l| &l.attr), &edges, None);
+        }
+        let now = transform_faces(&b.finish(None), m)?;
+        let mirrored = determinant3(m) < 0.0;
+        let whole = self.whole.iter().zip(0u32..).map(|(w, f)| {
+            let corners: Vec<_> = now.corners(f).map(|c| corner_of(&now, c)).collect();
+            Whole {
+                corners: corners.iter().map(|c| c.pos).collect(),
+                edges: now.face_edges(f).iter().map(edge_ends).collect(),
+                looks: w.looks.as_ref().map(|l| Looks { attr: l.attr.clone(), corners: corners.iter().map(|c| (c.normal, c.uv, c.extra.clone())).collect() }),
+                // A mirrored face has its corners the other way round, so its sides have other numbers.
+                joined: w.joined.clone().filter(|l| !mirrored || l.is_empty()),
+                ..w.clone()
+            }
+        });
+        let whole = whole.collect();
+        let inv = invert_affine(m)?;
+        let made = self.made.iter().map(|s| {
+            // A normal goes by the inverse, turned over; how much longer it gets is how much the area grows.
+            let n: Vec3 = std::array::from_fn(|k| inv[k] * s.nrm[0] + inv[4 + k] * s.nrm[1] + inv[8 + k] * s.nrm[2]);
+            let nrm = unit_div_over(&n, length(&n), 1e-12).unwrap_or(s.nrm);
+            FaceSig { mid: apply_point(m, &s.mid), nrm, area: s.area * length(&n) * determinant3(m).abs() }
+        });
+        Ok(RoomHullCut { part: self.part, whole, made: made.collect() })
+    }
 }
 
 /// The room's hull mode (`Whole` when not set).
@@ -260,6 +299,17 @@ pub(super) fn record_cut(part: PartId, before: &Arc<Mesh>, after: &Mesh) -> Room
     RoomHullCut { part, whole, made }
 }
 
+/// How far a face may be from the one a cut left and still be that one.
+fn is_sig(s: &FaceSig, target: &FaceSig) -> bool {
+    length(&sub(&s.mid, &target.mid)) <= 1e-2 && dot(&s.nrm, &target.nrm) >= 0.995 && (s.area - target.area).abs() <= 1e-2 * target.area.max(1.0)
+}
+
+/// How many of the faces that a cut left are still there.
+pub(super) fn found_sigs(m: &Mesh, cut: &RoomHullCut) -> usize {
+    let sigs: Vec<FaceSig> = (0..m.faces()).map(|f| face_sig(m, f)).collect();
+    cut.made.iter().filter(|t| sigs.iter().any(|s| is_sig(s, t))).count()
+}
+
 /// Restores the exact pre-cut faces of `m` for `cut` when all added/split faces still match. Returns `None` if the cut was edited by hand.
 pub fn heal_room_cut(m: &Arc<Mesh>, cut: &RoomHullCut) -> Option<Arc<Mesh>> {
     if cut.whole.is_empty() && cut.made.is_empty() {
@@ -271,12 +321,7 @@ pub fn heal_room_cut(m: &Arc<Mesh>, cut: &RoomHullCut) -> Option<Arc<Mesh>> {
         let best = sigs
             .iter()
             .enumerate()
-            .filter(|(i, s)| {
-                !removed[*i]
-                    && length(&sub(&s.mid, &target.mid)) <= 1e-2
-                    && dot(&s.nrm, &target.nrm) >= 0.995
-                    && (s.area - target.area).abs() <= 1e-2 * target.area.max(1.0)
-            })
+            .filter(|(i, s)| !removed[*i] && is_sig(s, target))
             .min_by(|(_, a), (_, b)| length(&sub(&a.mid, &target.mid)).total_cmp(&length(&sub(&b.mid, &target.mid))));
         let Some((idx, _)) = best else { return None };
         removed[idx] = true;
@@ -570,7 +615,7 @@ pub fn sync_hull_parts(w: &mut Work, parts: &[PartId], quiet_rooms: &[Text]) -> 
         }
     }
     if !touched_canopies.is_empty() {
-        super::canopy::project_affected_canopies(w, &touched_canopies, false)?;
+        super::canopy::project_affected_canopies(w, &touched_canopies, false, &[])?;
     }
     super::canopy::prune_deleted_canopies(w);
     Ok(recut_links)

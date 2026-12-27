@@ -10,18 +10,17 @@ import type { InteriorChange } from './state';
 
 interface CanopyCutEntry {
   readonly window?: number;
+  readonly style?: api.CanopyStyle;
   readonly source?: readonly (readonly api.Vec3[])[];
 }
 
-function findCanopyRecord(companion: api.Companion, id: number): CanopyCutEntry | null {
-  const cuts = companion.rooms?.extra?.canopyCuts;
-  if (!Array.isArray(cuts)) return null;
-  for (const item of cuts) {
-    if (item && typeof item === 'object' && (item as CanopyCutEntry).window === id) {
-      return item as CanopyCutEntry;
-    }
-  }
-  return null;
+/** What is kept of Window part `id` while it cuts hulls, or null. The shape it cuts with is under a key of its own (interior/canopy.rs). */
+export function findCanopyRecord(companion: api.Companion, id: number): CanopyCutEntry | null {
+  const extra = companion.rooms?.extra;
+  const of = (list: unknown): CanopyCutEntry | undefined =>
+    Array.isArray(list) ? (list as (CanopyCutEntry | null)[]).find((x) => x?.window === id) ?? undefined : undefined;
+  const cut = of(extra?.canopyCuts);
+  return cut ? { ...of(extra?.canopyShapes), ...cut } : null;
 }
 
 function pointKey(p: api.Vec3): string {
