@@ -238,15 +238,15 @@ mod tests {
     const MIDDLE: Vec3 = [10.0, 20.0, 5.0];
     const TIP: Vec3 = [30.0, 40.0, 8.0];
 
-    fn add(d: &Arc<Design>, ty: &str, geometry: PartGeometry) -> (Arc<Design>, PartId) {
+    fn put(d: &Arc<Design>, ty: &str, geometry: PartGeometry) -> (Arc<Design>, PartId) {
         let (d, told) = add_part_of_type(d, &TypeOrName::Name(ty.into()), &geometry, None, &NewPartOptions::default()).unwrap();
         (d, told.ids.unwrap().added[0])
     }
 
     /// A ship with a station of this type and a block out in front of it, open in a document.
     fn ship(ty: &str) -> (DesignDocument, PartId, PartId) {
-        let (d, station) = add(&design(vec![]), ty, PartGeometry::AtFacing { at: MIDDLE, facing: [0.0, -1.0, 0.0], size: None, up: None });
-        let (d, block) = add(&d, "Hull", PartGeometry::Faces { faces: box_faces(&[28.0, 40.0, 6.0], &[32.0, 44.0, 10.0]) });
+        let (d, station) = put(&design(vec![]), ty, PartGeometry::AtFacing { at: MIDDLE, facing: [0.0, -1.0, 0.0], size: None, up: None });
+        let (d, block) = put(&d, "Hull", PartGeometry::Faces { faces: box_faces(&[28.0, 40.0, 6.0], &[32.0, 44.0, 10.0]) });
         (DesignDocument::new(d, None).unwrap(), station, block)
     }
 

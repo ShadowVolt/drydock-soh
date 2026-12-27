@@ -243,7 +243,7 @@ fn lowered(s: &Solid, up: &Vec3, ft: f64) -> Solid {
     let moves = |l: &[(u32, Vec3)], stays: &HashSet<u32>| corner_move(&l.iter().map(|(of, n)| (*n, by(n, stays.contains(of)))).collect::<Vec<_>>());
     let mut stays: HashSet<u32> = s.faces.iter().filter(|f| lower(&f.n) && f.ring.iter().any(|i| meet[*i as usize].len() > 3)).map(|f| f.of).collect();
     // Nor one that would drag a corner along a side that lies nearly level itself.
-    let far: Vec<u32> = s.faces.iter().filter(|f| lower(&f.n) && f.ring.iter().any(|i| dot_self(&moves(&meet[*i as usize], &stays)) > 16.0 * ft * ft)).map(|f| f.of).collect();
+    let far: Vec<u32> = s.faces.iter().filter(|f| lower(&f.n) && f.ring.iter().any(|i| { let m = moves(&meet[*i as usize], &stays); dot(&m, &m) > 16.0 * ft * ft })).map(|f| f.of).collect();
     stays.extend(far);
     let mut out = s.clone();
     for (p, l) in out.at.iter_mut().zip(&meet) {
@@ -252,10 +252,6 @@ fn lowered(s: &Solid, up: &Vec3, ft: f64) -> Solid {
         }
     }
     out
-}
-
-fn dot_self(a: &Vec3) -> f64 {
-    dot(a, a)
 }
 
 /// The separate spaces of a cut solid, the largest first, each with the hollows in it.
