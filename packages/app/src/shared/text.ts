@@ -6665,10 +6665,10 @@ const BASE = {
       keep: 'Track Rooms',
       cancel: 'Cancel',
       prefs: {
-        title: 'Resizing rooms made elsewhere',
+        title: 'Walkable space made elsewhere',
         leave: 'Keep walkable space and warn',
         remake: 'Rebuild walkable space',
-        note: 'The walkable space is where people can walk. Claude asks you before it replaces one, whatever you choose here.',
+        note: 'The walkable space is where people can walk. It has to be made again when you resize its room or add a platform to it. For a platform, this includes one you changed by hand. Claude asks you before it replaces one, whatever you choose here.',
       },
     },
     movedOn: 'The design changed while the question was open, so nothing was done. Try again.',
