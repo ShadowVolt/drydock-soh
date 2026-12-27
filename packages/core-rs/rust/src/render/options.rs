@@ -162,6 +162,12 @@ fn read_sketches(v: &Value) -> Option<Vec<Vec<Vec3>>> {
     l.iter().map(stroke).collect()
 }
 
+fn part_ids(m: &Map, k: &str) -> Result<Option<Vec<PartId>>, SohError> {
+    let Some(l) = field(m, k) else { return Ok(None) };
+    let ids = if let Value::List(l) = l { l.iter().map(|x| is_int(Some(x), 0.0, 65535.0).map(|x| PartId(x as u16))).collect() } else { None };
+    ids.map(Some).ok_or_else(|| SohError::new(format!("{k} is a list of part ids, each a whole number from 0 to 65535")))
+}
+
 fn read_overlays(m: &Map) -> Result<Option<Vec<Overlay>>, SohError> {
     let l = match field(m, "overlays") {
         None | Some(Value::Null) => return Ok(None),
@@ -214,10 +220,10 @@ impl FromValue for RenderOptions {
         if let Some(c) = field(m, "clip") {
             o.clip = Some(read_clip(c).ok_or_else(|| SohError::new("clip is a list of planes, each { normal: [x, y, z] (not all 0), offset } in feet, keeping normal·p ≤ offset"))?);
         }
-        if let Some(l) = field(m, "leaveOut") {
-            let ids = if let Value::List(l) = l { l.iter().map(|x| is_int(Some(x), 0.0, 65535.0).map(|x| PartId(x as u16))).collect() } else { None };
-            o.leave_out = Some(ids.ok_or_else(|| SohError::new("leaveOut is a list of part ids, each a whole number from 0 to 65535"))?);
-        }
+        o.leave_out = part_ids(m, "leaveOut")?;
+        o.color_parts = part_ids(m, "colorParts")?;
+        o.only = part_ids(m, "only")?;
+        o.ruler = yes_or_no(m, "ruler")?;
         o.size = field(m, "size").map(|v| number(Some(v)));
         o.highlight = read_field(m, "highlight", place)?;
         o.state = read_field(m, "state", place)?;

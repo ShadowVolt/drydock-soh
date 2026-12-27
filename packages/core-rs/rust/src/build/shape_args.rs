@@ -6,6 +6,7 @@
 use crate::api::plain::{CornerInput, FaceInput};
 use crate::build::fresh_look::laid_shape;
 use crate::build::hull::loft::{section_loft, SectionLoftSpec};
+use crate::build::hull::twisted::{twisted, Twisted};
 use crate::build::shapes::*;
 use crate::checks::triangle_budget::{max_shape_triangles, triangles};
 use crate::format::errors::SohError;
@@ -20,7 +21,7 @@ use crate::wire::Value;
 use std::sync::Arc;
 
 /// The shapes an edit's faces can be given as, with what each takes (api/edit-docs.ts SHAPE_SIGNATURES).
-pub const SHAPE_SIGNATURES: [(&str, &str); 12] = [
+pub const SHAPE_SIGNATURES: [(&str, &str); 13] = [
     ("box", "box(min, max)"),
     ("wedge", "wedge(min, max, slope): slope 'x+', 'x-', 'y+' or 'y-', the side at full height"),
     ("cylinder", "cylinder(c, r, h, segments?, opts?): about +z, its base centered on c"),
@@ -33,6 +34,7 @@ pub const SHAPE_SIGNATURES: [(&str, &str); 12] = [
     ("revolve", "revolve(profile, axis, segments?, sweepDeg?, opts?)"),
     ("mesh", "mesh(vertices, polys): vertices [[x, y, z], ...], polys lists of vertex indices, counter-clockwise from outside"),
     ("sectionLoft", "sectionLoft(spec): spec { axis, sections: [{ profile, at }] }, { frames: [{ origin, u, v, profile }] } or { path, profile }, as addSectionLoft's spec"),
+    ("twisted", "twisted(a, b, depth, steps?): the twisted face between edge a [p, q] and edge b [r, s], p joined to r, as a solid depth feet deep behind it"),
 ];
 
 /// Three numbers of any size.
@@ -159,6 +161,16 @@ fn mesh_given(a: &ShapeArgs<'_>) -> Result<Arc<Mesh>, SohError> {
     mesh_of(vertices.len(), &|i| three(&vertices[i]), polys.len(), &|i| list(i).map(Vec::len), &index)
 }
 
+fn twisted_given(a: &ShapeArgs<'_>) -> Result<Arc<Mesh>, SohError> {
+    let edge = |i: usize, name: &str| match a.at(i) {
+        Value::List(l) if l.len() == 2 => Ok([check_vec3(a.what, &format!("the first end of {name}"), three(&l[0]).as_ref())?, check_vec3(a.what, &format!("the second end of {name}"), three(&l[1]).as_ref())?]),
+        _ => refused(a.what, &format!("{name} must be its two ends, [[x, y, z], [x, y, z]]")),
+    };
+    let Some(depth) = number(a.at(2)) else { return refused(a.what, &format!("the depth must be a number of feet, got {}", js_text(Some(a.at(2))))) };
+    let steps = if *a.at(3) == Value::Undef { None } else { a.count(3, "steps", 1.0, 1.0, 64.0)? };
+    twisted(&Twisted { a: edge(0, "edge a")?, b: edge(1, "edge b")?, depth, steps })
+}
+
 /// One shape's faces, from its builder's arguments in order.
 fn build(shape: &str, args: &[Value]) -> Result<Arc<Mesh>, SohError> {
     let of = |what| ShapeArgs { what, args };
@@ -211,6 +223,7 @@ fn build(shape: &str, args: &[Value]) -> Result<Arc<Mesh>, SohError> {
             revolve_of(Points::Given(Some(a.at(0))), GivenAxis::Given(a.at(1)), &segments, &sweep, &|what| shading_of(what, a.at(4), &["shading"]))
         }
         "mesh" => mesh_given(&of("can't make a mesh")),
+        "twisted" => twisted_given(&of("can't make a twisted face")),
         _ => section_loft(&SectionLoftSpec::from_value(args.first().unwrap_or(&Value::Undef), "spec")?),
     }
 }

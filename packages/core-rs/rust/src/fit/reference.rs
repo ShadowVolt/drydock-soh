@@ -5,15 +5,16 @@
 //! perfect match.
 
 
+use crate::fit::mismatch::Mismatch;
 use crate::fit::outline::{design_mask, mask_from_image, mismatch_grid, overlay_png, piece_sizes, scale_mask, silhouette_score, DesignMaskO, DesignMaskOParts, Mask, MaskFromImageO, MaskView, Outline, ScaleMaskAxis, SilhouetteScoreResult, MASK_FT_PER_PX};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::{HULL, MESH};
-use crate::format::parts::PartBody;
+use crate::format::parts::{PartBody, PartId};
 use crate::js::jsnum::{js_max, js_min, js_round, parse_js_number, to_fixed, to_js_string, to_precision};
 use crate::model::index::is_omitted;
 use crate::planned::Makers;
-use crate::vec3::Vec2;
+use crate::vec3::{Vec2, Vec3};
 use std::sync::Arc;
 
 /// Adds the edits this file brings: none.
@@ -104,6 +105,8 @@ pub struct ReferenceViewFit {
     /// The stated size the drawing wasn't scaled by, against what the scaled drawing measures; null when not stated.
     pub size_check: Option<ReferenceViewFitSizeCheck>,
     pub warnings: Vec<String>,
+    /// Where the ship's edges are off, in feet and the ship's coordinates (mismatch.rs), the worst first.
+    pub off: Vec<Mismatch>,
     /// The overlay as PNG bytes: grey where both are, red the reference only, blue the design only, white neither.
     pub overlay: Vec<u8>,
     /// The overlay and the score in words, for a reader who can't see the picture.
@@ -142,6 +145,8 @@ pub struct FitReferenceRef {
     pub view: FitView,
     pub png: Vec<u8>,
     pub ft_per_px: Option<f64>,
+    /// Where the picture lies in the ship, for `FitReferenceO::by_place`: its center (its right, up and size follow from the view and `ft_per_px`).
+    pub origin: Option<Vec3>,
 }
 
 #[derive(Clone, Default)]
@@ -150,6 +155,13 @@ pub struct FitReferenceO {
     pub beam_ft: Option<f64>,
     pub height_ft: Option<f64>,
     pub parts: Option<FitParts>,
+    /// These parts alone make the ship's outline, in place of `parts`.
+    pub only: Option<Vec<PartId>>,
+    /// The ship laid on each picture by its coordinates and not center on center, so that a part can be compared before the rest is there. Each reference then needs `ft_per_px`
+    /// and `origin`.
+    pub by_place: bool,
+    /// A pixel on the background of the one reference, for a picture whose corners don't show it.
+    pub background: Option<Vec2>,
 }
 
 /// A reference mask filling less than this share of its bounding box is warned about as a likely outline drawing: a line
@@ -221,7 +233,7 @@ fn fitted(d: &Arc<Design>, view: FitView, image: &Outline, size: &FitSize, ft_pe
         FitView::Right => MaskView::Right,
         FitView::Top => MaskView::Top,
     };
-    let design = design_mask(d, from, &DesignMaskO { ft_per_px: Some(ft_per_px), parts: Some(parts) })?;
+    let design = design_mask(d, from, &DesignMaskO { ft_per_px: Some(ft_per_px), parts: Some(parts), only: None })?;
     // A silhouette from astern is the one from ahead mirrored.
     let design = if view == FitView::Back { mirror_mask(&design) } else { design };
     let drawn = silhouette_score(&drawing, &design)?;
@@ -309,6 +321,9 @@ const PLACED_SHARE: f64 = 0.01;
 /// drawing is read before any is scored. Throws SohError naming the view for a drawing that can't be read or has no
 /// shape, or a view that can't be scored.
 pub fn fit_reference(d: &Arc<Design>, refs: &[FitReferenceRef], o: &FitReferenceO) -> Result<ReferenceFit, SohError> {
+    if o.only.is_some() || o.by_place || o.background.is_some() {
+        return Err(SohError::new("not built yet: a fit by place, of single parts, or with a background"));
+    }
     let parts = o.parts.unwrap_or(FitParts::Hull);
     let stated = FitSize { length_ft: o.length_ft.unwrap_or(0.0), beam_ft: o.beam_ft };
     let mut images: Vec<(FitView, Outline, Option<FitSize>)> = vec![];
@@ -421,6 +436,7 @@ fn one_view(f: &ViewFit, o: &FitReferenceO, parts: FitParts) -> Result<Reference
         design_pieces: design_pieces as f64,
         size_check,
         warnings,
+        off: vec![],
         // Scored as silhouette_score(reference, design) aligns them: always that order.
         overlay: overlay_png(&f.ref_, &f.design)?,
         description: lines.join(" "),

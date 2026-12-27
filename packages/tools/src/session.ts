@@ -6,7 +6,7 @@
 // it keeps the hand edits for the note Claude reads at the start of each call (hand, takeHandNote, markSeen).
 import {
   allChecks, checkDelta, exactCanMatter, layerNotes, layerRecords, MAX_LAYER_FILE_BYTES, MAX_LAYER_FILES, misplacedNotes, commandOfCompanionEdit, companionPathOf, DesignDocument, surfaceOf, withCursor, writeCompanion, EMPTY_COMPANION,
-  type Alert, type ChangeEvent, type CheckDelta, type CheckResult, type Companion, type CompanionEdit, type Design, type DrawnFrom, type DrawnPicture, type Edit, type LayerBytes, type LayerTrouble, type LibraryInput, type MeshElements, type Problem, type ReferenceView, type ShipState, type Vec3,
+  type Alert, type ChangeEvent, type CheckDelta, type CheckResult, type Companion, type CompanionEdit, type CustomView, type Design, type DrawnFrom, type DrawnPicture, type Edit, type LayerBytes, type LayerTrouble, type LibraryInput, type MeshElements, type Problem, type ReferenceView, type ShipState, type Vec3, type ViewName, partName,
 } from '@drydock-soh/core/api';
 import { op, type FacesApart } from '@drydock-soh/core-rs';
 import { dirname, join, resolve } from 'node:path';
@@ -20,9 +20,10 @@ import { fontFileFor, fontsMissingNote, fontsNamed, FONT_MAX_BYTES, giveFont, ha
 import { refuseOnKeptRoom } from './kept-walls';
 import { claudeWords } from './tools/room-tool';
 import { halfName, liveSymmetryFeet } from './live-mirror';
-import { questions, type Step, type Symmetric } from './questions';
+import { questions, type Pair, type Step, type Symmetric } from './questions';
 
 export { COMPANION_WORDS };
+import { joinLines } from './join-words';
 import { newParts, ToolRefused, type ToolResult } from './tool';
 
 /** The options a tool gives each DesignDocument it makes. */
@@ -302,6 +303,10 @@ export class Session {
    * open, so what the call reports after its change is about the design the change went into.
    */
   callChanged = false;
+  /** The cameras render_view keeps under a name (tools/see/cameras.ts): for the session, whatever design is open. */
+  readonly cameras = new Map<string, CustomView | ViewName>();
+  /** The ship before the last step that changed it, for render_view's before_after; null since another design was opened. */
+  lastChange: { readonly before: Pair; readonly what: string; readonly changed: readonly number[] } | null = null;
   /** The offers for room on the palette that the running call was given (make-room.ts). */
   makeRoom: readonly string[] = [];
 
@@ -490,6 +495,7 @@ export class Session {
     this.doc = opened;
     this.path = path;
     this.fileHash = null;
+    this.lastChange = null;
     this.ownFiles.clear();
     this.saved = opened.design;
     this.savedCompanion = fileCompanion(opened);
@@ -530,6 +536,7 @@ export class Session {
     this.doc = doc;
     this.path = path;
     this.fileHash = null;
+    this.lastChange = null;
     this.ownFiles.clear();
     this.saved = doc.design;
     this.savedCompanion = fileCompanion(doc);
@@ -557,7 +564,7 @@ export class Session {
 
   /** Whether the session may still read `x`, a design or a companion of the open document: a host lets go of no other it was shown before. */
   holds(x: object): boolean {
-    return [this.seen, this.saved, this.savedCompanion, this.checked?.design, this.listed?.design, this.applyBase?.design].includes(x as never) || this.hand.holds(x);
+    return [this.seen, this.saved, this.savedCompanion, this.checked?.design, this.listed?.design, this.applyBase?.design, this.lastChange?.before.design, this.lastChange?.before.companion].includes(x as never) || this.hand.holds(x);
   }
 
   /**
@@ -759,7 +766,7 @@ export class Session {
       throw withOffers(e, before, companion as never, edits);
     }
     const { change, symmetric } = made;
-    return this.said(label, before, change, [symmetric]);
+    return this.said(label, { design: before, companion }, change, [symmetric]);
   }
 
   /**
@@ -769,12 +776,13 @@ export class Session {
   async applySteps(label: string, steps: readonly Step[]): Promise<ToolResult> {
     const doc = this.requireDoc('edit');
     const before = doc.design;
+    const was = this.pairNow(doc);
     this.baselineAt(before);
-    return this.said(label, before, questions.applySteps(doc, label, steps), steps);
+    return this.said(label, was, questions.applySteps(doc, label, steps), steps);
   }
 
   /** The result of a step on the design `before`, with what live symmetry did in front. */
-  private async said(label: string, before: Design, change: ChangeEvent, symmetric: readonly Symmetric[]): Promise<ToolResult> {
+  private async said(label: string, before: Pair, change: ChangeEvent, symmetric: readonly Symmetric[]): Promise<ToolResult> {
     const result = await this.applied(label, before, change);
     const lead = liveSymmetryLeads(symmetric);
     return lead === null ? result : { ...result, text: `${lead}\n${result.text}` };
@@ -792,8 +800,8 @@ export class Session {
     await write();
     // The user may have opened another design while the files were written: then nothing is applied (requireDoc refuses).
     this.requireDoc('edit');
-    const atApply = doc.design;
-    this.baselineAt(atApply);
+    const atApply = this.pairNow(doc);
+    this.baselineAt(atApply.design);
     return this.applied(label, atApply, apply());
   }
 
@@ -811,17 +819,22 @@ export class Session {
   }
 
   /** The result of applying an undo step named `label` to the design `before`. */
-  private applied(label: string, before: Design, change: ChangeEvent): Promise<ToolResult> {
+  private applied(label: string, before: Pair, change: ChangeEvent): Promise<ToolResult> {
     const doc = this.requireDoc('edit');
     // Edits of the companion alone say so whether or not they changed any of it.
-    if (doc.design === before && !(change.kind === 'companion' ? change.keys : change.companion)?.length) {
+    if (doc.design === before.design && !(change.kind === 'companion' ? change.keys : change.companion)?.length) {
       this.applyBase = null;
       // An edit that changed nothing may still say why (mergeByDistance's "no points were closer than").
       const warnings = change.notes?.length ? { warnings: change.notes.map(claudeWords) } : {};
       return Promise.resolve({ text: `${label}: nothing changed, so no undo step was added.`, delta: checkDelta(this.lastProblems, this.lastProblems), ...warnings });
     }
     this.callChanged = true;
-    return this.recheck(label, change);
+    return this.recheck(label, change, before);
+  }
+
+  /** The design and companion of a document as they are now. */
+  pairNow(doc: DesignDocument): Pair {
+    return { design: doc.design as Design, companion: doc.companion as unknown as Companion };
   }
 
   /**
@@ -829,10 +842,17 @@ export class Session {
    * reports the change and the delta, headed by `what`. The parts it added or changed are the change's own ids (a
    * design-level change from the core carries them too). The check is checkNow, asked in this call's first turn. When
    * it fails the change stands, the text says the check didn't finish and why, there is no delta, and the baseline is
-   * left as it was.
+   * left as it was. `before`: the ship before the change, for what it did to the joins (join-words.ts) and for before_after; left out, neither is told.
    */
-  async recheck(what: string, change: ChangeEvent): Promise<ToolResult> {
+  async recheck(what: string, change: ChangeEvent, before: Pair | null = null): Promise<ToolResult> {
     const doc = this.requireDoc('check');
+    // Asked before anything is awaited: both ships are at hand now.
+    let joins = '';
+    if (before !== null && before.design !== doc.design) {
+      const ids = idsOf(change);
+      this.lastChange = { before, what, changed: [...ids.added, ...ids.changed] };
+      joins = joinLines(before, this.pairNow(doc));
+    }
     const base = this.applyBase;
     this.applyBase = null;
     let staleBase = false;
@@ -847,9 +867,9 @@ export class Session {
     const ids = idsOf(change);
     const [added, changed] = [[...ids.added], [...ids.added, ...ids.changed]];
     // A companion change carries notes too (Make Prop's and Update Prop's: the parts joining and leaving a prop).
-    const notes = change.notes ?? [];
+    const notes = [...(change.notes ?? []), ...(change.kind === 'companion' ? [] : (change.told ?? []))];
     const warnings = notes.length ? { warnings: notes.map(claudeWords) } : {};
-    const said = [`${what}: ${describeChange(change)}.`, newParts(added)].filter(Boolean).join(' ');
+    const said = [`${what}: ${describeChange(change)}.`, newParts(added, (id) => partName(doc.companion as never, id))].filter(Boolean).join(' ');
     // The checks read the design alone, so a change that left it as it was (a companion edit) keeps the last check.
     const design = doc.design;
     let problems: Problem[];
@@ -860,13 +880,13 @@ export class Session {
       } catch (e) {
         // The edit stands, with its undo step; the baseline is left as it was.
         const reason = e instanceof Error ? e.message : String(e);
-        return { text: `${said}\nThe check didn't finish (${reason}), so what it found isn't known. Call check to try again.`, changed, added, ...warnings };
+        return { text: `${said}\nThe check didn't finish (${reason}), so what it found isn't known. Call check to try again.${joins}`, changed, added, ...warnings };
       }
     }
     const delta = checkDelta(this.lastProblems, problems);
     this.lastProblems = problems;
     this.checked = { design, problems };
     const stale = staleBase ? '\nThe user changed the design by hand while this call waited, and the check before your change did not finish, so the problems above may include ones from their change.' : '';
-    return { text: `${said}\n${describeDelta(delta)}${stale}`, changed, added, delta, ...warnings };
+    return { text: `${said}\n${describeDelta(delta)}${joins}${stale}`, changed, added, delta, ...warnings };
   }
 }

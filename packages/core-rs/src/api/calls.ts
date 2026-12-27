@@ -1682,9 +1682,11 @@ export const profileBends: (profile: readonly (readonly [number, number])[], cre
  * u round each section, v along the loft over uvTileFt feet; or 'none'), and match ('exact': every section the same
  * number of points; or 'arc-length': points added to the smaller ones, shared among their edges by length). Point j of each section joins point j of the
  * next, so give every section the same starting corner and winding. Refused past MAX_SHAPE_TRIANGLES triangles,
- * MAX_LOFT_POINTS points in all, or where the loft runs through itself.
+ * MAX_LOFT_POINTS points in all, or where the loft runs through itself. Two sections at one place make a step; `round` ({ start?, end? }, feet) rounds a
+ * closed end by a radius.
  */
 export const sectionLoft: (spec: {
+    readonly round?: { readonly start?: number; readonly end?: number };
     readonly caps?: LoftCaps;
     readonly shading?: Shading;
     readonly uv?: 'along' | 'none';
@@ -4828,6 +4830,18 @@ export function cachePart(p: Part): string {
  */
 export function renameLibraryPathsIn(c: Companion, renamed: Readonly<Record<string, string>>): Companion {
   return ask('renameLibraryPathsIn', [c, renamed]);
+}
+
+/**
+ * partsNamed(design, name, companion?): the ids of the parts whose display name (setPartName) is `name`, upper and lower case alike, in ascending
+ * order; none when no part has it. A script may leave the companion out.
+ */
+export function partsNamed(d: Design, name: string, c: Companion = EMPTY_COMPANION): number[] {
+  if (typeof name !== 'string') throw new SohError('partsNamed: name must be text');
+  const want = name.trim().toLowerCase();
+  const ids = Object.entries(c.names).filter(([, n]) => n.toLowerCase() === want).map(([id]) => Number(id));
+  const there = new Set(op('ask.partTable', { on: { design: d, companion: c } }).id);
+  return ids.filter((id) => there.has(id)).sort((a, b) => a - b);
 }
 
 /** partName(companion, id): part `id`'s display name (setPartName), or null when it has none. */

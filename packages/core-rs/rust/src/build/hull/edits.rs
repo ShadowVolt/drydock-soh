@@ -13,6 +13,7 @@ use crate::build::hull::bevel::common::{BevelOptions, BevelOptionsProfile};
 use crate::build::hull::bevel::select::EdgeSelector;
 use crate::build::hull::contacts::metric;
 use crate::build::hull::cut_opens::opened_by_slip;
+use crate::build::hull::cut_told::cut_told;
 use crate::build::hull::boolean::{boolean_joined, BooleanMode, BooleanOptions, BooleanOptionsNewFaces, THIN_FLOOR_FT};
 use crate::build::hull::bridge::{bridge_faces, BridgeEndFaces, BridgeOptions};
 use crate::build::hull::decimate::{check_decimate_options, decimate_meshes, split_share, surface_distance, target_count, DecimateMeshesOpts, DecimatePlan, DecimatePlanForm, DecimateStop};
@@ -30,6 +31,8 @@ use crate::build::hull::inset::{inset_as, InsetOptions, InsetOptionsMode};
 use crate::build::hull::hints::builds_hint;
 use crate::build::hull::kernel::{closest_on_tri, mesh_faces, snap_text, to_mesh, HullMesh, Tri, TriGrid, SNAP_FT};
 use crate::build::hull::loft::{section_loft, LoftCommon, LoftForm, LoftFrame, SectionLoftSpec};
+use crate::build::hull::loft_jumps::loft_jumps;
+use crate::build::hull::loft_round::rounded;
 use crate::build::hull::loop_cut::{loop_cut_as, LoopCutOptions};
 use crate::build::hull::merge::{merge_by_distance_faces, merge_distance_options, merge_options, merge_points_faces, none_closer_short, none_closer_text, MergeAt, MergeResult};
 use crate::build::hull::merge_flat::{merge_flat_touched, MergeFlatOptions};
@@ -780,11 +783,14 @@ impl Op for AddSectionLoft {
                 return Err(SohError::new(format!("{what}: replace keeps the part's own type and group, and {} has others; leave type and group out, or add a new part without replace", describe_part(p))));
             }
         }
-        if let Some(form) = loft_as_form(&self.spec, &self.opts, before)? {
-            return Ok(form);
+        // What it tells is of the sections as they were given; from here on a rounded end is sections too.
+        let jumps = loft_jumps(&self.spec);
+        let spec = &*rounded(&self.spec).map_err(|e| SohError::new(format!("{what}: {}", e.message)))?;
+        if let Some(form) = loft_as_form(spec, &self.opts, before)? {
+            return Ok(form.telling(jumps));
         }
         let d = before.design();
-        let faces = section_loft(&self.spec).map_err(|e| SohError::new(format!("{what}: {}", e.message)))?;
+        let faces = section_loft(spec).map_err(|e| SohError::new(format!("{what}: {}", e.message)))?;
         let mut notes = open_notes(self.spec.common.caps);
         if let Some(id) = self.opts.replace {
             // Made again on the hull material when it was on it.
@@ -808,8 +814,8 @@ impl Op for AddSectionLoft {
                 notes.extend(lost_cuts(before.companion(), id));
             }
             let drawn = drawing_of(before.companion(), id).map(|x| x.part);
-            let sections = sections_from_now(&self.spec, before, id, &faces);
-            return Ok(replaced(before, id, &faces, notes)?.recording(move |c, _| {
+            let sections = sections_from_now(spec, before, id, &faces);
+            return Ok(replaced(before, id, &faces, notes)?.telling(jumps).recording(move |c, _| {
                 let c = drawn.map_or(Ok(c.clone()), |part| with_drawing(&c, part, None))?;
                 sections.map_or(Ok(c.clone()), |f| with_drawing(&c, id, Some(Drawing::Form(f))))
             }));
@@ -821,7 +827,7 @@ impl Op for AddSectionLoft {
             HullPartOptionsType::Hull => all_plain(&faces),
             _ => faces,
         };
-        added(before, ty.name(), faces, self.opts.group.clone(), notes)
+        Ok(added(before, ty.name(), faces, self.opts.group.clone(), notes)?.telling(jumps))
     }
 }
 
@@ -960,6 +966,7 @@ impl CutPart {
                 notes.push(format!("the cut also opens another side of part {id}, at {}; if that isn't meant, make the cutter smaller there", point_text(&at)));
             }
         }
+        let told = if mode == BooleanMode::Difference { cut_told(faces, cutter, &r) } else { None };
         if r.cutter_moved != 0.0 {
             notes.push(format!("moved the cutter by {}, so that the cut leaves no wall or gap under {}", metric(r.cutter_moved), snap_text()));
         }
@@ -995,7 +1002,7 @@ impl CutPart {
             notes.push(format!("deleted the cutter, part {gone}"));
         }
         let taken = by.filter(|_| o.mode == CutOptionsMode::Union);
-        Ok(replaced_and_deleted(before, id, &out, gone, notes)?.made_from(taken.map(|of| MadeFrom { new: id, of, m: crate::model::mat4::identity() })))
+        Ok(replaced_and_deleted(before, id, &out, gone, notes)?.telling(told).made_from(taken.map(|of| MadeFrom { new: id, of, m: crate::model::mat4::identity() })))
     }
 }
 

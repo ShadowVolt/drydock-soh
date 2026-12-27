@@ -14,6 +14,8 @@ import { calledOf, pairOf, problemsOf, roomsOf } from './room-tool';
 import { liveSymmetryFeet, type Session } from '../session';
 import { thingWords } from './things';
 import { objectSchema, readInput, ToolRefused, type ToolDef, type ToolResult } from '../tool';
+import { shipJoinLines } from '../join-words';
+import { APART_SCHEMA, apartLines } from './part-distances';
 
 // ------------------------------------------------------------------ small formatting helpers
 
@@ -322,6 +324,7 @@ const MEASURE_FIELDS = {
   to: { type: 'array', items: { type: 'number' }, description: 'the other point [x, y, z] in feet' },
   corner: { type: 'array', items: { type: 'number' }, description: 'a point [x, y, z] in feet; with from and to, the angle at it between them' },
   at: { type: 'array', items: { type: 'number' }, description: 'a point [x, y, z] in feet: the height above the floor and the ceiling over it, in the rooms' },
+  apart: { type: 'object', schema: APART_SCHEMA, description: 'two parts against each other, { parts: [12, 14], at? or from? and to? }: the gap or how deep they lie in each other, and which stands out, where they are nearest, at a point, or along a line' },
 } as const;
 
 /** A point given as a list of three numbers, or a refusal naming the field. */
@@ -355,6 +358,7 @@ const measureTool: ToolDef = {
       throw new ToolRefused(`measure: ${(e as Error).message.replace(/^measureDesign: /, '')}`);
     }
     const lines: string[] = [];
+    if (f.apart) lines.push(apartLines(s, f.apart));
     if (m.part) {
       const b = m.part.box;
       lines.push(
@@ -374,7 +378,7 @@ const measureTool: ToolDef = {
         lines.push(`Ceiling above: ${num(m.at.ceilingFt!)} ft`);
       }
     }
-    if (m.bounds) {
+    if (m.bounds && !f.apart) {
       // The check report's own bounds rule (designExtents), so no check runs.
       const { hull, model } = m.bounds;
       if (hull) lines.push(`Design bounds, hull: ${point(hull.min)} to ${point(hull.max)}, size ${sizeText(hull)}.`);
@@ -540,7 +544,7 @@ const checkTool: ToolDef = {
     const counts = s.listed.problems.filter((_, i) => !left.has(i) && i < all.length);
     lines.unshift(`Check${shape_notes ? ' with shape notes' : ''}: ${severityLine(counts)}; ${blocking} block Finalize.`, ...said);
     if (!(details ?? (severity !== undefined || asked !== undefined || offset > 0))) {
-      return { text: [...lines, ...causeLines(causes, s.listed.problems, result.complete)].join('\n') };
+      return { text: [...lines, ...causeLines(causes, s.listed.problems, result.complete), ...shipJoinLines(open)].join('\n') };
     }
     const inside = offset > 0 ? [] : interiorLines(s, within.filter((p, i) => !left.has(all.length + i) && (severity === undefined || p.severity === severity)), (p) => all.length + within.indexOf(p) + 1);
     const limit = asked ?? LISTED - inside.length;
@@ -561,7 +565,7 @@ const checkTool: ToolDef = {
     }
     if (sorted.length > offset + page.length) lines.push(`${sorted.length - offset - page.length} more problems; call again with offset ${offset + page.length}${severity ? '' : ', or with severity to list one kind'}.`);
     if (!sorted.length) lines.push(severity ? `No ${severity} problems.` : 'No problems.');
-    lines.push(...inside);
+    lines.push(...inside, ...(offset > 0 || severity !== undefined ? [] : shipJoinLines(open)));
     return { text: lines.join('\n') };
   },
 };

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 //! The renderer.
 
+pub mod beside;
 pub mod cameras;
 pub mod commodity_icons;
 pub mod effect_clock;
 pub mod face_colours;
+pub mod form_look;
 pub mod game_draw;
 pub mod game_models;
 pub mod game_screens;
@@ -15,16 +17,19 @@ pub mod labels;
 pub mod library;
 pub mod library_files;
 pub mod lighting;
+pub mod marks;
 pub mod options;
 pub mod own_image;
 pub mod own_textures;
 pub mod pane;
+pub mod part_colors;
 pub mod picture_files;
 pub mod pixel_owners;
 pub mod preview_bridge;
 pub mod raster;
 pub mod sampler;
 pub mod scene;
+pub mod section;
 pub mod sight;
 pub mod single_user;
 pub mod textures;

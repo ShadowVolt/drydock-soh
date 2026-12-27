@@ -33,6 +33,8 @@ export type ChangeEvent = {
     notes?: string[];
     /** As a parts change's warnings. */
     warnings?: NoteWarning[];
+    /** As a parts change's told. */
+    told?: string[];
     /** Set when the companion changed in the same step: which of its parts changed. See ChangeEvent 'companion'. */
     companion?: CompanionKey[];
     /** As a parts change's overlays. */
@@ -50,6 +52,8 @@ export type ChangeEvent = {
     notes?: string[];
     /** The notes that warn, each with its short form (NoteWarning); left out when none does. */
     warnings?: NoteWarning[];
+    /** What Claude is told of the edit beside the notes (how deep a cut went, say). The app shows none of it. */
+    told?: string[];
     /** Set when the companion changed in the same step (a command with a `companion` step): which of its parts changed. */
     companion?: CompanionKey[];
     /**

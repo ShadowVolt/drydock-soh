@@ -53,6 +53,8 @@ pub struct ChangeEvent {
     pub props: bool,
     pub notes: Vec<String>,
     pub warnings: Vec<NoteWarning>,
+    /// What Claude is told of the edit beside the notes: how deep a cut went, a loft's point that jumps. The app shows none of it.
+    pub told: Vec<String>,
     pub overlays: Option<OverlayFollow>,
     /// Parts it made for the other side of the ship, as what they are the counterpart of stands on a form that is on both (build/hull/both_sides.rs). They are
     /// among the added ones too, or, of a step that was adjusted, the changed ones: whoever picks what a step made leaves them out.
@@ -63,7 +65,7 @@ pub struct ChangeEvent {
 
 impl ChangeEvent {
     fn of(kind: ChangeKind, ids: Option<PartIds>) -> ChangeEvent {
-        ChangeEvent { kind, ids, props: false, notes: vec![], warnings: vec![], overlays: None, across: vec![], companion: vec![] }
+        ChangeEvent { kind, ids, props: false, notes: vec![], warnings: vec![], told: vec![], overlays: None, across: vec![], companion: vec![] }
     }
 
     pub fn parts(added: Vec<PartId>, removed: Vec<PartId>, changed: Vec<PartId>) -> ChangeEvent {
@@ -117,6 +119,7 @@ pub fn merge_changes(a: &ChangeEvent, b: &ChangeEvent) -> ChangeEvent {
     let mut out = ChangeEvent { props: kind == Parts && (a.props || b.props), ..ChangeEvent::of(kind, ids) };
     out.notes = once(a.notes.iter().chain(&b.notes).cloned(), |n| n.clone());
     out.warnings = once(a.warnings.iter().chain(&b.warnings).cloned(), |w| w.note.clone());
+    out.told = once(a.told.iter().chain(&b.told).cloned(), |t| t.clone());
     let gone = |id: &PartId| b.ids.as_ref().is_some_and(|i| i.removed.contains(id));
     out.across = once(a.across.iter().filter(|id| !gone(id)).chain(&b.across).copied(), |id| *id);
     out
@@ -176,6 +179,7 @@ pub fn amended_change(was: &ChangeEvent, made: &ChangeEvent, shown: &State, now:
     if made.kind != ChangeKind::Companion {
         out.notes = made.notes.clone();
         out.warnings = made.warnings.clone();
+        out.told = made.told.clone();
         out.across = made.across.clone();
     }
     out.companion = companion;
@@ -194,6 +198,7 @@ pub fn respanned(was: &ChangeEvent, other: &ChangeEvent, before: &State, after: 
     out.notes = was.notes.clone();
     if was.kind != ChangeKind::Companion {
         out.warnings = was.warnings.clone();
+        out.told = was.told.clone();
         out.overlays = was.overlays.clone();
         out.across = was.across.clone();
     }

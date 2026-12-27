@@ -173,7 +173,10 @@ export const runScriptTool: ToolDef = {
   inputSchema: {
     type: 'object',
     properties: {
-      code: { type: 'string', description: "the script: an async function's body" },
+      code: { type: 'string', description: "the script: an async function's body; or file" },
+      file: { type: 'string', description: 'in place of code: a script in the project folder' },
+      values: { type: 'object', description: 'plain values the script reads as values.name, to run it again with one changed' },
+      helpers: { type: 'array', items: { type: 'string' }, description: 'script files run before it, whose functions it can call' },
       description: { type: 'string', description: "what the script does, in a few words; it names the undo step" },
       inputs: {
         type: 'object',
@@ -181,14 +184,15 @@ export const runScriptTool: ToolDef = {
         description: `files for the script by name, e.g. { "ref": "refs/side.png" }; the host reads each and the script gets its bytes as inputs.ref. At most ${count(SCRIPT_LIMITS.runBytes)} bytes in all`,
       },
     },
-    required: ['code', 'description'],
+    required: ['description'],
     additionalProperties: false,
   },
   async handler(s, input) {
     if (input === null || typeof input !== 'object' || Array.isArray(input)) throw new ToolRefused('run_script: the input must be an object');
-    const { code, description, inputs, ...rest } = input as { code?: unknown; description?: unknown; inputs?: unknown };
+    const { code, description, inputs, file, values, helpers, ...rest } = input as { code?: unknown; description?: unknown; inputs?: unknown; file?: unknown; values?: unknown; helpers?: unknown };
     const extra = Object.keys(rest);
-    if (extra.length) throw new ToolRefused(`run_script: there is no field "${extra[0]}"; the fields are code, description, inputs`);
+    if (extra.length) throw new ToolRefused(`run_script: there is no field "${extra[0]}"; the fields are code, file, values, helpers, description, inputs`);
+    if ([file, values, helpers].some((x) => x !== undefined && x !== null)) throw new ToolRefused('run_script: not built yet: scripts kept in files');
     if (inputs !== undefined && inputs !== null && (typeof inputs !== 'object' || Array.isArray(inputs) || inputs instanceof Uint8Array)) {
       throw new ToolRefused('run_script: inputs must be an object of names and paths, e.g. { "ref": "refs/side.png" }');
     }

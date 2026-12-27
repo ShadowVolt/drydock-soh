@@ -4,7 +4,7 @@
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::{HULL, MESH};
-use crate::format::parts::PartBody;
+use crate::format::parts::{PartBody, PartId};
 use crate::geometry::png::{decode_png, pixel_rgba};
 use crate::geometry::png_encode::encode_png;
 use crate::geometry::rasterise::face_triangles;
@@ -12,7 +12,7 @@ use crate::js::jsnum::{js_max, js_min, js_round, js_sign, to_js_string};
 use crate::model::index::is_omitted;
 use crate::planned::Makers;
 use crate::render::cameras::{view_basis, ViewBasisResult, ViewName};
-use crate::vec3::Vec3;
+use crate::vec3::{Vec2, Vec3};
 use std::sync::Arc;
 
 /// Adds the edits this file brings: none.
@@ -55,12 +55,16 @@ named! {
 pub struct DesignMaskO {
     pub ft_per_px: Option<f64>,
     pub parts: Option<DesignMaskOParts>,
+    /// These parts alone, whatever their type, in place of `parts`.
+    pub only: Option<Vec<PartId>>,
 }
 
 #[derive(Clone, Default)]
 pub struct MaskFromImageO {
     pub threshold: Option<f64>,
     pub flip_x: Option<bool>,
+    /// A pixel on the background, whose color is the background's; the picture's corners when left out.
+    pub background: Option<Vec2>,
 }
 
 named! {

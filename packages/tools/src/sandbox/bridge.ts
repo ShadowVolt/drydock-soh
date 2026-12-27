@@ -48,7 +48,7 @@ const COMPANION_AT: Readonly<Record<string, number>> = Object.freeze({
   stationSets: 1, stationSetOf: 2, turretSetSides: 2, placedRooms: 4,
   uvIslands: 1, markSpot: 1, flatAreas: 1, previewPanelLines: 1, renderTexture: 1,
   trimOf: 1, stripsOfFaces: 1, placementOf: 1, proposeTrim: 1, stripRun: 1, tooTall: 1, bestStrips: 1,
-  cutsOf: 1,
+  cutsOf: 1, partsNamed: 2,
 });
 
 /** The api function names a script can call, sorted. */

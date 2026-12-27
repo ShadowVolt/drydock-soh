@@ -14,6 +14,7 @@ import {
   type ReferencePlane, type ReferenceView, type Sketch, type Vec3,
 } from '@drydock-soh/core/api';
 import { companionTool } from './companion-tool';
+import { besideShip, markedOn } from './reference-views';
 import { FileRefused } from '../files';
 import type { Session } from '../session';
 import { objectSchema, readInput, ToolRefused, type ToolDef, type ToolResult } from '../tool';
@@ -88,8 +89,10 @@ const listReferences: ToolDef = {
 // ------------------------------------------------------------------ read_reference
 
 const READ_FIELDS = {
-  id: { type: 'string', required: true, description: "the plane's id, as list_references gives it ('ref-1')" },
+  id: { type: 'string', description: "the plane's id, as list_references gives it ('ref-1'); with mark it may be left out, for every shown one" },
   size: { type: 'integer', description: 'the most pixels along the longer side of the picture returned, 64 to 1024; 512 when left out' },
+  beside: { type: 'boolean', description: 'true for the ship beside it, from the same side at the same scale' },
+  mark: { type: 'array', items: { type: 'number' }, description: 'a place in the ship, [x, y, z]: lines through it are drawn on the picture' },
 } as const;
 
 const readReference: ToolDef = {
@@ -97,9 +100,18 @@ const readReference: ToolDef = {
   description: "One reference plane's picture, scaled down to fit size pixels (512 when left out), with its line from list_references. Only this tool returns the picture.",
   inputSchema: objectSchema(READ_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
-    const { id, size = 512 } = readInput('read_reference', READ_FIELDS, input);
+    const { id, size = 512, beside, mark } = readInput('read_reference', READ_FIELDS, input);
     if (size < 64 || size > 1024) throw new ToolRefused('read_reference: size is a number of pixels from 64 to 1024');
+    if (beside === true && mark !== undefined) throw new ToolRefused('read_reference: give beside or mark, not both');
+    if (mark !== undefined) {
+      if (mark.length !== 3 || mark.some((x) => typeof x !== 'number' || !Number.isFinite(x))) throw new ToolRefused('read_reference: mark must be three numbers, [x, y, z] in feet');
+      const on = id === undefined ? planesOf(s, 'read_reference').filter((x) => x.shown) : [planeById(s, 'read_reference', id)];
+      if (!on.length) throw new ToolRefused('read_reference: the design has no shown reference picture; add one with set_reference');
+      return markedOn(s, on, mark as unknown as Vec3, size);
+    }
+    if (id === undefined) throw new ToolRefused("read_reference: id is needed (the plane's id, as list_references gives it)");
     const p = planeById(s, 'read_reference', id);
+    if (beside === true) return besideShip(s, p, size);
     const bytes = await readPlanePicture(s, 'read_reference', p);
     let png: Uint8Array;
     try {

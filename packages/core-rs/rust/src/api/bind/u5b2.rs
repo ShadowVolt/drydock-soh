@@ -6,6 +6,8 @@ use super::common::state_of;
 use super::format::{floats, raw};
 use super::u4c2::*;
 use crate::fit::outline::{self, DesignMaskO, DesignMaskOParts, Mask, MaskFromImageO, MaskView, Outline, ScaleMaskAxis, SilhouetteScoreResult};
+use crate::companion::Axis;
+use crate::fit::mismatch::Mismatch;
 use crate::fit::reference::{self, FitParts, FitReferenceO, FitReferenceRef, FitSize, FitView, ReferenceViewFit, ViewFit, ViewFitOther};
 use crate::format::view::{bytes, num, nums, object, or_null, or_undef, text};
 use crate::model::args::FromValue;
@@ -191,13 +193,15 @@ fn view_fit_of(v: &Value) -> Res<ViewFit> {
 pub fn fit_reference(a: &mut [Value]) -> Res<Value> {
     let one_ref = |v: &Value| {
         let m = map(v)?;
-        Ok(FitReferenceRef { view: one(field(m, "view"), FitView::from_name)?, png: raw(field(m, "png"))?.to_vec(), ft_per_px: opt(field(m, "ftPerPx"), float)? })
+        Ok(FitReferenceRef { view: one(field(m, "view"), FitView::from_name)?, png: raw(field(m, "png"))?.to_vec(), ft_per_px: opt(field(m, "ftPerPx"), float)?, origin: opt(field(m, "origin"), floats::<3>)? })
     };
     let m = map(at(a, 2))?;
     let x = |k: &str| opt(field(m, k), float);
-    let o = FitReferenceO { length_ft: x("lengthFt")?, beam_ft: x("beamFt")?, height_ft: x("heightFt")?, parts: opt(field(m, "parts"), |v| one(v, FitParts::from_name))? };
+    let o = FitReferenceO { length_ft: x("lengthFt")?, beam_ft: x("beamFt")?, height_ft: x("heightFt")?, parts: opt(field(m, "parts"), |v| one(v, FitParts::from_name))?, only: opt(field(m, "only"), |v| each(v, |x| int(x).map(PartId)))?, by_place: flag(field(m, "byPlace")), background: opt(field(m, "background"), floats::<2>)? };
     let r = reference::fit_reference(&design(a, 0)?, &each(at(a, 1), one_ref)?, &o)?;
     let check = |c: &reference::ReferenceViewFitSizeCheck| object([("what", text(c.what.name())), ("scaledFt", num(c.scaled_ft)), ("givenFt", num(c.given_ft)), ("offPercent", num(c.off_percent))]);
+    let axis = |a: Axis| text(match a { Axis::X => "x", Axis::Y => "y", Axis::Z => "z" });
+    let off = |m: &Mismatch| object([("along", axis(m.along)), ("from", num(m.from)), ("to", num(m.to)), ("off", axis(m.off)), ("byFt", num(m.by_ft)), ("upper", Value::Bool(m.upper))]);
     let view = |f: &ReferenceViewFit| {
         object([
             ("view", text(f.view.name())),
@@ -212,6 +216,7 @@ pub fn fit_reference(a: &mut [Value]) -> Res<Value> {
             ("designPieces", num(f.design_pieces)),
             ("sizeCheck", or_null(f.size_check.as_ref(), check)),
             ("warnings", texts(&f.warnings)),
+            ("off", all(&f.off, off)),
             ("overlay", bytes(&f.overlay)),
             ("description", text(&*f.description)),
         ])

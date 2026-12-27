@@ -4,6 +4,7 @@
 pub mod coplanar;
 pub mod fill;
 pub mod ground;
+pub mod joins;
 pub mod leaf_frame;
 pub mod movement;
 pub mod normals;
@@ -17,6 +18,7 @@ pub mod ray_index;
 pub mod rays;
 pub mod recent;
 pub mod relight;
+pub mod section;
 pub mod sightable;
 pub mod silhouette;
 pub mod state;

@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: MIT
 // The tool that shows the open design: one named view, or several tiled in a contact sheet, as a PNG with the core's
-// text description of it for a reader that can't see the picture; or the user's own view, from their design tab's camera.
+// text description of it for a reader that can't see the picture; or the user's own view, from their design tab's camera. Here is the way in: the fields, what goes with what, and the plain render.
+// A section, a join, parts in colors, kept cameras and before and after have files of their own in see/.
 import { committedDesign, contactSheetWithDescription, MAX_IMAGE_PIXELS, pngSize, renderWithDescription, sketchMissWhy, sketchShown, sketchStrokesWorld, VIEW_NAMES, type CustomView, type RenderOptions, type Vec3, type ViewName } from '@drydock-soh/core/api';
-import type { Session } from '../session';
+import type { Session, WindowView } from '../session';
 import { HIDDEN, questions } from '../questions';
 import { readPlanePicture } from './references';
 import { FileRefused } from '../files';
 import { readSketch } from '../sketch-files';
 import { resolve } from 'node:path';
 import { objectSchema, readInput, ToolRefused, type ToolDef, type ToolResult } from '../tool';
+import { beforeAfter } from './see/before-after';
+import { cameraNamed } from './see/cameras';
+import { JOIN_SCHEMA, joinArgs, joinView } from './see/join-view';
+import { partLooks } from './see/part-looks';
+import { SECTION_SCHEMA, sectionArgs, sectionView } from './see/section-view';
 
 const NL = '\n';
-const LOOKS = ['preview', 'edit', 'flight'] as const;
+const LOOKS = ['preview', 'edit', 'flight', 'form'] as const;
 const EFFECT_STATES = ['live', 'off', 'low', 'high'] as const;
 const ALERTS = ['green', 'yellow', 'red'] as const;
 const SHIP_STATES = ['rest', 'flight', 'warp', 'wormhole+', 'wormhole-', 'wormhole0', 'damaged', 'shields'] as const;
@@ -37,12 +43,19 @@ const FIELDS = {
   view: { type: 'string', description: `one view: ${VIEW_NAMES.join(', ')}; three-quarter when left out; 'window' for the camera of the user's design tab, with their selection highlighted (in the app)` },
   views: { type: 'array', items: { type: 'string' }, description: 'several views, drawn together in one contact sheet at one scale; not with view' },
   camera: { type: 'object', schema: CAMERA_SCHEMA, description: 'a camera of your own in place of a named view: { eye, target, up?, fovDeg?, orthoHeight? } in feet; not with view or views' },
-  look: { type: 'string', schema: { type: 'string', enum: LOOKS }, description: "how it is lit: 'preview' (the designer's Preview, the default), 'edit', or 'flight' (as the game draws it under way)" },
+  look: { type: 'string', schema: { type: 'string', enum: LOOKS }, description: "how it is lit: 'preview' (the designer's Preview, the default), 'edit', 'flight' (as the game draws it under way), or 'form' (one gray, light that goes with the camera, dark lines at bends: for judging a shape, undersides too)" },
   size: { type: 'integer', description: "the picture's width and height in pixels (768 when left out; 512 for each tile of a sheet)" },
   cutaway: { type: 'boolean', description: 'cut the design in half along the view, to see inside; not with cut_height' },
   cut_height: { type: 'number', description: 'a height in feet: everything above it is cut away, as the app\'s height cut shows it; not with cutaway' },
   overlays: { type: 'array', items: { type: 'string', enum: ['voids', 'paths', 'problems'] }, description: "what to draw over it: 'voids', 'paths', 'problems' (marks the check's problems with numbers the description lists)" },
   highlight: { type: 'array', items: { type: 'integer' }, description: 'part ids to draw in orange, seen through whatever hides them' },
+  color_parts: { type: 'array', items: { type: 'integer' }, description: 'part ids to draw each in a color of its own; the text names the colors' },
+  only: { type: 'array', items: { type: 'integer' }, description: 'part ids to draw alone, the others as faint outlines' },
+  ruler: { type: 'boolean', description: 'true for marks in feet along the edges, the ship\'s own numbers in a view along an axis; not with views' },
+  camera_name: { type: 'string', description: 'with view or camera, keeps that camera under this name until the session ends; alone, draws from the one kept' },
+  before_after: { type: 'boolean', description: 'true to draw the ship before the last change beside the ship now, from one camera; not with views' },
+  join: { type: 'object', schema: JOIN_SCHEMA, description: 'where two parts meet, close from both sides, in two colors: { parts: [12, 14], at? }, at a point near the spot; goes with look, size and save alone' },
+  section: { type: 'object', schema: SECTION_SCHEMA, description: "the ship sliced, in place of a view: { x }, { y } or { z } in feet, or { point, normal }; parts: these ids only; numbers: the outlines as points too; reference: a reference picture's id, its outline drawn in. Goes with size and save alone" },
   references: { type: 'boolean', description: 'true to draw the shown reference pictures in the scene (list_references lists them); false when left out' },
   sketches: { type: 'boolean', description: 'true to draw the shown sketches as lines over the design (list_sketches lists them); false when left out' },
   as_user: { type: 'boolean', description: "true to draw what the user sees: the parts hidden with the game's designer flag (set_part_flags) are left out, and while the user's tab is in local view, the parts outside it; with view: 'window', drawn in the tab's display mode (As in Game too, with its ship state) and cut as the tab's view is cut (its floor view, height cut and clipping box) too. false when left out: every part is drawn" },
@@ -73,6 +86,12 @@ async function checkSave(s: Session, path: string): Promise<void> {
   } catch {
     throw new ToolRefused(`render_view: there is a file ${path} already, and it isn't a PNG; give save another name`);
   }
+}
+
+/** Refuses the fields of `f` that don't go with `field`, which draws a picture of its own kind. */
+function goesWith(field: string, f: Readonly<Record<string, unknown>>, others: readonly string[]): void {
+  const odd = Object.keys(f).find((k) => f[k] !== undefined && k !== field && !others.includes(k));
+  if (odd !== undefined) throw new ToolRefused(`render_view: ${field} goes with ${others.join(', ')} alone, not with ${odd}`);
 }
 
 function viewName(v: unknown): ViewName {
@@ -117,20 +136,39 @@ function cameraOf(c: Record<string, unknown>): CustomView {
 export const TAB_CUT_REFUSAL =
   "render_view: the user's tab is cut already (its floor view, height cut or clipping box), so a cut_height of your own could show something else; leave out as_user to cut the tab's camera view your way, or leave out cut_height to see the tab as it is cut";
 
+/** The window's camera, its vertical field of view kept; the picture stays square. */
+const windowCamera = ({ camera: c }: WindowView): CustomView => ({ eye: c.eye, target: c.target, up: c.up, fovDeg: c.fovDeg, ...(c.orthoHeight === null ? {} : { orthoHeight: c.orthoHeight }) });
+
 const renderView: ToolDef = {
   name: 'render_view',
   description:
     'Draws the open design, textured and lit as the game\'s Preview unless look says otherwise. ' +
-    'Returns the picture and a description in words: the view, the parts that show by type, the reference pictures drawn and the parts they cover, the overlays, and the problem markers with their ids. cutaway looks inside; cut_height cuts at a height: 5 ft over a floor, from above, shows its rooms as a plan. models, alert, ship_state and damage show the ship as in play (not with look \'edit\'). ' +
+    'Returns the picture and a description in words: the view, the parts that show by type, the reference pictures drawn and the parts they cover, the overlays, and the problem markers with their ids. cutaway looks inside; cut_height cuts at a height: 5 ft over a floor, from above, shows its rooms as a plan. models, alert, ship_state and damage show the ship as in play (not with look \'edit\' or \'form\'). ' +
+    'section gives gaps and depths in feet. ' +
     "Give camera to look from a point of your own, or view: 'window' to see what the user sees in their design tab. Every part is drawn, hidden ones too, unless as_user is true, which also follows the user's local view and, with view: 'window', their tab's display mode and cuts.",
+  more:
+    "section says in words which parts it cuts, the gaps between them, how deep one lies in another and how far one stands above another, and draws each part in a color of its own, overlaps hatched. { x } is seen from starboard with y right and z up, { y } from astern with x right, { z } from above with y up: the numbers are the ship's own. " +
+    'join finds the place by itself when at is left out; the text says what is wrong there, if anything. Look at every join before you call a form done: an outline that fits says nothing of what happens inside it.\n' +
+    "look: 'form' takes no part in how the ship looks in the game. color_parts and only work in every look. camera_name is kept for this session, not in the ship's file. before_after is of the last step, undone or done.",
   inputSchema: objectSchema(FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const f = readInput('render_view', FIELDS, input);
     s.requireDoc('render_view');
+    if (f.section !== undefined) {
+      goesWith('section', f, ['size', 'save']);
+      return sectionView(s, sectionArgs(f.section), f.size ?? 1024);
+    }
+    if (f.before_after === true && f.views !== undefined) throw new ToolRefused('render_view: before_after draws one view; leave out views');
+    if (f.ruler === true && f.views !== undefined) throw new ToolRefused('render_view: ruler is for one view; leave out views');
+    if (f.camera_name !== undefined && f.views !== undefined) throw new ToolRefused('render_view: camera_name keeps one camera; give view or camera, not views');
     if (f.view !== undefined && f.views !== undefined) throw new ToolRefused('render_view: give either view or views, not both');
     if (f.camera !== undefined && (f.view !== undefined || f.views !== undefined)) throw new ToolRefused(`render_view: give either camera or ${f.view !== undefined ? 'view' : 'views'}, not both`);
     if (f.look !== undefined && !(LOOKS as readonly string[]).includes(f.look)) throw new ToolRefused(`render_view: look is one of ${LOOKS.join(', ')}, not "${f.look}"`);
     if (f.display !== undefined && !Object.hasOwn(DISPLAYS, f.display)) throw new ToolRefused(`render_view: display is one of ${Object.keys(DISPLAYS).join(', ')}, not "${f.display}"`);
+    if (f.join !== undefined) {
+      goesWith('join', f, ['look', 'size', 'save']);
+      return joinView(s, joinArgs(f.join), { ...(f.look === undefined ? {} : { look: f.look as LookChoice }), ...(f.size === undefined ? {} : { size: f.size }) });
+    }
     if (f.cut_height !== undefined && f.cutaway === true) throw new ToolRefused('render_view: give cut_height or cutaway, not both');
     const window = f.view === 'window' ? s.view : undefined;
     if (window === null) throw new ToolRefused('render_view: there is no window to take the camera from; name a view');
@@ -187,8 +225,11 @@ const renderView: ToolDef = {
     if (display !== 'solid') opts.display = display;
     if (f.views?.length === 0) throw new ToolRefused('render_view: views is empty; name at least one view');
     const views = f.views?.map(viewName);
-    const camera = f.camera === undefined ? undefined : cameraOf(f.camera);
-    const view = f.view === undefined || window ? undefined : viewName(f.view);
+    const given = window ? windowCamera(window) : f.camera !== undefined ? cameraOf(f.camera) : f.view === undefined ? undefined : viewName(f.view);
+    const from = f.camera_name === undefined ? given : cameraNamed(s, f.camera_name, given);
+    const camera = typeof from === 'string' || window ? undefined : from;
+    const view = typeof from === 'string' ? from : undefined;
+    if (f.ruler !== undefined) opts.ruler = f.ruler;
     // The problems overlay marks the session's check, so the render never runs a check of its own. The check is of the
     // design as it is when asked for, so the design drawn is read then too, before the await: a hand edit that lands
     // while the check runs is not drawn with markers from the design before it.
@@ -202,6 +243,7 @@ const renderView: ToolDef = {
     const hiddenIds = [...new Set(all.filter((p) => p.hidden).map((p) => p.id))];
     const outside = local ? [...new Set(all.filter((p) => !local.has(p.id) && !p.hidden).map((p) => p.id))] : [];
     if (hiddenIds.length || outside.length) opts.leaveOut = [...hiddenIds, ...outside];
+    Object.assign(opts, partLooks(d, f, opts.leaveOut ?? []));
     // The shown reference pictures, read before the check is asked for: a picture that can't be read, or that would
     // take the pictures past one call's image budget once decoded, is left out and named.
     const left: string[] = [];
@@ -256,11 +298,12 @@ const renderView: ToolDef = {
         images: [{ png: sheet.png, description: sheet.description }],
       };
     }
+    if (f.before_after === true) {
+      const r = await beforeAfter(s, opts, from ?? 'three-quarter');
+      return { ...r, text: `${r.text}${tail}` };
+    }
     if (window) {
-      // The window's camera, its vertical field of view kept; the picture stays square.
-      const c = window.camera;
-      const view: CustomView = { eye: c.eye, target: c.target, up: c.up, fovDeg: c.fovDeg, ...(c.orthoHeight === null ? {} : { orthoHeight: c.orthoHeight }) };
-      const one = renderWithDescription(d, { ...opts, view });
+      const one = renderWithDescription(d, { ...opts, view: windowCamera(window) });
       return { text: `Rendered the user's view.${NL}${one.description}${tail}`, images: [{ png: one.png, description: one.description }] };
     }
     if (camera !== undefined) {

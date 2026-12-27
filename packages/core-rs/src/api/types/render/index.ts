@@ -69,7 +69,8 @@ export interface RenderOptions {
      * view: no room light, every effect shown, the part's own placeholder texts, back faces tinted. 'flight': as 'preview'
      * with the lights off and one sun (which suns there are depends on the place). In the Preview the ship's own exterior
      * light is on too: everything but its rooms and lifts (and, from aboard, its windows and doors) is lit by it, from the
-     * design's Light Bulb or else from its origin.
+     * design's Light Bulb or else from its origin. 'form' isn't the game's: the parts the Preview shows in one gray, lit by a
+     * light that goes with the camera, with dark lines where they bend.
      */
     look?: Look;
     /**
@@ -174,6 +175,12 @@ export interface RenderOptions {
      * the screens say. Left out, 0.5 in the state 'damaged' and 0 in any other. Without shipState, the state is 'damaged'.
      */
     damage?: number;
+    /** Part ids each drawn in a colour of its own, in this order (blue, yellow, green, ...), with the light on them kept. The description names the colours. */
+    colorParts?: readonly number[];
+    /** Part ids drawn alone, and framed; the others, but for those `leaveOut` takes, are faint outlines. */
+    only?: readonly number[];
+    /** Marks in feet along the edges of a picture without perspective, in the ship's own numbers along an axis (default false; not on a contact sheet). */
+    ruler?: boolean;
 }
 
 /** A clip plane for a render (RenderOptions.clip): the points p with normal·p ≤ offset are kept. */

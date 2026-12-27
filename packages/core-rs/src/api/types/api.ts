@@ -1606,7 +1606,7 @@ export declare const EDITS: {
 };
 
 /** The shapes an edit's faces can be given as (SHAPE_SIGNATURES says what each takes). */
-export type ShapeName = 'box' | 'wedge' | 'cylinder' | 'cone' | 'sphere' | 'capsule' | 'torus' | 'extrude' | 'loft' | 'revolve' | 'mesh' | 'sectionLoft';
+export type ShapeName = 'box' | 'wedge' | 'cylinder' | 'cone' | 'sphere' | 'capsule' | 'torus' | 'extrude' | 'loft' | 'revolve' | 'mesh' | 'sectionLoft' | 'twisted';
 
 /**
  * The undoable Command an edit stands for, for the host's DesignDocument (doc.apply(commandOf(edit))). The edit is
@@ -2630,6 +2630,8 @@ export interface ReferenceImage {
     readonly view: ReferenceView;
     readonly png: Uint8Array;
     readonly ftPerPx?: number;
+    /** The picture's center in the ship, for `byPlace`. */
+    readonly origin?: Vec3;
 }
 
 /**
@@ -2643,13 +2645,17 @@ export declare function withCursor(c: Companion, at: Vec3): Companion;
 /**
  * The ship's size as chosen, which the drawings without a scale of their own are scaled to: `lengthFt` (side and top
  * drawings) and `beamFt` (front and back drawings need it); `heightFt` is only checked against the side and front drawings. Each 0.1 to 10,000 ft.
- * `parts` 'hull+mesh' counts Mesh parts in the design's outline as well as Hull parts.
+ * `parts` 'hull+mesh' counts Mesh parts in the design's outline as well as Hull parts; `only` takes these parts alone in its place. `byPlace` lays the ship on each
+ * picture by its coordinates (every reference then needs `ftPerPx` and `origin`), not center on center. `background`: a pixel on the background of the one reference.
  */
 export interface ReferenceFitOptions {
     readonly lengthFt?: number;
     readonly beamFt?: number;
     readonly heightFt?: number;
     readonly parts?: 'hull' | 'hull+mesh';
+    readonly only?: readonly number[];
+    readonly byPlace?: boolean;
+    readonly background?: readonly [number, number];
 }
 
 /** How a design fits its reference drawings (see fitToReference). */

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // What the tools ask of a design in place of reading its parts and faces, and how they run edits. The answers are ops of
 // core-rs (over-rust.ts).
-import type { DesignDocument, ChangeEvent, Companion, CompanionEdit, Design, Edit, LayerBytes, LayerTrouble, MeshElements, MirrorPlane, SettingSpec, SettingValue, Vec3 } from '@drydock-soh/core/api';
+import type { DesignDocument, ChangeEvent, Companion, CompanionEdit, CustomView, Design, Edit, LayerBytes, LayerTrouble, MeshElements, MirrorPlane, SettingSpec, SettingValue, Vec3 } from '@drydock-soh/core/api';
+import type { Apart, JoinPlace, JoinsTold, LaidPicture, PartVolumes, PlaneAsk, ShipSection } from '@drydock-soh/core-rs';
 import { overRust } from './over-rust';
 
 /** A design and its companion. */
@@ -128,6 +129,29 @@ export interface ToolQuestions {
   weight(d: Design): number;
   /** Its triangles as a script's limit counts them. */
   triangles(d: Design): number;
+
+  // Parts against each other and against reference pictures (core-rs's api/ops/shapes.rs). Feet, in the ship's coordinates. Each refuses in words a tool can pass on.
+
+  /** The faults where parts meet, seen from outside. With `before`, those the change from it to `now` made. */
+  joins(now: Pair, before: Pair | null): JoinsTold;
+  /** Where to look at a join from, near `near` when given; refused when the two parts don't meet. */
+  joinPlace(on: Pair, a: number, b: number, near: Vec3 | null): JoinPlace;
+  /** `parts` null: every Hull and Mesh part. */
+  section(on: Pair, plane: PlaneAsk, parts: readonly number[] | null): ShipSection;
+  /** The same as a picture, `size` pixels a side; `reference`'s outline drawn in. `colors`: each part's by name, in the section's order. */
+  sectionPicture(on: Pair, plane: PlaneAsk, parts: readonly number[] | null, reference: LaidPicture | null, size: number): { readonly png: Uint8Array; readonly section: ShipSection; readonly colors: readonly string[] };
+  /** Part `a` against part `b`, once for each point; with none, once, where they are nearest. */
+  apart(on: Pair, a: number, b: number, points: readonly Vec3[]): readonly Apart[];
+  /** `parts` null: the closed hull parts, without overlays. */
+  volumes(on: Pair, parts: readonly number[] | null): PartVolumes;
+  /** A loft's profiles as a drawing, and a line for each section. `spec` as addSectionLoft takes it. */
+  profiles(spec: unknown, size: number): { readonly png: Uint8Array; readonly lines: readonly string[] };
+  /** 2 to 4 finished pictures from left to right in one PNG, each with its title. */
+  sideBySide(pictures: readonly { readonly png: Uint8Array; readonly title: string }[]): Uint8Array;
+  /** A reference with lines through a place of the ship. `px`: where it is, in the reference's own pixels. */
+  markPlace(picture: LaidPicture, at: Vec3, maxSide: number): { readonly png: Uint8Array; readonly px: readonly [number, number]; readonly onPicture: boolean };
+  /** The camera that sees the ship as a reference shows it, at its scale. */
+  referenceCamera(picture: LaidPicture): CustomView;
 
   /** The step of `edits` on `on`. A script's trial adds one edit at a time: `earlier` is then the step of all but the last, and the state its `inner` edits leave, so neither is worked out again. */
   step(on: Pair, edits: readonly Edit[], earlier?: { readonly step: Step | null; readonly ahead: Pair }): Step;

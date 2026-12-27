@@ -26,6 +26,11 @@ export interface LoftCommon {
      * points get more (resampleProfile, on their longest edges) up to the largest count, every original point kept.
      */
     match?: 'exact' | 'arc-length';
+    /** An end rounded by a radius in feet; the loft keeps its length. */
+    round?: {
+        start?: number;
+        end?: number;
+    };
 }
 
 /**

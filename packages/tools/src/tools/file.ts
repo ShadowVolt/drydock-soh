@@ -645,9 +645,10 @@ const undoTool: ToolDef = {
     const doc = s.requireDoc('undo');
     // Named before the undo: whose step it is changes once it is taken back.
     const named = stepNamed(s, 'undo', doc.undoLabel);
+    const before = s.pairNow(doc);
     const change = doc.undo();
     if (!change) return { text: 'Nothing to undo.' };
-    return s.recheck(`Undid ${named}`, change);
+    return s.recheck(`Undid ${named}`, change, before);
   },
 };
 
@@ -660,9 +661,10 @@ const redoTool: ToolDef = {
     readInput('redo', {}, input);
     const doc = s.requireDoc('redo');
     const named = stepNamed(s, 'redo', doc.redoLabel);
+    const before = s.pairNow(doc);
     const change = doc.redo();
     if (!change) return { text: 'Nothing to redo.' };
-    return s.recheck(`Redid ${named}`, change);
+    return s.recheck(`Redid ${named}`, change, before);
   },
 };
 

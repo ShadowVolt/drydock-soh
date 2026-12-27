@@ -236,6 +236,12 @@ impl<'a> Made<'a> {
         self
     }
 
+    /// What Claude is told of it beside the notes (`ChangeEvent::told`).
+    pub fn telling(mut self, told: impl IntoIterator<Item = String>) -> Made<'a> {
+        self.told.told.extend(told);
+        self
+    }
+
     /// The undo step's name, when the edit can only tell it once it has run.
     pub fn named(mut self, label: String) -> Made<'a> {
         self.label = Some(label);

@@ -827,7 +827,16 @@ pub fn export_mesh(a: Vec<Value>) -> Res<Value> {
     core("h:mesh.exportMesh", a)
 }
 
-const FIT_OPTIONS: [&str; 4] = ["lengthFt", "beamFt", "heightFt", "parts"];
+/// A list of `n` finite numbers.
+fn is_place(v: &Value, n: usize) -> bool {
+    matches!(v, Value::List(l) if l.len() == n && l.iter().all(|x| matches!(x, Value::Num(x) if x.is_finite())))
+}
+
+fn is_id(v: &Value) -> bool {
+    matches!(v, Value::Num(x) if x.trunc() == *x && (0.0..=65535.0).contains(x))
+}
+
+const FIT_OPTIONS: [&str; 7] = ["lengthFt", "beamFt", "heightFt", "parts", "only", "byPlace", "background"];
 pub fn fit_to_reference(mut a: Vec<Value>) -> Res<Value> {
     a.resize(3, Value::Undef);
     let refs = match &a[1] {
@@ -853,6 +862,16 @@ pub fn fit_to_reference(mut a: Vec<Value>) -> Res<Value> {
     if !matches!(field(o, "parts"), Value::Undef) && !matches!(field(o, "parts"), Value::Str(s) if s == "hull" || s == "hull+mesh") {
         return Err(must_be("fitToReference: opts.parts", "'hull' or 'hull+mesh'"));
     }
+    if !matches!(field(o, "only"), Value::Undef) && !matches!(field(o, "only"), Value::List(l) if !l.is_empty() && l.iter().all(|x| is_id(x))) {
+        return Err(must_be("fitToReference: opts.only", "a list of one part id or more"));
+    }
+    if !matches!(field(o, "byPlace"), Value::Undef | Value::Bool(_)) {
+        return Err(must_be("fitToReference: opts.byPlace", "true or false"));
+    }
+    if !matches!(field(o, "background"), Value::Undef) && !(is_place(field(o, "background"), 2) && refs.len() == 1) {
+        return Err(must_be("fitToReference: opts.background", "a pixel [x, y], with one reference alone"));
+    }
+    let by_place = matches!(field(o, "byPlace"), Value::Bool(true));
     let mut seen: Vec<&str> = vec![];
     let (mut images, mut pngs) = (Images::default(), vec![]);
     for (i, r) in refs.iter().enumerate() {
@@ -870,6 +889,9 @@ pub fn fit_to_reference(mut a: Vec<Value>) -> Res<Value> {
         let own = field(m, "ftPerPx");
         if *own != Value::Undef && !matches!(own, Value::Num(x) if x.is_finite() && *x > 0.0) {
             return Err(must_be(&place(".ftPerPx"), "feet a pixel, a number above 0"));
+        }
+        if by_place && (*own == Value::Undef || !is_place(field(m, "origin"), 3)) {
+            return Err(must_be(&place(""), "given with ftPerPx and origin, the picture's center in feet, as byPlace is true"));
         }
         if matches!(view, "front" | "back") && *own == Value::Undef && *field(o, "beamFt") == Value::Undef {
             return Err(must_be("fitToReference: opts.beamFt", &format!("given for the {view} view, which is scaled to the ship's width")));

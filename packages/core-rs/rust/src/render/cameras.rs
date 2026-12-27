@@ -205,6 +205,11 @@ fn unit(a: &Vec3) -> Option<Vec3> {
     (l > 1e-12 && l.is_finite()).then(|| a.map(|x| x / l))
 }
 
+/// The axes of a view along `fwd`, of length 1, with `up_hint` up on the picture (y when looking straight up or down).
+pub fn looking(fwd: &Vec3, up_hint: &Vec3) -> ViewBasisResult {
+    basis(*fwd, up_hint)
+}
+
 /// The right, up and forward axes looking along `fwd` with `upHint` up (z, or y when looking straight up or down).
 fn basis(fwd: Vec3, up_hint: &Vec3) -> ViewBasisResult {
     let right = unit(&cross(&fwd, up_hint)).or_else(|| unit(&cross(&fwd, &[0.0, 1.0, 0.0]))).unwrap_or([1.0, 0.0, 0.0]);

@@ -26,6 +26,7 @@ pub mod mirror;
 pub mod preview;
 pub mod read;
 pub mod save;
+pub mod shapes;
 pub mod ship;
 pub mod tools;
 pub mod trial;
@@ -58,6 +59,7 @@ pub fn register(ops: &mut Ops) {
     call::register(ops);
     read::register(ops);
     tools::register(ops);
+    shapes::register(ops);
 }
 
 /// What a question is asked of (`On` in ops.ts): the handle of a document (the state it shows), of a state, or of a design

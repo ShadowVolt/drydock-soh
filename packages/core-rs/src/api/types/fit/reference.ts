@@ -33,6 +33,18 @@ export interface ReferenceViewFit {
         offPercent: number;
     } | null;
     warnings: string[];
+    /**
+     * Where the ship's outer edges are off, the worst first: along the ship's axis `along` from `from` to `to`, by at most `byFt` along `off`; above 0, the ship
+     * reaches further that way than the reference. `upper`: the edge toward the greater end of `off`. The inside of an outline isn't compared.
+     */
+    off: {
+        along: 'x' | 'y' | 'z';
+        from: number;
+        to: number;
+        off: 'x' | 'y' | 'z';
+        byFt: number;
+        upper: boolean;
+    }[];
     /** The overlay as PNG bytes: grey where both are, red the reference only, blue the design only, white neither. */
     overlay: Uint8Array;
     /** The overlay and the score in words, for a reader who can't see the picture. */

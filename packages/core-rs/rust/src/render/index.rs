@@ -36,13 +36,16 @@ use crate::planned::Makers;
 use crate::render::cameras::{custom_camera, fit_scale, is_ortho_view, ortho_camera, to_camera, view_captions, view_extents, view_fov, Camera, CustomView, ViewName, FOV_DEG, VIEW_NAMES};
 use crate::render::effect_clock::{effect_clock_at, is_aerial_platform, EffectClock, EffectState};
 use crate::render::face_colours::start_clock;
+use crate::render::form_look::{draw_form, FormDrawOptions};
 use crate::render::game_draw::{draw_game, draw_references, reference_texture, DrawnReference, GameDrawOptions, HullDraw};
 use crate::render::game_screens::{Alert, Screens};
 use crate::render::hull_states::{lost_in, shield_of, streaks_of, HullState, ShipState};
 use crate::render::icon_parts::IconParts;
 use crate::render::labels::{format_number, layout_labels, LabelInput, LabelInputScaleBar};
 use crate::render::lighting::Look;
+use crate::render::marks::ruler::{draw_ruler, RulerInput};
 use crate::render::own_textures::{EmpireOptions, ShownEmpire};
+use crate::render::part_colors::{color_line, draw_faint, tint};
 use crate::render::pixel_owners::pixel_owners;
 use crate::render::raster::{clip_project, depth_slack, downsample, draw_blended, draw_disc, draw_line, draw_opaque, draw_text, fill_rect, outlines, scan_tri, to_screen, ClipPlane, Frame, OutlineOptions, ScreenTri};
 use crate::render::sampler::{Texture, PALETTE_TEXTURE_LIMIT_BYTES};
@@ -140,6 +143,12 @@ pub struct RenderOptions {
     pub ship_state: Option<ShipState>,
     /// The share of the hull that is lost, 0 to 1; without ship_state, of a ship 'damaged'.
     pub damage: Option<f64>,
+    /// Part ids each drawn in a color of its own, by their order here (part_colors.rs), the light on them kept; the description names the colors.
+    pub color_parts: Option<Vec<PartId>>,
+    /// Part ids drawn alone and framed; every other part that `leave_out` doesn't take is a faint outline.
+    pub only: Option<Vec<PartId>>,
+    /// Marks in feet along the picture's edges (marks/ruler.rs; default false). Not on a contact sheet.
+    pub ruler: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -250,7 +259,7 @@ const GLASS: Vec3 = [0.72, 0.84, 0.96];
 /// The rules between a contact sheet's tiles.
 const RULE: Vec3 = [150.0, 155.0, 165.0];
 const LIBRARY_NOTE: &str = "the bundled library textures couldn't be read (packages/core-rs/assets/textures), so library textures are drawn as their average colors";
-const SHIP_ONLY_NOTE: &str = "the game's models, alerts, damage and ship states show on a ship only, so not in the edit look nor in flat textures";
+const SHIP_ONLY_NOTE: &str = "the game's models, alerts, damage and ship states show on a ship only, so not in the edit and form looks nor in flat textures";
 /// The most covered parts a reference line names one by one.
 const COVERED_NAMED: usize = 12;
 
@@ -388,8 +397,10 @@ fn fit_points(scene: &Scene, ov: &Overlays) -> Vec<f64> {
 
 /// One call's design and options, and what it works out once.
 struct Job<'a> {
-    /// The design drawn: without the parts left out.
+    /// The design drawn: without the parts left out, and with `only`, without the others.
     d: Arc<Design>,
+    /// The others of `only`: faint outlines.
+    others: Vec<PartId>,
     /// The caller's. Problems are found in it, so a part left out doesn't make the check of what is left report it missing.
     whole: &'a Arc<Design>,
     o: &'a RenderOptions,
@@ -408,10 +419,14 @@ struct Shot {
 
 impl<'a> Job<'a> {
     fn new(d: &'a Arc<Design>, o: &'a RenderOptions) -> Result<Job<'a>, SohError> {
-        let mut job = Job { d: d.clone(), whole: d, o, found: OnceCell::new(), pictures: OnceCell::new() };
-        if let Some(out) = o.leave_out.as_ref().filter(|l| !l.is_empty()) {
+        let mut job = Job { d: d.clone(), others: vec![], whole: d, o, found: OnceCell::new(), pictures: OnceCell::new() };
+        let mut out: BTreeSet<PartId> = o.leave_out.iter().flatten().copied().collect();
+        if let Some(only) = &o.only {
+            job.others = d.parts.iter().map(|p| p.id).filter(|id| !only.contains(id) && !out.contains(id)).collect();
+            out.extend(&job.others);
+        }
+        if !out.is_empty() {
             job.check_options(o.view.as_ref())?;
-            let out: BTreeSet<PartId> = out.iter().copied().collect();
             let left: Vec<Arc<Part>> = d.parts.iter().filter(|p| !out.contains(&p.id)).cloned().collect();
             job.d = Design::made((*d.head).clone(), d.parts.after(left.into()));
         }
@@ -443,9 +458,9 @@ impl<'a> Job<'a> {
 
     /// The look a render draws in and the state its doors and gear are in. An explicit `state` (such as `GearIs::Stored`
     /// in `Look::Preview`) is always honored; when left out, Preview uses `preview_state()` and Edit/Flight use
-    /// `designer_state()`. The flat picture draws in the edit look.
+    /// `designer_state()`. The flat picture draws in the edit look, and Form the parts that Preview shows.
     fn drawn_state(&self) -> (Look, DesignState) {
-        let look = if self.is_flat() { Look::Edit } else { self.look() };
+        let look = if self.is_flat() { Look::Edit } else if self.look() == Look::Form { Look::Preview } else { self.look() };
         (look, self.o.state.unwrap_or_else(|| *if look == Look::Preview { preview_state() } else { designer_state() }))
     }
 
@@ -459,7 +474,7 @@ impl<'a> Job<'a> {
 
     /// Whether the picture is of a ship, which the game's models, live screens and hull states are drawn on.
     fn is_ship(&self) -> bool {
-        !self.is_flat() && self.look() != Look::Edit
+        !self.is_flat() && !matches!(self.look(), Look::Edit | Look::Form)
     }
 
     /// The hull's state, where one is asked for: damage alone is a damaged ship's.
@@ -563,6 +578,14 @@ impl<'a> Job<'a> {
         let (o, refuse) = (self.o, |why: &str| Err(SohError::new(why)));
         if !o.sketches.iter().flatten().flatten().all(|p| finite(&p[..])) {
             return refuse("sketches is a list of strokes, each a list of points [x, y, z] in feet");
+        }
+        for (what, l) in [("colorParts", &o.color_parts), ("only", &o.only)] {
+            if let Some(id) = l.iter().flatten().find(|id| self.whole.parts.held(**id).is_none()) {
+                return refuse(&format!("{what}: there is no part {id} in this design"));
+            }
+        }
+        if o.only.as_ref().is_some_and(Vec::is_empty) {
+            return refuse("only is a list of one part id or more");
         }
         if let Some(t) = o.effect_time.filter(|t| !(t.is_finite() && *t >= 0.0)) {
             let t = if t.is_finite() { to_js_string(t) } else { "null".to_owned() };
@@ -1079,6 +1102,11 @@ fn render_rgb<'a>(job: &'a Job<'_>, view: Option<&RenderOptionsView>, size: u32,
     if job.is_flat() {
         blend_top = describe.then(|| vec![-1; f.id.len()]);
         is_hl = draw_flat(&mut f, scene, &cam, &FlatOptions { cutaway: opened, highlight: &highlight, planes: &planes, dark, outlines: outlined }, blend_top.as_deref_mut());
+    } else if job.look() == Look::Form {
+        let r = draw_form(&mut f, scene, &cam, &FormDrawOptions { opened, planes: &planes, highlight: &highlight, highlight_color: HIGHLIGHT, outlines: outlined, ss: ssf })?;
+        is_hl = r.is_hl;
+        blend_top = Some(r.blend_top);
+        notes.extend(r.notes);
     } else {
         let effects = o.effects.unwrap_or(EffectState::Live);
         let (effect_clock, effect_ms) = clock_at(o.effect_time)?;
@@ -1117,6 +1145,9 @@ fn render_rgb<'a>(job: &'a Job<'_>, view: Option<&RenderOptionsView>, size: u32,
         blend_top = Some(r.blend_top);
         notes.extend(scene.notes.iter().cloned().chain(r.notes));
     }
+    if let Some(parts) = &o.color_parts {
+        tint(&mut f, scene, blend_top.as_deref(), parts);
+    }
     // The display modes. Face orientation: back faces red where nothing nearer hides them. Wireframe: the fill painted out
     // (the parts each pixel shows are kept for the description), and the depth with it, so every line below shows.
     if o.display == Some(RenderOptionsDisplay::FaceOrientation) {
@@ -1141,6 +1172,9 @@ fn render_rgb<'a>(job: &'a Job<'_>, view: Option<&RenderOptionsView>, size: u32,
     });
 
     // Overlays.
+    if !job.others.is_empty() {
+        draw_faint(&mut f, job.whole, &job.others, &cam, clip, ssf);
+    }
     if wireframe {
         // Each part's outlines as the picture shows it: a door, gear or lift in the state drawn, as solid draws it.
         let shown: BTreeSet<i32> = scene.part.iter().copied().collect();
@@ -1197,6 +1231,10 @@ fn render_rgb<'a>(job: &'a Job<'_>, view: Option<&RenderOptionsView>, size: u32,
     let mut rgb = downsample(&f, ss);
     if o.labels.unwrap_or(true) {
         draw_labels(&mut rgb, size, &label_input(job, size, view, &ov, markers, scene, &highlight, &cam, ssf));
+    }
+    if o.ruler == Some(true) && sheet.is_none() {
+        let target = if let RenderOptionsView::CustomView(v) = view { Some(v.target) } else { None };
+        notes.extend(draw_ruler(&mut rgb, &RulerInput { size, cam: &cam, ss: ssf, target }));
     }
     let seen = describe.then(|| seen_of(visible, in_picture, refs));
     Ok(Picture { rgb, notes, seen })
@@ -1392,6 +1430,7 @@ pub fn render_with_description(d: &Arc<Design>, o: &RenderOptions) -> Result<Ren
     let mut lines = vec![view_line(&job, size)];
     if let Some(seen) = &p.seen {
         lines.extend(part_lines(&job.d, &seen.parts));
+        lines.extend(o.color_parts.as_deref().filter(|l| !l.is_empty()).map(color_line));
         lines.extend(ref_lines(seen));
         lines.push(overlay_line(&job, seen));
         lines.extend(marker_lines(&job, &[(None, seen)]));

@@ -750,7 +750,7 @@ pub fn ship_outline(d: &Arc<Design>, view: OutlineView) -> Result<ShipOutline, S
         OutlineView::Side => MaskView::Right,
         OutlineView::Front => MaskView::Front,
     };
-    let mask = |ft_per_px: f64| design_mask_open(d, seen, &DesignMaskO { ft_per_px: Some(ft_per_px), parts: Some(DesignMaskOParts::HullMesh) });
+    let mask = |ft_per_px: f64| design_mask_open(d, seen, &DesignMaskO { ft_per_px: Some(ft_per_px), parts: Some(DesignMaskOParts::HullMesh), only: None });
     // A coarse look for the ship's size, then one as fine as an outline needs.
     let coarse = mask(1.0)?;
     let longest = coarse.outline.width.max(coarse.outline.height);

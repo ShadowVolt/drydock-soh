@@ -11,6 +11,7 @@ import {
 } from '@drydock-soh/core/api';
 import { op } from '@drydock-soh/core-rs';
 import { OpenedAnother, type Session } from '../session';
+import { volumeLines } from './part-distances';
 import { readPlanePicture } from './references';
 import { wholeSelections } from './faces';
 import { objectSchema, readInput, refuseFinalCopyName, ToolRefused, withoutExtensions, type JsonSchema, type ToolDef, type ToolResult } from '../tool';
@@ -199,6 +200,9 @@ const FIT_FIELDS = {
   beam_ft: { type: 'number', description: 'its width; front and back drawings are scaled to it, so they need it' },
   height_ft: { type: 'number', description: 'its height: only checked against the side and front drawings, not used to scale' },
   parts: { type: 'string', description: "'hull' (the default) or 'hull+mesh' to count Mesh parts in the outline too", schema: { enum: ['hull', 'hull+mesh'] } },
+  by_place: { type: 'boolean', description: 'with from_planes: true lays the ship on each picture by its coordinates, not center on center, so that one part can be compared before the rest is there' },
+  part_ids: { type: 'array', items: { type: 'integer' }, description: 'these parts alone, in place of parts' },
+  background: { type: 'array', items: { type: 'number' }, description: "a pixel [x, y] on the background, for one drawing whose corners don't show it" },
   save_overlays: { type: 'string', description: 'a folder to write <view>-overlay.png in, as well as returning them' },
 } as const;
 
@@ -220,7 +224,7 @@ const fitToReferenceTool: ToolDef = {
   description:
     "Scores how well the open design's outline matches reference drawings, one view at a time. The score is the overlap of the two outlines over their union, laid center on center at the size given: 1 is a perfect match. Returns an overlay for each view (gray both, red the reference only, blue the design only) and says in words where most of each mismatch lies. from_planes: true uses the shown reference planes, each at its own scale. Changes nothing.",
   more:
-    "A drawing's soft edge keeps the score a little under 1.",
+    "A drawing's soft edge keeps the score a little under 1. The mismatches are given in feet and in the ship's coordinates. Only the outer edge is compared, so a floor and an opening inside the outline score alike: look at those with render_view's section and look: 'form'.",
   inputSchema: objectSchema(FIT_FIELDS),
   async handler(s, input): Promise<ToolResult> {
     const f = readInput('fit_to_reference', FIT_FIELDS, input);
@@ -232,6 +236,7 @@ const fitToReferenceTool: ToolDef = {
     if (f.from_planes === true && f.references !== undefined) throw new ToolRefused('fit_to_reference: give references or from_planes, not both');
     if (f.from_planes !== true && f.references === undefined) throw new ToolRefused('fit_to_reference: give references, or from_planes: true to use the shown reference planes');
     if (f.from_planes !== true && f.length_ft === undefined) throw new ToolRefused("fit_to_reference: length_ft is needed (the ship's length as chosen, nose to tail)");
+    if (f.by_place === true && f.from_planes !== true) throw new ToolRefused('fit_to_reference: by_place goes with from_planes: true, as a file has no place in the ship');
     const planes = f.from_planes === true ? shownAxisPlanes(s) : [];
     const views: unknown[] = f.from_planes === true ? planes.map((p) => p.view) : f.references!.map((r) => (r as { view?: unknown } | null)?.view);
     if (folder !== undefined) {
@@ -247,7 +252,7 @@ const fitToReferenceTool: ToolDef = {
       } catch (e) {
         throw new ToolRefused(`fit_to_reference: ${p.file} can't be read: ${(e as Error).message}`);
       }
-      refs.push({ view: p.view as ReferenceView, png, ftPerPx: p.widthFt / w });
+      refs.push({ view: p.view as ReferenceView, png, ftPerPx: p.widthFt / w, origin: p.origin });
     }
     for (const [i, r] of (f.references ?? []).entries()) {
       const o = objectAt('fit_to_reference', `references[${i}]`, r);
@@ -262,6 +267,9 @@ const fitToReferenceTool: ToolDef = {
       ...(f.beam_ft === undefined ? {} : { beamFt: f.beam_ft }),
       ...(f.height_ft === undefined ? {} : { heightFt: f.height_ft }),
       ...(f.parts === undefined ? {} : { parts: f.parts as 'hull' | 'hull+mesh' }),
+      ...(f.part_ids === undefined ? {} : { only: f.part_ids as number[] }),
+      ...(f.by_place === undefined ? {} : { byPlace: f.by_place }),
+      ...(f.background === undefined ? {} : { background: f.background as unknown as [number, number] }),
     });
     const written: string[] = [];
     if (folder !== undefined) {
@@ -508,14 +516,16 @@ const bakeTexturesTool: ToolDef = {
 
 // ------------------------------------------------------------------ hull_volume, memory_breakdown, shape_notes
 
+const VOLUME_FIELDS = { by_part: { type: 'boolean', description: "true adds each hull part's own volume, and what is counted twice where parts overlap" } } as const;
+
 const hullVolumeTool: ToolDef = {
   name: 'hull_volume',
   description:
     "The open design's hull volume in cubic meters as the game measures it at Finalize, with the three estimates it takes the least of: the hulls' silhouettes summed, the 1 m grid points inside them, and the box round the hulls. " +
     'Says which one sets the volume, so you can tell what to change to gain volume. Changes nothing.',
-  inputSchema: objectSchema({}),
+  inputSchema: objectSchema(VOLUME_FIELDS),
   async handler(s, input): Promise<ToolResult> {
-    readInput('hull_volume', {}, input);
+    const f = readInput('hull_volume', VOLUME_FIELDS, input);
     const p = hullVolumeParts(s.requireDoc('hull_volume').design);
     if (p.volume === null) {
       return { text: `The hull volume isn't measured: ${plural(p.outOfBounds.length, 'hull')} (${p.outOfBounds.join(', ')}) reach past the game's size limit, and Finalize refuses the design.` };
@@ -527,6 +537,7 @@ const hullVolumeTool: ToolDef = {
         `Hull volume: ${num(p.volume)} m3, as the game measures it at Finalize.`,
         `Estimates: silhouettes summed ${num(p.silhouettes)} m3; 1 m grid points inside ${num(p.voxels)} m3; box round the hulls ${num(p.box)} m3.`,
         `The ${least.join(' and the ')} ${least.length === 1 ? 'sets' : 'set'} it, as the least of the three.`,
+        ...(f.by_part === true ? [volumeLines(s)] : []),
       ].join(NL),
     };
   },

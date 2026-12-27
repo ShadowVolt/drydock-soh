@@ -333,12 +333,12 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                   type: 'object',
                   properties: {
                     shape: {
-                      enum: ['box', 'wedge', 'cylinder', 'cone', 'sphere', 'capsule', 'torus', 'extrude', 'loft', 'revolve', 'mesh', 'sectionLoft'],
+                      enum: ['box', 'wedge', 'cylinder', 'cone', 'sphere', 'capsule', 'torus', 'extrude', 'loft', 'revolve', 'mesh', 'sectionLoft', 'twisted'],
                       description: 'the builder',
                     },
                     args: {
                       type: 'array',
-                      description: "its arguments in order (points are [x, y, z] in feet): box(min, max); wedge(min, max, slope): slope 'x+', 'x-', 'y+' or 'y-', the side at full height; cylinder(c, r, h, segments?, opts?): about +z, its base centered on c; cone(c, r, h, segments?, opts?); sphere(c, r, segments?, rings?, opts?); capsule(c, r, h, segments?, opts?): its bottom pole at c; torus(c, R, r, segments?, sides?, opts?); extrude(profile, from, to, axis?): profile [[u, v], ...] swept from 'from' to 'to' along axis ('z' by default); loft(sections, axis?, opts?): sections [{ profile, at }, ...]; revolve(profile, axis, segments?, sweepDeg?, opts?); mesh(vertices, polys): vertices [[x, y, z], ...], polys lists of vertex indices, counter-clockwise from outside; sectionLoft(spec): spec { axis, sections: [{ profile, at }] }, { frames: [{ origin, u, v, profile }] } or { path, profile }, as addSectionLoft's spec",
+                      description: "its arguments in order (points are [x, y, z] in feet): box(min, max); wedge(min, max, slope): slope 'x+', 'x-', 'y+' or 'y-', the side at full height; cylinder(c, r, h, segments?, opts?): about +z, its base centered on c; cone(c, r, h, segments?, opts?); sphere(c, r, segments?, rings?, opts?); capsule(c, r, h, segments?, opts?): its bottom pole at c; torus(c, R, r, segments?, sides?, opts?); extrude(profile, from, to, axis?): profile [[u, v], ...] swept from 'from' to 'to' along axis ('z' by default); loft(sections, axis?, opts?): sections [{ profile, at }, ...]; revolve(profile, axis, segments?, sweepDeg?, opts?); mesh(vertices, polys): vertices [[x, y, z], ...], polys lists of vertex indices, counter-clockwise from outside; sectionLoft(spec): spec { axis, sections: [{ profile, at }] }, { frames: [{ origin, u, v, profile }] } or { path, profile }, as addSectionLoft's spec; twisted(a, b, depth, steps?): the twisted face between edge a [p, q] and edge b [r, s], p joined to r, as a solid depth feet deep behind it",
                     },
                   },
                   required: ['shape', 'args'],
@@ -2358,12 +2358,12 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                   type: 'object',
                   properties: {
                     shape: {
-                      enum: ['box', 'wedge', 'cylinder', 'cone', 'sphere', 'capsule', 'torus', 'extrude', 'loft', 'revolve', 'mesh', 'sectionLoft'],
+                      enum: ['box', 'wedge', 'cylinder', 'cone', 'sphere', 'capsule', 'torus', 'extrude', 'loft', 'revolve', 'mesh', 'sectionLoft', 'twisted'],
                       description: 'the builder',
                     },
                     args: {
                       type: 'array',
-                      description: "its arguments in order (points are [x, y, z] in feet): box(min, max); wedge(min, max, slope): slope 'x+', 'x-', 'y+' or 'y-', the side at full height; cylinder(c, r, h, segments?, opts?): about +z, its base centered on c; cone(c, r, h, segments?, opts?); sphere(c, r, segments?, rings?, opts?); capsule(c, r, h, segments?, opts?): its bottom pole at c; torus(c, R, r, segments?, sides?, opts?); extrude(profile, from, to, axis?): profile [[u, v], ...] swept from 'from' to 'to' along axis ('z' by default); loft(sections, axis?, opts?): sections [{ profile, at }, ...]; revolve(profile, axis, segments?, sweepDeg?, opts?); mesh(vertices, polys): vertices [[x, y, z], ...], polys lists of vertex indices, counter-clockwise from outside; sectionLoft(spec): spec { axis, sections: [{ profile, at }] }, { frames: [{ origin, u, v, profile }] } or { path, profile }, as addSectionLoft's spec",
+                      description: "its arguments in order (points are [x, y, z] in feet): box(min, max); wedge(min, max, slope): slope 'x+', 'x-', 'y+' or 'y-', the side at full height; cylinder(c, r, h, segments?, opts?): about +z, its base centered on c; cone(c, r, h, segments?, opts?); sphere(c, r, segments?, rings?, opts?); capsule(c, r, h, segments?, opts?): its bottom pole at c; torus(c, R, r, segments?, sides?, opts?); extrude(profile, from, to, axis?): profile [[u, v], ...] swept from 'from' to 'to' along axis ('z' by default); loft(sections, axis?, opts?): sections [{ profile, at }, ...]; revolve(profile, axis, segments?, sweepDeg?, opts?); mesh(vertices, polys): vertices [[x, y, z], ...], polys lists of vertex indices, counter-clockwise from outside; sectionLoft(spec): spec { axis, sections: [{ profile, at }] }, { frames: [{ origin, u, v, profile }] } or { path, profile }, as addSectionLoft's spec; twisted(a, b, depth, steps?): the twisted face between edge a [p, q] and edge b [r, s], p joined to r, as a solid depth feet deep behind it",
                     },
                   },
                   required: ['shape', 'args'],
@@ -2450,12 +2450,12 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                   type: 'object',
                   properties: {
                     shape: {
-                      enum: ['box', 'wedge', 'cylinder', 'cone', 'sphere', 'capsule', 'torus', 'extrude', 'loft', 'revolve', 'mesh', 'sectionLoft'],
+                      enum: ['box', 'wedge', 'cylinder', 'cone', 'sphere', 'capsule', 'torus', 'extrude', 'loft', 'revolve', 'mesh', 'sectionLoft', 'twisted'],
                       description: 'the builder',
                     },
                     args: {
                       type: 'array',
-                      description: "its arguments in order (points are [x, y, z] in feet): box(min, max); wedge(min, max, slope): slope 'x+', 'x-', 'y+' or 'y-', the side at full height; cylinder(c, r, h, segments?, opts?): about +z, its base centered on c; cone(c, r, h, segments?, opts?); sphere(c, r, segments?, rings?, opts?); capsule(c, r, h, segments?, opts?): its bottom pole at c; torus(c, R, r, segments?, sides?, opts?); extrude(profile, from, to, axis?): profile [[u, v], ...] swept from 'from' to 'to' along axis ('z' by default); loft(sections, axis?, opts?): sections [{ profile, at }, ...]; revolve(profile, axis, segments?, sweepDeg?, opts?); mesh(vertices, polys): vertices [[x, y, z], ...], polys lists of vertex indices, counter-clockwise from outside; sectionLoft(spec): spec { axis, sections: [{ profile, at }] }, { frames: [{ origin, u, v, profile }] } or { path, profile }, as addSectionLoft's spec",
+                      description: "its arguments in order (points are [x, y, z] in feet): box(min, max); wedge(min, max, slope): slope 'x+', 'x-', 'y+' or 'y-', the side at full height; cylinder(c, r, h, segments?, opts?): about +z, its base centered on c; cone(c, r, h, segments?, opts?); sphere(c, r, segments?, rings?, opts?); capsule(c, r, h, segments?, opts?): its bottom pole at c; torus(c, R, r, segments?, sides?, opts?); extrude(profile, from, to, axis?): profile [[u, v], ...] swept from 'from' to 'to' along axis ('z' by default); loft(sections, axis?, opts?): sections [{ profile, at }, ...]; revolve(profile, axis, segments?, sweepDeg?, opts?); mesh(vertices, polys): vertices [[x, y, z], ...], polys lists of vertex indices, counter-clockwise from outside; sectionLoft(spec): spec { axis, sections: [{ profile, at }] }, { frames: [{ origin, u, v, profile }] } or { path, profile }, as addSectionLoft's spec; twisted(a, b, depth, steps?): the twisted face between edge a [p, q] and edge b [r, s], p joined to r, as a solid depth feet deep behind it",
                     },
                   },
                   required: ['shape', 'args'],
@@ -2539,12 +2539,12 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                           type: 'object',
                           properties: {
                             shape: {
-                              enum: ['box', 'wedge', 'cylinder', 'cone', 'sphere', 'capsule', 'torus', 'extrude', 'loft', 'revolve', 'mesh', 'sectionLoft'],
+                              enum: ['box', 'wedge', 'cylinder', 'cone', 'sphere', 'capsule', 'torus', 'extrude', 'loft', 'revolve', 'mesh', 'sectionLoft', 'twisted'],
                               description: 'the builder',
                             },
                             args: {
                               type: 'array',
-                              description: "its arguments in order (points are [x, y, z] in feet): box(min, max); wedge(min, max, slope): slope 'x+', 'x-', 'y+' or 'y-', the side at full height; cylinder(c, r, h, segments?, opts?): about +z, its base centered on c; cone(c, r, h, segments?, opts?); sphere(c, r, segments?, rings?, opts?); capsule(c, r, h, segments?, opts?): its bottom pole at c; torus(c, R, r, segments?, sides?, opts?); extrude(profile, from, to, axis?): profile [[u, v], ...] swept from 'from' to 'to' along axis ('z' by default); loft(sections, axis?, opts?): sections [{ profile, at }, ...]; revolve(profile, axis, segments?, sweepDeg?, opts?); mesh(vertices, polys): vertices [[x, y, z], ...], polys lists of vertex indices, counter-clockwise from outside; sectionLoft(spec): spec { axis, sections: [{ profile, at }] }, { frames: [{ origin, u, v, profile }] } or { path, profile }, as addSectionLoft's spec",
+                              description: "its arguments in order (points are [x, y, z] in feet): box(min, max); wedge(min, max, slope): slope 'x+', 'x-', 'y+' or 'y-', the side at full height; cylinder(c, r, h, segments?, opts?): about +z, its base centered on c; cone(c, r, h, segments?, opts?); sphere(c, r, segments?, rings?, opts?); capsule(c, r, h, segments?, opts?): its bottom pole at c; torus(c, R, r, segments?, sides?, opts?); extrude(profile, from, to, axis?): profile [[u, v], ...] swept from 'from' to 'to' along axis ('z' by default); loft(sections, axis?, opts?): sections [{ profile, at }, ...]; revolve(profile, axis, segments?, sweepDeg?, opts?); mesh(vertices, polys): vertices [[x, y, z], ...], polys lists of vertex indices, counter-clockwise from outside; sectionLoft(spec): spec { axis, sections: [{ profile, at }] }, { frames: [{ origin, u, v, profile }] } or { path, profile }, as addSectionLoft's spec; twisted(a, b, depth, steps?): the twisted face between edge a [p, q] and edge b [r, s], p joined to r, as a solid depth feet deep behind it",
                             },
                           },
                           required: ['shape', 'args'],
@@ -2861,12 +2861,12 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                       type: 'object',
                       properties: {
                         shape: {
-                          enum: ['box', 'wedge', 'cylinder', 'cone', 'sphere', 'capsule', 'torus', 'extrude', 'loft', 'revolve', 'mesh', 'sectionLoft'],
+                          enum: ['box', 'wedge', 'cylinder', 'cone', 'sphere', 'capsule', 'torus', 'extrude', 'loft', 'revolve', 'mesh', 'sectionLoft', 'twisted'],
                           description: 'the builder',
                         },
                         args: {
                           type: 'array',
-                          description: "its arguments in order (points are [x, y, z] in feet): box(min, max); wedge(min, max, slope): slope 'x+', 'x-', 'y+' or 'y-', the side at full height; cylinder(c, r, h, segments?, opts?): about +z, its base centered on c; cone(c, r, h, segments?, opts?); sphere(c, r, segments?, rings?, opts?); capsule(c, r, h, segments?, opts?): its bottom pole at c; torus(c, R, r, segments?, sides?, opts?); extrude(profile, from, to, axis?): profile [[u, v], ...] swept from 'from' to 'to' along axis ('z' by default); loft(sections, axis?, opts?): sections [{ profile, at }, ...]; revolve(profile, axis, segments?, sweepDeg?, opts?); mesh(vertices, polys): vertices [[x, y, z], ...], polys lists of vertex indices, counter-clockwise from outside; sectionLoft(spec): spec { axis, sections: [{ profile, at }] }, { frames: [{ origin, u, v, profile }] } or { path, profile }, as addSectionLoft's spec",
+                          description: "its arguments in order (points are [x, y, z] in feet): box(min, max); wedge(min, max, slope): slope 'x+', 'x-', 'y+' or 'y-', the side at full height; cylinder(c, r, h, segments?, opts?): about +z, its base centered on c; cone(c, r, h, segments?, opts?); sphere(c, r, segments?, rings?, opts?); capsule(c, r, h, segments?, opts?): its bottom pole at c; torus(c, R, r, segments?, sides?, opts?); extrude(profile, from, to, axis?): profile [[u, v], ...] swept from 'from' to 'to' along axis ('z' by default); loft(sections, axis?, opts?): sections [{ profile, at }, ...]; revolve(profile, axis, segments?, sweepDeg?, opts?); mesh(vertices, polys): vertices [[x, y, z], ...], polys lists of vertex indices, counter-clockwise from outside; sectionLoft(spec): spec { axis, sections: [{ profile, at }] }, { frames: [{ origin, u, v, profile }] } or { path, profile }, as addSectionLoft's spec; twisted(a, b, depth, steps?): the twisted face between edge a [p, q] and edge b [r, s], p joined to r, as a solid depth feet deep behind it",
                         },
                       },
                       required: ['shape', 'args'],
@@ -2935,12 +2935,12 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                       type: 'object',
                       properties: {
                         shape: {
-                          enum: ['box', 'wedge', 'cylinder', 'cone', 'sphere', 'capsule', 'torus', 'extrude', 'loft', 'revolve', 'mesh', 'sectionLoft'],
+                          enum: ['box', 'wedge', 'cylinder', 'cone', 'sphere', 'capsule', 'torus', 'extrude', 'loft', 'revolve', 'mesh', 'sectionLoft', 'twisted'],
                           description: 'the builder',
                         },
                         args: {
                           type: 'array',
-                          description: "its arguments in order (points are [x, y, z] in feet): box(min, max); wedge(min, max, slope): slope 'x+', 'x-', 'y+' or 'y-', the side at full height; cylinder(c, r, h, segments?, opts?): about +z, its base centered on c; cone(c, r, h, segments?, opts?); sphere(c, r, segments?, rings?, opts?); capsule(c, r, h, segments?, opts?): its bottom pole at c; torus(c, R, r, segments?, sides?, opts?); extrude(profile, from, to, axis?): profile [[u, v], ...] swept from 'from' to 'to' along axis ('z' by default); loft(sections, axis?, opts?): sections [{ profile, at }, ...]; revolve(profile, axis, segments?, sweepDeg?, opts?); mesh(vertices, polys): vertices [[x, y, z], ...], polys lists of vertex indices, counter-clockwise from outside; sectionLoft(spec): spec { axis, sections: [{ profile, at }] }, { frames: [{ origin, u, v, profile }] } or { path, profile }, as addSectionLoft's spec",
+                          description: "its arguments in order (points are [x, y, z] in feet): box(min, max); wedge(min, max, slope): slope 'x+', 'x-', 'y+' or 'y-', the side at full height; cylinder(c, r, h, segments?, opts?): about +z, its base centered on c; cone(c, r, h, segments?, opts?); sphere(c, r, segments?, rings?, opts?); capsule(c, r, h, segments?, opts?): its bottom pole at c; torus(c, R, r, segments?, sides?, opts?); extrude(profile, from, to, axis?): profile [[u, v], ...] swept from 'from' to 'to' along axis ('z' by default); loft(sections, axis?, opts?): sections [{ profile, at }, ...]; revolve(profile, axis, segments?, sweepDeg?, opts?); mesh(vertices, polys): vertices [[x, y, z], ...], polys lists of vertex indices, counter-clockwise from outside; sectionLoft(spec): spec { axis, sections: [{ profile, at }] }, { frames: [{ origin, u, v, profile }] } or { path, profile }, as addSectionLoft's spec; twisted(a, b, depth, steps?): the twisted face between edge a [p, q] and edge b [r, s], p joined to r, as a solid depth feet deep behind it",
                         },
                       },
                       required: ['shape', 'args'],
@@ -4467,7 +4467,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                   description: 'a section',
                 },
                 minItems: 2,
-                description: 'the sections in order along the axis, ascending or descending, each at a different place',
+                description: 'the sections in order along the axis, ascending or descending; two at one place make a step',
               },
               caps: {
                 enum: ['both', 'start', 'end', 'none'],
@@ -4483,6 +4483,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                 enum: ['exact', 'arc-length'],
                 description: "'exact' (the default): every section has the same number of points; 'arc-length': points are added to the smaller ones, shared among their edges by length",
               },
+              round: { type: 'object', properties: { start: { type: 'number', exclusiveMinimum: 0, description: 'radius, feet' }, end: { type: 'number', exclusiveMinimum: 0, description: 'radius, feet' } }, additionalProperties: false, description: 'an end rounded by a radius in feet, for a closed end; the loft keeps its length' },
             },
             required: ['axis', 'sections'],
             additionalProperties: false,
@@ -4673,6 +4674,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                 enum: ['exact', 'arc-length'],
                 description: "'exact' (the default): every section has the same number of points; 'arc-length': points are added to the smaller ones, shared among their edges by length",
               },
+              round: { type: 'object', properties: { start: { type: 'number', exclusiveMinimum: 0, description: 'radius, feet' }, end: { type: 'number', exclusiveMinimum: 0, description: 'radius, feet' } }, additionalProperties: false, description: 'an end rounded by a radius in feet, for a closed end; the loft keeps its length' },
             },
             required: ['frames'],
             additionalProperties: false,
@@ -5068,6 +5070,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                 enum: ['exact', 'arc-length'],
                 description: "'exact' (the default): every section has the same number of points; 'arc-length': points are added to the smaller ones, shared among their edges by length",
               },
+              round: { type: 'object', properties: { start: { type: 'number', exclusiveMinimum: 0, description: 'radius, feet' }, end: { type: 'number', exclusiveMinimum: 0, description: 'radius, feet' } }, additionalProperties: false, description: 'an end rounded by a radius in feet, for a closed end; the loft keeps its length' },
             },
             required: ['path', 'profile'],
             additionalProperties: false,
@@ -5197,12 +5200,12 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                   type: 'object',
                   properties: {
                     shape: {
-                      enum: ['box', 'wedge', 'cylinder', 'cone', 'sphere', 'capsule', 'torus', 'extrude', 'loft', 'revolve', 'mesh', 'sectionLoft'],
+                      enum: ['box', 'wedge', 'cylinder', 'cone', 'sphere', 'capsule', 'torus', 'extrude', 'loft', 'revolve', 'mesh', 'sectionLoft', 'twisted'],
                       description: 'the builder',
                     },
                     args: {
                       type: 'array',
-                      description: "its arguments in order (points are [x, y, z] in feet): box(min, max); wedge(min, max, slope): slope 'x+', 'x-', 'y+' or 'y-', the side at full height; cylinder(c, r, h, segments?, opts?): about +z, its base centered on c; cone(c, r, h, segments?, opts?); sphere(c, r, segments?, rings?, opts?); capsule(c, r, h, segments?, opts?): its bottom pole at c; torus(c, R, r, segments?, sides?, opts?); extrude(profile, from, to, axis?): profile [[u, v], ...] swept from 'from' to 'to' along axis ('z' by default); loft(sections, axis?, opts?): sections [{ profile, at }, ...]; revolve(profile, axis, segments?, sweepDeg?, opts?); mesh(vertices, polys): vertices [[x, y, z], ...], polys lists of vertex indices, counter-clockwise from outside; sectionLoft(spec): spec { axis, sections: [{ profile, at }] }, { frames: [{ origin, u, v, profile }] } or { path, profile }, as addSectionLoft's spec",
+                      description: "its arguments in order (points are [x, y, z] in feet): box(min, max); wedge(min, max, slope): slope 'x+', 'x-', 'y+' or 'y-', the side at full height; cylinder(c, r, h, segments?, opts?): about +z, its base centered on c; cone(c, r, h, segments?, opts?); sphere(c, r, segments?, rings?, opts?); capsule(c, r, h, segments?, opts?): its bottom pole at c; torus(c, R, r, segments?, sides?, opts?); extrude(profile, from, to, axis?): profile [[u, v], ...] swept from 'from' to 'to' along axis ('z' by default); loft(sections, axis?, opts?): sections [{ profile, at }, ...]; revolve(profile, axis, segments?, sweepDeg?, opts?); mesh(vertices, polys): vertices [[x, y, z], ...], polys lists of vertex indices, counter-clockwise from outside; sectionLoft(spec): spec { axis, sections: [{ profile, at }] }, { frames: [{ origin, u, v, profile }] } or { path, profile }, as addSectionLoft's spec; twisted(a, b, depth, steps?): the twisted face between edge a [p, q] and edge b [r, s], p joined to r, as a solid depth feet deep behind it",
                     },
                   },
                   required: ['shape', 'args'],

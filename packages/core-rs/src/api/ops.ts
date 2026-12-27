@@ -1281,6 +1281,73 @@ export interface ShipPage {
 }
 
 /** Every op of the main module but `abi.*`, `format.*`, `kernels.*` and `api.*`. */
+// ------------------------------------------------------------------ parts against each other, and against reference pictures (rust: api/ops/shapes.rs)
+
+/** A fault where `part` meets `of`. Feet, in the ship's coordinates. */
+export interface JoinFault {
+  /** A thin sheet or spike that sticks out, small points through a surface, or faces of the two in one plane over each other. */
+  readonly kind: 'tongue' | 'teeth' | 'same-plane';
+  /** The part that sticks out; of two in one plane, the lower number. */
+  readonly part: number;
+  readonly of: number;
+  readonly at: Vec3;
+  /** Its length, its width, and how far it stands out (0 in one plane). */
+  readonly sizeFt: Vec3;
+  readonly box: Box;
+  /** How many teeth; 1 for the others. */
+  readonly count: number;
+}
+export interface JoinTold { readonly fault: JoinFault; /** The same fault on the other side of the ship, or at a linked copy. */ readonly also: readonly { readonly part: number; readonly of: number; readonly at: Vec3 }[] }
+export interface JoinsTold {
+  /** After an edit, the faults it made; else all of the ship's. The largest first. */
+  readonly added: readonly JoinTold[];
+  /** Faults that were there before the edit: gone, and still there on the parts it changed. */
+  readonly resolved: number;
+  readonly known: number;
+}
+export interface JoinPlace {
+  readonly at: Vec3;
+  /** The feet a close picture shows from bottom to top. */
+  readonly showFt: number;
+  /** The way from the place out to an eye, for a picture from each side. */
+  readonly from: readonly [Vec3, Vec3];
+  readonly box: Box;
+}
+/** A plane by a point on it and the way it faces: the section is seen from the side `normal` points to. */
+export interface PlaneAsk { readonly at: Vec3; readonly normal: Vec3 }
+/** `points`: [right, up, right, up, ...] along the plane's u and v, feet from the ship's origin: on a plane across an axis, the ship's own numbers. */
+export interface SectionLoop { readonly points: Float64Array; readonly closed: boolean; readonly hole: boolean }
+export interface SectionPart { readonly part: number; readonly loops: readonly SectionLoop[]; readonly areaFt2: number }
+/** Two neighbors in a section: `ft` is the narrowest gap, or how deep one lies in the other, from `from` to `to`; `standsOut` is the part whose surface is `outFt` beyond the other's. */
+export interface Relation {
+  readonly kind: 'gap' | 'touch' | 'overlap';
+  readonly a: number;
+  readonly b: number;
+  readonly ft: number;
+  readonly from: Vec3;
+  readonly to: Vec3;
+  readonly loops: readonly SectionLoop[];
+  readonly areaFt2: number;
+  readonly standsOut: number | null;
+  readonly outFt: number;
+}
+export interface ShipSection {
+  readonly plane: { readonly at: Vec3; readonly u: Vec3; readonly v: Vec3; readonly normal: Vec3 };
+  readonly parts: readonly SectionPart[];
+  readonly relations: readonly Relation[];
+}
+/** A reference picture with its place in the ship: a ReferencePlane's, and its file's bytes. */
+export interface LaidPicture { readonly png: Uint8Array; readonly origin: Vec3; readonly u: Vec3; readonly v: Vec3; readonly widthFt: number; readonly name: string }
+/** Two parts at a point: `ft` below 0 is how deep they lie in each other. */
+export interface Apart { readonly at: Vec3; readonly onA: Vec3; readonly onB: Vec3; readonly ft: number; readonly standsOut: number | null; readonly outFt: number }
+export interface PartVolumes {
+  /** Null for a part that isn't closed. */
+  readonly parts: readonly { readonly part: number; readonly m3: number | null }[];
+  readonly shared: readonly { readonly a: number; readonly b: number; readonly m3: number }[];
+  readonly togetherM3: number;
+  readonly twiceM3: number;
+}
+
 export interface Ops {
   'doc.open': { ask: OpenAsk; answer: OpenOut };
   'doc.edit': { ask: EditAsk; answer: Answer };
@@ -1414,6 +1481,24 @@ export interface Ops {
   'tools.sketches': { ask: { readonly on: On }; answer: readonly { readonly part: number; readonly path: string }[] };
   'tools.triangles': { ask: { readonly on: On }; answer: number };
   'tools.weight': { ask: { readonly on: On }; answer: number };
+  /** The faults where parts meet. With `before`, those the change from it made. */
+  'shapes.joins': { ask: { readonly on: On; readonly before: On | null }; answer: JoinsTold };
+  'shapes.joinPlace': { ask: { readonly on: On; readonly a: number; readonly b: number; readonly near: Vec3 | null }; answer: JoinPlace };
+  /** `parts` null: every Hull and Mesh part. */
+  'shapes.section': { ask: { readonly on: On; readonly plane: PlaneAsk; readonly parts: readonly number[] | null }; answer: ShipSection };
+  'shapes.sectionPicture': { ask: { readonly on: On; readonly plane: PlaneAsk; readonly parts: readonly number[] | null; readonly names: readonly { readonly part: number; readonly name: string }[]; readonly reference: LaidPicture | null; readonly size: number }; answer: { readonly png: Uint8Array; readonly section: ShipSection; /** Each part's color by name, in the section's order. */ readonly colors: readonly string[] } };
+  /** One answer a point; with none, one, where the two are nearest. */
+  'shapes.apart': { ask: { readonly on: On; readonly a: number; readonly b: number; readonly points: readonly Vec3[] }; answer: readonly Apart[] };
+  /** `parts` null: the closed Hull parts, without overlays. */
+  'shapes.volumes': { ask: { readonly on: On; readonly parts: readonly number[] | null }; answer: PartVolumes };
+  /** A loft's profiles as a drawing, and a line for each section. `spec` as addSectionLoft takes it. */
+  'shapes.profiles': { ask: { readonly spec: unknown; readonly size: number }; answer: { readonly png: Uint8Array; readonly lines: readonly string[] } };
+  /** 2 to 4 pictures from left to right in one PNG. */
+  'shapes.sideBySide': { ask: { readonly pictures: readonly { readonly png: Uint8Array; readonly title: string }[] }; answer: Uint8Array };
+  /** `px`: where the place is, in the reference's own pixels. */
+  'shapes.markPlace': { ask: { readonly picture: LaidPicture; readonly at: Vec3; readonly maxSide: number }; answer: { readonly png: Uint8Array; readonly px: readonly [number, number]; readonly onPicture: boolean } };
+  /** The camera that sees the ship as a reference shows it, for render's `view`. */
+  'shapes.camera': { ask: { readonly picture: LaidPicture }; answer: { readonly eye: Vec3; readonly target: Vec3; readonly up: Vec3; readonly orthoHeight: number } };
   'files.font': { ask: { readonly name: 'lcars' | 'sans' | 'pixel' | /** The station panels' own, rust: texture/font.rs PANEL_FONTS. */ 'panel' | 'panelBold'; readonly bytes: Uint8Array }; answer: null };
   'files.file': { ask: { readonly of: 'textures' | 'pictures' | 'icons' | 'models' | 'bodies'; readonly name: string; readonly bytes: Uint8Array | null }; answer: null };
   'files.source': { ask: { readonly root: string | null; readonly files: readonly { readonly path: string; readonly text: string }[] }; answer: null };

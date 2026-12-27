@@ -105,6 +105,17 @@ export const overRust: ToolQuestions = {
     const d = x as { designType?: unknown; headRest?: unknown };
     return (d.designType === 1 || d.designType === 2) && 'parts' in x && d.headRest instanceof Uint8Array;
   },
+  joins: (now, before) => op('shapes.joins', { on: both(now), before: before && both(before) }),
+  joinPlace: (on, a, b, near) => op('shapes.joinPlace', { on: both(on), a, b, near }),
+  section: (on, plane, parts) => op('shapes.section', { on: both(on), plane, parts }),
+  sectionPicture: (on, plane, parts, reference, size) =>
+    op('shapes.sectionPicture', { on: both(on), plane, parts, names: Object.entries(on.companion.names).map(([part, name]) => ({ part: Number(part), name })), reference, size }),
+  apart: (on, a, b, points) => op('shapes.apart', { on: both(on), a, b, points }),
+  volumes: (on, parts) => op('shapes.volumes', { on: both(on), parts }),
+  profiles: (spec, size) => op('shapes.profiles', { spec, size }),
+  sideBySide: (pictures) => op('shapes.sideBySide', { pictures }),
+  markPlace: (picture, at, maxSide) => op('shapes.markPlace', { picture, at, maxSide }),
+  referenceCamera: (picture) => op('shapes.camera', { picture }),
   weight: (d) => op('tools.weight', { on: alone(d) }),
   triangles: (d) => op('tools.triangles', { on: alone(d) }),
 

@@ -14,6 +14,7 @@ use crate::build::clean::clean_faces;
 use crate::build::hull::frames::{axis_frames, check_self_crossing, normalize_frames, on_frame, path_frames, sample_through, stretch_profile, Frame};
 use crate::build::fresh_look::{laid_polygon, tiles_round, TILE_FT};
 use crate::build::hull::kernel::{faces_from_corners, planar_uv, Corner, Poly, Tri};
+use crate::build::hull::loft_round::{rounded, LoftRound};
 use crate::build::hull::profiles::{js_text, match_counts, profile_of, read_profile, ProfileSpec};
 use crate::build::hull::slice::json_text;
 use crate::build::shapes::{loft_faces, loft_normal, loft_shape, signed_area, LoftShapeSection, Shading, MAX_LOFT_POINTS, MAX_PROFILE_POINTS, MIN_EDGE_FT};
@@ -86,6 +87,8 @@ pub struct LoftCommon {
     pub uv_tile_ft: Option<f64>,
     /// 'exact' (the default): every section must have the same number of points. 'arc-length': sections with fewer points get more (resampleProfile, on their longest edges) up to the largest count, every original point kept.
     pub match_: Option<LoftCommonMatch>,
+    /// An end rounded by a radius (loft_round.rs).
+    pub round: Option<LoftRound>,
 }
 
 named! {
@@ -339,7 +342,7 @@ fn read_path(o: &Map) -> Result<PathLoft, SohError> {
 /// The refusals are sectionLoft's own whatever the place is called, as in the original.
 impl FromValue for SectionLoftSpec {
     fn from_value(v: &Value, _: &str) -> Result<Self, SohError> {
-        const COMMON: [&str; 5] = ["caps", "shading", "uv", "uvTileFt", "match"];
+        const COMMON: [&str; 6] = ["caps", "shading", "uv", "uvTileFt", "match", "round"];
         let Value::Obj(o) = v else { return refused("the loft must be an object, such as { axis: 'z', sections: [...] }".into()) };
         let forms: Vec<&str> = ["axis", "frames", "path"].into_iter().filter(|k| o.get(k).is_some()).collect();
         let [form] = forms.as_slice() else {
@@ -358,6 +361,7 @@ impl FromValue for SectionLoftSpec {
             uv: pick(o, "uv", LoftCommonUv::from_name, &["along", "none"])?,
             match_: pick(o, "match", LoftCommonMatch::from_name, &["exact", "arc-length"])?,
             uv_tile_ft: None,
+            round: read_round(o)?,
         };
         common.uv_tile_ft = match given(o, "uvTileFt") {
             None => None,
@@ -367,6 +371,22 @@ impl FromValue for SectionLoftSpec {
         let form = if *form == "path" { LoftForm::Path(read_path(o)?) } else { read_sections(o, &common)? };
         Ok(SectionLoftSpec { common, form })
     }
+}
+
+/// `round`: { start?, end? }, each a radius in feet above 0.
+fn read_round(o: &Map) -> Result<Option<LoftRound>, SohError> {
+    let m = match given(o, "round") {
+        None => return Ok(None),
+        Some(Value::Obj(m)) => m,
+        _ => return refused("round must be an object, such as { end: 2 }".into()),
+    };
+    check_names(m, &["start", "end"], "round", WHAT, &[], None)?;
+    let radius = |k: &str| match given(m, k) {
+        None => Ok(None),
+        Some(Value::Num(x)) if x.is_finite() && *x >= MIN_EDGE_FT => Ok(Some(*x)),
+        v => refused(format!("round.{k} must be a radius in feet of at least {}, got {}", to_js_string(MIN_EDGE_FT), js_text(v))),
+    };
+    Ok(Some(LoftRound { start: radius("start")?, end: radius("end")? }))
 }
 
 // ------------------------------------------------------------------ checks a spec made in the core needs too
@@ -482,6 +502,7 @@ struct BuildOptions {
 ///
 /// Point j of each section joins point j of the next. With `match: 'arc-length'`, sections of fewer points are first brought up to the largest count (match_counts). The triangles are counted from the spec before any profile is checked, (sections − 1) × points × 2 for the sides and up to points for each cap, and refused past max_shape_triangles; the points, sections × the largest count, past MAX_LOFT_POINTS. A loft of three or more sections is refused where it runs through itself or through one of its caps (check_self_crossing).
 pub fn section_loft(spec: &SectionLoftSpec) -> Result<Arc<Mesh>, SohError> {
+    let spec = &*rounded(spec)?;
     let c = &spec.common;
     let opts = BuildOptions {
         caps: c.caps.unwrap_or(LoftCaps::Both),

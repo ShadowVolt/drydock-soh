@@ -8,6 +8,7 @@ import { allocatedTotal, allocations, EDIT_DOCS, EDIT_OPS, EDIT_SIGNATURES, hull
 import { ToolRefused, withoutExtensions, type JsonSchema, type ToolDef } from '../tool';
 import { wholeEdits } from './faces';
 import { GEAR_EDIT_TEXTS } from './gear';
+import { withLoftPreview } from './loft-preview';
 import { SENDS } from './room-tool';
 import { SHEET_FORMS, SHEET_TOOL_OPS } from './sheets';
 
@@ -62,6 +63,8 @@ const EDIT_MORE: Readonly<Partial<Record<EditOp, string>>> = Object.freeze({
     'Drape a cowl onto hull part 1: { "part": 4, "target": 1, "opts": { "offset": 0.05, "thickness": 0.25 } }. Use opts.faces ({ box } / { seed }) to conform a subset.',
   makeWindowFromPart:
     'Convert a Hull/Mesh canopy to a 3D Window: { "part": 7, "opts": { "room": "Bridge", "opacity": 0.25, "cutHull": true } }.',
+  cutPart:
+    'The answer says whether the cut goes through, or how deep it stops and what is left behind it. The shape twisted cuts along a face between two edges in space: { "shapes": [{ "shape": "twisted", "args": [[p, q], [r, s], 10] }] }.',
   setCanopyWindow:
     'Update a canopy Window: { "part": 7, "opts": { "cutHull": false, "opacity": 0.4, "room": null } }.',
   wrapHull:
@@ -265,6 +268,6 @@ export const LOFT_TOOL_OPS: readonly EditOp[] = Object.freeze([]);
 
 /** One tool per edit (less those PATH_TOOL_OPS, CLIP_TOOL_OPS, WRAPPER_OPS, ROOM_TOOL_OPS, THING_TOOL_OPS, TURRET_TOOL_OPS and LOFT_TOOL_OPS and sheets.ts' SHEET_TOOL_OPS name), and apply_edits. */
 export const editTools: readonly ToolDef[] = Object.freeze([
-  ...TOLD_OPS.filter((op) => !PATH_TOOL_OPS.includes(op) && !CLIP_TOOL_OPS.includes(op) && !WRAPPER_OPS.includes(op) && !ROOM_TOOL_OPS.includes(op) && !THING_TOOL_OPS.includes(op) && !TURRET_TOOL_OPS.includes(op) && !LOFT_TOOL_OPS.includes(op) && !SHEET_TOOL_OPS.includes(op)).map(editTool),
+  ...TOLD_OPS.filter((op) => !PATH_TOOL_OPS.includes(op) && !CLIP_TOOL_OPS.includes(op) && !WRAPPER_OPS.includes(op) && !ROOM_TOOL_OPS.includes(op) && !THING_TOOL_OPS.includes(op) && !TURRET_TOOL_OPS.includes(op) && !LOFT_TOOL_OPS.includes(op) && !SHEET_TOOL_OPS.includes(op)).map(editTool).map((t) => (t.name === 'add_section_loft' ? withLoftPreview(t) : t)),
   applyEditsTool,
 ]);

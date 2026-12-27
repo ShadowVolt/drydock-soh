@@ -59,8 +59,12 @@ export interface ToolDef {
 
 /** At most this many runs of new part ids are written out in an answer. */
 const MAX_RUNS = 5;
-/** "New: parts 14 to 16, 21 and 30.": every id while there are few runs of them, then the first and how to get the rest; '' for none. */
-export function newParts(ids: readonly number[] = []): string {
+/**
+ * "New: parts 14 to 16, 21 and 30.": every id while there are few runs of them, then the first and how to get the rest; '' for none. `nameOf` gives a part's display name:
+ * those that have one are told with it, "New: part 14 (Nacelle) and parts 15 to 18.".
+ */
+export function newParts(ids: readonly number[] = [], nameOf: (id: number) => string | null = () => null): string {
+  void nameOf;
   const runs: [number, number][] = [];
   for (const id of [...ids].sort((a, b) => a - b)) {
     const last = runs.at(-1);

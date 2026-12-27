@@ -356,6 +356,7 @@ pub fn event(e: &ChangeEvent) -> Value {
         ("props", some(e.props, Value::Bool(true))),
         ("notes", some(!e.notes.is_empty(), texts(&e.notes))),
         ("warnings", some(!e.warnings.is_empty(), e.warnings.out())),
+        ("told", some(!e.told.is_empty(), texts(&e.told))),
         ("overlays", view::or_undef(e.overlays.as_ref(), Plain::out)),
         ("across", some(!e.across.is_empty(), ids(&e.across))),
         ("companion", some(!companion && !e.companion.is_empty(), keys())),
