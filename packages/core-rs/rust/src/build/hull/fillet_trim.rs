@@ -103,9 +103,17 @@ pub struct Station {
     pub dir_a: Vec3,
     pub dir_b: Vec3,
     pub turn: f64,
-    /// At a corner of a rim given by width, whose section stands on the plane that halves the turn there: the angle between the
-    /// sides square to the rim. The section is the round one of that angle as that plane cuts it.
-    pub(crate) mitred: Option<f64>,
+    /// At a corner of a rim given by width, whose section stands on the plane that halves the turn there.
+    pub(crate) mitred: Option<Mitred>,
+}
+
+/// What a section on the plane that halves a turn of the rim is made of.
+#[derive(Clone, Copy)]
+pub(crate) struct Mitred {
+    /// The angle between the sides square to the rim. The section is the round one of that angle as the plane cuts it.
+    pub theta: f64,
+    /// How far each trim point is from the rim over the surface.
+    pub back: [f64; 2],
 }
 
 /// A join: its stations in order along the seam, and each shell's whole trim loop (the stations' points among the rest, in the same order; a point several stations share is in its loop once).
@@ -662,7 +670,7 @@ struct Walked {
     /// On a stretch: how far along the seam it is (see `between`). In a fan: which of the seam's corners.
     x: f64,
     /// Station.mitred.
-    mitred: Option<f64>,
+    mitred: Option<Mitred>,
 }
 
 /// A walk's end: the surface point in the union, where it is and its direction there.

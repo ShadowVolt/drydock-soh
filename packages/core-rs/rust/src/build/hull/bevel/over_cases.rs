@@ -345,6 +345,29 @@ fn a_wide_bevel_on_a_narrow_end_leaves_no_spike() {
     }
 }
 
+#[test]
+fn a_strip_beside_a_round_edge_changes_evenly() {
+    // Along the narrowing run the wide strip goes round the form's own round edge. How high the solid stands there, each foot.
+    let m = cut(16, 0);
+    let ridge = |m: &Arc<Mesh>, way: f64| -> Vec<f64> {
+        let all = tris(m);
+        let edges = || all.iter().flat_map(|t| (0..3).map(|k| (t[k], t[(k + 1) % 3])));
+        let high = |y: f64| edges().filter(|(a, b)| (a[1] - y) * (b[1] - y) < 0.0).map(|(a, b)| way * (a[2] + (b[2] - a[2]) * (y - a[1]) / (b[1] - a[1]))).fold(f64::MIN, f64::max);
+        (0..20).map(|i| high(9.05 + f64::from(i))).collect()
+    };
+    for width in [1.0, 2.43, 3.28] {
+        let r = made(&m, &rim(), &of(width, None, None));
+        assert!(r.over);
+        check_closed(&r.faces);
+        for way in [1.0, -1.0] {
+            let (was, now) = (ridge(&m, way), ridge(&r.faces, way));
+            assert!(now.windows(3).all(|h| (h[0] - 2.0 * h[1] + h[2]).abs() < 0.2), "{width}: {now:?}");
+            // And nowhere over the form.
+            assert!(now.iter().zip(&was).all(|(n, w)| *n < w + 0.01), "{width}: {now:?} on {was:?}");
+        }
+    }
+}
+
 /// 30 by 40 by 10 ft with a corner 10 by 13 ft cut down to half the height.
 fn stepped_block() -> Arc<Mesh> {
     let whole = box_faces(&[-15.0, -20.0, -5.0], &[15.0, 20.0, 5.0]);
