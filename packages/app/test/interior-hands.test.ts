@@ -129,11 +129,22 @@ describe('pointing', () => {
     expect(r.hands.takes(ON)).toBe(false);
   });
 
-  it('in Crew a press on a room pulls nothing, and moves no wall out of it either', () => {
+  it('in Crew the room as a whole turns white, a press pulls nothing, and moves no wall out of it either', () => {
+    // The wall stands there as it is drawn: what is glass is met by the line of sight alone.
+    const drawn = new THREE.Mesh(new THREE.PlaneGeometry(40, 40));
+    drawn.userData.partId = 11;
+    r.pane.scene.root.add(drawn);
     r.setJob('crew');
-    expect(r.hands.takes(ON, { rest: true })).toBe(false);
+    expect(r.hands.takes(ON, { rest: true })).toBe(true);
+    r.hands.hover(ON);
+    expect(r.held.overRoom).toBe('room-1');
+    expect(r.held.over).toBeNull();
     expect(r.hands.takes(ON)).toBe(true);
     expect(r.hands.start(ON)).toBeNull();
+    // Somebody of the crew there has the click.
+    r.hands.crewHas = () => true;
+    r.hands.hover([501, 300]);
+    expect(r.held.overRoom).toBeNull();
   });
 });
 

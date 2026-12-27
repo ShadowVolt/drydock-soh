@@ -5,8 +5,9 @@ import * as THREE from 'three';
 import * as api from '@drydock-soh/core/api';
 import { roomRefOf, type RoomId } from '../../../shared/interior-protocol';
 import { surfaceHit } from '../../view/landing';
-import { hitsAt } from '../../view/picking';
-import { castInAndOut, castOnce } from '../../view/ship-ray';
+import { drawnInView, hitsAt } from '../../view/picking';
+import { bareHit } from '../../view/room-surfaces';
+import { castInAndOut, castOnce, type Cast } from '../../view/ship-ray';
 import type { InteriorDeps, Px } from '../deps';
 import { minus, plus, pxBetween, size } from '../draw';
 import { SNAP_PX } from '../snaps';
@@ -116,28 +117,56 @@ export function metAt(d: InteriorDeps, px: Px): ReturnType<typeof surfaceHit> {
   return hit && 'part' in hit && !hitsAt(view.scene, ray, skip, cast).includes(hit.part) ? null : hit;
 }
 
+/** A place where the view's ray meets a room, so far from the eye. */
+interface RoomMet {
+  readonly room: RoomId;
+  readonly point: api.Vec3;
+  readonly at: number;
+}
+
 /**
- * The wall of a room made of a hull part that the ray meets, nearer than `within`: the first place where it goes out through a face of the room's parts, so where it meets one
- * from inside. No room has such a part as its own, and one that is glass isn't met, so metAt knows nothing of it. A part's box is tried before its faces.
+ * The walls of the rooms made of a hull part that the ray meets, nearer than `within`: of each room the first place where it goes out through a face of the room's parts, so where it
+ * meets one from inside. No room has such a part as its own, and one that is glass isn't met, so metAt knows nothing of it. A part's box is tried before its faces.
  */
-function hullWall(d: InteriorDeps, ray: THREE.Ray, within: number): { readonly room: RoomId; readonly point: api.Vec3 } | null {
+function hullWalls(d: InteriorDeps, ray: THREE.Ray, within = Infinity): readonly RoomMet[] {
   const { scene } = d.ctx.view;
   const planes = scene.clipPlanes();
   const at = new THREE.Vector3();
   const box = new THREE.Box3();
-  let best: { readonly room: RoomId; readonly point: api.Vec3 } | null = null;
-  let near = within;
+  const met: RoomMet[] = [];
   for (const [room, r] of Object.entries(d.host().companion.rooms?.rooms ?? {})) {
     const walked = r.walked !== null && r.walked !== 'seen' ? r.walked : null;
     const of = walked?.kind === 'filled' ? walked.of : r.seen.kind === 'hull' ? r.seen.ids : [];
+    let best: RoomMet | null = null;
     for (const id of of) {
       const part = scene.object(id);
       if (!part || !ray.intersectsBox(box.setFromObject(part))) continue;
       const out = castInAndOut(part, ray).find((h) => !h.into && planes.every((p) => p.distanceToPoint(ray.at(h.at, at)) >= 0));
-      if (out && out.at < near) [best, near] = [{ room, point: ray.at(out.at, at).toArray() as unknown as api.Vec3 }, out.at];
+      if (out && out.at < (best?.at ?? within)) best = { room, point: ray.at(out.at, at).toArray() as unknown as api.Vec3, at: out.at };
     }
+    if (best) met.push(best);
   }
-  return best;
+  return met.sort((a, b) => a.at - b.at);
+}
+
+/** The rooms that the view's ray at `px` goes through, by the walls, floors and ceilings that it meets from inside, drawn, as glass or not at all: nearest first, each once. */
+export function roomsAlong(d: InteriorDeps, px: Px, cast?: Cast): readonly Pick<RoomMet, 'room' | 'at'>[] {
+  const { scene, viewport, shown } = d.ctx.view;
+  const ray = viewport.ray(px);
+  const planes = scene.clipPlanes();
+  const skip = shown.unpickable();
+  const own = new Map((d.state.view?.rooms ?? []).flatMap((r) => r.own.map((id) => [id, r.id] as const)));
+  const bare = bareHit(d.host().companion.rooms, ray, (p) => planes.some((x) => x.distanceToPoint(new THREE.Vector3(...p)) < 0));
+  const met = [
+    ...(cast ?? castOnce(scene, ray))().flatMap((h) => {
+      const id = h.object.userData.partId as unknown;
+      const room = typeof id === 'number' && !skip.has(id) && scene.gameSide(id) === null ? own.get(id) : undefined;
+      return room === undefined || !drawnInView(h.object) || planes.some((p) => p.distanceToPoint(h.point) < 0) ? [] : [{ room, at: h.distance }];
+    }),
+    ...hullWalls(d, ray),
+    ...(bare ? [{ room: bare.room, at: bare.distance }] : []),
+  ].sort((a, b) => a.at - b.at);
+  return met.filter((m, i) => met.findIndex((x) => x.room === m.room) === i);
 }
 
 /** Where else an edge is looked for, and how much nearer to the eye it is than what is met, at least. */
@@ -179,7 +208,7 @@ function there(d: InteriorDeps, px: Px, within = Infinity): Under | { readonly p
   const host = d.host();
   const far = (p: api.Vec3): number => size(minus(p, [ray.origin.x, ray.origin.y, ray.origin.z]));
   const met = metAt(d, px);
-  const hit = hullWall(d, ray, met ? far(met.point) : Infinity) ?? met;
+  const hit = hullWalls(d, ray, met ? far(met.point) : Infinity)[0] ?? met;
   if (!hit || far(hit.point) > within) return null;
   let room: RoomId;
   if ('part' in hit) {

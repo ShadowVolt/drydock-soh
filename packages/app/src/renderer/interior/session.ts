@@ -130,6 +130,7 @@ export class InteriorSession {
     draw(new BerthMarks(d));
     draw(new CanopyMarks(d));
     const hands = (this.hands = draw(new Hands(d, this.held)));
+    hands.crewHas = (px) => crew.has(px);
     const corners = new RoomCorners(d);
     const newRoom = (this.newRoom = new NewRoomDrag(d));
     this.offs.push(() => newRoom.dispose());
@@ -184,7 +185,7 @@ export class InteriorSession {
     // What a pull there would mean, or whose room it is, in one line at the edge of the view.
     this.ctx.view.pointed = (px) => {
       const said = px && !this.busy && this.tools.current === null ? (this.form?.panel.grips?.says(px) ?? this.hands.says(px)) : null;
-      const first = said === null && px && !this.busy && this.tools.current === null ? this.picker.under(px)[0] : undefined;
+      const first = said === null && px && !this.busy && this.tools.current === null && !this.crew.has(px) ? this.picker.under(px)[0] : undefined;
       const words = said || (first && 'room' in first ? (this.state.row(first.room)?.name ?? null) : null);
       this.hands.tell(words);
       return words ? 'elsewhere' : null;

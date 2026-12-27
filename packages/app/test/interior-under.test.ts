@@ -2,7 +2,9 @@
 // What of a room is under the pointer (renderer/interior/hands/under.ts), over a drawn room, a real camera and the real core.
 import { describe, expect, it, vi } from 'vitest';
 import * as api from '@drydock-soh/core/api';
-import { under } from '../src/renderer/interior/hands/under';
+import { roomsAlong, under } from '../src/renderer/interior/hands/under';
+import { RoomPick } from '../src/renderer/interior/room-pick';
+import { glassOf } from '../src/renderer/interior/look/glass-hull';
 import { linedUp } from '../src/renderer/interior/hands/wall-line';
 import { extent, outlineOf } from '../src/renderer/interior/hands/rooms-place';
 import { drawnRooms } from './helpers/drawn-rooms';
@@ -66,5 +68,35 @@ describe('a room made of a hull part', () => {
   it('is not taken through the hull that one sees from outside', () => {
     const { d, project } = drawnRooms(pod(), [-80, 0, 8], [0, 0, 8]);
     expect(under(d, project([-20, 3, 6]), null)).toBeNull();
+  });
+});
+
+describe('in Crew, where rooms are glass', () => {
+  /** The pod with a box of a room in it, whose walls are drawn, and a platform. */
+  function crowded(): ReturnType<typeof pod> {
+    const doc = new api.DesignDocument(api.newDesign('spacecraft', 'Ship') as never);
+    const make = (e: api.Edit): void => void doc.apply(api.commandOf(e) as never);
+    make(api.addPartOfType('Hull', { faces: api.box([-20, -20, 0], [20, 20, 20]) }));
+    make(api.makeRoom({ inside: doc.design.parts[0]!.id }, { name: 'Pod' }));
+    make(api.addPartOfType('Hull', { faces: api.box([-20, 30, 0], [20, 60, 20]) }));
+    make(api.makeRoom({ starter: 'box', size: [16, 12, 9], frame: api.translation([0, 45, 4]) }, { name: 'Cabin' }));
+    return { design: doc.design as unknown as api.Design, companion: doc.companion as unknown as api.Companion };
+  }
+  it('a click picks the room one looks into, drawn or the inside of a hull part, and the next one the room behind', () => {
+    const ship = crowded();
+    const { d, rooms } = drawnRooms(ship, [0, -90, 12], [0, 45, 8]);
+    const [pod, cabin] = rooms.map((r) => r.id);
+    const picked: (readonly string[])[] = [];
+    Object.assign(d.state, { gameParts: false, pickRooms: (ids: readonly string[]) => picked.push(ids) });
+    Object.assign(d.ctx, { jobs: { interior: { now: 'crew' } } });
+    const g = glassOf(ship.design, ship.companion, rooms.map((r) => ({ ...r, key: r.id, parts: ship.companion.rooms!.rooms[r.id]!.parts.flatMap((p) => (p.job === 'walked' && p.part !== null ? [p.part] : [])), contents: r.own })), () => [], new Set(), { hull: true, walls: true });
+    d.ctx.view.scene.setGlass(g.faces, g.through, 'rooms');
+    const middle: [number, number] = [800, 450];
+    expect(roomsAlong(d, middle).map((x) => x.room)).toEqual([pod, cabin]);
+    const pick = new RoomPick(d);
+    for (let i = 0; i < 2; i++) expect(pick.pick(middle, { ctrl: false, shift: false })).toBe(true);
+    expect(picked).toEqual([[pod], [cabin]]);
+    // Beside the ship there is none.
+    expect(pick.pick([20, 20], { ctrl: false, shift: false })).toBe(false);
   });
 });
