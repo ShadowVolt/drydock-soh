@@ -107,3 +107,24 @@ describe('after a step and after a refusal', () => {
     expect(api.EDIT_OPS).toContain('addForm');
   });
 });
+
+describe('the core\'s own words', () => {
+  it('a pale drawing is told which contrast to try, and that one reads it', () => {
+    const w = 60, h = 40;
+    const pixels = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const v = x >= 10 && x < 50 && y >= 10 && y < 30 ? 232 : 252;
+        pixels.set([v, v, v, 255], 4 * (y * w + x));
+      }
+    }
+    const png = api.pixelsPng(w, h, pixels);
+    const said = api.pictureOutline(png, { along: 'columns' }) as { unclear?: string };
+    expect(said.unclear).toContain('contrast 10');
+    expect(api.pictureOutline(png, { along: 'columns', contrast: 10 })).toHaveProperty('stations');
+  });
+
+  it('a rounded rectangle too round for its side is told in feet', () => {
+    expect(() => api.roundedRectProfile(4, 4, 9)).toThrow(/9 ft.*4 ft/);
+  });
+});

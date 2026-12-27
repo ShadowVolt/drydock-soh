@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The edit tools made from the core's edit registry, and apply_edits.
 import { describe, expect, it } from 'vitest';
+import { scriptName } from '../src/names';
 import { addRoom, applyEdit, box, commandOf, commandWithCompanion, isHidden, sectionLoft, setPartFlags, commandOfCompanionEdit, EDIT_DOCS, EDIT_OPS, EDIT_SIGNATURES, setPartName, PART_TYPES, facesOf, staleNormalCorners, EXTRUDE_FIN_NOTE, DOOR_SIDES_NOTE, DOOR_MOTION_WITH_KEPT_STATES, doorRecordOf } from '@drydock-soh/core/api';
 import * as api from '@drydock-soh/core/api';
 import { Session } from '../src/session';
@@ -460,7 +461,7 @@ describe('the edit tools', () => {
     const t = find(editTools, 'edit_with_symmetry');
     expect(t.inputSchema.required).toEqual(['links', 'edits']);
     const edits = t.inputSchema.properties!.edits as { items: { properties: { op: { enum: string[] } } } };
-    expect([...edits.items.properties.op.enum].sort()).toEqual(EDIT_OPS.filter((op) => op !== 'withSymmetry').sort());
+    expect([...edits.items.properties.op.enum].sort()).toEqual(EDIT_OPS.filter((op) => op !== 'withSymmetry').map(scriptName).sort());
     const s = await fresh();
     const made = await call(s, 'add_part_of_type', JSON.parse(JSON.stringify({ type: 'Hull', geom: { faces: { shapes: [{ shape: 'box', args: [[-1, -2, -2], [3, 2, 2]] }] } } })));
     const id = made.changed![0]!;
@@ -604,7 +605,7 @@ describe('the edit tools', () => {
   it('a refused single edit changes nothing', async () => {
     const s = await fresh();
     const before = s.requireDoc('t').design;
-    expect(await refusal(call(s, 'delete_part', { id: 999 }))).toMatch(/^edit 1 \(deletePart\)/);
+    expect(await refusal(call(s, 'delete_part', { id: 999 }))).toMatch(/^delete_part: /);
     expect(s.requireDoc('t').design).toBe(before);
     expect(s.requireDoc('t').undoLabel).toBeNull();
   });
@@ -739,7 +740,7 @@ describe('companion changes in the session', () => {
     const redone = await call(s, 'redo');
     expect(redone.text).toMatch(/^Redid "Rename Part": the part names changed\.\nCheck: 0 new problems, 0 resolved/);
     const both = await s.recheck('Dropped', { kind: 'companion', keys: ['names', 'stationSets', 'probes'] });
-    expect(both.text.split('\n')[0]).toBe('Dropped: the part names changed, the station sets changed, the saved probes changed.');
+    expect(both.text.split('\n')[0]).toBe('Dropped: the part names changed, the station sets changed, the saved routes changed.');
   });
 
   it('a host step that changed only the companion under a parts event is not reported as nothing changed', async () => {

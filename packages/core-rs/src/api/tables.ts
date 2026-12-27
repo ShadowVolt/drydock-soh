@@ -13328,7 +13328,7 @@ list_crew_roles then says whether each of these is worked, and what the transpor
     does: 'Get the volume that the systems need from the shape there is, without spoiling its look.',
     route: 'native',
     routeWhy: "hull_volume gives the game's three estimates and says which one decides; the last gains are made by finalize_design on a copy only.",
-    tools: ['hull_volume', 'add_part_of_type', 'fit_volumes', 'suggest_hull_volume', 'check'],
+    tools: ['hull_volume', 'fit_volumes', 'suggest_hull_volume', 'check'],
     page: `
 ## How the game measures
     hull_volume {}

@@ -204,7 +204,7 @@ describe('compare_with_reference', () => {
   it('refuses a front view without the width, naming the core field', async () => {
     const { s } = await withHull();
     writeFileSync(join(root, 'front-ref.png'), render(s.requireDoc('test').design, { view: 'front', textures: 'flat', labels: false, size: 200 }));
-    expect(await refusal(call(s, 'compare_with_reference', { references: [{ view: 'front', path: 'front-ref.png' }], length_ft: 20 }))).toMatch(/fitToReference: opts\.beamFt/);
+    expect(await refusal(call(s, 'compare_with_reference', { references: [{ view: 'front', path: 'front-ref.png' }], length_ft: 20 }))).toMatch(/compareWithReference: opts\.beamFt/);
     expect(await refusal(call(s, 'compare_with_reference', { references: [{ view: 'top', file: 'x.png' }], length_ft: 20 }))).toMatch(/references\[0\] has no field "file"/);
   });
 });
