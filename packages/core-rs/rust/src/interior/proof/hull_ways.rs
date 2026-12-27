@@ -98,7 +98,11 @@ impl Ship {
     }
 
     fn walked(&self) -> Vec<Arc<Mesh>> {
-        let r = room(self.s(), "Big");
+        self.walked_of("Big")
+    }
+
+    fn walked_of(&self, name: &str) -> Vec<Arc<Mesh>> {
+        let r = room(self.s(), name);
         r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| self.s().design().parts.held(p.part?)).flat_map(|p| p.meshes()).cloned().collect()
     }
 
@@ -220,6 +224,12 @@ fn pill() -> String {
     round_hull(&end.iter().rev().map(|[y, r]| [-y, *r]).chain(end.iter().copied()).collect::<Vec<_>>(), 36)
 }
 
+/// A ball of flat faces with a point at both ends of the ship's length.
+fn ball() -> String {
+    let end: Vec<[f64; 2]> = (0..16).map(|i| std::f64::consts::FRAC_PI_2 * (f64::from(i) + 0.5) / 16.0).map(|a| [40.0 * sin(a), 40.0 * cos(a)]).collect();
+    round_hull(&end.iter().rev().map(|[y, r]| [-y, *r]).chain(end.iter().copied()).collect::<Vec<_>>(), 48)
+}
+
 /// Thick at both ends and narrow between them.
 fn waist() -> String {
     let r = |u: f64| 7.0 + 15.0 * pow(sin(std::f64::consts::PI * (u.abs() * 1.15).min(1.0)), 2.0) * if u.abs() < 0.95 { 1.0 } else { 0.6 };
@@ -259,18 +269,70 @@ fn a_hole_in_a_round_hull_closes_again() {
     }
 }
 
+/// The room with a platform pulled so many feet out of its wall, and what was said.
+#[track_caller]
+fn with_platform(room_alone: &Ship, p: Vec3, ft: f64) -> (Ship, Vec<String>) {
+    let s = room_alone.s();
+    let mut x = Ship { doc: DesignDocument::new(s.design().clone(), Some(s.companion().clone())).unwrap() };
+    let a = GrabAsk { room: Some(RoomRef::Key(key(s, "Big"))), ..ask(p, scale(&p, -1.0 / length(&p))) };
+    let g = room_grab(s.design(), s.companion(), &a).unwrap().unwrap_or_else(|| panic!("no wall at {p:?}"));
+    let notes = x.try_edit(Edit::internal(Arc::new(PullRoom { to: by(&g, -ft, 0.0), grab: g }))).unwrap_or_else(|why| panic!("{p:?}: {why}"));
+    (x, notes)
+}
+
 /// Low in a round hull the wall leans out by unlike amounts along a platform's back, and the outline that goes on to it crossed itself: the pull was refused, for a "cutter" that wasn't closed.
 #[test]
 fn a_platform_out_of_a_wall_that_leans_out() {
+    let bare = Ship::new(&pill(), true);
     for (p, ft) in [([-1.84, -40.51, -10.07], 6.2), ([1.21, 40.39, -10.26], 8.2)] {
-        let mut x = Ship::new(&pill(), true);
-        let a = GrabAsk { room: Some(RoomRef::Key(key(x.s(), "Big"))), ..ask(p, scale(&p, -1.0 / length(&p))) };
-        let g = room_grab(x.s().design(), x.s().companion(), &a).unwrap().unwrap_or_else(|| panic!("no wall at {p:?}"));
-        x.try_edit(Edit::internal(Arc::new(PullRoom { to: by(&g, -ft, 0.0), grab: g }))).unwrap_or_else(|why| panic!("{p:?}: {why}"));
-        let stands = room(x.s(), "Platform");
-        let on = apply_point(&stands.frame, &[0.0, 0.0, 1.5]);
-        let held: Vec<bool> = [&stands, &room(x.s(), "Big")].iter().map(|r| r.parts.iter().filter(|q| q.job == OwnedJob::Walked).filter_map(|q| x.s().design().parts.held(q.part?)).flat_map(|q| q.meshes()).any(|m| is_inside_faces(m, &on))).collect();
+        let (x, _) = with_platform(&bare, p, ft);
+        let on = apply_point(&room(x.s(), "Platform").frame, &[0.0, 0.0, 1.5]);
+        let held = ["Platform", "Big"].map(|name| x.walked_of(name).iter().any(|m| is_inside_faces(m, &on)));
         assert_eq!(held, [true, false], "{p:?}: who is on the platform, at {on:?}, is on it alone");
+    }
+}
+
+/// Where three corners of a room's space lay in one line, it had a face as thin as a line there, and nothing could be cut out of that space, wherever it was: whoever stood on a platform was in the room
+/// as well, and fell through now and then.
+#[test]
+fn a_platform_out_of_a_round_wall_has_its_place_to_itself() {
+    /// Where one steps across from one space into the other both go on by less than this.
+    const HAIR_FT: f64 = 0.06;
+    type Pull = (Vec3, f64);
+    let hulls: [(&str, String, &[Pull]); 4] = [
+        ("ball", ball(), &[([23.82, 31.20, -7.30], 16.3), ([-14.76, 32.19, -18.56], 26.7), ([2.09, -39.94, 0.03], 18.5)]),
+        ("spindle", spindle(), &[([2.84, 75.55, -1.38], 27.0), ([-7.88, -39.10, -5.42], 22.5), ([-8.86, 12.76, -8.69], 4.0)]),
+        ("waist", waist(), &[([7.34, 41.10, -10.38], 11.1)]),
+        ("pill", pill(), &[([0.0, -44.97, 0.30], 24.0)]),
+    ];
+    for (hull, shape, pulls) in hulls {
+        let bare = Ship::new(&shape, true);
+        for t in bare.walked().iter().flat_map(|m| mesh_tris(m).collect::<Vec<_>>()) {
+            let longest = distance(&t[0], &t[1]).max(distance(&t[1], &t[2])).max(distance(&t[2], &t[0]));
+            assert!(length(&cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0]))) > 1e-4 * longest, "{hull}: a face as thin as a line, {t:?}");
+        }
+        for (p, ft) in pulls {
+            let what = format!("{hull}, {p:?} by {ft} ft");
+            let (x, notes) = with_platform(&bare, *p, *ft);
+            assert!(!notes.iter().any(|n| n.contains("couldn't cut")), "{what}: {notes:?}");
+            let (own, big) = (x.walked_of("Platform"), x.walked_of("Big"));
+            let deep_in = |l: &[Arc<Mesh>], q: &Vec3| l.iter().any(|m| is_inside_faces(m, q) && skin_of_faces(m).is_some_and(|s| skin_distance(&s, q, 1.0) > HAIR_FT));
+            let mut on_it = 0;
+            for m in &own {
+                let b = box_of(m.shape.pos.view().iter()).unwrap();
+                for i in 0..12 * 12 * 6 {
+                    let t = [i % 12, i / 12 % 12, i / 144].map(f64::from);
+                    let q: Vec3 = std::array::from_fn(|k| b.min[k] + (b.max[k] - b.min[k]) * (t[k] + 0.47) / [12.0, 12.0, 6.0][k]);
+                    if deep_in(&own, &q) {
+                        on_it += 1;
+                        assert!(!deep_in(&big, &q), "{what}: {q:?} is on the platform and in the room");
+                    }
+                }
+            }
+            assert!(on_it > 100, "{what}: {on_it}");
+            // Nor does the check take the hair for more.
+            assert!(!interior_problems(x.s().design(), x.s().companion()).unwrap().iter().any(|p| p.id == "rooms-overlap"), "{what}");
+        }
     }
 }
 

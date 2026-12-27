@@ -25,6 +25,7 @@ use crate::format::errors::{guarded, SohError};
 use crate::geometry::movement::height_above_floor;
 use crate::geometry::state::flight_state;
 use crate::geometry::voids::{is_inside_void, void_containing, VoidKind};
+use crate::geometry::walls::{skin_of_faces, skin_within};
 use crate::format::part_types::{BARRIER, ROOM_VOID};
 use crate::format::parts::PartId;
 use crate::geometry::rays::sight_hits;
@@ -123,6 +124,11 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
             let of_part = |x: &PartId| (if hair == Some(*x) { &drawn_in } else { &walks }).get(x);
             let (Some(Some(p)), Some(Some(q))) = (of_part(id), of_part(&other)) else { continue };
             let turned = dot(&p.up, &q.up);
+            // That hair again, where drawing in didn't take it away: a film along an upright side is as deep as the side is high. Any place in it is this near to the side of one of the two.
+            let in_hair = |at: &Vec3| {
+                let sides = |x: &PartId| walks.get(x).into_iter().flatten().flat_map(|w| &w.shells).filter_map(skin_of_faces);
+                hair.is_some() && sides(id).chain(sides(&other)).any(|s| skin_within(&s, at, SHARED_FT / 2.0))
+            };
             let mut worst: BTreeMap<Near, Slab> = BTreeMap::new();
             let mut barriers = None;
             let mut touching = vec![];
@@ -141,7 +147,7 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
                     if kind == Near::Touching && turned > 0.0 {
                         touching.push((s, *id, other));
                     }
-                    if worst.get(&kind).is_some_and(|w| w.ft <= s.ft) {
+                    if worst.get(&kind).is_some_and(|w| w.ft <= s.ft) || kind == Near::Shared && in_hair(&s.at) {
                         return;
                     }
                     if kind == Near::Thin {
