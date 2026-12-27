@@ -3,12 +3,12 @@
 // tools (room-tool.ts); what a pull means is the core's own answer (pullMeans), so Claude gets the pulls that the mouse has.
 import {
   arrayRooms as arrayRoomsEdit, duplicateRooms as duplicateRoomsEdit, getPart, linkedWith, PART_TYPES, pullMeans, pullRoom as pullRoomEdit, roomGrab, roomToBody as roomToBodyEdit, unlinkRooms,
-  type As, type Grab, type PullTo, type Vec3,
+  type As, type Edit, type Grab, type PullTo, type Vec3,
 } from '@drydock-soh/core/api';
-import type { Pair } from '../questions';
+import { questions, type Pair } from '../questions';
 import type { ToolDef } from '../tool';
 import { axis, placeOf, turnAbout } from './room-shapes';
-import { at3, keptRoom, keptRooms, listed, madeIn, num, pairOf, plural, POINT, recordsOf, refuse, ROOM, ROOMS, roomStep, roomTool, walkedToo, cutOutWords, type KeptRoom } from './room-tool';
+import { at3, keptRoom, keptRooms, listed, madeIn, num, pairOf, plural, POINT, recordsOf, refuse, ROOM, ROOMS, refusedWords, roomStep, roomTool, walkedToo, CUT_WALKED, type KeptRoom } from './room-tool';
 
 const recordOf = (p: Pair, key: string) => recordsOf(p.companion)!.rooms[key]!;
 const nameOf = (p: Pair, key: string): string => recordsOf(p.companion)?.rooms[key]?.name ?? key;
@@ -36,7 +36,7 @@ const pullRoom = roomTool(
     bend_deg: { type: 'array', description: "a hallway's leg bent [to the side, up], in degrees; 360 closes it", schema: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 } },
     as: { type: 'string', description: 'what it is to be, if it could be several', schema: { type: 'string', enum: AS } },
     twin: { type: 'boolean', description: 'on both sides of the ship, as twins' },
-    replace_walked: { type: 'boolean', description: 'for a platform: the user agreed that a walkable space of the room made outside Drydock is made again in the same shape, with the platform cut out of it. Without it a platform there is refused' },
+    replace_walked: CUT_WALKED,
     try: { type: 'boolean', description: 'say what it would make, and change nothing' },
   },
   async (s, v) => {
@@ -52,20 +52,33 @@ const pullRoom = roomTool(
       ...(v.as === undefined ? {} : { as: v.as as As }), ...(v.twin === undefined ? {} : { twin: v.twin }), ...walkedToo(v.replace_walked),
     };
     const means = pullMeans(pair.design, pair.companion, grab, to);
-    if (means.what === 'platform' && !v.replace_walked && !v.try && recordOf(pair, room.key).parts.some((p) => p.job === 'walked' && p.whose === 'user')) {
-      refuse(tool, cutOutWords(room.row.name));
-    }
-    if (means.why !== null && !v.try) refuse(tool, means.why);
+    if (means.why !== null && !v.try) refuse(tool, refusedWords(means.why));
     const other = means.others.length ? ` With as it could be ${listed(means.others, 20)}.` : '';
     const joins = means.joins === null ? '' : `, joining ${nameOf(pair, means.joins)}`;
     const cost = means.walked ? ` ${plural(means.walked.parts, 'walked part')}${means.walked.crew ? '' : ', and crew no longer go there'}.` : '';
-    if (v.try) return { text: `Only tried, nothing was changed. ${means.why === null ? `It would be: ${means.what}${joins}.${cost}${other}` : `It would be refused: ${means.why}`}` };
+    // The word had another meaning before, and an old script may still mean that.
+    const low = v.as === 'platform' ? " A platform is a floor with its own gravity. The low step is as: 'raised'." : '';
+    if (v.try) {
+      // What it means says nothing of what else is there, as another platform in the same place: that the edit itself tells, on a copy.
+      const why = means.why === null ? refusedOnCopy(pair, pullRoomEdit(grab, to)) : refusedWords(means.why);
+      return { text: `Only tried, nothing was changed. ${why === null ? `It would be: ${means.what}${joins}.${cost}${other}${low}` : `It would be refused: ${why}`}` };
+    }
     return roomStep(s, tool, 'Pull room', [pullRoomEdit(grab, to)], (after, before) => {
       const made = newRooms(after, before);
-      return `Pulled ${grab.of} of ${room.row.name}: ${means.what}${joins}.${made.length ? ` New: ${listed(made)}.` : ''}${cost}${other}`;
+      return `Pulled ${grab.of} of ${room.row.name}: ${means.what}${joins}.${made.length ? ` New: ${listed(made)}.` : ''}${cost}${other}${low}`;
     });
   },
 );
+
+/** Why an edit would be refused, tried on a copy; null when it would be made. */
+function refusedOnCopy(pair: Pair, edit: Edit): string | null {
+  try {
+    questions.applied(pair, { one: edit });
+    return null;
+  } catch (e) {
+    return refusedWords(e).replace(/ Nothing was changed\.$/, '');
+  }
+}
 
 /** The thing Claude names, by its key or by a place on it. */
 function grabOf(tool: string, pair: Pair, room: KeptRoom, of: string | undefined, at: Vec3 | undefined, whole: boolean, stretch: readonly [number, number] | undefined): Grab {

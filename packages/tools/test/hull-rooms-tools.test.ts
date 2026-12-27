@@ -112,6 +112,121 @@ describe("Claude's tools for hull rooms and platforms", () => {
     await expect(call(s, 'set_room_edges', { room: 'Deck', edges: ['all', 'p1.1'], open: true })).rejects.toThrow(/'all' alone/);
   });
 
+  it('set_room_edges says which openings to space are still open, and set_room_joint holds people at them', async () => {
+    const { s } = await hull([-40, -40, -4], [40, 40, 40]);
+    await call(s, 'add_room', { name: 'Bay', walls: 'plain', light: 'Bright', at: [0, 0, 0], size: [30, 30, 12] });
+    await call(s, 'join_rooms', { from: 'Bay', to: 'outside', by: 'opening', in: 'floor', at: [0, 0, 0], width: 10, height: 10 });
+    await call(s, 'join_rooms', { from: 'Bay', to: 'outside', by: 'opening', at: [15, 0, 0], width: 6, height: 8 });
+    await call(s, 'join_rooms', { from: 'Bay', to: 'outside', by: 'opening', in: 'ceiling', at: [8, 8, 12], width: 4, height: 4 });
+    const [floor, wall, ceiling] = Object.entries(recordsOf(companion(s))!.links).filter(([, l]) => l.kind === 'opening').map(([k]) => k) as [string, string, string];
+    const hold = async (): Promise<string> => (await call(s, 'set_room_edges', { room: 'Bay', edges: ['all'], open: false })).text;
+    const first = await hold();
+    expect(first).toMatch(new RegExp(`Still open to space[^\\n]*${floor} in the floor and ${wall} in a wall\\. set_room_joint with hold`));
+    expect(first).not.toContain(ceiling);
+    await call(s, 'set_room_joint', { link: floor, hold: true });
+    const then = await hold();
+    expect(then).toContain(`${wall} in a wall`);
+    expect(then).not.toContain(floor);
+    await call(s, 'set_room_joint', { link: wall, hold: true });
+    expect(await hold()).not.toMatch(/Still open/);
+    // What the tool says of itself promises no more.
+    expect(tools.find((t) => t.name === 'set_room_edges')!.description).toMatch(/rim of an opening to space is no edge: set_room_joint/);
+  });
+
+  it('an edge without a name goes by its place in the ship, in what is listed and in what is asked for', async () => {
+    const { s, part } = await pod();
+    await call(s, 'transform_parts', { ids: [part], matrix: [1, 0, 0, 30, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] });
+    await call(s, 'delete_part', { id: part });
+    const { text } = await call(s, 'list_rooms', { room: 'Pod' });
+    const line = /Nobody is held at: (.*)\./.exec(text)![1]!;
+    expect(line).not.toMatch(/\bat\b/);
+    const places = line.match(/\([^)]*\)/g)!;
+    expect(places).toHaveLength(4);
+    // In the ship, where the room is 30 ft to starboard: not in the room's own axes.
+    const xs = places.map((p) => Number(p.slice(1).split(',')[0]));
+    expect(Math.min(...xs)).toBeGreaterThan(5);
+    const chosen = () => record(s, 'Pod').openEdges;
+    await call(s, 'set_room_edges', { room: 'Pod', edges: [places[0]!], open: true });
+    expect(chosen()).toHaveLength(1);
+    await call(s, 'set_room_edges', { room: 'Pod', edges: [chosen()[0]!], open: false });
+    expect(chosen()).toEqual([]);
+    await expect(call(s, 'set_room_edges', { room: 'Pod', edges: ['(1, 2, 3)'], open: true })).rejects.toThrow(/has no edge \(1, 2, 3\); its edges are \(/);
+  });
+
+  it('join_rooms and set_room_joint take a place halfway up the wall of a room from a hull part', async () => {
+    const { s } = await hull([-40, -40, 0], [40, 40, 40]);
+    await call(s, 'add_room_from_hull', { part: s.doc!.design.parts[0]!.id, name: 'Pod' });
+    const { text } = await call(s, 'join_rooms', { from: 'Pod', to: 'outside', by: 'opening', at: [40, 0, 20], width: 6, height: 8 });
+    expect(text).toMatch(/^Joined Pod and the outside by an opening, \S+, 6 by 8 ft at \(40, 0, 20\)/);
+    const [key] = Object.keys(recordsOf(companion(s))!.links);
+    const link = () => recordsOf(companion(s))!.links[key!]!;
+    expect(link().gap).toBeNull();
+    // A place off the wall means the wall by it.
+    await call(s, 'set_room_joint', { link: key, at: [2, 37.5, 25] });
+    expect(link().gap).toBeNull();
+    const to = (link().ends[0] as { at: readonly number[] }).at;
+    expect([to[3], to[7], to[11]].map((x) => Math.round(x! * 10) / 10)).toEqual([2, 40, 25]);
+    // In the open there is none, and the way with the foot of a wall is named.
+    await expect(call(s, 'join_rooms', { from: 'Pod', to: 'outside', by: 'opening', at: [0, 0, 20] })).rejects.toThrow(/the foot of the nearest wall is at .* sill/);
+  });
+
+  it("a platform in a room whose walkable space is somebody's own: what Claude is told works for Claude, and does what it says", async () => {
+    const s = new Session(rootedFiles(root));
+    await call(s, 'new_design', { name: 'Own' });
+    await call(s, 'add_room', { name: 'Hall', walls: 'none', light: 'Bright', at: [0, 0, 0], size: [30, 30, 12] });
+    const walked = () => record(s, 'Hall').parts.filter((p) => p.job === 'walked').map((p) => p.part!);
+    const put = { room: 'Hall', at: [0, 0, 5], size: [8, 8] };
+    const pull = { room: 'Hall', at: [15, 0, 6], out: -6, as: 'platform' };
+    // Changed by hand, but not in its shape.
+    await call(s, 'set_part_settings', { id: walked()[0], values: { access: 3 } });
+    for (const [name, input] of [['add_platform', put], ['pull_room_wall', pull]] as const) {
+      await expect(call(s, name, input)).rejects.toThrow(/Ask the user, then give replace_walked.*in the same shape/);
+      await expect(call(s, name, input)).rejects.not.toThrow(/Preferences/);
+    }
+    expect((await call(s, 'pull_room_wall', { ...pull, try: true })).text).toMatch(/would be refused: .*replace_walked/);
+    const { text } = await call(s, 'add_platform', { ...put, replace_walked: true });
+    expect(text).toMatch(/in the same shape, with the platform cut out/);
+    await call(s, 'undo');
+    // In another shape a yes would get another space than was agreed to, so it is refused with one too.
+    await call(s, 'transform_parts', { ids: walked(), matrix: [0.8, 0, 0, 0, 0, 0.8, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] });
+    for (const more of [{}, { replace_walked: true }]) await expect(call(s, 'add_platform', { ...put, ...more })).rejects.toThrow(/another shape.*fix_room with how: 'refit'.*'fit_room'/);
+    await expect(call(s, 'apply_edits', { edits: [{ op: 'makeRoom', args: [{ starter: 'box', size: [8, 8, 9], frame: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 5, 0, 0, 0, 1] }, { platform: { in: rowOf(s, 'Hall').key } }] }] })).rejects.toThrow(/fix_room with how: 'refit'/);
+    await call(s, 'fix_room', { room: 'Hall', how: 'refit' });
+    await call(s, 'add_platform', put);
+    expect(rows(s).filter((r) => r.platform)).toHaveLength(1);
+  });
+
+  it('a platform on the floor of its room is refused with what works, and one too near the ceiling is made and told', async () => {
+    const s = new Session(rootedFiles(root));
+    await call(s, 'new_design', { name: 'Floors' });
+    await call(s, 'add_room', { name: 'Hall', walls: 'plain', light: 'Bright', at: [0, 0, 0], size: [30, 30, 12] });
+    const before = s.doc!.design;
+    for (const shape of [{ size: [8, 8] }, { whole_floor: true }]) await expect(call(s, 'add_platform', { room: 'Hall', at: [0, 0, 0], ...shape })).rejects.toThrow(/on the floor of Hall itself.*pull_room_wall with as: 'raised'/);
+    expect(s.doc!.design).toBe(before);
+    expect((await call(s, 'add_platform', { room: 'Hall', at: [0, 0, 4], size: [8, 8] })).text).not.toMatch(/stand upright/);
+    expect((await call(s, 'add_platform', { room: 'Hall', at: [10, 10, 9], size: [6, 6] })).text).toMatch(/only 2\.\d+ ft .* of height, too little to stand upright/);
+  });
+
+  it('paint on inner walls that goes is told, whatever takes it', async () => {
+    for (const [name, input] of [['set_room', { room: 'Pod', inner_walls: false }], ['push_pull', { id: 1, region: { faces: [0] }, opts: { distance: 3 } }], ['delete_room', { room: 'Pod' }]] as const) {
+      const { s, part } = await hull([-40, -40, 0], [40, 40, 40]);
+      await call(s, 'add_room_from_hull', { part, name: 'Pod', inner_walls: true });
+      const { seen } = record(s, 'Pod');
+      const [wall] = seen.kind === 'parts' ? seen.ids : [];
+      await call(s, 'paint_faces', { faces: [{ part: wall }], patch: { colorTheme: 5 } });
+      const r = await call(s, name, name === 'push_pull' ? { ...input, id: part } : input);
+      expect([r.text, ...(r.warnings ?? [])].join('\n'), name).toMatch(/paint on .*Undo brings it back/);
+    }
+  });
+
+  it('a platform given a name and a light in one call is a room of its own to the game, and nothing else is said', async () => {
+    const { s } = await pod();
+    await platform(s);
+    const { text } = await call(s, 'set_room', { room: 'Deck', name: 'Garden', light: 'Dim' });
+    expect(text).not.toMatch(/one room, with one light/);
+    expect(record(s, 'Garden').light[0]!.group).not.toBe(record(s, 'Pod').light[0]!.group);
+  });
+
   it('set_firing_point, and back to the station', async () => {
     const s = new Session(rootedFiles(root));
     await call(s, 'new_design', { name: 'Gunboat' });

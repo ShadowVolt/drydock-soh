@@ -4,17 +4,17 @@
 import {
   adoptRoom as adoptRoomEdit, bayFit, facesOf, FIT_DEFAULTS, fitWalked, gameLoad, liftDependents, INTERIOR_CHECKS, isInsideFaces, platformHeight, roomSpace, keepAboard, keepInside, layBarrierFloor, letDrydockKeep, loadDesign, makeRoom, mergeRooms as mergeRoomsEdit, moveRooms as moveRoomsEdit,
   fitRoomToWalked, ownedStates, PART_TYPES, planFollow, problemKey, proposeRoom, refitWalked, removeRoom, reshapeRoom, resizeRoom as resizeRoomEdit, roomContents, roomEdges, roomPlaced, roomUses, scaleRoom, setRoom as setRoomEdit, setRoomEdge, splitRoom as splitRoomEdit,
-  type BayCraft, type BayFit, type BayWhy, type Companion, type Corner, type Edit, type GravityHeight, type MakeRoomOptions, type FitResult, type FitTrouble, type GravityArea, type GravityDown, type LightArea, type Mat4, type OwnedJob, type Piece, type Problem, type RoomLink, type RoomPatch,
+  type BayCraft, type BayFit, type BayWhy, type Companion, type Corner, type Edit, type GravityHeight, type MakeRoomOptions, type FitResult, type FitTrouble, type GravityArea, type GravityDown, type LightArea, type Mat4, type OwnedJob, type Piece, type Problem, type RoomEdge, type RoomLink, type RoomPatch,
   type RoomProposal, type RoomRecord, type RoomRow, type RoomShape, type RoomSurfaces, type Space, type Vec2, type Vec3,
 } from '@drydock-soh/core/api';
 import { questions, type Pair } from '../questions';
 import type { Session } from '../session';
 import type { ToolDef, ToolResult } from '../tool';
-import { jointLines } from './joints';
+import { jointLines, openRims } from './joints';
 import { axis, applied, cornersOf, inverse, middleOf, placeOf, runLength, sidesOf, sizeOf, standing, sub, turnAbout, turned, piecesOf, unit } from './room-shapes';
 import {
   asKept, at3, BULGE, calledOf, CORNERS, fitted, freeName, GAP_WORDS, keptRoom, keptRooms, linkNamed, linkWords, listed, madeIn, num, OWN_PICTURES, FLAT_COLOR, pairOf, plural, point, POINT, problemsOf, recordsOf, refuse, REPLACE_WALKED, ROOM,
-  cutOutWords, roomNamed, ROOMS, roomsOf, roomStep, roomTool, walkedToo,
+  CUT_WALKED, roomNamed, ROOMS, roomsOf, roomStep, roomTool, walkedToo,
 } from './room-tool';
 
 const WALLS = { type: 'string', enum: ['plain', 'none'] } as const;
@@ -40,7 +40,7 @@ const SIZE = { ...POINT, description: 'width, length, height in feet' } as const
 const FLAT: GravityDown = { kind: 'flat', dir: [0, 0, -1] };
 const GRAVITY_HEIGHT = { anyOf: [{ type: 'string', enum: ['jump_out', 'full'] }, { type: 'number' }] } as const;
 const GRAVITY_HEIGHT_WORDS = "how high a platform's gravity goes: 'jump_out', so that the largest player can jump out of it (a new platform has this); 'full', up to the top of its room or the platform above; or feet";
-const INNER_WALLS = "a room from a hull part: walls of its own, copied from the hull's inner faces. Without them nothing of it is seen, and from inside one looks through the hull into space";
+const INNER_WALLS = "a room from a hull part: walls of its own, copied from the hull's inner faces. Without them nothing of it is seen, and from inside one looks through the hull into space. Taken away, they go with the paint on them";
 const HULL_DISTANCE = 'feet people stay from the hull, from 0 to what there is room for';
 function gravityHeight(tool: string, v: unknown): GravityHeight {
   if (v === 'jump_out') return 'jump-out';
@@ -188,7 +188,7 @@ function roomLines(s: Session, live: Pair, row: RoomRow, withParts: boolean): (s
   // A platform's edges are open until somebody holds them: open is no choice anybody made there.
   const chosen = row.key !== null && !row.platform;
   for (const [how, words] of [['no', 'Nobody is held at'], ['open', chosen ? 'Left open on purpose' : 'Open edges'], ...(row.platform ? ([['barrier', 'Held edges']] as const) : [])] as const) {
-    const at = [...new Set(edges.filter((e) => e.holds === how).map((e) => e.key))];
+    const at = edgesSaid(edges.filter((e) => e.holds === how));
     if (at.length) lines.push(`${words}: ${listed(at)}.`);
   }
   if (row.key !== null) {
@@ -457,15 +457,12 @@ const addPlatform = roomTool(
     joined_to: { type: 'string', description: 'a joint of the room, "link-4" or "Galley - Hall", that opens onto it from now on' },
     name: { type: 'string', description: 'unique in the ship' },
     light: { type: 'string', description: "'Bright', 'Dim' or 'Dark': a light of its own; the room's, and with it, when left out", schema: LIGHT },
-    replace_walked: { type: 'boolean', description: 'the user agreed that a walkable space of the room made outside Drydock is made again in the same shape, with the platform cut out of it. Without it a platform there is refused' },
+    replace_walked: CUT_WALKED,
   },
   (s, v) => {
     const tool = 'add_platform';
     const pair = pairOf(s, tool);
     const host = keptRoom(tool, pair, v.room);
-    if (!v.replace_walked && recordOf(pair.companion, host.key).parts.some((p) => p.job === 'walked' && p.whose === 'user')) {
-      refuse(tool, cutOutWords(host.row.name));
-    }
     const given = [v.size && 'size', v.outline && 'outline', v.whole_floor && 'whole_floor'].filter(Boolean) as string[];
     if (given.length !== 1) refuse(tool, given.length ? `give one of them, not ${listed(given)}.` : 'give its shape: a size, an outline, or whole_floor: true.');
     if (v.outline && v.outline.length < 3) tooFew(tool, 'outline');
@@ -499,13 +496,23 @@ const addPlatform = roomTool(
   },
 );
 
+/** An edge as Claude reads it: by its key, or by its middle in the ship where the key is a place in the room's own frame (rust/src/interior/edges.rs name_at). */
+const edgeSaid = (e: RoomEdge): string => (e.key.startsWith('at ') ? point(e.a.map((x, k) => (x + e.b[k]!) / 2)) : e.key);
+const edgesSaid = (edges: readonly RoomEdge[]): string[] => [...new Set(edges.map(edgeSaid))];
+const noEdge = (tool: string, room: string, edges: readonly RoomEdge[], name: string): never => refuse(tool, `${room} has no edge ${name}; ${edges.length ? `its edges are ${listed(edgesSaid(edges), 16)}` : 'it has none'}.`);
+/** The key of the edge called `name`, as it is said or as the core has it; undefined for none. */
+function edgeNamed(edges: readonly RoomEdge[], name: string): string | undefined {
+  const bare = (s: string): string => s.replace(/[\s()]/g, '');
+  return edges.find((e) => e.key === name || bare(edgeSaid(e)) === bare(name))?.key;
+}
+
 // setRoomEdge.
 const setRoomEdges = roomTool(
   'set_room_edges',
-  "Holds people at edges of a room or a platform with unseen barriers, or leaves those edges open, so that one steps or jumps off. A platform's edges and the rim of an opening to space in a floor are open until held. list_rooms with room gives the open edges by key.",
+  "Holds people at edges of a room or a platform with unseen barriers, or leaves those edges open, so that one steps or jumps off. A platform's edges are open until held. list_rooms with room gives the open edges by key, or by their place. The rim of an opening to space is no edge: set_room_joint with hold holds people there.",
   {
     room: ROOM,
-    edges: { type: 'array', required: true, items: { type: 'string' }, description: "their keys, such as 'p1.3', or ['all']" },
+    edges: { type: 'array', required: true, items: { type: 'string' }, description: "their keys, such as 'p1.3', or places, such as '(-38, 0, 2)', as list_rooms gives them; or ['all']" },
     open: { type: 'boolean', required: true, description: 'true: nobody is held there; false: people are held' },
   },
   (s, v) => {
@@ -515,14 +522,17 @@ const setRoomEdges = roomTool(
     const names = [...new Set(v.edges as string[])];
     const all = names.includes('all');
     if (!names.length || (all && names.length > 1)) refuse(tool, "give the edges' keys, or 'all' alone.");
-    const keys = [...new Set(roomEdges(pair.design, pair.companion, key).map((e) => e.key))];
-    const gone = all ? undefined : names.find((n) => !keys.includes(n));
-    if (gone !== undefined) refuse(tool, `${row.name} has no edge ${gone}; ${keys.length ? `its edges are ${listed(keys, 16)}` : 'it has none'}.`);
+    const edges = roomEdges(pair.design, pair.companion, key);
+    const keys = all ? ['all'] : [...new Set(names.map((n) => edgeNamed(edges, n) ?? noEdge(tool, row.name, edges, n)))];
     const what = all ? `all edges of ${row.name}` : `${listed(names)} of ${row.name}`;
-    return roomStep(s, tool, names.length === 1 && !all ? 'Change an edge' : 'Change edges', names.map((n) => setRoomEdge(key, n, v.open)), (after) => {
+    return roomStep(s, tool, keys.length === 1 && !all ? 'Change an edge' : 'Change edges', keys.map((k) => setRoomEdge(key, k, v.open)), (after) => {
       if (v.open) return `Open now: ${what}.`;
-      const bare = [...new Set(roomEdges(after.design, after.companion, key).filter((e) => (all || names.includes(e.key)) && e.holds === 'no').map((e) => e.key))];
-      return bare.length ? `Drydock is to hold ${what}, but people still fall off somewhere along ${listed(bare)}.` : `People are held at ${what}.`;
+      const bare = edgesSaid(roomEdges(after.design, after.companion, key).filter((e) => (all || keys.includes(e.key)) && e.holds === 'no'));
+      const rims = openRims(after, key);
+      return [
+        bare.length ? `Drydock is to hold ${what}, but people still fall off somewhere along ${listed(bare)}.` : `People are held at ${what}.`,
+        ...(rims.length ? [`Still open to space, so people can fall out there: ${listed(rims)}. set_room_joint with hold: true holds them at ${rims.length === 1 ? 'it' : 'each'}.`] : []),
+      ];
     });
   },
 );
@@ -919,11 +929,11 @@ const mendRoom = roomTool(
     };
     const edge = (open: boolean): Promise<ToolResult> => {
       const name = v.edge ?? refuse(tool, `${v.how} needs the edge's key, in edge.`);
-      const keys = [...new Set(roomEdges(pair.design, pair.companion, key).map((e) => e.key))];
-      if (!keys.includes(name)) refuse(tool, `${row.name} has no edge ${name}; ${keys.length ? `its edges are ${listed(keys, 16)}` : 'it has none'}.`);
-      return roomStep(s, tool, 'Change an edge', [setRoomEdge(key, name, open)], (after) => {
+      const edges = roomEdges(pair.design, pair.companion, key);
+      const at = edgeNamed(edges, name) ?? noEdge(tool, row.name, edges, name);
+      return roomStep(s, tool, 'Change an edge', [setRoomEdge(key, at, open)], (after) => {
         if (open) return `${name} of ${row.name} is open on purpose.`;
-        const bare = roomEdges(after.design, after.companion, key).some((e) => e.key === name && e.holds === 'no');
+        const bare = roomEdges(after.design, after.companion, key).some((e) => e.key === at && e.holds === 'no');
         return bare ? `Drydock is to hold ${name} of ${row.name}, but people still fall off somewhere along it.` : `People are held at ${name} of ${row.name}.`;
       });
     };

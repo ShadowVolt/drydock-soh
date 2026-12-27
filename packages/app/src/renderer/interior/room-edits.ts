@@ -68,8 +68,8 @@ export function asSet(edits: readonly api.Edit[], s: Pick<Settings, 'resizeWalke
 /** What every pull takes along of the user's settings, for its preview, for what it is said to be, and for the edit: whether a hallway's ends stay closed, and whether a platform may be cut out of a walked space made outside Drydock. */
 export const pullSettings = (): Pick<api.PullTo, 'walled' | 'walkedToo'> => ({ ...hallwayEnds(), ...(settingsSoFar()?.resizeWalked === 'remake' ? { walkedToo: true } : {}) });
 
-/** Core's note that a walked space of the user's was replaced (interior/make.rs `walked_too`): always shown, whatever else a step says. */
-const replaced = (notes: readonly string[]): string => notes.filter((n) => n.includes('Drydock made it again to fit the room')).join(' ');
+/** Core's note that a walked space of the user's was replaced, to fit its room or round a platform (interior/make.rs `walked_back`, `make_platform`): always shown, whatever else a step says. */
+const replaced = (notes: readonly string[]): string => notes.filter((n) => n.includes('was a part of your own. Drydock made it again')).join(' ');
 
 /** What goes in front of a change to `rooms`: each found one taken over, its parts as they are. Previews show the same list. */
 export function adoptions(d: RoomsDeps, rooms: readonly RoomId[]): api.Edit[] {

@@ -291,6 +291,33 @@ describe('the card of a room of a hull part', () => {
     // It is where its hull part is all the same.
     expect(x.field(t.width).disabled).toBe(true);
   });
+  it('painted inner walls are taken away only with a yes, and plain ones without a question', async () => {
+    const x = await hullCard();
+    await x.tick('what', h.line, true);
+    await vi.waitFor(() => expect(x.record('Hall').seen.kind).toBe('parts'));
+    const { seen } = x.record('Hall');
+    const wall = seen.kind === 'parts' ? seen.ids[0]! : 0;
+    const asked: { readonly message: string }[] = [];
+    let answer = 1;
+    vi.stubGlobal('window', { ...(globalThis as { window?: object }).window, drydock: { ask: async (q: { readonly message: string }) => (asked.push(q), answer) } });
+    await x.host.edit('paint', [api.setFaceAttributes(wall, 'all', { colorTheme: 5 })]);
+    await settle();
+    const before = x.host.mark;
+    await x.tick('what', h.line, false);
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    await settle();
+    expect(x.host.mark).toBe(before);
+    answer = 0;
+    await x.tick('what', h.line, false);
+    await vi.waitFor(() => expect(x.record('Hall').seen.kind).toBe('hull'));
+    expect(asked).toHaveLength(2);
+    // Nothing on them, nothing to ask.
+    await x.tick('what', h.line, true);
+    await vi.waitFor(() => expect(x.record('Hall').seen.kind).toBe('parts'));
+    await x.tick('what', h.line, false);
+    await vi.waitFor(() => expect(x.record('Hall').seen.kind).toBe('hull'));
+    expect(asked).toHaveLength(2);
+  });
   it('Distance to Hull takes any number', async () => {
     const x = await hullCard();
     await x.type(x.field(h.inset), '0.1');

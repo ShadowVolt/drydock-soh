@@ -341,7 +341,7 @@ Lengths are in feet. `tool_help` with the name of a tool gives all its inputs wi
 | Entrances and bays | `add_entrance` marks an entrance or builds it. `try_ship_in_room` tells if a ship, a box or a vehicle fits. |
 | People | `add_station_or_berth` (a station, screen, seat, berth, post, launcher, runway or parking spot), `attach_to_object`, `set_collision` (how people meet an object), `generate_walk_paths`, `check_crew_route`, `set_firing_point` (where a bay fires from) |
 
-**Platforms.** A platform is a room. All the room tools take its name, and `list_rooms` shows it below its room. Its edges are open until Claude holds them. This is also true for the rim of an opening to space in a floor.
+**Platforms.** A platform is a room. All the room tools take its name, and `list_rooms` shows it below its room. Its edges are open until Claude holds them. The rim of an opening to space is open too, and it is not an edge: `set_room_joint` with `hold: true` keeps people from going over it.
 
 **Turned rooms.** `list_rooms` with a room gives its corners in the axes of the room. If the room is not square to the ship, the first line tells how far it is turned, where its front points and the directions of its axes in the ship.
 

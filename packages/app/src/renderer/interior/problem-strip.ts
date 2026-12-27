@@ -252,7 +252,7 @@ export class ProblemStrip implements InteriorPanel {
     this.lost.hidden = lost.length === 0;
 
     const checks = shownChecks(this.d.host());
-    setText(this.calm, checks.result && !checks.updating && !checks.failed ? t.none : t.checking);
+    setText(this.calm, checks.updating ? t.checking : checks.failed !== null ? t.notChecked : checks.result ? t.none : t.checking);
     this.calm.hidden = this.items.length > 0 || !view?.rooms.length;
     const shown = this.items.slice(0, this.open ? undefined : 1);
     for (const key of [...this.lines.keys()]) if (!shown.some((x) => x.key === key)) this.lines.delete(key);
