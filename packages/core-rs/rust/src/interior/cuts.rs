@@ -36,6 +36,7 @@ use crate::format::parts::PartId;
 use crate::geometry::rasterise::tri_normal;
 use crate::mesh::{Columns, Mesh, MeshBuilder};
 use crate::model::change::ChangeEvent;
+use crate::model::commands::no_scale;
 use crate::model::edit::{Made, State};
 use crate::model::mat4::{apply_point, apply_vector, invert_affine, multiply, translation, Mat4};
 use crate::vec3::{cross, dot, length, sub, unit_div_over, Vec2, Vec3};
@@ -1009,9 +1010,11 @@ fn holes_astray(before: &Arc<RoomsEntry>, now: &Arc<RoomsEntry>, ids: &[PartId],
         };
         length(&sub(&at, &column(is, 3))) < 1e-6 && (0..3).all(turned)
     };
+    // A part of another size has its hole in that size too, of no use to a door that kept its own.
+    let kept_size = |key: &Text, l: &RoomLink| !no_scale(m) && now.links.get(key).is_some_and(|n| n.outline == l.outline);
     let gone = |key: &Text, l: &RoomLink| {
         let is = now.links.get(key).and_then(|l| link_frame(now, l));
-        made_of(l).cuts.iter().filter(|c| ids.contains(&c.part)).any(|c| !is.is_some_and(|is| went(&c.at, &is)))
+        made_of(l).cuts.iter().filter(|c| ids.contains(&c.part)).any(|c| kept_size(key, l) || !is.is_some_and(|is| went(&c.at, &is)))
     };
     before.links.iter().filter(|(k, l)| gone(k, l)).map(|(k, _)| k.clone()).collect()
 }

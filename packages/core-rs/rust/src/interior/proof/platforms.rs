@@ -1,13 +1,35 @@
 // SPDX-License-Identifier: MIT
 //! Platforms (platforms.rs), walked by the game's own step rule and with the parts in several orders, since the game asks overlapping spaces by chance: off every side and back, up out of
 //! one and down onto it, stopped from below; in every kind of room, turned, one over another; and the room as it was once they are gone.
+//!
+//! Each case says what somebody meets there. How a platform is kept and cut out isn't asked, but for the marks in the record.
 
-use super::kit::{at, made, rooms, ship};
+pub(super) mod walk;
+
+use self::walk::{Walks, STANDS_FT};
+use super::following::with;
+use super::hands::key;
+use super::kit::{also, at, axes, holding, links, made, moves, room, rooms, says, ship};
+use super::rooms::hull;
+use super::{bytes, empty_ship, sound, there_and_back};
 use crate::companion::index::write_companion;
 use crate::companion::text::read_companion;
-use crate::companion::{Companion, RoomRecord, RoomsEntry, Text};
-use crate::interior::platforms::{extra_changed, held_edges, host_of, platform_of, platforms_in, with_held_edges, with_platform, Platform, Reach};
+use crate::companion::{Companion, LinkEnd, OwnedJob, RoomRecord, RoomsEntry, Text};
+use crate::format::part_types::ROOM_VOID;
+use crate::geometry::voids::open_edges;
+use crate::interior::checks::interior_problems;
+use crate::interior::costs::{HULL_INSET_FT, WALKED_FACES};
+use crate::interior::extent::part_bounds;
+use crate::interior::platforms::{extra_changed, held_edges, host_of, platform_height, platform_of, platforms_in, whole_floor, with_held_edges, with_platform, Platform, Reach};
+use crate::interior::players::{middle_ft, JUMP_OUT_FT};
+use crate::model::change::Who;
+use crate::model::document::DesignDocument;
+use crate::model::edit::{Command, Cx, State};
+use crate::model::mat4::{apply_point, Mat4};
+use crate::vec3::{add, box_of, distance, lerp, Bounds, Vec2, Vec3};
 use std::sync::Arc;
+
+// ------------------------------------------------------------------ the record
 
 /// A ship's record with a stage in a hall, the stage marked so, as the file has it.
 fn marked(p: &Platform, held: &[Text]) -> (Text, Text, String) {
@@ -77,4 +99,708 @@ fn the_marks_go_along_with_a_scale_and_a_mirror() {
     assert_eq!(extra_changed(extra.clone(), 1.0, &|k| k.clone()), extra);
     let high = with_platform(None, Some(&Platform { reach: Reach::JumpOut, whole: false }));
     assert_eq!(extra_changed(high.clone(), 2.0, &swap), high);
+}
+
+// ------------------------------------------------------------------ ships and platforms
+
+/// No gravity, as a room's card writes it.
+const FLOATS: &str = r#"[{"mode":"none","down":{"kind":"flat","dir":[0,0,-1]},"middle":"nobody","pieces":null}]"#;
+/// All of the inside of the ship's first hull part, as one click makes it.
+const CUPOLA: &str = r#"{"op":"makeRoom","args":[{"inside":1},{"name":"Cupola"}]}"#;
+
+/// A room of a starter shape in which people float.
+fn floating(kind: &str, name: &str, size: Vec3) -> String {
+    format!(r#"{{"op":"makeRoom","args":[{{"starter":"{kind}","size":{size:?}}},{{"name":"{name}","gravity":{FLOATS}}}]}}"#)
+}
+
+/// A hull part of one shape with all of its inside a room.
+fn cupola(shape: &str, args: &str) -> State {
+    let hull = format!(r#"{{"op":"addPartOfType","args":["Hull",{{"faces":{{"shapes":[{{"shape":"{shape}","args":{args}}}]}}}}]}}"#);
+    also(&also(&empty_ship().unwrap(), &hull), CUPOLA)
+}
+
+/// A ball of a hull part, 45 ft from its middle to its skin.
+fn round_cupola() -> State {
+    cupola("sphere", "[[0,0,0],45,48,24]")
+}
+
+fn box_cupola() -> State {
+    cupola("box", "[[-40,-30,-20],[40,30,25]]")
+}
+
+/// Rooms well inside a hull.
+fn aboard(edits: &[String]) -> State {
+    ship([-90.0, -90.0, -30.0], [90.0, 90.0, 90.0], edits)
+}
+
+/// A hall 60 ft square and 40 high, in which people float.
+fn hall() -> State {
+    aboard(&[floating("box", "Hall", [60.0, 60.0, 40.0])])
+}
+
+/// A platform somebody puts into a room.
+#[derive(Clone)]
+struct Deck {
+    name: &'static str,
+    room: &'static str,
+    frame: Mat4,
+    /// Counterclockwise from above.
+    outline: Vec<Vec2>,
+    /// Somewhere well on it, off the round numbers.
+    on: Vec2,
+}
+
+fn rect(x: f64, y: f64) -> Vec<Vec2> {
+    [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(|[a, b]| [a * x, b * y]).to_vec()
+}
+
+/// 16 by 12 ft in the middle of the hall, 15.2 ft up.
+fn deck() -> Deck {
+    Deck::new("Deck", "Hall", at([0.3, -0.4, 15.2]), rect(16.0, 12.0))
+}
+
+impl Deck {
+    fn new(name: &'static str, room: &'static str, frame: Mat4, outline: Vec<Vec2>) -> Deck {
+        Deck { name, room, frame, outline, on: [0.53, -0.37] }
+    }
+
+    /// The edit that makes it, with more of what a platform can be told.
+    fn edit(&self, more: &str) -> String {
+        let corners: Vec<String> = self.outline.iter().map(|p| format!(r#"{{"at":{p:?}}}"#)).collect();
+        let piece = format!(r#"{{"id":"p1","outline":[{}],"floor":{{"z":0,"x":0,"y":0}},"ceiling":{{"z":8,"x":0,"y":0}}}}"#, corners.join(","));
+        format!(
+            r#"{{"op":"makeRoom","args":[{{"seen":{{"kind":"pieces","pieces":[{piece}]}},"frame":{:?}}},{{"name":"{}","platform":{{"in":"${}"{more}}}}}]}}"#,
+            self.frame, self.name, self.room
+        )
+    }
+
+    fn put_in(&self, s: &State) -> State {
+        also(s, &self.edit(""))
+    }
+
+    /// Over a place of its floor, `h` ft along its own up.
+    fn over(&self, p: Vec2, h: f64) -> Vec3 {
+        apply_point(&self.frame, &[p[0], p[1], h])
+    }
+
+    /// The same platform where its room has it now.
+    fn now(&self, s: &State) -> Deck {
+        Deck { frame: room(s, self.name).frame, ..self.clone() }
+    }
+
+    /// Two places over one side, `t` of the way along it: on the platform, and off it. For somebody who stands there.
+    fn at_side(&self, i: usize, t: f64) -> [Vec3; 2] {
+        let (a, b) = (self.outline[i], self.outline[(i + 1) % self.outline.len()]);
+        let long = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let out = [(b[1] - a[1]) / long, (a[0] - b[0]) / long];
+        [-1.6137, 1.4071].map(|ft| self.over([0, 1].map(|k| a[k] + (b[k] - a[k]) * t + out[k] * ft), STANDS_FT))
+    }
+
+    /// Each of its sides at these shares of its length.
+    fn sides(&self, along: &[f64]) -> Vec<(usize, f64)> {
+        (0..self.outline.len()).flat_map(|i| along.iter().map(move |t| (i, *t))).collect()
+    }
+}
+
+// ------------------------------------------------------------------ what somebody meets
+
+/// Off the platform one floats, and back on it one stands.
+#[track_caller]
+fn lets_off_and_back(w: &Walks, k: &Deck, sides: &[(usize, f64)]) {
+    for (i, t) in sides {
+        let [on, off] = k.at_side(*i, *t);
+        w.goes(&on, &off);
+        w.floats(k.room, &off);
+        w.goes(&off, &on);
+        w.stands(k.name, &on);
+    }
+}
+
+/// A jump takes one up out of its gravity, and down again one lands on it.
+#[track_caller]
+fn lets_out_above_and_lands(w: &Walks, k: &Deck) {
+    let (on, up) = (k.over(k.on, STANDS_FT), k.over([k.on[0] + 0.41, k.on[1] + 0.33], 8.3137));
+    w.goes(&on, &up);
+    w.floats(k.room, &up);
+    w.goes(&up, &on);
+    w.stands(k.name, &on);
+}
+
+/// Who comes from below stops at its underside.
+#[track_caller]
+fn stops_from_below(w: &Walks, k: &Deck) {
+    let under = k.over(k.on, -6.3137);
+    w.floats(k.room, &under);
+    let [least, most] = w.stopped(&under, &k.over(k.on, STANDS_FT)).map(|went| went - 6.3137);
+    assert!(least > -1.3 && most < -0.9, "one comes to {least:.2} and {most:.2} ft over its floor, and its underside is 1 ft under it");
+}
+
+/// All of it for a platform that hangs free in a room where people float.
+#[track_caller]
+fn is_a_platform(s: &State, k: &Deck, along: &[f64]) {
+    let w = Walks::of(s);
+    lets_off_and_back(&w, k, &k.sides(along));
+    lets_out_above_and_lands(&w, k);
+    stops_from_below(&w, k);
+}
+
+/// How far people get on a level way from the platform's middle, with it and in the same room before it was there: as far, to a hand's breadth, and with weight all the way.
+#[track_caller]
+fn goes_to_the_wall(bare: &State, s: &State, k: &Deck, toward: Vec2) {
+    const STEPS_FT: [f64; 2] = [0.05, 0.125];
+    let w = Walks::of(s);
+    let (on, past) = (k.over(k.on, STANDS_FT), k.over([k.on[0] + toward[0], k.on[1] + toward[1]], STANDS_FT));
+    let (before, now) = (Walks::of(bare).stopped_in(&on, &past, &STEPS_FT), w.stopped_in(&on, &past, &STEPS_FT));
+    assert!((0..2).all(|i| (before[i] - now[i]).abs() < 0.3), "toward {toward:.1?} one floated {before:.2?} ft and walks {now:.2?}");
+    w.weighs_from(&on, &lerp(&on, &past, (now[0] - 0.1) / distance(&on, &past)));
+}
+
+/// The box round all one sees of a room.
+fn seen(s: &State, name: &str) -> Bounds {
+    let r = room(s, name);
+    let parts = r.parts.iter().filter(|p| p.job == OwnedJob::Surfaces).filter_map(|p| s.design().parts.held(p.part?));
+    let ends: Vec<Vec3> = parts.filter_map(|p| part_bounds(p)).flat_map(|b| [b.min, b.max]).collect();
+    box_of(ends.iter()).unwrap()
+}
+
+#[track_caller]
+fn sees(s: &State, name: &str, min: Vec3, max: Vec3, near_ft: f64) {
+    let b = seen(s, name);
+    assert!((0..3).all(|k| (b.min[k] - min[k]).abs() < near_ft && (b.max[k] - max[k]).abs() < near_ft), "one sees {name} from {:.2?} to {:.2?}, not from {min:.2?} to {max:.2?}", b.min, b.max);
+}
+
+/// Nothing was put there that nobody asked for: no barrier at an edge, no lining, no other part.
+#[track_caller]
+fn has_nothing_unasked(s: &State, name: &str) {
+    let more: Vec<String> = room(s, name).parts.iter().filter(|p| p.part.is_some() && !matches!(p.job, OwnedJob::Walked | OwnedJob::Surfaces | OwnedJob::Light)).map(|p| format!("{:?} {}", p.job, p.key)).collect();
+    assert!(more.is_empty(), "{name} has {more:?}");
+}
+
+fn doc(s: &State) -> DesignDocument {
+    DesignDocument::new(s.design().clone(), Some(s.companion().clone())).unwrap()
+}
+
+/// One step of somebody's, with what the document has follow it.
+#[track_caller]
+fn step(d: &mut DesignDocument, edit: &str) {
+    let e = super::kit::edit_on(d.state(), edit);
+    d.apply(&Command::one(e), Who(0), &mut Cx::default()).unwrap_or_else(|why| panic!("{edit}: {}", why.message));
+}
+
+fn stepped(s: &State, edit: &str) -> State {
+    let mut d = doc(s);
+    step(&mut d, edit);
+    d.state().clone()
+}
+
+fn problems(s: &State) -> Vec<String> {
+    let mut l: Vec<String> = interior_problems(s.design(), s.companion()).unwrap().into_iter().map(|p| p.id).collect();
+    l.sort();
+    l
+}
+
+// ------------------------------------------------------------------ off it, over it, under it
+
+#[test]
+fn off_each_side_and_back() {
+    let k = deck();
+    let s = k.put_in(&hall());
+    let w = Walks::of(&s);
+    lets_off_and_back(&w, &k, &k.sides(&[0.18, 0.5, 0.83]));
+    // From its middle over a corner, and far out.
+    let (on, off) = (k.over(k.on, STANDS_FT), k.over([12.3, 9.1], STANDS_FT));
+    w.goes(&on, &off);
+    w.goes(&off, &on);
+    has_nothing_unasked(&s, "Deck");
+    assert_eq!(sound(&s).unwrap(), Vec::<String>::new());
+
+    // Drawn by its corners, with one that turns inward.
+    let k = Deck { on: [-4.47, -3.37], ..Deck::new("Deck", "Hall", at([0.3, -0.4, 15.2]), vec![[-10.0, -8.0], [10.0, -8.0], [10.0, 0.0], [0.0, 0.0], [0.0, 9.0], [-10.0, 9.0]]) };
+    let s = k.put_in(&hall());
+    is_a_platform(&s, &k, &[0.25, 0.7]);
+    has_nothing_unasked(&s, "Deck");
+    assert_eq!(sound(&s).unwrap(), Vec::<String>::new());
+}
+
+#[test]
+fn up_out_of_it_and_down_onto_it() {
+    let k = deck();
+    let s = k.put_in(&hall());
+    let w = Walks::of(&s);
+    lets_out_above_and_lands(&w, &k);
+    // Down at a slant from beside it, over its edge.
+    let (beside, on) = (k.over([14.1, 2.2], 11.3), k.over(k.on, STANDS_FT));
+    w.floats("Hall", &beside);
+    w.goes(&beside, &on);
+    w.stands("Deck", &on);
+}
+
+#[test]
+fn stopped_from_below() {
+    let k = deck();
+    let s = k.put_in(&hall());
+    let w = Walks::of(&s);
+    stops_from_below(&w, &k);
+    // Near a corner too, and at a slant.
+    for (from, to) in [([6.6, 4.7], [6.6, 4.7]), ([-3.1, 2.3], [2.9, -1.6])] {
+        let from = k.over(from, -6.3137);
+        let to = k.over(to, STANDS_FT);
+        let [_, most] = w.stopped(&from, &to);
+        assert!(lerp(&from, &to, most / distance(&from, &to))[2] < k.frame[11] - 0.9);
+    }
+
+    // Outside of a hull, between two that make the ship's box: there something unseen has to stop them. Straight up under its middle, where the game's rule for a sheet is sure.
+    let open = ship([-60.0, -60.0, -30.0], [60.0, 60.0, -20.0], &[hull("[-60,-60,60]", "[60,60,70]"), floating("box", "Hall", [60.0, 60.0, 40.0])]);
+    let s = k.put_in(&open);
+    let w = Walks::of(&s);
+    let [_, most] = w.stopped(&k.over([0.0, 0.0], -6.3137), &k.over([0.0, 0.0], STANDS_FT));
+    assert!(most < 6.3137, "one comes {:.2} ft over its floor", most - 6.3137);
+    // It is in nobody's way over the platform.
+    lets_off_and_back(&w, &k, &k.sides(&[0.5]));
+    lets_out_above_and_lands(&w, &k);
+}
+
+/// One sees a slab a foot thick, and over it nothing but the room.
+#[test]
+fn one_sees_a_slab() {
+    let k = deck();
+    let s = k.put_in(&hall());
+    sees(&s, "Deck", k.over([-8.0, -6.0], -1.0), k.over([8.0, 6.0], 0.0), 0.02);
+}
+
+// ------------------------------------------------------------------ in every kind of room
+
+#[test]
+fn in_a_round_room_a_ball_a_hallway_and_a_filled_part() {
+    let way = r#"{"op":"addCorridor","args":[{"run":{"start":[-40,0,0],"legs":[{"id":"l1","to":[40,0,0]}],"closed":false,"width":30,"height":26},"name":"Way"}]}"#;
+    let still = format!(r#"{{"op":"setRoom","args":["$Way",{{"gravity":{FLOATS}}}]}}"#);
+    let hung = |room: &'static str, z: f64, x: f64, y: f64| Deck::new("Deck", room, at([0.3, -0.4, z]), rect(x, y));
+    for (what, bare, k) in [
+        ("a round room", aboard(&[floating("round", "Drum", [60.0, 60.0, 30.0])]), hung("Drum", 12.2, 16.0, 12.0)),
+        ("a ball in which people float", aboard(&[floating("ball", "Ball", [60.0; 3])]), hung("Ball", 28.2, 14.0, 10.0)),
+        ("the middle of a ball with its floor all round", aboard(&[made("ball", "Ball", [60.0; 3], &at([0.0; 3]))]), hung("Ball", 28.2, 8.0, 7.0)),
+        ("a hallway", aboard(&[way.to_owned(), still]), hung("Way", 11.2, 12.0, 10.0)),
+        ("a round hull part", round_cupola(), hung("Cupola", -2.3, 16.0, 12.0)),
+        ("a hull part like a box", box_cupola(), hung("Cupola", 1.7, 16.0, 12.0)),
+    ] {
+        println!("in {what}");
+        let s = k.put_in(&bare);
+        is_a_platform(&s, &k, &[0.5]);
+        has_nothing_unasked(&s, "Deck");
+    }
+}
+
+/// Out of a round wall, drawn past it or ending a little short of it: one walks up to the wall, and nowhere behind the platform is there a sliver of the room in which one floats.
+#[test]
+fn out_of_a_round_wall() {
+    for (what, bare, name, z, wall) in [
+        ("a round room", aboard(&[floating("round", "Drum", [60.0, 60.0, 30.0])]), "Drum", 12.2, 30.0),
+        ("a ball", aboard(&[floating("ball", "Ball", [60.0; 3])]), "Ball", 28.2, 30.0),
+        ("a hull part", round_cupola(), "Cupola", -2.3, 45.0),
+    ] {
+        for end in [wall + 4.0, wall - 0.8] {
+            println!("in {what}, to {end}");
+            let front = wall - 14.0;
+            let k = Deck { on: [front + 3.1, 0.3], ..Deck::new("Deck", name, at([0.0, 0.0, z]), vec![[front, -6.0], [end, -6.0], [end, 6.0], [front, 6.0]]) };
+            let s = k.put_in(&bare);
+            let w = Walks::of(&s);
+            // Its front, and its two sides near the front.
+            let near = 4.3 / (end - front);
+            lets_off_and_back(&w, &k, &[(3, 0.3), (3, 0.8), (0, near), (2, 1.0 - near)]);
+            lets_out_above_and_lands(&w, &k);
+            stops_from_below(&w, &k);
+            goes_to_the_wall(&bare, &s, &k, [20.0, 0.0]);
+            for i in 0..=15 {
+                for y in [-5.6, -2.9, 0.2, 3.3, 5.6] {
+                    for h in [0.3, 1.9, 3.6] {
+                        let p = k.over([front + 0.4 + 0.9 * f64::from(i), y], h);
+                        assert!(!holding(&s, &p).iter().any(|r| r == name), "one floats at {p:.2?}, over the platform");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_whole_floor_reaches_the_hull_and_follows_it() {
+    let ground = |room: &'static str, frame: Mat4| Deck::new("Ground", room, frame, rect(4.0, 4.0));
+    let whole = |bare: &State, k: &Deck| also(bare, &k.edit(r#","whole":true"#));
+    let is_whole = |bare: &State, s: &State, k: &Deck| {
+        for i in 0..4 {
+            let a = (f64::from(i) * 90.0 + 23.0).to_radians();
+            goes_to_the_wall(bare, s, k, [90.0 * a.cos(), 90.0 * a.sin()]);
+        }
+        let w = Walks::of(s);
+        lets_out_above_and_lands(&w, k);
+        stops_from_below(&w, k);
+        has_nothing_unasked(s, "Ground");
+    };
+    // From wall to wall of a drawn hall, and after one of its walls was moved.
+    let bare = aboard(&[floating("box", "Hall", [60.0, 44.0, 40.0])]);
+    let k = ground("Hall", at([2.0, 1.0, 12.2]));
+    let s = whole(&bare, &k);
+    is_whole(&bare, &s, &k);
+    sees(&s, "Ground", [-30.0, -22.0, 11.2], [30.0, 22.0, 12.2], 0.02);
+    let wider = r#"{"op":"resizeRoom","args":["$Hall","p1.1",5]}"#;
+    let (bare, s) = (also(&bare, wider), also(&s, wider));
+    is_whole(&bare, &s, &k.now(&s));
+    sees(&s, "Ground", [-30.0, -22.0, 11.2], [35.0, 22.0, 12.2], 0.02);
+
+    // To the skin of a hull part, and after that was made longer.
+    let bare = box_cupola();
+    let k = ground("Cupola", at([2.0, 1.0, -4.8]));
+    let s = whole(&bare, &k);
+    is_whole(&bare, &s, &k);
+    sees(&s, "Ground", [-40.0, -30.0, -5.8], [40.0, 30.0, -4.8], 0.02);
+    let longer = r#"{"op":"transformParts","args":[[1],[1.25,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]]}"#;
+    let (bare, s) = (stepped(&bare, longer), stepped(&s, longer));
+    is_whole(&bare, &s, &k.now(&s));
+    sees(&s, "Ground", [-50.0, -30.0, -5.8], [50.0, 30.0, -4.8], 0.02);
+
+    // In a round one, and overhead with its floor down.
+    let bare = round_cupola();
+    let k = ground("Cupola", at([2.0, 1.0, -2.3]));
+    let s = whole(&bare, &k);
+    is_whole(&bare, &s, &k);
+    let r = (45.0_f64 * 45.0 - 2.3 * 2.3).sqrt();
+    sees(&s, "Ground", [-r, -r, -3.3], [r, r, -2.3], 0.4);
+    let k = ground("Cupola", axes([1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [2.0, 1.0, 6.3]));
+    is_whole(&bare, &whole(&bare, &k), &k);
+}
+
+/// What the pointer shows before the click: the room's outline at that height, and none where the room isn't.
+#[test]
+fn the_outline_of_a_whole_floor() {
+    for (s, name, wide) in [(aboard(&[floating("box", "Hall", [60.0, 44.0, 40.0])]), "Hall", [30.0, 22.0]), (box_cupola(), "Cupola", [40.0, 30.0])] {
+        let ask = |p: Vec3| whole_floor(s.design(), s.companion(), &key(&s, name), &p).unwrap();
+        let ring = ask([2.0, 1.0, 9.3]).unwrap();
+        let b = box_of(ring.iter()).unwrap();
+        assert!((0..2).all(|k| (b.min[k] + wide[k]).abs() < 0.02 && (b.max[k] - wide[k]).abs() < 0.02) && ring.iter().all(|p| (p[2] - 9.3).abs() < 1e-6), "{ring:?}");
+        assert!(ask([2.0, 1.0, 70.0]).is_none() && ask([75.0, 1.0, 9.3]).is_none());
+    }
+}
+
+#[test]
+fn turned_by_33_and_180_degrees() {
+    for deg in [33.0_f64, 180.0] {
+        println!("turned by {deg}");
+        let (c, d) = (deg.to_radians().cos(), deg.to_radians().sin());
+        let k = Deck { frame: axes([1.0, 0.0, 0.0], [0.0, c, d], [0.0, -d, c], [0.3, -0.4, 20.4]), ..deck() };
+        let s = k.put_in(&hall());
+        is_a_platform(&s, &k, &[0.2, 0.75]);
+        has_nothing_unasked(&s, "Deck");
+        assert_eq!(sound(&s).unwrap(), Vec::<String>::new());
+    }
+}
+
+/// Where the room's own down is the platform's too, stepping off is a fall and nothing holds one: weight everywhere, and no height to choose.
+#[test]
+fn where_the_room_has_the_same_down_nobody_floats() {
+    let bare = aboard(&[made("box", "Hall", [60.0, 60.0, 40.0], &at([0.0; 3]))]);
+    let k = deck();
+    let s = k.put_in(&bare);
+    let w = Walks::of(&s);
+    for (i, t) in k.sides(&[0.5]) {
+        let [on, off] = k.at_side(i, t);
+        w.goes(&on, &off);
+        let there = w.at(&off);
+        assert!(there.room == "Hall" && there.weighs && (there.over_ft - 15.2 - STANDS_FT).abs() < 0.02, "{there:?}");
+        w.goes(&off, &on);
+        w.stands("Deck", &on);
+        w.weighs_from(&on, &off);
+    }
+    let (on, up) = (k.over(k.on, STANDS_FT), k.over(k.on, 40.0));
+    let [least, _] = w.stopped(&on, &up);
+    w.weighs_from(&on, &k.over(k.on, STANDS_FT + least - 0.1));
+    has_nothing_unasked(&s, "Deck");
+    assert!(!platform_height(s.design(), s.companion(), &key(&s, "Deck")).unwrap().shown);
+    assert_eq!(sound(&s).unwrap(), Vec::<String>::new());
+}
+
+// ------------------------------------------------------------------ how high its gravity goes
+
+#[test]
+fn gravity_goes_as_high_as_it_is_set() {
+    let (bare, k) = (hall(), deck());
+    let set = |s: &State, to: &str| also(s, &format!(r#"{{"op":"setRoom","args":["$Deck",{{"gravityHeight":{to}}}]}}"#));
+    let ends_at = |s: &State, ft: f64| {
+        let w = Walks::of(s);
+        assert!(w.at(&k.over(k.on, ft - 0.2)).weighs && !w.at(&k.over(k.on, ft + 0.2)).weighs, "its gravity doesn't end {ft:.2} ft up");
+        let h = platform_height(s.design(), s.companion(), &key(s, "Deck")).unwrap();
+        assert!(h.shown && (h.ft - ft).abs() < 0.01, "{h:?}");
+    };
+    // To begin with, so high that the largest player jumps out of it.
+    let s = k.put_in(&bare);
+    ends_at(&s, middle_ft(s.companion()) + JUMP_OUT_FT);
+    let higher = set(&s, "7.5");
+    ends_at(&higher, 7.5);
+    lets_off_and_back(&Walks::of(&higher), &k, &k.sides(&[0.5]));
+    ends_at(&also(&bare, &k.edit(r#","gravityHeight":7.5"#)), 7.5);
+    // Up to where people get in the room, so nobody leaves by a jump.
+    let full = set(&higher, r#""full""#);
+    let w = Walks::of(&full);
+    let (on, up) = (k.over(k.on, STANDS_FT), k.over(k.on, 40.0));
+    let (before, now) = (Walks::of(&bare).stopped(&on, &up), w.stopped(&on, &up));
+    assert!((before[0] - now[0]).abs() < 0.3, "one floated {before:?} ft up, and it is {now:?} now");
+    w.weighs_from(&on, &k.over(k.on, STANDS_FT + now[0] - 0.1));
+    lets_off_and_back(&w, &k, &k.sides(&[0.5]));
+    assert!(platform_height(full.design(), full.companion(), &key(&full, "Deck")).unwrap().shown);
+    assert!(bytes(&set(&full, r#""jump-out""#)).unwrap() == bytes(&s).unwrap(), "set back, all is as it was");
+}
+
+// ------------------------------------------------------------------ several of them
+
+#[test]
+fn one_over_another() {
+    let low = Deck::new("Low", "Hall", at([0.3, -0.4, 8.2]), rect(26.0, 24.0));
+    let high = Deck::new("High", "Hall", at([1.3, 0.6, 22.4]), rect(12.0, 10.0));
+    // Whichever of the two is there first.
+    for order in [[&low, &high], [&high, &low]] {
+        let s = order.iter().fold(hall(), |s, k| k.put_in(&s));
+        is_a_platform(&s, &low, &[0.5]);
+        is_a_platform(&s, &high, &[0.5]);
+        assert_eq!(sound(&s).unwrap(), Vec::<String>::new());
+
+        // With gravity all the way up from the lower one, it ends under the upper one's slab and goes on beside it.
+        let s = also(&s, r#"{"op":"setRoom","args":["$Low",{"gravityHeight":"full"}]}"#);
+        let w = Walks::of(&s);
+        let (on, slab) = (low.over(low.on, STANDS_FT), 22.4 - 8.2 - 1.0);
+        let went = w.stopped(&on, &low.over(low.on, 17.0)).map(|x| x + STANDS_FT);
+        assert!(went[0] > slab - 0.3 && went[1] < slab + 0.1, "{went:?}, and the slab is {slab} ft up");
+        w.weighs_from(&on, &low.over(low.on, went[0] - 0.1));
+        let beside = low.over([10.4, 2.2], 20.0);
+        w.weighs_from(&low.over([10.4, 2.2], STANDS_FT), &beside);
+        assert_eq!(w.at(&beside).room, "Low");
+        // Off the upper one one falls to the lower.
+        for (i, t) in high.sides(&[0.5]) {
+            let [on, off] = high.at_side(i, t);
+            w.goes(&on, &off);
+            let there = w.at(&off);
+            assert!(there.room == "Low" && there.weighs && (there.over_ft - 14.2 - STANDS_FT).abs() < 0.02, "{there:?}");
+            w.goes(&off, &on);
+            w.stands("High", &on);
+        }
+    }
+}
+
+/// So many that the room's space takes several parts: each closed and of few faces, and nobody is stopped or lifted where they meet.
+#[test]
+fn ten_in_one_room() {
+    const NAMES: [&str; 10] = ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P10"];
+    const UP_FT: [f64; 10] = [9.2, 30.4, 17.6, 44.8, 25.1, 38.3, 12.7, 52.5, 21.9, 33.6];
+    for (bare, name) in [(aboard(&[floating("box", "Hall", [170.0, 80.0, 70.0])]), "Hall"), (cupola("cylinder", "[[0,0,-5],90,85,48]"), "Cupola")] {
+        println!("in {name}");
+        let place = |i: usize| [28.0 * (i % 5) as f64 - 55.3, if i < 5 { -22.0 } else { 22.0 }];
+        let decks: Vec<Deck> = (0..10).map(|i| Deck::new(NAMES[i], name, at([place(i)[0], place(i)[1], UP_FT[i]]), rect(12.0 + 2.0 * (i % 3) as f64, 10.0 + 3.0 * (i % 2) as f64))).collect();
+        let s = decks.iter().fold(bare, |s, k| k.put_in(&s));
+        assert_eq!(platforms_in(&rooms(&s), &key(&s, name)).len(), 10);
+        for r in rooms(&s).rooms.values() {
+            for p in r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| s.design().parts.held(p.part?)) {
+                assert!(p.meshes().all(|m| f64::from(m.faces()) <= WALKED_FACES.quiet && open_edges(m).is_empty()), "{}: {:?} faces", r.name, p.meshes().map(|m| m.faces()).collect::<Vec<_>>());
+            }
+        }
+        let w = Walks::of(&s);
+        for k in &decks {
+            lets_off_and_back(&w, k, &k.sides(&[0.5]));
+            lets_out_above_and_lands(&w, k);
+            stops_from_below(&w, k);
+        }
+        // Down the middle between the two rows, from the height of each to that of the next.
+        let free = |i: usize| [place(i)[0], 0.3 * i as f64 - 1.4, UP_FT[i] + 4.2];
+        for i in 1..10 {
+            w.floats(name, &free(i));
+            w.goes(&free(i - 1), &free(i));
+        }
+    }
+}
+
+#[test]
+fn two_in_one_place_are_refused_by_name() {
+    let k = deck();
+    let s = k.put_in(&hall());
+    let shelf = |x: f64, z: f64| Deck::new("Shelf", "Hall", at([x, 1.4, z]), rect(10.0, 8.0));
+    let why = says(&s, &shelf(5.3, 15.6).edit("")).err().expect("their slabs run through each other");
+    assert!(why.contains("Deck"), "{why}");
+    // Over it and beside it there is room.
+    for other in [shelf(5.3, 25.6), shelf(17.8, 15.2)] {
+        let two = other.put_in(&s);
+        is_a_platform(&two, &other, &[0.5]);
+        // Moved into it, it is refused as well, and the ship stays as it is.
+        let by = [5.3 - other.frame[3], 0.0, 15.6 - other.frame[11]];
+        let mut d = doc(&two);
+        let e = super::kit::edit_on(&two, &moves("Shelf", by));
+        let why = d.apply(&Command::one(e), Who(0), &mut Cx::default()).err().expect("moved into the other").message;
+        assert!(why.contains("Deck"), "{why}");
+        assert!(bytes(d.state()).unwrap() == bytes(&two).unwrap() && d.undo().is_none());
+    }
+}
+
+// ------------------------------------------------------------------ moved, deleted, undone
+
+#[test]
+fn moved_with_its_room() {
+    let k = deck();
+    let s = k.put_in(&hall());
+    let by = [9.3, -6.1, 4.2];
+    let moved = also(&s, &moves("Hall", by));
+    let now = k.now(&moved);
+    assert!(distance(&now.over([0.0; 2], 0.0), &add(&k.over([0.0; 2], 0.0), &by)) < 1e-9);
+    is_a_platform(&moved, &now, &[0.5]);
+    // Moved by itself in its room, its old place is the room's again.
+    let aside = also(&s, &moves("Deck", [-15.0, 9.0, 7.0]));
+    is_a_platform(&aside, &k.now(&aside), &[0.5]);
+    Walks::of(&aside).floats("Hall", &k.over([5.1, -3.2], 1.0));
+    assert_eq!(there_and_back(&s).unwrap(), Vec::<String>::new());
+}
+
+/// A crate on a platform goes with it, and one on the floor under it, or on a platform under it, stays.
+#[test]
+fn what_stands_on_it_goes_along() {
+    let low = Deck::new("Low", "Hall", at([0.0, 0.0, 8.2]), rect(26.0, 24.0));
+    let high = Deck::new("High", "Hall", at([0.0, 0.0, 22.4]), rect(12.0, 10.0));
+    let s = high.put_in(&low.put_in(&hall()));
+    let thing = |s: &State, z: f64, tall: f64| with(s, &format!(r#"{{"op":"addPartOfType","args":["Mesh",{{"faces":{{"shapes":[{{"shape":"box","args":[[-1,-1,{z:?}],[1,1,{:?}]]}}]}}}}]}}"#, z + tall));
+    let (s, on_floor) = thing(&s, 0.0, 3.0);
+    // Taller than the gravity it stands in.
+    let (s, on_low) = thing(&s, 8.2, 6.0);
+    let (s, on_high) = thing(&s, 22.4, 3.0);
+    let all = [on_floor, on_low, on_high];
+    for (name, goes) in [("Low", [false, true, false]), ("High", [false, false, true])] {
+        let moved = also(&s, &moves(name, [2.0, 3.0, 0.7]));
+        let went = all.map(|id| {
+            let [a, b] = [&s, &moved].map(|s| part_bounds(s.design().parts.held(id).unwrap()).unwrap().min);
+            distance(&add(&a, &[2.0, 3.0, 0.7]), &b) < 1e-6
+        });
+        assert_eq!(went, goes, "{name} moved");
+    }
+}
+
+#[test]
+fn deleted_and_the_room_is_as_it_was() {
+    const GONE: &str = r#"{"op":"removeRoom","args":["$Deck"]}"#;
+    for (bare, name, z) in [
+        (hall(), "Hall", 15.2),
+        (aboard(&[made("box", "Hall", [60.0, 60.0, 40.0], &at([0.0; 3]))]), "Hall", 15.2),
+        (aboard(&[floating("ball", "Ball", [60.0; 3])]), "Ball", 28.2),
+        (round_cupola(), "Cupola", -2.3),
+        (box_cupola(), "Cupola", 1.7),
+    ] {
+        println!("in {name}");
+        let k = Deck::new("Deck", name, at([0.3, -0.4, z]), rect(16.0, 12.0));
+        let s = k.put_in(&bare);
+        assert!(bytes(&s).unwrap() != bytes(&bare).unwrap());
+        assert!(bytes(&also(&s, GONE)).unwrap() == bytes(&bare).unwrap(), "{name} isn't as it was");
+        // The later of two, and the other stays as it was.
+        let two = Deck::new("Shelf", name, at([0.3, -0.4, z - 9.0]), rect(10.0, 8.0)).put_in(&s);
+        assert!(bytes(&also(&two, &GONE.replace("Deck", "Shelf"))).unwrap() == bytes(&s).unwrap(), "{name}: the first isn't as it was");
+    }
+}
+
+#[test]
+fn a_room_that_is_deleted_takes_its_platforms_along() {
+    let s = Deck::new("Shelf", "Hall", at([0.3, -0.4, 27.2]), rect(10.0, 8.0)).put_in(&deck().put_in(&hall()));
+    let gone = also(&s, r#"{"op":"removeRoom","args":["$Hall"]}"#);
+    assert_eq!(rooms(&gone).rooms.len(), 0);
+    assert_eq!(gone.design().parts.iter().filter(|p| p.ty == ROOM_VOID).count(), 0);
+    assert_eq!(gone.design().parts.len(), aboard(&[]).design().parts.len(), "the hull alone is left");
+}
+
+#[test]
+fn one_step_of_undo() {
+    let (bare, k) = (hall(), deck());
+    let s = k.put_in(&bare);
+    for (from, edit) in [
+        (&bare, k.edit("")),
+        (&bare, k.edit(r#","whole":true"#)),
+        (&s, moves("Deck", [4.0, -3.0, 5.0])),
+        (&s, moves("Hall", [4.0, -3.0, 5.0])),
+        (&s, r#"{"op":"setRoom","args":["$Deck",{"gravityHeight":"full"}]}"#.to_owned()),
+        (&s, r#"{"op":"resizeRoom","args":["$Deck","p1.1",3]}"#.to_owned()),
+        (&s, r#"{"op":"removeRoom","args":["$Deck"]}"#.to_owned()),
+        (&s, r#"{"op":"removeRoom","args":["$Hall"]}"#.to_owned()),
+    ] {
+        let mut d = doc(from);
+        let was = bytes(d.state()).unwrap();
+        step(&mut d, &edit);
+        let now = bytes(d.state()).unwrap();
+        assert!(now != was, "{edit}");
+        assert!(d.undo().is_some() && bytes(d.state()).unwrap() == was, "{edit}: undone, the ship isn't what it was");
+        assert!(d.undo().is_none(), "{edit}: it was more than one step");
+        assert!(d.redo().is_some() && bytes(d.state()).unwrap() == now, "{edit}: done again, it isn't the same");
+    }
+}
+
+// ------------------------------------------------------------------ joined, and at the hull
+
+/// The mouth of a hallway pulled into the room: from the hallway one walks onto the platform, with weight all the way.
+#[test]
+fn a_hallway_opens_onto_it() {
+    let way = r#"{"op":"addCorridor","args":[{"run":{"start":[30,0,15.2],"legs":[{"id":"l1","to":[70,0,15.2]}],"closed":false,"width":8,"height":9},"name":"Way"}]}"#;
+    let bare = also(&hall(), way);
+    assert_eq!(links(&bare).len(), 1);
+    let k = Deck::new("Deck", "Hall", at([24.0, 0.0, 15.2]), rect(12.0, 8.0));
+    let s = also(&bare, &k.edit(r##","joint":"#0""##));
+    let l = &links(&s)[0];
+    let ends: Vec<Text> = l.ends.iter().filter_map(|e| if let LinkEnd::Room { room, .. } = e { Some(room.clone()) } else { None }).collect();
+    assert!(l.gap.is_none() && ends.contains(&key(&s, "Deck")) && ends.contains(&key(&s, "Way")) && !ends.contains(&key(&s, "Hall")), "{ends:?}, {:?}", l.gap);
+    let w = Walks::of(&s);
+    for y in [-1.7, 0.3, 1.4] {
+        let (inside, on) = ([48.3, y, 15.2 + STANDS_FT], k.over([-2.1, y], STANDS_FT));
+        w.goes(&inside, &on);
+        w.goes(&on, &inside);
+        w.weighs_from(&inside, &on);
+        w.stands("Way", &inside);
+        w.stands("Deck", &on);
+    }
+    lets_off_and_back(&w, &k, &[(3, 0.3), (3, 0.7), (0, 0.3), (2, 0.7)]);
+}
+
+/// Nobody is told that something is near the hull: what an edit says, and what the checks say after it, is the same in the middle of the hull and right against it.
+#[test]
+fn a_room_against_the_hull_is_made_and_nothing_said() {
+    let same = |what: &str, s: &State, there: &str, near: &str| {
+        let [(a, said), (b, said_near)] = [there, near].map(|e| says(s, e).unwrap_or_else(|why| panic!("{what}: {why}")));
+        assert_eq!(said_near, said, "{what}");
+        assert_eq!(problems(&b), problems(&a), "{what}");
+        b
+    };
+    // A drawn room, its wall a hand's breadth from the skin and on it.
+    let empty = aboard(&[]);
+    for x in [79.7, 80.0] {
+        same("a drawn room", &empty, &made("box", "Cabin", [20.0, 20.0, 10.0], &at([0.0; 3])), &made("box", "Cabin", [20.0, 20.0, 10.0], &at([x, 0.0, 0.0])));
+    }
+    // All of a hull part, with people right up to the skin.
+    let bare = also(&empty_ship().unwrap(), &hull("[-40,-30,-20]", "[40,30,25]"));
+    let near = same("a hull part", &bare, CUPOLA, &CUPOLA.replace(r#""inside":1"#, r#""inside":1,"insetFt":0"#));
+    assert_eq!(holding(&near, &[39.9, 3.0, 2.0]), ["Cupola"]);
+    // A platform whose side lies on the skin, and one that goes through it.
+    for s in [box_cupola(), near] {
+        for x in [32.0, 34.0] {
+            let k = |x: f64| Deck::new("Deck", "Cupola", at([x, 0.4, 1.7]), rect(16.0, 12.0)).edit("");
+            same("a platform", &s, &k(0.0), &k(x));
+        }
+    }
+}
+
+#[test]
+fn the_distance_changes_and_comes_back() {
+    // One platform free, and one that goes to the wall.
+    let k = Deck { on: [29.3, 0.3], ..Deck::new("Shelf", "Cupola", at([0.0, 0.0, 1.7]), vec![[26.0, -6.0], [44.0, -6.0], [44.0, 6.0], [26.0, 6.0]]) };
+    let s = k.put_in(&Deck::new("Deck", "Cupola", at([0.3, -0.4, 1.7]), rect(16.0, 12.0)).put_in(&box_cupola()));
+    let set = |s: &State, ft: f64| says(s, &format!(r#"{{"op":"setRoom","args":["$Cupola",{{"insetFt":{ft:?}}}]}}"#));
+    let farther = set(&s, 4.0).unwrap().0;
+    for (s, ft) in [(&s, HULL_INSET_FT), (&farther, 4.0)] {
+        let w = Walks::of(s);
+        // Floating, and on the platform.
+        for (from, to) in [([10.3, 20.2, -8.1], [50.0, 20.2, -8.1]), (k.over(k.on, STANDS_FT), k.over([50.0, 0.3], STANDS_FT))] {
+            for went in w.stopped(&from, &to) {
+                assert!((40.0 - ft - from[0] - went).abs() < 0.3, "{ft} ft from the hull, and one gets to {:.2}", from[0] + went);
+            }
+        }
+    }
+    let back = set(&farther, HULL_INSET_FT).unwrap().0;
+    assert!(bytes(&back).unwrap() == bytes(&s).unwrap(), "the first distance again, and all is as it was");
+    // More than there is room for is refused, and so is less than none.
+    assert!(set(&s, 24.0).is_err() && set(&s, -1.0).is_err());
 }
