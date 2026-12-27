@@ -7381,7 +7381,7 @@ const BASE = {
     starterDone: 'The ship has its first volumes. Move the sliders until it flies the way you want.',
     /** What the hull has no room for, by system names; `slow`: the report would call its acceleration SLOW. */
     starterShort: (systems: string, slow: boolean) =>
-      `The ship has its first volumes, but the hull has too little volume for: ${systems}. Make it larger, or add Hull boxes inside it where nobody sees them.${slow ? ' The ship also stays slow, under 200 m/sec²: raise the maneuver drive too.' : ''}`,
+      `The ship has its first volumes, but the hull has too little volume for: ${systems}. The hull's own size counts: for more volume, make the hull larger.${slow ? ' The ship also stays slow, under 200 m/sec²: raise the maneuver drive too.' : ''}`,
     starterSlow: 'The ship has its first volumes, but it stays slow, under 200 m/sec². Raise the maneuver drive, and lower a system that can spare the volume if none is left. A larger hull makes the ship heavier, and slower.',
     starterNone: 'There is no hull volume to share yet. Add a Hull part first.',
     /** At the foot of the sliders, with such a part picked: the way to what the half Ship shows of it. */
