@@ -393,11 +393,11 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
     Ok(out)
 }
 
-/// The outline at the hull of a way out, a little narrower for people when `inset`.
+/// The outline at the hull of a way out, a little narrower for people when `inset`. One they walk through is as high as it is, or they would walk up off the floor one sees in it.
 pub(super) fn out_line(p: &Place, inset: bool) -> Vec<Vec2> {
     let Some((_, line)) = &p.out else { return p.outline.clone() };
     let (mid, [lo, hi]) = (middle2(line), box2(line));
-    let k = [0, 1].map(|i| if inset { 1.0 - 2.0 * DOORWAY_INSET_FT.min((hi[i] - lo[i]) / 8.0) / (hi[i] - lo[i]) } else { 1.0 });
+    let k = [0, 1].map(|i| if inset && (i == 0 || p.level) { 1.0 - 2.0 * DOORWAY_INSET_FT.min((hi[i] - lo[i]) / 8.0) / (hi[i] - lo[i]) } else { 1.0 });
     line.iter().map(|q| [mid[0] + (q[0] - mid[0]) * k[0], mid[1] + (q[1] - mid[1]) * k[1]]).collect()
 }
 

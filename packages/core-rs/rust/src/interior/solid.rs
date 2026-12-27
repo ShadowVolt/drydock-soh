@@ -8,10 +8,9 @@
 
 use crate::build::cdt::triangulate;
 use crate::build::hull::kernel::plane_axes;
-use crate::build::shapes::{faces_from_polygons, is_good_quad};
+use crate::build::shapes::{collapsed, faces_from_polygons, is_good_quad};
 use crate::format::errors::SohError;
 use crate::geometry::normals::Welder;
-use crate::geometry::rasterise::tri_collapsed;
 use crate::mesh::Mesh;
 use crate::model::mat4::{apply_point, apply_vector, Mat4};
 use crate::vec3::{add_scaled, area_twice, cross, dot, length, lerp, newell, sub, unit_div_over, Vec2, Vec3};
@@ -545,6 +544,11 @@ pub(super) fn inside(p: &Vec2, points: &[Vec2], segments: &[[u32; 2]]) -> bool {
 
 /// Faces of one flat area with three and four corners: longer ones cut, triangles joined two by two where they make a good quad.
 fn paired(at: &[Vec3], faces: Vec<Flat>, n: &Vec3) -> Vec<Flat> {
+    // By the rule of whoever makes the faces (build/shapes.rs): three corners in a line can pass the game's own test by a rounding.
+    let flat = |t: [u32; 3]| {
+        let [a, b, c] = t.map(|i| &at[i as usize]);
+        collapsed(a, b, c)
+    };
     let mut tris: Vec<Flat> = vec![];
     let mut out: Vec<Flat> = vec![];
     for f in faces {
@@ -554,12 +558,12 @@ fn paired(at: &[Vec3], faces: Vec<Flat>, n: &Vec3) -> Vec<Flat> {
         }
         // Fans from the corner that leaves no triangle flat on a straight run.
         let k = f.ring.len();
-        let ok = |s: usize| (1..k - 1).all(|j| !tri_collapsed(&[s, s + j, s + j + 1].map(|i| at[f.ring[i % k] as usize])));
+        let ok = |s: usize| (1..k - 1).all(|j| !flat([s, s + j, s + j + 1].map(|i| f.ring[i % k])));
         let s = (0..k).find(|s| ok(*s)).unwrap_or(0);
         for j in 1..k - 1 {
-            let ring = [s, s + j, s + j + 1].map(|i| f.ring[i % k]).to_vec();
-            if !tri_collapsed(&[0, 1, 2].map(|i| at[ring[i] as usize])) {
-                tris.push(Flat { ring, ..f });
+            let ring = [s, s + j, s + j + 1].map(|i| f.ring[i % k]);
+            if !flat(ring) {
+                tris.push(Flat { ring: ring.to_vec(), ..f });
             }
         }
     }

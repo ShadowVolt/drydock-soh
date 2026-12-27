@@ -151,7 +151,8 @@ pub struct LoftShapeSection {
 
 // ------------------------------------------------------------------ faces
 
-fn collapsed(a: &Vec3, b: &Vec3, c: &Vec3) -> bool {
+/// Whether a triangle has no area, so that no face can be made of it.
+pub(crate) fn collapsed(a: &Vec3, b: &Vec3, c: &Vec3) -> bool {
     tri_collapsed(&[*a, *b, *c]) || !(length(&cross(&sub(b, a), &sub(c, a))) > 0.0)
 }
 
