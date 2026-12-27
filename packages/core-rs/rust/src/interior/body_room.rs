@@ -13,6 +13,7 @@
 use super::contents::{own_parts, room_contents};
 use super::edges::{chosen_edges, room_edges, with_chosen_edges, Holds};
 use super::extent::refuse;
+use super::filled::filled_of;
 use super::fit::{fit_walked, CELL_FT, COARSE_CELL_FT, FIT_DEFAULTS};
 use super::follow::{attached_go_along, follow, plan_shift, Shift};
 use super::given::RoomRef;
@@ -984,6 +985,13 @@ pub(super) fn body_shells(r: &RoomRecord, b: &BodyDrawing, o: &ShellOptions) -> 
         return Ok(Shells::default());
     }
     let faces = skin_in_room(b)?.faces;
+    // Where people float there is no floor to be near: they get everywhere in it, as in a hull part.
+    if !r.gravity.is_empty() && r.gravity.iter().all(|g| !g.on) {
+        if let Ok(all) = filled_of(&crate::build::shapes::reverse_facing(&faces), fit_options(r, o).inset_ft, None, None)? {
+            let held = |s: Shell| -> Result<Shell, SohError> { Ok(Shell { faces: if let Some(top) = o.lowered_ft { Solid::of_mesh(&s.faces).clip(&[0.0, 0.0, 1.0], top)?.mesh("the walkable space")? } else { s.faces }, ..s }) };
+            return Ok(Shells { shells: all.shells.into_iter().map(held).collect::<Result<_, _>>()?, notes: vec![] });
+        }
+    }
     // A fit looks for floors along z, so a room with its down another way is turned for it.
     let up = up_in(r, &[0.0; 3]);
     let upright = up[2] > 1.0 - 1e-9;

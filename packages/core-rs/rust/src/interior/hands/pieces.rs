@@ -317,7 +317,8 @@ fn begins(x: &Pull, s: &Strip, at: Vec2) -> Result<Mouth, SohError> {
     let least = if x.room.floats(x.d, &inner)? { ON_FLOOR_FT } else { clear };
     let by = match on_platform(x, &inner, &mid.up)? {
         Some(by) => taken + by,
-        None if taken < least || high - clear < least => 0.0,
+        // Just a head's height is the floor still: a wall of twice that, held by its middle, would else go by a hair of rounding.
+        None if taken < least + 0.01 || high - clear < least + 0.01 => 0.0,
         None => taken.min(high - clear),
     };
     let by = plain(by.clamp(0.0, high));

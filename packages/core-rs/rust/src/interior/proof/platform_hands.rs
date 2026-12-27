@@ -207,12 +207,20 @@ fn a_mouth_pulled_in_and_the_platform_moved() {
         let ends = leads_to(&now, &links(&now)[0]);
         assert!(links(&now).len() == 1 && ends.contains(&"Platform".to_owned()) && ends.contains(&"Hallway".to_owned()), "{ends:?}");
         assert_eq!(gaps(&now), [None]);
-        // Moved aside and a little up, it takes the hallway's end along.
+        // Moved aside and a little into the room, it takes the hallway's end along.
         let run = |s: &State| { let Space::Run(run) = &room(s, "Hallway").seen else { panic!("no path") }; run.clone() };
         let aside = add_scaled(&scale(&crate::vec3::cross(&[0.0, 0.0, 1.0], &out), 5.0), &out, -1.0);
         let moved = also(&now, &moves("Platform", aside));
-        assert_eq!((gaps(&moved), leads_to(&moved, &links(&moved)[0])), (vec![None], ends));
+        assert_eq!((gaps(&moved), leads_to(&moved, &links(&moved)[0])), (vec![None], ends.clone()));
         assert!(run_length(&run(&moved)) > run_length(&run(&now)) + 0.5, "the hallway stayed behind");
+        // Into the middle of the tank it can't: that would lead through the wall. It stays, and one comes out of it into the tank.
+        let (away, notes) = super::kit::says(&now, &moves("Platform", scale(&out, -20.0))).unwrap();
+        let on_tank = leads_to(&away, &links(&away)[0]);
+        assert!(gaps(&away) == [None] && on_tank.contains(&"Tank".to_owned()) && on_tank.contains(&"Hallway".to_owned()), "{on_tank:?}, {:?}", gaps(&away));
+        assert_eq!(run(&away), run(&now));
+        assert!(notes.iter().any(|n| n.starts_with("Hallway opens into Tank now")), "{notes:?}");
+        let back = also(&away, &moves("Platform", scale(&out, 20.0)));
+        assert_eq!((gaps(&back), leads_to(&back, &links(&back)[0])), (vec![None], ends));
     }
 }
 

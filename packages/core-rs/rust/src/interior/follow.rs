@@ -14,6 +14,8 @@ use super::extent::{grown, holds, is_filled, room_bounds, space_corners, turned,
 use super::lifts::follow_stops;
 use super::links::{gap_words, refresh_gap};
 use super::make::Remake;
+use super::open_ends::{lies_on, walls_round};
+use super::platforms::{host_of, platform_of};
 use super::moves::and_inside;
 use super::runs::{leg_place, run_length, run_place, short_leg, stretch_run, RunEnd, RunPlace, ShortLeg};
 use super::shape::carry_shells;
@@ -100,7 +102,42 @@ const AT_DOOR_FT: f64 = 1.5;
 /// What follows when these rooms move, each by its matrix. `c` is the companion at the start. Links wholly among the moved rooms
 /// move whole; every gap on a moved room is tried again.
 pub fn plan_follow(d: &Arc<Design>, c: &Arc<Companion>, moves: &[(Text, Mat4)]) -> Result<FollowPlan, SohError> {
-    plan_shift(d, c, &Shift { rooms: moves.to_vec(), ..Shift::default() })
+    Ok(plan_or_stay(&State::new(d.clone(), c.clone()), Shift { rooms: moves.to_vec(), ..Shift::default() }, None)?.1)
+}
+
+/// The plan, and the shift with what stays behind. A hallway follows a platform it opens onto as it does any room. Its mouth is in the wall of the platform's room, so where that would come out of
+/// the wall, or the way there folds or runs through something, it stays as it is, and so does any other opening onto the platform: `share_mouths` gives it to the room.
+fn plan_or_stay(start: &State, mut shift: Shift, went: Option<&Went>) -> Result<(Shift, FollowPlan), SohError> {
+    let (d, c) = (start.design(), start.companion());
+    let plan = plan_with(d, c, &shift, went)?;
+    let Some(e) = c.rooms.as_ref().filter(|e| e.rooms.values().any(|r| platform_of(r).is_some())) else { return Ok((shift, plan)) };
+    let w = Work::reading(start)?;
+    let by = |k: &Text| shift.rooms.iter().find(|(x, _)| x == k).map(|x| x.1);
+    let mut stay: Vec<(Text, usize, Mat4)> = vec![];
+    for (key, l) in e.links.iter().filter(|(_, l)| l.gap.is_none()) {
+        for (i, x) in l.ends.iter().enumerate() {
+            let LinkEnd::Room { room, at, .. } = x else { continue };
+            let goes = |j: usize, k: &Text| shift.ends.iter().find(|(q, n, _)| q == key && *n == j).map(|x| x.2).or_else(|| by(k));
+            let (Some(m), Some(r)) = (goes(i, room), e.rooms.get(room).filter(|r| platform_of(r).is_some())) else { continue };
+            let other = l.ends.iter().enumerate().find_map(|(j, x)| if let LinkEnd::Room { room, .. } = x { (j != i).then_some((j, room)) } else { None });
+            let Some(host) = walls_round(&w, l, i)?.filter(|h| by(h) != Some(m) && other.is_none_or(|(j, k)| goes(j, k) != Some(m))) else { continue };
+            let Some(h) = e.rooms.get(&host) else { continue };
+            let walls = by(&host).unwrap_or_else(identity);
+            let hallway = other.and_then(|(_, k)| e.rooms.get(k)).is_some_and(|r| r.corridor && matches!(&r.seen, Space::Run(run) if !run.closed));
+            // Where it comes to in the wall as that is now.
+            let there = multiply(&invert_affine(&walls)?, &multiply(&m, &multiply(&r.frame, at)));
+            if !hallway || plan.gaps.iter().any(|g| g.link == *key) || lies_on(&w, h, l, i, &there)?.is_none() {
+                stay.push((key.clone(), i, walls));
+            }
+        }
+    }
+    if stay.is_empty() {
+        return Ok((shift, plan));
+    }
+    shift.ends.retain(|(k, i, _)| !stay.iter().any(|x| x.0 == *k && x.1 == *i));
+    shift.ends.extend(stay);
+    let plan = plan_with(d, c, &shift, went)?;
+    Ok((shift, plan))
 }
 
 /// One end of a link at the start and after.
@@ -141,6 +178,11 @@ struct Went {
     m: Mat4,
     hulls: HashSet<PartId>,
     rooms: Vec<Text>,
+}
+
+/// `plan_or_stay` for a step that takes no hull part along.
+pub(super) fn plan_shifted(start: &State, shift: Shift) -> Result<(Shift, FollowPlan), SohError> {
+    plan_or_stay(start, shift, None)
 }
 
 /// `plan_follow` for ends moved by themselves as well.
@@ -252,7 +294,10 @@ fn plan_with(d: &Arc<Design>, c: &Arc<Companion>, shift: &Shift, went: Option<&W
                 continue;
             }
         };
-        if let Some(why) = in_the_way(d, e, shift, went, x.room, &frame, was, &next, &[x.room, y.room])? {
+        // The way to a platform ends in the wall of its room.
+        let host = host_of(e, y.room);
+        let at_ends: Vec<&Text> = [x.room, y.room].into_iter().chain(&host).collect();
+        if let Some(why) = in_the_way(d, e, shift, went, x.room, &frame, was, &next, &at_ends)? {
             out.gaps.push(gap(why));
             continue;
         }
@@ -386,6 +431,8 @@ fn in_the_way(d: &Arc<Design>, e: &RoomsEntry, shift: &Shift, went: Option<&Went
         }
     }
     let back = went.map(|x| invert_affine(&x.m)).transpose()?;
+    // The hull parts whose inside it comes to.
+    let doors: HashSet<PartId> = ends.iter().filter_map(|k| walked_space(e.rooms.get(k)?)).flat_map(|s| if let Space::Filled { of, .. } = s { of.clone() } else { vec![] }).collect();
     let pierces = |l: &[(f64, Vec3)], long: f64, after: bool| {
         d.parts.index().of_type(HULL).iter().filter_map(|i| d.parts.get(*i as usize)).filter_map(|p| Some((p.id, skin_of_faces(list_mesh(p)?)?))).any(|(id, skin)| {
             let goes = went.is_some_and(|x| x.hulls.contains(&id));
@@ -393,7 +440,7 @@ fn in_the_way(d: &Arc<Design>, e: &RoomsEntry, shift: &Shift, went: Option<&Went
             let at = |p: &Vec3| back.map_or(*p, |m| apply_point(m, p));
             let mut hit = false;
             // At its ends the corridor stands in the doorways of such a part. Each a little past the next point, so that a skin right at one isn't missed between two.
-            l.windows(2).filter(|w| !goes || w[0].0 > AT_DOOR_FT && w[1].0 < long - AT_DOOR_FT).for_each(|w| skin_segment_hits(&skin, &at(&w[0].1), &at(&crate::vec3::lerp(&w[0].1, &w[1].1, 1.01)), true, |_, _| hit = true));
+            l.windows(2).filter(|w| !(goes || after && doors.contains(&id)) || w[0].0 > AT_DOOR_FT && w[1].0 < long - AT_DOOR_FT).for_each(|w| skin_segment_hits(&skin, &at(&w[0].1), &at(&crate::vec3::lerp(&w[0].1, &w[1].1, 1.01)), true, |_, _| hit = true));
             hit
         })
     };
@@ -771,8 +818,10 @@ fn rooms_go_along(w: &mut Work, start: &State, moved: &mut HashSet<PartId>, m: &
     if shift.rooms.is_empty() {
         return Ok((along, vec![]));
     }
+    // In a part that is stretched each opening has its place already.
     let went = Went { m: *m, hulls, rooms: inside.clone() };
-    let plan = plan_with(start.design(), start.companion(), &shift, Some(&went))?;
+    // In a part that is stretched each opening has its place already.
+    let (shift, plan) = if rigid { plan_or_stay(start, shift, Some(&went))? } else { let plan = plan_with(start.design(), start.companion(), &shift, Some(&went))?; (shift, plan) };
     let mut what = follow(w, start, &shift, moved, &plan)?;
     if rigid {
         // Quiet: a step in Model isn't refused for what is in the way of a platform.
@@ -832,7 +881,7 @@ fn insides_go_along(w: &mut Work, start: &State, moved: &mut HashSet<PartId>, m:
         }
     }
     for (k, l) in e.links.iter().filter(|_| !rigid) {
-        let on_hull = |x: &LinkEnd| if let LinkEnd::Room { room, at, .. } = x { e.rooms.get(room).filter(|_| is_host(room)).map(|r| by(&apply_point(&r.frame, &col(at, 3)))) } else { None };
+        let on_hull = |x: &LinkEnd| if let LinkEnd::Room { room, at, .. } = x { e.rooms.get(room).filter(|_| is_host(room) || is_joint(l) && host_of(e, room).is_some_and(|h| is_host(&h))).map(|r| by(&apply_point(&r.frame, &col(at, 3)))) } else { None };
         let ends: Vec<Option<Mat4>> = l.ends.iter().map(on_hull).collect();
         let first = ends.iter().flatten().next().copied();
         for (i, x) in l.ends.iter().enumerate() {

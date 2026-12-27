@@ -59,6 +59,7 @@ mod working_places;
 
 use super::extent::{extent_box, walked_space};
 use super::gravity::down_at;
+use super::platforms::{platform_of, SLAB_FT};
 use super::runs::{run_length, run_place, run_stations};
 use super::shape::{heights_at, outline_holds, pieces_hold, pieces_of, shell_fault, straight_outline, walked_record, MIDDLE_FT, ROUND_WALL_FT, SET_IN_FT};
 use super::work::Work;
@@ -67,7 +68,7 @@ use crate::build::room_owned::{owned_states, OwnedState};
 use crate::checks::diagnostics_pathing::explain_route;
 use crate::checks::geometry_checks::room_void_gravity_up;
 use crate::companion::index::write_companion;
-use crate::companion::{LinkEnd, OwnedJob, Piece, RoomLink, RoomRecord, Space, Text, Walked};
+use crate::companion::{Ceiling, LinkEnd, OwnedJob, Piece, RoomLink, RoomRecord, Slope, Space, Text, Walked};
 use crate::format::design::{encode_design, Design, DesignType};
 use crate::format::errors::SohError;
 use crate::format::geometry::FaceListMode;
@@ -365,8 +366,14 @@ pub fn sound(s: &State) -> Result<Vec<String>, SohError> {
         }
         out.extend(wrong.into_iter().map(|(what, n, at)| format!("{key}: {n} places are {what}, the first at ({:.2}, {:.2}, {:.2}) in its frame", at[0], at[1], at[2])));
         out.extend(worst);
-        // Each surface shows its front to the room: a step off its face is in the seen space, and one behind it isn't.
+        // Each surface shows its front to the room: a step off its face is in the seen space, and one behind it isn't. A platform's slab shows its sides and its underside to the
+        // room it stands in: a step off them is out of the slab, and one behind them in it.
         let pieces = pieces_of(&r.seen);
+        let slab: Vec<Piece> = if platform_of(r).is_some() { pieces.iter().map(|p| Piece { floor: Slope { z: p.floor.z - SLAB_FT, ..p.floor }, ceiling: Ceiling::Slope(p.floor), ..p.clone() }).collect() } else { vec![] };
+        let shows = |mid: &Vec3, n: &Vec3| {
+            let [front, back] = [0.02, -0.02].map(|ft| add_scaled(mid, n, ft));
+            pieces_hold(pieces, &front) || !pieces_hold(&slab, &front) && pieces_hold(&slab, &back)
+        };
         for p in r.parts.iter().filter(|p| p.job == OwnedJob::Surfaces && !pieces.is_empty()).filter_map(|p| d.parts.held(p.part?)) {
             let mut behind = 0;
             for t in p.meshes().flat_map(|m| mesh_tris(m)) {
@@ -374,7 +381,7 @@ pub fn sound(s: &State) -> Result<Vec<String>, SohError> {
                 let mid: Vec3 = std::array::from_fn(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0);
                 let n = tri_normal(&t);
                 // A curve's flats stand up to 20 cm inside it.
-                behind += usize::from(!pieces_hold(pieces, &add_scaled(&mid, &n, 0.02)));
+                behind += usize::from(!shows(&mid, &n));
             }
             if behind > 0 {
                 out.push(format!("{key}, Room part {}: {behind} triangles don't face into the room", p.id));
