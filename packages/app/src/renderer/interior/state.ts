@@ -134,6 +134,10 @@ export class InteriorState {
   get floors(): readonly api.RoomFloor[] {
     return this.viewNow?.floors ?? [];
   }
+  /** Whether there is a floor to cut over. The row with the arrows and Whole Ship is there by this, and so is the cut. */
+  get hasFloors(): boolean {
+    return this.floors.length > 0;
+  }
   /** The floor shown with the rooms on it; null for none, or where no room stands at that height any more. */
   get floorRow(): api.RoomFloor | null {
     const z = this.floorNow;
@@ -289,6 +293,11 @@ export class InteriorState {
     const [was, is] = [before?.rooms.find((r) => r.id === active)?.floorFt ?? null, v.rooms.find((r) => r.id === this.activeRoom)?.floorFt ?? null];
     if (this.floorNow !== null && was !== null && is !== null && was !== is && Math.abs(was - this.floorNow) <= SAME_FLOOR_FT) {
       this.floorNow = is;
+      what.push('floor');
+    }
+    // With the last level floor gone, so is Whole Ship: the ship is whole again.
+    if (this.floorNow !== null && !this.hasFloors) {
+      this.floorNow = null;
       what.push('floor');
     }
     if (this.linkNow !== null && !Object.hasOwn(this.o.host().companion.rooms?.links ?? {}, this.linkNow)) {

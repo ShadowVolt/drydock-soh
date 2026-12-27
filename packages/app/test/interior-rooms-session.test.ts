@@ -209,7 +209,7 @@ describe('the floor that the view is cut above', () => {
   it('goes along with the picked room when that is kept from now on under another name, and back when it is undone', async () => {
     const row = (id: string, floorFt: number): object => ({ id, key: id.startsWith('read:') ? null : id, name: 'Module', own: [11], parts: [11], contents: [11], floorFt, plan: null });
     let now = row('read:11', 5);
-    const host = { companion: api.EMPTY_COMPANION, interior: async () => ({ ok: true, found: { rooms: [now], floors: [], problems: [], lost: [] } }) };
+    const host = { companion: api.EMPTY_COMPANION, interior: async () => ({ ok: true, found: { rooms: [now], floors: [{ z: (now as { floorFt: number }).floorFt }], problems: [], lost: [] } }) };
     const state = new InteriorState({ host: () => host as never });
     off.push(() => state.stop());
     state.start();
@@ -229,6 +229,18 @@ describe('the floor that the view is cut above', () => {
     state.stepped();
     await settle();
     expect(state.floor).toBe(20);
+  });
+
+  it('is let go with the last level floor, when the row with Whole Ship goes away, and is not put back by undo', async () => {
+    const t = await tab([box('Hall', 0, 0)]);
+    t.state.pickRooms([t.id('Hall')]);
+    expect(t.state.floor).toBe(0);
+    await t.host.edit('Delete', [api.removeRoom(t.state.view!.rooms[0]!.key!)]);
+    await settle();
+    expect([t.state.floors, t.state.floor]).toEqual([[], null]);
+    await t.host.undo();
+    await settle();
+    expect([t.state.floors.length, t.state.floor]).toEqual([1, null]);
   });
 });
 
