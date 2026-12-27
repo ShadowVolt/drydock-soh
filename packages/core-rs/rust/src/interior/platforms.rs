@@ -10,7 +10,7 @@
 //! **The two spaces** (`Deck`). A platform's own is its outline from its floor to where its gravity ends, as far as the room goes, less the places of the platforms over it. Its place in the
 //! room is `PATCH_OVERLAP_FT` smaller at the sides and the top, so that people step from one to the other, and reaches a slab's thickness under the floor, so that nobody comes through it from
 //! below. A side near the room's wall goes on to it in both, and the slab with it: else a sliver of the room would be left behind the platform. A side somebody holds is no other here: what holds
-//! people there is its barrier (edges.rs).
+//! people there is its barrier (edges.rs). Of two platforms side by side at one height one goes on into the other, with nothing of the room between them.
 //!
 //! **In the record** both keys stand beside a room's own fields (`extra`), where a version that doesn't know them keeps them: `platform: { gravity: 'jump-out' | 'full' | <feet>, whole?: true }`,
 //! and `heldEdges: ['p1.2']`, the edges somebody asked to be held where a platform would leave them open. `openEdges` is the record's own.
@@ -208,6 +208,8 @@ const NEAR_WALL_FT: f64 = 1.0;
 const MOST_ON_FT: f64 = 12.0;
 /// How far past the wall a side that goes on to it ends.
 const PAST_WALL_FT: f64 = 0.6;
+/// How far a platform's space goes on into that of another one beside it, at its height: past the place both leave in the room, so that no film of the room stands between them.
+const BESIDE_FT: f64 = 0.055;
 /// How near a corner of an outline may be to the line past it, to be left out of a Whole Floor's.
 const OUTLINE_FT: f64 = 0.02;
 /// How much smaller than a platform's space its place in the room is at the sides and the top: what is tried where a cut would leave two faces a hair apart.
@@ -270,7 +272,7 @@ struct Deck {
 
 impl Deck {
     fn all_on(&self) -> bool {
-        !self.round.is_empty() && self.on.iter().all(|x| x[0] > 0.0)
+        !self.round.is_empty() && self.on.iter().all(|x| x[0] >= PAST_WALL_FT)
     }
 
     fn holds(&self, p: &Vec3) -> bool {
@@ -495,6 +497,8 @@ fn deck(w: &Work, key: &Text) -> Result<Option<Deck>, SohError> {
     let Some(mut d) = lone_deck(w, &h, &*w.room(key)?)? else { return Ok(None) };
     let to = multiply(&invert_affine(&d.frame)?, &h.room.frame);
     d.round = room_whole(w, &h.key)?.iter().flatten().map(|m| Solid::of_mesh(m).moved(&to)).collect();
+    // The outlines of those beside it at its height, and whether it was made after them.
+    let mut beside: Vec<(Vec<Vec2>, bool)> = vec![];
     // Two that face each other meet halfway, the smaller one ending there and the larger one round it.
     for k in platforms_in(&e, &h.key).iter().filter(|k| *k != key) {
         let Some(o) = lone_deck(w, &h, &*w.room(&k)?)? else { continue };
@@ -504,8 +508,21 @@ fn deck(w: &Work, key: &Text) -> Result<Option<Deck>, SohError> {
                 d.top = d.top.min((far + PATCH_OVERLAP_FT) / 2.0);
             }
         }
+        if ups(&d, &o) > ONE_UP && between(&d, &o).abs() < OUTLINE_FT {
+            beside.push((outline_in(&d, &o, &o.ring)?, made_as(k) < made_as(key)));
+        }
     }
     d.on = goes_on(w, &h.key, &d)?;
+    if !beside.is_empty() {
+        let mut on = (*d.on).clone();
+        for (i, on) in on.iter_mut().enumerate().filter(|x| x.1[0] == 0.0) {
+            // Of two sides that lie along each other one goes on, or the two would share more than they may.
+            if beside.iter().any(|(ring, later)| runs_along(&d.ring, i, ring) && (*later || !(0..ring.len()).any(|j| runs_along(ring, j, &d.ring)))) {
+                on[0] = BESIDE_FT;
+            }
+        }
+        d.on = Arc::new(on);
+    }
     // Too little room under it for anybody: its place goes on to what is there.
     if !d.places().iter().any(|p| d.holds(&[p[0], p[1], -SLAB_FT - NEAR_WALL_FT])) {
         d.under = SLAB_FT + 2.0 * NEAR_WALL_FT;
@@ -635,6 +652,18 @@ fn between(a: &Deck, b: &Deck) -> f64 {
     dot(&up, &col(&b.frame, 3)) - dot(&up, &col(&a.frame, 3))
 }
 
+/// An outline in the frame of `b`, seen in the plan of `a`.
+fn outline_in(a: &Deck, b: &Deck, ring: &[Vec2]) -> Result<Vec<Vec2>, SohError> {
+    let to = multiply(&invert_affine(&a.frame)?, &b.frame);
+    Ok(ring.iter().map(|p| apply_point(&to, &[p[0], p[1], 0.0])).map(|p| [p[0], p[1]]).collect())
+}
+
+/// Whether another outline goes on right behind the whole of one's side.
+fn runs_along(ring: &[Vec2], side: usize, other: &[Vec2]) -> bool {
+    let (a, b) = (&ring[side], &ring[(side + 1) % ring.len()]);
+    outward(a, b).is_some_and(|n| [0.02, 0.25, 0.5, 0.75, 0.98].iter().all(|t| in_ring(other, &[0, 1].map(|k| a[k] + (b[k] - a[k]) * t + n[k] * 2.0 * PATCH_OVERLAP_FT))))
+}
+
 fn ups(a: &Deck, b: &Deck) -> f64 {
     dot(&col(&a.frame, 2), &col(&b.frame, 2))
 }
@@ -646,8 +675,7 @@ fn facing(a: &Deck, b: &Deck) -> bool {
 
 /// Whether some of one lies straight over or under the other.
 fn over_one_another(a: &Deck, b: &Deck) -> Result<bool, SohError> {
-    let to = multiply(&invert_affine(&a.frame)?, &b.frame);
-    let other: Vec<Vec2> = b.ring.iter().map(|p| apply_point(&to, &[p[0], p[1], 0.0])).map(|p| [p[0], p[1]]).collect();
+    let other = outline_in(a, b, &b.ring)?;
     let span = |l: &[Vec2], k: usize| l.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p[k]), hi.max(p[k])));
     let apart = (0..2).any(|k| {
         let (p, q) = (span(&a.ring, k), span(&other, k));
@@ -719,8 +747,7 @@ pub(super) fn rooms_again(w: &Work, host: &Text) -> Result<Vec<Again>, SohError>
         }
         let Some(most) = below.iter().max_by(|a, b| a.1.top.total_cmp(&b.1.top)) else { continue };
         let (Some(d), Some(o)) = (deck(w, k)?, deck(w, most.0)?) else { continue };
-        let to = multiply(&invert_affine(&d.frame)?, &o.frame);
-        let ring: Vec<Vec2> = o.wide().iter().map(|p| apply_point(&to, &[p[0], p[1], 0.0])).map(|p| [p[0], p[1]]).collect();
+        let ring = outline_in(&d, &o, &o.wide())?;
         let to_room = multiply(&invert_affine(&h.room.frame)?, &d.frame);
         let mut shells = vec![];
         for s in &d.round {
