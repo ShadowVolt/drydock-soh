@@ -10,7 +10,7 @@
 use super::costs::{hull_inset_ft, LEAST_HULL_INSET_FT, PATCH_OVERLAP_FT, WALKED_FACES};
 use super::cuts::whole_kept;
 use super::extent::walked_space;
-use super::fit::{fit_walked, CELL_FT, FIT_DEFAULTS};
+use super::fit::FIT_DEFAULTS;
 use super::gravity::MIDDLE_FROM_FT;
 use super::kept::{Print, PrintKept};
 use super::players;
@@ -18,11 +18,12 @@ use super::shape::{separate, Shell, MIDDLE_FT};
 use super::solid::{Build, Flat, Solid};
 use super::solids::directions;
 use super::split::bodies;
+use super::stand::{long_way, stands_in};
 use super::work::Work;
 use crate::build::hull::kernel::{plane_axes, signed_volume, Tri, TriGrid};
 use crate::build::hull::rings::goes_through;
 use crate::build::shapes::reverse_facing;
-use crate::companion::{FitOptions, GravityDown, RoomRecord, Space};
+use crate::companion::{GravityDown, RoomRecord, Space};
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
 use crate::geometry::rasterise::mesh_tris;
@@ -42,8 +43,6 @@ use std::sync::Arc;
 pub(super) const PERSON_FT: f64 = 1.0;
 /// The least of what lies the step in from the hull that a space may keep.
 const LEAST_KEPT: f64 = 2.0 / 3.0;
-/// A floor with less room over it than this share of the largest one's is a scrap.
-const SCRAP: f64 = 0.05;
 /// A ring's corners, the stretches between rings, and the places a ring may be at.
 const POINTS: usize = 12;
 const STRETCHES: usize = 5;
@@ -177,7 +176,7 @@ fn filled_for(shell: &Arc<Mesh>, inset: f64, down: Option<Vec3>, person_ft: f64)
         },
     };
     let shells = match &down {
-        Some(down) => with_floors(shell, &form, down, inset)?,
+        Some(down) => with_floors(shell, &form, down, inset, person_ft / PERSON_FT)?,
         None => all(vec![form.clone()]),
     };
     Ok(Ok(done(shells, &form, way)))
@@ -475,7 +474,7 @@ fn sides_moved(s: &Solid, by: &dyn Fn(&Flat) -> f64) -> Option<Solid> {
 }
 
 /// Whether a shape is closed, runs neither through itself nor through a hull, and lies in that hull.
-fn lies_within(m: &Arc<Mesh>, hull: &Arc<Mesh>) -> bool {
+pub(super) fn lies_within(m: &Arc<Mesh>, hull: &Arc<Mesh>) -> bool {
     /// More pairs than this are nobody's walked space.
     const MOST_PAIRS: usize = 4_000_000;
     if m.faces() == 0 || !open_edges(m).is_empty() {
@@ -773,7 +772,7 @@ pub(super) fn held_upright(form: &Arc<Mesh>, down: &Vec3) -> Result<Vec<Arc<Mesh
     if let Some(l) = upright(form, down)? {
         return Ok(l);
     }
-    Ok(with_floors(form, form, down, 0.0)?.into_iter().map(|s| s.faces).collect())
+    Ok(with_floors(form, form, down, 0.0, 1.0)?.into_iter().map(|s| s.faces).collect())
 }
 
 /// The same by its own floors' edges, exactly: what is over the floors first, then what is out of reach. None for a space that turns inward somewhere, where an edge's plane would cut
@@ -816,34 +815,30 @@ fn upright(form: &Arc<Mesh>, down: &Vec3) -> Result<Option<Vec<Arc<Mesh>>>, SohE
     Ok(Some(vec![low.clip(&up, top)?.mesh("the walkable space")?, s.clip(down, PATCH_OVERLAP_FT - top)?.mesh("the walkable space")?]))
 }
 
-/// People on the floors of some faces, by a fit in cells of their size, and the form from a little under the lowest of its tops on. Both have one gravity, so it makes no difference
-/// which the game picks where they overlap.
-fn with_floors(faces: &Arc<Mesh>, form: &Arc<Mesh>, down: &Vec3, inset_ft: f64) -> Result<Vec<Shell>, SohError> {
-    // The fit's down is -z.
+/// People on the floors of a closed hull (stand.rs), and the form over them from out of reach on. Both have one gravity, so it makes no difference which the game picks where they
+/// overlap. A hull that nobody could stand in gives the form alone.
+fn with_floors(faces: &Arc<Mesh>, form: &Arc<Mesh>, down: &Vec3, inset_ft: f64, people: f64) -> Result<Vec<Shell>, SohError> {
+    // The floors go along x with down at -z.
     let up = scale(down, -1.0);
-    let level = up[2] > 1.0 - 1e-12;
-    let [x, y] = plane_axes(&up);
+    let flat = plane_axes(&up);
+    let [c, s] = long_way(faces, &flat);
+    let x = add_scaled(&scale(&flat[0], c), &flat[1], s);
+    let y = cross(&up, &x);
     let to: Mat4 = [x[0], x[1], x[2], 0.0, y[0], y[1], y[2], 0.0, up[0], up[1], up[2], 0.0, 0.0, 0.0, 0.0, 1.0];
     let back: Mat4 = [x[0], y[0], up[0], 0.0, x[1], y[1], up[1], 0.0, x[2], y[2], up[2], 0.0, 0.0, 0.0, 0.0, 1.0];
-    let turned = |m: &Arc<Mesh>, by: &Mat4| if level { Ok(m.clone()) } else { transform_faces(m, by) };
-    let long = box_of(faces.shape.pos.view().iter()).map_or(0.0, |b| (0..3).map(|k| b.max[k] - b.min[k]).fold(0.0, f64::max));
-    let options = FitOptions { inset_ft, max_faces: WALKED_FACES.note, ..FIT_DEFAULTS };
-    let mut floors = fit_walked(&turned(faces, &to)?, &options, (long / 64.0).max(CELL_FT), &mut |_, _| true)?.shells;
-    // In cells that large a slope's rim breaks up into scraps, which don't lie on the hull.
-    let most = floors.iter().map(|s| signed_volume(&s.faces)).fold(0.0, f64::max);
-    floors.retain(|s| signed_volume(&s.faces) > SCRAP * most);
-    let mut over = Solid::of_mesh(&*turned(form, &to)?);
-    let lowest = floors.iter().filter_map(|s| box_of(s.faces.shape.pos.view().iter())).map(|b| b.max[2]).fold(f64::INFINITY, f64::min);
-    if lowest.is_finite() {
-        over = over.clip(&[0.0, 0.0, -1.0], PATCH_OVERLAP_FT - lowest)?;
+    let turned = transform_faces(form, &to)?;
+    let stands = stands_in(&transform_faces(faces, &to)?, &turned, inset_ft, people)?;
+    let mut over = Solid::of_mesh(&turned);
+    if let Some(s) = &stands {
+        over = s.over.of(&over)?;
     }
     let mut out: Vec<Shell> = vec![];
     for (i, s) in bodies(&over).iter().enumerate() {
         let key = if i == 0 { "in".to_owned() } else { format!("in {}", i + 1) };
-        out.push(Shell { key, faces: turned(&s.mesh("the walkable space")?, &back)? });
+        out.push(Shell { key, faces: transform_faces(&s.mesh("the walkable space")?, &back)? });
     }
-    for s in floors {
-        out.push(Shell { faces: turned(&s.faces, &back)?, ..s });
+    for (i, m) in stands.iter().flat_map(|s| &s.floors).enumerate() {
+        out.push(Shell { key: format!("f{}", i + 1), faces: transform_faces(m, &back)? });
     }
     Ok(out)
 }

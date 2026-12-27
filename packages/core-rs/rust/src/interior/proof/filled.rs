@@ -411,6 +411,101 @@ fn with_gravity_a_ball_has_the_fits_floor_and_goes_up_to_the_hull() {
     }
 }
 
+/// Halls of 360 to 600 ft, in which floors laid in steps of the part's length hung out through the hull: a spindle, a long pill, and one under a ridge, whose roof comes down to both sides.
+fn long_hulls() -> Vec<(&'static str, Arc<Mesh>)> {
+    let spindle: Vec<Vec2> = (0..=40).map(|i| -1.0 + f64::from(i) / 20.0).map(|u| [180.0 * u, 24.0 * (1.0 - u.abs().powf(1.6))]).collect();
+    let mut b = Build::default();
+    let at = |i: usize, k: usize| {
+        let u = -1.0 + i as f64 / 20.0;
+        let wide = 1.0 - 0.35 * u * u;
+        let [y, z] = [[-26.0, 0.0], [26.0, 0.0], [26.0, 9.0], [0.0, 30.0], [-26.0, 9.0]][k % 5];
+        [240.0 * u, y * wide, z * (1.0 - 0.1 * u * u)]
+    };
+    (0..40).for_each(|i| (0..5).for_each(|k| b.add_bent(&[at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)])));
+    b.add_outline(&(0..5).map(|k| at(40, k)).collect::<Vec<_>>()).unwrap();
+    b.add_outline(&(0..5).rev().map(|k| at(0, k)).collect::<Vec<_>>()).unwrap();
+    vec![("a spindle", turned(&spindle, 32)), ("a long pill", pill(300.0, 25.0, 36, 10)), ("a hall under a ridge", b.done().mesh("a hall").unwrap())]
+}
+
+/// Somebody whose middle is 3 ft over the floor goes level from a place, their feet on whatever floor the game finds under them, up as well as down. Where they are stopped, if they are.
+fn walks(d: &Arc<Design>, from: &Vec3, way: &Vec2, far: f64) -> Option<Vec3> {
+    let mut p = *from;
+    for _ in 0..(far / 0.05) as usize {
+        let q = add(&p, &[way[0] * 0.05, way[1] * 0.05, 0.0]);
+        if path_blocked(d, &p, &q, flight_state()).unwrap() {
+            return Some(p);
+        }
+        let up = height_above_floor(d, &q, flight_state(), None).unwrap();
+        p = add(&q, &[0.0, 0.0, if up > 0.0 { 3.0 - up } else { 0.0 }]);
+    }
+    None
+}
+
+/// Whatever the size of a part, nothing of its space is outside, and whoever walks up to a wall in it is stopped as far from the hull as was asked for.
+#[test]
+fn with_gravity_a_long_hull_keeps_people_in() {
+    let inset = 2.35;
+    for (what, m) in long_hulls() {
+        let s = filled_of(&m, inset, Some(DOWN), None).unwrap().unwrap_or_else(|why| panic!("{what}: {}", refusal(&why, "it")));
+        for x in &s.shells {
+            let near = nearest(&x.faces, &m);
+            assert!(near >= 0.0, "{what}: {} hangs out", x.key);
+        }
+        let all: Vec<(Arc<Mesh>, bool)> = split_wide(s.shells, WALKED_FACES.quiet).unwrap().into_iter().map(|s| (s.faces, true)).collect();
+        let skin = skin_of_faces(&m).unwrap();
+        let mut stood = 0;
+        for d in orders(&all).map(|l| ship(&m, &l, &[])) {
+            for x in [-150.3, -60.7, 0.4, 90.6] {
+                // The middle of somebody who stands on the hull's bottom there, where the hull is high enough for one.
+                let low = [x, 0.3, if what == "a hall under a ridge" { 3.5 } else { 0.0 }];
+                let up = height_above_floor(&d, &low, flight_state(), None).unwrap();
+                if up == 0.0 {
+                    continue;
+                }
+                stood += 1;
+                let from = add(&low, &[0.0, 0.0, 3.0 - up]);
+                for deg in (0..360).step_by(20).map(|a| (f64::from(a) + 3.0).to_radians()) {
+                    let Some(end) = walks(&d, &from, &[cos(deg), sin(deg)], 60.0) else {
+                        // Only along it does nobody come to a wall in 60 ft.
+                        assert!(sin(deg).abs() < 0.8, "{what}: not stopped from {from:?} at {deg}");
+                        continue;
+                    };
+                    assert!(is_inside_stored_faces(&m, &end) && skin_distance(&skin, &end, 9.0) > 0.6 * inset, "{what}: out at {end:?}");
+                }
+            }
+        }
+        assert!(stood >= 9, "{what}: hardly a place to stand");
+    }
+}
+
+/// Whoever comes in over the floor, out of a hallway, comes down onto the hull and along it to the floor, and is at no place far over it. From the floor nobody gets up there.
+#[test]
+fn who_comes_in_over_the_floor_comes_down_to_the_hull() {
+    let r = 40.0;
+    let m = pill(r, r, 48, 12);
+    let s = filled_of(&m, 2.35, Some(DOWN), None).unwrap().unwrap_or_else(|why| panic!("{}", refusal(&why, "it")));
+    let all: Vec<(Arc<Mesh>, bool)> = split_wide(s.shells, WALKED_FACES.quiet).unwrap().into_iter().map(|s| (s.faces, true)).collect();
+    for d in orders(&all).map(|l| ship(&m, &l, &[])) {
+        for deg in (0..360).step_by(15).map(|a| (f64::from(a) + 2.0).to_radians()) {
+            let out = |far: f64, z: f64| [far * cos(deg), far * sin(deg), z];
+            let hull = |far: f64| -(r * r - far * far).sqrt();
+            let mut last = f64::INFINITY;
+            for i in 0..=130 {
+                let far = 34.0 - f64::from(i) * 0.1;
+                let p = out(far, -10.0);
+                let feet = p[2] - height_above_floor(&d, &p, flight_state(), None).unwrap();
+                assert!(feet - hull(far) < 9.0, "{} ft over the hull {far} ft out at {deg}", feet - hull(far));
+                assert!(feet < last + 0.1, "it goes up again {far} ft out at {deg}");
+                last = feet;
+            }
+            assert!(last - hull(21.0) < 1.0, "on the floor in the end");
+            let end = walks(&d, &out(2.0, hull(2.0) + 3.0), &[cos(deg), sin(deg)], 60.0).expect("the hull is there");
+            let (far, feet) = ((end[0] * end[0] + end[1] * end[1]).sqrt(), end[2] - 3.0);
+            assert!(far > 20.0 && far < 29.0 && feet - hull(far) < 1.0, "from the floor one gets to {far} ft out and {} over the hull at {deg}", feet - hull(far));
+        }
+    }
+}
+
 // ------------------------------------------------------------------ in several pieces
 
 /// Ten platforms in a pill of 60 by 40 m: outlines from the pill's middle, and heights.
