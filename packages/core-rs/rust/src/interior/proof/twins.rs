@@ -183,7 +183,8 @@ fn doors_are_made_moved_and_deleted_on_both() {
 fn what_is_said_of_a_rim_goes_to_the_other_side() {
     let mut d = cabins();
     let out = |y: f64| door([18.0, y, 0.0], [-1.0, 0.0, 0.0], UP);
-    step(&mut d, &[&format!(r#"{{"op":"addRoomLink","args":[{{"kind":"opening","from":"${A}","to":"outside","at":{:?},"outline":[{{"at":[-1.5,0]}},{{"at":[1.5,0]}},{{"at":[1.5,7]}},{{"at":[-1.5,7]}}]}}]}}"#, out(-5.0))]);
+    let add = format!(r#"{{"op":"addRoomLink","args":[{{"kind":"opening","from":"${A}","to":"outside","at":{:?},"outline":[{{"at":[-1.5,0]}},{{"at":[1.5,0]}},{{"at":[1.5,7]}},{{"at":[-1.5,7]}}]}}]}}"#, out(-5.0));
+    step(&mut d, &[&add]);
     let held = |s: &State| -> Vec<Option<bool>> { links(s).iter().map(|l| crate::interior::rim::hold_like(l)).collect() };
     assert_eq!(held(d.state()), [None, None]);
     let set = |link: u32, patch: &str| format!(r##"{{"op":"setRoomLink","args":["#{link}",{patch}]}}"##);
@@ -195,7 +196,9 @@ fn what_is_said_of_a_rim_goes_to_the_other_side() {
     step(&mut d, &[&set(0, &format!(r#"{{"at":{:?},"hold":true}}"#, out(-3.0)))]);
     assert_eq!(held(d.state()), [Some(true); 2]);
     assert!(links(d.state()).iter().all(|l| (super::kit::ends(d.state(), l)[0][7] + 3.0).abs() < 1e-6));
-    // Said of both, each is as it was said.
+    // Said of both in one step, each is as it was said. That one is told what it is already can't be seen, so it is asked where neither was told anything.
+    let mut d = cabins();
+    step(&mut d, &[&add]);
     step(&mut d, &[&set(0, r#"{"hold":false}"#), &set(1, r#"{"hold":true}"#)]);
     assert_eq!(held(d.state()), [Some(false), Some(true)]);
 }
