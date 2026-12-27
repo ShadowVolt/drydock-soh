@@ -1017,8 +1017,8 @@ fn plane_of(hm: &HullMesh, at: &[Vec3], tri: u32) -> Option<Plane> {
 }
 
 /// The triangles that fill a ring, each with the triangle beside it whose plane, paint and texture it takes. The planes that meet
-/// the ring go on under it to where they meet: across it, for two planes that both leave it again, or at one corner. None when
-/// they do neither.
+/// the ring go on under it to where they meet: across it, for two planes that both leave it again, or at one corner. Where they do
+/// neither, as in a round hull or a wall that was bent, the ring is filled straight across.
 fn fill_ring(hm: &HullMesh, at: &[Vec3], ring: &[u32], owner: &[Option<u32>]) -> Result<Option<Vec<([Vec3; 3], u32)>>, SohError> {
     let n = ring.len();
     let mut planes: Vec<Plane> = vec![];
@@ -1053,6 +1053,7 @@ fn fill_ring(hm: &HullMesh, at: &[Vec3], ring: &[u32], owner: &[Option<u32>]) ->
     let mut across: HashMap<[usize; 2], Vec<usize>> = HashMap::new();
     turns.iter().for_each(|(i, p)| across.entry(pair(p)).or_default().push(*i));
     let mut chords: Vec<[u32; 2]> = vec![];
+    let mut straight = false;
     if turns.is_empty() {
     } else if across.values().all(|l| l.len() == 2) {
         chords.extend(across.values().map(|l| [l[0] as u32, l[1] as u32]));
@@ -1060,19 +1061,16 @@ fn fill_ring(hm: &HullMesh, at: &[Vec3], ring: &[u32], owner: &[Option<u32>]) ->
     } else if across.values().all(|l| l.len() == 1) && planes.len() >= 3 {
         let ([a, da], [b, db], [c, dc]) = ([planes[0].0, [planes[0].1; 3]], [planes[1].0, [planes[1].1; 3]], [planes[2].0, [planes[2].1; 3]]);
         let det = dot(&a, &cross(&b, &c));
-        if det.abs() < 1e-6 {
-            return Ok(None);
-        }
         let (u, v, w) = (cross(&b, &c), cross(&c, &a), cross(&a, &b));
         let p: Vec3 = std::array::from_fn(|k| (da[0] * u[k] + db[0] * v[k] + dc[0] * w[k]) / det);
         let flat: Vec<Vec2> = points.iter().map(|q| [q[0], q[1]]).collect();
-        if planes.iter().any(|q| (dot(&q.0, &p) - q.1).abs() > 0.01) || !inside2(&[p[0], p[1]], &flat) {
-            return Ok(None);
+        straight = det.abs() < 1e-6 || planes.iter().any(|q| (dot(&q.0, &p) - q.1).abs() > 0.01) || !inside2(&[p[0], p[1]], &flat);
+        if !straight {
+            points.push(p);
+            chords.extend(turns.iter().map(|(i, _)| [*i as u32, n as u32]));
         }
-        points.push(p);
-        chords.extend(turns.iter().map(|(i, _)| [*i as u32, n as u32]));
     } else {
-        return Ok(None);
+        straight = true;
     }
     let flat: Vec<Vec2> = points.iter().map(|q| [q[0], q[1]]).collect();
     let mut segments: Vec<[u32; 2]> = (0..n as u32).map(|i| [i, (i + 1) % n as u32]).collect();
@@ -1118,8 +1116,8 @@ fn fill_ring(hm: &HullMesh, at: &[Vec3], ring: &[u32], owner: &[Option<u32>]) ->
         let Some(p) = p else { return Ok(None) };
         let q = t.map(|i| points[i as usize]);
         let m = [(q[0][0] + q[1][0] + q[2][0]) / 3.0, (q[0][1] + q[1][1] + q[2][1]) / 3.0];
-        // The nearest face of that plane round the hole gives the looks.
-        let near = (0..n).filter(|i| of[*i] == p).filter_map(|i| owner[i].map(|t| (to_segment(&m, &flat[i], &flat[(i + 1) % n]).0, t)));
+        // The nearest face of that plane round the hole gives the looks; of any plane where none goes on under it.
+        let near = (0..n).filter(|i| straight || of[*i] == p).filter_map(|i| owner[i].map(|t| (to_segment(&m, &flat[i], &flat[(i + 1) % n]).0, t)));
         let Some((_, looks)) = near.min_by(|a, b| a.0.total_cmp(&b.0)) else { return Ok(None) };
         let [a, b, c] = hm.tris[looks as usize].v.map(|v| [at[v as usize][0], at[v as usize][1]]);
         out.push((if orient(&a, &b, &c) < 0.0 { [q[0], q[2], q[1]] } else { q }, looks));
