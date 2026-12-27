@@ -12,7 +12,7 @@
 //! **Straight seams** (`leave_out_diagonals`): a side whose four corners aren't in one plane is two triangles. The meeting line bends at
 //! their diagonal and back at the side's edge, and a row of such sides gives a seam with teeth. So the points on the diagonals of bent sides
 //! are left out after the repair, and the line runs straight from edge to edge. Those sides then leave the planes they were cut from, by no
-//! more than they bend themselves; no other side does.
+//! more than they bend themselves; no other side does. Where something lies on the skin that would move, the points stay (lying.rs).
 //!
 //! **Faces** (FACES.md): what is left of a face the cut touched is one face again, or one for each piece of it. `boolean_joined`
 //! also cuts each of these once more, whole, without the points that only the triangles inside the two faces put there: so cut
@@ -28,6 +28,7 @@ use crate::build::hull::contacts::{contacts_or_near_miss, edges_of, metric, othe
 use crate::build::hull::faces::{faces_of, number_by_stored, two_at};
 use crate::build::hull::fold::{flat_together, FACE_FLAT_FT};
 use crate::build::hull::frames::point_text;
+use crate::build::hull::lying::{height_over, Diagonals, Spot, REACH_FT, STAYS_FT};
 use crate::build::hull::kernel::{bary_corner, closest_on_tri, corner_of, edge_crossing, edge_uses, face_faults, group_ids, lerp_corner, mesh_faces, new_group, plane_axes, segment_distance, signed_volume, to_mesh, winding_number, Corner, EdgeUses, FaceFaults, HullMesh, MeshTri, Tri, TriGrid, NO_GROUP, SNAP_FT};
 use crate::build::hull::recut::{cut_again, hidden_lines, loops_in, pieces_of, NewOutline, OldFace, HIDDEN_UV};
 use crate::build::hull::regions::sliver2;
@@ -286,26 +287,34 @@ impl OTri {
 
 /// The difference (a less b), intersection or union of the closed solids `a` (the target) and `b` (the cutter), as faces in the game's winding, closed and wound outward. Faces of either solid the meeting line doesn't touch, that are kept as they are, come back as they were. Refuses, with `what` first: anything contacts or arrange refuse; for a difference, where the cutter's wedge round a line lies inside the target's (four faces would meet there); a cutter wholly inside the target in a difference or union (a hidden cavity); a difference that removes nothing or all of the target, and an intersection that keeps nothing; a difference that would cut through a wall or floor under SNAP_FT thick, where moving the cutter a few mm off it doesn't work; a sliver the repair can't clear that is under THIN_FLOOR_FT across, has no area or is lit from past 89 degrees; and a result that fails the final checks. A face of the target that was lit from behind before stays so and refuses nothing, in pieces too; the original refuses every cut of such a hull.
 pub fn boolean_faces(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions) -> Result<BooleanResult, SohError> {
-    boolean_by(a, b, mode, opts, Ways { by_face: true, join: false })
+    boolean_by(a, b, mode, opts, Ways { by_face: true, join: false, diagonals: None })
 }
 
 /// boolean_faces, and then each face the cut touched cut again as a whole: for the user's own cuts. Where that can't be, as
 /// boolean_faces.
 pub fn boolean_joined(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions) -> Result<BooleanResult, SohError> {
-    boolean_by(a, b, mode, opts, Ways { by_face: true, join: true }).or_else(|_| boolean_faces(a, b, mode, opts))
+    let by = |join| boolean_by(a, b, mode, opts, Ways { by_face: true, join, diagonals: None });
+    by(true).or_else(|_| by(false))
+}
+
+/// boolean_joined, or with `join` false boolean_faces, for parts that something may lie on: `diagonals` says where the seam keeps its points for that.
+pub(crate) fn boolean_under(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions, join: bool, diagonals: &Diagonals) -> Result<BooleanResult, SohError> {
+    let by = |join| boolean_by(a, b, mode, opts, Ways { by_face: true, join, diagonals: Some(diagonals) });
+    if join { by(true).or_else(|_| by(false)) } else { by(false) }
 }
 
 /// boolean_faces, refused at any triangle too thin to keep, no fault or not: for a caller that then cuts another way.
 pub(crate) fn boolean_faces_unless_thin(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions) -> Result<BooleanResult, SohError> {
-    boolean_by(a, b, mode, opts, Ways { by_face: false, join: false })
+    boolean_by(a, b, mode, opts, Ways { by_face: false, join: false, diagonals: None })
 }
 
 /// How a boolean goes about it: whether a thin triangle is judged by its face or refused as such, and whether the faces it
-/// touched are cut again whole.
+/// touched are cut again whole. `diagonals`: where points stay in the seam on the diagonals of bent sides; None: nowhere.
 #[derive(Clone, Copy)]
-struct Ways {
+struct Ways<'a> {
     by_face: bool,
     join: bool,
+    diagonals: Option<&'a Diagonals>,
 }
 
 enum BooleanAttemptError {
@@ -337,7 +346,7 @@ fn micro_scale(m: &Arc<Mesh>, center: &Vec3, factors: &Vec3) -> Result<Arc<Mesh>
 }
 
 /// When a boolean hits a near miss within SNAP_FT (corners too close, or in a difference a wall too thin), retries with small moves of the cutter, so that cuts are not refused over millimeters. The full checks run on each try. The moves depend on where the two solids are and on nothing else, so a cutter and its mirror image across the ship are moved as mirror images. In a difference no move takes away a wall that the cutter as given leaves.
-fn boolean_by(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions, ways: Ways) -> Result<BooleanResult, SohError> {
+fn boolean_by(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions, ways: Ways<'_>) -> Result<BooleanResult, SohError> {
     // Only a difference leaves walls: elsewhere the two are as close as they were given.
     let once = |b: &Arc<Mesh>| match boolean_once(a, b, mode, opts, ways) {
         Err(BooleanAttemptError::NearMiss { err, miss }) if miss.wall && mode != BooleanMode::Difference => Err(BooleanAttemptError::Other(err)),
@@ -471,7 +480,7 @@ fn boolean_by(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOpt
     Err(orig_err)
 }
 
-fn boolean_once(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions, Ways { by_face, join }: Ways) -> Result<BooleanResult, BooleanAttemptError> {
+fn boolean_once(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions, Ways { by_face, join, diagonals }: Ways<'_>) -> Result<BooleanResult, BooleanAttemptError> {
     let what = opts.what.as_deref().unwrap_or("can't cut the shapes");
     let refuse = |text: String| Err(BooleanAttemptError::Other(SohError::new(format!("{what}: {text}"))));
     let patch = match &opts.new_faces {
@@ -642,7 +651,7 @@ fn boolean_once(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanO
     // The cutter's own corners, which are points of the shape as the target's are.
     let mut own = mesh.corner.clone();
     own.extend(c.b.pos.iter().map(|p| w.id(p)).filter(|g| *g < count));
-    let left_out = mesh.leave_out_diagonals(&numbers);
+    let left_out = mesh.leave_out_diagonals(&numbers, mode == BooleanMode::Union, diagonals);
     mesh.faces_again(&numbers, &own, &given_behind, join);
     // Those too thin to keep as they are, judged once the faces are made.
     let (kept, mut thinner) = mesh.thin_left();
@@ -1954,9 +1963,14 @@ impl Repair<'_> {
 
     /// Leaves out the points of the meeting line that lie on the diagonals of bent sides, each merged into the next point of the line, so
     /// that the line runs straight from one edge of such a side to the next. Gives how many. `numbers` as in faces_again. Where two skins
-    /// would cross after it, that stretch of the line keeps its points.
-    fn leave_out_diagonals(&mut self, numbers: &[Vec<u32>; 2]) -> u32 {
+    /// would cross after it, that stretch of the line keeps its points, and so does one where the skin would move under something that lies on it
+    /// (`diagonals`): on the target, or in a union on either solid.
+    fn leave_out_diagonals(&mut self, numbers: &[Vec<u32>; 2], union: bool, diagonals: Option<&Diagonals>) -> u32 {
+        if matches!(diagonals, Some(Diagonals::Stay)) {
+            return 0;
+        }
         let mut stretches = self.bent_stretches(numbers);
+        let mut lying: Option<Vec<Spot>> = None;
         while !stretches.is_empty() {
             // The triangles at each point of these stretches.
             let mut at: HashMap<u32, Vec<usize>> = stretches.iter().flatten().map(|g| (*g, vec![])).collect();
@@ -1969,8 +1983,14 @@ impl Repair<'_> {
             }
             let mut was: BTreeMap<usize, Was> = BTreeMap::new();
             let count = stretches.iter().enumerate().map(|(s, l)| self.straighten(l, s, &mut at, &mut was)).sum();
-            let crossed = self.newly_crossed(&was);
-            if crossed.is_empty() {
+            let mut stay = self.newly_crossed(&was);
+            if let Some(Diagonals::StayUnder(places)) = diagonals.filter(|_| !was.is_empty()) {
+                let skin: BTreeMap<usize, &Was> = was.iter().filter(|(i, _)| union || self.tris[**i].from == Which::A).map(|(i, x)| (*i, x)).collect();
+                // The first round has all the stretches there are, and so every place that any later one asks for.
+                let lying = lying.get_or_insert_with(|| places(&skin.values().map(|x| x.v.map(|g| *self.at(g))).collect::<Vec<Tri>>()));
+                stay.extend(self.moved_under(&skin, lying));
+            }
+            if stay.is_empty() {
                 return count;
             }
             for (i, x) in was {
@@ -1978,7 +1998,7 @@ impl Repair<'_> {
                 (t.v, t.c, t.rim, t.src, t.dead) = (x.v, x.c, x.rim, x.src, false);
             }
             let mut s = 0..;
-            stretches.retain(|_| s.next().is_none_or(|s| !crossed.contains(&s)));
+            stretches.retain(|_| s.next().is_none_or(|s| !stay.contains(&s)));
         }
         0
     }
@@ -2131,6 +2151,37 @@ impl Repair<'_> {
         };
         let made = rest.into_iter().map(moved).collect::<Option<Vec<_>>>()?;
         Some((on, made))
+    }
+
+    /// The stretches that moved the skin away under what lies there, by its places `lying`. `skin`: the triangles that they changed, as they were. Where one place wants the
+    /// skin as it was and another as it is now, the one that is further off otherwise has it.
+    fn moved_under(&self, skin: &BTreeMap<usize, &Was>, lying: &[Spot]) -> HashSet<usize> {
+        if lying.is_empty() {
+            return HashSet::new();
+        }
+        // Each with its stretch, and whether it is as it was or as it is now.
+        let mut all: Vec<(Tri, Vec3, usize, bool)> = vec![];
+        for (&i, x) in skin {
+            let mut add = |t: Tri, now: bool| all.extend(x.by.iter().map(|s| (t, unit(&facing(&t)), *s, now)));
+            add(x.v.map(|g| *self.at(g)), false);
+            if !self.tris[i].dead {
+                add(self.tri(i), true);
+            }
+        }
+        let grid = TriGrid::new(&all.iter().map(|x| x.0).collect::<Vec<Tri>>());
+        const FAR_FT: f64 = REACH_FT + BEND_MOST_FT;
+        // Of each stretch how far the skin went at most under those that want it as it is now, and under the others.
+        let mut far: HashMap<usize, [f64; 2]> = HashMap::new();
+        for Spot { at: p, drawn } in lying {
+            let near = grid.near(&p.map(|x| x - FAR_FT), &p.map(|x| x + FAR_FT));
+            for s in near.iter().map(|i| all[*i as usize].2).collect::<BTreeSet<usize>>() {
+                let over = |now: bool| height_over(p, near.iter().map(|i| &all[*i as usize]).filter(|x| (x.2, x.3) == (s, now)).map(|x| (&x.0, x.1)), FAR_FT);
+                let Some((was, now)) = over(false).zip(over(true)).filter(|(was, now)| was.abs().min(now.abs()) <= REACH_FT) else { continue };
+                let most = &mut far.entry(s).or_default()[usize::from(*drawn)];
+                *most = js_max(*most, (was - now).abs());
+            }
+        }
+        far.into_iter().filter(|(_, [now, was])| *was > STAYS_FT && was >= now).map(|x| x.0).collect()
     }
 
     /// The stretches whose triangles go through another one now that they didn't go through before.
@@ -2755,6 +2806,26 @@ mod tests {
         assert_eq!(r.left_out, alone.left_out - 1.0);
         let notch = |r: &BooleanResult| seam_points(r).iter().any(|x| distance(&x.0, &[4.0, 26.89, 6.952]) < 0.01);
         assert!(notch(&r) && !notch(&alone));
+    }
+
+    #[test]
+    fn a_stretch_keeps_its_points_where_something_lies_on_the_skin_that_would_move() {
+        let (bar, wall) = (bar(8.0), wall());
+        let cut = |d: &Diagonals| done(boolean_under(&bar, &wall, BooleanMode::Difference, &BooleanOptions::default(), true, d));
+        let alone = cut_by(&bar, &wall);
+        let under = |spots: Vec<Spot>| Diagonals::StayUnder(Rc::new(move |_| spots.clone()));
+        // In the notch of one tooth, 0.03 ft over the skin as it is drawn: that tooth stays, and no other.
+        let notch = [4.0, 26.89, 6.952];
+        let skin = to_mesh(&bar);
+        let [t, n] = skin.tris.iter().map(|t| t.v.map(|g| skin.pos[g as usize])).filter(|t| distance(&closest_on_tri(&notch, t), &notch) < 0.05).map(|t| [notch, unit(&facing(&t))]).next().unwrap();
+        let at = add(&t, &scale(&n, 0.03));
+        let r = cut(&under(vec![Spot { at: add(&at, &[-0.05, 0.0, 0.0]), drawn: true }]));
+        assert_eq!(r.left_out, alone.left_out - 1.0);
+        // Nothing stays for what is far from the skin, nor for what was laid on it as the straight seam has it.
+        for spots in [vec![], vec![Spot { at: add(&t, &scale(&n, 3.0)), drawn: true }], vec![Spot { at, drawn: false }]] {
+            assert_eq!(cut(&under(spots)).left_out, alone.left_out);
+        }
+        assert_eq!(cut(&Diagonals::Stay).left_out, 0.0);
     }
 
     /// Several solids in one mesh.

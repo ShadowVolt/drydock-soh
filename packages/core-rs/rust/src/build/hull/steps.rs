@@ -28,9 +28,11 @@ use super::forms::{form_state, FormState};
 use super::frames::{point_text, Frame};
 use super::kernel::{bary_corner, closest_on_tri, corner_of, Corner};
 use super::loft::{section_loft, LoftCommon, LoftForm, LoftFrame, SectionLoftSpec};
+use super::lying::Diagonals;
 use super::plate_patch::PlateSpec;
+use super::overlay_follow::{tris_in, HostTri};
 use super::profiles::profile_of;
-use super::rings::{form_mesh, weights};
+use super::rings::{build_like, form_mesh, weights};
 use super::slice::{Plane, SliceOptions};
 use crate::companion::body::{BodyDrawing, BodyStep, Print};
 use crate::companion::drawings::{drawing_of, with_drawing, Drawing, DrawingOf, FormDrawing, FormPrint, FormStep};
@@ -60,6 +62,7 @@ use crate::vec3::{add, area_twice, box_of, cross, distance, distance2_to_segment
 use crate::wire::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::rc::Rc;
 
 pub(crate) const CUT: &str = "cutPart";
 const SLICE: &str = "slicePart";
@@ -272,7 +275,7 @@ fn print_after(before: &State, d: &Arc<Design>, c: &Arc<Companion>, of: &Drawing
     if form_state(before.design(), before.companion(), part)? != Some(FormState::Drawn) {
         return Ok(FormPrint::None);
     }
-    // One that can't be closed has none, which is no reason to refuse the step.
+    // One that can't be closed keeps what it had, which is no reason to refuse the step.
     let whole = whole_of(&State::new(d.clone(), c.clone()), part).ok().flatten();
     Ok(whole.map_or(FormPrint::None, |m| form_print(&f, &m)))
 }
@@ -665,6 +668,25 @@ struct Playing<'a> {
 
 /// The plane of a form's own symmetry in the ship, before the change and after it.
 struct Mirror {
+    let (form, faces) = (from.clone(), was.clone());
+    // Its bent sides parted as they are in the ship.
+    let bare = move || build_like(&form, &faces).map_or_else(|_| vec![], |b| tris_in(&b.mesh.faces));
+    play_form(now, part, was, ways, from, to, Seams::Under(Rc::new(bare)))
+}
+
+/// The steps of form `f` played on it with every seam as an earlier version made it: a point on each diagonal of a bent side.
+pub(super) fn play_as_before(now: State, part: PartId, was: &Arc<Mesh>, f: &FormDrawing) -> Result<Played, SohError> {
+    play_form(now, part, was, &[], f, f, Seams::AsBefore)
+}
+
+/// What the cuts do that have a choice where the skin goes beside their seams (lying.rs).
+enum Seams {
+    /// It stays under what lay on it. With it the part's faces before any step, where they were.
+    Under(Rc<dyn Fn() -> Vec<HostTri>>),
+    AsBefore,
+}
+
+fn play_form(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], from: &FormDrawing, to: &FormDrawing, seams: Seams) -> Result<Played, SohError> {
     was: Plane,
     now: Plane,
 }
@@ -680,7 +702,7 @@ pub fn play_again(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]],
     let none = MeshBuilder::new(0, 0).finish(None);
     let (a, b) = if ways.is_empty() { (none.clone(), none) } else { (form_mesh(&held_at(from, to))?.faces, form_mesh(to)?.faces) };
     let owners = [Owner { frame: &from.frame, half: from.half, skin: &a }, Owner { frame: &to.frame, half: to.half, skin: &b }];
-    let p = play_on(now, part, was, ways, &steps, owners)?;
+    let p = play(now, part, was, ways, &steps, owners, seams)?;
     let steps = p.steps.into_iter().map(|s| FormStep { op: s.op, args: s.args, extra: s.extra }).collect();
     Ok(Played { state: p.state, motions: vec![], steps, notes: p.notes, unpainted: p.unpainted, refused: p.refused, told: p.told })
 }
@@ -711,7 +733,12 @@ fn held_at(from: &FormDrawing, to: &FormDrawing) -> FormDrawing {
 }
 
 /// The same for the steps of anything that has some.
-pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], steps: &[BodyStep], [from, to]: [Owner<'_>; 2]) -> Result<PlayedOn, SohError> {
+pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], steps: &[BodyStep], owners: [Owner<'_>; 2]) -> Result<PlayedOn, SohError> {
+    let bare = if steps.is_empty() { vec![] } else { tris_in(owners[0].skin) };
+    play(now, part, was, ways, steps, owners, Seams::Under(Rc::new(move || bare.clone())))
+}
+
+fn play(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], steps: &[BodyStep], [from, to]: [Owner<'_>; 2], seams: Seams) -> Result<PlayedOn, SohError> {
     let mut out = PlayedOn { state: now, steps: vec![], fits: vec![], ways: vec![], notes: vec![], unpainted: vec![], refused: vec![], told: vec![] };
     if steps.is_empty() {
         return Ok(out);
@@ -721,11 +748,15 @@ pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], st
     if let Some(x) = drawing_of(&companion, part) {
         out.state = out.state.with(out.state.design().clone(), with_drawing(&companion, x.part, None)?);
     }
-    let skin = if ways.is_empty() { None } else { Some(SkinWays::between(from.skin, to.skin, ways)) };
+    let skin = if ways.is_empty() { None } else { Some(Rc::new(SkinWays::between(from.skin, to.skin, ways))) };
+    let diagonals = match seams {
+        Seams::Under(bare) => Diagonals::under_carried(out.state.design(), &companion, part, was, bare, skin.clone()),
+        Seams::AsBefore => Diagonals::Stay,
+    };
     let back = invert_affine(to.frame)?;
     let mut playing = vec![];
     for (place, step) in steps.iter().enumerate() {
-        match placed(place, step, from, to, skin.as_ref())? {
+        match placed(place, step, from, to, skin.as_deref())? {
             Some(p) => playing.push(p),
             // The hull it was on is gone: it is tried where it was.
             None if unwrapped(step).0 == CUT => playing.extend(placed(place, step, from, to, None)?),
@@ -743,7 +774,7 @@ pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], st
         let alike = |p: &&Playing<'_>| p.op == PLATES && p.mirror.is_none();
         let row = left.iter().take_while(alike).count();
         if row > 1 {
-            if let Ok(done) = played(&out.state, part, was, &left[..row]) {
+            if let Ok(done) = played(&out.state, part, was, &left[..row], &diagonals) {
                 out.state = done.state;
                 for p in &left[..row] {
                     out.keep(p, None, from, to, &back)?;
@@ -754,7 +785,7 @@ pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], st
         }
         // One of them doesn't fit: each for itself.
         for p in &left[..row.max(1)] {
-            match played(&out.state, part, was, std::slice::from_ref(p)) {
+            match played(&out.state, part, was, std::slice::from_ref(p), &diagonals) {
                 Ok(done) => {
                     out.state = done.state;
                     out.unpainted.extend(done.unpainted);
@@ -1102,7 +1133,7 @@ struct Again {
 
 /// The ship with some steps done to form `part`, the paint and the light of its faces before (`was`) on those they made. An error where one can't be done, or
 /// changes nothing.
-fn played(s: &State, part: PartId, was: &Arc<Mesh>, steps: &[Playing<'_>]) -> Result<Again, SohError> {
+fn played(s: &State, part: PartId, was: &Arc<Mesh>, steps: &[Playing<'_>], diagonals: &Diagonals) -> Result<Again, SohError> {
     let mesh = |d: &Design| d.parts.held(part).and_then(|p| own_mesh(p)).cloned();
     let edits = if let [one] = steps {
         one.edits(part, one.lit_smooth(was)?)?
@@ -1114,7 +1145,7 @@ fn played(s: &State, part: PartId, was: &Arc<Mesh>, steps: &[Playing<'_>]) -> Re
     // On a context of its own, or the change that has them played would be taken for a wrapper. Inside a wrapper nothing follows yet, and no step
     // is remembered twice.
     let mut said_of_it = None;
-    let (design, _) = Cx::default().inside_wrapper(|cx| {
+    let (design, _) = Cx::of_cuts_again(diagonals.clone()).inside_wrapper(|cx| {
         let mut at = s.clone();
         for e in edits {
             let done = edit::run(&Edit::read(e, Side::Design, &mut Budget::default())?, &at, cx)?;

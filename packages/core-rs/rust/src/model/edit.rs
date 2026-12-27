@@ -38,6 +38,7 @@ use crate::build::hull::forms::joined_cuts;
 use crate::build::hull::overlay_follow::{drop_gone_overlay_marks, follow_overlays, gone_overlay_marks, motion_by_points, with_follow, CarriedMarks, FollowOverlaysO};
 use crate::companion::face_marks::{marks_by_face, FacesFrom};
 use crate::build::hull::steps;
+use crate::build::hull::lying::Diagonals;
 use crate::build::hull::symmetry::{Symmetry, SymmetryLink};
 use crate::companion::drawings::{copy_drawings, drawings_by_new};
 use crate::companion::drop::drop_removed_parts;
@@ -124,9 +125,20 @@ pub struct Cx {
     along: Vec<PartId>,
     /// Inside a withSymmetry: the parts it keeps alike on both sides, each about its plane.
     alike: Vec<(PartId, Symmetry)>,
+    /// Where a cut that is made again keeps the points on the diagonals of bent sides; None for one that finds out by itself what lies on its part.
+    diagonals: Option<Diagonals>,
 }
 
 impl Cx {
+    /// For cuts that are made again (build/hull/steps.rs).
+    pub(crate) fn of_cuts_again(diagonals: Diagonals) -> Cx {
+        Cx { diagonals: Some(diagonals), ..Cx::default() }
+    }
+
+    pub(crate) fn diagonals(&self) -> Option<&Diagonals> {
+        self.diagonals.as_ref()
+    }
+
     pub fn went_along(&mut self, ids: &[PartId]) {
         self.along.extend(ids);
     }

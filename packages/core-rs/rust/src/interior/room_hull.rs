@@ -9,9 +9,10 @@ use super::keep::{read_whole, whole_value, Looks, Whole};
 use super::runs::run_shells;
 use super::shape::{raise_pieces, ShellOptions, ROUND_WALL_FT};
 use super::work::Work;
-use crate::build::hull::boolean::{boolean_joined, BooleanMode, BooleanOptions, BooleanOptionsNewFaces};
+use crate::build::hull::boolean::{boolean_under, BooleanMode, BooleanOptions, BooleanOptionsNewFaces};
 use crate::build::hull::forms::end_link_for_hole;
 use crate::build::hull::kernel::{corner_of, signed_volume};
+use crate::build::hull::lying::Diagonals;
 use crate::build::rooms::list_mesh;
 use crate::build::shapes::{faces_from_polygons, reverse_facing};
 use crate::companion::room_look::with_key;
@@ -571,7 +572,7 @@ pub fn sync_hull_parts(w: &mut Work, parts: &[PartId], quiet_rooms: &[Text]) -> 
                 if !meets(&base_box, &sb) {
                     continue;
                 }
-                match boolean_joined(&now, &solid, BooleanMode::Difference, &opts) {
+                match boolean_under(&now, &solid, BooleanMode::Difference, &opts, true, &Diagonals::under_things(w.design(), w.companion(), &[part], &[])) {
                     Ok(res) if res.first_cut_face.is_some() => {
                         mine.push(record_cut(part, &now, &res.faces));
                         now = res.faces;

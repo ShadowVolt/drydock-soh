@@ -584,6 +584,14 @@ fn tris_of(d: &Design, b: &Body) -> Vec<Tri> {
     }
 }
 
+/// The triangles of the bodies that stand on the parts `on`, each as if it were a form, but for those of the parts `but`. For lying.rs.
+pub(super) fn tris_standing_on(d: &Arc<Design>, c: &Arc<Companion>, on: &[PartId], but: &HashSet<PartId>) -> Result<Vec<Tri>, SohError> {
+    let mut ship = Ship::of(d, c);
+    ship.forms.extend(on);
+    let but = but.iter().chain(on).copied().collect();
+    Ok(ship.standing(on, &but)?.iter().flat_map(|s| tris_of(d, &s.body)).collect())
+}
+
 /// Whether a body comes near a skin with a face or an edge alone, no point of it being near: a beam across a ridge.
 fn comes_near(d: &Design, b: &Body, skin: &Skin) -> bool {
     let under: Vec<(&Tri, BoxArea)> = skin.tris.iter().map(|t| (&t.tri, box_of(&[&t.tri[0], &t.tri[1], &t.tri[2]]))).filter(|(_, a)| !boxes_apart(a, &b.area.lo, &b.area.hi, NEAR_FT)).collect();

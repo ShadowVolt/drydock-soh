@@ -4,13 +4,13 @@
 //! its print, is asked of the hull of forms.rs, 16 ft wide, 10 high and 40 long.
 
 use super::bodies::{companion, drawn, mesh_in, part, plain_hull, section, skin, ways, Section};
-use super::forms::{body, call, form as form_of, mesh, n, sent, shape, ship, state};
+use super::forms::{body, call, form as form_of, mesh, n, sent, shape, ship, state, with_faces};
 use super::rings::drawn as drawn_along;
 use crate::build::body::cutters::{cuts_of, looks_on_slots, CutRow};
 use crate::build::body::shapes::shape_body;
 use crate::build::finalize::finalize_refusals;
 use crate::build::hull::forms::FormState;
-use crate::build::hull::kernel::check_closed_solid;
+use crate::build::hull::kernel::{check_closed_solid, closest_on_tri};
 use crate::build::hull::steps::{not_made, play_again, Played};
 use crate::companion::drawings::{drawing_of, with_drawing, write_drawing, Drawing, FormDrawing, FormEnds, FormPrint};
 use crate::companion::index::ReadCompanionO;
@@ -33,7 +33,8 @@ use crate::model::edit::{read_list, run_list, Budget, Cx, Done, State};
 use crate::model::mat4::{identity, scaling, translation, Mat4};
 use crate::model::testing::design;
 use crate::model::transform::transform_faces;
-use crate::vec3::{box_of, cross, dot, sub, unit_div_hypot, Vec3};
+use crate::geometry::rasterise::tri_normal;
+use crate::vec3::{add, box_of, cross, dot, length, mid, scale, sub, unit_div_hypot, Vec3};
 use crate::wire::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -421,6 +422,104 @@ fn a_seam_from_before_is_nobodys_hand() {
         assert!(by_hand(&next).is_some_and(|n| n.contains(says)), "{edit}: {:?}", next.told.notes);
     }
     assert!(points(&cut) > points(&done(&ship(&twisted()).0, id, WALL).state));
+}
+
+// ------------------------------------------------------------------ what lies on a form that is cut
+
+/// How far the places of part `of`, its corners and the middles of its edges, are over the skin of part `on`, but for those that `out` holds of.
+fn heights(s: &State, on: PartId, of: PartId, out: impl Fn(&Vec3) -> bool) -> Vec<f64> {
+    let hull: Vec<[Vec3; 3]> = mesh(s, on).shape.pos.view().tris().map(|t| t.map(|p| *p)).collect();
+    let all = mesh(s, of);
+    let places = all.shape.pos.view().tris().flat_map(|t| (0..3).flat_map(move |k| [*t[k], mid(t[k], t[(k + 1) % 3])])).collect::<Vec<_>>();
+    let over = |p: &Vec3| {
+        let near = hull.iter().map(|t| (sub(p, &closest_on_tri(p, t)), tri_normal(t))).min_by(|a, b| length(&a.0).total_cmp(&length(&b.0))).unwrap();
+        length(&near.0) * dot(&near.0, &near.1).signum()
+    };
+    places.iter().filter(|p| !out(p)).map(over).collect()
+}
+
+/// The ship with a sheet of loose strips 0.03 ft over the skin of a form, one on the middle of each of its triangles that `on` holds of (its middle and its normal).
+fn with_strips(s: &State, id: PartId, on: impl Fn(&Vec3, &Vec3) -> bool) -> (State, PartId) {
+    let m = mesh(s, id);
+    let strips: Vec<Vec<Vec3>> = m
+        .shape
+        .pos
+        .view()
+        .tris()
+        .map(|t| t.map(|p| *p))
+        .map(|t| (t, scale(&add(&add(&t[0], &t[1]), &t[2]), 1.0 / 3.0), tri_normal(&t)))
+        .filter(|(_, c, n)| on(c, n))
+        .map(|(t, c, n)| [t[2], t[1], t[0]].iter().map(|p| add(&add(&c, &scale(&sub(p, &c), 0.6)), &scale(&n, 0.03))).collect())
+        .collect();
+    assert!(strips.len() > 4);
+    with_faces(s, &strips)
+}
+
+#[track_caller]
+fn all_lie(what: &str, l: &[f64], within: f64) {
+    let [lo, hi] = l.iter().fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(*x), b.max(*x)]);
+    assert!(!l.is_empty() && lo > 0.03 - within && hi < 0.03 + within, "{what}: {lo} to {hi} ft over the skin");
+}
+
+/// A form alike on both sides whose shoulders are bent.
+fn shoulders() -> FormDrawing {
+    let ring = |k: u32| [[8.0, 0.0, 0.0], [8.0, if k % 2 == 0 { 5.0 } else { 6.5 }, 0.0], [3.0, 10.0, 0.0]];
+    let rings: Vec<(f64, [Vec3; 3])> = (0..7).map(|k| (6.0 * f64::from(k), ring(k))).collect();
+    drawn_along(Axis::Y, true, &rings.iter().map(|(at, r)| (*at, &r[..])).collect::<Vec<_>>())
+}
+
+#[test]
+fn what_lies_on_a_form_lies_on_it_after_a_cut() {
+    let level = |_: &Vec3, n: &Vec3| n[2].abs() > 0.5;
+    let gone = |p: &Vec3| p[0] > 3.9;
+    let (s, id) = ship(&twisted());
+    let seam = |s: &State| mesh(s, id).shape.pos.view().iter().filter(|p| (p[0] - 4.0).abs() < 1e-6).map(|p| p.map(|x| (x * 1e4).round() as i64)).collect::<HashSet<_>>().len();
+    let bare = done(&s, id, WALL).state;
+    let (lined, strips) = with_strips(&s, id, level);
+    let united = WALL.replace("[4,-10,-30],[30,60,30]", "[4,3,-20],[20,37,20]").replace("subtract", "union");
+    for (what, cut) in [("cut", WALL.to_owned()), ("united", united)] {
+        let now = done(&lined, id, &cut).state;
+        all_lie(what, &heights(&now, id, strips, gone), 0.004);
+    }
+    // The points that stay for them are those alone: without them the seam is as clean as it was. A change of the sections keeps them on it, there and back.
+    let cut = done(&lined, id, WALL).state;
+    assert!(seam(&cut) > seam(&bare));
+    let there = set(&cut, id, 1, |p| p[2] *= 1.02).state;
+    all_lie("a corner went up", &heights(&there, id, strips, gone), 0.01);
+    let back = set(&there, id, 1, |p| p[2] /= 1.02).state;
+    all_lie("and down", &heights(&back, id, strips, gone), 0.01);
+    assert_eq!((seam(&back), state(&back, id)), (seam(&cut), Some(FormState::Drawn)));
+
+    // Laid over the clean seam, they have that again.
+    let (late, strips) = with_strips(&bare, id, |c, n| level(c, n) && c[0] < 3.0);
+    let there = set(&late, id, 1, |p| p[2] *= 1.02).state;
+    all_lie("laid on later", &heights(&there, id, strips, gone), 0.01);
+    let back = set(&there, id, 1, |p| p[2] /= 1.02).state;
+    all_lie("laid on later, and back", &heights(&back, id, strips, gone), 0.01);
+    assert_eq!(seam(&back), seam(&bare));
+
+    // To port, of a cut that is made to starboard and mirrored.
+    let (s, id) = ship(&shoulders());
+    let (s, strips) = with_strips(&s, id, |c, n| c[0] < -3.0 && n[2] > 0.3);
+    let both = r#"{"op":"withSymmetry","args":[[{"part":ID,"axis":"x","at":0,"keep":"positive"}],[{"op":"cutPart","args":[ID,{"shapes":[{"shape":"box","args":[[5,-10,-30],[30,60,30]]}]},{"mode":"subtract"}]}]]}"#;
+    all_lie("mirrored", &heights(&done(&s, id, both).state, id, strips, |p| p[0] < -4.9), 0.004);
+}
+
+#[test]
+fn a_plate_stands_on_a_form_after_a_cut_as_before() {
+    let (s, id) = ship(&twisted());
+    let m = mesh(&s, id);
+    // On the middle of one half of a bent side.
+    let t = m.shape.pos.view().tris().map(|t| t.map(|p| *p)).find(|t| tri_normal(t)[2] > 0.5 && t.iter().all(|p| p[1] > 11.0 && p[1] < 17.0)).unwrap();
+    let (c, n) = (scale(&add(&add(&t[0], &t[1]), &t[2]), 1.0 / 3.0), tri_normal(&t));
+    let u = unit_div_hypot(&sub(&t[1], &t[0]));
+    let v = cross(&n, &u);
+    let s = done(&s, id, &format!(r#"{{"op":"addPlates","args":[ID,[{{"outline":[[-0.4,-0.4],[0.4,-0.4],[0.4,0.4],[-0.4,0.4]],"frame":{{"origin":{c:?},"u":{u:?},"v":{v:?}}},"lift":0.2}}]]}}"#)).state;
+    let plate = s.design().parts.iter().last().unwrap().id;
+    assert!(plate != id);
+    let was = heights(&s, id, plate, |_| false);
+    let now = heights(&done(&s, id, WALL).state, id, plate, |_| false);
+    assert!(was.iter().zip(&now).all(|(a, b)| (a - b).abs() < 0.004), "{was:?}\n{now:?}");
 }
 
 #[test]
