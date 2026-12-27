@@ -7,7 +7,7 @@
 //!
 //! Pitfall: `Build::done` turns a solid the right way out, so a shape that folded through itself comes out of it looking sound. Its volume is asked for before that.
 
-use super::costs::{hull_inset_ft, PATCH_OVERLAP_FT, WALKED_FACES};
+use super::costs::{hull_inset_ft, LEAST_HULL_INSET_FT, PATCH_OVERLAP_FT, WALKED_FACES};
 use super::cuts::whole_kept;
 use super::extent::walked_space;
 use super::fit::{fit_walked, CELL_FT, FIT_DEFAULTS};
@@ -135,7 +135,10 @@ pub(super) fn down_of(r: &RoomRecord) -> Option<Vec3> {
 #[allow(dead_code)]
 pub(super) fn inset_for(w: &Work, part: PartId, at: Option<&Vec3>) -> Result<f64, SohError> {
     let shell = whole_kept(w, part)?.and_then(|m| shell_at(&m, at).ok());
-    Ok(hull_inset_ft(shell.and_then(|m| Hull::new(&m)).map_or(0.0, |h| 2.0 * h.roomiest().1)))
+    let deep = shell.and_then(|m| Hull::new(&m)).map_or(0.0, |h| h.roomiest().1);
+    // Larger people have room no farther from the hull than this.
+    let most = deep - 1.02 * PERSON_FT * players::size(w.companion());
+    Ok(hull_inset_ft(2.0 * deep).min(most.max(LEAST_HULL_INSET_FT)))
 }
 
 /// The space of a part's whole faces, in the frame they are given in, `inset_ft` from them: 0 is the hull's own faces, or rings up to them. `floors_at`: the down of a room with gravity, whose floor sides stay where they are; `at`: which shell of a

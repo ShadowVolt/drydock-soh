@@ -125,10 +125,15 @@ fn ring() -> Arc<Mesh> {
 
 // ------------------------------------------------------------------ what is asked of a space
 
+/// A distance to the hull for a shape this wide where it is narrowest. What a shape keeps is measured at these.
+fn distance_for(wide: f64) -> f64 {
+    (wide / 20.0).clamp(0.6562, 1.5)
+}
+
 fn tried(m: &Arc<Mesh>, down: Option<Vec3>, at: Option<&Vec3>) -> Result<FilledSpace, NoSpace> {
     let b = round(m);
     let least = (0..3).map(|k| b.max[k] - b.min[k]).fold(f64::INFINITY, f64::min);
-    filled_of(m, hull_inset_ft(least), down, at).unwrap()
+    filled_of(m, distance_for(least), down, at).unwrap()
 }
 
 fn space_at(m: &Arc<Mesh>, inset_ft: f64) -> Result<FilledSpace, NoSpace> {
@@ -221,7 +226,7 @@ fn a_ball_a_pill_a_box_a_wedge_a_flat_hall_and_a_hall_with_a_corner() {
         let [one] = &s.shells[..] else { panic!("{what} has {} shells", s.shells.len()) };
         assert_eq!(shell_fault(&one.faces), None, "{what}");
         let near = nearest(&one.faces, &m);
-        let inset = hull_inset_ft(wide);
+        let inset = distance_for(wide);
         assert!((0.94 * inset..=1.07 * inset).contains(&near), "{what} comes {near} ft from its hull, and {inset} are wanted");
         assert!((s.kept_share - signed_volume(&one.faces) / signed_volume(&m)).abs() < 1e-9 && s.kept_share > least, "{what} keeps {}", s.kept_share);
         assert!(s.farthest_ft >= near && is_inside_stored_faces(&one.faces, &s.at), "{what}");
@@ -270,7 +275,7 @@ fn the_shell_that_was_asked_for() {
     assert!(west(&space(&m, None, None)) < 1.0, "the largest where none is asked for");
     // A hull of two skins: people are within the inner one.
     let skins = both(&[&large, &reverse_facing(&a_box([2.0; 3], [98.0, 58.0, 18.0]))]);
-    let inset = hull_inset_ft(20.0);
+    let inset = distance_for(20.0);
     for at in [None, Some([50.0, 30.0, 10.0])] {
         let b = round(&space(&skins, None, at.as_ref()).shells[0].faces);
         assert!((b.min[0] - 2.0 - inset).abs() < 1e-3 && (b.max[2] - 18.0 + inset).abs() < 1e-3, "{b:?}");
@@ -297,6 +302,31 @@ fn a_part_that_keeps_too_little_is_refused() {
     let m = three_arms();
     assert!(m.faces() > 128);
     assert!(matches!(tried(&m, None, None), Err(NoSpace::NoWay)), "rings along one arm hold a third of it");
+}
+
+/// At the distance a room starts with nobody gets out of a thin plate that lies askew, nor of a small pod: the game stops a step by a coarse picture of the hull.
+#[test]
+fn nobody_gets_out_where_a_room_starts() {
+    let askew = multiply(&rotation(&[1.0, 0.0, 0.0], 38.0).unwrap(), &rotation(&[0.0, 1.0, 0.0], 27.0).unwrap());
+    let plate = transform_faces(&a_box([-24.0, -20.0, -3.6], [24.0, 20.0, 3.6]), &askew).unwrap();
+    for (what, m, wide) in [("a plate", plate, 7.2), ("a pod", pill(10.0, 5.0, 32, 10), 10.0)] {
+        let s = space_at(&m, hull_inset_ft(wide)).unwrap_or_else(|why| panic!("{what}: {}", refusal(&why, "it")));
+        let all: Vec<(Arc<Mesh>, bool)> = split_wide(s.shells, WALKED_FACES.quiet).unwrap().into_iter().map(|s| (s.faces, false)).collect();
+        let d = ship(&m, &all, &[]);
+        let (b, mut chance) = (round(&all[0].0), Chance(11));
+        let mut flown = 0;
+        while flown < 600 {
+            let from = chance.within(&b);
+            if !all.iter().any(|x| is_inside_stored_faces(&x.0, &from)) {
+                continue;
+            }
+            flown += 1;
+            let (a, z) = (2.0 * PI * chance.next(), 2.0 * chance.next() - 1.0);
+            let r = (1.0 - z * z).sqrt();
+            let end = stopped(&d, &from, &add_scaled(&from, &[r * cos(a), r * sin(a), z], 90.0));
+            assert!(end.is_some_and(|e| is_inside_stored_faces(&m, &e)), "out of {what} from {from:?} by {a} and {z}: {end:?}");
+        }
+    }
 }
 
 #[test]
@@ -327,7 +357,7 @@ fn with_gravity_the_box_stands_on_the_hull() {
     let s = space(&m, Some(DOWN), None);
     assert_eq!((s.shells.len(), s.way), (1, Way::Faces));
     let b = round(&s.shells[0].faces);
-    let inset = hull_inset_ft(12.0);
+    let inset = distance_for(12.0);
     assert!(b.min[2].abs() < 1e-9 && (b.max[2] - 12.0 + inset).abs() < 1e-3 && (b.min[0] - inset).abs() < 1e-3, "{b:?}");
 }
 

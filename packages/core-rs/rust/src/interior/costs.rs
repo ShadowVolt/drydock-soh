@@ -40,14 +40,18 @@ pub const PATCH_OVERLAP_FT: f64 = 0.05;
 /// (OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:5030-5090).
 pub const LONG_ROUTE_FT: f64 = 1000.0;
 
-/// How far inside the hull a walked space made from it ends, in feet, and the least of it in a narrow part (0.2 m). The game stops a step into a solid only if 2.33 ft further on is still in
-/// the part's picture, which ends 2 ft past the skin in pixels of 1.64 ft (OpenShoresMain@063e763 src/lib/math/auscsilhouette.cpp:114-148): from 1.5 ft on a flat wall holds at any size.
-pub const HULL_INSET_FT: f64 = 1.5;
+/// How far inside the hull a walked space made from it ends, in feet. The game stops a step into a solid only if 2.33 ft further on is still in the part's picture, which ends about 2 ft past the skin in
+/// pixels of 1.64 ft (OpenShoresMain@063e763 src/lib/math/auscsilhouette.cpp:114-148). From here on that place is in the hull itself, so it holds on any wall, met at any slant.
+pub const HULL_INSET_FT: f64 = 2.35;
+/// The least of it in a narrow part (0.2 m).
 pub const LEAST_HULL_INSET_FT: f64 = 0.6562;
+/// What a narrow part leaves the middle of somebody from side to side: 1 ft each way, and a hair.
+const LEFT_EACH_WAY_FT: f64 = 1.02;
 
-/// The same for a part `least_width_ft` wide at its narrowest: a twentieth of that where it is under 30 ft, so that a small ship keeps its room.
+/// The same for a part `least_width_ft` wide at its narrowest: all of it from 6.74 ft on, and in a narrower one as much as leaves a person room. Walked in hulls 5 to 20 ft wide, nobody got out at 2 ft and
+/// over, while some did at 1.75 ft and many at 1 ft: so a thin part gives up room before distance.
 pub fn hull_inset_ft(least_width_ft: f64) -> f64 {
-    (least_width_ft / 20.0).max(LEAST_HULL_INSET_FT).min(HULL_INSET_FT)
+    (least_width_ft / 2.0 - LEFT_EACH_WAY_FT).max(LEAST_HULL_INSET_FT).min(HULL_INSET_FT)
 }
 
 #[cfg(test)]
@@ -56,9 +60,9 @@ mod tests {
 
     #[test]
     fn a_narrow_part_has_people_nearer_its_hull() {
-        let wide = 20.0 * HULL_INSET_FT;
-        assert_eq!([wide, 10.0 * wide].map(hull_inset_ft), [HULL_INSET_FT; 2]);
-        assert_eq!([1.0, 20.0 * LEAST_HULL_INSET_FT].map(hull_inset_ft), [LEAST_HULL_INSET_FT; 2]);
-        assert_eq!(hull_inset_ft(20.0), 1.0);
+        assert_eq!([6.8, 12.0, 300.0].map(hull_inset_ft), [HULL_INSET_FT; 3]);
+        assert_eq!([1.0, 3.3].map(hull_inset_ft), [LEAST_HULL_INSET_FT; 2]);
+        // As near as nobody got out, wherever a person has room at that.
+        assert!(hull_inset_ft(6.1) > 2.0 && hull_inset_ft(5.0) < 2.0);
     }
 }

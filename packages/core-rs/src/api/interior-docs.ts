@@ -93,7 +93,7 @@ const SPACE = either(
   ],
   'a space',
 );
-const INSET = num('how far people stay from the hull, from 0 to what there is room for; left out, 1.5 ft, and less in a part under 30 ft wide');
+const INSET = num('how far people stay from the hull, from 0 to what there is room for; left out, 2.35 ft, and less in a part under 6.7 ft wide');
 const SHAPE = either(
   [
     object({ starter: one(['box', 'round', 'dome', 'ball'], 'its form'), size: point('[x, y, height], feet'), 'frame?': place('room to ship') }, 'a simple room of a size'),
