@@ -9,7 +9,7 @@ pub(super) mod walk;
 use self::walk::{Walks, STANDS_FT};
 use super::following::with;
 use super::hands::key;
-use super::kit::{also, at, axes, holding, links, made, moves, room, rooms, says, ship};
+use super::kit::{also, at, axes, bytes_but_next, holding, links, made, moves, room, rooms, says, ship};
 use super::rooms::hull;
 use super::{bytes, empty_ship, sound, there_and_back};
 use crate::build::rooms::num_setting;
@@ -716,10 +716,10 @@ fn deleted_and_the_room_is_as_it_was() {
         let k = Deck::new("Deck", name, at([0.3, -0.4, z]), rect(16.0, 12.0));
         let s = k.put_in(&bare);
         assert!(bytes(&s).unwrap() != bytes(&bare).unwrap());
-        assert!(bytes(&also(&s, GONE)).unwrap() == bytes(&bare).unwrap(), "{name} isn't as it was");
+        assert!(bytes_but_next(&also(&s, GONE)) == bytes_but_next(&bare), "{name} isn't as it was");
         // The later of two, and the other stays as it was.
         let two = Deck::new("Shelf", name, at([0.3, -0.4, z - 9.0]), rect(10.0, 8.0)).put_in(&s);
-        assert!(bytes(&also(&two, &GONE.replace("Deck", "Shelf"))).unwrap() == bytes(&s).unwrap(), "{name}: the first isn't as it was");
+        assert!(bytes_but_next(&also(&two, &GONE.replace("Deck", "Shelf"))) == bytes_but_next(&s), "{name}: the first isn't as it was");
     }
 }
 

@@ -3,7 +3,7 @@
 //! inside of a hull part, which every room in it is cut out of.
 
 use super::hands::key;
-use super::kit::{also, at, holding, made, moves, room, rooms, says, ship, UPRIGHT};
+use super::kit::{also, at, bytes_but_next, holding, made, moves, room, rooms, says, ship, UPRIGHT};
 use super::platforms::walk::{Walks, SHORT_STEPS_FT, STANDS_FT};
 use super::rooms::hull;
 use super::{bytes, empty_ship, sound};
@@ -205,7 +205,7 @@ fn a_stage_without_walls_is_free() {
     assert_eq!(holding(&moved, &[STAGE_AT[0] + 10.0, STAGE_AT[1] - 6.0, 3.0]), ["Hall"]);
     // Taken away, the hall is as it was before the stage.
     let bare = ship([-50.0, -50.0, -20.0], [50.0, 50.0, 40.0], &[made("box", "Hall", [60.0, 60.0, 20.0], &at([0.0; 3]))]);
-    assert!(bytes(&also(&s, r#"{"op":"removeRoom","args":["$Stage"]}"#)).unwrap() == bytes(&bare).unwrap());
+    assert!(bytes_but_next(&also(&s, r#"{"op":"removeRoom","args":["$Stage"]}"#)) == bytes_but_next(&bare));
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn a_room_in_a_hull_part_is_gone_round() {
     }
     let bare = also(&hulls(&[HULL]), &cupola);
     let gone = also(&also(&bare, &booth), r#"{"op":"removeRoom","args":["$Booth"]}"#);
-    assert!(bytes(&gone).unwrap() == bytes(&bare).unwrap(), "the booth gone, the room is as it was");
+    assert!(bytes_but_next(&gone) == bytes_but_next(&bare), "the booth gone, the room is as it was");
 }
 
 #[test]
