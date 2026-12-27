@@ -472,6 +472,43 @@ describe('what the old panels could do', () => {
     expect(x.ops()).toEqual(expect.arrayContaining(['addRoomLink', 'setRoomLink', 'removeRoomLink']));
     expect(x.says('joined')).toBeNull();
   });
+  it('Joined to: an opening to space in a floor or a wall has Rim Barrier, and one in a ceiling has none', async () => {
+    const x = await card();
+    const F = 2.7 * M;
+    const places = {
+      floor: [1, 0, 0, 0, 0, 1, 0, 8 * M, 0, 0, 1, -3.5 * M, 0, 0, 0, 1],
+      wall: [1, 0, 0, 0, 0, 0, -1, 10 * M, 0, 1, 0, -3.5 * M, 0, 0, 0, 1],
+      ceiling: [-1, 0, 0, 0, 0, 1, 0, 8 * M, 0, 0, -1, -3.5 * M + F, 0, 0, 0, 1],
+    } as const;
+    for (const [where, at] of Object.entries(places)) {
+      const before = new Set(Object.keys(x.host.companion.rooms!.links));
+      const outline: readonly api.Vec2[] = where === 'wall' ? [[-1.5, 0], [1.5, 0], [1.5, 7], [-1.5, 7]] : [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]];
+      await x.host.edit('opening', [api.addRoomLink({ kind: 'opening', from: x.room('Bridge'), to: 'outside', at: at as unknown as api.Mat4, outline: outline.map((c) => ({ at: c })) })]);
+      await settle();
+      await settle();
+      const key = Object.keys(x.host.companion.rooms!.links).find((k) => !before.has(k))!;
+      x.state.pickLink(key);
+      await settle();
+      const rim = async (): Promise<FakeEl | undefined> => under(await x.open('joined')).find((e) => e.classList.contains('check') && e.text() === TEXT.interior.links.rimBarrier);
+      const found = await rim();
+      if (where === 'ceiling') expect(found!.hidden).toBe(true);
+      else {
+        const held = (): boolean => x.host.companion.rooms!.links[key]!.parts.some((p) => p.key === 'rim');
+        const input = found!.querySelector('input')!;
+        expect([found!.hidden, input.checked], where).toEqual([false, held()]);
+        for (const on of [!held(), held()]) {
+          input.checked = on;
+          input.fire('change');
+          await settle();
+          await settle();
+          expect(held(), where).toBe(on);
+          expect((await rim())!.querySelector('input')!.checked, where).toBe(on);
+        }
+      }
+      await x.host.edit('gone', [api.removeRoomLink(key)]);
+      await settle();
+    }
+  });
 });
 
 it('an opening to the outside has its own size at the hull where somebody set one', () => {
