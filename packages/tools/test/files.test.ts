@@ -420,17 +420,17 @@ describe("a relative path, taken from the open design's folder", () => {
     expect(await text(f, 'only.txt')).toBe('design');
   });
 
-  it('names both folders when neither has it, and only the project folder with no design', async () => {
+  it('names both places in full when neither has it, and only the project one with no design', async () => {
     const both = await rootedFiles(root, { beside: () => ship }).read('no.png').catch((e: Error) => e.message);
-    expect(both).toBe(`there is no file no.png in the open design's folder ${ship} or in the project folder ${root}`);
-    expect(await rootedFiles(root, { beside: () => null }).read('no.png').catch((e: Error) => e.message)).toBe(`there is no file no.png in the project folder ${root}`);
+    expect(both).toBe(`there is no file ${join(ship, 'no.png')}, nor ${join(root, 'no.png')}`);
+    expect(await rootedFiles(root, { beside: () => null }).read('no.png').catch((e: Error) => e.message)).toBe(`there is no file ${join(root, 'no.png')}`);
   });
 
   it('reaches nothing new: beside a design outside the project, only what its permission takes in', async () => {
     const out = join(base, 'out');
     const f = rootedFiles(root, { beside: () => out });
     f.allow(join(out, 'Ship.SoH'));
-    await expect(f.read('secret.txt')).rejects.toThrow(`in the project folder ${root}`);
+    await expect(f.read('secret.txt')).rejects.toThrow(join(root, 'secret.txt'));
     expect(await text(f, 'textures/a.png')).toBe('texture');
     await expect(rootedFiles(root, { beside: () => ship }).read('../../out/secret.txt')).rejects.toThrow(/outside the project folder/);
     // Nor for a write: from the design's folder, `..` leads no further than the allowed places.

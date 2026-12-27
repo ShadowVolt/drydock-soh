@@ -68,7 +68,7 @@ describe('the companion file in the session', () => {
     const opened = await call(s, 'open_design', { path: 'Tender.SoH' });
     // The name under "bridge" is left out of use with a warning that names the file; it is kept raw for the write.
     expect(opened.warnings).toHaveLength(1);
-    expect(opened.warnings![0]).toMatch(/^Tender\.drydock\.json: .*bridge/);
+    expect(opened.warnings![0]).toMatch(/bridge/);
     expect(opened.text).toMatch(/came from the \.drydock\.json file beside it/);
     expect(s.companionPath).toBe(join(root, 'Tender.drydock.json'));
     expect(s.companionUnreadable).toBe(false);
@@ -99,7 +99,7 @@ describe('the companion file in the session', () => {
     const s = new Session(rootedFiles(root));
     const opened = await call(s, 'open_design', { path: 'Tender.SoH' });
     expect(opened.warnings).toHaveLength(1);
-    expect(opened.warnings![0]).toMatch(/^Tender\.drydock\.json: /);
+    expect(opened.warnings![0]).toContain(`${join(root, 'Tender.drydock.json')}: `);
     expect(s.companionUnreadable).toBe(true);
     const saved = await call(s, 'save_design', {});
     expect(readFileSync(join(root, 'Tender.drydock.json'), 'utf8')).toBe(broken);

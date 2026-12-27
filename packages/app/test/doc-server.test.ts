@@ -220,6 +220,7 @@ beforeEach(async () => {
         check: (p) => inner.check(p),
         sameFile: (a, b) => inner.sameFile(a, b),
         full: (p) => inner.full!(p),
+        locate: (p) => inner.locate!(p),
       };
       return waits;
     },
@@ -809,7 +810,7 @@ describe('DocServer', () => {
     const zoomed = await tool('measure_reference', { file: 'plan.png', zoom: [5, 0, 10, 10] });
     expect(zoomed.ok && zoomed.result.images!.length).toBe(1);
     const laid = await tool('add_or_change_reference', { file: 'plan.png', view: 'top', width_ft: 30 });
-    expect(laid.ok && laid.result.text).toContain('references/plan.png');
+    expect(laid.ok && laid.result.text).toContain(join(root, 'references', 'plan.png'));
   });
   it('a second open drops the first document\'s listener', async () => {
     page({ id: 2, type: 'edit', label: 'Move', edits: [moveHull] }); const n = steps().length;

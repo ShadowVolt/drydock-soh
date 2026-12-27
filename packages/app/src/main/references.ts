@@ -258,13 +258,13 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 /**
  * The store call's body: refused with the panel's words when the window has nowhere to keep pictures. Main doesn't
  * take the page's word for what it sends: a name that doesn't end in .png, bytes that don't start as a PNG's do, or
- * more than 64 MB are refused before anything is written.
+ * more than 64 MB are refused before anything is written. `at` is the file's full path, for what Claude is told.
  */
 export async function storeReferenceHandler(
   w: { designPath: string | null; projectRoot: string | null },
   name: unknown,
   png: unknown,
-): Promise<{ ok: true; file: string } | { ok: false; reason: string }> {
+): Promise<{ ok: true; file: string; at: string } | { ok: false; reason: string }> {
   if (typeof name !== 'string' || !(png instanceof Uint8Array)) return { ok: false, reason: TEXT.reference.badCall };
   const plain = plainName(name);
   if (!/\.png$/i.test(plain) || png.length < PNG_SIGNATURE.length || PNG_SIGNATURE.some((b, i) => png[i] !== b)) {
@@ -274,7 +274,8 @@ export async function storeReferenceHandler(
   const folder = referenceFolderOf(w);
   if (folder === null) return { ok: false, reason: TEXT.reference.needsFolder };
   try {
-    return { ok: true, file: await storeReference(folder, name, png) };
+    const file = await storeReference(folder, name, png);
+    return { ok: true, file, at: join(folder, file) };
   } catch (e) {
     return { ok: false, reason: TEXT.reference.notStored(plainName(name), e instanceof Error ? e.message : String(e)) };
   }

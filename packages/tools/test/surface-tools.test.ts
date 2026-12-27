@@ -13,6 +13,7 @@ import { surfaceSources } from '../src/surface-sources';
 import { tools } from '../src/index';
 import { editTools } from '../src/tools/edits';
 import { textInside } from './helpers/inside';
+import { rooted } from './helpers/rooted';
 
 const sample = api.saveDesign(api.newDesign('spacecraft', 'Sample'));
 /** A 64 px grating, drawn by the core: a real PNG to copy. */
@@ -45,7 +46,7 @@ const run = (name: string, args: unknown) => {
 describe('the Surface tools', () => {
   it('add_texture copies the image into the textures folder and lists it', async () => {
     const r = await run('add_texture', { image: 'plate.png', name: 'Deck plate' });
-    expect(r.text).toContain('textures/plate.png');
+    expect(rooted(r.text, root)).toContain('<root>/textures/plate.png');
     // Copied unchanged.
     expect(new Uint8Array(readFileSync(join(root, 'textures', 'plate.png')))).toEqual(grating);
     const list = s.doc!.companion.surface!;
@@ -135,7 +136,7 @@ describe('the Surface tools', () => {
     const r = await run('save_design', { path: 'moved/Ship.SoH' });
     expect(new Uint8Array(readFileSync(join(root, 'moved', 'textures', 'plate 2.png')))).toEqual(grating);
     expect(new Uint8Array(readFileSync(join(root, 'moved', 'textures', 'plate.png')))).toEqual(other); // never written over
-    expect(r.text).toContain('textures/plate.png is now textures/plate 2.png');
+    expect(rooted(r.text, root)).toContain('<root>/textures/plate.png is now <root>/moved/textures/plate 2.png');
     // The open design names the new file in every state, and so does the companion inside the file.
     expect(s.doc!.companion.surface!.textures.at(-1)!.source).toEqual({ file: 'textures/plate 2.png' });
     const written = api.readCompanion(textInside(join(root, 'moved', 'Ship.SoH'))!).companion;
@@ -197,7 +198,7 @@ describe('the Surface tools that place and pack', () => {
   it('apply_texture takes an image file', async () => {
     await s.edit('setup', [api.addPartOfType('Mesh', { faces: api.box([0, 0, 0], [4, 1, 2]) })]);
     const r = await run('apply_texture', { faces: [{ part: 1, faces: [0] }], image: 'plate.png', name: 'Deck plate' });
-    expect(r.text).toContain('textures/plate.png');
+    expect(rooted(r.text, root)).toContain('<root>/textures/plate.png');
     const t = s.doc!.companion.surface!.textures.find((x) => x.name === 'Deck plate')!;
     expect(t.source).toEqual({ file: 'textures/plate.png' });
     expect(t.place).not.toBeNull();
@@ -255,11 +256,11 @@ describe('the Surface tools that place and pack', () => {
     s.doc!.apply(api.commandOf(api.applyTexture([{ part: 1, faces: [1] }], { png: plates, name: 'Sign', file: 'textures/sign.png', repeats: false })) as never);
     const r = await run('replace_texture_image', { texture: find('Sign').id, image: bottom! });
     const own = bottom!.replace('.png', ' 2.png');
-    expect(r.text).toContain(`to ${own}.`);
+    expect(rooted(r.text, root)).toContain(`to <root>/${own}.`);
     expect(find('Sign').source).toEqual({ file: own });
     expect(new Uint8Array(readFileSync(join(root, own)))).toEqual(grating);
     const q = await run('apply_texture', { faces: [{ part: 1, faces: [2] }], image: paint!.split('/')[1]!, name: 'Copy' });
-    expect(q.text).toContain(`to ${paint!.replace('.png', ' 2.png')}.`);
+    expect(rooted(q.text, root)).toContain(`to <root>/${paint!.replace('.png', ' 2.png')}.`);
     expect(() => readFileSync(join(root, paint!))).toThrow();
     // Read again, the layers can still be edited.
     expect(api.readCompanion(api.writeCompanion(s.doc!.companion)).companion.surface!.stacks!['stack-1']!.unknown).toBeUndefined();

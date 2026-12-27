@@ -580,9 +580,9 @@ export async function storeFonts(dir: string, fonts: readonly FontNamed[], bytes
   };
 }
 
-/** What the user reads of fonts that aren't there. A draft for the owner's text pass. */
-export const fontsMissingNote = (fonts: readonly FontNamed[]): string => {
-  const names = [...new Set(fonts.map((f) => f.file))];
+/** What the user reads of fonts that aren't there, and Claude by the full path in the design's `folder`. A draft for the owner's text pass. */
+export const fontsMissingNote = (fonts: readonly FontNamed[], folder: string | null = null): string => {
+  const names = [...new Set(fonts.map((f) => (folder === null ? f.file : join(folder, f.file))))];
   const one = names.length === 1;
   return `The font ${one ? 'file' : 'files'} ${names.join(', ')} ${one ? "isn't" : "aren't"} in the textures folder, or ${one ? 'holds' : 'hold'} other bytes than the design was made with. The sheets with that lettering stay as they are and their text can't be changed until you put ${one ? 'the file' : 'the files'} back and open the design again.`;
 };

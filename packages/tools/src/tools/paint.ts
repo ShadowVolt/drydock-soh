@@ -27,7 +27,7 @@ async function pictureFor(s: Session, tool: string, texture: string, path: strin
   const [w, h] = pngSize(png);
   // With no layers there, the edit's own refusal says so.
   if (stack && fit === undefined && (w !== stack.size[0] || h !== stack.size[1])) {
-    throw new ToolRefused(`${tool}: ${path} is ${px(w, h)} px, and the layers of ${t!.name} are ${px(stack.size[0], stack.size[1])}. Call again with fit: 'resample' to stretch it over them, or 'middle' to keep its pixels, centered. Nothing was changed.`);
+    throw new ToolRefused(`${tool}: ${await s.readPath(path)} is ${px(w, h)} px, and the layers of ${t!.name} are ${px(stack.size[0], stack.size[1])}. Call again with fit: 'resample' to stretch it over them, or 'middle' to keep its pixels, centered. Nothing was changed.`);
   }
   return png;
 }

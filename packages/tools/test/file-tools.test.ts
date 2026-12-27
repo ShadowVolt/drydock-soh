@@ -13,6 +13,7 @@ import { rootedFiles } from '../src/files';
 import { fileTools } from '../src/tools/file';
 import type { ToolDef } from '../src/tool';
 import { textInside } from './helpers/inside';
+import { rooted } from './helpers/rooted';
 
 /** When set, link fails with this code, as a drive with no hard links does. */
 const noLink = vi.hoisted(() => ({ code: null as string | null }));
@@ -124,7 +125,7 @@ describe('the file tools', () => {
     await call(s, 'open_design', { path: 'ships/m/M.SoH' });
     expect(s.path).toBe(m);
     // A name alone is a file of the project folder, not one beside the ship.
-    expect(await refusal(call(s, 'open_design', { path: 'M.SoH' }))).toContain('M.SoH');
+    expect(await refusal(call(s, 'open_design', { path: 'M.SoH' }))).toContain(join(root, 'M.SoH'));
     await call(s, 'save_design', { path: 'Top.SoH', copy: true });
     expect(existsSync(join(root, 'Top.SoH'))).toBe(true);
     expect(existsSync(join(root, 'ships', 'n', 'ships')) || existsSync(join(root, 'ships', 'm', 'ships'))).toBe(false);
@@ -314,7 +315,7 @@ describe('save_design to another folder copies the pictures (1b-2b Task 16)', ()
     const written = JSON.parse(textInside(join(root, 'a', 'b', 'Ship.SoH'))!) as { references: { file: string }[] };
     expect(written.references.map((p) => p.file)).toEqual(['references/side 2.png', 'references/top.png']);
     expect(s.doc!.companion.references.map((p) => p.file)).toEqual(['references/side 2.png', 'references/top.png']);
-    expect(r.text).toMatch(/references\/side 2\.png/);
+    expect(rooted(r.text, root)).toMatch(/<root>\/a\/references\/side\.png is now <root>\/a\/b\/references\/side 2\.png/);
     expect(s.unsaved).toBe(false);
     // Saving again where it is now copies nothing more.
     await call(s, 'save_design', {});
@@ -366,7 +367,7 @@ describe('save_design to another folder copies the pictures (1b-2b Task 16)', ()
     const r = await call(s, 'save_design', { path: 'c/Ship.SoH' });
     expect(existsSync(join(root, 'c', 'Ship.SoH'))).toBe(true);
     expect(r.text).toContain(join(root, 'c', 'Ship.SoH'));
-    expect(r.text).toContain(`references/side.png wasn't copied beside the new file: there is no file ${join('a', 'references', 'side.png')}`);
+    expect(r.text).toContain(`${join(root, 'a', 'references', 'side.png')} wasn't copied beside the new file: there is no file ${join(root, 'a', 'references', 'side.png')}`);
   });
 });
 

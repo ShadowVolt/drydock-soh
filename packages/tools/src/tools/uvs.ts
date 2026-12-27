@@ -94,8 +94,9 @@ const renderUvTool: ToolDef = {
     const save = async (png: Uint8Array): Promise<string> => {
       if (f.save_png === undefined) return '';
       if (!/\.png$/i.test(f.save_png)) throw new ToolRefused(`${tool}: save_png is a file name that ends in .png`);
-      if (!(await s.files.writeNew(f.save_png, png))) throw new ToolRefused(`${tool}: there is a file at ${f.save_png} already, and it stays as it is. Give another name.`);
-      return ` Saved as ${s.files.full?.(f.save_png) ?? f.save_png}.`;
+      const at = s.files.full?.(f.save_png) ?? f.save_png;
+      if (!(await s.files.writeNew(at, png))) throw new ToolRefused(`${tool}: there is a file at ${at} already, and it stays as it is. Give another name.`);
+      return ` Saved as ${at}.`;
     };
     if (f.texture !== undefined) {
       const other = (['layer', 'checker', 'size'] as const).find((k) => f[k] !== undefined);
