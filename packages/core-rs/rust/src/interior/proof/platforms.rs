@@ -12,6 +12,7 @@ use super::hands::key;
 use super::kit::{also, at, axes, holding, links, made, moves, room, rooms, says, ship};
 use super::rooms::hull;
 use super::{bytes, empty_ship, sound, there_and_back};
+use crate::build::rooms::num_setting;
 use crate::companion::index::write_companion;
 use crate::companion::text::read_companion;
 use crate::companion::{Companion, LinkEnd, OwnedJob, RoomRecord, RoomsEntry, Text};
@@ -547,6 +548,31 @@ fn gravity_goes_as_high_as_it_is_set() {
     lets_off_and_back(&w, &k, &k.sides(&[0.5]));
     assert!(platform_height(full.design(), full.companion(), &key(&full, "Deck")).unwrap().shown);
     assert!(bytes(&set(&full, r#""jump-out""#)).unwrap() == bytes(&s).unwrap(), "set back, all is as it was");
+}
+
+/// A platform has the light of its room and goes along with it, as one made there now would, until somebody gives it a light of its own.
+#[test]
+fn its_light_is_its_rooms_until_it_has_its_own() {
+    let set = |s: &State, name: &str, to: &str| {
+        let group = &room(s, name).light[0].group;
+        also(s, &format!(r#"{{"op":"setRoom","args":["${name}",{{"light":[{{"group":"{group}","light":"{to}","sunlit":false,"pieces":null}}]}}]}}"#))
+    };
+    // What the game reads: Dark is 0, Bright 1, Dim 2.
+    let lit = |s: &State, name: &str| -> Vec<f64> {
+        room(s, name).parts.iter().filter(|p| matches!(p.job, OwnedJob::Surfaces | OwnedJob::Light)).filter_map(|p| num_setting(s.design().parts.held(p.part?)?, "light")).collect()
+    };
+    let (bare, k) = (hall(), deck());
+    let s = k.put_in(&bare);
+    assert_eq!((lit(&s, "Hall"), lit(&s, "Deck")), (vec![1.0], vec![1.0]));
+    let dim = set(&s, "Hall", "Dim");
+    assert_eq!((lit(&dim, "Hall"), lit(&dim, "Deck")), (vec![2.0], vec![2.0]));
+    assert!(bytes(&dim).unwrap() == bytes(&k.put_in(&set(&bare, "Hall", "Dim"))).unwrap(), "as one made in the dim hall");
+    let own = set(&dim, "Deck", "Dark");
+    assert_eq!((lit(&own, "Hall"), lit(&own, "Deck")), (vec![2.0], vec![0.0]));
+    assert_eq!(lit(&set(&own, "Hall", "Bright"), "Deck"), [0.0]);
+    // One that was given a light when it was made keeps that too.
+    let told = also(&bare, &k.edit("").replace(r#""name":"Deck""#, r#""name":"Deck","light":"Dim""#));
+    assert_eq!((lit(&told, "Deck"), lit(&set(&told, "Hall", "Dark"), "Deck")), (vec![2.0], vec![2.0]));
 }
 
 // ------------------------------------------------------------------ several of them

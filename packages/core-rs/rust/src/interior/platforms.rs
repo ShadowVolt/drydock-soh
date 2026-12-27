@@ -12,8 +12,9 @@
 //! below. A side near the room's wall goes on to it in both, and the slab with it: else a sliver of the room would be left behind the platform. A side somebody holds is no other here: what holds
 //! people there is its barrier (edges.rs). Of two platforms side by side at one height one goes on into the other, with nothing of the room between them.
 //!
-//! **In the record** both keys stand beside a room's own fields (`extra`), where a version that doesn't know them keeps them: `platform: { gravity: 'jump-out' | 'full' | <feet>, whole?: true }`,
-//! and `heldEdges: ['p1.2']`, the edges somebody asked to be held where a platform would leave them open. `openEdges` is the record's own.
+//! **In the record** its keys stand beside a room's own fields (`extra`), where a version that doesn't know them keeps them: `platform: { gravity: 'jump-out' | 'full' | <feet>, whole?: true }`,
+//! `heldEdges: ['p1.2']`, the edges somebody asked to be held where a platform would leave them open, and `lightFollows: true` while nobody gave it a light of its own. `openEdges` is the
+//! record's own.
 
 use super::costs::PATCH_OVERLAP_FT;
 use super::cuts::whole_kept;
@@ -39,7 +40,7 @@ use crate::build::path_frames::col;
 use crate::build::room_owned::WantedPart;
 use crate::build::rooms::num_setting;
 use crate::companion::room_look::with_key;
-use crate::companion::{Ceiling, Companion, Corner, DesignState, DoorsAre, Extra, GearIs, GravityDown, OwnedJob, Piece, RoomRecord, RoomSurfaces, RoomsEntry, Slope, Space, Text, Walked};
+use crate::companion::{Ceiling, Companion, Corner, DesignState, DoorsAre, Extra, GearIs, GravityDown, LightArea, OwnedJob, Piece, RoomRecord, RoomSurfaces, RoomsEntry, Slope, Space, Text, Walked};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::BARRIER;
@@ -64,6 +65,12 @@ use std::sync::Arc;
 
 const PLATFORM: &str = "platform";
 const HELD_EDGES: &str = "heldEdges";
+/// The key of a platform's record that says it has the light of its room, whatever that is.
+pub(super) const LIGHT_FOLLOWS: &str = "lightFollows";
+
+fn light_follows(r: &RoomRecord) -> bool {
+    r.extra.as_ref().is_some_and(|x| x.get(LIGHT_FOLLOWS).is_some())
+}
 
 /// How high over a platform its gravity goes.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -812,6 +819,7 @@ pub(super) fn settle(w: &mut Work, rooms: &mut Vec<Text>) -> Result<(), SohError
                     if let Some(r) = fitted(w, &host, k, held)? {
                         w.set_room(k, r);
                     }
+                    follow_light(w, &host, k)?;
                 }
             }
         }
@@ -820,6 +828,17 @@ pub(super) fn settle(w: &mut Work, rooms: &mut Vec<Text>) -> Result<(), SohError
                 rooms.push(k);
             }
         }
+    }
+    Ok(())
+}
+
+/// Gives a platform the light its room has, until somebody gives it one of its own.
+fn follow_light(w: &mut Work, h: &Host, key: &Text) -> Result<(), SohError> {
+    let r = w.room(key)?;
+    let (Some(of), Some(l)) = (h.room.light.first(), r.light.first()) else { return Ok(()) };
+    if light_follows(&r) && l.light != of.light {
+        let light = std::iter::once(LightArea { light: of.light, ..l.clone() }).chain(r.light.iter().skip(1).cloned()).collect();
+        w.set_room(key, RoomRecord { light, ..(*r).clone() });
     }
     Ok(())
 }

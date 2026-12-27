@@ -24,7 +24,7 @@ use super::moves::{down_by, piece_by};
 use super::twins::make_twins;
 use super::openings::{cut_openings, openings_of, Opening};
 use super::paths::{keeps_paths, wanted_paths};
-use super::platforms::{check_host, check_outline, check_place, has_floor, host_of, openings_under, platform_of, platforms_in, rooms_again, settle, slab, under, with_platform, Platform, PlatformOpts, Reach};
+use super::platforms::{check_host, check_outline, check_place, has_floor, host_of, openings_under, platform_of, platforms_in, rooms_again, settle, slab, under, with_platform, Platform, PlatformOpts, Reach, LIGHT_FOLLOWS};
 use super::read::found_rooms;
 use super::room_hull::{at_hull, heal_room_hull_cuts, hull_inset_of, sync_rooms_hull_cuts, walked_at_hull, with_at_hull, with_hull_inset, RoomHull};
 use super::room_light::ambient_of;
@@ -643,7 +643,8 @@ pub(super) fn make_room(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Result
     Ok(key)
 }
 
-/// Adds a platform: a room of one level outline that the room it stands in names, so that the two are made together. It has the light of that room, and shows its slab alone.
+/// Adds a platform: a room of one level outline that the room it stands in names, so that the two are made together. It has the light of that room as long as nobody gives it another, and
+/// shows its slab alone.
 fn make_platform(w: &mut Work, shape: &RoomShape, o: &RoomOpts, p: &PlatformOpts) -> Result<Text, SohError> {
     let at = w.key(&p.room)?;
     // One put on another platform stands in the room of both.
@@ -672,7 +673,8 @@ fn make_platform(w: &mut Work, shape: &RoomShape, o: &RoomOpts, p: &PlatformOpts
         let key = make_room(w, &RoomShape::Space(SpaceShape { seen, walked: None, frame: Some(frame) }), &opts)?;
         let r = w.room(&key)?;
         let mark = Platform { reach: p.gravity_height.unwrap_or(Reach::JumpOut), whole };
-        w.set_room(&key, RoomRecord { extra: with_platform(r.extra.clone(), Some(&mark)), ..(*r).clone() });
+        let extra = marked(with_platform(r.extra.clone(), Some(&mark)), LIGHT_FOLLOWS, o.light.is_none());
+        w.set_room(&key, RoomRecord { extra, ..(*r).clone() });
         w.set_room(&host, RoomRecord { inside: h.inside.iter().chain([&key]).cloned().collect(), ..(*h).clone() });
         let mut links = vec![];
         if let Some(k) = &p.joint {
@@ -1100,6 +1102,10 @@ impl Op for SetRoom {
             let before = |l: &LightArea| was.light.iter().find(|y| y.group == l.group).or(was.light.first()).is_some_and(|y| y.sunlit);
             if r.light.iter().any(|l| l.sunlit != before(l)) {
                 r.extra = marked(r.extra.take(), SUN_FOLLOWS, false);
+            }
+            // And so does their word on a platform's light, which was its room's till then.
+            if r.light.first().map(|l| l.light) != was.light.first().map(|l| l.light) {
+                r.extra = marked(r.extra.take(), LIGHT_FOLLOWS, false);
             }
             for x in r.light.iter_mut() {
                 x.fix = was.light.iter().find(|y| y.group == x.group).and_then(|y| y.fix.clone());
