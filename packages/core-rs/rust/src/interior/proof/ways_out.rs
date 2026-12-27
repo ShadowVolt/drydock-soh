@@ -20,8 +20,9 @@ use std::sync::Arc;
 const BALL: &str = r#"{"shape":"sphere","args":[[0,0,0],40,48,24]}"#;
 const BOX: &str = r#"{"shape":"box","args":[[-20,-40,-14],[20,40,14]]}"#;
 const DOWN: &str = r#"{"mode":"on","down":{"kind":"flat","dir":[0,0,-1]},"middle":"nobody","pieces":null}"#;
-/// How far inside the hull's skin the way out begins, as in a straight wall: 0.3 m, and a step.
-const AT_SKIN_FT: f64 = 0.3 / 0.3048 + 0.02;
+/// How far inside the hull's skin the way out begins, as in a straight wall: 0.3 m, and a step. A round hull stands out a little farther within the hole than at its rim, from which that is
+/// counted: a flat of the ball here is 5.2 ft wide, and so less than 0.09 ft deep.
+const AT_SKIN_FT: f64 = 0.3 / 0.3048 + 0.02 + 0.09;
 const STEP_FT: f64 = 0.02;
 
 /// A hull 80 ft long with a flat floor and ceiling, whose sides stand this far from its middle at the floor and at the ceiling.

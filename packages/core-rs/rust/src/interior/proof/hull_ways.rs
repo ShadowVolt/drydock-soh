@@ -118,13 +118,14 @@ impl Ship {
         assert!(self.walked().iter().any(|m| is_inside_faces(m, inside)), "{what}: {inside:?} is in no space of the room");
     }
 
-    /// The room has the shape its hull part has now: nowhere outside it, and near it on every side.
+    /// The room has the shape its hull part has now: nowhere outside it, and near it on every side. One with gravity stands on the hull's bottom.
     #[track_caller]
     fn fills(&self, what: &str) {
         let whole = whole_of(self.s(), HULL).unwrap().unwrap();
         let skin = skin_of_faces(&whole).unwrap();
-        for p in self.walked().iter().flat_map(|m| m.shape.pos.view().iter()) {
-            assert!(skin_winding(&skin, p, false).abs() > 0.5 && skin_distance(&skin, p, f64::INFINITY) > 0.6, "{what}: the room reaches to {p:?}");
+        let over = if room(self.s(), "Big").gravity.iter().any(|g| g.on) { 1.0 } else { 0.0 };
+        for p in self.walked().iter().flat_map(|m| m.shape.pos.view().iter()).map(|p| [p[0], p[1], p[2] + over]) {
+            assert!(skin_winding(&skin, &p, false).abs() > 0.5 && skin_distance(&skin, &p, f64::INFINITY) > 0.6, "{what}: the room reaches to {p:?}");
         }
         let round = |l: &[Arc<Mesh>]| box_of(l.iter().flat_map(|m| m.shape.pos.view().iter())).unwrap();
         let (space, part) = (round(&self.walked()), round(&[whole]));
@@ -135,11 +136,14 @@ impl Ship {
         assert_eq!(said, Vec::<String>::new(), "{what}");
     }
 
-    /// How much of the hull is open.
+    /// How much of the hull is open, of the holes Drydock knows.
     fn hole(&self) -> f64 {
-        let area = |m: &Arc<Mesh>| mesh_tris(m).map(|t| length(&cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0]))) / 2.0).sum::<f64>();
-        area(&whole_of(self.s(), HULL).unwrap().unwrap()) - area(self.s().design().parts.held(HULL).unwrap().meshes().next().unwrap())
+        area(&whole_of(self.s(), HULL).unwrap().unwrap()) - area(&hull_of(self))
     }
+}
+
+fn area(m: &Arc<Mesh>) -> f64 {
+    mesh_tris(m).map(|t| length(&cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0]))) / 2.0).sum()
 }
 
 /// The middle of a straight or bent hallway at the height of somebody's middle, from near its far end, and on into the room.
@@ -448,12 +452,16 @@ fn a_hole_in_a_wall_that_was_bent_closes_again() {
     }
 }
 
-/// Who moves the points of the hole alone has shaped it: it stays as they made it.
+/// Who moves the points of the hole alone has shaped it: it stays as they made it, and when its opening goes too.
 #[test]
 fn a_hole_shaped_by_hand_stays() {
     let mut x = Ship::new(BOX, false);
+    let whole = area(&hull_of(&x));
     x.go(&format!(r#"{{"op":"addRoomLink","args":[{{"kind":"opening","from":"$Big","to":"outside","at":{:?},"outline":{}}}]}}"#, door([20.0, -10.0, -10.5], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]), standing(4.0, 7.0)));
-    let was = x.hole();
+    assert!((whole - area(&hull_of(&x)) - 28.0).abs() < 0.01);
     x.go(&format!(r#"{{"op":"moveElements","args":[{HULL},{{"points":[[20,-12,-3.5],[20,-8,-3.5]]}},{:?}]}}"#, moved([0.0, 0.0, 2.0])));
-    assert!(x.hole() > was + 7.9, "a hole of {} square feet, and {was} before", x.hole());
+    let shaped = whole - area(&hull_of(&x));
+    assert!((shaped - 36.0).abs() < 0.01, "a hole of {shaped} square feet");
+    x.go(r##"{"op":"removeRoomLink","args":["#0"]}"##);
+    assert!((whole - area(&hull_of(&x)) - shaped).abs() < 1e-6, "with the opening gone, {} square feet of it are left", whole - area(&hull_of(&x)));
 }
