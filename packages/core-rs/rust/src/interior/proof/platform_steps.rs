@@ -109,7 +109,7 @@ fn flat_or_steep_down_as_well_as_up() {
             assert_eq!(gaps(&s), [None], "{what}");
             assert!(steps_problems(s.design(), s.companion()).unwrap().is_empty(), "{what}");
             for x in [0.3, 0.4 * width] {
-                let way = [[x, -16.0, 10.0 + MIDDLE], [x, -10.1, 10.0 + MIDDLE], [x, -9.9 + run, 10.0 + rise + MIDDLE], [x, -4.0 + run, 10.0 + rise + MIDDLE]];
+                let way = [[-16.0, 0.0], [-10.1, 0.0], [-9.9 + run, rise], [-4.0 + run, rise]].map(|[y, z]| [x, y + OFF_FT, 10.0 + z + MIDDLE]);
                 walks(&s, &way);
                 walks(&s, &way.iter().rev().copied().collect::<Vec<_>>());
             }
