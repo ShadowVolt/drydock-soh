@@ -223,6 +223,10 @@ impl FromValue for RenderOptions {
         o.leave_out = part_ids(m, "leaveOut")?;
         o.color_parts = part_ids(m, "colorParts")?;
         o.only = part_ids(m, "only")?;
+        o.mark = part_ids(m, "mark")?;
+        if let Some(l) = field(m, "markLines") {
+            o.mark_lines = Some(read_sketches(l).ok_or_else(|| SohError::new("markLines is a list of lines, each a list of points [x, y, z] in feet"))?);
+        }
         o.ruler = yes_or_no(m, "ruler")?;
         o.size = field(m, "size").map(|v| number(Some(v)));
         o.highlight = read_field(m, "highlight", place)?;

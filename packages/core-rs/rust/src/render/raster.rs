@@ -106,7 +106,17 @@ pub fn clip_project(cam: &Camera, a: &Vec3, b: &Vec3, c: &Vec3, planes: &[ClipPl
 /// when the triangle has `b`, the pixel's barycentric coordinates b0 and b1 in the original triangle (perspective-correct
 /// when `persp`: weighted by 1/t, which the depth key is). Shared edges are owned by one side (a top-left style rule), so
 /// adjacent triangles neither gap nor double up.
-pub fn scan_tri(w: u32, h: u32, t: &ScreenTri, mut visit: impl FnMut(usize, f64, f64, f64)) {
+pub fn scan_tri(w: u32, h: u32, t: &ScreenTri, visit: impl FnMut(usize, f64, f64, f64)) {
+    // Top-left rule: a pixel exactly on an edge belongs to it only when the edge is a left or top edge.
+    scan(w, h, t, |a, b| if a > 0.0 || (a == 0.0 && b < 0.0) { 0.0 } else { -1e-9 }, visit);
+}
+
+/// scan_tri with each edge `over` pixels further out: two triangles side by side both have the pixels between them, and rounding leaves no crack.
+pub fn scan_tri_over(w: u32, h: u32, t: &ScreenTri, over: f64, visit: impl FnMut(usize, f64, f64, f64)) {
+    scan(w, h, t, |a, b| over * hypot2(a, b), visit);
+}
+
+fn scan(w: u32, h: u32, t: &ScreenTri, own: impl Fn(f64, f64) -> f64, mut visit: impl FnMut(usize, f64, f64, f64)) {
     let ([x0, x1, x2], [y0, y1, y2]) = (t.x, t.y);
     let mut area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
     if area.is_nan() || area.abs() <= 1e-12 {
@@ -125,8 +135,6 @@ pub fn scan_tri(w: u32, h: u32, t: &ScreenTri, mut visit: impl FnMut(usize, f64,
     let (a0, b0, c0) = ((y1 - y2) * sgn, (x2 - x1) * sgn, (x1 * y2 - x2 * y1) * sgn);
     let (a1, b1, c1) = ((y2 - y0) * sgn, (x0 - x2) * sgn, (x2 * y0 - x0 * y2) * sgn);
     let (a2, b2, c2) = ((y0 - y1) * sgn, (x1 - x0) * sgn, (x0 * y1 - x1 * y0) * sgn);
-    // Top-left rule: a pixel exactly on an edge belongs to it only when the edge is a left or top edge.
-    let own = |a: f64, b: f64| if a > 0.0 || (a == 0.0 && b < 0.0) { 0.0 } else { -1e-9 };
     let (o0, o1, o2) = (own(a0, b0), own(a1, b1), own(a2, b2));
     let [k0, k1, k2] = t.k;
     let inv = 1.0 / area;
@@ -186,27 +194,44 @@ pub fn depth_slack(t: &ScreenTri) -> f64 {
     1e-4 * t.k.iter().fold(1e-3, |n, k| js_max(n, k.abs()))
 }
 
-/// Draws a line of `width` pixels between two screen points with depth keys: at full `alpha` where it is in front of the opaque surface, at `hiddenAlpha` where it is behind it.
-pub fn draw_line(f: &mut Frame, x0: f64, y0: f64, k0: f64, x1: f64, y1: f64, k1: f64, c: &Vec3, width: f64, alpha: f64, hidden_alpha: f64) {
-    let n = js_max(1.0, (hypot2(x1 - x0, y1 - y0) * 2.0).ceil());
+/// The pixels of a line `width` pixels wide between two screen points with depth keys, each with the line's key there; one may come more than once.
+pub fn line_pixels(w: u32, h: u32, from: &Vec3, to: &Vec3, width: f64, mut visit: impl FnMut(usize, f64)) {
+    let n = js_max(1.0, (hypot2(to[0] - from[0], to[1] - from[1]) * 2.0).ceil());
     if n > 1e6 {
         return;
     }
     let r = width / 2.0;
-    let mut touched: HashSet<usize> = HashSet::new();
     for s in 0..=n as u32 {
         let u = f64::from(s) / n;
-        let (x, y, k) = (x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, k0 + (k1 - k0) * u);
-        for py in pixels(y - r + 0.5, (y + r - 0.5).floor(), f.h) {
-            for px in pixels(x - r + 0.5, (x + r - 0.5).floor(), f.w) {
-                let i = py * f.w as usize + px;
-                if touched.insert(i) {
-                    let shown = k >= f64::from(f.depth[i]) - 1e-4 * js_max(k.abs(), 1e-3);
-                    f.blend(i, c, if shown { alpha } else { hidden_alpha });
-                }
+        let [x, y, k] = each([0, 1, 2], |a| from[a] + (to[a] - from[a]) * u);
+        for py in pixels(y - r + 0.5, (y + r - 0.5).floor(), h) {
+            for px in pixels(x - r + 0.5, (x + r - 0.5).floor(), w) {
+                visit(py * w as usize + px, k);
             }
         }
     }
+}
+
+/// The part of a segment where `of`, which is even along it, is 0 or more.
+pub fn clip_segment_to([a, b]: [Vec3; 2], of: impl Fn(&Vec3) -> f64) -> Option<[Vec3; 2]> {
+    let (da, db) = (of(&a), of(&b));
+    if da < 0.0 && db < 0.0 {
+        return None;
+    }
+    let at = da / (da - db);
+    let cut = || each([0, 1, 2], |k| a[k] + at * (b[k] - a[k]));
+    Some([if da < 0.0 { cut() } else { a }, if db < 0.0 { cut() } else { b }])
+}
+
+/// Draws a line of `width` pixels between two screen points with depth keys: at full `alpha` where it is in front of the opaque surface, at `hiddenAlpha` where it is behind it.
+pub fn draw_line(f: &mut Frame, x0: f64, y0: f64, k0: f64, x1: f64, y1: f64, k1: f64, c: &Vec3, width: f64, alpha: f64, hidden_alpha: f64) {
+    let mut touched: HashSet<usize> = HashSet::new();
+    line_pixels(f.w, f.h, &[x0, y0, k0], &[x1, y1, k1], width, |i, k| {
+        if touched.insert(i) {
+            let shown = k >= f64::from(f.depth[i]) - 1e-4 * js_max(k.abs(), 1e-3);
+            f.blend(i, c, if shown { alpha } else { hidden_alpha });
+        }
+    });
 }
 
 /// A filled disc with a darker rim, drawn over everything (problem markers).

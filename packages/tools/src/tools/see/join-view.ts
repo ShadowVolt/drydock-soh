@@ -6,6 +6,7 @@ import { feetText, partText, placeText } from '../../part-words';
 import { questions, type Pair } from '../../questions';
 import type { Session } from '../../session';
 import { ToolRefused, type JsonSchema, type ToolResult } from '../../tool';
+import { checkSize } from './cameras';
 
 export const JOIN_SCHEMA: JsonSchema = {
   type: 'object',
@@ -45,8 +46,8 @@ function sideText(d: Vec3): string {
  */
 export async function joinView(s: Session, join: JoinArgs, opts: RenderOptions): Promise<ToolResult> {
   const size = opts.size ?? 768;
-  if (!(Number.isInteger(size) && size >= SIZES[0] && size <= SIZES[1])) throw new ToolRefused(`render_view: size must be a whole number of pixels from ${SIZES[0]} to ${SIZES[1]}, not ${size}`);
   const pair = s.pairNow(s.requireDoc('render_view'));
+  checkSize(opts.size);
   const names = pair.companion.names;
   const place = questions.joinPlace(pair, join.a, join.b, join.at);
   const high = Math.min(place.showFt, size / MIN_PX_PER_FT);
@@ -60,7 +61,7 @@ export async function joinView(s: Session, join: JoinArgs, opts: RenderOptions):
       orthoHeight: high,
     };
     const marks: Partial<RenderOptions> = place.marks.length ? { overlays: ['sketches'], sketches: place.marks } : {};
-    const shot = renderWithDescription(d, { ...opts, size, view, look: opts.look ?? 'form', colorParts: [join.a, join.b], state: { doors: 'stored', gear: 'stored', canUnlockDoors: true }, ...marks });
+    const shot = renderWithDescription(d, { ...opts, size, view, labels: false, ruler: true, look: opts.look ?? 'form', colorParts: [join.a, join.b], state: { doors: 'stored', gear: 'stored', canUnlockDoors: true }, ...marks });
     return { ...shot, side: sideText(from) };
   });
   const [first, second] = [shots[0]!, shots[1]];

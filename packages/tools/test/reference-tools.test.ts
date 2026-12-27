@@ -181,7 +181,7 @@ describe('the reference planes', () => {
     const again = await run('render_view', { views: ['left', 'top'], size: 64, save: 'renders/top.png' });
     expect(new Uint8Array(readFileSync(join(root, 'renders', 'top.png')))).toEqual(again.images![0]!.png);
     writeFileSync(join(root, 'list.png'), 'not a picture');
-    await expect(run('render_view', { view: 'top', save: 'list.png' })).rejects.toThrow(/isn't a PNG/);
+    await expect(run('render_view', { view: 'top', save: 'list.png' })).rejects.toThrow(/list\.png/);
     expect(readFileSync(join(root, 'list.png'), 'utf8')).toBe('not a picture');
     await expect(run('render_view', { view: 'top', save: '../top.png' })).rejects.toThrow(/outside the project folder/);
     await expect(run('render_view', { view: 'top', save: 'Ship.SoH' })).rejects.toThrow(/\.png/);

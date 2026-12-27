@@ -7,6 +7,7 @@ import { tools, viewTools } from '../src/index';
 import { questions } from '../src/questions';
 import { Session } from '../src/session';
 import { ToolRefused, type ToolResult } from '../src/tool';
+import { readPng } from './helpers/png';
 
 /** A hull box with a second one 1 ft into its right side, and a third far off. */
 const design = api.applyEdits(api.newDesign('spacecraft', 'Sample'), [
@@ -65,6 +66,54 @@ describe('before and after', () => {
     expect(r.text).toContain('Before (left) and after (right)');
     expect(r.text).toContain('part 2');
     expect(size(r)[0]).toBeGreaterThanOrEqual(512);
+  });
+});
+
+describe('what before and after marks', () => {
+  /** The colors of the left picture and of the right one, below their titles and captions. */
+  const above = (r: ToolResult): { left: number[][]; right: number[][] } => {
+    const png = readPng(r.images![0]!.png), half = (png.width - 2) / 2;
+    const rows = (from: number): number[][] => Array.from({ length: half * (png.height - 40) }, (_, i) => png.at(from + (i % half), 40 + Math.floor(i / half)));
+    return { left: rows(0), right: rows(half + 2) };
+  };
+  const orange = (c: readonly number[]): boolean => c[0]! > 200 && c[1]! > 60 && c[1]! < 170 && c[2]! < 90;
+  const change = async (tool: string, args: unknown, look: string): Promise<ReturnType<typeof above>> => {
+    await run(tool, args);
+    return above(await render({ before_after: true, view: 'top', look, size: 300 }));
+  };
+
+  it('shows a hole in the part it is in', async () => {
+    const { left, right } = await change('cut_part', { id: 1, cutter: { shapes: [{ shape: 'box', args: [[-5, -8, -9], [5, 8, 9]] }] }, opts: { mode: 'hole' } }, 'form');
+    // The ground shows through a hole of 10 by 16 ft in a ship some 45 ft long.
+    const ground = (l: number[][]): number => l.filter((c) => Math.min(...c) > 205).length;
+    expect(ground(right) - ground(left)).toBeGreaterThan(2000);
+    expect(right.filter(orange).length).toBeGreaterThan(100);
+  });
+
+  it('shows a pocket that another part covers', async () => {
+    const profile = [[-10, -20], [10, -20], [10, 20], [-10, 20]];
+    await run('add_section_loft', { spec: { axis: 'z', sections: [{ at: 5.1, profile }, { at: 5.4, profile }] } });
+    const { left, right } = await change('cut_part', { id: 1, cutter: { shapes: [{ shape: 'box', args: [[-5, -8, 1], [5, 8, 9]] }] }, opts: { mode: 'pocket' } }, 'form');
+    // Beside the outlines of the part, the pocket's own.
+    const warm = (l: number[][]): number => l.filter((c) => c[0]! - c[2]! > 40).length;
+    expect(warm(right) - warm(left)).toBeGreaterThan(100);
+  });
+
+  it('lays no color over new paint', async () => {
+    const { right } = await change('set_face_attributes', { id: 1, faces: 'all', patch: { paint: { spec: 1, a: 65535, r: 0, g: 10000, b: 60000, pad: 0 } } }, 'preview');
+    expect(right.filter((c) => c[2]! > 60 && c[2]! > 2 * c[0]!).length).toBeGreaterThan(5000);
+  });
+
+  it('outlines in the first picture what is gone', async () => {
+    const { left, right } = await change('delete_part', { id: 3 }, 'form');
+    expect(left.filter(orange).length).toBeGreaterThan(50);
+    expect(right.filter(orange)).toHaveLength(0);
+  });
+
+  it('refuses a size it has no picture for as its own', async () => {
+    s.lastChange = { before: s.pairNow(s.doc!), what: 'Change', changed: [2] };
+    for (const size of [3, 10, 20.5, 5000]) await expect(render({ before_after: true, size })).rejects.toThrow(ToolRefused);
+    await expect(render({ join: { parts: [1, 2] }, size: 3 })).rejects.toThrow(ToolRefused);
   });
 });
 
