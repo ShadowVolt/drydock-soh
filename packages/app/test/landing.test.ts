@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import * as api from '@drydock-soh/core/api';
 import { ShipScene, type TextureSource } from '../src/renderer/view/ship-scene';
-import { floorAlong, landingAt, partHit, surfaceHit, type LandingView } from '../src/renderer/view/landing';
+import { floorAlong, landingAt, partHit, seenAlong, surfaceHit, type LandingView } from '../src/renderer/view/landing';
 import { floorAt } from '../src/renderer/view/stand-here';
 import { FEET_PER_METER as M } from '../src/shared/grid-snap';
 
@@ -47,6 +47,18 @@ function viewOf(design: api.Design, scene: ShipScene, ray: THREE.Ray, skip: numb
 const along = (o: [number, number, number], d: [number, number, number]) => new THREE.Ray(new THREE.Vector3(...o), new THREE.Vector3(...d).normalize());
 
 describe('where a press lands', () => {
+  it('glass is passed through on the way to something whole, and is met first where what one sees is asked', () => {
+    const { scene } = twoBoxes();
+    const front = along([0, -30, 0], [0, 1, 0]);
+    const met = (skip: number[] = []): number[] => seenAlong(scene, front, new Set(skip)).map((h) => h.part);
+    expect(met()).toEqual([1, 2]);
+    scene.setGlass([{ part: 1, faces: 'all' }], new Set([1]), 'rooms');
+    expect(partHit(scene, front, new Set())?.part).toBe(2);
+    expect(met()).toEqual([1, 2]);
+    expect(seenAlong(scene, front, new Set())[0]!.point[1]).toBeCloseTo(0, 9);
+    expect(met([1])).toEqual([2]);
+  });
+
   it('a press over empty space lands on the ground, and a hidden part is passed through to the part behind', () => {
     const { design, scene } = twoBoxes();
     const front = along([0, -30, 0], [0, 1, 0]);
