@@ -241,7 +241,7 @@ describe('the file tools', () => {
     expect(s.unsaved).toBe(false);
   });
 
-  it("Claude's save keeps the 3D cursor the companion file held, and a cursor move counts as unsaved (E2 preflight F1)", async () => {
+  it("Claude's save keeps the 3D cursor the companion file held, and a cursor move doesn't count as unsaved, as in the tab", async () => {
     spacecraft('Ship.SoH');
     writeFileSync(join(root, 'Ship.drydock.json'), writeCompanion(withCursor(EMPTY_COMPANION, [3, -2, 1.5])));
     const s = session();
@@ -253,9 +253,9 @@ describe('the file tools', () => {
     const read = (): unknown => JSON.parse(textInside(join(root, 'Ship.SoH'))!).cursor;
     expect(read()).toEqual([3, -2, 1.5]);
     expect(s.unsaved).toBe(false);
-    // A cursor moved by hand in the app's worker: the next save writes it, and until then the design is unsaved.
+    // A cursor moved by hand in the app's worker: the next save writes it.
     s.doc!.setCursor([1, 2, 3]);
-    expect(s.unsaved).toBe(true);
+    expect(s.unsaved).toBe(false);
     await call(s, 'save_design', {});
     expect(read()).toEqual([1, 2, 3]);
     expect(s.unsaved).toBe(false);

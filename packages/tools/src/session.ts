@@ -8,7 +8,7 @@ import {
   allChecks, checkDelta, exactCanMatter, layerNotes, layerRecords, MAX_LAYER_FILE_BYTES, MAX_LAYER_FILES, misplacedNotes, commandOfCompanionEdit, companionPathOf, DesignDocument, surfaceOf, withCursor, writeCompanion, EMPTY_COMPANION,
   type Alert, type ChangeEvent, type CheckDelta, type CheckResult, type Companion, type CompanionEdit, type CustomView, type Design, type DrawnFrom, type DrawnPicture, type Edit, type LayerBytes, type LayerTrouble, type LibraryInput, type MeshElements, type Problem, type ReferenceView, type ShipState, type Vec3, type ViewName, partName,
 } from '@drydock-soh/core/api';
-import { op, type FacesApart } from '@drydock-soh/core-rs';
+import { op, type FacesApart, type Mark } from '@drydock-soh/core-rs';
 import { dirname, join, resolve } from 'node:path';
 import type { CompanionCopies } from './companion-inside';
 import { afterRoom, withOffers } from './make-room';
@@ -181,6 +181,9 @@ function fileCompanion(doc: DesignDocument): Companion {
   return withCursor(doc.companion as Companion, doc.cursor) as Companion;
 }
 
+/** The document's state as a mark, equal only for the same design and companion. The 3D cursor isn't in it. */
+const markOf = (doc: DesignDocument): Mark => (doc as unknown as { readonly mark: Mark }).mark;
+
 /**
  * The refusal for a tool call when the user opened another design in the window while the call waited: nothing was
  * applied to either design. The host can tell it from other refusals by its class.
@@ -214,10 +217,8 @@ export class Session {
    * number into this list; it is stale once the open design is another one. A check does not touch lastProblems.
    */
   listed: { readonly design: Design; readonly problems: readonly Problem[] } | null = null;
-  /** The design as it was when opened or last saved; the open design has unsaved changes when it is another one. */
-  private saved: Design | null = null;
-  /** The companion as it was when opened or last saved; a different one counts as unsaved changes as well. */
-  private savedCompanion: Companion | null = null;
+  /** The mark of the state that the file on disk holds: as opened or last saved. Null when no state counts as that. */
+  saved: Mark | null = null;
   /** The last design the session checked, and its problems: a change that left the design as it was (a companion edit) needs no new check. */
   private checked: { readonly design: Design; readonly problems: Problem[] } | null = null;
   /**
@@ -357,6 +358,7 @@ export class Session {
     const trouble: LayerTrouble[] = [], older: string[] = [];
     const load = (files: Record<string, LayerBytes>): void => {
       const read = questions.loadLayers(doc, files);
+      this.follow(read.became);
       for (const file of read.loaded) {
         const bytes = files[file];
         if (bytes instanceof Uint8Array && recorded.get(file) === hashOf(bytes)) this.ownLayers.add(file.toLowerCase());
@@ -375,8 +377,6 @@ export class Session {
     }
     const rest = records.slice(MAX_LAYER_FILES);
     if (rest.length) load(Object.fromEntries(rest.map((l) => [l.file, 'many' as const])));
-    // Nothing of the user's changed: the design counts as it did before.
-    this.savedCompanion = fileCompanion(doc);
     return layerNotes(trouble, older);
   }
 
@@ -435,7 +435,12 @@ export class Session {
 
   /** True when the open design differs from the one opened or last saved (an undo back to it counts as no change). */
   get unsaved(): boolean {
-    return this.doc !== null && (this.doc.design !== this.saved || fileCompanion(this.doc) !== this.savedCompanion);
+    return this.doc !== null && markOf(this.doc) !== this.saved;
+  }
+
+  /** States changed in place by what is on disk (a layer's file read, a file's new name), by their marks before and now: a saved one stays saved. */
+  follow(became: readonly (readonly [Mark, Mark])[]): void {
+    this.saved = became.find(([was]) => was === this.saved)?.[1] ?? this.saved;
   }
 
   /** The open design's document; refuses, naming `tool`, when none is open. */
@@ -500,8 +505,7 @@ export class Session {
     this.fileHash = null;
     this.lastChange = null;
     this.ownFiles.clear();
-    this.saved = opened.design;
-    this.savedCompanion = fileCompanion(opened);
+    this.saved = markOf(opened);
     this.lastProblems = problems;
     this.checked = { design: opened.design, problems };
     this.companionPath = companionPath;
@@ -541,8 +545,7 @@ export class Session {
     this.fileHash = null;
     this.lastChange = null;
     this.ownFiles.clear();
-    this.saved = doc.design;
-    this.savedCompanion = fileCompanion(doc);
+    this.saved = markOf(doc);
     this.lastProblems = [];
     this.checked = null;
     this.listed = null;
@@ -567,7 +570,7 @@ export class Session {
 
   /** Whether the session may still read `x`, a design or a companion of the open document: a host lets go of no other it was shown before. */
   holds(x: object): boolean {
-    return [this.seen, this.saved, this.savedCompanion, this.checked?.design, this.listed?.design, this.applyBase?.design, this.lastChange?.before.design, this.lastChange?.before.companion].includes(x as never) || this.hand.holds(x);
+    return [this.seen, this.checked?.design, this.listed?.design, this.applyBase?.design, this.lastChange?.before.design, this.lastChange?.before.companion].includes(x as never) || this.hand.holds(x);
   }
 
   /**
@@ -664,14 +667,12 @@ export class Session {
   /**
    * Records that the open design was saved to `path`, which becomes the design's path. `companionWritten` says whether
    * the companion went with it: true when its file was written, or when it had nothing to write (companionToSave gave
-   * null); false when the write failed, so the companion still counts as unsaved. `saved`: the design in the file, when an
+   * null); false when the write failed, so the design still counts as unsaved. `saved`: the state in the file, when an
    * edit may have come since.
    */
-  savedTo(path: string, companionWritten = true, saved?: Design): void {
-    const doc = this.requireDoc('save');
+  savedTo(path: string, companionWritten = true, saved: Mark | null = markOf(this.requireDoc('save'))): void {
     this.path = path;
-    this.saved = saved ?? doc.design;
-    this.savedCompanion = companionWritten ? fileCompanion(doc) : null;
+    this.saved = companionWritten ? saved : null;
     if (!this.companionUnreadable) {
       this.companionPath = companionPathOf(path);
       // The file is there now, so a later save writes it even once the companion is empty again.

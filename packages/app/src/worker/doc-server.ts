@@ -365,6 +365,9 @@ export class DocServer {
       case 'editing':
         this.editing = typeof m.part === 'number' ? m.part : null;
         return;
+      case 'unsaved':
+        this.session.saved = null;
+        return;
       case 'pick':
         this.pick(m);
         return;
@@ -694,15 +697,15 @@ export class DocServer {
     if (!of || of.doc !== this.doc) throw new Error(TEXT.save.replaced);
     // The file has the design whatever the core makes of the names.
     this.saved = { design: of.design, file: of.file, bytes: of.file };
-    // An edit made while the files were written isn't in them.
-    const still = of.doc.mark === of.mark;
+    // The state in the file is the saved one, whatever edit came since, and stays it under the names it takes in (changedInPlace).
+    this.session.saved = of.mark;
     this.host.saveDone({ ...m.written, save: of.save }, of.anew);
     if (of.anew) this.session.companionUnreadable = false;
     // The tools' session hears of it too, or Claude is told the design has unsaved changes.
     const path = m.path ?? this.session.path;
     if (path !== null) {
       try {
-        this.session.savedTo(path, still && m.left !== true, still ? of.doc.design : of.design);
+        this.session.savedTo(path, m.left !== true, this.session.saved);
       } catch (e) {
         if (e instanceof CoreLost) throw e;
         this.o.log(`the tools couldn't be told of a save: ${message(e)}`); // the file is written all the same
@@ -776,6 +779,7 @@ export class DocServer {
   /** What the document answered to a part of the request being handled. */
   private changedInPlace(a: Answer): void {
     if (this.handling === null || !FROM_DISK.has(this.handling.type)) return;
+    this.session.follow(a.became);
     for (const [was, now] of a.became) {
       const [from, to] = [`${this.run}.${was}`, `${this.run}.${now}`];
       // One changed twice before it is told is told once.

@@ -513,7 +513,7 @@ const saveDesignTool: ToolDef = {
         if (moved || !sameDesign(s, target)) s.madeLayers.clear();
         for (const l of Object.values(layers)) s.ownLayers.add(l.file.toLowerCase());
         for (const f of stored!.created) s.madeLayers.add(f.toLowerCase());
-        s.savedTo(target, saved && still, state.design as never);
+        s.savedTo(target, saved && still);
       };
       // The companion's text names the files as they are now, and goes into the design's own file: one write, whole or not at
       // all. What the core would refuse of the names, it refuses here, with nothing of the design written.
@@ -596,7 +596,7 @@ const saveDesignTool: ToolDef = {
         if (samePlace) {
           s.fileHash = fileHash;
           s.keepOwnFile(ship, fileHash);
-          s.savedTo(target, false, state.design as never);
+          s.savedTo(target, false);
         }
       }
       if (untaken !== null) {
