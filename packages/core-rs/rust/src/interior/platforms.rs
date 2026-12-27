@@ -265,6 +265,20 @@ pub(super) fn check_outline(seen: &Space) -> Result<(), SohError> {
     }
 }
 
+/// Refuses a walkable space of its own for a platform, or none: people walk on all of it, and `fitted` would write that again at once.
+pub(super) fn check_no_walk(walked: Option<&Walked>, seen: &Space) -> Result<(), SohError> {
+    let corners = |s: &Space| -> Vec<Vec2> { pieces_of(s).iter().flat_map(|p| p.outline.iter().map(|c| c.at)).collect() };
+    let alike = |s: &Space| {
+        let (a, b) = (corners(s), corners(seen));
+        a.len() == b.len() && a.iter().zip(&b).all(|(p, q)| (0..2).all(|k| (p[k] - q[k]).abs() < SAME_FT))
+    };
+    match walked {
+        None | Some(Walked::Seen) => Ok(()),
+        Some(Walked::Space(s)) if alike(s) => Ok(()),
+        _ => refuse("people walk on all of a platform, as high up as its gravity goes, so it has no other walkable space. Change its outline or its Gravity Height, or delete it"),
+    }
+}
+
 /// Refuses a room that no platform can stand in.
 pub(super) fn check_host(h: &RoomRecord) -> Result<(), SohError> {
     match walked_space(h) {

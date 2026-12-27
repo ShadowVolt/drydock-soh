@@ -865,6 +865,20 @@ fn a_slab_changed_by_hand_fits_until_the_platform_is_changed() {
     }
 }
 
+/// People walk on all of a platform. Asked for another walkable space, or for none, it says so, where it would have gone on as before.
+#[test]
+fn a_platform_has_no_walkable_space_of_its_own() {
+    let s = deck().put_in(&hall());
+    let piece = |x: f64, y: f64| format!(r#"{{"kind":"pieces","pieces":[{}]}}"#, super::rooms::rect("p1", [-x, -y, x, y], 0.0, 8.0));
+    let shape = |walked: &str| format!(r#"{{"op":"reshapeRoom","args":["$Deck",{{"seen":{},"walked":{walked}}}]}}"#, piece(8.0, 6.0));
+    for walked in ["null", &piece(3.0, 3.0)] {
+        let why = says(&s, &shape(walked)).err().unwrap_or_else(|| panic!("{walked} was taken"));
+        assert!(why.contains("walk on all of a platform"), "{why}");
+    }
+    let same = also(&s, &shape(&piece(8.0, 6.0)));
+    is_a_platform(&same, &deck(), &[0.5]);
+}
+
 #[test]
 fn a_room_that_is_deleted_takes_its_platforms_along() {
     let s = Deck::new("Shelf", "Hall", at([0.3, -0.4, 27.2]), rect(10.0, 8.0)).put_in(&deck().put_in(&hall()));

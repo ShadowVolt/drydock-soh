@@ -25,7 +25,7 @@ use super::moves::{down_by, piece_by};
 use super::twins::make_twins;
 use super::openings::{cut_openings, openings_of, Opening};
 use super::paths::{keeps_paths, wanted_paths};
-use super::platforms::{check_host, check_outline, check_place, has_floor, host_of, is_out_of_room, light_follows, openings_under, platform_of, platforms_in, rooms_again, settle, slab, under, with_platform, Platform, PlatformOpts, Reach, LIGHT_FOLLOWS};
+use super::platforms::{check_host, check_no_walk, check_outline, check_place, has_floor, host_of, is_out_of_room, light_follows, openings_under, platform_of, platforms_in, rooms_again, settle, slab, under, with_platform, Platform, PlatformOpts, Reach, LIGHT_FOLLOWS};
 use super::read::found_rooms;
 use super::room_hull::{at_hull, heal_room_hull_cuts, hull_inset_of, sync_rooms_hull_cuts, walked_at_hull, with_at_hull, with_hull_inset, RoomHull};
 use super::room_light::ambient_of;
@@ -655,6 +655,7 @@ fn make_platform(w: &mut Work, shape: &RoomShape, o: &RoomOpts, p: &PlatformOpts
     let (seen, frame) = shape.space("p1")?;
     let frame = frame.unwrap_or_else(identity);
     check_outline(&seen)?;
+    check_no_walk(shape.walked(), &seen)?;
     let whole = p.whole == Some(true);
     let floor = pieces_of(&seen).first().map_or(0.0, |p| p.floor.z);
     if whole && !has_floor(w, &host, &multiply(&frame, &translation(&[0.0, 0.0, floor])))? {
@@ -917,6 +918,9 @@ fn nearest_mark<'a>(mesh: &Arc<Mesh>, f: u32, to_room: &Mat4, marks: &[&'a Surfa
 pub fn reshape_room<'a>(before: &State, room: &RoomRef, shape: &RoomShape, opts: &NewShapeOpts) -> Result<Made<'a>, SohError> {
     let mut w = Work::begin(before)?;
     let key = w.key(room)?;
+    if let (Some(_), RoomShape::Space(s)) = (platform_of(&*w.room(&key)?), shape) {
+        check_no_walk(s.walked.as_ref(), &s.seen)?;
+    }
     reshape(&mut w, &key, shape, opts)?;
     Ok(w.finish(before))
 }
