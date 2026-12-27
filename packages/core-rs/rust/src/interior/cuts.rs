@@ -645,6 +645,26 @@ pub(super) fn hull_closed_before_canopies(w: &Work, part: PartId) -> Result<Opti
     Ok(Some(now))
 }
 
+/// A part's closed solid as it was before windows and doors opened it, for those who look at whole hulls: joins, volumes, sections. None where no such
+/// hole is kept in it, and where it isn't closed even so: its own faces are all there is then. What rooms cut into it stays cut. While the part and its
+/// holes stay the same this gives the same mesh, so what is kept by the mesh's `rev` holds.
+pub(crate) fn hull_before_windows(s: &State, part: PartId) -> Result<Option<Arc<Mesh>>, SohError> {
+    static CLOSED: super::kept::MeshKept<Option<Arc<Mesh>>> = super::kept::MeshKept::new(200);
+    let Some(m) = s.design().parts.held(part).and_then(|p| list_mesh(p)) else { return Ok(None) };
+    let Some(e) = s.companion().rooms.as_ref() else { return Ok(None) };
+    let linked = e.links.values().any(|l| made_of(l).cuts.iter().any(|c| c.part == part));
+    if !linked && !super::canopy::has_canopy_cuts_in(s, part) {
+        return Ok(None);
+    }
+    let w = Work::reading(s)?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for x in holes_in(&w, part)? {
+        std::hash::Hash::hash(&format!("{:?}{:?}{:?}", x.cut.at, x.cut.rim, x.cut.range), &mut h);
+    }
+    std::hash::Hash::hash(&super::canopy::cuts_print(e, part), &mut h);
+    CLOSED.get_or(m, std::hash::Hasher::finish(&h), || hull_closed_before_canopies(&w, part))
+}
+
 /// `part_whole`, kept for the next one who asks: many joints ask it of one hull. The part's own faces where no hole is kept in it.
 pub(super) fn whole_kept(w: &Work, part: PartId) -> Result<Option<Arc<Mesh>>, SohError> {
     static WHOLE: super::kept::MeshKept<Option<Arc<Mesh>>> = super::kept::MeshKept::new(200);
@@ -744,12 +764,18 @@ pub(crate) fn with_walls_whole_then<'a, T>(
     if keys.is_empty() && !had_room_cut && !any_cut && edited_canopies.is_empty() {
         return Ok(None);
     }
+    let (mut had_shape, mut worn) = (vec![], vec![]);
     for &win in &edited_canopies {
-        let _ = super::canopy::restore_canopy_source_in(&mut w, win)?;
+        worn.extend(before.design().parts.held(win).and_then(|p| list_mesh(p)).map(|m| (win, m.clone())));
+        had_shape.push(super::canopy::restore_canopy_source_in(&mut w, win)?);
     }
     let whole = w.state();
     let (made, kept) = tool(&whole)?;
     w.after_tool(made)?;
+    // What the tool made of a window is what it cuts with from here on: `then` puts its sections down only after that.
+    for (&win, had) in edited_canopies.iter().zip(had_shape) {
+        super::canopy::take_new_shape(&mut w, win, had)?;
+    }
     if !edited_canopies.is_empty() {
         for h in super::canopy::hulls_affected_by_canopies(&w, &edited_canopies) {
             if !canopy_hulls.contains(&h) {
@@ -780,7 +806,7 @@ pub(crate) fn with_walls_whole_then<'a, T>(
         }
     }
     if !edited_canopies.is_empty() {
-        super::canopy::project_affected_canopies(&mut w, &edited_canopies, true)?;
+        super::canopy::project_affected_canopies(&mut w, &edited_canopies, true, &worn)?;
     }
     if !canopy_rooms.is_empty() {
         remake(&mut w, &Remake { rooms: canopy_rooms.clone(), quiet: canopy_rooms, ..Remake::default() })?;
@@ -920,14 +946,15 @@ pub(crate) fn moved_with_holes<'a>(before: &'a State, ids: &[PartId], m: &Mat4) 
     for key in &recut_links {
         heal_cuts(&mut w, key)?;
     }
+    let mut worn = vec![];
     for &win in &moved_canopies {
+        if let Some(pane) = before.design().parts.held(win).and_then(|p| list_mesh(p)) {
+            worn.push((win, crate::model::transform::transform_faces(pane, m)?));
+        }
         let _ = super::canopy::restore_canopy_source_in(&mut w, win)?;
     }
     let start = w.state();
     w.move_parts(ids, m)?;
-    for &win in &moved_canopies {
-        super::canopy::transform_canopy_source(&mut w, win, m)?;
-    }
     lay_mirrored(&mut w, &start, ids, m)?;
     after_transform(&mut w, &start, ids, m)?;
     if !moved_canopies.is_empty() {
@@ -950,7 +977,7 @@ pub(crate) fn moved_with_holes<'a>(before: &'a State, ids: &[PartId], m: &Mat4) 
         }
     }
     if !moved_canopies.is_empty() {
-        super::canopy::project_affected_canopies(&mut w, &moved_canopies, true)?;
+        super::canopy::project_affected_canopies(&mut w, &moved_canopies, true, &worn)?;
     }
     if !canopy_rooms.is_empty() {
         remake(&mut w, &Remake { rooms: canopy_rooms.clone(), quiet: canopy_rooms, ..Remake::default() })?;

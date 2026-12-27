@@ -641,10 +641,10 @@ describe('keys', () => {
     const tools = sub(tops({ mode: 'edit', parts: 1, picked: 2, linked: false }), TEXT.menu.tools);
     const slice = tools.map((i) => i.label);
     const H = TEXT.hullTools;
-    expect(slice).toEqual([H.knifeCut, H.slicePart, H.loopCut, H.pushPull, H.inset, H.bevelEdges, H.bridge]);
+    expect(slice).toEqual([H.knifeCut, H.slicePart, H.loopCut, H.pushPull, H.inset, H.bevelEdges, H.bridge, H.conformToSurface]);
     // Each tool with a key of its own shows it, as the other items do
     const keys = tools.map((i) => i.accelerator);
-    expect(keys).toEqual(['K', undefined, 'CmdOrCtrl+R', undefined, 'I', 'CmdOrCtrl+B', undefined]);
+    expect(keys).toEqual(['K', undefined, 'CmdOrCtrl+R', undefined, 'I', 'CmdOrCtrl+B', undefined, undefined]);
     expect(tools.every((i) => i.registerAccelerator !== true)).toBe(true);
     expect(sent).toEqual(['mesh.delete', 'mesh.merge', 'mesh.dissolve', 'mesh.joinFaces', 'mesh.joinFlat', 'mesh.showTriangles', 'mesh.separate', 'mesh.extrude', 'mesh.slide', 'select.more', 'select.less']);
     const object = tops({ mode: 'object', parts: 1, picked: 0, linked: false });

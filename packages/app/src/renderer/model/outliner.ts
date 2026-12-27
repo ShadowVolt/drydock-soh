@@ -384,6 +384,8 @@ export class Outliner {
 
   private actionTip(id: 'object.group' | 'object.ungroup', tip: string): string {
     const avail = this.ctx.actions?.available(id, this.ctx.view.mode);
+    // Null: it works on whole parts alone, and the view is in edit mode.
+    if (avail === null) return TEXT.interior.windowCard.doneEditingTip;
     return typeof avail === 'string' ? avail : withKeys(tip, this.ctx.keymap());
   }
 
@@ -392,9 +394,8 @@ export class Outliner {
       ['object.group', this.groupBtn, TEXT.outliner.groupTip],
       ['object.ungroup', this.ungroupBtn, TEXT.outliner.ungroupTip],
     ] as const) {
-      const avail = this.ctx.actions?.available(id, this.ctx.view.mode);
-      btn.disabled = avail !== true;
-      btn.title = typeof avail === 'string' ? avail : withKeys(tip, this.ctx.keymap());
+      btn.disabled = this.ctx.actions?.available(id, this.ctx.view.mode) !== true;
+      btn.title = this.actionTip(id, tip);
     }
   }
 

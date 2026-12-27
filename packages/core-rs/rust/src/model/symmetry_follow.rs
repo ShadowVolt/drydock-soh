@@ -162,7 +162,8 @@ pub fn follow_parts(c: &Arc<Companion>, ids: &[PartId], m: &Mat4) -> Result<Arc<
     if !crate::companion::changed_keys(&s, &next).is_empty() {
         s = Arc::new(next);
     }
-    Ok(follow_copies(&s, follow_rooms(&s, ids, m)?, ids, m))
+    let rooms = crate::interior::canopy::follow_windows(&follow_rooms(&s, ids, m)?, ids, m)?;
+    Ok(follow_copies(&s, rooms, ids, m))
 }
 
 /// The companion with each linked copy in `copies` ({ id, m }: made from part `source` moved by `m`) given `source`'s live symmetry moved by `m`, or none when `source` has none.

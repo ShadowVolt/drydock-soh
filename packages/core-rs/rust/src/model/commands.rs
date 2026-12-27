@@ -208,8 +208,8 @@ impl Op for TransformParts {
     }
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
-        // Rooms Drydock keeps track of: when it moves some whole, what is joined to them follows in the same step.
-        if before.companion().rooms.as_ref().is_some_and(|e| !e.rooms.is_empty()) && !is_identity(&self.m) {
+        // Rooms Drydock keeps track of: when it moves some whole, what is joined to them follows in the same step. So do a window and its hole.
+        if (before.companion().rooms.as_ref().is_some_and(|e| !e.rooms.is_empty()) || crate::interior::canopy::any_canopies(before)) && !is_identity(&self.m) {
             check_matrix(&self.m)?;
             if let Some(made) = moved_with_holes(before, &unique(&self.ids), &self.m)? {
                 return Ok(made.with_design(|d| scaled_tiles_kept(before.design(), before.companion(), d, &self.ids, &self.m)));

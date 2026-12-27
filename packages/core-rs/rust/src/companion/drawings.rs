@@ -29,6 +29,7 @@ use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
 use crate::geometry::rasterise::part_faces;
+use crate::interior::canopy::is_pane_of;
 use crate::js::json::Map;
 use crate::mesh::Mesh;
 use crate::model::args::{is_int, FromValue};
@@ -384,10 +385,10 @@ pub fn drawings_by_new(c: Arc<Companion>, before: &Companion, op: &str, ids: &Pa
 }
 
 /// The companion without the drawings that lie on none of their part's faces: the part's number was given again. Asked once, as a design is opened. One
-/// whose part isn't there at all is a stale entry, and stays until those are dropped.
+/// whose part isn't there at all is a stale entry, and stays until those are dropped. A window's glass is a piece of its hull, so there the place counts.
 pub fn forget_strangers(c: &Arc<Companion>, d: &Design) -> Arc<Companion> {
     let Some(all) = &c.drawings else { return c.clone() };
-    let strangers: Vec<PartId> = all.parts.iter().filter(|(id, x)| d.parts.held(**id).is_some_and(|p| !part_faces(p).is_some_and(|m| lies_on(x, m) || shares_faces(x, m)))).map(|(id, _)| *id).collect();
+    let strangers: Vec<PartId> = all.parts.iter().filter(|(id, x)| d.parts.held(**id).is_some_and(|p| !part_faces(p).is_some_and(|m| lies_on(x, m) || shares_faces(x, m)) && !is_pane_of(c, d, **id, &places_of(x)))).map(|(id, _)| *id).collect();
     if strangers.is_empty() {
         return c.clone();
     }

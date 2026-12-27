@@ -36,6 +36,7 @@ use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::header::{Slot, Stored};
 use crate::format::parts::{Part, PartId};
+use crate::interior::canopy::carry_windows;
 use crate::js::map::JsSet;
 use crate::model::mat4::Mat4;
 use crate::planned::Makers;
@@ -250,8 +251,9 @@ impl Sheets {
         self.marked.iter().any(|m| m.slot == slot)
     }
 
-    fn drawings_here(&self, c: Arc<Companion>, x: &Copied) -> Arc<Companion> {
-        carry_drawings(c, &self.companion, &x.parts, &x.matrix)
+    /// The same for the windows that cut hulls.
+    fn drawings_here(&self, c: Arc<Companion>, x: &Copied) -> Result<Arc<Companion>, SohError> {
+        carry_windows(carry_drawings(c, &self.companion, &x.parts, &x.matrix), &self.companion, &x.parts, &x.matrix)
     }
 
     /// Whether nothing of these has layers, strips, marks or lines to bring.
@@ -550,7 +552,7 @@ pub struct Copied {
 /// from now on, and the copies' marks, panel lines and drawings have their records. `c` itself when there is nothing of the kind.
 pub fn carry_stacks(d: &Arc<Design>, c: &Arc<Companion>, from: &Sheets, copies: &[Copied]) -> Result<Arc<Companion>, SohError> {
     if from.is_empty() {
-        return Ok(copies.iter().fold(c.clone(), |c, x| from.drawings_here(c, x)));
+        return copies.iter().try_fold(c.clone(), |c, x| from.drawings_here(c, x));
     }
     let mut out = c.clone();
     if !from.all.is_empty() && cant_write(c).is_none() {
@@ -650,7 +652,7 @@ fn holding(d: &Arc<Design>, entry: &Arc<SurfaceEntry>, unread: Option<&[Value]>,
 /// The records of the marks, panel lines and drawings of one copy, as that design has them now: those of its parts that have none there have
 /// none here. A mark whose texture isn't here gets none, and is a plain decal.
 pub fn carry_records(d: &Arc<Design>, c: &Arc<Companion>, from: &Sheets, x: &Copied) -> Result<Arc<Companion>, SohError> {
-    let c = &from.drawings_here(c.clone(), x);
+    let c = &from.drawings_here(c.clone(), x)?;
     let any = |c: &Companion| c.surface.as_ref().is_some_and(|e| e.marks.is_some() || e.lines.is_some());
     if !any(c) && !any(&from.companion) || unread_whole(c, "marks").is_some() || unread_whole(c, "lines").is_some() {
         return Ok(c.clone());

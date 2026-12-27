@@ -158,9 +158,13 @@ describe('outliner group and ungroup buttons', () => {
     const { outliner, groupBtn, ungroupBtn, selection, ids, setMode } = setup();
     selection.set(ids);
     expect(groupBtn.disabled).toBe(false);
+    const tips = [groupBtn.title, ungroupBtn.title];
     setMode('edit');
     expect(groupBtn.disabled).toBe(true);
     expect(ungroupBtn.disabled).toBe(true);
+    // Each says why it is off, not what it would do.
+    expect(tips).not.toContain(groupBtn.title);
+    expect(ungroupBtn.title).toBe(groupBtn.title);
     outliner.dispose();
   });
 });

@@ -12,6 +12,7 @@ pub mod barrier_floor;
 pub mod bays;
 pub mod body_room;
 pub mod canopy;
+pub mod canopy_follow;
 mod cells;
 pub mod checks;
 pub mod checks_curves;
