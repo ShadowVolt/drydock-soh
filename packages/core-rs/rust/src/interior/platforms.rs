@@ -24,6 +24,7 @@ use super::given::RoomRef;
 use super::inside::{made_as, shells_now, whole_space, Place, TRIES};
 use super::kept::{MeshKept, Print, PrintKept};
 use super::make::down_is_straight;
+use super::open_ends::share_mouths;
 use super::openings::{cut_openings, openings_of, Opening};
 use super::players::{middle_ft, JUMP_OUT_FT};
 use super::room_hull::{at_hull, RoomHull};
@@ -826,6 +827,7 @@ pub(super) fn settle(w: &mut Work, rooms: &mut Vec<Text>) -> Result<(), SohError
                     }
                     follow_light(w, &host, k)?;
                 }
+                share_mouths(w, &h, &all)?;
             }
         }
         for k in std::iter::once(h).chain(all) {

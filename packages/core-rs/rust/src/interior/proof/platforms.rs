@@ -782,6 +782,69 @@ fn a_hallway_opens_onto_it() {
     lets_off_and_back(&w, &k, &[(3, 0.3), (3, 0.7), (0, 0.3), (2, 0.7)]);
 }
 
+/// What opens onto a platform is in the wall of its room. Once the platform is gone, or where a hallway can't follow it, one comes out of it into the room as before, and the hallway stays as it is; once it is back,
+/// one walks onto it.
+#[test]
+fn a_mouth_is_the_rooms_again_when_its_platform_goes() {
+    let way = r#"{"op":"addCorridor","args":[{"run":{"start":[30,0,15.2],"legs":[{"id":"l1","to":[70,0,15.2]}],"closed":false,"width":8,"height":9},"name":"Way"}]}"#;
+    for (room_there, name) in [(floating("box", "Hall", [60.0, 60.0, 40.0]), "Hall"), (floating("round", "Drum", [60.0, 60.0, 30.0]), "Drum")] {
+        println!("in {name}");
+        let bare = aboard(&[room_there, way.to_owned()]);
+        let on = |s: &State| -> (Vec<String>, bool) {
+            let l = &links(s)[0];
+            let mut names: Vec<String> = l.ends.iter().filter_map(|x| if let LinkEnd::Room { room, .. } = x { Some(rooms(s).rooms.get(room)?.name.to_string()) } else { None }).collect();
+            names.sort();
+            (names, l.gap.is_none() && links(s).len() == 1)
+        };
+        let joined = |other: &str| { let mut l = vec![other.to_owned(), "Way".to_owned()]; l.sort(); (l, true) };
+        assert_eq!(on(&bare), joined(name));
+        // What one sees of a room, and of the way between.
+        let looks = |s: &State, name: &str| -> Vec<Vec3> {
+            let of_link: Vec<_> = links(s)[0].parts.iter().filter(|p| p.job == OwnedJob::Lining).filter_map(|p| p.part).collect();
+            let ids = room(s, name).parts.iter().filter(|p| p.job == OwnedJob::Surfaces).filter_map(|p| p.part).chain(of_link).collect::<Vec<_>>();
+            ids.into_iter().filter_map(|id| s.design().parts.held(id)).flat_map(|p| p.meshes().flat_map(|m| m.shape.pos.view().iter().copied().collect::<Vec<_>>()).collect::<Vec<_>>()).collect()
+        };
+        let same = |a: &[Vec3], b: &[Vec3]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| distance(p, q) < 1e-6);
+        let k = Deck::new("Deck", name, at([24.0, 0.0, 15.2]), rect(12.0, 8.0));
+        let s = also(&bare, &k.edit(r##","joint":"#0""##));
+        assert_eq!(on(&s), joined("Deck"));
+        assert!(same(&looks(&s, name), &looks(&bare, name)), "the wall is open there as before");
+        let away = [-9.0, 3.0, 2.0];
+        for edit in [r#"{"op":"removeRoom","args":["$Deck"]}"#.to_owned(), moves("Deck", away)] {
+            let mut d = doc(&s);
+            step(&mut d, &edit);
+            let now = d.state().clone();
+            assert_eq!(on(&now), joined(name), "{edit}");
+            assert_eq!(room(&now, "Way").seen, room(&s, "Way").seen, "{edit}: the hallway stays as it is");
+            assert!(same(&looks(&now, name), &looks(&bare, name)), "{edit}");
+            let w = Walks::of(&now);
+            for y in [-1.7, 0.3, 1.4] {
+                let (inside, off) = ([48.3, y, 15.2 + STANDS_FT], [26.3, y, 15.2 + STANDS_FT]);
+                w.goes(&inside, &off);
+                w.floats(name, &off);
+                w.goes(&off, &inside);
+            }
+            assert!(d.undo().is_some() && d.undo().is_none() && bytes(d.state()).unwrap() == bytes(&s).unwrap(), "{edit}: one step back");
+        }
+        let back = also(&also(&s, &moves("Deck", away)), &moves("Deck", away.map(|x| -x)));
+        assert_eq!(on(&back), joined("Deck"));
+        // The wall itself moved out takes the mouth along, platform or not.
+        if name == "Hall" {
+            let wider = also(&s, r#"{"op":"resizeRoom","args":["$Hall","p1.1",5]}"#);
+            assert_eq!(on(&wider), joined("Hall"));
+            assert!((links_x(&wider) - 35.0).abs() < 1e-6, "{}", links_x(&wider));
+        }
+        // Where the wall is gone as well there is nothing to be joined to.
+        let none = also(&s, &format!(r#"{{"op":"removeRoom","args":["${name}"]}}"#));
+        assert!(links(&none)[0].gap.is_some());
+    }
+}
+
+/// Where the only joint of a ship is along x.
+fn links_x(s: &State) -> f64 {
+    super::kit::ends(s, &links(s)[0])[0][3]
+}
+
 /// Nobody is told that something is near the hull: what an edit says, and what the checks say after it, is the same in the middle of the hull and right against it.
 #[test]
 fn a_room_against_the_hull_is_made_and_nothing_said() {

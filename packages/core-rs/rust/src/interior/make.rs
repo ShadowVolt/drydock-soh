@@ -3,7 +3,8 @@
 //! of the interior ends here: change the record, then `remake`.
 
 use super::aboard::aboard_shell;
-use super::contents::{own_parts, room_contents, Why};
+use super::contents::{is_joint, own_parts, room_contents, Why};
+use super::open_ends::mouths_back;
 use super::edges::edge_barriers;
 use super::extent::{is_filled, meets, middle_of, part_bounds, refuse, walked_bounds, walked_space};
 use super::follow::{attached_go_along, beside};
@@ -1217,6 +1218,9 @@ fn take_away(w: &mut Work, key: &Text, opts: &RemoveRoomOpts, again: &mut Remake
     if is_filled(&*w.room(&key)?) {
         set_inner_walls(w, &key, false)?;
     }
+    // What opens onto a platform is in the walls of its room, which has it again.
+    again.links.extend(mouths_back(w, std::slice::from_ref(&key))?);
+    let start = w.rooms();
     let r = w.room(&key)?;
     let (whole, contents_too) = (opts.parts == Some(true), opts.contents == Some(true));
     let lost: Vec<String> = worn(w, std::slice::from_ref(&key))?.iter().flat_map(|x| x.lost(whole)).collect();
@@ -2015,6 +2019,7 @@ fn surfaces_wanted_with_notes(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Resu
             if platform {
                 openings.extend(openings_under(&openings));
             }
+            openings.extend(onto_platforms(w, key, r)?);
             if !openings.is_empty() {
                 plain = cut_openings(&plain, &openings)?;
             }
@@ -2058,6 +2063,19 @@ fn surfaces_wanted_with_notes(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Resu
         out.extend(light_carriers(w.design(), w.companion(), key)?);
     }
     Ok((out, notes))
+}
+
+/// The openings onto a room's platforms, in the room's frame: they are in its walls.
+fn onto_platforms(w: &Work, key: &Text, r: &RoomRecord) -> Result<Vec<Opening>, SohError> {
+    let e = w.rooms();
+    let to_room = invert_affine(&r.frame)?;
+    let mut out = vec![];
+    for k in platforms_in(&e, key) {
+        let to = multiply(&to_room, &w.room(&k)?.frame);
+        let joints = openings_of(w.companion(), &k)?.into_iter().filter(|(l, _)| e.links.get(l).is_some_and(|l| is_joint(l)));
+        out.extend(joints.map(|(_, o)| o.moved(&to)));
+    }
+    Ok(out)
 }
 
 /// Whether the user painted or changed any of a room's plain surfaces.

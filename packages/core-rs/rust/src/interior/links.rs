@@ -16,7 +16,7 @@ use super::keep::{made_of, with_made, CutMade, Held, LinkMade};
 use super::leaf::{held_at, make_leaf, record_door, ride, LeafSpec};
 use super::make::{fresh_look, remake, Remake};
 use super::surfaces::{grid_of, Grid};
-use super::open_ends::{door_in, follow_open, is_open, mark_open, with_open};
+use super::open_ends::{door_in, follow_open, is_open, mark_open, walled_by, with_open};
 use super::outer::{glass_in_skin, has_skin, keeps_to_hull, outline_at, room_in_the_way, shaft, way_out, with_keeping, with_outer, WayOut};
 use super::openings::{at_z, facets, plain_part, size_of, skin_of, solid_between, straight_corners, wall_under, walls_between, Opening, WallAt};
 use super::passage::{group_name, hull_skin, passage, place_of, walked_reach, Amiss, Beyond, Passage, PassageSpec, Place, HATCH};
@@ -806,15 +806,18 @@ pub(super) fn joint_of(w: &Work, l: &RoomLink) -> Result<Joint, SohError> {
         let Some(r) = e.rooms.get(room) else { continue };
         sides[i] = Beyond::Walked(walked_parts(d, r));
         reach[i] = walked_reach(w, r)?;
-        let here = o.moved(&invert_affine(&r.frame)?);
+        // What opens onto a platform is in the wall of its room.
+        let in_wall = walled_by(w, l, i)?;
+        let of = in_wall.as_ref().unwrap_or(r);
+        let here = o.moved(&invert_affine(&of.frame)?);
         let here = if i == 0 { here } else { here.turned() };
-        let wall = wall_under(w, r, &here)?;
+        let wall = wall_under(w, of, &here)?;
         // A room that shows no walls there has none to line or to stand a door in.
-        let shown = r.surfaces.walls || !matches!(r.seen, Space::Pieces(_) | Space::Run(_) | Space::Body(_));
+        let shown = of.surfaces.walls || !matches!(of.seen, Space::Pieces(_) | Space::Run(_) | Space::Body(_));
         if let Ok(wall) = wall {
             if shown && attr.is_none() {
                 attr = Some(wall.attr.clone());
-                grid = if wall.key.is_some() { grid_of(r)? } else { None };
+                grid = if wall.key.is_some() { grid_of(of)? } else { None };
             }
             // As the first room sees it: the far wall's corners were read from the other side.
             let rim: Vec<Vec3> = if i == 0 { wall.rim } else { wall.rim.iter().rev().map(|p| [-p[0], p[1], -p[2]]).collect() };
@@ -1377,9 +1380,9 @@ pub fn joint_gap(w: &Work, key: &Text) -> Result<Option<Gap>, SohError> {
             }
             continue;
         };
-        let Some(r) = e.rooms.get(room) else { continue };
+        let Some(r) = walled_by(w, &l, i)?.or_else(|| e.rooms.get(room).cloned()) else { continue };
         let here = o.moved(&invert_affine(&r.frame)?);
-        if let Err(why) = wall_under(w, r, &if i == 0 { here } else { here.turned() })? {
+        if let Err(why) = wall_under(w, &r, &if i == 0 { here } else { here.turned() })? {
             return gap(why, o.middle());
         }
     }
