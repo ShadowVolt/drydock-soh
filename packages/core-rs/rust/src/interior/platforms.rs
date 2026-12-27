@@ -9,8 +9,8 @@
 //!
 //! **The two spaces** (`Deck`). A platform's own is its outline from its floor to where its gravity ends, as far as the room goes, less the places of the platforms over it. Its place in the
 //! room is `PATCH_OVERLAP_FT` smaller at the sides and the top, so that people step from one to the other, and reaches a slab's thickness under the floor, so that nobody comes through it from
-//! below. A side near the room's wall goes on to it in both, and the slab with it: else a sliver of the room would be left behind the platform. A side somebody holds has a gap instead of the
-//! overlap, which stops every step that ends in it.
+//! below. A side near the room's wall goes on to it in both, and the slab with it: else a sliver of the room would be left behind the platform. A side somebody holds is no other here: what holds
+//! people there is its barrier (edges.rs).
 //!
 //! **In the record** both keys stand beside a room's own fields (`extra`), where a version that doesn't know them keeps them: `platform: { gravity: 'jump-out' | 'full' | <feet>, whole?: true }`,
 //! and `heldEdges: ['p1.2']`, the edges somebody asked to be held where a platform would leave them open. `openEdges` is the record's own.
@@ -20,7 +20,7 @@ use super::cuts::whole_kept;
 use super::edges::has_hull;
 use super::extent::{is_filled, refuse, walked_space};
 use super::given::RoomRef;
-use super::inside::{shells_now, HOLES_FT, TRIES};
+use super::inside::{made_as, shells_now, Place, TRIES};
 use super::kept::{MeshKept, Print, PrintKept};
 use super::make::down_is_straight;
 use super::openings::{cut_openings, openings_of, Opening};
@@ -210,6 +210,8 @@ const MOST_ON_FT: f64 = 12.0;
 const PAST_WALL_FT: f64 = 0.6;
 /// How near a corner of an outline may be to the line past it, to be left out of a Whole Floor's.
 const OUTLINE_FT: f64 = 0.02;
+/// How much smaller than a platform's space its place in the room is at the sides and the top: what is tried where a cut would leave two faces a hair apart.
+pub(super) const LESS_FT: [f64; TRIES] = [PATCH_OVERLAP_FT, 0.045, 0.055, 0.04];
 /// Two heights or places of the record that are this near are one.
 const SAME_FT: f64 = 1e-4;
 /// Two ups are one within this cosine, some 2.5 degrees.
@@ -255,7 +257,6 @@ struct Deck {
     of: Vec<u32>,
     /// How far each stretch goes on to its room's wall, for the space and for the slab; 0 where it ends in the room.
     on: Arc<Vec<[f64; 2]>>,
-    held: Vec<bool>,
     /// Where its gravity ends, and the top of its room. Past that top the room's own ends it.
     top: f64,
     lid: f64,
@@ -317,8 +318,8 @@ impl Deck {
 
     /// The place it takes in its room, in its frame, a little other at each try. Where every side goes on to the wall it is a layer right through the room.
     fn place(&self, i: usize) -> Result<Solid, SohError> {
-        let (less, more) = ([PATCH_OVERLAP_FT, 0.045, 0.055, 0.04][i], HOLES_FT[i]);
-        let by: Vec<f64> = self.on.iter().zip(&self.held).map(|(on, held)| if on[0] > 0.0 { on[0] + 0.01 * i as f64 } else if *held { more } else { -less }).collect();
+        let less = LESS_FT[i];
+        let by: Vec<f64> = self.on.iter().map(|on| if on[0] > 0.0 { on[0] + 0.01 * i as f64 } else { -less }).collect();
         let top = if self.top > self.lid { self.top } else { self.top - less };
         column(&widened(&self.ring, &by), -self.under - 0.01 * i as f64, top)
     }
@@ -327,14 +328,6 @@ impl Deck {
     fn bare_slab(&self) -> Result<Arc<Mesh>, SohError> {
         column(&self.ring, -SLAB_FT, 0.0)?.mesh("the platform")
     }
-}
-
-/// How a platform is cut out of another space (inside.rs).
-pub(super) enum Place {
-    /// A closed place, a little other at each try.
-    Solid(Box<dyn Fn(usize) -> Option<Arc<Mesh>>>),
-    /// All between two heights along a direction, which cuts the space through.
-    Layer { up: Vec3, from: f64, to: f64 },
 }
 
 /// The place a platform takes in the frame `to` leads to from the ship, and its own column there, to tell whether it shares any of a space.
@@ -486,12 +479,13 @@ fn own_gravity(h: &RoomRecord, r: &RoomRecord) -> bool {
 /// Everything about a platform that its record and its room say. None for a room that isn't one, stands in no room any more, or has a shape no platform has: it is made as any room then.
 fn deck(w: &Work, key: &Text) -> Result<Option<Deck>, SohError> {
     let e = w.rooms();
-    let Some(d) = lone_deck(w, &e, key)? else { return Ok(None) };
-    let Some(host) = host_of(&e, key) else { return Ok(None) };
-    let mut d = d;
+    let Some(h) = Host::of(w, &e, key)? else { return Ok(None) };
+    let Some(mut d) = lone_deck(w, &e, &h, key)? else { return Ok(None) };
+    let to = multiply(&invert_affine(&d.frame)?, &h.room.frame);
+    d.round = h.whole.iter().flatten().map(|m| Solid::of_mesh(m).moved(&to)).collect();
     // Two that face each other meet halfway, the smaller one ending there and the larger one round it.
-    for k in platforms_in(&e, &host).iter().filter(|k| *k != key) {
-        let Some(o) = lone_deck(w, &e, k)? else { continue };
+    for k in platforms_in(&e, &h.key).iter().filter(|k| *k != key) {
+        let Some(o) = lone_deck(w, &e, &h, k)? else { continue };
         if facing(&d, &o) && over_one_another(&d, &o)? && !smaller(&o, k, &d, key) {
             let far = between(&d, &o);
             if d.top.min(d.lid) + o.top.min(o.lid) > far {
@@ -499,8 +493,7 @@ fn deck(w: &Work, key: &Text) -> Result<Option<Deck>, SohError> {
             }
         }
     }
-    let on = goes_on(w, &host, &d)?;
-    d.on = on;
+    d.on = goes_on(w, &h.key, &d)?;
     // Too little room under it for anybody: its place goes on to what is there.
     if !d.places().iter().any(|p| d.holds(&[p[0], p[1], -SLAB_FT - NEAR_WALL_FT])) {
         d.under = SLAB_FT + 2.0 * NEAR_WALL_FT;
@@ -508,10 +501,27 @@ fn deck(w: &Work, key: &Text) -> Result<Option<Deck>, SohError> {
     Ok(Some(d))
 }
 
-/// The same without what the platforms round it have to do with it.
-fn lone_deck(w: &Work, e: &RoomsEntry, key: &Text) -> Result<Option<Deck>, SohError> {
-    let (Some(host), Some(r)) = (host_of(e, key), e.rooms.get(key)) else { return Ok(None) };
-    let (Some(p), Some(piece), Some(h)) = (platform_of(r), piece_of(r), e.rooms.get(&host)) else { return Ok(None) };
+/// The room a platform stands in.
+struct Host {
+    key: Text,
+    room: Arc<RoomRecord>,
+    /// Where people can be in it, whole and in its frame (`room_whole`).
+    whole: Option<Vec<Arc<Mesh>>>,
+}
+
+impl Host {
+    /// None for a room that is no platform, and for one that stands on another platform: that one's room is the room of both.
+    fn of(w: &Work, e: &RoomsEntry, key: &Text) -> Result<Option<Host>, SohError> {
+        let Some(host) = host_of(e, key) else { return Ok(None) };
+        let Some(room) = e.rooms.get(&host).filter(|h| platform_of(h).is_none()) else { return Ok(None) };
+        Ok(Some(Host { whole: room_whole(w, &host)?, room: room.clone(), key: host }))
+    }
+}
+
+/// The same without the room round it and what the platforms there have to do with it.
+fn lone_deck(w: &Work, e: &RoomsEntry, h: &Host, key: &Text) -> Result<Option<Deck>, SohError> {
+    let Some(r) = e.rooms.get(key) else { return Ok(None) };
+    let (Some(p), Some(piece)) = (platform_of(r), piece_of(r)) else { return Ok(None) };
     let frame = multiply(&r.frame, &translation(&[0.0, 0.0, piece.floor.z]));
     let (mut ring, mut of) = straight_outline(&piece.outline, ROUND_WALL_FT);
     if ring.len() < 3 {
@@ -523,21 +533,21 @@ fn lone_deck(w: &Work, e: &RoomsEntry, key: &Text) -> Result<Option<Deck>, SohEr
         of.reverse();
         of.rotate_left(1);
     }
-    let to = multiply(&invert_affine(&frame)?, &h.frame);
-    let round: Vec<Solid> = room_whole(w, &host)?.unwrap_or_default().iter().map(|m| Solid::of_mesh(m).moved(&to)).collect();
-    let high = |l: &mut dyn Iterator<Item = f64>| l.fold(f64::NEG_INFINITY, f64::max);
-    let mut lid = high(&mut round.iter().flat_map(|s| s.corners().map(|p| p[2]).collect::<Vec<_>>()));
+    let to = multiply(&invert_affine(&frame)?, &h.room.frame);
+    let top_of = |l: &mut dyn Iterator<Item = Vec3>| l.map(|p| apply_point(&to, &p)[2]).fold(f64::NEG_INFINITY, f64::max);
+    let mut lid = f64::NEG_INFINITY;
+    for m in h.whole.iter().flatten() {
+        lid = lid.max(top_of(&mut m.shape.pos.view().iter().copied()));
+    }
     if !lid.is_finite() {
-        lid = high(&mut super::extent::room_bounds(Some(w.design()), h).iter().flat_map(|b| [b.min, b.max]).map(|p| apply_point(&to, &apply_point(&invert_affine(&h.frame).unwrap_or(to), &p))[2]));
+        lid = top_of(&mut space_corners(Some(w.design()), &identity(), &h.room.seen).into_iter());
     }
     let lid = if lid.is_finite() { lid.max(0.5) } else { super::shape::MIDDLE_FT * 2.0 };
-    let asked = if own_gravity(h, r) { height_ft(w.companion(), &p) } else { None };
+    let asked = if own_gravity(&h.room, r) { height_ft(w.companion(), &p) } else { None };
     // What would be left over it is too low for anybody.
     let top = asked.filter(|x| *x < lid - NEAR_WALL_FT).unwrap_or(lid + 1.0);
-    let held_edges = held_edges(r);
-    let held = of.iter().map(|side| held_edges.iter().any(|k| *k == *format!("{}.{side}", piece.id).as_str())).collect();
     let on = Arc::new(vec![[0.0; 2]; ring.len()]);
-    Ok(Some(Deck { frame, ring, of, on, held, top, lid, under: SLAB_FT, round }))
+    Ok(Some(Deck { frame, ring, of, on, top, lid, under: SLAB_FT, round: vec![] }))
 }
 
 /// How far each side of a platform goes on to the wall it is near.
@@ -636,24 +646,25 @@ fn over_one_another(a: &Deck, b: &Deck) -> Result<bool, SohError> {
 /// Of two platforms the one with less floor; of two alike the later one.
 fn smaller(a: &Deck, a_key: &Text, b: &Deck, b_key: &Text) -> bool {
     let (x, y) = (area_twice(&a.ring).abs(), area_twice(&b.ring).abs());
-    if (x - y).abs() > 1e-6 { x < y } else { super::inside::made_as(a_key) > super::inside::made_as(b_key) }
+    if (x - y).abs() > 1e-6 { x < y } else { made_as(a_key) > made_as(b_key) }
 }
 
 /// The platforms of the same room whose places are cut out of this one's space: those that stand over it, a smaller one that hangs head down over it, and of two at a slant the one that was
 /// there first.
 pub(super) fn cut_by(w: &Work, key: &Text) -> Result<Vec<Text>, SohError> {
     let e = w.rooms();
-    let (Some(host), Some(own)) = (host_of(&e, key), lone_deck(w, &e, key)?) else { return Ok(vec![]) };
+    let Some(h) = Host::of(w, &e, key)? else { return Ok(vec![]) };
+    let Some(own) = lone_deck(w, &e, &h, key)? else { return Ok(vec![]) };
     let mut out = vec![];
-    for k in platforms_in(&e, &host).into_iter().filter(|k| k != key) {
-        let Some(o) = lone_deck(w, &e, &k)? else { continue };
+    for k in platforms_in(&e, &h.key).into_iter().filter(|k| k != key) {
+        let Some(o) = lone_deck(w, &e, &h, &k)? else { continue };
         let up = ups(&own, &o);
         let cuts = if up > ONE_UP {
             between(&own, &o) > SAME_FT
         } else if up < -ONE_UP {
             between(&own, &o) > 0.0 && smaller(&o, &k, &own, key)
         } else {
-            super::inside::made_as(&k) < super::inside::made_as(key)
+            made_as(&k) < made_as(key)
         };
         if cuts {
             out.push(k);
@@ -665,11 +676,12 @@ pub(super) fn cut_by(w: &Work, key: &Text) -> Result<Vec<Text>, SohError> {
 /// The name of another platform of the room whose slab shares a place with this one's.
 fn in_the_same_place(w: &Work, key: &Text) -> Result<Option<Text>, SohError> {
     let e = w.rooms();
-    let (Some(host), Some(own)) = (host_of(&e, key), lone_deck(w, &e, key)?) else { return Ok(None) };
+    let Some(h) = Host::of(w, &e, key)? else { return Ok(None) };
+    let Some(own) = lone_deck(w, &e, &h, key)? else { return Ok(None) };
     let walk = |d: &Deck| -> Result<Option<Walk>, SohError> { Ok(Walk::new(vec![transform_faces(&*d.bare_slab()?, &d.frame)?], col(&d.frame, 2))) };
     let Some(a) = walk(&own)? else { return Ok(None) };
-    for k in platforms_in(&e, &host).iter().filter(|k| *k != key) {
-        let Some(b) = lone_deck(w, &e, k)?.map(|o| walk(&o)).transpose()?.flatten() else { continue };
+    for k in platforms_in(&e, &h.key).iter().filter(|k| *k != key) {
+        let Some(b) = lone_deck(w, &e, &h, k)?.map(|o| walk(&o)).transpose()?.flatten() else { continue };
         if slab_between(&a, &b, 0.0)?.is_some_and(|s| s.ft < -SHARED_FT) {
             return Ok(e.rooms.get(k).map(|r| r.name.clone()));
         }
@@ -701,9 +713,13 @@ pub(super) fn settle(w: &mut Work, rooms: &mut Vec<Text>) -> Result<(), SohError
     }
     for h in hosts {
         let all = platforms_in(&e, &h);
-        for k in &all {
-            if let Some(r) = fitted(w, &h, k)? {
-                w.set_room(k, r);
+        if let Some(first) = all.first() {
+            if let Some(host) = Host::of(w, &e, first)? {
+                for k in &all {
+                    if let Some(r) = fitted(w, &host, k)? {
+                        w.set_room(k, r);
+                    }
+                }
             }
         }
         for k in std::iter::once(h).chain(all) {
@@ -716,14 +732,14 @@ pub(super) fn settle(w: &mut Work, rooms: &mut Vec<Text>) -> Result<(), SohError
 }
 
 /// A platform's record as its room asks for it now; None where it says that already.
-fn fitted(w: &Work, host: &Text, key: &Text) -> Result<Option<RoomRecord>, SohError> {
+fn fitted(w: &Work, h: &Host, key: &Text) -> Result<Option<RoomRecord>, SohError> {
     let r = w.room(key)?;
     let (Some(p), Some(piece)) = (platform_of(&r), piece_of(&r)) else { return Ok(None) };
     let mut piece = piece.clone();
     if p.whole {
         // One whose place is in the room no more keeps the outline it had.
         let frame = multiply(&r.frame, &translation(&[0.0, 0.0, piece.floor.z]));
-        if let Some(ring) = ring_round(w, host, &frame)? {
+        if let Some(ring) = ring_round(w, &h.key, &frame)? {
             let same = ring.len() == piece.outline.len() && ring.iter().zip(&piece.outline).all(|(a, b)| b.bulge.is_none() && (0..2).all(|k| (a[k] - b.at[k]).abs() < SAME_FT));
             if !same {
                 piece.outline = ring.into_iter().map(|at| Corner { at, bulge: None }).collect();
@@ -735,7 +751,7 @@ fn fitted(w: &Work, host: &Text, key: &Text) -> Result<Option<RoomRecord>, SohEr
     let e = w.rooms();
     let mut now = (*e).clone();
     now.rooms.insert(key.clone(), Arc::new(changed));
-    let Some(d) = lone_deck(w, &now, key)? else { return Ok(None) };
+    let Some(d) = lone_deck(w, &now, h, key)? else { return Ok(None) };
     let z = piece.floor.z;
     let level = |x: f64| Ceiling::Slope(Slope { z: z + x, x: 0.0, y: 0.0 });
     let tops = |s: &Space| -> Vec<f64> { pieces_of(s).iter().map(|p| if let Ceiling::Slope(s) = &p.ceiling { s.z } else { f64::NAN }).collect() };
@@ -816,8 +832,9 @@ pub struct PlatformHeight {
 pub fn platform_height(d: &Arc<Design>, c: &Arc<Companion>, room: &Text) -> Result<PlatformHeight, SohError> {
     let w = Work::reading(&State::new(d.clone(), c.clone()))?;
     let e = w.rooms();
-    let (Some(host), Some(k)) = (host_of(&e, room), lone_deck(&w, &e, room)?) else { return Ok(PlatformHeight::default()) };
-    Ok(PlatformHeight { ft: k.top.min(k.lid), shown: own_gravity(&*w.room(&host)?, &*w.room(room)?) })
+    let Some(h) = Host::of(&w, &e, room)? else { return Ok(PlatformHeight::default()) };
+    let Some(k) = lone_deck(&w, &e, &h, room)? else { return Ok(PlatformHeight::default()) };
+    Ok(PlatformHeight { ft: k.top.min(k.lid), shown: own_gravity(&h.room, &*w.room(room)?) })
 }
 
 // ------------------------------------------------------------------ the slab
