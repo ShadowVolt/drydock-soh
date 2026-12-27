@@ -175,7 +175,7 @@ describe('import_mesh', () => {
   it('previews without changing anything, and refuses a file outside the project folder', async () => {
     const s = await fresh();
     const r = await reportOnly(s, 'import_mesh', { ...IMPORT, preview: true });
-    expect(r.text).toMatch(/^Preview of hull-box\.obj \(nothing changed\): 1 part, 12 triangles\./);
+    expect(r.text).toContain(`Preview of ${join(root, 'hull-box.obj')} (nothing changed): 1 part, 12 triangles.`);
     expect(r.text).toMatch(/of the 120,000,000-byte limit/);
     expect(await refusal(call(s, 'import_mesh', { ...IMPORT, path: '../elsewhere.obj' }))).toMatch(/outside the project folder/);
     expect(await refusal(call(s, 'import_mesh', { ...IMPORT, colour: 1 }))).toMatch(/import_mesh: the input has no field "colour"/);
@@ -213,7 +213,7 @@ describe('place_kit', () => {
   it("lists the library's pieces without changing anything", async () => {
     const { s } = await withHull();
     const r = await reportOnly(s, 'place_kit', { library: 'kit-library.SoH' });
-    expect(r.text).toMatch(/^kit-library\.SoH: 2 kit pieces \(nothing changed\)\./);
+    expect(r.text).toContain(`${join(root, 'kit-library.SoH')}: 2 kit pieces (nothing changed).`);
     expect(r.text).toContain('- "Desk": 1 part, 4 x 2 x 2.5 ft');
     expect(r.text).toContain('- "Chair": 1 part');
   });
@@ -532,7 +532,7 @@ describe('paint_atlas_sheet refuses a bad material field and is all or nothing',
     // A folder where the file would go: the path passes the check, and the write itself fails.
     mkdirSync(join(root, 'taken.png'), { recursive: true });
     const msg = await refusedUntouched(s, 'paint_atlas_sheet', { faces: [{ part: hull, include: 'all' }], slot: 6, image_px: 32, material: { colour: [1, 2, 3] }, save_png: 'taken.png' });
-    expect(msg).toMatch(/couldn't write taken\.png/);
+    expect(msg).toContain(`couldn't write ${join(root, 'taken.png')}`);
   });
 
   it('bakes a generated marking onto the sheet', async () => {

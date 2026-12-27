@@ -336,18 +336,20 @@ function filesOf({ source }: { readonly source: object }): string[] {
   return [file, original].filter((f) => f !== undefined);
 }
 
-/** A line for a layer that isn't in the file it had, or isn't written. */
-function layerSaid(l: LayerStored): string[] {
-  if ('failed' in l) return [`The layer ${l.file} couldn't be written (${l.failed}), so it stays unsaved; save again where its textures folder can be written.`];
+/** A line for a layer that isn't in the file it had, or isn't written; `dir` is the design's folder. */
+function layerSaid(dir: string, l: LayerStored): string[] {
+  const file = join(dir, l.file);
+  if ('failed' in l) return [`The layer ${file} couldn't be written (${l.failed}), so it stays unsaved; save again where its textures folder can be written.`];
   if (l.kept === undefined) return [];
+  const to = join(dir, l.to);
   const why = {
     changed: "isn't as this session last read or wrote it", link: 'is a link', notOurs: '', shared: 'may belong to another picture or design in the folder too',
     refused: `couldn't be replaced (${l.reason ?? 'unknown error'})`,
   }[l.kept];
   // Whatever the reason it isn't known to be: another name than Drydock gives, or other bytes than the design has on record.
-  if (l.kept === 'notOurs') return [`Drydock can't be sure that ${l.file} is its own file for this design, so it was left as it is and the layer was saved as ${l.to}.`];
+  if (l.kept === 'notOurs') return [`Drydock can't be sure that ${file} is its own file for this design, so it was left as it is and the layer was saved as ${to}.`];
   const bring = l.kept === 'changed' ? ' To bring what another program saved there into the layer, use set_layer_image with that file.' : '';
-  return [`${l.file} ${why}, so it was left as it is and the layer was saved as ${l.to}.${bring}`];
+  return [`${file} ${why}, so it was left as it is and the layer was saved as ${to}.${bring}`];
 }
 
 const SAVE_FIELDS = {
@@ -462,7 +464,7 @@ const saveDesignTool: ToolDef = {
       const told = sheets.uncommitted.filter((u) => !s.toldUncommitted.has(u.texture));
       for (const u of told) s.toldUncommitted.add(u.texture);
       const paint = [
-        ...sheets.notes, ...told.map((u) => `${u.name}'s last committed sheet was saved, as ${u.why}.`), ...stored.layers.flatMap(layerSaid), ...(fonts.missing.length ? [fontsMissingNote(fonts.missing)] : []),
+        ...sheets.notes, ...told.map((u) => `${u.name}'s last committed sheet was saved, as ${u.why}.`), ...stored.layers.flatMap((l) => layerSaid(dirname(target), l)), ...(fonts.missing.length ? [fontsMissingNote(fonts.missing, dirname(target))] : []),
       ];
       // The pictures before the design, whose notes name any stored under a new name (no undo step: the files moved).
       const pics = pictures === null ? { notes: [], renamed: {} } : await copyPictures(s, pictures, dirname(target), state.companion.references.map((p) => p.file));
@@ -490,7 +492,7 @@ const saveDesignTool: ToolDef = {
         try {
           written[f] = await placeTexture(s, 'save_design', dirname(target), f.split('/').pop()!, new Uint8Array(Buffer.from(unsaved[f]!, 'base64')), [...layerNames]);
         } catch (e) {
-          copied.notes.push(`The new source image ${f} couldn't be written (${e instanceof Error ? e.message : String(e)}), so it stays unsaved; save again where its textures folder can be written.`);
+          copied.notes.push(`The new source image ${join(dirname(target), f)} couldn't be written (${e instanceof Error ? e.message : String(e)}), so it stays unsaved; save again where its textures folder can be written.`);
         }
       }
       // Library paths are from the design's folder, so in another one they are others, in every state of the history.
@@ -604,7 +606,9 @@ const saveDesignTool: ToolDef = {
           `save_design: ${nameOf(s)} was saved to ${target} (${file.length} bytes), but the open design couldn't take the new names of its files (${untaken}), so it isn't the open design's file yet. Open ${target} to go on from what was saved.`,
         );
       }
-      const renamed = [...Object.entries(copied.renamed), ...Object.entries(written).filter(([f, file]) => file !== f)];
+      // By their full paths: a copied one from the folder it was in.
+      const inFull = (from: string, all: [string, string][]): [string, string][] => all.map(([a, b]) => [join(from, a), join(dirname(target), b)]);
+      const renamed = [...inFull(folder ?? dirname(target), Object.entries(copied.renamed)), ...inFull(dirname(target), Object.entries(written).filter(([f, file]) => file !== f))];
       const said = [
         ...(text !== null ? ['Its names, rooms and notes are inside the file.'] : []),
         ...(s.carried !== null ? ['The notes a newer Drydock keeps inside the file were left as they are.'] : []),

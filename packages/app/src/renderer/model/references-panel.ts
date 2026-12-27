@@ -214,7 +214,7 @@ export interface PictureHost {
 }
 
 /** Main's store call (window.drydock.storeReference). */
-export type StorePicture = (name: string, png: Uint8Array) => Promise<{ ok: true; file: string } | { ok: false; reason: string }>;
+export type StorePicture = (name: string, png: Uint8Array) => Promise<{ ok: true; file: string; at?: string } | { ok: false; reason: string }>;
 
 /** An edit's refusal as the user reads it: without the edit's number and name. */
 const refusalText = (err: unknown): string => (err instanceof Error ? err.message.replace(/^edit [0-9]+( \([A-Za-z]+\))?: /, '') : String(err));
@@ -223,7 +223,7 @@ const refusalText = (err: unknown): string => (err instanceof Error ? err.messag
  * Pictures to add, picked or downloaded, each put on a new plane on `view`: per picture pictureToAdd (a PNG within
  * 4096 px as it is, anything else decoded to a PNG), then main keeps it (same name rule, same bytes reused), then one
  * companion edit for them all, so a batch is one undo step (setReference for one, setReferences for more). A picture
- * refused on the way keeps its line and the others go on. Answers one line a picture (added as references/…, or why
+ * refused on the way keeps its line and the others go on. Answers one line a picture (added, with its full path, or why
  * not), how many were added, the notes on pictures brought down in size, and the refusals as the panel says them.
  */
 export async function addPictures(
@@ -280,7 +280,7 @@ export async function addPictures(
     const companion = { ...o.host.companion, references: [...o.host.companion.references, ...planes] };
     planes.push(api.newReferencePlane(o.host.design, companion, stored.file, view, sized.to[1] / sized.to[0]));
     at.push(lines.length);
-    lines.push(TEXT.reference.added(p.url, stored.file));
+    lines.push(TEXT.reference.added(p.url, stored.at ?? stored.file));
   }
   if (planes.length === 0) return { lines, added: 0, notes, problems };
   if (!current()) return gone();

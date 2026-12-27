@@ -332,6 +332,20 @@ export class Session {
     return this.projectRoot;
   }
 
+  /** The full path of `file`, which the design names from its folder ('references/top.png'): what an answer calls it. */
+  fullPath(file: string): string {
+    const folder = this.designFolder();
+    return folder === null ? file : resolve(folder, file);
+  }
+  /** The full path of the file that `path` was read at; as given where it can't be told anymore (the file went since), as the answer it is for stands all the same. */
+  async readPath(path: string): Promise<string> {
+    try {
+      return (await this.files.locate?.(path)) ?? path;
+    } catch {
+      return path;
+    }
+  }
+
   /**
    * The open design's texture sources: the PNGs its texture list names in the textures folder beside it (the project
    * folder's when it was never saved, as add_texture places them), read through FileAccess; none without a folder.
@@ -391,14 +405,14 @@ export class Session {
     const got = folder === null ? [] : await readFonts(named, (file) => this.files.read(join(folder, file), { maxBytes: FONT_MAX_BYTES }));
     for (const f of got) this.keepFont(f.sha256, f.bytes);
     const missing = named.filter((f) => !this.fonts.has(f.sha256));
-    return missing.length ? [fontsMissingNote(missing)] : [];
+    return missing.length ? [fontsMissingNote(missing, folder)] : [];
   }
 
   /** A font for the open design's texts and styles, from the file at `path`: how a recipe names it. The next save puts it in the textures folder. */
   async takeFont(path: string): Promise<FontNamed> {
     const bytes = await this.files.read(path, { maxBytes: FONT_MAX_BYTES });
     const got = tryFont(bytes);
-    if ('why' in got) throw new ToolRefused(`${path}: ${got.why}`);
+    if ('why' in got) throw new ToolRefused(`${await this.readPath(path)}: ${got.why}`);
     this.fonts.set(got.sha256, bytes);
     return { file: fontFileFor(path.split(/[\\/]/).pop()!), sha256: got.sha256 };
   }
@@ -488,11 +502,11 @@ export class Session {
    * the design has none. `block`: the bytes it was read from inside the file, kept as they are when they can't be used. `bare`: a recovery copy made without its design's notes, so no file is to blame. A companion text is read with the design at hand (inside.takeIn) and the document is made again with it, under this
    * session's docOptions, so `doc` must be a fresh document with no history. A companion read as unreadable leaves the
    * document's companion empty and marks it (companionUnreadable). Returns the check's problems and the reading's
-   * warnings, each starting with the companion file's name.
+   * warnings, each starting with the companion file's path.
    */
   open(doc: DesignDocument, path: string | null, companion?: { text: string | null; unreadable?: string; block?: Uint8Array | null; bare?: boolean }): { problems: readonly Problem[]; warnings: string[] } {
     const companionPath = path === null ? null : companionPathOf(path);
-    const fileName = companionPath === null ? 'the companion file' : baseName(companion?.block || companion?.bare ? path! : companionPath);
+    const fileName = companionPath === null ? 'the companion file' : companion?.block || companion?.bare ? path! : companionPath;
     let warnings: string[] = [];
     let unreadable = false;
     let opened = doc;
@@ -707,10 +721,10 @@ export class Session {
     if (this.companionUnreadable) {
       throw new ToolRefused(
         this.carried !== null
-          ? `What Drydock keeps inside ${this.path === null ? "the design's file" : baseName(this.path)} couldn't be read, most likely because a newer Drydock wrote it, so station sets, probes, reference pictures and live symmetry can't be changed here: that would write over it. Open the design with the newer Drydock.`
+          ? `What Drydock keeps inside ${this.path ?? "the design's file"} couldn't be read, most likely because a newer Drydock wrote it, so station sets, probes, reference pictures and live symmetry can't be changed here: that would write over it. Open the design with the newer Drydock.`
           : this.bare
           ? "This recovery copy was made without the names, rooms and notes of its design, because Drydock couldn't read them, so station sets, probes, reference pictures and live symmetry can't be changed in it."
-          : `${this.companionPath ? baseName(this.companionPath) : 'The companion file'} couldn't be read when the design was opened, so station sets, probes, reference pictures and live symmetry can't be changed: saving them would write over that file. Fix or remove the file, then open the design again.`,
+          : `${this.companionPath ?? 'The companion file'} couldn't be read when the design was opened, so station sets, probes, reference pictures and live symmetry can't be changed: saving them would write over that file. Fix or remove the file, then open the design again.`,
       );
     }
   }

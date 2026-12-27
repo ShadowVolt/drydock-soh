@@ -12,6 +12,7 @@ import { Session } from '../src/session';
 import { tools, viewTools } from '../src/index';
 import type { ToolResult } from '../src/tool';
 import { putInside, textInside } from './helpers/inside';
+import { rooted } from './helpers/rooted';
 
 /** A 64 x 64 picture of eight flat colors in blocks, other ones for another kind or seed. */
 const png = (kind: 'grating' | 'panels', seed = 1): Uint8Array => {
@@ -104,7 +105,7 @@ describe('paint layers and the file tools', () => {
     writeFileSync(at('textures/Plate-layer-2.png'), other);
     await paint(png('panels'));
     const r = await call('save_design');
-    expect(r.text).toContain('textures/Plate-layer-2 2.png');
+    expect(rooted(r.text, root)).toContain('<root>/textures/Plate-layer-2 2.png');
     expect(new Uint8Array(readFileSync(at('textures/Plate-layer-2.png')))).toEqual(other);
     expect(layers()[1]!.file).toBe('textures/Plate-layer-2 2.png');
     const b = open();
@@ -187,7 +188,7 @@ describe('paint layers and the file tools', () => {
     mkdirSync(at('b/textures'), { recursive: true });
     writeFileSync(at('b/textures/p1.png'), png('grating', 9));
     const r = await call('save_design', { path: 'b/Copy.SoH' });
-    expect(r.text).toContain('textures/p1.png is now textures/p1 2.png');
+    expect(rooted(r.text, root)).toContain('<root>/textures/p1.png is now <root>/b/textures/p1 2.png');
     expect(new Uint8Array(readFileSync(at('b/textures/p1.png')))).toEqual(png('grating', 9));
     await call('undo');
     expect(source()).toBe('textures/p1 2.png');
@@ -202,7 +203,7 @@ describe('paint layers and the file tools', () => {
     const refuse = (o: Partial<FileAccess>): void => void Object.assign(s, { files: { ...real, ...o } });
     refuse({ storeLayers: async (_d, l) => ({ layers: l.map((x) => ({ file: x.file, failed: 'ENOSPC' })), created: [], undo: async () => [], done: async () => undefined }) });
     const r = await call('save_design');
-    expect(r.text).toContain('textures/Plate-layer-2.png');
+    expect(rooted(r.text, root)).toContain('<root>/textures/Plate-layer-2.png');
     expect(r.text).toContain('ENOSPC');
     expect(s.unsaved).toBe(true);
     refuse({ write: (p, b, o) => (p.endsWith('.SoH') ? Promise.reject(new Error('disk full')) : real.write(p, b, o)) });
@@ -362,7 +363,7 @@ describe('paint layers and the file tools', () => {
     writeFileSync(at(file), theirs);
     const r = await call('save_design');
     const to = file.replace('.png', ' 2.png');
-    expect(r.text).toContain(`${file} isn't as this session last read or wrote it, so it was left as it is and the layer was saved as ${to}. To bring what another program saved there into the layer, use set_layer_image with that file.`);
+    expect(rooted(r.text, root)).toContain(`<root>/${file} isn't as this session last read or wrote it, so it was left as it is and the layer was saved as <root>/${to}. To bring what another program saved there into the layer, use set_layer_image with that file.`);
     expect([new Uint8Array(readFileSync(at(file))), new Uint8Array(readFileSync(at(to)))]).toEqual([theirs, mine]);
     expect((await call('save_design')).text).not.toContain(file);
     await call('set_layer_image', { texture: painted().id, layer: layers()[1]!.id, image: file });
@@ -409,7 +410,7 @@ describe('paint layers and the file tools', () => {
     expect(new Uint8Array(readFileSync(at('layout.png')))).toEqual(r.images![0]!.png);
     expect(api.pngSize(r.images![0]!.png)).toEqual([64, 64]);
     const before = readFileSync(at('textures/plate.png'));
-    await expect(call('render_u_v', { texture: id, picture: true, save_png: 'textures/plate.png' })).rejects.toThrow(/there is a file at textures\/plate\.png already/);
+    await expect(call('render_u_v', { texture: id, picture: true, save_png: 'textures/plate.png' })).rejects.toThrow(`there is a file at ${at(join('textures', 'plate.png'))} already`);
     expect(readFileSync(at('textures/plate.png'))).toEqual(before);
     const part = s.doc!.design.parts.at(-1)!.id;
     expect((await call('render_u_v', { faces: [{ part }], save_png: 'faces.png' })).text).toContain(`Saved as ${at('faces.png')}.`);

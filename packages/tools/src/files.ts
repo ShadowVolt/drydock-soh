@@ -253,27 +253,24 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
     return resolve(fromRoot ? rootPath : design.folder, p);
   };
 
-  /** How a message names `abs`: from the root when it is inside, else as the caller wrote it. */
-  const shown = (abs: string, given: string): string =>
-    rootPath !== null && within(rootPath, abs) && relative(rootPath, abs) !== '' ? relative(rootPath, abs) : given;
   /** " against the project folder <root>", or nothing with no root. */
   const againstRoot = rootPath === null ? '' : ` against the project folder ${rootPath}`;
 
-  const outside = (given: string, via = ''): FileRefused =>
+  const outside = (abs: string, via = ''): FileRefused =>
     rootPath === null
       ? // With no project folder no refusal names a folder: not even where a link leads.
-        new FileRefused(`${given} isn't a file the user allowed, and no project folder is open, so it can't be read or written.${hint}`)
+        new FileRefused(`${abs} isn't a file the user allowed, and no project folder is open, so it can't be read or written.${hint}`)
       : new FileRefused(
-          `${given} is outside the project folder ${rootPath}${via}. Only files inside that folder, or files you name, can be read or written.${hint}`,
+          `${abs} is outside the project folder ${rootPath}${via}. Only files inside that folder, or files you name, can be read or written.${hint}`,
         );
 
   /**
    * Where `abs` leads: the nearest part of it that exists, with every link followed, and the rest of the path after
-   * it. `given` is the path as the caller wrote it, for the refusal. Only called for a path whose text could pass.
+   * it. Only called for a path whose text could pass.
    */
-  const realOf = (abs: string, given: string): string => {
+  const realOf = (abs: string): string => {
     const failed = (e: unknown): FileRefused =>
-      new FileRefused(`${shown(abs, given)} couldn't be checked${againstRoot} (${codeOf(e)})`);
+      new FileRefused(`${abs} couldn't be checked${againstRoot} (${codeOf(e)})`);
     const rest: string[] = [];
     for (let p = abs; ; ) {
       try {
@@ -291,7 +288,7 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
       } catch (e) {
         if (!missing(e)) throw failed(e);
         throw new FileRefused(
-          `${given} goes through a link to a place that doesn't exist, so it can't be checked${againstRoot}`,
+          `${abs} goes through a link to a place that doesn't exist, so it can't be checked${againstRoot}`,
         );
       }
     }
@@ -339,39 +336,30 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
       const abs = pathArg(p, what);
       if (!inReferences(abs)) throw e;
       if (mode === 'read') return abs;
-      throw new FileRefused(`${p} is in the ${basename(dirname(abs))} folder of a design outside the project folder, which can be read but not written`);
+      throw new FileRefused(`${abs} is in the ${basename(dirname(abs))} folder of a design outside the project folder, which can be read but not written`);
     }
   };
 
   /** The resolved path, when `p` is allowed by the project folder or allow(); else the refusal. The disk is touched only once the text has passed. */
   const checkPlace = (p: unknown, what: string): string => {
     const abs = pathArg(p, what);
-    const given = p as string;
     const exact = allowedText.has(key(abs));
     if (!exact) {
-      if (DEVICE_NAMESPACE.test(abs) || !(within(rootPath, abs) || within(rootReal, abs))) throw outside(given);
+      if (DEVICE_NAMESPACE.test(abs) || !(within(rootPath, abs) || within(rootReal, abs))) throw outside(abs);
       if (onWindows && abs.split(/[\\/]/).some(deviceName)) {
-        throw new FileRefused(`${given} names a Windows device, not a file, so it can't be read or written${rootPath === null ? '' : ` in the project folder ${rootPath}`}`);
+        throw new FileRefused(`${abs} names a Windows device, not a file, so it can't be read or written${rootPath === null ? '' : ` in the project folder ${rootPath}`}`);
       }
     }
-    const real = realOf(abs, given);
+    const real = realOf(abs);
     if ((rootReal !== null && within(rootReal, real)) || allowedReal.has(key(real)) || (exact && key(real) === key(abs))) return abs;
-    throw outside(given, key(real) === key(abs) ? '' : ` (it leads to ${real})`);
+    throw outside(abs, key(real) === key(abs) ? '' : ` (it leads to ${real})`);
   };
 
   /** A system error from reading or writing a path that passed the check, as a refusal. */
-  const failedOn = (e: unknown, verb: 'read' | 'write', abs: string, given: string): FileRefused => {
-    const inRoot = within(rootPath, abs);
-    if (verb === 'read' && missing(e)) {
-      return new FileRefused(
-        inRoot ? `there is no file ${shown(abs, given)} in the project folder ${rootPath}` : `there is no file ${given}`,
-        { missing: true },
-      );
-    }
-    return new FileRefused(
-      `couldn't ${verb} ${shown(abs, given)}${inRoot ? ` in the project folder ${rootPath}` : ''} (${codeOf(e)})`,
-    );
-  };
+  const failedOn = (e: unknown, verb: 'read' | 'write', abs: string): FileRefused =>
+    verb === 'read' && missing(e)
+      ? new FileRefused(`there is no file ${abs}`, { missing: true })
+      : new FileRefused(`couldn't ${verb} ${abs} (${codeOf(e)})`);
 
   /** Whether nothing is at `abs`; any other trouble with it is for the read to say. */
   const nothingAt = (abs: string): Promise<boolean> => stat(abs).then(() => false, missing);
@@ -404,11 +392,7 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
       }
     }
     if (refused !== undefined) throw refused;
-    if (found.length > 1) {
-      const project = `in the project folder ${rootPath}`, design = `in the open design's folder ${resolve(rootPath ?? '.', folder!)}`;
-      const places = designPlace() === null ? [project, design] : [design, project];
-      throw new FileRefused(`there is no file ${path} ${places.join(' or ')}`, { missing: true });
-    }
+    if (found.length > 1) throw new FileRefused(`there is no file ${found.join(', nor ')}`, { missing: true });
     return found[0]!;
   };
 
@@ -421,12 +405,12 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
       try {
         if (max !== undefined) {
           const size = (await stat(abs)).size;
-          if (size > max) throw new FileRefused(`${shown(abs, path)} is ${size} bytes, more than the ${max} this read takes`, { tooLarge: true });
+          if (size > max) throw new FileRefused(`${abs} is ${size} bytes, more than the ${max} this read takes`, { tooLarge: true });
         }
         return new Uint8Array(await readFile(abs));
       } catch (e) {
         if (e instanceof FileRefused) throw e;
-        throw failedOn(e, 'read', abs, path);
+        throw failedOn(e, 'read', abs);
       }
     },
     async write(path, bytes, o) {
@@ -435,11 +419,11 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
       try {
         await mkdir(dirname(abs), { recursive: true });
         // Through a link to the file it leads to, as a plain write goes.
-        if (o?.whole) await replaceWhole(realOf(abs, path), bytes);
+        if (o?.whole) await replaceWhole(realOf(abs), bytes);
         else await writeFile(abs, bytes);
       } catch (e) {
         if (e instanceof FileRefused) throw e;
-        throw failedOn(e, 'write', abs, path);
+        throw failedOn(e, 'write', abs);
       }
     },
     async writeNew(path, bytes) {
@@ -449,7 +433,7 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
         await mkdir(dirname(abs), { recursive: true });
         return await placeWhole(abs, bytes);
       } catch (e) {
-        throw failedOn(e, 'write', abs, path);
+        throw failedOn(e, 'write', abs);
       }
     },
     async storeLayers(dir, layers, o) {
@@ -460,7 +444,7 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
     },
     async setAside(path) {
       const abs = check(path, 'renaming');
-      if (!/\.drydock\.json$/i.test(abs)) throw new FileRefused(`${path} is no companion file, so it isn't renamed`);
+      if (!/\.drydock\.json$/i.test(abs)) throw new FileRefused(`${abs} is no companion file, so it isn't renamed`);
       return setAside(abs);
     },
     sameFile(a, b) {
@@ -472,7 +456,7 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
           return p; // a relative path with no root: compared as written
         }
         try {
-          return realOf(check(p, 'comparing', 'read'), p);
+          return realOf(check(p, 'comparing', 'read'));
         } catch {
           return abs;
         }
@@ -487,7 +471,7 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
       let designReal: string | null = null;
       allowedText.add(key(abs));
       try {
-        designReal = realOf(abs, path);
+        designReal = realOf(abs);
         allowedReal.add(key(designReal));
       } catch {
         // Where it leads can't be told yet; check() looks again, and refuses, when the path is used.
@@ -500,7 +484,7 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
       allowedText.add(key(companion));
       if (designReal === null) return;
       try {
-        const real = realOf(companion, companionPathOf(path));
+        const real = realOf(companion);
         if (key(real) === key(join(dirname(designReal), basename(companion)))) allowedReal.add(key(real));
       } catch {
         // As above.

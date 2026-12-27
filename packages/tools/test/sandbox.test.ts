@@ -218,10 +218,10 @@ describe('run_script inputs by path', () => {
     const s = await rooted();
     const before = state(s);
     const out = await refusalOf(tool('run_script').handler(s, { code: 'api.setDesignProperties({ name: "Ran" });', description: 'x', inputs: { ref: '../elsewhere.png' } }));
-    expect(out).toMatch(/^run_script: inputs\.ref: \.\.\/elsewhere\.png is outside the project folder /);
+    expect(out).toContain(`run_script: inputs.ref: ${resolve(root, '../elsewhere.png')} is outside the project folder `);
     expect(out).toContain(resolve(root));
     const missing = await refusalOf(tool('run_script').handler(s, { code: 'return 1', description: 'x', inputs: { a: 'four.bin', ref: 'none.png' } }));
-    expect(missing).toMatch(/^run_script: inputs\.ref: there is no file none\.png in the project folder /);
+    expect(missing).toContain(`run_script: inputs.ref: there is no file ${resolve(root, 'none.png')}`);
     expectUnchanged(s, before);
   });
 

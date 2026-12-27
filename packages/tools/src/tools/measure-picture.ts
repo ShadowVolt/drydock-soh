@@ -238,7 +238,7 @@ const measurePicture: ToolDef = {
         return no((e as Error).message);
       }
     }
-    const name = plane ? `${plane.id} (${plane.file})` : f.file!;
+    const name = plane ? `${plane.id} (${s.fullPath(plane.file)})` : await s.readPath(f.file!);
     const size = asked(() => pictureSize(bytes));
     const scale = plane ? scaleOfPlane(plane, size) : f.scale === undefined ? null : scaleByPoints(f.scale, size[1]);
     const head = `${name}, ${size[0]} x ${size[1]} pixels${scale ? `; ${scale.note}` : ''}.`;

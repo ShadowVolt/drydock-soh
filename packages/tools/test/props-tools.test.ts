@@ -12,6 +12,7 @@ import { editTools } from '../src/tools/edits';
 import { propTools } from '../src/tools/props';
 import { tools } from '../src/index';
 import type { ToolDef } from '../src/tool';
+import { rooted } from './helpers/rooted';
 
 const find = (name: string): ToolDef => {
   const t = tools.find((x) => x.name === name);
@@ -76,14 +77,14 @@ describe('the prop tools', () => {
     expect(before).toContain('This design places no linked props.');
     await call(s, 'place_prop', { prop: 'Table', at: [5, 5, 0] });
     const after = (await call(s, 'list_props')).text;
-    expect(after).toMatch(/- placed-1: "Table" \(prop-1\) from Props\.SoH, parts 1 and 2, current, no overrides\./);
+    expect(rooted(after, base)).toMatch(/- placed-1: "Table" \(prop-1\) from <root>\/Props\.SoH, parts 1 and 2, current, no overrides\./);
   });
 
   it('place_prop by name at a point: one undo step, the answer names the prop and the parts', async () => {
     writeLibrary(base, 'Props.SoH', libraryDoc());
     const { s, doc } = await session();
     const r = await call(s, 'place_prop', { prop: 'Table', at: [5, 5, 0] });
-    expect(r.text.split('\n')[0]).toBe('Placed prop "Table" (prop-1) from Props.SoH, linked: parts 1 and 2.');
+    expect(rooted(r.text, base).split('\n')[0]).toBe('Placed prop "Table" (prop-1) from <root>/Props.SoH, linked: parts 1 and 2.');
     expect(doc.design.parts.length).toBe(2);
     // The box's bottom center is at the point.
     expect(Math.min(...doc.design.parts.map((p) => minOf(p as never, 2)))).toBeCloseTo(0);
@@ -136,7 +137,7 @@ describe('the prop tools', () => {
     writeLibrary(base, 'Props.SoH', libraryDoc());
     const { s, doc } = await session();
     const r = await call(s, 'place_prop', { prop: 'Terminal', linked: false });
-    expect(r.text.split('\n')[0]).toBe('Appended prop "Terminal" (prop-4) from Props.SoH: part 1.');
+    expect(rooted(r.text, base).split('\n')[0]).toBe('Appended prop "Terminal" (prop-4) from <root>/Props.SoH: part 1.');
     expect(doc.design.parts.length).toBe(1);
     expect(doc.companion.props).toBeUndefined();
     expect(doc.undoLabel).toBe('append prop');
@@ -175,7 +176,7 @@ describe('the prop tools', () => {
     const r = await call(s, 'relocate_library', { library: 'Props.SoH', to: 'moved/Props.SoH' });
     expect(api.placedPropsOf(doc.companion as never).libraries['lib-1']!.path).toBe('moved/Props.SoH');
     expect(Object.keys(api.placedPropsOf(doc.companion as never).placed)).toEqual(['placed-1']);
-    expect(r.text).toContain('lib-1 now moved/Props.SoH');
+    expect(rooted(r.text, base)).toContain('lib-1 now <root>/moved/Props.SoH');
     expect(r.text).toContain('up to date');
     expect(await refusal(call(s, 'relocate_library', { library: 'lib-9', to: 'moved/Props.SoH' }))).toMatch(/places no props from "lib-9"/);
   });
@@ -291,7 +292,7 @@ describe('the prop tools', () => {
     expect(text).toContain('Root Table');
     expect(text).not.toContain('Beside Table');
     // The ref is relative to the design's folder.
-    expect(text).toContain('../Props.SoH: 2 props.');
+    expect(rooted(text, base)).toContain('<root>/Props.SoH: 2 props.');
     await call(s, 'place_prop', { prop: 'Root Table', at: [0, 0, 0] });
     expect(api.placedPropsOf(s.requireDoc('t').companion as never).libraries['lib-1']!.path).toBe('../Props.SoH');
     // Named, the library comes from the design's folder.
@@ -361,7 +362,7 @@ describe('the prop tools', () => {
     const a = await targetRooms();
     expect(api.doorPropRooms(a.doc.design as never, { design: lib.design, companion: lib.companion, path: 'Props.SoH' } as never, key, matrix as never)).toEqual(['Galley', 'Mess']);
     const r = await call(a.s, 'place_prop', { prop: 'Door', matrix });
-    expect(r.text.split('\n')[0]).toMatch(/^Placed prop "Door" \(prop-1\) from Props\.SoH, linked: parts /);
+    expect(rooted(r.text, base).split('\n')[0]).toMatch(/^Placed prop "Door" \(prop-1\) from <root>\/Props\.SoH, linked: parts /);
     // Defaults: the front side's room takes the doorway void and the lining, the back side's room the sign.
     expect(groups(a.doc, r.changed!)).toEqual({ doorway: 'Galley', lining: 'Galley', sign: 'Mess' });
     expect(a.doc.design.parts.some((p) => p.header.group === 'Generated walk paths')).toBe(false);
@@ -421,13 +422,13 @@ describe('the prop tools', () => {
     const label = doc.undoLabel;
     const parts = doc.design.parts;
     const r = await call(s, 'reload_library');
-    expect(r.text).toContain("Couldn't read Props.SoH");
+    expect(rooted(r.text, base)).toContain("Couldn't read <root>/Props.SoH");
     expect(r.text).toContain('so its props stay as last read');
     expect(r.text).not.toMatch(/^Every prop is up to date/);
     expect(doc.undoLabel).toBe(label);
     expect(doc.design.parts).toBe(parts);
     // A ref the design doesn't hold is refused, by key or by path.
-    expect(await refusal(call(s, 'reload_library', { library: 'lib-9' }))).toMatch(/places no props from "lib-9"; its libraries are lib-1 \(Props\.SoH\)/);
+    expect(rooted(await refusal(call(s, 'reload_library', { library: 'lib-9' })), base)).toMatch(/places no props from "lib-9"; its libraries are lib-1 \(<root>\/Props\.SoH\)/);
     expect(await refusal(call(s, 'reload_library', { library: 'Elsewhere.SoH' }))).toMatch(/places no props from "Elsewhere\.SoH"/);
     // A design with no linked props has nothing to reload.
     const empty = await session();

@@ -165,14 +165,15 @@ const importMeshTool: ToolDef = {
     if (preview === true) {
       const r = previewImport(doc.design, data, opts as unknown as ImportOptions);
       const lines = [
-        `Preview of ${path} (nothing changed): ${plural(r.parts, 'part')}, ${plural(r.triangles, 'triangle')}${r.dropped ? `, ${r.dropped} degenerate dropped` : ''}${r.flippedToCw ? `, ${r.flippedToCw} turned to match their shell` : ''}.`,
+        `Preview of ${await s.readPath(path)} (nothing changed): ${plural(r.parts, 'part')}, ${plural(r.triangles, 'triangle')}${r.dropped ? `, ${r.dropped} degenerate dropped` : ''}${r.flippedToCw ? `, ${r.flippedToCw} turned to match their shell` : ''}.`,
         `It adds about ${bytes(r.bytesEstimate)} to the design's memory, leaving ${bytes(r.budgetLeftAfter)} of the 120,000,000-byte limit${r.budgetLeftAfter < 0 ? ' (over it)' : ''}.`,
         ...(r.materialsUsed.length ? [`Materials: ${r.materialsUsed.join(', ')}.`] : []),
         ...(r.warning ? [`Warning: ${r.warning}`] : []),
       ];
       return { text: lines.join(NL) };
     }
-    return s.edit(`import ${path}`, [importMesh(data, opts as unknown as ImportOptions)]);
+    const r = await s.edit(`import ${path}`, [importMesh(data, opts as unknown as ImportOptions)]);
+    return { ...r, text: `Read ${await s.readPath(path)}.${NL}${r.text}` };
   },
 };
 
@@ -258,7 +259,7 @@ const fitToReferenceTool: ToolDef = {
       try {
         [w] = pngSize(png);
       } catch (e) {
-        throw new ToolRefused(`compare_with_reference: ${p.file} can't be read: ${(e as Error).message}`);
+        throw new ToolRefused(`compare_with_reference: ${s.fullPath(p.file)} can't be read: ${(e as Error).message}`);
       }
       refs.push({ view: p.view as ReferenceView, png, ftPerPx: p.widthFt / w, origin: p.origin });
     }
@@ -317,9 +318,10 @@ const placeKitTool: ToolDef = {
         const size = [0, 1, 2].map((a) => num(p.bounds.max[a]! - p.bounds.min[a]!)).join(' x ');
         return `- ${p.name === '' ? '(no group)' : `"${p.name}"`}: ${plural(p.partIds.length, 'part')}, ${size} ft, from (${p.bounds.min.map(num).join(', ')})`;
       });
-      return { text: [`${f.library}: ${plural(pieces.length, 'kit piece')} (nothing changed).`, ...rows].join(NL) };
+      return { text: [`${await s.readPath(f.library)}: ${plural(pieces.length, 'kit piece')} (nothing changed).`, ...rows].join(NL) };
     }
-    return s.edit(`place kit from ${f.library}`, [placeKit(library, f.placements as unknown as KitPlacement[], gameTexturesOf(bytes))]);
+    const r = await s.edit(`place kit from ${f.library}`, [placeKit(library, f.placements as unknown as KitPlacement[], gameTexturesOf(bytes))]);
+    return { ...r, text: `Read ${await s.readPath(f.library)}.${NL}${r.text}` };
   },
 };
 
@@ -462,7 +464,7 @@ const bakeTexturesTool: ToolDef = {
     const what =
       kinds[0] === 'colour' ? `the color [${(material as readonly number[]).join(', ')}]`
       : kinds[0] === 'pattern' ? `procedural ${String(m.pattern)}`
-      : `${kinds[0] === 'image' ? String(m.image) : `a generated ${String((m.generate as { kind?: unknown }).kind)}`} tiled every ${num((material as { tileFt: number }).tileFt)} ft`;
+      : `${kinds[0] === 'image' ? await s.readPath(String(m.image)) : `a generated ${String((m.generate as { kind?: unknown }).kind)}`} tiled every ${num((material as { tileFt: number }).tileFt)} ft`;
     const marks: AtlasMark[] = pendingMarks.map(({ rest, where, draw }) => atlasMark({ ...rest, image: draw().png } as never, `${tool}: ${where}`));
     const faces = wholeSelections(s.requireDoc(tool).design, f.faces as unknown as UvSelection[]);
     // Default floors and ceilings of rooms make way for the sheet.

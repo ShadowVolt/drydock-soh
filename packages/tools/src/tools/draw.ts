@@ -196,7 +196,7 @@ const drawPictureTool: ToolDef = {
     if (repeating && across !== undefined) {
       said.push(`One repeat is ${feet(across)} ft across.${f.projection === undefined ? " Faces whose UVs were kept show it at the size those give; projection 'repeat' lays them at this one." : ''}`);
     }
-    said.push(`Its file is ${file}.`);
+    said.push(`Its file is ${s.fullPath(file)}.`);
     return done(r);
   },
 };

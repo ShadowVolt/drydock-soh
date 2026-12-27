@@ -645,7 +645,7 @@ export interface DrydockBridge {
    * Keeps a PNG in the design's references folder (the project folder's for a design never saved) under `name`, or a
    * numbered name when another file has it; answers the path from the design's folder ('references/side.png').
    */
-  storeReference(name: string, png: Uint8Array): Promise<{ ok: true; file: string } | { ok: false; reason: string }>;
+  storeReference(name: string, png: Uint8Array): Promise<{ ok: true; file: string; at?: string } | { ok: false; reason: string }>;
   /** Reads a picture the companion names ('references/side.png'), under Claude's own rule for that folder. */
   readReference(file: string): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; reason: string }>;
   /**

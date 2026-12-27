@@ -1050,7 +1050,7 @@ const tryShipInRoom = roomTool(
     if (v.file !== undefined) {
       const design = loadDesign(await s.files.read(v.file));
       craft = { design, gear: v.gear === 'up' ? 'retracted' : 'extended' };
-      called = `${design.name || v.file}, gear ${v.gear ?? 'down'},`;
+      called = `${design.name || (await s.readPath(v.file))}, gear ${v.gear ?? 'down'},`;
     } else if (v.size) {
       craft = { box: at3(v.size) };
       called = `A box of ${(v.size as number[]).map(num).join(' by ')} ft`;

@@ -180,11 +180,11 @@ describe('rootedFiles: the text check comes before the disk', () => {
     }
   });
 
-  it('says plainly that a file inside the root is not there, naming it from the root', async () => {
+  it('says plainly that a file inside the root is not there, by its full path', async () => {
     const f = fresh();
     const e = await rejection(f.read(join('designs', 'nope.SoH')));
     expect(e).toBeInstanceOf(FileRefused);
-    expect(e.message).toBe(`there is no file ${join('designs', 'nope.SoH')} in the project folder ${root}`);
+    expect(e.message).toBe(`there is no file ${join(root, 'designs', 'nope.SoH')}`);
   });
 
   it('still reads and writes inside the root through the wrapped calls', async () => {

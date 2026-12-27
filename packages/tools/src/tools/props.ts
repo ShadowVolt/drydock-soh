@@ -109,12 +109,15 @@ async function libraryFile(s: Session, tool: string, given: string | undefined):
       if (!(e instanceof FileRefused && e.missing)) throw e;
     }
   }
-  throw new ToolRefused(`${tool}: there is no ${LIBRARY_FILE} in ${candidates.map((c) => dirname(c)).join(' or ')}. ${MADE_BY} Or name another library`);
+  throw new ToolRefused(`${tool}: there is no ${candidates.join(' or ')}. ${MADE_BY} Or name another library`);
 }
 
 async function readLibrary(s: Session, tool: string, given: string | undefined): Promise<ReadLibrary> {
   return given === FURNITURE ? readFurniture() : readLibraryAt(s, tool, await libraryFile(s, tool, given));
 }
+
+/** What an answer calls a library: its file's full path, or Drydock's own set by its name. */
+const nameOf = (l: ReadLibrary): string => l.file || l.input.path;
 
 /** A library ref by its key ('lib-1') or its path, as the design holds them. */
 function refByName(s: Session, tool: string, name: string): { key: string; ref: LibraryRef } {
@@ -133,7 +136,7 @@ function refByName(s: Session, tool: string, name: string): { key: string; ref: 
     }
   });
   if (hit === undefined) {
-    throw new ToolRefused(`${tool}: this design places no props from ${JSON.stringify(name)}${keys.length ? `; its libraries are ${keys.map((k) => `${k} (${libraries[k]!.path})`).join(', ')}` : ' (it places no linked props)'}`);
+    throw new ToolRefused(`${tool}: this design places no props from ${JSON.stringify(name)}${keys.length ? `; its libraries are ${keys.map((k) => `${k} (${s.fullPath(libraries[k]!.path)})`).join(', ')}` : ' (it places no linked props)'}`);
   }
   return { key: hit, ref: libraries[hit]! };
 }
@@ -184,10 +187,10 @@ const listPropsTool: ToolDef = {
     }
     if (found !== null) {
       const l = libraryOf(found.input.companion);
-      if (l === null) lines.push(`${found.input.path} isn't a prop library: its companion holds no props.`);
+      if (l === null) lines.push(`${nameOf(found)} isn't a prop library: its companion holds no props.`);
       else {
         const props = propsIn(found.input);
-        lines.push(`${found.input.path}: ${plural(props.length, 'prop')}.`);
+        lines.push(`${nameOf(found)}: ${plural(props.length, 'prop')}.`);
         for (const p of props) lines.push(propLine(p));
       }
     }
@@ -207,7 +210,7 @@ const listPropsTool: ToolDef = {
       const overrides = propOverrides(doc.design as Design, doc.companion as Companion);
       lines.push(`This design's placed props (${keys.length}):`);
       // A library that couldn't be read is said once, not on every prop that comes from it.
-      for (const [refKey, why] of reasons) lines.push(`The library ${placed.libraries[refKey]!.path} (${refKey}) couldn't be read: ${why}.`);
+      for (const [refKey, why] of reasons) lines.push(`The library ${s.fullPath(placed.libraries[refKey]!.path)} (${refKey}) couldn't be read: ${why}.`);
       for (const k of keys) {
         const p = placed.placed[k]!;
         const ref = placed.libraries[p.library]!;
@@ -218,7 +221,7 @@ const listPropsTool: ToolDef = {
           return o ? [`part ${part.id} ${overrideWords(o)}`] : [];
         });
         lines.push(
-          `- ${k}: "${name}" (${p.prop}) from ${ref.path}, ${p.parts.length ? partsText(p.parts.map((x) => x.id)) : 'no parts'}, ${STATUS_WORDS[status]}, ` +
+          `- ${k}: "${name}" (${p.prop}) from ${s.fullPath(ref.path)}, ${p.parts.length ? partsText(p.parts.map((x) => x.id)) : 'no parts'}, ${STATUS_WORDS[status]}, ` +
           `${over.length ? `overrides: ${over.join(', ')}` : 'no overrides'}.`,
         );
       }
@@ -302,7 +305,7 @@ const placePropTool: ToolDef = {
     const label = linked || furniture ? 'place prop' : 'append prop';
     const r = await s.edit(label, [placeProps(lib.input, [{ prop: key, matrix, roomGroup, ...(isDoor ? { backGroup } : {}) }], linked)]);
     const name = hit?.name ?? key;
-    const said = `${linked || furniture ? 'Placed' : 'Appended'} prop "${name}" (${key}) from ${lib.input.path}${linked ? ', linked' : ''}${r.changed?.length ? `: ${partsText(r.changed)}` : ''}.`;
+    const said = `${linked || furniture ? 'Placed' : 'Appended'} prop "${name}" (${key}) from ${nameOf(lib)}${linked ? ', linked' : ''}${r.changed?.length ? `: ${partsText(r.changed)}` : ''}.`;
     const [, ...rest] = r.text.split(NL);
     return { ...r, text: [said, ...rest].join(NL) };
   },
@@ -348,7 +351,7 @@ async function reload(s: Session, tool: string, only?: readonly string[]): Promi
     const ref = libraries[k]!;
     const r = await readRef(s, tool, ref);
     if ('lib' in r) libs[k] = r.lib.input;
-    else skipped.push(`Couldn't read ${ref.path} (${r.why}), so its props stay as last read.`);
+    else skipped.push(`Couldn't read ${s.fullPath(ref.path)} (${r.why}), so its props stay as last read.`);
   }
   const before = { design: doc.design, companion: doc.companion };
   const r = Object.keys(libs).length ? await s.edit('update props', [updateProps(libs)]) : null;
@@ -391,7 +394,7 @@ const relocateLibraryTool: ToolDef = {
     const lib = await readLibraryAt(s, 'relocate_library', resolve(folderOf(s, 'relocate_library'), f.to));
     // The id of the file at the new path, not the ref's own: core refuses another library's.
     const id = libraryOf(lib.input.companion)?.id;
-    if (id === undefined) throw new ToolRefused(`relocate_library: ${lib.input.path} isn't a prop library: its companion holds no props`);
+    if (id === undefined) throw new ToolRefused(`relocate_library: ${nameOf(lib)} isn't a prop library: its companion holds no props`);
     s.requireDoc('relocate_library');
     const moved = await s.companionEdit(relocateLibrary(key, lib.input.path, id));
     const doc = s.requireDoc('relocate_library');
@@ -399,7 +402,7 @@ const relocateLibraryTool: ToolDef = {
     const read = await reload(s, 'relocate_library', [key]);
     const updated = doc.design !== afterMove.design || doc.companion !== afterMove.companion;
     const steps = updated ? ' That took 2 undo steps: Relocate Library, then Update Props.' : ' That took 1 undo step: Relocate Library.';
-    return { ...read, text: [moved.text.split(NL)[0]!.replace(/\.$/, '') + ` (${key} now ${lib.input.path}).${steps}`, read.text].join(NL), warnings: [...(moved.warnings ?? []), ...(read.warnings ?? [])] };
+    return { ...read, text: [moved.text.split(NL)[0]!.replace(/\.$/, '') + ` (${key} now ${nameOf(lib)}).${steps}`, read.text].join(NL), warnings: [...(moved.warnings ?? []), ...(read.warnings ?? [])] };
   },
 };
 
@@ -492,14 +495,14 @@ const placeRoomTool = roomTool(
     const lib = await readLibrary(s, tool, v.library);
     const all = savedRooms(lib.input.design, lib.input.companion);
     const hit = all.find((r) => r.prop === v.prop) ?? all.find((r) => r.name === v.prop);
-    if (!hit) throw new ToolRefused(`place_saved_room: ${lib.input.path} has no saved room "${v.prop}"${all.length ? `; it has ${all.map((r) => r.name).join(', ')}` : ''}. Nothing was changed.`);
+    if (!hit) throw new ToolRefused(`place_saved_room: ${nameOf(lib)} has no saved room "${v.prop}"${all.length ? `; it has ${all.map((r) => r.name).join(', ')}` : ''}. Nothing was changed.`);
     const [x, y, z] = (v.at as number[] | undefined) ?? s.requireDoc(tool).cursor;
     const turn = ((v.turn_deg ?? 0) * Math.PI) / 180;
     const [c, sin] = [Math.cos(turn), Math.sin(turn)];
     const side = v.mirror === true ? -1 : 1;
     const at = [side * c, -sin, 0, x!, side * sin, c, 0, y!, 0, 0, 1, z!, 0, 0, 0, 1] as unknown as Mat4;
     const how = { ...(v.name === undefined ? {} : { name: v.name }), ...(v.linked === undefined ? {} : { linked: v.linked }) };
-    return roomStep(s, tool, 'Place room', [placeRoom(lib.input, hit.prop, at, how)], () => `Placed saved room "${hit.name}" from ${lib.input.path}.`);
+    return roomStep(s, tool, 'Place room', [placeRoom(lib.input, hit.prop, at, how)], () => `Placed saved room "${hit.name}" from ${nameOf(lib)}.`);
   },
 );
 

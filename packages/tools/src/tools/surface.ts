@@ -125,7 +125,7 @@ const addTextureTool: ToolDef = {
     commandOf(addTexture({ library: 0, name }, kindOpts));
     const file = await placeTexture(s, tool, folder, fileName, png);
     const r = await s.edit('add texture', [addTexture({ png, file, name }, kindOpts)]);
-    return { ...r, text: `Copied ${f.image ?? 'the drawn texture'} to ${file}.${NL}${r.text}` };
+    return { ...r, text: `Copied ${f.image === undefined ? 'the drawn texture' : await s.readPath(f.image)} to ${s.fullPath(file)}.${NL}${r.text}` };
   },
 };
 
@@ -153,7 +153,7 @@ const previewImageTool: ToolDef = {
     const p = previewImage(draw().png, { ...(depth === undefined ? {} : { depth }), ...(f.dither === undefined ? {} : { dither: f.dither }), ...(f.max_px === undefined ? {} : { maxPx: f.max_px }) });
     const stored = depth === undefined || depth === 'auto' ? p.defaultDepth : depth;
     const lines = [
-      `${f.image ?? 'The drawn texture'}: ${thousands(p.size.to[0])} x ${thousands(p.size.to[1])} px at ${stored === 32 ? 'full color' : `${stored}-bit`} (nothing changed).`,
+      `${f.image === undefined ? 'The drawn texture' : await s.readPath(f.image)}: ${thousands(p.size.to[0])} x ${thousands(p.size.to[1])} px at ${stored === 32 ? 'full color' : `${stored}-bit`} (nothing changed).`,
       `Colors: ${thousands(p.colours.before)} before, ${thousands(p.colours.after)} after; error mean ${p.error.mean.toFixed(3)}, worst ${p.error.worst} of 255; ${p.visible ? 'the change shows' : "the change doesn't show"}${p.smoothGradients ? '; it has smooth gradients' : ''}.`,
       `Cost: ${thousands(p.decodedBytes)} bytes of the 120,000,000-byte memory limit, a ${thousands(p.pngBytes)}-byte PNG, about ${thousands(p.compressedBytes)} bytes compressed.`,
       `Kind: ${p.kind === 'surface' ? 'a Surface (it tiles)' : 'a Picture (laid once)'}; ${p.twoTone ? 'two-tone, so 1-bit keeps it' : 'not two-tone'}.`,
@@ -217,7 +217,7 @@ const applyTextureTool: ToolDef = {
     commandOf(applyTexture(faces, { png, name, ...stored }, opts));
     const file = await placeTexture(s, tool, folder, fileName, png);
     const r = await s.edit('apply texture', [applyTexture(faces, { png, file, name, ...stored }, opts)]);
-    return { ...r, text: `Copied ${f.image ?? 'the drawn texture'} to ${file}.${NL}${r.text}` };
+    return { ...r, text: `Copied ${f.image === undefined ? 'the drawn texture' : await s.readPath(f.image)} to ${s.fullPath(file)}.${NL}${r.text}` };
   },
 };
 
@@ -286,7 +286,7 @@ const replaceTextureImageTool: ToolDef = {
     const opts = { ...(depth === undefined ? {} : { depth }), ...(f.dither === undefined ? {} : { dither: f.dither }) };
     const file = await placeTexture(s, tool, folder, f.image ?? `${String(f.generate?.kind ?? 'texture')}.png`, png);
     const r = await s.edit('replace texture image', [replaceTextureImage(target, png, { ...opts, file })]);
-    return { ...r, text: `Copied ${f.image ?? 'the drawn texture'} to ${file}.${NL}${r.text}` };
+    return { ...r, text: `Copied ${f.image === undefined ? 'the drawn texture' : await s.readPath(f.image)} to ${s.fullPath(file)}.${NL}${r.text}` };
   },
 };
 
