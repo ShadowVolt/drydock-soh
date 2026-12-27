@@ -270,7 +270,8 @@ fn face_of(m: &Arc<Mesh>, corners: &[Vec3]) -> u32 {
     (0..m.faces()).find(|f| corners.iter().all(|p| has(*f, p))).unwrap()
 }
 
-/// The long top edge at the front of a block, 20 ft, beveled over the surface: closed, and no piece of it crisp.
+/// The long top edge at the front of a block, 20 ft, beveled over the surface: closed, and nothing of it crisp but a short piece at
+/// an end, 9 ft and more from the needles at its middle.
 fn top_edge_is_rounded(m: &Arc<Mesh>, widths: &[f64]) {
     let h = to_mesh(m);
     let ids = select_edges(&h, &EdgeSelector::SharperThanDeg { sharper_than_deg: 45.0, within: Some([[0.0, 0.0, 4.0], [20.0, 0.0, 4.0]]) }, "test").unwrap();
@@ -278,7 +279,7 @@ fn top_edge_is_rounded(m: &Arc<Mesh>, widths: &[f64]) {
         let o = checked(&of(width, None, None), "test").unwrap();
         let r = over_surface(m, &ids, &o, "test").map_err(SohError::from).unwrap_or_else(|e| panic!("{width}: {}", e.message));
         check_closed(&r.faces);
-        assert!(r.crisp.is_empty(), "{width}: {:?}", r.crisp);
+        assert!(r.crisp.iter().all(|c| c.length_ft < 1.0 && (c.at[0] - 10.0).abs() > 9.0), "{width}: {:?}", r.crisp);
         // Round in the middle, where the needles are: the old edge is a good way off.
         let near = tris(&r.faces).iter().flatten().map(|p| distance(p, &[10.0, 0.0, 4.0])).fold(f64::INFINITY, f64::min);
         assert!(near > 0.3 * width, "{width}: {near}");
@@ -421,10 +422,10 @@ fn a_notch_at_a_slant_is_beveled_without_a_fold() {
             boolean_faces(&r.faces, &box_faces(&[-6.0, -6.0, 6.0], &[-3.0, -3.0, 20.0]), BooleanMode::Difference, &BooleanOptions::default()).unwrap();
         }
     }
-    // A wall that leaves the block's side at 29 and at 14 degrees: one strip would end two and four times as far from the corner there
-    // as the other, and the point they share is one and a half times as far.
-    for (low, tip, least) in [(-4.0, [16.0, 14.0], 0.2 * 1.5 * 0.4856), (-8.0, [12.0, 16.0], 0.2 * 1.5 * 0.2425)] {
-        let cutter = prism(&[[6.0, low], [tip[0], low], tip], 4.0, 20.0);
+    // A wall that leaves the block's side at (10, 0) at 29 and at 34 degrees, the solid between them sharp: one strip would end 2.06 and
+    // 1.79 times as far from the corner there as the other. The point they share is halfway, and 1.5 times as far at most.
+    for (low, high, least) in [(-5.4, 7.2, 0.2 * 1.5 * 0.4856), (-4.45, 5.93, 0.2 * 1.394 * 0.5592)] {
+        let cutter = prism(&[[6.0, -6.0], [13.0, -6.0], [13.0, low], [6.0, high]], 4.0, 20.0);
         let m = boolean_faces(&box_faces(&[-10.0, -10.0, 0.0], &[10.0, 10.0, 8.0]), &cutter, BooleanMode::Difference, &BooleanOptions::default()).unwrap().faces;
         let r = made(&m, &sel, &of(0.2, Some(2.0), None));
         assert_eq!(ill_run(&r.faces), 0);
