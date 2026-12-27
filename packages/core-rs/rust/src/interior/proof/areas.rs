@@ -229,6 +229,9 @@ fn a_gap_round_a_room_is_named_and_an_overlap_by_a_hair_is_none() {
     assert_eq!(said(&staged(0.1, "plain"), "rooms-apart"), Vec::<String>::new());
     let met = staged(-0.05, "none");
     assert_eq!([said(&met, "rooms-apart"), said(&met, "rooms-overlap")], [const { Vec::<String>::new() }; 2]);
+    // A platform with a held edge has such a gap on purpose.
+    let platform = with_record(&apart, "Stage", |r| RoomRecord { extra: with_platform(r.extra.clone(), Some(&Platform { reach: Reach::JumpOut, whole: false })), ..r.clone() });
+    assert_eq!(said(&platform, "rooms-apart"), Vec::<String>::new());
     // Half a foot of both is still too much.
     assert_eq!(said(&staged(-0.5, "none"), "rooms-overlap").len(), 1);
 }

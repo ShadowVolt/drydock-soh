@@ -260,8 +260,8 @@ fn rooms_apart(d: &Arc<Design>, c: &Arc<Companion>, e: &RoomsEntry) -> Result<Ve
     for r in e.rooms.values().filter(|r| !r.inside.is_empty() && !r.parts.iter().any(|p| p.job == OwnedJob::Walked && p.users)) {
         let round = walked_now(d, r);
         for k in &r.inside {
-            // Its own walls stand in the gap, and hold people there on purpose.
-            let Some(inner) = e.rooms.get(k).filter(|i| !i.surfaces.walls) else { continue };
+            // Its own walls stand in the gap, and hold people there on purpose; so does a platform's edge that somebody had held.
+            let Some(inner) = e.rooms.get(k).filter(|i| !i.surfaces.walls && platform_of(i).is_none()) else { continue };
             let mine = walked_now(d, inner);
             let within = |ids: &[PartId], p: &Vec3| -> Result<bool, SohError> {
                 for v in ids.iter().filter_map(|id| d.parts.held(*id)) {
@@ -305,7 +305,7 @@ fn rooms_apart(d: &Arc<Design>, c: &Arc<Companion>, e: &RoomsEntry) -> Result<Ve
     Ok(out)
 }
 
-/// How far in from a platform's edge its room has to be: a room's walked space ends up to that far behind its walls.
+/// How far in from a platform's edge its room has to be, at least: a room's walked space ends up to that far behind its walls.
 const PLATFORM_IN_FT: f64 = 2.5;
 
 /// Platforms that stand in no room any more, or stick out of theirs, as after the room took another shape. A Whole Floor follows its room.
@@ -322,6 +322,11 @@ fn platforms_outside(d: &Arc<Design>, c: &Arc<Companion>, e: &RoomsEntry) -> Res
         if platform.whole {
             continue;
         }
+        // In a room from a hull part people stop as far from the hull as its record says, and a platform may go on to the hull.
+        let in_ft = match walked_space(host) {
+            Some(Space::Filled { inset_ft, .. }) => PLATFORM_IN_FT.max(inset_ft + 1.0),
+            _ => PLATFORM_IN_FT,
+        };
         // The room's whole space, before anything was cut out of it.
         let shells: Vec<Arc<Mesh>> = match walked_space(host) {
             Some(Space::Filled { .. }) => match filled(&Work::reading(&State::new(d.clone(), c.clone()))?, host)? {
@@ -344,7 +349,7 @@ fn platforms_outside(d: &Arc<Design>, c: &Arc<Companion>, e: &RoomsEntry) -> Res
                 let b = &l[(i + 1) % l.len()];
                 for q in [*a, [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]] {
                     let long = hypot2(middle[0] - q[0], middle[1] - q[1]).max(1e-9);
-                    let t = (PLATFORM_IN_FT / long).min(1.0);
+                    let t = (in_ft / long).min(1.0);
                     let q = [q[0] + (middle[0] - q[0]) * t, q[1] + (middle[1] - q[1]) * t];
                     let at = [q[0], q[1], floor_at(&p.floor, &q) + 1.0];
                     all += 1;
