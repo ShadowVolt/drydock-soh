@@ -277,7 +277,7 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
     },
   },
   setRoomLink: {
-    summary: 'Moves or changes a door, opening or window. The old hole closes and the new one is cut.',
+    summary: 'Moves or changes a door, opening or window.',
     params: { patch: object({ 'at?': place("the outline's plane in the ship"), 'outline?': OUTLINE, 'door?': DOOR_OR_NONE, 'crew?': flag('crew use it'), 'outer?': OUTER }, 'what to change') },
   },
   removeRoomLink: { summary: 'Deletes any link between rooms, with the parts Drydock keeps for it, and closes the hole in the wall.', params: {} },
@@ -360,7 +360,7 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
     params: { on: flag('lay them again after a change') },
   },
   placeOn: {
-    summary: 'Puts things on a floor, a wall, a ceiling or another thing, with their base on it. On a floor their heading stays, on a wall their up. What belongs to them comes along.',
+    summary: 'Puts things on a floor, wall, ceiling or another thing, base on it, heading (floor) or up (wall) kept, with what belongs to them.',
     params: { on: ON, opts: object({ 'keepTurn?': flag('move them and turn nothing') }, 'options') },
   },
   arrayContents: {
@@ -415,7 +415,7 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
     },
   },
   setPropFoot: {
-    summary: 'Sent to a prop library: sets where a prop stands on what is under it.',
+    summary: 'Where a library prop stands on what is under it.',
     params: { foot: orNull(place("in the prop's own frame, +z up out of its base"), 'its foot, or null for the box round it') },
   },
   bakeRoomLight: {

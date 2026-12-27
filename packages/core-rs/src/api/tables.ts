@@ -114,7 +114,7 @@ const FACE_FORMS: readonly ParamSchema[] = [
  */
 export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
   addPart: {
-    summary: 'Adds a whole part under its own id, which must be free. Its fields hold bytes; with only JSON, use addPartOfType or duplicatePart.',
+    summary: 'Adds a whole part under a free id. Its fields are bytes; with only JSON, use addPartOfType or duplicatePart.',
     params: {
       part: {
         type: 'object',
@@ -192,35 +192,35 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   deletePart: { summary: 'Deletes a part; refused while another part, a bay or an FTL list still names it.', params: {} },
-  duplicatePart: { summary: 'Copies a part under the lowest free id, moved by the matrix when one is given.', params: {} },
-  duplicateLinked: { summary: "Copies a Hull or Mesh part as duplicatePart does and links the copy: an edit to either one's shape or paint changes both.", params: {} },
-  transformParts: { summary: 'Moves, turns or scales the listed parts by a matrix.', params: {} },
-  transformDesign: { summary: 'Moves, turns or scales the whole design by a matrix, doors, gear, lifts and reference pictures included.', params: {} },
+  duplicatePart: { summary: 'Copies a part, moved by the matrix.', params: {} },
+  duplicateLinked: { summary: 'duplicatePart, linked: an edit to either Hull or Mesh part changes both.', params: {} },
+  transformParts: { summary: 'Moves, turns or scales parts.', params: {} },
+  transformDesign: { summary: 'Moves, turns or scales the whole design, doors and references included.', params: {} },
   moveTurretPiece: {
-    summary: "Moves one piece of a turret by a matrix and nothing else of it; moving its gunner screen or gunner's place brings the turret's set.",
+    summary: "Moves one piece of a turret by a matrix; the gunner screen or place brings the turret's set.",
     params: {
       piece: {
         enum: ['base', 'gun', 'screen', 'gunner'],
-        description: "'base' (the turning base), 'gun' (the gun, its muzzle and sight), 'screen' (the gunner screen) or 'gunner' (the gunner's place and facing)",
+        description: "'base', 'gun' (with muzzle and sight), 'screen' (gunner's) or 'gunner' (place and facing)",
       },
     },
   },
   setPartSettings: {
-    summary: "Changes a part's settings by name; a choice takes its number.",
+    summary: "Changes a part's settings by name.",
     params: {
       values: {
         type: 'object',
         additionalProperties: {
           anyOf: [{ type: 'number' }, { type: 'boolean' }, { type: 'string' }, { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 }],
-          description: 'a number, true or false, text, or [x, y, z] (a point, or a color 0 to 1 each)',
+          description: 'number, boolean, text or [x, y, z] (point, or color 0 to 1)',
         },
         description: "settings by name, as settingSpecs or partReference lists them for the part's type (or the game's field name, with or without m_); a choice takes its number. A name the part does not have is refused.",
       },
     },
   },
-  setPartState: { summary: 'Puts a door, landing gear or lift in a state (a door: 0 Closed, 10 Open; gear: 0 Extended, 10 Retracted).', params: {} },
+  setPartState: { summary: 'Puts a door, gear or lift in a state (door: 0 Closed, 10 Open; gear: 0 Extended, 10 Retracted).', params: {} },
   setPartFlags: {
-    summary: "Hides, shows, locks or unlocks parts with the game's own designer flags. A hidden part isn't drawn or snapped to; a locked one is, but Drydock won't pick it, and the game's designer won't change it. Checks, hull volume and Finalize still count every part. One undo step.",
+    summary: "Hides, shows, locks or unlocks parts with the game's own designer flags. Hidden: not drawn or snapped to. Locked: Drydock won't pick it, the game's designer won't change it. Checks, volume and Finalize still count them.",
     params: {
       flags: {
         type: 'object',
@@ -234,7 +234,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setPathEnds: {
-    summary: 'Moves the two ends of a walk path, ladder path or fence.',
+    summary: "Moves a path's or fence's two ends.",
     params: {
       ends: {
         type: 'array',
@@ -246,7 +246,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setOperatorPlace: {
-    summary: "Moves a station's operator or a turret's gunner, or turns them to face a direction or the screen again.",
+    summary: "Moves or turns a station's operator or turret's gunner.",
     params: {
       place: {
         type: 'object',
@@ -272,7 +272,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setFaceAttributes: {
-    summary: "Sets paint, texture slot, theme color, shine, glow or opacity on a part's faces. A face number takes its whole joined face; of two loose triangles that look like one quad, only the one named.",
+    summary: 'Sets paint, texture slot, theme color, shine, glow or opacity on faces. A face number takes its whole joined face.',
     params: {
       patch: {
         type: 'object',
@@ -312,15 +312,15 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
         properties: {
           state: {
             anyOf: [{ type: 'integer', minimum: 0, maximum: 255 }, { const: 'all' }],
-            description: "one state's faces, or 'all' (the default): the same face numbers in every state",
+            description: "a state, or 'all' (default)",
           },
         },
-        description: 'which state of a door, landing gear, lift or turret',
+        description: 'which state',
       },
     },
   },
   replaceGeometry: {
-    summary: 'Gives a part new faces, or one state of a door, landing gear, lift or turret.',
+    summary: 'New faces for a part or one of its states.',
     params: {
       faces: {
         anyOf: [
@@ -411,12 +411,12 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   smoothParts: {
-    summary: 'Smooths the normals of the listed parts, keeping edges sharper than the crease angle sharp.',
+    summary: "Smooths parts' normals; edges sharper than the crease angle stay sharp.",
     params: {
       opts: {
         type: 'object',
         properties: {
-          creaseDeg: { type: 'number', minimum: 0, maximum: 180, description: 'edges whose faces differ by more than this stay sharp; 0 to 180, 40 by default' },
+          creaseDeg: { type: 'number', minimum: 0, maximum: 180, description: 'degrees, 40 by default' },
           state: {
             type: 'integer',
             minimum: 0,
@@ -429,7 +429,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   flattenParts: {
-    summary: 'Flattens the normals of the listed parts, so every face shows its facets.',
+    summary: "Makes parts' faces show their facets.",
     params: {
       opts: {
         type: 'object',
@@ -446,13 +446,13 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   projectPartUV: {
-    summary: "Projects the texture onto the listed parts as the game designer's planar, cylindrical or spherical tools do.",
+    summary: 'Projects texture onto parts, planar, cylindrical or spherical.',
     params: {
       opts: {
         type: 'object',
         properties: {
-          size: { type: 'number', description: 'feet per texture tile; needed for planar and cylindrical' },
-          reps: { type: 'integer', minimum: 0, maximum: 65535, description: 'tiles round a full turn, 0 to 65535; 10 by default' },
+          size: { type: 'number', description: 'feet per tile; for planar, cylindrical' },
+          reps: { type: 'integer', minimum: 0, maximum: 65535, description: 'per turn; 10 by default' },
           state: {
             type: 'integer',
             minimum: 0,
@@ -510,7 +510,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setDesignProperties: {
-    summary: "Changes what the game's Design Properties dialog shows: name, description, structure, streamlining, orientations and properties.",
+    summary: "Changes the game's Design Properties: name, description, structure, streamlining and more.",
     params: {
       patch: {
         type: 'object',
@@ -529,7 +529,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setPaletteSlot: {
-    summary: 'Sets a palette slot (0 to 14) to a texture library id or a custom PNG.',
+    summary: 'Sets a palette slot (0 to 14) to a library id or PNG.',
     params: {
       slot: {
         type: 'object',
@@ -537,7 +537,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           texLibId: { type: 'integer', minimum: 0, maximum: 65535, description: 'a texture library id' },
           image: {
             anyOf: [{ description: "a PNG (bytes, a Uint8Array; JSON can't carry them)" }, { type: 'null' }],
-            description: 'a PNG (bytes, a Uint8Array) or null for a library texture',
+            description: 'PNG bytes, or null',
           },
           imageName: { anyOf: [{ type: 'string' }, { type: 'null' }], description: "the image's name, or null" },
         },
@@ -591,9 +591,9 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
       },
     },
   },
-  renameTexture: { summary: "Renames texture `id` of the design's texture list (its id in the list, like tex-3) to `name`, text that isn't empty.", params: {} },
+  renameTexture: { summary: "Renames a texture of the design's list.", params: {} },
   setTextureKind: {
-    summary: 'Makes texture `id` of the list (its id, like tex-3) a Surface that repeats across faces (repeats true) or a Picture laid once (false).',
+    summary: 'Makes a texture a Surface that repeats (repeats true) or a Picture laid once.',
     params: { repeats: { type: 'boolean', description: 'true for a Surface, false for a Picture' } },
   },
   applyTexture: {
@@ -684,7 +684,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
               memoryShare: { type: 'number', description: 'of the 120,000,000-byte memory limit' },
               compressedShare: { type: 'number', description: 'of the compressed-size limit' },
             },
-            description: 'the most of each game limit it may take, 0 to 1',
+            description: 'share of each game limit, 0 to 1',
           },
           sources: { type: 'object', description: 'the source PNGs by texture id; the host fills these from the textures folder' },
         },
@@ -698,9 +698,9 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
       offers: { type: 'array', items: { type: 'string', description: "an offer's name, like 'unpin:3', 'sheet:tex-5' or 'shrink:tex-4:256x128'" }, description: 'the offers to take, by name' },
     },
   },
-  moveSlot: { summary: "Moves slot `from`'s texture and faces to slot `to`, and `to`'s to `from`; every state's faces and the pins follow.", params: {} },
+  moveSlot: { summary: "Swaps two slots' textures and faces.", params: {} },
   mergeSlots: {
-    summary: "Moves slot `from`'s faces to slot `into` and frees `from`: the same picture as it is, two pictures on one sheet.",
+    summary: "Moves slot from's faces to into and frees from.",
     params: {
       opts: {
         type: 'object',
@@ -713,7 +713,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   freeSlot: {
-    summary: "Frees a slot no face uses: it holds the game's default library texture for its number again. With into, its faces merge there first.",
+    summary: "Frees an unused slot (the game's default texture returns). With into, its faces merge there first.",
     params: {
       opts: {
         type: 'object',
@@ -726,7 +726,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   pinSlot: {
-    summary: 'Pins slot `slot` (on true), so Pack and the automatic repack never move it, or unpins it (on false).',
+    summary: 'Pins a slot against repacking, or unpins it.',
     params: { on: { type: 'boolean', description: 'true to pin, false to unpin' } },
   },
   replaceTextureImage: {
@@ -762,7 +762,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   startStack: {
-    summary: "Starts layers on `texture` (an id, like tex-3), its picture the lowest. One of the game's own textures is copied into the design at its own size.",
+    summary: 'Starts layers on a texture, its picture the lowest; a game texture is copied into the design.',
     params: {
       opts: {
         type: 'object',
@@ -772,7 +772,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   addLayer: {
-    summary: 'Adds a layer to texture `texture` (its id, like tex-3), or with `like` a copy of a layer. Its sheet changes at the next commit (commitTexture).',
+    summary: 'Adds a layer to a texture, or a copy of layer like. The sheet changes at the next commit.',
     params: {
       layer: {
         type: 'object',
@@ -811,7 +811,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                     description: 'a color of its own',
                   },
                 ],
-                description: 'a color: { rgba } or a design color, { name }',
+                description: '{ rgba } or { name } (a design color)',
               },
               {
                 type: 'object',
@@ -1004,7 +1004,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setLayer: {
-    summary: 'Changes layer `layer` (its id, like layer-2) of texture `texture`: its name, whether it shows, its opacity, blend, mask, fill, text or display.',
+    summary: "Changes a layer's name, visibility, opacity, blend, mask, fill, text or display.",
     params: {
       patch: {
         type: 'object',
@@ -1232,10 +1232,10 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
       },
     },
   },
-  removeLayer: { summary: 'Removes layer `layer` (its id, like layer-2) of texture `texture`. The only layer of a texture stays.', params: {} },
-  moveLayer: { summary: 'Moves layer `layer` (its id, like layer-2) of texture `texture` to place `to`, counted from the bottom (0).', params: {} },
+  removeLayer: { summary: 'Removes a layer; a texture keeps at least one.', params: {} },
+  moveLayer: { summary: 'Moves a layer to place to, from the bottom (0).', params: {} },
   resizeStack: {
-    summary: 'Resamples every layer of texture `texture` (its id, like tex-3) once to a new size, 1 to 2048 pixels a side, in any shape.',
+    summary: 'Resizes every layer of a texture, 1 to 2048 pixels a side.',
     params: {
       size: {
         type: 'array',
@@ -1263,7 +1263,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   commitTexture: {
-    summary: "Draws the layers of texture `texture` (its id, like tex-3) to its sheet, as the game shows it, keeping the sheet's palette unless that shows.",
+    summary: "Commits a texture's layers to its sheet, keeping the palette unless that shows.",
     params: {
       opts: {
         type: 'object',
@@ -1279,11 +1279,11 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   commitTextures: {
-    summary: "Draws every texture whose layers changed since its last commit to its sheet, as one step. One whose layers can't be drawn keeps its sheet and is named.",
+    summary: "Commits every texture whose layers changed to its sheet; one that can't be drawn is named.",
     params: {},
   },
   unwrap: {
-    summary: "Lays the picked faces' UVs again: conformal (cut at seams, stretch evened out) or one of the game's methods; pins kept, the look kept.",
+    summary: "Lays picked faces' UVs again: conformal or a game method; pins and look kept.",
     params: {
       faces: {
         type: 'array',
@@ -1401,7 +1401,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   markSeams: {
-    summary: 'Marks seams (on true) or clears them (on false) for the next unwrap: the edges picked faces share, or edges by their ends. No UV moves.',
+    summary: 'Marks (on true) or clears seams for the next unwrap: edges picked faces share, or edges by ends.',
     params: {
       target: {
         anyOf: [
@@ -1452,13 +1452,13 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
             description: 'edges by their ends',
           },
         ],
-        description: 'the faces whose shared edges to mark, or { part, state?, edges }',
+        description: 'faces, or { part, state?, edges }',
       },
       on: { type: 'boolean', description: 'true to mark, false to clear' },
     },
   },
   seamsFromAngle: {
-    summary: 'Marks every edge two picked faces share that is sharper than deg (30 by default) as a seam for the next unwrap. No UV moves.',
+    summary: 'Seams every edge picked faces share that is sharper than deg (30).',
     params: {
       faces: {
         type: 'array',
@@ -1484,7 +1484,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   clearPendingSeams: {
-    summary: "Takes away the seams marked or cleared by hand on the picked faces, so their islands are the UVs' own again. No UV moves.",
+    summary: 'Clears hand-marked seams on picked faces.',
     params: {
       faces: {
         type: 'array',
@@ -1510,7 +1510,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   pinUVs: {
-    summary: 'Pins corners (or whole islands by id) on a layer so no unwrap or pack moves them, or unpins them (on false). No UV moves.',
+    summary: 'Pins (on false unpins) corners or islands so unwrap and pack leave them.',
     params: {
       target: {
         anyOf: [
@@ -1584,7 +1584,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   packIslands: {
-    summary: "Lays a texture's islands again on its picture or sheet rect, pinned ones kept; density even, kept or set; the look kept.",
+    summary: "Lays a texture's islands out again, pinned ones and look kept.",
     params: {
       target: {
         anyOf: [
@@ -1616,7 +1616,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
             description: 'textures',
           },
         ],
-        description: 'the faces whose islands to pack, or { textures }',
+        description: 'faces, or { textures }',
       },
       opts: {
         type: 'object',
@@ -1652,7 +1652,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   stitchUVs: {
-    summary: 'Joins islands across edges of two faces: the partner island moved rigidly so its corners meet the other side; the look kept.',
+    summary: 'Joins islands across edges of two faces, moving the partner to meet; look kept.',
     params: {
       target: {
         anyOf: [
@@ -1730,7 +1730,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   weldUVs: {
-    summary: 'Puts the picked corners at each 3D spot on their mean UV; only the corners picked; the look kept.',
+    summary: 'Puts picked corners at each 3D spot on their mean UV.',
     params: {
       target: {
         anyOf: [
@@ -1806,7 +1806,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   flipUVs: {
-    summary: "Mirrors the picked corners' u or v about the middle of their UV bounds, over a fixed image.",
+    summary: "Mirrors picked corners' u or v about their middle.",
     params: {
       target: {
         anyOf: [
@@ -1880,7 +1880,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   alignUVs: {
-    summary: "Sets the picked corners' u or v (auto: the way they spread least) to their mean, over a fixed image.",
+    summary: "Sets picked corners' u or v to their mean.",
     params: {
       target: {
         anyOf: [
@@ -1958,7 +1958,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   snapUVsToTexel: {
-    summary: "Puts each picked corner on the nearest texel corner of the image its face shows, at that image's own size.",
+    summary: "Snaps picked corners to the nearest texel corner of their face's image.",
     params: {
       target: {
         anyOf: [
@@ -2032,7 +2032,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   projectUV: {
-    summary: "Projects the faces' UVs by the game's plane, cylinder or sphere (or box) placed by a gizmo; pinned islands stay; pictures never tile.",
+    summary: "Projects faces' UVs by the game's plane, cylinder, sphere or box gizmo; pinned islands stay.",
     params: {
       faces: {
         type: 'array',
@@ -2098,7 +2098,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   stripUV: {
-    summary: 'Lays the faces along one strip of a repeating texture: U runs on across their shared edges, V spans the strip.',
+    summary: "Lays faces along a repeating texture's strip: U along shared edges, V across.",
     params: {
       faces: {
         type: 'array',
@@ -2148,7 +2148,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setDetail: {
-    summary: "Sets the faces' Detail (high, normal or low): a scale on their px per foot when unwrapped for painting or packed. No UV moves.",
+    summary: "Sets faces' Detail (high, normal or low): their share of px per foot.",
     params: {
       faces: {
         type: 'array',
@@ -2174,11 +2174,11 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setOverlay: {
-    summary: "Marks a part's overlay mode: 'follow' moves it with the hull under it, 'never' keeps it still, 'auto' clears the mark. No geometry changes.",
+    summary: "A part's overlay mode: 'follow' moves with the hull under it, 'never' stays, 'auto' unmarks.",
     params: {},
   },
   setOwnTexels: {
-    summary: 'Sets whether the faces keep texels of their own when unwrapped for painting, never shared with a mirror image. No UV moves.',
+    summary: 'Faces keep texels of their own when unwrapped for painting, not shared with a mirror.',
     params: {
       faces: {
         type: 'array',
@@ -2201,7 +2201,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
         },
         description: 'the faces: one entry per part, e.g. [{ part: 12 }]',
       },
-      own: { type: 'boolean', description: "true: texels of their own; false: they may share a mirror image's" },
+      own: { type: 'boolean', description: "false: may share a mirror's" },
     },
   },
   atlasTextures: {
@@ -2255,7 +2255,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   makeDoorFromPart: {
-    summary: 'Turns a part (a Mesh, say) into a door whose Closed state is its faces, as Make Door does.',
+    summary: 'Turns a part into a door, its faces the Closed state.',
     params: {
       opts: {
         type: 'object',
@@ -2268,12 +2268,12 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           doorBits: { type: 'integer', minimum: 0, maximum: 7, description: 'InitLocked 1, RemoteSpacecraft 2, RemoteVehicle 4, added together' },
         },
         additionalProperties: false,
-        description: "the door's options; each left out takes a new door's value",
+        description: "the door's options",
       },
     },
   },
   makeDoor: {
-    summary: "Makes Mesh or Hull leaf parts into a door with all 11 motion states, its doorway void, walk path and switches, or rebuilds one door's motion; one undo step.",
+    summary: 'Makes Mesh or Hull leaf parts into a door with all 11 motion states, its doorway void, walk path and switches, or rebuilds one door\'s motion; one undo step.',
     params: {
       opts: {
         type: 'object',
@@ -2345,7 +2345,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   addDoor: {
-    summary: 'Adds a door whose Closed state is the faces given and whose Open state is empty.',
+    summary: 'Adds a door from its Closed faces; Open is empty.',
     params: {
       faces: {
         anyOf: [
@@ -2437,7 +2437,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   addLandingGear: {
-    summary: 'Adds landing gear whose Extended state is the faces given.',
+    summary: 'Adds landing gear from its Extended faces.',
     params: {
       faces: {
         anyOf: [
@@ -2521,7 +2521,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   addPartOfType: {
-    summary: "Adds a part of any type, by number or name (e.g. 'StationHelm'), with defaults from the part reference.",
+    summary: "Adds a part of any type (number or name, e.g. 'StationHelm'), with defaults.",
     params: {
       geom: {
         anyOf: [
@@ -2654,16 +2654,16 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
               facing: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'a point they face instead of the screen' },
             },
             additionalProperties: false,
-            description: "a station's operator, when not where the station puts them",
+            description: "operator, if not the station's own",
           },
-          flatColor: { type: 'boolean', description: 'a Hull or Mesh part in one flat color with no texture, which takes no slot' },
+          flatColor: { type: 'boolean', description: 'a flat color, no texture or slot' },
         },
         description: "its group, where a station's operator is, and a flat color",
       },
     },
   },
   addScreenPlate: {
-    summary: 'Adds a drawn screen as a Mesh plate; put its image in the palette slot yourself.',
+    summary: 'Adds a screen as a Mesh plate; put its image in the slot yourself.',
     params: {
       screen: {
         type: 'object',
@@ -2776,7 +2776,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   addBarrierBox: {
-    summary: 'Adds an invisible Barrier box nobody can walk through; run it from the floor to head height.',
+    summary: 'Adds an invisible Barrier box; run it from floor to head height.',
     params: {
       min: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'one corner [x, y, z], feet' },
       max: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'the opposite corner [x, y, z], feet' },
@@ -2788,7 +2788,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
       },
     },
   },
-  generateRoomVoid: { summary: "Rebuilds a room's void from its walls, floor and ceiling.", params: {} },
+  generateRoomVoid: { summary: "Rebuilds a room's void from its walls.", params: {} },
   editRoom: {
     summary: 'Reshapes a room, and rebuilds its void to fit, in one undo step; the room and its voids keep their ids. For a room Drydock keeps: edit_room.',
     params: {
@@ -3040,7 +3040,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setLiftStops: {
-    summary: "Replaces a lift's stops; they read back in name order.",
+    summary: "Replaces a lift's stops.",
     params: {
       stops: {
         type: 'array',
@@ -3073,7 +3073,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   addDoorBetween: {
-    summary: 'Adds a working door between two rooms, or between a room and a Hull part, at a point on their shared wall. On a room Drydock keeps: join_rooms.',
+    summary: 'Adds a door between two rooms or a room and a Hull part, at a point on their wall. On a room Drydock keeps: join_rooms.',
     params: {
       at: {
         type: 'object',
@@ -3104,7 +3104,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   addBoardingRamp: {
-    summary: "Makes a hull door's open stair a ramp the game boards: floor, room void, mouth and shut-state void.",
+    summary: "Makes a hull door's open stair a ramp the game boards.",
     params: {
       spec: {
         type: 'object',
@@ -3154,7 +3154,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   addRampPath: {
-    summary: "Lays the crew path down a hull door's ramp; run it after generateWalkPaths, with addBoardingRamp's spec.",
+    summary: "Lays the crew path down a hull door's ramp, after generateWalkPaths, with addBoardingRamp's spec.",
     params: {
       spec: {
         type: 'object',
@@ -3204,7 +3204,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   addWindow: {
-    summary: 'Cuts a window you can see through, lined and glazed, through a room wall, a hull, or both. For a room Drydock keeps: join_rooms.',
+    summary: 'Cuts a lined, glazed window through a room wall, hull or both. For a room Drydock keeps: join_rooms.',
     params: {
       where: {
         type: 'object',
@@ -3246,7 +3246,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
         },
         required: ['center'],
         additionalProperties: false,
-        description: 'the opening: a rectangle (width, height, radius) or a polygon',
+        description: 'rectangle (width, height, radius) or polygon',
       },
       opts: {
         type: 'object',
@@ -3379,7 +3379,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   addWindscreen: {
-    summary: 'Cuts the window a seat needs: what an eye sees each way, over as many hull faces as that takes.',
+    summary: 'Cuts the window a seat needs to see out.',
     params: {
       where: {
         type: 'object',
@@ -3540,7 +3540,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   repair: {
-    summary: "Fixes a problem checkDesign found with that problem's repair.",
+    summary: 'Fixes a check problem with its repair.',
     params: {
       problem: {
         type: 'object',
@@ -3562,7 +3562,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           repair: { type: 'string', description: 'its repair' },
         },
         required: ['id', 'severity', 'blocksFinalize', 'source', 'shownByGame', 'title', 'detail', 'fix', 'parts'],
-        description: 'a problem as checkDesign gives it; pass it back whole',
+        description: 'as checkDesign gave it',
       },
     },
   },
@@ -3624,7 +3624,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   revertPropOverrides: {
-    summary: 'Sets a placed prop, or one placed part, back to the library as last read; deleted parts come back. Needs the companion: not in run_script.',
+    summary: "Resets a placed prop or part to the library's. Not in run_script.",
     params: {
       target: {
         oneOf: [
@@ -3643,7 +3643,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
             description: 'one placed part',
           },
         ],
-        description: 'a placed prop ({ placed }) or one of its parts ({ part })',
+        description: '{ placed } or { part }',
       },
     },
   },
@@ -3662,7 +3662,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   duplicatePlacedProps: {
-    summary: 'Duplicate Linked: copies placed props as they stand, moved by the matrix, each a new placed copy. Needs the companion: not in run_script.',
+    summary: 'Copies placed props, moved by the matrix, each a new placed copy. Not in run_script.',
     params: {
       placed: {
         type: 'array',
@@ -3676,7 +3676,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     summary: "Copies a clip's parts (clipOf) into this design under new ids, moved by the matrix, their palette slots carried.",
     params: { clip: { type: 'object', description: 'the clip, as clipOf gives it: a design (it holds bytes, so JSON cannot carry it)' } },
   },
-  scaleShip: { summary: 'Scales the whole ship about the origin, its allocations and reference pictures with it.', params: {} },
+  scaleShip: { summary: 'Scales the ship about the origin, allocations and references too.', params: {} },
   setVolumes: {
     summary: "Sets volumes in order as the game's dialog takes each slider: over the hull volume the others give way, framework first; under it framework takes the spare.",
     params: {
@@ -3711,13 +3711,13 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
       },
     },
   },
-  fitVolumes: { summary: "Fits the volumes to the hull volume measured now by the game's rule: the framework gives way first, or takes the spare.", params: {} },
+  fitVolumes: { summary: 'Fits volumes to the measured hull volume; the framework gives way or takes the spare.', params: {} },
   setModule: {
     summary: 'Swaps one of the six design-level modules (cnc, hull, lifeSupport, maneuverDrive, powerPlant, capacitor) for another of that system.',
     params: {},
   },
   setStationPads: {
-    summary: "Sets a transporter station's pads, the spots people beam from and to: how many (places on the free floor before the station are found, and the pads there are stay), or where each one is.",
+    summary: "Sets a transporter station's pads, where people beam from and to: how many, or where each is.",
     params: {
       pads: {
         anyOf: [
@@ -3733,7 +3733,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     params: {},
   },
   autoUV: {
-    summary: "Lays out UVs, charts or a wrap round a lofted shape: a repeat is tileFt feet wide, its height from the image's shape, so set the slot's image first.",
+    summary: "Lays UVs, charts or a wrap round a lofted shape, a repeat tileFt wide; set the slot's image first.",
     params: {
       faces: {
         type: 'array',
@@ -3790,7 +3790,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   transformUV: {
-    summary: "Scales, turns and moves the faces' UVs, or islands or corners of them, about a pivot, as the game moves corners.",
+    summary: 'Scales, turns and moves UVs, islands or corners about a pivot.',
     params: {
       faces: {
         type: 'array',
@@ -3882,7 +3882,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   splitLengthwise: {
-    summary: "Divides flat four-sided faces into strips along the part's length, so panel lines run straight.",
+    summary: 'Divides flat four-sided faces into strips along the part, for straight panel lines.',
     params: {
       faces: {
         type: 'array',
@@ -3919,7 +3919,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setUVs: {
-    summary: "Sets one face's UVs exactly, one [u, v] per triangle corner.",
+    summary: "Sets one face's UVs, [u, v] per triangle corner.",
     params: {
       face: {
         type: 'object',
@@ -3944,7 +3944,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   atlasUV: {
-    summary: 'Packs the faces as islands onto one texture sheet at one texel density.',
+    summary: 'Packs faces as islands on one sheet at one density.',
     params: {
       faces: {
         type: 'array',
@@ -3985,7 +3985,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setEffectUV: {
-    summary: "Lays out the faces' effect UVs: 'frame' over each face, or 'flat' for an even pulse.",
+    summary: "Effect UVs: 'frame' each face, or 'flat' for an even pulse.",
     params: {
       faces: {
         type: 'array',
@@ -4011,7 +4011,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   applyLook: {
-    summary: "Gives the faces a named look: 'light strip', 'animated sign', 'flat colour', 'glass' or 'lamp'.",
+    summary: "Named look: 'light strip', 'animated sign', 'flat colour', 'glass' or 'lamp'.",
     params: {
       faces: {
         type: 'array',
@@ -4037,7 +4037,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setFinish: {
-    summary: "Sets the faces' finish in one step: paint, color theme, opacity, shine, reflectivity and self-illumination.",
+    summary: 'Sets paint, color theme, opacity, shine, reflectivity and self-illumination.',
     params: {
       faces: {
         type: 'array',
@@ -4092,12 +4092,12 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           selfIllumination: { type: 'number', description: '0 (lit by its surroundings) to 1 (shown at its own brightness)' },
         },
         additionalProperties: false,
-        description: 'the fields to set; a field left out stays as it is',
+        description: 'those left out stay',
       },
     },
   },
   setCornerGlow: {
-    summary: "Gives the faces' corners a glow color, added to their light, or a fade of two colors across them; black clears it.",
+    summary: "Glow color added to faces' corners, or a two-color fade; black clears.",
     params: {
       faces: {
         type: 'array',
@@ -4189,7 +4189,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setEffectIntensity: {
-    summary: "Sets how strongly the surface effect shows at the faces' corners (1 is the game's default), or a fade of two values.",
+    summary: "Surface effect strength at faces' corners (game default 1), or a fade.",
     params: {
       faces: {
         type: 'array',
@@ -4251,7 +4251,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   tieToSystem: {
-    summary: "Ties the faces to a ship system so they show its surface effect (FTL drives, weapons and transporter pads follow a station's effect number); null unties.",
+    summary: 'Ties faces to a ship system, to show its surface effect; null unties.',
     params: {
       faces: {
         type: 'array',
@@ -4301,7 +4301,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   addSectionLoft: {
-    summary: 'Lofts a hull through 2D sections along an axis, on frames or along a path, as a new Hull or Mesh part or in place of one.',
+    summary: 'Lofts sections along an axis, frames or a path into a new or replaced Hull or Mesh part.',
     params: {
       spec: {
         anyOf: [
@@ -5077,7 +5077,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
             description: 'sections along a path, on twist-free frames mitered at the bends',
           },
         ],
-        description: 'the loft: { axis, sections }, { frames } or { path, profile }, with caps, shading, uv, uvTileFt and match for any of them',
+        description: '{ axis, sections }, { frames } or { path, profile }, each with caps, shading, uv, uvTileFt, match',
       },
       opts: {
         type: 'object',
@@ -5105,7 +5105,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   slicePart: {
-    summary: 'Slices a Hull or Mesh part with a plane: trims one side off and caps the cut, or splits it for a panel line or chine.',
+    summary: 'Slices a Hull or Mesh part with a plane: trims and caps a side, or splits for a line.',
     params: {
       plane: {
         type: 'object',
@@ -5187,7 +5187,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   cutPart: {
-    summary: 'Cuts a Hull or Mesh part with a solid: a pocket, a hole through it, a boolean subtract, the part kept only inside it, or the two joined.',
+    summary: 'Cuts a Hull or Mesh part with a solid: pocket, hole, subtract, intersect or union.',
     params: {
       cutter: {
         anyOf: [
@@ -5541,7 +5541,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   addPlates: {
-    summary: "Adds raised plates or blocks on a Hull or Mesh part's skin, each a closed shell, in a new Hull part or appended to one.",
+    summary: "Adds raised plates or blocks on a Hull or Mesh part's skin, in a new or given Hull part.",
     params: {
       plates: {
         type: 'array',
@@ -5791,7 +5791,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   loopCut: {
-    summary: 'Cuts loops round the ring of four-sided faces through an edge of a Hull or Mesh part, running parallel to it.',
+    summary: 'Cuts loops round the ring of four-sided faces through an edge of a Hull or Mesh part.',
     params: {
       edge: {
         anyOf: [
@@ -5848,7 +5848,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   pushPull: {
-    summary: 'Pushes or pulls faces of a Hull or Mesh part, growing walls from their edge, or sliding the face beside it where a wall would lie flat on it.',
+    summary: 'Pushes or pulls faces of a Hull or Mesh part, growing walls from their edge.',
     params: {
       region: {
         anyOf: [
@@ -5927,7 +5927,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
       opts: {
         type: 'object',
         properties: {
-          distance: { type: 'number', description: 'feet, positive outward (along the normals or the direction), negative inward; not 0', "x-unit": 'ft' },
+          distance: { type: 'number', description: 'feet, + out, - in; not 0', "x-unit": 'ft' },
           direction: {
             anyOf: [
               { const: 'normals' },
@@ -5939,10 +5939,10 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                 description: 'one world direction [x, y, z] the whole region moves along, keeping its shape',
               },
             ],
-            description: "'normals' (the default): each face moves the distance square to itself; or [x, y, z]",
+            description: "'normals' (default), each face square to itself, or [x, y, z]",
           },
-          walls: { enum: ['flat', 'smooth'], description: "'flat' (the default): each wall lit as one flat face; 'smooth': lit smooth round the loop" },
-          segment: { type: 'boolean', description: 'true: new sides also where the faces beside would stretch, as at the end of a box' },
+          walls: { enum: ['flat', 'smooth'], description: "'flat' (default) or 'smooth' walls" },
+          segment: { type: 'boolean', description: 'true: new sides where neighbors would stretch' },
         },
         required: ['distance'],
         additionalProperties: false,
@@ -5951,7 +5951,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   inset: {
-    summary: "Insets faces of a Hull or Mesh part: a border grown inward from the region's edge, or from each face's own, on the surface the faces already make.",
+    summary: "Insets faces of a Hull or Mesh part, from the region's edge or each face's own.",
     params: {
       region: {
         anyOf: [
@@ -6048,7 +6048,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   subdivideParts: {
-    summary: 'Subdivides Hull or Mesh parts: each level splits every face into four-sided faces, rounding the shape off (smooth) or keeping it exactly (flat).',
+    summary: 'Subdivides Hull or Mesh parts into four-sided faces, rounding (smooth) or keeping the shape (flat).',
     params: {
       opts: {
         type: 'object',
@@ -6126,7 +6126,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   bevelEdges: {
-    summary: 'Bevels edges of a Hull or Mesh part, round or chamfered, cutting back the faces beside each in their own planes; edges named, or picked by angle.',
+    summary: 'Bevels edges of a Hull or Mesh part, round or chamfered, named or picked by angle.',
     params: {
       edges: {
         anyOf: [
@@ -6230,7 +6230,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   filletParts: {
-    summary: 'Fillets the join of two Hull or Mesh parts with a round strip; the first part takes the result, the second is deleted. One pair per call; more joins in turn.',
+    summary: 'Rounds the join of two Hull or Mesh parts with a strip; the first takes the result, the second is deleted.',
     params: {
       opts: {
         type: 'object',
@@ -6255,13 +6255,13 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   symmetrizePart: {
-    summary: 'Makes a Hull or Mesh part symmetric about a plane: rebuilt from one half and its mirror, or mirrored into a twin part.',
+    summary: 'Makes a Hull or Mesh part symmetric about a plane, rebuilt from one half or as a twin part.',
     params: {
       sym: {
         type: 'object',
         properties: {
           axis: { enum: ['x', 'y', 'z'], description: "the axis square to the plane: 'x' (the default), 'y' or 'z'" },
-          at: { type: 'number', description: 'where the plane crosses the axis, feet; 0 by default', "x-unit": 'ft' },
+          at: { type: 'number', description: 'feet; 0 by default', "x-unit": 'ft' },
           keep: { enum: ['positive', 'negative'], description: "the side kept and mirrored onto the other: 'positive' (the default) or 'negative'" },
           twin: {
             anyOf: [
@@ -6277,7 +6277,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   arrayPart: {
-    summary: 'Copies a part along a line or round an axis: as new parts, or as more faces in the same Hull or Mesh part.',
+    summary: 'Copies a part along a line or round an axis, as new parts or faces.',
     params: {
       spec: {
         anyOf: [
@@ -6366,7 +6366,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   bridge: {
-    summary: 'Joins two face regions or openings of Hull or Mesh parts with a tube, straight or smooth; a second part named on endB is joined in and deleted.',
+    summary: 'Joins two face regions or openings of Hull or Mesh parts with a tube; a second part on endB is joined in.',
     params: {
       endA: {
         anyOf: [
@@ -6719,7 +6719,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   deformPart: {
-    summary: 'Tapers, twists or bends a Hull or Mesh part over a range along an axis; edges turning more than 20 degrees with no point between are noted.',
+    summary: 'Tapers, twists or bends a Hull or Mesh part over a range along an axis.',
     params: {
       deform: {
         anyOf: [
@@ -6834,7 +6834,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   decimateParts: {
-    summary: 'Takes triangles out of Hull or Mesh parts; no point moves, and the surface stays within 1 cm by default. Run autoUV on stock shapes first.',
+    summary: 'Takes triangles out of Hull or Mesh parts, keeping the shape within 1 cm by default. autoUV stock shapes first.',
     params: {
       opts: {
         type: 'object',
@@ -6915,7 +6915,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   shellPart: {
-    summary: 'Gives an open surface in a Hull or Mesh part an even thickness: a copy of its faces behind them, joined to them by a rim round each open edge.',
+    summary: 'Gives an open surface in a Hull or Mesh part a thickness, with a rim round open edges.',
     params: {
       opts: {
         type: 'object',
@@ -6942,7 +6942,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   moveElements: {
-    summary: 'Moves points, edges or faces of a Hull or Mesh part by a transform and relights round them; clip keeps points on a plane; uv: correct keeps the texture still; falloff takes the points around along (proportional editing).',
+    summary: 'Moves points, edges or faces of a Hull or Mesh part by a transform; clip keeps points on a plane; uv: correct keeps the texture still; falloff is proportional editing.',
     params: {
       elements: {
         anyOf: [
@@ -7119,7 +7119,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   mergePoints: {
-    summary: 'Merges points of a Hull or Mesh part into one: at their center, at the first or last picked, or each connected group at its own center.',
+    summary: 'Merges points of a Hull or Mesh part: at center, first or last picked, or per connected group.',
     params: {
       elements: {
         anyOf: [
@@ -7268,7 +7268,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
         properties: {
           at: {
             enum: ['centre', 'first', 'last', 'collapse'],
-            description: 'centre: all at their middle; first or last: all at the first or last point picked (give the elements as { points }, in the order picked); collapse: each group of named points joined by edges at its own middle',
+            description: 'centre: all to their middle; first or last: to the first or last point picked (give { points } in order); collapse: each joined group to its own middle',
           },
         },
         required: ['at'],
@@ -7278,7 +7278,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   mergeByDistance: {
-    summary: 'Merges points of a Hull or Mesh part that lie closer together than a distance, keeping one of each cluster where it is.',
+    summary: 'Merges points of a Hull or Mesh part closer than a distance.',
     params: {
       opts: {
         type: 'object',
@@ -7439,7 +7439,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   dissolve: {
-    summary: 'Dissolves points, edges or faces of a Hull or Mesh part: the faces round them become one and are triangulated again, keeping the outline.',
+    summary: 'Dissolves points, edges or faces of a Hull or Mesh part: the faces round them become one.',
     params: {
       elements: {
         anyOf: [
@@ -7581,12 +7581,12 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
             description: 'the faces alike to some faces, by paint, material or every setting',
           },
         ],
-        description: 'the points, edges or faces to dissolve. Dissolving an edge also takes out an end point left with exactly two edges, as Blender does, so one edge of a box leaves 5 faces',
+        description: 'points, edges or faces. An edge also takes an end point left with two edges, as in Blender',
       },
     },
   },
   deleteElements: {
-    summary: 'Deletes points, edges or faces of a Hull or Mesh part: the faces using them go, nothing moves, and the edge of the hole is relit.',
+    summary: 'Deletes points, edges or faces of a Hull or Mesh part, with the faces using them.',
     params: {
       elements: {
         anyOf: [
@@ -7732,12 +7732,12 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
             description: 'the faces alike to some faces, by paint, material or every setting',
           },
         ],
-        description: 'the points, edges or faces to delete. A point or edge takes every face using it; a face goes whole',
+        description: 'points, edges or faces; a point or edge takes its faces',
       },
     },
   },
   extrudeEdges: {
-    summary: "Extrudes edges of a Hull or Mesh part (Blender's Extrude Edges) by an offset: an open edge grows a strip, an edge between two faces a fin.",
+    summary: 'Extrudes edges of a Hull or Mesh part by an offset: an open edge grows a strip, an inner one a fin.',
     params: {
       elements: {
         anyOf: [
@@ -7811,7 +7811,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
             description: 'edges',
           },
         ],
-        description: 'the edges: { edges: [edge, ...] }, or { points: [[x, y, z], ...] } for the edges whose ends are both picked (never a diagonal across a four-sided face). Faces are refused: push_pull moves faces out',
+        description: '{ edges: [edge, ...] } or { points: [[x, y, z], ...] } (edges with both ends picked); not faces, which push_pull moves',
       },
       opts: {
         type: 'object',
@@ -7831,19 +7831,19 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   joinFaces: {
-    summary: 'Makes the named faces of a Hull or Mesh part one face, to be picked, pushed and painted as one. They must touch, look alike and lie flat together. No triangle changes.',
-    params: { elements: { anyOf: FACE_FORMS, description: 'the faces to join, as a face selector; a number takes the whole face it belongs to' } },
+    summary: 'Makes faces of a Hull or Mesh part one face. They must touch, look alike and lie flat together.',
+    params: { elements: { anyOf: FACE_FORMS, description: 'a number takes its whole joined face' } },
   },
   joinFlatFaces: {
-    summary: 'Joins the faces of Hull or Mesh parts wherever they touch, look alike and lie flat together, so each flat area is one face. No triangle changes.',
+    summary: 'Joins faces of Hull or Mesh parts that touch, look alike and lie flat together.',
     params: {},
   },
   joinParts: {
-    summary: "Joins Hull and Mesh parts into one (Blender's Join): the others' faces go into part into, byte for byte, and they go; ties to them move to into.",
+    summary: "Joins Hull and Mesh parts into one: the others' faces and ties move to part into.",
     params: {},
   },
   separateParts: {
-    summary: "Separates faces of a Hull or Mesh part into new parts copying it (Blender's Separate): picked elements, or every loose piece but the first.",
+    summary: 'Separates faces of a Hull or Mesh part into new parts: those picked, or all loose pieces but the first.',
     params: {
       how: {
         anyOf: [
@@ -8010,7 +8010,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   withSymmetry: {
-    summary: 'Runs a list of edits as one step, then rebuilds each linked part so its mirrored half follows the half the edits changed.',
+    summary: 'Runs edits as one step, then rebuilds linked parts so the mirrored half follows.',
     params: {
       links: {
         type: 'array',
@@ -8400,7 +8400,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   conformToSurface: {
-    summary: 'Projects a Hull or Mesh part (or picked faces) onto a target surface with optional standoff offset, shell thickness, projection direction and max distance.',
+    summary: 'Projects a Hull or Mesh part (or faces) onto a target surface.',
     params: {
       opts: {
         type: 'object',
@@ -8423,7 +8423,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   makeWindowFromPart: {
-    summary: 'Converts a Hull or Mesh part into a 3D Window part (such as a wrap-around canopy), optionally tied to a room and cutting the enclosing hull.',
+    summary: 'Makes a Hull or Mesh part a 3D Window part, such as a canopy.',
     params: {
       opts: {
         type: 'object',
@@ -8442,7 +8442,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setCanopyWindow: {
-    summary: 'Updates an existing 3D Window / canopy part: toggles healable hull cutting, sets glass opacity, and/or assigns or clears its room group.',
+    summary: "Changes a 3D Window part's hull cutting, glass opacity or room.",
     params: {
       opts: {
         type: 'object',
@@ -8455,12 +8455,12 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           },
         },
         additionalProperties: false,
-        description: 'optional cutHull, opacity and room (null clears group)',
+        description: 'optional; room null clears it',
       },
     },
   },
   wrapHull: {
-    summary: 'Wraps all (or selected) rooms in a closed, editable Drawing::Form Hull part with outward wall clearance, tapered ends and flat color.',
+    summary: 'Wraps rooms in a closed, editable Form Hull part.',
     params: {
       rooms: {
         type: 'array',
@@ -8470,10 +8470,10 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
       opts: {
         type: 'object',
         properties: {
-          paddingFt: { type: 'number', exclusiveMinimum: 0.05, maximum: 20, 'x-unit': 'ft', description: 'outward wall clearance in feet (default 0.75)' },
+          paddingFt: { type: 'number', exclusiveMinimum: 0.05, maximum: 20, 'x-unit': 'ft', description: 'feet (0.75)' },
           sections: { type: 'integer', minimum: 3, maximum: 15, description: 'cross-section stations along Y for loft style, 3 to 15 (default 7)' },
-          style: { enum: ['loft', 'shrinkwrap'], description: "'loft' (default, editable Loft form) or 'shrinkwrap' (tight decimated hull hugging concave rooms)" },
-          flatColor: { type: 'boolean', description: 'flat color with 0 palette slots (default true); false uses hull material' },
+          style: { enum: ['loft', 'shrinkwrap'], description: "'loft' (default, editable) or 'shrinkwrap' (tight hull hugging the rooms)" },
+          flatColor: { type: 'boolean', description: 'flat color, no slot (default true)' },
           name: { type: 'string', description: 'display name for the new Hull part' },
         },
         additionalProperties: false,
@@ -8482,7 +8482,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   setPrimitive: {
-    summary: 'Rebuilds a parametric Added primitive in place, preserving its moved/rotated frame and attached cuts/steps.',
+    summary: 'Rebuilds an Added primitive in place, with its frame, cuts and steps.',
     params: {
       part: { type: 'integer', minimum: 0, maximum: 65535, description: 'part id of a Body with a primitive recipe' },
       primitive: {
@@ -8505,14 +8505,14 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   convertToForm: {
-    summary: 'Converts a parametric primitive (except torus) or single-loop Mesh/Body into an editable sectioned Drawing::Form.',
+    summary: 'Makes a primitive (not torus) or one-loop Mesh or Body an editable Form.',
     params: {
       part: { type: 'integer', minimum: 0, maximum: 65535, description: 'part id to convert' },
       opts: {
         type: 'object',
         properties: {
-          axis: { enum: ['x', 'y', 'z'], description: "local frame axis along which sections stack (default 'z' for primitives)" },
-          sections: { type: 'integer', minimum: 2, maximum: 15, description: 'number of cross-sections (default 3, or 5 for sphere/capsule)' },
+          axis: { enum: ['x', 'y', 'z'], description: "axis sections stack along ('z' by default)" },
+          sections: { type: 'integer', minimum: 2, maximum: 15, description: 'sections (3; sphere and capsule 5)' },
           corners: { type: 'integer', minimum: 4, maximum: 32, description: 'optional corner count override' },
           smooth: { type: 'boolean', description: 'smooth curve interpolation between sections' },
         },

@@ -25,8 +25,8 @@ const FIELDS = {
   reference: { type: 'string', description: 'or its id, ref-1' },
   zoom: { type: 'array', schema: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4 }, description: '[x, y, width, height]' },
   line: { type: 'object', schema: shape(LINE), description: 'one row or column, or from and to' },
-  outline: { type: 'object', schema: shape(OUTLINE, ['along']), description: '24 stations when left out, or one every so many pixels, over range; background: a point on it' },
-  contrast: { type: 'number', description: 'how strong a change is an edge; 40 when left out' },
+  outline: { type: 'object', schema: shape(OUTLINE, ['along']), description: '24 stations, or one every N pixels, over range; background: a point on it' },
+  contrast: { type: 'number', description: 'edge threshold; 40 by default' },
   scale: { type: 'object', schema: shape(SCALE, ['a', 'b', 'feet']), description: 'two points, the feet between them, and the point at 0 ft' },
 } as const;
 
@@ -178,7 +178,7 @@ function tellOutline(bytes: Uint8Array, v: Record<string, unknown>, contrast: nu
 const measurePicture: ToolDef = {
   name: NAME,
   description:
-    'Measures a drawing or photo by the pixel, a file or a reference picture in the scene: zoom shows a region enlarged with a ruler, line gives the edges along it to a tenth of a pixel, outline where the shape starts and ends, gaps kept. One of them a call. ' +
+    'Measures a drawing or photo (a file or a reference picture) by the pixel: zoom enlarges a region with a ruler, line gives the edges along it to a tenth of a pixel, outline where the shape starts and ends, gaps kept. One of them a call. ' +
     "Pixels count from the top left. With scale, or a reference's own, answers are in feet too. Changes nothing.",
   more:
     'Pixel n covers n to n + 1, so row 50 is measured at y 50.5; a line or a station names its row or column by that middle. ' +

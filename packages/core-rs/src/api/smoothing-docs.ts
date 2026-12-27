@@ -46,20 +46,20 @@ export type SmoothingOp = 'shadeFaces' | 'markEdges';
 
 export const SMOOTHING_DOCS: Readonly<Record<SmoothingOp, EditDoc>> = {
   shadeFaces: {
-    summary: "Shades faces of a Hull or Mesh part smooth or flat (Blender's Shade Smooth and Shade Flat). Only normals change. For whole parts by an angle, use smoothParts.",
+    summary: 'Shades faces of a Hull or Mesh part smooth or flat. Only normals change. For whole parts by an angle: smoothParts.',
     params: {
       elements: {
         anyOf: FACE_FORMS,
-        description: 'the faces: { faces: [i, ...] }, { seed, maxAngleDeg? }, { box: [low, high] } or { like, by }. Smooth joins them over the edges between them, so name the faces on both sides of an edge; edges to other faces keep their look',
+        description: '{ faces: [i, ...] }, { seed, maxAngleDeg? }, { box: [low, high] } or { like, by }. Name the faces on both sides of an edge to smooth it',
       },
       opts: object(
-        { how: { enum: ['smooth', 'flat'], description: "'smooth': lit as one surface, but for edges marked sharp between faces that are smooth already; 'flat': each face lit by itself" } },
+        { how: { enum: ['smooth', 'flat'], description: "'smooth': one surface, but for sharp edges; 'flat': each face by itself" } },
         'how to shade them',
       ),
     },
   },
   markEdges: {
-    summary: "Makes edges of a Hull or Mesh part sharp or smooth (Blender's Mark Sharp and Clear Sharp). Only normals change, and later edits keep the marks however far an edge bends.",
+    summary: "Makes edges of a Hull or Mesh part sharp or smooth (Blender's Mark Sharp). Only normals change; marks last through later edits.",
     params: {
       elements: {
         anyOf: [
@@ -67,10 +67,10 @@ export const SMOOTHING_DOCS: Readonly<Record<SmoothingOp, EditDoc>> = {
           object({ edges: { type: 'array', items: EDGE, minItems: 1, description: 'the edges' } }, 'edges'),
           ...FACE_FORMS,
         ],
-        description: 'the edges: { edges: [edge, ...] }, { points: [[x, y, z], ...] } for the edges between them, or faces for all their edges. Mark a whole line at once: a sharp edge shows only where the line reaches another sharp edge, an open edge or its own start',
+        description: '{ edges: [edge, ...] }, { points: [[x, y, z], ...] } (the edges between them) or faces (all their edges). A sharp edge shows only where its line reaches another sharp edge, an open edge or its start: mark it whole',
       },
       opts: object(
-        { how: { enum: ['sharp', 'smooth'], description: "'sharp': the light breaks at the edge; 'smooth': it runs on over it. An edge between two faces in one plane can't keep a sharp mark, and the note counts those" } },
+        { how: { enum: ['sharp', 'smooth'], description: "'sharp': light breaks at the edge; 'smooth': runs over it. Flat edges can't stay sharp" } },
         'how to mark them',
       ),
     },
