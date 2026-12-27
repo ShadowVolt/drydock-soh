@@ -3,9 +3,10 @@
 
 use super::hands::{ask, by, frames, hall, held, key, level, near, pieces, pulled, space, taken, tried, well, ys};
 use super::kit::{also, at, gaps, links, made, moves, room, rooms, UPRIGHT};
+use super::platforms::found_hall;
 use super::{after, bytes, edits_of, empty_ship};
 use crate::build::path_frames::col;
-use crate::companion::{LinkEnd, RoomLink, Space, Text};
+use crate::companion::{LinkEnd, OwnedJob, RoomLink, Space, Text};
 use crate::interior::given::RoomRef;
 use crate::interior::hands::grab::room_grab;
 use crate::interior::hands::means::{pull_made, pull_means};
@@ -165,6 +166,23 @@ fn a_platform_out_of_a_round_wall() {
         let edge = pull_made(now.design(), now.companion(), &g, &to).unwrap().unwrap();
         assert!(edge.held == Held::Edge && edge.room == RoomRef::Key(p.clone()) && dot(&edge.out, &g.out) < -0.99, "{} {:?}", edge.of, edge.out);
     }
+}
+
+/// Where people walk by a part of the user's, a platform is pulled out of the wall only with their yes, and that is said before it is let go.
+#[test]
+fn a_platform_is_cut_out_of_the_users_walkable_space_with_their_yes() {
+    let s = found_hall();
+    let g = taken(&s, "p1.1", [-4.0, 4.0], 12.0);
+    let means = |to: &PullTo| pull_means(s.design(), s.companion(), &g, to).unwrap();
+    assert!(means(&by(&g, -8.0, 0.0)).others.contains(&As::Platform));
+    let to = PullTo { what: Some(As::Platform), ..by(&g, -8.0, 0.0) };
+    for why in [means(&to).why.map(|w| w.to_string()), tried(&s, &g, &to).err()] {
+        assert!(why.as_ref().is_some_and(|w| w.contains("Choose Rebuild walkable space")), "{why:?}");
+    }
+    let now = pulled(&s, &g, &PullTo { walked_too: Some(true), ..to });
+    assert_eq!(new_platform(&s, &now).1, key(&s, "Hall"));
+    let walked = |s: &State| room(s, "Hall").parts.iter().filter(|p| p.job == OwnedJob::Walked).map(|p| p.users).collect::<Vec<_>>();
+    assert!(walked(&s).contains(&true) && !walked(&now).contains(&true));
 }
 
 /// A ball's wall pulled in reshapes the ball, and is a platform when somebody says so.

@@ -1135,7 +1135,7 @@ fn nobody_leaves_a_whole_floor_by_its_leaning_wall() {
 }
 
 /// A hall as another tool would have left it, kept track of: where people walk in it is a part of the user's.
-fn found_hall() -> State {
+pub(super) fn found_hall() -> State {
     let s = aboard(&[made("box", "Hall", [60.0, 60.0, 40.0], &at([0.0; 3]))]);
     let s = State::new(s.design().clone(), Arc::new(Companion::default()));
     let ids: Vec<String> = room_list(s.design(), s.companion()).unwrap()[0].parts.iter().map(ToString::to_string).collect();

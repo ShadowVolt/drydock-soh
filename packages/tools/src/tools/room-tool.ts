@@ -15,6 +15,8 @@ export const OWN_PICTURES = "plain floor and ceiling show default pictures of th
 export const FLAT_COLOR = 'plain walls, floor and ceiling show one flat color and no texture, and take no slot; own_pictures then means nothing';
 /** For the tools that give a room another shape. The user's own setting for this is for their hand alone, so Claude says it in the call. */
 export const REPLACE_WALKED = { type: 'boolean', description: 'the user agreed to lose a walkable space made outside Drydock: it is made again to fit. Left out, it stays as it is' } as const;
+/** Why a platform in a room whose walkable space is the user's own needs their yes first. */
+export const cutOutWords = (room: string): string => `where people walk in ${room} was made outside Drydock, and a platform has to be cut out of it. Ask the user, then give replace_walked: Drydock makes that space again in the same shape, with the platform cut out.`;
 export const walkedToo = (yes: boolean | undefined): { walkedToo: true } | undefined => (yes === true ? { walkedToo: true } : undefined);
 
 /** An answer holds at most this many characters, on a ship of 400 rooms too, unless `all` or a longer list is asked for. */

@@ -85,6 +85,8 @@ export interface PullTo {
   readonly twin?: boolean;
   /** A hallway's ends stay closed where they meet a room. */
   readonly walled?: boolean;
+  /** Where a platform comes of it: a walked space of the room that was made outside Drydock is made again, with the platform cut out of it. Without it such a pull is refused. */
+  readonly walkedToo?: boolean;
 }
 
 /** What a pull will make, before it is let go. */
