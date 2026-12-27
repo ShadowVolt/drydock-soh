@@ -7,11 +7,14 @@
 //! place, the hull part this step made or changed that holds the place takes over. With none the room keeps the parts it had, as the user's; with one that can't be filled it keeps the
 //! space it had until the part can be filled again. A note says either. Whatever becomes of the room, the step in Model stands.
 
+use super::costs::hull_inset_ft;
 use super::cuts::whole_kept;
 use super::extent::{is_filled, meets, part_bounds, walked_space};
-use super::filled::{filled, refusal};
+use super::filled::{filled, refusal, NoSpace};
 use super::follow::beside;
-use super::make::{down_is_straight, remake, Remake};
+use super::keep::made_of;
+use super::links::change_made;
+use super::make::{down_is_straight, relined, remake, Remake};
 use super::twins::also;
 use super::work::{rooms_locked, Work};
 use crate::build::hull::kernel::signed_volume;
@@ -181,10 +184,20 @@ impl Op for KeepToPart {
             let names: Vec<String> = self.of.iter().filter(|id| !of.contains(id)).filter_map(|id| w.design().parts.held(*id)).map(|p| describe_part(p)).collect();
             w.note(format!("{} is the inside of {} now, and goes with it.", r.name, super::shape::listed(&names)));
         }
-        let r = w.room(&self.room)?;
+        let mut r = w.room(&self.room)?;
         // Under a down that turns, a fit makes the space, which has its own refusals.
         if down_is_straight(&r) {
-            match filled(&w, &r)? {
+            let mut space = filled(&w, &r)?;
+            if let Err(NoSpace::Narrow { wide_ft }) = &space {
+                // In a part made small people come nearer the hull, where that leaves them room.
+                let nearer = with_inset(&r, hull_inset_ft(*wide_ft));
+                let again = nearer.as_ref().map(|r| filled(&w, r)).transpose()?;
+                if let (Some(nearer), Some(Ok(f))) = (nearer, again) {
+                    w.set_room(&self.room, nearer);
+                    (r, space) = (w.room(&self.room)?, Ok(f));
+                }
+            }
+            match space {
                 Ok(f) => {
                     if let Space::Hull { ids, at } = &r.seen {
                         if (0..3).any(|k| (at[k] - f.at[k]).abs() > 1e-6) {
@@ -201,15 +214,35 @@ impl Op for KeepToPart {
                 }
             }
         }
+        let links = if self.lining { line_again(&mut w, &self.room)? } else { vec![] };
         // All of them quiet: what a step in Model leaves in one another's way is for the check to name, and no reason to refuse the step.
         let mut rooms = vec![self.room.clone()];
         beside(&start, &w.rooms(), &w.design().clone(), &mut rooms);
-        remake(&mut w, &Remake { quiet: rooms.clone(), rooms, ..Remake::default() })?;
-        if self.lining {
-            w.note(format!("The inner walls of {} still have the shape the hull had. Remove them and add them again to have them fit it.", r.name));
-        }
+        remake(&mut w, &Remake { quiet: rooms.clone(), rooms, links, ..Remake::default() })?;
         Ok(w.finish(before))
     }
+}
+
+/// The room with people nearer its hull; None for one where they are as near already.
+fn with_inset(r: &RoomRecord, ft: f64) -> Option<RoomRecord> {
+    let Some(Space::Filled { of, inset_ft }) = walked_space(r) else { return None };
+    (ft < *inset_ft).then(|| RoomRecord { walked: Walked::Space(Box::new(Space::Filled { of: of.clone(), inset_ft: ft })), ..r.clone() })
+}
+
+/// Has the inner walls of a room copied from its hull part as that is now. The joints to be made again, whose holes went with the walls that were there.
+fn line_again(w: &mut Work, key: &Text) -> Result<Vec<Text>, SohError> {
+    let r = w.room(key)?;
+    let Space::Parts(walls) = &r.seen else { return Ok(vec![]) };
+    let through: Vec<Text> = w.rooms().links.iter().filter(|(_, l)| made_of(l).cuts.iter().any(|c| walls.contains(&c.part))).map(|(k, _)| k.clone()).collect();
+    let mut links = relined(w, key)?;
+    for k in through {
+        change_made(w, &k, |m| m.cuts.retain(|c| !walls.contains(&c.part)))?;
+        if !links.contains(&k) {
+            links.push(k);
+        }
+    }
+    w.note(format!("The inner walls of {} were copied from the hull again, so anything painted on them is gone. Undo brings it back.", r.name));
+    Ok(links)
 }
 
 /// Gives a room without a hull part its walked parts, and what stops people at the hulls that stick into it, as parts of the user's: a room of parts, as one is that was found in a ship.
