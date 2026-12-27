@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: MIT
-//! Which edges of a room get a barrier and which don't: rooms on the outside of a hull and over one another's halls. That none is left
-//! open is the check `room-edge-open`, which `sound` asks.
+//! Which edges of a room get a barrier and which don't: rooms on the outside of a hull and over one another's halls, and platforms, whose edges are open until somebody holds them.
+//! That none is left open that wasn't meant to be is the check `room-edge-open`, which `sound` asks.
 
+use super::far_doors::{orders, stopped};
 use super::joints::sent;
 use super::room_edits::{is_sound, key, made, named, part, then};
 use super::rooms::{at, hull, rect};
 use crate::companion::{OwnedJob, Text};
+use crate::format::design::Design;
+use crate::format::parts::Part;
 use crate::geometry::movement::path_blocked;
 use crate::geometry::state::flight_state;
-use crate::interior::edges::{room_edges, Holds};
+use crate::interior::edges::{chosen_edges, room_edges, Holds, RoomEdge, EDGE_BARRIER_FT};
+use crate::interior::extent::part_bounds;
+use crate::interior::platforms::{held_edges, height_ft, platform_of};
 use crate::model::edit::State;
+use std::sync::Arc;
 
 /// A room with a plain floor alone, so its walked space ends where it is drawn.
 fn open_room(name: &str, z: f64, pieces: &[String]) -> String {
@@ -151,4 +157,135 @@ fn an_edge_left_open_stays_so_when_the_ship_is_scaled() {
     let now = then(&s, r#"{"op":"scaleShip","args":[1.37]}"#);
     // What `room-edge-open` would tell of.
     assert!(is(&s, Holds::No).is_empty() && !is(&now, Holds::Open).is_empty() && is(&now, Holds::No).is_empty(), "{:?} {:?}", holds(&s, &name), holds(&now, &name));
+}
+
+// ------------------------------------------------------------------ platforms
+
+/// A hall 40 by 40 ft and 30 high, in which people float or don't, with more in it. The hull's middle lies under none of the edges that are asked about.
+fn hall(floats: bool, more: &[String]) -> State {
+    let gravity = if floats { r#","gravity":[{"mode":"none","down":{"kind":"floor"},"middle":"nobody","pieces":null}]"# } else { "" };
+    let hall = format!(r#"{{"op":"makeRoom","args":[{{"starter":"box","size":[40,40,30]}},{{"name":"Hall"{gravity}}}]}}"#);
+    made(&[vec![hull("[-40,-40,-20]", "[60,70,50]"), hall], more.to_vec()].concat())
+}
+
+/// A platform 10 ft square in the hall, 10 ft over its floor.
+fn stage() -> String {
+    format!(r#"{{"op":"makeRoom","args":[{{"seen":{{"kind":"pieces","pieces":[{}]}},"frame":{}}},{{"name":"Stage","platform":{{"in":"@Hall"}}}}]}}"#, rect("p1", [-5.0, -5.0, 5.0, 5.0], 0.0, 4.0), at(0.0, 0.0, 10.0))
+}
+
+fn edge(name: &str, edge: &str, open: bool) -> String {
+    format!(r#"{{"op":"setRoomEdge","args":["@{name}","{edge}",{open}]}}"#)
+}
+
+fn answers(s: &State, name: &str) -> Vec<Holds> {
+    holds(s, name).into_iter().map(|x| x.1).collect()
+}
+
+/// Which way off the stage somebody on it is stopped: toward -y, +x, +y and -x, whatever the order of the parts in the file.
+fn stops(s: &State) -> [bool; 4] {
+    let from = [0.0, 0.0, 13.0];
+    let one = |d: &Arc<Design>| [[0.0, -9.0, 13.0], [9.0, 0.0, 13.0], [0.0, 9.0, 13.0], [-9.0, 0.0, 13.0]].map(|to| stopped(d, &from, &to, 0.02, flight_state()).is_some());
+    let [a, b, c] = orders(s.design()).map(|d| one(&d));
+    assert_eq!((a, a), (b, c), "in another order");
+    a
+}
+
+#[test]
+fn a_platforms_edges_are_open_until_held() {
+    for floats in [true, false] {
+        let what = if floats { "where people float" } else { "where they would fall" };
+        let s = hall(floats, &[stage()]);
+        // No check names them, or `is_sound` would say so.
+        is_sound(what, &s);
+        assert_eq!((answers(&s, "Stage"), sheets(&s, "Stage"), stops(&s)), (vec![Holds::Open; 4], vec![], [false; 4]), "{what}");
+        let one = then(&s, &edge("Stage", "p1.1", false));
+        is_sound(what, &one);
+        assert_eq!((answers(&one, "Stage"), sheets(&one, "Stage")), (vec![Holds::Open, Holds::Barrier, Holds::Open, Holds::Open], vec!["p1.1".to_owned()]), "{what}");
+        assert_eq!(stops(&one), [false, true, false, false], "{what}");
+        // Its barrier goes as high as its gravity.
+        let id = |s: &State| named(s, "Stage").parts.iter().find(|p| p.job == OwnedJob::Edge && p.key == "p1.1").unwrap().part.unwrap();
+        let tall = |s: &State| part_bounds(s.design().parts.held(id(s)).unwrap()).map(|b| b.max[2] - b.min[2]).unwrap();
+        let high = height_ft(one.companion(), &platform_of(&named(&one, "Stage")).unwrap()).unwrap();
+        assert!((tall(&one) - high).abs() < 0.1, "{what}: {} ft, and its gravity {high}", tall(&one));
+        let full = then(&one, r#"{"op":"setRoom","args":["@Stage",{"gravityHeight":"full"}]}"#);
+        assert!(tall(&full) > EDGE_BARRIER_FT + 1.0, "{what}: {} ft", tall(&full));
+        // One that somebody deleted leaves the edge open, and holding it again brings it back.
+        let less = then(&one, &format!(r#"{{"op":"deletePart","args":[{}]}}"#, id(&one)));
+        assert_eq!(answers(&less, "Stage"), [Holds::Open; 4], "{what}");
+        is_sound(what, &less);
+        assert_eq!(sheets(&then(&less, &edge("Stage", "p1.1", false)), "Stage"), ["p1.1"], "{what}");
+        // All at once, one of them open again, and none.
+        let all = then(&one, &edge("Stage", "all", false));
+        is_sound(what, &all);
+        assert_eq!((answers(&all, "Stage"), stops(&all)), (vec![Holds::Barrier; 4], [true; 4]), "{what}");
+        let but = then(&all, &edge("Stage", "p1.2", true));
+        assert_eq!((held_edges(&named(&but, "Stage")), sheets(&but, "Stage").len()), (["p1.0", "p1.1", "p1.3"].map(Text::from).to_vec(), 3), "{what}");
+        let none = then(&all, &edge("Stage", "all", true));
+        assert_eq!((held_edges(&named(&none, "Stage")), sheets(&none, "Stage"), stops(&none)), (vec![], vec![], [false; 4]), "{what}");
+        let why = sent(&s, &[edge("Stage", "p1.9", false)]).err().unwrap().message;
+        assert!(why.contains("its edges are p1.0, p1.1, p1.2 and p1.3") && why.ends_with("Nothing was changed."), "{why}");
+    }
+}
+
+/// `'all'` on a room of another kind, where the edges are held by themselves.
+#[test]
+fn all_edges_of_a_room_at_once() {
+    let s = made(&[deck(), vec![open_room("Walkway", 0.0, &[rect("p1", [-10.0, 0.0, 10.0, 10.0], 0.0, 9.0)])]].concat());
+    let open = then(&s, &edge("Walkway", "all", true));
+    assert_eq!((sheets(&open, "Walkway"), answers(&open, "Walkway")), (vec![], vec![Holds::Open, Holds::Open, Holds::Hull, Holds::Open]));
+    let shut = then(&open, &edge("Walkway", "all", false));
+    assert_eq!((sheets(&shut, "Walkway"), named(&shut, "Walkway").open_edges.len()), (sheets(&s, "Walkway"), 0));
+}
+
+/// What somebody chose of an edge of a room and of a platform stays with that side.
+#[test]
+fn held_and_open_by_hand_survive_a_new_corner_a_split_and_a_copy() {
+    let walkway = made(&[deck(), vec![open_room("Walkway", 0.0, &[rect("p1", [-10.0, 0.0, 10.0, 10.0], 0.0, 9.0)])]].concat());
+    // The side toward +x of each, at x `x1`, from y `y0` to `y1`.
+    for (name, s, [x0, y0, x1, y1], open, off) in [("Walkway", walkway, [-10.0, 0.0, 10.0, 10.0], true, -25.0), ("Stage", hall(true, &[stage()]), [-5.0, -5.0, 5.0, 5.0], false, 12.0)] {
+        let s = then(&s, &edge(name, "p1.1", open));
+        assert_eq!(chosen_edges(&named(&s, name)), [Text::from("p1.1")], "{name}");
+        // A corner more on the side before it, so that it gets the next number.
+        let drawn = format!(
+            r#"{{"op":"reshapeRoom","args":["@{name}",{{"seen":{{"kind":"pieces","pieces":[{{"id":"p1","outline":[{{"at":[{x0},{y0}]}},{{"at":[0,{}]}},{{"at":[{x1},{y0}]}},{{"at":[{x1},{y1}]}},{{"at":[{x0},{y1}]}}],"floor":{{"z":0,"x":0,"y":0}},"ceiling":{{"z":9,"x":0,"y":0}}}}]}}}}]}}"#,
+            y0 - 2.0
+        );
+        let now = then(&s, &drawn);
+        assert_eq!(chosen_edges(&named(&now, name)), [Text::from("p1.2")], "{name}");
+        is_sound(name, &now);
+        // Cut across it: it goes on in both halves, and no other side of them is so.
+        let mid = (y0 + y1) / 2.0;
+        let two = then(&s, &format!(r#"{{"op":"splitRoom","args":["@{name}",[[-30,{mid}],[30,{mid}]]]}}"#));
+        is_sound(name, &two);
+        let halves: Vec<Text> = two.companion().rooms.as_ref().unwrap().rooms.iter().filter(|(_, r)| r.name != *"Hall").map(|(k, _)| k.clone()).collect();
+        assert_eq!(halves.len(), 2, "{name}");
+        let what = if open { Holds::Open } else { Holds::Barrier };
+        for k in &halves {
+            let on = |e: &RoomEdge| (e.a[0] - x1).abs() < 0.2 && (e.b[0] - x1).abs() < 0.2;
+            let l = room_edges(two.design(), two.companion(), k).unwrap();
+            assert!(l.iter().any(on) && l.iter().all(|e| (e.holds == what) == on(e)), "{name}: {:?}", l.iter().map(|e| (&e.key, e.holds)).collect::<Vec<_>>());
+        }
+        let copied = then(&s, &format!(r#"{{"op":"duplicateRooms","args":[["@{name}"],{}]}}"#, at(off, 0.0, 0.0)));
+        let copy = named(&copied, &format!("{name} 2"));
+        assert_eq!(chosen_edges(&copy), [Text::from("p1.1")], "{name}");
+        assert_eq!(sheets(&copied, &format!("{name} 2")).contains(&"p1.1".to_owned()), !open, "{name}");
+        is_sound(name, &copied);
+    }
+}
+
+/// A platform's edges are its own matter: the room beside keeps its rail and its very parts, and a room that is no platform is held all round where people float, as before.
+#[test]
+fn no_other_room_changes() {
+    let gallery = open_room("Gallery", 12.0, &[rect("p1", [20.0, -5.0, 28.0, 5.0], 0.0, 8.0)]);
+    let s = hall(false, &[stage(), gallery]);
+    assert_eq!(sheets(&s, "Gallery"), ["p1.3"]);
+    let parts = |s: &State| -> Vec<Arc<Part>> { named(s, "Gallery").parts.iter().filter_map(|p| s.design().parts.held(p.part?).cloned()).collect() };
+    let now = then(&s, &edge("Stage", "all", false));
+    let (a, b) = (parts(&s), parts(&now));
+    assert!(a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| Arc::ptr_eq(x, y)));
+    assert_eq!(holds(&now, "Gallery"), holds(&s, "Gallery"));
+
+    let deck = [open_room("Deck", 10.0, &[rect("p1", [-5.0, -5.0, 5.0, 5.0], 0.0, 9.0)]), r#"{"op":"keepInside","args":["@Deck","@Hall"]}"#.to_owned()];
+    let s = hall(true, &deck);
+    assert_eq!((sheets(&s, "Deck").len(), answers(&s, "Deck")), (4, vec![Holds::Barrier; 4]));
 }

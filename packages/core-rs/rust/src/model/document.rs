@@ -11,7 +11,9 @@ use crate::format::design::{load_soh, save_soh, Design};
 use crate::format::errors::SohError;
 use crate::format::parts::{Part, PartId};
 use crate::interior::entrances::follow_ground;
+use crate::interior::keeps_to_part::follow_parts_filled;
 use crate::interior::outer::follow_hull;
+use crate::interior::trim::follow_trimmed;
 use crate::interior::twins::follow_twins;
 use crate::model::change::{amended_change, respanned, ChangeEvent, ChangeRecord, How, Who};
 use crate::model::edit::{Command, Cx, Done, State};
@@ -68,9 +70,9 @@ fn surface(s: &State) -> Option<&SurfaceEntry> {
     s.companion().surface.as_deref()
 }
 
-/// A step with what goes along once it is made, as part of it: the other side of forms that are on both, of rooms that are twins or linked copies, the joints that keep to a hull, and the ways out to the ground.
+/// A step with what goes along once it is made, as part of it: the other side of forms that are on both, of rooms that are twins or linked copies, the rooms made from hull parts, the joints that keep to a hull, the rooms trimmed to one, and the ways out to the ground.
 fn with_followers(before: &State, done: Done) -> Result<Done, SohError> {
-    follow_ground(before, follow_hull(before, follow_twins(before, follow_sides(before, done)?)?)?)
+    follow_ground(before, follow_trimmed(before, follow_hull(before, follow_parts_filled(before, follow_twins(before, follow_sides(before, done)?)?)?)?)?)
 }
 
 impl DesignDocument {
