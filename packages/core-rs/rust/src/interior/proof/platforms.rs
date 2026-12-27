@@ -774,6 +774,8 @@ fn a_hallway_opens_onto_it() {
     let s = also(&bare, &k.edit(r##","joint":"#0""##));
     let l = &links(&s)[0];
     let ends: Vec<Text> = l.ends.iter().filter_map(|e| if let LinkEnd::Room { room, .. } = e { Some(room.clone()) } else { None }).collect();
+    // The hallway leads into the hall as well: one steps off the platform there.
+    assert_eq!((problems(&bare), problems(&s)), (vec![], vec![]));
     assert!(l.gap.is_none() && ends.contains(&key(&s, "Deck")) && ends.contains(&key(&s, "Way")) && !ends.contains(&key(&s, "Hall")), "{ends:?}, {:?}", l.gap);
     let w = Walks::of(&s);
     for y in [-1.7, 0.3, 1.4] {

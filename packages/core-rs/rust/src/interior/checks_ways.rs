@@ -8,7 +8,7 @@ use super::extent::{grown, meets, room_bounds};
 use super::links::rooms_of;
 use super::make::{came_along, is_ceiling, light_of_surface};
 use super::paths::walked_ids;
-use super::platforms::platform_of;
+use super::platforms::{host_of, platform_of};
 use super::room_light::lit_from_above;
 use super::shape::listed;
 use super::slabs::{slab_between, walked_now, Walk, SHARED_FT};
@@ -46,9 +46,15 @@ fn for_people(r: &RoomRecord) -> bool {
     r.walked != Walked::Nowhere && !r.crawl && platform_of(r).is_none() && !r.parts.iter().any(|p| p.job == OwnedJob::Walked && is_users(p))
 }
 
-/// The rooms each link lets people through between, or into from outside: all but windows, places that are only marked, and gaps.
+/// The rooms each link lets people through between, or into from outside: all but windows, places that are only marked, and gaps. One onto a platform leads into the room it stands in too,
+/// as people step off it there.
 fn ways(e: &RoomsEntry) -> Vec<Vec<Text>> {
-    e.links.values().filter(|l| l.kind != RoomLinkKind::Window && !l.planned && l.gap.is_none()).map(|l| rooms_of(l)).collect()
+    let with_hosts = |mut l: Vec<Text>| {
+        let hosts: Vec<Text> = l.iter().filter_map(|k| host_of(e, k)).collect();
+        l.extend(hosts);
+        l
+    };
+    e.links.values().filter(|l| l.kind != RoomLinkKind::Window && !l.planned && l.gap.is_none()).map(|l| with_hosts(rooms_of(l))).collect()
 }
 
 /// Whether a room has a way in by the game's own rules, whatever the record says: a walked space, a doorway or a lift that meets its walked
