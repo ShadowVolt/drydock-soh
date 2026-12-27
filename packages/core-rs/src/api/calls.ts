@@ -4232,7 +4232,8 @@ export function shapeNotes(d: Design): Problem[] {
 /**
  * referenceFrame(view): the right (u) and up (v) of a picture put on the axis view `view`, facing the camera the
  * renderer uses for that view, so the side a fit scores and the side the view draws agree. left: u [0, -1, 0]; right:
- * [0, 1, 0]; front: [-1, 0, 0]; back: [1, 0, 0] (v [0, 0, 1] for these four); top: u [1, 0, 0], v [0, 1, 0].
+ * [0, 1, 0]; front: [-1, 0, 0]; back: [1, 0, 0] (v [0, 0, 1] for these four); top: u [1, 0, 0]; bottom:
+ * [-1, 0, 0] (v [0, 1, 0] for these two).
  */
 export function referenceFrame(view: ReferenceView): {
     readonly u: Vec3;

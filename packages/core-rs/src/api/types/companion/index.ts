@@ -49,7 +49,7 @@ export interface ReferencePlane {
     readonly id: string;
     readonly file: string;
     /**
-     * The axis view it was put on ('front', 'back', 'left', 'right', 'top'), or null for a plane placed any other way. A
+     * The axis view it was put on ('front', 'back', 'left', 'right', 'top', 'bottom'), or null for a plane placed any other way. A
      * plane that names a view has that view's frame as its u and v (referenceFrame, within 1e-6); one turned off it is null.
      */
     readonly view: FitView | null;

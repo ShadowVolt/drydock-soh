@@ -1380,7 +1380,7 @@ export const ORBIT_ORIENTATIONS: Readonly<{
 }> = freeze({ Random: 0, Upright: 1, "Upside Down": 2, "Nose Down": 3, "Tail Down": 4, "Port Side Down": 5, "Starboard Side Down": 6 });
 
 /** The views fitToReference takes. Frozen. */
-export const REFERENCE_VIEWS: readonly ReferenceView[] = freeze(['front', 'back', 'left', 'right', 'top']);
+export const REFERENCE_VIEWS: readonly ReferenceView[] = freeze(['front', 'back', 'left', 'right', 'top', 'bottom']);
 
 /**
  * BIT_HIDE: the game's hide flag in a part's header bits (AuScPart BIT_Hide,

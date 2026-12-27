@@ -265,6 +265,7 @@ pub enum FitView {
     Left,
     Right,
     Top,
+    Bottom,
 }
 
 /// A picture placed round the design to model from. Feet.
