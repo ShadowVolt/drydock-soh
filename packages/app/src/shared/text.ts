@@ -474,8 +474,8 @@ const CAUSE_WORDS: Readonly<Record<string, CauseWords>> = {
     'Make the cut or the union again, or merge the points that stand off the line into the next ones.',
   ),
   'thin-wedges': cause('Thin wedges', 'Long, narrow faces side by side catch the light as a fan of streaks.', 'Shade the part anew: Shade Smooth, under Mesh › Shading.'),
-  'flat-bands': cause('Flat bands on a round surface', 'A round wall shows flat stripes, while the rest of the part is smooth.', 'Pick the faces of that wall and use Shade Smooth, under Mesh › Shading.'),
-  'light-breaks': cause('Broken shading', 'A line shows in the light where the surface has no edge.', 'Shade the part anew: Shade Smooth, under Mesh › Shading.'),
+  'flat-bands': cause('Flat bands', 'A round wall shows flat stripes, while the rest of the part is smooth.', 'Pick the faces of that wall and use Shade Smooth, under Mesh › Shading.'),
+  'light-breaks': cause('Shading line', 'A line shows in the light where the surface has no edge.', 'Shade the part anew: Shade Smooth, under Mesh › Shading.'),
 };
 
 /** The app's words, by place; TEXT below adds the keymap's. */
@@ -6919,7 +6919,7 @@ const BASE = {
     bay: {
       title: 'Test Ship Fit', prompt: 'Choose a ship file, type a size, or choose a vehicle.', noRoom: 'Select the room to try it in.', craft: 'Test with', kinds: { file: 'Ship', box: 'Size', vehicle: 'Vehicle' }, file: 'Choose Ship…', chosen: (name: string) => `Trying ${name}.`,
       width: 'Width', length: 'Length', height: 'Height', vehicle: 'Vehicle', vehicles: { ground: 'Ground', water: 'Water', space: 'Space', rocket: 'Rocket' }, gear: 'Landing gear', gearDown: 'Gear down', gearUp: 'Gear up', wayIn: 'Approach', straight: 'Straight', drawn: 'Drawn', drawWay: 'Click the approach, from outside to the resting place. Enter ends it.',
-      drag: 'Drag the ship to move it, or the dot by its bow to turn it.', back: 'Center', working: 'Trying…', gone: 'The ship file is no longer held. Choose it again.',
+      drag: 'Drag the ship to move it, or the dot by its bow to turn it.', noPlace: 'There is no place on this floor where it can rest, so no ship is shown.', back: 'Center', working: 'Trying…', gone: 'The ship file is no longer held. Choose it again.',
       lets: 'The game lets it in.', letsNot: (why: string) => `The game doesn't let it in: ${why}`, letsBut: (what: string) => `The game lets it in. ${what}`, pressEnter: 'End Path',
       why: { 'pivot-not-in-room': "its pivot isn't in the room.", 'no-floor': "It doesn't rest on the floor there.", 'starts-inside-hull': 'the approach starts inside the ship.', 'door-shut-on-line': 'The door has to be opened first.', 'line-blocked': 'something solid stands on the approach.', 'height-not-known': "The vehicle's height isn't known, so the ceiling isn't checked." },
       noHold: "The ship has no gravity module, so away from an atmosphere nothing holds it to the floor.",
@@ -6932,7 +6932,7 @@ const BASE = {
     links: {
       prompt: {
         door: 'Click a wall for the door. Esc closes the tool.',
-        opening: 'Click a wall for the opening, or a floor away from the walls for a hatch. Esc closes the tool.',
+        opening: 'Click a wall, a floor or a ceiling for the opening. Esc closes the tool.',
         window: 'Click a wall for the window. Esc closes the tool.',
         picked: 'Click the parts of the door, then press Enter.',
         windowPicked: 'Select a hull or mesh part, then press Enter.',
