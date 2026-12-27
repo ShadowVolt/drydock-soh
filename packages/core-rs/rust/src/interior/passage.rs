@@ -205,6 +205,12 @@ fn floor_under(voids: &[Arc<Part>], faces: &Arc<Mesh>, from: &Vec3, up: &Vec3) -
     Some(floor)
 }
 
+/// The walked space ahead, no farther than `most`. A ray along the seam between two flats of a round wall may go through between them: what it meets next is where the space ends at something that is
+/// cut out of it, as a platform is, and no way into it.
+fn space_ahead(voids: &[Arc<Part>], from: &Vec3, way: &Vec3, most: f64) -> Option<Reach> {
+    void_ahead(voids, from, way).filter(|r| r.entry <= most && is_inside_faces(&r.faces, &add_scaled(from, way, (r.entry + r.exit) / 2.0)))
+}
+
 /// The way through an opening. Nothing where a side has no walked space near: a look-only room is joined by its hole alone.
 pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohError> {
     let p = s.place;
@@ -216,7 +222,7 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
     // Where along the opening both walked spaces lie ahead: its middle at path height, then its middle, then nearer its sides.
     let ways = [1.0, -1.0].map(|k| col(&p.frame, 2).map(|x| x * k));
     let reach = |i: usize, at: &Vec2| match &s.sides[i] {
-        Beyond::Walked(voids) => void_ahead(voids, &along(p, at[0], at[1], 0.0), &ways[i]).filter(|r| r.entry <= most_off[i]).map(Some),
+        Beyond::Walked(voids) => space_ahead(voids, &along(p, at[0], at[1], 0.0), &ways[i], most_off[i]).map(Some),
         _ => Some(None),
     };
     let low = (lo[1] + path_up_ft()).min(mid[1]);
@@ -519,7 +525,7 @@ fn open_way(p: &Place, met: &[Met], at: &Vec2, most_off: &Vec2, sides: &[Beyond;
             let least = 0.1 / hypot2(d[0], d[1]).max(0.1);
             let ahead = |s: f64| {
                 let y = (q[1] + d[1] * s).max(floors[i].map_or(f64::NEG_INFINITY, |f| f + 0.3));
-                void_ahead(voids, &along(p, q[0] + d[0] * s, y, 0.0), &way).filter(|x| x.entry <= most_off[i])
+                space_ahead(voids, &along(p, q[0] + d[0] * s, y, 0.0), &way, most_off[i])
             };
             let nearest = (0..10).map(|k| least + (1.0 - least) * f64::from(k) / 10.0).find_map(ahead);
             nearest.map_or([r.entry, r.exit], |x| [x.entry, x.exit])
@@ -535,7 +541,7 @@ fn open_way(p: &Place, met: &[Met], at: &Vec2, most_off: &Vec2, sides: &[Beyond;
     let voids = |i: usize| if let Beyond::Walked(voids) = &sides[i] { &voids[..] } else { &[][..] };
     let begins = |i: usize, q: &Vec2| {
         let way = col(&p.frame, 2).map(|x| x * [1.0, -1.0][i]);
-        void_ahead(voids(i), &along(p, q[0], q[1], 0.0), &way).filter(|x| x.entry <= most_off[i]).map(|x| [x.entry, x.exit])
+        space_ahead(voids(i), &along(p, q[0], q[1], 0.0), &way, most_off[i]).map(|x| [x.entry, x.exit])
     };
     Some(followed(out, at, &begins))
 }
