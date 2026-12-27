@@ -358,6 +358,7 @@ fn feet_of_mesh(m: &Arc<Mesh>, inward: bool, is_floor: &dyn Fn(u32, &Vec3) -> bo
 /// A way through a room's side, in the room's frame: one of its own joints but a window, or of a platform's in it, whose joints are in the same walls. People go through it, whatever else is
 /// behind it.
 struct Way {
+    at: Mat4,
     inv: Mat4,
     outline: Vec<Vec2>,
 }
@@ -382,10 +383,18 @@ impl Trial {
             let Some(of) = e.rooms.get(&k) else { continue };
             let to = multiply(&to_room, &of.frame);
             for (_, o) in openings_of(c, &k)?.into_iter().filter(|(l, _)| !is_window(l)) {
-                ways.push(Way { inv: invert_affine(&multiply(&to, &o.at))?, outline: o.straight() });
+                let at = multiply(&to, &o.at);
+                ways.push(Way { at, inv: invert_affine(&at)?, outline: o.straight() });
             }
         }
         Ok(Trial { ways, feet: feet_at(e, key)?, platform: platform_of(r).is_some(), floats: !r.gravity.is_empty() && r.gravity.iter().all(|g| !g.on) })
+    }
+}
+
+impl Trial {
+    /// How far before or behind an edge a mouth may be to count as one in its wall: a room's may lean, and be that far from over its foot at the top of a barrier.
+    fn reach_ft(&self) -> f64 {
+        if self.platform { SIDE_REACH_FT } else { EDGE_BARRIER_FT }
     }
 }
 
@@ -399,6 +408,27 @@ impl Way {
         }
         let far = -q[2] / to[2];
         far.abs() <= SIDE_REACH_FT && inside2(&[q[0] + far * to[0], q[1] + far * to[1]], &self.outline)
+    }
+
+    /// Where a way that begins over the floor comes through an upright sheet over an edge: from and to along it, as shares, and how far over the floor it begins. As much more to either side as
+    /// its mouth is before or behind the sheet, for whoever leaves it at a slant. None for one that leads elsewhere, or that people at the edge walk through (`met_at`).
+    fn over(&self, e: &Foot, reach_ft: f64) -> Option<(f64, f64, f64)> {
+        if apply_vector(&self.inv, &e.out)[2] > -0.5 {
+            return None;
+        }
+        let line = sub(&e.floor[1], &e.floor[0]);
+        let along = add_scaled(&line, &e.up, -dot(&line, &e.up));
+        let long = length(&along);
+        let l: Vec<Vec3> = self.outline.iter().map(|p| sub(&apply_point(&self.at, &[p[0], p[1], 0.0]), &e.floor[0])).collect();
+        let far = l.iter().map(|p| dot(p, &e.out)).sum::<f64>() / l.len().max(1) as f64;
+        if l.is_empty() || long < 1e-6 || far.abs() > reach_ft {
+            return None;
+        }
+        let ends = |f: &dyn Fn(&Vec3) -> f64| l.iter().map(f).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(x), b.max(x)));
+        let (from, to) = ends(&|p| dot(p, &along) / (long * long));
+        let (low, high) = ends(&|p| dot(p, &e.up) - dot(&line, &e.up) * (dot(p, &along) / (long * long)));
+        let more = far.abs() / long;
+        (low > HEIGHTS_FT[0] && high > low).then_some((from - more, to + more, low))
     }
 }
 
@@ -427,7 +457,8 @@ fn met_at(d: &Arc<Design>, r: &RoomRecord, by: &Trial, e: &Foot, t: f64) -> Resu
     let met = stepped_at(d, r, by, e, t)?;
     let foot = lerp(&e.floor[0], &e.floor[1], t);
     let on_steps = |q: &[Vec3; 4]| (q[0][2] - foot[2]).abs() < MIDDLE_FT && inside2(&[foot[0], foot[1]], &q.map(|p| [p[0], p[1]]));
-    let opened = || by.feet.iter().any(on_steps) || HEIGHTS_FT.iter().any(|h| by.ways.iter().any(|w| w.takes(&add_scaled(&foot, &e.up, *h), &e.out)));
+    // One that begins higher over the floor opens only the heights it takes people at (`stepped_at`).
+    let opened = || by.feet.iter().any(on_steps) || by.ways.iter().filter(|w| w.over(e, by.reach_ft()).is_none()).any(|w| HEIGHTS_FT.iter().any(|h| w.takes(&add_scaled(&foot, &e.up, *h), &e.out)));
     Ok(if matches!(met, Met::Floats | Met::Nothing) && opened() { Met::GoesOn } else { met })
 }
 
@@ -451,6 +482,7 @@ fn stepped_at(d: &Arc<Design>, r: &RoomRecord, by: &Trial, e: &Foot, t: f64) -> 
         for s in &SHUT {
             let met = match path_blocker(d, &a, &b, s)? {
                 Some(x) => Met::Part(x.part.id),
+                None if by.ways.iter().any(|w| w.takes(&add_scaled(&floor, &e.up, h), &e.out)) => Met::GoesOn,
                 None if by.platform && floats_at(d, &b)? => Met::Floats,
                 None if goes_on(d, &b, &up, if by.floats { f64::INFINITY } else { h + MIDDLE_FT })? => Met::GoesOn,
                 None => Met::Nothing,
@@ -558,7 +590,7 @@ fn thinned(ring: &[Vec3]) -> Vec<Vec3> {
 
 /// The edge barriers a room wants, in its frame: one a side that nothing solid holds without it. None where another walked space
 /// goes on, where one of the room's joints opens the way, or where the edge is open on purpose, as a platform's are until somebody holds them. A slanting sheet blocks only where it stands,
-/// so each follows its own side (OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:25671-25680).
+/// so each follows its own side (OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:25671-25680). Under a way that begins higher in the wall it ends where that begins.
 pub fn edge_barriers(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, r: &Arc<RoomRecord>) -> Result<Vec<WantedPart>, SohError> {
     // The ship without the ones it has now, or each would hold its own edge.
     let own: Vec<PartId> = r.parts.iter().filter(|p| p.job == OwnedJob::Edge && !p.users).filter_map(|p| p.part).collect();
@@ -576,19 +608,30 @@ pub fn edge_barriers(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, r: &Arc<Ro
         if choice.is_open(&e.key) {
             continue;
         }
+        let ways: Vec<(f64, f64, f64)> = by.ways.iter().filter_map(|w| w.over(&e, by.reach_ft())).collect();
         for (from, to, met) in met_along(&bare, r, &by, &e)? {
-            if !matches!(met, Met::Floats | Met::Nothing) || (to - from) * distance(&e.low[0], &e.low[1]) < 0.01 {
+            if !matches!(met, Met::Floats | Met::Nothing) {
                 continue;
             }
-            let at = |t: f64| {
-                let [low, high, floor] = [&e.low, &e.high, &e.floor].map(|l| lerp(&l[0], &l[1], t));
-                let tall = dot(&sub(&high, &low), &e.up).min(most + dot(&sub(&floor, &low), &e.up));
-                (low, add_scaled(&low, &e.up, tall.max(0.0)))
-            };
-            let ((a, up_a), (b, up_b)) = (at(from), at(to));
-            let sheet = thinned(&[a, b, up_b, up_a]);
-            if sheet.len() >= 3 && length(&newell(&sheet)) / 2.0 >= LEAST_SHEET_FT2 {
-                sheets.get_or_set(e.key.clone(), Vec::new).push(sheet);
+            let mut ends: Vec<f64> = ways.iter().flat_map(|w| [w.0, w.1]).filter(|t| *t > from && *t < to).chain([from, to]).collect();
+            ends.sort_by(f64::total_cmp);
+            for s in ends.windows(2) {
+                let (from, to) = (s[0], s[1]);
+                let middle = (from + to) / 2.0;
+                let top = ways.iter().filter(|w| w.0 < middle && middle < w.1).map(|w| w.2).fold(most, f64::min);
+                if (to - from) * distance(&e.low[0], &e.low[1]) < 0.01 {
+                    continue;
+                }
+                let at = |t: f64| {
+                    let [low, high, floor] = [&e.low, &e.high, &e.floor].map(|l| lerp(&l[0], &l[1], t));
+                    let tall = dot(&sub(&high, &low), &e.up).min(top + dot(&sub(&floor, &low), &e.up));
+                    (low, add_scaled(&low, &e.up, tall.max(0.0)))
+                };
+                let ((a, up_a), (b, up_b)) = (at(from), at(to));
+                let sheet = thinned(&[a, b, up_b, up_a]);
+                if sheet.len() >= 3 && length(&newell(&sheet)) / 2.0 >= LEAST_SHEET_FT2 {
+                    sheets.get_or_set(e.key.clone(), Vec::new).push(sheet);
+                }
             }
         }
     }
