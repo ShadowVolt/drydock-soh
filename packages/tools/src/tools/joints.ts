@@ -2,7 +2,7 @@
 // Claude's tools for what joins rooms: doors, openings, windows, corridors, stairs, lifts and entrances, each change one undo
 // step. add_door_between and add_window keep working beside them. A joint is named as list_rooms with room gives it.
 import {
-  addCorridor as addCorridorEdit, addEntrance as addEntranceEdit, addLiftLink, addRoomLink, addSteps as addStepsEdit, closeGap as closeGapEdit, DOOR_PLAY_SIZES, editCorridor, findAnotherWay, heightAboveFloor, heightOfCeiling, markEntrance, removeRoomLink, setLiftLink, setRoomLink, unmarkEntrance, wallsAt,
+  addCorridor as addCorridorEdit, addEntrance as addEntranceEdit, addLiftLink, addRoomLink, addSteps as addStepsEdit, closeGap as closeGapEdit, DOOR_PLAY_SIZES, editCorridor, findAnotherWay, heightAboveFloor, heightOfCeiling, markEntrance, removeRoomLink, roomGrab, setLiftLink, setRoomLink, unmarkEntrance, wallsAt,
   type Corner, type Leg, type LiftLinkStop, type Mat4, type RoomLink, type RoomRecord, type RoomRow, type Run, type Vec3,
 } from '@drydock-soh/core/api';
 import type { Pair } from '../questions';
@@ -148,6 +148,16 @@ function onWall(at: Vec3, foot: Vec3, out: Vec3, up: Vec3): Vec3 {
   const high = dot(sub(p, foot), up);
   return Math.abs(high) < 1.5 ? add(p, up, -high) : p;
 }
+/** The wall of a room from a hull part or a model at a place higher up than a foot of it is near: the one that people would run into there. Null for none, and in a drawn room. */
+function wallHigherUp(pair: Pair, room: string, at: Vec3): Spot | null {
+  const { frame, seen } = roomOf(pair, room);
+  if (seen.kind === 'pieces' || seen.kind === 'run') return null;
+  const up = axis(frame, 2);
+  const g = roomGrab(pair.design, pair.companion, { room, of: 'hull', at, toward: sub(add(placeOf(frame), up), at), nearFt: NEAR_FT });
+  const into = g && g.held === 'wall' ? level(back(g.out), up) : null;
+  if (!g || !into || Math.hypot(...sub(g.at, at)) > NEAR_FT) return null;
+  return { at: g.at, into, up, width: Infinity, height: Infinity };
+}
 function spotFor(tool: string, pair: Pair, from: KeptRoom, to: KeptRoom | null, at: Vec3 | undefined): Spot {
   const mine = wallsOf(pair, from.key);
   const shared = to && sharedWall(mine, wallsOf(pair, to.key), at);
@@ -155,7 +165,7 @@ function spotFor(tool: string, pair: Pair, from: KeptRoom, to: KeptRoom | null, 
   if (shared) return { at: at ? onWall(at, shared.at, shared.out, shared.up) : shared.at, into: back(shared.out), up: shared.up, width: shared.width, height: shared.height };
   if (!at) return refuse(tool, to ? `${from.row.name} and ${to.row.name} share no wall. by 'corridor' joins rooms that stand apart, move_rooms brings them together, and at says a place of your own.` : `say where: at, on the floor in a wall of ${from.row.name}.`);
   const near = nearestWall(mine, at);
-  if (!near || near.far > NEAR_FT) return refuse(tool, `there is no wall of ${from.row.name} at ${point(at)}${near ? `; the nearest is at ${point(near.at)}` : ''}.`);
+  if (!near || near.far > NEAR_FT) return wallHigherUp(pair, from.key, at) ?? refuse(tool, `there is no wall of ${from.row.name} at ${point(at)}${near ? `; the foot of the nearest is at ${point(near.at)}, and sill says how high over it a joint starts` : ''}.`);
   const w = near.wall;
   return { at: onWall(at, near.at, w.out, w.up), into: back(w.out), up: w.up, width: dot(sub(w.b, w.a), sub(w.b, w.a)) ** 0.5, height: w.height };
 }
@@ -175,7 +185,8 @@ function flatFor(tool: string, pair: Pair, from: KeptRoom, at: Vec3 | undefined,
   const near = lies ? null : nearestWall(wallsOf(pair, from.key), at);
   if (near && near.far <= NEAR_FT) return null;
   const spot = flatSpot(pair, from.key, at, lies ?? null);
-  if (!spot) return refuse(tool, `there is no ${lies ?? 'wall, floor or ceiling'} of ${from.row.name} within ${NEAR_FT} ft of ${point(at)}${near ? `; the nearest wall is at ${point(near.at)}` : ''}.`);
+  if (!spot && !lies && wallHigherUp(pair, from.key, at)) return null;
+  if (!spot) return refuse(tool, `there is no ${lies ?? 'wall, floor or ceiling'} of ${from.row.name} within ${NEAR_FT} ft of ${point(at)}${near ? `; the foot of the nearest wall is at ${point(near.at)}, and sill says how high over it a joint starts` : ''}.`);
   return spot;
 }
 
@@ -187,7 +198,7 @@ const joinRooms = roomTool(
     from: ROOM,
     to: { type: 'string', required: true, description: "the other room's name, or 'outside'" },
     by: { type: 'string', required: true, description: 'how', schema: { type: 'string', enum: ['door', 'opening', 'window', 'corridor'] } },
-    at: { type: 'array', description: 'where, on the floor in the wall; to the outside also a place on a floor or a ceiling. The middle of the shared wall when left out', schema: POINT },
+    at: { type: 'array', description: 'where in the wall: on the floor, or higher up, where it is to start; to the outside also a place on a floor or a ceiling. The middle of the shared wall when left out', schema: POINT },
     in: { type: 'string', description: 'to the outside: what of the room it goes through. Left out: a wall within 4 ft of at, else the floor or the ceiling there', schema: { type: 'string', enum: ['wall', 'floor', 'ceiling'] } },
     width: WIDTH,
     height: HEIGHT,

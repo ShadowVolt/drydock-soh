@@ -112,6 +112,23 @@ describe("Claude's tools for hull rooms and platforms", () => {
     await expect(call(s, 'set_room_edges', { room: 'Deck', edges: ['all', 'p1.1'], open: true })).rejects.toThrow(/'all' alone/);
   });
 
+  it('join_rooms and set_room_joint take a place halfway up the wall of a room from a hull part', async () => {
+    const { s } = await hull([-40, -40, 0], [40, 40, 40]);
+    await call(s, 'add_room_from_hull', { part: s.doc!.design.parts[0]!.id, name: 'Pod' });
+    const { text } = await call(s, 'join_rooms', { from: 'Pod', to: 'outside', by: 'opening', at: [40, 0, 20], width: 6, height: 8 });
+    expect(text).toMatch(/^Joined Pod and the outside by an opening, \S+, 6 by 8 ft at \(40, 0, 20\)/);
+    const [key] = Object.keys(recordsOf(companion(s))!.links);
+    const link = () => recordsOf(companion(s))!.links[key!]!;
+    expect(link().gap).toBeNull();
+    // A place off the wall means the wall by it.
+    await call(s, 'set_room_joint', { link: key, at: [2, 37.5, 25] });
+    expect(link().gap).toBeNull();
+    const to = (link().ends[0] as { at: readonly number[] }).at;
+    expect([to[3], to[7], to[11]].map((x) => Math.round(x! * 10) / 10)).toEqual([2, 40, 25]);
+    // In the open there is none, and the way with the foot of a wall is named.
+    await expect(call(s, 'join_rooms', { from: 'Pod', to: 'outside', by: 'opening', at: [0, 0, 20] })).rejects.toThrow(/the foot of the nearest wall is at .* sill/);
+  });
+
   it('set_firing_point, and back to the station', async () => {
     const s = new Session(rootedFiles(root));
     await call(s, 'new_design', { name: 'Gunboat' });
