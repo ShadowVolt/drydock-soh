@@ -301,7 +301,7 @@ fn by_size(items: &[ChartFace], members: &[usize]) -> Vec<usize> {
 // ------------------------------------------------------------------ eigen (3×3 symmetric, Jacobi)
 
 /// The eigenvalues, largest first, and a vector for each.
-fn eigen_sym(m: &[[f64; 3]; 3]) -> ([f64; 3], [Vec3; 3]) {
+pub(crate) fn eigen_sym(m: &[[f64; 3]; 3]) -> ([f64; 3], [Vec3; 3]) {
     let mut a = *m;
     let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     for _ in 0..50 {
