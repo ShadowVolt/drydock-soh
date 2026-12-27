@@ -237,7 +237,9 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
                     let most = (r.entry + r.exit) / 2.0;
                     let end = k * (r.entry + INTO_ROOM_FT).min(most);
                     let into = if i == 0 { s.path_into_ft.unwrap_or(2.0 * INTO_ROOM_FT) } else { 2.0 * INTO_ROOM_FT };
-                    let down = find_nearest_face(&r.faces, &along(p, at[0], at[1], end), &up.map(|x| -x));
+                    // Asked in the very plane of a level face, that face is found right there, however far aside it lies, as the underside of a platform farther in: then from a hair lower.
+                    let floor_from = |y: f64| { let from = along(p, at[0], y, end); find_nearest_face(&r.faces, &from, &up.map(|x| -x)).map(|h| (dot(&sub(&from, &h.loc), &up), h)) };
+                    let down = floor_from(at[1]).filter(|h| h.0 > 1e-3).or_else(|| floor_from(at[1] - 0.01)).map(|h| h.1);
                     let floor = down.filter(|_| !p.level).map(|h| dot(&sub(&h.loc, &col(&p.frame, 3)), &up));
                     Met { end, path_end: k * (r.entry + into).min(most), floor, reach: Some(r) }
                 }

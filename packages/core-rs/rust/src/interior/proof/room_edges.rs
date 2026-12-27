@@ -30,8 +30,9 @@ fn holds(s: &State, name: &str) -> Vec<(String, Holds)> {
     out
 }
 
+/// The edges with a barrier of their own. The one in the middle of a platform is none.
 fn sheets(s: &State, name: &str) -> Vec<String> {
-    let mut out: Vec<String> = named(s, name).parts.iter().filter(|p| p.job == OwnedJob::Edge && p.part.is_some()).map(|p| p.key.to_string()).collect();
+    let mut out: Vec<String> = named(s, name).parts.iter().filter(|p| p.job == OwnedJob::Edge && p.part.is_some() && p.key != *"under").map(|p| p.key.to_string()).collect();
     out.sort();
     out
 }
@@ -206,10 +207,12 @@ fn a_platforms_edges_are_open_until_held() {
         is_sound(what, &one);
         assert_eq!((answers(&one, "Stage"), sheets(&one, "Stage")), (vec![Holds::Open, Holds::Barrier, Holds::Open, Holds::Open], vec!["p1.1".to_owned()]), "{what}");
         assert_eq!(stops(&one), [false, true, false, false], "{what}");
-        // Its barrier goes as high as its gravity.
+        // Its barrier goes as high as its gravity: as people jump, and where the room's own weighs on them as well, all the way up with that.
         let id = |s: &State| named(s, "Stage").parts.iter().find(|p| p.job == OwnedJob::Edge && p.key == "p1.1").unwrap().part.unwrap();
         let tall = |s: &State| part_bounds(s.design().parts.held(id(s)).unwrap()).map(|b| b.max[2] - b.min[2]).unwrap();
-        let high = height_ft(one.companion(), &platform_of(&named(&one, "Stage")).unwrap()).unwrap();
+        let space = part_bounds(one.design().parts.held(named(&one, "Stage").parts.iter().find(|p| p.job == OwnedJob::Walked).unwrap().part.unwrap()).unwrap()).unwrap();
+        let high = space.max[2] - space.min[2];
+        assert!((high - if floats { height_ft(one.companion(), &platform_of(&named(&one, "Stage")).unwrap()).unwrap() } else { 20.0 }).abs() < 0.5, "{what}: {high} ft");
         assert!((tall(&one) - high).abs() < 0.1, "{what}: {} ft, and its gravity {high}", tall(&one));
         let full = then(&one, r#"{"op":"setRoom","args":["@Stage",{"gravityHeight":"full"}]}"#);
         assert!(tall(&full) > EDGE_BARRIER_FT + 1.0, "{what}: {} ft", tall(&full));

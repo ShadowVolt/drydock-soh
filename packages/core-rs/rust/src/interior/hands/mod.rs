@@ -158,6 +158,8 @@ bag! {
             twin: bool = "twin",
             /// A hallway's ends stay closed where they meet a room.
             walled: bool = "walled",
+            /// Where a platform comes of it: the walked parts of its room that the user made are made again by Drydock, cut round the platform. The user's yes, as in `makeRoom`.
+            walked_too: bool = "walkedToo",
         }
     }
 }
@@ -342,7 +344,7 @@ fn bend_both(w: &mut Work, room: &Text, twin: &Text, grab: &Grab, to: &PullTo) -
     let Some((there, left)) = there else { return Ok(()) };
     // To the left of the one's way is to the right of the other's, unless that runs the other way.
     let side = if dot(&over(&left), &there.out) < 0.0 { -1.0 } else { 1.0 };
-    let to = PullTo { by: to.by.map(|v| over(&v)), turn_deg: None, bend_deg: to.bend_deg.map(|b| [b[0] * side, b[1]]), what: to.what, twin: None, walled: to.walled };
+    let to = PullTo { by: to.by.map(|v| over(&v)), turn_deg: None, bend_deg: to.bend_deg.map(|b| [b[0] * side, b[1]]), what: to.what, twin: None, walled: to.walled, walked_too: to.walked_too };
     let mut tried = w.clone();
     match one_side(&mut tried, twin, &Grab { space: grab.space, ..there }, &to) {
         Ok(()) => *w = tried,
@@ -403,7 +405,7 @@ fn other_side(w: &Work, room: &Text, grab: &Grab, to: &PullTo) -> Result<Other, 
         space: grab.space,
     };
     // A hallway's side is its left on both sides of the ship.
-    let to = PullTo { by: to.by.map(|v| over(&v)), turn_deg: to.turn_deg.map(|x| -x), bend_deg: to.bend_deg.map(|b| [-b[0], b[1]]), what: to.what, twin: None, walled: to.walled };
+    let to = PullTo { by: to.by.map(|v| over(&v)), turn_deg: to.turn_deg.map(|x| -x), bend_deg: to.bend_deg.map(|b| [-b[0], b[1]]), what: to.what, twin: None, walled: to.walled, walked_too: to.walked_too };
     let held = if grab.held == Held::Stretch { Held::Wall } else { grab.held };
     let Some(was) = room_grab(w.design(), w.companion(), &ask)?.filter(|g| g.held == held) else { return Ok(Other::Nothing { whole: key == *room }) };
     // A model's wall counts its stretch from the place it was taken at, any other from its middle.
@@ -558,7 +560,7 @@ fn make(w: &mut Work, room: &Text, does: Do, along: &NewShapeOpts) -> Result<(),
             move_rooms(w, &moves)
         }
         Do::Joint { link, patch } => also(w, SetRoomLink { link, patch: *patch }),
-        Do::Platform { host, frame, outline, joint } => {
+        Do::Platform { host, frame, outline, joint, walked_too } => {
             let r = w.room(&host)?;
             let level = |z| Slope { z, x: 0.0, y: 0.0 };
             // Its top goes up to that of its room, which platforms.rs `settle` knows.
@@ -569,7 +571,7 @@ fn make(w: &mut Work, room: &Text, does: Do, along: &NewShapeOpts) -> Result<(),
                 surfaces: Some(RoomSurfaces { floor: true, walls: false, ceiling: false }),
                 light: Some(r.light.first().map_or(InteriorLight::Bright, |l| l.light)),
                 flat_color: Some(look_now(w.design(), &r.extra, &r.parts).is_some_and(|l| l.plain)),
-                platform: Some(PlatformOpts { room: RoomRef::Key(host), gravity_height: None, whole: None, joint, walked_too: None }),
+                platform: Some(PlatformOpts { room: RoomRef::Key(host), gravity_height: None, whole: None, joint, walked_too }),
                 ..RoomOpts::default()
             };
             make_room(w, &RoomShape::Space(shape), &opts).map(|_| ())

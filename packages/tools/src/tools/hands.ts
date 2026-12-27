@@ -8,7 +8,7 @@ import {
 import type { Pair } from '../questions';
 import type { ToolDef } from '../tool';
 import { axis, placeOf, turnAbout } from './room-shapes';
-import { at3, keptRoom, keptRooms, listed, madeIn, num, pairOf, plural, POINT, recordsOf, refuse, ROOM, ROOMS, roomStep, roomTool, type KeptRoom } from './room-tool';
+import { at3, keptRoom, keptRooms, listed, madeIn, num, pairOf, plural, POINT, recordsOf, refuse, ROOM, ROOMS, roomStep, roomTool, walkedToo, cutOutWords, type KeptRoom } from './room-tool';
 
 const recordOf = (p: Pair, key: string) => recordsOf(p.companion)!.rooms[key]!;
 const nameOf = (p: Pair, key: string): string => recordsOf(p.companion)?.rooms[key]?.name ?? key;
@@ -36,6 +36,7 @@ const pullRoom = roomTool(
     bend_deg: { type: 'array', description: "a hallway's leg bent [to the side, up], in degrees; 360 closes it", schema: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 } },
     as: { type: 'string', description: 'what it is to be, if it could be several', schema: { type: 'string', enum: AS } },
     twin: { type: 'boolean', description: 'on both sides of the ship, as twins' },
+    replace_walked: { type: 'boolean', description: 'for a platform: the user agreed that a walkable space of the room made outside Drydock is made again in the same shape, with the platform cut out of it. Without it a platform there is refused' },
     try: { type: 'boolean', description: 'say what it would make, and change nothing' },
   },
   async (s, v) => {
@@ -48,9 +49,12 @@ const pullRoom = roomTool(
     if (!by && v.turn_deg === undefined && !v.bend_deg && v.as === undefined) refuse(tool, 'say how far (out or by), or the turn_deg or bend_deg of a hallway.');
     const to: PullTo = {
       ...(by ? { by } : {}), ...(v.turn_deg === undefined ? {} : { turnDeg: v.turn_deg }), ...(v.bend_deg ? { bendDeg: v.bend_deg as unknown as readonly [number, number] } : {}),
-      ...(v.as === undefined ? {} : { as: v.as as As }), ...(v.twin === undefined ? {} : { twin: v.twin }),
+      ...(v.as === undefined ? {} : { as: v.as as As }), ...(v.twin === undefined ? {} : { twin: v.twin }), ...walkedToo(v.replace_walked),
     };
     const means = pullMeans(pair.design, pair.companion, grab, to);
+    if (means.what === 'platform' && !v.replace_walked && !v.try && recordOf(pair, room.key).parts.some((p) => p.job === 'walked' && p.whose === 'user')) {
+      refuse(tool, cutOutWords(room.row.name));
+    }
     if (means.why !== null && !v.try) refuse(tool, means.why);
     const other = means.others.length ? ` With as it could be ${listed(means.others, 20)}.` : '';
     const joins = means.joins === null ? '' : `, joining ${nameOf(pair, means.joins)}`;

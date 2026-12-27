@@ -349,6 +349,7 @@ const CAUSE_WORDS: Readonly<Record<string, CauseWords>> = {
   'rooms-apart': cause('Gap between rooms', 'People are stopped where one room is cut out of the other.', 'Have the walkable space of the outer room fitted to it again.'),
   'trim-short': cause('Half trimmed room', 'The walls are trimmed to the hull and the walkable space is not, so people can walk out through the hull.', 'Trim the room again.'),
   'platform-outside': cause('Platform outside its room', 'The part of it past the room holds nobody.', 'Move the platform back into the room, or make it smaller.'),
+  'room-not-checked': cause('Room not fully checked', "Drydock couldn't work out some checks of the room, so problems of it may be missing from this list.", 'Move or change the room a little, and it is checked again.'),
   'filled-kept': cause('Room behind its hull part', 'The hull part has changed and the room has not, so its walkable space no longer keeps to the hull.', 'Change the part until it can be a room again, or draw the room by hand.'),
   'rooms-gap': cause('Separated rooms', "Nobody can walk from one to the other: their connection couldn't follow when a room moved.", 'Move the room back, draw the hallway another way, or delete the connection.'),
   'rooms-overlap': cause('Overlapping rooms', "Whoever stands there may get the other room's light and name, and its gravity where that differs.", 'Move one of them, or put the inner room inside the outer one.'),

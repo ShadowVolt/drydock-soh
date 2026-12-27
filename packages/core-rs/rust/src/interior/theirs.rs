@@ -16,7 +16,7 @@ use super::work::Work;
 use crate::build::path_frames::{col, frame_of};
 use crate::build::new_part::void_faces;
 use crate::build::room_owned::{owned_states, OwnedState, WantedPart};
-use crate::companion::{Gap, GapReason, LinkEnd, OwnedJob, OwnedPart, Piece, RoomLink, RoomLinkKind, RoomRecord, Space, Text, Walked};
+use crate::companion::{Companion, Gap, GapReason, LinkEnd, OwnedJob, OwnedPart, Piece, RoomLink, RoomLinkKind, RoomRecord, Space, Text, Walked};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::DOOR;
@@ -48,7 +48,11 @@ pub(super) fn is_users(p: &OwnedPart) -> bool {
 
 /// The room's walked parts that the user made or changed: a remake leaves them as they are.
 pub(super) fn users_walked(w: &Work, key: &Text) -> Result<Vec<PartId>, SohError> {
-    let all = owned_states(w.design(), w.companion(), &key.to_string())?;
+    users_walked_in(w.design(), w.companion(), key)
+}
+
+pub(super) fn users_walked_in(d: &Arc<Design>, c: &Arc<Companion>, key: &Text) -> Result<Vec<PartId>, SohError> {
+    let all = owned_states(d, c, &key.to_string())?;
     Ok(all.iter().filter(|x| x.job == OwnedJob::Walked && matches!(x.state, OwnedState::NotMadeHere | OwnedState::Edited)).filter_map(|x| x.part).collect())
 }
 

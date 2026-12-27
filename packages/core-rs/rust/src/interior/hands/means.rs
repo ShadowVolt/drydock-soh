@@ -66,7 +66,7 @@ pub(super) enum Do {
     Joint { link: Text, patch: Box<LinkPatch> },
     Stairs { from: Vec3, to: Vec3, width: f64 },
     /// A platform in the room `host`. `frame` leads to the ship, with its origin on the platform's floor and +z up there; `joint` opens onto the platform from then on.
-    Platform { host: Text, frame: Mat4, outline: Vec<Corner>, joint: Option<Text> },
+    Platform { host: Text, frame: Mat4, outline: Vec<Corner>, joint: Option<Text>, walked_too: Option<bool> },
     Many(Vec<Do>),
 }
 

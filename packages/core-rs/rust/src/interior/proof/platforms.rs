@@ -684,7 +684,7 @@ fn one_over_another() {
 #[test]
 fn ten_in_one_room() {
     const NAMES: [&str; 10] = ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P10"];
-    const UP_FT: [f64; 10] = [9.2, 30.4, 17.6, 44.8, 25.1, 38.3, 12.7, 52.5, 21.9, 33.6];
+    const UP_FT: [f64; 10] = [9.2, 30.4, 17.6, 44.8, 25.1, 38.3, 12.9, 52.5, 21.9, 33.6];
     for (bare, name) in [(aboard(&[floating("box", "Hall", [170.0, 80.0, 70.0])]), "Hall"), (cupola("cylinder", "[[0,0,-5],90,85,48]"), "Cupola")] {
         println!("in {name}");
         let place = |i: usize| [28.0 * (i % 5) as f64 - 55.3, if i < 5 { -22.0 } else { 22.0 }];
@@ -1035,7 +1035,12 @@ fn outside_its_room_it_does_nothing() {
         let (there, notes) = says(&bare, &Deck { frame: at(add(&from, &by)), ..k.clone() }.edit("")).unwrap();
         is_out("made there", &bare, &there, &notes);
         let back = also(&gone, &moves("Deck", by.map(|x| -x)));
-        assert!(spaces(&back, name) == spaces(&s, name) && spaces(&back, "Deck") == spaces(&s, "Deck"));
+        // To the rounding of a move there and back.
+        for of in [name, "Deck"] {
+            let (now, was) = (spaces(&back, of), spaces(&s, of));
+            assert_eq!(now.iter().map(Vec::len).collect::<Vec<_>>(), was.iter().map(Vec::len).collect::<Vec<_>>(), "{of}");
+            assert!(now.iter().flatten().zip(was.iter().flatten()).all(|(p, q)| distance(p, q) < 1e-9), "{of}");
+        }
         is_a_platform(&back, &k, &[0.5]);
     }
     // The wall comes in past it.
@@ -1057,7 +1062,8 @@ fn two_edge_to_edge_are_one_floor() {
             let s = order.iter().fold(hall(), |s, k| k.put_in(&s));
             let w = Walks::of(&s);
             for y in common {
-                let (on, over) = (a.over([5.3, y], STANDS_FT), a.over([10.7, y + 0.17], STANDS_FT));
+                // Not so that a step ends in the very plane between them.
+                let (on, over) = (a.over([5.3, y], STANDS_FT), a.over([10.83, y + 0.17], STANDS_FT));
                 for (p, q) in [(on, over), (over, on)] {
                     w.goes(&p, &q);
                     w.weighs_from(&p, &q);
@@ -1068,6 +1074,21 @@ fn two_edge_to_edge_are_one_floor() {
             // The other sides are as those of any platform.
             lets_off_and_back(&w, &a, &a.sides(&[0.5]).into_iter().filter(|x| x.0 != 1).collect::<Vec<_>>());
             lets_off_and_back(&w, &b, &b.sides(&[0.5]).into_iter().filter(|x| x.0 != 3).collect::<Vec<_>>());
+            // And where one goes on past the end of the other: off it and back there too, and up out of it over its very rim, where the later one's space lies a hair past its slab.
+            for (k, side, other) in [(&a, 1, &b), (&b, 3, &a)] {
+                for t in [0.04, 0.96] {
+                    let rim = k.over([k.outline[side][0], k.outline[side][1] + (k.outline[(side + 1) % 4][1] - k.outline[side][1]) * t], STANDS_FT);
+                    if (rim[1] - other.frame[7]).abs() < other.outline[2][1] + 0.3 {
+                        continue;
+                    }
+                    lets_off_and_back(&w, k, &[(side, t)]);
+                    let out = if side == 1 { 1.0 } else { -1.0 };
+                    let (hair, up) = ([rim[0] + out * 0.03, rim[1], rim[2]], [rim[0] + out * 0.031, rim[1] + 0.02, rim[2] + 6.0]);
+                    w.goes(&hair, &up);
+                    w.floats("Hall", &up);
+                    w.goes(&up, &hair);
+                }
+            }
             assert_eq!(sound(&s).unwrap(), Vec::<String>::new());
         }
     }
@@ -1113,15 +1134,15 @@ fn nobody_leaves_a_whole_floor_by_its_leaning_wall() {
             let k = Deck::new("Ground", "Cupola", at([1.0, 0.6, z]), rect(4.0, 4.0));
             let s = also(&bare, &k.edit(&format!(r#","whole":true{more}"#)));
             let w = Walks::of(&s);
-            let rim = (45.0_f64 * 45.0 - z * z).sqrt();
-            let on = k.over(k.on, STANDS_FT);
+            let (on, low, floats) = (k.over(k.on, STANDS_FT), k.over(k.on, 0.1), Walks::of(&bare));
             for i in 0..12 {
                 let a = (f64::from(i) * 30.0 + 11.0).to_radians();
                 let past = [60.0 * a.cos(), 60.0 * a.sin(), on[2]];
                 let [least, most] = w.stopped_in(&on, &past, &[0.05, 0.125]);
                 let to = |ft: f64| lerp(&on, &past, ft / distance(&on, &past));
-                let far = to(least)[0].hypot(to(least)[1]);
-                assert!(rim - far < 3.0 && most - least < 0.5, "one stops {:.2} ft before the wall", rim - far);
+                // As far as the room itself goes at the height of the floor: the foot of the wall.
+                let foot = floats.stopped_in(&low, &[past[0], past[1], low[2]], &[0.05, 0.125])[0];
+                assert!(foot - least < 0.3 && most - least < 0.5, "one stops {:.2} ft before the foot of the wall", foot - least);
                 w.goes(&on, &to(least - 0.15));
                 w.weighs_from(&on, &to(least - 0.15));
                 w.stands("Ground", &to(least - 0.15));
@@ -1135,7 +1156,7 @@ fn nobody_leaves_a_whole_floor_by_its_leaning_wall() {
 }
 
 /// A hall as another tool would have left it, kept track of: where people walk in it is a part of the user's.
-fn found_hall() -> State {
+pub(super) fn found_hall() -> State {
     let s = aboard(&[made("box", "Hall", [60.0, 60.0, 40.0], &at([0.0; 3]))]);
     let s = State::new(s.design().clone(), Arc::new(Companion::default()));
     let ids: Vec<String> = room_list(s.design(), s.companion()).unwrap()[0].parts.iter().map(ToString::to_string).collect();

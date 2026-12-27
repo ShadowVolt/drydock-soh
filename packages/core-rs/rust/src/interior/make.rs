@@ -34,7 +34,7 @@ use super::sides::{drawn_of, rename_sides, Sides};
 use super::solids::{barrier, led_through, sheet_in, sight_barriers, solid_barriers};
 use super::split::split_under;
 use super::surfaces::{carry_surface, corners_moved, cut_to_hull, hull_lining, in_look, laid_again, hull_round, paint_lost, plain_surfaces, Surfaces};
-use super::theirs::{is_users, not_over_theirs, outgrown_walked, say_outgrown, space_of_parts, users_walked, with_walked};
+use super::theirs::{is_users, not_over_theirs, outgrown_walked, say_outgrown, space_of_parts, users_walked, users_walked_in, with_walked};
 use super::work::Work;
 use crate::build::fresh_look::{Picture, CEILING, FLOOR, TILE_FT};
 use crate::build::new_part::void_faces;
@@ -45,7 +45,7 @@ use crate::companion::part_names::part_name;
 use crate::companion::room_look::{look_in, with_key, with_look, RoomLook};
 use crate::companion::rooms::with_new_room;
 use crate::companion::{
-    Belongs, Ceiling, Corner, Extra, Gap, GapReason, GravityArea, GravityDown, InteriorLight, LightArea, LinkEnd, OwnedJob, OwnedPart, Piece, RoomLink, RoomNote, RoomRecord, RoomLinkKind, RoomSurfaces, RoomsEntry, Slope, Space,
+    Belongs, Ceiling, Companion, Corner, Extra, Gap, GapReason, GravityArea, GravityDown, InteriorLight, LightArea, LinkEnd, OwnedJob, OwnedPart, Piece, RoomLink, RoomNote, RoomRecord, RoomLinkKind, RoomSurfaces, RoomsEntry, Slope, Space,
     SurfaceMark, Text, Walked,
 };
 use crate::format::design::Design;
@@ -661,10 +661,7 @@ fn make_platform(w: &mut Work, shape: &RoomShape, o: &RoomOpts, p: &PlatformOpts
         let [x, y, z] = [frame[3], frame[7], frame[11]];
         return refuse(format!("{} has no floor from wall to wall at ({x:.1}, {y:.1}, {z:.1}) ft. Give a place inside the room", h.name));
     }
-    let theirs = !users_walked(w, &host)?.is_empty();
-    if theirs {
-        check_their_walk(w, &h, p.walked_too == Some(true))?;
-    }
+    let theirs = check_their_walk(w.design(), w.companion(), &host, p.walked_too == Some(true))?;
     let like = h.light.first();
     let opts = RoomOpts {
         name: Some(o.name.clone().unwrap_or_else(|| Text::from("Platform"))),
@@ -705,15 +702,19 @@ fn make_platform(w: &mut Work, shape: &RoomShape, o: &RoomOpts, p: &PlatformOpts
 
 /// Refuses a platform in a room where people walk by parts of the user's, unless they said `yes` to have Drydock make those again: a platform is cut out of where people can be in its room, and a part of the
 /// user's is never cut without being asked for (theirs.rs). Uncut the two would lie in one place, and the game picks one by chance. Where the parts are another shape than the room, they would come out as another
-/// space than people have now, so the room has to be made to fit them first.
-pub(super) fn check_their_walk(w: &Work, h: &Arc<RoomRecord>, yes: bool) -> Result<(), SohError> {
-    if !outgrown_walked(w.design(), h)?.is_empty() {
+/// space than people have now, so the room has to be made to fit them first. Gives whether there are such parts.
+pub(super) fn check_their_walk(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, yes: bool) -> Result<bool, SohError> {
+    let Some(h) = c.rooms.as_ref().and_then(|e| e.rooms.get(key)) else { return Ok(false) };
+    if users_walked_in(d, c, key)?.is_empty() {
+        return Ok(false);
+    }
+    if !outgrown_walked(d, h)?.is_empty() {
         return refuse(format!("where people walk in {} is a part of your own, and it has another shape than the room, so no platform can be cut out of it. Use Fit Room to Walkable Space on {} first", h.name, h.name));
     }
     if !yes {
         return refuse(format!("where people walk in {} is a part of your own, and a platform has to be cut out of it. Choose Rebuild walkable space, and Drydock makes that part again in the same shape with the platform cut out", h.name));
     }
-    Ok(())
+    Ok(true)
 }
 
 /// The key of a room's record that says the user chose whether crew use it, so that Drydock doesn't.
@@ -954,7 +955,8 @@ pub(super) fn reshape(w: &mut Work, key: &Text, shape: &RoomShape, opts: &NewSha
     let r = w.room(&key)?;
     let walked = if shape.walked().is_some() { walked } else { r.walked.clone() };
     let mut next = RoomRecord { seen, walked, ..(*r).clone() };
-    let of_floor = Sides::of_walked([&was[0], &was[1]], &of_walls, &mut next);
+    // A platform's space takes its new outline when it is made again (platforms.rs `settle`): until then the record has the old one, with the old sides.
+    let of_floor = if platform.is_some() { of_walls.clone() } else { Sides::of_walked([&was[0], &was[1]], &of_walls, &mut next) };
     // A Whole Floor that somebody gave another outline is one no more.
     let outline = |s: &Space| pieces_of(s).first().map(|p| p.outline.clone());
     if let Some(p) = platform.filter(|p| p.whole && outline(&next.seen) != outline(&r.seen)) {

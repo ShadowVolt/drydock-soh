@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Lane 1's checks: a room's walked parts, its edges, and what was changed by hand and no longer fits.
 
-use super::checks::INTERIOR_CHECKS;
+use super::checks::{or_say, INTERIOR_CHECKS};
 use super::edges::{room_edges, Holds};
 use super::runs::{run_faults, FaultKind};
 use super::shape::{ceiling_at, coinciding, floor_at, outline_holds, pieces_of, shells_of, straight_outline, walked_from, walked_record, MIDDLE_FT, ROUND_WALL_FT};
@@ -56,73 +56,81 @@ pub fn interior_problem(id: &'static str, title: String, detail: String, fix: &s
 }
 
 pub fn shape_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem>, SohError> {
-    let mut by_kind: [Vec<Problem>; 8] = Default::default();
+    let mut by_kind: [Vec<Problem>; 9] = Default::default();
     let w = Work::reading(&State::new(d.clone(), c.clone()))?;
     for (key, r) in c.rooms.iter().flat_map(|e| e.rooms.iter()) {
-        let name = &r.name;
-        for id in r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| p.part) {
-            for m in d.parts.held(id).iter().flat_map(|p| p.meshes()) {
-                let twice = coinciding(m);
-                if let Some(f) = twice.first() {
-                    by_kind[0].push(interior_problem(
-                        "walked-faces-coincide",
-                        format!("Two faces of the walkable space of {name} lie on each other."),
-                        "The game counts faces in one place once when it asks whether someone is inside, so people there can be taken to be outside the room.".to_owned(),
-                        "Have the walkable space fitted to the room again, or pull the faces apart.",
-                        vec![id],
-                        vec![*m.shape.pos.view().at(m.corners(*f).start)],
-                    ));
-                }
-                if stacked(m) {
-                    by_kind[1].push(interior_problem(
-                        "walked-stacked",
-                        format!("The walkable space of {name} is several closed shapes in one part."),
-                        "Where such shapes touch or overlap, the game's inside test goes wrong for the one above.".to_owned(),
-                        "Have the walkable space fitted to the room again, or give each shape a part of its own.",
-                        vec![id],
-                        vec![],
-                    ));
-                }
-            }
-        }
-        let open: Vec<_> = room_edges(d, c, key)?.into_iter().filter(|e| e.holds == Holds::No).collect();
-        if !open.is_empty() {
-            let mut keys: Vec<String> = open.iter().map(|e| e.key.clone()).collect();
-            keys.sort();
-            keys.dedup();
-            by_kind[2].push(interior_problem(
-                "room-edge-open",
-                format!("Nothing holds people at {} of {name}.", if keys.len() == 1 { format!("edge {}", keys[0]) } else { format!("{} edges", keys.len()) }),
-                format!("People can walk out of the room at {}. Neither the hull nor a barrier stands there.", super::shape::listed(&keys)),
-                "Let Drydock hold the edge, or leave it open on purpose.",
-                r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| p.part).collect(),
-                open.iter().map(|e| mid(&e.a, &e.b)).collect(),
-            ));
-        }
-        let mut grown = outgrown(d, c, &key.to_string(), r)?;
-        for p in outgrown_walked(d, r)? {
-            let at = p.part.and_then(|id| part_bounds(d.parts.held(id)?));
-            grown.extend(p.part.zip(at).map(|(id, b)| (p.key.to_string(), id, mid(&b.min, &b.max))));
-        }
-        if !grown.is_empty() {
-            let keys: Vec<String> = grown.iter().map(|g| g.0.clone()).collect();
-            let mut parts: Vec<PartId> = grown.iter().map(|g| g.1).collect();
-            parts.dedup();
-            by_kind[3].push(interior_problem(
-                "room-outgrown",
-                format!("{} of {name} no longer {} the room.", super::shape::listed(&keys), if keys.len() == 1 { "fits" } else { "fit" }),
-                "It is a part of your own, or was changed by hand, so it stayed as it was when the room took another shape.".to_owned(),
-                "Use Reset Manual Edit, make the room fit it (a walkable space), or change it by hand.",
-                parts,
-                grown.iter().map(|g| g.2).collect(),
-            ));
-        }
-        by_kind[4].extend(corridor_folds(r)?);
-        by_kind[5].extend(walked_short(d, c, key, r)?);
-        by_kind[6].extend(trim_short(&w, r)?);
-        by_kind[7].extend(filled_kept(&w, r));
+        let mut unchecked = vec![];
+        or_say(Some(r), &mut unchecked, |_| shape_of_room(&w, key, r, &mut by_kind))?;
+        by_kind[8].append(&mut unchecked);
     }
     Ok(by_kind.into_iter().flatten().collect())
+}
+
+fn shape_of_room(w: &Work, key: &Text, r: &Arc<RoomRecord>, by_kind: &mut [Vec<Problem>; 9]) -> Result<(), SohError> {
+    let (d, c) = (w.design(), w.companion());
+    let name = &r.name;
+    for id in r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| p.part) {
+        for m in d.parts.held(id).iter().flat_map(|p| p.meshes()) {
+            let twice = coinciding(m);
+            if let Some(f) = twice.first() {
+                by_kind[0].push(interior_problem(
+                    "walked-faces-coincide",
+                    format!("Two faces of the walkable space of {name} lie on each other."),
+                    "The game counts faces in one place once when it asks whether someone is inside, so people there can be taken to be outside the room.".to_owned(),
+                    "Have the walkable space fitted to the room again, or pull the faces apart.",
+                    vec![id],
+                    vec![*m.shape.pos.view().at(m.corners(*f).start)],
+                ));
+            }
+            if stacked(m) {
+                by_kind[1].push(interior_problem(
+                    "walked-stacked",
+                    format!("The walkable space of {name} is several closed shapes in one part."),
+                    "Where such shapes touch or overlap, the game's inside test goes wrong for the one above.".to_owned(),
+                    "Have the walkable space fitted to the room again, or give each shape a part of its own.",
+                    vec![id],
+                    vec![],
+                ));
+            }
+        }
+    }
+    let open: Vec<_> = room_edges(d, c, key)?.into_iter().filter(|e| e.holds == Holds::No).collect();
+    if !open.is_empty() {
+        let mut keys: Vec<String> = open.iter().map(|e| e.key.clone()).collect();
+        keys.sort();
+        keys.dedup();
+        by_kind[2].push(interior_problem(
+            "room-edge-open",
+            format!("Nothing holds people at {} of {name}.", if keys.len() == 1 { format!("edge {}", keys[0]) } else { format!("{} edges", keys.len()) }),
+            format!("People can walk out of the room at {}. Neither the hull nor a barrier stands there.", super::shape::listed(&keys)),
+            "Let Drydock hold the edge, or leave it open on purpose.",
+            r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| p.part).collect(),
+            open.iter().map(|e| mid(&e.a, &e.b)).collect(),
+        ));
+    }
+    let mut grown = outgrown(d, c, &key.to_string(), r)?;
+    for p in outgrown_walked(d, r)? {
+        let at = p.part.and_then(|id| part_bounds(d.parts.held(id)?));
+        grown.extend(p.part.zip(at).map(|(id, b)| (p.key.to_string(), id, mid(&b.min, &b.max))));
+    }
+    if !grown.is_empty() {
+        let keys: Vec<String> = grown.iter().map(|g| g.0.clone()).collect();
+        let mut parts: Vec<PartId> = grown.iter().map(|g| g.1).collect();
+        parts.dedup();
+        by_kind[3].push(interior_problem(
+            "room-outgrown",
+            format!("{} of {name} no longer {} the room.", super::shape::listed(&keys), if keys.len() == 1 { "fits" } else { "fit" }),
+            "It is a part of your own, or was changed by hand, so it stayed as it was when the room took another shape.".to_owned(),
+            "Use Reset Manual Edit, make the room fit it (a walkable space), or change it by hand.",
+            parts,
+            grown.iter().map(|g| g.2).collect(),
+        ));
+    }
+    by_kind[4].extend(corridor_folds(r)?);
+    by_kind[5].extend(walked_short(d, c, key, r)?);
+    by_kind[6].extend(trim_short(w, r)?);
+    by_kind[7].extend(filled_kept(w, r));
+    Ok(())
 }
 
 /// A corridor from before such a path was refused, or from another program: its walls lie across its own floor, or run out far past it.

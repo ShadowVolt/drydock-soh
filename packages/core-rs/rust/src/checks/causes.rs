@@ -192,6 +192,7 @@ const FAMILIES: &[Family] = &[
     family(Topic::Rooms, Area::Rooms, &[("rooms-gap", Breaks)]),
     family(Topic::Rooms, Area::Rooms, &[("rooms-apart", Breaks)]),
     family(Topic::Rooms, Area::Rooms, &[("trim-short", Breaks)]),
+    family(Topic::Rooms, Area::Rooms, &[("room-not-checked", Shows)]),
     family(Topic::Rooms, Area::Rooms, &[("filled-kept", Shows)]),
     family(Topic::Rooms, Area::Rooms, &[("platform-outside", Shows)]),
     family(Topic::Rooms, Area::Rooms, &[("rooms-overlap", Shows)]),

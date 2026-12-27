@@ -3,6 +3,7 @@
 //! space, and joints that came apart. By the parts as they are, so any ship is checked, whoever made it; look-only rooms have no walked
 //! part and raise nothing.
 
+use super::checks::or_say;
 use super::checks_shape::interior_problem;
 use super::slabs::LEAST_SLAB_FT;
 use super::edges::{room_edges, Holds};
@@ -259,44 +260,47 @@ fn rooms_apart(d: &Arc<Design>, c: &Arc<Companion>, e: &RoomsEntry) -> Result<Ve
         for k in &r.inside {
             // Its own walls stand in the gap, and hold people there on purpose; so does a platform's edge that somebody had held.
             let Some(inner) = e.rooms.get(k).filter(|i| !i.surfaces.walls && platform_of(i).is_none()) else { continue };
-            let mine = walked_now(d, inner);
-            let within = |ids: &[PartId], p: &Vec3| -> Result<bool, SohError> {
-                for v in ids.iter().filter_map(|id| d.parts.held(*id)) {
-                    if is_inside_void(d, v, p, flight_state())? {
-                        return Ok(true);
+            or_say(Some(inner), &mut out, |out| {
+                let mine = walked_now(d, inner);
+                let within = |ids: &[PartId], p: &Vec3| -> Result<bool, SohError> {
+                    for v in ids.iter().filter_map(|id| d.parts.held(*id)) {
+                        if is_inside_void(d, v, p, flight_state())? {
+                            return Ok(true);
+                        }
+                    }
+                    Ok(false)
+                };
+                let up = col(&inner.frame, 2);
+                let mut at = vec![];
+                for x in room_edges(d, c, k)?.into_iter().filter(|x| matches!(x.holds, Holds::GoesOn | Holds::Open)) {
+                    let foot = add_scaled(&mid(&x.a, &x.b), &up, 1.5);
+                    let across = unit_recip_or_zero(&cross(&sub(&x.b, &x.a), &up));
+                    let mut way = None;
+                    for out in [across, across.map(|x| -x)] {
+                        if within(&mine, &add_scaled(&foot, &out, -0.3))? && !within(&mine, &add_scaled(&foot, &out, 0.3))? && within(&round, &add_scaled(&foot, &out, 0.6))? {
+                            way = Some(out);
+                        }
+                    }
+                    let Some(out) = way else { continue };
+                    for i in -5..25 {
+                        let p = add_scaled(&foot, &out, f64::from(i) * 0.02);
+                        if !within(&mine, &p)? && !within(&round, &p)? && void_containing(d, &p, flight_state(), Some(&[VoidKind::Room]), None)?.is_none() {
+                            at.push(p);
+                            break;
+                        }
                     }
                 }
-                Ok(false)
-            };
-            let up = col(&inner.frame, 2);
-            let mut at = vec![];
-            for x in room_edges(d, c, k)?.into_iter().filter(|x| matches!(x.holds, Holds::GoesOn | Holds::Open)) {
-                let foot = add_scaled(&mid(&x.a, &x.b), &up, 1.5);
-                let across = unit_recip_or_zero(&cross(&sub(&x.b, &x.a), &up));
-                let mut way = None;
-                for out in [across, across.map(|x| -x)] {
-                    if within(&mine, &add_scaled(&foot, &out, -0.3))? && !within(&mine, &add_scaled(&foot, &out, 0.3))? && within(&round, &add_scaled(&foot, &out, 0.6))? {
-                        way = Some(out);
-                    }
-                }
-                let Some(out) = way else { continue };
-                for i in -5..25 {
-                    let p = add_scaled(&foot, &out, f64::from(i) * 0.02);
-                    if !within(&mine, &p)? && !within(&round, &p)? && void_containing(d, &p, flight_state(), Some(&[VoidKind::Room]), None)?.is_none() {
-                        at.push(p);
-                        break;
-                    }
-                }
-            }
-            let Some(p) = at.first() else { continue };
-            out.push(interior_problem(
-                "rooms-apart",
-                format!("People are stopped between {} and {}.", inner.name, r.name),
-                format!("At ({}, {}, {}) ft a gap that is in neither room runs along the edge of {}. The game lets nobody step into it.", f2(p[0]), f2(p[1]), f2(p[2]), inner.name),
-                &format!("Have the walkable space of {} fitted to the room again. The two then meet.", r.name),
-                round.iter().chain(&mine).copied().collect(),
-                at.clone(),
-            ));
+                let Some(p) = at.first() else { return Ok(()) };
+                out.push(interior_problem(
+                    "rooms-apart",
+                    format!("People are stopped between {} and {}.", inner.name, r.name),
+                    format!("At ({}, {}, {}) ft a gap that is in neither room runs along the edge of {}. The game lets nobody step into it.", f2(p[0]), f2(p[1]), f2(p[2]), inner.name),
+                    &format!("Have the walkable space of {} fitted to the room again. The two then meet.", r.name),
+                    round.iter().chain(&mine).copied().collect(),
+                    at.clone(),
+                ));
+                Ok(())
+            })?;
         }
     }
     Ok(out)
@@ -317,7 +321,8 @@ fn platforms_outside(d: &Arc<Design>, c: &Arc<Companion>, e: &RoomsEntry) -> Res
             out.push(interior_problem("platform-outside", format!("{} stands in no room.", r.name), "The room it stood in is gone, so there is nowhere to step or float to from it.".to_owned(), "Delete it, or make a room round it.", mine(), at));
             continue;
         };
-        let outside = out_of_room(&w, k)?;
+        let mut outside = vec![];
+        or_say(Some(r), &mut out, |_| { outside = out_of_room(&w, k)?; Ok(()) })?;
         let Some(p) = outside.first() else { continue };
         out.push(interior_problem(
             "platform-outside",

@@ -20,7 +20,7 @@ use crate::interior::corridors::DrawnCorridor;
 use crate::interior::extent::{grown, holds, is_filled, refuse, room_bounds, rough_outline, turned};
 use crate::interior::given::{Outline, RoomRef};
 use crate::interior::links::LinkPatch;
-use crate::interior::make::look_now;
+use crate::interior::make::{check_their_walk, look_now};
 use crate::interior::moves::{extended, halve, inner_point, parted, turned_over, with_sides, PieceMoved, SideMoved};
 use crate::interior::openings::{size_of, upright};
 use crate::interior::platforms::{platform_of, platforms_in};
@@ -97,7 +97,8 @@ fn keeps_its_frame(x: &Pull, does: &Do) -> Result<(), SohError> {
 
 /// Whether a pull can be made into this.
 pub(super) fn can(x: &Pull, what: As) -> bool {
-    planned(&Pull { to: PullTo { what: Some(what), ..x.to.clone() }, ..x.clone() }).is_ok_and(|p| p.does.is_ok())
+    // What needs the user's yes is one of them all the same, and says so when it is chosen.
+    planned(&Pull { to: PullTo { what: Some(what), walked_too: Some(true), ..x.to.clone() }, ..x.clone() }).is_ok_and(|p| p.does.is_ok())
 }
 
 fn planned(x: &Pull) -> Result<Plan, SohError> {
@@ -772,8 +773,9 @@ fn platform(x: &Pull, b: &Back, deep: f64, joint: Option<Text>) -> Result<Do, So
     if let Some(why) = outline_fault(&outline) {
         return refuse(format!("a platform can't be shaped like that: {why}"));
     }
+    check_their_walk(x.d, x.c, &b.host, x.to.walked_too == Some(true))?;
     let place = add_scaled(&add_scaled(&mid, &into, middle[0]), &side, middle[1]);
-    Ok(Do::Platform { host: b.host.clone(), frame: multiply(&b.r.frame, &frame_of(&place, &into, &side, &b.up)), outline, joint })
+    Ok(Do::Platform { host: b.host.clone(), frame: multiply(&b.r.frame, &frame_of(&place, &into, &side, &b.up)), outline, joint, walked_too: x.to.walked_too })
 }
 
 /// A platform that is held: by its floor it goes as any room does, and an edge of that goes aside, or up and down with all of it. None for what is as in any other room.

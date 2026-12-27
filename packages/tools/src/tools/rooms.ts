@@ -14,7 +14,7 @@ import { jointLines } from './joints';
 import { axis, applied, cornersOf, inverse, middleOf, placeOf, runLength, sidesOf, sizeOf, standing, sub, turnAbout, turned, piecesOf, unit } from './room-shapes';
 import {
   asKept, at3, BULGE, calledOf, CORNERS, fitted, freeName, GAP_WORDS, keptRoom, keptRooms, linkNamed, linkWords, listed, madeIn, num, OWN_PICTURES, FLAT_COLOR, pairOf, plural, point, POINT, problemsOf, recordsOf, refuse, REPLACE_WALKED, ROOM,
-  roomNamed, ROOMS, roomsOf, roomStep, roomTool, walkedToo,
+  cutOutWords, roomNamed, ROOMS, roomsOf, roomStep, roomTool, walkedToo,
 } from './room-tool';
 
 const WALLS = { type: 'string', enum: ['plain', 'none'] } as const;
@@ -464,7 +464,7 @@ const addPlatform = roomTool(
     const pair = pairOf(s, tool);
     const host = keptRoom(tool, pair, v.room);
     if (!v.replace_walked && recordOf(pair.companion, host.key).parts.some((p) => p.job === 'walked' && p.whose === 'user')) {
-      refuse(tool, `where people walk in ${host.row.name} was made outside Drydock, and a platform has to be cut out of it. Ask the user, then give replace_walked: Drydock makes that space again in the same shape, with the platform cut out.`);
+      refuse(tool, cutOutWords(host.row.name));
     }
     const given = [v.size && 'size', v.outline && 'outline', v.whole_floor && 'whole_floor'].filter(Boolean) as string[];
     if (given.length !== 1) refuse(tool, given.length ? `give one of them, not ${listed(given)}.` : 'give its shape: a size, an outline, or whole_floor: true.');
