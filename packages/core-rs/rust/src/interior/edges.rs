@@ -7,7 +7,7 @@ use super::extent::refuse;
 use super::given::RoomRef;
 use super::make::{remake, remake_edges, Remake};
 use super::openings::openings_of;
-use super::platforms::{floats_at, held_edges, platform_of, with_held_edges};
+use super::platforms::{floats_at, held_edges, host_of, platform_of, platforms_in, with_held_edges};
 use super::raise::Of;
 use super::room_hull::walked_at_hull;
 use super::runs::run_surfaces;
@@ -30,7 +30,7 @@ use crate::geometry::voids::{void_containing, voids_of, VoidKind};
 use crate::js::map::JsMap;
 use crate::mesh::Mesh;
 use crate::model::index::Box3;
-use crate::model::mat4::{apply_point, apply_vector, invert_affine, Mat4};
+use crate::model::mat4::{apply_point, apply_vector, invert_affine, multiply, Mat4};
 use crate::model::edit::{Cx, Made, Op, State};
 use crate::model::transform::transform_faces;
 use crate::format::design::Design;
@@ -355,7 +355,8 @@ fn feet_of_mesh(m: &Arc<Mesh>, inward: bool, is_floor: &dyn Fn(u32, &Vec3) -> bo
     out
 }
 
-/// A way through a room's side, one of its own joints' but a window's, in the room's frame: people go through it, whatever else is behind it.
+/// A way through a room's side, in the room's frame: one of its own joints but a window, or of a platform's in it, whose joints are in the same walls. People go through it, whatever else is
+/// behind it.
 struct Way {
     inv: Mat4,
     outline: Vec<Vec2>,
@@ -367,14 +368,24 @@ struct Trial {
     /// Where flights meet the floor (steps.rs `feet_at`), in the room's frame: no edge is held across one.
     feet: Vec<[Vec3; 4]>,
     platform: bool,
+    /// People float in the room, so wherever another walked space begins they go on: there is no floor to fall to.
+    floats: bool,
 }
 
 impl Trial {
     fn of(c: &Companion, key: &Text, r: &RoomRecord) -> Result<Trial, SohError> {
-        let is_window = |l: &Text| c.rooms.as_ref().and_then(|e| e.links.get(l)).is_some_and(|l| l.kind == RoomLinkKind::Window);
-        let ways = openings_of(c, key)?.into_iter().filter(|(l, _)| !is_window(l)).map(|(_, o)| Ok(Way { inv: invert_affine(&o.at)?, outline: o.straight() })).collect::<Result<_, SohError>>()?;
-        let feet = c.rooms.as_ref().map_or_else(|| Ok(vec![]), |e| feet_at(e, key))?;
-        Ok(Trial { ways, feet, platform: platform_of(r).is_some() })
+        let Some(e) = &c.rooms else { return Ok(Trial { ways: vec![], feet: vec![], platform: false, floats: false }) };
+        let is_window = |l: &Text| e.links.get(l).is_some_and(|l| l.kind == RoomLinkKind::Window);
+        let to_room = invert_affine(&r.frame)?;
+        let mut ways = vec![];
+        for k in std::iter::once(key.clone()).chain(platforms_in(e, key)).chain(host_of(e, key)) {
+            let Some(of) = e.rooms.get(&k) else { continue };
+            let to = multiply(&to_room, &of.frame);
+            for (_, o) in openings_of(c, &k)?.into_iter().filter(|(l, _)| !is_window(l)) {
+                ways.push(Way { inv: invert_affine(&multiply(&to, &o.at))?, outline: o.straight() });
+            }
+        }
+        Ok(Trial { ways, feet: feet_at(e, key)?, platform: platform_of(r).is_some(), floats: !r.gravity.is_empty() && r.gravity.iter().all(|g| !g.on) })
     }
 }
 
@@ -441,7 +452,7 @@ fn stepped_at(d: &Arc<Design>, r: &RoomRecord, by: &Trial, e: &Foot, t: f64) -> 
             let met = match path_blocker(d, &a, &b, s)? {
                 Some(x) => Met::Part(x.part.id),
                 None if by.platform && floats_at(d, &b)? => Met::Floats,
-                None if goes_on(d, &b, &up, h + MIDDLE_FT)? => Met::GoesOn,
+                None if goes_on(d, &b, &up, if by.floats { f64::INFINITY } else { h + MIDDLE_FT })? => Met::GoesOn,
                 None => Met::Nothing,
             };
             worst = Some(match (worst, met) {
