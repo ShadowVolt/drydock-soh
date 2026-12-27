@@ -62,7 +62,7 @@ function setUp(more: Partial<UpdaterDeps> = {}) {
     key: KEY,
     ...more,
   });
-  const settled = (): Promise<void> => vi.waitFor(() => expect(['checking', 'fetching']).not.toContain(u.status.is));
+  const settled = (): Promise<void> => vi.waitFor(() => expect(['checking', 'fetching']).not.toContain(u.status.is), BUSY);
   const check = async (): Promise<void> => {
     u.check();
     await settled();
@@ -75,6 +75,9 @@ function setUp(more: Partial<UpdaterDeps> = {}) {
   return { u, site, asked, did, check, get, fetched: join(dir, 'update', NAME) };
 }
 const failed = (why: string) => ({ is: 'failed', why });
+
+// How long to wait for the updater: it reads and hashes files, which takes longer than waitFor's 1 s on a busy PC.
+const BUSY = { timeout: 20_000 };
 
 describe('compareVersions', () => {
   it('orders numbers as numbers, and a test version before its release', () => {
@@ -205,12 +208,12 @@ describe('putting it in', () => {
     await early.get();
     writeFileSync(early.fetched, Buffer.alloc(APP.length));
     early.u.restart();
-    await vi.waitFor(() => expect(early.u.status).toEqual(failed(T.changed)));
+    await vi.waitFor(() => expect(early.u.status).toEqual(failed(T.changed)), BUSY);
     expect(early.did.quits).toBe(0);
     const late = setUp();
     await late.get();
     late.u.restart();
-    await vi.waitFor(() => expect(late.did.quits).toBe(1));
+    await vi.waitFor(() => expect(late.did.quits).toBe(1), BUSY);
     writeFileSync(late.fetched, Buffer.alloc(APP.length));
     late.u.quitting();
     expect(late.did.runs).toEqual([]);
