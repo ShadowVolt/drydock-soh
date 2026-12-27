@@ -21,19 +21,19 @@ import { CATCH_PX } from './snaps';
 
 // ------------------------------------------------------------------ what the pointer's line passes
 
-interface Owners {
+interface PartsOf {
   /** The room each part is a wall or the space of. */
   readonly own: ReadonlyMap<number, RoomListRow>;
   /** What stands in a room: nothing is drawn inside a chair. */
   readonly stands: ReadonlySet<number>;
 }
-const owners = new WeakMap<RoomsView, Owners>();
-function ownersOf(view: RoomsView): Owners {
-  let o = owners.get(view);
+const sorted = new WeakMap<RoomsView, PartsOf>();
+function partsOf(view: RoomsView): PartsOf {
+  let o = sorted.get(view);
   if (!o) {
     const own = new Map(view.rooms.flatMap((r) => r.own.map((id) => [id, r] as const)));
     o = { own, stands: new Set(view.rooms.flatMap((r) => r.contents.filter((id) => !own.has(id)))) };
-    owners.set(view, o);
+    sorted.set(view, o);
   }
   return o;
 }
@@ -85,7 +85,7 @@ export function alongLine(d: InteriorDeps, ray: THREE.Ray): readonly Along[] {
   const { view } = d.ctx;
   const { design, companion } = d.host();
   const skip = view.shown.snapSkip();
-  const { own, stands } = d.state.view ? ownersOf(d.state.view) : { own: new Map<number, RoomListRow>(), stands: new Set<number>() };
+  const { own, stands } = d.state.view ? partsOf(d.state.view) : { own: new Map<number, RoomListRow>(), stands: new Set<number>() };
   const [near, far] = uncut(ray, view.scene.clipPlanes());
   const spans = (id: number, crossings: readonly Crossing[]): Span[] =>
     spansOf(crossings, boxIn(design, id)?.containsPoint(ray.origin) ?? false).flatMap(([a, b]): Span[] => (Math.min(b, far) > Math.max(a, near) ? [[Math.max(a, near), Math.min(b, far)]] : []));
