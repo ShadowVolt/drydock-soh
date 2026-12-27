@@ -122,8 +122,8 @@ function rig(d0: api.Design) {
   const shown = new ShownParts({ host: () => host, pane, status: (t) => void said.push(t) });
   shown.load(design);
   /** A step made by another (Claude, an undo): the host has the new design before the view hears of it. */
-  const elsewhere = (edit: api.Edit): void => {
-    const r = api.applyEdit(design, edit);
+  const elsewhere = (...edits: api.Edit[]): void => {
+    const r = api.applyEdits(design, edits);
     design = r.design;
     shown.changed(design, r.change);
   };
@@ -184,6 +184,17 @@ describe('ShownParts', () => {
     t.elsewhere(api.setPartFlags([3], { hidden: true }));
     expect(t.selection.ids).toEqual([1]);
     expect(t.offs.at(-1)).toEqual(new Set([3]));
+  });
+});
+
+describe('a picked number that another part takes', () => {
+  it('a hull deleted with a barrier made in its number leaves nothing picked', () => {
+    const t = rig(api.applyEdits(api.newDesign('spacecraft', 'N'), [api.addPartOfType('Hull', { faces: api.box([0, 0, 0], [4, 4, 4]) })]).design);
+    t.shown.followGame({ shown: () => false, set: () => undefined, onChange: () => () => undefined });
+    t.selection.set([1]);
+    t.elsewhere(api.deletePart(1), api.addPartOfType('Barrier', { faces: api.box([0, 0, 0], [4, 0.1, 4]) }));
+    expect(api.getPart(t.design(), 1)?.type).toBe(api.PART_TYPES.Barrier);
+    expect(t.selection.ids).toEqual([]);
   });
 });
 

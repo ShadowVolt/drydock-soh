@@ -150,6 +150,8 @@ export class ShownParts {
   private lingering: ReadonlySet<number> = NONE;
   /** The selection as it was at its last change. */
   private had: readonly number[] = [];
+  /** What each picked part was when the pick or the design last changed, to tell a number that another part has taken. */
+  private types: ReadonlyMap<number, number | undefined> = new Map();
   /** A step is being taken in: what leaves the selection now went with the step, and is no choice of the user's. */
   private settling = false;
   /** The game's side of the design as it was last drawn. */
@@ -409,6 +411,11 @@ export class ShownParts {
     if (!this.settling) this.letGo(was);
     this.dropUnseen();
     this.had = this.o.pane.selection.ids;
+    this.noteTypes(this.design);
+  }
+
+  private noteTypes(d: api.Design): void {
+    this.types = new Map(this.o.pane.selection.ids.map((id) => [id, rowOf(d, id)?.type]));
   }
 
   /** Parts in sight were taken out of the pick `was`: those out of sight that go with them leave it too. */
@@ -479,11 +486,16 @@ export class ShownParts {
   changed(d: api.Design, e: api.ChangeEvent): void {
     if (e.kind === 'parts') this.local.follow(e.added);
     if (this.local.drop((id) => rowOf(d, id) === null)) this.leaveLocal();
-    this.linger(e.kind === 'parts' ? e.added : []);
+    // A part of the game's that has a picked part's number, and is another thing than that was, is a new one: deleting a
+    // hull can leave its number to a barrier made in the same step. It is neither kept in sight nor picked.
+    const kinds = this.kinds();
+    const taken = new Set([...this.types].filter(([id, type]) => type !== undefined && kinds.has(id) && rowOf(d, id)?.type !== type).map(([id]) => id));
+    this.linger([...(e.kind === 'parts' ? e.added : []), ...taken]);
     this.redrawGame();
     // Parts out of sight stay picked with the thing they belong to.
     const off = this.setAside();
-    this.settle(() => this.o.pane.selection.retain((id) => rowOf(d, id) !== null && !off.has(id)));
+    this.settle(() => this.o.pane.selection.retain((id) => rowOf(d, id) !== null && !off.has(id) && !taken.has(id)));
+    this.noteTypes(d);
     const note = this.themed.stepped(this.o.pane.scene.themedFaces?.() ?? 0, this.o.host());
     if (note) this.o.status(note);
   }
