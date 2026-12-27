@@ -11716,9 +11716,9 @@ Each line says what must be there together. Leave one out, and the rest is dead 
 
 ## A ship that fights
 What does it fight, and does it want to win, to escape, or to last until help comes?
-- Weapon bays: a fire control station for each, with its module and volume. They need sensors to lock on. More volume means more rounds at a time. Each station keeps the point its weapon fires from, so that point needs open space ahead of it.
+- Weapon bays: a fire control station for each, with its module and volume. They need sensors to lock on. More volume means more rounds at a time. Each station keeps the point its weapon fires from, which may lie anywhere, inside the hull too: its shots pass through your own ship, and the bay fires to every side.
 - Bay types: ballistic and launcher bays use ammunition. An energy bay draws on the capacitor for every shot. A deployment bay drops bombs.
-- Turrets: a module and a gunner with a troop berth, no volume. They follow a target, reach much less far than bays, and reach farther outside gravity. At most 30.
+- Turrets: a module and a gunner with a troop berth, no volume. They follow a target, reach much less far than bays, and reach farther outside gravity. Unlike a bay, a turret worked by crew holds fire while your own hull is in the way. At most 30.
 - Shields: a shield station with its module, and volume. Energy shields hold energy weapons better, kinetic shields hold solid hits better, a cloaking shield holds a little less of everything. They draw power all the time.
 - Armor volume makes the hull harder to hurt and multiplies its hits, and its mass with them.
 - Framework volume adds structural hits. It is also what is left when nothing else asks for the volume.

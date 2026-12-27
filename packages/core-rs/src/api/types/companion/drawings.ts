@@ -49,6 +49,8 @@ export interface FormStep {
     readonly op: string;
     /** In the drawing's own frame. */
     readonly args: readonly unknown[];
+    /** Only on a cut that isn't made now, as it doesn't fit: how its walls were lit when it last was. It is made again as soon as it fits. */
+    readonly notMade?: 'smooth' | 'flat';
 }
 export interface FormDrawing extends FormShape {
     readonly kind: 'form';

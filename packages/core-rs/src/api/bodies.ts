@@ -289,10 +289,10 @@ export interface CutRow {
   readonly mode?: string;
   /** Whether what it was made with can be opened and changed. */
   readonly open: boolean;
-  /** Whether it still meets the body. */
+  /** Whether it fits the body or form as it is now. One that doesn't isn't made, stays in the list, and is made again as soon as it does. */
   readonly fits: boolean;
 }
-/** cutsOf(design, companion, part): what was done to a body or a form and is done again after each change, in order. */
+/** cutsOf(design, companion, part): what was done to a body or a form and is done again after each change, in order, one that doesn't fit now among them. */
 export function cutsOf(d: Design, c: Companion, part: number): readonly CutRow[] {
   return ask('cutsOf', [d, c, part]);
 }
