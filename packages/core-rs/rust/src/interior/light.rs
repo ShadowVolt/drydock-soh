@@ -39,13 +39,46 @@ const MOST_DETOUR_FT: f64 = 12.0;
 /// The shells of each light area, by its place in the room's `light`: the first has what the others don't name. One entry when
 /// the room has one light. Borders give way to `together` as patches' do.
 pub fn cut_to_lights(r: &Arc<RoomRecord>, shells: &[Shell], together: &[Together]) -> Result<Vec<(usize, Vec<Shell>)>, SohError> {
-    let boxes: Vec<&[FixBox]> = r.light.iter().map(|l| l.fix.as_ref().filter(|f| f.kind == LightFixKind::Seat).map_or(&[][..], |f| &f.boxes)).collect();
-    share_out(r, shells, &r.light.iter().map(|l| l.pieces.as_deref()).collect::<Vec<_>>(), &boxes, LIGHT_OVERLAP_FT / 2.0, together)
+    share_out(r, shells, by_light(r, together))
 }
 
 /// The same by the room's `gravity`.
 pub(super) fn cut_to_areas(r: &Arc<RoomRecord>, shells: &[Shell], together: &[Together]) -> Result<Vec<(usize, Vec<Shell>)>, SohError> {
-    share_out(r, shells, &r.gravity.iter().map(|g| g.pieces.as_deref()).collect::<Vec<_>>(), &[], PATCH_OVERLAP_FT, together)
+    share_out(r, shells, by_gravity(r, together))
+}
+
+fn by_light<'a>(r: &'a RoomRecord, together: &[Together]) -> Option<Areas<'a>> {
+    let boxes: Vec<&[FixBox]> = r.light.iter().map(|l| l.fix.as_ref().filter(|f| f.kind == LightFixKind::Seat).map_or(&[][..], |f| &f.boxes)).collect();
+    areas_of(r, &r.light.iter().map(|l| l.pieces.as_deref()).collect::<Vec<_>>(), boxes, LIGHT_OVERLAP_FT / 2.0, together)
+}
+
+fn by_gravity<'a>(r: &'a RoomRecord, together: &[Together]) -> Option<Areas<'a>> {
+    areas_of(r, &r.gravity.iter().map(|g| g.pieces.as_deref()).collect::<Vec<_>>(), vec![], PATCH_OVERLAP_FT, together)
+}
+
+/// How a room is divided, for whoever compares its walked parts with it.
+pub(super) struct Divided<'a>([Option<Areas<'a>>; 2]);
+
+impl Divided<'_> {
+    /// The one area of light and the one of gravity that a place in the room's frame is in, by their places in the record. None on a border, where two hold.
+    pub fn at(&self, p: &Vec3) -> Option<[usize; 2]> {
+        let mut out = [0; 2];
+        for (out, areas) in out.iter_mut().zip(&self.0) {
+            let Some(areas) = areas else { continue };
+            let mut in_it = (0..areas.count).filter(|i| areas.has(*i, p));
+            *out = in_it.next()?;
+            if in_it.next().is_some() {
+                return None;
+            }
+        }
+        Some(out)
+    }
+}
+
+/// None for a room with one light and one gravity all through.
+pub(super) fn divided<'a>(r: &'a RoomRecord, together: &[Together]) -> Option<Divided<'a>> {
+    let both = [by_light(r, together), by_gravity(r, together)];
+    both.iter().any(|a| a.is_some()).then_some(Divided(both))
 }
 
 /// A straight side of an outline, counterclockwise: its ends, and its line with the normal outward.
@@ -185,6 +218,7 @@ fn in_planes(planes: &[(Vec3, f64)], p: &Vec3) -> bool {
 
 /// Where each area of a room is. Every answer is the same all over a cell between the planes of `borders`.
 struct Areas<'a> {
+    count: usize,
     plots: Vec<Plot>,
     /// The boxes of each area's fix.
     fixes: Vec<&'a [FixBox]>,
@@ -326,11 +360,11 @@ impl Areas<'_> {
     }
 }
 
-/// What some named pieces take of the room, or what they leave: cut along their borders, and put together again on each side.
-fn share_out(r: &Arc<RoomRecord>, shells: &[Shell], areas: &[Option<&[Text]>], fixes: &[&[FixBox]], by: f64, together: &[Together]) -> Result<Vec<(usize, Vec<Shell>)>, SohError> {
+/// A room's areas, by the pieces each of them names; None where there is one all through.
+fn areas_of<'a>(r: &'a RoomRecord, areas: &[Option<&[Text]>], fixes: Vec<&'a [FixBox]>, by: f64, together: &[Together]) -> Option<Areas<'a>> {
     let pieces = walked_space(r).map_or(&[][..], pieces_of);
     if areas.len() <= 1 || (pieces.is_empty() && fixes.iter().all(|b| b.is_empty())) {
-        return Ok(vec![(0, shells.to_vec())]);
+        return None;
     }
     let boxes = |p: &Piece| straight_outline(&p.outline, 1.0).0.iter().fold([[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]], |b, q| [[b[0][0].min(q[0]), b[0][1].min(q[1])], [b[1][0].max(q[0]), b[1][1].max(q[1])]]);
     // A piece named twice is the first area's.
@@ -338,7 +372,7 @@ fn share_out(r: &Arc<RoomRecord>, shells: &[Shell], areas: &[Option<&[Text]>], f
     let all: Vec<(&Piece, usize, [Vec2; 2])> = pieces.iter().map(|p| (p, area_of(p), boxes(p))).collect();
     let stacked = |area: usize, a: &[Vec2; 2]| all.iter().any(|(_, o, b)| *o != area && (0..2).all(|k| a[0][k] < b[1][k] - 0.1 && b[0][k] < a[1][k] - 0.1));
     let plots = all.iter().map(|(p, area, b)| Plot::new(p, *area, stacked(*area, b))).collect();
-    let mut map = Areas { plots, fixes: fixes.to_vec(), detours: vec![], by };
+    let mut map = Areas { count: areas.len(), plots, fixes, detours: vec![], by };
     // Where a border runs between two places that belong together, the first one's area takes in the second.
     let mut detours: Vec<(usize, [Vec2; 4])> = vec![];
     for t in together {
@@ -353,9 +387,14 @@ fn share_out(r: &Arc<RoomRecord>, shells: &[Shell], areas: &[Option<&[Text]>], f
         detours.push((a, [[p[0] - u[0] + u[1], p[1] - u[1] - u[0]], [q[0] + u[0] + u[1], q[1] + u[1] - u[0]], [q[0] + u[0] - u[1], q[1] + u[1] + u[0]], [p[0] - u[0] - u[1], p[1] - u[1] + u[0]]]));
     }
     map.detours = detours;
+    Some(map)
+}
 
+/// What each area gets of some shells: cut along its borders, and put together again on each side.
+fn share_out(r: &RoomRecord, shells: &[Shell], areas: Option<Areas>) -> Result<Vec<(usize, Vec<Shell>)>, SohError> {
+    let Some(map) = areas else { return Ok(vec![(0, shells.to_vec())]) };
     let mut out = vec![];
-    for area in 0..areas.len() {
+    for area in 0..map.count {
         let none = area > 0 && !map.plots.iter().any(|q| q.area == area) && map.fixes.get(area).is_none_or(|b| b.is_empty()) && !map.detours.iter().any(|d| d.0 == area);
         if none {
             out.push((area, vec![]));
