@@ -20,6 +20,13 @@ describe("a check's words with the game's parts out of sight", () => {
     expect(said('Nothing. Hull 1 ("Saucer") is open.')).toBe(`Nothing. ${hull.charAt(0).toUpperCase()}${hull.slice(1)} ("Saucer") is open.`);
   });
 
+  it("leaves a room's name as it is, also where a side stands after the number", () => {
+    const rooms = { a: { name: 'Room 2, port' } } as unknown as NonNullable<api.Companion['rooms']>['rooms'];
+    const two = { design: d, companion: { ...on.companion, rooms: { rooms, links: {} } } };
+    expect(inUserWords(two as never, 'Room 2, port has no way in.', () => null, new Map())).toBe('Room 2, port has no way in.');
+    expect(inUserWords(two as never, 'room 2 is open.', () => null, new Map())).toBe('Fin is open.');
+  });
+
   it('leaves a length in feet and a number no part has', () => {
     expect(said('It reaches past part 1 ft.')).toBe('It reaches past part 1 ft.');
     expect(said('Clear the reference to part 99.')).toBe('Clear the reference to part 99.');

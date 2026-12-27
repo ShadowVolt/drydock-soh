@@ -48,8 +48,10 @@ export function inUserWords(on: Pick<InteriorOn, 'design' | 'companion'>, said: 
     return group === undefined || on.companion.names[String(id)] ? called : `${called} ("${group}")`;
   };
   const each = /(\d+)(?: \("([^"]*)"\))?/g;
+  // A name may go on past what reads as a mention: "Room 2, port".
+  const named = (at: number): boolean => [...roomNames].some((n) => said.slice(at, at + n.length).toLowerCase() === n && !/\d/.test(said.charAt(at + n.length)));
   return said.replace(mentioned(), (all: string, offset: number) => {
-    if (roomNames.has(all.toLowerCase())) return all;
+    if (named(offset)) return all;
     const at = all.search(/\d/);
     const rest = all.slice(at);
     let known = false;
