@@ -8,6 +8,7 @@ import { TEXT } from '../../../shared/text';
 import { el, setText } from '../../systems/dom';
 import { rowOf } from '../../view/part-rows';
 import { drawingFor } from '../../view/drawn-forms';
+import { formTools } from '../../model/form/form-pane';
 import { commitEditsOrReport } from '../../workspaces';
 import { ContentsPanel } from '../contents-panel';
 import { pickedThings, roomOfThing } from '../contents';
@@ -21,11 +22,27 @@ import { meets } from './drag-thing';
 
 const RAW_GROUP_PREFIX = '__group:';
 
+interface CanopyRecordView {
+  readonly window?: number;
+  readonly style?: api.CanopyStyle;
+  readonly glassHash?: string;
+}
+
+/** Reads the tracked canopy record for Window part `id`, or null when it is not cutting hulls. */
+function canopyRecordOf(companion: api.Companion, id: number): CanopyRecordView | null {
+  const cuts = companion.rooms?.extra?.canopyCuts;
+  if (!Array.isArray(cuts)) return null;
+  for (const item of cuts) {
+    if (item && typeof item === 'object' && (item as CanopyRecordView).window === id) {
+      return item as CanopyRecordView;
+    }
+  }
+  return null;
+}
+
 /** Whether Window part `id` is currently tracked as a live hull cutter in `companion.rooms.extra.canopyCuts`. */
 function hasCanopyCut(companion: api.Companion, id: number): boolean {
-  const cuts = companion.rooms?.extra?.canopyCuts;
-  if (!Array.isArray(cuts)) return false;
-  return cuts.some((item) => item && typeof item === 'object' && (item as { window?: unknown }).window === id);
+  return canopyRecordOf(companion, id) !== null;
 }
 
 /** Reads opacity (0..1) from the Window part's first face; defaults to 1 when unset or 0.25 if it has no faces. */
@@ -64,6 +81,8 @@ export class ThingCard implements InteriorPanel {
   private readonly windowCard = el('div', 'window-card');
   private readonly windowBadge = el('span', 'kind-badge');
   private readonly cutHullCheck: Check;
+  private readonly styleSelect = el('select');
+  private readonly styleRow: HTMLElement;
   private readonly editShape: HTMLButtonElement;
   private readonly opacityInput = el('input');
   private readonly opacityText = el('span', 'unit');
@@ -87,9 +106,28 @@ export class ThingCard implements InteriorPanel {
       void this.setWindowCutHull(cutHull);
     }, w.cutHullTip);
     this.cutHullCheck.box.dataset.field = 'windowCutHull';
-    this.editShape = button(w.editShape, () => this.d.ctx.view.edit.toggle());
+    this.editShape = button(w.editShape, () => {
+      const id = this.d.ctx.selection.ids.length === 1 ? this.d.ctx.selection.ids[0]! : null;
+      if (id !== null && drawingFor(this.d.host().companion, id)?.kind === 'form') {
+        formTools(this.d.ctx).open();
+      } else {
+        this.d.ctx.view.edit.toggle();
+      }
+    });
     this.editShape.title = w.editShapeTip;
     this.editShape.dataset.action = 'editWindowShape';
+    this.styleSelect.dataset.field = 'windowStyle';
+    this.styleSelect.setAttribute('aria-label', w.style);
+    this.styleSelect.append(
+      new Option(w.styles.flush, 'flush'),
+      new Option(w.styles.canopy, 'canopy'),
+    );
+    this.styleSelect.addEventListener('change', () => {
+      this.styleSelect.blur();
+      const val = this.styleSelect.value;
+      if (val === 'flush' || val === 'canopy') void this.setWindowStyle(val);
+    });
+    this.styleRow = field(w.style, this.styleSelect);
     this.opacityInput.type = 'range';
     this.opacityInput.min = '0';
     this.opacityInput.max = '100';
@@ -118,7 +156,7 @@ export class ThingCard implements InteriorPanel {
     head.append(el('h4', '', w.title), this.windowBadge, this.cutHullCheck.element);
     const actions = el('div', 'buttons');
     actions.append(this.editShape);
-    this.windowCard.append(head, actions, field(w.opacity, opacityControl), field(w.room, this.roomSelect));
+    this.windowCard.append(head, actions, this.styleRow, field(w.opacity, opacityControl), field(w.room, this.roomSelect));
 
     this.element.append(this.work, this.walk, this.shapeActions, this.windowCard, this.people.element, this.contents.element);
     this.offs = [d.ctx.selection.onChange(() => this.draw()), d.ctx.view.edit.onChange(() => this.draw()), operatorOf(d).onChange(() => this.draw()), d.ctx.jobs.interior.onChange(() => this.draw())];
@@ -162,9 +200,25 @@ export class ThingCard implements InteriorPanel {
     await commitEditsOrReport(
       this.d.host(),
       TEXT.interior.windowCard.label.opacity,
-      () => [api.setFaceAttributes(id, 'all', { opacity })],
+      () => [api.setCanopyWindow(id, { opacity })],
       this.d.ctx.status,
     );
+  }
+
+  private async setWindowStyle(style: api.CanopyStyle): Promise<void> {
+    const { ids } = this.d.ctx.selection;
+    if (ids.length !== 1) return;
+    const id = ids[0]!;
+    const host = this.d.host();
+    if (rowOf(host.design, id)?.type !== api.PART_TYPES.Window) return;
+    const err = await commitEditsOrReport(
+      host,
+      TEXT.interior.windowCard.label.style,
+      () => [api.setCanopyWindow(id, { style })],
+      this.d.ctx.status,
+      (ns) => ns.join(' ') || null,
+    );
+    if (err !== null) this.draw();
   }
 
   private async setWindowCutHull(cutHull: boolean): Promise<void> {
@@ -208,9 +262,17 @@ export class ThingCard implements InteriorPanel {
     const { design, companion } = this.d.host();
     const kb = TEXT.interior.room.kindBadge;
     const isLoft = drawingFor(companion, id)?.kind === 'form';
-    setText(this.windowBadge, isLoft ? kb.loftWindow : kb.customMesh);
-    this.windowBadge.title = isLoft ? kb.loftWindowTip : kb.customWindowTip;
-    this.windowBadge.classList.toggle('auto', isLoft);
+    const isByHand = isLoft && api.formState(design, companion, id) === 'byHand';
+    setText(this.windowBadge, isByHand ? kb.editedMesh : isLoft ? kb.loftWindow : kb.customMesh);
+    this.windowBadge.title = isByHand ? kb.editedFormTip : isLoft ? kb.loftWindowTip : kb.customWindowTip;
+    this.windowBadge.classList.toggle('auto', isLoft && !isByHand);
+    this.windowBadge.classList.toggle('edited', isByHand);
+    const rec = canopyRecordOf(companion, id);
+    this.styleRow.hidden = rec === null;
+    if (rec !== null) {
+      const style: api.CanopyStyle = rec.style === 'canopy' ? 'canopy' : 'flush';
+      if (this.styleSelect.value !== style) this.styleSelect.value = style;
+    }
     const part = api.getPart(design, id);
     const pct = Math.round(windowOpacityOf(design, id) * 100);
     this.opacityInput.value = String(pct);
@@ -237,7 +299,7 @@ export class ThingCard implements InteriorPanel {
     if (s.value !== selected) s.value = selected;
     const editing = this.d.ctx.view.edit.on && this.d.ctx.view.edit.part === id;
     setText(this.editShape, editing ? TEXT.interior.windowCard.doneEditing : TEXT.interior.windowCard.editShape);
-    this.editShape.title = editing ? TEXT.interior.windowCard.doneEditingTip : TEXT.interior.windowCard.editShapeTip;
+    this.editShape.title = editing ? TEXT.interior.windowCard.doneEditingTip : isLoft ? TEXT.interior.windowCard.editLoftTip : TEXT.interior.windowCard.editShapeTip;
     this.editShape.classList.toggle('on', editing);
     this.editShape.setAttribute('aria-pressed', String(editing));
     this.cutHullCheck.show(hasCanopyCut(companion, id));

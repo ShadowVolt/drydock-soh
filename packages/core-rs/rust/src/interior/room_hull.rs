@@ -475,10 +475,17 @@ pub(super) fn is_non_crossing_refusal(msg: &str) -> bool {
 /// Returns any link keys whose holes were closed on those parts and need to be re-cut.
 pub fn sync_hull_parts(w: &mut Work, parts: &[PartId], quiet_rooms: &[Text]) -> Result<Vec<Text>, SohError> {
     let mut recut_links: Vec<Text> = vec![];
+    let mut touched_canopies: Vec<PartId> = vec![];
     let unique_parts: BTreeSet<PartId> = parts.iter().copied().collect();
     for part in unique_parts {
         if w.design().parts.held(part).is_none_or(|p| p.ty != HULL) {
             continue;
+        }
+        // Track canopy windows that currently cut this hull before closing them.
+        for rec in super::canopy::canopy_records(&w.rooms()) {
+            if rec.cuts.iter().any(|c| c.part == part) && !touched_canopies.contains(&rec.window) {
+                touched_canopies.push(rec.window);
+            }
         }
         // 1. Close link holes first (LIFO).
         let closed_links = close_link_holes(w, part)?;
@@ -540,6 +547,11 @@ pub fn sync_hull_parts(w: &mut Work, parts: &[PartId], quiet_rooms: &[Text]) -> 
         }
         // 5. Apply every active 3D canopy window whose solid volume overlaps this hull, in window PartId order.
         let (canopy_changed, new_cuts_by_canopy) = super::canopy::apply_canopies_to_hull(w, part, &mut now, &base_box);
+        for (win, _) in &new_cuts_by_canopy {
+            if !touched_canopies.contains(win) {
+                touched_canopies.push(*win);
+            }
+        }
         changed |= canopy_changed;
         if changed {
             end_link_for_hole(w, part)?;
@@ -556,6 +568,9 @@ pub fn sync_hull_parts(w: &mut Work, parts: &[PartId], quiet_rooms: &[Text]) -> 
                 super::canopy::record_canopy_cuts(w, new_cuts_by_canopy);
             }
         }
+    }
+    if !touched_canopies.is_empty() {
+        super::canopy::project_affected_canopies(w, &touched_canopies, false)?;
     }
     super::canopy::prune_deleted_canopies(w);
     Ok(recut_links)

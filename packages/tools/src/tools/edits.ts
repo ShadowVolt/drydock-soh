@@ -61,9 +61,9 @@ const EDIT_MORE: Readonly<Partial<Record<EditOp, string>>> = Object.freeze({
   conformToSurface:
     'Drape a cowl onto hull part 1: { "part": 4, "target": 1, "opts": { "offset": 0.05, "thickness": 0.25 } }. Use opts.faces ({ box } / { seed }) to conform a subset.',
   makeWindowFromPart:
-    'Convert a Hull/Mesh canopy to a 3D Window: { "part": 7, "opts": { "room": "Bridge", "opacity": 0.25, "cutHull": true } }.',
+    'Convert a Hull/Mesh canopy to a 3D Window: { "part": 7, "opts": { "room": "Bridge", "opacity": 0.25, "cutHull": true, "style": "flush" } }. Style "flush" (default) punches an open hull hole and turns the cut hull skin into two-sided glass; "canopy" punches an open hole and trims the shell to the exterior dome.',
   setCanopyWindow:
-    'Update a canopy Window: { "part": 7, "opts": { "cutHull": false, "opacity": 0.4, "room": null } }.',
+    'Update a canopy Window: { "part": 7, "opts": { "cutHull": false, "opacity": 0.4, "room": null, "style": "canopy" } }. Style "flush" (default) uses the cut hull skin as glass; "canopy" keeps the exterior dome outside crossing hulls.',
   wrapHull:
     'Wrap all rooms in an editable Hull form: { "opts": { "paddingFt": 0.75, "sections": 7, "name": "Main Hull" } }.',
   setCutter:
