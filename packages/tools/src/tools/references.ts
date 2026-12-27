@@ -8,9 +8,9 @@
 // sketches) are listed, drawn, erased, hidden, locked and removed here too, as the app's Annotate tool and Sketches group
 // do (prior art: Blender's Annotate tool and Grease Pencil layers).
 import { lstatSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
-  newReferencePlane, newSketchId, pngSize, referenceFrame, REFERENCE_VIEWS, removeReference, removeSketch, resizeToLimit, scaleReference, setReference, setSketch,
+  newReferencePlane, newSketchId, pictureSize, pngSize, referenceFrame, REFERENCE_VIEWS, removeReference, removeSketch, resizeToLimit, scaleReference, setReference, setSketch,
   type ReferencePlane, type ReferenceView, type Sketch, type Vec3,
 } from '@drydock-soh/core/api';
 import { companionTool } from './companion-tool';
@@ -39,8 +39,11 @@ export function planeLine(p: ReferencePlane): string {
 /** The design's planes, or a refusal naming `tool` when no design is open. */
 const planesOf = (s: Session, tool: string): readonly ReferencePlane[] => s.requireDoc(tool).companion.references;
 
+/** The largest picture read, as the app's own. */
+const MAX_PICTURE_BYTES = 64 * 1024 * 1024;
+
 /** The plane with this id, or a refusal naming the ids there are. */
-function planeById(s: Session, tool: string, id: string): ReferencePlane {
+export function planeById(s: Session, tool: string, id: string): ReferencePlane {
   const planes = planesOf(s, tool);
   const p = planes.find((x) => x.id === id);
   if (!p) throw new ToolRefused(`${tool}: there is no reference plane ${id}; ${planes.length ? `the planes are ${planes.map((x) => x.id).join(', ')}` : 'the design has none'}`);
@@ -72,7 +75,7 @@ export async function readPlanePicture(s: Session, tool: string, p: ReferencePla
 const listReferences: ToolDef = {
   name: 'list_references',
   description:
-    'Lists the reference pictures laid in the scene, one line a plane: its id, file, the view it is on (or a chosen plane with its right and up), width and center in feet, opacity, and whether it is locked and shown. ' +
+    'Lists the reference pictures laid in the scene, one line a plane: its id, file, view or chosen plane, width, center, opacity, and whether it is locked and shown. ' +
     'read_reference shows one; set_reference changes them.',
   inputSchema: objectSchema({}),
   async handler(s: Session, input): Promise<ToolResult> {
@@ -116,7 +119,7 @@ const VIEW_CHOICES = [...REFERENCE_VIEWS, 'chosen'] as const;
 const POINT = { type: 'array', items: { type: 'number' } } as const;
 const SET_FIELDS = {
   id: { type: 'string', description: 'the plane to change; left out, a new plane is added' },
-  file: { type: 'string', description: "for a new plane, a PNG already in the design's references folder: 'references/<name>.png'" },
+  file: { type: 'string', description: 'for a new plane, a PNG or JPEG in the project folder, copied into the references folder unless it is there' },
   view: { type: 'string', description: "front, back, left, right or top: puts the plane on that axis view's plane; or chosen, with u and v. A new plane goes on left when left out", schema: { type: 'string', enum: VIEW_CHOICES } },
   origin: { type: 'array', items: { type: 'number' }, description: "the picture's center, [x, y, z] in feet" },
   u: { type: 'array', items: { type: 'number' }, description: "with view: 'chosen', the picture's right, a unit vector square to v" },
@@ -145,41 +148,50 @@ const pair = (v: unknown, field: string): [number, number] => {
   return [v[0], v[1]];
 };
 
-/** The picture `file` names, when it is a PNG directly in the design's references folder; else the refusal. */
-async function pictureIn(s: Session, file: string): Promise<{ png: Uint8Array; file: string }> {
+/** A picture for a new plane: its bytes as a PNG, and its path from the design's folder, where `store` puts it unless it is there. */
+interface NewPicture { png: Uint8Array; file: string; store: boolean }
+
+/** The picture `file` names: a PNG directly in the design's references folder as it is, or any PNG or JPEG the files may read, to be copied there. */
+async function pictureIn(s: Session, file: string): Promise<NewPicture> {
   const folder = folderOf(s, 'set_reference');
   const name = file.replace(/\\/g, '/');
-  const notThere = new ToolRefused(
-    `set_reference: ${file} isn't a picture in the design's references folder; new pictures come in through Add picture… in the app's References panel`,
-  );
-  const m = /^references\/([^/]+)$/.exec(name);
-  if (!m || isAbsolute(file) || m[1] === '.' || m[1] === '..') throw notThere;
-  const path = join(folder, 'references', m[1]!);
-  try {
-    if (lstatSync(join(folder, 'references')).isSymbolicLink() || lstatSync(path).isSymbolicLink()) throw notThere;
-  } catch {
-    throw notThere;
+  const isLink = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+  if (isLink(join(folder, 'references'))) throw new ToolRefused("set_reference: the design's references folder is a link; pictures are kept in a plain folder beside the design");
+  const own = /^references\/([^/]+)$/.exec(name)?.[1];
+  if (own !== undefined && own !== '.' && own !== '..') {
+    const path = join(folder, 'references', own);
+    if (isLink(path)) throw new ToolRefused(`set_reference: ${file} is a link; give the picture itself`);
+    let png: Uint8Array | null = null;
+    try {
+      png = await s.files.read(path, { maxBytes: MAX_PICTURE_BYTES });
+      pngSize(png);
+      return { png, file: name, store: false };
+    } catch (e) {
+      // Not there, or no PNG: read below as any other file is.
+      if (png === null && !(e instanceof FileRefused && e.missing)) throw new ToolRefused(`set_reference: ${(e as Error).message}`);
+    }
   }
-  let png: Uint8Array;
+  let bytes: Uint8Array;
   try {
-    png = await s.files.read(path);
-  } catch {
-    throw notThere;
+    bytes = await s.files.read(own === undefined ? file : join(folder, name), { maxBytes: MAX_PICTURE_BYTES });
+  } catch (e) {
+    throw new ToolRefused(`set_reference: ${(e as Error).message}`);
   }
   try {
-    pngSize(png);
-  } catch {
-    throw new ToolRefused(`set_reference: ${file} isn't a PNG; pictures added in the app are kept as PNG`);
+    pictureSize(bytes);
+    // As the app keeps them: PNGs, at most 4096 px a side.
+    const { png } = resizeToLimit(bytes, 4096);
+    return { png, file: `references/${name.split('/').pop()!.replace(/\.[^.]*$/, '')}.png`, store: true };
+  } catch (e) {
+    throw new ToolRefused(`set_reference: ${file} can't be read: ${(e as Error).message.replace(/^\w+: /, '')}`);
   }
-  return { png, file: name };
 }
 
 const setReferenceTool: ToolDef = {
   name: 'set_reference',
   description:
-    'Adds, changes or removes a reference plane as the References panel does. Without id it adds one from file (a PNG already in the design\'s references folder; new pictures come in only through the app). ' +
-    "view puts it on an axis view's plane, or 'chosen' with u and v; origin, width_ft or scale (two points on the picture and their real distance) place and size it; opacity, locked and shown as in the panel. " +
-    'A locked plane takes no move or size until locked: false is sent. remove: true with id takes it out; its file stays.',
+    'Adds, changes or removes a reference plane. Without id it adds one from file, a PNG or JPEG in the project folder; a PNG copy is kept in references. ' +
+    'A locked plane takes no move or size until locked: false is sent.',
   inputSchema: objectSchema(SET_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const f = readInput('set_reference', SET_FIELDS, input);
@@ -199,13 +211,14 @@ const setReferenceTool: ToolDef = {
     if (f.opacity !== undefined && !(f.opacity >= 0 && f.opacity <= 1)) throw new ToolRefused('set_reference: opacity is a number from 0 to 1');
 
     let plane: ReferencePlane;
+    let pic: NewPicture | null = null;
     if (f.id !== undefined) {
       plane = planeById(s, 'set_reference', f.id);
       if (f.file !== undefined) throw new ToolRefused("set_reference: a plane's file can't change; add a new plane for another picture");
       if (plane.locked && MOVES.some((k) => f[k] !== undefined)) throw new ToolRefused(`set_reference: ${plane.id} is locked; send locked: false first, or ask the user to unlock it`);
     } else {
-      if (f.file === undefined) throw new ToolRefused("set_reference: a new plane needs file, a PNG in the design's references folder ('references/<name>.png')");
-      const pic = await pictureIn(s, f.file);
+      if (f.file === undefined) throw new ToolRefused("set_reference: a new plane needs file, a PNG or JPEG in the project folder, or 'references/<name>.png'");
+      pic = await pictureIn(s, f.file);
       const [w, h] = pngSize(pic.png);
       // As the panel: a new plane goes on the left view unless told otherwise; a chosen one starts from the left frame too.
       const start: ReferenceView = f.view === undefined || f.view === 'chosen' ? 'left' : (f.view as ReferenceView);
@@ -238,6 +251,8 @@ const setReferenceTool: ToolDef = {
       if (e instanceof ToolRefused) throw e;
       throw new ToolRefused(`set_reference: ${(e as Error).message}`);
     }
+    // The copy comes last, so a call refused above leaves none.
+    if (pic?.store) plane = { ...plane, file: await storeReference(s, pic) };
     const r = await s.companionEdit(setReference(plane));
     const stored = s.requireDoc('set_reference').companion.references.find((p) => p.id === plane.id) ?? plane;
     return { ...r, text: `${f.id === undefined ? 'Added' : 'Changed'} ${planeLine(stored)}.` };
@@ -296,9 +311,41 @@ const MAX_NUMBERED = 999;
 const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /**
+ * Puts a picture in the folder `dir` by the app's rule: a file of that name with the same bytes is reused; one with other
+ * bytes is left as it is, and the picture goes in as `<name> 2.png` (or the next free number). Its path as a companion
+ * has it, `<folder>/<name>`.
+ */
+async function storeNamed(s: Session, dir: string, folder: string, name: string, bytes: Uint8Array): Promise<string> {
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  for (let n = 1; n <= MAX_NUMBERED; n++) {
+    const there = n === 1 ? name : `${stem} ${n}${ext}`;
+    const to = join(dir, there);
+    let old: Uint8Array | null = null;
+    try {
+      old = await s.files.read(to);
+    } catch (e) {
+      if (!(e instanceof FileRefused && e.missing)) throw e;
+    }
+    // A new file, written whole and never over another: one that appeared meanwhile sends it to the next number.
+    if (old === null ? await s.files.writeNew(to, bytes) : sameBytes(old, bytes)) return `${folder}/${there}`;
+  }
+  throw new Error(`there are too many pictures named like ${name} there`);
+}
+
+/** A new plane's picture in the design's references folder: its path from the design's folder. */
+async function storeReference(s: Session, pic: NewPicture): Promise<string> {
+  try {
+    return await storeNamed(s, join(folderOf(s, 'set_reference'), 'references'), 'references', pic.file.slice('references/'.length), pic.png);
+  } catch (e) {
+    throw new ToolRefused(`set_reference: the picture can't be copied into the references folder: ${(e as Error).message}`);
+  }
+}
+
+/**
  * A save to another folder: copies each picture `files` names from `fromDir`'s references folder to `toDir`'s, through
- * the session's files, by the app's rule (main/references.ts copyReferences): a file of that name with the same bytes is
- * reused; one with other bytes is left as it is, and the picture goes in as `<name> 2.png` (or the next free number).
+ * the session's files, by the app's rule (main/references.ts copyReferences; storeNamed).
  * The folders are as the files take them (relative to the project folder, or absolute). Returns the notes for pictures
  * it couldn't copy and the files stored under a new name, old path to new; a picture already where it would go is left.
  * `folder` 'textures' copies the texture list's sources the same way.
@@ -317,26 +364,7 @@ export async function copyPictures(s: Session, fromDir: string, toDir: string, f
     if (s.files.sameFile(from, join(toDir, folder, name))) continue;
     try {
       const bytes = await s.files.read(from);
-      const dot = name.lastIndexOf('.');
-      const stem = dot > 0 ? name.slice(0, dot) : name;
-      const ext = dot > 0 ? name.slice(dot) : '';
-      let stored: string | null = null;
-      for (let n = 1; n <= MAX_NUMBERED && stored === null; n++) {
-        const there = n === 1 ? name : `${stem} ${n}${ext}`;
-        const to = join(toDir, folder, there);
-        let old: Uint8Array | null = null;
-        try {
-          old = await s.files.read(to);
-        } catch (e) {
-          if (!(e instanceof FileRefused && e.missing)) throw e;
-        }
-        // A new file, written whole and never over another: one that appeared meanwhile sends it to the next number.
-        if (old === null) {
-          if (!(await s.files.writeNew(to, bytes))) continue;
-        } else if (!sameBytes(old, bytes)) continue;
-        stored = `${folder}/${there}`;
-      }
-      if (stored === null) throw new Error(`there are too many pictures named like ${name} there`);
+      const stored = await storeNamed(s, join(toDir, folder), folder, name, bytes);
       if (stored !== file) renamed[file] = stored;
     } catch (e) {
       notes.push(`${file} wasn't copied beside the new file: ${why(e)}`);

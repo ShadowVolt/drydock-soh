@@ -18,3 +18,6 @@ test-support = []
 drydock_js = { path = "../js" }
 # DEFLATE for the .SoH container (Zlib license). Without its default c-allocator.
 zlib-rs = { version = "=0.6.10", default-features = false, features = ["std"] }
+# JPEG pictures (MIT, Apache or zlib license). Without its default features: they are for other machines than this one.
+zune-core = { version = "=0.5.6", default-features = false }
+zune-jpeg = { version = "=0.5.19", default-features = false }

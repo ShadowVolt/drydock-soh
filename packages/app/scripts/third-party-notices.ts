@@ -137,6 +137,8 @@ export const SHIPPED_POINTERS: ReadonlyArray<readonly [string, string]> = [
   ['(kept whole as\npackages/core-rs/rust/src/js/LICENSE.V8.txt)', '(kept whole as\nLICENSE-v8.txt beside this file)'],
   ['13. zlib License: zlib-rs (packages/core-rs/rust/vendor/zlib-rs-0.6.10)', "13. zlib License: zlib-rs (compiled into the app's core module)"],
   ['Its license file is kept beside its source:', 'Its license file is LICENSE-zlib-rs.txt beside this file:'],
+  ['16. zlib License: zune-jpeg and zune-core\n   (packages/core-rs/rust/vendor/zune-jpeg-0.5.19 and zune-core-0.5.6)', "16. zlib License: zune-jpeg and zune-core (compiled into the app's core\n   module)"],
+  ['The license files are kept beside their source:', 'The license file is LICENSE-zune.txt beside this file:'],
 ];
 
 /** NOTICE as the package ships it: its repo paths replaced by where the files sit in the packaged app. Throws when a pointer it expects is gone. */
@@ -150,7 +152,7 @@ export function shippedNotice(text: string): string {
   return note + out;
 }
 
-/** Writes dist/about/third-party-notices.txt and copies LICENSE, NOTICE, LICENSE-lucide.txt, LICENSE-llvm.txt, LICENSE-v8.txt and LICENSE-zlib-rs.txt into dist/about. */
+/** Writes dist/about/third-party-notices.txt and copies LICENSE, NOTICE, LICENSE-lucide.txt, LICENSE-llvm.txt, LICENSE-v8.txt, LICENSE-zlib-rs.txt and LICENSE-zune.txt into dist/about. */
 export function writeAboutFiles(entries: readonly NoticeEntry[], repoRoot: string, dist: string): void {
   const about = join(dist, 'about');
   mkdirSync(about, { recursive: true });
@@ -178,6 +180,8 @@ export function writeAboutFiles(entries: readonly NoticeEntry[], repoRoot: strin
   cpSync(join(repoRoot, 'packages', 'core-rs', 'rust', 'src', 'js', 'LICENSE.V8.txt'), join(about, 'LICENSE-v8.txt'));
   // zlib-rs's license, for the core module's packing of .SoH files (NOTICE item 13).
   cpSync(join(repoRoot, 'packages', 'core-rs', 'rust', 'vendor', 'zlib-rs-0.6.10', 'LICENSE'), join(about, 'LICENSE-zlib-rs.txt'));
+  // zune-jpeg's license, the same as its zune-core's, for the core module's reading of JPEG pictures (NOTICE item 16).
+  cpSync(join(repoRoot, 'packages', 'core-rs', 'rust', 'vendor', 'zune-jpeg-0.5.19', 'LICENSE-ZLIB'), join(about, 'LICENSE-zune.txt'));
 }
 
 /** The whole step for the app in `appDir`: its dist/licenses lists, the repo's node_modules, its dist. */

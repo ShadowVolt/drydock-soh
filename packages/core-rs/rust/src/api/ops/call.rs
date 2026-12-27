@@ -103,6 +103,7 @@ pub fn call(name: &str, args: Vec<Value>) -> Res<Value> {
 /// What some arguments of bytes are, in a refusal.
 const PNG_IMAGE: &str = "a PNG image's bytes (a Uint8Array)";
 const PNG_FILE: &str = "a PNG file's bytes (a Uint8Array)";
+const PICTURE_FILE: &str = "a PNG or JPEG file's bytes (a Uint8Array)";
 const CORNER_EXTRA: &str = "a corner's extra bytes (a Uint8Array)";
 
 enum Goes {
@@ -422,7 +423,12 @@ const NAMED: &[Row] = &[
     ("slotSources", &[D], To("h:sampler.slotSources")),
     ("uvReport", &[D, Any, Maybe(&Number("imagePx"))], To("h:report.uvReport")),
     ("pngSize", &[Bytes("png", PNG_FILE)], To("h:image.pngSize")),
-    ("resizeToLimit", &[Bytes("png", PNG_IMAGE), Maybe(&Whole("limit"))], To("h:image.resizeToLimit")),
+    ("pictureSize", &[Bytes("bytes", PICTURE_FILE)], To("h:picture.pictureSize")),
+    ("readPicture", &[Bytes("bytes", PICTURE_FILE), Maybe(&Object("opts"))], To("h:picture.readPicture")),
+    ("pictureZoom", &[Bytes("bytes", PICTURE_FILE), Any, Maybe(&Object("opts"))], To("h:picture.pictureZoom")),
+    ("pictureEdges", &[Bytes("bytes", PICTURE_FILE), Any, Any, Maybe(&Object("opts"))], To("h:picture.pictureEdges")),
+    ("pictureOutline", &[Bytes("bytes", PICTURE_FILE), Object("opts")], To("h:picture.pictureOutline")),
+    ("resizeToLimit", &[Bytes("png", PICTURE_FILE), Maybe(&Whole("limit"))], To("h:image.resizeToLimit")),
     ("pixelsPng", &[Whole("width"), Whole("height"), Bytes("pixels", "a picture's pixels (a Uint8Array)"), Maybe(&Bytes("palette", "a palette's colors (a Uint8Array)"))], To("h:image.pixelsPng")),
     ("generateTexture", &[], By(pictures::generate_texture)),
     ("texturePixels", &[], By(pictures::texture_pixels)),

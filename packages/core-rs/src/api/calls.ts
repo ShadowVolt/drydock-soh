@@ -3490,6 +3490,58 @@ export function pngSize(png: Uint8Array): [number, number] {
   return ask('pngSize', [png]);
 }
 
+/** pictureSize(bytes): a PNG's or JPEG's [width, height] in pixels, read from its header, a photo upright as it is seen. */
+export function pictureSize(bytes: Uint8Array): [number, number] {
+  return ask('pictureSize', [bytes]);
+}
+
+/**
+ * readPicture(bytes, opts?): the pixels of a PNG or JPEG as { width, height, pixels }, 4 bytes a pixel, rows from the
+ * top: pixel (x, y) starts at (y * width + x) * 4. Red, green and blue are laid over white where the picture is clear;
+ * the fourth byte is its own alpha. A photo is turned upright. opts.region [x, y, width, height] reads a part alone, and
+ * opts.maxSide shows it on at most so many pixels on its longer side, each the average of those it covers.
+ */
+export function readPicture(bytes: Uint8Array, opts?: { region?: [number, number, number, number]; maxSide?: number }): { width: number; height: number; pixels: Uint8Array } {
+  return ask('readPicture', [bytes, opts]);
+}
+
+/**
+ * pictureZoom(bytes, region, opts?): a region [x, y, width, height] of a PNG or JPEG enlarged, as a PNG: each pixel a
+ * square with sharp sides, with a ruler in the picture's own pixels along the top and the left. opts.maxSide is its
+ * longer side with the ruler, 64 to 2048 (1024 when left out). A region with more pixels than that is shown smaller.
+ */
+export function pictureZoom(bytes: Uint8Array, region: [number, number, number, number], opts?: { maxSide?: number }): Uint8Array {
+  return ask('pictureZoom', [bytes, region, opts]);
+}
+
+/**
+ * pictureEdges(bytes, from, to, opts?): every edge a line across a PNG or JPEG meets, in order: its place `at` [x, y],
+ * how far `along` the line it is in pixels (to about a tenth), and the colors before and after it. (0, 0) is the
+ * picture's top left corner, and pixel n covers n to n + 1, so row 50 is y = 50.5. An edge is a change of at least
+ * opts.contrast (40 when left out) between level colors, as their distance in red, green and blue levels, 1 to 441.
+ */
+export function pictureEdges(
+  bytes: Uint8Array, from: [number, number], to: [number, number], opts?: { contrast?: number },
+): { at: [number, number]; along: number; before: [number, number, number]; after: [number, number, number] }[] {
+  return ask('pictureEdges', [bytes, from, to, opts]);
+}
+
+/**
+ * pictureOutline(bytes, opts): where the shape in a PNG or JPEG starts and ends along rows or columns (opts.along), in
+ * pixels: { background, unsure, stations: [{ at, spans: [[from, to], ...], faint }] }, with every gap left open. The shape is what
+ * differs from the background by opts.contrast (40 when left out); the background is the corners' color, or the one at
+ * opts.background [x, y]. opts.stations (24 when left out) are spread over the shape, or lie opts.every pixels apart; over
+ * opts.range [from, to] instead when it is given. `unsure` is the share of the edge that is no clear step;
+ * `faint` holds a station's gaps with faint traces of something in them, which may be pale parts of the shape and no gaps. When the
+ * shape can't be told from the background the answer is { unclear } with the reason, and no numbers.
+ */
+export function pictureOutline(
+  bytes: Uint8Array,
+  opts: { along: 'rows' | 'columns'; stations?: number; every?: number; range?: [number, number]; background?: [number, number]; contrast?: number },
+): { background: [number, number, number]; unsure: number; stations: { at: number; spans: [number, number][]; faint: [number, number][] }[] } | { unclear: string } {
+  return ask('pictureOutline', [bytes, opts]);
+}
+
 /**
  * pixelsPng(width, height, pixels, palette?): a PNG of pixels you worked out, rows from the top: the way a script draws
  * a picture of its own, for addLayer's or setLayerImage's `png`, or a new picture of applyTexture's. The bytes `pixels`
@@ -3504,7 +3556,7 @@ export function pixelsPng(width: number, height: number, pixels: Uint8Array, pal
 
 /**
  * resizeToLimit(png, limit?): the PNG scaled down, keeping its aspect ratio, so neither side is over `limit` pixels
- * (default 2048, the size Drydock writes a palette image up to: the game's own limit; at most 4096, the size a reference picture is kept at); one already within it comes back unchanged. `from` and `to`
+ * (default 2048, the size Drydock writes a palette image up to: the game's own limit; at most 4096, the size a reference picture is kept at); one already within it comes back unchanged. A JPEG comes back as a PNG, upright. `from` and `to`
  * are [width, height], so a caller can say the image was downscaled.
  */
 export function resizeToLimit(png: Uint8Array, limit?: number | null): {

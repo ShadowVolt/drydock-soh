@@ -5,6 +5,8 @@
     { "name": "drydock_engine", "version": "0.1.0", "license": "MIT" },
     { "name": "drydock_js", "version": "0.1.0", "license": "MIT" },
     { "name": "drydock_preview", "version": "0.1.0", "license": "MIT" },
-    { "name": "zlib-rs", "version": "0.6.10", "license": "Zlib" }
+    { "name": "zlib-rs", "version": "0.6.10", "license": "Zlib" },
+    { "name": "zune-core", "version": "0.5.6", "license": "MIT OR Apache-2.0 OR Zlib" },
+    { "name": "zune-jpeg", "version": "0.5.19", "license": "MIT OR Apache-2.0 OR Zlib" }
   ]
 }

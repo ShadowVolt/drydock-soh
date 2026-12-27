@@ -121,7 +121,7 @@ Use only one server in a session. The two servers have the same tools. For more,
 - The code of this project is under the MIT license. Refer to [LICENSE](../LICENSE).
 - Some parts of the core (`packages/core-rs`), the app and the tools are ported from the Shores of Hazeron source. These parts also have the Shores of Hazeron License.
 - Some mathematical functions of the core are ported from LLVM libc, CORE-MATH and V8, under their own licenses.
-- `packages/zstd-wasm` holds zstd, under the BSD 3-Clause license. `packages/zlib-wasm` holds zlib, and the core holds zlib-rs, under the zlib license.
+- `packages/zstd-wasm` holds zstd, under the BSD 3-Clause license. `packages/zlib-wasm` holds zlib, and the core holds zlib-rs, under the zlib license. The core also holds zune-jpeg and zune-core, under the MIT, Apache 2.0 or zlib license.
 - The fonts in `packages/core-rs/assets/fonts` are under the SIL Open Font License 1.1.
 - The library textures, pictures, models and bodies in `packages/core-rs/assets` are copies of the files in the official Shores of Hazeron repository. They are not changed. They are under the license of that repository. A copy of that license is with them.
 - Drydock's furniture set (`packages/core-rs/assets/furniture`) is under CC0 1.0.

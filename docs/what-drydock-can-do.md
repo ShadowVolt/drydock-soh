@@ -1239,6 +1239,11 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `paintOfAttr(attr, themeColors)` | facePaint from a face's attribute bytes alone (a face's `attr`), for a caller holding no whole face: the same [r, g, b, amount] facePaint gives a face with those bytes. |
 | `uvReport(d, faces, imagePx)` | how the faces' UVs lay out (`allBreaks` is what an acceptance test bounds: |
 | `pngSize(png)` | a PNG's [width, height] in pixels, read from its header without decoding it. |
+| `pictureSize(bytes)` | a PNG's or JPEG's [width, height] in pixels, read from its header, a photo upright as it is seen. |
+| `readPicture(bytes, opts)` | the pixels of a PNG or JPEG as { width, height, pixels }, 4 bytes a pixel, rows from the top: pixel (x, y) starts at (y * width + x) * 4. |
+| `pictureZoom(bytes, region, opts)` | a region [x, y, width, height] of a PNG or JPEG enlarged, as a PNG: each pixel a square with sharp sides, with a ruler in the picture's own pixels along the top and the left. opts.maxSide is its longer side with the ruler, 64 to … |
+| `pictureEdges(bytes, from, to, opts)` | every edge a line across a PNG or JPEG meets, in order: its place `at` [x, y], how far `along` the line it is in pixels (to about a tenth), and the colors before and after it. |
+| `pictureOutline(bytes, opts)` | where the shape in a PNG or JPEG starts and ends along rows or columns (opts.along), in pixels: |
 | `pixelsPng(width, height, pixels, palette)` | a PNG of pixels you worked out, rows from the top: the way a script draws a picture of its own, for addLayer's or setLayerImage's `png`, or a new picture of applyTexture's. |
 | `resizeToLimit(png, limit)` | the PNG scaled down, keeping its aspect ratio, so neither side is over `limit` pixels (default 2048, the size Drydock writes a palette image up to: the game's own limit; at most 4096, the size a reference picture is kept at); one … |
 | `tileNoise(width, height, cells, opts)` | soft, seeded noise that repeats without a seam both ways, as gray pixels: a byte each, rows from the top, the darkest 0 and the lightest 255. |

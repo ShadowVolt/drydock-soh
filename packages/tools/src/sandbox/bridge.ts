@@ -17,7 +17,7 @@
 // builders refuse a single call past MAX_SHAPE_TRIANGLES before building; the bridge adds up the triangles a run's calls
 // return and its edits add to the working design, and refuses builder and edit calls once that total is spent.
 import * as api from '@drydock-soh/core/api';
-import { EDIT_OPS, EMPTY_COMPANION, HOST_ONLY, MAX_SHAPE_TRIANGLES, TEXTURE_OPTION_SCHEMAS, texturePixels, type Companion, type Design, type Edit, type TextureKind } from '@drydock-soh/core/api';
+import { EDIT_OPS, EMPTY_COMPANION, HOST_ONLY, MAX_SHAPE_TRIANGLES, pictureSize, TEXTURE_OPTION_SCHEMAS, texturePixels, type Companion, type Design, type Edit, type TextureKind } from '@drydock-soh/core/api';
 import { questions, type Pair, type Step } from '../questions';
 import { refuseOnKeptRoom } from '../kept-walls';
 import { Trial, type PrepareEdits } from './trial';
@@ -71,11 +71,11 @@ export interface ScriptBudget {
   /** What the run's drawPicture calls may come to in all: each picture's pixels times its steps. */
   runStepPixels: number;
   /**
-   * Pixels the PNG images in one api call's arguments come to once decoded, each counted from its header (width x
+   * Pixels the PNG and JPEG images in one api call's arguments come to once decoded, each counted from its header (width x
    * height) before the call is made, whatever the function.
    */
   callImagePixels: number;
-  /** Pixels the PNG images passed to the api over the run come to once decoded. */
+  /** Pixels the PNG and JPEG images passed to the api over the run come to once decoded. */
   runImagePixels: number;
   /** Bytes (Uint8Array arguments) one api call may be passed. */
   callBytes: number;
@@ -142,6 +142,8 @@ function pixelsOf(name: string, args: readonly unknown[]): number | null {
     }
     case 'tileNoise':
       return num(args[0], 1) * num(args[1], 1);
+    case 'pictureZoom':
+      return num(bag(args[2]).maxSide, 1024) ** 2;
     case 'markingLayer':
       return num(bag(args[2]).imagePx, 512) ** 2;
     case 'generateTexture': {
@@ -206,12 +208,35 @@ function pngPixels(b: Uint8Array): number | null {
   return v.getUint32(16) * v.getUint32(20);
 }
 
-/** The pixels the PNGs in a call's arguments come to once decoded, each distinct byte list counted once; designs aside, as in bytesIn. */
+/** A JPEG's width times its height, from its header; null for bytes that are none, and for one the core won't unpack. */
+function jpegPixels(b: Uint8Array): number | null {
+  if (b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) return null;
+  try {
+    const [w, h] = pictureSize(b);
+    return w * h;
+  } catch {
+    return null;
+  }
+}
+
+/** The pixels a readPicture call would give the script; null for one the core refuses. */
+function pixelsGiven([file, opts]: readonly unknown[]): number | null {
+  if (!(file instanceof Uint8Array)) return null;
+  const { region, maxSide } = bag(opts);
+  try {
+    const [w, h] = Array.isArray(region) ? [num(region[2], 0), num(region[3], 0)] : pictureSize(file);
+    return w * h * Math.min(1, num(maxSide, Infinity) / Math.max(w, h)) ** 2;
+  } catch {
+    return null;
+  }
+}
+
+/** The pixels the PNGs and JPEGs in a call's arguments come to once decoded, each distinct byte list counted once; designs aside, as in bytesIn. */
 function imagePixelsIn(x: unknown, seen = new Set<Uint8Array>(), depth = 0): number {
   if (x instanceof Uint8Array) {
     if (seen.has(x)) return 0;
     seen.add(x);
-    return pngPixels(x) ?? 0;
+    return pngPixels(x) ?? jpegPixels(x) ?? 0;
   }
   if (depth > MAX_DEPTH || x === null || typeof x !== 'object' || questions.isDesign(x)) return 0;
   let n = 0;
@@ -366,13 +391,21 @@ export class Bridge {
     const decoded = imagePixelsIn(args);
     if (decoded > b.callImagePixels) {
       throw new Error(
-        `api.${name} was passed PNGs of ${count(decoded)} pixels once decoded; one call in a script decodes at most ${count(b.callImagePixels)}. ` +
+        `api.${name} was passed pictures of ${count(decoded)} pixels once decoded; one call in a script decodes at most ${count(b.callImagePixels)}. ` +
           'Pass fewer or smaller images, or split the work over several calls',
       );
     }
     if (this.imagePixels + decoded > b.runImagePixels) {
       throw new Error(
-        `a script decodes at most ${count(b.runImagePixels)} pixels of PNG images in all, and this run has decoded ${count(this.imagePixels)}; api.${name} was passed ${count(decoded)} more`,
+        `a script decodes at most ${count(b.runImagePixels)} pixels of pictures in all, and this run has decoded ${count(this.imagePixels)}; api.${name} was passed ${count(decoded)} more`,
+      );
+    }
+    // What it gives sits in the sandbox's memory, 4 bytes a pixel: as much as a call may be passed.
+    const giving = name === 'readPicture' ? pixelsGiven(args) : null;
+    if (giving !== null && giving * 4 > b.callBytes) {
+      throw new Error(
+        `api.${name} would give the script ${count(giving)} pixels, more than its memory is for: one call gives at most ${count(b.callBytes / 4)}. ` +
+          'Read a part with region [x, y, width, height], or a smaller picture with maxSide',
       );
     }
     const drawn = name === 'drawPicture' ? stepPixelsOf(args[0]) : 0;
@@ -397,7 +430,7 @@ export class Bridge {
       if (px > b.callPixels) {
         throw new Error(
           `api.${name} would draw ${count(px)} pixels; one image call in a script draws at most ${count(b.callPixels)} (${side} x ${side}). ` +
-            'Pass a smaller size (render and contactSheet: size; textures: sizePx, widthPx and heightPx; renderScreen: width and height; markingLayer: imagePx), or draw it with a tool outside the script',
+            'Pass a smaller size (render and contactSheet: size; textures: sizePx, widthPx and heightPx; renderScreen: width and height; markingLayer: imagePx; pictureZoom: maxSide), or draw it with a tool outside the script',
         );
       }
       if (this.pixels + px > b.runPixels) {

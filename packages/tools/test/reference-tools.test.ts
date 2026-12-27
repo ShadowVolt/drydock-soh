@@ -3,13 +3,14 @@
 // references, fit_to_reference's from_planes), the edit-mode selection in get_selection, live symmetry on Claude's
 // edits, measure with an angle, and list_parts by material.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as api from '@drydock-soh/core/api';
 import { Session, type WindowView } from '../src/session';
 import { rootedFiles } from '../src/files';
 import { tools, viewTools } from '../src/index';
+import { encodePng } from '../../../tools/test/png';
 
 /** The app's sample design: Hull #1, a 20 x 40 x 10 ft box, and Mesh #2 "Fin", a 2 x 4 x 4 ft box beside it. */
 const sampleDesign = api.applyEdits(api.newDesign('spacecraft', 'Sample'), [
@@ -22,6 +23,9 @@ const sample = api.saveDesign(sampleDesign);
 const side = api.render(sampleDesign, { view: { eye: [-200, 0, 0], target: [0, 0, 0], up: [0, 0, 1], orthoHeight: 60.37 }, size: 512, textures: 'flat', labels: false, outlines: false });
 /** A small top view of the sample, 64 px square. */
 const top = ((): Uint8Array => api.render(sampleDesign, { view: 'top', size: 64, labels: false }))();
+
+/** Wider than a reference picture is kept at. */
+const png5000 = encodePng(5000, 10, new Uint8Array(5000 * 10 * 3).fill(90));
 
 const planeLeft: api.ReferencePlane = {
   id: 'ref-1', file: 'references/side.png', view: 'left', origin: [0, 0, 3.94], ...api.referenceFrame('left'),
@@ -123,11 +127,70 @@ describe('the reference planes', () => {
     expect(planeOf(s, 'ref-2').view).toBe('front'); expect(planeOf(s, 'ref-2').u).toEqual(api.referenceFrame('front').u);
   });
 
-  it('set_reference refuses a picture from outside references/, one that is not a PNG, and a move of a locked plane', async () => {
-    await expect(run('set_reference', { file: 'side.png', view: 'left' })).rejects.toThrow(/isn't a picture in the design's references folder; new pictures come in through Add picture/);
-    await expect(run('set_reference', { file: '../references/side.png', view: 'left' })).rejects.toThrow(/references folder/);
-    await expect(run('set_reference', { file: 'references/missing.png', view: 'left' })).rejects.toThrow(/references folder/);
-    await expect(run('set_reference', { file: 'references/photo.jpg', view: 'left' })).rejects.toThrow(/isn't a PNG/);
+  it('set_reference takes a PNG from the project folder', async () => {
+    mkdirSync(join(root, 'refs'));
+    writeFileSync(join(root, 'refs', 'plan.png'), top);
+    const r = await run('set_reference', { file: 'refs/plan.png', view: 'top', width_ft: 40 });
+    expect(r.text).toMatch(/^Added ref-3: references\/plan\.png, top side, 40 ft wide, /);
+    expect(new Uint8Array(readFileSync(join(root, 'references', 'plan.png')))).toEqual(top);
+    expect(new Uint8Array(readFileSync(join(root, 'refs', 'plan.png')))).toEqual(top);
+    s.doc!.undo();
+    expect(s.doc!.companion.references.length).toBe(2);
+    // The same picture again is the same file.
+    expect((await run('set_reference', { file: 'refs/plan.png' })).text).toContain('references/plan.png');
+    expect(readdirSync(join(root, 'references')).filter((f) => f.startsWith('plan'))).toEqual(['plan.png']);
+  });
+
+  it('a second picture of the same name gets a name of its own', async () => {
+    mkdirSync(join(root, 'refs'));
+    writeFileSync(join(root, 'refs', 'side.png'), top);
+    expect((await run('set_reference', { file: 'refs/side.png' })).text).toMatch(/^Added ref-3: references\/side 2\.png, /);
+    expect(new Uint8Array(readFileSync(join(root, 'references', 'side.png')))).toEqual(side);
+  });
+
+  it('set_reference keeps a JPEG as a PNG, and a very large picture at 4096 px', async () => {
+    writeFileSync(join(root, 'drawing.jpg'), readFileSync(new URL('../../core-rs/test/fixtures/drawing.jpg', import.meta.url)));
+    const r = await run('set_reference', { file: 'drawing.jpg', width_ft: 20 });
+    expect(r.text).toMatch(/^Added ref-3: references\/drawing\.png, /);
+    expect(planeOf(s, 'ref-3').heightFt).toBeCloseTo(10, 9);
+    const png = new Uint8Array(readFileSync(join(root, 'references', 'drawing.png')));
+    expect(api.pngSize(png)).toEqual([200, 100]);
+    const p = api.readPicture(png);
+    expect(p.pixels[(45 * 200 + 80) * 4]! - p.pixels[(45 * 200 + 80) * 4 + 1]!).toBeGreaterThan(150);
+    writeFileSync(join(root, 'wide.png'), png5000);
+    await run('set_reference', { file: 'wide.png' });
+    expect(pngWidth(new Uint8Array(readFileSync(join(root, 'references', 'wide.png'))))).toBe(4096);
+  });
+
+  it('a file outside is refused as before', async () => {
+    await expect(run('set_reference', { file: '../elsewhere/references/side.png' })).rejects.toThrow(/^set_reference: .*outside the project folder/);
+    await expect(run('set_reference', { file: 'gone.png' })).rejects.toThrow(/^set_reference: there is no file gone\.png/);
+    writeFileSync(join(root, 'notes.png'), 'notes');
+    await expect(run('set_reference', { file: 'notes.png' })).rejects.toThrow(/PNG or JPEG/);
+    // A call refused for another reason leaves no copy behind.
+    await expect(run('set_reference', { file: 'side.png', view: 'chosen', u: [1, 0, 0], v: [1, 0, 0] })).rejects.toThrow(/unit and square/);
+    expect(readdirSync(join(root, 'references')).sort()).toEqual(['photo.jpg', 'side.png', 'top.png']);
+    expect(s.doc!.companion.references.length).toBe(2);
+  });
+
+  it('render_view saves its picture', async () => {
+    const r = await run('render_view', { view: 'top', size: 64, save: 'renders/top.png' });
+    const saved = new Uint8Array(readFileSync(join(root, 'renders', 'top.png')));
+    expect(saved).toEqual(r.images![0]!.png);
+    expect(r.text).toContain('Saved as renders/top.png.');
+    const again = await run('render_view', { views: ['left', 'top'], size: 64, save: 'renders/top.png' });
+    expect(new Uint8Array(readFileSync(join(root, 'renders', 'top.png')))).toEqual(again.images![0]!.png);
+    writeFileSync(join(root, 'list.png'), 'not a picture');
+    await expect(run('render_view', { view: 'top', save: 'list.png' })).rejects.toThrow(/isn't a PNG/);
+    expect(readFileSync(join(root, 'list.png'), 'utf8')).toBe('not a picture');
+    await expect(run('render_view', { view: 'top', save: '../top.png' })).rejects.toThrow(/outside the project folder/);
+    await expect(run('render_view', { view: 'top', save: 'Ship.SoH' })).rejects.toThrow(/\.png/);
+    expect(existsSync(join(base, 'top.png'))).toBe(false);
+  });
+
+  it('set_reference refuses a picture that is not there or can\'t be read, and a move of a locked plane', async () => {
+    await expect(run('set_reference', { file: 'references/missing.png', view: 'left' })).rejects.toThrow(/there is no file/);
+    await expect(run('set_reference', { file: 'references/photo.jpg', view: 'left' })).rejects.toThrow(/JPEG/);
     await expect(run('set_reference', { id: 'ref-1', width_ft: 50 })).rejects.toThrow('set_reference: ref-1 is locked; send locked: false first, or ask the user to unlock it');
     await run('set_reference', { id: 'ref-1', opacity: 0.8 }); expect(planeOf(s, 'ref-1').opacity).toBe(0.8);   // a locked plane's opacity still changes
     await expect(run('set_reference', { id: 'ref-9', opacity: 0.8 })).rejects.toThrow(/ref-1, ref-2/);

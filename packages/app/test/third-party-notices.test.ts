@@ -155,6 +155,8 @@ describe('writeAboutFiles', () => {
     writeFileSync(join(repo, 'packages', 'core-rs', 'rust', 'src', 'js', 'LICENSE.V8.txt'), 'v8 bsd text');
     mkdirSync(join(repo, 'packages', 'core-rs', 'rust', 'vendor', 'zlib-rs-0.6.10'), { recursive: true });
     writeFileSync(join(repo, 'packages', 'core-rs', 'rust', 'vendor', 'zlib-rs-0.6.10', 'LICENSE'), 'zlib-rs text');
+    mkdirSync(join(repo, 'packages', 'core-rs', 'rust', 'vendor', 'zune-jpeg-0.5.19'), { recursive: true });
+    writeFileSync(join(repo, 'packages', 'core-rs', 'rust', 'vendor', 'zune-jpeg-0.5.19', 'LICENSE-ZLIB'), 'zune text');
     return { repo, dist: join(root, 'dist') };
   }
   const entries = [
@@ -173,6 +175,7 @@ describe('writeAboutFiles', () => {
     expect(readFileSync(join(dist, 'about', 'LICENSE-llvm.txt'), 'utf8')).toBe('llvm apache text');
     expect(readFileSync(join(dist, 'about', 'LICENSE-v8.txt'), 'utf8')).toBe('v8 bsd text');
     expect(readFileSync(join(dist, 'about', 'LICENSE-zlib-rs.txt'), 'utf8')).toBe('zlib-rs text');
+    expect(readFileSync(join(dist, 'about', 'LICENSE-zune.txt'), 'utf8')).toBe('zune text');
   });
 
   it("packages the guide's pictures beside it, by the paths it names them by", () => {
@@ -227,6 +230,7 @@ describe('writeAboutFiles', () => {
     expect(shipped).toContain('LICENSE-llvm.txt beside this file');
     expect(shipped).toContain('LICENSE-v8.txt beside this file');
     expect(shipped).toContain('LICENSE-zlib-rs.txt beside this file');
+    expect(shipped).toContain('LICENSE-zune.txt beside this file');
     expect(shipped).toContain('Copyright 2014, the V8 project authors. All rights reserved.');
     expect(shipped).toContain('Paul Zimmermann and Alexei Sibidanov');
     // The repo's own NOTICE is left as it was.

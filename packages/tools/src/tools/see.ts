@@ -5,6 +5,7 @@ import { committedDesign, contactSheetWithDescription, MAX_IMAGE_PIXELS, pngSize
 import type { Session } from '../session';
 import { HIDDEN, questions } from '../questions';
 import { readPlanePicture } from './references';
+import { FileRefused } from '../files';
 import { readSketch } from '../sketch-files';
 import { resolve } from 'node:path';
 import { objectSchema, readInput, ToolRefused, type ToolDef, type ToolResult } from '../tool';
@@ -54,7 +55,25 @@ const FIELDS = {
   ship_state: { type: 'string', schema: { type: 'string', enum: SHIP_STATES }, description: "the state the ship is in: 'rest' (parked), 'flight' (engine streaks), 'warp', a wormhole of each polarity ('wormhole+', 'wormhole-', 'wormhole0'), 'damaged', or 'shields' (the shield bubble, twice the ship's size: give a camera far enough back to see it whole). Drawn on a dark background, as the glows need one. Faces show it by their surface effects; when left out, the Preview's idling ship" },
   gear_state: { type: 'string', schema: { type: 'string', enum: GEAR_STATES }, description: "landing gear state to draw: 'stored' (the default, honors each part's state from set_part_state), 'extended', or 'retracted'" },
   damage: { type: 'number', description: "the share of the hull that is lost, 0 to 1: the damage its faces with the hull effect show, and what the screens say; half when ship_state is 'damaged' and this is left out" },
+  save: { type: 'string', description: "a .png file in the project folder to write the picture to as well, like 'renders/top.png'; only a PNG is written over" },
 } as const;
+
+/** Where `save` puts the picture, refused before anything is drawn when it can't go there. */
+async function checkSave(s: Session, path: string): Promise<void> {
+  if (!/\.png$/i.test(path)) throw new ToolRefused(`render_view: save is the name of a .png file, not ${path}`);
+  let old: Uint8Array | null = null;
+  try {
+    s.files.check(path);
+    old = await s.files.read(path);
+  } catch (e) {
+    if (!(e instanceof FileRefused && e.missing)) throw new ToolRefused(`render_view: ${(e as Error).message}`);
+  }
+  try {
+    if (old) pngSize(old);
+  } catch {
+    throw new ToolRefused(`render_view: there is a file ${path} already, and it isn't a PNG; give save another name`);
+  }
+}
 
 function viewName(v: unknown): ViewName {
   if (v === 'window') throw new ToolRefused("render_view: 'window' can't be one of views; draw it on its own with view: 'window'");
@@ -101,9 +120,9 @@ export const TAB_CUT_REFUSAL =
 const renderView: ToolDef = {
   name: 'render_view',
   description:
-    'Draws the open design, textured and lit as the game\'s Preview unless look says otherwise, from one named view or as a contact sheet of several. ' +
-    'Returns the picture and a description in words: the view, the parts that show by type, the reference pictures drawn and the parts they cover, the overlays, and the problem markers with their ids. cutaway looks inside; cut_height cuts at a height: 5 ft over a floor, from above, shows its rooms as a plan. effects and effect_time set the surface effects\' state and moment. models, alert, ship_state and damage show the ship as in play (not with look \'edit\'). ' +
-    "Give camera to look from a point of your own, or view: 'window' to see what the user sees in their design tab. references: true draws the shown reference pictures in the scene, cut by a cutaway as the ship is; sketches: true draws the shown sketches over it. Every part is drawn, hidden ones too, unless as_user is true, which also follows the user's local view and, with view: 'window', their tab's display mode and cuts. display: 'wireframe' or 'face_orientation' is as in the app.",
+    'Draws the open design, textured and lit as the game\'s Preview unless look says otherwise. ' +
+    'Returns the picture and a description in words: the view, the parts that show by type, the reference pictures drawn and the parts they cover, the overlays, and the problem markers with their ids. cutaway looks inside; cut_height cuts at a height: 5 ft over a floor, from above, shows its rooms as a plan. models, alert, ship_state and damage show the ship as in play (not with look \'edit\'). ' +
+    "Give camera to look from a point of your own, or view: 'window' to see what the user sees in their design tab. Every part is drawn, hidden ones too, unless as_user is true, which also follows the user's local view and, with view: 'window', their tab's display mode and cuts.",
   inputSchema: objectSchema(FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const f = readInput('render_view', FIELDS, input);
@@ -253,5 +272,23 @@ const renderView: ToolDef = {
   },
 };
 
+/** render_view with its picture kept, where save asks for it. */
+const savedView: ToolDef = {
+  ...renderView,
+  async handler(s: Session, input): Promise<ToolResult> {
+    const { save } = readInput('render_view', FIELDS, input);
+    if (save === undefined) return renderView.handler(s, input);
+    s.requireDoc('render_view');
+    await checkSave(s, save);
+    const r = await renderView.handler(s, input);
+    try {
+      await s.files.write(save, r.images![0]!.png, { whole: true });
+    } catch (e) {
+      throw new ToolRefused(`render_view: the picture can't be saved: ${(e as Error).message}`);
+    }
+    return { ...r, text: `${r.text}${NL}Saved as ${save}.` };
+  },
+};
+
 /** The tools that show the open design. */
-export const seeTools: readonly ToolDef[] = Object.freeze([renderView]);
+export const seeTools: readonly ToolDef[] = Object.freeze([savedView]);

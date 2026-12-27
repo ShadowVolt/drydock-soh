@@ -171,7 +171,7 @@ an independent BigInt reference (`tools/js-rules/cr-ref.mjs`) and against CORE-M
 
 ## Licenses
 
-The crate's crates are vendored in `rust/vendor/` (one: `zlib-rs`, the DEFLATE of the .SoH container) and listed in `rust/LICENSES.json` with their license
+The crate's crates are vendored in `rust/vendor/` (`zlib-rs`, the DEFLATE of the .SoH container, and `zune-jpeg` with its `zune-core`, the reader of JPEG pictures) and listed in `rust/LICENSES.json` with their license
 expressions. `test/licenses.test.ts` checks every crate in `rust/Cargo.lock` against them: MIT, BSD, Apache or Zlib
 only (Zlib since 2026-12-21). To add one, add it to `rust/Cargo.toml`, run
 `cargo vendor --versioned-dirs --locked` in `rust/`, and add its row.

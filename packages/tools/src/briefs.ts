@@ -123,7 +123,7 @@ const FIELDS: Readonly<Record<string, Texts>> = {
     overlays: "'problems' marks the check's with numbers the text lists",
     highlight: 'part ids to draw in orange, through what hides them',
     references: 'draw the shown reference pictures',
-    sketches: 'draw the shown sketches',
+    sketches: 'draw the shown sketches', save: 'a .png in the project folder to write it to as well',
     as_user: "honor hidden parts and local view; with 'window', tab display and cuts too",
     icon_parts: "with look 'edit': whose icons to show",
     display: "'solid' (default), 'wireframe' or 'face_orientation' (back faces in red)",
@@ -595,7 +595,7 @@ const FIELDS: Readonly<Record<string, Texts>> = {
   'view path': { view: "'left': nose left; 'right': nose right; 'top': nose up", path: 'a PNG file' },
   'library placements': { library: 'the kit library (.SoH)', placements: 'left out, the pieces are listed' },
   'id file view origin ...': {
-    file: "for a new plane: 'references/<name>.png'", view: "the plane's; 'chosen' takes u and v; left for a new one", origin: "the picture's center", u: "its right, unit length", v: 'its up, unit length, square to u',
+    file: 'for a new plane, a PNG or JPEG in the project folder', view: "the plane's; 'chosen' takes u and v; left for a new one", origin: "the picture's center", u: "its right, unit length", v: 'its up, unit length, square to u',
     width_ft: 'the height follows', scale: "two points on the picture, [right, up] feet from its center, and their real distance; not with width_ft", locked: '', remove: 'with id alone; the file stays',
   },
   'id on strokes hidden locked': {
