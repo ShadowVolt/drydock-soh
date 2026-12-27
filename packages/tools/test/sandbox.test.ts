@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { tmpdir } from 'node:os';
-import { newDesign, withShapeBudget } from '@drydock-soh/core/api';
+import { newDesign, pixelsPng, withShapeBudget } from '@drydock-soh/core/api';
 import { Session } from '../src/session';
 import { rootedFiles } from '../src/files';
 import { tools } from '../src/index';
@@ -844,7 +844,7 @@ describe('PNG images a script hands the api are counted from their headers', () 
     const out = runSandbox(await newEngine(), code, bridge, { big }, ROOMY);
     expect(out).toMatchObject({ ok: false, kind: 'threw' });
     expect((out as { error: string }).error).toContain(
-      'api.planPalette was passed PNGs of 133,367,112 pixels once decoded; one call in a script decodes at most 33,554,432',
+      'api.planPalette was passed pictures of 133,367,112 pixels once decoded; one call in a script decodes at most 33,554,432',
     );
     expect(bridge.spent.imagePixels).toBe(0);
     const s = await fresh();
@@ -860,7 +860,7 @@ describe('PNG images a script hands the api are counted from their headers', () 
       for (let i = 0; i < 3; i++) marks.push({ image: inputs.big.slice(), at: [0, 0, 0], up: [0, 0, 1], normal: [1, 0, 0], sizeFt: [1, 1] });
       try { api.markingLayer(design, marks, { slot: 2 }); return 'decoded'; } catch (e) { return e.message; }`;
     const out = runSandbox(await newEngine(), code, bridge, { big }, ROOMY);
-    expect((out as { value: string }).value).toContain('api.markingLayer was passed PNGs of 50,012,667 pixels once decoded');
+    expect((out as { value: string }).value).toContain('api.markingLayer was passed pictures of 50,012,667 pixels once decoded');
     expect(bridge.spent.imagePixels).toBe(0);
   });
 
@@ -874,7 +874,61 @@ describe('PNG images a script hands the api are counted from their headers', () 
     const out = runSandbox(await newEngine(), code, bridge, { small: flatPng(64) }, SMALL);
     const seen = (out as { value: string[] }).value;
     expect(seen.slice(0, 3)).toEqual(['ok', 'ok', 'ok']);
-    expect(seen[3]).toBe('a script decodes at most 12,288 pixels of PNG images in all, and this run has decoded 12,288; api.resizeToLimit was passed 4,096 more');
+    expect(seen[3]).toBe('a script decodes at most 12,288 pixels of pictures in all, and this run has decoded 12,288; api.resizeToLimit was passed 4,096 more');
     expect(bridge.spent.imagePixels).toBe(12_288);
+  });
+});
+
+describe("a picture's pixels in a script", () => {
+  const JPEG = new Uint8Array(fs.readFileSync(new URL('../../core-rs/test/fixtures/drawing.jpg', import.meta.url)));
+  /** Light paper with a dark box from x 400 to 900, y 100 to 250. */
+  const drawing = ((): Uint8Array => {
+    const px = new Uint8Array(1505 * 331 * 4).fill(255);
+    for (let y = 100; y < 250; y++) for (let x = 400; x < 900; x++) px.set([40, 50, 60], (y * 1505 + x) * 4);
+    return pixelsPng(1505, 331, px);
+  })();
+
+  it("a script reads a picture's pixels", async () => {
+    const s = await fresh();
+    const r = await run(s, {
+      description: 'read a row', inputs: { ref: drawing },
+      code: `const p = api.readPicture(inputs.ref);
+        let first = -1, last = -1;
+        for (let x = 0; x < p.width; x++) if (p.pixels[(150 * p.width + x) * 4] < 128) { if (first < 0) first = x; last = x; }
+        return [p.width, p.height, first, last + 1];`,
+    });
+    expect(r.value).toEqual([1505, 331, 400, 900]);
+  });
+
+  it("a picture's pixels count against the run", async () => {
+    const SMALL: Readonly<typeof SCRIPT_LIMITS> = Object.freeze({ ...ROOMY, runImagePixels: 50_000 });
+    const bridge = new Bridge(newDesign('spacecraft'), SMALL);
+    const code = 'const seen = []; for (let i = 0; i < 3; i++) { try { seen.push(api.readPicture(inputs.photo, { maxSide: 20 }).width); } catch (e) { seen.push(e.message); } } return seen;';
+    const out = runSandbox(await newEngine(), code, bridge, { photo: JPEG }, SMALL);
+    expect((out as { value: unknown[] }).value).toEqual([20, 20, 'a script decodes at most 50,000 pixels of pictures in all, and this run has decoded 40,000; api.readPicture was passed 20,000 more']);
+    expect(bridge.spent.imagePixels).toBe(40_000);
+  });
+
+  it("a picture too large for the script's memory is refused before it is unpacked", async () => {
+    // Its header alone is right: unpacking it would be refused in other words.
+    const large = drawing.slice(0, 60);
+    new DataView(large.buffer).setUint32(16, 4000);
+    new DataView(large.buffer).setUint32(20, 3000);
+    const bridge = new Bridge(newDesign('spacecraft'), ROOMY);
+    const code = `const why = (o) => { try { api.readPicture(inputs.large, o); } catch (e) { return e.message; } };
+      return [why(), why({ region: [0, 0, 1000, 1000] }), why({ maxSide: 1000 })];`;
+    const seen = (runSandbox(await newEngine(), code, bridge, { large }, ROOMY) as { value: string[] }).value;
+    expect(seen[0]).toMatch(/^api\.readPicture would give the script 12,000,000 pixels.*region.*maxSide/);
+    // A part of it, or a smaller one, goes on to the core, which finds it cut short.
+    expect(seen[1]).toMatch(/PNG/);
+    expect(seen[2]).toMatch(/PNG/);
+  });
+
+  it('an enlarged region counts as a picture drawn', async () => {
+    const bridge = new Bridge(newDesign('spacecraft'), ROOMY);
+    const code = 'let no; try { api.pictureZoom(inputs.photo, [0, 0, 9, 9]); } catch (e) { no = e.message; } return [no, api.pngSize(api.pictureZoom(inputs.photo, [0, 0, 9, 9], { maxSide: 256 }))[1] <= 256];';
+    const seen = (runSandbox(await newEngine(), code, bridge, { photo: JPEG }, ROOMY) as { value: [string, boolean] }).value;
+    expect(seen[0]).toContain('api.pictureZoom would draw 1,048,576 pixels');
+    expect(seen[1]).toBe(true);
   });
 });
