@@ -37,6 +37,13 @@ vi.mock('../../core-rs/src/host-files', async (load) => {
   return { hostFile: vi.fn(real.hostFile) };
 });
 
+// run_script stops a script after 1 s of its own time (the tools' tests hold that limit). Here the script only has to make a
+// step for the mirror, and a PC busy with other tests can take longer than that over it.
+vi.mock('../../tools/src/sandbox/run', async (load) => {
+  const real = await load<typeof import('../../tools/src/sandbox/run')>();
+  return { ...real, SCRIPT_LIMITS: { ...real.SCRIPT_LIMITS, timeMs: 30_000 } };
+});
+
 vi.mock('../src/worker/trial-edits', async (load) => {
   const real = await load<typeof import('../src/worker/trial-edits')>();
   return { trialEdits: vi.fn(real.trialEdits) };
