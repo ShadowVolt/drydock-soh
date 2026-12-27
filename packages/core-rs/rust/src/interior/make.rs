@@ -711,7 +711,7 @@ pub(super) fn check_their_walk(w: &Work, h: &Arc<RoomRecord>, yes: bool) -> Resu
         return refuse(format!("where people walk in {} is a part of your own, and it has another shape than the room, so no platform can be cut out of it. Use Fit Room to Walkable Space on {} first", h.name, h.name));
     }
     if !yes {
-        return refuse(format!("where people walk in {} is a part of your own, and a platform has to be cut out of it. With walkedToo Drydock makes that part again in the same shape, with the platform cut out", h.name));
+        return refuse(format!("where people walk in {} is a part of your own, and a platform has to be cut out of it. Choose Rebuild walkable space, and Drydock makes that part again in the same shape with the platform cut out", h.name));
     }
     Ok(())
 }

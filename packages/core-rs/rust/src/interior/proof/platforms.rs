@@ -1144,7 +1144,7 @@ fn a_walked_part_of_the_users_is_cut_when_they_said_so() {
     let (s, k) = (found_hall(), deck());
     let name = room(&s, "Hall").name.to_string();
     let why = says(&s, &k.edit("")).err().expect("their part would lie over the platform's");
-    assert!(why.contains("walkedToo") && why.contains(&name), "{why}");
+    assert!(why.contains("Rebuild walkable space") && why.contains(&name), "{why}");
     let (now, notes) = says(&s, &k.edit(r#","walkedToo":true"#)).unwrap();
     assert!(notes.iter().any(|n| n.contains("Drydock made it again to fit the room")), "{notes:?}");
     for (x, y) in [(0.3, 0.2), (-6.9, 4.8), (7.2, -5.1)] {
