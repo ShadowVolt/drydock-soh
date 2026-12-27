@@ -38,6 +38,9 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 use std::sync::Arc;
 
+/// Where a join has no room for the radius: a strip that narrows there, and ends on the seam where it comes to nothing.
+pub(crate) mod narrow;
+
 /// Adds the edits this file brings: none.
 pub fn register(_: &mut Makers) {}
 
@@ -110,6 +113,19 @@ pub struct Join {
     pub loop_b: Vec<u32>,
     /// The corners of its seam the ball turns about (see filletTrim), found whichever way the stations were placed.
     pub corners: Vec<JoinCorner>,
+    /// Whether its stations are of different radii (narrow.rs).
+    pub tapered: bool,
+    /// For a strip that ends on the seam: the points it starts and ends at. Each of its trim lines runs from the one to the
+    /// other, both in it.
+    pub ends: Option<[u32; 2]>,
+}
+
+impl Join {
+    /// The steps of one of its trim lines, from point to point: round to the first again, but not where the strip ends.
+    pub fn steps<'l>(&self, line: &'l [u32]) -> impl Iterator<Item = (u32, u32)> + 'l {
+        let n = if self.ends.is_some() { line.len().saturating_sub(1) } else { line.len() };
+        (0..n).map(move |i| (line[i], line[(i + 1) % line.len()]))
+    }
 }
 
 /// A corner of a seam the ball turns about: where it is (the seam's corner), and the path of the ball's center round it, from halfway along the seam edge before it to halfway along the one after, as points close enough to read as a ...
@@ -594,6 +610,23 @@ struct Ended {
     dir: Vec3,
 }
 
+/// A join with its stations placed: a whole seam's, or a strip's that ends on the seam.
+struct Placed {
+    stations: Vec<Walked>,
+    corners: Vec<JoinCorner>,
+    /// The corners of the seam it rounds.
+    inside: Vec<u32>,
+    tapered: bool,
+    /// The points on the seam a strip starts and ends at.
+    ends: Option<[usize; 2]>,
+}
+
+/// A strip's two ends in the imprint, and whether no corner of the seam lies between them.
+struct BandEnds {
+    ids: [u32; 2],
+    bare: bool,
+}
+
 /// bandOf's refusals.
 enum NoBand {
     /// A trim line reaches a corner of the seam (trim words the advice).
@@ -682,6 +715,32 @@ impl Trim<'_> {
         l.len() - 1
     }
 
+    /// Neighbors whose trim points nearly meet on one shell share the point there; nearly meeting on both, the later station
+    /// is left out (true). A station moved onto its neighbor's point takes its direction there again: the one it had was laid
+    /// at its own point, up to NEAR_FT off (a tenth of a 0.2 ft radius), and no longer lies in one plane with the chord from the
+    /// shared point. The new one lies in the plane of that chord and the station's direction at its other end, square to the
+    /// normal its neighbor's direction was laid square to at the shared point.
+    fn meet(&self, x: &Walked, y: &mut Walked) -> bool {
+        let near = SIDES.map(|s| x.trim[s] == y.trim[s] || distance(&self.point(x.trim[s]), &self.point(y.trim[s])) < NEAR_FT);
+        if near[0] && near[1] {
+            return true;
+        }
+        for s in SIDES {
+            if !near[s] || y.trim[s] == x.trim[s] {
+                continue;
+            }
+            y.trim[s] = x.trim[s];
+            let chord = sub(&self.point(y.trim[1 - s]), &self.point(y.trim[s]));
+            let along = cross(&cross(&chord, &y.dir[1 - s]), &x.nrm[s]);
+            if !(len(&along) > 0.0) {
+                continue;
+            }
+            y.dir[s] = scale(&along, if dot(&along, &chord) < 0.0 { -1.0 } else { 1.0 } / len(&along));
+            y.nrm[s] = x.nrm[s];
+        }
+        false
+    }
+
     /// A walk on shell x from a point of it (a triangle of m and weights), `dist` along `d`: where it ends, or the refusal for
     /// a walk that stops.
     fn walk_on(&self, x: Side, from: &SurfacePoint, d: &Vec3, dist: f64) -> Result<Ended, Stop> {
@@ -714,22 +773,41 @@ impl Trim<'_> {
 
     /// The whole trim; `fanned` is filled with the corners given fans as each seam's stations are placed.
     fn trim(&self, fanned: &mut Vec<(String, Vec3)>) -> Result<Trimmed, Stop> {
-        let (u, m) = (self.u, self.m);
-        let mut joins: Vec<(Vec<Walked>, Vec<JoinCorner>)> = vec![];
-        for (j, seam) in u.u.seams.iter().enumerate() {
-            joins.push(Seam::of(self, &seam.ids).stations(j as u32, fanned)?);
+        let mut joins: Vec<Placed> = vec![];
+        for (j, seam) in self.u.u.seams.iter().enumerate() {
+            let (stations, corners) = Seam::of(self, &seam.ids).stations(j as u32, fanned)?;
+            joins.push(Placed { stations, corners, inside: seam.ids.clone(), tapered: false, ends: None });
         }
+        self.cut(joins)
+    }
 
+    /// The trim lines of the joins imprinted, and the bands between them taken away.
+    fn cut(&self, joins: Vec<Placed>) -> Result<Trimmed, Stop> {
+        let (u, m) = (self.u, self.m);
         // ---- both loops of every join imprinted at once; loops through narrow tips' corners where the imprint asks
-        // (A point several stations share is in its loop once.)
+        // (A point several stations share is in its loop once.) A strip that ends on the seam has one loop: A's line from its
+        // start to its end, and B's line back.
         let mut loops: Vec<Vec<usize>> = vec![];
-        for (ws, _) in &joins {
-            for x in SIDES {
-                let l: Vec<usize> = ws.iter().map(|w| w.trim[x]).collect();
+        let mut loop_of: Vec<usize> = vec![];
+        for j in &joins {
+            loop_of.push(loops.len());
+            let line = |x: Side| j.stations.iter().map(move |w| w.trim[x]);
+            let mut add = |l: Vec<usize>| {
                 let one = l.iter().all(|q| *q == l[0]);
                 loops.push((0..l.len()).filter(|i| l[*i] != l[(i + l.len() - 1) % l.len()] || (one && *i == 0)).map(|i| l[i]).collect());
+            };
+            match j.ends {
+                None => SIDES.into_iter().for_each(|x| add(line(x).collect())),
+                Some([from, to]) => add(std::iter::once(from).chain(line(0)).chain([to]).chain(line(1).rev()).collect()),
             }
         }
+        let inside: HashSet<u32> = joins.iter().flat_map(|j| j.inside.iter().copied()).collect();
+        // Where each strip's end is in its loop (its start is the first point), and whether no corner of the seam lies between.
+        let ends_in = |loops: &[Vec<usize>]| -> Vec<(usize, usize, bool)> {
+            let of = |(j, li): (&Placed, &usize)| Some((*li, loops[*li].iter().position(|x| j.ends.is_some_and(|e| e[1] == *x))?, j.inside.is_empty()));
+            joins.iter().zip(&loop_of).filter_map(of).collect()
+        };
+        let ends: RefCell<Vec<(usize, usize, bool)>> = RefCell::new(vec![]);
         // The union's repair may have moved a point of the seam by under SNAP_FT to clear a sliver, which leaves the triangles
         // at it that far off their face's plane (on a many-sided cylinder that meets the other part at a slant, a triangle that
         // reaches over the cylinder's edge onto the next side). They are taken with the flat face they belong to, to that
@@ -737,7 +815,8 @@ impl Trim<'_> {
         let band: RefCell<Result<JsSet<u32>, NoBand>> = RefCell::new(Ok(JsSet::new()));
         let opts = ImprintOptions {
             removed: Some(Box::new(|r| {
-                let got = band_of(r, &u.seam_ids, self.what);
+                let ends: Vec<BandEnds> = ends.borrow().iter().map(|(li, to, bare)| BandEnds { ids: [r.points[*li][0], r.points[*li][*to]], bare: *bare }).collect();
+                let got = band_of(r, &u.seam_ids, &inside, &ends, self.what);
                 let removed = got.as_ref().map_or_else(|_| JsSet::new(), JsSet::clone);
                 *band.borrow_mut() = got;
                 removed
@@ -747,6 +826,7 @@ impl Trim<'_> {
         };
         let mut round = 0;
         let (imp, band) = loop {
+            *ends.borrow_mut() = ends_in(&loops);
             let given: Vec<Vec<SurfacePoint>> = loops.iter().map(|l| l.iter().map(|x| self.points.borrow()[*x].s.clone()).collect()).collect();
             let made = imprint_loops(m, &given, self.what, Some(&opts));
             // A refusal from inside the imprint's call came before any of its own that followed.
@@ -789,14 +869,24 @@ impl Trim<'_> {
         let origin = keep.iter().map(|i| which(u.side_of[from[*i as usize] as usize])).collect();
         let joins = joins
             .into_iter()
-            .enumerate()
-            .map(|(j, (ws, corners))| {
+            .zip(loop_of)
+            .map(|(j, li)| {
                 let mut id_of: HashMap<usize, u32> = HashMap::new();
-                for x in SIDES {
-                    id_of.extend(loops[2 * j + x].iter().copied().zip(imp_points[2 * j + x].iter().copied()));
+                for k in li..li + if j.ends.is_some() { 1 } else { 2 } {
+                    id_of.extend(loops[k].iter().copied().zip(imp_points[k].iter().copied()));
                 }
-                let stations = ws.iter().map(|w| Station { a: id_of[&w.trim[0]], b: id_of[&w.trim[1]], dir_a: w.dir[0], dir_b: w.dir[1], turn: angle_of(-dot(&w.dir[0], &w.dir[1])) }).collect();
-                Join { stations, loop_a: imp_loops[2 * j].clone(), loop_b: imp_loops[2 * j + 1].clone(), corners }
+                let stations = j.stations.iter().map(|w| Station { a: id_of[&w.trim[0]], b: id_of[&w.trim[1]], dir_a: w.dir[0], dir_b: w.dir[1], turn: angle_of(-dot(&w.dir[0], &w.dir[1])) }).collect();
+                let ends = j.ends.map(|e| e.map(|x| id_of[&x]));
+                let (loop_a, loop_b) = match ends {
+                    None => (imp_loops[li].clone(), imp_loops[li + 1].clone()),
+                    Some([from, to]) => {
+                        // Out along A and back along B: B's line the other way round.
+                        let l = &imp_loops[li];
+                        let turn = l.iter().position(|x| *x == to).unwrap_or(0);
+                        (l[..=turn].to_vec(), std::iter::once(from).chain(l[turn..].iter().rev().copied()).collect())
+                    }
+                };
+                Join { stations, loop_a, loop_b, corners: j.corners, tapered: j.tapered, ends }
             })
             .collect();
         Ok(Trimmed { mesh: HullMesh { pos: mesh.pos, tris }, origin, joins, placement: self.placement })
@@ -855,7 +945,9 @@ impl Trim<'_> {
                 };
                 return self.refuse(format!("{narrow}; that corner is on the seam, and {tried}; move the parts so the join crosses that face where it is wider"));
             }
-            let x = li % 2;
+            // The shell that side of the loop lies on, by an end of it off the seam (a strip's end is on it, with no setback).
+            let on = if self.points.borrow()[a].setback > 0.0 { a } else { b };
+            let x = self.u.side_of[self.points.borrow()[on].s.tri as usize];
             let ti = self.u.round(tip.corner).iter().copied().find(|i| {
                 let v = &self.m.tris[*i as usize].v;
                 self.u.side_of[*i as usize] == x && v[0] != v[1] && v[1] != v[2] && v[2] != v[0]
@@ -1444,40 +1536,15 @@ impl<'t, 'a> Seam<'t, 'a> {
                 break;
             }
         }
-        // Neighbors whose trim points nearly meet on one shell share the point there; nearly meeting on both, the later station
-        // is left out. A station moved onto its neighbor's point takes its direction there again: the one it had was laid at its
-        // own point, up to NEAR_FT off (a tenth of a 0.2 ft radius), and no longer lies in one plane with the chord from the
-        // shared point. The new one lies in the plane of that chord and the station's direction at its other end, square to the
-        // normal its neighbor's direction was laid square to at the shared point.
-        let meet = |x: &Walked, y: &mut Walked| -> bool {
-            let near = SIDES.map(|s| x.trim[s] == y.trim[s] || distance(&t.point(x.trim[s]), &t.point(y.trim[s])) < NEAR_FT);
-            if near[0] && near[1] {
-                return true;
-            }
-            for s in SIDES {
-                if !near[s] || y.trim[s] == x.trim[s] {
-                    continue;
-                }
-                y.trim[s] = x.trim[s];
-                let chord = sub(&t.point(y.trim[1 - s]), &t.point(y.trim[s]));
-                let along = cross(&cross(&chord, &y.dir[1 - s]), &x.nrm[s]);
-                if !(len(&along) > 0.0) {
-                    continue;
-                }
-                y.dir[s] = scale(&along, if dot(&along, &chord) < 0.0 { -1.0 } else { 1.0 } / len(&along));
-                y.nrm[s] = x.nrm[s];
-            }
-            false
-        };
         let mut thinned: Vec<Walked> = vec![];
         for mut x in out {
-            if !thinned.last().is_some_and(|l| meet(l, &mut x)) {
+            if !thinned.last().is_some_and(|l| t.meet(l, &mut x)) {
                 thinned.push(x);
             }
         }
         while thinned.len() > 1 {
             let last = thinned[thinned.len() - 1];
-            if !meet(&last, &mut thinned[0]) {
+            if !t.meet(&last, &mut thinned[0]) {
                 break;
             }
             thinned.pop();
@@ -1486,14 +1553,15 @@ impl<'t, 'a> Seam<'t, 'a> {
     }
 }
 
-/// The band of an imprint: every triangle reached from a triangle at a corner of a seam without crossing an edge of a loop.
-/// Each loop edge must then have the band on exactly one side, and no loop may pass through a corner of a seam.
-fn band_of(r: &Imprinted, seam_ids: &HashSet<u32>, what: &str) -> Result<JsSet<u32>, NoBand> {
+/// The band of an imprint: every triangle reached from a triangle at a corner of a seam that is rounded (`inside`) without
+/// crossing an edge of a loop; for a strip with no such corner between its ends, from the seam's edge between them. Each loop
+/// edge must then have the band on exactly one side, and no loop may pass through a corner of a seam but where a strip ends.
+fn band_of(r: &Imprinted, seam_ids: &HashSet<u32>, inside: &HashSet<u32>, ends: &[BandEnds], what: &str) -> Result<JsSet<u32>, NoBand> {
     let pos = |v: u32| &r.mesh.pos[v as usize];
     let mut loop_edges: JsSet<(u32, u32)> = JsSet::new();
     for l in &r.loops {
         for (i, v) in l.iter().enumerate() {
-            if seam_ids.contains(v) {
+            if seam_ids.contains(v) && !ends.iter().any(|e| e.ids.contains(v)) {
                 return Err(NoBand::OnSeam(format!("{what}: the trim line runs onto the seam at {}", at(pos(*v)))));
             }
             loop_edges.add(key_of(*v, l[(i + 1) % l.len()]));
@@ -1503,9 +1571,16 @@ fn band_of(r: &Imprinted, seam_ids: &HashSet<u32>, what: &str) -> Result<JsSet<u
     let mut band: JsSet<u32> = JsSet::new();
     let mut todo: Vec<u32> = vec![];
     for (i, t) in r.mesh.tris.iter().enumerate() {
-        if t.v.iter().any(|k| seam_ids.contains(k)) {
+        if t.v.iter().any(|k| inside.contains(k)) {
             band.add(i as u32);
             todo.push(i as u32);
+        }
+    }
+    for e in ends.iter().filter(|e| e.bare) {
+        for &j in uses.get(&key_of(e.ids[0], e.ids[1])).into_iter().flatten() {
+            if band.add(j) {
+                todo.push(j);
+            }
         }
     }
     while let Some(i) = todo.pop() {

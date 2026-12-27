@@ -10,11 +10,16 @@
 //! drawn in the plane through both trim points and the midpoint of those lines' closest points (Choi and Ju's skew
 //! case, as Chuang, Lin and Hwang place their section, Fig. 13b), with both directions laid into that plane; so it is a
 //! plane curve, and where the lines do meet it is the circle of the radius exactly.
+//!
+//! Where the join has no room for the radius and no smaller one builds, the strip is made in stretches that narrow down to a
+//! point on the seam (fillet_trim/narrow.rs, `narrowed` here). Such a strip's rows run from its one end to the other instead
+//! of round; each end is a station whose section is that one point.
 
 // `!(a > b)` is as the original has it: true for a NaN.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::needless_range_loop)]
 
 use crate::build::hull::fillet_trim::mm;
+use crate::build::hull::fillet_trim::narrow::{Narrowing, Told, Why, roomy_radii};
 use crate::build::hull::kernel::center;
 use crate::build::hull::arc::{arc_section, arc_tangents};
 use crate::build::hull::boolean::{BooleanMode, BooleanOptions, boolean_faces};
@@ -41,6 +46,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::PI;
 use std::ops::Range;
 use std::sync::Arc;
+
+#[cfg(test)]
+mod narrow_cases;
 
 /// Adds the edits this file brings: none.
 pub fn register(_: &mut Makers) {}
@@ -108,6 +116,17 @@ const SQUARE_REACH_RADII: f64 = 3.0;
 ///.
 const PARTIAL_CUT_PCT: f64 = 30.0;
 
+/// How many times a fillet is tried again with less room where it was refused, before that refusal stands: each is a trim
+/// and a strip built again on the same union.
+const NARROW_ROUNDS: usize = 32;
+/// The least share of the joins' length a narrowed fillet rounds: with less of it the refusal says more.
+const LEAST_ROUNDED: f64 = 0.5;
+
+/// How many steps a section takes where the most any turns is `turn` radians.
+pub(crate) fn steps_of(segments: Option<f64>, turn: f64) -> f64 {
+    segments.unwrap_or_else(|| js_max(MIN_SEGMENTS, ((turn * 180.0) / PI / STEP_DEG - 1e-9).ceil()))
+}
+
 /// The angle whose cosine is x, held to -1 to 1.
 fn angle_of(x: f64) -> f64 {
     acos(js_max(-1.0, js_min(1.0, x)))
@@ -141,6 +160,16 @@ enum RadiusKind {
 enum NoStrip {
     Radius(RadiusKind, Vec3),
     Stop(Stop),
+}
+
+impl NoStrip {
+    /// The place it names.
+    fn place(self) -> Option<Vec3> {
+        match self {
+            NoStrip::Radius(_, p) => Some(p),
+            NoStrip::Stop(e) => place_in(&SohError::from(e).message),
+        }
+    }
 }
 
 impl From<SohError> for NoStrip {
@@ -408,23 +437,32 @@ fn build_by_joined(u: &Joined, radius: f64, o: &FilletOptions, what: &str, try_r
     let full_builds = |r: f64| can_build_joined(u, r, o, what);
     let sq = trim_union_by(u, radius, what, try_radii.then_some(&full_builds as &dyn Fn(f64) -> bool), Placement::Square, &SquaredCorners::none(), thin)?;
     let square = blend(&sq, o, what, thin)?;
-    // The join builds square. Now fewer corners are cut where that builds too: first every corner whose fan runs into a
-    // neighbor's takes one station, then, a round at a time, the fanned corner nearest the place the refusal names is left
-    // square and the rest keep their fans. One bad corner no longer costs the others their round fillet.
+    // The join builds square. Now fewer corners are cut where that builds too. A corner left square beside fanned ones can be
+    // cut deeper than the square placement cuts it (the stations either side stand further apart): past PARTIAL_CUT_PCT the
+    // square placement's strip is the one kept.
+    Ok(match partly_fanned(u, radius, o, what, thin) {
+        Some((made, t, worst)) if !(worst > PARTIAL_CUT_PCT) => (made, t),
+        _ => (square, sq),
+    })
+}
+
+/// The fillet with fans at as many corners as builds: first every corner whose fan runs into a neighbor's takes one station,
+/// then, a round at a time, the fanned corner nearest the place the refusal names is left square and the rest keep their
+/// fans, so one bad corner doesn't cost the others their round fillet. With how deep the worst of those left square is cut
+/// (percent_off).
+fn partly_fanned(u: &Joined, radius: f64, o: &FilletOptions, what: &str, thin: &ThinWays) -> Option<(Blended, Trimmed, f64)> {
     let mut keys: JsSet<String> = JsSet::new();
     for _ in 0..=MAX_SQUARE_ROUNDS {
         let (fanned, refused): (Vec<(String, Vec3)>, NoStrip) = match trim_union_by(u, radius, what, None, Placement::Corners, &SquaredCorners { keys: keys.clone(), crowded: true }, thin) {
             Ok(t) => match blend(&t, o, what, thin) {
                 Ok(made) => {
-                    // A corner left square beside fanned ones can be cut deeper than the square placement cuts it (the stations
-                    // either side stand further apart): past PARTIAL_CUT_PCT the square placement's strip is the one kept.
                     let mut worst = 0.0;
                     for (j, strip) in t.joins.iter().zip(&made.strips) {
                         for c in j.corners.iter().filter(|c| !c.fanned) {
                             worst = js_max(worst, percent_off(c, strip, radius));
                         }
                     }
-                    return Ok(if worst > PARTIAL_CUT_PCT { (square, sq) } else { (made, t) });
+                    return Some((made, t, worst));
                 }
                 Err(e) => {
                     let fanned = t.joins.iter().enumerate().flat_map(|(ji, j)| j.corners.iter().filter(|c| c.fanned).map(move |c| (corner_key(ji as u32, c.index), c.at))).collect();
@@ -437,10 +475,7 @@ fn build_by_joined(u: &Joined, radius: f64, o: &FilletOptions, what: &str, try_r
             },
             Err(e) => (vec![], e.into()),
         };
-        let place = match refused {
-            NoStrip::Radius(_, p) => Some(p),
-            NoStrip::Stop(e) => place_in(&SohError::from(e).message),
-        };
+        let place = refused.place();
         let mut near: Option<(String, f64)> = None;
         for (key, p) in fanned {
             let d = place.map_or(f64::INFINITY, |w| distance(&p, &w));
@@ -448,10 +483,60 @@ fn build_by_joined(u: &Joined, radius: f64, o: &FilletOptions, what: &str, try_r
                 near = Some((key, d));
             }
         }
-        let Some((key, _)) = near else { break };
-        keys.add(key);
+        keys.add(near?.0);
     }
-    Ok((square, sq))
+    None
+}
+
+/// What the radius still rounds of a join that refuses it and every smaller one: all of it, where only the fans at some
+/// corners stood in the way; else what `narrowed` can.
+fn round_what_fits(u: &Joined, radius: f64, o: &FilletOptions, what: &str) -> Option<(Blended, Trimmed, Option<Told>)> {
+    for on in [false, true] {
+        // A strip that steps over a long stretch where no station could be walked is a flat piece there, not a round one.
+        let whole = |x: &(Blended, Trimmed, f64)| !(x.2 > PARTIAL_CUT_PCT) && !steps_over(&x.1, radius);
+        if let Some((made, t, _)) = partly_fanned(u, radius, o, what, &ThinWays { on, ..ThinWays::default() }).filter(whole) {
+            return Some((made, t, None));
+        }
+    }
+    narrowed(u, radius, o, what).map(|(made, t, told)| (made, t, Some(told)))
+}
+
+/// Whether two neighboring stations of a trim are more than the radius apart on both shells.
+fn steps_over(t: &Trimmed, radius: f64) -> bool {
+    let apart = |a: u32, b: u32| distance(&t.mesh.pos[a as usize], &t.mesh.pos[b as usize]);
+    t.joins.iter().any(|j| {
+        let n = j.stations.len();
+        (0..n).any(|i| {
+            let (s, e) = (&j.stations[i], &j.stations[(i + 1) % n]);
+            js_min(apart(s.a, e.a), apart(s.b, e.b)) > radius
+        })
+    })
+}
+
+/// The fillet narrowed where the join has no room for the radius (fillet_trim/narrow.rs): tried again with less room
+/// wherever it is refused, up to NARROW_ROUNDS times. None where that rounds less than LEAST_ROUNDED of the joins.
+fn narrowed(u: &Joined, radius: f64, o: &FilletOptions, what: &str) -> Option<(Blended, Trimmed, Told)> {
+    let thin = ThinWays { on: true, ..ThinWays::default() };
+    let mut n = Narrowing::new(u, radius, o.segments, what);
+    for _ in 0..NARROW_ROUNDS {
+        let refused: NoStrip = match n.trim(&thin) {
+            Ok(t) => match blend(&t, o, what, &thin) {
+                Ok(made) => return (n.told.rounded >= LEAST_ROUNDED * n.told.length).then(|| (made, t, n.told.clone())),
+                Err(e) => e,
+            },
+            Err(e) => e.into(),
+        };
+        if !n.narrow_at(&refused.place()?) {
+            return None;
+        }
+    }
+    None
+}
+
+/// Whether a refusal tells of a radius that would do: one that was built ("a radius of 110 mm (0.361 ft) builds"), or the
+/// least that is wide enough.
+fn names_a_radius(said: &str) -> bool {
+    [" ft) builds", " ft), which builds", "use a radius of "].iter().any(|x| said.contains(x))
 }
 
 /// The fillet of `opts.radius` between closed shells `a` and `b`, as one closed solid: fillet_trim's trimmed union (open
@@ -504,49 +589,38 @@ fn build_by_joined(u: &Joined, radius: f64, o: &FilletOptions, what: &str, try_r
 /// placement each join's strip stands on (`joins`), which corners are cut and by how much, measured on the strip built,
 /// and `note` tells the user, naming a radius (0.8, 0.6 or 0.4 times this one) only when its strip has been built with
 /// round corners, else saying what to move. Those radii are tried only when a corner was cut, never inside another try.
+///
+/// Narrowed. Where the fillet is refused and the refusal names no radius that builds, what the radius rounds of the join is
+/// built all the same (round_what_fits): the strip narrows where there is no room for it, down to nothing where the join
+/// meets a hard edge at a slant or turns sharply, and `note` says where. Only where less than half of the join can be rounded
+/// does the refusal stand.
 pub fn fillet_faces(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions, what: &str) -> Result<Filleted, Stop> {
     let joined = Joined::union(a, b, opts, what)?;
     let is_max = matches!(opts.radius, FilletRadius::Max);
-    let radius = match opts.radius {
-        FilletRadius::Fixed(r) => r,
-        FilletRadius::Max => search_max_radius(&joined, what, |r| can_build_joined(&joined, r, opts, what))?,
+    let at_radius = |r: f64| FilletOptions { radius: FilletRadius::Fixed(r), ..opts.clone() };
+    let largest = match opts.radius {
+        FilletRadius::Fixed(r) => Ok(r),
+        FilletRadius::Max => search_max_radius(&joined, what, |r| can_build_joined(&joined, r, opts, what)),
     };
-    let resolved = FilletOptions { radius: FilletRadius::Fixed(radius), ..opts.clone() };
-    let (made, trim) = match build_on_joined(&joined, radius, &resolved, what, !is_max) {
+    let built = largest.and_then(|r| match build_on_joined(&joined, r, &at_radius(r), what, !is_max) {
+        Ok((made, trim)) => Ok((r, made, trim, None)),
+        Err(e) => Err(refusal(e, &joined, r, &at_radius(r), what)),
+    });
+    let (radius, made, trim, told) = match built {
         Ok(built) => built,
-        Err(NoStrip::Stop(e)) => return Err(e),
-        Err(NoStrip::Radius(kind, place)) => {
-            let tries = smaller(radius);
-            let found = builds_hint(&tries, &mut |r| can_build_joined(&joined, *r, &resolved, what), &mut tries.len());
-            let list = listed(&tries);
-            let named = found.map(|r| format!("{} ({} ft)", mm(r), to_fixed(r, 3)));
-            let place = at(&place);
-            return Err(SohError::new(match kind {
-                RadiusKind::Bend => {
-                    let head = format!("{what}: the fillet's radius is too large for the bend in the join at {place}");
-                    match named {
-                        Some(named) => format!("{head}; a radius of {named} builds"),
-                        None => format!("{head}; smaller radii don't build either ({list} tried); move the parts so the join bends less there"),
-                    }
-                }
-                RadiusKind::Joint => {
-                    let head = format!("{what}: the fillet can't be joined cleanly to the surface at {place}, where its trim line passes too near a corner of a face and the triangles between would be slivers or fold over");
-                    match named {
-                        Some(named) => format!("{head}; a radius of {named} builds"),
-                        None => format!("{head}; radii of {list} don't build either; move one of the parts a few centimeters so the join crosses the faces elsewhere"),
-                    }
-                }
-                RadiusKind::Collides => {
-                    let head = format!("{what}: the fillet runs into the part at {place}");
-                    match named {
-                        Some(named) => format!("{head}; try a smaller radius: {named} builds"),
-                        None => format!("{head}, and smaller radii don't clear it either ({list} tried); move the parts so the join is further from it"),
-                    }
-                }
-            })
-            .into());
+        Err(e) => {
+            // Refused, and no other radius is known to build: what this one rounds of the join, narrowed where it must be.
+            let said = SohError::from(e);
+            let radii = match opts.radius {
+                _ if names_a_radius(&said.message) => vec![],
+                FilletRadius::Fixed(r) => vec![r],
+                FilletRadius::Max => roomy_radii(&joined, opts.segments, what),
+            };
+            let fits = radii.into_iter().find_map(|r| round_what_fits(&joined, r, &at_radius(r), what).map(|(made, trim, told)| (r, made, trim, told)));
+            fits.ok_or(said)?
         }
     };
+    let resolved = at_radius(radius);
     let joins: Vec<JoinBuilt> = trim
         .joins
         .iter()
@@ -562,17 +636,87 @@ pub fn fillet_faces(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions, what: &s
                 .collect(),
         })
         .collect();
-    let sq_note = square_note(&joins, &joined, &resolved, what);
-    let note = if is_max {
-        let chosen = format!("Chose max safe radius of {} ({} ft).", mm(radius), to_fixed(radius, 3));
-        Some(match sq_note {
-            Some(sq) => format!("{chosen} {sq}"),
-            None => chosen,
-        })
-    } else {
-        sq_note
+    let chosen = is_max.then(|| format!("Chose max safe radius of {} ({} ft).", mm(radius), to_fixed(radius, 3)));
+    let notes: Vec<String> = [chosen, told.as_ref().and_then(|t| narrow_note(t, radius)), square_note(&joins, &joined, &resolved, what)].into_iter().flatten().collect();
+    let seams = told.map_or(trim.joins.len(), |t| t.seams);
+    Ok(Filleted { faces: made.faces, seams: seams as f64, radius, joins, note: (!notes.is_empty()).then(|| notes.join(" ")) })
+}
+
+/// A refusal of the fillet at `radius` as the user gets it: with another radius that builds, where there is one.
+fn refusal(e: NoStrip, u: &Joined, radius: f64, o: &FilletOptions, what: &str) -> Stop {
+    let (kind, place) = match e {
+        NoStrip::Stop(e) => return e,
+        NoStrip::Radius(kind, place) => (kind, at(&place)),
     };
-    Ok(Filleted { faces: made.faces, seams: trim.joins.len() as f64, radius, joins, note })
+    let tries = smaller(radius);
+    let found = builds_hint(&tries, &mut |r| can_build_joined(u, *r, o, what), &mut tries.len());
+    let list = listed(&tries);
+    let named = found.map(|r| format!("{} ({} ft)", mm(r), to_fixed(r, 3)));
+    SohError::new(match kind {
+        RadiusKind::Bend => {
+            let head = format!("{what}: the fillet's radius is too large for the bend in the join at {place}");
+            match named {
+                Some(named) => format!("{head}; a radius of {named} builds"),
+                None => format!("{head}; smaller radii don't build either ({list} tried); move the parts so the join bends less there"),
+            }
+        }
+        RadiusKind::Joint => {
+            let head = format!("{what}: the fillet can't be joined cleanly to the surface at {place}, where its trim line passes too near a corner of a face and the triangles between would be slivers or fold over");
+            match named {
+                Some(named) => format!("{head}; a radius of {named} builds"),
+                None => format!("{head}; radii of {list} don't build either; move one of the parts a few centimeters so the join crosses the faces elsewhere"),
+            }
+        }
+        RadiusKind::Collides => {
+            let head = format!("{what}: the fillet runs into the part at {place}");
+            match named {
+                Some(named) => format!("{head}; try a smaller radius: {named} builds"),
+                None => format!("{head}, and smaller radii don't clear it either ({list} tried); move the parts so the join is further from it"),
+            }
+        }
+    })
+    .into()
+}
+
+/// The note for a fillet that narrows (narrow.rs), or None where it has the whole radius all the way.
+fn narrow_note(told: &Told, radius: f64) -> Option<String> {
+    let ft = |x: f64| format!("{} ft", to_fixed(x, if x < 1.0 { 2 } else { 1 }));
+    let mut said: Vec<String> = vec![];
+    for (why, words) in [
+        (Why::Edge, "where the join runs into an edge"),
+        (Why::Bend, "where the join turns too sharply"),
+        (Why::Angle, "where the parts meet almost flat or almost shut"),
+        (Why::Joint, "where it wouldn't join the surface cleanly"),
+    ] {
+        let places: Vec<String> = told.gaps.iter().filter(|g| g.2 == why).map(|(p, to, _)| to.map_or(at(p), |q| format!("{} to {}", at(p), at(&q)))).collect();
+        if !places.is_empty() {
+            said.push(format!("{}, {words}", in_a_row(&places)));
+        }
+    }
+    let mut out: Vec<String> = vec![];
+    if !said.is_empty() {
+        out.push(format!("The strip narrows to nothing at {}.", said.join("; at ")));
+    }
+    if let Some((r, p)) = told.least {
+        out.push(format!("It narrows to a radius of {} at {}.", ft(r), at(&p)));
+    }
+    if out.is_empty() {
+        return None;
+    }
+    out.push(format!("{}% of the join has the full {}.", to_fixed((100.0 * told.full / told.length).floor(), 0), ft(radius)));
+    Some(out.join(" "))
+}
+
+/// The first four of some places, "A, B and C", and how many more there are.
+fn in_a_row(places: &[String]) -> String {
+    const SHOWN: usize = 4;
+    if places.len() > SHOWN {
+        return format!("{} and {} more", places[..SHOWN].join(", "), places.len() - SHOWN);
+    }
+    match places.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => places.concat(),
+    }
 }
 
 /// What a fillet of `a` and `b` at `opts` will hold at least, found before any strip is built, for a budget check: the
@@ -689,20 +833,11 @@ fn percent_off(c: &JoinCorner, tris: &[Tri], radius: f64) -> f64 {
 /// radius whose strip builds with round corners (on a trim with fans, which tries no other radius itself): tried only when a
 /// corner was cut square, so a fillet that is refused never pays for it.
 fn square_note(joins: &[JoinBuilt], u: &Joined, opts: &FilletOptions, what: &str) -> Option<String> {
-    const SHOWN: usize = 4;
     let cut: Vec<&JoinBuiltSquareCorner> = joins.iter().flat_map(|j| &j.square_corners).collect();
     if cut.is_empty() {
         return None;
     }
-    let places: Vec<String> = cut.iter().take(SHOWN).map(|c| at(&c.at)).collect();
-    let place = if cut.len() > SHOWN {
-        format!("{} and {} more", places.join(", "), cut.len() - SHOWN)
-    } else {
-        match places.split_last() {
-            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-            _ => places[0].clone(),
-        }
-    };
+    let place = in_a_row(&cut.iter().map(|c| at(&c.at)).collect::<Vec<_>>());
     let most = cut.iter().map(|c| c.percent_off).fold(f64::NEG_INFINITY, js_max);
     let count = if cut.len() == 1 { "one corner".to_owned() } else { format!("{} corners", cut.len()) };
     let head = format!("The fillet cuts {count} square, at {place}: round ones wouldn't join cleanly to the faces there. The cut is up to {}% of the radius off a round fillet.", to_fixed(most, 1));
@@ -841,7 +976,31 @@ struct Section {
     plane: Vec3,
 }
 
+/// The normals of a strip whose stations differ in radius: square to its section and to the way its rows run there, from the
+/// station before to the one after, in place of the section's own, which stands square to the seam. A station of a fan
+/// (`shared`: two that have a trim point in common) keeps its own, and an end takes those of the section next to it.
+fn taper_normals(secs: &mut [Section], beside: &dyn Fn(usize) -> (usize, usize), shared: &dyn Fn(usize, usize) -> bool, is_end: &dyn Fn(usize) -> bool) {
+    let slanted = |i: usize| -> Vec<Vec3> {
+        let ((h, k), sec) = (beside(i), &secs[i]);
+        if is_end(i) || shared(h, i) || shared(i, k) {
+            return sec.ns.clone();
+        }
+        let turn = |(r, own): (usize, &Vec3)| {
+            let n = cross(&cross(&sec.plane, own), &sub(&secs[k].ps[r], &secs[h].ps[r]));
+            if len(&n) > 0.0 { scale(&unit(&n), if dot(&n, own) < 0.0 { -1.0 } else { 1.0 }) } else { *own }
+        };
+        sec.ns.iter().enumerate().map(turn).collect()
+    };
+    let made: Vec<Vec<Vec3>> = (0..secs.len()).map(slanted).collect();
+    let last = made.len().saturating_sub(1);
+    for (i, sec) in secs.iter_mut().enumerate() {
+        let from = if !is_end(i) { i } else if i == 0 { last.min(1) } else { last.saturating_sub(1) };
+        sec.ns = made[from].clone();
+    }
+}
+
 /// A station's plane, the point its directions meet at in it, and those directions laid into it.
+#[derive(Clone, Copy)]
 struct Laid {
     n: Vec3,
     m: Vec3,
@@ -874,6 +1033,8 @@ struct Strip<'a> {
     m: &'a HullMesh,
     what: &'a str,
     n: usize,
+    /// Whether it runs from its first station to its last, both of them points on the seam, and not round.
+    open: bool,
     /// How many steps a section takes.
     steps: usize,
     secs: Vec<Section>,
@@ -890,6 +1051,11 @@ struct Strip<'a> {
 }
 
 impl Strip<'_> {
+    /// How many steps there are along it, from station to station.
+    fn spans(&self) -> usize {
+        if self.open { self.n - 1 } else { self.n }
+    }
+
     fn corner(&mut self, p: &Vec3, normal: &Vec3, u: f64, v: f64, side: usize, station: usize, stations: Vec<usize>) -> usize {
         let extra = self.sources[side][station % self.n].1.to_vec();
         self.cs.push(Corner { pos: *p, uv: [f64::from(v as f32), f64::from(u as f32)], normal: *normal, extra });
@@ -935,43 +1101,46 @@ impl Strip<'_> {
         if dot(&unit(shell), &unit(own)) >= cos((SMOOTH_CREASE_DEG * PI) / 180.0) { *shell } else { *own }
     }
 
-    /// Row k's closed run (station 0 again at its end, with u = 1) of the stations it keeps, k from 1 to steps - 1.
+    /// Row k's closed run (station 0 again at its end, with u = 1) of the stations it keeps, k from 1 to steps - 1. An open
+    /// strip's ends at its last station.
     fn row_run(&mut self, k: usize) -> RowRun {
-        let n = self.n;
-        let ids: Vec<usize> = (0..n).filter(|i| self.kept[k][*i]).chain([n]).collect();
+        let (n, spans) = (self.n, self.spans());
+        let ids: Vec<usize> = (0..n).filter(|i| self.kept[k][*i]).chain((!self.open).then_some(n)).collect();
         let side = self.side_of_row(k);
         let mut cs = vec![];
         for &i in &ids {
             let (p, nrm) = (self.secs[i % n].ps[k], self.secs[i % n].ns[k]);
-            cs.push(self.corner(&p, &nrm, i as f64 / n as f64, k as f64 / self.steps as f64, side, i, vec![i % n]));
+            cs.push(self.corner(&p, &nrm, i as f64 / spans as f64, k as f64 / self.steps as f64, side, i, vec![i % n]));
         }
         RowRun { cs, ids }
     }
 
     /// A loop from station 0's point round to it again, u running between the stations' by length along the loop. `ids` has
-    /// each station's point.
+    /// each station's point. An open strip's line runs from its first station to its last.
     fn loop_run(&mut self, loop_: &[u32], ids: &[u32], side: usize) -> Result<RowRun, SohError> {
-        let (n, m) = (self.n, self.m);
+        let (n, spans, m) = (self.n, self.spans(), self.m);
         let lost = || SohError::new(format!("{}: the trim line at {} doesn't hold the stations in order; this is a fault in the fillet", self.what, at(&m.pos[ids[0] as usize])));
         let start = loop_.iter().position(|x| *x == ids[0]).ok_or_else(lost)?;
-        let run: Vec<u32> = loop_[start..].iter().chain(&loop_[..start]).chain([&loop_[start]]).copied().collect();
+        let run: Vec<u32> = if self.open { loop_[start..].to_vec() } else { loop_[start..].iter().chain(&loop_[..start]).chain([&loop_[start]]).copied().collect() };
         // Each station's place, at or after the one before's (neighbors may share a point).
         let mut places: Vec<usize> = vec![0];
         for id in &ids[1..] {
             let from = places[places.len() - 1];
             places.push(from + run[from..].iter().position(|x| x == id).ok_or_else(lost)?);
         }
-        places.push(run.len() - 1);
+        if !self.open {
+            places.push(run.len() - 1);
+        }
         let (v, row) = if side == 0 { (0.0, 0) } else { (1.0, self.steps) };
         let paint = self.side_of_row(row);
         let long = |q: usize| distance(&m.pos[run[q + 1] as usize], &m.pos[run[q] as usize]);
         let mut out: Vec<usize> = vec![];
-        for i in 0..n {
+        for i in 0..spans {
             let (from, to) = (places[i], places[i + 1]);
             let total = (from..to).fold(0.0, |s, q| s + long(q));
             let mut so = 0.0;
             for q in from..to {
-                let u = (i as f64 + so / total) / n as f64;
+                let u = (i as f64 + so / total) / spans as f64;
                 if q == from {
                     out.push(self.at_station(&run, &places, side, paint, q, u, v));
                 } else {
@@ -984,7 +1153,7 @@ impl Strip<'_> {
                 so += long(q);
             }
         }
-        out.push(self.at_station(&run, &places, side, paint, 0, 1.0, v));
+        out.push(self.at_station(&run, &places, side, paint, if self.open { run.len() - 1 } else { 0 }, 1.0, v));
         Ok(RowRun { cs: out, ids: places })
     }
 
@@ -993,7 +1162,10 @@ impl Strip<'_> {
     fn at_station(&mut self, run: &[u32], places: &[usize], side: usize, paint: usize, q: usize, u: f64, v: f64) -> usize {
         let here: Vec<usize> = (0..self.n).filter(|x| places[*x] == q).collect();
         let shell = self.loop_normal[&run[q]];
-        let nrm = if here.len() == 1 { Self::border_normal(&shell, &self.own_at(side, here[0])) } else { shell };
+        // Where an open strip ends, both shells meet in the point: neither's normal is the one there.
+        let nrm = if self.open && here.len() == 1 && (here[0] == 0 || here[0] + 1 == self.n) {
+            self.own_at(side, here[0])
+        } else if here.len() == 1 { Self::border_normal(&shell, &self.own_at(side, here[0])) } else { shell };
         let pos = self.m.pos[run[q] as usize];
         let c = self.corner(&pos, &nrm, u, v, paint, here.first().copied().unwrap_or(0), here.clone());
         if here.len() > 1 {
@@ -1108,7 +1280,17 @@ impl Strip<'_> {
                 for p in both.windows(2) {
                     let ([x0, y0], [x1, y1]) = (p[0], p[1]);
                     if x1 == x0 + 1 && y1 == y0 + 1 {
-                        quads.extend(self.paint_step(vec![vec![r0.cs[x0], r0.cs[x1], r1.cs[y1], r1.cs[y0]]], k));
+                        let mut quad = vec![r0.cs[x0], r0.cs[x1], r1.cs[y1], r1.cs[y0]];
+                        if self.open {
+                            // At an end of the strip its two corners are one point.
+                            let same = |a: usize, b: usize| distance(&self.cs[a].pos, &self.cs[b].pos) <= FUZZ;
+                            if same(quad[1], quad[2]) {
+                                quad.remove(2);
+                            } else if same(quad[3], quad[0]) {
+                                quad.pop();
+                            }
+                        }
+                        quads.extend(self.paint_step(vec![quad], k));
                     } else {
                         fans.push((k, r0.cs[x0..=x1].to_vec(), r1.cs[y0..=y1].to_vec()));
                     }
@@ -1145,9 +1327,8 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
     let uses = edge_uses(m);
     // Each loop corner's shell normal: the mean of the corner normals the shell triangles along its two loop edges give it.
     let mut loop_normal: HashMap<u32, Vec3> = HashMap::new();
-    for loop_ in t.joins.iter().flat_map(|j| [&j.loop_a, &j.loop_b]) {
-        for (i, &v) in loop_.iter().enumerate() {
-            let w = loop_[(i + 1) % loop_.len()];
+    for (j, loop_) in t.joins.iter().flat_map(|j| [(j, &j.loop_a), (j, &j.loop_b)]) {
+        for (v, w) in j.steps(loop_) {
             let Some([on]) = uses.get(&key_of(v, w)).map(|l| &l[..]) else {
                 return Err(SohError::new(format!("{what}: the trim line at {} isn't an open edge of the trimmed part; this is a fault in the fillet", at(&m.pos[v as usize]))).into());
             };
@@ -1180,19 +1361,19 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
     let mut flats: Vec<f64> = vec![];
     for j in &t.joins {
         let n = j.stations.len();
+        let open = j.ends.is_some();
         // The stations, from one that shares no trim point with either neighbor: a station of no fan, which every row keeps (the
         // rows are closed runs from the first station). Failing that, one that shares none with the one before.
         let apart = |i: usize, k: usize| j.stations[i].a != j.stations[k % n].a && j.stations[i].b != j.stations[k % n].b;
         let alone = (0..n).find(|i| apart(*i, i + n - 1) && apart(*i, i + 1));
-        let first = alone.or_else(|| (0..n).find(|i| apart(*i, i + n - 1))).unwrap_or(0);
+        // An open strip's run from its start.
+        let first = if open { 0 } else { alone.or_else(|| (0..n).find(|i| apart(*i, i + n - 1))).unwrap_or(0) };
         let st: Vec<&Station> = j.stations[first..].iter().chain(&j.stations[..first]).collect();
-        let ids = [st.iter().map(|s| s.a).collect::<Vec<u32>>(), st.iter().map(|s| s.b).collect::<Vec<u32>>()];
+        let mut ids = [st.iter().map(|s| s.a).collect::<Vec<u32>>(), st.iter().map(|s| s.b).collect::<Vec<u32>>()];
         // Each station's trim points.
-        let p: Vec<[Vec3; 2]> = st.iter().map(|s| [m.pos[s.a as usize], m.pos[s.b as usize]]).collect();
-        // Whether stations i and k have one trim point on that shell.
-        let shared = |side: usize, i: usize, k: usize| ids[side][i] == ids[side][k];
+        let mut p: Vec<[Vec3; 2]> = st.iter().map(|s| [m.pos[s.a as usize], m.pos[s.b as usize]]).collect();
         // ---- each station's plane and its directions laid into it
-        let planes: Vec<Laid> = st
+        let mut planes: Vec<Laid> = st
             .iter()
             .zip(&p)
             .map(|(s, [pa, pb])| {
@@ -1213,17 +1394,35 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
                 Laid { n: np, m: mid, d: [lay(&s.dir_a), lay(&s.dir_b)] }
             })
             .collect();
+        // Each end of an open strip is a station too, whose section is that point, in the plane of the one next to it.
+        if let (Some(ends), Some(from), Some(to)) = (j.ends, planes.first().copied(), planes.last().copied()) {
+            let [pf, pt] = ends.map(|e| m.pos[e as usize]);
+            for l in &mut ids {
+                l.insert(0, ends[0]);
+                l.push(ends[1]);
+            }
+            p.insert(0, [pf; 2]);
+            p.push([pt; 2]);
+            planes.insert(0, Laid { m: pf, ..from });
+            planes.push(Laid { m: pt, ..to });
+        }
+        let n = p.len();
+        let is_end = |i: usize| open && (i == 0 || i + 1 == n);
+        // Whether stations i and k have one trim point on that shell.
+        let shared = |side: usize, i: usize, k: usize| ids[side][i] == ids[side][k];
+        // The station before and the one after; an open strip's end stands for the one it lacks.
+        let beside = |i: usize| if open { (i.saturating_sub(1), (i + 1).min(n - 1)) } else { ((i + n - 1) % n, (i + 1) % n) };
         // Along the seam: from the station before to the one after, through the middles of their chords.
         let mid: Vec<Vec3> = p.iter().map(|[a, b]| scale(&add(a, b), 0.5)).collect();
-        let along = |i: usize| sub(&mid[(i + 1) % n], &mid[(i + n - 1) % n]);
+        let along = |i: usize| sub(&mid[beside(i).1], &mid[beside(i).0]);
         let turn = planes.iter().map(|p| angle_of(-dot(&p.d[0], &p.d[1]))).fold(f64::NEG_INFINITY, js_max);
-        let segments = opts.segments.unwrap_or_else(|| js_max(MIN_SEGMENTS, ((turn * 180.0) / PI / STEP_DEG - 1e-9).ceil()));
+        let segments = steps_of(opts.segments, turn);
         let steps = segments as usize;
         flats.push(1.0 - cos(turn / (2.0 * segments)));
         let mut secs: Vec<Section> = vec![];
         for (i, pl) in planes.iter().enumerate() {
             let [pa, pb] = &p[i];
-            let ps = arc_section(pa, &pl.d[0], pb, &pl.d[1], segments, Some(what))?;
+            let ps = if is_end(i) { vec![*pa; steps + 1] } else { arc_section(pa, &pl.d[0], pb, &pl.d[1], segments, Some(what))? };
             if let Some(q) = ps.iter().find(|q| !(dot(&sub(q, pa), &pl.n).abs() <= FUZZ)) {
                 return Err(SohError::new(format!("{what}: the section at {} doesn't lie in its plane; this is a fault in the fillet", at(q))).into());
             }
@@ -1283,7 +1482,7 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
             let eps = 1e-9;
             a >= -eps && b >= -eps && a + b <= 1.0 + eps
         };
-        for i in 0..n {
+        for i in 0..if open { n - 1 } else { n } {
             let k = (i + 1) % n;
             let chord = sub(&mid[k], &mid[i]);
             for side in [0, 1] {
@@ -1296,7 +1495,7 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
             let row: Vec<usize> = (0..n).filter(|i| kept[*i]).collect();
             for (q, &i) in row.iter().enumerate() {
                 let k = row[(q + 1) % row.len()];
-                if (x == 0 && shared(0, i, k)) || (x == steps && shared(1, i, k)) || k == i {
+                if (x == 0 && shared(0, i, k)) || (x == steps && shared(1, i, k)) || k == i || (open && q + 1 == row.len()) {
                     continue;
                 }
                 let (qi, qk) = (secs[i].ps[x], secs[k].ps[x]);
@@ -1310,11 +1509,14 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
         }
         // ---- the strip's normals: in the section's plane and square to the arc (its tangent crossed with the plane's normal),
         // facing as the shell at A does
-        for (i, sec) in secs.iter_mut().enumerate() {
+        for (i, sec) in secs.iter_mut().enumerate().filter(|(i, _)| !is_end(*i)) {
             let pl = &planes[i];
             let raw: Vec<Vec3> = arc_tangents(&p[i][0], &pl.d[0], &p[i][1], &pl.d[1], segments, Some(what))?.iter().map(|tg| cross(tg, &sec.plane)).collect();
             let sign = if dot(&raw[0], &loop_normal[&ids[0][i]]) >= 0.0 { 1.0 } else { -1.0 };
             sec.ns = raw.iter().map(|x| scale(&unit(x), sign)).collect();
+        }
+        if j.tapered {
+            taper_normals(&mut secs, &beside, &|i, k| [0, 1].iter().any(|s| shared(*s, i, k)), &is_end);
         }
 
         // ---- paint: each station's on each shell, from the triangle on the trim line's edge leaving its trim point towards the
@@ -1322,7 +1524,8 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
         let sources = [(&j.loop_a, &ids[0]), (&j.loop_b, &ids[1])].map(|(loop_, ids)| {
             ids.iter()
                 .map(|id| {
-                    let next = loop_.iter().position(|x| x == id).map_or(0, |i| (i + 1) % loop_.len());
+                    // (From the end of an open strip, the edge before it.)
+                    let next = loop_.iter().position(|x| x == id).map_or(0, |i| if open && i + 1 == loop_.len() { i.saturating_sub(1) } else { (i + 1) % loop_.len() });
                     let tri = &m.tris[uses.get(&key_of(*id, loop_[next])).map_or(0, |l| l[0] as usize)];
                     (&tri.attr[..], &tri.c[slot(&tri.v, *id)].extra[..])
                 })
@@ -1332,6 +1535,7 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
             m,
             what,
             n,
+            open,
             steps,
             secs,
             paint: opts.paint.unwrap_or(FilletOptionsPaint::A),
