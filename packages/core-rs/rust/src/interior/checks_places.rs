@@ -176,7 +176,7 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
         let mut fall = f64::INFINITY;
         if kind == Near::Touching && !opposite {
             fall = f64::NEG_INFINITY;
-            for (at, p, q) in spread(lying.get(&(ka, kb)).map_or(&[], |l| l)) {
+            for (at, p, q) in spread(lying.get(&(ka, kb)).map_or(&[], |l| l), MOST_FALLS) {
                 let up = crate::checks::geometry_checks::room_void_gravity_up(d, if at.over { *q } else { *p })?;
                 let from = add_scaled(&at.at, &up, FEET_OVER_FT);
                 let ft = guarded(|| height_above_floor(d, &from, flight_state(), Some(&up)), f64::INFINITY)? - FEET_OVER_FT;
@@ -331,10 +331,10 @@ fn platforms_outside(d: &Arc<Design>, c: &Arc<Companion>, e: &RoomsEntry) -> Res
     Ok(out)
 }
 
-/// All of them, or MOST_FALLS spread over them. The lines run in rows, so a step that fits a row would give one column alone: these go by the golden ratio.
-fn spread<T>(l: &[T]) -> impl Iterator<Item = &T> {
+/// All of them, or `most` spread over them. The lines run in rows, so a step that fits a row would give one column alone: these go by the golden ratio.
+pub(super) fn spread<T>(l: &[T], most: usize) -> impl Iterator<Item = &T> {
     let n = l.len();
-    (0..n.min(MOST_FALLS)).map(move |i| &l[if n <= MOST_FALLS { i } else { (((i as f64 * 0.618_033_988_749_894_9) % 1.0) * n as f64) as usize }])
+    (0..n.min(most)).map(move |i| &l[if n <= most { i } else { (((i as f64 * 0.618_033_988_749_894_9) % 1.0) * n as f64) as usize }])
 }
 
 /// Whether it matters which of two walked parts the game takes someone to be in.
