@@ -3,7 +3,7 @@
 // the check worker sends after each step. The page only words and colours it; the numbers are core's.
 import { describe, expect, it } from 'vitest';
 import * as api from '@drydock-soh/core/api';
-import { budgetLevel, budgetOf, budgetText, breakdownText, paletteFromChecks, paletteText, paletteTip } from '../src/renderer/status-budget';
+import { budgetLevel, budgetOf, budgetText, breakdownText, hullVolumeLevel, hullVolumeOf, hullVolumeText, hullVolumeTip, MAX_HULL_VOLUME, paletteFromChecks, paletteText, paletteTip, statusBudgetLevel } from '../src/renderer/status-budget';
 import { sampleBytes } from './helpers/sample';
 import { TEXT } from '../src/shared/text';
 // Test-only deep imports: the api refuses buildings, so a building's check result comes from core's own check.
@@ -97,5 +97,40 @@ describe('the status bar budget', () => {
     // Nothing before a result, or for a building.
     expect(paletteFromChecks({ result: null, newKeys: new Set(), updating: true, failed: null }, sampleDesign, api.EMPTY_COMPANION)).toBeNull();
     expect(paletteFromChecks({ result: checkedBuilding('B'), newKeys: new Set(), updating: false, failed: null }, buildingDesign, api.EMPTY_COMPANION)).toBeNull();
+  });
+
+  it('hull volume reads from the check report with warnings, over-limit, and 800 m states', () => {
+    const r = api.allChecks(sampleDesign);
+    const checks = { result: r, newKeys: new Set<string>(), updating: false, failed: null };
+    expect(hullVolumeOf(checks)).toEqual({ volume: r.report!.hullVolume, limit: MAX_HULL_VOLUME, notComputed: r.report!.hullVolumeNotComputed });
+    expect(hullVolumeOf({ result: checkedBuilding('B'), newKeys: new Set(), updating: false, failed: null })).toBeNull();
+    expect(hullVolumeOf({ result: null, newKeys: new Set(), updating: true, failed: null })).toBeNull();
+
+    expect(hullVolumeText(null)).toBe('');
+    expect(hullVolumeText({ volume: 1240, limit: MAX_HULL_VOLUME, notComputed: false })).toBe(TEXT.status.hullVolume.figure('1\u2009240'));
+    expect(hullVolumeText({ volume: MAX_HULL_VOLUME + 1, limit: MAX_HULL_VOLUME, notComputed: false })).toBe(TEXT.status.hullVolume.overLimit('104\u2009040\u2009001'));
+    expect(hullVolumeText({ volume: 0, limit: MAX_HULL_VOLUME, notComputed: true })).toBe(TEXT.status.hullVolume.notComputed);
+
+    expect(hullVolumeLevel(null)).toBe('ok');
+    expect(hullVolumeLevel({ volume: 0, limit: MAX_HULL_VOLUME, notComputed: false })).toBe('ok');
+    expect(hullVolumeLevel({ volume: MAX_HULL_VOLUME * 0.9 - 1, limit: MAX_HULL_VOLUME, notComputed: false })).toBe('ok');
+    expect(hullVolumeLevel({ volume: MAX_HULL_VOLUME * 0.9, limit: MAX_HULL_VOLUME, notComputed: false })).toBe('warning');
+    expect(hullVolumeLevel({ volume: MAX_HULL_VOLUME + 1, limit: MAX_HULL_VOLUME, notComputed: false })).toBe('problem');
+    expect(hullVolumeLevel({ volume: 0, limit: MAX_HULL_VOLUME, notComputed: true })).toBe('problem');
+
+    expect(hullVolumeTip(null)).toBe('');
+    expect(hullVolumeTip({ volume: 1240, limit: MAX_HULL_VOLUME, notComputed: false })).toBe(TEXT.status.hullVolume.tip('1\u2009240', '104\u2009040\u2009000'));
+    expect(hullVolumeTip({ volume: 0, limit: MAX_HULL_VOLUME, notComputed: false })).toBe([TEXT.status.hullVolume.tip('0', '104\u2009040\u2009000'), TEXT.status.hullVolume.tipZero].join('\n'));
+    expect(hullVolumeTip({ volume: MAX_HULL_VOLUME + 1, limit: MAX_HULL_VOLUME, notComputed: false })).toBe([TEXT.status.hullVolume.tip('104\u2009040\u2009001', '104\u2009040\u2009000'), TEXT.status.hullVolume.tipOver].join('\n'));
+    expect(hullVolumeTip({ volume: 0, limit: MAX_HULL_VOLUME, notComputed: true })).toBe(TEXT.status.hullVolume.tipNotComputed);
+
+    const okMem = { bytes: 1, limit: 120_000_000 };
+    const warnMem = { bytes: 108_000_000, limit: 120_000_000 };
+    const probMem = { bytes: 121_200_000, limit: 120_000_000 };
+    expect(statusBudgetLevel(okMem, { volume: 100, limit: MAX_HULL_VOLUME, notComputed: false })).toBe('ok');
+    expect(statusBudgetLevel(okMem, { volume: MAX_HULL_VOLUME * 0.9, limit: MAX_HULL_VOLUME, notComputed: false })).toBe('warning');
+    expect(statusBudgetLevel(warnMem, { volume: 100, limit: MAX_HULL_VOLUME, notComputed: false })).toBe('warning');
+    expect(statusBudgetLevel(okMem, { volume: MAX_HULL_VOLUME + 1, limit: MAX_HULL_VOLUME, notComputed: false })).toBe('problem');
+    expect(statusBudgetLevel(probMem, { volume: 100, limit: MAX_HULL_VOLUME, notComputed: false })).toBe('problem');
   });
 });

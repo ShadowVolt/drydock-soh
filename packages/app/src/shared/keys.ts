@@ -271,8 +271,8 @@ const ROWS: readonly Omit<Binding, 'way' | 'what'>[] = [
   // Blender's Join (Ctrl+J) into the active part, Separate by Loose Parts in object mode and Separate (P) in edit mode,
   // whose menu offers Selection and By Loose Parts. Hull and Mesh parts only (renderer/model/join-separate.ts).
   { action: 'object.join', group: 'Edit', context: 'object', chords: withMods({ ctrl: true }, 'KeyJ'), input: 'key' },
-  // Ctrl+G and Ctrl+Shift+G, as every drawing program has them; the panel lines' actions are in the Object menu and F3 alone.
-  { action: 'object.group', group: 'Edit', context: 'object', chords: withMods({ ctrl: true }, 'KeyG'), input: 'key' },
+  // Ctrl+G or Shift+G to group and Ctrl+Shift+G to ungroup; the panel lines' actions are in the Object menu and F3 alone.
+  { action: 'object.group', group: 'Edit', context: 'object', chords: [...withMods({ ctrl: true }, 'KeyG'), ...withMods({ shift: true }, 'KeyG')], input: 'key' },
   { action: 'object.ungroup', group: 'Edit', context: 'object', chords: withMods({ ctrl: true, shift: true }, 'KeyG'), input: 'key' },
   { action: 'object.detachLines', group: 'Edit', context: 'object', chords: [], input: 'key' },
   { action: 'object.attachLines', group: 'Edit', context: 'object', chords: [], input: 'key' },

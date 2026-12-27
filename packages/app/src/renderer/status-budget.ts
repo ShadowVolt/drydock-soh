@@ -14,6 +14,15 @@ export interface Budget {
   limit: number;
 }
 
+/** Matches core's MAX_HULL_VOLUME (checks/data.rs:41). */
+export const MAX_HULL_VOLUME = 255 * 255 * 1600;
+
+export interface HullVolumeBudget {
+  readonly volume: number;
+  readonly limit: number;
+  readonly notComputed: boolean;
+}
+
 /**
  * From 90% of the limit the budget shows as a warning, and past 100% as a problem, each a whole percent truncated (core's
  * memoryPercent), where the game's report warns and errs (OpenShoresMain@1c4a45c src/lib/data/designs/auscreport.cpp:388-404).
@@ -47,6 +56,46 @@ export function budgetLevel(b: Pick<Budget, 'bytes' | 'limit'> | null): 'ok' | '
   const p = api.memoryPercent(b.bytes, b.limit);
   if (p > 100) return 'problem';
   return p >= WARNING_PERCENT ? 'warning' : 'ok';
+}
+
+/** Hull volume from the check result's ShipReport; null when there is no report (a building or no result yet). */
+export function hullVolumeOf(c: ChecksState): HullVolumeBudget | null {
+  const r = c.result?.report;
+  if (!r) return null;
+  return { volume: r.hullVolume, limit: MAX_HULL_VOLUME, notComputed: r.hullVolumeNotComputed };
+}
+
+/** 'hull 1 240 m³', 'hull 120 000 000 m³ (over limit)', or 'hull over 800 m limit'; '' for none. */
+export function hullVolumeText(v: HullVolumeBudget | null): string {
+  if (!v) return '';
+  if (v.notComputed) return TEXT.status.hullVolume.notComputed;
+  if (v.volume > v.limit) return TEXT.status.hullVolume.overLimit(grouped(v.volume));
+  return TEXT.status.hullVolume.figure(grouped(v.volume));
+}
+
+/** 'warning' from 90% of the hull volume limit, 'problem' when over the limit or past the 800 m size limit. */
+export function hullVolumeLevel(v: HullVolumeBudget | null): 'ok' | 'warning' | 'problem' {
+  if (!v) return 'ok';
+  if (v.notComputed || v.volume > v.limit) return 'problem';
+  return v.volume >= v.limit * (WARNING_PERCENT / 100) ? 'warning' : 'ok';
+}
+
+/** The hull volume lines for the budget tooltip; '' for none. */
+export function hullVolumeTip(v: HullVolumeBudget | null): string {
+  if (!v) return '';
+  if (v.notComputed) return TEXT.status.hullVolume.tipNotComputed;
+  if (v.volume > v.limit) return [TEXT.status.hullVolume.tip(grouped(v.volume), grouped(v.limit)), TEXT.status.hullVolume.tipOver].join('\n');
+  if (v.volume <= 0) return [TEXT.status.hullVolume.tip('0', grouped(v.limit)), TEXT.status.hullVolume.tipZero].join('\n');
+  return TEXT.status.hullVolume.tip(grouped(v.volume), grouped(v.limit));
+}
+
+/** Combined severity for the status bar budget from both memory and hull volume. */
+export function statusBudgetLevel(b: Pick<Budget, 'bytes' | 'limit'> | null, v: HullVolumeBudget | null): 'ok' | 'warning' | 'problem' {
+  const bl = budgetLevel(b);
+  const vl = hullVolumeLevel(v);
+  if (bl === 'problem' || vl === 'problem') return 'problem';
+  if (bl === 'warning' || vl === 'warning') return 'warning';
+  return 'ok';
 }
 
 /** The tooltip: core's memory breakdown by kind, one line each, then the total against the limit. */

@@ -426,6 +426,10 @@
       #outliner .ol-filter:focus-within { background: var(--bg-field-edit); border-color: var(--accent); }
       #outliner .ol-filter svg.i { flex: none; width: 12px; height: 12px; }
       #outliner .ol-filter input { flex: 1; min-width: 0; height: 20px; padding: 0; background: none; border: 0; outline: none; color: var(--text); font: inherit; }
+      #outliner .ol-actions { display: flex; gap: 4px; }
+      #outliner .ol-actions > button { flex: 1; height: 22px; padding: 0 6px; font-size: 11px; background: var(--bg-field); border: 1px solid var(--line); border-radius: 3px; color: var(--text); cursor: pointer; }
+      #outliner .ol-actions > button:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--line-strong); color: var(--text-strong); }
+      #outliner .ol-actions > button:disabled { opacity: 0.45; cursor: default; }
       #outliner .ol-list { position: relative; max-height: 220px; overflow-y: auto; overflow-x: hidden; }
       #outliner .ol-row { position: absolute; left: 0; right: 0; height: 22px; display: flex; align-items: center; gap: 2px; padding-left: 4px; border-radius: 3px; cursor: default; }
       #outliner .ol-row:hover { background: var(--bg-hover); }
