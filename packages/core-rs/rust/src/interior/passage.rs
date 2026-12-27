@@ -254,7 +254,10 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
             match (&s.sides[i], r) {
                 (Beyond::Walked(_), Some(r)) => {
                     let most = (r.entry + r.exit) / 2.0;
-                    let end = k * (r.entry + INTO_ROOM_FT).min(most);
+                    // Where the wall leans in, the walked space begins farther off higher up: the doorway goes as deep as at any height somebody passes it. What begins much farther off is no wall's doing.
+                    let leans = |y: f64| reach(i, &[at[0], y]).flatten().map(|x| x.entry).filter(|e| *e > r.entry + 1e-6 && e - r.entry < 0.5 + 2.0 * (y - at[1]).abs());
+                    let deepest = if p.level || p.open { r.entry } else { (1..10).map(|n| lo[1] + (hi[1] - lo[1]) * f64::from(n) / 10.0).filter_map(leans).fold(r.entry, f64::max) };
+                    let end = k * (deepest + INTO_ROOM_FT).min(most);
                     let into = if i == 0 { s.path_into_ft.unwrap_or(2.0 * INTO_ROOM_FT) } else { 2.0 * INTO_ROOM_FT };
                     // Asked in the very plane of a level face, that face is found right there, however far aside it lies, as the underside of a platform farther in: then from a hair lower.
                     let voids = if let Beyond::Walked(voids) = &s.sides[i] { &voids[..] } else { &[] };

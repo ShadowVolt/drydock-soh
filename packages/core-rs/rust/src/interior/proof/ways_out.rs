@@ -74,13 +74,13 @@ impl Ship {
         s
     }
 
-    /// Straight out from the room and in again, at both sides of the way and in its middle, from its foot up to `head`, with the parts in three orders: nobody is stopped, everybody is aboard as far as the
+    /// Straight out from the room and in again, at both sides of the way and in its middle, from foot to head, with the parts in three orders: nobody is stopped, everybody is aboard as far as the
     /// hull's skin, and out there nobody is.
     #[track_caller]
-    fn walks(&self, s: &State, z: f64, head: f64, what: &str) {
+    fn walks(&self, s: &State, z: f64, what: &str) {
         let far = [-0.5, 3.5, 7.5].map(|h| self.skin(0.3, z + h)).into_iter().fold(f64::INFINITY, f64::min);
         for (i, d) in orders(s.design()).iter().enumerate() {
-            for (y, up) in [-1.2, 0.0, 1.2].into_iter().flat_map(|y| [0.3, 3.0, head].map(|up| (y + 0.3, z + up))) {
+            for (y, up) in [-1.2, 0.0, 1.2].into_iter().flat_map(|y| [0.3, 3.0, 6.0].map(|up| (y + 0.3, z + up))) {
                 let (from, to) = ([self.wall(z) + 5.0, y, up], [far - 7.0, y, up]);
                 let open: &DesignState = flight_state();
                 assert_eq!([stopped(d, &from, &to, STEP_FT, open), stopped(d, &to, &from, STEP_FT, open)], [None, None], "{what}, order {i}: stopped");
@@ -101,15 +101,13 @@ impl Ship {
 #[test]
 fn everybody_is_aboard_as_far_as_the_skin() {
     // Round, leaning out and in as it goes up, and straight.
-    for (name, shape, sills) in [("ball", BALL.to_owned(), &[-14.0, -3.0, 8.0][..]), ("leaning out", leaning(18.0, 34.0), &[-7.0]), ("leaning in", leaning(34.0, 18.0), &[-7.0]), ("box", BOX.to_owned(), &[-7.0])] {
+    for (name, shape, sills) in [("ball", BALL.to_owned(), &[-14.0, -3.2, 8.0][..]), ("leaning out", leaning(18.0, 34.0), &[-7.0]), ("leaning in", leaning(34.0, 18.0), &[-7.0]), ("box", BOX.to_owned(), &[-7.0])] {
         let ship = Ship::new(&shape);
         for z in sills {
             for how in ["drawn", "floating", "with gravity"] {
                 let s = ship.room(how, *z);
-                // A room that is the hull's inside begins farther from the wall up there, where the wall leans in: its way is walked as high as anybody's middle is.
-                let head = if how == "drawn" { 6.5 } else { 5.0 };
                 for kind in ["entrance", "door", "opening", "hangar"] {
-                    ship.walks(&ship.way(&s, kind, *z), *z, head, &format!("{name}, {how}, {kind} at {z}"));
+                    ship.walks(&ship.way(&s, kind, *z), *z, &format!("{name}, {how}, {kind} at {z}"));
                 }
             }
         }
