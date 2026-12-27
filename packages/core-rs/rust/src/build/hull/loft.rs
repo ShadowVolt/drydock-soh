@@ -14,7 +14,7 @@
 
 use crate::build::clean::clean_faces;
 use crate::build::hull::forms::drawn_loft;
-use crate::build::hull::frames::{ahead_of_plane, axis_frames, check_self_crossing, normalize_frames, on_frame, orthonormalize_frame, path_frames, point_text, sample_through, stretch_profile, AheadOfPlanePlane, Frame};
+use crate::build::hull::frames::{against_direction, ahead_of_plane, axis_frames, check_self_crossing, normalize_frames, on_frame, orthonormalize_frame, path_frames, point_text, sample_through, stretch_profile, AheadOfPlanePlane, Frame};
 use crate::build::fresh_look::{laid_polygon, tiles_round, TILE_FT};
 use crate::build::hull::kernel::{faces_from_corners, planar_uv, Corner, Poly, Tri};
 use crate::build::hull::loft_round::{rounded, LoftRound};
@@ -614,7 +614,7 @@ fn check_apart(frames: &[Frame], profiles: &[Vec<Vec2>], steps: &[usize]) -> Res
     let plane = |k: usize, way: f64| AheadOfPlanePlane { point: frames[k].origin, normal: scale(&cross(&frames[k].u, &frames[k].v), way) };
     for k in (1..frames.len()).filter(|k| !steps.contains(k)) {
         if ahead_of_plane(&placed(k), &plane(k - 1, 1.0)).is_some() || ahead_of_plane(&placed(k - 1), &plane(k, -1.0)).is_some() {
-            return refused(format!("sections {} and {k} cross; space them further apart or turn them less", k - 1));
+            return refused(against_direction(frames, profiles, steps).unwrap_or_else(|| format!("sections {} and {k} cross; space them further apart or turn them less", k - 1)));
         }
     }
     Ok(())
