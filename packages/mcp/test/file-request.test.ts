@@ -435,3 +435,18 @@ describe('requestFileWith: the prompt and the words are the host\'s', () => {
     await expect(requestFileWith(null, files(), root, { path: outside, reason: 'r' }, new FileRequests(), APP)).rejects.toThrow(/no confirmation prompt/);
   });
 });
+
+describe("request_file_access with the open ship in a subfolder", () => {
+  it("takes a design's relative path from the project folder, as open_design does, and another file's from the ship's folder", async () => {
+    mkdirSync(join(root, 'ships'));
+    const files = rootedFiles(root, { beside: () => join(root, 'ships') });
+    const asked = async (path: string): Promise<string> => {
+      const seen: string[] = [];
+      await requestFileWith(async (m) => (seen.push(m), 'decline'), files, root, { path, reason: 'the plan' }).catch(() => undefined);
+      return seen[0]!;
+    };
+    const rel = join('..', away.split(/[\\/]/).at(-1)!);
+    expect(await asked(join(rel, 'named.SoH'))).toContain(named);
+    expect(await asked(join('..', rel, 'ref.png'))).toContain(join(away, 'ref.png'));
+  });
+});
