@@ -34,6 +34,7 @@ import * as api from '@drydock-soh/core/api';
 import { actionFor, ctrlHeld, type ActionId } from '../../shared/keys';
 import { WaitingPress } from '../mouse-map';
 import { TEXT } from '../../shared/text';
+import { leavesKeys } from '../pressed-control';
 import { grouped } from '../status-budget';
 import { bareMessage, commitEditsOrReport, type WorkspaceContext } from '../workspaces';
 import { FloatingMenu } from '../view/floating-menu';
@@ -1776,7 +1777,7 @@ export class UvEditor {
     // Esc turns the Pan button off from the header too; every other key needs the pointer over the canvas.
     if (!this.over && !(this.inside && this.panToolNow && e.code === 'Escape')) return false;
     const t = e.target as { tagName?: string; isContentEditable?: boolean } | null;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return false;
+    if (t && !leavesKeys(e.target) && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return false;
     if (e.code === 'Escape' && this.boxArmed) {
       this.boxArmed = false;
       this.element.classList.remove('box-armed');

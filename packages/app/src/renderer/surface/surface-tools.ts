@@ -19,6 +19,7 @@ import { onPageStart, takeKeys } from '../frame/page-parts';
 import { onRightClick } from '../frame/right-click';
 import { frameStrips } from '../model/model-workspace';
 import { runSurfaceFace, selectBy, selectByChoices, surfaceFaceChoices, type SelectByChoice } from '../model/edit-menus';
+import { leavesKeys } from '../pressed-control';
 import { FloatingMenu } from '../view/floating-menu';
 import { partHit } from '../view/landing';
 import { sidePane, type SidePane } from '../view/side-pane';
@@ -428,7 +429,7 @@ export class SurfaceTools {
     if (ctrlHeld(e) || e.shiftKey || e.altKey) return false;
     if (!(this.detailing || this.editorOpen) || this.aims.size || this.faces().length) return false;
     const at = e.target as { tagName?: string; isContentEditable?: boolean } | null;
-    if (at && (at.tagName === 'INPUT' || at.tagName === 'SELECT' || at.tagName === 'TEXTAREA' || at.isContentEditable)) return false;
+    if (at && !leavesKeys(e.target) && (at.tagName === 'INPUT' || at.tagName === 'SELECT' || at.tagName === 'TEXTAREA' || at.isContentEditable)) return false;
     if (editor && (editor.stage !== 'looking' || editor.escapes)) return false;
     if (e.code === 'Escape') {
       if (!open.held) return false;

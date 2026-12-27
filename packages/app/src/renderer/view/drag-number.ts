@@ -5,6 +5,7 @@
 //
 // It has the keys while it shows and lets go of them when it hides. Keys typed into a field, and those with Ctrl or Alt, are never its.
 import { beginsNumber, typedOf } from '../../shared/keys';
+import { leavesKeys } from '../pressed-control';
 import './drag-number.css';
 
 type Px = readonly [number, number];
@@ -17,7 +18,8 @@ const INSIDE = 6;
 const unitOf = (value: string): string => /\s*[^\d\s.,+-][^\d]*$/.exec(value)?.[0] ?? '';
 
 /** Whether a key goes to a field that is typed in. */
-function inField(t: unknown): boolean {
+function inField(t: EventTarget | null): boolean {
+  if (leavesKeys(t)) return false;
   const e = t as { tagName?: string; type?: string; isContentEditable?: boolean } | null;
   const tag = e?.tagName?.toLowerCase();
   return tag === 'textarea' || tag === 'select' || (tag === 'input' && e?.type !== 'checkbox') || e?.isContentEditable === true;

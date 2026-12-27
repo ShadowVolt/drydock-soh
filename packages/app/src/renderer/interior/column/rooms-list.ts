@@ -10,6 +10,7 @@ import { RENAME_KEY, shownOf } from '../../../shared/keys';
 import { TEXT } from '../../../shared/text';
 import type { DocumentHost } from '../../document';
 import { rowsInSight } from '../../model/outliner-rows';
+import { pressed } from '../../pressed-control';
 import { icon } from '../../icons';
 import { areaWords } from '../../surface/use-words';
 import { el, setText } from '../../systems/dom';
@@ -497,6 +498,8 @@ export class RoomsList implements InteriorPanel {
     const active = this.d.state.activeRoom;
     const now = Math.max(stops.findIndex((x) => x.id === this.at), stops.findIndex((x) => x.id === active && this.at === null));
     const here = stops[now];
+    // Clicked, the list leaves Home to the view.
+    if (e.key === 'Home' && pressed(this.scroll)) return;
     const to = { ArrowDown: now + 1, ArrowUp: now < 0 ? stops.length - 1 : now - 1, Home: 0, End: stops.length - 1 }[e.key];
     if (to !== undefined) {
       const x = stops[Math.min(Math.max(to, 0), stops.length - 1)];

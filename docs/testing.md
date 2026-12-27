@@ -88,6 +88,7 @@ It runs the app that you built last. Thus, after a change in the Rust code, buil
 |---|---|
 | `app.smoke.test.ts` | The windows, the files, the edits and the tools of the app. |
 | `interior.smoke.test.ts` | The Interior tab. |
+| `panel-keys.smoke.test.ts` | Who has the keys after a control of a panel was used. |
 | `preview.smoke.test.ts` | Preview. |
 | `view-probe.smoke.test.ts` | A small probe app. It does not use the built app. |
 

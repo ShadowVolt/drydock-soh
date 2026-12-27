@@ -11,6 +11,7 @@ import { SWITCHES } from '../shared/switches';
 import { TEXT } from '../shared/text';
 import { GuidePanel } from './guide/panel';
 import { keepsSelectionOut } from './press-selection';
+import { followsPresses } from './pressed-control';
 import { givePageFonts } from './page-fonts';
 import { DocumentSession } from './document';
 import { facesBanner } from './faces-banner';
@@ -1141,6 +1142,7 @@ async function start(): Promise<void> {
 
 selectsNumbers(document);
 keepsSelectionOut(document);
+followsPresses(document);
 void start().catch((err: unknown) => {
   console.error('the page could not start', err);
   const s = document.getElementById('status-message');

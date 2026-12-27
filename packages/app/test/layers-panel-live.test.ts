@@ -15,8 +15,15 @@ vi.mock('../src/renderer/icons', () => ({
   icon: (name: string) => Object.assign(new FakeEl('svg'), { dataset: { icon: name } }),
 }));
 
+/** The control or list used with the mouse, as the page's own listeners would know it (pressed-control.test.ts). */
+const mouse = vi.hoisted(() => ({ on: null as unknown }));
+vi.mock('../src/renderer/pressed-control', () => ({ pressed: (t: unknown) => t !== null && t === mouse.on, leavesKeys: (t: unknown) => t !== null && t === mouse.on }));
+
 let dom: ReturnType<typeof installFakeDom>;
-beforeEach(() => (dom = installFakeDom()));
+beforeEach(() => {
+  dom = installFakeDom();
+  mouse.on = null;
+});
 afterEach(() => dom.restore());
 
 const T = TEXT.surface.layers;
@@ -564,6 +571,28 @@ describe('Delete and Space belong to the list while it has the keys', () => {
     list.fire('keydown', { code, target: list, stopPropagation: () => (r.kept = true), preventDefault: () => (r.prevented = true) });
     return r;
   };
+
+  it("clicked, the list leaves Home to the view and keeps the arrows", async () => {
+    const p = panelOn((await threeLayers()).host);
+    mouse.on = p.$('.ly-list');
+    expect(['Home', 'ArrowDown', 'ArrowUp'].map((c) => press(p, c).kept)).toEqual([false, true, true]);
+  });
+
+  it('Delete on the opacity slider that was clicked means the layer, and no part; reached with Tab it is the slider\'s', async () => {
+    const d = await threeLayers();
+    const p = panelOn(d.host, { deletes: (e) => e.code === 'Delete' });
+    p.row(1).fire('click');
+    const s = p.$('.ly-opacity');
+    const del = (): boolean => {
+      let kept = false;
+      p.el.fire('keydown', { code: 'Delete', target: s, stopPropagation: () => (kept = true) });
+      return kept;
+    };
+    expect(del()).toBe(false);
+    mouse.on = s;
+    expect(del()).toBe(true);
+    await vi.waitFor(() => expect(layers(d.host).map((l) => l[0])).toEqual(['Panel', 'Top']));
+  });
 
   it('a click on an eye gives the list the keys, so Delete means the layer shown as picked', async () => {
     const d = await threeLayers();

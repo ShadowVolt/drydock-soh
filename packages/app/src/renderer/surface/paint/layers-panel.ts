@@ -27,6 +27,7 @@ import * as api from '@drydock-soh/core/api';
 import { TEXT } from '../../../shared/text';
 import type { OutsideAnswer, OutsideEdit } from '../../document';
 import { icon } from '../../icons';
+import { leavesKeys, pressed } from '../../pressed-control';
 import { outsideWords, sayAnswer } from '../../outside-edits';
 import type { StatusFn } from '../../status-message';
 import type { Units } from '../../../shared/ipc';
@@ -236,6 +237,13 @@ export class LayersPanel {
     this.list.setAttribute('aria-label', t.list);
     this.list.tabIndex = 0;
     this.list.addEventListener('keydown', (e) => this.key(e));
+    // On a control used with the mouse the keys are the view's, but Delete still means the layer: it is what the control was for, and never a part.
+    this.element.addEventListener('keydown', (e) => {
+      if (!leavesKeys(e.target) || !this.d.deletes?.(e) || !this.stack() || !this.pickedId) return;
+      this.ifOpen('delete', () => void this.run('delete'));
+      e.preventDefault();
+      e.stopPropagation();
+    });
     this.empty = el('p', 'ly-empty');
     this.start = el('button', 'ly-start', t.start);
     this.start.type = 'button';
@@ -453,7 +461,8 @@ export class LayersPanel {
     if (!s || !id) return;
     const at = s.stack.layers.findIndex((l) => l.id === id), top = s.stack.layers.length - 1;
     const go: Partial<Record<string, number>> = { ArrowUp: Math.min(top, at + 1), ArrowDown: Math.max(0, at - 1), Home: top, End: 0 };
-    const to = go[e.code];
+    // Clicked, the list leaves Home to the view.
+    const to = e.code === 'Home' && pressed(this.list) ? undefined : go[e.code];
     if (to !== undefined) {
       this.pick(s.stack.layers[to]!.id);
       this.bringIntoList(s.stack.layers[to]!.id);

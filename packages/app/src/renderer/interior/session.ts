@@ -10,6 +10,7 @@ import { FloorCut } from './floor-cut';
 import { onPageStart, takeKeys } from '../frame/page-parts';
 import type { SlotTool } from '../frame/tool-slot';
 import { thingsStand } from '../model/new-part-choice';
+import { leavesKeys } from '../pressed-control';
 import { roomRefOf } from '../../shared/interior-protocol';
 import { el } from '../systems/dom';
 import type { InteriorDeps, InteriorDrawing, InteriorPanel, Px } from './deps';
@@ -235,7 +236,7 @@ export class InteriorSession {
   key(e: KeyboardEvent): boolean {
     if (this.pointer.key(e)) return true;
     // A field keeps what is typed into it; edit mode has its own keys.
-    if (this.ctx.view.edit.on || (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable]'))) return false;
+    if (this.ctx.view.edit.on || (e.target instanceof HTMLElement && !leavesKeys(e.target) && e.target.closest('input, textarea, select, [contenteditable]'))) return false;
     if (!(this.tools.current?.key?.(e) ?? (this.tab && !this.ctx.slot.now && this.hands.key(e)))) return false;
     e.preventDefault();
     return true;

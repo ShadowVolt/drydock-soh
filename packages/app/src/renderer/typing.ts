@@ -2,12 +2,13 @@
 // Which key presses belong to the field they were made in, and which are the window's shortcuts (app.ts). A slider takes
 // the arrow keys but no text, so a chord pressed while it has the keys (Ctrl+Z after it was moved) is the window's. A menu of
 // choices (a select) and a switch take no text either: Ctrl+Z there is the window's too, but they stay fields, so Ctrl+X cuts
-// no part.
+// no part. All three are fields only while they were reached with Tab: used with the mouse, they leave the keys to the view (pressed-control.ts).
 import { FIELD_CHORDS } from '../shared/keys';
+import { leavesKeys } from './pressed-control';
 
 /** Whether the element takes typed text, or keys of its own. */
 function isEditable(t: EventTarget | null): boolean {
-  if (!(t instanceof HTMLElement)) return false;
+  if (!(t instanceof HTMLElement) || leavesKeys(t)) return false;
   return t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable;
 }
 
