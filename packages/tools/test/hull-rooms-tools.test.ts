@@ -112,6 +112,47 @@ describe("Claude's tools for hull rooms and platforms", () => {
     await expect(call(s, 'set_room_edges', { room: 'Deck', edges: ['all', 'p1.1'], open: true })).rejects.toThrow(/'all' alone/);
   });
 
+  it('set_room_edges says which openings to space are still open, and set_room_joint holds people at them', async () => {
+    const { s } = await hull([-40, -40, -4], [40, 40, 40]);
+    await call(s, 'add_room', { name: 'Bay', walls: 'plain', light: 'Bright', at: [0, 0, 0], size: [30, 30, 12] });
+    await call(s, 'join_rooms', { from: 'Bay', to: 'outside', by: 'opening', in: 'floor', at: [0, 0, 0], width: 10, height: 10 });
+    await call(s, 'join_rooms', { from: 'Bay', to: 'outside', by: 'opening', at: [15, 0, 0], width: 6, height: 8 });
+    await call(s, 'join_rooms', { from: 'Bay', to: 'outside', by: 'opening', in: 'ceiling', at: [8, 8, 12], width: 4, height: 4 });
+    const [floor, wall, ceiling] = Object.entries(recordsOf(companion(s))!.links).filter(([, l]) => l.kind === 'opening').map(([k]) => k) as [string, string, string];
+    const hold = async (): Promise<string> => (await call(s, 'set_room_edges', { room: 'Bay', edges: ['all'], open: false })).text;
+    const first = await hold();
+    expect(first).toMatch(new RegExp(`Still open to space[^\\n]*${floor} in the floor and ${wall} in a wall\\. set_room_joint with hold`));
+    expect(first).not.toContain(ceiling);
+    await call(s, 'set_room_joint', { link: floor, hold: true });
+    const then = await hold();
+    expect(then).toContain(`${wall} in a wall`);
+    expect(then).not.toContain(floor);
+    await call(s, 'set_room_joint', { link: wall, hold: true });
+    expect(await hold()).not.toMatch(/Still open/);
+    // What the tool says of itself promises no more.
+    expect(tools.find((t) => t.name === 'set_room_edges')!.description).toMatch(/rim of an opening to space is no edge: set_room_joint/);
+  });
+
+  it('an edge without a name goes by its place in the ship, in what is listed and in what is asked for', async () => {
+    const { s, part } = await pod();
+    await call(s, 'transform_parts', { ids: [part], matrix: [1, 0, 0, 30, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] });
+    await call(s, 'delete_part', { id: part });
+    const { text } = await call(s, 'list_rooms', { room: 'Pod' });
+    const line = /Nobody is held at: (.*)\./.exec(text)![1]!;
+    expect(line).not.toMatch(/\bat\b/);
+    const places = line.match(/\([^)]*\)/g)!;
+    expect(places).toHaveLength(4);
+    // In the ship, where the room is 30 ft to starboard: not in the room's own axes.
+    const xs = places.map((p) => Number(p.slice(1).split(',')[0]));
+    expect(Math.min(...xs)).toBeGreaterThan(5);
+    const chosen = () => record(s, 'Pod').openEdges;
+    await call(s, 'set_room_edges', { room: 'Pod', edges: [places[0]!], open: true });
+    expect(chosen()).toHaveLength(1);
+    await call(s, 'set_room_edges', { room: 'Pod', edges: [chosen()[0]!], open: false });
+    expect(chosen()).toEqual([]);
+    await expect(call(s, 'set_room_edges', { room: 'Pod', edges: ['(1, 2, 3)'], open: true })).rejects.toThrow(/has no edge \(1, 2, 3\); its edges are \(/);
+  });
+
   it('join_rooms and set_room_joint take a place halfway up the wall of a room from a hull part', async () => {
     const { s } = await hull([-40, -40, 0], [40, 40, 40]);
     await call(s, 'add_room_from_hull', { part: s.doc!.design.parts[0]!.id, name: 'Pod' });

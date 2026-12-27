@@ -87,6 +87,16 @@ function rimWords(l: RoomLink, lies: Flat | null): string {
   if (l.parts.some((p) => p.key === 'rim' && p.part !== null)) return ', people held at its rim';
   return lies === 'floor' ? ', nobody held at its rim' : '';
 }
+/** The openings to space of a room by which people can fall out, each with where it is. Nobody falls out through a ceiling, nor through one that starts too high for the barrier they asked for. */
+export function openRims(pair: Pair, room: string): string[] {
+  return Object.keys(recordsOf(pair.companion)!.links).flatMap((key) => {
+    const l = linkOf(pair, key);
+    if (l.kind !== 'opening' || !l.ends.some((e) => 'outside' in e) || !l.ends.some((e) => 'room' in e && e.room === room)) return [];
+    const [rim, lies] = [l.parts.find((p) => p.key === 'rim'), liesIn(pair, l)];
+    const held = rim ? rim.part !== null : (l.extra as { hold?: unknown } | undefined)?.hold === true;
+    return held || lies === 'ceiling' ? [] : [`${key} in ${lies === 'floor' ? 'the floor' : 'a wall'}`];
+  });
+}
 
 /** A place on a room's floor or ceiling, and the way into the room there. */
 interface FlatSpot {
