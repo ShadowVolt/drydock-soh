@@ -10,7 +10,7 @@ That makes the door, the opening and the way down. The way down shows only while
 
 If no room is close enough, only the place is marked. Pull a room's wall closer, click the entrance in the list at the right and press **Build**.
 
-**Open to Space** makes an opening without a door or a way down.
+**Open to Space** makes an opening without a door or a way down. In a floor, people can step off its rim unless you turn on **Rim Barrier**.
 
 ## Height above ground
 

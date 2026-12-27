@@ -23,7 +23,7 @@ const NEAR_FT = 0.5;
 
 const pullRoom = roomTool(
   'pull_room_wall',
-  "Pulls a wall, an edge, a floor, an opening's rim or a hallway's end, as the user does by mouse, and makes what that means: a bay, a hallway, a ledge, a slope, a bend. One undo step. Name the thing by of or by a place on it (at).",
+  "Pulls a wall, an edge, a floor, an opening's rim or a hallway's end, as the user does by mouse, and makes what that means: a bay, a hallway, a ledge, a platform (a floor with its own gravity, from a wall pulled in or an opening's rim), a raised floor, a slope, a bend. One undo step. Name the thing by of or by a place on it (at).",
   {
     room: ROOM,
     of: { type: 'string', description: "'p1.2' a wall of piece p1, 'p1.floor', 'p1.ceiling', 'p1.2/floor' (ceiling) an edge, a hallway's 'start', 'end' or leg 'l3', 'link-4.top' (bottom, left, right) an opening's rim" },

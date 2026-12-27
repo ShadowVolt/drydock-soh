@@ -103,13 +103,14 @@ export function crewNow(on: Pick<InteriorOn, 'design' | 'companion'>, state: api
   return now;
 }
 
-export const peopleAnswers: AnswersOf<'uses' | 'crew' | 'solid' | 'solids' | 'route' | 'savedRoutes' | 'crewSegments' | 'pathScore'> = {
+export const peopleAnswers: AnswersOf<'uses' | 'crew' | 'solid' | 'solids' | 'route' | 'savedRoutes' | 'firing' | 'crewSegments' | 'pathScore'> = {
   uses: (on, a) => withKept(on, a.room, (o, key) => usesApart(o, api.roomUses(o.design, o.companion, key))),
   solid: (on, a) => a.parts.map((p) => api.solidityOf(on.design, on.companion, p)),
   solids: (on) => solidParts(on),
   route: (on, a) => api.routeInShip(on.design, on.companion, placeOfEnd(on, a.from), placeOfEnd(on, a.to), a.state),
   crew: (on, a) => crewNow(on, a.state),
   savedRoutes: (on) => savedRoutes(on),
+  firing: (on, a) => api.firingPoint(on.design, on.companion, a.part),
   crewSegments: (on, a) => withKept(on, a.room, (o, key) => api.crewSegments(o.design, o.companion, key)),
   pathScore: (on) => api.pathScore(on.design, on.companion),
 };

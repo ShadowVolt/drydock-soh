@@ -86,8 +86,8 @@ export function roomTool<F extends Fields>(name: string, description: string, fi
 
 /** What a core refusal calls an edit, as the tool that makes it. */
 const TOOL_OF: Readonly<Record<string, string>> = Object.freeze({
-  adoptRoom: 'take_over_room', reshapeRoom: 'set_room_shape', scaleRoom: 'set_room_shape', setRoom: 'set_room', splitRoom: 'split_room', mergeRooms: 'merge_rooms', resizeRoom: 'resize_room', moveRooms: 'move_rooms', makeRoom: 'add_room', removeRoom: 'delete_room',
-  letDrydockKeep: 'fix_room', refitWalked: 'fix_room', fitRoomToWalked: 'fix_room', setRoomEdge: 'fix_room', keepAboard: 'fix_room', keepInside: 'fix_room', layBarrierFloor: 'fix_room',
+  adoptRoom: 'take_over_room', reshapeRoom: 'set_room_shape', scaleRoom: 'set_room_shape', setRoom: 'set_room', splitRoom: 'split_room', mergeRooms: 'merge_rooms', resizeRoom: 'resize_room', moveRooms: 'move_rooms', makeRoom: 'add_room', removeRoom: 'delete_room', setRoomEdge: 'set_room_edges', setFiringPoint: 'set_firing_point',
+  letDrydockKeep: 'fix_room', refitWalked: 'fix_room', fitRoomToWalked: 'fix_room', keepAboard: 'fix_room', keepInside: 'fix_room', layBarrierFloor: 'fix_room',
   editCorridor: 'add_corridor', addCorridor: 'add_corridor', findAnotherWay: 'rejoin_rooms', closeGap: 'rejoin_rooms', addRoomLink: 'join_rooms', setRoomLink: 'set_room_joint', removeRoomLink: 'delete_room_joint', unmarkEntrance: 'delete_room_joint',
   addLiftLink: 'add_lift', setLiftLink: 'set_lift', addSteps: 'add_steps', markEntrance: 'add_entrance', addEntrance: 'add_entrance', addUse: 'add_station_or_berth', attachUse: 'attach_to_object', berthHere: 'add_station_or_berth', setSolid: 'set_collision', layCrewPaths: 'generate_walk_paths', keepCrewPaths: 'generate_walk_paths',
   bakeRoomLight: 'bake_room_light', clearBakedLight: 'clear_baked_light', applyDimFixes: 'fix_dim_room', removeDimFix: 'fix_dim_room',

@@ -8,12 +8,14 @@
 
 use super::contents::owners;
 use super::costs::SOLID_FACES;
-use super::extent::{refuse, walked_space};
+use super::extent::{meets, refuse, walked_space};
+use super::filled::FilledSpace;
 use super::kept::{Print, PrintKept};
 use super::openings::{cut_openings, openings_of};
 use super::runs::run_surfaces;
 use super::shape::pieces_of;
-use super::surfaces::piece_surfaces;
+use super::solid::Solid;
+use super::surfaces::{cut_to_hull, piece_surfaces, HullRound, Surfaces};
 use super::work::Work;
 use crate::build::hull::kernel::plane_axes;
 use crate::build::room_owned::{KeptOwned, WantedPart};
@@ -116,7 +118,7 @@ fn object_mesh(p: &Arc<Part>) -> Option<&Arc<Mesh>> {
 
 /// The object's own directions: square to the most of its surface, and along the edge there whose box round the whole object is smallest, the
 /// longer edge where two are as small. A flat side's diagonal is an edge of its triangles too, and lies askew. They turn with the object.
-fn directions(m: &Mesh) -> [Vec3; 3] {
+pub(super) fn directions(m: &Mesh) -> [Vec3; 3] {
     let mut sums: Vec<(Vec3, f64)> = vec![];
     for t in m.shape.pos.view().tris() {
         let Some((n, area)) = facing(&t.map(|p| *p)) else { continue };
@@ -432,6 +434,36 @@ fn barriers_for(d: &Arc<Design>, r: &RoomRecord, id: PartId, how: Solidity) -> R
 /// A barrier Drydock keeps for a room.
 pub(super) fn barrier(job: OwnedJob, key: String, faces: Arc<Mesh>) -> WantedPart {
     WantedPart { job, key, ty: BARRIER, faces: Some(faces), ends: None, facing: None, group: "Barriers".to_owned(), settings: JsMap::new(), surfaces: None }
+}
+
+/// What of another hull part lies in the space of a room from a hull part, as one unseen sheet that people stop at: without it they would go through that part. It is made of the
+/// part's own faces and not of blocks, which would stop people far from anything they see. The part is taken with its holes, so a way through it stays open.
+/// None where nothing of it lies in the space.
+pub(super) fn sheet_in(w: &Work, r: &RoomRecord, space: &FilledSpace, part: PartId) -> Result<Option<WantedPart>, SohError> {
+    let Some(m) = w.design().parts.held(part).and_then(object_mesh) else { return Ok(None) };
+    let shells: Vec<&Arc<Mesh>> = space.shells.iter().map(|s| &s.faces).collect();
+    Ok(faces_within(&transform_faces(m, &invert_affine(&r.frame)?)?, &shells)?.map(|faces| barrier(OwnedJob::Solid, format!("{part}.0"), faces)))
+}
+
+/// What of a shape's faces lies in some closed shells, its flat areas joined.
+pub(super) fn faces_within(m: &Arc<Mesh>, shells: &[&Arc<Mesh>]) -> Result<Option<Arc<Mesh>>, SohError> {
+    let (Some(a), Some(b)) = (box_of(m.shape.pos.view().iter()), box_of(shells.iter().flat_map(|s| s.shape.pos.view().iter()))) else { return Ok(None) };
+    if !meets(&a, &b) {
+        return Ok(None);
+    }
+    let joined = Solid::of_mesh(m).mesh("what stops people at a hull part")?;
+    let mut near = MeshBuilder::new(0, 0);
+    let pos = joined.shape.pos.view();
+    let mut of = vec![];
+    for f in 0..joined.faces() {
+        if box_of(pos.tris_of(joined.tris(f)).flatten()).is_some_and(|x| meets(&x, &b)) {
+            of.push(near.copy_face(&joined, f));
+        }
+    }
+    let mut all = JsMap::new();
+    all.set("in".to_owned(), of);
+    let cut = cut_to_hull(&Surfaces { faces: near.finish(None), of: all }, &HullRound::of(shells.iter().copied()))?;
+    Ok((cut.faces.faces() > 0).then_some(cut.faces))
 }
 
 /// The barriers of every object of a room, each as `how` says.

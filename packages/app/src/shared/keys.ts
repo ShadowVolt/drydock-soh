@@ -89,6 +89,7 @@ export const ACTION_IDS = Object.freeze([
   'surface.mark', 'surface.lines', 'surface.linesFromEdges', 'surface.makeLens', 'surface.selectBy',
   'object.group', 'object.ungroup', 'select.panelLines', 'object.detachLines', 'object.attachLines', 'select.inside',
   'interior.block', 'interior.outline', 'interior.useShape', 'interior.markEntrance', 'interior.door', 'interior.opening', 'interior.window',
+  'interior.platformBox', 'interior.platformCorners', 'interior.wholeFloor', 'interior.behind',
   'interior.corridor', 'interior.steps', 'interior.lift', 'interior.joinRooms', 'interior.mergeRooms', 'interior.splitRoom', 'interior.tryShip',
   'interior.viewFromFloor', 'interior.bakeLight', 'interior.clearLight', 'interior.deleteRoom', 'interior.layPaths', 'interior.route', 'interior.snap',
   'interior.saveRoom', 'interior.revertRoom', 'interior.keepTurn',
@@ -475,9 +476,11 @@ const ROWS: readonly Omit<Binding, 'way' | 'what'>[] = [
   // The parts only the game reads (Settings.gameParts), on every tab; no key by default: View › Show Game Parts.
   { action: 'view.gameParts', group: 'View', context: 'window', chords: [], input: 'key' },
   // Interior's own actions (shared/interior-menu.ts), no default keys: its tool row, Shift+A there, a right click and the Interior menu have them.
-  ...(['block', 'outline', 'useShape', 'markEntrance', 'door', 'opening', 'window', 'corridor', 'steps', 'lift', 'joinRooms', 'mergeRooms', 'splitRoom', 'tryShip', 'viewFromFloor', 'bakeLight', 'clearLight', 'deleteRoom', 'layPaths', 'route', 'snap', 'putOnFloor', 'putOnWall', 'hang', 'row', 'ring', 'mirror', 'align', 'space', 'finishInSurface', 'saveRoom', 'revertRoom', 'keepTurn'] as const).map(
+  ...(['block', 'outline', 'useShape', 'platformBox', 'platformCorners', 'wholeFloor', 'markEntrance', 'door', 'opening', 'window', 'corridor', 'steps', 'lift', 'joinRooms', 'mergeRooms', 'splitRoom', 'tryShip', 'viewFromFloor', 'bakeLight', 'clearLight', 'deleteRoom', 'layPaths', 'route', 'snap', 'putOnFloor', 'putOnWall', 'hang', 'row', 'ring', 'mirror', 'align', 'space', 'finishInSurface', 'saveRoom', 'revertRoom', 'keepTurn'] as const).map(
     (k): Omit<Binding, 'way' | 'what'> => ({ action: `interior.${k}`, group: 'Interior', context: 'window', chords: [], input: 'key' }),
   ),
+  // While something is being placed: what lies behind the thing at the pointer (renderer/interior/session.ts).
+  { action: 'interior.behind', group: 'Interior', context: 'window', chords: keys('KeyT'), input: 'key' },
   // Blender's 3D cursor: Shift+right-click places it (a click; Shift+right-drag still pans), Shift+C centers it and frames
   // all, Shift+S opens the Snap menu, whose four entries are rows of their own (Object › Snap and Mesh › Snap). With the
   // select button on the right button, Shift+right-click stays the cursor's: a row's chord comes before the select

@@ -30,6 +30,7 @@
 | **/** | Selection alone |
 | **Shift+Z**, **Alt+Z** | Wireframe, X-Ray |
 | **Page Up**, **Page Down** | Floor up, floor down |
+| **T** | Interior, while placing: the part behind |
 | **Alt+B** | Clipping box |
 | **Alt+double-click** | First-Person View on that floor |
 
