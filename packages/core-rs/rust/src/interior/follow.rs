@@ -10,6 +10,7 @@
 
 use super::arrange::whole_set;
 use super::contents::{is_joint, own_parts, reference_point, room_contents, RoomSpace};
+use super::cuts::lay_mirrored;
 use super::extent::{grown, holds, is_filled, room_bounds, space_corners, turned, walked_space};
 use super::lifts::follow_stops;
 use super::links::{gap_words, refresh_gap, settle_shut};
@@ -27,7 +28,7 @@ use crate::build::room_owned::{owned_states, OwnedState};
 use crate::build::rooms::list_mesh;
 use crate::companion::drop::link_part_ids;
 use crate::companion::room_look::with_key;
-use crate::companion::rooms::{read_corners, squared};
+use crate::companion::rooms::{link_frame, link_turned_over, own_mirror, read_corners, room_turned_over, squared};
 use crate::companion::rooms_write::corners_value;
 use crate::companion::{Companion, Corner, Gap, GapReason, GravityArea, GravityDown, LinkEnd, LinkOn, OwnedJob, RoomLink, RoomLinkKind, RoomRecord, RoomsEntry, Run, Space, Text};
 use crate::format::design::Design;
@@ -820,11 +821,15 @@ pub fn after_transform(w: &mut Work, start: &State, ids: &[PartId], m: &Mat4) ->
 
 /// Whether something followed, and the rooms that were made again for it.
 fn rooms_go_along(w: &mut Work, start: &State, moved: &mut HashSet<PartId>, m: &Mat4) -> Result<(bool, Vec<Text>), SohError> {
-    let along = attached_go_along(w, start, moved)?;
-    let Some(e) = start.companion().rooms.as_ref() else { return Ok((along, vec![])) };
     let rigid = no_scale(m) && determinant3(m) > 0.0;
+    let over = if determinant3(m) < 0.0 { insides_turned_over(w, start, moved)? } else { None };
+    // In a mirror what is attached is mirrored with the rest of its room, and only its record is brought up to date after it.
+    let first = over.is_none() && attached_go_along(w, start, moved)?;
     let hulls = moved.iter().copied().filter(|id| start.design().parts.held(*id).is_some_and(|p| p.ty == HULL)).collect();
     let (mut shift, inside) = insides_go_along(w, start, moved, m)?;
+    let along = first || over.is_some() && attached_go_along(w, start, moved)?;
+    let start = over.as_ref().unwrap_or(start);
+    let Some(e) = start.companion().rooms.as_ref() else { return Ok((along, vec![])) };
     let with_hulls: Vec<Text> = shift.rooms.iter().map(|x| x.0.clone()).collect();
     if rigid {
         // The inside of a hull part goes with that alone.
@@ -855,6 +860,9 @@ fn rooms_go_along(w: &mut Work, start: &State, moved: &mut HashSet<PartId>, m: &
     }
     for k in &inside {
         places_go_along(w, e, k, m)?;
+        if over.is_some() {
+            say_upside_down(w, e, k)?;
+        }
     }
     // The space in a part of another shape is worked out once, at the end of the step (keeps_to_part.rs), and what there is to say of it is said then.
     what.rooms.retain(|k| !with_hulls.contains(k));
@@ -862,55 +870,157 @@ fn rooms_go_along(w: &mut Work, start: &State, moved: &mut HashSet<PartId>, m: &
     Ok((true, what.rooms))
 }
 
-/// Moves what belongs to the rooms that are the inside of hull parts among `moved`: how each of them goes, with the platforms in it and the joints' ends on its hull, and which rooms they
-/// are. A part moved or turned takes all of it along as it is. In one that is stretched or mirrored each thing goes to where its place is now, turned as the whole was, and keeps its size:
-/// a platform with all that stands on it, a station with its set, a joint with its door.
-fn insides_go_along(w: &mut Work, start: &State, moved: &mut HashSet<PartId>, m: &Mat4) -> Result<(Shift, Vec<Text>), SohError> {
-    let (d, c, mut shift) = (start.design(), start.companion(), Shift::default());
-    let Some(e) = &c.rooms else { return Ok((shift, vec![])) };
-    let rigid = no_scale(m) && determinant3(m) > 0.0;
-    // What a stretch took whole has it in its record already (companion/rooms.rs `follow_rooms`).
+/// The rooms that are the inside of hull parts among `moved`.
+fn hosts_among<'a>(e: &'a RoomsEntry, moved: &HashSet<PartId>, rigid: bool) -> Vec<(&'a Text, &'a Arc<RoomRecord>)> {
+    // What a stretch or a mirror took whole has it in its record already (companion/rooms.rs `follow_rooms`).
     let whole = |r: &RoomRecord| {
         let own = own_parts(r);
         !own.is_empty() && own.iter().all(|id| moved.contains(id))
     };
     let goes = |r: &RoomRecord| matches!(walked_space(r), Some(Space::Filled { of, .. }) if !of.is_empty() && of.iter().all(|id| moved.contains(id)));
-    let hosts: Vec<(&Text, &Arc<RoomRecord>)> = e.rooms.iter().filter(|(_, r)| goes(r) && (rigid || !whole(r))).collect();
+    e.rooms.iter().filter(|(_, r)| goes(r) && (rigid || !whole(r))).collect()
+}
+
+/// A room that stands in one of those, with all that stand in it. The inside of another hull part stays with that one.
+fn standing<'a>(e: &'a RoomsEntry, key: &Text) -> Vec<(Text, &'a Arc<RoomRecord>)> {
+    let stays = |r: &RoomRecord| is_filled(r) || matches!(r.seen, Space::Hull { .. });
+    and_inside(e, vec![key.clone()]).into_iter().filter_map(|k| e.rooms.get(&k).filter(|r| !stays(r)).map(|r| (k, r))).collect()
+}
+
+/// The axis of its place that a link is turned over along. What is in a wall keeps the way through the wall and its up; steps keep their up and the way they go.
+fn over_along(l: &RoomLink) -> usize {
+    usize::from(matches!(l.kind, RoomLinkKind::Ladder | RoomLinkKind::Stairs | RoomLinkKind::Slope))
+}
+
+/// A mirror that takes hull parts with a room in them takes along all there is in the room and in its walls, as if all of it had been picked. A place stays a turn and a move in a record, so
+/// that is done in two steps: here each room in it and each link is turned over in itself, where it is, and from there on everything goes along as it does with a part that is turned.
+///
+/// Gives the ship at the start with that done, which is what `plan_with` and `follow` go by, and does the same to `w`, but for parts that moved already, mirror and all. The rooms from the hull
+/// parts have their own parts turned over in `w` alone, and their records last of all (`places_go_along`), since the hull tells where their space is. None where the mirror took no such room.
+fn insides_turned_over(w: &mut Work, start: &State, moved: &HashSet<PartId>) -> Result<Option<State>, SohError> {
+    let Some(e) = &start.companion().rooms else { return Ok(None) };
+    let hosts = hosts_among(e, moved, false);
+    if hosts.is_empty() {
+        return Ok(None);
+    }
+    let mut rooms: Vec<(Text, &Arc<RoomRecord>)> = vec![];
+    for (k, r) in hosts.iter().flat_map(|(_, r)| &r.inside).flat_map(|x| standing(e, x)) {
+        if !rooms.iter().any(|x| x.0 == k) {
+            rooms.push((k, r));
+        }
+    }
+    let goes = |x: &LinkEnd| matches!(x, LinkEnd::Room { room, .. } if hosts.iter().any(|h| h.0 == room) || rooms.iter().any(|r| r.0 == *room));
+    let links: Vec<(&Text, &Arc<RoomLink>, Mat4)> = e.links.iter().filter(|(_, l)| l.ends.iter().any(goes)).filter_map(|(k, l)| Some((k, l, link_frame(e, l)?))).collect();
+
+    let turn_over = |w: &mut Work, but: &HashSet<PartId>| -> Result<(), SohError> {
+        // The parts, then the record, and last what the record says of plain walls, whose texture is laid again.
+        let mut one = |ids: Vec<PartId>, m: Mat4, record: &dyn Fn(&mut Work)| -> Result<(), SohError> {
+            let before = w.state();
+            let ids: Vec<PartId> = ids.into_iter().filter(|id| !but.contains(id) && before.design().parts.held(*id).is_some()).collect();
+            if !ids.is_empty() {
+                w.move_parts(&ids, &m)?;
+            }
+            record(w);
+            lay_mirrored(w, &before, &ids, &m)?;
+            Ok(())
+        };
+        for (k, r) in &rooms {
+            one(own_parts(r), own_mirror(&r.frame, 0), &|w: &mut Work| w.set_room(k, room_turned_over(r)))?;
+        }
+        for (k, l, at) in &links {
+            let flip = over_along(l);
+            one(link_part_ids(l).collect(), own_mirror(at, flip), &|w: &mut Work| w.set_link(k, link_turned_over(l, at, flip)))?;
+        }
+        Ok(())
+    };
+    let mut over = Work::reading(start)?;
+    turn_over(&mut over, &HashSet::new())?;
+    turn_over(w, moved)?;
+    for (k, _) in &rooms {
+        w.set_room(k, (*over.room(k)?).clone());
+    }
+    for (k, ..) in &links {
+        w.set_link(k, (*over.link(k)?).clone());
+    }
+    for (_, r) in &hosts {
+        // A copy of the hull's faces goes as the hull does.
+        let lining = if let Space::Parts(ids) = &r.seen { &ids[..] } else { &[] };
+        let own: Vec<PartId> = own_parts(r).into_iter().filter(|id| !moved.contains(id) && !lining.contains(id) && w.design().parts.held(*id).is_some()).collect();
+        if !own.is_empty() {
+            w.move_parts(&own, &own_mirror(&r.frame, 0))?;
+        }
+    }
+    Ok(Some(over.state()))
+}
+
+/// Says so where a mirror put a room's floor over people's heads: its gravity went along.
+fn say_upside_down(w: &mut Work, before: &RoomsEntry, key: &Text) -> Result<(), SohError> {
+    let (Some(was), now) = (before.rooms.get(key), w.room(key)?) else { return Ok(()) };
+    let pulls = and_inside(before, vec![key.clone()]).iter().filter_map(|k| before.rooms.get(k)).any(|r| r.gravity.iter().any(|g| g.on));
+    if pulls && dot(&col(&was.frame, 2), &col(&now.frame, 2)) < -0.5 {
+        w.note(format!("{} is upside down now, with its gravity and all that is in it, since its hull part was mirrored from top to bottom. Turn the part by 180 degrees to have its floor below again.", now.name));
+    }
+    Ok(())
+}
+
+/// Moves what belongs to the rooms that are the inside of hull parts among `moved`: how each of them goes, with the platforms in it and the joints' ends on its hull, and which rooms they
+/// are. A part moved or turned takes all of it along as it is. In one that is stretched each thing goes to where its place is now, turned as the whole was, and keeps its size: a platform with
+/// all that stands on it, a station with its set, a joint with its door. In one that is mirrored it is the same, and each is mirrored there as well: rooms, links and their parts were turned over
+/// before this (`insides_turned_over`), so for them it is a turn and a move.
+fn insides_go_along(w: &mut Work, start: &State, moved: &mut HashSet<PartId>, m: &Mat4) -> Result<(Shift, Vec<Text>), SohError> {
+    let (d, c, mut shift) = (start.design(), start.companion(), Shift::default());
+    let Some(e) = &c.rooms else { return Ok((shift, vec![])) };
+    let mirrored = determinant3(m) < 0.0;
+    let stretched = !no_scale(m);
+    let rigid = !stretched && !mirrored;
+    let hosts = hosts_among(e, moved, rigid);
     if hosts.is_empty() {
         return Ok((shift, vec![]));
     }
     let turn = if rigid { squared(m) } else { turn_in(m)? };
-    // The move of what has its place at `p`.
+    // The move of what has its place at `p`, in a mirror with the mirror in it.
     let by = |p: &Vec3| -> Mat4 {
         let mut out = turn;
         if !rigid {
-            let to = sub(&apply_point(m, p), &turned(&turn, p));
+            let to = if stretched { sub(&apply_point(m, p), &turned(&turn, p)) } else { col(m, 3) };
             (out[3], out[7], out[11]) = (to[0], to[1], to[2]);
         }
         out
     };
+    // What is left of it for what was turned over in itself along an axis of its frame.
+    let rest_of = |goes: Mat4, frame: &Mat4, flip: usize| if mirrored { squared(&multiply(&goes, &own_mirror(frame, flip))) } else { goes };
     let is_host = |k: &Text| hosts.iter().any(|x| x.0 == k);
     for (k, r) in &hosts {
-        shift.rooms.push(((*k).clone(), by(&col(&r.frame, 3))));
+        shift.rooms.push(((*k).clone(), rest_of(by(&col(&r.frame, 3)), &r.frame, 0)));
     }
+    // How all goes that stands in a room that stands in one of them.
+    let mut inner: Vec<(Text, Mat4)> = vec![];
     for x in hosts.iter().flat_map(|(_, r)| &r.inside) {
         let Some(r) = e.rooms.get(x) else { continue };
         let there = by(&foot_of(&space_corners(Some(d), &r.frame, &r.seen), &r.frame, true)?.unwrap_or(col(&r.frame, 3)));
-        for k in and_inside(e, vec![x.clone()]) {
-            // The inside of another hull part stays with that one.
-            let stays = e.rooms.get(&k).is_none_or(|r| is_filled(r) || matches!(r.seen, Space::Hull { .. }));
-            if !stays && !shift.rooms.iter().any(|x| x.0 == k) {
-                shift.rooms.push((k, there));
+        for (k, r) in standing(e, x) {
+            if !shift.rooms.iter().any(|x| x.0 == k) {
+                shift.rooms.push((k.clone(), rest_of(there, &r.frame, 0)));
+                inner.push((k, there));
             }
         }
     }
     for (k, l) in e.links.iter().filter(|_| !rigid) {
-        let on_hull = |x: &LinkEnd| if let LinkEnd::Room { room, at, .. } = x { e.rooms.get(room).filter(|_| is_host(room) || is_joint(l) && host_of(e, room).is_some_and(|h| is_host(&h))).map(|r| by(&apply_point(&r.frame, &col(at, 3)))) } else { None };
-        let ends: Vec<Option<Mat4>> = l.ends.iter().map(on_hull).collect();
+        let goes = |x: &LinkEnd| -> Option<Mat4> {
+            let LinkEnd::Room { room, at, .. } = x else { return None };
+            let r = e.rooms.get(room)?;
+            let on_hull = is_host(room) || is_joint(l) && host_of(e, room).is_some_and(|h| is_host(&h));
+            // Turned over by itself, a link has to be told where every end of it goes.
+            if on_hull { Some(by(&apply_point(&r.frame, &col(at, 3)))) } else { inner.iter().find(|x| mirrored && x.0 == *room).map(|x| x.1) }
+        };
+        let ends: Vec<Option<Mat4>> = l.ends.iter().map(goes).collect();
         let first = ends.iter().flatten().next().copied();
         for (i, x) in l.ends.iter().enumerate() {
-            let there = if matches!(x, LinkEnd::Outside { .. }) { first } else { ends[i] };
-            shift.ends.extend(there.map(|t| (k.clone(), i, t)));
+            let (there, place) = match x {
+                LinkEnd::Outside { at } => (first, *at),
+                LinkEnd::Room { room, at, .. } => (ends[i], e.rooms.get(room).map_or(*at, |r| multiply(&r.frame, at))),
+            };
+            shift.ends.extend(there.map(|t| (k.clone(), i, rest_of(t, &place, over_along(l)))));
         }
     }
 
@@ -930,12 +1040,18 @@ fn insides_go_along(w: &mut Work, start: &State, moved: &mut HashSet<PartId>, m:
         let ends: Vec<Option<Mat4>> = l.ends.iter().enumerate().map(end).collect();
         let outside = matches!(l.ends.first(), Some(LinkEnd::Outside { .. }));
         let Some(first) = (if outside { ends.iter().flatten().next().copied() } else { ends.first().copied().flatten() }) else { continue };
-        let all = l.kind != RoomLinkKind::Lift || ends.iter().all(|x| *x == Some(first));
+        let alike = |x: &Option<Mat4>| x.is_some_and(|x| x.iter().zip(&first).all(|(a, b)| (a - b).abs() < 1e-9));
+        let all = l.kind != RoomLinkKind::Lift || ends.iter().all(alike);
         link_part_ids(l).filter(|id| all || Some(*id) != l.part).for_each(|id| take(id, &first));
     }
+    let of_links: HashSet<PartId> = e.links.values().flat_map(|l| link_part_ids(l)).collect();
     for (k, by_room) in &shift.rooms {
         let Some(r) = e.rooms.get(k) else { continue };
         let mut rest: Vec<PartId> = room_contents(d, c, k)?.into_iter().map(|b| b.part).collect();
+        if let Some((_, there)) = inner.iter().find(|x| mirrored && x.0 == *k) {
+            let own = own_parts(r);
+            rest.iter().filter(|id| !own.contains(id) && !of_links.contains(id)).for_each(|id| take(*id, there));
+        }
         if !rigid && is_host(k) {
             // A copy of the hull's faces is as large as the hull.
             if let Space::Parts(ids) = &r.seen {
@@ -943,7 +1059,6 @@ fn insides_go_along(w: &mut Work, start: &State, moved: &mut HashSet<PartId>, m:
             }
             let own = own_parts(r);
             own.iter().for_each(|id| take(*id, by_room));
-            let of_links: HashSet<PartId> = e.links.values().flat_map(|l| link_part_ids(l)).collect();
             rest.retain(|id| !own.contains(id) && !of_links.contains(id));
             while let Some(id) = rest.first().copied() {
                 let set = whole_set(d, c, &[id]).unwrap_or_default();
@@ -975,14 +1090,18 @@ fn foot_of(corners: &[Vec3], frame: &Mat4, stands: bool) -> Result<Option<Vec3>,
     }))
 }
 
-/// The turn in a matrix that stretches: the nearest one to it (its polar decomposition), so along whatever line it stretches, nothing leans for it. No turn in one that mirrors: a thing can't be
-/// mirrored, and looks where it looked.
+/// The turn in a matrix that stretches: the nearest one to it (its polar decomposition), so along whatever line it stretches, nothing leans for it. In one that mirrors as well, the nearest
+/// matrix that only turns and mirrors.
 fn turn_in(m: &Mat4) -> Result<Mat4, SohError> {
     let mut r = *m;
     (r[3], r[7], r[11]) = (0.0, 0.0, 0.0);
-    if determinant3(&r) <= 0.0 {
+    let det = determinant3(&r);
+    if det == 0.0 {
         return Ok(identity());
     }
+    // With all three axes the other way round, a mirror is a turn.
+    let over = |r: Mat4| -> Mat4 { if det < 0.0 { std::array::from_fn(|i| if i / 4 < 3 && i % 4 < 3 { 0.0 - r[i] } else { r[i] }) } else { r } };
+    r = over(r);
     // Halfway to its own inverse turned over, until it is a turn, as in uses.rs `turn_between`.
     for _ in 0..60 {
         let v = invert_affine(&r)?;
@@ -993,21 +1112,25 @@ fn turn_in(m: &Mat4) -> Result<Mat4, SohError> {
             break;
         }
     }
-    Ok(squared(&r))
+    Ok(over(squared(&r)))
 }
 
-/// The places a room from a hull part keeps in its frame, after the part was stretched by `m`: the one inside it, and the middle its down goes toward.
+/// The places a room from a hull part keeps in its frame, after the part was stretched by `m`: the one inside it, and the middle its down goes toward. In a mirror its whole record is turned over.
 fn places_go_along(w: &mut Work, before: &RoomsEntry, key: &Text, m: &Mat4) -> Result<(), SohError> {
     let (Some(was), now) = (before.rooms.get(key), w.room(key)?) else { return Ok(()) };
-    let there = multiply(&invert_affine(&now.frame)?, &multiply(m, &was.frame));
+    let mirrored = determinant3(m) < 0.0;
+    let (over, m) = if mirrored { (Arc::new(room_turned_over(was)), multiply(m, &own_mirror(&was.frame, 0))) } else { (was.clone(), *m) };
+    let there = multiply(&invert_affine(&now.frame)?, &multiply(&m, &was.frame));
     let to = |p: &Vec3| apply_point(&there, p);
     let down = |g: &GravityDown| match g {
         GravityDown::Point { at, inward } => GravityDown::Point { at: to(at), inward: *inward },
         GravityDown::Line { at, along, inward } => GravityDown::Line { at: to(at), along: *along, inward: *inward },
         g => g.clone(),
     };
-    let seen = if let Space::Hull { ids, at } = &was.seen { Space::Hull { ids: ids.clone(), at: to(at) } } else { was.seen.clone() };
-    let gravity = was.gravity.iter().map(|g| GravityArea { down: down(&g.down), ..g.clone() }).collect();
-    w.set_room(key, RoomRecord { seen, gravity, ..(*now).clone() });
+    let seen = if let Space::Hull { ids, at } = &over.seen { Space::Hull { ids: ids.clone(), at: to(at) } } else { over.seen.clone() };
+    let gravity = over.gravity.iter().map(|g| GravityArea { down: down(&g.down), ..g.clone() }).collect();
+    // What is attached has its place by the parts, which `follow_uses` has read from them.
+    let next = if mirrored { RoomRecord { frame: now.frame, uses: now.uses.clone(), ..(*over).clone() } } else { (*now).clone() };
+    w.set_room(key, RoomRecord { seen, gravity, ..next });
     Ok(())
 }

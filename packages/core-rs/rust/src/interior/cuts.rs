@@ -1119,7 +1119,7 @@ pub(crate) fn moved_with_holes<'a>(before: &'a State, ids: &[PartId], m: &Mat4) 
 }
 
 /// Lays the plain walls of rooms that were just mirrored whole as Drydock does (mirrored.rs). Whether there were any.
-fn lay_mirrored(w: &mut Work, start: &State, ids: &[PartId], m: &Mat4) -> Result<bool, SohError> {
+pub(super) fn lay_mirrored(w: &mut Work, start: &State, ids: &[PartId], m: &Mat4) -> Result<bool, SohError> {
     let Some(laid) = super::mirrored::walls_laid_again(start, w.design(), ids, m)? else { return Ok(false) };
     let c = laid.record(w.companion());
     w.change_companion(|x| *x = (*c).clone());

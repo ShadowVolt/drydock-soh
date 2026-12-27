@@ -33,6 +33,7 @@ mod kept_rooms;
 mod kit;
 mod led_through;
 mod looks;
+mod mirrored_hulls;
 mod nested;
 mod open_bays;
 mod open_joints;

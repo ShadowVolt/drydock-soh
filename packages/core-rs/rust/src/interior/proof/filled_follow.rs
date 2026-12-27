@@ -259,8 +259,11 @@ fn scaled_keeps_the_platforms_size() {
         m
     };
     let mut all = crate::model::mat4::identity();
+    let mut on_stage = sub(&ON_IT, &STAGE);
     for m in [scaling(&[2.0; 3]), scaling(&[1.5, 1.0, 1.0]), aslant, scaling(&[-1.0, 1.0, 1.0])] {
         x.put(id, &m);
+        // A mirror takes the stage and what stands on it as one.
+        on_stage[0] *= if m[0] < 0.0 { -1.0 } else { 1.0 };
         all = multiply(&m, &all);
         x.all_follow();
         assert_eq!(inset(&x), first);
@@ -268,7 +271,7 @@ fn scaled_keeps_the_platforms_size() {
         near(&now.0, &apply_point(&all, &floor.0));
         near(&[now.1[0], now.1[1], 0.0], &[8.0, 10.0, 0.0]);
         // What stands on it stands where it stood on it. What floats has its place in the hull.
-        near(&sub(&x.middle(on_it), &now.0), &sub(&ON_IT, &STAGE));
+        near(&sub(&x.middle(on_it), &now.0), &on_stage);
         near(&x.middle(loose), &apply_point(&all, &LOOSE));
         near(&size(&x, on_it), &[1.0; 3]);
         near(&size(&x, loose), &[1.0; 3]);
