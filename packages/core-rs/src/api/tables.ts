@@ -12834,6 +12834,12 @@ Two rooms that touch let nobody through until they are joined. join_rooms cuts t
     join_rooms { "from": "Room A", "to": "Room B", "by": "door" }
     join_rooms { "from": "Room A", "to": "Room C", "by": "corridor" }
 
+To space without a door:
+
+    join_rooms { "from": "Bay", "to": "outside", "by": "opening", "at": [0, 0, -40], "width": 55, "height": 120 }
+
+at may lie in a wall, on a floor or on a ceiling (in says which, where a wall is near), and shape gives any outline, seen from above in a floor or a ceiling. The bay keeps its air: the game lets air out only through open hull doors. Its rim is open: with hold true an unseen barrier 6 ft high stands round a rim in a floor, or across the foot of an opening in a wall, so nobody steps off. The game moves a ship by its pivot alone, so a ship comes up through the middle, goes over the barrier, aside and down.
+
 - by is "door", "opening", "window" or "corridor". to may be "outside". No tool puts in a door that was not asked for: a corridor opens into its rooms, and set_room_joint with door true or false puts a door into an opening or takes it out. So ask the user where they want doors.
 - To the outside, outer gives the shape the opening has at the hull. The shaft between the two is made again when the hull is reshaped.
 - It goes in the middle of the wall they share, unless at says where, on the floor in that wall.
@@ -12898,8 +12904,8 @@ The leaf must not swing or slide through a wall, a station or another door. chec
     summary: 'Hangars that ships fly into, places for vehicles, launchers and runways, and the rooms where people open the hold and other stores. Skip what the ship does not carry.',
     does: 'Make the places where ships and vehicles come aboard, and give people a room from which to open each store.',
     route: 'native',
-    routeWhy: 'add_entrance makes a hangar door that opens from the cockpit, try_ship_in_room tests a craft against the room, and set_room opens a store.',
-    tools: ['add_entrance', 'try_ship_in_room', 'add_station_or_berth', 'set_firing_point', 'set_room'],
+    routeWhy: 'add_entrance makes a hangar door that opens from the cockpit, join_rooms an open bay without a door, try_ship_in_room tests a craft against the room, and set_room opens a store.',
+    tools: ['add_entrance', 'join_rooms', 'try_ship_in_room', 'add_station_or_berth', 'set_firing_point', 'set_room'],
     page: `
 ## How a ship comes aboard
 The game follows one point of the arriving ship, its pivot. The ship is aboard when that point goes from outside the hull to a place inside it with nothing solid on the line between. It then stands on its own gear on the floor of the room it is in, and is carried along.
@@ -12917,6 +12923,8 @@ Ask which ships or vehicles it must take. Plan the bay round the largest of them
 
     try_ship_in_room { "room": "Bay", "file": "Shuttle.SoH" }
     try_ship_in_room { "room": "Bay", "size": [30, 45, 14] }
+
+try_ship_in_room tries places all over the floor and gives the nearest to the opening that works, with the way in, or why none does.
 
 The answer gives two verdicts. The game's rule is about the pivot alone. Drydock's rule is the whole hull with 1 ft to spare, at rest and all the way in, with the tightest place. Work to the second.
 

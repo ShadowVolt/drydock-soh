@@ -346,7 +346,7 @@ const CAUSE_WORDS: Readonly<Record<string, CauseWords>> = {
   'floor-on-room-below': cause('No slab between floors', 'Nothing lies between this floor and the room below it, so whoever steps on it drops down.', 'Leave a slab between the two rooms, or lay a barrier in the floor.'),
   'floor-thin': cause('Thin floor', 'The game sees through a floor this thin. Crew may set out for a path in the other room, which they never reach.', 'Make the slab between the rooms thicker, or lay a barrier floor in it.'),
   'walked-short': cause('Missing walkable space', 'Part of the room has no floor or air for the game, so people fall where they should stand or float.', 'Have the walkable space fitted to the room again.'),
-  'rooms-apart': cause('Gap between rooms', 'People are stopped where one room is cut out of the other.', 'Cut the inner room out of the outer one again.'),
+  'rooms-apart': cause('Gap between rooms', 'People are stopped where one room is cut out of the other.', 'Have the walkable space of the outer room fitted to it again.'),
   'trim-short': cause('Half trimmed room', 'The walls are trimmed to the hull and the walkable space is not, so people can walk out through the hull.', 'Trim the room again.'),
   'platform-outside': cause('Platform outside its room', 'The part of it past the room holds nobody.', 'Move the platform back into the room, or make it smaller.'),
   'filled-kept': cause('Room behind its hull part', 'The hull part has changed and the room has not, so its walkable space no longer keeps to the hull.', 'Change the part until it can be a room again, or draw the room by hand.'),
@@ -6441,7 +6441,7 @@ const BASE = {
         sill: 'Balcony', middle: 'Bend', stretch: 'Width of the pull',
       },
       /** Of a wall picked whole, a floor's and a ceiling's edge and a ledge's, where the pull means something of its own. */
-      wholeWall: 'Move wall', floorEdge: 'Up or down: slope. Out: move wall. Double-click: add corner.', ceilingEdge: 'Up or down: height. Out: move wall. Double-click: add corner.', ledgeEdge: 'Out: depth. Down: stairs.', raisedEdge: 'Up or down: height. Out: depth.',
+      wholeWall: 'Move wall', floorEdge: 'Up or down: slope. Out: move wall. Double-click: add corner.', ceilingEdge: 'Up or down: height. Out: move wall. Double-click: add corner.', ledgeEdge: 'Out: depth. Down: stairs.', raisedEdge: 'Up or down: height. Out: depth.', platformEdge: 'Out: move edge. Up or down: move platform. Double-click: add corner.', platformFloor: 'Move platform',
       area: 'Move area', line: 'Move line', floorHeight: 'Floor height',
       /** At the ring round a hallway's end. */
       ring: 'Twist',
@@ -6524,10 +6524,10 @@ const BASE = {
       name: 'Name', size: 'Size', note: 'Note', several: (n: number) => `${n} rooms`, differs: 'Differs', open: 'Show more', close: 'Show less',
       /** After a pull: what it was taken for, and the other things it could be. */
       tookFor: 'Made as', orMake: 'Change to',
-      kind: { bay: 'Bay', hallway: 'Hallway', room: 'Room', ledge: 'Ledge', platform: 'Platform' },
+      kind: { bay: 'Bay', hallway: 'Hallway', room: 'Room' },
       /** The sides of a floor, each Open or Held. */
       edges: {
-        all: 'All Sides', side: (n: number) => `Side ${n}`, open: 'Open', held: 'Held', joined: 'Joined', openTip: 'People can step off.', heldTip: 'An unseen barrier stops people.',
+        all: 'All Sides', side: (n: number) => `Side ${n}`, open: 'Open', held: 'Held', joined: 'Joined', openTip: 'People can step off.', heldTip: 'An unseen barrier stops people.', heldBy: (part: string) => `Held by ${part}`,
         /** In the closed row. */
         said: (held: number, sides: number) => `${held} of ${sides} held`, label: { open: 'Open Edge', hold: 'Hold Edge' },
       },
@@ -6554,7 +6554,7 @@ const BASE = {
         facets: (deg: number) => `From one walkable part to the next, down turns by up to ${deg}°.`,
         dark: "The game lights floors by the ship's own up, so floors that face another way stay dark. Baked light, under Light, gives this room the light an upright one has.",
         players: (patches: number) => `Players only: ${patches} walkable parts are too many for crew paths. Change it under Crew Access.`,
-        set: 'Apply', pressSet: 'Press Apply to use it.',
+       
         /** Of a model that nobody can be in yet. */
         before: 'Not walkable yet. Set its down, then choose Same as visible under Shape.',
         /** How the room lies in the ship. */
@@ -6628,7 +6628,7 @@ const BASE = {
       label: 'Player Size',
     },
     ship: {
-      title: 'Interior summary', rooms: 'Rooms', corridors: 'Hallways', problems: 'Rooms with problems',
+      title: 'Interior summary', rooms: 'Rooms', corridors: 'Hallways', platforms: 'Platforms', problems: 'Rooms with problems',
       noHull: 'No hull yet. Wrap a hull around your rooms, or build one on Model.',
       wrapHull: 'Wrap Hull',
       wrapHullTip: 'Create an editable hull form wrapped around all rooms.',
@@ -6809,7 +6809,7 @@ const BASE = {
         alone: (kind: string) => `the ${kind}`, inRoom: (kind: string, room: string) => `the ${kind} in ${room}`,
       },
       /** A remedy's button, by the edit that mends the problem. */
-      mend: { refitWalked: 'Refit Walkable Space', setRoomEdge: 'Add Edge Barrier', letDrydockKeep: 'Reset Manual Edit', fitRoomToWalked: 'Fit Room to Walkable Space', keepInside: 'Cut Out Room', layBarrierFloor: 'Add Floor Barrier', keepAboard: 'Add Outer Barrier', bakeRoomLight: 'Bake Room Light', setRoom: 'Add Ceiling Glow', trimRoom: 'Trim Room' },
+      mend: { refitWalked: 'Refit Walkable Space', setRoomEdge: 'Add Edge Barrier', letDrydockKeep: 'Reset Manual Edit', fitRoomToWalked: 'Fit Room to Walkable Space', keepInside: 'Cut Out Room', layBarrierFloor: 'Add Floor Barrier', keepAboard: 'Add Outer Barrier', bakeRoomLight: 'Bake Room Light', setRoom: 'Add Ceiling Glow' },
     },
     uses: {
       /** Core's own sentence (interior/uses.rs no_module_said), which is no trouble: the panel shows it as a note. */
@@ -6887,12 +6887,11 @@ const BASE = {
     platform: {
       prompt: 'Draw a platform inside a room. Esc closes the tool.',
       boxPrompt: 'Drag a platform inside a room. Esc closes the tool.', floorPrompt: 'Click at a height inside a room. Esc closes the tool.',
-      noRoom: 'A platform stands in a room, and there is none here.',
+      noRoom: 'A platform stands in a room, and there is none here.', noFloor: 'This room has no floor from wall to wall at this height.',
       gravityHeight: 'Gravity Height', jumpOut: 'Jump Out', fullHeight: 'Full Height', height: 'Height',
       jumpOutTip: "Gravity ends just over the largest player, so a jump leaves the platform. The game's default human can't jump out at any height.",
       fullTip: 'Gravity goes up to the ceiling or the platform above, so nobody leaves by jumping.',
-      edges: 'Edges',
-      label: { add: 'Add Platform', height: 'Set Gravity Height' },
+      label: { height: 'Set Gravity Height' },
     },
     // ---- the firing point (renderer/interior/firing-tool.ts)
     firing: {
@@ -6968,6 +6967,8 @@ const BASE = {
       lets: 'The game lets it in.', letsNot: (why: string) => `The game doesn't let it in: ${why}`, letsBut: (what: string) => `The game lets it in. ${what}`, pressEnter: 'End Path',
       why: { 'pivot-not-in-room': "its pivot isn't in the room.", 'no-floor': "It doesn't rest on the floor there.", 'starts-inside-hull': 'the approach starts inside the ship.', 'door-shut-on-line': 'The door has to be opened first.', 'line-blocked': 'something solid stands on the approach.', 'height-not-known': "The vehicle's height isn't known, so the ceiling isn't checked." },
       noHold: "The ship has no gravity module, so away from an atmosphere nothing holds it to the floor.",
+      /** Before why it doesn't fit, where no place on the floor takes it and the one that comes nearest is shown. */
+      noneOf: (n: number) => `None of ${n} places on the floor does.`,
       fits: (gap: string) => `The whole ship fits, with ${gap} or more free all around.`, fitsNot: (where: string) => `The whole ship doesn't fit: ${where}`,
       touchesAtRest: 'it touches something where it rests, marked in the view.', nearAtRest: (gap: string) => `only ${gap} is free at the tightest place where it rests.`, touchesOnWay: (along: string) => `it touches something on the approach, ${along} from the start.`, nearOnWay: (gap: string, along: string) => `the approach gets too tight ${along} from the start, and ${gap} is left at the tightest place.`,
       launchers: (clear: number, all: number) => `${clear} of ${all} launchers have a clear way out.`,
@@ -7133,14 +7134,13 @@ const BASE = {
       turn: 'Degrees per part', turnTip: 'The game has one down for each part of a room (a patch). A larger turn makes fewer parts and costs the game less.',
       area: 'Area', rest: 'Rest of room', restTip: 'Every piece left over by the other areas.', areaOf: (n: number) => `Area ${n}`, areaTip: (pieces: string) => `Pieces: ${pieces}`,
       pieces: 'Separate Gravity Area…', lightPieces: 'Separate Light Area…', giveUp: 'Remove Area', areaMade: 'Now choose what sets this area apart.',
-      dropped: 'The room changed, so what was being set for it was dropped.', left: 'You selected something else before pressing Apply, so the gravity or light you were setting up was dropped.',
+      dropped: 'The room changed, so what was being set for it was dropped.', left: 'The selection changed during the drag, so the gravity change was dropped.',
       pick: {
         title: 'Select pieces', prompt: 'Click the pieces that go together, in the view or by number. Enter makes an area of them.', piece: (n: number) => `Piece ${n}`,
         make: 'Create Area', none: 'Select a piece first.', all: 'Leave at least one piece for the rest of the room.',
       },
       light: 'Light', bright: 'Brightness', yes: 'Yes', no: 'No',
       shared: (names: string) => `The same light is on in: ${names}. A change here changes it there too.`,
-      setLight: 'Apply',
       label: { gravity: 'Set gravity', light: 'Set light' },
     },
     // Drafts for the owner's text pass.
@@ -9695,7 +9695,7 @@ const KEYMAP_TEXT = {
   'interior.joinRooms': { way: 'Interior › Join Rooms', what: 'Joins the two selected rooms by a door, an opening or a hallway.' },
   'interior.mergeRooms': { way: 'Interior › Merge Rooms', what: 'Makes the selected rooms one room.' },
   'interior.splitRoom': { way: 'Interior › Split Room', what: 'Click a line across the selected room to make two rooms of it. Each half keeps what stands in it. With Snap on, the line goes to steps of 15 degrees; or type a length, press Tab and type an angle. A double click ends it there, and a right click or Esc stops it from following the pointer.' },
-  'interior.tryShip': { way: 'Interior › Test Ship Fit', what: 'Shows whether a ship or a vehicle fits the selected room, at rest and on its way in. The design stays as it is.' },
+  'interior.tryShip': { way: 'Interior › Test Ship Fit', what: 'Shows whether a ship or a vehicle fits the selected room, at rest and on its way in, and the place on the floor nearest the opening where it does. The design stays as it is.' },
   'interior.viewFromFloor': { way: 'Interior › Align View to Floor', what: "Turns the view and the cut square to the selected room's own floor." },
   'interior.bakeLight': { way: 'Interior › Bake Room Light, or Light on the card of the room', what: 'Writes the light of the glowing faces in the selected rooms into the walls and objects around them, as the card has it set. Paint and textures stay as they are.' },
   'interior.clearLight': { way: 'Interior › Clear Baked Light, or Light on the card of the room', what: 'Takes the baked light off the selected rooms again. Glow you painted since stays, and rooms the bake set to Dim get their light back.' },
