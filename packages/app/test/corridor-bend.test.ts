@@ -63,13 +63,16 @@ describe('a curve into a doorway', () => {
     smooth([20, 20, 0], [0, 1]);
     smooth([30, 8, 0], [1, 0]);
     smooth([0, 20, 0], [-1, 0]);
-    smooth([20, 20, 0], [0, -1]);
+    smooth([30, 20, 0], [0, -1]);
+    smooth([20, 30, 0], [0, -1]);
   });
-  it('says how far it has to be where it is too near, and that is enough; and that there is none straight behind it', () => {
+  it('says how far it has to be where it is too near, and that is enough; and that there is none straight behind it or on the diagonal', () => {
     const near = curveInto(A, [1, 0], [2, 2, 0], [0, 1], 6.5);
     if (!('needsFt' in near)) throw new Error('2 ft is too near');
     const far = near.needsFt * 1.001 / Math.SQRT2;
     smooth([far, far, 0], [0, 1]);
     expect(curveInto(A, [1, 0], [20, 0, 0], [-1, 0], 6.5)).toEqual({ needsFt: Infinity });
+    // As far ahead as aside, facing back across: every first arc ends in the doorway itself, which leaves the second no room.
+    expect(curveInto(A, [1, 0], [20, 20, 0], [0, -1], 6.5)).toEqual({ needsFt: Infinity });
   });
 });
