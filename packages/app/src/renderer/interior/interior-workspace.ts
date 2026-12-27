@@ -54,10 +54,11 @@ const shut = new Set<string>(PANELS.filter((p) => p.shut).map((p) => `interior-$
 const menu = new FloatingMenu();
 
 /** What the interior has, in figures; what it has none of is left out, but for rooms. */
-export function interiorFigures(v: RoomsView): readonly (readonly ['rooms' | 'corridors' | 'problems', number])[] {
-  const corridors = v.rooms.filter((r) => r.kind === 'corridor').length;
-  const more = [['corridors', corridors], ['problems', v.rooms.filter((r) => r.worst !== null).length]] as const;
-  return [['rooms', v.rooms.length - corridors], ...more.filter(([, n]) => n > 0)];
+export function interiorFigures(v: RoomsView): readonly (readonly ['rooms' | 'corridors' | 'platforms' | 'problems', number])[] {
+  const platforms = v.rooms.filter((r) => r.platform).length;
+  const corridors = v.rooms.filter((r) => r.kind === 'corridor' && !r.platform).length;
+  const more = [['corridors', corridors], ['platforms', platforms], ['problems', v.rooms.filter((r) => r.worst !== null).length]] as const;
+  return [['rooms', v.rooms.length - corridors - platforms], ...more.filter(([, n]) => n > 0)];
 }
 
 /** The tab as it is while it shows. */

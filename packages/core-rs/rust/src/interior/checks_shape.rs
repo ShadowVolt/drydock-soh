@@ -4,22 +4,34 @@
 use super::checks::INTERIOR_CHECKS;
 use super::edges::{room_edges, Holds};
 use super::runs::{run_faults, FaultKind};
-use super::shape::{coinciding, shells_of, walked_from};
-use super::extent::part_bounds;
+use super::shape::{ceiling_at, coinciding, floor_at, outline_holds, pieces_of, shells_of, straight_outline, walked_from, walked_record, MIDDLE_FT, ROUND_WALL_FT};
+use super::extent::{joined, meets, part_bounds, walked_space};
+use super::filled::{filled, refusal};
+use super::gravity::places_together;
+use super::kept::MeshKept;
+use super::light::divided;
+use super::room_hull::{at_hull, RoomHull};
 use super::work::Work;
 use super::theirs::outgrown_walked;
 use super::surfaces::{hull_round, plain_surfaces};
 use super::void_rules::stacked;
+use super::winding::Winding;
 use crate::build::room_owned::{owned_states, OwnedState};
+use crate::build::rooms::f2;
 use crate::checks::problem::{Problem, ProblemSource, Severity};
-use crate::companion::{Companion, OwnedJob, RoomRecord, RoomSurfaces, Space, Written};
+use crate::companion::{Companion, OwnedJob, Piece, RoomRecord, RoomSurfaces, Space, Text, Written};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
-use crate::format::part_types::ROOM_VOID;
-use crate::format::parts::PartId;
+use crate::format::part_types::{HULL, ROOM_VOID};
+use crate::format::parts::{Part, PartId};
+use crate::geometry::rasterise::mesh_tris;
+use crate::geometry::state::flight_state;
+use crate::geometry::voids::{is_inside_stored_faces, is_inside_void, void_containing, VoidKind};
+use crate::js::jsmath::hypot2;
+use crate::model::body_common::describe_part;
 use crate::model::edit::State;
 use crate::model::mat4::apply_point;
-use crate::vec3::{box_of, mid, Bounds, Vec3};
+use crate::vec3::{add, add_scaled, area_twice, box_of, mid, same_point, sub, unit_recip_or_zero, Bounds, Vec2, Vec3};
 use std::sync::Arc;
 
 /// A problem of the interior's list, with what is the same for all of them filled in.
@@ -43,7 +55,8 @@ pub fn interior_problem(id: &'static str, title: String, detail: String, fix: &s
 }
 
 pub fn shape_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem>, SohError> {
-    let mut by_kind: [Vec<Problem>; 5] = Default::default();
+    let mut by_kind: [Vec<Problem>; 8] = Default::default();
+    let w = Work::reading(&State::new(d.clone(), c.clone()))?;
     for (key, r) in c.rooms.iter().flat_map(|e| e.rooms.iter()) {
         let name = &r.name;
         for id in r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| p.part) {
@@ -104,6 +117,9 @@ pub fn shape_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
             ));
         }
         by_kind[4].extend(corridor_folds(r)?);
+        by_kind[5].extend(walked_short(d, c, key, r)?);
+        by_kind[6].extend(trim_short(&w, r)?);
+        by_kind[7].extend(filled_kept(&w, r));
     }
     Ok(by_kind.into_iter().flatten().collect())
 }
@@ -129,6 +145,168 @@ fn corridor_folds(r: &RoomRecord) -> Result<Option<Problem>, SohError> {
     )))
 }
 
+/// Places in a room's pieces, in its frame: spread over each piece and in the middle of each of its sides, a little inside, at three heights.
+fn places_in(pieces: &[Piece]) -> Vec<Vec3> {
+    const ACROSS: f64 = 5.0;
+    let mut out = vec![];
+    for p in pieces {
+        let l = straight_outline(&p.outline, ROUND_WALL_FT).0;
+        let Some(b) = box_of(&l.iter().map(|q| [q[0], q[1], 0.0]).collect::<Vec<_>>()) else { continue };
+        let count = [0, 1].map(|k| ((b.max[k] - b.min[k]) / 2.0).ceil().clamp(1.0, ACROSS));
+        // Off the middle of each step, so as not to stand on a corner's line.
+        let step = |k: usize, i: usize| b.min[k] + (i as f64 + [0.47, 0.53][k]) * (b.max[k] - b.min[k]) / count[k];
+        let mut plan: Vec<Vec2> = (0..count[0] as usize).flat_map(|i| (0..count[1] as usize).map(move |j| (i, j))).map(|(i, j)| [step(0, i), step(1, j)]).collect();
+        let turn = area_twice(&l).signum();
+        for (i, a) in l.iter().enumerate() {
+            let e = &l[(i + 1) % l.len()];
+            let (x, y) = (e[0] - a[0], e[1] - a[1]);
+            let long = hypot2(x, y).max(1e-9);
+            plan.push([(a[0] + e[0]) / 2.0 - y / long * 0.02 * turn, (a[1] + e[1]) / 2.0 + x / long * 0.02 * turn]);
+        }
+        for at in plan.iter().filter(|q| outline_holds(&p.outline, q)) {
+            let (lo, hi) = (floor_at(&p.floor, at), ceiling_at(p, at));
+            let h = hi - lo;
+            out.extend([lo + MIDDLE_FT.min(h / 2.0), (lo + hi) / 2.0, hi - 2.0f64.min(h / 3.0)].map(|z| [at[0], at[1], z]));
+        }
+    }
+    out
+}
+
+/// The area of light and the one of gravity a walked part is of, by its key: "n2.a3.p1" (gravity.rs `cut_all`).
+fn area_of_key(key: &str) -> [usize; 2] {
+    let mut rest = key;
+    ['n', 'a'].map(|letter| {
+        let Some((n, after)) = rest.strip_prefix(letter).and_then(|x| x.split_once('.')).and_then(|(n, after)| Some((n.parse::<usize>().ok()?, after))) else { return 0 };
+        rest = after;
+        n.saturating_sub(1)
+    })
+}
+
+/// A room with areas of light or gravity whose walked parts aren't what its record says: a place in none of them, or one in two areas well off
+/// their border. A closed part can have that fault, so places are asked, not shells. An older Drydock divided a room with a platform in it so.
+fn walked_short(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, r: &Arc<RoomRecord>) -> Result<Option<Problem>, SohError> {
+    if r.light.len() <= 1 && r.gravity.len() <= 1 {
+        return Ok(None);
+    }
+    let mine: Vec<([usize; 2], &Arc<Part>)> = r.parts.iter().filter(|p| p.job == OwnedJob::Walked && !p.users).filter_map(|p| Some((area_of_key(&p.key.to_string()), d.parts.held(p.part?)?))).collect();
+    // One of the user's, or changed by hand, is as they want it.
+    if mine.is_empty() || owned_states(d, c, &key.to_string())?.iter().any(|s| s.job == OwnedJob::Walked && s.state != OwnedState::Follows) {
+        return Ok(None);
+    }
+    let together = places_together(d, c, key)?;
+    let Some(areas) = divided(r, &together) else { return Ok(None) };
+    let walked = walked_record(c, key, r)?;
+    let shells = shells_of(&walked)?.shells;
+    let kept: Vec<Piece> = walked_space(&walked).map_or(&[][..], pieces_of).iter().filter(|p| walked_space(r).is_some_and(|s| pieces_of(s).iter().any(|q| q.id == p.id))).cloned().collect();
+    // Well inside the room and one area: so are the places round it.
+    const ROUND: [Vec3; 7] = [[0.0; 3], [0.3, 0.0, 0.0], [-0.3, 0.0, 0.0], [0.0, 0.3, 0.0], [0.0, -0.3, 0.0], [0.0, 0.0, 0.3], [0.0, 0.0, -0.3]];
+    let trimmed = at_hull(r) == RoomHull::Trim;
+    let (mut none, mut twice) = (vec![], vec![]);
+    for p in places_in(&kept) {
+        let Some(of) = areas.at(&p) else { continue };
+        let at = apply_point(&r.frame, &p);
+        let mut holding = vec![];
+        for (area, part) in &mine {
+            if is_inside_void(d, part, &at, flight_state())? {
+                holding.push(*area);
+            }
+        }
+        let wrong = holding.iter().any(|a| *a != of);
+        if !wrong && !holding.is_empty() || !ROUND.iter().map(|x| add(&p, x)).all(|q| areas.at(&q) == Some(of) && shells.iter().any(|s| is_inside_stored_faces(&s.faces, &q))) {
+            continue;
+        }
+        if wrong {
+            twice.push(at);
+        } else if !trimmed {
+            // Not where another room was cut out, nor in the gap round it.
+            let mut empty = true;
+            for x in &ROUND {
+                empty = empty && void_containing(d, &apply_point(&r.frame, &add(&p, x)), flight_state(), Some(&[VoidKind::Room]), None)?.is_none();
+            }
+            if empty {
+                none.push(at);
+            }
+        }
+    }
+    let name = &r.name;
+    let (title, detail, points) = match (none.first(), twice.first()) {
+        (Some(p), _) => (format!("The walkable space of {name} leaves out part of the room."), format!("At {} ft nobody can be, though the room goes on there: people are stopped at it, or fall.", spot(p)), none),
+        (None, Some(p)) => (format!("Two walkable spaces of {name} share a place."), format!("It is at {} ft. The game takes someone there to be in either of the two, so they can fall or float where the other holds them.", spot(p)), twice),
+        (None, None) => return Ok(None),
+    };
+    let fix = "Have the walkable space fitted to the room again.";
+    Ok(Some(interior_problem("walked-short", title, detail, fix, mine.iter().map(|x| x.1.id).collect(), points.into_iter().take(MOST_POINTS).collect())))
+}
+
+/// The most places a problem shows.
+const MOST_POINTS: usize = 8;
+
+fn spot(p: &Vec3) -> String {
+    format!("({}, {}, {})", f2(p[0]), f2(p[1]), f2(p[2]))
+}
+
+/// What is inside a hull part, holes in it or not.
+static HULLS: MeshKept<Arc<Winding>> = MeshKept::new(256);
+
+/// A room trimmed to the hull whose people aren't: only its surfaces were trimmed once.
+fn trim_short(w: &Work, r: &RoomRecord) -> Result<Option<Problem>, SohError> {
+    let mine: Vec<&Arc<Part>> = r.parts.iter().filter(|p| p.job == OwnedJob::Walked && !p.users).filter_map(|p| w.design().parts.held(p.part?)).collect();
+    if at_hull(r) != RoomHull::Trim || mine.is_empty() || hull_round(w, r)?.is_none() {
+        return Ok(None);
+    }
+    let Some(round) = joined(mine.iter().filter_map(|p| part_bounds(p))) else { return Ok(None) };
+    let mut hulls = vec![];
+    for m in w.design().parts.iter().filter(|p| p.ty == HULL && part_bounds(p).is_some_and(|b| meets(&b, &round))).flat_map(|p| p.meshes()) {
+        hulls.push(HULLS.get_or(m, 0, || Ok(Arc::new(Winding::new(mesh_tris(m).collect()))))?);
+    }
+    let mut out: Vec<Vec3> = vec![];
+    for m in mine.iter().flat_map(|p| p.meshes()) {
+        let Some(b) = box_of(m.shape.pos.view().iter()) else { continue };
+        let middle = mid(&b.min, &b.max);
+        for p in m.shape.pos.view().iter() {
+            // A hair in, as one on the hull itself is inside it.
+            let q = add_scaled(p, &unit_recip_or_zero(&sub(&middle, p)), 0.05);
+            if !out.iter().any(|o| same_point(o, p)) && !hulls.iter().any(|h| h.at(&q).abs() > 0.5) {
+                out.push(*p);
+            }
+        }
+    }
+    let Some(first) = out.first() else { return Ok(None) };
+    Ok(Some(interior_problem(
+        "trim-short",
+        format!("The walkable space of {} goes on outside the hull.", r.name),
+        format!("The room is trimmed to the hull, but its walkable space isn't: people walk on through the hull, as far as {} ft.", spot(first)),
+        "Have the walkable space fitted to the room again. It is then trimmed too.",
+        mine.iter().map(|p| p.id).collect(),
+        out.into_iter().take(MOST_POINTS).collect(),
+    )))
+}
+
+/// A room from a hull part that is gone or can't be filled any more, so that it has the space it had (keeps_to_part.rs).
+fn filled_kept(w: &Work, r: &RoomRecord) -> Option<Problem> {
+    let Some(Space::Filled { of, .. }) = walked_space(r) else { return None };
+    let part = of.iter().find_map(|id| w.design().parts.held(*id));
+    let (why, fix) = match part {
+        None => ("The hull part it was made from is gone".to_owned(), "Make the room from another hull part, or draw it."),
+        Some(p) => {
+            let why = match filled(w, r) {
+                Ok(Ok(_)) => return None,
+                Ok(Err(why)) => refusal(&why, &describe_part(p)),
+                Err(e) => e.message.trim_end_matches(" Nothing was changed.").trim_end_matches('.').to_owned(),
+            };
+            (why, "Mend the hull part, and the room is fitted to it again. Or draw the room.")
+        }
+    };
+    Some(interior_problem(
+        "filled-kept",
+        format!("{} no longer follows its hull part.", r.name),
+        format!("{why}. The room keeps the space it had, so people may stop short of the hull or walk through it."),
+        fix,
+        r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| p.part).chain(part.map(|p| p.id)).collect(),
+        vec![apply_point(&r.frame, &[0.0; 3])],
+    ))
+}
+
 /// The parts and surfaces changed by hand whose place in the room is another now than when Drydock last wrote them.
 fn outgrown(d: &Arc<Design>, c: &Arc<Companion>, key: &str, r: &Arc<RoomRecord>) -> Result<Vec<(String, PartId, Vec3)>, SohError> {
     let edited: Vec<_> = owned_states(d, c, key)?.into_iter().filter(|s| s.state == OwnedState::Edited).collect();
@@ -142,7 +320,7 @@ fn outgrown(d: &Arc<Design>, c: &Arc<Companion>, key: &str, r: &Arc<RoomRecord>)
     };
     // Cut to the hull, a surface is smaller than the room draws it.
     let w = Work::begin(&State::new(d.clone(), c.clone()))?;
-    let cut = super::room_hull::at_hull(r) == super::room_hull::RoomHull::Trim && hull_round(&w, r)?.is_some();
+    let cut = at_hull(r) == RoomHull::Trim && hull_round(&w, r)?.is_some();
     let differs = |a: &Bounds, b: &Bounds, top: bool| {
         (0..3).any(|k| if cut { a.min[k] < b.min[k] - 0.02 || a.max[k] > b.max[k] + 0.02 } else { (a.min[k] - b.min[k]).abs() > 0.02 || ((k < 2 || top) && (a.max[k] - b.max[k]).abs() > 0.02) })
     };

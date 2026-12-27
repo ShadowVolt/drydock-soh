@@ -31,6 +31,8 @@ const LEAST_SIDE: f64 = 0.05;
 /// How many heights a direction is tried at, and how many of the cuts that look best are made to see.
 const HEIGHTS: usize = 32;
 const MADE: usize = 6;
+/// How many first cuts are followed to the end where the best looking one leaves more than one piece over the fewest there could be.
+const FOLLOWED: usize = 3;
 /// Cuts one after another.
 const DEEPEST: usize = 7;
 
@@ -75,8 +77,20 @@ fn pieces_of(m: &Arc<Mesh>, most: usize, up: &Vec3) -> Result<Vec<Arc<Mesh>>, So
             ways.push(n);
         }
     }
+    let fewest = whole.faces.len().div_ceil(most) + 1;
+    let all = Part { solid: whole, cuts: vec![] };
     let mut parts = vec![];
-    cut_up(Part { solid: whole, cuts: vec![] }, most, &ways, &mut parts);
+    for first in 0..FOLLOWED {
+        let mut l = vec![];
+        cut_up(all.clone(), most, &ways, first, &mut l);
+        let wide = |l: &[Part]| l.iter().filter(|p| p.solid.faces.len() > most).count();
+        if parts.is_empty() || (wide(&l), l.len()) < (wide(&parts), parts.len()) {
+            parts = l;
+        }
+        if parts.len() <= fewest {
+            break;
+        }
+    }
     let mut steps: Vec<usize> = vec![];
     for (i, p) in parts.iter().enumerate() {
         let taken: HashSet<usize> = (0..i).filter(|j| beside(p, &parts[*j], up)).map(|j| steps[j]).collect();
@@ -94,31 +108,32 @@ fn beside(a: &Part, b: &Part, up: &Vec3) -> bool {
     upright && (0..3).all(|k| p.min[k] <= q.max[k] && q.min[k] <= p.max[k])
 }
 
-/// Cuts a piece until each has `most` faces, or no cut helps.
-fn cut_up(p: Part, most: usize, ways: &[Vec3], out: &mut Vec<Part>) {
+/// Cuts a piece until each has `most` faces, or no cut helps. `first`: which of the cuts to begin with, the best being 0; the best ones follow it.
+fn cut_up(p: Part, most: usize, ways: &[Vec3], first: usize, out: &mut Vec<Part>) {
     let now = p.solid.faces.len();
     if now <= most || p.cuts.len() >= DEEPEST {
         out.push(p);
         return;
     }
-    let mut best: Option<(f64, Solid, Solid, Vec3, f64)> = None;
+    let mut made: Vec<(f64, Solid, Solid, Vec3, f64)> = vec![];
     for (n, d) in cuts_for(&p.solid, ways).into_iter().take(MADE) {
         // One that can't be made is left out: there are others.
         let half = |n: &Vec3, d: f64| p.solid.clip(n, d + PATCH_OVERLAP_FT / 2.0).and_then(|s| one_again(&s)).ok().filter(|s| s.volume() > CRUMB);
         let (Some(a), Some(b)) = (half(&n, d), half(&scale(&n, -1.0), -d)) else { continue };
         let (x, y) = (a.faces.len(), b.faces.len());
-        let cost = cost_of(x, y);
-        if x.max(y) < now && best.as_ref().is_none_or(|b| cost < b.0) {
-            best = Some((cost, a, b, n, d));
+        if x.max(y) < now {
+            made.push((cost_of(x, y), a, b, n, d));
         }
     }
-    let Some((_, a, b, n, d)) = best else {
+    made.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if made.is_empty() {
         out.push(p);
         return;
-    };
+    }
+    let (_, a, b, n, d) = made.swap_remove(first.min(made.len() - 1));
     for (solid, side) in [(a, false), (b, true)] {
         let cuts = p.cuts.iter().copied().chain([(n, d, side)]).collect();
-        cut_up(Part { solid, cuts }, most, ways, out);
+        cut_up(Part { solid, cuts }, most, ways, 0, out);
     }
 }
 

@@ -21,6 +21,15 @@ export interface RoomsDeps {
   host(): DocumentHost;
 }
 
+/** Whether where people can be in a room is all of a hull part's inside, worked out from the part (From Model). */
+export function isFilled(walked: api.RoomRecord['walked']): walked is api.Space & { readonly kind: 'filled' } {
+  return typeof walked === 'object' && walked?.kind === 'filled';
+}
+/** Nearer to the hull than this people can get out through some walls: the game stops a step by a coarse picture of the hull (auscsilhouette.cpp:114-148). The core's own distance is the same (interior/costs.rs HULL_INSET_FT). */
+export const NEAR_HULL_FT = 1.5;
+/** Whether a room is where its hull part is, and can't be moved, turned or sized by itself: the hull is its walls, or with Inner Walls its space goes by the hull. */
+export const staysWithHull = ({ seen, walked }: Pick<api.RoomRecord, 'seen' | 'walked'>): boolean => seen.kind === 'hull' || isFilled(walked);
+
 /** Why this ship's rooms can't be changed: its record is kept as it was read, as this Drydock can't use it. Null when they can. */
 export function roomsLocked(c: api.Companion): string | null {
   const v = c.unused?.roomsValue;

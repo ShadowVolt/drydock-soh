@@ -17,7 +17,7 @@ export type Held =
   | 'post'
   /** A side of an opening's rim. */
   | 'rim'
-  /** The foot of an opening whose far room's floor is more than 3 ft lower. */
+  /** The foot of an opening whose room's floor is more than 3 ft lower, or where people float. */
   | 'sill'
   /** The middle of a hallway's leg. */
   | 'middle'
@@ -53,7 +53,7 @@ export interface Grab {
   readonly held: Held;
   /** The room's key, or for one that Drydock doesn't keep yet the lowest id of its parts. */
   readonly room: RoomRef;
-  /** What of it: 'p1.2' a wall, 'p1.floor', 'p1.2/floor' an edge, 'l3' a leg, 'start' or 'end', 'link-4.top', 'a7' an area of a body. */
+  /** What of it: 'p1.2' a wall, 'p1.floor', 'p1.2/floor' an edge, 'l3' a leg, 'start' or 'end', 'link-4.top', 'a7' an area of a body, 'hull' a wall of a model, by its place alone. */
   readonly of: string;
   readonly at: Vec3;
   /** Out of the room, and the up there. */
