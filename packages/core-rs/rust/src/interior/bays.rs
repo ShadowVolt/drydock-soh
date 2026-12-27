@@ -5,7 +5,8 @@
 //!
 //! **Where it is tried.** With nothing said, on the floor's middle behind the door. Where that doesn't do, and always where the way in goes up through the
 //! floor or down through the ceiling, places all over the floor are tried, the nearest to the opening first and those beside it before those over it, with the way from the
-//! opening to each: through its middle, over the barrier at its rim (rim.rs) where there is one, aside, and down.
+//! opening to each: through it where the craft has room, over the barrier at its rim (rim.rs) where there is one, aside, and down. That is its middle, but an L's
+//! middle is a corner of it: then the place where the craft is furthest from the opening's edge comes first, and others after it where that one is blocked.
 //!
 //! Prior art: engines' sweep tests cast a whole shape along a line. Pitfall: testing the two ends alone misses the wing that crosses
 //! the door's frame between them.
@@ -34,6 +35,7 @@ use crate::geometry::silhouette::silhouette_path_blocked;
 use crate::geometry::state::{door_state_in, flight_state, gear_state_in, DOOR_OPEN};
 use crate::geometry::voids::{is_inside_void, void_containing, VoidKind};
 use crate::geometry::walls::{point_tri_distance, segment_tri_hit, SegmentTriRule};
+use crate::js::jsnum::js_min;
 use crate::model::bodies::{door_stop_name, is_decor_door};
 use crate::model::index::{Box3, BoxTree};
 use crate::model::mat4::{apply_point, apply_vector, invert_affine, multiply, Mat4};
@@ -138,11 +140,14 @@ const PLACES_ALONG: usize = 7;
 const MOST_FOLLOWED: usize = 40;
 /// How far over a rim's barrier a pivot goes.
 const OVER_RIM_FT: f64 = 0.5;
+/// How many places are looked at along each side of the box round an opening in a floor or a ceiling, and the most a way in is tried through.
+const LOOKED_AT_ALONG: usize = 13;
+const MOST_THROUGH: usize = 6;
 
 /// The way into a bay.
 struct WayIn {
     part: Option<PartId>,
-    /// In the ship, its axis through its middle: a point on it, and the way out of the room.
+    /// In the ship: a point on it, in a floor or a ceiling well inside its outline, and the way out of the room.
     at: Vec3,
     out: Vec3,
     /// Its own frame and outline.
@@ -230,7 +235,7 @@ pub fn bay_fit(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, craft: &Craft, o
             Some(w) => Some(w.clone()),
             None if vehicle => None,
             None => match (round, &door) {
-                (Some(w), _) => Some(bay.route(w, &pivot)),
+                (Some(w), _) => Some(bay.route(w, &bay.through(w, &rest)?.0[0], &pivot)),
                 // Straight in along the door's axis, from a length outside it, at the height it rests at.
                 (None, Some(w)) => Some(vec![add_scaled(&pivot, &w.out, dot(&sub(&w.at, &pivot), &w.out) + long), pivot]),
                 (None, None) => None,
@@ -285,9 +290,65 @@ fn way_in(d: &Arc<Design>, c: &Companion, key: &Text, frame: &Mat4, up: &Vec3, m
     let reach = |p: &Arc<Part>, way: &Vec3| p.meshes().flat_map(|m| m.shape.pos.view().iter().map(|q| dot(q, way)).collect::<Vec<_>>()).fold(f64::NEG_INFINITY, f64::max);
     let deep = part(OwnedJob::Doorway, "outside").map_or(0.0, |p| (reach(p, &out) - dot(&place, &out)).max(0.0));
     let over = part(OwnedJob::Edge, RIM).map(|p| reach(p, up) + OVER_RIM_FT);
-    // Up through a floor it comes by the opening's middle; through a wall at the height it rests at, whatever the door's.
-    let at_mid = if level { let m = middle2(&line); apply_point(&at, &[m[0], m[1], 0.0]) } else { place };
-    Ok(Some(WayIn { part: l.part, at: at_mid, out, frame: at, line, level, deep, over }))
+    // Through a wall it comes at the height it rests at, whatever the door's.
+    let within = if level { places_in(&line, &[[0.0; 2]]).first().map_or(place, |q| on_plane(&at, q)) } else { place };
+    Ok(Some(WayIn { part: l.part, at: within, out, frame: at, line, level, deep, over }))
+}
+
+fn on_plane(frame: &Mat4, q: &Vec2) -> Vec3 {
+    apply_point(frame, &[q[0], q[1], 0.0])
+}
+
+/// How far a flat shape, moved by `by`, stays inside an outline: its point nearest to the edge or furthest out, with how far in that one is. Under 0 it is out.
+fn room_in(line: &[Vec2], shape: &[Vec2], by: &Vec2) -> (usize, f64) {
+    let n = line.len();
+    let mut least = (0, f64::INFINITY);
+    for (i, s) in shape.iter().enumerate() {
+        let q = [s[0] + by[0], s[1] + by[1]];
+        let off = (0..n).fold(f64::INFINITY, |m, k| js_min(m, to_segment(&q, &line[k], &line[(k + 1) % n]).0));
+        let far = if inside2(&q, line) { off } else { -off };
+        if far < least.1 {
+            least = (i, far);
+        }
+    }
+    least
+}
+
+/// Where a flat shape goes through an outline, the best first and not two close together: the middle of the box round it where there is room for it, then where it has
+/// the most, and others with room. The place with the most alone when there is room nowhere.
+fn places_in(line: &[Vec2], shape: &[Vec2]) -> Vec<Vec2> {
+    let has = |q: &Vec2| room_in(line, shape, q).1;
+    let ([lo, hi], middle) = (box2(line), middle2(line));
+    let step = [0, 1].map(|k| (hi[k] - lo[k]) / (LOOKED_AT_ALONG - 1) as f64);
+    let mut all: Vec<(f64, Vec2)> = (0..LOOKED_AT_ALONG * LOOKED_AT_ALONG)
+        .map(|i| [lo[0] + step[0] * (i % LOOKED_AT_ALONG) as f64, lo[1] + step[1] * (i / LOOKED_AT_ALONG) as f64])
+        .map(|q| (has(&q), q))
+        .collect();
+    all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // From the best of them on to the place itself, by smaller and smaller steps.
+    let mut best = (has(&middle), middle);
+    if let Some(first) = all.first().filter(|f| f.0 > best.0 + 1e-6) {
+        best = *first;
+    }
+    let mut part = 0.5;
+    for _ in 0..100 {
+        let round = (0..9).map(|i| [best.1[0] + step[0] * part * (f64::from(i % 3) - 1.0), best.1[1] + step[1] * part * (f64::from(i / 3) - 1.0)]).map(|q| (has(&q), q));
+        match round.max_by(|a, b| a.0.total_cmp(&b.0)).filter(|q| q.0 > best.0 + 1e-6) {
+            Some(q) => best = q,
+            None => part /= 2.0,
+        }
+    }
+    let mut out: Vec<Vec2> = vec![];
+    for (_, q) in std::iter::once((has(&middle), middle)).chain([best]).chain(all).filter(|x| x.0 >= CLEARANCE_FT) {
+        let apart = |p: &Vec2| (0..2).any(|k| (p[k] - q[k]).abs() >= 2.0 * step[k]);
+        if out.len() < MOST_THROUGH && out.iter().all(apart) {
+            out.push(q);
+        }
+    }
+    if out.is_empty() {
+        out.push(best.1);
+    }
+    out
 }
 
 /// The corners of a craft that reach furthest, each of 26 ways.
@@ -316,17 +377,17 @@ impl Bay<'_> {
         add_scaled(p, &self.up, high - self.high(p))
     }
 
-    /// From outside the hull through the opening, over its rim, aside and down to where the pivot rests.
-    fn route(&self, w: &WayIn, pivot: &Vec3) -> Vec<Vec3> {
+    /// From outside the hull through the opening at `by`, over its rim, aside and down to where the pivot rests.
+    fn route(&self, w: &WayIn, by: &Vec3, pivot: &Vec3) -> Vec<Vec3> {
         const SPARE_FT: f64 = 2.0;
         let high = w.over.unwrap_or(f64::NEG_INFINITY).max(self.high(pivot));
         let over = self.at_height(pivot, high);
         let k = if w.level { 2 } else { 1 };
         let start = w.deep + self.own.max[k] - self.own.min[k] + SPARE_FT;
         let (from, inside) = if w.level {
-            (w.at, add_scaled(&w.at, &w.out, (high - self.high(&w.at)) / dot(&w.out, &self.up)))
+            (*by, add_scaled(by, &w.out, (high - self.high(by)) / dot(&w.out, &self.up)))
         } else {
-            let door = self.at_height(&w.at, high);
+            let door = self.at_height(by, high);
             (door, add_scaled(&door, &w.out, dot(&sub(&over, &door), &w.out)))
         };
         let mut out = vec![add_scaled(&from, &w.out, start)];
@@ -479,19 +540,20 @@ impl Bay<'_> {
         Ok(None)
     }
 
-    /// The first corner of the craft that meets the edge of an opening in a floor or a ceiling, going through its middle.
-    fn too_wide(&self, w: &WayIn, rest: &Mat4) -> Result<Option<Vec3>, SohError> {
-        let to = invert_affine(&w.frame)?;
-        let n = w.line.len();
-        for e in &self.ends {
-            let p = add(&turned(rest, e), &w.at);
-            let q = apply_point(&to, &p);
-            let q = [q[0], q[1]];
-            if !inside2(&q, &w.line) || (0..n).any(|i| to_segment(&q, &w.line[i], &w.line[(i + 1) % n]).0 < CLEARANCE_FT) {
-                return Ok(Some(p));
-            }
+    /// Where the craft, facing as `rest` has it, comes through the opening, the best place first and never none; and where it has room for it nowhere, its corner that is
+    /// furthest over the edge at the best one. Of a vehicle too little is known, and through a wall it comes by the opening's own middle.
+    fn through(&self, w: &WayIn, rest: &Mat4) -> Result<(Vec<Vec3>, Option<Vec3>), SohError> {
+        if !w.level || self.vehicle {
+            return Ok((vec![w.at], None));
         }
-        Ok(None)
+        let to = invert_affine(&w.frame)?;
+        let ends: Vec<Vec3> = self.ends.iter().map(|e| turned(rest, e)).collect();
+        let shape: Vec<Vec2> = ends.iter().map(|e| turned(&to, e)).map(|q| [q[0], q[1]]).collect();
+        let places = places_in(&w.line, &shape);
+        let (i, far) = room_in(&w.line, &shape, &places[0]);
+        let by: Vec<Vec3> = places.iter().map(|q| on_plane(&w.frame, q)).collect();
+        let tight = (far < CLEARANCE_FT).then(|| add(&ends[i], &by[0]));
+        Ok((by, tight))
     }
 
     /// The pivot at rest over a place in plan, on the floor of the walked space that the way in comes to first. None where nobody walks.
@@ -527,8 +589,8 @@ impl Bay<'_> {
             vec![unit_div_or_x(&flat(&w.out))]
         };
         let mut tried = 0;
-        // How far the best of them came, and where the craft was out of the room or against the opening's edge.
-        let mut best: Option<(u8, Mat4, Option<Vec3>)> = None;
+        // How far the best of them came, its way in, and where the craft was out of the room or against the opening's edge.
+        let mut best: Option<(u8, Vec<Vec3>, Mat4, Option<Vec3>)> = None;
         let corners: Vec<Vec3> = self.walked.iter().flat_map(|p| p.meshes()).flat_map(|m| m.shape.pos.view().iter().copied().collect::<Vec<_>>()).collect();
         for y in facing {
             let axes = [cross(&y, &self.up), y];
@@ -567,18 +629,19 @@ impl Bay<'_> {
                 rests.extend(self.rests_over(w, &plan, middle)?);
             }
             // All of it that any of these ways can come by.
-            let ways: Vec<Vec3> = rests.iter().flat_map(|p| self.route(w, p)).collect();
+            let (by, tight) = self.through(w, &turn)?;
+            let ways: Vec<Vec3> = rests.iter().flat_map(|p| by.iter().flat_map(|b| self.route(w, b, p))).collect();
             let Some(all) = box_of(&ways) else { continue };
             self.look_round(&all)?;
-            let tight = if w.level && !self.vehicle { self.too_wide(w, &turn)? } else { None };
-            let mut seen = |far: u8, rest: Mat4, at: Option<Vec3>| if best.as_ref().is_none_or(|b| far > b.0) { best = Some((far, rest, at)) };
-            // How high the pivot went, and whether the way up to there is free.
-            let mut through: Option<(f64, bool)> = None;
+            let mut seen = |far: u8, way: Vec<Vec3>, rest: Mat4, at: Option<Vec3>| if best.as_ref().is_none_or(|b| far > b.0) { best = Some((far, way, rest, at)) };
+            // How high the pivot went, and the place where the way up to there is free.
+            let mut through: Option<(f64, Option<Vec3>)> = None;
             let mut followed = 0;
             for p in &rests {
                 let rest = self.standing(&y, p);
+                let mut way = self.route(w, &by[0], p);
                 if let Some(at) = self.sticks_out(&turn, p)? {
-                    seen(0, rest, Some(at));
+                    seen(0, way, rest, Some(at));
                     continue;
                 }
                 if followed >= MOST_FOLLOWED {
@@ -586,47 +649,56 @@ impl Bay<'_> {
                 }
                 followed += 1;
                 if !self.swept(&turn, &[*p], true).clear {
-                    seen(1, rest, None);
+                    seen(1, way, rest, None);
                     continue;
                 }
                 if self.vehicle {
                     return Ok((true, BayFit { tried, ..self.judged(&rest, None)? }));
                 }
-                let way = self.route(w, p);
                 // Through the opening it is the same for all of them that lie as high.
                 if w.level {
                     let high = self.high(&way[1]);
                     let free = match through.filter(|t| (t.0 - high).abs() < 0.01) {
                         Some(t) => t.1,
-                        None => tight.is_none() && self.swept(&turn, &way[..2], true).clear,
+                        None => {
+                            let mut free = None;
+                            for b in by.iter().filter(|_| tight.is_none()) {
+                                let up = self.route(w, b, p);
+                                if self.swept(&turn, &up[..2], true).clear && !path_blocked(self.d, &up[0], &up[1], flight_state())? {
+                                    free = Some(*b);
+                                    break;
+                                }
+                            }
+                            free
+                        }
                     };
                     through = Some((high, free));
-                    if !free {
-                        seen(2, rest, tight);
+                    let Some(b) = free else {
+                        seen(2, way, rest, tight);
                         continue;
-                    }
+                    };
+                    way = self.route(w, &b, p);
                 }
                 let mut out = None;
                 for q in &way[1..way.len() - 1] {
                     out = match out { None => self.sticks_out(&turn, q)?, x => x };
                 }
                 if out.is_some() {
-                    seen(3, rest, out);
+                    seen(3, way, rest, out);
                     continue;
                 }
                 if self.swept(&turn, if w.level { &way[1..] } else { &way }, true).clear {
-                    let fit = BayFit { tried, ..self.judged(&rest, Some(way))? };
+                    let fit = BayFit { tried, ..self.judged(&rest, Some(way.clone()))? };
                     if works(&fit) {
                         return Ok((true, fit));
                     }
                     self.look_round(&all)?;
                 }
-                seen(4, rest, None);
+                seen(4, way, rest, None);
             }
         }
-        let Some((_, rest, at)) = best else { return Ok((false, BayFit { size: sub(&self.own.max, &self.own.min), tried, game: GameRule { why: vec![GameWhy::NoFloor], ..GameRule::default() }, ..BayFit::default() })) };
-        let way = if self.vehicle { None } else { Some(self.route(w, &col(&rest, 3))) };
-        let mut fit = BayFit { tried, ..self.judged(&rest, way)? };
+        let Some((_, way, rest, at)) = best else { return Ok((false, BayFit { size: sub(&self.own.max, &self.own.min), tried, game: GameRule { why: vec![GameWhy::NoFloor], ..GameRule::default() }, ..BayFit::default() })) };
+        let mut fit = BayFit { tried, ..self.judged(&rest, Some(way).filter(|_| !self.vehicle))? };
         if fit.hull.clear && at.is_some() {
             // Nothing solid is there: it goes through the room's own wall, floor or ceiling.
             (fit.hull.clear, fit.hull.tightest_ft, fit.hull.at) = (false, 0.0, at);

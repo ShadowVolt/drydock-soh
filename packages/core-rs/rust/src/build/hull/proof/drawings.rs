@@ -112,7 +112,7 @@ fn a_part_taken_off_has_none_and_a_joined_one_counts_as_shaped_by_hand() {
 fn it_is_written_as_it_was_read_and_an_older_drydock_keeps_it() {
     let mut f = body();
     f.steps = vec![FormStep { op: "slicePart".to_owned(), args: vec![Value::Null, object([("offset", n(3.0))])], extra: None }];
-    f.print = FormPrint::Of { surface: std::array::from_fn(|k| k as f64 / 3.0), triangles: 40, edges: 812.25 };
+    f.print = FormPrint::Of { surface: std::array::from_fn(|k| k as f64 / 3.0), triangles: 40, joined: 18, edges: 812.25 };
     let x = Drawing::Form(f.clone());
     assert_eq!(read_drawing(&write_drawing(&x)), Ok(x));
     let c = with_drawing(&Arc::default(), PartId(3), Some(Drawing::Form(f))).unwrap();
@@ -139,7 +139,7 @@ fn it_is_written_as_it_was_read_and_an_older_drydock_keeps_it() {
 fn a_form_without_a_print_has_no_key_for_it_and_a_caller_cant_give_one() {
     let bare = write_drawing(&Drawing::Form(body()));
     assert!(matches!(&bare, Value::Obj(m) if m.get("print").is_none()));
-    let printed = FormDrawing { print: FormPrint::Of { surface: [0.5; 11], triangles: 12, edges: 90.0 }, ..body() };
+    let printed = FormDrawing { print: FormPrint::Of { surface: [0.5; 11], triangles: 12, joined: 6, edges: 90.0 }, ..body() };
     let given = write_drawing(&Drawing::Form(printed));
     assert!(matches!(&given, Value::Obj(m) if m.get("print").is_some()));
     assert_eq!(FormDrawing::from_value(&given, "shape").unwrap(), body());

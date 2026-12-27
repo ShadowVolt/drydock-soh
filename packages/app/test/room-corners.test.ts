@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type * as api from '@drydock-soh/core/api';
 import * as core from '@drydock-soh/core/api';
-import { cornerGoes, cornersOf, holdsTogether, topsOf, withCornerAt, withCornerIn, withoutCorner } from '../src/renderer/interior/hands/room-corners';
+import { cornerGoes, cornersOf, holdsTogether, topsOf, turnAt, withCornerAt, withCornerIn, withoutCorner } from '../src/renderer/interior/hands/room-corners';
 
 const HERE: api.Mat4 = [1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 2, 0, 0, 0, 1];
 const flat = (z: number): api.Piece['floor'] => ({ z, x: 0, y: 0 });
@@ -82,5 +82,16 @@ describe("a placed room's corners", () => {
     doc.apply(core.commandOf(core.reshapeRoom(key, { seen: { kind: 'pieces', pieces: withCornerIn(r.seen.pieces, { piece: 0, side: 0, t: 0.5 }) } })));
     const { seen } = doc.companion.rooms!.rooms[key]!;
     expect(seen.kind === 'pieces' && seen.pieces[0]!.outline.length).toBe(5);
+  });
+});
+
+describe('how sharp a corner is', () => {
+  it('a square turns by 90 degrees, a round of 24 sides by 15, and a corner of two pieces by the sharper', () => {
+    const square = [box('p1', 0, 10, 0)];
+    expect(cornersOf(HERE, square).map((c) => Math.round(turnAt(square, c)))).toEqual([90, 90, 90, 90]);
+    const round = [{ ...square[0]!, outline: Array.from({ length: 24 }, (_, i) => ({ at: [Math.cos((i * Math.PI) / 12), Math.sin((i * Math.PI) / 12)] as const })) }];
+    expect(cornersOf(HERE, round).map((c) => Math.round(turnAt(round, c)))).toEqual(Array(24).fill(15));
+    const two = [square[0]!, round[0]!];
+    expect(turnAt(two, { of: [{ piece: 0, i: 0 }, { piece: 1, i: 0 }] })).toBeCloseTo(90, 6);
   });
 });

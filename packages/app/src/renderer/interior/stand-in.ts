@@ -9,7 +9,7 @@ import { TEXT } from '../../shared/text';
 import { takeKeys } from '../frame/page-parts';
 import { el, setText } from '../systems/dom';
 import { inField } from '../typing';
-import { downOf, floorOf, middleOfFloor, upIn, walkedAt, walkedBounds } from '../view/room-down';
+import { downOf, floorOf, middleOfFloor, placeOverFeet, upIn, walkedAt, walkedBounds } from '../view/room-down';
 import type { WalkBounds } from '../view/walk';
 import type { InteriorDeps, InteriorDrawing } from './deps';
 import { Joints } from './joint-record';
@@ -112,13 +112,20 @@ export class StandIn implements InteriorDrawing {
   }
   /** The room round an eye, or within a step of it, as in the thickness of a wall one walks through. */
   private roomRound(eye: api.Vec3): { readonly name: string } | null {
+    const inPart = (p: api.Vec3): { readonly name: string } | null => {
+      const id = walkedAt(this.d.host().design, p);
+      return id === null ? null : (this.d.state.view?.rooms.find((r) => r.parts.includes(id)) ?? null);
+    };
+    // On a platform that is lower than a person it is the feet that say it.
+    const low = placeOverFeet(this.d.host().design, this.d.ctx.moves.standingFeet, eye);
+    const on = low && inPart(low);
+    if (on) return on;
     const near = planRooms(this.d.state.view).filter((r) => eye[2] > r.floorZ && eye[2] < r.floorZ + Math.max(r.heightFt, UPRIGHT_FT));
     for (const [x, y] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const r = near.find((o) => roomUnder([o], [eye[0] + x, eye[1] + y], o.floorZ));
       if (r) return r;
     }
     // A room that leans or turns is told by the walked part one's head is in.
-    const id = walkedAt(this.d.host().design, eye);
-    return id === null ? null : (this.d.state.view?.rooms.find((r) => r.parts.includes(id)) ?? null);
+    return inPart(eye);
   }
 }

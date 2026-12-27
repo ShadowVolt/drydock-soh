@@ -27,13 +27,13 @@
 //! its sections, and where the strip starts or stops narrowing: between two of them the strip runs straight, however far. So a
 //! corner is turned with one section and needs no fan, and a straight stretch costs nothing.
 
-use super::{Ended, Fan, Joined, Placed, Placement, Run, SHUT_DEG, FLAT_DEG, SIDES, Seam, SeamCorner, SeamEdge, Side, SquaredCorners, Trim, Trimmed, Walked, angle_of, deg, facing};
+use super::{Ended, Fan, Joined, LoopPoint, Placed, Placement, Run, SHUT_DEG, FLAT_DEG, SIDES, Seam, SeamCorner, SeamEdge, Side, SquaredCorners, Trim, Trimmed, Walked, angle_of, deg, facing};
 use crate::build::hull::fillet::steps_of;
 use crate::build::hull::kernel::SNAP_FT;
 use crate::build::hull::refusal::Stop;
 use crate::build::hull::slice::SurfacePoint;
 use crate::build::hull::thin::is_thin;
-use crate::build::hull::surface_walk::{ROUTE_FT, WalkResult, WalkResultStopped, key_of, walk_on};
+use crate::build::hull::surface_walk::{ROUTE_FT, WalkResult, WalkResultStopped, key_of, on_segment, walk_on};
 use crate::build::hull::thin::ThinWays;
 use crate::geometry::normals::SMOOTH_CREASE_DEG;
 use crate::js::jsmath::{cos, tan};
@@ -44,6 +44,15 @@ use std::f64::consts::PI;
 
 /// How much wider a strip gets in each foot along the seam.
 const SLOPE: f64 = 0.5;
+/// The same for a rim given by width, but where it comes to nothing; and over how many widths at least it narrows to such a
+/// place, so that a little less room doesn't show as a notch.
+const RIM_SLOPE: f64 = 0.25;
+const RIM_OVER: f64 = 1.5;
+/// What such a strip is narrowed to in turn where it was refused, as shares of the width: as a rule a line that runs a hair
+/// beside a corner stops it, and one a little nearer the rim doesn't.
+const RIM_SHARES: [f64; 6] = [0.93, 0.85, 0.7, 0.55, 0.4, 0.25];
+/// How near each other, in widths, two such places are one.
+const RIM_NEAR: f64 = 0.3;
 /// The least setback of a station: the imprint takes a line through any corner within ROUTE_FT of it, and the seam's own
 /// corners are that near one set back less.
 const LEAST_SETBACK_FT: f64 = 2.0 * ROUTE_FT;
@@ -70,6 +79,10 @@ const SHARPEST_DEG: f64 = 65.0;
 /// A hard edge this near the way back from a corner, in degrees, is the way back: the trim line on either side of it then stays
 /// on its own face. Ending beside such an edge, it would cross it and run too far out on the face beyond.
 const EDGE_NEAR_DEG: f64 = 60.0;
+/// How far a trim point of a rim given by width goes at most to a corner of the surface next to it, as a share of the width.
+const ONTO_SHARE: f64 = 0.15;
+/// How far along a rim a hard edge across the way back is looked for, in widths.
+const MOST_SHADE: f64 = 6.0;
 /// The least a trim line goes on between two stations, as a share of the width.
 const ON_SHARE: f64 = 0.06;
 /// How much of the way from one station to the next the turn of the seam between them may take off the trim line.
@@ -95,6 +108,20 @@ struct Room {
     q: f64,
     w: f64,
     why: Why,
+    /// How much wider the strip gets in each foot away from it.
+    slope: f64,
+}
+
+impl Room {
+    /// The width it leaves `far` from it along the seam.
+    fn at(&self, far: f64) -> f64 {
+        self.q + self.slope * js_max(0.0, far - self.w)
+    }
+}
+
+/// How much wider the strip of a rim `width` wide gets in each foot from a place with room for `q`.
+fn rim_slope(q: f64, width: f64) -> f64 {
+    if q > 0.0 && q < width { js_min(RIM_SLOPE, (width - q) / (RIM_OVER * width)) } else { SLOPE }
 }
 
 /// A stretch of a seam that stays as it is, from `lo` (0 up to the seam's length) to `hi`, which can pass the seam's first
@@ -195,13 +222,15 @@ pub(crate) struct Narrowing<'a> {
     /// The rooms refusals have made, by seam.
     spots: Vec<Vec<Room>>,
     stands: Vec<Stand>,
+    /// The room everywhere as the last trim had it, by seam.
+    rooms: Vec<Vec<Room>>,
     pub told: Told,
 }
 
 impl<'a> Narrowing<'a> {
     pub(crate) fn new(u: &'a Joined, radius: f64, segments: Option<f64>, what: &'a str) -> Self {
         let n = u.seams.len();
-        Narrowing { u, radius, segments, what, known: (0..n).map(|_| None).collect(), spots: vec![vec![]; n], stands: vec![], told: Told::default() }
+        Narrowing { u, radius, segments, what, known: (0..n).map(|_| None).collect(), spots: vec![vec![]; n], stands: vec![], rooms: vec![vec![]; n], told: Told::default() }
     }
 
     /// The trim with the room as it is known so far.
@@ -250,6 +279,7 @@ impl<'a> Narrowing<'a> {
                 out.push(placed);
             }
             lane.tell(&plan, &rounded, &mut self.told);
+            self.rooms[j] = plan.rooms;
         }
         Ok(out)
     }
@@ -265,6 +295,9 @@ impl<'a> Narrowing<'a> {
             }
         }
         let Some((_, x)) = near else { return false };
+        if self.u.by_width {
+            return self.narrow_rim_at(place, x.seam, x.least, x.total);
+        }
         let away = |r: &Room| js_max(0.0, ring_apart(r.s, x.s, x.total) - r.w);
         let spots = &mut self.spots[x.seam];
         let mut same: Option<usize> = None;
@@ -274,7 +307,7 @@ impl<'a> Narrowing<'a> {
             }
         }
         let Some(r) = same.and_then(|i| spots.get_mut(i)) else {
-            spots.push(Room { s: x.s, q: if x.q / 2.0 < x.least { 0.0 } else { x.q / 2.0 }, w: 0.0, why: Why::Joint });
+            spots.push(Room { s: x.s, q: if x.q / 2.0 < x.least { 0.0 } else { x.q / 2.0 }, w: 0.0, why: Why::Joint, slope: SLOPE });
             return true;
         };
         if r.q > 0.0 {
@@ -283,6 +316,37 @@ impl<'a> Narrowing<'a> {
             r.w = if r.w > 0.0 { 2.0 * r.w } else { x.full / 4.0 };
         }
         r.w <= x.total / 2.0
+    }
+
+    /// The same for a rim given by width: a little less room at the place on it next to `place`, less and less the more often
+    /// that is refused, and nothing only after the last of RIM_SHARES. `total` is how long the seam is, `least` the least width.
+    fn narrow_rim_at(&mut self, place: &Vec3, seam: usize, least: f64, total: f64) -> bool {
+        let line = &self.u.seams[seam].pos;
+        let (mut s, mut best, mut along) = (0.0, f64::INFINITY, 0.0);
+        for e in line.windows(2).map(|e| [e[0], e[1]]).chain((!self.u.open).then(|| [line[line.len() - 1], line[0]])) {
+            let on = on_segment(place, &e[0], &e[1]);
+            if distance(&on, place) < best {
+                (s, best) = (along + distance(&e[0], &on), distance(&on, place));
+            }
+            along += distance(&e[0], &e[1]);
+        }
+        let full = self.radius;
+        let here = self.rooms[seam].iter().fold(full, |q, r| js_min(q, r.at(ring_apart(r.s, s, total))));
+        let next = |q: f64| RIM_SHARES.iter().map(|x| x * full).find(|n| *n < 0.98 * q && *n >= least).unwrap_or(0.0);
+        let spots = &mut self.spots[seam];
+        let away = |r: &Room| js_max(0.0, ring_apart(r.s, s, total) - r.w);
+        let near = (0..spots.len()).filter(|i| away(&spots[*i]) <= RIM_NEAR * full).min_by(|a, b| away(&spots[*a]).total_cmp(&away(&spots[*b])));
+        let Some(r) = near.and_then(|i| spots.get_mut(i)) else {
+            spots.push(Room { s, q: next(here), w: 0.0, why: Why::Joint, slope: rim_slope(next(here), full) });
+            return true;
+        };
+        if r.q > 0.0 {
+            (r.w, r.q) = (js_max(r.w, ring_apart(r.s, s, total)), next(js_min(r.q, here)));
+            r.slope = rim_slope(r.q, full);
+        } else {
+            r.w = if r.w > 0.0 { 2.0 * r.w } else { full / 4.0 };
+        }
+        r.w <= total / 2.0
     }
 }
 
@@ -423,7 +487,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
 
     /// The width there is room for at a place.
     fn size(&self, rooms: &[Room], s: f64) -> f64 {
-        rooms.iter().fold(f64::INFINITY, |q, r| js_min(q, r.q + SLOPE * js_max(0.0, self.apart(s, r.s) - r.w)))
+        rooms.iter().fold(f64::INFINITY, |q, r| js_min(q, r.at(self.apart(s, r.s))))
     }
 
     fn radius_at(&self, rooms: &[Room], s: f64) -> f64 {
@@ -585,7 +649,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
             for x in SIDES {
                 let need = a.lost[x] + b.lost[x] + ON_SHARE;
                 if need * self.radius() > long {
-                    out.extend([a, b].map(|k| Room { s: k.s, q: long / need, w: 0.0, why: Why::Bend }));
+                    out.extend([a, b].map(|k| Room { s: k.s, q: long / need, w: 0.0, why: Why::Bend, slope: rim_slope(long / need, self.radius()) }));
                 }
             }
         }
@@ -601,11 +665,13 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         for k in knots {
             for x in SIDES {
                 if let Err(far) = self.back(k, x, w) {
-                    out.push(Room { s: k.s, q: js_max(0.0, far - CLEAR_FT) / k.far[x], w: 0.0, why: Why::Edge });
+                    let q = js_max(0.0, far - CLEAR_FT) / k.far[x];
+                    out.push(Room { s: k.s, q, w: 0.0, why: Why::Edge, slope: rim_slope(q, w) });
                 }
             }
         }
-        // How far from corner v along a seam edge that leaves it in direction u hard edges lie across the way back.
+        // How far from corner v along a seam edge that leaves it in direction u hard edges lie across the way back: as far over
+        // the edges after it, where the rim is cut into short ones.
         let shade = |v: usize, u: &Vec3, x: Side| -> f64 {
             let across = |c: Vec3| {
                 let (on, up) = (dot(&c, u), len(&cross(&c, u)));
@@ -614,11 +680,28 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
             let turn = knots.iter().find(|k| k.v == v).map_or(0.0, |k| js_max(0.0, k.lost[x]) * w);
             self.hard_edges(v, x).into_iter().map(across).fold(turn, js_max) * 1.1 + APART_FT
         };
+        let shaded = |k: usize, x: Side, back: bool| -> f64 {
+            let Ok(e) = seam.edge(k) else { return 0.0 };
+            let u = if back { scale(&e.t, -1.0) } else { e.t };
+            let (mut v, mut far, mut most) = (if back { (k + 1) % n } else { k }, 0.0, 0.0);
+            for _ in 0..n {
+                most = js_max(most, shade(v, &u, x) - far);
+                let next = if back { v } else { seam.before(v) };
+                // As far as the rim runs on the same way.
+                let same = !seam.beyond(next) && seam.edge(next).is_ok_and(|o| dot(&o.t, &e.t) > cos(2.0 * KNOT_DEG * PI / 180.0));
+                far += seam.lens[next];
+                if !same || far > MOST_SHADE * w {
+                    break;
+                }
+                v = if back { (v + 1) % n } else { next };
+            }
+            most
+        };
         for k in (0..n).filter(|k| self.rounds(*k) && seam.lens[*k] >= APART_FT) {
             let Ok(e) = seam.edge(k) else { continue };
             let long = seam.lens[k];
             for x in SIDES {
-                let (lo, hi) = (shade(k, &e.t, x), long - shade((k + 1) % n, &scale(&e.t, -1.0), x));
+                let (lo, hi) = (shaded(k, x, false), long - shaded(k, x, true));
                 if !(hi > lo) {
                     continue;
                 }
@@ -626,7 +709,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
                 for i in 0..m as usize {
                     let at = lo + (hi - lo) * (i as f64 + 0.5) / m;
                     if let Some(setback) = self.stopped(&e, at / long, x) {
-                        out.push(Room { s: seam.starts[k] + at, q: setback, w: (hi - lo) / m / 2.0, why: Why::Edge });
+                        out.push(Room { s: seam.starts[k] + at, q: setback, w: (hi - lo) / m / 2.0, why: Why::Edge, slope: rim_slope(setback, w) });
                     }
                 }
             }
@@ -640,6 +723,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         let (id, long) = (seam.ids[k.v], w * k.far[x]);
         if k.edge[x] {
             let (s, p) = seam.up_edge(x, id, &k.way[x], long).map_err(|_| 0.0)?;
+            let (s, p) = self.settled(x, s, p, w);
             return Ok(Ended { s, p, dir: unit(&sub(&p, t.pos(id))) });
         }
         let sh = &t.u.own[x];
@@ -648,12 +732,23 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         match walk_on(&sh.mesh, &sh.around, &from, &k.way[x], long) {
             Ok(WalkResult::WalkEnd { at, dir, .. }) => {
                 let s = SurfacePoint { tri: sh.index[at.tri as usize], w: at.w };
-                Ok(Ended { p: t.point_of(&s), s, dir })
+                let (s, p) = self.settled(x, s.clone(), t.point_of(&s), w);
+                Ok(Ended { s, p, dir })
             }
             Ok(WalkResult::WalkStop { stopped: WalkResultStopped::OpenEdge, where_ }) => Err(distance(t.pos(id), &where_) / 2.0),
             Ok(WalkResult::WalkStop { where_, .. }) => Err(distance(t.pos(id), &where_)),
             Err(_) => Err(0.0),
         }
+    }
+
+    /// A trim point on side x of a rim given by width, or the corner of the surface it is next to: the imprint takes the line
+    /// through a corner that near, and beside it a point of its own would leave a sliver.
+    fn settled(&self, x: Side, s: SurfacePoint, p: Vec3, width: f64) -> (SurfacePoint, Vec3) {
+        let t = self.seam.t;
+        let near = js_min(APART_FT, ONTO_SHARE * width);
+        let ids = t.m.tris[s.tri as usize].v;
+        let Some(v) = ids.into_iter().filter(|v| !t.u.seam_ids.contains(v)).min_by(|a, b| distance(t.pos(*a), &p).total_cmp(&distance(t.pos(*b), &p))) else { return (s, p) };
+        if t.u.side_of[s.tri as usize] == x && distance(t.pos(v), &p) < near { (t.u.at_corner(s.tri, v), *t.pos(v)) } else { (s, p) }
     }
 
     /// The station at a corner of a rim given by width.
@@ -696,9 +791,9 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         }
         let mut plain: Vec<f64> = if round { vec![] } else { vec![lo, hi] };
         for r in rooms.iter().filter(|r| r.q < w) {
-            let full = r.w + (w - r.q) / SLOPE;
+            let full = r.w + (w - r.q) / r.slope;
             for s in [r.s, r.s - r.w, r.s + r.w, r.s - full, r.s + full] {
-                let own = r.q + SLOPE * js_max(0.0, self.apart(s, r.s) - r.w);
+                let own = r.at(self.apart(s, r.s));
                 if self.size(rooms, s) >= own - 1e-9 {
                     plain.extend([-total, 0.0, total].map(|x| s + x).into_iter().filter(|s| *s > lo && *s < hi));
                 }
@@ -731,7 +826,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         // (On a rim of one solid an edge that short is passed over: what the union before left there says nothing of the rim.)
         let counts = |k: &usize| !self.by_width() || self.seam.beyond(*k) || self.seam.lens[*k] >= APART_FT;
         let edges = (0..self.seam.n()).filter(|k| !(self.rounds(*k) && self.least(*k) <= self.radius())).filter(counts);
-        edges.map(|k| Room { s: self.seam.starts[k] + self.seam.lens[k] / 2.0, q: 0.0, w: self.seam.lens[k] / 2.0, why: Why::Angle }).collect()
+        edges.map(|k| Room { s: self.seam.starts[k] + self.seam.lens[k] / 2.0, q: 0.0, w: self.seam.lens[k] / 2.0, why: Why::Angle, slope: SLOPE }).collect()
     }
 
     /// How much the seam turns at each corner towards side x of it, by the surface: a straight line less the angle x's faces
@@ -789,7 +884,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
                     r *= 0.7;
                 }
                 if r < self.radius() {
-                    out.push(Room { s: seam.starts[v], q: if r < least { 0.0 } else { r * self.wide(v) }, w: 0.0, why: Why::Bend });
+                    out.push(Room { s: seam.starts[v], q: if r < least { 0.0 } else { r * self.wide(v) }, w: 0.0, why: Why::Bend, slope: SLOPE });
                 }
             }
         }
@@ -818,7 +913,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
             for at in places {
                 for x in SIDES {
                     if let Some(setback) = self.stopped(&e, at / len, x) {
-                        out.push(Room { s: seam.starts[k] + at, q: setback * self.half(k) * self.wide(k), w: 0.0, why: Why::Edge });
+                        out.push(Room { s: seam.starts[k] + at, q: setback * self.half(k) * self.wide(k), w: 0.0, why: Why::Edge, slope: SLOPE });
                     }
                 }
             }
@@ -890,7 +985,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
                     if r.why == Why::Bend { past.abs() < 1e-9 } else { past > f.fan.enter - 1e-9 && past < f.fan.leave + 1e-9 }
                 })
             };
-            let held = fans.iter().filter(|f| f.held).map(|f| Room { s: f.s, q: f.r * self.wide(f.c.v), w: 0.0, why: Why::Edge });
+            let held = fans.iter().filter(|f| f.held).map(|f| Room { s: f.s, q: f.r * self.wide(f.c.v), w: 0.0, why: Why::Edge, slope: SLOPE });
             let rooms: Vec<Room> = firm.iter().copied().chain(held).chain(known.bends.iter().chain(&known.walks).copied().filter(|r| !covered(r))).collect();
             let gaps = self.gaps(&rooms);
             let mut next: Vec<Fanned> = vec![];
@@ -932,7 +1027,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
             let need = self.least(k) * self.wide(k);
             if r.q < need {
                 // As far as the width is under the least; and far enough for the strips on both sides to end in it.
-                let half = js_max(r.w + (need - r.q) / SLOPE, need + 2.0 * APART_FT);
+                let half = js_max(r.w + (need - r.q) / r.slope, need + 2.0 * APART_FT);
                 if 2.0 * half >= total {
                     return vec![Gap { lo: 0.0, hi: total, worst: *r }];
                 }
@@ -1022,7 +1117,16 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         if r < 0.999 * self.least(self.edge_at(s)) {
             return None;
         }
-        self.seam.with_radius(r, |seam| seam.between(std::slice::from_ref(run), 0, true, s, f64::INFINITY), std::slice::from_mut).ok()
+        let made = self.seam.with_radius(r, |seam| seam.between(std::slice::from_ref(run), 0, true, s, f64::INFINITY), std::slice::from_mut).ok()?;
+        if self.by_width() {
+            for x in SIDES {
+                let LoopPoint { s, p, .. } = self.seam.t.points.borrow()[made.trim[x]].clone();
+                let (s, p) = self.settled(x, s, p, r);
+                let at = &mut self.seam.t.points.borrow_mut()[made.trim[x]];
+                (at.s, at.p) = (s, p);
+            }
+        }
+        Some(made)
     }
 
     /// The strip of one stretch between two gaps, or the one that runs round where there are none: with its stations, and

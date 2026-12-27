@@ -14,7 +14,7 @@ use crate::build::hull::bevel::cut::orient2;
 use crate::build::hull::frames::point_text;
 use crate::build::hull::faces::{faces_of, Face, FaceKind, Faces};
 use crate::build::hull::fold::{plane_of_loops, FACE_FLAT_FT};
-use crate::build::hull::kernel::{edge_uses, faces_from_corners, lerp_corner, mesh_faces, new_group, snap_text, triangles_meet, Corner, HullMesh, MeshTri, Poly, Tri, TriGrid, NO_GROUP};
+use crate::build::hull::kernel::{edge_uses, faces_from_corners, lerp_corner, mesh_faces, new_group, snap_text, triangles_meet, Corner, EdgeUses, HullMesh, MeshTri, Poly, Tri, TriGrid, NO_GROUP};
 use crate::build::hull::quads::BadEdges;
 use crate::build::hull::recut::{cut_again, hidden_lines, loops_of, split_sides, Cut, NewOutline, OldFace};
 use crate::build::hull::slice::{json_text, thin3};
@@ -228,6 +228,11 @@ fn strictly_on(p: &Vec3, [a, b]: [&Vec3; 2]) -> bool {
 
 /// The boundary loops of a region of `m` (`region_tris`, indices into `m.tris`): its welded edges used by exactly one region triangle, chained into loops of welded ids, each running with the region on its left seen from outside (so a patch's outer loop runs counterclockwise seen from outside, and a hole's loop the other way). Loops come in the order their first edge is met (region triangles in index order, each one's edges in its counterclockwise order), each starting at that edge's first corner. An edge of the part's open rim is part of the boundary like any other. Refused, with `what` first: an empty region; a region with no boundary; a T-junction on the boundary; and an edge that meets itself at a corner.
 pub fn region_loops(m: &HullMesh, region_tris: &JsSet<u32>, what: &str) -> Result<Vec<Vec<u32>>, SohError> {
+    region_loops_in(m, &edge_uses(m), region_tris, what)
+}
+
+/// `region_loops` for a mesh whose edges are known: for more than one region of it.
+pub(crate) fn region_loops_in(m: &HullMesh, uses: &EdgeUses, region_tris: &JsSet<u32>, what: &str) -> Result<Vec<Vec<u32>>, SohError> {
     let refuse = |text: String| Err(SohError::new(format!("{what}: {text}")));
     if region_tris.is_empty() {
         return refuse("the region has no faces; select at least one".into());
@@ -249,7 +254,7 @@ pub fn region_loops(m: &HullMesh, region_tris: &JsSet<u32>, what: &str) -> Resul
     if boundary.is_empty() {
         return refuse("the region covers a closed surface whole, so it has no edge for walls or borders to grow from; leave some faces out".into());
     }
-    check_t_junctions(m, &boundary, what)?;
+    check_t_junctions(m, uses, &boundary, what)?;
     let at = |v: u32| point_text(&m.pos[v as usize]);
     let mut next: HashMap<u32, u32> = HashMap::new();
     for (a, b) in &boundary {
@@ -275,8 +280,7 @@ pub fn region_loops(m: &HullMesh, region_tris: &JsSet<u32>, what: &str) -> Resul
 }
 
 /// Refuses a T-junction on a region's boundary: an edge of the boundary that no other triangle has (after the weld) with a corner of another such edge lying on it, or with one of its own corners lying on another such edge.
-fn check_t_junctions(m: &HullMesh, boundary: &[(u32, u32)], what: &str) -> Result<(), SohError> {
-    let uses = edge_uses(m);
+fn check_t_junctions(m: &HullMesh, uses: &EdgeUses, boundary: &[(u32, u32)], what: &str) -> Result<(), SohError> {
     let is_lone = |e: &EdgeKey| uses.get(e).is_some_and(|u| u.len() == 1);
     let mine: Vec<(u32, u32)> = boundary.iter().copied().filter(|(a, b)| is_lone(&ekey(*a, *b))).collect();
     if mine.is_empty() {

@@ -103,9 +103,22 @@ export function middleOfFloor(floor: readonly (readonly [V3, V3, V3])[]): V3 | n
 /** How far off a drawn surface the walked part over it is looked for: the walked space starts a little inside the walls. */
 const OFF_FT = [0.5, 1.5, 3] as const;
 const PEOPLE = ['room'] as const;
+/** So far over the floor somebody's feet are asked about. */
+const OVER_FEET_FT = 1;
 
 /** The walked part that somebody at `p` is in, the first the game finds; null for none. */
 export const walkedAt = (d: api.Design, p: V3): number | null => api.voidContaining(d, p, null, PEOPLE);
+
+/**
+ * Where somebody who stands is for the game, when their eyes say something else: a platform's own gravity may end under them, and what is round their head is the room it stands in. A
+ * little over their feet then; null where head and feet are in one space, and where nobody can be at their feet.
+ */
+export function placeOverFeet(d: api.Design, feet: { readonly at: V3; readonly up: V3 } | null, eye: V3 | null): V3 | null {
+  if (!feet || !eye) return null;
+  const low = toward(feet.at, feet.up, OVER_FEET_FT);
+  const at = walkedAt(d, low);
+  return at !== null && at !== walkedAt(d, eye) ? low : null;
+}
 
 /** What is up on the surface at `p` with its normal; undefined where nobody walks, or without weight: the ship's up holds there. */
 export function upOver(d: api.Design, p: V3, normal: V3): V3 | undefined {

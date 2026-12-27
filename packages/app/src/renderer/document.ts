@@ -657,7 +657,7 @@ export class DocumentSession {
     this.untaken = { host, written };
     let taken = false;
     try {
-      taken = await this.partOfSave(() => host.saveDone(written));
+      taken = await this.partOfSave(() => host.saveDone(written, path, !whole));
       if (taken) this.untaken = null;
       else host.saveDrop(save);
     } finally {

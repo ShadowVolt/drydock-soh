@@ -359,7 +359,8 @@ pub fn unanswered(d: &Arc<Design>, c: &Arc<Companion>, found: Vec<Problem>) -> R
         let Some((void, walls)) = p.parts.split_first() else { return false };
         let opening = joints().any(|x| !x.users && x.part == Some(*void));
         let of = rooms().find(|r| !r.surfaces.walls && walked_ids(r).contains(void));
-        let theirs = |id: &PartId| is_a(id, ROOM) && rooms().any(|r| (opening || platform_of(r).is_some() || of.is_some_and(|o| !Arc::ptr_eq(r, o))) && r.parts.iter().any(|x| x.part == Some(*id)));
+        let slab = |r: &RoomRecord| platform_of(r).is_some();
+        let theirs = |id: &PartId| rooms().any(|r| (slab(r) || is_a(id, ROOM) && (opening || of.is_some_and(|o| !Arc::ptr_eq(r, o)))) && r.parts.iter().any(|x| x.part == Some(*id)));
         (opening || of.is_some()) && !walls.is_empty() && walls.iter().all(theirs)
     };
     let answered = |p: &Problem| {

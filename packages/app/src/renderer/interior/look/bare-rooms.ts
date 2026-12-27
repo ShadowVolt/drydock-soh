@@ -4,17 +4,15 @@
 import * as THREE from 'three';
 import * as api from '@drydock-soh/core/api';
 import type { RoomListRow } from '../../../shared/interior-protocol';
-import { cross, sub, unit } from '../../../shared/joint-math';
 import { VIEW_COLOURS } from '../../theme';
 import { shellOf } from '../../view/room-down';
 import type { InteriorDeps, InteriorDrawing } from '../deps';
 import type { InteriorChange } from '../state';
+import { spaceEdges } from './space-lines';
 
 const FILL = 0.16;
 const EDGE = 0.8;
 const DASH_FT = 0.8;
-/** Faces that meet at less than this are one side, in degrees. */
-const EDGE_DEG = 20;
 const noPick = (): void => undefined;
 
 /** Whether nothing of a kept room is seen: no plain surface, and no model in their place. */
@@ -72,7 +70,7 @@ export class BareRooms implements InteriorDrawing {
       // Their fronts to the room.
       faces.setAttribute('position', new THREE.Float32BufferAttribute(shell.flatMap(([a, b, c]) => [...a, ...c, ...b]), 3));
       const mesh = new THREE.Mesh(faces, this.fill);
-      const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(edgesOf(shell), 3)), this.line);
+      const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([...spaceEdges(design, id)], 3)), this.line);
       lines.computeLineDistances();
       mesh.renderOrder = 2;
       lines.renderOrder = 5;
@@ -106,15 +104,4 @@ export class BareRooms implements InteriorDrawing {
     }
     this.drawn.delete(id);
   }
-}
-
-type Tri = readonly [api.Vec3, api.Vec3, api.Vec3];
-/** The edges between the sides of a shell, end to end. */
-function edgesOf(shell: readonly Tri[]): number[] {
-  const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(shell.filter(([a, b, c]) => unit(cross(sub(b, a), sub(c, a)))).flat(2), 3));
-  const e = new THREE.EdgesGeometry(g, EDGE_DEG);
-  const out = Array.from(e.getAttribute('position').array);
-  g.dispose();
-  e.dispose();
-  return out;
 }

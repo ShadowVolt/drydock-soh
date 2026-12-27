@@ -451,7 +451,7 @@ fn straight(p: &Vec3, q: &Vec3, r: &Vec3) -> bool {
 }
 
 /// Closed loops along some edges, their area on the left seen against `n`. Where loops touch at a corner each is kept to itself.
-fn loops_of(at: &[Vec3], rim: &[Edge], n: &Vec3) -> Vec<Vec<u32>> {
+pub(super) fn loops_of(at: &[Vec3], rim: &[Edge], n: &Vec3) -> Vec<Vec<u32>> {
     let mut from: HashMap<u32, Vec<usize>> = HashMap::new();
     for (i, e) in rim.iter().enumerate() {
         from.entry(e.0).or_default().push(i);

@@ -101,7 +101,11 @@ class LightRow implements CardRow {
   }
   /** The other rooms these lights go on in: the game has one light a group. */
   private sharers(but: readonly RoomId[], groups: readonly string[]): readonly (readonly [string, api.RoomRecord])[] {
-    return Object.entries(this.d.host().companion.rooms?.rooms ?? {}).filter(([key, r]) => !but.includes(key) && r.light.some((l) => groups.includes(l.group)));
+    const rooms = this.d.host().companion.rooms?.rooms ?? {};
+    // A platform in the light of its room goes along with it by itself, and gets a light of its own once one is chosen for it.
+    const follows = (r: api.RoomRecord): boolean => r.extra?.lightFollows !== undefined;
+    const led = new Set(but.flatMap((id) => (rooms[id] && !follows(rooms[id]!) ? rooms[id]!.light.map((l) => l.group) : [])));
+    return Object.entries(rooms).filter(([key, r]) => !but.includes(key) && !follows(r) && r.light.some((l) => groups.includes(l.group) && led.has(l.group)));
   }
 
   private async set(to: Partial<Lit>): Promise<void> {

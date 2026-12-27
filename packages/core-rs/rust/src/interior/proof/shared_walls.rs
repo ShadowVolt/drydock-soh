@@ -2,7 +2,7 @@
 //! moveWalls (shared_walls.rs): a wall that several rooms share goes in one step, with the doors in it.
 
 use super::joints::passes;
-use super::kit::{also, at, door, links, made, room, rooms, says, ship};
+use super::kit::{also, at, door, gaps, links, made, room, rooms, says, ship};
 use super::room_edits::is_sound;
 use crate::companion::{GapReason, RoomLink, Space, Text};
 use crate::interior::extent::part_bounds;
@@ -96,13 +96,16 @@ fn a_corridor_wall_moves_three_cabins() {
 #[test]
 fn a_door_that_loses_its_wall_becomes_a_gap() {
     let s = cabins();
-    // The cabin's wall goes back by itself.
-    let (now, told) = says(&s, &walls(&[("Cabin", "p1.3", -3.0)])).unwrap();
-    let gaps: Vec<Option<GapReason>> = links(&now).iter().map(|l| l.gap.map(|g| g.why)).collect();
-    assert_eq!(gaps, [Some(GapReason::NotACorridor), None, None]);
-    assert!(told.iter().any(|n| n.contains("The connection between Cabin and Corridor came apart")), "{told:?}");
+    // The cabin's wall goes back by itself. Up to 6 ft the way leads on through what is between the two walls, and one gets through.
+    let near_by = also(&s, &walls(&[("Cabin", "p1.3", -3.0)]));
+    assert_eq!((gaps(&near_by), passes(&near_by).unwrap()), (vec![None; 3], vec![]));
+    is_sound("3 ft apart", &near_by);
+    // Further, there is no wall of the corridor's by the door any more.
+    let (now, told) = says(&s, &walls(&[("Cabin", "p1.3", -7.0)])).unwrap();
+    assert_eq!(gaps(&now), [Some(GapReason::NotACorridor), None, None]);
+    assert!(told.iter().any(|n| n.contains("Cabin") && n.contains("Corridor")), "{told:?}");
     // The same as resizeRoom, which moves one side alone.
-    assert!(near(&plan(&now, "Cabin"), &plan(&also(&s, r#"{"op":"resizeRoom","args":["$Cabin","p1.3",-3]}"#), "Cabin")));
+    assert!(near(&plan(&now, "Cabin"), &plan(&also(&s, r#"{"op":"resizeRoom","args":["$Cabin","p1.3",-7]}"#), "Cabin")));
     is_sound("a gap", &now);
 }
 

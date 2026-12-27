@@ -131,7 +131,7 @@ async function companionFile(s: Session, path: string): Promise<{ text: string |
 }
 
 const OPEN_FIELDS = {
-  path: { type: 'string', required: true, description: "the .SoH file: a full path, or relative to the design's folder (the project folder with no design file)" },
+  path: { type: 'string', required: true, description: "the .SoH file: a full path, or relative to the folder the design had when it was opened or made (the project folder for a new one)" },
   discard_changes: DISCARD,
   put_notes_back: {
     type: 'boolean',
@@ -350,7 +350,7 @@ function layerSaid(l: LayerStored): string[] {
 const SAVE_FIELDS = {
   path: {
     type: 'string',
-    description: "where to save: a full path, or relative to the design's folder (the project folder with no design file); left out, the design's file",
+    description: "where to save: a full path, or relative to the folder the design had when it was opened or made (the project folder for a new one), also after a save elsewhere; left out, the design's file",
   },
   copy: { type: 'boolean', description: 'true for a copy at path: the design keeps its own file' },
   replace_changed: {

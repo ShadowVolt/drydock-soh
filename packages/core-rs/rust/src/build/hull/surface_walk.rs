@@ -239,15 +239,15 @@ fn creased(m: &HullMesh, i: u32, j: u32) -> bool {
 }
 
 #[derive(Clone, Copy)]
-struct FanTri {
-    tri: u32,
-    x: u32,
-    y: u32,
+pub(crate) struct FanTri {
+    pub(crate) tri: u32,
+    pub(crate) x: u32,
+    pub(crate) y: u32,
 }
 
 /// The triangles round corner `v` in order, each with its two other corners (x then y, as the triangle is stored, so each
 /// one's y is the next one's x), starting with triangle `first`; None where the fan is open or not one fan.
-fn fan_of(m: &HullMesh, around: &Around, v: u32, first: u32) -> Option<Vec<FanTri>> {
+pub(crate) fn fan_of(m: &HullMesh, around: &Around, v: u32, first: u32) -> Option<Vec<FanTri>> {
     let ts = around.round(v);
     let mut by_x: HashMap<u32, FanTri> = HashMap::new();
     for &i in ts {

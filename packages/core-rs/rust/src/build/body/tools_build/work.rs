@@ -314,6 +314,8 @@ fn on_level_patch(p: &[[Vec3; 4]; 4], q: &Vec3) -> Vec2 {
 }
 
 /// How far the inner points of a new area have to go for it to lie on an old one, by least squares over places inside of it. `on`: the old area, and those it may reach over.
+/// It sets out from the patch by the four sides alone. The rules turn a patch to face as its neighbors do, and on a strip a foot wide and 30 long that takes its inner points
+/// a foot along the skin, from where no distance to the skin brings them back: the strip folds over its own rim.
 fn laid_on(all: &Surfaces, area: u32, on: &[Rc<Sheet>]) -> Result<[Vec3; 4], SohError> {
     const TIMES: usize = 5;
     let (net, own) = (all.net, all.one(area)?);
@@ -328,7 +330,13 @@ fn laid_on(all: &Surfaces, area: u32, on: &[Rc<Sheet>]) -> Result<[Vec3; 4], Soh
         let beside = on[1..].iter().map(|s| (s, s.place(p, None))).find(|(s, uv)| s.holds(uv));
         beside.map_or_else(|| old.spot(&uv), |(s, uv)| s.spot(&uv))
     };
-    let mut by = [[0.0; 3]; 4];
+    let mut by = match (&all.own(area).plain, all.patch(area)) {
+        (Some(plain), Some(p)) => {
+            let (from, has) = (inner_of(net, plain), inner_of(net, &p));
+            std::array::from_fn(|k| sub(&from[k], &has[k]))
+        }
+        _ => [[0.0; 3]; 4],
+    };
     // What moves with each inner point, in the order of the corners.
     let weigh = |u: f64, v: f64| {
         let (a, b) = ([3.0 * (1.0 - u) * (1.0 - u) * u, 3.0 * (1.0 - u) * u * u], [3.0 * (1.0 - v) * (1.0 - v) * v, 3.0 * (1.0 - v) * v * v]);

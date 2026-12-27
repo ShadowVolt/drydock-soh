@@ -130,6 +130,7 @@ export class InteriorSession {
     draw(new BerthMarks(d));
     draw(new CanopyMarks(d));
     const hands = (this.hands = draw(new Hands(d, this.held)));
+    hands.crewHas = (px) => crew.has(px);
     const corners = new RoomCorners(d);
     const newRoom = (this.newRoom = new NewRoomDrag(d));
     this.offs.push(() => newRoom.dispose());
@@ -156,8 +157,8 @@ export class InteriorSession {
         // A tool draws what the click would do and says whose place it is: the thing it goes by, where there is one.
         if (this.tools.current) return this.tools.current.name?.(px) ?? '';
         if (!this.tab) return null;
-        // What a room is and does is said at the edge of the view (`pointed`).
-        return null;
+        // What a room is and does is said at the edge of the view (`pointed`). After the key for what lies behind, it is that thing's name.
+        return this.newRoom.name;
       },
     });
 
@@ -184,7 +185,7 @@ export class InteriorSession {
     // What a pull there would mean, or whose room it is, in one line at the edge of the view.
     this.ctx.view.pointed = (px) => {
       const said = px && !this.busy && this.tools.current === null ? (this.form?.panel.grips?.says(px) ?? this.hands.says(px)) : null;
-      const first = said === null && px && !this.busy && this.tools.current === null ? this.picker.under(px)[0] : undefined;
+      const first = said === null && px && !this.busy && this.tools.current === null && !this.crew.has(px) ? this.picker.under(px)[0] : undefined;
       const words = said || (first && 'room' in first ? (this.state.row(first.room)?.name ?? null) : null);
       this.hands.tell(words);
       return words ? 'elsewhere' : null;
@@ -259,9 +260,12 @@ export class InteriorSession {
     const px = this.ctx.view.pointer;
     const tool = this.tools.current;
     if (!px || !this.placing) return;
-    if (!tool) return void this.newRoom.behind(px);
-    goBehind(px);
-    tool.hover?.(px);
+    if (!tool) this.newRoom.behind(px);
+    else {
+      goBehind(px);
+      tool.hover?.(px);
+    }
+    this.ctx.view.retip();
   }
 
   /** Ends once nothing needs it: looked at after what runs now, as one tool or form often opens another. */

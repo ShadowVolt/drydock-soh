@@ -134,7 +134,7 @@ const ROOM_FIELDS = {
 };
 const GRAVITY_HEIGHT = either([one(['jump-out', 'full'], "'jump-out': the largest player can jump out of it; 'full': up to the top of its room"), num('feet, over 0')], "how high a platform's gravity goes");
 const PLATFORM = object(
-  { in: ROOM, 'gravityHeight?': GRAVITY_HEIGHT, 'whole?': flag("from wall to wall of its room, at the height of the shape's frame"), 'joint?': text('a joint of its room that opens onto it from now on') },
+  { in: ROOM, 'gravityHeight?': GRAVITY_HEIGHT, 'whole?': flag("from wall to wall of its room, at the height of the shape's frame"), 'joint?': text('a joint of its room that opens onto it from now on'), 'walkedToo?': flag('make a walkable space of the room that was made outside Drydock again, with the platform cut out of it: ask the user first') },
   'it is a platform: a floor in another room with a gravity of its own',
 );
 const BOX = object({ min: point('least corner'), max: point('greatest corner') }, 'a rough area');

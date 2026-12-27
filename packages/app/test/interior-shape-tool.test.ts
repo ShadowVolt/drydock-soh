@@ -7,7 +7,10 @@ import * as api from '@drydock-soh/core/api';
 import { KEYMAP, withKeys } from '../src/shared/keys';
 import { TEXT } from '../src/shared/text';
 import type { InteriorDeps, Px } from '../src/renderer/interior/deps';
+import { setBothSides } from '../src/renderer/interior/hands/both-sides';
 import type { Along } from '../src/renderer/interior/land-height';
+import { SIDES } from '../src/renderer/interior/new-room';
+import { partAcross } from '../src/renderer/interior/part-across';
 import { roomOfPart, shapeFrom, ShapeTool } from '../src/renderer/interior/shape-tool';
 import type { PartHit } from '../src/renderer/view/landing';
 import { labelOf, Selection } from '../src/renderer/view/picking';
@@ -101,6 +104,31 @@ describe('a click on a hull part', () => {
     expect(room!.gravity[0]!.mode).toBe('none');
     // Its card shows then.
     expect(x.state.tool).toBeNull();
+  });
+  it('with Mirror Rooms on makes the part on the other side a room too, in the same step, and says it where there is none', async () => {
+    setBothSides(true);
+    try {
+      const [LEFT, RIGHT, ALONE] = [5, 6, 7];
+      const x = await rig({ more: [[-60, -40], [40, 60], [100, 120]].map(([a, b]) => api.addPartOfType('Hull', { faces: api.box([a!, 0, 0], [b!, 20, 20]) })) });
+      expect([LEFT, RIGHT, ALONE, BODY].map((id) => partAcross(x.host.design, id))).toEqual([RIGHT, LEFT, null, 'itself']);
+      line.met = [{ ...met(LEFT, 60, 80), enter: [-60, 10, 10], leave: [-40, 10, 10] }];
+      line.hit = hit(LEFT, 60);
+      await x.click();
+      await vi.waitFor(() => expect(Object.keys(x.rooms())).toHaveLength(2));
+      expect(x.edit).toHaveBeenCalledTimes(1);
+      const name = TEXT.interior.newRoom.name(1);
+      expect(Object.values(x.rooms()).map((r) => [r.name, (r.walked as unknown as { of: number[] }).of])).toEqual([[name + SIDES.port, [LEFT]], [name + SIDES.starboard, [RIGHT]]]);
+
+      x.tool.dispose();
+      const one = await rig({ more: [api.addPartOfType('Hull', { faces: api.box([100, 0, 0], [120, 20, 20]) })] });
+      line.met = [{ ...met(5, 60, 80), enter: [100, 10, 10], leave: [120, 10, 10] }];
+      line.hit = hit(5, 60);
+      await one.click();
+      await vi.waitFor(() => expect(Object.keys(one.rooms())).toHaveLength(1));
+      expect(one.said.join(' ')).toContain(t.oneSide);
+    } finally {
+      setBothSides(false);
+    }
   });
   it('is no gravity, no walls and no distance of its own, unless they are chosen before', async () => {
     const x = await rig();

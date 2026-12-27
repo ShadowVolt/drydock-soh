@@ -30,10 +30,12 @@ import { INK, Sketchpad, column, into, pieceLines, placed, plus, times, undone }
 import { settingsSoFar } from './app-settings';
 import { Check, TypedField, field, lengthText } from './fields';
 import { downStrokes, hasPlace, movedTo, placeOf, type PlacedDown } from './gravity-grips';
+import { bothSides } from './hands/both-sides';
 import { releasePointerHint, showPointerHint } from './hands/line';
 import { alongLine, behindAt } from './land-aim';
 import { downTurns, fitModel, offWords, poorWords, type ModelAnswer } from './model-fit';
-import { freeName, roomNames } from './new-room';
+import { freeName, roomNames, SIDES } from './new-room';
+import { partAcross } from './part-across';
 import { FLAT } from './room-areas';
 import { makeOne } from './made-room';
 import { NEAR_HULL_FT } from './room-edits';
@@ -73,6 +75,8 @@ interface Aim {
   readonly at: api.Vec3;
   /** Something else lies along that line. */
   readonly more: boolean;
+  /** While Mirror Rooms is on: the part on the other side that gets a room as well; null for none there, undefined where none is wanted. */
+  readonly across?: number | null;
 }
 /** How a hull part's whole inside is to be a room. */
 interface Whole {
@@ -128,6 +132,8 @@ export class ShapeTool implements InteriorTool {
   private readonly inset: TypedField<'whole'>;
   private readonly wholeRows: readonly HTMLElement[];
   private aim: Aim | null = null;
+  /** The mirror image of the part asked about last, for the design it was asked of. */
+  private mirrored: { readonly of: api.Design; readonly part: number; readonly is: number | 'itself' | null } | null = null;
   /** The line at the edge of the view that says what `aim` is. */
   private hint: string | null = null;
   /** Why the last click made no room, in the core's words, and the hull part it was on. */
@@ -252,7 +258,16 @@ export class ShapeTool implements InteriorTool {
     const model = hit !== null && !this.isHull(v.things.mainOf(hit.part)) && !(hulls[0] && hulls[0].from <= hit.distance + LIES_FT);
     const all = model ? [null, ...hulls] : hulls;
     const now = all.length ? all[behindAt(px) % all.length] : null;
-    return now ? { part: now.part, at: now.at, more: all.length > 1 } : null;
+    return now ? { part: now.part, at: now.at, more: all.length > 1, ...this.acrossOf(now.part) } : null;
+  }
+
+  /** With Mirror Rooms on, the same part on the other side; null where there is none. One that is a room by now, or lies across the middle and so is both, leaves it out. */
+  private acrossOf(part: number): Pick<Aim, 'across'> {
+    if (!bothSides()) return {};
+    const { design, companion } = this.d.host();
+    if (this.mirrored?.of !== design || this.mirrored.part !== part) this.mirrored = { of: design, part, is: partAcross(design, part) };
+    const { is } = this.mirrored;
+    return is === 'itself' || (is !== null && roomOfPart(companion, is) !== null) ? {} : { across: is };
   }
 
   /** Lights the hull part that a click would make a room of, and says its name and the key for what lies behind it. */
@@ -260,7 +275,7 @@ export class ShapeTool implements InteriorTool {
     const { d } = this;
     const was = this.aim;
     this.aim = aim;
-    if (aim?.part !== was?.part) this.draw();
+    if (aim?.part !== was?.part || aim?.across !== was?.across) this.draw();
     if (aim && this.refusal && this.refusal.part !== aim.part) {
       this.refusal = null;
       this.form.show();
@@ -279,7 +294,7 @@ export class ShapeTool implements InteriorTool {
   }
 
   /** Makes all of a hull part's inside a room. One that is a room already is picked: there is no second one. */
-  private async fill({ part, at }: Aim): Promise<void> {
+  private async fill({ part, at, across }: Aim): Promise<void> {
     const { d } = this;
     this.inset.enter();
     // What isn't a length is said under its field.
@@ -292,7 +307,9 @@ export class ShapeTool implements InteriorTool {
       return d.ctx.status(TEXT.interior.shape.hasRoom, 'note');
     }
     // What the core did besides, as cutting out a room that stands in the part, is told.
-    await this.make({ inside: part, at, ...(insetFt === null ? {} : { insetFt }) }, { gravity: [down ? FLAT : { ...FLAT, mode: 'none' }], ...(walls ? { line: true } : {}) }, false, { part, say: (notes) => notes.join(' ') || null });
+    const inset = insetFt === null ? {} : { insetFt };
+    const say = (notes: readonly string[]): string | null => [...(across === null ? [TEXT.interior.shape.oneSide] : []), ...notes].join(' ') || null;
+    await this.make({ inside: part, at, ...inset }, { gravity: [down ? FLAT : { ...FLAT, mode: 'none' }], ...(walls ? { line: true } : {}) }, false, { part, say, ...(across == null ? {} : { across: { inside: across, at: [-at[0], at[1], at[2]], ...inset }, starboard: at[0] > 0 }) });
   }
 
   // ------------------------------------------------------------------ a model, who can be on it, and its down
@@ -500,7 +517,7 @@ export class ShapeTool implements InteriorTool {
   }
 
   /** `whole`: the shape is all of hull part `part`, and `say` picks a line out of the core's notes. */
-  private async make(shape: api.RoomShape, more: api.MakeRoomOptions, draw: boolean, whole?: { readonly part: number; say(notes: readonly string[]): string | null }): Promise<boolean> {
+  private async make(shape: api.RoomShape, more: api.MakeRoomOptions, draw: boolean, whole?: { readonly part: number; say(notes: readonly string[]): string | null; readonly across?: api.RoomShape; readonly starboard?: boolean }): Promise<boolean> {
     if (this.making) return false;
     this.making = true;
     this.refusal = null;
@@ -511,7 +528,12 @@ export class ShapeTool implements InteriorTool {
     };
     try {
       // A shape is its own walls: plain ones are never put where a room has some.
-      const key = await makeOne(this.d, TEXT.interior.shape.label.use, (o) => api.makeRoom(shape, { ...o, ...more, surfaces: NO_WALLS }), undefined, { status, ...(whole ? { say: whole.say } : {}) });
+      const key = await makeOne(this.d, TEXT.interior.shape.label.use, (o) => {
+        const room = (s: api.RoomShape, side = ''): api.Edit => api.makeRoom(s, { ...o, ...more, ...(side && o.name ? { name: o.name + side } : {}), surfaces: NO_WALLS });
+        if (!whole?.across) return room(shape);
+        const sides = whole.starboard ? [SIDES.starboard, SIDES.port] : [SIDES.port, SIDES.starboard];
+        return [room(shape, sides[0]), room(whole.across, sides[1])];
+      }, undefined, { status, ...(whole ? { say: whole.say } : {}) });
       if (key === null) {
         const why = said.at(-1)?.[0];
         if (why) this.refusal = { part: whole?.part ?? null, why };
@@ -601,7 +623,8 @@ export class ShapeTool implements InteriorTool {
     if (this.aim) {
       this.pad.lines([]);
       this.pad.dots([]);
-      return this.pad.fillFaces(Float32Array.from(questions.corners({ design: this.d.host().design, companion: api.EMPTY_COMPANION }, this.aim.part)));
+      const { part, across } = this.aim;
+      return this.pad.fillFaces(Float32Array.from([part, ...(across == null ? [] : [across])].flatMap((id) => [...questions.corners({ design: this.d.host().design, companion: api.EMPTY_COMPANION }, id)])));
     }
     this.pad.fillFaces(this.wants() === null ? null : a?.ok ? a.fit.positions : (this.tried?.coarse ?? null));
     const there = people !== 'nowhere' && this.d.ctx.selection.ids.length > 0 && area.mode === 'on' && hasPlace(area.down);

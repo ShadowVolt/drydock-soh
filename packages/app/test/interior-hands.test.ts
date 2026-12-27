@@ -91,6 +91,15 @@ describe('pointing', () => {
     expect(r.held.over?.stretch).toEqual([-4, 4]);
   });
 
+  it('goes along the wall of a hull, whose stretch is counted from the pointer', () => {
+    core.roomGrab.mockImplementation((_d: unknown, _c: unknown, a: api.GrabAsk) => (a.of === 'l1' ? null : wall({ of: 'hull', at: a.at, stretch: [-4, 4], lines: [0, 8].map((z): api.Vec3[] => [[10, a.at[1] - 4, z], [10, a.at[1] + 4, z]]) })));
+    const at = (y: number): readonly [number, number] => ((view.hit = { ...view.hit!, point: [10, y, 4] }), [500, 300 - y * PX]);
+    r.hands.hover(at(9));
+    expect(r.held.over?.lines[0]![0]![1]).toBe(5);
+    r.hands.hover(at(12));
+    expect(r.held.over?.lines[0]![0]![1]).toBe(8);
+  });
+
   it('offers the room alone where the wall is too small to be told on the screen', () => {
     core.roomGrab.mockImplementation(() => wall({}, 1));
     r.hands.hover(ON);
@@ -129,11 +138,22 @@ describe('pointing', () => {
     expect(r.hands.takes(ON)).toBe(false);
   });
 
-  it('in Crew a press on a room pulls nothing, and moves no wall out of it either', () => {
+  it('in Crew the room as a whole turns white, a press pulls nothing, and moves no wall out of it either', () => {
+    // The wall stands there as it is drawn: what is glass is met by the line of sight alone.
+    const drawn = new THREE.Mesh(new THREE.PlaneGeometry(40, 40));
+    drawn.userData.partId = 11;
+    r.pane.scene.root.add(drawn);
     r.setJob('crew');
-    expect(r.hands.takes(ON, { rest: true })).toBe(false);
+    expect(r.hands.takes(ON, { rest: true })).toBe(true);
+    r.hands.hover(ON);
+    expect(r.held.overRoom).toBe('room-1');
+    expect(r.held.over).toBeNull();
     expect(r.hands.takes(ON)).toBe(true);
     expect(r.hands.start(ON)).toBeNull();
+    // Somebody of the crew there has the click.
+    r.hands.crewHas = () => true;
+    r.hands.hover([501, 300]);
+    expect(r.held.overRoom).toBeNull();
   });
 });
 

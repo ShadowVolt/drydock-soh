@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// What the window's own actions do while rooms are picked in Interior: Duplicate and Duplicate Linked, Unlink, Group and Ungroup, by key and by menu as with parts. Each takes
+// What the window's own actions do while rooms are picked in Interior: Duplicate and Duplicate Linked, Unlink, Group and Ungroup (and why Copy doesn't), by key and by menu as with parts. Each takes
 // the action only then, and leaves it to the parts otherwise.
 import * as api from '@drydock-soh/core/api';
 import { TEXT } from '../../../shared/text';
@@ -23,6 +23,8 @@ export function registerRoomActions(d: InteriorDeps, on: () => boolean): () => v
   const whole = (): readonly string[] => Object.entries(groups()).flatMap(([key, g]) => (g.rooms?.length && !g.parts.length && g.rooms.every((r) => state.rooms.includes(r)) ? [key] : []));
   const add = (id: Parameters<typeof ctx.actions.register>[0], run: NonNullable<ActionHandler['run']>, available: ActionHandler['available'] = () => true): (() => void) => ctx.actions.register(id, { takes, available, run }, 'object');
   const offs = [
+    // There is no clipboard for rooms: Duplicate is how one is copied, and Copy says so.
+    add('object.copy', () => undefined, () => t.noCopy),
     add('object.duplicate', () => ctx.view.duplicate(false)),
     add('object.duplicateLinked', () => ctx.view.duplicate(true)),
     add('object.unlink', () => {

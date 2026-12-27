@@ -569,7 +569,7 @@ fn make(w: &mut Work, room: &Text, does: Do, along: &NewShapeOpts) -> Result<(),
                 surfaces: Some(RoomSurfaces { floor: true, walls: false, ceiling: false }),
                 light: Some(r.light.first().map_or(InteriorLight::Bright, |l| l.light)),
                 flat_color: Some(look_now(w.design(), &r.extra, &r.parts).is_some_and(|l| l.plain)),
-                platform: Some(PlatformOpts { room: RoomRef::Key(host), gravity_height: None, whole: None, joint }),
+                platform: Some(PlatformOpts { room: RoomRef::Key(host), gravity_height: None, whole: None, joint, walked_too: None }),
                 ..RoomOpts::default()
             };
             make_room(w, &RoomShape::Space(shape), &opts).map(|_| ())

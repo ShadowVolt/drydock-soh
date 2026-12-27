@@ -2,7 +2,8 @@
 //! Four faults of a part's surface that show in the light and in nothing else, for the shape notes (diagnostics_shape.rs, which has their words):
 //!
 //! - **`ragged-seam`:** the points of a crisp line go to and fro about it in teeth of about one size, as where a cut runs through sides that aren't flat.
-//!   A polygon, a curve and a zigzag that was drawn aren't.
+//!   A polygon, a curve and a zigzag that was drawn aren't, nor is a polygon with more points on its sides, as where a cutter's round corner runs over the
+//!   faces of a hull.
 //! - **`thin-wedges`:** long narrow triangles side by side, with a jump in the light over both of their long sides, which show as a fan of streaks. A strip
 //!   of four-sided faces isn't, and neither is the tip of a cone.
 //! - **`flat-bands`:** rows of edges at which the surface bends a little and is lit flat, so that a round wall shows in bands.
@@ -29,8 +30,9 @@ use std::sync::Arc;
 /// The light is alike on both sides of an edge where it jumps by no more than this.
 const LIT_ALIKE_DEG: f64 = 3.0;
 
-/// A crisp line bends by more than this, and the light jumps over it.
-const CRISP_DEG: f64 = 20.0;
+/// A crisp line bends by more than the first, and the light jumps over it. One that bends by more than the second is the rim of a sheet seen from both sides, as a door's
+/// leaf or a sign: it was drawn, no cut leaves one, and there is no up to tell to from fro by.
+const CRISP_DEG: Range<f64> = 20.0..179.0;
 /// A line goes on straight where the cosine between the two edges, both seen from the point they share, is under this.
 const STRAIGHT_ON: f64 = -0.9;
 /// Points of a line nearer to each other than this are one.
@@ -91,8 +93,8 @@ pub struct SeamLines {
 }
 
 /// Looks through `drawn`, the meshes of one part that are drawn: one, or every state's of a part with states, of which the one with the most of a kind
-/// speaks for all. `shaded`: the part is one whose light is its builder's to set, so it is looked at for wedges, bands and breaks too. Kept on the part by the
-/// caller.
+/// speaks for all. `shaded`: the part is one whose light is its builder's to set, so it is looked at for wedges, bands and breaks too. The caller asks only of parts whose faces
+/// Model can change, and keeps the answer on the part.
 pub fn seam_lines(drawn: &[&Arc<Mesh>], shaded: bool) -> SeamLines {
     let mut out = SeamLines::default();
     for m in drawn {
@@ -298,7 +300,7 @@ struct Point {
 }
 
 fn ragged(s: &Surface) -> Vec<Place> {
-    let crisp: Vec<usize> = (0..s.edges.len()).filter(|i| s.edges[*i].bend > CRISP_DEG && s.edges[*i].most() > LIT_ALIKE_DEG && s.edges[*i].ft > 1e-3).collect();
+    let crisp: Vec<usize> = (0..s.edges.len()).filter(|i| s.edges[*i].bend > CRISP_DEG.start && s.edges[*i].bend < CRISP_DEG.end && s.edges[*i].most() > LIT_ALIKE_DEG && s.edges[*i].ft > 1e-3).collect();
     let mut at: HashMap<u32, Vec<usize>> = HashMap::new();
     for i in &crisp {
         s.edges[*i].v.iter().for_each(|v| at.entry(*v).or_default().push(*i));
@@ -373,7 +375,8 @@ fn teeth(line: &[Point]) -> Vec<(Range<usize>, f64)> {
         let mut from = 1;
         for i in 1..n {
             // Half the tooth that would do for the middle one: a smaller one ends the run. The line's last point always does.
-            let tooth = i + 1 < n && stands[i].abs() >= TOOTH * distance(&line[i - 1].at, &line[i + 1].at) / 4.0;
+            // So does a point on the straight line between its neighbors: about a curve it is on a polygon's side, and the points beside it are the corners.
+            let tooth = i + 1 < n && js_min(stands[i].abs(), off[i].abs()) >= TOOTH * distance(&line[i - 1].at, &line[i + 1].at) / 4.0;
             if tooth && (i == from || (stands[i] > 0.0) != (stands[i - 1] > 0.0)) {
                 continue;
             }
@@ -637,8 +640,8 @@ mod tests {
     fn teeth_are_told_and_a_polygon_a_curve_and_a_drawn_zigzag_are_not() {
         // Twelve points, of which the first and the last have no neighbor on one side.
         assert_eq!(figures(&told(&straight(12, |i| to_and_fro(i, 0.05))).ragged), Some((10.0, 18.0, 10.0)));
-        let curved = told(&about(14, 11.46, |i| 5.0 + to_and_fro(i, 0.05))).ragged;
-        assert_eq!(figures(&curved).map(|f| (f.0, f.2)), Some((10.0, 10.0)));
+        let curved = told(&about(14, 11.46, |i| 5.0 + to_and_fro(i, 0.03))).ragged;
+        assert_eq!(figures(&curved).map(|f| (f.0, f.2)), Some((10.0, 6.0)));
 
         assert!(quiet(&straight(12, |_| 0.0)), "a straight line");
         assert!(quiet(&straight(6, |i| to_and_fro(i, 0.05))), "four teeth");
@@ -647,6 +650,19 @@ mod tests {
         assert!(quiet(&straight(40, |i| 3.0 * sin(i as f64 / 6.0))), "a wave");
         assert!(quiet(&about(25, 15.0, |_| 6.0)), "a circle of 24 points");
         assert!(quiet(&about(9, 45.0, |_| 6.0)), "an octagon");
+        // Every other point is in the middle of a side: the corners stand off by 0.6 ft, the others not at all.
+        assert!(quiet(&about(17, 11.25, |i| if i % 2 == 0 { 16.0 } else { 16.0 * cos(PI / 16.0) })), "a round corner in eight pieces that crosses an edge on each");
+    }
+
+    #[test]
+    fn the_rim_of_a_sheet_seen_from_both_sides_is_not_a_seam() {
+        let [c, s] = turn(35.0);
+        let at = |k: usize| {
+            let [x, y] = turn(7.5 * (k % 48) as f64);
+            ([300.0 + 6.0 * x, 6.0 * y * c, 6.0 * y * s], None)
+        };
+        let mid = ([300.0, 0.0, 0.0], None);
+        assert!(quiet(&(0..48).flat_map(|k| [three(mid, at(k), at(k + 1)), three(at(k + 1), at(k), mid)].concat()).collect::<Vec<_>>()));
     }
 
     /// Six wedges, 20 ft long and 0.4 ft wide, that meet in a point of a flat field, each lit its own way there.

@@ -9,7 +9,9 @@ use super::extent::walked_space;
 use super::floors::G_ZERO;
 use super::inside::{cut_from, CUT_OFF_FT};
 use super::paths::{crew_walk, places, walked_ids};
+use super::platforms::{out_of_room, platform_of};
 use super::walker::room_of_place;
+use super::work::Work;
 use crate::build::hull::kernel::closest_on_tri;
 use crate::build::rooms::{list_mesh, num_setting};
 use crate::checks::diagnostics_pathing::up_of;
@@ -28,6 +30,7 @@ use crate::geometry::rasterise::{mesh_tris, tri_normal, Tri};
 use crate::geometry::state::flight_state;
 use crate::geometry::voids::{is_inside_void, void_containing, VoidKind};
 use crate::mesh::Mesh;
+use crate::model::edit::State;
 use crate::model::mat4::{apply_point, invert_affine};
 use crate::vec3::{add_scaled, cross, distance, dot, scale, sub, Vec3};
 use std::collections::HashSet;
@@ -62,9 +65,13 @@ pub fn people_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Proble
         let detail = format!("In {} people leave the ship at {} of the places tried{when}. In flight they are left behind.", r.name, off.len());
         out.push(found("walked-off-ship", severity, "People here leave the ship", detail, "Add Outer Barrier puts a barrier round the room.", &walked_ids(r), off.iter().map(|o| o.at).collect()));
     }
-    for (_, r) in c.rooms.iter().flat_map(|e| e.rooms.iter()).filter(|(_, r)| r.walked != Walked::Nowhere && r.inside.is_empty()) {
+    for (key, r) in c.rooms.iter().flat_map(|e| e.rooms.iter()).filter(|(_, r)| r.walked != Walked::Nowhere && r.inside.is_empty()) {
         let theirs = if let Some(Space::Parts(ids)) = walked_space(r) { &ids[..] } else { &[] };
         if walked_ids(r).iter().chain(theirs).any(|id| d.parts.held(*id).is_some_and(|p| p.ty == ROOM_VOID)) {
+            continue;
+        }
+        // A platform outside its room has no parts, and is told as that (checks_places.rs).
+        if platform_of(r).is_some() && !out_of_room(&Work::reading(&State::new(d.clone(), c.clone()))?, key)?.is_empty() {
             continue;
         }
         let parts: Vec<PartId> = super::contents::own_parts(r).into_iter().filter(|id| d.parts.held(*id).is_some()).collect();
@@ -100,15 +107,28 @@ pub(super) fn crew_answered(d: &Arc<Design>, c: &Companion, found: &[Problem]) -
             theirs.extend(room_of_place(d, &at, flight_state())?);
         }
     }
-    let answered = |p: &Problem| {
-        if OF_ALL.iter().any(|id| p.id == *id) {
-            return unlaid;
+    // A platform goes by the name of its room, so what is told of the two together may be about places in the room alone.
+    let floating = |p: &Problem| -> Result<bool, SohError> {
+        let Some(l) = p.points.as_ref().filter(|l| !l.is_empty()) else { return Ok(false) };
+        for at in l {
+            if !void_containing(d, at, flight_state(), Some(&[VoidKind::Room]), None)?.is_some_and(|v| unwalked.contains(&v.id)) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    let answered = |p: &Problem| -> Result<bool, SohError> {
+        if !asked(p) || OF_ALL.iter().any(|id| p.id == *id) {
+            return Ok(asked(p) && unlaid);
         }
         // A doorway and a flight of stairs have a space of their own that goes by a room's name.
         let voids: Vec<&PartId> = p.parts.iter().filter(|id| d.parts.held(**id).is_some_and(|x| x.ty == ROOM_VOID) && !joints.contains(id)).collect();
-        asked(p) && !voids.is_empty() && (voids.iter().all(|id| unwalked.contains(id)) || unlaid && voids.iter().all(|id| walked.contains(id) && !theirs.contains(id)))
+        if unlaid && !voids.is_empty() && voids.iter().all(|id| (walked.contains(id) || unwalked.contains(id)) && !theirs.contains(id)) {
+            return Ok(true);
+        }
+        Ok(!voids.is_empty() && voids.iter().all(|id| unwalked.contains(id)) || floating(p)?)
     };
-    Ok(found.iter().map(answered).collect())
+    found.iter().map(answered).collect()
 }
 
 /// A place whose walked part isn't the one its last path joint is in. Crew count as arrived only in the room of the place

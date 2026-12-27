@@ -33,6 +33,7 @@ use crate::js::jsnum::js_round;
 use crate::model::index::Box3;
 use crate::model::mat4::{apply_point, invert_affine, Mat4};
 use crate::vec3::{add, add_scaled, box_of, clamp, cross, dot, length, scale, sub, unit_recip_or_zero, Bounds, Vec3};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Patches that run to a center are cut off this far over the floor, above any jump.
@@ -805,7 +806,8 @@ pub fn gravity_notes(before: &Arc<Design>, after: &Arc<Design>, c: &Arc<Companio
     let now = walked_count(after, c, key);
     // Only the record after is at hand, so what the room had before is told by its groups.
     let groups: Vec<String> = r.light.iter().map(|l| l.group.to_string()).collect();
-    let was = before.parts.iter().filter(|p| p.ty == ROOM_VOID && groups.contains(&crate::build::rooms::group_text(p))).count();
+    let others: HashSet<PartId> = c.rooms.iter().flat_map(|e| e.rooms.iter()).filter(|(k, _)| *k != key).flat_map(|(_, o)| o.parts.iter().filter_map(|p| p.part)).collect();
+    let was = before.parts.iter().filter(|p| p.ty == ROOM_VOID && !others.contains(&p.id) && groups.contains(&crate::build::rooms::group_text(p))).count();
     if now != was && now > 1 {
         out.push(format!("{name} is now {now} walkable parts, before {was}. The game looks through all of a ship's parts for everyone aboard each time they move, so more of them cost more."));
     }

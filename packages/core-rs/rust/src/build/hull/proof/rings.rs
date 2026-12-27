@@ -100,7 +100,7 @@ fn the_kinds_of_form_are_closed_and_outward() {
     // A ridge on the middle here and off it there.
     closed(&drawn(Axis::Y, true, &[(0.0, &ridged), (20.0, &[[2.0, 0.0, 0.0], [6.0, 4.0, 0.0], [2.0, 9.0, 0.5]])]));
     // A round nacelle that ends in a point.
-    let ring = |r: f64| -> Vec<[f64; 3]> { (0..16).map(|i| f64::from(i) * PI / 8.0).map(|a| [12.0 + r * a.cos(), 3.0 + r * a.sin(), 0.0]).collect() };
+    let ring = |r: f64| -> Vec<[f64; 3]> { (0..16).map(|i| f64::from(i) * PI / 8.0).map(|a| [12.0 + r * cos(a), 3.0 + r * sin(a), 0.0]).collect() };
     let (thin, thick, tip) = (ring(1.5), ring(3.0), ring(0.0));
     closed(&drawn(Axis::Y, false, &[(0.0, &thin), (4.0, &thick), (30.0, &thick), (38.0, &tip)]));
     // A pylon out to the side that ends in an edge.
