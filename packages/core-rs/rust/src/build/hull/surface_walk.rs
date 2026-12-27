@@ -38,9 +38,10 @@ use crate::js::jsnum::{js_max, js_min, js_sign, to_fixed, to_js_string};
 use crate::js::map::{JsMap, JsSet};
 use crate::planned::Makers;
 use crate::vec3::{Vec2, Vec3, add, cross, cross2, distance, dot, length as len, lerp_weighted as lerp, newell, scale, sub, unit_div_or_x, unit_recip as unit};
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 /// Adds the edits this file brings: none.
 pub fn register(_: &mut Makers) {}
@@ -878,6 +879,9 @@ const ROUTE_MORE_TEXT: &str = "13 mm";
 /// The most rounds of adding corners on edges, or points inside pieces, to clear thin triangles: a bound on the work.
 ///.
 const EASE_ROUNDS: usize = 16;
+/// The most corners that are cut into triangles again and again in one imprint to mend thin ones, for a caller that counts its work: each point tried cuts the whole
+/// piece again, and a long line of many corners across one large face would take minutes.
+const EASE_WORK: f64 = 40_000.0;
 /// How far a corner added on an edge must be from the other edges of the pieces on it: half as much again as the sliver line.
 ///.
 const EASE_CLEAR_FT: f64 = 1.5 * SNAP_FT;
@@ -1010,6 +1014,9 @@ struct Offer {
 }
 
 /// One call of imprint_loops at work.
+/// Why an imprint stops when the caller's work is used up.
+pub(crate) const TOO_MUCH: &str = "it takes too long to work out";
+
 struct Imprint<'a> {
     m: &'a HullMesh,
     what: &'a str,
@@ -1039,6 +1046,9 @@ struct Imprint<'a> {
     added: Vec<Vec3>,
     /// For a loop's corner across a narrow tip, by its id: the tip's corner.
     tip_of_id: HashMap<u32, u32>,
+    /// ThinWays::work, and what is left of it for points that mend thin triangles here.
+    work: Option<Rc<Cell<f64>>>,
+    easing: Option<Rc<Cell<f64>>>,
 }
 
 fn longest3(a: f64, b: f64, c: f64) -> f64 {
@@ -1495,6 +1505,15 @@ impl<'a> Imprint<'a> {
             let [a, b, c] = t.map(|i| at2d[i as usize]);
             !u.many || inside_sides(&[(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0], &sides)
         };
+        if let Some(w) = &self.work {
+            // Whether each triangle is inside asks all the sides.
+            let n = ps.len() as f64;
+            w.set(w.get() - n * (1.0 + sides.len() as f64 / 200.0));
+            if !(w.get() > 0.0) {
+                return self.refuse(TOO_MUCH.to_owned());
+            }
+        }
+        let easing = self.easing.as_ref().map_or(0.0, |w| w.get());
         let clear_of = |q: &Vec2, xs: &[Vec2]| xs.iter().all(|x| hypot2(x[0] - q[0], x[1] - q[1]) >= SNAP_FT);
         let r = rebuild_flat(
             &sorted,
@@ -1513,9 +1532,12 @@ impl<'a> Imprint<'a> {
                     inside_sides(q, &sides) && off_sides(*q, &sides) >= SNAP_FT && across.iter().all(|(a, b, _)| seg_dist2(*q, flat[*a], flat[*b]) >= SNAP_FT) && clear_of(q, &flat) && clear_of(q, more)
                 })),
                 with_fixed: Some(true),
-                work: None,
+                work: self.easing.clone(),
             },
         )?;
+        if let (Some(work), Some(left)) = (&self.work, &self.easing) {
+            work.set(work.get() - (easing - left.get()));
+        }
         let mut all = flat;
         all.extend(&r.points[ps.len()..]);
         let got: Vec<[u32; 3]> = r.tris.iter().map(|t| t.map(back)).collect();
@@ -1661,7 +1683,7 @@ impl<'a> Imprint<'a> {
             }
             // Past the last round nothing more is added: every piece is cut with every corner on its edges, and what is still
             // thin is judged as it is.
-            if !ease || round >= EASE_ROUNDS {
+            if !ease || round >= EASE_ROUNDS || self.easing.as_ref().is_some_and(|w| !(w.get() > 0.0)) {
                 break;
             }
             let mut again: BTreeSet<usize> = BTreeSet::new();
@@ -2034,7 +2056,10 @@ pub fn imprint_loops(m: &HullMesh, loops: &[Vec<SurfacePoint>], what: &str, opts
         held_tris: HashMap::new(),
         added: vec![],
         tip_of_id: HashMap::new(),
+        work: opts.and_then(|o| o.thin.as_ref()).and_then(|t| t.work.clone()),
+        easing: None,
     };
+    w.easing = w.work.as_ref().map(|_| Rc::new(Cell::new(EASE_WORK)));
     let nv = m.pos.len() as u32;
 
     // Every side of every loop, traced on the mesh as given.

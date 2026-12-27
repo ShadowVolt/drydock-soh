@@ -603,7 +603,7 @@ pub fn prepare(m: &Arc<HullMesh>, list: &[[u32; 2]], what: &str, soft: bool, by_
                 let two: Vec<&Edge> = es.iter().map(|i| &edges[*i]).filter(|e| e.beside(r)).collect();
                 let turns = |e: &Edge, f: &Edge| dot(&f.away(v), &e.into(r)) > 1e-6 && dot(&e.away(v), &f.into(r)) > 1e-6;
                 if two.len() != 2 || !turns(two[0], two[1]) {
-                    return Err(corner(format!("this version can't bevel the corner at {p}, as a face there turns inwards at it"), v));
+                    return Err(corner(format!("this version can't bevel the corner at {p}, as a face there turns inwards at it; the join of two parts is rounded by fillet_parts, before they are united"), v));
                 }
             }
             joints.set(v, Joint { v, edges: es, plane: [0.0; 3], smooth: false, notch: None, cap: None });

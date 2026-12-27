@@ -16,10 +16,9 @@ use crate::build::hull::boolean::{BooleanMode, BooleanOptions, BooleanResult, bo
 use crate::build::hull::frames::point_text as at;
 use crate::build::hull::hints::builds_hint;
 use crate::build::hull::kernel::{EdgeUses, HullMesh, MeshTri, SNAP_FT, edge_uses, renamed, segment_distance, to_mesh};
-use crate::build::hull::push_pull::metres;
 use crate::build::hull::refusal::{Caught, Stop};
 use crate::build::hull::slice::SurfacePoint;
-use crate::build::hull::surface_walk::{Around, ImprintOptions, ImprintOptionsNearlyFlat, Imprinted, NarrowTip, ROUTE_FT, WalkResult, WalkResultStopped, imprint_loops, key_of, walk_on};
+use crate::build::hull::surface_walk::{Around, ImprintOptions, ImprintOptionsNearlyFlat, Imprinted, NarrowTip, ROUTE_FT, TOO_MUCH, WalkResult, WalkResultStopped, imprint_loops, key_of, walk_on};
 use crate::build::hull::thin::ThinWays;
 use crate::format::errors::SohError;
 use crate::format::units::FEET_PER_METER;
@@ -33,9 +32,10 @@ use crate::model::names::check_options;
 use crate::planned::Makers;
 use crate::vec3::{Vec3, add, cross, distance, dot, length as len, scale, sub, unit_recip as unit};
 use crate::wire::Value;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// Where a join has no room for the radius: a strip that narrows there, and ends on the seam where it comes to nothing.
@@ -202,20 +202,28 @@ fn cos_one_face() -> f64 {
     cos(PI / 180.0)
 }
 
+/// The most work, in corners cut into triangles (ThinWays::work), for a fillet of one radius all round with the others its refusal tries, and as much for the search of the
+/// largest: about 2 s on a PC of 2020. Counted and not timed, so that the same join gives the same answer everywhere.
+const TRY_WORK: f64 = 400_000.0;
+/// The same for one that narrows, which is trimmed again for each place it is refused at: about 8 s.
+pub(crate) const NARROW_WORK: f64 = 1_500_000.0;
+/// The most stations a join gets by a radius that is looked for.
+const MOST_STATIONS: f64 = 4000.0;
+
 /// The least bend between a shell's two faces at a corner of the seam that counts as an edge the ball turns about: half a
 /// degree..
 fn sin_edge() -> f64 {
     sin(PI / 360.0)
 }
 
-/// A short length for a person in millimeters, to a tenth.
-pub(crate) fn mm(ft: f64) -> String {
-    format!("{} mm", to_js_string(parse_js_number(&to_fixed((ft / FEET_PER_METER) * 1000.0, 1))))
+/// A radius or another short length for a person, to a thousandth of a foot.
+pub(crate) fn ft_text(ft: f64) -> String {
+    format!("{} ft", to_js_string(parse_js_number(&to_fixed(ft, 3))))
 }
 
 /// `tries` as a person reads them.
-fn mms(tries: &[f64], between: &str) -> String {
-    tries.iter().map(|r| mm(*r)).collect::<Vec<_>>().join(between)
+fn fts(tries: &[f64], between: &str) -> String {
+    tries.iter().map(|r| ft_text(*r)).collect::<Vec<_>>().join(between)
 }
 
 /// These multiples of a radius, each rounded up to a thousandth of a foot.
@@ -410,6 +418,8 @@ pub(crate) struct Joined {
     uses: EdgeUses,
     seam_ids: HashSet<u32>,
     tris_at: HashMap<u32, Vec<u32>>,
+    /// What is left of the work a fillet of it may do (TRY_WORK, NARROW_WORK).
+    work: Rc<Cell<f64>>,
 }
 
 impl Joined {
@@ -433,7 +443,21 @@ impl Joined {
                 }
             }
         }
-        Ok(Joined { u, m, side_of, own, uses, seam_ids, tris_at })
+        Ok(Joined { u, m, side_of, own, uses, seam_ids, tris_at, work: Rc::new(Cell::new(TRY_WORK)) })
+    }
+
+    /// Whether the work is used up: nothing more is tried then.
+    pub(crate) fn spent(&self) -> bool {
+        !(self.work.get() > 0.0)
+    }
+
+    /// Work for another way of going about it; without a number, that of one radius.
+    pub(crate) fn give_work(&self, work: Option<f64>) {
+        self.work.set(work.unwrap_or(TRY_WORK));
+    }
+
+    fn spend(&self, n: usize) {
+        self.work.set(self.work.get() - n as f64);
     }
 
     /// The triangle of shell x on the edge between two corners.
@@ -456,7 +480,8 @@ pub(crate) fn trim_union_by(u: &Joined, radius: f64, what: &str, builds: Builds<
     trim_union(u, radius, what, builds, placement, squared, thin)
 }
 
-/// Finds the largest fillet radius (in feet) that passes `can_build` on `u`, bounded by seam-angle minimum setback and shell clearance, using upward geometric bracketing (skipping isolated vertex-graze holes) followed by binary search.
+/// The largest radius in feet that passes `can_build` on `u`, to 2 %: from what the smaller shell could hold at the most down, each try three quarters of the last, then between
+/// the first that builds and the one before it. Bounded below by the least setback of the seams' widest angle.
 pub(crate) fn search_max_radius(u: &Joined, what: &str, can_build: impl Fn(f64) -> bool) -> Result<f64, Stop> {
     let mut widest_theta = 0.0_f64;
     for sm in &u.u.seams {
@@ -501,55 +526,29 @@ pub(crate) fn search_max_radius(u: &Joined, what: &str, can_build: impl Fn(f64) 
     let min_diag = js_min(shell_diag(0), shell_diag(1));
     let r_cap = js_max(r_min * 4.0, js_min(min_diag * js_max(1.0, tan_half), min_diag * 4.0));
 
+    // From the largest down. A small radius has the most stations and takes the longest, so none is tried that a larger one makes needless, and none so small
+    // that the join would get more of them than MOST_STATIONS.
     let round3 = |r: f64| (r * 1000.0).floor() / 1000.0;
-    let mut best: Option<f64> = None;
-    let mut hi: Option<f64> = None;
-    let mut probe = r_min;
-    for _ in 0..24 {
-        if probe > r_cap {
-            hi = Some(r_cap);
-            break;
+    let long = u.u.seams.iter().map(|s| (0..s.pos.len()).fold(0.0, |l, i| l + distance(&s.pos[i], &s.pos[(i + 1) % s.pos.len()]))).fold(0.0, js_max);
+    let least = js_max(r_min, 2.0 * long / MOST_STATIONS);
+    let mut tried: Option<f64> = None;
+    let mut probe = round3(r_cap);
+    let mut lo = loop {
+        if u.spent() {
+            break None;
         }
         if can_build(probe) {
-            best = Some(probe);
-            probe = round3(probe * 2.0).max(probe + 0.001);
-        } else if best.is_some() {
-            let skip = round3(probe * 1.15).max(probe + 0.001);
-            if skip <= r_cap && can_build(skip) {
-                best = Some(skip);
-                probe = round3(skip * 2.0).max(skip + 0.001);
-            } else {
-                hi = Some(probe);
-                break;
-            }
-        } else {
-            probe = round3(probe * 1.5).max(probe + 0.001);
+            break Some(probe);
         }
-    }
-    if best.is_none() {
-        for mult in [1.1, 1.25, 1.4] {
-            let r = round3(r_min * mult).max(r_min + 0.001);
-            if r <= r_cap && can_build(r) {
-                best = Some(r);
-                hi = Some(round3(r * 1.5).min(r_cap));
-                break;
-            }
+        tried = Some(probe);
+        if probe <= least {
+            break None;
         }
+        probe = js_max(round3(probe * 0.75), least);
     }
-    let Some(mut lo) = best else {
-        return Err(SohError::new(format!("{what}: no fillet radius builds for this join (tried from {} to {}); move the parts so the join has more room", mm(r_min), mm(r_cap))).into());
-    };
-    let mut hi = hi.unwrap_or(r_cap);
-    if hi <= lo {
-        return Ok(lo);
-    }
-    if hi == r_cap && can_build(hi) {
-        return Ok(hi);
-    }
-    for _ in 0..12 {
-        if hi - lo <= js_max(lo * 0.02, 0.002) {
-            break;
-        }
+    .ok_or_else(|| SohError::new(format!("{what}: no fillet radius builds for this join (tried from {} to {}); move the parts so the join has more room", ft_text(tried.unwrap_or(probe)), ft_text(r_cap))))?;
+    let mut hi = tried.unwrap_or(lo);
+    while hi - lo > js_max(lo * 0.02, 0.002) && !u.spent() {
         let mid = round3((lo + hi) * 0.5);
         if mid <= lo || mid >= hi {
             break;
@@ -557,12 +556,7 @@ pub(crate) fn search_max_radius(u: &Joined, what: &str, can_build: impl Fn(f64) 
         if can_build(mid) {
             lo = mid;
         } else {
-            let nudge = round3(mid + (hi - mid) * 0.1);
-            if nudge > mid && nudge < hi && (hi - lo) > lo * 0.1 && can_build(nudge) {
-                lo = nudge;
-            } else {
-                hi = mid;
-            }
+            hi = mid;
         }
     }
     Ok(lo)
@@ -763,9 +757,9 @@ impl Trim<'_> {
         let over = format!("the fillet would run over the edge at {}", at(&place));
         let tries = multiples(self.radius, &[0.8, 0.6, 0.4]);
         if let Some(found) = first_built(&tries, self.builds) {
-            return self.refuse(format!("{over}; a radius of {} ({} ft) builds", mm(found), to_fixed(found, 3)));
+            return self.refuse(format!("{over}; a radius of {} builds", ft_text(found)));
         }
-        let list = format!("{} and {}", mms(&tries[..2], ", "), mm(tries[2]));
+        let list = format!("{} and {}", fts(&tries[..2], ", "), ft_text(tries[2]));
         self.refuse(format!(
             "{over}; smaller radii don't build either ({list} tried), as the trim line from this join reaches that edge; move the parts so the join is further from it"
         ))
@@ -784,6 +778,11 @@ impl Trim<'_> {
     /// The trim lines of the joins imprinted, and the bands between them taken away.
     fn cut(&self, joins: Vec<Placed>) -> Result<Trimmed, Stop> {
         let (u, m) = (self.u, self.m);
+        // This trim and the strip on it, whose checks look at every triangle, and the rows' corners more than once.
+        u.spend(m.tris.len() + 8 * self.points.borrow().len());
+        if u.spent() {
+            return self.refuse(TOO_MUCH.to_owned());
+        }
         // ---- both loops of every join imprinted at once; loops through narrow tips' corners where the imprint asks
         // (A point several stations share is in its loop once.) A strip that ends on the seam has one loop: A's line from its
         // start to its end, and B's line back.
@@ -822,7 +821,7 @@ impl Trim<'_> {
                 removed
             })),
             nearly_flat: Some(ImprintOptionsNearlyFlat { of: Box::new(|i| m.tris[i as usize].v.iter().any(|k| u.seam_ids.contains(k))), plane: SNAP_FT }),
-            thin: Some(self.thin.clone()),
+            thin: Some(ThinWays { work: Some(u.work.clone()), ..self.thin.clone() }),
         };
         let mut round = 0;
         let (imp, band) = loop {
@@ -835,10 +834,10 @@ impl Trim<'_> {
                     // A larger radius sets the line further back from the seam; it is offered only when it has been built.
                     let tries = multiples(self.radius, &[1.5, 2.0]);
                     return Err(SohError::new(match first_built(&tries, self.builds) {
-                        Some(found) => format!("{said}; a radius of {} ({} ft) builds", mm(found), to_fixed(found, 3)),
+                        Some(found) => format!("{said}; a radius of {} builds", ft_text(found)),
                         None => format!(
                             "{said}, and larger radii don't clear it ({} tried); that usually means the seam turns sharply there, so move the parts until it runs straighter",
-                            mms(&tries, " and ")
+                            fts(&tries, " and ")
                         ),
                     })
                     .into());
@@ -914,18 +913,18 @@ impl Trim<'_> {
             let most = js_min(TIP_MOVE_FT, TIP_MOVE_SHARE * setback);
             // What is wrong, where, and how far from the corner the face is wide enough (as imprint_loops gives it, with its 5%).
             let narrow = format!(
-                "a trim line would cut across the narrow tip of a face {} from its corner at {}, leaving a sliver; the face is wide enough to cut {} cm or more from that corner",
-                metres(tip.from, None),
+                "a trim line would cut across the narrow tip of a face {} from its corner at {}, leaving a sliver; the face is wide enough to cut {} or more from that corner",
+                ft_text(tip.from),
                 at(&p),
-                to_js_string((tip.need * 1.05 * 30.48).ceil())
+                ft_text((tip.need * 1.05 * 100.0).ceil() / 100.0)
             );
             // Another radius is offered only when it has been built: a fifth larger, a fifth smaller, then half as large again.
             let wider = || -> String {
                 let others = multiples(self.radius, &[1.2, 0.8, 1.5]);
                 let shift = "move the parts so the line crosses the face where it is wider";
                 match first_built(&others, self.builds) {
-                    Some(other) => format!("use a radius of {} ({} ft), which builds, or {shift}", mm(other), to_fixed(other, 3)),
-                    None => format!("{shift} (radii of {} don't build either)", mms(&others, ", ")),
+                    Some(other) => format!("use a radius of {}, which builds, or {shift}", ft_text(other)),
+                    None => format!("{shift} (radii of {} don't build either)", fts(&others, ", ")),
                 }
             };
             if self.u.seam_ids.contains(&tip.corner) {
@@ -936,12 +935,12 @@ impl Trim<'_> {
                 let by: Vec<f64> = [share * 1.03, share * 1.03 * 1.25].into_iter().filter(|x| *x <= LARGER_MOST).collect();
                 let tries = multiples(self.radius, &by);
                 if let Some(found) = first_built(&tries, self.builds) {
-                    return self.refuse(format!("{narrow}; that corner is on the seam, and a radius of {} ({} ft) builds", mm(found), to_fixed(found, 3)));
+                    return self.refuse(format!("{narrow}; that corner is on the seam, and a radius of {} builds", ft_text(found)));
                 }
                 let tried = if tries.is_empty() {
                     format!("no radius up to {} times this one would move the line that far", to_js_string(LARGER_MOST))
                 } else {
-                    format!("a larger radius doesn't clear it ({} tried)", mms(&tries, " and "))
+                    format!("a larger radius doesn't clear it ({} tried)", fts(&tries, " and "))
                 };
                 return self.refuse(format!("{narrow}; that corner is on the seam, and {tried}; move the parts so the join crosses that face where it is wider"));
             }
@@ -961,9 +960,9 @@ impl Trim<'_> {
             if d.d > most {
                 return self.refuse(format!(
                     "{narrow}; that corner is {} from the line, too far to take the line through it (it may move {} there, a quarter of its {} from the seam), so {}",
-                    metres(d.d, None),
-                    metres(most, None),
-                    metres(setback, None),
+                    ft_text(d.d),
+                    ft_text(most),
+                    ft_text(setback),
                     wider()
                 ));
             }
@@ -1072,11 +1071,11 @@ impl<'t, 'a> Seam<'t, 'a> {
             let least = (MIN_SETBACK_MM * tan(js_min(widest, (FLAT_DEG * PI) / 180.0) / 2.0) - 1e-6).ceil();
             let least_ft = ((least / 1000.0) * FEET_PER_METER * 1000.0).ceil() / 1000.0;
             return t.refuse(format!(
-                "the radius is too small where the shells meet at {said}° at {}: the trim line would be {} from the seam there, and it needs {MIN_SETBACK_MM} mm; use a radius of {} mm ({} ft) or more",
+                "the radius is too small where the shells meet at {said}° at {}: the trim line would be {} from the seam there, and it needs {}; use a radius of {} or more",
                 at(p),
-                mm(e.setback),
-                to_js_string(least),
-                to_fixed(least_ft, 3)
+                ft_text(e.setback),
+                ft_text(MIN_SETBACK_FT),
+                ft_text(least_ft)
             ));
         }
         Ok(())

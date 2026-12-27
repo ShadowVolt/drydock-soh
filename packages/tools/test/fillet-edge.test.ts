@@ -80,7 +80,7 @@ describe('rounding a seam that runs into an edge', () => {
   it('the largest radius is one that has room along half of the join or more', async () => {
     await blockAtWall();
     const { said } = await fillet('max');
-    expect(said).toMatch(/Chose max safe radius/);
+    expect(said).toMatch(/Chose \d/);
     expect(Number(/(\d+)% of the join has the full/.exec(said)?.[1])).toBeGreaterThanOrEqual(50);
     expect(loose(1)).toBe(0);
   });
@@ -96,6 +96,6 @@ describe('rounding a seam that runs into an edge', () => {
   it('a post too short for the radius all round is refused with a smaller one that builds', async () => {
     await hull(api.box([0, 0, 0], [10, 10, 2]));
     await hull(api.box([4, 4, 1], [6, 6, 2.5]));
-    await expect(fillet(0.6)).rejects.toThrow(/ft\) builds/);
+    await expect(fillet(0.6)).rejects.toThrow(/a radius of [\d.]+ ft builds/);
   });
 });
