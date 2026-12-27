@@ -41,7 +41,10 @@ const read = (input: unknown) => tools.find((t) => t.name === 'read_reference')!
 describe('the ship beside a reference, and a place on them', () => {
   it('beside shows both at one scale', async () => {
     const r = await read({ id: 'ref-1', beside: true, size: 256 });
-    expect(api.pngSize(r.images![0]!.png)).toEqual([514, 256]);
+    const [wide, high] = api.pngSize(r.images![0]!.png);
+    expect(wide).toBe(514);
+    // Over the pictures a band with their titles.
+    expect(high).toBeGreaterThan(256);
     // The camera sees 100 ft in 256 pixels.
     expect(r.text).toContain('1 ft is 2.56 pixels');
   });

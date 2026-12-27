@@ -42,7 +42,7 @@ pub mod interior_light {
 }
 
 named! {
-    /// How the ship is drawn: as the designer's Preview shows it, as its plain edit view does, under way in the game, or in the app's Form look, one gray with lines where
+    /// How the ship is drawn: as the designer's Preview shows it, as its plain edit view does, under way in the game, or in the look Form, one gray with lines where
     /// it bends (form_look.rs).
     pub enum Look {
         Preview = "preview",

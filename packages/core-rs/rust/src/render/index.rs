@@ -47,7 +47,7 @@ use crate::render::marks::ruler::{draw_ruler, RulerInput};
 use crate::render::own_textures::{EmpireOptions, ShownEmpire};
 use crate::render::part_colors::{color_line, draw_faint, tint};
 use crate::render::pixel_owners::pixel_owners;
-use crate::render::raster::{clip_project, depth_slack, downsample, draw_blended, draw_disc, draw_line, draw_opaque, draw_text, fill_rect, outlines, scan_tri, to_screen, ClipPlane, Frame, OutlineOptions, ScreenTri};
+use crate::render::raster::{clip_project, depth_slack, downsample, draw_blended, draw_disc, draw_line, draw_opaque, draw_text, fill_rect, outlines, scan_tri, scan_tri_over, to_screen, ClipPlane, Frame, OutlineOptions, ScreenTri};
 use crate::render::sampler::{Texture, PALETTE_TEXTURE_LIMIT_BYTES};
 use crate::render::scene::{build_scene, check_doors, designer_state, finite, finite_tri, in_room, preview_state, read_doors, solid_faces, DoorsShown, Scene, SceneOptions};
 use crate::render::single_user::single_user_empire;
@@ -147,6 +147,10 @@ pub struct RenderOptions {
     pub color_parts: Option<Vec<PartId>>,
     /// Part ids drawn alone and framed; every other part that `leave_out` doesn't take is a faint outline.
     pub only: Option<Vec<PartId>>,
+    /// Part ids outlined in orange with their numbers, seen through whatever hides them; nothing is laid over their own surface, as `highlight` does.
+    pub mark: Option<Vec<PartId>>,
+    /// Lines drawn in the marks' orange, each a list of points in feet, fainter where the ship is in front of them: the edges a change made.
+    pub mark_lines: Option<Vec<Vec<Vec3>>>,
     /// Marks in feet along the picture's edges (marks/ruler.rs; default false). Not on a contact sheet.
     pub ruler: Option<bool>,
 }
@@ -576,6 +580,9 @@ impl<'a> Job<'a> {
     /// are read.
     fn check_options(&self, view: Option<&RenderOptionsView>) -> Result<(), SohError> {
         let (o, refuse) = (self.o, |why: &str| Err(SohError::new(why)));
+        if !o.mark_lines.iter().flatten().flatten().all(|p| finite(&p[..])) {
+            return refuse("markLines is a list of lines, each a list of points [x, y, z] in feet");
+        }
         if !o.sketches.iter().flatten().flatten().all(|p| finite(&p[..])) {
             return refuse("sketches is a list of strokes, each a list of points [x, y, z] in feet");
         }
@@ -1103,7 +1110,7 @@ fn render_rgb<'a>(job: &'a Job<'_>, view: Option<&RenderOptionsView>, size: u32,
         blend_top = describe.then(|| vec![-1; f.id.len()]);
         is_hl = draw_flat(&mut f, scene, &cam, &FlatOptions { cutaway: opened, highlight: &highlight, planes: &planes, dark, outlines: outlined }, blend_top.as_deref_mut());
     } else if job.look() == Look::Form {
-        let r = draw_form(&mut f, scene, &cam, &FormDrawOptions { opened, planes: &planes, highlight: &highlight, highlight_color: HIGHLIGHT, outlines: outlined, ss: ssf })?;
+        let r = draw_form(&mut f, scene, &cam, &FormDrawOptions { opened, planes: &planes, highlight: &highlight, highlight_color: HIGHLIGHT, outlines: outlined, solid_windows: !shot.inside })?;
         is_hl = r.is_hl;
         blend_top = Some(r.blend_top);
         notes.extend(r.notes);
@@ -1146,7 +1153,7 @@ fn render_rgb<'a>(job: &'a Job<'_>, view: Option<&RenderOptionsView>, size: u32,
         notes.extend(scene.notes.iter().cloned().chain(r.notes));
     }
     if let Some(parts) = &o.color_parts {
-        tint(&mut f, scene, blend_top.as_deref(), parts);
+        tint(&mut f, scene, blend_top.as_deref(), parts, job.look() == Look::Form);
     }
     // The display modes. Face orientation: back faces red where nothing nearer hides them. Wireframe: the fill painted out
     // (the parts each pixel shows are kept for the description), and the depth with it, so every line below shows.
@@ -1173,7 +1180,7 @@ fn render_rgb<'a>(job: &'a Job<'_>, view: Option<&RenderOptionsView>, size: u32,
 
     // Overlays.
     if !job.others.is_empty() {
-        draw_faint(&mut f, job.whole, &job.others, &cam, clip, ssf);
+        draw_faint(&mut f, job.whole, &job.others, &cam, clip, ssf, blend_top.as_deref());
     }
     if wireframe {
         // Each part's outlines as the picture shows it: a door, gear or lift in the state drawn, as solid draws it.
@@ -1215,6 +1222,11 @@ fn render_rgb<'a>(job: &'a Job<'_>, view: Option<&RenderOptionsView>, size: u32,
     if !highlight.is_empty() {
         draw_highlight(&mut f, scene, &cam, &planes, &highlight, &is_hl);
     }
+    for stroke in o.mark_lines.iter().flatten() {
+        let pen = Pen { color: MARK, width: 1.5 * ssf, alpha: 1.0, hidden: 0.55 };
+        stroke.windows(2).for_each(|s| draw_segment(&mut f, &cam, clip, &s[0], &s[1], &pen));
+    }
+    let marked = draw_marks(&mut f, scene, &cam, &planes, o.mark.as_deref().unwrap_or(&[]), ssf);
     let mut markers: Vec<Vec3> = vec![];
     let r = (if ov.problems.len() > 40 { 3.5 } else { 5.5 }) * ssf;
     for pt in &ov.problems {
@@ -1230,7 +1242,7 @@ fn render_rgb<'a>(job: &'a Job<'_>, view: Option<&RenderOptionsView>, size: u32,
     }
     let mut rgb = downsample(&f, ss);
     if o.labels.unwrap_or(true) {
-        draw_labels(&mut rgb, size, &label_input(job, size, view, &ov, markers, scene, &highlight, &cam, ssf));
+        draw_labels(&mut rgb, size, &label_input(job, size, view, &ov, markers, scene, &highlight, &cam, ssf, marked));
     }
     if o.ruler == Some(true) && sheet.is_none() {
         let target = if let RenderOptionsView::CustomView(v) = view { Some(v.target) } else { None };
@@ -1279,6 +1291,39 @@ fn draw_highlight(f: &mut Frame, scene: &Scene, cam: &Camera, planes: &[ClipPlan
     }
 }
 
+const MARK: Vec3 = [1.0, 0.45, 0.0];
+/// More parts than this are outlined as one, without numbers.
+const MARKED_ALONE: usize = 12;
+
+/// The outline of each of `parts` round all it covers, its holes too, and where its number goes in the picture: over its highest point, off its surface.
+fn draw_marks(f: &mut Frame, scene: &Scene, cam: &Camera, planes: &[ClipPlane], parts: &[PartId], ss: f64) -> Vec<Vec3> {
+    let (w, h) = (f.w as usize, f.h as usize);
+    let mut numbers = vec![];
+    let mut line = vec![false; w * h];
+    for of in parts.chunks(if parts.len() > MARKED_ALONE { parts.len() } else { 1 }) {
+        let mut mask = vec![false; w * h];
+        for i in (0..scene.n as usize).filter(|i| of.contains(&PartId(scene.part[*i] as u16)) && f64::from(scene.opacity[*i]) > SEEN) {
+            let [a, b, c] = corners(scene, cam, i);
+            for t in clip_project(cam, &a, &b, &c, planes) {
+                scan_tri_over(f.w, f.h, &t, 0.02, |p, _, _, _| mask[p] = true);
+            }
+        }
+        let Some(first) = mask.iter().position(|m| *m) else { continue };
+        if let [id] = of {
+            numbers.push([(first % w) as f64 / ss, (first / w) as f64 / ss - 13.0 * if w as f64 / ss >= 600.0 { 2.0 } else { 1.0 }, f64::from(id.0)]);
+        }
+        // Three of the frame's pixels wide, outside what it covers.
+        for p in (0..w * h).filter(|p| !mask[*p]) {
+            let (x, y) = (p % w, p / w);
+            line[p] |= (y.saturating_sub(3)..(y + 4).min(h)).any(|v| mask[v * w + x]) || (x.saturating_sub(3)..(x + 4).min(w)).any(|u| mask[y * w + u]);
+        }
+    }
+    for (px, _) in f.rgb.as_chunks_mut::<3>().0.iter_mut().zip(line).filter(|(_, l)| *l) {
+        *px = MARK.map(|c| c as f32);
+    }
+    numbers
+}
+
 /// Each sample's part, or -1 for none. A sample's surface is its nearest one: the translucent one where there is one,
 /// unless it is clear (opacity 0), which shows the opaque one under it. pixel_owners, given these, says which parts own a
 /// pixel of the picture: a lone sample (a pinhole, where two triangles' shared edge runs exactly through sample centers and
@@ -1319,7 +1364,7 @@ fn point_text(p: &Vec3) -> String {
 
 /// The labels' input: caption, scale bar, the legend for what the overlays show, and where markers and ids sit.
 #[allow(clippy::too_many_arguments)]
-fn label_input(job: &Job<'_>, size: u32, view: &RenderOptionsView, ov: &Left<'_>, markers: Vec<Vec3>, scene: &Scene, highlight: &JsSet<PartId>, cam: &Camera, ss: f64) -> LabelInput<'static> {
+fn label_input(job: &Job<'_>, size: u32, view: &RenderOptionsView, ov: &Left<'_>, markers: Vec<Vec3>, scene: &Scene, highlight: &JsSet<PartId>, cam: &Camera, ss: f64, marked: Vec<Vec3>) -> LabelInput<'static> {
     let mut legend: Vec<(String, Vec3)> = vec![];
     let mut say = |text: &str, c: Vec3| legend.push((text.to_owned(), c.map(|x| js_round(x * 255.0))));
     for (k, name) in Shown::ALL.into_iter().zip(["ROOM VOID", "HULL VOID", "ENVIRONMENT VOID", "BARRIER"]) {
@@ -1345,7 +1390,7 @@ fn label_input(job: &Job<'_>, size: u32, view: &RenderOptionsView, ov: &Left<'_>
     }
     // Highlighted parts' ids, at the middle of each part's corners the clip planes leave; none for a part they cut away
     // whole.
-    let mut ids = vec![];
+    let mut ids = marked;
     for id in highlight.iter() {
         let (mut sum, mut count) = ([0.0; 3], 0.0);
         for i in (0..scene.n as usize).filter(|i| scene.part[*i] == i32::from(id.0) && f64::from(scene.opacity[*i]) > SEEN) {

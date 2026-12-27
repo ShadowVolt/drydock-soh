@@ -25,3 +25,8 @@ export function cameraNamed(s: Session, name: string, given: CustomView | ViewNa
   if (s.cameras.size > MAX_KEPT) s.cameras.delete(s.cameras.keys().next().value!);
   return given;
 }
+
+/** The refusal of a picture's size that the render would refuse under a name no caller knows. */
+export function checkSize(size: number | undefined): void {
+  if (size !== undefined && !(Number.isInteger(size) && size >= 16 && size <= 4096)) throw new ToolRefused(`render_view: size must be a whole number of pixels from 16 to 4096, not ${size}`);
+}

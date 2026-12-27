@@ -179,6 +179,10 @@ export interface RenderOptions {
     colorParts?: readonly number[];
     /** Part ids drawn alone, and framed; the others, but for those `leaveOut` takes, are faint outlines. */
     only?: readonly number[];
+    /** Part ids outlined in orange with their numbers, seen through whatever hides them, their own surface left as it is. */
+    mark?: readonly number[];
+    /** Lines in the same orange, each a list of points in feet, fainter where the ship is in front of them. */
+    markLines?: readonly (readonly Vec3[])[];
     /** Marks in feet along the edges of a picture without perspective, in the ship's own numbers along an axis (default false; not on a contact sheet). */
     ruler?: boolean;
 }

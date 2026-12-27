@@ -5,6 +5,7 @@ import { partText } from '../../part-words';
 import { questions } from '../../questions';
 import type { Session } from '../../session';
 import { ToolRefused, type ToolResult } from '../../tool';
+import { checkSize } from './cameras';
 
 /** Where each named view looks from, and which way is up on it (core's render/cameras.rs). */
 const FROM: Readonly<Record<ViewName, readonly [Vec3, Vec3]>> = {
@@ -68,12 +69,46 @@ function listed(names: Readonly<Record<string, string>>, ids: readonly number[])
   return ids.length > 10 ? `${said} and ${ids.length - 10} more` : said;
 }
 
+/** The edges round a part's faces, holes too, by their two ends to 1/1024 ft. */
+function edges(d: Design, part: number): Map<string, readonly [Vec3, Vec3]> {
+  const t = questions.topology(d, part, null);
+  const found = new Map<string, readonly [Vec3, Vec3]>();
+  if (!t) return found;
+  const at = (i: number): Vec3 => [t.points[3 * i]!, t.points[3 * i + 1]!, t.points[3 * i + 2]!];
+  for (let k = 0; k < t.loopFaces.length; k++) {
+    const loop = Array.from(t.loopPoints.subarray(t.loopStarts[k]!, t.loopStarts[k + 1] ?? t.loopPoints.length), at);
+    loop.forEach((p, i) => {
+      const ends = [p, loop[(i + 1) % loop.length]!] as const;
+      found.set(ends.map((q) => q.map((x) => Math.round(x * 1024) + 0).join()).sort().join(' '), ends);
+    });
+  }
+  return found;
+}
+
+/** The most lines that are marked: more tell nothing. */
+const MOST_LINES = 3000;
+
+/** The edges only the ship before has, and those only the ship now has, of the parts in both. A part with more than half its edges new was moved or made over: its outline says enough. */
+function changedEdges(before: Design, after: Design, parts: readonly number[]): [Vec3[][], Vec3[][]] {
+  const old: Vec3[][] = [], made: Vec3[][] = [];
+  for (const part of parts) {
+    const a = edges(before, part), b = edges(after, part);
+    const lost = [...a].filter(([name]) => !b.has(name)), won = [...b].filter(([name]) => !a.has(name));
+    if (lost.length * 2 > a.size) continue;
+    old.push(...lost.map(([, ends]) => [...ends]));
+    made.push(...won.map(([, ends]) => [...ends]));
+    if (old.length + made.length > MOST_LINES) return [[], []];
+  }
+  return [old, made];
+}
+
 /**
  * Both drawn with `opts` from `view`, and put side by side (questions.sideBySide). A named view fits itself to what it draws, so it is made a camera without perspective here that holds both.
- * The last change is Session.lastChange; refused when there is none since the design was opened. The parts it added or changed are named, and highlighted when `opts` highlights nothing.
+ * The last change is Session.lastChange; refused when there is none since the design was opened. The parts it added, changed or took away are named, and outlined when `opts` highlights nothing; no color is laid over them, as the change may be a hole or paint. The edges that a cut or another edit made or took away are drawn in the same orange, through what hides them.
  */
 export async function beforeAfter(s: Session, opts: RenderOptions, view: ViewName | CustomView): Promise<ToolResult> {
   const doc = s.requireDoc('render_view');
+  checkSize(opts.size);
   const change = s.lastChange;
   if (!change) throw new ToolRefused('render_view: before_after shows the last change, and none was made since the design was opened');
   const now = s.pairNow(doc);
@@ -86,17 +121,23 @@ export async function beforeAfter(s: Session, opts: RenderOptions, view: ViewNam
   const changed = change.changed.filter((id) => is.has(id));
   const gone = [...was].filter((id) => !is.has(id));
   // Marked only where it tells something: not over colors asked for, and not the whole ship.
-  const mark = !opts.highlight?.length && !opts.colorParts && changed.length < is.size;
-  const drawn: RenderOptions = { ...opts, view: camera, ...(mark ? { highlight: changed } : {}) };
+  const free = !opts.highlight?.length && !opts.colorParts;
+  const mark = free && changed.length < is.size ? changed : [];
+  const markGone = free && gone.length < was.size ? gone : [];
+  const seen = changed.filter((id) => was.has(id) && (!opts.only || opts.only.includes(id)) && !opts.leaveOut?.includes(id));
+  const [lost, won] = free ? changedEdges(before, after, seen) : [[], []];
+  const drawn: RenderOptions = { ...opts, view: camera, mark, markLines: won };
 
   // The ship before has not every part the call names.
   const there = (ids: readonly number[] | undefined): number[] | undefined => ids?.filter((id) => was.has(id));
   // Those in both ships first, so that each has one color in both pictures.
   const colors = opts.colorParts && [...opts.colorParts].sort((a, b) => Number(!was.has(a)) - Number(!was.has(b)));
   const only = there(opts.only);
-  const { problems: _problems, highlight: _h, colorParts: _c, only: _o, ...plain } = drawn;
+  const { problems: _problems, highlight: _h, mark: _m, colorParts: _c, only: _o, ...plain } = drawn;
   const old: RenderOptions = {
     ...plain,
+    mark: [...there(mark)!, ...markGone],
+    markLines: lost,
     ...(drawn.highlight ? { highlight: there(drawn.highlight)! } : {}),
     ...(colors ? { colorParts: there(colors)! } : {}),
     // None of the parts asked for was there: nothing of the old ship is drawn.
@@ -108,8 +149,9 @@ export async function beforeAfter(s: Session, opts: RenderOptions, view: ViewNam
   const names: Readonly<Record<string, string>> = now.companion.names;
   const text = [
     `Before (left) and after (right) the last change (${change.what}), from one camera at one scale.`,
-    ...(changed.length ? [`Changed or new${mark ? ', in orange' : ''}: ${listed(names, changed)}.`] : []),
-    ...(gone.length ? [`Gone: ${listed(change.before.companion.names, gone)}.`] : []),
+    ...(changed.length ? [`Changed or new${mark.length ? ', outlined in orange' : ''}: ${listed(names, changed)}.`] : []),
+    ...(won.length || lost.length ? ['Orange lines: edges that are new, and in the first picture those that went; fainter behind other parts.'] : []),
+    ...(gone.length ? [`Gone${markGone.length ? ', outlined in orange before' : ''}: ${listed(change.before.companion.names, gone)}.`] : []),
     'Now:',
     two.description,
   ].join('\n');

@@ -7,6 +7,7 @@ import { feetText, partText, placeText } from '../../part-words';
 import { questions, type Pair } from '../../questions';
 import type { Session } from '../../session';
 import { ToolRefused, type JsonSchema, type ToolResult } from '../../tool';
+import { checkSize } from './cameras';
 
 export const JOIN_SCHEMA: JsonSchema = {
   type: 'object',
@@ -51,6 +52,7 @@ function faultLines(told: JoinsTold, a: number, b: number, names: Pair['companio
  */
 export async function joinView(s: Session, join: JoinArgs, opts: RenderOptions): Promise<ToolResult> {
   const pair = s.pairNow(s.requireDoc('render_view'));
+  checkSize(opts.size);
   const names = pair.companion.names;
   const place = questions.joinPlace(pair, join.a, join.b, join.at);
   const size = opts.size ?? 768;
@@ -64,7 +66,7 @@ export async function joinView(s: Session, join: JoinArgs, opts: RenderOptions):
       up: Math.abs(from[2]) > 0.9 ? [0, 1, 0] : [0, 0, 1],
       orthoHeight: high,
     };
-    const shot = renderWithDescription(d, { ...opts, size, view, look: opts.look ?? 'form', colorParts: [join.a, join.b], state: { doors: 'stored', gear: 'stored', canUnlockDoors: true } });
+    const shot = renderWithDescription(d, { ...opts, size, view, labels: false, ruler: true, look: opts.look ?? 'form', colorParts: [join.a, join.b], state: { doors: 'stored', gear: 'stored', canUnlockDoors: true } });
     return { ...shot, side: sideText(from) };
   });
   const png = questions.sideBySide(shots.map((x) => ({ png: x.png, title: `From ${x.side}` })));
