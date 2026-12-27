@@ -8,6 +8,7 @@
 
 use super::contents::owners;
 use super::costs::SOLID_FACES;
+use super::cuts::whole_kept;
 use super::extent::{meets, refuse, walked_space};
 use super::filled::FilledSpace;
 use super::kept::{Print, PrintKept};
@@ -27,6 +28,7 @@ use crate::format::part_types::{BARRIER, HULL};
 use crate::format::parts::{Part, PartBody, PartId};
 use crate::format::units::FEET_PER_METER;
 use crate::geometry::rays::face_normal;
+use crate::geometry::voids::open_edges;
 use crate::js::map::JsMap;
 use crate::mesh::{Mesh, MeshBuilder};
 use crate::model::change::{merge_changes, ChangeEvent};
@@ -437,16 +439,34 @@ pub(super) fn barrier(job: OwnedJob, key: String, faces: Arc<Mesh>) -> WantedPar
 }
 
 /// What of another hull part lies in the space of a room from a hull part, as one unseen sheet that people stop at: without it they would go through that part. It is made of the
-/// part's own faces and not of blocks, which would stop people far from anything they see. The part is taken with its holes, so a way through it stays open.
-/// None where nothing of it lies in the space.
+/// part's own faces and not of blocks, which would stop people far from anything they see. The part is taken with its holes, so a way through it stays open. Where it goes on out of the
+/// space the sheet is closed along the space's border: the game stops a step by the filled picture of a barrier from three sides, and one with open ends has only an outline in one of
+/// them (OpenShoresMain@063e763 src/lib/math/auscsilhouette.cpp:114-148). None where nothing of it lies in the space.
 pub(super) fn sheet_in(w: &Work, r: &RoomRecord, space: &FilledSpace, part: PartId) -> Result<Option<WantedPart>, SohError> {
     let Some(m) = w.design().parts.held(part).and_then(object_mesh) else { return Ok(None) };
+    let to_room = invert_affine(&r.frame)?;
     let shells: Vec<&Arc<Mesh>> = space.shells.iter().map(|s| &s.faces).collect();
-    Ok(faces_within(&transform_faces(m, &invert_affine(&r.frame)?)?, &shells)?.map(|faces| barrier(OwnedJob::Solid, format!("{part}.0"), faces)))
+    let whole = whole_kept(w, part)?.map(|m| transform_faces(&m, &to_room)).transpose()?;
+    Ok(sheet_of(&transform_faces(m, &to_room)?, whole.as_ref(), &shells)?.map(|faces| barrier(OwnedJob::Solid, format!("{part}.0"), faces)))
+}
+
+/// The same of faces in one frame: a part's, those it has without holes, and the space's.
+pub(super) fn sheet_of(m: &Arc<Mesh>, whole: Option<&Arc<Mesh>>, shells: &[&Arc<Mesh>]) -> Result<Option<Arc<Mesh>>, SohError> {
+    let Some(within) = faces_within(m, shells)? else { return Ok(None) };
+    let mut b = MeshBuilder::new(0, 0);
+    b.copy_faces(&within, 0..within.faces());
+    if let Some(whole) = whole.filter(|m| open_edges(m).is_empty()) {
+        for s in shells {
+            if let Some(border) = faces_within(s, &[whole])? {
+                b.copy_faces(&border, 0..border.faces());
+            }
+        }
+    }
+    Ok(Some(b.finish(None)))
 }
 
 /// What of a shape's faces lies in some closed shells, its flat areas joined.
-pub(super) fn faces_within(m: &Arc<Mesh>, shells: &[&Arc<Mesh>]) -> Result<Option<Arc<Mesh>>, SohError> {
+fn faces_within(m: &Arc<Mesh>, shells: &[&Arc<Mesh>]) -> Result<Option<Arc<Mesh>>, SohError> {
     let (Some(a), Some(b)) = (box_of(m.shape.pos.view().iter()), box_of(shells.iter().flat_map(|s| s.shape.pos.view().iter()))) else { return Ok(None) };
     if !meets(&a, &b) {
         return Ok(None);

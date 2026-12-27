@@ -700,7 +700,8 @@ pub fn paint_lost(d: &Arc<Design>, r: &RoomRecord, after: &RoomSurfaces) -> Resu
     let mut out = vec![];
     for s in states_of(d, &Owner { frame: r.frame, parts, others: None })? {
         let gone = match s.key.split(' ').next() {
-            Some("floor") => r.surfaces.floor && !after.floor,
+            // A platform's slab goes by its floor.
+            Some("floor" | "side" | "under") => r.surfaces.floor && !after.floor,
             Some("ceiling") => r.surfaces.ceiling && !after.ceiling,
             Some("wall") => r.surfaces.walls && !after.walls,
             _ => false,

@@ -7,7 +7,7 @@
 //!
 //! Pitfall: `Build::done` turns a solid the right way out, so a shape that folded through itself comes out of it looking sound. Its volume is asked for before that.
 
-use super::costs::{PATCH_OVERLAP_FT, WALKED_FACES};
+use super::costs::{hull_inset_ft, PATCH_OVERLAP_FT, WALKED_FACES};
 use super::cuts::whole_kept;
 use super::extent::walked_space;
 use super::fit::{fit_walked, CELL_FT, FIT_DEFAULTS};
@@ -21,8 +21,9 @@ use super::work::Work;
 use crate::build::hull::kernel::{plane_axes, signed_volume, Tri, TriGrid};
 use crate::build::hull::rings::goes_through;
 use crate::build::shapes::reverse_facing;
-use crate::companion::{GravityDown, RoomRecord, Space};
+use crate::companion::{FitOptions, GravityDown, RoomRecord, Space};
 use crate::format::errors::SohError;
+use crate::format::parts::PartId;
 use crate::geometry::rasterise::mesh_tris;
 use crate::geometry::voids::open_edges;
 use crate::geometry::walls::{skin_distance, skin_of_faces, skin_winding, skin_within, Skin};
@@ -30,24 +31,26 @@ use crate::js::jsmath::{cos, sin};
 use crate::mesh::{Mesh, MeshBuilder};
 use crate::model::mat4::{apply_point, invert_affine, Mat4};
 use crate::model::transform::transform_faces;
+use crate::texture::charts::eigen_sym;
 use crate::vec3::{add, add_scaled, area_twice, box_of, cross, dot, length, lerp, mid, newell, scale, sub, unit_div_or_x, Bounds, Vec2, Vec3};
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::Arc;
 
 /// How far from the hull somebody's middle needs to be, beside the step the space is moved in by: 1 ft for the default human.
-const PERSON_FT: f64 = 1.0;
-/// The least step a space is moved in by, and the share of a part's width that the step is where that is less than what is asked for: so a small ship keeps its room.
-const LEAST_INSET_FT: f64 = FIT_DEFAULTS.inset_ft;
-const INSET_SHARE: f64 = 1.0 / 20.0;
+pub(super) const PERSON_FT: f64 = 1.0;
 /// The least of what lies the step in from the hull that a space may keep.
 const LEAST_KEPT: f64 = 2.0 / 3.0;
+/// A floor with less room over it than this share of the largest one's is a scrap.
+const SCRAP: f64 = 0.05;
 /// A ring's corners, the stretches between rings, and the places a ring may be at.
 const POINTS: usize = 12;
 const STRETCHES: usize = 5;
 const STATIONS: usize = 24;
 /// A ring stretch may come this much nearer to the hull than its corners do, as a share.
 const NEARER: f64 = 0.95;
+/// Rings stay this far from the hull at the least, so that they don't go through it by a hair.
+const NEAREST_FT: f64 = 0.01;
 
 named! {
     /// How a space was worked out: from the part's own faces, or by rings along it.
@@ -106,39 +109,42 @@ pub(super) fn filled(w: &Work, r: &RoomRecord) -> Result<Result<Arc<FilledSpace>
         },
     };
     let at = if let Space::Hull { at, .. } = &r.seen { Some(*at) } else { None };
+    // What a room keeps is in its own frame; what is told is in the ship.
+    let in_ship = |why: NoSpace| if let NoSpace::Open { at } = why { NoSpace::Open { at: apply_point(&r.frame, &at) } } else { why };
+    let shell = match shell_at(&m, at.as_ref()) {
+        Ok(s) => s,
+        Err(why) => return Ok(Err(in_ship(why))),
+    };
     let person = PERSON_FT * players::size(w.companion());
     let mut print = Print::new();
-    m.shape.pos.view().iter().chain(&down).for_each(|p| print.near(p));
+    shell.shape.pos.view().iter().chain(&down).for_each(|p| print.near(p));
     // Which of the two there is.
     print.put(f64::from(u8::from(down.is_some())));
-    at.iter().for_each(|p| print.near(p));
     print.put(*inset_ft);
     print.put(person);
-    let made = SPACES.get_or(print.0, || Ok(filled_for(&m, *inset_ft, down, at.as_ref(), person)?.map(Arc::new)))?;
-    // What a room keeps is in its own frame; what is told is in the ship.
-    Ok(made.map_err(|why| if let NoSpace::Open { at } = why { NoSpace::Open { at: apply_point(&r.frame, &at) } } else { why }))
+    SPACES.get_or(print.0, || Ok(filled_for(&shell, *inset_ft, down, person)?.map(Arc::new)))
 }
 
-/// The space of a part's whole faces, in the frame they are given in, `inset_ft` from them (costs.rs HULL_INSET_FT) or a little less in a narrow part (`inset_in`). `floors_at`: the down of a room with gravity, whose floor sides stay where they are; `at`: which shell of a
+/// How far from the hull a new room in a part ends, for its record: by how wide the part is where it is widest. `at`: a place in the ship in the shell that is meant.
+#[allow(dead_code)]
+pub(super) fn inset_for(w: &Work, part: PartId, at: Option<&Vec3>) -> Result<f64, SohError> {
+    let shell = whole_kept(w, part)?.and_then(|m| shell_at(&m, at).ok());
+    Ok(hull_inset_ft(shell.and_then(|m| Hull::new(&m)).map_or(0.0, |h| 2.0 * h.roomiest().1)))
+}
+
+/// The space of a part's whole faces, in the frame they are given in, `inset_ft` from them: 0 is the hull's own faces, or rings up to them. `floors_at`: the down of a room with gravity, whose floor sides stay where they are; `at`: which shell of a
 /// part that has several.
 pub(super) fn filled_of(m: &Arc<Mesh>, inset_ft: f64, floors_at: Option<Vec3>, at: Option<&Vec3>) -> Result<Result<FilledSpace, NoSpace>, SohError> {
-    filled_for(m, inset_ft, floors_at, at, PERSON_FT)
+    match shell_at(m, at) {
+        Ok(shell) => filled_for(&shell, inset_ft, floors_at, PERSON_FT),
+        Err(why) => Ok(Err(why)),
+    }
 }
 
-/// How far from the hull the space in a part ends that is this wide: what is asked for, or a twentieth of the width where that is less, but never under 0.2 m.
-pub(super) fn inset_in(wide_ft: f64, asked_ft: f64) -> f64 {
-    asked_ft.min((INSET_SHARE * wide_ft).max(LEAST_INSET_FT))
-}
-
-/// The same for people of a size.
-fn filled_for(m: &Arc<Mesh>, asked_ft: f64, down: Option<Vec3>, at: Option<&Vec3>, person_ft: f64) -> Result<Result<FilledSpace, NoSpace>, SohError> {
-    let shell = match shell_at(m, at) {
-        Ok(s) => s,
-        Err(why) => return Ok(Err(why)),
-    };
-    let Some(h) = Hull::new(&shell) else { return Ok(Err(NoSpace::NoWay)) };
+/// The same of one closed shell, for people of a size.
+fn filled_for(shell: &Arc<Mesh>, inset: f64, down: Option<Vec3>, person_ft: f64) -> Result<Result<FilledSpace, NoSpace>, SohError> {
+    let Some(h) = Hull::new(shell) else { return Ok(Err(NoSpace::NoWay)) };
     let (at, deep) = h.roomiest();
-    let inset = inset_in(2.0 * deep, asked_ft);
     if deep < person_ft + inset {
         return Ok(Err(NoSpace::Narrow { wide_ft: 2.0 * deep }));
     }
@@ -148,20 +154,20 @@ fn filled_for(m: &Arc<Mesh>, asked_ft: f64, down: Option<Vec3>, at: Option<&Vec3
     // Its own floors, exactly.
     if let (Some(down), true) = (&down, own) {
         let steepest = cos(FIT_DEFAULTS.max_slope_deg.to_radians());
-        if let Some(form) = moved_in(&shell, &|f| if dot(&f.n, down) >= steepest { 0.0 } else { inset })?.filter(|f| h.enough(f, inset)) {
+        if let Some(form) = moved_in(shell, &|f| if dot(&f.n, down) >= steepest { 0.0 } else { inset })?.filter(|f| h.enough(f, inset)) {
             return Ok(Ok(done(all(form.clone()), &form, Way::Faces)));
         }
     }
-    let faces = if own { moved_in(&shell, &|_| inset)?.filter(|f| h.enough(f, inset) && h.clear(f, inset)) } else { None };
+    let faces = if own { moved_in(shell, &|_| inset)?.filter(|f| h.enough(f, inset) && h.clear(f, inset)) } else { None };
     let (form, way) = match faces {
         Some(f) => (f, Way::Faces),
-        None => match h.rings(inset)?.filter(|f| h.enough(f, inset)) {
+        None => match h.rings(inset.max(NEAREST_FT))?.filter(|f| h.enough(f, inset)) {
             Some(f) => (f, Way::Rings),
             None => return Ok(Err(NoSpace::NoWay)),
         },
     };
     let shells = match &down {
-        Some(down) => h.with_floors(&form, down)?,
+        Some(down) => h.with_floors(&form, down, inset)?,
         None => all(form.clone()),
     };
     Ok(Ok(done(shells, &form, way)))
@@ -183,7 +189,6 @@ pub(super) fn refusal(why: &NoSpace, part: &str) -> String {
 /// The shell of a part whose inside is meant, its faces facing away from that: the smallest round a place, else the largest. A hollow in a shell, as in a hull with two skins, is a
 /// space of its own.
 fn shell_at(m: &Arc<Mesh>, at: Option<&Vec3>) -> Result<Arc<Mesh>, NoSpace> {
-    let open = open_edges(m);
     let sets = separate(m);
     let n = sets.iter().max().map_or(0, |k| k + 1);
     let mut each: Vec<MeshBuilder> = (0..n).map(|_| MeshBuilder::new(0, 0)).collect();
@@ -195,35 +200,38 @@ fn shell_at(m: &Arc<Mesh>, at: Option<&Vec3>) -> Result<Arc<Mesh>, NoSpace> {
         }
         t += m.tris(f).len();
     }
-    let mut shells: Vec<(Arc<Mesh>, f64)> = each.into_iter().map(|b| b.finish(Some(m))).filter(|s| open_edges(s).is_empty()).map(|s| (s.clone(), signed_volume(&s))).collect();
-    if open.is_empty() && shells.len() < n {
+    let (mut shells, mut open): (Vec<Arc<Mesh>>, Vec<Arc<Mesh>>) = each.into_iter().map(|b| b.finish(Some(m))).partition(|s| open_edges(s).is_empty());
+    if !open.is_empty() && open_edges(m).is_empty() {
         // Shells that close only with one another.
-        shells = vec![(m.clone(), signed_volume(m))];
+        (shells, open) = (vec![m.clone()], vec![]);
     }
+    let shells: Vec<(Arc<Mesh>, f64)> = shells.into_iter().map(|s| (s.clone(), signed_volume(&s))).collect();
     let holds = |s: &Arc<Mesh>, p: &Vec3| skin_of_faces(s).is_some_and(|k| skin_winding(&k, p, false).abs() > 0.5);
-    let of_all = |l: &[(Arc<Mesh>, f64)]| l.iter().fold(None, |a: Option<(Arc<Mesh>, f64)>, b| if a.as_ref().is_none_or(|a| b.1.abs() > a.1.abs()) { Some(b.clone()) } else { a });
-    let round = |p: &Vec3| shells.iter().filter(|s| holds(&s.0, p)).fold(None, |a: Option<&(Arc<Mesh>, f64)>, b| if a.is_none_or(|a| b.1.abs() < a.1.abs()) { Some(b) } else { a }).cloned();
-    let mut one = at.and_then(round);
-    if let (None, Some(e)) = (&one, open.iter().map(|e| mid(&e.a, &e.b)).min_by(|a, b| at.map_or(0.0, |p| length(&sub(a, p))).total_cmp(&at.map_or(0.0, |p| length(&sub(b, p)))))) {
-        // The place may be in the shell that is open.
-        if at.is_some() || shells.is_empty() {
-            return Err(NoSpace::Open { at: e });
+    let corner = |s: &Arc<Mesh>| s.shape.pos.view().iter().next().copied();
+    let size = |x: &&(Arc<Mesh>, f64)| x.1.abs();
+    let round = |p: &Vec3| shells.iter().filter(|s| holds(&s.0, p)).min_by(|a, b| size(a).total_cmp(&size(b)));
+    let (shell, volume) = match at.and_then(round) {
+        Some(s) => s,
+        None => {
+            let largest = shells.iter().max_by(|a, b| size(a).total_cmp(&size(b)));
+            // An open one that is larger is what somebody means, and a bolt in it isn't.
+            let across = |s: &Arc<Mesh>| box_of(s.shape.pos.view().iter()).map_or(0.0, |b| length(&sub(&b.max, &b.min)));
+            if let Some(o) = open.iter().max_by(|a, b| across(a).total_cmp(&across(b))).filter(|o| largest.is_none_or(|s| across(&s.0) < across(o))) {
+                let near = |e: &Vec3| at.map_or(0.0, |p| length(&sub(e, p)));
+                let edge = open_edges(o).iter().map(|e| mid(&e.a, &e.b)).min_by(|a, b| near(a).total_cmp(&near(b)));
+                return Err(edge.map_or(NoSpace::NoWay, |at| NoSpace::Open { at }));
+            }
+            let Some(s) = largest else { return Err(NoSpace::NoWay) };
+            // A hull of two skins: people are in the inner one.
+            let inner = shells.iter().filter(|x| s.1 > 0.0 && x.1 < -0.5 * s.1 && corner(&x.0).is_some_and(|p| holds(&s.0, &p)));
+            inner.max_by(|a, b| size(a).total_cmp(&size(b))).unwrap_or(s)
         }
+    };
+    if *volume > 0.0 {
+        return Ok(shell.clone());
     }
-    if one.is_none() {
-        one = of_all(&shells);
-        // A hull of two skins: people are in the inner one.
-        if let Some((s, v)) = one.as_ref().filter(|x| x.1 > 0.0) {
-            let inner: Vec<_> = shells.iter().filter(|x| x.1 < -0.5 * v && x.0.shape.pos.view().iter().next().is_some_and(|p| holds(s, p))).cloned().collect();
-            one = of_all(&inner).or(one);
-        }
-    }
-    let Some((s, v)) = one else { return Err(NoSpace::NoWay) };
-    if v > 0.0 {
-        return Ok(s);
-    }
-    let within_another = s.shape.pos.view().iter().next().is_some_and(|p| shells.iter().any(|x| x.1 > -v && holds(&x.0, p)));
-    if within_another { Ok(reverse_facing(&s)) } else { Err(NoSpace::InsideOut) }
+    let within_another = corner(shell).is_some_and(|p| shells.iter().any(|x| x.1 > -volume && holds(&x.0, &p)));
+    if within_another { Ok(reverse_facing(shell)) } else { Err(NoSpace::InsideOut) }
 }
 
 /// One closed shell, looked at from inside.
@@ -314,7 +322,7 @@ impl Hull {
 
     /// Whether a space is as far from the hull as it has to be, asked at its corners and the middles of its triangles.
     fn clear(&self, form: &Arc<Mesh>, inset: f64) -> bool {
-        places_on(form).all(|p| !skin_within(&self.skin, &p, inset * NEARER))
+        inset < NEAREST_FT || places_on(form).all(|p| !skin_within(&self.skin, &p, inset * NEARER))
     }
 
     fn farthest(&self, form: &Arc<Mesh>) -> f64 {
@@ -506,19 +514,39 @@ struct Line<'a> {
 }
 
 impl Hull {
+    /// The directions in which the part's surface is spread out the most and the least, and square to both. Round forms have no flat side that `directions` could go by to a hair, and on
+    /// a long one a hair is much.
+    fn spread(&self) -> [Vec3; 3] {
+        let size = |[a, b, c]: &Tri| length(&cross(&sub(b, a), &sub(c, a))) / 2.0;
+        let mut mid = [0.0; 3];
+        for t in &self.tris {
+            t.iter().for_each(|p| mid = add_scaled(&mid, p, size(t) / (3.0 * self.surface)));
+        }
+        let mut m = [[0.0; 3]; 3];
+        for t in &self.tris {
+            let [a, b, c] = t.map(|p| sub(&p, &mid));
+            let all = add(&a, &add(&b, &c));
+            for i in 0..3 {
+                (0..3).for_each(|j| m[i][j] += size(t) / 12.0 * (a[i] * a[j] + b[i] * b[j] + c[i] * c[j] + all[i] * all[j]));
+            }
+        }
+        let [long, across, _] = eigen_sym(&m).1;
+        [long, across, cross(&long, &across)]
+    }
+
     /// The largest space of rings along one of the part's own directions, else along the room's.
     fn rings(&self, inset: f64) -> Result<Option<Arc<Mesh>>, SohError> {
         let own = directions(&self.mesh);
         let plain = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         let mut best: Option<(f64, Vec<[Vec3; POINTS]>)> = None;
-        for axes in [own, plain] {
+        for (i, axes) in [own, self.spread(), plain].into_iter().enumerate() {
             for k in 0..3 {
                 let axes = [axes[k], axes[(k + 1) % 3], axes[(k + 2) % 3]];
                 if let Some(x) = self.stations(&axes, inset).and_then(|mut l| l.best()).filter(|x| best.as_ref().is_none_or(|b| x.0 > b.0)) {
                     best = Some(x);
                 }
             }
-            if best.as_ref().is_some_and(|b| b.0 >= LEAST_KEPT * (self.volume - inset * self.surface)) {
+            if i == 1 && best.as_ref().is_some_and(|b| b.0 >= LEAST_KEPT * (self.volume - inset * self.surface)) {
                 break;
             }
         }
@@ -726,7 +754,7 @@ impl Line<'_> {
 impl Hull {
     /// People on the hull's own floors, by a fit in cells of the part's size, and the form from a little under the lowest of its tops up to the hull. Both have one gravity, so it
     /// makes no difference which the game picks where they overlap.
-    fn with_floors(&self, form: &Arc<Mesh>, down: &Vec3) -> Result<Vec<Shell>, SohError> {
+    fn with_floors(&self, form: &Arc<Mesh>, down: &Vec3, inset_ft: f64) -> Result<Vec<Shell>, SohError> {
         // The fit's down is -z.
         let up = scale(down, -1.0);
         let level = up[2] > 1.0 - 1e-12;
@@ -735,7 +763,11 @@ impl Hull {
         let back: Mat4 = [x[0], y[0], up[0], 0.0, x[1], y[1], up[1], 0.0, x[2], y[2], up[2], 0.0, 0.0, 0.0, 0.0, 1.0];
         let turned = |m: &Arc<Mesh>, by: &Mat4| if level { Ok(m.clone()) } else { transform_faces(m, by) };
         let long = (0..3).map(|k| self.size.max[k] - self.size.min[k]).fold(0.0, f64::max);
-        let floors = fit_walked(&turned(&self.mesh, &to)?, &FIT_DEFAULTS, (long / 64.0).max(CELL_FT), &mut |_, _| true)?.shells;
+        let options = FitOptions { inset_ft, max_faces: WALKED_FACES.note, ..FIT_DEFAULTS };
+        let mut floors = fit_walked(&turned(&self.mesh, &to)?, &options, (long / 64.0).max(CELL_FT), &mut |_, _| true)?.shells;
+        // In cells that large a slope's rim breaks up into scraps, which don't lie on the hull.
+        let most = floors.iter().map(|s| signed_volume(&s.faces)).fold(0.0, f64::max);
+        floors.retain(|s| signed_volume(&s.faces) > SCRAP * most);
         let mut over = Solid::of_mesh(&*turned(form, &to)?);
         let lowest = floors.iter().filter_map(|s| box_of(s.faces.shape.pos.view().iter())).map(|b| b.max[2]).fold(f64::INFINITY, f64::min);
         if lowest.is_finite() {
