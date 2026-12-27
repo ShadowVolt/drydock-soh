@@ -8,7 +8,8 @@
 // own: an interrupt handler that stops the script once its time is up, and the runtime's memory limit and stack limit.
 // The sandbox sees only what the bootstrap below gives it: `api` (one function per api function, calling the host by
 // message; the data exports as read-only properties), `design` (a handle to the working design), `inputs` (bytes the
-// host passed in), and `console`. The host functions it calls are held in the bootstrap's closure, never on the global.
+// host passed in), `values` (plain data the call gave), and `console`. Helper files run first, each under its own name, so
+// their functions and constants are there for the script and an error names the file and line. The host functions it calls are held in the bootstrap's closure, never on the global.
 import RELEASE_SYNC from '@jitl/quickjs-wasmfile-release-sync';
 import { newQuickJSWASMModuleFromVariant, newVariant, type QuickJSContext, type QuickJSHandle } from 'quickjs-emscripten-core';
 import { SCRIPT_BUDGET, SCRIPT_DATA, SCRIPT_FUNCTIONS, TAG_BIGINT, TAG_BYTES, TAG_DESIGN, TAG_NUMBER, type Bridge, type ScriptBudget, type Wire } from './bridge';
@@ -140,6 +141,7 @@ const BOOTSTRAP = `(function (hostCall, hostLog, spec, inputBuffers) {
   const inputs = {};
   for (let i = 0; i < S.inputs.length; i++) define(inputs, S.inputs[i], { value: new U8(inputBuffers[i]), enumerable: true });
   const globals = {
+    values: S.values,
     api: freeze(api),
     design: freeze({ [TD]: 0 }),
     inputs: freeze(inputs),
@@ -150,7 +152,22 @@ const BOOTSTRAP = `(function (hostCall, hostLog, spec, inputBuffers) {
 })`;
 
 const UNREADABLE = 'the script threw something that could not be read';
+/** The name the bootstrap runs under: its frames are left out of a script's error. */
+const BOOT_NAME = 'drydock:boot';
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n)}... (cut at ${n} characters)` : s);
+
+/** A script file's text under the name an error gives it. */
+export interface ScriptSource {
+  readonly name: string;
+  readonly code: string;
+}
+
+/** What a run has besides its code and inputs: the name `code` goes by, the `values` it reads, and helper files run before it. */
+export interface ScriptExtras {
+  readonly name?: string;
+  readonly values?: Readonly<Record<string, unknown>>;
+  readonly helpers?: readonly ScriptSource[];
+}
 
 /** A QuickJS WebAssembly instance, for one run. */
 export type Engine = Awaited<ReturnType<typeof newQuickJSWASMModuleFromVariant>>;
@@ -185,6 +202,7 @@ export function runSandbox(
   bridge: Bridge,
   inputs: Readonly<Record<string, Uint8Array>> = {},
   limits: Readonly<ScriptLimits> = SCRIPT_LIMITS,
+  extras: ScriptExtras = {},
 ): SandboxOutcome {
   const rt = engine.newRuntime();
   let consoleText = '';
@@ -234,7 +252,8 @@ export function runSandbox(
           }
         };
         const head = `${prop('name') || 'Error'}: ${prop('message')}`;
-        const where = prop('stack').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 3);
+        // The api's own frames say nothing of the script, and would push its line out of the three kept.
+        const where = prop('stack').split('\n').map((l) => l.trim()).filter((l) => l && !l.includes(BOOT_NAME) && !l.endsWith('(native)')).slice(0, 3);
         return where.length ? `${head}\n${where.join('\n')}` : head;
       } catch {
         return UNREADABLE;
@@ -351,7 +370,7 @@ export function runSandbox(
       log(ctx.getString(levelH), ctx.getString(textH));
     });
     const names = Object.keys(inputs);
-    const spec = ctx.newString(JSON.stringify({ functions: SCRIPT_FUNCTIONS, data: SCRIPT_DATA, inputs: names }));
+    const spec = ctx.newString(JSON.stringify({ functions: SCRIPT_FUNCTIONS, data: SCRIPT_DATA, inputs: names, values: extras.values ?? {} }));
     const inputBufs = ctx.newArray();
     names.forEach((k, i) => {
       const h = ctx.newArrayBuffer((inputs[k] as Uint8Array).slice().buffer);
@@ -359,7 +378,7 @@ export function runSandbox(
       h.dispose();
     });
 
-    const boot = ctx.evalCode(BOOTSTRAP, 'bootstrap.js');
+    const boot = ctx.evalCode(BOOTSTRAP, BOOT_NAME);
     if (boot.error) {
       const out = failed(boot.error);
       boot.error.dispose();
@@ -376,9 +395,19 @@ export function runSandbox(
     }
     const result = made.value;
     try {
+      // Each helper runs as a script of its own in the global scope, so what it declares is there for those after it.
+      for (const h of extras.helpers ?? []) {
+        const run = ctx.evalCode(h.code, h.name);
+        if (run.error) {
+          const out = failed(run.error);
+          run.error.dispose();
+          return out;
+        }
+        run.value.dispose();
+      }
       // The script is an async function's body, so `return` gives its value and `await` works. It starts on the
       // wrapper's line, so its line numbers in errors are its own.
-      const ran = ctx.evalCode(`(async function () {${code}\n})()`, 'script.js');
+      const ran = ctx.evalCode(`(async function () {${code}\n})()`, extras.name ?? 'script.js');
       if (ran.error) {
         const out = failed(ran.error);
         ran.error.dispose();
