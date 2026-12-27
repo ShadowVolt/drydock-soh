@@ -1277,8 +1277,9 @@ fn outside_its_room_it_does_nothing() {
         };
         let (gone, notes) = says(&s, &moves("Deck", by)).unwrap();
         is_out("moved out", &bare, &gone, &notes);
-        let (there, notes) = says(&bare, &Deck { frame: at(add(&from, &by)), ..k.clone() }.edit("")).unwrap();
-        is_out("made there", &bare, &there, &notes);
+        // Made there it would be of no use to anybody.
+        let why = says(&bare, &Deck { frame: at(add(&from, &by)), ..k.clone() }.edit("")).err().expect("nobody could stand on it");
+        assert!(why.contains(&format!("outside {name}")), "{why}");
         let back = also(&gone, &moves("Deck", by.map(|x| -x)));
         // To the rounding of a move there and back.
         for of in [name, "Deck"] {
@@ -1493,6 +1494,31 @@ fn on_the_floor_of_its_room_it_is_refused() {
     for (s, z) in [(&own, 3.2), (&floats, 0.0)] {
         assert!(says(s, &on(z).edit("")).is_ok(), "at {z}");
     }
+}
+
+/// The number of feet that a sentence has after these words.
+pub(super) fn feet_after(text: &str, words: &str) -> f64 {
+    let rest = text.split_once(words).unwrap_or_else(|| panic!("no \"{words}\" in: {text}")).1;
+    rest.split_whitespace().next().unwrap().parse().unwrap_or_else(|_| panic!("no number after \"{words}\" in: {text}"))
+}
+
+/// Nearer to a hull's floor than anybody in a room where people float gets, it isn't made, and the answer says by how much it is too low. So much higher somebody stands on it.
+#[test]
+fn too_low_over_a_hulls_floor_it_is_refused_with_what_would_do() {
+    for (bare, bottom) in [(box_cupola(), -20.0), (round_cupola(), -44.8)] {
+        for (up, more) in [(0.3, ""), (0.9, ""), (0.3, r#","whole":true"#)] {
+            let k = |z: f64| Deck { on: [0.2, 0.1], ..Deck::new("Low", "Cupola", at([0.0, 0.0, z]), rect(6.0, 6.0)) };
+            let why = says(&bare, &k(bottom + up).edit(more)).err().unwrap_or_else(|| panic!("made {up} ft over {bottom} {more}"));
+            assert!(why.contains("lower than people in Cupola get") && why.contains("from the hull"), "{why}");
+            let higher = k(bottom + up + feet_after(&why, "at least "));
+            let s = also(&bare, &higher.edit(more));
+            Walks::of(&s).stands("Low", &higher.over(higher.on, STANDS_FT));
+        }
+    }
+    // One that is there is moved all the same, and the answer says why nobody stands on it.
+    let k = Deck::new("Low", "Cupola", at([0.0, 0.0, -10.0]), rect(6.0, 6.0));
+    let (_, notes) = says(&k.put_in(&box_cupola()), &moves("Low", [0.0, 0.0, -9.7])).unwrap();
+    assert!(notes.iter().any(|n| n.starts_with("Nobody can stand on Low where it is now") && n.contains("lower than people in Cupola get")), "{notes:?}");
 }
 
 /// So near the ceiling that nobody can stand on it, which is said when it is made.

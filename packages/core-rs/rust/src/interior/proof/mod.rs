@@ -41,6 +41,7 @@ mod outer;
 mod people;
 mod placing;
 mod platform_hands;
+mod platform_rooms;
 mod platform_steps;
 mod platforms;
 mod players;

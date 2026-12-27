@@ -25,7 +25,7 @@ use super::links::{add_joint_like, as_it_was, remake_with_rooms, rooms_of, shape
 use super::make::{make_room, numbered, remake, reshape, NewShapeOpts, Remake, RemoveRoom, RemoveRoomOpts, RoomOpts, RoomPatch, RoomShape, SetRoom, SpaceShape};
 use super::outer::outer_set;
 use super::rim::{hold_like, is_to_space};
-use super::platforms::{held_edges, host_of, platform_of, with_held_edges, with_platform, Platform, PlatformOpts};
+use super::platforms::{apart_from_room, held_edges, host_of, platform_of, with_held_edges, with_platform, Platform, PlatformOpts};
 use super::moves::{and_inside, down_by, move_rooms, move_sides, with_sides, SideMoved};
 use super::shape::{ceiling_at, floor_at, pieces_of};
 use super::work::Work;
@@ -313,8 +313,10 @@ fn sides_across(a: &RoomRecord, b: &RoomRecord) -> Option<Vec<(SideKey, SideKey)
     Some(out)
 }
 
-/// Whether two rooms are each other's mirror image.
+/// Whether two rooms are each other's mirror image. Two platforms are, however high the rooms they stand in.
 pub(super) fn is_across(a: &RoomRecord, b: &RoomRecord) -> bool {
+    let (a, b) = (apart_from_room(a), apart_from_room(b));
+    let (a, b): (&RoomRecord, &RoomRecord) = (&a, &b);
     match (&a.seen, &b.seen) {
         (Space::Pieces(_), _) => sides_across(a, b).is_some(),
         _ => one_place(a, b, &over_middle, TWIN_FT),
@@ -410,6 +412,8 @@ fn same_shape(a: &Arc<RoomRecord>, b: &Arc<RoomRecord>) -> bool {
     if Arc::ptr_eq(a, b) || a.frame == b.frame && a.seen == b.seen {
         return true;
     }
+    let (a, b) = (apart_from_room(a), apart_from_room(b));
+    let (a, b): (&RoomRecord, &RoomRecord) = (&a, &b);
     let (Space::Pieces(l), Space::Pieces(m)) = (&a.seen, &b.seen) else { return one_place(a, b, &|p| *p, 1e-6) };
     let same = |p: &Piece, q: &Piece| {
         let (x, y) = (corners(a, p), corners(b, q));
@@ -724,6 +728,10 @@ impl Op for Follow {
 
 /// How far each side of a room went, when that is all that makes one of its records of the other. None when it isn't.
 fn sides_moved(was: &RoomRecord, is: &RoomRecord) -> Option<Vec<(Text, f64)>> {
+    // A Whole Floor's are where its room's are.
+    if platform_of(is).is_some_and(|p| p.whole) {
+        return Some(vec![]);
+    }
     let (Space::Pieces(l), Space::Pieces(m)) = (&was.seen, &is.seen) else { return None };
     if l.len() != m.len() || l.iter().zip(m).any(|(p, q)| p.id != q.id || p.outline.len() != q.outline.len()) {
         return None;
@@ -750,7 +758,8 @@ fn sides_moved(was: &RoomRecord, is: &RoomRecord) -> Option<Vec<(Text, f64)>> {
     };
     let (p, q) = (l.first()?, m.first()?);
     let levels = [("floor", p.floor.z - q.floor.z), ("ceiling", top(q) - top(p))];
-    out.extend(levels.into_iter().filter(|x| x.1.abs() > 1e-9).map(|(side, by)| (Text::from(side), by)));
+    // How high a platform's space goes is its room's to say.
+    out.extend(levels.into_iter().filter(|x| x.1.abs() > 1e-9 && (x.0 == "floor" || platform_of(is).is_none())).map(|(side, by)| (Text::from(side), by)));
     // Done to the old one, it has to give the new one.
     let sides: Vec<(&Text, f64)> = out.iter().map(|(s, by)| (s, *by)).collect();
     let made = Arc::new(RoomRecord { seen: with_sides(was, &sides).ok()?.0, ..was.clone() });

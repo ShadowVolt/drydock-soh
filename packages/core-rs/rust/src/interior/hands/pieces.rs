@@ -23,9 +23,11 @@ use crate::interior::links::LinkPatch;
 use crate::interior::make::{check_their_walk, look_now};
 use crate::interior::moves::{extended, halve, inner_point, parted, turned_over, with_sides, PieceMoved, SideMoved};
 use crate::interior::openings::{size_of, upright};
-use crate::interior::platforms::{platform_of, platforms_in};
+use crate::interior::platforms::{check_stood_on, nearest_to_wall, platform_of, platforms_in, walked_at};
+use crate::interior::work::Work;
 use crate::interior::shape::{ceiling_at, floor_at, long, next_piece_id, outline_fault, outline_holds, pieces_of};
 use crate::js::jsmath::hypot2;
+use crate::model::edit::State;
 use crate::model::mat4::{apply_point, apply_vector, invert_affine, multiply, translation, Mat4};
 use crate::vec3::{add_scaled, cross, dot, scale, sub, Vec2, Vec3};
 use std::sync::Arc;
@@ -775,7 +777,28 @@ fn platform(x: &Pull, b: &Back, deep: f64, joint: Option<Text>) -> Result<Do, So
     }
     check_their_walk(x.d, x.c, &b.host, x.to.walked_too == Some(true))?;
     let place = add_scaled(&add_scaled(&mid, &into, middle[0]), &side, middle[1]);
-    Ok(Do::Platform { host: b.host.clone(), frame: multiply(&b.r.frame, &frame_of(&place, &into, &side, &b.up)), outline, joint, walked_too: x.to.walked_too })
+    let frame = multiply(&b.r.frame, &frame_of(&place, &into, &side, &b.up));
+    check_reached(x, b, &frame, &outline, &middle.map(|v| -v), deep)?;
+    Ok(Do::Platform { host: b.host.clone(), frame, outline, joint, walked_too: x.to.walked_too })
+}
+
+/// Refuses a platform that people in the room don't get to, with what would do: they stay clear of the walls, and farther off a hull. `wall`: the middle of the stretch in the platform's plan.
+fn check_reached(x: &Pull, b: &Back, frame: &Mat4, outline: &[Corner], wall: &Vec2, deep: f64) -> Result<(), SohError> {
+    /// How much farther than it was pulled people are looked for.
+    const FARTHER_FT: f64 = 12.0;
+    // The pointer asks at each of its moves, and for nearly all of them this is enough.
+    if x.c.rooms.as_ref().is_none_or(|e| e.rooms.get(&b.host).is_none()) || walked_at(x.d, &b.r, &apply_point(frame, &[wall[0] + deep - LEAST_FT, wall[1], 0.1]))? {
+        return Ok(());
+    }
+    let w = Work::reading(&State::new(x.d.clone(), x.c.clone()))?;
+    let half = 0.45 * crate::vec3::distance(&b.places[0], &b.places[2]);
+    let Some(near) = nearest_to_wall(&w, &b.host, frame, wall, half, deep + FARTHER_FT)? else {
+        return check_stood_on(&w, &b.host, "a platform", frame, &outline.iter().map(|c| c.at).collect::<Vec<_>>());
+    };
+    if deep < near + LEAST_FT - 1e-6 {
+        return refuse(format!("people in {} stay {} from the wall there, so nobody could stand on a platform that is {} deep. Pull it in at least {}", b.r.name, long(near), long(deep), long(near + LEAST_FT)));
+    }
+    Ok(())
 }
 
 /// A platform that is held: by its floor it goes as any room does, and an edge of that goes aside, or up and down with all of it. None for what is as in any other room.

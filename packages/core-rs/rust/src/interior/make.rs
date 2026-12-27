@@ -25,7 +25,7 @@ use super::moves::{down_by, piece_by};
 use super::twins::make_twins;
 use super::openings::{cut_openings, openings_of, Opening};
 use super::paths::{keeps_paths, wanted_paths};
-use super::platforms::{check_host, check_no_walk, check_outline, check_place, has_floor, host_of, is_out_of_room, light_follows, openings_under, platform_of, platforms_in, rooms_again, settle, slab, under, with_platform, Platform, PlatformOpts, Reach, LIGHT_FOLLOWS};
+use super::platforms::{check_host, check_new, check_no_walk, check_outline, check_place, host_of, is_out_of_room, light_follows, openings_under, platform_of, platforms_in, rooms_again, say_out, settle, slab, under, with_platform, Platform, PlatformOpts, Reach, LIGHT_FOLLOWS};
 use super::players::{largest, HUMAN_TALL_FT};
 use super::read::found_rooms;
 use super::room_hull::{at_hull, heal_room_hull_cuts, hull_inset_of, sync_rooms_hull_cuts, walked_at_hull, with_at_hull, with_hull_inset, RoomHull};
@@ -675,11 +675,7 @@ fn make_platform(w: &mut Work, shape: &RoomShape, o: &RoomOpts, p: &PlatformOpts
     }
     check_no_walk(shape.walked(), &seen)?;
     let whole = p.whole == Some(true);
-    let floor = pieces_of(&seen).first().map_or(0.0, |p| p.floor.z);
-    if whole && !has_floor(w, &host, &multiply(&frame, &translation(&[0.0, 0.0, floor])))? {
-        let [x, y, z] = [frame[3], frame[7], frame[11]];
-        return refuse(format!("{} has no floor from wall to wall at ({x:.1}, {y:.1}, {z:.1}) ft. Give a place inside the room", h.name));
-    }
+    check_new(w, &host, &o.name.as_ref().map_or_else(|| "a platform".to_owned(), Text::to_string), &seen, &frame, whole)?;
     let theirs = check_their_walk(w.design(), w.companion(), &host, p.walked_too == Some(true))?;
     let like = h.light.first();
     let opts = RoomOpts {
@@ -1897,7 +1893,7 @@ fn remake_space(w: &mut Work, key: &Text, held: Option<f64>, bring_back: &[Strin
     // Rooms within it that fill it are walked in themselves, and the notes say so.
     if (was.is_some() || made_out) && r.walked != Walked::Nowhere && r.inside.is_empty() && walked_box(w, key)?.is_none() {
         if is_out_of_room(w, key)? {
-            w.note(format!("{} is outside its room, so nobody can stand on it. Move it into the room.", r.name));
+            say_out(w, key)?;
         } else if host_of(&w.rooms(), key).is_some() {
             w.note(format!("{} lies outside the walkable space of its room now, so nobody can stand on it.", r.name));
         } else if matches!(r.seen, Space::Body(_)) {

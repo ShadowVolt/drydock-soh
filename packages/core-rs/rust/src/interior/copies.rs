@@ -15,7 +15,7 @@ use super::links::{add_joint_like, as_it_was, remake_with_rooms, room_name, room
 use super::make::{remake_beside, Remake};
 use super::moves::and_inside;
 use super::outer::outer_set;
-use super::platforms::host_of;
+use super::platforms::{host_of, platform_of, say_nowhere, to_their_rooms};
 use super::save_room::parts_and_joints;
 use super::saved_rooms::{is_within, standing_notes, touches};
 use super::shape::listed;
@@ -228,9 +228,10 @@ impl Copy {
 fn copy_to(w: &mut Work, from: &Source, places: &[Mat4], linked: bool) -> Result<(), SohError> {
     let start = w.state();
     let mut made: Vec<Copy> = vec![];
+    let mut platforms: Vec<Text> = vec![];
     for m in places {
         let copy = w.quietly(|w| copy_one(w, from, m))?;
-        in_their_rooms(w, &start, from, &copy)?;
+        platforms.extend(in_their_rooms(w, &start, from, &copy)?);
         with_joints_beside(w, &start, from, &copy, m)?;
         let c = with_props(w.companion(), start.companion(), &copy, m)?;
         let c = copy_groups(&c, &copy.parts);
@@ -246,6 +247,7 @@ fn copy_to(w: &mut Work, from: &Source, places: &[Mat4], linked: bool) -> Result
     if let [copy] = &made[..] {
         standing_notes(w, &copy.rooms.iter().map(|x| x.1.clone()).collect::<Vec<_>>())?;
     }
+    say_nowhere(w, &platforms)?;
     if linked {
         let sets = with_copies(sets_in(&w.rooms()), from, &made);
         put_sets(w, &sets);
@@ -266,24 +268,34 @@ fn copy_one(w: &mut Work, from: &Source, m: &Mat4) -> Result<Copy, SohError> {
     Ok(Copy { rooms: list(&r.rooms), links: list(&r.links), parts, names: r.names })
 }
 
-/// A platform copied without the room it stands in stands in that room too: it is cut out of it like the first.
-fn in_their_rooms(w: &mut Work, start: &State, from: &Source, copy: &Copy) -> Result<(), SohError> {
-    let Some(e) = start.companion().rooms.clone() else { return Ok(()) };
-    let mut rooms: Vec<Text> = vec![];
+/// A platform copied without the room it stands in stands in the room it came to, and in the first one's where no other holds it: it is cut out of it like the first. Gives those platforms.
+fn in_their_rooms(w: &mut Work, start: &State, from: &Source, copy: &Copy) -> Result<Vec<Text>, SohError> {
+    let Some(e) = start.companion().rooms.clone() else { return Ok(vec![]) };
+    let mut out: Vec<Text> = vec![];
     for (of, new) in &copy.rooms {
-        let Some(host) = host_of(&e, of).filter(|h| !from.keys.contains(h)) else { continue };
-        let h = w.room(&host)?;
-        w.set_room(&host, RoomRecord { inside: h.inside.iter().filter(|k| *k != new).chain([new]).cloned().collect(), ..(*h).clone() });
-        rooms.push(new.clone());
+        let host = host_of(&e, of);
+        if platform_of(&*w.room(new)?).is_none() || host.as_ref().is_some_and(|h| from.keys.contains(h)) {
+            continue;
+        }
+        if let Some(host) = host {
+            let h = w.room(&host)?;
+            w.set_room(&host, RoomRecord { inside: h.inside.iter().filter(|k| *k != new).chain([new]).cloned().collect(), ..(*h).clone() });
+        }
+        out.push(new.clone());
+    }
+    if out.is_empty() {
+        return Ok(out);
+    }
+    to_their_rooms(w, &out)?;
+    let now = w.rooms();
+    let mut rooms = out.clone();
+    for host in out.iter().filter_map(|k| host_of(&now, k)) {
         if !rooms.contains(&host) {
             rooms.push(host);
         }
     }
-    if rooms.is_empty() {
-        return Ok(());
-    }
-    let now = w.rooms();
-    w.quietly(|w| remake_beside(w, &now, Remake { rooms, ..Remake::default() }))
+    w.quietly(|w| remake_beside(w, &now, Remake { rooms, ..Remake::default() }))?;
+    Ok(out)
 }
 
 /// The placed props among the parts a copy was made of, and the saved rooms among its rooms, as ones of their own that follow the same library. One of which something stayed behind is
