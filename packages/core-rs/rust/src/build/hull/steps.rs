@@ -807,7 +807,7 @@ impl PlayedOn {
         let fits = waits.is_none();
         // A cutter with a net keeps the looks of its walls by its areas (build/body/cutters.rs `kept_looks`).
         if step.cutter.is_none() && (!fits || not_made(&step.extra).is_some()) {
-            step.extra = without(&without(&step.extra, NOT_MADE), WALLS);
+            step.extra = no_wait(&step.extra);
             if let Some((smooth, walls)) = waits {
                 let mut m = step.extra.as_ref().map_or_else(Map::new, |m| (**m).clone());
                 m.insert(NOT_MADE.to_owned(), text(if smooth { "smooth" } else { "flat" }));
@@ -832,6 +832,23 @@ pub(crate) fn not_made(extra: &Extra) -> Option<bool> {
 /// The walls that a cut that isn't made now keeps, as a value. There may be thousands of corners, so their numbers are written short: a place to 1e-6 ft, a normal to 1e-7, and
 /// a UV as the file's four bytes have it.
 fn walls_value(m: &Mesh) -> Value {
+/// What a step has beside its op and args, without all that it kept while it wasn't made.
+fn no_wait(extra: &Extra) -> Extra {
+    without(&without(extra, NOT_MADE), WALLS)
+}
+
+/// The steps `all`, of which `made` tells whether each is made now, by what they have beside their op and args. An older Drydock makes a cut again that waited here and
+/// leaves what the step says of that: its walls are in the ship then, with what was painted on them since, and the wait is over. `in_all`: the same steps in other lists.
+pub(crate) fn waits_over<'a>(all: &[Extra], made: &[bool], in_all: impl Iterator<Item = &'a mut Extra>) {
+    let over: Vec<&Arc<Map>> = all.iter().zip(made).filter(|(x, made)| **made && not_made(x).is_some()).filter_map(|x| x.0.as_ref()).collect();
+    if over.is_empty() {
+        return;
+    }
+    for x in in_all.filter(|x| x.as_ref().is_some_and(|x| over.iter().any(|y| Arc::ptr_eq(x, y)))) {
+        *x = no_wait(x);
+    }
+}
+
     let short = |x: f64, by: f64| Value::Num((x * by).round() / by + 0.0);
     let uv = |x: f64| Value::Num((x as f32).to_string().parse().unwrap_or(x));
     let bytes = |b: &[u8]| b.iter().map(|x| Value::Num(f64::from(*x))).collect::<Vec<_>>();

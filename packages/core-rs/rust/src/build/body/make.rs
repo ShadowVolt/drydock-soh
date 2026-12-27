@@ -31,14 +31,14 @@ use crate::build::hull::forms::{left_out, like, tris, FormState};
 use crate::build::hull::frames::point_text;
 use crate::build::hull::kernel::to_mesh;
 use crate::build::hull::select::{resolve_faces, EdgeRef, FaceSelector};
-use crate::build::hull::steps::{play_on, Owner};
+use crate::build::hull::steps::{not_made, play_on, waits_over, Owner};
 use crate::build::hull::symmetry::{checked, SymmetrySpec};
 use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
 use crate::build::tiles_kept::tiled_faces;
 use crate::companion::body::{BodyDrawing, BodyLine, BodyPrimitive, BodyStep, PrimitiveKind, Print};
 use crate::companion::drawings::{drawing_of, with_drawing, with_stands_on, write_drawing, Drawing, StandsOn};
 use crate::companion::surface_sheets::{move_sheets, SheetMove};
-use crate::companion::types::LiveSymmetry;
+use crate::companion::types::{Extra, LiveSymmetry};
 use crate::companion::{Axis, Companion, CompanionKey, Space, Text};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
@@ -973,7 +973,11 @@ fn bare(e: SohError) -> SohError {
 
 /// `by_hand`: the part isn't as its net has it, which is lost.
 fn again<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, by_hand: bool, tell: Option<u32>) -> Result<Made<'a>, SohError> {
-    let Changed { to, went, notes } = x;
+    let Changed { mut to, went, notes } = x;
+    if let Some(now) = state_of(before.design(), before.companion(), part, old).filter(|x| x.state == FormState::Drawn && old.steps.iter().any(|s| not_made(&s.extra).is_some())) {
+        let all: Vec<Extra> = old.steps.iter().map(|s| s.extra.clone()).collect();
+        waits_over(&all, &now.fits, to.steps.iter_mut().map(|s| &mut s.extra));
+    }
     let mut notes = names(part, notes);
     let Some(with_holes) = before.design().parts.held(part).and_then(|p| part_faces(p)).cloned() else { return Err(SohError::new(format!("part {part} has no faces"))) };
     let (here, there) = (placed(old)?, placed(&to)?);

@@ -426,6 +426,32 @@ fn a_seam_from_before_is_nobodys_hand() {
     assert!(points(&cut) > points(&done(&ship(&twisted()).0, id, WALL).state));
 }
 
+/// The floor of the well, as painted by an older Drydock that made the cut again while the step still said that it waits, stays as it was painted.
+#[test]
+fn what_an_older_version_painted_on_a_cut_that_it_made_again_stays() {
+    let (s, id) = ship(&body());
+    let s = done(&s, id, WELL).state;
+    let floor = faces_on(&mesh(&s, id), |p| (p[2] - 6.0).abs() < 1e-6);
+    let painted = |slot: u8| done(&s, id, &format!(r#"{{"op":"setFaceAttributes","args":[ID,{floor:?},{{"texIndex":{slot}}}]}}"#)).state;
+    let low = with_roof(&painted(3), id, 3.0).state;
+    let waits = form_of(&low, id).steps[0].clone();
+    assert!(not_made(&waits.extra).is_some());
+    // Its steps with the mark and the walls, the faces with the cut in another paint, and no print.
+    let made = painted(4);
+    let old = Drawing::Form(FormDrawing { print: FormPrint::None, steps: vec![waits], ..form_of(&made, id) });
+    let old = State::new(made.design().clone(), with_drawing(made.companion(), id, Some(old)).unwrap());
+    assert!(rows(&old, id)[0].fits);
+    let slot = |s: &State, z: f64| {
+        let m = mesh(s, id);
+        decode_face_attr(m.attr(faces_on(&m, |p| (p[2] - z).abs() < 1e-6 && p[0] > 0.0 && p[1] < 10.0)[0])).unwrap().tex_index
+    };
+    let next = with_roof(&old, id, 11.0);
+    assert_eq!((slot(&next.state, 7.0), by_hand(&next)), (Some(4), None));
+    assert!(form_of(&next.state, id).steps[0].extra.is_none());
+    // One that does wait has what it kept.
+    assert_eq!(slot(&with_roof(&low, id, 10.0).state, 6.0), Some(3));
+}
+
 // ------------------------------------------------------------------ what lies on a form that is cut
 
 /// How far the places of part `of`, its corners and the middles of its edges, are over the skin of part `on`, but for those that `out` holds of.

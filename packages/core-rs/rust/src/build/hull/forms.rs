@@ -29,7 +29,7 @@ use super::kernel::{signed_volume, Tri, TriGrid, NO_GROUP};
 use super::welded_view::welded_view;
 use super::loft::{laid, section_loft, Laid, LoftCaps, LoftForm, SectionLoftSpec};
 use super::rings::{build, build_like, clear_build, form_mesh, Built, FaceOf, Skin};
-use super::steps::{not_made, play_again, play_as_before, with_cutter, Played};
+use super::steps::{not_made, play_again, play_as_before, waits_over, with_cutter, Played};
 use super::symmetry::{checked, is_mirrored, plane_text, SymmetrySpec};
 use crate::build::body::lies::one_surface;
 use crate::build::body::make::{body_state, carries, form_print, has_form_print, off_faces, redrawn};
@@ -41,6 +41,7 @@ use crate::companion::drawings::{drawing_of, drawing_problem, newer_has_it, sect
 use crate::companion::outline::FROM_MIDDLE;
 use crate::companion::drop::unlink_parts;
 use crate::companion::links::group_key_of;
+use crate::companion::types::Extra;
 use crate::companion::{Axis, Companion, Text};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
@@ -349,12 +350,19 @@ pub(crate) fn like(d: &Design, old: &Mesh, faces: &Arc<Mesh>) -> Arc<Mesh> {
 fn remade<'a>(before: &'a State, part: PartId, x: Change) -> Result<Made<'a>, SohError> {
     let what = format!("can't change the sections of part {part}");
     let with_holes = editable_part(before.design(), part, &what)?.clone();
+    let mut x = x;
+    if by_marks(&x.old).contains(&false) {
+        let made = steps_made(before.design(), before.companion(), part, &x.old);
+        let all: Vec<Extra> = x.old.steps.iter().map(|s| s.extra.clone()).collect();
+        waits_over(&all, &made, x.old.steps.iter_mut().chain(&mut x.to.steps).map(|s| &mut s.extra));
+    }
     let (was, now) = (build_like(&x.old, &with_holes)?, clear_build(&x.to)?);
     let (old_skin, new_skin) = (Skin::on_built(&x.old, &was)?, Skin::on_built(&x.to, &now)?);
     let mut notes = x.notes.clone();
     if x.by_hand {
         let lost = standing(before.design(), before.companion(), part, &x.old).and_then(|x| x.lost);
         notes.push(match lost {
+            _ if !is_told(&x.old) => format!("Part {part} was last cut by an earlier version of Drydock, so nobody can tell whether it was shaped by hand since. If it was, that is gone: it is as its sections and its cuts have it."),
             Some(lost) => format!("What was shaped by hand on part {part} is gone, as it was made from its sections again: {}.", lost.text()),
             None => format!("What was shaped by hand on part {part} is gone: it is as its sections have it."),
         });
@@ -362,7 +370,6 @@ fn remade<'a>(before: &'a State, part: PartId, x: Change) -> Result<Made<'a>, So
     let ways = Ways::new((&x.old, &old_skin), (&x.to, &new_skin));
     let back = Ways::new((&x.to, &new_skin), (&x.old, &old_skin));
 
-            _ if !is_told(&x.old) => format!("Part {part} was last cut by an earlier version of Drydock, so nobody can tell whether it was shaped by hand since. If it was, that is gone: it is as its sections and its cuts have it."),
     // Beside the part its steps, where they are now, and the print of its faces before the holes of doors and windows are cut again.
     let tool = |s: &State| -> Result<(Made<'static>, (Vec<FormStep>, FormPrint)), SohError> {
         let d = s.design();
@@ -974,6 +981,11 @@ pub(crate) fn steps_made(d: &Arc<Design>, c: &Arc<Companion>, part: PartId, f: &
     if marked.iter().all(|x| *x) { marked } else { standing(d, c, part, f).map_or(marked, |x| x.made) }
 }
 
+/// Whether it can be told of a form that somebody shaped it by hand. Not of one that an earlier version cut: that may have made its cuts a little otherwise.
+fn is_told(f: &FormDrawing) -> bool {
+    f.steps.is_empty() || f.print != FormPrint::None
+}
+
 fn by_marks(f: &FormDrawing) -> Arc<[bool]> {
     f.steps.iter().map(|s| not_made(&s.extra).is_none()).collect()
 }
@@ -981,11 +993,6 @@ fn by_marks(f: &FormDrawing) -> Arc<[bool]> {
 /// `f`: the drawing of form `part`, as the part has it. None for a part without faces.
 fn standing(d: &Arc<Design>, c: &Arc<Companion>, part: PartId, f: &FormDrawing) -> Option<Standing> {
     let m = d.parts.held(part).and_then(|p| part_faces(p))?;
-/// Whether it can be told of a form that somebody shaped it by hand. Not of one that an earlier version cut: that may have made its cuts a little otherwise.
-fn is_told(f: &FormDrawing) -> bool {
-    f.steps.is_empty() || f.print != FormPrint::None
-}
-
     let look = || -> Result<Standing, SohError> {
         let s = State::new(d.clone(), c.clone());
         let whole = whole_of(&s, part)?.unwrap_or_else(|| m.clone());
