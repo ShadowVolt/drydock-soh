@@ -666,7 +666,7 @@ pub(super) fn cut_by(w: &Work, key: &Text) -> Result<Vec<Text>, SohError> {
 fn in_the_same_place(w: &Work, key: &Text) -> Result<Option<Text>, SohError> {
     let e = w.rooms();
     let (Some(host), Some(own)) = (host_of(&e, key), lone_deck(w, &e, key)?) else { return Ok(None) };
-    let walk = |d: &Deck| -> Result<Option<Walk>, SohError> { Ok(Walk::new(vec![transform_faces(&*d.bare_slab()?, &d.frame)?], col(&d.frame, 2))) };
+    let walk = |d: &Deck| -> Result<Option<Walk>, SohError> { Ok(Walk::new(vec![transform_faces(&d.bare_slab()?, &d.frame)?], col(&d.frame, 2))) };
     let Some(a) = walk(&own)? else { return Ok(None) };
     for k in platforms_in(&e, &host).iter().filter(|k| *k != key) {
         let Some(b) = lone_deck(w, &e, k)?.map(|o| walk(&o)).transpose()?.flatten() else { continue };
