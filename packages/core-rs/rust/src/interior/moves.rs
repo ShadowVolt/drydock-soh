@@ -13,7 +13,7 @@ use super::looks::{hand_on, retie, take_off, without, worn};
 use super::make::{free_group, free_name, hand_on_anew, named, remake, walked_too, worn_anew, NewShapeOpts, Remake};
 use super::plan::{arrange, PlanMap, PlanOutline};
 use super::open_ends::mouths_back;
-use super::platforms::{platform_of, platforms_in, with_platform, Platform};
+use super::platforms::{host_of, platform_of, platforms_in, say_nowhere, say_rooms, to_their_rooms, with_platform, Platform};
 use super::shape::{ceiling_at, pieces_of, straight_outline};
 use super::sides::{drawn_of, rename_sides, Sides};
 use super::slabs::{slab_between, walked_now, walks_near, Walk, Who};
@@ -149,10 +149,19 @@ impl Op for MoveRooms {
     }
 }
 
-/// Moves rooms with all that belongs to them, each by its own matrix, then has links follow and parts made again.
+/// Moves rooms with all that belongs to them, each by its own matrix, then has links follow and parts made again. A platform that went without its room stands in the one it came to.
 pub fn move_rooms(w: &mut Work, moves: &[(Text, Mat4)]) -> Result<(), SohError> {
-    let what = carry_rooms(w, moves)?;
+    let mut what = carry_rooms(w, moves)?;
+    let e = w.rooms();
+    let alone = |k: &Text| e.rooms.get(k).is_some_and(|r| platform_of(r).is_some()) && host_of(&e, k).is_none_or(|h| !moves.iter().any(|m| m.0 == h));
+    let alone: Vec<Text> = moves.iter().map(|m| m.0.clone()).filter(alone).collect();
+    let went = to_their_rooms(w, &alone)?;
+    went.join(&mut what);
     remake(w, &what)?;
+    say_rooms(w, &went.platforms);
+    // One that is out of its own room is told as it is made.
+    let e = w.rooms();
+    say_nowhere(w, &alone.into_iter().filter(|k| host_of(&e, k).is_none()).collect::<Vec<_>>())?;
     move_notes(w, &moves.iter().map(|m| m.0.clone()).collect::<Vec<_>>())
 }
 

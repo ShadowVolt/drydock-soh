@@ -267,7 +267,8 @@ fn a_platform_is_named_when_it_is_out_of_its_room_alone() {
     let inside = |s: &State| with_record(s, "Hall", |r| RoomRecord { inside: vec![Text::from(key(s, "Stage").as_str())], ..r.clone() });
     assert_eq!([0.0, 9.9].map(|x| said(&inside(&stage(x)), "platform-outside")), [const { Vec::<String>::new() }; 2], "up to the wall too");
     assert_eq!(said(&inside(&stage(14.0)), "platform-outside"), ["Stage reaches out of Hall."]);
-    assert_eq!(said(&stage(0.0), "platform-outside"), ["Stage stands in no room."]);
+    assert_eq!(said(&stage(0.0), "platform-outside"), ["Stage isn't cut out of Hall."]);
+    assert_eq!(said(&stage(30.0), "platform-outside"), ["Stage stands in no room."]);
     // It is reached from its room.
     assert_eq!(said(&inside(&stage(0.0)), "room-no-way-in"), ["Nobody can get into Hall."]);
 }

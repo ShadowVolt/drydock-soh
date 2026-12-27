@@ -41,7 +41,7 @@ use super::lifts::put_part;
 use super::links::{change_made, heal_cuts, parts_from, remove_link};
 use super::make::{remake_beside, say_kept, some_faces, surfaces_wanted, Remake};
 use super::room_light::{also_dimmed, baked_in, baked_of, unlit_parts};
-use super::platforms::{held_edges, platform_of, with_held_edges, with_platform};
+use super::platforms::{apart_from_room, held_edges, host_of, platform_of, say_nowhere, to_their_rooms, with_held_edges, with_platform};
 use super::rename::{written_as, TAKEN_GROUPS};
 use super::save_room::users_of;
 use super::shape::listed;
@@ -738,9 +738,10 @@ fn fields_of(own: Own) -> &'static [&'static str] {
 /// How far apart two numbers of a record may be and still be the same, in feet.
 const SAME: f64 = 1e-6;
 
-/// Which of these a room has otherwise than `was`. The names of its lights are its own, always, and a fix is no change of its light.
+/// Which of these a room has otherwise than `was`. The names of its lights are its own, always, and a fix is no change of its light. What a platform has of the room it stands in is no change of
+/// the platform.
 fn own_of(room: &RoomRecord, was: &RoomRecord) -> Vec<Own> {
-    let bare = |r: &RoomRecord| room_value(&RoomRecord { light: areas_of(r).map(|l| LightArea { group: Text::from(""), ..l.clone() }).collect(), ..r.clone() });
+    let bare = |r: &RoomRecord| room_value(&RoomRecord { light: areas_of(r).map(|l| LightArea { group: Text::from(""), ..l.clone() }).collect(), ..apart_from_room(r).into_owned() });
     let (Value::Obj(a), Value::Obj(b)) = (bare(room), bare(was)) else { return vec![] };
     Own::ALL.iter().copied().filter(|o| fields_of(*o).iter().any(|f| !same_values(a.get(f), b.get(f), SAME))).collect()
 }
@@ -1504,6 +1505,14 @@ pub(crate) fn bring_rooms(w: &mut Work, key: &Text, was: &CachedProp, now: &Cach
         }
         rooms.push(h.clone());
     }
+    if force {
+        // A platform that was taken to another room of the ship is back in its own.
+        let back: Vec<Text> = here.rooms.values().filter_map(|h| w.room(h).ok()).flat_map(|r| r.inside.clone()).collect();
+        for (k, r) in w.rooms().rooms.iter().filter(|(k, r)| !here.rooms.values().any(|h| h == *k) && r.inside.iter().any(|i| back.contains(i))) {
+            w.set_room(k, RoomRecord { inside: r.inside.iter().filter(|i| !back.contains(i)).cloned().collect(), ..(**r).clone() });
+            rooms.push(k.clone());
+        }
+    }
     for (k, h) in here.rooms.iter().filter(|(k, _)| new.rooms.get(k).is_none()) {
         placed.rooms.remove(k);
         if let Some(r) = start.rooms.get(h) {
@@ -1602,6 +1611,10 @@ pub(crate) fn bring_rooms(w: &mut Work, key: &Text, was: &CachedProp, now: &Cach
                 rooms.push(h);
             }
         }
+        // A platform saved without the room it stood in stands in the one it comes to.
+        let e = w.rooms();
+        let alone: Vec<Text> = came.into_iter().filter(|k| host_of(&e, k).is_none()).collect();
+        to_their_rooms(w, &alone)?;
     }
     if !rooms.is_empty() || !links.is_empty() {
         remake_beside(w, &start, Remake { rooms, links, ..Remake::default() })?;
@@ -1707,7 +1720,10 @@ pub fn copy_rooms(w: &mut Work, keys: &[Text], shared: &[Text], m: &Mat4, ids: &
     let copies: Vec<PartId> = ids.values().copied().collect();
     rename_parts(w, &copies, &names)?;
     let out = put_rooms(w, &r, &Placing { at: m, ids, names: &names, palette: None, known: &Rec::new() })?;
-    remake_beside(w, &start, Remake { rooms: out.rooms.values().cloned().collect(), links: out.links.values().cloned().collect(), ..Remake::default() })?;
+    let new: Vec<Text> = out.rooms.values().cloned().collect();
+    to_their_rooms(w, &new)?;
+    remake_beside(w, &start, Remake { rooms: new.clone(), links: out.links.values().cloned().collect(), ..Remake::default() })?;
+    say_nowhere(w, &new)?;
     Ok(out)
 }
 

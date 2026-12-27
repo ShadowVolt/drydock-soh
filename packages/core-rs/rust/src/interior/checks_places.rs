@@ -10,7 +10,7 @@ use super::edges::{room_edges, Holds};
 use super::extent::part_bounds;
 use super::follow::gap_says;
 use super::inside::{grown, rooms_within};
-use super::platforms::{host_of, out_of_room, platform_of};
+use super::platforms::{another_room, host_of, out_of_room, platform_of};
 use super::read::found_rooms;
 use super::slabs::{each_line, walked_now, Slab, Walk, SHARED_FT};
 use super::shape::long;
@@ -321,7 +321,13 @@ fn platforms_outside(d: &Arc<Design>, c: &Arc<Companion>, e: &RoomsEntry) -> Res
         let mine = || r.parts.iter().filter_map(|p| p.part).filter(|id| d.parts.held(*id).is_some()).collect::<Vec<_>>();
         let Some(host) = host_of(e, k).and_then(|h| e.rooms.get(&h)) else {
             let at = vec![col(&r.frame, 3)];
-            out.push(interior_problem("platform-outside", format!("{} stands in no room.", r.name), "The room it stood in is gone, so there is nowhere to step or float to from it.".to_owned(), "Delete it, or make a room round it.", mine(), at));
+            // A ship from before a platform went with the room it was moved into.
+            let mut round = None;
+            or_say(Some(r), &mut out, |_| { round = another_room(&w, k, None)?.and_then(|h| e.rooms.get(&h)); Ok(()) })?;
+            out.push(match round {
+                Some(h) => interior_problem("platform-outside", format!("{} isn't cut out of {}.", r.name, h.name), "Both are walked where it lies, and the game takes whoever is there to be in one of the two by chance.".to_owned(), &format!("Move it a little. It stands in {} then.", h.name), mine(), at),
+                None => interior_problem("platform-outside", format!("{} stands in no room.", r.name), "It isn't where people can be in any room, so there is nowhere to step or float to from it.".to_owned(), "Move it into a room, or delete it.", mine(), at),
+            });
             continue;
         };
         let mut outside = vec![];

@@ -101,6 +101,20 @@ fn stands_in_the_hall(what: &str, s: &State, name: &str) {
     super::room_edits::is_sound(what, s);
 }
 
+/// A platform saved by itself and placed in a hall stands in that hall. In no room there is nothing to stand on, and that is said.
+#[test]
+fn a_saved_platform_stands_in_the_room_it_is_placed_in() {
+    use super::kit::{at, made, says, ship};
+    let lib = hall_saved(&stage_in_hall("Stage", [5.0, 0.0, 9.0]), "Stage");
+    let bare = ship([-60.0; 3], [60.0; 3], &[made("box", "Hall", [40.0, 30.0, 24.0], &at([0.0; 3]))]);
+    stands_in_the_hall("placed", &place(&bare, &lib, translation(&[-8.0, 2.0, 6.0])), "Stage");
+    let out = run(&Edit::internal(Arc::new(PlaceRoom { lib: as_library(&lib), prop: Text::from("prop-1"), at: translation(&[0.0, 40.0, 0.0]), opts: PlaceRoomOpts::default() })), &bare, &mut Cx::default()).unwrap();
+    assert!(out.told.notes.iter().any(|n| n.starts_with("Nobody can stand on Stage there")), "{:?}", out.told.notes);
+    // Moved in from there it is the hall's.
+    let (s, _) = says(&out.state, &super::kit::moves("Stage", [3.0, -40.0, 4.0])).unwrap();
+    stands_in_the_hall("moved in", &s, "Stage");
+}
+
 /// The library's hall without the platform it had, and a platform that was put into the hall in the ship: each stays in the hall, which follows its library as before.
 #[test]
 fn platforms_the_library_doesnt_have_stay_in_their_hall() {
@@ -126,6 +140,18 @@ fn platforms_the_library_doesnt_have_stay_in_their_hall() {
         }
         assert!((wide(&s) - feet).abs() < 1e-6, "{what}: {}", wide(&s));
     }
+}
+
+/// One of a placed set that was taken to another room of the ship is back in its hall when the set goes back to its library, and in that alone.
+#[test]
+fn a_platform_that_went_elsewhere_comes_back_with_its_set() {
+    use super::kit::{also, at, made, moves, room, ship};
+    let lib = hall_saved(&stage_in_hall("Stage", [5.0, 0.0, 9.0]), "Hall");
+    let s = place(&ship([-90.0; 3], [90.0; 3], &[made("box", "Other", [40.0, 30.0, 24.0], &at([60.0, 0.0, 0.0]))]), &lib, translation(&[0.0; 3]));
+    let away = also(&s, &moves("Stage", [55.0, 0.0, 0.0]));
+    assert_eq!(room(&away, "Other").inside.len(), 1);
+    let back = done(&away, RevertPropOverridesCommand { target: PropTarget::Placed { placed: Text::from("placed-1") } });
+    stands_in_the_hall("back", &back, "Stage");
 }
 
 fn as_library(s: &State) -> LibraryInput {

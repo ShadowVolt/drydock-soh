@@ -35,6 +35,7 @@ use crate::format::parts::{part_type_name, write_state_body, Part, PartBody, Par
 use crate::geometry::leaf_frame::LeafFrame;
 use crate::geometry::rasterise::FUZZ;
 use crate::given::TypeOrName;
+use crate::interior::platforms::{say_nowhere, to_their_rooms};
 use crate::interior::saved_rooms::{self, cached_room, copy_names, put_rooms, record_parts, rename_parts, rooms_of, rooms_of_cache, set_placed_room, Placing};
 use crate::interior::make::{remake_beside, Remake};
 use crate::interior::room_light::{baked_in, baked_of, told_of_copies};
@@ -1244,9 +1245,14 @@ pub(crate) fn place_all(w: &mut Work, lib: &LibraryInput, placements: &Value, li
                 set_placed_room(w, key, put.clone());
             }
             let keys: Vec<Text> = put.rooms.values().cloned().collect();
+            // In a library they stand wherever they were saved, some of them in one place.
+            if !into {
+                to_their_rooms(w, &keys)?;
+            }
             remake_beside(w, &start, Remake { rooms: keys.clone(), links: put.links.values().cloned().collect(), ..Remake::default() })?;
             if !into {
                 saved_rooms::standing_notes(w, &keys)?;
+                say_nowhere(w, &keys)?;
             }
             if !names.is_empty() {
                 let list: Vec<String> = names.iter().map(|(a, b)| format!("{} is {} here", text_of(a), text_of(b))).collect();
