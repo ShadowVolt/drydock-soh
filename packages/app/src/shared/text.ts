@@ -6022,6 +6022,12 @@ const BASE = {
     kinds: { plate: 'Plate', block: 'Block' },
     chamfer: 'Chamfer',
     removeTip: 'Takes this plate away.',
+    /** What the status bar says of a bevel once it is made. */
+    bevel: {
+      /** `n` edges, the first few by their places ("at (1.2, 0, 3.05) m"), `more` for the rest. */
+      sharp: (n: number, places: readonly string[], more: number) => `${Number(n) === 1 ? '1 edge' : `${Number(n)} edges`} stayed sharp where the bevel can't go: ${places.join(', ')}${Number(more) ? ` and ${Number(more)} more` : ''}.`,
+      over: 'The flat faces beside the edges were too small, so the bevel goes over the surface around them.',
+    },
     /** Bevel with no edge picked. */
     pickEdges: 'Select the edges to bevel in the view.',
     /** The closed group holding the options a tool can do without. */
