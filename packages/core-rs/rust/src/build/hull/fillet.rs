@@ -32,7 +32,7 @@ use crate::build::hull::surface_walk::key_of;
 use crate::build::hull::thin::{FlatFaces, ThinWays};
 use crate::checks::diagnostics_shape::is_sliver;
 use crate::format::errors::SohError;
-use crate::geometry::normals::{SMOOTH_CREASE_DEG, SmoothNormalsOpts, Welder, smooth_normals};
+use crate::geometry::normals::{SMOOTH_CREASE_DEG, SmoothNormalsOpts, Welder, flat_normals, smooth_normals};
 use crate::geometry::rasterise::FUZZ;
 use crate::geometry::relight::{Relit, SAME_DEG, relit_corners};
 use crate::given::Which;
@@ -384,6 +384,8 @@ fn faced(tris: &[Three], want: f64) -> Vec<Vec<usize>> {
 /// stands off the arc at its middle, as a share of the step's radius.
 struct Blended {
     faces: Arc<Mesh>,
+    /// Which face is the strips' first: they come last.
+    from: u32,
     strips: Vec<Vec<Tri>>,
     flats: Vec<f64>,
 }
@@ -534,6 +536,21 @@ fn narrowed(u: &Joined, radius: f64, o: &FilletOptions, what: &str) -> Option<(B
         }
     }
     None
+}
+
+/// A rim of one solid (Joined::of_rim) rounded in `segments` steps over whatever surface lies beside it, each side cut back
+/// `width`: narrower where it has no room, down to nothing where it has none. None where less than half of the rim can be
+/// rounded. A `flat` strip is lit as it lies. The strip's faces come last.
+pub(crate) fn round_rim(u: &Joined, width: f64, segments: f64, flat: bool, what: &str) -> Option<(Arc<Mesh>, Told)> {
+    let o = FilletOptions { radius: FilletRadius::Fixed(width), segments: Some(segments), paint: None };
+    let (made, _, told) = narrowed(u, width, &o, what)?;
+    let faces = if flat {
+        let strip = part_of(&made.faces, made.from..made.faces.faces());
+        joined_faces(&part_of(&made.faces, 0..made.from), &[flat_normals(&strip)])
+    } else {
+        made.faces
+    };
+    Some((faces, told))
 }
 
 /// Whether a refusal tells of a radius that would do: one that was built ("a radius of 0.361 ft builds"), or the
@@ -1568,7 +1585,7 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
     }
 
     // ---- the faces, and the strip running into the rest
-    let shell = mesh_faces(m, None, Some(what))?;
+    let shell = mesh_faces(m, t.of.as_ref(), Some(what))?;
     let strips: Vec<Arc<Mesh>> = strips.iter().map(|polys| faces_from_corners(polys, what)).collect::<Result<_, _>>()?;
     let ns = shell.faces();
     let faces = fitted(&joined_faces(&shell, &strips), ns)?;
@@ -1599,12 +1616,12 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
             }
         }
     }
-    // The result must be closed with no T-junction (else a fault), and the strip itself free of slivers, collapsed triangles and
+    // The result must be closed with no T-junction, or have no more of them than the solid whose rim it is (else a fault), and the strip itself free of slivers, collapsed triangles and
     // corners lit from behind (the shells' own triangles are the parts' as given, faults and all): what the zipper couldn't avoid
     // where a trim line passes too near a corner of a face, refused with another radius to try.
     let whole = face_faults(&faces);
     let own = face_faults(&part_of(&faces, ns..faces.faces()));
-    if whole.open != 0.0 || whole.t_junctions != 0.0 {
+    if whole.open > t.had[0] || whole.t_junctions > t.had[1] {
         // face_faults lists the T-junctions' points and then the open edges' last.
         let bad = &whole.points[whole.points.len() - whole.open as usize - whole.t_junctions as usize];
         return Err(SohError::new(format!(
@@ -1618,7 +1635,7 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
     if own.degenerate != 0.0 || ((own.slivers != 0.0 || own.lit_behind != 0.0) && !(strip_sound(&faces, ns) && ways.lets())) {
         return Err(NoStrip::Radius(RadiusKind::Joint, own.points[0]));
     }
-    Ok(Blended { faces, strips: strip_tris, flats })
+    Ok(Blended { faces, from: ns, strips: strip_tris, flats })
 }
 
 /// Whether no triangle of the strip (the faces from `ns` on) is a sliver at fault or lit from behind, by the flat faces of the

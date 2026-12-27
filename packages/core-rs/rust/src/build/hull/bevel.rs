@@ -61,6 +61,9 @@
 //! A lone end at a corner of four faces or more ends on the plane of the two plain edges beside the bevelled one, closed by a
 //! flat face; the other faces there keep their shape. When that is right, and what it refuses: bevel/ENDS.md.
 //!
+//! Where all of this is refused, the edges are beveled without the odd one at each inner corner, and where that is refused too,
+//! over whatever surface lies beside them (bevel/over.rs). What builds the first way never comes to the others.
+//!
 //! This file is the bevel's front: bevel_mesh, bevel_as and bevel_faces. The work is in bevel/: select.rs chooses the
 //! edges (by name, or by angle within a box); plan.rs works out what doesn't depend on the width (the faces, spans,
 //! joints and fan corners); strips.rs builds at one width (the strips and their ends), cutting the faces back with
@@ -73,6 +76,9 @@ pub mod corners;
 pub mod cut;
 #[cfg(test)]
 mod ends_cases;
+pub(crate) mod over;
+#[cfg(test)]
+mod over_cases;
 pub mod plan;
 pub mod select;
 pub mod strips;
@@ -82,6 +88,7 @@ pub use crate::build::hull::bevel::select::{EdgeSelector, check_edge_selector, s
 
 use crate::build::hull::bevel::checks::{BevelWithInfo, Made, bevel_with, budget_hint, corner_hint, fewer_edges, most_added};
 use crate::build::hull::bevel::common::{bevel_options, checked};
+use crate::build::hull::bevel::over::{Crisp, crisp_text, over_surface, without_odd};
 use crate::build::hull::kernel::{HullMesh, mesh_faces, to_mesh};
 use crate::build::hull::refusal::{Caught, Stop};
 use crate::build::hull::surface_walk::key_of;
@@ -142,6 +149,19 @@ pub struct Bevelled {
     pub edges: u32,
     pub segments: f64,
     pub added: f64,
+    /// Whether it was made over the surface beside the edges (bevel/over.rs).
+    pub(crate) over: bool,
+    /// The edges asked for that stay crisp.
+    pub(crate) crisp: Vec<Crisp>,
+}
+
+impl Bevelled {
+    /// How it was made, where not as every bevel is, and the edges it leaves crisp, for the user.
+    pub(crate) fn note(&self) -> Option<String> {
+        let how = self.over.then(|| "the flat faces beside the edges had no room for it, so it was made over the surface beside them".to_owned());
+        let said: Vec<String> = how.into_iter().chain(crisp_text(&self.crisp)).collect();
+        (!said.is_empty()).then(|| said.join("; "))
+    }
 }
 
 /// `faces` (one part's mesh) with the edges `sel` picks bevelled, as bevel_mesh does with `opts`; faces it doesn't reach
@@ -151,6 +171,9 @@ pub struct Bevelled {
 /// fewer edges, each checked by building. Before building, a bevel whose count at most (most_added) is more than
 /// TRY_UP_TO times MAX_SHAPE_TRIANGLES is refused unbuilt, naming the edges that fit (fewer_edges) and the segment count
 /// it counted with. Refused, with `what` first, as select_edges and bevel_mesh refuse.
+///
+/// Where bevel_mesh refuses the edges, they are tried without the odd one at each inner corner, then over the surface
+/// (bevel/over.rs). Bevelled.crisp has what stays crisp then. Where none of that builds, bevel_mesh's refusal stands.
 pub fn bevel_as(faces: &Arc<Mesh>, sel: &EdgeSelector, opts: &BevelOptions, what: &str, others: Option<f64>) -> Result<Bevelled, Stop> {
     let others = others.unwrap_or(0.0);
     let o = checked(opts, what)?;
@@ -185,14 +208,32 @@ pub fn bevel_as(faces: &Arc<Mesh>, sel: &EdgeSelector, opts: &BevelOptions, what
         ))
         .into());
     }
-    let r = made(opts, &ids)?;
+    let r = match made(opts, &ids) {
+        Ok(r) => r,
+        Err(Stop::Refused(e)) if e.kind != "SohError" => return Err(e.into()),
+        Err(e) => {
+            let without = without_odd(&m, &ids).and_then(|(rest, crisp)| Some((made(opts, &rest).ok()?, rest.len() as u32, crisp)));
+            let (r, edges, over, crisp) = match without {
+                Some((r, edges, crisp)) => (r, edges, false, crisp),
+                None => match over_surface(faces, &ids, &o, what) {
+                    Ok(x) => (Made { tris: x.faces.corners_len() as u32 / 3, segments: x.segments, faces: x.faces }, x.edges, true, x.crisp),
+                    Err(_) => return Err(e),
+                },
+            };
+            let tris = f64::from(r.tris);
+            if others + tris > max_shape_triangles() {
+                return Err(over_budget(what, &format!("the bevel would leave the design with {}", triangles_text(others + tris)), Some("; round the edges in fewer segments, or bevel fewer of them"), None).into());
+            }
+            return Ok(Bevelled { faces: r.faces, edges, segments: r.segments, added: tris - now, over, crisp });
+        }
+    };
     let tris = f64::from(r.tris);
     if others + tris > max_shape_triangles() {
         let whose = if others != 0.0 { "the design" } else { "the faces" };
         let hint = budget_hint(&mut |p| Ok(made(p, &ids)?.tris), opts, &o, &r, now, others, &mut || fewer(false))?;
         return Err(over_budget(what, &format!("the bevel would leave {whose} with {}", triangles_text(others + tris)), Some(&format!("; {}", hint.text)), hint.suggest.as_ref()).into());
     }
-    Ok(Bevelled { faces: r.faces, edges, segments: r.segments, added: tris - now })
+    Ok(Bevelled { faces: r.faces, edges, segments: r.segments, added: tris - now, over: false, crisp: vec![] })
 }
 
 /// `faces` (one part's mesh) with the edges `edges` picks bevelled (see EdgeSelector), as bevel_mesh does with `opts`

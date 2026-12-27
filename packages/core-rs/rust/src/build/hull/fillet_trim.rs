@@ -12,10 +12,10 @@
 // `!(a > b)` is as the original has it: true for a NaN.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::needless_range_loop)]
 
-use crate::build::hull::boolean::{BooleanMode, BooleanOptions, BooleanResult, boolean_faces};
+use crate::build::hull::boolean::{BooleanMode, BooleanOptions, BooleanResultSeam, boolean_faces};
 use crate::build::hull::frames::point_text as at;
 use crate::build::hull::hints::builds_hint;
-use crate::build::hull::kernel::{EdgeUses, HullMesh, MeshTri, SNAP_FT, edge_uses, renamed, segment_distance, to_mesh};
+use crate::build::hull::kernel::{EdgeUses, HullMesh, MeshTri, SNAP_FT, edge_uses, face_faults, renamed, segment_distance, to_mesh};
 use crate::build::hull::refusal::{Caught, Stop};
 use crate::build::hull::slice::SurfacePoint;
 use crate::build::hull::surface_walk::{Around, ImprintOptions, ImprintOptionsNearlyFlat, Imprinted, NarrowTip, ROUTE_FT, TOO_MUCH, WalkResult, WalkResultStopped, imprint_loops, key_of, walk_on};
@@ -153,6 +153,10 @@ pub struct Trimmed {
     pub origin: Vec<Which>,
     pub joins: Vec<Join>,
     pub placement: Placement,
+    /// For a rim of one solid (Joined::of_rim): that solid, whose faces the trim doesn't reach stay as they are.
+    pub of: Option<Arc<Mesh>>,
+    /// The open edges and T-junctions the solid had before.
+    pub had: [f64; 2],
 }
 
 /// A seam corner's name for the trim's `squared`: its join and its place in that join's seam.
@@ -241,8 +245,26 @@ fn angle_of(x: f64) -> f64 {
 }
 
 /// A side of a join: 0 the first shell, 1 the second.
-type Side = usize;
+pub(crate) type Side = usize;
 const SIDES: [Side; 2] = [0, 1];
+
+/// What a strip is given by: the radius of the ball that rolls along the seam, or how far each side is cut back from the seam,
+/// as a bevel's width is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Reach {
+    Radius(f64),
+    Width(f64),
+}
+
+impl Reach {
+    /// The setback, and the radius of the ball, where the sides meet at the angle `theta`.
+    fn at(self, theta: f64) -> (f64, f64) {
+        match self {
+            Reach::Radius(r) => (r / tan(theta / 2.0), r),
+            Reach::Width(w) => (w, w * tan(theta / 2.0)),
+        }
+    }
+}
 
 fn which(x: Side) -> Which {
     if x == 0 { Which::A } else { Which::B }
@@ -409,9 +431,15 @@ impl Shell {
     }
 }
 
-/// The union of the two shells and its mesh, and what a trim of it at any radius reads.
+/// The union of the two shells and its mesh, or a solid with a rim to round, and what a trim of it at any radius reads.
 pub(crate) struct Joined {
-    u: BooleanResult,
+    seams: Vec<BooleanResultSeam>,
+    /// Whether the seam ends: its last corner isn't joined to its first.
+    open: bool,
+    /// Whether a strip's size is its width on each side, and not the ball's radius (Reach).
+    by_width: bool,
+    of: Option<Arc<Mesh>>,
+    had: [f64; 2],
     m: HullMesh,
     side_of: Vec<Side>,
     own: [Shell; 2],
@@ -432,9 +460,21 @@ impl Joined {
         }
         let m = to_mesh(&u.faces);
         let side_of: Vec<Side> = m.tris.iter().map(|t| if u.origin[t.face as usize] == Which::A { 0 } else { 1 }).collect();
+        Ok(Joined::on(m, side_of, u.seams))
+    }
+
+    /// A rim of one solid, `rim` its corners in order (in the mesh `m` of `faces`) and `side_of` the side of it each triangle
+    /// is on. An `open` one ends at its last corner. A strip's size is its width on each side.
+    pub(crate) fn of_rim(faces: &Arc<Mesh>, m: HullMesh, side_of: Vec<Side>, rim: Vec<u32>, open: bool) -> Joined {
+        let had = face_faults(faces);
+        let pos = rim.iter().map(|v| m.pos[*v as usize]).collect();
+        Joined { open, by_width: true, of: Some(faces.clone()), had: [had.open, had.t_junctions], ..Joined::on(m, side_of, vec![BooleanResultSeam { ids: rim, pos }]) }
+    }
+
+    fn on(m: HullMesh, side_of: Vec<Side>, seams: Vec<BooleanResultSeam>) -> Joined {
         let own = SIDES.map(|x| Shell::of(&m, &side_of, x));
         let uses = edge_uses(&m);
-        let seam_ids = u.seams.iter().flat_map(|s| s.ids.iter().copied()).collect();
+        let seam_ids = seams.iter().flat_map(|s| s.ids.iter().copied()).collect();
         let mut tris_at: HashMap<u32, Vec<u32>> = HashMap::new();
         for (i, t) in m.tris.iter().enumerate() {
             for k in 0..3 {
@@ -443,7 +483,7 @@ impl Joined {
                 }
             }
         }
-        Ok(Joined { u, m, side_of, own, uses, seam_ids, tris_at, work: Rc::new(Cell::new(TRY_WORK)) })
+        Joined { seams, open: false, by_width: false, of: None, had: [0.0; 2], m, side_of, own, uses, seam_ids, tris_at, work: Rc::new(Cell::new(TRY_WORK)) }
     }
 
     /// Whether the work is used up: nothing more is tried then.
@@ -454,6 +494,11 @@ impl Joined {
     /// Work for another way of going about it; without a number, that of one radius.
     pub(crate) fn give_work(&self, work: Option<f64>) {
         self.work.set(work.unwrap_or(TRY_WORK));
+    }
+
+    /// What is left of it.
+    pub(crate) fn left(&self) -> f64 {
+        self.work.get()
     }
 
     fn spend(&self, n: usize) {
@@ -484,7 +529,7 @@ pub(crate) fn trim_union_by(u: &Joined, radius: f64, what: &str, builds: Builds<
 /// the first that builds and the one before it. Bounded below by the least setback of the seams' widest angle.
 pub(crate) fn search_max_radius(u: &Joined, what: &str, can_build: impl Fn(f64) -> bool) -> Result<f64, Stop> {
     let mut widest_theta = 0.0_f64;
-    for sm in &u.u.seams {
+    for sm in &u.seams {
         let n = sm.ids.len();
         for j in 0..n {
             let (e0, e1) = (sm.ids[j], sm.ids[(j + 1) % n]);
@@ -529,7 +574,7 @@ pub(crate) fn search_max_radius(u: &Joined, what: &str, can_build: impl Fn(f64) 
     // From the largest down. A small radius has the most stations and takes the longest, so none is tried that a larger one makes needless, and none so small
     // that the join would get more of them than MOST_STATIONS.
     let round3 = |r: f64| (r * 1000.0).floor() / 1000.0;
-    let long = u.u.seams.iter().map(|s| (0..s.pos.len()).fold(0.0, |l, i| l + distance(&s.pos[i], &s.pos[(i + 1) % s.pos.len()]))).fold(0.0, js_max);
+    let long = u.seams.iter().map(|s| (0..s.pos.len()).fold(0.0, |l, i| l + distance(&s.pos[i], &s.pos[(i + 1) % s.pos.len()]))).fold(0.0, js_max);
     let least = js_max(r_min, 2.0 * long / MOST_STATIONS);
     let mut tried: Option<f64> = None;
     let mut probe = round3(r_cap);
@@ -641,6 +686,8 @@ struct SeamEdge {
     d: [Vec3; 2],
     theta: f64,
     setback: f64,
+    /// The ball's radius.
+    radius: f64,
 }
 
 /// A corner of the seam the ball turns about: shell x is one face there, the seam turns away from it, and shell y has an edge
@@ -768,7 +815,7 @@ impl Trim<'_> {
     /// The whole trim; `fanned` is filled with the corners given fans as each seam's stations are placed.
     fn trim(&self, fanned: &mut Vec<(String, Vec3)>) -> Result<Trimmed, Stop> {
         let mut joins: Vec<Placed> = vec![];
-        for (j, seam) in self.u.u.seams.iter().enumerate() {
+        for (j, seam) in self.u.seams.iter().enumerate() {
             let (stations, corners) = Seam::of(self, &seam.ids).stations(j as u32, fanned)?;
             joins.push(Placed { stations, corners, inside: seam.ids.clone(), tapered: false, ends: None });
         }
@@ -862,9 +909,10 @@ impl Trim<'_> {
         for (k, i) in keep.iter().enumerate() {
             new_index[*i as usize] = Some(k as u32);
         }
-        // The faces no loop came to are the parts' own, which the solid is made without (fillet.rs).
+        // The faces no loop came to are the parts' own, which the solid is made without (fillet.rs); a rim's solid is made with
+        // them.
         let mut name = renamed();
-        let tris = mesh.tris.into_iter().enumerate().filter(|(i, _)| new_index[*i].is_some()).map(|(_, t)| MeshTri { quad_of: t.quad_of.and_then(|q| new_index[q as usize]), group: name(t.group), ..t }).collect();
+        let tris = mesh.tris.into_iter().enumerate().filter(|(i, _)| new_index[*i].is_some()).map(|(_, t)| MeshTri { quad_of: t.quad_of.and_then(|q| new_index[q as usize]), group: if u.of.is_some() { t.group } else { name(t.group) }, ..t }).collect();
         let origin = keep.iter().map(|i| which(u.side_of[from[*i as usize] as usize])).collect();
         let joins = joins
             .into_iter()
@@ -888,7 +936,7 @@ impl Trim<'_> {
                 Join { stations, loop_a, loop_b, corners: j.corners, tapered: j.tapered, ends }
             })
             .collect();
-        Ok(Trimmed { mesh: HullMesh { pos: mesh.pos, tris }, origin, joins, placement: self.placement })
+        Ok(Trimmed { mesh: HullMesh { pos: mesh.pos, tris }, origin, joins, placement: self.placement, of: u.of.clone(), had: u.had })
     }
 
     /// Follows a tip refusal: each loop is taken through the corner of each narrow tip it cut across (imprint_loops' second way
@@ -993,7 +1041,11 @@ struct Seam<'t, 'a> {
 impl<'t, 'a> Seam<'t, 'a> {
     fn of(t: &'t Trim<'a>, ids: &'t [u32]) -> Self {
         let n = ids.len();
-        let lens: Vec<f64> = (0..n).map(|k| distance(t.pos(ids[(k + 1) % n]), t.pos(ids[k]))).collect();
+        let mut lens: Vec<f64> = (0..n).map(|k| distance(t.pos(ids[(k + 1) % n]), t.pos(ids[k]))).collect();
+        if t.u.open {
+            // From its end back to its start: no edge, and longer than what is looked at round either.
+            lens[n - 1] = 2.0 * lens[..n - 1].iter().fold(0.0, |s, l| s + l) + 1.0;
+        }
         let mut total = 0.0;
         let starts = lens
             .iter()
@@ -1010,6 +1062,11 @@ impl<'t, 'a> Seam<'t, 'a> {
         self.ids.len()
     }
 
+    /// Whether seam edge k is none: the way from the end of an open rim back to its start.
+    fn beyond(&self, k: usize) -> bool {
+        self.t.u.open && k + 1 == self.n()
+    }
+
     /// The seam edge before corner v.
     fn before(&self, v: usize) -> usize {
         (v + self.n() - 1) % self.n()
@@ -1021,6 +1078,9 @@ impl<'t, 'a> Seam<'t, 'a> {
         }
         let (t, u) = (self.t, self.t.u);
         let (e0, e1) = (self.ids[k], self.ids[(k + 1) % self.n()]);
+        if self.beyond(k) {
+            return t.refuse(format!("the rim ends at {}", at(t.pos(e0))));
+        }
         let p0 = t.pos(e0);
         let p = scale(&add(p0, t.pos(e1)), 0.5);
         let along = unit(&sub(t.pos(e1), p0));
@@ -1039,7 +1099,9 @@ impl<'t, 'a> Seam<'t, 'a> {
             let third = t.m.tris[tri[x] as usize].v.into_iter().find(|v| *v != e0 && *v != e1).unwrap_or(e0);
             if dot(&dx, &sub(t.pos(third), p0)) < 0.0 { scale(&dx, -1.0) } else { dx }
         });
-        let e = SeamEdge { e0, e1, t: along, tri, n, d, theta, setback: t.radius / tan(theta / 2.0) };
+        let reach = if u.by_width { Reach::Width(t.radius) } else { Reach::Radius(t.radius) };
+        let (setback, radius) = reach.at(theta);
+        let e = SeamEdge { e0, e1, t: along, tri, n, d, theta, setback, radius };
         self.edges.borrow_mut().insert(k, e);
         Ok(e)
     }
@@ -1060,7 +1122,7 @@ impl<'t, 'a> Seam<'t, 'a> {
             // out from the widest angle anywhere along the seams, not this station's: another radius puts its stations
             // elsewhere, and the least radius must clear the setback at all of them.
             let mut widest = theta;
-            for sm in &t.u.u.seams {
+            for sm in &t.u.seams {
                 for (j, &v) in sm.ids.iter().enumerate() {
                     let [na, nb] = SIDES.map(|x| t.u.on_edge(v, sm.ids[(j + 1) % sm.ids.len()], x).and_then(|f| facing(t.m, f)));
                     if let (Some(na), Some(nb)) = (na, nb) {
@@ -1240,14 +1302,16 @@ impl<'t, 'a> Seam<'t, 'a> {
             o: Vec3,
         }
         let t = self.t;
-        let radius = t.radius;
         let from = self.ids[c.v];
         let v = *t.pos(from);
         let (e_in, e_out) = (self.edge(self.before(c.v))?, self.edge(c.v)?);
         self.check_angle(&e_in, &v)?;
         self.check_angle(&e_out, &v)?;
         let b = dot(&c.c, &c.n);
+        let radius = t.radius;
+        // Of one width the ball is another size on either side of the corner.
         let ball = |lam: f64| -> Ball {
+            let radius = if e_in.radius == e_out.radius { e_in.radius } else { (1.0 - lam) * e_in.radius + lam * e_out.radius };
             let u = Self::turned(c, lam);
             let up = (radius * (1.0 - dot(&u, &c.n))) / b;
             Ball { t: up, f: add(&v, &add(&scale(&c.c, up), &scale(&sub(&u, &c.n), radius))), o: add(&v, &add(&scale(&c.c, up), &scale(&u, radius))) }

@@ -18,6 +18,10 @@
 //! Strips. Where the width is under what a strip can be made of (`least`) the seam stays as it is. Each stretch between two
 //! such gaps gets a strip of its own, which starts and ends in one point on the seam; a seam with no gap gets one that runs
 //! round, as ever. The stations are those of fillet_trim.rs, each made with the radius at its own place.
+//!
+//! A rim of one solid (Joined::of_rim) is given by its width in place of a radius: there a strip's size, what this file calls
+//! its radius, is its setback. A rim that ends is read as a ring all the same, closed by a last edge that is none
+//! (Seam::beyond), with no room anywhere on it: so the strip runs out before the rim does.
 
 use super::{Fan, Joined, Placed, Placement, Run, SHUT_DEG, FLAT_DEG, SIDES, Seam, SeamCorner, SeamEdge, Side, SquaredCorners, Trim, Trimmed, Walked, angle_of, deg, facing};
 use crate::build::hull::fillet::steps_of;
@@ -139,6 +143,9 @@ pub(crate) struct Told {
     pub full: f64,
     /// How many seams have a strip.
     pub seams: usize,
+    /// For a rim of one solid, the stretches of it that stay crisp, but for the short one at its own end: the middle of each and
+    /// its length.
+    pub crisp: Vec<(Vec3, f64)>,
 }
 
 /// A fillet being narrowed: call `trim`, and after each refusal `narrow_at` with the place it names.
@@ -156,7 +163,7 @@ pub(crate) struct Narrowing<'a> {
 
 impl<'a> Narrowing<'a> {
     pub(crate) fn new(u: &'a Joined, radius: f64, segments: Option<f64>, what: &'a str) -> Self {
-        let n = u.u.seams.len();
+        let n = u.seams.len();
         Narrowing { u, radius, segments, what, known: (0..n).map(|_| None).collect(), spots: vec![vec![]; n], stands: vec![], told: Told::default() }
     }
 
@@ -184,7 +191,7 @@ impl<'a> Narrowing<'a> {
         self.told = Told::default();
         let mut out = vec![];
         let u = self.u;
-        for (j, sm) in u.u.seams.iter().enumerate() {
+        for (j, sm) in u.seams.iter().enumerate() {
             let seam = Seam::of(t, &sm.ids);
             let lane = Lane::of(&seam, self.segments)?;
             let known = self.known[j].get_or_insert_with(|| lane.known());
@@ -246,7 +253,7 @@ impl<'a> Narrowing<'a> {
 /// ones, for a caller that asks for the largest that fits: that one may not build.
 pub(crate) fn roomy_radii(u: &Joined, segments: Option<f64>, what: &str) -> Vec<f64> {
     let long = |s: &crate::build::hull::boolean::BooleanResultSeam| (0..s.pos.len()).fold(0.0, |l, i| l + distance(&s.pos[i], &s.pos[(i + 1) % s.pos.len()]));
-    let longest = u.u.seams.iter().fold(0.0, |l, s| js_max(l, long(s)));
+    let longest = u.seams.iter().fold(0.0, |l, s| js_max(l, long(s)));
     let (squared, thin) = (SquaredCorners::none(), ThinWays::default());
     let thousandth = |r: f64| (r * 1000.0).floor() / 1000.0;
     let roomy = |radius: f64| {
@@ -286,7 +293,7 @@ struct Lane<'l, 't, 'a> {
 
 impl<'l, 't, 'a> Lane<'l, 't, 'a> {
     fn of(seam: &'l Seam<'t, 'a>, segments: Option<f64>) -> Result<Self, Stop> {
-        let theta = (0..seam.n()).map(|k| Ok(seam.edge(k)?.theta)).collect::<Result<Vec<f64>, Stop>>()?;
+        let theta = (0..seam.n()).map(|k| if seam.beyond(k) { Ok(PI / 2.0) } else { Ok(seam.edge(k)?.theta) }).collect::<Result<Vec<f64>, Stop>>()?;
         let mut lane = Lane { seam, theta, steps: 1.0 };
         let turn = (0..seam.n()).filter(|k| lane.rounds(*k)).fold(0.0, |m, k| js_max(m, PI - lane.theta[k]));
         lane.steps = steps_of(segments, turn);
@@ -297,9 +304,20 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         self.seam.t.radius
     }
 
+    /// Whether a strip's size is its width, and not the ball's radius.
+    fn by_width(&self) -> bool {
+        self.seam.t.u.by_width
+    }
+
+    /// How long the seam is, without the way from the end of an open one back to its start.
+    fn long(&self) -> f64 {
+        let last = self.seam.n() - 1;
+        if self.seam.beyond(last) { self.seam.starts[last] } else { self.seam.total }
+    }
+
     /// Whether the shells meet at an angle a fillet can round at seam edge k.
     fn rounds(&self, k: usize) -> bool {
-        (SHUT_DEG..=FLAT_DEG).contains(&deg(self.theta[k]))
+        !self.seam.beyond(k) && (SHUT_DEG..=FLAT_DEG).contains(&deg(self.theta[k]))
     }
 
     /// The angle there, held to those a fillet can round.
@@ -307,9 +325,14 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         js_max(SHUT_DEG * PI / 180.0, js_min(FLAT_DEG * PI / 180.0, self.theta[k]))
     }
 
-    /// The radius for a setback of 1 at seam edge k.
+    /// The radius for a setback of 1 at seam edge k; by width, the width for it.
     fn half(&self, k: usize) -> f64 {
-        tan(self.held(k) / 2.0)
+        if self.by_width() { 1.0 } else { tan(self.held(k) / 2.0) }
+    }
+
+    /// The radius of the ball for a radius of 1, or for a width of 1.
+    fn ball(&self, k: usize) -> f64 {
+        if self.by_width() { tan(self.held(k) / 2.0) } else { 1.0 }
     }
 
     /// The width for a radius of 1.
@@ -319,7 +342,7 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
 
     /// The least radius of a station on seam edge k.
     fn least(&self, k: usize) -> f64 {
-        js_max(LEAST_SETBACK_FT * self.half(k), (LEAST_STEP_FT * self.steps) / (PI - self.held(k)))
+        js_max(LEAST_SETBACK_FT * self.half(k), (LEAST_STEP_FT * self.steps) / ((PI - self.held(k)) * self.ball(k)))
     }
 
     /// The shortest strip worth its two ends.
@@ -344,7 +367,12 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
     /// A place along the seam as a point of A's face there.
     fn on_seam(&self, s: f64) -> Option<(SurfacePoint, Vec3)> {
         let (seam, s) = (self.seam, self.ring(s));
-        let k = self.edge_at(s);
+        // Past the end of an open rim: its end or its start, whichever is nearer.
+        let (k, s) = match self.edge_at(s) {
+            k if !seam.beyond(k) => (k, s),
+            k if s - seam.starts[k] < seam.total - s => (k.checked_sub(1)?, s),
+            _ => (0, 0.0),
+        };
         let e = seam.edge(k).ok()?;
         let f = js_max(0.0, js_min(1.0, (s - seam.starts[k]) / seam.lens[k]));
         let on = SurfacePoint { tri: e.tri[0], w: weights(seam, &e, 0, f) };
@@ -372,7 +400,9 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
 
     /// No room along the edges where the shells meet too flat, too nearly shut, or too flat for the radius.
     fn angles(&self) -> Vec<Room> {
-        let edges = (0..self.seam.n()).filter(|k| !(self.rounds(*k) && self.least(*k) <= self.radius()));
+        // (On a rim of one solid an edge that short is passed over: what the union before left there says nothing of the rim.)
+        let counts = |k: &usize| !self.by_width() || self.seam.beyond(*k) || self.seam.lens[*k] >= APART_FT;
+        let edges = (0..self.seam.n()).filter(|k| !(self.rounds(*k) && self.least(*k) <= self.radius())).filter(counts);
         edges.map(|k| Room { s: self.seam.starts[k] + self.seam.lens[k] / 2.0, q: 0.0, w: self.seam.lens[k] / 2.0, why: Why::Angle }).collect()
     }
 
@@ -399,7 +429,11 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
         let (seam, n) = (self.seam, self.seam.n());
         let mut out = vec![];
         for x in SIDES {
-            let turn = self.turns(x);
+            let mut turn = self.turns(x);
+            if seam.beyond(n - 1) {
+                // An open rim turns nowhere at its two ends.
+                (turn[0], turn[n - 1]) = (0.0, 0.0);
+            }
             let counted = |k: usize| if found.iter().any(|c| c.v == k) { 0.0 } else { turn[k] };
             for v in 0..n {
                 if !(turn[v] > LEAST_TURN) {
@@ -607,11 +641,16 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
 
     /// The stretches between the gaps; none where one gap is the whole seam.
     fn spans(&self, gaps: &[Gap]) -> Vec<Span> {
+        let (long, total) = (self.long(), self.seam.total);
+        // Into the gap at the ends of an open rim, as far as the rim goes.
+        let ends = |g: &Gap| long < total && g.lo <= long && g.hi >= total;
         let room = |g: &Gap| (g.hi - g.lo) / 2.0 - APART_FT;
         let after = |i: usize| {
             let next = (i + 1) % gaps.len();
             let hi = gaps[next].lo + if next > i { 0.0 } else { self.seam.total };
-            Span { lo: gaps[i].hi, hi, room: [room(&gaps[i]), room(&gaps[next])] }
+            let from = if ends(&gaps[i]) { gaps[i].hi - total } else { room(&gaps[i]) };
+            let to = if ends(&gaps[next]) { long - gaps[next].lo } else { room(&gaps[next]) };
+            Span { lo: gaps[i].hi, hi, room: [from, to] }
         };
         (0..gaps.len()).map(after).filter(|s| s.hi - s.lo > APART_FT).collect()
     }
@@ -756,6 +795,9 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
     /// Adds what came of this seam to `told`: `rounded` are the stretches with a strip.
     fn tell(&self, plan: &Plan, rounded: &[[f64; 2]], told: &mut Told) {
         let total = self.seam.total;
+        if self.by_width() {
+            told.crisp.extend(self.crisp(rounded));
+        }
         for g in &plan.gaps {
             let long = g.hi - g.lo > js_max(2.0, self.radius()) && g.hi - g.lo < total;
             told.gaps.push(if long { (self.point(g.lo), Some(self.point(g.hi)), g.worst.why) } else { (self.point(g.worst.s), None, g.worst.why) });
@@ -779,8 +821,32 @@ impl<'l, 't, 'a> Lane<'l, 't, 'a> {
                 told.full += if self.radius_at(&plan.rooms, s) >= 0.99 * self.radius() { each } else { 0.0 };
             }
         }
-        told.length += total;
+        told.length += self.long();
         told.seams += usize::from(!rounded.is_empty());
+    }
+
+    /// The stretches of a rim between its strips, each by its middle and its length. An open rim is crisp just before its end
+    /// by itself, over the width there at most.
+    fn crisp(&self, rounded: &[[f64; 2]]) -> Vec<(Vec3, f64)> {
+        let (long, total) = (self.long(), self.seam.total);
+        let mut strips: Vec<[f64; 2]> = rounded.iter().map(|[lo, hi]| { let from = self.ring(*lo); [from, from + hi - lo] }).collect();
+        strips.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let Some(first) = strips.first().copied() else { return vec![(self.point(long / 2.0), long)] };
+        let mut out = vec![];
+        let mut at = if long < total { 0.0 } else { strips[strips.len() - 1][1] - total };
+        let mut add = |lo: f64, hi: f64, end: bool| {
+            if hi - lo > if end { self.radius() } else { 1e-6 } {
+                out.push((self.point((lo + hi) / 2.0), hi - lo));
+            }
+        };
+        for [lo, hi] in &strips {
+            add(at, *lo, long < total && *lo == first[0]);
+            at = *hi;
+        }
+        if long < total {
+            add(at, long, true);
+        }
+        out
     }
 }
 
