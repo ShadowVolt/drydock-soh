@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Drydock's core, built to one WebAssembly module (see ../README.md). Its crates are vendored (vendor/, see
-# .cargo/config.toml) and license-checked (LICENSES.json, test/licenses.test.ts); zlib-rs is the one.
+# .cargo/config.toml) and license-checked (LICENSES.json, test/licenses.test.ts): zlib-rs, and zune-jpeg with its zune-core.
 [workspace]
 members = [".", "crates/js", "crates/engine", "crates/preview"]
 resolver = "2"

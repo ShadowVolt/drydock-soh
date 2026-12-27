@@ -12,6 +12,7 @@ use crate::companion::{SurfaceTexture};
 use crate::format::design::Design;
 use crate::format::parts::{PartId, StateId};
 use crate::format::view::{bytes, num, object, or_null, text};
+use crate::geometry::picture::{self, OutlineOptions, OutlineStation, Outlined, PictureEdge, PictureOutline};
 use crate::js::json::Map;
 use crate::js::map::JsMap;
 use crate::ops::Ops;
@@ -44,6 +45,9 @@ plain! {
     LayoutTextResultGlyph { g, x }
     LayoutTextResult { glyphs, width }
     TextMasksResult { fill, ring, baseline, advance, left }
+    PictureEdge { at, along, before, after }
+    OutlineStation { at, spans, faint }
+    PictureOutline { background, unsure, stations }
     FaceDensity { part, face, state[?], slot, major, minor, stretch, area, at }
     SlotRow {
         slot, kind, lib_id[?], faces, over_designer_limit, over_write_limit, duplicate_of_library[?], note[?], size[?], bytes[?], memory_bytes[?], memory_share[?],
@@ -165,6 +169,28 @@ fn area_resize(a: &[Value]) -> Res<Value> {
 fn resize_to_limit(a: &[Value]) -> Res<Value> {
     let r = image::resize_to_limit(raw(at(a, 0))?, arg(a, 1)?)?;
     Ok(object([("png", bytes(&r.png)), ("from", r.from.out()), ("to", r.to.out())]))
+}
+/// An options object, empty when it is left out or null, as a script's undefined comes.
+fn options(a: &[Value], i: usize) -> Res<Map> {
+    if let Value::Null = at(a, i) { Ok(Map::new()) } else { bag(a, i) }
+}
+fn read_picture(a: &[Value]) -> Res<Value> {
+    let o = options(a, 1)?;
+    let p = picture::read_picture(raw(at(a, 0))?, get(&o, "region")?, get(&o, "maxSide")?)?;
+    Ok(object([("width", num(p.width)), ("height", num(p.height)), ("pixels", Value::Bytes(p.pixels.into()))]))
+}
+fn picture_outline(a: &[Value]) -> Res<Value> {
+    let o = bag(a, 1)?;
+    let columns = match field(&o, "along") {
+        Value::Str(s) if s == "rows" => false,
+        Value::Str(s) if s == "columns" => true,
+        _ => return Err(crate::format::errors::SohError::new("along is rows or columns")),
+    };
+    let o = OutlineOptions { columns, stations: get(&o, "stations")?, every: get(&o, "every")?, range: get(&o, "range")?, background: get(&o, "background")?, contrast: get(&o, "contrast")? };
+    Ok(match picture::picture_outline(raw(at(a, 0))?, &o)? {
+        Outlined::Clear(r) => r.out(),
+        Outlined::Unclear(why) => object([("unclear", text(why))]),
+    })
 }
 /// A budget's calls, PNGs by their numbers in the pool, so one given twice is the same one; its count after each.
 fn budget(a: &[Value]) -> Res<Value> {
@@ -426,6 +452,11 @@ pub fn register(b: &mut Bindings) {
         "h:image.pngSize" => |a| Ok(image::png_size(raw(at(a, 0))?)?.out()),
         "h:image.resizeToLimit" => |a| resize_to_limit(a),
         "h:image.pixelsPng" => |a| Ok(bytes(&image::pixels_png(number(a, 0)?, number(a, 1)?, raw(at(a, 2))?, opt(at(a, 3), raw)?)?)),
+        "h:picture.pictureSize" => |a| Ok(picture::picture_size(raw(at(a, 0))?)?.out()),
+        "h:picture.readPicture" => |a| read_picture(a),
+        "h:picture.pictureZoom" => |a| Ok(bytes(&picture::picture_zoom(raw(at(a, 0))?, arg(a, 1)?, get(&options(a, 2)?, "maxSide")?)?)),
+        "h:picture.pictureEdges" => |a| Ok(picture::picture_edges(raw(at(a, 0))?, arg(a, 1)?, arg(a, 2)?, get(&options(a, 3)?, "contrast")?)?.out()),
+        "h:picture.pictureOutline" => |a| picture_outline(a),
         "h:noise.tileNoise" => |a| {
             let (w, h) = (number(a, 0)?, number(a, 1)?);
             let (cells, o) = noise::read_tile_noise(w, h, at(a, 2), at(a, 3))?;

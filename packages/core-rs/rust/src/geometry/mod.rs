@@ -9,6 +9,7 @@ pub mod movement;
 pub mod normals;
 pub mod obstruction;
 pub mod paths;
+pub mod picture;
 pub mod png;
 pub mod png_encode;
 pub mod rasterise;

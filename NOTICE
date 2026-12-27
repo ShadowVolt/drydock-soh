@@ -12,7 +12,7 @@ CC0 1.0.
 
 1. MIT (the default)
 
-   Everything not listed under 2, 9, 10, 11, 12, 13, 14 or 15 below is MIT-licensed.
+   Everything not listed under 2, 9, 10, 11, 12, 13, 14, 15 or 16 below is MIT-licensed.
    See LICENSE. Copyright (c) 2026 ShadowVolt. In the files that items 2, 10,
    11 and 12 name, our own code is MIT too, and the ported portions also carry
    the terms those items give.
@@ -270,6 +270,17 @@ CC0 1.0.
    pieces and its two textures, is dedicated to the public domain under CC0
    1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). The
    LICENSE file beside it says so.
+
+16. zlib License: zune-jpeg and zune-core
+   (packages/core-rs/rust/vendor/zune-jpeg-0.5.19 and zune-core-0.5.6)
+
+   The Rust core reads JPEG pictures with zune-jpeg 0.5.19 and its zune-core
+   0.5.6 (https://github.com/etemesi254/zune-image), as published and
+   unchanged. They are offered under the MIT, Apache-2.0 or zlib License, and
+   used here under the zlib License. The license files are kept beside their source:
+     (C) zune-image developers
+   This software is provided 'as-is', without any express or implied
+   warranty.
 
 Also in the repository, not part of the shipped code:
 

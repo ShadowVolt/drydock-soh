@@ -90,7 +90,7 @@ rustup override set 1.100.1        # In the root of the checkout: this folder th
 
 On Windows, the toolchain `1.100.1-x86_64-pc-windows-gnu` works. The build script takes `cargo` from `.cargo/bin` in your home folder, or from the `CARGO` variable. It prints the version that it uses. It does not refuse a different version, so read that line.
 
-The crate has one dependency, `zlib-rs` 0.6.10. Its source is in `packages/core-rs/rust/vendor/`, so a build downloads nothing.
+The crate has three dependencies: `zlib-rs` 0.6.10, and `zune-jpeg` 0.5.19 with its `zune-core` 0.5.6, which read JPEG pictures. Their source is in `packages/core-rs/rust/vendor/`, so a build downloads nothing.
 
 ### Quick module
 

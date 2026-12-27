@@ -10,6 +10,7 @@
 use crate::companion::Depth;
 use crate::format::errors::SohError;
 use crate::format::header::{IMAGE_LIMIT_WHY, IMAGE_WRITE_LIMIT_PX};
+use crate::geometry::picture;
 use crate::geometry::png::{decode_png, pixel_rgba};
 use crate::geometry::png_encode::{encode_png, encode_png_indexed, encode_png_rgba, EncodePngRgbaO};
 use crate::js::jsnum::{js_max, js_min, js_round, to_fixed, to_int32, to_js_string, to_locale_en_us, to_uint32};
@@ -953,11 +954,17 @@ pub fn pixels_png(width: f64, height: f64, pixels: &[u8], palette: Option<&[u8]>
 /// A PNG scaled down, keeping its aspect ratio, so neither side is over `limit` pixels (IMAGE_WRITE_LIMIT_PX when left
 /// out): each new pixel is the area average of the source pixels it covers. A PNG already within the limit comes back as
 /// it is (decoded all the same, so one whose data is cut short or broken is refused). The result is a palette PNG (1-bit
-/// for two colors) when it has at most 256 colors, else RGBA. `from` and `to` are [width, height].
+/// for two colors) when it has at most 256 colors, else RGBA. A JPEG comes back as a PNG, upright, whatever its size. `from` and `to` are [width, height].
 pub fn resize_to_limit(png: &[u8], limit: Option<f64>) -> Result<ResizeToLimitResult, SohError> {
     let limit = limit.unwrap_or(WRITE_LIMIT);
     if limit.trunc() != limit || !(1.0..=RESIZE_LIMIT_MAX_PX).contains(&limit) {
         return Err(SohError::new(format!("resizeToLimit: the limit is a whole number of pixels from 1 to {RESIZE_LIMIT_MAX_PX}")));
+    }
+    if picture::is_jpeg(png) {
+        let from = picture::picture_size(png)?;
+        let p = picture::read_picture(png, None, Some(limit))?;
+        let rgb: Vec<u8> = p.pixels.as_chunks::<4>().0.iter().flat_map(|c| [c[0], c[1], c[2]]).collect();
+        return Ok(ResizeToLimitResult { png: encode_png(p.width, p.height, &rgb)?, from, to: [f64::from(p.width), f64::from(p.height)] });
     }
     let [w, h] = png_size(png)?;
     if ![w, h].iter().all(|x| (1.0..=RESIZE_SOURCE_LIMIT_PX).contains(x)) {
