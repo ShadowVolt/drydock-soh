@@ -7,6 +7,8 @@ const BODY = {
   ball: '<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/>',
   hull: '<path d="M2 8c2.5-4 9.5-4.5 12 0-2.5 4.5-9.5 4-12 0z"/><path d="M5 8c1.5-1.7 4.5-1.7 6 0-1.5 1.7-4.5 1.7-6 0z" stroke-dasharray="1.5 1.5"/>',
   outline: '<path d="M3 3h10v6H9v4H3z" stroke-dasharray="2.5 2"/>',
+  platform: '<path d="M2 8.5 8 6l6 2.5L8 11z"/><path d="M2 8.5v2L8 13l6-2.5v-2M8 11v2"/>',
+  wholeFloor: '<ellipse cx="8" cy="8" rx="6" ry="5.5"/><path d="M2 8c1.5 1.6 3.5 2.4 6 2.4S12.5 9.6 14 8"/>',
   shape: '<path d="M2.5 13.5V6L8 2.5 13.5 6v7.5z"/><circle cx="8" cy="9" r="1.5"/>',
   entrance: '<path d="M9 2.5h4.5v11H9"/><path d="M2 8h7M6.5 5.5 9 8l-2.5 2.5"/>',
   door: '<path d="M4 13.5v-11h8v11M2 13.5h12M9.5 8v.5"/>',
