@@ -966,11 +966,13 @@ export function slicePart(id: number, plane: Plane, opts?: SliceOptions): Edit {
  * patch) over them; in a union the cutter's faces keep their own attributes unless `faceAttributes` is given, and the
  * patch then goes over the first cut face's. A part cutter must be a Hull or Mesh part; it is deleted after a union and kept after the other
  * modes, unless `keepCutter` says otherwise. `mergeFlat` (true, or { maxDeg }) merges flat faces afterwards, as
- * mergeFlatFaces does, but only in regions the cut touched. The notes give the seams, the T-junctions repaired, the seam points moved, the thin faces kept,
+ * mergeFlatFaces does, but only in regions the cut touched. Where the cut would leave a wall or a gap under 3 mm, the
+ * cutter is moved by up to 8 mm, never through a wall. The notes give the seams, another side of the part that a pocket or
+ * subtract opens and probably shouldn't, how far the cutter was moved, its corners moved onto the surface, the T-junctions repaired, the seam points moved, the thin faces kept,
  * the points the merge dropped and the cutter deleted. Refused, changing nothing, for a part that isn't a Hull or Mesh
  * part, a cutter that misses the part (but in a union, where the two are put in one part and the note says they
  * don't touch) or covers it, would leave a hidden cavity, or would leave a sliver or a wall under
- * 3 mm thick (each naming the place), and past Drydock's safety limit on triangles.
+ * 3 mm thick that no such move clears (each naming the place), and past Drydock's safety limit on triangles.
  */
 export function cutPart(id: number, cutter: CutterSpec, opts: CutOptions): Edit {
   return edit('cutPart', id, cutter, opts);

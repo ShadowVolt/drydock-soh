@@ -1630,6 +1630,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | conform.rs | Conforming a part's faces onto a target surface: projects picked faces (or the whole part) onto another part's surface with an optional offset, thickness, projection direction, and maximum projection distance. |
 | contacts.rs | Where two closed solids meet, the first part of the solid cut (build/hull/contacts.ts). |
 | correct_uv.rs | Correct UVs for a move of some points (moveElements with uv: |
+| cut_opens.rs | Whether a cut opens a side of the part it probably wasn't meant to: a recess wider than the side it is cut in where a corner of that side is trimmed off, or so deep that its floor comes out at the back. |
 | decimate.rs | Decimation: fewer triangles for nearly the same shape, by half-edge collapse. |
 | deform.rs | Deformers for a whole part over a range along an axis: taper, twist and bend. |
 | delete.rs | Faces of a mesh taken out by points, edges or faces (build/hull/delete.ts). |

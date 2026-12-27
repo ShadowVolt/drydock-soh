@@ -18,17 +18,18 @@
 use crate::build::cdt::{refine, Fatten};
 use crate::build::hull::arrange::{adjacency, arrange, ekey, Arranged, EdgeKey, Piece, PieceOn};
 use crate::build::hull::bevel::cut::orient2;
-use crate::build::hull::contacts::{contacts_or_near_miss, metric, other, ContactError, Contacts, NearMiss, WedgeRelation};
+use crate::build::hull::contacts::{contacts_or_near_miss, edges_of, metric, other, taken_first, ContactError, Contacts, NearMiss, WedgeRelation, WALL_FT};
 use crate::build::hull::faces::{faces_of, number_by_stored};
 use crate::build::hull::fold::flat_together;
 use crate::build::hull::frames::point_text;
-use crate::build::hull::kernel::{bary_corner, corner_of, edge_uses, face_faults, group_ids, lerp_corner, mesh_faces, new_group, plane_axes, segment_distance, signed_volume, to_mesh, winding_number, Corner, EdgeUses, FaceFaults, HullMesh, MeshTri, Tri, TriGrid, NO_GROUP, SNAP_FT};
+use crate::build::hull::kernel::{bary_corner, closest_on_tri, corner_of, edge_uses, face_faults, group_ids, lerp_corner, mesh_faces, new_group, plane_axes, segment_distance, signed_volume, to_mesh, winding_number, Corner, EdgeUses, FaceFaults, HullMesh, MeshTri, Tri, TriGrid, NO_GROUP, SNAP_FT};
 use crate::build::hull::recut::{cut_again, hidden_lines, loops_in, pieces_of, NewOutline, OldFace};
 use crate::build::hull::regions::sliver2;
 use crate::build::hull::thin::{faults_by_face, first_noted, same_places, FlatFaces};
 use crate::build::hull::welded_view::welded_view;
 use crate::build::shapes::MIN_EDGE_FT;
 use crate::checks::diagnostics_shape::is_sliver;
+use crate::checks::report::box_of_faces;
 use crate::format::errors::SohError;
 use crate::format::units::FEET_PER_METER;
 use crate::geometry::normals::{fallback_min_dot, Welder};
@@ -56,6 +57,9 @@ pub fn register(_: &mut Makers) {}
 pub const THIN_FLOOR_FT: f64 = 0.1 / 1000.0 * FEET_PER_METER;
 /// How far off a face of the target, in feet, the union reads whether the target lies on its outer side too.
 const INNER_STEP: f64 = 10.0 * FUZZ;
+/// How far from a corner of the cutter, in feet, the cutter may come out of the target for the corner to be at the edge of the cut and not at
+/// a thin wall: about 3 cm.
+const EDGE_FT: f64 = 10.0 * SNAP_FT;
 /// How many times the repair moves points and triangulates faces again, at most.
 const REPAIR_ROUNDS: u32 = 3;
 /// The most points one call of the retriangulation adds inside one face, past twice the points on its outline.
@@ -90,6 +94,10 @@ pub struct BooleanResult {
     pub flipped: f64,
     /// Thin triangles left in faces the cut made or rebuilt (slivers as faceFaults counts them) that the repair couldn't clear and kept, since each is at least THIN_FLOOR_FT across at its narrowest, has area, and has every corner normal within 89 degrees of its own.
     pub thin_kept: f64,
+    /// How far the cutter was moved, or its faces at most in making it a little larger or smaller, in feet, so that the cut could be made; 0 for a cutter kept where it is.
+    pub cutter_moved: f64,
+    /// Corners of the cutter just under the target's surface, at the edge of the cut, that were moved onto it.
+    pub corners_moved: f64,
 }
 
 #[derive(Clone)]
@@ -218,7 +226,7 @@ impl OTri {
     }
 }
 
-/// The difference (a less b), intersection or union of the closed solids `a` (the target) and `b` (the cutter), as faces in the game's winding, closed and wound outward. Faces of either solid the meeting line doesn't touch, that are kept as they are, come back as they were. Refuses, with `what` first: anything contacts or arrange refuse; for a difference, where the cutter's wedge round a line lies inside the target's (four faces would meet there); a cutter wholly inside the target in a difference or union (a hidden cavity); a difference that removes nothing or all of the target, and an intersection that keeps nothing; a difference that would cut through a wall or floor under SNAP_FT thick; a sliver the repair can't clear that is under THIN_FLOOR_FT across, has no area or is lit from past 89 degrees; and a result that fails the final checks. A face of the target that was lit from behind before stays so and refuses nothing, in pieces too; the original refuses every cut of such a hull.
+/// The difference (a less b), intersection or union of the closed solids `a` (the target) and `b` (the cutter), as faces in the game's winding, closed and wound outward. Faces of either solid the meeting line doesn't touch, that are kept as they are, come back as they were. Refuses, with `what` first: anything contacts or arrange refuse; for a difference, where the cutter's wedge round a line lies inside the target's (four faces would meet there); a cutter wholly inside the target in a difference or union (a hidden cavity); a difference that removes nothing or all of the target, and an intersection that keeps nothing; a difference that would cut through a wall or floor under SNAP_FT thick, where moving the cutter a few mm off it doesn't work; a sliver the repair can't clear that is under THIN_FLOOR_FT across, has no area or is lit from past 89 degrees; and a result that fails the final checks. A face of the target that was lit from behind before stays so and refuses nothing, in pieces too; the original refuses every cut of such a hull.
 pub fn boolean_faces(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions) -> Result<BooleanResult, SohError> {
     boolean_by(a, b, mode, opts, Ways { by_face: true, join: false })
 }
@@ -270,20 +278,33 @@ fn micro_scale(m: &Arc<Mesh>, center: &Vec3, factors: &Vec3) -> Result<Arc<Mesh>
     transform_faces(m, &mat)
 }
 
-/// When a boolean hits a corner-proximity near-miss within SNAP_FT, retries with deterministic micro-snaps/nudges of the cutter so cutters do not abort over millimeter-scale vertex proximity while preserving full topology validation.
+/// When a boolean hits a near miss within SNAP_FT (corners too close, or in a difference a wall too thin), retries with small moves of the cutter, so that cuts are not refused over millimeters. The full checks run on each try. The moves depend on where the two solids are and on nothing else, so a cutter and its mirror image across the ship are moved as mirror images. In a difference no move takes away a wall that the cutter as given leaves.
 fn boolean_by(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOptions, ways: Ways) -> Result<BooleanResult, SohError> {
-    let (orig_err, miss) = match boolean_once(a, b, mode, opts, ways) {
+    // Only a difference leaves walls: elsewhere the two are as close as they were given.
+    let once = |b: &Arc<Mesh>| match boolean_once(a, b, mode, opts, ways) {
+        Err(BooleanAttemptError::NearMiss { err, miss }) if miss.wall && mode != BooleanMode::Difference => Err(BooleanAttemptError::Other(err)),
+        r => r,
+    };
+    let (orig_err, miss) = match once(b) {
         Ok(res) => return Ok(res),
         Err(BooleanAttemptError::Other(e)) => return Err(e),
         Err(BooleanAttemptError::NearMiss { err, miss }) => (err, miss),
     };
     const MAX_SHIFT: f64 = 2.5 * SNAP_FT;
-    let try_shift = |delta: Vec3| -> Result<BooleanResult, BooleanAttemptError> {
-        let shifted = transform_faces(b, &translation(&delta))?;
-        boolean_once(a, &shifted, mode, opts, ways)
+    let given = to_mesh(b);
+    let skin = Skin::of(a);
+    let try_with = |moved: Arc<Mesh>| -> Result<BooleanResult, BooleanAttemptError> {
+        let mut res = once(&moved)?;
+        let now = to_mesh(&moved);
+        if mode == BooleanMode::Difference && skin.loses_a_wall(&given, &now) {
+            return Err(BooleanAttemptError::Other(orig_err.clone()));
+        }
+        res.cutter_moved = given.pos.iter().zip(&now.pos).fold(0.0, |far, (p, q)| js_max(far, distance(p, q)));
+        Ok(res)
     };
+    let try_shift = |delta: Vec3| try_with(transform_faces(b, &translation(&delta))?);
 
-    // 1. Iterative exact micro-snap onto the near-missed corner/surface (preserves user alignment).
+    // 1. Iterative exact micro-snap onto the near-missed corner/surface (preserves user alignment), or off a thin wall.
     let mut total = [0.0; 3];
     let mut cur = miss;
     for _ in 0..4 {
@@ -301,15 +322,16 @@ fn boolean_by(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOpt
         }
     }
 
-    // 2. Clearance shifts along the near-miss axis (preserves coplanarity on orthogonal axes).
+    // 2. Clearance shifts along the near-miss axis (preserves coplanarity on orthogonal axes); from a wall only further off it.
     let mut tried: Vec<Vec3> = vec![total];
     let seen = |list: &[Vec3], d: &Vec3| list.iter().any(|x| distance(x, d) <= 1e-9);
     let snap_len = length(&miss.snap);
     if snap_len > 1e-12 {
         let u = scale(&miss.snap, 1.0 / snap_len);
         let clear = js_max(0.5 * SNAP_FT, 1.25 * SNAP_FT - miss.dist);
-        for mag in [-clear, -1.6 * SNAP_FT, -2.1 * SNAP_FT, 1.6 * SNAP_FT] {
-            let delta = scale(&u, mag);
+        let far: &[f64] = if miss.wall { &[clear, 1.6 * SNAP_FT, 2.1 * SNAP_FT] } else { &[-clear, -1.6 * SNAP_FT, -2.1 * SNAP_FT, 1.6 * SNAP_FT] };
+        for mag in far {
+            let delta = scale(&u, *mag);
             if seen(&tried, &delta) {
                 continue;
             }
@@ -330,52 +352,50 @@ fn boolean_by(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanOpt
         }
     }
 
-    // 3. Symmetric micro-scale along the offending axes around the cutter's center (handles symmetric double-sided near-misses).
-    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-    for p in b.shape.pos.view().iter() {
-        for k in 0..3 {
-            lo[k] = js_min(lo[k], p[k]);
-            hi[k] = js_max(hi[k], p[k]);
-        }
+    // A cutter that only touched the target is never pushed into it.
+    if miss.wall && miss.dist == 0.0 {
+        return Err(orig_err);
     }
-    if lo[0].is_finite() {
-        let c = mid(&lo, &hi);
-        let half = [0, 1, 2].map(|k| (hi[k] - lo[k]) * 0.5);
-        for sign in [-1.0, 1.0] {
-            let mut changed = false;
-            let mut factors = [1.0; 3];
-            for k in 0..3 {
-                let off = miss.snap[k].abs();
-                if off > FUZZ && half[k] > 4.0 * SNAP_FT {
-                    let delta_k = if sign < 0.0 { off } else { 1.25 * SNAP_FT };
-                    let f = (half[k] + sign * delta_k) / half[k];
-                    if (0.95..=1.05).contains(&f) {
-                        factors[k] = f;
-                        changed = true;
-                    }
+
+    // 3. Symmetric micro-scale along the offending axes around the cutter's center (handles symmetric double-sided near-misses); smaller
+    // only, for walls.
+    let (Some(of_b), Some(of_a)) = (box_of_faces(b), box_of_faces(a)) else { return Err(orig_err) };
+    let c = mid(&of_b.min, &of_b.max);
+    let half = [0, 1, 2].map(|k| (of_b.max[k] - of_b.min[k]) * 0.5);
+    for sign in if miss.wall { &[-1.0][..] } else { &[-1.0, 1.0] } {
+        let mut changed = false;
+        let mut factors = [1.0; 3];
+        for k in 0..3 {
+            let off = miss.snap[k].abs();
+            if off > FUZZ && half[k] > 4.0 * SNAP_FT {
+                let delta_k = if *sign < 0.0 { off } else { 1.25 * SNAP_FT };
+                let f = (half[k] + sign * delta_k) / half[k];
+                if (0.95..=1.05).contains(&f) {
+                    factors[k] = f;
+                    changed = true;
                 }
             }
-            if changed {
-                if let Ok(scaled) = micro_scale(b, &c, &factors) {
-                    if let Ok(res) = boolean_once(a, &scaled, mode, opts, ways) {
-                        return Ok(res);
-                    }
-                }
+        }
+        if changed {
+            if let Ok(res) = micro_scale(b, &c, &factors).map_err(BooleanAttemptError::from).and_then(&try_with) {
+                return Ok(res);
             }
         }
     }
 
-    // 4. Deterministic tiny axis and 3D micro-epsilon nudges for oblique edge-edge near-misses.
-    let e = 1.25 * SNAP_FT;
+    // 4. Deterministic tiny axis and 3D micro-epsilon nudges for oblique edge-edge near-misses. Each axis goes first to the side of the
+    // target the cutter is on, so that the two sides of a ship get mirrored nudges.
+    let from = mid(&of_a.min, &of_a.max);
+    let [x, y, z] = [0, 1, 2].map(|k| if c[k] < from[k] - FUZZ { -1.25 * SNAP_FT } else { 1.25 * SNAP_FT });
     for delta in [
-        [e, 0.0, 0.0],
-        [-e, 0.0, 0.0],
-        [0.0, e, 0.0],
-        [0.0, -e, 0.0],
-        [0.0, 0.0, e],
-        [0.0, 0.0, -e],
-        [e, 0.7 * e, 0.5 * e],
-        [-e, -0.7 * e, -0.5 * e],
+        [x, 0.0, 0.0],
+        [-x, 0.0, 0.0],
+        [0.0, y, 0.0],
+        [0.0, -y, 0.0],
+        [0.0, 0.0, z],
+        [0.0, 0.0, -z],
+        [x, 0.7 * y, 0.5 * z],
+        [-x, -0.7 * y, -0.5 * z],
     ] {
         if seen(&tried, &delta) {
             continue;
@@ -397,9 +417,7 @@ fn boolean_once(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanO
         _ => None,
     };
     let c = contacts_or_near_miss(a, b, what)?;
-    if mode == BooleanMode::Difference {
-        thin_floor(a, b, &c, what)?;
-    }
+    let corners_moved = if mode == BooleanMode::Difference { thin_floor(a, b, &c, what)? } else { 0.0 };
     let r = arrange(&c, what)?;
     if mode == BooleanMode::Difference {
         if let Some(l) = r.lines.iter().find(|l| l.wedge == WedgeRelation::BInA) {
@@ -649,7 +667,7 @@ fn boolean_once(a: &Arc<Mesh>, b: &Arc<Mesh>, mode: BooleanMode, opts: &BooleanO
     let seams = seams_of(&faces, &origin);
     // Whole faces are cut as they are cut: only a thin triangle that is a fault of the shape is worth telling.
     let thin_kept = if join && thin_kept > 0 { js_min(thin_kept as f64, faults_by_face(&faces).slivers) } else { thin_kept as f64 };
-    Ok(BooleanResult { faces, origin, seams, first_cut_face, repaired_t_junctions: repaired_t_junctions as f64, moved_to_edge: mesh.moved as f64, flipped: mesh.flipped as f64, thin_kept })
+    Ok(BooleanResult { faces, origin, seams, first_cut_face, repaired_t_junctions: repaired_t_junctions as f64, moved_to_edge: mesh.moved as f64, flipped: mesh.flipped as f64, thin_kept, cutter_moved: 0.0, corners_moved })
 }
 
 /// Which of a triangle's corners are lit from behind, as `face_faults` has it.
@@ -698,15 +716,84 @@ fn cutter_faces(b: &Arc<Mesh>, flip: bool, patch: Option<&AttrPatch>, cut: Optio
     Ok(out.finish(Some(b)))
 }
 
-/// Refuses a difference where contacts moved a corner of the cutter that lay inside the target (winding above 1/2 at its place as given) onto the target's surface: the cutter came within SNAP_FT of the far side of a wall or floor, and the move would cut through it where the cutter as given leaves it that thin. A corner moved from outside the target only closes a gap, and stays.
-fn thin_floor(a: &Arc<Mesh>, b: &Arc<Mesh>, c: &Contacts, what: &str) -> Result<(), SohError> {
-    for (given, now) in to_mesh(b).pos.iter().zip(&c.b.pos) {
-        let d = distance(now, given);
-        if d > 0.0 && winding_number(a, given) > 0.5 {
-            return Err(SohError::new(format!("{what}: the cut would leave a wall {} thick at {}; {MOVE}", metric(d), point_text(given))));
+/// Refuses a difference where contacts moved a corner of the cutter that lay inside the target (winding above 1/2 at its place as given) onto the target's surface: the cutter came within SNAP_FT of the far side of a wall or floor, and the move would cut through it where the cutter as given leaves it that thin. The near miss it gives takes the cutter off the wall. A corner moved from outside the target only closes a gap, and one at the edge of the cut (`Skin::comes_out`) has no wall over it: both stay moved, and the latter are counted.
+fn thin_floor(a: &Arc<Mesh>, b: &Arc<Mesh>, c: &Contacts, what: &str) -> Result<f64, BooleanAttemptError> {
+    let given = to_mesh(b);
+    let mut skin = None;
+    let mut around = None;
+    let mut at_edge = 0.0;
+    let mut wall: Option<(f64, Vec3, Vec3)> = None;
+    for (i, (p, now)) in given.pos.iter().zip(&c.b.pos).enumerate() {
+        let d = distance(now, p);
+        if d > 0.0 && winding_number(a, p) > 0.5 {
+            let around = around.get_or_insert_with(|| neighbors(&given));
+            if skin.get_or_insert_with(|| Skin::of(a)).comes_out(&given.pos, i, &around[i]) {
+                at_edge += 1.0;
+            } else if wall.is_none_or(|(e, q, _)| taken_first((d, p), (e, &q))) {
+                wall = Some((d, *p, *now));
+            }
         }
     }
-    Ok(())
+    let Some((d, p, now)) = wall else { return Ok(at_edge) };
+    let err = SohError::new(format!("{what}: the cut would leave a wall {} thick at {}; {MOVE}", metric(d), point_text(&p)));
+    Err(BooleanAttemptError::NearMiss { err, miss: NearMiss { snap: scale(&sub(&p, &now), (WALL_FT - d) / d), dist: d, wall: true } })
+}
+
+/// For each corner of a mesh, those it shares an edge with.
+fn neighbors(m: &HullMesh) -> Vec<Vec<u32>> {
+    let mut out = vec![vec![]; m.pos.len()];
+    for [x, y] in m.tris.iter().flat_map(|t| edges_of(t.v)) {
+        for (x, y) in [(x, y), (y, x)] {
+            if !out[x as usize].contains(&y) {
+                out[x as usize].push(y);
+            }
+        }
+    }
+    out
+}
+
+/// The target's surface, for telling a thin wall from the edge of a cut.
+struct Skin<'a> {
+    of: &'a Arc<Mesh>,
+    tris: Vec<Tri>,
+    grid: TriGrid,
+}
+
+impl Skin<'_> {
+    fn of(of: &Arc<Mesh>) -> Skin<'_> {
+        let tris: Vec<Tri> = of.shape.pos.view().tris().map(|t| t.map(|p| *p)).collect();
+        Skin { of, grid: TriGrid::new(&tris), tris }
+    }
+
+    fn within(&self, p: &Vec3, far: f64) -> bool {
+        self.grid.near(&p.map(|x| x - far), &p.map(|x| x + far)).into_iter().any(|i| distance(&closest_on_tri(p, &self.tris[i as usize]), p) <= far)
+    }
+
+    fn holds(&self, p: &Vec3) -> bool {
+        winding_number(self.of, p) > 0.5
+    }
+
+    /// Whether the cutter comes out of the target right beside its corner `i`, which lies less than SNAP_FT inside it: along one of the
+    /// corner's edges, within EDGE_FT, with no more than SNAP_FT of the target over the edge on the way. What is over the corner is then the
+    /// thin edge the cut itself leaves, and no wall.
+    fn comes_out(&self, pos: &[Vec3], i: usize, around: &[u32]) -> bool {
+        let p = &pos[i];
+        around.iter().any(|n| {
+            let way = sub(&pos[*n as usize], p);
+            let far = js_min(1.0, EDGE_FT / length(&way));
+            let at = |t: f64| add_scaled(p, &way, far * t);
+            !self.holds(&at(1.0)) && [0.25, 0.5, 0.75].iter().all(|t| self.within(&at(*t), SNAP_FT) || !self.holds(&at(*t)))
+        })
+    }
+
+    /// Whether moving the cutter from `given` to `now` (the same mesh, a few mm on) takes away a wall: a corner that was inside the target
+    /// is out of it, and wasn't at the edge of the cut.
+    fn loses_a_wall(&self, given: &HullMesh, now: &HullMesh) -> bool {
+        let mut around = None;
+        given.pos.iter().zip(&now.pos).enumerate().any(|(i, (p, q))| {
+            self.within(p, distance(p, q) + FUZZ) && self.holds(p) && !self.holds(q) && !self.comes_out(&given.pos, i, &around.get_or_insert_with(|| neighbors(given))[i])
+        })
+    }
 }
 
 /// The seams of a result: the edges where a face of the target meets a face of the cutter, as ids of to_mesh(faces), traced into loops. Each walk starts at the lowest id with an unused edge and takes the lowest unused neighbor; where it comes back to a point already in the loop, that loop is closed off as a seam of its own and the walk goes on (as arrange traces).
