@@ -342,7 +342,7 @@ fn begins_undrawn(x: &Pull, b: Back) -> Result<(Strip, Mouth), SohError> {
         (None, [Some(p), Some(q)]) if p <= ON_FLOOR_FT && (p - q).abs() < 0.25 => -p,
         (None, [p, _]) => (over - clear).min(0.0).max(-p.unwrap_or(clear)),
     };
-    let line = walls.between(&b.places.map(|p| add_scaled(&p, &b.up, by)), &b.up, &b.out);
+    let line = walls.between(&b.places.map(|p| add_scaled(&p, &b.up, by)), &b.up, &b.out, false);
     let s = Strip::over(line, &b.up, over - by);
     let from = mouth(&s, [-s.half(), s.half()]);
     Ok((s, from))
@@ -756,7 +756,8 @@ fn platform(x: &Pull, b: &Back, deep: f64, joint: Option<Text>) -> Result<Do, So
     if walls.free(&add_scaled(&add_scaled(&b.places[1], &into, LEAST_FT), &b.up, 0.1), &b.up, LEAST_FT).is_some() {
         return refuse("there is too little height for a platform there. Take the wall lower down");
     }
-    let line = walls.between(&b.places, &b.up, &b.out);
+    // As wide as the opening it is pulled out of, or that wouldn't lead onto it.
+    let line = walls.between(&b.places, &b.up, &b.out, true);
     // From the wall's own place in the middle: how far into the room, and to the side.
     let mid = Strip::over(line.clone(), &b.up, 1.0).on(0.0).foot;
     let side = cross(&b.up, &into);
@@ -1392,7 +1393,7 @@ fn sill(x: &Pull) -> Result<Plan, SohError> {
     let host = Room { name: RoomRef::Key(b.host.clone()), key: Some(b.host.clone()), r: b.r.clone(), which: Which::Seen };
     let stands = || -> Result<bool, SohError> {
         let drawn = matches!(b.r.seen, Space::Pieces(_));
-        Ok(!drawn || host.floats(x.d, &add_scaled(&b.places[1], &b.out, -1.0))? || bowed(&Walls::of(x.d, x.c, &b.r, true)?.between(&b.places, &b.up, &b.out), &b.up) > super::means::ROUND_FT)
+        Ok(!drawn || host.floats(x.d, &add_scaled(&b.places[1], &b.out, -1.0))? || bowed(&Walls::of(x.d, x.c, &b.r, true)?.between(&b.places, &b.up, &b.out, true), &b.up) > super::means::ROUND_FT)
     };
     let what = match x.to.what {
         Some(what) => what,

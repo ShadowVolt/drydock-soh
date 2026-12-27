@@ -156,13 +156,14 @@ impl Walls {
     }
 
     /// The line of the wall by way of three of its places, the first and the last its ends, at the height of the one between. Where there is no wall, as before a bay, it goes straight on.
-    pub fn between(&self, [a, mid, b]: &[Vec3; 3], up: &Vec3, out: &Vec3) -> Vec<Vec3> {
+    /// `across`: its ends are straight across from the first and the last, which may lie off a wall that bends, as the corners of an opening do.
+    pub fn between(&self, [a, mid, b]: &[Vec3; 3], up: &Vec3, out: &Vec3, across: bool) -> Vec<Vec3> {
         let level = |p: &Vec3| add_scaled(p, up, dot(&sub(mid, p), up));
         let reach = 2.0 * distance(a, mid).max(distance(mid, b)) + 1.0;
         let found = self.line(&add_scaled(mid, up, OVER_FT), up, out, reach, true).filter(|l| l.len() > 1);
         let Some(found) = found else { return vec![level(a), level(b)] };
         let s = Strip::over(found.iter().map(level).collect(), up, 1.0);
-        let [from, to] = [a, b].map(|p| s.nearest(p));
+        let [from, to] = [a, b].map(|p| if across { s.across(p, &cross(up, out)) } else { s.nearest(p) });
         let mut line = if to - from > JOINS_FT { s.lines([from, to]).swap_remove(0) } else { vec![s.on(from).foot] };
         let past = |p: &Vec3, t: f64| s.half() - t.abs() < 1e-6 && distance(&level(p), &s.on(t).foot) > 0.05;
         if past(a, from) {

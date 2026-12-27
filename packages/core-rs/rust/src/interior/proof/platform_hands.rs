@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 //! Platforms and hallways pulled out of walls by hand (hands/): what `pull_means` says is what is made, out of straight and round walls, and what is joined to a platform goes with it.
 
+use super::far_doors::{orders, stopped};
 use super::hands::{ask, by, frames, hall, held, key, level, near, pieces, pulled, space, taken, tried, well, ys};
 use super::kit::{also, at, gaps, links, made, moves, room, rooms, UPRIGHT};
 use super::platforms::{feet_after, found_hall};
 use super::{after, bytes, edits_of, empty_ship};
 use crate::build::path_frames::col;
 use crate::companion::{LinkEnd, OwnedJob, RoomLink, Space, Text};
+use crate::geometry::state::flight_state;
 use crate::interior::given::RoomRef;
 use crate::interior::hands::grab::room_grab;
 use crate::interior::hands::means::{pull_made, pull_means};
@@ -239,6 +241,41 @@ fn a_mouth_pulled_in_and_the_platform_moved() {
         assert!(notes.iter().any(|n| n.starts_with("Hallway opens into Tank now")), "{notes:?}");
         let back = also(&away, &moves("Platform", scale(&out, 20.0)));
         assert_eq!((gaps(&back), leads_to(&back, &links(&back)[0])), (vec![None], ends));
+    }
+}
+
+/// In a wall of broad flats, wherever the mouth is on them, the platform is as wide as the mouth it is pulled out of. So the hallway leads onto it, and one steps off its sides and its end into the room and
+/// comes back: a hallway that opened into the room behind it had its way go on as far as the platform does, and held people at the sides of that.
+#[test]
+fn a_mouth_in_a_wall_of_flats_pulled_in() {
+    const FLATS: f64 = 24.0;
+    // How far from the middle the flats meet, at the height the wall is taken at.
+    for (what, shape, r) in [("ball", r#"{"shape":"sphere","args":[[0,0,0],25,24,12]}"#, 24.737), ("tank", r#"{"shape":"cylinder","args":[[0,0,-20],25,40,24]}"#, 25.0)] {
+        let s = with_filled(&empty_ship().unwrap(), shape, "Pod");
+        for along in [0.01, 0.23, 0.5] {
+            let what = format!("{what}, {along} along a flat");
+            let corner = |k: f64| { let turn = k / FLATS * 2.0 * std::f64::consts::PI; [cos(turn), sin(turn), 0.0] };
+            let on = crate::vec3::lerp(&scale(&corner(3.0), r), &scale(&corner(4.0), r), along);
+            let (open, sill) = sill_of(&s, "Pod", &wall_at(&s, "Pod", [on[0], on[1], -2.0], corner(3.5)));
+            let now = pulled(&open, &sill, &by(&sill, 24.0, 0.0));
+            let ends = leads_to(&now, &links(&now)[0]);
+            assert!(links(&now).len() == 1 && gaps(&now) == [None] && ends.contains(&"Platform".to_owned()) && ends.contains(&"Hallway".to_owned()), "{what}: {ends:?}, {:?}", gaps(&now));
+            // Its own +x leads into the room.
+            let deck = room(&now, "Platform");
+            let line: Vec<[f64; 2]> = pieces(&deck)[0].outline.iter().map(|c| c.at).collect();
+            let far = |k: usize| line.iter().map(|p| p[k].abs()).fold(0.0, f64::max);
+            let (long, wide) = (far(0), far(1));
+            let over = |x: f64, y: f64| apply_point(&deck.frame, &[x, y, 3.05]);
+            let mut ways = vec![("out of the hallway", over(-long - 8.0, 0.0), over(0.0, 0.0)), ("off its end", over(long - 2.0, 0.3), over(long + 6.0, 0.3))];
+            for x in [-0.2, 0.2, 0.6] {
+                ways.extend([-1.0, 1.0].map(|k| ("off its side", over(x * long, k * (wide - 2.0)), over(x * long, k * (wide + 4.0)))));
+            }
+            for d in orders(now.design()) {
+                for (way, a, b) in &ways {
+                    assert_eq!([stopped(&d, a, b, 0.02, flight_state()), stopped(&d, b, a, 0.02, flight_state())], [None, None], "{what}: {way}, {a:?} to {b:?}");
+                }
+            }
+        }
     }
 }
 
