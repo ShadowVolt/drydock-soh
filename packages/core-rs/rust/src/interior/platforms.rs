@@ -282,6 +282,8 @@ struct Deck {
     of: Vec<u32>,
     /// How far each stretch goes on to its room's wall, for the space and for the slab; 0 where it ends in the room.
     on: Arc<Vec<[f64; 2]>>,
+    /// For each side along which an earlier platform's side lies at its height: how far out of it that one is, next to nothing. None for any other side.
+    beside: Vec<Option<f64>>,
     /// Where its gravity ends, and the top of its room. Past that top the room's own ends it.
     top: f64,
     lid: f64,
@@ -358,7 +360,8 @@ impl Deck {
     /// The place it takes in its room, in its frame, a little other at each try. Where every side goes on to the wall it is a layer right through the room.
     fn place(&self, i: usize) -> Result<Solid, SohError> {
         let less = LESS_FT[i];
-        let by: Vec<f64> = self.on.iter().map(|on| if on[0] > 0.0 { on[0] + 0.01 * i as f64 } else { -less }).collect();
+        // Beside an earlier platform it begins in the very plane in which that one's place ends. A hair of overlap would leave a step as thin as that where one of the two is longer, and no cut can make it.
+        let by: Vec<f64> = self.on.iter().zip(&self.beside).map(|(on, beside)| beside.map_or(if on[0] > 0.0 { on[0] + 0.01 * i as f64 } else { -less }, |ft| ft + less)).collect();
         let top = if self.top > self.lid { self.top } else { self.top - less };
         column(&widened(&self.ring, &by), -self.under - 0.01 * i as f64, top)
     }
@@ -687,13 +690,13 @@ fn deck(w: &Work, key: &Text) -> Result<Option<Deck>, SohError> {
         }
     }
     d.on = goes_on(&round, &h.room.frame, &d)?;
-    // Of two sides that lie along each other the later one's goes on, or the two would share more than they may. All of it does, past the end of a shorter one too: a step in it where that one ends is as
-    // small as what a cut can still tell apart, and then neither can be cut out of the room.
+    // Of two sides that lie along each other the later one's goes on, or the two would share more than they may. All of it does, past the end of a shorter one too, by less than anybody sees.
     if !beside.is_empty() {
         let mut on = (*d.on).clone();
         for (i, on) in on.iter_mut().enumerate().filter(|x| x.1[0] == 0.0) {
-            if beside.iter().any(|ring| runs_along(&d.ring, i, ring)) {
-                on[0] = BESIDE_FT;
+            if let Some(ft) = beside.iter().find_map(|ring| runs_along(&d.ring, i, ring)) {
+                d.beside[i] = Some(ft);
+                on[0] = (ft + BESIDE_FT).max(0.0);
             }
         }
         d.on = Arc::new(on);
@@ -782,8 +785,8 @@ fn lone_deck(w: &Work, h: &Host, r: &RoomRecord) -> Result<Option<Deck>, SohErro
     let asked = if own_gravity(&h.room, r) { height_ft(w.companion(), &p) } else { None };
     // What would be left over it is too low for anybody.
     let top = asked.filter(|x| *x < lid - NEAR_WALL_FT).unwrap_or(lid + 1.0);
-    let on = Arc::new(vec![[0.0; 2]; ring.len()]);
-    Ok(Some(Deck { frame, ring, of, on, top, lid, under: SLAB_FT, round: vec![], out: false, print: 0 }))
+    let (on, beside) = (Arc::new(vec![[0.0; 2]; ring.len()]), vec![None; ring.len()]);
+    Ok(Some(Deck { frame, ring, of, on, beside, top, lid, under: SLAB_FT, round: vec![], out: false, print: 0 }))
 }
 
 /// The floor of a platform as its record has it: its place in the ship, its outline counterclockwise from above with the curves cut straight, and which side of it each stretch is of.
@@ -864,18 +867,18 @@ fn outline_in(a: &Deck, b: &Deck, ring: &[Vec2]) -> Result<Vec<Vec2>, SohError> 
     Ok(ring.iter().map(|p| apply_point(&to, &[p[0], p[1], 0.0])).map(|p| [p[0], p[1]]).collect())
 }
 
-/// Whether another outline goes on right behind some of one's side.
-fn runs_along(ring: &[Vec2], side: usize, other: &[Vec2]) -> bool {
+/// How far out of a side another outline goes on right behind some of it; None where it doesn't.
+fn runs_along(ring: &[Vec2], side: usize, other: &[Vec2]) -> Option<f64> {
     const NEAR_FT: f64 = 2.0 * PATCH_OVERLAP_FT;
     let (a, b) = (&ring[side], &ring[(side + 1) % ring.len()]);
-    let Some(n) = outward(a, b) else { return false };
+    let n = outward(a, b)?;
     let long = hypot2(b[0] - a[0], b[1] - a[1]);
     // How far along the side, and how far out of it.
     let at = |p: &Vec2| ((p[0] - a[0]) * -n[1] + (p[1] - a[1]) * n[0], (p[0] - a[0]) * n[0] + (p[1] - a[1]) * n[1]);
-    (0..other.len()).any(|i| {
+    (0..other.len()).find_map(|i| {
         let ((from, x), (to, y)) = (at(&other[i]), at(&other[(i + 1) % other.len()]));
         // Both outlines run counterclockwise, so of two that lie beside each other the sides run opposite ways.
-        x.abs() < NEAR_FT && y.abs() < NEAR_FT && from.min(long) - to.max(0.0) > NEAR_FT
+        (x.abs() < NEAR_FT && y.abs() < NEAR_FT && from.min(long) - to.max(0.0) > NEAR_FT).then_some((x + y) / 2.0)
     })
 }
 
