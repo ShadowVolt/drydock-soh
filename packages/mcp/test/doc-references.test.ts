@@ -63,6 +63,7 @@ const ALLOW: readonly { doc?: string; ref: string; why: string }[] = [
   { doc: 'docs/claude-tools.md', ref: 'tool:replace_walked', why: 'a field of resize_room, set_room_shape and add_corridor, not a tool' },
   { doc: 'docs/what-drydock-can-do.md', ref: 'tool:fillet_trim', why: 'a module of the Rust core, in the words of its own files' },
   { doc: 'docs/what-drydock-can-do.md', ref: 'tool:check_design', why: 'a function of the Rust core, in the words of its own files' },
+  { doc: 'docs/what-drydock-can-do.md', ref: 'tool:fit_to_hull', why: 'a function of the Rust core, in the words of its own files' },
   { ref: 'core-failure.json', why: 'written by the app into its settings folder when the core fails' },
   { doc: 'docs/claude-tools.md', ref: 'claude_desktop_config.json', why: 'Claude Desktop\'s own config file' },
 ];

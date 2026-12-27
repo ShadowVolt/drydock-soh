@@ -171,7 +171,9 @@ describe('the edit tools', () => {
           expect(doc, `${op}.${p.name}`).toBeDefined();
           const { description: a, ...rest } = s;
           const { description: b, ...want } = withoutExtensions(doc as JsonSchema);
-          expect(rest, `${op}.${p.name}`).toEqual(want);
+          // A choice of edits is told in the names they are listed under.
+          const listed = JSON.parse(JSON.stringify(want), (k, v: unknown) => (k === 'enum' && Array.isArray(v) && v.every((n) => (EDIT_OPS as readonly unknown[]).includes(n)) ? v.map((n) => scriptName(n as string)) : v)) as object;
+          expect(rest, `${op}.${p.name}`).toEqual(listed);
           expect(a).toBe(`${p.name}: ${String(b)}`);
         }
       }

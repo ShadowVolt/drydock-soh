@@ -1542,6 +1542,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | bays.rs | Whether a ship or a vehicle fits a bay, by two rules side by side. |
 | body_room.rs | A room whose seen space is a body: points, lines and areas, as a hull shaped with the tools of build/body keeps them. |
 | canopy.rs | 3D canopy and freeform window creation: turns an existing Hull or Mesh part into a translucent Window part, ties it to a room's group, and keeps live healable boolean cutouts in intersecting closed Hull parts (and intersecting room surfaces) stored in … |
+| canopy_follow.rs | A window that cuts a hull, the shape it cuts with and its hole go together. |
 | cells.rs | Where a turning down is cut: a line's wedges, a curve's sections and wedges, a ball's cells, and the borders between them. |
 | checks.rs | The interior's own checks: all Drydock's (never the game's), none blocks Finalize. |
 | checks_curves.rs | Lane 2's check: a place in a turned room that no patch holds. |
