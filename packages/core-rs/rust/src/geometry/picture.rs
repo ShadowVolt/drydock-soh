@@ -33,6 +33,14 @@ const FAINT_GAP: f64 = 3.0;
 const UNSURE: f64 = 1.0 / 3.0;
 /// With more steps between shape and background than this for each pixel, what was found is grain and no shape.
 const GRAIN: f64 = 0.3;
+/// Pixels of the shape, no more than this many together and nothing else within two pixels of them, are grain of the paper. A
+/// thin line is longer.
+const SPECK: usize = 4;
+/// Under this share of a piece's full color a pixel beside it is ground, and a rise of less than it from one pixel to the next
+/// is the piece's own color.
+const TAIL: f64 = 0.05;
+/// The most pixels an edge is followed into a piece in search of its full color.
+const RAMP: usize = 32;
 
 /// RGBA, 4 bytes a pixel, rows from the top: the colors laid over white, the fourth byte the picture's own alpha.
 pub struct Picture {
@@ -66,7 +74,7 @@ pub struct PictureOutline {
 
 pub enum Outlined {
     Clear(PictureOutline),
-    Unclear(&'static str),
+    Unclear(String),
 }
 
 #[derive(Default)]
@@ -528,50 +536,37 @@ pub fn picture_outline(file: &[u8], o: &OutlineOptions) -> Result<Outlined, SohE
         None => {
             let corners = [p.color(0, 0), p.color(w - 1, 0), p.color(0, h - 1), p.color(w - 1, h - 1)];
             if corners.iter().any(|a| corners.iter().any(|b| distance(a, b) > contrast)) {
-                return Ok(Outlined::Unclear("the picture's corners differ too much to tell the background from them; give a point on the background"));
+                return Ok(Outlined::Unclear("the picture's corners differ too much to tell the background from them; give a point on the background".to_owned()));
             }
             median(&corners)
         }
     };
-    // How far each pixel is from the background: up to PALE it is background, over it the shape; PALE and DARK are within a
-    // quarter of the contrast, and only 0 is clean background.
-    let steps = [0.25 * contrast, 0.75 * contrast, contrast, 1.25 * contrast].map(|t| t * t);
-    let kinds: Vec<u8> = p
-        .pixels
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|c| {
-            let d = sub(&[c[0], c[1], c[2]].map(f64::from), &background);
-            let d = dot(&d, &d);
-            steps.iter().map(|t| u8::from(d > *t)).sum()
-        })
-        .collect();
+    let [mut lo, mut hi] = o.range.map_or([0, lines], |[a, b]| [a.floor() as usize, b.ceil() as usize]);
+    let (mut kinds, mut first, mut last) = match told(&p, o.columns, [lo, hi], background, contrast) {
+        Ok(found) => found,
+        Err(why) => {
+            let way = match working_contrast_of(&p, o.columns, [lo, hi], background, contrast) {
+                Some(c) => format!("try contrast {c}"),
+                None => "no other contrast reads it either, so measure along a line".to_owned(),
+            };
+            return Ok(Outlined::Unclear(format!("{}; {way}", why.said())));
+        }
+    };
+    drop_specks(&mut kinds, w, h);
     let place = |line: usize, i: usize| if o.columns { i * w + line } else { line * w + i };
     let solid = |line: usize, i: usize| kinds[place(line, i)] > PALE;
-
-    let [mut lo, mut hi] = o.range.map_or([0, lines], |[a, b]| [a.floor() as usize, b.ceil() as usize]);
+    let color = |line: usize, i: usize| if o.columns { p.color(line, i) } else { p.color(i, line) };
     let filled = |l: &usize| (0..long).any(|i| solid(*l, i));
-    let (Some(first), Some(last)) = ((lo..hi).find(filled), (lo..hi).rev().find(filled)) else {
-        // A pale drawing: which way to move the contrast, and to what.
-        let why = if contrast > 10.0 {
-            "nothing there differs enough from the background; try contrast 10"
-        } else if contrast > 5.0 {
-            "nothing there differs enough from the background; try contrast 5"
-        } else {
-            "nothing there differs enough from the background"
-        };
-        return Ok(Outlined::Unclear(why));
-    };
-    let (unsure, steps) = unsure_share(&kinds, w, h, if o.columns { [lo, 0, hi, h] } else { [0, lo, w, hi] });
-    if unsure > UNSURE || steps > GRAIN * ((hi - lo) * long) as f64 {
-        let why = if contrast > 20.0 {
-            "too much of the edge is no clear step between the shape and the background; try a lower contrast, such as 20, or measure along a line"
-        } else {
-            "too much of the edge is no clear step between the shape and the background; try a higher contrast, such as 40, or measure along a line"
-        };
-        return Ok(Outlined::Unclear(why));
+    (first, last) = ((first..=last).find(filled).unwrap_or(first), (first..=last).rev().find(filled).unwrap_or(last));
+    // A soft edge along the stations ends half way too: a line at either end with under half the color of the lines just inside it is its fade.
+    let strength = |l: usize| (0..long).map(|i| distance(&color(l, i), &background)).fold(0.0, f64::max);
+    while first < last && strength(first) < 0.5 * (first + 1..=(first + 3).min(last)).map(strength).fold(0.0, f64::max) {
+        first += 1;
     }
+    while first < last && strength(last) < 0.5 * (last.saturating_sub(3).max(first)..last).map(strength).fold(0.0, f64::max) {
+        last -= 1;
+    }
+    let unsure = unsure_share(&kinds, w, h, if o.columns { [lo, 0, hi, h] } else { [0, lo, w, hi] }).0;
     if o.range.is_none() {
         (lo, hi) = (first, last + 1);
     }
@@ -588,7 +583,6 @@ pub fn picture_outline(file: &[u8], o: &OutlineOptions) -> Result<Outlined, SohE
             n => (0..n).map(|i| lo + (i as f64 * (hi - lo - 1) as f64 / (n - 1) as f64).round() as usize).collect(),
         },
     };
-    let color = |line: usize, i: usize| if o.columns { p.color(line, i) } else { p.color(i, line) };
     let stations = at
         .into_iter()
         .map(|line| {
@@ -607,6 +601,104 @@ pub fn picture_outline(file: &[u8], o: &OutlineOptions) -> Result<Outlined, SohE
 
 const PALE: u8 = 2;
 const DARK: u8 = 3;
+
+/// Why a shape can't be told at a contrast.
+enum NotTold {
+    Nothing,
+    NoStep,
+}
+
+impl NotTold {
+    fn said(&self) -> &'static str {
+        match self {
+            NotTold::Nothing => "nothing there differs enough from the background",
+            NotTold::NoStep => "too much of the edge is no clear step between the shape and the background",
+        }
+    }
+}
+
+/// How far each pixel is from the background: up to PALE it is background, over it the shape; PALE and DARK are within a
+/// quarter of the contrast, and only 0 is clean background. With it, the first and last of the lines lo to hi that hold any
+/// of the shape; or why the shape can't be told at this contrast.
+fn told(p: &Picture, columns: bool, [lo, hi]: [usize; 2], background: Color, contrast: f64) -> Result<(Vec<u8>, usize, usize), NotTold> {
+    let (w, h) = (p.width as usize, p.height as usize);
+    let long = if columns { h } else { w };
+    let steps = [0.25 * contrast, 0.75 * contrast, contrast, 1.25 * contrast].map(|t| t * t);
+    let kinds: Vec<u8> = p
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| {
+            let d = sub(&[c[0], c[1], c[2]].map(f64::from), &background);
+            let d = dot(&d, &d);
+            steps.iter().map(|t| u8::from(d > *t)).sum()
+        })
+        .collect();
+    let filled = |l: &usize| (0..long).any(|i| kinds[if columns { i * w + l } else { l * w + i }] > PALE);
+    let (Some(first), Some(last)) = ((lo..hi).find(filled), (lo..hi).rev().find(filled)) else {
+        return Err(NotTold::Nothing);
+    };
+    let (unsure, edges) = unsure_share(&kinds, w, h, if columns { [lo, 0, hi, h] } else { [0, lo, w, hi] });
+    if unsure > UNSURE || edges > GRAIN * ((hi - lo) * long) as f64 {
+        return Err(NotTold::NoStep);
+    }
+    Ok((kinds, first, last))
+}
+
+/// A contrast at which the shape can be told, found by trying: lower ones where nothing was found, and both ways where no clear step was.
+fn working_contrast_of(p: &Picture, columns: bool, range: [usize; 2], background: Color, contrast: f64) -> Option<f64> {
+    let at = |k: f64| (contrast * k).round().clamp(1.0, MOST_CONTRAST);
+    let tries: &[f64] = match told(p, columns, range, background, contrast) {
+        Err(NotTold::NoStep) => &[1.5, 0.5, 2.0, 2.5, 0.25, 3.0, 4.0, 0.125],
+        _ => &[0.5, 0.25, 0.125, 0.05],
+    };
+    tries.iter().map(|k| at(*k)).find(|c| *c != contrast && told(p, columns, range, background, *c).is_ok())
+}
+
+/// A contrast at which a picture's shape can be told against the color of its corners, or of its pixel at `background`: for a refusal to name.
+pub fn working_contrast(file: &[u8], background: Option<[f64; 2]>, contrast: Option<f64>) -> Option<f64> {
+    let p = read(file).ok()?;
+    let (w, h) = (p.width as usize, p.height as usize);
+    let ground = match background {
+        Some([x, y]) => p.color((x.max(0.0) as usize).min(w - 1), (y.max(0.0) as usize).min(h - 1)),
+        None => median(&[p.color(0, 0), p.color(w - 1, 0), p.color(0, h - 1), p.color(w - 1, h - 1)]),
+    };
+    working_contrast_of(&p, false, [0, h], ground, contrast.unwrap_or(MASK_THRESHOLD))
+}
+
+/// Takes the grain out: a group of no more than SPECK pixels of the shape, with no other within two pixels of any of them, is ground.
+fn drop_specks(kinds: &mut [u8], w: usize, h: usize) {
+    let mut group: Vec<usize> = vec![];
+    for p in 0..w * h {
+        if kinds[p] <= PALE {
+            continue;
+        }
+        let (x, y) = (p % w, p / w);
+        // Inside a shape.
+        if x > 0 && x + 1 < w && y > 0 && y + 1 < h && [p - 1, p + 1, p - w, p + w].iter().all(|q| kinds[*q] > PALE) {
+            continue;
+        }
+        group.clear();
+        group.push(p);
+        let mut k = 0;
+        while k < group.len() && group.len() <= SPECK {
+            let (x, y) = (group[k] % w, group[k] / w);
+            for j in y.saturating_sub(2)..(y + 3).min(h) {
+                for i in x.saturating_sub(2)..(x + 3).min(w) {
+                    let q = j * w + i;
+                    if kinds[q] > PALE && !group.contains(&q) {
+                        group.push(q);
+                    }
+                }
+            }
+            k += 1;
+        }
+        if group.len() <= SPECK {
+            group.iter().for_each(|q| kinds[*q] = 0);
+        }
+    }
+}
 
 /// The share of the edge between shape and background, inside x0 y0 x1 y1, that could as well be a pixel or more away: where
 /// the next pixel over is near the limit too, or where a lone pixel makes it; and how many steps from the one to the other the edge has.
@@ -632,9 +724,15 @@ fn unsure_share(kinds: &[u8], w: usize, h: usize, [x0, y0, x1, y1]: [usize; 4]) 
     (if edge == 0.0 { 0.0 } else { unsure / edge }, edge)
 }
 
-/// The pieces of the shape along one line. An end is told by how much of its pixels the shape's color covers, going by the
-/// second pixel in; a piece of one or two pixels ends at its pixels.
+/// The pieces of the shape along one line. An end is where the picture is half way between the background and the piece's own
+/// full color there, however soft the edge and whatever the contrast: the full color is looked for inward from the first pixel
+/// that differs, and the pixels of the fade count by how much of them that color covers, as `picture_edges` places an edge.
 fn spans(long: usize, background: Color, solid: impl Fn(usize) -> bool, color: impl Fn(usize) -> Color) -> Vec<[f64; 2]> {
+    let far = |k: usize| distance(&color(k), &background);
+    let covered = |k: usize, inner: usize| {
+        let full = sub(&color(inner), &background);
+        (dot(&sub(&color(k), &background), &full) / dot(&full, &full)).clamp(0.0, 1.0)
+    };
     let mut out = vec![];
     let mut i = 0;
     while i < long {
@@ -646,22 +744,91 @@ fn spans(long: usize, background: Color, solid: impl Fn(usize) -> bool, color: i
         while i < long && solid(i) {
             i += 1;
         }
-        let covered = |at: usize, inner: Color| {
-            let full = sub(&inner, &background);
-            (dot(&sub(&color(at), &background), &full) / dot(&full, &full)).clamp(0.0, 1.0)
-        };
-        let (mut from, mut to) = (a as f64, i as f64);
-        if i - a > 2 {
-            if a > 0 {
-                let inner = color(a + 1);
-                from = (a + 1) as f64 - covered(a, inner) - covered(a - 1, inner);
+        let mut q = a;
+        while q + 1 < i && q - a < RAMP && far(q + 1) - far(q) > TAIL * far(q + 1) {
+            q += 1;
+        }
+        let (mut from, mut k, mut was) = (q as f64, q, 1.0);
+        while k > 0 && q - k < RAMP {
+            let c = covered(k - 1, q);
+            if c <= TAIL || c > was {
+                break;
             }
-            if i < long {
-                let inner = color(i - 2);
-                to = (i - 1) as f64 + covered(i - 1, inner) + covered(i, inner);
+            (from, k, was) = (from - c, k - 1, c);
+        }
+        let mut q = i - 1;
+        while q > a && i - 1 - q < RAMP && far(q - 1) - far(q) > TAIL * far(q - 1) {
+            q -= 1;
+        }
+        let (mut to, mut k, mut was) = ((q + 1) as f64, q + 1, 1.0);
+        while k < long && k - q <= RAMP {
+            let c = covered(k, q);
+            if c <= TAIL || c > was {
+                break;
             }
+            (to, k, was) = (to + c, k + 1, c);
         }
         out.push([from, to]);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::png_encode::encode_png;
+
+    /// A gray picture of white paper, each pixel `ink` of the way to the shape's gray.
+    fn drawn(w: u32, h: u32, ink: impl Fn(u32, u32) -> f64) -> Vec<u8> {
+        let rgb: Vec<u8> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).flat_map(|(x, y)| [(255.0 - 215.0 * ink(x, y)).round() as u8; 3]).collect();
+        encode_png(w, h, &rgb).unwrap()
+    }
+
+    fn inside(x: u32, from: u32, to: u32) -> bool {
+        x >= from && x < to
+    }
+
+    fn outline(png: &[u8], contrast: f64) -> Outlined {
+        picture_outline(png, &OutlineOptions { contrast: Some(contrast), ..OutlineOptions::default() }).unwrap()
+    }
+
+    #[test]
+    fn a_soft_edge_is_read_half_way_whatever_the_contrast_as_a_line_reads_it() {
+        // Fading in from 24 to 36 about 30, and out about 70.
+        let fade = |v: u32, from: f64, to: f64| ((f64::from(v) + 0.5 - (from - 6.0)) / 12.0).clamp(0.0, 1.0) * ((to + 6.0 - f64::from(v) - 0.5) / 12.0).clamp(0.0, 1.0);
+        let png = drawn(100, 100, |x, y| fade(x, 30.0, 70.0) * fade(y, 30.0, 70.0));
+        let edges: Vec<f64> = picture_edges(&png, [50.5, 0.0], [50.5, 100.0], None).unwrap().iter().map(|e| e.along).collect();
+        assert!(edges.len() == 2 && (edges[0] - 30.0).abs() < 0.3 && (edges[1] - 70.0).abs() < 0.3, "{edges:?}");
+        for contrast in [10.0, 40.0, 100.0, 180.0] {
+            let Outlined::Clear(r) = outline(&png, contrast) else { panic!("unclear at {contrast}") };
+            // The stations at the two ends lie in the fade across them, and read the same.
+            for s in [r.stations.first().unwrap(), r.stations.last().unwrap(), &r.stations[r.stations.len() / 2]] {
+                assert!(s.spans.len() == 1 && (s.spans[0][0] - 30.0).abs() < 0.5 && (s.spans[0][1] - 70.0).abs() < 0.5, "at {contrast}: {} {:?}", s.at, s.spans);
+            }
+            assert!(r.stations.first().unwrap().at > 28.0 && r.stations.last().unwrap().at < 72.0, "at {contrast}");
+        }
+    }
+
+    #[test]
+    fn lone_specks_are_grain_and_thin_lines_are_not() {
+        // A box with a mast a pixel wide, a line a pixel thick across the paper, and grain of one to three pixels.
+        let png = drawn(200, 100, |x, y| {
+            let shape = (inside(x, 60, 140) && inside(y, 50, 80)) || (x == 100 && inside(y, 20, 50)) || (y == 90 && inside(x, 20, 180));
+            let grain = (x == 3 && y == 3) || (inside(x, 190, 193) && y == 60) || (x == 10 && inside(y, 95, 97));
+            f64::from(u8::from(shape || grain))
+        });
+        let Outlined::Clear(r) = picture_outline(&png, &OutlineOptions { columns: true, every: Some(1.0), ..OutlineOptions::default() }).unwrap() else { panic!("unclear") };
+        assert_eq!((r.stations.first().unwrap().at, r.stations.last().unwrap().at), (20.5, 179.5));
+        let mast = r.stations.iter().find(|s| s.at == 100.5).unwrap();
+        assert_eq!(mast.spans, [[20.0, 80.0], [90.0, 91.0]]);
+    }
+
+    #[test]
+    fn a_refusal_names_a_contrast_that_reads_the_picture() {
+        let png = drawn(100, 100, |x, y| if inside(x, 20, 80) && inside(y, 20, 80) { 0.1 } else { 0.0 });
+        let Outlined::Unclear(why) = outline(&png, 40.0) else { panic!("told") };
+        let named: f64 = why.rsplit(' ').next().unwrap().parse().unwrap();
+        assert!(matches!(outline(&png, named), Outlined::Clear(_)), "{why}");
+        assert_eq!(working_contrast(&png, None, None), Some(named));
+    }
 }

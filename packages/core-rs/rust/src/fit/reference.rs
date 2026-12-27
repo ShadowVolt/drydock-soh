@@ -11,6 +11,7 @@ use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::{HULL, MESH};
 use crate::format::parts::{PartBody, PartId};
+use crate::geometry::picture::working_contrast;
 use crate::js::jsnum::{js_max, js_min, js_round, parse_js_number, to_fixed, to_js_string, to_precision};
 use crate::model::index::is_omitted;
 use crate::planned::Makers;
@@ -431,7 +432,8 @@ pub fn fit_reference(d: &Arc<Design>, refs: &[FitReferenceRef], o: &FitReference
         let PlacedOutline { outline: m, at, picture } = mask_from_image_placed(&r.png, &from).map_err(|e| if e.kind == "SohError" { SohError::new(format!("the {name} reference can't be read: {}", e.message)) } else { e })?;
         if m.width == 0 {
             let ground = if o.background.is_some() { "at the background pixel" } else { "at its corners" };
-            return Err(SohError::new(format!("the {name} reference has no shape in it: no pixel stands out from the color {ground}")));
+            let way = working_contrast(&r.png, o.background, o.contrast).map_or_else(String::new, |c| format!("; try contrast {c}"));
+            return Err(SohError::new(format!("the {name} reference has no shape in it: no pixel stands out from the color {ground}{way}")));
         }
         let place = match (o.by_place, r.origin, r.ft_per_px) {
             (false, ..) => None,
@@ -499,7 +501,7 @@ fn how_compared(o: &FitReferenceO) -> Option<String> {
         (false, Some(p)) => Some(format!("The ship's outline is of {p} alone.")),
         (true, None) => Some("The ship is laid on each picture by its coordinates, not center on center.".to_owned()),
         (true, Some(p)) => Some(format!(
-            "Only {p} {} compared, laid by coordinates: the score counts the reference inside the box round that outline, and an edge is judged only where it sticks out past the reference or comes near its edge.",
+            "Only {p} {} compared, laid by coordinates: only the reference inside the box round that outline is counted, in the score and along the edges, as what lies past it is the rest of the ship.",
             if o.only.as_ref().is_some_and(|ids| ids.len() == 1) { "is" } else { "are" }
         )),
     }
@@ -526,7 +528,8 @@ fn one_view(laid: &Laid, o: &FitReferenceO, parts: FitParts) -> Result<Reference
     // A pixel of the drawing as scaled: what its soft edge can be off by.
     let drawn_px = f64::from(reference.width) * ft_per_px / f64::from(f.image.width.max(1));
     let outlines = LaidOutlines {
-        reference: &f.ref_,
+        // A part laid by its place is told off from what the score counts: past its box lies the rest of the ship.
+        reference: judged,
         design: &f.design,
         reference_at: laid.reference_at,
         design_at: laid.design_at,
@@ -570,7 +573,7 @@ fn one_view(laid: &Laid, o: &FitReferenceO, parts: FitParts) -> Result<Reference
         let sign = if c.off_percent >= 0.0 { "+" } else { "" };
         lines.push(format!("Its {} measures {} ft scaled, against the {} ft given ({sign}{} %).", c.what.name(), to_fixed(c.scaled_ft, 1), to_js_string(c.given_ft), to_fixed(c.off_percent, 1)));
     }
-    lines.extend(mismatch_lines(&off));
+    lines.extend(mismatch_lines(&off, o.only.as_ref().map_or(0, Vec::len)));
     lines.extend(warnings.iter().map(|w| format!("Warning: {w}")));
     Ok(ReferenceViewFit {
         view,

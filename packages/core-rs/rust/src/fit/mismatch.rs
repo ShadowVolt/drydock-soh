@@ -21,7 +21,8 @@ pub struct LaidOutlines<'a> {
     /// The two places are the pictures' own. When not, they are center on center, and the reference is first slid to where most of the edges agree: one deep belly moves
     /// the centers, and would otherwise read as half as deep, with the whole back too high.
     pub by_place: bool,
-    /// The design is a part or a few of the ship: an edge of theirs is judged where it sticks out past the reference's, or comes near it (see `meant`).
+    /// The design is a part or a few of the ship: the stretches told are measured against its length alone. Laid by their place, the caller gives the reference
+    /// cut to their box, as the score counts it: what lies past it is the rest of the ship.
     pub part_only: bool,
 }
 
@@ -89,14 +90,6 @@ fn median(mut v: Vec<f64>) -> f64 {
     (v[(v.len() - 1) / 2] + v[v.len() / 2]) / 2.0
 }
 
-/// Whether a part's edge is meant to be the ship's edge there, the lesser one (`side` 0) or the greater (1): it sticks out past the reference's, or falls short of it by no
-/// more than half of how far it lies from the middle of the reference. Deeper inside, it is as likely where the part meets the rest of the ship.
-fn meant(d: [f64; 2], r: [f64; 2], side: usize) -> bool {
-    let out = if side == 1 { 1.0 } else { -1.0 };
-    let short = (r[side] - d[side]) * out;
-    short <= 0.0 || short <= (d[side] - (r[0] + r[1]) / 2.0) * out / 2.0
-}
-
 /// The view's right and up, each as the ship's axis it runs along and which way.
 fn view_axes(view: FitView) -> [(Axis, f64); 2] {
     let name = match view {
@@ -141,7 +134,6 @@ pub fn mismatches(o: &LaidOutlines<'_>, least_ft: f64) -> Vec<Mismatch> {
         let whole = if o.part_only { length(&design[way]) } else { js_max(length(&design[way]), length(&reference[way])) };
         for side in [0, 1] {
             let off_at: Vec<(usize, f64)> = paired(&design[way], &reference[way], slid[way], slid[1 - way], ft)
-                .filter(|(_, d, r)| !o.part_only || meant(*d, *r, side))
                 .map(|(i, d, r)| (i, d[side] - r[side]))
                 .filter(|(_, by)| by.abs() >= least_ft)
                 .collect();
@@ -170,8 +162,13 @@ pub fn mismatches(o: &LaidOutlines<'_>, least_ft: f64) -> Vec<Mismatch> {
     found
 }
 
-/// What the fit's text says of them, a sentence each. INSIDE_NOT_COMPARED goes with the whole fit, once.
-pub fn mismatch_lines(found: &[Mismatch]) -> Vec<String> {
+/// What the fit's text says of them, a sentence each. INSIDE_NOT_COMPARED goes with the whole fit, once. `parts` is how many parts the outline is of, 0 the whole ship.
+pub fn mismatch_lines(found: &[Mismatch], parts: usize) -> Vec<String> {
+    let (who, reaches) = match parts {
+        0 => ("ship", "reaches"),
+        1 => ("part", "reaches"),
+        _ => ("parts", "reach"),
+    };
     let axis = |a: Axis| match a {
         Axis::X => "x",
         Axis::Y => "y",
@@ -193,9 +190,9 @@ pub fn mismatch_lines(found: &[Mismatch]) -> Vec<String> {
             let at = format!("from {} {} to {}", axis(m.along), feet(m.from), feet(m.to));
             // The ship's edge lies outside the reference's, or inside it.
             if (m.by_ft > 0.0) == m.upper {
-                format!("The ship reaches {by} ft {way} than the reference {at}.")
+                format!("The {who} {reaches} {by} ft {way} than the reference {at}.")
             } else {
-                format!("The reference reaches {by} ft {way} than the ship {at}.")
+                format!("The reference reaches {by} ft {way} than the {who} {at}.")
             }
         })
         .collect()
@@ -224,7 +221,7 @@ mod tests {
         let (dx, dy) = center_offset(reference, design).unwrap();
         let design_at = [0.0, f64::from(design.outline.height)];
         let reference_at = [design_at[0] - dx as f64, design_at[1] + dy as f64];
-        mismatch_lines(&mismatches(&LaidOutlines { reference, design, reference_at, design_at, view, by_place: false, part_only: false }, 2.0))
+        mismatch_lines(&mismatches(&LaidOutlines { reference, design, reference_at, design_at, view, by_place: false, part_only: false }, 2.0), 0)
     }
 
     #[test]
@@ -262,11 +259,14 @@ mod tests {
     }
 
     #[test]
-    fn one_part_is_judged_where_its_edge_is_meant_to_be_the_ships() {
-        let reference = mask(100, 40, &[[0, 100, 0, 40]]);
-        // A belly from y 20 to 60, 6 ft short of the reference's bottom: its top and its ends are inside the ship, and not judged.
-        let belly = mask(40, 10, &[[0, 40, 0, 10]]);
-        let found = mismatches(&LaidOutlines { reference: &reference, design: &belly, reference_at: [0.0, 40.0], design_at: [20.0, 16.0], view: FitView::Right, by_place: true, part_only: true }, 2.0);
-        assert_eq!(mismatch_lines(&found), ["The reference reaches 6.0 ft lower than the ship from y 20 to 60."]);
+    fn one_part_is_told_only_where_it_and_the_reference_it_is_judged_on_differ() {
+        // A part 40 ft long and 10 ft high, and the reference as cut to its box: all of it, then but for the part's aft end.
+        let part = mask(40, 10, &[[0, 40, 0, 10]]);
+        let told = |reference: &Mask| {
+            let found = mismatches(&LaidOutlines { reference, design: &part, reference_at: [20.0, 16.0], design_at: [20.0, 16.0], view: FitView::Right, by_place: true, part_only: true }, 2.0);
+            mismatch_lines(&found, 1)
+        };
+        assert!(told(&part).is_empty());
+        assert_eq!(told(&mask(40, 10, &[[6, 40, 0, 10]])), ["The part reaches 6.0 ft farther aft than the reference from z 6 to 16."]);
     }
 }
