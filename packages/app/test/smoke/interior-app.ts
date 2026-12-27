@@ -659,6 +659,35 @@ export class InteriorApp {
     }
   }
 
+  /** Somebody walks from one place toward another for some seconds and is stopped on the way: on the same floor, over `least` ft short of it. */
+  async held(from: P3, to: P3, least: number): Promise<void> {
+    await this.enter(from, to);
+    try {
+      const start = (await this.walker())!.at;
+      await this.win.keyboard.down('KeyW');
+      let last = start;
+      // They have stopped once a second brings them no further.
+      await expect.poll(async () => {
+        const at = (await this.walker())!.at;
+        const still = far(at, last) < 0.05 && far(at, start) > 1;
+        last = at;
+        return still;
+      }, { timeout: 30_000, interval: 1000 }).toBe(true);
+      const told = `from ${from.map((x) => x.toFixed(1)).join(', ')} toward ${to.map((x) => x.toFixed(1)).join(', ')} they come to ${last.map((x) => x.toFixed(1)).join(', ')}`;
+      expect(Math.abs(last[2] - start[2]), told).toBeLessThan(1);
+      expect(far([last[0], last[1], 0], [to[0], to[1], 0]), told).toBeGreaterThan(least);
+    } finally {
+      await this.win.keyboard.up('KeyW');
+      await this.leave();
+    }
+  }
+  /** Whether a box of this size, [width, length, height], comes into a room of the ship as it is saved. */
+  async fits(room: string, box: P3): Promise<api.BayFit> {
+    const design = await this.saved();
+    const { companion } = api.readCompanion(textInside(join(this.shared.data, `by-hand-${this.shared.saves}.SoH`))!);
+    return api.bayFit(design, companion, room, { box });
+  }
+
   /** A picture of the window, in $INTERIOR_SHOTS. */
   async shot(name: string): Promise<void> {
     const dir = process.env.INTERIOR_SHOTS;
