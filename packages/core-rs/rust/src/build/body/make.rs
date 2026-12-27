@@ -1038,6 +1038,7 @@ fn again<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, by_
         let own = if points.is_empty() { HullMotion::Reseat { part, points: None } } else { HullMotion::Moved { part, points } };
         let steps = cuts.kept_looks(played.steps, &played.fits, whole)?;
         let mut told = left_out(told.with_notes(notes.clone()), part, played.notes);
+        told.notes.extend(played.unpainted);
         told.told.extend(played.told.into_iter().filter(|(k, _)| to.steps.get(*k).map(|s| s.id) == tell && tell.is_some()).map(|t| t.1));
         // Lines that the skin bends under. The rest of what lies on it goes along by the motion.
         let (lines, sheets) = if same { (vec![], vec![]) } else { lines_draped(d, s.companion(), part, &Moves::new(&ways, &was, &lies, &kept, vec![]).of_older(older.as_ref()), &now) };

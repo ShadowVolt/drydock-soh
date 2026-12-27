@@ -425,6 +425,7 @@ fn remade<'a>(before: &'a State, part: PartId, x: Change) -> Result<Made<'a>, So
         }
         motions.extend(played.motions);
         let mut told = left_out(told, part, played.notes);
+        told.notes.extend(played.unpainted);
         told.told.extend(played.told.into_iter().filter(|(k, _)| x.tell.contains(k)).map(|t| t.1));
         let n = played.steps.iter().filter(|s| not_made(&s.extra).is_none()).count();
         if x.note_replayed && n > 0 {

@@ -6,13 +6,13 @@
 use super::bodies::{companion, drawn, mesh_in, part, plain_hull, section, skin, ways, Section};
 use super::forms::{body, call, form as form_of, mesh, n, sent, shape, ship, state};
 use super::rings::drawn as drawn_along;
-use crate::build::body::cutters::{cuts_of, CutRow};
+use crate::build::body::cutters::{cuts_of, looks_on_slots, CutRow};
 use crate::build::body::shapes::shape_body;
 use crate::build::finalize::finalize_refusals;
 use crate::build::hull::forms::FormState;
 use crate::build::hull::kernel::check_closed_solid;
 use crate::build::hull::steps::{not_made, play_again, Played};
-use crate::companion::drawings::{drawing_of, with_drawing, write_drawing, Drawing, FormDrawing, FormPrint};
+use crate::companion::drawings::{drawing_of, with_drawing, write_drawing, Drawing, FormDrawing, FormEnds, FormPrint};
 use crate::companion::index::ReadCompanionO;
 use crate::companion::text::{read, write};
 use crate::checks::blueprint_v2::Compressor;
@@ -20,6 +20,7 @@ use crate::checks::index::{check_design, CheckOptions};
 use crate::companion::{Axis, Companion, LinkGroup, LinkMember, Text};
 use crate::build::fresh_look::on_hull_material;
 use crate::format::build::box_faces;
+use crate::format::geometry::decode_face_attr;
 use crate::format::part_types::HULL;
 use crate::format::parts::PartId;
 use crate::format::view::nums;
@@ -290,6 +291,104 @@ fn a_cut_that_doesnt_fit_stays_and_comes_back() {
     assert!(rows(&back.state, id)[0].fits && form_of(&back.state, id).steps[0].extra.is_none(), "{:?}", back.told.notes);
     super::outlines::same_outlines(&mesh(&back.state, id), &mesh(&s, id)).unwrap();
     assert_eq!(state(&back.state, id), Some(FormState::Drawn));
+}
+
+/// The faces of `m` all of whose corners `on` holds of.
+fn faces_on(m: &Mesh, on: impl Fn(&Vec3) -> bool) -> Vec<u32> {
+    (0..m.faces()).filter(|f| m.shape.pos.view().iter_of(m.corners(*f)).all(&on)).collect()
+}
+
+/// The form open at its ends, where nothing can be cut, or closed again.
+#[track_caller]
+fn with_ends(s: &State, id: PartId, ends: FormEnds) -> Done {
+    let f = FormDrawing { ends, ..form_of(s, id) };
+    sent(s, vec![call("setForm", vec![n(id.0), shape(&f)])]).unwrap_or_else(|e| panic!("{}", e.message))
+}
+
+#[test]
+fn a_cut_that_comes_back_has_all_that_its_walls_wore() {
+    let (bare, id) = ship(&body());
+    let both = format!(r#"{{"op":"withSymmetry","args":[[{{"part":ID,"axis":"x","at":0,"keep":"positive"}}],[{WELL}]]}}"#);
+    let round = r#"{"op":"cutPart","args":[ID,{"shapes":[{"shape":"cylinder","args":[[0,10,6],3,9,48]}]},{"mode":"union"}]}"#;
+    for (what, cut) in [("a well", WELL.to_owned()), ("one on each side", both), ("a round one", round_pocket()), ("a round part united", round.to_owned())] {
+        let s = done(&bare, id, &cut).state;
+        let m = mesh(&s, id);
+        // Of the cut, all that is off the hull's own six sides; of that the flat end, and the half of the walls toward the stern.
+        let own = faces_on(&m, |p| p[0].abs() < 7.99 && p[1] > 0.01 && p[1] < 39.99 && p[2] > 0.01);
+        let walls: Vec<u32> = own.into_iter().filter(|f| !faces_on(&m, |p| (p[2] - 10.0).abs() < 1e-6).contains(f)).collect();
+        let level = |f: &u32| m.shape.pos.view().iter_of(m.corners(*f)).map(|p| p[2]).fold([f64::MAX, f64::MIN], |[a, b], z| [a.min(z), b.max(z)]);
+        let floor: Vec<u32> = walls.iter().copied().filter(|f| level(f)[1] - level(f)[0] < 1e-6).collect();
+        let half: Vec<u32> = walls.iter().copied().filter(|f| !floor.contains(f) && faces_on(&m, |p| p[1] < 10.01).contains(f)).collect();
+        assert!(!floor.is_empty() && !half.is_empty() && half.len() < walls.len(), "{what}: {floor:?} {half:?} {walls:?}");
+        // The end glows, on a picture that lies askew; the half has another, and is lit flat.
+        let worn = format!(
+            r#"{{"op":"setFaceAttributes","args":[ID,{floor:?},{{"selfIllumination":0.5,"texIndex":3}}]}},{{"op":"transformUV","args":[[{{"part":ID,"faces":{floor:?}}}],{{"scale":[1.7,0.6],"rotateDeg":20}}]}},
+            {{"op":"setFaceAttributes","args":[ID,{half:?},{{"texIndex":4}}]}},{{"op":"shadeFaces","args":[ID,{{"faces":{half:?}}},{{"how":"flat"}}]}}"#
+        );
+        let s = done(&s, id, &worn).state;
+        let away = with_ends(&s, id, FormEnds::None).state;
+        assert!(!rows(&away, id)[0].fits && not_made(&form_of(&away, id).steps[0].extra).is_some(), "{what}");
+        // As it is in the file meanwhile, and after a change that has nothing to do with it.
+        let text = write(away.companion(), None);
+        let read = State::new(away.design().clone(), read(&text, &ReadCompanionO::default()).companion);
+        assert!(write(read.companion(), None) == text, "{what}: the notes differ when they are read and written again");
+        let twice = with_ends(&away, id, FormEnds::Start).state;
+        for away in [away, read, twice] {
+            let back = with_ends(&away, id, FormEnds::Both);
+            assert!(rows(&back.state, id)[0].fits && form_of(&back.state, id).steps[0].extra.is_none(), "{what}: {:?}", back.told.notes);
+            super::outlines::same_outlines(&mesh(&back.state, id), &mesh(&s, id)).unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert!(!back.told.notes.iter().any(|n| n.contains("paint")), "{what}: {:?}", back.told.notes);
+        }
+    }
+    // The way it was met first: a section moved away and back.
+    let s = done(&bare, id, WELL).state;
+    let floor = faces_on(&mesh(&s, id), |p| (p[2] - 6.0).abs() < 1e-6);
+    let s = done(&s, id, &format!(r#"{{"op":"setFaceAttributes","args":[ID,{floor:?},{{"selfIllumination":0.5}}]}}"#)).state;
+    let low = with_roof(&s, id, 3.0).state;
+    assert!(!rows(&low, id)[0].fits);
+    super::outlines::same_outlines(&mesh(&with_roof(&low, id, 10.0).state, id), &mesh(&s, id)).unwrap();
+}
+
+#[test]
+fn paint_without_a_wall_to_go_back_to_is_told() {
+    let (s, id) = ship(&body());
+    let s = done(&s, id, WELL).state;
+    let m = mesh(&s, id);
+    let floor = faces_on(&m, |p| (p[2] - 6.0).abs() < 1e-6);
+    let sides: Vec<u32> = faces_on(&m, |p| p[2] > 5.99 && p[0] > 0.99 && p[0] < 4.01 && p[1] > 3.99 && p[1] < 9.01).into_iter().filter(|f| !floor.contains(f)).collect();
+    assert_eq!((floor.len(), sides.len()), (1, 4));
+    let s = done(&s, id, &format!(r#"{{"op":"setFaceAttributes","args":[ID,{floor:?},{{"selfIllumination":0.5}}]}},{{"op":"setFaceAttributes","args":[ID,{sides:?},{{"texIndex":4}}]}}"#)).state;
+    let side = mesh(&s, id).attr(sides[0]).to_vec();
+    // While it isn't made its cutter gets another shape, all the way through: there is no floor now, and more of each side than there was.
+    let away = with_ends(&s, id, FormEnds::None).state;
+    let given = form_of(&done(&ship(&body()).0, id, &WELL.replace("[1,4,6]", "[1,4,-3]").replace("pocket", "subtract")).state, id);
+    let mut f = form_of(&away, id);
+    f.steps[0].args = given.steps[0].args.clone();
+    let through = State::new(away.design().clone(), with_drawing(away.companion(), id, Some(Drawing::Form(f))).unwrap());
+    let back = with_ends(&through, id, FormEnds::Both);
+    assert!(rows(&back.state, id)[0].fits);
+    let note = back.told.notes.iter().find(|n| n.contains("paint")).expect("nothing is said of the floor");
+    assert!(note.contains("without the paint of 15.0 sq ft of its walls near (") && note.contains(", 6.0)"), "{note}");
+    let m = mesh(&back.state, id);
+    let walls = faces_on(&m, |p| p[0] > 0.99 && p[0] < 4.01 && p[1] > 3.99 && p[1] < 9.01);
+    assert!(walls.len() >= 4 && walls.iter().all(|f| m.attr(*f) == &side[..]), "a wall wears something else");
+}
+
+#[test]
+fn walls_that_wait_go_with_the_pictures_to_other_slots() {
+    let (s, id) = ship(&body());
+    let s = done(&s, id, WELL).state;
+    let floor = faces_on(&mesh(&s, id), |p| (p[2] - 6.0).abs() < 1e-6);
+    let s = done(&s, id, &format!(r#"{{"op":"setFaceAttributes","args":[ID,{floor:?},{{"texIndex":3}}]}}"#)).state;
+    let away = with_ends(&s, id, FormEnds::None).state;
+    for (to, slot) in [(Some(7), Some(7)), (None, None)] {
+        let c = looks_on_slots(away.companion(), |x| if x == 3 { to } else { Some(x) }).unwrap();
+        let back = with_ends(&State::new(away.design().clone(), c), id, FormEnds::Both).state;
+        let m = mesh(&back, id);
+        let now = faces_on(&m, |p| (p[2] - 6.0).abs() < 1e-6);
+        // Without its picture the floor takes the look of the wall beside it.
+        assert_eq!(decode_face_attr(m.attr(now[0])).unwrap().tex_index, slot);
+    }
 }
 
 #[test]
