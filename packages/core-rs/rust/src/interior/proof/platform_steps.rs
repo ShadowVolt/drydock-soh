@@ -124,7 +124,8 @@ fn held_edges_hold_there_too() {
         }
     }
     // The edge it leaves by lets people onto it all the same.
-    walks(&s, &[[0.0, -20.0, 10.0 + MIDDLE], [0.0, -10.0, 10.0 + MIDDLE], [0.0, -10.0 + run, 20.0 + MIDDLE], [0.0, run, 20.0 + MIDDLE]]);
+    // Up from a little before it: in the very plane of a barrier the game's rule goes by a hair.
+    walks(&s, &[[0.0, -20.0, 10.0 + MIDDLE], [0.0, -10.37, 10.0 + MIDDLE], [0.0, -10.0 + run, 20.0 + MIDDLE], [0.0, run, 20.0 + MIDDLE]]);
     // It goes by the edge that it leaves, which is the one toward +y, and by no other.
     let s = also(&s, r#"{"op":"setRoomEdge","args":["$Low","all",true]}"#);
     let sides = |s: &State| keys(s).iter().filter(|k| *k == "left" || *k == "right").count();

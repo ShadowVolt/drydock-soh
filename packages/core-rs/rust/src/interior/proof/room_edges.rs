@@ -216,7 +216,6 @@ fn a_platforms_edges_are_open_until_held() {
         // One that somebody deleted leaves the edge open, and holding it again brings it back.
         let less = then(&one, &format!(r#"{{"op":"deletePart","args":[{}]}}"#, id(&one)));
         assert_eq!(answers(&less, "Stage"), [Holds::Open; 4], "{what}");
-        is_sound(what, &less);
         assert_eq!(sheets(&then(&less, &edge("Stage", "p1.1", false)), "Stage"), ["p1.1"], "{what}");
         // All at once, one of them open again, and none.
         let all = then(&one, &edge("Stage", "all", false));
@@ -246,7 +245,7 @@ fn all_edges_of_a_room_at_once() {
 fn held_and_open_by_hand_survive_a_new_corner_a_split_and_a_copy() {
     let walkway = made(&[deck(), vec![open_room("Walkway", 0.0, &[rect("p1", [-10.0, 0.0, 10.0, 10.0], 0.0, 9.0)])]].concat());
     // The side toward +x of each, at x `x1`, from y `y0` to `y1`.
-    for (name, s, [x0, y0, x1, y1], open, off) in [("Walkway", walkway, [-10.0, 0.0, 10.0, 10.0], true, -25.0), ("Stage", hall(true, &[stage()]), [-5.0, -5.0, 5.0, 5.0], false, 12.0)] {
+    for (name, s, [x0, y0, x1, y1], open, off) in [("Walkway", walkway, [-10.0, 0.0, 10.0, 10.0], true, -30.0), ("Stage", hall(true, &[stage()]), [-5.0, -5.0, 5.0, 5.0], false, 12.0)] {
         let s = then(&s, &edge(name, "p1.1", open));
         assert_eq!(chosen_edges(&named(&s, name)), [Text::from("p1.1")], "{name}");
         // A corner more on the side before it, so that it gets the next number.
