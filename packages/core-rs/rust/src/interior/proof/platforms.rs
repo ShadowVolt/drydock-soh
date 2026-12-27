@@ -1325,3 +1325,17 @@ fn a_walked_part_changed_by_hand_is_cut_in_the_same_shape_or_not_at_all() {
     }
     is_cut(&also(&also(&narrow, r#"{"op":"refitWalked","args":["$Hall"]}"#), &k.edit("")));
 }
+
+/// On the floor of its room, where people weigh the same way already, a platform would change nothing and nobody would see it. Where people float, a floor with gravity is something.
+#[test]
+fn on_the_floor_of_its_room_it_is_refused() {
+    let (own, floats, found) = (aboard(&[made("box", "Hall", [60.0, 60.0, 40.0], &at([0.0; 3]))]), hall(), found_hall());
+    let on = |z: f64| Deck::new("Deck", "Hall", at([0.3, -0.4, z]), rect(16.0, 12.0));
+    for (s, z, more) in [(&own, 0.0, ""), (&own, 0.04, ""), (&own, 0.0, r#","whole":true"#), (&found, 0.0, r#","walkedToo":true"#)] {
+        let why = says(s, &on(z).edit(more)).err().unwrap_or_else(|| panic!("made at {z} {more}"));
+        assert!(why.contains("on the floor of Hall itself") && why.contains("Raised Floor"), "{why}");
+    }
+    for (s, z) in [(&own, 3.2), (&floats, 0.0)] {
+        assert!(says(s, &on(z).edit("")).is_ok(), "at {z}");
+    }
+}

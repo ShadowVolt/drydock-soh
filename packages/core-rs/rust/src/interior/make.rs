@@ -39,7 +39,8 @@ use super::work::Work;
 use crate::build::fresh_look::{Picture, CEILING, FLOOR, TILE_FT};
 use crate::build::new_part::void_faces;
 use crate::build::room_owned::{as_it_is, held_surfaces, in_other_frame, matches_written, room_parts, states_of, written_of, HeldSurface, KeptOwned, OwnedState, WantedPart};
-use crate::build::rooms::{group_text, is_tied, list_mesh, part_of_faces, settings, RoomCeiling, RoomSpec};
+use crate::build::rooms::{group_text, is_tied, list_mesh, num_setting, part_of_faces, settings, RoomCeiling, RoomSpec};
+use crate::checks::geometry_checks::room_void_gravity_up;
 use crate::companion::drop::{drop_room_parts, link_part_ids, room_part_ids};
 use crate::companion::part_names::part_name;
 use crate::companion::room_look::{look_in, with_key, with_look, RoomLook};
@@ -54,7 +55,9 @@ use crate::format::geometry::{decode_face_attr, encode_face_attr, FaceAttr};
 use crate::format::header::{masked_tex_index, PALETTE_SIZE};
 use crate::format::part_types::{HULL, MESH, ROOM, ROOM_VOID};
 use crate::format::parts::PartId;
-use crate::geometry::voids::is_inside_stored_faces;
+use crate::geometry::movement::height_above_floor;
+use crate::geometry::state::flight_state;
+use crate::geometry::voids::{is_inside_stored_faces, void_containing, VoidKind};
 use crate::js::map::JsMap;
 use crate::mesh::{Columns, Mesh, MeshBuilder};
 use crate::model::args::FromValue;
@@ -65,7 +68,7 @@ use crate::model::settings::SettingValue;
 use crate::model::state_parts::G_ARTIFICIAL;
 use crate::model::transform::transform_faces;
 use crate::planned::Makers;
-use crate::vec3::{add, box_of, length, Bounds, Vec3};
+use crate::vec3::{add, box_of, dot, length, Bounds, Vec3};
 use crate::wire::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -666,6 +669,9 @@ fn make_platform(w: &mut Work, shape: &RoomShape, o: &RoomOpts, p: &PlatformOpts
     let (seen, frame) = shape.space("p1")?;
     let frame = frame.unwrap_or_else(identity);
     check_outline(&seen)?;
+    if o.gravity.is_none() {
+        check_over_floor(w, &host, o.name.as_ref(), &seen, &frame)?;
+    }
     let whole = p.whole == Some(true);
     let floor = pieces_of(&seen).first().map_or(0.0, |p| p.floor.z);
     if whole && !has_floor(w, &host, &multiply(&frame, &translation(&[0.0, 0.0, floor])))? {
@@ -710,6 +716,37 @@ fn make_platform(w: &mut Work, shape: &RoomShape, o: &RoomOpts, p: &PlatformOpts
         remake(w, &Remake { rooms: vec![key.clone(), host.clone()], links, ..Remake::default() })?;
         Ok(key)
     })
+}
+
+/// Refuses a platform whose top lies on the floor its room has there, where people weigh the same way already: it would change nothing, and nobody would see it.
+fn check_over_floor(w: &Work, host: &Text, name: Option<&Text>, seen: &Space, frame: &Mat4) -> Result<(), SohError> {
+    /// Asked this high over its top. A floor this near the top is one with it.
+    const ASKED_AT_FT: f64 = 1.0;
+    const ONE_FLOOR_FT: f64 = 0.1;
+    let [piece] = pieces_of(seen) else { return Ok(()) };
+    let (d, h) = (w.design(), w.room(host)?);
+    let up = [frame[2], frame[6], frame[10]];
+    let ring = straight_outline(&piece.outline, 0.5).0;
+    let Some(b) = box_of(&ring.iter().map(|q| [q[0], q[1], 0.0]).collect::<Vec<Vec3>>()) else { return Ok(()) };
+    let mid = middle_of(&b);
+    // Its middle, and near each corner: some of it may be over a lower floor.
+    let places = std::iter::once([mid[0], mid[1]]).chain(ring.iter().map(|q| std::array::from_fn(|k| mid[k] + 0.9 * (q[k] - mid[k]))));
+    let mut on_floor = false;
+    for q in places {
+        let at = apply_point(frame, &[q[0], q[1], piece.floor.z + ASKED_AT_FT]);
+        let there = void_containing(d, &at, flight_state(), Some(&[VoidKind::Room]), None)?;
+        let Some(v) = there.filter(|v| h.parts.iter().any(|p| p.job == OwnedJob::Walked && p.part == Some(v.id))) else { continue };
+        let weighs = num_setting(&v, "gravity") == Some(f64::from(G_ARTIFICIAL)) && dot(&room_void_gravity_up(d, v.id)?, &up) > 0.999;
+        if !weighs || (height_above_floor(d, &at, flight_state(), Some(&up))? - ASKED_AT_FT).abs() > ONE_FLOOR_FT {
+            return Ok(());
+        }
+        on_floor = true;
+    }
+    if on_floor {
+        let name = name.map_or_else(|| "a platform".to_owned(), Text::to_string);
+        return refuse(format!("{name} would lie on the floor of {} itself, where people weigh the same way already, so nothing would change. Give its top a height over that floor. For a low step, pull a wall in near its foot, as a Raised Floor", h.name));
+    }
+    Ok(())
 }
 
 /// Refuses a platform in a room where people walk by parts of the user's, unless they said `yes` to have Drydock make those again: a platform is cut out of where people can be in its room, and a part of the
