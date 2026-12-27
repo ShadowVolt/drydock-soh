@@ -313,7 +313,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | Separate | Opens the Separate menu. | Mesh › Separate… |
 | Extrude | Extrudes the selected faces or edges (in points mode, the edges between selected points): they follow the pointer until a click puts them down, and the axis keys, typed values and Ctrl snapping work as for a move. | Mesh › Extrude |
 | Shade Smooth | Lights the selected faces as one smooth surface. | Mesh › Shading › Shade Smooth |
-| Shade Flat | Lights each selected face by itself, with a clear edge all round it. | Mesh › Shading › Shade Flat |
+| Shade Flat | Lights each selected face by itself, with a clear edge all around it. | Mesh › Shading › Shade Flat |
 | Mark Sharp | Makes the selected edges look sharp, however little they bend, and later edits keep them sharp. | Mesh › Shading › Mark Sharp |
 | Clear Sharp | Makes the light run smoothly over the selected edges, however far they bend, and later edits keep them smooth. | Mesh › Shading › Clear Sharp |
 | Join Faces | Makes the selected faces one face, which you then select, push, cut and paint as one. | Mesh › Join Faces |
@@ -666,8 +666,8 @@ The core has these 36 and the app's own code never names them. Those marked with
 | Window | Click a wall to put a window in it. | Opening, Window on the shelf, Interior › Layout |
 | Platform Box | Drag inside a room to draw a floor with its own gravity. | Platform, Box on the shelf, Interior › Layout |
 | Platform by Corners | Click a platform's corners inside a room. | Platform, By Corners on the shelf, Interior › Layout |
-| Whole Floor Platform | Click a height in a room to put a platform there that reaches the walls all round. | Platform, Whole Floor on the shelf, Interior › Layout |
-| Select Behind | Goes on to the next part or room behind the one under the pointer. | While a room, hallway or platform is being placed |
+| Whole Floor Platform | Click a height in a room to put a platform there that reaches the walls all around. | Platform, Whole Floor on the shelf, Interior › Layout |
+| Next Behind | Goes on to the next part or room behind the one under the pointer. | While a room, hallway or platform is being placed |
 | Hallway | Click two doorways to join them, or click the corners of the way the hallway takes. | Hallway on the shelf, Interior › Layout |
 | Ladder Ramp | Click a floor, then another at a different height, to join them on foot. | Stairs and Lifts on the shelf, Interior › Layout |
 | Lift | Click the floor of each room where the lift stops. | Stairs and Lifts, Lift on the shelf, Interior › Layout |
@@ -1462,7 +1462,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `firingPoint(d, c, station)` | where a fire control station or console fires from. |
 | `voidTroubles(d, c, part, faces)` | what would be wrong with hidden part `part` if it had these faces, as a drag has them, each with the faces to mark. |
 | `roomContents(d, c, room)` | the parts that move with a room, each with the rule that says so. |
-| `paintLost(d, c, room, surfaces)` | the painted surfaces a room would lose with these set to 'none', by name. |
+| `paintLost(d, c, room, surfaces, innerWalls)` | the painted surfaces a room would lose with these set to 'none', by name, and with innerWalls false the paint on walls copied from its hull part. |
 | `roomPlaced(d, c, room)` | how a room sits in the ship: corners outside the hull, its least height, rooms it overlaps, and its edges. |
 | `snapPoints(d, c, near)` | what a room dragged within `near` can snap to: rooms, their floors, and the hull. |
 | `contactOn(d, c, ids, on, opts)` | where placeOn would put these parts. |
@@ -1583,6 +1583,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | follow.rs | What is joined follows: when rooms move, each corridor leaving them stretches by one hop, or stays and is marked as a gap. |
 | given.rs | What the interior's edits take from a caller: a room by its key or by one of its parts, and the record's own shapes, read by the record's own readers (companion/rooms.rs), so an edit and a file say the same things in the same words. |
 | gravity.rs | Down that turns within a room: the walked space cut into patches, each one walked part with a down of its own. |
+| holes_follow.rs | The hole of a door, a window or a hallway goes with the wall it is in, whatever tool moved that. |
 | inside.rs | A room inside another: the inner walked space, a hair larger, cut out of the outer one, never added as a second shell, since the game's inside test then fails twice (look-ups §1.5). |
 | keep.rs | What Drydock remembers of a link beside its record's fields: where its walls were cut, which parts of its own ride with it (a door at each stop), a lift's stops by name, how an entrance's way down is made. |
 | keeps_to_part.rs | Rooms made from a hull part go with it when it is reshaped, cut up, joined to another or deleted, or when a hull part that reaches into their space changed. |
