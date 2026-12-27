@@ -50,7 +50,7 @@ describe('whole faces by number', () => {
 
   it('knows of every edit whether faces keep their numbers past it', () => {
     const changes = [
-      'deletePart', 'setPartState', 'replaceGeometry', 'importMesh', 'makeDoorFromPart', 'setCanopyWindow', 'makeDoor', 'addRoom', 'generateRoomVoid', 'editRoom',
+      'deletePart', 'setPartState', 'replaceGeometry', 'importMesh', 'makeDoorFromPart', 'makeWindowFromPart', 'setCanopyWindow', 'makeDoor', 'addRoom', 'generateRoomVoid', 'editRoom',
       'deleteRoom', 'addLift', 'setLiftStops', 'addDoorBetween', 'addBoardingRamp', 'addRampPath', 'addWindow', 'addWindscreen', 'generateWalkPaths',
       'repair', 'placeProps', 'revertPropOverrides', 'updateProps', 'splitLengthwise', 'addSectionLoft', 'slicePart', 'cutPart', 'addPlates',
       'loopCut', 'pushPull', 'inset', 'subdivideParts', 'bevelEdges', 'filletParts', 'symmetrizePart', 'arrayPart', 'bridge', 'deformPart',
@@ -59,7 +59,7 @@ describe('whole faces by number', () => {
       'letDrydockKeep', 'setRoomEdge', 'setPlayers', 'refitWalked', 'fitRoomToWalked', 'moveRooms', 'resizeRoom', 'moveWalls', 'scaleRoom', 'splitRoom', 'mergeRooms', 'pairRooms', 'unpairRooms',
       'setForm', 'redraw', 'setBothSides',
       'pullRoom', 'roomToBody', 'duplicateRooms', 'arrayRooms',
-      'setPoints', 'setLines', 'setAreas', 'setBody', 'setCutter',
+      'setPrimitive', 'convertToForm', 'setPoints', 'setLines', 'setAreas', 'setBody', 'setCutter', 'conformToSurface',
       'keepInside', 'adoptRoom',
       'addCorridor', 'editCorridor', 'findAnotherWay', 'layBarrierFloor', 'addRoomLink', 'setRoomLink', 'removeRoomLink', 'closeGap', 'addLiftLink',
       'setLiftLink', 'addSteps', 'markEntrance', 'unmarkEntrance', 'addEntrance', 'addUse', 'attachUse', 'berthHere', 'setSolid', 'keepAboard',
