@@ -14,7 +14,8 @@
 //!   isn't made; what has no wall to go back to is told.
 //! - **What its walls wear** is what the walls before wore at the same place (`repainted`): paint, texture, light and what the corners carry. A wall that wasn't seen before
 //!   takes the look of the one nearest to it.
-//! - **Its light:** a cutter is kept without its own, so where the walls of a cut were lit smooth, it cuts again with a cutter that is.
+//! - **Its light:** a cutter is kept without its own, so where the walls of a cut were lit smooth, it cuts again with a cutter that is. One with a net has the light of its
+//!   net, but where somebody lit the walls flat.
 //! - **A form's print** (companion/drawings.rs `FormPrint`) is taken anew with each step that is done to it as it was drawn (`remember`).
 //! - **A body's steps** (build/body) are the same but for two things: each has an id, and a cut made with a part that has a net keeps that net in place of its faces
 //!   (build/body/cutters.rs), whose walls are painted there.
@@ -27,10 +28,10 @@ use super::edits::{CutOptionsMode, CutterSpec};
 use super::forms::{form_state, FormState};
 use super::frames::{point_text, Frame};
 use super::kernel::{bary_corner, closest_on_tri, corner_of, Corner};
-use super::loft::{section_loft, LoftCommon, LoftForm, LoftFrame, SectionLoftSpec};
 use super::lying::Diagonals;
-use super::plate_patch::PlateSpec;
+use super::loft::{section_loft, LoftCommon, LoftForm, LoftFrame, SectionLoftSpec};
 use super::overlay_follow::{tris_in, HostTri};
+use super::plate_patch::PlateSpec;
 use super::profiles::profile_of;
 use super::rings::{build_like, form_mesh, weights};
 use super::slice::{Plane, SliceOptions};
@@ -61,8 +62,8 @@ use crate::model::transform::transform_faces;
 use crate::vec3::{add, area_twice, box_of, cross, distance, distance2_to_segment, dot, length, scale, sub, unit_div_hypot, Vec2, Vec3};
 use crate::wire::Value;
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub(crate) const CUT: &str = "cutPart";
 const SLICE: &str = "slicePart";
@@ -653,10 +654,20 @@ struct Playing<'a> {
     mirror: Option<Mirror>,
     /// Of a cut that wasn't made before the change, the walls it had when it last was, where they were before the change.
     walls: Option<Arc<Mesh>>,
+    /// The faces of a cutter with a net in its own light, in the ship where the step goes.
+    net: Option<Arc<Mesh>>,
 }
 
 /// The plane of a form's own symmetry in the ship, before the change and after it.
 struct Mirror {
+    was: Plane,
+    now: Plane,
+}
+
+/// Plays the steps of form `part` on `now`, in which it was just made again from `to`. `from`: the sections it had; `was`: the faces it had, with what
+/// the user painted, and the holes of doors and windows closed, as they are in `now`; `ways`: where each drawn place went, as `HullMotion::Moved`
+/// tells it, none with `from` the same as `to`. forms.rs calls it.
+pub fn play_again(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], from: &FormDrawing, to: &FormDrawing) -> Result<Played, SohError> {
     let (form, faces) = (from.clone(), was.clone());
     // Its bent sides parted as they are in the ship.
     let bare = move || build_like(&form, &faces).map_or_else(|_| vec![], |b| tris_in(&b.mesh.faces));
@@ -676,14 +687,6 @@ enum Seams {
 }
 
 fn play_form(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], from: &FormDrawing, to: &FormDrawing, seams: Seams) -> Result<Played, SohError> {
-    was: Plane,
-    now: Plane,
-}
-
-/// Plays the steps of form `part` on `now`, in which it was just made again from `to`. `from`: the sections it had; `was`: the faces it had, with what
-/// the user painted, and the holes of doors and windows closed, as they are in `now`; `ways`: where each drawn place went, as `HullMotion::Moved`
-/// tells it, none with `from` the same as `to`. forms.rs calls it.
-pub fn play_again(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], from: &FormDrawing, to: &FormDrawing) -> Result<Played, SohError> {
     if to.steps.is_empty() {
         return Ok(Played { state: now, motions: vec![], steps: vec![], notes: vec![], unpainted: vec![], refused: vec![], told: vec![] });
     }
@@ -829,9 +832,6 @@ pub(crate) fn not_made(extra: &Extra) -> Option<bool> {
     extra.as_ref()?.get(NOT_MADE).map(|v| name_of(Some(v)) == "smooth")
 }
 
-/// The walls that a cut that isn't made now keeps, as a value. There may be thousands of corners, so their numbers are written short: a place to 1e-6 ft, a normal to 1e-7, and
-/// a UV as the file's four bytes have it.
-fn walls_value(m: &Mesh) -> Value {
 /// What a step has beside its op and args, without all that it kept while it wasn't made.
 fn no_wait(extra: &Extra) -> Extra {
     without(&without(extra, NOT_MADE), WALLS)
@@ -849,6 +849,9 @@ pub(crate) fn waits_over<'a>(all: &[Extra], made: &[bool], in_all: impl Iterator
     }
 }
 
+/// The walls that a cut that isn't made now keeps, as a value. There may be thousands of corners, so their numbers are written short: a place to 1e-6 ft, a normal to 1e-7, and
+/// a UV as the file's four bytes have it.
+fn walls_value(m: &Mesh) -> Value {
     let short = |x: f64, by: f64| Value::Num((x * by).round() / by + 0.0);
     let uv = |x: f64| Value::Num((x as f32).to_string().parse().unwrap_or(x));
     let bytes = |b: &[u8]| b.iter().map(|x| Value::Num(f64::from(*x))).collect::<Vec<_>>();
@@ -983,7 +986,8 @@ fn placed<'a>(place: usize, step: &'a BodyStep, from: Owner<'_>, to: Owner<'_>, 
         None => None,
     };
     let walls = walls_of(&step.extra).filter(|_| not_made(&step.extra).is_some()).map(|m| transform_faces(&m, from.frame)).transpose()?;
-    Ok(Some(Playing { step, place, op, args: moved(op, &then, &way)?, way, mirror, walls }))
+    let net = step.cutter.as_ref().map(|net| transform_faces(&body_skin(net)?.faces, &multiply(&way, from.frame))).transpose()?;
+    Ok(Some(Playing { step, place, op, args: moved(op, &then, &way)?, way, mirror, walls, net }))
 }
 
 impl Playing<'_> {
@@ -1023,10 +1027,10 @@ impl Playing<'_> {
         Ok(BodyStep { args, cutter, ..self.step.clone() })
     }
 
-    /// Whether the walls it made in `was` are lit smooth where they bend: along more of their edges than are lit flat. A cutter with a net dresses its walls itself
-    /// (build/body/cutters.rs).
+    /// Whether the walls it made in `was` are lit smooth where they bend: along more of their edges than are lit flat. Of a cutter with a net whether they have its light: all
+    /// but those that somebody lit flat.
     fn lit_smooth(&self, was: &Mesh) -> Result<bool, SohError> {
-        if self.op != CUT || self.step.cutter.is_some() {
+        if self.op != CUT {
             return Ok(false);
         }
         if let Some(smooth) = not_made(&self.step.extra) {
@@ -1059,7 +1063,7 @@ impl Playing<'_> {
                 }
             }
         }
-        Ok(smooth > flat)
+        Ok(smooth > flat || self.net.is_some() && smooth == flat)
     }
 
     /// The walls that a cut has in `was`, or had when it last was made, with all they wear, where the step is now.
@@ -1104,17 +1108,20 @@ impl Playing<'_> {
     /// The edits that do it, on part `id`. `smooth`: the walls of a cut are lit so.
     fn edits(&self, id: PartId, smooth: bool) -> Result<Vec<Value>, SohError> {
         let number = || Value::Num(f64::from(id.0));
-        let one = |mut args: Vec<Value>| -> Result<Value, SohError> {
+        // `across`: from where the step is to where this one of its edits is done.
+        let one = |mut args: Vec<Value>, across: Option<&Mat4>| -> Result<Value, SohError> {
             args[0] = number();
             if self.op == PLATES {
                 args[2] = object([("into", number())]);
             }
-            if let Some(solid) = if smooth { cutter_faces(&args[1], &mut Budget::default())? } else { None } {
+            if let Some(net) = self.net.as_ref().filter(|_| smooth) {
+                args[1] = object([("faces", faces_value(&*across.map_or_else(|| Ok(net.clone()), |m| transform_faces(net, m))?))]);
+            } else if let Some(solid) = if smooth { cutter_faces(&args[1], &mut Budget::default())? } else { None } {
                 args[1] = object([("faces", faces_value(&*smooth_normals(&solid, &SmoothNormalsOpts::default())?))]);
             }
             Ok(edit_of(self.op, args))
         };
-        let first = one(self.args.clone())?;
+        let first = one(self.args.clone(), None)?;
         let Some(m) = &self.mirror else { return Ok(vec![first]) };
         let n = unit_div_hypot(&m.now.normal);
         match (0..3).find(|k| n[*k].abs() > 1.0 - 1e-9) {
@@ -1123,7 +1130,10 @@ impl Playing<'_> {
                 Ok(vec![edit_of(MIRRORED, vec![Value::List(vec![link]), Value::List(vec![first])])])
             }
             // The form was turned since, and no symmetry can be at a slant: the same is done on the other side.
-            None => Ok(vec![first, one(moved(self.op, &self.args, &reflection(&m.now))?)?]),
+            None => {
+                let across = reflection(&m.now);
+                Ok(vec![first, one(moved(self.op, &self.args, &across)?, Some(&across))?])
+            }
         }
     }
 }

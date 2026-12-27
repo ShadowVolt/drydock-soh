@@ -24,7 +24,7 @@ use crate::format::geometry::decode_face_attr;
 use crate::format::part_types::HULL;
 use crate::format::parts::PartId;
 use crate::format::view::nums;
-use crate::interior::proof::edits_of;
+use crate::interior::proof::{edits_of, empty_ship};
 use crate::js::jsmath::{cos, sin};
 use crate::js::json::stringify;
 use crate::mesh::{Columns, Mesh, MeshBuilder};
@@ -548,6 +548,31 @@ fn a_plate_stands_on_a_form_after_a_cut_as_before() {
     let was = heights(&s, id, plate, |_| false);
     let now = heights(&done(&s, id, WALL).state, id, plate, |_| false);
     assert!(was.iter().zip(&now).all(|(a, b)| (a - b).abs() < 0.004), "{was:?}\n{now:?}");
+}
+
+/// A pocket that a round body with a net was cut with keeps the light of that body when the part it is in is changed, and stays flat when somebody lit it so.
+#[test]
+fn the_walls_of_a_round_cutter_with_a_net_keep_their_light() {
+    let net = |kind: &str, args: Vec<Value>| call("addBody", vec![write_drawing(&Drawing::Body(shape_body(kind, &args).unwrap()))]);
+    let s = sent(&empty_ship().unwrap(), vec![net("box", vec![nums(&[-12.0, -20.0, -8.0]), nums(&[12.0, 20.0, 8.0])])]).unwrap_or_else(|e| panic!("{}", e.message)).state;
+    let s = sent(&s, vec![net("cylinder", vec![nums(&[-5.0, 2.0, 2.0]), n(3.0), n(14.0), Value::Null])]).unwrap_or_else(|e| panic!("{}", e.message)).state;
+    let ids: Vec<PartId> = s.design().parts.iter().map(|p| p.id).collect();
+    let (id, by) = (ids[0], ids[1]);
+    let s = done(&s, id, &format!(r#"{{"op":"cutPart","args":[ID,{{"part":{by}}},{{"mode":"pocket"}}]}}"#)).state;
+    let walls = |s: &State| faces_on(&mesh(s, id), |p| (length(&[p[0] + 5.0, p[1] - 2.0, 0.0]) - 3.0).abs() < 0.05);
+    // The most that a corner's light leans from its triangle's normal.
+    let leans = |s: &State| {
+        let m = mesh(s, id);
+        let of = |t: u32| m.nrm.view().tri(t).map(|l| dot(l, &tri_normal(&m.shape.pos.view().tri(t).map(|p| *p)))).into_iter().fold(1.0, f64::min);
+        walls(s).iter().flat_map(|f| m.tris(*f)).map(of).filter(|x| x.is_finite()).fold(1.0, f64::min)
+    };
+    let up = |s: &State| done(s, id, r#"{"op":"moveElements","args":[ID,{"points":[[12,20,8]]},[1,0,0,2,0,1,0,0,0,0,1,0,0,0,0,1]]}"#).state;
+    assert!(leans(&s) < 0.9999 && !walls(&s).is_empty());
+    assert!((leans(&up(&s)) - leans(&s)).abs() < 1e-4, "{} and then {}", leans(&s), leans(&up(&s)));
+    let floor = |f: &u32| faces_on(&mesh(&s, id), |p| (p[2] - 2.0).abs() < 1e-6).contains(f);
+    let sides: Vec<u32> = walls(&s).into_iter().filter(|f| !floor(f)).collect();
+    let flat = done(&s, id, &format!(r#"{{"op":"shadeFaces","args":[ID,{{"faces":{sides:?}}},{{"how":"flat"}}]}}"#)).state;
+    assert!(leans(&flat) > 0.9999 && leans(&up(&flat)) > 0.9999);
 }
 
 #[test]
