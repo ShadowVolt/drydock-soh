@@ -14,6 +14,8 @@ use crate::companion::drawings::{drawing_of, write_drawing, Drawing, FormDrawing
 use crate::companion::game_textures::GameImages;
 use crate::companion::{Axis, Text};
 use crate::format::build::box_faces;
+use crate::format::container::FileVersion;
+use crate::format::design::{load_soh, save_soh};
 use crate::format::errors::SohError;
 use crate::format::geometry::{decode_face_attr, FaceAttr};
 use crate::format::parts::PartId;
@@ -622,6 +624,74 @@ fn a_form_is_shaped_by_hand_when_its_surface_is() {
         format!(r#"{{"op":"pushPull","args":[ID,{{"faces":[{floor}]}},{{"distance":-0.5}}]}}"#),
     ] {
         assert_eq!(state(&json(&s, id, &edit), id), Some(FormState::ByHand), "{edit}");
+    }
+}
+
+/// The ship's file written and read again, with the companion as it was: the joined faces, which the companion's text has, aren't put back.
+fn loaded(s: &State) -> State {
+    let file = save_soh(s.design(), FileVersion::Compressed).unwrap();
+    State::new(load_soh(&file).unwrap(), s.companion().clone())
+}
+
+#[test]
+fn a_form_read_without_its_joined_faces_is_not_shaped_by_hand() {
+    // Halves with corners on the middle, so that each end has more than four.
+    let pointed: [[f64; 3]; 4] = [[0.0, 0.0, 0.0], [8.0, 0.0, 0.0], [8.0, 6.0, 0.0], [0.0, 10.0, 0.0]];
+    let flat: [[f64; 3]; 4] = [[0.0, 0.0, 0.0], [8.0, 0.0, 0.0], [8.0, 10.0, 0.0], [0.0, 10.0, 0.0]];
+    for (name, line, smooth) in [("pointed", pointed, false), ("pointed", pointed, true), ("flat", flat, false), ("flat", flat, true)] {
+        let what = format!("{name}, smooth: {smooth}");
+        let less = line.map(|p| p.map(|x| 0.8 * x));
+        let (s, id) = ship(&FormDrawing { smooth, ..drawn(Axis::Y, true, &[(0.0, &line), (20.0, &line), (40.0, &less)]) });
+        let back = loaded(&s);
+        assert!(mesh(&s, id).groups.is_some() && mesh(&back, id).groups.is_none(), "{what}");
+        assert_eq!([state(&s, id), state(&back, id)], [Some(FormState::Drawn); 2], "{what}");
+        let cut = json(&s, id, r#"{"op":"cutPart","args":[ID,{"shapes":[{"shape":"box","args":[[1,-3,3],[5,4,6]]}]},{"mode":"pocket"}]}"#);
+        assert_eq!([state(&cut, id), state(&loaded(&cut), id)], [Some(FormState::Drawn); 2], "{what}, with a cut");
+        // A loop round it, a line over its end, and one down the middle of the end, where the end's own triangles meet.
+        let [ring, over, down] = [
+            r#"{"op":"loopCut","args":[ID,{"near":[8,7,0]}]}"#,
+            r#"{"op":"knifeCut","args":[ID,{"lines":[{"points":[[-8,0,3],[8,0,3]],"along":[0,1,0]}]}]}"#,
+            r#"{"op":"knifeCut","args":[ID,{"lines":[{"points":[[0,0,0],[0,0,10]],"along":[0,1,0]}]}]}"#,
+        ];
+        for edit in [ring, over] {
+            let by_hand = json(&s, id, edit);
+            assert_eq!([state(&by_hand, id), state(&loaded(&by_hand), id), state(&json(&back, id, edit), id)], [Some(FormState::ByHand); 3], "{what}: {edit}");
+        }
+        assert_eq!(state(&json(&s, id, down), id), Some(FormState::ByHand), "{what}: {down}");
+    }
+}
+
+/// A loft along y, 10 by 16 ft and from `at` on 6 by 10, `long` in all, or straight on with its end rounded by a radius.
+fn with_ends(at: Option<f64>, round: Option<f64>, long: f64) -> String {
+    let section = |at: f64, z: f64, x: f64| format!(r#"{{"at":{at},"profile":[[0,-{x}],[{z},-{x}],[{z},{x}],[0,{x}]]}}"#);
+    let mut l = vec![section(0.0, 10.0, 8.0)];
+    match at {
+        Some(at) => l.extend([section(at, 10.0, 8.0), section(at, 6.0, 5.0), section(long, 6.0, 5.0)]),
+        None => l.push(section(long, 10.0, 8.0)),
+    }
+    let round = round.map_or(String::new(), |r| format!(r#","round":{{"end":{r}}}"#));
+    format!(r#"{{"axis":"y","sections":[{}]{round}}}"#, l.join(","))
+}
+
+#[test]
+fn a_loft_with_a_step_or_a_rounded_end_keeps_its_cuts_through_replace() {
+    let (plain, step, further) = (with_ends(None, None, 40.0), with_ends(Some(20.0), None, 40.0), with_ends(Some(24.0), None, 44.0));
+    let (round, rounder) = (with_ends(None, Some(1.5), 40.0), with_ends(None, Some(2.5), 42.0));
+    for (first, second, sections) in [(&step, &further, 4), (&round, &rounder, 6), (&plain, &step, 4), (&step, &plain, 2), (&plain, &round, 6), (&round, &step, 4)] {
+        let what = format!("{first} then {second}");
+        let s = sent(&empty_ship().unwrap(), edits_of(&format!(r#"[{{"op":"addSectionLoft","args":[{first}]}}]"#))).unwrap_or_else(|e| panic!("{}", e.message)).state;
+        let id = s.design().parts.iter().last().unwrap().id;
+        let s = json(&s, id, r#"{"op":"cutPart","args":[ID,{"shapes":[{"shape":"box","args":[[1,4,7],[4,9,16]]}]},{"mode":"pocket"}]}"#);
+        assert_eq!([state(&s, id), state(&loaded(&s), id)], [Some(FormState::Drawn); 2], "{what}");
+        let now = json(&s, id, &format!(r#"{{"op":"addSectionLoft","args":[{second},{{"replace":ID}}]}}"#));
+        let f = form(&now, id);
+        assert_eq!((f.steps.len(), f.sections.len()), (1, sections), "{what}");
+        assert_eq!([state(&now, id), state(&loaded(&now), id)], [Some(FormState::Drawn); 2], "{what}");
+        check_closed_solid("the loft", &mesh(&now, id), "it").unwrap_or_else(|e| panic!("{what}: {}", e.message));
+        // The pocket is still there, 3 by 5 ft and 3 deep.
+        let without = json(&now, id, &format!(r#"{{"op":"addSectionLoft","args":[{second},{{"replace":ID,"clearCuts":true}}]}}"#));
+        let gone = signed_volume(&mesh(&without, id)) - signed_volume(&mesh(&now, id));
+        assert!((gone - 45.0).abs() < 1e-3, "{what}: {gone}");
     }
 }
 

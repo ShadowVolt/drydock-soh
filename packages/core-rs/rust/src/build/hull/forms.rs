@@ -16,13 +16,12 @@
 use super::both_sides::{copy_across, done_of, edit, id_value, made_of, put_on_both_sides, taken_off_one_side, SetBothSides};
 use super::edits::{check_grown, editable_part, made, replaced_moving, HullPartOptions, HullPartOptionsType};
 use super::form_ways::{in_old_looks, Looks, Ways};
-use super::frames::{axis_frames, normalize_frames, on_frame, Frame};
+use super::frames::{on_frame, Frame};
 use super::elements::topology;
 use super::faces::is_inner;
-use super::kernel::{signed_volume, TriGrid, NO_GROUP};
+use super::kernel::{signed_volume, Tri, TriGrid, NO_GROUP};
 use super::welded_view::welded_view;
-use super::loft::{section_loft, LoftCaps, LoftCommonMatch, LoftForm, SectionLoftSpec};
-use super::profiles::{match_counts, profile_of, ProfileSpec};
+use super::loft::{laid, section_loft, Laid, LoftCaps, LoftForm, SectionLoftSpec};
 use super::rings::{build, build_like, clear_build, form_mesh, Built, FaceOf, Skin};
 use super::steps::{play_again, with_cutter, Played};
 use super::symmetry::{checked, is_mirrored, plane_text, SymmetrySpec};
@@ -777,47 +776,39 @@ fn form_ends(caps: Option<LoftCaps>) -> FormEnds {
     }
 }
 
-/// The sections of a loft across an axis or on frames that follow one another. `old`: the form it takes the place of, whose ids those get that are in the same place
-/// among as many. None for any other loft, and for one that isn't right.
-fn drawn_loft(spec: &SectionLoftSpec, old: Option<&FormDrawing>) -> Option<FormDrawing> {
-    let specs: Vec<&ProfileSpec> = match &spec.form {
-        LoftForm::Axis { sections, .. } => sections.iter().map(|s| &s.profile).collect(),
-        LoftForm::Frames(l) => l.iter().map(|s| &s.profile).collect(),
-        LoftForm::Path(_) => return None,
-    };
-    let mut profiles: Vec<Vec<crate::vec3::Vec2>> = specs.iter().map(|s| profile_of(s, "sectionLoft").ok()).collect::<Option<_>>()?;
-    if spec.common.match_ == Some(LoftCommonMatch::ArcLength) {
-        profiles = match_counts(&profiles).ok()?;
-    }
-    let n = profiles.first()?.len();
-    if profiles.iter().any(|p| p.len() != n) {
+/// The sections of a loft across an axis or on frames that follow one another, its steps among them. `old`: the form it takes the place of, whose ids those get that
+/// are in the same place among as many. None for any other loft, and for one that isn't right. Whether its sections cross in space is for `section_loft` to say.
+pub(super) fn drawn_loft(spec: &SectionLoftSpec, old: Option<&FormDrawing>) -> Option<FormDrawing> {
+    if matches!(spec.form, LoftForm::Path(_)) {
         return None;
     }
+    let Laid { frames, profiles, reversed, steps } = laid(spec).ok()?;
+    let n = profiles.first()?.len();
     let (axis, frame, mut all) = match &spec.form {
-        LoftForm::Axis { axis, sections } => {
-            let ats: Vec<f64> = sections.iter().map(|s| s.at + 0.0).collect();
-            let all = axis_frames(*axis, &ats).iter().zip(&profiles).zip(&ats).map(|((f, p), at)| (*at, p.iter().map(|q| on_frame(f, q)).collect())).collect();
-            (*axis, identity(), all)
+        LoftForm::Axis { axis, .. } => {
+            let place = |f: &Frame, p: &Vec<crate::vec3::Vec2>| (f.origin[*axis as usize], p.iter().map(|q| on_frame(f, q)).collect());
+            (*axis, identity(), frames.iter().zip(&profiles).map(|(f, p)| place(f, p)).collect())
         }
-        LoftForm::Frames(l) => placed_sections(&l.iter().map(|s| s.frame.clone()).collect::<Vec<_>>(), &profiles)?,
-        LoftForm::Path(_) => return None,
+        _ => placed_sections(&frames, &profiles, &steps)?,
     };
-    let mut ends = form_ends(spec.common.caps);
     // Each section at or after the one before.
-    if all.len() > 1 && all[1].0 < all[0].0 {
+    let back = all.len() > 1 && all[1].0 < all[0].0;
+    if back {
         all.reverse();
-        ends = match ends {
-            FormEnds::Start => FormEnds::End,
-            FormEnds::End => FormEnds::Start,
-            both => both,
-        };
     }
+    let ends = match form_ends(spec.common.caps) {
+        FormEnds::Start if back || reversed => FormEnds::End,
+        FormEnds::End if back || reversed => FormEnds::Start,
+        ends => ends,
+    };
     let same_corners = old.filter(|f| !f.half && f.corners.len() == n).map(|f| f.corners.clone());
     let corners = same_corners.unwrap_or_else(|| (0..n).map(|i| new_id("c", i, old.map(|f| &f.corners[..]))).collect());
     let ids: Vec<Text> = old.iter().flat_map(|f| f.sections.iter().map(|s| s.id.clone())).collect();
-    let id = |i: usize, at: f64| match old {
+    // Each old section's id goes to one new section: the two of a step stand in one place.
+    let mut left: Vec<&FormSection> = old.iter().flat_map(|f| &f.sections).collect();
+    let mut id = |i: usize, at: f64| match old {
         Some(f) if f.sections.len() == all.len() => ids[i].clone(),
-        Some(f) => f.sections.iter().find(|s| (s.at - at).abs() < 1e-6).map_or_else(|| new_id("s", i, Some(&ids)), |s| s.id.clone()),
+        Some(_) => left.iter().position(|s| (s.at - at).abs() < 1e-6).map_or_else(|| new_id("s", i, Some(&ids)), |k| left.remove(k).id.clone()),
         None => new_id("s", i, None),
     };
     let sections = all.iter().enumerate().map(|(i, (at, places))| FormSection { id: id(i, *at), at: *at, radii: vec![0.0; n], places: places.clone(), extra: None }).collect();
@@ -831,12 +822,11 @@ fn drawn_loft(spec: &SectionLoftSpec, old: Option<&FormDrawing>) -> Option<FormD
 /// Where each section is along a form's axis, and its corners in the form's own frame.
 type Sections = Vec<(f64, Vec<Vec3>)>;
 
-/// Sections on frames of their own, as a form's: its axis is the ship's that the first section looks along most, turned to look along it exactly. None where one
-/// section doesn't follow the other along that, as in a loft that goes round a bend.
-fn placed_sections(frames: &[Frame], profiles: &[Vec<crate::vec3::Vec2>]) -> Option<(Axis, Mat4, Sections)> {
+/// Sections on frames of their own, unit and square, as a form's: its axis is the ship's that the first section looks along most, turned to look along it exactly. None
+/// where one section doesn't follow the other along that, as in a loft that goes round a bend. `steps`: the sections in one plane with the one before them.
+fn placed_sections(frames: &[Frame], profiles: &[Vec<crate::vec3::Vec2>], steps: &[usize]) -> Option<(Axis, Mat4, Sections)> {
     /// The cosine of the most that a section may lean.
     const LEAST: f64 = 0.2;
-    let frames = normalize_frames("sectionLoft", frames, profiles).ok()?;
     let ways: Vec<Vec3> = frames.iter().map(|f| cross(&f.u, &f.v)).collect();
     let k = (0..3).max_by(|a, b| ways[0][*a].abs().total_cmp(&ways[0][*b].abs()))?;
     let along = scale(&ways[0], if ways[0][k] < 0.0 { -1.0 } else { 1.0 });
@@ -851,9 +841,11 @@ fn placed_sections(frames: &[Frame], profiles: &[Vec<crate::vec3::Vec2>]) -> Opt
     let mut frame = identity();
     (0..9).for_each(|n| frame[4 * (n / 3) + n % 3] = own[n % 3][n / 3] + 0.0);
     let here = |p: &Vec3| own.map(|a| dot(&a, p) + 0.0);
-    let all: Sections = frames.iter().zip(profiles).map(|(f, p)| (here(&f.origin)[k], p.iter().map(|q| here(&on_frame(f, q))).collect())).collect();
+    let mut all: Sections = frames.iter().zip(profiles).map(|(f, p)| (here(&f.origin)[k], p.iter().map(|q| here(&on_frame(f, q))).collect())).collect();
+    // Two in one plane that leans may have their origins apart along the axis.
+    steps.iter().for_each(|s| all[*s].0 = all[*s - 1].0);
     let ahead = dot(&ways[0], &along);
-    let follow = all.windows(2).all(|w| (w[1].0 - w[0].0) * ahead > 0.0) && ways.iter().all(|w| dot(w, &ways[0]) > LEAST);
+    let follow = all.windows(2).enumerate().all(|(i, w)| (w[1].0 - w[0].0) * ahead > 0.0 || steps.contains(&(i + 1))) && ways.iter().all(|w| dot(w, &ways[0]) > LEAST);
     follow.then_some((axis, frame, all))
 }
 
@@ -909,30 +901,36 @@ pub fn form_state(d: &Arc<Design>, c: &Arc<Companion>, part: PartId) -> Result<O
 
 /// Whether every edge that the user sees on `m` lies along those of one of these: a line that was cut into it by hand moves nothing, and would be gone with the next
 /// change of the sections all the same.
+///
+/// A ship's file has no joined faces (FACES.md): where they weren't put back from the companion's text, a flat end of five corners or more is loose triangles, and
+/// the edges between those show. So between two loose triangles an edge may also lie along one inside a joined face. Beside a joined face it may not: there a line
+/// was cut.
 fn edges_known(m: &Arc<Mesh>, of: &[&Arc<Mesh>]) -> bool {
-    let all: Vec<[Vec3; 2]> = of
-        .iter()
-        .flat_map(|m| {
-            let v = welded_view(m);
-            // Hide internal diagonals of explicit n-gon groups and stored quads/polygons, but keep edges between
-            // separate loose triangles: opportunistic quad_pairs depends on paint, which unpainted reference meshes lack.
-            let numbers: Vec<u32> = v.m.tris.iter().map(|t| if t.group != NO_GROUP { t.group } else { t.face }).collect();
-            v.uses
-                .iter()
-                .filter(|(e, users)| !is_inner(&v.m, &numbers, **e, users))
-                .map(|((a, b), _)| [v.m.pos[*a as usize], v.m.pos[*b as usize]])
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let grid = TriGrid::new(&all.iter().map(|[a, b]| [*a, *b, *b]).collect::<Vec<_>>());
-    let on = |p: &Vec3| {
+    let (mut shown, mut inside): (Vec<Tri>, Vec<Tri>) = (vec![], vec![]);
+    for v in of.iter().map(|m| welded_view(m)) {
+        // Hide internal diagonals of explicit n-gon groups and stored quads/polygons, but keep edges between
+        // separate loose triangles: opportunistic quad_pairs depends on paint, which unpainted reference meshes lack.
+        let numbers: Vec<u32> = v.m.tris.iter().map(|t| if t.group != NO_GROUP { t.group } else { t.face }).collect();
+        for (e, users) in v.uses.iter() {
+            let [a, b] = [e.0, e.1].map(|p| v.m.pos[p as usize]);
+            if !is_inner(&v.m, &numbers, *e, users) {
+                shown.push([a, b, b]);
+            } else if users.iter().any(|i| v.m.tris[*i as usize].group != NO_GROUP) {
+                inside.push([a, b, b]);
+            }
+        }
+    }
+    let grids = [&shown, &inside].map(|l| TriGrid::new(l));
+    let lies = |p: &Vec3, l: &[Tri], grid: &TriGrid| {
         let near = grid.near(&p.map(|x| x - SAME_FT), &p.map(|x| x + SAME_FT));
-        near.iter().any(|i| distance2_to_segment(p, &all[*i as usize][0], &all[*i as usize][1]) <= SAME_FT * SAME_FT)
+        near.iter().any(|i| distance2_to_segment(p, &l[*i as usize][0], &l[*i as usize][1]) <= SAME_FT * SAME_FT)
     };
-    let t = topology(m);
+    let (t, v) = (topology(m), welded_view(m));
+    let is_loose = |i: &u32| v.m.tris.get(*i as usize).is_some_and(|t| t.group == NO_GROUP && t.quad_of.is_none());
     t.edges.iter().all(|e| {
         let [a, b] = e.map(|p| t.points[p as usize]);
-        [0.25, 0.5, 0.75].iter().all(|k| on(&lerp(&a, &b, *k)))
+        let loose = v.uses.get(&(e[0].min(e[1]), e[0].max(e[1]))).is_some_and(|users| users.iter().all(is_loose));
+        [0.25, 0.5, 0.75].iter().map(|k| lerp(&a, &b, *k)).all(|p| lies(&p, &shown, &grids[0]) || loose && lies(&p, &inside, &grids[1]))
     })
 }
 

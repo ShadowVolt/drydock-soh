@@ -17,7 +17,7 @@
 //! at most three times that of either stretch beside it keeps the curve between their ends.
 
 use super::frames::MAX_SWEEP_PAIRS;
-use super::kernel::{closest_on_tri, faces_of_polys, Corner, Poly, Tri, TriGrid};
+use super::kernel::{closest_on_tri, faces_of_polys, planar_uv, Corner, Poly, Tri, TriGrid};
 use super::rim::{hole_inside_outer, holes_disjoint, inset_polygon, is_simple_polygon, signed_area2, triangulate_with_holes};
 use crate::build::clean::clean_faces;
 use crate::build::fresh_look::{laid_polygon, tiles_round, TILE_FT};
@@ -1109,21 +1109,38 @@ fn framed(f: &FormDrawing, layout: &Layout) -> Result<(Vec<Ring>, Vec<Vec<u32>>,
     Ok((rings, ids, out, welder, local_holes))
 }
 
+/// How a form's faces are lit and laid on their texture where a loft's options say so (loft.rs). A drawn form's own way: smooth, whole tiles round it, and the same feet along.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Dress {
+    /// Each triangle by its own normal.
+    pub flat: bool,
+    /// One tile round the form, and one each so many feet along it.
+    pub tile: Option<f64>,
+    /// Each face laid by itself.
+    pub planar: bool,
+}
+
 /// The faces of a form.
 pub(super) fn build(f: &FormDrawing) -> Result<Built, SohError> {
-    parted_as(f, None)
+    parted_as(f, None, &Dress::default())
+}
+
+/// The faces of a form in the light and on the texture that a loft's options ask for.
+pub(super) fn build_dressed(f: &FormDrawing, dress: &Dress) -> Result<Built, SohError> {
+    parted_as(f, None, dress)
 }
 
 /// The same with its bent sides parted as `part` has them, which was made from these sections: a loft's faces, and those of a form in a ship saved before
 /// 2026-12-24, are parted by which corner comes first. What was cut into them, or stands on them, is where those triangles are.
 pub(super) fn build_like(f: &FormDrawing, part: &Mesh) -> Result<Built, SohError> {
-    parted_as(f, Some(part))
+    parted_as(f, Some(part), &Dress::default())
 }
 
 fn emit_tube_sides(
     frame: &Frame,
     turned: &[bool],
     crease: f64,
+    dress: &Dress,
     polys: &mut Vec<Poly>,
     of: &mut Vec<FaceOf>,
     make_of: impl Fn(usize, usize) -> FaceOf,
@@ -1135,7 +1152,7 @@ fn emit_tube_sides(
     let girth: Vec<f64> = (0..rings.len()).map(|r| girths[r][n - 1] + distance(&rings[r].places[n - 1], &rings[r].places[0])).collect();
     let whole: Vec<usize> = (0..rings.len()).map(|r| (0..rings.len()).filter(|q| girth[*q] > MIN_EDGE_FT).min_by_key(|q| q.abs_diff(r)).unwrap_or(r)).collect();
     let share = |r: usize, k: usize| if k == n { 1.0 } else { girths[whole[r]][k] / girth[whole[r]] };
-    let tiles = tiles_round(girth.iter().sum::<f64>() / rings.len() as f64);
+    let (tiles, tile_ft) = dress.tile.map_or_else(|| (tiles_round(girth.iter().sum::<f64>() / rings.len() as f64), TILE_FT), |t| (1.0, t));
     let centers: Vec<Vec3> = rings.iter().map(|r| middle_of(&r.places)).collect();
     let mut along = vec![0.0];
     for s in 1..rings.len() {
@@ -1155,12 +1172,13 @@ fn emit_tube_sides(
             for l in pieces {
                 let pos: Vec<Vec3> = l.iter().map(at).collect();
                 let own = scale(&unit(&newell(&pos)), out);
+                let uvs: Vec<Vec2> = if dress.planar { planar_uv(&pos, None) } else { l.iter().map(|(r, k)| [stored_uv(share(*r, *k) * tiles), stored_uv(along[*r] / tile_ft)]).collect() };
                 let mut corners: Vec<Corner> = l
                     .iter()
-                    .zip(&pos)
-                    .map(|((r, k), pos)| {
+                    .zip(pos.iter().zip(uvs))
+                    .map(|((r, k), (pos, uv))| {
                         let normal = frame.normal(s, i, *r, *k, crease).unwrap_or(own);
-                        Corner { pos: *pos, uv: [stored_uv(share(*r, *k) * tiles), stored_uv(along[*r] / TILE_FT)], normal: normal.map(|x| x + 0.0), extra: vec![0] }
+                        Corner { pos: *pos, uv, normal: normal.map(|x| x + 0.0), extra: vec![0] }
                     })
                     .collect();
                 if out < 0.0 {
@@ -1173,7 +1191,7 @@ fn emit_tube_sides(
     }
 }
 
-fn parted_as(f: &FormDrawing, part: Option<&Mesh>) -> Result<Built, SohError> {
+fn parted_as(f: &FormDrawing, part: Option<&Mesh>, dress: &Dress) -> Result<Built, SohError> {
     let layout = Layout::of(f);
     let (rings, ids, out, mut welder, local_holes) = framed(f, &layout)?;
     let n = layout.n;
@@ -1191,7 +1209,7 @@ fn parted_as(f: &FormDrawing, part: Option<&Mesh>) -> Result<Built, SohError> {
     }
 
     let (mut polys, mut of): (Vec<Poly>, Vec<FaceOf>) = (vec![], vec![]);
-    emit_tube_sides(&frame, &turned, crease, &mut polys, &mut of, |s, i| FaceOf::Side { ring: s as u32, side: i as u32 });
+    emit_tube_sides(&frame, &turned, crease, dress, &mut polys, &mut of, |s, i| FaceOf::Side { ring: s as u32, side: i as u32 });
 
     // Build and emit inner hole skins + optional recessed back-wall caps.
     let ship_map = PointMap::new(&f.frame);
@@ -1215,7 +1233,7 @@ fn parted_as(f: &FormDrawing, part: Option<&Mesh>) -> Result<Built, SohError> {
         let h_lo_hi = h_rings.iter().flat_map(|r| &r.places).map(across).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(x), b.max(x)));
         let h_place = |p: &Vec3| -> Vec2 { [back.at(p)[axes[1]], (across(p) - (h_lo_hi.0 + h_lo_hi.1) / 2.0).abs()] };
         let h_turned: Vec<bool> = (0..(h_rings.len() - 1) * h_n).map(|x| h_frame.turned(x / h_n, x % h_n, crease, &h_place)).collect();
-        emit_tube_sides(&h_frame, &h_turned, crease, &mut polys, &mut of, |s, i| FaceOf::HoleSide {
+        emit_tube_sides(&h_frame, &h_turned, crease, dress, &mut polys, &mut of, |s, i| FaceOf::HoleSide {
             hole: lh.hole,
             side_copy: lh.side_copy,
             ring: s as u32,
@@ -1286,7 +1304,7 @@ fn parted_as(f: &FormDrawing, part: Option<&Mesh>) -> Result<Built, SohError> {
                 l.reverse();
             }
             let normal = unit(&newell(&l)).map(|x| x + 0.0);
-            let uvs = laid_polygon(&l, &normal);
+            let uvs = if dress.planar || dress.tile.is_some() { planar_uv(&l, None) } else { laid_polygon(&l, &normal) };
             polys.push(Poly { corners: l.iter().zip(uvs).map(|(p, uv)| Corner { pos: *p, uv, normal, extra: vec![0] }).collect(), attr: vec![0] });
             of.push(is);
         } else if !hole_builts.is_empty() {
@@ -1339,11 +1357,11 @@ fn parted_as(f: &FormDrawing, part: Option<&Mesh>) -> Result<Built, SohError> {
     let of: Vec<FaceOf> = poly.iter().map(|p| of[*p as usize]).collect();
 
     // Smooth normals that look away from the triangle they are on are its own, as in loft.rs: a bent side is two triangles.
-    let least = fallback_min_dot();
+    let (least, flat) = (fallback_min_dot(), dress.flat);
     let (pos, nrm) = (made.shape.pos.view(), made.nrm.view());
     let relit = (0..made.faces()).flat_map(|f| made.tris(f)).flat_map(|t| {
         let own = tri_normal(&pos.tri(t).map(|p| *p)).map(|x| x + 0.0);
-        (t * 3..t * 3 + 3).filter(move |c| !(dot(nrm.at(*c), &own) >= least)).map(move |c| (c, own))
+        (t * 3..t * 3 + 3).filter(move |c| flat || !(dot(nrm.at(*c), &own) >= least)).map(move |c| (c, own))
     });
     let mut columns = Columns::of(&made);
     columns.nrm = made.nrm.set(relit.collect::<Vec<_>>());
@@ -1371,8 +1389,26 @@ fn middle_of(l: &[Vec3]) -> Vec3 {
 
 /// Refuses a form whose faces go through each other. Faces that touch may: a step where half of the outline stays put has some on both of its sides that do.
 fn check_clear(m: &FormMesh) -> Result<(), SohError> {
-    let tris: Vec<Tri> = m.faces.shape.pos.view().tris().map(|t| t.map(|p| *p)).collect();
+    let Some(pair) = crossed(m)? else { return Ok(()) };
     let face_of: Vec<u32> = (0..m.faces.faces()).flat_map(|f| m.faces.tris(f).map(move |_| f)).collect();
+    let near = pair.iter().find_map(|i| match m.of[face_of[*i] as usize] {
+        FaceOf::Side { ring, .. } => Some(section_name(m.rings[ring as usize].section as usize)),
+        FaceOf::HoleSide { hole, .. } => Some(format!("hole {}", hole + 1)),
+        FaceOf::HoleBack { hole, .. } => Some(format!("the back wall of hole {}", hole + 1)),
+        FaceOf::Start | FaceOf::End => None,
+    });
+    let near = near.unwrap_or_else(|| "its ends".to_owned());
+    refused(format!("it runs through itself near {near}. Move the corners there, or the sections beside it"))
+}
+
+/// A triangle of a form that goes through another one, by its number in the mesh; None for a form that is clear.
+pub(super) fn through_itself(m: &FormMesh) -> Result<Option<u32>, SohError> {
+    Ok(crossed(m)?.map(|[i, _]| i as u32))
+}
+
+/// The first two triangles of a form that go through each other.
+fn crossed(m: &FormMesh) -> Result<Option<[usize; 2]>, SohError> {
+    let tris: Vec<Tri> = m.faces.shape.pos.view().tris().map(|t| t.map(|p| *p)).collect();
     let grid = TriGrid::new(&tris);
     let mut pairs = 0;
     for (i, t) in tris.iter().enumerate() {
@@ -1383,18 +1419,11 @@ fn check_clear(m: &FormMesh) -> Result<(), SohError> {
                 return refused("it is too fine to tell whether it runs through itself. Use fewer sections or fewer corners");
             }
             if goes_through(t, &tris[j]) || goes_through(&tris[j], t) {
-                let near = [i, j].iter().find_map(|i| match m.of[face_of[*i] as usize] {
-                    FaceOf::Side { ring, .. } => Some(section_name(m.rings[ring as usize].section as usize)),
-                    FaceOf::HoleSide { hole, .. } => Some(format!("hole {}", hole + 1)),
-                    FaceOf::HoleBack { hole, .. } => Some(format!("the back wall of hole {}", hole + 1)),
-                    FaceOf::Start | FaceOf::End => None,
-                });
-                let near = near.unwrap_or_else(|| "its ends".to_owned());
-                return refused(format!("it runs through itself near {near}. Move the corners there, or the sections beside it"));
+                return Ok(Some([i, j]));
             }
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Whether an edge of `a` goes through the inside of `b`.
