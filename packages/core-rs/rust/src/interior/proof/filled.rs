@@ -308,6 +308,39 @@ fn a_part_that_keeps_too_little_is_refused() {
     assert!(matches!(tried(&m, None, None), Err(NoSpace::NoWay)), "rings along one arm hold a third of it");
 }
 
+/// A round ring 240 ft across and 13 ft thick, 3.5 ft in from its hull: a straight space in it is a scrap of it, however little the ring holds that far in.
+#[test]
+fn a_scrap_is_no_space() {
+    let at = |i: usize, k: usize| {
+        let (a, b) = (2.0 * PI * (i % 48) as f64 / 48.0, 2.0 * PI * (k % 12) as f64 / 12.0);
+        let r = 120.0 + 6.5 * cos(b);
+        [r * cos(a), r * sin(a), 6.5 * sin(b)]
+    };
+    let mut b = Build::default();
+    (0..48).for_each(|i| (0..12).for_each(|k| b.add(&[at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)])));
+    let m = b.done().mesh("a ring").unwrap();
+    for inset in [1.0, 2.35, 3.5, 4.5] {
+        assert!(matches!(space_at(&m, inset), Err(NoSpace::NoWay)), "{inset}");
+    }
+}
+
+/// A hull that is narrow in its middle, one with a slot across its top, and one with a shaft from its top down to its middle: rings of one outline in a few stretches hold too little of them.
+#[test]
+fn a_hull_with_a_waist_or_a_notch_is_filled() {
+    let rows: Vec<Vec2> = (0..=40).map(|i| -1.0 + f64::from(i) / 20.0).map(|u| [60.0 * u, if u.abs() > 0.99 { 0.0 } else { 7.0 + 15.0 * sin(PI * (u.abs() * 1.15).min(1.0)).powi(2) }]).collect();
+    let round = pill(98.4, 65.6, 48, 12);
+    let less = |min: Vec3, max: Vec3| boolean_faces(&round, &a_box(min, max), BooleanMode::Difference, &BooleanOptions::default()).unwrap().faces;
+    let (slot, shaft) = (less([-5.0, -100.0, 50.0], [5.0, 100.0, 80.0]), less([-5.0, -5.0, 0.0], [5.0, 5.0, 80.0]));
+    for (what, m) in [("a waist", turned(&rows, 36)), ("a slot", slot), ("a shaft", shaft)] {
+        for down in [None, Some(DOWN)] {
+            let s = filled_of(&m, 2.35, down, None).unwrap().unwrap_or_else(|why| panic!("{what}: {}", refusal(&why, "it")));
+            assert!(s.shells.iter().all(|x| shell_fault(&x.faces).is_none() && nearest(&x.faces, &m) >= 0.0), "{what}");
+            let held: f64 = signed_volume(&s.shells[0].faces) / signed_volume(&m);
+            assert!(held > 0.45, "{what} keeps {held}");
+        }
+    }
+}
+
 /// At the distance a room starts with nobody gets out of a thin plate that lies askew, nor of a small pod: the game stops a step by a coarse picture of the hull.
 #[test]
 fn nobody_gets_out_where_a_room_starts() {
