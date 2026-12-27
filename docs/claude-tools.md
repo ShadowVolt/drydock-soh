@@ -190,9 +190,10 @@ Claude can also read and place the reference pictures:
 
 - `list_references` gives one line for each picture.
 - `read_reference` shows one picture.
-- `set_reference` adds a plane for a picture that is already in the `references` folder of the design. It can also move, resize, lock or hide a plane.
+- `set_reference` adds a plane for a PNG or JPEG in the project folder. It keeps a PNG copy in the `references` folder of the design. It can also move, resize, lock or hide a plane.
+- `measure_picture` measures a drawing or a photo by the pixel. It shows a region enlarged with a ruler, or finds the edges along a line, or gives the outline at many stations. With a scale, the answers are also in feet. It changes nothing.
 
-To add a new picture, use Add picture… or Add from link… in the app. Claude can use `add_reference_from_url`. Only the server of the app has this tool. You approve the links from Claude in the same list as your own links. The standalone server tells Claude to use the app. Claude can read the files in the `references` folder.
+You can also add a picture with Add picture… or Add from link… in the app. Claude can use `add_reference_from_url`. Only the server of the app has this tool. You approve the links from Claude in the same list as your own links. The standalone server tells Claude to use the app. Claude can read the files in the `references` folder.
 
 `add_reference_from_url` refuses the hosts of a local network before it sends a request:
 
@@ -274,6 +275,7 @@ Some existing tools have more fields:
 - `render_view` with `damage` (0 to 1) shows how a hull looks when it loses that part of its strength. Only faces with the hull surface effect show damage. If you do not give a `ship_state`, the state is `damaged`.
 - `render_view` with `alert` (`green`, `yellow` or `red`) sets what the screens of the ship show. Large damage also causes an alert. The screens show the higher alert of the two.
 
+- `render_view` with `save` also writes the picture to a PNG file in the project folder.
 - `render_view` with `display` (`solid`, `wireframe` or `face_orientation`) sets the display mode. There is no X-Ray, because a render already shows each part. With `as_user: true`, it leaves out hidden parts and the parts outside your local view.
 - `render_view` with a cut height in feet cuts the ship, as the height cut does. Do not use it with `cutaway`. With `view: 'window'` and `as_user`, Drydock refuses it while your tab has a cut.
 - `render_view` with `look: 'edit'` draws the ship as the view does. `icon_parts` (`drydock` or `game`) selects the icons. The look `preview` shows the pictures of the ship in flight.

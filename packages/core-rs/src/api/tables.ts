@@ -11613,7 +11613,7 @@ export const GUIDE_STEPS: readonly CoreGuideStep[] = freeze([
     does: 'Settle what the ship is, which pictures decide its shape, and how large it is built.',
     route: 'native',
     routeWhy: 'Pictures lie in the scene as planes the hull is judged against, and the size is arithmetic on a few limits of the game.',
-    tools: ['new_design', 'add_reference_from_url', 'set_reference', 'list_references', 'read_reference', 'list_sketches', 'set_design_properties', 'scale_ship'],
+    tools: ['new_design', 'add_reference_from_url', 'set_reference', 'list_references', 'read_reference', 'measure_picture', 'list_sketches', 'set_design_properties', 'scale_ship'],
     page: `
 ## Ask first
 A ship that nobody can walk, crew or build misses the point, however good it looks. Before any shape, ask:
@@ -11628,13 +11628,14 @@ Write the answers down in a few lines, show them, and keep to them.
     set_design_properties { "patch": { "description": "What it is for, in the user's words." } }
 
 ## Lay the pictures in the scene
-In the Drydock app, add_reference_from_url puts pictures from links on planes, once the user has said yes to the download. They can add files of their own in the References panel. list_references lists them, and read_reference shows you one.
+In the Drydock app, add_reference_from_url puts pictures from links on planes, once the user has said yes to the download. They can add files of their own in the References panel, and set_reference takes a PNG or JPEG from the project folder. list_references lists them, and read_reference shows you one.
 
     set_reference { "id": "ref-1", "view": "left", "width_ft": 120 }
 
 view is front, back, left, right or top. Give the width at the size the ship will have, so all planes agree. The user may also draw over a picture in the app: list_sketches reads what they drew, and a drawn line says more than ten words.
 
 ## Read them well
+- Measure before the first section: measure_picture gives a drawing's outline station by station and its edges to a tenth of a pixel, in feet once the picture has its size. Build from those numbers, not from what the eye makes of the picture.
 - Check every claim about the shape in the top, side and front views together. A shape can look right from one side and be wrong from above.
 - Side and front views hide how a body is rounded. Take that from pictures at an angle from above, or end-on. Have at least one such picture among those you judge by.
 - Two drawings often disagree. Pick the one that decides heights, the one that decides widths, and so on, tell the user, and keep to it.

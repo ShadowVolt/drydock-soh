@@ -802,6 +802,19 @@ describe('DocServer', () => {
     main({ type: 'files', root, allow: [outsideObj], hint: 'HINT-7f3a' });
     const r2 = await tool('import_mesh', { path: outsideObj, ...IMPORT }); expect(r2.ok || !/outside|not allowed/i.test(r2.error)).toBe(true);
   });
+  it('a picture in the project folder is measured, and laid in the scene', async () => {
+    main({ type: 'files', root, allow: [], hint: 'HINT-7f3a' });
+    main({ type: 'meta', path: join(root, 'A.SoH') });
+    const rgb = new Uint8Array(60 * 20 * 3).fill(255);
+    for (let y = 5; y < 15; y++) rgb.fill(30, (y * 60 + 10) * 3, (y * 60 + 50) * 3);
+    writeFileSync(join(root, 'plan.png'), encodePng(60, 20, rgb));
+    const measured = await tool('measure_picture', { file: 'plan.png', line: { row: 10 }, scale: { a: [0, 0], b: [60, 0], feet: 30 } });
+    expect(measured.ok && measured.result.text).toMatch(/x 50 .*40 px after the last \(20 ft\)/);
+    const zoomed = await tool('measure_picture', { file: 'plan.png', zoom: [5, 0, 10, 10] });
+    expect(zoomed.ok && zoomed.result.images!.length).toBe(1);
+    const laid = await tool('set_reference', { file: 'plan.png', view: 'top', width_ft: 30 });
+    expect(laid.ok && laid.result.text).toContain('references/plan.png');
+  });
   it('a second open drops the first document\'s listener', async () => {
     page({ id: 2, type: 'edit', label: 'Move', edits: [moveHull] }); const n = steps().length;
     page({ id: 3, type: 'open', bytes: sample }); expect(steps().length).toBe(n);
