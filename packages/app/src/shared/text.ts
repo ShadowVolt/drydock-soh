@@ -3069,7 +3069,7 @@ const BASE = {
         takeOutStep: 'Remove Cut',
         /** One that no longer meets the body. It stays in the list and comes back when it does again. */
         noFit: 'Not touching',
-        noFitTip: 'Move the body or the cut back and it is made again.',
+        noFitTip: 'Change the part or the cut back and it is made again.',
         changed: 'Another program changed this part since it was shaped here.',
         keep: 'Keep Current Shape',
         keepTip: 'Goes on from the part as it is now, with straight edges.',
