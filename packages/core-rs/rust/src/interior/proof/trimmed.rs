@@ -215,10 +215,10 @@ fn trimmed_by_two_parts() {
     let s = also(&ship(&hulls, &made("box", "Hold", [36.0, 18.0, 10.0], &at([0.0; 3]))), TRIM);
     is_sound("two hull parts", &s);
     let held = |x: f64, y: f64| holding(&s, &[x, y, 3.0]) == ["Hold"];
-    // One space, with nothing of either part's end in it.
-    assert!((-33..=33).all(|i| held(f64::from(i) / 2.0 + 0.013, 0.0)));
+    // One space, with nothing of either part's end in it. People stay 1.64 ft from a wall that is drawn: 16.36 ft from the middle along x, and 7.36 along y.
+    assert!((-32..=32).all(|i| held(f64::from(i) / 2.0 + 0.013, 0.0)));
     assert_eq!(room(&s, "Hold").parts.iter().filter(|p| p.job == OwnedJob::Walked).count(), 1);
-    assert_eq!([held(-10.0, 8.0), held(10.0, 4.5), held(10.0, 5.9), held(10.0, 8.0)], [true, true, false, false]);
+    assert_eq!([held(-10.0, 7.0), held(10.0, 4.5), held(10.0, 5.9), held(10.0, 7.0)], [true, true, false, false]);
     let l: Vec<Text> = edges(&s).into_iter().map(Text::from).collect();
     assert!(l.iter().any(|k| *k == *"p1.1") && l.iter().any(|k| *k == *"p1.3"), "{l:?}");
 }

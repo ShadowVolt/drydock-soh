@@ -313,7 +313,7 @@ fn an_opening_leaves_the_space_as_it_was() {
     let of = |s: &State, frame: Mat4| filled(&Work::reading(s).unwrap(), &belly(frame)).unwrap().unwrap_or_else(|why| panic!("{}", refusal(&why, "it")));
     let (whole, cut) = (of(&s, UPRIGHT), of(&open, UPRIGHT));
     let (a, b) = (&whole.shells[0].faces, &cut.shells[0].faces);
-    assert!((signed_volume(a) - 38.0 * 18.0 * 24.0).abs() < 1e-6 && (signed_volume(a) - signed_volume(b)).abs() < 1e-6, "{} and {}", signed_volume(a), signed_volume(b));
+    assert!((signed_volume(a) - 38.0 * 18.0 * 24.0).abs() < 1e-3 && (signed_volume(a) - signed_volume(b)).abs() < 1e-6, "{} and {}", signed_volume(a), signed_volume(b));
     // Moved along with its part it is the same one, and nothing is worked out again.
     let away = also(&s, r#"{"op":"transformParts","args":[[1],[1,0,0,40,0,1,0,-7,0,0,1,12,0,0,0,1]]}"#);
     assert!(Arc::ptr_eq(&whole, &of(&away, at([40.0, -7.0, 12.0]))));

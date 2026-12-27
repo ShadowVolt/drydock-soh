@@ -23,7 +23,7 @@ use crate::model::body_common::describe_part;
 use crate::model::change::Who;
 use crate::model::document::DesignDocument;
 use crate::model::edit::{Command, Cx, State};
-use crate::model::mat4::{apply_point, multiply, scaling, Mat4};
+use crate::model::mat4::{apply_point, invert_affine, multiply, scaling, Mat4};
 use crate::vec3::{box_of, distance, sub, Bounds, Vec3};
 use std::sync::Arc;
 
@@ -114,7 +114,8 @@ impl Ship {
         (apply_point(&r.frame, &[(b.min[0] + b.max[0]) / 2.0, (b.min[1] + b.max[1]) / 2.0, b.min[2]]), [0, 1].map(|k| b.max[k] - b.min[k]))
     }
 
-    /// The room is all of the inside of this one hull part: nowhere outside it, nowhere nearer to it than the game's step needs, and near it all round.
+    /// The room is all of the inside of this one hull part: nowhere outside it, nowhere nearer to it than the game's step needs, and near it all round. That is asked along the room's
+    /// own axes: a box that is turned has its corners farther off along the ship's.
     #[track_caller]
     fn fills(&self, name: &str, hull: PartId) {
         let r = room(self.s(), name);
@@ -128,7 +129,9 @@ impl Ship {
                 assert!(skin_distance(&skin, p, f64::INFINITY) > 0.6, "{name} is too near part {hull} at {p:?}");
             }
         }
-        let (space, part) = (self.space(name), part_bounds(self.s().design().parts.held(hull).unwrap()).unwrap());
+        let to = invert_affine(&r.frame).unwrap();
+        let round = |l: Vec<Arc<Mesh>>| box_of(&l.iter().flat_map(|m| m.shape.pos.view().iter()).map(|p| apply_point(&to, p)).collect::<Vec<Vec3>>()).unwrap();
+        let (space, part) = (round(self.walked(name)), round(vec![whole]));
         for k in 0..3 {
             assert!(space.min[k] - part.min[k] < 1.6 && part.max[k] - space.max[k] < 1.6, "{name} ends at {:?} to {:?}, part {hull} at {:?} to {:?}", space.min, space.max, part.min, part.max);
         }

@@ -115,8 +115,9 @@ fn one_space_at_every_place() {
 
 #[test]
 fn areas_over_each_other_meet_without_a_slab() {
-    let round = |id: &str, floor: f64, top: f64| format!(r#"{{"id":"{id}","outline":[{{"at":[-15,0],"bulge":1}},{{"at":[15,0],"bulge":1}}],"floor":{{"z":{floor},"x":0,"y":0}},"ceiling":{{"z":{top},"x":0,"y":0}}}}"#);
-    let bare = made(&[hull("[-40,-40,-10]", "[40,40,50]"), room("Drum", &at(0.0, 0.0, 0.0), &[round("p1", 0.0, 8.0), round("p2", 8.0, HIGH)])]);
+    // The lower piece goes up into the upper one: two that only touch are two rooms' worth of space, with the lower one's ceiling between them.
+    let round = |id: &str, floor: f64, top: f64| format!(r#"{{"id":"{id}","outline":[{{"at":[15,0],"bulge":0.41421356}},{{"at":[0,15],"bulge":0.41421356}},{{"at":[-15,0],"bulge":0.41421356}},{{"at":[0,-15],"bulge":0.41421356}}],"floor":{{"z":{floor},"x":0,"y":0}},"ceiling":{{"z":{top},"x":0,"y":0}}}}"#);
+    let bare = made(&[hull("[-40,-40,-10]", "[40,40,50]"), room("Drum", &at(0.0, 0.0, 0.0), &[round("p1", 0.0, 8.5), round("p2", 8.0, HIGH)])]);
     let s = areas(&bare, "Drum", "gravity", true, r#"["p2"]"#);
     assert_eq!(faults(&s, "Drum"), Vec::<String>::new());
     assert_eq!([4.0, 7.8, 8.2, 20.0].map(|z| there(&s, "Drum", [1.0, 2.0, z])), [vec![0], vec![0], vec![1], vec![1]]);

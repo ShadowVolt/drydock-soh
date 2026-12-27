@@ -171,12 +171,14 @@ fn the_door_goes_with_the_hull() {
 
 #[test]
 fn a_ramp_begins_at_the_hull() {
-    let (s, notes) = says(&hangar(13.0), &front_door(13.0, [6.0, 8.0], r#"{"by":"ramp"}"#)).unwrap();
+    // 6 ft over the ground: a ramp may end 20 ft past the ship at the most (build/ramp.rs), whoever builds it.
+    let low = ship([-60.0, -60.0, -6.0], [60.0, 60.0, 40.0], &[made("box", "Hangar", [80.0, 80.0, 25.0], &at([0.0, 7.0, 0.0]))]);
+    let (s, notes) = says(&low, &front_door(13.0, [6.0, 8.0], r#"{"by":"ramp"}"#)).unwrap();
     let l = links(&s)[0].clone();
     let floor = l.parts.iter().find(|p| p.job == OwnedJob::Steps && p.key == *"floor").and_then(|p| s.design().parts.held(p.part?)).unwrap_or_else(|| panic!("no ramp: {notes:?}"));
     let b = part_bounds(floor).unwrap();
-    // 10 ft down to the ground at 1 in 2, from the hull and not from the wall.
-    assert!(b.min[1] > 58.0 && b.max[1] > 78.0 && b.min[2] < -9.9, "{b:?}");
+    // Down to the ground at 1 in 2, from the hull and not from the wall.
+    assert!(b.min[1] > 58.0 && b.max[1] > 71.0 && b.min[2] < -5.9, "{b:?}");
     ok(&s);
 }
 
@@ -201,8 +203,9 @@ fn no_note_is_dropped() {
     // People walk in the far half of East alone.
     let l = said(&pair(&walked([12.0, -10.0, 20.0, 10.0], 11.0)), &between(0.0, [4.0, 8.0]));
     assert!(any(&l, Amiss::Apart, [-0.5, 0.0, 4.0]), "{l:?}");
-    let l = said(&pair(""), &between(3.0, [0.2, 0.2]));
-    assert!(any(&l, Amiss::Small, [-0.5, 0.0, 3.1]), "{l:?}");
+    // Higher over the floor than one steps in: lower down the way goes on to the floor.
+    let l = said(&pair(""), &between(5.0, [0.2, 0.2]));
+    assert!(any(&l, Amiss::Small, [-0.5, 0.0, 5.1]), "{l:?}");
     let l = said(&pair(&walked([0.0, -10.0, 20.0, 10.0], 1.5)), &between(0.0, [4.0, 2.4]));
     assert!(any(&l, Amiss::CrewOut, [-0.5, 0.0, 1.2]), "{l:?}");
     // East's floor 3 ft higher.
