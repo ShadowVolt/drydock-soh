@@ -977,12 +977,16 @@ fn left_without_room(s: &State) -> Vec<PartId> {
     left.into_iter().filter(|p| p.id == "void-without-room").flat_map(|p| p.parts).collect()
 }
 
-/// A room from a hull part has no walls, and its platform's space lies over the slab: no Room part is round it, and none is missing. One made by hand is told as before.
+/// A platform in its room's light belongs to its room, as the game counts it, so nothing says that its space is in no room. With a light of its own it has a Room part of its own, with its space over
+/// that and not inside it: the designer's note says so, and the record answers it. One made by hand is told as before.
 #[test]
 fn a_platforms_space_is_no_void_left_outside_a_room() {
     let s = Deck::new("Deck", "Cupola", at([0.3, -0.4, 1.7]), rect(16.0, 12.0)).put_in(&box_cupola());
-    assert!(collision_diagnostics(s.design()).unwrap().iter().any(|p| p.id == "void-without-room"), "the designer's own note, before the record answers it");
-    assert_eq!(left_without_room(&s), Vec::<PartId>::new());
+    let own = lit(&s, "Deck", "Dim");
+    for (s, noted) in [(&s, false), (&own, true)] {
+        assert_eq!(collision_diagnostics(s.design()).unwrap().iter().any(|p| p.id == "void-without-room"), noted, "the designer's own note, before the record answers it");
+        assert_eq!(left_without_room(s), Vec::<PartId>::new());
+    }
     let by_hand = also(&s, r#"{"op":"addPartOfType","args":["RoomVoid",{"faces":{"shapes":[{"shape":"box","args":[[20,10,10],[28,16,18]]}]}}]}"#);
     assert_eq!(left_without_room(&by_hand).len(), 1);
 }
