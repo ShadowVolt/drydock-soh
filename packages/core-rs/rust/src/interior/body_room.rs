@@ -23,7 +23,8 @@ use super::kept::{Kept, RoomKept};
 use super::looks::{retie, worn};
 use super::make::{hand_on_anew, remake, remake_edges, Remake};
 use super::moves::{move_rooms, outside_note, touch, WITH_WALL_FT};
-use super::platforms::platform_of;
+use super::open_ends::mouths_back;
+use super::platforms::{platform_of, platforms_in};
 use super::runs::{run_surfaces, run_up_turn};
 use super::shape::{pieces_of, raise_pieces, straight_outline, Shell, ShellOptions, Shells, CREW_CRAWL_FT, PLAYER_CRAWL_FT, ROUND_WALL_FT, SET_IN_FT};
 use super::solid::Solid;
@@ -426,7 +427,6 @@ pub fn remade_room<'a>(before: &'a State, room: &Text, old: &BodyDrawing, x: Cha
 
 /// The same on the work so far; whether anything changed.
 fn remade_in(w: &mut Work, key: &Text, old: &BodyDrawing, x: Changed) -> Result<bool, SohError> {
-    let start = w.state();
     let r = w.room(key)?;
     let Space::Body(b) = &r.seen else { return refuse(format!("{} isn't shaped by its points, edges and faces", r.name)) };
     w.notes(x.notes.clone());
@@ -436,6 +436,10 @@ fn remade_in(w: &mut Work, key: &Text, old: &BodyDrawing, x: Changed) -> Result<
     if (BodyDrawing { next: b.next, ..to.clone() }) == **b {
         return Ok(false);
     }
+    // An opening goes with the wall it is in, onto whatever platform it opens.
+    let platforms = platforms_in(&w.rooms(), key);
+    mouths_back(w, &platforms)?;
+    let start = w.state();
     let next = RoomRecord { seen: Space::Body(Arc::new(to)), ..(*r).clone() };
     let open = open_feet(w, key)?;
     let goes = with_walls_went(old, &x, |went| {
