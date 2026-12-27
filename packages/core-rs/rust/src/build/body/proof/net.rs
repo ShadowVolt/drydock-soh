@@ -10,6 +10,7 @@ use crate::companion::text::{read, write};
 use crate::format::parts::PartId;
 use crate::js::json::Map;
 use crate::model::mat4::{apply_point, Mat4};
+use crate::model::testing::tells;
 use crate::vec3::{distance, newell, Vec3};
 use crate::wire::Value;
 use std::sync::Arc;
@@ -98,30 +99,36 @@ fn what_a_tool_leaves_alone_comes_back_to_the_bit() {
 
 #[test]
 fn each_broken_record_is_refused_in_words() {
+    // Its points are 1 to 8, its lines 9 to 20 and its areas 21 to 26.
     let whole = box_of([0.0; 3], [4.0, 6.0, 2.0]);
-    let broken = |change: &dyn Fn(&mut BodyDrawing), why: &str| {
+    let broken = |change: &dyn Fn(&mut BodyDrawing), names: &[u32]| {
         let mut b = whole.clone();
         change(&mut b);
-        let said = Net::of(&b).err().unwrap_or_else(|| panic!("not refused: {why}")).message;
-        assert!(said.contains(why), "\"{said}\", not \"{why}\"");
+        let said = Net::of(&b).err().unwrap_or_else(|| panic!("not refused: {names:?}")).message;
+        assert!(tells(&said, &names.iter().map(|n| f64::from(*n)).collect::<Vec<_>>()), "\"{said}\" without {names:?}");
         // The file's reader says the same and keeps the record.
-        assert!(read_drawing(&write_drawing(&Drawing::Body(b.clone()))).is_err(), "read: {why}");
-        assert!(with_drawing(&Arc::default(), PartId(3), Some(Drawing::Body(b))).is_err(), "stored: {why}");
+        assert!(read_drawing(&write_drawing(&Drawing::Body(b.clone()))).is_err(), "read: {said}");
+        assert!(with_drawing(&Arc::default(), PartId(3), Some(Drawing::Body(b))).is_err(), "stored: {said}");
     };
-    broken(&|b| b.areas[0].ring.truncate(2), "has 2 points, and it takes three");
-    broken(&|b| b.areas[0].ring[2] = b.areas[0].ring[0], "goes through point 1 twice");
-    broken(&|b| b.points.truncate(7), "there is no such point");
-    broken(&|b| b.areas[0].ring[1] = 700, "there is no such point");
-    broken(&|b| b.points[1].at = b.points[0].at, "two of its points (1 and 2) are in one place, at (0.0, 0.0, 0.0)");
-    broken(&|b| b.points[1].at[2] = f64::NAN, "");
-    broken(&|b| b.lines[0].handles = Some([[f64::INFINITY; 3]; 2]), "");
-    broken(&|b| b.points[1].id = 1, "the id 1 is given twice");
-    broken(&|b| b.next = 9, "isn't one of those given so far");
-    broken(&|b| b.lines[0].ends[1] = b.lines[0].ends[0], "ends where it begins");
-    broken(&|b| b.lines[0].ends = b.lines[1].ends, "have the same two points");
-    broken(&|b| b.lines.truncate(11), "there is no edge between them");
-    broken(&|b| b.areas[0].ring.reverse(), "back to front");
-    broken(&|b| b.areas.clear(), "it has no faces");
+    // An area of two points, one that has a point twice, one point too few, and a point that never was.
+    broken(&|b| b.areas[0].ring.truncate(2), &[21, 2]);
+    broken(&|b| b.areas[0].ring[2] = b.areas[0].ring[0], &[21, 1]);
+    broken(&|b| b.points.truncate(7), &[15, 8]);
+    broken(&|b| b.areas[0].ring[1] = 700, &[21, 700]);
+    // Two points in one place, with the place, and numbers that are none.
+    broken(&|b| b.points[1].at = b.points[0].at, &[1, 2, 0]);
+    broken(&|b| b.points[1].at[2] = f64::NAN, &[2]);
+    broken(&|b| b.lines[0].handles = Some([[f64::INFINITY; 3]; 2]), &[9]);
+    // An id twice, and one that wasn't given yet.
+    broken(&|b| b.points[1].id = 1, &[1]);
+    broken(&|b| b.next = 9, &[9, 8]);
+    // A line that ends where it begins, two lines between the same points, and none where an area goes along.
+    broken(&|b| b.lines[0].ends[1] = b.lines[0].ends[0], &[9, 1]);
+    broken(&|b| b.lines[0].ends = b.lines[1].ends, &[9, 10]);
+    broken(&|b| b.lines.truncate(11), &[25, 4, 8]);
+    // Two areas back to front, no area, and a line of three.
+    broken(&|b| b.areas[0].ring.reverse(), &[21, 23, 12]);
+    broken(&|b| b.areas.clear(), &[]);
     broken(
         &|b| {
             let (id, line, area) = (b.next, b.lines[0].ends, b.next + 1);
@@ -131,7 +138,7 @@ fn each_broken_record_is_refused_in_words() {
             b.areas.push(BodyArea { id: area, ring: vec![line[0], line[1], id], inner: None, turned: false });
             b.next += 4;
         },
-        "has three faces beside it",
+        &[9, 21, 26, 28],
     );
     broken(
         &|b| {
@@ -139,7 +146,7 @@ fn each_broken_record_is_refused_in_words() {
             b.areas = (0..=MOST_AREAS as u32).map(|k| BodyArea { id: n + k, ring: vec![1, 2, 3], inner: None, turned: false }).collect();
             b.next += MOST_AREAS as u32 + 1;
         },
-        "at most 20000 areas",
+        &[MOST_AREAS as u32, MOST_AREAS as u32 + 1],
     );
 }
 

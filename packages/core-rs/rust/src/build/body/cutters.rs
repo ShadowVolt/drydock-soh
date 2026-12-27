@@ -18,11 +18,11 @@ use super::net::{placed, unplaced, way_by, Net};
 use super::skin::{skin, Skin, Surface};
 use super::went::{numbers_of, Changed, CutWent, Ways, Went};
 use crate::build::hull::forms::{like, change_form_step, remove_form_step, steps_made, FormState};
-use crate::build::hull::steps::{cutter_in_ship, in_paint_of, mirror_of_step, united_solid, unwrapped, unwrapped_op, PlayedOn, CUT};
+use crate::build::hull::steps::{cutter_in_ship, in_paint_of, mirror_of_step, not_made, united_solid, unwrapped, unwrapped_op, walls_on_slots, PlayedOn, CUT};
 use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
 use crate::build::tiles_kept::tiled_faces;
 use crate::companion::body::{BodyDrawing, BodyStep};
-use crate::companion::drawings::{drawing_of, with_drawing, Drawing};
+use crate::companion::drawings::{drawing_of, with_drawing, Drawing, FormDrawing, FormStep};
 use crate::companion::types::Extra;
 use crate::companion::Companion;
 use crate::format::design::Design;
@@ -529,18 +529,28 @@ fn looks_in(s: &BodyStep) -> HashMap<u32, Wore> {
     s.extra.as_ref().map_or_else(HashMap::new, |m| list(m.get(LOOKS)).iter().filter_map(one).collect())
 }
 
-/// The companion with the looks that bodies keep for cuts that don't fit now on the slots that their pictures went to; None for a picture that is on no slot of its
+/// The companion with the looks that bodies and forms keep for cuts that don't fit now on the slots that their pictures went to; None for a picture that is on no slot of its
 /// own any more, whose walls come back as a new cut's. Whoever moves pictures between slots asks it (texture/slots.rs).
 pub(crate) fn looks_on_slots(c: &Arc<Companion>, to: impl Fn(u8) -> Option<u8>) -> Result<Arc<Companion>, SohError> {
     let Some(all) = &c.drawings else { return Ok(c.clone()) };
     let mut out = c.clone();
     for (id, x) in all.parts.iter() {
-        let Drawing::Body(b) = &**x else { continue };
-        if !b.steps.iter().any(|s| s.extra.as_ref().is_some_and(|m| m.get(LOOKS).is_some())) {
+        let b = match &**x {
+            Drawing::Body(b) => b,
+            Drawing::Form(f) => {
+                if f.steps.iter().any(|s| not_made(&s.extra).is_some()) {
+                    let steps = f.steps.iter().map(|s| FormStep { extra: walls_on_slots(&s.extra, &to), ..s.clone() }).collect();
+                    out = with_drawing(&out, *id, Some(Drawing::Form(FormDrawing { steps, ..f.clone() })))?;
+                }
+                continue;
+            }
+        };
+        if !b.steps.iter().any(|s| not_made(&s.extra).is_some() || s.extra.as_ref().is_some_and(|m| m.get(LOOKS).is_some())) {
             continue;
         }
         let mut b = b.clone();
         for s in &mut b.steps {
+            s.extra = walls_on_slots(&s.extra, &to);
             let was = looks_in(s);
             if was.is_empty() {
                 continue;

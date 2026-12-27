@@ -235,11 +235,24 @@ fn joined_on(mesh: &Arc<Mesh>, r: &MeshFaces, on: &MeshRef, found: &mut FacesFou
     let mut by = &mut found.same;
     if all.iter().any(Option::is_none) {
         // Before looking for other triangles: a part moved by the width of a panel finds some of its outlines on the panels beside.
-        if let Some(way) = s.moved(r) {
+        let [moved, mirrored] = s.moved(r);
+        if let Some(way) = moved {
             s.taken.fill(false);
             all = s.on_corners(r, &way);
             (at, turn, either) = (way.at, way.turn, way.either);
             by = &mut found.moved;
+        }
+        let missing = |all: &[Option<Vec<u32>>]| all.iter().filter(|f| f.is_none()).count();
+        if let Some(way) = mirrored.filter(|_| missing(&all) > 0) {
+            let had = std::mem::replace(&mut s.taken, vec![false; mesh.faces() as usize]);
+            let held = s.on_corners(r, &way);
+            if missing(&held) < missing(&all) {
+                all = held;
+                (at, turn, either) = (way.at, way.turn, way.either);
+                by = &mut found.moved;
+            } else {
+                s.taken = had;
+            }
         }
     }
     *by += all.iter().flatten().count() as u32;
@@ -477,14 +490,23 @@ impl<'a> Search<'a> {
             })
     }
 
-    /// Where the points of the record are when the whole part was moved, turned, scaled or mirrored: by the matrix its anchors
-    /// tell. None when they didn't move, or some point isn't where it says.
-    fn moved(&self, r: &MeshFaces) -> Option<Way> {
+    /// Where the points of the record are when the whole part was moved, turned, scaled or mirrored: first by the points' numbers as they are, then as they
+    /// were before each triangle was turned round. A mirror does that here (model/transform.rs `reversed`), and Reverse Faces in the game's designer
+    /// (AuScTri::ReverseFacing, OpenShoresMain@063e763 src/lib/math/auscface.h:843-848).
+    fn moved(&self, r: &MeshFaces) -> [Option<Way>; 2] {
         if r.count as usize != self.m.pos.len() || r.anchors.len() < 3 {
-            return None;
+            return [None, None];
         }
+        let mut seen = vec![false; self.m.pos.len()];
+        let before = self.m.tris.iter().flat_map(|t| [t.v[2], t.v[1], t.v[0]]).filter(|i| !std::mem::replace(&mut seen[*i as usize], true));
+        let before: Vec<Vec3> = before.map(|i| self.m.pos[i as usize]).collect();
+        [self.moved_as(r, &self.m.pos), self.moved_as(r, &before)]
+    }
+
+    /// The same by the matrix the record's anchors tell, `pos` being the points by their numbers. None when they didn't move, or some point isn't where it says.
+    fn moved_as(&self, r: &MeshFaces, pos: &[Vec3]) -> Option<Way> {
         let was: Vec<Vec3> = r.anchors.iter().map(|a| a.1).collect();
-        let now: Vec<Vec3> = r.anchors.iter().map(|a| self.m.pos.get(a.0 as usize).copied()).collect::<Option<_>>()?;
+        let now: Vec<Vec3> = r.anchors.iter().map(|a| pos.get(a.0 as usize).copied()).collect::<Option<_>>()?;
         if was.iter().zip(&now).all(|(a, b)| distance(a, b) <= FUZZ) {
             return None;
         }

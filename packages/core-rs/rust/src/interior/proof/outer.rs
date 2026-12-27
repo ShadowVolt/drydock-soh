@@ -198,8 +198,11 @@ fn a_hangar_floor() {
     let opening = format!(r#"{{"op":"addRoomLink","args":[{{"kind":"opening","from":"$Hangar","to":"outside","at":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],"outline":{}}}]}}"#, square(6.0));
     let barrier = r#"{"op":"addPartOfType","args":["Barrier",{"faces":{"shapes":[{"shape":"box","args":[[-6,-6,-0.2],[6,6,0]]}]}}]}"#.to_owned();
     let mut ship = Ship::new(&[body_box([-30.0, -30.0, -20.0], [30.0, 30.0, 22.0]), made("box", "Hangar", [24.0, 24.0, 12.0], &at([0.0; 3])), opening, barrier]);
-    let kept = |ship: &Ship| ship.s().design().parts.iter().filter(|p| p.ty == BARRIER).map(|p| (p.id, p.rev)).collect::<Vec<_>>();
+    // The rim has one too, Drydock's own, which is made again with the opening.
+    let own = |ship: &Ship| ship.link().parts.iter().filter_map(|p| p.part).collect::<Vec<_>>();
+    let kept = |ship: &Ship| ship.s().design().parts.iter().filter(|p| p.ty == BARRIER && !own(ship).contains(&p.id)).map(|p| (p.id, p.rev)).collect::<Vec<_>>();
     let barriers = kept(&ship);
+    assert_eq!(barriers.len(), 1);
     let down = |ship: &Ship| {
         // Straight down through the opening nothing is met but the barrier.
         let of = |p: &&Arc<crate::format::parts::Part>| p.ty != BARRIER && matches!(p.ty, HULL | crate::format::part_types::MESH | crate::format::part_types::ROOM);

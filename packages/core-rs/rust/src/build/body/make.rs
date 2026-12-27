@@ -940,13 +940,7 @@ pub fn remade<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed
     if let Some(NetHome::Room(room)) = net_home(before, part) {
         return remade_room(before, &room, old, x);
     }
-    let stored = drawing_of(before.companion(), part).and_then(|x| x.body());
-    // Ids that were given on the way and not used say nothing.
-    if stored.as_ref() == Some(old) && x.to.steps == old.steps && (BodyDrawing { next: old.next, ..x.to.clone() }) == *old {
-        let named = names(part, x.notes);
-        return Ok(Made::new(before.design().clone(), ChangeEvent::nothing().with_notes(named)));
-    }
-    again(before, part, old, x, false, None)
+    remade_part(before, part, old, x, None)
 }
 
 /// `remade`, where Claude is told again what the cut of step `step` does.
@@ -954,7 +948,17 @@ pub fn remade_telling<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x:
     if matches!(net_home(before, part), Some(NetHome::Room(_))) {
         return remade(before, part, old, x);
     }
-    again(before, part, old, x, false, Some(step))
+    remade_part(before, part, old, x, Some(step))
+}
+
+fn remade_part<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, tell: Option<u32>) -> Result<Made<'a>, SohError> {
+    let stored = drawing_of(before.companion(), part).and_then(|x| x.body());
+    // Ids that were given on the way and not used say nothing.
+    if stored.as_ref() == Some(old) && x.to.steps == old.steps && (BodyDrawing { next: old.next, ..x.to.clone() }) == *old {
+        let named = names(part, x.notes);
+        return Ok(Made::new(before.design().clone(), ChangeEvent::nothing().with_notes(named)));
+    }
+    again(before, part, old, x, false, tell)
 }
 
 /// Notes of a tool with the part they are of.
@@ -1038,6 +1042,7 @@ fn again<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, by_
         let own = if points.is_empty() { HullMotion::Reseat { part, points: None } } else { HullMotion::Moved { part, points } };
         let steps = cuts.kept_looks(played.steps, &played.fits, whole)?;
         let mut told = left_out(told.with_notes(notes.clone()), part, played.notes);
+        told.notes.extend(played.unpainted);
         told.told.extend(played.told.into_iter().filter(|(k, _)| to.steps.get(*k).map(|s| s.id) == tell && tell.is_some()).map(|t| t.1));
         // Lines that the skin bends under. The rest of what lies on it goes along by the motion.
         let (lines, sheets) = if same { (vec![], vec![]) } else { lines_draped(d, s.companion(), part, &Moves::new(&ways, &was, &lies, &kept, vec![]).of_older(older.as_ref()), &now) };
