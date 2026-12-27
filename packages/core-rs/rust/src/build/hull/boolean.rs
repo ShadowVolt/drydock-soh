@@ -2705,10 +2705,13 @@ mod tests {
             c.uv = m.uv.set((0..m.corners_len() as u32).map(|k| (k, [f64::from(k / 3), f64::from(k % 3)])));
             c.finish(Some(m))
         };
-        // In one flat color it is cut as with whole ones.
+        // In one flat color the seam turns where it does with whole ones. The triangles inside a face still meet along its breaks, so there may be more of them, and a point on
+        // a straight run of the seam where a break ends.
         let [plain, with] = [all_plain(&bar), broken(&all_plain(&bar))].map(|m| cut_by(&m, &wall()));
         assert_eq!(teeth(&with, [&all_plain(&bar), &wall()]), Vec::<Vec3>::new());
-        assert_eq!((with.left_out, with.faces.corners_len()), (plain.left_out, plain.faces.corners_len()));
+        let turns = |r: &BooleanResult| seam_points(r).iter().filter(|x| x.1 > 1e-3).map(|x| x.0.map(|k| (k * 1e6).round() as i64)).collect::<BTreeSet<_>>();
+        assert!(plain.left_out > 0.0);
+        assert_eq!((with.left_out, turns(&with)), (plain.left_out, turns(&plain)));
         // On a picture, where each break is a line to be seen, the seam meets it.
         assert_eq!(cut_by(&broken(&bar), &wall()).left_out, 0.0);
     }
