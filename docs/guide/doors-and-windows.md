@@ -2,7 +2,7 @@
 
 On the **Interior** tab, under **Layout**, click **Opening**, choose a kind and click the wall. It cuts the wall and adds what people and crew need to pass.
 
-- **Opening:** a way through without a door. A click on the floor, away from the walls, makes a hatch. People need a [ladder](stairs-and-lifts.md) through it.
+- **Opening:** a way through without a door. A click on the floor, away from the walls, makes a hatch. People need a [ladder](stairs-and-lifts.md) through it. An opening to space in a floor has an open rim: **Rim Barrier** keeps people from stepping off.
 - **Door:** needs a room on the other side, or the outside. Several doors are in the list, see below.
 - **Window:** goes through the hull as well if the outside is behind the wall. In a ceiling it is a skylight. Its glass stays at the hull's surface when you reshape the hull.
 
