@@ -189,8 +189,7 @@ function mendsOf(on: On, p: api.Problem, rooms: readonly RoomId[], roomOf: Reado
   const edits = mendOf(on, p, rooms, roomOf);
   if (!edits?.length || p.repair === undefined) return [];
   const own = p.repair === 'letDrydockKeep' && edits.some((e) => e.args[1] === 'walked');
-  // Its button says what it does here: setRoom is the dark ceilings' glow as well.
-  return [{ by: p.id === 'trim-short' && p.repair === 'setRoom' ? 'trimRoom' : p.repair, edits }, ...(own ? [{ by: 'fitRoomToWalked', edits: [api.fitRoomToWalked(roomRefOf(rooms[0]!))] }] : [])];
+  return [{ by: p.repair, edits }, ...(own ? [{ by: 'fitRoomToWalked', edits: [api.fitRoomToWalked(roomRefOf(rooms[0]!))] }] : [])];
 }
 
 /** The edits that mend a problem, or null when only the user can: a name to choose, a wall to move. A gap's remedies are its offers, which cost a search. */
@@ -209,7 +208,6 @@ function mendOf(on: On, p: api.Problem, rooms: readonly RoomId[], roomOf: Readon
       return [api.keepAboard(ref)];
     case 'setRoom':
       // The dark ceilings: one finding for all their rooms, and one step.
-      if (p.id === 'trim-short') return [api.setRoom(ref, { atHull: 'trim' })];
       return p.id === 'room-dark-ceiling' ? rooms.filter((r) => !isFound(r)).map((r) => api.setRoom(roomRefOf(r), { ceilingGlows: true })) : null;
     case 'letDrydockKeep': {
       // Its title names the parts and surfaces that no longer fit, by their keys.
