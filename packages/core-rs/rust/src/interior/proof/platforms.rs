@@ -620,6 +620,10 @@ fn it_goes_by_its_rooms_name_in_the_game() {
     assert!(notes.is_empty(), "{notes:?}");
     assert_eq!((game_light(&stage, "Tank").0, game_light(&stage, "Stage").0), ("Tank".to_owned(), "Tank".to_owned()));
     assert_eq!(game_light(&lit(&stage, "Stage", "Dim"), "Stage"), ("Stage".to_owned(), 2.0));
+    // Given a name and a light in one step, it is a room of its own to the game, and nobody is told that it isn't.
+    let (garden, notes) = says(&s, r#"{"op":"setRoom","args":["$Deck",{"name":"Garden","light":[{"group":"Hall","light":"Dim","sunlit":false,"pieces":null}]}]}"#).unwrap();
+    assert!(!notes.iter().any(|n| n.contains("for one room")), "{notes:?}");
+    assert_eq!((game_light(&garden, "Garden"), game_light(&garden, "Hall")), (("Garden".to_owned(), 2.0), ("Hall".to_owned(), 1.0)));
 }
 
 /// What stands on a platform is the platform's though its group is the room's: it goes along when that is moved, and into its light when it gets one of its own.

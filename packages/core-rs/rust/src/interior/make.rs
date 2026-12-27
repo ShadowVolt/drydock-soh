@@ -1199,7 +1199,10 @@ impl Op for SetRoom {
         };
         let walls_same = w.room(&key)?.seen == was.seen;
         if renamed {
-            super::rename::rename_parts(&mut w, &key, &was.name)?;
+            // A platform that was in its room's light until now gets a group of its own when it is made again, under the new name.
+            if !light_follows(&was) {
+                super::rename::rename_parts(&mut w, &key, &was.name)?;
+            }
             // Lift stops that go by this room take its name, on their doors and the lift too.
             let lifts: Vec<Text> = w.rooms().links.iter().filter(|(_, l)| l.kind == RoomLinkKind::Lift && rooms_of(l).contains(&key)).map(|(k, _)| k.clone()).collect();
             lifts.iter().try_for_each(|k| super::lifts::follow_stops(&mut w, k))?;
