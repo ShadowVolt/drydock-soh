@@ -128,3 +128,14 @@ describe('a cut made again', () => {
     expect(stops(await call('set_cutter', { part: 1, step: 2, shape: null }))).toBe(0);
   });
 });
+
+describe('a twisted face between edges of several points', () => {
+  it('is built from three points a side', async () => {
+    await add({ shape: 'twisted', args: [[[-5, 0, 0], [0, 0, 0], [5, 0, 0]], [[-5, 0, 12], [0, 0, 12], [5, 0, 12]], 2] });
+    expect(volume(1)).toBeCloseTo(240, 6);
+  });
+
+  it('refuses edges with different numbers of points', async () => {
+    await expect(add({ shape: 'twisted', args: [[[-5, 0, 0], [5, 0, 0]], [[-5, 0, 12], [0, 0, 12], [5, 0, 12]], 2] })).rejects.toThrow(/the same number of points, 2 to 64/);
+  });
+});
