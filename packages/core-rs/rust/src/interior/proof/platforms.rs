@@ -12,12 +12,16 @@ use super::hands::key;
 use super::kit::{also, at, axes, holding, links, made, moves, room, rooms, says, ship};
 use super::rooms::hull;
 use super::{bytes, empty_ship, sound, there_and_back};
+use crate::checks::diagnostics_collision::collision_diagnostics;
+use crate::checks::report::build_ship_report;
+use crate::checks::ship_parts::{check_ship_parts, PartCheckOptions};
 use crate::companion::index::write_companion;
 use crate::companion::text::read_companion;
 use crate::companion::{Companion, LinkEnd, OwnedJob, RoomRecord, RoomsEntry, Text};
 use crate::format::part_types::ROOM_VOID;
+use crate::format::parts::PartId;
 use crate::geometry::voids::open_edges;
-use crate::interior::checks::interior_problems;
+use crate::interior::checks::{interior_problems, unanswered};
 use crate::interior::costs::{HULL_INSET_FT, WALKED_FACES};
 use crate::interior::extent::part_bounds;
 use crate::interior::platforms::{extra_changed, held_edges, host_of, platform_height, platform_of, platforms_in, whole_floor, with_held_edges, with_platform, Platform, Reach};
@@ -803,4 +807,32 @@ fn the_distance_changes_and_comes_back() {
     assert!(bytes(&back).unwrap() == bytes(&s).unwrap(), "the first distance again, and all is as it was");
     // More than there is room for is refused, and so is less than none.
     assert!(set(&s, 24.0).is_err() && set(&s, -1.0).is_err());
+}
+
+// ------------------------------------------------------------------ what the check says of it
+
+/// The parts named by the notes of a room void in no Room part that are left once the record has had its say.
+fn left_without_room(s: &State) -> Vec<PartId> {
+    let all = collision_diagnostics(s.design()).unwrap();
+    let left = unanswered(s.design(), s.companion(), all).unwrap();
+    left.into_iter().filter(|p| p.id == "void-without-room").flat_map(|p| p.parts).collect()
+}
+
+/// A room from a hull part has no walls, and its platform's space lies over the slab: no Room part is round it, and none is missing. One made by hand is told as before.
+#[test]
+fn a_platforms_space_is_no_void_left_outside_a_room() {
+    let s = Deck::new("Deck", "Cupola", at([0.3, -0.4, 1.7]), rect(16.0, 12.0)).put_in(&box_cupola());
+    assert!(collision_diagnostics(s.design()).unwrap().iter().any(|p| p.id == "void-without-room"), "the designer's own note, before the record answers it");
+    assert_eq!(left_without_room(&s), Vec::<PartId>::new());
+    let by_hand = also(&s, r#"{"op":"addPartOfType","args":["RoomVoid",{"faces":{"shapes":[{"shape":"box","args":[[20,10,10],[28,16,18]]}]}}]}"#);
+    assert_eq!(left_without_room(&by_hand).len(), 1);
+}
+
+/// The game counts rooms by the group names of room voids (auscreport.cpp:1128-1134, 1659-1660), so a platform is a second one to it, and Finalize says so.
+#[test]
+fn the_game_counts_a_platform_as_a_room_of_its_own() {
+    let s = Deck::new("Deck", "Cupola", at([0.3, -0.4, 1.7]), rect(16.0, 12.0)).put_in(&box_cupola());
+    let report = build_ship_report(s.design(), &Default::default()).unwrap().unwrap();
+    let found = check_ship_parts(s.design(), &report, true, &PartCheckOptions { encoded: None }).unwrap().problems;
+    assert!(found.iter().any(|p| p.id == "no-doors"));
 }
