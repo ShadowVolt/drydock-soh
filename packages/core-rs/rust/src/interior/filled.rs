@@ -18,7 +18,7 @@ use super::shape::{separate, Shell, MIDDLE_FT};
 use super::solid::{Build, Flat, Solid};
 use super::solids::directions;
 use super::split::bodies;
-use super::stand::{long_way, stands_in};
+use super::stand::{long_way, stands_in, wall_way, Stands};
 use super::work::Work;
 use crate::build::hull::kernel::{plane_axes, signed_volume, Tri, TriGrid};
 use crate::build::hull::rings::goes_through;
@@ -955,16 +955,29 @@ fn upright(form: &Arc<Mesh>, down: &Vec3) -> Result<Option<Vec<Arc<Mesh>>>, SohE
 /// People on the floors of a closed hull (stand.rs), and the form over them from out of reach on. Both have one gravity, so it makes no difference which the game picks where they
 /// overlap. A hull that nobody could stand in gives the form alone.
 fn with_floors(faces: &Arc<Mesh>, form: &Arc<Mesh>, down: &Vec3, inset_ft: f64, people: f64) -> Result<Vec<Shell>, SohError> {
-    // The floors go along x with down at -z.
+    /// With less of its floor than this a hull is tried once more, along its walls and in pieces. Any other keeps the floor it has.
+    const FLOOR_ENOUGH: f64 = 0.5;
     let up = scale(down, -1.0);
     let flat = plane_axes(&up);
-    let [c, s] = long_way(faces, &flat);
-    let x = add_scaled(&scale(&flat[0], c), &flat[1], s);
-    let y = cross(&up, &x);
-    let to: Mat4 = [x[0], x[1], x[2], 0.0, y[0], y[1], y[2], 0.0, up[0], up[1], up[2], 0.0, 0.0, 0.0, 0.0, 1.0];
-    let back: Mat4 = [x[0], y[0], up[0], 0.0, x[1], y[1], up[1], 0.0, x[2], y[2], up[2], 0.0, 0.0, 0.0, 0.0, 1.0];
-    let turned = transform_faces(form, &to)?;
-    let stands = stands_in(&transform_faces(faces, &to)?, &turned, inset_ft, people)?;
+    // The floors go along x with down at -z.
+    let along = |[c, s]: Vec2, in_pieces: bool| -> Result<(Mat4, Arc<Mesh>, Option<Stands>), SohError> {
+        let x = add_scaled(&scale(&flat[0], c), &flat[1], s);
+        let y = cross(&up, &x);
+        let to: Mat4 = [x[0], x[1], x[2], 0.0, y[0], y[1], y[2], 0.0, up[0], up[1], up[2], 0.0, 0.0, 0.0, 0.0, 1.0];
+        let back: Mat4 = [x[0], y[0], up[0], 0.0, x[1], y[1], up[1], 0.0, x[2], y[2], up[2], 0.0, 0.0, 0.0, 0.0, 1.0];
+        let turned = transform_faces(form, &to)?;
+        let stands = stands_in(&transform_faces(faces, &to)?, &turned, inset_ft, people, in_pieces)?;
+        Ok((back, turned, stands))
+    };
+    let long = long_way(faces, &flat);
+    let (mut back, mut turned, mut stands) = along(long, false)?;
+    if let Some(had) = stands.as_ref().map(|s| s.share).filter(|x| *x < FLOOR_ENOUGH) {
+        let again = along(wall_way(faces, &flat, &long), true)?;
+        if again.2.as_ref().is_some_and(|s| s.share > had) {
+            (back, turned, stands) = again;
+        }
+    }
+    let stands = stands.filter(|s| !s.floors.is_empty());
     let mut over = Solid::of_mesh(&turned);
     if let Some(s) = &stands {
         over = s.over.of(&over)?;
