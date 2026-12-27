@@ -7,6 +7,7 @@ use super::far_doors::{orders, stopped};
 use super::kit::{at, door, edit_on, gaps, links, made, room, rooms, ship};
 use super::platforms::walk::Walks;
 use crate::companion::{LinkEnd, OwnedJob};
+use crate::geometry::rasterise::mesh_tris;
 use crate::geometry::state::flight_state;
 use crate::model::change::Who;
 use crate::model::document::DesignDocument;
@@ -18,9 +19,13 @@ const UP: Vec3 = [0.0, 0.0, 1.0];
 
 /// A hull part 60 by 40 ft and 30 high that is all one room, and more hull parts, each a box: the first is part 2.
 fn cabin(more: &[[Vec3; 2]]) -> DesignDocument {
+    cabin_with(more, "")
+}
+
+fn cabin_with(more: &[[Vec3; 2]], how: &str) -> DesignDocument {
     let box_ = |[lo, hi]: &[Vec3; 2]| format!(r#"{{"op":"addPartOfType","args":["Hull",{{"faces":{{"shapes":[{{"shape":"box","args":[{lo:?},{hi:?}]}}]}}}}]}}"#);
     let mut edits: Vec<String> = more.iter().map(box_).collect();
-    edits.push(r#"{"op":"makeRoom","args":[{"inside":1},{"name":"Cabin"}]}"#.to_owned());
+    edits.push(format!(r#"{{"op":"makeRoom","args":[{{"inside":1}},{{"name":"Cabin"{how}}}]}}"#));
     let s = ship([-30.0, -20.0, -15.0], [30.0, 20.0, 15.0], &edits);
     DesignDocument::new(s.design().clone(), Some(s.companion().clone())).unwrap()
 }
@@ -96,8 +101,8 @@ fn a_hallway_and_a_platform_through_a_hull_part() {
 }
 
 /// A hallway out of the cabin with a platform at its mouth, through a second hull part or in the open.
-fn with_a_stage(more: &[[Vec3; 2]]) -> DesignDocument {
-    let mut d = cabin(more);
+fn with_a_stage(more: &[[Vec3; 2]], how: &str) -> DesignDocument {
+    let mut d = cabin_with(more, how);
     go(&mut d, r#"{"op":"addCorridor","args":[{"run":{"start":[-30,0,-5],"legs":[{"id":"l1","to":[-90,0,-5]}],"closed":false,"width":8,"height":10},"name":"Hallway"}]}"#);
     go(&mut d, &platform("Stage", [32.0, 8.0, 5.0], [-14.0, 0.0, -5.0], r##","joint":"#0""##));
     d
@@ -119,14 +124,17 @@ fn led(s: &State) -> (Option<String>, bool) {
 #[test]
 fn a_mouth_whose_platform_goes_up_or_down() {
     let into = |x: &str| Some(x.to_owned());
-    let whole = [(-3.3, into("Cabin")), (-2.0, into("Cabin")), (-1.0, into("Stage")), (1.0, into("Stage")), (2.0, None), (3.3, None), (5.0, into("Cabin"))];
-    for more in [vec![MAIN], vec![]] {
+    let gravity = r#","gravity":[{"mode":"on","down":{"kind":"flat","dir":[0,0,-1]},"middle":"nobody","pieces":null}]"#;
+    for (more, how) in [(vec![MAIN], ""), (vec![], ""), (vec![MAIN], gravity)] {
+        // In a room with gravity all that is over the platform is the platform's.
+        let low = if how.is_empty() { "Cabin" } else { "Stage" };
+        let whole = [(-3.3, into(low)), (-2.0, into(low)), (-1.0, into("Stage")), (1.0, into("Stage")), (2.0, None), (3.3, None), (5.0, into("Cabin"))];
         for alone in [false, true] {
-            let mut d = with_a_stage(&more);
+            let mut d = with_a_stage(&more, how);
             assert_eq!(led(d.state()), (into("Stage"), true));
             let start = bytes(d.state()).unwrap();
             for (up, wanted) in &whole {
-                let what = format!("{} hull parts, up by {up}, the platform alone: {alone}", more.len() + 1);
+                let what = format!("{} hull parts{how}, up by {up}, the platform alone: {alone}", more.len() + 1);
                 let step = |z: f64| if alone { format!(r#"{{"op":"moveRooms","args":[["$Stage"],{:?}]}}"#, at([0.0, 0.0, z])) } else { format!(r#"{{"op":"transformParts","args":[[1],{:?}]}}"#, at([0.0, 0.0, z])) };
                 let e = edit_on(d.state(), &step(*up));
                 let told = d.apply(&Command::one(e), Who(0), &mut Cx::default()).unwrap_or_else(|why| panic!("{what}: {}", why.message)).event.notes.clone();
@@ -138,6 +146,25 @@ fn a_mouth_whose_platform_goes_up_or_down() {
                 assert!(d.undo().is_some() && d.undo().is_some() && bytes(d.state()).unwrap() == start, "{what}: undone, it is another ship");
             }
         }
+    }
+}
+
+/// Apart for a platform's sake, the two are joined again when it is deleted, and no wall is left across the hallway's end.
+#[test]
+fn a_mouth_is_open_again_when_the_platform_before_it_goes() {
+    for up in [2.0, 3.3] {
+        let mut d = with_a_stage(&[MAIN], "");
+        let walled = |s: &State| {
+            let r = room(s, "Hallway");
+            let seen = r.parts.iter().filter(|p| p.job == OwnedJob::Surfaces).filter_map(|p| s.design().parts.held(p.part?));
+            let across = seen.flat_map(|p| p.meshes()).filter(|m| mesh_tris(m).any(|t| t.iter().all(|q| (q[0] + 30.0).abs() < 0.02))).count();
+            across > 0
+        };
+        assert!(!walled(d.state()));
+        go(&mut d, &format!(r#"{{"op":"transformParts","args":[[1],{:?}]}}"#, at([0.0, 0.0, up])));
+        assert!(led(d.state()) == (None, false) && walled(d.state()), "up by {up}");
+        go(&mut d, r#"{"op":"removeRoom","args":["$Stage"]}"#);
+        assert_eq!((led(d.state()), walled(d.state())), ((Some("Cabin".to_owned()), true), false), "up by {up}");
     }
 }
 
