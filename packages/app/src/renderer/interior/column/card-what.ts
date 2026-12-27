@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: MIT
 // The card's "Shape": what a pull was taken for and what it could be instead; room or hallway; what one sees; where people can be; and what is done with its shape: a
-// hallway's way, its place, its scale, Split, Try a Ship in It, and saving it.
+// hallway's way, its place, its scale, Split, Try a Ship in It, and saving it. Of a room that is all of a hull part's inside also its inner walls, what one sees without them,
+// and how far from the hull people stop.
 import * as api from '@drydock-soh/core/api';
 import type { InteriorAction } from '../../../shared/interior-menu';
-import { isFound, roomRefOf, type RoomId, type RoomListRow, type RoomView } from '../../../shared/interior-protocol';
+import { isFound, nowOf, roomRefOf, type RoomId, type RoomListRow, type RoomView } from '../../../shared/interior-protocol';
 import type { Settings } from '../../../shared/ipc';
 import { TEXT } from '../../../shared/text';
 import { el, setText, syncChildren } from '../../systems/dom';
 import { reportRefusal } from '../../workspaces';
-import { parseLength } from '../../units';
+import { formatLength, parseLength } from '../../units';
+import { rowOf } from '../../view/part-rows';
 import { changeSettings } from '../app-settings';
 import type { InteriorDeps } from '../deps';
-import { button, Check, Choice, field, gray, lengthText, TypedField } from '../fields';
+import { button, Check, Choice, field, gray, lengthText, shared, TypedField } from '../fields';
+import { Follower } from '../follow';
 import { roomOfGrab } from '../hands/held';
 import { Choice as Seg } from '../joint-form';
 import { picturesOf } from '../new-room';
-import { commitRooms, inTurn } from '../room-edits';
+import { commitRooms, inTurn, isFilled, NEAR_HULL_FT, staysWithHull } from '../room-edits';
 import { RoomLook } from '../room-look';
 import { SavedRooms } from '../saved-rooms';
 import type { InteriorChange } from '../state';
@@ -33,8 +36,23 @@ export function peopleIn(r: Pick<api.RoomRecord, 'seen' | 'walked'>): People {
   const { seen, walked } = r;
   if (walked === null) return 'nowhere';
   if (walked === 'seen') return 'same';
-  // A model has no floor of its own to go by: where people can be is fitted to it, and goes with it.
-  return walked.kind === 'fit' && isModel(seen) ? 'same' : 'own';
+  // A model has no floor of its own to go by: where people can be is fitted to it, and goes with it. So it is with a hull part's inside.
+  return isFilled(walked) || (walked.kind === 'fit' && isModel(seen)) ? 'same' : 'own';
+}
+
+/** Whether a room was made of one hull part before all of the part's inside could be one: Refit Walkable Space gives it that. */
+export function fittedToHull(d: api.Design, { seen, walked, gravity }: Pick<api.RoomRecord, 'seen' | 'walked' | 'gravity'>): boolean {
+  if (seen.kind !== 'parts' || walked === null || walked === 'seen' || walked.kind !== 'fit') return false;
+  const [part, more] = seen.ids;
+  return part !== undefined && more === undefined && String(walked.of) === String(part) && rowOf(d, part)?.type === api.PART_TYPES.Hull && gravity.every((a) => a.mode === 'on' && a.down.kind === 'flat');
+}
+
+/** How far people stay from the hull in a room of a hull part, or one that is trimmed to the hull, where nothing set is the core's own distance ('auto'); null for any other room. */
+export function insetOf(r: api.RoomRecord): number | 'auto' | null {
+  if (isFilled(r.walked)) return r.walked.insetFt;
+  if (nowOf(r).atHull !== 'trim') return null;
+  const set = r.extra?.hullInsetFt;
+  return typeof set === 'number' ? set : 'auto';
 }
 
 /** What the card's first row says while it is closed: "Hallway", "Room, plain floor", "Room, a model, people: nowhere". */
@@ -94,6 +112,15 @@ class WhatRow implements CardRow {
   private readonly pictureRow: HTMLElement;
   private readonly people: Seg<People>;
   private readonly atHull: Seg<api.RoomHull>;
+  /** Of a hull part's inside: walls of its own, and in a line what one sees without them and how far from the hull people stop. */
+  private readonly innerWalls: Check;
+  private readonly inHull = el('p', 'note');
+  private readonly inset: TypedField<string>;
+  private readonly insetRow: HTMLElement;
+  private readonly refit: HTMLButtonElement;
+  private readonly space: Follower<'hullSpace'>;
+  /** How far from the hull people stop at the most, in room `of`. */
+  private stops: { readonly of: RoomId; readonly ft: number } | null = null;
   private readonly fit: WalkedFit;
   private readonly way: WayForm;
   private readonly place: readonly TypedField<RoomId>[];
@@ -131,6 +158,37 @@ class WhatRow implements CardRow {
 
     this.people = new Seg<People>(c.people.title, [['same', c.people.same], ['own', c.people.own], ['nowhere', c.people.nowhere]], (p) => void this.setPeople(p), `${c.people.tip} ${c.people.nowhereTip}`);
     this.atHull = new Seg<api.RoomHull>(c.hull.title, [['whole', c.hull.whole], ['cut', c.hull.cut], ['trim', c.hull.trim]], (h) => void setRooms(d, this.held.look, { atHull: h }, t.label.set(t.setWhat.atHull)).then(() => this.draw()), c.hull.tip);
+    const h = TEXT.interior.shape;
+    this.innerWalls = new Check(h.line, (on) => void setRooms(d, this.held.look, { innerWalls: on }, t.label.set(t.setWhat.innerWalls)).then(() => this.draw()), h.lineTip);
+    this.inset = new TypedField<string>({
+      placeholder: h.insetAuto,
+      take: (text, of) => {
+        const ft = parseLength(text, d.ctx.units());
+        if (ft === null) return TEXT.units.notALength(text);
+        const ids = of.split('\0').filter(Boolean);
+        void inTurn(d, () => commitRooms(d, t.label.set(t.setWhat.inset), ids, ids.map((id) => api.setRoom(roomRefOf(id), { insetFt: ft }))))
+          .catch((e: unknown) => reportRefusal(e, d.ctx.status))
+          .then(() => this.draw());
+        return null;
+      },
+    });
+    this.insetRow = field(h.inset, this.inset.element);
+    this.refit = button(h.refit, () => {
+      const [id] = d.state.rooms;
+      if (id !== undefined) void commitRooms(d, TEXT.interior.kept.label.refit, [id], [api.refitWalked(roomRefOf(id))], (notes) => notes.join(' ') || null).then(() => this.draw());
+    });
+    this.space = new Follower<'hullSpace'>({
+      host: () => d.host(),
+      ask: () => {
+        const id = this.filledRoom();
+        return id === null ? null : { kind: 'hullSpace', room: roomRefOf(id) };
+      },
+      got: (a) => {
+        const of = this.filledRoom();
+        this.stops = a && of !== null ? { of, ft: a.farthestFt } : null;
+        this.draw();
+      },
+    });
     this.fit = new WalkedFit(d, () => this.showPeople(), () => d.state.openTool('walkedSpace', {}));
     this.way = new WayForm(d);
 
@@ -186,6 +244,7 @@ class WhatRow implements CardRow {
     this.acts.append(...this.actButtons.map(([, b]) => b));
     this.saved = new SavedRooms(d);
     this.offs = [d.ctx.view.onUnits(() => this.draw()), d.held.onChange(() => this.showTook()), () => this.held.drop()];
+    this.space.changed();
     this.draw();
   }
 
@@ -204,6 +263,10 @@ class WhatRow implements CardRow {
     this.saved.update(what);
     this.fit.update(what);
     if (what.has('design')) this.slopes = null;
+    if (what.has('design') || what.has('rooms')) {
+      this.stops = null;
+      this.space.changed();
+    }
     this.draw();
   }
   dispose(): void {
@@ -211,16 +274,24 @@ class WhatRow implements CardRow {
     for (const off of this.offs) off();
     this.saved.dispose();
     this.fit.dispose();
+    this.space.stop();
     this.element.remove();
   }
 
   private flushTyped(): void {
     for (const f of this.place) f.enter();
     this.floorHeight.enter();
+    this.inset.enter();
     this.times.enter();
   }
+  /** The one picked room, when it is all of a hull part's inside. */
+  private filledRoom(): RoomId | null {
+    const [id, more] = this.d.state.rooms;
+    const r = id !== undefined && more === undefined ? recordOf(this.d, id) : null;
+    return r && isFilled(r.walked) ? id! : null;
+  }
   /** A room's frame and space, by its record, or for a found one by the worker's answer. */
-  private roomShape(id: RoomId): Pick<RoomView, 'frame' | 'seen'> | null {
+  private roomShape(id: RoomId): Pick<RoomView, 'frame' | 'seen' | 'walked'> | null {
     const rec = recordOf(this.d, id);
     if (rec) return rec;
     const { room } = this.held.look;
@@ -305,6 +376,12 @@ class WhatRow implements CardRow {
     }));
     const [one] = ids;
     const record = ids.length === 1 ? recordOf(d, one!) : null;
+    // What one sees of a hull part is all of its inside, and that is where people can be.
+    if (to === 'same' && record?.seen.kind === 'hull' && record.seen.ids.length === 1) {
+      this.fit.leave();
+      await commitRooms(d, t.walls, [one!], [api.reshapeRoom(roomRefOf(one!), { inside: record.seen.ids[0]!, frame: record.frame })], (notes) => notes.join(' ') || null);
+      return this.draw();
+    }
     if (to === 'same' && record && modelOf(record)) return this.fit.fit({});
     this.fit.leave();
     // Among several a model stays as it is: its fit is looked at before it is taken.
@@ -321,7 +398,7 @@ class WhatRow implements CardRow {
       d.ctx.status('refused' in a ? a.refused : TEXT.interior.movedOn, 'warning');
       return false;
     }
-    const by = ft - a.found.frame[4 * axis + 3]!;
+    const by = ft - a.found.middle[axis];
     if (Math.abs(by) < 1e-4) return false;
     const m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
     m[4 * axis + 3] = by;
@@ -441,11 +518,29 @@ class WhatRow implements CardRow {
     const hullMode = ofAll(d, look, (r) => r.atHull);
     this.atHull.show(hullMode === 'mixed' ? null : hullMode);
     this.way.show();
-    const seen = one === null ? null : this.seen(one);
+    const shape = one === null ? null : this.roomShape(one);
+    const seen = shape?.seen ?? null;
+    const byHull = shape !== null && staysWithHull(shape);
     const u = d.ctx.units();
+    const kept = ids.flatMap((id) => recordOf(d, id) ?? []);
+    const all = kept.length === ids.length;
+    const filled = all && kept.every((r) => isFilled(r.walked));
+    const h = TEXT.interior.shape;
+    if (filled) {
+      const walls = shared(kept, (r) => r.seen.kind !== 'hull');
+      this.innerWalls.show(walls);
+      setText(this.inHull, [walls === false ? h.seeThrough : '', one !== null && this.stops?.of === one ? h.stopsAt(formatLength(this.stops.ft, u)) : ''].filter(Boolean).join(' '));
+    }
+    const insets = all ? kept.map(insetOf) : [];
+    const hasInset = insets.length > 0 && insets.every((x) => x !== null);
+    if (hasInset) {
+      const [first] = insets;
+      this.inset.show(!insets.every((x) => x === first) ? TEXT.interior.card.differs : typeof first === 'number' ? lengthText(first, u) : '', ids.join('\0'));
+      this.insetRow.title = h.insetTip(formatLength(NEAR_HULL_FT, u));
+    } else this.inset.enter();
+    const refits = one !== null && all && fittedToHull(d.host().design, kept[0]!);
     if (one !== null) {
-      const stays = seen?.kind === 'hull' ? t.hullPlace : null;
-      this.place.forEach((f, i) => f.show(view ? lengthText(view.frame[4 * i + 3]!, u) : '', one, view ? stays : t.reading));
+      this.place.forEach((f, i) => f.show(view ? lengthText(view.middle[i]!, u) : '', one, view ? (byHull ? t.hullPlace : null) : t.reading));
       this.times.show('', one);
     } else {
       for (const f of this.place) f.enter();
@@ -467,10 +562,10 @@ class WhatRow implements CardRow {
       gray(b, one === null ? t.oneRoom : can === true ? null : typeof can === 'string' ? can : '', TEXT.keymap[a].what);
     }
     syncChildren(this.element, [
-      this.took, ...(looks ? [] : [this.kind.el]), this.seesRow, ...(seen && isModel(seen) ? [this.seesModel] : []), ...(flat ? [this.pictureRow] : []),
+      this.took, ...(looks ? [] : [this.kind.el]), this.seesRow, ...(filled ? [this.innerWalls.element, ...(this.inHull.textContent ? [this.inHull] : [])] : seen && isModel(seen) ? [this.seesModel] : []), ...(flat ? [this.pictureRow] : []),
       // Plain walls stop sight by themselves.
       ...(ofAll(d, look, (r) => r.surfaces.walls) !== 'plain' ? [this.sight.element] : []),
-      this.people.el, this.fit.element, ...(seen?.kind === 'hull' ? [] : [this.atHull.el]), this.way.el,
+      this.people.el, this.fit.element, ...(refits ? [this.refit] : []), ...(byHull ? [] : [this.atHull.el]), ...(hasInset ? [this.insetRow] : []), this.way.el,
       ...(one !== null ? [this.placeRow] : []), ...(showFloor ? [this.floorRow] : []), ...(looks && one !== null ? [this.scaleRow] : []), ...(one !== null ? [this.acts] : []), this.saved.element,
     ]);
     this.again();

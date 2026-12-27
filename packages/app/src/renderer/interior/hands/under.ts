@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 // What of a room lies under the pointer: the place the view's ray meets first, and the thing the core says is there. The wall of a room counts, drawn or not; what stands in a
 // room is no part of it and is left to whoever has things. It is asked in the page, by the record alone, so it can be asked at each move of the pointer.
+import * as THREE from 'three';
 import * as api from '@drydock-soh/core/api';
 import { roomRefOf, type RoomId } from '../../../shared/interior-protocol';
 import { surfaceHit } from '../../view/landing';
 import { hitsAt } from '../../view/picking';
-import { castOnce } from '../../view/ship-ray';
+import { castInAndOut, castOnce } from '../../view/ship-ray';
 import type { InteriorDeps, Px } from '../deps';
 import { minus, plus, pxBetween, size } from '../draw';
 import { SNAP_PX } from '../snaps';
@@ -115,6 +116,30 @@ export function metAt(d: InteriorDeps, px: Px): ReturnType<typeof surfaceHit> {
   return hit && 'part' in hit && !hitsAt(view.scene, ray, skip, cast).includes(hit.part) ? null : hit;
 }
 
+/**
+ * The wall of a room made of a hull part that the ray meets, nearer than `within`: the first place where it goes out through a face of the room's parts, so where it meets one
+ * from inside. No room has such a part as its own, and one that is glass isn't met, so metAt knows nothing of it. A part's box is tried before its faces.
+ */
+function hullWall(d: InteriorDeps, ray: THREE.Ray, within: number): { readonly room: RoomId; readonly point: api.Vec3 } | null {
+  const { scene } = d.ctx.view;
+  const planes = scene.clipPlanes();
+  const at = new THREE.Vector3();
+  const box = new THREE.Box3();
+  let best: { readonly room: RoomId; readonly point: api.Vec3 } | null = null;
+  let near = within;
+  for (const [room, r] of Object.entries(d.host().companion.rooms?.rooms ?? {})) {
+    const walked = r.walked !== null && r.walked !== 'seen' ? r.walked : null;
+    const of = walked?.kind === 'filled' ? walked.of : r.seen.kind === 'hull' ? r.seen.ids : [];
+    for (const id of of) {
+      const part = scene.object(id);
+      if (!part || !ray.intersectsBox(box.setFromObject(part))) continue;
+      const out = castInAndOut(part, ray).find((h) => !h.into && planes.every((p) => p.distanceToPoint(ray.at(h.at, at)) >= 0));
+      if (out && out.at < near) [best, near] = [{ room, point: ray.at(out.at, at).toArray() as unknown as api.Vec3 }, out.at];
+    }
+  }
+  return best;
+}
+
 /** Where else an edge is looked for, and how much nearer to the eye it is than what is met, at least. */
 const ROUND: readonly Px[] = [[0, 0.7], [0, -0.7], [0.7, 0], [-0.7, 0]];
 const NEARER_FT = 0.5;
@@ -152,8 +177,10 @@ function there(d: InteriorDeps, px: Px, within = Infinity): Under | { readonly p
   const { view, selection } = d.ctx;
   const ray = view.viewport.ray(px);
   const host = d.host();
-  const hit = metAt(d, px);
-  if (!hit || size(minus(hit.point, [ray.origin.x, ray.origin.y, ray.origin.z])) > within) return null;
+  const far = (p: api.Vec3): number => size(minus(p, [ray.origin.x, ray.origin.y, ray.origin.z]));
+  const met = metAt(d, px);
+  const hit = hullWall(d, ray, met ? far(met.point) : Infinity) ?? met;
+  if (!hit || far(hit.point) > within) return null;
   let room: RoomId;
   if ('part' in hit) {
     // A wall that was picked by itself is a part, as anything else that isn't a room.

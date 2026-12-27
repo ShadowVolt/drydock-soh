@@ -4,6 +4,7 @@
 import * as api from '@drydock-soh/core/api';
 import { appSettings } from './app-settings';
 import { FittedSizes } from './players';
+import { bothSides } from './hands/both-sides';
 import { roomRefOf, type RoomId } from '../../shared/interior-protocol';
 import { TEXT } from '../../shared/text';
 import { FEET_PER_METER } from '../../shared/grid-snap';
@@ -77,7 +78,7 @@ export async function makePlatform(d: InteriorDeps, shape: api.RoomShape, platfo
   const s = await appSettings();
   if (d.host() !== host) return null;
   const before = new Set(Object.keys(host.companion.rooms?.rooms ?? {}));
-  const edit = api.makeRoom(shape, { name: freeName(roomNames(d), TEXT.interior.newRoom.platformName), ...picturesOf(s.newRoomPictures), platform: { ...platform, in: roomRefOf(platform.in) } });
+  const edit = api.makeRoom(shape, { name: freeName(roomNames(d), TEXT.interior.newRoom.platformName), ...picturesOf(s.newRoomPictures), platform: { ...platform, in: roomRefOf(platform.in) }, ...(bothSides() ? { twin: true } : {}) });
   if (!(await commitRooms(d, TEXT.interior.outline.label.platform, [platform.in], [edit])) || d.host() !== host) return null;
   // A room found in the ship is kept from now on as well, and is new by its key.
   const made = Object.entries(host.companion.rooms?.rooms ?? {}).find(([k, r]) => !before.has(k) && r.extra?.platform !== undefined)?.[0] ?? null;

@@ -3,13 +3,14 @@
 import * as api from '@drydock-soh/core/api';
 import { roomRefOf, type RoomView } from '../../../shared/interior-protocol';
 import { TEXT } from '../../../shared/text';
+import { staysWithHull } from '../room-edits';
 
 type Axis = 0 | 1 | 2;
 
 /** Why a size of the room can't be typed, by width, length and height; null where it can. */
-export function sizeLocks(room: Pick<RoomView, 'seen'>): readonly [string | null, string | null, string | null] {
+export function sizeLocks(room: Pick<RoomView, 'seen' | 'walked'>): readonly [string | null, string | null, string | null] {
   const t = TEXT.interior.room;
-  if (room.seen.kind === 'hull') return [t.hullSize, t.hullSize, t.hullSize];
+  if (staysWithHull(room)) return [t.hullSize, t.hullSize, t.hullSize];
   return room.seen.kind === 'run' ? [null, t.corridorLength, null] : [null, null, null];
 }
 
@@ -24,13 +25,14 @@ export function sizeEdits(room: RoomView, size: api.Vec3): readonly api.Edit[] {
     return [of(0), of(1), of(2)];
   };
   const { seen } = room;
+  if (staysWithHull(room)) return [];
   if (seen.kind === 'run') {
     const out: api.Edit[] = [];
     if (changed[0]) out.push(api.editCorridor(ref, { ...seen.run, width: size[0] }));
     if (changed[2]) out.push(api.resizeRoom(ref, 'ceiling', by[2]!));
     return out;
   }
-  if (seen.kind !== 'pieces') return seen.kind === 'hull' ? [] : [api.scaleRoom(ref, ratio(changed))];
+  if (seen.kind !== 'pieces') return [api.scaleRoom(ref, ratio(changed))];
   const out: api.Edit[] = [];
   // A round room stays round, or becomes a longer one with round ends: its outline is drawn anew about its middle.
   const round = changed[0] || changed[1] ? roundOutline(seen.pieces, size[0], size[1]) : null;

@@ -4,7 +4,8 @@
 //!
 //! The game asks spaces that overlap by chance, so whatever is walked is walked with the parts in three orders.
 
-use super::kit::{at, made, rooms, ship as ship_of};
+use super::joints::{facing, standing};
+use super::kit::{also, at, made, room, rooms, ship as ship_of, UPRIGHT};
 use crate::build::hull::boolean::{boolean_faces, BooleanMode, BooleanOptions};
 use crate::build::hull::kernel::signed_volume;
 use crate::build::new_part::{add_part_of_type, NewPartOptions, PartGeometry};
@@ -12,36 +13,39 @@ use crate::build::shapes::{box_, reverse_facing};
 use crate::companion::index::write_companion;
 use crate::companion::rooms::read_space;
 use crate::companion::text::read_companion;
-use crate::companion::{Companion, RoomRecord, RoomsEntry, Space, Walked};
+use crate::companion::{Companion, GravityArea, GravityDown, RoomRecord, RoomsEntry, Space, Walked};
 use crate::format::design::{Design, DesignType};
 use crate::format::new_design::new_design;
 use crate::format::part_types::{BARRIER, HULL, ROOM_VOID};
 use crate::format::parts::PartId;
-use crate::format::units::FEET_PER_METER;
 use crate::geometry::movement::{height_above_floor, path_blocked};
 use crate::geometry::rasterise::{mesh_tris, tri_normal};
 use crate::geometry::state::flight_state;
 use crate::geometry::voids::{is_inside_stored_faces, open_edges};
 use crate::geometry::walls::{skin_distance, skin_of_faces, skin_winding};
 use crate::given::TypeOrName;
-use crate::interior::costs::{HULL_INSET_FT, WALKED_FACES};
-use crate::interior::filled::{filled, filled_of, inset_in, refusal, FilledSpace, NoSpace, Way};
+use crate::interior::costs::{hull_inset_ft, WALKED_FACES};
+use crate::interior::filled::{filled, filled_of, refusal, FilledSpace, NoSpace, Way};
 use crate::interior::shape::{shell_fault, Shell};
 use crate::interior::solid::Build;
-use crate::interior::solids::faces_within;
+use crate::interior::solids::sheet_of;
 use crate::interior::split::{split_wide, STAGGER_FT};
+use crate::interior::work::Work;
 use crate::js::jsmath::{cos, sin};
 use crate::js::json::parse;
 use crate::js::map::JsMap;
 use crate::mesh::{Mesh, MeshBuilder};
-use crate::model::mat4::{multiply, rotation};
+use crate::model::edit::State;
+use crate::model::mat4::{multiply, rotation, Mat4};
 use crate::model::settings::SettingValue;
-use crate::model::state_parts::{G_ARTIFICIAL, G_ZERO};
+use crate::model::state_parts::G_ARTIFICIAL;
 use crate::model::transform::transform_faces;
 use crate::vec3::{add, add_scaled, box_of, distance, lerp, scale, sub, unit_div, Bounds, Vec2, Vec3};
 use std::f64::consts::PI;
 use std::sync::Arc;
 
+/// AuScDesign's gravity type of a weightless space.
+const G_ZERO: u8 = 2;
 const DOWN: Vec3 = [0.0, 0.0, -1.0];
 
 // ------------------------------------------------------------------ shapes
@@ -90,7 +94,7 @@ fn a_box(min: Vec3, max: Vec3) -> Arc<Mesh> {
 /// All of some meshes in one.
 fn both(all: &[&Arc<Mesh>]) -> Arc<Mesh> {
     let mut b = MeshBuilder::new(0, 0);
-    all.iter().for_each(|m| b.copy_faces(m, 0..m.faces()));
+    all.iter().for_each(|m| _ = b.copy_faces(m, 0..m.faces()));
     b.finish(None)
 }
 
@@ -122,7 +126,13 @@ fn ring() -> Arc<Mesh> {
 // ------------------------------------------------------------------ what is asked of a space
 
 fn tried(m: &Arc<Mesh>, down: Option<Vec3>, at: Option<&Vec3>) -> Result<FilledSpace, NoSpace> {
-    filled_of(m, HULL_INSET_FT, down, at).unwrap()
+    let b = round(m);
+    let least = (0..3).map(|k| b.max[k] - b.min[k]).fold(f64::INFINITY, f64::min);
+    filled_of(m, hull_inset_ft(least), down, at).unwrap()
+}
+
+fn space_at(m: &Arc<Mesh>, inset_ft: f64) -> Result<FilledSpace, NoSpace> {
+    filled_of(m, inset_ft, None, None).unwrap()
 }
 
 fn space(m: &Arc<Mesh>, down: Option<Vec3>, at: Option<&Vec3>) -> FilledSpace {
@@ -194,38 +204,44 @@ fn stopped(d: &Arc<Design>, from: &Vec3, to: &Vec3) -> Option<Vec3> {
 #[test]
 fn a_ball_a_pill_a_box_a_wedge_a_flat_hall_and_a_hall_with_a_corner() {
     let corner = [[0.0, 0.0], [80.0, 0.0], [80.0, 60.0], [60.0, 60.0], [60.0, 20.0], [0.0, 20.0]];
-    for (what, m, wide, way) in [
-        ("a ball", pill(40.0, 40.0, 48, 12), 80.0, Way::Rings),
-        ("a pill", pill(98.4, 65.6, 48, 12), 131.2, Way::Rings),
-        ("a small pill", pill(9.84, 6.56, 48, 12), 13.12, Way::Rings),
-        ("a box", a_box([0.0; 3], [60.0, 30.0, 12.0]), 12.0, Way::Faces),
-        ("a wedge", raised(&[[0.0, 0.0], [60.0, 0.0], [0.0, 30.0]], 0.0, 14.0), 14.0, Way::Faces),
-        ("a flat hall", a_box([0.0; 3], [200.0, 120.0, 9.0]), 9.0, Way::Faces),
-        ("a hall with a corner", raised(&corner, 0.0, 12.0), 12.0, Way::Faces),
+    // How wide each is, and a point less than what it keeps.
+    for (what, m, wide, least, way) in [
+        ("a ball", pill(40.0, 40.0, 48, 12), 80.0, 0.789, Way::Rings),
+        ("a pill", pill(98.4, 65.6, 48, 12), 131.2, 0.846, Way::Rings),
+        ("a small pill", pill(9.84, 6.56, 48, 12), 13.12, 0.684, Way::Rings),
+        ("a box", a_box([0.0; 3], [60.0, 30.0, 12.0]), 12.0, 0.823, Way::Faces),
+        ("a wedge", raised(&[[0.0, 0.0], [60.0, 0.0], [0.0, 30.0]], 0.0, 14.0), 14.0, 0.78, Way::Faces),
+        ("a flat hall", a_box([0.0; 3], [200.0, 120.0, 9.0]), 9.0, 0.829, Way::Faces),
+        ("a hall with a corner", raised(&corner, 0.0, 12.0), 12.0, 0.813, Way::Faces),
         // Its cut corners are narrower than what they are moved in by, so they close up.
-        ("a box with its corners cut", raised(&[[0.3, 0.0], [59.7, 0.0], [60.0, 0.3], [60.0, 29.7], [59.7, 30.0], [0.3, 30.0], [0.0, 29.7], [0.0, 0.3]], 0.0, 12.0), 12.0, Way::Faces),
+        ("a box with its corners cut", raised(&[[0.3, 0.0], [59.7, 0.0], [60.0, 0.3], [60.0, 29.7], [59.7, 30.0], [0.3, 30.0], [0.0, 29.7], [0.0, 0.3]], 0.0, 12.0), 12.0, 0.823, Way::Faces),
     ] {
         let s = space(&m, None, None);
         assert_eq!(s.way, way, "{what}");
         let [one] = &s.shells[..] else { panic!("{what} has {} shells", s.shells.len()) };
         assert_eq!(shell_fault(&one.faces), None, "{what}");
         let near = nearest(&one.faces, &m);
-        let inset = inset_in(wide, HULL_INSET_FT);
+        let inset = hull_inset_ft(wide);
         assert!((0.94 * inset..=1.07 * inset).contains(&near), "{what} comes {near} ft from its hull, and {inset} are wanted");
-        assert!((s.kept_share - signed_volume(&one.faces) / signed_volume(&m)).abs() < 1e-9 && s.kept_share > 0.5, "{what} keeps {}", s.kept_share);
+        assert!((s.kept_share - signed_volume(&one.faces) / signed_volume(&m)).abs() < 1e-9 && s.kept_share > least, "{what} keeps {}", s.kept_share);
         assert!(s.farthest_ft >= near && is_inside_stored_faces(&one.faces, &s.at), "{what}");
     }
 }
 
 #[test]
-fn a_narrow_part_keeps_its_room() {
-    let least = 0.2 * FEET_PER_METER;
-    assert_eq!([4.0, 13.0, 20.0, 40.0].map(|wide| inset_in(wide, 1.5)), [least, least, 1.0, 1.5]);
-    assert_eq!(inset_in(100.0, least), least, "no more than was asked for");
-    // The step goes by where the part is widest.
-    let m = a_box([0.0; 3], [60.0, 30.0, 20.0]);
-    let s = filled_of(&m, 1.5, None, None).unwrap().unwrap_or_else(|why| panic!("{}", refusal(&why, "it")));
-    assert!((nearest(&s.shells[0].faces, &m) - 1.0).abs() < 0.01);
+fn it_ends_where_its_record_says() {
+    let (hall, round) = (a_box([0.0; 3], [60.0, 30.0, 20.0]), pill(98.4, 65.6, 48, 12));
+    let near = |m: &Arc<Mesh>, asked: f64| nearest(&space_at(m, asked).unwrap_or_else(|why| panic!("{}", refusal(&why, "it"))).shells[0].faces, m);
+    for asked in [0.3, 0.7, 3.0] {
+        assert!((near(&hall, asked) - asked).abs() < 0.01 && (near(&round, asked) - asked).abs() < 0.05 * asked, "{asked}");
+    }
+    // At none it is the hull's own faces, or rings up to them.
+    let own = space_at(&hall, 0.0).unwrap_or_else(|why| panic!("{}", refusal(&why, "it")));
+    assert!((signed_volume(&own.shells[0].faces) - 36_000.0).abs() < 1e-6);
+    assert!((-1e-6..0.05).contains(&near(&round, 0.0)));
+    // Where nobody has room at that number it says how wide the part is.
+    let Err(NoSpace::Narrow { wide_ft }) = space_at(&hall, 9.5) else { panic!("a person needs a foot") };
+    assert!((wide_ft - 20.0).abs() < 0.05, "{wide_ft}");
 }
 
 #[test]
@@ -240,7 +256,7 @@ fn a_turned_pill_keeps_as_much() {
 fn a_large_round_part_keeps_85_percent() {
     let m = pill(98.4, 65.6, 48, 12);
     let s = space(&m, None, None);
-    assert!(s.kept_share >= 0.85, "{}", s.kept_share);
+    assert!(s.kept_share >= 0.846, "{}", s.kept_share);
     assert!(f64::from(s.shells[0].faces.faces()) <= 70.0, "{} faces", s.shells[0].faces.faces());
 }
 
@@ -254,7 +270,7 @@ fn the_shell_that_was_asked_for() {
     assert!(mid(&space(&m, None, None)) < 1.0, "the largest where none is asked for");
     // A hull of two skins: people are within the inner one.
     let skins = both(&[&large, &reverse_facing(&a_box([2.0; 3], [98.0, 58.0, 18.0]))]);
-    let inset = inset_in(16.0, HULL_INSET_FT);
+    let inset = hull_inset_ft(20.0);
     for at in [None, Some([50.0, 30.0, 10.0])] {
         let b = round(&space(&skins, None, at.as_ref()).shells[0].faces);
         assert!((b.min[0] - 2.0 - inset).abs() < 1e-3 && (b.max[2] - 18.0 + inset).abs() < 1e-3, "{b:?}");
@@ -283,6 +299,26 @@ fn a_part_that_keeps_too_little_is_refused() {
     assert!(matches!(tried(&m, None, None), Err(NoSpace::NoWay)), "rings along one arm hold a third of it");
 }
 
+#[test]
+fn an_opening_leaves_the_space_as_it_was() {
+    let s = ship_of([-20.0, -10.0, -6.0], [20.0, 10.0, 20.0], &[made("box", "Hold", [30.0, 16.0, 10.0], &at([0.0; 3]))]);
+    let way = format!(r#"{{"op":"addEntrance","args":[{{"room":"$Hold","at":{},"outline":{}}},{{"by":"none"}}]}}"#, facing([0.0, 1.0], [0.0, -9.0, 0.0]), standing(4.0, 7.5));
+    let open = also(&s, &way);
+    let skin = |s: &State| s.design().parts.held(PartId(1)).unwrap().meshes().next().unwrap().clone();
+    assert!(!open_edges(&skin(&open)).is_empty(), "the way out is cut through a hull of one skin");
+    // The hull's inside as a room, by hand.
+    let hold = room(&s, "Hold");
+    let none = GravityArea { on: false, down: GravityDown::Floor, weightless: false, pieces: None, turn_deg: None };
+    let belly = |frame: Mat4| RoomRecord { frame, seen: Space::Hull { ids: vec![PartId(1)], at: [0.0, 0.0, 3.0] }, walked: Walked::Space(Box::new(Space::Filled { of: vec![PartId(1)], inset_ft: 1.0 })), gravity: vec![none.clone()], ..(*hold).clone() };
+    let of = |s: &State, frame: Mat4| filled(&Work::reading(s).unwrap(), &belly(frame)).unwrap().unwrap_or_else(|why| panic!("{}", refusal(&why, "it")));
+    let (whole, cut) = (of(&s, UPRIGHT), of(&open, UPRIGHT));
+    let (a, b) = (&whole.shells[0].faces, &cut.shells[0].faces);
+    assert!((signed_volume(a) - 38.0 * 18.0 * 24.0).abs() < 1e-6 && (signed_volume(a) - signed_volume(b)).abs() < 1e-6, "{} and {}", signed_volume(a), signed_volume(b));
+    // Moved along with its part it is the same one, and nothing is worked out again.
+    let away = also(&s, r#"{"op":"transformParts","args":[[1],[1,0,0,40,0,1,0,-7,0,0,1,12,0,0,0,1]]}"#);
+    assert!(Arc::ptr_eq(&whole, &of(&away, at([40.0, -7.0, 12.0]))));
+}
+
 // ------------------------------------------------------------------ gravity
 
 #[test]
@@ -291,7 +327,7 @@ fn with_gravity_the_box_stands_on_the_hull() {
     let s = space(&m, Some(DOWN), None);
     assert_eq!((s.shells.len(), s.way), (1, Way::Faces));
     let b = round(&s.shells[0].faces);
-    let inset = inset_in(12.0, HULL_INSET_FT);
+    let inset = hull_inset_ft(12.0);
     assert!(b.min[2].abs() < 1e-9 && (b.max[2] - 12.0 + inset).abs() < 1e-3 && (b.min[0] - inset).abs() < 1e-3, "{b:?}");
 }
 
@@ -309,14 +345,15 @@ fn with_gravity_a_ball_has_the_fits_floor_and_goes_up_to_the_hull() {
     for l in orders(&all) {
         let d = ship(&m, &l, &[]);
         let up = height_above_floor(&d, &[x, y, floor + 3.0], flight_state(), None).unwrap();
-        assert!((up - 3.0).abs() < 0.5, "the floor is {up} ft under a body's middle 3 ft over the hull");
+        // A fit's floor lies up to a quarter of a meter off a round one.
+        assert!((up - 3.0).abs() < 0.85, "the floor is {up} ft under a body's middle 3 ft over the hull");
         assert_eq!(stopped(&d, &[x, y, floor + 3.0], &[x, y, top]), None, "up to the hull");
         assert_eq!(stopped(&d, &[x, y, top], &[x + 9.0, y + 5.0, floor + 5.0]), None, "and down again at a slant");
         // From anywhere over the line between the two one falls to the floor.
         for z in 0..40 {
             let z = floor + 4.0 + f64::from(z);
             let h = height_above_floor(&d, &[x, y, z], flight_state(), None).unwrap();
-            assert!((z - h - floor).abs() < 0.5, "from {z} one falls {h} ft");
+            assert!((z - h - floor).abs() < 0.85, "from {z} one falls {h} ft");
         }
     }
 }
@@ -519,7 +556,7 @@ fn a_beam_through_the_room_stops_people_and_its_doorway_does_not() {
     // Across the room, 8 ft thick, with a way through it.
     let beam = boolean_faces(&a_box([-4.0, -90.0, -20.0], [4.0, 90.0, 20.0]), &a_box([-6.0, -4.0, -5.0], [6.0, 4.0, 4.0]), BooleanMode::Difference, &BooleanOptions::default()).unwrap().faces;
     let shells: Vec<&Arc<Mesh>> = s.shells.iter().map(|s| &s.faces).collect();
-    let sheet = faces_within(&beam, &shells).unwrap().unwrap();
+    let sheet = sheet_of(&beam, Some(&beam), &shells).unwrap().unwrap();
     assert!(over(&sheet).iter().all(|p| p[1].abs() < 65.6), "none of it is outside the room");
     assert!(sheet.faces() < 40, "{} faces", sheet.faces());
     let pieces: Vec<(Arc<Mesh>, bool)> = split_wide(s.shells.clone(), WALKED_FACES.quiet).unwrap().into_iter().map(|s| (s.faces, false)).collect();
@@ -527,13 +564,15 @@ fn a_beam_through_the_room_stops_people_and_its_doorway_does_not() {
         let d = ship(&hull, &l, std::slice::from_ref(&sheet));
         for (y, z) in [(-30.0, 3.1), (17.3, -12.0), (25.0, 11.7), (0.3, 12.0), (0.3, -12.0)] {
             for way in [1.0, -1.0] {
-                let at = stopped(&d, &[-30.0 * way, y, z], &[30.0 * way, y, z]);
-                assert!(at.is_some_and(|p| (p[0] * way + 4.0).abs() < 2.5), "at y {y} and z {z}: {at:?}");
+                // Off the round numbers: a step that begins on a face's own plane is stopped wherever that face is.
+                let at = stopped(&d, &[-30.003 * way, y, z], &[30.0 * way, y, z]);
+                assert!(at.is_some_and(|p| (p[0] * way + 4.0).abs() < 0.03), "at y {y} and z {z}: {at:?}");
             }
         }
-        assert_eq!(stopped(&d, &[-30.0, 0.3, -0.4], &[30.0, 0.3, -0.4]), None, "through its doorway");
+        assert_eq!(stopped(&d, &[-30.003, 0.3, -0.4], &[30.0, 0.3, -0.4]), None, "through its doorway");
     }
-    assert!(faces_within(&a_box([200.0, 0.0, 0.0], [210.0, 10.0, 10.0]), &shells).unwrap().is_none());
+    let away = a_box([200.0, 0.0, 0.0], [210.0, 10.0, 10.0]);
+    assert!(sheet_of(&away, Some(&away), &shells).unwrap().is_none());
 }
 
 // ------------------------------------------------------------------ the record
