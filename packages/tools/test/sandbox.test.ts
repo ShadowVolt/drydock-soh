@@ -253,7 +253,7 @@ describe('run_script inputs by path', () => {
 // Review Focus 3: each runaway or escape attempt is stopped or finds nothing, and the design and history are unchanged.
 describe('the sandbox stops runaway scripts', () => {
   it('a script that loops forever is stopped at the 1 s time limit', async () => {
-    expect(SCRIPT_LIMITS.timeMs).toBe(1000);
+    expect(SCRIPT_LIMITS).toMatchObject({ timeMs: 1000, coreMs: 10_000 });
     const s = await fresh();
     const before = state(s);
     const t0 = Date.now();
@@ -697,6 +697,43 @@ describe('bytes still cross after the sandbox memory grows', () => {
     const out = runSandbox(await newEngine(), 'for (let i = 0; i < 50; i++) api.drawPicture({});', slow, {}, { ...SCRIPT_LIMITS, timeMs: 200, drawMs: 200 });
     expect(out).toMatchObject({ ok: false, kind: 'time' });
     expect((out as { error: string }).error).toContain('draw_picture');
+  });
+
+  describe("the core's work has a time limit of its own", () => {
+    /** A bridge whose every call takes 40 ms. */
+    const slow = () => Object.assign(new Bridge(newDesign('spacecraft')), {
+      call: () => {
+        for (const end = Date.now() + 40; Date.now() < end; );
+        return null;
+      },
+    }) as unknown as Bridge;
+    const cuts = (n: number) => `for (let i = 0; i < ${n}; i++) api.cutPart(1, {}, {}); return 'done';`;
+
+    it("api calls don't use up the script's own time", async () => {
+      const out = runSandbox(await newEngine(), cuts(15), slow(), {}, { ...SCRIPT_LIMITS, timeMs: 300, coreMs: 20_000 });
+      expect(out).toMatchObject({ ok: true, value: 'done' });
+    });
+
+    it('a loop of api calls that never ends is stopped at the limit for them', async () => {
+      const began = Date.now();
+      const out = runSandbox(await newEngine(), 'for (;;) { try { api.cutPart(1, {}, {}); } catch (e) {} }', slow(), {}, { ...SCRIPT_LIMITS, timeMs: 5000, coreMs: 400 });
+      expect(out).toMatchObject({ ok: false, kind: 'time' });
+      expect((out as { error: string }).error).toContain('longer than 400 ms in all');
+      expect(Date.now() - began).toBeLessThan(5000 + 400 + 3000);
+    });
+
+    it("an endless loop after api calls is stopped at the script's own limit, and a call that fails counts as the core's too", async () => {
+      const failing = Object.assign(slow(), { call: () => { for (const end = Date.now() + 40; Date.now() < end; ); throw new Error('no'); } }) as unknown as Bridge;
+      const out = runSandbox(await newEngine(), 'let n = 0; while (n < 15) { try { api.cutPart(1, {}, {}); } catch (e) { n++; } } console.log(n); for (;;) {}', failing, {}, { ...SCRIPT_LIMITS, timeMs: 300, coreMs: 20_000 });
+      expect(out).toMatchObject({ ok: false, kind: 'time', console: '15\n' });
+      expect((out as { error: string }).error).toContain('time limit (300 ms)');
+    });
+
+    it('the refusal says how many edits it had made', async () => {
+      const s = await fresh();
+      const e = await failure(runScript(s, { description: 'x', code: `${ROOM}\nwhile (true) {}` }));
+      expect(e.message).toContain('It had made 1 edit, which is undone.');
+    });
   });
 
   it('after growth, a script that throws in a promise job is reported with its own message', async () => {

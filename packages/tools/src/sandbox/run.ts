@@ -16,11 +16,13 @@ import { SCRIPT_BUDGET, SCRIPT_DATA, SCRIPT_FUNCTIONS, TAG_BIGINT, TAG_BYTES, TA
 /** The limits of one run, the host-side budget (bridge.ts) among them. */
 export interface ScriptLimits extends ScriptBudget {
   /**
-   * Wall-clock time for the whole run, api calls but drawPicture's included, in milliseconds. It is checked while the script runs and
-   * before each api call, not inside one: a call that has started runs to its end (the budget keeps calls short).
+   * Time for the script's own work, in milliseconds: the wall clock without the time inside api calls. It is checked while the
+   * script runs and before each api call, not inside one: a call that has started runs to its end (the budget keeps calls short).
    */
   timeMs: number;
-  /** How long the run's drawPicture calls may take in all before their time counts as the run's own, in milliseconds. */
+  /** How long the run's api calls but drawPicture's may take in all before their time counts as the run's own, in milliseconds. */
+  coreMs: number;
+  /** The same for its drawPicture calls. */
   drawMs: number;
   /** The QuickJS runtime's heap, inputs included, in bytes. */
   memoryBytes: number;
@@ -36,10 +38,11 @@ export interface ScriptLimits extends ScriptBudget {
   errorChars: number;
 }
 
-/** The brief's time and memory (1 s, 64 MB), the caps on what comes back, and the host-side budget. */
+/** The script's own time and memory (1 s, 64 MB), the core's time for it, the caps on what comes back, and the host-side budget. */
 export const SCRIPT_LIMITS: Readonly<ScriptLimits> = Object.freeze({
   ...SCRIPT_BUDGET,
   timeMs: 1000,
+  coreMs: 10_000,
   drawMs: 10_000,
   memoryBytes: 64 * 1024 * 1024,
   stackBytes: 512 * 1024,
@@ -197,10 +200,16 @@ export function runSandbox(
     consoleText += line;
   };
   let deadline = Date.now() + limits.timeMs;
-  let drawing = limits.drawMs;
+  const left = { core: limits.coreMs, draw: limits.drawMs };
   const late = (): boolean => Date.now() > deadline;
   const stopped = (kind: StopKind, error: string): SandboxOutcome => ({ ok: false, kind, error: cut(error, limits.errorChars), console: consoleText });
-  const timeUp = (): SandboxOutcome => stopped('time', drawing <= 0 ? `the script's pictures took longer than ${limits.drawMs} ms in all, and it was stopped. Draw fewer or with fewer shapes, or one at a time with the tool draw_picture.` : `the script ran past its time limit (${limits.timeMs} ms) and was stopped. If the script reads the design between edits, read it less often and make fewer edits a call; otherwise check it for a loop that never ends.`);
+  const timeUp = (): SandboxOutcome => {
+    const n = bridge.edits.length;
+    const made = n === 0 ? '' : ` It had made ${n} edit${n === 1 ? '' : 's'}, which ${n === 1 ? 'is' : 'are'} undone.`;
+    if (left.draw <= 0) return stopped('time', `the script's pictures took longer than ${limits.drawMs} ms in all, and it was stopped. Draw fewer or with fewer shapes, or one at a time with the tool draw_picture.${made}`);
+    if (left.core <= 0) return stopped('time', `the script's api calls took longer than ${limits.coreMs} ms in all, and it was stopped. Split the work over several calls of run_script, and read the design less often between edits; or check it for a loop that never ends.${made}`);
+    return stopped('time', `the script ran past its time limit (${limits.timeMs} ms) and was stopped. If the script reads the design between edits, read it less often and make fewer edits a call; otherwise check it for a loop that never ends.${made}`);
+  };
   const outOfMemory = (): SandboxOutcome =>
     stopped('memory', `the script used more than its memory limit (${Math.round(limits.memoryBytes / 1024 / 1024)} MB) and was stopped`);
 
@@ -301,9 +310,11 @@ export function runSandbox(
     };
 
     const hostCall = ctx.newFunction('hostCall', (nameH, jsonH, bufsH) => {
+      const began = Date.now();
+      let name = '';
       try {
         if (late()) throw new Error('interrupted');
-        const name = ctx.getString(nameH);
+        name = ctx.getString(nameH);
         const json = ctx.getString(jsonH);
         const bytes: Uint8Array[] = [];
         const n = lengthOf(bufsH);
@@ -322,19 +333,18 @@ export function runSandbox(
         }
         const args = bridge.fromWire({ json, bytes });
         if (args !== null && !Array.isArray(args)) throw new Error('an api call passes its arguments as a list');
-        const began = Date.now();
         const out = args === null ? bridge.data(name) : bridge.call(name, args);
-        // What drawPicture takes has limits of its own: runStepPixels, which knows no shapes, and drawMs for those.
-        if (name === 'drawPicture') {
-          const took = Date.now() - began;
-          deadline += Math.min(took, drawing);
-          drawing = Math.max(0, drawing - took);
-        }
         return wireOut(bridge.toWire(out, name));
       } catch (e) {
         const err = e as { name?: unknown; message?: unknown };
         const message = cut(typeof err?.message === 'string' ? err.message : String(e), limits.errorChars);
         return { error: ctx.newError({ name: err?.name === 'SohError' ? 'SohError' : 'Error', message }) };
+      } finally {
+        // What the core takes isn't the script's own time, up to a limit for the run: past it, it is. drawPicture has one to itself.
+        const of = name === 'drawPicture' ? 'draw' : 'core';
+        const took = Date.now() - began;
+        deadline += Math.min(took, left[of]);
+        left[of] = Math.max(0, left[of] - took);
       }
     });
     const hostLog = ctx.newFunction('hostLog', (levelH, textH) => {
