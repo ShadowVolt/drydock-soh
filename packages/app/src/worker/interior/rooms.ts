@@ -364,6 +364,6 @@ export const roomAnswers: AnswersOf<'rooms' | 'room' | 'contents' | 'paintLost' 
   rooms: (on) => roomsView(on),
   room: (on, a) => roomView(on, a.room),
   contents: (on, a) => withKept(on, a.room, (o, key) => api.roomContents(o.design, o.companion, key).map((c) => c.part)),
-  paintLost: (on, a) => withKept(on, a.room, (o, key) => api.paintLost(o.design, o.companion, key, a.surfaces)),
+  paintLost: (on, a) => withKept(on, a.room, (o, key) => api.paintLost(o.design, o.companion, key, a.surfaces, a.innerWalls)),
   problems: (on, a) => checksWords(asked(on), [...api.unanswered(on.design, on.companion, a.checks), ...interiorProblems(asked(on)), ...(on.companion.folding ? api.gearProblems(on.design, on.companion) : [])]),
 };

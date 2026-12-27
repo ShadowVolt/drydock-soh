@@ -39,7 +39,7 @@ export function same<V>(v: V | 'mixed', to: V): boolean | 'mixed' {
 }
 
 /**
- * Sends `patch` for every picked room as one step, `walked` for those people can be in alone. Walls set to none ask first when paint would be lost ('paintLost'). It never
+ * Sends `patch` for every picked room as one step, `walked` for those people can be in alone. Walls set to none, and inner walls taken away, ask first when paint would be lost ('paintLost'). It never
  * rejects.
  */
 export function setRooms(d: InteriorDeps, look: RoomLook, patch: Patch, label: string, walked = false): Promise<boolean> {
@@ -73,8 +73,10 @@ async function setNow(d: InteriorDeps, look: RoomLook, rooms: readonly RoomId[],
   const goes = ({ was, patch: p }: Pick<(typeof each)[number], 'was' | 'patch'>): boolean => !!p.surfaces && !!was && SURFACES.some((s) => was[s] === 'plain' && p.surfaces![s] === 'none');
   const lost: string[] = [];
   for (const { id, was, patch: p } of each) {
-    if (!p.surfaces || !goes({ was, patch: p })) continue;
-    const a = await host.interior<'paintLost'>({ kind: 'paintLost', room: roomRefOf(id), surfaces: p.surfaces });
+    const bare = p.innerWalls === false;
+    const surfaces = goes({ was, patch: p }) ? p.surfaces! : bare ? was : null;
+    if (!surfaces) continue;
+    const a = await host.interior<'paintLost'>({ kind: 'paintLost', room: roomRefOf(id), surfaces, ...(bare ? { innerWalls: false } : {}) });
     if (!a.ok) continue; // core says what is lost in the step's own notes, and Undo brings it back
     lost.push(...a.found.map((what) => (each.length > 1 ? t.of(what, d.state.row(id)?.name ?? '') : what)));
   }
