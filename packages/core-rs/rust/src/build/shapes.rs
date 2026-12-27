@@ -826,7 +826,7 @@ fn loft_shape_of(what: &str, sections: Option<&[SectionIn<'_>]>, axis: GivenAxis
     for i in 1..secs.len() {
         let step = secs[i].at - secs[i - 1].at;
         if !(step.abs() >= MIN_EDGE_FT) || js_sign(step) != dir {
-            return refused(what, &format!("the sections must be in order along the axis, each at a different place (section {i})"));
+            return refused(what, &format!("the sections must be in order along the axis, each at a different place (section {i}); sectionLoft takes two sections at one place, as a step"));
         }
     }
     if dir < 0.0 {

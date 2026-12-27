@@ -242,23 +242,33 @@ impl<'a> Narrowing<'a> {
     }
 }
 
-/// Radii from a quarter of the longest seam's length down at which a narrowed strip has its whole radius along half of the
-/// joins or more: at most 3, the largest first, for a caller that asks for the largest that fits.
+/// The largest radius up to a quarter of the longest seam's length at which a narrowed strip has its whole radius along half of the joins or more, to 2 %, and two smaller
+/// ones, for a caller that asks for the largest that fits: that one may not build.
 pub(crate) fn roomy_radii(u: &Joined, segments: Option<f64>, what: &str) -> Vec<f64> {
     let long = |s: &crate::build::hull::boolean::BooleanResultSeam| (0..s.pos.len()).fold(0.0, |l, i| l + distance(&s.pos[i], &s.pos[(i + 1) % s.pos.len()]));
-    let mut r = u.u.seams.iter().fold(0.0, |l, s| js_max(l, long(s))) / 4.0;
-    let mut out = vec![];
+    let longest = u.u.seams.iter().fold(0.0, |l, s| js_max(l, long(s)));
     let (squared, thin) = (SquaredCorners::none(), ThinWays::default());
-    while r > LEAST_SETBACK_FT && out.len() < 3 {
-        let radius = (r * 1000.0).floor() / 1000.0;
+    let thousandth = |r: f64| (r * 1000.0).floor() / 1000.0;
+    let roomy = |radius: f64| {
         let mut n = Narrowing::new(u, radius, segments, what);
         let t = n.start(&squared, &thin);
-        if n.place(&t).is_ok_and(|l| !l.is_empty()) && 2.0 * n.told.full >= n.told.length {
-            out.push(radius);
+        n.place(&t).is_ok_and(|l| !l.is_empty()) && 2.0 * n.told.full >= n.told.length
+    };
+    let least = js_max(LEAST_SETBACK_FT, 2.0 * longest / super::MOST_STATIONS);
+    let (mut lo, mut hi) = (thousandth(longest / 4.0), None);
+    while !roomy(lo) {
+        hi = Some(lo);
+        lo = thousandth(lo * 0.7);
+        if !(lo > least) {
+            return vec![];
         }
-        r *= 0.7;
     }
-    out
+    let mut hi = hi.unwrap_or(lo);
+    while hi - lo > js_max(0.02 * lo, 0.002) {
+        let mid = thousandth((lo + hi) / 2.0);
+        if roomy(mid) { lo = mid } else { hi = mid }
+    }
+    [1.0, 0.8, 0.6].map(|x| thousandth(lo * x)).to_vec()
 }
 
 /// How far apart two places are round a seam `total` long.

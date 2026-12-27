@@ -66,7 +66,7 @@ const REPAIR_ROUNDS: u32 = 3;
 const STEINER_EXTRA: f64 = 16.0;
 /// The most triangles one face may hold for the repair to triangulate it again: a bound on the work.
 const PATCH_MOST: usize = 600;
-const MOVE: &str = "move the cutter about 6 mm";
+const MOVE: &str = "move the cutter about 0.02 ft";
 
 named! {
     pub enum BooleanMode {
@@ -1215,7 +1215,7 @@ impl Repair<'_> {
             } else {
                 format!("where the cutter and the target meet at a shallow angle near {place}")
             };
-            thinner.push((at, SohError::new(format!("{}: the cut would leave a face {} wide at {}, {why}; move the cutter by about 6 mm", self.what, metric(h), point_text(&center3(&at))))));
+            thinner.push((at, SohError::new(format!("{}: the cut would leave a face {} wide at {}, {why}; move the cutter by about 0.02 ft", self.what, metric(h), point_text(&center3(&at))))));
         }
         (kept, thinner)
     }

@@ -17,7 +17,7 @@ use super::bodies::{body_mesh, SkinWays};
 use crate::build::body::make::body_here;
 use crate::build::body::skin::skin as body_skin;
 use super::edits::{CutOptionsMode, CutterSpec};
-use super::frames::Frame;
+use super::frames::{point_text, Frame};
 use super::kernel::closest_on_tri;
 use super::loft::{section_loft, LoftCommon, LoftForm, LoftFrame, SectionLoftSpec};
 use super::plate_patch::PlateSpec;
@@ -31,9 +31,10 @@ use crate::companion::Companion;
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
-use crate::format::units::FEET_PER_METER;
 use crate::format::view::{nums, object, text};
+use crate::geometry::normals::{smooth_normals, SmoothNormalsOpts};
 use crate::geometry::rasterise::part_faces as own_mesh;
+use crate::js::jsmath::acos;
 use crate::js::json::Map;
 use crate::js::jsnum::to_fixed;
 use crate::mesh::{Mesh, MeshBuilder};
@@ -44,7 +45,7 @@ use crate::model::hull_motion::HullMotion;
 use crate::model::mat4::{apply_direction, apply_point, determinant3, identity, invert_affine, multiply, Mat4};
 use crate::model::op_table::Side;
 use crate::model::transform::transform_faces;
-use crate::vec3::{add, area_twice, box_of, cross, dot, length, scale, sub, unit_div_hypot, Vec2, Vec3};
+use crate::vec3::{add, area_twice, box_of, cross, distance2_to_segment, dot, length, scale, sub, unit_div_hypot, Vec2, Vec3};
 use crate::wire::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -58,6 +59,8 @@ const LINKED: &str = "withLinked";
 
 /// A face made again is where an old one was when it is this near to its plane and its outline.
 const SAME_PLACE_FT: f64 = 0.01;
+/// This near to a form's old sides a corner of a new section lies on them.
+const ON_SIDE_FT: f64 = 1e-4;
 
 // ------------------------------------------------------------------ edits as data
 
@@ -352,6 +355,26 @@ pub(crate) fn cutter_in_ship(step: &FormStep, frame: &Mat4) -> Result<Option<Arc
     cutter_faces(&solid_moved(&args[1], frame), &mut Budget::default())
 }
 
+/// The solid that a step united with the form or body, in the ship. None for any other step.
+pub(crate) fn united_solid(op: &str, args: &[Value], frame: &Mat4) -> Result<Option<Arc<Mesh>>, SohError> {
+    let (op, args) = unwrapped_op(op, args);
+    if !unites(op, args) {
+        return Ok(None);
+    }
+    let solid = cutter_faces(&solid_moved(&args[1], frame), &mut Budget::default())?;
+    solid.map(|m| smooth_normals(&m, &SmoothNormalsOpts::default())).transpose()
+}
+
+fn unites(op: &str, args: &[Value]) -> bool {
+    op == CUT && args.len() > 2 && name_of(field(&args[2], "mode")) == CutOptionsMode::Union.name()
+}
+
+/// A solid in the paint of those faces of `was` that lie on it.
+pub(crate) fn in_paint_of(solid: &Arc<Mesh>, was: &Arc<Mesh>) -> Result<Arc<Mesh>, SohError> {
+    let own = solid.shape.pos.view().tris().map(|t| t.map(|p| *p)).collect();
+    repainted(solid, &Made { by: MadeBy::Cutter(own), way: identity() }, was)
+}
+
 /// The step cut with `solid` instead, which is in the ship. None for a step that isn't a cut.
 pub(super) fn with_cutter(step: &FormStep, frame: &Mat4, solid: &Mesh) -> Result<Option<FormStep>, SohError> {
     let (op, args) = unwrapped_op(&step.op, &step.args);
@@ -360,6 +383,12 @@ pub(super) fn with_cutter(step: &FormStep, frame: &Mat4, solid: &Mesh) -> Result
     }
     let mut own = args.to_vec();
     own[1] = solid_moved(&solid_value(solid), &invert_affine(frame)?);
+    // Whether it goes through or stops was asked of the cutter it was made with: another may do either.
+    if let Some(Value::Obj(o)) = own.get_mut(2) {
+        if [CutOptionsMode::Hole, CutOptionsMode::Pocket].iter().any(|m| m.name() == name_of(o.get("mode"))) {
+            o.insert("mode".to_owned(), text(CutOptionsMode::Subtract.name()));
+        }
+    }
     let args = if step.op == MIRRORED { vec![step.args[0].clone(), Value::List(vec![edit_of(op, own)])] } else { own };
     Ok(Some(FormStep { args, ..step.clone() }))
 }
@@ -531,6 +560,8 @@ pub struct Played {
     pub steps: Vec<FormStep>,
     /// Those left out, a sentence each for the user.
     pub notes: Vec<String>,
+    /// The same for a change that is refused for them, and so leaves nothing out.
+    pub refused: Vec<String>,
     /// What the cuts made again did (cut_told.rs), a sentence at most for each, with its step's place in the list that was given.
     pub told: Vec<(usize, String)>,
 }
@@ -545,6 +576,8 @@ pub struct PlayedOn {
     /// For each of those the way it went, in the ship.
     pub ways: Vec<Mat4>,
     pub notes: Vec<String>,
+    /// As in `Played`.
+    pub refused: Vec<String>,
     /// As in `Played`.
     pub told: Vec<(usize, String)>,
 }
@@ -582,20 +615,45 @@ struct Mirror {
 /// tells it, none with `from` the same as `to`. forms.rs calls it.
 pub fn play_again(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], from: &FormDrawing, to: &FormDrawing) -> Result<Played, SohError> {
     if to.steps.is_empty() {
-        return Ok(Played { state: now, motions: vec![], steps: vec![], notes: vec![], told: vec![] });
+        return Ok(Played { state: now, motions: vec![], steps: vec![], notes: vec![], refused: vec![], told: vec![] });
     }
     let steps: Vec<BodyStep> = to.steps.iter().map(|s| BodyStep { id: 0, op: s.op.clone(), args: s.args.clone(), cutter: None, extra: s.extra.clone() }).collect();
     let none = MeshBuilder::new(0, 0).finish(None);
-    let (a, b) = if ways.is_empty() { (none.clone(), none) } else { (form_mesh(from)?.faces, form_mesh(to)?.faces) };
+    let (a, b) = if ways.is_empty() { (none.clone(), none) } else { (form_mesh(&held_at(from, to))?.faces, form_mesh(to)?.faces) };
     let owners = [Owner { frame: &from.frame, half: from.half, skin: &a }, Owner { frame: &to.frame, half: to.half, skin: &b }];
     let p = play_on(now, part, was, ways, &steps, owners, false)?;
     let steps = p.steps.into_iter().map(|s| FormStep { op: s.op, args: s.args, extra: s.extra }).collect();
-    Ok(Played { state: p.state, motions: vec![], steps, notes: p.notes, told: p.told })
+    Ok(Played { state: p.state, motions: vec![], steps, notes: p.notes, refused: p.refused, told: p.told })
+}
+
+/// The form `from` with those sections of `to` that it hasn't, where all their corners lie on its own sides: the skin is the same, and stays where it is there. An
+/// end that is rounded moves its own corners alone, and without these the whole stretch up to the next section would seem to have gone along, with its cuts.
+fn held_at(from: &FormDrawing, to: &FormDrawing) -> FormDrawing {
+    let mut out = from.clone();
+    let alike = from.frame == to.frame && from.axis == to.axis && from.half == to.half && from.corners == to.corners;
+    if !alike || from.smooth || to.smooth || !from.holes.is_empty() {
+        return out;
+    }
+    for s in &to.sections {
+        if from.sections.iter().any(|x| x.id == s.id) {
+            continue;
+        }
+        let Some(i) = out.sections.windows(2).position(|w| w[0].at < s.at && s.at < w[1].at) else { continue };
+        let (a, b) = (&out.sections[i], &out.sections[i + 1]);
+        let share = (s.at - a.at) / (b.at - a.at);
+        let on = |k: usize| {
+            distance2_to_segment(&s.places[k], &a.places[k], &b.places[k]) < ON_SIDE_FT * ON_SIDE_FT && (a.radii[k] + (b.radii[k] - a.radii[k]) * share - s.radii[k]).abs() < ON_SIDE_FT
+        };
+        if (0..s.places.len()).all(on) {
+            out.sections.insert(i + 1, s.clone());
+        }
+    }
+    out
 }
 
 /// The same for the steps of anything that has some. `cuts_stay`: a cut that doesn't fit now stays in the list, as a body's does.
 pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], steps: &[BodyStep], [from, to]: [Owner<'_>; 2], cuts_stay: bool) -> Result<PlayedOn, SohError> {
-    let mut out = PlayedOn { state: now, steps: vec![], fits: vec![], ways: vec![], notes: vec![], told: vec![] };
+    let mut out = PlayedOn { state: now, steps: vec![], fits: vec![], ways: vec![], notes: vec![], refused: vec![], told: vec![] };
     if steps.is_empty() {
         return Ok(out);
     }
@@ -618,7 +676,9 @@ pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], st
                     playing.extend(placed(step, from, to, None)?);
                     continue;
                 }
-                out.notes.push(format!("{} was left out, as the hull it was on is gone.", said(op, &moved(op, &args, from.frame)?)?));
+                let step = said(op, &moved(op, &args, from.frame)?)?;
+                out.notes.push(format!("{step} was left out, as the hull it was on is gone."));
+                out.refused.push(format!("{step} no longer fits: the hull it was on is gone."));
             }
         }
     }
@@ -642,14 +702,21 @@ pub fn play_on(now: State, part: PartId, was: &Arc<Mesh>, ways: &[[Vec3; 2]], st
             match played(&out.state, part, was, std::slice::from_ref(p)) {
                 Ok((state, told)) => {
                     out.state = state;
-                    out.told.extend(steps.iter().position(|s| std::ptr::eq(s, p.step)).zip(told));
+                    if let Some(k) = steps.iter().position(|s| std::ptr::eq(s, p.step)) {
+                        let number = if p.step.id == 0 { k + 1 } else { p.step.id as usize };
+                        out.told.extend(told.or(p.went_with_skin(number)?).map(|t| (k, t)));
+                    }
                     out.keep(p, true, from, to, &back)?;
                 }
                 Err(e) if cuts_stay && p.op == CUT => {
                     out.keep(p, false, from, to, &back)?;
                     out.notes.push(format!("{} doesn't fit there now and wasn't made: {}. It stays in the list, and is made again as soon as it fits.", said(p.op, &p.args)?, reason(&e.message)));
                 }
-                Err(e) => out.notes.push(format!("{} was left out, as it no longer fits: {}.", said(p.op, &p.args)?, reason(&e.message))),
+                Err(e) => {
+                    let (step, why) = (said(p.op, &p.args)?, reason(&e.message));
+                    out.notes.push(format!("{step} was left out, as it no longer fits: {why}."));
+                    out.refused.push(format!("{step} no longer fits: {why}."));
+                }
             }
         }
         left = &left[row.max(1)..];
@@ -730,6 +797,24 @@ fn placed<'a>(step: &'a BodyStep, from: Owner<'_>, to: Owner<'_>, skin: Option<&
 }
 
 impl Playing<'_> {
+    /// What became of a part that was united, where the form or body was made again: that it is still there, and how it went along.
+    fn went_with_skin(&self, number: usize) -> Result<Option<String>, SohError> {
+        if !unites(self.op, &self.args) {
+            return Ok(None);
+        }
+        let here = middle(self.op, &self.args)?;
+        let far = length(&sub(&here, &apply_point(&invert_affine(&self.way)?, &here)));
+        // The turn's angle, by the sum along its diagonal.
+        let turn = acos(((self.way[0] + self.way[5] + self.way[10] - 1.0) / 2.0).clamp(-1.0, 1.0)).to_degrees();
+        let turned = if turn >= 0.5 { format!(", turned by {} degrees", to_fixed(turn, 1)) } else { String::new() };
+        let went = if far < 0.05 && turn < 0.5 {
+            format!("stays where it is, at {}", point_text(&here))
+        } else {
+            format!("went along with the skin near it by {} ft{turned}, to {}", to_fixed(far, 1), point_text(&here))
+        };
+        Ok(Some(format!("The part united with it (cut {number}) {went}.")))
+    }
+
     /// The step as the drawing keeps it.
     fn kept(&self, from: Owner<'_>, to: Owner<'_>, back: &Mat4) -> Result<BodyStep, SohError> {
         // Word for word where nothing moved, or each change would add its rounding.
@@ -823,7 +908,7 @@ fn reason(message: &str) -> &str {
 fn said(op: &str, args: &[Value]) -> Result<String, SohError> {
     if op == SHELL {
         let thick = args.get(1).and_then(|o| field(o, "thickness")).and_then(|v| if let Value::Num(n) = v { Some(*n) } else { None }).unwrap_or(0.0);
-        return Ok(format!("The shell ({} mm)", to_fixed(thick / FEET_PER_METER * 1000.0, 1)));
+        return Ok(format!("The shell ({} ft)", to_fixed(thick, 2)));
     }
     let what = match op {
         CUT if name_of(args.get(2).and_then(|o| field(o, "mode"))) == CutOptionsMode::Union.name() => "The body joined on",
@@ -831,8 +916,7 @@ fn said(op: &str, args: &[Value]) -> Result<String, SohError> {
         SLICE => "The slice",
         _ => "The plate",
     };
-    let [x, y, z] = middle(op, args)?.map(|v| to_fixed(v / FEET_PER_METER + 0.0, 2));
-    Ok(format!("{what} at ({x}, {y}, {z}) m"))
+    Ok(format!("{what} at {}", point_text(&middle(op, args)?)))
 }
 
 // ------------------------------------------------------------------ their paint

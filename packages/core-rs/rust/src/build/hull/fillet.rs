@@ -18,12 +18,12 @@
 // `!(a > b)` is as the original has it: true for a NaN.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::needless_range_loop)]
 
-use crate::build::hull::fillet_trim::mm;
+use crate::build::hull::fillet_trim::ft_text;
 use crate::build::hull::fillet_trim::narrow::{Narrowing, Told, Why, roomy_radii};
 use crate::build::hull::kernel::center;
 use crate::build::hull::arc::{arc_section, arc_tangents};
 use crate::build::hull::boolean::{BooleanMode, BooleanOptions, boolean_faces};
-use crate::build::hull::fillet_trim::{FilletOptions, FilletOptionsPaint, FilletRadius, JoinCorner, Joined, Placement, SHUT_DEG, SquaredCorners, Station, TIP_MOVE_FT, Trimmed, corner_key, search_max_radius, trim_union_by};
+use crate::build::hull::fillet_trim::{NARROW_WORK, FilletOptions, FilletOptionsPaint, FilletRadius, JoinCorner, Joined, Placement, SHUT_DEG, SquaredCorners, Station, TIP_MOVE_FT, Trimmed, corner_key, search_max_radius, trim_union_by};
 use crate::build::hull::frames::{AheadOfPlanePlane, ahead_of_plane, point_text as at};
 use crate::build::hull::hints::builds_hint;
 use crate::build::hull::kernel::{Corner, HullMesh, Poly, SNAP_FT, Tri, TriGrid, closest_on_tri, edge_uses, face_faults, faces_from_corners, mesh_faces, to_mesh, triangles_meet};
@@ -394,7 +394,7 @@ fn smaller(radius: f64) -> [f64; 3] {
 }
 
 fn listed(tries: &[f64; 3]) -> String {
-    format!("{}, {} and {}", mm(tries[0]), mm(tries[1]), mm(tries[2]))
+    format!("{}, {} and {}", ft_text(tries[0]), ft_text(tries[1]), ft_text(tries[2]))
 }
 
 /// Whether a radius passes the full trim + blend pipeline on `u` (matching `build_on_joined(...).is_ok()`).
@@ -519,6 +519,9 @@ fn narrowed(u: &Joined, radius: f64, o: &FilletOptions, what: &str) -> Option<(B
     let thin = ThinWays { on: true, ..ThinWays::default() };
     let mut n = Narrowing::new(u, radius, o.segments, what);
     for _ in 0..NARROW_ROUNDS {
+        if u.spent() {
+            break;
+        }
         let refused: NoStrip = match n.trim(&thin) {
             Ok(t) => match blend(&t, o, what, &thin) {
                 Ok(made) => return (n.told.rounded >= LEAST_ROUNDED * n.told.length).then(|| (made, t, n.told.clone())),
@@ -533,10 +536,10 @@ fn narrowed(u: &Joined, radius: f64, o: &FilletOptions, what: &str) -> Option<(B
     None
 }
 
-/// Whether a refusal tells of a radius that would do: one that was built ("a radius of 110 mm (0.361 ft) builds"), or the
+/// Whether a refusal tells of a radius that would do: one that was built ("a radius of 0.361 ft builds"), or the
 /// least that is wide enough.
 fn names_a_radius(said: &str) -> bool {
-    [" ft) builds", " ft), which builds", "use a radius of "].iter().any(|x| said.contains(x))
+    [" ft builds", " ft, which builds", "use a radius of "].iter().any(|x| said.contains(x))
 }
 
 /// The fillet of `opts.radius` between closed shells `a` and `b`, as one closed solid: fillet_trim's trimmed union (open
@@ -600,17 +603,26 @@ pub fn fillet_faces(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions, what: &s
     let at_radius = |r: f64| FilletOptions { radius: FilletRadius::Fixed(r), ..opts.clone() };
     let largest = match opts.radius {
         FilletRadius::Fixed(r) => Ok(r),
-        FilletRadius::Max => search_max_radius(&joined, what, |r| can_build_joined(&joined, r, opts, what)),
+        FilletRadius::Max => search_max_radius(&joined, what, |r| can_build_joined(&joined, r, opts, what)).inspect(|_| joined.give_work(None)),
     };
     let built = largest.and_then(|r| match build_on_joined(&joined, r, &at_radius(r), what, !is_max) {
         Ok((made, trim)) => Ok((r, made, trim, None)),
         Err(e) => Err(refusal(e, &joined, r, &at_radius(r), what)),
     });
+    let too_long = joined.spent();
+    joined.give_work(Some(NARROW_WORK));
     let (radius, made, trim, told) = match built {
         Ok(built) => built,
         Err(e) => {
             // Refused, and no other radius is known to build: what this one rounds of the join, narrowed where it must be.
-            let said = SohError::from(e);
+            let said = if too_long {
+                SohError::new(match opts.radius {
+                    FilletRadius::Fixed(r) => format!("{what}: this join is too long and too fine to round at {}, it takes too long to work out; use a larger radius", ft_text(r)),
+                    FilletRadius::Max => format!("{what}: this join is too long and too fine to look for its largest radius, it takes too long to work out; give a radius in feet"),
+                })
+            } else {
+                SohError::from(e)
+            };
             let radii = match opts.radius {
                 _ if names_a_radius(&said.message) => vec![],
                 FilletRadius::Fixed(r) => vec![r],
@@ -636,7 +648,10 @@ pub fn fillet_faces(a: &Arc<Mesh>, b: &Arc<Mesh>, opts: &FilletOptions, what: &s
                 .collect(),
         })
         .collect();
-    let chosen = is_max.then(|| format!("Chose max safe radius of {} ({} ft).", mm(radius), to_fixed(radius, 3)));
+    let chosen = is_max.then(|| match &told {
+        None => format!("Chose {}, the max safe radius: the largest that builds all round the join.", ft_text(radius)),
+        Some(_) => format!("Chose {}: about the largest with room for all of it along half of the join. A larger one can be asked for, and narrows more.", ft_text(radius)),
+    });
     let notes: Vec<String> = [chosen, told.as_ref().and_then(|t| narrow_note(t, radius)), square_note(&joins, &joined, &resolved, what)].into_iter().flatten().collect();
     let seams = told.map_or(trim.joins.len(), |t| t.seams);
     Ok(Filleted { faces: made.faces, seams: seams as f64, radius, joins, note: (!notes.is_empty()).then(|| notes.join(" ")) })
@@ -651,7 +666,7 @@ fn refusal(e: NoStrip, u: &Joined, radius: f64, o: &FilletOptions, what: &str) -
     let tries = smaller(radius);
     let found = builds_hint(&tries, &mut |r| can_build_joined(u, *r, o, what), &mut tries.len());
     let list = listed(&tries);
-    let named = found.map(|r| format!("{} ({} ft)", mm(r), to_fixed(r, 3)));
+    let named = found.map(ft_text);
     SohError::new(match kind {
         RadiusKind::Bend => {
             let head = format!("{what}: the fillet's radius is too large for the bend in the join at {place}");
@@ -852,7 +867,7 @@ fn square_note(joins: &[JoinBuilt], u: &Joined, opts: &FilletOptions, what: &str
         &mut tries.len(),
     );
     Some(match found {
-        Some(r) => format!("{head} A radius of {} ({} ft) builds them round.", mm(r), to_fixed(r, 3)),
+        Some(r) => format!("{head} A radius of {} builds them round.", ft_text(r)),
         None => format!("{head} Radii of {} don't build them round either.", listed(&tries)),
     })
 }
@@ -1673,13 +1688,10 @@ mod tests {
     use super::*;
     use crate::format::build::box_faces;
 
-    /// Parses the feet figure from a refusal naming a radius that builds, e.g. "(0.360 ft) builds" or "(0.360 ft), which builds".
+    /// The radius a refusal says builds, e.g. "a radius of 0.36 ft builds" or "0.36 ft, which builds".
     fn hinted_radius_ft(msg: &str) -> Option<f64> {
-        let marker = " ft)";
-        let idx = msg.find(marker)?;
-        let before = &msg[..idx];
-        let start = before.rfind('(')? + 1;
-        before[start..].parse::<f64>().ok()
+        let at = [" ft builds", " ft, which builds"].iter().find_map(|m| msg.find(m))?;
+        msg[..at].rsplit(' ').next()?.parse().ok()
     }
 
     #[test]
@@ -1707,7 +1719,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("{}", SohError::from(e).message));
         assert!(built.seams >= 1.0);
         assert!(built.radius >= 0.05 && built.radius < 0.35, "unexpected max radius: {}", built.radius);
-        assert!(built.note.as_deref().is_some_and(|n| n.contains("max safe radius")), "missing max radius note: {:?}", built.note);
+        assert!(built.note.as_deref().is_some(), "missing max radius note: {:?}", built.note);
         assert_eq!(face_faults(&built.faces).open, 0.0);
     }
 }

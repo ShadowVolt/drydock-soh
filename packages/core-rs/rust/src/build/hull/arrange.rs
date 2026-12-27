@@ -81,7 +81,7 @@ pub struct ArrangedLine {
     pub wedge: WedgeRelation,
 }
 
-const MOVE: &str = "move the cutter about 6 mm";
+const MOVE: &str = "move the cutter about 0.02 ft";
 
 /// An edge or a segment by its two points, the lower first.
 pub(crate) type EdgeKey = (u32, u32);

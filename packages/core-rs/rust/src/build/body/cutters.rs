@@ -18,7 +18,8 @@ use super::net::{placed, unplaced, way_by, Net};
 use super::skin::{skin, Skin, Surface};
 use super::went::{numbers_of, Changed, CutWent, Ways, Went};
 use crate::build::hull::forms::{like, change_form_step, remove_form_step, FormState};
-use crate::build::hull::steps::{cutter_in_ship, mirror_of_step, unwrapped, unwrapped_op, PlayedOn, CUT};
+use crate::build::hull::steps::{cutter_in_ship, in_paint_of, mirror_of_step, united_solid, unwrapped, unwrapped_op, PlayedOn, CUT};
+use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
 use crate::build::tiles_kept::tiled_faces;
 use crate::companion::body::{BodyDrawing, BodyStep};
 use crate::companion::drawings::{drawing_of, with_drawing, Drawing};
@@ -31,6 +32,7 @@ use crate::format::header::masked_tex_index;
 use crate::format::parts::PartId;
 use crate::format::view::{nums, object};
 use crate::geometry::rasterise::part_faces;
+use crate::given::TypeOrName;
 use crate::js::json::Map;
 use crate::js::jsnum::fround;
 use crate::mesh::{Columns, Mesh};
@@ -77,10 +79,13 @@ impl Op for SetCutter {
         let part = self.part;
         let what = |e: SohError| SohError { message: format!("can't change a cut in part {part}: {}", e.message), ..e };
         if let Some(Drawing::Form(old)) = drawing_of(before.companion(), part).map(|x| x.here()) {
+            let given_back = (self.step as usize).checked_sub(1).and_then(|k| old.steps.get(k)).map(|s| (s.op.clone(), s.args.clone())).filter(|_| self.shape.is_none());
+            let frame = old.frame;
             return match &self.shape {
                 Some(x) => change_form_step(before, part, old, self.step, &skin(x)?.faces),
                 None => remove_form_step(before, part, old, self.step),
             }
+            .and_then(|made| united_back(before, part, made, given_back.as_ref().map(|(op, args)| (&op[..], &args[..])), &frame))
             .map_err(what);
         }
         let Some(b) = body_here(before, part) else {
@@ -95,8 +100,20 @@ impl Op for SetCutter {
             }
             None => None,
         };
-        remade_telling(before, part, &b, cutter_set(&b, self.step, shape).map_err(what)?, self.step).map_err(what)
+        let taken_out = b.steps.iter().find(|s| s.id == self.step && s.cutter.is_none()).filter(|_| self.shape.is_none()).map(|s| (&s.op[..], &s.args[..]));
+        let made = remade_telling(before, part, &b, cutter_set(&b, self.step, shape).map_err(what)?, self.step).map_err(what)?;
+        united_back(before, part, made, taken_out, &b.frame).map_err(what)
     }
+}
+
+/// What taking a cut out made, with the part that was united by it as a part of its own again: its shape is in the step, and its paint on the faces of it that are seen.
+fn united_back<'a>(before: &State, part: PartId, made: Made<'a>, step: Option<(&str, &[Value])>, frame: &Mat4) -> Result<Made<'a>, SohError> {
+    let Some((op, args)) = step else { return Ok(made) };
+    let Some((p, was)) = before.design().parts.held(part).and_then(|p| Some((p, part_faces(p)?))) else { return Ok(made) };
+    let Some(solid) = united_solid(op, args, frame)? else { return Ok(made) };
+    let faces = in_paint_of(&like(before.design(), was, &solid), was)?;
+    let new = new_part(before.design(), &TypeOrName::Type(f64::from(p.ty)), &PartGeometry::Faces { faces }, None, &NewPartOptions { group: None, operator: None })?;
+    made.adding(&new, |id| format!("part {id} is what was united with part {part} there, a part of its own again in its shape and paint. Its name, and the sections and cuts it had, aren't kept; undo has them."))
 }
 
 /// The net a step was cut with; None for a step without one, or that isn't there.

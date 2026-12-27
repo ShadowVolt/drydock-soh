@@ -134,6 +134,65 @@ describe('a part with others joined in', () => {
   });
 });
 
+describe('a part that was united', () => {
+  const pod = api.addPartOfType('Hull', { faces: api.box([6, -4, -2], [14, 4, 2]) });
+  const volume = (part: number): number => api.facesOf(doc().design, part).flatMap((f) => f.tris).reduce((v, t) => {
+    const [a, b, c] = t.map((x) => x.pos) as unknown as [api.Vec3, api.Vec3, api.Vec3];
+    return v - (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+  }, 0);
+
+  it('comes back as a part when the union is taken out, and both say so', async () => {
+    await edits(api.addSectionLoft(plain(8)), pod);
+    const [hull, own] = [volume(1), volume(2)];
+    expect((await call('cut_part', { id: 1, cutter: { part: 2 }, opts: { mode: 'union' } })).said).toMatch(/Part 2 is cut 1 of part 1/);
+    expect(doc().design.parts).toHaveLength(1);
+    const { said } = await call('change_or_remove_cut', { part: 1, step: 1, shape: null });
+    expect(doc().design.parts).toHaveLength(2);
+    expect(said).toMatch(/part 2 is what was united with part 1/);
+    expect(volume(1)).toBeCloseTo(hull, 3);
+    expect(volume(2)).toBeCloseTo(own, 3);
+    await call('undo', {});
+    expect(doc().design.parts).toHaveLength(1);
+  });
+
+  it('goes along when the loft is replaced, and the answer tells it', async () => {
+    await edits(api.addSectionLoft(plain(8)), pod);
+    await call('cut_part', { id: 1, cutter: { part: 2 }, opts: { mode: 'union' } });
+    expect((await edits(api.addSectionLoft(plain(10), { replace: 1 }))).said).toMatch(/The part united with it \(cut 1\) went along with the skin near it by 2\.0 ft/);
+  });
+
+  it('the other order loses the loft, which is said', async () => {
+    await edits(api.addSectionLoft(plain(8)), pod);
+    expect((await call('cut_part', { id: 2, cutter: { part: 1 }, opts: { mode: 'union' } })).said).toMatch(/Part 2 keeps no record of its cuts, so only undo gives part 1 back, and the sections of part 1 are gone/);
+  });
+
+  it('the twin it leaves on the other side is named', async () => {
+    await edits(api.addSectionLoft(plain(8)), pod);
+    await edits(api.setBothSides(2, true));
+    expect((await call('cut_part', { id: 1, cutter: { part: 2 }, opts: { mode: 'union' } })).said).toMatch(/Part 3, the mirror image of part 2/);
+  });
+});
+
+describe('a loft that gets a rounded end', () => {
+  it('keeps its cuts where they are', async () => {
+    const spec = (round?: object): api.SectionLoftSpec => ({ axis: 'y', sections: [0, 30, 50].map((at) => ({ at, profile: { ellipse: { width: at === 50 ? 6 : 10, height: at === 50 ? 5 : 8, segments: 16 } } })), ...(round ? { round } : {}) }) as never;
+    await edits(api.addSectionLoft(spec()), api.cutPart(1, { faces: api.box([-1, 12, 2], [1, 17, 9]) } as api.CutterSpec, subtract));
+    const floor = (): readonly api.Vec3[] => api.facesOf(doc().design, 1).flatMap((f) => f.tris.flat()).map((c) => c.pos).filter((p) => Math.abs(p[0]) <= 1.001 && p[1] > 11.9 && p[1] < 17.1 && Math.abs(p[2] - 2) < 0.4);
+    expect(floor().length).toBeGreaterThan(0);
+    await edits(api.addSectionLoft(spec({ start: 2, end: 1 }), { replace: 1 }));
+    expect(floor().length).toBeGreaterThan(0);
+    for (const p of floor()) expect(p[2]).toBeCloseTo(2, 3);
+  });
+});
+
+describe('a cut made as a hole', () => {
+  it('may be changed to one that stops', async () => {
+    await edits(api.addSectionLoft(plain(8)), api.cutPart(1, { faces: api.box([-1, -1, -9], [1, 1, 9]) } as api.CutterSpec, { mode: 'hole' }));
+    const { said } = await call('change_or_remove_cut', { part: 1, step: 1, shape: api.shapeBody('box', [[-1, -1, 3], [1, 1, 9]]) });
+    expect(said).toMatch(/Stops 2\.0 ft deep; 8\.0 ft left/);
+  });
+});
+
 describe('where cuts can\'t be made again', () => {
   it('replace on a part that kept none says so, and the part keeps them from then on', async () => {
     await edits(api.addPartOfType('Hull', { faces: api.sectionLoft(plain(8)) }), api.cutPart(1, block(0, 0, 5), subtract));

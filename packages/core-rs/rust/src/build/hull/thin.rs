@@ -302,6 +302,8 @@ pub fn first_fault(faces: &Arc<Mesh>, judged: &dyn Fn(u32, u32) -> bool) -> Opti
 pub struct ThinWays {
     pub on: bool,
     pub stopped: Rc<Cell<bool>>,
+    /// What is left of the work the tool may do in all, in corners cut into triangles; None for one that isn't held to any. The imprint counts its own and refuses past it.
+    pub work: Option<Rc<Cell<f64>>>,
 }
 
 impl ThinWays {

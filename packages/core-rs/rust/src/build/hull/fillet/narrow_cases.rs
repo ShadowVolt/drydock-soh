@@ -142,9 +142,12 @@ fn a_join_that_meets_a_wall_at_a_slant_is_rounded_as_far_as_the_wall() {
     let block = up(&turned(&BLOCK, 35.0), [-1.0, 3.0], 0);
     let r = made(&hull, &block, FilletRadius::Fixed(0.4));
     check_sound(&r.faces);
-    assert_eq!((r.seams, r.joins.len()), (1.0, 2));
+    // It comes to nothing where the block's two sides leave the wall at the floor, and may at a corner of its top, which stands at the wall too.
+    assert_eq!(r.seams, 1.0);
+    assert!((2..=4).contains(&r.joins.len()), "{}", r.joins.len());
     assert!(added(&hull, &block, &r.faces) > 0.0);
-    assert!(r.note.is_some_and(|n| n.contains("narrows to nothing")));
+    let note = r.note.unwrap_or_default();
+    assert!(note.contains("(-1.2, 0.0, 0.0)") && note.contains("(1.2, 0.0, 0.0)"), "{note}");
 }
 
 /// A post whose corner of 160 degrees stands on the slab's own edge: no fan is made where both parts have an edge, and
@@ -181,7 +184,7 @@ fn the_largest_radius_of_a_join_that_narrows_has_room_along_half_of_it() {
     let r = made(&hull, &block, FilletRadius::Max);
     check_sound(&r.faces);
     let note = r.note.unwrap_or_default();
-    assert!(r.radius > 0.4 && note.starts_with("Chose max safe radius") && note.contains("narrows to nothing"), "{} ft: {note}", r.radius);
+    assert!(r.radius > 0.4 && note.contains("narrows to nothing"), "{} ft: {note}", r.radius);
 }
 
 /// Sides that rise from the slab at 5 degrees leave nothing to round: the refusal says why, as before.
@@ -195,4 +198,22 @@ fn a_join_too_flat_all_round_is_still_refused() {
     let mound = solid(&faces, 0);
     let said = fillet_faces(&slab, &mound, &of(FilletRadius::Fixed(0.5)), "fillet").map(|_| ()).map_err(|e| SohError::from(e).message);
     assert!(said.as_ref().is_err_and(|m| m.contains("almost flat")), "{said:?}");
+}
+
+/// Shapes that cross simply: the largest radius is found, whichever they are, and is no smaller than one known to build.
+#[test]
+fn the_largest_radius_of_simple_crossings_is_found() {
+    let round = |r: f64| -> Vec<Vec2> { (0..32).map(|i| f64::from(i) * std::f64::consts::PI / 16.0).map(|a| [r * cos(a), r * sin(a)]).collect() };
+    let slab = up(&[[-20.0, 0.0], [20.0, 0.0], [20.0, 60.0], [-20.0, 60.0]], [-5.0, 5.0], 0);
+    let tower = up(&[[7.0, 20.0], [19.0, 20.0], [19.0, 40.0], [7.0, 40.0]], [0.0, 20.0], 0);
+    let post = up(&round(8.0).iter().map(|[x, y]| [x + 20.0, y + 30.0]).collect::<Vec<_>>(), [-12.0, 25.0], 0);
+    let bar = up(&[[-10.0, -10.0], [10.0, -10.0], [10.0, 10.0], [-10.0, 10.0]], [-30.0, 30.0], 0);
+    let across = swept(&round(5.0).iter().map(|[y, z]| [y + 6.0, *z]).collect::<Vec<_>>(), [-20.0, 20.0], 0, |[y, z], x| [x, y, z]);
+    let along = swept(&round(8.0), [-30.0, 30.0], 0, |[z, x], y| [x, y, z]);
+    let out = swept(&round(8.0), [0.0, 30.0], 0, |[y, z], x| [x, y, z]);
+    for (a, b, least) in [(&slab, &tower, 0.5), (&slab, &post, 4.0), (&bar, &across, 0.3), (&along, &out, 2.0)] {
+        let r = made(a, b, FilletRadius::Max);
+        check_sound(&r.faces);
+        assert!(r.radius >= least, "{} ft: {:?}", r.radius, r.note);
+    }
 }

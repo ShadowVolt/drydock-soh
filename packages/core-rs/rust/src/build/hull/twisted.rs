@@ -28,6 +28,7 @@ const TURN: f64 = std::f64::consts::PI / 24.0;
 const MOST_STEPS: f64 = 64.0;
 /// The most points an edge may have.
 const MOST_POINTS: usize = 64;
+const CROSSED: &str = "the face would run through itself; give one edge's ends the other way round";
 
 /// What a twisted solid is made from.
 #[derive(Clone, Debug)]
@@ -73,12 +74,11 @@ pub fn ruled(a: &[Vec3], b: &[Vec3], depth: f64, steps: Option<f64>) -> Result<A
             *q = *p;
         }
     }
+    let turned: Vec<Vec3> = b.iter().rev().copied().collect();
+    let other_way = || middle_normal(&a, &turned).is_ok() && !turns_over(&a, &turned);
     let normal = match middle_normal(&a, &b) {
-        Ok(n) => n,
-        Err(why) => {
-            let turned: Vec<Vec3> = b.iter().rev().copied().collect();
-            return refused(if middle_normal(&a, &turned).is_ok() { "the face would run through itself; give one edge's ends the other way round" } else { why });
-        }
+        Ok(n) if !(turns_over(&a, &b) && other_way()) => n,
+        said => return refused(if other_way() { CROSSED } else { said.err().unwrap_or(CROSSED) }),
     };
 
     let spans: Vec<Span> = spans_of(&a, &b).collect();
@@ -158,6 +158,16 @@ fn middle_normal(a: &[Vec3], b: &[Vec3]) -> Result<Vec3, &'static str> {
         return Err("the face would fold over itself; make it of two faces, each between edges that are turned less from each other");
     }
     Ok(n)
+}
+
+/// Whether the face turns by more than a right angle between two points of the edges, as it does where the ends cross: seen from the
+/// side such a face is a sliver whose outline is still sound.
+fn turns_over(a: &[Vec3], b: &[Vec3]) -> bool {
+    let over = |s: Span| {
+        let n = s.normals();
+        n.iter().any(|x| n.iter().any(|y| dot(x, y) < -1e-9 * length(x) * length(y)))
+    };
+    spans_of(a, b).any(over)
 }
 
 /// The face between two points of one edge and the two they are joined to on the other.

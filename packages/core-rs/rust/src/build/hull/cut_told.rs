@@ -13,6 +13,10 @@
 //!   side that has less than a third of the longest rim is no way in, but one the cut comes out at (cut_opens.rs tells of slips there).
 //! - **Through in one place and stopped in another,** it goes through in part. The least left is then nothing, where the floor ends, so
 //!   the most is told. The same goes for a floor that runs out over an undercut side, which isn't called through.
+//! - **A side its floor isn't seen from** is none the cut goes in at, while there is another: a slot down across a step in a hull is open at the
+//!   step too, but most of what stops it there lies behind the part.
+//! - **A cut that goes on from an older one** in line with its walls meets the part along those walls, and goes in at the older cut's floor.
+//! - **Deep** is told only where nothing of the part is left on the line in. Otherwise nothing is told.
 //! - **Tapered walls** aren't a floor where the cut goes through between them, and are where it doesn't.
 //! - **Several shapes** at once are one cut: the deepest of all, and the least left.
 
@@ -52,6 +56,10 @@ const TRIED: usize = 64;
 const CLOSE_FT: f64 = 0.005;
 /// How far inside a corner a length is read, in feet, so that the line passes beside the edges there.
 const INSIDE_FT: f64 = 0.002;
+/// The part's surface and the cut's look nearly the same way where a cut may go on from an older one in line with its wall: under 25 degrees.
+const IN_LINE: f64 = 0.9;
+/// The most places on a floor that are looked at from a side.
+const LOOKED: usize = 200;
 
 /// What the difference `r` of `part` and a cutter did, for `ChangeEvent::told`:
 /// - "Goes through."
@@ -62,10 +70,13 @@ const INSIDE_FT: f64 = 0.002;
 /// The place is on the cut's side of what is left. None where nothing sure can be said. The cutter isn't asked: what it left is in `r`.
 pub fn cut_told(part: &Arc<Mesh>, _cutter: &Arc<Mesh>, r: &BooleanResult) -> Option<String> {
     let cut = Cut { was: Solid::of(part)?, now: Solid::of(&r.faces)? };
-    let seen: Vec<Seen> = hollows(r).iter().filter(|h| !h.sides.is_empty()).map(|h| cut.seen(h)).collect::<Option<_>>()?;
+    let seen: Vec<Seen> = hollows(r, &cut.was)?.iter().filter(|h| !h.sides.is_empty()).map(|h| cut.seen(h)).collect::<Option<_>>()?;
     let through = seen.iter().any(|s| s.through);
     let floors: Vec<&Floor> = seen.iter().filter_map(|s| s.floor.as_ref()).collect();
-    let most = |along: f64| floors.iter().filter_map(|f| cut.was.spot(&f.faces, &scale(&f.way, along), true)).max_by(|a, b| a.ft.total_cmp(&b.ft));
+    let most = |along: f64| {
+        let open = (along < 0.0).then_some(&cut.now);
+        floors.iter().filter_map(|f| cut.was.spot(&f.faces, &scale(&f.way, along), true, open)).max_by(|a, b| a.ft.total_cmp(&b.ft))
+    };
     let Some(least) = floors.iter().map(|f| f.least).min_by(|a, b| a.ft.total_cmp(&b.ft)) else { return through.then(|| "Goes through.".to_owned()) };
     if through {
         let left = most(1.0)?;
@@ -134,11 +145,12 @@ fn join(of: &mut [usize], a: usize, b: usize) {
     of[a.max(b)] = a.min(b);
 }
 
-fn hollows(r: &BooleanResult) -> Vec<Hollow> {
+/// None where the cut meets the part in a way that can't be read.
+fn hollows(r: &BooleanResult, was: &Solid) -> Option<Vec<Hollow>> {
     let pos = r.faces.shape.pos.view();
     let of = |which: Which| r.origin.iter().enumerate().filter(move |(_, o)| **o == which).flat_map(move |(f, _)| pos.tris_of(r.faces.tris(f as u32))).map(|t| t.map(|p| *p));
     let cut: Vec<Tri> = of(Which::B).collect();
-    let Some(round) = box_of(cut.iter().flatten()) else { return vec![] };
+    let Some(round) = box_of(cut.iter().flatten()) else { return Some(vec![]) };
 
     // The cut's faces, joined over their edges.
     let mut w = Welder::new();
@@ -162,7 +174,12 @@ fn hollows(r: &BooleanResult) -> Vec<Hollow> {
         for ends in edges_of(t.each_ref().map(|p| w.find(p).unwrap_or(u32::MAX))) {
             let Some(&i) = at_edge.get(&ends) else { continue };
             let [p, q] = ends.map(|g| w.at(g));
-            seams.push(Seam { rim: Rim { at: mid(&p, &q), len: distance(&p, &q), part: tri_normal(&t), cut: tri_normal(&cut[i]), opening: 0 }, ends, piece: root(&mut piece, i) });
+            let (at, wall) = (mid(&p, &q), tri_normal(&cut[i]));
+            let mut part = tri_normal(&t);
+            if dot(&part, &wall) > IN_LINE {
+                part = was.taken_at(&at, &wall)?;
+            }
+            seams.push(Seam { rim: Rim { at, len: distance(&p, &q), part, cut: wall, opening: 0 }, ends, piece: root(&mut piece, i) });
         }
     }
 
@@ -200,7 +217,7 @@ fn hollows(r: &BooleanResult) -> Vec<Hollow> {
             None => sides.push(rims),
         }
     }
-    out.into_values().collect()
+    Some(out.into_values().collect())
 }
 
 /// Into the part, square to a side: against the mean of its surface's normals. All round a rod they cancel, and the longest stretch says.
@@ -256,6 +273,8 @@ struct Floor {
 struct Seen {
     through: bool,
     floor: Option<Floor>,
+    /// Whether what stops it is seen from that side.
+    open: bool,
 }
 
 struct Cut {
@@ -269,16 +288,29 @@ impl Cut {
         let longest = h.sides.iter().fold(0.0, |m, s| js_max(m, long(s)));
         let left = |s: &Seen| s.floor.as_ref().map_or(f64::INFINITY, |f| if s.through { -1.0 } else { f.least.ft });
         let from = h.sides.iter().filter(|s| long(s) >= SMALL * longest).map(|s| self.seen_from(h, s)).collect::<Option<Vec<_>>>()?;
-        from.into_iter().min_by(|a, b| left(a).total_cmp(&left(b)))
+        from.into_iter().min_by(|a, b| b.open.cmp(&a.open).then(left(a).total_cmp(&left(b))))
     }
 
     fn seen_from(&self, h: &Hollow, side: &Side) -> Option<Seen> {
-        let way = way_in(side);
+        let (way, square) = (way_in(side), square(side));
+        let seen = self.seen_along(h, side, way)?;
+        // Along the lowest facet of a round groove in an edge its floor runs out at the side; square to the surface it doesn't.
+        let runs_out = |s: &Seen| s.floor.as_ref().is_some_and(|f| f.least.ft < SNAP_FT / 2.0);
+        if dot(&way, &square) < 1.0 - 1e-9 && !seen.through && runs_out(&seen) {
+            if let Some(other) = self.seen_along(h, side, square).filter(|s| !s.through && !runs_out(s)) {
+                return Some(other);
+            }
+        }
+        Some(seen)
+    }
+
+    fn seen_along(&self, h: &Hollow, side: &Side, way: Vec3) -> Option<Seen> {
         let back = |by: f64| -> Vec<Tri> { h.faces.iter().filter(|t| dot(&tri_normal(t), &way) < -by && !is_thin(t)).copied().collect() };
         let (mut faces, floors) = (back(ALONG), back(FLOOR));
         if faces.is_empty() {
-            return Some(Seen { through: true, floor: None });
+            return Some(Seen { through: true, floor: None, open: true });
         }
+        let open = self.open(if floors.is_empty() { &faces } else { &floors }, &way);
         // Tried beside the rims. One of another opening is where the cut comes out; along its own a floor may only end at an edge.
         let own = |x: &Rim| side.iter().any(|r| r.opening == x.opening);
         let beside = |s: &Side, mine: bool| s.iter().step_by(s.len().div_ceil(TRIED).max(1)).any(|r| own(r) == mine && self.clear(&r.beside(), &way));
@@ -287,13 +319,31 @@ impl Cut {
         if floors.is_empty() {
             through = through || h.sides.iter().any(|s| beside(s, true));
             if through {
-                return Some(Seen { through, floor: None });
+                return Some(Seen { through, floor: None, open: true });
             }
         } else if through {
             faces = floors;
         }
-        let least = self.was.spot(&faces, &way, false)?;
-        Some(Seen { through, floor: Some(Floor { way, faces, least }) })
+        let least = self.was.spot(&faces, &way, false, None)?;
+        Some(Seen { through, floor: Some(Floor { way, faces, least }), open })
+    }
+
+    /// Whether nearly all of a floor is seen from where the cut goes in along `way`, by places spread over it.
+    fn open(&self, floor: &[Tri], way: &Vec3) -> bool {
+        const AT: [Vec3; 6] = [[0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8], [0.1, 0.45, 0.45], [0.45, 0.1, 0.45], [0.45, 0.45, 0.1]];
+        let up = scale(way, -1.0);
+        let (mut seen, mut all) = (0.0, 0.0);
+        for t in floor.iter().step_by((floor.len() * AT.len()).div_ceil(LOOKED).max(1)) {
+            let area = length(&cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0])));
+            for w in AT {
+                let p = add_scaled(&add_scaled(&scale(&t[0], w[0]), &t[1], w[1]), &t[2], w[2]);
+                all += area;
+                if self.was.runs(&p, &up).is_some_and(|ft| self.now.free(&p, &up, ft)) {
+                    seen += area;
+                }
+            }
+        }
+        seen >= 0.9 * all
     }
 
     /// Whether all of the part that was on the line through `p` along `way`, from the surface before it to the one behind, is gone.
@@ -337,6 +387,24 @@ impl Solid {
         skin_winding(&self.skin, p, false).abs() > 0.5
     }
 
+    /// Whether nothing of it is met from `p` along `way` for so many feet, but for what lies at the two ends.
+    fn free(&self, p: &Vec3, way: &Vec3, ft: f64) -> bool {
+        if ft <= 2.0 * INSIDE_FT {
+            return true;
+        }
+        let mut met = false;
+        skin_segment_hits(&self.skin, &add_scaled(p, way, INSIDE_FT), &add_scaled(p, way, ft - INSIDE_FT), true, |_, _| met = true);
+        !met
+    }
+
+    /// The way the surface faces that runs from `at`, a place on it, to the side `wall` looks to: what an older cut had for a floor there. None where there is none.
+    fn taken_at(&self, at: &Vec3, wall: &Vec3) -> Option<Vec3> {
+        let lean = |t: &Tri| t.iter().map(|p| dot(&sub(p, at), wall)).fold(0.0, js_max);
+        let there = self.tris.iter().filter(|(t, _)| (0..3).all(|k| t.iter().any(|p| p[k] >= at[k] - INSIDE_FT) && t.iter().any(|p| p[k] <= at[k] + INSIDE_FT)));
+        let there = there.filter(|(t, _)| !is_thin(t) && distance(&closest_on_tri(at, t), at) < INSIDE_FT).map(|(t, n)| (lean(t), *n));
+        there.filter(|(by, _)| *by > CLOSE_FT).max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
+    }
+
     /// How far the part goes on along `way` from `p`, which lies in it: to the first surface with nothing of the part behind. One inside another of its shells is passed.
     fn runs(&self, p: &Vec3, way: &Vec3) -> Option<f64> {
         let mut out: Vec<f64> = vec![];
@@ -352,7 +420,8 @@ impl Solid {
 
     /// The place on `floor` with the least of the part along `way` before its surface, or the most. Both change evenly where one face of
     /// the floor lies over one of the surface, so they are at the corners of such a stretch: none is missed, a ridge that crosses under the floor's edge neither.
-    fn spot(&self, floor: &[Tri], way: &Vec3, most: bool) -> Option<Spot> {
+    /// With `open`, only places from which nothing of that solid is in the way.
+    fn spot(&self, floor: &[Tri], way: &Vec3, most: bool, open: Option<&Solid>) -> Option<Spot> {
         let [e, n] = plane_axes(way);
         let flat = |t: &Tri| -> Tri { t.each_ref().map(|p| [dot(p, &e), dot(p, &n), dot(p, way)]) };
         let level = |t: &Tri| -> Tri { t.map(|p| [p[0], p[1], 0.0]) };
@@ -382,7 +451,8 @@ impl Solid {
                     let d = [middle[0] - x[0], middle[1] - x[1]];
                     let k = js_min(0.5, INSIDE_FT / (d[0] * d[0] + d[1] * d[1]).sqrt());
                     let q = [x[0] + d[0] * k, x[1] + d[1] * k];
-                    if self.runs(&ship(&q, height(f, &q)), way).is_some_and(|l| (l - gap(&q)).abs() <= 2.0 * CLOSE_FT) {
+                    let from = ship(&q, height(f, &q));
+                    if self.runs(&from, way).is_some_and(|l| (l - gap(&q)).abs() <= 2.0 * CLOSE_FT && open.is_none_or(|o| o.free(&from, way, l))) {
                         best = Some(Spot { ft: js_max(ft, 0.0), at: ship(x, height(f, x)) });
                     }
                 }
@@ -395,7 +465,7 @@ impl Solid {
             (add_scaled(&s, &center(t), a), all + a)
         });
         let middle = scale(&sum, 1.0 / all);
-        let there = floor.iter().any(|t| distance(&closest_on_tri(&middle, t), &middle) < CLOSE_FT) && self.runs(&middle, way).is_some_and(|l| (l - best.ft).abs() <= 2.0 * CLOSE_FT);
+        let there = floor.iter().any(|t| distance(&closest_on_tri(&middle, t), &middle) < CLOSE_FT) && self.runs(&middle, way).is_some_and(|l| (l - best.ft).abs() <= 2.0 * CLOSE_FT && open.is_none_or(|o| o.free(&middle, way, l)));
         Some(if there { Spot { at: middle, ..best } } else { best })
     }
 }
@@ -561,6 +631,57 @@ mod tests {
         let leaning = six([[-10.0, 0.0, 0.0], [5.0, 0.0, 0.0], [5.0, 30.0, 0.0], [-10.0, 30.0, 0.0]], [[-10.0, 0.0, 10.0], [10.0, 0.0, 10.0], [10.0, 30.0, 10.0], [-10.0, 30.0, 10.0]]);
         let text = told(&leaning, &block([0.0, 10.0, 6.0], [12.0, 16.0, 12.0]));
         assert!(text.starts_with("Stops 4.0 ft deep; up to 6.0 ft left behind it, at (") && text.ends_with(", 6.0), and nothing where it runs out at a side."), "{text}");
+    }
+
+    #[test]
+    fn a_hole_cut_on_in_line_with_its_walls_is_told_from_its_floor() {
+        let part = block([-30.0, -60.0, -10.0], [30.0, 60.0, 10.0]);
+        let round = |z: f64, r: f64| made(cylinder(&[0.0, 20.0, z], r, 12.0 - z, None, &ShadingOpts::default()));
+        let square = |z: f64| block([-6.0, 14.0, z], [6.0, 26.0, 12.0]);
+        for (first, on) in [(round(-9.6, 6.0), [round(-15.0, 6.0), round(-9.9, 6.0)]), (square(-9.6), [square(-15.0), square(-9.9)])] {
+            let socket = cut(&part, &first).faces;
+            assert_eq!(told(&socket, &on[0]), "Goes through.");
+            let text = told(&socket, &on[1]);
+            assert!(text.starts_with("Stops 0.30 ft deep; 0.10 ft left behind it at the thinnest, at ("), "{text}");
+        }
+        // In line with one of its walls only.
+        let socket = cut(&part, &square(-5.0)).faces;
+        let text = told(&socket, &block([-6.0, 16.0, -8.0], [0.0, 20.0, 12.0]));
+        assert!(text.starts_with("Stops 3.0 ft deep; 2.0 ft left behind it at the thinnest, at ("), "{text}");
+    }
+
+    #[test]
+    fn a_slot_down_across_a_step_goes_through() {
+        // Along y, 20 ft wide and high as far as 20, then 12.
+        let at = |a: f64, y: f64| -> Vec<Vec3> { vec![[-a, y, -a], [a, y, -a], [a, y, a], [-a, y, a]] };
+        let v: Vec<Vec3> = [at(10.0, 0.0), at(10.0, 20.0), at(6.0, 20.0), at(6.0, 40.0)].concat();
+        let mut faces = vec![vec![0, 1, 2, 3], vec![15, 14, 13, 12]];
+        for ring in 0..3 {
+            faces.extend((0..4).map(|k| [k, k + 4, (k + 1) % 4 + 4, (k + 1) % 4].map(|i| i + 4 * ring).to_vec()));
+        }
+        let stepped = made(mesh(&v, &faces));
+        assert_eq!(told(&stepped, &block([-2.0, 17.0, -20.0], [2.0, 24.0, 20.0])), "Goes through.");
+        assert_eq!(told(&stepped, &block([-20.0, 17.0, -2.0], [20.0, 24.0, 2.0])), "Goes through.");
+        let text = told(&stepped, &block([-2.0, 17.0, 3.0], [2.0, 24.0, 20.0]));
+        assert!(text.starts_with("Stops 7.0 ft deep; ") && !text.contains(" 17.0,"), "{text}");
+    }
+
+    #[test]
+    fn a_round_notch_in_an_edge_is_told_as_one_along_it() {
+        let part = block([-10.0, -10.0, 0.0], [10.0, 10.0, 20.0]);
+        // A cylinder along y, laid on the edge at x = 10, z = 20.
+        let along = |from: f64, to: f64| {
+            let ring: Vec<Vec2> = (0..24).map(|i| (15.0 * f64::from(i)).to_radians()).map(|a| [10.0 + 3.0 * crate::js::jsmath::cos(a), 20.0 + 3.0 * crate::js::jsmath::sin(a)]).collect();
+            let at = |y: f64| ring.iter().map(move |[x, z]| [*x, y, *z]);
+            let v: Vec<Vec3> = at(from).chain(at(to)).collect();
+            let mut faces = vec![(0..24).collect::<Vec<_>>(), (24..48).rev().collect()];
+            faces.extend((0..24).map(|k| vec![k, k + 24, (k + 1) % 24 + 24, (k + 1) % 24]));
+            made(mesh(&v, &faces))
+        };
+        for cutter in [along(-5.0, 2.0), along(-12.0, 12.0)] {
+            let text = told(&part, &cutter);
+            assert!(text.starts_with("Stops 3.0 ft deep; 17.0 ft left behind it at the thinnest, at ("), "{text}");
+        }
     }
 
     #[test]

@@ -11,6 +11,7 @@ use crate::build::hull::array::{checked_array, clear_negative_zero, meeting_copi
 use crate::build::hull::bevel::bevel_as;
 use crate::build::hull::bevel::common::{BevelOptions, BevelOptionsProfile};
 use crate::build::hull::bevel::select::EdgeSelector;
+use crate::build::hull::both_sides::copy_across;
 use crate::build::hull::contacts::metric;
 use crate::build::hull::cut_opens::opened_by_slip;
 use crate::build::hull::cut_told::cut_told;
@@ -24,7 +25,7 @@ use crate::build::hull::elements::MeshElements;
 use crate::build::hull::extrude_edges::{extrude_edges_as, ExtrudeEdgesOptions, EXTRUDE_FIN_NOTE};
 use crate::build::hull::faces::faces_of;
 use crate::build::hull::fillet::{fillet_faces, fillet_floor};
-use crate::build::hull::fillet_trim::{read_fillet_options, FilletOptions};
+use crate::build::hull::fillet_trim::{ft_text, read_fillet_options, FilletOptions};
 use crate::build::hull::forms::{loft_as_form, lost_cuts, open_notes, sections_from_now};
 use crate::build::hull::frames::{point_text, Frame};
 use crate::build::hull::inset::{inset_as, InsetOptions, InsetOptionsMode};
@@ -68,7 +69,7 @@ use crate::interior::cuts::{same_face, with_walls_whole};
 use crate::companion::drawings::{drawing_of, with_drawing, Drawing};
 use crate::given::{plural, AxisOrDirection, Twin, TypeOrName};
 use crate::js::jsmath::{hypot3, pow};
-use crate::js::jsnum::{js_max, js_min, js_round, js_sign, parse_js_number, to_fixed, to_js_string, to_locale_en_us, to_precision};
+use crate::js::jsnum::{js_max, js_min, js_round, js_sign, parse_js_number, to_js_string, to_locale_en_us, to_precision};
 use crate::js::json::Map;
 use crate::js::map::{JsMap, JsSet};
 use crate::mesh::{Mesh, MeshBuilder};
@@ -980,7 +981,7 @@ impl CutPart {
             notes.push(format!("moved {} onto an edge to clear a thin face", count(r.moved_to_edge, "seam point")));
         }
         if r.thin_kept != 0.0 {
-            notes.push(format!("kept {} along the seam (each at least {} mm across)", count(r.thin_kept, "thin face"), to_fixed(THIN_FLOOR_FT * 304.8, 1)));
+            notes.push(format!("kept {} along the seam (each at least {} across)", count(r.thin_kept, "thin face"), metric(THIN_FLOOR_FT)));
         }
         let max_deg = match o.merge_flat {
             Some(CutOptionsMergeFlat::Flag(true)) => Some(0.3),
@@ -1002,8 +1003,31 @@ impl CutPart {
             notes.push(format!("deleted the cutter, part {gone}"));
         }
         let taken = by.filter(|_| o.mode == CutOptionsMode::Union);
-        Ok(replaced_and_deleted(before, id, &out, gone, notes)?.telling(told).made_from(taken.map(|of| MadeFrom { new: id, of, m: crate::model::mat4::identity() })))
+        let united = taken.map(|by| united_told(before.companion(), id, by, gone.is_some())).unwrap_or_default();
+        Ok(replaced_and_deleted(before, id, &out, gone, notes)?.telling(told).telling(united).made_from(taken.map(|of| MadeFrom { new: id, of, m: crate::model::mat4::identity() })))
     }
+}
+
+/// What uniting part `by` with part `id` keeps and what it doesn't. `gone`: part `by` was deleted into the other.
+fn united_told(c: &Companion, id: PartId, by: PartId, gone: bool) -> Vec<String> {
+    if !gone {
+        return vec![];
+    }
+    let mut out = vec![];
+    let own = drawing_of(c, by).map(|x| (if x.form().is_some() { "sections" } else { "points and edges" }, x.steps() > 0));
+    out.push(match (drawing_of(c, id), own) {
+        (Some(x), own) => {
+            let lost = own.map_or(String::new(), |(what, cuts)| format!(", without its {what}{}", if cuts { " and cuts" } else { "" }));
+            let number = if x.form().is_some() { format!("cut {} of part {id}", x.steps() + 1) } else { format!("a cut of part {id}") };
+            format!("Part {by} is {number} now: change_or_remove_cut with shape: null gives it back as a part of its own, in its shape and paint{lost}.")
+        }
+        (None, Some((what, _))) => format!("Part {id} keeps no record of its cuts, so only undo gives part {by} back, and the {what} of part {by} are gone with it. Part {by} united with part {id}, the other way round, keeps them."),
+        (None, None) => format!("Part {id} keeps no record of its cuts, so only undo gives part {by} back."),
+    });
+    if let Some(twin) = copy_across(c, by).filter(|t| *t != id) {
+        out.push(format!("Part {twin}, the mirror image of part {by} on the other side of the ship, stays a part of its own and is no longer linked."));
+    }
+    out
 }
 
 /// Adds raised plates on Hull or Mesh part `host`, each one closed shell of its own (plateFaces; see PlateSpec), all in one new Hull part (in group `opts.group`) or appended to Hull or Mesh part `opts.into`, after its own faces.
@@ -1371,7 +1395,7 @@ impl FilletParts {
         if total > max_shape_triangles() {
             return over(format!("the fillet would leave the design with {}", triangles(total)));
         }
-        let mut notes = vec![format!("filleted {} between parts {a} and {b} at a radius of {}; part {a} holds the result and part {b} is deleted", count(r.seams, "join"), metres(r.radius, None))];
+        let mut notes = vec![format!("filleted {} between parts {a} and {b} at a radius of {}; part {a} holds the result and part {b} is deleted", count(r.seams, "join"), ft_text(r.radius))];
         notes.extend(r.note);
         Ok(replaced_and_deleted(before, a, &out, Some(b), notes)?.made_from([MadeFrom { new: a, of: b, m: crate::model::mat4::identity() }]))
     }
