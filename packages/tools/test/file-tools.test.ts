@@ -272,30 +272,32 @@ describe('save_design to another folder copies the pictures (1b-2b Task 16)', ()
 
   it('copies references/ beside the new file: same bytes kept, other bytes as "side 2.png" with the companion rewritten', async () => {
     mkdirSync(join(root, 'a', 'references'), { recursive: true });
-    mkdirSync(join(root, 'b', 'references'), { recursive: true });
+    mkdirSync(join(root, 'a', 'b', 'references'), { recursive: true });
     const d = newDesign('spacecraft', 'Tender');
     writeFileSync(join(root, 'a', 'Ship.SoH'), saveDesign(d));
     writeFileSync(join(root, 'a', 'references', 'side.png'), A);
     writeFileSync(join(root, 'a', 'references', 'top.png'), T);
-    writeFileSync(join(root, 'b', 'references', 'side.png'), B);
-    writeFileSync(join(root, 'b', 'references', 'top.png'), T);
+    writeFileSync(join(root, 'a', 'b', 'references', 'side.png'), B);
+    writeFileSync(join(root, 'a', 'b', 'references', 'top.png'), T);
     const side = newReferencePlane(d, EMPTY_COMPANION, 'references/side.png', 'left', 1);
     const top = newReferencePlane(d, { ...EMPTY_COMPANION, references: [side] }, 'references/top.png', 'top', 1);
     writeFileSync(join(root, 'a', 'Ship.drydock.json'), writeCompanion({ ...EMPTY_COMPANION, references: [side, top] }));
     const s = session();
     await call(s, 'open_design', { path: 'a/Ship.SoH' });
+    // From the design's own folder, a.
     const r = await call(s, 'save_design', { path: 'b/Ship.SoH' });
-    expect(readFileSync(join(root, 'b', 'references', 'side 2.png'))).toEqual(Buffer.from(A));
-    expect(readFileSync(join(root, 'b', 'references', 'side.png'))).toEqual(Buffer.from(B));
-    expect(existsSync(join(root, 'b', 'references', 'top 2.png'))).toBe(false);
-    const written = JSON.parse(textInside(join(root, 'b', 'Ship.SoH'))!) as { references: { file: string }[] };
+    expect(r.text).toContain(join(root, 'a', 'b', 'Ship.SoH'));
+    expect(readFileSync(join(root, 'a', 'b', 'references', 'side 2.png'))).toEqual(Buffer.from(A));
+    expect(readFileSync(join(root, 'a', 'b', 'references', 'side.png'))).toEqual(Buffer.from(B));
+    expect(existsSync(join(root, 'a', 'b', 'references', 'top 2.png'))).toBe(false);
+    const written = JSON.parse(textInside(join(root, 'a', 'b', 'Ship.SoH'))!) as { references: { file: string }[] };
     expect(written.references.map((p) => p.file)).toEqual(['references/side 2.png', 'references/top.png']);
     expect(s.doc!.companion.references.map((p) => p.file)).toEqual(['references/side 2.png', 'references/top.png']);
     expect(r.text).toMatch(/references\/side 2\.png/);
     expect(s.unsaved).toBe(false);
     // Saving again where it is now copies nothing more.
     await call(s, 'save_design', {});
-    expect(existsSync(join(root, 'b', 'references', 'side 3.png'))).toBe(false);
+    expect(existsSync(join(root, 'a', 'b', 'references', 'side 3.png'))).toBe(false);
   });
 
   it('the copies are new files written whole: never written over, never through write', async () => {
@@ -325,7 +327,7 @@ describe('save_design to another folder copies the pictures (1b-2b Task 16)', ()
     await call(s, 'open_design', { path: 'a/Ship.SoH' });
     noLink.code = 'EISDIR';
     try {
-      await call(s, 'save_design', { path: 'b/Ship.SoH' });
+      await call(s, 'save_design', { path: '../b/Ship.SoH' });
     } finally {
       noLink.code = null;
     }
@@ -341,8 +343,9 @@ describe('save_design to another folder copies the pictures (1b-2b Task 16)', ()
     const s = session();
     await call(s, 'open_design', { path: 'a/Ship.SoH' });
     const r = await call(s, 'save_design', { path: 'c/Ship.SoH' });
-    expect(existsSync(join(root, 'c', 'Ship.SoH'))).toBe(true);
-    expect(r.text).toMatch(/references\/side\.png wasn't copied/);
+    expect(existsSync(join(root, 'a', 'c', 'Ship.SoH'))).toBe(true);
+    expect(r.text).toContain(join(root, 'a', 'c', 'Ship.SoH'));
+    expect(r.text).toContain(`references/side.png wasn't copied beside the new file: there is no file ${join('a', 'references', 'side.png')}`);
   });
 });
 
@@ -380,7 +383,7 @@ describe("save_design and the files that are the design's own", () => {
     rename(s, 'Two');
     const r = await call(s, 'save_design', { path: 'Stop 1.SoH', copy: true });
     expect(r.text).toContain(`still has its own file, ${at('A.SoH')}`);
-    expect([s.path, s.unsaved]).toEqual(['A.SoH', true]);
+    expect([s.path, s.unsaved]).toEqual([at('A.SoH'), true]);
     expect(loadDesign(new Uint8Array(readFileSync(at('Stop 1.SoH')))).name).toBe('Two');
     await call(s, 'save_design', { path: 'Stop 1.SoH', copy: true });
     await call(s, 'save_design', { path: 'A.SoH', copy: true });

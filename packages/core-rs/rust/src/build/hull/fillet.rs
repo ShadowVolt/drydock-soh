@@ -32,11 +32,11 @@ use crate::build::hull::surface_walk::key_of;
 use crate::build::hull::thin::{FlatFaces, ThinWays};
 use crate::checks::diagnostics_shape::is_sliver;
 use crate::format::errors::SohError;
-use crate::geometry::normals::{SMOOTH_CREASE_DEG, SmoothNormalsOpts, Welder, smooth_normals};
+use crate::geometry::normals::{SMOOTH_CREASE_DEG, SmoothNormalsOpts, Welder, flat_normals, smooth_normals};
 use crate::geometry::rasterise::FUZZ;
 use crate::geometry::relight::{Relit, SAME_DEG, relit_corners};
 use crate::given::Which;
-use crate::js::jsmath::{acos, cos, tan};
+use crate::js::jsmath::{acos, cos, sin, tan};
 use crate::js::jsnum::{js_max, js_min, js_sign, parse_js_number, to_fixed, to_js_string};
 use crate::js::map::JsSet;
 use crate::mesh::{Columns, Mesh, MeshBuilder};
@@ -119,6 +119,8 @@ const PARTIAL_CUT_PCT: f64 = 30.0;
 /// How many times a fillet is tried again with less room where it was refused, before that refusal stands: each is a trim
 /// and a strip built again on the same union.
 const NARROW_ROUNDS: usize = 32;
+/// The same for a rim of one solid, which can be as long as a ship: its work ends it sooner (NARROW_WORK).
+const RIM_ROUNDS: usize = 64;
 /// The least share of the joins' length a narrowed fillet rounds: with less of it the refusal says more.
 const LEAST_ROUNDED: f64 = 0.5;
 
@@ -384,6 +386,8 @@ fn faced(tris: &[Three], want: f64) -> Vec<Vec<usize>> {
 /// stands off the arc at its middle, as a share of the step's radius.
 struct Blended {
     faces: Arc<Mesh>,
+    /// Which face is the strips' first: they come last.
+    from: u32,
     strips: Vec<Vec<Tri>>,
     flats: Vec<f64>,
 }
@@ -518,7 +522,7 @@ fn steps_over(t: &Trimmed, radius: f64) -> bool {
 fn narrowed(u: &Joined, radius: f64, o: &FilletOptions, what: &str) -> Option<(Blended, Trimmed, Told)> {
     let thin = ThinWays { on: true, ..ThinWays::default() };
     let mut n = Narrowing::new(u, radius, o.segments, what);
-    for _ in 0..NARROW_ROUNDS {
+    for _ in 0..if u.is_rim() { RIM_ROUNDS } else { NARROW_ROUNDS } {
         if u.spent() {
             break;
         }
@@ -534,6 +538,21 @@ fn narrowed(u: &Joined, radius: f64, o: &FilletOptions, what: &str) -> Option<(B
         }
     }
     None
+}
+
+/// A rim of one solid (Joined::of_rim) rounded in `segments` steps over whatever surface lies beside it, each side cut back
+/// `width`: narrower where it has no room, down to nothing where it has none. None where less than half of the rim can be
+/// rounded. A `flat` strip is lit as it lies. The strip's faces come last.
+pub(crate) fn round_rim(u: &Joined, width: f64, segments: f64, flat: bool, what: &str) -> Option<(Arc<Mesh>, Told)> {
+    let o = FilletOptions { radius: FilletRadius::Fixed(width), segments: Some(segments), paint: None };
+    let (made, _, told) = narrowed(u, width, &o, what)?;
+    let faces = if flat {
+        let strip = part_of(&made.faces, made.from..made.faces.faces());
+        joined_faces(&part_of(&made.faces, 0..made.from), &[flat_normals(&strip)])
+    } else {
+        made.faces
+    };
+    Some((faces, told))
 }
 
 /// Whether a refusal tells of a radius that would do: one that was built ("a radius of 0.361 ft builds"), or the
@@ -1014,6 +1033,32 @@ fn taper_normals(secs: &mut [Section], beside: &dyn Fn(usize) -> (usize, usize),
     }
 }
 
+/// A section's points from A to B and its directions there: the round one of that chord and turn (arc_section), or, at a corner
+/// of a rim given by width, the round one square to the rim as the plane that halves the turn cuts it (Station.mitred). A strip
+/// is a prism from one corner to the next, so there each point is the same mix of the two ways from the edge as square to it.
+fn section_of(p: &[Vec3; 2], pl: &Laid, mitred: Option<f64>, segments: f64, what: &str) -> Result<(Vec<Vec3>, Vec<Vec3>), SohError> {
+    let [pa, pb] = p;
+    let ways = [sub(pa, &pl.m), sub(pb, &pl.m)];
+    let chord = distance(pa, pb);
+    // (Where the surface bends within the width the directions can meet far off, or behind the points.)
+    let meets = |k: usize| dot(&ways[k], &pl.d[k]) < 0.0 && len(&ways[k]) < 4.0 * chord;
+    let Some(theta) = mitred.filter(|_| meets(0) && meets(1)) else {
+        let (a, b) = (&pl.d[0], &pl.d[1]);
+        return Ok((arc_section(pa, a, pb, b, segments, Some(what))?, arc_tangents(pa, a, pb, b, segments, Some(what))?));
+    };
+    let (c, s) = (cos(theta), sin(theta));
+    let (a, b) = ([1.0, 0.0, 0.0], [c, s, 0.0]);
+    let (da, db) = ([-1.0, 0.0, 0.0], [-c, -s, 0.0]);
+    let mix = |q: &Vec3| {
+        let y = q[1] / s;
+        add(&scale(&ways[0], q[0] - y * c), &scale(&ways[1], y))
+    };
+    let mut ps: Vec<Vec3> = arc_section(&a, &da, &b, &db, segments, Some(what))?.iter().map(|q| add(&pl.m, &mix(q))).collect();
+    let last = ps.len() - 1;
+    (ps[0], ps[last]) = (*pa, *pb);
+    Ok((ps, arc_tangents(&a, &da, &b, &db, segments, Some(what))?.iter().map(|q| unit(&mix(q))).collect()))
+}
+
 /// A station's plane, the point its directions meet at in it, and those directions laid into it.
 #[derive(Clone, Copy)]
 struct Laid {
@@ -1435,9 +1480,13 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
         let steps = segments as usize;
         flats.push(1.0 - cos(turn / (2.0 * segments)));
         let mut secs: Vec<Section> = vec![];
+        let mut tangents: Vec<Vec<Vec3>> = vec![];
         for (i, pl) in planes.iter().enumerate() {
-            let [pa, pb] = &p[i];
-            let ps = if is_end(i) { vec![*pa; steps + 1] } else { arc_section(pa, &pl.d[0], pb, &pl.d[1], segments, Some(what))? };
+            let pa = &p[i][0];
+            // (An open strip's first station is its end.)
+            let mitred = if open { i.checked_sub(1).and_then(|i| st.get(i)) } else { st.get(i) }.and_then(|s| s.mitred);
+            let (ps, along_it) = if is_end(i) { (vec![*pa; steps + 1], vec![]) } else { section_of(&p[i], pl, mitred, segments, what)? };
+            tangents.push(along_it);
             if let Some(q) = ps.iter().find(|q| !(dot(&sub(q, pa), &pl.n).abs() <= FUZZ)) {
                 return Err(SohError::new(format!("{what}: the section at {} doesn't lie in its plane; this is a fault in the fillet", at(q))).into());
             }
@@ -1525,8 +1574,7 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
         // ---- the strip's normals: in the section's plane and square to the arc (its tangent crossed with the plane's normal),
         // facing as the shell at A does
         for (i, sec) in secs.iter_mut().enumerate().filter(|(i, _)| !is_end(*i)) {
-            let pl = &planes[i];
-            let raw: Vec<Vec3> = arc_tangents(&p[i][0], &pl.d[0], &p[i][1], &pl.d[1], segments, Some(what))?.iter().map(|tg| cross(tg, &sec.plane)).collect();
+            let raw: Vec<Vec3> = tangents[i].iter().map(|tg| cross(tg, &sec.plane)).collect();
             let sign = if dot(&raw[0], &loop_normal[&ids[0][i]]) >= 0.0 { 1.0 } else { -1.0 };
             sec.ns = raw.iter().map(|x| scale(&unit(x), sign)).collect();
         }
@@ -1568,7 +1616,7 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
     }
 
     // ---- the faces, and the strip running into the rest
-    let shell = mesh_faces(m, None, Some(what))?;
+    let shell = mesh_faces(m, t.of.as_ref(), Some(what))?;
     let strips: Vec<Arc<Mesh>> = strips.iter().map(|polys| faces_from_corners(polys, what)).collect::<Result<_, _>>()?;
     let ns = shell.faces();
     let faces = fitted(&joined_faces(&shell, &strips), ns)?;
@@ -1599,12 +1647,12 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
             }
         }
     }
-    // The result must be closed with no T-junction (else a fault), and the strip itself free of slivers, collapsed triangles and
+    // The result must be closed with no T-junction, or have no more of them than the solid whose rim it is (else a fault), and the strip itself free of slivers, collapsed triangles and
     // corners lit from behind (the shells' own triangles are the parts' as given, faults and all): what the zipper couldn't avoid
     // where a trim line passes too near a corner of a face, refused with another radius to try.
     let whole = face_faults(&faces);
     let own = face_faults(&part_of(&faces, ns..faces.faces()));
-    if whole.open != 0.0 || whole.t_junctions != 0.0 {
+    if whole.open > t.had[0] || whole.t_junctions > t.had[1] {
         // face_faults lists the T-junctions' points and then the open edges' last.
         let bad = &whole.points[whole.points.len() - whole.open as usize - whole.t_junctions as usize];
         return Err(SohError::new(format!(
@@ -1618,7 +1666,7 @@ fn blend(t: &Trimmed, opts: &FilletOptions, what: &str, ways: &ThinWays) -> Resu
     if own.degenerate != 0.0 || ((own.slivers != 0.0 || own.lit_behind != 0.0) && !(strip_sound(&faces, ns) && ways.lets())) {
         return Err(NoStrip::Radius(RadiusKind::Joint, own.points[0]));
     }
-    Ok(Blended { faces, strips: strip_tris, flats })
+    Ok(Blended { faces, from: ns, strips: strip_tris, flats })
 }
 
 /// Whether no triangle of the strip (the faces from `ns` on) is a sliver at fault or lit from behind, by the flat faces of the
