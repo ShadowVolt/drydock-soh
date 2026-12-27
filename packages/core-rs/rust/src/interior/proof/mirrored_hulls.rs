@@ -211,6 +211,25 @@ fn mirrored_and_back() {
     }
 }
 
+/// The stairs run in line with a side of the platform they lead to. The crew's way up them ends on it all the same, however the hull part is turned.
+#[test]
+fn the_way_up_ends_on_the_platform() {
+    let x = Ship::furnished();
+    for k in 0..13 {
+        let (s, c) = (sin((7.0 * f64::from(k)).to_radians()), cos((7.0 * f64::from(k)).to_radians()));
+        for (what, turn) in [("turned", axes([c, s, 0.0], [-s, c, 0.0], UP, [5.0, -3.0, 2.0])), ("tilted", axes([1.0, 0.0, 0.0], [0.0, c, s], [0.0, -s, c], [0.0, 4.0, 0.0]))] {
+            let mut y = Ship { doc: DesignDocument::new(x.s().design().clone(), Some(x.s().companion().clone())).unwrap() };
+            y.put(&[HULL_PART], &turn);
+            y.put(&[HULL_PART], &at([1.0, 2.0, 3.0]));
+            let l = links(y.s()).into_iter().find(|l| l.kind == RoomLinkKind::Stairs).unwrap();
+            let way = l.parts.iter().find(|p| p.key == *"path").and_then(|p| p.part).unwrap();
+            let [low, high] = *path_ends(y.s().design().parts.held(way).unwrap()).unwrap();
+            let on = [low, high].map(|p| holding(y.s(), &p));
+            assert!(on[0].contains(&"Low".to_owned()) && on[1].contains(&"High".to_owned()), "{what} by {} degrees: the way ends in {on:?}", 7 * k);
+        }
+    }
+}
+
 /// In one step as in two: what is in the room is mirrored where its place is, and keeps its size.
 #[test]
 fn stretched_and_mirrored() {

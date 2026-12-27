@@ -38,7 +38,7 @@ use super::walker::{walk_toward, WalkEnd, MIDDLE_OVER_FEET_FT};
 use super::work::Work;
 use crate::build::clearances::clearances_ft::HEADROOM_FT;
 use crate::build::fresh_look::{all_plain, laid_flat, on_slot, Up};
-use crate::build::doorway::{path_up_ft, void_ahead};
+use crate::build::doorway::{path_up_ft, void_ahead, Reach};
 use crate::build::room_owned::WantedPart;
 use crate::build::hull::kernel::inside2;
 use crate::build::rooms::{list_mesh, num_setting};
@@ -853,7 +853,14 @@ pub fn wanted_of_steps(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError
             let voids = walked_parts(w.design(), &*w.room(room)?);
             let (k, x, z) = if i == 0 { (-1.0, 0.0, up) } else { (1.0, s.run, s.rise + up) };
             let way = |k: f64| col(&s.frame, 0).map(|a| a * k);
-            let out = void_ahead(&voids, &apply_point(&s.frame, &[x, 0.0, z]), &way(k)).filter(|r| r.entry == 0.0);
+            // The game's ray takes a plane it begins in for met, wherever the face in it is. So where the steps run in line with a side of the space, in a ship that is turned, rounding can have
+            // that side end the space at once. A hair beside it, it doesn't.
+            const AT_ONCE_FT: f64 = 0.01;
+            const BESIDE_FT: f64 = 0.05;
+            let line = |y: f64| void_ahead(&voids, &apply_point(&s.frame, &[x, y, z]), &way(k)).filter(|r| r.entry == 0.0);
+            let goes_on = |r: &Reach| r.exit > AT_ONCE_FT;
+            let middle = line(0.0);
+            let out = if middle.as_ref().is_some_and(|r| !goes_on(r)) { [BESIDE_FT, -BESIDE_FT].into_iter().filter_map(line).find(goes_on).or(middle) } else { middle };
             let back = || void_ahead(&voids, &apply_point(&s.frame, &[x, 0.0, z]), &way(-k)).filter(|r| r.entry < s.run / 2.0);
             Ok(match out {
                 Some(r) => INTO_ROOM_FT.min(r.exit / 2.0),
