@@ -28,16 +28,18 @@ fn floating(s: &State, name: &str) -> State {
 
 const SIDES: f64 = 64.0;
 
+/// One more hull part of this shape, and all of its inside a room.
+fn with_filled(s: &State, shape: &str, name: &str) -> State {
+    let s = after(s, edits_of(&format!(r#"[{{"op":"addPartOfType","args":["Hull",{{"faces":{{"shapes":[{shape}]}}}}]}}]"#))).unwrap();
+    let hull = s.design().parts.iter().map(|p| p.id.0).max().unwrap();
+    also(&s, &format!(r#"{{"op":"makeRoom","args":[{{"inside":{hull}}},{{"name":"{name}"}}]}}"#))
+}
+
 /// Upright tanks of 40 ft around and 40 high, each a hull part of its own with its middle there, and all of the inside of each a room: Tank, Tank 2.
 fn tanks(middles: &[Vec3]) -> State {
-    let mut s = empty_ship().unwrap();
-    for (i, [x, y, z]) in middles.iter().enumerate() {
-        let shape = format!(r#"[{{"op":"addPartOfType","args":["Hull",{{"faces":{{"shapes":[{{"shape":"cylinder","args":[[{x},{y},{}],40,40,{SIDES}]}}]}}}}]}}]"#, z - 20.0);
-        s = after(&s, edits_of(&shape)).unwrap();
-        let hull = s.design().parts.iter().map(|p| p.id.0).max().unwrap();
-        s = also(&s, &format!(r#"{{"op":"makeRoom","args":[{{"inside":{hull}}},{{"name":"Tank{}"}}]}}"#, if i == 0 { String::new() } else { format!(" {}", i + 1) }));
-    }
-    s
+    let shape = |[x, y, z]: &Vec3| format!(r#"{{"shape":"cylinder","args":[[{x},{y},{}],40,40,{SIDES}]}}"#, z - 20.0);
+    let name = |i: usize| if i == 0 { "Tank".to_owned() } else { format!("Tank {}", i + 1) };
+    middles.iter().enumerate().fold(empty_ship().unwrap(), |s, (i, m)| with_filled(&s, &shape(m), &name(i)))
 }
 
 /// The middle of one of a tank's flat sides, so many of them round from +x, so high over its middle; and the way out there.
@@ -258,6 +260,24 @@ fn a_hallway_out_of_a_hull_part_at_the_height_it_was_taken() {
         assert_eq!(gaps(&now), [None]);
         let made = pull_made(now.design(), now.companion(), &g, &by(&g, 20.0, 0.0)).unwrap().unwrap();
         assert_eq!((made.held, made.room), (Held::End, RoomRef::Key(key(&now, "Hallway"))));
+    }
+}
+
+/// A ball has a ring of corners round its middle, where the level of a place goes through corners and along edges alone.
+#[test]
+fn a_wall_is_held_at_its_very_corners() {
+    let s = with_filled(&empty_ship().unwrap(), r#"{"shape":"sphere","args":[[0,0,0],30,48,24]}"#, "Orb");
+    let half = std::f64::consts::PI / 48.0;
+    for (turn, far) in [(0.0, 30.0), (half, 30.0 * cos(half)), (2.0 * half, 30.0)] {
+        let out = [cos(turn), sin(turn), 0.0];
+        let p = scale(&out, far);
+        let g = wall_at(&s, "Orb", p, out);
+        let foot = &g.lines[0];
+        assert!((g.stretch[1] - g.stretch[0] - 8.0).abs() < 1e-6 && foot.iter().all(|q| q[2].abs() < 1e-6), "{:?} {foot:?}", g.stretch);
+        // As much of it on both sides, and what is on the left of somebody who looks out comes last.
+        let left = crate::vec3::cross(&[0.0, 0.0, 1.0], &out);
+        let ends = [foot[0], foot[foot.len() - 1]].map(|q| dot(&crate::vec3::sub(&q, &p), &left));
+        assert!(ends[0] < -3.9 && ends[1] > 3.9, "{ends:?}");
     }
 }
 

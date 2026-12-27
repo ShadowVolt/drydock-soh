@@ -9,9 +9,10 @@
 //! - A platform is held by its floor and the edges of that. Its walls and its top are nowhere to be seen.
 
 use super::pieces::{HALLWAY_HIGH_FT, SLAB_FT};
-use super::section::{model_of, plainer, Walls};
+use super::section::{mesh_box, model_of, near, plainer, Walls};
 use super::skin::{box_run, chain_strip, end_strip, find_piece, leg_of_wall, leg_strip, met_from_inside, nearest_on, piece_strip, skin, space_of, wall_chain, Line, Skin, Strip, UP};
 use super::{named_in, Grab, GrabAsk, Held, Named, RimSide, Which};
+use crate::build::hull::kernel::closest_on_tri;
 use crate::build::path_frames::col;
 use crate::build::rooms::list_mesh;
 use crate::companion::{Belongs, Companion, GravityArea, GravityDown, InteriorLight, LightArea, LinkEnd, RoomLinkKind, RoomRecord, RoomSurfaces, RoomsEntry, Run, Space, Text, Walked};
@@ -19,8 +20,8 @@ use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::HULL as HULL_PART;
 use crate::format::parts::PartId;
-use crate::geometry::rasterise::{mesh_tris, tri_normal};
-use crate::geometry::walls::point_tri_distance;
+use crate::geometry::rasterise::tri_normal;
+use crate::geometry::walls::{point_tri_distance, skin_of_faces};
 use crate::interior::extent::{grown, holds, part_bounds, room_bounds};
 use crate::interior::given::RoomRef;
 use crate::interior::kept::RoomKept;
@@ -30,6 +31,7 @@ use crate::interior::read::{found_rooms, largest_first, pieces_of_set};
 use crate::interior::runs::{leg_place, RunEnd};
 use crate::interior::shape::{heights_at, pieces_hold, pieces_of};
 use crate::interior::work::room_key;
+use crate::mesh::Mesh;
 use crate::model::mat4::{apply_point, apply_vector, invert_affine, multiply, Mat4};
 use crate::vec3::{add, add_scaled, box_of, cross, dot, scale, Bounds, Vec2, Vec3};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
@@ -227,35 +229,45 @@ pub fn room_grab(d: &Arc<Design>, c: &Arc<Companion>, ask: &GrabAsk) -> Result<O
 /// the place, however far that is.
 fn model_there(d: &Arc<Design>, c: &Arc<Companion>, room: &Room, ask: &GrabAsk, named: bool) -> Result<Option<There>, SohError> {
     let Some(ids) = room.space().and_then(model_of) else { return Ok(None) };
+    let here = |m: &Arc<Mesh>| named || mesh_box(m).is_some_and(|b| holds(&grown(&b, ask.near_ft.max(ON_FT)), &ask.at));
+    let parts: Vec<_> = ids.iter().filter_map(|id| d.parts.held(*id)).filter_map(|p| Some((list_mesh(p).filter(|m| here(m))?, p.ty == HULL_PART))).collect();
+    if parts.is_empty() {
+        return Ok(None);
+    }
     if !named {
         if let Some(rim) = rim_there(d, c, room, ask)? {
             return Ok(Some(rim));
         }
     }
     let up = col(&room.r.frame, 2);
-    let mut best: Option<(f64, Vec3, bool)> = None;
-    for p in ids.iter().filter_map(|id| d.parts.held(*id)).filter(|p| named || part_bounds(p).is_some_and(|b| holds(&grown(&b, ON_FT), &ask.at))) {
-        for t in list_mesh(p).iter().flat_map(|m| mesh_tris(m)) {
-            let far = point_tri_distance(&ask.at, &t[0], &t[1], &t[2]);
-            if (named || far <= ON_FT) && best.is_none_or(|b| far < b.0) {
-                let n = tri_normal(&t);
-                if !named || dot(&n, &up).abs() < STEEP {
-                    best = Some((far, n, p.ty == HULL_PART));
+    let mut best: Option<(f64, [Vec3; 3], bool)> = None;
+    // By its name alone it may be anywhere, though mostly the place is on it.
+    for by in [ON_FT, f64::INFINITY] {
+        if best.is_some() || by > ON_FT && !named {
+            break;
+        }
+        for (m, hull) in &parts {
+            let Some(s) = skin_of_faces(m) else { continue };
+            near(&s, &ask.at, by, |t| {
+                let far = point_tri_distance(&ask.at, &t[0], &t[1], &t[2]);
+                if far <= by && best.is_none_or(|b| far < b.0) && (!named || dot(&tri_normal(&t), &up).abs() < STEEP) {
+                    best = Some((far, t, *hull));
                 }
-            }
+            });
         }
     }
-    let Some((far, n, hull)) = best else { return Ok(None) };
+    let Some((far, t, hull)) = best else { return Ok(None) };
+    let (n, at) = (tri_normal(&t), if named { closest_on_tri(&ask.at, &t) } else { ask.at });
     let faces = dot(&n, &ask.toward).abs() > 0.0;
     // Only what one sees has walls that something can go through.
     if dot(&n, &up).abs() < STEEP && model_of(&room.r.seen).is_some() {
         // A hull part's faces look out of it. Which way those of a model look nobody knows, but it is seen from its inside.
         let out = if hull || dot(&n, &ask.toward) < 0.0 { n } else { scale(&n, -1.0) };
-        if let Some(grab) = model_wall(d, c, room, &ask.at, &out, ask.stretch)? {
+        if let Some(grab) = model_wall(d, c, room, &at, &out, ask.stretch)? {
             return Ok(Some(There { grab, faces, far, size: f64::INFINITY }));
         }
     }
-    let grab = Grab { held: Held::Floor, room: room.name.clone(), of: "p1.floor".into(), at: ask.at, out: scale(&up, -1.0), up, stretch: [0.0; 2], lines: vec![], found: false, whole: true, space: None };
+    let grab = Grab { held: Held::Floor, room: room.name.clone(), of: "p1.floor".into(), at, out: scale(&up, -1.0), up, stretch: [0.0; 2], lines: vec![], found: false, whole: true, space: None };
     Ok(Some(There { grab, faces, far, size: f64::INFINITY }))
 }
 
@@ -266,8 +278,9 @@ fn model_wall(d: &Arc<Design>, c: &Arc<Companion>, room: &Room, at: &Vec3, out: 
     let half = STRETCH_FT * crate::interior::players::size(c) / 2.0;
     let [from, to] = stretch.map_or([-half, half], |[a, b]| [a.min(b), a.max(b)]);
     let walls = Walls::of(d, c, &room.r, false)?;
-    let line = |p: &Vec3, out: &Vec3| walls.line(p, &UP, out, from.abs().max(to.abs()) + half, false).filter(|l| l.len() > 1).map(|l| Strip::over(l, &UP, 1.0));
-    let Some(s) = line(&at, &out) else { return Ok(None) };
+    let reach = from.abs().max(to.abs()) + half;
+    let line = |p: &Vec3, out: &Vec3, reach: f64| walls.line(p, &UP, out, reach, false).filter(|l| l.len() > 1).map(|l| Strip::over(l, &UP, 1.0));
+    let Some(s) = line(&at, &out, reach) else { return Ok(None) };
     let here = s.nearest(&at);
     let [lo, hi] = [from, to].map(|t| (here + t).clamp(-s.half(), s.half()));
     // A corner or an opening pushes the stretch aside, as in a drawn wall.
@@ -276,7 +289,7 @@ fn model_wall(d: &Arc<Design>, c: &Arc<Companion>, room: &Room, at: &Vec3, out: 
     let most = HALLWAY_HIGH_FT * crate::interior::players::largest(c);
     let high = walls.free(&add_scaled(&at, &mid.out, -1.0), &UP, most).unwrap_or(most);
     // The wall may lean, so its line up there is looked for as well.
-    let top = line(&add_scaled(&mid.foot, &UP, (high - 0.1).max(0.1)), &mid.out).map(|t| {
+    let top = line(&add_scaled(&mid.foot, &UP, (high - 0.1).max(0.1)), &mid.out, reach + high).map(|t| {
         let [a, b] = [&foot[0], &foot[foot.len() - 1]].map(|p| t.nearest(p));
         plainer(&t.lines([a.min(b), a.max(b)])[0], 0.01)
     });

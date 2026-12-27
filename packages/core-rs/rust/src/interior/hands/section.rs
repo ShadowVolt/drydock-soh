@@ -2,7 +2,8 @@
 //! A room's walls by their faces: where the record has none with a name and a foot, as in a room from a hull part, of a model or shaped by its points, and where the back of a platform has
 //! to lie on the wall at one height, whatever form that has. In the room's frame.
 //!
-//! The pointer asks for a line at each of its moves, so it is walked from the place on, face by face, and only as far as it is needed.
+//! The pointer asks for a line at each of its moves. So it is walked from the place on, face by face and only as far as it is needed, and of a large hull only the faces near the place
+//! are looked at, by the tree of boxes that rays go by too.
 
 use super::skin::{nearest_on, Strip};
 use crate::build::rooms::list_mesh;
@@ -10,19 +11,22 @@ use crate::companion::{Companion, RoomRecord, Space};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
-use crate::geometry::rasterise::mesh_tris;
-use crate::geometry::walls::{skin_of_faces, skin_ray_hit, skin_winding};
+use crate::geometry::walls::{skin_box_dist, skin_of_faces, skin_ray_hit, skin_winding, Skin};
 use crate::interior::cuts::whole_kept;
+use crate::interior::extent::joined;
+use crate::interior::kept::{MeshKept, RoomKept};
 use crate::interior::openings::skin_of;
 use crate::interior::work::Work;
 use crate::mesh::Mesh;
 use crate::model::edit::State;
 use crate::model::mat4::{apply_point, apply_vector, identity, invert_affine, Mat4};
-use crate::vec3::{add, add_scaled, cross, distance, dot, length, lerp, scale, sub, Vec3};
+use crate::vec3::{add, add_scaled, box_of, cross, distance, dot, length, lerp, scale, sub, Bounds, Vec3};
 use std::sync::Arc;
 
 /// Ends of two faces' cuts nearer than this are one place.
 const JOINS_FT: f64 = 0.005;
+/// A face that the height only touches at a corner is cut to a stretch shorter than this, which has no way of its own.
+const TOUCHED_FT: f64 = 1e-6;
 /// A wall ends at a corner, where it turns this far from the way it had: the cosine of 60 degrees.
 const CORNER: f64 = 0.5;
 /// A line is taken this far over its height, where a floor may lie.
@@ -38,9 +42,40 @@ pub(super) fn model_of(s: &Space) -> Option<&[PartId]> {
     }
 }
 
+/// The box round a part's faces, kept with them: most of a ship is nowhere near the pointer, and that much is asked of all of it at each move.
+pub(super) fn mesh_box(m: &Arc<Mesh>) -> Option<Bounds> {
+    static BOXES: MeshKept<Option<Bounds>> = MeshKept::new(8192);
+    BOXES.get_or(m, 0, || Ok(box_of(m.shape.pos.view().iter()))).ok().flatten()
+}
+
+/// The box round a model's parts.
+pub(super) fn model_box(d: &Design, ids: &[PartId]) -> Option<Bounds> {
+    joined(ids.iter().filter_map(|id| mesh_box(list_mesh(d.parts.held(*id)?)?)))
+}
+
+/// Every face in the boxes of a skin's tree that come within `by` of a place.
+pub(super) fn near(s: &Skin, p: &Vec3, by: f64, mut found: impl FnMut([Vec3; 3])) {
+    let mut todo = vec![0u32];
+    while let Some(n) = todo.pop() {
+        if skin_box_dist(s, n, p) > by {
+            continue;
+        }
+        // As walls.rs `SkinData` has them: a leaf's first face and how many, or -1 and the second node below, the first being the next one.
+        let [from, more] = [0, 1].map(|k| s.kids[n as usize * 2 + k]);
+        if from < 0 {
+            todo.extend([more as u32, n + 1]);
+            continue;
+        }
+        for i in &s.order[from as usize..(from + more) as usize] {
+            let x = &s.tri[*i as usize * 9..][..9];
+            found([[x[0], x[1], x[2]], [x[3], x[4], x[5]], [x[6], x[7], x[8]]]);
+        }
+    }
+}
+
 /// The walls, floors and ceilings of what one sees of a room.
 pub(super) struct Walls {
-    faces: Vec<Arc<Mesh>>,
+    faces: Vec<Skin>,
     /// From the room's frame to that of the faces, and back.
     to: Mat4,
     back: Mat4,
@@ -48,13 +83,19 @@ pub(super) struct Walls {
 
 impl Walls {
     /// `whole`: with the holes that Drydock keeps in a model closed. A line ends at one else.
-    pub fn of(d: &Arc<Design>, c: &Arc<Companion>, r: &RoomRecord, whole: bool) -> Result<Walls, SohError> {
+    pub fn of(d: &Arc<Design>, c: &Arc<Companion>, r: &Arc<RoomRecord>, whole: bool) -> Result<Walls, SohError> {
+        // What is drawn hangs on the record alone.
+        static DRAWN: RoomKept<Option<Skin>> = RoomKept::new(2048);
         let w = Work::reading(&State::new(d.clone(), c.clone()))?;
-        let Some(ids) = model_of(&r.seen) else { return Ok(Walls { faces: vec![skin_of(&w, r)?.faces], to: identity(), back: identity() }) };
+        let Some(ids) = model_of(&r.seen) else {
+            let faces = DRAWN.get_or(r, 0, || Ok(skin_of_faces(&skin_of(&w, r)?.faces)))?;
+            return Ok(Walls { faces: faces.into_iter().collect(), to: identity(), back: identity() });
+        };
         // As the parts have them, in the ship: what is worked out for a ray is kept with those faces.
         let mut faces = vec![];
         for id in ids {
-            faces.extend(if whole { whole_kept(&w, *id)? } else { d.parts.held(*id).and_then(|p| list_mesh(p)).cloned() });
+            let m = if whole { whole_kept(&w, *id)? } else { d.parts.held(*id).and_then(|p| list_mesh(p)).cloned() };
+            faces.extend(m.and_then(|m| skin_of_faces(&m)));
         }
         Ok(Walls { faces, to: r.frame, back: invert_affine(&r.frame)? })
     }
@@ -62,22 +103,25 @@ impl Walls {
     /// How far it is from a place along a way to the first face, when it is less than `far`.
     pub fn free(&self, from: &Vec3, way: &Vec3, far: f64) -> Option<f64> {
         let (from, way) = (add(&apply_point(&self.to, from), &ASIDE_FT), apply_vector(&self.to, way));
-        self.faces.iter().filter_map(|m| skin_ray_hit(&skin_of_faces(m)?, &from, &way, far)).map(|hit| hit.0).reduce(f64::min)
+        self.faces.iter().filter_map(|s| skin_ray_hit(s, &from, &way, far)).map(|hit| hit.0).reduce(f64::min)
     }
 
     /// Whether a place is within them.
     pub fn hold(&self, p: &Vec3) -> bool {
         let p = apply_point(&self.to, p);
-        self.faces.iter().filter_map(skin_of_faces).any(|s| skin_winding(&s, &p, false).abs() > 0.5)
+        self.faces.iter().any(|s| skin_winding(s, &p, false).abs() > 0.5)
     }
 
-    /// The line of the wall at the height of `at`: from the place nearest that at least `reach` feet both ways, where the wall goes on so far. It runs along `up x out`, as a `Strip`
-    /// does. Without `corners` it ends at one.
+    /// The line of the wall at the height of `at`: from the place nearest that at least to `reach` feet from it both ways, where the wall goes on so far. None where there is no wall within
+    /// `reach`. It runs along `up x out`, as a `Strip` does. Without `corners` it ends at one.
     pub fn line(&self, at: &Vec3, up: &Vec3, out: &Vec3, reach: f64, corners: bool) -> Option<Vec<Vec3>> {
         let (at, up) = (apply_point(&self.to, at), apply_vector(&self.to, up));
         let left = cross(&up, &apply_vector(&self.to, out));
         let high = dot(&at, &up);
-        let cuts: Vec<[Vec3; 2]> = self.faces.iter().flat_map(|m| mesh_tris(m)).filter_map(|t| cut(&t, &up, high)).collect();
+        let mut cuts: Vec<[Vec3; 2]> = vec![];
+        for s in &self.faces {
+            near(s, &at, reach, |t| cuts.extend(cut(&t, &up, high).filter(|[a, b]| distance(a, b) > TOUCHED_FT)));
+        }
         let off = |i: &usize| nearest_on(&cuts[*i..=*i], &at).1;
         let first = (0..cuts.len()).min_by(|i, j| off(i).total_cmp(&off(j)))?;
         let [a, b] = cuts[first];
@@ -114,7 +158,7 @@ impl Walls {
     /// The line of the wall by way of three of its places, the first and the last its ends, at the height of the one between. Where there is no wall, as before a bay, it goes straight on.
     pub fn between(&self, [a, mid, b]: &[Vec3; 3], up: &Vec3, out: &Vec3) -> Vec<Vec3> {
         let level = |p: &Vec3| add_scaled(p, up, dot(&sub(mid, p), up));
-        let reach = 2.0 * (distance(a, mid) + distance(mid, b)) + 1.0;
+        let reach = 2.0 * distance(a, mid).max(distance(mid, b)) + 1.0;
         let found = self.line(&add_scaled(mid, up, OVER_FT), up, out, reach, true).filter(|l| l.len() > 1);
         let Some(found) = found else { return vec![level(a), level(b)] };
         let s = Strip::over(found.iter().map(level).collect(), up, 1.0);

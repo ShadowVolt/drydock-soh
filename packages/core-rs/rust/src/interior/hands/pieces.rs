@@ -9,7 +9,7 @@
 
 use super::grab::{floor_under, in_room, room_in, whole_wall, Room, HULL, SILL_FT, STRETCH_FT};
 use super::means::{apart, Do, Plan, Pull};
-use super::section::{bowed, model_of, plainer, Walls};
+use super::section::{bowed, model_box, model_of, plainer, Walls};
 use super::skin::{find_piece, met_from_inside, met_from_outside, piece_strip, shared, skin, slopes_from, Skin, Strip, UP};
 use super::{named_in, As, Held, Named, PullTo, RimSide, Which};
 use crate::build::path_frames::{col, frame_of};
@@ -258,7 +258,9 @@ pub(super) fn first_met(x: &Pull, places: &[Vec3], way: &Vec3, far: f64) -> Resu
     let Some(line) = crate::vec3::box_of(&ship.iter().flat_map(|p| [*p, add_scaled(p, &on, far)]).collect::<Vec<_>>()) else { return Ok(None) };
     let mut best: Option<(Text, f64)> = None;
     for (k, r) in e.rooms.iter().filter(|(k, r)| x.room.key.as_ref() != Some(*k) && !x.room.r.inside.contains(k) && !x.room.key.as_ref().is_some_and(|o| r.inside.contains(o))) {
-        if !room_bounds(Some(x.d), r).is_some_and(|b| crate::interior::extent::meets(&grown(&b, 0.1), &line)) {
+        // Asked at each move of the pointer: not by every corner of a model.
+        let b = model_of(&r.seen).map_or_else(|| room_bounds(Some(x.d), r), |ids| model_box(x.d, ids));
+        if !b.is_some_and(|b| crate::interior::extent::meets(&grown(&b, 0.1), &line)) {
             continue;
         }
         let (to, there) = (invert_affine(&r.frame)?, Room { name: RoomRef::Key(k.clone()), key: Some(k.clone()), r: r.clone(), which: Which::Seen });
