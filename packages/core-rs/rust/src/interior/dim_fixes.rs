@@ -276,13 +276,16 @@ fn out_of_reach(d: &Arc<Design>, spaces: &[RoomSpace], m: &Mesh, faces: &[u32]) 
     let v = cross(&n, &u);
     let pos = m.shape.pos.view();
     let model = obstruction_model(d, flight_state())?;
+    // The middle of a wall between two rooms, whose faces are looked for up to a foot from the glass: the one place for it where the wall is little thicker than it is.
+    let wall = |way: f64| (0..=100).map(|k| f64::from(k) / 100.0 * way).find(|deep| spaces.iter().any(|s| s.holds(&add_scaled(&at, &n, *deep))));
+    let middle = wall(1.0).zip(wall(-1.0)).map(|(a, b)| (a + b) / 2.0);
     let mut second = None;
     for past in [0.4, 0.8, 1.3, 2.0, CARRIER_WITHIN_FT] {
         // Over and under it first: beside a window often stands the next.
         for [a, b] in [[0.0, 1.0], [0.0, -1.0], [1.0, 0.0], [-1.0, 0.0], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]] {
             let way = unit_div_or_x(&add_scaled(&u.map(|x| x * a), &v, b));
             let edge = faces.iter().flat_map(|f| pos.iter_of(m.corners(*f))).map(|p| dot(&sub(p, &at), &way)).fold(0.0, f64::max);
-            for deep in [0.0, -0.3, 0.3, -0.8, 0.8] {
+            for deep in [0.0, -0.3, 0.3, -0.8, 0.8].into_iter().chain(middle) {
                 let p = add_scaled(&add_scaled(&at, &way, edge + past), &n, deep);
                 if !is_clear(d, spaces, &p)? {
                     continue;
