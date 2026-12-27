@@ -14,6 +14,7 @@ pub mod bridge;
 pub mod conform;
 pub mod contacts;
 pub mod correct_uv;
+pub mod cut_opens;
 pub mod decimate;
 pub mod deform;
 pub mod delete;

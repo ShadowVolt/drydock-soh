@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Over the module: what a cut settles by itself where it would leave a wall too thin (rust/src/build/hull/boolean.rs), alike on both sides of
-// the ship.
+// the ship, and the note where a cut opens a side of the part it probably wasn't meant to (rust/src/build/hull/cut_opens.rs).
 import * as api from '../../src/api/index';
 import { describe, expect, it } from 'vitest';
 
@@ -135,5 +135,57 @@ describe('a ring cut into a hull', () => {
       if (by) expect(Number(by[1])).toBeLessThan(8);
     }
     expect(made).toBe(at.length);
+  });
+});
+
+describe('the note where a cut opens another side of the part', () => {
+  const opens = /also opens another side of part \d+, at \((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)/;
+  const said = (faces: Faces, cutter: Faces, mode: api.CutOptions['mode'] = 'subtract') => opens.exec(cut(faces, cutter, mode).notes.join('\n'))?.slice(1).map(Number) ?? null;
+  /** A block 20 wide and 10 high along y, its corner at +x, -z trimmed off. */
+  const trimmed = api.sectionLoft({ axis: 'y', sections: [0, 30].map((at) => ({ at, profile: [[-10, 0], [6, 0], [10, 4], [10, 10], [-10, 10]].map(([x, z]) => [z, x]).reverse() })) } as never) as Faces;
+  const block = api.box([-10, 0, 0], [10, 30, 10]) as Faces;
+
+  it('is given for a recess wider than a trimmed end, with the place, in either mode', () => {
+    for (const mode of ['pocket', 'subtract'] as const) {
+      const at = said(trimmed, api.box([-8, -2, 1], [9, 3, 9]) as Faces, mode)!;
+      expect(at[0]! - at[2]!).toBeCloseTo(6, 0);
+      expect(at[1]).toBeGreaterThan(0);
+      expect(at[1]).toBeLessThanOrEqual(3);
+      expect(said(block, api.box([-8, -2, 1], [9, 3, 9]) as Faces, mode)).toBeNull();
+    }
+  });
+
+  it('is given for a round recess that pokes out at the side, and a floor that comes out at the back', () => {
+    for (const z of [8, 3]) expect(said(block, api.cylinder([6, 15, z], 4.5, 13 - z, 32) as Faces)?.[0]).toBeCloseTo(10, 1);
+    expect(said(block, api.sphere([0, 15, 6], 6.2, 32, 24) as Faces)?.[2]).toBeCloseTo(0, 1);
+  });
+
+  it('is not given for holes, notches, slots, windows in a shell, or cuts laid over an edge', () => {
+    const open = cut(block, api.box([-9, 1, 1], [9, 29, 12]) as Faces).faces;
+    const cases: [string, Faces, Faces, api.CutOptions['mode']][] = [
+      ['a hole', block, api.box([-3, 10, -2], [3, 16, 12]) as Faces, 'subtract'],
+      ['a round hole', block, api.cylinder([0, 15, -1], 3, 12, 32) as Faces, 'hole'],
+      ['a tapered hole', block, api.cone([0, 15, -2], 5, 30, 32) as Faces, 'subtract'],
+      ['a notch', block, api.box([4, 10, 6], [12, 16, 12]) as Faces, 'pocket'],
+      ['a slot out at one end', block, api.box([-2, -1, 7], [2, 20, 12]) as Faces, 'subtract'],
+      ['a channel', block, api.box([-2, -1, 7], [2, 31, 12]) as Faces, 'subtract'],
+      ['a corner taken off', block, api.box([5, 20, 5], [12, 32, 12]) as Faces, 'subtract'],
+      ['a round notch', block, api.cylinder([10, 15, -1], 3, 12, 32) as Faces, 'subtract'],
+      ['a ball over an edge', block, api.sphere([10, 15, 10], 4, 24, 16) as Faces, 'subtract'],
+      ['a ring over an edge', block, api.torus([10, 15, 8], 5, 0.5, 48, 12) as Faces, 'subtract'],
+      ['a window in a shell', open, api.box([8, 10, 3], [12, 16, 7]) as Faces, 'subtract'],
+      ['a port in a shell', open, api.sphere([10, 15, 5], 2, 24, 16) as Faces, 'subtract'],
+      ['a recess', block, api.box([-6, 5, 6], [6, 25, 12]) as Faces, 'pocket'],
+    ];
+    const got: Record<string, unknown> = {};
+    for (const [name, on, by, mode] of cases) {
+      try {
+        const at = said(on, by, mode);
+        if (at) got[name] = at;
+      } catch (e) {
+        got[name] = (e as Error).message;
+      }
+    }
+    expect(got).toEqual({});
   });
 });

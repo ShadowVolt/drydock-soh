@@ -12,6 +12,7 @@ use crate::build::hull::bevel::bevel_as;
 use crate::build::hull::bevel::common::{BevelOptions, BevelOptionsProfile};
 use crate::build::hull::bevel::select::EdgeSelector;
 use crate::build::hull::contacts::metric;
+use crate::build::hull::cut_opens::opened_by_slip;
 use crate::build::hull::boolean::{boolean_joined, BooleanMode, BooleanOptions, BooleanOptionsNewFaces, THIN_FLOOR_FT};
 use crate::build::hull::bridge::{bridge_faces, BridgeEndFaces, BridgeOptions};
 use crate::build::hull::decimate::{check_decimate_options, decimate_meshes, split_share, surface_distance, target_count, DecimateMeshesOpts, DecimatePlan, DecimatePlanForm, DecimateStop};
@@ -934,6 +935,12 @@ impl CutPart {
         } else {
             format!("cut part {id} along {}", count(seams as f64, "seam"))
         }];
+        // A pocket is refused where it comes out at the back, and a hole is meant to.
+        if matches!(o.mode, CutOptionsMode::Pocket | CutOptionsMode::Subtract) {
+            if let Some(at) = opened_by_slip(faces, &r) {
+                notes.push(format!("the cut also opens another side of part {id}, at {}; if that isn't meant, make the cutter smaller there", point_text(&at)));
+            }
+        }
         if r.cutter_moved != 0.0 {
             notes.push(format!("moved the cutter by {}, so that the cut leaves no wall or gap under {}", metric(r.cutter_moved), snap_text()));
         }
