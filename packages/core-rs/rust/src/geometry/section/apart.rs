@@ -116,9 +116,10 @@ fn largest_step(a: &Solid, b: &Solid) -> Option<(PartId, f64, Vec3)> {
             let t = x.tri(i);
             let c = scale(&add(&add(&t[0], &t[1]), &t[2]), 1.0 / 3.0);
             for corner in &t {
-                // A hair into the triangle, off the edges of what is below.
+                // A hair into the triangle, off the edges of what is below. A place in the other part or on it stands out of nothing: a ray
+                // from there would run to the part's far side and tell its height.
                 let p = lerp(corner, &c, js_min(0.005 / js_max(distance(corner, &c), 1e-9), 0.5));
-                if !(0..2).all(|k| p[k] >= y.box_.min[k] && p[k] <= y.box_.max[k]) || depth_is_in(y, &p) {
+                if !(0..2).all(|k| p[k] >= y.box_.min[k] && p[k] <= y.box_.max[k]) || depth(y, &p).0 > -TOUCH_FT {
                     continue;
                 }
                 for (end, up) in [(y.box_.min[2] - 1.0, false), (y.box_.max[2] + 1.0, true)] {
@@ -152,10 +153,6 @@ fn largest_step(a: &Solid, b: &Solid) -> Option<(PartId, f64, Vec3)> {
         }
     }
     seen.or(covered)
-}
-
-fn depth_is_in(s: &Solid, p: &Vec3) -> bool {
-    s.holds(p) && depth(s, p).0 > TOUCH_FT
 }
 
 /// How far the place on `a` is beyond the one on `b`, along the way both surfaces face there; None when they don't face the same way. At an edge or a corner
