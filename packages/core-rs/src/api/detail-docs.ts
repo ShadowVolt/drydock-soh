@@ -42,7 +42,7 @@ export const MOVE_FALLOFF: Readonly<Record<string, S>> = DETAIL_WRITTEN.falloff 
 
 export const DETAIL_DOCS: Readonly<Record<DetailOp, EditDoc>> = {
   slideElements: {
-    summary: 'Slides points along an edge, or edges along the faces beside them, on a Hull or Mesh part. The texture stays in place. Use it to shift a loop without changing the shape of flat sides.',
+    summary: 'Slides points along an edge, or edges along the faces beside them, on a Hull or Mesh part; the texture stays.',
     params: {
       elements: {
         anyOf: [
@@ -60,7 +60,7 @@ export const DETAIL_DOCS: Readonly<Record<DetailOp, EditDoc>> = {
           clamp: flag('true (the default) stops points at the end of their rail; false lets them go past it'),
           clip: {
             type: 'array',
-            items: object({ axis: { enum: ['x', 'y', 'z'], description: 'square to the plane' }, at: { type: 'number', description: 'where the plane crosses the axis, feet; 0 by default', 'x-unit': 'ft' } }, 'a plane', ['axis', 'at']),
+            items: object({ axis: { enum: ['x', 'y', 'z'], description: 'square to the plane' }, at: { type: 'number', description: 'feet; 0 by default', 'x-unit': 'ft' } }, 'a plane', ['axis', 'at']),
             description: 'planes whose points stay on them; live symmetry adds its own',
           },
         },
@@ -70,7 +70,7 @@ export const DETAIL_DOCS: Readonly<Record<DetailOp, EditDoc>> = {
     },
   },
   knifeCut: {
-    summary: "Cuts lines into the faces of a Hull or Mesh part, as seen from a point or along a direction (with optional projection from 3D points). The shape stays as it is. A closed line makes a face of its own, ready for inset or push-pull: a hatch, panel or window outline.",
+    summary: 'Cuts lines into the faces of a Hull or Mesh part, seen from a point or along a direction. The shape stays. A closed line makes a face of its own: a hatch, panel or window outline.',
     params: {
       cut: object(
         {

@@ -2,6 +2,10 @@
 //! Finished pictures side by side in one, each with a title: a reference beside the ship, a part before and after a change.
 
 use crate::format::errors::SohError;
+use crate::geometry::picture::{read, Picture};
+use crate::geometry::png_encode::encode_png;
+use crate::render::raster::{draw_text, fill_rect};
+use crate::texture::image::area_resize;
 use std::sync::Arc;
 
 pub struct Tile {
@@ -11,17 +15,87 @@ pub struct Tile {
     pub title: String,
 }
 
+const MOST_HIGH: f64 = 1024.0;
+/// The most the pictures and rules come to across: very wide pictures are all drawn lower.
+const MOST_WIDE: f64 = 4000.0;
+const RULE_PX: u32 = 2;
+const RULE: [f64; 3] = [150.0, 155.0, 165.0];
+
+/// The picture on `w` x `h` pixels, as RGB.
+fn sized(p: &Picture, w: u32, h: u32) -> Result<Vec<u8>, SohError> {
+    let rgb = |px: &[u8]| px.as_chunks::<4>().0.iter().flat_map(|c| [c[0], c[1], c[2]]).collect();
+    if (w, h) == (p.width, p.height) {
+        return Ok(rgb(&p.pixels));
+    }
+    let mut at = |x: u32, y: u32| {
+        let i = (y as usize * p.width as usize + x as usize) * 4;
+        let c = |k: usize| f64::from(p.pixels[i + k]) / 255.0;
+        [c(0), c(1), c(2), 1.0]
+    };
+    Ok(rgb(&area_resize(p.width, p.height, &mut at, f64::from(w), f64::from(h))?.data))
+}
+
 /// The pictures from left to right with a thin rule between, as a PNG. All are drawn as high as the highest, at most 1024 pixels, their shapes kept. Refused for fewer than 2 or more than 4,
 /// and for one that can't be read.
 pub fn side_by_side(tiles: &[Tile]) -> Result<Vec<u8>, SohError> {
-    let _ = tiles;
-    Err(SohError::new("not built yet: pictures side by side"))
+    if !(2..=4).contains(&tiles.len()) {
+        return Err(SohError::new("pictures side by side are 2 to 4"));
+    }
+    let pictures = tiles.iter().map(|t| read(&t.png)).collect::<Result<Vec<_>, _>>()?;
+    let mut high = pictures.iter().map(|p| f64::from(p.height)).fold(1.0, f64::max).min(MOST_HIGH);
+    let across: f64 = pictures.iter().map(|p| f64::from(p.width) / f64::from(p.height)).sum();
+    high = high.min((MOST_WIDE / across).floor()).max(1.0);
+    let h = high as u32;
+    let widths: Vec<u32> = pictures.iter().map(|p| (f64::from(p.width) * high / f64::from(p.height)).round().clamp(1.0, MOST_WIDE) as u32).collect();
+    let w = widths.iter().sum::<u32>() + RULE_PX * (tiles.len() as u32 - 1);
+    let mut img = vec![0u8; w as usize * h as usize * 3];
+    let mut left = 0u32;
+    for ((tile, picture), wide) in tiles.iter().zip(&pictures).zip(&widths) {
+        if left > 0 {
+            fill_rect(&mut img, w, h, f64::from(left), 0.0, f64::from(RULE_PX), f64::from(h), &RULE);
+            left += RULE_PX;
+        }
+        let mut own = sized(picture, *wide, h)?;
+        if !tile.title.is_empty() {
+            let scale = if h >= 600 { 2.0 } else { 1.0 };
+            draw_text(&mut own, *wide, h, 4.0 * scale, 4.0 * scale, &tile.title, scale, &[20.0, 24.0, 32.0], Some(&[255.0; 3]));
+        }
+        for (y, row) in own.chunks_exact(*wide as usize * 3).enumerate() {
+            let at = (y * w as usize + left as usize) * 3;
+            img[at..at + row.len()].copy_from_slice(row);
+        }
+        left += wide;
+    }
+    encode_png(w, h, &img)
 }
 
 #[cfg(test)]
 mod tests {
-    // Cases to hold:
-    // - two pictures of one size: twice as wide and the rule, each pixel in its place
-    // - a high and a wide one: both as high as the highest
-    // - one picture, five, and bytes that are no picture: refused
+    use super::*;
+
+    fn tile(w: u32, h: u32, color: [u8; 3]) -> Tile {
+        let rgb: Vec<u8> = (0..w * h).flat_map(|_| color).collect();
+        Tile { png: encode_png(w, h, &rgb).unwrap().into(), title: String::new() }
+    }
+
+    #[test]
+    fn two_of_one_size_keep_their_pixels() {
+        let out = read(&side_by_side(&[tile(10, 8, [200, 0, 0]), tile(10, 8, [0, 0, 200])]).unwrap()).unwrap();
+        assert_eq!((out.width, out.height), (22, 8));
+        assert_eq!(&out.pixels[..3], &[200, 0, 0]);
+        assert_eq!(&out.pixels[21 * 4..21 * 4 + 3], &[0, 0, 200]);
+    }
+
+    #[test]
+    fn all_are_as_high_as_the_highest() {
+        let out = read(&side_by_side(&[tile(20, 40, [9, 9, 9]), tile(30, 10, [50, 50, 50])]).unwrap()).unwrap();
+        assert_eq!((out.width, out.height), (20 + 2 + 120, 40));
+    }
+
+    #[test]
+    fn a_wrong_number_or_no_picture_is_refused() {
+        assert!(side_by_side(&[tile(2, 2, [0; 3])]).is_err());
+        assert!(side_by_side(&(0..5).map(|_| tile(2, 2, [0; 3])).collect::<Vec<_>>()).is_err());
+        assert!(side_by_side(&[tile(2, 2, [0; 3]), Tile { png: vec![1, 2, 3].into(), title: String::new() }]).is_err());
+    }
 }

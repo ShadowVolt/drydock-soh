@@ -360,7 +360,7 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
     params: { on: flag('lay them again after a change') },
   },
   placeOn: {
-    summary: 'Puts things on a floor, a wall, a ceiling or another thing, with their base on it. On a floor their heading stays, on a wall their up. What belongs to them comes along.',
+    summary: 'Puts things on a floor, wall, ceiling or another thing, base on it, heading (floor) or up (wall) kept, with what belongs to them.',
     params: { on: ON, opts: object({ 'keepTurn?': flag('move them and turn nothing') }, 'options') },
   },
   arrayContents: {
@@ -415,7 +415,7 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
     },
   },
   setPropFoot: {
-    summary: 'Sent to a prop library: sets where a prop stands on what is under it.',
+    summary: 'In a prop library: where a prop stands on what is under it.',
     params: { foot: orNull(place("in the prop's own frame, +z up out of its base"), 'its foot, or null for the box round it') },
   },
   bakeRoomLight: {

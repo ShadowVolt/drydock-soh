@@ -76,7 +76,7 @@ export async function readPlanePicture(s: Session, tool: string, p: ReferencePla
 const listReferences: ToolDef = {
   name: 'list_references',
   description:
-    'Lists the reference pictures laid in the scene, one line a plane: its id, file, view or chosen plane, width, center, opacity, and whether it is locked and shown. ' +
+    'Lists the reference pictures, one line each: id, file, view or plane, width, center, opacity, locked, shown. ' +
     'read_reference shows one; set_reference changes them.',
   inputSchema: objectSchema({}),
   async handler(s: Session, input): Promise<ToolResult> {
@@ -90,14 +90,15 @@ const listReferences: ToolDef = {
 
 const READ_FIELDS = {
   id: { type: 'string', description: "the plane's id, as list_references gives it ('ref-1'); with mark it may be left out, for every shown one" },
-  size: { type: 'integer', description: 'the most pixels along the longer side of the picture returned, 64 to 1024; 512 when left out' },
+  size: { type: 'integer', description: 'longest side in pixels, 64 to 1024; 512 when left out' },
   beside: { type: 'boolean', description: 'true for the ship beside it, from the same side at the same scale' },
   mark: { type: 'array', items: { type: 'number' }, description: 'a place in the ship, [x, y, z]: lines through it are drawn on the picture' },
 } as const;
 
 const readReference: ToolDef = {
   name: 'read_reference',
-  description: "One reference plane's picture, scaled down to fit size pixels (512 when left out), with its line from list_references. Only this tool returns the picture.",
+  description: "One reference's picture, at most size pixels (512), with its line from list_references. Only this returns it. ",
+  more: 'One reference plane\'s picture, scaled down to fit size pixels (512 when left out), with its line from list_references. Only this tool returns the picture.',
   inputSchema: objectSchema(READ_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const { id, size = 512, beside, mark } = readInput('read_reference', READ_FIELDS, input);
@@ -130,7 +131,7 @@ const readReference: ToolDef = {
 const VIEW_CHOICES = [...REFERENCE_VIEWS, 'chosen'] as const;
 const POINT = { type: 'array', items: { type: 'number' } } as const;
 const SET_FIELDS = {
-  id: { type: 'string', description: 'the plane to change; left out, a new plane is added' },
+  id: { type: 'string', description: 'to change; left out: a new plane' },
   file: { type: 'string', description: 'for a new plane, a PNG or JPEG in the project folder, copied into the references folder unless it is there' },
   view: { type: 'string', description: "front, back, left, right or top: puts the plane on that axis view's plane; or chosen, with u and v. A new plane goes on left when left out", schema: { type: 'string', enum: VIEW_CHOICES } },
   origin: { type: 'array', items: { type: 'number' }, description: "the picture's center, [x, y, z] in feet" },
@@ -202,8 +203,9 @@ async function pictureIn(s: Session, file: string): Promise<NewPicture> {
 const setReferenceTool: ToolDef = {
   name: 'set_reference',
   description:
-    'Adds, changes or removes a reference plane. Without id it adds one from file, a PNG or JPEG in the project folder; a PNG copy is kept in references. ' +
+    'Adds, changes or removes a reference plane. Without id it adds one from file (a PNG or JPEG in the project folder). ' +
     'A locked plane takes no move or size until locked: false is sent.',
+  more: 'Adds, changes or removes a reference plane. Without id it adds one from file, a PNG or JPEG in the project folder; a PNG copy is kept in references.',
   inputSchema: objectSchema(SET_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const f = readInput('set_reference', SET_FIELDS, input);
@@ -278,7 +280,7 @@ const MAX_LINKS = 10;
 
 const URL_FIELDS = {
   urls: { type: 'array', required: true, items: { type: 'string' }, description: `1 to ${MAX_LINKS} https links to PNG, JPEG or WebP pictures` },
-  view: { type: 'string', description: 'the view the new planes go on, as set_reference takes it; left when left out', schema: { type: 'string', enum: REFERENCE_VIEWS } },
+  view: { type: 'string', description: 'view of the new planes; left by default', schema: { type: 'string', enum: REFERENCE_VIEWS } },
 } as const;
 
 /** add_reference_from_url's input, checked: the links and the view. The app's host checks a call with it before it downloads. */
@@ -411,7 +413,7 @@ export function sketchLine(k: Sketch, refs: readonly ReferencePlane[] = []): str
 const listSketches: ToolDef = {
   name: 'list_sketches',
   description:
-    'Lists the sketches drawn over the reference pictures or in the view, one line a sketch: its id, what it is on, how many strokes, and whether it is hidden or locked. ' +
+    'Lists the sketches on reference pictures or in the view, one line each: id, what it is on, strokes, hidden or locked. ' +
     'set_sketch draws, erases, hides and locks them; render_view with sketches: true shows them.',
   inputSchema: objectSchema({}),
   async handler(s: Session, input): Promise<ToolResult> {
