@@ -40,7 +40,7 @@ const SIZE = { ...POINT, description: 'width, length, height in feet' } as const
 const FLAT: GravityDown = { kind: 'flat', dir: [0, 0, -1] };
 const GRAVITY_HEIGHT = { anyOf: [{ type: 'string', enum: ['jump_out', 'full'] }, { type: 'number' }] } as const;
 const GRAVITY_HEIGHT_WORDS = "how high a platform's gravity goes: 'jump_out', so that the largest player can jump out of it (a new platform has this); 'full', up to the top of its room or the platform above; or feet";
-const INNER_WALLS = "a room from a hull part: walls of its own, copied from the hull's inner faces. Without them nothing of it is seen, and from inside one looks through the hull into space";
+const INNER_WALLS = "a room from a hull part: walls of its own, copied from the hull's inner faces. Without them nothing of it is seen, and from inside one looks through the hull into space. Taken away, they go with the paint on them";
 const HULL_DISTANCE = 'feet people stay from the hull, from 0 to what there is room for';
 function gravityHeight(tool: string, v: unknown): GravityHeight {
   if (v === 'jump_out') return 'jump-out';

@@ -196,6 +196,37 @@ describe("Claude's tools for hull rooms and platforms", () => {
     expect(rows(s).filter((r) => r.platform)).toHaveLength(1);
   });
 
+  it('a platform on the floor of its room is refused with what works, and one too near the ceiling is made and told', async () => {
+    const s = new Session(rootedFiles(root));
+    await call(s, 'new_design', { name: 'Floors' });
+    await call(s, 'add_room', { name: 'Hall', walls: 'plain', light: 'Bright', at: [0, 0, 0], size: [30, 30, 12] });
+    const before = s.doc!.design;
+    for (const shape of [{ size: [8, 8] }, { whole_floor: true }]) await expect(call(s, 'add_platform', { room: 'Hall', at: [0, 0, 0], ...shape })).rejects.toThrow(/on the floor of Hall itself.*pull_room_wall with as: 'raised'/);
+    expect(s.doc!.design).toBe(before);
+    expect((await call(s, 'add_platform', { room: 'Hall', at: [0, 0, 4], size: [8, 8] })).text).not.toMatch(/stand upright/);
+    expect((await call(s, 'add_platform', { room: 'Hall', at: [10, 10, 9], size: [6, 6] })).text).toMatch(/only 2\.\d+ ft .* of height, too little to stand upright/);
+  });
+
+  it('paint on inner walls that goes is told, whatever takes it', async () => {
+    for (const [name, input] of [['set_room', { room: 'Pod', inner_walls: false }], ['push_pull', { id: 1, region: { faces: [0] }, opts: { distance: 3 } }], ['delete_room', { room: 'Pod' }]] as const) {
+      const { s, part } = await hull([-40, -40, 0], [40, 40, 40]);
+      await call(s, 'add_room_from_hull', { part, name: 'Pod', inner_walls: true });
+      const { seen } = record(s, 'Pod');
+      const [wall] = seen.kind === 'parts' ? seen.ids : [];
+      await call(s, 'paint_faces', { faces: [{ part: wall }], patch: { colorTheme: 5 } });
+      const r = await call(s, name, name === 'push_pull' ? { ...input, id: part } : input);
+      expect([r.text, ...(r.warnings ?? [])].join('\n'), name).toMatch(/paint on .*Undo brings it back/);
+    }
+  });
+
+  it('a platform given a name and a light in one call is a room of its own to the game, and nothing else is said', async () => {
+    const { s } = await pod();
+    await platform(s);
+    const { text } = await call(s, 'set_room', { room: 'Deck', name: 'Garden', light: 'Dim' });
+    expect(text).not.toMatch(/one room, with one light/);
+    expect(record(s, 'Garden').light[0]!.group).not.toBe(record(s, 'Pod').light[0]!.group);
+  });
+
   it('set_firing_point, and back to the station', async () => {
     const s = new Session(rootedFiles(root));
     await call(s, 'new_design', { name: 'Gunboat' });
