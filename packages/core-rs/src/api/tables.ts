@@ -14088,7 +14088,7 @@ export const PROBLEM_IDS: Readonly<Record<string, ProblemIdInfo>> = freeze({
     blocksFinalize: false,
   },
   "thin-wedges": {
-    source: "shape: a long narrow triangle with a jump in the light over both of its long sides (Drydock's test; the game source has none)",
+    source: "shape: long narrow triangles side by side with a jump in the light over both of their long sides, in a part that is otherwise lit smooth (Drydock's test; the game source has none)",
     severity: 'note',
     blocksFinalize: false,
   },
