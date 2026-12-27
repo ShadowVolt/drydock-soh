@@ -60,6 +60,7 @@ use crate::model::hull_motion::{FaceRun, HullMotion, MadeFrom};
 use crate::model::op_table::{find, maker, names, OpRow, Side};
 use crate::format::header::PALETTE_SIZE;
 use crate::interior::canopy_follow::WindowsFollow;
+use crate::interior::holes_follow::HolesFollow;
 use crate::texture::make_room::{climb_with, Around};
 use crate::texture::surface_state::SurfaceSources;
 use crate::wire::{EditNamed, Value};
@@ -187,6 +188,11 @@ pub struct Made<'a> {
 impl<'a> Made<'a> {
     pub fn new(design: Arc<Design>, told: ChangeEvent) -> Made<'a> {
         Made { design, told, companion: None, removed_here: vec![], motions: vec![], made_from: vec![], face_runs: vec![], planes: None, label: None, record: None }
+    }
+
+    /// The design it leaves.
+    pub fn design(&self) -> &Arc<Design> {
+        &self.design
     }
 
     /// The design as it was, by an edit that did nothing to it.
@@ -485,7 +491,18 @@ fn run_in_list(edit: &Edit, before: &State, later: u16, cx: &mut Cx) -> Result<D
 
 fn run_on(edit: &Edit, before: &State, cx: &mut Cx) -> Result<Done, SohError> {
     let (mut done, made_from) = run_once(edit, before, cx)?;
-    if cx.is_inside_wrapper() || !WindowsFollow::is_asked(before, &done.state, &made_from) {
+    if cx.is_inside_wrapper() {
+        return Ok(done);
+    }
+    // The hole of a door goes with the wall it is in, whatever tool moved that. No edit is refused for it.
+    if let Some(follow) = HolesFollow::asked(before, &done) {
+        if let Ok((after, _)) = run_once(&Edit::internal(Arc::new(follow)), &done.state, cx) {
+            done.told = merge_changes(&done.told, &after.told);
+            done.state = after.state;
+            done.told.companion = changed_keys(&before.companion, &done.state.companion);
+        }
+    }
+    if !WindowsFollow::is_asked(before, &done.state, &made_from) {
         return Ok(done);
     }
     // A window that cuts a hull, its shape and its hole go together, whatever tool changed one of them.

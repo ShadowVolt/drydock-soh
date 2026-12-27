@@ -15,7 +15,7 @@ use super::cuts::{close, whole_kept};
 use super::extent::{grown, meets, part_bounds, room_bounds};
 use super::given::Outline;
 use super::keep::made_of;
-use super::links::{change_made, joint_of, rooms_of, wanted_of_link, Joint};
+use super::links::{as_cut, change_made, joint_of, rooms_of, wanted_of_link, Joint};
 use super::make::{remake, Remake};
 use super::leaf::held_at;
 use super::openings::{at_z, cut_sheet, facets, middle2, skin_of, straight_corners, wall_is_whole, Facet, Opening, Sheet};
@@ -509,6 +509,12 @@ pub fn follow_hull(before: &State, mut done: Done) -> Result<Done, SohError> {
         return Ok(done);
     }
     let (a, b) = (Work::reading(before)?, Work::reading(&done.state)?);
+    // One whose hole went along with its wall, away from before it (holes_follow.rs).
+    let astray = |k: &Text, l: &Arc<RoomLink>| {
+        let had = old.links.get(k).map_or_else(Vec::new, |l| made_of(l).cuts);
+        let at = link_frame(&b.rooms(), l);
+        made_of(l).cuts.iter().any(|c| had.iter().any(|h| h.part == c.part && !as_cut(&h.at, &c.at)) && at.is_some_and(|at| !as_cut(&at, &c.at)))
+    };
     let mut changed = vec![];
     for k in joints {
         const SAME_FT: f64 = 1e-5;
@@ -519,7 +525,7 @@ pub fn follow_hull(before: &State, mut done: Done) -> Result<Done, SohError> {
             (None, None) => true,
             _ => false,
         };
-        if !alike {
+        if !alike || astray(&k, &l) {
             changed.push(k);
         }
     }

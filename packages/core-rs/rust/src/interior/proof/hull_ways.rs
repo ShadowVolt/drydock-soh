@@ -4,12 +4,14 @@
 
 use super::far_doors::{orders, stopped};
 use super::hands::{ask, by, key};
-use super::kit::{edit_on, gaps, links, room, rooms};
-use super::{after, edits_of, empty_ship};
+use super::joints::standing;
+use super::kit::{door, edit_on, gaps, links, room, rooms};
+use super::{after, bytes, edits_of, empty_ship};
 use crate::companion::{LinkEnd, OwnedJob, RoomRecord, Space};
 use crate::format::parts::PartId;
 use crate::geometry::movement::height_above_floor;
 use crate::geometry::rasterise::mesh_tris;
+use crate::geometry::rays::find_nearest_face;
 use crate::geometry::state::flight_state;
 use crate::geometry::voids::{is_inside_faces, open_edges};
 use crate::geometry::walls::{skin_distance, skin_of_faces, skin_winding};
@@ -323,4 +325,60 @@ fn a_wall_shaped_at_the_hallways_mouth() {
     let said: Vec<String> = interior_problems(x.s().design(), x.s().companion()).unwrap().into_iter().map(|p| p.title.to_string()).filter(|t| t.contains("follow")).collect();
     assert_eq!(said, Vec::<String>::new());
     assert!(links(x.s())[0].ends.iter().all(|e| matches!(e, LinkEnd::Room { .. })) && rooms(x.s()).rooms.len() == 2);
+}
+
+/// The +x wall of the box moved out by some feet (in, below 0) with all that is in it: in Edit Mode, or pushed and pulled.
+fn wall_by(ft: f64, push: bool) -> String {
+    let wall = r#"{"box":[[19.9,-99,-99],[20.1,99,99]]}"#;
+    if push { format!(r#"{{"op":"pushPull","args":[{HULL},{wall},{{"distance":{ft}}}]}}"#) } else { format!(r#"{{"op":"moveElements","args":[{HULL},{wall},{:?}]}}"#, moved([ft, 0.0, 0.0])) }
+}
+
+/// Farther than a hole was ever looked for: it is closed where it was and there in the wall's new place, the door goes along and so does the room.
+#[test]
+fn a_wall_with_a_door_moved_in_and_out() {
+    for kind in ["door", "opening", "window"] {
+        for (ft, push) in [(-6.0, false), (-2.5, true), (-0.5, false), (3.0, true), (9.0, false), (12.0, true)] {
+            let what = format!("a {kind}, its wall moved by {ft}");
+            let mut x = Ship::new(BOX, true);
+            x.go(&format!(r#"{{"op":"addRoomLink","args":[{{"kind":"{kind}","from":"$Big","to":"outside","at":{:?},"outline":{}}}]}}"#, door([20.0, -10.0, -10.5], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]), standing(4.0, 7.0)));
+            let (start, was) = (bytes(x.s()).unwrap(), x.hole());
+            x.go(&wall_by(ft, push));
+            assert_eq!(gaps(x.s()), [None], "{what}");
+            x.fills(&what);
+            assert!((x.hole() - was).abs() < 1e-3 * was, "{what}: a hole of {} square feet, and {was} before", x.hole());
+            let hull = |x: &Ship| x.s().design().parts.held(HULL).unwrap().meshes().next().unwrap().clone();
+            let met = |x: &Ship| find_nearest_face(&hull(x), &[99.0, -10.0, -7.0], &[-1.0, 0.0, 0.0]).unwrap().loc[0];
+            assert!(met(&x) < 0.0, "{what}: the wall is whole before it");
+            let after = bytes(x.s()).unwrap();
+            // Without it the wall is whole again, where it is now.
+            x.go(r##"{"op":"removeRoomLink","args":["#0"]}"##);
+            assert!(open_edges(&hull(&x)).is_empty() && (met(&x) - 20.0 - ft).abs() < 1e-6, "{what}: the wall is at {}", met(&x));
+            assert!(x.doc.undo().is_some() && bytes(x.s()).unwrap() == after && x.doc.undo().is_some());
+            assert!(bytes(x.s()).unwrap() == start, "{what}: undone, it is another ship");
+        }
+    }
+}
+
+#[test]
+fn a_wall_with_a_hallway_moved_in_and_out() {
+    for (ft, push) in [(-4.0, false), (-2.5, true), (3.0, false), (4.0, true)] {
+        let what = format!("moved by {ft}");
+        let mut x = Ship::with(BOX, true, [20.0, 0.0, 1.0]);
+        let (start, was) = (bytes(x.s()).unwrap(), x.hole());
+        x.go(&wall_by(ft, push));
+        x.walks_in(&what);
+        x.fills(&what);
+        assert!((x.hole() - was).abs() < 0.01 * was, "{what}: a hole of {} square feet, and {was} before", x.hole());
+        assert!(x.doc.undo().is_some() && bytes(x.s()).unwrap() == start);
+    }
+}
+
+/// Who moves the points of the hole alone has shaped it: it stays as they made it.
+#[test]
+fn a_hole_shaped_by_hand_stays() {
+    let mut x = Ship::new(BOX, false);
+    x.go(&format!(r#"{{"op":"addRoomLink","args":[{{"kind":"opening","from":"$Big","to":"outside","at":{:?},"outline":{}}}]}}"#, door([20.0, -10.0, -10.5], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]), standing(4.0, 7.0)));
+    let was = x.hole();
+    x.go(&format!(r#"{{"op":"moveElements","args":[{HULL},{{"points":[[20,-12,-3.5],[20,-8,-3.5]]}},{:?}]}}"#, moved([0.0, 0.0, 2.0])));
+    assert!(x.hole() > was + 7.9, "a hole of {} square feet, and {was} before", x.hole());
 }

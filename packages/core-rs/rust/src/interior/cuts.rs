@@ -435,7 +435,7 @@ fn put_together(m: &Arc<Mesh>, cut: &CutMade) -> Result<Arc<Mesh>, SohError> {
 }
 
 /// A hole closed: to its very faces, or by its rim where they have changed since. None when the hole itself has.
-fn closed_or_healed(m: &Arc<Mesh>, cut: &CutMade) -> Result<Option<Arc<Mesh>>, SohError> {
+pub(super) fn closed_or_healed(m: &Arc<Mesh>, cut: &CutMade) -> Result<Option<Arc<Mesh>>, SohError> {
     if let Some(x) = closed(m, cut)? {
         return Ok(Some(x));
     }
@@ -488,14 +488,14 @@ pub(super) fn link_closes(w: &Work, l: &Arc<RoomLink>) -> Result<bool, SohError>
 
 /// A hole with the link it is of, and that link's outline.
 #[derive(Clone)]
-struct Hole {
-    link: Text,
+pub(super) struct Hole {
+    pub link: Text,
     outline: Vec<crate::companion::Corner>,
-    cut: CutMade,
+    pub cut: CutMade,
 }
 
 /// The holes in a part, in the order of the links, which is the order they are cut in.
-fn holes_in(w: &Work, part: PartId) -> Result<Vec<Hole>, SohError> {
+pub(super) fn holes_in(w: &Work, part: PartId) -> Result<Vec<Hole>, SohError> {
     let e = w.rooms();
     let mut out = vec![];
     for (key, l) in e.links.iter() {
