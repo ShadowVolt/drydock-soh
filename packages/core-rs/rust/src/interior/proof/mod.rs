@@ -30,6 +30,7 @@ mod joint_cases;
 mod joints;
 mod kept_rooms;
 mod kit;
+mod led_through;
 mod looks;
 mod nested;
 mod open_bays;

@@ -1583,7 +1583,7 @@ fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
         w.rebuild_jobs(k, &[OwnedJob::Walked], &made.0, &[])?;
         say_held(w, k, *ft, &was)?;
     }
-    remake_middles(w, &rooms)?;
+    let recut = remake_middles(w, &rooms)?;
     // 3.
     let mut links = what.links.clone();
     for k in recut_links.drain(..) {
@@ -1604,6 +1604,13 @@ fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
     }
     for k in &links {
         remake_link(w, k, back(k))?;
+    }
+    // The edges of a room, and what stops people in it, go by the ways of its platforms and by what is cut out of it.
+    let e = w.rooms();
+    for k in near.iter().filter_map(|k| host_of(&e, k)).chain(recut).collect::<Vec<_>>() {
+        if !near.contains(&k) {
+            near.push(k);
+        }
     }
     // 4. A door made or gone changes the edge on its far side too.
     let has = |w: &Work, k: &Text, job: OwnedJob| w.rooms().rooms.get(k).is_some_and(|r| r.parts.iter().any(|p| p.job == job));
@@ -1681,8 +1688,9 @@ fn solids_wanted(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError> {
 }
 
 /// The rooms not made again that others are cut out of without being told so: a weightless middle, and a room that gives way (inside.rs `gives_way`). Another room that came into
-/// one, moved in it or left it changes what is cut out of it. One whose space comes out as it is keeps its parts.
-fn remake_middles(w: &mut Work, made: &[Text]) -> Result<(), SohError> {
+/// one, moved in it or left it changes what is cut out of it. One whose space comes out as it is keeps its parts. Gives those of the second kind that changed.
+fn remake_middles(w: &mut Work, made: &[Text]) -> Result<Vec<Text>, SohError> {
+    let mut out = vec![];
     let e = w.rooms();
     let round: Vec<Text> = e.rooms.iter().filter(|(k, r)| !made.contains(k) && (has_middle(r) || gives_way(&e, k))).map(|(k, _)| k.clone()).collect();
     for k in round {
@@ -1704,9 +1712,12 @@ fn remake_middles(w: &mut Work, made: &[Text]) -> Result<(), SohError> {
         if changed {
             w.rebuild_jobs(&k, &[OwnedJob::Walked], &wanted, &[])?;
             w.notes(notes);
+            if all {
+                out.push(k);
+            }
         }
     }
-    Ok(())
+    Ok(out)
 }
 
 /// Names what the user changed and Drydock left alone.
