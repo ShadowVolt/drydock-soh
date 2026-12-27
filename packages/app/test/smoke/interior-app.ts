@@ -31,7 +31,7 @@ type Px = readonly [number, number];
 /** Where Layout's tools stand on the shelf: the button, and the kind in its list; null where it has one alone. */
 const KINDS: Readonly<Partial<Record<InteriorAction, readonly [button: string, kind: string | null]>>> = {
   'interior.block': ['room', 'box'], 'interior.outline': ['room', 'corners'], 'interior.useShape': ['room', 'hull'], 'interior.corridor': ['hallway', null], 'interior.door': ['opening', 'door plain'], 'interior.opening': ['opening', 'gap'],
-  'interior.window': ['opening', 'window'], 'interior.steps': ['between', 'stairs'], 'interior.lift': ['between', 'lift'], 'interior.markEntrance': ['wayIn', 'mark'],
+  'interior.window': ['window', 'wall'], 'interior.steps': ['between', 'stairs'], 'interior.lift': ['between', 'lift'], 'interior.markEntrance': ['wayIn', 'mark'],
 };
 
 /** What the tabs of one app have in common. */
