@@ -6424,7 +6424,7 @@ const BASE = {
         wayIn: { ramp: 'Ramp', stairs: 'Stairs', ladder: 'Ladder', hatch: 'Hatch', open: 'Open to Space', mark: 'Placeholder' },
       },
       kindTips: {
-        ball: 'Walked on the inside, weightless in the middle', model: 'The whole inside of a hull part, or of a model', hull: 'Uses the space inside the hull', floor: 'Reaches the walls all round',
+        ball: 'Walked on the inside, weightless in the middle', model: 'The whole inside of a hull part, or of a model', hull: 'Uses the space inside the hull', floor: 'Reaches the walls all around',
         gap: 'Open, no door', wallWindow: 'Cut a window into a wall, floor or ceiling', canopyWindow: 'Turn a hull or mesh shape into a 3D window',
         hatch: 'Hull door or hatch without a ramp or ladder', open: 'Open to space, no door', mark: 'Reserves the place without building it',
       },
@@ -9694,7 +9694,7 @@ const KEYMAP_TEXT = {
   'interior.useShape': { way: 'Room, From Model or Hull Interior on the shelf, Interior › Layout', what: 'From Model makes a room of a hull part\'s whole inside at one click, or of parts you modeled. Hull Interior makes one of a space that several parts enclose.' },
   'interior.platformBox': { way: 'Platform, Box on the shelf, Interior › Layout', what: 'Drag inside a room to draw a floor with its own gravity.' },
   'interior.platformCorners': { way: 'Platform, By Corners on the shelf, Interior › Layout', what: "Click a platform's corners inside a room. Enter closes the outline." },
-  'interior.wholeFloor': { way: 'Platform, Whole Floor on the shelf, Interior › Layout', what: 'Click a height in a room to put a platform there that reaches the walls all round.' },
+  'interior.wholeFloor': { way: 'Platform, Whole Floor on the shelf, Interior › Layout', what: 'Click a height in a room to put a platform there that reaches the walls all around.' },
   'interior.behind': { way: 'While a room, hallway or platform is being placed', what: 'Goes on to the next part or room behind the one under the pointer.' },
   'interior.markEntrance': { way: 'Entrance on the shelf, Interior › Layout', what: 'Click the hull where people come in. With Ramp, Stairs or Ladder, Drydock cuts the hull there and builds the door and the way down. Placeholder adds no parts: the mark moves with its room, and shows how far down the ground is when the ship has landed.' },
   'interior.door': { way: 'Opening, Door on the shelf, Interior › Layout', what: 'Click a wall to put a door in it. The view shows both sides first, and whether the wall can be cut.' },
@@ -9897,7 +9897,7 @@ const KEYMAP_TEXT = {
   },
   'mesh.shadeFlat': {
     way: `${BASE.menu.mesh} › ${BASE.menu.shading} › ${BASE.actions['mesh.shadeFlat']}`,
-    what: 'Lights each selected face by itself, with a clear edge all round it. The shape does not change. One undo step.',
+    what: 'Lights each selected face by itself, with a clear edge all around it. The shape does not change. One undo step.',
   },
   'mesh.markSharp': {
     way: `${BASE.menu.mesh} › ${BASE.menu.shading} › ${BASE.actions['mesh.markSharp']}`,
