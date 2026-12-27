@@ -2,7 +2,7 @@
 //! What the cases of nested rooms, corridors and following build their ships with.
 
 use super::{after, edits_of, empty_ship};
-use crate::companion::{GapReason, LinkEnd, RoomLink, RoomRecord};
+use crate::companion::{Companion, GapReason, LinkEnd, RoomLink, RoomRecord, RoomsEntry};
 use crate::format::part_types::ROOM_VOID;
 use crate::geometry::state::flight_state;
 use crate::geometry::voids::is_inside_void;
@@ -93,6 +93,12 @@ pub fn ends(s: &State, l: &RoomLink) -> Vec<Mat4> {
 
 pub fn moves(name: &str, by: Vec3) -> String {
     format!(r#"{{"op":"moveRooms","args":[["${name}"],{:?}]}}"#, at(by))
+}
+
+/// `bytes` but for the number the next room or joint gets, which is never given twice: one that came and went leaves the ship as it was, and its number used.
+pub fn bytes_but_next(s: &State) -> (Vec<u8>, String) {
+    let e = RoomsEntry { next: 0.0, ..(*rooms(s)).clone() };
+    super::bytes(&State::new(s.design().clone(), Arc::new(Companion { rooms: Some(Arc::new(e)), ..(**s.companion()).clone() }))).unwrap()
 }
 
 /// The rooms whose walked parts hold a place, by the game's own test: a name for each part.

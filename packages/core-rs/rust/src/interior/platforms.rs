@@ -12,8 +12,9 @@
 //! below. A side near the room's wall goes on to it in both, and the slab with it: else a sliver of the room would be left behind the platform. A side somebody holds is no other here: what holds
 //! people there is its barrier (edges.rs). Of two platforms side by side at one height one goes on into the other, with nothing of the room between them.
 //!
-//! **In the record** both keys stand beside a room's own fields (`extra`), where a version that doesn't know them keeps them: `platform: { gravity: 'jump-out' | 'full' | <feet>, whole?: true }`,
-//! and `heldEdges: ['p1.2']`, the edges somebody asked to be held where a platform would leave them open. `openEdges` is the record's own.
+//! **In the record** its keys stand beside a room's own fields (`extra`), where a version that doesn't know them keeps them: `platform: { gravity: 'jump-out' | 'full' | <feet>, whole?: true }`,
+//! `heldEdges: ['p1.2']`, the edges somebody asked to be held where a platform would leave them open, and `lightFollows: true` while nobody gave it a light of its own. `openEdges` is the
+//! record's own.
 
 use super::costs::PATCH_OVERLAP_FT;
 use super::cuts::whole_kept;
@@ -23,6 +24,7 @@ use super::given::RoomRef;
 use super::inside::{made_as, shells_now, whole_space, Place, TRIES};
 use super::kept::{MeshKept, Print, PrintKept};
 use super::make::down_is_straight;
+use super::open_ends::share_mouths;
 use super::openings::{cut_openings, openings_of, Opening};
 use super::players::{middle_ft, JUMP_OUT_FT};
 use super::room_hull::{at_hull, RoomHull};
@@ -39,7 +41,7 @@ use crate::build::path_frames::col;
 use crate::build::room_owned::WantedPart;
 use crate::build::rooms::num_setting;
 use crate::companion::room_look::with_key;
-use crate::companion::{Ceiling, Companion, Corner, DesignState, DoorsAre, Extra, GearIs, GravityDown, OwnedJob, Piece, RoomRecord, RoomSurfaces, RoomsEntry, Slope, Space, Text, Walked};
+use crate::companion::{Ceiling, Companion, Corner, DesignState, DoorsAre, Extra, GearIs, GravityDown, LightArea, OwnedJob, Piece, RoomRecord, RoomSurfaces, RoomsEntry, Slope, Space, Text, Walked};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::BARRIER;
@@ -64,6 +66,12 @@ use std::sync::Arc;
 
 const PLATFORM: &str = "platform";
 const HELD_EDGES: &str = "heldEdges";
+/// The key of a platform's record that says it has the light of its room, whatever that is.
+pub(super) const LIGHT_FOLLOWS: &str = "lightFollows";
+
+fn light_follows(r: &RoomRecord) -> bool {
+    r.extra.as_ref().is_some_and(|x| x.get(LIGHT_FOLLOWS).is_some())
+}
 
 /// How high over a platform its gravity goes.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -470,6 +478,12 @@ fn walls_of(w: &Work, host: &Text) -> Result<Vec<Arc<Mesh>>, SohError> {
     drawn.iter().map(|m| transform_faces(m, &h.frame)).collect()
 }
 
+/// The same to ask whether a place is within them.
+fn windings(walls: &[Arc<Mesh>]) -> Result<Vec<Arc<Winding>>, SohError> {
+    static WALLS: MeshKept<Arc<Winding>> = MeshKept::new(256);
+    walls.iter().map(|m| WALLS.get_or(m, 0, || Ok(Arc::new(Winding::new(mesh_tris(m).collect()))))).collect()
+}
+
 /// Whether a platform's gravity is one of its own: people float round it, or weigh another way.
 fn own_gravity(h: &RoomRecord, r: &RoomRecord) -> bool {
     let down = |r: &RoomRecord| -> Option<Vec3> {
@@ -590,7 +604,6 @@ fn lone_deck(w: &Work, h: &Host, r: &RoomRecord) -> Result<Option<Deck>, SohErro
 /// How far each side of a platform goes on to the wall it is near.
 fn goes_on(w: &Work, host: &Text, d: &Deck) -> Result<Arc<Vec<[f64; 2]>>, SohError> {
     static ON: PrintKept<Arc<Vec<[f64; 2]>>> = PrintKept::new(512);
-    static WALLS: MeshKept<Arc<Winding>> = MeshKept::new(256);
     if d.round.is_empty() {
         return Ok(d.on.clone());
     }
@@ -601,7 +614,7 @@ fn goes_on(w: &Work, host: &Text, d: &Deck) -> Result<Arc<Vec<[f64; 2]>>, SohErr
     d.round.iter().flat_map(|s| s.corners()).for_each(|p| print.near(p));
     walls.iter().flat_map(|m| m.shape.pos.view().iter()).for_each(|p| print.near(&apply_point(&to_deck, p)));
     ON.get_or(print.0, || {
-        let seen = walls.iter().map(|m| WALLS.get_or(m, 0, || Ok(Arc::new(Winding::new(mesh_tris(m).collect()))))).collect::<Result<Vec<_>, _>>()?;
+        let seen = windings(&walls)?;
         let sees = |p: &Vec3| seen.iter().any(|s| s.at(&apply_point(&d.frame, p)).abs() > 0.5);
         let mut out = vec![];
         for (i, a) in d.ring.iter().enumerate() {
@@ -812,7 +825,9 @@ pub(super) fn settle(w: &mut Work, rooms: &mut Vec<Text>) -> Result<(), SohError
                     if let Some(r) = fitted(w, &host, k, held)? {
                         w.set_room(k, r);
                     }
+                    follow_light(w, &host, k)?;
                 }
+                share_mouths(w, &h, &all)?;
             }
         }
         for k in std::iter::once(h).chain(all) {
@@ -820,6 +835,17 @@ pub(super) fn settle(w: &mut Work, rooms: &mut Vec<Text>) -> Result<(), SohError
                 rooms.push(k);
             }
         }
+    }
+    Ok(())
+}
+
+/// Gives a platform the light its room has, until somebody gives it one of its own.
+fn follow_light(w: &mut Work, h: &Host, key: &Text) -> Result<(), SohError> {
+    let r = w.room(key)?;
+    let (Some(of), Some(l)) = (h.room.light.first(), r.light.first()) else { return Ok(()) };
+    if light_follows(&r) && l.light != of.light {
+        let light = std::iter::once(LightArea { light: of.light, ..l.clone() }).chain(r.light.iter().skip(1).cloned()).collect();
+        w.set_room(key, RoomRecord { light, ..(*r).clone() });
     }
     Ok(())
 }
@@ -892,6 +918,30 @@ fn thinned(mut ring: Vec<Vec2>) -> Vec<Vec2> {
         }
     }
     ring
+}
+
+/// The places over a platform, in the ship, that lie past the walls of its room, where more than a third of it does. One that goes on into a wall or through it ends there, and nothing is wrong
+/// with it. None for a Whole Floor, which follows its room, and where nobody knows the room's walls.
+pub(super) fn out_of_room(w: &Work, key: &Text) -> Result<Vec<Vec3>, SohError> {
+    /// How high over the floor it is asked, and how many places along the longer side of the outline.
+    const ASKED_AT_FT: f64 = 1.0;
+    const ALONG: f64 = 12.0;
+    let r = w.room(key)?;
+    let (Some(p), Some(h), Some(piece)) = (platform_of(&r), host_of(&w.rooms(), key), piece_of(&r)) else { return Ok(vec![]) };
+    let walls = windings(&walls_of(w, &h)?)?;
+    let ring = straight_outline(&piece.outline, ROUND_WALL_FT).0;
+    let span = |k: usize| ring.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| (lo.min(q[k]), hi.max(q[k])));
+    let ((x0, x1), (y0, y1)) = (span(0), span(1));
+    let step = (x1 - x0).max(y1 - y0) / ALONG;
+    if p.whole || walls.is_empty() || !(step.is_finite() && step > 0.0) {
+        return Ok(vec![]);
+    }
+    let count = |a: f64, b: f64| ((b - a) / step).ceil().max(1.0);
+    let (nx, ny) = (count(x0, x1), count(y0, y1));
+    let on = (0..nx as u32).flat_map(|i| (0..ny as u32).map(move |j| (f64::from(i), f64::from(j)))).map(|(i, j)| [x0 + (x1 - x0) * (i + 0.5) / nx, y0 + (y1 - y0) * (j + 0.5) / ny]);
+    let all: Vec<Vec3> = on.filter(|q| in_ring(&ring, q)).map(|q| apply_point(&r.frame, &[q[0], q[1], piece.floor.z + ASKED_AT_FT])).collect();
+    let out: Vec<Vec3> = all.iter().filter(|q| !walls.iter().any(|s| s.at(q).abs() > 0.5)).copied().collect();
+    Ok(if out.len() * 3 > all.len() { out } else { vec![] })
 }
 
 /// The outline of a floor from wall to wall at the height of `at`, a closed ring in the ship; None where the room has none there. Of a platform it is its room's.

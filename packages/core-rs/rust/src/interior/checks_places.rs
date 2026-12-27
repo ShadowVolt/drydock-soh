@@ -6,33 +6,30 @@
 use super::checks_shape::interior_problem;
 use super::slabs::LEAST_SLAB_FT;
 use super::edges::{room_edges, Holds};
-use super::extent::{part_bounds, rough_outline, walked_space};
-use super::filled::filled;
+use super::extent::part_bounds;
 use super::follow::gap_says;
 use super::inside::{grown, rooms_within};
-use super::platforms::{host_of, platform_of};
+use super::platforms::{host_of, out_of_room, platform_of};
 use super::read::found_rooms;
 use super::slabs::{each_line, walked_now, Slab, Walk, SHARED_FT};
-use super::shape::{floor_at, long, pieces_of, shells_of, walked_record};
+use super::shape::long;
 use super::work::Work;
 use crate::build::path_frames::col;
 use crate::build::rooms::{f2, group_text, is_tied, list_mesh, num_setting};
 use crate::checks::problem::{Problem, Weight};
 use crate::companion::drop::link_part_ids;
-use crate::companion::{Companion, LinkEnd, OwnedJob, RoomsEntry, Space, Text};
+use crate::companion::{Companion, LinkEnd, OwnedJob, RoomsEntry, Text};
 use crate::format::design::Design;
 use crate::format::errors::{guarded, SohError};
 use crate::geometry::movement::height_above_floor;
 use crate::geometry::state::flight_state;
-use crate::geometry::voids::{is_inside_stored_faces, is_inside_void, void_containing, VoidKind};
+use crate::geometry::voids::{is_inside_void, void_containing, VoidKind};
 use crate::format::part_types::{BARRIER, ROOM_VOID};
 use crate::format::parts::PartId;
 use crate::geometry::rays::sight_hits;
-use crate::js::jsmath::hypot2;
 use crate::mesh::Mesh;
 use crate::model::edit::State;
 use crate::model::index::Box3;
-use crate::model::mat4::{apply_point, invert_affine, multiply};
 use crate::vec3::{add_scaled, cross, distance, dot, mid, sub, unit_recip_or_zero, Vec3};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -305,62 +302,23 @@ fn rooms_apart(d: &Arc<Design>, c: &Arc<Companion>, e: &RoomsEntry) -> Result<Ve
     Ok(out)
 }
 
-/// How far in from a platform's edge its room has to be, at least: a room's walked space ends up to that far behind its walls.
-const PLATFORM_IN_FT: f64 = 2.5;
-
-/// Platforms that stand in no room any more, or stick out of theirs, as after the room took another shape. A Whole Floor follows its room.
+/// Platforms that stand in no room any more, or are out of theirs for a good part, as after the room took another shape. One that goes on into a wall is as it should be, and a Whole Floor
+/// follows its room.
 fn platforms_outside(d: &Arc<Design>, c: &Arc<Companion>, e: &RoomsEntry) -> Result<Vec<Problem>, SohError> {
     let mut out = vec![];
-    for (k, r) in e.rooms.iter() {
-        let Some(platform) = platform_of(r) else { continue };
+    if !e.rooms.values().any(|r| platform_of(r).is_some()) {
+        return Ok(out);
+    }
+    let w = Work::reading(&State::new(d.clone(), c.clone()))?;
+    for (k, r) in e.rooms.iter().filter(|(_, r)| platform_of(r).is_some()) {
         let mine = || r.parts.iter().filter_map(|p| p.part).filter(|id| d.parts.held(*id).is_some()).collect::<Vec<_>>();
-        let Some((h, host)) = host_of(e, k).and_then(|h| Some((h.clone(), e.rooms.get(&h)?))) else {
+        let Some(host) = host_of(e, k).and_then(|h| e.rooms.get(&h)) else {
             let at = vec![col(&r.frame, 3)];
             out.push(interior_problem("platform-outside", format!("{} stands in no room.", r.name), "The room it stood in is gone, so there is nowhere to step or float to from it.".to_owned(), "Delete it, or make a room round it.", mine(), at));
             continue;
         };
-        if platform.whole {
-            continue;
-        }
-        // In a room from a hull part people stop as far from the hull as its record says, and a platform may go on to the hull.
-        let in_ft = match walked_space(host) {
-            Some(Space::Filled { inset_ft, .. }) => PLATFORM_IN_FT.max(inset_ft + 1.0),
-            _ => PLATFORM_IN_FT,
-        };
-        // The room's whole space, before anything was cut out of it.
-        let shells: Vec<Arc<Mesh>> = match walked_space(host) {
-            Some(Space::Filled { .. }) => match filled(&Work::reading(&State::new(d.clone(), c.clone()))?, host)? {
-                Ok(f) => f.shells.iter().map(|s| s.faces.clone()).collect(),
-                Err(_) => continue,
-            },
-            Some(_) => shells_of(&walked_record(c, &h, host)?)?.shells.iter().map(|s| s.faces.clone()).collect(),
-            None => continue,
-        };
-        if shells.is_empty() {
-            continue;
-        }
-        let to_host = multiply(&invert_affine(&host.frame)?, &r.frame);
-        let (mut all, mut outside) = (0, vec![]);
-        for p in pieces_of(&r.seen) {
-            let l = rough_outline(&p.outline);
-            let n = l.len().max(1) as f64;
-            let middle = [0, 1].map(|k| l.iter().map(|q| q[k]).sum::<f64>() / n);
-            for (i, a) in l.iter().enumerate() {
-                let b = &l[(i + 1) % l.len()];
-                for q in [*a, [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]] {
-                    let long = hypot2(middle[0] - q[0], middle[1] - q[1]).max(1e-9);
-                    let t = (in_ft / long).min(1.0);
-                    let q = [q[0] + (middle[0] - q[0]) * t, q[1] + (middle[1] - q[1]) * t];
-                    let at = [q[0], q[1], floor_at(&p.floor, &q) + 1.0];
-                    all += 1;
-                    if !shells.iter().any(|m| is_inside_stored_faces(m, &apply_point(&to_host, &at))) {
-                        outside.push(apply_point(&r.frame, &at));
-                    }
-                }
-            }
-        }
-        // A tip that reaches into a corner is cut off there, and nothing is wrong.
-        let Some(p) = outside.first().filter(|_| outside.len() * 6 > all) else { continue };
+        let outside = out_of_room(&w, k)?;
+        let Some(p) = outside.first() else { continue };
         out.push(interior_problem(
             "platform-outside",
             format!("{} reaches out of {}.", r.name, host.name),

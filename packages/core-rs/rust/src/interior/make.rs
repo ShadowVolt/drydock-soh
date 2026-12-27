@@ -3,7 +3,8 @@
 //! of the interior ends here: change the record, then `remake`.
 
 use super::aboard::aboard_shell;
-use super::contents::{own_parts, room_contents, Why};
+use super::contents::{is_joint, own_parts, room_contents, Why};
+use super::open_ends::mouths_back;
 use super::edges::edge_barriers;
 use super::extent::{is_filled, meets, middle_of, part_bounds, refuse, walked_bounds, walked_space};
 use super::follow::{attached_go_along, beside};
@@ -24,7 +25,7 @@ use super::moves::{down_by, piece_by};
 use super::twins::make_twins;
 use super::openings::{cut_openings, openings_of, Opening};
 use super::paths::{keeps_paths, wanted_paths};
-use super::platforms::{check_host, check_outline, check_place, has_floor, host_of, openings_under, platform_of, platforms_in, rooms_again, settle, slab, under, with_platform, Platform, PlatformOpts, Reach};
+use super::platforms::{check_host, check_outline, check_place, has_floor, host_of, openings_under, platform_of, platforms_in, rooms_again, settle, slab, under, with_platform, Platform, PlatformOpts, Reach, LIGHT_FOLLOWS};
 use super::read::found_rooms;
 use super::room_hull::{at_hull, heal_room_hull_cuts, hull_inset_of, sync_rooms_hull_cuts, walked_at_hull, with_at_hull, with_hull_inset, RoomHull};
 use super::room_light::ambient_of;
@@ -643,7 +644,8 @@ pub(super) fn make_room(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Result
     Ok(key)
 }
 
-/// Adds a platform: a room of one level outline that the room it stands in names, so that the two are made together. It has the light of that room, and shows its slab alone.
+/// Adds a platform: a room of one level outline that the room it stands in names, so that the two are made together. It has the light of that room as long as nobody gives it another, and
+/// shows its slab alone.
 fn make_platform(w: &mut Work, shape: &RoomShape, o: &RoomOpts, p: &PlatformOpts) -> Result<Text, SohError> {
     let at = w.key(&p.room)?;
     // One put on another platform stands in the room of both.
@@ -672,7 +674,8 @@ fn make_platform(w: &mut Work, shape: &RoomShape, o: &RoomOpts, p: &PlatformOpts
         let key = make_room(w, &RoomShape::Space(SpaceShape { seen, walked: None, frame: Some(frame) }), &opts)?;
         let r = w.room(&key)?;
         let mark = Platform { reach: p.gravity_height.unwrap_or(Reach::JumpOut), whole };
-        w.set_room(&key, RoomRecord { extra: with_platform(r.extra.clone(), Some(&mark)), ..(*r).clone() });
+        let extra = marked(with_platform(r.extra.clone(), Some(&mark)), LIGHT_FOLLOWS, o.light.is_none());
+        w.set_room(&key, RoomRecord { extra, ..(*r).clone() });
         w.set_room(&host, RoomRecord { inside: h.inside.iter().chain([&key]).cloned().collect(), ..(*h).clone() });
         let mut links = vec![];
         if let Some(k) = &p.joint {
@@ -1101,6 +1104,10 @@ impl Op for SetRoom {
             if r.light.iter().any(|l| l.sunlit != before(l)) {
                 r.extra = marked(r.extra.take(), SUN_FOLLOWS, false);
             }
+            // And so does their word on a platform's light, which was its room's till then.
+            if r.light.first().map(|l| l.light) != was.light.first().map(|l| l.light) {
+                r.extra = marked(r.extra.take(), LIGHT_FOLLOWS, false);
+            }
             for x in r.light.iter_mut() {
                 x.fix = was.light.iter().find(|y| y.group == x.group).and_then(|y| y.fix.clone());
             }
@@ -1211,6 +1218,9 @@ fn take_away(w: &mut Work, key: &Text, opts: &RemoveRoomOpts, again: &mut Remake
     if is_filled(&*w.room(&key)?) {
         set_inner_walls(w, &key, false)?;
     }
+    // What opens onto a platform is in the walls of its room, which has it again.
+    again.links.extend(mouths_back(w, std::slice::from_ref(&key))?);
+    let start = w.rooms();
     let r = w.room(&key)?;
     let (whole, contents_too) = (opts.parts == Some(true), opts.contents == Some(true));
     let lost: Vec<String> = worn(w, std::slice::from_ref(&key))?.iter().flat_map(|x| x.lost(whole)).collect();
@@ -2022,6 +2032,7 @@ fn surfaces_wanted_with_notes(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Resu
             if platform {
                 openings.extend(openings_under(&openings));
             }
+            openings.extend(onto_platforms(w, key, r)?);
             if !openings.is_empty() {
                 plain = cut_openings(&plain, &openings)?;
             }
@@ -2065,6 +2076,19 @@ fn surfaces_wanted_with_notes(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Resu
         out.extend(light_carriers(w.design(), w.companion(), key)?);
     }
     Ok((out, notes))
+}
+
+/// The openings onto a room's platforms, in the room's frame: they are in its walls.
+fn onto_platforms(w: &Work, key: &Text, r: &RoomRecord) -> Result<Vec<Opening>, SohError> {
+    let e = w.rooms();
+    let to_room = invert_affine(&r.frame)?;
+    let mut out = vec![];
+    for k in platforms_in(&e, key) {
+        let to = multiply(&to_room, &w.room(&k)?.frame);
+        let joints = openings_of(w.companion(), &k)?.into_iter().filter(|(l, _)| e.links.get(l).is_some_and(|l| is_joint(l)));
+        out.extend(joints.map(|(_, o)| o.moved(&to)));
+    }
+    Ok(out)
 }
 
 /// Whether the user painted or changed any of a room's plain surfaces.

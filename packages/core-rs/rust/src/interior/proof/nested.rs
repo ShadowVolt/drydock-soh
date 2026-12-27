@@ -3,7 +3,7 @@
 //! inside of a hull part, which every room in it is cut out of.
 
 use super::hands::key;
-use super::kit::{also, at, holding, made, moves, room, rooms, says, ship, UPRIGHT};
+use super::kit::{also, at, bytes_but_next, holding, made, moves, room, rooms, says, ship, UPRIGHT};
 use super::platforms::walk::{Walks, SHORT_STEPS_FT, STANDS_FT};
 use super::rooms::hull;
 use super::{bytes, empty_ship, sound};
@@ -205,7 +205,7 @@ fn a_stage_without_walls_is_free() {
     assert_eq!(holding(&moved, &[STAGE_AT[0] + 10.0, STAGE_AT[1] - 6.0, 3.0]), ["Hall"]);
     // Taken away, the hall is as it was before the stage.
     let bare = ship([-50.0, -50.0, -20.0], [50.0, 50.0, 40.0], &[made("box", "Hall", [60.0, 60.0, 20.0], &at([0.0; 3]))]);
-    assert!(bytes(&also(&s, r#"{"op":"removeRoom","args":["$Stage"]}"#)).unwrap() == bytes(&bare).unwrap());
+    assert!(bytes_but_next(&also(&s, r#"{"op":"removeRoom","args":["$Stage"]}"#)) == bytes_but_next(&bare));
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn a_room_in_a_hull_part_is_gone_round() {
     }
     let bare = also(&hulls(&[HULL]), &cupola);
     let gone = also(&also(&bare, &booth), r#"{"op":"removeRoom","args":["$Booth"]}"#);
-    assert!(bytes(&gone).unwrap() == bytes(&bare).unwrap(), "the booth gone, the room is as it was");
+    assert!(bytes_but_next(&gone) == bytes_but_next(&bare), "the booth gone, the room is as it was");
 }
 
 #[test]
@@ -280,8 +280,9 @@ fn two_hull_parts_that_meet_keep_hull_between_them() {
     assert_eq!((there(ends - 0.3), there((ends + begins) / 2.0), there(begins + 0.3)), (vec!["First".to_owned()], vec![], vec!["Second".to_owned()]));
     let w = Walks::of(&s);
     let (a, b) = ([-10.0, 1.3, 0.7], [20.0, 1.3, 0.7]);
+    // And nobody walks through what they see: from each side they come up to the skin of the other part, which stands in their room.
     let (to_second, to_first) = (w.stopped(&a, &b), w.stopped(&b, &a));
-    assert!(to_second.iter().all(|x| (x - 10.0 - ends).abs() < 0.2) && to_first.iter().all(|x| (20.0 - x - begins).abs() < 0.2), "{to_second:?} {to_first:?}");
+    assert!(to_second.iter().all(|x| (x - 10.0 + 5.0).abs() < 0.2) && to_first.iter().all(|x| (20.0 - x - 5.0).abs() < 0.2), "{to_second:?} {to_first:?}");
 }
 
 #[test]

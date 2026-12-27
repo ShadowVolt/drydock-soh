@@ -7,12 +7,13 @@
 use super::contents::{is_joint, left_in, on_side, own_parts, read_side, reference_point, room_contents, side_ends, RoomSpace, SideOf};
 use super::edges::{chosen_edges, with_chosen_edges};
 use super::extent::{part_bounds, refuse, rough_outline, slope_at, walked_space};
-use super::follow::{attached_go_along, follow, plan_shift, Shift};
+use super::follow::{attached_go_along, follow, plan_shifted, Shift};
 use super::given::RoomRef;
 use super::looks::{hand_on, retie, take_off, without, worn};
 use super::make::{free_group, free_name, hand_on_anew, named, remake, walked_too, worn_anew, NewShapeOpts, Remake};
 use super::plan::{arrange, PlanMap, PlanOutline};
-use super::platforms::{host_of, platform_of, with_platform, Platform};
+use super::open_ends::mouths_back;
+use super::platforms::{host_of, platform_of, platforms_in, with_platform, Platform};
 use super::shape::{ceiling_at, pieces_of, straight_outline};
 use super::sides::{drawn_of, rename_sides, Sides};
 use super::slabs::{slab_between, walked_now, walks_near, Walk, Who};
@@ -183,8 +184,7 @@ pub(super) fn carry(w: &mut Work, moves: &[(Text, Mat4)], apart: Apart) -> Resul
         }
     }
     let Apart { parts, ends, spaces } = apart;
-    let shift = Shift { rooms: moves.to_vec(), ends };
-    let plan = plan_shift(start.design(), start.companion(), &shift)?;
+    let (shift, plan) = plan_shifted(&start, Shift { rooms: moves.to_vec(), ends })?;
     let of = |k: &Text| moves.iter().find(|(x, _)| x == k).map(|(_, m)| *m);
     let mut by: Vec<(Mat4, Vec<PartId>)> = vec![];
     let mut moved: HashSet<PartId> = HashSet::new();
@@ -362,9 +362,14 @@ pub(super) struct PieceMoved {
 
 /// `move_sides` with pieces that go along.
 pub(super) fn move_shapes(w: &mut Work, moves: &[SideMoved], along: &[PieceMoved], opts: &NewShapeOpts) -> Result<(), SohError> {
-    let start = w.state();
     let mut keys: Vec<Text> = vec![];
     moves.iter().for_each(|m| if !keys.contains(&m.room) { keys.push(m.room.clone()) });
+    // An opening goes with the wall it is in, onto whatever platform it opens.
+    for key in &keys {
+        let platforms = platforms_in(&w.rooms(), key);
+        mouths_back(w, &platforms)?;
+    }
+    let start = w.state();
     let of_links: HashSet<PartId> = w.rooms().links.values().flat_map(|l| link_part_ids(l).collect::<Vec<_>>()).collect();
     // What stands by the sides and the joints in them, each with how it goes in the ship. In a corner of two sides that go, a thing goes both ways.
     let mut things: Vec<(PartId, Vec3)> = vec![];
@@ -435,8 +440,7 @@ pub(super) fn move_shapes(w: &mut Work, moves: &[SideMoved], along: &[PieceMoved
         w.move_parts(ids, &translation(v))?;
     }
     attached_go_along(w, &start, &mut moved)?;
-    let shift = Shift { ends: ends.into_iter().map(|(k, i, v)| (k, i, translation(&v))).collect(), ..Shift::default() };
-    let plan = plan_shift(start.design(), start.companion(), &shift)?;
+    let (shift, plan) = plan_shifted(&start, Shift { ends: ends.into_iter().map(|(k, i, v)| (k, i, translation(&v))).collect(), ..Shift::default() })?;
     let mut what = follow(w, &start, &shift, &moved, &plan)?;
     for key in &keys {
         touch(w, &start, key, &mut what)?;
@@ -649,6 +653,8 @@ impl Op for ScaleRoom {
             Space::Run(_) => return refuse(format!("{} is a hallway: change its path, its width or its height instead", r.name)),
             _ => {}
         }
+        let platforms = platforms_in(&w.rooms(), &key);
+        mouths_back(&mut w, &platforms)?;
         let start = w.state();
         let s: Mat4 = [by[0], 0.0, 0.0, 0.0, 0.0, by[1], 0.0, 0.0, 0.0, 0.0, by[2], 0.0, 0.0, 0.0, 0.0, 1.0];
         let m = multiply(&multiply(&r.frame, &s), &invert_affine(&r.frame)?);
@@ -698,8 +704,7 @@ impl Op for ScaleRoom {
             w.move_parts(&own, m)?;
         }
         attached_go_along(&mut w, &start, &mut moved)?;
-        let shift = Shift { ends, ..Shift::default() };
-        let plan = plan_shift(start.design(), start.companion(), &shift)?;
+        let (shift, plan) = plan_shifted(&start, Shift { ends, ..Shift::default() })?;
         let mut what = follow(&mut w, &start, &shift, &moved, &plan)?;
         touch(&w, &start, &key, &mut what)?;
         rename_sides(&mut w, &key, &of_walls, &of_floor)?;

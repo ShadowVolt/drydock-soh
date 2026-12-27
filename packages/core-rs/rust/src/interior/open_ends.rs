@@ -10,16 +10,18 @@ use super::cuts::hole_is_there;
 use super::extent::{grown, holds, refuse, room_bounds};
 use super::follow::end_of;
 use super::given::{Outline, RoomRef};
-use super::links::{add_open, heal_cuts, joint_of, JointKind, LinkSpec, Side};
-use super::openings::{box2, on_wall, size_of, straight_corners, upright, OnWall, Opening};
+use super::contents::is_joint;
+use super::links::{add_open, end_on, heal_cuts, joint_of, parts_from, room_name, JointKind, LinkSpec, Side};
+use super::openings::{box2, on_wall, size_of, straight_corners, upright, wall_under, OnWall, Opening};
 use super::platforms::{host_of, platform_of};
 use super::runs::RunEnd;
+use super::shape::pieces_of;
 use super::work::Work;
 use crate::build::hull::kernel::inside2;
 use crate::build::path_frames::col;
 use crate::companion::room_look::with_key;
 use crate::companion::rooms::link_frame;
-use crate::companion::{Leg, LinkEnd, RoomLink, RoomLinkKind, RoomsEntry, Run, Space, Text};
+use crate::companion::{Leg, LinkEnd, RoomLink, RoomLinkKind, RoomRecord, RoomsEntry, Run, Space, Text};
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
 use crate::format::units::FEET_PER_METER;
@@ -83,7 +85,8 @@ fn open_outline(w: &Work, l: &Arc<RoomLink>) -> Result<Option<Vec<Vec2>>, SohErr
     // By the second room where both end there: that is the one that was drawn to the first.
     for (i, mine, other) in [(1, b, a), (0, a, b)] {
         let (Some((run, frame, end)), LinkEnd::Room { room, .. }) = (run_end(&e, mine)?, other) else { continue };
-        let (Some(p), Some(r)) = (whole_end(&run, &frame, end, &at)?, e.rooms.get(room)) else { continue };
+        let (Some(p), Some(r)) = (whole_end(&run, &frame, end, &at)?, walled_by(w, l, 1 - i)?.or_else(|| e.rooms.get(room).cloned())) else { continue };
+        let r = &r;
         let mut closes = true;
         for c in &super::keep::made_of(l).cuts {
             closes = closes && hole_is_there(w, c)?;
@@ -194,6 +197,107 @@ pub(super) fn door_in(w: &Work, l: &Arc<RoomLink>, door: Option<PartId>) -> Resu
         return refuse("the opening is too small for a door");
     }
     Ok(Outline(corners))
+}
+
+// ------------------------------------------------------------------ mouths before a platform
+
+/// Where a joint is on one of its rooms' walls, if it is: near enough, and enough of it.
+pub(super) fn lies_on(w: &Work, r: &RoomRecord, l: &RoomLink, end: usize, at: &Mat4) -> Result<Option<Opening>, SohError> {
+    let o = Opening { at: multiply(&invert_affine(&r.frame)?, at), outline: l.outline.clone() };
+    let o = if end == 0 { o } else { o.turned() };
+    Ok(on_wall(w, r, &o)?.filter(large_enough).is_some_and(|on| on.middle.abs() <= MEETS_FT).then_some(o))
+}
+
+/// The room a platform stands in, where the opening onto that platform at this end of a joint is in the room's wall. None for a hallway that comes to the platform's edge in the open.
+pub(super) fn walls_round(w: &Work, l: &RoomLink, end: usize) -> Result<Option<Text>, SohError> {
+    let e = w.rooms();
+    let Some(LinkEnd::Room { room, at, .. }) = l.ends.get(end).filter(|_| is_joint(l)) else { return Ok(None) };
+    let Some((host, r)) = host_of(&e, room).and_then(|h| Some((h, e.rooms.get(room)?))) else { return Ok(None) };
+    let Some(h) = e.rooms.get(&host) else { return Ok(None) };
+    Ok(lies_on(w, h, l, end, &multiply(&r.frame, at))?.map(|_| host))
+}
+
+/// The room in whose wall an end of a joint is, the room it leads to but for a platform's: the walls of a platform are the unseen ends of its space, and what opens onto it is in the wall
+/// of its room.
+pub(super) fn walled_by(w: &Work, l: &RoomLink, end: usize) -> Result<Option<Arc<RoomRecord>>, SohError> {
+    let Some(LinkEnd::Room { room, .. }) = l.ends.get(end) else { return Ok(None) };
+    let key = walls_round(w, l, end)?;
+    Ok(w.rooms().rooms.get(key.as_ref().unwrap_or(room)).cloned())
+}
+
+/// Whether the opening at one end of a joint, there in the ship, lies on a platform's edge: at its floor, and all of it, or whoever comes through would walk past the platform.
+fn opens_onto(w: &Work, l: &RoomLink, platform: &Text, end: usize, at: &Mat4) -> Result<bool, SohError> {
+    let r = w.room(platform)?;
+    let floor = pieces_of(&r.seen).first().map_or(0.0, |p| p.floor.z);
+    if (apply_point(&invert_affine(&r.frame)?, &col(at, 3))[2] - floor).abs() > AT_FLOOR_FT {
+        return Ok(false);
+    }
+    let Some(o) = lies_on(w, &r, l, end, at)? else { return Ok(false) };
+    Ok(wall_under(w, &r, &o)?.is_ok())
+}
+
+/// Puts an end of a joint on another room, where it is in the ship. Its parts stay as they are.
+fn end_goes_to(w: &mut Work, link: &Text, end: usize, room: &Text) -> Result<(), SohError> {
+    let (e, l) = (w.rooms(), w.link(link)?);
+    let Some(LinkEnd::Room { room: was, at, .. }) = l.ends.get(end) else { return Ok(()) };
+    let Some(r) = e.rooms.get(was) else { return Ok(()) };
+    let mut next = (*l).clone();
+    next.ends[end] = end_on(&e, room, &multiply(&r.frame, at))?;
+    next.parts = parts_from(&e, &l, &next)?;
+    w.set_link(link, next);
+    Ok(())
+}
+
+/// Gives the joints that open onto these platforms back to the room the platforms stand in, whose walls they are in, and says which those are: before a platform goes, or the wall moves.
+/// Those that open onto one after it are that one's when the room is made (`share_mouths`).
+pub(super) fn mouths_back(w: &mut Work, platforms: &[Text]) -> Result<Vec<Text>, SohError> {
+    let mut out = vec![];
+    for (key, l) in w.rooms().links.iter() {
+        for (i, x) in l.ends.iter().enumerate() {
+            if !matches!(x, LinkEnd::Room { room, .. } if platforms.contains(room)) {
+                continue;
+            }
+            if let Some(host) = walls_round(w, l, i)? {
+                end_goes_to(w, key, i, &host)?;
+                out.push(key.clone());
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Gives each joint in the walls of a room to the platform it opens onto, and to the room itself where none of its platforms is before it any more. The opening stays where it is.
+pub(super) fn share_mouths(w: &mut Work, host: &Text, platforms: &[Text]) -> Result<(), SohError> {
+    let e = w.rooms();
+    for (key, l) in e.links.iter().filter(|(_, l)| is_joint(l) && !l.planned) {
+        for (i, x) in l.ends.iter().enumerate() {
+            let LinkEnd::Room { room, at, .. } = x else { continue };
+            // A window lights the room it is in, whatever stands before it.
+            let mine = if room == host { matches!(l.kind, RoomLinkKind::Door | RoomLinkKind::Opening) } else { platforms.contains(room) && walls_round(w, l, i)?.is_some() };
+            let Some(r) = e.rooms.get(room).filter(|_| mine) else { continue };
+            let at = multiply(&r.frame, at);
+            let mut to = host;
+            // The one that has it keeps it as long as it can.
+            for k in platforms.iter().filter(|k| *k == room).chain(platforms.iter().filter(|k| *k != room)) {
+                if opens_onto(w, l, k, i, &at)? {
+                    to = k;
+                    break;
+                }
+            }
+            // One between a platform and its own room stays so.
+            let other = l.ends.iter().enumerate().any(|(j, x)| j != i && matches!(x, LinkEnd::Room { room, .. } if room == to));
+            if to == room || other {
+                continue;
+            }
+            end_goes_to(w, key, i, to)?;
+            if to == host {
+                let from = l.ends.iter().enumerate().find_map(|(j, x)| if let LinkEnd::Room { room, .. } = x { (j != i).then(|| room_name(w, room)) } else { None }).unwrap_or_else(|| "A way out".to_owned());
+                let (host, platform) = (room_name(w, host), room_name(w, room));
+                w.note(format!("{from} opens into {host} now and no longer onto {platform}, since it can't follow {platform} there."));
+            }
+        }
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------------ what a hallway meets

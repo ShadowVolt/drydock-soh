@@ -169,9 +169,15 @@ pub fn space_corners(d: Option<&Design>, frame: &Mat4, s: &Space) -> Vec<Vec3> {
     }
 }
 
+/// The places of a room's skin between its points, where that is shaped by them: a ball of eight points goes out nearly twice as far as those.
+fn bowed_out(frame: &Mat4, s: &Space) -> Vec<Vec3> {
+    let Space::Body(b) = s else { return vec![] };
+    super::body_room::air_in(b).map_or_else(|_| vec![], |m| m.shape.pos.view().iter().map(|p| apply_point(frame, p)).collect())
+}
+
 /// The box round a room: its seen space, with the walked one for the hull's own inside.
 pub fn room_bounds(d: Option<&Design>, r: &RoomRecord) -> Option<Bounds> {
-    let mut all = space_corners(d, &r.frame, &r.seen);
+    let mut all = [space_corners(d, &r.frame, &r.seen), bowed_out(&r.frame, &r.seen)].concat();
     if let (Space::Hull { .. }, Walked::Space(s)) = (&r.seen, &r.walked) {
         all.extend(space_corners(d, &r.frame, s));
     }
@@ -180,7 +186,8 @@ pub fn room_bounds(d: Option<&Design>, r: &RoomRecord) -> Option<Bounds> {
 
 /// The box round where people can be in a room.
 pub fn walked_bounds(d: Option<&Design>, r: &RoomRecord) -> Option<Bounds> {
-    box_of(&space_corners(d, &r.frame, walked_space(r)?))
+    let s = walked_space(r)?;
+    box_of(&[space_corners(d, &r.frame, s), bowed_out(&r.frame, s)].concat())
 }
 
 /// Refused in the words every edit ends with.
