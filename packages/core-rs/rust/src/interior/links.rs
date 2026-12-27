@@ -20,6 +20,7 @@ use super::open_ends::{door_in, follow_open, is_open, mark_open, with_open};
 use super::outer::{glass_in_skin, has_skin, keeps_to_hull, outline_at, room_in_the_way, shaft, way_out, with_keeping, with_outer, WayOut};
 use super::openings::{at_z, facets, plain_part, size_of, skin_of, solid_between, straight_corners, wall_under, walls_between, Opening, WallAt};
 use super::passage::{group_name, hull_skin, passage, place_of, Amiss, Beyond, Passage, PassageSpec, Place, HATCH};
+use super::rim::{hold_like, is_shut_to_people, is_to_space, rim_note, rim_part, with_hold};
 use crate::build::path_frames::col;
 use super::theirs::{ends_at_door, is_theirs, is_users, their_gap};
 use super::work::Work;
@@ -112,6 +113,8 @@ bag! {
             door: LinkDoor = "door", crew: bool = "crew",
             /// To the outside: the opening's outline at the hull, in the plane of `outline`, which it is when left out (outer.rs).
             outer: Outline = "outer",
+            /// An opening to the outside: whether a barrier keeps people from stepping off its rim (rim.rs). Left out: in a floor yes, in a wall no.
+            hold: bool = "hold",
         }
     }
 }
@@ -119,7 +122,7 @@ bag! {
 bag! {
     #[derive(Default)]
     pub struct LinkPatch {
-        may { at: Mat4 = "at", outline: Outline = "outline", door: LinkDoor = "door", crew: bool = "crew", outer: Outline = "outer" }
+        may { at: Mat4 = "at", outline: Outline = "outline", door: LinkDoor = "door", crew: bool = "crew", outer: Outline = "outer", hold: bool = "hold" }
     }
 }
 
@@ -211,6 +214,8 @@ pub(super) fn remake_with_rooms(w: &mut Work, key: &Text) -> Result<(), SohError
 fn make_options(v: &Value) -> Result<MakeDoorOptions, SohError> {
     MakeDoorOptions::from_value(v, "can't make the door")
 }
+
+const NOT_HELD: &str = "only an opening to the outside has a rim to hold: a door and a window hold people themselves, and between rooms people walk through";
 
 /// What an outline has to be: three corners or more round some area.
 pub(super) fn check_outline(o: &Outline) -> Result<(), SohError> {
@@ -344,11 +349,19 @@ pub(super) fn joint_notes(w: &mut Work, key: &Text) -> Result<(), SohError> {
     }
     passage_notes(w, &l)?;
     let j = joint_of(w, &l)?;
-    if let Some(r) = if j.out.is_none() && matches!(j.sides[1], Beyond::Outside) && hull_skin(w.design(), &j.place)?.is_none() { room_in_the_way(w, &l, &j.at)? } else { None } {
-        w.note(format!("{} is between this and the hull, so the hull isn't cut: only the wall is open.", room_name(w, &r)));
+    let between = if j.out.is_none() && matches!(j.sides[1], Beyond::Outside) && hull_skin(w.design(), &j.place)?.is_none() { room_in_the_way(w, &l, &j.at)? } else { None };
+    if let Some(r) = &between {
+        w.note(format!("{} is between this and the hull, so the hull isn't cut: only the wall is open.", room_name(w, r)));
     }
     if matches!(l.kind, RoomLinkKind::Window) {
         return Ok(());
+    }
+    if is_to_space(&l) {
+        let held = rim_note(w.companion(), &l, &j).filter(|_| between.is_none());
+        w.notes(held);
+        if j.place.level {
+            return Ok(());
+        }
     }
     if j.place.level {
         let same = |x: &RoomLink| {
@@ -422,7 +435,7 @@ pub(super) fn add_joint(w: &mut Work, s: &LinkSpec) -> Result<Text, SohError> {
 
 /// The same for the counterpart of a joint that is there, a twin's or a copy's: it keeps to the hull only if that one does.
 pub(super) fn add_joint_like(w: &mut Work, s: &LinkSpec, like: &RoomLink) -> Result<Text, SohError> {
-    joined(w, s, false, keeps_to_hull(like))
+    joined(w, &LinkSpec { hold: if s.kind == JointKind::Opening { hold_like(like) } else { None }, ..s.clone() }, false, keeps_to_hull(like))
 }
 
 /// The same for the whole end of a hallway: the outline is what of that end lies on the other room's wall, now and whenever they change.
@@ -453,6 +466,9 @@ fn joined(w: &mut Work, s: &LinkSpec, whole: bool, keeps: bool) -> Result<Text, 
     if s.outer.is_some() && !matches!(s.to, Side::Outside) {
         return refuse("only a connection to the outside has an outline at the hull");
     }
+    if s.hold.is_some() && !(s.kind == JointKind::Opening && matches!(s.to, Side::Outside)) {
+        return refuse(NOT_HELD);
+    }
     let (e, key) = with_new_link(&w.rooms(), joint_kind(s.kind), ends, &mut |l| {
         l.outline = s.outline.0.clone();
         l.crew = s.crew.unwrap_or(true);
@@ -461,6 +477,7 @@ fn joined(w: &mut Work, s: &LinkSpec, whole: bool, keeps: bool) -> Result<Text, 
         if keeps {
             *l = with_keeping(l.clone());
         }
+        *l = with_hold(l.clone(), s.hold);
     });
     w.set_rooms(e);
     if whole {
@@ -526,6 +543,9 @@ impl SetRoomLink {
         if p.outer.is_some() && !l.ends.iter().any(|e| matches!(e, LinkEnd::Outside { .. })) {
             return refuse("only a connection to the outside has an outline at the hull");
         }
+        if p.hold.is_some() && !is_to_space(&l) {
+            return refuse(NOT_HELD);
+        }
         let moved = p.at.is_some() || outline.is_some() || p.outer.is_some();
         if let Some((at, was)) = p.at.as_ref().zip(place_in_ship(&w, key).ok()).filter(|_| is_theirs(&l)) {
             // Their door goes there with all it has.
@@ -561,6 +581,9 @@ impl SetRoomLink {
             }
             w.set_link(key, with_keeping(next));
             mark_open(&mut w, key)?;
+        }
+        if moved || p.hold.is_some() || matches!(p.door, Some(LinkDoor::Out)) {
+            w.set_link(key, with_hold((*w.link(key)?).clone(), p.hold));
         }
         if let Some(crew) = p.crew {
             w.set_link(key, RoomLink { crew, ..(*w.link(key)?).clone() });
@@ -710,6 +733,8 @@ pub(super) struct Joint {
     /// In the ship.
     pub at: Mat4,
     pub place: Place,
+    /// The up of the first room there.
+    pub up: Vec3,
     pub sides: [Beyond; 2],
     /// Where its two bare walls are along the axis: the far one's, then the first room's. Equal where they touch.
     pub walls: Vec2,
@@ -806,7 +831,7 @@ pub(super) fn joint_of(w: &Work, l: &RoomLink) -> Result<Joint, SohError> {
         (None, None) => [0.0, 0.0],
     };
     let group = first.as_ref().map(|r| group_of_room(d, r)).unwrap_or_default();
-    Ok(Joint { at, place, sides, walls, rims, group, attr, grid, out })
+    Ok(Joint { at, place, up, sides, walls, rims, group, attr, grid, out })
 }
 
 fn spec_of<'a>(j: &'a Joint, l: &RoomLink, door: Option<PartId>, made: &LinkMade) -> Result<PassageSpec<'a>, SohError> {
@@ -816,7 +841,7 @@ fn spec_of<'a>(j: &'a Joint, l: &RoomLink, door: Option<PartId>, made: &LinkMade
         sides: j.sides.clone(),
         door,
         prefix: "",
-        path: l.crew || hangar,
+        path: (l.crew && !is_shut_to_people(l, j)) || hangar,
         path_into_ft: hangar.then_some(super::entrances::INTO_HANGAR_FT),
         to_owner: invert_affine(&j.at)?,
     })
@@ -840,7 +865,7 @@ pub(super) fn passage_of(w: &Work, l: &RoomLink, j: &Joint) -> Result<Passage, S
 
 // ------------------------------------------------------------------ making it again
 
-fn wanted(job: OwnedJob, key: &str, ty: u8, faces: Arc<Mesh>, group: &str) -> WantedPart {
+pub(super) fn wanted(job: OwnedJob, key: &str, ty: u8, faces: Arc<Mesh>, group: &str) -> WantedPart {
     WantedPart { job, key: key.to_owned(), ty, faces: Some(faces), ends: None, facing: None, group: group.to_owned(), settings: JsMap::new(), surfaces: None }
 }
 
@@ -996,7 +1021,11 @@ pub fn wanted_of_link(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError>
         RoomLinkKind::Entrance => super::entrances::wanted_of_entrance(w, key),
         RoomLinkKind::Door | RoomLinkKind::Opening | RoomLinkKind::Window => {
             let j = joint_of(w, &l)?;
-            let mut out = if l.kind == RoomLinkKind::Window { vec![] } else { passage_of(w, &l, &j)?.wanted };
+            let through = if l.kind == RoomLinkKind::Window { Passage::default() } else { passage_of(w, &l, &j)? };
+            let mut out = through.wanted;
+            if !out.is_empty() {
+                out.extend(rim_part(w.companion(), &l, &j, through.floor)?);
+            }
             let look = look_in(&l.extra);
             // Drawn with y up, as every joint is.
             out.extend(lining_part(w, &l, &j)?.map(|x| WantedPart { faces: x.faces.map(|m| look.map_or(m.clone(), |k| laid_flat(&m, Up::Y, k.feet))), ..x }));

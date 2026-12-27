@@ -16,6 +16,8 @@ use std::sync::Arc;
 pub const EYE_LIMITS_FT: [f64; 2] = [0.5, 7.5];
 /// How tall the default human stands.
 pub const HUMAN_TALL_FT: f64 = 5.9;
+/// How far over a standing body's middle the gravity of a platform ends that people can jump out of.
+pub const JUMP_OUT_FT: f64 = 0.25 * crate::format::units::FEET_PER_METER;
 
 /// Adds the edits this file brings.
 pub fn register(makers: &mut Makers) {
@@ -31,6 +33,8 @@ bag! {
             eye_ft: f64 = "eyeFt",
             /// The largest there are, whom headroom goes by.
             largest_eye_ft: f64 = "largestEyeFt",
+            /// How high that one's middle is over the floor where they stand, which the game goes by and which doesn't follow from the eyes: known from a character file.
+            largest_middle_ft: f64 = "largestMiddleFt",
         }
     }
 }
@@ -48,7 +52,10 @@ impl Op for SetPlayers {
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
         let mut w = Work::begin(before)?;
-        let PlayerSizes { eye_ft, largest_eye_ft } = self.sizes.clone();
+        let PlayerSizes { eye_ft, largest_eye_ft, largest_middle_ft } = self.sizes.clone();
+        if largest_middle_ft.is_some() {
+            return Err(SohError::new("setPlayers: largestMiddleFt isn't built yet. Nothing was changed."));
+        }
         for x in [eye_ft, largest_eye_ft].into_iter().flatten() {
             if !(EYE_LIMITS_FT[0]..=EYE_LIMITS_FT[1]).contains(&x) {
                 return Err(SohError::new(format!("the game allows eye heights from {} to {}. Nothing was changed.", long(EYE_LIMITS_FT[0]), long(EYE_LIMITS_FT[1]))));
@@ -72,6 +79,11 @@ pub fn size(c: &Companion) -> f64 {
 /// The same of the largest of them.
 pub fn largest(c: &Companion) -> f64 {
     of(c).map_or(1.0, |p| p.largest_eye_ft.unwrap_or(p.eye_ft) / DEFAULT_EYE_FT)
+}
+
+/// How high the middle of the largest player is over the floor they stand on: the place that the game tests for gravity.
+pub fn middle_ft(c: &Companion) -> f64 {
+    super::walker::MIDDLE_OVER_FEET_FT * largest(c)
 }
 
 /// Says so where a level part of a room that wasn't there before is too low for the largest player to stand in.

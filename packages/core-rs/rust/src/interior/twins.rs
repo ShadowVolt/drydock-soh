@@ -1067,7 +1067,7 @@ fn joints(before: &State, user: &State, done: &mut Done) -> Result<(), SohError>
                     RoomLinkKind::Opening => JointKind::Opening,
                     _ => JointKind::Window,
                 };
-                let spec = LinkSpec { kind, from: from.clone(), to: to.clone(), at, outline, door: None, crew: Some(l.crew), outer: outer_set(l).map(|o| Outline(outline_across(&o.0))) };
+                let spec = LinkSpec { kind, from: from.clone(), to: to.clone(), at, outline, door: None, crew: Some(l.crew), outer: outer_set(l).map(|o| Outline(outline_across(&o.0))), hold: None };
                 also(done, JointAcross { like: key.clone(), spec })
             }
         };

@@ -193,7 +193,7 @@ pub(super) fn parts_and_joints(d: &Arc<Design>, c: &Arc<Companion>, keys: &[Text
     }
     let mut hull = false;
     for (k, r) in &rooms {
-        if spaces_of(r).any(|s| matches!(s, Space::Hull { .. })) {
+        if spaces_of(r).any(|s| matches!(s, Space::Hull { .. } | Space::Filled { .. })) {
             return refuse(format!("{} is the hull's own inside, so it can't be saved apart from the hull. Draw its space first", r.name));
         }
         ids.extend(users_of(d, c, k)?);

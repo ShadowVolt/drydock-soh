@@ -48,7 +48,7 @@ export interface ChangeRecord {
   readonly across?: readonly number[];
 }
 export type CompanionKey =
-  | 'stationSets' | 'probes' | 'references' | 'symmetry' | 'links' | 'sketches' | 'names' | 'hiddenFaces' | 'doors' | 'library' | 'props' | 'surface' | 'systems' | 'newPartType' | 'rooms' | 'groups' | 'folding' | 'drawings' | 'guide' | 'ignored';
+  | 'stationSets' | 'probes' | 'references' | 'symmetry' | 'links' | 'sketches' | 'names' | 'hiddenFaces' | 'doors' | 'library' | 'props' | 'surface' | 'systems' | 'newPartType' | 'rooms' | 'groups' | 'folding' | 'drawings' | 'guide' | 'ignored' | 'firingPoints';
 export type SectionKey = CompanionKey | 'cursor' | 'other' | 'unused';
 /** A section as it is now; `value` left out when it is gone. The surface's leaves out `pixels` and `unsaved`, but in `read.companion`. */
 export interface Section {

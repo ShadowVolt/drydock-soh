@@ -603,7 +603,7 @@ describe('the line at the pointer', () => {
     expect(lineFor(wall({ whole: true }), null, 'ft')).toBe(T.wholeWall);
     expect(lineFor(wall({ held: 'edge', of: 'p1.1/floor' }), null, 'ft')).toBe(T.floorEdge);
     expect(lineFor(wall({ held: 'edge', of: 'p1.1/floor' }), null, 'ft', { ledge: true })).toBe(T.ledgeEdge);
-    expect(lineFor(wall({ held: 'edge', of: 'p1.1/floor' }), null, 'ft', { platform: true })).toBe(T.platformEdge);
+    expect(lineFor(wall({ held: 'edge', of: 'p1.1/floor' }), null, 'ft', { raised: true })).toBe(T.raisedEdge);
     expect(lineFor(wall({ held: 'edge', of: 'p1.1/ceiling' }), null, 'ft')).toBe(T.ceilingEdge);
     expect(lineFor(wall({ of: 'a7' }), null, 'ft')).toBe(T.area);
   });

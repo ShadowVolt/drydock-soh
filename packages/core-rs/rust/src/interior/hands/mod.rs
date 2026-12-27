@@ -23,6 +23,7 @@ mod ways;
 use self::grab::{room_grab, room_named, thing};
 use self::means::{Do, Pull};
 use super::corridors::{draw, give_run, join_end, run_notes};
+use super::extent::refuse;
 use super::given::{Outline, RoomRef};
 use super::links::{add_joint, JointKind, LinkSpec, SetRoomLink, Side};
 use super::make::{look_now, make_room, reshape, NewShapeOpts, RoomOpts, RoomShape, SpaceShape, StarterShape};
@@ -69,6 +70,8 @@ named! {
     pub enum As {
         Bay = "bay", Hallway = "hallway", Room = "room", Ledge = "ledge",
         /// A part of the floor that lies higher, solid beneath.
+        Raised = "raised",
+        /// A floor that stands in the room by itself, with a gravity of its own (platforms.rs).
         Platform = "platform",
         Wall = "wall", Slope = "slope", Stairs = "stairs", Tiers = "tiers", Balcony = "balcony", Height = "height",
         Opening = "opening", Move = "move", Longer = "longer", Bend = "bend", Twist = "twist", Closed = "closed",
@@ -532,6 +535,7 @@ fn make(w: &mut Work, room: &Text, does: Do, along: &NewShapeOpts) -> Result<(),
             move_rooms(w, &moves)
         }
         Do::Joint { link, patch } => also(w, SetRoomLink { link, patch: *patch }),
+        Do::Platform { .. } => refuse("a platform isn't built yet"),
         Do::Stairs { from, to, width } => {
             let foot = |at: Vec3| Foot { room: RoomRef::Key(room.clone()), at };
             add_steps(w, &StepsSpec { kind: StepsKind::Stairs, from: foot(from), to: foot(to), width: Some(width), riser: None }).map(|_| ())
@@ -551,7 +555,7 @@ fn turn_down(w: &mut Work, room: &Text, gravity: Option<Vec<GravityArea>>) -> Re
 
 /// An opening from one room into another, its +z into the first.
 fn open(w: &mut Work, from: &Text, to: &Text, at: Mat4, outline: Outline) -> Result<(), SohError> {
-    let spec = LinkSpec { kind: JointKind::Opening, from: RoomRef::Key(from.clone()), to: Side::Room(RoomRef::Key(to.clone())), at, outline, door: None, crew: None, outer: None };
+    let spec = LinkSpec { kind: JointKind::Opening, from: RoomRef::Key(from.clone()), to: Side::Room(RoomRef::Key(to.clone())), at, outline, door: None, crew: None, outer: None, hold: None };
     add_joint(w, &spec).map(|_| ())
 }
 
