@@ -545,7 +545,6 @@ fn set_inner_walls(w: &mut Work, key: &Text, on: bool) -> Result<Vec<Text>, SohE
 }
 
 /// The inner walls of a room whose hull part has another shape now, copied from it again. The joints that have to be made again; none for a room without inner walls.
-#[allow(dead_code)]
 pub(super) fn relined(w: &mut Work, key: &Text) -> Result<Vec<Text>, SohError> {
     let r = w.room(key)?;
     let (Space::Parts(ids), true) = (&r.seen, is_filled(&r)) else { return Ok(vec![]) };
