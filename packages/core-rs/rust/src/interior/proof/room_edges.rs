@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Which edges of a room get a barrier and which don't: rooms on the outside of a hull and over one another's halls, and platforms, whose edges are open until somebody holds them.
-//! That none is left open that wasn't meant to be is the check `room-edge-open`, which `sound` asks.
+//! That none is left open that wasn't meant to be is asked by `sound`; the ship's own checks say nothing of an open edge.
 
 use super::far_doors::{orders, stopped};
 use super::joints::sent;
@@ -11,6 +11,7 @@ use crate::format::design::Design;
 use crate::format::parts::Part;
 use crate::geometry::movement::path_blocked;
 use crate::geometry::state::flight_state;
+use crate::interior::checks::interior_problems;
 use crate::interior::edges::{chosen_edges, room_edges, Holds, RoomEdge, EDGE_BARRIER_FT};
 use crate::interior::extent::part_bounds;
 use crate::interior::platforms::{held_edges, height_ft, platform_of};
@@ -59,10 +60,12 @@ fn a_walkway_on_a_hull_has_a_rail_on_its_open_sides() {
     assert_eq!(sheets(&shut, "Walkway"), ["p1.0", "p1.1", "p1.3"]);
     let why = sent(&s, &[r#"{"op":"setRoomEdge","args":["@Walkway","p1.9",true]}"#.to_owned()]).err().unwrap().message;
     assert!(why.contains("its edges are p1.0, p1.1, p1.2 and p1.3") && why.ends_with("Nothing was changed."), "{why}");
-    // A barrier the user deleted stays out, the edge is told, and it comes back when it is handed back.
+    // A barrier the user deleted stays out, the checks say nothing of it, and it comes back when it is handed back.
     let id = named(&s, "Walkway").parts.iter().find(|p| p.job == OwnedJob::Edge && p.key == "p1.1").unwrap().part.unwrap();
     let less = then(&then(&s, &format!(r#"{{"op":"deletePart","args":[{id}]}}"#)), r#"{"op":"setRoom","args":["@Walkway",{"access":1}]}"#);
     assert_eq!((sheets(&less, "Walkway"), holds(&less, "Walkway")[1].1), (vec!["p1.0".to_owned(), "p1.3".to_owned()], Holds::No));
+    let told = |s: &State| -> Vec<String> { interior_problems(s.design(), s.companion()).unwrap().into_iter().map(|p| p.id).collect() };
+    assert_eq!((told(&less), told(&open)), (told(&s), told(&s)), "an open edge is nothing to tell of");
     is_sound("handed back", &then(&less, r#"{"op":"letDrydockKeep","args":["@Walkway","edge","p1.1"]}"#));
 }
 
@@ -156,7 +159,6 @@ fn an_edge_left_open_stays_so_when_the_ship_is_scaled() {
     assert!(one.starts_with("at "), "{one}");
     let s = then(&s, &format!(r#"{{"op":"setRoomEdge","args":["{key}","{one}",true]}}"#));
     let now = then(&s, r#"{"op":"scaleShip","args":[1.37]}"#);
-    // What `room-edge-open` would tell of.
     assert!(is(&s, Holds::No).is_empty() && !is(&now, Holds::Open).is_empty() && is(&now, Holds::No).is_empty(), "{:?} {:?}", holds(&s, &name), holds(&now, &name));
 }
 

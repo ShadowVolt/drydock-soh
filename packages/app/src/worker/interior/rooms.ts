@@ -108,7 +108,7 @@ function namesakes(on: On, rows: readonly RoomListRow[]): ReadonlyMap<RoomId, st
 
 const RANK: Readonly<Record<api.Problem['severity'], number>> = { error: 0, warning: 1, note: 2 };
 /** The problems that keep people from where they are going, or drop them out of the ship. */
-const STOPS = new Set(['room-not-walked', 'room-edge-open', 'steps-not-walked', 'patch-gap', 'corridor-folds', 'walked-faces-coincide', 'walked-stacked', 'rooms-gap', 'floor-on-room-below', 'lift-stop-name-twice', 'lift-doorway-in-car', 'lift-doorway-idle', 'walked-off-ship', 'seat-arrival', 'room-no-way-in', 'walked-short', 'trim-short', 'rooms-apart']);
+const STOPS = new Set(['room-not-walked', 'steps-not-walked', 'patch-gap', 'corridor-folds', 'walked-faces-coincide', 'walked-stacked', 'rooms-gap', 'floor-on-room-below', 'lift-stop-name-twice', 'lift-doorway-in-car', 'lift-doorway-idle', 'walked-off-ship', 'seat-arrival', 'room-no-way-in', 'walked-short', 'trim-short', 'rooms-apart']);
 
 /** The Checks tab's problems, each with its words as the user says them, in the order given. The words are the strip's. */
 export function checksWords(on: On, problems: readonly api.Problem[]): readonly ChecksProblem[] {
@@ -217,14 +217,6 @@ function mendOf(on: On, p: api.Problem, rooms: readonly RoomId[], roomOf: Readon
       // Handed over, one part of a walked space brings the others.
       const edits = theirs.filter((s, i) => s.job !== 'walked' || theirs.findIndex((x) => x.job === 'walked') === i).map((s) => api.letDrydockKeep(String(ref), s.job, s.key));
       return edits.length ? edits : null;
-    }
-    case 'setRoomEdge': {
-      if (typeof ref !== 'string') return null;
-      const open = new Set(api.roomEdges(on.design, on.companion, ref).filter((e) => e.holds === 'no').map((e) => e.key));
-      // A barrier deleted or changed by hand has to be handed back; the others come with any one of them.
-      const theirs = states().filter((s) => s.job === 'edge' && s.state !== 'follows' && open.has(s.key));
-      const rest = [...open].filter((k) => !theirs.some((s) => s.key === k));
-      return [...theirs.map((s) => api.letDrydockKeep(ref, s.job, s.key)), ...rest.map((k) => api.setRoomEdge(ref, k, false))];
     }
     case 'layBarrierFloor': {
       const [low, high] = p.parts.map((x) => roomOf.get(x));

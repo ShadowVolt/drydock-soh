@@ -14,6 +14,8 @@ use super::rooms::hull;
 use super::{bytes, empty_ship, sound, there_and_back};
 use crate::build::rooms::{group_text, list_mesh, num_setting};
 use crate::checks::diagnostics_collision::collision_diagnostics;
+use crate::checks::diagnostics_pathing::pathing_diagnostics;
+use crate::checks::problem::Problem;
 use crate::checks::report::build_ship_report;
 use crate::checks::ship_parts::{check_ship_parts, PartCheckOptions};
 use crate::companion::index::write_companion;
@@ -843,6 +845,8 @@ fn a_hallway_opens_onto_it() {
     let s = also(&bare, &k.edit(r##","joint":"#0""##));
     let l = &links(&s)[0];
     let ends: Vec<Text> = l.ends.iter().filter_map(|e| if let LinkEnd::Room { room, .. } = e { Some(room.clone()) } else { None }).collect();
+    // The hallway leads into the hall as well: one steps off the platform there.
+    assert_eq!((problems(&bare), problems(&s)), (vec![], vec![]));
     assert!(l.gap.is_none() && ends.contains(&key(&s, "Deck")) && ends.contains(&key(&s, "Way")) && !ends.contains(&key(&s, "Hall")), "{ends:?}, {:?}", l.gap);
     let w = Walks::of(&s);
     for y in [-1.7, 0.3, 1.4] {
@@ -991,6 +995,88 @@ fn a_platforms_space_is_no_void_left_outside_a_room() {
     assert_eq!(left_without_room(&by_hand).len(), 1);
 }
 
+/// A room with a light of its own.
+fn lit_alone(s: &State, name: &str) -> State {
+    also(s, &format!(r#"{{"op":"setRoom","args":["${name}",{{"light":[{{"group":"{name} light","light":"Dim","sunlit":false,"pieces":null}}]}}]}}"#))
+}
+
+/// Side by side at one height two platforms go a hair into each other, so that one walks from one to the other: that is no place they share. One that reaches well into the other is told.
+#[test]
+fn two_side_by_side_share_no_place() {
+    let two = |apart: f64| {
+        let k = |name, x| Deck::new(name, "Cupola", at([x, 0.0, 1.7]), rect(12.0, 10.0));
+        // With a light of its own, so that it matters which of the two somebody is in.
+        lit_alone(&k("Port", -6.0 - apart / 2.0).put_in(&k("Starboard", 6.0 + apart / 2.0).put_in(&box_cupola())), "Port")
+    };
+    assert_eq!(problems(&two(0.0)), ["room-no-way-in"]);
+    let hull = two(3.0);
+    assert_eq!(problems(&hull), ["room-no-way-in"]);
+    // They keep their size in a hull made smaller.
+    let small = stepped(&hull, r#"{"op":"transformParts","args":[[1],[0.5,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]]}"#);
+    assert_eq!(problems(&small), ["room-no-way-in", "rooms-overlap"]);
+}
+
+/// A room from a hull part draws no walls. The slab of a platform that hangs in its middle isn't them, and nobody is told that the room comes through it.
+#[test]
+fn a_slab_is_not_the_walls_of_the_room_round_it() {
+    let bare = box_cupola();
+    let past = |found: Vec<Problem>| found.into_iter().filter(|p| p.id == "void-past-wall").count();
+    let mut raw = 0;
+    for i in 0..24 {
+        let s = Deck::new("Deck", "Cupola", at([0.3, -0.4, -1.0 + f64::from(i) * 0.3]), rect(16.0, 12.0)).put_in(&bare);
+        for s in [lit_alone(&s, "Deck"), s] {
+            let all = collision_diagnostics(s.design()).unwrap();
+            raw += past(all.clone());
+            assert_eq!(past(unanswered(s.design(), s.companion(), all).unwrap()), 0);
+        }
+    }
+    assert!(raw > 0, "the slab was never taken for the room's walls");
+    // A drawn room's own walls are asked about as before.
+    let hall = aboard(&[made("box", "Cabin", [20.0, 20.0, 10.0], &at([0.0; 3]))]);
+    let void = room(&hall, "Cabin").parts.iter().find(|p| p.job == OwnedJob::Walked).unwrap().part.unwrap();
+    let out = also(&hall, &format!(r#"{{"op":"transformParts","args":[[{}],{:?}]}}"#, void.0, at([4.0, 0.0, 0.0])));
+    let all = collision_diagnostics(out.design()).unwrap();
+    assert_eq!(past(unanswered(out.design(), out.companion(), all).unwrap()), 1);
+}
+
+/// What the checks of crew paths say of some rooms: a line for each finding, by its walked parts.
+fn of_crew(found: Vec<Problem>) -> Vec<(String, Vec<PartId>)> {
+    let ids = ["room-uncovered", "room-node-dead-end", "network-split", "room-no-crossing"];
+    found.into_iter().filter(|p| ids.contains(&p.id.as_str())).map(|p| (p.id, p.parts)).collect()
+}
+
+/// A hallway brings a path of its own. That alone says nothing of rooms crew have no place in; and where people float, crew walk nowhere, whatever is laid.
+#[test]
+fn crew_paths_are_missed_where_crew_go() {
+    let way = r#"{"op":"addCorridor","args":[{"run":{"start":[30,0,15.2],"legs":[{"id":"l1","to":[70,0,15.2]}],"closed":false,"width":8,"height":9},"name":"Way"}]}"#;
+    let s = Deck::new("Deck", "Hall", at([24.0, 0.0, 15.2]), rect(12.0, 8.0)).put_in(&also(&hall(), way));
+    let s = Deck::new("Far", "Hall", at([-20.0, -20.0, 3.2]), rect(10.0, 10.0)).put_in(&s);
+    let voids = |s: &State, name: &str| -> Vec<PartId> { room(s, name).parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| p.part).collect() };
+    let both = |s: &State| {
+        let all = pathing_diagnostics(s.design()).unwrap();
+        (of_crew(all.clone()), of_crew(unanswered(s.design(), s.companion(), all).unwrap()))
+    };
+    let (raw, told) = both(&s);
+    assert!(raw.iter().any(|x| voids(&s, "Hall").iter().any(|v| x.1.contains(v))), "{raw:?}");
+    assert_eq!(told, vec![]);
+    // Stairs bring a space and a path of their own too.
+    let up = Deck::new("Up", "Hall", at([-20.0, 0.0, 8.2]), rect(10.0, 10.0)).put_in(&s);
+    let stairs = also(&up, r#"{"op":"addSteps","args":[{"kind":"stairs","from":{"room":"$Far","at":[-20,-15.1,3.2]},"to":{"room":"$Up","at":[-20,-4.9,8.2]},"width":4}]}"#);
+    let (raw, told) = both(&stairs);
+    assert!(!raw.is_empty());
+    assert_eq!(told, vec![]);
+    // With a place for one of them on the far platform it is told of that one.
+    let berth = also(&s, r#"{"op":"addUse","args":["$Far",{"kind":"berth","type":"BerthCrew","place":{"at":[-20,-20,4.2],"facing":[0,1,0],"posture":"Sit"}}]}"#);
+    let (raw, told) = both(&berth);
+    let of = |s: &State, name: &str, l: &[(String, Vec<PartId>)]| -> Vec<(String, Vec<PartId>)> { l.iter().filter(|x| x.0.starts_with("room-") && voids(s, name).iter().any(|v| x.1.contains(v))).cloned().collect() };
+    assert!(!told.is_empty() && told == of(&berth, "Far", &raw), "{told:?} of {raw:?}");
+    // With a path that somebody laid it is told of every room but the one people float in.
+    let laid = [made("box", "Cabin", [20.0, 20.0, 10.0], &at([60.0, 0.0, 0.0])), made("box", "Store", [20.0, 20.0, 10.0], &at([-60.0, 0.0, 0.0])), r#"{"op":"addPartOfType","args":["PathWalk",{"from":[56,0,1.64],"to":[64,0,1.64]}]}"#.to_owned()].iter().fold(hall(), |s, e| also(&s, e));
+    let (raw, told) = both(&laid);
+    assert_eq!((of(&laid, "Hall", &raw).len(), of(&laid, "Store", &raw).len()), (1, 1), "{raw:?}");
+    assert_eq!(told, of(&laid, "Store", &raw));
+}
+
 /// The game counts rooms by the group names of room voids (auscreport.cpp:1128-1134, 1659-1660): a ship of one room with platforms has one room, and isn't told that it has no doors. With a light of its own a
 /// platform is a second room to it, as a light area is.
 #[test]
@@ -1043,6 +1129,9 @@ fn outside_its_room_it_does_nothing() {
         }
         is_a_platform(&back, &k, &[0.5]);
     }
+    // The check says it once, and not that the room is broken.
+    let gone = also(&Deck::new("Deck", "Hall", at([20.3, -0.4, 15.2]), rect(8.0, 8.0)).put_in(&hall()), &moves("Deck", [25.0, 0.0, 0.0]));
+    assert_eq!(problems(&gone), ["platform-outside", "room-no-way-in"]);
     // The wall comes in past it.
     let pulled = r#"{"op":"resizeRoom","args":["$Hall","p1.1",-25]}"#;
     let s = Deck::new("Deck", "Hall", at([20.3, -0.4, 15.2]), rect(8.0, 8.0)).put_in(&hall());

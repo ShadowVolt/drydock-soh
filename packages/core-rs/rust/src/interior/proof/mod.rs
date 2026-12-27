@@ -421,7 +421,13 @@ pub fn sound(s: &State) -> Result<Vec<String>, SohError> {
             }
         }
     }
-    // 3 is the check room-edge-open.
+    // 3.
+    for (key, r) in e.rooms.iter() {
+        let open: Vec<String> = super::edges::room_edges(d, c, key)?.into_iter().filter(|x| x.holds == super::edges::Holds::No).map(|x| x.key).collect();
+        if !open.is_empty() {
+            out.push(format!("nothing holds people at {} of {}", open.join(", "), r.name));
+        }
+    }
     out.extend(super::checks_shape::shape_problems(d, c)?.into_iter().map(|p| format!("{}: {} {}", p.id, p.title, p.detail)));
     let mut w = Work::begin(s)?;
     let all = super::make::Remake { rooms: e.rooms.iter().map(|(k, _)| k.clone()).collect(), links: e.links.iter().map(|(k, _)| k.clone()).collect(), ..Default::default() };

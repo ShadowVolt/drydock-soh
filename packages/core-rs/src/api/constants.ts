@@ -1665,7 +1665,6 @@ export const AMEND_STALE: string = 'the step to adjust is no longer the last one
 export const INTERIOR_CHECKS: Readonly<Record<string, InteriorCheckInfo>> = freeze({
   'walked-faces-coincide': { severity: 'warning', what: "two faces of one walkable part lie on one another, so the game's inside test goes wrong there", fix: 'refitWalked' },
   'walked-stacked': { severity: 'warning', what: 'one walkable part holds shells that touch or stand on one another', fix: 'refitWalked' },
-  'room-edge-open': { severity: 'warning', what: "nothing holds people at an edge that wasn't left open", fix: 'setRoomEdge' },
   'room-outgrown': { severity: 'warning', what: 'a part edited by hand no longer fits its room', fix: 'letDrydockKeep' },
   'corridor-folds': { severity: 'warning', what: 'a hallway whose path folds over at a corner, bends too tightly or runs through itself', fix: null },
   'walked-short': { severity: 'warning', what: 'a room divided into areas whose walkable parts leave out some of it, or hold one place twice', fix: 'refitWalked' },

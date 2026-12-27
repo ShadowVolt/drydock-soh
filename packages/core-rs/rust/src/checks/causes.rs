@@ -187,7 +187,7 @@ const FAMILIES: &[Family] = &[
     ),
     family(Topic::Rooms, Area::Rooms, &[("environment-void", Detail)]),
     family(Topic::Rooms, Area::Rooms, &[("void-past-wall", Shows), ("void-without-room", Detail)]),
-    family(Topic::Rooms, Area::Rooms, &[("room-edge-open", Breaks), ("walked-off-ship", Breaks)]),
+    family(Topic::Rooms, Area::Rooms, &[("walked-off-ship", Breaks)]),
     family(Topic::Rooms, Area::Rooms, &[("floor-on-room-below", Breaks), ("floor-thin", Breaks)]),
     family(Topic::Rooms, Area::Rooms, &[("rooms-gap", Breaks)]),
     family(Topic::Rooms, Area::Rooms, &[("rooms-apart", Breaks)]),

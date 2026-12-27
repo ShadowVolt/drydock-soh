@@ -341,7 +341,6 @@ const CAUSE_WORDS: Readonly<Record<string, CauseWords>> = {
   'environment-void': cause('Environment void', 'It is meant for buildings. The game calls it an error, and finalizes the ship all the same.', 'Delete it.'),
   'void-past-wall': cause('Walkable space past a wall', "The walkable space reaches through the wall there, so their view goes through it, and they see what is behind.", "Set the room's walkable space back inside its walls."),
   'void-without-room': cause('Walkable space without a room', "Drydock can't tell whether it stays inside its room. Doorways and lift shafts are often like this on purpose.", 'Nothing to do if you meant it.'),
-  'room-edge-open': cause('Open room edge', 'Neither the hull nor a barrier stops them there, so they fall, or are left behind in flight.', 'Let Drydock hold the edge, or mark it as open if you want it so.'),
   'walked-off-ship': cause('Open edge to the outside', 'In flight, whoever does is left behind in space.', 'Use Add Outer Barrier, which puts a barrier around the room.'),
   'floor-on-room-below': cause('No slab between floors', 'Nothing lies between this floor and the room below it, so whoever steps on it drops down.', 'Leave a slab between the two rooms, or lay a barrier in the floor.'),
   'floor-thin': cause('Thin floor', 'The game sees through a floor this thin. Crew may set out for a path in the other room, which they never reach.', 'Make the slab between the rooms thicker, or lay a barrier floor in it.'),
@@ -6808,7 +6807,6 @@ const BASE = {
       lost: (what: string) => `Drydock's own file for this design couldn't be read. The rooms were read from the ship, and these are not in it: ${what}.`,
       route: (name: string) => `The saved route ${name} no longer gets there.`,
       about: (subject: string, problem: string) => `${subject}: ${problem}`,
-      edgeOpen: (room: string, n: number) => (Number(n) === 1 ? `Nothing holds people at one side of ${room}.` : `Nothing holds people at several sides of ${room}.`),
       outgrown: (room: string) => `Something you changed by hand in ${room} no longer fits the room.`, outgrownWalked: (room: string) => `Where people walk in ${room} no longer fits the room.`,
       /** What a problem calls a part, in place of its number. */
       parts: {
@@ -6820,7 +6818,7 @@ const BASE = {
         alone: (kind: string) => `the ${kind}`, inRoom: (kind: string, room: string) => `the ${kind} in ${room}`,
       },
       /** A remedy's button, by the edit that mends the problem. */
-      mend: { refitWalked: 'Refit Walkable Space', setRoomEdge: 'Add Edge Barrier', letDrydockKeep: 'Reset Manual Edit', fitRoomToWalked: 'Fit Room to Walkable Space', keepInside: 'Cut Out Room', layBarrierFloor: 'Add Floor Barrier', keepAboard: 'Add Outer Barrier', bakeRoomLight: 'Bake Room Light', setRoom: 'Add Ceiling Glow' },
+      mend: { refitWalked: 'Refit Walkable Space', letDrydockKeep: 'Reset Manual Edit', fitRoomToWalked: 'Fit Room to Walkable Space', keepInside: 'Cut Out Room', layBarrierFloor: 'Add Floor Barrier', keepAboard: 'Add Outer Barrier', bakeRoomLight: 'Bake Room Light', setRoom: 'Add Ceiling Glow' },
     },
     uses: {
       /** Core's own sentence (interior/uses.rs no_module_said), which is no trouble: the panel shows it as a note. */

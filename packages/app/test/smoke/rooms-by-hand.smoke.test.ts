@@ -425,7 +425,7 @@ group('wild 3: the two spaces, and over one another', (made) => {
     const light = new Set((await a.record(r)).parts.filter((p) => p.job === 'light').map((p) => p.part));
     expect((await a.saved()).parts.filter((p) => p.type === T.Room && !light.has(p.id)).map((p) => p.id), 'nothing of it is seen').toEqual([]);
     // Past the box round the hull nothing of the game's stops anybody, a barrier neither, so it is told.
-    await proved(a, 'wild-walkway', { problems: [ALONE, 'walked-off-ship', 'room-edge-open'], parts: [T.Hull] });
+    await proved(a, 'wild-walkway', { problems: [ALONE, 'walked-off-ship'], parts: [T.Hull] });
     const [from, to] = [await a.thing(r, 'start'), await a.thing(r, 'end')];
     await a.walk(plus(onWall(from, 0.5, 0), from.out, -3), (await a.thing(r, 'l1')).at);
     await a.walk((await a.thing(r, 'l1')).at, plus(onWall(to, 0.5, 0), to.out, -3));

@@ -33,7 +33,6 @@ pub const INTERIOR_CHECKS: &[InteriorCheck] = &[
     // Lane 1
     check("walked-faces-coincide", Severity::Warning, "two faces of one walkable part lie on one another, so the game's inside test goes wrong there", Some("refitWalked")),
     check("walked-stacked", Severity::Warning, "one walkable part holds shells that touch or stand on one another", Some("refitWalked")),
-    check("room-edge-open", Severity::Warning, "nothing holds people at an edge that wasn't left open", Some("setRoomEdge")),
     check("room-outgrown", Severity::Warning, "a part edited by hand no longer fits its room", Some("letDrydockKeep")),
     check("corridor-folds", Severity::Warning, "a hallway whose path folds over at a corner, bends too tightly or runs through itself", None),
     check("walked-short", Severity::Warning, "a room divided into areas whose walkable parts leave out some of it, or hold one place twice", Some("refitWalked")),
@@ -118,10 +117,10 @@ pub(super) fn or_say(room: Option<&RoomRecord>, out: &mut Vec<Problem>, checks: 
 pub use super::checks_places::place_problems;
 pub use super::checks_people::people_problems;
 
-/// The problems of `check_design` that the record answers, taken out: a low ceiling in a crawlspace. What is left is shown with
+/// The problems of `check_design` that the record answers, taken out (checks_shape.rs). What is left is shown with
 /// `interior_problems`.
 pub fn unanswered(d: &Arc<Design>, c: &Arc<Companion>, found: Vec<Problem>) -> Result<Vec<Problem>, SohError> {
-    Ok(super::checks_shape::unanswered(d, c, found))
+    super::checks_shape::unanswered(d, c, found)
 }
 
 #[cfg(test)]

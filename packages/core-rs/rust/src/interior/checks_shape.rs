@@ -2,7 +2,6 @@
 //! Lane 1's checks: a room's walked parts, its edges, and what was changed by hand and no longer fits.
 
 use super::checks::{or_say, INTERIOR_CHECKS};
-use super::edges::{room_edges, Holds};
 use super::runs::{run_faults, FaultKind};
 use super::shape::{ceiling_at, coinciding, floor_at, outline_holds, pieces_of, shells_of, straight_outline, walked_from, walked_record, MIDDLE_FT, ROUND_WALL_FT};
 use super::extent::{joined, meets, part_bounds, walked_space};
@@ -10,6 +9,7 @@ use super::filled::{filled, refusal};
 use super::gravity::places_together;
 use super::kept::MeshKept;
 use super::light::divided;
+use super::paths::walked_ids;
 use super::platforms::platform_of;
 use super::room_hull::{at_hull, RoomHull};
 use super::work::Work;
@@ -23,7 +23,7 @@ use crate::checks::problem::{Problem, ProblemSource, Severity};
 use crate::companion::{Companion, OwnedJob, Piece, RoomRecord, RoomSurfaces, Space, Text, Written};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
-use crate::format::part_types::{HULL, ROOM_VOID};
+use crate::format::part_types::{HULL, ROOM, ROOM_VOID};
 use crate::format::parts::{Part, PartId};
 use crate::geometry::rasterise::mesh_tris;
 use crate::geometry::state::flight_state;
@@ -56,17 +56,17 @@ pub fn interior_problem(id: &'static str, title: String, detail: String, fix: &s
 }
 
 pub fn shape_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem>, SohError> {
-    let mut by_kind: [Vec<Problem>; 9] = Default::default();
+    let mut by_kind: [Vec<Problem>; 8] = Default::default();
     let w = Work::reading(&State::new(d.clone(), c.clone()))?;
     for (key, r) in c.rooms.iter().flat_map(|e| e.rooms.iter()) {
         let mut unchecked = vec![];
         or_say(Some(r), &mut unchecked, |_| shape_of_room(&w, key, r, &mut by_kind))?;
-        by_kind[8].append(&mut unchecked);
+        by_kind[7].append(&mut unchecked);
     }
     Ok(by_kind.into_iter().flatten().collect())
 }
 
-fn shape_of_room(w: &Work, key: &Text, r: &Arc<RoomRecord>, by_kind: &mut [Vec<Problem>; 9]) -> Result<(), SohError> {
+fn shape_of_room(w: &Work, key: &Text, r: &Arc<RoomRecord>, by_kind: &mut [Vec<Problem>; 8]) -> Result<(), SohError> {
     let (d, c) = (w.design(), w.companion());
     let name = &r.name;
     for id in r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| p.part) {
@@ -94,20 +94,6 @@ fn shape_of_room(w: &Work, key: &Text, r: &Arc<RoomRecord>, by_kind: &mut [Vec<P
             }
         }
     }
-    let open: Vec<_> = room_edges(d, c, key)?.into_iter().filter(|e| e.holds == Holds::No).collect();
-    if !open.is_empty() {
-        let mut keys: Vec<String> = open.iter().map(|e| e.key.clone()).collect();
-        keys.sort();
-        keys.dedup();
-        by_kind[2].push(interior_problem(
-            "room-edge-open",
-            format!("Nothing holds people at {} of {name}.", if keys.len() == 1 { format!("edge {}", keys[0]) } else { format!("{} edges", keys.len()) }),
-            format!("People can walk out of the room at {}. Neither the hull nor a barrier stands there.", super::shape::listed(&keys)),
-            "Let Drydock hold the edge, or leave it open on purpose.",
-            r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| p.part).collect(),
-            open.iter().map(|e| mid(&e.a, &e.b)).collect(),
-        ));
-    }
     let mut grown = outgrown(d, c, &key.to_string(), r)?;
     for p in outgrown_walked(d, r)? {
         let at = p.part.and_then(|id| part_bounds(d.parts.held(id)?));
@@ -117,7 +103,7 @@ fn shape_of_room(w: &Work, key: &Text, r: &Arc<RoomRecord>, by_kind: &mut [Vec<P
         let keys: Vec<String> = grown.iter().map(|g| g.0.clone()).collect();
         let mut parts: Vec<PartId> = grown.iter().map(|g| g.1).collect();
         parts.dedup();
-        by_kind[3].push(interior_problem(
+        by_kind[2].push(interior_problem(
             "room-outgrown",
             format!("{} of {name} no longer {} the room.", super::shape::listed(&keys), if keys.len() == 1 { "fits" } else { "fit" }),
             "It is a part of your own, or was changed by hand, so it stayed as it was when the room took another shape.".to_owned(),
@@ -126,10 +112,10 @@ fn shape_of_room(w: &Work, key: &Text, r: &Arc<RoomRecord>, by_kind: &mut [Vec<P
             grown.iter().map(|g| g.2).collect(),
         ));
     }
-    by_kind[4].extend(corridor_folds(r)?);
-    by_kind[5].extend(walked_short(d, c, key, r)?);
-    by_kind[6].extend(trim_short(w, r)?);
-    by_kind[7].extend(filled_kept(w, r));
+    by_kind[3].extend(corridor_folds(r)?);
+    by_kind[4].extend(walked_short(d, c, key, r)?);
+    by_kind[5].extend(trim_short(w, r)?);
+    by_kind[6].extend(filled_kept(w, r));
     Ok(())
 }
 
@@ -364,20 +350,36 @@ fn outgrown(d: &Arc<Design>, c: &Arc<Companion>, key: &str, r: &Arc<RoomRecord>)
     Ok(out)
 }
 
-/// The problems of `check_design` that the record answers, taken out: a low ceiling in a crawlspace, a window's light or a platform's space with no room round it. What
-/// is left is shown with `interior_problems`.
-pub fn unanswered(d: &Arc<Design>, c: &Arc<Companion>, found: Vec<Problem>) -> Vec<Problem> {
+/// The problems of `check_design` that the record answers, taken out: a low ceiling in a crawlspace, a window's light or a platform's
+/// space with no room round it, one measured against another room's walls, crew paths where crew don't go. What is left is shown with `interior_problems`.
+pub fn unanswered(d: &Arc<Design>, c: &Arc<Companion>, found: Vec<Problem>) -> Result<Vec<Problem>, SohError> {
     let crawl: Vec<PartId> = c.rooms.iter().flat_map(|e| e.rooms.iter()).filter(|(_, r)| r.crawl).flat_map(|(_, r)| r.parts.iter().filter_map(|p| p.part)).collect();
     // Walked spaces that have no walls to be checked against: one that only carries a window's light, and a platform's, which lies over its slab.
     let mut unwalled = super::dim_fixes::carriers(d, c);
     let platforms = c.rooms.iter().flat_map(|e| e.rooms.values()).filter(|r| platform_of(r).is_some());
     unwalled.extend(platforms.flat_map(|r| r.parts.iter()).filter(|p| p.job == OwnedJob::Walked).filter_map(|p| p.part));
-    let answered = |p: &Problem| {
-        if p.id == "void-without-room" && !p.parts.is_empty() && p.parts.iter().all(|id| unwalled.contains(id)) {
-            return true;
-        }
-        let voids: Vec<&PartId> = p.parts.iter().filter(|id| d.parts.held(**id).is_some_and(|x| x.ty == ROOM_VOID)).collect();
-        p.id == "low-headroom" && !voids.is_empty() && voids.iter().all(|id| crawl.contains(id))
+    let rooms = || c.rooms.iter().flat_map(|e| e.rooms.values());
+    let is_a = |id: &PartId, ty: u8| d.parts.held(*id).is_some_and(|x| x.ty == ty);
+    // The check takes the smallest Room part round a walked space for its walls. One that has none of its own is measured against a slab that hangs in it, or a hallway that reaches into it; and an
+    // opening's own space goes out through the walls of the one room into the other, which is what it is for.
+    let joints = || c.rooms.iter().flat_map(|e| e.links.values()).filter(|l| l.gap.is_none()).flat_map(|l| l.parts.iter());
+    let other_walls = |p: &Problem| {
+        let Some((void, walls)) = p.parts.split_first() else { return false };
+        let opening = joints().any(|x| !x.users && x.part == Some(*void));
+        let of = rooms().find(|r| !r.surfaces.walls && walked_ids(r).contains(void));
+        let slab = |r: &RoomRecord| platform_of(r).is_some();
+        let theirs = |id: &PartId| rooms().any(|r| (slab(r) || is_a(id, ROOM) && (opening || of.is_some_and(|o| !Arc::ptr_eq(r, o)))) && r.parts.iter().any(|x| x.part == Some(*id)));
+        (opening || of.is_some()) && !walls.is_empty() && walls.iter().all(theirs)
     };
-    found.into_iter().filter(|p| !answered(p)).collect()
+    let answered = |p: &Problem| {
+        let voids: Vec<&PartId> = p.parts.iter().filter(|id| is_a(id, ROOM_VOID)).collect();
+        match p.id.as_str() {
+            "void-without-room" => !p.parts.is_empty() && p.parts.iter().all(|id| unwalled.contains(id)),
+            "void-past-wall" => other_walls(p),
+            "low-headroom" => !voids.is_empty() && voids.iter().all(|id| crawl.contains(id)),
+            _ => false,
+        }
+    };
+    let crew = super::checks_people::crew_answered(d, c, &found)?;
+    Ok(found.into_iter().zip(crew).filter(|(p, of_crew)| !of_crew && !answered(p)).map(|x| x.0).collect())
 }

@@ -596,14 +596,40 @@ fn wall_faces(p: &Part) -> Option<&Arc<Mesh>> {
     }
 }
 
+/// A part that can bound a room.
+struct Wall {
+    around: Bounds,
+    skin: Skin,
+    hull: bool,
+}
+
 /// The parts that can bound a room near a place.
-struct Walls(Vec<(Bounds, Skin)>);
+struct Walls(Vec<Wall>);
 
 impl Walls {
     fn within(d: &Design, near: &Bounds) -> Walls {
         let mut found = vec![];
         d.parts.index().parts(&d.parts).meeting(&Box3::around(near), &mut found);
-        Walls(found.iter().filter_map(|i| wall_faces(d.parts.get(*i as usize)?)).filter_map(|m| Some((box_of(m.shape.pos.view().iter())?, skin_of_faces(m)?))).collect())
+        let wall = |p: &Arc<Part>| {
+            let m = wall_faces(p)?;
+            Some(Wall { around: box_of(m.shape.pos.view().iter())?, skin: skin_of_faces(m)?, hull: p.ty == HULL })
+        };
+        Walls(found.iter().filter_map(|i| wall(d.parts.get(*i as usize)?)).collect())
+    }
+
+    /// How much of a straight way is in the ship: up to the first hull on it, or where it meets none to the last wall. None where it meets nothing.
+    fn in_ship(&self, a: &Vec3, b: &Vec3) -> Option<f64> {
+        let q = box_of([a, b])?;
+        let (mut hull, mut last): (Option<f64>, Option<f64>) = (None, None);
+        for w in self.0.iter().filter(|w| meets(&w.around, &grown(&q, 0.01))) {
+            skin_segment_hits(&w.skin, a, b, true, |t, _| {
+                last = Some(last.map_or(t, |x| x.max(t)));
+                if w.hull {
+                    hull = Some(hull.map_or(t, |x| x.min(t)));
+                }
+            });
+        }
+        hull.or(last)
     }
 
     /// The nearest face between two places, the far one included: its share of the way and its normal, whichever way it shows.
@@ -615,19 +641,78 @@ impl Walls {
         let b = add_scaled(a, &sub(b, a), more);
         let q = box_of([a, &b])?;
         let mut best: Option<(f64, Vec3)> = None;
-        for (_, s) in self.0.iter().filter(|(x, _)| meets(x, &grown(&q, 0.01))) {
-            skin_segment_hits(s, a, &b, true, |t, n| if best.is_none_or(|x| t < x.0) { best = Some((t, n)) });
+        for w in self.0.iter().filter(|w| meets(&w.around, &grown(&q, 0.01))) {
+            skin_segment_hits(&w.skin, a, &b, true, |t, n| if best.is_none_or(|x| t < x.0) { best = Some((t, n)) });
         }
         best.map(|(t, n)| (t * more, n))
     }
+}
+
+/// The most of a proposed room that may lie past the hull. The corners of one with upright walls and flat ends do in any round hull; one whose ends slope goes on out, the farther the wider it is.
+const OUT_SHARE: f64 = 1.0 / 3.0;
+const SLOPING_OUT_SHARE: f64 = 0.1;
+/// The most places the hull over and under a proposed room is asked for.
+const MOST_COLUMNS: usize = 160;
+
+/// A place of the region, and from where to where the ship goes over and under it. Heights are over the floor under the point asked about.
+struct Column {
+    at: Vec2,
+    low: f64,
+    high: f64,
+}
+
+/// How much of a piece between two planes is in the ship, and how much is out of it, in feet of height over all these places.
+fn in_and_out(columns: &[Column], floor: &Slope, ceiling: &Slope) -> (f64, f64) {
+    columns.iter().fold((0.0, 0.0), |(inside, out), c| {
+        let (a, b) = (super::shape::floor_at(floor, &c.at), super::shape::floor_at(ceiling, &c.at));
+        let all = (b - a).max(0.0);
+        let within = (b.min(c.high) - a.max(c.low)).clamp(0.0, all);
+        (inside + within, out + all - within)
+    })
+}
+
+/// The floor and the ceiling of a proposed room: the faces under and over the point, drawn on over all of it. In a round hull those soon leave it, however slightly they slope at the point, so there the
+/// two are level: as high as at the point, or as the hull leaves free over nine tenths of the region, whichever keeps more of the room in the hull and less of it out. `over`: the point's own
+/// height. None where the ship ends too near for that as well.
+fn floor_and_ceiling(columns: &[Column], floor: Slope, ceiling: Slope, over: f64) -> Option<(Slope, Slope)> {
+    /// A slope of less is a rounding in the hull's points.
+    const LEVEL: f64 = 0.01;
+    /// What is out of the hull counts so many times what is in it.
+    const OUT_COUNTS: f64 = 4.0;
+    let fits = |f: &Slope, c: &Slope| {
+        let (inside, out) = in_and_out(columns, f, c);
+        let most = if [f.x, f.y, c.x, c.y].iter().any(|x| x.abs() > LEVEL) { SLOPING_OUT_SHARE } else { OUT_SHARE };
+        (inside > 0.0 && out <= (inside + out) * most).then_some(inside - OUT_COUNTS * out)
+    };
+    if fits(&floor, &ceiling).is_some() {
+        return Some((floor, ceiling));
+    }
+    let level = |z: f64| Slope { z, x: 0.0, y: 0.0 };
+    // How high all but a tenth of the hull's floor lies at most, and all but a tenth of its ceiling at least.
+    let mut lows: Vec<f64> = columns.iter().map(|c| c.low).collect();
+    let mut highs: Vec<f64> = columns.iter().map(|c| c.high).collect();
+    lows.sort_by(|a, b| b.total_cmp(a));
+    highs.sort_by(f64::total_cmp);
+    let low = lows.get(lows.len() / 10).copied().filter(|z| *z < over).map(level);
+    let high = highs.get(highs.len() / 10).copied().filter(|z| *z > over).map(level);
+    let mut best: Option<(f64, Slope, Slope)> = None;
+    for f in [Some(floor), Some(level(floor.z)), low].into_iter().flatten() {
+        for c in [Some(ceiling), Some(level(ceiling.z)), high].into_iter().flatten() {
+            let crossed = columns.iter().any(|q| super::shape::floor_at(&c, &q.at) <= super::shape::floor_at(&f, &q.at));
+            if let Some(much) = fits(&f, &c).filter(|x| !crossed && best.as_ref().is_none_or(|b| *x > b.0)) {
+                best = Some((much, f, c));
+            }
+        }
+    }
+    best.map(|b| (b.1, b.2))
 }
 
 /// A room for a space with no walked part: filled outward from a point to the solid and Mesh faces round it. Never over a whole ship. The
 /// fill goes level, at a body's middle, a cell at a time; where it gets out, the narrowest way it got out by is taken for an opening
 /// (the fill of a wider and wider body, until one stays in) and named.
 pub fn propose_room(d: &Arc<Design>, at: &Vec3) -> Result<Proposal, SohError> {
-    let place = || format!("({}, {}, {}) ft", f2(at[0]), f2(at[1]), f2(at[2]));
-    let outside = || refuse(format!("{} is outside the ship, so there is no room to fill. Give a place inside the hull", place()));
+    let asked = || format!("({}, {}, {}) ft", f2(at[0]), f2(at[1]), f2(at[2]));
+    let outside = || refuse(format!("{} is outside the ship, so there is no room to fill. Give a place inside the hull", asked()));
     let Some(ship) = joined(d.parts.iter().filter_map(|p| box_of(wall_faces(p)?.shape.pos.view().iter()))) else { return outside() };
     if !holds(&ship, at) {
         return outside();
@@ -648,7 +733,7 @@ pub fn propose_room(d: &Arc<Design>, at: &Vec3) -> Result<Proposal, SohError> {
             if round.iter().filter(|w| ray([w[0], w[1], 0.0]).is_some()).count() <= round.len() / 2 {
                 return outside();
             }
-            return refuse(format!("there is {} {}, so there is no room to fill. Close the hull there, or draw the room", if floor.is_none() { "no floor under" } else { "nothing over" }, place()));
+            return refuse(format!("there is {} {}, so there is no room to fill. Close the hull there, or draw the room", if floor.is_none() { "no floor under" } else { "nothing over" }, asked()));
         }
     };
     let (fz, tz) = (at[2] - floor.0, at[2] + top.0);
@@ -664,14 +749,31 @@ pub fn propose_room(d: &Arc<Design>, at: &Vec3) -> Result<Proposal, SohError> {
             break (region, leaks, cell, walls);
         }
         if look >= most {
-            return refuse(format!("the space round {} isn't closed: it is open for more than 12 ft (3.66 m) on some side, so there is no room to fill. Close the hull there, or draw the room", place()));
+            return refuse(format!("the space round {} isn't closed: it is open for more than 12 ft (3.66 m) on some side, so there is no room to fill. Close the hull there, or draw the room", asked()));
         }
         look = (2.0 * look).min(most);
     };
     let place = |c: [i32; 2]| -> Vec3 { [at[0] + f64::from(c[0]) * cell, at[1] + f64::from(c[1]) * cell, z] };
     let outline = walls_round(&region, &place, cell, &|a, b| walls.hit(a, b), at)?;
-    let piece = Piece { id: "p1".into(), outline: outline.into_iter().map(|at| Corner { at, bulge: None }).collect(), floor: plane(fz, &floor.1), ceiling: Ceiling::Slope(plane(tz, &top.1)) };
-    Ok(Proposal { pieces: vec![piece], frame: Some(crate::model::mat4::translation(&[at[0], at[1], fz])), leaks })
+    let reach = f64::from(region.iter().flatten().map(|c| c.abs()).max().unwrap_or(0)) * cell + 1.0;
+    let hulls = Walls::within(d, &Bounds { min: [at[0] - reach, at[1] - reach, ship.min[2] - 1.0], max: [at[0] + reach, at[1] + reach, ship.max[2] + 1.0] });
+    let mut cells: Vec<[i32; 2]> = region.iter().copied().collect();
+    cells.sort_unstable();
+    // Out of the ship right away where nothing is over or under a place.
+    let column = |c: &[i32; 2]| {
+        let from = place(*c);
+        let goes = |up: f64| hulls.in_ship(&from, &[from[0], from[1], from[2] + up * far]).map_or(0.0, |t| t * far);
+        Column { at: [from[0] - at[0], from[1] - at[1]], low: z - goes(-1.0) - fz, high: z + goes(1.0) - fz }
+    };
+    let columns: Vec<Column> = super::checks_places::spread(&cells, MOST_COLUMNS).map(column).collect();
+    let Some((floor, ceiling)) = floor_and_ceiling(&columns, plane(fz, &floor.1), plane(tz, &top.1), at[2] - fz) else {
+        return refuse(format!("the hull round {} leaves no space with a floor and a ceiling there: a third of it or more would be outside. Make a room of all of the hull part's inside, or draw the room", asked()));
+    };
+    // The frame stands on the floor.
+    let up = floor.z;
+    let on_floor = |s: Slope| Slope { z: s.z - up, ..s };
+    let piece = Piece { id: "p1".into(), outline: outline.into_iter().map(|at| Corner { at, bulge: None }).collect(), floor: on_floor(floor), ceiling: Ceiling::Slope(on_floor(ceiling)) };
+    Ok(Proposal { pieces: vec![piece], frame: Some(crate::model::mat4::translation(&[at[0], at[1], fz + up])), leaks })
 }
 
 /// The cells a level line can reach from the middle one, with the openings it was kept from going out by. None when it goes on past `n`

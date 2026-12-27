@@ -84,10 +84,12 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
     // Whether the second stands in the first, which is cut round it.
     let stands_in = |a: &Of, b: &Of| a.key.as_ref().zip(b.key.as_ref()).is_some_and(|(a, b)| rooms_within(&e, a).contains(b));
 
+    let beside = |a: &Of, b: &Of| a.key.as_ref().zip(b.key.as_ref()).and_then(|(a, b)| host_of(&e, a).zip(host_of(&e, b))).is_some_and(|(a, b)| a == b);
+
     let index = d.parts.index();
     let tree = index.parts(&d.parts);
     let mut walks: HashMap<PartId, Option<Walk>> = HashMap::new();
-    // The same drawn in, for a room that stands in another: where one can step from it into that one, the two overlap by a hair on purpose.
+    // The same drawn in, for a room that stands in another and for one of two platforms of a room: where one can step from one into the other, they overlap by a hair on purpose.
     let mut drawn_in: HashMap<PartId, Option<Walk>> = HashMap::new();
     let mut near = vec![];
     // The worst place of each pair of rooms, for each kind.
@@ -113,11 +115,12 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
                 }
             }
             let inner = if stands_in(a, b) { Some(other) } else { stands_in(b, a).then_some(*id) };
-            if let Some(x) = inner.filter(|x| !drawn_in.contains_key(x)) {
+            let hair = inner.or_else(|| beside(a, b).then_some(other));
+            if let Some(x) = hair.filter(|x| !drawn_in.contains_key(x)) {
                 let less = |m: &Arc<Mesh>| grown(m, &|_| -SHARED_FT).unwrap_or_else(|_| m.clone());
                 drawn_in.insert(x, walks.get(&x).cloned().flatten().and_then(|w| Walk::new(w.shells.iter().map(less).collect(), w.up)));
             }
-            let of_part = |x: &PartId| (if inner == Some(*x) { &drawn_in } else { &walks }).get(x);
+            let of_part = |x: &PartId| (if hair == Some(*x) { &drawn_in } else { &walks }).get(x);
             let (Some(Some(p)), Some(Some(q))) = (of_part(id), of_part(&other)) else { continue };
             let turned = dot(&p.up, &q.up);
             let mut worst: BTreeMap<Near, Slab> = BTreeMap::new();
@@ -177,7 +180,7 @@ pub fn place_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
         let mut fall = f64::INFINITY;
         if kind == Near::Touching && !opposite {
             fall = f64::NEG_INFINITY;
-            for (at, p, q) in spread(lying.get(&(ka, kb)).map_or(&[], |l| l)) {
+            for (at, p, q) in spread(lying.get(&(ka, kb)).map_or(&[], |l| l), MOST_FALLS) {
                 let up = crate::checks::geometry_checks::room_void_gravity_up(d, if at.over { *q } else { *p })?;
                 let from = add_scaled(&at.at, &up, FEET_OVER_FT);
                 let ft = guarded(|| height_above_floor(d, &from, flight_state(), Some(&up)), f64::INFINITY)? - FEET_OVER_FT;
@@ -336,10 +339,10 @@ fn platforms_outside(d: &Arc<Design>, c: &Arc<Companion>, e: &RoomsEntry) -> Res
     Ok(out)
 }
 
-/// All of them, or MOST_FALLS spread over them. The lines run in rows, so a step that fits a row would give one column alone: these go by the golden ratio.
-fn spread<T>(l: &[T]) -> impl Iterator<Item = &T> {
+/// All of them, or `most` spread over them. The lines run in rows, so a step that fits a row would give one column alone: these go by the golden ratio.
+pub(super) fn spread<T>(l: &[T], most: usize) -> impl Iterator<Item = &T> {
     let n = l.len();
-    (0..n.min(MOST_FALLS)).map(move |i| &l[if n <= MOST_FALLS { i } else { (((i as f64 * 0.618_033_988_749_894_9) % 1.0) * n as f64) as usize }])
+    (0..n.min(most)).map(move |i| &l[if n <= most { i } else { (((i as f64 * 0.618_033_988_749_894_9) % 1.0) * n as f64) as usize }])
 }
 
 /// Whether it matters which of two walked parts the game takes someone to be in.
