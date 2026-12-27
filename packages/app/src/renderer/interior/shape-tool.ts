@@ -261,13 +261,13 @@ export class ShapeTool implements InteriorTool {
     return now ? { part: now.part, at: now.at, more: all.length > 1, ...this.acrossOf(now.part) } : null;
   }
 
-  /** With Mirror Rooms on, the same part on the other side, unless it is a room by now. One that lies across the middle is both. */
+  /** With Mirror Rooms on, the same part on the other side; null where there is none. One that is a room by now, or lies across the middle and so is both, leaves it out. */
   private acrossOf(part: number): Pick<Aim, 'across'> {
     if (!bothSides()) return {};
     const { design, companion } = this.d.host();
     if (this.mirrored?.of !== design || this.mirrored.part !== part) this.mirrored = { of: design, part, is: partAcross(design, part) };
     const { is } = this.mirrored;
-    return is === 'itself' ? {} : { across: is !== null && roomOfPart(companion, is) === null ? is : null };
+    return is === 'itself' || (is !== null && roomOfPart(companion, is) !== null) ? {} : { across: is };
   }
 
   /** Lights the hull part that a click would make a room of, and says its name and the key for what lies behind it. */
