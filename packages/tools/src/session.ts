@@ -323,7 +323,7 @@ export class Session {
    * until main's `meta` arrives, so for that moment this is the project root; nothing writes there in that moment.
    */
   designFolder(): string | null {
-    // A relative path is taken from the project folder, as the files take it.
+    // The tools and the app keep `path` in full; one set otherwise is from the project folder.
     if (this.path !== null) return dirname(this.projectRoot === null ? resolve(this.path) : resolve(this.projectRoot, this.path));
     return this.projectRoot;
   }

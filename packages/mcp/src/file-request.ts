@@ -79,7 +79,7 @@ export const requestFileTool = {
   inputSchema: {
     type: 'object',
     properties: {
-      path: { type: 'string', description: 'The file, as a full path or relative to the project folder.' },
+      path: { type: 'string', description: "The file, as a full path or relative to the design's folder (the project folder with no design file)." },
       reason: { type: 'string', description: 'Why you need it, in a sentence. The user sees it as your reason.' },
     },
     required: ['path', 'reason'],
@@ -122,7 +122,7 @@ export function requestFile(server: Server, files: FileAccess, base: string, arg
 }
 
 /**
- * Asks the user, through `ask`, to allow the file `args.path` (taken from `base` when relative), and allows
+ * Asks the user, through `ask`, to allow the file `args.path` (relative as `files` takes it, else from `base`), and allows
  * it on `files` only when the user accepts. Returns the text for Claude; throws FileRequestRefused otherwise. Every check
  * that needs no answer from the user comes first, and a network or device path is refused on its text alone, so neither
  * the prompt nor this function makes Windows contact another machine.
@@ -141,13 +141,19 @@ export async function requestFileWith(
     throw new FileRequestRefused('request_file_access needs a reason (a sentence the user will read).');
   }
   if (HIDDEN.test(path)) throw new FileRequestRefused('That path has control or direction characters in it, so it can\'t be shown to the user as it is.');
-  if (networkOrDevicePath(path) || networkOrDevicePath(resolve(base, path))) {
+  // Relative as the files take it: from the design's folder, else from `base`. Text alone, so nothing is looked up.
+  let abs = resolve(base, path);
+  try {
+    abs = files.full?.(path) ?? abs;
+  } catch {
+    // No folder to take it from: from `base`.
+  }
+  if (networkOrDevicePath(path) || networkOrDevicePath(abs)) {
     throw new FileRequestRefused(
       `${path} is a network or device path. Drydock doesn't ask about those, so Windows never contacts another machine for one. ` +
         words.copyInstead,
     );
   }
-  const abs = resolve(base, path);
   if (process.platform === 'win32' && abs.split(/[\\/]/).some(deviceName)) {
     throw new FileRequestRefused(`${path} names a Windows device, not a file, so Drydock doesn't ask about it.`);
   }
