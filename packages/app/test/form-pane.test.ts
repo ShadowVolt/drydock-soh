@@ -742,8 +742,12 @@ describe('the card', () => {
     expect([t.meters(0), t.meters(1)]).toEqual([[6, 3, 0], [4, 2, 2]]);
     await t.type('along', '8', 1);
     expect(t.along()).toEqual([-6, 8]);
-    // Past its neighbor, the last one makes a dish.
+    // Past its neighbor, the last one makes a dish. As high as it stands it would come out through the skin round it, which is refused.
     await t.tools.acts.addSection(5 * M);
+    const [added, words] = [t.host.undoLabel, t.said.length];
+    await t.type('along', '1', 2);
+    expect([t.along(), t.host.undoLabel, t.said.length]).toEqual([[-6, 5, 8], added, words + 1]);
+    await t.type('center', '2.25', 2);
     await t.type('along', '1', 2);
     expect(t.along()).toEqual([-6, 5, 1]);
     const steps = t.host.undoLabel;
