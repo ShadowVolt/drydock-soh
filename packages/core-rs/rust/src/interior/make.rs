@@ -26,7 +26,7 @@ use super::twins::make_twins;
 use super::openings::{cut_openings, openings_of, Opening};
 use super::paths::{keeps_paths, wanted_paths};
 use super::platforms::{check_host, check_no_walk, check_outline, check_place, has_floor, host_of, is_out_of_room, light_follows, openings_under, platform_of, platforms_in, rooms_again, settle, slab, under, with_platform, Platform, PlatformOpts, Reach, LIGHT_FOLLOWS};
-use super::players::largest;
+use super::players::{largest, HUMAN_TALL_FT};
 use super::read::found_rooms;
 use super::room_hull::{at_hull, heal_room_hull_cuts, hull_inset_of, sync_rooms_hull_cuts, walked_at_hull, with_at_hull, with_hull_inset, RoomHull};
 use super::room_light::ambient_of;
@@ -41,7 +41,6 @@ use crate::build::fresh_look::{Picture, CEILING, FLOOR, TILE_FT};
 use crate::build::new_part::void_faces;
 use crate::build::room_owned::{as_it_is, held_surfaces, in_other_frame, matches_written, room_parts, states_of, written_of, HeldSurface, KeptOwned, OwnedState, WantedPart};
 use crate::build::rooms::{group_text, is_tied, list_mesh, num_setting, part_of_faces, settings, RoomCeiling, RoomSpec};
-use crate::checks::diagnostics_pathing::HEADROOM_VOID_FT;
 use crate::checks::geometry_checks::room_void_gravity_up;
 use crate::companion::drop::{drop_room_parts, link_part_ids, room_part_ids};
 use crate::companion::part_names::part_name;
@@ -754,13 +753,13 @@ fn check_over_floor(w: &Work, host: &Text, name: Option<&Text>, seen: &Space, fr
     Ok(())
 }
 
-/// Says that nobody can stand upright on a new platform, for want of height under the ceiling of its room.
+/// Says that the largest player can't stand upright on a new platform, for want of height under the ceiling of its room. A person's own height, not the room height that builders are advised.
 fn say_low(w: &mut Work, key: &Text) -> Result<(), SohError> {
     let r = w.room(key)?;
     let [piece] = pieces_of(&r.seen) else { return Ok(()) };
     let Ceiling::Slope(top) = &piece.ceiling else { return Ok(()) };
     let over = top.z - piece.floor.z;
-    if r.crawl || over >= HEADROOM_VOID_FT * largest(w.companion()) || is_out_of_room(w, key)? {
+    if r.crawl || over >= HUMAN_TALL_FT * largest(w.companion()) || is_out_of_room(w, key)? {
         return Ok(());
     }
     w.note(format!("Over {} there is only {} of height, too little to stand upright. Put it lower, or make its room higher.", r.name, long(over)));
