@@ -195,7 +195,9 @@ struct Met {
 /// The walked space ahead, no farther than `most`. A ray along the seam between two flats of a round wall may go through between them: what it meets next is where the space ends at something that is
 /// cut out of it, as a platform is, and no way into it.
 fn space_ahead(voids: &[Arc<Part>], from: &Vec3, way: &Vec3, most: f64) -> Option<Reach> {
-    void_ahead(voids, from, way).filter(|r| r.entry <= most && is_inside_faces(&r.faces, &add_scaled(from, way, (r.entry + r.exit) / 2.0)))
+    // Asked at several places: one of them may lie on a seam itself, where the game's test goes wrong, and at a wall that slants the way out may be told right behind the way in.
+    let in_it = |r: &Reach| [0.05, 0.31, (r.exit - r.entry) * 0.5, (r.exit - r.entry) * 0.73].iter().any(|ft| is_inside_faces(&r.faces, &add_scaled(from, way, r.entry + ft)));
+    void_ahead(voids, from, way).filter(|r| r.entry <= most && in_it(r))
 }
 
 /// The way through an opening. Nothing where a side has no walked space near: a look-only room is joined by its hole alone.

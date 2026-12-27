@@ -1060,8 +1060,9 @@ fn an_open_hull_part_takes_no_platform_away() {
     let (open, _) = says(&s, &format!(r#"{{"op":"deleteElements","args":[{hull},{{"faces":[200]}}]}}"#)).unwrap();
     let (now, notes) = says(&open, &moves("Deck", [1.0, 0.0, 0.0])).unwrap();
     assert!(!notes.iter().any(|n| n.contains("is outside its room")), "{notes:?}");
-    assert_eq!(spaces(&now, "Ground").len(), spaces(&s, "Ground").len());
-    assert!(!spaces(&now, "Deck").is_empty());
+    let w = Walks::of(&now);
+    w.stands("Ground", &[2.1, 0.9, -14.0 + STANDS_FT]);
+    w.stands("Deck", &[4.4, -1.7, 9.3 + STANDS_FT]);
 }
 
 /// Drawn edge to edge, as snapping puts them, two platforms at one height are made, whichever is first, and one walks across with weight all the way. Of sides of unlike length, where they touch.
