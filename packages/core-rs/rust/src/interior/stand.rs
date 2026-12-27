@@ -8,8 +8,9 @@
 //! src/lib/atom/entities/base/daatom.cpp:627-655). So beside a floor's edge the space over it begins out of reach (`REACH_FT`) and no higher, since whoever comes in up there walks on
 //! that. It goes up and down with the edge (`Over`).
 //!
-//! **The skirt.** Beyond that ledge the hull goes on up, steeper than one could stand on from below. Whoever comes in over it, out of a hallway, comes down onto the hull there and walks down along it to
-//! the floor (`skirt`), and doesn't stand in the air as high over it as the rest of the space ends.
+//! **The skirt.** Beyond that ledge the hull goes on up, steeper than one could stand on from below. Whoever comes in over it, out of a hallway, comes down onto the hull there, walks down along it to
+//! the ledge, and drops from that to the floor (`skirt`). The skirt's own ledge is just out of reach over each corner of the floor's edge; `Over` lies higher at the ends of a round hull, where the form
+//! begins higher.
 
 use super::costs::PATCH_OVERLAP_FT;
 use super::filled::{lies_within, PERSON_FT};
@@ -103,6 +104,11 @@ impl Run {
         self.z[i] + (self.z[i + 1] - self.z[i]) * (t - i as f64)
     }
 
+    /// How far its floor comes up over the straight line between its two edges.
+    fn hump(&self) -> f64 {
+        (0..=PROFILE).map(|k| self.z[k] - self.z[0] - (self.z[PROFILE] - self.z[0]) * k as f64 / PROFILE as f64).fold(0.0, f64::max)
+    }
+
     /// The higher of its two edges.
     fn rim(&self) -> f64 {
         self.z[0].max(self.z[PROFILE])
@@ -164,7 +170,7 @@ pub(super) fn stands_in(hull: &Arc<Mesh>, form: &Arc<Mesh>, inset: f64, people: 
         if let Some((m, rows)) = g.laid(l, &top)? {
             out.push(m);
             if i == 0 {
-                skirts = g.skirt(&rows, &over, inner.as_ref())?;
+                skirts = g.skirt(&rows, &over, reach, inner.as_ref())?;
             }
         }
     }
@@ -513,17 +519,24 @@ type Spoke = [(Vec3, f64); 3];
 
 impl Ground<'_> {
     /// The hull all round a floor from its ledge up, as far as people's middles have room over it: a closed space for each stretch of the floor's edge on which there is some.
-    fn skirt(&self, rows: &[Run], over: &Over, form: Option<&Skin>) -> Result<Vec<Arc<Mesh>>, SohError> {
+    /// `reach`: how far over the floor its ledge has to be.
+    fn skirt(&self, rows: &[Run], over: &Over, reach: f64, form: Option<&Skin>) -> Result<Vec<Arc<Mesh>>, SohError> {
         // Counterclockwise from above.
         let ring: Vec<Vec3> = rows.iter().map(|r| [r.x, r.y[0], r.z[0]]).chain(rows.iter().rev().map(|r| [r.x, r.y[1], r.z[PROFILE]])).collect();
         let n = ring.len();
+        // The ledge goes straight from corner to corner, so at an end of the floor it has to clear what comes up between them.
+        let sill = |i: usize| {
+            let k = i.min(n - 1 - i);
+            let hump = if k == 0 || k == rows.len() - 1 { rows[k].hump() } else { 0.0 };
+            (ring[i][2] + OVER_HULL_FT + hump + reach).min(over.at(ring[i][0]))
+        };
         let spokes: Vec<Option<Spoke>> = (0..n)
             .map(|i| {
                 let out = |a: &Vec3, b: &Vec3| { let l = hypot2(b[0] - a[0], b[1] - a[1]).max(1e-9); [(b[1] - a[1]) / l, (a[0] - b[0]) / l] };
                 let (a, b) = (out(&ring[(i + n - 1) % n], &ring[i]), out(&ring[i], &ring[(i + 1) % n]));
                 let way = [a[0] + b[0], a[1] + b[1]];
                 let l = hypot2(way[0], way[1]);
-                (l > 0.2).then(|| self.spoke(&ring[i], &way.map(|x| x / l), over, form)).flatten()
+                (l > 0.2).then(|| self.spoke(&ring[i], &way.map(|x| x / l), sill(i), over, form)).flatten()
             })
             .collect();
         // Those between two spokes that lie in the hull, and of them the ones in a row as one.
@@ -548,7 +561,8 @@ impl Ground<'_> {
         Ok(made.into_iter().filter(|m| lies_within(m, self.hull)).collect())
     }
 
-    fn spoke(&self, from: &Vec3, way: &Vec2, over: &Over, form: Option<&Skin>) -> Option<Spoke> {
+    /// `sill`: how high the ledge is, level from the floor's edge out.
+    fn spoke(&self, from: &Vec3, way: &Vec2, sill: f64, over: &Over, form: Option<&Skin>) -> Option<Spoke> {
         let at = |r: f64| [from[0] + way[0] * r, from[1] + way[1] * r];
         let ends = [self.size.min[2] - 1.0, self.size.max[2] + 1.0];
         // The bottom of the space over the ledge, there.
@@ -562,8 +576,6 @@ impl Ground<'_> {
             low
         };
         let top = |x: f64, y: f64, z: f64| (z + MIDDLE_FT + 1.0).max(over.at(x) + 0.3).max(inner(x, y) + 0.3);
-        // Level from the floor's edge out: at an end of the floor the space over it may begin higher and higher.
-        let sill = over.at(from[0]);
         // How high people's feet are over the hull at a place, near a height, so that their middles keep their distance.
         let feet = |r: f64, z: f64, by: f64| {
             let [x, y] = at(r);
