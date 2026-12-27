@@ -10,6 +10,9 @@
 //!
 //! **The skirt.** Beyond that ledge the hull goes on up, steeper than one could stand on from below. Whoever comes in over it, out of a hallway, comes down onto the hull there and walks down along it to
 //! the floor (`skirt`), and doesn't stand in the air as high over it as the rest of the space ends.
+//!
+//! **Wings.** Where a hull gets wider or narrower at once, as one shaped like a T or a cross, a floor straight from section to section would go out through it, and none came of it: people were carried up
+//! the sides. There the floors go along the walls (`wall_way`) and are laid in pieces (`pieces`), all of them or none, since one left out is a hole.
 
 use super::costs::PATCH_OVERLAP_FT;
 use super::filled::{lies_within, PERSON_FT};
@@ -22,7 +25,7 @@ use crate::geometry::rasterise::mesh_tris;
 use crate::geometry::walls::{skin_of_faces, skin_ray_hit, skin_segment_hits, skin_within, Skin};
 use crate::js::jsmath::{atan2, cos, hypot2, sin};
 use crate::mesh::Mesh;
-use crate::vec3::{box_of, dot, length, Bounds, Vec2, Vec3};
+use crate::vec3::{box_of, cross, dot, length, sub, Bounds, Vec2, Vec3};
 use std::f64::consts::PI;
 use std::sync::Arc;
 
@@ -48,11 +51,18 @@ const SKIRT_FT: f64 = 6.0;
 const SHEER: f64 = 0.17;
 /// The height over the floors goes in this many straight stretches at most.
 const BENDS: usize = 4;
+/// A side of a floor steps where it moves by more than this share of the floor's width at once.
+const STEP: f64 = 0.15;
+/// A floor that keeps this much of itself in one piece isn't tried in several.
+const NEARLY_ALL: f64 = 0.95;
 
 /// The floors of a part, and over what the rest of its space begins.
 pub(super) struct Stands {
+    /// None where one could stand and no floor could be laid.
     pub floors: Vec<Arc<Mesh>>,
     pub over: Over,
+    /// How much of what one can stand on they are.
+    pub share: f64,
 }
 
 /// A height that changes along x alone and sags nowhere upward, so that what lies over it is what lies over each of its lines: height at x = 0, and rise.
@@ -103,6 +113,16 @@ impl Run {
         self.z[i] + (self.z[i + 1] - self.z[i]) * (t - i as f64)
     }
 
+    /// How far its sides are from another's, the farther of the two.
+    fn sides_from(&self, o: &Run) -> f64 {
+        (self.y[0] - o.y[0]).abs().max((self.y[1] - o.y[1]).abs())
+    }
+
+    /// Whether another one, next to it, is no wider on either side.
+    fn holds(&self, o: &Run) -> bool {
+        o.y[0] > self.y[0] - 0.1 && o.y[1] < self.y[1] + 0.1 && self.goes_on(o).is_some()
+    }
+
     /// The higher of its two edges.
     fn rim(&self) -> f64 {
         self.z[0].max(self.z[PROFILE])
@@ -129,8 +149,8 @@ struct Ground<'a> {
 }
 
 /// The floors in a closed hull, `inset` from its walls, and where the space `form` may begin over them. None where nobody could stand. Both in a frame with down at -z. `people`: how
-/// large they are beside the default human.
-pub(super) fn stands_in(hull: &Arc<Mesh>, form: &Arc<Mesh>, inset: f64, people: f64) -> Result<Option<Stands>, SohError> {
+/// large they are beside the default human. `in_pieces`: a floor that doesn't come out well in one piece is laid in several.
+pub(super) fn stands_in(hull: &Arc<Mesh>, form: &Arc<Mesh>, inset: f64, people: f64, in_pieces: bool) -> Result<Option<Stands>, SohError> {
     let (Some(skin), Some(size)) = (skin_of_faces(hull), box_of(hull.shape.pos.view().iter())) else { return Ok(None) };
     let ways = std::array::from_fn(|k| [cos(PI * k as f64 / 4.0), sin(PI * k as f64 / 4.0), 0.0]);
     let mut g = Ground { hull, skin, size, inset, head: 0.0, ways, steepest: cos(FIT_DEFAULTS.max_slope_deg.to_radians()) - 1e-6 };
@@ -154,22 +174,42 @@ pub(super) fn stands_in(hull: &Arc<Mesh>, form: &Arc<Mesh>, inset: f64, people: 
     floors.sort_by(|a, b| area_of(b).total_cmp(&area_of(a)));
     let over = over(&floors[0], form, reach);
     let inner = skin_of_faces(form);
-    let (mut out, mut skirts) = (vec![], vec![]);
+    let (mut out, mut skirts, mut held) = (vec![], vec![], 0.0);
     for (i, l) in floors.iter().enumerate() {
         // Another floor higher up has a space of its own height.
         let top = |r: &Run| {
             let high = if i == 0 || over.at(r.x) > r.rim() + reach { over.at(r.x) } else { r.rim() + reach };
             (high + PATCH_OVERLAP_FT).min(r.roof - inset.max(PATCH_OVERLAP_FT))
         };
-        if let Some((m, rows)) = g.laid(l, &top)? {
-            out.push(m);
-            if i == 0 {
-                skirts = g.skirt(&rows, &over, inner.as_ref())?;
+        let mut laid: Vec<(Arc<Mesh>, Vec<Run>)> = g.laid(l, &top)?.into_iter().collect();
+        if in_pieces {
+            let area = |x: &[(Arc<Mesh>, Vec<Run>)]| x.iter().map(|x| area_of(&x.1)).sum::<f64>();
+            if area(&laid) < NEARLY_ALL * area_of(l) {
+                let pieces = g.pieces(l);
+                let mut made: Vec<(Arc<Mesh>, Vec<Run>)> = vec![];
+                for p in &pieces {
+                    made.extend(g.laid(p, &top)?);
+                }
+                if made.len() == pieces.len() && area(&made) > area(&laid) {
+                    laid = made;
+                }
+            }
+            if laid.is_empty() {
+                return Ok(Some(Stands { floors: vec![], over, share: 0.0 }));
             }
         }
+        // Beside a piece of a floor there may be another one, and nothing to come down on.
+        if let ([(_, rows)], 0) = (&laid[..], i) {
+            skirts = g.skirt(rows, &over, inner.as_ref())?;
+        }
+        for (m, rows) in laid {
+            held += area_of(&rows);
+            out.push(m);
+        }
     }
+    let share = if out.is_empty() { 0.0 } else { held / floors.iter().map(|l| area_of(l)).sum::<f64>().max(1e-9) };
     out.append(&mut skirts);
-    Ok((!out.is_empty()).then_some(Stands { floors: out, over }))
+    Ok(Some(Stands { floors: out, over, share }))
 }
 
 fn area_of(l: &[Run]) -> f64 {
@@ -392,6 +432,54 @@ impl Ground<'_> {
         }
         done.retain(|l| l.len() > 1);
         done
+    }
+
+    /// A floor cut where a side of it steps in or out, as beside a wing, with a section on both sides of each step and at the corners where a side begins to slant. Of two pieces the narrower
+    /// goes on a little into the wider one, so that people meet no gap between them.
+    fn pieces(&self, l: &[Run]) -> Vec<Vec<Run>> {
+        let (mut out, mut bridges): (Vec<Vec<Run>>, Vec<Vec<Run>>) = (vec![], vec![]);
+        let mut now: Vec<Run> = l.first().cloned().into_iter().collect();
+        for w in l.windows(2) {
+            let least = (STEP * w[0].wide().min(w[1].wide())).max(PERSON_FT);
+            if w[0].sides_from(&w[1]) > least {
+                // Nearer and nearer to where the sides move the most.
+                let (mut a, mut b) = (w[0].clone(), w[1].clone());
+                for _ in 0..7 {
+                    let on = |r: &Run| Some(a.goes_on(r)?.min(r.goes_on(&b)?));
+                    let mid = self.runs((a.x + b.x) / 2.0).into_iter().filter_map(|r| Some((on(&r)?, r))).max_by(|p, q| p.0.total_cmp(&q.0));
+                    let Some((_, r)) = mid else { break };
+                    if a.sides_from(&r) > r.sides_from(&b) { b = r } else { a = r }
+                }
+                if a.x > w[0].x {
+                    now.push(a.clone());
+                }
+                if a.sides_from(&b) > least / 2.0 {
+                    let mut next: Vec<Run> = vec![];
+                    if b.holds(&a) {
+                        now.extend(self.on_into(&a, b.x, 1.0));
+                    } else if a.holds(&b) {
+                        next.extend(self.on_into(&b, a.x, -1.0));
+                    } else if let Some(both) = self.run(a.x, [a.y[0].max(b.y[0]), a.y[1].min(b.y[1])], a.floor(a.y[0].max(b.y[0]))) {
+                        // Each goes farther out than the other on one side.
+                        bridges.push([self.on_into(&both, a.x, -1.0), self.on_into(&both, b.x, 1.0)].into_iter().flatten().collect::<Vec<Run>>());
+                    }
+                    out.push(std::mem::replace(&mut now, next));
+                }
+                if b.x < w[1].x {
+                    now.push(b);
+                }
+            }
+            now.push(w[1].clone());
+        }
+        out.push(now);
+        out.retain(|p| p.len() > 1 && p[p.len() - 1].x - p[0].x > PERSON_FT);
+        out.extend(bridges.into_iter().filter(|p| p.len() > 1));
+        out
+    }
+
+    /// The same stretch again a little past `x`, where the floor there is wide enough for it.
+    fn on_into(&self, r: &Run, x: f64, way: f64) -> Option<Run> {
+        [0.5, 0.1, 0.0].into_iter().map(|e: f64| x + way * e).find(|x| self.runs(*x).iter().any(|o| o.holds(r))).and_then(|x| self.run(x, r.y, r.z[0]))
     }
 
     /// A floor in few facets, up to `top` at each section, as a closed space that lies in the hull, and the sections it was laid between. None where none comes of it.
@@ -664,4 +752,34 @@ pub(super) fn long_way(m: &Arc<Mesh>, [x, y]: &[Vec3; 2]) -> Vec2 {
     let turn = atan2(2.0 * b, a - c) / 2.0;
     // As wide as long: no way is better than another.
     if hypot2(2.0 * b, a - c) < 1e-3 * (a + c) { [1.0, 0.0] } else { [cos(turn), sin(turn)] }
+}
+
+/// The way most of a hull's walls go, seen from above, or square to it: of the two the one nearer to `long`.
+pub(super) fn wall_way(m: &Arc<Mesh>, [x, y]: &[Vec3; 2], long: &Vec2) -> Vec2 {
+    /// Of a wall at least so much looks sideways.
+    const SIDEWAYS: f64 = 0.3;
+    // How far each is turned past a quarter turn, in degrees, and how much of it there is.
+    let walls: Vec<Vec2> = mesh_tris(m)
+        .filter_map(|t| {
+            let n = cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0]));
+            let [u, v] = [dot(&n, x), dot(&n, y)];
+            let much = hypot2(u, v);
+            (much > 1e-9 && much >= SIDEWAYS * length(&n)).then(|| [atan2(v, u).to_degrees().rem_euclid(90.0), much])
+        })
+        .collect();
+    let mut sums = [0.0_f64; 90];
+    for [deg, much] in &walls {
+        sums[deg.round() as usize % 90] += much;
+    }
+    let most = (0..90).fold(0, |a, b| if sums[b] > sums[a] { b } else { a });
+    let (mut off, mut all) = (0.0, 0.0);
+    for [deg, much] in &walls {
+        let by = (deg - most as f64 + 45.0).rem_euclid(90.0) - 45.0;
+        if by.abs() <= 1.0 {
+            (off, all) = (off + by * much, all + much);
+        }
+    }
+    let way = (most as f64 + off / f64::max(all, 1e-12)).to_radians();
+    let turn = way + PI / 2.0 * ((atan2(long[1], long[0]) - way) / (PI / 2.0)).round();
+    [cos(turn), sin(turn)]
 }
