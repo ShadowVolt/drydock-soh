@@ -2,9 +2,11 @@
 // Standing in a room and walking within its walls (view/camera-moves.ts standIn, view/walk.ts, interior/walk-bounds.ts roomBounds).
 import * as api from '@drydock-soh/core/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FLAT } from '../src/renderer/interior/room-areas';
 import { standInRoom } from '../src/renderer/interior/stand-in';
 import { BODY_FT, longWay, middleOf, roomBounds } from '../src/renderer/interior/walk-bounds';
 import { eyeOf } from '../src/renderer/view/camera-math';
+import { placeOverFeet, walkedAt } from '../src/renderer/view/room-down';
 import { FEET_PER_METER as M } from '../src/shared/grid-snap';
 import { fakePage, HULL, joint, standRig, planRoom, room } from './helpers/stand-rig';
 
@@ -92,6 +94,35 @@ describe('standing in a room of a ship', () => {
     expect(r.moves.standsIn).toBe(false);
     expect(r.key('KeyW')).toBe(false);
     r.close();
+  });
+
+  it('on a platform it is the platform, turned over too: its gravity ends under the eyes, and what is over it is the room round it', async () => {
+    const r = await standRig(page, [HULL]);
+    const none = { floor: 'none', walls: 'none', ceiling: 'none' } as const;
+    await r.edit(api.makeRoom({ inside: r.host.design.parts[0]!.id }, { name: 'Tank', surfaces: none, gravity: [{ ...FLAT, mode: 'none' }] }));
+    const deck = (name: string, y: number, over: 1 | -1): api.Edit =>
+      api.makeRoom({ starter: 'box', size: [3 * M, 3 * M, 2 * M], frame: [1, 0, 0, 0, 0, over, 0, y * M, 0, 0, over, 0, 0, 0, 0, 1] as unknown as api.Mat4 }, { name, platform: { in: r.keyOf('Tank') } });
+    await r.edit(deck('Deck', -6, 1));
+    await r.edit(deck('Loft', 6, -1));
+    for (const [name, y, up] of [['Deck', -6, 1], ['Loft', 6, -1]] as const) {
+      standInRoom(r.d, r.keyOf(name));
+      const eye = r.moves.standingEye!;
+      expect(inMeters(eye), name).toEqual([expect.closeTo(0, 3), expect.closeTo(y, 3), expect.closeTo(1.68 * up, 1)]);
+      expect(r.element.querySelector('.only-chip')!.querySelector('span')!.textContent, name).toContain(name);
+      // Where Preview begins: on the platform, and not in the space their head is in.
+      const at = placeOverFeet(r.host.design, r.moves.standingFeet, eye)!;
+      expect(at[2] * up, name).toBeCloseTo(1, 1);
+      const id = walkedAt(r.host.design, at)!;
+      expect(r.state.row(r.keyOf(name))!.parts, name).toContain(id);
+      r.moves.stepOut();
+    }
+    expect(r.moves.standingFeet).toBeNull();
+    // In a room as high as people are nothing is another place than the eye's.
+    r.close();
+    const plain = await standRig(page, SHIP);
+    standInRoom(plain.d, plain.keyOf('Cabin'));
+    expect(placeOverFeet(plain.host.design, plain.moves.standingFeet, plain.moves.standingEye)).toBeNull();
+    plain.close();
   });
 
   it('the grids come back', async () => {
