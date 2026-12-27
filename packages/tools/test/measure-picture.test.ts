@@ -36,7 +36,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
-const tool = () => tools.find((t) => t.name === 'measure_picture')!;
+const tool = () => tools.find((t) => t.name === 'measure_reference')!;
 const run = (args: object) => tool().handler(s, args);
 const text = async (args: object): Promise<string> => (await run(args)).text;
 const FEET = /\d ft\b/;
@@ -47,7 +47,7 @@ const near = (a: readonly number[], b: readonly number[], by: number): void => {
   a.forEach((v, i) => expect(Math.abs(v - b[i]!), `${a} and ${b}`).toBeLessThanOrEqual(by));
 };
 
-describe('measure_picture', () => {
+describe('measure_reference', () => {
   it('answers in pixels alone without a scale', async () => {
     const line = await text({ file: 'side.png', line: { row: 100 } });
     expect(line).toContain('400 x 200 pixels');

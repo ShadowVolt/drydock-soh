@@ -24,13 +24,13 @@ describe("Claude's room light tools", () => {
     const pane = { shapes: [{ shape: 'box', args: [[-3, 6.1, 3], [3, 6.3, 7]] }] };
     await call(s, 'apply_edits', { edits: [{ op: 'addPartOfType', args: ['Window', { faces: pane }, null, { group: 'Lounge' }] }] });
     const { design, companion } = s.doc!;
-    const { text } = await call(s, 'dim_room_fixes', { room: 'lounge' });
+    const { text } = await call(s, 'fix_dim_room', { room: 'lounge' });
     expect(text).toMatch(/"window \d+": .*Would add/);
     expect(text.length).toBeLessThan(1500);
     expect(s.doc!.design).toBe(design);
     expect(s.doc!.companion).toBe(companion);
     const key = /"(window \d+)"/.exec(text)![1]!;
-    expect((await call(s, 'dim_room_fixes', { room: 'Lounge', make: [key] })).text.length).toBeLessThan(1500);
+    expect((await call(s, 'fix_dim_room', { room: 'Lounge', make: [key] })).text.length).toBeLessThan(1500);
     await call(s, 'undo');
     expect(s.doc!.design.parts).toHaveLength(design.parts.length);
     await expect(call(s, 'bake_room_light', {})).rejects.toThrow(/rooms or parts/);

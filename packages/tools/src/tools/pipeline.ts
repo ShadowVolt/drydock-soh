@@ -133,8 +133,8 @@ const FORMAT_OF: Readonly<Record<string, string>> = { obj: 'obj', stl: 'stl', gl
 const importMeshTool: ToolDef = {
   name: 'import_mesh',
   description:
-    "Imports a model file (OBJ, STL, glTF with its buffers inside, or GLB) as Hull parts (target hull, which block walking) or Mesh parts (target mesh). Give the file's units in feet per unit and its up axis. preview: true says what the import would make and cost against the memory limit, and changes nothing.",
-  more:
+    "Imports a model file (OBJ, STL, glTF with its buffers inside, or GLB) as Hull parts (target hull, which block walking) or Mesh parts (target mesh). Give the file's units in feet per unit and its up axis. ",
+  more: "preview: true says what the import would make and cost against the memory limit, and changes nothing. " +
     "The memory limit is 120,000,000 bytes. For interior kit pieces, import each into a library design with a group, then use place_kit.",
   inputSchema: {
     type: 'object',
@@ -209,35 +209,35 @@ const FIT_FIELDS = {
 
 /** The shown planes on an axis view, one a view; refused when there is none or two share a view. */
 function shownAxisPlanes(s: Session): ReferencePlane[] {
-  const planes = s.requireDoc('fit_to_reference').companion.references.filter((p) => p.shown && p.view !== null);
-  if (!planes.length) throw new ToolRefused('fit_to_reference: there is no shown reference plane on an axis view; set one with set_reference or the References panel');
+  const planes = s.requireDoc('compare_with_reference').companion.references.filter((p) => p.shown && p.view !== null);
+  if (!planes.length) throw new ToolRefused('compare_with_reference: there is no shown reference plane on an axis view; set one with add_or_change_reference or the References panel');
   const byView = new Map<string, ReferencePlane>();
   for (const p of planes) {
     const other = byView.get(p.view!);
-    if (other) throw new ToolRefused(`fit_to_reference: ${other.id} and ${p.id} are both on the ${p.view} view; hide one`);
+    if (other) throw new ToolRefused(`compare_with_reference: ${other.id} and ${p.id} are both on the ${p.view} view; hide one`);
     byView.set(p.view!, p);
   }
   return planes;
 }
 
 const fitToReferenceTool: ToolDef = {
-  name: 'fit_to_reference',
+  name: 'compare_with_reference',
   description:
-    "Scores how well the open design's outline matches reference drawings, one view at a time. The score is the overlap of the two outlines over their union, laid center on center at the size given: 1 is a perfect match. Returns an overlay for each view (gray both, red the reference only, blue the design only) and says where, and by how many feet, the ship's edges are off. from_planes: true uses the shown reference planes, each at its own scale. Changes nothing.",
-  more:
+    "Scores how well the open design's outline matches reference drawings, one view at a time. The score is the overlap of the two outlines over their union, laid center on center at the size given: 1 is a perfect match. Returns an overlay for each view (gray both, red the reference only, blue the design only) and says where, and by how many feet, the ship's edges are off. Changes nothing.",
+  more: "from_planes: true uses the shown reference planes, each at its own scale. " +
     "A drawing's soft edge keeps the score a little under 1. Edges off by under 1 ft, or two pixels of the drawing, are not listed. The reference is slid to where most edges agree before they are compared, unless by_place. A pale ship on white paper can read with gaps: try contrast 5. Only the outer edge is compared, so a floor and an opening inside the outline score alike: look at those with render_view's section and look: 'form'.",
   inputSchema: objectSchema(FIT_FIELDS),
   async handler(s, input): Promise<ToolResult> {
-    const f = readInput('fit_to_reference', FIT_FIELDS, input);
-    const d = s.requireDoc('fit_to_reference').design;
-    if (f.parts !== undefined && f.parts !== 'hull' && f.parts !== 'hull+mesh') throw new ToolRefused("fit_to_reference: parts must be 'hull' or 'hull+mesh'");
+    const f = readInput('compare_with_reference', FIT_FIELDS, input);
+    const d = s.requireDoc('compare_with_reference').design;
+    if (f.parts !== undefined && f.parts !== 'hull' && f.parts !== 'hull+mesh') throw new ToolRefused("compare_with_reference: parts must be 'hull' or 'hull+mesh'");
     // The overlay files, checked before anything is read, so a folder it may not write is refused first.
     const folder = f.save_overlays?.replace(/[\\/]+$/, '');
     const overlayFile = (view: unknown): string => `${folder}/${String(view)}-overlay.png`;
-    if (f.from_planes === true && f.references !== undefined) throw new ToolRefused('fit_to_reference: give references or from_planes, not both');
-    if (f.from_planes !== true && f.references === undefined) throw new ToolRefused('fit_to_reference: give references, or from_planes: true to use the shown reference planes');
-    if (f.from_planes !== true && f.length_ft === undefined) throw new ToolRefused("fit_to_reference: length_ft is needed (the ship's length as chosen, nose to tail)");
-    if (f.by_place === true && f.from_planes !== true) throw new ToolRefused('fit_to_reference: by_place goes with from_planes: true, as a file has no place in the ship');
+    if (f.from_planes === true && f.references !== undefined) throw new ToolRefused('compare_with_reference: give references or from_planes, not both');
+    if (f.from_planes !== true && f.references === undefined) throw new ToolRefused('compare_with_reference: give references, or from_planes: true to use the shown reference planes');
+    if (f.from_planes !== true && f.length_ft === undefined) throw new ToolRefused("compare_with_reference: length_ft is needed (the ship's length as chosen, nose to tail)");
+    if (f.by_place === true && f.from_planes !== true) throw new ToolRefused('compare_with_reference: by_place goes with from_planes: true, as a file has no place in the ship');
     const planes = f.from_planes === true ? shownAxisPlanes(s) : [];
     const views: unknown[] = f.from_planes === true ? planes.map((p) => p.view) : f.references!.map((r) => (r as { view?: unknown } | null)?.view);
     if (folder !== undefined) {
@@ -246,23 +246,23 @@ const fitToReferenceTool: ToolDef = {
     const refs: ReferenceImage[] = [];
     // A plane is scored at its own scale: its width over its picture's width in pixels.
     for (const p of planes) {
-      const png = await readPlanePicture(s, 'fit_to_reference', p);
+      const png = await readPlanePicture(s, 'compare_with_reference', p);
       let w: number;
       try {
         [w] = pngSize(png);
       } catch (e) {
-        throw new ToolRefused(`fit_to_reference: ${p.file} can't be read: ${(e as Error).message}`);
+        throw new ToolRefused(`compare_with_reference: ${p.file} can't be read: ${(e as Error).message}`);
       }
       refs.push({ view: p.view as ReferenceView, png, ftPerPx: p.widthFt / w, origin: p.origin });
     }
     for (const [i, r] of (f.references ?? []).entries()) {
-      const o = objectAt('fit_to_reference', `references[${i}]`, r);
-      onlyNames('fit_to_reference', `references[${i}]`, o, ['view', 'path']);
-      if (typeof o.path !== 'string' || o.path === '') throw new ToolRefused(`fit_to_reference: references[${i}].path must be a file path`);
+      const o = objectAt('compare_with_reference', `references[${i}]`, r);
+      onlyNames('compare_with_reference', `references[${i}]`, o, ['view', 'path']);
+      if (typeof o.path !== 'string' || o.path === '') throw new ToolRefused(`compare_with_reference: references[${i}].path must be a file path`);
       refs.push({ view: o.view as ReferenceView, png: await s.files.read(o.path) });
     }
     // The user may have opened another design while the drawings were read: refuse before anything is worked out or written.
-    s.requireDoc('fit_to_reference');
+    s.requireDoc('compare_with_reference');
     const fit = fitToReference(d, refs, {
       ...(f.length_ft === undefined ? {} : { lengthFt: f.length_ft }),
       ...(f.beam_ft === undefined ? {} : { beamFt: f.beam_ft }),
@@ -336,9 +336,9 @@ const planTexturesTool: ToolDef = {
   name: 'plan_textures',
   description:
     "Plans the open design's textures into its 15 palette slots: each tiling texture a slot of its own, the rest packed into shared sheets with their faces' UVs moved onto them, under the memory budget. " +
-    'A slot no face uses is free, whatever it holds; the pinned slots (0 and 1 unless the texture list says otherwise) are taken only when replace_slots names them. ' +
     'Reports each slot, the memory used and the notes. With apply: true the plan is applied; without it nothing changes. ' +
     'A plan that does not fit is refused with suggestions.',
+  more: "A slot no face uses is free, whatever it holds; the pinned slots (0 and 1 unless the texture list says otherwise) are taken only when replace_slots names them.",
   inputSchema: withGenerate(objectSchema(PLAN_FIELDS)),
   async handler(s, input): Promise<ToolResult> {
     const f = readInput('plan_textures', PLAN_FIELDS, input);
@@ -413,16 +413,17 @@ function othersOn(d: Design, c: Parameters<typeof faceFigures>[1], faces: UvSele
 }
 
 const bakeTexturesTool: ToolDef = {
-  name: 'bake_textures',
+  name: 'paint_atlas_sheet',
   description:
     'Paints an atlas sheet for faces and puts it in a palette slot. ' +
     'By default the faces are first laid out as islands on one sheet at one texel density (atlas_u_v), and the sheet is then painted from the material: a flat color, procedural hull plating, or a tiling image (a PNG file or a generated texture) projected at world scale. Markings land on every island they cross. ' +
-    'No shading is baked in. Returns the sheet with a description. A call that is refused, or whose save_png cannot be written, changes nothing.',
+    'No shading is baked in. Returns the sheet with a description. ',
+  more: "A call that is refused, or whose save_png cannot be written, changes nothing.",
   inputSchema: withGenerate(objectSchema(BAKE_FIELDS)),
   async handler(s, input): Promise<ToolResult> {
-    const f = readInput('bake_textures', BAKE_FIELDS, input);
-    const d = s.requireDoc('bake_textures').design;
-    const tool = 'bake_textures';
+    const f = readInput('paint_atlas_sheet', BAKE_FIELDS, input);
+    const d = s.requireDoc('paint_atlas_sheet').design;
+    const tool = 'paint_atlas_sheet';
     // The file it writes, checked before anything else.
     if (f.save_png !== undefined) {
       refuseFinalCopyName(tool, 'save_png', f.save_png);
@@ -591,14 +592,15 @@ const memoryBreakdownTool: ToolDef = {
 };
 
 const shapeNotesTool: ToolDef = {
-  name: 'shape_notes',
+  name: 'find_shape_faults',
   description:
     "The shape notes on the open design: faces lit from behind (their stored normals point away from the side they show), collapsed and sliver faces, T-junctions, void shells the game's inside test misreads, and the triangle budget. " +
-    "They don't block Finalize but show as dark faces, seams or holes in the game. Pieces turned inside out are in check (piece-inside-out); an open sheet that looks the wrong way is in neither, and render_view with face_orientation shows it. Changes nothing.",
+    "They don't block Finalize but show as dark faces, seams or holes in the game. Changes nothing.",
+  more: "Pieces turned inside out are in check (piece-inside-out); an open sheet that looks the wrong way is in neither, and render_view with face_orientation shows it.",
   inputSchema: objectSchema({}),
   async handler(s, input): Promise<ToolResult> {
-    readInput('shape_notes', {}, input);
-    const notes = shapeNotes(s.requireDoc('shape_notes').design);
+    readInput('find_shape_faults', {}, input);
+    const notes = shapeNotes(s.requireDoc('find_shape_faults').design);
     if (!notes.length) return { text: 'No shape notes.' };
     const lines = [`${plural(notes.length, 'shape note')}:`];
     for (const p of notes) {

@@ -50,7 +50,7 @@ describe('set_trim_sheet', () => {
 });
 
 describe('a font file', () => {
-  it('is copied into the textures folder once, and sheet_info names it as the tools take it', async () => {
+  it('is copied into the textures folder once, and list_sheets_and_marks names it as the tools take it', async () => {
     const font = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', 'core-rs', 'assets', 'fonts', 'Antonio.ttf');
     writeFileSync(join(root, 'Plate.ttf'), readFileSync(font));
     const colors = { background: [0, 0, 0], accents: [[200, 200, 200]], text: [255, 255, 255], ink: [0, 0, 0], dim: [90, 90, 90] };
@@ -59,7 +59,7 @@ describe('a font file', () => {
     // The file goes into the textures folder with the next save.
     await call(s, 'save_design', {});
     expect(readdirSync(join(root, 'textures')).filter((f) => f.endsWith('.ttf'))).toEqual(['Plate.ttf']);
-    expect((await call(s, 'sheet_info')).text).toContain('"font":"textures/Plate.ttf"');
+    expect((await call(s, 'list_sheets_and_marks')).text).toContain('"font":"textures/Plate.ttf"');
     // A style that is there keeps what isn't given.
     await call(s, 'set_screen_style', { name: 'ours', bar: 2 });
     expect(entry(s).screenStyles!.ours).toMatchObject({ bar: 2, colors, font: { file: 'textures/Plate.ttf' } });

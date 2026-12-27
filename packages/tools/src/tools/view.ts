@@ -38,8 +38,9 @@ const getSelection: ToolDef = {
   name: 'get_selection',
   description:
     "The parts the user has selected in the Drydock app's window, each with its type and group and what it is a piece of or comes with, and the one they picked last. " +
-    'In edit mode, also the points, edges or faces they picked on one part, as a selector the edit tools take, face numbers as list_faces has them (past 100 faces, 40 edges or 100 points, the count; full: true gives it whole). ' +
+    'In edit mode, also the points, edges or faces they picked on one part, as a selector the edit tools take, face numbers as list_faces has them. ' +
     'Use it when the user says "this part", "these" or "these faces". Works only when Claude Code is connected to the app.',
+  more: "Past 100 faces, 40 edges or 100 points it gives the count; full: true gives it whole.",
   inputSchema: objectSchema(SELECTION_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const { full } = readInput('get_selection', SELECTION_FIELDS, input);

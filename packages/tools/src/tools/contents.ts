@@ -8,7 +8,7 @@ import { asKept, at3, fitted, num, pairOf, plural, POINT, refuse, roomNamed, roo
 const AXIS = "the room's axes: x across, y forward, z up (align, space; mirror takes x or y)";
 
 const arrangeContents = roomTool(
-  'arrange_contents',
+  'arrange_in_room',
   "Copies or lines up things that stand in a room, one undo step. row: count copies, the original among them, each step [x, y, z] ft from the last in the room's axes; with wall, along that wall (x right as you face it, y into it). ring: count copies round the point through. mirror: flips the things across the middle of room, no copy. align: to the low ends, middles or high ends of the first part, which stays. space: equal gaps, or gap_ft with the first part staying. place_on puts things on a floor, wall or ceiling.",
   {
     parts: { type: 'array', required: true, items: { type: 'integer' }, description: 'part ids; each brings its prop, station set and what is attached. The first stays for align and a set gap' },
@@ -25,14 +25,14 @@ const arrangeContents = roomTool(
     frame: { type: 'string', description: "'ship' for the ship's axes", schema: { type: 'string', enum: ['room', 'ship'] } },
   },
   async (s, v) => {
-    const tool = 'arrange_contents';
+    const tool = 'arrange_in_room';
     const ids = v.parts as number[];
     const frame = (v.frame ?? 'room') as ContentsFrame;
     const need = <T>(x: T | undefined, name: string): T => (x === undefined ? refuse(tool, `${String(v.how)} needs ${name}.`) : x);
     const ref = (name: string): { row: { name: string }; key: string } => {
       const live = pairOf(s, tool);
       const { row } = roomNamed(tool, live.design, live.companion, name);
-      return { row, key: row.key ?? refuse(tool, `${row.name} was made outside Drydock. Take it over with adopt_room first.`) };
+      return { row, key: row.key ?? refuse(tool, `${row.name} was made outside Drydock. Take it over with take_over_room first.`) };
     };
     let edit: Edit;
     switch (v.how) {

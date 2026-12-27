@@ -81,8 +81,8 @@ const renderUvTool: ToolDef = {
   name: 'render_u_v',
   description:
     "Draws the picked faces' UVs as the 2D UV editor shows them: their texture (the slot's image, dimmed outside a sheet piece's rect) or a checker, each face's outline, " +
-    'the edges where islands end in orange, pinned corners in red. Only the faces picked; UV 0 to 1 fills the image, at the proportions of the texture, v up. Changes nothing in the design. ' +
-    "Give texture instead of faces for that texture's whole UV layout at its own size, clear behind the lines; with save_png the picture is saved as a file too.",
+    'the edges where islands end in orange, pinned corners in red. Only the faces picked; UV 0 to 1 fills the image, at the proportions of the texture, v up. Changes nothing in the design. ',
+  more: "Give texture instead of faces for that texture's whole UV layout at its own size, clear behind the lines; with save_png the picture is saved as a file too.",
   inputSchema: objectSchema(RENDER_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const tool = 'render_u_v';
@@ -127,8 +127,8 @@ const atlasTexturesTool: ToolDef = {
   name: 'atlas_textures',
   description:
     "Puts several textures' faces on one new sheet: each face's look copied in at one density (Auto by default), islands keeping their shape, a repeating texture's tiling baked flat, " +
-    'the slots it empties freed, the sheet a picture of the list whose source is written beside the design on the next save. Overlays and Decal faces are refused. ' +
-    'With dry_run: true it reports the plan (sheet, density, waste, memory and compressed size, slots freed, tiling lost, faces refused) and changes nothing.',
+    'the slots it empties freed, the sheet a picture of the list whose source is written beside the design on the next save. Overlays and Decal faces are refused. ',
+  more: "With dry_run: true it reports the plan (sheet, density, waste, memory and compressed size, slots freed, tiling lost, faces refused) and changes nothing.",
   inputSchema: objectSchema(ATLAS_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const tool = 'atlas_textures';

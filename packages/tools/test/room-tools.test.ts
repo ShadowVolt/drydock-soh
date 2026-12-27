@@ -64,11 +64,11 @@ describe("Claude's room tools", () => {
     expect(s.doc!.undoLabel).toBe(label);
   });
 
-  it('propose_room tells the space in a hull and changes nothing, and add_room with inside makes that room', async () => {
+  it('preview_room tells the space in a hull and changes nothing, and add_room with inside makes that room', async () => {
     const s = await ship();
     await call(s, 'add_part_of_type', { type: 'Hull', geom: { faces: { shapes: [{ shape: 'box', args: [[-10, -7, 0], [10, 7, 9]] }] } } });
     const { design } = s.doc!;
-    const { text } = await call(s, 'propose_room', { at: [0, 0, 3] });
+    const { text } = await call(s, 'preview_room', { at: [0, 0, 3] });
     expect(text).toMatch(/20 by 14 ft[^]*inside hull #\d+/);
     expect(s.doc!.design).toBe(design);
     const bare = { name: 'Hold', light: 'Dim', inside: [0, 0, 3] };
@@ -106,7 +106,7 @@ describe("Claude's room tools", () => {
     const [a, b] = Object.values(records(s).rooms).map((r) => (r as RoomRecord).parts.find((p) => p.job === 'surfaces')!.part!);
     const before = s.doc!.design;
     const door = [a, b, { center: [6.2, 0, 0] }];
-    await expect(call(s, 'add_door_between', { roomA: a, roomB: b, at: door[2] })).rejects.toThrow(/join_rooms/);
+    await expect(call(s, 'add_door_to_raw_rooms', { roomA: a, roomB: b, at: door[2] })).rejects.toThrow(/join_rooms/);
     await expect(call(s, 'apply_edits', { edits: [{ op: 'addDoorBetween', args: door }] })).rejects.toThrow(/join_rooms/);
     await expect(call(s, 'run_script', { code: `api.addDoorBetween(${a}, ${b}, ${JSON.stringify(door[2])});`, description: 'a door' })).rejects.toThrow(/join_rooms/);
     await expect(call(s, 'apply_edits', { edits: [{ op: 'deleteRoom', args: [a] }] })).rejects.toThrow(/delete_room/);
@@ -116,23 +116,23 @@ describe("Claude's room tools", () => {
   /** A room made outside Drydock: the old addRoom keeps no record of it. */
   const made = (s: Session) => call(s, 'apply_edits', { edits: [{ op: 'addRoom', args: [{ box: [[-6, -6, 0], [6, 6, 9]] }, { name: 'Cabin' }] }] });
 
-  it("mend_room replaces a part of the user's only with their yes", async () => {
+  it("fix_room replaces a part of the user's only with their yes", async () => {
     const s = await ship();
     await made(s);
-    await call(s, 'adopt_room', { all: true });
+    await call(s, 'take_over_room', { all: true });
     await call(s, 'resize_room', { room: 'Cabin', side: 'front', by: 4 });
     const before = s.doc!.design;
-    await expect(call(s, 'mend_room', { room: 'Cabin', how: 'refit' })).rejects.toThrow(/replace_theirs/);
-    await expect(call(s, 'mend_room', { room: 'Cabin', how: 'keep_again', part: 'walked p1' })).rejects.toThrow(/replace_theirs/);
+    await expect(call(s, 'fix_room', { room: 'Cabin', how: 'refit' })).rejects.toThrow(/replace_theirs/);
+    await expect(call(s, 'fix_room', { room: 'Cabin', how: 'keep_again', part: 'walked p1' })).rejects.toThrow(/replace_theirs/);
     expect(s.doc!.design).toBe(before);
-    const { text } = await call(s, 'mend_room', { room: 'Cabin', how: 'keep_again', part: 'walked p1', replace_theirs: true });
+    const { text } = await call(s, 'fix_room', { room: 'Cabin', how: 'keep_again', part: 'walked p1', replace_theirs: true });
     expect(text).toMatch(/in place of/);
   });
 
-  it("resize_room and edit_room replace the user's walkable space only when the call says they agreed", async () => {
+  it("resize_room and set_room_shape replace the user's walkable space only when the call says they agreed", async () => {
     const s = await ship();
     await made(s);
-    await call(s, 'adopt_room', { all: true });
+    await call(s, 'take_over_room', { all: true });
     const outgrown = () => interiorProblems(s.doc!.design, s.doc!.companion).filter((p) => p.id === 'room-outgrown').length;
     const theirs = s.doc!.design;
     const left = await call(s, 'resize_room', { room: 'Cabin', side: 'front', by: 4 });
@@ -140,7 +140,7 @@ describe("Claude's room tools", () => {
     expect(outgrown()).toBe(1);
     await call(s, 'undo');
     expect(s.doc!.design).toBe(theirs);
-    for (const [name, more] of [['resize_room', { side: 'front', by: 4 }], ['edit_room', { height: 12 }]] as const) {
+    for (const [name, more] of [['resize_room', { side: 'front', by: 4 }], ['set_room_shape', { height: 12 }]] as const) {
       const { text } = await call(s, name, { room: 'Cabin', ...more, replace_walked: true });
       expect(text).toMatch(/was a part of your own\. Drydock made it again/);
       expect(outgrown()).toBe(0);
@@ -171,35 +171,35 @@ describe("Claude's room tools", () => {
     expect(run(s, name)).toEqual({ ...was, width: 8 });
   });
 
-  it('mend_room takes only an edge the room has', async () => {
+  it('fix_room takes only an edge the room has', async () => {
     const s = await ship();
     await call(s, 'add_room', room('Galley', 0));
-    await expect(call(s, 'mend_room', { room: 'Galley', how: 'hold_edge', edge: 'p1.9' })).rejects.toThrow(/p1\.1/);
+    await expect(call(s, 'fix_room', { room: 'Galley', how: 'hold_edge', edge: 'p1.9' })).rejects.toThrow(/p1\.1/);
   });
 
-  it('add_use puts a berth on a station of the room named, and no other', async () => {
+  it('add_station_or_berth puts a berth on a station of the room named, and no other', async () => {
     const s = await ship();
     await call(s, 'add_room', room('Bridge', 0));
     await call(s, 'add_room', room('Cabin', 30));
-    const added = await call(s, 'add_use', { room: 'Bridge', kind: 'station', type: 'StationHelm', at: [0, 0, 0], facing_deg: 90 });
+    const added = await call(s, 'add_station_or_berth', { room: 'Bridge', kind: 'station', type: 'StationHelm', at: [0, 0, 0], facing_deg: 90 });
     const station = Number(added.text.match(/part (\d+)/)![1]);
-    await expect(call(s, 'add_use', { room: 'Cabin', kind: 'berth', on_station: station })).rejects.toThrow(/Cabin/);
-    await call(s, 'add_use', { room: 'Bridge', kind: 'berth', on_station: station });
+    await expect(call(s, 'add_station_or_berth', { room: 'Cabin', kind: 'berth', on_station: station })).rejects.toThrow(/Cabin/);
+    await call(s, 'add_station_or_berth', { room: 'Bridge', kind: 'berth', on_station: station });
   });
 
   it.each([
     ['berth', 'BerthCrew'], ['post', 'TroopPost'], ['parking', 'GroundVehicleParkingSpot'], ['station', 'ConsoleHelm'], ['launcher', undefined], ['runway', undefined],
-  ])('add_use lays a %s (%s) flat on the floor, its top edge the way it faces', async (kind, type) => {
+  ])('add_station_or_berth lays a %s (%s) flat on the floor, its top edge the way it faces', async (kind, type) => {
     const s = await ship();
     await call(s, 'add_room', room('Bay', 0));
-    const { text } = await call(s, 'add_use', { room: 'Bay', kind, ...(type ? { type } : {}), at: [0, 0, 0], facing_deg: 90 });
+    const { text } = await call(s, 'add_station_or_berth', { room: 'Bay', kind, ...(type ? { type } : {}), at: [0, 0, 0], facing_deg: 90 });
     expect(lie(s, text)).toMatchObject({ y: [0, 1, 0], n: [0, 0, 1], high: expect.closeTo(0.05, 6) });
   });
 
-  it('add_use stands a station up, its screen the way it faces', async () => {
+  it('add_station_or_berth stands a station up, its screen the way it faces', async () => {
     const s = await ship();
     await call(s, 'add_room', room('Bridge', 0));
-    const { text } = await call(s, 'add_use', { room: 'Bridge', kind: 'station', type: 'StationHelm', at: [0, 5, 4], facing_deg: 270 });
+    const { text } = await call(s, 'add_station_or_berth', { room: 'Bridge', kind: 'station', type: 'StationHelm', at: [0, 5, 4], facing_deg: 270 });
     const at = lie(s, text);
     expect(at).toMatchObject({ y: [0, 0, 1], n: [0, -1, 0], high: expect.closeTo(4, 6) });
     expect(crewSpots(s.doc!.design, at.id)[0]!.at[1]).toBeLessThan(5);
@@ -238,10 +238,10 @@ describe("Claude's room tools", () => {
     expect(after.crew).toBe(true);
     after.ends.forEach((e, i) => e.at.forEach((x, k) => expect(x).toBeCloseTo(ends[i]!.at[k]!, 9)));
     // The older edit would move the stops without their doors.
-    await expect(call(s, 'set_lift_stops', { liftId: after.part, stops: [] })).rejects.toThrow(/set_lift/);
+    await expect(call(s, 'set_raw_lift_stops', { liftId: after.part, stops: [] })).rejects.toThrow(/set_lift/);
   });
 
-  it('a joint to the outside takes its shape at the hull, and set_link puts a door in and out', async () => {
+  it('a joint to the outside takes its shape at the hull, and set_room_joint puts a door in and out', async () => {
     const s = await ship();
     await call(s, 'add_room', room('Galley', 0));
     await call(s, 'add_room', room('Hall', 12.4));
@@ -251,14 +251,14 @@ describe("Claude's room tools", () => {
     expect(records(s).links[out!]!.extra).toMatchObject({ outer: expect.anything() });
     await call(s, 'join_rooms', { from: 'Galley', to: 'Hall', by: 'opening' });
     const gap = Object.keys(records(s).links).find((k) => k !== out)!;
-    await expect(call(s, 'set_link', { link: gap, outer: [[-3, 1], [3, 1], [3, 6]] })).rejects.toThrow(/doesn't go to the outside/);
-    await call(s, 'set_link', { link: gap, door: true });
+    await expect(call(s, 'set_room_joint', { link: gap, outer: [[-3, 1], [3, 1], [3, 6]] })).rejects.toThrow(/doesn't go to the outside/);
+    await call(s, 'set_room_joint', { link: gap, door: true });
     expect(records(s).links[gap]!.part).not.toBeNull();
-    await call(s, 'set_link', { link: gap, door: false });
+    await call(s, 'set_room_joint', { link: gap, door: false });
     expect(records(s).links[gap]!.part).toBeNull();
   });
 
-  it('list_rooms gives a joint its place and size, and set_link takes the place', async () => {
+  it('list_rooms gives a joint its place and size, and set_room_joint takes the place', async () => {
     const s = await ship();
     await call(s, 'add_room', room('Galley', 0));
     await call(s, 'add_room', room('Hall', 12.4));
@@ -266,7 +266,7 @@ describe("Claude's room tools", () => {
     const where = async () => (await call(s, 'list_rooms', { room: 'Galley' })).text.match(/window to Hall; 3 by 2 ft at \((.*?)\), 4 ft over the floor/)![1]!.split(', ').map(Number);
     const [x, y, z] = await where();
     expect([x, y, z]).toEqual([6.2, 1, 0]);
-    await call(s, 'set_link', { link: 'Galley - Hall', at: [x, y! - 2, z] });
+    await call(s, 'set_room_joint', { link: 'Galley - Hall', at: [x, y! - 2, z] });
     expect(await where()).toEqual([6.2, -1, 0]);
   });
 
@@ -283,26 +283,26 @@ describe("Claude's room tools", () => {
     await call(s, 'add_room', room('Galley', 0));
     const seat = await call(s, 'add_part_of_type', { type: 'Mesh', geom: { faces: { shapes: [{ shape: 'box', args: [[-1, -1, 0], [0, 0, 2]] }] } }, opts: { group: 'Galley' } });
     const id = Number(seat.text.match(/New: part (\d+)\./)![1]);
-    const { text } = await call(s, 'arrange_contents', { parts: [id], how: 'row', count: 2, step: [2, 0, 0] });
+    const { text } = await call(s, 'arrange_in_room', { parts: [id], how: 'row', count: 2, step: [2, 0, 0] });
     const copy = Number(text.match(/New: part (\d+)\./)![1]);
     expect(s.doc!.design.parts.map((p) => p.id)).toContain(copy);
     expect(copy).not.toBe(id);
   });
 
-  it('set_room refuses what a way down has no use for, and adopt_room makes not every room a corridor', async () => {
+  it('set_room refuses what a way down has no use for, and take_over_room makes not every room a corridor', async () => {
     const s = await ship();
     await call(s, 'add_room', room('Galley', 0));
     await made(s);
     const before = s.doc!.design;
     await expect(call(s, 'set_room', { room: 'Galley', gravity: { down: 'floor', at: [0, 0, 0] } })).rejects.toThrow(/takes no place, not at/);
-    await expect(call(s, 'adopt_room', { all: true, corridor: true })).rejects.toThrow(/by name/);
+    await expect(call(s, 'take_over_room', { all: true, corridor: true })).rejects.toThrow(/by name/);
     expect(s.doc!.design).toBe(before);
   });
 
   it('delete_room does not guess what becomes of a room made outside Drydock', async () => {
     const s = await ship();
     await made(s);
-    await call(s, 'adopt_room', { all: true });
+    await call(s, 'take_over_room', { all: true });
     const before = s.doc!.design;
     await expect(call(s, 'delete_room', { room: 'Cabin' })).rejects.toThrow(/parts: true.*parts: false/s);
     expect(s.doc!.design).toBe(before);

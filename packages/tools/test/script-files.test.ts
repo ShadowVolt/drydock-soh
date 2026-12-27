@@ -78,7 +78,7 @@ describe('scripts in files, and names', () => {
 
   it("has the hull pages say to look at every join, and name the tools that are there", () => {
     const page = (id: string): string => GUIDE_STEPS.find((s) => s.id === id)!.page;
-    for (const said of ['"join"', '"section"', 'ask the user', 'set_both_sides', '"replace"', 'highlight', 'get_selection', '"window"']) expect(page('hull-form')).toContain(said);
-    for (const said of ['union', 'sample_surface', 'api.revolve', 'join']) expect(page('hull-detail')).toContain(said);
+    for (const said of ['"join"', '"section"', 'ask the user', 'keep_on_both_sides', '"replace"', 'highlight', 'get_selection', '"window"']) expect(page('hull-form')).toContain(said);
+    for (const said of ['union', 'measure_surface', 'api.revolve', 'join']) expect(page('hull-detail')).toContain(said);
   });
 });

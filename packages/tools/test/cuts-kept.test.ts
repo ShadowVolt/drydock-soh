@@ -68,7 +68,7 @@ describe('a loft keeps its cuts', () => {
       }
       // Taken out by its number, with no loft again.
       expect((await call('list_cuts', { part: 1 })).text).toContain('step 1: cutPart (subtract)');
-      await call('set_cutter', { part: 1, step: 1, shape: null });
+      await call('change_or_remove_cut', { part: 1, step: 1, shape: null });
       expect([cuts().length, size()]).toEqual([0, bare]);
     });
   }
@@ -78,13 +78,13 @@ describe('a loft keeps its cuts', () => {
     const shape = api.cutShape(doc().companion, 1, 1)!;
     expect(cuts().map((r) => r.open)).toEqual([true, true]);
     const moved = { ...shape, frame: api.multiply(api.translation([4, 0, 0]), shape.frame) as api.Mat4 };
-    await call('set_cutter', { part: 1, step: 1, shape: moved });
+    await call('change_or_remove_cut', { part: 1, step: 1, shape: moved });
     const spots = api.facesOf(doc().design, 1).flatMap((f) => f.tris.flat().map((c) => c.pos));
     const near = (p: api.Vec3): boolean => spots.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) < 0.01);
     expect([near([5.5, -8.5, 3.5]), near([1.5, -8.5, 3.5]), near([1.5, 8.5, 3.5])]).toEqual([true, false, true]);
     // One that would cut nothing is refused, and nothing is lost.
     const off = { ...shape, frame: api.multiply(api.translation([0, 0, 80]), shape.frame) as api.Mat4 };
-    await expect(call('set_cutter', { part: 1, step: 1, shape: off })).rejects.toThrow(/no longer fits/);
+    await expect(call('change_or_remove_cut', { part: 1, step: 1, shape: off })).rejects.toThrow(/no longer fits/);
     expect(cuts()).toHaveLength(2);
   });
 
@@ -99,7 +99,7 @@ describe('a loft keeps its cuts', () => {
     await edits(api.addSectionLoft(plain(8)), api.slicePart(1, { point: [0, 15, 0], normal: [0, 1, 0] }), api.cutPart(1, block(0, 0, 5), subtract));
     const shape = api.cutShape(doc().companion, 1, 2)!;
     expect([cuts()[0]!.open, api.cutShape(doc().companion, 1, 1)]).toEqual([false, null]);
-    await expect(call('set_cutter', { part: 1, step: 1, shape })).rejects.toThrow(/can only be taken out/);
+    await expect(call('change_or_remove_cut', { part: 1, step: 1, shape })).rejects.toThrow(/can only be taken out/);
   });
 });
 

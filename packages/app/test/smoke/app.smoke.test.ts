@@ -3151,7 +3151,7 @@ describe('the app', () => {
     };
     try {
       let call = (await launchWithClaude(file, claudeDir, root)).call;
-      await call('start_stack', { texture });
+      await call('start_texture_layers', { texture });
       await call('add_layer', { texture, layer: { kind: 'fill', name: 'Wash', fill: { rgba: [200, 30, 30, 120] } } });
       const before = sheet(file);
       await call('save_design');
@@ -3223,7 +3223,7 @@ describe('the app', () => {
         const c = img.at(Math.floor(img.width / 2), Math.floor(img.height / 2)), top = Math.max(...c);
         return top - Math.min(...c) < 60 ? '' : ['red', 'green', 'blue'][c.indexOf(top)]!;
       };
-      await call('start_stack', { texture });
+      await call('start_texture_layers', { texture });
       await call('save_design');
       const layers = (Object.values((JSON.parse(textInside(file)!) as { surface: { stacks: Record<string, never> } }).surface.stacks)[0] as unknown as { layers: { id: string; file: string }[] }).layers;
       const paint = layers[1]!;
@@ -4742,8 +4742,8 @@ describe('the app', () => {
       expect(await refs.locator('[data-ref="ref-1"] input[data-field="width"]').isDisabled()).toBe(true);
 
       // Claude: a locked plane can't be resized; a second plane from the same file goes on top
-      await expect(call('set_reference', { id: 'ref-1', width_ft: 50 })).rejects.toThrow(/locked/);
-      await call('set_reference', { file: 'references/side.png', view: 'top' });
+      await expect(call('add_or_change_reference', { id: 'ref-1', width_ft: 50 })).rejects.toThrow(/locked/);
+      await call('add_or_change_reference', { file: 'references/side.png', view: 'top' });
       await expect.poll(() => refs.getAttribute('data-count'), { timeout: 10_000 }).toBe('2');
 
       // Ctrl+Z three times (Claude's plane, the lock, the scale) → one plane, not locked, at its first width
@@ -5595,7 +5595,7 @@ describe('the app', () => {
       expect(Number(/^([^a-z]+) triangles/.exec(expected)![1]!.replace(/\D/g, ''))).toBe(api.allChecks(shaped).report!.triangleCount);
 
       // Claude: fit_to_reference { from_planes: true } → a score for the left view
-      expect(await call('fit_to_reference', { from_planes: true })).toMatch(/left: silhouette score [01]\.\d{3}/);
+      expect(await call('compare_with_reference', { from_planes: true })).toMatch(/left: silhouette score [01]\.\d{3}/);
 
       // Ctrl+Z three times (the move, the scale, the symmetry switch) → the form as made
       for (let i = 0; i < 3; i++) await win.keyboard.press('Control+Z');
@@ -8007,7 +8007,7 @@ describe('the app', () => {
       await expect.poll(selected, { timeout: 10_000 }).toContain(await named(win, 1));
       await win.keyboard.press('Tab');
       await expect.poll(async () => (await editState(win))?.part, { timeout: 10_000 }).toBe(1);
-      expect(textOf(await call('set_part_flags', { ids: [1], flags: { hidden: true } }))).not.toMatch(/refused|error/i);
+      expect(textOf(await call('hide_or_lock_parts', { ids: [1], flags: { hidden: true } }))).not.toMatch(/refused|error/i);
       await expect.poll(() => editState(win), { timeout: 10_000 }).toBeNull();
       await expect.poll(status, { timeout: 10_000 }).toContain(TEXT.model.leftHidden);
       await win.keyboard.press('Control+Z');
@@ -8025,7 +8025,7 @@ describe('the app', () => {
       const panel = win.locator('#tool-panel');
       await expect.poll(() => panel.getAttribute('data-tool'), { timeout: 10_000 }).toBe('inset');
       const before = await undoLabelOf(app);
-      await call('set_part_flags', { ids: [1], flags: { hidden: true } });
+      await call('hide_or_lock_parts', { ids: [1], flags: { hidden: true } });
       await expect.poll(() => panel.count(), { timeout: 10_000 }).toBe(0);
       await expect.poll(() => editState(win), { timeout: 10_000 }).toBeNull();
       await expect.poll(status, { timeout: 10_000 }).toContain(TEXT.model.leftHidden);

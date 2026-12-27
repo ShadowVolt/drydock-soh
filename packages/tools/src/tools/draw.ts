@@ -109,9 +109,8 @@ const drawPictureTool: ToolDef = {
   name: 'draw_picture',
   description:
     'Draws a picture (1 to 2048 px a side) from a list of simple steps and shows it small. It goes on a new layer of a texture (texture), in place of a layer\'s picture (texture and layer), or on faces as a new repeating texture (faces); with none of these it is only drawn, to try it, and nothing changes. ' +
-    'Each step makes a gray over the whole picture (noise, lines, crossing threads, shapes, a gradient) and lays a color or a ramp of colors by it; later steps use it by name, as a mask or to blur, level or warp. It repeats without a seam unless repeats says otherwise. ' +
-    "How a material is put together from the steps is yours. The game lights the surface, so draw no shade, shadow or highlight. Read tool_help draw_picture before the first one: it has each kind's fields.",
-  more:
+    "The game lights the surface, so draw no shade, shadow or highlight. Read tool_help draw_picture before the first one: it has each kind's fields.",
+  more: "Each step makes a gray over the whole picture (noise, lines, crossing threads, shapes, a gradient) and lays a color or a ramp of colors by it; later steps use it by name, as a mask or to blur, level or warp. It repeats without a seam unless repeats says otherwise. How a material is put together from the steps is yours. " +
     'Lengths are pixels, or all inches with px_per_ft; x runs right and y down from the top left corner; angles are degrees, clockwise. Steps are laid from the bottom up on a clear picture. ' +
     'Every step: name, color or ramp, blend, opacity, mask. color is laid as strongly as the gray says; with ramp, [[0, color], [1, color]], the gray picks the color. A step\'s gray, as others read it, has its own mask in it. A step with neither color nor ramp is not drawn and needs a name. ' +
     'fill: gray 1 everywhere. ' +
@@ -148,7 +147,7 @@ const drawPictureTool: ToolDef = {
       const t = entry!.textures.find((x) => x.id === f.texture);
       if (!t) throw new ToolRefused(`${tool}: there is no texture ${f.texture}; palette_report lists them. Nothing was drawn.`);
       const stack = 'stack' in t.source ? entry!.stacks?.[t.source.stack] : undefined;
-      if (!stack) throw new ToolRefused(`${tool}: ${t.name} isn't painted in layers; start_stack makes it so. Nothing was drawn.`);
+      if (!stack) throw new ToolRefused(`${tool}: ${t.name} isn't painted in layers; start_texture_layers makes it so. Nothing was drawn.`);
       const layer = f.layer === undefined ? null : stack.layers.find((l) => l.id === f.layer);
       if (layer === undefined) throw new ToolRefused(`${tool}: ${t.name} has no layer ${f.layer}; it has ${stack.layers.map((l) => l.id).join(', ')}. Nothing was drawn.`);
       if (layer?.kind === 'fill') throw new ToolRefused(`${tool}: ${f.layer} is a fill layer, which holds no picture. Leave layer out for a new one. Nothing was drawn.`);
@@ -156,7 +155,7 @@ const drawPictureTool: ToolDef = {
     }
     const width = f.width ?? own?.[0], height = f.height ?? own?.[1];
     if (width === undefined || height === undefined) throw new ToolRefused(`${tool}: width and height are needed, in pixels`);
-    if (own && (width !== own[0] || height !== own[1])) throw new ToolRefused(`${tool}: the layers of ${f.texture} are ${count(own[0])} x ${count(own[1])} px; leave width and height out, or change the layers' size with resize_stack. Nothing was drawn.`);
+    if (own && (width !== own[0] || height !== own[1])) throw new ToolRefused(`${tool}: the layers of ${f.texture} are ${count(own[0])} x ${count(own[1])} px; leave width and height out, or change the layers' size with resize_texture_layers. Nothing was drawn.`);
 
     const from = {
       width, height, steps: withColors(f.steps, entry),

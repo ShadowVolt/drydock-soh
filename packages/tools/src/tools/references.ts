@@ -77,7 +77,7 @@ const listReferences: ToolDef = {
   name: 'list_references',
   description:
     'Lists the reference pictures, one line each: id, file, view or plane, width, center, opacity, locked, shown. ' +
-    'read_reference shows one; set_reference changes them.',
+    'read_reference shows one; add_or_change_reference changes them.',
   inputSchema: objectSchema({}),
   async handler(s: Session, input): Promise<ToolResult> {
     readInput('list_references', {}, input);
@@ -107,7 +107,7 @@ const readReference: ToolDef = {
     if (mark !== undefined) {
       if (mark.length !== 3 || mark.some((x) => typeof x !== 'number' || !Number.isFinite(x))) throw new ToolRefused('read_reference: mark must be three numbers, [x, y, z] in feet');
       const on = id === undefined ? planesOf(s, 'read_reference').filter((x) => x.shown) : [planeById(s, 'read_reference', id)];
-      if (!on.length) throw new ToolRefused('read_reference: the design has no shown reference picture; add one with set_reference');
+      if (!on.length) throw new ToolRefused('read_reference: the design has no shown reference picture; add one with add_or_change_reference');
       return markedOn(s, on, mark as unknown as Vec3, size);
     }
     if (id === undefined) throw new ToolRefused("read_reference: id is needed (the plane's id, as list_references gives it)");
@@ -153,11 +153,11 @@ const SET_FIELDS = {
 const MOVES = ['origin', 'u', 'v', 'view', 'width_ft', 'scale'] as const;
 
 const vec = (v: unknown[], field: string): Vec3 => {
-  if (v.length !== 3 || v.some((x) => typeof x !== 'number' || !Number.isFinite(x))) throw new ToolRefused(`set_reference: ${field} must be three numbers`);
+  if (v.length !== 3 || v.some((x) => typeof x !== 'number' || !Number.isFinite(x))) throw new ToolRefused(`add_or_change_reference: ${field} must be three numbers`);
   return [v[0] as number, v[1] as number, v[2] as number];
 };
 const pair = (v: unknown, field: string): [number, number] => {
-  if (!Array.isArray(v) || v.length !== 2 || v.some((x) => typeof x !== 'number' || !Number.isFinite(x))) throw new ToolRefused(`set_reference: scale.${field} must be two numbers, [right, up] in feet`);
+  if (!Array.isArray(v) || v.length !== 2 || v.some((x) => typeof x !== 'number' || !Number.isFinite(x))) throw new ToolRefused(`add_or_change_reference: scale.${field} must be two numbers, [right, up] in feet`);
   return [v[0], v[1]];
 };
 
@@ -166,14 +166,14 @@ interface NewPicture { png: Uint8Array; file: string; store: boolean }
 
 /** The picture `file` names: a PNG directly in the design's references folder as it is, or any PNG or JPEG the files may read, to be copied there. */
 async function pictureIn(s: Session, file: string): Promise<NewPicture> {
-  const folder = folderOf(s, 'set_reference');
+  const folder = folderOf(s, 'add_or_change_reference');
   const name = file.replace(/\\/g, '/');
   const isLink = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
-  if (isLink(join(folder, 'references'))) throw new ToolRefused("set_reference: the design's references folder is a link; pictures are kept in a plain folder beside the design");
+  if (isLink(join(folder, 'references'))) throw new ToolRefused("add_or_change_reference: the design's references folder is a link; pictures are kept in a plain folder beside the design");
   const own = /^references\/([^/]+)$/.exec(name)?.[1];
   if (own !== undefined && own !== '.' && own !== '..') {
     const path = join(folder, 'references', own);
-    if (isLink(path)) throw new ToolRefused(`set_reference: ${file} is a link; give the picture itself`);
+    if (isLink(path)) throw new ToolRefused(`add_or_change_reference: ${file} is a link; give the picture itself`);
     let png: Uint8Array | null = null;
     try {
       png = await s.files.read(path, { maxBytes: MAX_PICTURE_BYTES });
@@ -181,14 +181,14 @@ async function pictureIn(s: Session, file: string): Promise<NewPicture> {
       return { png, file: name, store: false };
     } catch (e) {
       // Not there, or no PNG: read below as any other file is.
-      if (png === null && !(e instanceof FileRefused && e.missing)) throw new ToolRefused(`set_reference: ${(e as Error).message}`);
+      if (png === null && !(e instanceof FileRefused && e.missing)) throw new ToolRefused(`add_or_change_reference: ${(e as Error).message}`);
     }
   }
   let bytes: Uint8Array;
   try {
     bytes = await s.files.read(own === undefined ? file : join(folder, name), { maxBytes: MAX_PICTURE_BYTES });
   } catch (e) {
-    throw new ToolRefused(`set_reference: ${(e as Error).message}`);
+    throw new ToolRefused(`add_or_change_reference: ${(e as Error).message}`);
   }
   try {
     pictureSize(bytes);
@@ -196,42 +196,42 @@ async function pictureIn(s: Session, file: string): Promise<NewPicture> {
     const { png } = resizeToLimit(bytes, 4096);
     return { png, file: `references/${name.split('/').pop()!.replace(/\.[^.]*$/, '')}.png`, store: true };
   } catch (e) {
-    throw new ToolRefused(`set_reference: ${file} can't be read: ${(e as Error).message.replace(/^\w+: /, '')}`);
+    throw new ToolRefused(`add_or_change_reference: ${file} can't be read: ${(e as Error).message.replace(/^\w+: /, '')}`);
   }
 }
 
 const setReferenceTool: ToolDef = {
-  name: 'set_reference',
+  name: 'add_or_change_reference',
   description:
     'Adds, changes or removes a reference plane. Without id it adds one from file (a PNG or JPEG in the project folder). ' +
     'A locked plane takes no move or size until locked: false is sent.',
   more: 'Adds, changes or removes a reference plane. Without id it adds one from file, a PNG or JPEG in the project folder; a PNG copy is kept in references.',
   inputSchema: objectSchema(SET_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
-    const f = readInput('set_reference', SET_FIELDS, input);
-    const doc = s.requireDoc('set_reference');
+    const f = readInput('add_or_change_reference', SET_FIELDS, input);
+    const doc = s.requireDoc('add_or_change_reference');
     const given = Object.keys(f).filter((k) => (f as Record<string, unknown>)[k] !== undefined);
     if (f.remove !== undefined) {
-      if (f.remove !== true || f.id === undefined || given.length !== 2) throw new ToolRefused('set_reference: remove is true, with id alone');
-      const p = planeById(s, 'set_reference', f.id);
+      if (f.remove !== true || f.id === undefined || given.length !== 2) throw new ToolRefused('add_or_change_reference: remove is true, with id alone');
+      const p = planeById(s, 'add_or_change_reference', f.id);
       const r = await s.companionEdit(removeReference(p.id));
       return { ...r, text: `Removed ${p.id}; ${p.file} stays in the folder.` };
     }
-    if (f.view !== undefined && !(VIEW_CHOICES as readonly string[]).includes(f.view)) throw new ToolRefused(`set_reference: view is one of ${VIEW_CHOICES.join(', ')}`);
-    if ((f.u !== undefined || f.v !== undefined) && f.view !== 'chosen') throw new ToolRefused("set_reference: u and v go with view: 'chosen'");
-    if (f.view === 'chosen' && (f.u === undefined || f.v === undefined)) throw new ToolRefused("set_reference: view: 'chosen' needs u and v");
-    if (f.width_ft !== undefined && f.scale !== undefined) throw new ToolRefused('set_reference: give width_ft or scale, not both');
-    if (f.width_ft !== undefined && !(f.width_ft > 0)) throw new ToolRefused('set_reference: width_ft is a number of feet above 0');
-    if (f.opacity !== undefined && !(f.opacity >= 0 && f.opacity <= 1)) throw new ToolRefused('set_reference: opacity is a number from 0 to 1');
+    if (f.view !== undefined && !(VIEW_CHOICES as readonly string[]).includes(f.view)) throw new ToolRefused(`add_or_change_reference: view is one of ${VIEW_CHOICES.join(', ')}`);
+    if ((f.u !== undefined || f.v !== undefined) && f.view !== 'chosen') throw new ToolRefused("add_or_change_reference: u and v go with view: 'chosen'");
+    if (f.view === 'chosen' && (f.u === undefined || f.v === undefined)) throw new ToolRefused("add_or_change_reference: view: 'chosen' needs u and v");
+    if (f.width_ft !== undefined && f.scale !== undefined) throw new ToolRefused('add_or_change_reference: give width_ft or scale, not both');
+    if (f.width_ft !== undefined && !(f.width_ft > 0)) throw new ToolRefused('add_or_change_reference: width_ft is a number of feet above 0');
+    if (f.opacity !== undefined && !(f.opacity >= 0 && f.opacity <= 1)) throw new ToolRefused('add_or_change_reference: opacity is a number from 0 to 1');
 
     let plane: ReferencePlane;
     let pic: NewPicture | null = null;
     if (f.id !== undefined) {
-      plane = planeById(s, 'set_reference', f.id);
-      if (f.file !== undefined) throw new ToolRefused("set_reference: a plane's file can't change; add a new plane for another picture");
-      if (plane.locked && MOVES.some((k) => f[k] !== undefined)) throw new ToolRefused(`set_reference: ${plane.id} is locked; send locked: false first, or ask the user to unlock it`);
+      plane = planeById(s, 'add_or_change_reference', f.id);
+      if (f.file !== undefined) throw new ToolRefused("add_or_change_reference: a plane's file can't change; add a new plane for another picture");
+      if (plane.locked && MOVES.some((k) => f[k] !== undefined)) throw new ToolRefused(`add_or_change_reference: ${plane.id} is locked; send locked: false first, or ask the user to unlock it`);
     } else {
-      if (f.file === undefined) throw new ToolRefused("set_reference: a new plane needs file, a PNG or JPEG in the project folder, or 'references/<name>.png'");
+      if (f.file === undefined) throw new ToolRefused("add_or_change_reference: a new plane needs file, a PNG or JPEG in the project folder, or 'references/<name>.png'");
       pic = await pictureIn(s, f.file);
       const [w, h] = pngSize(pic.png);
       // As the panel: a new plane goes on the left view unless told otherwise; a chosen one starts from the left frame too.
@@ -239,7 +239,7 @@ const setReferenceTool: ToolDef = {
       try {
         plane = newReferencePlane(doc.design, doc.companion, pic.file, start, h / w);
       } catch (e) {
-        throw new ToolRefused(`set_reference: ${(e as Error).message}`);
+        throw new ToolRefused(`add_or_change_reference: ${(e as Error).message}`);
       }
     }
     try {
@@ -247,7 +247,7 @@ const setReferenceTool: ToolDef = {
         const u = vec(f.u!, 'u'), v = vec(f.v!, 'v');
         const len = (a: Vec3): number => Math.hypot(a[0], a[1], a[2]);
         if (Math.abs(len(u) - 1) > 1e-6 || Math.abs(len(v) - 1) > 1e-6 || Math.abs(u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) > 1e-6) {
-          throw new ToolRefused('set_reference: u and v must be unit and square to each other');
+          throw new ToolRefused('add_or_change_reference: u and v must be unit and square to each other');
         }
         plane = { ...plane, view: null, u, v };
       } else if (f.view !== undefined) plane = { ...plane, view: f.view as ReferenceView, ...referenceFrame(f.view as ReferenceView) };
@@ -255,7 +255,7 @@ const setReferenceTool: ToolDef = {
       if (f.width_ft !== undefined) plane = { ...plane, widthFt: f.width_ft, heightFt: (plane.heightFt / plane.widthFt) * f.width_ft };
       if (f.scale !== undefined) {
         const sc = f.scale as { a?: unknown; b?: unknown; real_ft?: unknown };
-        if (typeof sc.real_ft !== 'number' || !Number.isFinite(sc.real_ft)) throw new ToolRefused('set_reference: scale.real_ft must be a number of feet');
+        if (typeof sc.real_ft !== 'number' || !Number.isFinite(sc.real_ft)) throw new ToolRefused('add_or_change_reference: scale.real_ft must be a number of feet');
         plane = scaleReference(plane, pair(sc.a, 'a'), pair(sc.b, 'b'), sc.real_ft);
       }
       if (f.opacity !== undefined) plane = { ...plane, opacity: f.opacity };
@@ -263,12 +263,12 @@ const setReferenceTool: ToolDef = {
       if (f.shown !== undefined) plane = { ...plane, shown: f.shown };
     } catch (e) {
       if (e instanceof ToolRefused) throw e;
-      throw new ToolRefused(`set_reference: ${(e as Error).message}`);
+      throw new ToolRefused(`add_or_change_reference: ${(e as Error).message}`);
     }
     // The copy comes last, so a call refused above leaves none.
     if (pic?.store) plane = { ...plane, file: await storeReference(s, pic) };
     const r = await s.companionEdit(setReference(plane));
-    const stored = s.requireDoc('set_reference').companion.references.find((p) => p.id === plane.id) ?? plane;
+    const stored = s.requireDoc('add_or_change_reference').companion.references.find((p) => p.id === plane.id) ?? plane;
     return { ...r, text: `${f.id === undefined ? 'Added' : 'Changed'} ${planeLine(stored)}.` };
   },
 };
@@ -351,9 +351,9 @@ async function storeNamed(s: Session, dir: string, folder: string, name: string,
 /** A new plane's picture in the design's references folder: its path from the design's folder. */
 async function storeReference(s: Session, pic: NewPicture): Promise<string> {
   try {
-    return await storeNamed(s, join(folderOf(s, 'set_reference'), 'references'), 'references', pic.file.slice('references/'.length), pic.png);
+    return await storeNamed(s, join(folderOf(s, 'add_or_change_reference'), 'references'), 'references', pic.file.slice('references/'.length), pic.png);
   } catch (e) {
-    throw new ToolRefused(`set_reference: the picture can't be copied into the references folder: ${(e as Error).message}`);
+    throw new ToolRefused(`add_or_change_reference: the picture can't be copied into the references folder: ${(e as Error).message}`);
   }
 }
 

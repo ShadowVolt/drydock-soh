@@ -46,7 +46,7 @@ export type SmoothingOp = 'shadeFaces' | 'markEdges';
 
 export const SMOOTHING_DOCS: Readonly<Record<SmoothingOp, EditDoc>> = {
   shadeFaces: {
-    summary: 'Shades faces of a Hull or Mesh part smooth or flat. Only normals change. For whole parts by an angle: smoothParts.',
+    summary: 'Shades faces of a Hull or Mesh part smooth or flat. Only normals change. For whole parts by an angle: shade_parts_smooth.',
     params: {
       elements: {
         anyOf: FACE_FORMS,

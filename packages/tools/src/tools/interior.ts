@@ -28,13 +28,13 @@ const ids = (list: readonly number[]): string => (list.length ? list.join(', ') 
 /** The stale entries, a line each, as the core words them. */
 const staleLines = (stale: readonly StaleEntry[]): string[] =>
   stale.length
-    ? [`${plural(stale.length, "companion entry can't", "companion entries can't")} be applied to the design as it is now; they stay in the file until drop_stale_entries:`, ...stale.map((x) => `- ${x.text}`)]
+    ? [`${plural(stale.length, "companion entry can't", "companion entries can't")} be applied to the design as it is now; they stay in the file until delete_broken_records:`, ...stale.map((x) => `- ${x.text}`)]
     : [];
 
 const END_SCHEMA: JsonSchema = {
   type: 'object',
   properties: {
-    part: { type: 'integer', description: "a part id: the route starts or ends at that part's crew spot (crew_spots lists them)" },
+    part: { type: 'integer', description: "a part id: the route starts or ends at that part's crew spot (list_crew_spots lists them)" },
     at: { type: 'array', items: { type: 'number' }, description: 'a point [x, y, z] in feet' },
   },
   additionalProperties: false,
@@ -116,38 +116,38 @@ const LEG_WORDS: Readonly<Record<string, string>> = {
 };
 
 const explainRouteTool: ToolDef = {
-  name: 'explain_route',
+  name: 'check_crew_route',
   description:
     'Walks the crew route between two places as the game does, on foot and with the lifts crew ride: which of the two the game takes, each leg, and where and why it breaks. ' +
     'Doors open and gear up unless state says otherwise.',
   inputSchema: objectSchema(ROUTE_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
-    const { from, to, state, probe, all } = readInput('explain_route', ROUTE_FIELDS, input);
-    const doc = s.requireDoc('explain_route');
+    const { from, to, state, probe, all } = readInput('check_crew_route', ROUTE_FIELDS, input);
+    const doc = s.requireDoc('check_crew_route');
     const d = doc.design;
     let a: ProbeEnd;
     let b: ProbeEnd;
     let st: DesignState;
     if (probe !== undefined) {
       if (from !== undefined || to !== undefined || state !== undefined) {
-        throw new ToolRefused('explain_route: give a saved probe by name, or from and to, not both');
+        throw new ToolRefused('check_crew_route: give a saved probe by name, or from and to, not both');
       }
       const saved = doc.companion.probes.find((p) => p.name === probe);
       if (!saved) {
         const names = doc.companion.probes.map((p) => `"${p.name}"`);
-        throw new ToolRefused(`explain_route: there is no saved probe "${probe}"${names.length ? `; the saved probes are ${names.join(', ')}` : ' (none are saved; save_probe keeps one)'}`);
+        throw new ToolRefused(`check_crew_route: there is no saved probe "${probe}"${names.length ? `; the saved probes are ${names.join(', ')}` : ' (none are saved; save_route keeps one)'}`);
       }
       a = saved.from;
       b = saved.to;
       st = saved.state;
     } else {
-      if (from === undefined || to === undefined) throw new ToolRefused('explain_route: give from and to, or the name of a saved probe (list_probes shows them)');
+      if (from === undefined || to === undefined) throw new ToolRefused('check_crew_route: give from and to, or the name of a saved probe (list_routes shows them)');
       a = routeEnd(doc.design, doc.companion as unknown as Companion, 'from', from);
       b = routeEnd(doc.design, doc.companion as unknown as Companion, 'to', to);
       st = stateOf(state);
     }
-    const pa = placeOf('explain_route', d, a);
-    const pb = placeOf('explain_route', d, b);
+    const pa = placeOf('check_crew_route', d, a);
+    const pb = placeOf('check_crew_route', d, b);
     const r = routeInShip(d, doc.companion as unknown as Companion, pa, pb, st);
     // The way the game takes is the one told leg by leg; with none, where the way with lifts breaks, which goes further than the one on foot.
     const e = r.withLifts && (r.gameTakes === 'lift' || (r.gameTakes === null && r.withLifts.failure)) ? r.withLifts : r.walk;
@@ -170,11 +170,11 @@ const explainRouteTool: ToolDef = {
 };
 /** An end of explain_route: a probe's, or a room by name, which is a place on its floor. */
 function routeEnd(d: Design, companion: Companion, field: string, v: Record<string, unknown>): ProbeEnd {
-  if (!Object.hasOwn(v, 'room')) return endOf('explain_route', field, v);
-  if (Object.keys(v).length !== 1 || typeof v.room !== 'string') throw new ToolRefused(`explain_route: ${field} must be one of { part }, { at } and { room: name }`);
-  const { row } = roomNamed('explain_route', d, companion, v.room);
+  if (!Object.hasOwn(v, 'room')) return endOf('check_crew_route', field, v);
+  if (Object.keys(v).length !== 1 || typeof v.room !== 'string') throw new ToolRefused(`check_crew_route: ${field} must be one of { part }, { at } and { room: name }`);
+  const { row } = roomNamed('check_crew_route', d, companion, v.room);
   const at = floorPlace({ design: d, companion }, row);
-  if (!at) throw new ToolRefused(`explain_route: nobody can walk in ${row.name}, so no route starts or ends there`);
+  if (!at) throw new ToolRefused(`check_crew_route: nobody can walk in ${row.name}, so no route starts or ends there`);
   return { at };
 }
 
@@ -193,17 +193,17 @@ function pageOf<T>(tool: string, all: readonly T[], offset: number): { readonly 
 const SETS_FIELDS = { station: { type: 'integer', description: 'only this station or console' }, offset: OFFSET } as const;
 
 const stationSetsTool: ToolDef = {
-  name: 'station_sets',
+  name: 'list_station_sets',
   description:
     "Lists each station's and console's set: the parts that make one terminal with it (desk, seat, screens nearby in its room), by id, with the companion's adds and removes. Moving a set means transform_parts on its members. set_station_set changes one.",
   inputSchema: objectSchema(SETS_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
-    const { station, offset = 0 } = readInput('station_sets', SETS_FIELDS, input);
-    const doc = s.requireDoc('station_sets');
+    const { station, offset = 0 } = readInput('list_station_sets', SETS_FIELDS, input);
+    const doc = s.requireDoc('list_station_sets');
     const r = stationSets(doc.design, doc.companion);
     const sets = station === undefined ? r.sets : r.sets.filter((x) => x.station === station);
-    if (station !== undefined && !sets.length) throw new ToolRefused(`station_sets: part ${station} is no station or console`);
-    const page = pageOf('station_sets', sets, offset);
+    if (station !== undefined && !sets.length) throw new ToolRefused(`list_station_sets: part ${station} is no station or console`);
+    const page = pageOf('list_station_sets', sets, offset);
     const lines = [sets.length ? `${plural(sets.length, 'station set')}${page.said}:` : 'The design has no stations or consoles.'];
     for (const x of page.rows) {
       const changed = [x.added.length ? `added ${ids(x.added)}` : '', x.removed.length ? `taken out ${ids(x.removed)}` : ''].filter(Boolean).join(', ');
@@ -217,17 +217,17 @@ const stationSetsTool: ToolDef = {
 const SPOTS_FIELDS = { part: { type: 'integer', description: "only this part's crew spots" }, offset: OFFSET } as const;
 
 const crewSpotsTool: ToolDef = {
-  name: 'crew_spots',
+  name: 'list_crew_spots',
   description:
     "Where each part's crew are and the way they face, as the game places them: a station's operator, a console's user, a turret's gunner, a berth's sleeper, a post's occupant, a medic station's patient. A seated body's place is its hips, a standing one's its feet. Every part's, or one part's.",
   inputSchema: objectSchema(SPOTS_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
-    const { part, offset = 0 } = readInput('crew_spots', SPOTS_FIELDS, input);
-    const d = s.requireDoc('crew_spots').design;
-    if (part !== undefined && !questions.part(d, part)) throw new ToolRefused(`crew_spots: the design has no part ${part}; list_parts shows the ids`);
+    const { part, offset = 0 } = readInput('list_crew_spots', SPOTS_FIELDS, input);
+    const d = s.requireDoc('list_crew_spots').design;
+    if (part !== undefined && !questions.part(d, part)) throw new ToolRefused(`list_crew_spots: the design has no part ${part}; list_parts shows the ids`);
     const spots = crewSpots(d, part);
     if (!spots.length) return { text: part === undefined ? 'The design has no crew spots.' : `Part ${part} has no crew spot.` };
-    const page = pageOf('crew_spots', spots, offset);
+    const page = pageOf('list_crew_spots', spots, offset);
     const lines = [`${plural(spots.length, 'crew spot')}${page.said}:`];
     for (const x of page.rows) {
       lines.push(`- part ${x.partId} ${x.kind}: at ${point(x.at)}, facing ${point(x.facing)}${x.posture ? `, ${x.posture}` : ''}${x.facesScreen ? ', facing its screen' : ''}`);
@@ -262,8 +262,8 @@ const setStationSetTool = companionTool(
 );
 
 const saveProbeTool = companionTool(
-  'save_probe',
-  'Keeps a route probe by name, to walk again later with explain_route: its two ends and the state of doors and gear. A probe of the same name is replaced.',
+  'save_route',
+  'Keeps a route probe by name, to walk again later with check_crew_route: its two ends and the state of doors and gear. A probe of the same name is replaced.',
   {
     name: { type: 'string', required: true, description: "the probe's name" },
     from: { type: 'object', required: true, description: 'where the walk starts: { part: id } or { at: [x, y, z] }', schema: END_SCHEMA },
@@ -273,34 +273,34 @@ const saveProbeTool = companionTool(
   (v) =>
     saveProbe({
       name: v.name as string,
-      from: endOf('save_probe', 'from', v.from as Record<string, unknown>),
-      to: endOf('save_probe', 'to', v.to as Record<string, unknown>),
+      from: endOf('save_route', 'from', v.from as Record<string, unknown>),
+      to: endOf('save_route', 'to', v.to as Record<string, unknown>),
       state: stateOf(v.state as Record<string, unknown> | undefined),
     }),
 );
 
 const deleteProbeTool = companionTool(
-  'delete_probe',
+  'delete_route',
   'Removes a saved probe by its name.',
   { name: { type: 'string', required: true, description: "the probe's name" } },
   (v) => deleteProbe(v.name as string),
 );
 
 const dropStaleTool = companionTool(
-  'drop_stale_entries',
-  "Removes the companion entries that can't be applied to the design as it is now, and nothing else: station-set changes that station_sets reports (a part the design no longer holds, a change that can't be made), and saved probes that start or end at a part the design no longer holds.",
+  'delete_broken_records',
+  "Removes the companion entries that can't be applied to the design as it is now, and nothing else: station-set changes that list_station_sets reports (a part the design no longer holds, a change that can't be made), and saved probes that start or end at a part the design no longer holds.",
   {},
   () => dropStaleEntries(),
 );
 
 const listProbesTool: ToolDef = {
-  name: 'list_probes',
-  description: 'Lists the route probes saved with the design (save_probe keeps them): the name of each, its two ends and the state of doors and gear. explain_route walks one by name.',
+  name: 'list_routes',
+  description: 'Lists the route probes saved with the design (save_route keeps them): the name of each, its two ends and the state of doors and gear. check_crew_route walks one by name.',
   inputSchema: objectSchema({}),
   async handler(s: Session, input): Promise<ToolResult> {
-    readInput('list_probes', {}, input);
-    const probes = s.requireDoc('list_probes').companion.probes;
-    if (!probes.length) return { text: 'There are no saved probes. save_probe keeps one.' };
+    readInput('list_routes', {}, input);
+    const probes = s.requireDoc('list_routes').companion.probes;
+    if (!probes.length) return { text: 'There are no saved probes. save_route keeps one.' };
     const end = (e: ProbeEnd): string => ('part' in e ? `part ${e.part}` : point(e.at));
     return {
       text: [
@@ -368,11 +368,11 @@ const fixLine = ({ key, made, note, cost }: DimFix): string =>
 const KEYS = { type: 'array', items: { type: 'string' } } as const;
 
 const dimRoomFixesTool = roomTool(
-  'dim_room_fixes',
+  'fix_dim_room',
   'What keeps a Dim room readable: windows that glow on the inside and seats in bright light. With the room alone, lists these fixes and what each costs, and changes nothing. make and remove take their keys, one undo step.',
   { room: ROOM, make: { ...KEYS, description: 'keys of fixes to make' }, remove: { ...KEYS, description: 'keys of fixes to take away' } },
   (s, v) => {
-    const tool = 'dim_room_fixes';
+    const tool = 'fix_dim_room';
     const [make, remove] = [(v.make ?? []) as string[], (v.remove ?? []) as string[]];
     const { design, companion } = pairOf(s, tool);
     if (make.length || remove.length) {

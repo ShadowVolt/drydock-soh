@@ -61,7 +61,7 @@ const ALLOW: readonly { doc?: string; ref: string; why: string }[] = [
   { doc: 'docs/claude-tools.md', ref: 'tool:replace_changed', why: 'a field of save_design, not a tool' },
   { doc: 'docs/claude-tools.md', ref: 'tool:drop_frames', why: 'a field of set_turret, not a tool' },
   { doc: 'docs/claude-tools.md', ref: 'tool:save_png', why: 'a field of render_u_v, not a tool' },
-  { doc: 'docs/claude-tools.md', ref: 'tool:replace_walked', why: 'a field of resize_room, edit_room and add_corridor, not a tool' },
+  { doc: 'docs/claude-tools.md', ref: 'tool:replace_walked', why: 'a field of resize_room, set_room_shape and add_corridor, not a tool' },
   { ref: 'core-failure.json', why: 'written by the app into its settings folder when the core fails' },
   { doc: 'docs/claude-tools.md', ref: 'claude_desktop_config.json', why: 'Claude Desktop\'s own config file' },
 ];

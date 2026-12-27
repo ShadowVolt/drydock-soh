@@ -11,7 +11,7 @@ const roomOf = (pair: Pair, key: string): RoomRecord => recordsOf(pair.companion
 
 // addUse, berthHere, and setRoom's access for storage. What was added and what is still wrong with it (roomUses).
 const addUse = roomTool(
-  'add_use',
+  'add_station_or_berth',
   'Adds what a room is for, with the hidden parts it needs. set_room store opens a store, and add_entrance hangar makes a hangar.',
   {
     room: ROOM,
@@ -24,7 +24,7 @@ const addUse = roomTool(
     on_station: { type: 'integer', description: 'for a berth, in place of at: the station whose crew member starts there' },
   },
   (s, v) => {
-    const tool = 'add_use';
+    const tool = 'add_station_or_berth';
     const pair = pairOf(s, tool);
     const { key, row } = keptRoom(tool, pair, v.room);
     if (v.on_station !== undefined) {
@@ -50,8 +50,8 @@ const addUse = roomTool(
 );
 
 // attachUse.
-const attachUse = roomTool('attach_use', 'Has a station, screen, seat or berth take its place from an object and move with it.', { part: { type: 'integer', required: true, description: 'the station, screen, seat or berth' }, to: { type: 'integer', description: 'the object; left out, it stays where it is from then on' } }, (s, v) =>
-  roomStep(s, 'attach_use', v.to === undefined ? 'Detach' : 'Attach', [attachUseEdit(v.part, v.to)], () => (v.to === undefined ? `Part ${v.part} stays where it is now.` : `Part ${v.part} moves with part ${v.to} now.`)));
+const attachUse = roomTool('attach_to_object', 'Has a station, screen, seat or berth take its place from an object and move with it.', { part: { type: 'integer', required: true, description: 'the station, screen, seat or berth' }, to: { type: 'integer', description: 'the object; left out, it stays where it is from then on' } }, (s, v) =>
+  roomStep(s, 'attach_to_object', v.to === undefined ? 'Detach' : 'Attach', [attachUseEdit(v.part, v.to)], () => (v.to === undefined ? `Part ${v.part} stays where it is now.` : `Part ${v.part} moves with part ${v.to} now.`)));
 
 /** The stations whose user stands: they get no seat. */
 const STANDING: ReadonlySet<number> = new Set(Object.entries(PART_TYPES as Readonly<Record<string, number>>).filter(([n]) => /^Station(Medic|Transporter)/.test(n)).map(([, t]) => t));
@@ -65,10 +65,10 @@ const MARKS: Readonly<Record<string, string>> = {
 
 const SOLID: Readonly<Record<Solidity, string>> = { through: 'People walk through', block: 'One box stops people at', shape: 'People are stopped by the shape of' };
 // setSolid, solidityOf.
-const setSolid = roomTool('set_solid', 'Sets how objects meet people.', { parts: { type: 'array', required: true, items: { type: 'integer' }, description: 'the objects' }, how: { type: 'string', required: true, description: 'through: people walk through; block: one box stops them; shape: its shape does, so people pass under an arch', schema: { type: 'string', enum: ['through', 'block', 'shape'] } } }, (s, v) => {
-  if (!v.parts.length) refuse('set_solid', 'name an object or more.');
+const setSolid = roomTool('set_collision', 'Sets how objects meet people.', { parts: { type: 'array', required: true, items: { type: 'integer' }, description: 'the objects' }, how: { type: 'string', required: true, description: 'through: people walk through; block: one box stops them; shape: its shape does, so people pass under an arch', schema: { type: 'string', enum: ['through', 'block', 'shape'] } } }, (s, v) => {
+  if (!v.parts.length) refuse('set_collision', 'name an object or more.');
   const ids = (v.parts as number[]).map(String);
-  return roomStep(s, 'set_solid', 'Change how objects meet people', [setSolidEdit(v.parts as number[], v.how as Solidity)], () => `${SOLID[v.how as Solidity]} ${ids.length === 1 ? 'part' : 'parts'} ${listed(ids)} now.`);
+  return roomStep(s, 'set_collision', 'Change how objects meet people', [setSolidEdit(v.parts as number[], v.how as Solidity)], () => `${SOLID[v.how as Solidity]} ${ids.length === 1 ? 'part' : 'parts'} ${listed(ids)} now.`);
 });
 
 // layCrewPaths, pathScore. In place of the plain generateWalkPaths tool. Paths laid and kept, and the berths and stations still not reached, by room.
@@ -80,7 +80,7 @@ const generateWalkPaths = roomTool('generate_walk_paths', "Lays the crew's paths
   const pair = pairOf(s, tool);
   const rows = roomsOf(pair.design, pair.companion);
   const found = rows.filter((r) => r.key === null && r.kind !== 'look-only');
-  if (!v.rooms && !rows.some((r) => r.key !== null) && found.length) refuse(tool, `all ${plural(found.length, 'room')} of this ship ${found.length === 1 ? 'was' : 'were'} made outside Drydock, which lays paths only in rooms it keeps track of. Ask the user whether it may; with a yes, call adopt_room with all: true, then this again.`);
+  if (!v.rooms && !rows.some((r) => r.key !== null) && found.length) refuse(tool, `all ${plural(found.length, 'room')} of this ship ${found.length === 1 ? 'was' : 'were'} made outside Drydock, which lays paths only in rooms it keeps track of. Ask the user whether it may; with a yes, call take_over_room with all: true, then this again.`);
   const rooms = v.rooms ? keptRooms(tool, pair, v.rooms as string[]).map((r) => r.key) : undefined;
   if (rooms && !rooms.length) refuse(tool, 'name a room or more, or leave rooms out for the whole ship.');
   return roomStep(s, tool, 'Lay crew paths', [layCrewPaths({ ...(rooms ? { rooms } : {}), ...(v.replace ? { replace: true } : {}) }), ...(v.keep === undefined ? [] : [keepCrewPaths(v.keep)])], (after, before) => {
@@ -93,7 +93,7 @@ const generateWalkPaths = roomTool('generate_walk_paths', "Lays the crew's paths
     const lines = [`Crew paths: ${fresh} laid, ${all.size - fresh} kept as they were.`];
     if (was!.unreached !== now!.unreached) lines.push(`Trips from a berth to a station with no way: ${now!.unreached}, ${was!.unreached} before.`);
     if (now!.stopped) lines.push(`Trips over a path that runs into something: ${now!.stopped}. The check names the paths.`);
-    if (!v.rooms && found.length) lines.push(`${plural(found.length, 'room')} made outside Drydock ${found.length === 1 ? 'was' : 'were'} left out: ${listed(found.map((r) => r.name), 4)}. adopt_room takes them over, with the user's yes.`);
+    if (!v.rooms && found.length) lines.push(`${plural(found.length, 'room')} made outside Drydock ${found.length === 1 ? 'was' : 'were'} left out: ${listed(found.map((r) => r.name), 4)}. take_over_room takes them over, with the user's yes.`);
     return lines;
   });
 });

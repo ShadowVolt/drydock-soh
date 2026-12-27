@@ -10,7 +10,7 @@ import { questions } from '../questions';
 import { objectSchema, readInput, ToolRefused, type ToolDef, type ToolResult } from '../tool';
 import { partsText, withSets } from './things';
 
-const NAME = 'copy_parts';
+const NAME = 'copy_parts_to_point';
 const FIELDS = {
   ids: { type: 'array', required: true, description: 'the parts to copy, by id', items: { type: 'integer' } },
   to: { type: 'array', required: true, description: "where the copies' box center goes, [x, y, z] in feet", items: { type: 'number' } },
@@ -25,9 +25,8 @@ const copyPartsTool: ToolDef = {
   name: NAME,
   description:
     'Copies parts of the open design to a point: the copies get new ids and their box center lands on `to`. ' +
-    "A hull's panel lines and the rest of a station's, console's or turret's set come along (alone: true leaves them); lines shared with hulls not copied stay. " +
-    "Ties among the copied parts (a void's door, say) follow the copies; ties to parts not copied are cleared. Copies of linked copies are parts of their own. " +
-    "A captain's berth or headlight bulb, of which the game allows one, takes the place of the design's own. The user's clipboard is never read.",
+    "A hull's panel lines and the rest of a station's, console's or turret's set come along (alone: true leaves them); lines shared with hulls not copied stay. ",
+  more: "Ties among the copied parts (a void's door, say) follow the copies; ties to parts not copied are cleared. Copies of linked copies are parts of their own. A captain's berth or headlight bulb, of which the game allows one, takes the place of the design's own. The user's clipboard is never read.",
   inputSchema: objectSchema(FIELDS),
   async handler(s, input): Promise<ToolResult> {
     const v = readInput(NAME, FIELDS, input);

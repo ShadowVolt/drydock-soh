@@ -177,7 +177,7 @@ describe('check and explain_problem', () => {
     expect(s.lastProblems.map((p) => p.id)).toContain('operator-seated-at-floor');
   });
 
-  it('a check with shape_notes does not renumber the regular problems either', async () => {
+  it('a check with find_shape_faults does not renumber the regular problems either', async () => {
     const s = await poker();
     const plain = (await call(s, 'check', { limit: 200 })).text;
     const shaped = (await call(s, 'check', { shape_notes: true, limit: 200 })).text;
@@ -313,8 +313,8 @@ describe('list_parts, get_part and measure', () => {
     const s = await hold();
     const doc = s.requireDoc('t');
     const [a, b] = doc.design.parts.map((p) => p.id);
-    await call(s, 'set_part_flags', { ids: [a], flags: { hidden: true } });
-    await call(s, 'set_part_flags', { ids: [b], flags: { locked: true } });
+    await call(s, 'hide_or_lock_parts', { ids: [a], flags: { hidden: true } });
+    await call(s, 'hide_or_lock_parts', { ids: [b], flags: { locked: true } });
     await call(s, 'name_part', { id: a, name: 'Bridge' });
     const all = (await call(s, 'list_parts')).text.split('\n');
     const rowA = all.find((l) => l.startsWith(`${a} `))!;
@@ -331,7 +331,7 @@ describe('list_parts, get_part and measure', () => {
   it('get_part says hidden and locked in words, keeps the raw bits for others, and gives the name', async () => {
     const s = await hold();
     const room = s.requireDoc('t').design.parts.find((p) => p.type === PART_TYPES.Room)!;
-    await call(s, 'set_part_flags', { ids: [room.id], flags: { hidden: true, locked: true } });
+    await call(s, 'hide_or_lock_parts', { ids: [room.id], flags: { hidden: true, locked: true } });
     await call(s, 'name_part', { id: room.id, name: 'Main hold' });
     const r = (await call(s, 'get_part', { id: room.id })).text;
     expect(r).toMatch(/^Name: "Main hold"$/m);
@@ -381,15 +381,15 @@ describe('list_parts, get_part and measure', () => {
   });
 });
 
-describe('fit_report', () => {
+describe('check_rooms_in_hull', () => {
   it('lists the rooms when the interior fits, and the vertices outside the hull when it does not', async () => {
     const s = await hold();
-    expect((await call(s, 'fit_report')).text).toMatch(/Hold/);
+    expect((await call(s, 'check_rooms_in_hull')).text).toMatch(/Hold/);
     const out = new Session(rootedFiles('.'));
     await call(out, 'new_design');
     await call(out, 'apply_edits', { edits: [{ op: 'addRoom', args: [{ box: [[0, 0, 0], [12, 10, 8]] }, { name: 'Hold' }] }] });
     await call(out, 'add_part_of_type', { type: 'Hull', geom: { faces: box([4, 4, 4], [8, 8, 6]) } });
-    const r = await call(out, 'fit_report');
+    const r = await call(out, 'check_rooms_in_hull');
     expect(r.text).toMatch(/does not fit/i);
     expect(r.text).toMatch(/Hold: \d+ vertices? outside the hull/);
   });
@@ -420,7 +420,7 @@ describe('part type tools', () => {
 
 describe('the inspect tools are listed', () => {
   it('every one is in the tool list once', () => {
-    for (const n of ['get_design_summary', 'list_parts', 'get_part', 'measure', 'fit_report', 'check', 'explain_problem', 'list_part_types', 'describe_part_type', 'render_view']) {
+    for (const n of ['get_design_summary', 'list_parts', 'get_part', 'measure', 'check_rooms_in_hull', 'check', 'explain_problem', 'list_part_types', 'describe_part_type', 'render_view']) {
       expect(tools.filter((t) => t.name === n), n).toHaveLength(1);
     }
   });

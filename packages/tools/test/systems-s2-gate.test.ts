@@ -163,7 +163,7 @@ async function snap(s: Session): Promise<{ bytes: string; companion: string; q12
     companion: api.writeCompanion(d.companion),
     q125: (await call(s, 'systems_report', { quality: 125 })).text,
     q252: (await call(s, 'systems_report', { quality: 252 })).text,
-    crew: (await call(s, 'crew_roles')).text,
+    crew: (await call(s, 'list_crew_roles')).text,
     volumes: api.allocations(d.design),
   };
 }
@@ -286,25 +286,25 @@ describe('Systems S2 part 1 gate', () => {
     expect(await snap(again)).toEqual(end);
   }, T);
 
-  it('2. crew_roles: the ship flies itself; with the helm walled off from its berth it does not; a wall elsewhere and undo leave it flying', async () => {
+  it('2. list_crew_roles: the ship flies itself; with the helm walled off from its berth it does not; a wall elsewhere and undo leave it flying', async () => {
     const { s, ship } = await openedShip();
-    const before = (await call(s, 'crew_roles')).text;
+    const before = (await call(s, 'list_crew_roles')).text;
     expect(before.split('\n')[0]).toBe('Flies itself: yes. Navigator, helm and engineer stations all have crew who can reach them.');
     expect(before).toMatch(new RegExp(`\\n {2}Helm: part ${ship.helm}, Helm Station in Bridge\\n`));
     const bytes = hex(doc(s).save());
     // The helm's crew stand 8 ft behind it, at y = -20.33; its operator place is at y = -12.33. A barrier wall across
     // the helm's side of the Bridge, between the two, and short of the navigator 10 ft along.
     await call(s, 'add_barrier_box', { min: [-60, -17, 0], max: [-50, -16, 12] });
-    const walled = (await call(s, 'crew_roles')).text;
+    const walled = (await call(s, 'list_crew_roles')).text;
     expect(walled.split('\n')[0]).toBe('Flies itself: no. Every flight job has a station, but crew can not reach all of them: walk paths or a berth within reach of the station are missing.');
     // Only the summary changes: the rows are the rows they were.
     expect(walled.split('\n').slice(1)).toEqual(before.split('\n').slice(1));
     await call(s, 'undo');
     expect(hex(doc(s).save())).toBe(bytes);
-    expect((await call(s, 'crew_roles')).text).toBe(before);
+    expect((await call(s, 'list_crew_roles')).text).toBe(before);
     // The same wall behind the berths blocks nobody's line.
     await call(s, 'add_barrier_box', { min: [-60, -25, 0], max: [-50, -24, 12] });
-    expect((await call(s, 'crew_roles')).text).toBe(before);
+    expect((await call(s, 'list_crew_roles')).text).toBe(before);
   }, T);
 
   it('3. a console prop and a door prop, each placed twice: ties inside each copy, the notes, the doors wired, the crew rows', async () => {
@@ -356,7 +356,7 @@ describe('Systems S2 part 1 gate', () => {
     const built = await openedShip();
     const rooms = (name: string): number => doc(built.s).design.parts.find((p) => p.type === api.PART_TYPES.Room && p.header.group === name)!.id;
     for (const [i, [front, back]] of [['Mess', 'Galley'], ['Cabin', 'Hold']].entries()) {
-      await call(built.s, 'add_door_between', { roomA: rooms(front!), roomB: rooms(back!), at: { center: doorCenter(i) } });
+      await call(built.s, 'add_door_to_raw_rooms', { roomA: rooms(front!), roomB: rooms(back!), at: { center: doorCenter(i) } });
     }
     await call(built.s, 'apply_edits', WALK_PATHS);
     const placed = problemIds(doc(s).design);
@@ -367,7 +367,7 @@ describe('Systems S2 part 1 gate', () => {
     // And no placed door is left unwired: each has its walk path, tied to it, and is used.
     for (const id of placed) expect(id).not.toMatch(/^(door-no-path|door-path-untied|door-unused|door-no-open-state|door-open-no-room-void|path-|lift-)/);
     // Crew: a row for each new station, in its room, with its module.
-    const crew = (await call(s, 'crew_roles')).text;
+    const crew = (await call(s, 'list_crew_roles')).text;
     for (const [i, id] of stations.entries()) expect(crew).toMatch(new RegExp(`\\n {2}Fire control: part ${id}, Fire Control Station in ${CONSOLE_ROOMS[i]}, module Energy Weapon Bay Module[;\\n]`));
     expect(crew).toContain('Bays crewed: ');
     expect(crew).toMatch(/Bays crewed: \d+ of 4\./);

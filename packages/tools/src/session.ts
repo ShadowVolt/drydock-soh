@@ -123,7 +123,7 @@ export interface WindowView {
 function liveSymmetryLead(ran: readonly number[], skipped: readonly number[], live: Companion['symmetry'], mirrored: ReadonlyMap<number, 'all' | 'some'> = new Map()): string | null {
   const parts = (ids: readonly number[]): string => (ids.length === 1 ? `Part ${ids[0]} has` : `Parts ${ids.slice(0, -1).join(', ')} and ${ids[ids.length - 1]} have`);
   if (skipped.length) {
-    return `${parts(skipped)} live symmetry on, but this call has its own with_symmetry, so it ran as given; check the ${skipped.length === 1 ? "part's" : "parts'"} halves.`;
+    return `${parts(skipped)} live symmetry on, but this call has its own edit_with_symmetry, so it ran as given; check the ${skipped.length === 1 ? "part's" : "parts'"} halves.`;
   }
   if (!ran.length) return null;
   const how = ran.length === 1 ? ` (${liveSymmetryFeet(live[String(ran[0])]!)})` : '';

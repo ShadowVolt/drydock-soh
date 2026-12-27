@@ -99,58 +99,58 @@ describe('the reference planes', () => {
     expect((await runOn(sessionOn(null, {}, root, root), 'list_references', {})).text).toBe('There are no reference pictures.');
   });
 
-  it('set_reference adds a plane from a picture in references/, as one undo step', async () => {
-    const r = await run('set_reference', { file: 'references/top.png', view: 'top' });
+  it('add_or_change_reference adds a plane from a picture in references/, as one undo step', async () => {
+    const r = await run('add_or_change_reference', { file: 'references/top.png', view: 'top' });
     expect(r.text).toMatch(/^Added ref-3: references\/top\.png, top side, /); expect(s.doc!.companion.references.length).toBe(3);
     expect(planeOf(s, 'ref-3').heightFt / planeOf(s, 'ref-3').widthFt).toBeCloseTo(api.pngSize(top)[1] / api.pngSize(top)[0], 9);
     s.doc!.undo(); expect(s.doc!.companion.references.length).toBe(2);
   });
 
-  it('set_reference changes and scales a plane the way the panel does', async () => {
-    await run('set_reference', { id: 'ref-2', opacity: 0.25, shown: true }); expect(planeOf(s, 'ref-2').opacity).toBe(0.25);
+  it('add_or_change_reference changes and scales a plane the way the panel does', async () => {
+    await run('add_or_change_reference', { id: 'ref-2', opacity: 0.25, shown: true }); expect(planeOf(s, 'ref-2').opacity).toBe(0.25);
     expect(planeOf(s, 'ref-2').shown).toBe(true);
     const planeBefore = planeOf(s, 'ref-2');   // after the first call
-    await run('set_reference', { id: 'ref-2', scale: { a: [1, 1], b: [3, 1], real_ft: 4 } });
+    await run('add_or_change_reference', { id: 'ref-2', scale: { a: [1, 1], b: [3, 1], real_ft: 4 } });
     expect(planeOf(s, 'ref-2')).toEqual(api.scaleReference(planeBefore, [1, 1], [3, 1], 4));
-    const r = await run('set_reference', { id: 'ref-2', width_ft: 10, origin: [1, 2, 3] });
+    const r = await run('add_or_change_reference', { id: 'ref-2', width_ft: 10, origin: [1, 2, 3] });
     expect(r.text).toBe('Changed ref-2: references/top.png, chosen plane, right (1, 0, 0), up (0, 1, 0), 10 ft wide, center (1, 2, 3) ft, 25% opaque, not locked, shown.');
     expect(planeOf(s, 'ref-2').heightFt).toBeCloseTo(10, 9);
-    const turned = await run('set_reference', { id: 'ref-2', view: 'chosen', u: [0, 1, 0], v: [0, 0, 1] });
+    const turned = await run('add_or_change_reference', { id: 'ref-2', view: 'chosen', u: [0, 1, 0], v: [0, 0, 1] });
     expect(planeOf(s, 'ref-2').u).toEqual([0, 1, 0]);
     expect(turned.text).toMatch(/^Changed ref-2: references\/top\.png, chosen plane, right \(0, 1, 0\), up \(0, 0, 1\), /);
     // A turned plane's frame to two decimals; an axis plane's line names only its side.
     expect((await run('read_reference', { id: 'ref-2' })).text).toContain('chosen plane, right (0, 1, 0), up (0, 0, 1),');
     const tilted = Math.SQRT1_2;
-    await run('set_reference', { id: 'ref-2', view: 'chosen', u: [tilted, tilted, 0], v: [0, 0, 1] });
+    await run('add_or_change_reference', { id: 'ref-2', view: 'chosen', u: [tilted, tilted, 0], v: [0, 0, 1] });
     expect((await run('list_references', {})).text).toContain('ref-2: references/top.png, chosen plane, right (0.71, 0.71, 0), up (0, 0, 1), ');
-    await run('set_reference', { id: 'ref-2', view: 'front' });
+    await run('add_or_change_reference', { id: 'ref-2', view: 'front' });
     expect(planeOf(s, 'ref-2').view).toBe('front'); expect(planeOf(s, 'ref-2').u).toEqual(api.referenceFrame('front').u);
   });
 
-  it('set_reference takes a PNG from the project folder', async () => {
+  it('add_or_change_reference takes a PNG from the project folder', async () => {
     mkdirSync(join(root, 'refs'));
     writeFileSync(join(root, 'refs', 'plan.png'), top);
-    const r = await run('set_reference', { file: 'refs/plan.png', view: 'top', width_ft: 40 });
+    const r = await run('add_or_change_reference', { file: 'refs/plan.png', view: 'top', width_ft: 40 });
     expect(r.text).toMatch(/^Added ref-3: references\/plan\.png, top side, 40 ft wide, /);
     expect(new Uint8Array(readFileSync(join(root, 'references', 'plan.png')))).toEqual(top);
     expect(new Uint8Array(readFileSync(join(root, 'refs', 'plan.png')))).toEqual(top);
     s.doc!.undo();
     expect(s.doc!.companion.references.length).toBe(2);
     // The same picture again is the same file.
-    expect((await run('set_reference', { file: 'refs/plan.png' })).text).toContain('references/plan.png');
+    expect((await run('add_or_change_reference', { file: 'refs/plan.png' })).text).toContain('references/plan.png');
     expect(readdirSync(join(root, 'references')).filter((f) => f.startsWith('plan'))).toEqual(['plan.png']);
   });
 
   it('a second picture of the same name gets a name of its own', async () => {
     mkdirSync(join(root, 'refs'));
     writeFileSync(join(root, 'refs', 'side.png'), top);
-    expect((await run('set_reference', { file: 'refs/side.png' })).text).toMatch(/^Added ref-3: references\/side 2\.png, /);
+    expect((await run('add_or_change_reference', { file: 'refs/side.png' })).text).toMatch(/^Added ref-3: references\/side 2\.png, /);
     expect(new Uint8Array(readFileSync(join(root, 'references', 'side.png')))).toEqual(side);
   });
 
-  it('set_reference keeps a JPEG as a PNG, and a very large picture at 4096 px', async () => {
+  it('add_or_change_reference keeps a JPEG as a PNG, and a very large picture at 4096 px', async () => {
     writeFileSync(join(root, 'drawing.jpg'), readFileSync(new URL('../../core-rs/test/fixtures/drawing.jpg', import.meta.url)));
-    const r = await run('set_reference', { file: 'drawing.jpg', width_ft: 20 });
+    const r = await run('add_or_change_reference', { file: 'drawing.jpg', width_ft: 20 });
     expect(r.text).toMatch(/^Added ref-3: references\/drawing\.png, /);
     expect(planeOf(s, 'ref-3').heightFt).toBeCloseTo(10, 9);
     const png = new Uint8Array(readFileSync(join(root, 'references', 'drawing.png')));
@@ -158,17 +158,17 @@ describe('the reference planes', () => {
     const p = api.readPicture(png);
     expect(p.pixels[(45 * 200 + 80) * 4]! - p.pixels[(45 * 200 + 80) * 4 + 1]!).toBeGreaterThan(150);
     writeFileSync(join(root, 'wide.png'), png5000);
-    await run('set_reference', { file: 'wide.png' });
+    await run('add_or_change_reference', { file: 'wide.png' });
     expect(pngWidth(new Uint8Array(readFileSync(join(root, 'references', 'wide.png'))))).toBe(4096);
   });
 
   it('a file outside is refused as before', async () => {
-    await expect(run('set_reference', { file: '../elsewhere/references/side.png' })).rejects.toThrow(/^set_reference: .*outside the project folder/);
-    await expect(run('set_reference', { file: 'gone.png' })).rejects.toThrow(/^set_reference: there is no file gone\.png/);
+    await expect(run('add_or_change_reference', { file: '../elsewhere/references/side.png' })).rejects.toThrow(/^set_reference: .*outside the project folder/);
+    await expect(run('add_or_change_reference', { file: 'gone.png' })).rejects.toThrow(/^set_reference: there is no file gone\.png/);
     writeFileSync(join(root, 'notes.png'), 'notes');
-    await expect(run('set_reference', { file: 'notes.png' })).rejects.toThrow(/PNG or JPEG/);
+    await expect(run('add_or_change_reference', { file: 'notes.png' })).rejects.toThrow(/PNG or JPEG/);
     // A call refused for another reason leaves no copy behind.
-    await expect(run('set_reference', { file: 'side.png', view: 'chosen', u: [1, 0, 0], v: [1, 0, 0] })).rejects.toThrow(/unit and square/);
+    await expect(run('add_or_change_reference', { file: 'side.png', view: 'chosen', u: [1, 0, 0], v: [1, 0, 0] })).rejects.toThrow(/unit and square/);
     expect(readdirSync(join(root, 'references')).sort()).toEqual(['photo.jpg', 'side.png', 'top.png']);
     expect(s.doc!.companion.references.length).toBe(2);
   });
@@ -188,30 +188,30 @@ describe('the reference planes', () => {
     expect(existsSync(join(base, 'top.png'))).toBe(false);
   });
 
-  it('set_reference refuses a picture that is not there or can\'t be read, and a move of a locked plane', async () => {
-    await expect(run('set_reference', { file: 'references/missing.png', view: 'left' })).rejects.toThrow(/there is no file/);
-    await expect(run('set_reference', { file: 'references/photo.jpg', view: 'left' })).rejects.toThrow(/JPEG/);
-    await expect(run('set_reference', { id: 'ref-1', width_ft: 50 })).rejects.toThrow('set_reference: ref-1 is locked; send locked: false first, or ask the user to unlock it');
-    await run('set_reference', { id: 'ref-1', opacity: 0.8 }); expect(planeOf(s, 'ref-1').opacity).toBe(0.8);   // a locked plane's opacity still changes
-    await expect(run('set_reference', { id: 'ref-9', opacity: 0.8 })).rejects.toThrow(/ref-1, ref-2/);
-    await expect(run('set_reference', { id: 'ref-2', view: 'chosen', u: [1, 0, 0], v: [1, 0, 0] })).rejects.toThrow(/unit and square/);
-    await expect(run('set_reference', { id: 'ref-2', remove: true, opacity: 1 })).rejects.toThrow(/remove/);
-    await expect(run('set_reference', { id: 'ref-2', width_ft: 4, scale: { a: [0, 0], b: [1, 0], real_ft: 2 } })).rejects.toThrow(/set_reference: /);
-    await expect(run('set_reference', { view: 'top' })).rejects.toThrow(/file/);
+  it('add_or_change_reference refuses a picture that is not there or can\'t be read, and a move of a locked plane', async () => {
+    await expect(run('add_or_change_reference', { file: 'references/missing.png', view: 'left' })).rejects.toThrow(/there is no file/);
+    await expect(run('add_or_change_reference', { file: 'references/photo.jpg', view: 'left' })).rejects.toThrow(/JPEG/);
+    await expect(run('add_or_change_reference', { id: 'ref-1', width_ft: 50 })).rejects.toThrow('add_or_change_reference: ref-1 is locked; send locked: false first, or ask the user to unlock it');
+    await run('add_or_change_reference', { id: 'ref-1', opacity: 0.8 }); expect(planeOf(s, 'ref-1').opacity).toBe(0.8);   // a locked plane's opacity still changes
+    await expect(run('add_or_change_reference', { id: 'ref-9', opacity: 0.8 })).rejects.toThrow(/ref-1, ref-2/);
+    await expect(run('add_or_change_reference', { id: 'ref-2', view: 'chosen', u: [1, 0, 0], v: [1, 0, 0] })).rejects.toThrow(/unit and square/);
+    await expect(run('add_or_change_reference', { id: 'ref-2', remove: true, opacity: 1 })).rejects.toThrow(/remove/);
+    await expect(run('add_or_change_reference', { id: 'ref-2', width_ft: 4, scale: { a: [0, 0], b: [1, 0], real_ft: 2 } })).rejects.toThrow(/set_reference: /);
+    await expect(run('add_or_change_reference', { view: 'top' })).rejects.toThrow(/file/);
   });
 
-  it('set_reference puts a new plane on the left view when no view is given, as the panel does', async () => {
-    const r = await run('set_reference', { file: 'references/top.png' });
+  it('add_or_change_reference puts a new plane on the left view when no view is given, as the panel does', async () => {
+    const r = await run('add_or_change_reference', { file: 'references/top.png' });
     expect(r.text).toMatch(/^Added ref-3: references\/top\.png, left side, /);
     expect(planeOf(s, 'ref-3').u).toEqual(api.referenceFrame('left').u);
   });
 
-  it('set_reference with no design folder is refused', async () => {
-    const bare = sessionWithNoFolder(); await expect(runOn(bare, 'set_reference', { file: 'references/top.png', view: 'top' })).rejects.toThrow(/has no folder yet/);
+  it('add_or_change_reference with no design folder is refused', async () => {
+    const bare = sessionWithNoFolder(); await expect(runOn(bare, 'add_or_change_reference', { file: 'references/top.png', view: 'top' })).rejects.toThrow(/has no folder yet/);
   });
 
-  it('set_reference removes a plane and leaves its file', async () => {
-    expect((await run('set_reference', { id: 'ref-2', remove: true })).text).toBe('Removed ref-2; references/top.png stays in the folder.');
+  it('add_or_change_reference removes a plane and leaves its file', async () => {
+    expect((await run('add_or_change_reference', { id: 'ref-2', remove: true })).text).toBe('Removed ref-2; references/top.png stays in the folder.');
     expect(existsSync(join(root, 'references/top.png'))).toBe(true);
     expect(s.doc!.companion.references.map((p) => p.id)).toEqual(['ref-1']);
   });
@@ -263,15 +263,15 @@ describe('the reference planes', () => {
     expect(r.text).toContain('ref-3 (references/huge.png) was left out: with the pictures before it, they would come to more than 67,108,864 pixels once decoded, the most one render takes.');
   });
 
-  it('fit_to_reference from the planes scores at the plane\'s scale, with no length given', async () => {
-    const r = await run('fit_to_reference', { from_planes: true }); expect(r.text).toMatch(/left/); expect(r.images!.length).toBe(1);
+  it('compare_with_reference from the planes scores at the plane\'s scale, with no length given', async () => {
+    const r = await run('compare_with_reference', { from_planes: true }); expect(r.text).toMatch(/left/); expect(r.images!.length).toBe(1);
     expect(r.text).toMatch(/left: silhouette score 0\.9/);
-    await expect(run('fit_to_reference', { from_planes: true, references: [] })).rejects.toThrow(/fit_to_reference/);
-    await run('set_reference', { file: 'references/side.png', view: 'left' });   // a second shown plane on the left view
-    await expect(run('fit_to_reference', { from_planes: true })).rejects.toThrow('fit_to_reference: ref-1 and ref-3 are both on the left view; hide one');
+    await expect(run('compare_with_reference', { from_planes: true, references: [] })).rejects.toThrow(/fit_to_reference/);
+    await run('add_or_change_reference', { file: 'references/side.png', view: 'left' });   // a second shown plane on the left view
+    await expect(run('compare_with_reference', { from_planes: true })).rejects.toThrow('compare_with_reference: ref-1 and ref-3 are both on the left view; hide one');
     const none = sessionOn(join(root, 'Ship.SoH'), { references: [planeChosen] }, root, root);
-    await expect(runOn(none, 'fit_to_reference', { from_planes: true })).rejects.toThrow('fit_to_reference: there is no shown reference plane on an axis view; set one with set_reference or the References panel');
-    await expect(run('fit_to_reference', {})).rejects.toThrow(/references/);
+    await expect(runOn(none, 'compare_with_reference', { from_planes: true })).rejects.toThrow('compare_with_reference: there is no shown reference plane on an axis view; set one with add_or_change_reference or the References panel');
+    await expect(run('compare_with_reference', {})).rejects.toThrow(/references/);
   });
 });
 
@@ -334,12 +334,12 @@ describe('live symmetry on Claude\'s edits', () => {
     s = sessionOn(join(root, 'Ship.SoH'), { references: [planeLeft, planeChosen], symmetry: { 1: LIVE } }, root, root);
   });
 
-  it('a call with its own with_symmetry beside a live part runs as given, and says so', async () => {   // the session's own text; the app's answer puts any hand note first
+  it('a call with its own edit_with_symmetry beside a live part runs as given, and says so', async () => {   // the session's own text; the app's answer puts any hand note first
     /* the companion has symmetry on part 1; a withSymmetry on part 2 in the same call */
     const ownWithSymmetryOn2 = api.withSymmetry([{ part: 2, axis: 'y', at: 0, keep: 'positive' }], [api.setFaceAttributes(2, 'all', { texIndex: 1 })]);
     const moveOnPart1 = api.moveElements(1, { points: [[10, 20, 5]] }, api.translation([0, 0, 1]));
     const r = await run('apply_edits', { edits: [ownWithSymmetryOn2, moveOnPart1] });
-    expect(r.text.startsWith("Part 1 has live symmetry on, but this call has its own with_symmetry, so it ran as given; check the part's halves.")).toBe(true);
+    expect(r.text.startsWith("Part 1 has live symmetry on, but this call has its own edit_with_symmetry, so it ran as given; check the part's halves.")).toBe(true);
     expect(pointsOf(s.doc!.design, 1)).not.toContainEqual([-10, 20, 6]);
   });
 

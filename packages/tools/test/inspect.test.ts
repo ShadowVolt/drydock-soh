@@ -61,7 +61,7 @@ describe('get_part primitive and Loft inspection', () => {
     for (const c of cases) {
       const net = shapeBody(c.kind, c.args as never) as unknown as BodyDrawing;
       const shape = { ...net, primitive: c.primitive };
-      const r = await call(s, 'add_body', { shape });
+      const r = await call(s, 'add_shape', { shape });
       const id = r.changed![0]!;
       const info = await call(s, 'get_part', { id });
       for (const re of c.want) {

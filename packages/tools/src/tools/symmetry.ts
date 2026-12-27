@@ -12,7 +12,7 @@ import { halfName, liveSymmetryFeet, planeFeet } from '../live-mirror';
 import { questions } from '../questions';
 import { objectSchema, readInput, ToolRefused, type ToolDef, type ToolResult } from '../tool';
 
-const NAME = 'set_live_symmetry';
+const NAME = 'keep_symmetric';
 const AXES = ['x', 'y', 'z'] as const;
 type Axis = (typeof AXES)[number];
 /** make_symmetric's undo step, named as the app's own Symmetrize names it (TEXT.symmetry.makeSymmetricStep). */
@@ -35,9 +35,9 @@ const setLiveSymmetryTool: ToolDef = {
   name: NAME,
   description:
     "Turns live symmetry on or off for a Hull or Mesh part, as the switch in the app's header does. While it is on, every edit to the part's shape " +
-    'rebuilds the far half from the kept half, and elements named on the far half act on their mirror. The plane goes where the app puts it: ' +
-    "on the ship's centerline when the part crosses it, else through the middle of the part on that axis; the kept half is the larger one. " +
+    'rebuilds the far half from the kept half, and elements named on the far half act on their mirror. ' +
     'A part whose halves differ is refused unless make_symmetric is true.',
+  more: "The plane goes where the app puts it: on the ship's centerline when the part crosses it, else through the middle of the part on that axis; the kept half is the larger one.",
   inputSchema: objectSchema(FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const v = readInput(NAME, FIELDS, input);

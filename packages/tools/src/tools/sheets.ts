@@ -20,10 +20,10 @@ export const SHEET_TOOL_OPS: readonly EditOp[] = Object.freeze([
 /** What those edits take in apply_edits and scripts, where it isn't what their tools take. */
 export const SHEET_FORMS =
   "setTrimSheet(texture or null, { name?, strips, density?, widthFt?, into? }): each strip whole every time, { id? (which strip that is there it is; on a new sheet, the id it gets), name, heightFt, color: { name } or { rgba }, picture?: { texture, widthFt } or { keep: true }, lines?: [{ at, widthFt, kind, tone }], pattern?: { kind, spacingFt, sizeFt, at, tone }, kind? }; into by strip id. " +
-  "mapToStrip(faces, texture, strip id, { flip?, turn?, along?, lay?: 'proportions', 'fit' (what it does with none), 'true' or 'like', taper?, from?, cut?, scale? }); mapToBest(faces, texture, { strips?: [id], attempt?, within?, allowTurn?, leaveTextured?, lay?, cut? }?); setTrimBands(texture, { size: [w, h], pxPerFt?, bands: [{ id?, name, top, bottom }], boxes?: [{ id?, name, rect }] } or null); refitStrip(texture, strip id, { was? }?); snapToStrip(target, texture, strip id); mirrorTwin(part, { axis, at }?). " +
+  "mapToStrip(faces, texture, strip id, { flip?, turn?, along?, lay?: 'proportions', 'fit' (what it does with none), 'true' or 'like', taper?, from?, cut?, scale? }); mapToBest(faces, texture, { strips?: [id], attempt?, within?, allowTurn?, leaveTextured?, lay?, cut? }?); setTrimBands(texture, { size: [w, h], pxPerFt?, bands: [{ id?, name, top, bottom }], boxes?: [{ id?, name, rect }] } or null); refitStrip(texture, strip id, { was? }?); snapUVsToStrip(target, texture, strip id); copyToOtherSide(part, { axis, at }?). " +
   "addScreen(sheet or null, { layout, style: 'lcars', 'plain' or { own: name }, on?: faces, sizePx?: [w, h], title?, labels?, values?, panelFt?, distanceFt?, seed?, silhouette?: api.shipOutline(design, 'top') }). " +
-  'addMark({ what: { text, font? } or { texture }, at, heightFt, normal?, up?, color?: [r, g, b], mirror?: { axis, at }, offsetFt?, overBends? }); setMark(part, { text?, font?, color?, heightFt? }); placeDecal(texture, { faces } or { at, normal, up?, sizeFt }, { proudFt? }?). ' +
-  'makeLens(parts, kind, color, { axis?, matchOthers? }?). addPanelLines({ points } or { edges }, { inkFt?, opacity?, color?, mirror?, join?: part }?); editPanelLines(part, { move?, remove?, inkFt?, opacity?, color?, rebuild? }). ' +
+  'addLettering({ what: { text, font? } or { texture }, at, heightFt, normal?, up?, color?: [r, g, b], mirror?: { axis, at }, offsetFt?, overBends? }); setLettering(part, { text?, font?, color?, heightFt? }); placeDecal(texture, { faces } or { at, normal, up?, sizeFt }, { proudFt? }?). ' +
+  'makeShipLight(parts, kind, color, { axis?, matchOthers? }?). addPanelLines({ points } or { edges }, { inkFt?, opacity?, color?, mirror?, join?: part }?); editPanelLines(part, { move?, remove?, inkFt?, opacity?, color?, rebuild? }). ' +
   "A font here is 'sans', 'lcars' or { file, sha256 }.";
 
 type Obj = Record<string, unknown>;
@@ -156,7 +156,7 @@ function sheetLines(e: SurfaceEntry, t: SurfaceTexture): string[] {
   const head = `${t.id} ${t.name}: ${t.repeats ? 'repeats' : 'a picture'}, ${t.place ? `slot ${t.place.slot}${t.place.rect ? ' (on a shared sheet)' : ''}` : 'no slot yet'}`;
   const stack = stackOf(e, t);
   const marked = t.trim ? [`Trim sheet marked on a picture, ${t.trim.size.join(' x ')} px${t.trim.pxPerFt ? `, ${num(t.trim.pxPerFt)} px a foot` : ''}. Strips, top first: ${t.trim.bands.map((b) => `"${b.name}" ${b.top}-${b.bottom}`).join(', ') || 'none'}${t.trim.boxes?.length ? `; pieces: ${t.trim.boxes.map((b) => `"${b.name}" [${b.rect.join(', ')}]`).join(', ')}` : ''}`] : [];
-  if (!stack) return [`${head}; not painted in layers (start_stack makes it so).`, ...marked];
+  if (!stack) return [`${head}; not painted in layers (start_texture_layers makes it so).`, ...marked];
   if (stack.unknown) return [`${head}; its layers can't be read by this version of Drydock, so it shows as it was last drawn and can't be edited.`];
   const lines = [`${head}, ${stack.size.join(' x ')} px. Layers, top first:`];
   for (const l of [...stack.layers].reverse()) {
@@ -209,12 +209,12 @@ const INFO = {
 } as const;
 
 const infoTool: ToolDef = {
-  name: 'sheet_info',
+  name: 'list_sheets_and_marks',
   description:
     'Lists textures in layers, trim sheets with their strips, marks, panel lines, design colors and own screen styles; or tells one whole, in the form the tools take it back. Read it before you change one. Changes nothing.',
   inputSchema: objectSchema(INFO),
   async handler(s, input): Promise<ToolResult> {
-    const tool = 'sheet_info';
+    const tool = 'list_sheets_and_marks';
     const f = readInput(tool, INFO, input);
     const e = entryOf(s, tool);
     if (f.texture !== undefined && f.part !== undefined) throw new ToolRefused(`${tool}: give texture or part, not both`);
@@ -450,11 +450,11 @@ const SNAP = {
 } as const;
 
 const snapTool: ToolDef = {
-  name: 'snap_to_strip',
+  name: 'snap_u_vs_to_strip',
   description: 'Moves UV islands onto a strip, each scaled evenly to fill its height: for odd shapes you unwrapped. map_to_strip lays plain runs of faces.',
   inputSchema: objectSchema(SNAP),
   async handler(s, input): Promise<ToolResult> {
-    const tool = 'snap_to_strip';
+    const tool = 'snap_u_vs_to_strip';
     const f = readInput(tool, SNAP, input);
     const t = textureOf(entryOf(s, tool), tool, f.texture);
     return s.edit('snap to strip', [snapToStrip(facesOf(s, tool, f.target), f.texture, stripId(s, tool, t, f.strip))]);
@@ -468,11 +468,11 @@ const TWIN = {
 } as const;
 
 const twinTool: ToolDef = {
-  name: 'mirror_twin',
+  name: 'copy_to_other_side',
   description: 'Copies a part to the other side of the ship with its letters and pictures reading right, not backward as on a plain mirrored copy. It costs no slot. The two are not linked.',
   inputSchema: objectSchema(TWIN),
   async handler(s, input): Promise<ToolResult> {
-    const f = readInput('mirror_twin', TWIN, input);
+    const f = readInput('copy_to_other_side', TWIN, input);
     return s.edit('Mirror Copy', [mirrorTwin(f.part, some({ axis: f.axis as 'x' | undefined, at: f.at }))]);
   },
 };
@@ -633,16 +633,16 @@ const facesLine = (list: readonly UvSelection[]): string => {
 const WHY = { bent: 'the hull bends under it', edge: 'the hull ends or steps under it', blocked: 'something stands over the hull there' } as const;
 
 const markTool: ToolDef = {
-  name: 'add_mark',
+  name: 'add_lettering',
   description:
     'Puts lettering or a small picture on a flat place of the hull, as a Decal part just off the skin: sharp, for little memory and a shared slot. ' +
     'Refused where the hull bends, steps or ends under it or something stands over it, with the largest height that fits. Names the game fills in (ship, captain, empire) are parts (list_part_types).',
   more:
     'Try with dry_run first, on a hull with detail. The box judged is the lettering with a small margin; panel lines, decals and other marks under it do not stop it. at may lie a little off the skin; the face nearest it counts. over_bends sets the flat rule aside and says how far the mark is stretched: up to about 1.1 is hard to see. ' +
-    'A two-color picture with one color clear takes color, as lettering does; any other keeps its own. With mirror, if either side does not fit neither is made, and dry_run judges only the side given. set_mark changes it later, and transform_parts moves it.',
+    'A two-color picture with one color clear takes color, as lettering does; any other keeps its own. With mirror, if either side does not fit neither is made, and dry_run judges only the side given. set_lettering changes it later, and transform_parts moves it.',
   inputSchema: objectSchema(MARK),
   async handler(s, input): Promise<ToolResult> {
-    const tool = 'add_mark';
+    const tool = 'add_lettering';
     const f = readInput(tool, MARK, input);
     if ((f.text === undefined) === (f.texture === undefined)) throw new ToolRefused(`${tool}: give exactly one of text and texture. ${NOTHING}`);
     if (f.texture !== undefined && f.font !== undefined) throw new ToolRefused(`${tool}: font goes with text. ${NOTHING}`);
@@ -671,7 +671,7 @@ const markTool: ToolDef = {
 };
 
 const SET_MARK = {
-  part: { type: 'integer', required: true, description: 'the mark (sheet_info)' },
+  part: { type: 'integer', required: true, description: 'the mark (list_sheets_and_marks)' },
   text: { type: 'string', description: '' },
   font: { type: 'string', description: FONT.description as string },
   color: { type: 'array', description: '[r, g, b]', schema: RGB },
@@ -680,11 +680,11 @@ const SET_MARK = {
 const SET_MARK_FIELDS = { ...SET_MARK, height_ft: { type: 'number', description: MARK.height_ft.description } } as const;
 
 const setMarkTool: ToolDef = {
-  name: 'set_mark',
-  description: "Changes a mark's words, font, color or height where it is now, and its twin with it. Longer words need room as in add_mark.",
+  name: 'set_lettering',
+  description: "Changes a mark's words, font, color or height where it is now, and its twin with it. Longer words need room as in add_lettering.",
   inputSchema: objectSchema(SET_MARK_FIELDS),
   async handler(s, input): Promise<ToolResult> {
-    const tool = 'set_mark';
+    const tool = 'set_lettering';
     const f = readInput(tool, SET_MARK_FIELDS, input);
     const patch = some({ text: f.text, font: f.font === undefined ? undefined : await fontOf(s, tool, f.font), color: f.color as never, heightFt: f.height_ft });
     if (!patch) throw new ToolRefused(`${tool}: give text, font, color or height_ft. ${NOTHING}`);
@@ -703,7 +703,7 @@ const DECAL = {
 
 const decalTool: ToolDef = {
   name: 'place_decal',
-  description: 'Lays a picture over faces, or at a point, as a Decal part: a label on a console, a stain on a panel. Unlike add_mark it does not look whether the place is flat, and set_mark does not change it.',
+  description: 'Lays a picture over faces, or at a point, as a Decal part: a label on a console, a stain on a panel. Unlike add_lettering it does not look whether the place is flat, and set_lettering does not change it.',
   inputSchema: objectSchema(DECAL),
   async handler(s, input): Promise<ToolResult> {
     const tool = 'place_decal';
@@ -741,14 +741,14 @@ const LENS = {
 } as const;
 
 const lensTool: ToolDef = {
-  name: 'make_lens',
+  name: 'make_ship_light',
   description:
     "Turns parts into lamps that glow with the ship's light switch. The game shows all light lenses of a ship in one color, all beacons in one and all strobes in one; only nav lenses keep their own. " +
     'A lamp that is always lit is a look (apply_look).',
   more: 'A Hull part that becomes a lens is no hull any more: it holds no volume and stops nobody. Red to port and green to starboard is what nav lenses are for. When other lenses of the kind have another color the answer says so: ask the user, then send it again with match_others.',
   inputSchema: objectSchema(LENS),
   async handler(s, input): Promise<ToolResult> {
-    const f = readInput('make_lens', LENS, input);
+    const f = readInput('make_ship_light', LENS, input);
     return s.edit('make lens', [makeLens(f.parts as number[], f.kind as 'light', f.color as never, some({ axis: f.axis as Vec3 | undefined, matchOthers: f.match_others }))]);
   },
 };
@@ -793,7 +793,7 @@ const linesTool: ToolDef = {
 };
 
 const EDIT_LINES = {
-  part: { type: 'integer', required: true, description: 'the panel lines; sheet_info numbers their points and lines' },
+  part: { type: 'integer', required: true, description: 'the panel lines; list_sheets_and_marks numbers their points and lines' },
   move: { type: 'array', description: '', items: { type: 'object', properties: { point: { type: 'integer' }, to: POINT }, required: ['point', 'to'], additionalProperties: false } },
   remove: { type: 'array', items: { type: 'integer' }, description: 'lines, by number' },
   ink_ft: { type: 'number', description: "the line's width" },
@@ -804,7 +804,7 @@ const EDIT_LINES = {
 
 const editLinesTool: ToolDef = {
   name: 'edit_panel_lines',
-  description: 'Moves points of panel lines, removes lines or changes their look, building them anew on the hull as it is, both sides. Numbers can change: read sheet_info again after it.',
+  description: 'Moves points of panel lines, removes lines or changes their look, building them anew on the hull as it is, both sides. Numbers can change: read list_sheets_and_marks again after it.',
   inputSchema: objectSchema(EDIT_LINES),
   async handler(s, input): Promise<ToolResult> {
     const tool = 'edit_panel_lines';

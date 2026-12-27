@@ -203,7 +203,7 @@ const FIELDS: Readonly<Record<string, Texts>> = {
   },
 
   // Layers of a texture.
-  'texture layer image fit': { texture: 'a texture painted in layers (start_stack), like tex-3', layer: '', image: 'a PNG file' },
+  'texture layer image fit': { texture: 'a texture painted in layers (start_texture_layers), like tex-3', layer: '', image: 'a PNG file' },
   'kind like name fill mask text screen at': {
     kind: "'paint' (empty), 'fill', 'image', 'text' or 'screen'; left out for a copy", like: 'the layer to copy, like layer-2', name: '', fill: 'a color or gradient',
     mask: 'where it shows; everywhere when left out', text: 'as large as fits its box', screen: 'a display', at: 'from the bottom, 0 the lowest; on top when left out',
@@ -335,7 +335,7 @@ const FIELDS: Readonly<Record<string, Texts>> = {
   'axis at keep twin': { axis: "square to the plane; 'x' by default", at: '0 by default', keep: "the side kept; 'positive' by default", twin: "'new': make a mirrored part instead, this one unchanged; an id: that part takes the mirror image" },
   'links edits': {
     links: 'the parts to keep symmetric, each once. The far half is rebuilt from the kept half, its UVs and paint too; an edit of the far half alone is refused',
-    edits: 'in order; any but withSymmetry. Read face numbers again after it',
+    edits: 'in order; any but editWithSymmetry. Read face numbers again after it',
   },
   'part axis at keep twin': { part: 'a Hull or Mesh part', axis: "square to the plane; 'x' by default", at: '0 by default', keep: "the side kept; 'positive' by default", twin: 'another part, there already, that becomes the mirror image; keep is not used' },
   'id spec opts': { spec: 'count takes in the part itself', opts: '' },
@@ -546,7 +546,7 @@ const FIELDS: Readonly<Record<string, Texts>> = {
   // Rooms.
   'name walls light at ...': {
     walls: "'plain': Drydock draws and keeps floor, walls and ceiling; 'none': a space to model in", light: '', outline: "corners about at, in place of size: [x, y], or [x, y, bulge] to bend the side after it (tan of a quarter of the arc's angle)",
-    inside: "in place of at: fill the space round this point, about 3 ft over its floor (propose_room tells first). Needs walls 'none'", line: "with inside, in a hull: copy its inner faces as walls", parts: 'Room and Mesh parts that are the room; then fit_walked_space',
+    inside: "in place of at: fill the space round this point, about 3 ft over its floor (preview_room tells first). Needs walls 'none'", line: "with inside, in a hull: copy its inner faces as walls", parts: 'Room and Mesh parts that are the room; then fit_walked_space',
   },
   'room outline height piece scale with_contents replace_walked': {
     outline: "the new corners in its own frame (list_rooms): [x, y], or [x, y, bulge] to bend the side after it (tan of a quarter of the arc's angle)", with_contents: 'scale what is in it too, for looks',
@@ -601,7 +601,7 @@ const FIELDS: Readonly<Record<string, Texts>> = {
   },
   'part state facing near numbers offset limit': { state: "a door's, gear's, lift's or turret's", facing: 'only faces that look this way, within 45 degrees', near: 'nearest to this point first; left out, the largest first', numbers: 'these in full, with their outlines; at most 10', offset: '', limit: 'at most 100; 20 when left out' },
   'part from to corner at': { part: '', from: '[x, y, z]', to: '[x, y, z]', corner: '[x, y, z]', at: '[x, y, z]' },
-  'shape_notes severity offset limit': { shape_notes: "add shape_notes' answer", severity: "only 'error', 'warning' or 'note'", offset: '', limit: 'at most 200; 40 when left out' },
+  'shape_notes severity offset limit': { shape_notes: "add find_shape_faults' answer", severity: "only 'error', 'warning' or 'note'", offset: '', limit: 'at most 200; 40 when left out' },
   key: { key: "like '#3'" },
   'path preview format ...': {
     path: '', preview: 'only report', format: "the extension's when left out", unitsToFeet: 'feet per file unit: 3.28084 for meters, 1 for feet', upAxis: '', target: '', creaseDeg: 'for smoothing; 40 by default', orient: "'keep' by default",
@@ -626,7 +626,7 @@ const FIELDS: Readonly<Record<string, Texts>> = {
   'volumes rebalance': { volumes: 'cubic meters, set in this order', rebalance: 'true by default' },
   'armor framework ...': { bays: 'by part id', ftl: 'by part id' },
   'slot part module dry_run': { module: "by name ('Fusion Reactor') or id", dry_run: 'only say what would change' },
-  'accept replace': { accept: 'ids volume_suggestions gave since the last edit', replace: "write over a .final.SoH this session didn't write" },
+  'accept replace': { accept: 'ids suggest_hull_volume gave since the last edit', replace: "write over a .final.SoH this session didn't write" },
   'part edges points': { edges: 'one edge, or all those round a round end: { a, b } or { near }, points in feet', points: 'or two corners [x, y, z]' },
   'prop at matrix ...': {
     prop: "'prop-1' or its name", at: "its box's bottom center; not with matrix", matrix: '4x4, row by row, in place of at', linked: 'follow the library; true by default',

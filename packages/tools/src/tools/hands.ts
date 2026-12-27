@@ -22,7 +22,7 @@ const AS: readonly As[] = ['bay', 'hallway', 'room', 'ledge', 'platform', 'wall'
 const NEAR_FT = 0.5;
 
 const pullRoom = roomTool(
-  'pull_room',
+  'pull_room_wall',
   "Pulls a wall, an edge, a floor, an opening's rim or a hallway's end, as the user does by mouse, and makes what that means: a bay, a hallway, a ledge, a slope, a bend. One undo step. Name the thing by of or by a place on it (at).",
   {
     room: ROOM,
@@ -39,7 +39,7 @@ const pullRoom = roomTool(
     try: { type: 'boolean', description: 'say what it would make, and change nothing' },
   },
   async (s, v) => {
-    const tool = 'pull_room';
+    const tool = 'pull_room_wall';
     const pair = pairOf(s, tool);
     const room = keptRoom(tool, pair, v.room);
     const grab = grabOf(tool, pair, room, v.of, v.at && at3(v.at), v.whole === true, v.stretch as readonly [number, number] | undefined);
@@ -79,11 +79,11 @@ function grabOf(tool: string, pair: Pair, room: KeptRoom, of: string | undefined
 // ------------------------------------------------------------------ room_to_body
 
 const roomToBody = roomTool(
-  'room_to_body',
+  'convert_room_to_shape',
   "Makes what one sees of a room a shape of points, lines and areas, which the hull's tools then work on through the room's Room part: push-pull, bevel, smooth, cut. Where people can be follows it. Name, light, down, joints, paint and contents stay. A hallway can't be bent or twisted along its path afterward; tell the user first.",
   { room: ROOM },
   (s, v) => {
-    const tool = 'room_to_body';
+    const tool = 'convert_room_to_shape';
     const room = keptRoom(tool, pairOf(s, tool), v.room);
     return roomStep(s, tool, 'Room to body', [roomToBodyEdit(room.key)], (after) => {
       const part = recordOf(after, room.key).parts.find((p) => p.part !== null && getPart(after.design, p.part)?.type === PART_TYPES.Room);

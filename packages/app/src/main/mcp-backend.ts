@@ -55,7 +55,7 @@ export const APP_DESCRIPTIONS: Readonly<Record<string, string>> = {
     IN_WINDOW,
   finalize_design:
     "Opens Finalize in Drydock's Launch tab on the design in the active tab and runs it, which writes the final copy as Name.final.SoH beside the design's file; the design itself stays as it is. " +
-    'It commits the paint, adds the hidden boxes in accept (ids from volume_suggestions), fits the volumes to the measured hull volume and runs every check on the copy. ' +
+    'It commits the paint, adds the hidden boxes in accept (ids from suggest_hull_volume), fits the volumes to the measured hull volume and runs every check on the copy. ' +
     'Refused, writing nothing, when the design is a final copy already or a check refuses Finalize (the answer lists them, and Finalize stays open for the user). ' +
     'Drydock asks the user its own questions in the tab (save first? replace a final copy changed elsewhere?); replace does nothing in the app.',
   save_to_library:
@@ -264,7 +264,7 @@ export function appToolHost(o: AppToolHostOptions): ToolHost {
   const pageTool = async (id: TabId, name: string, args: Record<string, unknown>): Promise<ToolResult> => {
     if (name === 'finalize_design') {
       const accept = args.accept;
-      if (accept !== undefined && !(Array.isArray(accept) && accept.every((x) => typeof x === 'string'))) throw new ToolRefused('finalize_design: accept is a list of suggestion ids as volume_suggestions gives them, like ["core@-3,2,1..4,6,3"].');
+      if (accept !== undefined && !(Array.isArray(accept) && accept.every((x) => typeof x === 'string'))) throw new ToolRefused('finalize_design: accept is a list of suggestion ids as suggest_hull_volume gives them, like ["core@-3,2,1..4,6,3"].');
       return { text: (await o.page(id, accept === undefined ? { kind: 'finalize' } : { kind: 'finalize', accept: [...(accept as string[])] })).text };
     }
     const why = o.library ? o.library.unavailable() : TEXT.library.linux;

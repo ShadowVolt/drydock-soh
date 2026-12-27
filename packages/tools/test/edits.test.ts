@@ -93,7 +93,7 @@ describe('the edit tools', () => {
     for (const op of SHEET_TOOL_OPS) expect([...sheetTools, ...paintTools].map((t) => t.name)).toContain(named[op] ?? snake(op));
     // pasteParts takes a clip, a whole design: copy_parts makes one from the design's own parts.
     expect([...CLIP_TOOL_OPS]).toEqual(['pasteParts']);
-    expect(copyPartsTools.map((t) => t.name)).toEqual(['copy_parts']);
+    expect(copyPartsTools.map((t) => t.name)).toEqual(['copy_parts_to_point']);
     // withLinked is added by the session round edits on a linked copy (api.handEdits); apply_edits still takes it.
     expect([...WRAPPER_OPS]).toEqual(['withLinked', 'clearSlots']);
     expect(new Set(tools.map((t) => t.name)).size).toBe(tools.length);
@@ -102,7 +102,7 @@ describe('the edit tools', () => {
 
   // Final review I4: a field that only bytes can fill can't be sent over MCP (JSON). Only add_part still needs one,
   // and its description names the edits that work with JSON instead.
-  it('need bytes JSON cannot carry in no required field, but add_part, which says what to use instead', () => {
+  it('need bytes JSON cannot carry in no required field, but add_raw_part, which says what to use instead', () => {
     type S = Record<string, unknown>;
     const bytesOnly = (x: S): boolean => {
       if (Array.isArray(x.anyOf)) return (x.anyOf as S[]).every(bytesOnly);
@@ -119,14 +119,14 @@ describe('the edit tools', () => {
       for (const p of EDIT_SIGNATURES[op]) if (p.kind === 'faces' || p.kind === 'part') expect(EDIT_DOCS[op].params[p.name], `${op}.${p.name}`).toBeDefined();
     }
     const needBytes = tools.filter((t) => bytesOnly(t.inputSchema as unknown as S)).map((t) => t.name);
-    expect(needBytes).toEqual(['add_part']);
-    expect(find(tools, 'add_part').description).toMatch(/with only JSON, use addPartOfType or duplicatePart/);
+    expect(needBytes).toEqual(['add_raw_part']);
+    expect(find(tools, 'add_raw_part').description).toMatch(/with only JSON, use addPartOfType or duplicatePart/);
   });
 
-  it('gear_hinge gives a slanted direction finely enough to be given back', async () => {
+  it('find_hinge_line gives a slanted direction finely enough to be given back', async () => {
     const s = await fresh();
     await call(s, 'add_part_of_type', { type: 'Mesh', geom: { faces: { shapes: [{ shape: 'mesh', args: [[[0, 0, 0], [3, 1, 0], [0, 0, 2]], [[0, 1, 2]]] }] } } });
-    const { text } = await call(s, 'gear_hinge', { part: 1, points: [[0, 0, 0], [3, 1, 0]] });
+    const { text } = await call(s, 'find_hinge_line', { part: 1, points: [[0, 0, 0], [3, 1, 0]] });
     const axis = text.match(/axis \[(.*?)\]/)![1]!.split(', ').map(Number);
     const off = Math.hypot(axis[0]! * 1 - axis[1]! * 3, axis[2]!) / Math.hypot(3, 1);
     expect(off).toBeLessThan(1e-5);
@@ -135,12 +135,12 @@ describe('the edit tools', () => {
   it('add a door and landing gear from JSON alone, their faces as shapes', async () => {
     const s = await fresh();
     const plain = (v: unknown) => JSON.parse(JSON.stringify(v));
-    const door = await call(s, 'add_door', plain({ faces: { shapes: [{ shape: 'box', args: [[0, 0, 0], [0.5, 4, 7]] }] }, opts: { group: 'Hold' } }));
-    const gear = await call(s, 'add_landing_gear', plain({ faces: { shapes: [{ shape: 'cylinder', args: [[2, 2, -3], 0.3, 3] }] } }));
+    const door = await call(s, 'add_vanishing_door', plain({ faces: { shapes: [{ shape: 'box', args: [[0, 0, 0], [0.5, 4, 7]] }] }, opts: { group: 'Hold' } }));
+    const gear = await call(s, 'add_vanishing_gear', plain({ faces: { shapes: [{ shape: 'cylinder', args: [[2, 2, -3], 0.3, 3] }] } }));
     const d = s.requireDoc('t').design;
     expect(d.parts.find((p) => p.id === door.changed![0])!.type).toBe(PART_TYPES.Door);
     expect(d.parts.find((p) => p.id === gear.changed![0])!.type).toBe(PART_TYPES.LandingGear);
-    expect(await refusal(call(s, 'add_door', plain({ faces: box([0, 0, 0], [1, 1, 1]) })))).toMatch(/give the faces as shapes/);
+    expect(await refusal(call(s, 'add_vanishing_door', plain({ faces: box([0, 0, 0], [1, 1, 1]) })))).toMatch(/give the faces as shapes/);
   });
 
   it("list each edit's params, required or optional as the registry says", () => {
@@ -456,15 +456,15 @@ describe('the edit tools', () => {
     expect(await refusal(call(s, 'shell_part', { id, opts: { thickness: 3 } }))).toMatch(/the faces beside the crease at .* are too narrow for the shell; try a thinner shell: .* builds/);
   });
 
-  it('with_symmetry is a generated tool whose edits schema lists the ops, and runs a list of edits from JSON as one undo step', async () => {
-    const t = find(editTools, 'with_symmetry');
+  it('edit_with_symmetry is a generated tool whose edits schema lists the ops, and runs a list of edits from JSON as one undo step', async () => {
+    const t = find(editTools, 'edit_with_symmetry');
     expect(t.inputSchema.required).toEqual(['links', 'edits']);
     const edits = t.inputSchema.properties!.edits as { items: { properties: { op: { enum: string[] } } } };
     expect([...edits.items.properties.op.enum].sort()).toEqual(EDIT_OPS.filter((op) => op !== 'withSymmetry').sort());
     const s = await fresh();
     const made = await call(s, 'add_part_of_type', JSON.parse(JSON.stringify({ type: 'Hull', geom: { faces: { shapes: [{ shape: 'box', args: [[-1, -2, -2], [3, 2, 2]] }] } } })));
     const id = made.changed![0]!;
-    const r = await call(s, 'with_symmetry', JSON.parse(JSON.stringify({ links: [{ part: id }], edits: [{ op: 'setFaceAttributes', args: [id, 'all', { texIndex: 2 }] }] })));
+    const r = await call(s, 'edit_with_symmetry', JSON.parse(JSON.stringify({ links: [{ part: id }], edits: [{ op: 'setFaceAttributes', args: [id, 'all', { texIndex: 2 }] }] })));
     expect((r.warnings ?? []).join(" ")).toContain("the -x half rebuilt from the +x half");
     const doc = s.requireDoc('t');
     expect(doc.undoLabel).toBe('with symmetry');
@@ -472,11 +472,11 @@ describe('the edit tools', () => {
     expect([Math.min(...xs), Math.max(...xs)]).toEqual([-3, 3]);
     doc.undo();
     expect(doc.undoLabel).toBe('add part of type');
-    expect(await refusal(call(s, 'with_symmetry', { links: [{ part: id }], edits: [{ op: 'withSymmetry', args: [[{ part: id }], []] }] }))).toMatch(/symmetry edits don't nest/);
+    expect(await refusal(call(s, 'edit_with_symmetry', { links: [{ part: id }], edits: [{ op: 'withSymmetry', args: [[{ part: id }], []] }] }))).toMatch(/symmetry edits don't nest/);
   });
 
-  it('set_part_flags is a generated tool: hides parts in one undo step, answers in one line, and gives the design api.setPartFlags gives', async () => {
-    const t = find(editTools, 'set_part_flags');
+  it('hide_or_lock_parts is a generated tool: hides parts in one undo step, answers in one line, and gives the design api.setPartFlags gives', async () => {
+    const t = find(editTools, 'hide_or_lock_parts');
     expect(t.inputSchema.required).toEqual(['ids', 'flags']);
     expect(t.description).toMatch(/game's own designer flags/);
     const s = await fresh();
@@ -484,7 +484,7 @@ describe('the edit tools', () => {
     const doc = s.requireDoc('t');
     const before = doc.design;
     const ids = before.parts.slice(0, 2).map((p) => p.id);
-    const r = await call(s, 'set_part_flags', { ids, flags: { hidden: true } });
+    const r = await call(s, 'hide_or_lock_parts', { ids, flags: { hidden: true } });
     expect(r.text.split('\n')).toHaveLength(1);
     expect(r.changed).toEqual(ids);
     expect(doc.design).toEqual(applyEdit(before, setPartFlags(ids, { hidden: true })).design);
@@ -492,32 +492,32 @@ describe('the edit tools', () => {
     expect(doc.undoLabel).toBe('set part flags');
     doc.undo();
     expect(doc.design).toBe(before);
-    expect(await refusal(call(s, 'set_part_flags', { ids: [ids[0]], flags: { omit: true } }))).toMatch(/hidden and locked/);
+    expect(await refusal(call(s, 'hide_or_lock_parts', { ids: [ids[0]], flags: { omit: true } }))).toMatch(/hidden and locked/);
   });
 
-  it("add_door_between makes the 38 in door by default, and refuses only one too small to be a door", async () => {
+  it("add_door_to_raw_rooms makes the 38 in door by default, and refuses only one too small to be a door", async () => {
     const s = await fresh();
     await addRoomStep(s, { spec: { box: [[0, 0, 0], [20, 16, 12]] }, opts: { name: 'Bridge' } });
     await addRoomStep(s, { spec: { box: [[21.5, 0, 0], [41.5, 16, 12]] }, opts: { name: 'Hold' } });
     const doc = s.requireDoc('t');
     const [roomA, roomB] = doc.design.parts.filter((p) => p.type === PART_TYPES.Room).map((p) => p.id);
     const before = doc.design;
-    expect(await refusal(call(s, 'add_door_between', { roomA, roomB, at: { center: [20.75, 8, 4], width: 0.2 } }))).toMatch(/too small to make/);
+    expect(await refusal(call(s, 'add_door_to_raw_rooms', { roomA, roomB, at: { center: [20.75, 8, 4], width: 0.2 } }))).toMatch(/too small to make/);
     expect(doc.design).toBe(before);
-    const r = await call(s, 'add_door_between', { roomA, roomB, at: { center: [20.75, 8, 4] } });
+    const r = await call(s, 'add_door_to_raw_rooms', { roomA, roomB, at: { center: [20.75, 8, 4] } });
     expect(r.text).toMatch(/^add door between:/);
     const door = doc.design.parts.find((p) => p.type === PART_TYPES.Door)!;
     const ys = facesOf(doc.design, door.id, 0).flatMap((f) => f.tris.flatMap((t) => t.map((v) => v.pos[1])));
     expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(38 / 12, 9);
   });
 
-  it('add_door_between doors now carry every state', async () => {
+  it('add_door_to_raw_rooms doors now carry every state', async () => {
     const s = await fresh();
     await addRoomStep(s, { spec: { box: [[0, 0, 0], [20, 16, 12]] }, opts: { name: 'Bridge' } });
     await addRoomStep(s, { spec: { box: [[21.5, 0, 0], [41.5, 16, 12]] }, opts: { name: 'Hold' } });
     const doc = s.requireDoc('t');
     const [roomA, roomB] = doc.design.parts.filter((p) => p.type === PART_TYPES.Room).map((p) => p.id);
-    await call(s, 'add_door_between', { roomA, roomB, at: { center: [20.75, 8, 4] } });
+    await call(s, 'add_door_to_raw_rooms', { roomA, roomB, at: { center: [20.75, 8, 4] } });
     const door = doc.design.parts.find((p) => p.type === PART_TYPES.Door)!;
     for (let state = 0; state <= 10; state++) expect(facesOf(doc.design, door.id, state).length, `state ${state}`).toBeGreaterThan(0);
     expect(doorRecordOf(doc.companion, door.id)).not.toBeNull();
@@ -558,7 +558,7 @@ describe('the edit tools', () => {
     const s = await fresh();
     const run = (name: string, input: unknown) => call(s, name, JSON.parse(JSON.stringify(input)));
     // A door made as the game's Add Door makes one: its Closed state the leaf, its Open state empty, no record.
-    await run('add_door', { faces: { shapes: [{ shape: 'box', args: [[0, 0, 0], [0.2, 38 / 12, 80 / 12]] }] } });
+    await run('add_vanishing_door', { faces: { shapes: [{ shape: 'box', args: [[0, 0, 0], [0.2, 38 / 12, 80 / 12]] }] } });
     const doc = s.requireDoc('t');
     const id = doc.design.parts.find((p) => p.type === PART_TYPES.Door)!.id;
     const open = (): number => facesOf(doc.design, id, 10).length;
@@ -767,27 +767,27 @@ describe('companion changes in the session', () => {
   });
 });
 
-describe('parametric primitives, convert_to_form, add_form, and set_form tools', () => {
-  it('exposes add_form, set_form, set_primitive, and convert_to_form as standalone tools', () => {
+describe('parametric primitives, convert_to_loft, add_loft_by_corners, and edit_loft tools', () => {
+  it('exposes add_loft_by_corners, edit_loft, set_primitive, and convert_to_loft as standalone tools', () => {
     expect([...LOFT_TOOL_OPS]).toEqual([]);
     const names = editTools.map((t) => t.name);
-    expect(names).toEqual(expect.arrayContaining(['add_form', 'set_form', 'set_primitive', 'convert_to_form']));
+    expect(names).toEqual(expect.arrayContaining(['add_loft_by_corners', 'edit_loft', 'set_primitive', 'convert_to_loft']));
   });
 
-  it('includes concise EDIT_MORE usage tips for the new tools and add_body', () => {
-    for (const name of ['set_primitive', 'convert_to_form', 'add_form', 'set_form', 'add_body']) {
+  it('includes concise EDIT_MORE usage tips for the new tools and add_shape', () => {
+    for (const name of ['set_primitive', 'convert_to_loft', 'add_loft_by_corners', 'edit_loft', 'add_shape']) {
       expect(find(editTools, name).more, name).toMatch(/api\./);
     }
-    expect(find(editTools, 'add_body').more).toMatch(/primitive/);
+    expect(find(editTools, 'add_shape').more).toMatch(/primitive/);
     expect(find(editTools, 'set_primitive').more).toMatch(/radiusFt/);
-    expect(find(editTools, 'convert_to_form').more).toMatch(/local frame/);
-    expect(find(editTools, 'add_form').more).toMatch(/holes/);
-    expect(find(editTools, 'set_form').more).toMatch(/1-to-1/);
+    expect(find(editTools, 'convert_to_loft').more).toMatch(/local frame/);
+    expect(find(editTools, 'add_loft_by_corners').more).toMatch(/holes/);
+    expect(find(editTools, 'edit_loft').more).toMatch(/1-to-1/);
   });
 
-  it('round-trips primitive cylinder -> set_primitive -> convert_to_form -> set_form with Follow and twin-bore Custom holes', async () => {
+  it('round-trips primitive cylinder -> set_primitive -> convert_to_loft -> edit_loft with Follow and twin-bore Custom holes', async () => {
     const s = await fresh();
-    const added = await call(s, 'add_body', {
+    const added = await call(s, 'add_shape', {
       shape: {
         primitive: { kind: 'cylinder', radiusFt: 3, heightFt: 8, axis: 'z' },
       },
@@ -804,7 +804,7 @@ describe('parametric primitives, convert_to_form, add_form, and set_form tools',
     const resized = await call(s, 'get_part', { id });
     expect(resized.text).toMatch(/radius 4 ft/);
 
-    await call(s, 'convert_to_form', { part: id, opts: { axis: 'z', sections: 3 } });
+    await call(s, 'convert_to_loft', { part: id, opts: { axis: 'z', sections: 3 } });
     const converted = await call(s, 'get_part', { id });
     expect(converted.text).toMatch(/Loft form: axis z, 3 sections/);
 
@@ -812,7 +812,7 @@ describe('parametric primitives, convert_to_form, add_form, and set_form tools',
     expect(form.kind).toBe('form');
     if (form.kind !== 'form') return;
 
-    await call(s, 'set_form', {
+    await call(s, 'edit_loft', {
       part: id,
       shape: {
         axis: form.axis,
@@ -840,7 +840,7 @@ describe('parametric primitives, convert_to_form, add_form, and set_form tools',
       ],
       radii: [0, 0, 0, 0],
     }));
-    await call(s, 'set_form', {
+    await call(s, 'edit_loft', {
       part: id,
       shape: {
         axis: form.axis,

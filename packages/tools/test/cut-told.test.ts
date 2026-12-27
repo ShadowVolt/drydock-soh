@@ -120,12 +120,12 @@ describe('a cut made again', () => {
     expect(stops(await call('add_section_loft', { spec: loft(9), opts: { replace: 1 } }))).toBe(2);
   });
 
-  it('set_cutter tells the changed cut alone, and nothing of one taken out', async () => {
+  it('change_or_remove_cut tells the changed cut alone, and nothing of one taken out', async () => {
     const { companion } = s.requireDoc('test') as unknown as { companion: api.Companion };
     const shape = api.cutShape(companion, 1, 1)!;
     const moved = { ...shape, frame: api.multiply(api.translation([0, 0, 1]), shape.frame) };
-    expect(stops(await call('set_cutter', { part: 1, step: 1, shape: moved }))).toBe(1);
-    expect(stops(await call('set_cutter', { part: 1, step: 2, shape: null }))).toBe(0);
+    expect(stops(await call('change_or_remove_cut', { part: 1, step: 1, shape: moved }))).toBe(1);
+    expect(stops(await call('change_or_remove_cut', { part: 1, step: 2, shape: null }))).toBe(0);
   });
 });
 

@@ -40,7 +40,7 @@ describe('draw_picture', () => {
     await call('draw_picture', { width: 64, height: 32, px_per_ft: 32, steps, faces: [{ part }], projection: 'repeat', name: 'base' });
     const t = textures().textures.find((x) => x.name === 'base')!;
     expect(t.repeats).toBe(true);
-    await call('start_stack', { texture: t.id });
+    await call('start_texture_layers', { texture: t.id });
     await call('draw_picture', { texture: t.id, steps, name: 'over' });
     const now = textures().textures.find((x) => x.id === t.id)!;
     const layers = textures().stacks![(now.source as { stack: string }).stack]!.layers;

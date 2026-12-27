@@ -99,7 +99,8 @@ const addTextureTool: ToolDef = {
   name: 'add_texture',
   description:
     "Adds a texture to the open design's texture list. An image (a PNG file, or one the core draws) is copied unchanged into the textures folder beside the design (the project folder's for a design never saved); a library texture needs no file. " +
-    'The texture takes no palette slot until faces use it. Answers its id and the import preview: its size, depth, memory, PNG and compressed bytes, and the color change.',
+    'The texture takes no palette slot until faces use it. ',
+  more: "Answers its id and the import preview: its size, depth, memory, PNG and compressed bytes, and the color change.",
   inputSchema: withDepth(ADD_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const tool = 'add_texture';
@@ -139,13 +140,13 @@ const PREVIEW_FIELDS = {
 } as const;
 
 const previewImageTool: ToolDef = {
-  name: 'preview_image',
+  name: 'preview_texture_import',
   description:
     'Says what an image (a PNG file, or one the core draws) becomes when it comes in at a depth (indexed by default, 1-bit for two tones, 32 for full color): its size, colors before and after, the error and whether it shows, ' +
     'its memory cost, PNG and compressed bytes, whether it looks like a Surface (it tiles) or a Picture, and whether full color is worth it. Changes nothing. With render: true the stored image comes back too.',
   inputSchema: withDepth(PREVIEW_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
-    const tool = 'preview_image';
+    const tool = 'preview_texture_import';
     const { rest, depth } = splitDepth(tool, input);
     const f = readInput(tool, PREVIEW_FIELDS, rest);
     const draw = await imageOf(s, imageBudget(tool), tool, 'the input', { image: f.image, generate: f.generate });
@@ -185,8 +186,8 @@ const APPLY_FIELDS = {
 const applyTextureTool: ToolDef = {
   name: 'apply_texture',
   description:
-    "Puts a texture on faces: one of the texture list (texture), a library texture (library), or a new image (image, a PNG file, or generate), which joins the list. Drydock finds it a palette slot, packing the palette again when none is free, and lays the faces' UVs unless they are usable already; projection says how. Answers the slot, the faces projected, what moved and any color reduced.",
-  more:
+    "Puts a texture on faces: one of the texture list (texture), a library texture (library), or a new image (image, a PNG file, or generate), which joins the list. Drydock finds it a palette slot, packing the palette again when none is free, and lays the faces' UVs unless they are usable already; projection says how. ",
+  more: "Answers the slot, the faces projected, what moved and any color reduced. " +
     "A new image is copied into the textures folder beside the design; it comes in at depth (as add_texture takes it) and is shrunk to the 2048 px limit when larger, with a note. UVs are kept when usable (a repeating texture of another shape than the one shown keeps its proportions; projection 'keep' leaves UVs you laid for it as they are), else laid by 'repeat' (by facing, the image's shape kept) for a repeating texture or fitted (aspect kept, centered) for a picture.",
   inputSchema: withDepth(APPLY_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {

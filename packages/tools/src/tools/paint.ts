@@ -46,7 +46,7 @@ const LAYER_SCHEMA = ((): JsonSchema => {
 })();
 
 const ADD_FIELDS = {
-  texture: { type: 'string', required: true, description: 'the texture, by id (like tex-3); it has to be painted in layers (start_stack)' },
+  texture: { type: 'string', required: true, description: 'the texture, by id (like tex-3); it has to be painted in layers (start_texture_layers)' },
   layer: { type: 'object', required: true, description: "the layer; an 'image' layer takes its picture from image", schema: LAYER_SCHEMA },
   image: { type: 'string', description: "an image layer's picture: a PNG file, relative to the project folder or one the user named" },
   fit: FIT,
