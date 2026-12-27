@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Sections put together by hand, so that only the drawing is held here.
 
-use crate::build::hull::loft::SectionLoftSpec;
+use crate::build::hull::loft::{section_loft, LoftForm, SectionLoftSpec};
+use crate::build::hull::loft_round::LoftRound;
+use crate::build::hull::profiles::ProfileSpec;
 use crate::fit::lay::LaidPicture;
 use crate::format::parts::PartId;
 use crate::format::view::object;
@@ -10,7 +12,7 @@ use crate::geometry::section::relate::{Relation, RelationKind};
 use crate::geometry::section::slice::{Section, SectionLoop, SectionPart, SectionPlane};
 use crate::model::args::FromValue;
 use crate::render::section::draw::{color, draw_section, SectionDrawing};
-use crate::render::section::profiles::draw_profiles;
+use crate::render::section::profiles::{draw_profiles, ProfilesDrawn};
 use crate::texture::image::{Image, PngOptions, Rgba};
 use crate::wire::Value;
 
@@ -138,4 +140,52 @@ fn a_profile_the_loft_refuses_is_refused_in_its_words() {
     let flat = loft(&[(0.0, 0.0), (10.0, 4.0)]);
     let told = draw_profiles(&flat, 512).map(drop).unwrap_err().message;
     assert_eq!(told, crate::build::hull::loft::section_loft(&flat).map(drop).unwrap_err().message);
+}
+
+#[test]
+fn sections_that_differ_in_points_are_refused_as_the_loft_refuses_them() {
+    let mut spec = loft(&[(0.0, 2.0), (10.0, 4.0)]);
+    let LoftForm::Axis { sections, .. } = &mut spec.form else { panic!() };
+    sections[1].profile = ProfileSpec::Vec2s(vec![[-4.0, -4.0], [4.0, -4.0], [0.0, 4.0]]);
+    let told = draw_profiles(&spec, 512).map(drop).unwrap_err().message;
+    assert_eq!(told, section_loft(&spec).map(drop).unwrap_err().message);
+}
+
+#[test]
+fn a_rounded_end_is_told_and_drawn() {
+    let mut spec = loft(&[(0.0, 4.0), (20.0, 4.0)]);
+    let plain = draw_profiles(&spec, 512).unwrap();
+    spec.common.round = Some(LoftRound { start: None, end: Some(2.0) });
+    let round = draw_profiles(&spec, 512).unwrap();
+    assert!(round.lines.iter().any(|l| l.contains("2.0 ft") && l.contains("end")) && !plain.lines.iter().any(|l| l.contains("ounded")));
+    // The cap, 2 ft in from the outline on each side.
+    let light = |p: &ProfilesDrawn| read(&p.png).unwrap().pixels.chunks(4 * 512).skip(60).flatten().filter(|c| **c > 60 && **c < 255).count();
+    assert!(light(&round) > light(&plain) + 200);
+}
+
+#[test]
+fn outlines_on_one_another_all_show() {
+    // The third is the first again, and the second shares two sides with them.
+    let mut spec = loft(&[(0.0, 4.0), (10.0, 4.0), (20.0, 4.0)]);
+    let LoftForm::Axis { sections, .. } = &mut spec.form else { panic!() };
+    sections[1].profile = ProfileSpec::Vec2s(vec![[-4.0, -4.0], [4.0, -4.0], [6.0, 4.0], [-4.0, 4.0]]);
+    let d = draw_profiles(&spec, 512).unwrap();
+    assert!(d.lines[0].starts_with("sections 0 and 2,"), "{:?}", d.lines);
+    let p = read(&d.png).unwrap();
+    // On the shared left side both colors come up, one after the other.
+    let side = |c: [u8; 3]| (0..512).map(|x| (100..400).filter(|y| p.pixels[4 * (y * 512 + x)..][..3] == c).count()).take(256).max().unwrap();
+    assert!(side(color(0)) > 60 && side(color(1)) > 60, "{} {}", side(color(0)), side(color(1)));
+}
+
+#[test]
+fn many_parts_have_their_numbers_in_the_drawing() {
+    let boxes: Vec<_> = (0..20).map(|i| vec![rect(f64::from(i % 5) * 12.0, f64::from(i / 5) * 12.0, f64::from(i % 5) * 12.0 + 10.0, f64::from(i / 5) * 12.0 + 10.0, false)]).collect();
+    let few = section(boxes[..2].to_vec(), vec![]);
+    let p = drawn(&section(boxes, vec![]));
+    // Letters in the parts, dark or light, and no swatches in the key.
+    let count_in = |p: &Picture, c: [u8; 3]| p.pixels.chunks(4 * p.width as usize).skip(60).take(400).flat_map(|r| r.chunks(4).skip(60)).filter(|q| q[..3] == c).count();
+    assert!(count_in(&p, [12, 12, 16]) > 100);
+    assert_eq!(count_in(&drawn(&few), [12, 12, 16]), 0);
+    let top = |c: [u8; 3]| p.pixels[..4 * p.width as usize * 12].chunks(4).filter(|q| q[..3] == c).count();
+    assert!((0..8).all(|i| top(color(i)) == 0));
 }

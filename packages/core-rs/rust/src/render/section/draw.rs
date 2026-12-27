@@ -12,7 +12,7 @@ use crate::geometry::section::relate::RelationKind;
 use crate::geometry::section::slice::{Section, SectionLoop, SectionPlane};
 use crate::js::jsmath::hypot2;
 use crate::render::labels::{fit_text, format_number};
-use crate::render::part_colors::part_color;
+use crate::render::part_colors::{part_color, PART_COLORS};
 use crate::texture::font::{text_width, TEXT_HEIGHT};
 use crate::texture::image::{Image, PngOptions, Rgba};
 use crate::vec3::{dot, Vec2, Vec3};
@@ -29,7 +29,7 @@ pub struct SectionDrawing<'a> {
 
 /// Dark, so that a gap between two parts, any of whose colors is lighter, shows.
 pub(super) const GROUND: [u8; 3] = [24, 26, 32];
-const INK: [u8; 3] = [225, 228, 235];
+pub(super) const INK: [u8; 3] = [225, 228, 235];
 const DARK: [u8; 3] = [12, 12, 16];
 const OUTLINE: [u8; 3] = [255, 70, 60];
 /// How much of its color the edge of a part keeps.
@@ -292,7 +292,10 @@ pub fn draw_section(o: &SectionDrawing<'_>) -> Result<Vec<u8>, SohError> {
         bounds = [at.map(|x| x - EMPTY_FT), at.map(|x| x + EMPTY_FT)];
     }
 
-    let mut key: Vec<KeyLine> = o.section.parts.iter().enumerate().map(|(i, p)| (o.names.get(i).cloned().unwrap_or_else(|| p.part.0.to_string()), Some(color(i)))).collect();
+    // With more parts than colors the drawing has their numbers, and the key says no more than how to read them.
+    let many = o.section.parts.len() > PART_COLORS;
+    let mut key: Vec<KeyLine> = if many { vec![(format!("{} parts, by number, colors repeat", o.section.parts.len()), None)] } else { vec![] };
+    key.extend(o.section.parts.iter().enumerate().filter(|_| !many).map(|(i, p)| (o.names.get(i).cloned().unwrap_or_else(|| p.part.0.to_string()), Some(color(i)))));
     if o.section.relations.iter().any(|r| r.kind == RelationKind::Overlap) {
         key.push(("hatched: two parts at once".to_owned(), None));
     }
@@ -300,17 +303,99 @@ pub fn draw_section(o: &SectionDrawing<'_>) -> Result<Vec<u8>, SohError> {
         key.push((format!("{} outline", p.name), Some(OUTLINE)));
     }
     let mut sheet = Sheet::new(o.size, bounds, &key, [axis_name(&plane.u, "right"), axis_name(&plane.v, "up")])?;
-    fill_parts(&mut sheet, o.section);
+    let own = fill_parts(&mut sheet, o.section);
     for [a, b] in &outline {
         let width = 1.5 * sheet.k;
         sheet.line(a, b, OUTLINE, width);
     }
+    if many {
+        let left = number_parts(&mut sheet, o.section, &own);
+        if left > 0 {
+            let (k, [x0, _, x1, y1]) = (sheet.k, sheet.plot);
+            let said = format!("{left} more too close to number: give parts");
+            if let Some((text, s)) = fit_text(&said, x1 - x0 - 4.0 * k, k) {
+                sheet.img.text(&text, x0 + 4.0 * k, y1 - (TEXT_HEIGHT + 3.0) * k, &ink(INK), Some(s));
+            }
+        }
+    }
     sheet.png()
+}
+
+/// Puts each part's number in it where it is wide enough, else on its outline, in its own color, where it covers little of another part and no other number. The largest go first. Gives how many
+/// parts found no place.
+fn number_parts(sheet: &mut Sheet, section: &Section, own: &[[u16; 2]]) -> usize {
+    let (k, w) = (sheet.k, sheet.img.width as usize);
+    let [x0, y0, x1, y1] = sheet.plot;
+    let mut order: Vec<usize> = (0..section.parts.len()).collect();
+    let size = |i: usize| section.parts[i].loops.iter().flat_map(edges).map(|(a, b)| hypot2(b[0] - a[0], b[1] - a[1])).sum::<f64>();
+    order.sort_by(|a, b| size(*b).total_cmp(&size(*a)));
+    // The line at the bottom is kept for what is left out.
+    let mut taken: Vec<[f64; 4]> = vec![[x0, y1 - (TEXT_HEIGHT + 6.0) * k, x1, y1]];
+    let mut left = 0;
+    for i in order {
+        let text = section.parts[i].part.0.to_string();
+        let (tw, th) = (text_width(&text, k), TEXT_HEIGHT * k);
+        let mut best: Option<(f64, [f64; 2], bool)> = None;
+        let lines: Vec<(Vec2, Vec2)> = section.parts[i].loops.iter().flat_map(edges).map(|(a, b)| (sheet.px(&a), sheet.px(&b))).collect();
+        let around: f64 = lines.iter().map(|(a, b)| hypot2(b[0] - a[0], b[1] - a[1])).sum();
+        // Some forty places round it, each tried on the line and a little to its sides.
+        let step = (around / 40.0).max(6.0);
+        for (a, b) in &lines {
+            let n = (hypot2(b[0] - a[0], b[1] - a[1]) / step).ceil().clamp(1.0, 40.0);
+            for s in 0..n as usize {
+                let t = (s as f64 + 0.5) / n;
+                let on = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                let (dx, dy) = (tw / 2.0 + 4.0 * k, th / 2.0 + 4.0 * k);
+                for by in [[0.0, 0.0], [dx, 0.0], [-dx, 0.0], [0.0, dy], [0.0, -dy]] {
+                    let c = [on[0] + by[0], on[1] + by[1]];
+                    let r = [c[0] - tw / 2.0 - k, c[1] - th / 2.0 - k, c[0] + tw / 2.0 + k, c[1] + th / 2.0 + k];
+                    if r[0] < x0 || r[1] < y0 || r[2] > x1 || r[3] > y1 || taken.iter().any(|q| r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]) {
+                        continue;
+                    }
+                    let (mut mine, mut others, mut all) = (0.0, 0.0, 0.0);
+                    for y in r[1] as usize..r[3] as usize {
+                        for x in r[0] as usize..r[2] as usize {
+                            all += 1.0;
+                            match own[y * w + x] {
+                                [a, NONE] if usize::from(a) == i => mine += 1.0,
+                                [NONE, _] => {}
+                                _ => others += 1.0,
+                            }
+                        }
+                    }
+                    let inside = mine == all;
+                    // On open ground a number beside its line could be another's: only on the line itself, or in the part.
+                    if !inside && by != [0.0, 0.0] {
+                        continue;
+                    }
+                    let cost = if inside { 0.0 } else { 0.05 + others / all };
+                    if cost < 0.3 && best.as_ref().is_none_or(|q| cost < q.0) {
+                        best = Some((cost, [r[0], r[1]], inside));
+                    }
+                }
+            }
+        }
+        let Some((_, [x, y], inside)) = best else {
+            left += 1;
+            continue;
+        };
+        let (x, y) = (x.round(), y.round());
+        if !inside {
+            sheet.img.rect(x, y, tw + 2.0 * k, th + 2.0 * k, &ink(GROUND));
+        }
+        let own_color = color(i);
+        let light = 0.299 * f64::from(own_color[0]) + 0.587 * f64::from(own_color[1]) + 0.114 * f64::from(own_color[2]);
+        let letters = if !inside { own_color.map(|c| c.saturating_add(40)) } else if light > 110.0 { DARK } else { INK };
+        sheet.img.text(&text, x + k, y + k, &ink(letters), Some(k));
+        taken.push([x, y, x + tw + 2.0 * k, y + th + 2.0 * k]);
+    }
+    left
 }
 
 const NONE: u16 = u16::MAX;
 
-fn fill_parts(sheet: &mut Sheet, section: &Section) {
+/// Fills the parts, and gives the first two that cover each pixel, by their place in the section.
+fn fill_parts(sheet: &mut Sheet, section: &Section) -> Vec<[u16; 2]> {
     let (w, h) = (sheet.img.width as usize, sheet.img.height as usize);
     // The first two parts that cover each pixel, by their place in the section.
     let mut own = vec![[NONE; 2]; w * h];
@@ -384,4 +469,5 @@ fn fill_parts(sheet: &mut Sheet, section: &Section) {
             }
         }
     }
+    own
 }
