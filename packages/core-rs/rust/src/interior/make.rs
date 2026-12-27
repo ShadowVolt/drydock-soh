@@ -34,7 +34,7 @@ use super::sides::{drawn_of, rename_sides, Sides};
 use super::solids::{barrier, led_through, sheet_in, sight_barriers, solid_barriers};
 use super::split::split_under;
 use super::surfaces::{carry_surface, corners_moved, cut_to_hull, hull_lining, in_look, laid_again, hull_round, paint_lost, plain_surfaces, Surfaces};
-use super::theirs::{is_users, not_over_theirs, outgrown_walked, say_outgrown, space_of_parts, users_walked, users_walked_in, with_walked};
+use super::theirs::{is_users, not_over_theirs, outgrown_walked, same_space, say_outgrown, space_of_parts, users_walked, users_walked_in, with_walked};
 use super::work::Work;
 use crate::build::fresh_look::{Picture, CEILING, FLOOR, TILE_FT};
 use crate::build::new_part::void_faces;
@@ -684,7 +684,8 @@ fn make_platform(w: &mut Work, shape: &RoomShape, o: &RoomOpts, p: &PlatformOpts
     };
     w.made_once(|w| {
         if theirs {
-            walked_back(w, &host)?;
+            hand_back(w, &host)?;
+            w.note(format!("The walkable space of {} was a part of your own. Drydock made it again in the same shape, with the platform cut out of it. Undo brings your part back.", h.name));
         }
         let h = w.room(&host)?;
         let key = make_room(w, &RoomShape::Space(SpaceShape { seen, walked: None, frame: Some(frame) }), &opts)?;
@@ -722,10 +723,24 @@ pub(super) fn check_their_walk(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, 
     if !outgrown_walked(d, h)?.is_empty() {
         return refuse(format!("where people walk in {} is a part of your own, and it has another shape than the room, so no platform can be cut out of it. Use Fit Room to Walkable Space on {} first", h.name, h.name));
     }
+    if !h.parts.iter().any(|p| p.job == OwnedJob::Walked && is_users(p)) && is_reshaped(d, c, key, h)? {
+        return refuse(format!("where people walk in {} was changed by hand and has another shape than the room, so no platform can be cut out of it. Use Refit to Room on the card of {} first: it makes that space again as the room is", h.name, h.name));
+    }
     if !yes {
-        return refuse(format!("where people walk in {} is a part of your own, and a platform has to be cut out of it. Choose Rebuild walkable space, and Drydock makes that part again in the same shape with the platform cut out", h.name));
+        return refuse(format!("where people walk in {} is a part of your own, and a platform has to be cut out of it. Choose Rebuild walkable space in Preferences, under Rooms, and Drydock makes that part again in the same shape with the platform cut out", h.name));
     }
     Ok(true)
+}
+
+/// Whether the walked parts of a room that Drydock made and somebody changed are another space together than it would make there now.
+fn is_reshaped(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, r: &Arc<RoomRecord>) -> Result<bool, SohError> {
+    let w = Work::reading(&State::new(d.clone(), c.clone()))?;
+    let held = held_tops(&w, std::slice::from_ref(key))?.into_iter().find(|h| h.0 == *key).map(|h| h.1);
+    let Some((wanted, _)) = walked_drawn(&w, key, r, held)? else { return Ok(false) };
+    let to_room = invert_affine(&r.frame)?;
+    let there = r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter_map(|p| d.parts.held(p.part?)).flat_map(|p| p.meshes()).map(|m| transform_faces(m, &to_room)).collect::<Result<Vec<_>, _>>()?;
+    let made: Vec<Arc<Mesh>> = wanted.into_iter().filter_map(|x| x.faces).collect();
+    Ok(!same_space(&there, &made))
 }
 
 /// The key of a room's record that says the user chose whether crew use it, so that Drydock doesn't.
@@ -898,15 +913,20 @@ pub(super) fn walked_too(w: &mut Work, key: &Text, opts: &NewShapeOpts) -> Resul
     walked_back(w, key)
 }
 
-/// Has Drydock make a room's walked parts again that were the user's.
+/// Has Drydock make a room's walked parts again that were the user's, and says so.
 pub(super) fn walked_back(w: &mut Work, key: &Text) -> Result<(), SohError> {
-    let r = w.room(key)?;
+    hand_back(w, key)?;
+    let name = w.room(key)?.name.clone();
+    w.note(format!("The walkable space of {name} was a part of your own. Drydock made it again to fit the room, so its old shape is gone. Undo brings it back."));
+    Ok(())
+}
+
+fn hand_back(w: &mut Work, key: &Text) -> Result<(), SohError> {
     take_back(w, key, OwnedJob::Walked, None)?;
     // A deleted one has no entry any more, so it is made as a new one.
     let mut parts = w.room(key)?.parts.clone();
     parts.retain(|p| p.job != OwnedJob::Walked || p.part.is_some());
     w.set_owned(key, parts);
-    w.note(format!("The walkable space of {} was a part of your own. Drydock made it again to fit the room, so its old shape is gone. Undo brings it back.", r.name));
     Ok(())
 }
 

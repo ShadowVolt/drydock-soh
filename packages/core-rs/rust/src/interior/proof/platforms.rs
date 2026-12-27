@@ -1274,7 +1274,7 @@ fn a_walked_part_of_the_users_is_cut_when_they_said_so() {
     let why = says(&s, &k.edit("")).err().expect("their part would lie over the platform's");
     assert!(why.contains("Rebuild walkable space") && why.contains(&name), "{why}");
     let (now, notes) = says(&s, &k.edit(r#","walkedToo":true"#)).unwrap();
-    assert!(notes.iter().any(|n| n.contains("Drydock made it again to fit the room")), "{notes:?}");
+    assert!(notes.iter().any(|n| n.contains("Drydock made it again in the same shape")), "{notes:?}");
     for (x, y) in [(0.3, 0.2), (-6.9, 4.8), (7.2, -5.1)] {
         assert_eq!(holding(&now, &k.over([x, y], 1.3)), ["Deck"]);
     }
@@ -1292,4 +1292,32 @@ fn a_walked_part_of_the_users_is_cut_when_they_said_so() {
         assert!(why.contains("Fit Room to Walkable Space"), "{why}");
     }
     assert!(says(&also(&drawn, r#"{"op":"fitRoomToWalked","args":["$Hall"]}"#), &k.edit(r#","walkedToo":true"#)).is_ok());
+}
+
+/// A walked part that Drydock made and somebody changed is cut with their yes as well, while it has the room's shape. In another shape it would come out as another space than they agreed to, so it is refused,
+/// with what there is for it on the room's card.
+#[test]
+fn a_walked_part_changed_by_hand_is_cut_in_the_same_shape_or_not_at_all() {
+    let k = deck();
+    let s = aboard(&[made("box", "Hall", [60.0, 60.0, 40.0], &at([0.0; 3]))]);
+    let id = room(&s, "Hall").parts.iter().find(|p| p.job == OwnedJob::Walked).and_then(|p| p.part).unwrap();
+    let yes = k.edit(r#","walkedToo":true"#);
+    let is_cut = |s: &State| {
+        assert_eq!(holding(s, &k.over([0.3, 0.2], 1.3)), ["Deck"]);
+        assert_eq!(holding(s, &[28.3, 1.2, 5.1]), ["Hall"]);
+    };
+    // Only what the part says of itself is changed.
+    let set = also(&s, &format!(r#"{{"op":"setPartSettings","args":[{id},{{"access":3}}]}}"#));
+    let why = says(&set, &k.edit("")).err().expect("their part would lie over the platform's");
+    assert!(why.contains("Rebuild walkable space in Preferences"), "{why}");
+    let (now, notes) = says(&set, &yes).unwrap();
+    assert!(notes.iter().any(|n| n.contains("Drydock made it again in the same shape")), "{notes:?}");
+    is_cut(&now);
+    let narrow = also(&s, &format!(r#"{{"op":"transformParts","args":[[{id}],[0.8,0,0,0,0,0.8,0,0,0,0,1,0,0,0,0,1]]}}"#));
+    assert_eq!(holding(&narrow, &[28.3, 1.2, 5.1]), Vec::<String>::new());
+    for edit in [&k.edit(""), &yes] {
+        let why = says(&narrow, edit).err().expect("the room is wider than their part");
+        assert!(why.contains("Refit to Room") && !why.contains("same shape"), "{why}");
+    }
+    is_cut(&also(&also(&narrow, r#"{"op":"refitWalked","args":["$Hall"]}"#), &k.edit("")));
 }

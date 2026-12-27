@@ -121,7 +121,7 @@ fn as_read(d: &Arc<Design>, r: &Arc<RoomRecord>) -> Result<Option<Vec<Arc<Mesh>>
 
 /// Whether two sets of closed faces hold the same places, each set as one space, to within `FITS_FT`: a little to either side of every face
 /// of one, both are inside or both outside. So how a face is cut into triangles, and a wall between two parts side by side, count for nothing.
-fn same_space(a: &[Arc<Mesh>], b: &[Arc<Mesh>]) -> bool {
+pub(super) fn same_space(a: &[Arc<Mesh>], b: &[Arc<Mesh>]) -> bool {
     let holds = |l: &[Arc<Mesh>], p: &Vec3| l.iter().any(|m| is_inside_stored_faces(m, p));
     let same_at = |t: &[Vec3; 3]| {
         let n = cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0]));
