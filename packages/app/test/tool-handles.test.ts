@@ -330,10 +330,10 @@ describe('the pull arrow', () => {
     r.dispose();
     // One with no room on the faces beside its edges goes over the surface, and leaves more than the line names.
     const ship = api.applyEdits(api.newDesign('spacecraft', 'T'), [
-      api.addPartOfType('Hull', { faces: api.box([-5, -5, -5], [5, 5, 5]) }), api.cutPart(1, { faces: api.box([4.4, -6, 4.4], [6, 6, 6]) } as api.CutterSpec, { mode: 'subtract' }),
+      api.addPartOfType('Hull', { faces: api.cylinder([0, 0, -5], 5, 10, 8) }), api.cutPart(1, { faces: api.box([-1, -1, 4.4], [1, 1, 6]) } as api.CutterSpec, { mode: 'subtract' }),
     ]).design;
-    const { notes } = api.applyEdits(ship, [api.bevelEdges(1, { sharperThanDeg: 30 }, { width: 1 })]).change;
-    expect(hullTool('bevelEdges').told!(notes!, 'm')).toBe(`${T.over} ${T.sharp(5, ['at (1.34, 0, 1.34) m', 'at (1.52, 0, 1.34) m', 'at (1.34, 0, 1.52) m'], 2)}`);
+    const { notes } = api.applyEdits(ship, [api.bevelEdges(1, { sharperThanDeg: 60 }, { width: 0.5 })]).change;
+    expect(hullTool('bevelEdges').told!(notes!, 'm')).toBe(`${T.over} ${T.sharp(4, ['at (0.3, 0.3, 1.43) m', 'at (0.3, -0.3, 1.43) m', 'at (-0.3, 0.3, 1.43) m'], 1)}`);
     expect(hullTool('bevelEdges').told!(notes!.slice(0, 1), 'm')).toBeNull();
   });
 
