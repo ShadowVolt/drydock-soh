@@ -227,6 +227,16 @@ function there(d: InteriorDeps, px: Px, within = Infinity): Under | { readonly p
     const surface = grab(0);
     if (surface && !LINES.has(surface.held) && pxFrom(d, g, px) > edgeReach(d, surface)) g = surface;
   }
+  if (g?.held === 'wall') g = longer(d, g);
   if (g && sizeOnScreen(d, g) < LEAST_PX) return { room, grab: null, at: hit.point };
   return { room, grab: g, at: hit.point };
+}
+
+/** A stretch of a wall that is too small on the screen to be taken is taken longer, so a wall is offered from as far off as it can be hit. */
+function longer(d: InteriorDeps, g: api.Grab): api.Grab {
+  const size = sizeOnScreen(d, g);
+  if (size >= LEAST_PX || size <= 0) return g;
+  const [a, b] = g.stretch;
+  const half = ((b - a) / 2) * ((2 * LEAST_PX) / size);
+  return again(d, g, { stretch: [(a + b) / 2 - half, (a + b) / 2 + half] }) ?? g;
 }

@@ -6926,7 +6926,7 @@ const BASE = {
       pointAt: 'Click a hull part to make it a room. Shift+click: select several parts.',
       /** `insetAuto` stands in the empty field: the distance then goes by the part's width. */
       inset: 'Distance to Hull', insetTip: (near: string) => `How far people stay from the hull. Closer than ${near}, they can get out through some walls.`, insetAuto: 'Automatic',
-      hasRoom: 'That part has a room already. It is selected.', /** With Mirror Rooms on. */ oneSide: 'No matching part without a room on the other side.', seeThrough: 'From inside, one sees out through the hull.', stopsAt: (far: string) => `People stop up to ${far} from the hull.`, refit: 'Refit Walkable Space',
+      hasRoom: 'That part has a room already. It is selected.', /** With Mirror Rooms on. */ oneSide: 'No matching part on the other side.', seeThrough: 'From inside, one sees out through the hull.', stopsAt: (far: string) => `People stop up to ${far} from the hull.`, refit: 'Refit Walkable Space',
       /** Of a model: where people are to be, and what is there while it is worked out. */
       onModel: 'Model surface', onModelTip: 'Drydock finds where people can stand on it, by the down below.', nowhere: 'None', nowhereTip: 'A room only to look into. You can let people in later, on its card.',
       fits: 'The view shows where people will be.', takes: (n: number) => (Number(n) === 1 ? 'It takes 1 walkable part.' : `It takes ${Number(n).toLocaleString('en-US')} walkable parts.`), noStand: 'Nobody can stand on this model with that down. Choose another down, or draw where people walk.',

@@ -91,6 +91,15 @@ describe('pointing', () => {
     expect(r.held.over?.stretch).toEqual([-4, 4]);
   });
 
+  it('goes along the wall of a hull, whose stretch is counted from the pointer', () => {
+    core.roomGrab.mockImplementation((_d: unknown, _c: unknown, a: api.GrabAsk) => (a.of === 'l1' ? null : wall({ of: 'hull', at: a.at, stretch: [-4, 4], lines: [0, 8].map((z): api.Vec3[] => [[10, a.at[1] - 4, z], [10, a.at[1] + 4, z]]) })));
+    const at = (y: number): readonly [number, number] => ((view.hit = { ...view.hit!, point: [10, y, 4] }), [500, 300 - y * PX]);
+    r.hands.hover(at(9));
+    expect(r.held.over?.lines[0]![0]![1]).toBe(5);
+    r.hands.hover(at(12));
+    expect(r.held.over?.lines[0]![0]![1]).toBe(8);
+  });
+
   it('offers the room alone where the wall is too small to be told on the screen', () => {
     core.roomGrab.mockImplementation(() => wall({}, 1));
     r.hands.hover(ON);
