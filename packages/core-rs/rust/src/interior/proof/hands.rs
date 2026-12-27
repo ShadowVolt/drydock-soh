@@ -495,7 +495,7 @@ fn a_raised_floor() {
             let to = by(&g, -6.0, 0.0);
             let means = pull_means(s.design(), s.companion(), &g, &to).unwrap();
             // A low ledge is the user's to want: players come in all sizes (players.rs).
-            assert_eq!((means.what, means.others, means.feet), (As::Raised, vec![As::Ledge], 6.0));
+            assert_eq!((means.what, means.others, means.feet), (As::Raised, vec![As::Ledge, As::Platform], 6.0));
             assert_eq!(crate::model::edit::Op::label(&PullRoom { grab: g.clone(), to: to.clone() }), "Pull Raised Floor");
             let now = pulled(&s, &g, &to);
             let l = pieces(&room(&now, "Hall"));

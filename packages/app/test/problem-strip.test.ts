@@ -2,7 +2,8 @@
 // The line under the view and what the check knows (renderer/interior/problem-strip.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@drydock-soh/core/api';
-import type { ChecksProblem } from '../src/shared/interior-protocol';
+import type { ChecksProblem, InteriorAsk } from '../src/shared/interior-protocol';
+import { FEET_PER_METER as M } from '../src/shared/grid-snap';
 import { TEXT } from '../src/shared/text';
 import { followInterior } from '../src/renderer/checks/interior-checks';
 import type { ChecksState } from '../src/renderer/document';
@@ -23,12 +24,20 @@ afterEach(() => {
 
 const t = TEXT.interior.problems;
 
-/** A strip over a sound room, with the check's answer put in by the test. */
-async function rig() {
-  const x = await columnsOf([hullBox(), roomAt('Bridge', [4, 4, 2.7], [0, 0, 0.5])]);
+/** A strip over two rooms with an opening between them, with the check's answer put in by the test. `alone`: the first room by itself, which nobody can get into. */
+async function rig(alone = false) {
+  const x = await columnsOf([hullBox(), roomAt('Bridge', [4, 4, 2.7], [0, 0, 0.5]), ...(alone ? [] : [roomAt('Mess', [4, 4, 2.7], [0, 4, 0.5])])]);
+  if (!alone) {
+    const at = [1, 0, 0, 0, 0, 0, -1, 2 * M, 0, 1, 0, -3.5 * M, 0, 0, 0, 1] as unknown as api.Mat4;
+    await x.host.edit('opening', [api.addRoomLink({ kind: 'opening', from: x.room('Bridge'), to: x.room('Mess'), at, outline: [{ at: [-2, 0] }, { at: [2, 0] }, { at: [2, 7] }, { at: [-2, 7] }] })]);
+    await settle();
+  }
   let checks: ChecksState = { result: null, updating: true, failed: null, newKeys: new Set() };
   const heard = new Set<() => void>();
+  // The page's host is one object for as long as its design is open, and the list is asked of it again when it is another one: so it is the same here, with the check's answer put in.
   Object.defineProperty(x.host, 'checks', { get: () => checks });
+  const ask = x.host.interior.bind(x.host);
+  Object.assign(x.host, { interior: async (q: InteriorAsk) => (q.kind === 'problems' ? { ok: true, found: checks.result!.problems } : ask(q)) });
   x.host.onChecks = (fn: () => void) => (heard.add(fn), () => void heard.delete(fn));
   Object.assign(x.d.ctx.session, { companionLost: false });
   const strip = x.put(new ProblemStrip(x.d));
@@ -36,7 +45,7 @@ async function rig() {
   const answer = async (problems: readonly api.Problem[]): Promise<void> => {
     checks = { result: { problems: [...problems] } as never, updating: false, failed: null, newKeys: new Set() };
     // As the page does on each result: the interior's words are asked for.
-    followInterior(() => ({ ...x.host, checks, mark: x.host.mark, interior: async () => ({ ok: true, found: problems }) }) as never);
+    followInterior(() => x.host);
     await settle();
     for (const fn of [...heard]) fn();
   };
@@ -65,6 +74,14 @@ describe('what the check knows', () => {
     expect(x.lines()).toEqual(['Bridge is short']);
     expect(x.calm().hidden).toBe(true);
     expect(saying(x.element, t.mend.refitWalked)).toHaveLength(1);
+  });
+
+  it("a warning of the check's comes before a note of the rooms' own", async () => {
+    const x = await rig(true);
+    expect(x.lines()).toEqual([x.state.view!.problems[0]!.words]);
+    expect(x.state.view!.problems.map((p) => p.problem.severity)).toEqual(['note']);
+    await x.answer([problem(x.room('Bridge'))]);
+    expect(x.lines()).toEqual(['Bridge is short']);
   });
 
   it('an ignored problem stays away', async () => {

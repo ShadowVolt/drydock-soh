@@ -2137,12 +2137,12 @@ impl Repair<'_> {
             let t = y.map(|g| *self.at(g));
             (0..3).map(|k| (x[k], x[(k + 1) % 3])).any(|(p, q)| !y.contains(&p) && !y.contains(&q) && edge_crossing(self.at(p), self.at(q), &t).is_some())
         };
-        let cross = |x: [u32; 3], y: [u32; 3]| through(x, y) || through(y, x);
+        let crossed = |x: [u32; 3], y: [u32; 3]| through(x, y) || through(y, x);
         let given = |i: usize| was.get(&i).map_or(self.tris[i].v, |x| x.v);
         for (&i, x) in was.iter().filter(|x| !self.tris[*x.0].dead) {
             let Some(round) = box_of(&self.tri(i)) else { continue };
             for j in grid.near(&round.min, &round.max).into_iter().map(|j| live[j as usize]).filter(|j| *j != i) {
-                if cross(self.tris[i].v, self.tris[j].v) && !cross(given(i), given(j)) {
+                if crossed(self.tris[i].v, self.tris[j].v) && !crossed(given(i), given(j)) {
                     out.extend(x.by.iter().chain(was.get(&j).into_iter().flat_map(|y| &y.by)));
                 }
             }

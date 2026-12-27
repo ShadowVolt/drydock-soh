@@ -11,9 +11,10 @@ use super::costs::{hull_inset_ft, PATCH_OVERLAP_FT, WALKED_FACES};
 use super::cuts::whole_kept;
 use super::extent::walked_space;
 use super::fit::{fit_walked, CELL_FT, FIT_DEFAULTS};
+use super::gravity::MIDDLE_FROM_FT;
 use super::kept::{Print, PrintKept};
 use super::players;
-use super::shape::{separate, Shell};
+use super::shape::{separate, Shell, MIDDLE_FT};
 use super::solid::{Build, Flat, Solid};
 use super::solids::directions;
 use super::split::bodies;
@@ -99,15 +100,7 @@ pub(super) fn filled(w: &Work, r: &RoomRecord) -> Result<Result<Arc<FilledSpace>
         return Ok(Err(NoSpace::Gone));
     }
     let m = transform_faces(&all, &invert_affine(&r.frame)?)?;
-    let down = match r.gravity.first() {
-        None => Some([0.0, 0.0, -1.0]),
-        Some(g) if !g.on => None,
-        Some(g) => match &g.down {
-            GravityDown::Flat { dir } => Some(unit_div_or_x(dir)),
-            GravityDown::Floor => Some([0.0, 0.0, -1.0]),
-            _ => None,
-        },
-    };
+    let down = down_of(r);
     let at = if let Space::Hull { at, .. } = &r.seen { Some(*at) } else { None };
     // What a room keeps is in its own frame; what is told is in the ship.
     let in_ship = |why: NoSpace| if let NoSpace::Open { at } = why { NoSpace::Open { at: apply_point(&r.frame, &at) } } else { why };
@@ -123,6 +116,19 @@ pub(super) fn filled(w: &Work, r: &RoomRecord) -> Result<Result<Arc<FilledSpace>
     print.put(*inset_ft);
     print.put(person);
     SPACES.get_or(print.0, || Ok(filled_for(&shell, *inset_ft, down, person)?.map(Arc::new)))
+}
+
+/// The down of a room with gravity, in its frame. None where people float, and under one that turns.
+pub(super) fn down_of(r: &RoomRecord) -> Option<Vec3> {
+    match r.gravity.first() {
+        None => Some([0.0, 0.0, -1.0]),
+        Some(g) if !g.on => None,
+        Some(g) => match &g.down {
+            GravityDown::Flat { dir } => Some(unit_div_or_x(dir)),
+            GravityDown::Floor => Some([0.0, 0.0, -1.0]),
+            _ => None,
+        },
+    }
 }
 
 /// How far from the hull a new room in a part ends, for its record: by how wide the part is where it is widest. `at`: a place in the ship in the shell that is meant.
@@ -150,12 +156,13 @@ fn filled_for(shell: &Arc<Mesh>, inset: f64, down: Option<Vec3>, person_ft: f64)
     }
     let own = h.areas <= WALKED_FACES.note as usize;
     let done = |shells: Vec<Shell>, form: &Arc<Mesh>, way: Way| FilledSpace { shells, way, kept_share: signed_volume(form) / h.volume, farthest_ft: h.farthest(form), at };
-    let all = |faces: Arc<Mesh>| vec![Shell { key: "in".to_owned(), faces }];
+    let all = |l: Vec<Arc<Mesh>>| -> Vec<Shell> { l.into_iter().enumerate().map(|(i, faces)| Shell { key: if i == 0 { "in".to_owned() } else { format!("in {}", i + 1) }, faces }).collect() };
     // Its own floors, exactly.
     if let (Some(down), true) = (&down, own) {
-        let steepest = cos(FIT_DEFAULTS.max_slope_deg.to_radians());
-        if let Some(form) = moved_in(shell, &|f| if dot(&f.n, down) >= steepest { 0.0 } else { inset })?.filter(|f| h.enough(f, inset)) {
-            return Ok(Ok(done(all(form.clone()), &form, Way::Faces)));
+        if let Some(form) = moved_in(shell, &|f| if is_floor(&f.n, down) { 0.0 } else { inset })?.filter(|f| h.enough(f, inset)) {
+            if let Some(l) = upright(&form, down)? {
+                return Ok(Ok(done(all(l), &form, Way::Faces)));
+            }
         }
     }
     let faces = if own { moved_in(shell, &|_| inset)?.filter(|f| h.enough(f, inset) && h.clear(f, inset)) } else { None };
@@ -167,8 +174,8 @@ fn filled_for(shell: &Arc<Mesh>, inset: f64, down: Option<Vec3>, person_ft: f64)
         },
     };
     let shells = match &down {
-        Some(down) => h.with_floors(&form, down, inset)?,
-        None => all(form.clone()),
+        Some(down) => with_floors(shell, &form, down, inset)?,
+        None => all(vec![form.clone()]),
     };
     Ok(Ok(done(shells, &form, way)))
 }
@@ -749,38 +756,91 @@ impl Line<'_> {
     }
 }
 
-// ------------------------------------------------------------------ gravity in a round hull
+// ------------------------------------------------------------------ gravity between leaning sides
 
-impl Hull {
-    /// People on the hull's own floors, by a fit in cells of the part's size, and the form from a little under the lowest of its tops up to the hull. Both have one gravity, so it
-    /// makes no difference which the game picks where they overlap.
-    fn with_floors(&self, form: &Arc<Mesh>, down: &Vec3, inset_ft: f64) -> Result<Vec<Shell>, SohError> {
-        // The fit's down is -z.
-        let up = scale(down, -1.0);
-        let level = up[2] > 1.0 - 1e-12;
-        let [x, y] = plane_axes(&up);
-        let to: Mat4 = [x[0], x[1], x[2], 0.0, y[0], y[1], y[2], 0.0, up[0], up[1], up[2], 0.0, 0.0, 0.0, 0.0, 1.0];
-        let back: Mat4 = [x[0], y[0], up[0], 0.0, x[1], y[1], up[1], 0.0, x[2], y[2], up[2], 0.0, 0.0, 0.0, 0.0, 1.0];
-        let turned = |m: &Arc<Mesh>, by: &Mat4| if level { Ok(m.clone()) } else { transform_faces(m, by) };
-        let long = (0..3).map(|k| self.size.max[k] - self.size.min[k]).fold(0.0, f64::max);
-        let options = FitOptions { inset_ft, max_faces: WALKED_FACES.note, ..FIT_DEFAULTS };
-        let mut floors = fit_walked(&turned(&self.mesh, &to)?, &options, (long / 64.0).max(CELL_FT), &mut |_, _| true)?.shells;
-        // In cells that large a slope's rim breaks up into scraps, which don't lie on the hull.
-        let most = floors.iter().map(|s| signed_volume(&s.faces)).fold(0.0, f64::max);
-        floors.retain(|s| signed_volume(&s.faces) > SCRAP * most);
-        let mut over = Solid::of_mesh(&*turned(form, &to)?);
-        let lowest = floors.iter().filter_map(|s| box_of(s.faces.shape.pos.view().iter())).map(|b| b.max[2]).fold(f64::INFINITY, f64::min);
-        if lowest.is_finite() {
-            over = over.clip(&[0.0, 0.0, -1.0], PATCH_OVERLAP_FT - lowest)?;
-        }
-        let mut out: Vec<Shell> = vec![];
-        for (i, s) in bodies(&over).iter().enumerate() {
-            let key = if i == 0 { "in".to_owned() } else { format!("in {}", i + 1) };
-            out.push(Shell { key, faces: turned(&s.mesh("the walkable space")?, &back)? });
-        }
-        for s in floors {
-            out.push(Shell { faces: turned(&s.faces, &back)?, ..s });
-        }
-        Ok(out)
+/// Whether people under a down stand on a side: one no steeper than a fit's floors. `n` is out of the space.
+pub(super) fn is_floor(n: &Vec3, down: &Vec3) -> bool {
+    dot(n, down) >= cos(FIT_DEFAULTS.max_slope_deg.to_radians())
+}
+
+/// A space whose sides nobody is carried up: the game takes whatever face of a walked space is under somebody for their floor, however steep it is
+/// (OpenShoresMain@3ec0212 src/lib/data/designs/auscdesign.cpp:2929-2976), so whoever ran at a side that leans outward was lifted along it. Over its floors the space goes straight up,
+/// and from out of reach on all of it is there. One without such a side stays as it is.
+pub(super) fn held_upright(form: &Arc<Mesh>, down: &Vec3) -> Result<Vec<Arc<Mesh>>, SohError> {
+    if let Some(l) = upright(form, down)? {
+        return Ok(l);
     }
+    Ok(with_floors(form, form, down, 0.0)?.into_iter().map(|s| s.faces).collect())
+}
+
+/// The same by its own floors' edges, exactly: what is over the floors first, then what is out of reach. None for a space that turns inward somewhere, where an edge's plane would cut
+/// off more than what lies over its side.
+fn upright(form: &Arc<Mesh>, down: &Vec3) -> Result<Option<Vec<Arc<Mesh>>>, SohError> {
+    /// A side leaning less than this carries nobody far before they are stopped at it.
+    const LEAN: f64 = 0.05;
+    let s = Solid::of_mesh(form);
+    let leans = |n: &Vec3| dot(n, down) > LEAN && !is_floor(n, down);
+    if !s.faces.iter().any(|f| leans(&f.n)) {
+        return Ok(Some(vec![form.clone()]));
+    }
+    if !s.faces.iter().all(|f| { let d = dot(&f.n, &s.at[f.ring[0] as usize]); s.at.iter().all(|p| dot(&f.n, p) <= d + 1e-3) }) {
+        return Ok(None);
+    }
+    let sides = |f: &Flat| (0..f.ring.len()).map(|i| (f.ring[i], f.ring[(i + 1) % f.ring.len()])).collect::<Vec<_>>();
+    let steep: HashMap<(u32, u32), Vec3> = s.faces.iter().filter(|f| leans(&f.n)).flat_map(|f| sides(f).into_iter().map(|e| (e, f.n))).collect();
+    let up = scale(down, -1.0);
+    let (mut low, mut high) = (s.clone(), f64::NEG_INFINITY);
+    for f in s.faces.iter().filter(|f| is_floor(&f.n, down)) {
+        for (i, j) in sides(f) {
+            let (a, b) = (&s.at[i as usize], &s.at[j as usize]);
+            high = high.max(dot(&up, a));
+            if let Some(out) = steep.get(&(j, i)) {
+                let n = unit_div_or_x(&cross(&sub(b, a), down));
+                let n = if dot(&n, out) < 0.0 { scale(&n, -1.0) } else { n };
+                low = low.clip(&n, dot(&n, a))?;
+            }
+        }
+    }
+    // With hardly a floor it is no place to stand, whatever is done.
+    if !high.is_finite() || box_of(low.corners()).is_none_or(|b| (0..3).any(|k| b.max[k] - b.min[k] < PERSON_FT)) {
+        return Ok(Some(vec![form.clone()]));
+    }
+    // As high as a fit's floors go: farther up than anybody jumps.
+    let top = high + MIDDLE_FROM_FT;
+    if s.at.iter().all(|p| dot(&up, p) < top + MIDDLE_FT) {
+        return Ok(Some(vec![low.mesh("the walkable space")?]));
+    }
+    Ok(Some(vec![low.clip(&up, top)?.mesh("the walkable space")?, s.clip(down, PATCH_OVERLAP_FT - top)?.mesh("the walkable space")?]))
+}
+
+/// People on the floors of some faces, by a fit in cells of their size, and the form from a little under the lowest of its tops on. Both have one gravity, so it makes no difference
+/// which the game picks where they overlap.
+fn with_floors(faces: &Arc<Mesh>, form: &Arc<Mesh>, down: &Vec3, inset_ft: f64) -> Result<Vec<Shell>, SohError> {
+    // The fit's down is -z.
+    let up = scale(down, -1.0);
+    let level = up[2] > 1.0 - 1e-12;
+    let [x, y] = plane_axes(&up);
+    let to: Mat4 = [x[0], x[1], x[2], 0.0, y[0], y[1], y[2], 0.0, up[0], up[1], up[2], 0.0, 0.0, 0.0, 0.0, 1.0];
+    let back: Mat4 = [x[0], y[0], up[0], 0.0, x[1], y[1], up[1], 0.0, x[2], y[2], up[2], 0.0, 0.0, 0.0, 0.0, 1.0];
+    let turned = |m: &Arc<Mesh>, by: &Mat4| if level { Ok(m.clone()) } else { transform_faces(m, by) };
+    let long = box_of(faces.shape.pos.view().iter()).map_or(0.0, |b| (0..3).map(|k| b.max[k] - b.min[k]).fold(0.0, f64::max));
+    let options = FitOptions { inset_ft, max_faces: WALKED_FACES.note, ..FIT_DEFAULTS };
+    let mut floors = fit_walked(&turned(faces, &to)?, &options, (long / 64.0).max(CELL_FT), &mut |_, _| true)?.shells;
+    // In cells that large a slope's rim breaks up into scraps, which don't lie on the hull.
+    let most = floors.iter().map(|s| signed_volume(&s.faces)).fold(0.0, f64::max);
+    floors.retain(|s| signed_volume(&s.faces) > SCRAP * most);
+    let mut over = Solid::of_mesh(&*turned(form, &to)?);
+    let lowest = floors.iter().filter_map(|s| box_of(s.faces.shape.pos.view().iter())).map(|b| b.max[2]).fold(f64::INFINITY, f64::min);
+    if lowest.is_finite() {
+        over = over.clip(&[0.0, 0.0, -1.0], PATCH_OVERLAP_FT - lowest)?;
+    }
+    let mut out: Vec<Shell> = vec![];
+    for (i, s) in bodies(&over).iter().enumerate() {
+        let key = if i == 0 { "in".to_owned() } else { format!("in {}", i + 1) };
+        out.push(Shell { key, faces: turned(&s.mesh("the walkable space")?, &back)? });
+    }
+    for s in floors {
+        out.push(Shell { faces: turned(&s.faces, &back)?, ..s });
+    }
+    Ok(out)
 }

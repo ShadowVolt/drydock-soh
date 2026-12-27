@@ -486,10 +486,11 @@ fn holes_in(w: &Work, part: PartId) -> Result<Vec<Hole>, SohError> {
     let mut out = vec![];
     for (key, l) in e.links.iter() {
         for mut cut in made_of(l).cuts.into_iter().filter(|c| c.part == part) {
-            // The whole ship may have moved since, the hole with it.
+            // The whole ship may have moved since, the hole with it. Along its axis a hole can be closed by its rim from either place, so its very faces are asked first.
             if let Some(now) = link_frame(&e, l).filter(|now| !super::links::as_cut(now, &cut.at)) {
                 let there = CutMade { at: now, ..cut.clone() };
-                if !hole_is_there(w, &cut)? && hole_is_there(w, &there)? {
+                let exact = |c: &CutMade| w.design().parts.held(part).and_then(|p| list_mesh(p)).map_or(Ok(None), |m| closed(m, c)).map(|x| x.is_some());
+                if !exact(&cut)? && (exact(&there)? || !hole_is_there(w, &cut)? && hole_is_there(w, &there)?) {
                     cut = there;
                 }
             }
@@ -611,6 +612,17 @@ pub(super) fn close(w: &mut Work, key: &Text, part: PartId) -> Result<bool, SohE
     w.replace_faces(part, &now)?;
     change_made(w, key, |m| m.cuts.retain(|c| c.part != part))?;
     Ok(true)
+}
+
+/// Whether a link's hole in a part closes to the very faces it went through, from the place it was cut at.
+pub(super) fn closes_as_cut(w: &Work, key: &Text, part: PartId) -> Result<bool, SohError> {
+    let Some(m) = w.design().parts.held(part).and_then(|p| list_mesh(p)) else { return Ok(false) };
+    let mut all = vec![];
+    for (k, l) in w.rooms().links.iter() {
+        all.extend(made_of(l).cuts.into_iter().filter(|c| c.part == part).map(|cut| Hole { link: k.clone(), outline: vec![], cut }));
+    }
+    let first = all.iter().map(|h| h.link == *key).collect();
+    Ok(all_closed(m, &sharing(&all, first))?.is_some())
 }
 
 /// A part's faces with every hole Drydock keeps in it closed, the part itself left as it is: what a room's walls are cut to, and what lining

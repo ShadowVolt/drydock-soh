@@ -10,6 +10,7 @@ use super::filled::{filled, refusal};
 use super::gravity::places_together;
 use super::kept::MeshKept;
 use super::light::divided;
+use super::platforms::platform_of;
 use super::room_hull::{at_hull, RoomHull};
 use super::work::Work;
 use super::theirs::outgrown_walked;
@@ -355,14 +356,16 @@ fn outgrown(d: &Arc<Design>, c: &Arc<Companion>, key: &str, r: &Arc<RoomRecord>)
     Ok(out)
 }
 
-/// The problems of `check_design` that the record answers, taken out: a low ceiling in a crawlspace, a window's light with no room round it. What is left is shown with
-/// `interior_problems`.
+/// The problems of `check_design` that the record answers, taken out: a low ceiling in a crawlspace, a window's light or a platform's space with no room round it. What
+/// is left is shown with `interior_problems`.
 pub fn unanswered(d: &Arc<Design>, c: &Arc<Companion>, found: Vec<Problem>) -> Vec<Problem> {
     let crawl: Vec<PartId> = c.rooms.iter().flat_map(|e| e.rooms.iter()).filter(|(_, r)| r.crawl).flat_map(|(_, r)| r.parts.iter().filter_map(|p| p.part)).collect();
-    let carriers = super::dim_fixes::carriers(d, c);
+    // Walked spaces that have no walls to be checked against: one that only carries a window's light, and a platform's, which lies over its slab.
+    let mut unwalled = super::dim_fixes::carriers(d, c);
+    let platforms = c.rooms.iter().flat_map(|e| e.rooms.values()).filter(|r| platform_of(r).is_some());
+    unwalled.extend(platforms.flat_map(|r| r.parts.iter()).filter(|p| p.job == OwnedJob::Walked).filter_map(|p| p.part));
     let answered = |p: &Problem| {
-        // The walked space that only carries a window's light has no walls to be checked against.
-        if p.id == "void-without-room" && !p.parts.is_empty() && p.parts.iter().all(|id| carriers.contains(id)) {
+        if p.id == "void-without-room" && !p.parts.is_empty() && p.parts.iter().all(|id| unwalled.contains(id)) {
             return true;
         }
         let voids: Vec<&PartId> = p.parts.iter().filter(|id| d.parts.held(**id).is_some_and(|x| x.ty == ROOM_VOID)).collect();

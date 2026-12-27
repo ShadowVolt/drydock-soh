@@ -19,7 +19,7 @@ import { DragLinks } from './drag-links';
 import { CrewView } from './crew/crew-view';
 import { FitMarks } from './fit-marks';
 import { GravityGrips } from './gravity-grips';
-import { goBehind, isBehindKey } from './land-aim';
+import { goBehind } from './land-aim';
 import { Hands } from './hands/hands';
 import { HeldThing } from './hands/held';
 import { NewRoomDrag } from './hands/new-room';
@@ -243,24 +243,25 @@ export class InteriorSession {
     if (this.pointer.key(e)) return true;
     // A field keeps what is typed into it; edit mode has its own keys.
     if (this.ctx.view.edit.on || (e.target instanceof HTMLElement && !leavesKeys(e.target) && e.target.closest('input, textarea, select, [contenteditable]'))) return false;
-    if (isBehindKey(this.d, e) && this.behind()) {
-      e.preventDefault();
-      return true;
-    }
     if (!(this.tools.current?.key?.(e) ?? (this.tab && !this.ctx.slot.now && this.hands.key(e)))) return false;
     e.preventDefault();
     return true;
   }
 
-  /** What lies behind the thing at the pointer is meant: for the open tool, or for a drag that draws a room. False where nothing would start. */
-  private behind(): boolean {
+  /** Whether something is being placed at the pointer: by the open tool, or by a drag that would draw a room. */
+  get placing(): boolean {
+    const px = this.ctx.view.pointer;
+    if (!px || this.ctx.view.edit.on) return false;
+    return this.tools.current !== null || (this.tab && !this.ctx.slot.now && this.newRoom.takes(px));
+  }
+  /** What lies behind the thing at the pointer is meant from now on. A drag that runs has the key itself (hands/new-room.ts). */
+  behind(): void {
     const px = this.ctx.view.pointer;
     const tool = this.tools.current;
-    if (!px) return false;
-    if (!tool) return this.tab && !this.ctx.slot.now && this.newRoom.behind(px);
+    if (!px || !this.placing) return;
+    if (!tool) return void this.newRoom.behind(px);
     goBehind(px);
     tool.hover?.(px);
-    return true;
   }
 
   /** Ends once nothing needs it: looked at after what runs now, as one tool or form often opens another. */

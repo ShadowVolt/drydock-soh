@@ -226,10 +226,11 @@ describe('on the card', () => {
   });
 
   const gravity = (mode: 'on' | 'none'): readonly api.GravityArea[] => [{ mode, down: { kind: 'flat', dir: [0, 0, -1] }, middle: 'weightless', pieces: null }];
-  /** A hall in which one floats, with a platform of 3 by 3 m in its middle, and a porch on top of the hull, whose four sides have barriers. The mast makes the ship as high as that. */
+  /** A hall in which one floats, with a platform of 3 by 3 m in its middle, and a porch on top of the hull, a floor alone, whose four sides have barriers. The mast makes the ship as high as that. */
   async function ship() {
+    const porch = api.makeRoom({ starter: 'box', size: [4 * M, 4 * M, 2.7 * M], frame: api.translation([0, 6 * M, 4.5 * M]) }, { name: 'Porch', surfaces: { floor: 'plain', walls: 'none', ceiling: 'none' } });
     const mast = api.addPartOfType('Hull', { faces: api.box([-0.5 * M, 12 * M, 4 * M], [0.5 * M, 13 * M, 9 * M]) });
-    const x = await columnsOf([hullBox(), mast, roomAt('Hall', [8, 12, 6], [0, -6, 0.5]), roomAt('Porch', [4, 4, 2.7], [0, 6, 8.5])]);
+    const x = await columnsOf([hullBox(), mast, roomAt('Hall', [8, 12, 6], [0, -6, 0.5]), porch]);
     const p = x.put(new Card(x.d));
     const wait = async (): Promise<void> => {
       for (let i = 0; i < 6; i++) await settle();

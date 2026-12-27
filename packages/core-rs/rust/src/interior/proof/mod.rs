@@ -350,7 +350,9 @@ pub fn sound(s: &State) -> Result<Vec<String>, SohError> {
                         let over = flight.map_or(over, |f| over.min(f));
                         let game = height_above_floor(d, &at, flying, Some(&up))?;
                         floors += 1;
-                        if (game - over).abs() > 0.02 && !down_a_shaft(d, &shafts, &at, &up, over, game, flight)? {
+                        // Out of reach a room trimmed to the hull goes out over sides that lean outward, and there the hull is what lies under.
+                        let on_hull = over > super::gravity::MIDDLE_FROM_FT && game < over && crate::interior::room_hull::walked_at_hull(r);
+                        if !on_hull && (game - over).abs() > 0.02 && !down_a_shaft(d, &shafts, &at, &up, over, game, flight)? {
                             worst = worst.or(Some(format!("{key}: a middle {over:.3} ft over the record's floor is {game:.3} ft over the game's, under the up ({:.5}, {:.5}, {:.5}); the record's is ({:.5}, {:.5}, {:.5})", up[0], up[1], up[2], -real[0], -real[1], -real[2])));
                             fault("over a floor at another height than the record's".to_owned(), &p);
                         }

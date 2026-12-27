@@ -105,8 +105,11 @@ describe('pointing', () => {
     let asked = 0;
     Object.defineProperty(view, 'hit', { configurable: true, get: () => (asked++ === 0 ? null : beside) });
     core.roomGrab.mockImplementation((_d: unknown, _c: unknown, a: api.GrabAsk) => (a.of === 'l1' ? null : wall({ held: 'edge', of: 'p1.1/ceiling' })));
-    r.hands.hover([503, 300]);
-    Object.defineProperty(view, 'hit', { configurable: true, writable: true, enumerable: true, value: beside });
+    try {
+      r.hands.hover([503, 300]);
+    } finally {
+      Object.defineProperty(view, 'hit', { configurable: true, writable: true, enumerable: true, value: beside });
+    }
     expect(r.held.over?.held).toBe('edge');
   });
 
@@ -451,7 +454,6 @@ describe('empty space', () => {
     hullParts.splice(0);
     // Of what was pressed before nothing counts here.
     behindAt([-100, -100]);
-    Object.assign(r.pane.scene, { root: null, clipPlanes: () => [], behindPreview: () => false });
     Object.assign(r.d.ctx, { keymap: () => KEYMAP });
     // The rig's room has no space of its own along the lines here.
     Object.assign(r.state.view!.rooms[0]!, { parts: [] });

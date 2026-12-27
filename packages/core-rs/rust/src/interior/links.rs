@@ -11,7 +11,7 @@
 use super::entrances::DownBy;
 use super::extent::refuse;
 use super::given::{Outline, RoomRef};
-use super::cuts::{close, hole_is_there, open};
+use super::cuts::{close, closes_as_cut, hole_is_there, open};
 use super::keep::{made_of, with_made, CutMade, Held, LinkMade};
 use super::leaf::{held_at, make_leaf, record_door, ride, LeafSpec};
 use super::make::{fresh_look, remake, Remake};
@@ -1102,8 +1102,9 @@ pub(super) fn cut_walls(w: &mut Work, key: &Text) -> Result<(), SohError> {
     }
     let Some(at) = link_frame(&w.rooms(), &l) else { return heal_cuts(w, key) };
     if made.cuts.iter().any(|c| !as_cut(&c.at, &at)) {
-        // Moved with everything round it, the hole is where it should be already.
-        let along = made.cuts.iter().all(|c| hole_is_at(w, c, &at).unwrap_or(false));
+        // Moved with everything round it, the hole is where it should be already. Along the door's own axis a hole looks the same from the old place and from the new one: one that still
+        // closes to its very faces from where it was cut has stayed there.
+        let along = made.cuts.iter().all(|c| !closes_as_cut(w, key, c.part).unwrap_or(true) && hole_is_at(w, c, &at).unwrap_or(false));
         if along {
             return change_made(w, key, |m| m.cuts.iter_mut().for_each(|c| c.at = at));
         }

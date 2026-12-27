@@ -183,6 +183,27 @@ fn a_door_in_a_cylinder_a_cone_or_a_crease_leaves_it_the_very_faces() {
     }
 }
 
+/// In a document what goes through the hull is looked after at the end of each step: a door carried along its own way out and back finds its hole again, and doesn't become a gap.
+#[test]
+fn a_door_carried_along_its_way_in_a_document_finds_its_hole() {
+    let (plain, s) = door_in(r#"{"shape":"extrude","args":[[[-22,0],[-20,-20],[30,-20],[30,20],[-20,20]],-10,30,"z"]}"#);
+    let mut doc = DesignDocument::new(s.design().clone(), Some(s.companion().clone())).unwrap();
+    let go = |doc: &mut DesignDocument, e: String| {
+        let e = e.replace("@Cabin", &super::room_edits::key(&s, "Cabin"));
+        for e in read_list(edits_of(&format!("[{e}]")), &mut Budget::default()).unwrap() {
+            let told = doc.apply(&Command::one(e), Who(0), &mut Cx::default()).unwrap_or_else(|e| panic!("{}", e.message)).event;
+            assert!(!told.notes.iter().any(|n| n.contains("gap")), "{:?}", told.notes);
+        }
+    };
+    for x in [6.5, 1.5] {
+        go(&mut doc, moved("Cabin", x, 0.0, 0.0));
+        go(&mut doc, moved("Cabin", -x, 0.0, 0.0));
+        same_faces(&s, doc.state(), first_part(&s)).unwrap_or_else(|e| panic!("by {x} and back: {e}"));
+    }
+    go(&mut doc, format!(r#"{{"op":"removeRoomLink","args":["{}"]}}"#, link_key(&s)));
+    same_faces(&plain, doc.state(), first_part(&s)).unwrap_or_else(|e| panic!("with no hole: {e}"));
+}
+
 #[test]
 fn a_hole_widened_by_hand_is_not_healed() {
     let s = made(&[at_the_hull(), vec![way_out()]].concat());
