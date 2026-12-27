@@ -29,18 +29,25 @@ export interface Side {
   readonly is: 'open' | 'held' | 'joined';
   /** Its line on the floor, one stretch for each flat of a curved side. */
   readonly lines: readonly (readonly [api.Vec3, api.Vec3])[];
-  /** The part that holds it. */
+  /** The barrier that holds it, where that is none of Drydock's: it stays whatever is chosen. */
   readonly by: number | null;
 }
 
-/** The sides that are open, held by a barrier or joined to something, in the core's order. */
-export function sidesOf(edges: readonly api.RoomEdge[]): readonly Side[] {
+/** The edges that Drydock's own barriers stand at. */
+const barriersOf = (r: api.RoomRecord | null): ReadonlySet<string> => new Set(r?.parts.flatMap((p) => (p.job === 'edge' && p.whose === 'drydock' && p.part !== null ? [p.key] : [])));
+
+/**
+ * The sides that are open, held by a barrier or joined to something, in the core's order. `barriers`: the edges that have one of Drydock's, which are held even where the core finds
+ * a way past it, as it does outside the ship's hull.
+ */
+export function sidesOf(edges: readonly api.RoomEdge[], barriers: ReadonlySet<string>): readonly Side[] {
   const by = new Map<string, api.RoomEdge[]>();
   for (const e of edges) by.set(e.key, [...(by.get(e.key) ?? []), e]);
   return [...by].flatMap(([key, all]): Side[] => {
     const has = (...holds: api.EdgeHolds[]): api.RoomEdge | undefined => all.find((e) => holds.includes(e.holds));
-    const is = has('open', 'no') ? 'open' : has('barrier') ? 'held' : has('goes-on') ? 'joined' : null;
-    return is ? [{ key, is, lines: all.map((e) => [e.a, e.b] as const), by: is === 'held' ? has('barrier')!.by : null }] : [];
+    const own = barriers.has(key);
+    const is = own ? 'held' : has('open', 'no') ? 'open' : has('barrier') ? 'held' : has('goes-on') ? 'joined' : null;
+    return is ? [{ key, is, lines: all.map((e) => [e.a, e.b] as const), by: is === 'held' && !own ? has('barrier')!.by : null }] : [];
   });
 }
 
@@ -77,7 +84,7 @@ class EdgesRow implements CardRow {
         this.asked = this.rooms().find((id) => !this.fresh.has(id)) ?? null;
         return this.asked === null ? null : { kind: 'edges', room: roomRefOf(this.asked) };
       },
-      got: (edges) => this.got(sidesOf(edges)),
+      got: (edges) => this.got(sidesOf(edges, barriersOf(recordOf(d, this.asked!)))),
       // Nothing to choose, of a room that is gone or that can't be read.
       failed: () => this.got([]),
     });
@@ -165,17 +172,16 @@ class EdgesRow implements CardRow {
     const [held, open] = [now.filter((s) => s.is === 'held'), now.filter((s) => s.is === 'open')];
     const one = this.rooms().length === 1 ? this.rooms()[0]! : null;
     this.all.show(held.length && open.length ? null : held.length ? 'held' : open.length ? 'open' : null);
-    const stays = one !== null && !open.length && held.every((s) => this.others(s, one) !== null) ? held[0] : undefined;
-    this.all.can('open', stays ? this.others(stays, one!)! : true);
+    this.all.can('open', (!open.length && held.every((s) => s.by !== null) && held[0] && this.others(held[0])) || true);
     const listed = one === null || now.length < 2 ? [] : now.slice(0, MOST_SIDES);
-    const rows = listed.map((s, i) => this.rowOf(s, i + 1, one!));
+    const rows = listed.map((s, i) => this.rowOf(s, i + 1));
     for (const [name, r] of this.sides) if (!rows.includes(r.choice.el) && !rows.includes(r.joined)) this.sides.delete(name);
     setText(this.more, TEXT.interior.problems.more(now.length - listed.length));
     syncChildren(this.element, [this.all.el, ...rows, ...(listed.length && listed.length < now.length ? [this.more] : [])]);
     this.light();
     this.again();
   }
-  private rowOf(s: Side, n: number, room: RoomId): HTMLElement {
+  private rowOf(s: Side, n: number): HTMLElement {
     const name = `${n} ${s.key}`;
     let r = this.sides.get(name);
     if (!r) {
@@ -185,13 +191,12 @@ class EdgesRow implements CardRow {
     }
     if (s.is === 'joined') return r.joined;
     r.choice.show(s.is);
-    r.choice.can('open', this.others(s, room) ?? true);
+    r.choice.can('open', this.others(s) ?? true);
     return r.choice.el;
   }
-  /** Why a side stays held whatever is chosen here: the barrier there isn't Drydock's. */
-  private others(s: Side, room: RoomId): string | null {
-    if (s.by === null || recordOf(this.d, room)?.parts.some((p) => p.job === 'edge' && p.part === s.by && p.whose === 'drydock')) return null;
-    return T.heldBy(labelOf(this.d.host(), s.by) ?? '');
+  /** Why a side can't be opened here; null when it can. */
+  private others(s: Side): string | null {
+    return s.by === null ? null : T.heldBy(labelOf(this.d.host(), s.by) ?? '');
   }
 }
 
