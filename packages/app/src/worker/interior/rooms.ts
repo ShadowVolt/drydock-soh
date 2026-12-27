@@ -351,7 +351,8 @@ function outlinePoints(outline: readonly api.Corner[]): api.Vec2[] {
   });
 }
 
-export const roomAnswers: AnswersOf<'rooms' | 'room' | 'contents' | 'paintLost' | 'problems' | 'roomCosts' | 'edges'> = {
+export const roomAnswers: AnswersOf<'rooms' | 'room' | 'contents' | 'paintLost' | 'problems' | 'roomCosts' | 'edges' | 'hullSpace'> = {
+  hullSpace: (on, a) => api.roomSpace(on.design, on.companion, a.room),
   edges: (on, a) => withKept(on, a.room, (o, key) => api.roomEdges(o.design, o.companion, key)),
   roomCosts: (on) => api.roomCosts(on.design, on.companion),
   rooms: (on) => roomsView(on),
