@@ -2935,7 +2935,7 @@ describe('the menu in a window with no tab', () => {
         `${m.help} › ${m.connectClaude}`,
         `${m.help} › ${m.about}`,
         // What needs no design: the welcome page, the guide, the updater, and what helps when something went wrong.
-        `${m.help} › ${TEXT.actions['help.claudePane']}`,
+        `${m.help} › ${TEXT.aiAssistant.menuPane}`,
         `${m.help} › ${TEXT.actions['help.welcome']}`,
         `${m.help} › ${TEXT.actions['help.guide']}`,
         `${m.help} › ${TEXT.actions['help.wiki']}`,

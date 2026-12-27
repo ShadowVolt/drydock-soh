@@ -6,6 +6,7 @@
 import * as api from '@drydock-soh/core/api';
 import { TEXT } from '../../shared/text';
 import { el } from './dom';
+import { VIEW_COLOURS, css } from '../theme';
 
 /** A cell of a sweep: its column of turn and its row of tilt, as the sweep counts them. */
 export interface Cell {
@@ -181,7 +182,8 @@ export class SweepMap {
   private colors(): { clear: string; hits: string; held: string; ink: string; line: string } {
     const style = getComputedStyle(this.canvas);
     const v = (name: string, or: string): string => style.getPropertyValue(name).trim() || or;
-    return { clear: v('--bg-hover', '#3a3d43'), hits: v('--problem', '#ff5c5c'), held: v('--warning', '#e8c84a'), ink: v('--bg-field', '#1d1f22'), line: v('--text-strong', '#f4f5f7') };
+    const C = VIEW_COLOURS;
+    return { clear: v('--bg-hover', css(C.sweepClear)), hits: v('--problem', css(C.marker)), held: v('--warning', css(C.warning)), ink: v('--bg-field', css(C.point)), line: v('--text-strong', css(C.measure)) };
   }
 
   private picturedOf(s: api.TurretSweep, crewRows: readonly boolean[]): HTMLCanvasElement | null {

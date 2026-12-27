@@ -9,6 +9,7 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import type * as api from '@drydock-soh/core/api';
 import type { KnifeShown } from '@drydock-soh/core-rs';
+import { VIEW_COLOURS } from '../theme';
 
 /** Over the lock lines (11), under the snap mark (12). */
 const ON_TOP = 11.5;
@@ -18,9 +19,9 @@ const STOP_PX = 17;
 const GRAB_PX = 12;
 const RING_PX = 21;
 const GUIDE_PX = 1;
-const CLICKED = 0xffd24a;
-const NEXT = 0xffffff;
-const STOP = 0xff4d4d;
+const CLICKED = VIEW_COLOURS.knifeClicked;
+const NEXT = VIEW_COLOURS.light;
+const STOP = VIEW_COLOURS.knifeStop;
 /** How much a loose end shows, and a guide. */
 const FAINT = 0.4;
 

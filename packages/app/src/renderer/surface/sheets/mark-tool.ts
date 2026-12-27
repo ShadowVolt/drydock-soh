@@ -23,12 +23,13 @@ import { commitEditsOrReport, type WorkspaceContext } from '../../workspaces';
 import { noAnswer } from '../../core-log';
 import { pickedFaces } from '../picked-faces';
 import { sourcesById } from '../palette-panel';
+import { VIEW_COLOURS, css } from '../../theme';
 
 export type Px = readonly [number, number];
 
-export const FITS_COLOR = 0x6cc24a;
-export const REFUSED_COLOR = 0xff5c5c;
-export const PLAIN_COLOR = 0xf0a030;
+export const FITS_COLOR = VIEW_COLOURS.markFits;
+export const REFUSED_COLOR = VIEW_COLOURS.marker;
+export const PLAIN_COLOR = VIEW_COLOURS.outline;
 const ORDER = 8;
 
 // ------------------------------------------------------------------ drawing
@@ -57,7 +58,7 @@ export function dotsObject(points: readonly api.Vec3[], color: number): THREE.Ob
 }
 
 function meshObject(g: THREE.BufferGeometry, color: number, opacity: number, map?: THREE.Texture): THREE.Object3D {
-  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: map ? 0xffffff : color, opacity, side: THREE.DoubleSide, ...(map ? { map } : {}), ...seeThrough }));
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: map ? VIEW_COLOURS.light : color, opacity, side: THREE.DoubleSide, ...(map ? { map } : {}), ...seeThrough }));
   m.renderOrder = ORDER;
   return m;
 }
@@ -86,7 +87,7 @@ function labelTexture(words: string, aspect: number): THREE.Texture | null {
   g.font = '600 44px sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillStyle = '#ffffff';
+  g.fillStyle = css(VIEW_COLOURS.light);
   g.fillText(words, canvas.width / 2, canvas.height / 2, canvas.width * 0.9);
   return new THREE.CanvasTexture(canvas);
 }
@@ -531,7 +532,7 @@ export interface MarkOptions {
 }
 
 /** The options, kept while the window is open. */
-const kept: MarkOptions = { shows: 'text', text: '', font: 'sans', texture: '', heightFt: 1, color: '#ffffff', turnDeg: 0, mirror: null, bends: false, room: false, name: 'ShipName' };
+const kept: MarkOptions = { shows: 'text', text: '', font: 'sans', texture: '', heightFt: 1, color: css(VIEW_COLOURS.light), turnDeg: 0, mirror: null, bends: false, room: false, name: 'ShipName' };
 
 export interface Spot {
   readonly spec: api.MarkSpec;
@@ -958,6 +959,6 @@ export function markRows(ctx: WorkspaceContext): HTMLElement[] {
     })),
   );
   const paint = questions.finishValues({ design, companion }, [{ part: single, faces: 'all' }]).paint;
-  out.push(row(t.color, colorField(typeof paint === 'string' && paint.startsWith('#') ? paint : '#ffffff', (v) => void change({ color: rgbOf(v) }))));
+  out.push(row(t.color, colorField(typeof paint === 'string' && paint.startsWith('#') ? paint : css(VIEW_COLOURS.light), (v) => void change({ color: rgbOf(v) }))));
   return out;
 }

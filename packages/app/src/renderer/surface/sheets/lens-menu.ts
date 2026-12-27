@@ -14,6 +14,7 @@ import { FloatingMenu } from '../../view/floating-menu';
 import { partRows, rowOf } from '../../view/part-rows';
 import { commitEditsOrReport, type WorkspaceContext } from '../../workspaces';
 import { button, colorField, note, refilled, rgbOf, row } from './mark-tool';
+import { VIEW_COLOURS, css } from '../../theme';
 
 const P = api.PART_TYPES;
 
@@ -36,7 +37,7 @@ export function otherColor(d: api.Design, kind: LensKind, parts: readonly number
 }
 
 /** The color and the menu, kept while the window is open. */
-let color = '#ffffff';
+let color = css(VIEW_COLOURS.light);
 const menu = new FloatingMenu();
 
 export const closeLensMenu = (): void => menu.close();

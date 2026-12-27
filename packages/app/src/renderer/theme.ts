@@ -105,9 +105,24 @@ export const VIEW_COLOURS = {
   /** White light, and the colour a textured face is multiplied by: untinted. Not brief colours. */
   light: 0xffffff,
   textureTint: 0xffffff,
+  /** The black a sky picture is cleared to, and the ink a new panel line starts with. */
+  black: 0x000000,
+  /** The knife's clicked points and where its line stops. */
+  knifeClicked: 0xffd24a,
+  knifeStop: 0xff4d4d,
+  /** A mark being placed where it fits. */
+  markFits: 0x6cc24a,
+  /** The turret sweep map's clear and held cells (--bg-hover, --warning). */
+  sweepClear: 0x3a3d43,
+  warning: 0xe8c84a,
   /** The parts only the game reads, a color a kind (view/game-parts.ts): apart from the pick's amber, the markers' red, the sketches' green and Claude's violet. */
   game: { walked: 0x5fb8e8, path: 0xf2e36b, barrier: 0xe07a9a, hullVoid: 0x6fc3c9, switch: 0xe8a05c, seat: 0xcfd3da, clearHull: 0x9fb4d8, volume: 0xa9b87a },
 } as const;
+
+/** Color `hex` as CSS writes it. */
+export function css(hex: number): string {
+  return `#${hex.toString(16).padStart(6, '0')}`;
+}
 
 /** Color `hex` as three numbers of a shader, 0 to 1. */
 export function channels(hex: number): string {

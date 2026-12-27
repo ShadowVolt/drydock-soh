@@ -37,6 +37,11 @@
         --ax-z: #4f8fe8;
         --shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
         --gizmo-disc-on: rgba(29, 31, 34, 0.6);
+        /* The gear track's grips, the preview's chat in the game's own green with its hard shadow, and the dim behind the copies dialog. */
+        --grip: rgba(0, 0, 0, 0.3);
+        --chat-text: rgb(32 255 171);
+        --chat-shadow: #000;
+        --backdrop: rgb(0 0 0 / 0.4);
         --right-width: 280px;
         font: 400 12px/16px 'Inter', 'Segoe UI', 'Noto Sans', 'Cantarell', 'Ubuntu', system-ui, sans-serif;
         font-variant-numeric: tabular-nums;
@@ -220,7 +225,7 @@
       .gear-bar.back { background: var(--note); }
       .gear-bar.skipped { outline: 2px dashed var(--warning); outline-offset: -2px; }
       .gear-label { display: block; padding: 0 5px; font-size: 10px; line-height: 16px; white-space: nowrap; pointer-events: none; }
-      .gear-grip { position: absolute; top: 0; bottom: 0; width: 5px; cursor: ew-resize; background: rgba(0, 0, 0, 0.3); }
+      .gear-grip { position: absolute; top: 0; bottom: 0; width: 5px; cursor: ew-resize; background: var(--grip); }
       .gear-grip.from { left: 0; }
       .gear-grip.to { right: 0; }
       .gear-wait { position: absolute; top: 50%; border-top: 1px dashed var(--text-dim); }
@@ -267,9 +272,9 @@
       .preview-hud > .paused { left: 50%; top: 40%; transform: translate(-50%, -50%); font-size: 16px; line-height: 24px; white-space: nowrap; }
       /* Preview's list of the crew (renderer/preview/crew-list.ts): at the side, clear of the aim; it takes the pointer only while the cursor is free */
       /* the chat of the crew: at the top left as in the game, in its green and near its size with its shadow below to the right (20 pt there; with the cursor free it is the small type of a window), under the lines at the top and over the notices at the bottom left, short of the crosshair, the head-up display at the helm (a quarter of the view's height to each side of the middle) and every window */
-      .preview-chat { --chat-top: 50px; position: absolute; z-index: 4; left: 12px; top: calc(var(--chat-top) + var(--preview-top, 0px)); bottom: max(43%, calc(max(100px, var(--preview-foot, 0px)) + var(--preview-said, 0px))); width: max(200px, min(720px, 40% - 24px, 50% - 26vh - 12px)); pointer-events: none; color: rgb(32 255 171); font-size: clamp(18px, 1.35vw, 26px); line-height: 1.25; }
+      .preview-chat { --chat-top: 50px; position: absolute; z-index: 4; left: 12px; top: calc(var(--chat-top) + var(--preview-top, 0px)); bottom: max(43%, calc(max(100px, var(--preview-foot, 0px)) + var(--preview-said, 0px))); width: max(200px, min(720px, 40% - 24px, 50% - 26vh - 12px)); pointer-events: none; color: var(--chat-text); font-size: clamp(18px, 1.35vw, 26px); line-height: 1.25; }
       .preview-chat .lines { max-height: 100%; overflow: hidden; }
-      .preview-chat p { margin: 0; padding: 0 4px .6em; overflow-wrap: anywhere; text-shadow: 1px 2px 0 #000, 0 0 2px #000; }
+      .preview-chat p { margin: 0; padding: 0 4px .6em; overflow-wrap: anywhere; text-shadow: 1px 2px 0 var(--chat-shadow), 0 0 2px var(--chat-shadow); }
       .preview-chat.free { font-size: 15px; line-height: 20px; }
       .preview-chat.free p { padding-bottom: 2px; }
       .preview-chat.free .lines { pointer-events: auto; overflow-y: auto; padding: 4px 8px; background: color-mix(in srgb, var(--bg-tooltip) 92%, transparent); border-radius: 4px; user-select: text; }
@@ -807,7 +812,7 @@
       .pie-menu .fm-key { padding-left: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
       /* F3's search box (renderer/view/search-box.ts): the floating menu with a field over a list that scrolls. */
       dialog.notes-copies { width: 460px; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 12px; background: var(--bg-field); border: 1px solid var(--line); border-radius: 4px; color: var(--text); font: inherit; }
-      dialog.notes-copies::backdrop { background: rgb(0 0 0 / 0.4); }
+      dialog.notes-copies::backdrop { background: var(--backdrop); }
       .notes-copies h2 { margin: 0 0 4px; color: var(--text-strong); font-size: 13px; }
       .notes-copies p { margin: 0 0 8px; color: var(--text-dim); }
       .notes-copies .list { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; margin-bottom: 8px; }

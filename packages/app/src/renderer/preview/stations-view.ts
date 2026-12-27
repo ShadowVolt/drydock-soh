@@ -17,6 +17,7 @@ import { placedRuns, type ShipScene } from '../view/ship-scene';
 import type { DocumentHost } from '../worker-host';
 import { AirReadings, READINGS_PICTURE } from './air-readings';
 import { globeMap } from './globe-maps';
+import { VIEW_COLOURS, css } from '../theme';
 
 const bubbles = new WeakMap<api.Design, api.ShieldBubble | null>();
 
@@ -818,7 +819,7 @@ function written(words: string, px: number): THREE.CanvasTexture {
   canvas.width = Math.ceil(g.measureText(words).width) + 2 * PAD_X;
   canvas.height = px + 2 * PAD_Y;
   g.font = font; // a new size clears it
-  g.fillStyle = '#ffffff';
+  g.fillStyle = css(VIEW_COLOURS.light);
   g.fillText(words, PAD_X, canvas.height - PAD_Y);
   const t = new THREE.CanvasTexture(canvas);
   t.generateMipmaps = false;

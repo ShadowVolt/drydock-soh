@@ -75,8 +75,11 @@ describe('the theme', () => {
     // the 1a names are gone, so nothing still reads them
     for (const old of ['--bg', '--panel', '--dim']) expect(t[old]).toBeUndefined();
     const used = [...html().matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]!);
-    // (a block's --block is set on each block, to a token)
-    expect(used.filter((v) => !(v in t) && !html().includes(`${v}: var(--`))).toEqual([]);
+    // Not tokens, and so not in :root: what a rule of the page sets for its own elements (a block's --block, a panel's --gap), and these
+    // lengths, which the file named sets as the window is used.
+    const fromCode: Record<string, string> = { '--left-now': 'frame/left-column', '--at': 'model/gear-timeline', '--preview-top': 'preview/hud', '--preview-foot': 'preview/hud', '--preview-said': 'preview/hud' };
+    for (const [v, file] of Object.entries(fromCode)) expect(readFileSync(join(appDir, `src/renderer/${file}.ts`), 'utf8'), v).toContain(v);
+    expect(used.filter((v) => !(v in t) && !(v in fromCode) && !new RegExp(`[{;"\\s]${v}\\s*:`).test(html()))).toEqual([]);
   });
 
   it("prefs.html carries index.html's tokens unchanged, names no colour outside them, and keeps the spacing scale", () => {

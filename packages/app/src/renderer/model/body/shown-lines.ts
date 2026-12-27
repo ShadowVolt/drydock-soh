@@ -7,11 +7,12 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import type { ViewPane } from '../../view/view-pane';
 import type { Piece } from './one-way';
+import { VIEW_COLOURS } from '../../theme';
 
 /** With the knife's lines, under the snap mark (view/knife-lines.ts). */
 const ON_TOP = 11.5;
 const LINE_PX = 2;
-const POINTED_AT = 0xffffff;
+const POINTED_AT = VIEW_COLOURS.light;
 
 export class ShownLines {
   private lines: LineSegments2 | null = null;

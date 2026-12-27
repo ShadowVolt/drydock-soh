@@ -171,7 +171,7 @@ describe('settings', () => {
       keymap: [], emulate3Button: false, grid: { sizeFt: null, snapFt: null }, defaultProject: null, recentCount: 10, view: DEFAULT_DISPLAY,
       zoomToMouse: true, iconParts: 'drydock', eyeHeightFt: DEFAULT_EYE_FT, eyeHeightFrom: null, effectsPlay: false, libraryHookDir: null,
       gameParts: false, newRoomWalls: 'plain', newRoomPictures: 'plain', hallwayEnds: 'open', newShapeLook: 'plain', newRoomLight: 'Bright', previewBody: 'default', previewCharacter: null, previewKeys: 'classic', previewViews: [0, 0, 10, 20, 300], previewHudStrength: 5, layout: DEFAULT_LAYOUT, playStart: { setting: 'space', stands: 'aboard' }, previewPlanets: 'auto', previewClouds: 'old', resizeWalked: 'leave', floorCutFt: FLOOR_CUT_ABOVE_FT,
-      guidePanel: false, claudePaneHeight: 260, readerZoom: 100, claudePaneTold: false, checkForUpdates: true, updateAskedAt: null,
+      guidePanel: false, claudePaneHeight: 260, readerZoom: 100, claudePaneTold: false, checkForUpdates: true, updateAskedAt: null, aiProvider: null,
     });
     // The controller's ruling: Emulate 3 Button Mouse starts off.
     expect(DEFAULT_SETTINGS.emulate3Button).toBe(false);
