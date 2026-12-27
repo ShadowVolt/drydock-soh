@@ -36,6 +36,20 @@ describe('a room that is small on the screen', () => {
   }
 });
 
+describe('a long wall seen from far off', () => {
+  it('is offered with a longer stretch, where 8 ft of it are too small to be taken', () => {
+    const doc = new api.DesignDocument(api.newDesign('spacecraft', 'Ship') as never);
+    doc.apply(api.commandOf(api.makeRoom({ starter: 'box', size: [30, 200, 9] }, { name: 'Long' })) as never);
+    const ship = { design: doc.design as unknown as api.Design, companion: doc.companion as unknown as api.Companion };
+    // So far off that 8 ft are a few pixels, and the wall of 200 ft is many.
+    const { d, project } = drawnRooms(ship, [800, 0, 500], [0, 0, 0]);
+    expect(Math.hypot(...[0, 1].map((i) => project([-15, 4, 4])[i]! - project([-15, -4, 4])[i]!))).toBeLessThan(14);
+    const grab = under(d, project([-15, 0, 4]), null)!.grab!;
+    expect(grab.held).toBe('wall');
+    expect(grab.stretch[1] - grab.stretch[0]).toBeGreaterThan(20);
+  });
+});
+
 /** A hull box, and the room that is all of its inside. */
 function pod(): { design: api.Design; companion: api.Companion } {
   const doc = new api.DesignDocument(api.newDesign('spacecraft', 'Ship') as never);
