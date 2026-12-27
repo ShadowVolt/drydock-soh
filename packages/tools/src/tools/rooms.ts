@@ -846,7 +846,7 @@ const mergeRooms = roomTool('merge_rooms', 'Makes several rooms one.', { rooms: 
 // removeRoom. What went with it, and the joints that are gaps now. A room made outside Drydock is deleted only as the user says.
 const deleteRoom = roomTool(
   'delete_room',
-  'Deletes a room with the parts Drydock keeps for it. What stands in it stays unless contents is true.',
+  'Deletes a room with the parts Drydock keeps for it; its platforms go with it. What stands in it stays unless contents is true.',
   { room: ROOM, contents: { type: 'boolean', description: 'delete what stands in it too' }, parts: { type: 'boolean', description: "for a room made outside Drydock, the user's choice: true deletes its own parts too, false only stops keeping track" } },
   (s, v) => {
     const tool = 'delete_room';
@@ -858,7 +858,14 @@ const deleteRoom = roomTool(
     const theirs = recordOf(pair.companion, key).parts.some((p) => p.job === main && p.whose === 'user' && p.part !== null);
     if (theirs && v.parts === undefined) refuse(tool, `${row.name} was made outside Drydock. Ask the user which they want: parts: true deletes its parts too; parts: false only stops keeping track of it, and it is listed again.`);
     const opts = { ...(v.contents ? { contents: true } : {}), ...(v.parts ? { parts: true } : {}) };
-    return roomStep(s, tool, 'Delete room', [removeRoom(key, Object.keys(opts).length ? opts : undefined)], () => (theirs && !v.parts ? `Drydock no longer keeps track of ${row.name}. Its own parts stay, and it is listed again.` : `Deleted ${row.name}.`));
+    const rows = roomsOf(pair.design, pair.companion);
+    // Its platforms, and those that stand on them.
+    const platformsOf = (host: string): RoomRow[] => rows.filter((r) => r.within === host).flatMap((r) => [r, ...(r.key === null ? [] : platformsOf(r.key))]);
+    return roomStep(s, tool, 'Delete room', [removeRoom(key, Object.keys(opts).length ? opts : undefined)], (after) => {
+      const gone = platformsOf(key).filter((r) => r.key !== null && !Object.hasOwn(recordsOf(after.companion)?.rooms ?? {}, r.key)).map((r) => r.name);
+      const along = gone.length ? ` ${gone.length === 1 ? 'Its platform' : 'Its platforms'} ${listed(gone)} went with it.` : '';
+      return (theirs && !v.parts ? `Drydock no longer keeps track of ${row.name}. Its own parts stay, and it is listed again.` : `Deleted ${row.name}.`) + along;
+    });
   },
 );
 
