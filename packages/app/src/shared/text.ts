@@ -2487,7 +2487,7 @@ const BASE = {
     /** A jump left out parts outside local view (not framed either), and the key that ends local view. */
     outsideLocal: (n: number | string) => `${n} of the parts ${Number(n) === 1 ? 'is' : 'are'} outside local view. {key:view.localView} shows every part again.`,
     shapeNotes: 'Shape notes',
-    shapeNotesTip: 'Also check the shape: faces lit from behind, slivers, T-junctions and the triangle budget. Slower on big designs.',
+    shapeNotesTip: 'Also check the shape: faces lit from behind, slivers, T-junctions, ragged seams, broken shading and the triangle budget. Slower on big designs.',
     notChecked: 'Not checked',
     isNew: 'new',
     blocksFinalize: 'Blocks finalize',
@@ -3272,8 +3272,8 @@ const BASE = {
     addTip: 'Choose a PNG, JPEG or WebP image. A copy goes in the references folder beside the design.',
     addOn: 'View',
     none: 'No images yet.',
-    /** The five views a new picture can go on, and a plane turned off them. */
-    views: { front: 'Front', back: 'Back', left: 'Left', right: 'Right', top: 'Top' },
+    /** The six views a new picture can go on, and a plane turned off them. */
+    views: { front: 'Front', back: 'Back', left: 'Left', right: 'Right', top: 'Top', bottom: 'Bottom' },
     chosen: 'Custom',
     viewLabel: 'View',
     opacity: 'Opacity',
@@ -6062,6 +6062,7 @@ const BASE = {
       'deleteElements.id': 'Part',
       'decimateParts.ids': 'Parts',
       'smoothParts.ids': 'Parts',
+      'smoothParts.opts.keepFlat': 'Keep flat faces',
       'filletParts.a': 'First part',
       'filletParts.b': 'Second part',
       'cutPart.opts.mergeFlat.maxDeg': 'Angle',

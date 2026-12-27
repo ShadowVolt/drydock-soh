@@ -133,7 +133,7 @@ const POINT = { type: 'array', items: { type: 'number' } } as const;
 const SET_FIELDS = {
   id: { type: 'string', description: 'to change; left out: a new plane' },
   file: { type: 'string', description: 'for a new plane, a PNG or JPEG in the project folder, copied into the references folder unless it is there' },
-  view: { type: 'string', description: "front, back, left, right or top: puts the plane on that axis view's plane; or chosen, with u and v. A new plane goes on left when left out", schema: { type: 'string', enum: VIEW_CHOICES } },
+  view: { type: 'string', description: "front, back, left, right, top or bottom: puts the plane on that axis view's plane; or chosen, with u and v. bottom is seen from below, nose up, so starboard is on the picture's left. A new plane goes on left when left out", schema: { type: 'string', enum: VIEW_CHOICES } },
   origin: { type: 'array', items: { type: 'number' }, description: "the picture's center, [x, y, z] in feet" },
   u: { type: 'array', items: { type: 'number' }, description: "with view: 'chosen', the picture's right, a unit vector square to v" },
   v: { type: 'array', items: { type: 'number' }, description: "with view: 'chosen', the picture's up, a unit vector square to u" },
@@ -205,7 +205,7 @@ const setReferenceTool: ToolDef = {
   description:
     'Adds, changes or removes a reference plane. Without id it adds one from file (a PNG or JPEG in the project folder). ' +
     'A locked plane takes no move or size until locked: false is sent.',
-  more: 'Adds, changes or removes a reference plane. Without id it adds one from file, a PNG or JPEG in the project folder; a PNG copy is kept in references.',
+  more: 'Adds, changes or removes a reference plane. Without id it adds one from file, a PNG or JPEG in the project folder; a PNG copy is kept in references. Put each picture on its own side of the ship: front ahead of the bow (+y), back astern (−y), top above (+z), bottom below (−z), left to port (−x), right to starboard (+x).',
   inputSchema: objectSchema(SET_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const f = readInput('add_or_change_reference', SET_FIELDS, input);

@@ -213,13 +213,13 @@ export const runScriptTool: ToolDef = {
     type: 'object',
     properties: {
       code: { type: 'string', description: "the script: an async function's body; or file" },
-      file: { type: 'string', description: 'in place of code: a script in the project folder' },
+      file: { type: 'string', description: "in place of code: a script file, a full path or relative to the design's folder" },
       values: { type: 'object', description: 'plain values the script reads as values.name, to run it again with one changed' },
       helpers: { type: 'array', items: { type: 'string' }, description: 'script files run before it, whose functions it can call' },
       description: { type: 'string', description: "what the script does, in a few words; it names the undo step" },
       inputs: {
         type: 'object',
-        additionalProperties: { type: 'string', description: 'a path to a file in the project folder, or one the user allowed' },
+        additionalProperties: { type: 'string', description: "a file in the project folder or one the user allowed: a full path, or relative to the design's folder" },
         description: `files for the script by name, e.g. { "ref": "refs/side.png" }; the host reads each and the script gets its bytes as inputs.ref. At most ${count(SCRIPT_LIMITS.runBytes)} bytes in all`,
       },
     },

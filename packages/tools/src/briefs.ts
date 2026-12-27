@@ -28,7 +28,7 @@ const SAID: Texts = {
   "the plane's id, as list_references gives it ('ref-1'); with mark...": 'ref-1; all shown with mark',
   'true for the ship beside it...': 'the ship beside it',
   'a place in the ship, [x, y, z]: lines...': 'a place in the ship to draw on it',
-  'in place of code: a script in the project folder': 'in place of code',
+  "in place of code: a script file, a full path or relative to the design's folder": 'in place of code',
   'plain values the script reads as ...': 'read as values.name',
   'script files run before it...': 'script files run first',
   "the script: an async function's body; or file": "an async function's body",
@@ -73,7 +73,7 @@ const SAID: Texts = {
   "re-lay a picture's pixels so the faces keep their look...": "re-lay pixels to keep look; false",
   "the image's width over its height...": "width/height; 1",
   // Pictures.
-  'a PNG file, relative to the project folder or one the user named': 'a PNG file',
+  "a PNG file: a full path, or relative to the design's folder": 'a PNG file',
   "a texture the core draws: { kind, options }, the options ...": 'drawn by Drydock',
   'a texture the core draws: { kind, options }': 'drawn by Drydock',
   "'auto' (1-bit for two tones, else 8-bit indexed, the default), ...": "bits a pixel: 32 is full color, 'auto' (the default) 1 for two tones, else 8",
@@ -608,10 +608,10 @@ const FIELDS: Readonly<Record<string, Texts>> = {
     materials: 'material name to palette slot', materialAttributes: 'by material name', normals: "'smooth' by default", offset: "[x, y, z] where the file's origin lands, feet",
   },
   'references from_planes ...': {
-    references: 'one a view, each a solid shape on a plain background', from_planes: 'use the shown reference planes at their own scale; the lengths may be left out', length_ft: 'nose to tail; scales side and top drawings', beam_ft: 'scales front and back drawings',
+    references: 'one a view, each a solid shape on a plain background', from_planes: 'use the shown reference planes at their own scale; the lengths may be left out', length_ft: 'nose to tail; scales side, top and bottom drawings', beam_ft: 'scales front and back drawings',
     height_ft: 'only checked', parts: "'hull' by default", save_overlays: 'a folder to write the overlays in',
   },
-  'view path': { view: "'left': nose left; 'right': nose right; 'top': nose up", path: 'a PNG file' },
+  'view path': { view: "'left': nose left; 'right': nose right; 'top' and 'bottom': nose up", path: 'a PNG file' },
   'library placements': { library: 'the kit library (.SoH)', placements: 'left out, the pieces are listed' },
   'id file view origin ...': {
     file: 'for a new plane, a PNG or JPEG in the project folder', view: "the plane's; 'chosen' takes u and v; left for a new one", origin: "the picture's center", u: "its right, unit length", v: 'its up, unit length, square to u',

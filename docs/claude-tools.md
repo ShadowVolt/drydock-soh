@@ -24,13 +24,17 @@ A client that loads all the tools sends the full list with each request. Thus th
 - `tool_help` gives all the data of one tool: each limit of its inputs, and the cases that occur less frequently. It also gives the arguments of an edit for `apply_edits` and `run_script`, and the options of each texture that Drydock draws.
 - The server instructions tell one time what is true for all the tools.
 
-The list has less than 215,000 characters (approximately 50,000 tokens). A test holds this limit. It is best to use a client that does not load all the tools at the start:
+The list has less than 220,000 characters (approximately 50,000 tokens). A test holds this limit. It is best to use a client that does not load all the tools at the start:
 
 - **Claude Code.** It does this by default. It loads only the names of the tools and the server instructions, and finds a tool when it is necessary. Refer to [Scale with MCP tool search](https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search).
 - **Claude desktop app.** It has a setting for each conversation. With Auto, which is the default, Claude selects the connectors to load. With On demand, Claude searches for them. Refer to [Manage Claude's tool access](https://support.claude.com/en/articles/13730515-manage-claude-s-tool-access). That page does not tell if the setting also applies to desktop extensions.
 - **Claude API.** It loads all the tools if you do not set `defer_loading`. Set it in the `default_config` of the `mcp_toolset`, and add a tool search tool. Refer to [Tool search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool).
 
 Drydock does not send a small list first and add tools later. MCP has a message for this (`notifications/tools/list_changed`), but [not all clients obey it](https://github.com/anthropics/claude-code/issues/88483).
+
+## Files
+
+A relative path is from the design's folder. With no design file, or a design outside the project folder, it is from the project folder. A file to read that isn't there is looked for in the project folder. Every answer that names a file gives its full path. `get_design_summary` begins with `File:` and `Project folder:`. Which files may be read and written does not change with this: refer to [File access during a session](#file-access-during-a-session).
 
 ## Companion
 
@@ -190,7 +194,7 @@ Claude can also read and place the reference pictures:
 
 - `list_references` gives one line for each picture.
 - `read_reference` shows one picture.
-- `add_or_change_reference` adds a plane for a PNG or JPEG in the project folder. It keeps a PNG copy in the `references` folder of the design. It can also move, resize, lock or hide a plane.
+- `add_or_change_reference` adds a plane for a PNG or JPEG, on the front, back, left, right, top or bottom view. It keeps a PNG copy in the `references` folder of the design. It can also move, resize, lock or hide a plane.
 - `measure_reference` measures a drawing or a photo by the pixel. It shows a region enlarged with a ruler, or finds the edges along a line, or gives the outline at many stations. With a scale, the answers are also in feet. It changes nothing.
 
 You can also add a picture with Add picture… or Add from link… in the app. Claude can use `add_reference_from_url`. Only the server of the app has this tool. You approve the links from Claude in the same list as your own links. The standalone server tells Claude to use the app. Claude can read the files in the `references` folder.
@@ -290,7 +294,8 @@ Some existing tools have more fields:
 - `render_view` with `damage` (0 to 1) shows how a hull looks when it loses that part of its strength. Only faces with the hull surface effect show damage. If you do not give a `ship_state`, the state is `damaged`.
 - `render_view` with `alert` (`green`, `yellow` or `red`) sets what the screens of the ship show. Large damage also causes an alert. The screens show the higher alert of the two.
 
-- `render_view` with `save` also writes the picture to a PNG file in the project folder.
+- `render_view` with `save` also writes the picture to a PNG file. Refer to [Files](#files) for where a relative path goes.
+- `see_join` with `height_ft` (1 to 5000) draws a join in pictures that many feet high, for a wider look. `render_view` takes the same field in `join`.
 - `render_view` with `display` (`solid`, `wireframe` or `face_orientation`) sets the display mode. There is no X-Ray, because a render already shows each part. With `as_user: true`, it leaves out hidden parts and the parts outside your local view.
 - `render_view` with a cut height in feet cuts the ship, as the height cut does. Do not use it with `cutaway`. With `view: 'window'` and `as_user`, Drydock refuses it while your tab has a cut.
 - `render_view` with `look: 'edit'` draws the ship as the view does. `icon_parts` (`drydock` or `game`) selects the icons. The look `preview` shows the pictures of the ship in flight.

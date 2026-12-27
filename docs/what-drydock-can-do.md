@@ -1282,7 +1282,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `compressedSizeCheck(d, opts)` | the game's compressed-size check, AuBpV2::CheckSize (OpenShoresMain@1c4a45c src/lib/data/designs/aubpv2.cpp:466-471), as Finalize and checkDesign run it. |
 | `exactCanMatter(compressed)` | whether the game's own compressed size (zstd at level 19) could change what a check made with `{ exactCompressed: false }` says. |
 | `memoryBreakdown(d, opts)` | the design's memory as the game's Finalize counts it (AuScDesign::MemoryUsage, OpenShoresMain@1c4a45c src/lib/data/designs/auscdesign.cpp:3115-3138), split into the design's fields, the decoded images, the parts and the … |
-| `shapeNotes(d)` | the shape notes alone, as checkDesign(design, { shapeNotes: true }) adds them: faces lit from behind, collapsed and sliver faces, T-junctions, void shells the inside test misreads, and the triangle budget. |
+| `shapeNotes(d)` | the shape notes alone, as checkDesign(design, { shapeNotes: true }) adds them: faces lit from behind, collapsed and sliver faces, T-junctions, void shells the inside test misreads, ragged seams, thin wedges, flat bands, breaks in … |
 | `referenceFrame(view)` | the right (u) and up (v) of a picture put on the axis view `view`, facing the camera the renderer uses for that view, so the side a fit scores and the side the view draws agree. left: u [0, -1, 0]; right: [0, 1, 0]; front: [-1, … |
 | `newReferencePlane(d, c, file, view, aspect)` | a new reference picture as the References panel makes one: the next id, `file` (relative to the design's folder), the frame of `view`, width the design's size along its right (10 m when it has none), height that times `aspect` … |
 | `scaleReference(p, a, b, realFt)` | the plane scaled so the points `a` and `b` ([right, up] feet from its origin, as picked on the picture) are `realFt` apart, about `a`: the picture's point at `a` stays where it is, and width and height scale together. |
@@ -1651,6 +1651,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | fillet.rs | The fillet's third part (plan, "The fillet (Tasks 21-24)"): the blend strip. fillet_trim (fillet_trim.rs) leaves the union of two shells open along two trim loops per join, with stations along each. |
 | fillet_trim.rs | The fillet's second part (plan, "The fillet (Tasks 21-24)"): the trim lines. |
 | fold.rs | When a face is flat, and how it folds when an edit moves a corner off its plane (FACES.md, "Flat, and folding"). |
+| form_edge.rs | Where the rounded edge of a form lies. |
 | form_ways.rs | The way from one drawing of a form to the next: where each place of the old skin is on the new one, and which old face a new one is, or is a part of. forms.rs tells the first to what follows a hull, and takes the paint over by the second. |
 | forms.rs | Forms: |
 | frames.rs | The planes a loft's sections stand on (build/hull/frames.ts): square frames along an axis or a path, the checks that they don't cross, and a smooth curve through points. |
