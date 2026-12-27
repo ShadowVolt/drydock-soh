@@ -53,6 +53,27 @@ fn suite() -> State {
     .unwrap()
 }
 
+/// A room is saved with the platforms in it and what stands on them, though only the room was named, and is placed with them.
+#[test]
+fn a_room_is_saved_with_its_platforms() {
+    use super::kit::{also, at, holding, made, says};
+    let s = empty_ship().unwrap();
+    let library = PropLibrary { id: Text::from("a-library"), next: 1.0, props: Rec::new() };
+    let s = State::new(s.design().clone(), Arc::new(Companion { library: Some(Arc::new(library)), ..(**s.companion()).clone() }));
+    let stage = made("box", "Stage", [10.0, 10.0, 4.0], &at([5.0, 0.0, 9.0])).replace(r#"{"name":"Stage"}"#, r#"{"name":"Stage","platform":{"in":"$Hall"}}"#);
+    let s = also(&also(&also(&s, &made("box", "Hall", [40.0, 30.0, 24.0], &at([0.0; 3]))), &stage), &super::following::crate_at([4.0, 1.0, 9.5], ""));
+    let (lib, notes) = says(&s, r#"{"op":"saveRoom","args":[["$Hall"],"Hall"]}"#).unwrap();
+    assert!(notes.iter().any(|n| n == "Stage is saved too, since it stands inside what you saved."), "{notes:?}");
+    let ship = place(&super::kit::ship([-60.0; 3], [60.0; 3], &[]), &lib, translation(&[-10.0, 5.0, 0.0]));
+    let e = super::kit::rooms(&ship);
+    let hall = e.rooms.iter().find(|(_, r)| r.name == *"Hall").unwrap().0.clone();
+    assert_eq!((e.rooms.len(), crate::interior::platforms::platforms_in(&e, &hall).len()), (2, 1));
+    assert_eq!((holding(&ship, &[-5.0, 5.0, 10.0]), holding(&ship, &[-20.0, 5.0, 10.0])), (vec!["Stage".to_owned()], vec!["Hall".to_owned()]));
+    let crates = ship.design().parts.iter().filter(|p| p.ty == MESH).filter_map(|p| part_bounds(p)).filter(|b| (0..3).all(|k| (b.max[k] - b.min[k] - 1.0).abs() < 1e-3)).count();
+    assert_eq!(crates, 1);
+    super::room_edits::is_sound("placed", &ship);
+}
+
 fn as_library(s: &State) -> LibraryInput {
     LibraryInput { design: s.design().clone(), companion: s.companion().clone(), path: "Rooms.SoH".to_owned(), whole: false }
 }

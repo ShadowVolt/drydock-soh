@@ -834,6 +834,55 @@ fn deleted_and_the_room_is_as_it_was() {
     }
 }
 
+/// The hull part of a room is gone, and people walk there by the parts that were left: a platform that is moved or deleted then isn't cut out of them anew, and the answer says so.
+#[test]
+fn a_walked_space_of_the_users_stays_and_that_is_said() {
+    let shelf = Deck::new("Shelf", "Cupola", at([18.0, 10.0, -8.3]), rect(10.0, 8.0));
+    let s = shelf.put_in(&Deck::new("Deck", "Cupola", at([0.3, -0.4, 1.7]), rect(16.0, 12.0)).put_in(&box_cupola()));
+    const STAYED: &str = "Where people walk in Cupola is a part of your own, so it stayed as it was: ";
+    let said = |s: &State, edit: &str| -> Vec<String> { says(s, edit).unwrap().1.into_iter().filter(|n| n.starts_with(STAYED)).collect() };
+    const GONE: &str = r#"{"op":"removeRoom","args":["$Shelf"]}"#;
+    // With its hull part the room is made anew each time.
+    for edit in [moves("Deck", [2.0, 1.0, 0.0]), GONE.to_owned()] {
+        assert!(said(&s, &edit).is_empty(), "{edit}");
+    }
+    let left = stepped(&s, r#"{"op":"deletePart","args":[1]}"#);
+    let moved = said(&left, &moves("Deck", [2.0, 1.0, 0.0]));
+    assert!(moved.len() == 1 && moved[0].contains("nobody can be where Deck was, and Deck isn't cut out of it where it is now"), "{moved:?}");
+    let gone = said(&left, GONE);
+    assert!(gone.len() == 1 && gone[0].contains("nobody can be where Shelf was. "), "{gone:?}");
+    for edit in [moves("Cupola", [5.0, 0.0, 0.0]), r#"{"op":"setRoom","args":["$Deck",{"name":"Bridge"}]}"#.to_owned()] {
+        assert!(said(&left, &edit).is_empty(), "{edit}");
+    }
+}
+
+/// A slab that somebody changed by hand fits its room until the platform takes another shape.
+#[test]
+fn a_slab_changed_by_hand_fits_until_the_platform_is_changed() {
+    let whole = also(&hall(), &deck().edit(r#","whole":true"#));
+    for (what, s) in [("in the open", deck().put_in(&hall())), ("wall to wall", whole)] {
+        let outgrown = |s: &State| problems(s).iter().any(|id| id == "room-outgrown");
+        let changed = also(&s, &format!(r#"{{"op":"transformParts","args":[[{}],{:?}]}}"#, slab_of(&s, "Deck").id, at([0.0, 0.0, 0.2])));
+        assert!(!outgrown(&s) && !outgrown(&changed), "{what}: nothing took another shape");
+        let narrower = also(&changed, r#"{"op":"resizeRoom","args":["$Deck","p1.1",-3]}"#);
+        assert!(outgrown(&narrower), "{what}: the slab stayed as it was");
+    }
+}
+
+/// People walk on all of a platform. Asked for another walkable space, or for none, it says so, where it would have gone on as before.
+#[test]
+fn a_platform_has_no_walkable_space_of_its_own() {
+    let s = deck().put_in(&hall());
+    let piece = |x: f64, y: f64| format!(r#"{{"kind":"pieces","pieces":[{}]}}"#, super::rooms::rect("p1", [-x, -y, x, y], 0.0, 8.0));
+    let shape = |walked: &str| format!(r#"{{"op":"reshapeRoom","args":["$Deck",{{"seen":{},"walked":{walked}}}]}}"#, piece(8.0, 6.0));
+    for walked in ["null", &piece(3.0, 3.0)] {
+        let why = says(&s, &shape(walked)).err().unwrap_or_else(|| panic!("{walked} was taken"));
+        assert!(why.contains("walk on all of a platform"), "{why}");
+    }
+    let same = also(&s, &shape(&piece(8.0, 6.0)));
+    is_a_platform(&same, &deck(), &[0.5]);
+}
+
 #[test]
 fn a_room_that_is_deleted_takes_its_platforms_along() {
     let s = Deck::new("Shelf", "Hall", at([0.3, -0.4, 27.2]), rect(10.0, 8.0)).put_in(&deck().put_in(&hall()));

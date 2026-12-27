@@ -1581,6 +1581,21 @@ pub(crate) fn bring_rooms(w: &mut Work, key: &Text, was: &CachedProp, now: &Cach
         links.extend(put.links.values().cloned());
         put.rooms.iter().for_each(|(k, h)| placed.rooms.insert(k.clone(), h.clone()));
         put.links.iter().for_each(|(k, h)| placed.links.insert(k.clone(), h.clone()));
+        // What stands in a room there, as a platform does, stands in it here too. The record of a room that was here already had no key for it until now.
+        let came: Vec<Text> = put.rooms.values().cloned().collect();
+        for (k, x) in cached.rooms.iter().filter(|(_, x)| x.inside.iter().any(|i| put.rooms.get(i).is_some())) {
+            let Some(h) = placed.rooms.get(k).cloned() else { continue };
+            let Ok(r) = w.room(&h) else { continue };
+            let mut inside: Vec<Text> = x.inside.iter().filter_map(|i| placed.rooms.get(i)).filter(|i| came.contains(i) || r.inside.contains(i)).cloned().collect();
+            let own: Vec<Text> = r.inside.iter().filter(|i| !inside.contains(i) && w.room(i).is_ok()).cloned().collect();
+            inside.extend(own);
+            if inside != r.inside {
+                w.set_room(&h, RoomRecord { inside, ..(*r).clone() });
+            }
+            if !rooms.contains(&h) {
+                rooms.push(h);
+            }
+        }
     }
     if !rooms.is_empty() || !links.is_empty() {
         remake_beside(w, &start, Remake { rooms, links, ..Remake::default() })?;
