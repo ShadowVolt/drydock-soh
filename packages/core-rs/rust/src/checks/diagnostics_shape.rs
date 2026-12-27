@@ -103,7 +103,7 @@ fn plural(n: f64, one: &str) -> String {
 }
 
 /// At most MAX_POINTS of `points`, spread evenly.
-fn spread(points: &[Vec3]) -> Vec<Vec3> {
+pub(crate) fn spread(points: &[Vec3]) -> Vec<Vec3> {
     let k = points.len().min(MAX_POINTS);
     (0..k).map(|i| points[i * points.len() / k]).collect()
 }
@@ -554,7 +554,8 @@ fn shape_of(p: &Part) -> Result<&PartShape, SohError> {
         shell,
         winding: (winding_count > 0.0).then(|| Found { faces: winding_faces, count: winding_count, points: spread(&winding_points) }),
         winding_islands,
-        seams: if check_winding { seam_lines(&meshes_of(p).iter().filter(|x| !x.1).map(|x| x.0).collect::<Vec<_>>()) } else { SeamLines::default() },
+        // Doors, landing gear and the like are lit by the game's own builders, as for stale_of.
+        seams: if check_winding { seam_lines(&meshes_of(p).iter().filter(|x| !x.1).map(|x| x.0).collect::<Vec<_>>(), matches!(p.ty, HULL | MESH)) } else { SeamLines::default() },
     };
     Ok(held.get_or_init(|| Box::new(made)))
 }
@@ -729,8 +730,8 @@ fn note_of(id: &str, hits: &[Hit], size_ft: f64, winding_islands: u32) -> Proble
         "thin-wedges" => (
             format!("{} of up to {} ft in {}, near {near}.", plural(count, "thin wedge"), num(size_ft), plural(n_parts, "part")),
             format!(
-                "By part: {}. Each is a triangle many times longer than it is wide, and the light changes over both of its long sides, so several \
-                 side by side show as a fan of streaks. A cut or a union through a curved surface can leave them. Nothing in play depends on it.",
+                "By part: {}. Each is a triangle many times longer than it is wide, and the light changes over both of its long sides, so side by \
+                 side they show as a fan of streaks. A cut or a union through a curved surface can leave them. Nothing in play depends on it.",
                 named(hits, wedges)
             ),
             "Run smoothParts on those parts: it lights faces that bend by 40 degrees or less as one surface.".to_owned(),
