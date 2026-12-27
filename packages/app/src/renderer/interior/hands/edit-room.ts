@@ -8,6 +8,7 @@ import { roomPartOf } from '../../model/body/room-net';
 import type { SubjectSource } from '../../view/session-subject';
 import { rowOf } from '../../view/part-rows';
 import type { InteriorDeps } from '../deps';
+import { staysWithHull } from '../room-edits';
 
 /**
  * The active room's Room part, or why it has none to open. A room of a model opens the model, and one that Drydock doesn't keep yet its Room part as the part it is: both are
@@ -25,7 +26,7 @@ export function roomToEdit(d: InteriorDeps): ReturnType<SubjectSource['shape']> 
   const room = companion.rooms?.rooms[String(roomRefOf(id))];
   if (!room) return null;
   const { seen } = room;
-  if (seen.kind === 'hull') return { refused: t.hull };
+  if (staysWithHull(room)) return { refused: t.hull };
   if (seen.kind === 'parts' || seen.kind === 'fit') {
     const model = (seen.kind === 'parts' ? seen.ids : seen.of).find((p) => api.getPart(design, p));
     return model === undefined ? { refused: t.bare } : { part: model };
