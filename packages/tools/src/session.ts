@@ -705,17 +705,17 @@ export class Session {
     const doc = this.requireDoc('edit');
     this.refuseUnreadableCompanion();
     const cmd = commandOfCompanionEdit(edit);
-    const before = doc.design;
-    const companionBefore = doc.companion;
-    this.baselineAt(before);
+    const before = this.pairNow(doc);
+    this.baselineAt(before.design);
     const change = doc.apply(cmd);
-    if (doc.design === before && doc.companion === companionBefore) {
+    if (doc.design === before.design && (doc.companion as unknown) === before.companion) {
       this.applyBase = null;
       const warnings = change.notes?.length ? { warnings: change.notes.map(claudeWords) } : {};
       return { text: `${cmd.label}: nothing changed, so no undo step was added.`, delta: checkDelta(this.lastProblems, this.lastProblems), ...warnings };
     }
     this.callChanged = true;
-    return this.recheck(cmd.label, change);
+    // It can change parts too, by what follows a step: the other side of a form, a room's twin.
+    return this.recheck(cmd.label, change, before);
   }
 
   /**

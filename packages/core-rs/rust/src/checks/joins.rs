@@ -2,16 +2,37 @@
 //! The join check: what an edit left wrong where its parts meet others (geometry/joins/ finds it). Told to Claude after each change, and of the whole ship by its `check`.
 //! It is no check of the app's list: nothing here goes into `CheckResult`.
 //!
-//! **Quick.** After an edit only the pairs with a part that changed are looked at. The faults of two parts are kept by the two parts' change numbers (`Kept`, kept.rs), so
-//! what was there before the edit is a lookup. A ship of 45,000 triangles mustn't make an edit feel slow.
+//! **Quick.** After an edit only the pairs with a part that changed its shape are looked at, and of those none whose two parts moved together. The faults of two parts are kept
+//! by the change numbers of their shapes (`Kept`, kept.rs), so what was there before the edit is a lookup, and paint changes nothing. A ship of 45,000 triangles mustn't make
+//! an edit feel slow: one question looks at so much and no more (`WORK`), and says how many pairs are left. The same question again goes on from there, so whoever asks has the
+//! clock (packages/tools/src/join-words.ts).
 //!
 //! **Once.** A fault and its image across the ship, on linked copies or mirrored twins that an edit changed together, are one fault with `also` for the others.
 
+use crate::checks::kept::{Kept, Subject, ALWAYS};
+use crate::companion::{LinkGroup, Rec};
+use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
-use crate::geometry::joins::faults::JoinFault;
+use crate::geometry::joins::faults::{faults_between, seen_outside, JoinFault, JoinFaultKind};
+use crate::geometry::joins::solid::{solids_of, Solid, Solids};
+use crate::geometry::walls::in_box;
+use crate::js::jsnum::js_round;
+use crate::mesh::Mesh;
 use crate::model::edit::State;
-use crate::vec3::Vec3;
+use crate::model::index::{is_omitted, Box3, BoxTree, Kind, Reads};
+use crate::model::mat4::{apply_point, identity, invert_affine, multiply, Mat4};
+use crate::rev::Rev;
+use crate::vec3::{cross, distance, dot, length, mirror_x, sub, Bounds, Vec3};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+
+/// A fault this near to where one was is that one, and a part's twin is this near to its mirror image.
+const NEAR_FT: f64 = 0.5;
+/// Two places that differ by rounding alone.
+const SAME_FT: f64 = 0.002;
+/// How much one question looks at before it leaves the rest, in triangles: of two parts, those of the one with fewer, as the other's are found by its tree.
+const WORK: usize = 20_000;
 
 /// A fault as it is told.
 #[derive(Clone, Debug)]
@@ -33,26 +54,454 @@ pub struct JoinAlso {
 pub struct JoinsTold {
     /// After an edit, the faults that weren't there before; else all of them. The largest first.
     pub added: Vec<JoinTold>,
-    /// How many of those there before the edit are gone, and how many the parts it changed still have. 0 for a whole ship.
+    /// How many of those there before the edit are gone, and how many are still there, of the pairs the edit had a part in. 0 for a whole ship.
     pub resolved: u32,
     pub known: u32,
+    /// Pairs of parts not looked at yet: nothing here says anything of them. The same question again goes on with them.
+    pub left: u32,
 }
 
 /// The faults of a ship's joins that can be seen from outside. With `before`, those that the change from it to `now` made: a fault that only moved with its two parts,
-/// or that both have within 0.5 ft and about the same size, isn't new. Nothing for a change that moved no solid's surface.
+/// or one no larger than one that was there, within 0.5 ft of it, isn't new. Nothing for a change that moved no solid's surface.
 pub fn joins_told(now: &State, before: Option<&State>) -> Result<JoinsTold, SohError> {
-    let _ = (now, before);
-    Ok(JoinsTold::default())
+    look(now, before, WORK)
+}
+
+fn look(now: &State, before: Option<&State>, work: usize) -> Result<JoinsTold, SohError> {
+    let hulls = |s: &State| s.design().parts.index().newest(Reads::of(&[Kind::Hull]));
+    if before.is_some_and(|b| hulls(b) == hulls(now)) {
+        return Ok(JoinsTold::default());
+    }
+    let ship = Ship::of(now)?;
+    let was = before.map(Ship::of).transpose()?;
+    let mut looks = match &was {
+        None => ship.meeting(|_| true).into_iter().map(|ids| Look { was: None, now: ship.two(ids) }).collect(),
+        Some(w) => after_edit(w, &ship, now.design()),
+    };
+    // The parts there before come first: a fault at a part made anew may be the one its forerunner had.
+    looks.sort_by_key(|l| (l.was.is_none(), l.sides().map(effort).sum::<usize>()));
+    let (mut spent, mut left) = (0, 0);
+    let (mut old, mut new) = (vec![], vec![]);
+    for l in &looks {
+        let fresh: usize = l.sides().filter(|two| KEPT.get(Pair::of(two), ALWAYS).is_none()).map(effort).sum();
+        if fresh > 0 && spent >= work {
+            left += 1;
+            continue;
+        }
+        spent += fresh;
+        for (two, all) in [(&l.was, &mut old), (&l.now, &mut new)] {
+            if let Some(two) = two {
+                all.extend(faults_of(two)?.iter().cloned());
+            }
+        }
+    }
+    if let Some(w) = &was {
+        old.retain(|f| seen_outside(f, &w.solids));
+    }
+    new.retain(|f| seen_outside(f, &ship.solids));
+    let (known, added): (Vec<&JoinFault>, Vec<&JoinFault>) = new.iter().partition(|f| old.iter().any(|o| was_there(o, f)));
+    let gone = old.iter().filter(|o| !new.iter().any(|f| was_there(o, f))).collect();
+    let resolved = was.as_ref().map_or(0, |w| once(gone, w).len() as u32);
+    Ok(JoinsTold { added: once(added, &ship), resolved, known: once(known, &ship).len() as u32, left })
+}
+
+// ------------------------------------------------------------------ which pairs
+
+/// A ship's solids, and its linked copies.
+struct Ship {
+    solids: Vec<Solid>,
+    by_id: HashMap<PartId, usize>,
+    links: Arc<Rec<LinkGroup>>,
+}
+
+/// Two parts by their numbers, the lower one first.
+type Ids = (PartId, PartId);
+
+/// Two parts to look at, as they were and as they are; None where they don't meet.
+struct Look<'a> {
+    was: Option<[&'a Solid; 2]>,
+    now: Option<[&'a Solid; 2]>,
+}
+
+impl<'a> Look<'a> {
+    fn sides(&self) -> impl Iterator<Item = &[&'a Solid; 2]> {
+        self.was.iter().chain(&self.now)
+    }
+}
+
+impl Ship {
+    fn of(on: &State) -> Result<Ship, SohError> {
+        let solids = solids_of(on, Solids::Joining)?;
+        let by_id = solids.iter().enumerate().map(|(i, s)| (s.part, i)).collect();
+        Ok(Ship { solids, by_id, links: on.companion().links.clone() })
+    }
+
+    fn solid(&self, id: PartId) -> Option<&Solid> {
+        self.solids.get(*self.by_id.get(&id)?)
+    }
+
+    fn two(&self, (a, b): Ids) -> Option<[&Solid; 2]> {
+        Some([self.solid(a)?, self.solid(b)?])
+    }
+
+    /// The pairs whose boxes meet, with one of the parts asked for in each.
+    fn meeting(&self, asked: impl Fn(PartId) -> bool) -> BTreeSet<Ids> {
+        let tree = BoxTree::new((0..).zip(&self.solids).map(|(i, s)| (Box3::around(&s.box_), i)).collect());
+        let (mut out, mut near) = (BTreeSet::new(), vec![]);
+        for s in self.solids.iter().filter(|s| asked(s.part)) {
+            near.clear();
+            tree.meeting(&Box3::around(&s.box_), &mut near);
+            let others = near.iter().filter_map(|i| self.solids.get(*i as usize)).map(|o| o.part).filter(|o| *o != s.part);
+            out.extend(others.map(|o| (s.part.min(o), s.part.max(o))));
+        }
+        out
+    }
+
+    /// Whether part `b` lies where part `a` has its image across the ship's middle; a part across the middle may be its own.
+    fn mirrored(&self, a: PartId, b: PartId) -> bool {
+        self.two((a, b)).is_some_and(|[a, b]| {
+            let (lo, hi) = (mirror_x(&a.box_.max), mirror_x(&a.box_.min));
+            let image = Bounds { min: [lo[0], a.box_.min[1], a.box_.min[2]], max: [hi[0], a.box_.max[1], a.box_.max[2]] };
+            (0..3).all(|k| (image.min[k] - b.box_.min[k]).abs() <= NEAR_FT && (image.max[k] - b.box_.max[k]).abs() <= NEAR_FT)
+        })
+    }
+
+    /// What takes part `a` to its linked copy `b`; None for two that aren't linked.
+    fn copied(&self, a: PartId, b: PartId) -> Option<Mat4> {
+        let group = self.links.values().find(|g| a != b && g.parts.iter().any(|p| p.id == a))?;
+        let at = |id: PartId| group.parts.iter().find(|p| p.id == id).map(|p| p.matrix);
+        Some(multiply(&at(b)?, &invert_affine(&at(a)?).ok()?))
+    }
+}
+
+/// The pairs an edit may have made or mended something at.
+fn after_edit<'a>(was: &'a Ship, ship: &'a Ship, now: &Design) -> Vec<Look<'a>> {
+    let mut changed: HashSet<PartId> = ship.solids.iter().map(|s| s.part).filter(|id| was.solid(*id).is_none()).collect();
+    // How each part that changed was moved, when it was moved whole.
+    let mut moved: HashMap<PartId, Mat4> = HashMap::new();
+    for s in &was.solids {
+        let is = ship.solid(s.part);
+        if is.is_some_and(|n| n.mesh.shape.rev == s.mesh.shape.rev) {
+            continue;
+        }
+        changed.insert(s.part);
+        if let Some(m) = is.and_then(|n| motion(&s.mesh, &n.mesh)) {
+            moved.insert(s.part, m);
+        }
+    }
+    let moved_by = |id: PartId| if changed.contains(&id) { moved.get(&id).copied() } else { Some(identity()) };
+    let together = |[a, b]: [&Solid; 2]| {
+        let (Some(m), Some(n)) = (moved_by(a.part), moved_by(b.part)) else { return false };
+        corners(&a.box_).chain(corners(&b.box_)).all(|p| distance(&apply_point(&m, &p), &apply_point(&n, &p)) < SAME_FT)
+    };
+    // In the ship still, but no solid anymore (it has a hole now, say): what was wrong there isn't mended, only out of sight.
+    let lost = |id: PartId| ship.solid(id).is_none() && now.parts.held(id).is_some_and(|p| !is_omitted(p));
+    let (before, after) = (was.meeting(|id| changed.contains(&id)), ship.meeting(|id| changed.contains(&id)));
+    let look = |ids: &Ids| {
+        let l = Look { was: before.get(ids).and_then(|x| was.two(*x)), now: after.get(ids).and_then(|x| ship.two(*x)) };
+        let as_it_was = l.was.is_some_and(together);
+        (!as_it_was && !lost(ids.0) && !lost(ids.1)).then_some(l)
+    };
+    before.union(&after).filter_map(look).collect()
+}
+
+fn corners(b: &Bounds) -> impl Iterator<Item = Vec3> {
+    let b = *b;
+    (0..8).map(move |i| std::array::from_fn(|k| if i >> k & 1 == 0 { b.min[k] } else { b.max[k] }))
+}
+
+/// How an edit moved, turned or scaled a part as a whole; None when it did more to its shape than that, or turned it inside out as a mirror does.
+fn motion(was: &Mesh, now: &Mesh) -> Option<Mat4> {
+    let (p, q) = (was.shape.pos.view(), now.shape.pos.view());
+    if was.shape.topo != now.shape.topo || p.iter().len() != q.iter().len() {
+        return None;
+    }
+    // Four corners far apart, and where they went; then every other one must have gone along.
+    let a = *p.iter().next()?;
+    let farthest = |off: &dyn Fn(&Vec3) -> f64| (0u32..).zip(p.iter()).map(|(i, x)| (i, off(x))).max_by(|x, y| x.1.total_cmp(&y.1)).map(|x| x.0);
+    let b = farthest(&|x| distance(x, &a))?;
+    let along = sub(p.at(b), &a);
+    let c = farthest(&|x| length(&cross(&along, &sub(x, &a))))?;
+    let square = cross(&along, &sub(p.at(c), &a));
+    let d = farthest(&|x| dot(&square, &sub(x, &a)).abs())?;
+    let frame = |m: &Mesh| -> Mat4 {
+        let v = m.shape.pos.view();
+        let o = v.at(0);
+        let [x, y, z] = [b, c, d].map(|i| sub(v.at(i), o));
+        [x[0], y[0], z[0], o[0], x[1], y[1], z[1], o[1], x[2], y[2], z[2], o[2], 0.0, 0.0, 0.0, 1.0]
+    };
+    let m = multiply(&frame(now), &invert_affine(&frame(was)).ok()?);
+    p.iter().zip(q.iter()).all(|(x, y)| distance(&apply_point(&m, x), y) < SAME_FT).then_some(m)
+}
+
+// ------------------------------------------------------------------ their faults, kept
+
+/// Two parts by their shapes, and by their numbers, which a fault names: two parts may share a shape.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Pair {
+    shapes: (Rev, Rev),
+    ids: Ids,
+}
+
+impl Pair {
+    fn of([a, b]: &[&Solid; 2]) -> Pair {
+        Pair { shapes: (a.mesh.shape.rev, b.mesh.shape.rev), ids: (a.part, b.part) }
+    }
+}
+
+impl Subject for Pair {
+    /// The one made last: an edit leaves it behind sooner than the other.
+    fn rev(&self) -> Rev {
+        self.shapes.0.max(self.shapes.1)
+    }
+}
+
+static KEPT: Kept<Arc<[JoinFault]>, Pair> = Kept::new(8192);
+
+fn faults_of(two: &[&Solid; 2]) -> Result<Arc<[JoinFault]>, SohError> {
+    KEPT.get_or(Pair::of(two), ALWAYS, || Ok(faults_between(two[0], two[1]).into()))
+}
+
+/// What it takes to look at two parts, as `WORK` counts it. Never 0.
+fn effort(two: &[&Solid; 2]) -> usize {
+    two.iter().map(|s| s.mesh.corners_len() / 3).min().unwrap_or(0) + 50
+}
+
+// ------------------------------------------------------------------ the same fault
+
+/// Whether `a` is no larger than `b`, or not by much.
+fn no_larger(a: &JoinFault, b: &JoinFault) -> bool {
+    a.size_ft.iter().zip(&b.size_ft).all(|(a, b)| *a <= b * 1.25 + 0.25)
+}
+
+/// Whether `now` is what is left of a fault there was. Between the same two parts it may have shrunk; elsewhere (a part was made anew under another number) it must be as it was.
+fn was_there(old: &JoinFault, now: &JoinFault) -> bool {
+    let ids = |f: &JoinFault| (f.part.min(f.of), f.part.max(f.of));
+    let place = if ids(old) == ids(now) { in_box(old.box_, &now.at, Some(NEAR_FT)) } else { distance(&old.at, &now.at) <= NEAR_FT && no_larger(old, now) };
+    old.kind == now.kind && place && no_larger(now, old)
+}
+
+/// The faults, the largest first, each with its images instead of beside them.
+fn once(mut found: Vec<&JoinFault>, ship: &Ship) -> Vec<JoinTold> {
+    // In tenths of a foot, so that rounding doesn't choose which of two sides is told as the first.
+    let size = |f: &JoinFault| f.size_ft.map(|x| js_round(x * 10.0));
+    found.sort_by(|a, b| {
+        let larger = size(b).iter().zip(&size(a)).map(|(b, a)| b.total_cmp(a)).find(|o| o.is_ne());
+        larger.unwrap_or_else(|| (a.part, a.of).cmp(&(b.part, b.of)))
+    });
+    let mut out: Vec<JoinTold> = vec![];
+    for f in found {
+        match out.iter().enumerate().find_map(|(i, t)| Some((i, image(&t.fault, f, ship)?))) {
+            Some((i, also)) => out[i].also.push(also),
+            None => out.push(JoinTold { fault: f.clone(), also: vec![] }),
+        }
+    }
+    out
+}
+
+/// `f` as the fault `of` at another place: across the ship's middle, or at a linked copy of one of its two parts.
+fn image(of: &JoinFault, f: &JoinFault, ship: &Ship) -> Option<JoinAlso> {
+    if of.kind != f.kind || !no_larger(of, f) || !no_larger(f, of) {
+        return None;
+    }
+    let near = |p: Vec3| distance(&p, &f.at) <= NEAR_FT;
+    let is = |part: PartId, other: PartId| {
+        near(mirror_x(&of.at)) && ship.mirrored(of.part, part) && ship.mirrored(of.of, other)
+            || [(of.part, part), (of.of, other)].into_iter().any(|(a, b)| ship.copied(a, b).is_some_and(|m| near(apply_point(&m, &of.at))))
+    };
+    // Of two in one plane the lower number is first, so the two may stand the other way round here.
+    let turned = f.kind == JoinFaultKind::SamePlane && !is(f.part, f.of);
+    let (part, other) = if turned { (f.of, f.part) } else { (f.part, f.of) };
+    is(part, other).then_some(JoinAlso { part, of: other, at: f.at })
 }
 
 #[cfg(test)]
 mod tests {
-    // Cases to hold:
-    // - an edit that makes a tongue tells it once; the next edit, of a part far away, says nothing
-    // - a fault there before is not told when another part is edited, nor when both its parts move together
-    // - a repair counts it as resolved
-    // - a mirrored twin and a linked copy: one fault, with the other place in `also`
-    // - without `before`, all the faults of the ship
-    // - a ship with nothing wrong and hundreds of touching parts: nothing
-    // - renaming, painting and a companion change look at no pair
+    use super::*;
+    use crate::companion::links::link_copies;
+    use crate::companion::{empty_companion, Companion};
+    use crate::format::build::box_faces;
+    use crate::format::part_types::HULL;
+    use crate::format::parts::{Part, PartBody};
+    use crate::mesh::MeshBuilder;
+    use crate::model::mat4::{rotation, scaling, translation};
+    use crate::model::testing::{design, plain};
+    use crate::model::transform::transform_faces;
+
+    fn hull(id: u16, mesh: Arc<Mesh>) -> Arc<Part> {
+        Arc::new(plain(id, HULL, 0x11, PartBody::List { mesh, suffix: [].into() }))
+    }
+    fn block(id: u16, min: Vec3, max: Vec3) -> Arc<Part> {
+        hull(id, box_faces(&min, &max))
+    }
+    /// The same part with its faces moved.
+    fn by(p: &Arc<Part>, id: u16, m: &Mat4) -> Arc<Part> {
+        hull(id, transform_faces(p.meshes().next().unwrap(), m).unwrap_or_else(|e| panic!("{}", e.message)))
+    }
+    fn ship(parts: &[Arc<Part>]) -> State {
+        State::new(design(parts.to_vec()), empty_companion())
+    }
+    /// Asked until nothing is left, as join-words.ts does.
+    fn told(now: &State, before: Option<&State>) -> JoinsTold {
+        let mut asked = (0..1000).map(|_| joins_told(now, before).unwrap_or_else(|e| panic!("{}", e.message)));
+        asked.find(|t| t.left == 0).unwrap_or_else(|| panic!("never done"))
+    }
+    /// How many pairs a question would have to look at.
+    fn pairs(now: &State, before: &State) -> u32 {
+        look(now, Some(before), 0).unwrap_or_else(|e| panic!("{}", e.message)).left
+    }
+    fn counts(t: &JoinsTold) -> (usize, u32, u32, u32) {
+        (t.added.len(), t.resolved, t.known, t.left)
+    }
+
+    /// A slab with its top at z 4, and a bar let into its side whose top is in the same plane over x 28 to 30, y 2 to 8.
+    fn slab() -> Arc<Part> {
+        block(1, [20.0, 0.0, 0.0], [30.0, 10.0, 4.0])
+    }
+    fn bar(top: f64) -> Arc<Part> {
+        block(2, [28.0, 2.0, 1.0], [34.0, 8.0, top])
+    }
+
+    fn fault(kind: JoinFaultKind, ids: (u16, u16), at: Vec3, size_ft: [f64; 3]) -> JoinFault {
+        let half = size_ft[0] / 2.0;
+        let box_ = Bounds { min: [at[0] - half, at[1] - 0.1, at[2] - 0.1], max: [at[0] + half, at[1] + 0.1, at[2] + 0.1] };
+        JoinFault { kind, part: PartId(ids.0), of: PartId(ids.1), at, size_ft, box_, count: 1 }
+    }
+
+    #[test]
+    fn an_edit_that_makes_a_fault_tells_it_once() {
+        let far = block(3, [20.0, 90.0, 0.0], [30.0, 95.0, 4.0]);
+        let good = ship(&[slab(), bar(3.0), far.clone()]);
+        let bad = ship(&[slab(), bar(4.0), far.clone()]);
+        let t = told(&bad, Some(&good));
+        assert_eq!(counts(&t), (1, 0, 0, 0));
+        let f = &t.added[0].fault;
+        assert_eq!((f.kind, f.part, f.of), (JoinFaultKind::SamePlane, PartId(1), PartId(2)));
+        assert!(distance(&f.at, &[29.0, 5.0, 4.0]) < 1.0 && t.added[0].also.is_empty(), "{f:?}");
+        // The next edit, of a part far away: no pair to look at.
+        let parts = |s: &State| s.design().parts.iter().cloned().collect::<Vec<_>>();
+        let mut next = parts(&bad);
+        next[2] = by(&far, 3, &translation(&[0.0, 5.0, 0.0]));
+        let next = ship(&next);
+        assert_eq!((pairs(&next, &bad), counts(&told(&next, Some(&bad)))), (0, (0, 0, 0, 0)));
+        // Mended, and undone.
+        assert_eq!(counts(&told(&good, Some(&bad))), (0, 1, 0, 0));
+        assert_eq!(counts(&told(&bad, Some(&good))), (1, 0, 0, 0));
+        // The whole ship.
+        assert_eq!((counts(&told(&bad, None)), counts(&told(&good, None))), ((1, 0, 0, 0), (0, 0, 0, 0)));
+    }
+
+    #[test]
+    fn two_parts_that_move_together_are_not_looked_at() {
+        let turned = multiply(&translation(&[3.0, -7.0, 2.0]), &rotation(&[0.0, 0.0, 1.0], 30.0).unwrap_or_else(|e| panic!("{}", e.message)));
+        let bad = [slab(), bar(4.0)];
+        for m in [translation(&[0.0, 12.0, 0.0]), turned, scaling(&[2.0, 2.0, 2.0])] {
+            let moved = ship(&[by(&bad[0], 1, &m), by(&bad[1], 2, &m)]);
+            assert_eq!(pairs(&moved, &ship(&bad)), 0);
+        }
+        // One of the two alone, a little and far.
+        let slid = |y: f64| ship(&[bad[0].clone(), by(&bad[1], 2, &translation(&[0.0, y, 0.0]))]);
+        assert_eq!(counts(&told(&slid(0.25), Some(&ship(&bad)))), (0, 0, 1, 0));
+        assert_eq!(counts(&told(&slid(50.0), Some(&ship(&bad)))), (0, 1, 0, 0));
+    }
+
+    #[test]
+    fn a_part_made_anew_under_another_number_brings_no_new_fault() {
+        let again = block(7, [28.0, 2.0, 1.0], [34.0, 8.0, 4.0]);
+        assert_eq!(counts(&told(&ship(&[slab(), again]), Some(&ship(&[slab(), bar(4.0)])))), (0, 0, 1, 0));
+    }
+
+    #[test]
+    fn a_part_that_can_no_longer_be_looked_at_mends_nothing() {
+        let bar = bar(4.0);
+        let whole = bar.meshes().next().unwrap();
+        let mut open = MeshBuilder::new(whole.corners_len() / 3, whole.faces() as usize);
+        open.copy_faces(whole, 1..whole.faces());
+        let now = ship(&[slab(), hull(2, open.finish(Some(whole)))]);
+        assert_eq!(counts(&told(&now, Some(&ship(&[slab(), bar])))), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn a_twin_and_a_linked_copy_are_told_with_the_first() {
+        let port = scaling(&[-1.0, 1.0, 1.0]);
+        let good = ship(&[]);
+        let twins = ship(&[slab(), bar(4.0), by(&slab(), 5, &port), by(&bar(4.0), 3, &port)]);
+        let t = told(&twins, Some(&good));
+        assert_eq!(counts(&t), (1, 0, 0, 0));
+        let [also] = &t.added[0].also[..] else { panic!("{t:?}") };
+        // Bar 3 has the lower number here, and still stands where the first fault has its bar.
+        assert_eq!((also.part, also.of), (PartId(5), PartId(3)));
+        assert!(distance(&also.at, &mirror_x(&t.added[0].fault.at)) < 0.01);
+        // Two pairs further aft: linked copies of the bar say that they are the same, two bars drawn alike are two faults.
+        let aft = translation(&[1.0, -40.0, 3.0]);
+        let parts = [slab(), bar(4.0), by(&slab(), 5, &aft), by(&bar(4.0), 6, &aft)];
+        let links = link_copies(&empty_companion().links, PartId(2), &[(PartId(6), aft)]);
+        let linked = State::new(design(parts.to_vec()), Arc::new(Companion { links, ..(*empty_companion()).clone() }));
+        let t = told(&linked, Some(&good));
+        assert_eq!((counts(&t), t.added[0].also.len()), ((1, 0, 0, 0), 1));
+        assert_eq!(told(&ship(&parts), Some(&good)).added.len(), 2);
+    }
+
+    #[test]
+    fn a_ship_of_many_parts_side_by_side_has_nothing_to_tell() {
+        let at = |i: u16| [f64::from(i % 20) * 4.0, f64::from(i / 20) * 4.0, 0.0];
+        let tiles: Vec<_> = (0..300).map(|i| block(i + 1, at(i), [at(i)[0] + 4.0, at(i)[1] + 4.0, 4.0])).collect();
+        assert_eq!(told(&ship(&tiles), None).added.len(), 0);
+    }
+
+    #[test]
+    fn paint_and_names_look_at_no_pair() {
+        let was = ship(&[slab(), bar(4.0)]);
+        // A part made anew round the same shape, as paint makes it.
+        let mesh = |p: &Arc<Part>| p.meshes().next().unwrap().clone();
+        let painted = ship(&[hull(1, mesh(&was.design().parts.iter().next().unwrap().clone())), was.design().parts.iter().nth(1).unwrap().clone()]);
+        assert_eq!(pairs(&painted, &was), 0);
+        let named = State::new(was.design().clone(), Arc::new((*empty_companion()).clone()));
+        assert_eq!(pairs(&named, &was), 0);
+    }
+
+    #[test]
+    fn what_is_left_is_counted_and_the_next_question_goes_on() {
+        let now = ship(&[slab(), bar(4.0)]);
+        let nothing = look(&now, None, 0).unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(counts(&nothing), (0, 0, 0, 1));
+        // Another test may let go of what is kept, so one of a few tries has to find it.
+        assert!((0..5).any(|_| told(&now, None).left == 0 && look(&now, None, 0).is_ok_and(|t| counts(&t) == (1, 0, 0, 0))));
+        // One pair at least is looked at, however little is allowed: here one of three.
+        let three = ship(&[slab(), bar(4.0), block(3, [22.0, 2.0, 1.0], [32.0, 8.0, 3.0])]);
+        let first = look(&three, None, 1).unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(first.left, 2);
+    }
+
+    #[test]
+    fn a_fault_is_the_one_that_was_there_by_its_place_and_size() {
+        use JoinFaultKind::{Teeth, Tongue};
+        let old = fault(Tongue, (1, 2), [10.0, 0.0, 0.0], [6.0, 0.5, 0.5]);
+        let is = |kind, ids, x: f64, long: f64| was_there(&old, &fault(kind, ids, [x, 0.0, 0.0], [long, 0.5, 0.5]));
+        assert!(is(Tongue, (1, 2), 10.4, 6.2) && is(Tongue, (2, 1), 12.0, 2.0), "the same, and what is left of it");
+        assert!(!is(Tongue, (1, 2), 10.0, 9.0) && !is(Tongue, (1, 2), 14.0, 6.0) && !is(Teeth, (1, 2), 10.0, 6.0), "larger, elsewhere, another kind");
+        assert!(is(Tongue, (1, 9), 10.4, 6.2) && !is(Tongue, (1, 9), 12.0, 2.0), "another part in its place");
+    }
+
+    #[test]
+    fn the_largest_comes_first() {
+        let s = Ship { solids: vec![], by_id: HashMap::new(), links: empty_companion().links.clone() };
+        let of = |long: f64, part: u16| fault(JoinFaultKind::Tongue, (part, 9), [long * 10.0, 5.0, 0.0], [long, 0.5, 0.5]);
+        let found = [of(2.0, 3), of(7.0, 4), of(7.0, 1)];
+        let order: Vec<u16> = once(found.iter().collect(), &s).iter().map(|t| t.fault.part.0).collect();
+        assert_eq!(order, [1, 4, 3]);
+    }
+
+    #[test]
+    fn a_whole_move_is_told_from_a_change_of_shape() {
+        let was = box_faces(&[100.0, 200.0, 5.0], &[104.0, 260.0, 9.0]);
+        let m = multiply(&translation(&[-31.0, 8.0, 2.5]), &rotation(&[0.0, 1.0, 0.0], 37.0).unwrap_or_else(|e| panic!("{}", e.message)));
+        let now = transform_faces(&was, &m).unwrap_or_else(|e| panic!("{}", e.message));
+        let found = motion(&was, &now).unwrap_or_else(|| panic!("no motion"));
+        assert!(distance(&apply_point(&found, &[100.0, 200.0, 5.0]), &apply_point(&m, &[100.0, 200.0, 5.0])) < SAME_FT);
+        assert!(motion(&was, &was).is_some_and(|m| distance(&apply_point(&m, &[1.0, 2.0, 3.0]), &[1.0, 2.0, 3.0]) < SAME_FT));
+        let mut c = crate::mesh::Columns::of(&was);
+        c.pos = c.pos.set([(0, [100.0, 200.0, 5.5])]);
+        assert!(motion(&was, &c.finish(Some(&was))).is_none());
+    }
 }
