@@ -145,6 +145,24 @@ describe("Claude's tools for hull rooms and platforms", () => {
     expect(rows(s).filter((r) => r.platform)).toHaveLength(1);
   });
 
+  it('hull_distance is kept, from add_room_from_hull and from set_room', async () => {
+    const { s, part } = await hull();
+    await call(s, 'add_room_from_hull', { part, name: 'Pod', hull_distance: 3 });
+    expect(record(s, 'Pod').walked).toMatchObject({ kind: 'filled', insetFt: 3 });
+    await call(s, 'set_room', { room: 'Pod', hull_distance: 2 });
+    expect(record(s, 'Pod').walked).toMatchObject({ kind: 'filled', insetFt: 2 });
+  });
+
+  it('pull_room_wall takes a wall of a hull part by a place on it', async () => {
+    const { s } = await pod();
+    const before = s.doc!.design;
+    await expect(call(s, 'pull_room_wall', { room: 'Pod', of: 'hull', out: 10 })).rejects.toThrow(/\bat\b/);
+    await expect(call(s, 'pull_room_wall', { room: 'Pod', of: 'p1.1', out: 10 })).rejects.toThrow(/\bat\b/);
+    expect(s.doc!.design).toBe(before);
+    await call(s, 'pull_room_wall', { room: 'Pod', at: [20, 0, 4], out: 15 });
+    expect(rows(s)).toHaveLength(2);
+  });
+
   it('list_rooms gives the middle a room has after a resize', async () => {
     const s = new Session(rootedFiles(root));
     await call(s, 'new_design', { name: 'Sizes' });

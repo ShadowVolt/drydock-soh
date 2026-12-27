@@ -66,3 +66,47 @@ fn a_box_with_a_hole_is_open() {
     let p = asked(&gap, [10.0, 10.0, 3.0]).unwrap_or_else(|e| panic!("{}", e.message));
     assert!(p.leaks.len() == 1 && (p.leaks[0].width_ft - 3.0).abs() <= 1.0, "{:?}", p.leaks.iter().map(|l| (l.at, l.width_ft)).collect::<Vec<_>>());
 }
+
+/// The point asked about says nothing of how far the walls are.
+#[test]
+fn a_large_box_is_found_from_anywhere_in_it() {
+    let boxes: [([f64; 3], Vec3); 6] = [([40.0, 40.0, 121.0], [0.1, 0.1, 60.5]), ([40.0, 40.0, 70.0], [0.1, 0.1, 1.0]), ([121.0, 40.0, 20.0], [0.1, 0.1, 5.0]), ([100.0, 40.0, 20.0], [25.0, 0.1, 5.0]), ([200.0, 40.0, 20.0], [-90.0, 12.0, 5.0]), ([900.0, 300.0, 60.0], [0.1, 0.1, 5.0])];
+    for ([x, y, z], at) in boxes {
+        is(asked(&[slab([-x / 2.0, -y / 2.0, 0.0], [x / 2.0, y / 2.0, z])], at), [-x / 2.0, -y / 2.0, x / 2.0, y / 2.0, z]);
+    }
+    // A small room far from the ends of a long ship keeps its small cells: a niche 2 ft deep is in it.
+    let ship = [slab([-500.0, -2.0, -1.0], [500.0, 40.0, 0.0]), slab([-500.0, -2.0, 9.0], [500.0, 40.0, 10.0]), slab([-1.0, 0.0, 0.0], [0.0, 20.0, 9.0]), slab([20.0, 0.0, 0.0], [21.0, 20.0, 9.0]), slab([-1.0, 20.0, 0.0], [21.0, 21.0, 9.0]), slab([-1.0, -3.0, 0.0], [8.0, 0.0, 9.0]), slab([11.0, -3.0, 0.0], [21.0, 0.0, 9.0]), slab([8.0, -3.0, 0.0], [11.0, -2.0, 9.0])];
+    let p = asked(&ship, [10.0, 10.0, 3.0]).unwrap_or_else(|e| panic!("{}", e.message));
+    assert_eq!((p.leaks.len(), p.pieces[0].outline.len()), (0, 8));
+}
+
+fn refused(parts: &[String], at: Vec3) -> String {
+    asked(parts, at).err().unwrap_or_else(|| panic!("{at:?} has a room")).message
+}
+
+#[test]
+fn outside_is_refused_as_outside() {
+    let b = [slab([-20.0, -20.0, 0.0], [20.0, 20.0, 20.0])];
+    for at in [[30.0, 0.0, 5.0], [0.0, 0.0, 60.0], [0.0, 0.0, -5.0]] {
+        assert!(refused(&b, at).contains("is outside the ship"), "{at:?}: {}", refused(&b, at));
+    }
+    // Between two legs under a hull, and on its roof beside a tower: in the ship's own box all the same.
+    let legs = [slab([-20.0, -20.0, 10.0], [20.0, 20.0, 20.0]), slab([-20.0, -2.0, 0.0], [-18.0, 2.0, 10.0]), slab([18.0, -2.0, 0.0], [20.0, 2.0, 10.0]), slab([-20.0, -20.0, 20.0], [-10.0, 20.0, 40.0])];
+    for at in [[0.0, 0.0, 5.0], [5.0, 0.0, 25.0]] {
+        assert!(refused(&legs, at).contains("is outside the ship"), "{at:?}: {}", refused(&legs, at));
+    }
+    assert!(refused(&[], [0.0; 3]).contains("is outside the ship"));
+}
+
+#[test]
+fn three_reasons_each_for_its_own_case() {
+    let walls = [slab([-1.0, 0.0, 0.0], [0.0, 20.0, 9.0]), slab([20.0, 0.0, 0.0], [21.0, 20.0, 9.0]), slab([-1.0, 20.0, 0.0], [21.0, 21.0, 9.0]), slab([-1.0, -1.0, 0.0], [21.0, 0.0, 9.0])];
+    let (floor, roof) = (slab([-1.0, -1.0, -1.0], [21.0, 21.0, 0.0]), slab([-1.0, -1.0, 9.0], [21.0, 21.0, 10.0]));
+    let with = |w: &[String], more: &[&String]| [w.to_vec(), more.iter().map(|x| (*x).clone()).collect()].concat();
+    let at = [10.0, 10.0, 3.0];
+    let says = [refused(&with(&walls, &[&roof]), at), refused(&with(&walls, &[&floor]), at), refused(&with(&walls[..3], &[&floor, &roof]), at)];
+    for (i, words) in ["there is no floor under", "there is nothing over", "isn't closed"].iter().enumerate() {
+        assert_eq!(says.each_ref().map(|s| s.contains(words)), std::array::from_fn(|k| k == i), "{says:?}");
+    }
+    is(asked(&with(&walls, &[&floor, &roof]), at), [0.0, 0.0, 20.0, 20.0, 9.0]);
+}

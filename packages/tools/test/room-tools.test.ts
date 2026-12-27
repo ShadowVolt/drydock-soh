@@ -73,7 +73,7 @@ describe("Claude's room tools", () => {
     expect(s.doc!.design).toBe(design);
     const bare = { name: 'Hold', light: 'Dim', inside: [0, 0, 3] };
     await expect(call(s, 'add_room', { ...bare, walls: 'plain' })).rejects.toThrow(/line: true/);
-    await expect(call(s, 'add_room', { ...bare, walls: 'none', inside: [0, 0, 60] })).rejects.toThrow(/there is no floor under that place/);
+    await expect(call(s, 'add_room', { ...bare, walls: 'none', inside: [0, 0, 60] })).rejects.toThrow(/is outside the ship/);
     await call(s, 'add_room', { ...bare, walls: 'none' });
     const [made] = Object.values(records(s).rooms) as RoomRecord[];
     expect(made!.seen.kind).toBe('hull');

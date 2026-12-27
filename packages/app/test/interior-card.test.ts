@@ -14,14 +14,16 @@ import { JointCard, joinedWords } from '../src/renderer/interior/column/card-joi
 import { lightWords } from '../src/renderer/interior/column/card-light';
 import { CARD_ROWS, type CardRowId } from '../src/renderer/interior/column/card-row';
 import { CORE_ENGINEER_TUNES, STORAGE, usesWords } from '../src/renderer/interior/column/card-uses';
-import { peopleIn, whatWords } from '../src/renderer/interior/column/card-what';
+import { fittedToHull, insetOf, peopleIn, whatWords } from '../src/renderer/interior/column/card-what';
 import { whoWords } from '../src/renderer/interior/column/card-who';
 import { changedIn, linesOf } from '../src/renderer/interior/column/card-yours';
 import { isModel, walkedAs } from '../src/renderer/interior/column/walked-fit';
+import { sizeEdits, sizeLocks } from '../src/renderer/interior/column/room-size';
 import { waysInto } from '../src/renderer/interior/column/ways-into';
 import { outerOf } from '../src/renderer/interior/column/joint-row';
 import { cardRowOpen, openCardRow } from '../src/renderer/interior/column/open-rows';
 import { FLAT } from '../src/renderer/interior/room-areas';
+import { staysWithHull } from '../src/renderer/interior/room-edits';
 import { standInRoom } from '../src/renderer/interior/stand-in';
 import { FakeEl, installFakeDom } from './helpers/fake-dom';
 import { columnsOf, hullBox, roomAt, saying, settle, under } from './helpers/column-ship';
@@ -168,6 +170,7 @@ describe('where people can be', () => {
     expect(peopleIn({ seen: pieces, walked: pieces })).toBe('own');
     expect(peopleIn({ seen: pieces, walked: null })).toBe('nowhere');
     expect(peopleIn({ seen: { kind: 'parts', ids: [1] }, walked: fit })).toBe('same');
+    expect(peopleIn({ seen: { kind: 'hull', ids: [1], at: [0, 0, 0] }, walked: { kind: 'filled', of: [1], insetFt: 1 } })).toBe('same');
   });
   it('is with the walls in a room shaped by its points, as in a drawn one', () => {
     const body = { kind: 'body', body: { kind: 'body', frame: api.identity(), points: [], lines: [], areas: [], plainLines: false, next: 1, steps: [] } } as const;
@@ -226,6 +229,104 @@ describe('what is changed by hand, and what it costs', () => {
     expect([0.019, 0.02, 0.1, 0.11].map(costMark)).toEqual(['plain', 'marked', 'marked', 'note']);
     const one = { triangles: 3, bytes: 10, share: 0.01, hidden: { parts: 1, faces: 2 } } as unknown as api.RoomCost;
     expect(costOfAll([one, one])).toMatchObject({ triangles: 6, bytes: 20, parts: 2, faces: 4 });
+  });
+});
+
+describe('Position', () => {
+  const place = (x: Awaited<ReturnType<typeof card>>): string[] => (['x', 'y', 'z'] as const).map((a) => x.field(`${t.place} ${t.axes[a]}`).value);
+  it('is the middle of the floor after a typed Size, turned and not', async () => {
+    const x = await card();
+    await x.open('what');
+    expect(place(x)).toEqual(['0', '8', '-3.5']);
+    // The side at starboard goes out by 2 m, and the middle with it by 1.
+    await x.type(x.field(t.width), '6');
+    await vi.waitFor(() => expect(place(x)).toEqual(['1', '8', '-3.5']));
+
+    const turned = await card();
+    await turned.open('what');
+    await turned.host.edit('turn', [api.moveRooms([turned.room('Bridge')], [0, -1, 0, 8 * M, 1, 0, 0, 8 * M, 0, 0, 1, 0, 0, 0, 0, 1])]);
+    await vi.waitFor(() => expect(place(turned)).toEqual(['0', '8', '-3.5']));
+    await turned.type(turned.field(t.width), '6');
+    await vi.waitFor(() => expect(place(turned)).toEqual(['0', '9', '-3.5']));
+  });
+  it('a typed one puts the middle there', async () => {
+    const x = await card();
+    await x.open('what');
+    await x.type(x.field(t.width), '6');
+    await vi.waitFor(() => expect(place(x)[0]).toBe('1'));
+    await x.type(x.field(`${t.place} ${t.axes.x}`), '0');
+    await vi.waitFor(() => expect(place(x)).toEqual(['0', '8', '-3.5']));
+    const a = await x.host.interior<'room'>({ kind: 'room', room: x.room('Bridge') });
+    expect(a.ok && a.found.middle[0]).toBeCloseTo(0, 6);
+  });
+});
+
+describe('the card of a room of a hull part', () => {
+  const h = TEXT.interior.shape;
+  const NONE = { floor: 'none', walls: 'none', ceiling: 'none' } as const;
+  async function hullCard() {
+    const x = await card();
+    const part = x.host.design.parts[0]!.id;
+    await x.host.edit('hall', [api.removeRoom(x.room('Bridge')), api.removeRoom(x.room('Mess')), api.makeRoom({ inside: part }, { name: 'Hall', surfaces: NONE, gravity: [{ ...FLAT, mode: 'none' }] })]);
+    await settle();
+    await x.picked('Hall');
+    await x.open('what');
+    return { ...x, words: () => under(x.p.element).filter((e) => !e.hidden).map((e) => e.textContent).join(' ') };
+  }
+  it('says what one sees from inside and how far from the hull people stop, and offers no place, no size and no hull overlap', async () => {
+    const x = await hullCard();
+    const a = await x.host.interior<'hullSpace'>({ kind: 'hullSpace', room: x.room('Hall') });
+    const far = `${((a.ok ? a.found!.farthestFt : NaN) / M).toFixed(2)} m`;
+    await vi.waitFor(() => expect(x.words()).toContain(`${h.seeThrough} ${h.stopsAt(far)}`));
+    for (const f of [t.width, `${t.place} ${t.axes.x}`]) expect(x.field(f).disabled, f).toBe(true);
+    expect(x.words()).not.toContain(c.hull.title);
+    expect(x.says('down')).toBe(c.down.none);
+  });
+  it('Inner Walls are off, and a tick puts them there, one step', async () => {
+    const x = await hullCard();
+    await x.tick('what', h.line, true);
+    expect(x.edits.at(-1)).toMatchObject([{ op: 'setRoom', args: [x.room('Hall'), { innerWalls: true }] }]);
+    await vi.waitFor(() => expect(x.record('Hall').seen.kind).toBe('parts'));
+    expect(x.words()).not.toContain(h.seeThrough);
+    // It is where its hull part is all the same.
+    expect(x.field(t.width).disabled).toBe(true);
+  });
+  it('Distance to Hull takes any number', async () => {
+    const x = await hullCard();
+    await x.type(x.field(h.inset), '0.1');
+    const [e] = x.edits.at(-1)!;
+    expect(e).toMatchObject({ op: 'setRoom', args: [x.room('Hall'), { insetFt: expect.closeTo(0.1 * M, 6) }] });
+    await vi.waitFor(() => expect(x.field(h.inset).value).toBe('0.1'));
+  });
+});
+
+describe('a room that goes by a hull part', () => {
+  const at: api.Vec3 = [0, 0, 0];
+  const filled = { kind: 'filled', of: [1], insetFt: 2 } as const;
+  const fit = { kind: 'fit', of: [1], options: api.FIT_DEFAULTS, pieces: [] } as const;
+  const parts = { kind: 'parts', ids: [1] } as const;
+  const room = (o: Partial<api.RoomRecord>): api.RoomRecord => ({ seen: { kind: 'pieces', pieces: [] }, walked: 'seen', gravity: [FLAT], ...o }) as api.RoomRecord;
+  it('stays where the part is, with inner walls too, and has no size to be typed', () => {
+    const lined = { seen: { kind: 'parts', ids: [9] }, walked: filled } as const;
+    expect([{ seen: { kind: 'hull', ids: [1], at }, walked: null } as const, lined, { seen: parts, walked: fit }].map(staysWithHull)).toEqual([true, true, false]);
+    expect(sizeLocks(lined)).toEqual([t.hullSize, t.hullSize, t.hullSize]);
+    expect(sizeEdits({ ...lined, id: 'room-1', size: [1, 1, 1] } as never, [2, 1, 1])).toEqual([]);
+  });
+  it("has a distance to the hull of its own, and a trimmed room the core's until one is set", () => {
+    expect(insetOf(room({ walked: filled }))).toBe(2);
+    expect(insetOf(room({ extra: { atHull: 'trim' } }))).toBe('auto');
+    expect(insetOf(room({ extra: { atHull: 'trim', hullInsetFt: 0 } }))).toBe(0);
+    expect(insetOf(room({}))).toBeNull();
+  });
+  it('is offered the whole inside when it was made of a hull part before', () => {
+    const { design } = api.applyEdits(api.newDesign('spacecraft', 'T'), [hullBox(), api.addPartOfType('Mesh', { faces: api.box([0, 0, 0], [1, 1, 1]) })]);
+    const is = (o: Partial<api.RoomRecord>): boolean => fittedToHull(design, room({ seen: parts, walked: fit, ...o }));
+    expect(is({})).toBe(true);
+    expect(is({ walked: filled })).toBe(false);
+    // A model, several parts, and a down to a middle stay fitted.
+    expect(is({ seen: { kind: 'parts', ids: [2] }, walked: { ...fit, of: [2] } })).toBe(false);
+    expect(is({ seen: { kind: 'parts', ids: [1, 2] }, walked: { ...fit, of: [1, 2] } })).toBe(false);
+    expect(is({ gravity: [{ ...FLAT, down: { kind: 'point', at, to: 'in' } }] })).toBe(false);
   });
 });
 
@@ -370,6 +471,43 @@ describe('what the old panels could do', () => {
     await x.press('joined', TEXT.interior.links.remove);
     expect(x.ops()).toEqual(expect.arrayContaining(['addRoomLink', 'setRoomLink', 'removeRoomLink']));
     expect(x.says('joined')).toBeNull();
+  });
+  it('Joined to: an opening to space in a floor or a wall has Rim Barrier, and one in a ceiling has none', async () => {
+    const x = await card();
+    const F = 2.7 * M;
+    const places = {
+      floor: [1, 0, 0, 0, 0, 1, 0, 8 * M, 0, 0, 1, -3.5 * M, 0, 0, 0, 1],
+      wall: [1, 0, 0, 0, 0, 0, -1, 10 * M, 0, 1, 0, -3.5 * M, 0, 0, 0, 1],
+      ceiling: [-1, 0, 0, 0, 0, 1, 0, 8 * M, 0, 0, -1, -3.5 * M + F, 0, 0, 0, 1],
+    } as const;
+    for (const [where, at] of Object.entries(places)) {
+      const before = new Set(Object.keys(x.host.companion.rooms!.links));
+      const outline: readonly api.Vec2[] = where === 'wall' ? [[-1.5, 0], [1.5, 0], [1.5, 7], [-1.5, 7]] : [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]];
+      await x.host.edit('opening', [api.addRoomLink({ kind: 'opening', from: x.room('Bridge'), to: 'outside', at: at as unknown as api.Mat4, outline: outline.map((c) => ({ at: c })) })]);
+      await settle();
+      await settle();
+      const key = Object.keys(x.host.companion.rooms!.links).find((k) => !before.has(k))!;
+      x.state.pickLink(key);
+      await settle();
+      const rim = async (): Promise<FakeEl | undefined> => under(await x.open('joined')).find((e) => e.classList.contains('check') && e.text() === TEXT.interior.links.rimBarrier);
+      const found = await rim();
+      if (where === 'ceiling') expect(found!.hidden).toBe(true);
+      else {
+        const held = (): boolean => x.host.companion.rooms!.links[key]!.parts.some((p) => p.key === 'rim');
+        const input = found!.querySelector('input')!;
+        expect([found!.hidden, input.checked], where).toEqual([false, held()]);
+        for (const on of [!held(), held()]) {
+          input.checked = on;
+          input.fire('change');
+          await settle();
+          await settle();
+          expect(held(), where).toBe(on);
+          expect((await rim())!.querySelector('input')!.checked, where).toBe(on);
+        }
+      }
+      await x.host.edit('gone', [api.removeRoomLink(key)]);
+      await settle();
+    }
   });
 });
 

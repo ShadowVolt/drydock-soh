@@ -8,6 +8,7 @@ use super::extent::{grown, meets, room_bounds};
 use super::links::rooms_of;
 use super::make::{came_along, is_ceiling, light_of_surface};
 use super::paths::walked_ids;
+use super::platforms::platform_of;
 use super::room_light::lit_from_above;
 use super::shape::listed;
 use super::slabs::{slab_between, walked_now, Walk, SHARED_FT};
@@ -39,10 +40,10 @@ pub fn way_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem>,
     Ok(out)
 }
 
-/// A room people are meant to be in. One whose walked space came with the ship had its ways before Drydock kept track of it, and the record
-/// may not know them.
+/// A room people are meant to be in, and need a way into: a platform is reached from its room. One whose walked space came with the ship had its
+/// ways before Drydock kept track of it, and the record may not know them.
 fn for_people(r: &RoomRecord) -> bool {
-    r.walked != Walked::Nowhere && !r.crawl && !r.parts.iter().any(|p| p.job == OwnedJob::Walked && is_users(p))
+    r.walked != Walked::Nowhere && !r.crawl && platform_of(r).is_none() && !r.parts.iter().any(|p| p.job == OwnedJob::Walked && is_users(p))
 }
 
 /// The rooms each link lets people through between, or into from outside: all but windows, places that are only marked, and gaps.

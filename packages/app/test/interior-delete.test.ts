@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import * as api from '@drydock-soh/core/api';
 import type { InteriorDeps, Px } from '../src/renderer/interior/deps';
+import { deleteRooms } from '../src/renderer/interior/delete-rooms';
 import { PreviewBoard } from '../src/renderer/interior/drag';
 import { setBothSides } from '../src/renderer/interior/hands/both-sides';
 import { deleteHeld } from '../src/renderer/interior/hands/delete-held';
@@ -120,6 +121,40 @@ describe('Delete with a thing of a room picked', () => {
     const area = (p: api.Piece): number => Math.abs(p.outline.reduce((n, c, i) => { const e = p.outline[(i + 1) % p.outline.length]!.at; return n + c.at[0] * e[1] - e[0] * c.at[1]; }, 0)) / 2;
     expect(now.reduce((n, p) => n + area(p), 0)).toBeCloseTo(600, 1);
     expect(t.host.undoLabel).toBe(T.label.takeBack.raised);
+  });
+
+  /** A hall in which one floats, with a platform in its middle. */
+  const withPlatform = async () => {
+    const t = await ship(box('Hall', 0, [60, 60, 40]));
+    const hall = t.id('Hall');
+    await t.host.edit('floats', [api.setRoom(hall, { gravity: [{ mode: 'none', down: { kind: 'flat', dir: [0, 0, -1] }, middle: 'weightless', pieces: null }] })]);
+    await t.host.edit('platform', [api.makeRoom({ starter: 'box', size: [12, 12, 8], frame: api.translation([0, 0, 15]) }, { name: 'Deck', platform: { in: hall } })]);
+    await t.wait();
+    return { ...t, hall, deck: t.id('Deck') };
+  };
+  it('takes a platform by its floor, and leaves the room round it', async () => {
+    const t = await withPlatform();
+    t.pick(t.deck, 'p1.floor');
+    expect(deleteHeld(t.d)).toBe(true);
+    await t.wait();
+    expect(Object.keys(t.records())).toEqual([t.hall]);
+    expect(t.host.undoLabel).toBe(T.label.takeBack.platform);
+  });
+  it('takes a platform with the room it stands in', async () => {
+    const t = await withPlatform();
+    t.state.pickRooms([t.hall]);
+    expect(await deleteRooms(t.d)).toBe(true);
+    await t.wait();
+    expect(t.records()).toEqual({});
+    expect(t.host.design.parts).toHaveLength(0);
+  });
+  it('takes a room and its platform in one step where both are picked', async () => {
+    const t = await withPlatform();
+    t.state.pickRooms([t.hall, t.deck]);
+    expect(await deleteRooms(t.d)).toBe(true);
+    await t.wait();
+    expect(t.records()).toEqual({});
+    expect(t.host.undoLabel).toBe(TEXT.interior.label.delete(1));
   });
 
   it('takes nothing of a plain wall or floor and says so, and once Esc picked the room the rooms are what goes', async () => {
