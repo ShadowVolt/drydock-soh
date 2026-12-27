@@ -63,7 +63,8 @@
 //!
 //! Where all of this is refused, the edges are beveled without the odd one at each inner corner, and where that is refused too,
 //! over whatever surface lies beside them (bevel/over.rs), but not round a corner where three or more of them meet: there every
-//! strip would run out to a point. What builds the first way never comes to the others.
+//! strip would run out to a point. What builds the first way never comes to the others. A bevel that would leave the surface folded
+//! counts as refused, whichever way it was made (bevel/sound.rs).
 //!
 //! This file is the bevel's front: bevel_mesh, bevel_as and bevel_faces. The work is in bevel/: select.rs chooses the
 //! edges (by name, or by angle within a box); plan.rs works out what doesn't depend on the width (the faces, spans,
@@ -83,6 +84,7 @@ pub(crate) mod over;
 mod over_cases;
 pub mod plan;
 pub mod select;
+pub(crate) mod sound;
 pub mod strips;
 
 pub use crate::build::hull::bevel::common::{BevelOptions, MAX_BEVEL_SEGMENTS};

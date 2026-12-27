@@ -13,10 +13,15 @@
 //! nor is a straight edge between flat faces, which only its ends stop. A run that ends narrows to a
 //! point on its edge over about twice its width.
 //!
+//! What a run leaves is looked at as every bevel is (sound.rs): where it folds there is less room for the strip, as anywhere it is
+//! refused.
+//!
 //! Needles, faces so narrow that near their tip no line can cross them, are taken off the rim first: bevel/needles.rs.
 
 use crate::build::hull::bevel::common::{BevelOptionsResult, DEG, MIN_BEND_DEG, flat_faces_of};
+use crate::build::hull::bevel::checks::CROSSED_WIDTHS;
 use crate::build::hull::bevel::needles::{blunt, draw_back};
+use crate::build::hull::bevel::sound::Skin;
 use crate::build::hull::fillet::round_rim;
 use crate::build::hull::fillet_trim::{Joined, NARROW_WORK, Side, ft_text};
 use crate::build::hull::frames::point_text as at;
@@ -583,6 +588,7 @@ fn round_runs(faces: &Arc<Mesh>, runs: Vec<Run>, o: &BevelOptionsResult, segment
     while let Some(run) = todo.pop_front() {
         let mut solid = if run.outer { inside_out(&now) } else { now.clone() };
         let mut m = to_mesh(&solid);
+        let skin = Skin::of(&m);
         let line: Vec<[Vec3; 2]> = run.edges().collect();
         let drawn = draw_back(&mut m, &line, o.width);
         if blunt(&mut m, &line, o.width) || drawn {
@@ -605,7 +611,7 @@ fn round_runs(faces: &Arc<Mesh>, runs: Vec<Run>, o: &BevelOptionsResult, segment
         let u = Joined::of_rim(&solid, m, side_of, rim, !closed);
         let given = js_min(work, NARROW_WORK);
         u.give_work(Some(given));
-        let made = round_rim(&u, o.width, segments, !o.round, what);
+        let made = round_rim(&u, o.width, segments, !o.round, what, &|made| skin.fold(&to_mesh(made), CROSSED_WIDTHS * o.width));
         work -= given - u.left();
         if !(work > 0.0) {
             return Err(refuse("these edges are too long and too fine to bevel at once, it takes too long to work out; bevel fewer of them at a time"));

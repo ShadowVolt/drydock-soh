@@ -502,7 +502,7 @@ fn round_what_fits(u: &Joined, radius: f64, o: &FilletOptions, what: &str) -> Op
             return Some((made, t, None));
         }
     }
-    narrowed(u, radius, o, what).map(|(made, t, told)| (made, t, Some(told)))
+    narrowed(u, radius, o, what, &|_| None).map(|(made, t, told)| (made, t, Some(told)))
 }
 
 /// Whether two neighboring stations of a trim are more than the radius apart on both shells.
@@ -518,22 +518,26 @@ fn steps_over(t: &Trimmed, radius: f64) -> bool {
 }
 
 /// The fillet narrowed where the join has no room for the radius (fillet_trim/narrow.rs): tried again with less room
-/// wherever it is refused, up to NARROW_ROUNDS times. None where that rounds less than LEAST_ROUNDED of the joins.
-fn narrowed(u: &Joined, radius: f64, o: &FilletOptions, what: &str) -> Option<(Blended, Trimmed, Told)> {
+/// wherever it is refused, up to NARROW_ROUNDS times; `fold` gives the place of a fault in what was built, which is a refusal too.
+/// None where that rounds less than LEAST_ROUNDED of the joins.
+fn narrowed(u: &Joined, radius: f64, o: &FilletOptions, what: &str, fold: &dyn Fn(&Arc<Mesh>) -> Option<Vec3>) -> Option<(Blended, Trimmed, Told)> {
     let thin = ThinWays { on: true, ..ThinWays::default() };
     let mut n = Narrowing::new(u, radius, o.segments, what);
     for _ in 0..if u.is_rim() { RIM_ROUNDS } else { NARROW_ROUNDS } {
         if u.spent() {
             break;
         }
-        let refused: NoStrip = match n.trim(&thin) {
+        let place = match n.trim(&thin) {
             Ok(t) => match blend(&t, o, what, &thin) {
-                Ok(made) => return (n.told.rounded >= LEAST_ROUNDED * n.told.length).then(|| (made, t, n.told.clone())),
-                Err(e) => e,
+                Ok(made) => match fold(&made.faces) {
+                    Some(p) => p,
+                    None => return (n.told.rounded >= LEAST_ROUNDED * n.told.length).then(|| (made, t, n.told.clone())),
+                },
+                Err(e) => e.place()?,
             },
-            Err(e) => e.into(),
+            Err(e) => NoStrip::from(e).place()?,
         };
-        if !n.narrow_at(&refused.place()?) {
+        if !n.narrow_at(&place) {
             return None;
         }
     }
@@ -542,10 +546,10 @@ fn narrowed(u: &Joined, radius: f64, o: &FilletOptions, what: &str) -> Option<(B
 
 /// A rim of one solid (Joined::of_rim) rounded in `segments` steps over whatever surface lies beside it, each side cut back
 /// `width`: narrower where it has no room, down to nothing where it has none. None where less than half of the rim can be
-/// rounded. A `flat` strip is lit as it lies. The strip's faces come last.
-pub(crate) fn round_rim(u: &Joined, width: f64, segments: f64, flat: bool, what: &str) -> Option<(Arc<Mesh>, Told)> {
+/// rounded. A `flat` strip is lit as it lies. The strip's faces come last. `fold`: as `narrowed` has it.
+pub(crate) fn round_rim(u: &Joined, width: f64, segments: f64, flat: bool, what: &str, fold: &dyn Fn(&Arc<Mesh>) -> Option<Vec3>) -> Option<(Arc<Mesh>, Told)> {
     let o = FilletOptions { radius: FilletRadius::Fixed(width), segments: Some(segments), paint: None };
-    let (made, _, told) = narrowed(u, width, &o, what)?;
+    let (made, _, told) = narrowed(u, width, &o, what, fold)?;
     let faces = if flat {
         let strip = part_of(&made.faces, made.from..made.faces.faces());
         joined_faces(&part_of(&made.faces, 0..made.from), &[flat_normals(&strip)])

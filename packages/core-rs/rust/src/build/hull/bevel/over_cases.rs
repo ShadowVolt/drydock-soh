@@ -3,7 +3,7 @@
 //! narrower than the bevel. Closed afterwards, and what is taken against the round's own section, 0.2146 of the width squared
 //! for each foot at a right angle.
 
-use crate::build::hull::bevel::common::{BevelOptions, BevelOptionsProfile, checked};
+use crate::build::hull::bevel::common::{BevelOptions, BevelOptionsProfile, DEG, checked};
 use crate::build::hull::bevel::over::{CrispWhy, over_surface, without_odd};
 use crate::build::hull::bevel::{Bevelled, EdgeSelector, bevel_as, bevel_mesh, select_edges};
 use crate::build::hull::boolean::{BooleanMode, BooleanOptions, boolean_faces};
@@ -11,10 +11,12 @@ use crate::build::hull::faces::tests::joined;
 use crate::build::hull::kernel::{Corner, Poly, Tri, edge_uses, face_faults, faces_from_corners, mesh_faces, signed_volume, to_mesh};
 use crate::build::hull::loft::{LoftCommon, LoftForm, LoftSection, SectionLoftSpec, section_loft};
 use crate::build::hull::profiles::{ProfileSpec, ProfileSpecRoundedRect};
+use crate::build::hull::select::EdgeRef;
 use crate::companion::Axis;
 use crate::format::build::box_faces;
 use crate::format::errors::SohError;
 use crate::given::OneOrFour;
+use crate::js::jsmath::{cos, sin};
 use crate::mesh::{Columns, Mesh};
 use crate::vec3::{Vec3, cross, distance, dot, length, newell, sub, unit_recip};
 use crate::wire::Value;
@@ -95,11 +97,15 @@ fn long(m: &Arc<Mesh>, sel: &EdgeSelector) -> f64 {
 
 /// An outline stood up, its corners counter-clockwise from above.
 fn block(outline: &[[f64; 2]], high: f64) -> Arc<Mesh> {
+    prism(outline, 0.0, high)
+}
+
+fn prism(outline: &[[f64; 2]], low: f64, high: f64) -> Arc<Mesh> {
     let at = |p: &[f64; 2], z: f64| [p[0], p[1], z];
-    let mut faces: Vec<Vec<Vec3>> = vec![outline.iter().rev().map(|p| at(p, 0.0)).collect(), outline.iter().map(|p| at(p, high)).collect()];
+    let mut faces: Vec<Vec<Vec3>> = vec![outline.iter().rev().map(|p| at(p, low)).collect(), outline.iter().map(|p| at(p, high)).collect()];
     for (i, p) in outline.iter().enumerate() {
         let q = &outline[(i + 1) % outline.len()];
-        faces.push(vec![at(p, 0.0), at(q, 0.0), at(q, high), at(p, high)]);
+        faces.push(vec![at(p, low), at(q, low), at(q, high), at(p, high)]);
     }
     let poly = |ps: &Vec<Vec3>| {
         let normal = unit_recip(&newell(ps));
@@ -358,6 +364,58 @@ fn a_corner_of_three_beveled_edges_is_never_drawn_to_a_point() {
     let r = made(&m, &sel, &of(*w, None, None));
     check_closed(&r.faces);
     assert!(!r.over && r.crisp.len() == 3 && r.crisp.iter().all(|c| c.why == CrispWhy::InnerCorner), "{:?}", r.crisp);
+}
+
+/// Edges that aren't run once each way, the solid's corners welded.
+fn ill_run(m: &Arc<Mesh>) -> usize {
+    let h = to_mesh(m);
+    let mut runs = std::collections::BTreeMap::new();
+    for t in &h.tris {
+        (0..3).for_each(|k| *runs.entry((t.v[k], t.v[(k + 1) % 3])).or_insert(0) += 1);
+    }
+    runs.iter().filter(|((a, b), n)| **n != 1 || !runs.contains_key(&(*b, *a))).count()
+}
+
+/// A block 20 by 20 by 8 ft with a corner cut out down to 4 ft by a box turned so many degrees.
+fn slant_notched(deg: f64) -> Arc<Mesh> {
+    let (s, c) = (sin(deg * DEG), cos(deg * DEG));
+    let at = |x: f64, y: f64| [4.0 + x * c - y * s, 2.0 + x * s + y * c];
+    let cutter = prism(&[at(0.0, 0.0), at(30.0, 0.0), at(30.0, 40.0), at(0.0, 40.0)], 4.0, 20.0);
+    boolean_faces(&box_faces(&[-10.0, -10.0, 0.0], &[10.0, 10.0, 8.0]), &cutter, BooleanMode::Difference, &BooleanOptions::default()).unwrap().faces
+}
+
+#[test]
+fn a_notch_at_a_slant_is_beveled_without_a_fold() {
+    let sel = EdgeSelector::SharperThanDeg { sharper_than_deg: 30.0, within: None };
+    for deg in [5.0, 17.0, 30.0, 45.0] {
+        let m = slant_notched(deg);
+        assert_eq!(ill_run(&m), 0);
+        for o in [of(0.3, None, None), of(1.0, None, None), of(0.3, None, Some(BevelOptionsProfile::Chamfer)), of(1.0, None, Some(BevelOptionsProfile::Chamfer))] {
+            let r = made(&m, &sel, &o);
+            assert_eq!((ill_run(&r.faces), r.over, r.crisp.len()), (0, false, 3), "{deg} degrees, {} ft", o.width);
+            check_closed(&r.faces);
+            // And it can be cut elsewhere.
+            boolean_faces(&r.faces, &box_faces(&[-6.0, -6.0, 6.0], &[-3.0, -3.0, 20.0]), BooleanMode::Difference, &BooleanOptions::default()).unwrap();
+        }
+    }
+    // A wall that leaves the block's side at 29 and at 14 degrees: one strip would end two and four times as far from the corner there
+    // as the other, and the point they share is one and a half times as far.
+    for (low, tip) in [(-4.0, [16.0, 14.0]), (-8.0, [12.0, 16.0])] {
+        let cutter = prism(&[[6.0, low], [tip[0], low], tip], 4.0, 20.0);
+        let m = boolean_faces(&box_faces(&[-10.0, -10.0, 0.0], &[10.0, 10.0, 8.0]), &cutter, BooleanMode::Difference, &BooleanOptions::default()).unwrap().faces;
+        let r = made(&m, &sel, &of(0.2, Some(2.0), None));
+        assert_eq!(ill_run(&r.faces), 0);
+    }
+}
+
+#[test]
+fn outer_edges_picked_by_hand_are_never_folded_either() {
+    let m = slant_notched(30.0);
+    let h = to_mesh(&m);
+    let (rest, _) = without_odd(&h, &select_edges(&h, &EdgeSelector::SharperThanDeg { sharper_than_deg: 30.0, within: None }, "test").unwrap()).unwrap();
+    let edges = rest.iter().map(|e| e.map(|v| h.pos[v as usize])).map(|[a, b]| EdgeRef::AB { a, b }).collect();
+    let r = made(&m, &EdgeSelector::Edges { edges }, &of(0.5, None, None));
+    assert_eq!(ill_run(&r.faces), 0);
 }
 
 #[test]

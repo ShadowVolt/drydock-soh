@@ -114,8 +114,18 @@ impl<'a> Patches<'a> {
         j.edges.iter().map(|i| &self.plan.edges[*i]).fold([0.0; 3], |s, e| add(&s, &add(&self.plan.regions[e.r1].n, &self.plan.regions[e.r2].n)))
     }
 
-    /// Triangles of points as faces, each turned to face `out`, normals filled in where missing (or flat for a chamfer).
-    fn faces_of(&self, tris: &[[usize; 3]], j: &Joint, even: bool, lit: bool) -> Result<Arc<Mesh>, Stop> {
+    /// Whether edge ei's strip runs its end section at v from its first point to its last, as a patch beside it then mustn't.
+    fn runs_on(&self, ei: usize, v: u32) -> bool {
+        let e = &self.plan.edges[ei];
+        let ps = (self.section)(v, ei);
+        let out = add(&self.plan.regions[e.r1].n, &self.plan.regions[e.r2].n);
+        (dot(&cross(&sub(&ps[self.steps], &ps[0]), &e.u), &out) >= 0.0) == (v == e.a)
+    }
+
+    /// Triangles of points as faces, each turned to face `out`, normals filled in where missing (or flat for a chamfer). `turn`,
+    /// where given: whether they must be turned about to run on from the strips beside them; if one that faces out then doesn't,
+    /// the patch hangs back over a strip.
+    fn faces_of(&self, tris: &[[usize; 3]], j: &Joint, even: bool, lit: bool, turn: Option<bool>) -> Result<Arc<Mesh>, Stop> {
         let (out, own) = (self.out_of(j), self.owner(j));
         let at = |t: &[usize; 3]| t.map(|i| self.pts[i].p);
         let back = |t: &[usize; 3]| dot(&newell(&at(t)), &out) < 0.0;
@@ -125,6 +135,10 @@ impl<'a> Patches<'a> {
             if let Some(t) = tris.iter().find(|t| back(t) != back(&tris[0])) {
                 return Err(thin_at(self.pts[t[0]].p));
             }
+        }
+        if let Some(t) = turn.and_then(|turn| tris.iter().find(|t| back(t) != turn)) {
+            let p = scale(&at(t).iter().fold([0.0; 3], |s, p| add(&s, p)), 1.0 / 3.0);
+            return Err(Caught::Thin(Thin { p, plan: None, fold: true, folds: vec![], turned: Some(Turned::Under), cut: false }).into());
         }
         let turned: Vec<[usize; 3]> = tris.iter().map(|t| if back(t) { [t[2], t[1], t[0]] } else { *t }).collect();
         // Each point's triangles' normals summed (area-weighted); a point whose own normal is more than 80 degrees from one of
@@ -292,7 +306,7 @@ pub fn corner_patches(plan: &Plan, steps: usize, round: bool, section: SectionAt
         };
         let (ab, ac, bc) = (side(rs[0], rs[1]), side(rs[0], rs[2]), side(rs[1], rs[2]));
         let tris = w.grid(&ab, &ac, bc, &|i| i as f64, false)?;
-        out.push(w.faces_of(&tris, j, false, lit_corners)?);
+        out.push(w.faces_of(&tris, j, false, lit_corners, None)?);
     }
     for nt in notches {
         let mut w = Patches { plan, steps, round, section, strip_normal, what, pts: vec![] };
@@ -305,6 +319,9 @@ pub fn corner_patches(plan: &Plan, steps: usize, round: bool, section: SectionAt
             pts
         };
         let (se, sf) = (down(nt.j.edges[0]), down(nt.j.edges[1]));
+        // Its triangles are given running down the first edge's section, from the top corner.
+        let (first, v) = (nt.j.edges[0], nt.j.v);
+        let turn = Some(w.runs_on(first, v) == same_point(&(section)(v, first)[0], &nt.top));
         // The two points on the plain edge are lit by the patch's own triangles there: a triangle holding both sits between the
         // two faces of the plain edge, so neither face's normal need suit it.
         let qs: Vec<usize> = nt.chain.iter().map(|p| w.point(*p, None)).collect();
@@ -316,7 +333,7 @@ pub fn corner_patches(plan: &Plan, steps: usize, round: bool, section: SectionAt
                 w.pts[*q].uv = [if qs.len() > 1 { k as f64 / (qs.len() - 1) as f64 } else { 0.0 }, 1.0];
             }
             let tris: Vec<[usize; 3]> = qs.windows(2).map(|q| [apex, q[0], q[1]]).collect();
-            out.push(w.faces_of(&tris, nt.j, false, nt.lit)?);
+            out.push(w.faces_of(&tris, nt.j, false, nt.lit, turn)?);
             continue;
         }
         // A notch is narrow at both ends (a point at the top, the gap on the plain edge at the foot), so each row takes about as
@@ -327,7 +344,7 @@ pub fn corner_patches(plan: &Plan, steps: usize, round: bool, section: SectionAt
         let step = (long(&pe) + long(&pf)) / (2.0 * steps as f64);
         let count = |i: usize| js_max(1.0, js_min(i as f64, js_round(distance(&pe[i], &pf[i]) / step)));
         let tris = w.grid(&se, &sf, qs, &count, nt.straight)?;
-        out.push(w.faces_of(&tris, nt.j, nt.even, nt.lit)?);
+        out.push(w.faces_of(&tris, nt.j, nt.even, nt.lit, turn)?);
     }
     Ok(out)
 }
