@@ -41,6 +41,7 @@ pub mod floors;
 pub mod follow;
 pub mod gravity;
 pub mod hands;
+pub mod holes_follow;
 pub mod inside;
 pub(crate) mod keep;
 pub mod keeps_to_part;

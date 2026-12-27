@@ -67,6 +67,7 @@ use crate::format::geometry::decode_face_attr;
 use crate::format::part_types::{BARRIER, HULL, HULL_VOID, MESH, ROOM, ROOM_VOID, WINDOW};
 use crate::format::parts::{Part, PartBody, PartId};
 use crate::interior::cuts::{has_link_holes, same_face, with_walls_whole};
+use crate::geometry::voids::open_edges;
 use crate::companion::drawings::{drawing_of, with_drawing, Drawing};
 use crate::given::{plural, AxisOrDirection, Twin, TypeOrName};
 use crate::js::jsmath::{hypot3, pow};
@@ -490,18 +491,7 @@ impl BridgeEnd {
         let BridgeEnd::Region { part, region } = self else { return Some(self.clone()) };
         let id = part.unwrap_or(id);
         let (old, new) = (own_mesh(before.parts.held(id)?)?, own_mesh(now.parts.held(id)?)?);
-        let region = match region {
-            FaceSelector::Faces { faces } => {
-                let mut all: Vec<u32> = faces.iter().map(|f| same_face(old, *f, new)).collect::<Option<_>>()?;
-                all.sort_unstable();
-                all.dedup();
-                FaceSelector::Faces { faces: all }
-            }
-            FaceSelector::Seed { seed, max_angle_deg } => FaceSelector::Seed { seed: f64::from(same_face(old, *seed as u32, new)?), max_angle_deg: *max_angle_deg },
-            FaceSelector::LikeBy { like, by } => FaceSelector::LikeBy { like: like.iter().map(|f| same_face(old, *f as u32, new).map(f64::from)).collect::<Option<_>>()?, by: *by },
-            FaceSelector::BoxArea { .. } | FaceSelector::Areas { .. } => region.clone(),
-        };
-        Some(BridgeEnd::Region { part: *part, region })
+        Some(BridgeEnd::Region { part: *part, region: region_on(region, old, new)? })
     }
 
     /// The end on `faces` (its part's), face-level: a region's selector resolved on them, or the opening's edge as given.
@@ -522,6 +512,21 @@ impl Bridge {
     fn other(&self) -> Option<PartId> {
         self.end_b.part().filter(|p| *p != self.id)
     }
+}
+
+/// The faces of one mesh that a selector picks, by the numbers they have in another whose faces are the same or are cut into pieces: None where one isn't there.
+fn region_on(region: &FaceSelector, old: &Mesh, new: &Mesh) -> Option<FaceSelector> {
+    Some(match region {
+        FaceSelector::Faces { faces } => {
+            let mut all: Vec<u32> = faces.iter().map(|f| same_face(old, *f, new)).collect::<Option<_>>()?;
+            all.sort_unstable();
+            all.dedup();
+            FaceSelector::Faces { faces: all }
+        }
+        FaceSelector::Seed { seed, max_angle_deg } => FaceSelector::Seed { seed: f64::from(same_face(old, *seed as u32, new)?), max_angle_deg: *max_angle_deg },
+        FaceSelector::LikeBy { like, by } => FaceSelector::LikeBy { like: like.iter().map(|f| same_face(old, *f as u32, new).map(f64::from)).collect::<Option<_>>()?, by: *by },
+        FaceSelector::BoxArea { .. } | FaceSelector::Areas { .. } => region.clone(),
+    })
 }
 
 fn grouped(n: f64) -> String {
@@ -1177,13 +1182,37 @@ impl Op for PushPull {
     }
 
     fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
-        let (id, d) = (self.id, before.design());
+        let id = self.id;
         let what = format!("can't push or pull part {id}");
-        let o = settled(&self.opts, &what)?;
+        settled(&self.opts, &what)?;
         // A body that keeps its lines (B).
         if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
             return Ok(made);
         }
+        let stands = self.on(before);
+        let open = |d: &Design| d.parts.held(id).and_then(|p| own_mesh(p)).map_or(0, |m| open_edges(m).len());
+        if !has_link_holes(before, id) || stands.as_ref().is_ok_and(|made| open(made.design()) <= open(before.design())) {
+            return stands;
+        }
+        // Round the hole of a door or a hallway a wall is in pieces, which the push tore, or ran into each other: the wall is pushed as one, and the hole cut in it again.
+        let on_whole = |s: &State| {
+            let mesh = |s: &State| s.design().parts.held(id).and_then(|p| own_mesh(p)).cloned();
+            let region = mesh(before).zip(mesh(s)).and_then(|(old, new)| region_on(&self.region, &old, &new)).ok_or_else(|| SohError::new(format!("{what}: its faces aren't there")))?;
+            PushPull { region, ..self.clone() }.on(s)
+        };
+        match with_walls_whole(before, &[id], on_whole) {
+            Ok(Some(made)) => Ok(made),
+            _ => stands,
+        }
+    }
+}
+
+impl PushPull {
+    /// The edit on the part as it stands.
+    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
+        let (id, d) = (self.id, before.design());
+        let what = format!("can't push or pull part {id}");
+        let o = settled(&self.opts, &what)?;
         let faces = editable_part(d, id, &what)?;
         let picked = resolve_faces(&to_mesh(faces), faces, &self.region, &what)?;
         let r = push_pull_as(faces, &picked, &self.opts, &what, &format!("part {id}"), Some(others(d, &[id])))?;
