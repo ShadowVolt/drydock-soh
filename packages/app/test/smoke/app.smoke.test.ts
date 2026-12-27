@@ -3083,6 +3083,47 @@ describe('the app', () => {
     return { win, call };
   }
 
+  it("Claude's save: back over the design's own files with no question, a copy leaves the design where it is, and a file of another ship is asked about in Claude's name", async () => {
+    const claudeDir = mkdtempSync(join(tmpdir(), 'drydock-smoke-save-'));
+    const root = join(claudeDir, 'ships');
+    mkdirSync(join(root, 'run'), { recursive: true });
+    const [file, two, copy, other] = ['Ship.SoH', 'Ship 2.SoH', 'Stop 1.SoH', 'Other.SoH'].map((f) => join(root, 'run', f)) as [string, string, string, string];
+    writeFileSync(file, api.saveDesign(api.newDesign('spacecraft', 'Ship')));
+    writeFileSync(other, 'another ship');
+    const T = TEXT.claude;
+    try {
+      const { call } = await launchWithClaude(file, claudeDir, root);
+      await call('add_part_of_type', { type: 'Hull', geom: { faces: { shapes: [{ shape: 'box', args: [[-5, -5, -5], [5, 5, 5]] }] } } });
+      expect(await call('save_design', { path: two })).toContain(T.saved(two));
+      expect(await call('save_design', { path: file })).toContain(T.saved(file));
+      expect(await call('save_design', { path: copy, copy: true })).toContain(T.copied(copy, file));
+      // Beside the open design, in a folder of the project.
+      await expect(call('open_design', { path: 'None.SoH' })).rejects.toThrow(join(root, 'run'));
+
+      const saving = call('save_design', { path: other });
+      let page: Page | undefined;
+      await expect.poll(async () => {
+        for (const p of app!.windows()) if (!p.isClosed() && p.url().endsWith('question.html') && (await p.evaluate(() => document.body.dataset.state).catch(() => '')) === 'asking') page = p;
+        return page !== undefined;
+      }, { timeout: 15_000 }).toBe(true);
+      expect(await page!.locator('#title').textContent()).toBe(T.asks);
+      expect(await page!.locator('#message').textContent()).toBe(T.wantsReplace('Other.SoH'));
+      expect(await page!.locator('#detail').textContent()).toBe(T.replaceOther('Ship'));
+      expect(await page!.locator('#buttons button').allTextContents()).toEqual([T.replace, T.dontReplace]);
+      if (process.env.DRYDOCK_SHOTS) await page!.screenshot({ path: join(process.env.DRYDOCK_SHOTS, 'claude-replace.png') });
+      // Nobody answers: Claude hears what waits, and the question stays.
+      expect(await saving).toContain(T.saveWaiting(T.waitsQuestion(T.wantsReplace('Other.SoH'), [T.replace, T.dontReplace])));
+      expect(page!.isClosed()).toBe(false);
+      await page!.locator('#buttons button').nth(1).click();
+      expect(await call('save_design', { path: other })).toContain(T.notReplaced(other));
+      expect(readFileSync(other, 'utf8')).toBe('another ship');
+    } finally {
+      await client?.close().catch(() => undefined);
+      client = null;
+      await killApp();
+    }
+  });
+
   it('paint layers: saved beside the design, there when it is opened again, and kept when the document worker is killed', async () => {
     const claudeDir = mkdtempSync(join(tmpdir(), 'drydock-smoke-paint-'));
     const root = join(claudeDir, 'ships');

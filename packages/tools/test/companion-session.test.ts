@@ -224,14 +224,14 @@ describe('the companion file in the session', () => {
       writeFileSync(join(root, 'Other.drydock.json'), there);
       const s = new Session(rootedFiles(root));
       await call(s, 'open_design', { path: 'Tender.SoH' });
-      const saved = await call(s, 'save_design', { path: 'Other.SoH' });
+      const saved = await call(s, 'save_design', { path: 'Other.SoH', replace_changed: true });
       expect(textInside(join(root, 'Other.SoH'))).toBe(writeCompanion(EMPTY_COMPANION));
       expect(saved.text).toMatch(/it is now .*Other\.drydock\.json\.old/);
       // With a companion of our own, ours goes inside, and the old file is still said to be renamed.
       writeFileSync(join(root, 'Third.SoH'), readFileSync(join(root, 'Tender.SoH')));
       writeFileSync(join(root, 'Third.drydock.json'), there);
       await call(s, 'name_part', { id: vid, name: 'Ours' });
-      const ours = await call(s, 'save_design', { path: 'Third.SoH' });
+      const ours = await call(s, 'save_design', { path: 'Third.SoH', replace_changed: true });
       expect(readCompanion(textInside(join(root, 'Third.SoH'))!).companion.names).toEqual({ [vid]: 'Ours' });
       expect(ours.text).toMatch(/it is now .*Third\.drydock\.json\.old/);
     });
@@ -244,7 +244,7 @@ describe('the companion file in the session', () => {
     writeFileSync(join(root, 'Other.drydock.json'), '{"drydock":99}');
     const s = new Session(rootedFiles(root));
     await call(s, 'open_design', { path: 'Tender.SoH' });
-    const saved = await call(s, 'save_design', { path: 'Other.SoH' });
+    const saved = await call(s, 'save_design', { path: 'Other.SoH', replace_changed: true });
     expect(textInside(join(root, 'Other.SoH'))).toBeNull();
     expect(readFileSync(join(root, 'Tender.drydock.json'), 'utf8')).toBe('not json');
     expect(saved.text).toMatch(/companion file of another design was beside it/);
@@ -262,13 +262,13 @@ describe('the companion file in the session', () => {
     const s = new Session(rootedFiles(root));
     // No file beside the copy is named: there is none.
     expect((await call(s, 'open_design', { path: 'Tender.recovery.SoH' })).text).not.toMatch(/recovery\.drydock\.json/);
-    const saved = await call(s, 'save_design', { path: 'Tender.SoH' });
+    const saved = await call(s, 'save_design', { path: 'Tender.SoH', replace_changed: true });
     expect(splitSoh(new Uint8Array(readFileSync(join(root, 'Tender.SoH')))).block).toEqual(splitSoh(newer).block);
     expect(saved.text).toMatch(/the ones in Tender\.SoH were left as they are/);
     writeFileSync(join(root, 'Old.SoH'), ship);
     writeFileSync(join(root, 'Old.drydock.json'), 'not json');
     await call(s, 'open_design', { path: 'Tender.recovery.SoH' });
-    const beside = await call(s, 'save_design', { path: 'Old.SoH' });
+    const beside = await call(s, 'save_design', { path: 'Old.SoH', replace_changed: true });
     expect(readFileSync(join(root, 'Old.drydock.json'), 'utf8')).toBe('not json');
     expect(beside.text).toMatch(/Old\.drydock\.json was left as it was/);
   });

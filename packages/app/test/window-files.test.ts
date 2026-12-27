@@ -131,4 +131,21 @@ describe("a window with no tab: open_design's rule", () => {
       expect(said).not.toContain('request_file_access');
     }
   });
+
+  it("a relative path that isn't in the project folder is looked for beside the open design, whose folder the refusal names too", async () => {
+    const run = join(root, 'run 2');
+    mkdirSync(run);
+    writeFileSync(join(run, 'Kit.SoH'), 'kit');
+    let design: string | null = null;
+    const w = new WindowFiles({ tellWorker: () => undefined, grant: () => undefined, design: () => design });
+    w.setProject(root);
+    // With nowhere else to look it stays the project folder's, where the open says that it isn't there.
+    expect(await w.files.locate!('Kit.SoH')).toBe(join(root, 'Kit.SoH'));
+    design = join(run, 'Ship.SoH');
+    expect(await w.files.locate!('Kit.SoH')).toBe(join(run, 'Kit.SoH'));
+    expect(await w.files.locate!('A.SoH')).toBe(join(root, 'A.SoH'));
+    await expect(w.files.locate!('no.SoH')).rejects.toThrow(run);
+    design = join(base, 'elsewhere', 'Ship.SoH');
+    expect(await w.files.locate!('B.SoH')).toBe(join(root, 'B.SoH'));
+  });
 });

@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import * as nodeFs from 'node:fs';
 import { access, chmod, type FileHandle, lstat, open, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { DiskEvent } from '../shared/ipc';
 
 /** SHA-256 of the bytes, as lower-case hex. */
@@ -518,6 +518,9 @@ async function readIfThere(path: string, read: (path: string) => Promise<Uint8Ar
   }
 }
 
+/** A path as the guard tells files apart: ignoring case on Windows. */
+const keyOf = (path: string): string => (process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path));
+
 /** What the guard last told its listeners about the file, so the same news isn't sent twice. */
 type Reported = { kind: 'deleted' } | { kind: 'changed'; hash: string } | null;
 
@@ -525,7 +528,9 @@ type Reported = { kind: 'deleted' } | { kind: 'changed'; hash: string } | null;
  * One window's open file. `open` and `write` remember the hash of what is then on disk and watch that path. When the
  * watch fires, `recheck` reads the file: gone is reported as `deleted` once; content other than the remembered and
  * other than the last reported is reported as `changed` once. `write` without `overwriteChanged` refuses to write over
- * content that changed on disk (it answers 'changed-on-disk' and writes nothing); a missing file is written. The guard's
+ * content that changed on disk (it answers 'changed-on-disk' and writes nothing); a missing file is written. Each file the
+ * design was opened from or saved to is remembered with its content, so a save back to an earlier one goes ahead while
+ * nobody else changed it; any other file that is there counts as changed. The guard's
  * own save remembers the new hash before the rename, so a check that lands mid-save finds it, and a failed save puts
  * back the old hash, path and watch. A check that was still reading when a save began reads again once the save is done.
  */
@@ -533,6 +538,8 @@ export class FileGuard {
   private readonly watch: Watcher;
   private current: string | null = null;
   private hash: string | null = null;
+  /** The files this design was opened from or saved to, copies too, each with the hash of what was then in it. */
+  private readonly own = new Map<string, string>();
   private reported: Reported = null;
   private unwatch: (() => void) | null = null;
   private readonly listeners = new Set<(e: DiskEvent) => void>();
@@ -586,16 +593,38 @@ export class FileGuard {
   adopt(path: string, bytes: Uint8Array): void {
     this.saves += 1;
     const moving = this.current !== path;
+    // Another file is another design: what the one before was saved to isn't its own.
+    if (moving) this.own.clear();
     this.current = path;
     this.hash = hashBytes(bytes);
+    this.own.set(keyOf(path), this.hash);
     this.reported = null;
     if (moving) this.watchPath(path);
   }
 
-  /** Whether the file at `path` is there with content other than the remembered: what `write` would refuse as changed on disk. */
+  /** Whether the file at `path` is there with content this design didn't leave in it: what `write` would refuse as changed on disk. */
   async changedOnDisk(path: string): Promise<boolean> {
     const there = await readIfThere(path, this.read);
-    return there !== null && hashBytes(there) !== this.hash;
+    if (there === null) return false;
+    const h = hashBytes(there);
+    return h !== this.hash && h !== this.own.get(keyOf(path));
+  }
+
+  /** Whether this design was opened from the file at `path`, or saved to it. */
+  wasOwn(path: string): boolean {
+    return this.own.has(keyOf(path));
+  }
+
+  /** `write` for a copy: the same rule and the same whole write, but the window's file stays the one it is. */
+  async writeCopy(path: string, bytes: Uint8Array, overwriteChanged: boolean): Promise<'written' | 'changed-on-disk'> {
+    const run = this.saving.catch(() => undefined).then(async () => {
+      if (!overwriteChanged && (await this.changedOnDisk(path))) return 'changed-on-disk' as const;
+      await writeFileAtomic(path, bytes, this.atomic);
+      this.own.set(keyOf(path), hashBytes(bytes));
+      return 'written' as const;
+    });
+    this.saving = run;
+    return run;
   }
 
   /**
@@ -614,10 +643,7 @@ export class FileGuard {
     bytes: Uint8Array,
     overwriteChanged: boolean,
   ): Promise<'written' | 'changed-on-disk'> {
-    if (!overwriteChanged) {
-      const there = await readIfThere(path, this.read);
-      if (there !== null && hashBytes(there) !== this.hash) return 'changed-on-disk';
-    }
+    if (!overwriteChanged && (await this.changedOnDisk(path))) return 'changed-on-disk';
     const before = {
       path: this.current,
       hash: this.hash,
@@ -639,6 +665,7 @@ export class FileGuard {
       if (moving) this.watchPath(before.path);
       throw error;
     }
+    this.own.set(keyOf(path), hashBytes(bytes));
     this.reported = null;
     return 'written';
   }
@@ -707,6 +734,7 @@ export class FileGuard {
     this.watchPath(null);
     this.current = null;
     this.hash = null;
+    this.own.clear();
     this.reported = null;
   }
 
@@ -715,6 +743,7 @@ export class FileGuard {
     this.watchPath(null);
     this.current = null;
     this.hash = null;
+    this.own.clear();
     this.reported = null;
     this.listeners.clear();
   }

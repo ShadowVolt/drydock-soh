@@ -2403,6 +2403,7 @@ const BASE = {
     openTitle: 'Open Design',
     openFolderTitle: 'Choose Project Folder',
     saveAsTitle: 'Save Design As',
+    saveCopyTitle: 'Save a Copy',
     pictureTitle: 'Add Reference Image',
     characterTitle: 'Choose Character File',
     characters: 'Characters from the game (.chr)',
@@ -2593,6 +2594,29 @@ const BASE = {
     close: 'Close',
     /** Switching the connection on failed. */
     couldNotStart: (why: string) => `Drydock couldn't let Claude Code connect: ${why}`,
+    /** The first line of every box that one of Claude's tools brought up. */
+    asks: 'Claude is asking',
+    /** What Claude wants, under that line; what it is about follows. */
+    wantsReplace: (file: string) => `Claude wants to replace ${file}.`,
+    replaceOther: (design: string) => `${design} would be saved over it. That file isn't from the open design, so what is in it now would be lost.`,
+    replaceChanged: (design: string) => `${design} would be saved over it. Another program changed that file since the design was last saved there, and those changes would be lost.`,
+    replace: 'Replace',
+    dontReplace: "Don't Replace",
+    wantsOpen: (file: string) => `Claude wants to open ${file}.`,
+    openUnsaved: (design: string) => `It would take the place of ${design}, which has unsaved changes.`,
+    saveAndOpen: 'Save and Open',
+    openUnsavedAnyway: 'Open Without Saving',
+    dontOpen: "Don't Open",
+    wantsFinalize: (design: string) => `Claude wants to finalize ${design}.`,
+    saveAndFinalize: 'Save and Finalize',
+    dontFinalize: "Don't Finalize",
+    /** The title of the save dialog when Claude saves a design that has no file. */
+    saveDialog: 'Claude is asking: Save Design As',
+    /** request_file_access's box: the file, its place, Claude's reason, and what Allow File does. */
+    wantsFile: (file: string) => `Claude wants to open ${file}, a file outside the project folder.`,
+    fileReason: (reason: string) => `Claude's reason: ${reason}`,
+    fileAllows: (companion: string | null) =>
+      `Allow File lets Claude read and change exactly this file${companion === null ? '' : ` and its older notes file, ${companion},`} until Drydock closes.`,
     /** The dialog that asks about a file Claude wants (request_file_access). */
     allowFile: 'Allow File',
     keepClosed: "Don't Allow",
@@ -2640,8 +2664,19 @@ const BASE = {
     switchedTo: (path: string) => `${path} was already open in another tab, so Drydock switched to that tab.`,
     started: (name: string) => `Started a new design, ${name}. It has no file until it is saved.`,
     saved: (path: string) => `Saved to ${path}.`,
-    saveFailed: (why: string) => `The save was canceled or didn't finish: ${why}`,
-    saveCancelled: 'the user canceled it.',
+    copied: (path: string, own: string | null) => `Saved a copy to ${path}. The design ${own === null ? 'still has no file of its own' : `still has its own file, ${own}`}.`,
+    saveFailed: (why: string) => `The design wasn't saved: ${why}`,
+    /** A save the user said no to, and one that ended with neither a no nor a reason. */
+    notReplaced: (path: string) => `The user said no to replacing ${path}, so nothing was saved. Ask them where to save instead.`,
+    saveDialogClosed: 'The user closed the save dialog without choosing a file, so nothing was saved.',
+    saveNoReason: "Drydock gave no reason, and the user wasn't asked anything. Try again.",
+    /** save_design answers this while a question or dialog waits for the user. */
+    saveWaiting: (question: string) => `Not saved yet. The save waits for the user, who has to answer in the Drydock window: ${question} Tell them. Once they have answered, call save_design again the same way.`,
+    /** Another save_design came while that one waits. */
+    saveBehind: (question: string) => `This save wasn't started, because an earlier one still waits for the user, who has to answer in the Drydock window: ${question} Tell them, then try again.`,
+    /** What waits, in the two above. */
+    waitsQuestion: (question: string, buttons: readonly string[]) => `"${question}" (${buttons.join(', ')}).`,
+    waitsDialog: 'the save dialog is open, for them to choose a file.',
     /** A file command that came while the user was moving, turning or resizing parts. */
     midMove: 'The user is in the middle of moving parts in Drydock, so nothing was done. Try again in a moment.',
   },
@@ -7897,6 +7932,8 @@ const BASE = {
     notAllowed: (path: string) =>
       `Drydock opens and saves files in the project folder, or ones you select in a dialog. ${path} is neither; use File › Open to select it.`,
     openElsewhere: (path: string) => `${path} is open in another tab. Save it there, or close that tab first.`,
+    /** The name the Save a Copy dialog starts with. */
+    copyName: (name: string) => `${name} copy`,
     noFile: 'This design has no file yet.',
     openFailed: (path: string, code: string) => `Couldn't open ${path}. ${readReason(code)}`,
   },

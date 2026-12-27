@@ -365,3 +365,43 @@ describe('a design\'s references folder', () => {
     await expect(f.read(join(dir2, 'references', 'a.png'))).rejects.toThrow();
   });
 });
+
+describe('a relative path beside the open design', () => {
+  let base: string, root: string, ship: string;
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'drydock-beside-'));
+    [root, ship] = [join(base, 'project'), join(base, 'project', 'run 2')];
+    for (const d of [join(ship, 'refs'), join(base, 'out', 'textures')]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(ship, 'refs', 'top.png'), 'beside');
+    writeFileSync(join(base, 'out', 'secret.txt'), 'no');
+    writeFileSync(join(base, 'out', 'textures', 'a.png'), 'texture');
+  });
+  afterEach(() => rmSync(base, { recursive: true, force: true }));
+  const text = async (f: ReturnType<typeof rootedFiles>, p: string): Promise<string> => new TextDecoder().decode(await f.read(p));
+
+  it('is read there when the project folder has none, and the project folder wins', async () => {
+    const f = rootedFiles(root, { beside: () => ship });
+    expect(await text(f, 'refs/top.png')).toBe('beside');
+    mkdirSync(join(root, 'refs'));
+    writeFileSync(join(root, 'refs', 'top.png'), 'project');
+    expect(await text(f, 'refs/top.png')).toBe('project');
+  });
+
+  it('names both folders when neither has it, and only the project folder with no design', async () => {
+    const both = await rootedFiles(root, { beside: () => ship }).read('no.png').catch((e: Error) => e.message);
+    expect(both).toBe(`there is no file no.png in the project folder ${root} or in the open design's folder ${ship}`);
+    expect(await rootedFiles(root, { beside: () => null }).read('no.png').catch((e: Error) => e.message)).toBe(`there is no file no.png in the project folder ${root}`);
+  });
+
+  it('reaches nothing new: beside a design outside the project, only what its permission takes in', async () => {
+    const out = join(base, 'out');
+    const f = rootedFiles(root, { beside: () => out });
+    f.allow(join(out, 'Ship.SoH'));
+    await expect(f.read('secret.txt')).rejects.toThrow(`in the project folder ${root}`);
+    expect(await text(f, 'textures/a.png')).toBe('texture');
+    await expect(rootedFiles(root, { beside: () => ship }).read('../../out/secret.txt')).rejects.toThrow(/outside the project folder/);
+    // Writing keeps to the project folder.
+    await rootedFiles(root, { beside: () => ship }).write('refs/top.png', new Uint8Array([1]));
+    expect(await text(f, 'refs/top.png')).toBe('\u0001');
+  });
+});

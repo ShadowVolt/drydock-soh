@@ -268,7 +268,7 @@ describe('the open document', () => {
     b.nextWrite = { ok: false, changedOnDisk: true };
     b.answers = [2]; // Cancel
     expect(await s.saveTo('c.SoH')).toBe(false);
-    expect(b.questions.at(-1)!.message).toBe(TEXT.overwriteAsk('b'));
+    expect(b.questions).toHaveLength(1);
     expect(s.path).toBe('b.SoH');
     b.nextWrite = { ok: false, changedOnDisk: true };
     b.answers = [0]; // Save over it

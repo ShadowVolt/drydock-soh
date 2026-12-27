@@ -31,7 +31,7 @@ import { createHandlers, pageReadyOf, registerIpc } from './ipc-handlers';
 import { skyPlace } from './sky-place';
 import { recentShown, shownFolder } from './recent-files';
 import { fetchPictures, requestFetcher, type ClientRequestLike } from './fetch-references';
-import { askFileAccess, checkedTarget, claudeNew, claudeOpen, claudeStartIn, type ClaudeOpenDeps } from './claude-open';
+import { asClaudes, askFileAccess, checkedTarget, claudeNew, claudeOpen, claudeStartIn, type ClaudeOpenDeps } from './claude-open';
 import { APP_INSTRUCTIONS, appToolHost, PageCalls, PageRequests } from './mcp-backend';
 import { appFiles, choiceOf, clearStaleEndpoint, connectBox, connectQuestion, connectCommand, EndpointSwitch, mcpJsonEntry, otherWaysBox, recordAppLocation, sha256File, startEndpoint, type ConnectChoice } from './mcp-endpoint';
 import { emptyWindowKey, windowAction, type EmptyWindowDeps } from './empty-window';
@@ -335,8 +335,14 @@ function start(): void {
   };
   /** Shows a dialog over `win`'s window, then gives the keys back to its shown tab (the dialog took them). */
   const over = async <T>(win: WinId | null, show: (parent: BrowserWindow | undefined) => Promise<T>): Promise<T> => {
+    const parent = parentOf(win);
+    // One Claude raised may come while the user is in another program: the taskbar button says so until they look.
+    if (parent && !parent.isFocused()) {
+      parent.flashFrame(true);
+      parent.once('focus', () => parent.flashFrame(false));
+    }
     try {
-      return await show(parentOf(win));
+      return await show(parent);
     } finally {
       if (win !== null) tabWindows.refocus(win);
     }
@@ -438,9 +444,9 @@ function start(): void {
         const r = await openDialog(id, opts);
         return r.canceled ? null : (r.filePaths[0] ?? null);
       },
-      saveAs: async (id, defaultPath) => {
+      saveAs: async (id, defaultPath, o) => {
         const opts: Electron.SaveDialogOptions = {
-          title: TEXT.dialogs.saveAsTitle,
+          title: o?.byClaude ? TEXT.claude.saveDialog : o?.copy ? TEXT.dialogs.saveCopyTitle : TEXT.dialogs.saveAsTitle,
           defaultPath,
           filters: [DESIGN_FILTER],
           properties: ['showOverwriteConfirmation', 'createDirectory'],
@@ -520,11 +526,12 @@ function start(): void {
       ask: async (id, q) => {
         const opts: Electron.MessageBoxOptions = {
           type: 'question',
+          ...(q.title === undefined ? {} : { title: q.title }),
           message: q.message,
           ...(q.detail === undefined ? {} : { detail: q.detail }),
           buttons: q.buttons,
           cancelId: q.cancelId,
-          defaultId: 0,
+          defaultId: q.defaultId ?? 0,
           noLink: true,
         };
         return (await messageBox(id, opts)).response;
@@ -561,6 +568,7 @@ function start(): void {
       guide?.notes.moved(id, path, opened);
       guide?.usage.moved(id, path, opened);
     },
+    claudeAsks: (tab, q) => asClaudes(q, claudeOpening.get(tab) ?? null, pageCalls.of(tab), h.documentOf(tab)?.name ?? TEXT.document.untitled),
     movedOver: (from, to) => guide?.notes.movedOver(from, to),
     saveText: (id, written) => docs.saveText(id, written),
     // Claude's file rule per window: the user's picks and the project reach it, the window's grants and the worker.
@@ -568,6 +576,7 @@ function start(): void {
       new WindowFiles({
         tellWorker: (root, allow, hint) => docs.send(id, { type: 'files', root, allow, hint }),
         grant: (f) => grants.grantFile(f),
+        design: () => registry.pathOf(id),
       }),
   });
 
@@ -603,12 +612,22 @@ function start(): void {
   // ---------------------------------------------------------------- Claude Code
 
   const pageCalls = new PageCalls((id, token, cmd) => sendTo(CHANNELS.claudeFile, id, { token, cmd }));
+  /** The tabs open_design made whose page hasn't started yet, with the file each opens: what they ask is Claude's doing. */
+  const claudeOpening = new Map<TabId, string>();
   const claudeTabs: ClaudeOpenDeps = {
     holder: (path) => h.tabWith(path),
     windowOf: (tab) => tabs.windowOf(tab),
     // Marks the window used last itself: Windows may refuse a background app the focus, so its focus event may not come.
     focusTab: (tab) => tabWindows.focusTab(tab),
-    openTab: (win, file) => tabWindows.openTab(win, file),
+    openTab: (win, file) => {
+      const made = tabWindows.openTab(win, file);
+      if (file !== null) {
+        claudeOpening.set(made, file);
+        const over = (): void => void claudeOpening.delete(made);
+        tabWindows.ready(made).then(over, over);
+      }
+      return made;
+    },
     ready: (tab) => tabWindows.ready(tab),
     closeTab: (tab) => void tabWindows.closeTab(tab).catch((e: unknown) => console.warn(`tab ${tab} couldn't close: ${String(e)}`)),
     page: (tab, cmd) => pageCalls.call(tab, cmd),

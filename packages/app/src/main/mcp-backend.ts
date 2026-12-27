@@ -7,9 +7,9 @@
 // The tab is read once as a call starts: the call, and all it waits on, stays on that tab if the user switches.
 // request_file_access asks with the app's own dialog. add_reference_from_url runs in main too: main downloads after the
 // user's approval in the tab, and its page adds the pictures. No Electron here: main.ts passes the tabs in.
-import { isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute, resolve } from 'node:path';
 import { GUIDE_WORDS, requestFileWith, TOOL_WORDS, type FileRequests, type FileRequestWords, type ToolHost } from '@drydock-soh/mcp';
-import { helpTool, listedTool, ToolRefused, tools, urlArgs, viewTools, type JsonSchema, type Session, type ToolDef, type ToolResult } from '@drydock-soh/tools';
+import { COPY_NEEDS_PATH, FileRefused, helpTool, listedTool, ToolRefused, tools, urlArgs, viewTools, type JsonSchema, type Session, type ToolDef, type ToolResult } from '@drydock-soh/tools';
 import { APP_FILE_TOOLS } from '../shared/doc-protocol';
 import type { ClaudeFileCommand } from '../shared/ipc';
 import type { LibraryListView } from '../shared/library';
@@ -25,7 +25,12 @@ export const APP_INSTRUCTIONS =
   `${GUIDE_WORDS} ${TOOL_WORDS}`;
 
 /** request_file_access's words in the app. */
-export const APP_FILE_WORDS: Readonly<FileRequestWords> = TEXT.claude.fileWords;
+export const APP_FILE_WORDS: Readonly<FileRequestWords> = {
+  ...TEXT.claude.fileWords,
+  // askFileAccess shows the first line as the question and the rest under it.
+  prompt: (file, reason, companion) =>
+    [TEXT.claude.wantsFile(basename(file)), file, TEXT.claude.fileReason(reason), TEXT.claude.fileAllows(companion === null ? null : basename(companion))].join('\n\n'),
+};
 
 const IN_WINDOW =
   'Drydock asks the user its own questions there (save first? the file changed outside Drydock?), and the answer says what they chose. ' +
@@ -44,8 +49,8 @@ export const APP_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "In a ship the user didn't build, parts that look odd or unused are often meant: read its description, and ask before you repair or delete them. " +
     IN_WINDOW,
   save_design:
-    'Saves the design in the active tab of the Drydock window the user used last. Given a path (inside the project folder, or a file the user allowed) it saves there, and that file becomes the design\'s file; ' +
-    "without one it saves over the design's file, or shows the user the Save As dialog when it has none. Names, rooms, textures and the rest that the game has no place for go inside the same file. " +
+    'Saves the design in the active tab of the Drydock window the user used last. Given a path (inside the project folder, or a file the user allowed) it saves there, and that file becomes the design\'s file, or not with copy: true; ' +
+    "without one it saves over the design's file, or shows the user the Save As dialog when it has none. The user is asked before it replaces a file this design wasn't opened from or saved to, or one changed since. Names, rooms, textures and the rest that the game has no place for go inside the same file. " +
     'Should Drydock fail to get those ready, nothing is written and the answer says so; without_notes: true then saves the ship without them, once the user agreed. ' +
     IN_WINDOW,
   finalize_design:
@@ -211,12 +216,22 @@ export function appToolHost(o: AppToolHostOptions): ToolHost {
     return tab;
   };
 
+  /** Where a relative path to open leads: in the project folder, else beside the open design. A place outside is refused by its full path. */
+  const beside = async (wf: WindowFiles, p: string): Promise<string> => {
+    try {
+      return await wf.files.locate!(p);
+    } catch (e) {
+      if (wf.base !== null && !(e instanceof FileRefused && e.missing)) wf.files.check(resolve(wf.base, p));
+      throw e;
+    }
+  };
+
   /** The path argument from the rule's base, checked by the rule and then allowed (granted) by it. */
-  const checkedPath = (rule: () => WindowFiles, tool: string, p: unknown): string => {
+  const checkedPath = async (rule: () => WindowFiles, tool: string, p: unknown, reads = false): Promise<string> => {
     if (typeof p !== 'string' || p.trim() === '') throw new ToolRefused(`${tool} needs a file path (a non-empty string).`);
     const wf = rule();
     // With no project folder the rule itself refuses a relative path, naming no folder.
-    const abs = wf.base === null ? (wf.files.check(p), resolve(p)) : resolve(wf.base, p);
+    const abs = reads && !isAbsolute(p) ? await beside(wf, p) : wf.base === null ? (wf.files.check(p), resolve(p)) : resolve(wf.base, p);
     wf.files.check(abs);
     wf.allow(abs);
     return abs;
@@ -224,18 +239,18 @@ export function appToolHost(o: AppToolHostOptions): ToolHost {
 
   /** new_design's and open_design's page call from tab `id`: the answer, and the tab it is about. */
   const opening = async (id: TabId, name: string, args: Record<string, unknown>): Promise<{ ok: boolean; text: string; about: TabId }> => {
-    const r = await o.page(id, startCommand(name, args, () => o.files(id)));
+    const r = await o.page(id, await startCommand(name, args, () => o.files(id)));
     return { ok: r.ok, text: r.text, about: r.tab ?? id };
   };
 
   /** new_design's or open_design's command, its name or path checked (the path by `rule`). */
-  const startCommand = (name: string, args: Record<string, unknown>, rule: () => WindowFiles): StartCommand => {
+  const startCommand = async (name: string, args: Record<string, unknown>, rule: () => WindowFiles): Promise<StartCommand> => {
     if (name === 'new_design') {
       const n = args.name;
       if (n !== undefined && typeof n !== 'string') throw new ToolRefused('new_design: name is a string.');
       return n === undefined ? { kind: 'new' } : { kind: 'new', name: n };
     }
-    return { kind: 'open', path: checkedPath(rule, 'open_design', args.path) };
+    return { kind: 'open', path: await checkedPath(rule, 'open_design', args.path, true) };
   };
 
   /** The answer about tab `about`, named after the design it holds now; an open that opened adds that tab's summary. */
@@ -275,7 +290,9 @@ export function appToolHost(o: AppToolHostOptions): ToolHost {
 
   const saveTool = async (id: TabId, args: Record<string, unknown>): Promise<ToolResult> => {
     const withoutNotes = args.without_notes === true;
-    const cmd: ClaudeFileCommand = args.path === undefined ? { kind: 'save', withoutNotes } : { kind: 'save', path: checkedPath(() => o.files(id), 'save_design', args.path), withoutNotes };
+    const copy = args.copy === true;
+    if (copy && args.path === undefined) throw new ToolRefused(COPY_NEEDS_PATH);
+    const cmd: ClaudeFileCommand = args.path === undefined ? { kind: 'save', withoutNotes } : { kind: 'save', path: await checkedPath(() => o.files(id), 'save_design', args.path), withoutNotes, ...(copy ? { copy } : {}) };
     return { text: (await o.page(id, cmd)).text };
   };
 
@@ -299,7 +316,7 @@ export function appToolHost(o: AppToolHostOptions): ToolHost {
     const r = await inWindowTurn(win, async () => {
       if (!known.has(name)) throw new ToolRefused(`There is no tool "${name}".`);
       if (!OPENING.has(name)) throw new ToolRefused(TEXT.claude.noDesign);
-      return o.startIn(win, startCommand(name, args, () => o.emptyFiles(win)));
+      return o.startIn(win, await startCommand(name, args, () => o.emptyFiles(win)));
     });
     // Nothing opened: no design to name.
     if (r.tab === undefined) return { text: r.text };
@@ -410,14 +427,19 @@ const MAX_PAGE_TEXT = 20_000;
  */
 export class PageCalls {
   private tokens = 0;
-  private readonly waiting = new Map<number, { id: TabId; resolve(v: { ok: boolean; text: string }): void; reject(e: Error): void }>();
+  private readonly waiting = new Map<number, { id: TabId; cmd: ClaudeFileCommand; resolve(v: { ok: boolean; text: string }): void; reject(e: Error): void }>();
 
   constructor(private readonly send: (id: TabId, token: number, cmd: ClaudeFileCommand) => void) {}
+
+  /** What Claude asked of the tab and waits for, the first of them; null for nothing. */
+  of(id: TabId): ClaudeFileCommand | null {
+    return [...this.waiting.values()].find((w) => w.id === id)?.cmd ?? null;
+  }
 
   call(id: TabId, cmd: ClaudeFileCommand): Promise<{ ok: boolean; text: string }> {
     const token = ++this.tokens;
     return new Promise((resolve, reject) => {
-      this.waiting.set(token, { id, resolve, reject });
+      this.waiting.set(token, { id, cmd, resolve, reject });
       try {
         this.send(id, token, cmd);
       } catch (e) {

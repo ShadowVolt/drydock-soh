@@ -53,6 +53,9 @@
       #question[data-type="warning"] { border-left-color: var(--warning); }
       #question[data-type="error"] { border-left-color: var(--problem); }
       #title { margin: 0 0 4px; color: var(--text-dim); font-weight: 600; }
+      /* A question one of Claude's tools brought up. */
+      #question[data-claude] { border-left-color: var(--accent); }
+      #question[data-claude] #title { color: var(--accent); font-size: 13px; }
       #message { margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text-strong); white-space: pre-wrap; overflow-wrap: anywhere; }
       #detail { margin: 8px 0 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
       #buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }

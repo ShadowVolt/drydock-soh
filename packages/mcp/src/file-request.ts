@@ -30,6 +30,8 @@ export interface FileRequestWords {
   untilGranted: string;
   yes: string;
   no: string;
+  /** The whole prompt in the host's own words; left out, the stand-alone server's. `companion`: the design's older notes file, if it may have one. */
+  prompt?(file: string, reason: string, companion: string | null): string;
 }
 
 export const SERVER_WORDS: Readonly<FileRequestWords> = {
@@ -191,7 +193,7 @@ export async function requestFileWith(
   state.prompts++;
   try {
     action = await ask(
-      [
+      words.prompt?.(abs, shownReason(reason), isDesign ? companionPathOf(abs) : null) ?? [
         'Claude asks to open this file outside the project folder:',
         abs,
         `Claude's reason: ${shownReason(reason)}`,

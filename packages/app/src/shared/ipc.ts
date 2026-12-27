@@ -323,6 +323,8 @@ export type WriteResult =
       outside?: string[];
       /** The ship alone was written, as the user agreed after `noNotes`. The design took nothing of the save: it still has the file it had, and is unsaved. */
       withoutNotes?: true;
+      /** A copy was written (CompanionSave.copy): the design keeps its file and what it has unsaved. */
+      copied?: true;
     }
   /** Nothing is written: the companion's text couldn't be had (`noNotes` says why). The page asks whether to write the ship without it. */
   | { ok: false; noNotes: string; path: string }
@@ -330,7 +332,8 @@ export type WriteResult =
   | { ok: false; needLayers: string[]; path: string }
   /** Nothing is written yet: the design's companion couldn't be read, and it isn't the one at `path`, so the page begins the save again with one of the session's own. */
   | { ok: false; needAnew: true; path: string }
-  | { ok: false; changedOnDisk: true }
+  /** `other`: the file there was never this design's own. */
+  | { ok: false; changedOnDisk: true; other?: true }
   | { ok: false; cancelled: boolean; message?: string };
 
 /**
@@ -363,6 +366,10 @@ export interface CompanionSave {
   complete?: boolean;
   /** After noNotes, on the user's word: the ship alone is written, and nothing beside it. */
   withoutNotes?: boolean;
+  /** Save a Copy: the file is written whole, and the design stays with the file it has. */
+  copy?: boolean;
+  /** Claude's save: the save dialog says so. */
+  byClaude?: boolean;
 }
 
 /** What the page tells main about its design, for the title, the close question and the menu. */
@@ -388,7 +395,7 @@ export type ClaudeFileCommand =
   | { kind: 'new'; name?: string }
   | { kind: 'open'; path: string }
   /** `withoutNotes`: what Claude answers, for the user, to the question whether to save a ship whose notes can't be had. */
-  | { kind: 'save'; path?: string; withoutNotes?: boolean }
+  | { kind: 'save'; path?: string; withoutNotes?: boolean; copy?: boolean }
   /** finalize_design: Finalize runs on the page, `accept` the suggestion ids Claude ticks (Systems S1 Task 8). */
   | { kind: 'finalize'; accept?: string[] }
   /** save_to_library: the page's Finalize at its library stage, and the answer once the user has pressed Save there. */
@@ -433,6 +440,10 @@ export interface Question {
   detail?: string;
   buttons: string[];
   cancelId: number;
+  /** The button with the focus at first; the first when left out. */
+  defaultId?: number;
+  /** A line over the message: TEXT.claude.asks for a question one of Claude's tools brought up. */
+  title?: string;
 }
 
 /**

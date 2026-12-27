@@ -188,6 +188,9 @@ export class OpenedAnother extends ToolRefused {
   override name = 'OpenedAnother';
 }
 
+/** A resolved path as files are told apart: ignoring case on Windows. */
+const fileKey = (abs: string): string => (process.platform === 'win32' ? abs.toLowerCase() : abs);
+
 export class Session {
   /** The open design and its undo history, or null when none is open. */
   doc: DesignDocument | null = null;
@@ -201,6 +204,8 @@ export class Session {
    * it holds other bytes now, unless told to replace them.
    */
   fileHash: string | null = null;
+  /** Each file the open design was opened from or saved to, copies too, resolved, with the hash of what was then in it (ownFile). */
+  private readonly ownFiles = new Map<string, string>();
   /** The problems of the last check of the open design: the baseline for the next delta. */
   lastProblems: Problem[] = [];
   /**
@@ -485,6 +490,7 @@ export class Session {
     this.doc = opened;
     this.path = path;
     this.fileHash = null;
+    this.ownFiles.clear();
     this.saved = opened.design;
     this.savedCompanion = fileCompanion(opened);
     this.lastProblems = problems;
@@ -524,6 +530,7 @@ export class Session {
     this.doc = doc;
     this.path = path;
     this.fileHash = null;
+    this.ownFiles.clear();
     this.saved = doc.design;
     this.savedCompanion = fileCompanion(doc);
     this.lastProblems = [];
@@ -660,6 +667,14 @@ export class Session {
       // The file is there now, so a later save writes it even once the companion is empty again.
       if (companionWritten && this.companionToSave().text !== null) this.companionRead = true;
     }
+  }
+
+  /** The hash of what this design last left in, or was opened from, the file at `abs` (resolved); null when it is none of its own. */
+  ownFile(abs: string): string | null {
+    return this.ownFiles.get(fileKey(abs)) ?? null;
+  }
+  keepOwnFile(abs: string, sha256: string): void {
+    this.ownFiles.set(fileKey(abs), sha256);
   }
 
   /** Refuses a companion change while the companion file is unreadable: it could never be saved without writing over that file. */

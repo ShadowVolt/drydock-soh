@@ -119,7 +119,7 @@ export interface HandlerDeps {
     open(win: WinId | null, defaultDir: string | null): Promise<string | null>;
     openFolder(win: WinId): Promise<string | null>;
     /** The save dialog, which asks before overwriting; the chosen path or null. */
-    saveAs(win: WinId, defaultPath: string): Promise<string | null>;
+    saveAs(win: WinId, defaultPath: string, o?: { copy: boolean; byClaude: boolean }): Promise<string | null>;
     ask(win: WinId, q: Question): Promise<number>;
     /** The open dialog for a reference picture (PNG, JPEG, WebP); the picked path or null. Left out, picking is refused. */
     pickImage?(win: WinId, defaultDir: string | null): Promise<string | null>;
@@ -179,6 +179,8 @@ export interface HandlerDeps {
    * document worker hears of them. Left out (tests that don't need it), picks only reach the grants.
    */
   windowFiles?(tab: TabId, grants: PathGrants): WindowFiles;
+  /** A question of tab `tab` as Claude's, when one of Claude's tools brought it up; else null. */
+  claudeAsks?(tab: TabId, q: Question): Question | null;
   /**
    * The tab's recovery copy keeper (recovery.ts). Left out (tests that don't need it), no copy is kept, offered
    * copies are still offered, and the recovery calls do nothing.
@@ -455,7 +457,9 @@ function question(q: unknown): Question {
     !buttons.every((b) => typeof b === 'string') ||
     !Number.isInteger(o.cancelId) ||
     (o.cancelId as number) < 0 ||
-    (o.cancelId as number) >= buttons.length
+    (o.cancelId as number) >= buttons.length ||
+    (o.title !== undefined && typeof o.title !== 'string') ||
+    (o.defaultId !== undefined && !(Number.isInteger(o.defaultId) && (o.defaultId as number) >= 0 && (o.defaultId as number) < buttons.length))
   ) {
     throw new Error('ask: a message, up to six buttons and the index of the cancel button');
   }
@@ -464,6 +468,8 @@ function question(q: unknown): Question {
     ...(o.detail === undefined ? {} : { detail: o.detail as string }),
     buttons: buttons as string[],
     cancelId: o.cancelId as number,
+    ...(o.title === undefined ? {} : { title: o.title as string }),
+    ...(o.defaultId === undefined ? {} : { defaultId: o.defaultId as number }),
   };
 }
 
@@ -913,6 +919,8 @@ export function createHandlers(d: HandlerDeps) {
       release();
     }
   }
+  const changedAt = (c: TabCtx, path: string): WriteResult => ({ ok: false, changedOnDisk: true, ...(c.guard.wasOwn(path) ? {} : { other: true as const }) });
+
   /** save, with the watch over the texture files held. */
   async function writeDesign(
     id: TabId,
@@ -924,6 +932,9 @@ export function createHandlers(d: HandlerDeps) {
   ): Promise<WriteResult> {
     const other = d.registry.findByPath(path);
     if (other !== null && other !== id) return refuse(TEXT.files.openElsewhere(path));
+    // A copy over the design's own file is a save of it.
+    const mine = d.registry.pathOf(id);
+    const copy = companion.copy === true && !(mine !== null && samePath(mine, path, d.platform));
     if (companion.withoutNotes === true) return writeWithoutNotes(id, c, path, bytes, overwrite, companion.unreadable);
     // What couldn't be read stays as it is: the bytes behind the design go along, and a file beside it is left alone where it
     // is. For anywhere else the session's own work is written, whole.
@@ -946,7 +957,7 @@ export function createHandlers(d: HandlerDeps) {
     let paint: Awaited<ReturnType<typeof writeLayerFiles>> | null = null;
     const gone: string[] = [];
     // Before any file is written. The write itself looks again.
-    if (!overwrite && (await c.guard.changedOnDisk(path).catch(() => false))) return { ok: false, changedOnDisk: true };
+    if (!overwrite && (await c.guard.changedOnDisk(path).catch(() => false))) return changedAt(c, path);
     if (listed.length) {
       const { writes, need } = await layersToWrite(pictures, dirname(path), sameFolder, listed);
       if (need.length && companion.complete !== true) return { ok: false, needLayers: need, path };
@@ -993,14 +1004,14 @@ export function createHandlers(d: HandlerDeps) {
     // noticed when it opens. Not where the user has still to answer about the file.
     const unsettled = new Set(companion.unsettled ?? []);
     const hashes: Record<string, string> = {};
-    const mine: [string, string][] = [];
+    const freshHashes: [string, string][] = [];
     for (const [f, known] of sourceHashes) {
       const own = Object.hasOwn(unsaved, f);
       const hash = own ? (fresh.written.includes(f) ? hashOf(Buffer.from(unsaved[f]!, 'base64')) : null) : unsettled.has(f) ? null : known;
       if (hash === null) continue;
       const to = names[f] ?? f;
       hashes[to] = hash;
-      if (own) mine.push([to, hash]);
+      if (own) freshHashes.push([to, hash]);
     }
     // Library refs are paths from the design's folder: a save to another folder rebases them, and the page renames them
     // in its history (libraryPaths). A ref no path from the new folder reaches (another drive) stays, with a note.
@@ -1057,7 +1068,7 @@ export function createHandlers(d: HandlerDeps) {
       }
     }
     try {
-      r = await c.guard.write(path, file, overwrite);
+      r = copy ? await c.guard.writeCopy(path, file, overwrite) : await c.guard.write(path, file, overwrite);
     } catch (e) {
       await paint?.undo();
       // Built from the design's path: the system's message names the temporary file.
@@ -1065,39 +1076,46 @@ export function createHandlers(d: HandlerDeps) {
     }
     if (r === 'changed-on-disk') {
       await paint?.undo();
-      return { ok: false, changedOnDisk: true };
+      return changedAt(c, path);
     }
-    // The design file is this window's from here on.
-    c.doubt = false;
-    // In another folder no file is known, whatever the old one's was.
-    if (!sameFolder) {
+    // The design file is this window's from here on, but for a copy's.
+    if (!copy) c.doubt = false;
+    // In another folder no file is known, whatever the old one's was. A copy there leaves what is known here.
+    if (!sameFolder && !copy) {
       c.layers = noLayers();
       c.outside.moved();
     } else if (moved) c.layers.made.clear();
-    for (const to of Object.values(paint?.written ?? {})) {
-      c.layers.ours.add(to.file.toLowerCase());
-      c.layers.theirs.delete(to.file.toLowerCase());
-      c.outside.wrote(to.file, to.sha256);
+    if (sameFolder || !copy) {
+      for (const to of Object.values(paint?.written ?? {})) {
+        c.layers.ours.add(to.file.toLowerCase());
+        c.layers.theirs.delete(to.file.toLowerCase());
+        c.outside.wrote(to.file, to.sha256);
+      }
+      // A file another program changed unnoticed, which this save left as it is, is news the page should have.
+      for (const f of paint?.outside ?? []) c.outside.check(f);
+      // Those a copy made are the copy's too.
+      if (!copy) for (const f of paint?.created ?? []) c.layers.made.add(f.toLowerCase());
+      for (const [to, hash] of freshHashes) c.outside.wrote(to, hash);
     }
-    // A file another program changed unnoticed, which this save left as it is, is news the page should have.
-    for (const f of paint?.outside ?? []) c.outside.check(f);
-    for (const f of paint?.created ?? []) c.layers.made.add(f.toLowerCase());
-    for (const [to, hash] of mine) c.outside.wrote(to, hash);
-    c.picturesAt = null; // the pictures are beside the file now
-    c.libraryAt = null;
-    d.registry.setPath(id, path);
-    if (moved) {
-      c.ownCopy = null;
-      d.docMeta?.(id, path, false);
-      noteRecentFile(path);
+    if (!copy) {
+      c.picturesAt = null; // the pictures are beside the file now
+      c.libraryAt = null;
+      d.registry.setPath(id, path);
+      if (moved) {
+        c.ownCopy = null;
+        d.docMeta?.(id, path, false);
+        noteRecentFile(path);
+      }
     }
     c.grants.grantFile(path);
     const rebased = Object.keys(libraryPaths).length > 0;
     if (takenOut !== null && !(goesOn && takenOut.had && inside.text !== null)) inside.notes.push(TEXT.companion.goneKept(path, takenOut.unread));
     if (inside.retires) inside.notes.push(...(await retireCompanion(path, c.companion, d.platform)));
     if (inside.text !== null && companion.anew && !inside.lost) inside.notes.push(TEXT.companion.begunAnew(path, c.companion));
-    if (inside.whole || inside.block !== null) c.companion = null;
-    c.block = inside.block;
+    if (!copy) {
+      if (inside.whole || inside.block !== null) c.companion = null;
+      c.block = inside.block;
+    }
     if (inside.whole) {
       // The text whole, with the places of the libraries, which the file doesn't name.
       try {
@@ -1105,12 +1123,14 @@ export function createHandlers(d: HandlerDeps) {
       } catch (e) {
         inside.notes.push(TEXT.companion.copyNotKept(systemSaid(e) || messageOf(e)));
       }
-      c.copyOf = path;
-      c.older = false;
+      if (!copy) {
+        c.copyOf = path;
+        c.older = false;
+      }
     }
     // The old bytes of the layers go once the files that name the new ones are written.
     await paint?.done();
-    if (!sameFolder) c.outside.start();
+    if (!sameFolder && !copy) c.outside.start();
     // What isn't in a file is still the window's alone, and the save says so (leftUnsaved): the companion, which alone
     // names the layers, a layer or a new source image.
     const companionLost = inside.lost || (named.length > 0 && inside.text === null);
@@ -1118,7 +1138,7 @@ export function createHandlers(d: HandlerDeps) {
     const sources = new Set(textureFilesOf(companion.text));
     const imagesLeft = Object.keys(unsaved).some((f) => sources.has(f) && !fresh.written.includes(f));
     const leftUnsaved = companionLost || gone.length > 0 || (paint?.failed.length ?? 0) > 0 || imagesLeft;
-    c.copyOwed = leftUnsaved;
+    if (!copy) c.copyOwed = leftUnsaved;
     // A library saved: every other tab, in every window, hears its id and updates the props it places from it. 
     const libraryId = inside.text === null ? null : libraryIdOfText(inside.text);
     if (libraryId !== null) for (const tab of ctxs.keys()) if (tab !== id) d.windows.send(tab, CHANNELS.librarySaved, libraryId);
@@ -1133,6 +1153,7 @@ export function createHandlers(d: HandlerDeps) {
       ...(elsewhere ? { moved: true as const } : {}),
       ...(inside.text !== null && Object.keys(hashes).length ? { sources: hashes } : {}),
       ...(leftUnsaved ? { leftUnsaved: true as const } : {}),
+      ...(copy ? { copied: true as const } : {}),
       ...(paint?.outside.length ? { outside: [...paint.outside] } : {}),
     };
   }
@@ -1166,7 +1187,7 @@ export function createHandlers(d: HandlerDeps) {
     const own = mine !== null && samePath(mine, path, d.platform);
     let kept: KeptBlock, gone: TakenOut | null;
     try {
-      if (!overwrite && (await c.guard.changedOnDisk(path).catch(() => false))) return { ok: false, changedOnDisk: true };
+      if (!overwrite && (await c.guard.changedOnDisk(path).catch(() => false))) return changedAt(c, path);
       kept = await blockToKeep(c, path, unreadable);
     } catch (e) {
       return refuse(TEXT.save.failed(path, whySaveFailed(e, d.platform)));
@@ -1179,7 +1200,7 @@ export function createHandlers(d: HandlerDeps) {
     const file = kept.block === null ? bytes : withBlock(bytes, kept.block);
     try {
       if (!own) await writeFileAtomic(path, file);
-      else if ((await c.guard.write(path, file, overwrite)) === 'changed-on-disk') return { ok: false, changedOnDisk: true };
+      else if ((await c.guard.write(path, file, overwrite)) === 'changed-on-disk') return changedAt(c, path);
     } catch (e) {
       return refuse(TEXT.save.failed(path, whySaveFailed(e, d.platform)));
     }
@@ -1475,7 +1496,7 @@ export function createHandlers(d: HandlerDeps) {
       if (!isBytes(bytes) || comp === null) throw new Error('saveAsDialog: a name, bytes and the companion');
       const folder = c.grants.project ?? (c.guard.path ? dirname(c.guard.path) : d.documentsDir());
       showFor(id);
-      const target = await d.dialogs.saveAs(winOf(id), join(folder, saveAsName(suggestedName)));
+      const target = await d.dialogs.saveAs(winOf(id), join(folder, saveAsName(suggestedName)), { copy: comp.copy === true, byClaude: comp.byClaude === true });
       if (target === null) return { ok: false, cancelled: true };
       const abs = resolve(target);
       const other = d.registry.findByPath(abs);
@@ -2120,7 +2141,8 @@ export function createHandlers(d: HandlerDeps) {
     async ask(id: TabId, q: unknown): Promise<number> {
       ctxOf(id);
       showFor(id);
-      return d.dialogs.ask(winOf(id), question(q));
+      const asked = question(q);
+      return d.dialogs.ask(winOf(id), asked.title === undefined ? (d.claudeAsks?.(id, asked) ?? asked) : asked);
     },
 
     /**

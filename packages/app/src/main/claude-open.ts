@@ -2,7 +2,8 @@
 // Claude's open_design and new_design in tabs: where the design goes is openTarget's call (tab-rules.ts), the same rule
 // the user's own opens follow. A file open in another tab is shown there; its own file again goes through its page;
 // anything else opens one new tab, so no tab is ever replaced. No Electron here: main passes the tabs in.
-import type { ClaudeFileCommand, PageReady } from '../shared/ipc';
+import { basename } from 'node:path';
+import type { ClaudeFileCommand, PageReady, Question } from '../shared/ipc';
 import type { StartCommand } from './mcp-backend';
 import { TEXT } from '../shared/text';
 import { openTarget } from './tab-rules';
@@ -125,6 +126,17 @@ export function checkedTarget(
   return t.tab === null || known.hasTab(t.tab) ? t : null;
 }
 
+/**
+ * A question a tab asks as Claude's, with the line that says so and what Claude wants first, when it came up over
+ * Claude's opening of `opening` or its finalize_design (`running`, what Claude asked of the tab); else null. A save's
+ * questions say it themselves (document.ts).
+ */
+export function asClaudes(q: Question, opening: string | null, running: ClaudeFileCommand | null, design: string): Question | null {
+  const file = opening ?? (running?.kind === 'open' ? running.path : null);
+  const wants = file !== null ? TEXT.claude.wantsOpen(basename(file)) : running?.kind === 'finalize' || running?.kind === 'library-save' ? TEXT.claude.wantsFinalize(design) : null;
+  return wants === null ? null : { ...q, title: TEXT.claude.asks, message: wants, detail: [q.message, ...(q.detail === undefined ? [] : [q.detail])].join('\n\n') };
+}
+
 export interface FileAskDeps {
   windowOf(tab: TabId): WinId | null;
   activeOf(win: WinId): TabId | null;
@@ -141,9 +153,12 @@ export interface FileAskDeps {
 export async function askFileAccess(d: FileAskDeps, tab: TabId, message: string): Promise<'accept' | 'decline'> {
   const win = d.windowOf(tab);
   if (win !== null && d.activeOf(win) !== tab) d.showForDialog(tab);
+  const [first, ...rest] = message.split('\n\n');
   const response = await d.box(win, {
     type: 'question',
-    message,
+    title: TEXT.claude.asks,
+    message: first!,
+    ...(rest.length ? { detail: rest.join('\n\n') } : {}),
     buttons: [TEXT.claude.allowFile, TEXT.claude.keepClosed],
     defaultId: 1,
     cancelId: 1,

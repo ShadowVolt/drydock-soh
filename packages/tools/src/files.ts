@@ -16,6 +16,8 @@ export interface FileAccess {
    * before any of it is read.
    */
   read(path: string, o?: { readonly maxBytes?: number }): Promise<Uint8Array>;
+  /** The full path `read` reads `path` at, by the same rule; rejects where the path is refused or, with two folders to look in, neither has it. Left out, a host's paths are its own. */
+  locate?(path: string): Promise<string>;
   /**
    * Writes the file, making its folder if needed. Rejects when the path is not one this access allows. With `o.whole`,
    * through a temporary file renamed over it, so the file is the old one or the new one and never part of either.
@@ -179,10 +181,13 @@ export const deviceName = (part: string): boolean =>
  * in the root, and the tools give the model no way to. A symbolic link already in the root that points at a network
  * path is followed when a path through it is checked.
  *
+ * With `beside` (the open design's folder), a relative path that names no file in the root is read there instead, when
+ * the path it makes is allowed by the rule above: nothing more can be reached. Writing keeps to the root.
+ *
  * With `root` null (a host window with no project folder) only the files given to allow() pass, a relative path is
  * refused since there is no folder to take it from, and no refusal names a folder: each ends with `outsideHint`.
  */
-export function rootedFiles(root: string | null, options: { outsideHint?: string } = {}): FileAccess {
+export function rootedFiles(root: string | null, options: { outsideHint?: string; beside?: () => string | null } = {}): FileAccess {
   const rootPath = root === null ? null : resolve(root);
   let rootReal: string | null = null;
   if (rootPath !== null) {
@@ -341,9 +346,39 @@ export function rootedFiles(root: string | null, options: { outsideHint?: string
     );
   };
 
+  /** Whether nothing is at `abs`; any other trouble with it is for the read to say. */
+  const nothingAt = (abs: string): Promise<boolean> => stat(abs).then(() => false, missing);
+
+  /** The path `path` is read at: its own, or for a relative one with no file there, the one beside the open design. */
+  const locate = async (path: string): Promise<string> => {
+    let abs: string | null = null, refused: unknown;
+    try {
+      abs = check(path, 'reading', 'read');
+      if (!(await nothingAt(abs))) return abs;
+    } catch (e) {
+      refused = e;
+    }
+    const folder = options.beside?.() ?? null;
+    let other: string | null = null;
+    if (folder !== null && typeof path === 'string' && path !== '' && !isAbsolute(path)) {
+      try {
+        other = check(resolve(folder, path), 'reading', 'read');
+      } catch {
+        // Not a place that may be read, so it isn't looked at.
+      }
+    }
+    if (other !== null && (abs === null || key(other) !== key(abs))) {
+      if (!(await nothingAt(other))) return other;
+      if (abs !== null) throw new FileRefused(`there is no file ${path} in the project folder ${rootPath} or in the open design's folder ${folder}`, { missing: true });
+    }
+    if (abs === null) throw refused;
+    return abs;
+  };
+
   return {
+    locate,
     async read(path, o) {
-      const abs = check(path, 'reading', 'read');
+      const abs = await locate(path);
       const max = o?.maxBytes;
       try {
         if (max !== undefined) {
