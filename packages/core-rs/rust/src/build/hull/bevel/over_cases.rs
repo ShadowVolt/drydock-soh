@@ -319,6 +319,24 @@ fn needles_side_by_side_at_one_corner_are_no_obstacle() {
 }
 
 #[test]
+fn a_wide_bevel_on_a_narrow_end_leaves_no_spike() {
+    // The end beside the wall is 1 ft wide, and rounded off towards the rim's two corners there.
+    let (m, sel) = (cut(16, 0), rim());
+    let h = to_mesh(&m);
+    let mut line: Vec<Vec3> = select_edges(&h, &sel, "test").unwrap().iter().flatten().map(|v| h.pos[*v as usize]).collect();
+    // But for the upright, which stays crisp.
+    line.retain(|p| (p[0] - 2.0).abs() > 0.01 || p[1] > 8.01);
+    let r = made(&m, &sel, &of(2.0, None, None));
+    check_closed(&r.faces);
+    assert!(r.crisp.iter().all(|c| c.why == CrispWhy::InnerCorner), "{:?}", r.crisp);
+    let now = tris(&r.faces);
+    for p in &line {
+        let near = now.iter().flatten().map(|q| distance(p, q)).fold(f64::INFINITY, f64::min);
+        assert!(near > 0.25, "the old edge still stands {near} ft from {p:?}");
+    }
+}
+
+#[test]
 fn what_bevels_today_is_the_same() {
     let square = block(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]], 4.0);
     let top = |high: f64| EdgeSelector::SharperThanDeg { sharper_than_deg: 45.0, within: Some([[-40.0, -40.0, high], [40.0, 40.0, high]]) };
