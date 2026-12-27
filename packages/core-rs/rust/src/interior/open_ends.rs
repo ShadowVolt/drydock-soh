@@ -12,6 +12,7 @@ use super::follow::end_of;
 use super::given::{Outline, RoomRef};
 use super::links::{add_open, heal_cuts, joint_of, JointKind, LinkSpec, Side};
 use super::openings::{box2, on_wall, size_of, straight_corners, upright, OnWall, Opening};
+use super::platforms::{host_of, platform_of};
 use super::runs::RunEnd;
 use super::work::Work;
 use crate::build::hull::kernel::inside2;
@@ -37,6 +38,8 @@ const DOOR_HEIGHT_FT: f64 = 2.3 * FEET_PER_METER;
 pub(super) const MEETS_FT: f64 = 2.0;
 /// The least of the end that has to lie on the wall, across and up.
 const LEAST_FT: f64 = 1.0;
+/// How far over or under a platform's floor a hallway's may begin to open onto it.
+const AT_FLOOR_FT: f64 = 1.5;
 /// An outline this near another is the same one.
 const SAME_FT: f64 = 0.05;
 
@@ -201,20 +204,35 @@ pub(super) struct Meets {
     pub back: f64,
 }
 
-/// The room whose wall an end of a hallway lies on: of several the one whose wall is nearest its middle. `but`: the hallway itself, when it is in the ship already; `only`: the one it was found to meet before.
+/// The room whose wall an end of a hallway lies on: of several the one whose wall is nearest its middle, and at one distance a platform before the room it stands in, whose wall is behind it. `but`: the hallway itself, when it is in the ship already; `only`: the one it was found to meet before.
 pub(super) fn meets(w: &Work, but: Option<&Text>, run: &Run, frame: &Mat4, end: RunEnd, only: Option<&Text>) -> Result<Option<Meets>, SohError> {
     let at = multiply(frame, &door_at(run, end)?);
     let outline = end_outline(run, end)?;
     let middle = Opening { at, outline: outline.0.clone() }.middle();
     let mut best: Option<(f64, Meets)> = None;
-    for (k, r) in w.rooms().rooms.iter().filter(|(k, _)| Some(*k) != but && only.is_none_or(|o| o == *k)) {
+    let e = w.rooms();
+    let nearer = |far: f64, k: &Text, b: &(f64, Meets)| {
+        const ONE_PLACE_FT: f64 = 0.1;
+        let stands_in = |a: &Text, b: &Text| host_of(&e, a).as_ref() == Some(b);
+        match (far - b.0).abs() <= ONE_PLACE_FT {
+            true if stands_in(k, &b.1.room) => true,
+            true if stands_in(&b.1.room, k) => false,
+            _ => far < b.0 - 1e-6,
+        }
+    };
+    for (k, r) in e.rooms.iter().filter(|(k, _)| Some(*k) != but && only.is_none_or(|o| o == *k)) {
         if !room_bounds(Some(w.design()), r).is_some_and(|b| [middle, col(&at, 3)].iter().any(|p| holds(&grown(&b, MEETS_FT), p))) {
             continue;
         }
-        let o = Opening { at: multiply(&invert_affine(&r.frame)?, &at), outline: outline.0.clone() };
+        let to_room = invert_affine(&r.frame)?;
+        // The unseen walls of a platform go up to the top of its room: a hallway far over its floor, or under it, comes to the room.
+        if only.is_none() && platform_of(r).is_some() && apply_point(&to_room, &col(&at, 3))[2].abs() > AT_FLOOR_FT {
+            continue;
+        }
+        let o = Opening { at: multiply(&to_room, &at), outline: outline.0.clone() };
         let Some(on) = on_wall(w, r, &o)?.filter(large_enough) else { continue };
         let far = on.middle.abs();
-        if far <= MEETS_FT && best.as_ref().is_none_or(|b| far < b.0 - 1e-6) {
+        if far <= MEETS_FT && best.as_ref().is_none_or(|b| nearer(far, k, b)) {
             best = Some((far, Meets { room: k.clone(), back: (-on.low).max(0.0) }));
         }
     }

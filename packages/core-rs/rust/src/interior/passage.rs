@@ -5,8 +5,11 @@
 //! What build/doorway.ts does for an upright door in level walls, from the outline and the axis instead: the void is the outline
 //! itself, a little narrower, reaching into both walked spaces, and its floor runs from one side's floor to the other's.
 
+use super::extent::is_filled;
+use super::filled::filled;
 use super::openings::{at_z, box2, facets, middle2, solid_between, Opening, INTO_ROOM_FT};
 use super::shape::{long, MIDDLE_FT};
+use super::work::Work;
 use crate::build::clearances::clearances_ft::{DOORWAY_INSET_FT, DOOR_THICKNESS_FT, HULL_DOOR_OUTSIDE_FT, PATH_HEIGHT_FT, VOID_OVERLAP_FT};
 use crate::build::path_frames::col;
 use crate::build::doorway::{f2, path_up_ft, void_ahead, Reach, SIDE_REACH_FT};
@@ -15,7 +18,7 @@ use crate::build::room_owned::WantedPart;
 use crate::build::rooms::{group_text, list_mesh, num_setting};
 use crate::build::shapes::faces_from_polygons;
 use crate::checks::diagnostics_pathing::up_of;
-use crate::companion::OwnedJob;
+use crate::companion::{OwnedJob, RoomRecord};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::{BARRIER, HULL, HULL_VOID, PATH_WALK, ROOM_VOID};
@@ -33,7 +36,7 @@ use std::sync::Arc;
 
 /// An axis this near a room's up (its share of it) makes the opening a hatch.
 pub const HATCH: f64 = 0.9;
-/// How far from the opening's plane a walked space may begin: a side's reach and the most a walked space is set in.
+/// How far from the opening's plane a drawn room's walked space may begin: a side's reach and the most a walked space is set in.
 const WALKED_REACH_FT: f64 = SIDE_REACH_FT + 0.5 * crate::format::units::FEET_PER_METER;
 
 /// A frame from its axes and its origin.
@@ -53,6 +56,14 @@ pub(super) struct Place {
     pub open: bool,
     /// The way to the outside where the hull is far off or its outline there is another (outer.rs): where the skin is along the axis, and that outline here.
     pub out: Option<(Vec2, Vec<Vec2>)>,
+    /// How far from the opening's plane the walked space on each side may begin (`walked_reach`).
+    pub reach: Vec2,
+}
+
+/// How far behind its walls the walked space of a room may begin. In one from a hull part people may stop farther from the hull than any wall has them (filled.rs).
+pub(super) fn walked_reach(w: &Work, r: &RoomRecord) -> Result<f64, SohError> {
+    let farthest = if is_filled(r) { filled(w, r)?.map_or(0.0, |f| f.farthest_ft) } else { 0.0 };
+    Ok(WALKED_REACH_FT.max(farthest + 0.5 * crate::format::units::FEET_PER_METER))
 }
 
 /// An opening in the ship, with the up of the room its +z points into.
@@ -65,7 +76,7 @@ pub(super) fn place_of(o: &Opening, up: &Vec3) -> Result<Place, SohError> {
     let frame = frame_of(&cross(&y, &z), &y, &z, &col(&o.at, 3));
     let turn = multiply(&invert_affine(&frame)?, &o.at);
     let outline = o.straight().iter().map(|p| apply_point(&turn, &[p[0], p[1], 0.0])).map(|p| [p[0], p[1]]).collect();
-    Ok(Place { frame, outline, level, open: false, out: None })
+    Ok(Place { frame, outline, level, open: false, out: None, reach: [WALKED_REACH_FT; 2] })
 }
 
 /// What is on one side of an opening.
@@ -188,11 +199,11 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
     let [lo, hi] = box2(&p.outline);
     let (mid, wide) = (middle2(&p.outline), hi[0] - lo[0]);
     // A hallway that comes at a slant has the wall far off its end.
-    let most_off = if p.open { WALKED_REACH_FT + 3.0 * wide } else { WALKED_REACH_FT };
+    let most_off = p.reach.map(|x| if p.open { x + 3.0 * wide } else { x });
     // Where along the opening both walked spaces lie ahead: its middle at path height, then its middle, then nearer its sides.
     let ways = [1.0, -1.0].map(|k| col(&p.frame, 2).map(|x| x * k));
     let reach = |i: usize, at: &Vec2| match &s.sides[i] {
-        Beyond::Walked(voids) => void_ahead(voids, &along(p, at[0], at[1], 0.0), &ways[i]).filter(|r| r.entry <= most_off).map(Some),
+        Beyond::Walked(voids) => void_ahead(voids, &along(p, at[0], at[1], 0.0), &ways[i]).filter(|r| r.entry <= most_off[i]).map(Some),
         _ => Some(None),
     };
     let low = (lo[1] + path_up_ft()).min(mid[1]);
@@ -275,7 +286,7 @@ pub(super) fn passage(d: &Arc<Design>, s: &PassageSpec) -> Result<Passage, SohEr
     };
     let group = like.as_deref().map(group_name).unwrap_or_default();
     let part = |job: OwnedJob, key: &str, ty: u8, faces: Option<Arc<Mesh>>, ends: Option<[Vec3; 2]>, group: String| WantedPart { job, key: format!("{}{key}", s.prefix), ty, faces, ends, facing: None, group, settings: set(ty), surfaces: None };
-    let through = if p.open && !p.level { open_way(p, &met, &at, most_off, &s.sides, &floors) } else { None };
+    let through = if p.open && !p.level { open_way(p, &met, &at, &most_off, &s.sides, &floors) } else { None };
     let doorway = match &through {
         Some(w) => {
             let end = |i: usize| w.iter().map(|q| { let [x, y] = on_floor(floors[i], q.at[0], q.at[1], q.at[1]); [x, y, q.end[i]] }).collect::<Vec<_>>();
@@ -427,7 +438,7 @@ fn before_side(outline: &[Vec2], a: &Vec2, b: &Vec2, out: &Vec2) -> Vec2 {
 
 /// The way through an open end, as wide as people walk in the hallway. The wall it leads to may slant or be round, so how far it goes is asked
 /// at each corner. None where that leaves no way.
-fn open_way(p: &Place, met: &[Met], at: &Vec2, most_off: f64, sides: &[Beyond; 2], floors: &[Option<f64>; 2]) -> Option<Vec<Through>> {
+fn open_way(p: &Place, met: &[Met], at: &Vec2, most_off: &Vec2, sides: &[Beyond; 2], floors: &[Option<f64>; 2]) -> Option<Vec<Through>> {
     let n = p.outline.len();
     let mut by = 0.0_f64;
     for m in met {
@@ -460,7 +471,7 @@ fn open_way(p: &Place, met: &[Met], at: &Vec2, most_off: f64, sides: &[Beyond; 2
             let d = [at[0] - q[0], at[1] - q[1]];
             let s = 0.1 / hypot2(d[0], d[1]).max(0.1);
             let y = (q[1] + d[1] * s).max(floors[i].map_or(f64::NEG_INFINITY, |f| f + 0.3));
-            void_ahead(voids, &along(p, q[0] + d[0] * s, y, 0.0), &way).filter(|x| x.entry <= most_off).map_or([r.entry, r.exit], |x| [x.entry, x.exit])
+            void_ahead(voids, &along(p, q[0] + d[0] * s, y, 0.0), &way).filter(|x| x.entry <= most_off[i]).map_or([r.entry, r.exit], |x| [x.entry, x.exit])
         };
         let all: Vec<Vec2> = line.iter().map(ahead).collect();
         // Where the wall bulges toward the hallway, its middle lies deeper than its corners.

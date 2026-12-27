@@ -17,17 +17,22 @@
 //!
 //! **A flight's ends** each hold their foot's place: origin at the foot, +z up out of that room's floor, +x toward the other foot. The
 //! first is the lower. A ladder straight up has its +x at the wall it stands by instead: the way its climber faces. Everything else is worked out from the two, so a floor that moves changes the rise and no more.
+//!
+//! **Between platforms** (platforms.rs) whose gravity isn't their room's a flight has gravity of its own, the lower platform's, or whoever climbs it would float off: its walked space goes on from the one's
+//! into the other's, and the place that has is cut out of the room round them (`flight_hole`), since the game takes one of two spaces that share a place by chance.
 
 use super::extent::refuse;
 use super::given::RoomRef;
 use super::keep::{made_of, with_made, LinkMade};
 use super::make::{fresh_look, look_now};
 use super::links::{end_on, group_of_room, in_looks, remake_with_rooms, room_name, up_at, walked_parts};
+use super::inside::shells_now;
 use super::openings::{plain_part, prism, solid_between, straight_corners, wall_under, Opening, INTO_ROOM_FT};
 use super::passage::{frame_of, tied, with_gravity};
+use super::platforms::{held_edges, host_of, platform_height, platform_of, platforms_in};
 use crate::build::path_frames::col;
 use super::runs::run_surfaces;
-use super::shape::{heights_at, long, pieces_of};
+use super::shape::{heights_at, long, pieces_of, straight_outline};
 use super::surfaces::piece_surfaces;
 use super::walker::{walk_toward, WalkEnd, MIDDLE_OVER_FEET_FT};
 use super::work::Work;
@@ -35,7 +40,8 @@ use crate::build::clearances::clearances_ft::HEADROOM_FT;
 use crate::build::fresh_look::{all_plain, laid_flat, on_slot, Up};
 use crate::build::doorway::{path_up_ft, void_ahead};
 use crate::build::room_owned::WantedPart;
-use crate::build::rooms::list_mesh;
+use crate::build::hull::kernel::inside2;
+use crate::build::rooms::{list_mesh, num_setting};
 use crate::build::shapes::{faces_from_polygons, MIN_EDGE_FT};
 use crate::checks::problem::{designer, Problem, Severity};
 use crate::companion::room_look::{look_in, with_look, RoomLook};
@@ -55,7 +61,7 @@ use crate::js::jsmath::{acos, cos, sin};
 use crate::js::map::JsMap;
 use crate::mesh::Mesh;
 use crate::model::edit::{Cx, Made, Op, State};
-use crate::model::mat4::{apply_point, identity, invert_affine, multiply, Mat4};
+use crate::model::mat4::{apply_point, apply_vector, identity, invert_affine, multiply, Mat4};
 use crate::planned::Makers;
 use crate::vec3::{add_scaled, cross, distance, dot, length, sub, unit_across, unit_div_over, Vec2, Vec3};
 use std::sync::Arc;
@@ -278,7 +284,8 @@ fn tread_at(l: &RoomLink, s: &Steps, made: &LinkMade, x: f64) -> f64 {
 /// The wall of one of a flight's two rooms that it goes through, by the room's record: the first from the lower foot, the last before the upper.
 /// None where it goes through none, as from floor to floor, and for a room whose walls are a model.
 fn doorway_in(l: &RoomLink, s: &Steps, made: &LinkMade, r: &RoomRecord, lower: bool) -> Result<Option<Doorway>, SohError> {
-    if s.same_room || l.kind == RoomLinkKind::Ladder || s.run <= 0.1 || s.rise <= 0.01 || s.top_up[2] < cos(ONE_DOWN_DEG.to_radians()) {
+    // The sides of a platform go up to the top of its room, and nobody sees them.
+    if platform_of(r).is_some() || s.same_room || l.kind == RoomLinkKind::Ladder || s.run <= 0.1 || s.rise <= 0.01 || s.top_up[2] < cos(ONE_DOWN_DEG.to_radians()) {
         return Ok(None);
     }
     let walls = RoomSurfaces { floor: false, walls: true, ceiling: false };
@@ -507,6 +514,188 @@ pub fn pieces_in(c: &Companion, room: &Text) -> Result<Vec<Piece>, SohError> {
     Ok(out)
 }
 
+// ------------------------------------------------------------------ between platforms
+
+/// How high gravity goes over steps from a platform, at least. On the way down the middle of a tall body comes to 1.26 m over a slope of 35 degrees, and to 1.58 m over one of 45, where it walks off the upper
+/// floor.
+const OVER_STEPS_FT: f64 = 2.4 * FEET_PER_METER;
+/// How far it goes on over the lower platform: whoever comes down fast leaves the foot in the air.
+const PAST_FOOT_FT: f64 = FEET_PER_METER;
+/// How far it goes into the upper platform's space.
+const INTO_TOP_FT: f64 = 0.15;
+/// How far under the steps nothing is left of the room round them: a platform's slab is as deep.
+const UNDER_FLOOR_FT: f64 = 1.0;
+/// How far it stays under what is over the steps, the room's own top or another platform: what is left of the room between the two has to be thick enough to be cut.
+const UNDER_TOP_FT: f64 = 0.5;
+
+fn is_steps(l: &RoomLink) -> bool {
+    matches!(l.kind, RoomLinkKind::Ladder | RoomLinkKind::Stairs | RoomLinkKind::Slope)
+}
+
+/// The room round the platform at each end of a flight, the lower end first. None at an end on no platform, and on one with the down of its room, where all has one gravity.
+fn rooms_round(w: &Work, l: &RoomLink) -> Result<[Option<Text>; 2], SohError> {
+    let e = w.rooms();
+    let mut out = [None, None];
+    for (x, out) in l.ends.iter().zip(&mut out) {
+        let LinkEnd::Room { room, .. } = x else { continue };
+        let Some(host) = host_of(&e, room) else { continue };
+        if platform_height(w.design(), w.companion(), room)?.shown {
+            *out = Some(host);
+        }
+    }
+    Ok(out)
+}
+
+/// The flights that are cut out of a room: those with an end on a platform of it that has a gravity of its own.
+pub(super) fn flights_in(w: &Work, host: &Text) -> Result<Vec<Text>, SohError> {
+    let mut out = vec![];
+    for (k, l) in w.rooms().links.iter().filter(|(_, l)| is_steps(l) && l.gap.is_none() && !l.planned) {
+        if rooms_round(w, l)?.iter().flatten().any(|h| h == host) {
+            out.push(k.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// The place a flight takes in the room round its platforms, closed, in that room's frame: to be cut out of its space as it is. It is `less` feet smaller than the flight's own space at the sides, the top and
+/// both ends (PATCH_OVERLAP_FT, or a little else where that can't be cut), and still runs into the places of the platforms it joins, so that no skin is left between them.
+pub(super) fn flight_hole(w: &Work, flight: &Text, host: &Text, less: f64) -> Result<Option<Arc<Mesh>>, SohError> {
+    let l = w.link(flight)?;
+    let round = rooms_round(w, &l)?;
+    let Some(s) = steps_of(&w.rooms(), &l)?.filter(|s| s.rise >= 0.01 && (l.kind == RoomLinkKind::Ladder || s.run > 0.1)) else { return Ok(None) };
+    if !round.iter().flatten().any(|h| h == host) {
+        return Ok(None);
+    }
+    let made = made_of(&l);
+    let line = side_view(&l, &s, &made, &round, high_over(w, &l, &s, &made, &round)?, Some(less));
+    let to = multiply(&invert_affine(&w.room(host)?.frame)?, &s.frame);
+    crate::model::transform::transform_faces(&sideways(&line, width_of(&made) - 2.0 * less)?, &to).map(Some)
+}
+
+/// The space of a flight with a gravity of its own from the side, in x and z of its frame, counterclockwise. With `less` the place it takes in the room round it instead.
+fn side_view(l: &RoomLink, s: &Steps, made: &LinkMade, round: &[Option<Text>; 2], tall: f64, less: Option<f64>) -> Vec<Vec2> {
+    let (by, under) = less.map_or((0.0, 0.0), |x| (x, UNDER_FLOOR_FT));
+    let past = |i: usize, on: f64| if round[i].is_some() { on - by } else { INTO_ROOM_FT - by };
+    let (foot, top, high) = (past(0, PAST_FOOT_FT), past(1, INTO_TOP_FT), tall - by);
+    let (run, rise) = (s.run, s.rise);
+    if l.kind != RoomLinkKind::Ladder {
+        // The space ends a little under the upper floor, as every flight's does (`wanted_of_steps`). The place it takes goes on up the slope: none of its faces lies in one of the platform's place.
+        let end = if less.is_some() { rise + top * rise / run } else { rise - 0.02 };
+        let over = if less.is_some() { end } else { rise };
+        return vec![[-foot, -under], [0.0, -under], [run, rise - under], [run + top, end - under], [run + top, over + high], [run, rise + high], [0.0, high], [-foot, high]];
+    }
+    let half = width_of(made) / 2.0 - by;
+    if s.top_up[2] < 0.0 {
+        // Head to head: up to where the other platform's gravity begins.
+        let end = rise - tall - by;
+        return vec![[-half, -under], [half, -under], [half, end], [-half, end]];
+    }
+    if s.run + top <= half {
+        // Up through the upper floor, or close beside it: then one stands over the ladder's own top as well.
+        let end = if s.run > 0.0 { rise + high } else { rise + INTO_ROOM_FT - by };
+        return vec![[-half, -under], [half, -under], [half, end], [-half, end]];
+    }
+    // Up beside the upper floor, and over to it.
+    vec![[-half, -under], [half, -under], [half, rise - under], [s.run + top, rise - under], [s.run + top, rise + high], [-half, rise + high]]
+}
+
+/// How high the gravity of a flight goes over its steps: what the lower platform has and OVER_STEPS_FT at least, but under the top of the room and under every platform over the way. Of a ladder between two
+/// platforms head to head: how high the upper one's goes.
+fn high_over(w: &Work, l: &RoomLink, s: &Steps, made: &LinkMade, round: &[Option<Text>; 2]) -> Result<f64, SohError> {
+    const EVERY_FT: f64 = 2.0;
+    const OFF_FLOOR_FT: f64 = 0.1;
+    let e = w.rooms();
+    let on = |i: usize| match (&round[i], l.ends.get(i)) {
+        (Some(_), Some(LinkEnd::Room { room, .. })) => Some(room),
+        _ => None,
+    };
+    let own = |i: usize| on(i).map_or(Ok(0.0), |k| Ok::<_, SohError>(platform_height(w.design(), w.companion(), k)?.ft));
+    let ladder = l.kind == RoomLinkKind::Ladder;
+    if ladder && s.top_up[2] < 0.0 {
+        return Ok((own(1)? - INTO_TOP_FT).clamp(0.0, s.rise / 2.0));
+    }
+    let mut high = OVER_STEPS_FT.max(own(0)?);
+    // Places on the way, at its middle and its two sides.
+    let half = width_of(made) / 2.0;
+    let from = if ladder { 0.0 } else { -PAST_FOOT_FT };
+    let n = ((s.run - from) / EVERY_FT).ceil().max(1.0);
+    let ways = (0..=n as u32).map(|i| from + (s.run - from) * f64::from(i) / n);
+    let places: Vec<Vec3> = ways.flat_map(|x| [-half, 0.0, half].map(|y| [x, y, if ladder { s.rise } else { s.rise * (x / s.run).max(0.0) }])).collect();
+    // From here on it comes up through the floor of the upper platform.
+    let through = well(l, s, made).map(|x| x.0[0]);
+    for (i, host) in round.iter().enumerate() {
+        let Some(host) = host.as_ref().filter(|h| i == 0 || round[0].as_ref() != Some(*h)) else { continue };
+        let to = multiply(&invert_affine(&w.room(host)?.frame)?, &s.frame);
+        let up = apply_vector(&to, &[0.0, 0.0, 1.0]);
+        let shells = shells_now(w, host)?;
+        for p in &places {
+            let at = apply_point(&to, &[p[0], p[1], p[2] + OFF_FLOOR_FT]);
+            if let Some(h) = shells.iter().find(|m| is_inside_faces(m, &at)).and_then(|m| find_nearest_face(m, &at, &up)) {
+                high = high.min(dot(&sub(&h.loc, &at), &up) + OFF_FLOOR_FT - UNDER_TOP_FT);
+            }
+        }
+        for k in platforms_in(&e, host).iter().filter(|k| on(0) != Some(*k)) {
+            let o = w.room(k)?;
+            let Some(outline) = pieces_of(&o.seen).first().map(|p| straight_outline(&p.outline, 0.5).0) else { continue };
+            let to = multiply(&invert_affine(&o.frame)?, &s.frame);
+            let up = apply_vector(&to, &[0.0, 0.0, 1.0]);
+            if up[2].abs() < 1e-6 {
+                continue;
+            }
+            for p in places.iter().filter(|p| on(1) != Some(k) || through.is_none_or(|x| p[0] < x)) {
+                let at = apply_point(&to, p);
+                let far = -at[2] / up[2];
+                if far > OFF_FLOOR_FT && inside2(&[at[0] + up[0] * far, at[1] + up[1] * far], &outline) {
+                    high = high.min(far - UNDER_FLOOR_FT - UNDER_TOP_FT);
+                }
+            }
+        }
+    }
+    Ok(high.max(1.0))
+}
+
+/// Whether the sides of a flight are held: where somebody holds the edge of its lower platform that it leaves by, or of its upper one when the lower end is on none.
+fn sides_held(w: &Work, l: &RoomLink, round: &[Option<Text>; 2]) -> Result<bool, SohError> {
+    for (x, host) in l.ends.iter().zip(round) {
+        let (LinkEnd::Room { room, at, .. }, Some(_)) = (x, host) else { continue };
+        let (r, foot) = (w.room(room)?, col(at, 3));
+        let Some(p) = pieces_of(&r.seen).first() else { continue };
+        let (line, sides) = straight_outline(&p.outline, 0.5);
+        let far = |i: usize| {
+            let (a, b) = (line[i], line[(i + 1) % line.len()]);
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let t = (((foot[0] - a[0]) * d[0] + (foot[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-12)).clamp(0.0, 1.0);
+            crate::js::jsmath::hypot2(foot[0] - a[0] - d[0] * t, foot[1] - a[1] - d[1] * t)
+        };
+        let Some(side) = (0..line.len()).min_by(|a, b| far(*a).total_cmp(&far(*b))).and_then(|i| sides.get(i)) else { continue };
+        return Ok(held_edges(&r).contains(&Text::from(format!("{}.{side}", p.id))));
+    }
+    Ok(false)
+}
+
+/// Where flights meet the floor of a room: for each with an end there the stretch it goes over, as wide as it is, on the floor and in the room's frame. No edge is held across one.
+pub(super) fn feet_at(e: &RoomsEntry, room: &Text) -> Result<Vec<[Vec3; 4]>, SohError> {
+    const PAST_FT: f64 = 0.5;
+    let Some(r) = e.rooms.get(room) else { return Ok(vec![]) };
+    let to_room = invert_affine(&r.frame)?;
+    let mut out = vec![];
+    for l in e.links.values().filter(|l| is_steps(l) && l.gap.is_none() && !l.planned) {
+        let Some(s) = steps_of(e, l)?.filter(|s| s.run > 0.1 && s.rise > 0.01) else { continue };
+        let half = width_of(&made_of(l)) / 2.0;
+        // As far as somebody on that floor has the steps before them and not over their head, or under them and not far down.
+        let near = if l.kind == RoomLinkKind::Ladder { s.run } else { s.run * (HEADROOM_FT / s.rise).min(1.0) };
+        for (i, x) in l.ends.iter().enumerate().take(2) {
+            if !matches!(x, LinkEnd::Room { room: k, .. } if k == room) || i == 0 && l.kind == RoomLinkKind::Ladder {
+                continue;
+            }
+            let ([a, b], z) = if i == 0 { ([-PAST_FT, near], 0.0) } else { ([s.run - near, s.run + PAST_FT], s.rise) };
+            let to = multiply(&to_room, &s.frame);
+            out.push([[a, -half, z], [b, -half, z], [b, half, z], [a, half, z]].map(|p| apply_point(&to, &p)));
+        }
+    }
+    Ok(out)
+}
+
 /// The parts of a ladder, stairs or slope: a ladder is stored bottom first, with a path joint at each end and headroom through any
 /// hatch.
 pub fn wanted_of_steps(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError> {
@@ -519,7 +708,15 @@ pub fn wanted_of_steps(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError
     let LinkEnd::Room { room, .. } = &l.ends[0] else { return Ok(vec![]) };
     let r = w.room(room)?;
     let group = group_of_room(w.design(), &r);
-    let voids = walked_parts(w.design(), &r);
+    let mut voids = walked_parts(w.design(), &r);
+    let round = rooms_round(w, &l)?;
+    // Its gravity's height, where it has one of its own.
+    let own = if round.iter().any(Option::is_some) { Some(high_over(w, &l, &s, &made, &round)?) } else { None };
+    if let (Some(LinkEnd::Room { room, .. }), true) = (l.ends.get(1), own.is_some()) {
+        // Up from where people float, it has the upper platform's gravity.
+        voids.extend(walked_parts(w.design(), &*w.room(room)?));
+        voids.sort_by_key(|v| num_setting(v, "gravity") != Some(1.0));
+    }
     let like = voids.first();
     let half = width_of(&made) / 2.0;
     // Steps show what the lower room's floor does, and a ladder is no floor. Both are plain in a plain room.
@@ -547,7 +744,10 @@ pub fn wanted_of_steps(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError
         if s.run > 0.0 && l.crew {
             put(OwnedJob::Path, "off", PATH_WALK, None, ends([0.0, 0.0, high], add_scaled(&s.top, &s.top_up, up)));
         }
-        if let Some((x, half)) = well(&l, &s, &made) {
+        if let Some(high) = own {
+            let line = side_view(&l, &s, &made, &round, high, None);
+            put(OwnedJob::Doorway, "shaft", ROOM_VOID, Some(crate::model::transform::transform_faces(&sideways(&line, 2.0 * half)?, &to)?), None);
+        } else if let Some((x, half)) = well(&l, &s, &made) {
             if !hatch_there(&e, &s, x)? {
                 if let Some([lo, hi]) = between_voids(w, &l, &s)? {
                     let line = [[x[0], -half], [x[1], -half], [x[1], half], [x[0], half]];
@@ -576,6 +776,13 @@ pub fn wanted_of_steps(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError
     };
     put(OwnedJob::Steps, "treads", MESH, Some(in_tiles(crate::model::transform::transform_faces(&seen, &to)?)), None);
     put(OwnedJob::Steps, "floor", BARRIER, Some(crate::model::transform::transform_faces(&f.floor, &to)?), None);
+    if let (Some(high), true) = (own, sides_held(w, &l, &round)?) {
+        for (key, y) in [("left", half), ("right", -half)] {
+            let quad = [[0.0, y, 0.0], [s.run, y, s.rise], [s.run, y, s.rise + high], [0.0, y, high]];
+            let m = faces_from_polygons(&in_two(&quad), Some("the barriers beside the steps"))?;
+            put(OwnedJob::Steps, key, BARRIER, Some(crate::model::transform::transform_faces(&m, &to)?), None);
+        }
+    }
     let [near, far] = doorways(&e, &l, &s, &made)?;
     if let Some(far) = &far {
         let mut tris = near.as_ref().map_or_else(Vec::new, |near| lining_between(&l, &s, &made, near, far));
@@ -592,7 +799,10 @@ pub fn wanted_of_steps(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError
         }
     }
     let upright = multiply(&invert_affine(&r.frame)?, &s.frame)[10] >= 0.999_999;
-    if !s.same_room || !upright {
+    if let Some(high) = own {
+        let line = side_view(&l, &s, &made, &round, high, None);
+        put(OwnedJob::Doorway, "walked", ROOM_VOID, Some(crate::model::transform::transform_faces(&sideways(&line, 2.0 * half)?, &to)?), None);
+    } else if !s.same_room || !upright {
         // Level for a little at both feet, inside the two rooms' own walked spaces, then one smooth slope.
         // The far end lies 0.02 ft under the upper floor: in its very plane the game takes it for met, and nobody walking down falls onto it.
         let (i, h) = (INTO_ROOM_FT, HEADROOM_FT);
