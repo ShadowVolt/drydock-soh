@@ -85,6 +85,8 @@ export function alongLine(d: InteriorDeps, ray: THREE.Ray): readonly Along[] {
   const { view } = d.ctx;
   const { design, companion } = d.host();
   const skip = view.shown.snapSkip();
+  // A walked space is never drawn while Show Game Parts is off, and is where one is all the same: only one that the user hid, or that local view leaves out, is no place.
+  const away = view.shown.putAway();
   const { own, stands } = d.state.view ? partsOf(d.state.view) : { own: new Map<number, RoomListRow>(), stands: new Set<number>() };
   const [near, far] = uncut(ray, view.scene.clipPlanes());
   const spans = (id: number, crossings: readonly Crossing[]): Span[] =>
@@ -114,7 +116,7 @@ export function alongLine(d: InteriorDeps, ray: THREE.Ray): readonly Along[] {
   }
   for (const r of d.state.view?.rooms ?? []) {
     // Where people walk is the room's inside, drawn or not; a room for looks has none, and is met by its walls.
-    const walked = r.kind === 'look-only' ? [] : r.parts.filter((id) => !skip.has(id) && meets(design, id, ray)).flatMap((id) => spans(id, crossingsIn(design, id, ray)));
+    const walked = r.kind === 'look-only' ? [] : r.parts.filter((id) => !away.has(id) && meets(design, id, ray)).flatMap((id) => spans(id, crossingsIn(design, id, ray)));
     const all = joined(walked.length ? walked : (walls.get(r.id) ?? []));
     if (!all.length) continue;
     const record = r.key === null ? undefined : companion.rooms?.rooms[r.key];

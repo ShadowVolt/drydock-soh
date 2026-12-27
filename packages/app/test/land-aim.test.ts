@@ -29,13 +29,12 @@ function ship(room: boolean, gravity?: readonly api.GravityArea[]): { design: ap
 interface Look {
   readonly picked?: boolean;
   readonly floor?: number;
-  readonly hidden?: readonly number[];
   readonly within?: string;
 }
 function look(s: ReturnType<typeof ship>, from: api.Vec3, to: api.Vec3, o: Look = {}): InteriorDeps {
   const { d } = drawnRooms({ ...s, companion: { ...s.companion, rooms: s.companion.rooms ?? ({ rooms: {}, links: {} } as never) } }, from, to);
   const rooms = roomRows(s, api.roomList(s.design, s.companion)).map((r) => ({ ...r, within: o.within ?? null }));
-  Object.assign(d.ctx.view, { things: { mainOf: (id: number) => id }, shown: { unpickable: () => new Set(), snapSkip: () => new Set(o.hidden ?? []) } });
+  Object.assign(d.ctx.view, { things: { mainOf: (id: number) => id } });
   return Object.assign(d, {
     state: { view: { rooms }, activeRoom: o.picked ? rooms[0]!.id : null, snap: true, space: 'both', row: (id: string) => rooms.find((r) => r.id === id) ?? null },
     surface: () => (o.floor === undefined ? null : levelAt(o.floor)),
@@ -75,7 +74,11 @@ describe('what a drawing starts in', () => {
     expect(things(look(ship(true), [0, 20, 730], [0, 100, 730]))).toEqual([ROOM, BODY]);
   });
   it('is no hidden part', () => {
-    expect(things(look(ship(false), [0, -300, 730], [0, 100, 730], { hidden: [POD] }))).toEqual([BODY]);
+    const s = ship(true);
+    const hide = (id: number) => ({ ...s, design: api.applyEdit(s.design, api.setPartFlags([id], { hidden: true })).design });
+    expect(things(look(hide(POD), [0, -300, 730], [0, 100, 730]))).toEqual([ROOM, BODY]);
+    const space = s.design.parts.find((p) => p.type === api.PART_TYPES.RoomVoid)!.id;
+    expect(things(look(hide(space), [0, -300, 730], [0, 100, 730]))).toEqual([POD, BODY]);
   });
   it('comes out at the far side of a hull, whichever way one looks through it', () => {
     const d = look(ship(false), [-300, 30, 745], [0, 30, 745]);
