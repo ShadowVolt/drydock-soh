@@ -31,7 +31,7 @@ use super::corridors::{draw, give_run, join_end, run_notes};
 use super::extent::{is_filled, refuse, room_bounds};
 use super::given::{Outline, RoomRef};
 use super::links::{add_joint, shut, JointKind, LinkSpec, SetRoomLink, Side};
-use super::make::{look_now, make_room, reshape, NewShapeOpts, RoomOpts, RoomShape, SpaceShape, StarterShape};
+use super::make::{look_now, make_room, remake, reshape, Remake, NewShapeOpts, RoomOpts, RoomShape, SpaceShape, StarterShape};
 use super::moves::{and_inside, move_rooms, move_shapes};
 use super::platforms::{platform_of, with_platform, Platform, PlatformOpts};
 use super::shape::{own_walked, pieces_of, Starter};
@@ -551,9 +551,12 @@ fn make(w: &mut Work, room: &Text, does: Do, along: &NewShapeOpts) -> Result<(),
             let Some(link) = joined else {
                 return refuse(format!("the hallway wouldn't open into {}: the hull leans or bends too far there over the hallway's height. Pull it out where the hull is steeper, or where it is higher", r.name));
             };
-            // Near the end of a hull the hole takes so much of it that nothing can close it again, and the room would lose its shape.
-            if shut(w, &link)? || !link_closes(w, &w.link(&link)?)? {
-                return refuse(format!("the hallway wouldn't open into {}: the hull is too narrow there for people to walk through. Pull it out where the hull is wider", r.name));
+            // A hole that can't be closed as it was cut is closed across its rim for the room's space, which may end elsewhere then: near the end of a hull as far off as nobody gets to it.
+            if !link_closes(w, &w.link(&link)?)? {
+                remake(w, &Remake { rooms: vec![room.clone()], links: vec![link.clone()], quiet: vec![room.clone()], ..Remake::default() })?;
+            }
+            if shut(w, &link)? {
+                return refuse(format!("the hallway wouldn't open into {}: in the hull right behind it people have no room to walk. Pull it out higher up the wall, or where the hull is wider", r.name));
             }
             Ok(())
         }
