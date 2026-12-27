@@ -43,7 +43,7 @@ use super::openings::{cut_openings, openings_of, Opening};
 use super::players::{middle_ft, JUMP_OUT_FT};
 use super::room_hull::{at_hull, RoomHull};
 use super::runs::run_shells;
-use super::shape::{ceiling_at, pieces_of, shells_of, straight_outline, walked_shells, Shell, ShellOptions, MIDDLE_FT, ROUND_WALL_FT};
+use super::shape::{ceiling_at, long, pieces_of, shells_of, straight_outline, walked_shells, Shell, ShellOptions, MIDDLE_FT, ROUND_WALL_FT};
 use super::slabs::{lowered_tops, SHARED_FT};
 use super::solid::{inside as in_loops, loops_of, Build, Flat, Solid};
 use super::split::bodies;
@@ -258,6 +258,8 @@ pub(super) const LESS_FT: [f64; TRIES] = [PATCH_OVERLAP_FT, 0.045, 0.055, 0.04];
 const SAME_FT: f64 = 1e-4;
 /// What a mesh is of, for a refusal.
 const SPACE: &str = "the walkable space of the platform";
+/// So high over a platform it is asked whether its room holds a place on it, as `is_out` has it: right over it, or what it may be sunk into the room's own floor.
+const ON_IT_FT: [f64; 2] = [0.1, 0.9 * NEAR_WALL_FT];
 /// Two ups are one within this cosine, some 2.5 degrees.
 const ONE_UP: f64 = 0.999;
 
@@ -356,12 +358,14 @@ impl Deck {
         self.round.iter().any(|s| s.holds(p))
     }
 
+    /// Whether somebody could stand at a place of the floor if that were so much higher.
+    fn stood_on(&self, p: &Vec2, higher: f64) -> bool {
+        ON_IT_FT.iter().any(|up| self.holds(&[p[0], p[1], higher + up]))
+    }
+
     /// Places well inside the outline: its middle and toward each corner, those that lie in it.
     fn places(&self) -> Vec<Vec2> {
-        let n = self.ring.len() as f64;
-        let mid = [0, 1].map(|k| self.ring.iter().map(|p| p[k]).sum::<f64>() / n);
-        let some = self.ring.iter().step_by(self.ring.len().div_ceil(12)).map(|p| [0, 1].map(|k| mid[k] + (p[k] - mid[k]) * 0.75));
-        std::iter::once(mid).chain(some).filter(|p| in_ring(&self.ring, p)).collect()
+        places_in(&self.ring)
     }
 
     /// Its `print`, with the room it stands in and that one's frame.
@@ -458,6 +462,14 @@ fn turn(a: &Vec2, b: &Vec2, c: &Vec2) -> f64 {
 fn outward(a: &Vec2, b: &Vec2) -> Option<Vec2> {
     let l = hypot2(b[0] - a[0], b[1] - a[1]);
     (l > 1e-6).then(|| [(b[1] - a[1]) / l, (a[0] - b[0]) / l])
+}
+
+/// `Deck::places` of an outline.
+fn places_in(ring: &[Vec2]) -> Vec<Vec2> {
+    let n = ring.len() as f64;
+    let mid = [0, 1].map(|k| ring.iter().map(|p| p[k]).sum::<f64>() / n);
+    let some = ring.iter().step_by(ring.len().div_ceil(12)).map(|p| [0, 1].map(|k| mid[k] + (p[k] - mid[k]) * 0.75));
+    std::iter::once(mid).chain(some).filter(|p| in_ring(ring, p)).collect()
 }
 
 fn in_ring(ring: &[Vec2], p: &Vec2) -> bool {
@@ -1231,11 +1243,14 @@ fn held_in(w: &Work, room: &Text, r: &RoomRecord) -> Result<Option<usize>, SohEr
     let Some(d) = floor_in(w, room, &frame, ring)? else { return Ok(None) };
     // A Whole Floor takes the outline of the room that its middle is in.
     let places = if platform_of(r).is_some_and(|p| p.whole) { vec![[0.0; 2]] } else { d.places() };
-    Ok(Some(places.iter().filter(|p| [0.1, NEAR_WALL_FT].iter().any(|up| d.holds(&[p[0], p[1], *up]))).count()))
+    Ok(Some(places.iter().filter(|p| d.stood_on(p, 0.0)).count()))
 }
 
 /// A floor as it would lie in a room: its outline, and where people can be round it. None where nobody knows that.
-fn floor_in(w: &Work, room: &Text, frame: &Mat4, ring: Vec<Vec2>) -> Result<Option<Deck>, SohError> {
+fn floor_in(w: &Work, room: &Text, frame: &Mat4, mut ring: Vec<Vec2>) -> Result<Option<Deck>, SohError> {
+    if area_twice(&ring) < 0.0 {
+        ring.reverse();
+    }
     let to = multiply(&invert_affine(frame)?, &w.room(room)?.frame);
     let round: Vec<Solid> = round_of(w, room)?.within.iter().map(|s| s.moved(&to)).collect();
     if round.is_empty() {
@@ -1276,6 +1291,116 @@ pub(crate) fn say_nowhere(w: &mut Work, keys: &[Text]) -> Result<(), SohError> {
         w.note(format!("Nobody can stand on {} there: {are} where people can be in any room. Move {them} into a room.", listed(&names)));
     }
     Ok(())
+}
+
+// ------------------------------------------------------------------ whether anybody can stand on it
+
+/// Why nobody can stand on a floor in a room, by what would help.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Unfit {
+    /// It would do so many feet higher; lower where that is under 0.
+    Height(f64),
+    /// It would do with each side so much farther out.
+    Reach(f64),
+    /// It is in the room, and far from where people can be.
+    Far,
+    Outside,
+}
+
+/// None where somebody can stand on it, or where nobody knows.
+fn unfit(w: &Work, room: &Text, frame: &Mat4, ring: &[Vec2]) -> Result<Option<Unfit>, SohError> {
+    const STEPS: u32 = 80;
+    const STEP_FT: f64 = 0.1;
+    let Some(d) = floor_in(w, room, frame, ring.to_vec())? else { return Ok(None) };
+    if !is_out(&d)? {
+        return Ok(None);
+    }
+    let (walls, places) = (windings(&round_of(w, room)?.walls)?, d.places());
+    if !places.iter().any(|p| walls.iter().any(|s| s.at(&apply_point(frame, &[p[0], p[1], ON_IT_FT[0]])).abs() > 0.5)) {
+        return Ok(Some(Unfit::Outside));
+    }
+    for ft in (1..=STEPS).map(|k| f64::from(k) * STEP_FT) {
+        if let Some(ft) = [ft, -ft].into_iter().find(|ft| places.iter().any(|p| d.stood_on(p, *ft))) {
+            return Ok(Some(Unfit::Height(ft)));
+        }
+        if places_in(&widened(&d.ring, &vec![ft; d.ring.len()])).iter().any(|p| d.stood_on(p, 0.0)) {
+            return Ok(Some(Unfit::Reach(ft)));
+        }
+    }
+    Ok(Some(Unfit::Far))
+}
+
+/// The reason in words, and what helps. `would`: the floor isn't made yet.
+fn in_words(r: &RoomRecord, frame: &Mat4, why: Unfit, would: bool) -> (String, String) {
+    let off = if let Some(Space::Filled { inset_ft, .. }) = walked_space(r) { format!("they stay {} from the hull", long(*inset_ft)) } else { String::new() };
+    let since = |else_: &str| if off.is_empty() { else_.to_owned() } else { format!(", since {off}") };
+    let (lies, ends) = if would { ("it would lie", "it would end") } else { ("it lies", "it ends") };
+    match why {
+        Unfit::Height(ft) => {
+            // As somebody sees it who looks at the ship, whichever way its own down is.
+            let up = if frame[10] < -0.5 { -ft } else { ft };
+            let (is, has) = if up > 0.0 { ("lower", "higher") } else { ("higher", "lower") };
+            let own = if frame[10].abs() < 0.5 { ", by its own up" } else { "" };
+            (format!("{lies} {is} than people in {} get{}", r.name, since("")), format!("It has to lie at least {} {has}{own}", long(ft.abs())))
+        }
+        Unfit::Reach(ft) => (format!("{ends} before people in {} get to it{}", r.name, since(", since they stay clear of the walls")), format!("It has to reach at least {} farther into the room", long(ft))),
+        Unfit::Far => (format!("people in {} don't get near it", r.name), "It has to lie farther into the room".to_owned()),
+        Unfit::Outside => (format!("{lies} outside {}", r.name), "Put it in the room".to_owned()),
+    }
+}
+
+/// Refuses a floor in a room that nobody could stand on. `frame`: its own, in the ship; `name`: what it is called in the answer.
+pub(super) fn check_stood_on(w: &Work, room: &Text, name: &str, frame: &Mat4, ring: &[Vec2]) -> Result<(), SohError> {
+    let Some(why) = unfit(w, room, frame, ring)? else { return Ok(()) };
+    let (because, does) = in_words(&*w.room(room)?, frame, why, true);
+    refuse(format!("nobody could stand on {name} there: {because}. {does}"))
+}
+
+/// The same for a new platform of this shape, from wall to wall or not.
+pub(super) fn check_new(w: &Work, host: &Text, name: &str, seen: &Space, frame: &Mat4, whole: bool) -> Result<(), SohError> {
+    let [piece] = pieces_of(seen) else { return Ok(()) };
+    let frame = multiply(frame, &translation(&[0.0, 0.0, piece.floor.z]));
+    if !whole {
+        return check_stood_on(w, host, name, &frame, &straight_outline(&piece.outline, ROUND_WALL_FT).0);
+    }
+    if let Some(ring) = ring_round(w, host, &frame)? {
+        return check_stood_on(w, host, name, &frame, &ring);
+    }
+    // At the very height of the hull's floor there is no outline, and a little higher there is one that somebody can stand on.
+    let middle = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+    if let Some(Unfit::Height(_)) = unfit(w, host, &frame, &middle)? {
+        return check_stood_on(w, host, name, &frame, &middle);
+    }
+    refuse(format!("{} has no floor from wall to wall at ({:.1}, {:.1}, {:.1}) ft. Give a place inside the room", w.room(host)?.name, frame[3], frame[7], frame[11]))
+}
+
+/// Says of a platform that is there why nobody can stand on it.
+pub(super) fn say_out(w: &mut Work, key: &Text) -> Result<(), SohError> {
+    let r = w.room(key)?;
+    let mut said = format!("{} is outside its room, so nobody can stand on it. Move it into the room.", r.name);
+    if let (Some(h), Some((frame, ring, _))) = (host_of(&w.rooms(), key), floor_of(&r)) {
+        if let Some(why) = unfit(w, &h, &frame, &ring)?.filter(|why| *why != Unfit::Outside) {
+            let (because, does) = in_words(&*w.room(&h)?, &frame, why, false);
+            said = format!("Nobody can stand on {} where it is now: {because}. {does}.", r.name);
+        }
+    }
+    w.note(said);
+    Ok(())
+}
+
+/// How near to a wall people in a room get at the height of a floor: `wall` is a place of the wall in the floor's plan, `half` how far the stretch goes on to both sides of it, and +x leads into the
+/// room. None where they get nowhere within `far`, and 0 where nobody knows.
+pub(super) fn nearest_to_wall(w: &Work, room: &Text, frame: &Mat4, wall: &Vec2, half: f64, far: f64) -> Result<Option<f64>, SohError> {
+    const STEP_FT: f64 = 0.05;
+    let Some(d) = floor_in(w, room, frame, vec![])? else { return Ok(Some(0.0)) };
+    let near = |ft: &f64| [0.0, -half, half].iter().any(|y| d.stood_on(&[wall[0] + ft, wall[1] + y], 0.0));
+    Ok((0..=(far / STEP_FT) as u32).map(|k| f64::from(k) * STEP_FT).find(near))
+}
+
+/// Whether a place of the ship is in one of a room's own walked parts.
+pub(super) fn walked_at(d: &Arc<Design>, r: &RoomRecord, at: &Vec3) -> Result<bool, SohError> {
+    let on = void_containing(d, at, flight_state(), Some(&[VoidKind::Room]), None)?;
+    Ok(on.is_some_and(|v| r.parts.iter().any(|p| p.job == OwnedJob::Walked && p.part == Some(v.id))))
 }
 
 // ------------------------------------------------------------------ up to date with the room
@@ -1445,11 +1570,6 @@ pub fn whole_floor(d: &Arc<Design>, c: &Arc<Companion>, room: &Text, at: &Vec3) 
     let mut frame = w.room(&host)?.frame;
     (0..3).for_each(|k| frame[4 * k + 3] = at[k]);
     Ok(ring_round(&w, &host, &frame)?.map(|l| l.iter().map(|p| apply_point(&frame, &[p[0], p[1], 0.0])).collect()))
-}
-
-/// Whether a Whole Floor would have an outline at the height of this frame.
-pub(super) fn has_floor(w: &Work, host: &Text, frame: &Mat4) -> Result<bool, SohError> {
-    Ok(ring_round(w, host, frame)?.is_some())
 }
 
 /// A platform's gravity as its card has it.

@@ -3,7 +3,7 @@
 
 use super::hands::{ask, by, frames, hall, held, key, level, near, pieces, pulled, space, taken, tried, well, ys};
 use super::kit::{also, at, gaps, links, made, moves, room, rooms, UPRIGHT};
-use super::platforms::found_hall;
+use super::platforms::{feet_after, found_hall};
 use super::{after, bytes, edits_of, empty_ship};
 use crate::build::path_frames::col;
 use crate::companion::{LinkEnd, OwnedJob, RoomLink, Space, Text};
@@ -394,6 +394,38 @@ fn a_platform_is_held_by_its_floor() {
         // A slope and stairs are for floors of the room itself.
         assert!(pull_means(now.design(), now.companion(), &edge, &PullTo { what: Some(As::Slope), ..by(&edge, 0.0, 2.0) }).unwrap().why.is_some());
     }
+}
+
+/// Pulled in by less than people stay off the wall, it isn't made: the line at the pointer says so before, with how deep it has to be, and so deep somebody stands on it.
+#[test]
+fn too_little_pulled_in_it_says_how_deep_it_has_to_be() {
+    let drawn = floating(&hall([40.0, 30.0, 20.0], &UPRIGHT), "Hall");
+    let ball = with_filled(&empty_ship().unwrap(), r#"{"shape":"sphere","args":[[0,0,0],30,48,24]}"#, "Orb");
+    let tank = tanks(&[[0.0; 3]]);
+    for (what, s, g) in [
+        ("drawn", &drawn, taken(&drawn, "p1.0", [-4.0, 4.0], 10.0)),
+        ("a hull part", &tank, on_tank_wall(&tank, 0.0)),
+        ("a ball", &ball, wall_at(&ball, "Orb", [30.0, 0.0, 0.0], [1.0, 0.0, 0.0])),
+    ] {
+        let why = |deep: f64| pull_means(s.design(), s.companion(), &g, &by(&g, -deep, 0.0)).unwrap().why;
+        for deep in [1.0, 1.5] {
+            let said = why(deep).unwrap_or_else(|| panic!("{what}: nothing said of {deep} ft"));
+            assert!(tried(s, &g, &by(&g, -deep, 0.0)).err().unwrap().contains(&*said.to_string()), "{said}");
+            assert!(said.to_string().contains("from the wall there"), "{what}: {said}");
+            let least = feet_after(&said.to_string(), "at least ");
+            assert_eq!(why(least + 0.01), None, "{what}: {least}");
+            let now = pulled(s, &g, &by(&g, -least - 0.01, 0.0));
+            let (p, _) = new_platform(s, &now);
+            assert!(rooms(&now).rooms.get(&p).unwrap().parts.iter().any(|x| x.job == OwnedJob::Walked && x.part.is_some()), "{what}: nobody stands on it");
+        }
+    }
+    // Taken low in a hull where people float, it is the height that is wrong.
+    let bay = with_filled(&empty_ship().unwrap(), r#"{"shape":"box","args":[[-30,-30,-20],[30,30,20]]}"#, "Bay");
+    let g = |high: f64| wall_at(&bay, "Bay", [30.0, 0.4, high - 20.0], [1.0, 0.0, 0.0]);
+    let said = |high: f64| { let g = g(high); pull_means(bay.design(), bay.companion(), &g, &by(&g, -10.0, 0.0)).unwrap().why };
+    let why = said(0.4).expect("nobody gets so low").to_string();
+    assert!(why.contains("lower than people in Bay get"), "{why}");
+    assert_eq!(said(0.45 + feet_after(&why, "at least ")), None);
 }
 
 /// With Symmetry on, a hull part's wall on both sides of the ship, though both have the one name.
