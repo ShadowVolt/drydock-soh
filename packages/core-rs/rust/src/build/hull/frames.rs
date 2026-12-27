@@ -113,6 +113,19 @@ pub fn orthonormalize_frame(what: &str, frame_label: &str, f: &Frame) -> Result<
     Ok(Frame { origin: clean0(&f.origin), u, v })
 }
 
+/// What is wrong where sections that cross would not in the opposite order: every one stands behind the one before, so the frames were given against the way
+/// the loft runs. None where they really cross. `steps`: sections in one plane with the one before, which say nothing about the way.
+pub fn against_direction(frames: &[Frame], profiles: &[Vec<Vec2>], steps: &[usize]) -> Option<String> {
+    let placed = |k: usize| -> Vec<Vec3> { profiles[k].iter().map(|q| on_frame(&frames[k], q)).collect() };
+    let travel = |k: usize| cross(&frames[k].u, &frames[k].v);
+    let clear = |k: usize, of: usize, way: f64| ahead_of_plane(&placed(k), &AheadOfPlanePlane { point: frames[of].origin, normal: scale(&travel(of), way) }).is_none();
+    let backward = (1..frames.len()).filter(|k| !steps.contains(k)).all(|k| clear(k, k - 1, -1.0) && clear(k - 1, k, 1.0));
+    backward.then(|| {
+        let [x, y, z] = travel(0).map(|x| to_js_string(js_round(x * 100.0) / 100.0 + 0.0));
+        format!("the frames stand against the loft's direction: it runs along u × v, here ({x}, {y}, {z}); give them in the opposite order")
+    })
+}
+
 /// Checks and Gram-Schmidt orthonormalizes `frames` (refusing any whose u and v are off by more than `AXIS_TOL`), and refuses any pair of neighbouring sections that cross: a point of section k on or behind section k - 1's plane, or a point of section k - 1 on or ahead ...
 pub fn normalize_frames(what: &str, frames: &[Frame], profiles: &[Vec<Vec2>]) -> Result<Vec<Frame>, SohError> {
     let normalized: Vec<Frame> = frames.iter().enumerate().map(|(k, f)| orthonormalize_frame(what, &format!("frame {k}"), f)).collect::<Result<_, _>>()?;
@@ -122,7 +135,8 @@ pub fn normalize_frames(what: &str, frames: &[Frame], profiles: &[Vec<Vec2>]) ->
         let ahead = ahead_of_plane(&pts[k], &AheadOfPlanePlane { point: normalized[k - 1].origin, normal: travel[k - 1] });
         let behind = ahead_of_plane(&pts[k - 1], &AheadOfPlanePlane { point: normalized[k].origin, normal: scale(&travel[k], -1.0) });
         if let Some(p) = ahead.map(|i| pts[k][i as usize]).or_else(|| behind.map(|i| pts[k - 1][i as usize])) {
-            return Err(SohError::new(format!("{what}: sections {} and {k} cross near {}; space them further apart or turn them less", k - 1, point_text(&p))));
+            let why = against_direction(&normalized, profiles, &[]).unwrap_or_else(|| format!("sections {} and {k} cross near {}; space them further apart or turn them less", k - 1, point_text(&p)));
+            return Err(SohError::new(format!("{what}: {why}")));
         }
     }
     Ok(normalized)
@@ -377,6 +391,25 @@ mod tests {
             assert!((len(&f.v) - 1.0).abs() < 1e-12, "v not unit: {}", len(&f.v));
             assert!(dot(&f.u, &f.v).abs() < 1e-12, "u and v not orthogonal: {}", dot(&f.u, &f.v));
         }
+    }
+
+    #[test]
+    fn frames_against_their_direction_are_told_so() {
+        // u = x and v = z, so the loft runs along -y.
+        let at = |y: f64| Frame { origin: [0.0, y, 0.0], u: [1.0, 0.0, 0.0], v: [0.0, 0.0, 1.0] };
+        let why = |ys: &[f64]| check_frames("test", &ys.iter().map(|y| at(*y)).collect::<Vec<_>>(), &vec![square_profile(); ys.len()]).unwrap_err().message;
+        for ys in [&[226.0, 252.0][..], &[0.0, 5.0, 10.0, 15.0]] {
+            let said = why(ys);
+            assert!(said.contains("against the loft's direction") && said.contains("here (0, -1, 0)") && said.contains("opposite order"), "{said}");
+            let turned: Vec<Frame> = ys.iter().rev().map(|y| at(*y)).collect();
+            check_frames("test", &turned, &vec![square_profile(); ys.len()]).expect("the opposite order builds");
+        }
+        // One out of place among them: the sections really cross.
+        assert!(why(&[10.0, 0.0, 5.0]).contains("cross near"));
+        // Turned so far that they cut through each other.
+        let turned = Frame { origin: [0.0, -0.1, 0.0], u: [1.0, 0.0, 0.0], v: [0.0, 0.6, 0.8] };
+        let said = check_frames("test", &[at(0.0), turned], &[square_profile(), square_profile()]).unwrap_err().message;
+        assert!(said.contains("sections 0 and 1 cross near") && said.contains("turn them less"), "{said}");
     }
 
     #[test]
