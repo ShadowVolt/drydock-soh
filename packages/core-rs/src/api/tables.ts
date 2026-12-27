@@ -12969,7 +12969,7 @@ Volume alone does not let anybody reach the hold. A person opens it while standi
 `,
     checks: [
       "Every craft the bay is for has been tried with the door in place, and Drydock's rule says clear, or the user has accepted where it is not.",
-      "The bay's door is a hangar door, or the bay is open to space, and check shows nothing on it, on a launcher or on a parking spot.",
+      "The bay has a hangar door or is open to space, and check shows nothing on it, its launchers or parking spots.",
       'Every store the ship has volume for can be opened from a room people reach (no hold-no-access note).',
     ],
     show: [
