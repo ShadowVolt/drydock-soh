@@ -29,6 +29,8 @@ const KEEPS_OUT: ReadonlySet<api.BayWhy> = new Set<api.BayWhy>(['pivot-not-in-ro
 /** The answer in words: the game's rule, Drydock's, and what the game leaves out. */
 export function bayWords(f: api.BayFit, length: (ft: number) => string): readonly [string, string, string] {
   const t = TEXT.interior.bay;
+  // Tried nowhere: there is no ship in the view, no mark and nothing to judge.
+  if (f.rest === null) return [t.noPlace, '', t.pivotOnly(length(CLEARANCE_FT))];
   const { joins, why, moors } = f.game;
   const out = why.find((w) => KEEPS_OUT.has(w));
   const also = [...why.filter((w) => !KEEPS_OUT.has(w)).map((w) => t.why[w]), ...(moors === null ? [t.noHold] : [])].join(' ');
@@ -37,6 +39,13 @@ export function bayWords(f: api.BayFit, length: (ft: number) => string): readonl
   const touches = tightestFt < 0.01;
   const where = alongFt === null ? (touches ? t.touchesAtRest : t.nearAtRest(length(tightestFt))) : touches ? t.touchesOnWay(length(alongFt)) : t.nearOnWay(length(tightestFt), length(alongFt));
   return [game, clear ? t.fits(length(tightestFt)) : f.tried > 1 ? `${t.noneOf(f.tried)} ${t.fitsNot(where)}` : t.fitsNot(where), t.pivotOnly(length(CLEARANCE_FT))];
+}
+
+/** What the status bar says: whether a craft is chosen, what is known of its fit, and whether that is being worked out. */
+export function bayPrompt(chosen: boolean, f: api.BayFit | null, working: boolean): string {
+  const t = TEXT.interior.bay;
+  if (chosen && f) return f.rest ? t.drag : t.noPlace;
+  return chosen && working ? t.working : t.prompt;
 }
 
 interface Asked {
@@ -112,6 +121,7 @@ export class ShipInRoom implements InteriorTool {
       (e) => {
         this.working = false;
         this.refused = bareMessage(String(e instanceof Error ? e.message : e));
+        this.d.ctx.status(this.prompt());
         this.show();
       },
     );
@@ -165,7 +175,7 @@ export class ShipInRoom implements InteriorTool {
 
   prompt(): string {
     const t = TEXT.interior.bay;
-    return this.room === null ? t.noRoom : this.drawing ? t.drawWay : this.craft() ? t.drag : t.prompt;
+    return this.room === null ? t.noRoom : this.drawing ? t.drawWay : bayPrompt(this.craft() !== null, this.fit, this.working);
   }
 
   /** Tries `craft`, keeping the ghost's place when only the gear changed. */
@@ -288,6 +298,7 @@ export class ShipInRoom implements InteriorTool {
     if (!a.ok) {
       this.fit = null;
       this.refused = bareMessage(a.refused);
+      this.d.ctx.status(this.prompt());
       return this.show();
     }
     if (q.settle && this.put && a.found.rest) {
@@ -298,7 +309,10 @@ export class ShipInRoom implements InteriorTool {
       return this.again();
     }
     this.settledFor = JSON.stringify(q.craft);
+    // Said again when the first answer is in, and when a place to rest comes or goes.
+    const told = this.fit === null || (this.fit.rest === null) !== (a.found.rest === null);
     this.fit = a.found;
+    if (told) this.d.ctx.status(this.prompt());
     void this.shapeOf(q.craft, a.found.size);
     this.show();
   }

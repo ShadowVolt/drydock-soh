@@ -375,11 +375,11 @@ describe('reference pictures as they are', () => {
     const read = await fit({ contrast });
     expect(scoreOf(read, 'right')).toBeGreaterThan(0.99);
     expect(read).not.toContain('pale');
-    // On a plane the drawing keeps its scale, and the end that is pale is the one told so.
+    // On a plane the drawing keeps its scale. All of it is laid on the ship, so the end that is pale is the one told, and the other matches.
     await runOn(o, 'add_or_change_reference', { file: 'references/pale.png', view: 'right', width_ft: 210 });
     const plane = (await runOn(o, 'compare_with_reference', { from_planes: true })).text;
-    expect(plane).toMatch(/The ship reaches 20\.0 ft farther forward than the reference from z \S+ to \S+ \(the drawing is pale there\)\./);
-    expect(plane).toMatch(/The ship reaches 20\.0 ft farther aft than the reference from z \S+ to \S+\. /);
+    expect(plane).toMatch(/The ship reaches 40\.0 ft farther forward than the reference from z \S+ to \S+ \(the drawing is pale there\)\./);
+    expect(plane).not.toContain('farther aft than the reference');
     expect(plane).not.toContain('scaled without them');
   });
 

@@ -282,6 +282,14 @@ fn leave_hint(m: &Arc<HullMesh>, list: &[[u32; 2]], o: &Asked, p: &Vec3, what: &
     })
 }
 
+/// The bevel where it builds, as bevel_with makes it, and None where it is refused: nothing is spent on what to change.
+pub(crate) fn bevel_if_it_fits(m: &Arc<HullMesh>, edges: &[[u32; 2]], o: &Asked, what: &str, info: &mut BevelWithInfo) -> Result<Option<HullMesh>, Stop> {
+    match make(m, edges, o, what, false, Some(info)) {
+        Err(e) if refused(&e.stop) => Ok(None),
+        r => r.map_err(|e| e.stop),
+    }
+}
+
 /// bevel_mesh with its options read: a refusal for the width or segment count gets its hint here.
 pub fn bevel_with(m: &Arc<HullMesh>, edges: &[[u32; 2]], o: &Asked, what: &str, info: Option<&mut BevelWithInfo>) -> Result<HullMesh, Stop> {
     let Failed { stop, plan } = match make(m, edges, o, what, false, info) {

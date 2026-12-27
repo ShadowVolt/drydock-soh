@@ -9,7 +9,7 @@
 use crate::build::hull::bevel::common::{DEG, Edge, FarEnds, FlatFace, Joint, JointCap, JointNotch, MIN_BEND_DEG, Plan, Region, flat_faces_of, place_of};
 use crate::build::hull::frames::point_text as at;
 use crate::build::hull::kernel::{EdgeUses, HullMesh, edge_uses, plane_axes};
-use crate::build::hull::push_pull::region_loops;
+use crate::build::hull::push_pull::region_loops_in;
 use crate::build::hull::quads::BadEdges;
 use crate::build::hull::refusal::{Caught, Stop};
 use crate::build::hull::surface_walk::{by_number, key_of};
@@ -459,7 +459,7 @@ impl Faces<'_> {
         for (r, ts) in taken {
             let mut all: Vec<u32> = self.regions[r].tris.iter().chain(&ts).copied().collect();
             all.sort_unstable();
-            if !region_loops(self.m, &all.iter().copied().collect::<JsSet<u32>>(), what).is_ok_and(|l| l.len() == 1) {
+            if !region_loops_in(self.m, self.uses, &all.iter().copied().collect::<JsSet<u32>>(), what).is_ok_and(|l| l.len() == 1) {
                 ts.iter().for_each(|t| self.region_of[*t as usize] = None);
                 continue;
             }
@@ -641,7 +641,7 @@ pub fn prepare(m: &Arc<HullMesh>, list: &[[u32; 2]], what: &str, soft: bool, by_
     let mut plan = Plan { m: m.clone(), edges, regions, region_of, facet_of, softened, joints, through, touched: touched.into_iter().collect(), faces, pairs, bevelled, uses: uses.clone(), around: corners.clone() };
     for i in 0..plan.touched.len() {
         let r = plan.touched[i];
-        let mut loops = region_loops(m, &plan.regions[r].tris.iter().copied().collect::<JsSet<u32>>(), what)?;
+        let mut loops = region_loops_in(m, &uses, &plan.regions[r].tris.iter().copied().collect::<JsSet<u32>>(), what)?;
         // The outer loop goes round the face's own way, a hole's the other.
         let n = plan.regions[r].n;
         let outer = |l: &Vec<u32>| dot(&newell(&l.iter().map(|v| sub(pos(*v), pos(l[0]))).collect::<Vec<_>>()), &n) > 0.0;

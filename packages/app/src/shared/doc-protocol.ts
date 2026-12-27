@@ -56,7 +56,7 @@ export type DocRequest =
   | { type: 'thumbnail'; id: number; camera?: WindowView['camera'] } // main only: the library thumbnail from the tab's view (ThumbnailEvent)
   | { type: 'tool'; id: number; name: string; args: Record<string, unknown> } // main only
   | { type: 'files'; root: string | null; allow: string[]; hint: string } // main only: root null is a window with no project folder
-  | { type: 'meta'; path: string | null } // main only
+  | { type: 'meta'; path: string | null; /** The file the design was opened from (Session.madeAt); left out, `path`. */ madeAt?: string | null } // main only
   | { type: 'snapshot'; id: number } // main only
   | { type: 'shape'; id: number } // main only: the design as numbers, for Help › Copy Diagnostics (ShapeEvent)
   | { type: 'layerStates'; id: number } // main only: how the disk has each paint layer (LayerStates)
@@ -476,7 +476,7 @@ export type RustRequest =
   | { type: 'whole'; id: number } // from the page: its copy is lost
   | { type: 'saveBegin'; id: number; include: readonly string[]; /** Begin a companion of the session's own, where the design's couldn't be read. */ anew?: boolean } // from the page
   | { type: 'saveText'; id: number; written: SaveWritten } // main only, in the middle of its write: answered by 'saveTexts'
-  | { type: 'saveDone'; id: number; written: SaveWritten } // from the page, once main has written
+  | { type: 'saveDone'; id: number; written: SaveWritten; /** Where the design was written. */ path?: string; /** Something of the design didn't reach the disk, so it stays unsaved. */ left?: boolean } // from the page, once main has written
   | { type: 'saveDrop'; id: number; save: number }; // from the page: the write failed
 
 /**

@@ -560,14 +560,23 @@ pub fn picture_outline(file: &[u8], o: &OutlineOptions) -> Result<Outlined, SohE
     let color = |line: usize, i: usize| if o.columns { p.color(line, i) } else { p.color(i, line) };
     let filled = |l: &usize| (0..long).any(|i| solid(*l, i));
     (first, last) = ((first..=last).find(filled).unwrap_or(first), (first..=last).rev().find(filled).unwrap_or(last));
-    // A soft edge along the stations ends half way too: a line at either end with under half the color of the lines just inside it is its fade.
+    // A soft edge along the stations ends half way too, by the color it comes to when it is followed inward, as in `spans`.
     let strength = |l: usize| (0..long).map(|i| distance(&color(l, i), &background)).fold(0.0, f64::max);
-    while first < last && strength(first) < 0.5 * (first + 1..=(first + 3).min(last)).map(strength).fold(0.0, f64::max) {
-        first += 1;
-    }
-    while first < last && strength(last) < 0.5 * (last.saturating_sub(3).max(first)..last).map(strength).fold(0.0, f64::max) {
-        last -= 1;
-    }
+    let half_way = |from: usize, to: usize| {
+        let line = |k: usize| if from <= to { from + k } else { from - k };
+        let (mut k, mut has) = (0, vec![strength(from)]);
+        while k < from.abs_diff(to) && k < RAMP {
+            let next = strength(line(k + 1));
+            if next - has[k] <= TAIL * next {
+                break;
+            }
+            has.push(next);
+            k += 1;
+        }
+        line(has.iter().position(|s| *s >= 0.5 * has[k]).unwrap_or(k))
+    };
+    first = half_way(first, last);
+    last = half_way(last, first);
     let unsure = unsure_share(&kinds, w, h, if o.columns { [lo, 0, hi, h] } else { [0, lo, w, hi] }).0;
     if o.range.is_none() {
         (lo, hi) = (first, last + 1);

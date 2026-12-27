@@ -4,7 +4,8 @@
 //!
 //! - **They are of the surface:** its area, its first and second moments, and the volume in it. So it doesn't count how it is parted into triangles, nor what it wears, and a
 //!   corner that somebody moved, a face that is gone or one turned over does.
-//! - **A form's has two more,** how many triangles there are and the length of all their edges: a line that was cut into it by hand leaves the surface as it was.
+//! - **A form's has three more,** how many triangles there are, how many of them are joined to another in one face, and the length of all their edges: a line that was cut
+//!   into it by hand leaves the surface as it was, and one along an edge inside a face leaves the triangles too.
 //! - **They are taken in the part's own frame,** about the middle of its points and in shares of its size. So one that was moved, turned, mirrored or scaled whole has the
 //!   print it had, by an older Drydock too, and so has a linked copy.
 
@@ -74,15 +75,21 @@ fn triangles(m: &Mesh) -> u32 {
     (m.corners_len() / 3) as u32
 }
 
+/// How many triangles fewer it would take with one for each face: a line cut through a face makes it two.
+fn joined(m: &Mesh) -> u32 {
+    let faces = (0..m.faces()).filter(|f| m.group_of(*f) == *f).count() as u32;
+    triangles(m).saturating_sub(faces)
+}
+
 /// The print of a form's faces, with its holes closed. `f`: the form as this part has it.
 pub(crate) fn form_print(f: &FormDrawing, faces: &Mesh) -> FormPrint {
-    of_form(f, faces).map_or(FormPrint::None, |m| FormPrint::Of { surface: m.surface, triangles: triangles(faces), edges: m.edges })
+    of_form(f, faces).map_or(FormPrint::None, |m| FormPrint::Of { surface: m.surface, triangles: triangles(faces), joined: joined(faces), edges: m.edges })
 }
 
 /// Whether `faces` are still those that the form had its print from.
 pub(crate) fn has_form_print(f: &FormDrawing, faces: &Mesh) -> bool {
-    let FormPrint::Of { surface, triangles: many, edges } = &f.print else { return false };
-    if triangles(faces) != *many {
+    let FormPrint::Of { surface, triangles: many, joined: inside, edges } = &f.print else { return false };
+    if triangles(faces) != *many || joined(faces) != *inside {
         return false;
     }
     let Some(now) = of_form(f, faces) else { return false };

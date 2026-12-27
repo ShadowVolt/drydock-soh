@@ -554,7 +554,7 @@ mod tests {
             for t in m.tris(f) {
                 m.shape.pos.view().tri(t).into_iter().for_each(|c| b.corner(*c, [0.0, 0.0, 1.0], [0.0; 2], &[0]));
             }
-            b.face(1, &crate::format::geometry::encode_face_attr(&attr), &[], None);
+            b.face(m.kind(f), &crate::format::geometry::encode_face_attr(&attr), &[], None);
         }
         hull(p.id.0, b.finish(None))
     }
@@ -584,13 +584,19 @@ mod tests {
 
     #[test]
     fn an_open_part_is_named_and_hides_what_is_under_it() {
-        // A lid without its first face, that at its far end.
+        // A lid without its underside, and one without its end at x 40, through which one looks in at the fault.
         let lid = block(3, [15.0, -5.0, 3.5], [40.0, 15.0, 6.0]);
         let whole = lid.meshes().next().unwrap();
-        let mut open = MeshBuilder::new(whole.corners_len() / 3, whole.faces() as usize);
-        open.copy_faces(whole, 1..whole.faces());
-        let t = told(&ship(&[slab(), bar(4.0), hull(3, open.finish(Some(whole)))]), None);
-        assert_eq!((t.added.len(), t.skipped), (0, vec![PartId(3)]));
+        for (axis, at, seen) in [(2, 3.5, 0), (0, 40.0, 1)] {
+            let mut open = MeshBuilder::new(whole.corners_len() / 3, whole.faces() as usize);
+            for f in (0..whole.faces()).filter(|f| !whole.shape.pos.view().iter_of(whole.corners(*f)).all(|p| p[axis] == at)) {
+                open.copy_face(whole, f);
+            }
+            let open = open.finish(Some(whole));
+            assert_eq!(open.faces() + 1, whole.faces());
+            let t = told(&ship(&[slab(), bar(4.0), hull(3, open)]), None);
+            assert_eq!((t.added.len(), t.skipped), (seen, vec![PartId(3)]), "open at {at}");
+        }
     }
 
     #[test]

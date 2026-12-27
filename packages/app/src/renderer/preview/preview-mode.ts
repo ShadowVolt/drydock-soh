@@ -84,6 +84,8 @@ export interface PreviewDeps {
   host(): DocumentHost;
   /** Holds the design's steps back from the drawing, or lets them through again (StepGate.hold). */
   holdSteps(on: boolean): void;
+  /** The place to begin at for somebody who stands on a floor and whose eyes are in another space than their feet (room-down.ts placeOverFeet); null: where the view is. */
+  stands?(): api.Vec3 | null;
   /** The drawn surface along a ray, as the editor's view has it (landing.ts partHit). */
   surface(ray: THREE.Ray): { readonly point: api.Vec3 } | null;
   /** Selects one part in object mode, for leaving onto it. */
@@ -1898,7 +1900,7 @@ export class PreviewMode {
     const { toward } = v.basis();
     const ray = v.ray([v.cssSize[0] / 2, v.cssSize[1] / 2]);
     return {
-      eye: v.walkersEye(),
+      eye: this.d.stands?.() ?? v.walkersEye(),
       toward: [-toward[0], -toward[1], -toward[2]],
       lookedAt: this.d.surface(ray)?.point ?? null,
       aboard: false,

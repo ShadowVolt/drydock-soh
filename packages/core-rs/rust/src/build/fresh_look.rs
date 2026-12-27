@@ -75,6 +75,13 @@ pub fn is_plain(a: &FaceAttr) -> bool {
     a.paint == Some(PLAIN) && a.color_theme.is_none_or(|t| t >= crate::texture::finish::THEME_COUNT)
 }
 
+/// Whether a face shows nothing of how its texture lies on it: it names none, and paint at full strength covers what the game puts there (`PLAIN`). A finish and an
+/// effect are looked at by the UVs, so a face with one of them shows them.
+pub fn hides_uvs(a: &FaceAttr) -> bool {
+    let no_finish = a.color_theme.is_none_or(|t| t >= crate::texture::finish::THEME_COUNT);
+    no_finish && a.surface_effect.is_none() && a.tex_index.is_none_or(|t| t == 0) && a.paint.as_ref().is_some_and(|p| p.a == u16::MAX)
+}
+
 /// A mesh with every face Plain, its UVs as they are.
 pub fn all_plain(m: &Arc<Mesh>) -> Arc<Mesh> {
     let attr = flat_attr();

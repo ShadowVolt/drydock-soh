@@ -111,6 +111,19 @@ describe('the tool', () => {
     setBothSides(false);
     expect(r.made[0]!.edits[0]!.args[1]).toMatchObject({ twin: true, platform: { in: 'room-1', whole: true } });
   });
+  it('is cut out of a walked space made outside Drydock where Preferences say to build those again, and leaves it to the core where they say to keep them', async () => {
+    const made = async (resizeWalked: 'leave' | 'remake'): Promise<api.PlatformOptions | undefined> => {
+      settings.resizeWalked = resizeWalked;
+      const floor = open('floor');
+      floor.click!([420, 300], free);
+      await r.settle();
+      floor.dispose();
+      settings.resizeWalked = 'leave';
+      return (r.made.at(-1)!.edits[0]!.args[1] as api.MakeRoomOptions).platform;
+    };
+    expect(await made('remake')).toEqual({ in: 'room-1', whole: true, walkedToo: true });
+    expect(await made('leave')).toEqual({ in: 'room-1', whole: true });
+  });
   it('goes by the height that is typed before the drag', async () => {
     const box = open('box');
     box.hover!([400, 300]);

@@ -196,7 +196,12 @@ mod tests {
         let notes = rounding_notes(&diamond(40.0));
         assert!(notes.len() == 1 && notes[0].ends_with("radius 40 has room for 11.2 ft in section 1"), "{notes:?}");
         assert!(rounding_notes(&diamond(0.0)).is_empty());
-        assert!((widest(&hull(6.0)) - 18.43).abs() < 0.005, "{}", widest(&hull(6.0)));
+        // Of its five points the middle one is widest. It lies 6 / sin - 6 ft in from the corner, on the line between the two sides' ways (-8, 9) and (-4, -6).
+        let [a, b] = [[-8.0, 9.0, 0.0], [-4.0, -6.0, 0.0]].map(|x: Vec3| x.map(|k| k / length(&x)));
+        let between: Vec3 = std::array::from_fn(|k| a[k] + b[k]);
+        let half = distance(&a, &b) / 2.0;
+        let wide = 20.0 + between[0] / length(&between) * (6.0 / half - 6.0);
+        assert!((widest(&hull(6.0)) - wide).abs() < 1e-9, "{} and not {wide}", widest(&hull(6.0)));
         assert!(rounding_notes(&hull(6.0))[0].starts_with("corner 'side': the rounded edge lies up to "));
     }
 

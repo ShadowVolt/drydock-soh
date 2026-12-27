@@ -48,7 +48,7 @@ export class Sketchpad {
   private readonly dotsUnder: THREE.Points;
   private readonly faces: THREE.Mesh;
 
-  constructor(private readonly d: InteriorDeps, name: string, o: { readonly dotPx?: number } = {}) {
+  constructor(private readonly d: InteriorDeps, name: string, o: { readonly dotPx?: number; /** The color of the faces; left out, the shape's. */ readonly fill?: number } = {}) {
     const over = { depthTest: false, depthWrite: false, transparent: true } as const;
     const px = o.dotPx ?? 9;
     this.group.name = name;
@@ -56,7 +56,7 @@ export class Sketchpad {
     this.dashed = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ ...over, vertexColors: true, dashSize: DASH_FT, gapSize: DASH_FT * 0.7 }));
     this.dotsUnder = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ ...over, color: INK.gripEdge, size: px + 3, sizeAttenuation: false }));
     this.dotsAt = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ ...over, vertexColors: true, size: px, sizeAttenuation: false }));
-    this.faces = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: INK.shape, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
+    this.faces = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: o.fill ?? INK.shape, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
     [this.faces, this.solid, this.dashed, this.dotsUnder, this.dotsAt].forEach((m, i) => {
       m.renderOrder = 6 + i;
       m.frustumCulled = false;
@@ -88,7 +88,7 @@ export class Sketchpad {
     this.fill(this.dotsUnder, at);
     this.fill(this.dotsAt, at, dots.flatMap((x) => new THREE.Color(x.color).toArray()));
   }
-  /** Triangles, three corners each, see-through in the shape's color. */
+  /** Triangles, three corners each, see-through. */
   fillFaces(positions: Float32Array | null): void {
     this.fill(this.faces, positions ?? []);
   }

@@ -2,7 +2,7 @@
 // The corners of the picked room, white points on its floor and its ceiling to drag, and a double click on an edge between two adds one: the two walls beside a corner go along, and so does a corner of another piece of the room that stands in the same
 // place. A hallway's corners are corridor-tool.ts's (CorridorCorners), and a room shaped in edit mode has its points there.
 import * as api from '@drydock-soh/core/api';
-import { roomRefOf, type RoomId } from '../../../shared/interior-protocol';
+import { platformOf, roomRefOf, type RoomId } from '../../../shared/interior-protocol';
 import { alongSide, col, into, placed, sub, toward } from '../../../shared/joint-math';
 import { TEXT } from '../../../shared/text';
 import { formatLength } from '../../units';
@@ -18,6 +18,12 @@ import type { InteriorChange } from '../state';
 import { releasePointerHint, showPointerHint } from './line';
 import { recordOf } from './rooms-place';
 
+/** With more corners than this, those are left out that stand nearer than so many pixels to another. */
+const FEW = 12;
+const APART_PX = 22;
+/** What turns by less than this isn't a corner that a Whole Floor has: it goes round the hull there. In degrees. */
+const TURN_DEG = 25;
+
 /** Corners of two pieces nearer than this are one. */
 const SAME_FT = 0.02;
 /** An edge is taken from this near, and is followed in so many steps. */
@@ -31,6 +37,8 @@ interface Corner {
   readonly of: readonly { readonly piece: number; readonly i: number }[];
 }
 interface Held {
+  /** Of a platform, which has its floor alone; `whole`: up to the walls all round. */
+  readonly platform: { readonly whole: boolean } | null;
   readonly room: RoomId;
   readonly frame: api.Mat4;
   readonly pieces: readonly api.Piece[];
@@ -168,6 +176,16 @@ export function topsOf(frame: api.Mat4, pieces: readonly api.Piece[]): readonly 
   return cornersOf(frame, pieces).map((c) => ({ ...c, at: placed(frame, [c.uv[0], c.uv[1], Math.max(...c.of.map((x) => wallTop(pieces[x.piece]!.ceiling, c.uv)))]) }));
 }
 
+/** By how much the outline turns at a corner, in degrees, the most of the pieces that have it. */
+export function turnAt(pieces: readonly api.Piece[], c: Pick<Corner, 'of'>): number {
+  return Math.max(...c.of.map(({ piece, i }) => {
+    const l = pieces[piece]!.outline;
+    const [a, b, n] = [l[(i + l.length - 1) % l.length]!.at, l[i]!.at, l[(i + 1) % l.length]!.at];
+    const [ux, uy, vx, vy] = [b[0] - a[0], b[1] - a[1], n[0] - b[0], n[1] - b[1]];
+    return (Math.abs(Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)) * 180) / Math.PI;
+  }));
+}
+
 /** A side of a piece, and how far along it, 0 to 1. */
 export interface OnSide {
   readonly piece: number;
@@ -210,14 +228,22 @@ export function withoutCorner(pieces: readonly api.Piece[], c: Pick<Corner, 'of'
 
 export class RoomCorners implements GripSource, InteriorDrawing {
   private readonly marks: JointMarks;
+  /** All that there are, and those of them that stand far enough apart on the screen, from where they were looked at. */
+  private all: readonly Corner[] = [];
   private corners: readonly Corner[] = [];
+  private seenFrom: unknown = null;
   private on: Corner | null = null;
   private dragging = false;
   private readonly offs: (() => void)[];
 
   constructor(private readonly d: InteriorDeps) {
     this.marks = new JointMarks(d);
-    this.offs = [d.ctx.view.edit.onChange(() => this.follow()), d.held.onChange(() => this.draw()), d.ctx.jobs.interior.onChange(() => this.follow())];
+    this.offs = [
+      d.ctx.view.onDraw(() => {
+        if (this.all.length > FEW && d.ctx.view.viewport.orbit !== this.seenFrom && !this.hidden) this.space();
+      }),
+      d.ctx.view.edit.onChange(() => this.follow()), d.held.onChange(() => this.draw()), d.ctx.jobs.interior.onChange(() => this.follow()),
+    ];
   }
   takes(px: Px): boolean {
     return this.cornerAt(px) !== null;
@@ -270,7 +296,7 @@ export class RoomCorners implements GripSource, InteriorDrawing {
     const v = this.d.ctx.view.viewport;
     h.pieces.forEach((p, piece) => p.outline.forEach((a, side) => {
       const b = p.outline[(side + 1) % p.outline.length]!;
-      for (const high of [(at: api.Vec2) => heightOf(p.floor, at), (at: api.Vec2) => wallTop(p.ceiling, at)]) {
+      for (const high of [(at: api.Vec2) => heightOf(p.floor, at), ...(h.platform ? [] : [(at: api.Vec2) => wallTop(p.ceiling, at)])]) {
         const place = (t: number): api.Vec3 => {
           const at = alongSide(a.at, b.at, a.bulge ?? 0, t);
           return placed(h.frame, [at[0], at[1], high(at)]);
@@ -305,7 +331,7 @@ export class RoomCorners implements GripSource, InteriorDrawing {
     const [room, more] = state.rooms;
     if (room === undefined || more !== undefined || state.tool !== null || state.space === 'walked' || ctx.view.edit.on || ctx.jobs.interior.now !== 'layout') return null;
     const r = recordOf(this.d, room);
-    return r?.seen.kind === 'pieces' ? { room, frame: r.frame, pieces: r.seen.pieces } : null;
+    return r?.seen.kind === 'pieces' ? { room, frame: r.frame, pieces: r.seen.pieces, platform: platformOf(r) } : null;
   }
   private cornerAt(px: Px): Corner | null {
     let best: { readonly c: Corner; readonly off: number } | null = null;
@@ -320,12 +346,33 @@ export class RoomCorners implements GripSource, InteriorDrawing {
   }
   private follow(): void {
     const h = this.room();
-    this.corners = h ? [...cornersOf(h.frame, h.pieces), ...topsOf(h.frame, h.pieces)] : [];
+    const low = h ? cornersOf(h.frame, h.pieces) : [];
+    this.all = !h ? [] : h.platform ? (h.platform.whole ? low.filter((c) => turnAt(h.pieces, c) >= TURN_DEG) : low) : [...low, ...topsOf(h.frame, h.pieces)];
+    this.corners = this.apart();
     if (this.on !== null) {
       this.on = null;
       showPointerHint(this.d, null);
     }
     this.draw();
+  }
+  /** The corners that can be told apart from here, the sharpest first. */
+  private apart(): readonly Corner[] {
+    const { viewport } = this.d.ctx.view;
+    this.seenFrom = viewport.orbit;
+    if (this.all.length <= FEW) return this.all;
+    const { pieces } = this.room()!;
+    const kept: { readonly c: Corner; readonly px: Px }[] = [];
+    for (const c of [...this.all].sort((a, b) => turnAt(pieces, b) - turnAt(pieces, a))) {
+      const px = viewport.project(c.at);
+      if (kept.every((k) => Math.hypot(k.px[0] - px[0], k.px[1] - px[1]) >= APART_PX)) kept.push({ c, px });
+    }
+    return kept.map((k) => k.c);
+  }
+  /** The view went elsewhere: others can be told apart now. */
+  private space(): void {
+    const was = this.corners;
+    this.corners = this.apart();
+    if (was.length !== this.corners.length || was.some((c, i) => c !== this.corners[i])) this.draw();
   }
   private draw(): void {
     this.marks.set(this.hidden ? [] : this.corners.map((c): JointMark => ({ dot: c.at, colour: c === this.on ? JOINT_COLOURS.handleOn : INK.grip })));

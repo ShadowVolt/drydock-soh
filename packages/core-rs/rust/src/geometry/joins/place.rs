@@ -184,8 +184,9 @@ impl CrossLine {
     }
 }
 
-/// How many ways out of a place are tried.
+/// How many ways out of a place are tried, and how many for a picture of one that is shut in on all of these: up a gap of 2 by 6 ft and 30 deep goes one in a thousand.
 const WAYS: usize = 200;
+const FINE_WAYS: usize = 8000;
 /// How far from the place a way begins: past the faces it lies on.
 const CLEAR_FT: f64 = 0.02;
 /// Two pictures whose ways make less than about 25 degrees (its cosine) are the same one twice.
@@ -213,15 +214,20 @@ fn is_open(at: &Vec3, way: &Vec3, all: &[Skin], reach: f64, last: &Cell<usize>) 
 
 /// The ways out of a place, as unit vectors all round it, on which nothing of `all` lies out to beyond the ship; the first `most` of them.
 pub(super) fn open_ways(at: &Vec3, all: &[Skin], most: usize) -> Vec<Vec3> {
+    open_ways_of(WAYS, at, all, most)
+}
+
+/// The same, of so many that are tried.
+fn open_ways_of(tried: usize, at: &Vec3, all: &[Skin], most: usize) -> Vec<Vec3> {
     let reach = beyond(at, all);
     // On a spiral from one pole of a ball to the other.
     let way = |i: usize| {
-        let z = 1.0 - (2 * i + 1) as f64 / WAYS as f64;
+        let z = 1.0 - (2 * i + 1) as f64 / tried as f64;
         let (r, turn) = ((1.0 - z * z).sqrt(), i as f64 * PI * (3.0 - 5f64.sqrt()));
         [r * cos(turn), r * sin(turn), z]
     };
     let last = Cell::new(0);
-    (0..WAYS).map(way).filter(|w| is_open(at, w, all, reach, &last)).take(most).collect()
+    (0..tried).map(way).filter(|w| is_open(at, w, all, reach, &last)).take(most).collect()
 }
 
 /// Further than anything of `all` is from a place.
@@ -256,7 +262,10 @@ fn sides(a: &Solid, b: &Solid, at: &Vec3, gap_ft: f64, all: &[Skin]) -> Vec<Vec3
     let along = unit_recip_over(&line, length(&line), 1e-3).unwrap_or_else(|| unit_across(&out));
     let wanted = [1.0, -1.0].map(|s| unit_recip_or_zero(&add(&out, &scale(&along, s))));
     let (far, last) = (beyond(at, all), Cell::new(0));
-    let ways = open_ways(at, all, WAYS);
+    let mut ways = open_ways(at, all, WAYS);
+    if ways.is_empty() {
+        ways = open_ways_of(FINE_WAYS, at, all, FINE_WAYS);
+    }
     if ways.is_empty() {
         return wanted.to_vec();
     }

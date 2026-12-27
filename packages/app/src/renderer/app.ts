@@ -22,6 +22,7 @@ import { bridgePort, WindowDoc } from './worker-host';
 import { partsInWords } from './view/part-names';
 import { labelWithProp, rowLabel, Selection } from './view/picking';
 import { rowOf } from './view/part-rows';
+import { placeOverFeet } from './view/room-down';
 import { ViewPane } from './view/view-pane';
 import { registerEffectActions, viewEffects } from './view/effect-clock';
 import { GameLook } from './view/game-look';
@@ -507,6 +508,7 @@ async function start(): Promise<void> {
     viewport: view.viewport,
     host: () => session.host,
     holdSteps: (on) => view.steps.hold(on),
+    stands: () => placeOverFeet(session.host.design, moves.standingFeet, moves.standingEye),
     surface: (ray) => partHit(view.scene, ray, view.shown.snapSkip()),
     select: (part) => {
       if (view.shown.unpickable().has(part)) return;
