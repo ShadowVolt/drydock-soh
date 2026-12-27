@@ -27,7 +27,7 @@ use crate::mesh::Mesh;
 use crate::model::change::Who;
 use crate::model::document::DesignDocument;
 use crate::model::edit::{Command, Cx, Edit, State};
-use crate::model::mat4::{apply_point, Mat4};
+use crate::model::mat4::{apply_point, multiply, Mat4};
 use crate::vec3::{add_scaled, box_of, cross, distance, length, lerp, scale, sub, Vec3};
 use std::sync::Arc;
 
@@ -337,6 +337,42 @@ fn a_hallway_nobody_gets_through_comes_apart() {
         x.go(&step(-up));
         x.walks_in(&format!("moved by {up} and back"));
     }
+}
+
+/// A long platform before a mouth in a round or a leaning wall: moved up or down, the hallway can be walked by the lowest and the highest body, or it is apart and that is said. A slab at the height of people's
+/// middle holds them up there, and the way under it has a leaning end, which takes nobody up over it.
+#[test]
+fn a_slab_before_a_mouth_in_a_leaning_wall_is_told() {
+    const LEANS: &str = r#"{"shape":"mesh","args":[[[-36,-30,-20],[36,-30,-20],[36,30,-20],[-36,30,-20],[-30,-30,20],[30,-30,20],[30,30,20],[-30,30,20]],[[3,2,1,0],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]]]}"#;
+    let (mut apart, mut joined_up) = (0, 0);
+    for (shape, wall) in [(BALL, 39.8), (LEANS, 32.9)] {
+        for gravity in [true, false] {
+            let mut x = Ship::new(shape, gravity);
+            x.pull_by([wall, 0.0, 0.0], 30.0).unwrap();
+            // Along the hallway's own way, which goes out square to the wall.
+            let f = room(x.s(), "Hallway").frame;
+            let deck = multiply(&f, &moved([-22.5, 0.0, 0.0]));
+            x.go(&format!(r##"{{"op":"makeRoom","args":[{{"starter":"box","size":[45,8,5],"frame":{deck:?}}},{{"name":"Stage","platform":{{"in":"$Big","joint":"#0"}}}}]}}"##));
+            let start = bytes(x.s()).unwrap();
+            for up in [0.0, -3.3, 1.0, 2.0, 2.6, 3.0, 3.3, 3.6, 4.0, 5.0] {
+                let what = format!("{wall}, gravity {gravity}, up by {up}");
+                let told = if up == 0.0 { vec![] } else { x.go(&format!(r#"{{"op":"transformParts","args":[[{HULL}],{:?}]}}"#, moved([0.0, 0.0, up]))) };
+                let ships = orders(x.s().design());
+                let free = |h: f64, y: f64| {
+                    let [a, b] = [12.0, -14.0].map(|along| apply_point(&f, &[along, y, h]));
+                    ships.iter().all(|d| stopped(d, &a, &b, 0.02, flight_state()).is_none() && stopped(d, &b, &a, 0.02, flight_state()).is_none())
+                };
+                let walks = [2.95, 3.15].into_iter().all(|h| [0.0, 1.1, -1.1].into_iter().any(|y| free(h, y)));
+                let joined = gaps(x.s()) == [None];
+                assert_eq!(joined, walks, "{what}: {told:?}");
+                assert_eq!(joined, !told.iter().any(|t| t.contains("came apart")), "{what}: {told:?}");
+                if joined { joined_up += 1 } else { apart += 1 }
+                assert!(up == 0.0 || x.doc.undo().is_some());
+                assert!(bytes(x.s()).unwrap() == start, "{what}: undone, it is another ship");
+            }
+        }
+    }
+    assert!(apart > 0 && joined_up > 0, "{apart} apart, {joined_up} joined");
 }
 
 #[test]
