@@ -14,7 +14,6 @@ use crate::checks::problem::{format_game_number, CheckResult, Problem, ProblemSo
 use crate::checks::volumes::{allocations, VolumeKey};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
-use crate::format::parts::Part;
 use crate::format::units::FEET_PER_METER;
 use crate::geometry::volume::hull_volume;
 use crate::given::stopped;

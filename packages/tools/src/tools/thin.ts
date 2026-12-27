@@ -91,7 +91,7 @@ export const thinTools: readonly ToolDef[] = Object.freeze([
   thin(
     'see_loft_sections',
     "Draws a loft's section profiles, points numbered, before anything is made.",
-    { spec: { type: 'object', required: true, description: 'the spec add_section_loft takes' } },
+    { spec: { type: 'object', required: true, description: 'the spec add_section_loft takes; along an axis, [u, v] is [y, z] for x, [z, x] for y, [x, y] for z' } },
     editTools,
     'add_section_loft',
     ({ spec }) => ({ spec, preview: true }),
@@ -131,7 +131,7 @@ export const thinTools: readonly ToolDef[] = Object.freeze([
     'Lofts a part again from new sections: it keeps its id, name, twin, group and cuts.',
     {
       part: { type: 'integer', required: true, description: 'the Hull or Mesh part' },
-      spec: { type: 'object', required: true, description: 'the spec add_section_loft takes' },
+      spec: { type: 'object', required: true, description: 'the spec add_section_loft takes; along an axis, [u, v] is [y, z] for x, [z, x] for y, [x, y] for z' },
       clear_cuts: { type: 'boolean', description: 'true to drop its cuts' },
     },
     editTools,

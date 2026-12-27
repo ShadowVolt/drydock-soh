@@ -4,7 +4,7 @@
 
 /** What a companion change changed, in words, by companion key. */
 export const COMPANION_WORDS = Object.freeze({
-  stationSets: 'the station sets changed', probes: 'the saved probes changed',
+  stationSets: 'the station sets changed', probes: 'the saved routes changed',
   references: 'the reference pictures changed', symmetry: 'the live symmetry changed', links: 'the linked copies changed', sketches: 'the sketches changed',
   names: 'the part names changed', hiddenFaces: 'the hidden faces changed', doors: 'the door records changed',
   library: 'the props changed', props: 'the placed props changed', surface: 'the texture list changed', systems: 'the chosen quality changed', newPartType: 'the remembered type for new shapes changed',

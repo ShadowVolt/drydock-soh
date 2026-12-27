@@ -109,11 +109,33 @@ const ELEMENTS = (what: string): S => ({
 });
 
 export type BodyOp = Extract<EditOp, 'addBody' | 'setPoints' | 'setLines' | 'setAreas' | 'setBody' | 'setCutter'>;
+/** A ready-made shape by name, centered on the ship's origin unless `frame` moves it. */
+const READY: S = object(
+  {
+    primitive: object(
+      {
+        kind: { enum: ['box', 'wedge', 'cylinder', 'cone', 'sphere', 'capsule', 'torus'] },
+        sizeFt: numbers(3, 'box, wedge: [x, y, z] in feet'),
+        radiusFt: { type: 'number', description: 'cylinder, cone, sphere, capsule' },
+        heightFt: { type: 'number', description: 'cylinder, cone, capsule' },
+        ringRadiusFt: { type: 'number', description: 'torus' },
+        tubeRadiusFt: { type: 'number', description: 'torus' },
+        sides: { type: 'integer', minimum: 3, maximum: 64, description: 'round when left out' },
+        axis: { enum: ['x', 'y', 'z'], description: "which way it stands, 'z' by default" },
+        slope: { enum: ['x+', 'x-', 'y+', 'y-'], description: 'wedge: the side its slope faces' },
+      },
+      'what it is', ['sizeFt', 'radiusFt', 'heightFt', 'ringRadiusFt', 'tubeRadiusFt', 'sides', 'axis', 'slope'],
+    ),
+    frame: numbers(16, "where it goes: a 4x4 matrix row by row; its center is the 4th, 8th and 12th"),
+  },
+  'a ready-made shape', ['frame'],
+);
+
 export const BODY_DOCS: Readonly<Record<BodyOp, EditDoc>> = {
   addBody: {
-    summary: 'Makes a part from points, lines and areas that stay open to change.',
+    summary: "Makes a box, wedge, cylinder, cone, sphere, capsule or torus, as shape { primitive: { kind: 'box', sizeFt: [20, 40, 10] }, frame? }, or a part from points, lines and areas.",
     params: {
-      shape: SHAPE,
+      shape: { anyOf: [READY, SHAPE], description: "a ready-made shape, or a net" },
       opts: object({ type: { enum: ['Hull', 'Mesh'], description: "the new part's type; 'Hull' by default" }, group: { type: 'string', description: "the new part's group" }, bothSides: flag('a linked mirrored copy on the other side of the ship'), flatColor: flag('one flat color and no texture'), alike: flag("both halves stay alike about the ship's middle") }, 'options', ['type', 'group', 'bothSides', 'flatColor', 'alike']),
     },
   },

@@ -272,8 +272,9 @@ fn rounded_rect(what: &str, width: f64, height: f64, radius: &OneOrFour, segment
     }
     for (name, a, b, len) in [("+u", r[0], r[3], h), ("+v", r[0], r[1], w), ("-u", r[1], r[2], h), ("-v", r[2], r[3], w)] {
         if a + b > len + 1e-9 {
-            let len = metres(len);
-            return refused(what, format!("the corners on the {name} side are rounded by {} and {}, more than the side is long ({len}); use radii that add up to at most {len} there", metres(a), metres(b)));
+            let ft = |v: f64| format!("{} ft", to_js_string((v * 100.0).round() / 100.0));
+            let len = ft(len);
+            return refused(what, format!("the corners on the {name} side are rounded by {} and {}, more than the side is long ({len}); use radii that add up to at most {len} there", ft(a), ft(b)));
         }
     }
     let a = w / 2.0;

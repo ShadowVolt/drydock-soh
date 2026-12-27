@@ -553,11 +553,24 @@ pub fn picture_outline(file: &[u8], o: &OutlineOptions) -> Result<Outlined, SohE
     let [mut lo, mut hi] = o.range.map_or([0, lines], |[a, b]| [a.floor() as usize, b.ceil() as usize]);
     let filled = |l: &usize| (0..long).any(|i| solid(*l, i));
     let (Some(first), Some(last)) = ((lo..hi).find(filled), (lo..hi).rev().find(filled)) else {
-        return Ok(Outlined::Unclear("nothing there differs enough from the background"));
+        // A pale drawing: which way to move the contrast, and to what.
+        let why = if contrast > 10.0 {
+            "nothing there differs enough from the background; try contrast 10"
+        } else if contrast > 5.0 {
+            "nothing there differs enough from the background; try contrast 5"
+        } else {
+            "nothing there differs enough from the background"
+        };
+        return Ok(Outlined::Unclear(why));
     };
     let (unsure, steps) = unsure_share(&kinds, w, h, if o.columns { [lo, 0, hi, h] } else { [0, lo, w, hi] });
     if unsure > UNSURE || steps > GRAIN * ((hi - lo) * long) as f64 {
-        return Ok(Outlined::Unclear("too much of the edge is no clear step between the shape and the background; try another contrast, or measure along a line"));
+        let why = if contrast > 20.0 {
+            "too much of the edge is no clear step between the shape and the background; try a lower contrast, such as 20, or measure along a line"
+        } else {
+            "too much of the edge is no clear step between the shape and the background; try a higher contrast, such as 40, or measure along a line"
+        };
+        return Ok(Outlined::Unclear(why));
     }
     if o.range.is_none() {
         (lo, hi) = (first, last + 1);

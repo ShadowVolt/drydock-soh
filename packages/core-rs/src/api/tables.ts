@@ -4301,7 +4301,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   addSectionLoft: {
-    summary: 'Lofts sections along an axis, frames or a path into a new or replaced Hull or Mesh part.',
+    summary: "Lofts sections along an axis, frames or a path into a new or replaced Hull or Mesh part. Along an axis, a profile's [u, v] is [y, z] for x, [z, x] for y, [x, y] for z.",
     params: {
       spec: {
         anyOf: [
