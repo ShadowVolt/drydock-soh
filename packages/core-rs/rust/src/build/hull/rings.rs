@@ -9,6 +9,8 @@
 //! - **A side is parted along the diagonal that its light runs over best** (`Frame::turned`), never by which place comes first: a half's image goes round the
 //!   other way, and both sides of the ship have to catch the light alike. Whoever reads the skin (`Skin`) asks the same answer.
 //! - `smooth` adds three rings to every stretch of 0.25 m or more: a curve through all sections whose slope never takes it past a neighbor.
+//! - **A round corner between two sections** is five points with a curve each. Where the round changes quickly they overtake one another and the skin folds.
+//!   A form that can't be made so has the places and the radii of its corners on the curve, and the rounds drawn from them (`Rounds`, `clear_build`).
 //! - The solid is closed and outward (`check_closed_solid`) when both ends are, or Cut and Plates refuse it.
 //!
 //! `Skin` finds places on a form again after it changed, for form_ways.rs.
@@ -16,13 +18,12 @@
 //! Prior art: the slopes of the curve are limited as in Fritsch and Carlson's monotone cubic interpolation (SIAM J. Numer. Anal. 17, 1980): a slope of
 //! at most three times that of either stretch beside it keeps the curve between their ends.
 
-use super::frames::MAX_SWEEP_PAIRS;
+use super::frames::{point_text, MAX_SWEEP_PAIRS};
 use super::kernel::{closest_on_tri, faces_of_polys, lerp_corner, planar_uv, Corner, Poly, Tri, TriGrid};
 use super::rim::{hole_inside_outer, holes_disjoint, inset_polygon, is_simple_polygon, signed_area2, triangulate_with_holes};
 use crate::build::clean::clean_faces;
 use crate::build::fresh_look::{laid_polygon, tiles_round, TILE_FT};
 use crate::build::shapes::{MAX_LOFT_POINTS, MAX_PROFILE_POINTS, MIN_EDGE_FT};
-use crate::checks::triangle_budget::{max_shape_triangles, over_budget, triangles};
 use crate::companion::drawings::{section_axes, FormDrawing, FormEnds, FormHole, FormSection, HoleMode, IMAGE};
 use crate::companion::outline::{Outline, OutlineCorner, WhyNot, ROUND_POINTS};
 use crate::companion::Text;
@@ -31,7 +32,7 @@ use crate::format::units::FEET_PER_METER;
 use crate::geometry::normals::{fallback_min_dot, SMOOTH_CREASE_DEG};
 use crate::geometry::rasterise::{tri_collapsed, tri_normal};
 use crate::js::jsmath::cos;
-use crate::js::jsnum::{fround, js_round};
+use crate::js::jsnum::{fround, js_round, to_locale_en_us};
 use crate::mesh::{Columns, Mesh};
 use crate::model::index::QuickMap;
 use crate::model::mat4::{apply_vector, invert_affine, Mat4, PointMap};
@@ -269,33 +270,90 @@ pub fn section_points(f: &FormDrawing) -> Vec<Vec<Vec2>> {
     f.sections.iter().map(of).collect()
 }
 
-/// Evaluates a loop (outer or custom hole) in local `(across, up, along)` coordinates at `(s, t)`.
-/// Returns `(actual_loop, sharp_loop)` with half mirroring applied if `half` is true.
-fn eval_local_ring(sections: &[Vec<Vec3>], own: usize, at: &[f64], smooth: bool, half: bool, s: usize, t: f64) -> (Vec<Vec3>, Vec<Vec3>) {
-    let raw: Vec<Vec3> = if t == 0.0 || s + 1 >= sections.len() {
-        sections[s].clone()
-    } else if !smooth || sections.len() < 3 || (at[s + 1] - at[s]).abs() < CURVED_FT {
-        sections[s].iter().zip(&sections[s + 1]).map(|(a, b)| lerp(a, b, t)).collect()
-    } else {
-        let h = at[s + 1] - at[s];
-        let (t2, t3) = (t * t, t * t * t);
-        (0..sections[s].len())
-            .map(|j| {
-                let (a, b) = (&sections[s][j], &sections[s + 1][j]);
-                let curve = |k: usize| {
-                    let from = slope(&|i| sections[i][j][k], at, s, s);
-                    let to = slope(&|i| sections[i][j][k], at, s + 1, s);
-                    (2.0 * t3 - 3.0 * t2 + 1.0) * a[k] + (t3 - 2.0 * t2 + t) * h * from + (3.0 * t2 - 2.0 * t3) * b[k] + (t3 - t2) * h * to
-                };
-                [curve(0), curve(1), a[2] + (b[2] - a[2]) * t]
-            })
-            .collect()
-    };
-    let expand = |l: &[Vec3]| -> Vec<Vec3> {
-        let images = l.iter().rev().filter(|_| half).map(|p| [0.0 - p[0], p[1], p[2]]);
-        l.iter().copied().chain(images).collect()
-    };
-    (expand(&raw[..own]), expand(&raw[own..]))
+/// What of a round corner is on the curve between two sections.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Rounds {
+    /// Each of its five points.
+    ByPoint,
+    /// The corner's place and its radius: the round is drawn from them.
+    ByCorner,
+}
+
+/// A line of a form through all of its sections: its outline, or that of a hole.
+struct Line<'a> {
+    axis: crate::companion::Axis,
+    corners: &'a [Text],
+    sections: &'a [FormSection],
+    half: bool,
+    /// Which corners are round in some section.
+    round: &'a [bool],
+    /// Where each section is along the form.
+    at: &'a [f64],
+    smooth: bool,
+    rounds: Rounds,
+    /// Each section's places, and after them those its corners would have if they were sharp.
+    drawn: Vec<Vec<Vec3>>,
+}
+
+impl<'a> Line<'a> {
+    fn outline(f: &'a FormDrawing, layout: &'a Layout, at: &'a [f64], rounds: Rounds) -> Line<'a> {
+        Line::of(f, (&f.corners, &f.sections, f.half), layout, at, rounds)
+    }
+
+    fn of(f: &FormDrawing, (corners, sections, half): (&'a [Text], &'a [FormSection], bool), layout: &'a Layout, at: &'a [f64], rounds: Rounds) -> Line<'a> {
+        let drawn = sections.iter().map(|s| section_places_of(f.axis, corners, half, s, &layout.round).concat()).collect();
+        Line { axis: f.axis, corners, sections, half, round: &layout.round, at, smooth: f.smooth, rounds, drawn }
+    }
+
+    /// The ring `t` of the way from section `s` to the next, a half's images included: its places, and where they would be if its corners were sharp. Each across,
+    /// up and along the form. All that is made between two sections, the outline and the holes, comes from here.
+    fn ring(&self, (s, t): (usize, f64)) -> (Vec<Vec3>, Vec<Vec3>) {
+        let raw: Vec<Vec3> = if t == 0.0 || s + 1 >= self.sections.len() {
+            self.drawn[s].clone()
+        } else if !is_curved(self.at, self.smooth, s) {
+            self.drawn[s].iter().zip(&self.drawn[s + 1]).map(|(a, b)| lerp(a, b, t)).collect()
+        } else {
+            match self.rounds {
+                Rounds::ByPoint => {
+                    let on = |j: usize, k: usize| between(self.at, &|i| self.drawn[i][j][k], s, t, true);
+                    let along = |j: usize| self.drawn[s][j][2] + (self.drawn[s + 1][j][2] - self.drawn[s][j][2]) * t;
+                    (0..self.drawn[s].len()).map(|j| [on(j, 0), on(j, 1), along(j)]).collect()
+                }
+                Rounds::ByCorner => section_places_of(self.axis, self.corners, self.half, &self.section_between(s, t), self.round).concat(),
+            }
+        };
+        let expand = |l: &[Vec3]| -> Vec<Vec3> {
+            let images = l.iter().rev().filter(|_| self.half).map(|p| [0.0 - p[0], p[1], p[2]]);
+            l.iter().copied().chain(images).collect()
+        };
+        let (places, sharp) = raw.split_at(raw.len() / 2);
+        (expand(places), expand(sharp))
+    }
+
+    /// A section on the curve: the place of each corner and its radius.
+    fn section_between(&self, s: usize, t: f64) -> FormSection {
+        let [across, up, along] = section_axes(self.axis);
+        let on = |value: &dyn Fn(&FormSection) -> f64| between(self.at, &|i| value(&self.sections[i]), s, t, true);
+        let (a, b) = (&self.sections[s], &self.sections[s + 1]);
+        let place = |j: usize| {
+            let mut p = [0.0; 3];
+            (p[across], p[up]) = (on(&|x| x.places[j][across]), on(&|x| x.places[j][up]));
+            p[along] = a.places[j][along] + (b.places[j][along] - a.places[j][along]) * t;
+            p
+        };
+        FormSection {
+            id: a.id.clone(),
+            at: a.at + (b.at - a.at) * t,
+            places: (0..a.places.len()).map(place).collect(),
+            radii: (0..a.radii.len()).map(|j| on(&|x| x.radii[j])).collect(),
+            extra: None,
+        }
+    }
+}
+
+/// Whether the stretch after section `s` has rings of the curve.
+fn is_curved(at: &[f64], smooth: bool, s: usize) -> bool {
+    smooth && at.len() >= 3 && s + 1 < at.len() && !((at[s + 1] - at[s]).abs() < CURVED_FT)
 }
 
 /// The ring stations `[(section, t)]` emitted for a form with `at` section stations.
@@ -303,12 +361,7 @@ fn form_stations(at: &[f64], smooth: bool) -> Vec<(usize, f64)> {
     let mut out = vec![];
     for s in 0..at.len() {
         out.push((s, 0.0));
-        if !smooth || at.len() < 3 || s + 1 == at.len() || (at[s + 1] - at[s]).abs() < CURVED_FT {
-            continue;
-        }
-        for t in BETWEEN {
-            out.push((s, t));
-        }
+        out.extend(BETWEEN.iter().filter(|_| is_curved(at, smooth, s)).map(|t| (s, *t)));
     }
     out
 }
@@ -328,36 +381,60 @@ fn to_ship_ring(section: usize, on: f64, places: &[Vec3], sharp: &[Vec3], axes: 
     }
 }
 
-/// The rings of a form in the ship: its sections, and between them those of the curve.
-pub(super) fn form_rings(f: &FormDrawing, layout: &Layout) -> Vec<Ring> {
-    let axes = section_axes(f.axis);
-    let own = layout.n / if f.half { 2 } else { 1 };
-    let sections: Vec<Vec<Vec3>> = f.sections.iter().map(|s| section_places(f, s, &layout.round).concat()).collect();
+/// The places in the ship of a form's sections, roundings included.
+pub fn drawn_places(f: &FormDrawing) -> Vec<Vec3> {
+    let (layout, axes, map) = (Layout::of(f), section_axes(f.axis), PointMap::new(&f.frame));
     let at: Vec<f64> = f.sections.iter().map(|s| s.at).collect();
-    let map = PointMap::new(&f.frame);
-    form_stations(&at, f.smooth)
-        .into_iter()
-        .map(|(s, t)| {
-            let (places, sharp) = eval_local_ring(&sections, own, &at, f.smooth, f.half, s, t);
-            to_ship_ring(s, t, &places, &sharp, axes, &map)
+    let line = Line::outline(f, &layout, &at, Rounds::ByPoint);
+    (0..f.sections.len())
+        .flat_map(|s| {
+            let (places, sharp) = line.ring((s, 0.0));
+            to_ship_ring(s, 0.0, &places, &sharp, axes, &map).places
         })
         .collect()
 }
 
-/// The places in the ship of a form's sections, roundings included.
-pub fn drawn_places(f: &FormDrawing) -> Vec<Vec3> {
-    form_rings(f, &Layout::of(f)).into_iter().filter(|r| r.on == 0.0).flat_map(|r| r.places).collect()
+/// Why a form has more points than one can have, with what of it would fit; None for one that hasn't.
+fn too_many_points(f: &FormDrawing, layout: &Layout) -> Option<String> {
+    let (most, most_each) = (MAX_LOFT_POINTS as usize, MAX_PROFILE_POINTS as usize);
+    // A smooth form's rings between its sections count, those of its last one and of its short stretches too.
+    let (count, n, rings) = (f.sections.len(), layout.n, if f.smooth { 1 + BETWEEN.len() } else { 1 });
+    let all = count * rings * n;
+    if n <= most_each && all <= most {
+        return None;
+    }
+    let number = |x: usize| to_locale_en_us(x as f64, 0, 0);
+    let why = if n > most_each {
+        format!("its {count} sections have {n} points each, and a section can have {most_each}")
+    } else {
+        let with = if f.smooth { " with the rings between them" } else { "" };
+        format!("its {count} sections of {n} points each make {} points{with}, and a form can have {}", number(all), number(most))
+    };
+    // As many sections of these corners, and as many corners in these sections. A half's image has as many points as the half.
+    let sections = Some(most / (rings * n)).filter(|k| n <= most_each && *k >= 2);
+    let (sides, least, a_side) = if f.half { (2, 2, " a side") } else { (1, 3, "") };
+    let room = most_each.min(most / (rings * count).max(1)) / sides;
+    let (corners, round) = (f.corners.len(), layout.round.iter().filter(|r| **r).count());
+    let fewer = if corners <= room {
+        let k = (room - corners) / (ROUND_POINTS - 1);
+        let k = if k == 0 { "no".to_owned() } else { k.to_string() };
+        Some(format!("{k} round corner{}{a_side} in place of {round}", if k == "1" { "" } else { "s" }))
+    } else {
+        let sharp = if round > 0 { ", all of them sharp" } else { "" };
+        (room >= least).then(|| format!("{room} corners{a_side} in place of {corners}{sharp}"))
+    };
+    Some(match (sections, fewer) {
+        (Some(k), Some(fewer)) => format!("{why}. {k} such sections fit, or these {count} with {fewer}"),
+        (Some(k), None) => format!("{why}. {k} such sections fit"),
+        (None, Some(fewer)) => format!("{why}. These {count} fit with {fewer}"),
+        (None, None) => format!("{why}. Use fewer sections and fewer corners"),
+    })
 }
 
 /// Refuses a form that nothing can be made of, before anything is.
 fn check_sections(f: &FormDrawing, layout: &Layout) -> Result<(), SohError> {
-    let rings = f.sections.len() * if f.smooth { 1 + BETWEEN.len() } else { 1 };
-    let tris = 2 * rings * layout.n;
-    if tris as f64 > max_shape_triangles() {
-        return Err(over_budget("can't make this form", &format!("its sections make up to {}", triangles(tris as f64)), Some(". Use fewer sections or fewer corners"), None));
-    }
-    if layout.n as f64 > MAX_PROFILE_POINTS || (rings * layout.n) as f64 > MAX_LOFT_POINTS {
-        return refused(format!("its {} sections of {} points each are too many. Use fewer sections or fewer corners", f.sections.len(), layout.n));
+    if let Some(why) = too_many_points(f, layout) {
+        return refused(why);
     }
     let [across, up, _] = section_axes(f.axis);
     for (i, s) in f.sections.iter().enumerate() {
@@ -795,9 +872,7 @@ fn dedup_ring(ring: &Ring, ids: &[u32]) -> Vec<Vec3> {
 fn build_local_holes(
     f: &FormDrawing,
     outer_layout: &Layout,
-    outer_sections_local: &[Vec<Vec3>],
-    outer_own: usize,
-    at: &[f64],
+    outer: &Line,
     base_stations: &[(usize, f64)],
 ) -> Result<Vec<LocalHoleLoop>, SohError> {
     if f.holes.is_empty() {
@@ -806,11 +881,7 @@ fn build_local_holes(
     if f.ends == FormEnds::Both {
         return refused("open at least one end (Start, End, or None) for a form with holes");
     }
-    let axes = section_axes(f.axis);
-    let across = axes[0];
-    let outer_local_at = |st: (usize, f64)| -> (Vec<Vec3>, Vec<Vec3>) {
-        eval_local_ring(outer_sections_local, outer_own, at, f.smooth, f.half, st.0, st.1)
-    };
+    let (across, at) = (section_axes(f.axis)[0], outer.at);
     let outer_uv_of = |places: &[Vec3]| -> Vec<Vec2> { places.iter().map(|p| [p[0], p[1]]).collect() };
 
     let mut follow_count = 0usize;
@@ -854,7 +925,7 @@ fn build_local_holes(
                 let mut local_places = Vec::with_capacity(stations.len());
                 let mut local_sharp = Vec::with_capacity(stations.len());
                 for &st in &stations {
-                    let (o_places, o_sharp) = outer_local_at(st);
+                    let (o_places, o_sharp) = outer.ring(st);
                     let o_uv = outer_uv_of(&o_places);
                     let inset_uv = inset_polygon(&o_uv, h.thickness)
                         .map_err(|why| SohError::new(format!("can't make this form: {label} at {}: {why}", section_name(st.0))))?;
@@ -932,16 +1003,12 @@ fn build_local_holes(
                     h.sections.clone()
                 };
                 let h_layout = Layout::of_parts(&h.corners, &work_sections, use_half);
-                let h_own = h_layout.n / if use_half { 2 } else { 1 };
-                let h_sections_local: Vec<Vec<Vec3>> = work_sections
-                    .iter()
-                    .map(|s| section_places_of(f.axis, &h.corners, use_half, s, &h_layout.round).concat())
-                    .collect();
+                let line = Line::of(f, (&h.corners, &work_sections, use_half), &h_layout, at, outer.rounds);
 
                 let mut places_0 = Vec::with_capacity(stations.len());
                 let mut sharp_0 = Vec::with_capacity(stations.len());
                 for &st in &stations {
-                    let (mut p, mut sh) = eval_local_ring(&h_sections_local, h_own, at, f.smooth, use_half, st.0, st.1);
+                    let (mut p, mut sh) = line.ring(st);
                     if flip_u {
                         p.iter_mut().for_each(|v| v[0] = -v[0]);
                         sh.iter_mut().for_each(|v| v[0] = -v[0]);
@@ -1013,7 +1080,7 @@ fn build_local_holes(
             if signed_area2(&h_uv).abs() <= 1e-6 {
                 return refused(format!("{} at {}: the hole has no area", lp.label, section_name(st.0)));
             }
-            let (o_places, _) = outer_local_at(st);
+            let (o_places, _) = outer.ring(st);
             let o_uv = outer_uv_of(&o_places);
             if let Err(why) = hole_inside_outer(&h_uv, &o_uv, HOLE_CLEARANCE_FT) {
                 return refused(format!("{} at {}: {why}", lp.label, section_name(st.0)));
@@ -1076,6 +1143,8 @@ fn build_local_holes(
 pub(super) struct Built {
     pub mesh: FormMesh,
     pub layout: Layout,
+    /// How its rounds were made between the sections.
+    pub rounds: Rounds,
     out: f64,
     /// For each side of each stretch, ring by ring, whether it is parted from its second corner to its fourth (`Frame::turned`).
     turned: Vec<bool>,
@@ -1084,19 +1153,18 @@ pub(super) struct Built {
 }
 
 /// The rings of a form with every place in the place of the game's, their numbers, and which way round is out.
-fn framed(f: &FormDrawing, layout: &Layout) -> Result<(Vec<Ring>, Vec<Vec<u32>>, f64, WeldTable, Vec<LocalHoleLoop>), SohError> {
+fn framed(f: &FormDrawing, layout: &Layout, rounds: Rounds) -> Result<(Vec<Ring>, Vec<Vec<u32>>, f64, WeldTable, Vec<LocalHoleLoop>), SohError> {
     check_sections(f, layout)?;
     let axes = section_axes(f.axis);
-    let own = layout.n / if f.half { 2 } else { 1 };
-    let outer_sections_local: Vec<Vec<Vec3>> = f.sections.iter().map(|s| section_places(f, s, &layout.round).concat()).collect();
     let at: Vec<f64> = f.sections.iter().map(|s| s.at).collect();
+    let line = Line::outline(f, layout, &at, rounds);
     let stations = form_stations(&at, f.smooth);
-    let local_holes = build_local_holes(f, layout, &outer_sections_local, own, &at, &stations)?;
+    let local_holes = build_local_holes(f, layout, &line, &stations)?;
     let map = PointMap::new(&f.frame);
     let mut rings: Vec<Ring> = stations
         .iter()
         .map(|&(s, t)| {
-            let (places, sharp) = eval_local_ring(&outer_sections_local, own, &at, f.smooth, f.half, s, t);
+            let (places, sharp) = line.ring((s, t));
             to_ship_ring(s, t, &places, &sharp, axes, &map)
         })
         .collect();
@@ -1121,20 +1189,20 @@ pub(super) struct Dress {
     pub planar: bool,
 }
 
-/// The faces of a form.
+/// The faces of a form, whether it is clear of itself or not.
 pub(super) fn build(f: &FormDrawing) -> Result<Built, SohError> {
-    parted_as(f, None, &Dress::default())
+    parted_as(f, None, &Dress::default(), rounds_of(f))
 }
 
 /// The faces of a form in the light and on the texture that a loft's options ask for.
 pub(super) fn build_dressed(f: &FormDrawing, dress: &Dress) -> Result<Built, SohError> {
-    parted_as(f, None, dress)
+    parted_as(f, None, dress, rounds_of(f))
 }
 
 /// The same with its bent sides parted as `part` has them, which was made from these sections: a loft's faces, and those of a form in a ship saved before
 /// 2026-12-24, are parted by which corner comes first. What was cut into them, or stands on them, is where those triangles are.
 pub(super) fn build_like(f: &FormDrawing, part: &Mesh) -> Result<Built, SohError> {
-    parted_as(f, Some(part), &Dress::default())
+    parted_as(f, Some(part), &Dress::default(), rounds_of(f))
 }
 
 fn emit_tube_sides(
@@ -1192,9 +1260,9 @@ fn emit_tube_sides(
     }
 }
 
-fn parted_as(f: &FormDrawing, part: Option<&Mesh>, dress: &Dress) -> Result<Built, SohError> {
+fn parted_as(f: &FormDrawing, part: Option<&Mesh>, dress: &Dress, rounds: Rounds) -> Result<Built, SohError> {
     let layout = Layout::of(f);
-    let (rings, ids, out, mut welder, local_holes) = framed(f, &layout)?;
+    let (rings, ids, out, mut welder, local_holes) = framed(f, &layout, rounds)?;
     let n = layout.n;
     let frame = Frame { rings: &rings, ids: &ids, n, out };
     let crease = cos(SMOOTH_CREASE_DEG * std::f64::consts::PI / 180.0);
@@ -1372,7 +1440,7 @@ fn parted_as(f: &FormDrawing, part: Option<&Mesh>, dress: &Dress) -> Result<Buil
         return refused("one of its sides is too narrow for the game to keep. Move its corners apart");
     }
     let sides = layout.spots.iter().map(|(stop, _)| layout.stops[*stop].key.clone()).collect();
-    Ok(Built { mesh: FormMesh { faces, of, rings, sides }, layout, out, turned, holes: hole_builts })
+    Ok(Built { mesh: FormMesh { faces, of, rings, sides }, layout, rounds, out, turned, holes: hole_builts })
 }
 
 /// The faces beside a step with their edges split where a corner of the step's other section lies on them: where the two share a side in part, the faces before
@@ -1450,26 +1518,34 @@ fn middle_of(l: &[Vec3]) -> Vec3 {
 }
 
 /// Refuses a form whose faces go through each other. Faces that touch may: a step where half of the outline stays put has some on both of its sides that do.
-fn check_clear(m: &FormMesh) -> Result<(), SohError> {
-    let Some(pair) = crossed(m)? else { return Ok(()) };
+fn check_clear(f: &FormDrawing, b: &Built) -> Result<(), SohError> {
+    let m = &b.mesh;
+    let Some((pair, at)) = crossed(m)? else { return Ok(()) };
     let face_of: Vec<u32> = (0..m.faces.faces()).flat_map(|f| m.faces.tris(f).map(move |_| f)).collect();
+    // Of the two corners that a side goes from and to, the nearer one.
+    let corner = |ring: usize, side: usize| {
+        let far = |k: usize| distance2_to_segment(&at, &m.rings[ring].sharp[k], &m.rings[ring + 1].sharp[k]);
+        let next = (side + 1) % b.layout.n;
+        let k = if far(next) < far(side) { next } else { side };
+        &f.corners[b.layout.stops[b.layout.spots[k].0].corner]
+    };
     let near = pair.iter().find_map(|i| match m.of[face_of[*i] as usize] {
-        FaceOf::Side { ring, .. } => Some(section_name(m.rings[ring as usize].section as usize)),
+        FaceOf::Side { ring, side } => Some(format!("{}, at corner '{}'", section_name(m.rings[ring as usize].section as usize), corner(ring as usize, side as usize))),
         FaceOf::HoleSide { hole, .. } => Some(format!("hole {}", hole + 1)),
         FaceOf::HoleBack { hole, .. } => Some(format!("the back wall of hole {}", hole + 1)),
         FaceOf::Start | FaceOf::End => None,
     });
     let near = near.unwrap_or_else(|| "its ends".to_owned());
-    refused(format!("it runs through itself near {near}. Move the corners there, or the sections beside it"))
+    refused(format!("it runs through itself near {near}, around {}. Move the corners there, or the sections beside it", point_text(&at)))
 }
 
 /// A triangle of a form that goes through another one, by its number in the mesh; None for a form that is clear.
 pub(super) fn through_itself(m: &FormMesh) -> Result<Option<u32>, SohError> {
-    Ok(crossed(m)?.map(|[i, _]| i as u32))
+    Ok(crossed(m)?.map(|([i, _], _)| i as u32))
 }
 
-/// The first two triangles of a form that go through each other.
-fn crossed(m: &FormMesh) -> Result<Option<[usize; 2]>, SohError> {
+/// The first two triangles of a form that go through each other, and where.
+fn crossed(m: &FormMesh) -> Result<Option<([usize; 2], Vec3)>, SohError> {
     let tris: Vec<Tri> = m.faces.shape.pos.view().tris().map(|t| t.map(|p| *p)).collect();
     let grid = TriGrid::new(&tris);
     let mut pairs = 0;
@@ -1480,29 +1556,30 @@ fn crossed(m: &FormMesh) -> Result<Option<[usize; 2]>, SohError> {
             if pairs > MAX_SWEEP_PAIRS {
                 return refused("it is too fine to tell whether it runs through itself. Use fewer sections or fewer corners");
             }
-            if goes_through(t, &tris[j]) || goes_through(&tris[j], t) {
-                return Ok(Some([i, j]));
+            if let Some(at) = goes_through(t, &tris[j]).or_else(|| goes_through(&tris[j], t)) {
+                return Ok(Some(([i, j], at)));
             }
         }
     }
     Ok(None)
 }
 
-/// Whether an edge of `a` goes through the inside of `b`.
-fn goes_through(a: &Tri, b: &Tri) -> bool {
+/// Where an edge of `a` goes through the inside of `b`, if one does.
+fn goes_through(a: &Tri, b: &Tri) -> Option<Vec3> {
     let n = cross(&sub(&b[1], &b[0]), &sub(&b[2], &b[0]));
-    let Some(n) = unit_div_over(&n, length(&n), 1e-9) else { return false };
+    let n = unit_div_over(&n, length(&n), 1e-9)?;
     let far = a.each_ref().map(|p| dot(&sub(p, &b[0]), &n));
-    (0..3).any(|k| {
+    (0..3).find_map(|k| {
         let (d, e) = (far[k], far[(k + 1) % 3]);
         if !(d > THROUGH_FT && e < -THROUGH_FT || d < -THROUGH_FT && e > THROUGH_FT) {
-            return false;
+            return None;
         }
         let p = lerp(&a[k], &a[(k + 1) % 3], d / (d - e));
-        (0..3).all(|j| {
+        let inside = (0..3).all(|j| {
             let edge = sub(&b[(j + 1) % 3], &b[j]);
             dot(&cross(&n, &edge), &sub(&p, &b[j])) > THROUGH_FT * length(&edge)
-        })
+        });
+        inside.then_some(p)
     })
 }
 
@@ -1512,11 +1589,29 @@ pub fn form_mesh(f: &FormDrawing) -> Result<FormMesh, SohError> {
     Ok(clear_build(f)?.mesh)
 }
 
-/// `build`, refused where the form runs through itself.
+/// `build`, refused where the form runs through itself. A round corner's points have a curve each, as in every form made before there was another way; only one
+/// that can't be made so is tried with its corners and radii on the curve, and refused in the words of that.
 pub(super) fn clear_build(f: &FormDrawing) -> Result<Built, SohError> {
-    let made = build(f)?;
-    check_clear(&made.mesh)?;
-    Ok(made)
+    let made = |rounds: Rounds| {
+        let made = parted_as(f, None, &Dress::default(), rounds)?;
+        check_clear(f, &made)?;
+        Ok(made)
+    };
+    match made(Rounds::ByPoint) {
+        Err(_) if curves_a_round(f) => made(Rounds::ByCorner),
+        first => first,
+    }
+}
+
+/// The way that `clear_build` makes a form, for whoever makes it again. One that is clear in neither is as it always was.
+fn rounds_of(f: &FormDrawing) -> Rounds {
+    if curves_a_round(f) { clear_build(f).map_or(Rounds::ByPoint, |b| b.rounds) } else { Rounds::ByPoint }
+}
+
+/// Whether a form has a round corner, in its outline or in a hole's, and a curve that it is on.
+fn curves_a_round(f: &FormDrawing) -> bool {
+    let mut all = f.sections.iter().chain(f.holes.iter().flat_map(|h| &h.sections));
+    f.smooth && f.sections.len() >= 3 && all.any(|s| s.radii.iter().any(|r| *r > 0.0))
 }
 
 // ------------------------------------------------------------------ places on the skin
