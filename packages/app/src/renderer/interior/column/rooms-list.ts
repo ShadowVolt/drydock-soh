@@ -608,8 +608,8 @@ class FloorSteps {
     this.show();
   }
   show(): void {
-    const { floors, floor } = this.d.state;
-    this.element.hidden = floors.length === 0;
+    const { floors, floor, hasFloors } = this.d.state;
+    this.element.hidden = !hasFloors;
     this.whole.disabled = floor === null;
     this.up.disabled = floor !== null && !floors.some((f) => f.z > floor + SAME_FLOOR_FT);
     this.down.disabled = floor !== null && !floors.some((f) => f.z < floor - SAME_FLOOR_FT);
