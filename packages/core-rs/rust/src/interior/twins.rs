@@ -24,6 +24,7 @@ use super::keep::made_of;
 use super::links::{add_joint_like, as_it_was, remake_with_rooms, rooms_of, shape_door, JointKind, LinkPatch, LinkSpec, RemoveRoomLink, SetRoomLink, Side};
 use super::make::{make_room, numbered, reshape, NewShapeOpts, RemoveRoom, RemoveRoomOpts, RoomOpts, RoomPatch, RoomShape, SetRoom, SpaceShape};
 use super::outer::outer_set;
+use super::platforms::{host_of, PlatformOpts};
 use super::moves::{and_inside, down_by, move_rooms, move_sides, with_sides, SideMoved};
 use super::shape::{ceiling_at, floor_at, pieces_of};
 use super::work::Work;
@@ -442,7 +443,8 @@ fn without_side(name: &str) -> &str {
 
 // ------------------------------------------------------------------ made as two
 
-/// `makeRoom` with `twin`: the room, and its mirror image on the ship's other side, as twins. The two are called by one name and their sides.
+/// `makeRoom` with `twin`: the room, and its mirror image on the ship's other side, as twins. The two are called by one name and their sides. A platform's mirror image stands in the twin of
+/// its room, or in that room itself; where it has none there, as when it lies across the middle or goes from wall to wall, the one platform is made.
 pub(super) fn make_twins(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Result<(), SohError> {
     let (seen, frame) = shape.space("p1")?;
     let frame = frame.unwrap_or_else(identity);
@@ -455,10 +457,22 @@ pub(super) fn make_twins(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Resul
     };
     let across_x: Vec<f64> = if !matches!(seen, Space::Pieces(_)) { space_corners(None, &frame, &seen).iter().map(|p| p[0]).collect() } else { pieces_of(&seen).iter().flat_map(|p| p.outline.iter().map(|c| apply_point(&frame, &[c.at[0], c.at[1], floor_at(&p.floor, &c.at)])[0])).collect() };
     let [lo, hi] = across_x.iter().fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], x| [lo.min(*x), hi.max(*x)]);
-    if lo < -TWIN_FT && hi > TWIN_FT {
+    let over_middle = lo < -TWIN_FT && hi > TWIN_FT;
+    let mut there_too = o.platform.clone();
+    if let Some(p) = &mut there_too {
+        let at = w.key(&p.room)?;
+        let host = host_of(&w.rooms(), &at).unwrap_or(at);
+        let twin = twin_of(&w.rooms(), &host)?;
+        if twin.is_none() && (over_middle || p.whole == Some(true)) {
+            return make_room(w, shape, &RoomOpts { twin: None, ..o.clone() }).map(|_| ());
+        }
+        // The joint is on this side.
+        *p = PlatformOpts { room: RoomRef::Key(twin.unwrap_or(host)), joint: None, ..p.clone() };
+    }
+    if over_middle {
         return refuse("a room that lies across the ship's middle has no mirror copy on the other side");
     }
-    let given = o.name.as_ref().map_or_else(|| "Room".to_owned(), Text::to_string);
+    let given = o.name.as_ref().map_or_else(|| if o.platform.is_some() { "Platform" } else { "Room" }.to_owned(), Text::to_string);
     let used: Vec<String> = w.rooms().rooms.values().map(|r| r.name.to_string().to_lowercase()).collect();
     let name = numbered(without_side(&given), &|n| SIDES.iter().any(|s| used.contains(&format!("{n}{s}").to_lowercase())));
     let side = usize::from(lo + hi < 0.0);
@@ -467,7 +481,7 @@ pub(super) fn make_twins(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Resul
     let names = if given.trim().is_empty() { [o.name.clone(), o.name.clone()] } else { [named(side), named(1 - side)] };
     let [here, beyond] = names;
     let a = make_room(w, &RoomShape::Space(SpaceShape { seen, walked, frame: Some(frame) }), &RoomOpts { name: here, twin: None, ..o.clone() })?;
-    let opts = RoomOpts { name: beyond, twin: None, gravity: gravity.flatten(), ..o.clone() };
+    let opts = RoomOpts { name: beyond, twin: None, gravity: gravity.flatten(), platform: there_too, ..o.clone() };
     let b = make_room(w, &RoomShape::Space(SpaceShape { seen: mirrored, walked: there.flatten(), frame: Some(across(&frame)) }), &opts)?;
     pair(w, &a, &b);
     Ok(())

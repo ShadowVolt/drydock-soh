@@ -220,6 +220,7 @@ fn cuts_of(w: &Work, key: &Text, shells: &[Shell], cutters: &[Cutter]) -> Result
     // A platform stays as far from things as its room does.
     let round = host_of(&e, key).and_then(|h| e.rooms.get(&h)).unwrap_or(&own);
     let mut out: Vec<Cut> = vec![];
+    let platform = host_of(&e, key).is_some().then_some(&own.frame);
     let mut taken: Vec<Solid> = vec![];
     let mut outer: Option<Vec<Solid>> = None;
     for c in cutters {
@@ -231,7 +232,7 @@ fn cuts_of(w: &Work, key: &Text, shells: &[Shell], cutters: &[Cutter]) -> Result
         }
         let r = w.room(k)?;
         if matches!(c, Cutter::Platform(_)) {
-            if let Some((space, place)) = place_of(w, k, &to_own)? {
+            if let Some((space, place)) = place_of(w, k, &to_own, platform)? {
                 if let Place::Solid(hole) = &place {
                     taken.extend(hole(0).map(|h| Solid::of_mesh(&h)));
                 }
@@ -318,7 +319,7 @@ pub(super) fn without(w: &Work, key: &Text, shells: Vec<Shell>, cutters: &[Cutte
             out.shells.push(Shell { key: if i == 0 { s.key.clone() } else { format!("{} cut {}", s.key, i + 1) }, faces });
         }
     }
-    if out.shells.is_empty() && !cuts.is_empty() {
+    if out.shells.is_empty() && !cuts.is_empty() && cutters.iter().any(|c| matches!(c, Cutter::Room(_))) {
         out.notes.push(format!("The rooms inside {} fill all of it, so nobody can walk in {} itself.", own.name, own.name));
     }
     Ok(out)

@@ -24,7 +24,7 @@ use super::moves::{down_by, piece_by};
 use super::twins::make_twins;
 use super::openings::{cut_openings, openings_of, Opening};
 use super::paths::{keeps_paths, wanted_paths};
-use super::platforms::{check_host, check_outline, check_place, has_floor, host_of, openings_under, platform_of, platforms_in, settle, slab, under, with_platform, Platform, PlatformOpts, Reach};
+use super::platforms::{check_host, check_outline, check_place, has_floor, host_of, openings_under, platform_of, platforms_in, rooms_again, settle, slab, under, with_platform, Platform, PlatformOpts, Reach};
 use super::read::found_rooms;
 use super::room_hull::{at_hull, heal_room_hull_cuts, hull_inset_of, sync_rooms_hull_cuts, walked_at_hull, with_at_hull, with_hull_inset, RoomHull};
 use super::room_light::ambient_of;
@@ -764,7 +764,7 @@ fn follow_sun(w: &mut Work, key: &Text, quiet: bool) -> Result<(), SohError> {
 
 /// How many patches a room's walked space is in. What another room or its hull cuts out of one doesn't make it two, nor does a cut for its many faces.
 fn patch_count(r: &RoomRecord) -> usize {
-    r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter(|p| !p.key.as_str().is_some_and(|k| [" cut ", " part ", " hull ", " more "].iter().any(|x| k.contains(x)))).count()
+    r.parts.iter().filter(|p| p.job == OwnedJob::Walked).filter(|p| !p.key.as_str().is_some_and(|k| [" cut ", " part ", " hull ", " more ", "over "].iter().any(|x| k.contains(x)))).count()
 }
 
 /// Turns crew off in a room this edit brings past the patches crew find their way in, when the user hasn't chosen. `had`: its patches before.
@@ -1901,6 +1901,12 @@ fn walked_drawn(w: &Work, key: &Text, r: &Arc<RoomRecord>, held: Option<f64>) ->
         let cut = without(w, key, shells, &inner)?;
         shells = cut.shells;
         notes.extend(cut.notes);
+        for again in rooms_again(w, key)? {
+            let rest: Vec<Cutter> = inner.iter().filter(|c| !matches!(c, Cutter::Platform(k) if again.but.contains(k))).cloned().collect();
+            let cut = without(w, key, again.shells, &rest)?;
+            shells.extend(cut.shells);
+            notes.extend(cut.notes);
+        }
     }
     let made = walked_parts(w.design(), w.companion(), key, &shells)?;
     notes.extend(made.notes);

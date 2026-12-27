@@ -27,7 +27,7 @@ use super::openings::{cut_openings, openings_of, Opening};
 use super::players::{middle_ft, JUMP_OUT_FT};
 use super::room_hull::{at_hull, RoomHull};
 use super::runs::run_shells;
-use super::shape::{pieces_of, shells_of, straight_outline, walked_shells, ShellOptions, ROUND_WALL_FT};
+use super::shape::{pieces_of, shells_of, straight_outline, walked_shells, Shell, ShellOptions, ROUND_WALL_FT};
 use super::slabs::{slab_between, Walk, SHARED_FT};
 use super::solid::{inside as in_loops, Build, Solid};
 use super::split::bodies;
@@ -57,7 +57,7 @@ use crate::model::edit::State;
 use crate::model::mat4::{apply_point, apply_vector, invert_affine, multiply, translation, Mat4};
 use crate::model::state_parts::G_ARTIFICIAL;
 use crate::model::transform::transform_faces;
-use crate::vec3::{area_twice, dot, Vec2, Vec3};
+use crate::vec3::{area_twice, box_of, dot, Vec2, Vec3};
 use crate::wire::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -214,6 +214,8 @@ const OUTLINE_FT: f64 = 0.02;
 pub(super) const LESS_FT: [f64; TRIES] = [PATCH_OVERLAP_FT, 0.045, 0.055, 0.04];
 /// Two heights or places of the record that are this near are one.
 const SAME_FT: f64 = 1e-4;
+/// What a mesh is of, for a refusal.
+const SPACE: &str = "the walkable space of the platform";
 /// Two ups are one within this cosine, some 2.5 degrees.
 const ONE_UP: f64 = 0.999;
 
@@ -283,34 +285,29 @@ impl Deck {
         std::iter::once(mid).chain(some).filter(|p| in_ring(&self.ring, p)).collect()
     }
 
+    /// Its outline as far as its space goes.
+    fn wide(&self) -> Vec<Vec2> {
+        widened(&self.ring, &self.on.iter().map(|x| x[0]).collect::<Vec<_>>())
+    }
+
     /// The platform's own space, in its frame, before the places of others are cut out of it.
     fn space(&self) -> Result<Vec<Arc<Mesh>>, SohError> {
-        let what = "the walkable space of the platform";
         if self.round.is_empty() {
-            return Ok(vec![column(&self.ring, 0.0, self.top.min(self.lid))?.mesh(what)?]);
+            return Ok(vec![column(&self.ring, 0.0, self.top.min(self.lid))?.mesh(SPACE)?]);
         }
-        let ring = widened(&self.ring, &self.on.iter().map(|x| x[0]).collect::<Vec<_>>());
-        let bulges = (0..ring.len()).all(|i| turn(&ring[i], &ring[(i + 1) % ring.len()], &ring[(i + 2) % ring.len()]) >= -1e-9);
-        let places = self.places();
+        let (ring, places) = (self.wide(), self.places());
         let mut out = vec![];
         for s in &self.round {
             let mut s = s.clip(&[0.0, 0.0, 1.0], self.top)?.clip(&[0.0, 0.0, -1.0], 0.0)?;
-            let one = self.all_on() && bodies(&s).len() == 1;
-            if !one && bulges {
-                for (i, a) in ring.iter().enumerate() {
-                    if let Some(n) = outward(a, &ring[(i + 1) % ring.len()]) {
-                        s = s.clip(&[n[0], n[1], 0.0], n[0] * a[0] + n[1] * a[1])?;
-                    }
-                }
-            } else if !one && !s.is_empty() {
-                s = common(&s, &ring, self.top.min(self.lid))?;
+            if !(self.all_on() && bodies(&s).len() == 1) {
+                s = within(s, &ring)?;
             }
             // What the room has beyond a wall at the platform's height is no part of it.
             let all = bodies(&s);
             let on_it = |b: &Solid| places.iter().any(|p| b.holds(&[p[0], p[1], 0.05]));
             let some = all.iter().any(on_it);
             for b in all.iter().filter(|b| !some || on_it(b)) {
-                out.push(b.mesh(what)?);
+                out.push(b.mesh(SPACE)?);
             }
         }
         Ok(out)
@@ -330,9 +327,13 @@ impl Deck {
     }
 }
 
-/// The place a platform takes in the frame `to` leads to from the ship, and its own column there, to tell whether it shares any of a space.
-pub(super) fn place_of(w: &Work, key: &Text, to: &Mat4) -> Result<Option<(Arc<Mesh>, Place)>, SohError> {
-    let Some(d) = deck(w, key)? else { return Ok(None) };
+/// The place a platform takes in the frame `to` leads to from the ship, and its own column there, to tell whether it shares any of a space. `under`: another platform of the room, out of whose space
+/// it is cut. One it stands over has nothing over it either: that is the room's (`rooms_again`).
+pub(super) fn place_of(w: &Work, key: &Text, to: &Mat4, under: Option<&Mat4>) -> Result<Option<(Arc<Mesh>, Place)>, SohError> {
+    let Some(mut d) = deck(w, key)? else { return Ok(None) };
+    if under.is_some_and(|f| dot(&col(f, 2), &col(&d.frame, 2)) > ONE_UP) {
+        d.top = d.lid + 1.0;
+    }
     let m = multiply(to, &d.frame);
     let column = transform_faces(&d.place(0)?.mesh("the place of the platform")?, &m)?;
     // A layer has none of the many sides that a Whole Floor's outline has, and needs no solids' cut. Not where the room has another part at that height, which isn't the platform's.
@@ -412,13 +413,23 @@ fn column(ring: &[Vec2], from: f64, to: f64) -> Result<Solid, SohError> {
     Ok(b.done())
 }
 
-/// What a solid shares with the column over an outline that turns inward somewhere. Its floor and top are its own.
-fn common(s: &Solid, ring: &[Vec2], top: f64) -> Result<Solid, SohError> {
-    let what = "the walkable space of the platform";
-    let m = s.mesh(what)?;
+/// What of a solid lies over an outline, or under it.
+fn within(mut s: Solid, ring: &[Vec2]) -> Result<Solid, SohError> {
+    let n = ring.len();
+    if (0..n).all(|i| turn(&ring[i], &ring[(i + 1) % n], &ring[(i + 2) % n]) >= -1e-9) {
+        for (i, a) in ring.iter().enumerate() {
+            if let Some(n) = outward(a, &ring[(i + 1) % n]) {
+                s = s.clip(&[n[0], n[1], 0.0], n[0] * a[0] + n[1] * a[1])?;
+            }
+        }
+        return Ok(s);
+    }
+    // An outline that turns inward somewhere is no matter of flat cuts.
+    let Some(b) = box_of(s.corners()) else { return Ok(s) };
+    let m = s.mesh(SPACE)?;
     let mut why = None;
     for by in [0.0, 0.01, -0.01, 0.02] {
-        let c = column(&widened(ring, &vec![by; ring.len()]), -1.0 - by, top + 1.0 + by)?.mesh(what)?;
+        let c = column(&widened(ring, &vec![by; n]), b.min[2] - 1.0 - by, b.max[2] + 1.0 + by)?.mesh(SPACE)?;
         match boolean_faces_unless_thin(&m, &c, BooleanMode::Intersect, &BooleanOptions { new_faces: None, what: Some("can't fit the platform into its room".to_owned()) }) {
             Ok(r) => return Ok(Solid::of_mesh(&r.faces)),
             Err(e) => why = why.or(Some(e)),
@@ -670,6 +681,51 @@ pub(super) fn cut_by(w: &Work, key: &Text) -> Result<Vec<Text>, SohError> {
         };
         if cuts {
             out.push(k);
+        }
+    }
+    Ok(out)
+}
+
+/// A place that is the room's again although it lies over a platform.
+pub(super) struct Again {
+    /// In the room's frame.
+    pub shells: Vec<Shell>,
+    /// The platforms that aren't cut out of it.
+    pub but: Vec<Text>,
+}
+
+/// What is over the gravity of a platform that stands over another one whose own gravity goes on past it: it ends at the upper one, so whoever leaves that one upward is in the room. The lower one's
+/// place in the room is all that is over its outline, so these are no part of what is left of the room round it.
+pub(super) fn rooms_again(w: &Work, host: &Text) -> Result<Vec<Again>, SohError> {
+    let e = w.rooms();
+    let all = platforms_in(&e, host);
+    let Some(h) = all.get(1).map(|k| Host::of(w, &e, k)).transpose()?.flatten() else { return Ok(vec![]) };
+    let decks = all.iter().filter_map(|k| Some(lone_deck(w, &e, &h, k).transpose()?.map(|d| (k, d)))).collect::<Result<Vec<_>, SohError>>()?;
+    let mut out = vec![];
+    for (k, d) in &decks {
+        let mut below: Vec<&(&Text, Deck)> = vec![];
+        for o in decks.iter().filter(|o| o.0 != *k && ups(&o.1, d) > ONE_UP) {
+            let far = between(&o.1, d);
+            if far > SAME_FT && o.1.top > far + d.top && over_one_another(&o.1, d)? {
+                below.push(o);
+            }
+        }
+        let Some(most) = below.iter().max_by(|a, b| a.1.top.total_cmp(&b.1.top)) else { continue };
+        let (Some(d), Some(o)) = (deck(w, k)?, deck(w, most.0)?) else { continue };
+        let to = multiply(&invert_affine(&d.frame)?, &o.frame);
+        let ring: Vec<Vec2> = o.wide().iter().map(|p| apply_point(&to, &[p[0], p[1], 0.0])).map(|p| [p[0], p[1]]).collect();
+        let to_room = multiply(&invert_affine(&h.room.frame)?, &d.frame);
+        let mut shells = vec![];
+        for s in &d.round {
+            let s = s.clip(&[0.0, 0.0, 1.0], o.top - between(&o, &d))?.clip(&[0.0, 0.0, -1.0], PATCH_OVERLAP_FT - d.top)?;
+            for b in bodies(&within(within(s, &d.wide())?, &ring)?) {
+                let n = shells.len();
+                let key = if n == 0 { format!("over {k}") } else { format!("over {k} more {}", n + 1) };
+                shells.push(Shell { key, faces: transform_faces(&*b.mesh(SPACE)?, &to_room)? });
+            }
+        }
+        if !shells.is_empty() {
+            out.push(Again { shells, but: below.iter().map(|o| o.0.clone()).chain([(*k).clone()]).collect() });
         }
     }
     Ok(out)
