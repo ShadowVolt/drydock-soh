@@ -1538,7 +1538,7 @@ fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
     what.rooms.iter().for_each(|k| if !rooms.contains(k) { rooms.push(k.clone()) });
     let asked = rooms.len();
     settle(w, &mut rooms)?;
-    let quiet: Vec<Text> = what.quiet.iter().chain(&rooms[asked..]).cloned().collect();
+    let mut quiet: Vec<Text> = what.quiet.iter().chain(&rooms[asked..]).cloned().collect();
     for k in rooms.iter().filter(|k| !quiet.contains(k)) {
         check_place(w, k)?;
     }
@@ -1557,16 +1557,15 @@ fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
     }
     let mut recut_links = sync_rooms_hull_cuts(w, &rooms, &quiet)?;
     // 1 and 2. A top held down for another room's floor is that room's to say, so it is asked for every one that is made.
-    let mut held: Vec<(Text, f64)> = vec![];
-    if w.rooms().rooms.len() > 1 {
-        for k in &rooms {
-            for (other, ft) in lowered_tops(w, k)? {
-                match held.iter_mut().find(|h| h.0 == other) {
-                    Some(h) => h.1 = h.1.min(ft),
-                    None => held.push((other, ft)),
-                }
-            }
-        }
+    let mut held = held_tops(w, &rooms)?;
+    // The platforms of one that is held down go no higher than it.
+    let more: Vec<Text> = held.iter().map(|h| h.0.clone()).filter(|k| !rooms.contains(k) && !platforms_in(&w.rooms(), k).is_empty()).collect();
+    if !more.is_empty() {
+        let known = rooms.len();
+        rooms.extend(more);
+        settle(w, &mut rooms)?;
+        quiet.extend(rooms[known..].iter().cloned());
+        held = held_tops(w, &rooms)?;
     }
     let back = |k: &Text| -> &[String] { if (what.rooms.contains(k) || what.links.contains(k)) && !quiet.contains(k) { &what.bring_back } else { &[] } };
     for k in &rooms {
@@ -1635,6 +1634,22 @@ fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
         }
     }
     Ok(near)
+}
+
+/// How far the tops of these rooms, and of those near them, are held down for a slab under another room.
+fn held_tops(w: &Work, rooms: &[Text]) -> Result<Vec<(Text, f64)>, SohError> {
+    let mut held: Vec<(Text, f64)> = vec![];
+    if w.rooms().rooms.len() > 1 {
+        for k in rooms {
+            for (other, ft) in lowered_tops(w, k)? {
+                match held.iter_mut().find(|h| h.0 == other) {
+                    Some(h) => h.1 = h.1.min(ft),
+                    None => held.push((other, ft)),
+                }
+            }
+        }
+    }
+    Ok(held)
 }
 
 fn remake_paths(w: &mut Work, key: &Text, bring_back: &[String]) -> Result<(), SohError> {
