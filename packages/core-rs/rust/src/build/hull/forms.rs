@@ -1081,9 +1081,9 @@ fn print_of(f: &FormDrawing) -> u64 {
         }
     }
     f.steps.iter().for_each(|s| format!("{s:?}").hash(&mut h));
-    if let FormPrint::Of { surface, triangles, edges } = &f.print {
+    if let FormPrint::Of { surface, triangles, joined, edges } = &f.print {
         surface.iter().chain([edges]).for_each(|x| x.to_bits().hash(&mut h));
-        triangles.hash(&mut h);
+        (triangles, joined).hash(&mut h);
     }
     h.finish()
 }

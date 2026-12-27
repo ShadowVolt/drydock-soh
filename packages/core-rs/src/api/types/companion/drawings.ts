@@ -57,7 +57,7 @@ export interface FormDrawing extends FormShape {
     readonly steps: readonly FormStep[];
     /**
      * What its faces were when a step of Drydock's own last made or cut them: the eleven numbers of the surface, as a body's print has them, then how many
-     * triangles, and the length of all their edges in feet. Left out: it was saved before there were any.
+     * triangles, how many of those are joined to another in one face, and the length of all their edges in feet. Left out: it was saved before there were any.
      */
     readonly print?: readonly number[];
 }
