@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as api from '@drydock-soh/core/api';
 import { under } from '../src/renderer/interior/hands/under';
+import { linedUp } from '../src/renderer/interior/hands/wall-line';
 import { drawnRooms } from './helpers/drawn-rooms';
 
 vi.mock('../src/renderer/interior/app-settings', () => ({ appSettings: async () => ({}), settingsSoFar: () => null, hallwayEnds: () => ({}) }));
@@ -40,12 +41,13 @@ function pod(): { design: api.Design; companion: api.Companion } {
 }
 
 describe('a room made of a hull part', () => {
-  it('has its wall taken from inside the part', () => {
+  it('has its wall taken from inside the part, and not lined up with a middle', () => {
     const { d, project } = drawnRooms(pod(), [-5, 0, 8], [20, 0, 8]);
     const px = project([20, 3, 6]);
     const got = under(d, px, null)!;
     expect(got.grab).toMatchObject({ held: 'wall', of: 'hull' });
     expect(got.at[0]).toBeCloseTo(20, 3);
+    expect(linedUp(d, got.grab!, px, false)).toBeNull();
   });
 
   it('is not taken through the hull that one sees from outside', () => {
