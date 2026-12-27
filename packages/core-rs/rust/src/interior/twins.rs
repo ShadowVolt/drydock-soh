@@ -530,11 +530,13 @@ fn follow_pairs(before: &State, mut done: Done) -> Result<Done, SohError> {
     let same = Arc::ptr_eq(&was, &now) && done.state.design().parts.same(&before.design().parts);
     // A pair made in this step is two mirror images already.
     let had = pairs_in(&was);
-    let pairs: Vec<Pair> = pairs_in(&now).into_iter().filter(|p| had.contains(p)).collect();
+    let mut pairs: Vec<Pair> = pairs_in(&now).into_iter().filter(|p| had.contains(p)).collect();
     if same || pairs.is_empty() {
         return Ok(done);
     }
     let user = done.state.clone();
+    // A pair of rooms before the pairs that stand in them, which go along with it.
+    pairs.sort_by_cached_key(|p| std::cmp::Reverse(and_inside(&now, p.to_vec()).len()));
     for p in &pairs {
         one_pair(before, &user, p, &mut done)?;
     }
@@ -598,6 +600,10 @@ fn one_pair(before: &State, user: &State, p: &Pair, done: &mut Done) -> Result<(
     let [a, b] = p;
     let ends = |done: &mut Done, why: Option<String>| also(done, Ends { pair: p.clone(), why });
     let (Some(a0), Some(b0)) = (room_in(before, a), room_in(before, b)) else { return ends(done, None) };
+    // One that stood in a room went with it, when that room's own mirror copy was deleted.
+    if p.iter().any(|k| room_in(user, k).is_some() && room_in(&done.state, k).is_none()) {
+        return ends(done, None);
+    }
     let (a1, b1) = match (room_in(user, a), room_in(user, b)) {
         (Some(x), Some(y)) => (x, y),
         (None, None) => return ends(done, None),
@@ -686,15 +692,19 @@ impl Op for Follow {
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
         let mut w = Work::begin(before)?;
         let (Some(was), Some(twin)) = (room_in(&self.start, &self.from), room_in(&self.start, &self.to)) else { return Ok(Made::unchanged(before)) };
-        let is = w.room(&self.from)?;
+        let (is, here) = (w.room(&self.from)?, w.room(&self.to)?);
         let m = multiply(&is.frame, &invert_affine(&was.frame)?);
         // One drawn anew in another frame, such as one that was bent up, went nowhere: `shape_across` gives the twin its shape.
         if m.iter().zip(identity()).any(|(x, y)| (x - y).abs() > 1e-9) && !is_redrawn(&was, &is) {
-            let there = across(&m);
-            let rooms = and_inside(&w.rooms(), vec![self.to.clone()]);
-            move_rooms(&mut w, &rooms.into_iter().map(|k| (k, there)).collect::<Vec<_>>())?;
+            // One that went along with the room it stands in has only the rest of the way to go, and what stands in it too.
+            let there = if here.frame == twin.frame { across(&m) } else { multiply(&multiply(&across(&m), &twin.frame), &invert_affine(&here.frame)?) };
+            if there.iter().zip(identity()).any(|(x, y)| (x - y).abs() > 1e-9) {
+                let rooms = and_inside(&w.rooms(), vec![self.to.clone()]);
+                move_rooms(&mut w, &rooms.into_iter().map(|k| (k, there)).collect::<Vec<_>>())?;
+            }
         }
-        if let (Some(moved), Some(map)) = (sides_moved(&was, &is), sides_across(&was, &twin)) {
+        // Nor do its sides go twice, where they went with its room's.
+        if let (Some(moved), Some(map), true) = (sides_moved(&was, &is), sides_across(&was, &twin), here.seen == twin.seen) {
             let there = |side: &Text| match read_side(side) {
                 Some(SideOf::Wall { piece, side }) => map.iter().find(|(s, _)| *s == (piece.clone(), side)).map(|(_, (piece, side))| Text::from(format!("{piece}.{side}"))),
                 _ => Some(side.clone()),

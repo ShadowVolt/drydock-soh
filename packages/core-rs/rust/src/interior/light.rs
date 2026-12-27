@@ -8,6 +8,7 @@ use super::gravity::Together;
 use super::platforms::light_follows;
 use super::shape::{floor_at, pieces_of, straight_outline, Shell, MIDDLE_FT, ROUND_WALL_FT};
 use super::solid::{Build, Solid};
+use super::split::bodies;
 use super::surfaces::plain_surfaces;
 use crate::build::hull::kernel::inside2;
 use crate::build::room_owned::WantedPart;
@@ -406,7 +407,8 @@ fn share_out(r: &RoomRecord, shells: &[Shell], areas: Option<Areas>) -> Result<V
         let mut mine: Vec<Shell> = vec![];
         for s in shells {
             let whole = Solid::of_mesh(&s.faces);
-            let some: Vec<Solid> = glued(&whole, &planes, &here)?.separate().into_iter().filter(|x| x.volume() > 0.5).collect();
+            // A platform that touches no side of its room is a hollow in the space, which stays with it.
+            let some: Vec<Solid> = bodies(&glued(&whole, &planes, &here)?).into_iter().filter(|x| x.volume() > 0.5).collect();
             for (i, x) in some.iter().enumerate() {
                 let key = if i == 0 { s.key.clone() } else { format!("{}.{}", s.key, i + 1) };
                 let faces = x.mesh("the walkable space")?;

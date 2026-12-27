@@ -16,6 +16,7 @@ use super::light::{cut_to_areas, cut_to_lights};
 use super::runs::{run_borders, run_part, run_up, run_up_turn};
 use super::shape::{long, walked_from, Shell};
 use super::solid::Solid;
+use super::split::bodies;
 use crate::build::hull::slice::Plane;
 use crate::checks::geometry_checks::operator_loc;
 use crate::companion::rooms::turn_deg_of;
@@ -388,8 +389,8 @@ pub fn cut_to_patches(shells: &[Shell], patches: &[Patch]) -> Result<Vec<(Patch,
             Some(m) => vec![(**m).clone()],
             None => cutter.cut(&p.sides)?,
         };
-        // One closed shell a part.
-        let parts: Vec<Solid> = some.iter().flat_map(Solid::separate).filter(|s| s.volume() > 0.01).collect();
+        // One closed space a part, with the hollows in it: what stands free in the room.
+        let parts: Vec<Solid> = some.iter().flat_map(bodies).collect();
         for (i, s) in parts.iter().enumerate() {
             let key = if i == 0 { p.key.clone() } else { format!("{}.{}", p.key, i + 1) };
             out.push((p.clone(), Shell { key, faces: s.mesh("the walkable space")? }));
