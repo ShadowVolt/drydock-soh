@@ -101,6 +101,9 @@ fn to_body(w: &mut Work, key: &Text) -> Result<(), SohError> {
     if matches!(r.seen, Space::Hull { .. }) {
         return refuse(format!("the walls of {} are the hull's own inside. Shape the hull instead", r.name));
     }
+    if super::platforms::platform_of(&r).is_some() {
+        return refuse(format!("{} is a platform, which is one level outline with a slab under it, so it can't be shaped by its points. Pull its sides, or draw its outline anew. To tilt it, turn it", r.name));
+    }
     if !super::lifts::car_pieces(w.companion(), key).is_empty() {
         return refuse(format!("a lift's car is a piece of {}, and a room shaped by its points has no pieces. Take the lift out first", r.name));
     }

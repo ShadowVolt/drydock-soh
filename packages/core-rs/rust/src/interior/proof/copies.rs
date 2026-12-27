@@ -591,16 +591,16 @@ fn a_platform_copied_with_its_room_stands_in_the_rooms_copy() {
     is_sound("both copied", &s);
 }
 
+/// It is one level outline with a slab under it, and stays that: neither joined with another nor shaped by its points.
 #[test]
-fn a_platform_is_made_one_with_a_platform_alone() {
+fn a_platform_stays_one_level_outline() {
     let s = hall(&[stage("Stage", [-5.0, 0.0, 10.0]), stage("Wing", [5.0, 0.0, 10.0])]);
-    let why = says(&s, r#"{"op":"mergeRooms","args":[["$Hall","$Stage"]]}"#).err().unwrap();
-    assert!(why.contains("Stage is a platform") && why.contains("Hall") && why.ends_with("Nothing was changed."), "{why}");
-    let (one, _) = says(&s, r#"{"op":"mergeRooms","args":[["$Stage","$Wing"]]}"#).unwrap();
-    assert_eq!(platforms_in(&rooms(&one), &key(&one, "Hall")), [key(&one, "Stage")]);
-    is_sound("two platforms made one", &one);
-    // In two rooms they stay two.
-    let (far, _) = says(&s, &copied(r#""$Hall","$Stage""#, [0.0, 60.0, 0.0], false)).unwrap();
-    let why = says(&far, r#"{"op":"mergeRooms","args":[["$Stage","$Stage 2"]]}"#).err().unwrap();
-    assert!(why.contains("stand in different rooms"), "{why}");
+    for (edit, names) in [
+        (r#"{"op":"mergeRooms","args":[["$Hall","$Stage"]]}"#, ["Hall", "Stage"]),
+        (r#"{"op":"mergeRooms","args":[["$Stage","$Wing"]]}"#, ["Stage", "Wing"]),
+        (r#"{"op":"roomToBody","args":["$Stage"]}"#, ["Stage", "platform"]),
+    ] {
+        let why = says(&s, edit).err().unwrap_or_else(|| panic!("{edit} went through"));
+        assert!(names.iter().all(|n| why.contains(n)) && why.ends_with("Nothing was changed."), "{why}");
+    }
 }
