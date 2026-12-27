@@ -752,7 +752,8 @@ fn a_moved_corner_still_is() {
             let cut = done(s, id, &edits).state;
             assert_eq!((form_of(&cut, id).steps.len(), state(&cut, id)), (steps, Some(FormState::ByHand)), "{edits}");
             let next = set(&cut, id, 0, |p| p[0] = 9.0);
-            assert!(by_hand(&next).is_some_and(|n| n.contains("1 corner moved by 1.4 ft")), "{edits}: {:?}", next.told.notes);
+            // The rim of the cut beside it moved with it.
+            assert!(by_hand(&next).is_some_and(|n| n.contains(&format!("1.4 ft, near (8.0, 20.0, {z})"))), "{edits}: {:?}", next.told.notes);
         }
     }
 }

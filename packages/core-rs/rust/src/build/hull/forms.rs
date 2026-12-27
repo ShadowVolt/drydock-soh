@@ -1011,22 +1011,26 @@ fn standing(d: &Arc<Design>, c: &Arc<Companion>, part: PartId, f: &FormDrawing) 
             Ok((faces, (0..f.steps.len()).map(|k| played.refused.iter().all(|(of, _)| *of != k)).collect()))
         };
         // Not by their triangles: how a cut parts a face hangs on its texture, its light and its diagonals too, and a cutter is kept without those.
-        let (mut faces, made) = made_again(false)?;
-        let mut same = one_surface(&faces, &whole);
+        let (faces, made) = made_again(false)?;
+        let mut drawn = vec![faces];
+        let mut same = one_surface(&drawn[0], &whole);
         let mut older = false;
-        // One with a print was cut by this Drydock, and has nothing else to excuse.
-        if !same && !is_told(f) {
+        // This version leaves such seams too, where something lies beside them or a picture breaks there: only what is off both ways is somebody's hand.
+        if !same && !f.steps.is_empty() {
             let before = made_again(true)?.0;
-            older = one_surface(&before, &whole);
-            if older {
-                (same, faces) = (true, before);
+            same = one_surface(&before, &whole);
+            older = same && !is_told(f);
+            if same {
+                drawn.clear();
             }
+            drawn.push(before);
         }
-        let line = if same { unknown_edge(&whole, &[&faces, &bare]) } else { None };
+        let line = if same { unknown_edge(&whole, &[&drawn[0], &bare], !is_told(f)) } else { None };
         if same && line.is_none() {
             return Ok(Standing { state: FormState::Drawn, made, lost: None, older });
         }
-        let lost = if let Some(at) = line { Some(Lost::Line { at }) } else { moved_by_hand(&whole, &faces) };
+        let corners = |l: &Option<Lost>| if let Some(Lost::Corners { corners, .. }) = l { *corners } else { 0 };
+        let lost = if let Some(at) = line { Some(Lost::Line { at }) } else { drawn.iter().map(|m| moved_by_hand(&whole, m)).min_by_key(corners).flatten() };
         Ok(Standing { state: FormState::ByHand, made, lost, older: false })
     };
     // One that can't be made again isn't as it was drawn.
@@ -1067,8 +1071,8 @@ fn moved_by_hand(is: &Mesh, drawn: &Mesh) -> Option<Lost> {
 ///
 /// A ship's file has no joined faces (FACES.md): where they weren't put back from the companion's text, a flat end of five corners or more is loose triangles, and
 /// the edges between those show. So between two loose triangles an edge may also lie along one inside a joined face. Beside a joined face it may not: there a line
-/// was cut.
-fn unknown_edge(m: &Arc<Mesh>, of: &[&Arc<Mesh>]) -> Option<Vec3> {
+/// was cut. With `older` it may: an earlier version left each bent side that it cut through as two faces.
+fn unknown_edge(m: &Arc<Mesh>, of: &[&Arc<Mesh>], older: bool) -> Option<Vec3> {
     let (mut shown, mut inside): (Vec<Tri>, Vec<Tri>) = (vec![], vec![]);
     for v in of.iter().map(|m| welded_view(m)) {
         // Hide internal diagonals of explicit n-gon groups and stored quads/polygons, but keep edges between
@@ -1078,7 +1082,7 @@ fn unknown_edge(m: &Arc<Mesh>, of: &[&Arc<Mesh>]) -> Option<Vec3> {
             let [a, b] = [e.0, e.1].map(|p| v.m.pos[p as usize]);
             if !is_inner(&v.m, &numbers, *e, users) {
                 shown.push([a, b, b]);
-            } else if users.iter().any(|i| v.m.tris[*i as usize].group != NO_GROUP) {
+            } else if older || users.iter().any(|i| v.m.tris[*i as usize].group != NO_GROUP) {
                 inside.push([a, b, b]);
             }
         }
@@ -1092,7 +1096,7 @@ fn unknown_edge(m: &Arc<Mesh>, of: &[&Arc<Mesh>]) -> Option<Vec3> {
     let is_loose = |i: &u32| v.m.tris.get(*i as usize).is_some_and(|t| t.group == NO_GROUP && t.quad_of.is_none());
     t.edges.iter().find_map(|e| {
         let [a, b] = e.map(|p| t.points[p as usize]);
-        let loose = v.uses.get(&(e[0].min(e[1]), e[0].max(e[1]))).is_some_and(|users| users.iter().all(is_loose));
+        let loose = older || v.uses.get(&(e[0].min(e[1]), e[0].max(e[1]))).is_some_and(|users| users.iter().all(is_loose));
         let known = [0.25, 0.5, 0.75].iter().map(|k| lerp(&a, &b, *k)).all(|p| lies(&p, &shown, &grids[0]) || loose && lies(&p, &inside, &grids[1]));
         (!known).then(|| lerp(&a, &b, 0.5))
     })
