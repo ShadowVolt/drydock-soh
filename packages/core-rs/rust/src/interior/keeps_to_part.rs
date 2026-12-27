@@ -18,6 +18,7 @@ use super::make::{down_is_straight, relined, remake, Remake};
 use super::twins::take;
 use super::work::{rooms_locked, Work};
 use crate::build::hull::kernel::signed_volume;
+use crate::build::room_owned::{owned_states, OwnedState};
 use crate::build::rooms::list_mesh;
 use crate::companion::drop::solid_object;
 use crate::companion::{OwnedJob, OwnedPart, RoomRecord, Space, Text, Walked};
@@ -69,6 +70,18 @@ fn seen_alike(a: Option<&Arc<Mesh>>, to_a: &Mat4, b: Option<&Arc<Mesh>>, to_b: &
         (0..3).all(|k| (p[k] - q[k]).abs() < SAME_FT)
     };
     Arc::ptr_eq(a, b) && to_a == to_b || a.corners_len() == b.corners_len() && a.shape.pos.view().iter().zip(b.shape.pos.view().iter()).all(|(p, q)| near(p, q))
+}
+
+/// What stopped people at hull parts that are gone, made one with another or deleted, and still stands in the room: nobody would see what holds them there. Without what somebody changed.
+fn left_standing(before: &State, after: &State, key: &Text, r: &RoomRecord) -> Result<Vec<PartId>, SohError> {
+    let hull = |s: &State, id: PartId| s.design().parts.held(id).is_some_and(|p| p.ty == HULL);
+    let gone = |p: &OwnedPart| solid_object(p).is_some_and(|id| hull(before, id) && !hull(after, id));
+    let there: Vec<PartId> = r.parts.iter().filter(|p| !p.users && gone(p)).filter_map(|p| p.part).filter(|id| after.design().parts.held(*id).is_some()).collect();
+    if there.is_empty() {
+        return Ok(there);
+    }
+    let states = owned_states(before.design(), before.companion(), &key.to_string())?;
+    Ok(there.into_iter().filter(|id| states.iter().any(|x| x.part == Some(*id) && x.state == OwnedState::Follows)).collect())
 }
 
 /// The rooms this step has something to do for, each with the hull parts it is made from now.
@@ -147,7 +160,7 @@ fn to_do(before: &State, after: &State) -> Result<Vec<KeepToPart>, SohError> {
             _ => false,
         };
         let names = gone.iter().filter_map(|id| was.parts.held(*id)).map(|p| describe_part(p)).collect::<Vec<_>>();
-        out.push(KeepToPart { room: key.clone(), name: r.name.to_string(), of: next, gone: super::shape::listed(&names), own: reshaped || !gone.is_empty(), lining });
+        out.push(KeepToPart { room: key.clone(), name: r.name.to_string(), of: next, gone: super::shape::listed(&names), own: reshaped || !gone.is_empty(), lining, stray: left_standing(before, after, key, r0)? });
     }
     Ok(out)
 }
@@ -164,6 +177,8 @@ struct KeepToPart {
     own: bool,
     /// It has inner walls, and they have the shape the part had before.
     lining: bool,
+    /// What stopped people at hull parts that are gone.
+    stray: Vec<PartId>,
 }
 
 impl Op for KeepToPart {
@@ -174,8 +189,15 @@ impl Op for KeepToPart {
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
         let mut w = Work::begin(before)?;
         let start = w.rooms();
+        if !self.stray.is_empty() {
+            let left = w.room(&self.room)?.parts.iter().filter(|p| !p.part.is_some_and(|id| self.stray.contains(&id))).cloned().collect();
+            w.set_owned(&self.room, left);
+            for id in &self.stray {
+                w.delete(*id)?;
+            }
+        }
         let r = w.room(&self.room)?;
-        let Some(Space::Filled { of, inset_ft }) = walked_space(&r) else { return Ok(Made::unchanged(before)) };
+        let Some(Space::Filled { of, inset_ft }) = walked_space(&r) else { return Ok(w.finish(before)) };
         if self.of.is_empty() {
             keep_as_users(&mut w, &self.room, &r);
             w.note(format!("The hull part {} was made from is gone ({}). {} keeps the walkable space it had, as parts of your own.", r.name, self.gone, r.name));
@@ -210,7 +232,7 @@ impl Op for KeepToPart {
                     }
                 }
                 // Said when it came to be so.
-                Err(_) if !self.own => return Ok(Made::unchanged(before)),
+                Err(_) if !self.own => return Ok(w.finish(before)),
                 Err(why) => {
                     let part = self.of.first().and_then(|id| w.design().parts.held(*id)).map_or_else(|| r.name.to_string(), |p| describe_part(p));
                     w.note(format!("{} keeps the walkable space it had, which may not fit the hull any more: {}.", r.name, refusal(&why, &part)));
