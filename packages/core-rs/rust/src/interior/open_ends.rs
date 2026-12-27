@@ -312,9 +312,30 @@ pub(super) fn door_in(w: &Work, l: &Arc<RoomLink>, door: Option<PartId>) -> Resu
 
 /// Where a joint is on one of its rooms' walls, if it is: near enough, and enough of it.
 pub(super) fn lies_on(w: &Work, r: &RoomRecord, l: &RoomLink, end: usize, at: &Mat4) -> Result<Option<Opening>, SohError> {
+    lies_by(w, r, l, end, at, &[0.0; 2])
+}
+
+/// The same where the wall may be some way off the joint's plane, from here to there along its +z.
+fn lies_by(w: &Work, r: &RoomRecord, l: &RoomLink, end: usize, at: &Mat4, off: &Vec2) -> Result<Option<Opening>, SohError> {
+    let o = in_room(r, l, end, at)?;
+    let near = |z: f64| z >= off[0] - meets_ft(r) && z <= off[1] + meets_ft(r);
+    Ok(on_wall(w, r, &o)?.filter(large_enough).is_some_and(|on| near(on.middle)).then_some(o))
+}
+
+/// A joint in the frame of a room at one end of it, +z into the room.
+fn in_room(r: &RoomRecord, l: &RoomLink, end: usize, at: &Mat4) -> Result<Opening, SohError> {
     let o = Opening { at: multiply(&invert_affine(&r.frame)?, at), outline: l.outline.clone() };
-    let o = if end == 0 { o } else { o.turned() };
-    Ok(on_wall(w, r, &o)?.filter(large_enough).is_some_and(|on| on.middle.abs() <= meets_ft(r)).then_some(o))
+    Ok(if end == 0 { o } else { o.turned() })
+}
+
+/// How far off a joint's plane, there in the ship, the wall of a room in a hull part is at the joint's foot, where a platform before it begins: from the plane to the farthest of it. A hallway ends where all
+/// of the wall is still before it, so low in a round hull, where the wall leans out, its foot is some feet farther in. In any other room the wall stands in the joint's plane.
+fn foot_off(w: &Work, host: &Text, l: &RoomLink, end: usize, at: &Mat4) -> Result<Vec2, SohError> {
+    let e = w.rooms();
+    let Some(h) = e.rooms.get(host).filter(|h| is_filled(h)) else { return Ok([0.0; 2]) };
+    let Ok(wall) = wall_under(w, h, &in_room(h, l, end, at)?)? else { return Ok([0.0; 2]) };
+    let least = wall.rim.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+    Ok(wall.rim.iter().filter(|p| p[1] < least + SAME_FT).fold([0.0; 2], |[a, b], p| [a.min(p[2]), b.max(p[2])]))
 }
 
 /// The room a platform stands in, where the opening onto that platform at this end of a joint is in the room's wall. None for a hallway that comes to the platform's edge in the open.
@@ -336,7 +357,7 @@ pub(super) fn walled_by(w: &Work, l: &RoomLink, end: usize) -> Result<Option<Arc
 
 /// Whether the opening at one end of a joint, there in the ship, lies on a platform's edge: at its floor, and all of it that is over the floor, or whoever comes through would walk past the platform.
 /// The opening's own foot counts, and not its place: that stays with the wall when a hull part goes up or down, while the opening stays with the hallway.
-fn opens_onto(w: &Work, l: &RoomLink, platform: &Text, end: usize, at: &Mat4) -> Result<bool, SohError> {
+fn opens_onto(w: &Work, l: &RoomLink, host: &Text, platform: &Text, end: usize, at: &Mat4) -> Result<bool, SohError> {
     let r = w.room(platform)?;
     let floor = pieces_of(&r.seen).first().map_or(0.0, |p| p.floor.z);
     let there = Opening { at: multiply(&invert_affine(&r.frame)?, at), outline: l.outline.clone() };
@@ -346,7 +367,7 @@ fn opens_onto(w: &Work, l: &RoomLink, platform: &Text, end: usize, at: &Mat4) ->
     if foot < floor - AT_FLOOR_FT || foot > floor + AT_FLOOR_FT.max(top - floor - MIDDLE_FT) {
         return Ok(false);
     }
-    let Some(o) = lies_on(w, &r, l, end, at)? else { return Ok(false) };
+    let Some(o) = lies_by(w, &r, l, end, at, &foot_off(w, host, l, end, at)?)? else { return Ok(false) };
     if foot > floor - SAME_FT {
         return Ok(wall_under(w, &r, &o)?.is_ok());
     }
@@ -400,7 +421,7 @@ pub(super) fn share_mouths(w: &mut Work, host: &Text, platforms: &[Text]) -> Res
             let mut to = host;
             // The one that has it keeps it as long as it can.
             for k in platforms.iter().filter(|k| *k == room).chain(platforms.iter().filter(|k| *k != room)) {
-                if opens_onto(w, l, k, i, &at)? {
+                if opens_onto(w, l, host, k, i, &at)? {
                     to = k;
                     break;
                 }
