@@ -11,6 +11,7 @@
 //! people at a wall the inner room draws, so it stays there. A room cut out before this was so has no mark (`meets_outer`), and its gap stays until somebody cuts it out or fits it again. The solids are then cut by build/hull/boolean.rs, which refuses near touches: another size is tried then. One
 //! that touches nothing is wholly inside, a hollow and right for a walked space, or wholly outside.
 
+use super::costs::PATCH_OVERLAP_FT;
 use super::extent::{is_filled, meets, refuse, walked_bounds, walked_space};
 use super::filled::{corner_move, filled, refusal, NoSpace, PERSON_FT};
 use super::fit::fit_of;
@@ -20,6 +21,7 @@ use super::make::{called, down_is_straight, marked, remake, Remake};
 use super::platforms::{check_host, cut_by, host_of, place_of, platform_of, platforms_in, space_of, LESS_FT};
 use super::shape::{long, pieces_of, shells_held, walked_record, Shell, Shells};
 use super::split::bodies;
+use super::steps::{flight_hole, flights_in};
 use super::trim::walked_in_hull;
 use super::slabs::{slab_between, walked_now, Walk, SHARED_FT};
 use super::solid::{Build, Flat, Solid};
@@ -205,6 +207,7 @@ pub(super) enum Place {
 pub(super) fn cutters_of(w: &Work, key: &Text) -> Result<Vec<Cutter>, SohError> {
     let e = w.rooms();
     let mut out: Vec<Cutter> = platforms_in(&e, key).into_iter().chain(cut_by(w, key)?).map(Cutter::Platform).collect();
+    out.extend(flights_in(w, key)?.into_iter().map(Cutter::Flight));
     // A platform of a room in this one lies in that room.
     out.extend(rooms_within(&e, key).into_iter().filter(|k| host_of(&e, k).is_none()).map(Cutter::Room));
     if gives_way(&e, key) {
@@ -225,11 +228,15 @@ fn cuts_of(w: &Work, key: &Text, shells: &[Shell], cutters: &[Cutter]) -> Result
     let mut outer: Option<Vec<Solid>> = None;
     for c in cutters {
         let k = match c {
-            Cutter::Room(k) | Cutter::Platform(k) | Cutter::Flight(k) => k,
+            Cutter::Room(k) | Cutter::Platform(k) => k,
+            Cutter::Flight(k) => {
+                let holes = FLIGHTS_LESS_FT.iter().map(|less| flight_hole(w, k, key, *less)).collect::<Result<Vec<_>, _>>()?;
+                if let Some(space) = holes[0].clone() {
+                    out.push(Cut { name: "the steps to a platform".to_owned(), space, place: Place::Solid(Box::new(move |i| holes[i].clone())) });
+                }
+                continue;
+            }
         };
-        if matches!(c, Cutter::Flight(_)) {
-            continue;
-        }
         let r = w.room(k)?;
         if matches!(c, Cutter::Platform(_)) {
             if let Some((space, place)) = place_of(w, k, &to_own, platform)? {
@@ -265,6 +272,8 @@ fn cuts_of(w: &Work, key: &Text, shells: &[Shell], cutters: &[Cutter]) -> Result
     Ok(out)
 }
 
+/// How much smaller than a flight's space its place in the room is, at each of the `TRIES`.
+const FLIGHTS_LESS_FT: [f64; TRIES] = [PATCH_OVERLAP_FT, 0.07, 0.04, 0.1];
 /// How far past a side of a room the space round it is looked for.
 const BEYOND_FT: f64 = 0.3;
 

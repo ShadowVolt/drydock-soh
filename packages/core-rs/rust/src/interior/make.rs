@@ -19,7 +19,7 @@ use super::keep::made_of;
 use super::kept::{MeshKept, Print};
 use super::costs::WALKED_FACES;
 use super::looks::{hand_on, retie, say_gone, untie_walls, wear, worn, Left, Worn};
-use super::links::{change_made, end_on, remake_link, remove_link, rooms_of, settle_link};
+use super::links::{change_made, end_on, remake_link, remove_link, rooms_cut_by, rooms_of, settle_link};
 use super::moves::{down_by, piece_by};
 use super::twins::make_twins;
 use super::openings::{cut_openings, openings_of, Opening};
@@ -1547,7 +1547,7 @@ fn remake_once(w: &mut Work, what: &Remake) -> Result<Vec<Text>, SohError> {
     }
     // A joint that moved, came apart or met again has its holes elsewhere, in the walls on both its sides.
     for (k, _) in w.rooms().links.iter() {
-        let on = rooms_of(&*w.link(k)?);
+        let on = rooms_cut_by(w, &*w.link(k)?);
         if (what.links.contains(k) || on.iter().any(|r| rooms.contains(r))) && settle_link(w, k)? {
             on.into_iter().filter(|r| w.room(r).is_ok()).for_each(|r| if !rooms.contains(&r) { rooms.push(r) });
         }
