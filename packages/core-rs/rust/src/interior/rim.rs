@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The rim of an opening to space without a door: what keeps people from stepping off it, and lets a ship in.
+//! The rim of an opening to space without a door: open, or on request with a barrier that keeps people from stepping off it and lets a ship in.
 //!
 //! **The game tests a ship by one place, its pivot,** and by the rule it has for people: a visiting ship is taken in when its pivot steps
 //! from outside the hull to inside along a line that nothing blocks (DaSc::CheckPeerJoin, OpenShoresMain@063e763
@@ -41,21 +41,18 @@ const LIP_PAST_FT: f64 = 3.3;
 /// The key of a rim's barrier among its link's parts.
 pub const RIM: &str = "rim";
 
-/// The link's own field for it, kept beside those that a version may not know. A boolean is what somebody said. `IN_A_FLOOR`: nobody did, so it is held in a floor alone.
-/// None: a joint from before there was such a thing, which stays as it was, open, until it is moved or set.
+/// The link's own field for it, kept beside those that a version may not know: a boolean, what somebody said. Without one the rim is open.
 const HOLD: &str = "hold";
-const IN_A_FLOOR: &str = "floor";
 
 /// Whether a link is an opening to space: one to the outside without a door.
 pub(super) fn is_to_space(l: &RoomLink) -> bool {
     l.kind == RoomLinkKind::Opening && matches!(l.ends.get(1), Some(LinkEnd::Outside { .. }))
 }
 
-/// The link with what was said of its rim; with nothing said, what it has stays, and a new one is held in a floor.
+/// The link with what was said of its rim; with nothing said, what it has stays.
 pub(super) fn with_hold(mut l: RoomLink, hold: Option<bool>) -> RoomLink {
-    let known = l.extra.as_ref().is_some_and(|x| x.get(HOLD).is_some());
-    if is_to_space(&l) && (hold.is_some() || !known) {
-        l.extra = with_key(l.extra.take(), HOLD, Some(hold.map_or_else(|| Value::Str(IN_A_FLOOR.to_owned()), Value::Bool)));
+    if is_to_space(&l) && hold.is_some() {
+        l.extra = with_key(l.extra.take(), HOLD, hold.map(Value::Bool));
     }
     l
 }
@@ -63,10 +60,8 @@ pub(super) fn with_hold(mut l: RoomLink, hold: Option<bool>) -> RoomLink {
 /// What to say of the rim of a joint made like this one.
 pub(super) fn hold_like(l: &RoomLink) -> Option<bool> {
     match l.extra.as_ref().and_then(|x| x.get(HOLD)) {
-        _ if !is_to_space(l) => None,
-        Some(Value::Bool(b)) => Some(*b),
-        Some(_) => None,
-        None => Some(false),
+        Some(Value::Bool(b)) if is_to_space(l) => Some(*b),
+        _ => None,
     }
 }
 
@@ -85,10 +80,9 @@ fn place_in(j: &Joint) -> In {
     }
 }
 
-/// Whether the rim is to be held. Nobody falls out through a ceiling.
+/// Whether the rim is to be held: where somebody said so. Nobody falls out through a ceiling.
 fn is_held(l: &RoomLink, j: &Joint) -> bool {
-    let at = place_in(j);
-    is_to_space(l) && at != In::Ceiling && hold_like(l).unwrap_or(at == In::Floor)
+    hold_like(l) == Some(true) && place_in(j) != In::Ceiling
 }
 
 /// Whether people are kept from going through an opening in a wall, so that no path leads there.

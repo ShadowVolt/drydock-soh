@@ -113,7 +113,7 @@ bag! {
             door: LinkDoor = "door", crew: bool = "crew",
             /// To the outside: the opening's outline at the hull, in the plane of `outline`, which it is when left out (outer.rs).
             outer: Outline = "outer",
-            /// An opening to the outside: whether a barrier keeps people from stepping off its rim (rim.rs). Left out: in a floor yes, in a wall no.
+            /// An opening to the outside: whether a barrier keeps people from stepping off its rim (rim.rs). Left out: no.
             hold: bool = "hold",
         }
     }
@@ -563,7 +563,7 @@ impl SetRoomLink {
             w.set_link(key, with_keeping(next));
             mark_open(&mut w, key)?;
         }
-        if moved || p.hold.is_some() || matches!(p.door, Some(LinkDoor::Out)) {
+        if p.hold.is_some() {
             w.set_link(key, with_hold((*w.link(key)?).clone(), p.hold));
         }
         if let Some(crew) = p.crew {
