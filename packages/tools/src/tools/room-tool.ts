@@ -15,8 +15,8 @@ export const OWN_PICTURES = "plain floor and ceiling show default pictures of th
 export const FLAT_COLOR = 'plain walls, floor and ceiling show one flat color and no texture, and take no slot; own_pictures then means nothing';
 /** For the tools that give a room another shape. The user's own setting for this is for their hand alone, so Claude says it in the call. */
 export const REPLACE_WALKED = { type: 'boolean', description: 'the user agreed to lose a walkable space made outside Drydock: it is made again to fit. Left out, it stays as it is' } as const;
-/** Why a platform in a room whose walkable space is the user's own needs their yes first. */
-export const cutOutWords = (room: string): string => `where people walk in ${room} was made outside Drydock, and a platform has to be cut out of it. Ask the user, then give replace_walked: Drydock makes that space again in the same shape, with the platform cut out.`;
+/** The same for a platform. The core refuses one where the space would come out in another shape (rust/src/interior/make.rs check_their_walk). */
+export const CUT_WALKED = { type: 'boolean', description: 'for a platform: the user agreed that a walkable space of the room made outside Drydock, or changed by hand, is made again in the same shape, with the platform cut out of it. Without it a platform there is refused' } as const;
 export const walkedToo = (yes: boolean | undefined): { walkedToo: true } | undefined => (yes === true ? { walkedToo: true } : undefined);
 
 /** An answer holds at most this many characters, on a ship of 400 rooms too, unless `all` or a longer list is asked for. */
@@ -105,16 +105,24 @@ const BUTTONS: readonly (readonly [string, string])[] = [
   ['Join tries it again', 'rejoin_rooms tries it again'],
   ['Use Relocate to choose the file it came from', 'relocate_library points it at the file it came from'],
   ['Make Local turns them', 'make_prop_local turns them'],
+  // Platforms in a room whose walkable space is somebody's own, and one on the room's floor (interior/make.rs check_their_walk, check_over_floor).
+  ['Choose Rebuild walkable space in Preferences, under Rooms, and Drydock makes', 'Ask the user, then give replace_walked (walkedToo in apply_edits and run_script), and Drydock makes'],
+  ['Use Fit Room to Walkable Space on', "Use fix_room with how: 'fit_room' on"],
+  ['Use Refit to Room on the card of', "Use fix_room with how: 'refit' on"],
+  ['it makes that space again as the room is', "it makes that space again as the room is, and what was changed is lost. how: 'fit_room' gives the room the shape of the space instead"],
+  ['pull a wall in near its foot, as a Raised Floor', "pull a wall in near its foot by pull_room_wall with as: 'raised'"],
 ];
-/** A note of the core's as Claude can follow it. */
+/** A note or a refusal of the core's as Claude can follow it. */
 export const claudeWords = (note: string): string => BUTTONS.reduce((t, [button, tool]) => t.replaceAll(button, tool), note);
 /** A sentence of the core's with the edits it names as the tools that make them. */
 const toolWords = (text: string): string => claudeWords(text).replace(OPS, (op) => TOOL_OF[op]!);
 
-/** The core's refusal as this tool's: without the edit's place in the list, which the caller never wrote. */
+/** Why the core refuses something, in words for Claude: without the edit's place in the list, which the caller never wrote. */
+export const refusedWords = (e: unknown): string => toolWords((e instanceof Error ? e.message : String(e)).replace(/^(edit \d+ \(\w+\): )+/, ''));
+/** The core's refusal as this tool's. */
 function refusalOf(tool: string, e: unknown): ToolRefused {
   if (e instanceof ToolRefused) return e;
-  const said = toolWords((e instanceof Error ? e.message : String(e)).replace(/^(edit \d+ \(\w+\): )+/, ''));
+  const said = refusedWords(e);
   const text = said.startsWith(`${tool}:`) ? said : `${tool}: ${said}`;
   return new ToolRefused(/Nothing was changed\.?$/.test(text) ? text : `${text.replace(/\.$/, '')}. Nothing was changed.`);
 }

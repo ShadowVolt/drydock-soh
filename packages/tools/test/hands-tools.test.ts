@@ -42,6 +42,19 @@ describe("Claude's hands on rooms", () => {
     expect(names(s)).toEqual(['Hall']);
   });
 
+  it("pull_room_wall with try says what the pull itself would come to, and as: 'platform' names the low step", async () => {
+    const s = await ship();
+    const wall = { room: 'Hall', at: [15, 0, 4], out: -6, as: 'platform' };
+    const free = await call(s, 'pull_room_wall', { ...wall, try: true });
+    expect(free.text).toMatch(/It would be: platform\..*'raised'/);
+    expect((await call(s, 'pull_room_wall', wall)).text).toMatch(/: platform\..*'raised'/);
+    const before = s.doc!.design;
+    const taken = await call(s, 'pull_room_wall', { ...wall, try: true });
+    expect(taken.text).toMatch(/^Only tried, nothing was changed\. It would be refused: .*two platforms can't be in one place/);
+    expect(s.doc!.design).toBe(before);
+    await expect(call(s, 'pull_room_wall', wall)).rejects.toThrow(/two platforms can't be in one place/);
+  });
+
   it('pull_room_wall raises a part of the floor', async () => {
     const s = await ship();
     const { text } = await call(s, 'pull_room_wall', { room: 'Hall', at: [15, 0, 2], stretch: [-4, 4], out: -6, as: 'raised' });

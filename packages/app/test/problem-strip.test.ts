@@ -42,16 +42,17 @@ async function rig(alone = false) {
   Object.assign(x.d.ctx.session, { companionLost: false });
   const strip = x.put(new ProblemStrip(x.d));
   const element = strip.element as unknown as FakeEl;
-  const answer = async (problems: readonly api.Problem[]): Promise<void> => {
-    checks = { result: { problems: [...problems] } as never, updating: false, failed: null, newKeys: new Set() };
+  const set = async (to: ChecksState): Promise<void> => {
+    checks = to;
     // As the page does on each result: the interior's words are asked for.
     followInterior(() => x.host);
     await settle();
     for (const fn of [...heard]) fn();
   };
+  const answer = (problems: readonly api.Problem[]): Promise<void> => set({ result: { problems: [...problems] } as never, updating: false, failed: null, newKeys: new Set() });
   const lines = (): string[] => under(element).filter((e) => e.classList.contains('words')).map((e) => e.textContent).filter(Boolean);
   const calm = (): FakeEl => under(element).find((e) => e.classList.contains('calm'))!;
-  return { ...x, element, answer, lines, calm };
+  return { ...x, element, answer, set, lines, calm };
 }
 
 const problem = (room: string): ChecksProblem => ({
@@ -65,6 +66,14 @@ it('Checking until the check is there', async () => {
   expect([x.calm().textContent, x.calm().hidden]).toEqual([t.checking, false]);
   await x.answer([]);
   expect(x.calm().textContent).toBe(t.none);
+});
+
+it('says that the check failed, and that it is on its way again', async () => {
+  const x = await rig();
+  await x.set({ result: null, updating: false, failed: 'it stopped', newKeys: new Set() });
+  expect([x.calm().textContent, x.calm().hidden]).toEqual([t.notChecked, false]);
+  await x.set({ result: null, updating: true, failed: 'it stopped', newKeys: new Set() });
+  expect(x.calm().textContent).toBe(t.checking);
 });
 
 describe('what the check knows', () => {

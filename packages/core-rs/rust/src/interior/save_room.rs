@@ -5,6 +5,7 @@
 use super::contents::{own_parts, owners, RoomSpace, Why};
 use super::given::RoomRef;
 use super::keep::made_of;
+use super::moves::and_inside;
 use super::saved_rooms::{is_within, touches};
 use super::work::{room_key, Work};
 use crate::api::plain;
@@ -305,6 +306,15 @@ impl Op for SaveRoom {
             let k = room_key(source, r)?;
             if !keys.contains(&k) {
                 keys.push(k);
+            }
+        }
+        // What stands in a room is saved with it, its platforms first of all, as it is copied and moved with it.
+        if let Some(e) = &source.rooms {
+            let asked = keys.len();
+            keys = and_inside(e, keys);
+            let along: Vec<String> = keys[asked..].iter().filter_map(|k| Some(e.rooms.get(k)?.name.to_string())).collect();
+            if !along.is_empty() {
+                w.note(format!("{} {} saved too, since {} inside what you saved.", super::shape::listed(&along), if along.len() == 1 { "is" } else { "are" }, if along.len() == 1 { "it stands" } else { "they stand" }));
             }
         }
         if let Some(from) = &self.opts.from {

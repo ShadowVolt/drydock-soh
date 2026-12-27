@@ -13,6 +13,7 @@ import type { Session } from '../session';
 import { ToolRefused, type ToolDef, type ToolResult } from '../tool';
 import { SHEET_FORMS } from './sheets';
 import { listedNames } from '../names';
+import { claudeWords } from './room-tool';
 
 export interface RunScriptInput {
   /** The script; exactly one of code and file. */
@@ -154,7 +155,7 @@ export async function runScript(s: Session, input: RunScriptInput, limits: Reado
     }
     return ran;
   });
-  if (!outcome.ok) throw new ScriptFailed(outcome.kind, outcome.error, outcome.console);
+  if (!outcome.ok) throw new ScriptFailed(outcome.kind, claudeWords(outcome.error), outcome.console);
   if (bridge.steps.length === 0) {
     return { value: outcome.value, console: outcome.console, changed: [], delta: unchanged(), text: `${description}: the script made no edits, so the design is unchanged.`, ...(bridge.dropped.length ? { warnings: [...bridge.dropped] } : {}) };
   }

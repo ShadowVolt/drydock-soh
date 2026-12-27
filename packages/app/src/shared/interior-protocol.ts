@@ -279,7 +279,7 @@ export interface InteriorAsks {
   /** The painted or hand-made surfaces lost with these surfaces, by name. */
   /** Everything a room holds, its own parts among them; a found one's as they will be once Drydock keeps track of it. */
   contents: { ask: { readonly room: api.RoomRef }; answer: readonly number[] };
-  paintLost: { ask: { readonly room: api.RoomRef; readonly surfaces: api.RoomSurfaces }; answer: readonly string[] };
+  paintLost: { ask: { readonly room: api.RoomRef; readonly surfaces: api.RoomSurfaces; /** False: the walls copied from its hull part go. */ readonly innerWalls?: boolean }; answer: readonly string[] };
   /** The Checks tab's list with the interior in it: checkDesign's problems that no room answers, and the interior's own. */
   problems: { ask: { readonly checks: readonly api.Problem[] }; answer: readonly ChecksProblem[] };
   /** What every kept room takes of the ship, and last the rest of it (core's roomCosts). */

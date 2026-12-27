@@ -13,7 +13,7 @@ use super::looks::{hand_on, retie, take_off, without, worn};
 use super::make::{free_group, free_name, hand_on_anew, named, remake, walked_too, worn_anew, NewShapeOpts, Remake};
 use super::plan::{arrange, PlanMap, PlanOutline};
 use super::open_ends::mouths_back;
-use super::platforms::{host_of, platform_of, platforms_in, with_platform, Platform};
+use super::platforms::{platform_of, platforms_in, with_platform, Platform};
 use super::shape::{ceiling_at, pieces_of, straight_outline};
 use super::sides::{drawn_of, rename_sides, Sides};
 use super::slabs::{slab_between, walked_now, walks_near, Walk, Who};
@@ -1146,23 +1146,21 @@ fn not_whole(r: &RoomRecord) -> crate::companion::Extra {
 
 // ------------------------------------------------------------------ merging
 
-/// Refuses to make one of a platform and a room, or of platforms that stand in different rooms.
-fn one_kind(w: &Work, keys: &[Text]) -> Result<(), SohError> {
-    let e = w.rooms();
+/// Refuses to make a platform one with a room, or with another platform: of several pieces it would have no slab, and nothing would stop people who come up from below.
+fn no_platforms(w: &Work, keys: &[Text]) -> Result<(), SohError> {
     let mut kinds = vec![];
     for k in keys {
         let r = w.room(k)?;
-        kinds.push((r.name.clone(), platform_of(&r).is_some(), host_of(&e, k)));
+        kinds.push((r.name.clone(), platform_of(&r).is_some()));
     }
-    if let (Some(p), Some(r)) = (kinds.iter().find(|x| x.1), kinds.iter().find(|x| !x.1)) {
-        return refuse(format!("{} is a platform, which stands in a room and has its own gravity, so it can't be one with {}", p.0, r.0));
-    }
-    if let [a, rest @ ..] = &kinds[..] {
-        if let Some(b) = rest.iter().find(|b| b.2 != a.2) {
-            return refuse(format!("the platforms {} and {} stand in different rooms, so they can't be one", a.0, b.0));
+    match (kinds.iter().find(|x| x.1), kinds.iter().find(|x| !x.1)) {
+        (Some(p), Some(r)) => refuse(format!("{} is a platform, which stands in a room and has its own gravity, so it can't be one with {}", p.0, r.0)),
+        (Some(_), None) => {
+            let names: Vec<String> = kinds.iter().map(|x| x.0.to_string()).collect();
+            refuse(format!("{} are platforms, and a platform is one level outline, so they can't be made one. Edge to edge at one height people walk from one to the other. For a single platform, delete all but one and pull its sides out", listed(&names)))
         }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 impl Op for MergeRooms {
@@ -1177,7 +1175,7 @@ impl Op for MergeRooms {
         if others.is_empty() {
             return refuse("mergeRooms: name two rooms or more");
         }
-        one_kind(&w, &keys)?;
+        no_platforms(&w, &keys)?;
         let start = w.state();
         for k in &keys {
             let_go(&mut w, k, "was joined with another room")?;
@@ -1198,7 +1196,7 @@ impl Op for MergeRooms {
         };
         let to_first = invert_affine(&a.frame)?;
         let mut seen = pieces(&a)?;
-        let mut merged = RoomRecord { extra: not_whole(&a), ..(*a).clone() };
+        let mut merged = (*a).clone();
         let mut chosen = chosen_edges(&a);
         let mut walked: Vec<Piece> = walked_space(&a).map_or(vec![], |s| pieces_of(s).to_vec());
         let same_walk = |r: &RoomRecord| r.walked == Walked::Seen;

@@ -10,7 +10,7 @@ import { ToolRefused, withoutExtensions, type JsonSchema, type ToolDef } from '.
 import { wholeEdits } from './faces';
 import { GEAR_EDIT_TEXTS } from './gear';
 import { withLoftPreview } from './loft-preview';
-import { SENDS } from './room-tool';
+import { claudeWords, SENDS } from './room-tool';
 import { SHEET_FORMS, SHEET_TOOL_OPS } from './sheets';
 
 /**
@@ -383,7 +383,7 @@ const applyEditsTool: ToolDef = {
       return await s.edit(typeof label === 'string' ? label : 'edits', wholeEdits(s.requireDoc('apply_edits').design, given.map(coreEdit)));
     } catch (e) {
       // The core names a refused edit by its own name: say the one the caller wrote.
-      if (e instanceof Error) e.message = e.message.replace(/\bedit (\d+) \((\w+)\)/, (all, n, op) => (coreName(given[n - 1]?.op ?? '') === op ? `edit ${n} (${given[n - 1]!.op})` : all));
+      if (e instanceof Error) e.message = claudeWords(e.message).replace(/\bedit (\d+) \((\w+)\)/, (all, n, op) => (coreName(given[n - 1]?.op ?? '') === op ? `edit ${n} (${given[n - 1]!.op})` : all));
       throw e;
     }
   },

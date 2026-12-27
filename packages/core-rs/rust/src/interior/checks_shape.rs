@@ -10,7 +10,8 @@ use super::gravity::places_together;
 use super::kept::MeshKept;
 use super::light::divided;
 use super::paths::walked_ids;
-use super::platforms::platform_of;
+use super::inside::whole_space;
+use super::platforms::{platform_of, slab};
 use super::room_hull::{at_hull, RoomHull};
 use super::work::Work;
 use super::theirs::outgrown_walked;
@@ -321,8 +322,14 @@ fn outgrown(d: &Arc<Design>, c: &Arc<Companion>, key: &str, r: &Arc<RoomRecord>)
     };
     // One changed by hand stays when its kind is turned off, and may fit the room as well as ever: so as the room is with all of them on.
     let all = RoomSurfaces { floor: true, walls: true, ceiling: true };
-    let plain = plain_surfaces(&if r.surfaces == all { r.clone() } else { Arc::new(RoomRecord { surfaces: all, ..(**r).clone() }) })?;
-    let shells = shells_of(r)?.shells;
+    let whole = if r.surfaces == all { r.clone() } else { Arc::new(RoomRecord { surfaces: all, ..(**r).clone() }) };
+    // One sees the slab of a platform, and is in its space as far as its room goes.
+    let (plain, shells) = if platform_of(r).is_some() {
+        let key = Text::from(key);
+        (slab(&w, &key, &whole)?, whole_space(&w, &key, r, None)?.map_or(vec![], |s| s.shells))
+    } else {
+        (plain_surfaces(&whole)?, shells_of(r)?.shells)
+    };
     let pos = plain.faces.shape.pos.view();
     for s in edited {
         let Some(part) = s.part else { continue };
