@@ -271,7 +271,7 @@ describe('the Interior tab', () => {
     expect(a.complaints.join('\n')).toBe('');
   }, 120_000);
 
-  it('sizes typed one on the other both hold, a refused door size goes back, and a set-up left behind is told of', async () => {
+  it('sizes typed one on the other both hold, a refused door size goes back, and a gravity choice holds when another room is picked', async () => {
     const file = join(folder(), 'Sizes.SoH');
     const doc = new api.DesignDocument(api.newDesign('spacecraft', 'Sizes') as never);
     for (const [name, x] of [['Bridge', 0], ['Mess', 20.5]] as const) {
@@ -318,9 +318,10 @@ describe('the Interior tab', () => {
     const key = (await a.now())!.rooms[0]!;
     expect((await a.ask<'room'>({ kind: 'room', room: key })).found.size[1]).toBeCloseTo(8 * FT, 2);
 
+    // A choice of Down is one step at once: another room picked straight after leaves nothing behind.
     await (await a.card('down')).getByText(TEXT.interior.card.down.none, { exact: true }).first().click();
     await a.pick('Bridge');
-    expect(await a.status()).toBe(TEXT.interior.gravity.left);
+    await expect.poll(async () => (await a.record(key)).gravity[0]?.mode, { timeout: 10_000 }).toBe('none');
     expect(a.complaints.join('\n')).toBe('');
   }, 120_000);
 
