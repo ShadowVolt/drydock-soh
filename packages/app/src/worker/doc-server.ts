@@ -297,7 +297,7 @@ export class DocServer {
     this.makeFiles =
       o.files ??
       ((root, allow, hint) => {
-        const f = rootedFiles(root, { outsideHint: hint, beside: () => (this.session.path === null ? null : dirname(this.session.path)) });
+        const f = rootedFiles(root, { outsideHint: hint, beside: () => (this.session.madeAt === null ? null : dirname(this.session.madeAt)) });
         for (const a of allow) f.allow(a);
         return f;
       });
@@ -510,6 +510,7 @@ export class DocServer {
         return;
       case 'meta':
         this.session.path = m.path;
+        this.session.madeAt = m.madeAt === undefined ? m.path : m.madeAt;
         this.session.companionPath = m.path === null ? null : companionPathOf(m.path);
         return;
       case 'snapshot':
@@ -651,7 +652,7 @@ export class DocServer {
    * it, and the design in its file. A number is never given twice, not by a worker started again either, so what main asks
    * in the middle of a write is answered for that very save or refused.
    */
-  private readonly saves = new Map<number, { readonly doc: OpenDoc; readonly save: number; readonly design: api.Design; readonly file: string; readonly anew: boolean }>();
+  private readonly saves = new Map<number, { readonly doc: OpenDoc; readonly save: number; readonly design: api.Design; readonly mark: string; readonly file: string; readonly anew: boolean }>();
   private lastSave = Math.floor(Math.random() * 2 ** 40);
   /** A design no longer open whose save main is still writing: it is let go once its companion's text was asked for. */
   private leaving: OpenDoc | null = null;
@@ -675,7 +676,7 @@ export class DocServer {
     const s = this.host.beginSave(m.include, m.anew === true);
     const doc = this.doc!;
     const save = ++this.lastSave;
-    this.saves.set(save, { doc, save: s.save, design: doc.design, file: hashOf(s.bytes), anew: m.anew === true && s.readable === true });
+    this.saves.set(save, { doc, save: s.save, design: doc.design, mark: doc.mark, file: hashOf(s.bytes), anew: m.anew === true && s.readable === true });
     // The core keeps its last four: those before are gone there too.
     for (const n of [...this.saves.keys()].slice(0, -4)) this.dropSave(n);
     this.post({
@@ -694,8 +695,20 @@ export class DocServer {
     if (!of || of.doc !== this.doc) throw new Error(TEXT.save.replaced);
     // The file has the design whatever the core makes of the names.
     this.saved = { design: of.design, file: of.file, bytes: of.file };
+    // An edit made while the files were written isn't in them.
+    const still = of.doc.mark === of.mark;
     this.host.saveDone({ ...m.written, save: of.save }, of.anew);
     if (of.anew) this.session.companionUnreadable = false;
+    // The tools' session hears of it too, or Claude is told the design has unsaved changes.
+    const path = m.path ?? this.session.path;
+    if (path !== null) {
+      try {
+        this.session.savedTo(path, still && m.left !== true, still ? of.doc.design : of.design);
+      } catch (e) {
+        if (e instanceof CoreLost) throw e;
+        this.o.log(`the tools couldn't be told of a save: ${message(e)}`); // the file is written all the same
+      }
+    }
     this.saves.delete(m.written.save);
     this.post({ type: 'saveAnswer', id: m.id, ok: true, done: true, onDisk: this.onDisk(of.doc), ...this.became() });
   }

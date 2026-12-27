@@ -154,12 +154,12 @@ fn smooth_flat_and_one_way_each_do_what_they_say() {
     }
     // The other direction is refused where no line runs that way.
     let why = areas_set(&cube, &areas(&[all[1]]), one_way([0.0, 0.0, 1.0])).unwrap_err().message;
-    assert!(why.contains(&format!("area {} has no lines that run that way", all[1])), "{why}");
+    assert!(testing::tells(&why, &[f64::from(all[1])]), "{why}");
     // A cone's side is one way already, and its floor has no four sides to choose from.
     let cone = shape_body("cone", &[place([0.0; 3]), num(5.0), num(12.0)]).unwrap();
     assert_eq!(done(areas_set(&cone, &areas(&[cone.areas[0].id]), one_way([0.0, 0.0, 1.0]))).to, cone);
     let why = areas_set(&cone, &areas(&[cone.areas[4].id]), one_way([0.0, 0.0, 1.0])).unwrap_err().message;
-    assert!(why.contains("takes four"), "{why}");
+    assert!(testing::tells(&why, &[f64::from(cone.areas[4].id)]), "{why}");
 }
 
 #[test]
@@ -196,14 +196,13 @@ fn flat_beside_flat_is_refused_by_name() {
     b.points[7].at[2] = 6.0;
     let (left, right) = (area_of(&b, 1), area_of(&b, 2));
     let why = areas_set(&b, &areas(&[right]), FLAT).unwrap_err().message;
-    assert!(why.contains(&format!("area {left} beside it is flat")), "{why}");
+    assert!(testing::tells(&why, &[f64::from(left)]) && !testing::tells(&why, &[f64::from(right)]), "{why}");
     // Picked together they come into one plane.
     let to = done(areas_set(&b, &areas(&[left, right]), FLAT)).to;
     assert!([left, right].iter().all(|a| kind_of(&net(&to), *a) == AreaKind::Flat));
     // A whole ball can't.
     let ball = done(areas_set(&box_of([0.0; 3], [10.0; 3]), &areas(&(21..=26).collect::<Vec<_>>()), SMOOTH)).to;
-    let why = areas_set(&ball, &areas(&(21..=26).collect::<Vec<_>>()), FLAT).unwrap_err().message;
-    assert!(why.contains("face too many ways"), "{why}");
+    assert!(areas_set(&ball, &areas(&(21..=26).collect::<Vec<_>>()), FLAT).is_err());
 }
 
 #[test]

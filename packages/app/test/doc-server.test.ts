@@ -829,6 +829,28 @@ describe('DocServer', () => {
     page({ id: 5, type: 'open', bytes: sample }); expect(sessionOf(server).path).toBeNull();          // attach clears it
     main({ type: 'meta', path: join(root, 'A.SoH') }); expect(sessionOf(server).path).toBe(join(root, 'A.SoH'));   // main sends it after every accepted open (Task 6)
   });
+  it("after the app's save the tools' session has no unsaved changes, until the next edit", async () => {
+    main({ type: 'meta', path: join(root, 'A.SoH') });
+    const fileLine = async (): Promise<string> => {
+      const r = await tool('get_design_summary', {});
+      return r.ok ? r.result.text.split('\n').find((l) => l.includes('A.SoH'))! : r.error;
+    };
+    const save = async (between: () => void = () => {}): Promise<void> => {
+      page({ type: 'saveBegin', id: 90, include: [] });
+      const begun = posted.filter((e) => e.type === 'saveAnswer').at(-1) as unknown as { begun: { save: number } };
+      between();
+      page({ type: 'saveDone', id: 91, path: join(root, 'A.SoH'), written: { save: begun.begun.save, moved: false, renamed: {}, written: {}, layers: {}, sources: {}, libraryPaths: {} } });
+      await settle();
+    };
+    const clean = await fileLine();
+    page({ id: 80, type: 'edit', label: 'Move', edits: [moveHull] });
+    expect(await fileLine()).not.toBe(clean);
+    await save();
+    expect(await fileLine()).toBe(clean);
+    // An edit made while the files were written isn't in them.
+    await save(() => page({ id: 81, type: 'edit', label: 'Move', edits: [moveHull] }));
+    expect(await fileLine()).not.toBe(clean);
+  });
   it('with no project folder (root null) only the allowed files pass, a relative path is refused, and no folder is named', async () => {
     main({ type: 'files', root: null, allow: [], hint: 'HINT-9c1e' });
     const r1 = await tool('import_mesh', { path: outsideObj, ...IMPORT });

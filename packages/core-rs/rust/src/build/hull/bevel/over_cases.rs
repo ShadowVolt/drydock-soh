@@ -4,9 +4,10 @@
 //! for each foot at a right angle.
 
 use crate::build::hull::bevel::common::{BevelOptions, BevelOptionsProfile, checked};
-use crate::build::hull::bevel::over::{CrispWhy, over_surface};
+use crate::build::hull::bevel::over::{CrispWhy, over_surface, without_odd};
 use crate::build::hull::bevel::{Bevelled, EdgeSelector, bevel_as, bevel_mesh, select_edges};
 use crate::build::hull::boolean::{BooleanMode, BooleanOptions, boolean_faces};
+use crate::build::hull::faces::tests::joined;
 use crate::build::hull::kernel::{Corner, Poly, Tri, edge_uses, face_faults, faces_from_corners, mesh_faces, signed_volume, to_mesh};
 use crate::build::hull::loft::{LoftCommon, LoftForm, LoftSection, SectionLoftSpec, section_loft};
 use crate::build::hull::profiles::{ProfileSpec, ProfileSpecRoundedRect};
@@ -16,6 +17,7 @@ use crate::format::errors::SohError;
 use crate::given::OneOrFour;
 use crate::mesh::{Columns, Mesh};
 use crate::vec3::{Vec3, cross, distance, dot, length, newell, sub, unit_recip};
+use crate::wire::Value;
 use std::sync::Arc;
 
 /// A box form with rounded corners along y, 24 by 12 ft and narrowing over 30 ft, of `n` sections.
@@ -182,7 +184,9 @@ fn nothing_at_all_is_refused_as_now() {
     // Wider than the whole form.
     let (m, o) = (cut(16, 0), of(20.0, None, None));
     let h = Arc::new(to_mesh(&m));
-    let now = bevel_mesh(&h, &select_edges(&h, &rim(), "test").unwrap(), &o, "test", None).map_err(SohError::from).err().unwrap();
+    // As the edges without the upright are, which stays crisp at any width.
+    let (rest, _) = without_odd(&h, &select_edges(&h, &rim(), "test").unwrap()).unwrap();
+    let now = bevel_mesh(&h, &rest, &o, "test", None).map_err(SohError::from).err().unwrap();
     assert_eq!(bevel_as(&m, &rim(), &o, "test", None).map_err(SohError::from).err().unwrap().message, now.message);
 }
 
@@ -253,18 +257,117 @@ fn with_a_needle() -> Arc<Mesh> {
     faces_from_corners(&faces.iter().map(poly).collect::<Vec<_>>(), "test").unwrap()
 }
 
-#[test]
-fn a_needle_with_its_tip_on_the_edge_is_no_obstacle() {
-    let m = with_a_needle();
-    let h = to_mesh(&m);
+/// The number of the face that has all of these corners.
+fn face_of(m: &Arc<Mesh>, corners: &[Vec3]) -> u32 {
+    let pos = m.shape.pos.view();
+    let has = |f: u32, p: &Vec3| m.tris(f).any(|t| pos.tri(t).iter().any(|q| distance(p, q) < 1e-6));
+    (0..m.faces()).find(|f| corners.iter().all(|p| has(*f, p))).unwrap()
+}
+
+/// The long top edge at the front of a block, 20 ft, beveled over the surface: closed, and no piece of it crisp.
+fn top_edge_is_rounded(m: &Arc<Mesh>, widths: &[f64]) {
+    let h = to_mesh(m);
     let ids = select_edges(&h, &EdgeSelector::SharperThanDeg { sharper_than_deg: 45.0, within: Some([[0.0, 0.0, 4.0], [20.0, 0.0, 4.0]]) }, "test").unwrap();
-    // On both sides of 1.1 ft: the narrower ones have the needle at its narrowest.
-    for width in [0.5, 1.0, 2.0] {
+    for &width in widths {
         let o = checked(&of(width, None, None), "test").unwrap();
-        let r = over_surface(&m, &ids, &o, "test").map_err(SohError::from).unwrap_or_else(|e| panic!("{width}: {}", e.message));
+        let r = over_surface(m, &ids, &o, "test").map_err(SohError::from).unwrap_or_else(|e| panic!("{width}: {}", e.message));
         check_closed(&r.faces);
         assert!(r.crisp.is_empty(), "{width}: {:?}", r.crisp);
+        // Round in the middle, where the needles are: the old edge is a good way off.
+        let near = tris(&r.faces).iter().flatten().map(|p| distance(p, &[10.0, 0.0, 4.0])).fold(f64::INFINITY, f64::min);
+        assert!(near > 0.3 * width, "{width}: {near}");
     }
+}
+
+#[test]
+fn a_needle_with_its_tip_on_the_edge_is_no_obstacle() {
+    // On both sides of 1.1 ft: the narrower ones have the needle at its narrowest.
+    let m = with_a_needle();
+    top_edge_is_rounded(&m, &[0.5, 1.0, 2.0]);
+    // As half of a larger face it is none either.
+    let up = |x: f64, y: f64| [x, y, 4.0];
+    let (tip, p, q) = (up(10.0, 0.0), up(9.06, 7.0), up(9.0, 8.0));
+    let two = [face_of(&m, &[tip, p, q]), face_of(&m, &[tip, q, [20.0, 8.0, 3.98]])];
+    top_edge_is_rounded(&joined(&m, &two), &[0.5, 1.0, 2.0]);
+}
+
+/// The block with its top in two planes that both hold the front edge, 0.04 ft apart 6.5 ft from it, and between them four needles
+/// side by side with their tips on the middle of that edge.
+fn with_a_step_of_needles() -> Arc<Mesh> {
+    let (a, b, c, d) = ([0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [20.0, 8.0, 0.0], [0.0, 8.0, 0.0]);
+    let (e, tip, f) = ([0.0, 0.0, 4.0], [10.0, 0.0, 4.0], [20.0, 0.0, 4.0]);
+    let at = |i: usize, y: f64| -> Vec3 { [9.9 + 0.047 * i as f64, y, 4.0 - 0.0015 * i as f64 * y] };
+    let (g, h) = ([20.0, 8.0, 4.0 - 0.0015 * 4.0 * 8.0], [0.0, 8.0, 4.0]);
+    let mut faces = vec![vec![d, c, b, a], vec![a, b, f, tip, e], vec![b, c, g, f], vec![d, a, e, h]];
+    let mut back = vec![c, d, h];
+    back.extend((0..5).map(|i| at(i, 8.0)));
+    back.push(g);
+    faces.push(back);
+    faces.push(vec![e, tip, at(0, 6.5), at(0, 8.0), h]);
+    faces.push(vec![tip, f, g, at(4, 8.0), at(4, 6.5)]);
+    for i in 0..4 {
+        faces.push(vec![tip, at(i + 1, 6.5), at(i, 6.5)]);
+        faces.push(vec![at(i, 6.5), at(i + 1, 6.5), at(i + 1, 8.0), at(i, 8.0)]);
+    }
+    let poly = |ps: &Vec<Vec3>| {
+        let normal = unit_recip(&newell(ps));
+        Poly { corners: ps.iter().map(|p| Corner { pos: *p, uv: [p[0] / 8.0, p[1] / 8.0], normal, extra: vec![0] }).collect(), attr: vec![0] }
+    };
+    faces_from_corners(&faces.iter().map(poly).collect::<Vec<_>>(), "test").unwrap()
+}
+
+#[test]
+fn needles_side_by_side_at_one_corner_are_no_obstacle() {
+    top_edge_is_rounded(&with_a_step_of_needles(), &[1.0, 2.0]);
+}
+
+#[test]
+fn a_wide_bevel_on_a_narrow_end_leaves_no_spike() {
+    // The end beside the wall is 1 ft wide, and rounded off towards the rim's two corners there.
+    let (m, sel) = (cut(16, 0), rim());
+    let h = to_mesh(&m);
+    let mut line: Vec<Vec3> = select_edges(&h, &sel, "test").unwrap().iter().flatten().map(|v| h.pos[*v as usize]).collect();
+    // But for the upright, which stays crisp.
+    line.retain(|p| (p[0] - 2.0).abs() > 0.01 || p[1] > 8.01);
+    let r = made(&m, &sel, &of(2.0, None, None));
+    check_closed(&r.faces);
+    assert!(r.crisp.iter().all(|c| c.why == CrispWhy::InnerCorner), "{:?}", r.crisp);
+    let now = tris(&r.faces);
+    for p in &line {
+        let near = now.iter().flatten().map(|q| distance(p, q)).fold(f64::INFINITY, f64::min);
+        assert!(near > 0.25, "the old edge still stands {near} ft from {p:?}");
+    }
+}
+
+/// 30 by 40 by 10 ft with a corner 10 by 13 ft cut down to half the height.
+fn stepped_block() -> Arc<Mesh> {
+    let whole = box_faces(&[-15.0, -20.0, -5.0], &[15.0, 20.0, 5.0]);
+    boolean_faces(&whole, &box_faces(&[5.0, 7.0, 0.0], &[25.0, 30.0, 15.0]), BooleanMode::Difference, &BooleanOptions::default()).unwrap().faces
+}
+
+#[test]
+fn a_corner_of_three_beveled_edges_is_never_drawn_to_a_point() {
+    // The step is 5 ft thick: too little for 3.3 ft from above and from below.
+    let (m, sel) = (stepped_block(), EdgeSelector::SharperThanDeg { sharper_than_deg: 30.0, within: None });
+    let e = bevel_as(&m, &sel, &of(3.3, None, None), "test", None).map_err(SohError::from).err().unwrap();
+    assert!(e.message.contains("the widest that fits is") && e.message.contains("three or more of them meet at"), "{}", e.message);
+    // The width it names builds with the same edges, and turns every such corner.
+    let Some(Value::Obj(o)) = &e.suggest else { panic!("no width is suggested") };
+    let Some(Value::Num(w)) = o.get("value") else { panic!("no number is suggested") };
+    assert!(*w > 2.0 && *w < 2.5, "{w}");
+    let r = made(&m, &sel, &of(*w, None, None));
+    check_closed(&r.faces);
+    assert!(!r.over && r.crisp.len() == 3 && r.crisp.iter().all(|c| c.why == CrispWhy::InnerCorner), "{:?}", r.crisp);
+}
+
+#[test]
+fn what_is_far_from_the_rim_stays_as_it_was() {
+    let m = cut(16, 0);
+    let r = made(&m, &run(), &of(0.3, None, None));
+    assert!(r.over);
+    let now = tris(&r.faces);
+    let far: Vec<Tri> = tris(&m).into_iter().filter(|t| t.iter().all(|p| p[1] < 6.0)).collect();
+    assert!(far.len() > 50 && far.iter().all(|t| now.contains(t)));
 }
 
 #[test]

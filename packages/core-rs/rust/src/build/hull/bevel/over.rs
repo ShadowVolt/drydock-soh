@@ -9,28 +9,27 @@
 //!
 //! Corners. Where two edges of a kind meet they are one run. The odd edge of the other kind there, as the upright of an L's
 //! inner corner between the two edges of its rim, stays crisp (`odd_edges`). Where three or more of a kind meet, the two that
-//! run nearly straight on are one run, and the rest end there; with no such two, all end there. A run that ends narrows to a
+//! run nearly straight on are one run, and the rest end there; a corner with no such two can't be made this way (`unfit_for`),
+//! nor is a straight edge between flat faces, which only its ends stop. A run that ends narrows to a
 //! point on its edge over about twice its width.
 //!
-//! Needles. A union can leave faces so narrow that near their tip no line can cross them without leaving a sliver, and a rim
-//! has many with their tips on it: a width of 1.5 ft may build where 1 ft, nearer the tips, doesn't. So near a run the edge
-//! between a needle and its neighbor is turned to the other two corners of the pair where that moves the surface by next to
-//! nothing (`blunt`).
+//! Needles, faces so narrow that near their tip no line can cross them, are taken off the rim first: bevel/needles.rs.
 
 use crate::build::hull::bevel::common::{BevelOptionsResult, DEG, MIN_BEND_DEG, flat_faces_of};
+use crate::build::hull::bevel::needles::{blunt, draw_back};
 use crate::build::hull::fillet::round_rim;
 use crate::build::hull::fillet_trim::{Joined, NARROW_WORK, Side, ft_text};
 use crate::build::hull::frames::point_text as at;
-use crate::build::hull::kernel::{EdgeUses, HullMesh, MeshTri, NEW_FACE, NO_GROUP, SNAP_FT, Tri, edge_uses, mesh_faces, segment_distance, to_mesh};
+use crate::build::hull::kernel::{EdgeUses, HullMesh, edge_uses, mesh_faces, to_mesh};
 use crate::build::hull::refusal::Stop;
-use crate::build::hull::surface_walk::{key_of, on_segment};
-use crate::build::hull::thin::is_thin;
+use crate::build::hull::slice::SurfacePoint;
+use crate::build::hull::surface_walk::{Around, WalkResult, key_of, on_segment, walk_on};
 use crate::format::errors::SohError;
 use crate::geometry::rasterise::{tri_collapsed, tri_normal};
 use crate::js::jsmath::{atan2, cos};
 use crate::js::jsnum::{js_max, js_min};
 use crate::mesh::{Mesh, MeshBuilder};
-use crate::vec3::{Vec3, cross, distance, dot, length as len, lerp_weighted as lerp, mid, sub, unit_recip as unit};
+use crate::vec3::{Vec3, cross, distance, dot, length as len, lerp_weighted as lerp, mid, scale, sub, unit_recip as unit};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -50,14 +49,10 @@ const LEAST_FULL: f64 = 0.25;
 /// The most work for all runs together, as a multiple of what one may take.
 const MOST_WORK: f64 = 4.0;
 
-/// How far turning the edge beside a needle may move the surface.
-const BLUNT_OFF_FT: f64 = 0.004;
-/// The widest angle at the tip of a needle, in radians, and how wide a trim line must find a face half its width from the tip.
-const NEEDLE: f64 = 0.05;
-const CROSS_FT: f64 = 2.0 * SNAP_FT;
-/// How far from the rim needles are looked for, in widths, and how often: turning one edge can leave the next.
-const NEAR_WIDTHS: f64 = 2.0;
-const BLUNT_ROUNDS: usize = 8;
+/// Faces this near an edge, in widths, are worked on, and the rest of the part is put back as it was: a rim is worked out many
+/// times over, each time as dear as what it is given. And how many rows of their neighbors come along.
+const NEAR_WIDTHS: f64 = 3.0;
+const NEAR_ROWS: usize = 2;
 
 /// The faces beveled, how many edges that took, how many steps a section has, and the edges left crisp.
 pub(crate) struct Over {
@@ -253,21 +248,67 @@ fn crisp_odd(m: &HullMesh, links: &[Link], odd: &HashSet<usize>) -> Vec<Crisp> {
     runs_of(m, links, &rest).iter().map(|r| Crisp { at: r.middle(), length_ft: r.length(), why: CrispWhy::InnerCorner }).collect()
 }
 
+/// Of links that meet at a corner, the two that are one run there; None for one alone, and where no two go on more nearly
+/// straight than any others.
+fn through(m: &HullMesh, v: u32, links: &[Link], l: &[usize]) -> Option<[usize; 2]> {
+    let mut pairs: Vec<(f64, usize, usize)> = vec![];
+    for (k, a) in l.iter().enumerate() {
+        pairs.extend(l[k + 1..].iter().map(|b| (turn_at(m, v, &links[*a], &links[*b]), *a, *b)));
+    }
+    pairs.sort_by(|p, q| p.0.total_cmp(&q.0));
+    pairs.first().filter(|p| pairs.get(1).is_none_or(|q| q.0 - p.0 > CLEARLY)).map(|p| [p.1, p.2])
+}
+
+/// The links of each kind at each corner, but for those left `out`.
+fn kinds_at(links: &[Link], out: &HashSet<usize>) -> Vec<(u32, Vec<usize>)> {
+    let of = |all: &[usize], outer: bool| all.iter().copied().filter(|i| links[*i].outer == outer && !out.contains(i)).collect();
+    at_corners(links).iter().flat_map(|(v, all)| [(*v, of(all, true)), (*v, of(all, false))]).collect()
+}
+
+/// Why these edges aren't for the surface beside them, though the flat faces refuse them.
+pub(crate) enum Unfit {
+    /// Three or more of a kind meet here and no two go on in one another. Each strip would run out to a point, and leave the
+    /// corner standing as a spike.
+    Corner(Vec3),
+    /// Each is one straight edge that ends, between flat faces with room for the width: what stops it is how it ends, and here it
+    /// would only run out to a point at both ends.
+    Flat,
+}
+
+pub(crate) fn unfit_for(m: &HullMesh, edges: &[[u32; 2]], width: f64) -> Option<Unfit> {
+    let links = links_of(m, edges)?;
+    let odd = odd_links(m, &links);
+    if let Some((v, _)) = kinds_at(&links, &odd).iter().find(|(v, l)| l.len() > 2 && through(m, *v, &links, l).is_none()) {
+        return Some(Unfit::Corner(m.pos[*v as usize]));
+    }
+    let straight = |r: &Run| {
+        let all = unit(&sub(&r.line[r.line.len() - 1], &r.line[0]));
+        !r.closed && r.edges().all(|[a, b]| dot(&unit(&sub(&b, &a)), &all) > cos(DEG))
+    };
+    if !runs_of(m, &links, &odd).iter().all(straight) {
+        return None;
+    }
+    // From the middle of each edge a width back into both faces: the way there is flat.
+    let around = Around::of(m);
+    let flat = |t: u32, [a, b]: [u32; 2]| -> bool {
+        let tri = &m.tris[t as usize].v;
+        let (p, q) = (&m.pos[a as usize], &m.pos[b as usize]);
+        let Some(third) = tri.iter().find(|v| **v != a && **v != b) else { return false };
+        let (along, into) = (unit(&sub(q, p)), sub(&m.pos[*third as usize], p));
+        let back = unit(&sub(&into, &scale(&along, dot(&into, &along))));
+        let from = SurfacePoint { tri: t, w: tri.map(|v| if v == *third { 0.0 } else { 0.5 }) };
+        matches!(walk_on(m, &around, &from, &back, width), Ok(WalkResult::WalkEnd { dir, .. }) if dot(&dir, &back) > cos(MIN_BEND_DEG * DEG))
+    };
+    links.iter().all(|l| around.on(key_of(l.ends[0], l.ends[1])).iter().all(|t| flat(*t, l.ends))).then_some(Unfit::Flat)
+}
+
 /// The runs of the links but for those left `out`, the longest first.
 fn runs_of(m: &HullMesh, links: &[Link], out: &HashSet<usize>) -> Vec<Run> {
     // At each corner, which link each goes on in.
     let mut next: HashMap<(u32, usize), usize> = HashMap::new();
-    for (v, all) in at_corners(links) {
-        for outer in [true, false] {
-            let l: Vec<usize> = all.iter().copied().filter(|i| links[*i].outer == outer && !out.contains(i)).collect();
-            let mut pairs: Vec<(f64, usize, usize)> = vec![];
-            for (k, a) in l.iter().enumerate() {
-                pairs.extend(l[k + 1..].iter().map(|b| (turn_at(m, v, &links[*a], &links[*b]), *a, *b)));
-            }
-            pairs.sort_by(|p, q| p.0.total_cmp(&q.0));
-            if let Some((_, a, b)) = pairs.first().filter(|p| pairs.get(1).is_none_or(|q| q.0 - p.0 > CLEARLY)) {
-                next.extend([((v, *a), *b), ((v, *b), *a)]);
-            }
+    for (v, l) in kinds_at(links, out) {
+        if let Some([a, b]) = through(m, v, links, &l) {
+            next.extend([((v, a), b), ((v, b), a)]);
         }
     }
     let mut seen = out.clone();
@@ -300,6 +341,45 @@ fn runs_of(m: &HullMesh, links: &[Link], out: &HashSet<usize>) -> Vec<Run> {
     (0..links.len()).for_each(|i| trace(i, links[i].ends[0]));
     found.sort_by(|a, b| b.length().total_cmp(&a.length()));
     found
+}
+
+/// Which faces are within NEAR_WIDTHS of these edges by their boxes, or next to one that is, or next to that, as a face cut may
+/// need a corner on an edge it shares, however far off; with all of each flat face of several.
+fn near_faces(faces: &Arc<Mesh>, m: &HullMesh, uses: &EdgeUses, edges: &[[Vec3; 2]], width: f64) -> HashSet<u32> {
+    let boxed = |ps: &[&Vec3], by: f64| -> [Vec3; 2] {
+        let of = |pick: fn(f64, f64) -> f64, from: f64, by: f64| std::array::from_fn(|k| ps.iter().fold(from, |m, p| pick(m, p[k])) + by);
+        [of(js_min, f64::INFINITY, -by), of(js_max, f64::NEG_INFINITY, by)]
+    };
+    let rims: Vec<[Vec3; 2]> = edges.iter().map(|[a, b]| boxed(&[a, b], NEAR_WIDTHS * width)).collect();
+    let pos = faces.shape.pos.view();
+    let is_near = |f: &u32| faces.tris(*f).any(|t| {
+        let [lo, hi] = boxed(&pos.tri(t), 0.0);
+        rims.iter().any(|[l, h]| (0..3).all(|k| lo[k] <= h[k] && hi[k] >= l[k]))
+    });
+    let mut near: HashSet<u32> = (0..faces.faces()).filter(is_near).collect();
+    for row in 0..=NEAR_ROWS {
+        let groups: HashSet<u32> = near.iter().map(|f| faces.group_of(*f)).collect();
+        near = (0..faces.faces()).filter(|f| groups.contains(&faces.group_of(*f))).collect();
+        if row < NEAR_ROWS {
+            let beside: Vec<u32> = uses.values().filter(|l| l.iter().any(|t| near.contains(&m.tris[*t as usize].face))).flatten().map(|t| m.tris[*t as usize].face).collect();
+            near.extend(beside);
+        }
+    }
+    near
+}
+
+/// These faces of a mesh as a mesh of their own.
+fn some_faces(m: &Arc<Mesh>, is: impl Fn(u32) -> bool) -> Arc<Mesh> {
+    let mut b = MeshBuilder::new(0, 0);
+    (0..m.faces()).filter(|f| is(*f)).for_each(|f| { b.copy_face(m, f); });
+    b.finish(Some(m))
+}
+
+/// The edges of a mesh with a face on one side alone, by their places.
+fn open_edges(m: &Arc<Mesh>) -> HashSet<[[u64; 3]; 2]> {
+    let h = to_mesh(m);
+    let bits = |v: u32| h.pos[v as usize].map(|x| (x + 0.0).to_bits());
+    edge_uses(&h).iter().filter(|(_, l)| l.len() == 1).map(|(k, _)| { let (a, b) = (bits(k.0), bits(k.1)); if a < b { [a, b] } else { [b, a] } }).collect()
 }
 
 /// The solid with every face turned the other way, its light with it. Twice gives the same solid.
@@ -375,77 +455,6 @@ fn find(m: &HullMesh, uses: &EdgeUses, run: &Run) -> Vec<(Vec<u32>, bool)> {
         (l, closed)
     };
     out.into_iter().map(ring).collect()
-}
-
-/// Turns the edges beside needles near a rim, given by its edges (see the file comment). Only between loose triangles of one
-/// look, which are no part of a larger flat face, and never an edge that bends so much that it shows. The neighbor's own light
-/// and UVs go on over the needle. Whether anything changed.
-fn blunt(m: &mut HullMesh, rim: &[[Vec3; 2]], width: f64) -> bool {
-    let most = js_min(NEEDLE, 2.0 * CROSS_FT / width);
-    let at = |m: &HullMesh, t: [u32; 3]| -> Tri { t.map(|v| m.pos[v as usize]) };
-    let swap = |t: [u32; 3], a: u32, b: u32| t.map(|v| if v == a { b } else { v });
-    let mut changed = false;
-    for _ in 0..BLUNT_ROUNDS {
-        let uses = edge_uses(m);
-        let mut busy: HashSet<u32> = HashSet::new();
-        let mut made: HashSet<(u32, u32)> = HashSet::new();
-        for t in 0..m.tris.len() as u32 {
-            let v = m.tris[t as usize].v;
-            // The tip: the corner across from the shortest side.
-            let side = |k: usize| distance(&m.pos[v[(k + 1) % 3] as usize], &m.pos[v[(k + 2) % 3] as usize]);
-            let k = (0..3).fold(0, |b, k| if side(k) < side(b) { k } else { b });
-            let (tip, p, q) = (v[k], v[(k + 1) % 3], v[(k + 2) % 3]);
-            let [a, b, c] = at(m, [tip, p, q]);
-            let (to_p, to_q) = (sub(&b, &a), sub(&c, &a));
-            let long = len(&to_p) * len(&to_q);
-            if busy.contains(&t) || m.tris[t as usize].group != NO_GROUP || !(long > 0.0) || len(&cross(&to_p, &to_q)) > most * long || side(k) < SNAP_FT {
-                continue;
-            }
-            if !rim.iter().any(|[s, e]| segment_distance(&a, &mid(&b, &c), s, e).d <= NEAR_WIDTHS * width) {
-                continue;
-            }
-            // Across each long side, the neighbor and what turning that side does.
-            let turned = |far: u32, other: u32| -> Option<(f64, u32, [u32; 3], [u32; 3])> {
-                let [i, j] = uses.get(&key_of(tip, far))?[..] else { return None };
-                let n = if i == t { j } else { i };
-                let (own, next) = (&m.tris[t as usize], &m.tris[n as usize]);
-                let x = next.v.into_iter().find(|w| *w != tip && *w != far)?;
-                let new = key_of(x, other);
-                if busy.contains(&n) || next.group != NO_GROUP || next.attr != own.attr || x == other || uses.has(&new) || made.contains(&new) {
-                    return None;
-                }
-                let d = segment_distance(&m.pos[tip as usize], &m.pos[far as usize], &m.pos[x as usize], &m.pos[other as usize]);
-                let inside = |f: f64| f > 1e-6 && f < 1.0 - 1e-6;
-                if !(d.d <= BLUNT_OFF_FT && inside(d.s) && inside(d.t)) {
-                    return None;
-                }
-                // The needle's far corner takes the place of the edge's in the neighbor; what is left is the piece past it.
-                let (whole, rest) = (swap(next.v, far, other), swap(v, tip, x));
-                let was = tri_normal(&at(m, next.v));
-                let sound = |t: [u32; 3]| { let t = at(m, t); !is_thin(&t) && dot(&tri_normal(&t), &was) > cos(STRAIGHT_DEG * DEG) };
-                (!tri_collapsed(&at(m, next.v)) && sound(whole) && sound(rest)).then_some((d.d, n, whole, rest))
-            };
-            let ways = [turned(p, q).map(|w| (w, p, q)), turned(q, p).map(|w| (w, q, p))];
-            let Some(((_, n, whole, rest), far, other)) = ways.into_iter().flatten().min_by(|x, y| x.0.0.total_cmp(&y.0.0)) else { continue };
-            made.insert(key_of(whole.into_iter().find(|w| *w != tip && *w != other).unwrap_or(tip), other));
-            busy.extend([t, n]);
-            // By the neighbor's own corners: its far one stands for the needle's other one too, next to it.
-            let old = m.tris[n as usize].clone();
-            let corner = |w: u32| old.v.iter().position(|o| *o == w).or_else(|| old.v.iter().position(|o| *o == far)).unwrap_or(0);
-            for (i, v) in [(n, whole), (t, rest)] {
-                for j in [m.tris[i as usize].quad_of].into_iter().flatten() {
-                    m.tris[j as usize].quad_of = None;
-                }
-                let c = v.map(|w| old.c[corner(w)].clone());
-                m.tris[i as usize] = MeshTri { v, c, attr: old.attr.clone(), face: NEW_FACE, quad_of: None, group: NO_GROUP };
-            }
-            changed = true;
-        }
-        if made.is_empty() {
-            break;
-        }
-    }
-    changed
 }
 
 /// A triangle the flood may reach, the nearest first.
@@ -539,17 +548,44 @@ pub(crate) fn over_surface(faces: &Arc<Mesh>, edges: &[[u32; 2]], o: &BevelOptio
     let m = to_mesh(faces);
     let links = links_of(&m, edges).ok_or_else(|| refuse("an edge given isn't between two faces that bend"))?;
     let odd = odd_links(&m, &links);
-    let mut crisp = crisp_odd(&m, &links, &odd);
+    let crisp = crisp_odd(&m, &links, &odd);
     let sharpest = links.iter().fold(0.0, |b, l| js_max(b, l.bend));
     let segments = if o.round { o.segments.unwrap_or_else(|| js_max(MIN_SEGMENTS, (sharpest / SEGMENT_TURN_DEG - 1e-9).ceil())) } else { 1.0 };
-    let mut rounded = 0;
-    let mut todo: VecDeque<Run> = runs_of(&m, &links, &odd).into();
+    let runs = runs_of(&m, &links, &odd);
+    let done = |x: Rounded| Over { faces: x.faces, edges: x.edges, segments, crisp: crisp.iter().cloned().chain(x.crisp).collect() };
+    let near = near_faces(faces, &m, &edge_uses(&m), &links.iter().map(|l| l.ends.map(|v| m.pos[v as usize])).collect::<Vec<_>>(), o.width);
+    if near.len() < faces.faces() as usize {
+        let part = some_faces(faces, |f| near.contains(&f));
+        let x = round_runs(&part, runs.clone(), o, segments, what)?;
+        if open_edges(&part) == open_edges(&x.faces) {
+            let far = some_faces(faces, |f| !near.contains(&f));
+            let mut all = MeshBuilder::new(0, 0);
+            [&far, &x.faces].into_iter().for_each(|m| { all.copy_faces(m, 0..m.faces()); });
+            return Ok(done(Rounded { faces: all.finish(Some(faces)), ..x }));
+        }
+    }
+    Ok(done(round_runs(faces, runs, o, segments, what)?))
+}
+
+/// Runs rounded: the faces, how many edges that took, and what of them stays crisp.
+struct Rounded {
+    faces: Arc<Mesh>,
+    edges: u32,
+    crisp: Vec<Crisp>,
+}
+
+fn round_runs(faces: &Arc<Mesh>, runs: Vec<Run>, o: &BevelOptionsResult, segments: f64, what: &str) -> Result<Rounded, Stop> {
+    let refuse = |text: &str| -> Stop { SohError::new(format!("{what}: {text}")).into() };
+    let (mut rounded, mut crisp) = (0, vec![]);
+    let mut todo: VecDeque<Run> = runs.into();
     let mut now = faces.clone();
     let mut work = MOST_WORK * NARROW_WORK;
     while let Some(run) = todo.pop_front() {
         let mut solid = if run.outer { inside_out(&now) } else { now.clone() };
         let mut m = to_mesh(&solid);
-        if blunt(&mut m, &run.edges().collect::<Vec<_>>(), o.width) {
+        let line: Vec<[Vec3; 2]> = run.edges().collect();
+        let drawn = draw_back(&mut m, &line, o.width);
+        if blunt(&mut m, &line, o.width) || drawn {
             solid = mesh_faces(&m, Some(&solid), Some(what))?;
             m = to_mesh(&solid);
         }
@@ -589,5 +625,5 @@ pub(crate) fn over_surface(faces: &Arc<Mesh>, edges: &[[u32; 2]], o: &BevelOptio
     if rounded == 0 {
         return Err(refuse("the surface beside these edges has no room for the width"));
     }
-    Ok(Over { faces: now, edges: rounded, segments, crisp })
+    Ok(Rounded { faces: now, edges: rounded, crisp })
 }

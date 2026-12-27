@@ -125,11 +125,11 @@ pub struct FormDrawing {
     pub extra: Extra,
 }
 
-/// How many numbers a form's print has in the file: the surface's, then the triangles, then the edges.
-const FORM_PRINT: usize = PRINT + 2;
+/// How many numbers a form's print has in the file: the surface's, then the triangles, then those joined to another, then the edges.
+const FORM_PRINT: usize = PRINT + 3;
 
 /// What the faces of a form were when a step of Drydock's own last made or cut them, with the holes of its doors and windows closed. A part that still has its
-/// print was shaped by nobody. The surface alone doesn't tell of a line that was cut into it by hand, so the other two are there as well.
+/// print was shaped by nobody. The surface alone doesn't tell of a line that was cut into it by hand, so the others are there as well.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum FormPrint {
     /// It has none: a form that a caller gave, or one saved before there were any.
@@ -139,6 +139,8 @@ pub enum FormPrint {
         /// The print of the surface, as a body has it (build/body/print.rs).
         surface: [f64; PRINT],
         triangles: u32,
+        /// How many of them are joined to another in one face, one less than all for each face.
+        joined: u32,
         /// The length of all their edges.
         edges: f64,
     },
@@ -659,14 +661,14 @@ fn read_form(m: &Map) -> Result<FormDrawing, String> {
 
 /// One that can't be read is none: the form is made again and compared then, as one from before there were any.
 fn read_print(v: Option<&Value>) -> FormPrint {
-    let Some([surface @ .., triangles, edges]) = nums::<FORM_PRINT>(v) else { return FormPrint::None };
-    let whole = triangles.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&triangles);
-    if whole { FormPrint::Of { surface, triangles: triangles as u32, edges } } else { FormPrint::None }
+    let Some([surface @ .., triangles, joined, edges]) = nums::<FORM_PRINT>(v) else { return FormPrint::None };
+    let whole = [triangles, joined].iter().all(|x| x.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(x));
+    if whole { FormPrint::Of { surface, triangles: triangles as u32, joined: joined as u32, edges } } else { FormPrint::None }
 }
 
 fn write_print(x: &FormPrint) -> Option<Value> {
-    let FormPrint::Of { surface, triangles, edges } = x else { return None };
-    let all: Vec<f64> = surface.iter().copied().chain([f64::from(*triangles), *edges]).collect();
+    let FormPrint::Of { surface, triangles, joined, edges } = x else { return None };
+    let all: Vec<f64> = surface.iter().copied().chain([f64::from(*triangles), f64::from(*joined), *edges]).collect();
     Some(num_list(&all))
 }
 

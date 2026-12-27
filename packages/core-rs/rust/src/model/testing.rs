@@ -15,6 +15,17 @@ use crate::rev::Rev;
 use crate::vec3::Vec3;
 use std::sync::{Arc, OnceLock};
 
+/// The numbers in a message: what a test may ask of its words.
+pub fn numbers(text: &str) -> Vec<f64> {
+    text.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).filter_map(|x| x.trim_end_matches('.').parse().ok()).collect()
+}
+
+/// Whether a message has all of these numbers.
+pub fn tells(text: &str, all: &[f64]) -> bool {
+    let said = numbers(text);
+    all.iter().all(|x| said.contains(x))
+}
+
 /// A part of this type with the geometry of parts.rs's tests and these bytes after it.
 pub fn made(id: u16, ty: u8, fields: &[u8]) -> Arc<Part> {
     Arc::new(read_part(&mut Reader::new(&part(ty, 0x11, fields)), PartId(id), ty).unwrap_or_else(|e| panic!("{}", e.message)))

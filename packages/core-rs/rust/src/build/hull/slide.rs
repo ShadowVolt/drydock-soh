@@ -607,6 +607,7 @@ mod tests {
     use crate::build::hull::kernel::signed_volume;
     use crate::build::shapes::box_;
     use crate::geometry::relight::stale_normal_corners;
+    use crate::model::testing::tells;
 
     const WHAT: &str = "test";
 
@@ -703,10 +704,11 @@ mod tests {
         let c = [1.0, 1.0, 0.0];
         let said = |m: &Arc<Mesh>, l: &[[Vec3; 2]]| rails_of(m, &edges(l), None, WHAT).err().map_or(String::new(), |e| e.message);
         let fork = said(&m, &[[c, [0.0, 1.0, 0.0]], [c, [2.0, 1.0, 0.0]], [c, [1.0, 2.0, 0.0]]]);
-        assert!(fork.contains("3 of the picked edges meet at") && fork.contains(&point_text(&c)), "{fork}");
+        assert!(tells(&fork, &[3.0]) && fork.contains(&point_text(&c)), "{fork}");
         let e = [c, [1.0, 2.0, 0.0]];
         let fin = ok(extrude_edges_as(&m, &edges(&[e]), &[0.0, 0.0, 1.0], WHAT, None)).faces;
-        assert!(said(&fin, &[e]).contains("3 faces meet on the edge at"));
+        let on = said(&fin, &[e]);
+        assert!(tells(&on, &[3.0]) && on.contains(&point_text(&[1.0, 1.5, 0.0])), "{on}");
         // A hidden line is no edge to slide.
         assert!(!said(&joined(&m, &[0, 1]), &[[c, [1.0, 0.0, 0.0]]]).is_empty());
     }

@@ -554,8 +554,8 @@ fn shape_of(p: &Part) -> Result<&PartShape, SohError> {
         shell,
         winding: (winding_count > 0.0).then(|| Found { faces: winding_faces, count: winding_count, points: spread(&winding_points) }),
         winding_islands,
-        // Doors, landing gear and the like are lit by the game's own builders, as for stale_of.
-        seams: if check_winding { seam_lines(&meshes_of(p).iter().filter(|x| !x.1).map(|x| x.0).collect::<Vec<_>>(), matches!(p.ty, HULL | MESH)) } else { SeamLines::default() },
+        // Doors, landing gear and the like are lit by the game's own builders, as for stale_of, and nobody cuts them: only a part that Model can edit gets advice on its seams.
+        seams: if check_winding && matches!(p.ty, HULL | MESH | ROOM | WINDOW) { seam_lines(&meshes_of(p).iter().filter(|x| !x.1).map(|x| x.0).collect::<Vec<_>>(), matches!(p.ty, HULL | MESH)) } else { SeamLines::default() },
     };
     Ok(held.get_or_init(|| Box::new(made)))
 }

@@ -286,6 +286,33 @@ describe('the pull arrow', () => {
     r.dispose();
   });
 
+  it("shows the core's notes after a step with no warning, by Apply and by the dot's drag", async () => {
+    for (const how of ['apply', 'drag'] as const) {
+      const r = await toolRig();
+      const edit = r.host.edit.bind(r.host);
+      vi.spyOn(r.host, 'edit').mockImplementation(async (...a) => {
+        const change = await edit(...a);
+        return change && ({ ...change, warnings: [], notes: ['NOTE-ONE', 'NOTE-TWO'] } as unknown as api.ChangeEvent);
+      });
+      r.pick([1, 0, 0]);
+      r.open('inset');
+      if (how === 'apply') {
+        await r.settle();
+        r.rows.querySelector('button[data-action="apply"]')!.click();
+      } else {
+        r.pull.place();
+        const at = r.pull.group.position;
+        const dot: Px = r.viewport.project([at.x, at.y, at.z]);
+        const [x, y] = [200 - dot[0], 200 - dot[1]];
+        r.toolPointer.dragged(dot, [dot[0] + (x / Math.hypot(x, y)) * 10, dot[1] + (y / Math.hypot(x, y)) * 10], still);
+        r.toolPointer.dragEnded(true);
+      }
+      await r.settle();
+      expect(r.said.join(' ')).toContain('NOTE-ONE; NOTE-TWO');
+      r.dispose();
+    }
+  });
+
   it('an inset goes by its white dot, and leaves the inner faces picked', async () => {
     const r = await toolRig();
     r.pick([0, 0, 1]);

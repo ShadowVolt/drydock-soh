@@ -44,7 +44,7 @@ const tool = (name: string): ToolDef => {
 };
 const call = (s: Session, name: string, input: unknown = {}) => tool(name).handler(s, input);
 const session = (): Session => {
-  const s: Session = new Session(rootedFiles(root, { beside: () => (s.path === null ? null : dirname(s.path)) }));
+  const s: Session = new Session(rootedFiles(root, { beside: () => (s.madeAt === null ? null : dirname(s.madeAt)) }));
   return s;
 };
 
@@ -96,7 +96,7 @@ describe('the file tools', () => {
     expect(existsSync(join(base, 'Saved.SoH'))).toBe(false);
   });
 
-  it('save_design after save_design with sub/x.SoH writes the same file, and a path from there goes beside it', async () => {
+  it('save_design after save_design with sub/x.SoH writes the same file, and a new design\'s paths stay from the project folder', async () => {
     const s = session();
     await call(s, 'new_design', {});
     const file = join(root, 'sub', 'x.SoH');
@@ -106,6 +106,19 @@ describe('the file tools', () => {
     await call(s, 'save_design', { path: 'sub/y.SoH' });
     expect(s.path).toBe(join(root, 'sub', 'y.SoH'));
     expect(existsSync(join(root, 'sub', 'sub'))).toBe(false);
+  });
+
+  it("a relative path counts from the opened design's folder, also after a save elsewhere", async () => {
+    mkdirSync(join(root, 'run'));
+    spacecraft(join('run', 'Tender.SoH'));
+    const s = session();
+    await call(s, 'open_design', { path: join('run', 'Tender.SoH') });
+    const moved = join(root, 'run', 'next', 'Moved.SoH');
+    await call(s, 'save_design', { path: 'next/Moved.SoH' });
+    expect(s.path).toBe(moved);
+    await call(s, 'save_design', { path: 'next/Moved.SoH' });
+    expect(s.path).toBe(moved);
+    expect(existsSync(join(root, 'run', 'next', 'next'))).toBe(false);
   });
 
   it('open, edit, undo, save: the bytes are saveDesign of the reopened design, and the file as it was', async () => {
