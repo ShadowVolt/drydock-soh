@@ -11,7 +11,7 @@
 //! - **No drawing in the companion stands for it:** the record is the room's (`NetHome::Room`, build/body/make.rs), so a copy, a move and a deletion of the room take it along.
 
 use super::contents::{own_parts, room_contents};
-use super::edges::{room_edges, Holds};
+use super::edges::{chosen_edges, room_edges, with_chosen_edges, Holds};
 use super::extent::refuse;
 use super::fit::{fit_walked, CELL_FT, COARSE_CELL_FT, FIT_DEFAULTS};
 use super::follow::{attached_go_along, follow, plan_shift, Shift};
@@ -22,6 +22,7 @@ use super::kept::{Kept, RoomKept};
 use super::looks::{retie, worn};
 use super::make::{hand_on_anew, remake, remake_edges, Remake};
 use super::moves::{move_rooms, outside_note, touch, WITH_WALL_FT};
+use super::platforms::platform_of;
 use super::runs::{run_surfaces, run_up_turn};
 use super::shape::{pieces_of, raise_pieces, straight_outline, Shell, ShellOptions, Shells, CREW_CRAWL_FT, PLAYER_CRAWL_FT, ROUND_WALL_FT, SET_IN_FT};
 use super::solid::Solid;
@@ -326,7 +327,7 @@ fn reshaped(w: &mut Work, start: &State, key: &Text, next: RoomRecord, goes: Goe
         Some(l) => l,
         None => open_feet(w, key)?,
     };
-    w.set_room(key, RoomRecord { open_edges: vec![], ..next });
+    w.set_room(key, with_chosen_edges(&next, vec![]));
     // A joint's own parts are kept in the frame of its first end.
     for (link, _, m) in ends.iter().filter(|x| x.1 == 0) {
         for id in link_part_ids(&*w.link(link)?) {
@@ -364,20 +365,21 @@ fn reshaped(w: &mut Work, start: &State, key: &Text, next: RoomRecord, goes: Goe
     outside_note(w, start, key)
 }
 
-/// The edges of a room without a barrier because the user wanted none, in the ship.
+/// The edges of a room without a barrier because the user wanted none, in the ship; of a platform those that are held.
 fn open_feet(w: &Work, key: &Text) -> Result<Vec<[Vec3; 2]>, SohError> {
     let r = w.room(key)?;
     let taken = |k: &str| r.parts.iter().any(|p| p.job == OwnedJob::Edge && p.part.is_none() && p.key == *k);
-    if r.open_edges.is_empty() && !r.parts.iter().any(|p| p.job == OwnedJob::Edge && p.part.is_none()) {
+    let (platform, chosen) = (platform_of(&r).is_some(), chosen_edges(&r));
+    if chosen.is_empty() && (platform || !r.parts.iter().any(|p| p.job == OwnedJob::Edge && p.part.is_none())) {
         return Ok(vec![]);
     }
-    Ok(room_edges(w.design(), w.companion(), key)?.into_iter().filter(|e| matches!(e.holds, Holds::Open) || taken(&e.key)).map(|e| [e.a, e.b]).collect())
+    Ok(room_edges(w.design(), w.companion(), key)?.into_iter().filter(|e| if platform { chosen.iter().any(|k| *k == *e.key.as_str()) } else { matches!(e.holds, Holds::Open) || taken(&e.key) }).map(|e| [e.a, e.b]).collect())
 }
 
 /// How far an edge may be from where it was and be it still: where people walk is set in by another way.
 const SAME_EDGE_FT: f64 = 1.25;
 
-/// Leaves the edges open again that lie where these were.
+/// Leaves the edges open again that lie where these were, or holds a platform's.
 fn open_again(w: &mut Work, key: &Text, was: &[[Vec3; 2]]) -> Result<(), SohError> {
     if was.is_empty() {
         return Ok(());
@@ -398,12 +400,16 @@ fn open_again(w: &mut Work, key: &Text, was: &[[Vec3; 2]]) -> Result<(), SohErro
     }
     let r = w.room(key)?;
     if !found.iter().all(|x| *x) {
-        w.note(format!("{} has another shape now. Some of its edges had no barrier, and Drydock guards the edges there again. Leave them open again if that was on purpose.", r.name));
+        w.note(if platform_of(&r).is_some() {
+            format!("{} has another shape now. Some of its edges were held and are open now. Hold them again if you want that.", r.name)
+        } else {
+            format!("{} has another shape now. Some of its edges had no barrier, and Drydock guards the edges there again. Leave them open again if that was on purpose.", r.name)
+        });
     }
     if open.is_empty() {
         return Ok(());
     }
-    w.set_room(key, RoomRecord { open_edges: open, ..(*r).clone() });
+    w.set_room(key, with_chosen_edges(&r, open));
     remake_edges(w, key, &[])
 }
 

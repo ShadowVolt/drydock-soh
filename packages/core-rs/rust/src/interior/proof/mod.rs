@@ -319,7 +319,8 @@ pub fn sound(s: &State) -> Result<Vec<String>, SohError> {
                 Says::Out if in_mine => fault("in the room, where the record has none of it".to_owned(), &p),
                 Says::In if !in_mine && !inner.is_some_and(|o| r.inside.contains(&o.1)) => {
                     // A hair round an inner room is left out on purpose, and a middle over a weightless one is another area's.
-                    if r.inside.is_empty() && !r.gravity.iter().any(|g| g.weightless || g.pieces.is_some()) {
+                    // A trimmed room's record reaches past the hull its people stop at.
+                    if r.inside.is_empty() && !crate::interior::room_hull::walked_at_hull(r) && !r.gravity.iter().any(|g| g.weightless || g.pieces.is_some()) {
                         fault("not in the room, where the record has it".to_owned(), &p);
                     }
                 }

@@ -666,7 +666,7 @@ pub fn next_piece_id(r: &RoomRecord) -> String {
         see(&p.key.to_string());
         p.surfaces.iter().flat_map(|l| l.iter()).for_each(|m| see(&m.key.to_string()));
     });
-    r.open_edges.iter().for_each(|k| see(&k.to_string()));
+    r.open_edges.iter().chain(&super::platforms::held_edges(r)).for_each(|k| see(&k.to_string()));
     let areas = r.light.iter().map(|a| &a.pieces).chain(r.gravity.iter().map(|a| &a.pieces));
     areas.flatten().flatten().for_each(|k| see(&k.to_string()));
     format!("p{}", most + 1.0)

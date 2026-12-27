@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
-//! What goes through the hull stays with it: a window or an opening to the outside, with the shaft lofted to the skin and the glass in it. When a step changed the shape of a hull they
-//! go through, they are made again at its end, and the old hole is healed.
+//! What goes through the hull stays with it: a window, an opening, a door or an entrance to the outside, with the shaft lofted to the skin and the glass or the door in it. When a step
+//! changed the shape of a hull they go through, they are made again at its end, and the old hole is healed.
 //!
 //! The opening's outline at the hull (`outer`) is kept among the link's fields that a version may not know (`RoomLink.extra`), so an older Drydock writes it back. Left out, it is
 //! the same as at the room.
 //!
 //! **Older joints stay as they were.** Only one made, moved or given an outline since this is there keeps to the hull; it says so of itself (`keepsToHull`, kept the same way). One from
 //! before may lie far behind a hull that nobody meant to be cut. Nor does a way go through another room: with one between, the hull is left alone.
+//!
+//! **A door stands in the skin,** and goes there again when the wall or the hull moved. Where Drydock put it along the axis is kept too (`leafAt`): one that somebody moved from there
+//! stays where they want it.
 
 use super::cuts::{close, whole_kept};
 use super::extent::{grown, meets, part_bounds, room_bounds};
@@ -14,7 +17,10 @@ use super::given::Outline;
 use super::keep::made_of;
 use super::links::{change_made, joint_of, rooms_of, wanted_of_link, Joint};
 use super::make::{remake, Remake};
+use super::leaf::held_at;
 use super::openings::{at_z, cut_sheet, facets, middle2, skin_of, straight_corners, wall_is_whole, Facet, Opening, Sheet};
+use super::passage::{out_line, Place};
+use super::theirs::is_theirs;
 use super::work::Work;
 use crate::build::hull::kernel::check_closed_solid;
 use crate::build::rooms::list_mesh;
@@ -26,13 +32,14 @@ use crate::companion::{Companion, Corner, Extra, Gap, GapReason, LinkEnd, OwnedJ
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::part_types::HULL;
-use crate::format::parts::{Part, PartId};
+use crate::format::parts::{Part, PartBody, PartId};
 use crate::geometry::voids::is_inside_faces;
 use crate::js::jsmath::hypot2;
 use crate::mesh::{Mesh, MeshBuilder};
 use crate::model::change::merge_changes;
 use crate::model::edit::{run, Cx, Done, Edit, Made, Op, State};
-use crate::model::mat4::{apply_point, invert_affine, Mat4};
+use crate::model::mat4::{apply_point, invert_affine, translation, Mat4};
+use crate::model::state_parts::DOOR_CLOSED;
 use crate::vec3::{box_of, lerp, Bounds, Vec2, Vec3};
 use crate::wire::Value;
 use std::sync::Arc;
@@ -42,6 +49,7 @@ pub const OUTER_REACH_FT: f64 = 120.0;
 
 const OUTER: &str = "outer";
 const KEEPS: &str = "keepsToHull";
+const LEAF: &str = "leafAt";
 
 /// The outline at the hull that somebody set, in the plane of the link's own; None where it is the same as at the room.
 pub fn outer_set(l: &RoomLink) -> Option<Outline> {
@@ -55,20 +63,20 @@ pub fn with_outer(extra: Extra, outer: Option<&Outline>) -> Extra {
 
 /// A link's fields with its outline at the hull as `corners` makes it: after a scale or a mirror, as its own outline.
 pub(super) fn outer_by(l: RoomLink, corners: &dyn Fn(&[Corner]) -> Vec<Corner>) -> RoomLink {
+    let l = with_fresh_leaf(l);
     match outer_set(&l) {
         Some(o) => RoomLink { extra: with_outer(l.extra.clone(), Some(&Outline(corners(&o.0)))), ..l },
         None => l,
     }
 }
 
-/// Whether a link is a window or an opening to the outside that keeps to the hull: one made or set since there is such a thing. A way in has its own rules (entrances.rs), and a door
-/// is as thick as its wall.
+/// Whether a link is a way or a window to the outside that keeps to the hull: one made or set since there is such a thing.
 pub(super) fn keeps_to_hull(l: &RoomLink) -> bool {
     could_keep(l) && !l.planned && (outer_set(l).is_some() || l.extra.as_ref().and_then(|x| x.get(KEEPS)) == Some(&Value::Bool(true)))
 }
 
 fn could_keep(l: &RoomLink) -> bool {
-    matches!(l.kind, RoomLinkKind::Window | RoomLinkKind::Opening) && matches!(l.ends.get(1), Some(LinkEnd::Outside { .. }))
+    matches!(l.kind, RoomLinkKind::Window | RoomLinkKind::Opening | RoomLinkKind::Door | RoomLinkKind::Entrance) && matches!(l.ends.get(1), Some(LinkEnd::Outside { .. })) && !is_theirs(l)
 }
 
 /// Has a link keep to the hull from now on, if it is one that can.
@@ -367,6 +375,51 @@ pub(super) fn glass_in_skin(w: &Work, l: &RoomLink, at: &Mat4) -> Result<Option<
     Ok(Some(b.finish(None)))
 }
 
+// ------------------------------------------------------------------ the door
+
+/// A place as the door in it has it: with the outline that is at the hull.
+pub(super) fn at_hull(p: &Place) -> Place {
+    Place { outline: out_line(p, false), ..p.clone() }
+}
+
+/// A link whose door was shaped just now: where it stands is noted when the link is made again.
+pub(super) fn with_fresh_leaf(l: RoomLink) -> RoomLink {
+    if l.extra.as_ref().is_some_and(|x| x.get(LEAF).is_some()) { RoomLink { extra: with_key(l.extra.clone(), LEAF, None), ..l } } else { l }
+}
+
+/// Has the door Drydock made for a way out stand in the hull as the wall and the hull are now. It rode with its room so far, which may have gone nearer the hull or farther from it.
+pub(super) fn door_to_hull(w: &mut Work, key: &Text) -> Result<(), SohError> {
+    const MOVED_FT: f64 = 0.01;
+    const SAME_FT: f64 = 1e-6;
+    let l = w.link(key)?;
+    if !keeps_to_hull(&l) || l.gap.is_some() {
+        return Ok(());
+    }
+    let Some(h) = made_of(&l).held.into_iter().find(|h| h.stop.is_none() && h.shaped) else { return Ok(()) };
+    let j = joint_of(w, &l)?;
+    let to = invert_affine(&j.at)?;
+    let shut = w.design().parts.held(h.part).and_then(|p| if let PartBody::State(b) = &p.body { b.meshes.iter().find(|m| m.state == DOOR_CLOSED).map(|m| m.mesh.clone()) } else { None });
+    let Some(shut) = shut else { return Ok(()) };
+    let [back, front] = shut.shape.pos.view().iter().map(|p| apply_point(&to, p)[2]).fold([f64::INFINITY, f64::NEG_INFINITY], |m, z| [m[0].min(z), m[1].max(z)]);
+    let is = (back + front) / 2.0;
+    let was = l.extra.as_ref().and_then(|x| x.get(LEAF)).and_then(|v| if let Value::Num(x) = v { Some(*x) } else { None });
+    if !is.is_finite() || was.is_some_and(|z| (z - is).abs() > MOVED_FT) {
+        return Ok(());
+    }
+    let goes = super::leaf::middle_for(&j.walls, true, front - back);
+    if (goes - is).abs() > SAME_FT {
+        let way = [j.at[2], j.at[6], j.at[10]].map(|x| x * (goes - is));
+        w.move_parts(&[h.part], &translation(&way))?;
+        let now = held_at(w, h.part, &h.at, None, true).map(|x| super::keep::Held { more: h.more.clone(), ..x });
+        change_made(w, key, |m| m.held.iter_mut().filter(|x| x.part == h.part && x.stop.is_none()).zip(now).for_each(|(x, now)| *x = now))?;
+    }
+    if was.is_none_or(|z| (z - goes).abs() > SAME_FT) {
+        let l = w.link(key)?;
+        w.set_link(key, RoomLink { extra: with_key(l.extra.clone(), LEAF, Some(Value::Num(goes))), ..(*l).clone() });
+    }
+    Ok(())
+}
+
 // ------------------------------------------------------------------ after the hull changed
 
 /// The box round all the way a joint looks for the hull along.
@@ -513,7 +566,12 @@ impl Op for KeepToHull {
                 let room = room_in_the_way(&w, &l, &at)?;
                 let why = if room.is_some() { GapReason::ThroughRoom } else { GapReason::NoWall };
                 w.set_link(key, RoomLink { gap: Some(Gap { why, at: Opening { at, outline: l.outline.clone() }.middle() }), ..(*l).clone() });
-                let what = if l.kind == RoomLinkKind::Window { "window" } else { "opening" };
+                let what = match l.kind {
+                    RoomLinkKind::Window => "window",
+                    RoomLinkKind::Door => "door",
+                    RoomLinkKind::Entrance => "entrance",
+                    _ => "opening",
+                };
                 let of = rooms_of(&l).first().map_or_else(|| key.to_string(), |r| super::links::room_name(&w, r));
                 w.note(match room {
                     Some(r) => format!("The {what} of {of} to the outside is a gap now: {} is in the way. It is joined again once the way is free.", super::links::room_name(&w, &r)),

@@ -14,6 +14,7 @@ import { ContentsPanel } from '../contents-panel';
 import { pickedThings, roomOfThing } from '../contents';
 import { button, Check, field } from '../fields';
 import { cutOutOfRoom, roomToCut } from './cut-out';
+import { FiringRow, fireControl } from './firing-row';
 import type { InteriorDeps, InteriorPanel } from '../deps';
 import { operatorOf } from '../operator-place';
 import { PeoplePanel } from '../people-panel';
@@ -72,11 +73,13 @@ export class ThingCard implements InteriorPanel {
   private readonly roomSelect = el('select');
   private readonly people: PeoplePanel;
   private readonly contents: ContentsPanel;
+  private readonly firing: FiringRow;
   private readonly offs: (() => void)[];
 
   constructor(protected readonly d: InteriorDeps) {
     this.people = new PeoplePanel(d);
     this.contents = new ContentsPanel(d);
+    this.firing = new FiringRow(d);
     this.work.setAttribute('role', 'status');
     this.cut.title = TEXT.interior.things.cutOut.tip;
     this.makeWin.title = TEXT.interior.windowCard.makeWindowTip;
@@ -141,7 +144,7 @@ export class ThingCard implements InteriorPanel {
     actions.append(this.editShape);
     this.windowCard.append(head, actions, this.styleRow, field(w.opacity, opacityControl), field(w.room, this.roomSelect));
 
-    this.element.append(this.work, this.walk, this.shapeActions, this.windowCard, this.people.element, this.contents.element);
+    this.element.append(this.work, this.walk, this.firing.element, this.shapeActions, this.windowCard, this.people.element, this.contents.element);
     this.offs = [d.ctx.selection.onChange(() => this.draw()), d.ctx.view.edit.onChange(() => this.draw()), operatorOf(d).onChange(() => this.draw()), d.ctx.jobs.interior.onChange(() => this.draw())];
     this.draw();
   }
@@ -155,6 +158,7 @@ export class ThingCard implements InteriorPanel {
     for (const off of this.offs) off();
     this.people.dispose();
     this.contents.dispose();
+    this.firing.dispose();
     this.element.remove();
   }
 
@@ -292,7 +296,8 @@ export class ThingCard implements InteriorPanel {
     const { d } = this;
     // In Crew the column is the crew's.
     this.element.hidden = d.ctx.selection.ids.length === 0 || d.state.view === null || d.ctx.jobs.interior.now === 'crew';
-    if (this.element.hidden) return;
+    if (this.element.hidden) return this.firing.show(null);
+    this.firing.show(fireControl(d));
     const t = TEXT.interior.things.worker;
     const place = operatorOf(d);
     const wrongs = place.wrongs();

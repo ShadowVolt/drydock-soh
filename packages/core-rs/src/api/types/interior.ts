@@ -192,7 +192,7 @@ export interface RoomLinkSpec {
   readonly crew?: boolean;
   /** To the outside alone: the opening's outline at the hull, in the plane of `outline`. The way between the two is lofted, and keeps to the hull when that is reshaped. Left out: the same one. */
   readonly outer?: readonly Corner[];
-  /** An opening to the outside alone: whether an unseen barrier keeps people from stepping off its rim, in a floor all round it, in a wall across its foot. A ship comes in over the barrier. Left out: held in a floor, open in a wall. */
+  /** An opening to the outside alone: whether an unseen barrier keeps people from stepping off its rim, in a floor all round it, in a wall across its foot. A ship comes in over the barrier. Left out: nobody is held. */
   readonly hold?: boolean;
 }
 export type RoomLinkPatch = Partial<Pick<RoomLinkSpec, 'at' | 'outline' | 'crew' | 'outer' | 'hold'>> & {

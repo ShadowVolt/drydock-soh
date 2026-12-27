@@ -2,10 +2,12 @@
 // The strip under the view: the most important problem in plain words, how many more there are, Show me, and its
 // remedies (INTERIOR_CHECKS' fix): one, or two for a walked space of the user's that no longer fits its room. The problems of what is picked, a room, a thing or a joint, come first. It names rooms and stations, and part
 // numbers only while the game's parts show. A lost companion is said here once, with what wasn't recovered, and so are
-// that Snap can be turned off. A saved route that broke is listed too.
+// that Snap can be turned off. A saved route that broke is listed too. So is what the check knows of rooms, doors and crew,
+// and until the check is there it doesn't say that nothing is wrong.
 import type * as api from '@drydock-soh/core/api';
-import { roomRefOf, type InteriorProblem, type LinkView, type RoomId, type SavedRoute } from '../../shared/interior-protocol';
+import { roomRefOf, type ChecksProblem, type InteriorProblem, type LinkView, type RoomId, type SavedRoute } from '../../shared/interior-protocol';
 import { TEXT } from '../../shared/text';
+import { onShownChecks, shownCauses, shownChecks } from '../checks/interior-checks';
 import type { DocumentHost } from '../document';
 import { el, setText, syncChildren } from '../systems/dom';
 import type { InteriorDeps, InteriorPanel } from './deps';
@@ -43,12 +45,39 @@ export interface PickedToo {
   readonly link: string | null;
 }
 
+/** Two of one kind about the same parts and rooms read the same. */
+const likeness = (p: InteriorProblem): string => `${p.problem.id}:${p.problem.parts.join(',')}:${p.rooms.join(',')}`;
+
+const HERE: ReadonlySet<api.CauseTopic> = new Set(['rooms', 'doors', 'crew']);
+
+/**
+ * `own`, and after them what else the check has of rooms, doors and crew: no details, and nothing the user ignores. The
+ * interior's own are in the check's list too, so as many of a kind as `own` has are left out of it.
+ */
+function withChecks(host: DocumentHost, own: readonly InteriorProblem[]): readonly InteriorProblem[] {
+  const list: readonly ChecksProblem[] = shownChecks(host).result?.problems ?? [];
+  const causes = shownCauses(host)?.causes ?? [];
+  const at = causes.filter((c) => HERE.has(c.topic) && c.weight !== 'detail').flatMap((c) => c.problems);
+  const have = new Map<string, number>();
+  for (const p of own) have.set(likeness(p), (have.get(likeness(p)) ?? 0) + 1);
+  const more = at.flatMap((i): InteriorProblem[] => {
+    const problem = list[i];
+    if (!problem) return [];
+    const about = problem.about;
+    const p: InteriorProblem = { problem, rooms: about?.rooms ?? [], at: about?.at ?? null, words: problem.said?.title ?? problem.title, link: about?.link ?? null, mend: about?.mend ?? [] };
+    const n = have.get(likeness(p)) ?? 0;
+    have.set(likeness(p), n - 1);
+    return n > 0 ? [] : [p];
+  });
+  return [...own, ...more];
+}
+
 /** The strip's lines, the first the one it shows: those of the `picked` rooms and of what is picked `too`, then the rest, each errors first and a broken route before the other warnings. */
 export function stripItems(problems: readonly InteriorProblem[], routes: readonly SavedRoute[], picked: readonly RoomId[], too: PickedToo = { parts: [], link: null }): readonly Item[] {
   const seen = new Map<string, number>();
   const all = problems.map((p): Item & { p: InteriorProblem } => {
     // Two of one kind about the same parts are told apart by their order.
-    const base = `${p.problem.id}:${p.problem.parts.join(',')}:${p.rooms.join(',')}`;
+    const base = likeness(p);
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
     return { key: `${base}:${n}`, p };
@@ -87,6 +116,7 @@ export class ProblemStrip implements InteriorPanel {
   private routes: readonly SavedRoute[] = [];
   private links: readonly LinkView[] = [];
   private host: DocumentHost;
+  private offChecks: () => void = () => undefined;
   private readonly routesOf: Follower<'savedRoutes'>;
   private readonly linksOf: Follower<'links'>;
   private readonly walkAgain = new Settled(() => this.routesOf.changed());
@@ -130,7 +160,9 @@ export class ProblemStrip implements InteriorPanel {
     this.element.append(this.lost, this.calm, this.list, this.more);
     this.offs.push(
       d.ctx.selection.onChange(() => this.draw()),
+      onShownChecks(() => this.draw()),
     );
+    this.followChecks();
     this.routesOf.changed();
     this.draw();
   }
@@ -143,6 +175,7 @@ export class ProblemStrip implements InteriorPanel {
       this.held = null;
       this.open = false;
       this.unmark();
+      this.followChecks();
     }
     if (what.has('design')) this.walkAgain.again();
     if (what.has('view') || what.has('rooms') || what.has('link') || what.has('floor') || what.has('game')) this.draw();
@@ -179,8 +212,14 @@ export class ProblemStrip implements InteriorPanel {
     this.routesOf.stop();
     this.linksOf.stop();
     for (const off of this.offs.splice(0)) off();
+    this.offChecks();
     this.unmark();
     this.element.remove();
+  }
+
+  private followChecks(): void {
+    this.offChecks();
+    this.offChecks = this.host.onChecks(() => this.draw());
   }
 
   private unmark(): void {
@@ -199,7 +238,7 @@ export class ProblemStrip implements InteriorPanel {
     const t = TEXT.interior.problems;
     const { view } = state;
     const wasGap = this.firstGap()?.link ?? null;
-    const items = stripItems(view?.problems ?? [], this.routes, state.rooms, { parts: this.d.ctx.selection.ids, link: state.link });
+    const items = stripItems(withChecks(this.d.host(), view?.problems ?? []), this.routes, state.rooms, { parts: this.d.ctx.selection.ids, link: state.link });
     const held = this.held === null ? undefined : items.find((x) => x.key === this.held);
     if (!held) {
       this.held = null;
@@ -212,7 +251,8 @@ export class ProblemStrip implements InteriorPanel {
     setText(this.lostText, lost.length ? t.lost(lost.join('; ')) : '');
     this.lost.hidden = lost.length === 0;
 
-    setText(this.calm, t.none);
+    const checks = shownChecks(this.d.host());
+    setText(this.calm, checks.result && !checks.updating && !checks.failed ? t.none : t.checking);
     this.calm.hidden = this.items.length > 0 || !view?.rooms.length;
     const shown = this.items.slice(0, this.open ? undefined : 1);
     for (const key of [...this.lines.keys()]) if (!shown.some((x) => x.key === key)) this.lines.delete(key);

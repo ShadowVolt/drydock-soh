@@ -26,7 +26,8 @@ const REACH_FT = [2, 5] as const;
 export function metAt(d: InteriorDeps, px: Px): Extract<DoorwayOn, { at: api.Vec3 }> | null {
   const v = d.ctx.view;
   const hit = partHit(v.scene, v.viewport.ray(px), v.shown.snapSkip());
-  const on = landOn(d, px);
+  // A wall's foot is looked for on a floor, never in mid-air.
+  const on = landOn(d, px, { inside: false });
   // With a floor shown, one that isn't drawn lies at its height: the nearer of the two is what was meant.
   if (hit && on && d.surface()) {
     const eye = v.viewport.ray(px).origin;

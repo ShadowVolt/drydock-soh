@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The point, line or curve a room's down goes to or from, drawn in the view while the panel shows its area, with an arrow
-// along each of the room's axes to drag it by. A drag sets the place up as the panel's fields do: the counts follow it, Esc
-// puts it back, and the panel's button makes the step, since it can change how many parts the room is cut into.
+// along each of the room's axes to drag it by. A drag holds the place as it goes: the drawing follows it, Esc puts it back,
+// and letting go makes it, one step.
 import type * as api from '@drydock-soh/core/api';
 import { TEXT } from '../../shared/text';
 import { formatLength } from '../units';
@@ -136,19 +136,20 @@ export class GravityGrips implements GripSource, InteriorDrawing {
         const t = alongRay(d, fine.at(px, mods.shift), inShip, dir);
         if (t === null) return;
         const to = start.map((x, k) => (k === grip.axis ? x + t - t0 : x)) as unknown as api.Vec3;
-        draft.set('gravity', gravityWith(areas, piecesOfArea(areas, at), { ...area, down: movedTo(down, to) }), at);
+        draft.hold('gravity', gravityWith(areas, piecesOfArea(areas, at), { ...area, down: movedTo(down, to) }), at);
         d.ctx.status(TEXT.interior.gravity.moved(formatLength(t - t0, d.ctx.units())));
       },
       release: () => {
         if (over) return;
         end();
-        d.ctx.status(draft.has('gravity') ? TEXT.interior.card.down.pressSet : '');
+        d.ctx.status('');
+        void draft.take('gravity');
       },
       cancel: () => {
         if (over) return;
         end();
         if (!same()) return;
-        if (had) draft.set('gravity', areas, at);
+        if (had) draft.hold('gravity', areas, at);
         else draft.drop('gravity');
       },
     };

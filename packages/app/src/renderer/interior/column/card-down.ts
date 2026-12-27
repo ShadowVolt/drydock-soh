@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The card's "Down": the ship's, the room's own, away from or toward a middle, along the floor, none; and one slider from smooth to light on the game, which names the price in
-// walked parts. What can change how many parts there are is set up first, counted, and made by its button as one step. The middle is dragged in the view (../gravity-grips.ts).
+// walked parts. A choice is made at once, as one step. The middle is dragged in the view (../gravity-grips.ts), or typed, and made once it is let go of or the field is left.
 //
 // A model has its down set before people can be in it, as where they can stand on it goes by that. Under it stands how the room lies, with the three ways to lay it.
 //
@@ -9,7 +9,7 @@ import * as api from '@drydock-soh/core/api';
 import { isFound, roomRefOf, type RoomCost, type RoomId } from '../../../shared/interior-protocol';
 import { TEXT } from '../../../shared/text';
 import { el } from '../../systems/dom';
-import { costRows, CostBook, foldedAway, offerOf, panelForm, pickedRoom, PLAYER_SPACE_PATCHES, type Offer } from '../costs';
+import { costRows, CostBook, foldedAway, panelForm, pickedRoom, PLAYER_SPACE_PATCHES } from '../costs';
 import type { InteriorDeps } from '../deps';
 import { dot, times, undone } from '../draw';
 import { hasPlace, type PlacedDown } from '../gravity-grips';
@@ -18,7 +18,7 @@ import { commitRooms, inTurn, roomsLocked } from '../room-edits';
 import { reportRefusal } from '../../workspaces';
 import type { InteriorChange } from '../state';
 import type { ToolForm } from '../tool-form';
-import { areaEnds, areaRows, range } from './area-rows';
+import { areaRows, range } from './area-rows';
 import type { CardRow, MakeRow } from './card-row';
 import { downRows, forModel, middleOf, middleRows } from './down-rows';
 import { layRoom, lieOf, tiltOf, type Lie } from './room-lies';
@@ -71,6 +71,8 @@ class DownRow implements CardRow {
   private readonly slide: () => void;
   private readonly offs: readonly (() => void)[];
   private live: api.GameLoad | null = null;
+  /** The fields a middle's place is typed into. */
+  private readonly typed: readonly HTMLInputElement[];
 
   constructor(private readonly d: InteriorDeps, private readonly again: () => void) {
     this.draft = draftOf(d);
@@ -94,6 +96,8 @@ class DownRow implements CardRow {
     // The middle: dragged in the view, or typed here.
     const of = { area: () => (kept() ? this.area() : null), set: (to: Partial<api.GravityArea>) => this.setArea(to), box: () => this.box(), drawCurve: () => this.drawCurve() };
     downRows(f, of);
+    this.typed = [...f.element.querySelectorAll<HTMLInputElement>('input')].filter((i) => i.type === 'text');
+    for (const i of this.typed) i.addEventListener('blur', () => void draft.take('gravity'));
     f.words(() => (placed() ? t.dragIt : ''));
     middleRows(f, of);
 
@@ -116,13 +120,12 @@ class DownRow implements CardRow {
     });
     f.words(() => (turns() ? `${turnOf(this.area()) > api.TURNS_PER_PATCH_DEG[0]! ? c.facets(turnOf(this.area())) : c.smoothest} ${c.dark}` : ''));
 
-    costRows(f, () => (draft.has('gravity') ? this.costNow() : null), () => this.offer(), () => (draft.has('gravity') ? this.live : null));
+    costRows(f, () => this.costNow(), () => null, () => (draft.has('gravity') ? this.live : null));
     f.words(() => {
       const r = draft.record;
       const cost = this.costNow();
-      return r && !r.crew && !this.offer()?.players && cost && typeof cost !== 'string' && cost.patches > PLAYER_SPACE_PATCHES ? c.players(cost.patches) : '';
+      return r && !r.crew && cost && typeof cost !== 'string' && cost.patches > PLAYER_SPACE_PATCHES ? c.players(cost.patches) : '';
     });
-    areaEnds(d, draft, f, 'gravity', c.set, t.label.gravity, () => this.offer(), () => this.show());
     const lies = (): api.Mat4 | null => (this.several() ? null : (draft.record?.frame ?? null));
     f.words(() => {
       const frame = lies();
@@ -240,7 +243,9 @@ class DownRow implements CardRow {
     return gravityWith(areas, piecesOfArea(areas, this.draft.shown('gravity')), own ? { ...rest, turnDeg } : rest);
   }
   private setArea(to: Partial<api.GravityArea>): void {
-    this.draft.set('gravity', this.changed(to));
+    // While a place is being typed, each key would be a step.
+    if (this.typed.includes(document.activeElement as HTMLInputElement)) this.draft.hold('gravity', this.changed(to));
+    else this.draft.set('gravity', this.changed(to));
   }
 
   /** Opens the drawing of a curve; the area takes it once it is ended. */
@@ -258,7 +263,6 @@ class DownRow implements CardRow {
         const to = hasPlace(was.down) ? was.down.to : 'in';
         const down: PlacedDown = { kind: 'curve', frame: times(undone(r.frame), flat.frame), path: flat.corners, closed, to };
         draft.set('gravity', gravityWith(areas, piecesOfArea(areas, at), { ...was, mode: 'on', down }), at);
-        this.d.ctx.status(TEXT.interior.card.down.pressSet);
       },
     });
   }
@@ -270,11 +274,6 @@ class DownRow implements CardRow {
   }
   private costNow(): RoomCost | string | null {
     return this.draft.room === null ? null : this.book.of(this.draft.room, []);
-  }
-  private offer(): Offer | null {
-    const { draft } = this;
-    const r = draft.record;
-    return r && draft.room !== null && draft.has('gravity') ? offerOf(this.book, draft.room, r, this.edits(draft.areas('gravity'))) : null;
   }
   /** The turns to choose from, the smoothest first; one read from a file is kept, whatever it is. */
   private turns(): readonly number[] {
@@ -295,7 +294,7 @@ class DownRow implements CardRow {
       // What is chosen comes first; then the other turns, the ones with the fewest parts before the slow ones.
       const a = this.area();
       const turned = r.walked !== null && a.mode === 'on' && a.down.kind !== 'flat';
-      this.book.want(draft.room, [...(this.offer()?.wants ?? [[]]), ...(turned ? [...this.turns()].reverse().map((deg) => this.turnEdits(deg)) : [])]);
+      this.book.want(draft.room, [[], ...(turned ? [...this.turns()].reverse().map((deg) => this.turnEdits(deg)) : [])]);
     }
     this.form.show();
     this.slide();

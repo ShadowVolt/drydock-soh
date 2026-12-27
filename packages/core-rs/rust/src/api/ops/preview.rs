@@ -366,15 +366,17 @@ pub struct CharacterAsk {
     pub file: Arc<[u8]>,
 }
 /// `body`: the file as hex digits, for `ChoicesIn`. `eye_ft`: over the floor, standing, as the game's character screen says it. In the suit that one wears in Preview it is some more.
+/// `middle_ft`: its middle over the floor, standing, the higher of bare and in the suit: the place that the game tests for gravity.
 pub struct CharacterOut {
     pub body: String,
     pub eye_ft: f64,
+    pub middle_ft: f64,
     /// It has wings to fly with, which Preview doesn't let it.
     pub flies: bool,
 }
 plain! {
     CharacterAsk { file }
-    CharacterOut { body, eye_ft, flies }
+    CharacterOut { body, eye_ft, middle_ft, flies }
     ChoicesIn { setting, power_on, view, views, body, keys, starlight }
     EnterAsk { on, choices, quality, eye, toward, looked_at, aboard }
     Entered { run, began, began_part, dropped, lit_parts, lit_rooms, rooms, lift_cars, no_hull, not_yet, frame }
@@ -899,9 +901,10 @@ fn of_hex(s: &str) -> Result<Vec<u8>, SohError> {
 
 fn character(a: CharacterAsk) -> Result<CharacterOut, SohError> {
     let who = Character::of_chr(&a.file)?;
-    let bare = measures(&who, false);
+    let [bare, suited] = [false, true].map(|suit| measures(&who, suit));
     let stand = &bare.poses[Pose::Stand as usize];
-    Ok(CharacterOut { body: a.file.iter().map(|b| format!("{b:02x}")).collect(), eye_ft: f64::from(stand.middle_over_feet) + stand.eye[2], flies: who.dna.can_fly() })
+    let middle_ft = f64::from(stand.middle_over_feet.max(suited.poses[Pose::Stand as usize].middle_over_feet));
+    Ok(CharacterOut { body: a.file.iter().map(|b| format!("{b:02x}")).collect(), eye_ft: f64::from(stand.middle_over_feet) + stand.eye[2], middle_ft, flies: who.dna.can_fly() })
 }
 
 /// `PreviewDoes` of ops.ts.
