@@ -812,7 +812,9 @@ mod tests {
         let png = drawn(100, 100, |x, y| fade(x, 30.0, 70.0) * fade(y, 30.0, 70.0));
         let edges: Vec<f64> = picture_edges(&png, [50.5, 0.0], [50.5, 100.0], None).unwrap().iter().map(|e| e.along).collect();
         assert!(edges.len() == 2 && (edges[0] - 30.0).abs() < 0.3 && (edges[1] - 70.0).abs() < 0.3, "{edges:?}");
-        for contrast in [10.0, 40.0, 100.0, 180.0] {
+        // At a limit so high that three of its pixels are near it the fade is no clear step, and the refusal names a contrast that reads it.
+        assert!(matches!(outline(&png, 180.0), Outlined::Unclear(_)));
+        for contrast in [10.0, 40.0, 100.0, working_contrast(&png, None, Some(180.0)).unwrap()] {
             let Outlined::Clear(r) = outline(&png, contrast) else { panic!("unclear at {contrast}") };
             // The stations at the two ends lie in the fade across them, and read the same.
             for s in [r.stations.first().unwrap(), r.stations.last().unwrap(), &r.stations[r.stations.len() / 2]] {
