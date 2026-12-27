@@ -189,8 +189,8 @@ fn topside() -> Vec<String> {
 #[test]
 fn crew_climb_out_onto_a_walkway_and_stay_aboard() {
     let s = ship(&topside());
-    // Out past the hull the game tries no step against anything, so nothing can hold people at the far walk's edges: that is said, and right.
-    let faults: Vec<String> = sound(&s).unwrap().into_iter().filter(|f| !(f.starts_with("room-edge-open") && f.contains("of Far walk"))).collect();
+    // Out past the hull the game tries no step against anything, so nothing can hold people at the far walk's edges.
+    let faults: Vec<String> = sound(&s).unwrap().into_iter().filter(|f| !(f.starts_with("nothing holds people at") && f.ends_with("of Far walk"))).collect();
     // Over the ladder's open shaft, a meter each way, the game's floor is the Lock's: only being in reach of the ladder holds anyone there.
     let walk = named(s.companion(), "Walk").0;
     let faults: Vec<String> = faults.into_iter().filter(|f| !(f.starts_with(&format!("{walk}: 12 places are over a floor at another height")) || f.starts_with(&format!("{walk}: a middle 3.000 ft over the record's floor is 15.000 ft")))).collect();
