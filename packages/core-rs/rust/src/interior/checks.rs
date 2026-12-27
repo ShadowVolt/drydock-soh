@@ -36,10 +36,15 @@ pub const INTERIOR_CHECKS: &[InteriorCheck] = &[
     check("room-edge-open", Severity::Warning, "nothing holds people at an edge that wasn't left open", Some("setRoomEdge")),
     check("room-outgrown", Severity::Warning, "a part edited by hand no longer fits its room", Some("letDrydockKeep")),
     check("corridor-folds", Severity::Warning, "a hallway whose path folds over at a corner, bends too tightly or runs through itself", None),
+    check("walked-short", Severity::Warning, "a room divided into areas whose walkable parts leave out some of it, or hold one place twice", Some("refitWalked")),
+    check("trim-short", Severity::Warning, "a room trimmed to the hull whose walkable space goes on outside it", Some("refitWalked")),
+    check("filled-kept", Severity::Warning, "a room from a hull part that can't be filled any more, so it keeps the space it had", None),
     // Lane 2
     check("patch-gap", Severity::Warning, "a place in a turned room that no patch holds, between two that nearly do", Some("refitWalked")),
     // Lane 3
     check("rooms-overlap", Severity::Warning, "two walkable parts that differ in group, gravity or access share a place", Some("keepInside")),
+    check("rooms-apart", Severity::Warning, "a gap in no room between a room and the one it is cut out of, where people walk from one into the other", Some("refitWalked")),
+    check("platform-outside", Severity::Warning, "a platform that reaches out of its room, or whose room is gone", None),
     check("rooms-gap", Severity::Warning, "a connection that couldn't follow", Some("closeGap")),
     check("floor-on-room-below", Severity::Warning, "a walked floor touches the walked top of another room: people fall through, or jump into it", None),
     check("floor-thin", Severity::Warning, "a slab the game's sight test sees through", Some("layBarrierFloor")),

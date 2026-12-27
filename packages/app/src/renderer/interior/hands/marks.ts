@@ -13,6 +13,7 @@ import { SNAP_PX } from '../snaps';
 import type { InteriorChange } from '../state';
 import { roomOfGrab, type HeldThing } from './held';
 import { loopFaces, outlineOf, recordOf } from './rooms-place';
+import { hullHas } from './rooms-session';
 import { named } from './under';
 import { markFloorHeight } from './ways';
 
@@ -186,7 +187,7 @@ export class Marks implements InteriorDrawing {
     const out: Mark[] = [];
     const g = held.picked;
     if (g) {
-      if (!(g.held === 'end' && this.turning) && ARROWS.has(g.held) && !(g.held === 'floor' && recordOf(d, room)?.seen.kind === 'hull')) {
+      if (!(g.held === 'end' && this.turning) && ARROWS.has(g.held) && !(g.held === 'floor' && hullHas(d, room))) {
         out.push({ kind: 'arrow', of: g.of, grab: g.held === 'floor' ? markFloorHeight(g) : g, at: middleOf(g) });
       }
       const [foot, head] = g.lines;

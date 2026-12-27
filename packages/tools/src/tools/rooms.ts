@@ -41,6 +41,7 @@ const FLAT: GravityDown = { kind: 'flat', dir: [0, 0, -1] };
 const GRAVITY_HEIGHT = { anyOf: [{ type: 'string', enum: ['jump_out', 'full'] }, { type: 'number' }] } as const;
 const GRAVITY_HEIGHT_WORDS = "how high a platform's gravity goes: 'jump_out', so that the largest player can jump out of it (a new platform has this); 'full', up to the top of its room or the platform above; or feet";
 const INNER_WALLS = "a room from a hull part: walls of its own, copied from the hull's inner faces. Without them nothing of it is seen, and from inside one looks through the hull into space";
+const HULL_DISTANCE = 'feet people stay from the hull, from 0 to what there is room for';
 function gravityHeight(tool: string, v: unknown): GravityHeight {
   if (v === 'jump_out') return 'jump-out';
   if (v === 'full') return 'full';
@@ -396,6 +397,7 @@ const addRoomFromHull = roomTool(
     at: { type: 'array', description: 'a place inside it, in the ship, for a part with several insides; the roomiest when left out', schema: POINT },
     gravity: { type: 'object', description: "which way is down; at and along are in the ship, path is in the room's x and y. People float when left out", schema: GRAVITY },
     inner_walls: { type: 'boolean', description: INNER_WALLS },
+    hull_distance: { type: 'number', description: `${HULL_DISTANCE}; left out: 1.5, and less in a part under 30 ft wide` },
     name: { type: 'string', description: 'unique in the ship' },
     light: { type: 'string', description: "'Bright', 'Dim' or 'Dark'; Bright when left out", schema: LIGHT },
   },
@@ -405,7 +407,7 @@ const addRoomFromHull = roomTool(
     if (!questions.part(pair.design, v.part)) refuse(tool, `the ship has no part ${v.part}.`);
     const there = roomOfPart(pair.companion, v.part);
     if (there !== null) refuse(tool, `${there} is made from part ${v.part} already. set_room changes it.`);
-    const shape: RoomShape = { inside: v.part, ...(v.at ? { at: at3(v.at) } : {}) };
+    const shape: RoomShape = { inside: v.part, ...(v.at ? { at: at3(v.at) } : {}), ...(v.hull_distance === undefined ? {} : { insetFt: v.hull_distance }) };
     const opts: MakeRoomOptions = {
       ...(v.name === undefined ? {} : { name: freeName(tool, pair, v.name) }),
       ...(v.light === undefined ? {} : { light: v.light as LightArea['light'] }),
@@ -631,6 +633,7 @@ const setRoom = roomTool(
     note: { type: 'string', description: "'-' takes it away" },
     gravity_height: { type: 'any', description: GRAVITY_HEIGHT_WORDS, schema: GRAVITY_HEIGHT },
     inner_walls: { type: 'boolean', description: INNER_WALLS },
+    hull_distance: { type: 'number', description: `a room from a hull part, or one trimmed to the hull: ${HULL_DISTANCE}` },
     add_parts: { type: 'array', items: { type: 'integer' }, description: 'parts that move with it from now on' },
     drop_parts: { type: 'array', items: { type: 'integer' }, description: 'parts that no longer do' },
   },
@@ -688,6 +691,10 @@ const setRoom = roomTool(
       if (!isFilled(r) && r.seen.kind !== 'hull') refuse(tool, `inner_walls is for a room made from a hull part, and ${r.name} is none. walls sets what it has.`);
       patch.innerWalls = v.inner_walls;
       said.push(v.inner_walls ? 'walls of its own, copied from the hull' : 'no walls of its own');
+    }
+    if (v.hull_distance !== undefined) {
+      patch.insetFt = v.hull_distance;
+      said.push(`${num(v.hull_distance)} ft from the hull`);
     }
     if (v.crew !== undefined) said.push((patch.crew = v.crew) ? 'crew use it' : 'crew stay out');
     if (v.crawl !== undefined) said.push((patch.crawl = v.crawl) ? 'a crawlspace' : 'no crawlspace');

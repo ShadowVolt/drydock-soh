@@ -3,7 +3,7 @@
 // in what it is built with.
 import * as api from '@drydock-soh/core/api';
 import type { LinkView, RoomId } from '../../../shared/interior-protocol';
-import { outlineSize, resized, shifted } from '../../../shared/joint-math';
+import { col, dot, outlineSize, resized, shifted } from '../../../shared/joint-math';
 import { TEXT } from '../../../shared/text';
 import { el, setText, syncChildren } from '../../systems/dom';
 import { commitEditsOrReport } from '../../workspaces';
@@ -13,6 +13,7 @@ import { commitJoint, linkRecord } from '../joint-record';
 import { EntranceBody } from './entrance-body';
 import { gapOffer, whereTo } from './join-rooms';
 import type { LiftBody } from './lift-body';
+import { recordOf } from './room-set';
 import { wayWords } from './rooms-list';
 
 const T = TEXT.interior.links;
@@ -77,6 +78,8 @@ export class JointRow {
   private readonly along: Field<number>;
   private readonly over: Field<number>;
   private readonly crew: Switch;
+  /** Of an opening to space in a floor or a wall: whether people are kept from stepping off its rim. */
+  private readonly rim: Switch;
   /** A door is a thing of its own in an opening: put in, or taken out with the opening left. */
   private readonly door: HTMLButtonElement;
   /** To the outside: a size of its own at the hull, with the way between the two lofted. */
@@ -100,6 +103,7 @@ export class JointRow {
     this.along = lengthField(units, T.along, (v) => this.move([v - this.l.seat!.wall!.alongFt, 0, 0]), { tip: T.alongTip });
     this.over = lengthField(units, T.over, (v) => this.move([0, v - this.l.seat!.overFt, 0]));
     this.crew = new Switch(T.crew, (crew) => this.set({ crew }), T.crewTip);
+    this.rim = new Switch(T.rimBarrier, (hold) => this.set({ hold }), T.rimBarrierTip);
     const o = TEXT.interior.card.joined;
     this.flares = new Switch(o.flares, (on) => {
       const r = linkRecord(d, this.l.key);
@@ -133,7 +137,7 @@ export class JointRow {
     this.editShape.dataset.action = 'editWindowShape';
     this.door = button('', () => this.set({ door: this.l.kind === 'door' ? 'none' : {} }));
     const remove = button(T.remove, () => void commitJoint(d, T.label.remove, this.l.rooms, [this.l.planned ? api.unmarkEntrance(this.l.key) : api.removeRoomLink(this.l.key)]));
-    this.body = form(this.width, this.height, this.along, this.over, this.crew, this.flares, ...this.hull, this.opacityRow, this.editShape, this.door, remove);
+    this.body = form(this.width, this.height, this.along, this.over, this.crew, this.rim, this.flares, ...this.hull, this.opacityRow, this.editShape, this.door, remove);
     this.badgeRow.append(this.badge);
     this.el.append(this.head, this.badgeRow, this.lines.el, this.offers, this.lift, this.body);
   }
@@ -179,6 +183,12 @@ export class JointRow {
     this.crew.show(l.crew);
     shown(this.crew, wall && l.kind !== 'window' && !l.planned);
     const outside = (l.kind === 'opening' || l.kind === 'window' || l.kind === 'door') && l.rooms.some((x) => x === null) && !l.gap;
+    // Nobody falls out through a ceiling, and only an opening without a door or a window has a rim.
+    const room0 = l.rooms[0] ?? null;
+    const record = room0 === null ? null : recordOf(this.d, room0);
+    const up: api.Vec3 = record ? col(record.frame, 2) : [0, 0, 1];
+    this.rim.show(r.parts.some((p) => p.key === 'rim'));
+    shown(this.rim, outside && l.kind === 'opening' && !l.planned && dot(col(l.at[0]!, 2), up) > -0.5);
     const outer = outerOf(r);
     const flared = outer !== null && !sameSize(outer, r.outline);
     this.flares.show(flared);

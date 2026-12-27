@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Door, Opening and Window: a click on a wall puts one there. Both sides show first, and whether each wall can be cut. A
 // door is a plain one, one of the user's door props, or a picked part. In line with another door of the room it snaps, with
-// a line between them, unless Line up doors is off; a door out of line is never called a problem.
+// a line between them, unless Line up doors is off; a door out of line is never called a problem. An opening to space can have a barrier round its rim.
 import * as api from '@drydock-soh/core/api';
 import { FittedSizes } from './players';
 import { isFound, roomRefOf, type Doorway } from '../../shared/interior-protocol';
@@ -12,6 +12,7 @@ import { ownBox, partRows } from '../view/part-rows';
 import { formTools } from '../model/form/form-pane';
 import { newShape } from '../model/form/form-shape';
 import { commitEditsOrReport, reportRefusal } from '../workspaces';
+import { recordOf } from './column/room-set';
 import type { InteriorDeps, Mods, Px } from './deps';
 import { el, setText } from '../systems/dom';
 import { allow, button, Choice, form, lengthField, Lines, row, Select, shown, Switch, type Tone } from './joint-form';
@@ -132,6 +133,9 @@ export class LinkTool implements InteriorTool {
     lineUp = on;
     this.changed();
   }, T.lineUpTip);
+  /** Of an opening to space: whether people are kept from stepping off its rim. */
+  private readonly rim = new Switch(T.rimBarrier, (on) => (this.rimHeld = on), T.rimBarrierTip);
+  private rimHeld = false;
   private readonly use = button(T.useIt, () => void this.make(this.aim.now), 'primary');
   private readonly useWindow = button(T.useWindow, () => void this.makeWindowFromPicked(), 'primary');
   private readonly loftCanopy = button(T.loftCanopy, () => void this.loftNewCanopy());
@@ -229,6 +233,7 @@ export class LinkTool implements InteriorTool {
       this.width,
       this.height,
       ...(win ? [this.canopyOpacityRow, this.canopyCutHull, this.canopyStyle, this.canopyKeepSource, this.canopyRoom] : [this.line]),
+      ...(this.toSpace ? [this.rim] : []),
       ...(door ? [this.use] : []),
       ...(win ? [this.useWindow, this.loftCanopy] : []),
       this.lines,
@@ -241,6 +246,10 @@ export class LinkTool implements InteriorTool {
     this.show();
   }
 
+  /** Open to Space on the shelf: the opening leads out of the ship. */
+  private get toSpace(): boolean {
+    return this.kind === 'opening' && this.d.state.toolWith.space === true;
+  }
   private get windowPicked(): boolean {
     return this.kind === 'window' && this.windowOf === 'picked';
   }
@@ -495,6 +504,8 @@ export class LinkTool implements InteriorTool {
     shown(this.line, this.doorOf !== 'picked');
     shown(this.use, this.doorOf === 'picked');
     const w = this.leads(this.aim.now);
+    this.rim.show(this.rimHeld);
+    shown(this.rim, !w || this.hasRim(w));
     allow(this.use, !this.d.ctx.selection.ids.length ? T.needsPicked : !w ? (this.why ?? T.nowhere) : linkSpec(w, 'door') ? true : T.nothingBehind);
     const lines: [string, Tone][] = this.said.map((s) => [s, 'plain']);
     if (this.why) lines.push([this.why, 'problem']);
@@ -509,6 +520,11 @@ export class LinkTool implements InteriorTool {
   /** Open to Space goes out through the hull, however far its skin is: the core looks for it along the way. */
   private leads(w: Doorway | null): Doorway | null {
     return w && w.to === null && this.d.state.toolWith.space ? { ...w, to: 'outside' } : w;
+  }
+  /** Whether somebody could step off its rim: it leads out of the ship, and not up through the room's ceiling. The room may lie on its side. */
+  private hasRim(w: Doorway): boolean {
+    const room = w.from === null ? null : recordOf(this.d, w.from);
+    return w.to === 'outside' && (!w.hatch || dot(col(w.at, 2), room ? col(room.frame, 2) : [0, 0, 1]) > 0);
   }
   private got(at: Doorway | null, why: string | null): void {
     if (this.over) return;
@@ -558,7 +574,7 @@ export class LinkTool implements InteriorTool {
 
   /** The step: the door's own parts first, when it isn't a plain one, then the joint that takes it. */
   private edits(w: Doorway): readonly api.Edit[] {
-    if (this.kind !== 'door' || this.doorOf === 'plain') return [api.addRoomLink(linkSpec(w, this.kind)!)];
+    if (this.kind !== 'door' || this.doorOf === 'plain') return [api.addRoomLink({ ...linkSpec(w, this.kind)!, ...(this.toSpace && this.rimHeld && this.hasRim(w) ? { hold: true } : {}) })];
     const { design, companion } = this.d.host();
     const link = (door: number): api.Edit => api.addRoomLink(linkSpec(w, 'door', door)!);
     if (this.shelved) {

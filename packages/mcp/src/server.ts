@@ -59,7 +59,7 @@ export const TOOL_WORDS =
   'To find a tool, by what you want (tool_help tells more of each). How two parts sit against each other: see_join, see_section, measure_between_parts. Whether a cut went through: see_section. What a step changed: see_before_after. A shape, its underside too: render_view with look \'form\'. ' +
   'The ship against a drawing: compare_with_reference for the outline, see_beside_reference for what is inside it. Sizes off a drawing: measure_reference. A point on a surface: measure_surface. What is wrong: check, find_shape_faults. What sets the hull volume: hull_volume with by_part. ' +
   'To make a hull form: add_section_loft (see_loft_sections draws it first, replace_loft changes it); a box or cylinder: add_shape; a game part: add_part_of_type; from a model file: import_mesh. ' +
-  'To cut and shape: cut_part, unite_parts, change_or_remove_cut, knife_cut, loop_cut, inset, push_pull, bevel_edges, fillet_parts. Both sides alike: keep_on_both_sides. Rooms: add_room (add_room_from_hull for the inside of a hull part), add_platform, join_rooms and the other room tools go by room names. ' +
+  'To cut and shape: cut_part, unite_parts, change_or_remove_cut, knife_cut, loop_cut, inset, push_pull, bevel_edges, fillet_parts. Both sides alike: keep_on_both_sides. Rooms: add_room (add_room_from_hull for the inside of a hull part), add_platform, join_rooms and the other room tools go by room names; a hangar open to space: join_rooms to outside, by opening, on a floor, a ceiling or a wall. ' +
   'Looks: apply_texture, unwrap, paint_faces, add_lettering, add_panel_lines, add_screen. Many edits at once, or a build to run again: apply_edits, run_script (file, values).';
 
 /**
