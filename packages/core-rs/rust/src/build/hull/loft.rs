@@ -7,15 +7,19 @@
 //! places each section on its frame and builds through faces_from_corners: each side a quad (two triangles where its corners
 //! aren't flat), each cap one polygon, side corners lit by loft_normal over the placed points and caps flat. A smooth normal
 //! more than 89 degrees from its triangle's own is not used there, as in `loft`.
+//!
+//! Two sections in one place are a step, a flat shoulder. Those lofts are made as a form drawn with a step is (rings.rs), whose points may stay where they are.
 
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
 use crate::build::clean::clean_faces;
-use crate::build::hull::frames::{axis_frames, check_self_crossing, normalize_frames, on_frame, path_frames, sample_through, stretch_profile, Frame};
+use crate::build::hull::forms::drawn_loft;
+use crate::build::hull::frames::{ahead_of_plane, axis_frames, check_self_crossing, normalize_frames, on_frame, orthonormalize_frame, path_frames, point_text, sample_through, stretch_profile, AheadOfPlanePlane, Frame};
 use crate::build::fresh_look::{laid_polygon, tiles_round, TILE_FT};
 use crate::build::hull::kernel::{faces_from_corners, planar_uv, Corner, Poly, Tri};
 use crate::build::hull::loft_round::{rounded, LoftRound};
 use crate::build::hull::profiles::{js_text, match_counts, profile_of, read_profile, ProfileSpec};
+use crate::build::hull::rings::{build_dressed, through_itself, Dress, FaceOf};
 use crate::build::hull::slice::json_text;
 use crate::build::shapes::{loft_faces, loft_normal, loft_shape, signed_area, LoftShapeSection, Shading, MAX_LOFT_POINTS, MAX_PROFILE_POINTS, MIN_EDGE_FT};
 use crate::checks::triangle_budget::{max_shape_triangles, over_budget, triangles};
@@ -29,7 +33,7 @@ use crate::mesh::{Columns, Mesh};
 use crate::model::args::FromValue;
 use crate::model::names::check_names;
 use crate::planned::Makers;
-use crate::vec3::{dot, length, newell, sub, unit_recip, Vec2, Vec3};
+use crate::vec3::{add, cross, dot, length, newell, scale, sub, unit_recip, Vec2, Vec3};
 use crate::wire::Value;
 use std::sync::Arc;
 
@@ -156,9 +160,9 @@ named! {
     }
 }
 
-const WHAT: &str = "sectionLoft";
+pub(super) const WHAT: &str = "sectionLoft";
 
-fn refused<T>(text: String) -> Result<T, SohError> {
+pub(super) fn refused<T>(text: String) -> Result<T, SohError> {
     Err(SohError::new(format!("{WHAT}: {text}")))
 }
 
@@ -495,12 +499,135 @@ struct BuildOptions {
     tile: Option<f64>,
 }
 
+/// A loft's sections as it joins them, in the order it runs.
+pub(super) struct Laid {
+    /// Unit and square, but for those along a path as path_frames gives them.
+    pub frames: Vec<Frame>,
+    /// Counter-clockwise, all with as many points.
+    pub profiles: Vec<Vec<Vec2>>,
+    /// It runs the other way than its sections were given: down an axis. The given section 0 is then the last.
+    pub reversed: bool,
+    /// The sections that stand in one place with the one before them.
+    pub steps: Vec<usize>,
+}
+
+/// The profiles of a loft across an axis or on frames, held to the limits before any is checked; none for one along a path.
+fn given_profiles(spec: &SectionLoftSpec) -> Result<Vec<&ProfileSpec>, SohError> {
+    let (specs, label): (Vec<&ProfileSpec>, &str) = match &spec.form {
+        LoftForm::Path(_) => return Ok(vec![]),
+        LoftForm::Axis { sections, .. } => (sections.iter().map(|s| &s.profile).collect(), "sections"),
+        LoftForm::Frames(l) => (l.iter().map(|s| &s.profile).collect(), "frames"),
+    };
+    if specs.len() < 2 {
+        return refused(format!("{label} must be a list of at least 2"));
+    }
+    check_budget(specs.len() as f64, &specs, spec.common.caps.unwrap_or(LoftCaps::Both))?;
+    if let LoftForm::Axis { sections, .. } = &spec.form {
+        if let Some(i) = sections.iter().position(|s| !s.at.is_finite()) {
+            return refused(format!("section {i}'s place must be a finite number"));
+        }
+    }
+    Ok(specs)
+}
+
+/// The sections of a loft, checked, without its rounding (loft_round.rs) and before they are held against one another in space.
+pub(super) fn laid(spec: &SectionLoftSpec) -> Result<Laid, SohError> {
+    let how = spec.common.match_.unwrap_or(LoftCommonMatch::Exact);
+    let specs = given_profiles(spec)?;
+    let profiles: Vec<Vec<Vec2>> = specs.iter().enumerate().map(|(i, s)| profile_of(s, &section_what(i))).collect::<Result<_, _>>()?;
+    let name = |i: usize| format!("section {i}");
+    check_windings(&specs, &name)?;
+    let mut profiles = matched(profiles, how, &name)?;
+    let count = profiles.len();
+    match &spec.form {
+        LoftForm::Axis { axis, sections } => {
+            let mut ats: Vec<f64> = sections.iter().map(|s| s.at + 0.0).collect();
+            let mut steps = steps_along(&mut ats)?;
+            check_steps(&steps, count)?;
+            // Descending sections run the other way round: put them in ascending order, as `loft` does.
+            let reversed = ats[count - 1] < ats[0];
+            if reversed {
+                ats.reverse();
+                profiles.reverse();
+                steps = steps.iter().rev().map(|k| count - k).collect();
+            }
+            Ok(Laid { frames: axis_frames(*axis, &ats), profiles, reversed, steps })
+        }
+        LoftForm::Frames(l) => {
+            let frames: Vec<Frame> = l.iter().enumerate().map(|(k, s)| orthonormalize_frame(WHAT, &format!("frame {k}"), &s.frame)).collect::<Result<_, _>>()?;
+            let steps: Vec<usize> = (1..count).filter(|k| in_one_plane([&frames[k - 1], &frames[*k]], [&profiles[k - 1], &profiles[*k]])).collect();
+            check_steps(&steps, count)?;
+            if !steps.is_empty() {
+                check_apart(&frames, &profiles, &steps)?;
+            }
+            Ok(Laid { frames, profiles, reversed: false, steps })
+        }
+        LoftForm::Path(p) => {
+            let (frames, profiles) = path_sections(p, how, spec.common.caps.unwrap_or(LoftCaps::Both))?;
+            Ok(Laid { frames, profiles, reversed: false, steps: vec![] })
+        }
+    }
+}
+
+/// The steps among sections along an axis: those nearer than MIN_EDGE_FT to the one before them, which are put in its place. Refused where the rest don't follow one another.
+fn steps_along(ats: &mut [f64]) -> Result<Vec<usize>, SohError> {
+    let mut steps = vec![];
+    let mut dir = 0.0;
+    for i in 1..ats.len() {
+        let step = ats[i] - ats[i - 1];
+        if step.abs() < MIN_EDGE_FT {
+            ats[i] = ats[i - 1];
+            steps.push(i);
+            continue;
+        }
+        if dir == 0.0 {
+            dir = js_sign(step);
+        }
+        if js_sign(step) != dir {
+            return refused(format!("the sections must be in order along the axis, and section {i} goes back"));
+        }
+    }
+    Ok(steps)
+}
+
+/// Whether two sections lie in one plane and face one way. Their frames are unit and square.
+fn in_one_plane(f: [&Frame; 2], p: [&Vec<Vec2>; 2]) -> bool {
+    let n = f.map(|f| cross(&f.u, &f.v));
+    let on = |of: usize, plane: usize| p[of].iter().all(|q| dot(&sub(&on_frame(f[of], q), &f[plane].origin), &n[plane]).abs() < MIN_EDGE_FT);
+    dot(&n[0], &n[1]) > 0.0 && on(1, 0) && on(0, 1)
+}
+
+/// Refuses more than two sections in one place, and a step at an end, where its shoulder would lie on the cap.
+fn check_steps(steps: &[usize], count: usize) -> Result<(), SohError> {
+    if let Some(w) = steps.windows(2).find(|w| w[1] == w[0] + 1) {
+        return refused(format!("sections {}, {} and {} are at one place; a step has two there, the larger and the smaller", w[0] - 1, w[0], w[1]));
+    }
+    match steps.iter().find(|k| **k == 1 || **k + 1 == count) {
+        Some(k) => refused(format!("sections {} and {k} are at one place, at an end of the loft; a step needs a section before it and one after it", k - 1)),
+        None => Ok(()),
+    }
+}
+
+/// normalize_frames' check for sections among which there are steps: that no two neighbors cross but those that lie in one plane.
+fn check_apart(frames: &[Frame], profiles: &[Vec<Vec2>], steps: &[usize]) -> Result<(), SohError> {
+    let placed = |k: usize| -> Vec<Vec3> { profiles[k].iter().map(|q| on_frame(&frames[k], q)).collect() };
+    let plane = |k: usize, way: f64| AheadOfPlanePlane { point: frames[k].origin, normal: scale(&cross(&frames[k].u, &frames[k].v), way) };
+    for k in (1..frames.len()).filter(|k| !steps.contains(k)) {
+        if ahead_of_plane(&placed(k), &plane(k - 1, 1.0)).is_some() || ahead_of_plane(&placed(k - 1), &plane(k, -1.0)).is_some() {
+            return refused(format!("sections {} and {k} cross; space them further apart or turn them less", k - 1));
+        }
+    }
+    Ok(())
+}
+
 /// A closed solid through 2D sections (ProfileSpecs: point lists or named forms, see profile_of):
 /// - `{ axis, sections: [{ profile, at }] }`: each section in the plane across `axis` at `at`, as `loft` places it ((u, v) and the axis right-handed), in order along the axis, ascending or descending;
 /// - `{ frames: [{ origin, u, v, profile }] }`: each section on its frame (u, v unit and square; the loft runs along u × v), neighboring sections not crossing (check_frames);
 /// - `{ path, profile, scale?, up?, maxMitre? }` (PathLoft): a section at each point of `path` on twist-free frames, mitred at the bends (path_frames), or, with `path: { through, points }`, at `points` points spaced evenly along a centripetal Catmull-Rom curve through the `through` points (sample_through). `profile` is one section for every point, or `{ perPoint }` with one per path point (per `through` point), and `scale` ([u, v] or one number for both, or `{ perPoint }`) sizes it there. On a curve each section's profile and scale follow a smooth curve through the controls' (`blend: 'smooth'`, when left out: no change of slope at a control, so no crease round the loft there), or run straight from each control to the next (`blend: 'linear'`).
 ///
 /// Point j of each section joins point j of the next. With `match: 'arc-length'`, sections of fewer points are first brought up to the largest count (match_counts). The triangles are counted from the spec before any profile is checked, (sections − 1) × points × 2 for the sides and up to points for each cap, and refused past max_shape_triangles; the points, sections × the largest count, past MAX_LOFT_POINTS. A loft of three or more sections is refused where it runs through itself or through one of its caps (check_self_crossing).
+///
+/// Two sections at one place across an axis, or on frames in one plane, make a step (`stepped`). An end with a radius (`round`) is rounded (loft_round.rs).
 pub fn section_loft(spec: &SectionLoftSpec) -> Result<Arc<Mesh>, SohError> {
     let spec = &*rounded(spec)?;
     let c = &spec.common;
@@ -510,57 +637,46 @@ pub fn section_loft(spec: &SectionLoftSpec) -> Result<Arc<Mesh>, SohError> {
         along: c.uv != Some(LoftCommonUv::None),
         tile: c.uv_tile_ft.map(check_tile).transpose()?,
     };
-    let how = c.match_.unwrap_or(LoftCommonMatch::Exact);
-    let specs: Vec<&ProfileSpec> = match &spec.form {
-        LoftForm::Path(p) => return path_loft(p, how, &opts),
-        LoftForm::Axis { sections, .. } => sections.iter().map(|s| &s.profile).collect(),
-        LoftForm::Frames(l) => l.iter().map(|s| &s.profile).collect(),
-    };
-    if specs.len() < 2 {
-        return refused(format!("{} must be a list of at least 2", if matches!(spec.form, LoftForm::Axis { .. }) { "sections" } else { "frames" }));
-    }
-    check_budget(specs.len() as f64, &specs, opts.caps)?;
-
+    given_profiles(spec)?;
     if let LoftForm::Axis { axis, sections } = &spec.form {
-        if let Some(i) = sections.iter().position(|s| !s.at.is_finite()) {
-            return refused(format!("section {i}'s place must be a finite number"));
-        }
-        // `loft` itself: plain points of equal counts, both caps, no UVs along.
+        // `loft` itself: plain points of equal counts, both caps, no UVs along. It has no steps.
         let lists: Option<Vec<LoftShapeSection>> = sections.iter().map(|s| if let ProfileSpec::Vec2s(l) = &s.profile { Some(LoftShapeSection { profile: l.iter().map(|q| q.map(|x| x + 0.0)).collect(), at: s.at + 0.0 }) } else { None }).collect();
-        if let Some(lists) = lists.filter(|l| is_plain(c) && l.iter().all(|s| s.profile.len() == l[0].profile.len())) {
+        let is_loft = |l: &Vec<LoftShapeSection>| is_plain(c) && l.iter().all(|s| s.profile.len() == l[0].profile.len()) && l.windows(2).all(|w| (w[1].at - w[0].at).abs() >= MIN_EDGE_FT);
+        if let Some(lists) = lists.filter(is_loft) {
             return plain_loft(&lists, *axis, opts.shading);
         }
     }
+    let laid = laid(spec)?;
+    if !laid.steps.is_empty() {
+        return stepped(spec, &opts);
+    }
+    build_loft(&laid.frames, &laid.profiles, &opts, laid.reversed)
+}
 
-    let profiles: Vec<Vec<Vec2>> = specs.iter().enumerate().map(|(i, s)| profile_of(s, &section_what(i))).collect::<Result<_, _>>()?;
-    let name = |i: usize| format!("section {i}");
-    check_windings(&specs, &name)?;
-    let mut profiles = matched(profiles, how, &name)?;
-    let clean = |p: &Vec3| p.map(|x| x + 0.0);
-    // Whether the sections were put in reverse order: the given section 0 is then the last.
-    let mut reversed = false;
-    let frames: Vec<Frame> = match &spec.form {
-        LoftForm::Axis { axis, sections } => {
-            let mut ats: Vec<f64> = sections.iter().map(|s| s.at + 0.0).collect();
-            let dir = js_sign(ats[1] - ats[0]);
-            if let Some(i) = (1..ats.len()).find(|i| {
-                let step = ats[*i] - ats[i - 1];
-                !(step.abs() >= MIN_EDGE_FT) || js_sign(step) != dir
-            }) {
-                return refused(format!("the sections must be in order along the axis, each at a different place (section {i})"));
-            }
-            // Descending sections run the other way round: put them in ascending order, as `loft` does.
-            if dir < 0.0 {
-                ats.reverse();
-                profiles.reverse();
-                reversed = true;
-            }
-            axis_frames(*axis, &ats)
-        }
-        LoftForm::Frames(l) => l.iter().map(|s| Frame { origin: clean(&s.frame.origin), u: clean(&s.frame.u), v: clean(&s.frame.v) }).collect(),
-        LoftForm::Path(_) => vec![],
+/// A loft with a step: the faces of the form it is kept as (`drawn_loft`), lit and laid as the loft's options say. Between the two sections of a step is a flat shoulder. All of it faces one way,
+/// or its faces would lie over one another; and then it is all that the larger outline has round the smaller, once.
+fn stepped(spec: &SectionLoftSpec, opts: &BuildOptions) -> Result<Arc<Mesh>, SohError> {
+    let Some(form) = drawn_loft(spec, None) else {
+        return refused("a loft with a step must run on one way, and its sections turn too far from the first; make two lofts, one up to the step and one from it".into());
     };
-    build_loft(&frames, &profiles, &opts, reversed)
+    let made = build_dressed(&form, &Dress { flat: opts.shading == Shading::Flat, tile: opts.tile, planar: !opts.along })?.mesh;
+    let pos = made.faces.shape.pos.view();
+    let tri = |t: u32| pos.tri(t).map(|p| *p);
+    let middle = |t: &Tri| point_text(&scale(&add(&add(&t[0], &t[1]), &t[2]), 1.0 / 3.0));
+    for ring in (1..form.sections.len()).filter(|k| form.sections[*k].at == form.sections[k - 1].at).map(|k| k as u32 - 1) {
+        let shoulder: Vec<Tri> = (0..made.faces.faces()).filter(|f| matches!(made.of[*f as usize], FaceOf::Side { ring: r, .. } if r == ring)).flat_map(|f| made.faces.tris(f)).map(tri).collect();
+        let all = shoulder.iter().fold([0.0; 3], |sum, t| add(&sum, &newell(t)));
+        if let Some(t) = shoulder.iter().find(|t| !(dot(&newell(*t), &all) > 0.0)) {
+            return refused(format!(
+                "the shoulder of the step folds over itself near {}; of the two sections there one must lie within the other, and point j of one must be beside point j of the other",
+                middle(t)
+            ));
+        }
+    }
+    if let Some(t) = through_itself(&made)? {
+        return refused(format!("the loft runs through itself near {}; move or turn the sections there so it clears itself", middle(&tri(t))));
+    }
+    Ok(made.faces)
 }
 
 fn plain_loft(sections: &[LoftShapeSection], axis: Axis, shading: Shading) -> Result<Arc<Mesh>, SohError> {
@@ -590,8 +706,8 @@ fn pair_of(s: &PathLoftScalePerPoint, label: &str) -> Result<Vec2, SohError> {
     Ok(p)
 }
 
-/// The path form of section_loft.
-fn path_loft(o: &PathLoft, how: LoftCommonMatch, opts: &BuildOptions) -> Result<Arc<Mesh>, SohError> {
+/// The sections of a loft along a path: the frame at each of its points, or samples, and the profile there, scaled and mitred.
+fn path_sections(o: &PathLoft, how: LoftCommonMatch, caps: LoftCaps) -> Result<(Vec<Frame>, Vec<Vec<Vec2>>), SohError> {
     let (path, through) = match &o.path {
         PathLoftPath::Vec3s(l) => (l, None),
         PathLoftPath::ThroughPoints { through, points } => (through, Some(*points)),
@@ -611,7 +727,7 @@ fn path_loft(o: &PathLoft, how: LoftCommonMatch, opts: &BuildOptions) -> Result<
     if per_profile && specs.len() != controls {
         return refused(format!("profile perPoint must list one profile per {label} ({controls}), got {}", specs.len()));
     }
-    check_budget(count, &specs, opts.caps)?;
+    check_budget(count, &specs, caps)?;
     if let Some(x) = o.max_mitre.filter(|x| !(x.is_finite() && *x >= 1.0)) {
         return refused(format!("maxMitre must be a number of at least 1 (how many times a bend may stretch a section), got {}", to_js_string(x)));
     }
@@ -704,7 +820,7 @@ fn path_loft(o: &PathLoft, how: LoftCommonMatch, opts: &BuildOptions) -> Result<
             stretch_profile(&q.iter().map(|r| [r[0] * su + 0.0, r[1] * sv + 0.0]).collect::<Vec<_>>(), &f.stretch)
         })
         .collect();
-    build_loft(&frames.iter().map(|f| Frame { origin: f.origin, u: f.u, v: f.v }).collect::<Vec<_>>(), &placed, opts, false)
+    Ok((frames.iter().map(|f| Frame { origin: f.origin, u: f.u, v: f.v }).collect(), placed))
 }
 
 /// A 2D polygon's area centroid.
@@ -817,4 +933,143 @@ fn build_loft(frames: &[Frame], profiles: &[Vec<Vec2>], opts: &BuildOptions, rev
         check_self_crossing(WHAT, &tris[..sides].chunks(in_band).map(<[Tri]>::to_vec).collect::<Vec<_>>(), &tris[sides..])?;
     }
     Ok(clean_faces(&faces).faces)
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+    use crate::build::hull::kernel::{check_closed_solid, signed_volume};
+
+    /// Corners up and across, as a profile on the y axis is given: `z` from and to, and `x` to either side.
+    fn boxed(z: [f64; 2], x: f64) -> ProfileSpec {
+        ProfileSpec::Vec2s(vec![[z[0], -x], [z[1], -x], [z[1], x], [z[0], x]])
+    }
+    fn along(sections: Vec<(f64, ProfileSpec)>) -> SectionLoftSpec {
+        SectionLoftSpec { common: LoftCommon::default(), form: LoftForm::Axis { axis: Axis::Y, sections: sections.into_iter().map(|(at, profile)| LoftSection { profile, at }).collect() } }
+    }
+    /// 10 by 10 ft for 20 ft, then as `then` has it for 10 more.
+    fn stepped_to(then: ProfileSpec) -> SectionLoftSpec {
+        along(vec![(0.0, boxed([-5.0, 5.0], 5.0)), (20.0, boxed([-5.0, 5.0], 5.0)), (20.0, then.clone()), (30.0, then)])
+    }
+    #[track_caller]
+    fn closed(spec: &SectionLoftSpec) -> Arc<Mesh> {
+        let m = section_loft(spec).unwrap_or_else(|e| panic!("{}", e.message));
+        check_closed_solid("the loft", &m, "it").unwrap_or_else(|e| panic!("{}", e.message));
+        m
+    }
+    #[track_caller]
+    fn why(spec: &SectionLoftSpec) -> String {
+        section_loft(spec).err().unwrap_or_else(|| panic!("not refused")).message
+    }
+    /// The area of the triangles that lie at `y`, with 1 or -1 for the way each looks along the ship.
+    fn shoulder(m: &Mesh, y: f64) -> (f64, Vec<f64>) {
+        let tris: Vec<Tri> = m.shape.pos.view().tris().map(|t| t.map(|p| *p)).filter(|t| t.iter().all(|p| (p[1] - y).abs() < 1e-9)).collect();
+        let mut ways: Vec<f64> = tris.iter().map(|t| tri_normal(t)[1].signum()).collect();
+        ways.dedup();
+        (tris.iter().map(|t| length(&newell(t)) / 2.0).sum(), ways)
+    }
+
+    #[test]
+    fn a_step_is_a_flat_shoulder_that_looks_one_way() {
+        let m = closed(&stepped_to(boxed([-2.0, 2.0], 2.0)));
+        assert!((signed_volume(&m) - 2160.0).abs() < 1e-6, "{}", signed_volume(&m));
+        let (area, ways) = shoulder(&m, 20.0);
+        assert!((area - 84.0).abs() < 1e-6 && ways == [1.0], "{area} {ways:?}");
+        // From the smaller to the larger it looks back, and the same sections given from the far end on are the same loft.
+        let LoftForm::Axis { axis, mut sections } = stepped_to(boxed([-2.0, 2.0], 2.0)).form else { panic!("an axis") };
+        sections.iter_mut().for_each(|s| s.at = 30.0 - s.at);
+        let turned = |sections: Vec<LoftSection>| closed(&SectionLoftSpec { common: LoftCommon::default(), form: LoftForm::Axis { axis, sections } });
+        let down = turned(sections.clone());
+        sections.reverse();
+        let up = turned(sections);
+        for m in [&down, &up] {
+            assert!((signed_volume(m) - 2160.0).abs() < 1e-6 && shoulder(m, 10.0).1 == [-1.0]);
+        }
+    }
+
+    #[test]
+    fn a_step_may_leave_a_side_where_it_is() {
+        // The floor goes on, and on it the smaller part stands.
+        let m = closed(&stepped_to(boxed([-5.0, 1.0], 3.0)));
+        assert!((signed_volume(&m) - (2000.0 + 360.0)).abs() < 1e-6);
+        assert!((shoulder(&m, 20.0).0 - (100.0 - 36.0)).abs() < 1e-6);
+        // Only the roof comes down.
+        let m = closed(&stepped_to(boxed([-5.0, 1.0], 5.0)));
+        assert!((signed_volume(&m) - 2600.0).abs() < 1e-6 && (shoulder(&m, 20.0).0 - 40.0).abs() < 1e-6);
+        // Two that are alike leave no shoulder, and two a hair apart are in one place.
+        assert_eq!(shoulder(&closed(&stepped_to(boxed([-5.0, 5.0], 5.0))), 20.0).0, 0.0);
+        let near = along(vec![(0.0, boxed([-5.0, 5.0], 5.0)), (20.0, boxed([-5.0, 5.0], 5.0)), (20.00005, boxed([-2.0, 2.0], 2.0)), (30.0, boxed([-2.0, 2.0], 2.0))]);
+        assert!((signed_volume(&closed(&near)) - 2160.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_step_with_other_shapes_inward_corners_and_a_groove() {
+        let ring = |r: f64, turn: f64| ProfileSpec::Vec2s((0..12).map(|i| f64::from(i) * std::f64::consts::PI / 6.0 + turn).map(|a| [r * a.cos(), r * a.sin()]).collect());
+        let l = |t: f64, by: f64| ProfileSpec::Vec2s(vec![[by, by], [20.0 - by, by], [20.0 - by, t - by], [t - by, t - by], [t - by, 16.0 - by], [by, 16.0 - by]]);
+        // A round one whose inner ring is turned a little.
+        assert_eq!(shoulder(&closed(&along(vec![(0.0, ring(6.0, 0.0)), (9.0, ring(6.0, 0.0)), (9.0, ring(3.0, 0.2)), (12.0, ring(3.0, 0.2))])), 9.0).1, [1.0]);
+        closed(&along(vec![(0.0, l(6.0, 0.0)), (9.0, l(6.0, 0.0)), (9.0, l(6.0, 1.0)), (12.0, l(6.0, 1.0))]));
+        // Down and up again: two steps, 1 ft apart.
+        let (wide, thin) = (|| boxed([-5.0, 5.0], 5.0), || boxed([-4.0, 4.0], 4.0));
+        let m = closed(&along(vec![(0.0, wide()), (10.0, wide()), (10.0, thin()), (11.0, thin()), (11.0, wide()), (20.0, wide())]));
+        assert!((signed_volume(&m) - (1900.0 + 64.0)).abs() < 1e-6 && (shoulder(&m, 10.0).1, shoulder(&m, 11.0).1) == (vec![1.0], vec![-1.0]));
+    }
+
+    #[test]
+    fn a_step_on_frames_that_lean() {
+        let (s, c) = (0.3_f64, (1.0 - 0.09_f64).sqrt());
+        // Up and across, leaning about the ship's x; the smaller one's origin is off in its plane.
+        let frame = |d: f64, up: f64, profile: ProfileSpec| LoftFrame { frame: Frame { origin: [0.0, d - up * s, up * c], u: [0.0, -s, c], v: [1.0, 0.0, 0.0] }, profile };
+        let (wide, thin) = (|| boxed([-5.0, 5.0], 5.0), || boxed([-2.0, 2.0], 2.0));
+        let on = |l: Vec<LoftFrame>| SectionLoftSpec { common: LoftCommon::default(), form: LoftForm::Frames(l) };
+        let m = closed(&on(vec![frame(0.0, 0.0, wide()), frame(20.0, 0.0, wide()), frame(20.0, 1.0, thin()), frame(30.0, 1.0, thin())]));
+        // Its sections stand 20 c and 10 c apart, square to themselves.
+        assert!((signed_volume(&m) - (2000.0 + 160.0) * c).abs() < 1e-6, "{}", signed_volume(&m));
+        assert!(why(&on(vec![frame(0.0, 0.0, wide()), frame(20.0, 0.0, wide()), frame(20.0, 1.0, thin()), frame(15.0, 1.0, thin())])).contains("sections 2 and 3 cross"));
+    }
+
+    #[test]
+    fn light_and_texture_are_as_the_options_say() {
+        let with = |change: &dyn Fn(&mut LoftCommon)| {
+            let mut spec = stepped_to(boxed([-2.0, 2.0], 2.0));
+            change(&mut spec.common);
+            closed(&spec)
+        };
+        let most = |m: &Mesh, k: usize| (0..m.corners_len() as u32).map(|c| m.uv.at(c)[k]).fold(0.0, f64::max);
+        let own = with(&|_| {});
+        assert!(most(&own, 0) >= 2.0 && most(&own, 0).fract() == 0.0);
+        // One tile round, one each 5 ft: 30 ft and the shoulder's own way.
+        let tiled = with(&|c| c.uv_tile_ft = Some(5.0));
+        assert!(most(&tiled, 0) == 1.0 && most(&tiled, 1) > 6.0 && most(&tiled, 1) < 8.0, "{} {}", most(&tiled, 0), most(&tiled, 1));
+        let bare = with(&|c| c.uv = Some(LoftCommonUv::None));
+        assert_eq!([most(&bare, 0), most(&bare, 1)], [1.0, 1.0]);
+        // Flat: each triangle by its own normal, as a loft of many corners shows.
+        let ring = |r: f64| ProfileSpec::Vec2s((0..16).map(|i| f64::from(i) * std::f64::consts::PI / 8.0).map(|a| [r * a.cos(), r * a.sin()]).collect());
+        let mut round = along(vec![(0.0, ring(6.0)), (9.0, ring(6.0)), (9.0, ring(3.0)), (12.0, ring(3.0))]);
+        let by_itself = |m: &Mesh| m.shape.pos.view().tris().enumerate().all(|(t, p)| (0..3).all(|k| dot(m.nrm.view().at((t * 3 + k) as u32), &tri_normal(&p.map(|p| *p))) > 1.0 - 1e-9));
+        assert!(!by_itself(&closed(&round)));
+        round.common.shading = Some(Shading::Flat);
+        assert!(by_itself(&closed(&round)));
+        // Open at an end: no cap there, and the step all the same.
+        let mut open = stepped_to(boxed([-2.0, 2.0], 2.0));
+        open.common.caps = Some(LoftCaps::Start);
+        let m = section_loft(&open).unwrap();
+        assert!(shoulder(&m, 30.0).0 == 0.0 && (shoulder(&m, 0.0).0 - 100.0).abs() < 1e-9 && (shoulder(&m, 20.0).0 - 84.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_step_that_cant_be_is_refused_with_why() {
+        let (wide, thin) = (|| boxed([-5.0, 5.0], 5.0), || boxed([-2.0, 2.0], 2.0));
+        // Wider here and lower there.
+        assert!(why(&stepped_to(boxed([-5.0, 1.0], 7.0))).contains("one must lie within the other"));
+        // Begun at the corner across.
+        let ProfileSpec::Vec2s(mut turned) = thin() else { panic!("points") };
+        turned.rotate_left(2);
+        assert!(why(&stepped_to(ProfileSpec::Vec2s(turned))).contains("the shoulder of the step folds over itself near ("));
+        assert!(why(&along(vec![(0.0, wide()), (0.0, thin()), (9.0, thin())])).contains("sections 0 and 1 are at one place, at an end of the loft"));
+        assert!(why(&along(vec![(0.0, wide()), (9.0, wide()), (9.0, thin())])).contains("sections 1 and 2 are at one place, at an end of the loft"));
+        assert!(why(&along(vec![(0.0, wide()), (9.0, wide()), (9.0, thin()), (9.0, wide()), (12.0, wide())])).contains("sections 1, 2 and 3 are at one place"));
+        assert!(why(&along(vec![(0.0, wide()), (9.0, wide()), (9.0, thin()), (5.0, thin())])).contains("section 3 goes back"));
+        assert!(why(&along(vec![(4.0, wide()), (4.0, thin())])).contains("at one place"));
+    }
 }

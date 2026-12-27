@@ -661,6 +661,40 @@ fn a_form_read_without_its_joined_faces_is_not_shaped_by_hand() {
     }
 }
 
+/// A loft along y, 10 by 16 ft and from `at` on 6 by 10, `long` in all, or straight on with its end rounded by a radius.
+fn with_ends(at: Option<f64>, round: Option<f64>, long: f64) -> String {
+    let section = |at: f64, z: f64, x: f64| format!(r#"{{"at":{at},"profile":[[0,-{x}],[{z},-{x}],[{z},{x}],[0,{x}]]}}"#);
+    let mut l = vec![section(0.0, 10.0, 8.0)];
+    match at {
+        Some(at) => l.extend([section(at, 10.0, 8.0), section(at, 6.0, 5.0), section(long, 6.0, 5.0)]),
+        None => l.push(section(long, 10.0, 8.0)),
+    }
+    let round = round.map_or(String::new(), |r| format!(r#","round":{{"end":{r}}}"#));
+    format!(r#"{{"axis":"y","sections":[{}]{round}}}"#, l.join(","))
+}
+
+#[test]
+fn a_loft_with_a_step_or_a_rounded_end_keeps_its_cuts_through_replace() {
+    let (plain, step, further) = (with_ends(None, None, 40.0), with_ends(Some(20.0), None, 40.0), with_ends(Some(24.0), None, 44.0));
+    let (round, rounder) = (with_ends(None, Some(1.5), 40.0), with_ends(None, Some(2.5), 42.0));
+    for (first, second, sections) in [(&step, &further, 4), (&round, &rounder, 6), (&plain, &step, 4), (&step, &plain, 2), (&plain, &round, 6), (&round, &step, 4)] {
+        let what = format!("{first} then {second}");
+        let s = sent(&empty_ship().unwrap(), edits_of(&format!(r#"[{{"op":"addSectionLoft","args":[{first}]}}]"#))).unwrap_or_else(|e| panic!("{}", e.message)).state;
+        let id = s.design().parts.iter().last().unwrap().id;
+        let s = json(&s, id, r#"{"op":"cutPart","args":[ID,{"shapes":[{"shape":"box","args":[[1,4,7],[4,9,16]]}]},{"mode":"pocket"}]}"#);
+        assert_eq!([state(&s, id), state(&loaded(&s), id)], [Some(FormState::Drawn); 2], "{what}");
+        let now = json(&s, id, &format!(r#"{{"op":"addSectionLoft","args":[{second},{{"replace":ID}}]}}"#));
+        let f = form(&now, id);
+        assert_eq!((f.steps.len(), f.sections.len()), (1, sections), "{what}");
+        assert_eq!([state(&now, id), state(&loaded(&now), id)], [Some(FormState::Drawn); 2], "{what}");
+        check_closed_solid("the loft", &mesh(&now, id), "it").unwrap_or_else(|e| panic!("{what}: {}", e.message));
+        // The pocket is still there, 3 by 5 ft and 3 deep.
+        let without = json(&now, id, &format!(r#"{{"op":"addSectionLoft","args":[{second},{{"replace":ID,"clearCuts":true}}]}}"#));
+        let gone = signed_volume(&mesh(&without, id)) - signed_volume(&mesh(&now, id));
+        assert!((gone - 45.0).abs() < 1e-3, "{what}: {gone}");
+    }
+}
+
 /// A loft narrower at the top, its sides bent. They are parted by which corner comes first, as those of forms in ships saved before 2026-12-24 are.
 fn bent_loft() -> (State, PartId) {
     let section = |at: f64, x: f64, lean: f64, top: f64| {
