@@ -259,6 +259,21 @@ fn a_hole_in_a_round_hull_closes_again() {
     }
 }
 
+/// Low in a round hull the wall leans out by unlike amounts along a platform's back, and the outline that goes on to it crossed itself: the pull was refused, for a "cutter" that wasn't closed.
+#[test]
+fn a_platform_out_of_a_wall_that_leans_out() {
+    for (p, ft) in [([-1.84, -40.51, -10.07], 6.2), ([1.21, 40.39, -10.26], 8.2)] {
+        let mut x = Ship::new(&pill(), true);
+        let a = GrabAsk { room: Some(RoomRef::Key(key(x.s(), "Big"))), ..ask(p, scale(&p, -1.0 / length(&p))) };
+        let g = room_grab(x.s().design(), x.s().companion(), &a).unwrap().unwrap_or_else(|| panic!("no wall at {p:?}"));
+        x.try_edit(Edit::internal(Arc::new(PullRoom { to: by(&g, -ft, 0.0), grab: g }))).unwrap_or_else(|why| panic!("{p:?}: {why}"));
+        let stands = room(x.s(), "Platform");
+        let on = apply_point(&stands.frame, &[0.0, 0.0, 1.5]);
+        let held: Vec<bool> = [&stands, &room(x.s(), "Big")].iter().map(|r| r.parts.iter().filter(|q| q.job == OwnedJob::Walked).filter_map(|q| x.s().design().parts.held(q.part?)).flat_map(|q| q.meshes()).any(|m| is_inside_faces(m, &on))).collect();
+        assert_eq!(held, [true, false], "{p:?}: who is on the platform, at {on:?}, is on it alone");
+    }
+}
+
 /// Before a wall at a slant, high over the room's floor: the way goes as far in at every height up its sides, so there is floor under people until they are in the room.
 #[test]
 fn a_way_before_a_slanting_wall_is_as_deep_at_every_height() {

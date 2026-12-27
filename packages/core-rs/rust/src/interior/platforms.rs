@@ -380,7 +380,17 @@ impl Deck {
 
     /// Its outline as far as its space goes.
     fn wide(&self) -> Vec<Vec2> {
-        widened(&self.ring, &self.on.iter().map(|x| x[0]).collect::<Vec<_>>())
+        self.wider(0.0)
+    }
+
+    /// The same, farther beyond the walls it goes on to.
+    fn wider(&self, ft: f64) -> Vec<Vec2> {
+        self.out_by(&self.on.iter().map(|x| if x[0] > 0.0 { x[0] + ft } else { 0.0 }).collect::<Vec<_>>())
+    }
+
+    /// Its outline with the sides moved outward. The space and its place in the room get their steps at the same corners, or one would go on where the other ends.
+    fn out_by(&self, by: &[f64]) -> Vec<Vec2> {
+        stepped(&self.ring, by, &steps(&self.ring, &self.on.iter().map(|x| x[0]).collect::<Vec<_>>()))
     }
 
     /// The platform's own space, in its frame, before the places of others are cut out of it.
@@ -391,13 +401,16 @@ impl Deck {
         if self.round.is_empty() {
             return Ok(vec![column(&self.ring, 0.0, self.top.min(self.lid))?.mesh(SPACE)?]);
         }
-        let (ring, places, through) = (self.wide(), self.places(), self.right_through()?);
+        /// How much farther beyond the walls its sides go when it can't be cut out of the room as it is: nobody gets there.
+        const WIDER_FT: [f64; 3] = [0.07, 0.13, 0.31];
+        let (places, through) = (self.places(), self.right_through()?);
         let mut out = vec![];
         for s in &self.round {
             // The record's height may be a hair under the room's own, and a cut there would leave a film.
             let mut s = s.clip(&[0.0, 0.0, 1.0], self.top.min(self.lid + 2.0 * SAME_FT))?.clip(&[0.0, 0.0, -1.0], 0.0)?;
             if !(through && bodies(&s).len() == 1) {
-                s = within(s, &ring)?;
+                let fitted = |ft: f64| within(s.clone(), &self.wider(ft));
+                s = fitted(0.0).or_else(|why| WIDER_FT.iter().find_map(|ft| fitted(*ft).ok()).ok_or(why))?;
             }
             // What the room has beyond a wall at the platform's height is no part of it.
             let all = bodies(&s);
@@ -418,7 +431,7 @@ impl Deck {
         // Beside an earlier platform it begins in the very plane in which that one's place ends. A hair of overlap would leave a step as thin as that where one of the two is longer, and no cut can make it.
         let by: Vec<f64> = self.on.iter().zip(&self.beside).map(|(on, beside)| beside.map_or(if on[0] > 0.0 { on[0] + 0.01 * i as f64 } else { -less }, |ft| ft + less)).collect();
         let top = if self.top > self.lid { self.top } else { self.top - less };
-        column(&widened(&self.ring, &by), -self.under - 0.01 * i as f64, top)
+        column(&self.out_by(&by), -self.under - 0.01 * i as f64, top)
     }
 }
 
@@ -447,8 +460,15 @@ pub(super) fn place_of(w: &Work, key: &Text, to: &Mat4, under: Option<&Mat4>) ->
 pub(super) fn space_of(w: &Work, key: &Text) -> Result<Option<Vec<Arc<Mesh>>>, SohError> {
     let Some(d) = deck(w, key)? else { return Ok(None) };
     static SPACES: PrintKept<Arc<Vec<Arc<Mesh>>>> = PrintKept::new(256);
-    let to = multiply(&invert_affine(&w.room(key)?.frame)?, &d.frame);
-    let space = if d.print == 0 { Arc::new(d.space()?) } else { SPACES.get_or(d.print, || Ok(Arc::new(d.space()?)))? };
+    let r = w.room(key)?;
+    let to = multiply(&invert_affine(&r.frame)?, &d.frame);
+    let space = if d.print == 0 { d.space().map(Arc::new) } else { SPACES.get_or(d.print, || Ok(Arc::new(d.space()?))) };
+    // What is wrong with some solid on the way there tells nobody anything they could mend.
+    let Ok(space) = space else {
+        let host = host_of(&w.rooms(), key).and_then(|h| w.room(&h).ok()).map_or_else(|| "its room".to_owned(), |h| h.name.to_string());
+        let at = col(&d.frame, 3);
+        return refuse(format!("the outline of {} at ({:.1}, {:.1}, {:.1}) ft can't be fitted to the walls of {host}. Move it a little, or make it a little larger or smaller", r.name, at[0], at[1], at[2]));
+    };
     Ok(Some(space.iter().map(|m| transform_faces(m, &to)).collect::<Result<_, _>>()?))
 }
 
@@ -477,8 +497,64 @@ fn in_ring(ring: &[Vec2], p: &Vec2) -> bool {
     in_loops(p, ring, &(0..n).map(|i| [i, (i + 1) % n]).collect::<Vec<_>>())
 }
 
-/// An outline with each side moved outward by its own amount, in where that is under 0.
+/// An outline with each side moved outward by its own amount, in where that is under 0. It crosses itself nowhere.
 fn widened(ring: &[Vec2], by: &[f64]) -> Vec<Vec2> {
+    stepped(ring, by, &steps(ring, by))
+}
+
+/// The same with a step at these corners.
+fn stepped(ring: &[Vec2], by: &[f64], step: &[bool]) -> Vec<Vec2> {
+    uncrossed(moved_out(ring, by, step))
+}
+
+/// The corners at which an outline gets a step when its sides are moved outward: none, unless it would cross itself without. Where two sides that hardly bend go by unlike amounts, the corner between them
+/// slides along the wall by several times the difference, past the far end of a short side.
+fn steps(ring: &[Vec2], by: &[f64]) -> Vec<bool> {
+    /// More of a side than this isn't taken by a corner.
+    const MOST_OF_SIDE: f64 = 0.4;
+    let n = ring.len();
+    let none = vec![false; n];
+    if crossing(&moved_out(ring, by, &none)).is_none() {
+        return none;
+    }
+    let takes_much = |i: usize| -> bool {
+        let (o, p, q) = (&ring[(i + n - 1) % n], &ring[i], &ring[(i + 1) % n]);
+        let (Some(u), Some(v)) = (outward(o, p), outward(p, q)) else { return false };
+        let (a, b, det) = (by[(i + n - 1) % n], by[i], u[0] * v[1] - u[1] * v[0]);
+        if u[0] * v[0] + u[1] * v[1] <= 0.0 || (a - b).abs() < 1e-3 || det.abs() < 1e-6 {
+            return false;
+        }
+        let x = [(a * v[1] - b * u[1]) / det, (b * u[0] - a * v[0]) / det];
+        let back = (x[0] * u[1] - x[1] * u[0]) / hypot2(p[0] - o[0], p[1] - o[1]);
+        let on = (x[1] * v[0] - x[0] * v[1]) / hypot2(q[0] - p[0], q[1] - p[1]);
+        back.max(on) > MOST_OF_SIDE
+    };
+    (0..n).map(takes_much).collect()
+}
+
+/// The first two sides of an outline that cross, and where.
+fn crossing(ring: &[Vec2]) -> Option<(usize, usize, Vec2)> {
+    let n = ring.len();
+    let side = |a: &Vec2, b: &Vec2, p: &Vec2| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    (0..n).flat_map(|i| (i + 2..n).map(move |j| (i, j))).filter(|(i, j)| (j + 1) % n != *i).find_map(|(i, j)| {
+        let (a, b, c, d) = (&ring[i], &ring[i + 1], &ring[j], &ring[(j + 1) % n]);
+        let (p, q) = (side(a, b, c), side(a, b, d));
+        (p * q < 0.0 && side(c, d, a) * side(c, d, b) < 0.0).then(|| (i, j, [0, 1].map(|k| c[k] + (d[k] - c[k]) * p / (p - q))))
+    })
+}
+
+/// An outline without its loops: cut off where it crosses itself, the larger piece kept.
+fn uncrossed(mut ring: Vec<Vec2>) -> Vec<Vec2> {
+    for _ in 0..ring.len() {
+        let Some((i, j, at)) = crossing(&ring) else { break };
+        let one: Vec<Vec2> = std::iter::once(at).chain(ring[i + 1..=j].iter().copied()).collect();
+        let other: Vec<Vec2> = std::iter::once(at).chain(ring[j + 1..].iter().chain(&ring[..=i]).copied()).collect();
+        ring = if area_twice(&one) > area_twice(&other) { one } else { other };
+    }
+    ring
+}
+
+fn moved_out(ring: &[Vec2], by: &[f64], step: &[bool]) -> Vec<Vec2> {
     let n = ring.len();
     let mut out = vec![];
     for i in 0..n {
@@ -486,7 +562,7 @@ fn widened(ring: &[Vec2], by: &[f64]) -> Vec<Vec2> {
         let (Some(u), Some(v)) = (outward(&ring[j], p), outward(p, &ring[(i + 1) % n])) else { continue };
         let (a, b) = (by[j], by[i]);
         let det = u[0] * v[1] - u[1] * v[0];
-        if det.abs() < 0.05 && u[0] * v[0] + u[1] * v[1] > 0.0 {
+        if step[i] || det.abs() < 0.05 && u[0] * v[0] + u[1] * v[1] > 0.0 {
             // Nearly one line: a step in it where the two go by unlike amounts.
             out.push([p[0] + u[0] * a, p[1] + u[1] * a]);
             if (a - b).abs() > 1e-3 {
@@ -1742,6 +1818,43 @@ mod tests {
         }
         for (x, y, ft3) in [(1.0, 1.0, 45.0), (9.0, 1.0, 15.0), (3.0, 3.0, 25.0)] {
             assert!((within(block(x, y), &turned).unwrap().volume().abs() - ft3).abs() < 0.2, "{x}, {y}");
+        }
+    }
+
+    /// A platform with its back at a wall that bends, whose stretches lie unlike distances off: no outline of it crosses itself, and none is smaller than the platform.
+    #[test]
+    fn no_outline_crosses_itself() {
+        let mut seed = 5_u64;
+        let mut any = || {
+            seed = seed * 16807 % 2_147_483_647;
+            seed as f64 / 2_147_483_647.0
+        };
+        // Round about the room, and bulging into it.
+        for bulge in [1.0, -1.0] {
+            let mut crossed = 0;
+            for _ in 0..2000 {
+                let (count, bend) = (1 + (any() * 6.0) as usize, any() * 0.25 * bulge);
+                let mut way = std::f64::consts::PI * 1.5 - bend * (count - 1) as f64 / 2.0 + (any() - 0.5) * 0.6;
+                let (mut ring, mut by) = (vec![[0.0, 0.0]], vec![]);
+                let mut far = 0.6 + (any() * 12.0).floor() * 0.5;
+                for i in 0..count {
+                    let long = 0.4 + any() * 4.0;
+                    ring.push([ring[i][0] + crate::js::jsmath::cos(way) * long, ring[i][1] + crate::js::jsmath::sin(way) * long]);
+                    way += bend;
+                    by.push(far);
+                    far = (far + ((any() * 3.0).floor() - 1.0) * 0.5).max(0.6);
+                }
+                let front = ring.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) + 1.0 + any() * 20.0;
+                ring.extend([[front, ring[count][1]], [front, 0.0]]);
+                by.extend([0.0; 3]);
+                if crossing(&ring).is_some() {
+                    continue;
+                }
+                crossed += u32::from(crossing(&moved_out(&ring, &by, &vec![false; ring.len()])).is_some());
+                let out = widened(&ring, &by);
+                assert!(crossing(&out).is_none() && area_twice(&out) >= area_twice(&ring) - 1e-6, "{ring:?} by {by:?}: {out:?}");
+            }
+            assert!(crossed > 200, "only {crossed} would have crossed");
         }
     }
 }
