@@ -3729,6 +3729,27 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
       },
     },
   },
+  setFiringPoint: {
+    summary: "Sets where a fire control station or console fires from: its own middle, or a place anywhere on the ship, such as the tip of a crystal in front of the bay.",
+    params: {
+      to: {
+        anyOf: [
+          { enum: ['station'], description: "the station's own middle, which goes with it" },
+          {
+            type: 'object',
+            properties: {
+              at: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'the place in the ship, feet; it stays there when the station moves' },
+              part: { type: 'integer', minimum: 0, description: 'a part the point goes with when that one moves' },
+            },
+            required: ['at'],
+            additionalProperties: false,
+            description: 'a place in the ship',
+          },
+        ],
+        description: "'station', or a place",
+      },
+    },
+  },
   setPartModule: {
     summary: "Swaps the module of a station, console or turret for another of its system (partModule's fits); nothing else in the part changes.",
     params: {},
@@ -8137,6 +8158,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                 'setModule',
                 'setPartModule',
                 'setStationPads',
+                'setFiringPoint',
                 'autoUV',
                 'transformUV',
                 'splitLengthwise',
@@ -8337,6 +8359,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
                 'setModule',
                 'setPartModule',
                 'setStationPads',
+                'setFiringPoint',
                 'autoUV',
                 'transformUV',
                 'splitLengthwise',
@@ -8697,6 +8720,7 @@ export const EDIT_SIGNATURES: Readonly<Record<EditOp, readonly EditParam[]>> = f
   fitVolumes: [],
   setModule: [{ name: 'slot', kind: 'text', optional: false }, { name: 'cid', kind: 'whole', optional: false }],
   setStationPads: [{ name: 'part', kind: 'id', optional: false }, { name: 'pads', kind: 'any', optional: false }],
+  setFiringPoint: [{ name: 'station', kind: 'id', optional: false }, { name: 'to', kind: 'any', optional: false }],
   setPartModule: [{ name: 'id', kind: 'id', optional: false }, { name: 'cid', kind: 'whole', optional: false }],
   autoUV: [{ name: 'faces', kind: 'any', optional: false }, { name: 'opts', kind: 'object', optional: false }],
   transformUV: [{ name: 'faces', kind: 'any', optional: false }, { name: 't', kind: 'object', optional: false }],

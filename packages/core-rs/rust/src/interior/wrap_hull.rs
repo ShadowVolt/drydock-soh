@@ -98,7 +98,7 @@ pub struct WrapHull {
 fn space_part_ids(s: &Space, out: &mut BTreeSet<PartId>) {
     match s {
         Space::Parts(ids) => out.extend(ids.iter().copied()),
-        Space::Fit { of, .. } => out.extend(of.iter().copied()),
+        Space::Fit { of, .. } | Space::Filled { of, .. } => out.extend(of.iter().copied()),
         _ => {}
     }
 }

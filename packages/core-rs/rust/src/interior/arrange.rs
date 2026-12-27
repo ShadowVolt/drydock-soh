@@ -438,7 +438,7 @@ fn side_faces(d: &Arc<Design>, r: &Arc<RoomRecord>, side: &Text) -> Result<Vec<T
         Space::Pieces(l) => piece_surfaces(l, &on)?,
         Space::Body(b) => super::body_room::body_surfaces(r, b, &on)?,
         // A model's floor is what of it faces up; its walls have no names.
-        Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } => {
+        Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } | Space::Filled { of: ids, .. } => {
             if on.walls {
                 return refuse(format!("the walls of {} are a model and have no keys. Name a face of it instead", r.name));
             }
@@ -475,7 +475,7 @@ pub fn room_sides(r: &RoomRecord) -> Result<Vec<SideTris>, SohError> {
         Space::Run(run) => run_surfaces(run, &on)?,
         Space::Pieces(l) | Space::Fit { pieces: l, .. } => piece_surfaces(l, &on)?,
         Space::Body(b) => super::body_room::body_surfaces(r, b, &on)?,
-        Space::Parts(_) | Space::Hull { .. } => return Ok(vec![]),
+        Space::Parts(_) | Space::Hull { .. } | Space::Filled { .. } => return Ok(vec![]),
     };
     let pos = drawn.faces.shape.pos.view();
     let side = |key: &str| match key.split_once(' ') {

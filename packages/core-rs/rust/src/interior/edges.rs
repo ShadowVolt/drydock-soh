@@ -4,10 +4,13 @@
 //! (geometry/movement.rs), doors shut, flying and landed.
 
 use super::extent::refuse;
+use super::given::RoomRef;
+use super::make::remake_edges;
 use super::openings::openings_of;
 use super::raise::Of;
 use super::runs::run_surfaces;
-use super::shape::{pieces_of, raise_pieces, walked_from, walked_record, MIDDLE_FT, ROUND_WALL_FT, SET_IN_FT};
+use super::shape::{listed, pieces_of, raise_pieces, walked_from, walked_record, MIDDLE_FT, ROUND_WALL_FT, SET_IN_FT};
+use super::work::Work;
 use crate::build::doorway::SIDE_REACH_FT;
 use crate::build::hull::kernel::inside2;
 use crate::build::room_owned::WantedPart;
@@ -24,14 +27,20 @@ use crate::js::map::JsMap;
 use crate::mesh::Mesh;
 use crate::model::index::Box3;
 use crate::model::mat4::{apply_point, apply_vector, invert_affine, Mat4};
-use crate::model::edit::State;
+use crate::model::edit::{Cx, Made, Op, State};
 use crate::model::transform::transform_faces;
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
+use crate::planned::Makers;
 use crate::vec3::{add_scaled, cross, distance, dot, length, lerp, newell, scale, sub, unit_div_or_same, Bounds, Vec2, Vec3};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+
+/// Adds the edits this file brings.
+pub fn register(makers: &mut Makers) {
+    makers.own("setRoomEdge", |a, _| Ok(Arc::new(SetRoomEdge { room: a.typed(0, "setRoomEdge: room")?, edge: a.typed(1, "setRoomEdge: edge")?, open: a.typed(2, "setRoomEdge: open")? })));
+}
 
 /// An edge is tried every foot along it, at these heights over the floor, by a step from just inside to a foot outside.
 pub const EVERY_FT: f64 = 1.0;
@@ -42,6 +51,39 @@ pub const TO_OUTSIDE_FT: f64 = 1.0;
 pub const EDGE_BARRIER_FT: f64 = 12.0;
 /// A sheet smaller than this many square feet holds nobody.
 const LEAST_SHEET_FT2: f64 = 1e-3;
+
+/// Leaves an edge open on purpose, or has Drydock hold it again.
+#[derive(Clone)]
+pub struct SetRoomEdge {
+    pub room: RoomRef,
+    /// Its key, as `room_edges` gives it.
+    pub edge: Text,
+    pub open: bool,
+}
+
+impl Op for SetRoomEdge {
+    fn label(&self) -> String {
+        "Change an edge".to_owned()
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        let mut w = Work::begin(before)?;
+        let key = w.key(&self.room)?;
+        let r = w.room(&key)?;
+        let mut open_edges = r.open_edges.clone();
+        open_edges.retain(|k| *k != self.edge);
+        if self.open {
+            let known: BTreeSet<String> = room_edges(w.design(), w.companion(), &key)?.into_iter().map(|e| e.key).collect();
+            if !known.contains(&self.edge.to_string()) {
+                return refuse(format!("{} has no edge {}; its edges are {}", r.name, self.edge, listed(&known.into_iter().collect::<Vec<_>>())));
+            }
+            open_edges.push(self.edge.clone());
+        }
+        w.set_room(&key, RoomRecord { open_edges, ..(*r).clone() });
+        remake_edges(&mut w, &key, &[])?;
+        Ok(w.finish(before))
+    }
+}
 
 named! {
     /// What stands behind an edge. `Goes on`: another walked space. `Open`: the user left it so. `No`: nothing, so people fall out.
@@ -105,7 +147,7 @@ fn feet(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, r: &Arc<RoomRecord>) ->
             let key = |f: u32| of.get(&f).map_or("", |k| k.as_str());
             Ok(feet_of_mesh(&s.faces, true, &|f, _| key(f).starts_with("floor"), &|f, _| key(f).strip_prefix("wall ").map(str::to_owned)))
         }
-        s if !shaped && !matches!(s, Space::Fit { .. } | Space::Body(_)) => {
+        s if !shaped && !matches!(s, Space::Fit { .. } | Space::Filled { .. } | Space::Body(_)) => {
             let pieces = pieces_of(s);
             if pieces.is_empty() {
                 return Ok(vec![]);

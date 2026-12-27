@@ -6,6 +6,7 @@
 //! instead of a test of its own wherever `sound` would see the fault.
 
 // In the order of the alphabet, one a line: so two lanes that add a file seldom meet.
+mod areas;
 mod arranging;
 mod attached;
 mod body_room;
@@ -14,6 +15,9 @@ mod copies;
 mod corridors;
 mod crew;
 mod curves;
+mod far_doors;
+mod filled;
+mod filled_follow;
 mod floors;
 mod following;
 mod fresh_looks;
@@ -33,6 +37,9 @@ mod open_joints;
 mod outer;
 mod people;
 mod placing;
+mod platform_hands;
+mod platform_steps;
+mod platforms;
 mod players;
 mod proposals;
 mod room_edges;
@@ -43,6 +50,7 @@ mod rooms;
 mod saved;
 mod saved_rooms;
 mod shared_walls;
+mod trimmed;
 mod twins;
 mod ways;
 mod wild;

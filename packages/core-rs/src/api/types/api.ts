@@ -998,6 +998,10 @@ export declare const EDITS: {
         readonly params: readonly [Param, Param];
         readonly make: (part: unknown, pads: unknown) => Command;
     };
+    readonly setFiringPoint: {
+        readonly params: readonly [Param, Param];
+        readonly make: (station: unknown, to: unknown) => Command;
+    };
     readonly setPartModule: {
         readonly params: readonly [Param, Param];
         readonly make: (id: unknown, cid: unknown) => Command;

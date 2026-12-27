@@ -63,6 +63,7 @@ export type {
 } from './types/api';
 export type { Corner, FitOptions, Gap, GapReason, GravityArea, GravityDown, Leg, LightArea, LinkEnd, Piece, Run, RunSection, RunShape, Space } from './types/api';
 export type * from './types/interior';
+export type { GravityHeight, PlatformMark } from './types/companion/rooms';
 export type { IgnoredCause, ProblemCause, ProblemCauses } from './types/api';
 export type { IgnoreMark } from './types/companion';
 export type { CauseTopic, Weight as ProblemWeight } from './types/checks/problem';

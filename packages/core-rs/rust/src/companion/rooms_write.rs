@@ -78,6 +78,7 @@ fn space(s: &Space) -> Value {
         Space::Run(r) => kind("run").put("run", run(r)),
         Space::Parts(ids) => kind("parts").put("ids", id_list(ids)),
         Space::Hull { ids, at } => kind("hull").put("ids", id_list(ids)).put("at", num_list(at)),
+        Space::Filled { of, inset_ft } => kind("filled").put("of", id_list(of)).put("insetFt", n(*inset_ft)),
         Space::Body(b) => kind("body").put("body", super::body::write_body(b)),
         Space::Fit { of, options: o, pieces: l } => {
             let options = Out::new().put("headroomFt", n(o.headroom_ft)).put("maxSlopeDeg", n(o.max_slope_deg)).put("insetFt", n(o.inset_ft)).put("floorFt", n(o.floor_ft)).put("sideFt", n(o.side_ft)).put("maxFaces", n(o.max_faces));
