@@ -19,6 +19,7 @@ import { DragLinks } from './drag-links';
 import { CrewView } from './crew/crew-view';
 import { FitMarks } from './fit-marks';
 import { GravityGrips } from './gravity-grips';
+import { goBehind, isBehindKey } from './land-aim';
 import { Hands } from './hands/hands';
 import { HeldThing } from './hands/held';
 import { NewRoomDrag } from './hands/new-room';
@@ -92,6 +93,7 @@ export class InteriorSession {
   readonly picker: RoomPick;
   readonly held = new HeldThing();
   readonly hands: Hands;
+  private readonly newRoom: NewRoomDrag;
   /** The hull as glass, whose button stands in the view's row while the tab shows. */
   readonly glass: GlassHull;
   /** The ship as its crew have it: the view and the column of Crew read it. */
@@ -129,9 +131,11 @@ export class InteriorSession {
     draw(new CanopyMarks(d));
     const hands = (this.hands = draw(new Hands(d, this.held)));
     const corners = new RoomCorners(d);
+    const newRoom = (this.newRoom = new NewRoomDrag(d));
+    this.offs.push(() => newRoom.dispose());
     const grips: GripSource[] = [
       draw(new OperatorGrips(d)), draw(new GravityGrips(d)), draw(new LiftGrips(d)), draw(new ThingGrips(d, draw(new AtPointer(d)))), draw(new CorridorCorners(d)), draw(corners), hands,
-      new NewRoomDrag(d),
+      newRoom,
     ];
 
     const picker = (this.picker = new RoomPick(d));
@@ -149,8 +153,8 @@ export class InteriorSession {
       double: (px) => this.tab && (corners.double(px) || hands.double(px)),
       box: (ids, rect, how) => (this.tab ? boxRooms(d, ids, rect, how) : ids),
       name: (px) => {
-        // A tool draws what the click would do and says whose place it is.
-        if (this.tools.current) return '';
+        // A tool draws what the click would do and says whose place it is: the thing it goes by, where there is one.
+        if (this.tools.current) return this.tools.current.name?.(px) ?? '';
         if (!this.tab) return null;
         // What a room is and does is said at the edge of the view (`pointed`).
         return null;
@@ -239,8 +243,23 @@ export class InteriorSession {
     if (this.pointer.key(e)) return true;
     // A field keeps what is typed into it; edit mode has its own keys.
     if (this.ctx.view.edit.on || (e.target instanceof HTMLElement && !leavesKeys(e.target) && e.target.closest('input, textarea, select, [contenteditable]'))) return false;
+    if (isBehindKey(this.d, e) && this.behind()) {
+      e.preventDefault();
+      return true;
+    }
     if (!(this.tools.current?.key?.(e) ?? (this.tab && !this.ctx.slot.now && this.hands.key(e)))) return false;
     e.preventDefault();
+    return true;
+  }
+
+  /** What lies behind the thing at the pointer is meant: for the open tool, or for a drag that draws a room. False where nothing would start. */
+  private behind(): boolean {
+    const px = this.ctx.view.pointer;
+    const tool = this.tools.current;
+    if (!px) return false;
+    if (!tool) return this.tab && !this.ctx.slot.now && this.newRoom.behind(px);
+    goBehind(px);
+    tool.hover?.(px);
     return true;
   }
 
@@ -295,7 +314,7 @@ async function floorPicked(ctx: WorkspaceContext): Promise<readonly [number, num
   const { rooms } = interiorState(ctx);
   if (rooms.length === 1) {
     const a = await ctx.session.host.interior<'room'>({ kind: 'room', room: roomRefOf(rooms[0]!) });
-    if (a.ok) return [a.found.frame[3]!, a.found.frame[7]!, a.found.frame[11]!];
+    if (a.ok) return a.found.middle;
   }
   const { viewport, scene } = ctx.view;
   const [w, h] = viewport.cssSize;

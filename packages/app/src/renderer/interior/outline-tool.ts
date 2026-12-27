@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Outline: corners clicked on a level surface, a side dragged to bend it, Backspace for the last corner, Enter or a click
 // on the first to close it. Add a piece draws another at its own height; each piece's floor and ceiling have a height and
-// a slope to drag. The same drawing gives a room, the space people walk in a modeled room, and the curve
+// a slope to drag. The same drawing gives a room, a platform in one, the space people walk in a modeled room, and the curve
 // gravity goes toward; the last is handed to whoever opened it (InteriorState.toolWith.drawn).
 //
 // Closing an outline doesn't make the room yet: it stands there with its height, its handles can be dragged, and a second
@@ -23,7 +23,9 @@ import type { InteriorDeps, Mods, Px } from './deps';
 import type { ActiveDrag, GripSource } from './drag';
 import { FinePointer, INK, Sketchpad, alongRay, column, heightOf, into, middleOf, pieceLines, placed, plus, pxBetween, type Dot, type Stroke } from './draw';
 import { makeOne } from './made-room';
-import { landOn } from './place-tool';
+import { LandMarks } from './land-aim';
+import type { Height } from './land-height';
+import { hostAt, landOn, makePlatform } from './place-tool';
 import { commitRooms } from './room-edits';
 import { SNAP_PX, Snapper } from './snaps';
 import type { InteriorChange } from './state';
@@ -33,11 +35,13 @@ import type { InteriorTool } from './tools';
 import type { Drawing } from './undone';
 
 /** What the outline is for; it decides whether it closes, and the edit that ends it. */
-export type OutlineFor = 'room' | 'walked' | 'gravity';
+export type OutlineFor = 'room' | 'platform' | 'walked' | 'gravity';
 
 /** How high a drawn room starts, and the space people walk in: the least headroom a room counts with. */
 const ROOM_FT = 3 * FEET_PER_METER;
 const WALKED_FT = 2.8 * FEET_PER_METER;
+/** How thick a platform is drawn: what the core makes it (rust/src/interior/hands/pieces.rs SLAB_FT). */
+const SLAB_FT = 1;
 /** A side bent less than this share of its length off the straight is straight, and a bend this near a half circle is one. */
 const STRAIGHT = 0.01;
 const HALF_CIRCLE = 0.04;
@@ -155,6 +159,9 @@ export class OutlineTool implements InteriorTool {
   };
   private readonly form: ToolForm;
   private readonly pad: Sketchpad;
+  private readonly land: LandMarks;
+  /** What the height at the pointer goes by, before the first corner. */
+  private landed: Height | null = null;
   private readonly snapper: Snapper;
   private pieces: Drawn[] = [];
   private current = 0;
@@ -173,21 +180,24 @@ export class OutlineTool implements InteriorTool {
   private room: RoomId | null = null;
   /** The frame a found room gets when it is taken over: its walked space is drawn in it, so that slopes mean what they will. */
   private found: { readonly room: RoomId; readonly frame: api.Mat4 } | null = null;
+  /** The room that the platform stands in: the one its first corner was put in. */
+  private host: RoomId | null = null;
   private gone = false;
   private readonly path: boolean;
   private readonly drawn: InteriorDeps['state']['toolWith']['drawn'];
 
   constructor(private readonly d: InteriorDeps, private readonly what: OutlineFor) {
     const t = TEXT.interior.outline;
-    this.path = what !== 'room' && what !== 'walked';
+    this.path = what === 'gravity';
     this.drawn = d.state.toolWith.drawn;
     this.pad = new Sketchpad(d, 'outline');
     const again = (): void => (this.redrag ? this.redrag() : this.draw());
+    this.land = new LandMarks(d, 'where the outline lands', again);
     this.snapper = new Snapper(d, again);
     this.guide = new SideGuide(d, again);
     this.form = new ToolForm(d, t.title[what]);
     this.form.words(() => this.prompt());
-    if (!this.path) {
+    if (what === 'room' || what === 'walked') {
       const now = (): Drawn | undefined => this.pieces[this.current];
       const there = (): boolean => now()?.draft.closed ?? false;
       this.form.choice(t.pieces, () => this.pieces.map((_, i) => [i, t.pieceNumber(i + 1)] as const), () => this.current, (i) => this.pick(i), () => this.pieces.length > 1);
@@ -221,9 +231,9 @@ export class OutlineTool implements InteriorTool {
     if (this.what === 'walked' && this.room === null) return t.noRoom;
     if (this.unframed) return t.waiting;
     const p = this.pieces[this.current];
-    if (p?.draft.closed) return this.path ? t.bend : this.what === 'walked' ? t.walkedClosed : t.closed;
+    if (p?.draft.closed) return this.path ? t.bend : this.what === 'walked' ? t.walkedClosed : this.what === 'platform' ? t.platformClosed : t.closed;
     if (this.resting) return TEXT.interior.line.stopped;
-    const words = this.path ? t.path : this.what === 'walked' ? t.walked : t.prompt;
+    const words = this.path ? t.path : this.what === 'walked' ? t.walked : this.what === 'platform' ? t.platform : t.prompt;
     return this.open?.corners.length ? `${words} ${TEXT.interior.line.drawing}` : words;
   }
 
@@ -234,6 +244,9 @@ export class OutlineTool implements InteriorTool {
   left(): void {
     this.last = null;
     this.draw();
+  }
+  name(): string | null {
+    return this.pieces.length ? null : this.land.name;
   }
   follows(): boolean {
     return this.open !== undefined && this.open !== null && !this.resting;
@@ -290,6 +303,13 @@ export class OutlineTool implements InteriorTool {
       if (this.guide.typing) return true;
       this.d.ctx.status(this.unframed ? TEXT.interior.outline.waiting : now ? TEXT.interior.outline.offSurface : TEXT.interior.place.nowhere, 'warning');
       return true;
+    }
+    if (this.what === 'platform' && !now) {
+      this.host = this.landed && hostAt(this.d, px, this.landed);
+      if (this.host === null) {
+        this.d.ctx.status(TEXT.interior.outline.noHost, 'warning');
+        return true;
+      }
     }
     this.put(next.on, next.uv, next.closes);
     this.line.put(px);
@@ -391,21 +411,27 @@ export class OutlineTool implements InteriorTool {
     this.gone = true;
     this.snapper.dispose();
     this.guide.dispose();
+    this.land.dispose();
     this.pad.dispose();
     this.form.dispose();
   }
 
   // ------------------------------------------------------------------ drawing
 
+  /** How high a piece starts out. */
+  private get highFt(): number {
+    return (this.what === 'walked' ? WALKED_FT : ROOM_FT) * largestSize(this.d);
+  }
+
   private put(on: LevelSurface, uv: api.Vec2, closes: boolean): void {
     let p = this.pieces[this.current];
     if (!p) {
-      const high = (this.what === 'walked' ? WALKED_FT : ROOM_FT) * largestSize(this.d);
       const before = this.pieces.at(-1);
-      p = { draft: new OutlineDraft(on), floor: { z: 0, x: 0, y: 0 }, ceiling: { z: before?.ceiling.z ?? high, x: 0, y: 0 } };
+      p = { draft: new OutlineDraft(on), floor: { z: 0, x: 0, y: 0 }, ceiling: { z: before?.ceiling.z ?? (this.what === 'platform' ? -SLAB_FT : this.highFt), x: 0, y: 0 } };
       this.pieces.push(p);
       this.current = this.pieces.length - 1;
     }
+    this.land.begun();
     this.guide.reset();
     this.line.go();
     this.changes = [];
@@ -418,7 +444,13 @@ export class OutlineTool implements InteriorTool {
     const draft = this.pieces[this.current]?.draft;
     if (this.unframed) return null;
     if (!draft) {
-      const land = landOn(this.d, px);
+      // What is drawn in a room that is there goes by that one's floor, and another piece by the first one's.
+      const before = this.pieces[0]?.draft.on;
+      const free = !before && (this.what === 'room' || this.what === 'platform');
+      const land = landOn(this.d, px, before ? { last: { on: before } } : free ? { middleFt: this.what === 'platform' ? 0 : this.highFt / 2, typed: this.land.typed } : { inside: false });
+      this.landed = land?.height ?? null;
+      if (free && land) this.land.ask(px, land.height);
+      else this.land.clear();
       if (!land) return null;
       const on = this.floorOf(land.on, land.at);
       const uv = on === land.on ? land.uv : on.toLevel(land.at).uv;
@@ -426,7 +458,7 @@ export class OutlineTool implements InteriorTool {
     }
     const v = this.d.ctx.view.viewport;
     const { on, corners } = draft;
-    const land = landOn(this.d, px, { on });
+    const land = landOn(this.d, px, { last: { on } });
     if (!land) return null;
     const mayClose = this.path ? corners.length > 1 : draft.enough;
     const first = corners[0]!.at;
@@ -504,6 +536,8 @@ export class OutlineTool implements InteriorTool {
         dots.push({ at, color: next.closes ? INK.hot : INK.shape });
       }
     } else if (!this.dragging) this.snapper.clear();
+    // With all of it taken back or made the line at its height goes too.
+    if (!this.pieces.length && (!follows || this.making)) this.land.clear();
     if (!sides) this.guide.hide();
     const hot = JSON.stringify(this.hot);
     for (const g of this.gripList()) dots.push({ at: g.at, color: JSON.stringify(g) === hot ? INK.hot : g.kind === 'bend' ? INK.quiet : INK.grip });
@@ -525,7 +559,8 @@ export class OutlineTool implements InteriorTool {
       draft.corners.forEach((c, i) => out.push({ kind: 'corner', piece, i, at: draft.on.toShip(c.at) }));
       for (let i = 0; i < draft.sides; i++) out.push({ kind: 'bend', piece, i, at: draft.on.toShip(draft.sideMiddle(i)) });
     });
-    const closed = this.path ? null : this.closedPieces();
+    // A platform's height was set by its first corner.
+    const closed = this.path || this.what === 'platform' ? null : this.closedPieces();
     const p = this.pieces[this.current];
     const shown = p && closed ? closed.pieces[closed.of.indexOf(p)] : undefined;
     if (!closed || !shown) return out;
@@ -593,7 +628,7 @@ export class OutlineTool implements InteriorTool {
       const sides = corner ? sidesOf(was.corners, p.draft.closed, grip.i) : [];
       const move = (px: Px, mods: Mods): void => {
         this.redrag = () => move(px, mods);
-        const land = landOn(this.d, fine.at(px, mods.shift), { on });
+        const land = landOn(this.d, fine.at(px, mods.shift), { last: { on } });
         if (!land) return;
         const point = this.guide.typing ? null : this.snapper.onLevel(on, land.uv, mods);
         if (corner) {
@@ -676,7 +711,7 @@ export class OutlineTool implements InteriorTool {
     const p = this.pieces[this.current];
     if (this.path) return t.use;
     if (!p?.draft.closed && p?.draft.corners.length) return t.close;
-    return this.what === 'walked' ? t.finish : t.make;
+    return this.what === 'walked' ? t.finish : this.what === 'platform' ? t.makePlatform : t.make;
   }
   private canEnd(): true | string {
     const t = TEXT.interior.outline;
@@ -731,7 +766,7 @@ export class OutlineTool implements InteriorTool {
     this.making = true;
     let made = false;
     try {
-      made = await (this.what === 'walked' ? this.makeWalked() : this.makeRoom());
+      made = await (this.what === 'walked' ? this.makeWalked() : this.what === 'platform' ? this.makePlatform() : this.makeRoom());
     } finally {
       this.making = false;
     }
@@ -751,6 +786,13 @@ export class OutlineTool implements InteriorTool {
   private async makeRoom(): Promise<boolean> {
     const { frame, pieces } = this.closedPieces()!;
     return (await makeOne(this.d, TEXT.interior.place.label.add, (o) => api.makeRoom({ seen: { kind: 'pieces', pieces }, frame }, o))) !== null;
+  }
+
+  /** The core gives it its height, from its gravity and its room. */
+  private async makePlatform(): Promise<boolean> {
+    const { frame, pieces } = this.closedPieces()!;
+    const seen: api.Space = { kind: 'pieces', pieces: pieces.map((p) => ({ ...p, ceiling: { z: this.highFt, x: 0, y: 0 } })) };
+    return this.host !== null && (await makePlatform(this.d, { seen, frame }, { in: this.host })) !== null;
   }
 
   private record(): api.RoomRecord | undefined {

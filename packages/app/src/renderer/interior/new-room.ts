@@ -68,8 +68,8 @@ export function withoutSide(name: string): string {
 }
 
 /** "Room 4": the first number free, ignoring case. Two twins have their number together. */
-export function freeName(taken: readonly string[], corridor?: boolean): string {
+export function freeName(taken: readonly string[], as: boolean | ((n: number) => string) = false): string {
   const have = new Set(taken.map((n) => withoutSide(n.trim()).toLowerCase()));
-  const name = corridor ? TEXT.interior.newRoom.corridorName : TEXT.interior.newRoom.name;
+  const name = typeof as === 'function' ? as : as ? TEXT.interior.newRoom.corridorName : TEXT.interior.newRoom.name;
   for (let n = 1; ; n++) if (!have.has(name(n).toLowerCase())) return name(n);
 }

@@ -212,7 +212,7 @@ export class RouteTool implements InteriorTool {
     else this.draw();
   });
   private readonly rows = new Map<string, { readonly root: HTMLElement; show(): void }>();
-  private readonly name = el('input');
+  private readonly nameField = el('input');
   private readonly save: HTMLButtonElement;
   private readonly saveRow = el('div', 'buttons');
 
@@ -253,24 +253,24 @@ export class RouteTool implements InteriorTool {
     this.group.name = 'route';
     d.overlay.add(this.group);
     this.offer = button('', () => void this.letCrew());
-    this.name.type = 'text';
-    this.name.setAttribute('aria-label', t.routeName);
-    this.name.placeholder = t.routeName;
-    this.name.addEventListener('input', () => (this.named = this.name.value.trim() !== ''));
-    this.name.addEventListener('keydown', (e) => {
+    this.nameField.type = 'text';
+    this.nameField.setAttribute('aria-label', t.routeName);
+    this.nameField.placeholder = t.routeName;
+    this.nameField.addEventListener('input', () => (this.named = this.nameField.value.trim() !== ''));
+    this.nameField.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') void this.keep();
       if (e.key === 'Escape') {
-        this.name.blur();
+        this.nameField.blur();
         e.stopPropagation();
       }
     });
     this.save = button(t.save, () => void this.keep());
-    this.saveRow.append(this.name, this.save);
+    this.saveRow.append(this.nameField, this.save);
     this.notes.setAttribute('aria-live', 'polite');
     this.panel.append(field(t.who, this.who.element), field(t.from, this.fromText), field(t.to, this.toText), this.says, this.notes, this.offer, this.offerNote, this.doors, this.saveRow, button(t.close, () => d.state.openTool(null)));
     const saved = d.host().companion.probes.find((p) => p.name === d.state.toolWith.route);
     if (saved) {
-      this.name.value = saved.name;
+      this.nameField.value = saved.name;
       this.named = true;
       for (const id of Object.keys(saved.state.doorIs ?? {})) this.met.doors.add(Number(id));
       for (const id of Object.keys(saved.state.liftAt ?? {})) this.met.lifts.add(Number(id));
@@ -427,9 +427,9 @@ export class RouteTool implements InteriorTool {
     const t = TEXT.interior.crew;
     const { d } = this;
     if (!this.from || !this.to) return;
-    const name = this.name.value.trim();
+    const name = this.nameField.value.trim();
     if (name === '') {
-      this.name.focus();
+      this.nameField.focus();
       return;
     }
     const had = d.host().companion.probes.some((p) => p.name === name);
@@ -488,7 +488,7 @@ export class RouteTool implements InteriorTool {
 
     syncChildren(this.doors, [...this.doorRows(), ...[...this.met.lifts].map((id) => this.stateRow('lift', id))].filter((x) => x !== null));
     this.saveRow.hidden = !(this.from && this.to);
-    if (!this.named && document.activeElement !== this.name) this.name.value = this.from && this.to ? t.routeBetween(from, to === t.aPlace ? t.aPlace.charAt(0).toLowerCase() + t.aPlace.slice(1) : to) : '';
+    if (!this.named && document.activeElement !== this.nameField) this.nameField.value = this.from && this.to ? t.routeBetween(from, to === t.aPlace ? t.aPlace.charAt(0).toLowerCase() + t.aPlace.slice(1) : to) : '';
     this.mark(r, taken, broken);
   }
 
