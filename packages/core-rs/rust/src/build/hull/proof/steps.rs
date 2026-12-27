@@ -1,24 +1,37 @@
 // SPDX-License-Identifier: MIT
 //! What was done to a form is played again after a change (build/hull/steps.rs): cuts, slices and plates into the form, and one that finds no skin. The hull is the
-//! one of bodies.rs beside this, and the change is told as `setForm` tells it.
+//! one of bodies.rs beside this, and the change is told as `setForm` tells it. What a form keeps through whole edits, its cuts that don't fit, the light of its walls and
+//! its print, is asked of the hull of forms.rs, 16 ft wide, 10 high and 40 long.
 
 use super::bodies::{companion, drawn, mesh_in, part, plain_hull, section, skin, ways, Section};
-use crate::build::hull::steps::{play_again, Played};
-use crate::companion::drawings::{drawing_of, Drawing, FormDrawing};
-use crate::companion::{Companion, LinkGroup, LinkMember, Text};
+use super::forms::{body, call, form as form_of, mesh, n, sent, shape, ship, state};
+use super::rings::drawn as drawn_along;
+use crate::build::body::cutters::{cuts_of, CutRow};
+use crate::build::body::shapes::shape_body;
+use crate::build::finalize::{finalize_pass, FinalizeOptions};
+use crate::build::hull::forms::FormState;
+use crate::build::hull::kernel::check_closed_solid;
+use crate::build::hull::steps::{not_made, play_again, Played};
+use crate::companion::drawings::{drawing_of, with_drawing, write_drawing, Drawing, FormDrawing, FormPrint};
+use crate::companion::index::ReadCompanionO;
+use crate::companion::text::{read, write};
+use crate::companion::{Axis, Companion, LinkGroup, LinkMember, Text};
 use crate::format::build::box_faces;
 use crate::format::part_types::HULL;
 use crate::format::parts::PartId;
+use crate::format::view::nums;
 use crate::interior::proof::edits_of;
+use crate::js::jsmath::{cos, sin};
 use crate::js::json::stringify;
 use crate::mesh::{Mesh, MeshBuilder};
 use crate::model::commands::{replace_geometry, transform_parts, ReplaceGeometryOpts};
-use crate::model::edit::{read_list, run_list, Budget, Cx, State};
+use crate::model::edit::{read_list, run_list, Budget, Cx, Done, State};
 use crate::model::mat4::{identity, scaling, translation, Mat4};
 use crate::model::testing::design;
 use crate::model::transform::transform_faces;
-use crate::vec3::{box_of, Vec3};
+use crate::vec3::{box_of, cross, dot, sub, unit_div_hypot, Vec3};
 use crate::wire::Value;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A dent in the roof, 2 ft square and 1 ft deep, on the starboard side of the front half.
@@ -110,14 +123,17 @@ fn a_slice_keeps_its_plane_in_the_ship() {
 }
 
 #[test]
-fn a_cut_that_no_longer_fits_is_left_out_and_named_and_the_others_stay() {
+fn a_cut_that_no_longer_fits_stays_in_the_list_and_is_named_and_the_others_are_made() {
     let deep = r#"{"op":"cutPart","args":[1,{"shapes":[{"shape":"box","args":[[-3,12,2],[-1,14,7]]}]},{"mode":"pocket"}]}"#;
     let s = after(&hull(), &format!("[{deep},{DENT}]"));
     // 3 ft high, the hull is less than the deep one goes in.
     let p = changed(&s, &raised(3.0));
-    assert_eq!((p.steps.len(), p.notes.len()), (1, 1), "{:?}", p.notes);
-    assert!(p.notes[0].starts_with("The cut at (") && p.notes[0].contains("no longer fits") && !p.notes[0].contains("can't cut part"), "{}", p.notes[0]);
-    assert!(has(&of(&p), [1.0, 4.0, 2.0]));
+    assert_eq!((p.steps.len(), p.notes.len(), p.refused.len()), (2, 1, 1), "{:?}", p.notes);
+    assert!(p.notes[0].starts_with("The cut at (") && p.notes[0].contains("wasn't made") && p.notes[0].contains("stays in the list") && !p.notes[0].contains("can't cut part"), "{}", p.notes[0]);
+    // A change that all cuts have to fit is refused for the first of them.
+    assert!(p.refused[0].0 == 0 && p.refused[0].1.contains("no longer fits"), "{:?}", p.refused);
+    assert_eq!([0, 1].map(|k| not_made(&p.steps[k].extra)), [Some(false), None]);
+    assert!(has(&of(&p), [1.0, 4.0, 2.0]) && !has(&of(&p), [-3.0, 12.0, 0.0]));
 }
 
 #[test]
@@ -203,7 +219,7 @@ fn a_cut_made_with_symmetry_is_made_on_both_sides_again() {
 }
 
 #[test]
-fn a_dent_in_a_form_that_is_open_now_is_left_out_and_named() {
+fn a_dent_in_a_form_that_is_open_now_is_not_made_and_named() {
     let s = after(&hull(), &format!("[{DENT}]"));
     // The sections as they were, without the roof: nothing can be cut from what isn't closed.
     let from = form(&s, 1);
@@ -214,6 +230,240 @@ fn a_dent_in_a_form_that_is_open_now_is_left_out_and_named() {
     }
     let bare = replace_geometry(s.design(), PartId(1), &b.finish(None), &ReplaceGeometryOpts::default()).unwrap().0;
     let p = play_again(State::new(bare, s.companion().clone()), PartId(1), &mesh_in(s.design(), 1), &ways(&plain_hull(), &plain_hull()), &from, &from).unwrap();
-    assert!(p.steps.is_empty());
-    assert!(p.notes[0].starts_with("The cut at (0.61, 1.52, 1.83) m was left out"), "{:?}", p.notes);
+    assert_eq!((p.steps.len(), not_made(&p.steps[0].extra)), (1, Some(false)));
+    assert!(p.notes[0].starts_with("The cut at (2.0, 5.0, 6.0) doesn't fit there now"), "{:?}", p.notes);
+}
+
+// ------------------------------------------------------------------ through whole edits
+
+/// Edits as a caller with JSON has them, the form's number in place of ID.
+#[track_caller]
+fn done(s: &State, id: PartId, edits: &str) -> Done {
+    sent(s, edits_of(&format!("[{}]", edits.replace("ID", &id.to_string())))).unwrap_or_else(|e| panic!("{edits}: {}", e.message))
+}
+
+/// The form with a corner of each section changed.
+#[track_caller]
+fn set(s: &State, id: PartId, corner: usize, change: impl Fn(&mut Vec3)) -> Done {
+    let mut f = form_of(s, id);
+    f.sections.iter_mut().for_each(|s| change(&mut s.places[corner]));
+    sent(s, vec![call("setForm", vec![n(id.0), shape(&f)])]).unwrap_or_else(|e| panic!("{}", e.message))
+}
+
+/// The hull of forms.rs with its roof at another height.
+#[track_caller]
+fn with_roof(s: &State, id: PartId, z: f64) -> Done {
+    set(s, id, 1, |p| p[2] = z)
+}
+
+fn rows(s: &State, id: PartId) -> Vec<CutRow> {
+    cuts_of(s.design(), s.companion(), id).unwrap()
+}
+
+fn by_hand(d: &Done) -> Option<&String> {
+    d.told.notes.iter().find(|x| x.contains("shaped by hand"))
+}
+
+/// A pocket 4 ft deep in the roof.
+const WELL: &str = r#"{"op":"cutPart","args":[ID,{"shapes":[{"shape":"box","args":[[1,4,6],[4,9,13]]}]},{"mode":"pocket"}]}"#;
+/// One of 2 ft, further back.
+const TRAY: &str = r#"{"op":"cutPart","args":[ID,{"shapes":[{"shape":"box","args":[[1,24,8],[4,29,13]]}]},{"mode":"pocket"}]}"#;
+
+#[test]
+fn a_cut_that_doesnt_fit_stays_and_comes_back() {
+    let (bare, id) = ship(&body());
+    let s = done(&bare, id, WELL).state;
+    // 3 ft high, the well would come out below.
+    let low = with_roof(&s, id, 3.0);
+    let note = low.told.notes.iter().find(|x| x.contains("The cut at (")).expect("nothing is said of the cut");
+    assert!(note.contains("wasn't made") && note.contains("stays in the list"), "{note}");
+    assert_eq!((rows(&low.state, id).len(), rows(&low.state, id)[0].fits, state(&low.state, id)), (1, false, Some(FormState::Drawn)));
+    super::outlines::same_outlines(&mesh(&low.state, id), &mesh(&with_roof(&bare, id, 3.0).state, id)).unwrap();
+    // Changed otherwise meanwhile, it waits on.
+    let wider = set(&low.state, id, 0, |p| p[0] = 9.0);
+    assert!(!rows(&wider.state, id)[0].fits);
+    // High enough again it is where it was, and nothing is left of the wait.
+    let back = with_roof(&low.state, id, 10.0);
+    assert!(rows(&back.state, id)[0].fits && form_of(&back.state, id).steps[0].extra.is_none(), "{:?}", back.told.notes);
+    super::outlines::same_outlines(&mesh(&back.state, id), &mesh(&s, id)).unwrap();
+    assert_eq!(state(&back.state, id), Some(FormState::Drawn));
+}
+
+#[test]
+fn a_changed_cut_has_to_fit_and_one_that_waits_is_not_in_its_way() {
+    let (s, id) = ship(&body());
+    let s = with_roof(&done(&s, id, &format!("{WELL},{TRAY}")).state, id, 3.0).state;
+    assert_eq!(rows(&s, id).iter().map(|r| r.fits).collect::<Vec<_>>(), [false, true]);
+    let with = |step: u16, lo: Vec3, hi: Vec3| {
+        let by = write_drawing(&Drawing::Body(shape_body("box", &[nums(&lo), nums(&hi)]).unwrap()));
+        sent(&s, vec![call("setCutter", vec![n(id.0), n(step), by])])
+    };
+    let now = with(2, [1.0, 24.0, 0.5], [4.0, 29.0, 6.0]).unwrap_or_else(|e| panic!("{}", e.message)).state;
+    assert!(mesh(&now, id).shape.pos.view().iter().any(|p| *p == [1.0, 24.0, 0.5]));
+    assert_eq!(rows(&now, id).iter().map(|r| r.fits).collect::<Vec<_>>(), [false, true]);
+    // Off the hull, the one that is changed is refused, and so is the one that waits.
+    for step in [1, 2] {
+        let e = with(step, [1.0, 24.0, 20.0], [4.0, 29.0, 26.0]).err().expect("not refused");
+        assert!(e.message.contains("no longer fits"), "{}", e.message);
+    }
+    // One that is given a shape that fits is made.
+    let made = with(1, [1.0, 4.0, 1.0], [4.0, 9.0, 6.0]).unwrap_or_else(|e| panic!("{}", e.message)).state;
+    assert!(rows(&made, id).iter().all(|r| r.fits));
+}
+
+#[test]
+fn finalize_leaves_it_out() {
+    let (bare, id) = ship(&body());
+    let low = with_roof(&done(&bare, id, WELL).state, id, 3.0).state;
+    let [with, without] = [&low, &with_roof(&bare, id, 3.0).state].map(|s| finalize_pass(s.design(), &FinalizeOptions::default(), &mut |_| true).unwrap_or_else(|e| panic!("{}", e.message)));
+    // It is refused for nothing more than the form without the cut, and the game gets the same faces.
+    let why = |r: &crate::build::finalize::FinalizeResult| r.refusals.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+    assert_eq!(why(&with), why(&without));
+    super::outlines::same_outlines(&mesh_in(&with.design, id.0), &mesh_in(&without.design, id.0)).unwrap();
+    // The ship's own notes have it still.
+    assert_eq!(form_of(&low, id).steps.len(), 1);
+}
+
+/// Of the edges that bend by 1.5 to 15 degrees, how many are lit smooth and how many aren't.
+fn round_edges(m: &Mesh) -> [usize; 2] {
+    let key = |p: &Vec3| p.map(|x| (x + 0.0).to_bits());
+    let near = |a: &Vec3, b: &Vec3, deg: f64| dot(a, b) > cos(deg.to_radians());
+    let mut seen: HashMap<[[u64; 3]; 2], [Vec3; 3]> = HashMap::new();
+    let mut out = [0, 0];
+    for (t, light) in m.shape.pos.view().tris().zip(m.nrm.view().tris()) {
+        let own = unit_div_hypot(&cross(&sub(t[2], t[0]), &sub(t[1], t[0])));
+        for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+            let (i, j) = if key(t[i]) < key(t[j]) { (i, j) } else { (j, i) };
+            let Some([n, a, b]) = seen.insert([key(t[i]), key(t[j])], [own, *light[i], *light[j]]) else { continue };
+            if near(&own, &n, 15.0) && !near(&own, &n, 1.5) {
+                out[usize::from(!(near(&a, light[i], 1.0) && near(&b, light[j], 1.0)))] += 1;
+            }
+        }
+    }
+    out
+}
+
+/// A round pocket with 48 sides, 4 ft deep, cut with an outline.
+fn round_pocket() -> String {
+    let at = |k: u32| f64::from(k) * std::f64::consts::TAU / 48.0;
+    let ring: Vec<[f64; 2]> = (0..48).map(|k| [3.0 * cos(at(k)), 3.0 * sin(at(k))]).collect();
+    format!(r#"{{"op":"cutPart","args":[ID,{{"profile":{ring:?},"frame":{{"origin":[0,10,10],"u":[1,0,0],"v":[0,1,0]}},"depth":4}},{{"mode":"pocket"}}]}}"#)
+}
+
+#[test]
+fn a_round_wall_stays_smooth_when_its_form_is_made_again() {
+    let (s, id) = ship(&body());
+    let united = r#"{"op":"addPartOfType","args":["Hull",{"faces":{"shapes":[{"shape":"cylinder","args":[[0,10,8],3,9,48]}]}}]},{"op":"cutPart","args":[ID,{"part":OTHER},{"mode":"union"}]}"#;
+    let united = united.replace("OTHER", &(id.0 + 1).to_string());
+    for (what, edits) in [("a pocket", round_pocket()), ("a round part united", united)] {
+        let mut now = done(&s, id, &edits).state;
+        assert_eq!(round_edges(&mesh(&now, id)), [48, 0], "{what}");
+        for z in [11.0, 10.5] {
+            now = with_roof(&now, id, z).state;
+            assert_eq!(round_edges(&mesh(&now, id)), [48, 0], "{what}, the roof at {z}");
+            check_closed_solid("the hull", &mesh(&now, id), "it").unwrap();
+        }
+    }
+    // It is smooth as well when it comes back after a while in which it didn't fit.
+    let low = with_roof(&done(&s, id, &round_pocket()).state, id, 3.5).state;
+    assert_eq!((rows(&low, id)[0].fits, round_edges(&mesh(&low, id))), (false, [0, 0]));
+    assert_eq!(round_edges(&mesh(&with_roof(&low, id, 10.0).state, id)), [48, 0]);
+}
+
+#[test]
+fn a_flat_wall_stays_flat() {
+    let (s, id) = ship(&body());
+    let s = done(&s, id, &format!(r#"{},{{"op":"flattenParts","args":[[ID]]}}"#, round_pocket())).state;
+    assert_eq!(round_edges(&mesh(&s, id)), [0, 48]);
+    assert_eq!(round_edges(&mesh(&with_roof(&s, id, 11.0).state, id)), [0, 48]);
+    let low = with_roof(&s, id, 3.5).state;
+    assert_eq!(round_edges(&mesh(&with_roof(&low, id, 10.0).state, id)), [0, 48]);
+}
+
+/// A bar 16 by 10 ft and 40 long that turns by 3 degrees every 4 ft, so that all its sides are bent.
+fn twisted() -> FormDrawing {
+    let ring = |k: u32| {
+        let (c, s) = (cos((3.0 * f64::from(k)).to_radians()), sin((3.0 * f64::from(k)).to_radians()));
+        [[8.0, -5.0], [8.0, 5.0], [-8.0, 5.0], [-8.0, -5.0]].map(|[x, z]| [c * x - s * z, s * x + c * z, 0.0])
+    };
+    let rings: Vec<(f64, [Vec3; 4])> = (0..11).map(|k| (4.0 * f64::from(k), ring(k))).collect();
+    drawn_along(Axis::Y, false, &rings.iter().map(|(at, r)| (*at, &r[..])).collect::<Vec<_>>())
+}
+
+/// All of it past x 4 taken off.
+const WALL: &str = r#"{"op":"cutPart","args":[ID,{"shapes":[{"shape":"box","args":[[4,-10,-30],[30,60,30]]}]},{"mode":"subtract"}]}"#;
+
+#[test]
+fn a_cut_through_a_twisted_side_is_not_shaped_by_hand() {
+    let (s, id) = ship(&twisted());
+    let cut = done(&s, id, WALL).state;
+    assert!(form_of(&cut, id).print != FormPrint::None && state(&cut, id) == Some(FormState::Drawn));
+    let next = set(&cut, id, 1, |p| p[2] *= 1.02);
+    assert_eq!((by_hand(&next), state(&next.state, id)), (None, Some(FormState::Drawn)));
+    // Nor is one that was turned, scaled or mirrored whole, or copied.
+    for m in [[0.0, -2.0, 0.0, 30.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 5.0, 0.0, 0.0, 0.0, 1.0], scaling(&[-1.0, 1.0, 1.0])] {
+        let moved = done(&next.state, id, &format!(r#"{{"op":"transformParts","args":[[ID],{m:?}]}}"#)).state;
+        assert_eq!(state(&moved, id), Some(FormState::Drawn), "{m:?}");
+        assert_eq!(by_hand(&set(&moved, id, 1, |p| p[2] *= 1.01)), None, "{m:?}");
+    }
+    let two = done(&next.state, id, r#"{"op":"duplicatePart","args":[ID,[1,0,0,90,0,1,0,0,0,0,1,0,0,0,0,1]]}"#).state;
+    let copy = two.design().parts.iter().map(|p| p.id).find(|x| *x != id).unwrap();
+    assert_eq!(state(&two, copy), Some(FormState::Drawn));
+}
+
+#[test]
+fn a_line_cut_by_hand_still_is() {
+    // Over the end of each, across what the wall left.
+    let line = |x: f64| format!(r#"{{"op":"knifeCut","args":[ID,{{"lines":[{{"points":[[-8,0,{x}],[4,0,{x}]],"along":[0,1,0]}}]}}]}}"#);
+    for (f, z) in [(twisted(), 1.0), (body(), 3.0)] {
+        let (s, id) = ship(&f);
+        let lined = done(&done(&s, id, WALL).state, id, &line(z)).state;
+        assert_eq!(state(&lined, id), Some(FormState::ByHand));
+        assert!(by_hand(&set(&lined, id, 1, |p| p[2] *= 1.02)).is_some());
+        // Neither a cut nor a slice after it hides it.
+        let more = done(&lined, id, r#"{"op":"slicePart","args":[ID,{"point":[0,38,0],"normal":[0,1,0]}]}"#).state;
+        assert_eq!(state(&more, id), Some(FormState::ByHand));
+    }
+    // Told by its place, where the surface is as it was drawn.
+    let (s, id) = ship(&body());
+    let told = done(&s, id, &format!(r#"{},{{"op":"redraw","args":[ID]}}"#, line(3.0).replace("[4,0", "[8,0")));
+    let note = by_hand(&told).expect("nothing is said of the line");
+    assert!(note.contains("a line cut into it near (") && note.contains(", 0.0, 3.0)"), "{note}");
+}
+
+#[test]
+fn a_moved_corner_still_is() {
+    let (s, id) = ship(&body());
+    let s = done(&s, id, WELL).state;
+    // Pulled out of the hull, and pushed into it along its side.
+    for (by, z) in [(1.4, "11.4"), (-1.4, "8.6")] {
+        let moved = format!(r#"{{"op":"moveElements","args":[ID,{{"points":[[8,20,10]]}},[1,0,0,0,0,1,0,0,0,0,1,{by},0,0,0,1]]}}"#);
+        let shaped = done(&s, id, &moved).state;
+        assert_eq!(state(&shaped, id), Some(FormState::ByHand));
+        let next = set(&shaped, id, 0, |p| p[0] = 9.0);
+        let note = by_hand(&next).expect("nothing is said of the corner");
+        assert!(note.contains(&format!("1 corner moved by 1.4 ft, near (8.0, 20.0, {z})")), "{note}");
+        assert_eq!(state(&next.state, id), Some(FormState::Drawn));
+        // A cut after it, or in one edit with it, doesn't make it Drydock's own.
+        for edits in [format!("{moved},{TRAY}"), format!(r#"{{"op":"withLinked","args":[[],[{moved},{TRAY}]]}}"#)] {
+            let cut = done(&s, id, &edits).state;
+            assert_eq!((form_of(&cut, id).steps.len(), state(&cut, id)), (2, Some(FormState::ByHand)), "{edits}");
+        }
+    }
+}
+
+#[test]
+fn a_ship_without_prints_opens_and_saves_the_same() {
+    let (s, id) = ship(&body());
+    let s = done(&s, id, WELL).state;
+    let old = Drawing::Form(FormDrawing { print: FormPrint::None, ..form_of(&s, id) });
+    let text = write(&with_drawing(s.companion(), id, Some(old)).unwrap(), None);
+    assert!(!text.contains("\"print\""));
+    let back = State::new(s.design().clone(), read(&text, &ReadCompanionO::default()).companion);
+    // Looked at the old way, which writes nothing down.
+    assert_eq!((state(&back, id), rows(&back, id)[0].fits), (Some(FormState::Drawn), true));
+    assert_eq!(write(back.companion(), None), text);
+    // Its next change gives it one.
+    let next = with_roof(&back, id, 11.0);
+    assert!(by_hand(&next).is_none() && form_of(&next.state, id).print != FormPrint::None);
 }

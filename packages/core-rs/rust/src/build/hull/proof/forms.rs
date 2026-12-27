@@ -121,7 +121,9 @@ fn a_roof_raised_by_three_meters_takes_its_panel_lines_along() {
     // On the side it keeps its share of the height.
     let taller = (10.0 + RISE) / 10.0;
     assert!(went(side).iter().all(|p| (p[0] - 8.02).abs() < 1e-6 && ((p[2] - 5.0 * taller).abs() < 1e-6 || (p[2] - 6.0 * taller).abs() < 1e-6)), "{:?}", went(side));
-    assert_eq!((state(&now, id), form(&now, id)), (Some(FormState::Drawn), raised));
+    // The print is of the new faces.
+    let bare = |f: FormDrawing| FormDrawing { print: Default::default(), ..f };
+    assert_eq!((state(&now, id), bare(form(&now, id))), (Some(FormState::Drawn), bare(raised)));
     check_closed_solid("the hull", &mesh(&now, id), "it").unwrap();
     // The same drawing again changes nothing.
     let same = then(&now, "setForm", vec![n(id.0), shape(&form(&now, id))]);

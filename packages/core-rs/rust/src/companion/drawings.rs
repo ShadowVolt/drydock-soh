@@ -6,8 +6,9 @@
 //!
 //! - **A drawing is in its own frame,** which goes along when the part is moved whole.
 //! - **Of linked copies one alone has it,** and it is all of theirs: `drawing_of` gives it with the way from that one to the part asked for.
-//! - **It says nothing of what was done to the part by hand.** forms.rs makes the part again and compares, whenever that is asked.
-//! - **A form's print** (`FormPrint`) says what its faces were when a step of Drydock's own last made or cut them, as a body's does (body.rs `Print`).
+//! - **It says nothing of what was done to the part by hand.** forms.rs finds that out whenever it is asked: by the print, or by making the part again and comparing.
+//! - **A form's print** (`FormPrint`) says what its faces were when a step of Drydock's own last made or cut them, as a body's does (body.rs `Print`). An edit by hand
+//!   leaves it as it was, so that it doesn't match any more.
 //! - **It knows its part** by number and by its faces. A part number is given again after its part is gone, by an older Drydock too: where none of
 //!   the drawing's corners lie on the part, the record goes (`forget_strangers`).
 //! - An edit that moves, copies, pastes, joins, parts or removes parts calls the functions here, one line each.
@@ -154,7 +155,7 @@ pub struct FormSection {
     pub extra: Extra,
 }
 
-/// `{ op, args }`, in the drawing's own frame (build/hull/steps.rs).
+/// `{ op, args }`, in the drawing's own frame (build/hull/steps.rs). A cut that isn't made now, as it doesn't fit, says so in `extra` (`notMade`).
 #[derive(Clone, PartialEq, Debug)]
 pub struct FormStep {
     pub op: String,

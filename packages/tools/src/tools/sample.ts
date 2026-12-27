@@ -220,7 +220,7 @@ const listCutsTool: ToolDef = {
   name: 'list_cuts',
   description:
     'Lists the cuts, slices and plates a loft, form or body keeps, by step, to take out or change one with change_or_remove_cut. Changes nothing.',
-  more: 'change_or_remove_cut with a step and shape: null takes that cut out, with no new loft; with a BodyShape it cuts with that instead. In a script: api.cutsOf(design, null, part) and api.changeOrRemoveCut(part, step, api.shapeBody(\'box\', [min, max])).',
+  more: 'A cut that doesn\'t fit after a change of the shape stays in the list as "not made now" and is made again as soon as it fits; a slice or plates that don\'t fit are left out for good. change_or_remove_cut with a step and shape: null takes that cut out, with no new loft; with a BodyShape it cuts with that instead. In a script: api.cutsOf(design, null, part) and api.changeOrRemoveCut(part, step, api.shapeBody(\'box\', [min, max])).',
   inputSchema: objectSchema(LIST_CUTS_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const { part } = readInput('list_cuts', LIST_CUTS_FIELDS, input);
@@ -233,7 +233,7 @@ const listCutsTool: ToolDef = {
     }
     const lines = [
       `Recorded cuts on part ${part} (${rows.length}):`,
-      ...rows.map((r) => `- step ${r.step}: ${r.op}${r.mode ? ` (${r.mode})` : ''}, ${r.open ? 'can be changed or taken out' : 'can only be taken out'}, ${r.fits ? 'fits' : 'misses part'}`),
+      ...rows.map((r) => `- step ${r.step}: ${r.op}${r.mode ? ` (${r.mode})` : ''}, ${r.open ? 'can be changed or taken out' : 'can only be taken out'}, ${r.fits ? 'made' : "not made now, as it doesn't fit; it comes back as soon as it does"}`),
     ];
     return { text: lines.join('\n') };
   },
