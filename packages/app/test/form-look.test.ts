@@ -88,6 +88,28 @@ describe('the lines where a surface bends', () => {
     expect(linesOf(bendLines(soup([a!, b!, c!], [a!, c!, m!], [a!, m!, d!], [m!, c!, d!])))).toEqual(['0,0,0 0,1,0', '0,0,0 1,0,0', '0,1,0 1,1,0', '1,0,0 1,1,0']);
   });
 
+  /** Every corner lit straight from above, so that the light breaks nowhere. */
+  const litAsOne = (g: THREE.BufferGeometry): THREE.BufferGeometry =>
+    g.setAttribute('normal', new THREE.BufferAttribute(Float32Array.from({ length: g.getAttribute('position').count * 3 }, (_, i) => (i % 3 === 2 ? 1 : 0)), 3));
+
+  it('a line whose bend wavers about the limit is drawn whole', () => {
+    // A rail of stations along x, the fold along it 33, 31, 33 degrees: each stretch bends one face away from the flat one.
+    const tris = [33, 31, 33].flatMap((deg, x) => {
+      const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
+      return [...quad([x, -1, 0], [x + 1, -1, 0], [x + 1, 0, 0], [x, 0, 0]), ...quad([x, 0, 0], [x + 1, 0, 0], [x + 1, c, -s], [x, c, -s])];
+    });
+    const lines = linesOf(bendLines(litAsOne(soup(...tris))));
+    for (const fold of ['0,0,0 1,0,0', '1,0,0 2,0,0', '2,0,0 3,0,0']) expect(lines).toContain(fold);
+  });
+
+  it('no dots: a line under 2 ft shows only where the light breaks', () => {
+    const ridge = '1,0,0 1,1,0';
+    expect(linesOf(bendLines(litAsOne(soup(...strip(33)))))).not.toContain(ridge);
+    expect(linesOf(bendLines(soup(...strip(33))))).toContain(ridge);
+    const long = strip(33).map((t) => t.map(([x, y, z]) => [x, y * 3, z]) as unknown as readonly [P, P, P]);
+    expect(linesOf(bendLines(litAsOne(soup(...long))))).toContain('1,0,0 1,3,0');
+  });
+
   it('they lie on the part\'s own corners, and leave out the looks that are not drawn', () => {
     const g = soup(...strip(90));
     expect(bendLines(g).getAttribute('position')).toBe(g.getAttribute('position'));

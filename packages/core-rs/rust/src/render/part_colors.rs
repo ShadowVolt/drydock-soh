@@ -14,7 +14,7 @@ use crate::render::raster::{clip_segment_to, line_pixels, to_screen, Frame};
 use crate::render::scene::{preview_state, solid_faces, DoorsShown, Scene};
 use crate::vec3::{cross, dot, sub, Vec3};
 use std::f64::consts::PI;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// A color and what a text calls it.
@@ -84,13 +84,35 @@ pub struct BendEdge {
     pub open: bool,
 }
 
-/// The edges of a part's triangles that only one of them has, or where they bend by more than BEND_DEG, as the app's Form look finds them (view/form-look.ts
-/// bendLines). Corners within 1/1024 ft are one.
-pub fn bend_edges(tris: impl Iterator<Item = [Vec3; 3]>) -> Vec<BendEdge> {
+/// A line that has started goes on over bends of more than this, in degrees.
+const GOES_ON_DEG: f64 = 20.0;
+/// An edge goes on from another where it turns from its direction by less than this, in degrees.
+const TURN_DEG: f64 = 45.0;
+/// Light breaks at an edge where the two sides' corner normals differ by more than this, in degrees.
+const LIGHT_BREAK_DEG: f64 = 3.0;
+/// A line shorter than this, in feet, shows only where the light breaks on it.
+const SHORT_FT: f64 = 2.0;
+
+/// An edge as its triangles are read.
+struct Edge {
+    ends: [Vec3; 2],
+    /// Each triangle's corner normals at the two ends, of the first that had the edge.
+    light: [Vec3; 2],
+    count: usize,
+    ways: Vec<Vec3>,
+    /// The light on one side isn't the light on the other, or there is no other.
+    breaks: bool,
+}
+
+/// The lines of a part's triangles, as the app's Form look finds them (view/form-look.ts bendLines): the edges that only one of them has, and where they bend. A line starts where they
+/// bend by more than BEND_DEG and goes on, edge to edge in one direction, while the bend stays over GOES_ON_DEG. One shorter than SHORT_FT whose light doesn't break is left out. Each triangle
+/// comes with its corners' normals. Corners within 1/1024 ft are one.
+pub fn bend_edges(tris: impl Iterator<Item = ([Vec3; 3], [Vec3; 3])>) -> Vec<BendEdge> {
     let place = |p: &Vec3| p.map(|x| js_round(x * 1024.0) as i64);
-    // Each edge's ends, how many triangles have it, and the way of each that has one.
-    let mut edges: HashMap<[[i64; 3]; 2], ([Vec3; 2], usize, Vec<Vec3>)> = HashMap::new();
-    for [a, b, c] in tris {
+    let same_light = cos((LIGHT_BREAK_DEG * PI) / 180.0);
+    let alike = |a: &Vec3, b: &Vec3| dot(a, b) > same_light * hypot3(a[0], a[1], a[2]) * hypot3(b[0], b[1], b[2]);
+    let mut edges: BTreeMap<[[i64; 3]; 2], Edge> = BTreeMap::new();
+    for ([a, b, c], [na, nb, nc]) in tris {
         let n = cross(&sub(&b, &a), &sub(&c, &a));
         let len = hypot3(n[0], n[1], n[2]);
         let (pa, pb, pc) = (place(&a), place(&b), place(&c));
@@ -99,24 +121,74 @@ pub fn bend_edges(tris: impl Iterator<Item = [Vec3; 3]>) -> Vec<BendEdge> {
         }
         let longest = [sub(&b, &a), sub(&c, &b), sub(&a, &c)].iter().map(|e| dot(e, e)).fold(0.0, js_max);
         let way = (len > SLIVER * longest).then(|| n.map(|x| x / len));
-        for (p, q, u, v) in [(pa, pb, a, b), (pb, pc, b, c), (pc, pa, c, a)] {
-            let key = if p < q { [p, q] } else { [q, p] };
-            let e = edges.entry(key).or_insert_with(|| ([u, v], 0, vec![]));
-            e.1 += 1;
-            e.2.extend(way);
+        for (p, q, u, v, nu, nv) in [(pa, pb, a, b, na, nb), (pb, pc, b, c, nb, nc), (pc, pa, c, a, nc, na)] {
+            let (key, light) = if p < q { ([p, q], [nu, nv]) } else { ([q, p], [nv, nu]) };
+            let e = edges.entry(key).or_insert_with(|| Edge { ends: [u, v], light, count: 0, ways: vec![], breaks: false });
+            e.breaks |= e.count > 0 && !(alike(&e.light[0], &light[0]) && alike(&e.light[1], &light[1]));
+            e.count += 1;
+            e.ways.extend(way);
         }
     }
-    let most = cos((BEND_DEG * PI) / 180.0);
-    let bends = |count: usize, ways: &[Vec3]| match (count, ways) {
-        (1, _) => true,
-        (2, [a, b]) => dot(a, b) < most,
-        // More than two: a sheet with a front and a back has four at each edge, and is as flat as one.
-        _ => ways.iter().enumerate().any(|(i, a)| ways[..i].iter().any(|b| dot(a, b).abs() < most)),
+    let (starts, goes_on) = (cos((BEND_DEG * PI) / 180.0), cos((GOES_ON_DEG * PI) / 180.0));
+    // 2 where a line starts, 1 where one can go on, 0 for no line.
+    let strength = |e: &Edge| {
+        let least = match (e.count, e.ways.as_slice()) {
+            (1, _) => return 2,
+            (2, [a, b]) => dot(a, b),
+            // More than two: a sheet with a front and a back has four at each edge, and is as flat as one.
+            _ => e.ways.iter().enumerate().flat_map(|(i, a)| e.ways[..i].iter().map(move |b| dot(a, b).abs())).fold(1.0, js_min),
+        };
+        if least < starts { 2 } else { u8::from(least < goes_on) }
     };
-    edges.into_values().filter(|(_, count, ways)| bends(*count, ways)).map(|(ends, count, ways)| BendEdge { ends, ways, open: count == 1 }).collect()
+    let found: Vec<([[i64; 3]; 2], Edge, u8)> = edges.into_iter().filter_map(|(key, e)| Some(strength(&e)).filter(|s| *s > 0).map(|s| (key, e, s))).collect();
+    // The edges at each place, each with its direction away from there.
+    let mut at: BTreeMap<[i64; 3], Vec<(usize, Vec3)>> = BTreeMap::new();
+    for (i, (key, e, _)) in found.iter().enumerate() {
+        // `ends` is in its first triangle's order, the key sorted.
+        let ends = if place(&e.ends[0]) == key[0] { e.ends } else { [e.ends[1], e.ends[0]] };
+        let d = sub(&ends[1], &ends[0]);
+        let l = hypot3(d[0], d[1], d[2]);
+        let d = d.map(|x| x / l);
+        at.entry(key[0]).or_default().push((i, d));
+        at.entry(key[1]).or_default().push((i, d.map(|x| -x)));
+    }
+    // Edges that go on from one another are one line, known by the root of its edges.
+    fn root(up: &mut [usize], mut i: usize) -> usize {
+        while up[i] != i {
+            up[i] = up[up[i]];
+            i = up[i];
+        }
+        i
+    }
+    let mut up: Vec<usize> = (0..found.len()).collect();
+    let straight = -cos((TURN_DEG * PI) / 180.0);
+    for list in at.values() {
+        for (k, (i, a)) in list.iter().enumerate() {
+            for (j, b) in &list[k + 1..] {
+                if dot(a, b) < straight {
+                    let (i, j) = (root(&mut up, *i), root(&mut up, *j));
+                    up[i] = j;
+                }
+            }
+        }
+    }
+    // Each line's: whether it starts anywhere, how long it is, whether the light breaks on it.
+    let mut lines = vec![(false, 0.0, false); found.len()];
+    for (i, (_, e, s)) in found.iter().enumerate() {
+        let d = sub(&e.ends[1], &e.ends[0]);
+        let l = &mut lines[root(&mut up, i)];
+        l.0 |= *s == 2;
+        l.1 += hypot3(d[0], d[1], d[2]);
+        l.2 |= e.breaks || e.count != 2;
+    }
+    let shown = |(i, (_, e, _)): (usize, ([[i64; 3]; 2], Edge, u8))| {
+        let (starts, long, breaks) = lines[root(&mut up, i)];
+        (starts && (long >= SHORT_FT || breaks)).then(|| BendEdge { ends: e.ends, ways: e.ways, open: e.count == 1 })
+    };
+    found.into_iter().enumerate().filter_map(shown).collect()
 }
 
-/// The outlines of `others`, faint, over a picture that is drawn without them: their edges and the lines where they bend by more than `form_look::BEND_DEG`. None crosses what is drawn, and where
+/// The outlines of `others`, faint, over a picture that is drawn without them: their edges and the lines where they bend (`bend_edges`). None crosses what is drawn, and where
 /// many lie on one pixel it is no darker for it. Cut by `clip`; `ss` is the frame's pixels for each of the picture's. Doors and gear are as the Preview has them.
 pub fn draw_faint(f: &mut Frame, d: &Arc<Design>, others: &[PartId], cam: &Camera, clip: &[RenderClip], ss: f64, blend_top: Option<&[i32]>) {
     let doors = DoorsShown::new();
@@ -124,7 +196,8 @@ pub fn draw_faint(f: &mut Frame, d: &Arc<Design>, others: &[PartId], cam: &Camer
     for p in held_parts(d).filter(|p| others.contains(&p.id)) {
         // A part whose faces can't be read has no outline; the rest of the picture stands.
         let Ok(Some(m)) = solid_faces(p, preview_state(), true, &doors) else { continue };
-        for BendEdge { ends, .. } in bend_edges(m.shape.pos.view().tris().map(|t| t.map(|p| *p))) {
+        let tris = m.shape.pos.view().tris().zip(m.nrm.view().tris()).map(|(t, n)| (t.map(|p| *p), n.map(|x| *x)));
+        for BendEdge { ends, .. } in bend_edges(tris) {
             let cut = clip.iter().try_fold(ends, |s, c| clip_segment_to(s, |p| c.offset - dot(&c.normal, p)));
             let Some(s) = cut else { continue };
             let mut s = s.map(|p| to_camera(cam, &p));
@@ -203,5 +276,54 @@ mod tests {
         draw_faint(&mut f, &d, &[PartId(1)], &cam, &[], 1.0, None);
         assert!(f.rgb[..32 * 64 * 3].iter().any(|x| *x > 0.0));
         assert!(f.rgb[32 * 64 * 3..].iter().all(|x| *x == 0.0));
+    }
+
+    /// Faces side by side along y, each bent on from the one before by the next of `bends`, degrees; `long` is each one's length along y. Every triangle is lit by `light`, or by its own way.
+    fn folds(bends: &[f64], long: f64, light: Option<Vec3>) -> Vec<BendEdge> {
+        let (mut x, mut z, mut turn) = (0.0, 0.0, 0.0);
+        let mut tris = vec![];
+        for bend in std::iter::once(&0.0).chain(bends) {
+            turn += bend * PI / 180.0;
+            let (x1, z1) = (x + cos(turn), z - crate::js::jsmath::sin(turn));
+            let (a, b, c, d) = ([x, 0.0, z], [x1, 0.0, z1], [x1, long, z1], [x, long, z]);
+            for t in [[a, b, c], [a, c, d]] {
+                let way = cross(&sub(&t[1], &t[0]), &sub(&t[2], &t[0]));
+                tris.push((t, [light.unwrap_or(way); 3]));
+            }
+            (x, z) = (x1, z1);
+        }
+        bend_edges(tris.into_iter())
+    }
+
+    /// The lines between two faces.
+    fn inner(edges: &[BendEdge]) -> usize {
+        edges.iter().filter(|e| !e.open).count()
+    }
+
+    #[test]
+    fn a_line_whose_bend_wavers_about_the_limit_is_drawn_whole() {
+        // A rail of stations along x, the fold along it 33, 31, 33 degrees: each stretch bends one face away from the flat one.
+        let mut tris = vec![];
+        for (i, bend) in [33.0f64, 31.0, 33.0].into_iter().enumerate() {
+            let (x, x1) = (i as f64, i as f64 + 1.0);
+            let (s, c) = (crate::js::jsmath::sin(bend * PI / 180.0), cos(bend * PI / 180.0));
+            let quads = [[[x, -1.0, 0.0], [x1, -1.0, 0.0], [x1, 0.0, 0.0], [x, 0.0, 0.0]], [[x, 0.0, 0.0], [x1, 0.0, 0.0], [x1, c, -s], [x, c, -s]]];
+            for [a, b, c, d] in quads {
+                tris.extend([[a, b, c], [a, c, d]].map(|t| (t, [[0.0, 0.0, 1.0]; 3])));
+            }
+        }
+        let on_the_fold = |e: &&BendEdge| e.ends.iter().all(|p| p[1] == 0.0 && p[2] == 0.0) && e.ends[0][0] != e.ends[1][0];
+        assert_eq!(bend_edges(tris.iter().copied()).iter().filter(on_the_fold).count(), 3);
+        // The same bend with nothing over the limit starts no line.
+        assert_eq!(inner(&folds(&[31.0], 3.0, Some([0.0, 0.0, 1.0]))), 0);
+    }
+
+    #[test]
+    fn no_dots() {
+        let up = Some([0.0, 0.0, 1.0]);
+        // Shorter than 2 ft and lit as one surface: nothing. Longer, or with the light broken there, a line.
+        assert_eq!(inner(&folds(&[33.0], 1.5, up)), 0);
+        assert_eq!(inner(&folds(&[33.0], 2.5, up)), 1);
+        assert_eq!(inner(&folds(&[33.0], 1.5, None)), 1);
     }
 }
