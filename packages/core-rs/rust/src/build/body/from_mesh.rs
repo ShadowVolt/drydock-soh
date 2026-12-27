@@ -7,24 +7,26 @@
 //!   triangles, as an area like that would be parted round a middle point and move. Flat is what is flat to `FACE_FLAT_FT`.
 //! - **A face with a hole in it,** as round a pocket, or one that meets itself, is parted along edges between its triangles, into as few areas with one outline each
 //!   as come out of growing them (`discs`).
+//! - **A corner on a neighbor's edge** that isn't joined to it becomes a point of both.
 //! - **What no net can say** is refused with its place: an edge with three faces, faces back to front.
 //! - **New lines of such a body are straight,** as all of its lines are until somebody curves them.
 
-use super::net::Net;
+use super::net::{pair, Net};
 use super::shapes::net_from;
 use super::skin::short_way;
 use crate::build::hull::faces::{faces_of, two_at, Face, FaceKind};
 use crate::build::hull::frames::point_text;
 use crate::build::hull::kernel::HullMesh;
+use crate::build::hull::on_edges::on_edges;
 use crate::build::hull::welded_view::{welded_view, WeldedView};
 use crate::companion::body::{BodyDrawing, MOST_AREAS};
 use crate::format::errors::SohError;
 use crate::geometry::relight::cos_same;
 use crate::interior::kept::MeshKept;
 use crate::mesh::Mesh;
-use crate::model::index::QuickMap;
 use crate::vec3::{dot, unit_recip_or_zero as unit};
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// A net made from faces, not looked through yet (`Net::of` says what is left that can't be), and which of its areas each stored face became: one, several where a face came apart, none for a face without an area.
@@ -94,6 +96,7 @@ fn made(faces: &Arc<Mesh>) -> Result<Found, SohError> {
     if rings.is_empty() {
         return no("it has no faces".to_owned());
     }
+    let rings = joined(v, rings);
     if rings.len() > MOST_AREAS {
         return no(format!("it has {} faces, and a body has at most {MOST_AREAS}. Merge its flat faces first", rings.len()));
     }
@@ -105,9 +108,9 @@ fn made(faces: &Arc<Mesh>) -> Result<Found, SohError> {
         *n = places.len() as u32;
         places.push(m.pos[p]);
     }
-    let soft = lit_across(v, &number);
+    let runs_on = light_across(v, &number);
     let numbered: Vec<Vec<u32>> = rings.iter().map(|r| r.points.iter().map(|p| number[*p as usize]).collect()).collect();
-    let mut net = net_from(&places, &numbered, true, |p, q| !soft.contains_key(&key(p, q)));
+    let mut net = net_from(&places, &numbered, true, |p, q| runs_on.get(&pair(p, q)) != Some(&true));
     net.plain_lines = true;
     // Its areas are in the order of the rings.
     let mut of = vec![vec![]; faces.faces() as usize];
@@ -119,6 +122,47 @@ fn made(faces: &Arc<Mesh>) -> Result<Found, SohError> {
         }
     }
     Ok(Found { net, of })
+}
+
+/// The rings with the corners in them that lie on one of their edges without being joined to it (build/hull/on_edges.rs): a hull that is closed is a closed body, whose
+/// points take all that meets there along. One that isn't level comes apart into its two triangles for it.
+fn joined<'a>(v: &WeldedView, rings: Vec<Ring<'a>>) -> Vec<Ring<'a>> {
+    let mut on: HashMap<[u32; 2], Vec<(f64, u32)>> = HashMap::new();
+    for x in on_edges(v) {
+        on.entry(x.edge).or_default().push((x.share, x.corner));
+    }
+    if on.is_empty() {
+        return rings;
+    }
+    on.values_mut().for_each(|l| l.sort_by(|a, b| a.0.total_cmp(&b.0)));
+    let sides = |r: &[u32]| (0..r.len()).map(|k| [r[k], r[(k + 1) % r.len()]]).collect::<Vec<_>>();
+    // Which way the rings run: the neighbor has to go along the edge the other way.
+    let ways: HashSet<[u32; 2]> = rings.iter().flat_map(|r| sides(&r.points)).collect();
+    let between = |r: &[u32], [a, b]: [u32; 2]| -> Vec<u32> {
+        let Some(l) = on.get(&pair(a, b)) else { return vec![] };
+        let mut l: Vec<u32> = l.iter().map(|x| x.1).filter(|p| !r.contains(p)).collect();
+        if a > b {
+            l.reverse();
+        }
+        let all: Vec<u32> = std::iter::once(a).chain(l.iter().copied()).chain([b]).collect();
+        if all.windows(2).any(|w| ways.contains(&[w[0], w[1]])) { vec![] } else { l }
+    };
+    let with = |r: &[u32]| -> Vec<u32> { sides(r).into_iter().flat_map(|e| std::iter::once(e[0]).chain(between(r, e))).collect() };
+    let mut out = vec![];
+    for r in rings {
+        let points = with(&r.points);
+        if points.len() == r.points.len() {
+            out.push(r);
+            continue;
+        }
+        let ([a, b, c, d], Some(cut)) = (std::array::from_fn(|k| r.points[k % r.points.len()]), r.cut) else {
+            out.push(Ring { points, ..r });
+            continue;
+        };
+        let halves = if cut.contains(&a) { [[a, b, c], [a, c, d]] } else { [[a, b, d], [b, c, d]] };
+        out.extend(halves.map(|h| Ring { points: with(&h), stored: r.stored.clone(), cut: None }));
+    }
+    out
 }
 
 /// Whether a triangle has three points. One without counts for nothing.
@@ -212,15 +256,11 @@ fn grown(ring: &mut Vec<u32>, t: [u32; 3]) -> bool {
     }
 }
 
-/// An edge by its two points, the lower first.
-fn key(p: u32, q: u32) -> u64 {
-    u64::from(p) << 32 | u64::from(q)
-}
-
-/// The edges between faces that the part is lit smooth across: at both ends the corners on both sides have one normal. By the points' numbers in the net.
-fn lit_across(v: &WeldedView, number: &[u32]) -> QuickMap<u64, ()> {
+/// For the edges between two faces whether the part is lit smooth across them: at both ends the corners on both sides have one normal. By the points' numbers, the lower first;
+/// `u32::MAX` is a point that nobody asks about.
+pub(super) fn light_across(v: &WeldedView, number: &[u32]) -> HashMap<[u32; 2], bool> {
     let (tris, same) = (&v.m.tris, cos_same());
-    let mut out = QuickMap::default();
+    let mut out = HashMap::new();
     for (e, users) in v.uses.iter() {
         let [a, b] = [e.0, e.1].map(|p| number[p as usize]);
         if a == u32::MAX || b == u32::MAX {
@@ -228,9 +268,7 @@ fn lit_across(v: &WeldedView, number: &[u32]) -> QuickMap<u64, ()> {
         }
         let Some([(i, k), (j, l)]) = two_at(&v.m, *e, users) else { continue };
         let normal = |t: u32, k: usize| unit(&tris[t as usize].c[k % 3].normal);
-        if dot(&normal(i, k), &normal(j, l + 1)) >= same && dot(&normal(i, k + 1), &normal(j, l)) >= same {
-            out.insert(key(a.min(b), a.max(b)), ());
-        }
+        out.insert(pair(a, b), dot(&normal(i, k), &normal(j, l + 1)) >= same && dot(&normal(i, k + 1), &normal(j, l)) >= same);
     }
     out
 }

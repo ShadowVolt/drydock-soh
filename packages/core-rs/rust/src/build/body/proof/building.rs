@@ -8,7 +8,7 @@ use super::super::patch::{kind_of, AreaKind, Surfaces};
 use super::super::skin::{skin, Surface};
 use super::super::tools::{run, Tool};
 use super::super::went::Changed;
-use super::{area_of, box_of, line_of, made, middle, rings, smooth_hull, BOX_RINGS};
+use super::{area_of, box_of, line_of, made, middle, rings, smooth_hull, straight, BOX_RINGS};
 use crate::build::hull::bevel::common::{BevelOptions, BevelOptionsProfile};
 use crate::build::hull::bevel::select::EdgeSelector;
 use crate::build::hull::bridge::{BridgeOptions, BridgeOptionsCurve};
@@ -390,6 +390,24 @@ fn an_inset_too_wide_names_one_that_fits() {
     sound(&done(&was, &Tool::Inset { region: &some(&[a]), o: &wide(*w) }).to);
 }
 
+#[test]
+fn a_width_that_is_named_is_never_refused() {
+    // The sides are 6.5 mm high: 3 mm would go in, and is under the least a border may be across.
+    let was = box_of([0.0; 3], [4.0, 6.0, 0.0215]);
+    let mut without = 0;
+    for a in was.areas.iter().map(|a| a.id) {
+        let Err(e) = tried(&was, &Tool::Inset { region: &some(&[a]), o: &wide(2.5) }, None) else { panic!("2.5 ft fits") };
+        let Some(crate::wire::Value::Obj(o)) = &e.suggest else {
+            assert!(e.message.contains("inset fewer faces"), "{}", e.message);
+            without += 1;
+            continue;
+        };
+        let Some(crate::wire::Value::Num(w)) = o.get("value") else { panic!("no number is suggested") };
+        sound(&done(&was, &Tool::Inset { region: &some(&[a]), o: &wide(*w) }).to);
+    }
+    assert_eq!(without, 4);
+}
+
 /// The smooth hull with an edge along it, from one end to the other over six areas, and the lines of that edge.
 fn edged() -> (BodyDrawing, Vec<u32>) {
     let mut b = rings(8, &[[0.0, 3.0, 2.0], [6.0, 7.0, 4.5], [14.0, 9.0, 5.5], [24.0, 8.5, 5.0], [32.0, 6.0, 3.5], [38.0, 2.5, 1.5], [41.0, 1.8, 1.0]]);
@@ -399,6 +417,23 @@ fn edged() -> (BodyDrawing, Vec<u32>) {
     b.lines.iter_mut().filter(|l| edges.iter().any(|e| e.contains(&l.id))).for_each(|l| l.hard = true);
     let [first, _] = edges;
     (b, first)
+}
+
+#[test]
+fn a_slightly_twisted_face_of_a_straight_body_is_parted_by_straight_lines() {
+    let mut was = straight(box_of([0.0; 3], [10.0, 20.0, 8.0]));
+    was.points[6].at[2] += 1.5;
+    let bent = |b: &BodyDrawing| b.lines.iter().filter(|l| !l.straight).count();
+    let x = done(&was, &Tool::Inset { region: &some(&[area_of(&was, 1)]), o: &wide(1.0) }).to;
+    assert_eq!((x.areas.len(), bent(&x)), (10, 0));
+    assert!(x.areas.iter().all(|a| a.inner.is_none()));
+    // Of a rounded edge the two ends alone bend, or the round between its rims would bend both ways and swell when a point beside it is pulled.
+    let edge = line_of(&was, 4, 5);
+    let x = done(&was, &Tool::Bevel { edges: &lines(&was, &[edge]), o: &bevel(1.0, true) });
+    assert_eq!((x.to.areas.len(), bent(&x.to)), (7, 2));
+    let strip = *x.went.built.keys().next().unwrap();
+    assert_eq!(kind_of(&net(&x.to), strip), AreaKind::OneWay);
+    sound(&x.to);
 }
 
 #[test]

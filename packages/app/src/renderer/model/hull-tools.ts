@@ -26,7 +26,7 @@ import type { Units } from '../../shared/ipc';
 import { TEXT } from '../../shared/text';
 import { FEET_PER_METER } from '../core-root';
 import type { IconName } from '../icons';
-import { placesIn } from '../units';
+import { formatLength, placesIn } from '../units';
 import type { WorkspaceContext } from '../workspaces';
 import type { ActionId, KeyContext } from '../../shared/keys';
 import { knifePointer, type KnifeHost } from './knife-tool';
@@ -442,14 +442,24 @@ const ICON: Record<HullToolOp, IconName> = {
 /** How many places a line of the status bar names. */
 const PLACES_SAID = 3;
 
-/** What a bevel left out or made another way: the core's note (rust: `Bevelled::note`) names each edge as "the edge at (x, y, z), why", in feet, with "2 more" at the end of a long list. */
+/** What a bevel left out or made another way: the core's note (rust: `Bevelled::note`) names each edge as "the edge at (x, y, z), why", in feet, or several as "the 8 edges at (x, y, z), why", with "2 more" at the end of a long list. Where it is narrower it says "4.7 cm wide, as there is no room for more at (x, y, z)", and "in 3 segments, as more would leave slivers at (x, y, z)". */
 function bevelTold(notes: readonly string[], units: Units): string | null {
   const T = TEXT.toolPanel.bevel;
   const edges = notes.join('\n').match(/left crisp: (.*)/)?.[1]?.split('; ') ?? [];
   const at = edges.flatMap((e) => e.match(/\bat \([^)]*\)/)?.[0] ?? []);
-  const n = at.length + Number(edges.at(-1)?.match(/^(\d+) more$/)?.[1] ?? 0);
-  const said = at.slice(0, PLACES_SAID).map((p) => placesIn(p, units));
-  return [...(notes.some((x) => x.includes('made over the surface')) ? [T.over] : []), ...(n ? [T.sharp(n, said, n - said.length)] : [])].join(' ') || null;
+  const n = edges.reduce((s, e) => s + (/\bat \(/.test(e) ? Number(e.match(/^the (\d+) edges /)?.[1] ?? 1) : Number(e.match(/^(\d+) more$/)?.[1] ?? 0)), 0);
+  const shown = (places: readonly string[]) => places.slice(0, PLACES_SAID).map((p) => placesIn(p, units));
+  const all = notes.join('\n');
+  const narrow = [...all.matchAll(/([\d.]+) (mm|cm|m) wide, as there is no room for more (at \([^)]*\))/g)].map((m) => ({ text: `${m[1]} ${m[2]}`, ft: Number(m[1]) * { mm: 0.001, cm: 0.01, m: 1 }[m[2] as 'mm' | 'cm' | 'm'] * FEET_PER_METER, at: m[3]! }));
+  const least = narrow.reduce<(typeof narrow)[number] | null>((a, b) => (a && a.ft <= b.ft ? a : b), null);
+  const few = [...all.matchAll(/in \d+ segments, as more would leave slivers (at \([^)]*\))/g)].map((m) => m[1]!);
+  const more = (l: readonly unknown[]) => Math.max(0, l.length - PLACES_SAID);
+  return [
+    ...(notes.some((x) => x.includes('made over the surface')) ? [T.over] : []),
+    ...(least ? [T.narrower(units === 'm' ? least.text : formatLength(least.ft, units), shown(narrow.map((x) => x.at)), more(narrow))] : []),
+    ...(few.length ? [T.fewer(shown(few), more(few))] : []),
+    ...(n ? [T.sharp(n, shown(at), n - Math.min(at.length, PLACES_SAID))] : []),
+  ].join(' ') || null;
 }
 
 /** What each tool adds to the common rule: rows it leaves out, the side it shades, edits it can't make yet. */

@@ -14,6 +14,7 @@ use super::super::ways::{areas_set, lines_set, points_set, settle_new, AreaShape
 use super::super::went::Changed;
 use super::{area_of, box_of, line_of, made, middle, smooth_hull, BOX_RINGS};
 use crate::build::hull::elements::MeshElements;
+use crate::build::hull::on_edges::tests::halved;
 use crate::build::hull::kernel::{check_closed_solid, closest_on_tri};
 use crate::build::hull::select::{EdgeRef, FaceSelector};
 use crate::build::shapes::{box_, loft, mesh, wedge, LoftOpts, LoftSection, WedgeSlope};
@@ -737,6 +738,19 @@ fn a_face_with_a_hole_is_parted_and_stays_where_it_is() {
     assert!(found(&m).unwrap().of.iter().all(|a| !a.is_empty()));
     let n = net(&b);
     assert!(b.lines.iter().all(|l| n.beside(l.id).len() == 1 || !l.hard));
+}
+
+#[test]
+fn a_corner_on_a_neighbors_edge_is_a_point_of_both() {
+    // A box whose lid is of two halves, which the front and the back know nothing of.
+    let m = halved();
+    let b = net_of(&m).unwrap();
+    let n = net(&b);
+    assert_eq!((b.points.len(), b.areas.len()), (10, 7));
+    assert!(b.lines.iter().all(|l| n.beside(l.id).len() == 2 && l.straight));
+    let s = skin(&b).unwrap().faces;
+    check_closed_solid("test", &s, "it").unwrap();
+    assert!(apart(&s, &m).max(apart(&m, &s)) < 1e-9);
 }
 
 #[test]

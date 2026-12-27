@@ -7,7 +7,7 @@
 use super::contents::{is_joint, left_in, on_side, own_parts, read_side, reference_point, room_contents, side_ends, RoomSpace, SideOf};
 use super::edges::{chosen_edges, with_chosen_edges};
 use super::extent::{part_bounds, refuse, rough_outline, slope_at, walked_space};
-use super::follow::{attached_go_along, follow, plan_shifted, remake_and_tell, Shift};
+use super::follow::{attached_go_along, follow, plan_shifted, remake_and_tell, say_apart, Shift};
 use super::given::RoomRef;
 use super::looks::{hand_on, retie, take_off, without, worn};
 use super::make::{free_group, free_name, hand_on_anew, named, remake, walked_too, worn_anew, NewShapeOpts, Remake};
@@ -455,7 +455,9 @@ pub(super) fn move_shapes(w: &mut Work, moves: &[SideMoved], along: &[PieceMoved
         touch(w, &start, key, &mut what)?;
         walked_too(w, key, opts)?;
     }
+    let settled = w.rooms();
     remake(w, &what)?;
+    say_apart(w, &keys, &settled);
     keys.iter().try_for_each(|key| outside_note(w, &start, key))
 }
 

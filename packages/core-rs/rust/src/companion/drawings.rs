@@ -10,7 +10,7 @@
 //! - **A form's print** (`FormPrint`) says what its faces were when a step of Drydock's own last made or cut them, as a body's does (body.rs `Print`). An edit by hand
 //!   leaves it as it was, so that it doesn't match any more.
 //! - **It knows its part** by number and by its faces. A part number is given again after its part is gone, by an older Drydock too: where none of
-//!   the drawing's corners lie on the part, the record goes (`forget_strangers`).
+//!   the drawing's corners lie on the part, and none of the part's faces on what the drawing or a cut of it makes, the record goes (`forget_strangers`).
 //! - An edit that moves, copies, pastes, joins, parts or removes parts calls the functions here, one line each.
 
 use super::body::{body_problem, read_body, write_body, BodyDrawing, PRINT};
@@ -27,6 +27,7 @@ use crate::build::body::net::placed;
 use crate::build::hull::forms::form_faces;
 use crate::build::hull::kernel::closest_on_tri;
 use crate::build::hull::rings::drawn_places;
+use crate::build::hull::steps::on_a_solid;
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
@@ -440,15 +441,16 @@ fn lies_on(x: &Drawing, m: &Mesh) -> bool {
     places.iter().any(|p| m.shape.pos.view().tris().any(|t| near(p, t)))
 }
 
-/// Whether a face of a mesh lies on what a drawing makes, or on what cut it: all of its own corners may have been cut away.
+/// Whether a face of a mesh lies on what a drawing makes, or on what it was cut or united with: all of its own corners may be gone, and all of its own faces.
 fn shares_faces(x: &Drawing, m: &Arc<Mesh>) -> bool {
-    match x {
+    let own = match x {
         Drawing::Body(b) => {
             let own = placed(b).and_then(|b| areas_under(&b, m));
             own.is_ok_and(|l| l.iter().any(Option::is_some)) || on_cutter(b, m).is_ok_and(|l| l.iter().any(Option::is_some))
         }
         Drawing::Form(f) => form_faces(f).is_ok_and(|own| faces_meet(&own, m)),
-    }
+    };
+    own || on_a_solid(x, m)
 }
 
 /// The places in the ship of what a drawing is made of.

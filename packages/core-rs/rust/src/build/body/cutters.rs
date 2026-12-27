@@ -452,7 +452,7 @@ impl Cuts {
                 }
             }
             if looks.iter().any(|l| !matches!(l, Look::Own)) {
-                out = dressed(&m, &worn, &looks);
+                out = dressed(&m, &worn, &looks, &|_| false);
             }
             if !kept.is_empty() {
                 out = with_kept(&out, now, &p.looks, &kept);

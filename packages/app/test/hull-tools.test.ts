@@ -266,11 +266,11 @@ describe('the hull tools: loop cut, push-pull, inset, bevel and bridge by hand, 
     run(d, hullTool('bevelEdges').edits([ids[0], { edges: list }, { width: 0.5 }], ctx));
   });
 
-  it("a bevel too wide is refused with the widest that fits, and that width builds", () => {
+  it("a bevel far too wide is refused with the widest that fits, and that width builds", () => {
     const sq = lofted(SQUARE);
     let suggest: api.Suggestion | undefined;
     try {
-      api.applyEdits(sq.d, hullTool('bevelEdges').edits([1, { sharperThanDeg: 30 }, { width: 5 }], sq.ctx));
+      api.applyEdits(sq.d, hullTool('bevelEdges').edits([1, { sharperThanDeg: 30 }, { width: 200 }], sq.ctx));
     } catch (e) {
       suggest = (e as { suggest?: api.Suggestion }).suggest;
     }

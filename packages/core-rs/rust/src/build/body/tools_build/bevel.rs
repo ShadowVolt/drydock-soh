@@ -9,7 +9,7 @@
 //! - **A chamfer or one segment** is flat across, and its lines are hard where the areas meet at more than 40 degrees. Else the strip leaves both areas the way they go, round, with
 //!   soft rims; so many segments are so many steps of the lines across.
 
-use super::rim::{widest, Corners, End};
+use super::rim::{stands, widest, Corners, End};
 use super::sheet::{angle, arc, at, facing, is_level, plain, part, through, way, Cubic};
 use super::work::{after, before, count, said, Stop, Work};
 use super::super::net::{Net, Pick};
@@ -83,7 +83,7 @@ pub(super) fn bevelled(b: &BodyDrawing, pick: &Pick, o: &BevelOptions) -> Result
         Err(Stop::Said(e)) => Err(e),
         Err(Stop::Wide(p)) => {
             let base = format!("{this} bevel is wider than there is room for at {}", point_text(&p));
-            Err(match widest(o.width, &|w| build(w).is_ok()) {
+            Err(match widest(o.width, &|w| build(w).is_ok(), &|w| build(w).is_ok_and(|x| stands(x.done(vec![])))) {
                 Some(mm) => SohError::with_suggest(format!("{base}; the widest that fits is about {}", mm_text(mm)), width_is(mm_to_ft(mm))),
                 None => SohError::new(format!("{base}; leave that edge out")),
             })

@@ -7,7 +7,7 @@
 //!   edge, halfway between what the two sides ask for.
 //! - **A corner of the new rim** of more than 40 degrees is marked as one. So a recess pushed in from it keeps its corners when its lines turn hard.
 
-use super::rim::{not_too_sharp, widest, Corners, End};
+use super::rim::{not_too_sharp, stands, widest, Corners, End};
 use super::sheet::{angle, cut_corner, part, through, turn_of, way, Sheet};
 use super::work::{after, before, count, said, sharp, Region, Stop, Work};
 use super::super::net::{Net, Pick};
@@ -58,7 +58,7 @@ pub(super) fn inset(b: &BodyDrawing, pick: &Pick, o: &InsetOptions) -> Result<Ch
         Err(Stop::Said(e)) => Err(e),
         Err(Stop::Wide(p)) => {
             let base = format!("{this} inset is wider than there is room for at {}", point_text(&p));
-            Err(match widest(o.width, &|w| build(w).is_ok()) {
+            Err(match widest(o.width, &|w| build(w).is_ok(), &|w| build(w).is_ok_and(|x| stands(x.0.done(vec![])))) {
                 Some(mm) => SohError::with_suggest(format!("{base}; the widest that fits is about {}", mm_text(mm)), width_is(mm)),
                 None => SohError::new(format!("{base}; inset fewer faces")),
             })

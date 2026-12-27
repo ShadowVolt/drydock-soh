@@ -13,6 +13,7 @@ use crate::build::hull::bevel::plan::prepare;
 use crate::build::hull::bevel::select::bend_deg;
 use crate::build::hull::bevel::sound::Skin;
 use crate::build::hull::bevel::strips::{Built, build};
+use crate::build::hull::fillet::place_in;
 use crate::build::hull::frames::point_text as at;
 use crate::build::hull::hints::{builds_hint, suggestion};
 use crate::build::hull::kernel::{HullMesh, a_figure, edge_uses, snap_text};
@@ -165,7 +166,7 @@ const OTHER_WAYS: [FlatCut; 2] = [FlatCut::Outlines, FlatCut::ThinPatches];
 fn make(m: &Arc<HullMesh>, list: &[[u32; 2]], o: &Asked, what: &str, mut info: Option<&mut BevelWithInfo>) -> Result<HullMesh, Failed> {
     let skin = OnceCell::new();
     let mut with = |allow: bool| {
-        let far = FarEnds { allow, met: Cell::new(false) };
+        let far = FarEnds { more: o.more, allow, met: Cell::new(false) };
         let made = match make_by(m, list, o, what, &skin, info.as_deref_mut(), true, &far) {
             Err(e) if refused(&e.stop) && m.tris.iter().any(|t| t.group != NO_GROUP) => make_by(m, list, o, what, &skin, info.as_deref_mut(), false, &far).map_err(|_| e),
             r => r,
@@ -309,6 +310,66 @@ pub(crate) fn bevel_if_it_fits(m: &Arc<HullMesh>, edges: &[[u32; 2]], o: &Asked,
         Err(e) if refused(&e.stop) => Ok(None),
         Err(e) => Err(e.stop),
     }
+}
+
+/// Where a bevel was refused, as near as the refusal tells, and whether its width or a thin piece stopped it.
+pub(crate) struct Stopped {
+    pub at: Option<Vec3>,
+    pub width: bool,
+}
+
+/// The bevel where it builds, or the place that stopped it.
+pub(crate) fn bevel_or_where(m: &Arc<HullMesh>, edges: &[[u32; 2]], o: &Asked, what: &str, info: &mut BevelWithInfo) -> Result<Result<HullMesh, Stopped>, Stop> {
+    let Failed { stop, plan } = match make(m, edges, o, what, Some(info)) {
+        Ok(out) => return Ok(Ok(out)),
+        Err(e) if refused(&e.stop) => e,
+        Err(e) => return Err(e.stop),
+    };
+    let width = plan.is_some() && of_the_width(&stop);
+    let at = match &stop {
+        Stop::Refused(e) => place_in(&e.message),
+        Stop::Caught(c) => match &**c {
+            Caught::TooWide { p: Some(p), .. } | Caught::Folded(p) => Some(*p),
+            Caught::TooWide { edge, .. } => plan.map(|x| mid_of(m, [x.edges[*edge as usize].a, x.edges[*edge as usize].b])),
+            Caught::Thin(t) => Some(t.p),
+            Caught::Corner { v, .. } => Some(m.pos[*v as usize]),
+            _ => None,
+        },
+    };
+    Ok(Err(Stopped { at, width }))
+}
+
+/// A bevel made where the one asked for doesn't fit: its width, and its segments where they are fewer.
+pub(crate) struct Eased {
+    pub mesh: HullMesh,
+    pub width: f64,
+    pub segments: Option<f64>,
+    pub info: BevelWithInfo,
+}
+
+/// For edges refused for their width: where pieces would be too thin, a round in as many fewer segments as it takes, down to two;
+/// else the widest that builds, down to `least` feet.
+pub(crate) fn eased(m: &Arc<HullMesh>, edges: &[[u32; 2]], o: &Asked, what: &str, least: f64) -> Option<Eased> {
+    let Err(Failed { stop, plan: Some(plan) }) = make(m, edges, o, what, None) else { return None };
+    if !of_the_width(&stop) {
+        return None;
+    }
+    let thin = matches!(&stop, Stop::Caught(c) if matches!(**c, Caught::Thin(_)));
+    let segments = segments_for(&plan, o);
+    let mut tries = Tries { plan: &plan, skin: Skin::of(m), round: o.round, what, fault: None };
+    let fewer = if thin && o.round { (2..segments).rev().find(|n| tries.ok(o.width, *n)) } else { None };
+    let width = match fewer {
+        Some(_) => o.width,
+        None => {
+            let first = if thin { Outcome::Thin } else { Outcome::Wide };
+            let found = bracket_below(o.width, &mut |w| if w < least { Outcome::Wide } else { tries.attempt(w, segments) }, first)?;
+            widest_below(found, &mut |w| w >= least && tries.ok(w, segments))?.ft
+        }
+    };
+    let mut info = BevelWithInfo::default();
+    let of = Asked { width, segments: if o.round { Some(fewer.unwrap_or(segments) as f64) } else { o.segments }, ..o.clone() };
+    let mesh = make(m, edges, &of, what, Some(&mut info)).ok()?;
+    Some(Eased { mesh, width, segments: fewer.map(|n| n as f64), info })
 }
 
 /// The most triangles a part has for `widest_even` to be looked for.

@@ -7,7 +7,7 @@
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::needless_range_loop)]
 
 use crate::build::hull::arc::{arc_section, arc_tangents};
-use crate::build::hull::bevel::common::{DEG, Joint, Plan, thin_at};
+use crate::build::hull::bevel::common::{DEG, Joint, Plan, Sector, as_thin, thin_at};
 use crate::build::hull::bevel::cut::{corner_in, sliver_in};
 use crate::build::hull::kernel::{Corner, Poly, faces_from_corners};
 use crate::build::hull::refusal::{Caught, Stop, Thin, Turned};
@@ -126,7 +126,7 @@ impl<'a> Patches<'a> {
     /// where given: whether they must be turned about to run on from the strips beside them; if one that faces out then doesn't,
     /// the patch hangs back over a strip.
     fn faces_of(&self, tris: &[[usize; 3]], j: &Joint, even: bool, lit: bool, turn: Option<bool>) -> Result<Arc<Mesh>, Stop> {
-        let (out, own) = (self.out_of(j), self.owner(j));
+        let out = self.out_of(j);
         let at = |t: &[usize; 3]| t.map(|i| self.pts[i].p);
         let back = |t: &[usize; 3]| dot(&newell(&at(t)), &out) < 0.0;
         // `even`: the patch must lie evenly, every triangle facing the same way round as the rest (they are given wound alike)
@@ -141,12 +141,19 @@ impl<'a> Patches<'a> {
             return Err(Caught::Thin(Thin { p, plan: None, fold: true, folds: vec![], turned: Some(Turned::Under), cut: false }).into());
         }
         let turned: Vec<[usize; 3]> = tris.iter().map(|t| if back(t) { [t[2], t[1], t[0]] } else { *t }).collect();
+        self.wound(&turned, j, even, lit)
+    }
+
+    /// Triangles that are wound as they must be, as faces: lit and checked as faces_of tells.
+    fn wound(&self, turned: &[[usize; 3]], j: &Joint, even: bool, lit: bool) -> Result<Arc<Mesh>, Stop> {
+        let own = self.owner(j);
+        let at = |t: &[usize; 3]| t.map(|i| self.pts[i].p);
         // Each point's triangles' normals summed (area-weighted); a point whose own normal is more than 80 degrees from one of
         // its triangles (where a notch twists between faces that meet steeply) takes their mean instead.
         let mut sums = vec![[0.0; 3]; self.pts.len()];
         let mut off = vec![false; self.pts.len()];
         let steep = cos(80.0 * DEG);
-        for t in &turned {
+        for t in turned {
             let [a, b, c] = at(t);
             let n = cross(&sub(&b, &a), &sub(&c, &a));
             for &x in t {
@@ -161,7 +168,7 @@ impl<'a> Patches<'a> {
             }
         }
         let mut polys: Vec<Poly> = vec![];
-        for t in &turned {
+        for t in turned {
             let flat = unit(&newell(&at(t)));
             let corners: Vec<Corner> = t
                 .iter()
@@ -183,6 +190,27 @@ impl<'a> Patches<'a> {
             Some(p) => Err(Caught::Thin(Thin { p, plan: None, fold: true, folds: vec![], turned: Some(Turned::Patch), cut: false }).into()),
             None => Ok(faces),
         }
+    }
+
+    /// An arc of `rows` steps from one point to another, leaving each along the surface there, as points.
+    fn arc(&mut self, from: usize, to: usize, rows: usize) -> Result<Vec<usize>, Stop> {
+        let ((p, n), (q, o)) = ((self.pts[from].p, self.pts[from].n), (self.pts[to].p, self.pts[to].n));
+        let leave = |from: &Vec3, n: Option<Vec3>, to: &Vec3| {
+            let c = sub(to, from);
+            n.map_or(c, |n| sub(&c, &scale(&n, dot(&c, &n))))
+        };
+        let mut out = vec![from];
+        if rows > 1 {
+            let ps = arc_section(&p, &leave(&p, n, &q), &q, &leave(&q, o, &p), rows as f64, Some(self.what))?;
+            for (k, x) in ps.iter().enumerate().take(rows).skip(1) {
+                // Between the two ends' own normals, evenly.
+                let t = k as f64 / rows as f64;
+                let lit = n.zip(o).map(|(n, o)| unit(&add(&scale(&n, 1.0 - t), &scale(&o, t))));
+                out.push(self.point(*x, lit));
+            }
+        }
+        out.push(to);
+        Ok(out)
     }
 
     /// The patch with corner s1[0] (= s2[0]) whose sides are s1 and s2 (steps + 1 points each) and `last`: rows of arcs between
@@ -261,6 +289,70 @@ impl<'a> Patches<'a> {
         }
         Ok(tris)
     }
+}
+
+/// A corner of more edges (Joint::ring): a dome over the ring that the strips' ends make with the points between them, `sides`, one
+/// list for each sector. Its top lies where a ball through the ring would have it, by the strips' own normals there, and arcs run
+/// from every point of the ring to it, in half as many steps as a strip has, or in fewer where they would leave slivers near the
+/// top. A chamfer's is flat triangles about the ring's middle.
+#[allow(clippy::too_many_arguments)]
+pub fn ring_patch(plan: &Plan, steps: usize, round: bool, section: SectionAt<'_>, strip_normal: NormalAt<'_>, j: &Joint, ring: &[Sector], sides: &[Vec<Vec3>], what: &str) -> Result<Arc<Mesh>, Stop> {
+    let mut thin: Option<Stop> = None;
+    for rows in (1..=if round { steps.div_ceil(2) } else { 1 }).rev() {
+        let mut w = Patches { plan, steps, round, section, strip_normal, what, pts: vec![] };
+        let mut loop_: Vec<usize> = vec![];
+        for (s, side) in ring.iter().zip(sides) {
+            // A face's own new corner is lit as the face; a point on a plain edge by the triangles there.
+            let own = if s.next.is_empty() && round { Some(corner_in(&plan.m, &plan.regions[s.fan[0]].tris, &side[0], None).normal) } else { None };
+            loop_.extend(side.iter().map(|p| w.point(*p, own)));
+            let mut end = w.on_section(s.to, j.v);
+            if s.fan.last() != Some(&plan.edges[s.to].r1) {
+                end.reverse();
+            }
+            loop_.extend(&end[1..steps]);
+        }
+        let n = loop_.len();
+        let middle = scale(&loop_.iter().fold([0.0; 3], |s, i| add(&s, &w.pts[*i].p)), 1.0 / n as f64);
+        let lit: Vec<(Vec3, Vec3)> = loop_.iter().filter_map(|i| Some((w.pts[*i].p, w.pts[*i].n?))).collect();
+        let axis = unit(&lit.iter().fold([0.0; 3], |s, x| add(&s, &x.1)));
+        // How high over the ring's middle a ball that leaves each point as the strip does would reach.
+        let highs: Vec<f64> = lit
+            .iter()
+            .filter_map(|(p, m)| {
+                let (c, to) = (dot(m, &axis), sub(p, &middle));
+                let (own, meets) = (dot(&to, &axis), dot(&to, m) / c);
+                (c > 0.2).then(|| own + (meets - own) * c / (1.0 + c))
+            })
+            .collect();
+        let high = if highs.is_empty() { 0.0 } else { highs.iter().sum::<f64>() / highs.len() as f64 };
+        // A chamfer's points have no normals, and its middle is the top.
+        let top = if lit.is_empty() { w.point(middle, None) } else { w.point(add(&middle, &scale(&axis, high)), Some(axis)) };
+        let mut last = loop_.clone();
+        let mut tris: Vec<[usize; 3]> = vec![];
+        let arcs = loop_.iter().map(|i| w.arc(*i, top, rows)).collect::<Result<Vec<_>, Stop>>()?;
+        for r in 1..rows {
+            let row: Vec<usize> = arcs.iter().map(|a| a[r]).collect();
+            for i in 0..n {
+                let k = (i + 1) % n;
+                tris.extend([[last[i], last[k], row[k]], [last[i], row[k], row[i]]]);
+            }
+            last = row;
+        }
+        tris.extend((0..n).map(|i| [last[i], last[(i + 1) % n], top]));
+        for (i, p) in w.pts.iter_mut().enumerate() {
+            p.uv = [(i % n) as f64 / n as f64, if i == top { 1.0 } else { 0.0 }];
+        }
+        // The first strip runs its end one way, so the patch runs it the other.
+        let to = ring[0].to;
+        if w.runs_on(to, j.v) == (ring[0].fan.last() == Some(&plan.edges[to].r1)) {
+            tris.iter_mut().for_each(|t| t.reverse());
+        }
+        match w.wound(&tris, j, false, true) {
+            Err(e) => thin = Some(Caught::Thin(as_thin(e)?).into()),
+            made => return made,
+        }
+    }
+    Err(thin.unwrap_or_else(|| thin_at(*plan.pos(j.v))))
 }
 
 /// A corner of three faces A, B, C (by region number) is closed by the triangular grid of S rows whose sides are the

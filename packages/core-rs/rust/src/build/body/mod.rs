@@ -10,6 +10,7 @@
 //! - ways.rs, shapes.rs, from_mesh.rs, view.rs: what points, lines and areas are, the shapes of Add as nets, a net for a part that has none, and what the page draws.
 //! - tools.rs: the one way from an edit to a tool, in the ship and in the page. tools_move.rs, tools_cut.rs and tools_build.rs are the tools, carve.rs is what
 //!   rings and knife lines part areas with.
+//! - folds.rs: where an area with a straight rim folds when it loses its plane.
 //! - print.rs: by what a body's faces are known when the rules that made them have changed.
 //! - in_room.rs: a net that is a room's: made of its faces, its skin, and where a place on its walls went.
 //! - cutters.rs: the bodies that a body was cut with, which stay open to change.
@@ -23,6 +24,7 @@ pub mod from_mesh;
 pub(crate) mod in_room;
 pub(crate) mod lies;
 mod drape;
+mod folds;
 mod looks;
 pub mod make;
 pub mod net;

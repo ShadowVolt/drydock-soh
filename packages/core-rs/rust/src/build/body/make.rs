@@ -14,13 +14,15 @@ use super::curve::{curve, is_straight};
 use super::cutters::Cuts;
 use super::draft::{held, point_in, Draft};
 use super::drape::lines_draped;
+use super::folds::folds;
 use super::lies::{corner_order, middle_of, one_surface, Lies, SAME_FT};
-use super::looks::{as_they_were, dressed, Look, Worn};
-use super::net::{mirrored, placed, unplaced, Net, OnLine, Picked};
-use super::patch::{AreaKind, Surfaces};
-use super::skin::{skin, Skin};
+use super::looks::{as_they_were, dressed, Look, Taken, Worn};
+use super::net::{mirrored, pair, placed, unplaced, Net, OnLine, Picked};
+use super::patch::{AreaKind, Side, Surfaces};
+use super::skin::{short_way, skin, Skin};
 use super::print::{print, same as same_print};
 pub(crate) use super::print::{form_print, has_form_print};
+use super::ways::{creased, settle_new};
 use super::went::{filled, still_known, Changed, Moves, Older, Piece, Ways, Went};
 use crate::build::fresh_look::{all_plain, on_hull_material};
 use crate::build::hull::bodies::stood_on;
@@ -28,10 +30,12 @@ use crate::build::hull::both_sides::{done_of, edit, made_of, put_on_both_sides};
 use crate::build::hull::edits::{check_grown, HullPartOptionsType};
 use crate::build::hull::elements::MeshElements;
 use crate::build::hull::forms::{left_out, like, tris, FormState};
+use crate::build::hull::fold::{fitted_plane, FACE_FLAT_FT};
 use crate::build::hull::frames::point_text;
 use crate::build::hull::kernel::to_mesh;
 use crate::build::hull::select::{resolve_faces, EdgeRef, FaceSelector};
 use crate::build::hull::steps::{not_made, play_on, waits_over, Owner};
+use crate::build::hull::wear::Wear;
 use crate::build::hull::symmetry::{checked, SymmetrySpec};
 use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
 use crate::build::tiles_kept::tiled_faces;
@@ -44,7 +48,7 @@ use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
 use crate::format::view::{object, text};
-use crate::geometry::rasterise::{fuzzy_eq, part_faces};
+use crate::geometry::rasterise::{fuzzy_eq, part_faces, FUZZ};
 use crate::given::TypeOrName;
 use crate::interior::body_room::{body_in_ship, remade_room, room_of_net};
 use crate::interior::cuts::{whole_of, with_walls_whole_then};
@@ -64,6 +68,7 @@ use crate::wire::Value;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// Adds the edits this file brings.
@@ -422,45 +427,59 @@ fn is_open(net: &Net) -> bool {
 
 // ------------------------------------------------------------------ areas without four sides
 
-/// So many times are the areas gone through for bent ones without four sides. The middle of one with a smooth rim has more corners than four itself, once.
-const MOST_ROUNDS: usize = 4;
+/// So many times are the areas gone through for bent ones without four sides: for those with straight rims once, and the middle of one with a smooth rim has more corners than
+/// four itself, once.
+const MOST_ROUNDS: usize = 5;
 
 /// A bent area without four sides parted into four-sided ones round a point in its middle; everything else as it was. Every change goes through it before it is
 /// stored or drawn. It works on a placed body, as the tools do. `was`: the body before the tool, placed, for what the pieces were.
 ///
+/// - **One whose rim is straight** folds between its own points instead (folds.rs), as a flat face of any other part does. One that never was flat and is straight across stays
+///   as it is: so does the ridge between two areas that were joined.
 /// - **One with corners** gets a line from the middle of each side to the point: as many areas as it had corners.
 /// - **One whose rim runs round without them,** as the end of a cylinder that was bent, gets a ring inside it first, as no four-sided area could have a corner on that rim.
 /// - **The point** lies where the middles of the sides and the corners say, exactly on it for a rim that lies on an even dome.
 ///
-/// An area that bent before the tool as it does now, on the same points and lines, is left as it is: nobody touched it.
+/// An area that bent before the tool as it does now, on the same points and lines, is left as it is: nobody touched it. Last, what lay flat over a soft line and is folded there
+/// now has an edge (`ways::creased`).
 pub fn settled(was: &BodyDrawing, x: Changed) -> Result<Changed, SohError> {
     let old = Net::of(was)?;
-    let bent: HashSet<u32> = bent_ones(&old).into_iter().collect();
+    let bent: HashSet<u32> = bent_ones(&old, None).into_iter().collect();
     let still = |net: &Net, id: u32| {
         let same_point = |p: &u32| old.point(*p) == net.point(*p);
         let same_line = |l: &u32| old.line_by(*l) == net.line_by(*l);
         bent.contains(&id) && old.area(id) == net.area(id) && net.area(id).is_some_and(|a| a.ring.iter().all(same_point)) && net.lines_of(id).iter().all(same_line)
     };
-    settled_but(was, x, &still)
+    let x = settled_but(&old, x, &still)?;
+    Ok(Changed { to: creased(&old, x.to)?, ..x })
 }
 
 /// The same for a body that comes from elsewhere: all of its areas.
 pub(super) fn settled_whole(b: BodyDrawing) -> Result<Changed, SohError> {
-    settled_but(&b, Changed::plain(b.clone(), vec![]), &|_, _| false)
+    settled_but(&Net::of(&b)?, Changed::plain(b.clone(), vec![]), &|_, _| false)
 }
 
-fn settled_but(was: &BodyDrawing, x: Changed, still: &dyn Fn(&Net, u32) -> bool) -> Result<Changed, SohError> {
+fn settled_but(was: &Net, x: Changed, still: &dyn Fn(&Net, u32) -> bool) -> Result<Changed, SohError> {
     let mut x = x;
-    let mut parted = 0;
+    let (mut parted, mut folded) = (0, 0);
     for _ in 0..MOST_ROUNDS {
         let net = Net::of(&x.to)?;
-        let bent: Vec<u32> = bent_ones(&net).into_iter().filter(|id| !still(&net, *id)).collect();
-        drop(net);
+        let bent: Vec<u32> = bent_ones(&net, Some(was)).into_iter().filter(|id| !still(&net, *id)).collect();
         if bent.is_empty() {
             break;
         }
-        parted += bent.len();
-        x = round_middles(was, x, &bent)?;
+        let folds = folds_of(was, &net, &bent);
+        drop(net);
+        if folds.is_empty() {
+            parted += bent.len();
+            x = round_middles(was.body, x, &bent)?;
+        } else {
+            folded += folds.len();
+            x = folded_there(was, x, folds)?;
+        }
+    }
+    if folded > 0 {
+        x.notes.push(if folded == 1 { "a face that lost its plane was folded between its points".to_owned() } else { format!("{folded} faces that lost their planes were folded between their points") });
     }
     if parted > 0 {
         let what = if parted == 1 { "a face that bends and hasn't four sides was".to_owned() } else { format!("{parted} faces that bend and haven't four sides were") };
@@ -469,10 +488,85 @@ fn settled_but(was: &BodyDrawing, x: Changed, still: &dyn Fn(&Net, u32) -> bool)
     Ok(x)
 }
 
-/// The areas without four sides that a patch can't be made of.
-fn bent_ones(net: &Net) -> Vec<u32> {
-    let all = Surfaces::of(net);
-    net.body.areas.iter().map(|a| a.id).filter(|a| net.corners(*a).len() != 4 && all.kind(*a) == AreaKind::Smooth).collect()
+/// The areas without four sides that a patch can't be made of, and those with a straight rim one of whose sides turns: a patch that bends both ways would take that side for a
+/// curve, and swell. Of those that are straight across only the ones that lay flat in `was`.
+fn bent_ones(net: &Net, was: Option<&Net>) -> Vec<u32> {
+    let (all, before) = (Surfaces::of(net), was.map(|w| Surfaces::of(w)));
+    let lay = |a: u32| before.as_ref().zip(was).is_some_and(|(x, w)| w.area(a).is_some_and(|o| net.area(a).is_some_and(|n| n.ring == o.ring)) && x.kind(a) == AreaKind::Flat);
+    let turns = |side: &Side| {
+        let [a, b] = [0, 3].map(|k| net.out(&side.whole[k]));
+        side.from.iter().skip(1).any(|p| distance2_to_segment(&net.at(*p), &a, &b).sqrt() > FACE_FLAT_FT)
+    };
+    let turns = |a: u32| straight_rim(net, a) && all.own(a).sides.iter().any(turns);
+    let bent = |a: &u32| match all.kind(*a) {
+        AreaKind::Flat => false,
+        AreaKind::OneWay => turns(*a) && lay(*a),
+        AreaKind::Smooth => net.corners(*a).len() != 4 || turns(*a),
+    };
+    net.body.areas.iter().map(|a| a.id).filter(bent).collect()
+}
+
+fn straight_rim(net: &Net, area: u32) -> bool {
+    net.lines_of(area).iter().all(|l| net.line_by(*l).is_some_and(|l| l.straight))
+}
+
+/// The rings that those of some bent areas with straight rims fold into. `was`: the body before the tool, where one that is there still lay flat.
+fn folds_of(was: &Net, now: &Net, bent: &[u32]) -> Vec<(u32, Vec<Vec<u32>>)> {
+    let mut out: Vec<(u32, Vec<Vec<u32>>)> = vec![];
+    // No line may get a third area.
+    let mut lines: HashSet<[u32; 2]> = now.body.lines.iter().map(|l| pair(l.ends[0], l.ends[1])).collect();
+    for area in bent.iter().filter(|a| straight_rim(now, **a)) {
+        let Some(ring) = now.area(*area).map(|a| &a.ring) else { continue };
+        let places: Vec<Vec3> = ring.iter().map(|p| now.at(*p)).collect();
+        let before: Option<Vec<Vec3>> = was.area(*area).filter(|a| a.ring == *ring).map(|_| ring.iter().map(|p| was.at(*p)).collect());
+        let Some(rings) = folds(before.as_deref(), &places, &|a, b| lines.contains(&pair(ring[a], ring[b]))) else { continue };
+        let rings: Vec<Vec<u32>> = rings.iter().map(|r| r.iter().map(|k| ring[*k]).collect()).collect();
+        lines.extend(rings.iter().flat_map(|r| (0..r.len()).map(|k| pair(r[k], r[(k + 1) % r.len()]))));
+        out.push((*area, rings));
+    }
+    out
+}
+
+/// The body with those areas parted so, by straight lines that are hard where they are sharp enough.
+fn folded_there(old: &Net, x: Changed, folds: Vec<(u32, Vec<Vec<u32>>)>) -> Result<Changed, SohError> {
+    let net = Net::of(&x.to)?;
+    let mut draft = Draft::of(&x.to);
+    (draft.went, draft.notes) = (x.went, x.notes);
+    let mut by_ring = HashSet::new();
+    for (area, rings) in &folds {
+        let was_of = origins(old, &net, &draft.went, *area);
+        let built = draft.went.built.remove(area);
+        draft.to.areas.retain(|a| a.id != *area);
+        let new: Vec<u32> = rings.iter().map(|r| draft.area(r, built)).collect();
+        by_ring.extend(new.iter().copied());
+        for (old, numbers) in &was_of {
+            pieces_told(&mut draft.went, *old, *area, &new, rings, numbers);
+        }
+    }
+    let made: Vec<u32> = draft.to.lines.iter().map(|l| l.id).filter(|l| net.line_by(*l).is_none()).collect();
+    made.iter().for_each(|l| draft.change_line(*l, |l| l.straight = true));
+    let Changed { to, mut went, notes } = draft.done();
+    let to = settle_new(to, &made)?;
+    by_corners(&mut went, &Net::of(&to)?, &by_ring);
+    Ok(Changed { to, went, notes })
+}
+
+/// Tells that the area `area`, itself or a piece of the old area `old`, became `new`, of these rings. `numbers`: those of their points in the old one.
+fn pieces_told(went: &mut Went, old: u32, area: u32, new: &[u32], rings: &[Vec<u32>], numbers: &HashMap<u32, Vec2>) {
+    let piece = |(id, r): (&u32, &Vec<u32>)| Some(Piece { new: *id, from: r.iter().map(|p| numbers.get(p).copied()).collect::<Option<_>>()? });
+    let l = went.areas.entry(old).or_default();
+    l.retain(|p| p.new != area);
+    l.extend(new.iter().zip(rings).filter_map(piece));
+}
+
+/// Of a four-sided area only its corners are told, in their own order (`Piece::from`): so for those that were told by their rings.
+fn by_corners(went: &mut Went, now: &Net, by_ring: &HashSet<u32>) {
+    for p in went.areas.values_mut().flatten().filter(|p| by_ring.contains(&p.new)) {
+        let (corners, Some(own)) = (now.corners(p.new), now.area(p.new)) else { continue };
+        if corners.len() == 4 {
+            p.from = corners.iter().filter_map(|c| own.ring.iter().position(|q| q == c)).map(|k| p.from[k]).collect();
+        }
+    }
 }
 
 /// The numbers of an area's ring in the areas it was a piece of before the tool: itself, if it was there, or those that the tool parted.
@@ -519,7 +613,7 @@ fn round_middles(was: &BodyDrawing, x: Changed, bent: &[u32]) -> Result<Changed,
             }
         }
     }
-    let (mut free, mut by_ring) = (vec![], HashSet::new());
+    let (mut free, mut by_ring, mut ruled) = (vec![], HashSet::new(), HashSet::new());
     for area in bent {
         let Some(own) = net.area(*area) else { continue };
         let was_of = origins(&old, &net, &draft.went, *area);
@@ -598,7 +692,10 @@ fn round_middles(was: &BodyDrawing, x: Changed, bent: &[u32]) -> Result<Changed,
         if straight {
             // Its own lines are straight, and so are those that part it.
             let lines: Vec<u32> = draft.to.lines.iter().filter(|l| l.ends.iter().any(|p| mine.contains(p))).map(|l| l.id).collect();
-            lines.into_iter().for_each(|l| draft.change_line(l, |l| l.straight = true));
+            for l in lines {
+                draft.change_line(l, |l| l.straight = true);
+                ruled.insert(l);
+            }
         }
         free.extend(mine);
         by_ring.extend(new.iter().copied());
@@ -611,22 +708,15 @@ fn round_middles(was: &BodyDrawing, x: Changed, bent: &[u32]) -> Result<Changed,
                     numbers.insert(*p, l.iter().fold([0.0; 2], |a, x| [a[0] + x[0], a[1] + x[1]]));
                 }
             }
-            let piece = |(id, r): (&u32, &Vec<u32>)| Some(Piece { new: *id, from: r.iter().map(|p| numbers.get(p).copied()).collect::<Option<_>>()? });
-            let l = draft.went.areas.entry(*old).or_default();
-            l.retain(|p| p.new != *area);
-            l.extend(new.iter().zip(&rings).filter_map(piece));
+            pieces_told(&mut draft.went, *old, *area, &new, &rings, &numbers);
         }
     }
     let Changed { to, mut went, notes } = draft.done();
     let to = held(&net, to, &free)?;
-    // Of a four-sided area only its corners are told, in their own order (`Piece::from`).
-    let now = Net::of(&to)?;
-    for p in went.areas.values_mut().flatten().filter(|p| by_ring.contains(&p.new)) {
-        let (corners, Some(own)) = (now.corners(p.new), now.area(p.new)) else { continue };
-        if corners.len() == 4 {
-            p.from = corners.iter().filter_map(|c| own.ring.iter().position(|q| q == c)).map(|k| p.from[k]).collect();
-        }
-    }
+    // Between straight lines there is no curve to go round a bend with: it is an edge where it is sharp enough.
+    let ruled: Vec<u32> = to.lines.iter().map(|l| l.id).filter(|l| ruled.contains(l)).collect();
+    let to = if ruled.is_empty() { to } else { settle_new(to, &ruled)? };
+    by_corners(&mut went, &Net::of(&to)?, &by_ring);
     Ok(Changed { to, went, notes })
 }
 
@@ -980,12 +1070,15 @@ fn again<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, by_
     }
     let mut notes = names(part, notes);
     let Some(with_holes) = before.design().parts.held(part).and_then(|p| part_faces(p)).cloned() else { return Err(SohError::new(format!("part {part} has no faces"))) };
-    let (here, there) = (placed(old)?, placed(&to)?);
-    let (net, next) = (Net::of(&here)?, Net::of(&there)?);
-    let (was, now) = (skin(&here)?, skin(&there)?);
+    let (here, mut there) = (placed(old)?, placed(&to)?);
     // Faces that other rules made, or somebody by hand, lie beside the old skin and not on it.
     let older = if by_hand { SAME_FT } else { reach_in(before.design(), before.companion(), part, old) };
     let reach = if by_hand { reach_of(&here) } else { older };
+    for (k, turned) in halves_kept(&here, &there, &with_holes, reach)? {
+        (to.areas[k].turned, there.areas[k].turned) = (turned, turned);
+    }
+    let (net, next) = (Net::of(&here)?, Net::of(&there)?);
+    let (was, now) = (skin(&here)?, skin(&there)?);
     let same = same_faces(&was.faces, &now.faces);
     if is_open(&next) && !is_open(&net) {
         notes.extend(names(part, open_note(&next).into_iter().collect()));
@@ -1017,7 +1110,9 @@ fn again<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, by_
     }
     let lies = Lies::on(&was.faces);
     let ways = Ways::new(&net, &next, &went);
-    let kept = kept_areas(&was, &now);
+    let (kept, still) = (kept_areas(&was, &now, true), kept_areas(&was, &now, false));
+    // Drawn again from its lines it is lit by them. Else what nobody touched keeps the light it had, though the lines alone would give it another.
+    let lit = if by_hand { HashSet::new() } else { kept.clone() };
 
     let tool = |s: &State| -> Result<(Made<'static>, (Vec<BodyStep>, Vec<bool>, Vec<SheetMove>)), SohError> {
         let d = s.design();
@@ -1025,7 +1120,8 @@ fn again<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, by_
         let tiled = tiled_faces(d, s.companion(), &[part], false).into_iter().flat_map(|x| x.1).collect();
         let fresh = like(d, whole, &now.faces);
         let worn = Worn::of(whole, &was, &lies, reach, tiled, (fresh.faces() > 0).then(|| fresh.attr(0)));
-        let faces = dressed(&fresh, &worn, &looks_of(&now, &ways, &worn, &kept));
+        let untouched = |f: u32| lit.contains(&now.of[f as usize].area);
+        let faces = dressed(&fresh, &worn, &looks_of(&now, &ways, &worn, &kept, &still), &untouched);
         check_grown(d, tris(whole), tris(&faces), "", "the change").map_err(bare)?;
         let (design, told) = replace_geometry(d, part, &faces, &ReplaceGeometryOpts::default())?;
         // The steps go with the skin under them.
@@ -1035,7 +1131,7 @@ fn again<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, by_
         let mesh_of = |d: &Design| d.parts.held(part).and_then(|p| part_faces(p)).cloned();
         let Some(cut) = mesh_of(played.state.design()) else { return Err(SohError::new(format!("part {part} has no faces"))) };
         let cuts = Cuts::between(old, &to, &played, reach)?;
-        let painted = as_they_were(&cuts.dressed(&cut, whole, d, s.companion(), part)?, &worn);
+        let painted = as_they_were(&cuts.dressed(&cut, whole, d, s.companion(), part)?, &worn, &lit);
         let mut design = played.state.design().clone();
         if !Arc::ptr_eq(&painted, &cut) {
             design = replace_geometry(&design, part, &painted, &ReplaceGeometryOpts::default())?.0;
@@ -1071,40 +1167,102 @@ fn again<'a>(before: &'a State, part: PartId, old: &BodyDrawing, x: Changed, by_
 
 /// Whether two meshes are the same faces in the same order, to the bit, but for what they wear.
 fn same_faces(a: &Mesh, b: &Mesh) -> bool {
-    a.faces() == b.faces() && a.corners_len() == b.corners_len() && (0..a.faces()).all(|f| same_face((a, f), (b, f)))
+    a.faces() == b.faces() && a.corners_len() == b.corners_len() && (0..a.faces()).all(|f| same_face((a, f), (b, f), true))
 }
 
-fn same_face((a, f): (&Mesh, u32), (b, g): (&Mesh, u32)) -> bool {
-    let of = |m: &Mesh, f: u32| -> Vec<(Vec3, Vec3)> { m.shape.pos.view().iter_of(m.corners(f)).zip(m.nrm.view().iter_of(m.corners(f))).map(|(p, n)| (*p, *n)).collect() };
+/// `lit`: in their light too, and not by their places alone.
+fn same_face((a, f): (&Mesh, u32), (b, g): (&Mesh, u32), lit: bool) -> bool {
+    let of = |m: &Mesh, f: u32| -> Vec<(Vec3, Option<Vec3>)> { m.shape.pos.view().iter_of(m.corners(f)).zip(m.nrm.view().iter_of(m.corners(f))).map(|(p, n)| (*p, lit.then_some(*n))).collect() };
     a.kind(f) == b.kind(g) && of(a, f) == of(b, g)
 }
 
-/// The areas whose faces are to the bit as they were.
-fn kept_areas(was: &Skin, now: &Skin) -> HashSet<u32> {
+/// The bent areas of four corners whose points moved and whose two triangles don't wear the same, by their places in the list: whether the two part along the longer way now
+/// (`BodyArea::turned`), so that a border of paint or a break in the picture stays between the corners it is between.
+fn halves_kept(here: &BodyDrawing, there: &BodyDrawing, faces: &Arc<Mesh>, reach: f64) -> Result<Vec<(usize, bool)>, SohError> {
+    let olds: HashMap<u32, &[u32]> = here.areas.iter().map(|a| (a.id, &a.ring[..])).collect();
+    let places = |b: &BodyDrawing| -> HashMap<u32, Vec3> { b.points.iter().map(|p| (p.id, p.at)).collect() };
+    let (was, is) = (places(here), places(there));
+    let four = |ring: &[u32], at: &HashMap<u32, Vec3>| -> Option<[Vec3; 4]> { ring.iter().map(|p| at.get(p).copied()).collect::<Option<Vec<_>>>()?.try_into().ok() };
+    let bent = |at: &[Vec3; 4]| fitted_plane(at).is_some_and(|p| p.off > 1e-9);
+    // By the area: its place in the list, and where its corners were and are.
+    let mut asked: HashMap<u32, (usize, [Vec3; 4], [Vec3; 4])> = HashMap::new();
+    for (k, a) in there.areas.iter().enumerate().filter(|(_, a)| olds.get(&a.id) == Some(&&a.ring[..])) {
+        if let Some((p, q)) = four(&a.ring, &was).zip(four(&a.ring, &is)).filter(|(p, q)| p != q && bent(q)) {
+            asked.insert(a.id, (k, p, q));
+        }
+    }
+    if asked.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut tris: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (f, area) in (0..).zip(areas_within(here, faces, reach)?.iter()) {
+        if let Some(area) = area.filter(|a| asked.contains_key(a)) {
+            tris.entry(area).or_default().extend(faces.tris(f));
+        }
+    }
+    let mut out = vec![];
+    for (area, tris) in tris.into_iter().filter(|x| x.1.len() == 2) {
+        let (k, was, is) = &asked[&area];
+        let two = Wear::of(faces, tris);
+        let on = |i: usize, p: &Vec3| two.at(i).iter().any(|q| distance(p, q) <= 2.0 * FUZZ);
+        let cut: Vec<usize> = (0..4).filter(|c| on(0, &was[*c]) && on(1, &was[*c])).collect();
+        let ring = &there.areas[*k].ring;
+        if (cut == [0, 2] || cut == [1, 3]) && two.is_parted() {
+            out.push((*k, short_way(is, &[ring[0], ring[1], ring[2], ring[3]]) != (cut[0] == 0)));
+        }
+    }
+    Ok(out)
+}
+
+/// The areas whose faces are to the bit where they were; with `lit` in their light too.
+fn kept_areas(was: &Skin, now: &Skin, lit: bool) -> HashSet<u32> {
     let by_area = |s: &Skin| {
         let mut out: HashMap<u32, Vec<u32>> = HashMap::new();
         (0..).zip(&s.of).for_each(|(f, of)| out.entry(of.area).or_default().push(f));
         out
     };
     let (a, b) = (by_area(was), by_area(now));
-    let same = |x: &Vec<u32>, y: &Vec<u32>| x.len() == y.len() && x.iter().zip(y).all(|(f, g)| same_face((&was.faces, *f), (&now.faces, *g)));
+    let same = |x: &Vec<u32>, y: &Vec<u32>| x.len() == y.len() && x.iter().zip(y).all(|(f, g)| same_face((&was.faces, *f), (&now.faces, *g), lit));
     a.iter().filter(|(id, l)| b.get(id).is_some_and(|m| same(l, m))).map(|x| *x.0).collect()
 }
 
-/// Where each face of the new skin has its look from.
-fn looks_of(now: &Skin, ways: &Ways, worn: &Worn, kept: &HashSet<u32>) -> Vec<Look> {
+/// Where each face of the new skin has its look from. `kept`: the areas that are as they were, `still`: those that are where they were, in another light or not.
+fn looks_of(now: &Skin, ways: &Ways, worn: &Worn, kept: &HashSet<u32>, still: &HashSet<u32>) -> Vec<Look> {
     let m = &now.faces;
     let bits = |p: &Vec3| p.map(|x| (x + 0.0).to_bits());
     // The new body's points that the old one had, by where they are.
     let olds: HashMap<[u64; 3], u32> = ways.now.body.points.iter().filter(|p| ways.was.point(p.id).is_some()).map(|p| (bits(&p.at), p.id)).collect();
+    let mut faces_on: HashMap<u32, Vec<u32>> = HashMap::new();
+    (0..).zip(&now.of).for_each(|(f, of)| faces_on.entry(of.area).or_default().push(f));
+    // The areas that take their stored faces over whole.
+    let mut taken: HashMap<u32, Rc<[Taken]>> = HashMap::new();
+    for (area, faces) in &faces_on {
+        let still = still.contains(area);
+        let asked = if still { faces.iter().any(|f| worn.same(m, *f).is_none()) } else { ways.is_itself(*area) && worn.is_parted(*area) };
+        if !asked {
+            continue;
+        }
+        let ring = ways.was.area(*area).map_or(&[][..], |a| &a.ring);
+        let was = |p: &Vec3| if still { Some(*p) } else { olds.get(&bits(p)).filter(|id| ring.contains(id)).map(|id| ways.was.at(*id)) };
+        let corners = faces.iter().flat_map(|f| m.corners(*f)).map(|c| {
+            let p = m.shape.pos.view().at(c);
+            Some([was(p)?, *p, *m.nrm.view().at(c)])
+        });
+        if let Some(t) = corners.collect::<Option<Vec<_>>>().and_then(|c| worn.taken(*area, &c)) {
+            taken.insert(*area, t);
+        }
+    }
     let one = |f: u32| -> Option<Look> {
         let of = &now.of[f as usize];
         let corners = || m.shape.pos.view().iter_of(m.corners(f));
         let order = corner_order(m.kind(f));
+        if let Some(faces) = taken.get(&of.area) {
+            return Some(Look::Taken { faces: faces.clone(), first: faces_on[&of.area][0] == f });
+        }
+        if let Some(g) = worn.same(m, f).filter(|_| still.contains(&of.area)) {
+            return Some(Look::Same(g));
+        }
         if kept.contains(&of.area) {
-            if let Some(g) = worn.same(m, f) {
-                return Some(Look::Same(g));
-            }
             let was: Vec<Vec3> = corners().copied().collect();
             return Some(Look::Worn { tri: worn.nearest(of.area, &mean3(&was))?, was });
         }

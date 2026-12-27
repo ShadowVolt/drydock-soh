@@ -15,7 +15,7 @@ use super::edges::{chosen_edges, room_edges, with_chosen_edges, Holds};
 use super::extent::refuse;
 use super::filled::filled_of;
 use super::fit::{fit_walked, CELL_FT, COARSE_CELL_FT, FIT_DEFAULTS};
-use super::follow::{attached_go_along, follow, plan_shift, Shift};
+use super::follow::{attached_go_along, follow, plan_shift, say_apart, Shift};
 use super::given::RoomRef;
 use super::gravity::{down_at, fit_notes};
 use super::hands::{As, Grab, GrabAsk, Held, Named, PullTo, Which};
@@ -360,7 +360,9 @@ fn reshaped(w: &mut Work, start: &State, key: &Text, next: RoomRecord, goes: Goe
     let mut what = follow(w, start, &shift, &moved, &plan)?;
     touch(w, start, key, &mut what)?;
     let left = hand_on_anew(w, key, &had)?;
+    let settled = w.rooms();
     remake(w, &what)?;
+    say_apart(w, std::slice::from_ref(key), &settled);
     if let Some(left) = left {
         retie(w, left, std::slice::from_ref(key))?;
     } else if attached_go_along(w, start, &mut HashSet::new())? {

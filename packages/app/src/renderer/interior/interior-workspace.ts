@@ -47,7 +47,7 @@ import { Shelf } from './shelf';
 import { ThingCard } from './things/thing-card';
 import { deleteHeld } from './hands/delete-held';
 import { handEntries } from './hands/menu';
-import { extent, outlineOf } from './hands/rooms-place';
+import { extent, outlineOf, unbarred } from './hands/rooms-place';
 import './interior.css';
 
 /** Which groups of the columns are closed, kept while the window is open. */
@@ -310,7 +310,7 @@ class InteriorTab {
     const { rooms } = this.state;
     if (rooms.length) {
       // A room that nothing is drawn of is where people can be in it.
-      const within = view.scene.boxOf(rooms.flatMap((r) => this.state.row(r)?.contents ?? []));
+      const within = view.scene.boxOf(unbarred(this.d.host().design, rooms.flatMap((r) => this.state.row(r)?.contents ?? [])));
       const places = [...rooms.flatMap((r) => outlineOf(this.d, r).flat()), ...(within ? [within.min, within.max] : [])];
       return places.length ? view.frameOn(extent(places)) : undefined;
     }

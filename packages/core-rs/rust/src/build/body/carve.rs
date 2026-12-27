@@ -6,6 +6,7 @@
 //!   where it hasn't four sides.
 //! - **A stretch straight along `u` or `v` is a cubic to the last digit,** and so are the two patches beside it. Any other is the cubic that comes nearest, and where that
 //!   leaves the skin it gets a point more.
+//! - **On a body of straight lines** a line over an area with straight sides is straight as well, in one piece from place to place, and doesn't follow the twist of one whose corners lie in no plane.
 //! - **A loose end inside an area parts nothing** and is left off. A closed line inside an area is joined to the area's rim, as no area can have a hole in it.
 //! - **A bent piece without four sides** is parted at once, from its middle to the middles of its sides, on the old skin: left to `make::settled`, which knows the new net
 //!   alone, it would move.
@@ -135,6 +136,9 @@ struct RimLine {
 struct Cut {
     /// `flat`: its pieces are flat whatever their corners, and no line leaves its plane.
     surface: Surface,
+    /// All of its rim is straight, on a body whose new lines are straight, and nobody shaped its middle: then what parts it is straight too, also where its corners don't lie
+    /// in one plane. Curved lines there would swell as soon as a point of theirs is pulled, between faces that don't.
+    straight: bool,
     rim: Vec<RimLine>,
     edges: Vec<Edge>,
 }
@@ -403,12 +407,12 @@ impl<'n> Carve<'n> {
         self.cuts.insert(area, cut);
     }
 
-    /// Points more on lines that one cubic can't keep on the skin.
+    /// Points more on lines that one cubic can't keep on the skin. A line that is straight in any case gets none.
     fn kept_on_skin(&mut self, area: u32) {
         let Some(mut cut) = self.cuts.remove(&area) else { return };
         let mut todo: Vec<(Edge, u32)> = std::mem::take(&mut cut.edges).into_iter().map(|e| (e, 0)).collect();
         while let Some((e, deep)) = todo.pop() {
-            if deep >= DEEPEST || cut.follows(&e) {
+            if cut.straight || deep >= DEEPEST || cut.follows(&e) {
                 cut.edges.push(e);
                 continue;
             }
@@ -620,7 +624,7 @@ impl<'n> Carve<'n> {
                 let level = apart(&c, &plain) <= 1e-7;
                 let id = draft.line(a, b);
                 draft.change_line(id, |l| {
-                    l.straight = l.straight && level;
+                    l.straight = l.straight && (level || cut.straight);
                     let [p, q] = handles(if level { &plain } else { &c });
                     l.handles = (!l.straight).then_some(if l.ends[0] == a { [p, q] } else { [q, p] });
                     l.held = true;
@@ -656,7 +660,7 @@ impl<'n> Carve<'n> {
                 from.iter_mut().filter(|x| x[1] >= 1.0 - 1e-9).for_each(|x| x[0] = middle);
             }
             draft.went.areas.entry(*area).or_default().push(Piece { new: *new, from });
-            if corners.len() != 4 || cut.surface.flat {
+            if corners.len() != 4 || cut.surface.flat || cut.straight {
                 continue;
             }
             let first = halves.iter().position(|h| ids[&h.from] == corners[0]).unwrap_or(0);
@@ -723,7 +727,8 @@ impl Cut {
                 rim.push(RimLine { line: *line, forward: net.goes_along(area, *line), from: *from, path });
             }
         }
-        Ok(Cut { surface, rim, edges: vec![] })
+        let straight = net.body.plain_lines && net.area(area).is_some_and(|a| a.inner.is_none()) && own.sides.iter().flat_map(|s| &s.lines).all(|l| net.line_by(*l).is_some_and(|l| l.straight));
+        Ok(Cut { surface, straight, rim, edges: vec![] })
     }
 
     fn uv(&self, net: &Net, on: &On) -> Vec2 {

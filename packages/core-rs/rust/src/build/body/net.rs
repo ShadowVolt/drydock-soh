@@ -7,7 +7,7 @@
 //!   straight, by their own handles where they have some.
 //! - **A line on an open rim counts as hard,** as it has one area beside it.
 //! - **A side of an area** is a line, or several: two neighbors are one side where the first runs on into the second, or where the corner between them opens to 170
-//!   degrees or more, but for an area of four points where no line runs on, which has four sides at any angle. An area all of whose lines run on, as the end of a cylinder, has one side and no corner.
+//!   degrees or more, but for an area of four points where no line runs on or all are straight, which has four sides at any angle. An area all of whose lines run on, as the end of a cylinder, has one side and no corner.
 //! - **The tools work in the ship's coordinates.** `placed` works a body's frame into its points, and `unplaced` takes it out again. What a tool didn't touch
 //!   comes back bit for bit.
 //! - **The curves are made in the body's own frame** all the same: `made_at` and its like give what the rules look at, `out` leads back.
@@ -353,8 +353,10 @@ impl<'a> Net<'a> {
         let len = a.ring.len();
         // The way the ring itself faces: in a mirrored frame that is inward, and its corners turn with it.
         let n = newell(&a.ring.iter().map(|p| self.made_at(*p)).collect::<Vec<_>>());
-        // Four points between which no line runs on are four corners, however wide one opens: with fewer the area would have to be parted.
-        let four = len == 4 && (0..4).all(|k| self.runs_on(lines[(k + 3) % 4], a.ring[k]) != Some(lines[k]));
+        // Four points between which no line runs on are four corners, however wide one opens: with fewer the area would have to be parted. Straight lines have no bend to
+        // run on with, as those round a loose panel, two hard ones at each point.
+        let straight = |l: &u32| self.line_by(*l).is_some_and(|l| l.straight);
+        let four = len == 4 && (lines.iter().all(straight) || (0..4).all(|k| self.runs_on(lines[(k + 3) % 4], a.ring[k]) != Some(lines[k])));
         let corner: Vec<bool> = (0..len).map(|k| four || self.has_corner(&a.ring, &lines, k, &n)).collect();
         let Some(first) = corner.iter().position(|c| *c) else { return vec![(a.ring[0], lines)] };
         let mut out: Vec<(u32, Vec<u32>)> = vec![];

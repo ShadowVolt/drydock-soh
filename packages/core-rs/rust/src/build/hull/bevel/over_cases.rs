@@ -19,7 +19,6 @@ use crate::given::OneOrFour;
 use crate::js::jsmath::{cos, sin};
 use crate::mesh::{Columns, Mesh};
 use crate::vec3::{Vec3, cross, distance, dot, length, newell, sub, unit_recip};
-use crate::wire::Value;
 use std::sync::Arc;
 
 /// A box form with rounded corners along y, 24 by 12 ft and narrowing over 30 ft, of `n` sections.
@@ -187,8 +186,8 @@ fn a_corner_that_cant_be_turned_is_left_crisp_and_named() {
 
 #[test]
 fn nothing_at_all_is_refused_as_now() {
-    // Wider than the whole form.
-    let (m, o) = (cut(16, 0), of(20.0, None, None));
+    // Far wider than the whole form.
+    let (m, o) = (cut(16, 0), of(400.0, None, None));
     let h = Arc::new(to_mesh(&m));
     // As the edges without the upright are, which stays crisp at any width.
     let (rest, _) = without_odd(&h, &select_edges(&h, &rim(), "test").unwrap()).unwrap();
@@ -379,13 +378,9 @@ fn stepped_block() -> Arc<Mesh> {
 fn a_corner_of_three_beveled_edges_is_never_drawn_to_a_point() {
     // The step is 5 ft thick: too little for 3.3 ft from above and from below.
     let (m, sel) = (stepped_block(), EdgeSelector::SharperThanDeg { sharper_than_deg: 30.0, within: None });
-    let e = bevel_as(&m, &sel, &of(3.3, None, None), "test", None).map_err(SohError::from).err().unwrap();
-    assert!(e.message.contains("the widest that fits is") && e.message.contains("three or more of them meet at"), "{}", e.message);
-    // The width it names builds with the same edges, and turns every such corner.
-    let Some(Value::Obj(o)) = &e.suggest else { panic!("no width is suggested") };
-    let Some(Value::Num(w)) = o.get("value") else { panic!("no number is suggested") };
-    assert!(*w > 2.0 && *w < 2.5, "{w}");
-    let r = made(&m, &sel, &of(*w, None, None));
+    // So it is as wide as there is room for, and turns every such corner.
+    let r = made(&m, &sel, &of(3.3, None, None));
+    assert!(r.width > 2.0 && r.width < 2.5, "{}", r.width);
     check_closed(&r.faces);
     assert!(!r.over && r.crisp.len() == 3 && r.crisp.iter().all(|c| c.why == CrispWhy::InnerCorner), "{:?}", r.crisp);
 }

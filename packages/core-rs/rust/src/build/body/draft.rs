@@ -5,7 +5,7 @@
 //! A tool that parts, joins or hardens lines ends with `Draft::held`, or with `held` and then `done`: what it didn't mean to change keeps its shape there.
 
 use super::cubic::{apart, handles, part, Cubic};
-use super::curve::{curve, cut};
+use super::curve::{angle, curve, cut};
 use super::net::{pair, Net, OnLine};
 use super::patch::Surfaces;
 use super::surface::{inner_for, Surface};
@@ -13,13 +13,15 @@ use super::went::{Changed, Piece, Went};
 use crate::build::hull::frames::point_text;
 use crate::companion::body::{BodyArea, BodyDrawing, BodyLine, BodyPoint};
 use crate::format::errors::SohError;
-use crate::vec3::{mid, Vec3};
+use crate::vec3::{mid, scale, Vec3};
 use std::collections::{HashMap, HashSet};
 
 /// What keeps its shape to within this counts as the same: a tenth of what a cut may move.
 const HELD_FT: f64 = 1e-7;
 /// A place on a line this near to a point of it, as a share of the line, is that point (net.rs `AT_END`).
 const AT_POINT: f64 = 1e-6;
+/// 7.5 degrees: a line that bends less is drawn in one step (skin.rs `STEP`).
+const NEARLY_STRAIGHT: f64 = std::f64::consts::PI / 24.0;
 
 pub struct Draft {
     pub to: BodyDrawing,
@@ -286,12 +288,30 @@ fn lines_held(to: &mut BodyDrawing, want: &[(u32, Cubic, bool)], own: &HashSet<u
     }
 }
 
+/// Whether a line with these handles bends so little that it is drawn in one step. One that a tool would hold so on a body of straight lines stands for a straight one.
+pub(super) fn nearly_straight([h, g]: &[Vec3; 2]) -> bool {
+    angle(h, &scale(g, -1.0)) < NEARLY_STRAIGHT
+}
+
 /// Lets the lines that `goes` names go by the rules again where a tool held them (`BodyLine::held`), and with each the inner points beside it, which were kept for that curve.
 /// Handles that somebody set stay. For every edit that pulls at a line or says anew what runs on.
+///
+/// On a body whose lines are straight until somebody curves them, and where nobody has, a tool held lines all the same, a few degrees bent over a twisted face. By the rules
+/// for curves the faces beside those would swell between others that don't, whichever of their lines or of those beside them is pulled, so all of them become the straight lines they stand for.
 pub fn let_go(b: &mut BodyDrawing, goes: impl Fn(&BodyLine) -> bool) {
+    let stands_for_straight = |l: &BodyLine| l.straight || (l.held && l.handles.is_some_and(|h| nearly_straight(&h)));
+    let plain = b.plain_lines && b.lines.iter().any(|l| l.held && !l.straight) && b.lines.iter().all(stands_for_straight) && {
+        // Those beside an area that bends decide how it does, so it is pulled along with them.
+        let round = |a: &BodyArea| (0..a.ring.len()).map(|k| pair(a.ring[k], a.ring[(k + 1) % a.ring.len()])).collect::<Vec<_>>();
+        let named = |f: &dyn Fn(&BodyLine) -> bool| b.lines.iter().filter(|l| f(l)).map(|l| pair(l.ends[0], l.ends[1])).collect::<HashSet<_>>();
+        let (pulled, bent) = (named(&goes), named(&|l| l.held && !l.straight));
+        let near: HashSet<[u32; 2]> = b.areas.iter().map(round).filter(|r| r.iter().any(|l| pulled.contains(l))).flatten().collect();
+        b.areas.iter().map(round).any(|r| r.iter().any(|l| bent.contains(l)) && r.iter().any(|l| near.contains(l)))
+    };
     let mut free: HashSet<[u32; 2]> = HashSet::new();
-    for l in b.lines.iter_mut().filter(|l| l.held && goes(l)) {
+    for l in b.lines.iter_mut().filter(|l| l.held && (goes(l) || plain)) {
         (l.handles, l.held) = (None, false);
+        l.straight |= plain;
         free.insert(pair(l.ends[0], l.ends[1]));
     }
     for a in b.areas.iter_mut().filter(|a| a.inner.is_some()) {

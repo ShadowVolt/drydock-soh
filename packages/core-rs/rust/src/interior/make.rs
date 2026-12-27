@@ -7,7 +7,7 @@ use super::contents::{is_joint, own_parts, room_contents, Why};
 use super::open_ends::mouths_back;
 use super::edges::edge_barriers;
 use super::extent::{is_filled, meets, middle_of, part_bounds, refuse, walked_bounds, walked_space};
-use super::follow::{attached_go_along, beside};
+use super::follow::{attached_go_along, beside, say_apart};
 use super::given::RoomRef;
 use super::filled::{filled, inset_for, roomiest_in, FilledSpace, NoSpace};
 use super::gravity::{carry_patches, gravity_notes, is_player_space, walked_parts};
@@ -1066,6 +1066,7 @@ pub(super) fn reshape(w: &mut Work, key: &Text, shape: &RoomShape, opts: &NewSha
     walked_too(w, &key, opts)?;
     let left = hand_on_anew(w, &key, &had)?;
     remake_beside(w, &start, Remake { rooms: vec![key.clone()], ..Remake::default() })?;
+    say_apart(w, std::slice::from_ref(&key), &start);
     if let Some(left) = left {
         retie(w, left, std::slice::from_ref(&key))?;
     } else if attached_go_along(w, &before, &mut HashSet::new())? {

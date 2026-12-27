@@ -610,8 +610,11 @@ pub(super) struct OnWall {
 /// The part of an outline that lies on a room's wall: all of it, or less where the wall is lower, narrower or starts higher. None where there is no wall. `o` in the
 /// room's frame, +z into the room.
 pub(super) fn on_wall(w: &Work, r: &RoomRecord, o: &Opening) -> Result<Option<OnWall>, SohError> {
+    /// A corner has to be on the wall with so much to spare, or one that is a hair further off when it is asked for again takes the joint apart.
+    const SPARE_FT: f64 = 0.005;
     let outline = o.straight();
-    let Some(sheet) = Sheet::under(&skin_of(w, r)?, o, &outline)?.and_then(|s| s.joined_at(&middle2(&outline))) else { return Ok(None) };
+    let skin = skin_of(w, r)?;
+    let Some(sheet) = Sheet::under(&skin, o, &outline)?.and_then(|s| s.joined_at(&middle2(&outline))) else { return Ok(None) };
     let mut all = vec![PlanOutline { id: 0, points: outline.clone() }];
     all.extend(sheet.tris.iter().map(|(_, t)| PlanOutline { id: 1, points: t.iter().map(|p| [p[0], p[1]]).collect() }));
     let map = arrange(&all)?;
@@ -619,7 +622,9 @@ pub(super) fn on_wall(w: &Work, r: &RoomRecord, o: &Opening) -> Result<Option<On
     let on = loops.map(|l| l.iter().map(|i| map.points[*i as usize]).collect::<Vec<Vec2>>()).max_by(|a, b| area_twice(a).abs().total_cmp(&area_twice(b).abs()));
     let Some(on) = on else { return Ok(None) };
     let round: f64 = (0..outline.len()).map(|i| hypot2(outline[(i + 1) % outline.len()][0] - outline[i][0], outline[(i + 1) % outline.len()][1] - outline[i][1])).sum();
-    let outline = if area_twice(&outline) - area_twice(&on).abs() <= 2.0 * TO_EDGE_FT * 0.5 * round { outline } else { straightened(&on) };
+    // All of it where next to nothing is off the wall. That is asked of each corner too, as `wall_under` does: an inch over the whole of one side is a small area as well.
+    let corners_on = skin.of.is_none() || outline.iter().all(|p| sheet.at(p).is_some_and(|x| x.1 <= off_wall_ft(r) - SPARE_FT));
+    let outline = if corners_on && area_twice(&outline) - area_twice(&on).abs() <= 2.0 * TO_EDGE_FT * 0.5 * round { outline } else { straightened(&on) };
     if outline.len() < 3 {
         return Ok(None);
     }
@@ -661,6 +666,12 @@ pub(super) fn straightened(l: &[Vec2]) -> Vec<Vec2> {
     out
 }
 
+/// How far off a room's wall a corner of an opening may be and still be on it. A curve's flats lie inside it by as much as the walls are cut to, so the foot of a wall on a floor that curves is
+/// that much over a level sill.
+fn off_wall_ft(r: &RoomRecord) -> f64 {
+    if is_round(&r.seen) { TO_EDGE_FT + ROUND_WALL_FT } else { TO_EDGE_FT }
+}
+
 /// A room's wall under an opening, or why there is none: `o` in the room's frame, +z into the room.
 pub(super) fn wall_under(w: &Work, r: &RoomRecord, o: &Opening) -> Result<Result<WallUnder, GapReason>, SohError> {
     let skin = skin_of(w, r)?;
@@ -671,9 +682,8 @@ pub(super) fn wall_under(w: &Work, r: &RoomRecord, o: &Opening) -> Result<Result
     let first = sheet.tris[0].0;
     let under = |p: &Vec2| sheet.at(p).map(|(nth, far, z)| (sheet.tris[nth].0, far, z));
     // Every corner on the wall, or a snap off its end; and wall along most of its sides. The wall is known without
-    // the holes Drydock keeps in it, so wall on either side of the outline will do: a side of it may be the wall's own end, and all of them where it takes the wall whole. A curve's flats lie inside it by as much as the walls are cut to, so the foot of a wall on a floor that
-    // curves is that much over a level sill.
-    let off = if is_round(&r.seen) { TO_EDGE_FT + ROUND_WALL_FT } else { TO_EDGE_FT };
+    // the holes Drydock keeps in it, so wall on either side of the outline will do: a side of it may be the wall's own end, and all of them where it takes the wall whole.
+    let off = off_wall_ft(r);
     let mut rim = vec![];
     // A model or a hull may have a hole of the user's own there, or end short of a corner.
     let mut on_it = true;
@@ -700,13 +710,14 @@ pub(super) fn wall_under(w: &Work, r: &RoomRecord, o: &Opening) -> Result<Result
 }
 
 /// The openings in a room's plain surfaces, in its frame: a door's, an opening's, a window's, a lift stop's, an entrance's, or where
-/// steps go through a floor, by link. Each has its +z into this room.
+/// steps go through a floor, by link; also where steps go up out of the room from a platform in it. Each has its +z into this room.
 pub fn openings_of(c: &Companion, room: &Text) -> Result<Vec<(Text, Opening)>, SohError> {
     let Some(e) = &c.rooms else { return Ok(vec![]) };
     let mut out = vec![];
     for (key, l) in e.links.iter().filter(|(_, l)| !l.planned) {
         let mine = |x: &LinkEnd| matches!(x, LinkEnd::Room { room: r, .. } if r == room);
-        if !l.ends.iter().any(mine) {
+        let steps = matches!(l.kind, RoomLinkKind::Ladder | RoomLinkKind::Stairs | RoomLinkKind::Slope);
+        if !l.ends.iter().any(mine) && !(steps && super::steps::up_from_platform_in(e, l, room)) {
             continue;
         }
         let made = made_of(l);

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! One case for each reason a joint comes apart, and one for each rule of what belongs to a room.
 
-use super::kit::{also, at, door, gaps, links, made, moves, room, rooms, says, two_rooms};
+use super::kit::{also, at, door, gaps, links, made, moves, room, rooms, says, ship, two_rooms};
 use super::{bytes, moved_off, sound, there_and_back};
 use crate::companion::{GapReason, OwnedJob, Run, Space, Text};
 use crate::format::parts::PartId;
 use crate::interior::contents::{owners, room_contents, Why};
 use crate::interior::follow::plan_follow;
+use crate::interior::openings::size_of;
 use crate::interior::runs::run_length;
 use crate::model::edit::State;
 use crate::model::mat4::Mat4;
@@ -190,4 +191,78 @@ fn each_rule_of_what_belongs_to_a_room_has_its_case() {
         assert!((q[1] - p[1] + 3.0).abs() < 1e-9 && (q[0] - p[0]).abs() < 1e-9, "part {id} went {p:?} to {q:?}");
     }
     assert_eq!([b, c].map(|id| middle(&s, id)), [b, c].map(|id| middle(&went, id)));
+}
+
+/// A room 20 ft square and 10 high, its middle at an x, with a hallway out of its wall at y 10 that is `wide` and `high`.
+fn hall_with_a_way(x: f64, wide: f64, high: f64) -> State {
+    let way = format!(r#"{{"op":"addCorridor","args":[{{"run":{{"start":[0,10,0],"legs":[{{"id":"l1","to":[0,30,0]}}],"closed":false,"width":{wide:?},"height":{high:?}}},"name":"Way"}}]}}"#);
+    ship([-60.0, -60.0, -20.0], [60.0, 60.0, 60.0], &[made("box", "Hall", [20.0, 20.0, 10.0], &at([x, 0.0, 0.0])), way])
+}
+
+/// Whether a room's joints say they came apart.
+fn told_apart(notes: &[String]) -> bool {
+    notes.iter().any(|n| n.starts_with("The connection between") && n.contains("came apart"))
+}
+
+/// How wide and how high the only joint is.
+fn open_size(s: &State) -> [f64; 2] {
+    size_of(&links(s)[0].outline)
+}
+
+/// A wall that goes a little past the hallway's end takes that much of the opening, as one that goes far does.
+#[test]
+fn a_hallway_stays_joined_however_little_a_wall_goes() {
+    const LITTLE: [f64; 9] = [0.02, 0.04, 0.045, 0.05, 0.08, 0.1, 0.15, 0.2, 0.5];
+    for wide in [4.0, 8.0, 16.0] {
+        let s = hall_with_a_way(0.0, wide, 10.0);
+        for by in LITTLE {
+            for side in ["ceiling", "floor"] {
+                let resize = |by: f64| format!(r#"{{"op":"resizeRoom","args":["$Hall","{side}",{by:?}]}}"#);
+                let (less, notes) = says(&s, &resize(-by)).unwrap();
+                let what = format!("a hallway {wide} ft wide, the {side} in by {by}");
+                assert_eq!((gaps(&less), told_apart(&notes)), (vec![None], false), "{what}");
+                assert!((open_size(&less)[1] - (10.0 - by)).abs() <= 0.051, "{what}: {:?}", open_size(&less));
+                let back = also(&less, &resize(by));
+                assert!(gaps(&back) == [None] && (open_size(&back)[1] - 10.0).abs() < 0.01, "{what}, and back: {:?}", open_size(&back));
+            }
+        }
+    }
+    // The wall beside it: the room's side is where the hallway's is.
+    let s = hall_with_a_way(6.0, 8.0, 10.0);
+    for by in LITTLE {
+        let less = also(&s, &format!(r#"{{"op":"resizeRoom","args":["$Hall","p1.3",{:?}]}}"#, -by));
+        assert!(gaps(&less) == [None] && (open_size(&less)[0] - (8.0 - by)).abs() <= 0.051, "the wall beside it in by {by}: {:?}", open_size(&less));
+    }
+    // Drawn a little higher than the room.
+    for high in [10.04, 10.06, 10.1, 10.2, 10.5] {
+        assert_eq!(gaps(&hall_with_a_way(0.0, 8.0, high)), [None], "drawn {high} ft high");
+    }
+}
+
+/// The same for one that opens onto a platform at the room's wall, whose opening is in that wall.
+#[test]
+fn a_hallway_onto_a_platform_stays_joined() {
+    let deck = made("box", "Deck", [20.0, 10.0, 5.0], &at([0.0, 5.0, 3.0])).replace(r#"{"name":"Deck"}"#, r#"{"name":"Deck","platform":{"in":"$Hall"}}"#);
+    let way = r#"{"op":"addCorridor","args":[{"run":{"start":[0,10,3],"legs":[{"id":"l1","to":[0,30,3]}],"closed":false,"width":8,"height":10},"name":"Way"}]}"#.to_owned();
+    let s = ship([-60.0, -60.0, -20.0], [60.0, 60.0, 60.0], &[made("box", "Hall", [20.0, 20.0, 13.0], &at([0.0; 3])), deck, way]);
+    assert_eq!(gaps(&s), [None]);
+    for by in [0.05, 0.1, 0.15, 0.5, 2.0] {
+        assert_eq!(gaps(&also(&s, &format!(r#"{{"op":"resizeRoom","args":["$Hall","ceiling",{:?}]}}"#, -by))), [None], "the ceiling down by {by}");
+    }
+}
+
+/// A door doesn't go along with the wall's top. Where that comes under it the two rooms are apart, and the step says so.
+#[test]
+fn a_door_too_high_for_its_wall_comes_apart_and_says_so() {
+    let next = [made("box", "Hall", [20.0, 20.0, 10.0], &at([0.0; 3])), made("box", "Next", [20.0, 20.0, 10.0], &at([0.0, 20.0, 0.0]))];
+    let s = ship([-60.0, -60.0, -20.0], [60.0, 60.0, 60.0], &[&next[..], &[joint("door", "Hall", "Next", &door([0.0, 10.0, 0.0], [0.0, -1.0, 0.0], UP))]].concat());
+    assert_eq!(gaps(&s), [None]);
+    // It is 7 ft high.
+    let lower = |by: f64| format!(r#"{{"op":"resizeRoom","args":["$Hall","ceiling",{:?}]}}"#, -by);
+    let shape = |high: f64| format!(r#"{{"op":"reshapeRoom","args":["$Hall",{{"starter":"box","size":[20,20,{high:?}],"frame":{:?}}}]}}"#, at([0.0; 3]));
+    for (edit, stays) in [(lower(0.1), true), (lower(2.5), true), (lower(3.1), false), (lower(4.0), false), (shape(7.5), true), (shape(6.0), false)] {
+        let (now, notes) = says(&s, &edit).unwrap();
+        assert_eq!((gaps(&now), told_apart(&notes)), (vec![(!stays).then_some(GapReason::TooShort)], !stays), "{edit}: {notes:?}");
+        assert_eq!(notes.iter().filter(|n| n.contains("came apart")).count(), usize::from(!stays), "said once: {notes:?}");
+    }
 }

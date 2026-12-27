@@ -6,7 +6,7 @@
 // `!(a > b)` is as the original has it: true for a NaN.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::needless_range_loop)]
 
-use crate::build::hull::bevel::common::{DEG, Edge, FarEnds, FlatFace, Joint, JointCap, JointNotch, MIN_BEND_DEG, Plan, Region, flat_faces_of, place_of};
+use crate::build::hull::bevel::common::{DEG, Edge, FarEnds, FlatFace, Joint, JointCap, JointNotch, MIN_BEND_DEG, Plan, Region, Sector, flat_faces_of, place_of};
 use crate::build::hull::frames::point_text as at;
 use crate::build::hull::kernel::{EdgeUses, HullMesh, edge_uses, plane_axes};
 use crate::build::hull::push_pull::region_loops_in;
@@ -319,7 +319,73 @@ fn far_end(f: &Faces<'_>, v: u32, e: &Edge) -> Result<(JointCap, Vec3), &'static
     // at a concave edge it is filled in, and the cap faces back.
     let convex = dot(&f.regions[e.r1].n, &e.i2) < 0.0;
     let plane = if convex { n } else { scale(&n, -1.0) };
-    Ok((JointCap { faces: [g1, past[past.len() - 1]], next, dir, per: sin.map(|s| 1.0 / s), past }, plane))
+    Ok((JointCap { faces: [g1, past[past.len() - 1]], next, dir, per: sin.map(|s| 1.0 / s), past, on: false }, plane))
+}
+
+/// What lies between the beveled edges `es` round v, in order; None where the mesh is open there or meets itself, where a face has the
+/// corner twice, or where one turns inwards so that its cut lines meet no edge of it.
+fn ring_of(f: &Faces<'_>, v: u32, es: &[usize], edges: &[Edge], bevelled: &JsMap<(u32, u32), usize>) -> Option<Vec<Sector>> {
+    let round = f.corners.get(&v)?;
+    let region = |t: u32| f.region_of[t as usize];
+    let away = |x: u32| unit(&sub(f.pos(x), f.pos(v)));
+    let first = edges[es[0]].next(v);
+    let (mut t, mut via, mut from) = (*f.uses.get(&key_of(v, first))?.first()?, first, es[0]);
+    let mut out: Vec<Sector> = vec![];
+    let (mut fan, mut next) = (vec![region(t)?], vec![]);
+    for step in 1.. {
+        let c = f.m.tris[t as usize].v.into_iter().find(|x| *x != v && *x != via)?;
+        let across = match f.uses.get(&key_of(v, c)).map(|l| &l[..]) {
+            Some([a, b]) if *a == t => *b,
+            Some([a, b]) if *b == t => *a,
+            _ => return None,
+        };
+        if let Some(&to) = bevelled.get(&key_of(v, c)) {
+            let (e, g) = (&edges[from], &edges[to]);
+            let dir: Vec<Vec3> = next.iter().map(|x| away(*x)).collect();
+            let (r, q) = (fan[0], *fan.last()?);
+            let (de, df) = match (dir.first(), dir.last()) {
+                (Some(a), Some(b)) => (dot(a, &e.into(r)), dot(b, &g.into(q))),
+                _ => (dot(&g.away(v), &e.into(r)), dot(&e.away(v), &g.into(r))),
+            };
+            if !(e.beside(r) && g.beside(q) && de > 1e-6 && df > 1e-6) {
+                return None;
+            }
+            out.push(Sector { from, to, fan: std::mem::replace(&mut fan, vec![region(across)?]), next: std::mem::take(&mut next), dir, ke: 1.0 / de, kf: 1.0 / df });
+            from = to;
+        } else if region(across) != region(t) {
+            next.push(c);
+            fan.push(region(across)?);
+        }
+        if c == first {
+            if step != round.len() {
+                return None;
+            }
+            break;
+        }
+        if step >= round.len() {
+            return None;
+        }
+        (t, via) = (across, c);
+    }
+    let mut seen = HashSet::new();
+    (out.len() == es.len() && out.iter().flat_map(|s| &s.fan).all(|r| seen.insert(*r))).then_some(out)
+}
+
+/// The plane in which the strip of `e` ends at v, where only the two faces beside it meet and the mesh is open past them, as a box
+/// without its floor is at the foot of an upright: that of the two open edges there, so the strip's end lies on the rim. None
+/// where the crease goes on past v.
+fn rim_end(f: &Faces<'_>, v: u32, e: &Edge) -> Option<Vec3> {
+    let mut open: Vec<(usize, u32)> = vec![];
+    for t in f.corners.get(&v)? {
+        for x in f.m.tris[*t as usize].v.into_iter().filter(|x| *x != v) {
+            if f.uses.get(&key_of(v, x)).is_some_and(|l| l.len() == 1) {
+                open.push((f.region_of[*t as usize]?, x));
+            }
+        }
+    }
+    let [(r, a), (q, b)] = open[..] else { return None };
+    let n = cross(&sub(f.pos(a), f.pos(v)), &sub(f.pos(b), f.pos(v)));
+    (r != q && len(&n) > 0.0).then(|| unit(&n)).filter(|n| dot(n, &e.u).abs() > 1e-6)
 }
 
 /// A triangle a region may take, by the bend it is reached across. The least cost is the greatest in the heap; no two that
@@ -581,6 +647,11 @@ pub fn prepare(m: &Arc<HullMesh>, list: &[[u32; 2]], what: &str, soft: bool, by_
             around.add(f.grow(*t));
         }
         if es.len() >= 4 || (es.len() == 3 && around.len() != 3) {
+            if let Some(ring) = if far.more { ring_of(&f, v, &es, &edges, &bevelled) } else { None } {
+                touched.extend(around.iter());
+                joints.set(v, Joint { v, edges: es, plane: [0.0; 3], smooth: false, notch: None, cap: None, ring: Some(ring) });
+                continue;
+            }
             let more = if es.len() == 3 { format!(" and {} plain one{}", around.len() as i64 - 3, if around.len() == 4 { "" } else { "s" }) } else { String::new() };
             return Err(corner(format!("this version can't bevel a corner where {} beveled edges{more} meet, at {p}", es.len()), v));
         }
@@ -592,7 +663,7 @@ pub fn prepare(m: &Arc<HullMesh>, list: &[[u32; 2]], what: &str, soft: bool, by_
             }
             let (cap, plane) = far_end(&f, v, &edges[es[0]]).map_err(|why| refuse(format!("the beveled edge ends at {p}, {why}")))?;
             touched.extend(cap.faces);
-            joints.set(v, Joint { v, edges: es, plane, smooth: false, notch: None, cap: Some(cap) });
+            joints.set(v, Joint { v, edges: es, plane, smooth: false, notch: None, cap: Some(cap), ring: None });
             continue;
         }
         touched.extend(around.iter());
@@ -606,13 +677,24 @@ pub fn prepare(m: &Arc<HullMesh>, list: &[[u32; 2]], what: &str, soft: bool, by_
                     return Err(corner(format!("this version can't bevel the corner at {p}, as a face there turns inwards at it; the join of two parts is rounded by fillet_parts, before they are united"), v));
                 }
             }
-            joints.set(v, Joint { v, edges: es, plane: [0.0; 3], smooth: false, notch: None, cap: None });
+            joints.set(v, Joint { v, edges: es, plane: [0.0; 3], smooth: false, notch: None, cap: None, ring: None });
             continue;
         }
         if es.len() == 1 {
             let e = &edges[es[0]];
             let others: Vec<usize> = around.iter().copied().filter(|r| !e.beside(*r)).collect();
-            let Some(&end) = others.first() else { return Err(refuse(format!("the bevel stops partway along a crease at {p}; bevel the crease on past that point, or end it at a corner"))) };
+            let Some(&end) = others.first() else {
+                if far.more && round.iter().flat_map(|t| m.tris[*t as usize].v).all(|x| x == v || uses.get(&key_of(v, x)).is_some_and(|l| l.len() == 2)) {
+                    // The crease goes on: the strip ends square across it, closed by a flat face.
+                    let (u, convex) = (e.away(v), dot(&f.regions[e.r1].n, &e.i2) < 0.0);
+                    let cap = JointCap { faces: [e.r1, e.r2], next: [v; 2], dir: [e.i1, e.i2], per: [1.0; 2], past: vec![], on: true };
+                    joints.set(v, Joint { v, edges: es, plane: if convex { u } else { scale(&u, -1.0) }, smooth: false, notch: None, cap: Some(cap), ring: None });
+                    continue;
+                }
+                let Some(plane) = (if far.more { rim_end(&f, v, e) } else { None }) else { return Err(refuse(format!("the bevel stops partway along a crease at {p}; bevel the crease on past that point, or end it at a corner"))) };
+                joints.set(v, Joint { v, edges: es, plane, smooth: false, notch: None, cap: None, ring: None });
+                continue;
+            };
             // The end section lies in the end face's plane, so that face must be flat at the corner.
             if f.regions[end].soft && round.iter().any(|t| f.region_of[*t as usize] == Some(end) && f.facet_of[*t as usize] != 0) {
                 return Err(refuse(format!("the beveled edge ends at {p}, in a face that is not flat there; this version ends a bevel only in a flat face, so bevel on along one of that face's edges")));
@@ -621,7 +703,7 @@ pub fn prepare(m: &Arc<HullMesh>, list: &[[u32; 2]], what: &str, soft: bool, by_
             if !(dot(&plane, &e.u).abs() > 1e-6) {
                 return Err(refuse(format!("the face at the end of the beveled edge at {p} runs along the edge, so the bevel can't end in it")));
             }
-            joints.set(v, Joint { v, edges: es, plane, smooth: false, notch: None, cap: None });
+            joints.set(v, Joint { v, edges: es, plane, smooth: false, notch: None, cap: None, ring: None });
             continue;
         }
         let (e, g) = (&edges[es[0]], &edges[es[1]]);
@@ -632,7 +714,7 @@ pub fn prepare(m: &Arc<HullMesh>, list: &[[u32; 2]], what: &str, soft: bool, by_
             return Err(refuse(format!("the two beveled edges at {p} fold back on each other; leave one of them out")));
         }
         let turn = acos(js_max(-1.0, js_min(1.0, dot(&u_in, &u_out))));
-        joints.set(v, Joint { v, edges: es, plane: unit(&s), smooth: turn < SMOOTH_CREASE_DEG * DEG, notch: None, cap: None });
+        joints.set(v, Joint { v, edges: es, plane: unit(&s), smooth: turn < SMOOTH_CREASE_DEG * DEG, notch: None, cap: None, ring: None });
     }
     touched.extend(edges.iter().flat_map(|e| [e.r1, e.r2]));
     f.bad.check(touched.iter().flat_map(|r| f.regions[*r].tris.iter().copied()), "the mesh", what)?;

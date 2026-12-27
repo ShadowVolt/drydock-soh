@@ -20,10 +20,9 @@ use crate::build::hull::falloff::{distances, weight, Partly};
 use crate::build::hull::frames::point_text;
 use crate::build::hull::kernel::{snap_text, SNAP_FT};
 use crate::build::hull::merge::{none_closer_text, MergeAt};
-use crate::build::hull::move_elements::MoveOptions;
+use crate::build::hull::move_elements::{clipped, MoveOptions};
 use crate::build::hull::select::EdgeRef;
 use crate::build::hull::slide::{rails_of, shares, SlideKind, SlideOptions};
-use crate::build::hull::symmetry::Symmetry;
 use crate::build::hull::welded_view::welded_view;
 use crate::build::shapes::{mesh, MIN_EDGE_FT};
 use crate::companion::body::BodyDrawing;
@@ -116,13 +115,6 @@ fn both_ways(sides: &Option<Sides>, side: Side, d: &Vec3) -> Vec3 {
         (Some(s), Side::Plane) => std::array::from_fn(|k| if k == s.k { 0.0 } else { d[k] }),
         _ => *d,
     }
-}
-
-fn clipped(was: &Vec3, mut to: Vec3, clip: &[Symmetry]) -> Vec3 {
-    for s in clip.iter().filter(|s| (was[s.k] - s.at).abs() <= SNAP_FT) {
-        to[s.k] = s.at;
-    }
-    to
 }
 
 // ------------------------------------------------------------------ move

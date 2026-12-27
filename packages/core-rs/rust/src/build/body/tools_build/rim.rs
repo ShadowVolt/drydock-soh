@@ -9,11 +9,15 @@
 
 use super::sheet::{at, carried, clean_samples, cut_corner, is_level, middle, tangled, through, turn_of, Cubic, Sheet, Turn};
 use super::super::net::Net;
+use super::super::skin::skin;
+use super::super::went::Changed;
 use super::work::{after, before, left_of, said, sharp, Stop, Work};
 use crate::build::hull::frames::point_text;
 use crate::build::hull::inset::mm_to_ft;
+use crate::build::hull::kernel::SNAP_FT;
 use crate::build::hull::push_pull::{FT_TO_M, MAX_CREASE_STRETCH};
 use crate::companion::body::MOST_STEPS;
+use crate::format::errors::SohError;
 use crate::js::jsnum::to_js_string;
 use crate::vec3::{distance, dot, sub, Vec2, Vec3};
 use std::collections::HashMap;
@@ -284,13 +288,25 @@ pub(super) fn not_too_sharp(net: &Net, p: u32, turn: &Turn) -> Result<(), Stop> 
     said(format!("the corner at {} is too sharp to go round evenly: the new edge would reach {times} times the width there, past the {MAX_CREASE_STRETCH} allowed, at any width", point_text(&net.at(p))))
 }
 
-/// The widest that fits under a width that doesn't, in whole millimeters: found by halving, and tried.
-pub(super) fn widest(width: f64, fits: &dyn Fn(f64) -> bool) -> Option<f64> {
-    let (mut good, mut bad) = (0.0, width);
-    while bad - good > mm_to_ft(1.0) {
-        let half = (good + bad) / 2.0;
-        if fits(half) { good = half } else { bad = half }
-    }
-    let mm = (good * FT_TO_M * 1000.0 + 1e-9).floor();
-    (0..4).map(|k| mm - f64::from(k)).find(|x| *x >= 1.0 && fits(mm_to_ft(*x)))
+/// The widest that fits under a width that doesn't, in whole millimeters: found by halving, and tried. `fits` tells whether there is
+/// room for a width, and `stands` whether what it makes stands as a body: that is dearer, so it is asked of the width to be named,
+/// and of others only where that one doesn't.
+pub(super) fn widest(width: f64, fits: &dyn Fn(f64) -> bool, stands: &dyn Fn(f64) -> bool) -> Option<f64> {
+    let halved = |mut bad: f64, ok: &dyn Fn(f64) -> bool| {
+        let mut good = 0.0;
+        while bad - good > mm_to_ft(1.0) {
+            let half = (good + bad) / 2.0;
+            if ok(half) { good = half } else { bad = half }
+        }
+        (good * FT_TO_M * 1000.0 + 1e-9).floor()
+    };
+    let whole = |w: f64| w >= SNAP_FT && stands(w);
+    let named = |mm: f64| (0..4).map(|k| mm - f64::from(k)).find(|x| *x >= 1.0 && whole(mm_to_ft(*x)));
+    let mm = halved(width, fits);
+    named(mm).or_else(|| named(halved(mm_to_ft(mm), &whole)))
+}
+
+/// Whether what a tool made can be shown: a net may be made whole and an outline in it cross itself.
+pub(super) fn stands(made: Result<Changed, SohError>) -> bool {
+    made.is_ok_and(|x| skin(&x.to).is_ok())
 }

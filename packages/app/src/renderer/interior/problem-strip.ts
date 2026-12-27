@@ -10,6 +10,7 @@ import { TEXT } from '../../shared/text';
 import { onShownChecks, shownCauses, shownChecks } from '../checks/interior-checks';
 import type { DocumentHost } from '../document';
 import { el, setText, syncChildren } from '../systems/dom';
+import { unbarred } from './hands/rooms-place';
 import type { InteriorDeps, InteriorPanel } from './deps';
 import { button, Settled } from './fields';
 import { Follower } from './follow';
@@ -203,7 +204,7 @@ export class ProblemStrip implements InteriorPanel {
     const at = p.at;
     const box = at
       ? { min: at.map((x) => x - NEAR_FT) as unknown as api.Vec3, max: at.map((x) => x + NEAR_FT) as unknown as api.Vec3 }
-      : (view.scene.boxOf(p.problem.parts) ?? view.scene.boxOf(p.rooms.flatMap((r) => state.row(r)?.contents ?? [])));
+      : (view.scene.boxOf(p.problem.parts) ?? view.scene.boxOf(unbarred(this.d.host().design, p.rooms.flatMap((r) => state.row(r)?.contents ?? []))));
     if (box) view.frameOn(box);
   }
 

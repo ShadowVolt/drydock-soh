@@ -1062,7 +1062,7 @@ describe('previews', () => {
     page({ id: 2, type: 'edit', label: 'Plate', edits: [api.addPartOfType('Hull', { faces: api.box([-2, 0, 0], [2, 0.15, 4]) })] });
     const step = steps().at(-1)!;
     const id = step.record.added[0]!;
-    const bevel = api.bevelEdges(id, { edges: [{ a: [-2, 0, 4], b: [2, 0, 4] }] }, { width: 0.05 / 0.3048, profile: 'chamfer' });
+    const bevel = api.bevelEdges(id, { edges: [{ a: [-2, 0, 4], b: [2, 0, 4] }] }, { width: 5, profile: 'chamfer' });
     page({ type: 'preview', id: 1, mark: markNow(), edits: [bevel] });
     runQueue();
     expect(answer(1)).toEqual({ ok: false, refused: expect.stringMatching(/widest that fits/), suggest: expect.objectContaining({ op: 'bevelEdges', path: ['opts', 'width'] }), index: 0 });

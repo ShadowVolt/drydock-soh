@@ -180,6 +180,8 @@ pub struct BevelOptionsResult {
     pub width: f64,
     pub segments: Option<f64>,
     pub round: bool,
+    /// Whether corners of more edges and ends on an open rim are taken (FarEnds::more).
+    pub more: bool,
 }
 
 /// The options as an op's caller gave them.
@@ -228,7 +230,7 @@ pub fn checked(o: &BevelOptions, what: &str) -> Result<BevelOptionsResult, SohEr
             return refuse(format!("a chamfer is one flat band, so segments must be 1 or left out, got {said}"));
         }
     }
-    Ok(BevelOptionsResult { width: o.width, segments: o.segments, round })
+    Ok(BevelOptionsResult { width: o.width, segments: o.segments, round, more: false })
 }
 
 pub fn bevel_options(opts: &Value, what: &str) -> Result<BevelOptionsResult, SohError> {
@@ -337,6 +339,24 @@ pub struct Joint {
     pub notch: Option<JointNotch>,
     /// A lone end at a corner of four faces or more: how it is closed. `plane` is then the cap's outward normal.
     pub cap: Option<JointCap>,
+    /// A corner of four beveled edges or more, or of three with plain ones between: what lies between each and the next, going round.
+    pub ring: Option<Vec<Sector>>,
+}
+
+/// What lies between two beveled edges next to each other round a corner: one face beside both, or faces with plain edges between.
+#[derive(Clone)]
+pub struct Sector {
+    /// The beveled edges it begins and ends at, as indices into edges.
+    pub from: usize,
+    pub to: usize,
+    /// The faces, from the first edge's to the second's.
+    pub fan: Vec<usize>,
+    /// The plain edges between them: each one's next corner, and the unit direction to it.
+    pub next: Vec<u32>,
+    pub dir: Vec<Vec3>,
+    /// How far along the first plain edge the first face's cut line meets it, and along the last the last face's, per foot of width.
+    pub ke: f64,
+    pub kf: f64,
 }
 
 /// A lone end at a corner of four faces or more (ENDS.md): the strip ends on the plane of the two plain edges beside the
@@ -352,10 +372,15 @@ pub struct JointCap {
     pub per: [f64; 2],
     /// All faces from the first to the second: the cap may run into none of them.
     pub past: Vec<usize>,
+    /// Whether the crease goes on past the corner between the same two faces, so that the cap stands square across it and both keep
+    /// the corner. `faces`, `next` and `dir` are then the two faces themselves, the corner and the ways into them.
+    pub on: bool,
 }
 
 /// Whether a bevel may end at a corner of four faces or more, and whether one that may not has met such an end (checks.rs, make).
 pub struct FarEnds {
+    /// Whether corners of more edges (Joint::ring) and ends on an open rim are taken: only where every other way was refused.
+    pub more: bool,
     pub allow: bool,
     pub met: Cell<bool>,
 }
@@ -418,9 +443,9 @@ impl Plan {
         &self.m.pos[v as usize]
     }
 
-    /// Whether region r keeps corner v though a bevelled edge ends there: the faces past a cap do.
+    /// Whether region r keeps corner v though a bevelled edge ends there: the faces past a cap do, and all where the crease goes on.
     pub fn keeps(&self, v: u32, r: usize) -> bool {
-        self.joints.get(&v).is_some_and(|j| j.cap.is_some() && !self.edges[j.edges[0]].beside(r))
+        self.joints.get(&v).is_some_and(|j| j.cap.as_ref().is_some_and(|c| c.on || !self.edges[j.edges[0]].beside(r)))
     }
 
     /// The triangles on an edge.

@@ -55,6 +55,7 @@ A **stored face** is what the file has: a triangle, a quad or a polygon. A **fac
 - Text key `faces`, with a version. A ship without groups has no key.
 - `companion/inside.rs` is where both happen: `text_of` calls `record_of`, `take_in` calls `put_on`. A design that travels without its companion goes by `bytes_with_faces` and `design_with_faces` (ops `inside.bytes`, `inside.design`).
 - A state whose stored faces are joined as another state's names that state and has no outlines of its own.
+- Faces are found by their outlines, and an outline doesn't tell every face. A save tries the search: where it doesn't give the very same faces, their numbers go into the text too (`stored`). They are taken only where they give the record's outlines again, so a part that was changed elsewhere is searched.
 - A part that lies in one plane has three anchors, not none: a panel that was moved is found too.
 - What another program painted in two colors comes apart, as a join there would be refused.
 - Linked copies count a join as a change of their shape. A placed prop doesn't: no override, no newer library.

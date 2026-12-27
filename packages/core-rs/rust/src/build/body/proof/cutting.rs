@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! Moving and cutting on a net (tools_move.rs, tools_cut.rs, carve.rs, draft.rs): Task 5.
 
-use super::{area_of, box_of, line_of, made, middle, smooth_hull};
+use super::{area_of, box_of, light_off, line_of, made, middle, smooth_hull, straight};
 use crate::build::body::cubic::{apart, nearest};
 use crate::build::body::curve::{at as spot, curve};
 use crate::build::body::draft::Draft;
+use crate::build::body::make::picked_on;
 use crate::build::body::tools::{run, Tool};
 use crate::build::body::ways::{lines_set, points_set, LineWay, PointWay};
 use crate::build::body::net::{mirrored, Net, OnLine, Pick, Picked};
@@ -14,11 +15,14 @@ use crate::build::body::surface::Surface;
 use crate::build::body::tools_cut::{cut_by_knife, cut_by_loop, dissolved, point_on};
 use crate::build::body::tools_move::{deleted, extruded, merged, merged_near, moved, slid};
 use crate::build::body::went::Changed;
+use crate::build::hull::elements::MeshElements;
 use crate::build::hull::falloff::{Falloff, FalloffShape};
+use crate::build::hull::kernel::check_closed_solid;
 use crate::build::hull::knife::{KnifeLine, KnifeView};
 use crate::build::hull::loop_cut::LoopCutOptions;
 use crate::build::hull::merge::MergeAt;
 use crate::build::hull::move_elements::{MoveElementsOptionsUv, MoveOptions};
+use crate::build::hull::select::EdgeRef;
 use crate::build::hull::slide::SlideOptions;
 use crate::companion::body::BodyDrawing;
 use crate::format::errors::SohError;
@@ -462,7 +466,175 @@ fn a_face_pulled_by_its_arrow_and_by_its_points_is_one_shape() {
     }
 }
 
+// ------------------------------------------------------------------ bodies of straight lines
+
+/// A box 10 by 20 by 8 of straight lines, the corner of its lid at (10, 20) so much higher.
+fn twisted(by: f64) -> BodyDrawing {
+    let mut b = straight(box_of([0.0; 3], [10.0, 20.0, 8.0]));
+    b.points[6].at[2] += by;
+    b
+}
+
+/// A knife line slanted over its lid, from (2, 0) to (8, 20), and how it goes when the point at (2, 0) is pulled.
+fn slanted(b: &BodyDrawing) -> BodyDrawing {
+    ok(cut_by_knife(b, &[drawn(b, area_of(b, 1), &[click(b, 4, 5, 0.2), click(b, 6, 7, 0.2)])], None)).to
+}
+
+fn pulled(b: &BodyDrawing, p: u32, by: Vec3) -> BodyDrawing {
+    all_pulled(b, &[p], by).to
+}
+
+fn all_pulled(b: &BodyDrawing, ids: &[u32], by: Vec3) -> Changed {
+    let points = ids.iter().map(|p| net(b).at(*p)).collect();
+    ok(run(b, &Tool::Move { elements: &MeshElements::Points { points }, by: &translation(&by), o: &go() }, &picked_on, None))
+}
+
+fn triangles(b: &BodyDrawing) -> usize {
+    ok(skin(b)).faces.corners_len() / 3
+}
+
+#[test]
+fn a_line_over_a_twisted_face_of_a_straight_body_is_straight() {
+    let b = twisted(6.0);
+    let cut = slanted(&b);
+    assert_eq!((cut.points.len(), cut.areas.len()), (10, 7));
+    assert!(cut.lines.iter().all(|l| l.straight && l.handles.is_none()), "{:?}", cut.lines);
+    assert!(cut.areas.iter().all(|a| a.inner.is_none()));
+    // Two rings beside it: a grid of straight lines stays one, whichever point is pulled how far.
+    let cut = ring(&cut, line_of(&b, 0, 1), 0.5).to;
+    let before = triangles(&cut);
+    for p in cut.points.iter().map(|p| p.id) {
+        let x = pulled(&cut, p, [3.0, -4.0, 5.0]);
+        assert!(x.lines.iter().all(|l| l.straight) && triangles(&x) <= 3 * before, "point {p}: {} triangles, {before} before", triangles(&x));
+    }
+}
+
+#[test]
+fn lines_that_an_older_cut_held_a_little_bent_become_straight_when_one_is_pulled() {
+    // As a cut left them before: held on the twisted lid by handles.
+    let bends = |by: f64| {
+        let cut = slanted(&BodyDrawing { plain_lines: false, ..twisted(by) });
+        BodyDrawing { plain_lines: true, ..cut }
+    };
+    let b = bends(1.5);
+    let held: Vec<_> = b.lines.iter().filter(|l| l.held && !l.straight).collect();
+    assert_eq!(held.len(), 1);
+    assert!(pulled(&b, held[0].ends[0], [0.0, 0.0, 3.0]).lines.iter().all(|l| l.straight && l.handles.is_none()));
+    // So they do when a corner of the lid beside it is pulled, on which it doesn't end: the face between would swell.
+    let x = pulled(&b, 5, [3.0, -4.0, 5.0]);
+    assert!(x.lines.iter().all(|l| l.straight) && x.areas.iter().all(|a| a.inner.is_none()));
+    // One pulled farther off, below a ring round the walls, leaves it alone, and so does a line that somebody curved, or one that bends more than nearly nothing.
+    let belt = ring(&b, line_of(&b, 0, 4), 0.5).to;
+    assert!(pulled(&belt, 1, [0.0, 0.0, -3.0]).lines.iter().any(|l| l.held));
+    let mut curved = b.clone();
+    let l = line_of(&b, 0, 1);
+    curved.lines.iter_mut().filter(|x| x.id == l).for_each(|x| x.straight = false);
+    for b in [curved, bends(9.0)] {
+        let p = b.lines.iter().find(|l| l.held && !l.straight).unwrap().ends[0];
+        assert!(pulled(&b, p, [0.0, 0.0, 3.0]).lines.iter().any(|l| !l.straight));
+    }
+}
+
+/// A prism 4 feet high of straight lines over an outline, its floor's points first.
+fn prism(outline: &[[f64; 2]]) -> BodyDrawing {
+    let n = outline.len() as u32;
+    let places: Vec<Vec3> = [0.0, 4.0].iter().flat_map(|z| outline.iter().map(|[x, y]| [*x, *y, *z])).collect();
+    let mut all: Vec<Vec<u32>> = (0..n).map(|k| vec![k, (k + 1) % n, (k + 1) % n + n, k + n]).collect();
+    all.extend([(0..n).rev().collect(), (n..2 * n).collect()]);
+    straight(made(&places, &all.iter().map(|r| &r[..]).collect::<Vec<_>>(), |_, _| true))
+}
+
+#[test]
+fn a_face_with_straight_sides_folds_between_its_points() {
+    // Three points on the slanted side of a triangle, a side as it is where the wall beside it was cut in strips; and an outline that goes inward.
+    let wedge = [[0.0, 0.0], [10.0, 0.0], [7.5, 2.5], [5.0, 5.0], [2.5, 7.5], [0.0, 10.0]];
+    let ell = [[0.0, 0.0], [10.0, 0.0], [10.0, 4.0], [4.0, 4.0], [4.0, 10.0], [0.0, 10.0]];
+    // A side that turns was taken for a curve, which made up to 2,164 triangles of these 20, and refused two of these moves.
+    let cases: [(&[[f64; 2]], &[u32], Vec3); 7] = [
+        (&wedge, &[10], [0.0, 0.0, 2.0]),
+        (&wedge, &[2, 6], [-2.4, 5.8, -2.3]),
+        (&wedge, &[1, 3, 5, 10], [5.5, -1.6, 5.0]),
+        (&wedge, &[3, 4, 6, 11], [4.5, -4.4, -0.6]),
+        (&wedge, &[1, 2, 3, 8, 10], [0.5, 5.3, 5.7]),
+        (&ell, &[4, 6, 10], [3.7, -3.3, 1.2]),
+        (&ell, &[1, 4, 8], [-0.7, 3.7, 4.5]),
+    ];
+    for (outline, points, by) in cases {
+        let x = all_pulled(&prism(outline), points, by).to;
+        assert_eq!((x.points.len(), triangles(&x)), (12, 20), "{points:?} by {by:?}");
+        assert!(x.lines.iter().all(|l| l.straight));
+        check_closed_solid("the prism", &ok(skin(&x)).faces, "it").unwrap();
+    }
+}
+
+#[test]
+fn a_flat_face_folds_beside_the_points_that_were_pulled() {
+    let b = prism(&std::array::from_fn::<_, 6, _>(|k| [6.0 * (k as f64 * std::f64::consts::FRAC_PI_3).cos(), 6.0 * (k as f64 * std::f64::consts::FRAC_PI_3).sin()]));
+    let top = area_of(&b, 7);
+    // One corner: the corner's triangle, and the rest is one face still. A side: a strip and the rest. Three corners: theirs, a strip and what stays.
+    for (points, sizes) in [(&[7][..], &[3, 5][..]), (&[7, 8], &[4, 4]), (&[7, 8, 9], &[3, 3, 4]), (&[7, 9], &[3, 3, 4])] {
+        let x = all_pulled(&b, points, [0.0, 0.0, 2.0]);
+        let mut now: Vec<usize> = x.went.areas[&top].iter().map(|p| x.to.areas.iter().find(|a| a.id == p.new).unwrap().ring.len()).collect();
+        now.sort_unstable();
+        assert_eq!((&now[..], x.to.points.len(), x.went.areas.len()), (sizes, 12, 1), "{points:?}");
+        // The pieces are all of it, so its paint and texture find their places.
+        let size: f64 = x.went.areas[&top].iter().map(|p| crate::vec3::area_twice(&p.from) / 2.0).sum();
+        assert!((size - 54.0 * 3f64.sqrt()).abs() < 1e-6, "{size}");
+    }
+}
+
+#[test]
+fn a_face_across_the_middle_folds_alike_on_both_sides() {
+    // A floor like a T, whose corners lie four by four on circles: which way it parts there is nobody's choice.
+    let b = prism(&[[-2.0, 0.0], [2.0, 0.0], [2.0, 6.0], [6.0, 6.0], [6.0, 10.0], [-6.0, 10.0], [-6.0, 6.0], [-2.0, 6.0]]);
+    for (p, by) in [(8, [2.96, 2.16, -1.77]), (8, [0.5, 0.5, -1.0]), (1, [-1.0, 0.0, 2.0]), (6, [0.0, 0.0, 3.0])] {
+        let picked = MeshElements::Points { points: vec![net(&b).at(p)] };
+        let x = ok(run(&b, &Tool::Move { elements: &picked, by: &translation(&by), o: &go() }, &picked_on, Some(&middle()))).to;
+        let all: Vec<u32> = x.areas.iter().map(|a| a.id).collect();
+        assert_eq!(mirrored(&net(&x), &areas(&all), &middle()).areas.len(), all.len(), "point {p} by {by:?}");
+        assert_eq!((x.points.len(), triangles(&x)), (16, 28));
+    }
+}
+
+#[test]
+fn a_loose_panel_pulled_by_a_corner_stays_one_face_lit_as_it_lies() {
+    let b = straight(made(&[[0.0; 3], [4.0, 0.0, 0.0], [4.0, 4.0, 0.0], [0.0, 4.0, 0.0]], &[&[0, 1, 2, 3]], |_, _| true));
+    for by in [[0.0, 0.0, 6.0], [0.0, -9.0, 5.0]] {
+        let x = pulled(&b, 3, by);
+        assert_eq!((x.points.len(), x.areas.len(), triangles(&x)), (4, 1, 2));
+        assert!(light_off(&ok(skin(&x)).faces) < 1e-3, "{}", light_off(&ok(skin(&x)).faces));
+    }
+    // Where it hardly bends the light still runs over its diagonal.
+    let x = ok(skin(&pulled(&b, 3, [0.0, 0.0, 0.4])));
+    assert!((1.0..10.0).contains(&light_off(&x.faces)), "{}", light_off(&x.faces));
+}
+
+#[test]
+fn a_flat_panel_that_is_folded_at_a_soft_line_gets_an_edge_there() {
+    // A lid cut in four, its middle pulled up: a low tent is smooth over its ridges, a steep one isn't. The walls stay level and soft.
+    let b = straight(box_of([0.0; 3], [8.0, 8.0, 3.0]));
+    let cut = ring(&ring(&b, line_of(&b, 1, 2), 0.5).to, line_of(&b, 0, 1), 0.5).to;
+    let hard = |b: &BodyDrawing| b.lines.iter().filter(|l| l.hard).count();
+    let top = cut.points.iter().find(|p| distance(&p.at, &[4.0, 4.0, 3.0]) < 1e-9).unwrap().id;
+    assert_eq!((hard(&cut), cut.lines.len()), (20, 32));
+    let (low, steep) = (pulled(&cut, top, [0.0, 0.0, 1.0]), pulled(&cut, top, [0.0, 0.0, 5.0]));
+    assert_eq!((hard(&low), hard(&steep)), (20, 24));
+    assert!(light_off(&ok(skin(&low)).faces) > 5.0 && light_off(&ok(skin(&steep)).faces) < 1e-3, "{}", light_off(&ok(skin(&steep)).faces));
+}
+
 // ------------------------------------------------------------------ dissolve
+
+#[test]
+fn a_ridge_between_two_faces_of_a_straight_body_goes_and_they_are_one() {
+    let b = straight(box_of([0.0; 3], [10.0, 20.0, 8.0]));
+    let cut = ring(&b, line_of(&b, 1, 2), 0.5).to;
+    let top: Vec<u32> = cut.points.iter().filter(|p| p.at[1] == 10.0 && p.at[2] == 8.0).map(|p| p.id).collect();
+    let up = all_pulled(&cut, &top, [0.0, 0.0, 2.0]).to;
+    let ridge = MeshElements::Edges { edges: vec![EdgeRef::AB { a: net(&up).at(top[0]), b: net(&up).at(top[1]) }] };
+    let x = ok(run(&up, &Tool::Dissolve { elements: &ridge }, &picked_on, None)).to;
+    // It isn't folded there again.
+    assert_eq!((up.areas.len(), x.areas.len(), triangles(&x)), (10, 9, 20));
+}
 
 #[test]
 fn dissolving_a_ring_just_cut_gives_the_body_back() {

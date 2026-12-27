@@ -16,6 +16,7 @@ use crate::build::hull::falloff::{distances, falloff, weight, Falloff, Partly};
 use crate::build::hull::faces::{faces_of, NONE};
 use crate::build::hull::fold::fold_moved;
 use crate::build::hull::kernel::{HullMesh, NEW_FACE, NO_GROUP, SNAP_FT, mesh_faces, new_group, to_mesh};
+use crate::build::hull::on_edges::{kept_on_edges, Kept};
 use crate::build::hull::slice::given_back;
 use crate::build::hull::symmetry::{Symmetry, SymmetrySpec, check_symmetry};
 use crate::build::hull::welded_view::welded_view;
@@ -74,6 +75,9 @@ pub struct MoveElementsFacesResult {
     pub off_surface: f64,
     pub creased: f64,
     pub moves: Vec<Moved>,
+    /// Corners that lay on a neighbor's edge without being joined to it: those that went along with it, and those it was joined to first (on_edges.rs).
+    pub along: u32,
+    pub joined: u32,
 }
 
 #[derive(Clone)]
@@ -188,19 +192,23 @@ pub fn move_elements_faces(faces: &Arc<Mesh>, sel: &MeshElements, m: &Mat4, o: &
 }
 
 /// `faces` with each of the welded points `ids` (ascending) put where `to` says, given its number and its place, and all that
-/// a move brings with it (`move_elements_faces`): what every edit that moves points ends in. `mesh` is `to_mesh(faces)`; `named` of the points were the user's own.
+/// a move brings with it (`move_elements_faces`): what every edit that moves points ends in. A surface that is closed stays so where a corner lies on a
+/// neighbor's edge without being joined to it (on_edges.rs). `mesh` is `to_mesh(faces)`; `named` of the points were the user's own.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn points_placed(faces: &Arc<Mesh>, mut mesh: HullMesh, ids: &[u32], named: usize, to: &dyn Fn(u32, &Vec3) -> Vec3, clip: &[Symmetry], uv: MoveElementsOptionsUv, what: &str) -> Result<MoveElementsFacesResult, SohError> {
+pub(crate) fn points_placed(faces: &Arc<Mesh>, mesh: HullMesh, ids: &[u32], named: usize, to: &dyn Fn(u32, &Vec3) -> Vec3, clip: &[Symmetry], uv: MoveElementsOptionsUv, what: &str) -> Result<MoveElementsFacesResult, SohError> {
+    let goes = |id: &u32| {
+        let was = &mesh.pos[*id as usize];
+        (*id, clipped(was, to(*id, was), clip))
+    };
+    let to = ids.iter().map(goes).collect();
+    let Kept { faces, mut mesh, to, along, joined } = kept_on_edges(faces, mesh, to, clip, what)?;
+    let (faces, ids): (_, Vec<u32>) = (&faces, to.iter().map(|x| x.0).collect());
+    let ids = &ids[..];
     let was = mesh.pos.clone();
     let mut is_moved = vec![false; was.len()];
-    for id in ids {
-        let i = *id as usize;
-        is_moved[i] = true;
-        let mut q = to(*id, &was[i]);
-        for s in clip.iter().filter(|s| (was[i][s.k] - s.at).abs() <= SNAP_FT) {
-            q[s.k] = s.at;
-        }
-        mesh.pos[i] = q;
+    for (id, q) in to {
+        is_moved[id as usize] = true;
+        mesh.pos[id as usize] = q;
     }
 
     // Merges: each moved point within FUZZ of a point kept before it (the unmoved points first) goes into that point.
@@ -263,7 +271,15 @@ pub(crate) fn points_placed(faces: &Arc<Mesh>, mut mesh: HullMesh, ids: &[u32], 
         creased = c.creased;
     }
     out = relight_moved(faces, &out, &was, &mesh.pos, ids, &into)?;
-    Ok(MoveElementsFacesResult { faces: out, moved: named as f64, reached: 0.0, merged: into.len() as u32, bent_quads: bent_quads as f64, turned: f64::from(turned), off_surface, creased, moves })
+    Ok(MoveElementsFacesResult { faces: out, moved: named as f64, reached: 0.0, merged: into.len() as u32, bent_quads: bent_quads as f64, turned: f64::from(turned), off_surface, creased, moves, along, joined })
+}
+
+/// `to`, moved from `was`, back on the clip planes that `was` lay on.
+pub(crate) fn clipped(was: &Vec3, mut to: Vec3, clip: &[Symmetry]) -> Vec3 {
+    for s in clip.iter().filter(|s| (was[s.k] - s.at).abs() <= SNAP_FT) {
+        to[s.k] = s.at;
+    }
+    to
 }
 
 /// Triangles judged together: one, or a quad's two halves.

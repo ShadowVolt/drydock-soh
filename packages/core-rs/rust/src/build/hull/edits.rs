@@ -1407,7 +1407,7 @@ impl Op for BevelEdges {
         let r = bevel_as(faces, &self.edges, o, &what, Some(rest))?;
         // The strip and the corner patches carry on the texture of the faces round them.
         let out = continue_uv_on(d, &r.faces, &made_off_surface(faces, &r.faces), None)?.faces;
-        let width = metres(o.width, None);
+        let width = metres(r.width, None);
         let how = if o.profile == Some(BevelOptionsProfile::Chamfer) { format!("chamfered {width}") } else { format!("rounded {width} in {}", count(r.segments, "segment")) };
         let more = if r.added >= 0.0 { format!("adding {}", count(r.added, "triangle")) } else { format!("with {} fewer triangle{}", -r.added, if r.added == -1.0 { "" } else { "s" }) };
         let note = format!("beveled {} of part {id}, {how}, {more}; the design now has {}", count(f64::from(r.edges), "edge"), triangles(rest + tris(&out)));
@@ -1974,7 +1974,14 @@ pub(crate) fn points_moved<'a>(before: &State, id: PartId, r: &MoveElementsFaces
     warn(r.off_surface, "1 point left the surface it was on, so its UVs were kept", "points left the surface they were on, so their UVs were kept", format!("{} left the surface", count(r.off_surface, "point")));
     let their = if r.creased == 1.0 { "its" } else { "their" };
     warn(r.creased, "1 point would have crossed a sharp edge, so its UVs were kept", "points would have crossed a sharp edge, so their UVs were kept", format!("{} kept {their} UVs at a sharp edge", count(r.creased, "point")));
-    let notes = std::iter::once(note).chain(warnings.iter().map(|w| w.note.clone())).collect();
+    let mut notes = vec![note];
+    if r.along > 0 {
+        notes.push(format!("{} lying on a moved edge went along with it", count(f64::from(r.along), "corner")));
+    }
+    if r.joined > 0 {
+        notes.push(format!("{} lying on a neighbor's edge {} joined to it", count(f64::from(r.joined), "corner"), if r.joined == 1 { "was" } else { "were" }));
+    }
+    notes.extend(warnings.iter().map(|w| w.note.clone()));
     replaced_moving(before, id, &r.faces, notes, warnings, vec![HullMotion::Moved { part: id, points: pairs(&r.moves) }])
 }
 

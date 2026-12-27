@@ -85,6 +85,10 @@ pub(crate) enum CrispWhy {
     NoRoom,
     /// It is too short for the width: a strip narrows over about twice its width at either end.
     Short,
+    /// The faces at one of its ends or beside it can't take it.
+    Place,
+    /// So many edges, all that hang together there, of which too few could be made.
+    Group(u32),
 }
 
 /// The edges left crisp in words, the first few by name, or None where there are none.
@@ -94,6 +98,8 @@ pub(crate) fn crisp_text(crisp: &[Crisp]) -> Option<String> {
         CrispWhy::InnerCorner => format!("the edge at {}, at an inner corner between two beveled edges", at(&c.at)),
         CrispWhy::NoRoom => format!("{} of the edge at {}, with no room for the width", ft_text(c.length_ft), at(&c.at)),
         CrispWhy::Short => format!("the edge at {}, {} long and too short for the width", at(&c.at), ft_text(c.length_ft)),
+        CrispWhy::Place => format!("the edge at {}, {} long, where the faces beside it or at its end can't take it", at(&c.at), ft_text(c.length_ft)),
+        CrispWhy::Group(n) => format!("the {n} edges at {}, where the faces beside them or at their ends can't take the bevel", at(&c.at)),
     };
     let mut said: Vec<String> = crisp.iter().take(SHOWN).map(one).collect();
     if crisp.len() > SHOWN {
@@ -103,9 +109,9 @@ pub(crate) fn crisp_text(crisp: &[Crisp]) -> Option<String> {
 }
 
 /// An edge to bevel: its corners, whether it stands out, and how far its faces bend, in degrees.
-struct Link {
-    ends: [u32; 2],
-    outer: bool,
+pub(super) struct Link {
+    pub(super) ends: [u32; 2],
+    pub(super) outer: bool,
     bend: f64,
 }
 
@@ -177,7 +183,7 @@ fn runs(t: &[u32; 3], a: u32, b: u32) -> bool {
 }
 
 /// The edges given, each once; None where one is between no two faces that bend.
-fn links_of(m: &HullMesh, edges: &[[u32; 2]]) -> Option<Vec<Link>> {
+pub(super) fn links_of(m: &HullMesh, edges: &[[u32; 2]]) -> Option<Vec<Link>> {
     let (uses, normals) = (edge_uses(m), normals(m));
     let mut had = HashSet::new();
     let once = edges.iter().filter(|e| had.insert(key_of(e[0], e[1])));
@@ -185,7 +191,7 @@ fn links_of(m: &HullMesh, edges: &[[u32; 2]]) -> Option<Vec<Link>> {
 }
 
 /// The links at each corner.
-fn at_corners(links: &[Link]) -> BTreeMap<u32, Vec<usize>> {
+pub(super) fn at_corners(links: &[Link]) -> BTreeMap<u32, Vec<usize>> {
     let mut out: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (i, l) in links.iter().enumerate() {
         l.ends.iter().for_each(|v| out.entry(*v).or_default().push(i));
@@ -194,7 +200,7 @@ fn at_corners(links: &[Link]) -> BTreeMap<u32, Vec<usize>> {
 }
 
 /// The cosine of the angle at corner v between two links: -1 where they run straight on.
-fn turn_at(m: &HullMesh, v: u32, a: &Link, b: &Link) -> f64 {
+pub(super) fn turn_at(m: &HullMesh, v: u32, a: &Link, b: &Link) -> f64 {
     let away = |l: &Link| unit(&sub(&m.pos[l.far(v) as usize], &m.pos[v as usize]));
     dot(&away(a), &away(b))
 }
@@ -257,7 +263,7 @@ fn crisp_odd(m: &HullMesh, links: &[Link], odd: &HashSet<usize>) -> Vec<Crisp> {
 
 /// Of links that meet at a corner, the two that are one run there; None for one alone, and where no two go on more nearly
 /// straight than any others.
-fn through(m: &HullMesh, v: u32, links: &[Link], l: &[usize]) -> Option<[usize; 2]> {
+pub(super) fn through(m: &HullMesh, v: u32, links: &[Link], l: &[usize]) -> Option<[usize; 2]> {
     let mut pairs: Vec<(f64, usize, usize)> = vec![];
     for (k, a) in l.iter().enumerate() {
         pairs.extend(l[k + 1..].iter().map(|b| (turn_at(m, v, &links[*a], &links[*b]), *a, *b)));
@@ -352,7 +358,7 @@ fn runs_of(m: &HullMesh, links: &[Link], out: &HashSet<usize>) -> Vec<Run> {
 
 /// Which faces are within NEAR_WIDTHS of these edges by their boxes, or next to one that is, or next to that, as a face cut may
 /// need a corner on an edge it shares, however far off; with all of each flat face of several.
-fn near_faces(faces: &Arc<Mesh>, m: &HullMesh, uses: &EdgeUses, edges: &[[Vec3; 2]], width: f64) -> HashSet<u32> {
+pub(super) fn near_faces(faces: &Arc<Mesh>, m: &HullMesh, uses: &EdgeUses, edges: &[[Vec3; 2]], width: f64) -> HashSet<u32> {
     let boxed = |ps: &[&Vec3], by: f64| -> [Vec3; 2] {
         let of = |pick: fn(f64, f64) -> f64, from: f64, by: f64| std::array::from_fn(|k| ps.iter().fold(from, |m, p| pick(m, p[k])) + by);
         [of(js_min, f64::INFINITY, -by), of(js_max, f64::NEG_INFINITY, by)]
@@ -376,14 +382,14 @@ fn near_faces(faces: &Arc<Mesh>, m: &HullMesh, uses: &EdgeUses, edges: &[[Vec3; 
 }
 
 /// These faces of a mesh as a mesh of their own.
-fn some_faces(m: &Arc<Mesh>, is: impl Fn(u32) -> bool) -> Arc<Mesh> {
+pub(super) fn some_faces(m: &Arc<Mesh>, is: impl Fn(u32) -> bool) -> Arc<Mesh> {
     let mut b = MeshBuilder::new(0, 0);
     (0..m.faces()).filter(|f| is(*f)).for_each(|f| { b.copy_face(m, f); });
     b.finish(Some(m))
 }
 
 /// The edges of a mesh with a face on one side alone, by their places.
-fn open_edges(m: &Arc<Mesh>) -> HashSet<[[u64; 3]; 2]> {
+pub(super) fn open_edges(m: &Arc<Mesh>) -> HashSet<[[u64; 3]; 2]> {
     let h = to_mesh(m);
     let bits = |v: u32| h.pos[v as usize].map(|x| (x + 0.0).to_bits());
     edge_uses(&h).iter().filter(|(_, l)| l.len() == 1).map(|(k, _)| { let (a, b) = (bits(k.0), bits(k.1)); if a < b { [a, b] } else { [b, a] } }).collect()

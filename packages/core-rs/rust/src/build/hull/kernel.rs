@@ -866,7 +866,8 @@ pub fn segment_distance(a0: &Vec3, a1: &Vec3, b0: &Vec3, b1: &Vec3) -> SegmentDi
     SegmentDistanceResult { d: len(&sub(&p, &q)), s, t }
 }
 
-/// The point of triangle `t` closest to `p` (Ericson, 5.1.5).
+/// The point of triangle `t` closest to `p` (Ericson, 5.1.5). Over a needle, whose shares are lost in rounding, it is the one square under `p` in its plane: by the
+/// shares it would lie some way along the needle, by as much as 0.07 ft on one 56 ft long.
 pub fn closest_on_tri(p: &Vec3, t: &[Vec3; 3]) -> Vec3 {
     let [a, b, c] = t;
     let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
@@ -896,9 +897,17 @@ pub fn closest_on_tri(p: &Vec3, t: &[Vec3; 3]) -> Vec3 {
     if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 {
         return add(b, &scale(&sub(c, b), (d4 - d3) / (d4 - d3 + (d5 - d6))));
     }
-    let den = 1.0 / (va + vb + vc);
+    let all = va + vb + vc;
+    if all <= NEEDLE * dot(&ab, &ab) * dot(&ac, &ac) {
+        let n = cross(&ab, &ac);
+        return sub(p, &scale(&n, dot(&ap, &n) / dot(&n, &n)));
+    }
+    let den = 1.0 / all;
     add(a, &add(&scale(&ab, vb * den), &scale(&ac, vc * den)))
 }
+
+/// The square of the sine of a corner, 0.006 degrees: with one as narrow, or as near to flat, a triangle is a needle.
+const NEEDLE: f64 = 1e-8;
 
 /// Where two triangles meet, by trianglesMeet's tests: each edge's crossing of the other triangle, each corner within FUZZ of the other, and the midpoint of each pair of edges within FUZZ.
 pub fn meeting_points(a: &[Vec3; 3], b: &[Vec3; 3]) -> Vec<Vec3> {
@@ -1055,5 +1064,20 @@ mod group_tests {
         let g = new_group();
         cut.tris[2..].iter_mut().for_each(|t| t.group = g);
         assert_eq!(back(&cut), [0, 0, 2, 2]);
+    }
+}
+
+#[cfg(test)]
+mod needle_tests {
+    use super::*;
+
+    #[test]
+    fn the_middle_of_a_needle_lies_on_it() {
+        // 56 ft long and 0.000003 ft high.
+        let [a, b, c] = [[92.0, -464.0, 24.0], [91.5, -408.0, 22.25], [91.930003, -456.16, 23.755]];
+        let p = scale(&add(&add(&a, &b), &c), 1.0 / 3.0);
+        for t in [[a, b, c], [b, c, a], [c, a, b]] {
+            assert!(len(&sub(&closest_on_tri(&p, &t), &p)) < 1e-9, "{:?}", closest_on_tri(&p, &t));
+        }
     }
 }

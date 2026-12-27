@@ -20,7 +20,7 @@ use crate::wire::Value;
 
 fn asked(v: &Value) -> Res<Asked> {
     let m = map(v)?;
-    Ok(Asked { width: float(field(m, "width"))?, segments: opt(field(m, "segments"), float)?, round: flag(field(m, "round"))? })
+    Ok(Asked { width: float(field(m, "width"))?, segments: opt(field(m, "segments"), float)?, round: flag(field(m, "round"))?, more: false })
 }
 /// A region with no loop, and its two axes.
 fn region(v: &Value) -> Res<Region> {

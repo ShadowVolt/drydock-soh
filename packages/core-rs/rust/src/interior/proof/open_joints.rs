@@ -294,13 +294,13 @@ fn a_hallway_takes_the_whole_wall_of_a_model() {
     assert!((wall(&apart) - 72.0).abs() < 1e-6, "healed: {}", wall(&apart));
 }
 
-/// How many of a grid of lines through an opening in a wall square to y, from `inside` to `outside`, cross an edge barrier of some room.
+/// How many of a grid of lines through an opening in a wall square to y, from `inside` to `outside`, cross an edge barrier of some room. As wide as people walk in a hallway 8 ft wide.
 fn barred(s: &State, x: f64, z: f64, [inside, outside]: [f64; 2]) -> usize {
     let rooms = s.companion().rooms.clone().unwrap();
     let held = rooms.rooms.values().flat_map(|r| r.parts.iter()).filter(|p| p.job == OwnedJob::Edge).filter_map(|p| s.design().parts.held(p.part?));
     let sheets: Vec<_> = held.flat_map(|p| p.meshes()).cloned().collect();
     let mut out = 0;
-    for i in -3..=3 {
+    for i in -2..=2 {
         for h in [0.5, 1.65, 3.0, 4.5, 7.0] {
             let at = |y: f64| [x + f64::from(i) + 0.013, y, z + h];
             out += usize::from(sheets.iter().any(|m| sight_hits(m, &at(inside), &at(outside))));

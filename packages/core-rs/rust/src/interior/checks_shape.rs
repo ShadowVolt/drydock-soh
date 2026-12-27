@@ -378,11 +378,17 @@ pub fn unanswered(d: &Arc<Design>, c: &Arc<Companion>, found: Vec<Problem>) -> R
         let theirs = |id: &PartId| rooms().any(|r| (slab(r) || is_a(id, ROOM) && (opening || of.is_some_and(|o| !Arc::ptr_eq(r, o)))) && r.parts.iter().any(|x| x.part == Some(*id)));
         (opening || of.is_some()) && !walls.is_empty() && walls.iter().all(theirs)
     };
+    // Drydock's own barriers at an edge or a rim reach past their room to a side where nobody walks, and nobody can move them.
+    let own_edge = |id: &PartId| {
+        let mut all = rooms().flat_map(|r| r.parts.iter()).chain(c.rooms.iter().flat_map(|e| e.links.values()).flat_map(|l| l.parts.iter()));
+        all.any(|x| x.job == OwnedJob::Edge && !x.users && x.part == Some(*id))
+    };
     let answered = |p: &Problem| {
         let voids: Vec<&PartId> = p.parts.iter().filter(|id| is_a(id, ROOM_VOID)).collect();
         match p.id.as_str() {
             "void-without-room" => !p.parts.is_empty() && p.parts.iter().all(|id| unwalled.contains(id)),
             "void-past-wall" => other_walls(p),
+            "barrier-past-hull" => p.parts.iter().all(own_edge),
             "low-headroom" => !voids.is_empty() && voids.iter().all(|id| crawl.contains(id)),
             _ => false,
         }

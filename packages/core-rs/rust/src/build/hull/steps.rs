@@ -22,6 +22,7 @@
 
 use super::bodies::{body_mesh, SkinWays};
 use crate::build::body::cutters::without;
+use crate::build::body::lies::faces_meet;
 use crate::build::body::make::{body_here, form_print};
 use crate::build::body::skin::skin as body_skin;
 use super::edits::{CutOptionsMode, CutterSpec};
@@ -35,6 +36,7 @@ use super::plate_patch::PlateSpec;
 use super::profiles::profile_of;
 use super::rings::{build_like, form_mesh, weights};
 use super::slice::{Plane, SliceOptions};
+use super::wear::{middle as middle_of, put_dressed, Wear};
 use crate::companion::body::{BodyDrawing, BodyStep, Print};
 use crate::companion::drawings::{drawing_of, with_drawing, Drawing, DrawingOf, FormDrawing, FormPrint, FormStep};
 use crate::companion::types::Extra;
@@ -397,6 +399,19 @@ pub(crate) fn cutter_in_ship(step: &FormStep, frame: &Mat4) -> Result<Option<Arc
         return Ok(None);
     }
     cutter_faces(&solid_moved(&args[1], frame), &mut Budget::default())
+}
+
+/// Whether a face of `m`, a part's in the ship, lies on a solid that a step of its drawing cut or united it with. No face of its own is left of a form or body that lies
+/// inside a solid united with it, nor of one that an intersection left only the solid of.
+pub(crate) fn on_a_solid(x: &Drawing, m: &Mesh) -> bool {
+    let meets = |args: &[Value], frame: &Mat4| {
+        let solid = args.get(1).and_then(|s| cutter_faces(&solid_moved(s, frame), &mut Budget::default()).ok().flatten());
+        solid.is_some_and(|s| faces_meet(&s, m))
+    };
+    match x {
+        Drawing::Form(f) => f.steps.iter().map(|s| unwrapped_op(&s.op, &s.args)).any(|(op, args)| op == CUT && meets(args, &f.frame)),
+        Drawing::Body(b) => b.steps.iter().any(|s| unwrapped(s).0 == CUT && whole_args(s).is_ok_and(|args| meets(&args, &b.frame))),
+    }
 }
 
 /// The solid that a step united with the form or body, in the ship. None for any other step.
@@ -1352,33 +1367,37 @@ fn repainted(now: &Arc<Mesh>, made: &Made, was: &Arc<Mesh>, kept: bool) -> Resul
         on.iter().map(|i| ((!flat(*i), off(at, &worn[*i].2)), *i)).min_by(|a, b| a.0 .0.cmp(&b.0 .0).then(a.0 .1.total_cmp(&b.0 .1))).map(|x| x.1)
     };
     let (pos, nrm) = (now.shape.pos.view(), now.nrm.view());
+    let wear = Wear::of(&old, worn.iter().map(|x| x.1).collect());
     let mut out = MeshBuilder::new(now.corners_len() / 3, now.faces() as usize);
     let mut any = false;
     for f in 0..now.faces() {
+        // The old triangle that each of its own was at. Where one was nowhere the whole face goes by one.
         let own = faces.get(&f).and_then(|t| {
-            let at = scale(&t.iter().flatten().fold([0.0; 3], |a, p| add(&a, p)), 1.0 / (3 * t.len()) as f64);
-            let there = worn.iter().position(|x| one_way(&x.2, &t[0]) && off(&at, &x.2) < SAME_PLACE_FT);
-            there.or_else(|| nearest(&at, &t[0])).map(|i| (i, &t[0]))
+            let there = |at: &Vec3, t: &[Vec3; 3]| worn.iter().position(|x| one_way(&x.2, t) && off(at, &x.2) < SAME_PLACE_FT);
+            let each: Option<Vec<usize>> = t.iter().map(|t| there(&middle_of(t), t)).collect();
+            each.map(|each| wear.settled(t.as_flattened(), each)).or_else(|| {
+                let at = middle_of(t.as_flattened());
+                there(&at, &t[0]).or_else(|| nearest(&at, &t[0])).map(|i| vec![i; t.len()])
+            }).map(|each| (each, &t[0]))
         });
-        let Some((i, side)) = own else {
+        let Some((from, side)) = own else {
             out.copy_face(now, f);
             continue;
         };
         any = true;
-        let corners = |i: usize| [0, 1, 2].map(|k| corner_of(&old, worn[i].1 * 3 + k));
-        let look = corners(i);
-        for c in now.corners(f) {
+        let start = now.corners(f).start;
+        put_dressed(&mut out, now, f, &old, &from.iter().map(|i| worn[*i].1).collect::<Vec<_>>(), |n| {
+            let (c, i) = (start + n as u32, from[n / 3]);
             let p = pos.at(c);
             // The texture goes on past the edge of the old wall; what a corner carries doesn't, and neither does the light.
-            let uv = bary_corner(&look, &weights(&worn[i].2, p)).uv;
-            let extra = bary_corner(&look, &weights(&worn[i].2, &closest_on_tri(p, &worn[i].2))).extra;
+            let uv = |i: usize| bary_corner(&wear.corners(i), &weights(&worn[i].2, p)).uv;
+            let k = wear.reader(i, p, uv);
+            let extra = bary_corner(&wear.corners(k), &weights(&worn[k].2, &closest_on_tri(p, &worn[k].2))).extra;
             let on = |i: &usize| one_way(&worn[*i].2, side) && off(p, &worn[*i].2) < SAME_PLACE_FT;
             let lit = Some(i).filter(|i| on(i)).or_else(|| (0..worn.len()).find(|i| on(i)));
-            let light = lit.map(|i| bary_corner(&corners(i), &weights(&worn[i].2, p)).normal).filter(|n| dot(n, nrm.at(c)) > 0.0);
-            out.corner(*p, light.unwrap_or(*nrm.at(c)), uv, &extra);
-        }
-        out.face(now.kind(f), old.attr(worn[i].0), now.face_edges(f), None);
-        out.as_in(now, f);
+            let light = lit.map(|i| bary_corner(&wear.corners(i), &weights(&worn[i].2, p)).normal).filter(|n| dot(n, nrm.at(c)) > 0.0);
+            Corner { pos: *p, uv: uv(k), normal: light.unwrap_or(*nrm.at(c)), extra }
+        });
     }
     Ok(if any { out.finish(Some(now)) } else { now.clone() })
 }

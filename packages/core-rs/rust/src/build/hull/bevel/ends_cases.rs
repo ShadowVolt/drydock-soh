@@ -162,6 +162,37 @@ fn an_edge_of_three_faces_stops_only_a_bevel_near_it() {
 }
 
 #[test]
+fn an_edge_ends_on_an_open_rim_as_on_a_floor() {
+    // A box without its floor, its foot level and at a slant: beveled as the box with one, but for that floor.
+    for lean in [0.0, 0.3] {
+        let (foot, up) = (|[x, y]: [f64; 2]| [x, y, lean * x], |[x, y]: [f64; 2]| [x, y, 3.0]);
+        let ring = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
+        let next = |k: usize| ring[(k + 1) % 4];
+        let mut faces: Vec<(Vec<Vec3>, u8)> = (0..4).map(|k| (vec![foot(ring[k]), foot(next(k)), up(next(k)), up(ring[k])], 0)).collect();
+        faces.push((ring.map(up).to_vec(), 0));
+        let open = solid(&faces);
+        faces.push((ring.iter().rev().map(|p| foot(*p)).collect(), 0));
+        let whole = solid(&faces);
+        let edges: Vec<[Vec3; 2]> = (0..4).map(|k| [foot(ring[k]), up(ring[k])]).chain((0..4).map(|k| [up(ring[k]), up(next(k))])).collect();
+        let below = |p: &Vec3| (p[2] - lean * p[0]).abs() < 1e-5;
+        let middles = |m: &Arc<Mesh>| -> Vec<Vec3> {
+            let tris = m.shape.pos.view().tris().map(|t| t.map(|p| *p)).filter(|t| !t.iter().all(below));
+            tris.map(|t| [0, 1, 2].map(|k: usize| (t[0][k] + t[1][k] + t[2][k]) / 3.0)).collect()
+        };
+        for (list, round) in [(&edges[..], false), (&edges[..], true), (&edges[..1], true)] {
+            let (a, b) = (bevelled(&open, list, 0.5, round).unwrap(), bevelled(&whole, list, 0.5, round).unwrap());
+            assert!(closed(&b));
+            let (a_at, b_at) = (middles(&a), middles(&b));
+            assert_eq!(a_at.len(), b_at.len());
+            assert!(a_at.iter().all(|p| b_at.iter().any(|q| distance(p, q) < 1e-4)));
+            // Open along the foot alone.
+            let v = welded_view(&a);
+            assert!(edge_uses(&v.m).iter().filter(|x| x.1.len() == 1).all(|((p, q), _)| [p, q].iter().all(|i| below(&v.m.pos[**i as usize]))));
+        }
+    }
+}
+
+#[test]
 fn an_end_face_split_from_the_corner_leaves_no_room() {
     // A box whose top is two triangles in two paints, split from the bevelled edge's end.
     let up = |x: f64, y: f64| [x, y, 4.0];

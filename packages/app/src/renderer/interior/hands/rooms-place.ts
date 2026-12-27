@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Where rooms are, as their records have them: the frame and the box of those picked, their corners, and their outlines as lines in the ship. Nothing here asks the worker.
 import * as THREE from 'three';
-import type * as api from '@drydock-soh/core/api';
+import * as api from '@drydock-soh/core/api';
 import { platformOf, roomRefOf, type RoomId } from '../../../shared/interior-protocol';
 import { alongSide, between } from '../../../shared/joint-math';
 import { runLength, sectionAt } from '../../../shared/run-length';
 import type { InteriorDeps } from '../deps';
 import { boxLines, column, cross, dot, heightOf, into, isDome, minus, pieceLines, piecesIn, placed, plus, shifted, size, turnedAbout, wallTop } from '../draw';
 import { spaceLines } from '../look/space-lines';
+import { rowOf } from '../../view/part-rows';
 
 /** Some rooms as one: the active one's frame, and the box round them all in it. */
 export interface RoomsPlace {
@@ -85,10 +86,13 @@ export function outlineOf(d: InteriorDeps, id: RoomId): readonly (readonly api.V
   return r && pieces.length ? pieces.flatMap((p) => pieceLines(r.frame, p)) : (walkedLines(d, r) ?? partsBox(d, id));
 }
 
+/** `ids` without the barriers: an unseen one reaches past its room to hold people in, and says nothing of where the room is or how large. */
+export const unbarred = (design: api.Design, ids: readonly number[]): number[] => ids.filter((id) => rowOf(design, id)?.type !== api.PART_TYPES.Barrier);
+
 function partsBox(d: InteriorDeps, id: RoomId): api.Vec3[][] {
   const row = d.state.row(id);
   const { scene } = d.ctx.view;
-  const box = row && (scene.boxOf(row.own) ?? scene.boxOf(row.parts));
+  const box = row && (scene.boxOf(unbarred(d.host().design, row.own)) ?? scene.boxOf(row.parts));
   return box ? boxLines(box) : [];
 }
 

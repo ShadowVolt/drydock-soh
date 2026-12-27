@@ -6,16 +6,17 @@
 //!   form by where the sections stand on it, round a section by length. So a section or a corner that was added parts a stretch where it was
 //!   added, and where one was taken out the stretches beside it are one.
 //! - **A face takes its look from one old face:** the one it is a part of, or of several the largest. The texture goes over by its corners' old places,
-//!   on past the edge of that face where the new one is larger.
+//!   on past the edge of that face where the new one is larger. Where that face's own triangles don't wear the same, each new one goes by its place on it (wear.rs).
 //! - **A rounding that is new takes the side before it,** also on a half's image, whose side before it is the image of the half's.
 
-use super::kernel::{bary_corner, corner_of, Corner};
+use super::kernel::{bary_corner, Corner};
 use super::rings::{weights, Built, FaceOf, HoleSkin, Layout, Piece, Skin};
+use super::wear::{middle, put_dressed, Wear};
 use crate::companion::drawings::FormDrawing;
 use crate::geometry::rasterise::tri_normal;
 use crate::mesh::{Mesh, MeshBuilder};
 use crate::model::mat4::{apply_point, invert_affine, multiply};
-use crate::vec3::{cross, distance, dot, length, scale, sub, Vec3};
+use crate::vec3::{cross, distance, dot, length, sub, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -540,30 +541,27 @@ pub(super) fn in_old_looks(made: &Built, fresh: &Arc<Mesh>, back: &Ways, looks: 
             back.point(p).unwrap_or(*p)
         };
         let old: Vec<Vec3> = pos.iter_of(fresh.corners(f)).map(was).collect();
-        let middle = scale(&old.iter().fold([0.0; 3], |s, p| crate::vec3::add(&s, p)), 1.0 / old.len() as f64);
-        // Of the pieces a cut left of the old face, the one under the new one's middle.
+        // Of the pieces a cut left of the old face, the one under the middle of each new triangle.
         let m = looks.mesh;
-        let corners = |t: u32| m.shape.pos.view().tri(t).map(|p| *p);
-        let off = |t: u32| distance(&middle, &super::kernel::closest_on_tri(&middle, &corners(t)));
-        let has_area = |t: u32| {
-            let [a, b, c] = corners(t);
-            length(&cross(&sub(&b, &a), &sub(&c, &a))) > 1e-7
+        let has_area = |t: &u32| {
+            let [a, b, c] = m.shape.pos.view().tri(*t);
+            length(&cross(&sub(b, a), &sub(c, a))) > 1e-7
         };
-        let best = tris.iter().filter(|(t, _)| has_area(*t)).map(|(t, f)| (off(*t), *t, *f)).min_by(|a, b| a.0.total_cmp(&b.0));
-        let Some((_, t, face)) = best else {
+        let wear = Wear::of(m, tris.iter().map(|x| x.0).filter(has_area).collect());
+        let first = wear.under(&middle(&old), None).map(|i| wear.tri(i));
+        let from: Vec<usize> = wear.settled(&old, old.chunks_exact(3).filter_map(|t| wear.under(&middle(t), first)).collect());
+        if from.is_empty() {
             out.copy_face(fresh, f);
             continue;
-        };
-        let from: [Corner; 3] = [0, 1, 2].map(|k| corner_of(m, t * 3 + k));
-        let place = corners(t);
-        let lit_flat = flat.unwrap_or_else(|| looks.flat.contains(&source));
-        for ((c, old), tri) in fresh.corners(f).zip(&old).zip(fresh.tris(f).flat_map(|t| [t; 3])) {
-            let look = bary_corner(&from, &weights(&place, old));
-            let normal = if lit_flat { tri_normal(&pos.tri(tri).map(|p| *p)).map(|x| x + 0.0) } else { *nrm.at(c) };
-            out.corner(*pos.at(c), normal, look.uv, &look.extra);
         }
-        out.face(fresh.kind(f), m.attr(face), fresh.face_edges(f), None);
-        out.as_in(fresh, f);
+        let lit_flat = flat.unwrap_or_else(|| looks.flat.contains(&source));
+        let start = fresh.corners(f).start;
+        put_dressed(&mut out, fresh, f, m, &from.iter().map(|i| wear.tri(*i)).collect::<Vec<_>>(), |n| {
+            let (c, p) = (start + n as u32, &old[n]);
+            let read = |i: usize| bary_corner(&wear.corners(i), &weights(wear.at(i), p));
+            let normal = if lit_flat { tri_normal(&pos.tri(c / 3).map(|p| *p)).map(|x| x + 0.0) } else { *nrm.at(c) };
+            Corner { pos: *pos.at(c), normal, ..read(wear.reader(from[n / 3], p, |i| read(i).uv)) }
+        });
     }
     out.finish(Some(fresh))
 }

@@ -16,7 +16,8 @@
 //!   where a ring begins, and both halves of a body part alike.
 //! - **The normals** are the surface's own. Along a soft line both sides have the line's, at a point the mean of the areas between two hard lines, or of the flat and
 //!   the one-way ones among them, as these decide along the lines too. Where a hard line is at the point, areas that meet there at more than 40 degrees have each their own, and an edge
-//!   fades out along the soft line it runs on into (`apart`). One that would light a triangle from behind is the triangle's own instead.
+//!   fades out along the soft line it runs on into (`apart`). One that would light a triangle from behind is the triangle's own instead. So are those of four bent corners
+//!   between straight lines whose two triangles fold at more than 40 degrees, but along soft lines only those that are as far off it.
 //! - **The texture** runs on over soft lines from one bent area to the next by the lengths of their sides, a tile as large as on every new part, upright on the first of
 //!   them; a flat area has its own. It is what a new body looks like: one that was changed takes its old one along (make.rs).
 //! - **The same body gives the same bytes:** nothing goes by the order of a HashMap.
@@ -584,6 +585,9 @@ impl Making<'_, '_, '_> {
         }
         let turned = turned && cells.0.len() == 1;
         let tex = self.laid(area, &surface, &corners);
+        // Between straight lines the two triangles of four bent corners are lit each by itself once they fold at an angle that is an edge to the eye.
+        let ruled = surface.own.straight() == [true; 2];
+        let hard = self.all.net.lines_of(area).iter().all(|l| self.all.net.is_hard(*l));
         for c in &cells.0 {
             let from = self.mesh.faces();
             let put = |m: &mut Self, of: &[usize]| m.face(area, &of.iter().map(|k| (corners[*k], tex[*k])).collect::<Vec<_>>());
@@ -606,7 +610,18 @@ impl Making<'_, '_, '_> {
             };
             let first = usize::from(short_way(&at, &std::array::from_fn(|k| ids[(c.from + k) % 4])) == turned);
             let way = if !holds(&ways[first]) && holds(&ways[1 - first]) { 1 - first } else { first };
-            ways[way].iter().for_each(|t| put(self, t));
+            let faces = ways[way].map(|t| {
+                let [a, b, c] = t.map(|k| corners[k].at);
+                unit(&cross(&sub(&b, &a), &sub(&c, &a)))
+            });
+            if ruled && dot(&faces[0], &faces[1]) < FADES {
+                for (t, own) in ways[way].iter().zip(faces) {
+                    let lit = |k: usize| if hard || dot(&corners[k].normal, &own) < FADES { own } else { corners[k].normal };
+                    self.face(area, &t.map(|k| (Corner { normal: lit(k), ..corners[k] }, tex[k])));
+                }
+            } else {
+                ways[way].iter().for_each(|t| put(self, t));
+            }
             if self.mesh.faces() > from + 1 {
                 self.mesh.one_face(from..self.mesh.faces());
             }

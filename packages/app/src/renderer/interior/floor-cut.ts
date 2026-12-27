@@ -13,6 +13,7 @@ import { PITCH_LIMIT } from '../view/camera-math';
 import { CUT_HAIR_FT, floorName, pageCut, topOver, type FloorStandIn } from '../view/cut-view';
 import { downOf, floorOf, type RoomDown } from '../view/room-down';
 import { VIEW_COLOURS } from '../theme';
+import { unbarred } from './hands/rooms-place';
 import type { InteriorDeps, InteriorDrawing } from './deps';
 import { levelAt, levelSurface, type LevelSurface } from './level-surface';
 import { stepIn } from './look/scale';
@@ -99,7 +100,7 @@ export class FloorCut implements InteriorDrawing {
     }
     const m = a.found.frame;
     if (state.activeRoom !== room || !this.leanTo(room)) state.showFloor(row.floorFt);
-    ctx.view.viewport.frameSelected(row.contents.length ? row.contents : row.parts);
+    ctx.view.viewport.frameSelected(row.contents.length ? unbarred(this.d.host().design, row.contents) : row.parts);
     this.aim(col(m, 2));
   }
 

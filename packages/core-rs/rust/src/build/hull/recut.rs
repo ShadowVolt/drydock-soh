@@ -207,8 +207,13 @@ fn near(a: &[f64], b: &[f64], by: f64) -> bool {
 }
 
 /// Whether two corners at one point carry the same, as far as anyone sees.
-fn same_carried(a: &Corner, b: &Corner) -> bool {
-    near(&a.uv, &b.uv, HIDDEN_UV) && near(&a.normal, &b.normal, HIDDEN_NORMAL) && even_trailers([a; 3], &[1.0, 0.0, 0.0], b)
+pub(crate) fn same_carried(a: &Corner, b: &Corner) -> bool {
+    same_picture(a, b) && near(&a.normal, &b.normal, HIDDEN_NORMAL)
+}
+
+/// The same but for their light.
+pub(crate) fn same_picture(a: &Corner, b: &Corner) -> bool {
+    near(&a.uv, &b.uv, HIDDEN_UV) && even_trailers([a; 3], &[1.0, 0.0, 0.0], b)
 }
 
 /// Whether UVs, shading and trailers go on evenly from triangle `i` over the edge `e` to triangle `j`.
@@ -272,6 +277,12 @@ impl Frame {
         let d = sub(p, &self.from);
         self.axes.each_ref().map(|e| dot(&d, e))
     }
+}
+
+/// Whether a counterclockwise triangle has a point in it, or as good as.
+fn holds([a, b, c]: &[Vec2; 3], q: &Vec2) -> bool {
+    let least = -1e-6 * orient(a, b, c);
+    orient(a, b, q) >= least && orient(b, c, q) >= least && orient(c, a, q) >= least
 }
 
 fn middle_of(t: &[Vec2; 3]) -> Vec2 {
@@ -721,12 +732,14 @@ pub fn cut_again(old: &OldFace<'_>, new: &NewOutline<'_>, what: &str) -> Result<
     }))).collect();
     let mut area_of = vec![0_u32; parts];
     if carried.areas.len() > 1 {
-        let mut votes: Vec<BTreeMap<u32, f64>> = vec![BTreeMap::new(); parts];
+        // What lies on the old face goes before what grew out past it, however large: that is only near to one of its areas.
+        let mut votes: Vec<BTreeMap<(bool, u32), f64>> = vec![BTreeMap::new(); parts];
         for ((t, q), part) in kept.iter().zip(&middles).zip(&part_of) {
-            *votes[*part as usize].entry(carried.area_of[holder_of(&carried.flat, q)]).or_default() += size(t);
+            let on = holder_of(&carried.flat, q);
+            *votes[*part as usize].entry((holds(&carried.flat[on], q), carried.area_of[on])).or_default() += size(t);
         }
         for (to, v) in area_of.iter_mut().zip(votes) {
-            *to = v.into_iter().fold((0, -1.0), |best, x| if x.1 > best.1 { x } else { best }).0;
+            *to = v.into_iter().fold((0, (false, -1.0)), |best, ((on, area), much)| if (on, much) > best.1 { (area, (on, much)) } else { best }).0;
         }
     }
     let parted: HashSet<u32> = pieces.iter().flatten().copied().collect();
@@ -751,6 +764,9 @@ pub fn cut_again(old: &OldFace<'_>, new: &NewOutline<'_>, what: &str) -> Result<
 /// Gives points put on sides (`Cut::put_in`, of all the cuts of one edit together) to every triangle that has the side, or a
 /// stretch of it past such a point, so that no T-junction is left. A triangle is split from its corner across, its corners
 /// carrying what they did there, and the face it is of stays one face under a new number; a loose one becomes a face of its pieces.
+///
+/// It ends whatever the points are, also where they lie beside their sides and each other: a side is only split into shorter ones, and the new line across the
+/// triangle, which both of its pieces have, isn't split.
 pub fn split_sides(m: &mut HullMesh, points: &[([u32; 2], u32)]) {
     let mut on: BTreeMap<[u32; 2], Vec<u32>> = BTreeMap::new();
     for ([a, b], g) in points {
@@ -772,11 +788,18 @@ pub fn split_sides(m: &mut HullMesh, points: &[([u32; 2], u32)]) {
             }
         }
     }
-    let split = |t: &MeshTri| (0..3).find_map(|k| between.get(&(t.v[k], t.v[(k + 1) % 3])).map(|l| (k, l[0])));
+    let pos = &m.pos;
+    let far = |a: u32, b: u32| length(&sub(&pos[b as usize], &pos[a as usize]));
+    // The points that shorten each stretch, the first of them alone.
+    let between: HashMap<(u32, u32), u32> = between.into_iter().filter_map(|((a, b), l)| {
+        let shorter = |g: &u32| far(a, *g) < far(a, b) && far(*g, b) < far(a, b);
+        Some(((a, b), l.into_iter().find(shorter)?))
+    }).collect();
+    let split = |t: &MeshTri, sides: &[bool; 3]| (0..3).filter(|k| sides[*k]).find_map(|k| between.get(&(t.v[k], t.v[(k + 1) % 3])).map(|g| (k, *g)));
     // Which groups had a triangle split, and their new numbers.
     let mut names: HashMap<u32, u32> = HashMap::new();
     for i in 0..m.tris.len() {
-        if split(&m.tris[i]).is_none() {
+        if split(&m.tris[i], &[true; 3]).is_none() {
             continue;
         }
         if m.tris[i].group == NO_GROUP {
@@ -790,10 +813,11 @@ pub fn split_sides(m: &mut HullMesh, points: &[([u32; 2], u32)]) {
         if let Some(o) = m.tris[i].quad_of.take().filter(|o| m.tris[*o as usize].quad_of == Some(i as u32)) {
             m.tris[o as usize].quad_of = None;
         }
-        let mut todo = vec![m.tris[i].clone()];
+        // Each with which of its sides may still be split.
+        let mut todo = vec![(m.tris[i].clone(), [true; 3])];
         let mut first = true;
-        while let Some(t) = todo.pop() {
-            let Some((k, g)) = split(&t) else {
+        while let Some((t, sides)) = todo.pop() {
+            let Some((k, g)) = split(&t, &sides) else {
                 if std::mem::take(&mut first) { m.tris[i] = t } else { m.tris.push(t) }
                 continue;
             };
@@ -802,8 +826,8 @@ pub fn split_sides(m: &mut HullMesh, points: &[([u32; 2], u32)]) {
             let (p, way) = (m.pos[g as usize], sub(&b.pos, &a.pos));
             let c = Corner { pos: p, ..lerp_corner(&a, &b, dot(&sub(&p, &a.pos), &way) / dot(&way, &way)) };
             let piece = |v: [u32; 3], c: [Corner; 3]| MeshTri { v, c, ..t.clone() };
-            todo.push(piece([g, t.v[l], t.v[o]], [c.clone(), t.c[l].clone(), t.c[o].clone()]));
-            todo.push(piece([t.v[k], g, t.v[o]], [t.c[k].clone(), c, t.c[o].clone()]));
+            todo.push((piece([g, t.v[l], t.v[o]], [c.clone(), t.c[l].clone(), t.c[o].clone()]), [true, sides[l], false]));
+            todo.push((piece([t.v[k], g, t.v[o]], [t.c[k].clone(), c, t.c[o].clone()]), [true, false, sides[o]]));
         }
     }
     m.tris.iter_mut().filter(|t| t.group != NO_GROUP).for_each(|t| t.group = names.get(&t.group).copied().unwrap_or(t.group));
@@ -858,6 +882,39 @@ pub(crate) mod tests {
         assert_eq!(edge_uses(&whole).values().filter(|u| u.len() == 1).count(), 7);
         let above = whole.tris[0].group;
         assert_eq!(whole.tris.iter().filter(|t| t.group == above).count(), 3);
+    }
+
+    #[test]
+    fn a_split_makes_a_side_shorter_and_leaves_the_line_across_alone() {
+        let uv = |_: usize, p: &Vec3| [p[0], p[1]];
+        let corners = |m: &HullMesh| m.tris.iter().map(|t| t.v).collect::<Vec<_>>();
+        // The point is 0.0009 ft beside the side, and further from its one end than the other end is.
+        let mut m = mesh(&[[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, -4.0, 0.0], [0.00999, 0.0009, 0.0]], &[[0, 1, 2]], uv);
+        split_sides(&mut m, &[([0, 1], 3)]);
+        assert_eq!(corners(&m), [[0, 1, 2]]);
+        // The line across, from the point on the side to the corner over it, has a point on it as well.
+        let mut m = mesh(&[[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 4.0, 0.0], [2.0, 0.0, 0.0], [1.0, 2.0, 0.0]], &[[0, 1, 2]], uv);
+        split_sides(&mut m, &[([0, 1], 3), ([2, 3], 4)]);
+        assert_eq!(corners(&m), [[0, 3, 2], [3, 1, 2]]);
+    }
+
+    #[test]
+    fn a_half_that_grows_far_past_the_face_keeps_its_own_picture() {
+        let m = halves();
+        let all = [0, 1, 2, 3];
+        // The left half goes on below the face, and there far out to the right, where the other half is nearer.
+        let pos: Vec<Vec3> = m.pos.iter().copied().chain([[2.0, -1.0, 0.0], [40.0, -1.0, 0.0], [40.0, -20.0, 0.0], [0.0, -20.0, 0.0]]).collect();
+        let lines = hidden_lines(&m, &all);
+        let cut = cut_again(&OldFace { m: &m, tris: &all }, &NewOutline { loops: &[vec![0, 5, 4, 3, 2, 1, 6, 7, 8, 9]], lines: &lines, pos: &pos }, "test").unwrap();
+        // On the line itself each half has its own.
+        let on_line = |t: &&MeshTri| t.v.contains(&4) || t.v.contains(&1);
+        assert!(cut.tris.iter().filter(on_line).count() > 3);
+        for t in cut.tris.iter().filter(on_line) {
+            let right = t.v.iter().any(|g| *g == 2 || *g == 3);
+            for (g, c) in t.v.iter().zip(&t.c).filter(|x| *x.0 == 1 || *x.0 == 4) {
+                assert!(near(&c.uv, &[if right { 1.0 } else { 0.5 }, pos[*g as usize][1] / 4.0], 1e-9), "{:?} {g} {:?}", t.v, c.uv);
+            }
+        }
     }
 
     #[test]

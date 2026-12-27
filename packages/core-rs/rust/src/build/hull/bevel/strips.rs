@@ -7,8 +7,8 @@
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::needless_range_loop)]
 
 use crate::build::hull::arc::{arc_section, arc_tangents};
-use crate::build::hull::bevel::common::{DEG, Edge, FanKind, FanState, FlatCut, Joint, JointCap, Plan, PosKey, as_thin, flat_of, into_loop, next_in_loops, pair_key, pos_key, thin_at, thin_cut, too_wide, turned};
-use crate::build::hull::bevel::corners::{Notch, corner_patches, fold_in};
+use crate::build::hull::bevel::common::{DEG, Edge, FanKind, FanState, FlatCut, Joint, JointCap, Plan, PosKey, Sector, as_thin, flat_of, into_loop, next_in_loops, pair_key, pos_key, thin_at, thin_cut, too_wide, turned};
+use crate::build::hull::bevel::corners::{Notch, corner_patches, fold_in, ring_patch};
 use crate::build::hull::bevel::cut::{CutPatchResult, OUTSIDE_W, Outline, OutlineAdded, Patch, PatchBy, agrees, corner_in, cut_patch, flat_at, flat_cut, foot_on, in_or_on, keys_of, orient2, patches_of, reaches, segments_meet, sliver_in};
 use crate::build::hull::frames::point_text as at;
 use crate::build::hull::kernel::{Corner, HullMesh, MeshTri, NEW_FACE, NewGroups, Poly, center, corner_of, faces_from_corners, inside2, lerp_corner, plane_axes, planar_uv};
@@ -295,6 +295,8 @@ struct Once<'a> {
     flipped: HashMap<u32, bool>,
     notches: JsMap<u32, Apart>,
     fans: JsMap<u32, FanPatch>,
+    /// The corners of more edges (Joint::ring): between each two of them the new corner of their face, or the points on the plain edges.
+    rings: Vec<(u32, Vec<Vec<usize>>)>,
     /// How each fan corner was closed.
     fan_kind: HashMap<u32, FanKind>,
     /// Points to be moved where a fan corner's strips end on one point (each with that point), once every face is made.
@@ -306,7 +308,7 @@ struct Once<'a> {
 
 impl<'a> Once<'a> {
     fn new(plan: &'a Plan, width: f64, steps: usize, round: bool, way: FlatCut, what: &'a str) -> Self {
-        Once { plan, width, steps, round, way, outlined: Cell::new(false), what, profiles: vec![], pts: vec![], sections: HashMap::new(), flipped: HashMap::new(), notches: JsMap::new(), fans: JsMap::new(), fan_kind: HashMap::new(), moves: vec![], fan_points: HashMap::new() }
+        Once { plan, width, steps, round, way, outlined: Cell::new(false), what, profiles: vec![], pts: vec![], sections: HashMap::new(), flipped: HashMap::new(), notches: JsMap::new(), fans: JsMap::new(), rings: vec![], fan_kind: HashMap::new(), moves: vec![], fan_points: HashMap::new() }
     }
 
     fn put(&mut self, p: Vec3) -> usize {
@@ -429,6 +431,10 @@ impl<'a> Once<'a> {
                 }
                 let sec = sec.into_iter().map(|p| self.put(p)).collect();
                 self.sections.insert((v, ei), sec);
+                continue;
+            }
+            if let Some(ring) = &j.ring {
+                self.join_ring(v, ring, state)?;
                 continue;
             }
             if j.edges.len() == 3 {
@@ -621,6 +627,53 @@ impl<'a> Once<'a> {
         Ok(())
     }
 
+    /// The end sections at a corner of more edges. In a face beside two of them their cut lines meet in one point. On a plain edge
+    /// between two of them both strips end on one point, halfway between where their own faces' cut lines meet it, so one of them
+    /// narrows a little there. Of several plain edges the first and the last have their strip's own point, and each face between
+    /// loses the piece its two points cut off.
+    fn join_ring(&mut self, v: u32, ring: &[Sector], state: &mut FanState) -> Result<(), Stop> {
+        let (plan, width, x) = (self.plan, self.width, *self.plan.pos(v));
+        let mut chains: Vec<Vec<usize>> = vec![];
+        for s in ring {
+            let n = s.next.len();
+            if n == 0 {
+                chains.push(vec![self.meet(v, s.fan[0], &plan.edges[s.from], &plan.edges[s.to])]);
+                continue;
+            }
+            let (near, far) = (js_min(s.ke, s.kf), js_max(s.ke, s.kf));
+            let along = |k: usize| if n == 1 { js_min((near + far) / 2.0, MOST_SHARED * near) } else { s.ke + (s.kf - s.ke) * k as f64 / (n - 1) as f64 };
+            if n == 1 {
+                let share = along(0) / far;
+                if !(share >= LEAST_SHARED) {
+                    let said = SohError::new(format!("{}: the beveled edges at {} can't turn the corner there, as a plain edge between them leaves it at too sharp a slant", self.what, at(&x)));
+                    return Err(Caught::Corner { said, v }.into());
+                }
+                if share < TOLD_UNDER && state.least.is_none_or(|l| width * share < l.0) {
+                    state.least = Some((width * share, x));
+                }
+            }
+            for k in 1..n.saturating_sub(1) {
+                if !(width * along(k) <= distance(plan.pos(s.next[k]), &x) - MIN_EDGE_FT) {
+                    return Err(too_wide(s.from, Some(mid(&x, plan.pos(s.next[k])))));
+                }
+            }
+            let chain: Vec<usize> = (0..n).map(|k| self.put(add(&x, &scale(&s.dir[k], width * along(k))))).collect();
+            for k in 1..n {
+                self.fan_points.insert((v, s.fan[k]), (s.next[k - 1], vec![chain[k - 1], chain[k]]));
+            }
+            chains.push(chain);
+        }
+        for (i, s) in ring.iter().enumerate() {
+            let k = (i + 1) % ring.len();
+            let (a, b) = (chains[i][chains[i].len() - 1], chains[k][0]);
+            let same = s.fan.last() == Some(&plan.edges[s.to].r1);
+            let sec = if same { self.end_section(s.to, v, a, b)? } else { self.end_section(s.to, v, b, a)? };
+            self.sections.insert((v, s.to), sec);
+        }
+        self.rings.push((v, chains));
+        Ok(())
+    }
+
     fn section(&self, v: u32, ei: usize) -> &[usize] {
         &self.sections[&(v, ei)]
     }
@@ -652,6 +705,10 @@ impl<'a> Once<'a> {
                 let (v, n) = (l[i], l.len());
                 let e_in = plan.bevelled.get(&key_of(l[(i + n - 1) % n], v));
                 let e_out = plan.bevelled.get(&key_of(v, l[(i + 1) % n]));
+                // A strip that ends across a crease that goes on ends inside the face.
+                if plan.joints.get(&v).is_some_and(|j| j.cap.as_ref().is_some_and(|c| c.on)) {
+                    continue;
+                }
                 let (ei, forward) = match (e_in, e_out) {
                     (Some(e), None) => (*e, true),
                     (None, Some(e)) => (*e, false),
@@ -701,7 +758,7 @@ impl<'a> Once<'a> {
                     // the two faces of this edge alone.
                     let d2 = sub(plan.pos(step(k + 1)), from);
                     let straight = k + 1 < n && len(&cross(&d2, &d)) / len(&d2) <= FUZZ && dot(&d2, &d) > dot(&d, &d);
-                    let only = plan.round(x).iter().all(|t| plan.region(*t) == Some(r) || plan.region(*t) == across);
+                    let only = plan.round(x).iter().all(|t| plan.region(*t).is_some_and(|q| q == r || Some(q) == across));
                     if !(t > 0.0) || !straight || !only || plan.joints.has(&x) {
                         return Err(too_wide(ei, None));
                     }
@@ -844,6 +901,11 @@ impl<'a> Once<'a> {
                 let sec = self.section(v, ei);
                 let id = if r == plan.edges[ei].r1 { sec[0] } else { sec[self.steps] };
                 ps.push(own(id));
+                if j.cap.as_ref().is_some_and(|c| c.on) {
+                    // The outline goes on along the crease from the corner itself.
+                    ps.insert(if e_in.is_none() { ps.len() - 1 } else { ps.len() }, (*plan.pos(v), None));
+                    continue;
+                }
                 // At a notch, the face whose point on the plain edge is nearer the corner keeps the piece of that edge out to
                 // the other strip's point, so it takes that point too, on the plain edge's side.
                 if let Some(nt) = self.notches.get(&v).filter(|nt| nt.into == r && nt.far != id) {
@@ -909,7 +971,7 @@ impl<'a> Once<'a> {
         // too.
         let mut far: HashSet<usize> = self.notches.values().filter(|x| x.into == r).map(|x| x.far).collect();
         for j in plan.joints.values() {
-            if let Some(c) = &j.cap {
+            if let Some(c) = j.cap.as_ref().filter(|c| !c.on) {
                 let sec = self.section(j.v, j.edges[0]);
                 far.extend([sec[0], sec[self.steps]].into_iter().zip(c.faces).filter(|x| x.1 == r).map(|x| x.0));
             }
@@ -1020,7 +1082,7 @@ impl<'a> Once<'a> {
         // The triangles the cut reaches: those using a corner it takes away, those it runs into, and those left outside it.
         let mut cut: BTreeSet<u32> = BTreeSet::new();
         // A face past a cap only gets a point on a side: the triangle there is made again.
-        let past = plan.joints.values().filter_map(|j| j.cap.as_ref()).any(|c| c.faces.contains(&r));
+        let past = plan.joints.values().filter_map(|j| j.cap.as_ref()).any(|c| !c.on && c.faces.contains(&r));
         let pinned = |tri: &[Vec2; 3]| {
             o.pins.iter().any(|i| {
                 (0..3).any(|k| {
@@ -1275,6 +1337,23 @@ impl<'a> Once<'a> {
                     folds.list.push((*v, x.kind));
                 }
             }
+        }
+        // The corners of more edges, their plain faces' new corners taken in likewise.
+        for (v, chains) in &self.rings {
+            let Some((j, ring)) = plan.joints.get(v).and_then(|j| Some((j, j.ring.as_ref()?))) else { continue };
+            let sides = chains.iter().map(|chain| {
+                let mut side = vec![];
+                for (k, c) in self.places(chain).into_iter().enumerate() {
+                    side.push(c);
+                    if let Some(d) = chain.get(k + 1) {
+                        let mut extra = extra_on(&on, &c, &self.pts[*d]).to_vec();
+                        extra.sort_by(|p, q| by_number(distance(p, &c), distance(q, &c)));
+                        side.extend(extra);
+                    }
+                }
+                side
+            });
+            faces.push(ring_patch(plan, self.steps, self.round, &section, &normal, j, ring, &sides.collect::<Vec<_>>(), self.what)?);
         }
         folds.refuse()?;
         if !self.way.thin_too() && !self.outlined.get() {

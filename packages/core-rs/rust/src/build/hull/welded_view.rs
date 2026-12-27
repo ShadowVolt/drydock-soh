@@ -5,6 +5,7 @@
 use crate::build::hull::elements::ElementsMemo;
 use crate::build::hull::faces::Faces;
 use crate::build::hull::kernel::{edge_uses, to_mesh, EdgeUses, HullMesh};
+use crate::build::hull::on_edges::OnEdge;
 use crate::build::hull::quads::{quad_faces, quad_pairs};
 use crate::mesh::Mesh;
 use crate::planned::Makers;
@@ -25,6 +26,8 @@ pub struct WeldedView {
     pub(crate) elements: ElementsMemo,
     /// Its faces, with their outlines (faces.rs `faces_of`).
     pub(crate) faces: OnceLock<Faces>,
+    /// The corners that lie on a neighbor's edge without being joined to it (on_edges.rs).
+    pub(crate) on_edges: OnceLock<Vec<OnEdge>>,
 }
 
 /// The mesh's welded view, made when first asked. What a tool derives from it is its own field beside it in `MeshMemo`.
@@ -34,7 +37,7 @@ pub fn welded_view(m: &Arc<Mesh>) -> &WeldedView {
 
 fn new_view(m: &Arc<Mesh>) -> WeldedView {
     let m = to_mesh(m);
-    WeldedView { pairs: quad_faces(&m, &quad_pairs(&m)).into_entries().collect(), uses: edge_uses(&m), elements: ElementsMemo::default(), faces: OnceLock::new(), m }
+    WeldedView { pairs: quad_faces(&m, &quad_pairs(&m)).into_entries().collect(), uses: edge_uses(&m), elements: ElementsMemo::default(), faces: OnceLock::new(), on_edges: OnceLock::new(), m }
 }
 
 /// What `f` reads off the mesh's welded view, without keeping a view that nobody had asked for: for a question about every

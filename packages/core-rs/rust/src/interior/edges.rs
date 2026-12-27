@@ -9,6 +9,7 @@ use super::make::{remake, remake_edges, Remake};
 use super::openings::openings_of;
 use super::platforms::{floats_at, held_edges, host_of, platform_of, platforms_in, with_held_edges};
 use super::raise::Of;
+use super::rim::{LIP_FT, LIP_PAST_FT};
 use super::room_hull::walked_at_hull;
 use super::runs::run_surfaces;
 use super::shape::{listed, pieces_of, raise_pieces, walked_from, walked_record, MIDDLE_FT, ROUND_WALL_FT, SET_IN_FT};
@@ -452,6 +453,22 @@ fn goes_on(d: &Arc<Design>, at: &Vec3, up: &Vec3, least: f64) -> Result<bool, So
     Ok(false)
 }
 
+/// Whether the hull stops whoever is a hair's breadth past an edge, whatever way they go on: `at` gives the place so far out of the room and so far along the edge. One long step square to the edge
+/// doesn't tell. The game lets nobody step past the middle of a hull part's shape, which holds such a step over an edge that lies there and hardly any other; and it asks a picture of the hull with
+/// pixels half a meter wide, so where a room ends at a slanting hull it stops people at one place and not at the next.
+fn hull_holds(d: &Arc<Design>, s: &DesignState, at: &dyn Fn(f64, f64) -> Vec3) -> Result<bool, SohError> {
+    /// From and to, out of the room and along the edge: two steps square to it, and two at a slant.
+    const STEPS: [[[f64; 2]; 2]; 4] = [[[0.01, 0.0], [0.1, 0.0]], [[0.12, 0.0], [0.22, 0.0]], [[0.01, 0.0], [0.1, 0.12]], [[0.01, 0.0], [0.1, -0.12]]];
+    for [from, to] in STEPS {
+        let to = at(to[0], to[1]);
+        // One that ends in another walked space leads nobody out.
+        if path_blocker(d, &at(from[0], from[1]), &to, s)?.is_none() && void_containing(d, &to, s, None, None)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// What a step meets at share `t` of an edge, at every height a body's middle can have there. A place that one of the room's joints opens goes on.
 fn met_at(d: &Arc<Design>, r: &RoomRecord, by: &Trial, e: &Foot, t: f64) -> Result<Met, SohError> {
     let met = stepped_at(d, r, by, e, t)?;
@@ -475,12 +492,25 @@ fn stepped_at(d: &Arc<Design>, r: &RoomRecord, by: &Trial, e: &Foot, t: f64) -> 
         heights.push((from + to) / 2.0);
     }
     let up = apply_vector(&r.frame, &e.up);
+    let along = unit_div_or_same(&sub(&e.low[1], &e.low[0]));
     let mut worst: Option<Met> = None;
     for h in heights {
         let at = |out: f64| apply_point(&r.frame, &add_scaled(&add_scaled(&floor, &e.up, h), &e.out, out));
         let (a, b) = (at(-FROM_INSIDE_FT), at(TO_OUTSIDE_FT));
+        let near = |out: f64, on: f64| apply_point(&r.frame, &add_scaled(&add_scaled(&add_scaled(&floor, &e.up, h), &e.out, out), &along, on));
+        // A hull part is the same whatever the gear does.
+        let mut hull: Option<(PartId, bool)> = None;
         for s in &SHUT {
-            let met = match path_blocker(d, &a, &b, s)? {
+            let mut by_part = path_blocker(d, &a, &b, s)?;
+            if let Some(id) = by_part.as_ref().filter(|x| x.part.ty == HULL).map(|x| x.part.id) {
+                let holds = match hull.filter(|x| x.0 == id) {
+                    Some(x) => x.1,
+                    None => hull_holds(d, s, &near)?,
+                };
+                hull = Some((id, holds));
+                by_part = by_part.filter(|_| holds);
+            }
+            let met = match by_part {
                 Some(x) => Met::Part(x.part.id),
                 None if by.ways.iter().any(|w| w.takes(&add_scaled(&floor, &e.up, h), &e.out)) => Met::GoesOn,
                 None if by.platform && floats_at(d, &b)? => Met::Floats,
@@ -588,6 +618,93 @@ fn thinned(ring: &[Vec3]) -> Vec<Vec3> {
     out
 }
 
+/// How far inside its edge a sheet stands: more than the file's rounding, less than anybody sees.
+const HAIR_FT: f64 = 0.005;
+/// How far beyond an edge's sheet the picture of it goes on (`behind`). At 2.4 ft it is too short for sheets that stand askew in the ship: its pixels are half a meter wide.
+const BEYOND_FT: f64 = 3.0;
+
+/// A stretch of an edge that a sheet holds: its line, the sheet's top over the two ends, and whether the next side of the room is held as well where it ends at a corner that points out.
+struct Sheet {
+    low: [Vec3; 2],
+    high: [Vec3; 2],
+    corner: [bool; 2],
+}
+
+/// What makes an upright sheet hold everybody who steps out over it, whatever way and however fast. The game asks a coarse picture of a barrier before its faces, and of a sheet alone that lets one step
+/// in three through (rim.rs says how). So a low lip lies beyond it and a cheek beside each end, past the ends: they make the picture deep from every side, and lie where nobody walks. Where people do
+/// walk beside an end, as in a hallway next to it, the cheek stands at the end itself; and at a corner whose other side is held too, the sheet goes on past it in its own line, where that side's cheek
+/// is anyway. All as tall as the sheet's taller end, for one that runs out to nothing has no height there to be seen from the side. In the frame of a room, `out` of which it is.
+fn behind(d: &Arc<Design>, frame: &Mat4, sheet: &Sheet, up: &Vec3, out: &Vec3) -> Result<Vec<Vec<Vec3>>, SohError> {
+    /// Places of a cheek, by how far out they are.
+    const ASKED: [f64; 5] = [0.02, 0.25, 0.5, 0.75, 1.0];
+    let Sheet { low, high, corner } = sheet;
+    let along = unit_div_or_same(&sub(&low[1], &low[0]));
+    let own = [0, 1].map(|i| distance(&low[i], &high[i]));
+    let most = own[0].max(own[1]);
+    let upright = |a: &Vec3, b: &Vec3, tall: f64| thinned(&[*a, *b, add_scaled(b, up, tall), add_scaled(a, up, tall)]);
+    let mut polys = vec![];
+    let mut lip = *low;
+    for (i, way) in [-1.0, 1.0].into_iter().enumerate() {
+        let on = |past: f64| add_scaled(&low[i], &along, way * past);
+        let walked = |past: f64| -> Result<bool, SohError> {
+            for h in (0..).map(|k| 0.5 + f64::from(k) * 1.5).take_while(|h| *h < most.max(1.0)) {
+                for o in ASKED {
+                    let at = apply_point(frame, &add_scaled(&add_scaled(&on(past), up, h), out, o * BEYOND_FT));
+                    if void_containing(d, &at, flight_state(), None, None)?.is_some() {
+                        return Ok(true);
+                    }
+                }
+            }
+            Ok(false)
+        };
+        let mut free = None;
+        for past in [LIP_PAST_FT, 0.75 * LIP_PAST_FT, 0.5 * LIP_PAST_FT, 0.0] {
+            if free.is_none() && !walked(past)? {
+                free = Some(past);
+            }
+        }
+        let cheek = on(free.unwrap_or(0.0));
+        polys.push(upright(&cheek, &add_scaled(&cheek, out, BEYOND_FT), if free.is_some() { most } else { own[i] }));
+        let end = if corner[i] && free.is_none_or(|past| past == 0.0) {
+            polys.push(upright(&low[i], &on(LIP_PAST_FT), own[i]));
+            on(LIP_PAST_FT)
+        } else {
+            cheek
+        };
+        lip[i] = add_scaled(&end, out, BEYOND_FT);
+    }
+    polys.push(upright(&lip[0], &lip[1], LIP_FT));
+    polys.retain(|p| p.len() >= 3);
+    Ok(polys)
+}
+
+/// The stretches of an edge that sheets are to hold, from `met_along`. What the hull holds between two of them, as it does here and there where a slanting hull ends with the room, is held along with them;
+/// and each goes on a little way over what the hull holds beside it, which was asked a foot apart.
+fn to_hold(d: &Design, all: &[(f64, f64, Met)], long: f64) -> Vec<(f64, f64)> {
+    let over = (EVERY_FT / long).min(1.0);
+    let is_hull = |m: &Met| matches!(m, Met::Part(id) if d.parts.held(*id).is_some_and(|p| p.ty == HULL));
+    let mut out: Vec<(f64, f64)> = vec![];
+    // Where the hull's stretch before this one begins, and whether nothing but hull lies between here and the last sheet.
+    let (mut hull_from, mut only_hull) = (None, false);
+    for (from, to, met) in all {
+        if matches!(met, Met::Floats | Met::Nothing) {
+            match out.last_mut() {
+                Some(last) if only_hull && (from - last.1) * long < 2.0 * LIP_PAST_FT => last.1 = *to,
+                _ => out.push((hull_from.map_or(*from, |h: f64| h.max(from - over)), *to)),
+            }
+            (hull_from, only_hull) = (None, true);
+        } else if is_hull(met) {
+            if let Some(last) = out.last_mut().filter(|x| x.1 == *from) {
+                last.1 = to.min(from + over);
+            }
+            hull_from = hull_from.or(Some(*from));
+        } else {
+            (hull_from, only_hull) = (None, false);
+        }
+    }
+    out
+}
+
 /// The edge barriers a room wants, in its frame: one a side that nothing solid holds without it. None where another walked space
 /// goes on, where one of the room's joints opens the way, or where the edge is open on purpose, as a platform's are until somebody holds them. A slanting sheet blocks only where it stands,
 /// so each follows its own side (OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:25671-25680). Under a way that begins higher in the wall it ends where that begins.
@@ -604,15 +721,28 @@ pub fn edge_barriers(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, r: &Arc<Ro
     // A platform's stands as high as its gravity goes.
     let most = if by.platform { f64::INFINITY } else { EDGE_BARRIER_FT };
     let mut sheets: JsMap<String, Vec<Vec<Vec3>>> = JsMap::new();
-    for e in feet(d, c, key, r)? {
+    let all = feet(d, c, key, r)?;
+    // Whether the room turns in at an end of an edge, and people are held at the side beyond that corner as well.
+    let corner = |e: &Foot, i: usize| -> Result<bool, SohError> {
+        const SAME_FT: f64 = 0.05;
+        let past = unit_div_or_same(&sub(&e.low[i], &e.low[1 - i]));
+        for n in all.iter().filter(|n| !choice.is_open(&n.key) && dot(&n.out, &past) > 0.05) {
+            for (k, t) in [0.02, 0.98].into_iter().enumerate() {
+                if distance(&n.low[k], &e.low[i]) < SAME_FT && matches!(met_at(&bare, r, &by, n, t)?, Met::Floats | Met::Nothing) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    };
+    for e in &all {
         if choice.is_open(&e.key) {
             continue;
         }
-        let ways: Vec<(f64, f64, f64)> = by.ways.iter().filter_map(|w| w.over(&e, by.reach_ft())).collect();
-        for (from, to, met) in met_along(&bare, r, &by, &e)? {
-            if !matches!(met, Met::Floats | Met::Nothing) {
-                continue;
-            }
+        let along = unit_div_or_same(&sub(&e.low[1], &e.low[0]));
+        let mut held: Vec<Sheet> = vec![];
+        let ways: Vec<(f64, f64, f64)> = by.ways.iter().filter_map(|w| w.over(e, by.reach_ft())).collect();
+        for (from, to) in to_hold(&bare, &met_along(&bare, r, &by, e)?, distance(&e.low[0], &e.low[1])) {
             let mut ends: Vec<f64> = ways.iter().flat_map(|w| [w.0, w.1]).filter(|t| *t > from && *t < to).chain([from, to]).collect();
             ends.sort_by(f64::total_cmp);
             for s in ends.windows(2) {
@@ -627,12 +757,23 @@ pub fn edge_barriers(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, r: &Arc<Ro
                     let tall = dot(&sub(&high, &low), &e.up).min(top + dot(&sub(&floor, &low), &e.up));
                     (low, add_scaled(&low, &e.up, tall.max(0.0)))
                 };
-                let ((a, up_a), (b, up_b)) = (at(from), at(to));
+                // A hair inside the room, and as much past the edge's own ends: beside the very line where the room ends somebody could stand past it and before the sheet, in no room.
+                let hair = |(low, high): (Vec3, Vec3), past: f64| [low, high].map(|p| add_scaled(&add_scaled(&p, &e.out, -HAIR_FT), &along, past));
+                let ([a, up_a], [b, up_b]) = (hair(at(from), if from == 0.0 { -HAIR_FT } else { 0.0 }), hair(at(to), if to == 1.0 { HAIR_FT } else { 0.0 }));
                 let sheet = thinned(&[a, b, up_b, up_a]);
                 if sheet.len() >= 3 && length(&newell(&sheet)) / 2.0 >= LEAST_SHEET_FT2 {
                     sheets.get_or_set(e.key.clone(), Vec::new).push(sheet);
+                    // One that goes on from the last is one with it.
+                    let last = to == 1.0 && corner(e, 1)?;
+                    match held.last_mut() {
+                        Some(l) if distance(&l.low[1], &a) < 1e-6 => (l.low[1], l.high[1], l.corner[1]) = (b, up_b, last),
+                        _ => held.push(Sheet { low: [a, b], high: [up_a, up_b], corner: [from == 0.0 && corner(e, 0)?, last] }),
+                    }
                 }
             }
+        }
+        for sheet in &held {
+            sheets.get_or_set(e.key.clone(), Vec::new).extend(behind(&bare, &r.frame, sheet, &e.up, &e.out)?);
         }
     }
     let group = r.light.first().map_or_else(|| r.name.to_string(), |l| l.group.to_string());

@@ -1691,6 +1691,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | merge_flat.rs | The flat-face merge (build/hull/merge-flat.ts): faces joined edge to edge that lie in one plane, look the same and share one texture map are a region; the points inside it that only it uses are dropped, and it is triangulated again from what is left. |
 | mirror.rs | Points, directions and moves across a mirror plane, and values found by where they are (build/hull/mirror.ts). |
 | move_elements.rs | The edit-mode move: points, edges or faces of one Hull or Mesh part moved by an affine transform, as Blender's edit-mode Grab, Rotate and Resize move the selection's vertices. |
+| on_edges.rs | Corners that lie on a loose edge of a neighbor without being joined to it, as another program or an older cut leaves them: the surface is closed there only for as long as the corner stays on the edge. |
 | overlay_follow.rs | Overlays follow their hull (build/hull/overlay-follow.ts): when an edit moves or remakes a hull's points, the overlay parts lying over it (panel lines, a Decal part, any part marked as an overlay) move with it, each corner to the same spot on the same … |
 | plate_patch.rs | Surface plates, part 1 (build/hull/plate-patch.ts): where a plate sits on its host. |
 | plates.rs | Surface plates, part 2 (build/hull/plates.ts): a plate as a closed shell of its own on its host's skin. plate_patch.rs gives where the plate sits (the skin under its outline and under its inset top, and the two rings with one list of params); here they become … |
@@ -1715,6 +1716,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | thin.rs | Which thin triangles are at fault. |
 | to_form.rs | Converts an Added primitive (`BodyDrawing.primitive`) or a compatible single-loop mesh/Body into an editable sectioned `FormDrawing`. |
 | twisted.rs | A twisted face between two edges in space, as a solid: the shape 'twisted', to build with and to cut with. |
+| wear.rs | What old triangles wear, read by their places for new ones: paint and texture a triangle, and a place in the picture, an effect and a glow a corner. |
 | welded_view.rs | A mesh as the hull tools and the page's edit mode take it apart (build/hull/welded-view.ts), kept with the mesh, so a row of questions about one mesh welds it once. |
 
 ### build/body
@@ -1727,6 +1729,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | cutters.rs | Cuts that stay open: a cut made with a part that has a net keeps that net in its step (companion/body.rs `BodyStep::cutter`), so the well in a hull can be moved and reshaped later. build/hull/steps.rs keeps the steps and plays them again; what is a body's … |
 | draft.rs | A body while a tool changes it: new points, lines and areas get their ids here, and what goes is told of. |
 | drape.rs | Panel lines and lettering on a body whose skin was bent under them (make.rs `remade`). |
+| folds.rs | Where an area with a straight rim folds when its points leave its plane: along straight lines between its own points, as a face of a plain part does (hull/fold.rs). |
 | from_mesh.rs | A net for a part that has none, from its faces: a face the user sees is an area, a line is soft where the part is lit smooth across it, and all lines are straight. |
 | in_room.rs | What interior/body_room.rs needs of a net that is a room's: made of a drawn room's faces, its skin with the cuts in it, and where a place on its walls went when a tool changed it. |
 | lies.rs | Where a place lies on some faces: the triangle of them that is nearest to it. make.rs asks it which area a stored face is of and where a place on the old skin was, cutters.rs which cutter a wall was cut by. |

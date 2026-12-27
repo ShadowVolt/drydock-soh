@@ -20,7 +20,7 @@ use crate::build::rooms::list_mesh;
 use crate::companion::{Companion, Leg, Run, Space, Text};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
-use crate::format::part_types::HULL;
+use crate::format::part_types::{BARRIER, HULL};
 use crate::geometry::rasterise::mesh_tris;
 use crate::js::jsmath::{atan2, hypot2, tan};
 use crate::model::body_common::describe_part;
@@ -145,7 +145,8 @@ impl Field {
                     shapes.extend(cuts.windows(2).filter_map(|w| round(&[corners(&w[0]), corners(&w[1])].concat())));
                 }
                 Space::Parts(_) => {
-                    for b in own_parts(r).iter().filter_map(|id| part_bounds(d.parts.held(*id)?)) {
+                    // A barrier reaches past the room it holds people in.
+                    for b in own_parts(r).iter().filter_map(|id| d.parts.held(*id)).filter(|p| p.ty != BARRIER).filter_map(|p| part_bounds(p)) {
                         let l: Vec<Vec3> = (0..8).map(|i| std::array::from_fn(|k| if i >> k & 1 == 0 { b.min[k] } else { b.max[k] })).map(|p| apply_point(&to, &p)).collect();
                         shapes.extend(round(&l));
                     }

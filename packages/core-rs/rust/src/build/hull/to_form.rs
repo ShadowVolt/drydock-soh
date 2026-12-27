@@ -9,31 +9,38 @@
 //!   slice the local-frame triangles (for a cut `BodyDrawing`, the un-cut `body_skin` base mesh) at evenly spaced planes inset
 //!   by `1e-3 * span` from both ends, refusing 0 or >1 disconnected loops, and resample by arc length aligned by angle.
 //!   Converted `BodyStep`s (with cutter nets baked to static face cutters) replay once onto the new Loft without double-cutting.
+//! - **Paint and texture go over by place** (`in_looks_of`): a loft has fewer faces than what it is made of, so each takes the look that covered most of it, and
+//!   the notes say what found no face.
 
 use super::edits::editable_part;
 use super::forms::{left_out, like};
-use super::rings::clear_build;
+use super::kernel::{bary_corner, Corner};
+use super::rings::{clear_build, weights};
 use super::steps::{play_again, solid_value, SHELL};
+use super::wear::{middle, put_dressed, Wear};
+use crate::build::body::lies::{out_of, Lies, On};
 use crate::build::body::skin::skin as body_skin;
 use crate::build::shapes::WedgeSlope;
+use crate::build::tiles_kept::tiled_faces;
 use crate::companion::body::{BodyDrawing, BodyPrimitive, BodyStep, PrimitiveKind};
 use crate::companion::drawings::{drawing_of, section_axes, with_drawing, Drawing, FormDrawing, FormEnds, FormSection, FormStep};
-use crate::companion::{Axis, Text};
+use crate::companion::{Axis, Companion, Text};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
-use crate::format::geometry::decode_face_attr;
 use crate::format::parts::PartId;
+use crate::geometry::voids::open_edges;
 use crate::interior::given::bag;
 use crate::js::jsmath::{atan2, cos, hypot2, sin};
-use crate::mesh::{Columns, Mesh};
+use crate::mesh::{Mesh, MeshBuilder};
+use crate::model::change::{ChangeEvent, NoteWarning};
 use crate::model::commands::{replace_geometry, ReplaceGeometryOpts};
 use crate::model::edit::{Cx, Made, Op, State};
 use crate::model::mat4::{identity, invert_affine, multiply, Mat4};
 use crate::model::transform::transform_faces;
 use crate::planned::Makers;
-use crate::vec3::{area_twice, box_of, Vec2, Vec3};
+use crate::vec3::{area_twice, box_of, cross, distance, dot, length, sub, Vec2, Vec3};
 use crate::wire::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
@@ -169,12 +176,22 @@ impl Op for ConvertToForm {
         };
 
         let built = clear_build(&form_base)?;
-        let looked = preserve_look(before.design(), &old_mesh, &built.mesh.faces);
+        let (looked, gone) = in_looks_of(before.design(), c, self.part, &old_mesh, &built.mesh.faces);
         let (mut design, mut told) = replace_geometry(before.design(), self.part, &looked, &ReplaceGeometryOpts::default())?;
+        if let Some((note, short)) = gone {
+            warn(&mut told, self.part, &note, &short);
+        }
+        if !open_edges(&old_mesh).is_empty() {
+            warn(&mut told, self.part, "it was open and is closed now, as a loft is made with both ends closed. Closed ends on its card opens them", "is closed now");
+        }
         let mut final_steps = converted_steps.clone();
         if !converted_steps.is_empty() {
             let form_with_steps = FormDrawing { steps: converted_steps, ..form_base.clone() };
-            let played = play_again(State::new(design, c.clone()), self.part, &looked, &[], &form_base, &form_with_steps)?;
+            // The walls of its cuts are painted from those it had.
+            let mut was = MeshBuilder::new(0, 0);
+            was.copy_faces(&looked, 0..looked.faces());
+            was.copy_faces(&old_mesh, 0..old_mesh.faces());
+            let played = play_again(State::new(design, c.clone()), self.part, &was.finish(None), &[], &form_base, &form_with_steps)?;
             design = played.state.design().clone();
             final_steps = played.steps;
             told = left_out(told, self.part, played.notes);
@@ -193,25 +210,117 @@ impl Op for ConvertToForm {
     }
 }
 
-// ------------------------------------------------------------------ look preservation
+// ------------------------------------------------------------------ paint and texture
 
-/// Preserves exact uniform flat paint color (when every face of `old` shares a single flat non-textured attr),
-/// otherwise falls back to `forms::like` (default plain / hull material).
-fn preserve_look(d: &Design, old: &Mesh, faces: &Arc<Mesh>) -> Arc<Mesh> {
-    if old.faces() > 0 {
-        let first = old.attr(0);
-        let uniform = (1..old.faces()).all(|f| old.attr(f) == first);
-        if uniform {
-            if let Ok(a) = decode_face_attr(first) {
-                if a.tex_index.is_none() && a.paint.is_some() {
-                    let mut c = Columns::of(faces);
-                    c.set_attrs((0..faces.faces()).map(|f| (f, first)));
-                    return c.finish(Some(faces));
+/// A side of a loft's triangle is parted in so many to ask what lay under it.
+const ASKED: usize = 4;
+/// A paint that covers less of the part than this share is no loss worth a word, and neither is a border that moved over less.
+const LITTLE: f64 = 0.01;
+/// A face that looks the loft's way is looked for this far from it, as a share of the part's length from corner to corner.
+const ABOUT: f64 = 0.1;
+
+fn warn(told: &mut ChangeEvent, part: PartId, note: &str, short: &str) {
+    let note = format!("part {part}: {note}");
+    told.warnings.push(NoteWarning { note: note.clone(), short: format!("Part {part} {short}"), parts: Some(vec![part]) });
+    told.notes.push(note);
+}
+
+/// The middles of a triangle's sixteen pieces, all as large.
+fn spread(t: &[Vec3; 3]) -> Vec<Vec3> {
+    let n = ASKED as f64;
+    let at = |i: usize, j: usize, by: f64| -> Vec3 {
+        let (u, v) = ((i as f64 + by) / n, (j as f64 + by) / n);
+        std::array::from_fn(|k| t[0][k] + u * (t[1][k] - t[0][k]) + v * (t[2][k] - t[0][k]))
+    };
+    let lower = (0..ASKED).flat_map(|i| (0..ASKED - i).map(move |j| (i, j, 1.0 / 3.0)));
+    let upper = (0..ASKED).flat_map(|i| (0..(ASKED - i).saturating_sub(1)).map(move |j| (i, j, 2.0 / 3.0)));
+    lower.chain(upper).map(|(i, j, by)| at(i, j, by)).collect()
+}
+
+/// The faces of a new loft in the looks of the part `old` it was made of: each takes the paint and the finish that covered most of it, and the picture as it lay there. The
+/// default tiles are laid as on any new loft. Beside them, what went by it: in words, and short.
+fn in_looks_of(d: &Arc<Design>, c: &Companion, part: PartId, old: &Arc<Mesh>, faces: &Arc<Mesh>) -> (Arc<Mesh>, Option<(String, String)>) {
+    let fresh = like(d, old, faces);
+    let tiled: HashSet<u32> = tiled_faces(d, c, &[part], false).into_iter().flat_map(|x| x.1).collect();
+    let lies = Lies::on(old);
+    let size = |[a, b, c]: &[Vec3; 3]| length(&cross(&sub(b, a), &sub(c, a))) / 2.0;
+    // The old skin nearest to a place, on the side that looks the loft's way there. Where there was none about, as behind a sheet that is closed now, what the sheet
+    // wears there.
+    let about = ABOUT * box_of(old.shape.pos.view().iter()).map_or(0.0, |b| distance(&b.min, &b.max));
+    let under = |p: &Vec3, n: &Vec3| -> Option<On> {
+        let near = lies.near(p, None, f64::INFINITY)?;
+        if dot(&near.normal, n) > 0.0 { Some(near) } else { lies.near(p, Some(n), about).or(Some(near)) }
+    };
+    let look = |f: u32| old.attrs.block_of(f);
+    let pos = fresh.shape.pos.view();
+    let mut out = MeshBuilder::new(fresh.corners_len() / 3, fresh.faces() as usize);
+    let (mut all, mut other) = (0.0, 0.0);
+    let mut worn: HashSet<usize> = HashSet::new();
+    let mut wears: HashMap<usize, Wear> = HashMap::new();
+    for f in 0..fresh.faces() {
+        // By the look: how much of the face it covered, and the triangle of it nearest to the face's middle.
+        let mid = middle(&pos.iter_of(fresh.corners(f)).copied().collect::<Vec<_>>());
+        let mut votes: BTreeMap<usize, (f64, f64, On)> = BTreeMap::new();
+        for t in pos.tris_of(fresh.tris(f)).map(|t| t.map(|p| *p)) {
+            let Some(n) = out_of(&t) else { continue };
+            for p in spread(&t) {
+                let Some(on) = under(&p, &n) else { continue };
+                let (part, off) = (size(&t) / (ASKED * ASKED) as f64, distance(&p, &mid));
+                let v = votes.entry(look(on.face)).or_insert((0.0, f64::INFINITY, on));
+                v.0 += part;
+                if off < v.1 {
+                    (v.1, v.2) = (off, on);
                 }
             }
         }
+        let whole: f64 = votes.values().map(|v| v.0).sum();
+        let Some((block, (most, _, on))) = votes.into_iter().reduce(|a, b| if b.1 .0 > a.1 .0 { b } else { a }) else {
+            out.copy_face(&fresh, f);
+            continue;
+        };
+        all += whole;
+        other += whole - most;
+        worn.insert(block);
+        let start = fresh.corners(f).start;
+        let own = |c: u32| Corner { pos: *pos.at(c), normal: *fresh.nrm.view().at(c), uv: fresh.uv.at(c), extra: fresh.trailer(c).to_vec() };
+        let from = vec![on.tri; fresh.tris(f).len()];
+        if tiled.contains(&on.face) {
+            put_dressed(&mut out, &fresh, f, old, &from, |n| own(start + n as u32));
+            continue;
+        }
+        let wear: &Wear = wears.entry(block).or_insert_with(|| {
+            let of_it = (0..old.faces()).filter(|f| look(*f) == block).flat_map(|f| old.tris(f));
+            Wear::of(old, of_it.filter(|t| out_of(&old.shape.pos.view().tri(*t).map(|p| *p)).is_some()).collect())
+        });
+        let first = wear.under(&on.at, Some(on.tri)).unwrap_or(0);
+        put_dressed(&mut out, &fresh, f, old, &from, |n| {
+            let new = own(start + n as u32);
+            // The picture goes on past the edge of the old skin; an effect's strength and a glow don't.
+            let read = |i: usize, p: &Vec3| bary_corner(&wear.corners(i), &weights(wear.at(i), p));
+            let i = wear.reader(first, &new.pos, |i| read(i, &new.pos).uv);
+            let edge = super::kernel::closest_on_tri(&new.pos, wear.at(i));
+            Corner { uv: read(i, &new.pos).uv.map(crate::js::jsnum::fround), extra: read(i, &edge).extra, ..new }
+        });
     }
-    like(d, old, faces)
+
+    // What the part wore on more than a speck of it, and what of that no face of the loft wears.
+    let mut had: BTreeMap<usize, f64> = BTreeMap::new();
+    for f in 0..old.faces() {
+        *had.entry(look(f)).or_default() += old.shape.pos.view().tris_of(old.tris(f)).map(|t| size(&t.map(|p| *p))).sum::<f64>();
+    }
+    let whole: f64 = had.values().sum();
+    let lost = had.iter().filter(|(k, much)| !worn.contains(k) && **much > LITTLE * whole).count();
+    let took = format!("each of the loft's {} faces took the paint and texture that covered most of it", fresh.faces());
+    let gone = match lost {
+        0 if other <= LITTLE * all => None,
+        0 => Some((format!("{took}, so the borders between them have moved"), "has its paint borders elsewhere now".to_owned())),
+        n => {
+            let looks = had.values().filter(|much| **much > LITTLE * whole).count();
+            let are = if n == 1 { "is" } else { "are" };
+            Some((format!("{took}. {n} of the part's {looks} covered too little of any face and {are} gone"), format!("lost {n} of its {looks} paints and textures")))
+        }
+    };
+    (out.finish(Some(&fresh)), gone)
 }
 
 // ------------------------------------------------------------------ step conversion
@@ -733,16 +842,19 @@ mod tests {
     use super::*;
     use crate::build::body::shapes::shape_body;
     use crate::build::hull::forms::{form_state, FormState};
-    use crate::build::hull::kernel::{check_closed_solid, signed_volume};
+    use crate::build::hull::kernel::{check_closed_solid, faces_from_corners, signed_volume, Poly};
     use crate::companion::drawings::write_drawing;
     use crate::companion::empty_companion;
     use crate::format::design::DesignType;
     use crate::format::new_design::new_design;
     use crate::format::part_types::HULL;
+    use crate::format::parts::PartBody;
     use crate::format::view::{nums, object, text};
     use crate::model::edit::{self, Budget, Cx, Edit, State};
     use crate::model::mat4::rotation;
     use crate::model::op_table::Side;
+    use crate::model::testing::{design, plain};
+    use crate::vec3::{newell, unit_recip};
 
     fn run_edit(s: &State, op: &str, args: Vec<Value>) -> State {
         let edit = Edit::read(object([("op", text(op)), ("args", Value::List(args))]), Side::Design, &mut Budget::default()).unwrap();
@@ -929,6 +1041,102 @@ mod tests {
         let s = run_edit(&s, "convertToForm", vec![Value::Num(f64::from(id.0))]);
         let after_attr = crate::geometry::rasterise::part_faces(s.design().parts.held(id).unwrap()).unwrap().attr(0).to_vec();
         assert_eq!(after_attr, before_attr);
+    }
+
+    /// A box 4 by 4 by 12 ft of six sides, each with its own texture and its picture a foot to a tenth; `top` is left out where it is false.
+    fn sided(top: bool) -> (State, PartId) {
+        let side = |k: u8, at: [Vec3; 4], uv: fn(&Vec3) -> Vec2| Poly {
+            corners: at.iter().map(|p| Corner { pos: *p, uv: uv(p), normal: unit_recip(&newell(&at)), extra: vec![0] }).collect(),
+            attr: vec![2, k],
+        };
+        let [a, b, c, d] = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
+        let (low, up) = (|p: Vec2| [p[0], p[1], 0.0], |p: Vec2| [p[0], p[1], 12.0]);
+        let wall = |k: u8, p: Vec2, q: Vec2, uv: fn(&Vec3) -> Vec2| side(k, [low(p), low(q), up(q), up(p)], uv);
+        let mut polys = vec![
+            wall(1, a, b, |p| [p[0] / 10.0, p[2] / 10.0]),
+            wall(2, b, c, |p| [p[1] / 10.0, p[2] / 10.0]),
+            wall(3, c, d, |p| [p[0] / 10.0 + 5.0, p[2] / 10.0]),
+            wall(4, d, a, |p| [p[1] / 10.0 + 5.0, p[2] / 10.0]),
+            side(5, [low(a), low(d), low(c), low(b)], |p| [p[0] / 10.0, p[1] / 10.0]),
+        ];
+        if top {
+            polys.push(side(6, [up(a), up(b), up(c), up(d)], |p| [p[0] / 10.0, p[1] / 10.0]));
+        }
+        state_of(faces_from_corners(&polys, "test").unwrap())
+    }
+
+    fn state_of(mesh: Arc<Mesh>) -> (State, PartId) {
+        let d = design(vec![Arc::new(plain(4, HULL, 0x11, PartBody::List { mesh, suffix: [].into() }))]);
+        (State::new(d, empty_companion()), PartId(4))
+    }
+
+    fn converted(s: &State, id: PartId) -> (Arc<Mesh>, Vec<String>, usize) {
+        let edit = Edit::read(object([("op", text("convertToForm")), ("args", Value::List(vec![Value::Num(f64::from(id.0))]))]), Side::Design, &mut Budget::default()).unwrap();
+        let made = edit::run(&edit, s, &mut Cx::default()).unwrap();
+        let m = crate::geometry::rasterise::part_faces(made.state.design().parts.held(id).unwrap()).unwrap().clone();
+        (m, made.told.notes.clone(), made.told.warnings.len())
+    }
+
+    #[test]
+    fn convert_keeps_each_sides_texture_where_it_lay() {
+        let (s, id) = sided(true);
+        let (m, notes, warned) = converted(&s, id);
+        assert_eq!((warned, notes.iter().filter(|n| n.contains("covered")).count()), (0, 0), "{notes:?}");
+        for f in 0..m.faces() {
+            let ps: Vec<Vec3> = m.shape.pos.view().iter_of(m.corners(f)).copied().collect();
+            let all = |k: usize, at: f64| ps.iter().all(|p| (p[k] - at).abs() < 0.02);
+            let (side, u, off) = match () {
+                _ if all(1, 0.0) => (1, 0, 0.0),
+                _ if all(0, 4.0) => (2, 1, 0.0),
+                _ if all(1, 4.0) => (3, 0, 5.0),
+                _ if all(0, 0.0) => (4, 1, 5.0),
+                _ if all(2, 0.0) => (5, 0, 0.0),
+                _ => (6, 0, 0.0),
+            };
+            assert_eq!(m.attr(f), [2, side], "{ps:?}");
+            for c in m.corners(f) {
+                let p = m.shape.pos.view().at(c);
+                assert!((m.uv.at(c)[0] - (p[u] / 10.0 + off)).abs() < 1e-6, "{p:?} {:?}", m.uv.at(c));
+            }
+        }
+    }
+
+    #[test]
+    fn convert_says_what_found_no_face_and_that_an_open_part_is_closed() {
+        let (s, id) = sided(false);
+        let (_, notes, warned) = converted(&s, id);
+        assert_eq!((warned, notes.iter().filter(|n| n.contains("closed now")).count()), (1, 1), "{notes:?}");
+        // The new back of a sheet wears what its front does there, and not what a speck far off wears that happens to look back.
+        let mut b = MeshBuilder::new(0, 0);
+        for (k, [x, z, w, h], back) in [(1, [0.0, 0.0, 4.0, 12.0], false), (9, [0.0, 0.0, 0.2, 0.2], true)] {
+            let [p, q, r, t] = [[x, 0.0, z], [x + w, 0.0, z], [x + w, 0.0, z + h], [x, 0.0, z + h]].map(|p: Vec3| [p[0], if back { 0.3 } else { p[0] * 0.05 }, p[2]]);
+            let ring = if back { [p, q, r, r, t, p] } else { [p, t, r, r, q, p] };
+            ring.iter().for_each(|p| b.corner(*p, [0.0, if back { 1.0 } else { -1.0 }, 0.0], [p[0] / 10.0, p[2] / 10.0], &[0]));
+            b.face(2, &[2, k], &[], None);
+        }
+        let sheet = b.finish(None);
+        let faces = like(&design(vec![]), &sheet, &sided(true).0.design().parts.get(0).and_then(|p| crate::geometry::rasterise::part_faces(p)).unwrap().clone());
+        let (looked, _) = in_looks_of(&design(vec![]), &empty_companion(), PartId(4), &sheet, &faces);
+        assert!((0..looked.faces()).all(|f| looked.attr(f) != [2, 9]));
+        // A patch on one side, two feet by one: more than a speck, and too little of any face.
+        let mut b = MeshBuilder::new(0, 0);
+        let (s, _) = sided(true);
+        let m = crate::geometry::rasterise::part_faces(s.design().parts.get(0).unwrap()).unwrap().clone();
+        b.copy_faces(&m, 1..m.faces());
+        let at = |x: f64, z: f64| [x, 0.0, z];
+        let mut quad = |k: u8, [x, z, w, h]: [f64; 4]| {
+            let [p, q, r, t] = [at(x, z), at(x + w, z), at(x + w, z + h), at(x, z + h)];
+            [p, t, r, r, q, p].iter().for_each(|p| b.corner(*p, [0.0, -1.0, 0.0], [0.0; 2], &[0]));
+            b.face(2, &[2, k], &[], None);
+        };
+        quad(1, [0.0, 0.0, 4.0, 5.0]);
+        quad(1, [0.0, 5.0, 1.0, 1.0]);
+        quad(9, [1.0, 5.0, 2.5, 1.0]);
+        quad(1, [3.5, 5.0, 0.5, 1.0]);
+        quad(1, [0.0, 6.0, 4.0, 6.0]);
+        let (s, id) = state_of(b.finish(None));
+        let (_, notes, _) = converted(&s, id);
+        assert!(notes.iter().any(|n| n.contains("1 of the part's 7 covered too little")), "{notes:?}");
     }
 
     #[test]

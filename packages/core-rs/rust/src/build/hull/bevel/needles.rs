@@ -16,6 +16,7 @@
 
 use crate::build::hull::bevel::common::DEG;
 use crate::build::hull::kernel::{Corner, HullMesh, MeshTri, NEW_FACE, NO_GROUP, SNAP_FT, Tri, bary_corner, edge_uses, lerp_corner, new_group, segment_distance};
+use crate::build::hull::recut::{same_carried, same_picture};
 use crate::build::hull::surface_walk::{Around, FanTri, ROUTE_FT, fan_of, key_of, on_segment};
 use crate::build::hull::thin::is_thin;
 use crate::geometry::rasterise::{tri_collapsed, tri_normal};
@@ -198,8 +199,9 @@ fn draw(m: &mut HullMesh, tip: u32, before: &FanTri, needles: &[FanTri], after: 
 }
 
 /// Turns the edges beside needles near a rim, given by its edges (see the file comment). Only between loose triangles of one
-/// look, which are no part of a larger flat face, and never an edge that bends so much that it shows. The neighbor's own light
-/// and UVs go on over the needle. Whether anything changed.
+/// look, which are no part of a larger flat face, and never an edge that bends so much that it shows. The needle's far corner keeps
+/// what it had where light and UVs run on from the neighbor to the needle; else the neighbor's own go on over it. Whether
+/// anything changed.
 pub(super) fn blunt(m: &mut HullMesh, rim: &[[Vec3; 2]], width: f64) -> bool {
     let most = needle_angle(width);
     let at = |m: &HullMesh, t: [u32; 3]| -> Tri { t.map(|v| m.pos[v as usize]) };
@@ -249,14 +251,24 @@ pub(super) fn blunt(m: &mut HullMesh, rim: &[[Vec3; 2]], width: f64) -> bool {
             let Some(((_, n, whole, rest), far, other)) = ways.into_iter().flatten().min_by(|x, y| x.0.0.total_cmp(&y.0.0)) else { continue };
             made.insert(key_of(whole.into_iter().find(|w| *w != tip && *w != other).unwrap_or(tip), other));
             busy.extend([t, n]);
-            // By the neighbor's own corners: its far one stands for the needle's other one too, next to it.
-            let old = m.tris[n as usize].clone();
-            let corner = |w: u32| old.v.iter().position(|o| *o == w).or_else(|| old.v.iter().position(|o| *o == far)).unwrap_or(0);
+            let (old, needle) = (m.tris[n as usize].clone(), m.tris[t as usize].clone());
+            let of = |t: &MeshTri, w: u32| t.c[t.v.iter().position(|o| *o == w).unwrap_or(0)].clone();
+            let runs_on = |same: fn(&Corner, &Corner) -> bool| [tip, far].iter().all(|w| same(&of(&old, *w), &of(&needle, *w)));
+            // The needle's other corner, which the neighbor doesn't have.
+            let (own, next) = (of(&needle, other), of(&old, far));
+            let past = if runs_on(same_carried) {
+                own
+            } else if runs_on(same_picture) {
+                Corner { normal: next.normal, ..own }
+            } else {
+                Corner { pos: own.pos, uv: bary_corner(&old.c, &weights_in(&at(m, old.v), &own.pos)).uv, ..next }
+            };
+            let corner = |w: u32| if w == other { past.clone() } else { of(&old, w) };
             for (i, v) in [(n, whole), (t, rest)] {
                 for j in [m.tris[i as usize].quad_of].into_iter().flatten() {
                     m.tris[j as usize].quad_of = None;
                 }
-                let c = v.map(|w| old.c[corner(w)].clone());
+                let c = v.map(corner);
                 m.tris[i as usize] = MeshTri { v, c, attr: old.attr.clone(), face: NEW_FACE, quad_of: None, group: NO_GROUP };
             }
             changed = true;
@@ -266,4 +278,28 @@ pub(super) fn blunt(m: &mut HullMesh, rim: &[[Vec3; 2]], width: f64) -> bool {
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::hull::kernel::{faces_from_corners, to_mesh, Poly};
+
+    #[test]
+    fn a_turned_edge_leaves_every_corner_its_place_in_the_picture() {
+        // A needle with its tip on the rim, and the face beside it. `break_at`: how much further on in the picture the needle has its own place.
+        let (tip, p, q, g) = ([10.0, 0.0, 4.0], [9.06, 7.0, 4.0], [9.0, 8.0, 4.0], [20.0, 8.0, 3.98]);
+        let uv = |p: &Vec3| [p[0] / 8.0, p[1] / 8.0];
+        for break_at in [0.0, 3.0] {
+            let face = |ps: [Vec3; 3], on: f64| Poly { corners: ps.iter().map(|p| Corner { pos: *p, uv: [uv(p)[0] + on, uv(p)[1]], normal: [0.0, 0.0, 1.0], extra: vec![0] }).collect(), attr: vec![0] };
+            let mut m = to_mesh(&faces_from_corners(&[face([tip, q, p], break_at), face([tip, g, q], 0.0)], "test").unwrap());
+            assert!(blunt(&mut m, &[[[0.0, 0.0, 4.0], [20.0, 0.0, 4.0]]], 2.0));
+            for t in &m.tris {
+                for (v, c) in t.v.iter().zip(&t.c) {
+                    let want = uv(&m.pos[*v as usize]);
+                    assert!((0..2).all(|k| (c.uv[k] - want[k]).abs() < 1e-6), "{break_at}: {:?} at {:?}", c.uv, m.pos[*v as usize]);
+                }
+            }
+        }
+    }
 }

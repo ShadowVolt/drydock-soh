@@ -207,6 +207,10 @@ fn a_body_all_of_whose_corners_are_cut_away_is_known_on_opening() {
     assert!(!TOP.iter().any(|p| has(&mesh(&s, id), *p)));
     let kept = crate::companion::drawings::forget_strangers(s.companion(), s.design());
     assert!(std::sync::Arc::ptr_eq(&kept, s.companion()));
+    // So is one that is all inside a box united with it.
+    let inside = then(&ship(&hull()).0, &format!(r#"{{"op":"cutPart","args":[{id},{{"shapes":[{{"shape":"box","args":[[-50,-50,-50],[50,90,50]]}}]}},{{"mode":"union"}}]}}"#));
+    assert_eq!((mesh(&inside, id).faces(), rows(&inside, id).len()), (6, 1));
+    assert!(std::sync::Arc::ptr_eq(&crate::companion::drawings::forget_strangers(inside.companion(), inside.design()), inside.companion()));
     // Another part under its number is a stranger still.
     let other = then(&crate::interior::proof::empty_ship().unwrap(), r#"{"op":"addPartOfType","args":["Hull",{"faces":{"shapes":[{"shape":"box","args":[[50,50,50],[52,52,52]]}]}}]}"#);
     assert_eq!(other.design().parts.iter().last().unwrap().id, id);

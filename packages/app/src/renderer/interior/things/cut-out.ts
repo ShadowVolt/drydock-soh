@@ -8,7 +8,7 @@ import { keptRoomOf, roomPartOf } from '../../model/body/room-net';
 import { rowOf } from '../../view/part-rows';
 import { roomOfThing } from '../contents';
 import type { InteriorDeps } from '../deps';
-import { recordOf } from '../hands/rooms-place';
+import { recordOf, unbarred } from '../hands/rooms-place';
 import { commitRooms } from '../room-edits';
 
 /**
@@ -31,7 +31,7 @@ export function roomToCut(d: InteriorDeps, id: number): RoomId | null {
   if (!box) return null;
   let best: { readonly room: RoomId; readonly by: number } | null = null;
   for (const row of d.state.view?.rooms ?? []) {
-    const b = can(row.id) ? scene.boxOf(row.own) : null;
+    const b = can(row.id) ? scene.boxOf(unbarred(d.host().design, row.own)) : null;
     if (!b) continue;
     const by = ([0, 1, 2] as const).reduce<number>((v, k) => v * Math.max(0, Math.min(box.max[k]!, b.max[k]!) - Math.max(box.min[k]!, b.min[k]!)), 1);
     if (by > 1e-6 && (!best || by > best.by)) best = { room: row.id, by };

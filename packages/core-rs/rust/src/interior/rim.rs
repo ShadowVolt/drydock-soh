@@ -36,8 +36,8 @@ use crate::wire::Value;
 const RIM_FT: f64 = 6.0;
 /// The lip: how far beyond the sheet, how high, and how far past the sheet's two ends, for a step that cuts a corner.
 const LIP_BEYOND_FT: f64 = 2.4;
-const LIP_FT: f64 = 0.1;
-const LIP_PAST_FT: f64 = 3.3;
+pub(super) const LIP_FT: f64 = 0.1;
+pub(super) const LIP_PAST_FT: f64 = 3.3;
 /// The key of a rim's barrier among its link's parts.
 pub const RIM: &str = "rim";
 

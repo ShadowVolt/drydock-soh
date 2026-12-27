@@ -747,6 +747,13 @@ pub(super) fn remake_and_tell(w: &mut Work, what: &Remake) -> Result<(), SohErro
     Ok(())
 }
 
+/// A sentence for each joint of these rooms, or of the platforms in them, that came apart since `before`: where a room got another shape, no wall may be left under a door.
+pub(super) fn say_apart(w: &mut Work, rooms: &[Text], before: &RoomsEntry) {
+    let on = |r: &Text| rooms.contains(r) || super::platforms::host_of(before, r).is_some_and(|h| rooms.contains(&h));
+    let links: Vec<Text> = before.links.iter().filter(|(_, l)| !l.planned && rooms_of(l).iter().any(on)).map(|x| x.0.clone()).collect();
+    gap_notes(w, &links, before);
+}
+
 /// A sentence for each new gap. Draft for the owner's text pass.
 fn gap_notes(w: &mut Work, links: &[Text], before: &RoomsEntry) {
     let e = w.rooms();

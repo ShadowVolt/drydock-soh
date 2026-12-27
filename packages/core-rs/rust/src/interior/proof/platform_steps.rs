@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: MIT
 //! Stairs and ladders between two platforms in a room where people float (steps.rs), walked by the game's own step rule: up and down without a break, off the side and back, and
-//! held where the platform's edges are held.
+//! held where the platform's edges are held. And what steps open of the rooms they are in: a ceiling only where they lead through it.
 
 use super::far_doors::{orders, stopped};
 use super::kit::{also, at, gaps, links, made, room, rooms, ship};
 use super::sound;
 use crate::build::rooms::num_setting;
 use crate::checks::geometry_checks::room_void_containing_loc;
-use crate::companion::{LinkEnd, RoomLinkKind};
+use crate::companion::{LinkEnd, OwnedJob, RoomLinkKind};
 use crate::format::design::Design;
 use crate::format::parts::PartId;
 use crate::format::units::FEET_PER_METER;
 use crate::geometry::movement::height_above_floor;
 use crate::geometry::state::flight_state;
+use crate::geometry::voids::open_edges;
 use crate::interior::steps::steps_problems;
 use crate::model::edit::State;
 use crate::vec3::{distance, lerp, Vec3};
@@ -192,5 +193,93 @@ fn a_hallway_at_a_platforms_edge_joins_the_platform() {
         let e = rooms(&s);
         let of: Vec<String> = links(&s)[0].ends.iter().filter_map(|x| if let LinkEnd::Room { room, .. } = x { e.rooms.get(room).map(|r| r.name.to_string()) } else { None }).collect();
         assert!(links(&s).len() == 1 && of.iter().any(|n| n == joins) && !of.iter().any(|n| n == other), "at {z} ft: {of:?}");
+    }
+}
+
+// ------------------------------------------------------------------ what they open
+
+/// A box room, its floor's middle here.
+fn a_room(name: &str, size: Vec3, on: Vec3) -> String {
+    made("box", name, size, &at(on))
+}
+
+/// A platform 10 ft square in the Hall, the middle of its top here.
+fn deck(name: &str, on: Vec3) -> String {
+    a_room(name, [10.0, 10.0, 5.0], on).replace(&format!(r#"{{"name":"{name}"}}"#), &format!(r#"{{"name":"{name}","platform":{{"in":"$Hall"}}}}"#))
+}
+
+fn climb(kind: &str, [a, b]: [&str; 2], from: Vec3, to: Vec3) -> String {
+    format!(r#"{{"op":"addSteps","args":[{{"kind":"{kind}","from":{{"room":"${a}","at":{from:?}}},"to":{{"room":"${b}","at":{to:?}}},"width":4}}]}}"#)
+}
+
+fn in_hull(edits: &[String]) -> State {
+    ship([-60.0, -60.0, -20.0], [60.0, 60.0, 80.0], edits)
+}
+
+/// How many edges at a height are open in what one sees of a room: the rim of a hole in its floor or its ceiling.
+fn rim(s: &State, name: &str, z: f64) -> usize {
+    let r = room(s, name);
+    let seen = r.parts.iter().filter(|p| p.job == OwnedJob::Surfaces).filter_map(|p| s.design().parts.held(p.part?));
+    let edges = seen.flat_map(|p| p.meshes()).flat_map(open_edges);
+    edges.filter(|e| (e.a[2] - z).abs() < 0.01 && (e.b[2] - z).abs() < 0.01).count()
+}
+
+/// Each kind of steps with the way it needs to climb 3 ft.
+const KINDS: [(&str, f64); 3] = [("ladder", 0.5), ("stairs", 4.5), ("slope", 9.0)];
+
+#[test]
+fn steps_to_a_platform_leave_the_ceiling_whole() {
+    for (kind, run) in KINDS {
+        for high in [8.0, 14.0] {
+            // Drawn, and shaped by its points, whose record says no height of a ceiling.
+            for by_points in [false, true] {
+                let what = format!("{kind} in a room {high} ft high, by its points: {by_points}");
+                let mut s = in_hull(&[a_room("Hall", [40.0, 40.0, high], [0.0; 3])]);
+                if by_points {
+                    s = also(&s, r#"{"op":"roomToBody","args":["$Hall"]}"#);
+                }
+                let s = also(&also(&s, &deck("Deck", [0.0, 8.0, 3.0])), &climb(kind, ["Hall", "Deck"], [0.0, 3.0 - run, 0.0], [0.0, 3.0, 3.0]));
+                assert_eq!(gaps(&s), [None], "{what}");
+                assert_eq!((rim(&s, "Hall", high), rim(&s, "Hall", 0.0)), (0, 0), "{what}");
+                assert!(steps_problems(s.design(), s.companion()).unwrap().is_empty(), "{what}");
+            }
+        }
+    }
+}
+
+/// A ladder at the edge of the lower one opens neither the room over it nor the floor it stands on.
+#[test]
+fn steps_between_two_platforms_open_nothing_of_the_lower() {
+    for (kind, run) in KINDS {
+        let s = in_hull(&[a_room("Hall", [40.0, 40.0, 14.0], [0.0; 3]), deck("Low", [0.0, -12.0, 3.0]), deck("High", [0.0, run - 2.0, 6.0]), climb(kind, ["Low", "High"], [0.0, -7.0, 3.0], [0.0, run - 7.0, 6.0])]);
+        assert_eq!((rim(&s, "Hall", 14.0), rim(&s, "Hall", 0.0), rim(&s, "Low", 3.0), rim(&s, "Low", 2.0)), (0, 0, 0, 0), "{kind}");
+    }
+}
+
+/// The floor of a room inside another one is no way out through the ceiling of that.
+#[test]
+fn steps_to_a_raised_floor_leave_the_ceiling_whole() {
+    for (kind, run) in KINDS {
+        let s = in_hull(&[a_room("Hall", [60.0, 60.0, 30.0], [0.0; 3]), a_room("Cabin", [16.0, 16.0, 10.0], [0.0, 12.0, 3.0]), climb(kind, ["Hall", "Cabin"], [0.0, 5.0 - run, 0.0], [0.0, 5.0, 3.0])]);
+        assert_eq!(rim(&s, "Hall", 30.0), 0, "{kind}");
+    }
+}
+
+#[test]
+fn steps_up_into_a_room_above_go_through_the_ceiling() {
+    for (kind, _) in KINDS {
+        let to = |y: f64| if kind == "ladder" { y } else { 10.0 };
+        // Over a slab, and where the upper room reaches down into the lower one a little.
+        for floor in [16.0, 13.0] {
+            let s = in_hull(&[a_room("Hall", [40.0, 40.0, 14.0], [0.0; 3]), a_room("Up", [40.0, 40.0, 10.0], [0.0, 0.0, floor]), climb(kind, ["Hall", "Up"], [0.0, -12.0, 0.0], [0.0, to(-12.0), floor])]);
+            assert!(rim(&s, "Hall", 14.0) >= 4 && rim(&s, "Up", floor) >= 4, "{kind} to a floor at {floor} ft");
+        }
+        // From a platform the ceiling over them is its room's, and whole again without them.
+        let bare = in_hull(&[a_room("Hall", [40.0, 40.0, 14.0], [0.0; 3]), a_room("Up", [40.0, 40.0, 10.0], [0.0, 0.0, 16.0]), deck("Low", [0.0, -12.0, 3.0])]);
+        let s = also(&bare, &climb(kind, ["Low", "Up"], [0.0, to(-12.0).min(-7.0), 3.0], [0.0, to(-12.0), 16.0]));
+        assert!(rim(&s, "Hall", 14.0) >= 4 && rim(&s, "Up", 16.0) >= 4, "{kind} from a platform");
+        assert_eq!(rim(&s, "Low", 3.0), 0, "{kind} from a platform");
+        let without = also(&s, r##"{"op":"removeRoomLink","args":["#0"]}"##);
+        assert_eq!((rim(&without, "Hall", 14.0), rim(&without, "Up", 16.0)), (0, 0), "{kind} taken away");
     }
 }

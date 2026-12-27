@@ -305,6 +305,15 @@ pub fn t_junctions(faces: &Arc<Mesh>) -> Option<Found> {
             ends.push(p);
         }
     }
+    let mut found = vec![false; ends.len()];
+    corners_on(&open, &ends, |_, i, _| found[i] = true);
+    let pts: Vec<Vec3> = ends.iter().zip(&found).filter(|(_, f)| **f).map(|(p, _)| *p).collect();
+    (!pts.is_empty()).then(|| Found { faces: 0.0, count: pts.len() as f64, points: spread(&pts) })
+}
+
+/// Tells of each of the points `ends` that lies on one of the edges `open`, past its ends: the edge, the point, both by their place in the
+/// lists, and how far along the edge it is, from 0 at its `a` to 1.
+pub(crate) fn corners_on(open: &[Segment], ends: &[Vec3], mut tell: impl FnMut(usize, usize, f64)) {
     // Grid cells about the mean open edge long, kept by a number hash (cells sharing one are told apart by the tests, which look at the
     // ends themselves). An edge no longer than MAX_SPAN cells looks in every cell of its box; a longer one walks its length a cell at a
     // time, looking in each step's cell and its neighbors, which holds every point within T_JUNCTION_TOL_FT (far under a cell) of it.
@@ -317,17 +326,16 @@ pub fn t_junctions(faces: &Arc<Mesh>) -> Option<Found> {
     for (i, p) in ends.iter().enumerate() {
         grid.entry(key(p.map(c))).or_default().push(i);
     }
-    let mut found = vec![false; ends.len()];
     let lies_on = |e: &Segment, u: &Vec3, l: f64, p: &Vec3| {
         if fuzzy_eq(p, &e.a) || fuzzy_eq(p, &e.b) {
-            return false;
+            return None;
         }
         let w = sub(p, &e.a);
         let s = dot(&w, u);
-        s > FUZZ && s < l - FUZZ && length(&sub(&w, &scale(u, s))) <= T_JUNCTION_TOL_FT
+        (s > FUZZ && s < l - FUZZ && length(&sub(&w, &scale(u, s))) <= T_JUNCTION_TOL_FT).then(|| s / l)
     };
     let mut looked = HashSet::new();
-    for e in &open {
+    for (n, e) in open.iter().enumerate() {
         let d = sub(&e.b, &e.a);
         let l = length(&d);
         if l.is_nan() || l <= 2.0 * FUZZ {
@@ -339,7 +347,9 @@ pub fn t_junctions(faces: &Arc<Mesh>) -> Option<Found> {
             let k = key(cell);
             if looked.insert(k) {
                 for i in grid.get(&k).into_iter().flatten() {
-                    found[*i] = found[*i] || lies_on(e, &u, l, &ends[*i]);
+                    if let Some(share) = lies_on(e, &u, l, &ends[*i]) {
+                        tell(n, *i, share);
+                    }
                 }
             }
         };
@@ -363,8 +373,6 @@ pub fn t_junctions(faces: &Arc<Mesh>) -> Option<Found> {
             k += 1.0;
         }
     }
-    let pts: Vec<Vec3> = ends.iter().zip(&found).filter(|(_, f)| **f).map(|(p, _)| *p).collect();
-    (!pts.is_empty()).then(|| Found { faces: 0.0, count: pts.len() as f64, points: spread(&pts) })
 }
 
 /// Where a straight-down ray, as the game's inside test casts it, gives a void's inside the wrong parity. TestInside

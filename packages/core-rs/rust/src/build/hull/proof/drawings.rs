@@ -10,7 +10,7 @@ use crate::companion::index::ReadCompanionO;
 use crate::companion::text::{read, write};
 use crate::companion::{Companion, Text};
 use crate::format::parts::PartId;
-use crate::format::view::object;
+use crate::format::view::{nums, object, text};
 use crate::js::json::{parse, stringify};
 use crate::model::args::FromValue;
 use crate::model::edit::{run, Cx, Edit, State};
@@ -172,6 +172,14 @@ fn a_number_that_was_given_again_isnt_the_form() {
     let (other, _) = with_faces(&crate::interior::proof::empty_ship().unwrap(), &[vec![[0.0, 0.0, 30.0], [1.0, 0.0, 30.0], [1.0, 1.0, 30.0]]]);
     assert_eq!(other.design().parts.iter().last().unwrap().id, id);
     assert!(forget_strangers(s.companion(), other.design()).drawings.is_none());
+    // One that is all inside a box united with it is still the form, and so is one that an intersection left only a box of. Neither has a corner or a face of its own left.
+    for (low, high, mode) in [([-20.0, -10.0, -10.0], [20.0, 50.0, 20.0], "union"), ([-3.0, 5.0, 2.0], [3.0, 10.0, 6.0], "intersect")] {
+        let one = object([("shape", text("box")), ("args", Value::List(vec![nums(&low), nums(&high)]))]);
+        let s = then(&s, "cutPart", vec![n(id.0), object([("shapes", Value::List(vec![one]))]), object([("mode", text(mode))])]);
+        assert_eq!((mesh(&s, id).shape.pos.view().iter().all(|p| (0..3).all(|k| p[k] == low[k] || p[k] == high[k])), form(&s, id).steps.len()), (true, 1), "{mode}");
+        assert!(Arc::ptr_eq(&forget_strangers(s.companion(), s.design()), s.companion()), "{mode}");
+        assert!(forget_strangers(s.companion(), other.design()).drawings.is_none(), "{mode}");
+    }
     // One whose part isn't there at all is a stale entry, which the user is asked about.
     let none = crate::interior::proof::empty_ship().unwrap();
     assert!(Arc::ptr_eq(&forget_strangers(s.companion(), none.design()), s.companion()));

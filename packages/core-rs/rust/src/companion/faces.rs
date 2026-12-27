@@ -5,13 +5,16 @@
 //!
 //! The text:
 //! ```text
-//! "faces": { "version": 1, "parts": { "<part id>": [ <mesh>, ... ] } }
+//! "faces": { "version": 1, "parts": { "<part id>": [ <mesh>, ... ] }, "stored"?: { "<part id>": [ <numbers>, ... ] } }
 //! mesh  { "state"?: number, "count": number, "anchors": [[number, x, y, z], ...], "points": [x, y, z, x, y, z, ...],
 //!         "faces": [ <face>, ... ] }
 //!       or { "state": number, "like": number }: its stored faces are joined as those of another state, which comes before it.
 //!       So a folding gear, whose states are the landed one moved piece by piece, has its outlines once
 //! face  [point, point, ...] for one without a hole, else [[point, ...], [point, ...], ...], the outer loop first
+//! numbers  { "state"?: number, "faces": [[number, number, ...], ...] }: the stored faces of each joined face of a mesh
 //! ```
+//! An outline doesn't tell every face: one may run along a side twice, lie on others, or have a triangle that is turned over. So where a search by the outlines
+//! wouldn't give the very same faces on the mesh as it is saved, their numbers are kept as well (`stored`, which 1.0.0 passes over), and go first.
 //! Each place is a 32-bit number, in the fewest digits that give it back. The ship's own are doubles, so a place far out is off
 //! by its rounding (`rounding_at`).
 
@@ -68,6 +71,8 @@ pub struct MeshFaces {
     pub points: Vec<Vec3>,
     /// Each face's loops, as `Face::loops`, by place in `points`. One of two points is a slit, there and back.
     pub faces: Vec<Vec<Vec<u32>>>,
+    /// The numbers of the stored faces of each joined face. Empty where the outlines alone give the very same.
+    pub stored: Vec<Vec<u32>>,
 }
 
 /// Every mesh with joined faces, in file order.
@@ -125,15 +130,34 @@ fn recorded(m: &Arc<Mesh>) -> Option<Arc<MeshFaces>> {
     m.memo.get_or_init(Box::default).joined_faces.get_or_init(|| outlined(m)).clone()
 }
 
-fn outlined(m: &Arc<Mesh>) -> Option<Arc<MeshFaces>> {
-    let sizes = m.groups.as_ref()?.sizes();
-    // As the text will have it. On a copy, so the welded view goes again: a save would else leave one with every hull.
+/// A mesh's columns as its file will have them.
+fn as_saved(m: &Mesh) -> Columns {
     let mut c = Columns::of(m);
     if !c.pos.view().iter().flatten().all(|x| f64::from(*x as f32) == *x) {
         c.pos = c.pos.map(|p| p.map(|x| f64::from(x as f32)));
     }
-    let stored = c.finish(None);
-    let v = welded_view(&stored);
+    c
+}
+
+/// The outlines of a mesh's joined faces, with the faces' numbers where a search by the outlines finds others or none.
+fn outlined(m: &Arc<Mesh>) -> Option<Arc<MeshFaces>> {
+    let (mut r, groups) = (outlines(m)?, m.groups.as_ref()?);
+    let mut bare = as_saved(m);
+    bare.groups = None;
+    let on = MeshRef { part: PartId(0), state: None };
+    if joined_on(&bare.finish(None), &r, &on, &mut FacesFound::default()).and_then(|f| f.groups.clone()).as_ref() != Some(groups) {
+        let mut by: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        (0..).zip(groups.of.iter()).for_each(|(f, name)| by.entry(*name).or_default().push(f));
+        r.stored = by.into_values().filter(|l| l.len() > 1).collect();
+    }
+    Some(Arc::new(r))
+}
+
+fn outlines(m: &Mesh) -> Option<MeshFaces> {
+    let sizes = m.groups.as_ref()?.sizes();
+    // On a copy, so the welded view goes again: a save would else leave one with every hull.
+    let saved = as_saved(m).finish(None);
+    let v = welded_view(&saved);
     let at = &v.m.pos;
     let mut number: HashMap<u32, u32> = HashMap::new();
     let (mut points, mut faces) = (vec![], vec![]);
@@ -146,7 +170,7 @@ fn outlined(m: &Arc<Mesh>) -> Option<Arc<MeshFaces>> {
         };
         faces.push(f.loops.iter().map(|l| l.iter().map(&mut name).collect()).collect());
     }
-    (!faces.is_empty()).then(|| Arc::new(MeshFaces { count: at.len() as u32, anchors: anchors_of(at), points, faces }))
+    (!faces.is_empty()).then(|| MeshFaces { count: at.len() as u32, anchors: anchors_of(at), points, faces, stored: vec![] })
 }
 
 /// Points as far apart as they come, so what a move rounds off is not made larger between them.
@@ -182,9 +206,9 @@ fn anchors_of(at: &[Vec3]) -> Vec<(u32, Vec3)> {
 
 // ------------------------------------------------------------------ putting it on
 
-/// The design with a record's faces on it, each found by the first of these that fits: triangles on the same corners fill its
-/// outline; the part has as many welded points as then, and one matrix worked out from the anchors takes every point of the
-/// record onto one of the part's; other triangles in its plane, facing its way, fill its outline with an equal area. Nothing
+/// The design with a record's faces on it, each found by the first of these that fits: the numbers of its stored faces, where the record has
+/// them and they give its outlines again; triangles on the same corners fill its outline; the part has as many welded points as then, and
+/// one matrix worked out from the anchors takes every point of the record onto one of the part's; other triangles in its plane, facing its way, fill its outline with an equal area. Nothing
 /// but `groups` changes, so the design saves the same bytes; it is no edit. A face joined since stays as it is, and one of the
 /// record that would take from it is passed over.
 pub fn put_on(d: &Arc<Design>, r: &FaceRecord) -> (Arc<Design>, FacesFound) {
@@ -228,6 +252,10 @@ fn with_mesh(p: &Part, state: Option<StateId>, mesh: Arc<Mesh>) -> Arc<Part> {
 
 /// The mesh with the faces of `r` that are found on it; None when it stays as it is.
 fn joined_on(mesh: &Arc<Mesh>, r: &MeshFaces, on: &MeshRef, found: &mut FacesFound) -> Option<Arc<Mesh>> {
+    if let Some(m) = by_number(mesh, r) {
+        found.same += r.faces.len() as u32;
+        return Some(m);
+    }
     let mut s = Search::new(mesh);
     let by = rounding_at(&r.points);
     let mut all = s.on_corners(r, &Way { ids: r.points.iter().map(|p| s.near(p, by)).collect(), at: r.points.clone(), turn: false, either: false });
@@ -268,6 +296,20 @@ fn joined_on(mesh: &Arc<Mesh>, r: &MeshFaces, on: &MeshRef, found: &mut FacesFou
         found.apart.push((*on, apart));
     }
     with_joined(mesh, all.into_iter().flatten().collect())
+}
+
+/// The mesh with the stored faces joined that the record names, where that gives the record's own outlines again. None where it names none, and where another program
+/// changed the mesh since, so that the numbers may be those of other faces.
+fn by_number(mesh: &Arc<Mesh>, r: &MeshFaces) -> Option<Arc<Mesh>> {
+    if r.stored.is_empty() || mesh.groups.is_some() || r.stored.iter().flatten().any(|f| *f >= mesh.faces()) {
+        return None;
+    }
+    let mut c = Columns::of(mesh);
+    c.set_groups(r.stored.iter().flat_map(|l| l.iter().map(|f| (*f, l[0]))));
+    let joined = c.finish(Some(mesh));
+    let now = outlines(&joined)?;
+    let s = Search::new(mesh);
+    ((now.count, &now.points, &now.faces) == (r.count, &r.points, &r.faces) && r.stored.iter().all(|l| s.of_one_paint(l))).then_some(joined)
 }
 
 /// How far off the points of a record may be: the record rounds them to 32 bits, and another program moves such points with a
@@ -420,13 +462,26 @@ impl<'a> Search<'a> {
             return None;
         }
         let places: Vec<Vec<Vec3>> = loops.iter().map(|l| l.iter().map(|i| self.m.pos[*i as usize]).collect()).collect();
-        let lies = self.lies(&places)?;
+        // Four corners may be folded flat onto each other. Their two triangles face apart in one plane then, or the outline has no plane at all, so between
+        // four corners a triangle is known by those alone.
+        let four = if let [l] = loops { Some(l).filter(|l| l.len() == 4) } else { None };
+        let lies = self.lies(&places);
+        if lies.is_none() && four.is_none() {
+            return None;
+        }
+        let between = |f: u32| four.is_some_and(|l| self.tris(f).all(|t| self.m.tris[t as usize].v.iter().all(|p| l.contains(p))));
         // Where two sheets lie on each other a line has more triangles than one a side: the one that faces the outline's way is
-        // taken, and of two like it the one nearest in the file, as a copy's faces follow each other.
+        // taken, and of two like it the one nearest in the file, as a copy's faces follow each other. So it is too where a bent
+        // face turned over beside another. There the one between its four corners goes before all, as others near its plane may
+        // face any way.
         let next = |e: &(u32, u32), inside: &HashSet<u32>, last: Option<u32>| {
-            let free = self.from_to.get(e)?.iter().map(|t| self.m.tris[*t as usize].face).filter(|f| !self.taken[*f as usize] && !inside.contains(f) && self.in_plane(*f, &lies));
-            let ranked = free.filter_map(|f| Some((!self.faces_so(f, &lies), last.map_or(0, |l| l.abs_diff(f)), f)).filter(|x| lies.bent || !x.0));
-            ranked.min().map(|x| x.2)
+            let free = self.from_to.get(e)?.iter().map(|t| self.m.tris[*t as usize].face).filter(|f| !self.taken[*f as usize] && !inside.contains(f));
+            let ranked = free.filter_map(|f| {
+                let (own, so) = (between(f), lies.as_ref().is_some_and(|l| self.faces_so(f, l)));
+                let fits = own || lies.as_ref().is_some_and(|l| self.in_plane(f, l) && (l.bent || so));
+                fits.then(|| (!own, !so, last.map_or(0, |l| l.abs_diff(f)), f))
+            });
+            ranked.min().map(|x| x.3)
         };
         let mut inside: HashSet<u32> = HashSet::new();
         let mut runs: HashMap<(u32, u32), i32> = HashMap::new();
@@ -632,12 +687,28 @@ pub(super) fn read(v: &Value) -> Read {
             }
         }
     }
-    let left = (!bad.is_empty()).then(|| versioned(bad));
+    // Those that can't be read are left out: the outlines are there still.
+    let stored = m.get("stored").and_then(obj);
+    for p in &mut parts {
+        let numbers = stored.and_then(|s| read_stored(s.get(&p.on.part.to_string())?, p.on.state));
+        if let (Joined::Own(of), Some(l)) = (&mut p.of, numbers) {
+            Arc::make_mut(of).stored = l;
+        }
+    }
+    let left = (!bad.is_empty()).then(|| versioned(bad, None));
     Read { record: (!parts.is_empty()).then_some(FaceRecord { parts }), left, warnings }
 }
 
-fn versioned(parts: Map) -> Value {
-    Out::new().put("version", Value::Num(f64::from(FACES_VERSION))).put("parts", Value::Obj(parts)).done()
+fn versioned(parts: Map, stored: Option<Map>) -> Value {
+    Out::new().put("version", Value::Num(f64::from(FACES_VERSION))).put("parts", Value::Obj(parts)).maybe("stored", stored.map(Value::Obj)).done()
+}
+
+/// The numbers of the stored faces of each joined face, for one mesh of a part.
+fn read_stored(part: &Value, state: Option<StateId>) -> Option<Vec<Vec<u32>>> {
+    let own = |m: &&Value| obj(m).is_some_and(|m| is_int(m.get("state"), 0.0, 255.0).map(|s| StateId(s as u8)) == state);
+    let one = list(Some(part))?.iter().find(own)?;
+    let numbers = |l: &Value| -> Option<Vec<u32>> { list(Some(l))?.iter().map(|f| is_int(Some(f), 0.0, f64::from(u32::MAX)).map(|f| f as u32)).collect() };
+    list(obj(one)?.get("faces"))?.iter().map(numbers).collect()
 }
 
 fn read_part(k: &Key, v: &Value) -> Result<Vec<PartFaces>, String> {
@@ -692,7 +763,7 @@ fn read_mesh(part: PartId, v: &Value) -> Option<PartFaces> {
         if matches!(l[0], Value::Num(_)) { Some(vec![around(v)?]) } else { l.iter().map(around).collect() }
     };
     let faces: Vec<Vec<Vec<u32>>> = list(m.get("faces"))?.iter().map(face).collect::<Option<_>>()?;
-    Some(PartFaces { on: MeshRef { part, state }, of: Joined::Own(Arc::new(MeshFaces { count, anchors, points, faces })) })
+    Some(PartFaces { on: MeshRef { part, state }, of: Joined::Own(Arc::new(MeshFaces { count, anchors, points, faces, stored: vec![] })) })
 }
 
 /// The text's `faces`: the record over what a read left (`Read::left`). None for neither.
@@ -704,7 +775,19 @@ pub(super) fn written(r: Option<&FaceRecord>, left: Option<&Value>) -> Option<Va
     let mut by_part: BTreeMap<PartId, Vec<Value>> = BTreeMap::new();
     r.parts.iter().for_each(|p| by_part.entry(p.on.part).or_default().push(write_mesh(p)));
     by_part.into_iter().for_each(|(id, l)| drop(parts.insert(id.to_string(), Value::List(l))));
-    Some(versioned(parts))
+    let mut stored: BTreeMap<PartId, Vec<Value>> = BTreeMap::new();
+    for p in &r.parts {
+        let Joined::Own(of) = &p.of else { continue };
+        if of.stored.is_empty() {
+            continue;
+        }
+        let faces = of.stored.iter().map(|l| Value::List(l.iter().map(|f| Value::Num(f64::from(*f))).collect())).collect();
+        let state = p.on.state.map(|s| Value::Num(f64::from(s.0)));
+        stored.entry(p.on.part).or_default().push(Out::new().maybe("state", state).put("faces", Value::List(faces)).done());
+    }
+    let mut by_id = Map::new();
+    stored.into_iter().for_each(|(id, l)| drop(by_id.insert(id.to_string(), Value::List(l))));
+    Some(versioned(parts, (!by_id.is_empty()).then_some(by_id)))
 }
 
 fn write_mesh(p: &PartFaces) -> Value {
@@ -776,7 +859,7 @@ mod tests {
     fn top(m: &Arc<Mesh>) -> FaceRecord {
         let points = vec![[0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 0.0, 1.0]];
         let at = to_mesh(m).pos;
-        let of = MeshFaces { count: at.len() as u32, anchors: anchors_of(&at), points, faces: vec![vec![vec![0, 1, 2, 3]]] };
+        let of = MeshFaces { count: at.len() as u32, anchors: anchors_of(&at), points, faces: vec![vec![vec![0, 1, 2, 3]]], stored: vec![] };
         FaceRecord { parts: vec![PartFaces { on: MeshRef { part: PartId(4), state: None }, of: Joined::Own(Arc::new(of)) }] }
     }
     fn put(m: &Arc<Mesh>, r: &FaceRecord) -> (Vec<u32>, FacesFound) {
@@ -845,6 +928,87 @@ mod tests {
     }
 
     #[test]
+    fn a_four_cornered_face_folded_flat_onto_itself_is_found_again() {
+        // The second triangle lies back on the first: with its last corner at (8, 3) as large as that, so the outline has no area of its own.
+        for d in [[3.0, 1.0, 2.0], [8.0, 3.0, 2.0]] {
+            let (a, b, c) = ([0.0, 0.0, 2.0], [4.0, 0.0, 2.0], [4.0, 3.0, 2.0]);
+            let bare = sheet(&[[a, b, c], [a, c, d]]);
+            let mut j = Columns::of(&bare);
+            j.set_groups([(1, 0)]);
+            let r = record_of(&ship(&j.finish(Some(&bare)))).unwrap();
+            assert_eq!(put(&bare, &r), (vec![0, 1], FacesFound { same: 1, ..FacesFound::default() }), "{d:?}");
+        }
+    }
+
+    #[test]
+    fn a_bent_face_turned_over_is_found_beside_one_along_the_same_side() {
+        // The upper face runs along the side from b to c the same way as the bent one, and comes before it.
+        let (a, b, c, d) = ([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [4.0, 1.0, 0.0], [1.0, 2.0, -3.0]);
+        let bare = sheet(&[[[0.0, 1.0, 1.0], b, c], [a, b, c], [a, c, d]]);
+        let mut j = Columns::of(&bare);
+        j.set_groups([(2, 1)]);
+        let r = record_of(&ship(&j.finish(Some(&bare)))).unwrap();
+        let (d, found) = put_on(&ship(&bare), &r);
+        let m = mesh_of(d.parts.get(0).unwrap());
+        assert_eq!(((0..3).map(|f| m.group_of(f)).collect::<Vec<_>>(), found), (vec![0, 1, 1], FacesFound { same: 1, ..FacesFound::default() }));
+    }
+
+    /// A loose triangle, a square of two, and a flat face that its outline doesn't tell, one kind of it in each list.
+    fn untold() -> [Vec<[Vec3; 3]>; 2] {
+        let loose = [[0.0, 0.0, 9.0], [1.0, 0.0, 9.0], [1.0, 1.0, 9.0]];
+        let square = HALVES.map(|t| t.map(|[x, y]| [x, y, 5.0]));
+        let (a, b, c, p) = ([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.5, 5.0, 0.0]);
+        // Its triangles lie over each other, so its outline runs along three sides twice.
+        let over = [[b, c, p], [p, a, b], [a, p, c], [a, b, c]];
+        let (b, c, d, e) = ([4.0, 0.0, 0.0], [1.0, 4.0, 0.0], [2.0, 4.5, 0.0], [-1.0, 4.0, 0.0]);
+        // The one in the middle is turned over.
+        let turned = [[a, b, c], [c, d, a], [e, a, d]];
+        [&over[..], &turned[..]].map(|l| [&[loose][..], &square[..], l].concat())
+    }
+    fn with_untold_joined(tris: &[[Vec3; 3]]) -> Arc<Mesh> {
+        let bare = sheet(tris);
+        let mut c = Columns::of(&bare);
+        c.set_groups([(2, 1)].into_iter().chain((4..bare.faces()).map(|f| (f, 3))));
+        c.finish(Some(&bare))
+    }
+
+    #[test]
+    fn a_face_that_its_outline_doesnt_tell_is_kept_by_number() {
+        for tris in untold() {
+            let joined = with_untold_joined(&tris);
+            let text = text_of(&ship(&joined), &Arc::default(), &[0.0; 3], None);
+            assert!(text.contains(r#""stored""#), "{text}");
+            let file = save_soh(&ship(&joined), FileVersion::Compressed).unwrap();
+            let read = take_in(&load_soh(&file).unwrap(), &text, &ReadCompanionO::default());
+            assert_eq!(mesh_of(read.design.parts.get(0).unwrap()).groups, joined.groups);
+            assert_eq!((read.warnings.len(), read.apart.len()), (0, 0));
+            assert_eq!(text_of(&read.design, &read.companion, &[0.0; 3], None), text);
+        }
+    }
+
+    #[test]
+    fn the_numbers_of_a_mesh_that_was_changed_elsewhere_arent_taken() {
+        for tris in untold() {
+            let r = record_of(&ship(&with_untold_joined(&tris))).unwrap();
+            let Joined::Own(of) = &r.parts[0].of else { panic!("not its own") };
+            assert_eq!(of.stored, [vec![1u32, 2], (3..tris.len() as u32).collect::<Vec<u32>>()]);
+            let outlines = FaceRecord { parts: vec![PartFaces { on: r.parts[0].on, of: Joined::Own(Arc::new(MeshFaces { stored: vec![], ..(**of).clone() })) }] };
+            let without = |k: usize| tris.iter().enumerate().filter(|(i, _)| *i != k).map(|(_, t)| *t).collect::<Vec<_>>();
+            let back: Vec<[Vec3; 3]> = tris.iter().rev().copied().collect();
+            let on = [&tris[1..], &tris[..1]].concat();
+            // The square is found by its outline wherever it is now, and the other comes apart, as without the numbers.
+            for (now, square) in [(without(0), 0), (without(4), 1), (back, tris.len() as u32 - 3), (on, 0)] {
+                let now = ship(&sheet(&now));
+                let (d, found) = put_on(&now, &r);
+                let m = mesh_of(d.parts.get(0).unwrap());
+                let want: Vec<u32> = (0..m.faces()).map(|f| if f == square + 1 { square } else { f }).collect();
+                assert_eq!((0..m.faces()).map(|f| m.group_of(f)).collect::<Vec<_>>(), want);
+                assert_eq!((found.same, found.apart.len(), &found), (1, 1, &put_on(&now, &outlines).1));
+            }
+        }
+    }
+
+    #[test]
     fn a_face_that_is_no_longer_one_comes_apart() {
         let r = top(&boxed(&HALVES));
         // Its middle is pulled out of its plane.
@@ -875,6 +1039,7 @@ mod tests {
         let none = Arc::new(Companion::default());
         assert!(!text_of(&ship(&plain), &none, &[0.0; 3], None).contains(FACES_KEY));
         let text = text_of(&d, &none, &[0.0; 3], None);
+        assert!(!text.contains("stored"));
         let file = save_soh(&d, FileVersion::Compressed).unwrap();
         assert_eq!(file, save_soh(&ship(&plain), FileVersion::Compressed).unwrap());
         let read = take_in(&load_soh(&file).unwrap(), &text, &ReadCompanionO::default());

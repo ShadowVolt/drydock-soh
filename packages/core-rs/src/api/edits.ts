@@ -1090,12 +1090,18 @@ export function subdivideParts(ids: readonly number[], opts?: SubdivideOptions):
  * from the edge on both sides as a fillet does, so that an edge beside a cut or a union can be rounded. An edge at an
  * inner corner, with no room, or too short stays crisp, and a round that ends partway narrows to a point over about twice
  * its width. The note says which way the bevel was made, how narrow the strip gets and where, if that is less than the width
- * asked for, a width that fits all the way where one is known, and each edge left crisp. The call is refused only when nothing
- * at all can be rounded. A way that would leave the surface folded counts as refused, and the next one is tried.
+ * asked for, a width that fits all the way where one is known, and each edge left crisp. A way that would leave the surface
+ * folded counts as refused, and the next one is tried.
+ *
+ * Where the edges can't be made as one, each group of them that hangs together goes its own way, so that one hard corner costs no
+ * edge far from it. A patch then closes a corner of any number of beveled edges, a strip may end on the rim of an open mesh, and
+ * where a crease goes on past the last edge the strip ends square across it. A group with no room for the width is made in fewer
+ * segments, or narrower, down to a twentieth of the width; the edges that still stop it stay crisp. The note says all of that, with
+ * the places. The call is refused where less than a tenth of the length asked for can be beveled, with a width that fits where one is
+ * known.
  *
  * A way is refused, changing nothing and naming the place, at an edge on an open
- * rim or on faces bent less than 1 degree, at a corner of four or more beveled edges or three and a plain one (with
- * an edge to leave out where the rest then builds), at an end where the faces past it leave no room for that flat face (10
+ * rim or on faces bent less than 1 degree, at an end where the faces past it leave no room for that flat face (10
  * degrees) or a face beside the edge turns inwards, at an edge of three faces or more on or beside the faces it changes
  * (elsewhere on the part they don't matter), at a width that would pass a face's far end or leave a piece under
  * 3 mm or a strip turned over (with a width or segment count that builds, found by building it), at a selector that

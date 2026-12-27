@@ -8,10 +8,10 @@ use crate::mesh::Mesh;
 use crate::vec3::{add, cross, distance, dot, length, scale, sub, unit_div_over, Vec3};
 
 /// This near to some faces a face lies on them, and two surfaces no further apart than this are one.
-pub(super) const SAME_FT: f64 = 0.005;
+pub(crate) const SAME_FT: f64 = 0.005;
 
 /// Some faces, asked for the nearest of them. Triangles without an area aren't among them.
-pub(super) struct Lies {
+pub(crate) struct Lies {
     tris: Vec<Tri>,
     /// The way each faces, out of the hull.
     normals: Vec<Vec3>,
@@ -24,7 +24,7 @@ pub(super) struct Lies {
 
 /// The nearest place on them.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) struct On {
+pub(crate) struct On {
     /// The mesh's triangle.
     pub tri: u32,
     /// Its stored face.
@@ -37,7 +37,7 @@ pub(super) struct On {
 }
 
 /// The way a triangle faces, out of the hull: the game's go round clockwise. None for one without an area.
-pub(super) fn out_of([a, b, c]: &Tri) -> Option<Vec3> {
+pub(crate) fn out_of([a, b, c]: &Tri) -> Option<Vec3> {
     let n = cross(&sub(c, a), &sub(b, a));
     unit_div_over(&n, length(&n), 1e-12)
 }

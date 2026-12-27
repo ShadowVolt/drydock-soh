@@ -65,6 +65,13 @@ const T = api.PART_TYPES;
 /** What the game needs and nobody sees, and the plain walls that were asked for with the first room. */
 const UNSEEN: ReadonlySet<number> = new Set([T.Room, T.RoomVoid, T.HullVoid, T.EnvironmentVoid, T.Barrier, T.PathWalk, T.PathLadder]);
 
+/** The box round the rooms as they are seen and walked. The unseen barriers at their edges reach past them, and a row is as wide as its rooms. */
+async function roomsBox(a: InteriorApp): Promise<{ readonly min: P3; readonly max: P3 }> {
+  const all = (await a.saved()).parts.filter((p) => p.type !== T.Barrier).flatMap((p) => p.faces.flatMap((f) => f.tris.flatMap((t) => t.map((c) => c.pos))));
+  const end = (of: (...n: number[]) => number): P3 => [0, 1, 2].map((k) => of(...all.map((p) => p[k]!))) as unknown as P3;
+  return { min: end(Math.min), max: end(Math.max) };
+}
+
 /** What holds after every case. What is wrong is told all together, and the case goes on. */
 async function proved(a: InteriorApp, name: string, o: Allowed = {}): Promise<void> {
   await a.nothing();
@@ -506,7 +513,7 @@ group('wild 4: halls, crawlways, many and small', (made) => {
     // A row of three, and rows of what there is then, across and along in turn: each is one step.
     for (let n = 3, along = false; n <= 243; n *= 3, along = !along) {
       const all = Object.keys(await a.rooms());
-      const { min, max } = api.designExtents(await a.saved()).model!;
+      const { min, max } = await roomsBox(a);
       const [wide1, deep] = [max[0] - min[0], max[1] - min[1]];
       await above(a, [min[0] + wide1 * (along ? 0.9 : 1.5), min[1] + deep * (along ? 1.5 : 0.5), 0], 1.3 * Math.max(deep * (along ? 3 : 1), wide1 * (along ? 2.4 : 3) * 0.8));
       await a.nothing();
@@ -526,7 +533,7 @@ group('wild 4: halls, crawlways, many and small', (made) => {
       await a.step(`a row that makes ${n}`, () => a.win.locator('.interior-tool').getByText(TEXT.interior.contents.apply, { exact: true }).click());
       expect(Object.keys(await a.rooms())).toHaveLength(n);
     }
-    const { min, max } = api.designExtents(await a.saved()).model!;
+    const { min, max } = await roomsBox(a);
     expect([(max[0] - min[0]) / 10, (max[1] - min[1]) / 10].map(Math.round), 'as wide as 27 rooms and as deep as 9').toEqual([27, 9]);
     await proved(a, 'wild-city', { problems: [ALONE] });
     // One changed, and the others with it.

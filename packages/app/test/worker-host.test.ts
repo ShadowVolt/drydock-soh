@@ -60,7 +60,7 @@ describe('the page follows the worker', () => {
     expect(a.parts[0]!.positions.buffer.byteLength).toBe(a.parts[0]!.positions.byteLength);
     expect(h.mark).toBe(mark); expect(h.design).toBe(design); expect(h.undoLabel).toBe('Plate');
     // The refusal keeps its suggestion through the port.
-    const bevel = api.bevelEdges(id, { edges: [{ a: [-2, 0, 4], b: [2, 0, 4] }] }, { width: 0.05 / 0.3048, profile: 'chamfer' });
+    const bevel = api.bevelEdges(id, { edges: [{ a: [-2, 0, 4], b: [2, 0, 4] }] }, { width: 5, profile: 'chamfer' });
     expect(await h.preview([bevel])).toMatchObject({ ok: false, suggest: { op: 'bevelEdges', path: ['opts', 'width'] } });
     await doc.open(sampleBytes(), null);
     expect(await h.preview([bevel])).toEqual({ ok: false, stale: true });
@@ -174,12 +174,12 @@ describe('the page follows the worker', () => {
   });
 
   it('a refused edit that names a value that builds rejects with it as data, unchanged', async () => {
-    // Oracle: a 5 cm chamfer of a 0.15 ft plate's top-front edge is too wide; core names the widest that fits as its
+    // Oracle: a 5 ft chamfer of a 0.15 ft plate's top-front edge is far too wide; core names the widest that fits as its
     // suggest (core hull-suggest.test.ts), and the page gets the same through the worker.
     const h = await loopHost(sampleBytes());
     const added = await h.edit('Plate', [api.addPartOfType('Hull', { faces: api.box([-2, 0, 0], [2, 0.15, 4]) })]);
     const id = added!.kind === 'parts' ? added!.added[0]! : -1;
-    const bevel = api.bevelEdges(id, { edges: [{ a: [-2, 0, 4], b: [2, 0, 4] }] }, { width: 0.05 / 0.3048, profile: 'chamfer' });
+    const bevel = api.bevelEdges(id, { edges: [{ a: [-2, 0, 4], b: [2, 0, 4] }] }, { width: 5, profile: 'chamfer' });
     let want: api.Suggestion | undefined;
     try {
       api.applyEdit(h.design, bevel);

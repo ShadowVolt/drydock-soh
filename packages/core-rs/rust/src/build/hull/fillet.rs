@@ -138,7 +138,7 @@ fn angle_of(x: f64) -> f64 {
 }
 
 /// The last place a refusal's text names, "(x, y, z)" in feet as `at` writes one, or None when it names none.
-fn place_in(text: &str) -> Option<Vec3> {
+pub(crate) fn place_in(text: &str) -> Option<Vec3> {
     let number = |s: &str| -> Option<f64> {
         let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
         let bare = s.strip_prefix('-').unwrap_or(s);

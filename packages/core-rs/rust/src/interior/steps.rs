@@ -428,12 +428,32 @@ fn walls_hold(w: &Work, l: &RoomLink) -> Result<(), SohError> {
     Ok(())
 }
 
+/// Whether steps go up from a platform of this room and end neither on another part of its floor nor on this platform: then the ceiling over them is this room's.
+pub(super) fn up_from_platform_in(e: &RoomsEntry, l: &RoomLink, room: &Text) -> bool {
+    let ends_in = |x: &LinkEnd, k: &Text| matches!(x, LinkEnd::Room { room, .. } if room == k);
+    matches!(l.ends.first(), Some(LinkEnd::Room { room: k, .. }) if host_of(e, k).as_ref() == Some(room)) && !l.ends.iter().any(|x| ends_in(x, room))
+}
+
+/// Whether steps go on up through the ceiling over their lower foot, that of `room` and `ceiling` feet over the foot where that is known: to a room over it. Not to a platform in the room, or to
+/// another floor under that ceiling.
+fn through_ceiling(e: &RoomsEntry, l: &RoomLink, s: &Steps, room: &Text, ceiling: Option<f64>) -> Result<bool, SohError> {
+    let Some((k, r)) = l.ends.get(1).and_then(|x| if let LinkEnd::Room { room, .. } = x { Some((room, e.rooms.get(room)?)) } else { None }) else { return Ok(true) };
+    let Some(ceiling) = ceiling else { return Ok(host_of(e, k).as_ref() != Some(room)) };
+    // A room over this one may reach down into it a little: its floor is under the ceiling then, and whoever stands there has their head over it.
+    let mut head = 0.0;
+    if platform_of(r).is_none() && s.top_up[2] > 0.0 {
+        let over = [0.0, INTO_ROOM_FT].into_iter().map(|x| ceiling_over(r, &apply_point(&s.frame, &[s.run + x, 0.0, s.rise]))).collect::<Result<Vec<_>, _>>()?;
+        head = over.into_iter().flatten().next().map_or(HEADROOM_FT, |z| z.min(HEADROOM_FT));
+    }
+    Ok(s.rise + head > ceiling + MIN_EDGE_FT)
+}
+
 /// The holes steps need in one room's plain walls, floor or ceiling, in its frame, their +z into it.
 pub(super) fn openings_of_steps(e: &RoomsEntry, l: &RoomLink, made: &LinkMade, room: &Text) -> Result<Vec<Opening>, SohError> {
     let Some(s) = steps_of(e, l)? else { return Ok(vec![]) };
     let (Some((x, half)), Some(r)) = (well(l, &s, made), e.rooms.get(room)) else { return Ok(vec![]) };
     let to_room = invert_affine(&r.frame)?;
-    let lower = matches!(&l.ends[0], LinkEnd::Room { room: k, .. } if k == room);
+    let lower = matches!(&l.ends[0], LinkEnd::Room { room: k, .. } if k == room) || up_from_platform_in(e, l, room);
     let wall = doorway_in(l, &s, made, r, lower)?;
     let beside = wall.is_some();
     let [first, second] = doorways(e, l, &s, made)?;
@@ -454,9 +474,11 @@ pub(super) fn openings_of_steps(e: &RoomsEntry, l: &RoomLink, made: &LinkMade, r
         return Ok(out);
     }
     if lower {
-        // The lower room's ceiling is under the slab, or far under the other floor where that room hangs head down: its hole faces down.
-        let z = ceiling_over(r, &apply_point(&s.frame, &[mid, 0.0, 0.0]))?.unwrap_or(s.rise);
-        out.push(hatch(&s, x, half, z).turned().moved(&to_room));
+        // The lower room's ceiling is under the slab, or far under the other floor where that room hangs head down: its hole faces down. A platform has none of its own.
+        let z = ceiling_over(r, &apply_point(&s.frame, &[mid, 0.0, 0.0]))?;
+        if platform_of(r).is_none() && through_ceiling(e, l, &s, room, z)? {
+            out.push(hatch(&s, x, half, z.unwrap_or(s.rise)).turned().moved(&to_room));
+        }
         return Ok(out);
     }
     if s.top_up[2] < 0.0 {

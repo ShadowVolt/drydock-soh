@@ -17,8 +17,9 @@
 //! - The game skips locked and hidden parts (OpenShoresMain@5972fc2 src/lib/data/designs/auscparts.cpp:2687-2688). Here the
 //!   parts are named by id, so they are all changed (a choice).
 //!
-//! Drydock's own: smoothing is `smooth_normals` (crease-angle fans), not the game's SmoothVertices.
+//! Drydock's own: on a body the straight lines become hard or soft with it, as its light comes from those. Smoothing is `smooth_normals` (crease-angle fans), not the game's SmoothVertices.
 
+use crate::build::body::ways::{lines_by_light, with_lines_lit};
 use crate::format::errors::SohError;
 use crate::format::parts::{part_family, Family, Part, PartBody, PartId, PartKind, StateId};
 use crate::geometry::normals::{flat_normals, smooth_normals, SmoothNormalsOpts, SMOOTH_CREASE_DEG};
@@ -160,6 +161,8 @@ impl Op for ShadeParts {
         }
         let r = write_mesh_faces(d, &writes)?;
         let motions = motions_by_place(d, &r.design, false);
-        Ok(Made::new(r.design, r.change).moving(motions))
+        // A body has its light from its lines at every edit: they say the same from now on.
+        let lines = writes.iter().filter(|w| w.state.is_none()).map(|w| Ok((w.part, lines_by_light(before, w.part, &w.faces, self.how == How::Flatten)?))).collect::<Result<Vec<_>, SohError>>()?;
+        Ok(Made::new(r.design, r.change).moving(motions).recording(move |c, _| lines.iter().filter(|x| !x.1.is_empty()).try_fold(c, |c, (part, hard)| with_lines_lit(c, *part, hard))))
     }
 }

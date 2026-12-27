@@ -16,8 +16,9 @@
 
 use super::curve::{at, curve, is_straight};
 use super::draft::{edges_held, let_go};
-use super::from_mesh::net_of;
-use super::net::{way_by, Net, Pick, Picked};
+use super::from_mesh::{light_across, net_of};
+use super::make::body_here;
+use super::net::{pair, placed, way_by, Net, Pick, Picked};
 use super::patch::{kind_of, AreaKind};
 use super::patch::Surfaces;
 use super::surface::Surface;
@@ -28,16 +29,19 @@ use crate::build::hull::edits::editable_part;
 use crate::build::hull::elements::MeshElements;
 use crate::build::hull::fold::fitted_plane;
 use crate::build::hull::select::point_arg;
+use crate::build::hull::welded_view::welded_view;
 use crate::companion::body::{BodyDrawing, BodyLine, Print, MOST_STEPS};
 use crate::companion::drawings::{drawing_of, with_drawing, Drawing};
-use crate::companion::CompanionKey;
+use crate::companion::{Companion, CompanionKey};
 use crate::format::errors::SohError;
 use crate::format::part_types::{HULL, MESH, WINDOW};
 use crate::format::parts::PartId;
-use crate::geometry::normals::SMOOTH_CREASE_DEG;
+use crate::geometry::normals::{Welder, SMOOTH_CREASE_DEG};
+use crate::geometry::relight::cos_same;
 use crate::interior::cuts::whole_of;
 use crate::js::jsmath::{atan2, cos, pow, sin};
 use crate::js::json::Map;
+use crate::mesh::Mesh;
 use crate::model::args::{is_int, quoted, FromValue};
 use crate::model::change::ChangeEvent;
 use crate::model::edit::{Cx, Made, Op, State};
@@ -1213,6 +1217,63 @@ pub fn settle_new(b: BodyDrawing, lines: &[u32]) -> Result<BodyDrawing, SohError
     let mut b = b;
     b.lines.iter_mut().for_each(|l| l.hard = hard.get(&l.id).copied().unwrap_or(l.hard));
     Ok(b)
+}
+
+/// Whether hard and soft differ in the light alone for a line: it is straight, as is every line at its two ends, between areas that are straight one way at least.
+pub(super) fn light_alone(all: &Surfaces, l: &BodyLine) -> bool {
+    let net = all.net;
+    let straight = |p: &u32| net.lines_at(*p).iter().all(|x| net.line_by(*x).is_some_and(|x| x.straight));
+    l.ends.iter().all(straight) && net.beside(l.id).iter().all(|a| all.kind(*a) != AreaKind::Smooth)
+}
+
+/// Which lines of part `part` are to be hard, and which soft, now that its faces are lit as in `lit`: `flat` when each triangle by itself, else smooth as far as they are.
+/// A body is lit by its lines at the next edit, which would take the light back otherwise. Only those that bend nothing by it (`light_alone`). None for a part without a body.
+pub(crate) fn lines_by_light(before: &State, part: PartId, lit: &Arc<Mesh>, flat: bool) -> Result<HashMap<u32, bool>, SohError> {
+    let own = drawing_of(before.companion(), part).is_some_and(|x| matches!(&*x.drawing, Drawing::Body(_)));
+    let Some(b) = Some(part).filter(|_| own).and_then(|p| body_here(before, p)) else { return Ok(HashMap::new()) };
+    let here = placed(&b)?;
+    let net = Net::of(&here)?;
+    let all = Surfaces::of(&net);
+    let v = welded_view(lit);
+    let mut places = Welder::new();
+    here.points.iter().for_each(|p| {
+        places.id(&p.at);
+    });
+    let number: Vec<u32> = v.m.pos.iter().map(|p| places.find(p).unwrap_or(u32::MAX)).collect();
+    let runs_on = light_across(v, &number);
+    let of: HashMap<u32, u32> = here.points.iter().filter_map(|p| Some((p.id, places.find(&p.at)?))).collect();
+    let hard = |l: &BodyLine| if flat { Some(true) } else { runs_on.get(&pair(of[&l.ends[0]], of[&l.ends[1]])).map(|on| !on) };
+    Ok(here.lines.iter().filter(|l| net.beside(l.id).len() == 2 && light_alone(&all, l)).filter_map(|l| hard(l).filter(|h| *h != l.hard).map(|h| (l.id, h))).collect())
+}
+
+/// The record with those lines of a part hard or soft.
+pub(crate) fn with_lines_lit(c: Arc<Companion>, part: PartId, hard: &HashMap<u32, bool>) -> Result<Arc<Companion>, SohError> {
+    let Some(x) = drawing_of(&c, part) else { return Ok(c) };
+    let Drawing::Body(b) = &*x.drawing else { return Ok(c) };
+    let mut b = b.clone();
+    b.lines.iter_mut().for_each(|l| l.hard = hard.get(&l.id).copied().unwrap_or(l.hard));
+    with_drawing(&c, x.part, Some(Drawing::Body(b)))
+}
+
+/// `to`, made of `was`, with the soft lines hard that lay flat between their areas and that are folded at more than 40 degrees now. Where it is flat soft and hard look the
+/// same, so nobody said that the light is to run on there: it is as with a new line (`settle_new`), and as with the edges of any part (geometry/relight.rs).
+pub(super) fn creased(was: &Net, to: BodyDrawing) -> Result<BodyDrawing, SohError> {
+    let (least, same) = (cos(SMOOTH_CREASE_DEG * PI / 180.0) - 1e-12, cos_same());
+    let turned = |net: &Net, l: u32| match net.beside(l) {
+        [a, b] => Some(dot(&faces_beside(net, *a, l), &faces_beside(net, *b, l))),
+        _ => None,
+    };
+    let hard: HashSet<u32> = {
+        let net = Net::of(&to)?;
+        let all = Surfaces::of(&net);
+        let folded = |l: &&BodyLine| {
+            !l.hard && l.straight && was.line_by(l.id).is_some_and(|o| !o.hard) && turned(&net, l.id).is_some_and(|d| d < least) && turned(was, l.id).is_some_and(|d| d >= same) && light_alone(&all, l)
+        };
+        to.lines.iter().filter(folded).map(|l| l.id).collect()
+    };
+    let mut to = to;
+    to.lines.iter_mut().filter(|l| hard.contains(&l.id)).for_each(|l| l.hard = true);
+    Ok(to)
 }
 
 /// The way an area faces beside one of its lines, by the four points round that: one that bends elsewhere doesn't face there as it does as a whole.

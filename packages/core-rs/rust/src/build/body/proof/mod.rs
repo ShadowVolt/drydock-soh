@@ -11,7 +11,9 @@ mod ways;
 
 use super::net::pair;
 use crate::companion::body::{BodyArea, BodyDrawing, BodyLine, BodyPoint};
-use crate::vec3::Vec3;
+use crate::geometry::rasterise::{mesh_tris, tri_collapsed, tri_normal};
+use crate::mesh::Mesh;
+use crate::vec3::{dot, Vec3};
 use std::collections::BTreeSet;
 
 /// A body of these places and rings, each ring by the places' numbers and counterclockwise from outside. Its points get the ids 1 and on in the order given, then its lines
@@ -77,6 +79,22 @@ pub(super) fn rings(n: u32, at: &[[f64; 3]]) -> BodyDrawing {
 /// A smooth hull of 40 areas between two flat ends: fuller in the middle, and flatter than it is wide.
 pub(super) fn smooth_hull() -> BodyDrawing {
     rings(8, &[[0.0, 3.0, 2.0], [6.0, 7.0, 4.5], [14.0, 9.0, 5.5], [24.0, 8.5, 5.0], [32.0, 6.0, 3.5], [38.0, 2.5, 1.5]])
+}
+
+/// The same body with all of its lines straight, and new ones too, as one made from faces is.
+pub(super) fn straight(mut b: BodyDrawing) -> BodyDrawing {
+    b.lines.iter_mut().for_each(|l| l.straight = true);
+    b.plain_lines = true;
+    b
+}
+
+/// How far the light of a mesh is off its triangles where it is most, in degrees.
+pub(super) fn light_off(m: &Mesh) -> f64 {
+    let least = mesh_tris(m).zip(m.nrm.view().tris()).filter(|(t, _)| !tri_collapsed(t)).flat_map(|(t, n)| {
+        let own = tri_normal(&t);
+        n.map(|n| dot(n, &own))
+    });
+    least.fold(1.0, f64::min).clamp(-1.0, 1.0).acos().to_degrees()
 }
 
 /// Its mirror plane, x = 0.

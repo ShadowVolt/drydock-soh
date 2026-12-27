@@ -335,6 +335,10 @@ describe('the pull arrow', () => {
     const { notes } = api.applyEdits(ship, [api.bevelEdges(1, { sharperThanDeg: 60 }, { width: 0.5 })]).change;
     expect(hullTool('bevelEdges').told!(notes!, 'm')).toBe(`${T.over} ${T.sharp(4, ['at (0.3, 0.3, 1.43) m', 'at (0.3, -0.3, 1.43) m', 'at (-0.3, 0.3, 1.43) m'], 1)}`);
     expect(hullTool('bevelEdges').told!(notes!.slice(0, 1), 'm')).toBeNull();
+    // Narrower where there is no room, and whole groups of edges that stay sharp: counted, the first few by their places.
+    const long = ['beveled 9 edges', '14 edges are 4.8 cm wide, as there is no room for more at (1, 2, 3); 1 edge is 6.8 cm wide, as there is no room for more at (4, 5, 6); 2 edges are in 3 segments, as more would leave slivers at (7, 8, 9); left crisp: the 8 edges at (0, 0, 1), where the faces beside them or at their ends can\'t take the bevel; the edge at (0, 0, 2), 1 ft long and too short for the width; 2 more'];
+    expect(hullTool('bevelEdges').told!(long, 'ft')).toBe(`${T.narrower('0.16 ft', ['at (1, 2, 3) ft', 'at (4, 5, 6) ft'], 0)} ${T.fewer(['at (7, 8, 9) ft'], 0)} ${T.sharp(11, ['at (0, 0, 1) ft', 'at (0, 0, 2) ft'], 9)}`);
+    expect(hullTool('bevelEdges').told!(long, 'm')).toContain('4.8 cm');
   });
 
   it('an inset goes by its white dot, and leaves the inner faces picked', async () => {

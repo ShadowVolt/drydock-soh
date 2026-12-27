@@ -7,7 +7,7 @@ use super::super::make::{areas_under, picked, picked_on, settled};
 use super::super::net::{placed, Net};
 use super::super::skin::{skin, spot_on};
 use super::super::went::{Changed, Piece, Ways};
-use super::{area_of, box_of, line_of, made, rings, smooth_hull};
+use super::{area_of, box_of, light_off, line_of, made, rings, smooth_hull, straight};
 use crate::api::hand_edits::hand_edits;
 use crate::build::fresh_look::TILE_FT;
 use crate::build::hull::bodies::stands_on_form;
@@ -197,6 +197,47 @@ fn a_round_end_that_bends_gets_a_ring_inside() {
     assert!(x.to.areas.iter().all(|a| net.corners(a.id).len() == 4 || a.id == area_of(&b, 8)));
     assert!(x.went.areas.contains_key(&end) && x.went.areas[&end].iter().all(|p| p.from.len() == 4));
     check_closed_solid("the tube", &skin(&x.to).unwrap().faces, "it").unwrap();
+}
+
+// ------------------------------------------------------------------ the light
+
+#[test]
+fn a_body_shaded_flat_stays_flat_when_something_else_is_changed() {
+    // A curved hull: its lines can't say that it is flat, so what the edit doesn't touch keeps its light by itself.
+    let (s, id) = ship(&smooth_hull());
+    let flat = then(&s, &format!(r#"{{"op":"flattenParts","args":[[{id}]]}}"#));
+    assert!(light_off(&mesh(&s, id)) > 1.0 && light_off(&mesh(&flat, id)) < 1e-3);
+    let end = smooth_hull().points[0].at;
+    let now = then(&flat, &move_points(id, &[end], &up(-0.5)));
+    let (was, m) = (mesh(&flat, id), mesh(&now, id));
+    let far = |m: &Mesh, f: u32| m.shape.pos.view().iter_of(m.corners(f)).all(|p| p[1] > 23.99);
+    let light = |m: &Mesh| (0..m.faces()).filter(|f| far(m, *f)).flat_map(|f| m.nrm.view().iter_of(m.corners(f)).copied().collect::<Vec<_>>()).collect::<Vec<_>>();
+    assert!(!light(&was).is_empty() && light(&was) == light(&m));
+}
+
+#[test]
+fn shade_flat_and_smooth_make_the_straight_lines_of_a_body_hard_and_soft() {
+    // A box with a low roof, soft over its ridge.
+    let places: Vec<Vec3> = vec![[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 5.0, 0.0], [4.0, 10.0, 0.0], [0.0, 10.0, 0.0], [0.0, 5.0, 0.0], [0.0, 0.0, 3.0], [4.0, 0.0, 3.0], [4.0, 5.0, 4.0], [4.0, 10.0, 3.0], [0.0, 10.0, 3.0], [0.0, 5.0, 4.0]];
+    let rings: [&[u32]; 8] = [&[0, 5, 4, 3, 2, 1], &[6, 7, 8, 11], &[11, 8, 9, 10], &[0, 1, 7, 6], &[1, 2, 8, 7], &[2, 3, 9, 8], &[3, 4, 10, 9], &[4, 5, 0, 6, 11, 10]];
+    let b = straight(made(&places, &rings, |p, q| (p, q) != (8, 11)));
+    let (s, id) = ship(&b);
+    let ridge = line_of(&b, 8, 11);
+    let hard = |s: &State| Net::of(&body(s, id)).unwrap().is_hard(ridge);
+    assert!(light_off(&mesh(&s, id)) > 5.0 && !hard(&s));
+    let shade = |s: &State, op: &str| then(s, &format!(r#"{{"op":"{op}","args":[[{id}]]}}"#));
+    let flat = shade(&s, "flattenParts");
+    assert!(hard(&flat) && light_off(&mesh(&flat, id)) < 1e-3 && state(&flat, id) == DRAWN);
+    // A ring cut through the roof, and the ridge pulled up a little: flat still.
+    let cut = then(&flat, &format!(r#"{{"op":"loopCut","args":[{id},{{"a":[0,5,4],"b":[4,5,4]}},{{"at":0.5}}]}}"#));
+    assert!(light_off(&mesh(&cut, id)) < 1e-3, "{}", light_off(&mesh(&cut, id)));
+    let up = then(&cut, &move_points(id, &[[0.0, 5.0, 4.0], [2.0, 5.0, 4.0], [4.0, 5.0, 4.0]], &up(0.5)));
+    assert!(light_off(&mesh(&up, id)) < 1e-3, "{}", light_off(&mesh(&up, id)));
+    // And back.
+    let soft = shade(&flat, "smoothParts");
+    assert!(!hard(&soft) && light_off(&mesh(&soft, id)) > 5.0);
+    // Over the wall beside it that lies in one plane, too: there nobody sees it.
+    assert_eq!(body(&soft, id).lines.iter().filter(|l| !l.hard).count(), 2);
 }
 
 // ------------------------------------------------------------------ where places go

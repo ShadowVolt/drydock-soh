@@ -11,9 +11,11 @@ import { PreviewBoard } from '../src/renderer/interior/drag';
 import { HeldThing } from '../src/renderer/interior/hands/held';
 import { apartBy, moreBy, reaching, ringBeside, spacing } from '../src/renderer/interior/hands/array-grips';
 import { registerRoomActions } from '../src/renderer/interior/hands/room-actions';
-import { ceilingUnder, overAnother, placeOf, roomAround, runLines, upsideDown } from '../src/renderer/interior/hands/rooms-place';
+import { ceilingUnder, overAnother, placeOf, roomAround, runLines, unbarred, upsideDown } from '../src/renderer/interior/hands/rooms-place';
 import { roomsSession, roomsSubject } from '../src/renderer/interior/hands/rooms-session';
+import { roomRefOf } from '../src/shared/interior-protocol';
 import { InteriorState } from '../src/renderer/interior/state';
+import { roomToCut } from '../src/renderer/interior/things/cut-out';
 import type { SessionSubject } from '../src/renderer/view/session-subject';
 import { FakeEl, installFakeDom } from './helpers/fake-dom';
 import { loopHost, settle } from './helpers/loop-host';
@@ -170,7 +172,7 @@ describe('rooms under G, R and S', () => {
     s.preview(null);
     await settle();
     const [room] = Object.values(t.host.companion.rooms!.rooms);
-    const seen = room!.parts.flatMap((p) => (p.part === null ? [] : api.facesOf(t.host.design, p.part)).flatMap((f) => f.tris.flatMap((x) => x.map((v) => v.pos))));
+    const seen = unbarred(t.host.design, room!.parts.flatMap((p) => p.part ?? [])).flatMap((id) => api.facesOf(t.host.design, id).flatMap((f) => f.tris.flatMap((x) => x.map((v) => v.pos))));
     const ends = [0, 1, 2].map((k) => [Math.min, Math.max].map((f) => Number(f(...seen.map((p) => p[k]!)).toFixed(3)) + 0));
     expect(ends).toEqual([[55, 65], [70, 130], [0, 9]]);
   });
@@ -305,5 +307,79 @@ describe('where rooms are', () => {
     // Half a turn about the middle, 4 ft over the floor: what was the right foot is the left head.
     expect(start.map((x) => Number(x.toFixed(6)))).toEqual([0, -3, 100]);
     expect(end.map((x) => Number(x.toFixed(6)))).toEqual([40, 3, 108]);
+  });
+});
+
+describe("a room's barriers reach past it, and are no part of where it is", () => {
+  const bare = { floor: 'none', walls: 'none', ceiling: 'none' } as const;
+  /** A room 12 across and 20 long, sculpted and with no walls, so that barriers hold people at its sides. */
+  async function sculpted() {
+    const t = await tab([api.makeRoom({ starter: 'box', size: [12, 20, 9], frame: at(0, 0, 0) }, { name: 'Open', surfaces: bare })]);
+    const id = t.id('Open');
+    await t.host.edit('made', [api.roomToBody(roomRefOf(id))]);
+    await t.host.edit('made', [api.setRoomEdge(roomRefOf(id), 'all', false)]);
+    await settle();
+    // The box of parts as the view draws them.
+    const boxOf = (ids: readonly number[]) => {
+      const all = ids.flatMap((i) => api.facesOf(t.host.design, i).flatMap((f) => f.tris.flatMap((x) => x.map((v) => v.pos))));
+      const end = (f: (...n: number[]) => number) => [0, 1, 2].map((k) => f(...all.map((p) => p[k]!))) as unknown as api.Vec3;
+      return all.length ? { min: end(Math.min), max: end(Math.max) } : null;
+    };
+    Object.assign(t.d.ctx.view.scene, { boxOf });
+    const own = t.state.row(id)!.own;
+    // The barriers do reach past the room.
+    expect(boxOf(own)!.max[0]).toBeGreaterThan(8);
+    return { t, id, boxOf };
+  }
+
+  it("G, R and S stand about the room's own box", async () => {
+    const { t, id } = await sculpted();
+    const p = placeOf(t.d, [id])!;
+    // What is drawn of it stands a little inside or outside the room's lines; a barrier stands 3 ft past them.
+    const off = [p.min, p.max].flatMap((v, i) => v.map((x, k) => Math.abs(x - [[-6, -10, 0], [6, 10, 9]][i]![k]!)));
+    expect(Math.max(...off)).toBeLessThan(0.5);
+  });
+
+  it('a shape beside the room, within reach of a barrier alone, cuts nothing out of it', async () => {
+    const { t } = await sculpted();
+    await t.host.edit('made', [api.addPartOfType('Mesh', { faces: api.box([7, -2, 1], [8, 2, 4]) })]);
+    await settle();
+    const beside = t.host.design.parts.at(-1)!.id;
+    expect(roomToCut(t.d, beside)).toBeNull();
+  });
+
+  it('a corridor past a model room, within reach of a barrier alone, runs through nothing', () => {
+    const doc = new api.DesignDocument(api.newDesign('spacecraft', 'Ship') as never);
+    const step = (e: api.Edit) => doc.apply(api.commandOf(e)) as unknown as { readonly notes?: readonly string[] };
+    step(api.addPartOfType('Mesh', { faces: api.box([55, 85, 0], [65, 115, 9]) }));
+    const outline = ([[-5, -15], [5, -15], [5, 15], [-5, 15]] as const).map((p) => ({ at: [...p] as [number, number] }));
+    const walked = { kind: 'pieces', pieces: [{ id: 'p1', outline, floor: { z: 0, x: 0, y: 0 }, ceiling: { z: 9, x: 0, y: 0 } }] } as const;
+    step(api.makeRoom({ seen: { kind: 'parts', ids: [doc.design.parts[0]!.id] }, walked, frame: at(60, 100, 0) } as never, { name: 'Model', surfaces: bare }));
+    const [key] = Object.keys((doc.companion as unknown as api.Companion).rooms!.rooms);
+    step(api.setRoomEdge(key!, 'all', false));
+    const hallway = (y: number) => step(api.addCorridor({ run: { start: [30, y, 0], legs: [{ id: 'l1', to: [90, y, 0] }], closed: false, width: 3, height: 8 } } as never)).notes!.join(' ');
+    // The room begins at 85: this one stays a foot and a half short of it.
+    expect(hallway(83)).not.toContain('runs through Model');
+    doc.undo();
+    expect(hallway(90)).toContain('runs through Model');
+  });
+
+  it("the hull's box check names a barrier placed by hand, and none that Drydock put at an edge", () => {
+    const doc = new api.DesignDocument(api.newDesign('spacecraft', 'Ship') as never);
+    const step = (e: api.Edit) => void doc.apply(api.commandOf(e));
+    const companion = () => doc.companion as unknown as api.Companion;
+    const key = (name: string) => Object.entries(companion().rooms!.rooms).find(([, r]) => r.name === name)![0];
+    step(api.addPartOfType('Hull', { faces: api.box([-20, -30, -2], [20, 30, 20]) }));
+    step(api.makeRoom({ starter: 'box', size: [12, 20, 12], frame: at(14, 0, 0) }, { name: 'Side', surfaces: bare }));
+    step(api.makeRoom({ starter: 'box', size: [20, 20, 14], frame: at(-10, 0, 0) }, { name: 'Host' }));
+    step(api.makeRoom({ starter: 'box', size: [6, 8, 1], frame: at(-17, 0, 6) }, { name: 'Deck', platform: { in: key('Host') } }));
+    step(api.setRoomEdge(key('Deck'), 'all', false));
+    step(api.addPartOfType('Barrier', { faces: api.box([22, 10, 0], [26, 11, 8]) }));
+    const past = (found: readonly api.Problem[]) => found.filter((p) => p.id === 'barrier-past-hull').flatMap((p) => p.parts);
+    const all = api.checkDesign(doc.design).problems;
+    const hand = doc.design.parts.at(-1)!.id;
+    // Asked of the parts alone, Drydock's own are named too.
+    expect(past(all).length).toBeGreaterThan(1);
+    expect(past(api.unanswered(doc.design, companion(), all))).toEqual([hand]);
   });
 });

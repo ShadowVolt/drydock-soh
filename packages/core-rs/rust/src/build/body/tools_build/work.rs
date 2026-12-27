@@ -2,7 +2,8 @@
 //! A body while one of these tools builds on it. The tool says which lines and areas there are and what curve or surface each is meant to have; `done` settles which new
 //! lines are hard, holds what lies beside (`draft::held`), and gives handles and inner points only where the rules alone would make something else of it.
 
-use super::super::draft::{held_with, Draft, Wanted};
+use super::super::cubic::handles;
+use super::super::draft::{held_with, nearly_straight, Draft, Wanted};
 use super::super::net::Net;
 use super::super::patch::{AreaKind, Patch, Surfaces};
 use super::super::ways::settle_new;
@@ -219,8 +220,8 @@ impl<'n> Work<'n> {
             self.bent.iter().filter_map(own).collect()
         };
         for (id, c, _) in &meant {
-            // A plain body has bent lines all the same where the skin bends.
-            let level = is_level(c);
+            // A plain body has bent lines all the same where the skin bends, but none for the slight twist of a face with straight sides: beside it they would swell when pulled.
+            let level = is_level(c) || (self.b.plain_lines && nearly_straight(&handles(c)));
             self.draft.change_line(*id, |l| l.straight &= level);
         }
         let to = std::mem::replace(&mut self.draft.to, BodyDrawing::empty());
@@ -235,15 +236,20 @@ impl<'n> Work<'n> {
             let net = Net::of(&self.draft.to)?;
             let all = Surfaces::of(&net);
             let four = |id: u32| net.sides(id).len() == 4 && all.kind(id) != AreaKind::Flat;
+            // Between straight lines on a plain body it is as straight as they are, unless it was given inner points before.
+            let plain = |id: u32, of: u32| {
+                let bare = |n: &Net, a: u32| n.area(a).is_none_or(|a| a.inner.is_none());
+                self.b.plain_lines && bare(&net, id) && bare(self.net, of) && net.lines_of(id).iter().all(|l| net.line_by(*l).is_some_and(|l| l.straight))
+            };
             for (id, meant) in &self.inner {
-                if let Some(p) = all.patch(*id).filter(|_| four(*id)) {
+                if let Some(p) = all.patch(*id).filter(|_| four(*id) && !plain(*id, *id)) {
                     let has = inner_of(&net, &p);
                     let old = net.area(*id).and_then(|a| a.inner).unwrap_or([[0.0; 3]; 4]);
                     found.push((*id, std::array::from_fn(|k| add(&old[k], &sub(&meant[k], &has[k])))));
                 }
             }
             for (id, of) in &self.pieces {
-                if !four(*id) {
+                if !four(*id) || plain(*id, *of) {
                     continue;
                 }
                 let on: Vec<u32> = std::iter::once(*of).chain(self.with.get(of).into_iter().flatten().copied()).collect();

@@ -6,16 +6,20 @@ use super::far_doors::{orders, stopped};
 use super::joints::sent;
 use super::room_edits::{is_sound, key, made, named, part, then};
 use super::rooms::{at, hull, rect};
-use crate::companion::{OwnedJob, Text};
+use crate::companion::{Ceiling, OwnedJob, Slope, Text};
 use crate::format::design::Design;
 use crate::format::parts::Part;
 use crate::geometry::movement::path_blocked;
+use crate::geometry::rasterise::mesh_tris;
 use crate::geometry::state::flight_state;
+use crate::geometry::voids::void_containing;
 use crate::interior::checks::interior_problems;
 use crate::interior::edges::{chosen_edges, room_edges, Holds, RoomEdge, EDGE_BARRIER_FT};
 use crate::interior::extent::part_bounds;
 use crate::interior::platforms::{held_edges, height_ft, platform_of};
+use crate::interior::read::propose_room;
 use crate::model::edit::State;
+use crate::vec3::{add, add_scaled, distance, lerp, sub, unit_div_or_same, Vec3};
 use std::sync::Arc;
 
 /// A room with a plain floor alone, so its walked space ends where it is drawn.
@@ -110,9 +114,10 @@ fn a_rail_leaves_the_way_on_free() {
     ]);
     let blocked = |y: f64| path_blocked(s.design(), &[30.5, y, 15.0], &[29.5, y, 15.0], flight_state()).unwrap();
     assert_eq!((holds(&s, "Gallery")[3].1, blocked(10.0), blocked(16.0), blocked(4.0)), (Holds::GoesOn, false, true, false));
+    // The sheet people meet; what lies beyond it only makes it hold.
     let rail = s.design().parts.held(part(&named(&s, "Gallery"), OwnedJob::Edge)).unwrap().meshes().next().unwrap().clone();
-    let ys: Vec<f64> = rail.shape.pos.view().iter().map(|p| p[1]).collect();
-    assert!(ys.iter().all(|y| *y > 13.9), "only where the fall is: {ys:?}");
+    let ys: Vec<f64> = mesh_tris(&rail).filter(|t| t.iter().all(|p| (p[0] - 30.0).abs() < 0.01)).flat_map(|t| t.map(|p| p[1])).collect();
+    assert!(!ys.is_empty() && ys.iter().all(|y| *y > 12.5), "only where the fall is, and a foot over the hull beside it: {ys:?}");
 }
 
 /// Where people could fall and were held, they are held under every new outline.
@@ -297,4 +302,82 @@ fn no_other_room_changes() {
     let deck = [open_room("Deck", 10.0, &[rect("p1", [-5.0, -5.0, 5.0, 5.0], 0.0, 9.0)]), r#"{"op":"keepInside","args":["@Deck","@Hall"]}"#.to_owned()];
     let s = hall(true, &deck);
     assert_eq!((sheets(&s, "Deck").len(), answers(&s, "Deck")), (4, vec![Holds::Barrier; 4]));
+}
+
+/// The room that Hull Interior makes at a place in the first part, as the app makes it.
+fn hull_interior(shape: &str, place: Vec3) -> State {
+    let hull = format!(r#"{{"op":"addPartOfType","args":["Hull",{{"faces":{{"shapes":[{shape}]}}}}]}}"#);
+    let bare = made(&[hull]);
+    let p = propose_room(bare.design(), &place).unwrap_or_else(|e| panic!("{shape}: {}", e.message));
+    let (piece, f) = (&p.pieces[0], p.frame.unwrap());
+    let slope = |s: &Slope| format!(r#"{{"z":{},"x":{},"y":{}}}"#, s.z, s.x, s.y);
+    let Ceiling::Slope(top) = &piece.ceiling else { panic!("no slope") };
+    let outline: Vec<String> = piece.outline.iter().map(|c| format!(r#"{{"at":{:?}}}"#, c.at)).collect();
+    let piece = format!(r#"{{"id":"p1","outline":[{}],"floor":{},"ceiling":{}}}"#, outline.join(","), slope(&piece.floor), slope(top));
+    let seen = format!(r#"{{"kind":"hull","ids":[{}],"at":[0,0,{}]}}"#, bare.design().parts.iter().next().unwrap().id, place[2] - f[11]);
+    then(&bare, &format!(r#"{{"op":"makeRoom","args":[{{"seen":{seen},"walked":{{"kind":"pieces","pieces":[{piece}]}},"frame":{f:?}}},{{"name":"Inside","surfaces":{{"floor":"none","walls":"none","ceiling":"none"}}}}]}}"#))
+}
+
+/// Everybody who runs at the edges of a room, at the middle and near the ends of each, square to it and more and more along it, and goes on pushing: the first place where one is out of it. A tick is a hundredth of a
+/// second. The largest body gains 0.0067 ft on each tick's way, up to 0.32 ft, and begins again where it is stopped (Preview, a player 7.5 ft tall).
+fn runs_out(s: &State, name: &str, is_out: &dyn Fn(&Vec3) -> bool) -> Option<Vec3> {
+    let d = s.design();
+    let edges = room_edges(d, s.companion(), &Text::from(key(s, name).as_str())).unwrap();
+    for e in edges.iter().filter(|e| distance(&e.a, &e.b) > 0.3) {
+        let along = unit_div_or_same(&sub(&e.b, &e.a));
+        // About its middle, and near both ends.
+        let near = f64::min(0.6 / distance(&e.a, &e.b), 0.3);
+        for (tall, t) in [(2.0, 0.45), (2.95, 0.45), (2.95, near), (2.95, 1.0 - near)] {
+            let foot = lerp(&e.a, &e.b, t);
+            let over = |out: f64| add(&foot, &[along[1] * out, -along[0] * out, tall]);
+            let side = if is_out(&over(0.05)) && !is_out(&over(-0.05)) { 1.0 } else { -1.0 };
+            for slant in [0.0f64, 35.0, -35.0, 65.0, -65.0, 80.0, -80.0] {
+                let (sin, cos) = slant.to_radians().sin_cos();
+                let way: Vec3 = [side * along[1] * cos + along[0] * sin, -side * along[0] * cos + along[1] * sin, 0.0];
+                let (mut at, mut step, mut stops) = (add_scaled(&over(0.0), &way, -f64::min(2.0 / cos, 4.0)), 0.0, 0);
+                if is_out(&at) {
+                    continue;
+                }
+                for _ in 0..600 {
+                    step = f64::min(step + 0.0067, 0.32);
+                    let to = add_scaled(&at, &way, step);
+                    if path_blocked(d, &at, &to, flight_state()).unwrap() {
+                        (step, stops) = (0.0, stops + 1);
+                        if stops > 60 {
+                            break;
+                        }
+                        continue;
+                    }
+                    at = to;
+                    if is_out(&at) {
+                        return Some(at);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// In the game an upright sheet by itself holds people only by chance: its rule lets one step in three through, and whoever pushes on is out.
+#[test]
+fn nobody_runs_out_of_a_room() {
+    const BALL: &str = r#"{"shape":"sphere","args":[[0,0,0],40,48,24]}"#;
+    const WEDGE: &str = r#"{"shape":"mesh","args":[[[-30,-45,-8],[30,-45,-8],[12,50,-6],[-12,50,-6],[-22,-45,12],[22,-45,12],[8,40,6],[-8,40,6]],[[3,2,1,0],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]]]}"#;
+    const BOX: &str = r#"{"shape":"box","args":[[-20,-40,-12],[20,40,12]]}"#;
+    let walkway = made(&[deck(), vec![open_room("Inside", 0.0, &[rect("p1", [-10.0, 0.0, 10.0, 10.0], 0.0, 9.0)])]].concat());
+    // Its inner side lies right over the middle of the hull's shape, past which the game lets nobody step square to it.
+    let bent = r#"{"id":"p1","outline":[{"at":[-10,-15]},{"at":[10,-15]},{"at":[10,0]},{"at":[0,0]},{"at":[0,15]},{"at":[-10,15]}],"floor":{"z":0,"x":0,"y":0},"ceiling":{"z":9,"x":0,"y":0}}"#;
+    let bent = made(&[hull("[-20,-40,-12]", "[20,40,0]"), hull("[-20,25,0]", "[20,40,22]"), open_room("Inside", 0.05, &[bent.to_owned()])]);
+    let made = [("a bent deck", bent, true), ("a ball", hull_interior(BALL, [3.0, 2.0, -20.0]), true), ("a wedge", hull_interior(WEDGE, [1.0, 2.0, 0.0]), false), ("a box", hull_interior(BOX, [1.0, 2.0, 0.0]), false), ("a walkway", walkway, true)];
+    for (what, s, by_sheets) in &made {
+        assert!(!by_sheets || !sheets(s, "Inside").is_empty(), "{what} has no edge barriers");
+        let out = |p: &Vec3| void_containing(s.design(), p, flight_state(), None, None).unwrap().is_none();
+        let at = runs_out(s, "Inside", &out);
+        assert!(at.is_none(), "{what}: out at {at:?}");
+    }
+    // A platform that is held, where people outside it float.
+    let stage = then(&hall(true, &[stage()]), &edge("Stage", "all", false));
+    let at = runs_out(&stage, "Stage", &|p| p[0].abs() > 5.0 || p[1].abs() > 5.0);
+    assert!(at.is_none(), "a platform: out at {at:?}");
 }

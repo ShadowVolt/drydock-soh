@@ -273,6 +273,14 @@ impl<'a> Ways<'a> {
         self.built.get(&area).copied()
     }
 
+    /// Whether an area is itself still, the whole of it and nothing else, round the same points. Those may have moved.
+    pub fn is_itself(&self, area: u32) -> bool {
+        let alone = |l: Option<usize>| l == Some(1);
+        self.back.get(&area).is_some_and(|l| l.len() == 1 && l[0].0 == area)
+            && alone(self.to.get(&area).map(Vec::len))
+            && self.was.area(area).zip(self.now.area(area)).is_some_and(|(a, b)| a.ring == b.ring)
+    }
+
     /// Where a place of an old area is: a new one and its two numbers. None where the area is gone.
     pub fn on(&self, area: u32, uv: Vec2) -> Option<(u32, Vec2)> {
         let pieces = self.to.get(&area)?;

@@ -6036,6 +6036,9 @@ const BASE = {
       /** `n` edges, the first few by their places ("at (1.2, 0, 3.05) m"), `more` for the rest. */
       sharp: (n: number, places: readonly string[], more: number) => `${Number(n) === 1 ? '1 edge' : `${Number(n)} edges`} stayed sharp where the bevel can't go: ${places.join(', ')}${Number(more) ? ` and ${Number(more)} more` : ''}.`,
       over: 'The flat faces beside the edges were too small, so the bevel goes over the surface around them.',
+      /** `width` the narrowest it got ("4.7 cm"), then the first few places, `more` for the rest. */
+      narrower: (width: string, places: readonly string[], more: number) => `The bevel is narrower where there is no room, down to ${width}: ${places.join(', ')}${Number(more) ? ` and ${Number(more)} more` : ''}.`,
+      fewer: (places: readonly string[], more: number) => `The round has fewer segments where more would leave slivers: ${places.join(', ')}${Number(more) ? ` and ${Number(more)} more` : ''}.`,
     },
     /** Bevel with no edge picked. */
     pickEdges: 'Select the edges to bevel in the view.',
