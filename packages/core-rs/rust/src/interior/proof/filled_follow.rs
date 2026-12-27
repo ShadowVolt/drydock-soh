@@ -446,6 +446,30 @@ fn what_cannot_be_filled_keeps_the_space_and_says_so() {
     x.all_follow();
 }
 
+/// Walls are copied from the hull, so a room whose part has become too complex for a walkable space gets them all the same, and keeps the space it had.
+#[test]
+fn a_part_too_complex_to_fill_still_gives_inner_walls() {
+    let mut x = Ship::new(&[]);
+    let id = x.hulls()[0];
+    // Three arms of 100 ft from one middle, their ends round.
+    let mut o: Vec<[f64; 2]> = vec![];
+    for arm in 0..3 {
+        let a = f64::from(arm) * 120f64.to_radians();
+        let place = |x: f64, y: f64| [x * cos(a) - y * sin(a), x * sin(a) + y * cos(a)];
+        o.extend((0..=48).map(|i| (f64::from(i) * 3.75 - 90.0).to_radians()).map(|t| place(100.0 + 6.0 * cos(t), 6.0 * sin(t))));
+        o.push(place(6.0 / 60f64.to_radians().tan(), 6.0));
+    }
+    let notes = x.go(&format!(r#"{{"op":"replaceGeometry","args":[{id},{{"shapes":[{{"shape":"extrude","args":[{o:?},0,12,"z"]}}]}}]}}"#));
+    assert!(notes.iter().any(|n| n.contains("too complex")), "{notes:?}");
+    let was = x.walked("Cabin");
+    x.go(r#"{"op":"setRoom","args":["$Cabin",{"innerWalls":true}]}"#);
+    let cabin = x.cabin();
+    let Space::Parts(walls) = &cabin.seen else { panic!("no inner walls") };
+    assert!(x.s().design().parts.held(walls[0]).is_some_and(|p| p.meshes().next().is_some_and(|m| m.faces() > 100)));
+    let now = x.walked("Cabin");
+    assert!(now.len() == was.len() && was.iter().zip(&now).all(|(a, b)| a.shape.pos.view().iter().eq(b.shape.pos.view().iter())), "the space is another");
+}
+
 /// A part made so low that nobody has room at the distance the room keeps from the hull: people come nearer it, and the room stays.
 #[test]
 fn a_part_made_small_keeps_its_room() {

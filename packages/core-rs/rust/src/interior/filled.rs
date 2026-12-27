@@ -94,7 +94,25 @@ pub(super) enum NoSpace {
 /// The space of a room whose walked space is `Space::Filled`, before anything is cut out of it. With no gravity, and under a down that turns, it is the whole form.
 pub(super) fn filled(w: &Work, r: &RoomRecord) -> Result<Result<Arc<FilledSpace>, NoSpace>, SohError> {
     static SPACES: PrintKept<Result<Arc<FilledSpace>, NoSpace>> = PrintKept::new(64);
-    let Some(Space::Filled { of, inset_ft }) = walked_space(r) else { return Ok(Err(NoSpace::NoWay)) };
+    let Some(Space::Filled { inset_ft, .. }) = walked_space(r) else { return Ok(Err(NoSpace::NoWay)) };
+    let shell = match shell_of(w, r)? {
+        Ok(s) => s,
+        Err(why) => return Ok(Err(why)),
+    };
+    let down = down_of(r);
+    let person = PERSON_FT * players::size(w.companion());
+    let mut print = Print::new();
+    shell.shape.pos.view().iter().chain(&down).for_each(|p| print.near(p));
+    // Which of the two there is.
+    print.put(f64::from(u8::from(down.is_some())));
+    print.put(*inset_ft);
+    print.put(person);
+    SPACES.get_or(print.0, || Ok(filled_for(&shell, *inset_ft, down, person)?.map(Arc::new)))
+}
+
+/// The shell of its hull parts that a room fills, in its frame.
+fn shell_of(w: &Work, r: &RoomRecord) -> Result<Result<Arc<Mesh>, NoSpace>, SohError> {
+    let Some(Space::Filled { of, .. }) = walked_space(r) else { return Ok(Err(NoSpace::NoWay)) };
     let mut all = MeshBuilder::new(0, 0);
     for id in of {
         if let Some(m) = whole_for_rooms(w, *id)? {
@@ -106,22 +124,15 @@ pub(super) fn filled(w: &Work, r: &RoomRecord) -> Result<Result<Arc<FilledSpace>
         return Ok(Err(NoSpace::Gone));
     }
     let m = transform_faces(&all, &invert_affine(&r.frame)?)?;
-    let down = down_of(r);
     let at = if let Space::Hull { at, .. } = &r.seen { Some(*at) } else { None };
     // What a room keeps is in its own frame; what is told is in the ship.
     let in_ship = |why: NoSpace| if let NoSpace::Open { at } = why { NoSpace::Open { at: apply_point(&r.frame, &at) } } else { why };
-    let shell = match shell_at(&m, at.as_ref()) {
-        Ok(s) => s,
-        Err(why) => return Ok(Err(in_ship(why))),
-    };
-    let person = PERSON_FT * players::size(w.companion());
-    let mut print = Print::new();
-    shell.shape.pos.view().iter().chain(&down).for_each(|p| print.near(p));
-    // Which of the two there is.
-    print.put(f64::from(u8::from(down.is_some())));
-    print.put(*inset_ft);
-    print.put(person);
-    SPACES.get_or(print.0, || Ok(filled_for(&shell, *inset_ft, down, person)?.map(Arc::new)))
+    Ok(shell_at(&m, at.as_ref()).map_err(in_ship))
+}
+
+/// The roomiest place in the hull parts a room fills, in its frame, also where no walkable space comes of them.
+pub(super) fn roomiest_in(w: &Work, r: &RoomRecord) -> Result<Result<Vec3, NoSpace>, SohError> {
+    Ok(shell_of(w, r)?.and_then(|m| Hull::new(&m).map(|h| h.roomiest().0).ok_or(NoSpace::NoWay)))
 }
 
 /// The down of a room with gravity, in its frame. None where people float, and under one that turns.
