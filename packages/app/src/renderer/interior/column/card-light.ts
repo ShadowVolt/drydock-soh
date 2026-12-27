@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: MIT
-// The card's "Light": bright, dim or dark, and sunlit, for the room or an area of it, done at once as it makes no parts; and baked light with the fixes of a dim room
-// (baked-light.ts). New areas can change how many parts there are, so they are set up first and made by their button. With several rooms picked a choice is for all of them.
+// The card's "Light": bright, dim or dark, and sunlit, for the room or an area of it, done at once; and baked light with the fixes of a dim room
+// (baked-light.ts). With several rooms picked a choice is for all of them.
 import * as api from '@drydock-soh/core/api';
 import { isFound, roomRefOf, type RoomId } from '../../../shared/interior-protocol';
 import { TEXT } from '../../../shared/text';
 import { el } from '../../systems/dom';
-import { costRows, CostBook, foldedAway, offerOf, panelForm, type Offer } from '../costs';
+import { costRows, CostBook, foldedAway, panelForm } from '../costs';
 import type { InteriorDeps } from '../deps';
 import { shared } from '../fields';
 import { draftOf, lightWith, piecesOfArea, type RoomDraft } from '../room-areas';
 import { commitRooms, inTurn, roomsLocked } from '../room-edits';
 import type { InteriorChange } from '../state';
 import type { ToolForm } from '../tool-form';
-import { areaEnds, areaRows } from './area-rows';
+import { areaRows } from './area-rows';
 import { BakedLight } from './baked-light';
 import type { CardRow, MakeRow } from './card-row';
 
@@ -52,9 +52,8 @@ class LightRow implements CardRow {
       const names = this.sharers(this.d.state.rooms, this.lit().map((l) => l.group)).map(([, r]) => r.name);
       return names.length ? t.shared(names.join(', ')) : '';
     });
-    // What a change of the areas makes of the room's cost. How bright an area is costs nothing.
-    costRows(f, () => (this.offer() ? this.book.of(draft.room!, []) : null), () => this.offer(), () => null);
-    areaEnds(d, draft, f, 'light', t.setLight, t.label.light, () => this.offer(), () => this.show());
+    // What areas make of the room's cost. How bright an area is costs nothing.
+    costRows(f, () => (this.counted() ? this.book.of(draft.room!, []) : null), () => null, () => null);
     this.baked = new BakedLight(d, 'rooms');
     this.element.append(f.element, el('div', 'card-head', c.baked), this.baked.element);
     this.off = draft.onChange(() => this.show());
@@ -97,10 +96,8 @@ class LightRow implements CardRow {
     const lit = this.lit();
     return lit.length ? shared(lit, read) : 'mixed';
   }
-  private offer(): Offer | null {
-    const { draft } = this;
-    const r = draft.record;
-    return r && draft.room !== null && draft.has('light') ? offerOf(this.book, draft.room, r, [api.setRoom(roomRefOf(draft.room), { light: draft.areas('light') })]) : null;
+  private counted(): boolean {
+    return this.draft.room !== null && this.draft.areas('light').length > 1;
   }
   /** The other rooms these lights go on in: the game has one light a group. */
   private sharers(but: readonly RoomId[], groups: readonly string[]): readonly (readonly [string, api.RoomRecord])[] {
@@ -111,7 +108,7 @@ class LightRow implements CardRow {
     const { d, draft } = this;
     const several = d.state.rooms.length > 1;
     const at = draft.shown('light');
-    // Areas that aren't made yet: it goes with them.
+    // Areas whose step is on its way: it goes with them.
     if (!several && draft.has('light')) {
       const areas = draft.areas('light');
       const lit = areas[at]!;
@@ -131,8 +128,7 @@ class LightRow implements CardRow {
   }
 
   private show(): void {
-    const offer = this.offer();
-    if (offer && !foldedAway(this.element)) this.book.want(this.draft.room!, offer.wants);
+    if (this.counted() && !foldedAway(this.element)) this.book.want(this.draft.room!, [[]]);
     else this.book.forget();
     this.form.show();
     this.again();

@@ -200,7 +200,7 @@ export class SplitTool implements InteriorTool {
     }
   }
   private at(px: Px): api.Vec2 | null {
-    const land = this.on && landOn(this.d, px, { on: this.on });
+    const land = this.on && landOn(this.d, px, { last: { on: this.on } });
     if (!land) return null;
     const sides = this.sides(land.uv);
     const point = this.guide.typing ? null : this.snapper.onLevel(land.on, land.uv);
