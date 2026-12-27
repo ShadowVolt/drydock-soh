@@ -13,6 +13,12 @@ Each station works one bay. For a crew to fire it, add a crew berth.
 
 The station may stand anywhere, deep inside the hull too. A bay's shots, beams and projectiles alike, pass through your own ship, and it fires to every side.
 
+### Firing Point
+
+A bay's shots, flash and sound start at its firing point, in the middle of the station to begin with. To move it, select the station, click **Pick** under **Firing Point** and click a place on the ship, such as the tip of a crystal. You can also type the three numbers.
+
+The point moves with the part you clicked, not with the station. If that part is deleted, the point stays where it is. **At Station** puts it back.
+
 ## Turret
 
 1. Model a base that turns and a gun that tilts, as Mesh or Hull parts. Let the gun point the way it should at rest.

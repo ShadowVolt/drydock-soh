@@ -11,18 +11,21 @@ The walkable spaces of the two rooms don't meet. Look under **Connections** at t
 ## Stopped in the open
 
 - **Furniture:** select what stands there. Under **Collision**, choose **Walk through**.
+- **Near the hull:** in a room from a hull part, people stop a short way from the hull. The card says how far.
 - **Changed room:** the walkable space no longer fits the walls. Click **Refit Walkable Space**.
 - **Stairs or ramp:** delete them and add them again.
 
 ## Falling
 
 - **Into the room below:** nothing lies between the two rooms. Move them apart until there is a slab of 1 ft (0.3 m) or more.
-- **Off an edge:** click **Add Edge Barrier**.
+- **Off an edge:** under **Edges** on the room's card, set that side to **Held**. A platform's edges are open until you do.
 - **Out of the ship:** the room reaches past the hull. Move it in, make the hull larger there, or click **Add Outer Barrier**.
 
 A barrier that belongs to a door or to landing gear stops nobody. Choose **Nothing** under **Belongs to**.
 
 ## Floating
+
+A room made from a hull part floats until you choose its gravity. Over a platform, gravity ends at its **Gravity Height**.
 
 In the whole ship, the life support has no gravity or no volume. Choose the [**Life Support Gravity Module**](volumes-and-modules.md#modules) and give **Life support** some volume. In a single room, its [gravity](light-and-gravity.md#gravity) is set to **None**.
 
