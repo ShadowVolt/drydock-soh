@@ -7,6 +7,7 @@ use crate::build::hull::bevel::common::{BevelOptions, BevelOptionsProfile, check
 use crate::build::hull::bevel::over::{CrispWhy, over_surface};
 use crate::build::hull::bevel::{Bevelled, EdgeSelector, bevel_as, bevel_mesh, select_edges};
 use crate::build::hull::boolean::{BooleanMode, BooleanOptions, boolean_faces};
+use crate::build::hull::faces::tests::joined;
 use crate::build::hull::kernel::{Corner, Poly, Tri, edge_uses, face_faults, faces_from_corners, mesh_faces, signed_volume, to_mesh};
 use crate::build::hull::loft::{LoftCommon, LoftForm, LoftSection, SectionLoftSpec, section_loft};
 use crate::build::hull::profiles::{ProfileSpec, ProfileSpecRoundedRect};
@@ -253,18 +254,68 @@ fn with_a_needle() -> Arc<Mesh> {
     faces_from_corners(&faces.iter().map(poly).collect::<Vec<_>>(), "test").unwrap()
 }
 
-#[test]
-fn a_needle_with_its_tip_on_the_edge_is_no_obstacle() {
-    let m = with_a_needle();
-    let h = to_mesh(&m);
+/// The number of the face that has all of these corners.
+fn face_of(m: &Arc<Mesh>, corners: &[Vec3]) -> u32 {
+    let pos = m.shape.pos.view();
+    let has = |f: u32, p: &Vec3| m.tris(f).any(|t| pos.tri(t).iter().any(|q| distance(p, q) < 1e-6));
+    (0..m.faces()).find(|f| corners.iter().all(|p| has(*f, p))).unwrap()
+}
+
+/// The long top edge at the front of a block, 20 ft, beveled over the surface: closed, and no piece of it crisp.
+fn top_edge_is_rounded(m: &Arc<Mesh>, widths: &[f64]) {
+    let h = to_mesh(m);
     let ids = select_edges(&h, &EdgeSelector::SharperThanDeg { sharper_than_deg: 45.0, within: Some([[0.0, 0.0, 4.0], [20.0, 0.0, 4.0]]) }, "test").unwrap();
-    // On both sides of 1.1 ft: the narrower ones have the needle at its narrowest.
-    for width in [0.5, 1.0, 2.0] {
+    for &width in widths {
         let o = checked(&of(width, None, None), "test").unwrap();
-        let r = over_surface(&m, &ids, &o, "test").map_err(SohError::from).unwrap_or_else(|e| panic!("{width}: {}", e.message));
+        let r = over_surface(m, &ids, &o, "test").map_err(SohError::from).unwrap_or_else(|e| panic!("{width}: {}", e.message));
         check_closed(&r.faces);
         assert!(r.crisp.is_empty(), "{width}: {:?}", r.crisp);
+        // Round in the middle, where the needles are: the old edge is a good way off.
+        let near = tris(&r.faces).iter().flatten().map(|p| distance(p, &[10.0, 0.0, 4.0])).fold(f64::INFINITY, f64::min);
+        assert!(near > 0.3 * width, "{width}: {near}");
     }
+}
+
+#[test]
+fn a_needle_with_its_tip_on_the_edge_is_no_obstacle() {
+    // On both sides of 1.1 ft: the narrower ones have the needle at its narrowest.
+    let m = with_a_needle();
+    top_edge_is_rounded(&m, &[0.5, 1.0, 2.0]);
+    // As half of a larger face it is none either.
+    let up = |x: f64, y: f64| [x, y, 4.0];
+    let (tip, p, q) = (up(10.0, 0.0), up(9.06, 7.0), up(9.0, 8.0));
+    let two = [face_of(&m, &[tip, p, q]), face_of(&m, &[tip, q, [20.0, 8.0, 3.98]])];
+    top_edge_is_rounded(&joined(&m, &two), &[0.5, 1.0, 2.0]);
+}
+
+/// The block with its top in two planes that both hold the front edge, 0.04 ft apart 6.5 ft from it, and between them four needles
+/// side by side with their tips on the middle of that edge.
+fn with_a_step_of_needles() -> Arc<Mesh> {
+    let (a, b, c, d) = ([0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [20.0, 8.0, 0.0], [0.0, 8.0, 0.0]);
+    let (e, tip, f) = ([0.0, 0.0, 4.0], [10.0, 0.0, 4.0], [20.0, 0.0, 4.0]);
+    let at = |i: usize, y: f64| -> Vec3 { [9.9 + 0.047 * i as f64, y, 4.0 - 0.0015 * i as f64 * y] };
+    let (g, h) = ([20.0, 8.0, 4.0 - 0.0015 * 4.0 * 8.0], [0.0, 8.0, 4.0]);
+    let mut faces = vec![vec![d, c, b, a], vec![a, b, f, tip, e], vec![b, c, g, f], vec![d, a, e, h]];
+    let mut back = vec![c, d, h];
+    back.extend((0..5).map(|i| at(i, 8.0)));
+    back.push(g);
+    faces.push(back);
+    faces.push(vec![e, tip, at(0, 6.5), at(0, 8.0), h]);
+    faces.push(vec![tip, f, g, at(4, 8.0), at(4, 6.5)]);
+    for i in 0..4 {
+        faces.push(vec![tip, at(i + 1, 6.5), at(i, 6.5)]);
+        faces.push(vec![at(i, 6.5), at(i + 1, 6.5), at(i + 1, 8.0), at(i, 8.0)]);
+    }
+    let poly = |ps: &Vec<Vec3>| {
+        let normal = unit_recip(&newell(ps));
+        Poly { corners: ps.iter().map(|p| Corner { pos: *p, uv: [p[0] / 8.0, p[1] / 8.0], normal, extra: vec![0] }).collect(), attr: vec![0] }
+    };
+    faces_from_corners(&faces.iter().map(poly).collect::<Vec<_>>(), "test").unwrap()
+}
+
+#[test]
+fn needles_side_by_side_at_one_corner_are_no_obstacle() {
+    top_edge_is_rounded(&with_a_step_of_needles(), &[1.0, 2.0]);
 }
 
 #[test]

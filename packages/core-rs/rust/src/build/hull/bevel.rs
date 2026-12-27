@@ -76,6 +76,7 @@ pub mod corners;
 pub mod cut;
 #[cfg(test)]
 mod ends_cases;
+mod needles;
 pub(crate) mod over;
 #[cfg(test)]
 mod over_cases;
