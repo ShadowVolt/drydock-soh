@@ -85,11 +85,17 @@ const JOBS: Readonly<Record<OwnedJob, readonly [string, string]>> = {
   walked: ['walkable space', 'walkable spaces'], surfaces: ['set of surfaces', 'sets of surfaces'], light: ['light carrier', 'light carriers'], edge: ['edge barrier', 'edge barriers'], sight: ['sight barrier', 'sight barriers'], solid: ['object barrier', 'object barriers'],
   doorway: ['doorway part', 'doorway parts'], path: ['crew path', 'crew paths'], lining: ['lining', 'linings'], steps: ['flight of steps', 'flights of steps'], use: ['part of a use', 'parts of uses'], aboard: ['aboard shell', 'aboard shells'],
 };
+const IN_SLAB: readonly [string, string] = ['barrier in the slab', 'barriers in the slab'];
 /** What a room brought with it, counted by what it is for. */
 function broughtWords(r: RoomRecord): string {
-  const by = new Map<OwnedJob, number>();
-  for (const p of r.parts) if (p.part !== null) by.set(p.job, (by.get(p.job) ?? 0) + 1);
-  return by.size ? `It brought ${listed([...by].map(([job, n]) => `${n} ${JOBS[job][n === 1 ? 0 : 1]}`), 12)}.` : 'It brought no parts.';
+  const by = new Map<readonly [string, string], number>();
+  for (const p of r.parts) {
+    if (p.part === null) continue;
+    // A platform's barrier in the middle of its slab holds nobody at an edge.
+    const words = p.job === 'edge' && p.key === 'under' ? IN_SLAB : JOBS[p.job];
+    by.set(words, (by.get(words) ?? 0) + 1);
+  }
+  return by.size ? `It brought ${listed([...by].map(([words, n]) => `${n} ${words[n === 1 ? 0 : 1]}`), 12)}.` : 'It brought no parts.';
 }
 
 /** What is wrong with each room, by the row's place in the list: the interior's problems, and the last check's errors and warnings about its parts. */
