@@ -28,11 +28,11 @@ fn section(y: f64) -> [f64; 3] {
     let t = t * t * (3.0 - 2.0 * t);
     std::array::from_fn(|k| a[k + 1] + (b[k + 1] - a[k + 1]) * t)
 }
-fn part(ty: &str, shape: &str, args: &str) -> String {
+pub(super) fn part(ty: &str, shape: &str, args: &str) -> String {
     format!(r#"{{"op":"addPartOfType","args":["{ty}",{{"faces":{{"shapes":[{{"shape":"{shape}","args":{args}}}]}}}}]}}"#)
 }
 /// Eight-sided: a flat floor, a side that rises from it, upright walls, and a round top.
-fn fuselage() -> String {
+pub(super) fn fuselage() -> String {
     const N: usize = 24;
     let ys: Vec<f64> = (0..=N).map(|i| -20.0 + 57.0 * i as f64 / N as f64).collect();
     let mut at: Vec<Vec3> = vec![];
@@ -57,7 +57,7 @@ fn hull_interior(parts: &[String], at: Vec3) -> (State, Proposal) {
 }
 
 /// `lined`: with inner walls, which only a closed hull can have.
-fn asked_for(parts: &[String], at: Vec3, lined: bool) -> (State, Proposal) {
+pub(super) fn asked_for(parts: &[String], at: Vec3, lined: bool) -> (State, Proposal) {
     let bare = made(parts);
     let p = propose_room(bare.design(), bare.companion(), &at).unwrap_or_else(|e| panic!("{at:?}: {}", e.message));
     let f = p.frame.unwrap();

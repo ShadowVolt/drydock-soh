@@ -77,6 +77,7 @@ pub mod room_light;
 pub mod routes;
 pub mod room_cost;
 pub(crate) mod room_hull;
+mod patch_looks;
 pub mod runs;
 pub mod saved_rooms;
 pub mod save_room;
@@ -99,6 +100,7 @@ pub mod void_rules;
 pub mod walker;
 pub(crate) mod winding;
 pub mod work;
+mod window_reveal;
 pub mod wrap_hull;
 mod working_place;
 

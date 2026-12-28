@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! 3D canopy and freeform window creation: turns an existing Hull or Mesh part into a translucent Window part,
 //! ties it to a room's group, and keeps live healable boolean cutouts in intersecting closed Hull parts (and
-//! intersecting room surfaces) stored in `RoomsEntry.extra["canopyCuts"]`. The closed shape each window cuts with is beside them, under
+//! intersecting room surfaces, with rooms' inner walls) stored in `RoomsEntry.extra["canopyCuts"]`. The closed shape each window cuts with is beside them, under
 //! `"canopyShapes"`: Drydock 1.0.0-pre.4 writes the first key again without what it doesn't know, and leaves the second alone.
 //! What an edit of another kind does to a window or its hull is put right after it (canopy_follow.rs).
 
@@ -9,7 +9,7 @@ use super::extent::{meets, part_bounds, room_bounds};
 use super::given::RoomRef;
 use super::make::{remake, Remake};
 use super::room_hull::{
-    heal_room_cut, is_non_crossing_refusal, mesh_bounds, read_cuts_list, record_cut, sync_hull_parts, write_cuts_list, RoomHullCut,
+    heal_room_cut, is_non_crossing_refusal, mesh_bounds, read_cuts_list, record_cut, sync_hull_parts, turned_over, write_cuts_list, RoomHullCut,
 };
 use super::surfaces::{cut_flat, Flat, Surfaces};
 use super::winding::Winding;
@@ -28,12 +28,12 @@ use crate::build::shapes::{faces_from_polygons, reverse_facing};
 use crate::build::windows::WINDOW_OPACITY;
 use crate::companion::drawings::{drawing_of, Drawing};
 use crate::companion::room_look::with_key;
-use crate::companion::{Companion, Extra, RoomRecord, RoomsEntry, Space, Text, Walked};
+use crate::companion::{Companion, Extra, OwnedJob, RoomRecord, RoomsEntry, Space, Text, Walked};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::geometry::{decode_face_attr, encode_face_attr, FaceAttr};
 use crate::format::part_types::{HULL, MESH, ROOM, ROOM_VOID, WINDOW};
-use crate::format::parts::PartId;
+use crate::format::parts::{Part, PartId};
 use crate::geometry::normals::Welder;
 use crate::geometry::rasterise::{mesh_tris, part_faces, tri_collapsed, tri_normal};
 use crate::geometry::voids::open_edges;
@@ -314,6 +314,15 @@ pub(super) fn write_canopy_records(w: &mut Work, records: &[CanopyRecord]) {
     w.change_rooms(|e| {
         e.extra = with_canopy_records(e.extra.clone(), records);
     });
+}
+
+/// Forgets the holes of windows in a part that got other faces.
+pub(super) fn forget_cuts_in(w: &mut Work, part: PartId) {
+    let mut recs = canopy_records(&w.rooms());
+    if recs.iter().any(|r| r.cuts.iter().any(|c| c.part == part)) {
+        recs.iter_mut().for_each(|r| r.cuts.retain(|c| c.part != part));
+        write_canopy_records(w, &recs);
+    }
 }
 
 /// Prunes deleted part IDs from `RoomsEntry.extra["canopyCuts"]`: drops hull cuts whose `part` is in `gone`,
@@ -841,9 +850,11 @@ pub fn close_canopy_cuts_in(w: &mut Work, part: PartId) -> Result<bool, SohError
 
 /// Applies all active closed canopies overlapping `part` (in window PartId order) as **open** hull holes
 /// (dropping boolean pocket cap faces), recording LIFO healable cuts so healing restores the exact closed hull.
+/// `wall`: these are a room's inner walls turned over (room_hull.rs `sync_hull_parts`). Their cuts are recorded as the walls face, and nothing is said of them that the hull's own cut says.
 pub(super) fn apply_canopies_to_hull(
     w: &mut Work,
     part: PartId,
+    wall: bool,
     now: &mut Arc<Mesh>,
     base_box: &Bounds,
 ) -> (bool, Vec<(PartId, Vec<RoomHullCut>)>) {
@@ -862,7 +873,7 @@ pub(super) fn apply_canopies_to_hull(
         }
         let Some(solid) = canopy_cutter_solid(w.design(), w.companion(), rec) else {
             let pane = w.design().parts.held(rec.window).filter(|p| p.ty == WINDOW).and_then(|p| part_bounds(p));
-            if pane.is_some_and(|b| meets(base_box, &b)) {
+            if !wall && pane.is_some_and(|b| meets(base_box, &b)) {
                 w.note(format!("Part {part} is closed behind window {}: the window was saved without the shape it was cut with, so it can't open the hull again. {SHAPE_LOST}", rec.window));
             }
             continue;
@@ -894,10 +905,25 @@ pub(super) fn apply_canopies_to_hull(
         let last_closed = &steps[steps.len() - 1].2;
         filter_on_base_surface(&base_before, last_closed)
     };
+    // The space between a hull and its inner walls is closed round the hole.
+    let open_final = if wall {
+        let cutting: Vec<PartId> = steps.iter().map(|s| s.0).collect();
+        let mut hulls: Vec<PartId> = recs.iter().filter(|r| cutting.contains(&r.window)).flat_map(|r| &r.cuts).map(|c| c.part).filter(|p| w.design().parts.held(*p).is_some_and(|p| p.ty == HULL)).collect();
+        hulls.sort_unstable();
+        hulls.dedup();
+        let hulls: Vec<Arc<Mesh>> = hulls.iter().filter_map(|p| w.design().parts.held(*p).and_then(|p| list_mesh(p)).cloned()).collect();
+        let (joined, missed) = super::window_reveal::with_reveals(&turned_over(&open_final), &hulls);
+        if missed {
+            w.note(format!("Part {part} is open at a window, but the space between it and the hull couldn't be closed all round."));
+        }
+        turned_over(&joined)
+    } else {
+        open_final
+    };
     let mut added_by_window: Vec<(PartId, Vec<RoomHullCut>)> = Vec::with_capacity(steps.len());
     for (i, (win, prev, next_closed, _)) in steps.iter().enumerate() {
         let after = if i + 1 == steps.len() { &open_final } else { next_closed };
-        let cut = record_cut(part, prev, after);
+        let cut = if wall { record_cut(part, &turned_over(prev), &turned_over(after)) } else { record_cut(part, prev, after) };
         added_by_window.push((*win, vec![cut]));
     }
     *now = open_final;
@@ -1151,7 +1177,7 @@ pub(crate) fn carry_windows(c: Arc<Companion>, from: &Companion, parts: &BTreeMa
     Ok(if any { with_records(&c, &recs) } else { c })
 }
 
-/// Hull parts currently cut by `windows` or intersecting their closed solids.
+/// Hull parts, and rooms' inner walls, currently cut by `windows` or intersecting their closed solids.
 pub fn hulls_affected_by_canopies(w: &Work, windows: &[PartId]) -> Vec<PartId> {
     if windows.is_empty() {
         return vec![];
@@ -1173,7 +1199,8 @@ pub fn hulls_affected_by_canopies(w: &Work, windows: &[PartId]) -> Vec<PartId> {
             }
         }
         if let Some(sb) = cutter_bounds {
-            for p in w.design().parts.iter().filter(|p| p.ty == HULL && p.id != win && Some(p.id) != skip) {
+            let is_cut = |p: &Part| p.ty == HULL || super::room_hull::is_inner_wall(&w.rooms(), w.design(), p.id);
+            for p in w.design().parts.iter().filter(|p| p.id != win && Some(p.id) != skip && is_cut(p)) {
                 if let Some(hb) = part_bounds(p) {
                     if meets(&hb, &sb) && !out.contains(&p.id) {
                         out.push(p.id);
@@ -1185,9 +1212,9 @@ pub fn hulls_affected_by_canopies(w: &Work, windows: &[PartId]) -> Vec<PartId> {
     out
 }
 
-/// Moved `Hull` parts whose canopy cutouts need healing before the move and re-cutting after.
+/// Moved `Hull` parts and inner walls whose canopy cutouts need healing before the move and re-cutting after.
 pub fn moved_hull_parts_needing_sync(before: &Arc<RoomsEntry>, c_after: &Arc<crate::companion::Companion>, d_after: &Design, ids: &[PartId]) -> Vec<PartId> {
-    let moved_hulls: Vec<PartId> = ids.iter().copied().filter(|id| d_after.parts.held(*id).is_some_and(|p| p.ty == HULL)).collect();
+    let moved_hulls: Vec<PartId> = ids.iter().copied().filter(|id| d_after.parts.held(*id).is_some_and(|p| p.ty == HULL) || super::room_hull::is_inner_wall(before, d_after, *id)).collect();
     if moved_hulls.is_empty() {
         return vec![];
     }
@@ -1244,6 +1271,13 @@ pub fn rooms_near_canopies(w: &Work, windows: &[PartId]) -> Vec<Text> {
         }
     }
     out
+}
+
+/// Drawn rooms with a shaft from a window out to one of these hulls (window_reveal.rs): it is made again with the hull.
+pub(super) fn rooms_with_shafts(w: &Work, hulls: &[PartId]) -> Vec<Text> {
+    let windows: Vec<PartId> = canopy_records(&w.rooms()).iter().filter(|r| r.cuts.iter().any(|c| hulls.contains(&c.part))).map(|r| r.window).collect();
+    let has = |k: &Text| w.rooms().rooms.get(k).is_some_and(|r| r.parts.iter().any(|p| p.job == OwnedJob::Lining && p.key == *super::make::WINDOW_SHAFTS));
+    rooms_near_canopies(w, &windows).into_iter().filter(has).collect()
 }
 
 /// Heals all hull cutouts owned by `window`, removes its canopy record, and remakes overlapping rooms.

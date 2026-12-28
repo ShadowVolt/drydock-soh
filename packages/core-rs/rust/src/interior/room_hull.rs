@@ -5,6 +5,7 @@
 
 use super::cuts::{close_link_holes, joined_sides, rejoin_restored};
 use super::extent::{meets, part_bounds};
+use super::patch_looks::looks_now;
 use super::keep::{read_whole, whole_value, Looks, Whole};
 use super::runs::run_shells;
 use super::shape::{raise_pieces, ShellOptions, ROUND_WALL_FT};
@@ -14,11 +15,12 @@ use crate::build::hull::forms::end_link_for_hole;
 use crate::build::hull::kernel::{corner_of, signed_volume};
 use crate::build::hull::lying::Diagonals;
 use crate::build::rooms::list_mesh;
-use crate::build::shapes::{faces_from_polygons, reverse_facing};
+use crate::build::shapes::{faces_from_polygons, reverse_facing, turned_pieces};
 use crate::companion::room_look::with_key;
 use crate::companion::{Extra, RoomRecord, RoomsEntry, Space, Text};
 use crate::format::errors::SohError;
-use crate::format::part_types::HULL;
+use crate::format::design::Design;
+use crate::format::part_types::{HULL, MESH};
 use crate::format::parts::PartId;
 use crate::geometry::normals::Welder;
 use crate::geometry::rasterise::{mesh_tris, tri_collapsed, tri_normal};
@@ -335,7 +337,8 @@ pub(super) fn found_sigs(m: &Mesh, cut: &RoomHullCut) -> usize {
     cut.made.iter().filter(|t| sigs.iter().any(|s| is_sig(s, t))).count()
 }
 
-/// Restores the exact pre-cut faces of `m` for `cut` when all added/split faces still match. Returns `None` if the cut was edited by hand.
+/// Restores the exact pre-cut faces of `m` for `cut` when all added/split faces still match, with the look that what is left of them has now (patch_looks.rs).
+/// Returns `None` if the cut was edited by hand.
 pub fn heal_room_cut(m: &Arc<Mesh>, cut: &RoomHullCut) -> Option<Arc<Mesh>> {
     if cut.whole.is_empty() && cut.made.is_empty() {
         return Some(m.clone());
@@ -353,16 +356,18 @@ pub fn heal_room_cut(m: &Arc<Mesh>, cut: &RoomHullCut) -> Option<Arc<Mesh>> {
     }
     // Re-insert restored original faces at their original indices, keeping all untouched faces in order.
     let mut kept: Vec<u32> = (0..m.faces()).filter(|f| !removed[*f as usize]).collect();
-    let mut whole_sorted: Vec<&Whole> = cut.whole.iter().collect();
-    whole_sorted.sort_by_key(|w| w.nth);
+    let made: Vec<u32> = (0..m.faces()).filter(|f| removed[*f as usize]).collect();
+    let now = looks_now(m, &made, &cut.whole);
+    let mut whole_sorted: Vec<(&Whole, Option<&Looks>)> = cut.whole.iter().zip(&now).map(|(w, x)| (w, x.as_ref().or(w.looks.as_ref()))).collect();
+    whole_sorted.sort_by_key(|w| w.0.nth);
     enum Item<'a> {
         Kept(u32),
-        Restored(&'a Whole),
+        Restored(&'a Whole, Option<&'a Looks>),
     }
     let mut order: Vec<Item<'_>> = kept.drain(..).map(Item::Kept).collect();
-    for w in whole_sorted {
+    for (w, looks) in whole_sorted {
         let pos = (w.nth as usize).min(order.len());
-        order.insert(pos, Item::Restored(w));
+        order.insert(pos, Item::Restored(w, looks));
     }
     let mut out = MeshBuilder::new(m.corners_len() / 3, order.len());
     let mut restored: Vec<(u32, &Whole)> = vec![];
@@ -371,8 +376,8 @@ pub fn heal_room_cut(m: &Arc<Mesh>, cut: &RoomHullCut) -> Option<Arc<Mesh>> {
             Item::Kept(f) => {
                 out.copy_face(m, f);
             }
-            Item::Restored(w) => {
-                let Some(looks) = &w.looks else { return None };
+            Item::Restored(w, looks) => {
+                let looks = looks?;
                 for (k, p) in w.corners.iter().enumerate() {
                     let (nrm, uv, extra) = &looks.corners[k];
                     out.corner(*p, *nrm, *uv, extra);
@@ -541,14 +546,44 @@ pub(super) fn is_non_crossing_refusal(msg: &str) -> bool {
 
 // ------------------------------------------------------------------ live syncing
 
+/// All faces turned to face the other way, lit as they were. Twice is as it was, to the bit.
+pub(super) fn turned_over(m: &Arc<Mesh>) -> Arc<Mesh> {
+    turned_pieces(m, &vec![true; m.faces() as usize])
+}
+
+/// Whether `part` is a Mesh part that a room is seen by, as the inner walls of a Hull Interior are.
+pub(super) fn is_inner_wall(e: &RoomsEntry, d: &Design, part: PartId) -> bool {
+    d.parts.held(part).is_some_and(|p| p.ty == MESH) && e.rooms.values().any(|r| matches!(&r.seen, Space::Parts(ids) if ids.contains(&part)))
+}
+
+/// Opens a room's inner walls at the windows that cut the hull round it. The links whose holes in them were closed for it and have to be cut again.
+pub(super) fn open_walls_at_windows(w: &mut Work, key: &Text) -> Result<Vec<Text>, SohError> {
+    let r = w.room(key)?;
+    let Space::Parts(ids) = &r.seen else { return Ok(vec![]) };
+    if super::canopy::canopy_records(&w.rooms()).is_empty() {
+        return Ok(vec![]);
+    }
+    sync_hull_parts(w, ids, &[])
+}
+
 /// Heals and re-applies all active `RoomHull::Cut` room boolean cutouts on `parts` (in deterministic room-key order).
 /// Returns any link keys whose holes were closed on those parts and need to be re-cut.
+///
+/// A room's inner walls are among them for the windows alone. They are a hull's skin that faces the other way: they are turned over, cut as a hull is, and turned back.
 pub fn sync_hull_parts(w: &mut Work, parts: &[PartId], quiet_rooms: &[Text]) -> Result<Vec<Text>, SohError> {
     let mut recut_links: Vec<Text> = vec![];
     let mut touched_canopies: Vec<PartId> = vec![];
-    let unique_parts: BTreeSet<PartId> = parts.iter().copied().collect();
-    for part in unique_parts {
-        if w.design().parts.held(part).is_none_or(|p| p.ty != HULL) {
+    let mut unique_parts: BTreeSet<PartId> = parts.iter().copied().collect();
+    // The inner walls that a window opens with a hull are joined to it round the window, so they come after it, each time.
+    for rec in super::canopy::canopy_records(&w.rooms()) {
+        if rec.cuts.iter().any(|c| unique_parts.contains(&c.part)) {
+            unique_parts.extend(rec.cuts.iter().map(|c| c.part).filter(|p| is_inner_wall(&w.rooms(), w.design(), *p)));
+        }
+    }
+    let (walls, hulls): (Vec<PartId>, Vec<PartId>) = unique_parts.into_iter().partition(|p| is_inner_wall(&w.rooms(), w.design(), *p));
+    for part in hulls.iter().chain(&walls).copied() {
+        let wall = walls.contains(&part);
+        if !wall && w.design().parts.held(part).is_none_or(|p| p.ty != HULL) {
             continue;
         }
         // Track canopy windows that currently cut this hull before closing them.
@@ -568,7 +603,7 @@ pub fn sync_hull_parts(w: &mut Work, parts: &[PartId], quiet_rooms: &[Text]) -> 
         let _ = super::canopy::close_canopy_cuts_in(w, part)?;
         // 3. Close existing room hull cuts (LIFO) so `part` is back to its clean whole solid.
         let _ = close_room_cuts_in(w, part)?;
-        let Some(base) = w.design().parts.held(part).and_then(|p| list_mesh(p)).cloned() else { continue };
+        let Some(base) = w.design().parts.held(part).and_then(|p| list_mesh(p)).map(|m| if wall { turned_over(m) } else { m.clone() }) else { continue };
         if !open_edges(&base).is_empty() || signed_volume(&base) <= 0.0 {
             continue;
         }
@@ -578,7 +613,7 @@ pub fn sync_hull_parts(w: &mut Work, parts: &[PartId], quiet_rooms: &[Text]) -> 
             .rooms()
             .rooms
             .iter()
-            .filter(|(_, r)| at_hull(r) == RoomHull::Cut)
+            .filter(|(_, r)| !wall && at_hull(r) == RoomHull::Cut)
             .map(|(k, r)| (k.clone(), r.clone()))
             .collect();
         let mut now = base.clone();
@@ -616,7 +651,7 @@ pub fn sync_hull_parts(w: &mut Work, parts: &[PartId], quiet_rooms: &[Text]) -> 
             }
         }
         // 5. Apply every active 3D canopy window whose solid volume overlaps this hull, in window PartId order.
-        let (canopy_changed, new_cuts_by_canopy) = super::canopy::apply_canopies_to_hull(w, part, &mut now, &base_box);
+        let (canopy_changed, new_cuts_by_canopy) = super::canopy::apply_canopies_to_hull(w, part, wall, &mut now, &base_box);
         for (win, _) in &new_cuts_by_canopy {
             if !touched_canopies.contains(win) {
                 touched_canopies.push(*win);
@@ -625,7 +660,7 @@ pub fn sync_hull_parts(w: &mut Work, parts: &[PartId], quiet_rooms: &[Text]) -> 
         changed |= canopy_changed;
         if changed {
             end_link_for_hole(w, part)?;
-            w.replace_faces(part, &now)?;
+            w.replace_faces(part, &if wall { turned_over(&now) } else { now })?;
             for (key, added) in new_cuts_by_room {
                 if let Ok(r) = w.room(&key) {
                     let mut all = room_hull_cuts(&r);

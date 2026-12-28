@@ -63,6 +63,7 @@ mod twins;
 mod ways;
 mod ways_out;
 mod wild;
+mod window_walls;
 mod working_places;
 
 use super::extent::{extent_box, walked_space};

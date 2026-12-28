@@ -1554,7 +1554,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | barrier_floor.rs | The barrier laid in a slab between two stacked rooms that is too thin to stop the game's sight test. |
 | bays.rs | Whether a ship or a vehicle fits a bay, by two rules side by side. |
 | body_room.rs | A room whose seen space is a body: points, lines and areas, as a hull shaped with the tools of build/body keeps them. |
-| canopy.rs | 3D canopy and freeform window creation: turns an existing Hull or Mesh part into a translucent Window part, ties it to a room's group, and keeps live healable boolean cutouts in intersecting closed Hull parts (and intersecting room surfaces) stored in … |
+| canopy.rs | 3D canopy and freeform window creation: turns an existing Hull or Mesh part into a translucent Window part, ties it to a room's group, and keeps live healable boolean cutouts in intersecting closed Hull parts (and intersecting room surfaces, with rooms' inner … |
 | canopy_follow.rs | A window that cuts a hull, the shape it cuts with and its hole go together. |
 | cells.rs | Where a turning down is cut: a line's wedges, a curve's sections and wedges, a ball's cells, and the borders between them. |
 | checks.rs | The interior's own checks: all Drydock's (never the game's), none blocks Finalize. |
@@ -1606,6 +1606,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | outer.rs | What goes through the hull stays with it: a window, an opening, a door or an entrance to the outside, with the shaft lofted to the skin and the glass or the door in it. |
 | part_places.rs | Where each part is, for the names the app shows it by ("Hull, port, aft", "Door, Corridor"): the room it stands in or joins, and its place on the ship. |
 | passage.rs | The way through an opening: the void that joins two walked spaces, the hull void outside, and the crew's path, for a door of any outline facing any way. |
+| patch_looks.rs | How the faces look that close a hole again. |
 | path_plan.rs | The fewest joints and legs that serve one room: |
 | paths.rs | Crew paths in few, long, straight legs: joints at the doors, then the fewest others where door lines and center lines cross, a greedy connected cover, then pruning (path_plan.rs). |
 | place.rs | Figures beside a drag: where a room fits, what it snaps to, and what a preview shows. |
@@ -1641,6 +1642,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | void_rules.rs | What is wrong with a walked space, a hull void or a barrier while the user shapes it by hand. |
 | walker.rs | How the game's crew walk a route: when they run, when a joint counts as reached, and when they have arrived. |
 | winding.rs | The winding number of many triangles round a place, by a tree of them: the fast winding number of Barill, Dickson, Schmidt, Levin and Jacobson, "Fast Winding Numbers for Soups and Clouds" (2018). |
+| window_reveal.rs | The narrow faces round a window that opens a hull and the inner walls set in from it: they close the space between the two skins, so that nobody looks in between them. |
 | work.rs | One edit of the interior while it runs: the design and the companion side by side, each step seeing the one before it. |
 | working_place.rs | A whole working place in one act: |
 | wrap_hull.rs | Hull-wrap generator: builds a closed, editable `Drawing::Form` Hull part that wraps all (or selected) rooms in a design with outward wall clearance, tapered nose/tail caps, and rounded chines. |

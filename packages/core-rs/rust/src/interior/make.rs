@@ -29,7 +29,7 @@ use super::paths::{keeps_paths, wanted_paths};
 use super::platforms::{check_host, check_new, check_no_walk, check_outline, check_place, host_of, is_out_of_room, light_follows, openings_under, platform_of, platforms_in, rooms_again, say_out, settle, slab, under, with_platform, Platform, PlatformOpts, Reach, LIGHT_FOLLOWS};
 use super::players::{largest, HUMAN_TALL_FT};
 use super::read::found_rooms;
-use super::room_hull::{at_hull, heal_room_hull_cuts, hull_inset_of, sync_rooms_hull_cuts, walked_at_hull, with_at_hull, with_hull_inset, RoomHull};
+use super::room_hull::{at_hull, heal_room_hull_cuts, hull_inset_of, open_walls_at_windows, sync_rooms_hull_cuts, walked_at_hull, with_at_hull, with_hull_inset, RoomHull};
 use super::room_light::ambient_of;
 use super::shape::{ceiling_at, floor_at, listed, long, next_piece_id, outline_fault, pieces_of, shells_of, ball, starter, straight_outline, Shells, Starter};
 use super::sides::{drawn_of, rename_sides, Sides};
@@ -538,7 +538,7 @@ fn set_inner_walls(w: &mut Work, key: &Text, on: bool) -> Result<Vec<Text>, SohE
             let part = part_of_faces(w.design(), MESH, &faces, &JsMap::new(), Some(&group))?;
             let id = w.add(&part)?;
             w.set_room(key, RoomRecord { seen: Space::Parts(vec![id]), ..(*w.room(key)?).clone() });
-            Ok(links)
+            Ok(links.into_iter().chain(open_walls_at_windows(w, key)?).collect())
         }
         (Space::Parts(ids), false) => {
             let place = || walked_bounds(Some(w.design()), &r).map(|b| middle_of(&b));
@@ -576,6 +576,7 @@ pub(super) fn relined(w: &mut Work, key: &Text) -> Result<Vec<Text>, SohError> {
     let Some(id) = ids.iter().copied().find(|id| w.design().parts.held(*id).is_some_and(|p| p.ty == MESH)) else { return Ok(vec![]) };
     let (faces, links) = lining(w, key)?;
     w.replace_faces(id, &faces)?;
+    super::canopy::forget_cuts_in(w, id);
     Ok(links)
 }
 
@@ -648,6 +649,7 @@ pub(super) fn make_room(w: &mut Work, shape: &RoomShape, o: &RoomOpts) -> Result
         }
     } else {
         check_space_there(w, &key)?;
+        covered.extend(open_walls_at_windows(w, &key)?);
     }
     let r = w.room(&key)?;
     if o.crew.is_none() && down_turns(&r) {
@@ -1885,7 +1887,7 @@ fn remake_space(w: &mut Work, key: &Text, held: Option<f64>, bring_back: &[Strin
     let r = w.room(key)?;
     let was = walked_box(w, key)?;
     let walked = walked_wanted(w, key, &r, held)?;
-    let mut jobs = vec![OwnedJob::Surfaces, OwnedJob::Light];
+    let mut jobs = vec![OwnedJob::Surfaces, OwnedJob::Light, OwnedJob::Lining];
     if walked.is_some() {
         jobs.push(OwnedJob::Walked);
     }
@@ -2147,6 +2149,9 @@ fn floor_area(s: &Surfaces) -> f64 {
     total
 }
 
+/// The part of a room's own that has the shafts from its windows out to the hull (window_reveal.rs).
+pub(super) const WINDOW_SHAFTS: &str = "windows";
+
 /// The Room parts a room wants: one a light area, with the plain surfaces of its pieces, cut to the hull and at every opening. One
 /// without any carries the light on a small triangle.
 pub(super) fn surfaces_wanted(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Result<Vec<WantedPart>, SohError> {
@@ -2230,6 +2235,10 @@ fn surfaces_wanted_with_notes(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Resu
     }
     if shared {
         out.extend(light_carriers(w.design(), w.companion(), key)?);
+    }
+    if let (false, Some(faces)) = (platform, super::window_reveal::shafts(w, r, &plain.faces)?) {
+        let group = r.light.first().map_or_else(|| r.name.to_string(), |l| l.group.to_string());
+        out.push(WantedPart { job: OwnedJob::Lining, key: WINDOW_SHAFTS.to_owned(), ty: MESH, faces: Some(faces), ends: None, facing: None, group, settings: JsMap::new(), surfaces: None });
     }
     Ok((out, notes))
 }

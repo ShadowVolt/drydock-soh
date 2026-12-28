@@ -14,7 +14,7 @@
 //! | reshaped a pane, or the faces round a hole | refused, with the way that works |
 
 use super::canopy::{
-    canopy_cutter_solid, canopy_records, heal_canopy_cuts, hulls_affected_by_canopies, is_glass_hand_edited, mesh_geom_hash, mesh_to_source_polys, outward_closed, project_affected_canopies, rooms_near_canopies,
+    canopy_cutter_solid, canopy_records, heal_canopy_cuts, hulls_affected_by_canopies, is_glass_hand_edited, mesh_geom_hash, mesh_to_source_polys, outward_closed, project_affected_canopies, rooms_near_canopies, rooms_with_shafts,
     sync_deleted_canopies, write_canopy_records, CanopyRecord,
 };
 use super::cuts::{cut_again, hull_before_windows};
@@ -233,11 +233,13 @@ impl Op for WindowsFollow {
         if !(windows.is_empty() && again.is_empty()) {
             let mut hulls = hulls_affected_by_canopies(&w, &windows);
             hulls.extend(again);
+            let shafts = rooms_with_shafts(&Work::reading(&self.before)?, &hulls);
             links.extend(sync_hull_parts(&mut w, &hulls, &[])?);
             project_affected_canopies(&mut w, &windows, true, &[])?;
             // Where they were as well as where they are.
             let mut rooms = rooms_near_canopies(&w, &windows);
             rooms.extend(rooms_near_canopies(&Work::reading(&self.before)?, &windows));
+            rooms.extend(shafts.into_iter().chain(rooms_with_shafts(&w, &hulls)));
             rooms.sort_by_key(|k| k.to_string());
             rooms.dedup();
             rooms.retain(|k| w.rooms().rooms.get(k).is_some());

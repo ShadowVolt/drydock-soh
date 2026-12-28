@@ -417,7 +417,7 @@ fn covered(m: &Mesh, taken: &HashSet<u32>, inv: &Mat4, rim: &[Vec2]) -> bool {
 }
 
 /// A face's corner as one of its pieces still has it, to the last bit; else worked out from the piece's triangle it is nearest.
-fn corner_on(m: &Mesh, pieces: &[u32], p: &Vec3) -> MeshCorner {
+pub(super) fn corner_on(m: &Mesh, pieces: &[u32], p: &Vec3) -> MeshCorner {
     if let Some(c) = pieces.iter().flat_map(|f| m.corners(*f)).find(|c| length(&sub(m.shape.pos.view().at(*c), p)) < NEAR_FT) {
         return corner_of(m, c);
     }
@@ -904,6 +904,7 @@ pub(crate) fn with_walls_whole_then<'a, T>(
     }
     let mut canopy_hulls = super::canopy::hulls_affected_by_canopies(&w, &edited_canopies);
     let mut canopy_rooms = super::canopy::rooms_near_canopies(&w, &edited_canopies);
+    canopy_rooms.extend(super::canopy::rooms_with_shafts(&Work::reading(before)?, parts));
     if keys.is_empty() && !had_room_cut && !any_cut && edited_canopies.is_empty() {
         return Ok(None);
     }
@@ -951,6 +952,10 @@ pub(crate) fn with_walls_whole_then<'a, T>(
     if !edited_canopies.is_empty() {
         super::canopy::project_affected_canopies(&mut w, &edited_canopies, true, &worn)?;
     }
+    canopy_rooms.extend(super::canopy::rooms_with_shafts(&w, &sync_parts));
+    canopy_rooms.sort_by_key(|k| k.to_string());
+    canopy_rooms.dedup();
+    canopy_rooms.retain(|k| w.rooms().rooms.get(k).is_some());
     if !canopy_rooms.is_empty() {
         remake(&mut w, &Remake { rooms: canopy_rooms.clone(), quiet: canopy_rooms, ..Remake::default() })?;
     }
@@ -1072,6 +1077,7 @@ pub(crate) fn moved_with_holes<'a>(before: &'a State, ids: &[PartId], m: &Mat4) 
             }
         }
     }
+    canopy_rooms.extend(super::canopy::rooms_with_shafts(&Work::reading(before)?, &hull_sync));
     if astray.is_empty() && hull_sync.is_empty() && canopy_rooms.is_empty() && moved_canopies.is_empty() {
         return Ok(followed.then(|| w.finish(before)));
     }
@@ -1122,6 +1128,10 @@ pub(crate) fn moved_with_holes<'a>(before: &'a State, ids: &[PartId], m: &Mat4) 
     if !moved_canopies.is_empty() {
         super::canopy::project_affected_canopies(&mut w, &moved_canopies, true, &worn)?;
     }
+    canopy_rooms.extend(super::canopy::rooms_with_shafts(&w, &hull_sync));
+    canopy_rooms.sort_by_key(|k| k.to_string());
+    canopy_rooms.dedup();
+    canopy_rooms.retain(|k| w.rooms().rooms.get(k).is_some());
     if !canopy_rooms.is_empty() {
         remake(&mut w, &Remake { rooms: canopy_rooms.clone(), quiet: canopy_rooms, ..Remake::default() })?;
     }

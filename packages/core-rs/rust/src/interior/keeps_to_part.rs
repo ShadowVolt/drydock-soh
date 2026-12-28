@@ -16,6 +16,7 @@ use super::keep::made_of;
 use super::links::{change_made, rooms_of};
 use super::make::{down_is_straight, is_lining_painted, relined, remake, Remake};
 use super::platforms::host_of;
+use super::room_hull::open_walls_at_windows;
 use super::twins::take;
 use super::work::{rooms_locked, Work};
 use crate::build::hull::kernel::signed_volume;
@@ -273,6 +274,7 @@ fn line_again(w: &mut Work, key: &Text) -> Result<Vec<Text>, SohError> {
             links.push(k);
         }
     }
+    links.extend(open_walls_at_windows(w, key)?);
     if painted {
         w.warn(
             format!("The inner walls of {} were copied from the hull again, and the paint on them is gone. Undo brings it back.", r.name),
