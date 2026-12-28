@@ -30,8 +30,10 @@ pub(super) type Cell = [i32; 2];
 /// More places than this one way, and only every second one is taken, or every third.
 const MOST_PLACES: i32 = 80;
 /// The least heights over a floor that are asked for, one after the other: a lower one only where nobody could stand otherwise, or hardly anywhere.
-const HEADS_FT: [f64; 3] = [FIT_DEFAULTS.headroom_ft, 5.0, 4.0];
-const HARDLY: f64 = 1.0 / 3.0;
+const HEADS_FT: [f64; 4] = [FIT_DEFAULTS.headroom_ft, 5.0, 4.0, 3.6];
+/// How much more floor a lower room has to give than a higher one, and how much of the space one floor may have to look no further.
+const MUCH_MORE: f64 = 1.25;
+const NEARLY_ALL: f64 = 0.8;
 /// How far under the ceiling the space ends. Over a floor with just room to stand it is higher than anybody's middle gets by a jump.
 const UNDER_FT: f64 = 0.4;
 /// And how far over the floor it begins, so that it doesn't go through that by a hair.
@@ -65,40 +67,202 @@ pub(super) fn pieces_in(cells: &BTreeSet<Cell>, from: Cell, place: &dyn Fn(Cell)
     // Where somebody asked, on the floor under that place.
     let [x, y] = place(from);
     let asked = [c * x + s * y, c * y - s * x, heights(from).map_or(0.0, |h| h[0])];
-    let mut best: Option<(f64, f64, Vec<Net>)> = None;
+    let mut best: Option<(f64, f64, usize, Vec<Net>)> = None;
     for head in HEADS_FT {
-        if best.as_ref().is_some_and(|b| b.0 > HARDLY * plan_ft2) {
+        // One floor that is most of what there is can't get better by less room over people's heads.
+        if best.as_ref().is_some_and(|b| b.2 == 1 && b.0 > NEARLY_ALL * plan_ft2) {
             break;
         }
-        let (l, all) = reached(floors_in(&turned, LEAST_SET_IN_FT, head)?, &asked);
+        let (l, all, parts) = reached(floors_in(&turned, LEAST_SET_IN_FT, head)?, &asked);
         let area = l.iter().map(Net::area).sum::<f64>();
-        if area > SCRAP_FT2 && best.as_ref().is_none_or(|b| b.0 < HARDLY * area) {
-            best = Some((area, all, l));
+        // People walk on through a waist where they can't stand upright: a lower room goes before one that ends there, or falls apart.
+        let better = |b: &(f64, f64, usize, Vec<Net>)| area > MUCH_MORE * b.0 || (parts < b.2 && area > 0.9 * b.0);
+        if area > SCRAP_FT2 && best.as_ref().is_none_or(better) {
+            best = Some((area, all, parts, l));
         }
     }
-    let Some((_, all, mut floors)) = best else { return Ok(vec![]) };
-    let most = floors.iter().map(Net::area).fold(0.0, f64::max);
-    floors.retain(|n| n.area() > (SCRAP * most).max(SCRAP_FT2));
     let ends = [b.min[2] - 1.0, b.max[2] + 1.0];
-    let (mut out, mut kept) = (vec![], 0.0);
-    for n in &floors {
-        let l = facets(n, &skin, ends);
-        kept += if l.is_empty() { 0.0 } else { n.area() };
-        for (ring, floor, top) in l {
-            let back = |p: &Vec3| [c * p[0] - s * p[1], s * p[0] + c * p[1]];
-            let at: Vec<Vec2> = ring.iter().map(back).collect();
-            let plane = |z: &[f64]| slope_of(&at, z);
-            let outline = at.iter().map(|at| Corner { at: *at, bulge: None }).collect();
-            out.push(Piece { id: format!("p{}", out.len() + 1).into(), outline, floor: plane(&floor), ceiling: Ceiling::Slope(plane(&top)) });
+    let size = box_of(turned.shape.pos.view().iter()).map_or([0.0; 2], |b| [b.max[0] - b.min[0], b.max[1] - b.min[1]]);
+    // A net of floors as pieces, and how much of the floor they have.
+    let drawn = |floors: &[Net]| -> (Vec<Piece>, f64) {
+        let (mut out, mut kept) = (vec![], 0.0);
+        for n in floors {
+            let l = facets(n, &skin, ends);
+            kept += if l.is_empty() { 0.0 } else { n.area() };
+            for (ring, floor, top) in l {
+                let back = |p: &Vec3| [c * p[0] - s * p[1], s * p[0] + c * p[1]];
+                let at: Vec<Vec2> = ring.iter().map(back).collect();
+                let plane = |z: &[f64]| slope_of(&at, z);
+                let outline = at.iter().map(|at| Corner { at: *at, bulge: None }).collect();
+                out.push(Piece { id: format!("p{}", out.len() + 1).into(), outline, floor: plane(&floor), ceiling: Ceiling::Slope(plane(&top)) });
+            }
+        }
+        (out, kept)
+    };
+    let mut found = vec![];
+    if let Some((_, all, _, mut floors)) = best {
+        let most = floors.iter().map(Net::area).fold(0.0, f64::max);
+        floors.retain(|n| n.area() > (SCRAP * most).max(SCRAP_FT2));
+        let (out, kept) = drawn(&floors);
+        if floors.len() <= MOST_FLOORS && out.len() <= MOST_PIECES && kept >= LEAST_KEPT * all {
+            found = out;
         }
     }
-    let good = floors.len() <= MOST_FLOORS && out.len() <= MOST_PIECES && kept >= LEAST_KEPT * all;
-    Ok(if good { out } else { vec![] })
+    // Floors laid each by itself may end short of one another, where the hull changes from one shape to another. Then one that is followed from the place that was asked for goes before them.
+    let mut has = linked(&found, &[x, y]);
+    for head in HEADS_FT {
+        // Nothing can be so much more than what has nearly all of it.
+        if MUCH_MORE * has >= plan_ft2 {
+            break;
+        }
+        let Some(n) = along_floor(&skin, size, ends, &asked, head) else { continue };
+        let (out, _) = drawn(&[n]);
+        let area = linked(&out, &[x, y]);
+        if out.len() <= MOST_PIECES && area > SCRAP_FT2 && area > if found.is_empty() { 0.0 } else { MUCH_MORE * has } {
+            (found, has) = (out, area);
+        }
+    }
+    Ok(found)
 }
 
-/// Of some floors, each with how large it is, those that people get to from a place by a step or a slope, and how much floor that is in all, laid or not. From the largest where nobody can stand at
+/// How much floor people get at from a place, over pieces that touch along a side or lie over each other.
+fn linked(pieces: &[Piece], from: &Vec2) -> f64 {
+    const LEAST_SIDE_FT: f64 = 1.0;
+    let l: Vec<Vec<Vec2>> = pieces.iter().map(|p| p.outline.iter().map(|c| c.at).collect()).collect();
+    let area = |i: usize| crate::vec3::area_twice(&l[i]).abs() / 2.0;
+    let inside = |p: &Vec2, i: usize| crate::build::hull::kernel::inside2(p, &l[i]);
+    let level = |i: usize, k: usize, p: &Vec2| (super::shape::floor_at(&pieces[i].floor, p) - super::shape::floor_at(&pieces[k].floor, p)).abs() < 0.5 * crate::format::units::FEET_PER_METER;
+    let touch = |i: usize, k: usize| match super::raise::common_side(&l[i], &l[k]) {
+        Some([a, b]) => hypot2(a[0] - b[0], a[1] - b[1]) > LEAST_SIDE_FT.min(0.5 * area(i).min(area(k)).sqrt()) && level(i, k, &a) && level(i, k, &b),
+        None => l[i].iter().any(|p| inside(p, k) && level(i, k, p)) || l[k].iter().any(|p| inside(p, i) && level(i, k, p)),
+    };
+    let Some(first) = (0..l.len()).find(|i| inside(from, *i)).or_else(|| (0..l.len()).max_by(|a, b| area(*a).total_cmp(&area(*b)))) else { return 0.0 };
+    let mut there = vec![first];
+    let mut i = 0;
+    while i < there.len() {
+        let more: Vec<usize> = (0..l.len()).filter(|k| !there.contains(k) && touch(there[i], *k)).collect();
+        there.extend(more);
+        i += 1;
+    }
+    there.into_iter().map(area).sum()
+}
+
+/// One section of a floor: where it lies along x, its two edges, and its heights from the one to the other.
+struct Across {
+    x: f64,
+    y: Vec2,
+    floor: Vec<Vec2>,
+}
+
+impl Across {
+    fn height(&self, y: f64) -> f64 {
+        self.floor.iter().min_by(|a, b| (a[0] - y).abs().total_cmp(&(b[0] - y).abs())).map_or(0.0, |p| p[1])
+    }
+}
+
+/// The floor under a place, followed both ways along x: a strip that hangs together, as wide in each section as people have room of `head` over them and no wall or steep side in their way.
+fn along_floor(skin: &Skin, size: Vec2, ends: Vec2, from: &Vec3, head: f64) -> Option<Net> {
+    /// Places so far apart across it and along it, and in a large space no more of them than this; the steepest it may go, and what a small ledge adds.
+    const DY: f64 = 0.25;
+    const DX: f64 = 1.0;
+    const MOST_ALONG: f64 = 60.0;
+    const MOST_OVER: f64 = 80.0;
+    const STEEP: f64 = 1.0;
+    const LEDGE_FT: f64 = 0.3;
+    const LONGEST: usize = 2000;
+    const MOST_ROWS: usize = 9;
+    let step = [(size[0] / MOST_ALONG).max(DX), (size[1] / MOST_OVER).max(DY)];
+    let at = |x: f64, y: f64, near: f64, by: f64| -> Option<f64> {
+        // From as high as people's knees, so that a floor that goes up is seen.
+        let [low, high] = met(skin, [x, y], near + 1.5, ends)?;
+        ((low - near).abs() <= by && high - low >= head).then_some(low)
+    };
+    let across = |x: f64, y: f64, near: f64, by: f64| -> Option<Across> {
+        let first = at(x, y, near, by)?;
+        let mut floor = VecDeque::from([[y, first]]);
+        for way in [-1.0, 1.0] {
+            let mut last = [y, first];
+            while floor.len() < LONGEST {
+                let y = last[0] + way * step[1];
+                let Some(z) = at(x, y, last[1], STEEP * step[1] + LEDGE_FT) else { break };
+                last = [y, z];
+                if way < 0.0 { floor.push_front(last) } else { floor.push_back(last) }
+            }
+        }
+        let y = [floor.front()?[0] + LEAST_SET_IN_FT, floor.back()?[0] - LEAST_SET_IN_FT];
+        (y[1] - y[0] >= 1.0).then(|| Across { x, y, floor: floor.into_iter().collect() })
+    };
+    // Over the middle of the last section. Where there is none, or much less than there was, nearer to its edges too: the widest.
+    let next = |s: &Across, x: f64| -> Option<Across> {
+        const AS_WIDE: f64 = 0.75;
+        let by = STEEP * (x - s.x).abs() + LEDGE_FT;
+        let over = |t: f64| {
+            let y = s.y[0] + (s.y[1] - s.y[0]) * t;
+            across(x, y, s.height(y), by).filter(|n| n.y[1].min(s.y[1]) - n.y[0].max(s.y[0]) >= 1.0)
+        };
+        let wide = |n: &Across| n.y[1] - n.y[0];
+        let middle = over(0.5);
+        if middle.as_ref().is_some_and(|n| wide(n) >= AS_WIDE * wide(s)) {
+            return middle;
+        }
+        middle.into_iter().chain([0.35, 0.65, 0.2, 0.8].into_iter().filter_map(over)).max_by(|a, b| wide(a).total_cmp(&wide(b)))
+    };
+    let mut l = VecDeque::from([across(from[0], from[1], from[2], LEDGE_FT)?]);
+    for way in [-1.0, 1.0] {
+        while l.len() < LONGEST {
+            let s = if way < 0.0 { l.front()? } else { l.back()? };
+            // Up to where it ends, by smaller and smaller steps.
+            let Some(n) = [1.0, 0.5, 0.25].iter().find_map(|d| next(s, s.x + way * d * step[0])) else { break };
+            if way < 0.0 { l.push_front(n) } else { l.push_back(n) }
+        }
+    }
+    let l: Vec<Across> = l.into_iter().collect();
+    let (x0, x1) = (l.first()?.x + LEAST_SET_IN_FT, l.last()?.x - LEAST_SET_IN_FT);
+    let l: Vec<&Across> = l.iter().filter(|s| (x0..=x1).contains(&s.x)).collect();
+    if l.len() < 3 {
+        return None;
+    }
+    // Between as few sections as show how it goes.
+    let part = |i: usize, j: usize, k: usize| { let t = (l[k].x - l[i].x) / (l[j].x - l[i].x); move |a: f64, b: f64| a + (b - a) * t };
+    let middle = |k: usize| l[k].height((l[k].y[0] + l[k].y[1]) / 2.0);
+    let mut rows: Vec<usize> = vec![];
+    for off in [0.4, 0.8, 1.5, 3.0, 6.0, f64::INFINITY] {
+        let holds = |i: usize, j: usize| (i + 1..j).all(|k| {
+            let on = part(i, j, k);
+            (0..2).all(|e| (on(l[i].y[e], l[j].y[e]) - l[k].y[e]).abs() <= off) && (on(middle(i), middle(j)) - middle(k)).abs() <= off
+        });
+        rows = vec![0];
+        while let Some(i) = rows.last().copied().filter(|i| *i + 1 < l.len()) {
+            rows.push((i + 1..l.len()).rev().find(|j| holds(i, *j)).unwrap_or(i + 1));
+        }
+        if rows.len() <= MOST_ROWS {
+            break;
+        }
+    }
+    let mut sides: Vec<Vec2> = rows.iter().map(|k| l[*k].y).collect();
+    // In as far as the sections between two of them ask.
+    for _ in 0..8 {
+        for (n, w) in rows.windows(2).enumerate() {
+            for k in w[0] + 1..w[1] {
+                let on = part(w[0], w[1], k);
+                let out = [l[k].y[0] - on(sides[n][0], sides[n + 1][0]), on(sides[n][1], sides[n + 1][1]) - l[k].y[1]].map(|x| x.max(0.0));
+                for s in &mut sides[n..n + 2] {
+                    (s[0], s[1]) = (s[0] + out[0], s[1] - out[1]);
+                }
+            }
+        }
+    }
+    if sides.iter().any(|s| s[1] - s[0] < 1.0) {
+        return None;
+    }
+    let ts = vec![0.0, 0.5, 1.0];
+    let z = rows.iter().zip(&sides).map(|(k, s)| ts.iter().map(|t| l[*k].height(s[0] + (s[1] - s[0]) * t)).collect()).collect();
+    Some(Net { xs: rows.iter().map(|k| l[*k].x).collect(), ts, sides, z })
+}
+
+/// Of some floors, each with how large it is, those that people get to from a place by a step or a slope, how much floor that is in all, laid or not, and how many floors. From the largest where nobody can stand at
 /// the place itself.
-fn reached(floors: Vec<(f64, Vec<Net>)>, from: &Vec3) -> (Vec<Net>, f64) {
+fn reached(floors: Vec<(f64, Vec<Net>)>, from: &Vec3) -> (Vec<Net>, f64, usize) {
     /// People step up so far, and over a gap in the net so far.
     const STEP_FT: f64 = 0.5 * crate::format::units::FEET_PER_METER;
     const GAP_FT: f64 = 2.0;
@@ -111,7 +275,7 @@ fn reached(floors: Vec<(f64, Vec<Net>)>, from: &Vec3) -> (Vec<Net>, f64) {
     // How far the place is from a floor that is as high as the one under it.
     let off = |l: &Vec<Vec3>| l.iter().filter(|q| (q[2] - from[2]).abs() < STEP_FT).map(|q| near(from, q)).fold(f64::INFINITY, f64::min);
     let nearest = (0..of.len()).map(|i| (off(&of[i]), i)).filter(|x| x.0 < 3.0 * GAP_FT).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1);
-    let Some(first) = nearest.or_else(|| (0..of.len()).filter(|i| !of[*i].is_empty()).max_by(|a, b| floors[*a].0.total_cmp(&floors[*b].0))) else { return (vec![], 0.0) };
+    let Some(first) = nearest.or_else(|| (0..of.len()).filter(|i| !of[*i].is_empty()).max_by(|a, b| floors[*a].0.total_cmp(&floors[*b].0))) else { return (vec![], 0.0, 0) };
     let mut there = vec![first];
     let mut i = 0;
     while i < there.len() {
@@ -123,7 +287,7 @@ fn reached(floors: Vec<(f64, Vec<Net>)>, from: &Vec3) -> (Vec<Net>, f64) {
         i += 1;
     }
     let all = there.iter().map(|k| floors[*k].0).sum();
-    (floors.into_iter().enumerate().filter(|(k, _)| there.contains(k)).flat_map(|x| x.1 .1).collect(), all)
+    (floors.into_iter().enumerate().filter(|(k, _)| there.contains(k)).flat_map(|x| x.1 .1).collect(), all, there.len())
 }
 
 /// Along x or y where the space is about as long that way as in any other.

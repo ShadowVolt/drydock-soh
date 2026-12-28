@@ -185,10 +185,8 @@ pub fn move_by(w: &mut World<'_>, b: &mut Body, by: &Vec3) -> Result<Moved, SohE
         b.velocity = add(&b.velocity, &into(&b.at, &w.ship.works.motion.speed));
     }
     set_going(b, w.now);
-    if w.outside.holds(b) {
-        // "Immediately try moving into the next atom domain", and what comes of that isn't asked, though `blocked` shows it.
-        move_outside(w, b, &NONE)?;
-    }
+    // "Immediately try moving into the next atom domain", and what comes of that isn't asked, though `blocked` shows it.
+    move_outside(w, b, &NONE)?;
     Ok(Moved::Left)
 }
 

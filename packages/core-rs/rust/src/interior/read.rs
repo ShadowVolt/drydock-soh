@@ -913,11 +913,20 @@ fn held_by_walls(l: &Look<'_>, region: &HashSet<[i32; 2]>, hulls: &Walls, planes
     let open = |of: &dyn Fn(&Wall) -> bool| some.iter().filter(|c| heights(**c, of).is_none()).count() as f64 > OUT_SHARE * some.len() as f64;
     let any = |_: &Wall| true;
     let of: &dyn Fn(&Wall) -> bool = if open(&covers) { &any } else { &covers };
-    if open(of) {
+    // Over a hole in what covers the room lies what closes it, as a window in the roof: that is the ceiling there.
+    let closed = |c: [i32; 2]| -> Option<Vec2> {
+        let p = place(c);
+        let to = |up: f64| {
+            let end = [p[0], p[1], p[2] + up * far];
+            hulls.hit_of(&p, &end, of).or_else(|| hulls.hit_of(&p, &end, &any)).map(|(t, _)| l.z + up * t * far - l.floor_z)
+        };
+        Some([to(-1.0)?, to(1.0)?])
+    };
+    if some.iter().filter(|c| closed(**c).is_none()).count() as f64 > OUT_SHARE * some.len() as f64 {
         return Ok(otherwise);
     }
 
-    let pieces = super::enclosed::pieces_in(&with_holes(region), [0, 0], &plan, &|c| heights(c, of))?;
+    let pieces = super::enclosed::pieces_in(&with_holes(region), [0, 0], &plan, &closed)?;
     let floor_of = |p: &Piece| crate::vec3::area_twice(&p.outline.iter().map(|c| c.at).collect::<Vec<_>>()).abs() / 2.0;
     let drawn: f64 = pieces.iter().map(floor_of).sum();
     let all = region.len() as f64 * l.cell * l.cell;

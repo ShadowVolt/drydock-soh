@@ -505,8 +505,10 @@ function saidText(s: PreviewSaid, keys: (text: string) => string): string | null
       }
       return null;
     case 'leftShip': {
-      const out = keys(s.putBack ? t.putBack : t.leftShip);
-      return s.outsideHull === null ? out : `${out} ${t.outsideHull(t.room(s.outsideHull))}`; // the room's name is never read for keys
+      const out = keys(t.leftShip);
+      if (s.outsideHull === null) return out;
+      const room = t.room(s.outsideHull); // the room's name is never read for keys
+      return `${out} ${s.hullVoid === null ? t.outsideHull(room) : t.inHullVoid(room, s.hullVoid)}`;
     }
     case 'backAboard':
       return t.backAboard;

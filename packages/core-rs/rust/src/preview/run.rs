@@ -72,8 +72,6 @@ use std::sync::Arc;
 
 /// The bodies' own second (DaCreature::IsTocker, OpenShoresMain@063e763 src/lib/atom/entities/actors/dacreature.cpp:1136-1150).
 const BODY_SECOND_MS: Ms = 1_000;
-/// One who walks on against an open edge in the air is put back again and again; it is said anew after this long without.
-const SAID_AGAIN_MS: Ms = 3_000;
 /// Further than this in a tick is no walk: a lift, or put back.
 const JUMP_FT: f64 = 3.0;
 /// Whether rooms overlap is asked in each new room, and again after this long in the same one, since it costs as much as finding the room.
@@ -210,8 +208,6 @@ pub struct Run {
     overlap_asked: Option<(PartId, Ms)>,
     /// The body's seconds in air nobody can breathe, on end.
     bad_air: u32,
-    /// When the body was last put back from the air.
-    put_back: Option<Ms>,
     camera: Camera,
     camera_before: Camera,
     /// What happened since the last frame.
@@ -311,7 +307,6 @@ impl Run {
             passages,
             overlap_asked: None,
             bad_air: 0,
-            put_back: None,
             camera: eye,
             camera_before: eye,
             said: vec![],
@@ -488,19 +483,12 @@ impl Run {
         }
     }
 
-    /// The ship has let go of them. They go on outside where something carries them (`Outside::holds`); else they are put back where they last stood.
+    /// The ship has let go of them, and they go on outside, in the air as well: there they fall, as in the game.
     fn left(&mut self) -> Result<(), SohError> {
-        let outside_hull = named_past_hull(&self.own.copy.design, self.own.asks.room_at(&self.own.ship.states, &place(&self.you.body.at))?);
-        let into = self.own.outside.setting;
-        if self.own.outside.holds(&self.you.body) {
-            self.said.push(Said::LeftShip { into, put_back: false, outside_hull });
-            return Ok(());
-        }
-        self.back_aboard();
-        if self.put_back.is_none_or(|t| self.now - t >= SAID_AGAIN_MS) {
-            self.said.push(Said::LeftShip { into, put_back: true, outside_hull });
-        }
-        self.put_back = Some(self.now);
+        let at = place(&self.you.body.at);
+        let outside_hull = named_past_hull(&self.own.copy.design, self.own.asks.room_at(&self.own.ship.states, &at)?);
+        let hull_void = if outside_hull.is_some() { self.own.asks.hull_void_at(&self.own.ship.states, &at)? } else { None };
+        self.said.push(Said::LeftShip { into: self.own.outside.setting, outside_hull, hull_void });
         Ok(())
     }
 

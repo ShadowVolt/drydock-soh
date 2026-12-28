@@ -26,7 +26,7 @@ use crate::format::errors::SohError;
 use crate::format::part_types::HULL;
 use crate::format::parts::PartId;
 use crate::geometry::normals::{flat_normals, Welder};
-use crate::geometry::rasterise::{mesh_tris, tri_collapsed, tri_normal};
+use crate::geometry::rasterise::{mesh_tris, tri_collapsed, tri_normal, Tri};
 use crate::geometry::voids::open_edges;
 use crate::js::map::JsMap;
 use crate::mesh::{Mesh, MeshBuilder};
@@ -644,6 +644,9 @@ pub(super) fn corners_moved(old: &Written, new: &Written) -> Option<impl Fn(&Vec
     })
 }
 
+/// How often the copy of a hull goes half as far from it where it would turn over, before it stays on the hull.
+const NEARER_ROUNDS: usize = 6;
+
 /// The hull's inner faces round a point in the ship, copied to face into the room and set in by LINING_FT; and the links whose holes in those
 /// hull parts the copy covers, to be cut through it as well.
 pub fn hull_lining(w: &Work, at: &Vec3) -> Result<(Arc<Mesh>, Vec<Text>), SohError> {
@@ -665,7 +668,7 @@ pub fn hull_lining(w: &Work, at: &Vec3) -> Result<(Arc<Mesh>, Vec<Text>), SohErr
             }
         }
         // Each corner goes to where all its faces, moved in, still meet; found by going to one after another.
-        let steps: Vec<Vec3> = round
+        let mut steps: Vec<Vec3> = round
             .iter()
             .map(|ns| {
                 let mut s = [0.0; 3];
@@ -674,9 +677,27 @@ pub fn hull_lining(w: &Work, at: &Vec3) -> Result<(Arc<Mesh>, Vec<Text>), SohErr
                         s = add_scaled(&s, n, -LINING_FT - dot(n, &s));
                     }
                 }
-                s
+                // Where they don't meet inside, it stays on the hull.
+                if ns.iter().any(|n| dot(n, &s) > 0.0) { [0.0; 3] } else { s }
             })
             .collect();
+        // In a crease with less room than that a face would turn over and come out of the hull: there the copy goes nearer to it.
+        let tris: Vec<(Tri, [usize; 3])> = mesh_tris(m).filter(|t| !tri_collapsed(t)).filter_map(|t| Some((t, [w.find(&t[0])? as usize, w.find(&t[1])? as usize, w.find(&t[2])? as usize]))).collect();
+        for round in 0..NEARER_ROUNDS {
+            let turned: Vec<usize> = tris
+                .iter()
+                .filter(|(t, at)| {
+                    let to: Tri = std::array::from_fn(|k| add(&t[k], &steps[at[k]]));
+                    tri_collapsed(&to) || dot(&tri_normal(&to), &tri_normal(t)) < 0.5
+                })
+                .flat_map(|x| x.1)
+                .collect();
+            if turned.is_empty() {
+                break;
+            }
+            let by = if round + 1 == NEARER_ROUNDS { 0.0 } else { 0.5 };
+            turned.into_iter().collect::<std::collections::BTreeSet<usize>>().into_iter().for_each(|i| steps[i] = scale(&steps[i], by));
+        }
         let pos = m.shape.pos.view();
         let mut moved = MeshBuilder::new(m.corners_len() / 3, m.faces() as usize);
         for f in 0..m.faces() {

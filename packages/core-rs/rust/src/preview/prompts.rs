@@ -55,9 +55,10 @@ pub enum Said {
     Lock(PartId, Option<bool>),
     /// A lift came, or is waited for.
     Lift(PartId, Called),
-    /// Out of the ship, into what the setting is. `put_back`: nothing carries them there, and they are aboard again where they last stood (run.rs). `outside_hull`: the room they
+    /// Out of the ship, into what the setting is. `outside_hull`: the room they
     /// were in all the same, which lies out of the hull's collision shape, so that the game lets them fall out of it (OpenShoresMain@063e763 src/lib/atom/entities/vehicles/dasc.cpp:1862-1890).
-    LeftShip { into: Setting, put_back: bool, outside_hull: Option<Text> },
+    /// `hull_void`: with that room, the hull void that takes the place out of the hull (AuScParts::IsInsideHull, OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:5335-5353).
+    LeftShip { into: Setting, outside_hull: Option<Text>, hull_void: Option<PartId> },
     BackAboard,
     /// It would have hurt: a barrier hit at this speed, ft/s.
     HardHit(f64),

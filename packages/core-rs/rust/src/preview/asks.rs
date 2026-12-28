@@ -25,7 +25,7 @@ use crate::geometry::rays::{face_list_extents, face_normal, sight_faces, sight_f
 use crate::geometry::sightable::{stops_shots, StopsShots, CONSOLE_LIFT_FT, TURRET_STATES};
 use crate::geometry::silhouette::point_on_segment;
 use crate::geometry::state::{compare_associated_door_state, PartStates, DOOR_CLOSED, DOOR_LOCKED_CLOSED, DOOR_OPEN};
-use crate::geometry::voids::{assoc_gate_open, convex_planes, tie_of, voids_of, VoidKind};
+use crate::geometry::voids::{assoc_gate_open, convex_planes, is_inside_void, tie_of, voids_of, VoidKind};
 use crate::js::jsmath::{acos, atan2, cos, sin};
 use crate::mesh::Columns;
 use crate::mesh::Mesh;
@@ -223,6 +223,16 @@ impl ShipAsks {
             true
         })?;
         Ok(out)
+    }
+
+    /// The hull void in force that holds the place, the first in part order: inside one nobody is aboard, in a room too.
+    pub fn hull_void_at(&self, s: &ShipStates, at: &Vec3) -> Result<Option<PartId>, SohError> {
+        for v in self.solids(s).hull_voids.iter() {
+            if is_inside_void(&self.design, v, at, s)? {
+                return Ok(Some(v.id));
+            }
+        }
+        Ok(None)
     }
 
     /// The first room void in part order that holds the place.

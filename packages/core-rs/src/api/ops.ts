@@ -533,8 +533,8 @@ export type PreviewSaid =
   | { readonly kind: 'door'; readonly part: number; readonly what: 'opened' | 'closed' | 'unjammed' | 'heldOpen' | 'locked' | 'willNotOpen' | 'willNotClose' | 'noSuchDoor' }
   | { readonly kind: 'lock'; readonly part: number; readonly locked: boolean | null }
   | { readonly kind: 'lift'; readonly part: number; readonly what: PreviewLiftCalled }
-  /** `into`: where the ship is. `putBack`: nothing carries them there, so they are aboard again. `outsideHull`: the room they fell out of, when it lies outside the hull's shape: the game lets go of them there too. */
-  | { readonly kind: 'leftShip'; readonly into: PreviewSetting; readonly putBack: boolean; readonly outsideHull: string | null }
+  /** `into`: where the ship is. `outsideHull`: the room they fell out of, when it lies outside the hull's shape: the game lets go of them there too. `hullVoid`: the Hull Void that is why. */
+  | { readonly kind: 'leftShip'; readonly into: PreviewSetting; readonly outsideHull: string | null; readonly hullVoid: number | null }
   | { readonly kind: 'backAboard' | 'ladderBlocked' | 'noAir' }
   /** They float from here on: in `room`, whose gravity is set to none, or for null in the whole ship, for want of the gravity module. */
   | { readonly kind: 'weightless'; readonly room: string | null }

@@ -239,6 +239,30 @@ describe('a ship with rooms and no hull yet', () => {
   });
 });
 
+describe('leaving the ship in the air', () => {
+  const NO_TIE = { assoc_part: 0, assoc_state: 0 };
+  const hullVoid = (from: api.Vec3, to: api.Vec3): api.Edit => api.addPartOfType('HullVoid', { faces: api.box(from, to) }, NO_TIE);
+  const idOf = (d: api.Design): number => d.parts.find((p) => api.partTypeName(p.type) === 'HullVoid')!.id;
+
+  it('one who walks through a Hull Void inside a room is let go of, told by which, and comes aboard again behind it', () => {
+    const d = twoRooms(HULL, hullVoid([10, 1, -1], [13, 15, 11]));
+    const w = new Walk(d, 'air').go(400, H.forward);
+    expect(w.said.filter((s) => s.kind === 'leftShip')).toEqual([{ kind: 'leftShip', into: 'air', outsideHull: 'Bridge', hullVoid: idOf(d) }]);
+    expect([w.times('backAboard'), w.frame.parent, w.frame.room]).toEqual([1, 'ship', 'Bridge']);
+    expect(w.x).toBeGreaterThan(14);
+  });
+
+  it('one who steps out through an opening falls, and nobody puts them back', () => {
+    // The walkable space goes out through the hull's side, and the ship's shape with it: to x 60, and the 2 ft the game adds round it.
+    const d = api.applyEdits(api.newDesign('spacecraft', 'Ledge'), [HULL, api.addPartOfType('RoomVoid', { faces: api.box([0, 0, 0], [60, 16, 12]) }, {}, { group: 'Ledge' })]).design;
+    const w = new Walk(d, 'air').go(1300, H.forward);
+    expect([w.times('leftShip'), w.times('backAboard'), w.frame.parent, w.frame.setting]).toEqual([1, 0, 'world', 'air']);
+    expect(w.said).toContainEqual({ kind: 'leftShip', into: 'air', outsideHull: null, hullVoid: null });
+    const high = w.frame.body[11]!;
+    expect(w.go(100).frame.body[11]!).toBeLessThan(high - 10);
+  });
+});
+
 it("the shield's bubble drifts as the core has it, on the one ball that was asked for", () => {
   const on = { design: twoRooms(HULL), companion: api.EMPTY_COMPANION };
   const first = driftedShield(on, 0)!;

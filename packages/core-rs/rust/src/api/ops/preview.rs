@@ -1029,7 +1029,7 @@ fn said(run: &Run, s: &Said) -> Value {
         }
         Said::Lock(id, locked) => object([("kind", text("lock")), ("part", id.out()), ("locked", locked.out())]),
         Said::Lift(id, what) => lift(id, *what),
-        Said::LeftShip { into, put_back, outside_hull } => object([("kind", text("leftShip")), ("into", text(into.name())), ("putBack", put_back.out()), ("outsideHull", outside_hull.out())]),
+        Said::LeftShip { into, outside_hull, hull_void } => object([("kind", text("leftShip")), ("into", text(into.name())), ("outsideHull", outside_hull.out()), ("hullVoid", hull_void.map_or(Value::Null, |id| f64::from(id.0).out()))]),
         Said::BackAboard => object([("kind", text("backAboard"))]),
         Said::HardHit(speed) => object([("kind", text("hardHit")), ("ftPerS", num(*speed))]),
         Said::StationNotYet(id) => object([("kind", text("stationNotYet")), ("part", id.out())]),

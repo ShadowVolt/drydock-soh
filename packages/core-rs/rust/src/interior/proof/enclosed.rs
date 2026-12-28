@@ -53,6 +53,11 @@ fn fuselage() -> String {
 
 /// The room that Hull Interior makes at a place, as the app makes it.
 fn hull_interior(parts: &[String], at: Vec3) -> (State, Proposal) {
+    asked_for(parts, at, true)
+}
+
+/// `lined`: with inner walls, which only a closed hull can have.
+fn asked_for(parts: &[String], at: Vec3, lined: bool) -> (State, Proposal) {
     let bare = made(parts);
     let p = propose_room(bare.design(), bare.companion(), &at).unwrap_or_else(|e| panic!("{at:?}: {}", e.message));
     let f = p.frame.unwrap();
@@ -72,7 +77,7 @@ fn hull_interior(parts: &[String], at: Vec3) -> (State, Proposal) {
         None => format!(r#"{{"kind":"pieces","pieces":[{}]}}"#, pieces.join(",")),
     };
     let seen = format!(r#"{{"kind":"hull","ids":[1],"at":[{},{},{}]}}"#, at[0] - f[3], at[1] - f[7], at[2] - f[11]);
-    let s = then(&bare, &format!(r#"{{"op":"makeRoom","args":[{{"seen":{seen},"walked":{walked},"frame":{f:?}}},{{"name":"Inside","line":true,"surfaces":{{"floor":"none","walls":"none","ceiling":"none"}}}}]}}"#));
+    let s = then(&bare, &format!(r#"{{"op":"makeRoom","args":[{{"seen":{seen},"walked":{walked},"frame":{f:?}}},{{"name":"Inside","line":{lined},"surfaces":{{"floor":"none","walls":"none","ceiling":"none"}}}}]}}"#));
     (s, p)
 }
 
@@ -275,4 +280,83 @@ fn between_upright_walls_it_is_the_outline() {
         let p = propose_room(s.design(), s.companion(), &[0.1, 0.2, 7.0]).unwrap_or_else(|e| panic!("{what}: {}", e.message));
         assert!(p.walked.is_none() && p.pieces.len() == 1 && p.pieces[0].outline.len() == 4 && p.pieces[0].id == *"p1", "{what}: {} pieces", p.pieces.len());
     }
+}
+
+/// How far along y a room's space goes, and how much floor it has.
+fn reaches(what: &str, s: &State) -> [f64; 3] {
+    let at: Vec<Vec3> = parts_of(s, OwnedJob::Walked).iter().flat_map(places).collect();
+    let ends = at.iter().fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], p| [a.min(p[1]), b.max(p[1])]);
+    [ends[0], ends[1], walkable(what, s)]
+}
+
+/// A window that closes a hole in the roof is the ceiling there: the space goes on under it, from wherever it is asked for.
+#[test]
+fn it_goes_on_under_a_window_in_the_roof() {
+    // A hull that rises toward its bow, so that two planes don't do, with a hole in its roof over a third of its length.
+    let up = |y: f64| 0.03 * (y + 20.0);
+    let [out, hole] = [[[-6.0, -20.0], [6.0, -20.0], [6.0, 20.0], [-6.0, 20.0]], [[-4.0, -1.0], [4.0, -1.0], [4.0, 14.0], [-4.0, 14.0]]];
+    let high = |y: f64| 8.0 + 2.0 * (y / 9.0).sin();
+    let mut at: Vec<Vec3> = out.iter().map(|[x, y]| [*x, *y, up(*y)]).collect();
+    at.extend(out.iter().chain(&hole).map(|[x, y]| [*x, *y, up(*y) + high(*y)]));
+    let mut faces: Vec<Vec<usize>> = vec![vec![2, 1, 0], vec![3, 2, 0]];
+    for k in 0..4 {
+        let l = (k + 1) % 4;
+        faces.extend([vec![k, l, l + 4], vec![k, l + 4, k + 4], vec![k + 4, l + 4, l + 8], vec![k + 4, l + 8, k + 8]]);
+    }
+    let pane = |z: f64| hole.map(|[x, y]| [x * 1.02, y, up(y) + high(y) + z]);
+    let glass: Vec<Vec3> = pane(0.0).into_iter().chain(pane(0.2)).collect();
+    let sides = "[[2,1,0],[3,2,0],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]]";
+    let ship = [part("Hull", "mesh", &format!("[{at:?},{faces:?}]")), part("Window", "mesh", &format!("[{glass:?},{sides}]"))];
+    for at in [[0.3, -14.0, 4.0], [0.3, 6.0, 4.5], [0.3, 17.0, 5.0]] {
+        let what = format!("clicked at {at:?}");
+        let (s, _) = asked_for(&ship, at, false);
+        is_sound(&what, &s);
+        let [from, to, ft2] = reaches(&what, &s);
+        assert!(from < -18.0 && to > 18.0 && ft2 > 340.0, "{what}: from {from:.1} to {to:.1}, {ft2} square feet of floor");
+    }
+}
+
+/// People walk through a waist too low to stand upright in, so the space goes on through it.
+#[test]
+fn it_goes_on_through_a_low_waist() {
+    for waist in [6.0, 5.0] {
+        let sections = [[-20.0, 9.0, 1.0, 11.5], [-12.0, 6.5, 1.0, 9.5], [-4.0, 5.0, 1.2, 1.2 + waist], [6.0, 5.2, 0.4, 9.2], [18.0, 4.6, 0.3, 9.4], [28.0, 3.4, 1.5, 7.6]];
+        let ring = [[0.6, 0.0], [1.0, 0.25], [1.0, 0.6], [0.6, 1.0], [-0.6, 1.0], [-1.0, 0.6], [-1.0, 0.25], [-0.6, 0.0]];
+        let at: Vec<Vec3> = sections.iter().flat_map(|[y, w, a, b]| ring.map(|[x, z]| [x * w, *y, a + (b - a) * z])).collect();
+        let last = sections.len() - 1;
+        let mut faces: Vec<Vec<usize>> = vec![(0..8).collect(), (0..8).map(|k| 8 * last + 7 - k).collect()];
+        for i in 0..last {
+            for k in 0..8 {
+                let (a, b) = (8 * i + k, 8 * i + (k + 1) % 8);
+                faces.extend([vec![a, a + 8, b + 8], vec![a, b + 8, b]]);
+            }
+        }
+        let ship = [part("Hull", "mesh", &format!("[{at:?},{faces:?}]"))];
+        for at in [[0.2, -14.0, 4.5], [0.2, 12.0, 4.0]] {
+            let what = format!("a waist of {waist} ft, clicked at {at:?}");
+            let (s, _) = hull_interior(&ship, at);
+            is_sound(&what, &s);
+            let [from, to, ft2] = reaches(&what, &s);
+            assert!(from < -16.0 && to > 24.0 && ft2 > 220.0, "{what}: from {from:.1} to {to:.1}, {ft2} square feet of floor");
+        }
+    }
+}
+
+/// A hull with a crease narrower than the room between it and its inner walls: they stay inside all the same.
+#[test]
+fn inner_walls_stay_inside_a_tight_crease() {
+    // Its sides come in to a groove whose two faces meet at 8 degrees, half an inch wide at its mouth.
+    let ring = [[-5.0, 0.0], [5.0, 0.0], [5.0, 4.0], [4.6, 4.028], [5.0, 4.056], [5.0, 9.0], [-5.0, 9.0]];
+    let n = ring.len();
+    let at: Vec<Vec3> = [-15.0, 15.0].iter().flat_map(|y| ring.map(|[x, z]| [x, *y, z])).collect();
+    let mut faces: Vec<Vec<usize>> = vec![(0..n).collect(), (0..n).map(|k| 2 * n - 1 - k).collect()];
+    for a in 0..n {
+        let b = (a + 1) % n;
+        faces.extend([vec![b, a, a + n], vec![b, a + n, b + n]]);
+    }
+    let s = made(&[part("Hull", "mesh", &format!("[{at:?},{faces:?}]")), r#"{"op":"makeRoom","args":[{"inside":1},{"name":"Inside"}]}"#.to_owned(), r#"{"op":"setRoom","args":["@Inside",{"innerWalls":true}]}"#.to_owned()]);
+    let all: Vec<Arc<Mesh>> = s.design().parts.iter().skip(1).flat_map(|p| p.meshes().cloned().collect::<Vec<_>>()).collect();
+    assert!(all.iter().any(|m| m.faces() > 10), "no inner walls");
+    let out = out_of_hull(&s, &all);
+    assert!(out < 0.005, "the inner walls come {out:.3} ft out of the hull");
 }

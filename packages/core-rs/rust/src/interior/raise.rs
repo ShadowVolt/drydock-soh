@@ -162,7 +162,7 @@ fn crossing(a: &Slope, b: &Slope, [lo, hi]: &[Vec2; 2]) -> Option<Vec<Vec2>> {
 
 /// The two ends of what two outlines share that share no more than a side or a corner; None where they lie over each other or apart. Told by a side of either that has all of
 /// the one on its one hand and all of the other on its other.
-fn common_side(f: &[Vec2], g: &[Vec2]) -> Option<[Vec2; 2]> {
+pub(super) fn common_side(f: &[Vec2], g: &[Vec2]) -> Option<[Vec2; 2]> {
     const ON_FT: f64 = 1e-6;
     let parts = |f: &[Vec2], g: &[Vec2]| {
         (0..f.len()).find_map(|i| {

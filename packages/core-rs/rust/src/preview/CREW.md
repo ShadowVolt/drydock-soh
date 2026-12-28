@@ -12,5 +12,5 @@ OUTLINE.md holds here too. Cites are `OpenShoresMain@063e763 src/lib/...`. The c
 **Bones:** 61, in the game's order, all sent. Worked out for a frame alone.
 **Names** are the game's by its own rule (names.rs), from the berth alone (its part's number and role), with dice of their own: no kept walk changes by them.
 **One route search a tick** for the whole ship: `Found::Later` counts as `Went::Going`.
-**Out in the air** one is put back at the berth, as the user is put back aboard. The crew count as in the user's scene always.
+**Out in the air** one is put back at the berth, where the user falls. The crew count as in the user's scene always.
 

@@ -902,10 +902,10 @@ const BASE = {
       liftBlocked: 'Someone is standing in the lift door.',
       liftBroken: 'The lift is broken.',
       leftShip: 'You are outside. {key:preview.again}: go back inside.',
-      /** In the air, where nothing carries them. */
-      putBack: 'You fell, and are back where you last stood.',
-      /** After either of these, where the room they were in reaches past the hull's shape: the ship holds nobody there. Over a ramp that is as it should be. */
+      /** After that, where the room they were in reaches past the hull's shape: the ship holds nobody there. Over a ramp that is as it should be. */
       outsideHull: (room: string) => `${room} extends past the hull here, so you fell out.`,
+      /** The same where a Hull Void part lies in the room. */
+      inHullVoid: (room: string, part: number) => `Hull Void ${part} cuts through ${room} here, so you are outside the ship.`,
       backAboard: 'Back aboard.',
       hardHit: 'In the game, this fall would hurt.',
       noGear: 'This ship has no landing gear.',

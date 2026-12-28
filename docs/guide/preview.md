@@ -67,7 +67,7 @@ For several orders in a row, press **Shift+F3**, select an officer and choose **
 - **P** and **I** on foot switch the power and the landing gear. In the game, the crew and the pilot do that.
 - Flying too fast and hard falls do no damage. Preview tells you when they would.
 - A ship in the air stays where it is until its drive runs. In the game it would fall.
-- If you fall out in the air, you are put back aboard.
+- If one of the crew falls out in the air, they are put back aboard.
 - There are only two star systems. Their worlds stand still.
 - Flying characters have to walk.
 - Designer stations and game tables can't be used. Some buttons at the other stations do nothing.
