@@ -18,6 +18,7 @@ use super::work::{room_key, Work};
 use crate::build::path_frames::{col, frame_of};
 use crate::build::room_owned::written_of;
 use crate::build::rooms::{f2, group_text, is_tied, list_mesh, num_setting};
+use crate::checks::diagnostics_collision::PAST_WALL_TOLERANCE_FT;
 use crate::checks::geometry_checks::room_void_gravity_up;
 use crate::companion::part_names::part_name;
 use crate::companion::{Belongs, Ceiling, Companion, Corner, GravityArea, GravityDown, InteriorLight, LightArea, LinkEnd, OwnedJob, OwnedPart, Piece, RoomLink, RoomLinkKind, RoomRecord, RoomSurfaces, Slope, Space, Text, Walked};
@@ -572,6 +573,8 @@ pub struct Leak {
 pub struct Proposal {
     /// In the ship's axes, their plan origin the point asked about and their floor at 0: `frame` puts them there.
     pub pieces: Vec<Piece>,
+    /// Where people can be in place of the pieces, for a space that is all of the inside of one hull part (`Space::Filled`).
+    pub walked: Option<Space>,
     pub frame: Option<Mat4>,
     pub leaks: Vec<Leak>,
 }
@@ -598,6 +601,7 @@ fn wall_faces(p: &Part) -> Option<&Arc<Mesh>> {
 
 /// A part that can bound a room.
 struct Wall {
+    id: PartId,
     around: Bounds,
     skin: Skin,
     hull: bool,
@@ -612,7 +616,7 @@ impl Walls {
         d.parts.index().parts(&d.parts).meeting(&Box3::around(near), &mut found);
         let wall = |p: &Arc<Part>| {
             let m = wall_faces(p)?;
-            Some(Wall { around: box_of(m.shape.pos.view().iter())?, skin: skin_of_faces(m)?, hull: p.ty == HULL })
+            Some(Wall { id: p.id, around: box_of(m.shape.pos.view().iter())?, skin: skin_of_faces(m)?, hull: p.ty == HULL })
         };
         Walls(found.iter().filter_map(|i| wall(d.parts.get(*i as usize)?)).collect())
     }
@@ -652,11 +656,16 @@ impl Walls {
     /// the one off it. The way is asked for PAST_FT longer: a wall on a cell's place, or off it by a rounding, stops the step that
     /// comes there, from either side, and nobody is ever on it to step off.
     fn hit(&self, a: &Vec3, b: &Vec3) -> Option<(f64, Vec3)> {
+        self.hit_of(a, b, &|_| true)
+    }
+
+    /// The same of some of them.
+    fn hit_of(&self, a: &Vec3, b: &Vec3, of: &dyn Fn(&Wall) -> bool) -> Option<(f64, Vec3)> {
         let more = 1.0 + PAST_FT / length(&sub(b, a));
         let b = add_scaled(a, &sub(b, a), more);
         let q = box_of([a, &b])?;
         let mut best: Option<(f64, Vec3)> = None;
-        for w in self.0.iter().filter(|w| meets(&w.around, &grown(&q, 0.01))) {
+        for w in self.0.iter().filter(|w| meets(&w.around, &grown(&q, 0.01)) && of(w)) {
             skin_segment_hits(&w.skin, a, &b, true, |t, n| if best.is_none_or(|x| t < x.0) { best = Some((t, n)) });
         }
         best.map(|(t, n)| (t * more, n))
@@ -738,7 +747,7 @@ fn floor_and_ceiling(columns: &[Column], floor: Slope, ceiling: Slope, over: f64
 /// A room for a space with no walked part: filled outward from a point to the solid and Mesh faces round it. Never over a whole ship. The
 /// fill goes level, at a body's middle, a cell at a time; where it gets out, the narrowest way it got out by is taken for an opening
 /// (the fill of a wider and wider body, until one stays in) and named.
-pub fn propose_room(d: &Arc<Design>, at: &Vec3) -> Result<Proposal, SohError> {
+pub fn propose_room(d: &Arc<Design>, c: &Arc<Companion>, at: &Vec3) -> Result<Proposal, SohError> {
     let asked = || format!("({}, {}, {}) ft", f2(at[0]), f2(at[1]), f2(at[2]));
     let outside = || refuse(format!("{} is outside the ship, so there is no room to fill. Give a place inside the hull", asked()));
     let Some(ship) = joined(d.parts.iter().filter_map(|p| box_of(wall_faces(p)?.shape.pos.view().iter()))) else { return outside() };
@@ -773,7 +782,7 @@ pub fn propose_room(d: &Arc<Design>, at: &Vec3) -> Result<Proposal, SohError> {
     let (region, leaks, cell, walls) = loop {
         let cell = LOOK_CELL_FT.max(2.0 * look / LOOK_CELLS);
         let walls = Walls::within(d, &Bounds { min: [at[0] - look, at[1] - look, z - 1.0], max: [at[0] + look, at[1] + look, z + 1.0] });
-        if let Some((region, leaks)) = filled_from(&walls, &|c| [at[0] + f64::from(c[0]) * cell, at[1] + f64::from(c[1]) * cell, z], cell, (look / cell) as i32) {
+        if let Some((region, leaks)) = filled_from(&|a, b| walls.hit(a, b).is_some(), &|c| [at[0] + f64::from(c[0]) * cell, at[1] + f64::from(c[1]) * cell, z], cell, (look / cell) as i32) {
             break (region, leaks, cell, walls);
         }
         if look >= most {
@@ -782,7 +791,7 @@ pub fn propose_room(d: &Arc<Design>, at: &Vec3) -> Result<Proposal, SohError> {
         look = (2.0 * look).min(most);
     };
     let place = |c: [i32; 2]| -> Vec3 { [at[0] + f64::from(c[0]) * cell, at[1] + f64::from(c[1]) * cell, z] };
-    let outline = walls_round(&region, &place, cell, &|a, b| walls.hit(a, b), at)?;
+    let outline = walls_round(&region, &place, cell, &|a, b| walls.hit(a, b), at);
     let reach = f64::from(region.iter().flatten().map(|c| c.abs()).max().unwrap_or(0)) * cell + 1.0;
     let hulls = Walls::within(d, &Bounds { min: [at[0] - reach, at[1] - reach, ship.min[2] - 1.0], max: [at[0] + reach, at[1] + reach, ship.max[2] + 1.0] });
     let mut cells: Vec<[i32; 2]> = region.iter().copied().collect();
@@ -795,19 +804,196 @@ pub fn propose_room(d: &Arc<Design>, at: &Vec3) -> Result<Proposal, SohError> {
         Column { at: [from[0] - at[0], from[1] - at[1]], low: z - down * far - fz, high: z + up * far - fz, bottom: z - bottom * far - fz, top: z + top * far - fz }
     };
     let columns: Vec<Column> = super::checks_places::spread(&cells, MOST_COLUMNS).map(column).collect();
-    let Some((floor, ceiling)) = floor_and_ceiling(&columns, plane(fz, &floor.1), plane(tz, &top.1), at[2] - fz) else {
+    let planes = floor_and_ceiling(&columns, plane(fz, &floor.1), plane(tz, &top.1), at[2] - fz);
+    // Two planes hold a space between upright walls. One whose floor or ceiling goes another way is followed.
+    let look_at = Look { d, c, at, floor_z: fz, z, cell, cells: (look / cell) as i32 };
+    let lower = match (held_by_walls(&look_at, &region, &hulls, planes.as_ref())?, planes.is_some()) {
+        (Held::Follows(pieces, walked), _) => return Ok(Proposal { pieces, walked, frame: Some(crate::model::mat4::translation(&[at[0], at[1], fz])), leaks }),
+        (Held::Nothing, true) => return refuse(format!("no walkable space inside the hull was found round {}: the floor or the ceiling there runs another way than the hull does farther on. Give another place, make a room of all of the hull part's inside, or draw the room", asked())),
+        (Held::Planes(by), _) => by,
+        (Held::Nothing, false) => 0.0,
+    };
+    let outline = outline?;
+    let Some((floor, ceiling)) = planes else {
         return refuse(format!("the hull round {} leaves no space with a floor and a ceiling there: a third of it or more would be outside. Make a room of all of the hull part's inside, or draw the room", asked()));
     };
+    let ceiling = Slope { z: ceiling.z - lower, ..ceiling };
     // The frame stands on the floor.
     let up = floor.z;
     let on_floor = |s: Slope| Slope { z: s.z - up, ..s };
     let piece = Piece { id: "p1".into(), outline: outline.into_iter().map(|at| Corner { at, bulge: None }).collect(), floor: on_floor(floor), ceiling: Ceiling::Slope(on_floor(ceiling)) };
-    Ok(Proposal { pieces: vec![piece], frame: Some(crate::model::mat4::translation(&[at[0], at[1], fz + up])), leaks })
+    Ok(Proposal { pieces: vec![piece], walked: None, frame: Some(crate::model::mat4::translation(&[at[0], at[1], fz + up])), leaks })
+}
+
+/// The place a proposal is asked for, and how the space round it is looked at: from cells at one height, so many each way.
+struct Look<'a> {
+    d: &'a Arc<Design>,
+    c: &'a Arc<Companion>,
+    at: &'a Vec3,
+    /// The height of the floor under the place, which the pieces' heights are over.
+    floor_z: f64,
+    z: f64,
+    cell: f64,
+    cells: i32,
+}
+
+/// Farther than this through a model that covers a room a plane is no ceiling or floor of it, where so much of the room is like that.
+const THROUGH_FT: f64 = 1.0;
+/// A ceiling that has to come down by no more than this stays one plane.
+const LOWERED_FT: f64 = 1.5;
+/// A corner cut off a room at its sides, this much of it or less, is none of what the planes have to keep clear of: people walk up to the side as in a room without, and are held there.
+const CUT_FT: f64 = 1.0;
+/// Pieces go before planes whose ceiling has to come down farther when they have this much of the planes' floor.
+const ABOUT_ALL: f64 = 0.9;
+const THROUGH_SHARE: f64 = 0.1;
+/// The most places at which two planes are held against the space.
+const MOST_HELD: usize = 2000;
+/// A part is a floor or a ceiling of a space when it covers so much of it. Anything smaller stands in it.
+const COVERS: f64 = 0.25;
+/// A space is all of a part's inside when no more than this share of that is somebody else's.
+const ALL_OF_IT: f64 = 0.95;
+
+/// How a space is held.
+enum Held {
+    /// By the two planes, the ceiling so many feet lower than it was given. They lie in the hull.
+    Planes(f64),
+    /// By pieces that go along with its floor and its ceiling, or as all of the inside of one hull part.
+    Follows(Vec<Piece>, Option<Space>),
+    /// By nothing that lies in the hull.
+    Nothing,
+}
+
+/// The space round a place, by what people can stand on in it: the two planes given, where they stay in the hull, as near as the check of walked spaces asks for it (`PAST_WALL_TOLERANCE_FT`), or do with the ceiling a little lower, and don't go through a model that is the
+/// room's floor or ceiling. They have all of the floor there is.
+/// Else pieces that go along with both (enclosed.rs), which have most of it, and all of the inside of one hull part where none come of it: with gravity that is a strip along its middle (stand.rs).
+fn held_by_walls(l: &Look<'_>, region: &HashSet<[i32; 2]>, hulls: &Walls, planes: Option<&(Slope, Slope)>) -> Result<Held, SohError> {
+    let plan = |c: [i32; 2]| -> Vec2 { [f64::from(c[0]) * l.cell, f64::from(c[1]) * l.cell] };
+    let place = |c: [i32; 2]| -> Vec3 { let [x, y] = plan(c); [l.at[0] + x, l.at[1] + y, l.z] };
+    let mut cells: Vec<[i32; 2]> = region.iter().copied().collect();
+    cells.sort_unstable();
+    let Some(b) = box_of(&cells.iter().map(|c| place(*c)).collect::<Vec<_>>()) else { return Ok(Held::Nothing) };
+    let far = hulls.0.iter().flat_map(|w| [(w.around.max[2] - l.z).abs(), (w.around.min[2] - l.z).abs()]).fold(0.0, f64::max) + 1.0;
+    let share = |w: &Wall, k: usize| (w.around.max[k].min(b.max[k]) - w.around.min[k].max(b.min[k])) / (b.max[k] - b.min[k]).max(l.cell);
+    let covers = |w: &Wall| share(w, 0) > 0.0 && share(w, 1) > 0.0 && share(w, 0) * share(w, 1) >= COVERS;
+    // The nearest faces of some parts under and over a cell, over the floor under the place.
+    let heights = |c: [i32; 2], of: &dyn Fn(&Wall) -> bool| -> Option<Vec2> {
+        let p = place(c);
+        let to = |up: f64| hulls.hit_of(&p, &[p[0], p[1], p[2] + up * far], of).map(|(t, _)| l.z + up * t * far - l.floor_z);
+        Some([to(-1.0)?, to(1.0)?])
+    };
+    let some: Vec<[i32; 2]> = super::checks_places::spread(&cells, MOST_HELD).copied().collect();
+    // How much lower the ceiling has to be for the planes to lie in the hull, where that leaves people room.
+    let mut lower: Option<f64> = None;
+    if let Some((floor, ceiling)) = planes {
+        let at = |c: &[i32; 2]| { let q = plan(*c); [super::shape::floor_at(floor, &q), super::shape::floor_at(ceiling, &q)] };
+        // Through another hull part the ship goes on. Over a hole there is nothing that the plane could go through.
+        let leaves = |c: &[i32; 2]| {
+            let p = place(*c);
+            let goes = |up: f64| match hulls.in_ship(&p, &[p[0], p[1], p[2] + up * far]).1 {
+                t if t > 0.0 => l.z + up * far * t - l.floor_z,
+                _ => up * f64::INFINITY,
+            };
+            let [low, high] = at(c);
+            [goes(-1.0) - low, high - goes(1.0)]
+        };
+        let through = |c: &&[i32; 2]| heights(**c, &|w| !w.hull && covers(w)).is_some_and(|h| { let [low, high] = at(c); low < h[0] - THROUGH_FT || high > h[1] + THROUGH_FT });
+        // Near a side of the region.
+        let near = (CUT_FT / l.cell).ceil() as i32;
+        let by_side = |c: &[i32; 2]| (-near..=near).any(|i| (-near..=near).any(|j| !region.contains(&[c[0] + i, c[1] + j])));
+        let [under, over] = some.iter().map(|c| (c, leaves(c))).filter(|(c, x)| x[0].max(x[1]) > CUT_FT || !by_side(c)).map(|x| x.1).fold([f64::NEG_INFINITY; 2], |a, b| [a[0].max(b[0]), a[1].max(b[1])]);
+        let by = if over > PAST_WALL_TOLERANCE_FT { over } else { 0.0 };
+        let head = some.iter().map(|c| { let [low, high] = at(c); high - low }).fold(f64::INFINITY, f64::min) - by;
+        lower = (under <= PAST_WALL_TOLERANCE_FT && (by == 0.0 || head >= super::fit::FIT_DEFAULTS.headroom_ft)).then_some(by);
+        if lower.is_some_and(|by| by <= LOWERED_FT) && some.iter().filter(through).count() as f64 <= THROUGH_SHARE * some.len() as f64 {
+            return Ok(Held::Planes(by));
+        }
+    }
+    let otherwise = lower.map_or(Held::Nothing, Held::Planes);
+    // Loose plates each cover little, and together all of it.
+    let open = |of: &dyn Fn(&Wall) -> bool| some.iter().filter(|c| heights(**c, of).is_none()).count() as f64 > OUT_SHARE * some.len() as f64;
+    let any = |_: &Wall| true;
+    let of: &dyn Fn(&Wall) -> bool = if open(&covers) { &any } else { &covers };
+    if open(of) {
+        return Ok(otherwise);
+    }
+
+    let pieces = super::enclosed::pieces_in(&with_holes(region), [0, 0], &plan, &|c| heights(c, of))?;
+    let floor_of = |p: &Piece| crate::vec3::area_twice(&p.outline.iter().map(|c| c.at).collect::<Vec<_>>()).abs() / 2.0;
+    let drawn: f64 = pieces.iter().map(floor_of).sum();
+    let all = region.len() as f64 * l.cell * l.cell;
+    let here = pieces.iter().any(|p| crate::build::hull::kernel::inside2(&[0.0, 0.0], &p.outline.iter().map(|c| c.at).collect::<Vec<_>>()));
+    if let Held::Planes(_) = otherwise {
+        return Ok(if here && drawn >= ABOUT_ALL * all { Held::Follows(pieces, None) } else { otherwise });
+    }
+
+    let round: Vec<&Wall> = hulls.0.iter().filter(|w| w.hull && holds(&w.around, l.at) && crate::geometry::walls::skin_winding(&w.skin, l.at, false).abs() > 0.5).collect();
+    if let ([one], true) = (&round[..], pieces.is_empty()) {
+        let own = |w: &Wall| w.id == one.id;
+        if let Some((all, _)) = filled_from(&|a, b| hulls.hit_of(a, b, &own).is_some(), &place, l.cell, l.cells) {
+            let mut all: Vec<[i32; 2]> = all.into_iter().collect();
+            all.sort_unstable();
+            let places: Vec<[i32; 2]> = super::checks_places::spread(&all, MOST_HELD).copied().collect();
+            // What stands in it takes its own place from the region, and a bulkhead all that lies behind it.
+            let things: Vec<Bounds> = hulls.0.iter().filter(|w| w.id != one.id && !covers(w)).map(|w| grown(&w.around, l.cell)).collect();
+            let stands = |p: &Vec3| things.iter().any(|b| (0..2).all(|k| b.min[k] <= p[k] && p[k] <= b.max[k]));
+            let same = |c: &&[i32; 2]| {
+                let there = region.contains(*c) || stands(&place(**c));
+                there && matches!((heights(**c, of), heights(**c, &own)), (Some(a), Some(b)) if (0..2).all(|k| (a[k] - b[k]).abs() < 0.5))
+            };
+            if places.iter().filter(same).count() as f64 >= ALL_OF_IT * places.len() as f64 {
+                if let Some(space) = all_inside(l, one.id)? {
+                    return Ok(Held::Follows(pieces, Some(space)));
+                }
+            }
+        }
+    }
+    Ok(if pieces.is_empty() { otherwise } else { Held::Follows(pieces, None) })
+}
+
+/// The region with the small things that stand free in it, which people walk round: a space isn't laid in strips for a column. A core that a room goes all round stays out.
+fn with_holes(region: &HashSet<[i32; 2]>) -> BTreeSet<[i32; 2]> {
+    const SMALL: f64 = 0.05;
+    let ends = |k: usize| (region.iter().map(|c| c[k]).min().unwrap_or(0) - 1, region.iter().map(|c| c[k]).max().unwrap_or(0) + 1);
+    let ((x0, x1), (y0, y1)) = (ends(0), ends(1));
+    let mut all: BTreeSet<[i32; 2]> = region.iter().copied().collect();
+    let mut seen: HashSet<[i32; 2]> = HashSet::new();
+    // The first is what lies round the region.
+    for from in (x0..=x1).flat_map(|x| (y0..=y1).map(move |y| [x, y])) {
+        if region.contains(&from) || !seen.insert(from) {
+            continue;
+        }
+        let mut hole = vec![from];
+        let mut i = 0;
+        while i < hole.len() {
+            let c = hole[i];
+            for o in [[c[0] + 1, c[1]], [c[0], c[1] + 1], [c[0] - 1, c[1]], [c[0], c[1] - 1]] {
+                if (x0..=x1).contains(&o[0]) && (y0..=y1).contains(&o[1]) && !region.contains(&o) && seen.insert(o) {
+                    hole.push(o);
+                }
+            }
+            i += 1;
+        }
+        if from != [x0, y0] && hole.len() as f64 <= SMALL * region.len() as f64 {
+            all.extend(hole);
+        }
+    }
+    all
+}
+
+/// All of the inside of a hull part as the space of a room with the ship's down, where the part gives one (filled.rs).
+fn all_inside(l: &Look<'_>, part: PartId) -> Result<Option<Space>, SohError> {
+    let w = Work::reading(&State::new(l.d.clone(), l.c.clone()))?;
+    let Some(m) = super::cuts::whole_for_rooms(&w, part)? else { return Ok(None) };
+    let inset_ft = super::filled::inset_for(&w, part, Some(l.at))?;
+    let m = transform_faces(&m, &crate::model::mat4::translation(&[-l.at[0], -l.at[1], -l.floor_z]))?;
+    let at = [0.0, 0.0, l.at[2] - l.floor_z];
+    let there = super::filled::gives_space(&m, inset_ft, [0.0, 0.0, -1.0], &at, &w)?;
+    Ok(there.then(|| Space::Filled { of: vec![part], inset_ft }))
 }
 
 /// The cells a level line can reach from the middle one, with the openings it was kept from going out by. None when it goes on past `n`
 /// cells by more than an opening.
-fn filled_from(walls: &Walls, place: &dyn Fn([i32; 2]) -> Vec3, cell: f64, n: i32) -> Option<(HashSet<[i32; 2]>, Vec<Leak>)> {
+fn filled_from(stopped: &dyn Fn(&Vec3, &Vec3) -> bool, place: &dyn Fn([i32; 2]) -> Vec3, cell: f64, n: i32) -> Option<(HashSet<[i32; 2]>, Vec<Leak>)> {
     const WAYS: [[i32; 2]; 4] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
     let mut open: HashMap<[i32; 2], [bool; 4]> = HashMap::new();
     let mut next = VecDeque::from([[0, 0]]);
@@ -816,7 +1002,7 @@ fn filled_from(walls: &Walls, place: &dyn Fn([i32; 2]) -> Vec3, cell: f64, n: i3
         if open.contains_key(&c) {
             continue;
         }
-        let ways = WAYS.map(|w| walls.hit(&place(c), &place([c[0] + w[0], c[1] + w[1]])).is_none());
+        let ways = WAYS.map(|w| !stopped(&place(c), &place([c[0] + w[0], c[1] + w[1]])));
         open.insert(c, ways);
         for (w, _) in WAYS.iter().zip(ways).filter(|x| x.1) {
             let to = [c[0] + w[0], c[1] + w[1]];

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Surface sampling and cut inspection tools.
-import { cutsOf, drawingOf, sampleSurface, type SurfaceHit, type SurfaceRay, type Vec3 } from '@drydock-soh/core/api';
+import { cutsOf, drawingOf, sampleSurface, type Design, type SurfaceHit, type SurfaceRay, type Vec3 } from '@drydock-soh/core/api';
 import { questions } from '../questions';
 import type { Session } from '../session';
 import { objectSchema, readInput, ToolRefused, type ToolDef, type ToolResult } from '../tool';
@@ -151,6 +151,35 @@ function formatHit(index: number, hit: SurfaceHit | null): string {
   return `[${index}] point ${fmtVec3(hit.point)}, normal ${fmtVec3(hit.normal)}, face ${hit.face}, distance ${fmt(hit.distance)} ft`;
 }
 
+/** The rays for `v` on part `part`: those given, or one for each point along the axis, from outside the part's box. */
+export function surfaceRays(d: Design, part: number, v: { rays?: unknown[]; points?: unknown[]; axis?: string; side?: string }): SurfaceRay[] {
+  const hasRays = v.rays !== undefined;
+  const hasPoints = v.points !== undefined;
+  if (hasRays && hasPoints) {
+    throw new ToolRefused(`${NAME}: give either rays or points with axis, not both`);
+  }
+  if (!hasRays && !hasPoints) {
+    throw new ToolRefused(`${NAME}: give either rays or points with axis`);
+  }
+  if (hasRays) {
+    if (v.axis !== undefined || v.side !== undefined) {
+      throw new ToolRefused(`${NAME}: axis and side are only used with points, not rays`);
+    }
+    return readRays(v.rays!);
+  }
+  if (v.axis === undefined) {
+    throw new ToolRefused(`${NAME}: axis ("x", "y", or "z") is required when sampling with points`);
+  }
+  const axis = v.axis as AxisName;
+  axisIndex(axis);
+  const side = readSide(v.side);
+  const shape = questions.shape(d, part);
+  if (!shape.box) {
+    throw new ToolRefused(`${NAME}: part ${part} has no faces to sample`);
+  }
+  return raysFromPoints(v.points!, axis, side, shape.box);
+}
+
 const sampleSurfaceTool: ToolDef = {
   name: NAME,
   description:
@@ -167,35 +196,7 @@ const sampleSurfaceTool: ToolDef = {
       throw new ToolRefused(`${NAME}: the design has no part ${part}; list_parts shows the ids`);
     }
 
-    const hasRays = v.rays !== undefined;
-    const hasPoints = v.points !== undefined;
-    if (hasRays && hasPoints) {
-      throw new ToolRefused(`${NAME}: give either rays or points with axis, not both`);
-    }
-    if (!hasRays && !hasPoints) {
-      throw new ToolRefused(`${NAME}: give either rays or points with axis`);
-    }
-
-    let rays: SurfaceRay[];
-    if (hasRays) {
-      if (v.axis !== undefined || v.side !== undefined) {
-        throw new ToolRefused(`${NAME}: axis and side are only used with points, not rays`);
-      }
-      rays = readRays(v.rays!);
-    } else {
-      if (v.axis === undefined) {
-        throw new ToolRefused(`${NAME}: axis ("x", "y", or "z") is required when sampling with points`);
-      }
-      const axis = v.axis as AxisName;
-      axisIndex(axis);
-      const side = readSide(v.side);
-      const shape = questions.shape(d, part);
-      if (!shape.box) {
-        throw new ToolRefused(`${NAME}: part ${part} has no faces to sample`);
-      }
-      rays = raysFromPoints(v.points!, axis, side, shape.box);
-    }
-
+    const rays = surfaceRays(d, part, v);
     let hits: readonly (SurfaceHit | null)[];
     try {
       hits = sampleSurface(d, part, rays);

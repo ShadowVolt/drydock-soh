@@ -473,7 +473,7 @@ const NAMED: &[Row] = &[
     ("picturePoint", &[PictureOf, Pair], To("h:sketches.picturePoint")),
     // The interior, which the TypeScript core never had (api/interior.rs).
     ("roomList", &[D, C], By(interior::room_list)),
-    ("proposeRoom", &[D, Point("at")], By(interior::propose_room)),
+    ("proposeRoom", &[D, Point("at"), Maybe(&C)], By(interior::propose_room)),
     ("notRecovered", &[D, C], By(interior::not_recovered)),
     ("roomEdges", &[D, C], By(interior::room_edges)),
     ("roomSpace", &[D, C], By(interior::room_space)),

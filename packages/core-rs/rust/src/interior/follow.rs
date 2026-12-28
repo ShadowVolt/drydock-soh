@@ -13,7 +13,7 @@ use super::contents::{is_joint, own_parts, reference_point, room_contents, RoomS
 use super::cuts::lay_mirrored;
 use super::extent::{grown, holds, is_filled, room_bounds, space_corners, turned, walked_space};
 use super::lifts::follow_stops;
-use super::links::{gap_words, refresh_gap, rooms_of, settle_shut};
+use super::links::{gap_words, lost_its_way, refresh_gap, rooms_of, settle_shut};
 use super::make::Remake;
 use super::open_ends::{lies_on, walls_round};
 use super::platforms::{host_of, platform_of};
@@ -198,6 +198,8 @@ fn plan_with(d: &Arc<Design>, c: &Arc<Companion>, shift: &Shift, went: Option<&W
     let Some(e) = c.rooms.as_ref() else { return Ok(out) };
     let room_by = |k: &Text| shift.rooms.iter().find(|(x, _)| x == k).map(|(_, m)| *m);
     let mut runs: BTreeMap<String, (Text, Run)> = BTreeMap::new();
+    // The ends of hallways that went, each by how much: an end goes once, however many joints are in it.
+    let mut ends_gone: Vec<(Text, RunEnd, Mat4)> = vec![];
     for (key, l) in e.links.iter() {
         let own = |i: usize| shift.ends.iter().find(|(k, j, _)| k == key && *j == i).map(|(.., m)| *m);
         let moved = |i: usize, x: &LinkEnd| matches!(x, LinkEnd::Room { room, .. } if room_by(room).is_some()) || own(i).is_some();
@@ -289,21 +291,30 @@ fn plan_with(d: &Arc<Design>, c: &Arc<Companion>, shift: &Shift, went: Option<&W
         let frame = x.frame_after();
         let place = multiply(&invert_affine(&frame)?, &wanted);
         let by = multiply(&place, &invert_affine(&x.at)?);
-        let next = match stretch_run(&now, end, &by) {
-            Ok(run) => run,
-            Err(why) => {
+        if let Some((.., first)) = ends_gone.iter().find(|g| g.0 == *x.room && g.1 == end) {
+            // With a room that went another way than the first it can't go as well.
+            if !same_place(&multiply(first, &x.at), &place) {
+                out.gaps.push(gap(GapReason::NoWall));
+                continue;
+            }
+        } else {
+            let next = match stretch_run(&now, end, &by) {
+                Ok(run) => run,
+                Err(why) => {
+                    out.gaps.push(gap(why));
+                    continue;
+                }
+            };
+            // The way to a platform ends in the wall of its room.
+            let host = host_of(e, y.room);
+            let at_ends: Vec<&Text> = [x.room, y.room].into_iter().chain(&host).collect();
+            if let Some(why) = in_the_way(d, e, shift, went, x.room, &frame, was, &next, &at_ends)? {
                 out.gaps.push(gap(why));
                 continue;
             }
-        };
-        // The way to a platform ends in the wall of its room.
-        let host = host_of(e, y.room);
-        let at_ends: Vec<&Text> = [x.room, y.room].into_iter().chain(&host).collect();
-        if let Some(why) = in_the_way(d, e, shift, went, x.room, &frame, was, &next, &at_ends)? {
-            out.gaps.push(gap(why));
-            continue;
+            runs.insert(x.room.to_string(), (x.room.clone(), next));
+            ends_gone.push((x.room.clone(), end, by));
         }
-        runs.insert(x.room.to_string(), (x.room.clone(), next));
         out.ends.push(EndMoved { link: key.clone(), end: end_index, now: LinkEnd::Room { room: x.room.clone(), at: place, on: x.on.cloned() } });
         if l.gap.is_some() {
             out.closes.push(key.clone());
@@ -742,16 +753,20 @@ pub(super) fn remake_and_tell(w: &mut Work, what: &Remake) -> Result<(), SohErro
     let settled = w.rooms();
     super::make::remake(w, what)?;
     let links: Vec<Text> = settled.links.iter().filter(|(k, l)| what.links.contains(k) || rooms_of(l).iter().any(|r| what.rooms.contains(r))).map(|x| x.0.clone()).collect();
-    settle_shut(w, &links)?;
+    settle_shut(w, &links, &settled)?;
     gap_notes(w, &links, &settled);
     Ok(())
 }
 
 /// A sentence for each joint of these rooms, or of the platforms in them, that came apart since `before`: where a room got another shape, no wall may be left under a door.
-pub(super) fn say_apart(w: &mut Work, rooms: &[Text], before: &RoomsEntry) {
+pub(super) fn say_apart(w: &mut Work, rooms: &[Text], before: &RoomsEntry) -> Result<(), SohError> {
     let on = |r: &Text| rooms.contains(r) || super::platforms::host_of(before, r).is_some_and(|h| rooms.contains(&h));
     let links: Vec<Text> = before.links.iter().filter(|(_, l)| !l.planned && rooms_of(l).iter().any(on)).map(|x| x.0.clone()).collect();
+    let e = w.rooms();
+    let lost: Vec<Text> = links.iter().filter(|k| e.links.get(k).is_some_and(|l| lost_its_way(k, l, before))).cloned().collect();
+    settle_shut(w, &lost, before)?;
     gap_notes(w, &links, before);
+    Ok(())
 }
 
 /// A sentence for each new gap. Draft for the owner's text pass.
@@ -760,14 +775,24 @@ fn gap_notes(w: &mut Work, links: &[Text], before: &RoomsEntry) {
     for k in links {
         let (Some(l), was) = (e.links.get(k), before.links.get(k).and_then(|l| l.gap)) else { continue };
         if let Some(g) = l.gap.filter(|g| was.is_none_or(|x| x.why != g.why)) {
-            w.note(format!("The connection between {} came apart: {}.", between(&e, l), gap_says(&e, l, g.why)));
+            w.note(apart_words(&e, l, g.why));
         }
     }
 }
 
+fn apart_words(e: &RoomsEntry, l: &RoomLink, why: GapReason) -> String {
+    format!("The connection between {} came apart: {}.", between(e, l), gap_says(e, l, why))
+}
+
+/// The same of the joints that were whole `before`, for linked copies, whose steps say nothing themselves. `which`: those that are asked.
+pub(super) fn apart_since(before: &RoomsEntry, e: &RoomsEntry, which: &dyn Fn(&RoomLink) -> bool) -> Vec<String> {
+    let whole = |k: &Text| before.links.get(k).is_some_and(|l| l.gap.is_none() && !l.planned);
+    e.links.iter().filter(|(k, l)| whole(k) && which(l)).filter_map(|(_, l)| Some(apart_words(e, l, l.gap?.why))).collect()
+}
+
 /// The same after a hull part was reshaped, with the hallways nobody gets through any more taken apart, and a sentence for each opening of which that left less than three quarters across or up.
 pub(super) fn wall_notes(w: &mut Work, links: &[Text], before: &RoomsEntry) -> Result<(), SohError> {
-    settle_shut(w, links)?;
+    settle_shut(w, links, before)?;
     gap_notes(w, links, before);
     let e = w.rooms();
     for k in links {

@@ -894,6 +894,50 @@ pub(super) fn walls_between(d: &Arc<Design>, c: &Arc<Companion>, o: &Opening, ra
     Ok(out.into_iter().map(|x| x.1).collect())
 }
 
+/// Whether an opening between two rooms leads from place to place inside one closed hull part, which is no wall between them then: more lines through it have the part round both their ends and
+/// nothing of it between than come to its skin. Such an opening meets the skin where it reaches past the rooms, and to cut that would open the ship.
+pub(super) fn is_inside_part(m: &Mesh, o: &Opening, range: &Vec2) -> Result<bool, SohError> {
+    const LINES: usize = 16;
+    let local = local_points(m, &invert_affine(&o.at)?);
+    let outline = o.straight();
+    let [lo, hi] = box2(&outline);
+    let (mut free, mut met) = (0, 0);
+    for i in 0..LINES * LINES {
+        // Off the middle, where the edges of even faces are.
+        let [u, v] = [(i % LINES) as f64 + 0.53, (i / LINES) as f64 + 0.47].map(|x| x / LINES as f64);
+        let p = [lo[0] + u * (hi[0] - lo[0]), lo[1] + v * (hi[1] - lo[1])];
+        if !inside2(&p, &outline) {
+            continue;
+        }
+        // What of the part's faces lies before the opening, over it and behind it, each by the way it looks.
+        let (mut before, mut behind, mut between) = (0.0, 0.0, false);
+        for t in local.as_chunks::<3>().0 {
+            let q = t.map(|x| [x[0], x[1]]);
+            let whole = orient(&q[0], &q[1], &q[2]);
+            let w = [orient(&q[1], &q[2], &p), orient(&q[2], &q[0], &p), orient(&q[0], &q[1], &p)];
+            if whole.abs() < 1e-12 || !(w.iter().all(|x| *x > 0.0) || w.iter().all(|x| *x < 0.0)) {
+                continue;
+            }
+            let z = (w[0] * t[0][2] + w[1] * t[1][2] + w[2] * t[2][2]) / whole;
+            // Stored clockwise as one looks at their front.
+            let up = -whole.signum();
+            if z > range[1] {
+                before += up;
+            } else if z < range[0] {
+                behind -= up;
+            } else {
+                between = true;
+            }
+        }
+        if between {
+            met += 1;
+        } else if before > 0.5 && behind > 0.5 {
+            free += 1;
+        }
+    }
+    Ok(free > met)
+}
+
 /// The walls an opening goes through, from the first room outward.
 pub fn walls_at(d: &Arc<Design>, c: &Arc<Companion>, o: &Opening) -> Result<Vec<WallAt>, SohError> {
     walls_between(d, c, o, &[-SIDE_REACH_FT, SIDE_REACH_FT])

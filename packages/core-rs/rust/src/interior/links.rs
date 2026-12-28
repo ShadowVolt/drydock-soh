@@ -13,12 +13,13 @@ use super::extent::{is_filled, refuse};
 use super::given::{Outline, RoomRef};
 use super::cuts::{close, closes_as_cut, hole_is_there, open};
 use super::keep::{made_of, with_made, CutMade, Held, LinkMade};
+use super::joint_floors::{as_lifted, lifted, moved_by_hand, rise_of};
 use super::leaf::{held_at, make_leaf, record_door, ride, LeafSpec};
 use super::make::{fresh_look, remake, Remake};
 use super::surfaces::{grid_of, Grid};
-use super::open_ends::{door_in, follow_open, is_open, mark_open, stopped_between, walled_by, with_open};
+use super::open_ends::{at_hallways_end, door_in, follow_open, is_open, mark_open, stopped_between, walled_by, with_open};
 use super::outer::{glass_in_skin, has_skin, keeps_to_hull, outline_at, room_in_the_way, shaft, way_out, with_keeping, with_outer, WayOut};
-use super::openings::{at_z, facets, plain_part, size_of, skin_of, solid_between, straight_corners, wall_under, walls_between, Opening, WallAt};
+use super::openings::{at_z, facets, is_inside_part, plain_part, size_of, skin_of, solid_between, straight_corners, wall_under, walls_between, Opening, WallAt};
 use super::passage::{group_name, hull_skin, passage, place_of, walked_reach, Amiss, Beyond, Passage, PassageSpec, Place, HATCH};
 use super::platforms::host_of;
 use super::rim::{hold_like, is_shut_to_people, is_to_space, rim_note, rim_part, with_hold};
@@ -36,7 +37,7 @@ use crate::build::rooms::{list_mesh, num_setting};
 use crate::build::shapes::{faces_from_polygons, reverse_facing, MIN_EDGE_FT};
 use crate::checks::diagnostics_pathing::up_of;
 use crate::companion::doors::door_record_of;
-use crate::companion::room_look::{look_in, with_look};
+use crate::companion::room_look::{look_in, with_key, with_look};
 use crate::companion::rooms::{link_frame, with_new_link};
 use crate::companion::{DoorMade, Gap, GapReason, LinkEnd, OwnedJob, OwnedPart, RoomLink, RoomLinkKind, RoomRecord, RoomsEntry, Space, Text};
 use crate::format::design::Design;
@@ -410,6 +411,17 @@ fn passage_notes(w: &mut Work, l: &RoomLink) -> Result<(), SohError> {
     Ok(())
 }
 
+/// What to say of a joint whose two floors are more than a step apart.
+pub(super) fn step_note(w: &Work, key: &Text) -> Result<Option<String>, SohError> {
+    let l = w.link(key)?;
+    if l.gap.is_some() || l.kind == RoomLinkKind::Window || is_theirs(&l) {
+        return Ok(None);
+    }
+    let j = joint_of(w, &l)?;
+    let at = Opening { at: j.at, outline: l.outline.clone() }.middle();
+    Ok(passage_of(w, &l, &j)?.amiss.iter().find(|x| matches!(x, Amiss::Step(_))).map(|x| x.words(&at)))
+}
+
 /// A gap's reason in words, after "The two sides aren't joined there:".
 pub fn gap_words(why: GapReason) -> &'static str {
     match why {
@@ -450,7 +462,11 @@ pub(super) fn add_joint(w: &mut Work, s: &LinkSpec) -> Result<Text, SohError> {
 
 /// The same for the counterpart of a joint that is there, a twin's or a copy's: it keeps to the hull only if that one does.
 pub(super) fn add_joint_like(w: &mut Work, s: &LinkSpec, like: &RoomLink) -> Result<Text, SohError> {
-    joined(w, &LinkSpec { hold: if s.kind == JointKind::Opening { hold_like(like) } else { None }, ..s.clone() }, false, keeps_to_hull(like))
+    let key = joined(w, &LinkSpec { hold: if s.kind == JointKind::Opening { hold_like(like) } else { None }, ..s.clone() }, false, keeps_to_hull(like))?;
+    if lifted(like).up != 0.0 {
+        w.set_link(&key, as_lifted((*w.link(&key)?).clone(), like));
+    }
+    Ok(key)
 }
 
 /// The same for the whole end of a hallway: the outline is what of that end lies on the other room's wall, now and whenever they change.
@@ -587,6 +603,8 @@ impl SetRoomLink {
             }
             if let Some(at) = &p.at {
                 let e = w.rooms();
+                next = moved_by_hand(next, rise_of(&e, &l, at));
+                next.extra = with_key(next.extra.take(), super::copies_follow::SHOULD_BE, None);
                 for x in &mut next.ends {
                     *x = match x {
                         LinkEnd::Outside { .. } => LinkEnd::Outside { at: *at },
@@ -1159,6 +1177,23 @@ fn walls_to_cut(w: &Work, l: &RoomLink, o: &Opening, range: &Vec2) -> Result<Vec
     let cut = made_of(l).cuts;
     let mut all = walls_between(w.design(), w.companion(), o, range)?;
     all.retain(|x| !(x.surface.is_some() || plain_part(w.companion(), x.part).is_some() || own.contains(&x.part) || cut.iter().any(|c| c.part == x.part) || is_a_links_part(&w.rooms(), x.part)));
+    let e = w.rooms();
+    let rooms: Vec<Arc<RoomRecord>> = l.ends.iter().filter_map(|x| if let LinkEnd::Room { room, .. } = x { e.rooms.get(room).cloned() } else { None }).collect();
+    if rooms.len() == 2 && !all.is_empty() {
+        // The hull that is a room's own wall is cut whatever is round it.
+        let walls = |id: PartId| rooms.iter().any(|r| match &r.seen {
+            Space::Parts(ids) | Space::Hull { ids, .. } | Space::Fit { of: ids, .. } | Space::Filled { of: ids, .. } => ids.contains(&id),
+            _ => false,
+        });
+        let mut kept = vec![];
+        for x in all {
+            let hull = w.design().parts.held(x.part).filter(|p| p.ty == HULL && !walls(p.id)).and_then(|p| list_mesh(p));
+            if !hull.map_or(Ok(false), |m| is_inside_part(m, o, range))? {
+                kept.push(x);
+            }
+        }
+        return Ok(kept);
+    }
     Ok(all)
 }
 
@@ -1196,12 +1231,21 @@ pub(super) fn shut(w: &Work, key: &Text) -> Result<bool, SohError> {
     Ok(p.amiss.iter().any(|x| matches!(x, Amiss::Apart | Amiss::Small)) || !j.place.level && stopped_between(w, &l, &j.at, &j.up, &p.wanted)?)
 }
 
+/// Whether a hallway's whole end that had a way through `before` has none any more, though a wall is still there: a corner of the end is all that lies on it.
+pub(super) fn lost_its_way(key: &Text, l: &RoomLink, before: &RoomsEntry) -> bool {
+    let way = |l: &RoomLink| l.gap.is_none() && l.parts.iter().any(|p| p.job == OwnedJob::Doorway && p.part.is_some());
+    is_open(l) && l.gap.is_none() && !way(l) && before.links.get(key).is_some_and(|x| way(x))
+}
+
 /// Takes a hallway apart from a room in a hull part, or from a platform in one, where nobody gets through any more, now that both are made, and joins those that came apart so where people do again.
-pub(super) fn settle_shut(w: &mut Work, links: &[Text]) -> Result<(), SohError> {
+/// Between drawn rooms that is asked of one that lost the way it had `before`.
+pub(super) fn settle_shut(w: &mut Work, links: &[Text], before: &RoomsEntry) -> Result<(), SohError> {
     for key in links {
         let l = w.link(key)?;
         let e = w.rooms();
-        if l.planned || !is_open(&l) || !rooms_of(&l).iter().any(|r| e.rooms.get(host_of(&e, r).as_ref().unwrap_or(r)).is_some_and(|r| is_filled(r))) {
+        let filled = rooms_of(&l).iter().any(|r| e.rooms.get(host_of(&e, r).as_ref().unwrap_or(r)).is_some_and(|r| is_filled(r)));
+        let lost = || l.gap.is_some_and(|g| g.why == GapReason::TooNarrow) || lost_its_way(key, &l, before);
+        if l.planned || !is_open(&l) || !(filled || lost()) {
             continue;
         }
         let gap = match l.gap {
@@ -1261,6 +1305,7 @@ pub(super) fn refresh_gap(w: &mut Work, key: &Text) -> Result<(), SohError> {
             if !place(&now).iter().zip(&place(far)).all(|(a, b)| (a - b).abs() < 1e-9) {
                 let mut next = (*l).clone();
                 next.ends[1] = now;
+                let next = at_hallways_end(&e, &l, next)?;
                 w.set_link(key, next);
             }
         }
@@ -1305,7 +1350,13 @@ fn ride_along(w: &mut Work, key: &Text) -> Result<(), SohError> {
             None => held.push(h.clone()),
         }
     }
-    change_made(w, key, |m| m.held = held)
+    change_made(w, key, |m| m.held = held)?;
+    // They went to the link. It doesn't go with them, as it does with the last part that is left of one that is apart.
+    let now = w.link(key)?;
+    if now.ends != l.ends {
+        w.set_link(key, RoomLink { ends: l.ends.clone(), ..(*now).clone() });
+    }
+    Ok(())
 }
 
 /// Makes a link's parts again: its cuts, then its wanted parts. What `make::remake` calls.

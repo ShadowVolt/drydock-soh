@@ -18,9 +18,11 @@
 // return and its edits add to the working design, and refuses builder and edit calls once that total is spent.
 import * as api from '@drydock-soh/core/api';
 import { EDIT_OPS, EMPTY_COMPANION, HOST_ONLY, MAX_SHAPE_TRIANGLES, pictureSize, TEXTURE_OPTION_SCHEMAS, texturePixels, type Companion, type Design, type Edit, type TextureKind } from '@drydock-soh/core/api';
-import { questions, type Pair, type Step } from '../questions';
+import { HIDDEN, LOCKED, questions, type Pair, type Step } from '../questions';
 import { refuseOnKeptRoom } from '../kept-walls';
-import { coreEdit, coreName, NAMES } from '../names';
+import { AS_EDIT, coreEdit, coreName, NAMES, scriptName } from '../names';
+import { NOT_IN_SCRIPTS } from '../script-help';
+import { surfaceRays } from '../tools/sample';
 import { Trial, type PrepareEdits } from './trial';
 
 export const TAG_BYTES = '\u0000b';
@@ -42,9 +44,21 @@ const FUNCTIONS = new Map<string, (...args: unknown[]) => unknown>(
 );
 // A function or edit that has a new name answers to both.
 for (const [, , fn, listed] of NAMES) if (fn && FUNCTIONS.has(fn)) FUNCTIONS.set(listed!, FUNCTIONS.get(fn)!);
+for (const name of Object.keys(AS_EDIT)) FUNCTIONS.set(name, (...args) => AS_EDIT[name]!(args));
+/** The parts of a design, as list_parts lists them. */
+function listParts({ design, companion }: Pair): unknown[] {
+  const t = questions.partTable(design);
+  return Array.from(t.id, (id, i) => ({
+    id, type: api.partTypeName(t.type[i]!), name: api.partName(companion, id), group: t.group[i] ? t.groups[t.group[i]! - 1]! : '', hidden: (t.flags[i]! & HIDDEN) !== 0, locked: (t.flags[i]! & LOCKED) !== 0,
+  }));
+}
+FUNCTIONS.set('listParts', () => {
+  throw new Error('api.listParts(design) takes a design');
+});
 /** The api's data exports (constants and tables), by name. */
 const DATA: ReadonlyMap<string, unknown> = new Map(exported.filter(([, v]) => typeof v !== 'function'));
-const EDIT_NAMES: ReadonlySet<string> = new Set(EDIT_OPS);
+/** The functions whose answer is an edit to make. */
+const EDIT_NAMES: ReadonlySet<string> = new Set([...EDIT_OPS, 'setPartName', ...Object.keys(AS_EDIT)]);
 
 /** The api functions whose companion argument may be left out, or given as null where more follow it, and its place: a script's call gets the design's own. */
 const COMPANION_AT: Readonly<Record<string, number>> = Object.freeze({
@@ -52,6 +66,7 @@ const COMPANION_AT: Readonly<Record<string, number>> = Object.freeze({
   uvIslands: 1, markSpot: 1, flatAreas: 1, previewPanelLines: 1, renderTexture: 1,
   trimOf: 1, stripsOfFaces: 1, placementOf: 1, proposeTrim: 1, stripRun: 1, tooTall: 1, bestStrips: 1,
   cutsOf: 1, partsNamed: 2,
+  roomCost: 1, paletteReport: 1, renderUV: 1, gearInfo: 1, gearDefaults: 1,
 });
 
 /** The api function names a script can call, sorted, old and new (run_script lists the new: listedNames). */
@@ -173,7 +188,7 @@ const FACE_BUILDERS: readonly string[] = [
   'bevelFaces', 'filletFaces', 'symmetrizeFaces', 'bridgeFaces', 'deformFaces', 'decimateFaces', 'shellFaces',
 ];
 /** The calls refused once a run's triangles are spent: the builders and every edit. */
-const BUILDS: ReadonlySet<string> = new Set([...FACE_BUILDERS, ...EDIT_OPS]);
+const BUILDS: ReadonlySet<string> = new Set([...FACE_BUILDERS, ...EDIT_OPS, ...Object.keys(AS_EDIT)]);
 
 /** A face as the api gives one: a list of triangles and its attribute bytes. */
 const isFace = (x: object): boolean => Array.isArray((x as { tris?: unknown }).tris) && (x as { attr?: unknown }).attr instanceof Uint8Array;
@@ -260,23 +275,28 @@ export class Bridge {
   private bytes = 0;
   private imagePixels = 0;
   private triangles = 0;
+  /** What the script asked for and didn't get, though it went on. */
+  private readonly notes = new Set<string>();
   /** The triangles, as questions.triangles counts them, of the design the script's edits so far give: before the rebuild, for those not built yet. */
   private workingTriangles: number;
 
   /**
    * `start` and `open.companion` are the design and companion the script starts on: the working pair until the script's
-   * first edit. `open.prepare` is what the session does to edits before it runs them.
+   * first edit. `open.prepare` is what the session does to edits before it runs them, and `open.unkept` why no name can be kept, if none can.
    */
   constructor(
     start: Design,
     private readonly budget: Readonly<ScriptBudget> = SCRIPT_BUDGET,
-    open: { companion?: Companion; prepare?: PrepareEdits } = {},
+    private readonly open: { companion?: Companion; prepare?: PrepareEdits; unkept?: string | null } = {},
   ) {
     const pair = { design: start, companion: open.companion ?? EMPTY_COMPANION };
     this.trial = new Trial(pair, open.prepare);
     this.held = [pair];
     this.workingTriangles = questions.triangles(start);
   }
+
+  /** The edits as the script was given them back, before the session prepared them. */
+  readonly ran: Edit[] = [];
 
   /** The edits the script made, in order, the ones not built yet among them. */
   get edits(): readonly Edit[] {
@@ -288,9 +308,14 @@ export class Bridge {
     return this.trial.steps;
   }
 
-  /** The refusals of the groups that were dropped when the script read the design. */
+  /** The numbers its edits freed and gave to new parts. */
+  get again(): readonly number[] {
+    return this.trial.again;
+  }
+
+  /** What wasn't done of what the script asked for: the refusals of the groups that were dropped when it read the design, and its notes. */
   get dropped(): readonly string[] {
-    return this.trial.dropped;
+    return [...this.trial.dropped, ...this.notes];
   }
 
   /** Builds the edits made since the script last read the design, throwing what the build refuses. */
@@ -361,6 +386,9 @@ export class Bridge {
     if (first === null || typeof first !== 'object' || !questions.isDesign(first)) return f(...args);
     const companion = this.companionOf(first);
     this.companions.set(first, companion);
+    if (name === 'listParts') return listParts({ design: first, companion });
+    // measure_surface's own form: points along an axis.
+    if (name === 'sampleSurface' && args[2] !== null && typeof args[2] === 'object' && !Array.isArray(args[2])) return f(first, args[1], surfaceRays(first, args[1] as number, args[2]));
     if (name === 'applyEdit' || (name === 'applyEdits' && Array.isArray(args[1]))) {
       const made = questions.applied({ design: first, companion }, name === 'applyEdit' ? { one: coreEdit(args[1] as Edit) } : { list: (args[1] as Edit[]).map(coreEdit) });
       this.companions.set(made.design, made.companion);
@@ -462,8 +490,7 @@ export class Bridge {
     this.imagePixels += decoded + (generated ?? 0);
     if (px !== null) this.pixels += px;
     this.stepPixels += drawn;
-    // A part's name is kept beside the design, which a script's edits don't reach: said, and not passed over.
-    if (name === 'setPartName') throw new Error('api.setPartName changes nothing in a script: name a part with the tool name_part, after the script that made it; api.partsNamed finds it by name in later ones');
+    if (name === 'setPartName' || name === 'namePart') return this.named({ op: 'setPartName', args } as unknown as Edit);
     // An edit built from others (api.withSymmetry) may hold them under their new names.
     const answered = this.answer(name, f, args);
     const out = EDIT_NAMES.has(name) ? coreEdit(answered as Edit) : answered;
@@ -476,10 +503,17 @@ export class Bridge {
         this.imagePixels += real - generated;
       }
     }
+    if (Object.hasOwn(NOT_IN_SCRIPTS, name)) {
+      const tool = NOT_IN_SCRIPTS[name];
+      this.notes.add(`api.${scriptName(name)} did nothing: a script can't change that. ${tool ? `The tool ${tool} does it` : 'It is set in the app'}`);
+      return out;
+    }
     if (EDIT_NAMES.has(name)) {
       refuseOnKeptRoom(this.trial.ahead, out as Edit);
-      this.trial.add(out as Edit, (d) => this.countAdded(d, `api.${name}`, " it, so the edit wasn't made"));
-      return out;
+      const { made, gone } = this.trial.add(out as Edit, (d) => this.countAdded(d, `api.${name}`, " it, so the edit wasn't made"));
+      this.ran.push(out as Edit);
+      // Beside the edit, whose own keys a script may hand to the api again (fromWire takes these off).
+      return { ...(out as Edit), ...(made.length ? { id: made[0], made } : {}), ...(gone.length ? { gone } : {}) };
     }
     const made = trianglesIn(out);
     const had = this.triangles;
@@ -490,6 +524,19 @@ export class Bridge {
       }
     }
     return out;
+  }
+
+  /** A part's name, given with the edits. One that can't be given costs the script nothing else: it is said in the answer. */
+  private named(edit: Edit): Edit {
+    try {
+      if (this.open.unkept) throw new Error(this.open.unkept);
+      this.trial.add(edit);
+      this.ran.push(edit);
+    } catch (e) {
+      const given = (edit.args as readonly unknown[]).map((x) => JSON.stringify(x) ?? 'nothing').join(', ');
+      this.notes.add(`api.setPartName(${given}) gave no name, and the rest was done: ${(e as Error).message}`);
+    }
+    return edit;
   }
 
   /** The api data export `name`. */
@@ -544,6 +591,7 @@ export class Bridge {
       if (key === '__proto__') return undefined;
       if (v === null || typeof v !== 'object' || Array.isArray(v)) return v;
       const keys = Object.keys(v);
+      if (!designAs && (keys.includes('made') || keys.includes('gone')) && keys.includes('op') && keys.includes('args')) return { op: (v as Edit).op, args: (v as Edit).args };
       if (keys.length !== 1 || !keys[0]?.startsWith('\u0000')) return v;
       const tag = keys[0];
       const t = (v as Record<string, unknown>)[tag];

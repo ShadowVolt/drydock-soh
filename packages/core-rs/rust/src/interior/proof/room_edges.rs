@@ -308,7 +308,7 @@ fn no_other_room_changes() {
 fn hull_interior(shape: &str, place: Vec3) -> State {
     let hull = format!(r#"{{"op":"addPartOfType","args":["Hull",{{"faces":{{"shapes":[{shape}]}}}}]}}"#);
     let bare = made(&[hull]);
-    let p = propose_room(bare.design(), &place).unwrap_or_else(|e| panic!("{shape}: {}", e.message));
+    let p = propose_room(bare.design(), bare.companion(), &place).unwrap_or_else(|e| panic!("{shape}: {}", e.message));
     let (piece, f) = (&p.pieces[0], p.frame.unwrap());
     let slope = |s: &Slope| format!(r#"{{"z":{},"x":{},"y":{}}}"#, s.z, s.x, s.y);
     let Ceiling::Slope(top) = &piece.ceiling else { panic!("no slope") };
@@ -369,7 +369,7 @@ fn nobody_runs_out_of_a_room() {
     // Its inner side lies right over the middle of the hull's shape, past which the game lets nobody step square to it.
     let bent = r#"{"id":"p1","outline":[{"at":[-10,-15]},{"at":[10,-15]},{"at":[10,0]},{"at":[0,0]},{"at":[0,15]},{"at":[-10,15]}],"floor":{"z":0,"x":0,"y":0},"ceiling":{"z":9,"x":0,"y":0}}"#;
     let bent = made(&[hull("[-20,-40,-12]", "[20,40,0]"), hull("[-20,25,0]", "[20,40,22]"), open_room("Inside", 0.05, &[bent.to_owned()])]);
-    let made = [("a bent deck", bent, true), ("a ball", hull_interior(BALL, [3.0, 2.0, -20.0]), true), ("a wedge", hull_interior(WEDGE, [1.0, 2.0, 0.0]), false), ("a box", hull_interior(BOX, [1.0, 2.0, 0.0]), false), ("a walkway", walkway, true)];
+    let made = [("a bent deck", bent, true), ("a ball", hull_interior(BALL, [3.0, 2.0, -20.0]), false), ("a wedge", hull_interior(WEDGE, [1.0, 2.0, 0.0]), false), ("a box", hull_interior(BOX, [1.0, 2.0, 0.0]), false), ("a walkway", walkway, true)];
     for (what, s, by_sheets) in &made {
         assert!(!by_sheets || !sheets(s, "Inside").is_empty(), "{what} has no edge barriers");
         let out = |p: &Vec3| void_containing(s.design(), p, flight_state(), None, None).unwrap().is_none();

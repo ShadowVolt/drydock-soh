@@ -18,6 +18,8 @@ use std::sync::Arc;
 
 /// Neighbors this close to a place that neither holds leave a gap there.
 const NEAR_FT: f64 = 0.1;
+/// So far past a seam the next patch goes on. Beside a wall it ends as this one does, though the two may be cut a hair apart there.
+const GOES_ON_FT: f64 = 0.5;
 /// The game raises a point this far along each room's own up before it asks whether the room holds it
 /// (OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:23917-23928).
 const RAISED_FT: f64 = 0.1;
@@ -77,7 +79,7 @@ pub fn patch_problems(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<Problem
             let floor = |f: &super::solid::Flat| dot(&f.n, &v.up) < -0.7;
             for (at, n) in side_places(&v.solid, &v.up, &floor) {
                 let near: Vec<&Patch> = patches.iter().enumerate().filter(|(j, o)| *j != i && (0..3).all(|k| at[k] >= o.bounds.min[k] - 1.0 && at[k] <= o.bounds.max[k] + 1.0)).map(|x| x.1).collect();
-                let Some(other) = near.iter().find(|o| [0.25, 0.5, 1.0].iter().any(|s| o.holds(&add_scaled(&at, &n, NEAR_FT * s)))) else { continue };
+                let Some(other) = near.iter().find(|o| [0.25, 0.5, 1.0].iter().any(|s| o.holds(&add_scaled(&at, &n, NEAR_FT * s))) && o.holds(&add_scaled(&at, &n, GOES_ON_FT))) else { continue };
                 let open = [0.0, 0.1, 0.25, 0.5, 0.75].iter().map(|s| add_scaled(&at, &n, NEAR_FT * s)).find(|p| !v.holds(p) && !near.iter().any(|o| o.holds(p)));
                 if let Some(p) = open {
                     let one = found.get_or_insert((0, vec![v.id, other.id], p));

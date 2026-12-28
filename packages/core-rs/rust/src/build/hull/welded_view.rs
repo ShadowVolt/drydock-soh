@@ -36,8 +36,14 @@ pub fn welded_view(m: &Arc<Mesh>) -> &WeldedView {
 }
 
 fn new_view(m: &Arc<Mesh>) -> WeldedView {
-    let m = to_mesh(m);
-    WeldedView { pairs: quad_faces(&m, &quad_pairs(&m)).into_entries().collect(), uses: edge_uses(&m), elements: ElementsMemo::default(), faces: OnceLock::new(), on_edges: OnceLock::new(), m }
+    WeldedView::of(to_mesh(m))
+}
+
+impl WeldedView {
+    /// The view of a mesh in the middle of an edit, which nobody keeps. Its faces' and groups' numbers have to be as `to_mesh` gives them.
+    pub(crate) fn of(m: HullMesh) -> WeldedView {
+        WeldedView { pairs: quad_faces(&m, &quad_pairs(&m)).into_entries().collect(), uses: edge_uses(&m), elements: ElementsMemo::default(), faces: OnceLock::new(), on_edges: OnceLock::new(), m }
+    }
 }
 
 /// What `f` reads off the mesh's welded view, without keeping a view that nobody had asked for: for a question about every

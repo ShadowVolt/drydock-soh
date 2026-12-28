@@ -252,7 +252,7 @@ const SIGNATURES: &[(&str, &str)] = &[
     ("propOverrides", "(design, companion)"),
     ("propPartsProblem", "(design, ids)"),
     ("propStatus", "(companion, key, lib)"),
-    ("proposeRoom", "(design, at)"),
+    ("proposeRoom", "(design, at, companion?)"),
     ("proposeTrim", "(design, companion, texture, opts?)"),
     ("propsIn", "(lib)"),
     ("pullMade", "(design, companion, grab, to)"),

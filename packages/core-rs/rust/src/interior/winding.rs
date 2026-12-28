@@ -14,7 +14,7 @@ const LEAF: usize = 8;
 
 /// The solid angle round a point that some triangles take, as turns of a whole sphere: 1 in matter whose faces look out, -1 in a space
 /// whose faces look in. The triangles go counterclockwise seen from the side they show.
-fn winding(tris: &[[Vec3; 3]], p: &Vec3) -> f64 {
+pub(super) fn winding(tris: &[[Vec3; 3]], p: &Vec3) -> f64 {
     let mut s = 0.0;
     for t in tris {
         let [a, b, c] = [sub(&t[0], p), sub(&t[1], p), sub(&t[2], p)];

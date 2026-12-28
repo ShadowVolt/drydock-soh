@@ -99,7 +99,7 @@ function snapsWithout(on: InteriorOn, near: api.Box, leave: readonly api.RoomRef
 
 export const placingAnswers: AnswersOf<'snaps' | 'propose' | 'hullRound' | 'follow' | 'bay' | 'ghost'> = {
   snaps: (on, a) => snapsWithout(on, a.near, a.leave),
-  propose: (on, a) => api.proposeRoom(on.design, a.at),
+  propose: (on, a) => api.proposeRoom(on.design, a.at, on.companion),
   hullRound: (on, a) => hullRound(on, a.at),
   follow: (on, a) => questions.planFollow(on.handle, a.moves),
   // A found room is tried as it would be once Drydock keeps track of it.

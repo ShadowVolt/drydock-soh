@@ -24,6 +24,7 @@ use crate::interior::corridors::{end_place, is_steep};
 use crate::interior::extent::{middle_of, part_bounds, turned};
 use crate::interior::follow::{attached_go_along, end_of, follow, plan_shift, share_by, side_doors, EndMoved, FollowPlan, Shift, Stretch};
 use crate::interior::given::{Outline, RoomRef};
+use crate::interior::joint_floors::{carried, floor_by_game, lifted};
 use crate::interior::links::{LinkPatch, SetRoomLink};
 use crate::interior::make::{remake, Remake};
 use crate::interior::moves::outside_note;
@@ -355,9 +356,9 @@ fn on_floor(before: &State, now: &State, room: &Text, [was, is]: [&[Tri]; 2], po
 
 // ------------------------------------------------------------------ openings on a floor that goes up or down
 
-/// Takes the openings in a room's walls along with the floor they stand on, or up out of one that came over their foot. `up`: those that go up, before the floor does, while the wall
-/// they go to is there; else those that go down, after it. A hallway goes to its opening's new place and slopes; with any other room the opening moves for both, no lower than that
-/// one's floor, and is made lower where a ceiling is in its way.
+/// Takes the openings in a room's walls along with a part of its floor, as joint_floors.rs does with a whole one: a door and an opening keep their height over it, a window goes up out of one that
+/// came over its foot. `up`: those that go up, before the floor does, while the wall they go to is there; else those that go down, after it. A hallway goes to its opening's new place and slopes; with
+/// any other room the opening moves for both, by the higher one of the two floors, and is made lower where a ceiling is in its way.
 pub(super) fn joints(w: &mut Work, room: &Text, was: &[Piece], now: &[Piece], up: bool) -> Result<(), SohError> {
     let keys: Vec<Text> = w.rooms().links.iter().map(|x| x.0.clone()).collect();
     for link in keys {
@@ -399,7 +400,7 @@ pub(super) fn joints(w: &mut Work, room: &Text, was: &[Piece], now: &[Piece], up
         let under = |p: &Piece, q: &Vec2| { let z = floor_at(&p.floor, q); (z < foot + ON_FLOOR_FT && ceiling_at(p, q) > foot).then_some(foot - z) };
         let Some((had, _)) = floor(was, &under) else { continue };
         let Some((has, mut top)) = floor(now, &|p, q| Some((floor_at(&p.floor, q) - had).abs())) else { continue };
-        let mut to = if (foot - had).abs() < ON_FLOOR_FT { has + (foot - had) } else { foot.max(has) };
+        let mut other_floor: Option<f64> = None;
         let mut hallway = false;
         if let Some(LinkEnd::Room { room: k, at, on }) = other {
             let Some(o) = e.rooms.get(k) else { continue };
@@ -410,11 +411,31 @@ pub(super) fn joints(w: &mut Work, room: &Text, was: &[Piece], now: &[Piece], up
                 // As high as in this room's frame.
                 let theirs = spots.iter().flat_map(|p| heights_at(pieces_of(&o.seen), &[p[0], p[1]]).into_iter().map(|h| h.map(|z| z - p[2] + foot)).collect::<Vec<_>>());
                 if let Some([low, high]) = theirs.filter(|h| h[0] < foot + ON_FLOOR_FT && h[1] > foot).max_by(|a, b| a[0].total_cmp(&b[0])) {
-                    to = to.max(low);
+                    other_floor = Some(low);
                     top = top.min(high);
                 }
             }
+            if !hallway && other_floor.is_none() {
+                // One that isn't drawn piece by piece, or that has no floor under this foot.
+                let there = Opening { at: place, outline: l.outline.clone() };
+                let into = scale(&col(&place, 2), if i == 0 { -1.0 } else { 1.0 });
+                other_floor = Some(foot + floor_by_game(w, k, &there, -lifted(&l).up, &into, &col(&r.frame, 2))?);
+            }
         }
+        if up {
+            w.by_hand.push(link.clone());
+        }
+        // A window that a floor took up has its own place under it.
+        let own = if l.kind == RoomLinkKind::Window { foot - lifted(&l).up } else { foot };
+        let [was_on, is_on] = [had, has].map(|h| other_floor.map_or(h, |o| h.max(o)));
+        let on_floor = (foot - had).abs() < ON_FLOOR_FT && own == foot;
+        let to = if on_floor && (hallway || l.kind == RoomLinkKind::Window) {
+            f64::max(has + (foot - had), other_floor.unwrap_or(f64::NEG_INFINITY))
+        } else if hallway || l.kind == RoomLinkKind::Window {
+            own.max(is_on)
+        } else {
+            is_on + (foot - was_on)
+        };
         let rise = to - foot;
         if rise.abs() < 1e-6 || (rise > 0.0) != up {
             continue;
@@ -434,7 +455,11 @@ pub(super) fn joints(w: &mut Work, room: &Text, was: &[Piece], now: &[Piece], up
                 }
             });
             let patch = LinkPatch { at: Some(multiply(&translation(&way), &place)), outline: lower.then(|| Outline(outline)), ..LinkPatch::default() };
-            super::also(w, SetRoomLink { link: link.clone(), patch })
+            super::also(w, SetRoomLink { link: link.clone(), patch })?;
+            // By a floor, and not by hand.
+            let now = (*w.link(&link)?).clone();
+            w.set_link(&link, carried(&l, now, rise, 0.0));
+            Ok(())
         };
         // On the way up it is over the old floor for a moment, which is nothing to tell.
         if up { w.quietly(&mut go)? } else { go(w)? }

@@ -107,6 +107,63 @@ export function runPoints(run: Run): { at: Vec3; leg: string }[] {
   return [...out, { at: from, leg: run.legs.at(-1)?.id ?? '' }];
 }
 
+/** A corridor with a leg steeper than this is walked on a wall, and the core finds its up from leg to leg (rust/src/interior/runs.rs STEEP). */
+const STEEP = 0.87;
+
+/**
+ * How far the middle of a corridor's floor lies off its path, at the start and at each leg's end. The path runs under the middle of the section, and a roll
+ * turns the section about that middle, on top of the legs before: where a corridor is turned over, its floor is its whole height over the path. In one that
+ * climbs a wall or has a down of its own, and where a closed one closes, the two are taken as one.
+ */
+function floorOff(run: Run, level = isLevel(run)): Vec3[] {
+  const { start, legs, closed, height } = run;
+  let roll = 0;
+  const from = (i: number): Vec3 => (i ? legs[i - 1]!.to : start) as Vec3;
+  return [
+    [0, 0, 0],
+    ...legs.map((l, i): Vec3 => {
+      roll += l.roll ?? 0;
+      if (!roll || !level || (closed && i === legs.length - 1)) return [0, 0, 0];
+      // A leg that leans ends the way its doors face.
+      const lean = !l.roll && !l.bulge ? l.facing : undefined;
+      const way = lean ? Math.atan2(lean[1], lean[0]) : Math.atan2(l.to[1] - from(i)[1], l.to[0] - from(i)[0]) + 2 * Math.atan(l.bulge ?? 0);
+      const aside = (Math.sin(roll) * height) / 2;
+      return [-Math.sin(way) * aside, Math.cos(way) * aside, ((1 - Math.cos(roll)) * height) / 2];
+    }),
+  ];
+}
+
+/** Whether people walk a corridor on its floor: no leg of its path climbs a wall, and it has no down of its own. */
+function isLevel({ start, legs, down }: Run): boolean {
+  const long = (l: Run['legs'][number], from: Vec3): number => {
+    const [flat, turn] = [Math.hypot(l.to[0] - from[0], l.to[1] - from[1]), 4 * Math.atan(Math.abs(l.bulge ?? 0))];
+    return Math.hypot(turn ? (flat / 2 / Math.sin(turn / 2)) * turn : flat, l.to[2] - from[2]);
+  };
+  const from = (i: number): Vec3 => (i ? legs[i - 1]!.to : start) as Vec3;
+  return !down && legs.every((l, i) => Math.abs(l.to[2] - from(i)[2]) <= STEEP * long(l, from(i)));
+}
+
+/** The middle of a corridor's floor at its start and at each leg's end. */
+export const floorPoints = (run: Run): Vec3[] => {
+  const off = floorOff(run);
+  return [run.start as Vec3, ...run.legs.map((l) => l.to as Vec3)].map((p, i) => add(p, off[i]!));
+};
+
+/**
+ * The corridor whose floor has its middle where this one's path has its points. A short leg that turns over lifts its floor as much as a wall would, so the
+ * path is worked out as if the corridor were level, and only the result is asked whether it is; if not, the run stays as given.
+ */
+export function onFloor(run: Run): Run {
+  let now = run;
+  if (!run.legs.some((l) => l.roll)) return now;
+  // The way a leg goes changes a little as its ends move, and with it where they go.
+  for (let k = 0; k < 40; k++) {
+    const off = floorOff(now, !run.down);
+    now = { ...run, legs: run.legs.map((l, i) => ({ ...l, to: sub(l.to as Vec3, off[i + 1]!) })) };
+  }
+  return isLevel(now) ? now : run;
+}
+
 /** The pieces a room is drawn as, or where people walk in one that is a model; none for a corridor or a model alone. */
 export function piecesOf(r: RoomRecord): readonly Piece[] {
   const of = (s: RoomRecord['walked']): readonly Piece[] => (s !== null && s !== 'seen' && (s.kind === 'pieces' || s.kind === 'fit') ? s.pieces : []);

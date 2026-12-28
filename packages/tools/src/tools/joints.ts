@@ -7,7 +7,7 @@ import {
 } from '@drydock-soh/core/api';
 import type { Pair } from '../questions';
 import type { ToolDef } from '../tool';
-import { add, applied, axis, cornersOf, cross, doorway, dot, facing, facingDeg, facingWalls, floorAndCeilingAt, frameOf, inverse, level, nearestWall, placeOf, runLength, sharedWall, sub, unit, upright, wallsOf, within } from './room-shapes';
+import { add, applied, axis, cornersOf, cross, doorway, dot, facing, facingDeg, facingWalls, floorAndCeilingAt, floorPoints, frameOf, inverse, level, nearestWall, onFloor, placeOf, runLength, sharedWall, sub, unit, upright, wallsOf, within } from './room-shapes';
 import { at3, BULGE, calledOf, CORNERS, freeName, keptRoom, KIND_WORDS, linkNamed, linkWords, listed, madeIn, num, OWN_PICTURES, FLAT_COLOR, pairOf, plural, point, POINT, recordsOf, refuse, REPLACE_WALKED, ROOM, roomsOf, roomStep, roomTool, walkedToo, type KeptRoom } from './room-tool';
 
 const JOINT = { type: 'string', required: true, description: 'the joint\'s key, such as "link-4", or its two rooms, "Galley - Hall"' } as const;
@@ -367,10 +367,10 @@ const LISTED_FT = 0.01;
 const nearly = (a: readonly number[], b: readonly number[], far = 0.5): boolean => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!) < far;
 
 /**
- * The run of a path of points in the corridor's frame. A leg that ends where one did before is that leg still, so the
+ * The run of a path of points in the corridor's frame, `turns` what each leg rolls it by. A leg that ends where one did before is that leg still, so the
  * doors in its side stay; one whose two ends both stay keeps the way its ends face and what a stretch added.
  */
-function legsOf(first: readonly number[], points: readonly (readonly number[])[], rolls: readonly number[] | undefined, was: Run | null): { start: Vec3; legs: Leg[] } {
+function legsOf(first: readonly number[], points: readonly (readonly number[])[], turns: readonly number[] | undefined, was: Run | null): { start: Vec3; legs: Leg[] } {
   const before = was?.legs ?? [];
   const starts = before.map((_, i) => (i ? before[i - 1]!.to : was!.start));
   const places = [...(was ? [was.start] : []), ...before.map((l) => l.to)];
@@ -387,7 +387,7 @@ function legsOf(first: readonly number[], points: readonly (readonly number[])[]
     const end = snap(p);
     const same = k !== undefined && nearly(from, starts[k]!, LISTED_FT) && nearly(end, old!.to, LISTED_FT);
     from = end;
-    const roll = rolls ? (rolls[i]! * Math.PI) / 180 : old?.roll;
+    const roll = turns ? turns[i] : old?.roll;
     const bulge = p[3] ? (same && old!.bulge !== undefined && Math.abs(old!.bulge - p[3]) < 1e-4 ? old!.bulge : p[3]) : 0;
     return { id: old?.id ?? `l${++most}`, to: end, ...(bulge ? { bulge } : {}), ...(roll ? { roll } : {}), ...(same && old!.facing ? { facing: old!.facing } : {}), ...(same && old!.jog ? { jog: old!.jog } : {}) };
   });
@@ -401,11 +401,11 @@ const addCorridor = roomTool(
   {
     corridor: { type: 'string', description: 'one that is there, to change' },
     name: { type: 'string', description: "a new one's name" },
-    path: { type: 'array', description: 'left out, it stays. The middle of its floor, [x, y, z] in the ship; a fourth number bends the leg to that point (tan of a quarter of the arc\'s angle)', schema: { type: 'array', items: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 4 }, minItems: 2 } },
+    path: { type: 'array', description: 'left out, it stays. The middle of its floor, [x, y, z] in the ship, where it is rolled too; a fourth number bends the leg to that point (tan of a quarter of the arc\'s angle)', schema: { type: 'array', items: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 4 }, minItems: 2 } },
     closed: { type: 'boolean', description: 'it ends where it starts' },
     width: { type: 'number', description: '6.6 when left out' },
     height: { type: 'number', description: '9.8 when left out' },
-    roll_deg: { type: 'array', items: { type: 'number' }, description: 'the roll at the end of each leg' },
+    roll_deg: { type: 'array', items: { type: 'number' }, description: 'how far it is rolled in all by the end of each leg, clockwise as one walks along it: [180] turns it over. To turn a hall over, give one leg' },
     walls: { type: 'string', description: "for a new one: 'plain' or 'none'", schema: { type: 'string', enum: ['plain', 'none'] } },
     own_pictures: { type: 'boolean', description: `for a new one: ${OWN_PICTURES}` },
     flat_color: { type: 'boolean', description: `for a new one: ${FLAT_COLOR}` },
@@ -426,22 +426,34 @@ const addCorridor = roomTool(
     if (!v.path && v.width === undefined && v.height === undefined && !v.roll_deg) refuse(tool, 'say what to change: path, width, height or roll_deg.');
     const to = r ? inverse(r.frame) : null;
     const rolls = v.roll_deg as number[] | undefined;
+    // The core adds each leg's roll to those before it.
+    const turns = rolls?.map((deg, i) => ((deg - (i ? rolls[i - 1]! : 0)) * Math.PI) / 180);
+    // A path is given and listed by its floor, which the core's own line leaves where the section is rolled.
+    const floor = was && floorPoints(was);
+    const seen: Run | null = was && { ...was, legs: was.legs.map((l, i) => ({ ...l, to: floor![i + 1]! })) };
     const oneEach = (legs: number): void => {
       if (rolls && rolls.length !== legs) refuse(tool, `roll_deg takes one number a leg: ${legs} here.`);
     };
     const drawn = (): Pick<Run, 'start' | 'legs' | 'closed'> => {
       if (!v.path) {
         oneEach(was!.legs.length);
-        return { start: was!.start, legs: rolls ? was!.legs.map(({ roll: _, ...l }, i) => (rolls[i] ? { ...l, roll: (rolls[i]! * Math.PI) / 180 } : l)) : was!.legs, closed: was!.closed };
+        return { start: seen!.start, legs: turns ? seen!.legs.map(({ roll: _, ...l }, i) => (turns[i] ? { ...l, roll: turns[i]! } : l)) : seen!.legs, closed: seen!.closed };
       }
       const pts = (v.path as number[][]).map((p) => [...(to ? applied(to, [p[0]!, p[1]!, p[2]!]) : p.slice(0, 3)), p[3] ?? 0]);
       const closed = v.closed ?? was?.closed ?? false;
       if (closed && !nearly(pts[0]!, pts.at(-1)!, LISTED_FT)) pts.push([...pts[0]!.slice(0, 3), 0]);
       oneEach(pts.length - 1);
-      return { ...legsOf(pts[0]!, pts.slice(1), rolls, was), closed };
+      return { ...legsOf(pts[0]!, pts.slice(1), turns, seen), closed };
     };
     const { start, legs, closed } = drawn();
-    const run: Run = { start, legs, closed, width: v.width ?? was?.width ?? CORRIDOR_FT[0], height: v.height ?? was?.height ?? CORRIDOR_FT[1], ...(was?.down ? { down: was.down } : {}) };
+    const asked: Run = { start, legs, closed, width: v.width ?? was?.width ?? CORRIDOR_FT[0], height: v.height ?? was?.height ?? CORRIDOR_FT[1], ...(was?.down ? { down: was.down } : {}), ...(was?.shape ? { shape: was.shape } : {}) };
+    // The width alone moves no floor: the legs that are there stay.
+    const made: Run = !v.path && v.height === undefined && !rolls ? { ...was!, width: asked.width } : onFloor(asked);
+    const floors = floorPoints(made);
+    if ([start, ...legs.map((l) => l.to)].some((p, i) => Math.hypot(...sub(floors[i]!, p as Vec3)) > 0.1))
+      refuse(tool, `The legs are too short for that turn. ${legs.length > 1 ? 'Give one leg.' : 'Give a longer leg.'}`);
+    // A point that stays is the very same one.
+    const run: Run = { ...made, legs: made.legs.map((l) => ({ ...l, to: was?.legs.find((o) => nearly(o.to, l.to, 1e-6))?.to ?? l.to })) };
     if (old) return roomStep(s, tool, 'Change corridor', [editCorridor(old.key, run, walkedToo(v.replace_walked))], (after) => `Changed ${corridorWords(after, old.key)}.`);
     const name = v.name === undefined ? undefined : freeName(tool, pair, v.name);
     const walls = v.walls as 'plain';

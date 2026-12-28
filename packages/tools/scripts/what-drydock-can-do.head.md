@@ -8,6 +8,7 @@
 |---|---|
 | a hull with curves | **bodies:** points, lines (straight, curved, soft, hard, with handles) and areas (flat, one way, smooth, Round), `build/body/`; **Loft** and forms by cross-sections |
 | pull, inset, bevel, ring, knife, slide, slice, bridge, shell, taper, twist, bend | the hull tools; Push-pull has an arrow on picked faces, Deform does the last three |
+| round or slanted edges | **Bevel** (`bevelEdges`): any number of edges, every corner closed; the texture runs on over it at its true size. On a loft or a mesh a tight spot narrows only itself, an edge between two narrow corners is even, and an edge with no room stays sharp and is named. On a body one width for all edges, or refused with the widest that fits |
 | cut one shape with another and change the cut later | **Cut**; a body keeps its cutters |
 | many of the same, all following | **linked copies** (Alt+D); the **prop library** for every ship; **Array** in a row or round an axis; Row and Ring for things in rooms |
 | both sides alike | **Symmetry** on a part; **Both Sides**, a linked mirror image across the ship that follows every change and move; Mirror Copy; mirror copies for rooms |

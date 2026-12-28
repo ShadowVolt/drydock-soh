@@ -2410,9 +2410,9 @@ export const subdivideFaces: (faces: readonly {
 
 /**
  * bevelFaces(faces, edges, opts): `faces` (one part's mesh) with the edges `edges` picks beveled ({ edges: [...] } or
- * { sharperThanDeg, within? }), as the bevelEdges edit does with `opts` ({ width, segments?, profile? }): each face beside
- * an edge cut back `width` feet in its own plane, and a round or chamfered strip between, with corner patches where
- * edges meet. Faces it doesn't reach come back as the same objects. Refused as the edit is, naming the place.
+ * { sharperThanDeg, within? }), as the bevelEdges edit does with `opts` ({ width, segments?, profile? }): a round or
+ * chamfered strip in place of each edge, from `width` feet on its one side to `width` feet on the other, and every corner
+ * closed. Faces it doesn't reach come back as the same objects. Refused as the edit is, naming the place.
  */
 export const bevelFaces: (faces: readonly {
     readonly type: FaceType;

@@ -27,8 +27,15 @@ In edit mode, select the faces that should run into each other and click **Smoot
 
 ## Rounded edges
 
-- **Bevel:** a narrow rounded or slanted strip in place of an edge. Select the edges, press **Ctrl+B** and drag the white dot.
+- **Bevel:** a narrow rounded or slanted strip in place of an edge. Select the edges, press **Ctrl+B** and drag the white dot. The texture runs on over the bevel at its true size.
 - **Fillet:** a rounded join between two parts, such as a wing and a body. In object mode, select one part, **Shift**-click the one to keep, and click **Fillet**. The two become one part.
+
+A bevel closes every corner, however many edges meet there. Where room is short, it depends on the part:
+
+| Part | Bevel |
+|---|---|
+| Lofts and imported parts | Narrower only at the tight spot. An edge between two narrow corners gets an even bevel. An edge with no room stays sharp, and the status bar names the place |
+| Shapes added in Drydock | One width for all edges. If it doesn't fit, Drydock offers the widest that does |
 
 ## Lost curves
 

@@ -76,7 +76,9 @@ Claude can also edit the points, edges and faces of a part:
 - `merge_points` merges points at their center, at the first or the last point in the list, or each connected group at its own center.
 - `merge_by_distance` merges the points that are closer together than a given length.
 - `dissolve` removes points, edges or faces and joins the faces around them. The outline does not change.
-- `delete_elements` deletes the faces that use the given points, edges or faces.
+- `delete_elements` deletes the faces that use the given points, edges or faces. A box takes each face that is fully in it. Thus a shape that is only partly in the box stays, but it is open. The reply tells you which part is open then, and at which places. To delete a full shape, give one of its faces: `{ "seed": 6, "maxAngleDeg": 180 }`.
+- `cut_part` cuts a part with a solid. If a different part goes through the new hollow from one side to the other and fills 30% or more of it, the reply tells you which part, and how much it fills. An example is a hangar that you cut out of a hull, with an armor belt that goes through the same place. `check` tells you this also, for each cut that a part keeps a record of. The reply does not name a turret in its well, landing gear in its bay or a door in its frame.
+- `check` and `find_shape_faults` tell you which hull parts are open, and at which places. When many are open, they give the places for the first few only. `find_shape_faults` with `part` lists the open edges of one part. Drydock does not look for faults in the joins of an open part. When an edit opens a part, the reply tells you this. A later edit near that part tells you one more time.
 - `shade_faces` makes faces smooth or flat. `mark_edges` makes edges sharp or smooth. They change only the normals, and later edits keep the result. The reply counts the edges that cannot keep a mark, and tells why. Refer to [Curves and edges](guide/curves-and-edges.md).
 
 If live symmetry is on for a part, the edits of Claude use live symmetry, and the reply tells you this. `keep_symmetric` turns live symmetry on or off for a part, as the switch in the header of the app does. If the two halves of the part are different, Drydock refuses the call. But the call can also tell Drydock to make the part symmetric from its kept half. Then Drydock does this in the same undo step.
@@ -294,7 +296,7 @@ Some existing tools have more fields:
 - `render_view` with `damage` (0 to 1) shows how a hull looks when it loses that part of its strength. Only faces with the hull surface effect show damage. If you do not give a `ship_state`, the state is `damaged`.
 - `render_view` with `alert` (`green`, `yellow` or `red`) sets what the screens of the ship show. Large damage also causes an alert. The screens show the higher alert of the two.
 
-- `render_view` with `save` also writes the picture to a PNG file. Refer to [Files](#files) for where a relative path goes.
+- `render_view` with `save` also writes the picture to a PNG file. With `show: false`, Drydock only saves the picture and does not send it to Claude. Use this for a set of pictures that are for you: each picture that Claude gets costs tokens. `see_section`, `see_join` and `see_before_after` have the same fields. Refer to [Files](#files) for where a relative path goes.
 - `see_join` with `height_ft` (1 to 5000) draws a join in pictures that many feet high, for a wider look. `render_view` takes the same field in `join`.
 - `render_view` with `display` (`solid`, `wireframe` or `face_orientation`) sets the display mode. There is no X-Ray, because a render already shows each part. With `as_user: true`, it leaves out hidden parts and the parts outside your local view.
 - `render_view` with a cut height in feet cuts the ship, as the height cut does. Do not use it with `cutaway`. With `view: 'window'` and `as_user`, Drydock refuses it while your tab has a cut.
@@ -653,7 +655,13 @@ A script can be kept in a file in the project folder. Thus Claude can change one
 
 An error names the file and the line in it. A file has a maximum size of 1 MB, and one run takes a maximum of 16 helper files.
 
-A script finds a part by its name with `api.partsNamed(design, name)`. Set the name with `name_part`. The number of a part can change when a ship is built again, but the name stays with a part that `replace` changes. An answer that tells of new parts gives the name of each named part with its number.
+An edit in a script gives back the numbers of the parts that it made: `const { id } = api.addShape(shape)`. If it made several parts, `made` has all their numbers. `gone` has the numbers of the parts that it took away. In `apply_edits`, `as` gives a name to the parts that an edit makes, and `"$name"` is their number in the arguments of the later edits: `{ "op": "addShape", "args": [...], "as": "pod" }`, then `{ "op": "joinParts", "args": [4, ["$pod"]] }`. If the edit made several parts, `"$pod.1"` is the first one, and `"$pod"` in a list is all of them.
+
+A new part gets the lowest free number. This can be the number of a part that an earlier edit took away. The answer gives the number of each part that the step made, changed or took away, and it tells you when a number was given out again.
+
+A script names a part with `api.setPartName(id, name)`, and `apply_edits` with the edit `setPartName`. If a script gives a name that a part cannot have, the answer tells you this, and the other work of the script stays. `api.listParts(design)` lists the parts. A script finds a part by its name with `api.partsNamed(design, name)`. The number of a part can change when a ship is built again, but the name stays with a part that `replace` changes. An answer that tells of new parts gives the name of each named part with its number.
+
+A tool that makes one edit has a function of the same name in scripts, for example `unite_parts` and `api.uniteParts(id, with)`. `tool_help` tells how a script calls a tool's function if its arguments are different, and it also takes the names of script functions. Some functions cannot work in a script, for example `api.makeProp`. The answer then names the tool to use, and the other work of the script stays.
 
 While a script runs, `design` includes the data in the companion: names, links, live symmetry, overlay settings, textures, layers and placed props. Thus the script reads and measures the result that it will make. `api.applyEdit` and `api.applyEdits` also use this data, and the design that they give keeps its own copy of it. Other designs from the api have no companion data. `api.stationSets` and the other functions that can take the companion get it if you do not give one.
 

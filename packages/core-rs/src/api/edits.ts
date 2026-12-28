@@ -1073,40 +1073,27 @@ export function subdivideParts(ids: readonly number[], opts?: SubdivideOptions):
 /**
  * Edit bevelEdges(id, edges, { width, segments?, profile? }): bevels the edges of Hull or Mesh part `id` that `edges`
  * picks ({ edges: [...] } by name, or { sharperThanDeg, within? } by angle), as bevelFaces does, in one undo step. Each
- * face beside a beveled edge is cut back `width` feet in its own plane, so it stays flat, and a strip joins the cut
- * lines: round (the default, in `segments` steps, by default enough that each turns at most 20 degrees; lit smooth into
- * its faces) or a chamfer (one flat band). Edges meeting end to end run on as one strip, turning at a mitre; where three
- * meet at a corner of three faces a corner patch closes them; where two meet beside a plain edge, a small patch fills
- * the notch between their ends. An edge that ends at a corner of four faces or more ends on the plane of the two plain edges
- * beside it, closed by one flat face (bevel/ENDS.md). Faces the bevel doesn't reach are kept as they were. The triangles the bevel makes are
- * counted with the rest of the design before the part is changed; past Drydock's safety limit it is refused
- * with what it adds and the room there is, and what fits, each found by building: fewer segments, the triangles to take
- * off the rest of the design, or, of more than one named edge, how many of the first named (one that could add more than
- * four times that is refused before it is built, with the same edge count and the segments it counted with). The note
- * gives the edges beveled, the profile,
- * width and segments, and the triangles added.
+ * edge between two faces that bend gets a strip from `width` feet on its one side to `width` feet on the other, measured
+ * over the surface: round (the default, in `segments` steps, by default enough that each turns at most 20 degrees; lit
+ * smooth into its faces) or a chamfer (one flat band). Edges in line go on as one strip, and a corner of any number of
+ * edges is closed: rounded, else domed, else flat. Faces the bevel doesn't reach are kept as they were, and paint and
+ * textures run on over it. A closed part stays closed, and an open one is beveled up to its rim.
  *
- * Where that way is refused, it goes without the odd edge at each inner corner, and then over the surface, walking back
- * from the edge on both sides as a fillet does, so that an edge beside a cut or a union can be rounded. An edge at an
- * inner corner, with no room, or too short stays crisp, and a round that ends partway narrows to a point over about twice
- * its width. The note says which way the bevel was made, how narrow the strip gets and where, if that is less than the width
- * asked for, a width that fits all the way where one is known, and each edge left crisp. A way that would leave the surface
- * folded counts as refused, and the next one is tried.
+ * Where a place has no room for the width, the strip is narrower there alone and wide again after it; an edge between two
+ * narrow corners runs evenly from the one width to the other. Under a twentieth of the width, or 3 mm, there is no strip,
+ * and the edge stays sharp there. A strip that stops where its edge goes on, or before an edge of three faces, runs out to
+ * a point over about twice its width.
  *
- * Where the edges can't be made as one, each group of them that hangs together goes its own way, so that one hard corner costs no
- * edge far from it. A patch then closes a corner of any number of beveled edges, a strip may end on the rim of an open mesh, and
- * where a crease goes on past the last edge the strip ends square across it. A group with no room for the width is made in fewer
- * segments, or narrower, down to a twentieth of the width; the edges that still stop it stay crisp. The note says all of that, with
- * the places. The call is refused where less than a tenth of the length asked for can be beveled, with a width that fits where one is
- * known.
+ * The note gives the edges beveled, the profile, width and segments, and the triangles added. It names, each with a place,
+ * edges that are nowhere as wide as asked for with their narrowest width, the narrowest spot of the others and how many
+ * there are, corners closed flat that were to be round, and what stays sharp ("left crisp"), with the reason.
  *
- * A way is refused, changing nothing and naming the place, at an edge on an open
- * rim or on faces bent less than 1 degree, at an end where the faces past it leave no room for that flat face (10
- * degrees) or a face beside the edge turns inwards, at an edge of three faces or more on or beside the faces it changes
- * (elsewhere on the part they don't matter), at a width that would pass a face's far end or leave a piece under
- * 3 mm or a strip turned over (with a width or segment count that builds, found by building it), at a selector that
- * picks no edge, at a part that isn't a Hull or Mesh part, and past Drydock's safety limit on triangles. A run of edges
- * shorter than about four widths is too short; where less than a quarter of a run has room, it stays crisp as a whole.
+ * Refused, changing nothing: where none of the edges can be beveled, naming the reason (an open rim, faces bent less than
+ * 1 degree) or the widest that fits; at a selector that picks no edge; at a part that isn't a Hull or Mesh part; and past
+ * Drydock's safety limit on triangles.
+ *
+ * A body bevels its own lines, by the same arguments: one width for all of them, and refused where that doesn't fit, with
+ * the widest that does.
  */
 export function bevelEdges(id: number, edges: EdgeSelector, opts: BevelOptions): Edit {
   return edit('bevelEdges', id, edges, opts);

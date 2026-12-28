@@ -9,6 +9,7 @@ use super::edges::{chosen_edges, with_chosen_edges};
 use super::extent::{part_bounds, refuse, rough_outline, slope_at, walked_space};
 use super::follow::{attached_go_along, follow, plan_shifted, remake_and_tell, say_apart, Shift};
 use super::given::RoomRef;
+use super::joint_floors::{joints_with_floors, made_with, say_steps};
 use super::looks::{hand_on, retie, take_off, without, worn};
 use super::make::{free_group, free_name, hand_on_anew, named, remake, walked_too, worn_anew, NewShapeOpts, Remake};
 use super::plan::{arrange, PlanMap, PlanOutline};
@@ -378,6 +379,18 @@ pub(super) fn move_shapes(w: &mut Work, moves: &[SideMoved], along: &[PieceMoved
         let platforms = platforms_in(&w.rooms(), key);
         mouths_back(w, &platforms)?;
     }
+    // The joints beside a floor go with it.
+    let mut on_floors: Vec<Text> = vec![];
+    if moves.iter().any(|m| read_side(&m.side) == Some(SideOf::Floor)) {
+        let next = |key: &Text| -> Result<(Text, Arc<RoomRecord>), SohError> {
+            let r = w.room(key)?;
+            let sides: Vec<(&Text, f64)> = moves.iter().filter(|m| m.room == *key).map(|m| (&m.side, m.by_ft)).collect();
+            Ok((key.clone(), Arc::new(RoomRecord { seen: with_sides(&r, &sides)?.0, ..(*r).clone() })))
+        };
+        let next = keys.iter().map(next).collect::<Result<Vec<_>, _>>()?;
+        let was = w.rooms();
+        on_floors = joints_with_floors(w, &was, &next, &|_| true)?;
+    }
     let start = w.state();
     let of_links: HashSet<PartId> = w.rooms().links.values().flat_map(|l| link_part_ids(l).collect::<Vec<_>>()).collect();
     // What stands by the sides and the joints in them, each with how it goes in the ship. In a corner of two sides that go, a thing goes both ways.
@@ -455,9 +468,11 @@ pub(super) fn move_shapes(w: &mut Work, moves: &[SideMoved], along: &[PieceMoved
         touch(w, &start, key, &mut what)?;
         walked_too(w, key, opts)?;
     }
+    made_with(w, &on_floors, &mut what)?;
     let settled = w.rooms();
     remake(w, &what)?;
-    say_apart(w, &keys, &settled);
+    say_apart(w, &keys, &settled)?;
+    say_steps(w, &on_floors)?;
     keys.iter().try_for_each(|key| outside_note(w, &start, key))
 }
 

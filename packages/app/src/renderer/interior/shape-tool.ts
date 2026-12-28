@@ -495,9 +495,9 @@ export class ShapeTool implements InteriorTool {
     const { hull: at, line } = shape;
     const s = this.space && String(this.space.at) === String(at) ? this.space : null;
     const frame = s?.found?.frame ?? api.translation(at);
-    const pieces = this.people === 'shown' ? s?.found?.pieces : undefined;
+    const found = this.people === 'shown' ? s?.found : undefined;
     const seen: api.Space = { kind: 'hull', ids: s?.hull ?? [], at: into(frame, at) };
-    return this.make({ seen, walked: pieces ? { kind: 'pieces', pieces } : null, frame }, line ? { line } : {}, !pieces);
+    return this.make({ seen, walked: found ? (found.walked ?? { kind: 'pieces', pieces: found.pieces }) : null, frame }, line ? { line } : {}, !found);
   }
 
   dispose(): void {
@@ -583,7 +583,7 @@ export class ShapeTool implements InteriorTool {
     const refused = [found, hull].find((a) => !a.ok && 'refused' in a);
     this.space = {
       at,
-      found: found.ok && found.found.frame && found.found.pieces.length ? { ...found.found, frame: found.found.frame } : null,
+      found: found.ok && found.found.frame && (found.found.pieces.length || found.found.walked) ? { ...found.found, frame: found.found.frame } : null,
       why: refused && 'refused' in refused ? bareMessage(refused.refused) : null,
       hull: hull.ok ? hull.found : [],
     };

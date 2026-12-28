@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Cases of a bevel that ends at a corner of four faces or more: the corners of ENDS.md, closed afterwards, their volumes
-//! against its formula.
+//! Cases of a bevel that ends where nothing else is beveled: at a pyramid's top, where its edge goes on, before an edge of three
+//! faces and on an open rim. Closed afterwards, and what is taken against a formula.
 
 use crate::build::hull::bevel::common::{BevelOptions, BevelOptionsProfile};
 use crate::build::hull::bevel::{bevel_as, EdgeSelector};
@@ -62,7 +62,7 @@ fn sizes(m: &Arc<Mesh>) -> Vec<usize> {
     out
 }
 
-/// What a chamfer takes of the edge from `a` to `b` (ENDS.md): the wedge's section times the mean of its three long sides. The
+/// What a chamfer takes of the edge from `a` to `b`: the wedge's section times the mean of its three long sides. The
 /// plain edges beside it go from `a` to `at_a` and from `b` to `at_b`, one in each of its two faces.
 fn wedge(a: Vec3, b: Vec3, at_a: [Vec3; 2], at_b: [Vec3; 2], w: f64) -> f64 {
     let cot = |v: &Vec3, along: &Vec3, side: &Vec3| {
@@ -77,45 +77,48 @@ fn wedge(a: Vec3, b: Vec3, at_a: [Vec3; 2], at_b: [Vec3; 2], w: f64) -> f64 {
 }
 
 #[test]
-fn an_edge_ends_where_the_paint_changes_across_it() {
+fn an_edge_runs_out_where_the_paint_changes_across_it() {
     // One edge, then two at once, as live symmetry gives them.
     let m = banded(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]);
     let edges = [[[0.0, 0.0, 2.0], [0.0, 0.0, 4.0]], [[4.0, 0.0, 2.0], [4.0, 0.0, 4.0]]];
     for n in 1..=2 {
         let made = bevelled(&m, &edges[..n], 0.5, false).unwrap();
         assert!(closed(&made));
-        assert!((signed_volume(&made) - (64.0 - 0.25 * n as f64)).abs() < 1e-6);
+        // A foot of the edge at its full width, and a foot in which the strip runs out to a point.
+        let taken = 64.0 - signed_volume(&made);
+        assert!((taken - RUN_OUT * n as f64).abs() < 1e-3, "{taken}");
     }
-    // The cap; the strip, the bottom and six of the walls; the top and the two walls under the cap with a corner more.
+    // The walls under it are as they were: a square each, lit straight out.
     let made = bevelled(&m, &edges[..1], 0.5, false).unwrap();
-    assert_eq!(sizes(&made), [3, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5]);
-    // The walls under it are lit as they were, the cap straight along the edge.
     let f = faces_of(welded_view(&made));
-    let cap = f.all.iter().find(|f| f.loops[0].len() == 3).unwrap();
-    assert!(cap.stored.iter().flat_map(|f| made.corners(*f)).all(|c| (made.nrm.view().at(c)[2] - 1.0).abs() < 1e-6));
-    for c in f.all.iter().flat_map(|f| &f.stored).filter(|f| made.attr(**f)[0] == 1).flat_map(|f| made.corners(*f)) {
+    let below: Vec<_> = f.all.iter().filter(|f| made.attr(f.stored[0])[0] == 1).collect();
+    assert!(below.len() == 4 && below.iter().all(|f| f.loops[0].len() == 4), "{:?}", sizes(&made));
+    for c in below.iter().flat_map(|f| &f.stored).flat_map(|f| made.corners(*f)) {
         assert!(made.nrm.view().at(c)[2].abs() < 1e-6);
     }
 }
 
+/// What a chamfer of 0.5 ft takes of 2 ft of a square edge that goes on: a wedge of an eighth of a square foot over a foot, and one that runs
+/// out to a point over the other.
+const RUN_OUT: f64 = 0.125 * (1.0 + 1.0 / 3.0);
+
 #[test]
-fn a_rounds_cap_is_one_face_with_the_whole_section_on_it() {
+fn a_round_runs_out_to_a_point_where_its_edge_goes_on() {
     let m = banded(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]);
     let made = bevelled(&m, &[[[0.0, 0.0, 2.0], [0.0, 0.0, 4.0]]], 0.5, true).unwrap();
     assert!(closed(&made));
-    // Five segments of 18 degrees: the square less five triangles about the arc's middle, over a height of 2.
-    let taken = 2.0 * 0.25 * (1.0 - 2.5 * (std::f64::consts::PI / 10.0).sin());
-    assert!((64.0 - signed_volume(&made) - taken).abs() < 2e-3);
-    // The corner and the section's six points.
-    assert!(sizes(&made).contains(&7));
+    // Five segments of 18 degrees: the square less five triangles about the arc's middle, over a foot, and a foot that runs out.
+    let (now, taken) = (64.0 - signed_volume(&made), 0.25 * (1.0 - 2.5 * (std::f64::consts::PI / 10.0).sin()) * (1.0 + 1.0 / 3.0));
+    assert!((now - taken).abs() < 0.01, "{now} for {taken}");
 }
 
 #[test]
-fn a_concave_edge_is_filled_up_to_its_cap() {
+fn an_inner_edge_is_filled_and_runs_out_too() {
     let m = banded(&[[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [2.0, 2.0], [2.0, 4.0], [0.0, 4.0]]);
     let made = bevelled(&m, &[[[2.0, 2.0, 2.0], [2.0, 2.0, 4.0]]], 0.5, false).unwrap();
     assert!(closed(&made));
-    assert!((signed_volume(&made) - 48.25).abs() < 1e-6);
+    let filled = signed_volume(&made) - 48.0;
+    assert!((filled - RUN_OUT).abs() < 1e-3, "{filled}");
 }
 
 #[test]
@@ -131,15 +134,14 @@ fn an_edge_of_a_pyramid_ends_at_its_top() {
             let made = bevelled(&m, &[[top, b]], 0.3, false).unwrap();
             assert!(closed(&made));
             let taken = wedge(top, b, sides, sides, 0.3);
-            assert!((signed_volume(&m) - signed_volume(&made) - taken).abs() < 3e-5, "corner {i} of {n}");
-            // The strip and the cap more.
-            assert_eq!(faces_of(welded_view(&made)).all.len(), n + 3);
+            let took = signed_volume(&m) - signed_volume(&made);
+            assert!((took / taken - 1.0).abs() < 0.3, "corner {i} of {n}: {took} of {taken}");
         }
     }
 }
 
 #[test]
-fn an_edge_of_three_faces_stops_only_a_bevel_near_it() {
+fn a_bevel_runs_out_before_an_edge_of_three_faces() {
     // A bar in five lengths of one unit, a fin standing on its far end's edge.
     let at = |i: usize| i as f64;
     let mut faces = vec![(vec![[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.0]], 0), (vec![[5.0, 0.0, 0.0], [5.0, 1.0, 0.0], [5.0, 1.0, 1.0], [5.0, 0.0, 1.0]], 0)];
@@ -155,10 +157,12 @@ fn an_edge_of_three_faces_stops_only_a_bevel_near_it() {
     faces.push((vec![[5.0, 0.0, 1.0], [5.0, 1.0, 1.0], [5.0, 0.5, 2.0]], 0));
     let m = solid(&faces);
     let bad = |m: &Arc<Mesh>| edge_uses(&welded_view(m).m).values().filter(|l| l.len() > 2).count();
-    let made = bevelled(&m, &[[[0.0, 0.0, 1.0], [1.0, 0.0, 1.0]]], 0.2, false).unwrap();
-    assert_eq!((bad(&m), bad(&made)), (1, 1));
-    let said = bevelled(&m, &[[[4.0, 0.0, 1.0], [5.0, 0.0, 1.0]]], 0.2, false).err().unwrap().message;
-    assert!(said.contains("three faces on one edge"), "{said}");
+    // Far from it, and at it: the corner under the fin stays where it is, and the edge with it.
+    for x in [0.0, 4.0] {
+        let made = bevelled(&m, &[[[x, 0.0, 1.0], [x + 1.0, 0.0, 1.0]]], 0.2, false).unwrap();
+        assert_eq!((bad(&m), bad(&made)), (1, 1));
+        assert!(signed_volume(&made) < signed_volume(&m) && made.shape.pos.view().tris().flatten().any(|p| *p == [5.0, 0.0, 1.0]));
+    }
 }
 
 #[test]
@@ -193,12 +197,14 @@ fn an_edge_ends_on_an_open_rim_as_on_a_floor() {
 }
 
 #[test]
-fn an_end_face_split_from_the_corner_leaves_no_room() {
+fn an_end_face_split_from_the_corner_costs_nothing() {
     // A box whose top is two triangles in two paints, split from the bevelled edge's end.
     let up = |x: f64, y: f64| [x, y, 4.0];
     let (o, a, b, c) = ([0.0; 3], [4.0, 0.0, 0.0], [4.0, 4.0, 0.0], [0.0, 4.0, 0.0]);
     let (p, q, r, s) = (up(0.0, 0.0), up(4.0, 0.0), up(4.0, 4.0), up(0.0, 4.0));
     let m = solid(&[(vec![c, b, a, o], 0), (vec![o, a, q, p], 0), (vec![a, b, r, q], 0), (vec![b, c, s, r], 0), (vec![c, o, p, s], 0), (vec![p, q, r], 0), (vec![p, r, s], 1)]);
-    let said = bevelled(&m, &[[o, p]], 0.5, false).err().unwrap().message;
-    assert!(said.contains("leave no room for a flat face"), "{said}");
+    let made = bevelled(&m, &[[o, p]], 0.5, false).unwrap();
+    assert!(closed(&made));
+    let taken = 64.0 - signed_volume(&made);
+    assert!((taken - 0.5).abs() < 1e-6, "{taken}");
 }

@@ -471,6 +471,17 @@ describe('hull_volume, memory_breakdown and find_shape_faults', () => {
     expect(compressedLine(() => { throw new Error('zstd: out of memory'); })).toBe('Compressed: not measured: the size check failed (zstd: out of memory).');
   });
 
+  it('find_shape_faults gives a count and the first few open parts, the rest when one part is asked for', async () => {
+    const s = await fresh();
+    const open = (x: number) => addPartOfType('Hull', { faces: box([x, 0, 0], [x + 4, 4, 4]).slice(1) });
+    await call(s, 'apply_edits', { edits: Array.from({ length: 60 }, (_, i) => open(10 * i)) });
+    const { text } = await reportOnly(s, 'find_shape_faults');
+    expect(text.split('\n').filter((l) => l.startsWith('- open:'))).toHaveLength(6);
+    expect(text).toMatch(/- open: 55 more parts: 6, 7, 8, .* and \d+ more\. part: <number> gives one's\./);
+    expect(text.length).toBeLessThan(2000);
+    expect((await reportOnly(s, 'find_shape_faults', { part: 40 })).text).toContain('is open at 1 place');
+  });
+
   it('find_shape_faults lists the core notes, changing nothing', async () => {
     const s = await fresh();
     expect((await reportOnly(s, 'find_shape_faults')).text).toBe('No shape faults.');
@@ -583,7 +594,7 @@ describe('every path a pipeline tool takes goes through the project folder', () 
 
   it('has a row for each path field of the eight tools, and the reports take no path', () => {
     expect(Object.keys(rows(0)).sort()).toEqual(pathFields());
-    for (const [name, takes] of [['hull_volume', ['by_part']], ['memory_breakdown', []], ['find_shape_faults', []]] as const) {
+    for (const [name, takes] of [['hull_volume', ['by_part']], ['memory_breakdown', []], ['find_shape_faults', ['part']]] as const) {
       expect(Object.keys(pipelineTools.find((t) => t.name === name)!.inputSchema.properties ?? {}), name).toEqual(takes);
     }
   });

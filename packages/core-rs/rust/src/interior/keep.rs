@@ -368,7 +368,7 @@ pub fn with_made(l: RoomLink, made: &LinkMade) -> RoomLink {
 /// The link after everything of it was scaled by `s`, and maybe mirrored, by `m`: what is remembered in feet goes along, or the next
 /// change of the link would make its old size again. `corners` changes an outline as the link's own, `frame` a place in the ship.
 pub(crate) fn made_after(l: RoomLink, s: f64, m: &Mat4, corners: &dyn Fn(&[Corner]) -> Vec<Corner>, frame: &dyn Fn(&Mat4) -> Mat4) -> RoomLink {
-    let l = super::follow::stepped_by(super::outer::outer_by(l, corners), corners);
+    let l = super::joint_floors::scaled(super::follow::stepped_by(super::outer::outer_by(l, corners), corners), s);
     let old = made_of(&l);
     if old == LinkMade::default() {
         return l;

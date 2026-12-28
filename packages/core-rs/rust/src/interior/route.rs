@@ -229,7 +229,8 @@ impl Field {
 
     /// The names of the rooms a corridor runs into, and whether it runs into the hull.
     pub fn crossed(&self, run: &Run, doors: &[Door]) -> Result<(Vec<String>, bool), SohError> {
-        let mut at: Vec<Vec2> = run_stations(run)?.iter().map(|p| flat(&col(&p.frame, 3))).collect();
+        // The path runs under the middle of the section, which is where a rolled one is in plan too: its floor stands to the side of that.
+        let mut at: Vec<Vec2> = run_stations(run)?.iter().map(|p| flat(&add_scaled(&col(&p.frame, 3), &col(&p.frame, 2), run.height / 2.0))).collect();
         at.push(run.legs.last().map_or(flat(&run.start), |l| flat(&l.to)));
         // A leg that leans out of its door is narrower than the run, and its square strip has a corner behind the door's wall: that much of it
         // is left out there.

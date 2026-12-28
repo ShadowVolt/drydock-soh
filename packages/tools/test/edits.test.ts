@@ -413,11 +413,11 @@ describe('the edit tools', () => {
     expect(doc.design.parts.map((p) => p.id)).toEqual([1, 3]);
     // The edit's own answer is one line; the rest is the check's, as every edit tool gives it.
     const ownLines = (text: string): string[] => text.split('\n').filter((l) => !l.startsWith('Check: ') && !/^[-+] /.test(l));
-    expect(ownLines(joined.text)).toEqual(['join parts: 1 part removed, 1 part changed.']);
+    expect(ownLines(joined.text)).toEqual(['join parts: 1 part removed, 1 part changed. Gone: part 2. Changed: part 1.']);
     const split = await run('separate_parts', { id: 1, how: { loose: true } });
     expect(doc.undoLabel).toBe('separate parts');
     expect(doc.design.parts.map((p) => p.id).sort()).toEqual([1, 2, 3]);
-    expect(ownLines(split.text)).toEqual(['separate parts: 1 part added, 1 part changed. New: part 2.']);
+    expect(ownLines(split.text)).toEqual(['separate parts: 1 part added, 1 part changed. New: part 2. Changed: part 1.']);
     await run('duplicate_linked', { id: 3, matrix: [1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1, 0, 0, 0, 0, 1] });
     expect(await refusal(run('join_parts', { into: 1, ids: [1, 4] }))).toMatch(/part 4 is a linked copy; Unlink it before joining/);
     expect(await refusal(run('separate_parts', { id: 3, how: { loose: true } }))).toMatch(/part 3 is a linked copy; Unlink it before separating/);
@@ -770,7 +770,7 @@ describe('companion changes in the session', () => {
     const vid = doc.design.parts.find((p) => p.type === PART_TYPES.RoomVoid)!.id;
     doc.apply(commandWithCompanion(commandOf(addRoom({ box: [[20, 0, 0], [32, 10, 8]] }, { name: 'Aft' })), setPartName(vid, 'Deck')));
     const undone = await call(s, 'undo');
-    expect(undone.text.split('\n')[0]).toMatch(/, the part names changed\.$/);
+    expect(undone.text.split('\n')[0]).toMatch(/, the part names changed\. Gone: parts? \d+/);
   });
 });
 

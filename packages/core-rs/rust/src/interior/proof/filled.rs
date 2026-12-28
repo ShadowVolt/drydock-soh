@@ -519,7 +519,7 @@ fn long_hulls() -> Vec<(&'static str, Arc<Mesh>)> {
 }
 
 /// Somebody whose middle is 3 ft over the floor goes level from a place, their feet on whatever floor the game finds under them, up as well as down. Where they are stopped, if they are.
-fn walks(d: &Arc<Design>, from: &Vec3, way: &Vec2, far: f64) -> Option<Vec3> {
+pub(super) fn walks(d: &Arc<Design>, from: &Vec3, way: &Vec2, far: f64) -> Option<Vec3> {
     let mut p = *from;
     for _ in 0..(far / 0.05) as usize {
         let q = add(&p, &[way[0] * 0.05, way[1] * 0.05, 0.0]);

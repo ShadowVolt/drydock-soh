@@ -275,4 +275,28 @@ describe('Hull Interior', () => {
   it('is asked for on the side it is seen from, in a hull', async () => {
     expect(await asked(() => [BODY])).toEqual([[0, -41, 0]]);
   });
+
+  /** The room made with inner walls of what the core finds round a place in the first hull. */
+  async function made(walked: api.Space | null, pieces: readonly api.Piece[]): Promise<api.RoomRecord> {
+    const x = await rig({ from: 'hull' });
+    // Its aft wall, seen from inside.
+    line.hit = { ...hit(BODY, 60), normal: [0, 1, 0] };
+    const frame = api.translation([0, -30, -12]);
+    const real = x.host.interior.bind(x.host) as (q: { kind: string }) => Promise<unknown>;
+    vi.spyOn(x.host, 'interior').mockImplementation((async (q: { kind: string }) => (q.kind === 'hullRound' ? { ok: true, found: [BODY] } : q.kind === 'propose' ? { ok: true, found: { pieces, walked, frame, leaks: [] } } : real(q))) as never);
+    await x.click();
+    expect(await x.tool.use({ hull: [0, -39, 0], line: true })).toBe(true);
+    return Object.values(x.rooms())[0]!;
+  }
+  const PIECE: api.Piece = { id: 'p1', outline: [[-5, -5], [5, -5], [5, 5], [-5, 5]].map(([a, b]) => ({ at: [a!, b!] as const })), floor: { z: 0, x: 0, y: 0 }, ceiling: { z: 9, x: 0, y: 0 } };
+  it('has the space that was drawn, and with gravity all of a hull part where the core says that is the space', async () => {
+    expect((await made(null, [PIECE])).walked).toMatchObject({ kind: 'pieces', pieces: [{ id: 'p1' }] });
+    for (const pieces of [[PIECE], []]) {
+      open?.dispose();
+      const room = await made({ kind: 'filled', of: [BODY], insetFt: 2.35 }, pieces);
+      expect(room.walked).toMatchObject({ kind: 'filled', of: [BODY] });
+      expect(room.seen.kind).toBe('parts');
+      expect(room.gravity[0]!.mode).toBe('on');
+    }
+  });
 });

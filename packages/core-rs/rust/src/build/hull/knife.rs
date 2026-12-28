@@ -4,10 +4,13 @@
 //!
 //! All places come first (knife/walk.rs), then the lines over each face are one net (knife/net.rs), and only then a face is cut:
 //! each piece from its outline by `cut_again`, as a face of its own. A face beside the end of a line gets the point too.
+//!
+//! A bevel cuts its lines in with the same parts, from places it knows (knife/ready.rs).
 
 #[cfg(test)]
 mod cases;
 mod net;
+pub(crate) mod ready;
 mod walk;
 
 use self::net::{chords, parting, pieces, share_places, with_hidden};
@@ -379,14 +382,20 @@ impl<'a> Cutting<'a> {
             let flat = |g: u32| u.flat(&self.made.pos[g as usize]);
             pieces(&rings, &lines, &flat).ok_or_else(|| SohError::new(format!("{}: the outline of the face at {} crosses or touches itself, so the lines can't part it", self.what, point_text(self.s.place(u.rings[0][0])))))?
         };
-        let count = parts.len() as u32;
+        self.cut_parts(u, &parts, &hidden)?;
+        Ok(parts.len() as u32)
+    }
+
+    /// Cuts these parts of a unit, each its loops, and leaves the unit itself out. An error leaves all as it was, as `cut` does.
+    fn cut_parts(&mut self, u: &Unit, parts: &[Vec<Vec<u32>>], hidden: &[[u32; 2]]) -> Result<(), SohError> {
+        let m = &self.s.v.m;
         let (points, tris) = (self.made.pos.len(), self.made.tris.len());
         let mut border = vec![];
         for part in parts {
             // A hidden line that ended on a side of the piece before put a point there: this one has it from the start.
             let loops: Vec<Vec<u32>> = part.iter().map(|l| self.ring(l)).collect();
             let given = self.made.pos.len();
-            let cut = match cut_again(&OldFace { m, tris: &u.tris }, &NewOutline { loops: &loops, lines: &hidden, pos: &self.made.pos }, self.what) {
+            let cut = match cut_again(&OldFace { m, tris: &u.tris }, &NewOutline { loops: &loops, lines: hidden, pos: &self.made.pos }, self.what) {
                 Ok(cut) => cut,
                 Err(e) => {
                     self.made.pos.truncate(points);
@@ -404,7 +413,7 @@ impl<'a> Cutting<'a> {
             }
         }
         u.tris.iter().for_each(|i| self.gone[*i as usize] = true);
-        Ok(count)
+        Ok(())
     }
 }
 

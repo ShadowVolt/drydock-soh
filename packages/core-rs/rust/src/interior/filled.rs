@@ -93,21 +93,30 @@ pub(super) enum NoSpace {
 
 /// The space of a room whose walked space is `Space::Filled`, before anything is cut out of it. With no gravity, and under a down that turns, it is the whole form.
 pub(super) fn filled(w: &Work, r: &RoomRecord) -> Result<Result<Arc<FilledSpace>, NoSpace>, SohError> {
-    static SPACES: PrintKept<Result<Arc<FilledSpace>, NoSpace>> = PrintKept::new(64);
     let Some(Space::Filled { inset_ft, .. }) = walked_space(r) else { return Ok(Err(NoSpace::NoWay)) };
     let shell = match shell_of(w, r)? {
         Ok(s) => s,
         Err(why) => return Ok(Err(why)),
     };
-    let down = down_of(r);
-    let person = PERSON_FT * players::size(w.companion());
+    filled_kept(&shell, *inset_ft, down_of(r), PERSON_FT * players::size(w.companion()))
+}
+
+/// Whether a part has a space for a room with this down and this distance to the hull: its whole faces in the room's frame, and which of its shells. What is worked out for that is kept, and the room
+/// made then finds it.
+pub(super) fn gives_space(m: &Arc<Mesh>, inset_ft: f64, down: Vec3, at: &Vec3, w: &Work) -> Result<bool, SohError> {
+    let Ok(shell) = shell_at(m, Some(at)) else { return Ok(false) };
+    Ok(filled_kept(&shell, inset_ft, Some(down), PERSON_FT * players::size(w.companion()))?.is_ok())
+}
+
+fn filled_kept(shell: &Arc<Mesh>, inset_ft: f64, down: Option<Vec3>, person: f64) -> Result<Result<Arc<FilledSpace>, NoSpace>, SohError> {
+    static SPACES: PrintKept<Result<Arc<FilledSpace>, NoSpace>> = PrintKept::new(64);
     let mut print = Print::new();
     shell.shape.pos.view().iter().chain(&down).for_each(|p| print.near(p));
     // Which of the two there is.
     print.put(f64::from(u8::from(down.is_some())));
-    print.put(*inset_ft);
+    print.put(inset_ft);
     print.put(person);
-    SPACES.get_or(print.0, || Ok(filled_for(&shell, *inset_ft, down, person)?.map(Arc::new)))
+    SPACES.get_or(print.0, || Ok(filled_for(shell, inset_ft, down, person)?.map(Arc::new)))
 }
 
 /// The shell of its hull parts that a room fills, in its frame.
@@ -545,14 +554,36 @@ fn sides_moved(s: &Solid, by: &dyn Fn(&Flat) -> f64) -> Option<Solid> {
 
 /// Whether a shape is closed, runs neither through itself nor through a hull, and lies in that hull.
 pub(super) fn lies_within(m: &Arc<Mesh>, hull: &Arc<Mesh>) -> bool {
+    Around::new(hull).holds(m)
+}
+
+/// A hull looked at once for all the shapes that are asked for in it.
+pub(super) struct Around {
+    round: Vec<Tri>,
+    other: TriGrid,
+    skin: Option<Skin>,
+}
+
+impl Around {
+    pub fn new(hull: &Arc<Mesh>) -> Around {
+        let round: Vec<Tri> = mesh_tris(hull).collect();
+        Around { other: TriGrid::new(&round), skin: skin_of_faces(hull), round }
+    }
+
+    /// `lies_within`, of this hull.
+    pub fn holds(&self, m: &Arc<Mesh>) -> bool {
+        in_hull(m, self)
+    }
+}
+
+fn in_hull(m: &Arc<Mesh>, Around { round, other, skin }: &Around) -> bool {
     /// More pairs than this are nobody's walked space.
     const MOST_PAIRS: usize = 4_000_000;
     if m.faces() == 0 || !open_edges(m).is_empty() {
         return false;
     }
     let tris: Vec<Tri> = mesh_tris(m).collect();
-    let round: Vec<Tri> = mesh_tris(hull).collect();
-    let (own, other) = (TriGrid::new(&tris), TriGrid::new(&round));
+    let own = TriGrid::new(&tris);
     let mut pairs = 0;
     for (i, t) in tris.iter().enumerate() {
         let Some(b) = box_of(t) else { continue };
@@ -564,11 +595,11 @@ pub(super) fn lies_within(m: &Arc<Mesh>, hull: &Arc<Mesh>) -> bool {
             }
         }
     }
-    let Some(skin) = skin_of_faces(hull) else { return false };
+    let Some(skin) = skin else { return false };
     // Of each of its shells the corner farthest from the hull tells for all of it, as none of it crosses.
     Solid::of_mesh(m).separate().iter().all(|s| {
-        let far = s.corners().map(|p| (p, skin_distance(&skin, p, f64::INFINITY))).fold(None, |a: Option<(&Vec3, f64)>, b| if a.is_none_or(|a| b.1 > a.1) { Some(b) } else { a });
-        far.is_some_and(|(p, d)| d < 1e-6 || skin_winding(&skin, p, true).abs() > 0.5)
+        let far = s.corners().map(|p| (p, skin_distance(skin, p, f64::INFINITY))).fold(None, |a: Option<(&Vec3, f64)>, b| if a.is_none_or(|a| b.1 > a.1) { Some(b) } else { a });
+        far.is_some_and(|(p, d)| d < 1e-6 || skin_winding(skin, p, true).abs() > 0.5)
     })
 }
 

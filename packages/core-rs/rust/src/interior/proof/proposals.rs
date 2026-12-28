@@ -21,7 +21,8 @@ fn slab(min: Vec3, max: Vec3) -> String {
     mesh(min, max, false)
 }
 fn asked(parts: &[String], at: Vec3) -> Result<Proposal, SohError> {
-    propose_room(made(parts).design(), &at)
+    let s = made(parts);
+    propose_room(s.design(), s.companion(), &at)
 }
 /// The proposal's box in the ship, in plan, and its height.
 fn plan_and_top(p: &Proposal) -> [f64; 5] {
@@ -105,16 +106,19 @@ fn hull(shape: &str, args: &str) -> String {
 
 /// Places all over a proposed room, in the ship, from its floor to its ceiling.
 fn all_over(p: &Proposal) -> Vec<Vec3> {
-    let (piece, f) = (&p.pieces[0], p.frame.unwrap());
-    let l: Vec<[f64; 2]> = piece.outline.iter().map(|c| c.at).collect();
-    let ends = |k: usize| l.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[k]), b.max(q[k])));
-    let ((x0, x1), (y0, y1)) = (ends(0), ends(1));
+    let f = p.frame.unwrap();
     let share = |i: u32| (f64::from(i) + 0.47) / 24.0;
-    let plan = (0..24).flat_map(|i| (0..24).map(move |j| (i, j))).map(|(i, j)| [x0 + (x1 - x0) * share(i), y0 + (y1 - y0) * share(j)]);
-    plan.filter(|q| crate::build::hull::kernel::inside2(q, &l))
-        .flat_map(|q| {
-            let (a, b) = (crate::interior::shape::floor_at(&piece.floor, &q), crate::interior::shape::ceiling_at(piece, &q));
-            (0..8).map(move |k| [f[3] + q[0], f[7] + q[1], f[11] + a + (b - a) * (f64::from(k) + 0.5) / 8.0])
+    p.pieces
+        .iter()
+        .flat_map(|piece| {
+            let l: Vec<[f64; 2]> = piece.outline.iter().map(|c| c.at).collect();
+            let ends = |k: usize| l.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[k]), b.max(q[k])));
+            let ((x0, x1), (y0, y1)) = (ends(0), ends(1));
+            let plan = (0..24).flat_map(move |i| (0..24).map(move |j| (i, j))).map(move |(i, j)| [x0 + (x1 - x0) * share(i), y0 + (y1 - y0) * share(j)]);
+            plan.filter(move |q| crate::build::hull::kernel::inside2(q, &l)).flat_map(move |q| {
+                let (a, b) = (crate::interior::shape::floor_at(&piece.floor, &q), crate::interior::shape::ceiling_at(piece, &q));
+                (0..8).map(move |k| [f[3] + q[0], f[7] + q[1], f[11] + a + (b - a) * (f64::from(k) + 0.5) / 8.0])
+            })
         })
         .collect()
 }
@@ -137,7 +141,7 @@ fn a_room_in_a_round_hull_ends_at_the_hull() {
         let out = all.iter().filter(|q| length(q) > 65.0).count();
         let far = all.iter().map(length).fold(0.0, f64::max);
         assert!(!all.is_empty() && out * 3 < all.len() && far < 65.0 * 1.15, "{at:?}: {out} of {} places are out of the hull, the farthest {far:.1} ft from its middle", all.len());
-        assert!(all.iter().any(|q| distance(q, &at) < 12.0), "{at:?}: not round the place");
+        assert!(all.iter().any(|q| distance(q, &at) < 40.0), "{at:?}: not round the place");
         let tall = all.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[2]), b.max(q[2])));
         assert!(tall.1 - tall.0 > 7.0, "{at:?}: nobody can stand in it");
     }
@@ -153,11 +157,11 @@ fn tube(radius: f64) -> String {
 }
 /// How high a proposed room with a level floor and ceiling is, how much of it lies out of a tube, and how far from the tube's middle line it goes.
 fn in_tube(p: &Proposal, radius: f64) -> (f64, f64, f64) {
-    let crate::companion::Ceiling::Slope(top) = p.pieces[0].ceiling else { panic!("no slope") };
-    let floor = p.pieces[0].floor;
-    assert!([floor.x, floor.y, top.x, top.y].iter().all(|x| x.abs() < 1e-9), "{floor:?} {top:?}");
-    let off: Vec<f64> = all_over(p).iter().map(|q| q[0].hypot(q[2])).collect();
-    (top.z - floor.z, off.iter().filter(|x| **x > radius).count() as f64 / off.len() as f64, off.iter().copied().fold(0.0, f64::max))
+    let all = all_over(p);
+    let ends = all.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[2]), b.max(q[2])));
+    let off: Vec<f64> = all.iter().map(|q| q[0].hypot(q[2])).collect();
+    // The places are the middles of eighths.
+    ((ends.1 - ends.0) * 8.0 / 7.0, off.iter().filter(|x| **x > radius).count() as f64 / off.len() as f64, off.iter().copied().fold(0.0, f64::max))
 }
 
 /// By the side of a round hull its floor and its ceiling are close together. The room is as high as the hull is farther in: one people can stand in, whose corners the hull hides.

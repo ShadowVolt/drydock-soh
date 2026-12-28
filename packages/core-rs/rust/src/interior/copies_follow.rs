@@ -8,7 +8,8 @@
 //!   then taken with those moves in it.
 //! - **Where a copy stands is its own.** Everything is by the frame of one of its rooms, one that the step left where it was if there is any.
 //! - **Several changed at once:** each gives its change to the others, and where two were changed in the same thing, each keeps its own.
-//! - **Joints to rooms that aren't in the copy** go by their place (`joints_beside`), as they do when it is made, and the readings are without them.
+//! - **Joints to rooms that aren't in the copy** go by their place (`joints_beside`), as they do when it is made, and the readings are without them. With a floor each goes by its own copy's
+//!   (joint_floors.rs `beside_copies`), and one that comes apart is named. One that can't be where the first one's is stays where it is and is asked again whenever that is changed.
 //! - **What several copies stand at,** such as the ring that twelve open onto, is made again once for all of them (work.rs `made_once`).
 //! - A copy that can't follow stays as it was, with a note, and the step stands.
 
@@ -18,7 +19,9 @@ use super::arrange::hand_over;
 use super::extent::{middle_of, part_bounds, rough_outline, space_corners};
 use super::runs::leg_place;
 use super::shape::floor_at;
-use super::links::{remove_link, rooms_of, LinkPatch, SetRoomLink};
+use super::follow::apart_since;
+use super::joint_floors::{beside_copies, lifted, place_lifted};
+use super::links::{gap_words, remove_link, rooms_of, LinkPatch, SetRoomLink};
 use super::place::overlaps;
 use super::platforms::{host_of, platform_of};
 use super::save_room::parts_and_joints;
@@ -34,7 +37,8 @@ use crate::build::prop_update::UpdatePropsCommand;
 use crate::build::rooms::group_text;
 use crate::companion::drop::drop_placed_parts;
 use crate::companion::placed_props::{link_value, room_value, with_placed_props};
-use crate::companion::rooms::link_frame;
+use crate::companion::room_look::with_key;
+use crate::companion::rooms::{is_rigid, link_frame};
 use crate::companion::{changed_keys, CachedProp, Companion, LibraryRef, PlacedPart, PlacedProp, PlacedProps, PlacedRoom, Rec, RoomLink, RoomLinkKind, RoomRecord, RoomsEntry, Space, Text};
 use crate::format::errors::SohError;
 use crate::format::part_types::{ROOM, ROOM_VOID};
@@ -43,6 +47,7 @@ use crate::js::map::JsMap;
 use crate::model::edit::{run, Cx, Done, Edit, Made, Op, State};
 use crate::model::mat4::{apply_point, identity, invert_affine, multiply, translation, Mat4};
 use crate::vec3::{cross, distance, dot, length, scale, sub, Vec3};
+use crate::wire::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -561,10 +566,20 @@ fn follow(before: &State, user: &State, s: &CopySet, from: usize, to: &[usize], 
         }
     }
 
-    // ---- its joints to rooms beside it
+    // ---- its joints to rooms beside it: with the floors of rooms that were given another shape just now, and then as the first one's went
     let from_old = invert_affine(&frame(before)?)?;
+    let ship_rooms = ship.companion().rooms.clone().unwrap_or_default();
+    let shaped = |(a, b): &(Arc<RoomRecord>, Arc<RoomRecord>)| a.seen != b.seen && !is_redrawn(a, b) && !matches!(b.seen, Space::Body(_));
+    let given: Vec<Text> = to.iter().flat_map(|t| s.rooms[*t].iter().zip(&pairs)).filter(|(_, p)| shaped(p)).map(|x| x.0.clone()).collect();
+    if !given.is_empty() {
+        now.run(WithFloors { was: ship_rooms.clone(), rooms: given, copies: to.iter().map(|t| set.rooms[*t].clone()).collect() })?;
+    }
     let others: Vec<Beside> = to.iter().zip(&places).map(|(t, place)| Beside { rooms: &set.rooms[*t], was: multiply(place, &from_old), is: multiply(place, &to_new) }).collect();
     let mut said = joints_beside([before, user], &set.rooms[from], &others, &mut now);
+    if let Some(e) = &now.state.companion().rooms {
+        let beside = |l: &RoomLink| to.iter().any(|t| touches(l, &set.rooms[*t]) && !is_within(l, &set.rooms[*t]));
+        said.extend(apart_since(&ship_rooms, e, &beside));
+    }
     // ---- a copy that got larger may reach into what is beside it
     let (mut stand, mut stood) = (HashMap::new(), HashMap::new());
     for (_, k) in to.iter().flat_map(|t| s.rooms[*t].iter().enumerate()).filter(|(i, _)| shapes[*i]) {
@@ -742,9 +757,24 @@ impl JointLike {
     }
 }
 
+/// The key of a joint's fields with the place its linked copy's would give it, where it has no wall, in the frame of the copy's first room and as if no floor had been raised: so it is still known for the
+/// one that follows that. It is gone once the joint is moved. A version that doesn't know it writes it back.
+pub(super) const SHOULD_BE: &str = "shouldBe";
+
+fn should_be(l: &RoomLink) -> Option<Mat4> {
+    is_rigid(l.extra.as_ref()?.get(SHOULD_BE))
+}
+
+/// A change to a joint of a copy, with the copy's name and what `SHOULD_BE` keeps where it can't be.
+struct SetLike {
+    x: SetRoomLink,
+    name: String,
+    place: Mat4,
+}
+
 enum JointStep {
     Remove(Text),
-    Set(SetRoomLink),
+    Set(SetLike),
     Make(JointLike),
 }
 
@@ -752,7 +782,30 @@ impl JointStep {
     fn on(&self, w: &mut Work) -> Result<(), SohError> {
         match self {
             JointStep::Remove(link) => w.quietly(|w| remove_link(w, link)),
-            JointStep::Set(x) => w.quietly(|w| x.on(w)),
+            JointStep::Set(SetLike { x, name, place }) => {
+                // The room beside this copy is another one than beside the first, or stands elsewhere to it. Where that has no wall for it the joint stays where it is, joined, and gets the outline there.
+                let mut tried = w.clone();
+                tried.quietly(|w| x.on(w))?;
+                if let (None, Some(g)) = (w.link(&x.link)?.gap, tried.link(&x.link)?.gap) {
+                    let mut here = w.clone();
+                    let own = SetRoomLink { link: x.link.clone(), patch: LinkPatch { outline: x.patch.outline.clone(), ..LinkPatch::default() } };
+                    let is = w.link(&x.link)?;
+                    let same = |o: &super::given::Outline| o.0.len() == is.outline.len() && o.0.iter().zip(&is.outline).all(|(a, b)| a.bulge == b.bulge && (0..2).all(|k| (a.at[k] - b.at[k]).abs() < 1e-6));
+                    if own.patch.outline.as_ref().is_some_and(|o| !same(o)) {
+                        here.quietly(|w| own.on(w))?;
+                        if here.link(&x.link)?.gap.is_none() {
+                            *w = here;
+                        }
+                    }
+                    let l = w.link(&x.link)?;
+                    let to = Value::List(place.iter().map(|x| Value::Num(*x)).collect());
+                    w.set_link(&x.link, RoomLink { extra: with_key(l.extra.clone(), SHOULD_BE, Some(to)), ..(*l).clone() });
+                    w.note(not_the_same(name, gap_words(g.why)));
+                    return Ok(());
+                }
+                *w = tried;
+                Ok(())
+            }
             JointStep::Make(x) => x.on(w),
         }
     }
@@ -792,6 +845,29 @@ fn is_there(e: &Arc<RoomsEntry>, l: &RoomLink, (at, outline): &(Mat4, super::giv
     e.links.iter().any(|(k, m)| m.kind == l.kind && is_joint(m) && !but.contains(k) && link_frame(e, m).is_some_and(|at| one_rim(&own, &rim(&at, &m.outline), 0.01)))
 }
 
+fn not_the_same(name: &str, why: &str) -> String {
+    format!("{name} didn't get the same connection as its linked copy: {why}.")
+}
+
+/// Has the joints beside copies that were given another shape go with their floors.
+struct WithFloors {
+    was: Arc<RoomsEntry>,
+    rooms: Vec<Text>,
+    copies: Vec<Vec<Text>>,
+}
+
+impl Op for WithFloors {
+    fn label(&self) -> String {
+        "Change the connections of linked copies".to_owned()
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        let mut w = Work::begin(before)?;
+        beside_copies(&mut w, &self.was, &self.rooms, &|l| self.copies.iter().any(|c| is_within(l, c)))?;
+        Ok(w.finish(before))
+    }
+}
+
 /// Another copy of the one whose joints are followed, with what takes a place at that one to its place at this: before the step, and after it.
 struct Beside<'a> {
     rooms: &'a [Text],
@@ -804,17 +880,21 @@ fn joints_beside([before, user]: [&State; 2], mine: &[Text], others: &[Beside], 
     let (Some(was), Some(is)) = (before.companion().rooms.clone(), user.companion().rooms.clone()) else { return vec![] };
     let e = now.state.companion().rooms.clone().unwrap_or_default();
     let beside = |l: &RoomLink, of: &[Text]| is_joint(l) && touches(l, of) && !is_within(l, of);
-    // Where a joint of the first copy is in the other.
-    let there = |e: &Arc<RoomsEntry>, l: &Arc<RoomLink>, over: &Mat4| link_frame(e, l).map(|at| joint_by(over, &at, &l.outline));
+    // Where a joint of the first copy is in the other, but for how far up floors took it: each goes by its own.
+    let own = |e: &Arc<RoomsEntry>, l: &Arc<RoomLink>| place_lifted(e, l, 0.0);
+    let there = |e: &Arc<RoomsEntry>, l: &Arc<RoomLink>, over: &Mat4| own(e, l).map(|at| joint_by(over, &at, &l.outline));
+    let name_of = |x: &Beside| x.rooms.first().and_then(|k| e.rooms.get(k)).map_or_else(|| "A linked copy".to_owned(), |r| r.name.to_string());
     let mut steps: Vec<(&Beside, Arc<JointStep>)> = vec![];
     let mut doors = false;
     for x in others {
         // Its counterpart, when the step began.
         let like = |l: &Arc<RoomLink>| -> Option<Text> {
             let (at, o) = there(&was, l, &x.was)?;
-            let own = rim(&at, &o.0);
-            let is_it = |m: &Arc<RoomLink>| m.kind == l.kind && beside(m, x.rooms) && link_frame(&was, m).is_some_and(|at| one_rim(&own, &rim(&at, &m.outline), 0.01));
-            was.links.iter().find(|(_, m)| is_it(m)).map(|(k, _)| k.clone())
+            let first = rim(&at, &o.0);
+            let is_it = |m: &Arc<RoomLink>| m.kind == l.kind && beside(m, x.rooms) && own(&was, m).is_some_and(|at| one_rim(&first, &rim(&at, &m.outline), 0.01));
+            // One that couldn't follow before is at another place, and keeps where it should be.
+            let stayed = |m: &Arc<RoomLink>| m.kind == l.kind && beside(m, x.rooms) && should_be(m).zip(x.rooms.first().and_then(|k| was.rooms.get(k))).is_some_and(|(to, r)| within(&multiply(&r.frame, &to), &at, 0.01));
+            was.links.iter().find(|(_, m)| is_it(m)).or_else(|| was.links.iter().find(|(_, m)| stayed(m))).map(|(k, _)| k.clone())
         };
         let mut gone: Vec<Text> = vec![];
         for (_, l) in was.links.iter().filter(|(k, l)| beside(l, mine) && is.links.get(k).is_none()) {
@@ -841,19 +921,33 @@ fn joints_beside([before, user]: [&State; 2], mine: &[Text], others: &[Beside], 
                 }
             }
             let but: Vec<Text> = gone.iter().cloned().chain(old.filter(|_| other_kind).and_then(like)).collect();
+            let counterpart = old.map(|o| like(o).and_then(|k| Some((k.clone(), e.links.get(&k)?.clone()))));
+            // As far up as this copy's floors have it. A window that was moved by hand has its own place where it is now, and so has the copy's.
+            let up = match (&counterpart, old) {
+                (Some(Some((_, m))), Some(o)) if !other_kind => if l.kind == RoomLinkKind::Window && lifted(o).up != 0.0 && lifted(l).up == 0.0 { 0.0 } else { lifted(m).up },
+                _ => lifted(l).up,
+            };
+            let level = place.0;
+            let place = match place_lifted(&is, l, up) {
+                Some(at) => joint_by(&x.is, &at, &l.outline),
+                None => place,
+            };
             if is_there(&e, l, &place, &but) {
                 continue;
             }
             let make = |instead_of| JointStep::Make(JointLike { entry: is.clone(), like: k.clone(), m: x.is, rooms: mine.iter().cloned().zip(x.rooms.iter().cloned()).collect(), instead_of });
-            let step = match old.map(|o| like(o).and_then(|k| Some((k.clone(), e.links.get(&k)?.clone())))) {
+            let step = match counterpart {
                 // It has none, or one of its own at another place.
                 Some(None) => continue,
                 Some(Some((link, _))) if other_kind => make(Some(link)),
                 Some(Some((link, m))) => {
                     let (at, outline) = place;
+                    let first = x.rooms.first().and_then(|k| e.rooms.get(k)).and_then(|r| invert_affine(&r.frame).ok());
+                    let should = first.map_or(level, |to| multiply(&to, &level));
                     let turned = link_frame(&e, &m).is_some_and(|a| dot(&col(&a, 2), &col(&at, 2)) < 0.0);
                     let (at, outline) = if turned { (turned_about(&at), super::given::Outline(outline_across(&outline.0))) } else { (at, outline) };
-                    JointStep::Set(SetRoomLink { link, patch: LinkPatch { at: Some(at), outline: Some(outline), ..LinkPatch::default() } })
+                    let x = SetLike { x: SetRoomLink { link, patch: LinkPatch { at: Some(at), outline: Some(outline), ..LinkPatch::default() } }, name: name_of(x), place: should };
+                    JointStep::Set(x)
                 }
                 None => make(None),
             };
@@ -873,8 +967,7 @@ fn joints_beside([before, user]: [&State; 2], mine: &[Text], others: &[Beside], 
         match now.told(JointSteps { all: vec![step], doors }) {
             Ok(told) => said.extend(told),
             Err(why) => {
-                let name = x.rooms.first().and_then(|k| e.rooms.get(k)).map_or_else(|| "A linked copy".to_owned(), |r| r.name.to_string());
-                said.push(format!("{name} didn't get the same connection as its linked copy: {}.", clause(&why)));
+                said.push(not_the_same(&name_of(x), &clause(&why)));
             }
         }
     }

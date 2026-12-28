@@ -6031,14 +6031,17 @@ const BASE = {
     kinds: { plate: 'Plate', block: 'Block' },
     chamfer: 'Chamfer',
     removeTip: 'Takes this plate away.',
-    /** What the status bar says of a bevel once it is made. */
+    /** What the status bar says of a bevel once it is made: the first few `places` ("at (1.2, 0, 3.05) m"), `more` for the rest, and the least `width` there ("4.7 cm"). */
     bevel: {
-      /** `n` edges, the first few by their places ("at (1.2, 0, 3.05) m"), `more` for the rest. */
-      sharp: (n: number, places: readonly string[], more: number) => `${Number(n) === 1 ? '1 edge' : `${Number(n)} edges`} stayed sharp where the bevel can't go: ${places.join(', ')}${Number(more) ? ` and ${Number(more)} more` : ''}.`,
-      over: 'The flat faces beside the edges were too small, so the bevel goes over the surface around them.',
-      /** `width` the narrowest it got ("4.7 cm"), then the first few places, `more` for the rest. */
-      narrower: (width: string, places: readonly string[], more: number) => `The bevel is narrower where there is no room, down to ${width}: ${places.join(', ')}${Number(more) ? ` and ${Number(more)} more` : ''}.`,
-      fewer: (places: readonly string[], more: number) => `The round has fewer segments where more would leave slivers: ${places.join(', ')}${Number(more) ? ` and ${Number(more)} more` : ''}.`,
+      /** With no room for a bevel. */
+      sharp: (places: readonly string[], more: number) => `Edges left sharp: ${places.join(', ')}${Number(more) ? ` and ${Number(more)} more` : ''}.`,
+      /** Nowhere as wide as asked for. */
+      narrower: (width: string, places: readonly string[], more: number) => `Narrower edges, down to ${width}: ${places.join(', ')}${Number(more) ? ` and ${Number(more)} more` : ''}.`,
+      /** Tight spots on edges that are as wide as asked for elsewhere. */
+      spots: (width: string, places: readonly string[], more: number) => `Narrower spots, down to ${width}: ${places.join(', ')}${Number(more) ? ` and ${Number(more)} more` : ''}.`,
+      /** Corners with no room for a round one. */
+      flat: (places: readonly string[], more: number) => `Corners closed flat: ${places.join(', ')}${Number(more) ? ` and ${Number(more)} more` : ''}.`,
+      fewer: (places: readonly string[], more: number) => `Edges in fewer segments: ${places.join(', ')}${Number(more) ? ` and ${Number(more)} more` : ''}.`,
     },
     /** Bevel with no edge picked. */
     pickEdges: 'Select the edges to bevel in the view.',

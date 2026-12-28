@@ -10,6 +10,9 @@ import {
   pngSize, type ReferenceImage, type ReferencePlane, type ReferenceView, type TextureKind, type TextureRequest, type UvSelection,
 } from '@drydock-soh/core/api';
 import { op } from '@drydock-soh/core-rs';
+import { edgesText, isOpen, placesIn, placesText, placeWords } from '../open-places';
+import { partText } from '../part-words';
+import { questions } from '../questions';
 import { OpenedAnother, type Session } from '../session';
 import { volumeLines } from './part-distances';
 import { readPlanePicture } from './references';
@@ -598,18 +601,43 @@ const memoryBreakdownTool: ToolDef = {
   },
 };
 
+const FAULT_FIELDS = { part: { type: 'integer', description: 'one part alone: whether it is closed, its open edges by their ends, and its faults' } } as const;
+
+/** Of the open parts, those told with where they are open, and the numbers listed of the rest. */
+const OPEN_PARTS = 5, OPEN_NUMBERS = 30;
+
 const shapeNotesTool: ToolDef = {
   name: 'find_shape_faults',
   description:
-    "The shape faults of the open design: faces lit from behind (their stored normals point away from the side they show), collapsed and sliver faces, T-junctions, void shells the game's inside test misreads, ragged seams, thin wedges, flat bands on a smooth part, shading lines, and the triangle budget. " +
+    "The shape faults of the open design: hull parts that are open, and where; faces lit from behind (their stored normals point away from the side they show), collapsed and sliver faces, T-junctions, void shells the game's inside test misreads, ragged seams, thin wedges, flat bands on a smooth part, shading lines, and the triangle budget. " +
     "They don't block Finalize but show as dark faces, seams or holes in the game. Changes nothing.",
   more: "Pieces turned inside out are in check (piece-inside-out); an open sheet that looks the wrong way is in neither, and render_view with face_orientation shows it.",
-  inputSchema: objectSchema({}),
+  inputSchema: objectSchema(FAULT_FIELDS),
   async handler(s, input): Promise<ToolResult> {
-    readInput('find_shape_faults', {}, input);
-    const notes = shapeNotes(s.requireDoc('find_shape_faults').design);
-    if (!notes.length) return { text: 'No shape faults.' };
-    const lines = [`${plural(notes.length, 'shape note')}:`];
+    const { part } = readInput('find_shape_faults', FAULT_FIELDS, input);
+    const on = s.pairNow(s.requireDoc('find_shape_faults'));
+    if (part !== undefined && !questions.part(on.design, part)) throw new ToolRefused(`find_shape_faults: there is no part ${part}`);
+    const notes = shapeNotes(on.design).filter((p) => part === undefined || (p.parts.includes(part) && p.id !== 'triangle-budget'));
+    const lines: string[] = [];
+    if (part === undefined) {
+      const open = questions.joins(on, null).skipped;
+      if (!notes.length && !open.length) return { text: 'No shape faults.' };
+      lines.push(`${plural(notes.length + open.length, 'shape note')}:`);
+      for (const id of open.slice(0, OPEN_PARTS)) {
+        const places = placesIn(on.design, id);
+        lines.push(`- open: ${partText(on.companion.names, id)} is open${places.length ? ` at ${placesText(places)}` : ''}. Its joins aren't looked at while it is.`);
+      }
+      const rest = open.slice(OPEN_PARTS);
+      if (rest.length) lines.push(`- open: ${plural(rest.length, 'more part')}: ${rest.slice(0, OPEN_NUMBERS).join(', ')}${rest.length > OPEN_NUMBERS ? ` and ${rest.length - OPEN_NUMBERS} more` : ''}. part: <number> gives one's.`);
+    } else {
+      const places = isOpen(on, part) ? placesIn(on.design, part) : [];
+      lines.push(places.length ? `${partText(on.companion.names, part).replace(/^p/, 'P')} is open at ${places.length === 1 ? '1 place' : `${places.length} places`}:` : `${partText(on.companion.names, part).replace(/^p/, 'P')} is closed.`);
+      for (const p of places.slice(0, 12)) {
+        lines.push(`- ${placeWords(p)}`, `  ${edgesText(p)}`);
+      }
+      if (places.length > 12) lines.push(`and ${places.length - 12} more places`);
+      if (notes.length) lines.push(`${plural(notes.length, 'shape note')}:`);
+    }
     for (const p of notes) {
       const parts = p.parts.length > 12 ? `${p.parts.slice(0, 12).join(', ')} and ${p.parts.length - 12} more` : p.parts.join(', ');
       lines.push(`- ${p.id}: ${p.title}${parts ? ` [parts ${parts}]` : ''}`, `  ${p.detail}`, `  What to do: ${p.fix}`);

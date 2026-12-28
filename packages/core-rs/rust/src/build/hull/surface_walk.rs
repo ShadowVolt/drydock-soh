@@ -42,6 +42,7 @@ use std::cell::{Cell, OnceCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 /// Adds the edits this file brings: none.
 pub fn register(_: &mut Makers) {}
@@ -138,8 +139,9 @@ pub(crate) fn on_segment(p: &Vec3, a: &Vec3, b: &Vec3) -> Vec3 {
 
 /// The cosine of SMOOTH_CREASE_DEG: two triangles whose normals are further apart meet at a crease.
 ///.
-fn cos_crease() -> f64 {
-    cos((SMOOTH_CREASE_DEG * std::f64::consts::PI) / 180.0)
+pub(crate) fn cos_crease() -> f64 {
+    static ONCE: OnceLock<f64> = OnceLock::new();
+    *ONCE.get_or_init(|| cos((SMOOTH_CREASE_DEG * std::f64::consts::PI) / 180.0))
 }
 
 // ------------------------------------------------------------------ points on the surface
@@ -231,7 +233,7 @@ fn facing(m: &HullMesh, i: u32) -> Option<Vec3> {
 }
 
 /// Whether the edge between triangles i and j bends more than SMOOTH_CREASE_DEG.
-fn creased(m: &HullMesh, i: u32, j: u32) -> bool {
+pub(crate) fn creased(m: &HullMesh, i: u32, j: u32) -> bool {
     match (facing(m, i), facing(m, j)) {
         (Some(a), Some(b)) => dot(&a, &b) < cos_crease(),
         _ => true,
@@ -413,6 +415,20 @@ pub fn walk(m: &HullMesh, from: &SurfacePoint, dir: &Vec3, dist: f64) -> Result<
 
 /// `walk`, with the mesh's `Around` made before.
 pub(crate) fn walk_on(m: &HullMesh, around: &Around, from: &SurfacePoint, dir: &Vec3, dist: f64) -> Result<WalkResult, SohError> {
+    walk_asking(m, around, from, dir, dist, &mut |_, _| false)
+}
+
+/// What a walk comes to on its way.
+pub(crate) enum Meets {
+    /// An edge between two corners: how far along it from the first, and how squarely, 1 straight at it and 0 along it.
+    Edge { ends: [u32; 2], along: f64, square: f64 },
+    /// A corner, and the direction in which the walk comes to it.
+    Corner { v: u32, dir: Vec3 },
+}
+
+/// `walk_on` for who knows of more edges that stop a walk: `stops` is told each edge and corner it comes to, the one it stops at too,
+/// with how far it has gone, and says whether it stops there, as at a crease.
+pub(crate) fn walk_asking(m: &HullMesh, around: &Around, from: &SurfacePoint, dir: &Vec3, dist: f64, stops: &mut dyn FnMut(Meets, f64) -> bool) -> Result<WalkResult, SohError> {
     let what = "can't walk on the surface";
     let t0 = check_point(m, from, what, "the start")?;
     if !dir.iter().all(|x| x.is_finite()) || !(len(dir) > 0.0) {
@@ -608,6 +624,9 @@ pub(crate) fn walk_on(m: &HullMesh, around: &Around, from: &SurfacePoint, dir: &
         let Some(hit_v) = hit_v else {
             // Across edge a-b into the triangle on its other side: the same place along the edge, and the same angle to it.
             let x = lerp(pos(a), pos(b), along / le);
+            if stops(Meets::Edge { ends: [a, b], along, square: cross2(&d, &eu) }, dist - left) {
+                return stop(WalkResultStopped::Crease, x);
+            }
             let key = key_of(a, b);
             let uses = around.on(key);
             if uses.len() != 2 {
@@ -646,6 +665,9 @@ pub(crate) fn walk_on(m: &HullMesh, around: &Around, from: &SurfacePoint, dir: &
         };
         // Through corner hit_v: half the angle round it on each side.
         let hit = *pos(hit_v);
+        if stops(Meets::Corner { v: hit_v, dir: in_space(t, &q, d) }, dist - left) {
+            return stop(WalkResultStopped::Crease, hit);
+        }
         let Some(fan) = fan_of(m, around, hit_v, t) else { return stop(WalkResultStopped::OpenEdge, hit) };
         if fan.iter().any(|f| !layout(f.tri).ok) {
             return stop(WalkResultStopped::Degenerate, hit);

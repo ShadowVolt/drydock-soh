@@ -5,6 +5,8 @@
 // A NaN is no yes.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
+use super::net::beside_by;
+use super::ready::{Halt, Ready, ReadyLine, ReadyOn};
 use super::{KnifeLine, KnifeView};
 use crate::build::hull::faces::{faces_of, FaceKind, Faces};
 use crate::build::hull::frames::point_text;
@@ -30,6 +32,8 @@ const IN_LINE: &str = "the next point lies right behind the last one in this vie
 
 /// How squarely a face has to look at the view to be seen: the sine of 0.0001 degrees or so.
 const EDGE_ON: f64 = 1e-6;
+/// How far from a corner that a line passes a named place may be that it takes in, in times as near as the line may be pulled.
+const NAMED_BY: f64 = 10.0;
 /// How far off a leg's plane the triangles that may hide it are gathered, so that a step a little beside it asks the same ones.
 const BAND_FT: f64 = 16.0 * SNAP_FT;
 
@@ -215,9 +219,11 @@ pub(super) struct Surface<'a> {
     in_unit: HashMap<u32, Vec<u32>>,
     units: RefCell<HashMap<u32, Option<Rc<Unit>>>>,
     /// The triangles at each point.
-    at: Vec<Vec<u32>>,
+    pub at: Vec<Vec<u32>>,
     /// The places of the points given.
     pub clicked: HashSet<u32>,
+    /// Flat faces that are taken by their triangles all the same, by their places in `Faces::all`: none for the tool.
+    pub apart: HashSet<u32>,
 }
 
 impl<'a> Surface<'a> {
@@ -226,7 +232,7 @@ impl<'a> Surface<'a> {
         for (i, t) in v.m.tris.iter().enumerate() {
             t.v.iter().for_each(|g| at[*g as usize].push(i as u32));
         }
-        Surface { v, faces: faces_of(v), pos: v.m.pos.clone(), made: vec![], on_edge: HashMap::new(), in_unit: HashMap::new(), units: RefCell::default(), at, clicked: HashSet::new() }
+        Surface { v, faces: faces_of(v), pos: v.m.pos.clone(), made: vec![], on_edge: HashMap::new(), in_unit: HashMap::new(), units: RefCell::default(), at, clicked: HashSet::new(), apart: HashSet::new() }
     }
 
     pub fn on(&self, node: u32) -> On {
@@ -240,10 +246,15 @@ impl<'a> Surface<'a> {
 
     /// A flat face goes by its place, the triangles of the others after those. One of more than two triangles is flat here as far as a joined face
     /// may be off its plane (model/faces_kept.rs): a ship scaled up scales that too.
-    fn unit_of_tri(&self, i: u32) -> u32 {
+    pub fn unit_of_tri(&self, i: u32) -> u32 {
         let f = self.faces.of_tri[i as usize];
         let whole = self.faces.all.get(f as usize).is_some_and(|x| (x.kind == FaceKind::Flat || (x.tris.len() > 2 && x.plane.off <= SNAP_FT)) && !x.loops.is_empty());
-        if whole { f } else { self.faces.all.len() as u32 + i }
+        if whole && !self.apart.contains(&f) { f } else { self.faces.all.len() as u32 + i }
+    }
+
+    /// The triangles of a unit, of one with no area too.
+    pub fn tris_of(&self, id: u32) -> Vec<u32> {
+        self.faces.all.get(id as usize).map_or_else(|| vec![id - self.faces.all.len() as u32], |f| f.tris.clone())
     }
 
     /// None for a triangle with no area.
@@ -331,13 +342,18 @@ impl<'a> Surface<'a> {
 
     /// The place `s` of the way along an edge from its lower point: an end or a place there already within SNAP_FT, else a new one.
     fn node_on(&mut self, e: [u32; 2], s: f64) -> u32 {
+        self.node_on_by(e, s, SNAP_FT)
+    }
+
+    /// `node_on`, for which only what lies within `by` is there already.
+    fn node_on_by(&mut self, e: [u32; 2], s: f64, by: f64) -> u32 {
         let [a, b] = e.map(|g| self.v.m.pos[g as usize]);
         let p = lerp_weighted(&a, &b, s);
         let (da, db) = (distance(&p, &a), distance(&p, &b));
-        if da.min(db) < SNAP_FT {
+        if da.min(db) < by {
             return if da <= db { e[0] } else { e[1] };
         }
-        if let Some(n) = self.nearest(self.made_on(e), &p) {
+        if let Some(n) = self.nearest_by(self.made_on(e), &p, by) {
             return n;
         }
         let n = self.make(p, On::Edge(e));
@@ -347,7 +363,12 @@ impl<'a> Surface<'a> {
 
     /// The place inside a unit at `p`: one there already within SNAP_FT, else a new one.
     pub fn node_in(&mut self, unit: u32, p: Vec3) -> u32 {
-        if let Some(n) = self.in_unit.get(&unit).and_then(|l| self.nearest(l, &p)) {
+        self.node_in_by(unit, p, SNAP_FT)
+    }
+
+    /// `node_in`, for which only what lies within `by` is there already.
+    pub fn node_in_by(&mut self, unit: u32, p: Vec3, by: f64) -> u32 {
+        if let Some(n) = self.in_unit.get(&unit).and_then(|l| self.nearest_by(l, &p, by)) {
             return n;
         }
         let n = self.make(p, On::Unit(unit));
@@ -357,7 +378,11 @@ impl<'a> Surface<'a> {
 
     /// The nearest of some places to `p` within SNAP_FT of it.
     pub fn nearest(&self, among: &[u32], p: &Vec3) -> Option<u32> {
-        let near = among.iter().map(|n| (distance(self.place(*n), p), *n)).filter(|x| x.0 < SNAP_FT);
+        self.nearest_by(among, p, SNAP_FT)
+    }
+
+    pub fn nearest_by(&self, among: &[u32], p: &Vec3, by: f64) -> Option<u32> {
+        let near = among.iter().map(|n| (distance(self.place(*n), p), *n)).filter(|x| x.0 < by);
         near.min_by(|x, y| x.0.total_cmp(&y.0)).map(|x| x.1)
     }
 
@@ -581,6 +606,105 @@ impl<'a> Surface<'a> {
             ways.push(way);
         }
         Ok((ways, None))
+    }
+
+    /// The node of a place given ready; None for a crossing without a name that lies inside a flat face, whose own cut is no edge.
+    fn ready_node(&mut self, r: &Ready) -> Result<Option<u32>, Halt> {
+        let unit = match r.on {
+            ReadyOn::Point(p) => return Ok(Some(p)),
+            ReadyOn::Edge([a, b], s) => {
+                let (e, s) = if a < b { ([a, b], s) } else { ([b, a], 1.0 - s) };
+                if self.is_side(e) {
+                    return Ok(Some(self.node_on_by(e, s, r.pull)));
+                }
+                if !r.named {
+                    return Ok(None);
+                }
+                self.units_at_edge(e).first().copied()
+            }
+            ReadyOn::Tri(t) => Some(self.unit_of_tri(t)),
+        };
+        let Some(u) = unit.and_then(|u| self.unit(u)) else { return Err(Halt::new(r.at, "a line comes to a triangle with no area")) };
+        let corners: Vec<u32> = u.rings.iter().flatten().copied().collect();
+        if let Some(c) = self.nearest_by(&corners, &r.at, r.pull) {
+            return Ok(Some(c));
+        }
+        let away = |e: &[u32; 2]| distance2_to_segment(&r.at, self.place(e[0]), self.place(e[1]));
+        let side = u.sides().map(|e| (away(&e), key(e))).filter(|x| x.0 < r.pull * r.pull).min_by(|x, y| x.0.total_cmp(&y.0));
+        let Some((_, e)) = side else { return Ok(Some(self.node_in_by(u.id, r.at, r.pull))) };
+        let (a, way) = (*self.place(e[0]), sub(self.place(e[1]), self.place(e[0])));
+        Ok(Some(self.node_on_by(e, clamp01(dot(&sub(&r.at, &a), &way) / dot(&way, &way)), r.pull)))
+    }
+
+    /// The places of a line given ready, as they are to be laid. A line that passes a corner as near as it may be pulled goes through that
+    /// corner (`lay`). If it kept its places on the edges that end there, just before the corner and after it, the three would lie all but in
+    /// a row, and needles would hang on them. So the corner stands for these too; for a named one, whose section would lean by it, only from
+    /// near by.
+    fn past_corners(&self, l: &ReadyLine, held: &HashSet<u32>) -> Vec<Ready> {
+        let mut out = l.places.clone();
+        let ends_at = |r: &Ready, c: u32| match r.on {
+            ReadyOn::Edge(e, _) => e.contains(&c) && self.is_side(key(e)) && (!r.named || distance2_to_segment(self.place(c), &r.at, &r.at) <= (NAMED_BY * r.pull).powi(2)),
+            _ => false,
+        };
+        let mut k = 1;
+        while k + 1 < out.len() {
+            let ReadyOn::Edge(e, _) = out[k].on else {
+                k += 1;
+                continue;
+            };
+            // The corner nearest to the line, with the last place on an edge of it.
+            let by = |c: u32| {
+                let last = (k..out.len() - 1).take_while(|j| ends_at(&out[*j], c)).last()?;
+                let off = (k - 1..=last).map(|j| distance2_to_segment(self.place(c), &out[j].at, &out[j + 1].at)).fold(f64::INFINITY, f64::min);
+                (off < out[k].pull * out[k].pull).then_some((off, c, last))
+            };
+            let Some((_, c, last)) = e.into_iter().filter(|c| !held.contains(c)).filter_map(by).min_by(|x, y| x.0.total_cmp(&y.0)) else {
+                k += 1;
+                continue;
+            };
+            for r in &mut out[k..=last] {
+                (r.at, r.on) = (*self.place(c), ReadyOn::Point(c));
+            }
+            k = last + 1;
+        }
+        out
+    }
+
+    /// Puts a line given ready on the surface, and gives the nodes of its named places with it. A step takes in the corners of its face
+    /// that it passes as near as its ends may be pulled, but for those `held`, which are taken out anyway.
+    pub fn lay(&mut self, l: &ReadyLine, held: &HashSet<u32>) -> Result<(Way, Vec<u32>), Halt> {
+        let (mut way, mut named) = (Way::default(), vec![]);
+        let mut before = 0.0;
+        for (k, r) in self.past_corners(l, held).iter().enumerate() {
+            let Some(node) = self.ready_node(r)? else { continue };
+            if r.named {
+                named.push(node);
+            }
+            let by = r.pull.min(std::mem::replace(&mut before, r.pull));
+            let Some(&last) = way.nodes.last() else {
+                way.nodes.push(node);
+                continue;
+            };
+            if last == node {
+                continue;
+            }
+            if self.shared_edge(last, node).is_some() {
+                way.nodes.push(node);
+                way.over.push(None);
+                continue;
+            }
+            let Some(u) = self.unit(self.unit_of_tri(l.over[k - 1])) else { return Err(Halt::new(r.at, "a line goes over a triangle with no area")) };
+            let (a, b) = (*self.place(last), *self.place(node));
+            let passed = u.rings.iter().flatten().filter(|c| **c != last && **c != node && !held.contains(c));
+            let mut passed: Vec<(f64, u32)> = passed.filter_map(|c| Some((beside_by(self.place(*c), &a, &b, by)?, *c))).collect();
+            passed.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+            passed.dedup_by_key(|x| x.1);
+            for n in passed.into_iter().map(|x| x.1).chain([node]) {
+                way.nodes.push(n);
+                way.over.push(Some(u.id));
+            }
+        }
+        Ok((way, named))
     }
 }
 

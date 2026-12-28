@@ -86,10 +86,10 @@ describe('after a step and after a refusal', () => {
     expect(await refusal(call(s, 'cut_part', { id: 1, cutter: { shapes: [] } }))).toContain("mode: 'subtract'");
   });
 
-  it('a script that sets a name is refused with the tool that does', async () => {
+  it('a script that sets a name sets it', async () => {
     const s = await started();
     await call(s, 'add_shape', box(10, 10, 10));
-    expect(await refusal(call(s, 'run_script', { description: 'name it', code: "api.setPartName(1, 'Aft post')" }))).toContain('name_part');
+    expect((await call(s, 'run_script', { description: 'name it', code: "api.setPartName(1, 'Aft post')" })).text).toContain('the part names changed');
   });
 
   it("a script reads a loft's sections back", async () => {

@@ -1405,8 +1405,8 @@ impl Op for BevelEdges {
         let faces = editable_part(d, id, &what)?;
         let rest = others(d, &[id]);
         let r = bevel_as(faces, &self.edges, o, &what, Some(rest))?;
-        // The strip and the corner patches carry on the texture of the faces round them.
-        let out = continue_uv_on(d, &r.faces, &made_off_surface(faces, &r.faces), None)?.faces;
+        // The strips and the corner patches carry on the texture of the faces beside them already, at its size.
+        let out = r.faces.clone();
         let width = metres(r.width, None);
         let how = if o.profile == Some(BevelOptionsProfile::Chamfer) { format!("chamfered {width}") } else { format!("rounded {width} in {}", count(r.segments, "segment")) };
         let more = if r.added >= 0.0 { format!("adding {}", count(r.added, "triangle")) } else { format!("with {} fewer triangle{}", -r.added, if r.added == -1.0 { "" } else { "s" }) };

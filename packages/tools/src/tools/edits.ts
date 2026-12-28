@@ -5,13 +5,18 @@
 // and its history as they were (Session.edit builds every edit's command before applying any).
 import { DETAIL_WRITTEN } from '@drydock-soh/core-rs';
 import { allocatedTotal, allocations, EDIT_DOCS, EDIT_OPS, EDIT_SIGNATURES, hullVolume, type ArgKind, type Design, type Edit, type EditOp } from '@drydock-soh/core/api';
-import { coreEdit, coreName, scriptName, toolName } from '../names';
+import { AS_EDIT, coreEdit, coreName, scriptName, toolName } from '../names';
+import type { Pair } from '../questions';
+import type { Tried } from '../session';
 import { ToolRefused, withoutExtensions, type JsonSchema, type ToolDef } from '../tool';
 import { wholeEdits } from './faces';
 import { GEAR_EDIT_TEXTS } from './gear';
 import { withLoftPreview } from './loft-preview';
 import { claudeWords, SENDS } from './room-tool';
 import { SHEET_FORMS, SHEET_TOOL_OPS } from './sheets';
+import { afterRoom, withOffers } from '../make-room';
+import { needsSources } from '../surface-sources';
+import { needsTrial, triedEdits, type NamedEdit } from '../tried-edits';
 
 /**
  * The JSON schema of each kind of edit argument; the one place that says what a kind looks like to the caller. The
@@ -65,7 +70,7 @@ const EDIT_MORE: Readonly<Partial<Record<EditOp, string>>> = Object.freeze({
   makeWindowFromPart:
     'Convert a Hull/Mesh canopy to a 3D Window: { "part": 7, "opts": { "room": "Bridge", "opacity": 0.25, "cutHull": true, "style": "flush" } }. Style "flush" (default) punches an open hull hole and turns the cut hull skin into two-sided glass; "canopy" punches an open hole and trims the shell to the exterior dome.\nConverts a Hull or Mesh part into a 3D Window part (such as a wrap-around canopy), optionally tied to a room and cutting the enclosing hull.',
   cutPart:
-    'The answer says whether the cut goes through, or how deep it stops and what is left behind it. The shape twisted cuts along a face between two edges in space: { "shapes": [{ "shape": "twisted", "args": [[p, q], [r, s], 10] }] }.\nCuts a Hull or Mesh part with a solid: a pocket, a hole through it, a boolean subtract, the part kept only inside it, or the two joined.',
+    'The answer says whether the cut goes through, or how deep it stops and what is left behind it, and names another part that runs through the hollow and fills it. The shape twisted cuts along a face between two edges in space: { "shapes": [{ "shape": "twisted", "args": [[p, q], [r, s], 10] }] }.\nCuts a Hull or Mesh part with a solid: a pocket, a hole through it, a boolean subtract, the part kept only inside it, or the two joined.',
   setCanopyWindow:
     'Update a canopy Window: { "part": 7, "opts": { "cutHull": false, "opacity": 0.4, "room": null, "style": "canopy" } }. Style "flush" (default) uses the cut hull skin as glass; "canopy" keeps the exterior dome outside crossing hulls.\nUpdates an existing 3D Window / canopy part: toggles healable hull cutting, sets glass opacity, and/or assigns or clears its room group.\nopts: optional cutHull, opacity, style and room (null clears group)',
   wrapHull:
@@ -211,7 +216,7 @@ const EDIT_MORE: Readonly<Partial<Record<EditOp, string>>> = Object.freeze({
   subdivideParts:
     'Subdivides Hull or Mesh parts: each level splits every face into four-sided faces, rounding the shape off (smooth) or keeping it exactly (flat).',
   bevelEdges:
-    'Bevels edges of a Hull or Mesh part, round or chamfered, cutting back the faces beside each in their own planes; edges named, or picked by angle.',
+    'Bevels edges of a Hull or Mesh part, round or chamfered, and closes every corner; a tight spot narrows only itself. Edges named, or picked by angle.',
   filletParts:
     'Fillets the join of two Hull or Mesh parts with a round strip; the first part takes the result, the second is deleted. One pair per call; more joins in turn.',
   symmetrizePart:
@@ -231,7 +236,7 @@ const EDIT_MORE: Readonly<Partial<Record<EditOp, string>>> = Object.freeze({
   dissolve:
     'Dissolves points, edges or faces of a Hull or Mesh part: the faces round them become one and are triangulated again, keeping the outline.\nelements: the points, edges or faces to dissolve. Dissolving an edge also takes out an end point left with exactly two edges, as Blender does, so one edge of a box leaves 5 faces',
   deleteElements:
-    'Deletes points, edges or faces of a Hull or Mesh part: the faces using them go, nothing moves, and the edge of the hole is relit.\nelements: the points, edges or faces to delete. A point or edge takes every face using it; a face goes whole',
+    'Deletes points, edges or faces of a Hull or Mesh part: the faces using them go, nothing moves, and the edge of the hole is relit. A box takes each face that lies in it, so a shape only partly in it is left open: the answer says which part is open then, and where. A whole shape goes by a face of it: { seed: 6, maxAngleDeg: 180 }.\nelements: the points, edges or faces to delete. A point or edge takes every face using it; a face goes whole',
   extrudeEdges:
     'Extrudes edges of a Hull or Mesh part (Blender\'s Extrude Edges) by an offset: an open edge grows a strip, an edge between two faces a fin.\nelements: the edges: { edges: [edge, ...] }, or { points: [[x, y, z], ...] } for the edges whose ends are both picked (never a diagonal across a four-sided face). Faces are refused: push_pull moves faces out',
   joinFaces:
@@ -355,9 +360,10 @@ const applyEditsTool: ToolDef = {
   description:
     'Applies several edits in order as one undo step. All or nothing: a refusal names the edit and nothing changes. ' +
     "op is an edit's name (moveElements) and args its arguments, mostly those of the tool move_elements. " +
+    'An edit\'s "as" names the part it makes, and "$name" in the args of a later edit is that part\'s id. ' +
     'Room and joint tools send other names (add_room: makeRoom; addRoom keeps no room), and sheet, mark and panel-line tools have their own fields. ' +
     'tool_help apply_edits lists every op and what those send.',
-  more: `The ops: ${TOLD_OPS.map(scriptName).join(', ')}.\nThe room and joint tools send: ${SENDS}.\n${SHEET_FORMS}\nIn UV and texture edits a face number takes the whole face, until an edit before them in the list may have changed, joined or deleted faces; from there on just the stored faces listed.`,
+  more: `setPartName(id, name) names a part. uniteParts(id, with) and replaceLoft(part, spec, clearCuts?) are the tools unite_parts and replace_loft.\nas: { op: 'addShape', args: [...], as: 'pod' }, and later { op: 'joinParts', args: [4, ['$pod']] }. Of an edit that makes several parts, '$pod.1' is the first; in a list, '$pod' is all of them. The answer has the numbers.\nThe ops: ${TOLD_OPS.map(scriptName).join(', ')}.\nThe room and joint tools send: ${SENDS}.\n${SHEET_FORMS}\nIn UV and texture edits a face number takes the whole face, until an edit before them in the list may have changed, joined or deleted faces; from there on just the stored faces listed.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -365,7 +371,7 @@ const applyEditsTool: ToolDef = {
         type: 'array',
         items: {
           type: 'object',
-          properties: { op: { type: 'string', enum: TOLD_OPS.map(scriptName) }, args: { type: 'array' } },
+          properties: { op: { type: 'string', enum: [...TOLD_OPS.map(scriptName), 'setPartName', ...Object.keys(AS_EDIT).filter((n) => n !== 'namePart')] }, args: { type: 'array' }, as: { type: 'string', description: 'a name for what it makes' } },
           required: ['op', 'args'],
           additionalProperties: false,
         },
@@ -386,13 +392,20 @@ const applyEditsTool: ToolDef = {
     // Each edit is checked, copied and named by the api when the command is built, so nothing runs until all are fine.
     const given = edits as Edit[];
     try {
-      const made = given.map(coreEdit);
-      const r = await s.edit(typeof label === 'string' ? label : 'edits', wholeEdits(s.requireDoc('apply_edits').design, made));
+      let made = given.map(coreEdit);
+      let tried: Tried | undefined;
+      if (needsTrial(edits as NamedEdit[])) {
+        const prepare = needsSources(made) ? await s.sourcesForEdits() : (l: Edit[]): Edit[] => l;
+        const on = s.requireDoc('apply_edits') as unknown as Pair;
+        const { design, companion } = on;
+        ({ edits: made, tried } = triedEdits({ design, companion }, edits as NamedEdit[], afterRoom(s.makeRoom, []), prepare, (e, l) => withOffers(e, design, companion, l)));
+      }
+      const r = await s.edit(typeof label === 'string' ? label : 'edits', wholeEdits(s.requireDoc('apply_edits').design, made), { tried });
       const notes = platformNotes(made);
       return notes.length ? { ...r, warnings: [...(r.warnings ?? []), ...notes] } : r;
     } catch (e) {
       // The core names a refused edit by its own name: say the one the caller wrote.
-      if (e instanceof Error) e.message = claudeWords(e.message).replace(/\bedit (\d+) \((\w+)\)/, (all, n, op) => (coreName(given[n - 1]?.op ?? '') === op ? `edit ${n} (${given[n - 1]!.op})` : all));
+      if (e instanceof Error) e.message = claudeWords(e.message).replace(/\bedit (\d+) \((\w+)\)/, (all, n, op) => (coreEdit(given[n - 1]!)?.op === op ? `edit ${n} (${given[n - 1]!.op})` : all));
       throw e;
     }
   },

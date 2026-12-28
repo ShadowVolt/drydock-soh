@@ -12,6 +12,7 @@ use super::gravity::{Patch, MIDDLE_FROM_FT};
 use super::kept::Print;
 use super::shape::Shell;
 use super::solid::{Build, Solid};
+use super::winding::winding;
 use crate::companion::{Ceiling, Corner, FitOptions, Piece, Slope};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
@@ -62,6 +63,8 @@ pub struct FitResult {
     /// part.
     pub pieces: Vec<Piece>,
     pub floor_error_ft: f64,
+    /// The place on the model's floor that is as far off, in the frame the model was given in.
+    pub floor_error_at: Option<Vec3>,
     /// The share of the floor people can stand on that was kept, 0 to 1.
     pub kept_share: f64,
     /// Columns that needed the winding number or a hole filled.
@@ -105,7 +108,7 @@ pub fn fit_walked(faces: &Arc<Mesh>, o: &FitOptions, cell_ft: f64, on_step: &mut
 }
 
 fn told(f: Fitted) -> Result<FitResult, SohError> {
-    let mut out = FitResult { floor_error_ft: f.error_ft, kept_share: f.kept_share, mended: f.mended, poor: f.poor, ..FitResult::default() };
+    let mut out = FitResult { floor_error_ft: f.error_ft, floor_error_at: f.error_at, kept_share: f.kept_share, mended: f.mended, poor: f.poor, ..FitResult::default() };
     for (i, l) in f.levels.iter().enumerate() {
         let mut key = format!("f{}", i + 1);
         if let Some(flat) = &l.flat {
@@ -236,6 +239,16 @@ pub(super) fn fit_model(faces: &ModelFaces, inside: bool, up: &dyn Fn(&Vec3) -> 
         }
     }
     m
+}
+
+/// The same for people inside hull parts, whose faces look away from them: `within` are places where they are. A bay or a step on the hull's outside has a floor under a roof as well, and is no room
+/// for that. Only a hull with an inner skin shows its faces to those inside.
+pub(super) fn fit_in_hull(faces: &ModelFaces, within: &[Vec3], up: &dyn Fn(&Vec3) -> Option<Vec3>) -> Model {
+    let away = within.iter().filter(|p| winding(&faces.tris, p) > 0.5).count();
+    if 2 * away > within.len() && volume(&faces.tris) >= 0.0 {
+        return Model::new(Arc::new(turned_over(&faces.tris)), Air::Inside);
+    }
+    fit_model(faces, true, up)
 }
 
 impl Model {

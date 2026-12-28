@@ -6234,7 +6234,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
           width: {
             type: 'number',
             exclusiveMinimum: 0,
-            description: "feet each face beside an edge is cut back, measured in that face. Beside a cut or a union, where the faces are too small for that, the edge is rounded over the surface instead; an edge at an inner corner, or with no room, stays crisp and is named in the note. Refused where nothing can be rounded, with the widest that fits where the width would pass a face's far end. A run of edges shorter than about four widths is too short; where less than a quarter of a run has room, it stays crisp as a whole. Known limits: an edge that ends at a corner of four or more faces gets a flat face across its end, and is refused where the faces past it leave no room for one",
+            description: "feet from the edge to where the bevel begins on either side, measured over the surface. A place with less room gets a narrower strip there alone; an edge with no room stays sharp. The note names both. A bevel that stops where the edge goes on runs out to a point over about twice its width. Refused where no edge has room, with the widest that fits. A body takes one width for all its edges, and is refused where that doesn't fit",
             "x-unit": 'ft',
           },
           segments: {
@@ -11969,7 +11969,7 @@ Detail the hull skin directly instead of stacking separate lofts:
 - Split topology: loop_cut (quad ring), knife_cut (custom outline, project: true for 3D points), slice_part (plane trim or chine split).
 - Booleans and joins: cut_part (pocket, hole, subtract, intersect, union; union makes two parts one skin, and on a loft, form or body change_or_remove_cut takes it out again), fillet_parts (radius: "max" for largest fit), bridge_openings (tube between openings).
 - Edges, shells and smoothing: bevel_edges, subdivide_parts (weighted creases), extrude_edges (lip/flange), shell_part (wall thickness), add_plates (raised plates/blocks), conform_to_surface, make_canopy_window.
-- Edges beside a cut or a union: bevel_edges rounds them too. Where the faces there are too small to cut back, it goes over the surface instead. At an inner corner the two edges of one kind are rounded and the odd one stays crisp, and a round that ends partway narrows to a point over about twice its width. The note names every edge left crisp.
+- Bevels: bevel_edges takes any number of edges at once, those beside a cut or a union too, and closes every corner. A tight spot narrows only itself, an edge between two narrow corners is even, and an edge with no room stays sharp. The note names the places.
 - Turned shapes with a groove (nozzle, collar): a profile with the groove in it, revolved (add_part_of_type's shape "revolve", or api.revolve in a script).
 - Whole-part and element edits: deform_part (taper/twist/bend), array_part (line/radial), move_elements (with falloff for soft bulges), slide_elements (keeps flat sides flat), join_parts, separate_parts.
 

@@ -121,10 +121,7 @@ export const overRust: ToolQuestions = {
 
   step,
   trialRuns: () => ({
-    one(pair, edit) {
-      const { design, companion } = trial(pair, [edit]);
-      return { design, companion };
-    },
+    one: (pair, edit) => trial(pair, [edit]),
     build(made, last, ahead) {
       const wrapped = made.wrapped !== made.picked;
       const { design, companion } = wrapped ? trial(last, made.wrapped) : ahead;

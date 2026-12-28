@@ -19,6 +19,7 @@ use super::follow::{attached_go_along, follow, plan_shift, say_apart, Shift};
 use super::given::RoomRef;
 use super::gravity::{down_at, fit_notes};
 use super::hands::{As, Grab, GrabAsk, Held, Named, PullTo, Which};
+use super::joint_floors::{joints_with_floors, made_with, say_steps};
 use super::kept::{Kept, RoomKept};
 use super::looks::{retie, worn};
 use super::make::{hand_on_anew, remake, remake_edges, Remake};
@@ -360,9 +361,13 @@ fn reshaped(w: &mut Work, start: &State, key: &Text, next: RoomRecord, goes: Goe
     let mut what = follow(w, start, &shift, &moved, &plan)?;
     touch(w, start, key, &mut what)?;
     let left = hand_on_anew(w, key, &had)?;
+    let (was, now) = (start.companion().rooms.clone().unwrap_or_default(), w.room(key)?);
+    let on_floors = joints_with_floors(w, &was, &[(key.clone(), now)], &|_| true)?;
+    made_with(w, &on_floors, &mut what)?;
     let settled = w.rooms();
     remake(w, &what)?;
-    say_apart(w, std::slice::from_ref(key), &settled);
+    say_apart(w, std::slice::from_ref(key), &settled)?;
+    say_steps(w, &on_floors)?;
     if let Some(left) = left {
         retie(w, left, std::slice::from_ref(key))?;
     } else if attached_go_along(w, start, &mut HashSet::new())? {
@@ -566,7 +571,7 @@ pub(super) fn take_body(w: &mut Work, key: &Text, to: &BodyDrawing) -> Result<()
 // ------------------------------------------------------------------ its surfaces
 
 /// cos 45°: what leans less is a floor or a ceiling.
-const STANDS: f64 = std::f64::consts::FRAC_1_SQRT_2;
+pub(super) const STANDS: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
 /// The way up in a room at a place, in its frame: against its down. Square to each floor, and where there is none, it is the room's own.
 fn up_in(r: &RoomRecord, at: &Vec3) -> Vec3 {

@@ -12,6 +12,7 @@
 //
 // How an edit runs on what the ones before it left is the core's own (questions.trialRuns).
 import type { Design, Edit } from '@drydock-soh/core/api';
+import { didOf, givenAgain, type Did } from '../ids-told';
 import { scriptName } from '../names';
 import { questions, type Pair, type Step, type TrialRuns } from '../questions';
 
@@ -27,6 +28,8 @@ export type CheckDesign = (d: Design) => void;
 interface Pending {
   readonly n: number;
   readonly op: string;
+  /** The parts it made and took away. */
+  readonly did: Did;
 }
 
 /** The edits made since the last read. */
@@ -43,6 +46,7 @@ export class Trial {
   /** What was said of each group that was refused and dropped, for the script's answer: a script may catch the refusal and say nothing. */
   readonly dropped: string[] = [];
   private readonly runs: TrialRuns;
+  private readonly done: Did[] = [];
   private last: Pair;
   private group: Group;
   private calls = 0;
@@ -61,6 +65,11 @@ export class Trial {
     return [...this.steps.flatMap((s) => s.given), ...(this.group.step?.given ?? [])];
   }
 
+  /** The numbers that were a part's when the script started and are a new part's as the edits so far leave the design. */
+  get again(): number[] {
+    return givenAgain([...this.done, ...this.group.edits.map((e) => e.did)]);
+  }
+
   /** The design and companion the next edit will run on. */
   get ahead(): Pair {
     return this.group.ahead;
@@ -73,9 +82,9 @@ export class Trial {
 
   /**
    * Adds `edit` to the group under way, throwing what it or `check` (given the design before the rebuild) refuses, with
-   * the group as it was.
+   * the group as it was. Gives the parts it made and took away.
    */
-  add(edit: Edit, check?: CheckDesign): void {
+  add(edit: Edit, check?: CheckDesign): Did {
     const n = ++this.calls;
     const { edits, step, ahead } = this.group;
     // Prepared by itself: an edit gets the pictures it would get in a call of its own, whatever comes after it.
@@ -89,11 +98,13 @@ export class Trial {
     let pair = again ? this.last : ahead;
     for (let i = ran.length; i < list.length; i++) {
       const inner = next.inner[i]!;
-      pair = this.runs.one(pair, inner);
-      ran.push({ n: edits[i]?.n ?? n, op: inner.op });
+      const { design, companion, change } = this.runs.one(pair, inner);
+      pair = { design, companion };
+      ran.push({ n: edits[i]?.n ?? n, op: inner.op, did: didOf(change) });
     }
     check?.(pair.design);
     this.group = { edits: ran, step: next, ahead: pair };
+    return ran.at(-1)!.did;
   }
 
   /**
@@ -109,6 +120,7 @@ export class Trial {
       keep();
       this.last = pair;
       this.steps.push(step);
+      this.done.push(...edits.map((e) => e.did));
     } catch (e) {
       const said = groupRefusal(e, edits, step);
       this.dropped.push(said.message);

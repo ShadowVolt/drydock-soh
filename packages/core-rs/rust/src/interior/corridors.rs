@@ -6,6 +6,7 @@ use super::contents::is_joint;
 use super::extent::refuse;
 use super::follow::{end_of, follow, nearest_share, side_doors, EndMoved, FollowPlan, Shift, Stretch};
 use super::given::{Outline, RoomRef};
+use super::joint_floors::{ends_by, joints_for_floors, made_with, say_steps, Went};
 use super::links::{add_joint, check_outline, gap_words, room_name, up_at, JointKind, LinkSpec, Side};
 use super::make::{make_room, remake, walked_too, NewShapeOpts, RoomOpts, RoomShape, SpaceShape};
 use super::moves::{listed, outside_note};
@@ -20,6 +21,7 @@ use crate::companion::drop::link_part_ids;
 use crate::companion::{Companion, GapReason, GravityArea, GravityDown, InteriorLight, Leg, LinkEnd, LinkOn, RoomRecord, RoomSurfaces, Run, Space, Text};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
+use crate::format::parts::PartId;
 use crate::format::units::FEET_PER_METER;
 use crate::js::jsmath::{atan, hypot2, sin};
 use crate::model::args::FromValue;
@@ -355,9 +357,8 @@ pub(super) fn run_notes(w: &mut Work, key: &Text) -> Result<(), SohError> {
     let mut ends = vec![];
     if !run.closed {
         for end in [RunEnd::Start, RunEnd::End] {
-            let m = door_at(run, end)?;
-            let out = scale(&col(&m, 2), -1.0);
-            ends.push(Door { at: col(&m, 3), out });
+            let door = end_door(&door_at(run, end)?, run.height);
+            ends.push(Door { out: scale(&door.out, -1.0), ..door });
         }
     }
     let field = field_round(w.design(), w.companion(), Some(key), &r.frame, run)?;
@@ -462,11 +463,50 @@ pub(super) fn give_run(w: &mut Work, key: &Text, run: &Run, opts: &NewShapeOpts)
         }
     }
     side_doors(&e, &Shift::default(), key, run, &mut plan)?;
+    // One in its side or its end goes with its floor.
+    let next = Arc::new(RoomRecord { seen: Space::Run(run.clone()), ..(*r).clone() });
+    let went = joints_for_floors(w, &e, &[(key.clone(), next)], &|_| true)?;
+    // One that can't go along stays where it is, whatever the path would do with it, but for one that the path takes aside: that one has another floor.
+    let taken = |x: &EndMoved| -> Option<[f64; 2]> {
+        let (LinkEnd::Room { at: a, .. }, LinkEnd::Room { at: b, .. }) = (e.links.get(&x.link)?.ends.get(x.end)?, &x.now) else { return None };
+        Some([hypot2(b[3] - a[3], b[7] - a[7]), (b[11] - a[11]).abs()])
+    };
+    let by_path = |plan: &FollowPlan, x: &Went, k: usize| plan.ends.iter().any(|m| m.link == x.key && taken(m).is_some_and(|by| by[k] > 1e-6));
+    let kept: Vec<Went> = went.into_iter().filter(|x| x.rise != 0.0 || !by_path(&plan, x, 0)).collect();
+    for x in &kept {
+        if x.rise == 0.0 && !by_path(&plan, x, 1) {
+            continue;
+        }
+        let link = &x.key;
+        let Some(l) = e.links.get(link) else { continue };
+        let ids: Vec<PartId> = link_part_ids(l).collect();
+        plan.carried.retain(|x| !ids.contains(&x.0));
+        if x.rise != 0.0 {
+            plan.carried.extend(ids.into_iter().map(|id| (id, translation(&x.by))));
+        }
+        let ends = ends_by(&e, l, &x.by);
+        for (end, mut now) in ends.into_iter().enumerate() {
+            // The share of its leg it is at is of the new path.
+            let there = plan.ends.iter().position(|x| x.link == *link && x.end == end).map(|k| plan.ends.remove(k).now);
+            if let (LinkEnd::Room { on, .. }, Some(LinkEnd::Room { on: of_new, .. })) = (&mut now, there) {
+                *on = of_new;
+            }
+            plan.ends.push(EndMoved { link: link.clone(), end, now });
+        }
+    }
     // Whether they still meet is told by the walls, not by who moved.
     plan.closes.extend(std::mem::take(&mut plan.gaps).into_iter().map(|g| g.link));
-    let what = follow(w, &start, &Shift::default(), &HashSet::new(), &plan)?;
+    let mut what = follow(w, &start, &Shift::default(), &HashSet::new(), &plan)?;
+    for x in &kept {
+        if let Some(was) = e.links.get(&x.key) {
+            w.set_link(&x.key, x.done(was, (*w.link(&x.key)?).clone()));
+        }
+    }
     walked_too(w, key, opts)?;
+    let on_floors: Vec<Text> = kept.into_iter().filter(|x| x.rise != 0.0).map(|x| x.key).collect();
+    made_with(w, &on_floors, &mut what)?;
     remake(w, &what)?;
+    say_steps(w, &on_floors)?;
     outside_note(w, &start, key)
 }
 

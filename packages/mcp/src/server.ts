@@ -49,7 +49,7 @@ export const GUIDE_WORDS =
  * a server's instructions at 4,096 characters.
  */
 export const TOOL_WORDS =
-  'Each call that changes the design is one undo step. The design is then checked again, and the answer gives the ids of new parts, how many it changed, the check problems it added and resolved, and any notes. A refused call says why and changes nothing. ' +
+  'Each call that changes the design is one undo step. The design is then checked again, and the answer gives the ids of new, changed and deleted parts, the check problems it added and resolved, and any notes. A refused call says why and changes nothing. ' +
   "What the .SoH file has no place for (names, links, symmetry, textures, rooms, sketches) goes inside the same file when save_design saves, behind what the game reads. " +
   "Lengths are feet, z is up, +y is the bow and +x is starboard. Structured inputs are written in short: { a: int, b?: [x, y, z] } is an object whose b may be left out, and Shared & { c: int } has the fields of both. tool_help with a tool's name tells its limits and rarer cases. " +
   'Where a tool takes faces of several parts, [{ part: 12 }] is a whole part and [{ part: 12, faces: [0, 3] }] faces by their list_faces numbers, each the whole face; state picks one state of a door, landing gear, lift or turret (0 is closed or landed, 10 open or flying), all when left out; include: "all" takes the flat-color, panel-line and effect faces too. Overlay faces lie just off a larger face, such as panel lines on a hull. ' +

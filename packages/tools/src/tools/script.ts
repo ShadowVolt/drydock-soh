@@ -6,14 +6,14 @@
 // JSON (the MCP host) names files by path instead; the host reads them through the session's file access, so the
 // project folder and the files the user allowed are the only ones a script can be given. The script itself, and helper
 // files run before it, can be kept in such files, so a ship is built again with one of `values` changed.
-import { checkDelta, MAX_SHAPE_TRIANGLES, withShapeBudget, type CheckDelta } from '@drydock-soh/core/api';
+import { checkDelta, MAX_SHAPE_TRIANGLES, withShapeBudget, type CheckDelta, type Edit } from '@drydock-soh/core/api';
 import { Bridge, SCRIPT_DATA, SCRIPT_FUNCTIONS } from '../sandbox/bridge';
 import { newEngine, runSandbox, SCRIPT_LIMITS, type SandboxOutcome, type ScriptLimits, type ScriptSource, type StopKind } from '../sandbox/run';
 import { platformNotes } from './edits';
 import type { Session } from '../session';
 import { ToolRefused, type ToolDef, type ToolResult } from '../tool';
 import { SHEET_FORMS } from './sheets';
-import { listedNames } from '../names';
+import { listedNames, scriptName } from '../names';
 import { claudeWords } from './room-tool';
 
 export interface RunScriptInput {
@@ -40,8 +40,12 @@ export interface RunScriptResult {
   console: string;
   /** The ids of the parts its edits added or changed. */
   changed: number[];
+  /** Those of them that are new. */
+  added: number[];
   /** The check problems its edits added and resolved; empty when it made no edits. */
   delta: CheckDelta;
+  /** The edits it made, as it got them back. */
+  made?: readonly Edit[];
   /** The undo step's report, as the edit tools give it. */
   text: string;
   /** The core's notes on the script's edits, as the edit tools give them; left out when there are none. */
@@ -142,7 +146,7 @@ export async function runScript(s: Session, input: RunScriptInput, limits: Reado
   // same design before any other tool call can change it.
   const unchanged = (): CheckDelta => checkDelta(s.lastProblems, s.lastProblems);
   const { design, companion } = s.requireDoc('run_script');
-  const bridge = new Bridge(design, limits, { companion: companion as never, prepare });
+  const bridge = new Bridge(design, limits, { companion: companion as never, prepare, unkept: s.companionRefusal() });
   // The script's edits share one triangle budget for faces built from shapes, as one apply_edits call does.
   const outcome = withShapeBudget((): SandboxOutcome => {
     const extras = { values: values as Record<string, unknown>, helpers: before, ...(main ? { name: main.name } : {}) };
@@ -158,18 +162,23 @@ export async function runScript(s: Session, input: RunScriptInput, limits: Reado
   });
   if (!outcome.ok) throw new ScriptFailed(outcome.kind, claudeWords(outcome.error), outcome.console);
   if (bridge.steps.length === 0) {
-    return { value: outcome.value, console: outcome.console, changed: [], delta: unchanged(), text: `${description}: the script made no edits, so the design is unchanged.`, ...(bridge.dropped.length ? { warnings: [...bridge.dropped] } : {}) };
+    return { value: outcome.value, console: outcome.console, changed: [], added: [], delta: unchanged(), text: `${description}: the script made no edits, so the design is unchanged.`, ...(bridge.dropped.length ? { warnings: [...bridge.dropped] } : {}) };
   }
   // applySteps applies them before it awaits its check, so nothing else changes the design in between.
-  const r: ToolResult = await s.applySteps(description, bridge.steps);
+  const r: ToolResult = await s.applySteps(description, bridge.steps, bridge.again);
   const warnings = [...bridge.dropped, ...(r.warnings ?? []), ...platformNotes(bridge.edits)];
-  return { value: outcome.value, console: outcome.console, changed: r.changed ?? [], delta: r.delta ?? unchanged(), text: r.text, ...(warnings.length ? { warnings } : {}) };
+  return { value: outcome.value, made: bridge.ran, console: outcome.console, changed: r.changed ?? [], added: r.added ?? [], delta: r.delta ?? unchanged(), text: r.text, ...(warnings.length ? { warnings } : {}) };
 }
 
-/** A returned value as text for the model: JSON, bytes shown by their length, cut at 20,000 characters. */
-function valueText(v: unknown): string {
+/** A returned value as text for the model: JSON, bytes shown by their length, cut at 20,000 characters. `made`: the edits the run made. */
+function valueText(v: unknown, made: readonly Edit[] = []): string {
   if (v === undefined) return 'nothing';
-  const s = JSON.stringify(v, (_k, x: unknown) => (x instanceof Uint8Array ? `(${x.length} bytes)` : typeof x === 'bigint' ? `${x}n` : typeof x === 'number' && !Number.isFinite(x) ? String(x) : x), 2) ?? String(v);
+  // An edit the run made is told by what it did: its arguments are the caller's own, and may be a whole shape. Any other data is the script's own.
+  const key = (x: { op: string; args: unknown }): string => JSON.stringify([x.op, x.args], (_k, y: unknown) => (y instanceof Uint8Array ? y.length : typeof y === 'bigint' ? `${y}n` : y));
+  let keys: Set<string> | null = null;
+  const own = (x: { op: string; args: unknown }): boolean => (keys ??= new Set(made.map(key))).has(key(x));
+  const edit = (x: unknown): x is { op: string; args: unknown } => x !== null && typeof x === 'object' && typeof (x as { op?: unknown }).op === 'string' && Array.isArray((x as { args?: unknown }).args);
+  const s = JSON.stringify(v, (_k, x: unknown) => (edit(x) && own(x) ? { ...x, op: scriptName(x.op), args: 'left out' } : x instanceof Uint8Array ? `(${x.length} bytes)` : typeof x === 'bigint' ? `${x}n` : typeof x === 'number' && !Number.isFinite(x) ? String(x) : x), 2) ?? String(v);
   return s.length > 20_000 ? `${s.slice(0, 20_000)}... (cut at 20,000 characters)` : s;
 }
 
@@ -183,11 +192,14 @@ export const runScriptTool: ToolDef = {
     'Runs JavaScript against the open design in a sandbox with no files or network, and applies its edits as one undo step. For work that repeats or has to read the design to decide. ' +
     'The code is the body of an async function: `return` gives the result. ' +
     '`api` has the edits by their camelCase names (api.addPlates(host, plates, opts)), functions that read a design and build shapes, and tables such as api.PART_TYPES. ' +
+    'An edit gives back the part it made: const { id } = api.addShape(shape). ' +
     'console.log writes to the output. ' +
     "For rooms use makeRoom, not addRoom (tool_help apply_edits). " +
     `A script that throws, runs past ${seconds(SCRIPT_LIMITS.timeMs)} (api calls: ${seconds(SCRIPT_LIMITS.coreMs)}) or uses more than ${megabytes(SCRIPT_LIMITS.memoryBytes)} changes nothing. ` +
     "Read tool_help run_script before your first script: it lists every api function and table, and the limits. tool_help with an edit's name gives its arguments.",
-  more: "`design` is the open design as the edits so far have left it: pass it to a function that takes one, as in api.facesOf(design, id). " + "A refused edit throws and isn't made; a script can catch it and go on. Face numbers can change when an edit adds, cuts or removes faces: read the part again then. " +
+  more: "`design` is the open design as the edits so far have left it: pass it to a function that takes one, as in api.facesOf(design, id). " + "A refused edit throws and isn't made; a script can catch it and go on. " +
+    'An edit gives back id, the part it made; made, all of them where it made several; and gone, the parts it took away. Never count on to the next number: a new part takes the lowest free one, that of a part which went too. The answer names every part made, changed and gone. ' +
+    "Face numbers can change when an edit adds, cuts or removes faces: read the part again then. " +
     '`api` has every api function as api.name(...args), called with plain data (numbers, strings, true/false, null, arrays, plain objects, Uint8Array bytes), and the api tables as read-only properties. ' +
     '`design` stands for the open design as the script\'s edits so far have left it; pass it where a function takes a design, as in api.checkDesign(design). It is a handle: the design itself stays outside the sandbox, and designs an api function returns come back as handles too. ' +
     '`inputs` holds the files named in the inputs field, by name, as Uint8Arrays: give each as a path in the project folder (or a file the user allowed), and the host reads it; the script never sees the path. `console.log`, `info`, `warn` and `error` write to the output. ' +
@@ -208,7 +220,7 @@ export const runScriptTool: ToolDef = {
     'A font is a name or bytes, never a path. ' +
     'Keep a long script in a file, to run it again with one value changed: in place of code, file names a script in the project folder (or one the user allowed); values is read as `values` ({} when left out), as in const length = values.length ?? 120; ' +
     `helpers are up to ${MAX_HELPERS} script files run first, in order, in the global scope, so their functions and constants are there for the script (a function of theirs can use api, design and values). Each file is at most ${megabytes(MAX_SCRIPT_BYTES)}. An error names the file and the line in it; a script given as code is script.js. ` +
-    'api.partsNamed(design, name) gives the ids of the parts with that display name (set with name_part), so a script finds them after their numbers have moved. ' +
+    'api.setPartName(id, name) names a part in the same step. api.listParts(design) lists the parts: { id, type, name, group, hidden, locked }. api.partsNamed(design, name) gives the ids of the parts with that display name, so a script finds them after their numbers have moved. ' +
     `The edits of sheets, marks and panel lines take what the core takes, not the fields of their tools. ${SHEET_FORMS} ` +
     'uvIslands, markSpot, flatAreas, previewPanelLines and renderTexture take null for their second argument, the companion, and get the design\'s own: api.markSpot(design, null, mark). ' +
     `Console output is kept up to ${SCRIPT_LIMITS.consoleChars / 1024} KB, and the returned value up to ${SCRIPT_LIMITS.valueChars / 1024 / 1024} MB as JSON. ` +
@@ -241,8 +253,9 @@ export const runScriptTool: ToolDef = {
     const given = Object.fromEntries(Object.entries({ code, file, values, helpers, inputs }).filter(([, v]) => v !== undefined && v !== null));
     const r = await runScript(s, { ...(given as Omit<RunScriptInput, 'description'>), description: description as string });
     return {
-      text: `${r.text}\nReturned: ${valueText(r.value)}${r.console ? `\nConsole:\n${r.console}` : ''}`,
+      text: `${r.text}\nReturned: ${valueText(r.value, r.made)}${r.console ? `\nConsole:\n${r.console}` : ''}`,
       changed: r.changed,
+      added: r.added,
       delta: r.delta,
       ...(r.warnings ? { warnings: r.warnings } : {}),
     };

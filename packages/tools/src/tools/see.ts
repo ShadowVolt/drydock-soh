@@ -70,6 +70,7 @@ const FIELDS = {
   gear_state: { type: 'string', schema: { type: 'string', enum: GEAR_STATES }, description: "landing gear state to draw: 'stored' (the default, honors each part's state from set_door_or_gear_state), 'extended', or 'retracted'" },
   damage: { type: 'number', description: "the share of the hull that is lost, 0 to 1: the damage its faces with the hull effect show, and what the screens say; half when ship_state is 'damaged' and this is left out" },
   save: { type: 'string', description: "a .png file to write the picture to as well, like 'renders/top.png' in the design's folder; a file that is there is written over only if this session saved it" },
+  show: { type: 'boolean', description: 'false, with save: the picture is only saved and not sent back' },
 } as const;
 
 /** The pictures each session wrote: where, and the hash of what it left there. */
@@ -105,15 +106,14 @@ async function savePlace(s: Session, path: string): Promise<{ readonly at: strin
   return { at, isNew: false };
 }
 
-/** Writes the picture where savePlace lets it go, asked again now as drawing took time. */
-/** Its full path. */
-async function savePicture(s: Session, path: string, png: Uint8Array): Promise<string> {
+/** Writes the picture where savePlace lets it go, asked again now as drawing took time: its full path, and whether one saved before was there. */
+async function savePicture(s: Session, path: string, png: Uint8Array): Promise<{ readonly at: string; readonly over: boolean }> {
   const { at, isNew } = await savePlace(s, path);
   if (!isNew) await s.files.write(at, png, { whole: true });
   else if (!(await s.files.writeNew(at, png))) throw new ToolRefused(`render_view: there is a file ${at} already; give save another name`);
   const own = ownPictures.get(s) ?? [];
   ownPictures.set(s, [...own.filter((p) => !s.files.sameFile(p.path, at)), { path: at, sha256: hashOf(png) }]);
-  return at;
+  return { at, over: !isNew };
 }
 
 /** Refuses the fields of `f` that don't go with `field`, which draws a picture of its own kind. */
@@ -349,19 +349,27 @@ const renderView: ToolDef = {
 const savedView: ToolDef = {
   ...renderView,
   async handler(s: Session, input): Promise<ToolResult> {
-    const { save } = readInput('render_view', FIELDS, input);
-    if (save === undefined) return renderView.handler(s, input);
+    const { save, show } = readInput('render_view', FIELDS, input);
+    const { show: _, ...drawn } = (input ?? {}) as Record<string, unknown>;
+    if (save === undefined) {
+      if (show === false) throw new ToolRefused('render_view: show: false goes with save, or nothing would come of the picture');
+      return renderView.handler(s, drawn);
+    }
     s.requireDoc('render_view');
     await savePlace(s, save);
-    const r = await renderView.handler(s, input);
-    let at: string;
+    const r = await renderView.handler(s, drawn);
+    const { png } = r.images![0]!;
+    let to: Awaited<ReturnType<typeof savePicture>>;
     try {
-      at = await savePicture(s, save, r.images![0]!.png);
+      to = await savePicture(s, save, png);
     } catch (e) {
       if (e instanceof ToolRefused) throw e;
       throw new ToolRefused(`render_view: the picture can't be saved: ${(e as Error).message}`);
     }
-    return { ...r, text: `${r.text}${NL}Saved as ${at}.` };
+    const saved = `Saved as ${to.at}${to.over ? ', over the picture saved there before' : ''}`;
+    if (show !== false) return { ...r, text: `${r.text}${NL}${saved}.` };
+    const { images: _drawn, ...rest } = r;
+    return { ...rest, text: `${r.text}${NL}${saved}, ${pngSize(png).join(' x ')} px; not shown here.` };
   },
 };
 

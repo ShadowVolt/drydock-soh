@@ -442,23 +442,43 @@ const ICON: Record<HullToolOp, IconName> = {
 /** How many places a line of the status bar names. */
 const PLACES_SAID = 3;
 
-/** What a bevel left out or made another way: the core's note (rust: `Bevelled::note`) names each edge as "the edge at (x, y, z), why", in feet, or several as "the 8 edges at (x, y, z), why", with "2 more" at the end of a long list. Where it is narrower it says "4.7 cm wide, as there is no room for more at (x, y, z)", and "in 3 segments, as more would leave slivers at (x, y, z)". */
+/**
+ * Where a bevel isn't as asked for, from the core's note (rust: `Bevelled::note`), whose places are in feet:
+ * - "4.7 cm wide at the narrowest, as there is no room for more at (x, y, z)", and "2 more places are narrower or in fewer segments";
+ * - "in 3 segments, as more would leave slivers at (x, y, z)";
+ * - "it narrows to 1.2 cm near (x, y, z), and narrows at 2 more places";
+ * - "closed flat at (x, y, z), (x, y, z), 2 more";
+ * - "left crisp: the edge at (x, y, z), why; 2 ft of the edge at (x, y, z), why; 2 more".
+ * What stays sharp comes first, and several of these at once name one place each, so that the line stays short.
+ */
 function bevelTold(notes: readonly string[], units: Units): string | null {
   const T = TEXT.toolPanel.bevel;
-  const edges = notes.join('\n').match(/left crisp: (.*)/)?.[1]?.split('; ') ?? [];
-  const at = edges.flatMap((e) => e.match(/\bat \([^)]*\)/)?.[0] ?? []);
-  const n = edges.reduce((s, e) => s + (/\bat \(/.test(e) ? Number(e.match(/^the (\d+) edges /)?.[1] ?? 1) : Number(e.match(/^(\d+) more$/)?.[1] ?? 0)), 0);
-  const shown = (places: readonly string[]) => places.slice(0, PLACES_SAID).map((p) => placesIn(p, units));
   const all = notes.join('\n');
-  const narrow = [...all.matchAll(/([\d.]+) (mm|cm|m) wide, as there is no room for more (at \([^)]*\))/g)].map((m) => ({ text: `${m[1]} ${m[2]}`, ft: Number(m[1]) * { mm: 0.001, cm: 0.01, m: 1 }[m[2] as 'mm' | 'cm' | 'm'] * FEET_PER_METER, at: m[3]! }));
-  const least = narrow.reduce<(typeof narrow)[number] | null>((a, b) => (a && a.ft <= b.ft ? a : b), null);
-  const few = [...all.matchAll(/in \d+ segments, as more would leave slivers (at \([^)]*\))/g)].map((m) => m[1]!);
-  const more = (l: readonly unknown[]) => Math.max(0, l.length - PLACES_SAID);
+  const number = (pattern: RegExp, from = all) => Number(from.match(pattern)?.[1] ?? 0);
+  const places = (list: string) => list.match(/\([^)]*\)/g) ?? [];
+  const width = (figure: string, unit: string) => {
+    const ft = Number(figure) * { mm: 0.001, cm: 0.01, m: 1 }[unit as 'mm' | 'cm' | 'm'] * FEET_PER_METER;
+    return { ft, text: units === 'm' ? `${figure} ${unit}` : formatLength(ft, units) };
+  };
+  const sharp = all.match(/left crisp: (.*)/)?.[1];
+  const flat = all.match(/closed flat at ([^;\n]*)/)?.[1];
+  const spot = all.match(/it narrows to ([\d.]+) (mm|cm|m) near (\([^)]*\))/);
+  const narrower = [...all.matchAll(/([\d.]+) (mm|cm|m) wide at the narrowest, as there is no room for more at (\([^)]*\))/g)].map((m) => ({ ...width(m[1]!, m[2]!), at: m[3]! }));
+  const least = narrower.reduce<(typeof narrower)[number] | null>((a, b) => (a && a.ft <= b.ft ? a : b), null);
+  const fewer = [...all.matchAll(/in \d+ segments, as more would leave slivers at (\([^)]*\))/g)].map((m) => m[1]!);
+  const unnamed = number(/(\d+) more places are narrower or in fewer segments/);
+  const several = [sharp, least, spot, flat, fewer[0]].filter(Boolean).length > 1;
+  /** The first few places in the unit shown, and how many more there are. */
+  const said = (list: readonly string[], more: number): [string[], number] => {
+    const named = list.slice(0, several ? 1 : PLACES_SAID);
+    return [named.map((p) => placesIn(`at ${p}`, units)), list.length - named.length + more];
+  };
   return [
-    ...(notes.some((x) => x.includes('made over the surface')) ? [T.over] : []),
-    ...(least ? [T.narrower(units === 'm' ? least.text : formatLength(least.ft, units), shown(narrow.map((x) => x.at)), more(narrow))] : []),
-    ...(few.length ? [T.fewer(shown(few), more(few))] : []),
-    ...(n ? [T.sharp(n, shown(at), n - Math.min(at.length, PLACES_SAID))] : []),
+    ...(sharp ? [T.sharp(...said(places(sharp), number(/; (\d+) more$/, sharp)))] : []),
+    ...(least ? [T.narrower(least.text, ...said(narrower.map((x) => x.at), unnamed))] : []),
+    ...(spot ? [T.spots(width(spot[1]!, spot[2]!).text, ...said([spot[3]!], number(/narrows at (\d+) more places?/)))] : []),
+    ...(flat ? [T.flat(...said(places(flat), number(/(\d+) more$/, flat)))] : []),
+    ...(fewer.length ? [T.fewer(...said(fewer, least ? 0 : unnamed))] : []),
   ].join(' ') || null;
 }
 

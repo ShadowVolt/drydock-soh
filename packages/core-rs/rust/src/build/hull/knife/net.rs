@@ -13,11 +13,16 @@ use crate::vec3::{area_twice, distance, distance2_to_segment, dot, lerp_weighted
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// How often lines over one face are looked through for places they share. Each time only what the last one split can be new.
-const MOST_ROUNDS: usize = 64;
+pub(super) const MOST_ROUNDS: usize = 64;
 
 /// How far along the segment a place within SNAP_FT of it lies, as a share; None for one further off or beyond its ends.
 pub(super) fn beside(p: &Vec3, a: &Vec3, b: &Vec3) -> Option<f64> {
-    if !(distance2_to_segment(p, a, b) < SNAP_FT * SNAP_FT) {
+    beside_by(p, a, b, SNAP_FT)
+}
+
+/// `beside` for a place within `by` of the segment.
+pub(super) fn beside_by(p: &Vec3, a: &Vec3, b: &Vec3, by: f64) -> Option<f64> {
+    if !(distance2_to_segment(p, a, b) < by * by) {
         return None;
     }
     let way = sub(b, a);
@@ -37,7 +42,7 @@ pub(super) fn share_places(s: &mut Surface<'_>, ways: &mut [Way], what: &str) ->
     for id in units {
         let Some(u) = s.unit(id) else { continue };
         let mut rounds = 0;
-        while share_once(s, &u, ways) {
+        while share_once(s, &u, ways, SNAP_FT).is_some() {
             along_edges(s, ways);
             rounds += 1;
             if rounds == MOST_ROUNDS {
@@ -49,7 +54,7 @@ pub(super) fn share_places(s: &mut Surface<'_>, ways: &mut [Way], what: &str) ->
     Ok(())
 }
 
-fn along_edges(s: &Surface<'_>, ways: &mut [Way]) {
+pub(super) fn along_edges(s: &Surface<'_>, ways: &mut [Way]) {
     for w in ways {
         for k in 0..w.over.len() {
             if w.over[k].is_some() && s.shared_edge(w.nodes[k], w.nodes[k + 1]).is_some() {
@@ -59,8 +64,9 @@ fn along_edges(s: &Surface<'_>, ways: &mut [Way]) {
     }
 }
 
-/// One round over a unit: steps are split at places close beside them, and if there are none, where two cross. False: neither.
-fn share_once(s: &mut Surface<'_>, u: &Unit, ways: &mut [Way]) -> bool {
+/// One round over a unit: steps are split at places within `by` beside them, and if there are none, where two cross. Gives one of the
+/// places put in a step, None where there was neither.
+pub(super) fn share_once(s: &mut Surface<'_>, u: &Unit, ways: &mut [Way], by: f64) -> Option<u32> {
     let steps: Vec<(usize, usize, [u32; 2])> = ways.iter().enumerate().flat_map(|(w, x)| {
         (0..x.over.len()).filter(|k| x.over[*k] == Some(u.id)).map(move |k| (w, k, [x.nodes[k], x.nodes[k + 1]]))
     }).collect();
@@ -68,7 +74,7 @@ fn share_once(s: &mut Surface<'_>, u: &Unit, ways: &mut [Way]) -> bool {
     // For each step, the places to put in it, by how far along they are.
     let mut put: Vec<Vec<(f64, u32)>> = vec![vec![]; steps.len()];
     for ((_, _, [a, b]), put) in steps.iter().zip(&mut put) {
-        put.extend(nodes.iter().filter(|n| *n != a && *n != b).filter_map(|n| beside(s.place(*n), s.place(*a), s.place(*b)).map(|t| (t, *n))));
+        put.extend(nodes.iter().filter(|n| *n != a && *n != b).filter_map(|n| beside_by(s.place(*n), s.place(*a), s.place(*b), by).map(|t| (t, *n))));
     }
     if put.iter().all(Vec::is_empty) {
         let nodes: Vec<u32> = nodes.into_iter().collect();
@@ -81,7 +87,7 @@ fn share_once(s: &mut Surface<'_>, u: &Unit, ways: &mut [Way]) -> bool {
                 }
                 let (Some(t), Some(r)) = (crossing(&flat[i], &flat[j]), crossing(&flat[j], &flat[i])) else { continue };
                 let p = lerp_weighted(s.place(a), s.place(b), t);
-                let n = s.nearest(&nodes, &p).unwrap_or_else(|| s.node_in(u.id, p));
+                let n = s.nearest_by(&nodes, &p, by).unwrap_or_else(|| s.node_in_by(u.id, p, by));
                 for (k, t, ends) in [(i, t, [a, b]), (j, r, [c, d])] {
                     if !ends.contains(&n) {
                         put[k].push((t, n));
@@ -90,12 +96,12 @@ fn share_once(s: &mut Surface<'_>, u: &Unit, ways: &mut [Way]) -> bool {
             }
         }
     }
-    let mut any = false;
+    let mut any = None;
     // From the last on, so the numbers of the steps before stay.
     for ((w, k, _), mut l) in steps.into_iter().zip(put).rev() {
         l.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
         l.dedup_by_key(|x| x.1);
-        any |= !l.is_empty();
+        any = l.first().map(|x| x.1).or(any);
         let way = &mut ways[w];
         way.over.splice(k..k, l.iter().map(|_| Some(u.id)));
         way.nodes.splice(k + 1..k + 1, l.iter().map(|x| x.1));

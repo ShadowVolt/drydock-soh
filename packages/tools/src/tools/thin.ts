@@ -14,6 +14,7 @@ type Fields = Parameters<typeof objectSchema>[0];
 const POINT = { type: 'array', items: { type: 'number' } } as const;
 const TWO = { type: 'array', required: true, items: { type: 'integer' }, description: 'the two part ids' } as const;
 const SIZE = { type: 'integer', description: "the picture's size in pixels" } as const;
+const SHOW = { type: 'boolean', description: 'false, with save: the picture is only saved and not sent back' } as const;
 const SAVE = { type: 'string', description: "a .png file to write it to as well, relative to the design's folder" } as const;
 
 /** The tool `name`, reading `fields` and calling `under` of `family` with what `to` makes of them. */
@@ -52,10 +53,11 @@ export const thinTools: readonly ToolDef[] = Object.freeze([
       reference: { type: 'string', description: "a reference picture's id, its outline drawn in" },
       size: SIZE,
       save: SAVE,
+      show: SHOW,
     },
     seeTools,
     'render_view',
-    ({ size, save, ...section }) => ({ section, size, save }),
+    ({ size, save, show, ...section }) => ({ section, size, save, show }),
     'render_view: section ',
   ),
   thin(
@@ -68,10 +70,11 @@ export const thinTools: readonly ToolDef[] = Object.freeze([
       look: { type: 'string', description: 'as in render_view' },
       size: SIZE,
       save: SAVE,
+      show: SHOW,
     },
     seeTools,
     'render_view',
-    ({ parts, at, height_ft, look, size, save }) => ({ join: { parts, at, height_ft }, look, size, save }),
+    ({ parts, at, height_ft, look, size, save, show }) => ({ join: { parts, at, height_ft }, look, size, save, show }),
     'render_view: join ',
   ),
   thin(
@@ -84,6 +87,7 @@ export const thinTools: readonly ToolDef[] = Object.freeze([
       look: { type: 'string', description: 'as in render_view' },
       size: SIZE,
       save: SAVE,
+      show: SHOW,
     },
     seeTools,
     'render_view',

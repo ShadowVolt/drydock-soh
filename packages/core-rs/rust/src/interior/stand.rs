@@ -15,7 +15,8 @@
 //! the sides. There the floors go along the walls (`wall_way`) and are laid in pieces (`pieces`), all of them or none, since one left out is a hole.
 
 use super::costs::PATCH_OVERLAP_FT;
-use super::filled::{lies_within, PERSON_FT};
+use super::enclosed::Net;
+use super::filled::{Around, PERSON_FT};
 use super::fit::FIT_DEFAULTS;
 use super::shape::MIDDLE_FT;
 use super::solid::{Build, Solid};
@@ -39,8 +40,11 @@ const PROFILE: usize = 16;
 /// The most stretches along and across a floor, and facets of four corners in all.
 const MOST: usize = 9;
 const MOST_FACETS: usize = 56;
+/// The same for a floor whose space is drawn in pieces, one a facet or two.
+const FEW_FACETS: usize = 12;
 /// How far a floor's facets may be off the hull, tried in turn.
 const OFF_FT: [f64; 6] = [0.35, 0.5, 0.7, 1.0, 1.5, 2.5];
+const NEAR_FT: [f64; 7] = [0.1, 0.2, 0.35, 0.5, 0.8, 1.5, 2.5];
 /// A floor lies this far over the hull, so that it doesn't go through it by a hair.
 const OVER_HULL_FT: f64 = 0.02;
 /// A floor smaller than this share of the largest is a scrap.
@@ -55,6 +59,8 @@ const BENDS: usize = 4;
 const STEP: f64 = 0.15;
 /// A floor that keeps this much of itself in one piece isn't tried in several.
 const NEARLY_ALL: f64 = 0.95;
+/// The same where the pieces are drawn as such, and few of them are worth more.
+const MOST_OF_IT: f64 = 0.6;
 
 /// The floors of a part, and over what the rest of its space begins.
 pub(super) struct Stands {
@@ -137,8 +143,8 @@ impl Run {
 }
 
 /// A hull as somebody in it meets it.
-struct Ground<'a> {
-    hull: &'a Arc<Mesh>,
+struct Ground {
+    hull: Around,
     skin: Skin,
     size: Bounds,
     inset: f64,
@@ -146,25 +152,35 @@ struct Ground<'a> {
     head: f64,
     ways: [Vec3; 8],
     steepest: f64,
+    /// The most facets of four corners a floor is laid in, and how far they may be off the hull, tried in turn.
+    facets: usize,
+    off: &'static [f64],
+    /// How far its sides come in at a time while it doesn't lie in the hull, as a share of its width, the least and the most of it, and how often.
+    in_by: (f64, f64, f64, usize),
 }
+
+/// What `Ground::in_by` is for a hull part's own floors, and for those that are drawn in pieces.
+const IN_BY: (f64, f64, f64, usize) = (0.05, 0.25, 1.0, 10);
+const IN_BY_LITTLE: (f64, f64, f64, usize) = (0.01, 0.1, 0.4, 25);
 
 /// The floors in a closed hull, `inset` from its walls, and where the space `form` may begin over them. None where nobody could stand. Both in a frame with down at -z. `people`: how
 /// large they are beside the default human. `in_pieces`: a floor that doesn't come out well in one piece is laid in several.
 pub(super) fn stands_in(hull: &Arc<Mesh>, form: &Arc<Mesh>, inset: f64, people: f64, in_pieces: bool) -> Result<Option<Stands>, SohError> {
     let (Some(skin), Some(size)) = (skin_of_faces(hull), box_of(hull.shape.pos.view().iter())) else { return Ok(None) };
-    let ways = std::array::from_fn(|k| [cos(PI * k as f64 / 4.0), sin(PI * k as f64 / 4.0), 0.0]);
-    let mut g = Ground { hull, skin, size, inset, head: 0.0, ways, steepest: cos(FIT_DEFAULTS.max_slope_deg.to_radians()) - 1e-6 };
+    let mut g = Ground::new(hull, skin, size, inset, 0.0, (MOST_FACETS, &OFF_FT, IN_BY));
     let least = FIT_DEFAULTS.headroom_ft;
-    let mut best: Option<(f64, f64, Vec<Vec<Run>>)> = None;
+    let mut best: Option<([f64; 2], f64, Vec<Vec<Run>>)> = None;
     for reach in REACH_FT.map(|x| x * people.max(1.0)) {
         g.head = (reach + inset + PATCH_OVERLAP_FT).max(least);
         let floors = g.floors();
-        let area = floors.iter().map(|l| area_of(l)).sum::<f64>();
+        let areas = || floors.iter().map(|l| area_of(l));
+        // All of it, and the largest that hangs together: a waist that is a little lower parts a hull in two.
+        let area = [areas().sum::<f64>(), areas().fold(0.0, f64::max)];
         // A lower one only where much more of the floor comes of it.
-        if best.as_ref().is_none_or(|b| area > 1.4 * b.0) {
+        if best.as_ref().is_none_or(|b| (0..2).any(|k| area[k] > 1.4 * b.0[k])) {
             best = Some((area, reach, floors));
         }
-        if g.head <= least || !g.is_low() {
+        if g.head <= least || !g.is_low() && best.as_ref().is_some_and(|b| b.2.len() < 2) {
             break;
         }
     }
@@ -210,6 +226,37 @@ pub(super) fn stands_in(hull: &Arc<Mesh>, form: &Arc<Mesh>, inset: f64, people: 
     let share = if out.is_empty() { 0.0 } else { held / floors.iter().map(|l| area_of(l)).sum::<f64>().max(1e-9) };
     out.append(&mut skirts);
     Ok(Some(Stands { floors: out, over, share }))
+}
+
+/// The floors of any closed space with down at -z, `inset` from its sides and with room over them of `head`: each a net of few facets, all of it in the space. Beside
+/// those of each floor, how large it is, laid or not.
+pub(super) fn floors_in(space: &Arc<Mesh>, inset: f64, head: f64) -> Result<Vec<(f64, Vec<Net>)>, SohError> {
+    let (Some(skin), Some(size)) = (skin_of_faces(space), box_of(space.shape.pos.view().iter())) else { return Ok(vec![]) };
+    let g = Ground::new(space, skin, size, inset, head, (FEW_FACETS, &NEAR_FT, IN_BY_LITTLE));
+    // As low as people's middles let it be: how high it goes is asked later, of the ceiling.
+    let top = |r: &Run| (r.z.iter().copied().fold(f64::NEG_INFINITY, f64::max) + MIDDLE_FT + 0.3).min(r.roof - PATCH_OVERLAP_FT);
+    let mut out = vec![];
+    for l in g.floors() {
+        let area = |x: &[(Arc<Mesh>, Vec<Run>, Vec<usize>)]| x.iter().map(|x| area_of(&x.1)).sum::<f64>();
+        let mut laid: Vec<_> = g.laid_on(&l, &top)?.into_iter().collect();
+        if area(&laid) < MOST_OF_IT * area_of(&l) {
+            let mut made = vec![];
+            for p in &g.pieces(&l) {
+                made.extend(g.laid_on(p, &top)?);
+            }
+            if area(&made) > area(&laid) {
+                laid = made;
+            }
+        }
+        let net = |(_, rows, columns): (Arc<Mesh>, Vec<Run>, Vec<usize>)| Net {
+            xs: rows.iter().map(|r| r.x).collect(),
+            ts: columns.iter().map(|k| *k as f64 / PROFILE as f64).collect(),
+            sides: rows.iter().map(|r| r.y).collect(),
+            z: rows.iter().map(|r| columns.iter().map(|k| r.z[*k] + OVER_HULL_FT).collect()).collect(),
+        };
+        out.push((area_of(&l), laid.into_iter().map(net).collect()));
+    }
+    Ok(out)
 }
 
 fn area_of(l: &[Run]) -> f64 {
@@ -286,7 +333,12 @@ fn fewest(n: usize, stretches: usize, most: f64, cost: &dyn Fn(usize, usize) -> 
     out
 }
 
-impl Ground<'_> {
+impl Ground {
+    fn new(hull: &Arc<Mesh>, skin: Skin, size: Bounds, inset: f64, head: f64, (facets, off, in_by): (usize, &'static [f64], (f64, f64, f64, usize))) -> Ground {
+        let ways = std::array::from_fn(|k| [cos(PI * k as f64 / 4.0), sin(PI * k as f64 / 4.0), 0.0]);
+        Ground { hull: Around::new(hull), skin, size, inset, head, ways, steepest: cos(FIT_DEFAULTS.max_slope_deg.to_radians()) - 1e-6, facets, off, in_by }
+    }
+
     /// The floors on a line straight up, each with the ceiling over it, where the floor is no steeper than people stand on.
     fn column(&self, x: f64, y: f64) -> Vec<Spot> {
         self.column_to(x, y, self.steepest)
@@ -484,12 +536,17 @@ impl Ground<'_> {
 
     /// A floor in few facets, up to `top` at each section, as a closed space that lies in the hull, and the sections it was laid between. None where none comes of it.
     fn laid(&self, l: &[Run], top: &dyn Fn(&Run) -> f64) -> Result<Option<(Arc<Mesh>, Vec<Run>)>, SohError> {
+        Ok(self.laid_on(l, top)?.map(|x| (x.0, x.1)))
+    }
+
+    /// The same with the places of `PROFILE` that its facets go between.
+    fn laid_on(&self, l: &[Run], top: &dyn Fn(&Run) -> f64) -> Result<Option<(Arc<Mesh>, Vec<Run>, Vec<usize>)>, SohError> {
         let widest = l.iter().map(Run::wide).fold(0.0, f64::max);
         let narrower = (0.12 * widest).max(2.0);
         // A hull of flat faces gets too steep along their edges, so where one can stand ends in steps. A floor may go past them: that it lies in the hull and keeps its distance is asked at the end.
         let past = (0.05 * widest).max(0.5);
         let mut chosen: Option<(Vec<usize>, Vec<usize>)> = None;
-        for off in OFF_FT {
+        for off in self.off.iter().copied() {
             // How far the floor between two sections is off those between them, how much narrower it is, and how far outside.
             let along = |i: usize, j: usize| {
                 let (a, b) = (&l[i], &l[j]);
@@ -517,14 +574,15 @@ impl Ground<'_> {
             let columns = fewest(PROFILE + 1, MOST, 1.0, &across);
             let facets = (rows.len() - 1) * (columns.len() - 1);
             chosen = Some((rows, columns));
-            if facets <= MOST_FACETS {
+            if facets <= self.facets {
                 break;
             }
         }
         let Some((rows, columns)) = chosen else { return Ok(None) };
         let mut rows: Vec<Run> = rows.iter().map(|i| l[*i].clone()).collect();
         // What was between two sections and isn't as they are: the sides come in, and the floor up, until all of it is in the hull.
-        for _ in 0..10 {
+        let (share, least, most, rounds) = self.in_by;
+        for _ in 0..rounds {
             let floor = |r: &Run, k: usize| -> Vec3 { [r.x, r.y[0] + r.wide() * columns[k] as f64 / PROFILE as f64, r.z[columns[k]] + OVER_HULL_FT] };
             let mut up = vec![0.0_f64; rows.len()];
             for (i, w) in rows.windows(2).enumerate() {
@@ -548,11 +606,11 @@ impl Ground<'_> {
                 return Ok(None);
             }
             let m = space(&rows, &columns, top)?.mesh("the walkable space")?;
-            if lies_within(&m, self.hull) && self.sides_clear(&rows) {
-                return Ok(Some((m, rows)));
+            if self.hull.holds(&m) && self.sides_clear(&rows) {
+                return Ok(Some((m, rows, columns)));
             }
             for r in &mut rows {
-                let by = (0.05 * r.wide()).clamp(0.25, 1.0);
+                let by = (share * r.wide()).clamp(least, most);
                 let y = [r.y[0] + by, r.y[1] - by];
                 let z = (0..=PROFILE).map(|i| r.floor(y[0] + (y[1] - y[0]) * i as f64 / PROFILE as f64)).collect();
                 (r.y, r.z) = (y, z);
@@ -599,7 +657,7 @@ impl Ground<'_> {
 /// The way out from a corner of a floor: the corner, where the hull comes up to the ledge, and how far on people may be, each with the bottom and the top of the space there.
 type Spoke = [(Vec3, f64); 3];
 
-impl Ground<'_> {
+impl Ground {
     /// The hull all round a floor from its ledge up, as far as people's middles have room over it: a closed space for each stretch of the floor's edge on which there is some.
     fn skirt(&self, rows: &[Run], over: &Over, form: Option<&Skin>) -> Result<Vec<Arc<Mesh>>, SohError> {
         // Counterclockwise from above.
@@ -618,7 +676,7 @@ impl Ground<'_> {
         let mut there = vec![];
         for i in 0..n {
             there.push(match (&spokes[i], &spokes[(i + 1) % n]) {
-                (Some(a), Some(b)) => between(&[*a, *b], false)?.mesh("the walkable space").is_ok_and(|m| lies_within(&m, self.hull)),
+                (Some(a), Some(b)) => between(&[*a, *b], false)?.mesh("the walkable space").is_ok_and(|m| self.hull.holds(&m)),
                 _ => false,
             });
         }
@@ -633,7 +691,7 @@ impl Ground<'_> {
             }
         }
         let made = out.iter().map(|s| s.mesh("the walkable space")).collect::<Result<Vec<_>, _>>()?;
-        Ok(made.into_iter().filter(|m| lies_within(m, self.hull)).collect())
+        Ok(made.into_iter().filter(|m| self.hull.holds(m)).collect())
     }
 
     fn spoke(&self, from: &Vec3, way: &Vec2, over: &Over, form: Option<&Skin>) -> Option<Spoke> {

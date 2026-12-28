@@ -330,9 +330,12 @@ export function roomSides(c: Companion, room: RoomRef): readonly RoomSide[] {
   return ask('roomSides', [c, room]);
 }
 
-/** proposeRoom(design, at): a room for a closed space round the point `at` that has no walked part, with the openings it leaks through. For makeRoom; nothing is added. */
-export function proposeRoom(d: Design, at: Vec3): RoomProposal {
-  return ask('proposeRoom', [d, at]);
+/**
+ * proposeRoom(design, at, companion?): a room for a closed space round the point `at` that has no walked part, with the openings it leaks through. For makeRoom; nothing is added. With the
+ * companion a hull part counts as closed where only Drydock's own holes are in it.
+ */
+export function proposeRoom(d: Design, at: Vec3, c?: Companion): RoomProposal {
+  return ask('proposeRoom', [d, at, c]);
 }
 
 /** notRecovered(design, companion): what a lost companion file took with it, in words; empty when nothing was lost. Ask it only where a companion was expected, since a ship made elsewhere never had one. */

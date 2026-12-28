@@ -120,10 +120,18 @@ export const listedNames = (names: readonly string[]): string[] => [...new Set(n
 /** The edits whose arguments hold further edits. */
 const WRAPPERS: ReadonlySet<string> = new Set(['withSymmetry', 'withLinked']);
 
+/** The tools that are one edit of another name, by the name a script and apply_edits have for them, and that edit. */
+export const AS_EDIT: Readonly<Record<string, (args: readonly unknown[]) => Edit>> = Object.freeze({
+  namePart: (a) => ({ op: 'setPartName', args: a }) as unknown as Edit,
+  uniteParts: ([id, other]) => ({ op: 'cutPart', args: [id, { part: other }, { mode: 'union' }] }) as unknown as Edit,
+  replaceLoft: ([part, spec, clearCuts]) => ({ op: 'addSectionLoft', args: [spec, { replace: part, ...(clearCuts === true ? { clearCuts } : {}) }] }) as unknown as Edit,
+});
+
 /** `edit` as the core reads it: its name, and those of the edits it wraps. What is no edit is left for the core to refuse. */
 export function coreEdit(edit: Edit): Edit {
   const e = edit as { op?: unknown; args?: unknown } | null;
   if (typeof e?.op !== 'string') return edit;
+  if (Object.hasOwn(AS_EDIT, e.op) && Array.isArray(e.args)) return AS_EDIT[e.op]!(e.args);
   const op = coreName(e.op);
   const wrapped = WRAPPERS.has(op) && Array.isArray(e.args);
   if (op === e.op && !wrapped) return edit;

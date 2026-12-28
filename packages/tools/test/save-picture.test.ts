@@ -58,6 +58,30 @@ describe('save', () => {
     expect(at('a.png').toString()).toBe('painted over');
   });
 
+  it('alone sends no picture back, and says what it wrote', async () => {
+    for (const [name, more] of [['render_view', {}], ['render_view', { views: ['top', 'front'] }], ['see_section', { x: 0, size: 256 }], ['see_before_after', { view: 'top' }]] as const) {
+      await s.edit('move', [api.transformParts([1], api.translation([0, 1, 0]))]);
+      const path = `${name}-${Object.keys(more).join('')}.png`;
+      const r = await save(path, { ...more, show: false }, name);
+      expect(r.images, name).toBeUndefined();
+      expect(r.text, name).toMatch(/Saved as .*\.png, \d+ x \d+ px; not shown here\.$/);
+      expect(at(path).subarray(1, 4).toString(), name).toBe('PNG');
+      expect((await save(path, more, name)).images, name).toHaveLength(1);
+    }
+  });
+
+  it('says when it wrote over its own picture', async () => {
+    expect((await save('a.png')).text).not.toContain('saved there before');
+    expect((await save('a.png', { view: 'top' })).text).toMatch(/Saved as .*a\.png, over the picture saved there before\.$/);
+    expect((await save('a.png', { show: false })).text).toMatch(/Saved as .*a\.png, over the picture saved there before, 64 x 64 px; not shown here\.$/);
+  });
+
+  it('leaves a picture out only where it is saved', async () => {
+    const view = [...tools, ...viewTools].find((t) => t.name === 'render_view')!;
+    await expect(view.handler(s, { show: false, size: 64 })).rejects.toThrow('render_view: show: false goes with save');
+    expect((await save('b.png', { show: true })).images).toHaveLength(1);
+  });
+
   it("puts nothing in the design's picture folders, new or not", async () => {
     mkdirSync(join(root, 'references'));
     for (const path of ['references/new.png', 'Textures/new.png', 'ship/references/new.png', 'renders/../references/new.png', join(root, 'textures', 'new.png')]) {

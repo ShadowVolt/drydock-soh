@@ -43,6 +43,8 @@ pub struct Work {
     later: Option<Remake>,
     /// What stands in the room is carried after its shape is made (hands/along.rs), so what is outside is told then.
     pub(super) outside_later: bool,
+    /// Joints that a pull takes along with a part of a floor itself (hands/along.rs `joints`): they don't go with it a second time.
+    pub(super) by_hand: Vec<Text>,
 }
 
 fn no_such(what: &str, key: &Text) -> SohError {
@@ -68,7 +70,7 @@ impl Work {
 
     /// The same for a question, which changes nothing.
     pub fn reading(before: &State) -> Result<Work, SohError> {
-        Ok(Work { design: before.design().clone(), companion: before.companion().clone(), before: before.companion().rooms.clone(), change: ChangeEvent::nothing(), own: vec![], motions: vec![], made_from: vec![], rooms_as: vec![], later: None, outside_later: false })
+        Ok(Work { design: before.design().clone(), companion: before.companion().clone(), before: before.companion().rooms.clone(), change: ChangeEvent::nothing(), own: vec![], motions: vec![], made_from: vec![], rooms_as: vec![], later: None, outside_later: false, by_hand: vec![] })
     }
 
     pub fn design(&self) -> &Arc<Design> {

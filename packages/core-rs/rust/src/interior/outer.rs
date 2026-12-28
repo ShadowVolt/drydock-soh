@@ -22,6 +22,7 @@ use super::openings::{at_z, cut_sheet, facets, middle2, skin_of, straight_corner
 use super::passage::{out_line, Place};
 use super::theirs::is_theirs;
 use super::work::Work;
+use crate::build::doorway::SIDE_REACH_FT;
 use crate::build::hull::kernel::check_closed_solid;
 use crate::build::rooms::list_mesh;
 use crate::build::shapes::{faces_from_polygons, reverse_facing, MIN_EDGE_FT};
@@ -38,9 +39,9 @@ use crate::js::jsmath::hypot2;
 use crate::mesh::{Mesh, MeshBuilder};
 use crate::model::change::merge_changes;
 use crate::model::edit::{run, Cx, Done, Edit, Made, Op, State};
-use crate::model::mat4::{apply_point, invert_affine, translation, Mat4};
+use crate::model::mat4::{apply_point, invert_affine, multiply, translation, Mat4};
 use crate::model::state_parts::DOOR_CLOSED;
-use crate::vec3::{box_of, lerp, Bounds, Vec2, Vec3};
+use crate::vec3::{box_of, dot, lerp, Bounds, Vec2, Vec3};
 use crate::wire::Value;
 use std::sync::Arc;
 
@@ -176,6 +177,32 @@ fn skin_ahead(hulls: &[Arc<Mesh>], at: &Mat4, outline: &[Vec2]) -> Result<Option
     Ok(None)
 }
 
+/// Whether the first hull ahead stands off by itself, with open space before it, and isn't the hull that the room is in: the way out ends in that space, and doesn't go on through what else lies in
+/// its line. A room may stand in a hull made of plates, a few feet behind them or many; then there are others beside it.
+fn is_across_space(w: &Work, hulls: &[Arc<Mesh>], at: &Mat4, mid: &Vec2) -> Result<bool, SohError> {
+    let inv = invert_affine(at)?;
+    let all = hits(hulls, &inv, mid);
+    let (into, out) = (all.iter().filter(|h| h.1).count(), all.iter().filter(|h| !h.1).count());
+    if out > into || all.first().is_none_or(|h| h.0 > -SIDE_REACH_FT) {
+        return Ok(false);
+    }
+    let every: Vec<Arc<Mesh>> = w.design().parts.iter().filter(|p| p.ty == HULL).filter_map(|p| list_mesh(p).cloned()).collect();
+    // To both sides, up, down and back.
+    let ways: [[Vec3; 3]; 5] = [
+        [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
+        [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]],
+        [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]],
+        [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]],
+    ];
+    let beside = ways.iter().filter(|[x, y, z]| {
+        // Rows of the turn that takes the way to look along to -z: the place itself goes to the middle.
+        let turn: Mat4 = [x[0], x[1], x[2], -dot(x, &[mid[0], mid[1], 0.0]), y[0], y[1], y[2], -dot(y, &[mid[0], mid[1], 0.0]), z[0], z[1], z[2], -dot(z, &[mid[0], mid[1], 0.0]), 0.0, 0.0, 0.0, 1.0];
+        !hits(&every, &multiply(&turn, &inv), &[0.0, 0.0]).is_empty()
+    });
+    Ok(beside.count() < 3)
+}
+
 /// What a joint to the outside has before it.
 struct Ahead {
     hulls: Vec<Arc<Mesh>>,
@@ -188,7 +215,11 @@ struct Ahead {
 fn ahead(w: &Work, l: &RoomLink, at: &Mat4) -> Result<Ahead, SohError> {
     let outline = outline_there(l);
     let hulls = hulls_ahead(w, at, &outline)?;
-    let skin = skin_ahead(&hulls, at, &outline)?;
+    let mut skin = skin_ahead(&hulls, at, &outline)?;
+    // One that goes through a hull already stays as it is until it is moved.
+    if skin.is_some() && made_of(l).cuts.is_empty() && is_across_space(w, &hulls, at, &middle2(&outline))? {
+        skin = None;
+    }
     let room = match &skin {
         Some(s) => room_between(w, l, at, s.z(&middle2(&outline)))?,
         None => None,

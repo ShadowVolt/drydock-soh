@@ -95,8 +95,8 @@ export interface Step extends Symmetric {
 
 /** How a script's edits run while it runs, so that it sees what its undo step will make. */
 export interface TrialRuns {
-  /** `edit` by itself on `pair`, the group's state before the rebuild. Throws what the edit refuses, without a place in a list. */
-  one(pair: Pair, edit: Edit): Pair;
+  /** `edit` by itself on `pair`, the group's state before the rebuild, and what it did. Throws what the edit refuses, without a place in a list. */
+  one(pair: Pair, edit: Edit): Pair & { readonly change: ChangeEvent };
   /**
    * The group `step` built: the state the steps kept so far and this one leave as one undo step. `last` is what those kept
    * leave, and `ahead` what the group's own edits made of it, one by one, before the rebuild. `keep` counts it among them.

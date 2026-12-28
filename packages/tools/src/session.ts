@@ -23,8 +23,10 @@ import { halfName, liveSymmetryFeet } from './live-mirror';
 import { questions, type Pair, type Step, type Symmetric } from './questions';
 
 export { COMPANION_WORDS };
+import { filledLines } from './filled-cuts';
 import { joinLines } from './join-words';
-import { newParts, ToolRefused, type ToolResult } from './tool';
+import { againByName, idsOf, withAgain } from './ids-told';
+import { newParts, partsLine, ToolRefused, type ToolResult } from './tool';
 
 /** The options a tool gives each DesignDocument it makes. */
 export type DocumentOptions = NonNullable<ConstructorParameters<typeof DesignDocument>[1]>;
@@ -40,17 +42,8 @@ function checked(d: Design, o: { shapeNotes?: boolean } = {}): CheckResult {
 
 const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
-const NONE: readonly number[] = [];
-
 /** The largest layer file read: 64 MB, as the other pictures. */
 const MAX_ONE_LAYER_BYTES = 64 * 1024 * 1024;
-
-
-/** A change's part ids; none for a design change that doesn't give them (a host's own command), or a companion change. */
-const idsOf = (change: ChangeEvent): { added: readonly number[]; removed: readonly number[]; changed: readonly number[] } =>
-  change.kind === 'companion'
-    ? { added: NONE, removed: NONE, changed: NONE }
-    : { added: change.added ?? NONE, removed: change.removed ?? NONE, changed: change.changed ?? NONE };
 
 
 /** What a change did to the parts, in words: "3 parts added, 1 changed". */
@@ -114,6 +107,23 @@ export interface WindowView {
   iconParts?: 'drydock' | 'game';
   /** The step the guide panel has open, by its id; left out while the panel is closed. get_guide's index names it. */
   guideStep?: string;
+}
+
+/** An answer names at most this many changed parts by their display names; of more it has the numbers. */
+const MOST_NAMED_CHANGED = 8;
+
+/** What a trial of a list of edits found (tools/edits.ts): the design it ran on, the numbers it freed and gave to new parts, and what the caller called those it made. */
+export interface Tried {
+  readonly on: Design;
+  readonly again: readonly number[];
+  readonly called: ReadonlyMap<number, string>;
+}
+
+/** What the answer to a step says of its parts beyond its change: its edits, where it had some, and as Tried. */
+interface StepTold {
+  readonly given?: readonly Edit[];
+  readonly again: readonly number[];
+  readonly called?: ReadonlyMap<number, string>;
 }
 
 /**
@@ -309,6 +319,8 @@ export class Session {
   readonly cameras = new Map<string, CustomView | ViewName>();
   /** The ship before the last step that changed it, for render_view's before_after; null since another design was opened. */
   lastChange: { readonly before: Pair; readonly what: string; readonly changed: readonly number[] } | null = null;
+  /** The hulls known to be open, whose joins aren't looked at: as the last check found them, and what edits opened since. */
+  readonly openHulls = new Set<number>();
   /** The edits of the running call's step, as given: what says that a part was deleted, whose id may be given again. */
   lastEdits: readonly Edit[] = [];
   /** The offers for room on the palette that the running call was given (make-room.ts). */
@@ -531,6 +543,7 @@ export class Session {
     this.path = path;
     this.fileHash = null;
     this.lastChange = null;
+    this.openHulls.clear();
     this.ownFiles.clear();
     this.saved = markOf(opened);
     this.lastProblems = problems;
@@ -571,6 +584,7 @@ export class Session {
     this.path = path;
     this.fileHash = null;
     this.lastChange = null;
+    this.openHulls.clear();
     this.ownFiles.clear();
     this.saved = markOf(doc);
     this.lastProblems = [];
@@ -716,17 +730,22 @@ export class Session {
     this.ownFiles.set(fileKey(abs), sha256);
   }
 
-  /** Refuses a companion change while the companion file is unreadable: it could never be saved without writing over that file. */
+  /** Refuses a companion change while the companion file is unreadable. */
   private refuseUnreadableCompanion(): void {
-    if (this.companionUnreadable) {
-      throw new ToolRefused(
+    const why = this.companionRefusal();
+    if (why !== null) throw new ToolRefused(why);
+  }
+
+  /** Why the companion can't be changed, or null: while its file is unreadable, a change could never be saved without writing over that file. */
+  companionRefusal(): string | null {
+    if (!this.companionUnreadable) return null;
+    return (
         this.carried !== null
           ? `What Drydock keeps inside ${this.path ?? "the design's file"} couldn't be read, most likely because a newer Drydock wrote it, so station sets, probes, reference pictures and live symmetry can't be changed here: that would write over it. Open the design with the newer Drydock.`
           : this.bare
           ? "This recovery copy was made without the names, rooms and notes of its design, because Drydock couldn't read them, so station sets, probes, reference pictures and live symmetry can't be changed in it."
-          : `${this.companionPath ?? 'The companion file'} couldn't be read when the design was opened, so station sets, probes, reference pictures and live symmetry can't be changed: saving them would write over that file. Fix or remove the file, then open the design again.`,
-      );
-    }
+          : `${this.companionPath ?? 'The companion file'} couldn't be read when the design was opened, so station sets, probes, reference pictures and live symmetry can't be changed: saving them would write over that file. Fix or remove the file, then open the design again.`
+    );
   }
 
   /**
@@ -777,13 +796,14 @@ export class Session {
    * refusal of either leaves the design and the companion as they were (the host's rule for a hand "Make symmetric
    * now", through api.commandWithCompanion as CheckHost does). Refused, as companionEdit is, while the companion file is unreadable.
    */
-  async edit(label: string, given: Edit[], o: { companion?: CompanionEdit } = {}): Promise<ToolResult> {
+  async edit(label: string, given: Edit[], o: { companion?: CompanionEdit; tried?: Tried } = {}): Promise<ToolResult> {
     // The edits that redraw a picture get the texture list's source images, read through FileAccess before anything
     // else is worked out (Surface A Task 3); the rest of the edit is applied in one turn, as before.
     const edits = needsSources(given) ? (await this.sourcesForEdits())(given) : given;
     const doc = this.requireOpen('edit');
-    if (o.companion !== undefined) this.refuseUnreadableCompanion();
+    if (o.companion !== undefined || edits.some((e) => (e?.op as string) === 'setPartName')) this.refuseUnreadableCompanion();
     const before = doc.design;
+    if (o.tried && o.tried.on !== before) throw new ToolRefused('The user changed the design by hand while this call was worked out, so nothing was done. Send it again.');
     for (const e of edits) refuseOnKeptRoom({ design: before, companion: doc.companion }, e);
     // Live symmetry (the companion's symmetry entries): the edits on a part with it on run inside one withSymmetry, as
     // the user's own edits do, and the answer says so first. Elements named on the far half, which the rebuild
@@ -799,25 +819,27 @@ export class Session {
     }
     const { change, symmetric } = made;
     this.lastEdits = edits;
-    return this.said(label, { design: before, companion }, change, [symmetric]);
+    const told = { given: edits, again: o.tried?.again ?? againByName(edits, idsOf(change).changed), called: o.tried?.called };
+    return this.said(label, { design: before, companion }, change, [symmetric], told);
   }
 
   /**
    * edit() for edits already made into steps (questions.step), run in turn as one undo step: a script's, each made on
-   * the design and companion its trial had then. Nothing here is awaited before they are applied.
+   * the design and companion its trial had then. Nothing here is awaited before they are applied. `again`: the numbers
+   * they free and give to new parts.
    */
-  async applySteps(label: string, steps: readonly Step[]): Promise<ToolResult> {
+  async applySteps(label: string, steps: readonly Step[], again: readonly number[] = []): Promise<ToolResult> {
     const doc = this.requireOpen('edit');
     const before = doc.design;
     const was = this.pairNow(doc);
     this.baselineAt(before);
     this.lastEdits = steps.flatMap((x) => x.given);
-    return this.said(label, was, questions.applySteps(doc, label, steps), steps);
+    return this.said(label, was, questions.applySteps(doc, label, steps), steps, { given: this.lastEdits, again });
   }
 
   /** The result of a step on the design `before`, with what live symmetry did in front. */
-  private async said(label: string, before: Pair, change: ChangeEvent, symmetric: readonly Symmetric[]): Promise<ToolResult> {
-    const result = await this.applied(label, before, change);
+  private async said(label: string, before: Pair, change: ChangeEvent, symmetric: readonly Symmetric[], told: StepTold): Promise<ToolResult> {
+    const result = await this.applied(label, before, change, told);
     const lead = liveSymmetryLeads(symmetric);
     return lead === null ? result : { ...result, text: `${lead}\n${result.text}` };
   }
@@ -853,7 +875,7 @@ export class Session {
   }
 
   /** The result of applying an undo step named `label` to the design `before`. */
-  private applied(label: string, before: Pair, change: ChangeEvent): Promise<ToolResult> {
+  private applied(label: string, before: Pair, change: ChangeEvent, told?: StepTold): Promise<ToolResult> {
     const doc = this.requireDoc('edit');
     // Edits of the companion alone say so whether or not they changed any of it.
     if (doc.design === before.design && !(change.kind === 'companion' ? change.keys : change.companion)?.length) {
@@ -863,7 +885,7 @@ export class Session {
       return Promise.resolve({ text: `${label}: nothing changed, so no undo step was added.`, delta: checkDelta(this.lastProblems, this.lastProblems), ...warnings });
     }
     this.callChanged = true;
-    return this.recheck(label, change, before);
+    return this.recheck(label, change, before, false, told);
   }
 
   /** The design and companion of a document as they are now. */
@@ -876,16 +898,20 @@ export class Session {
    * reports the change and the delta, headed by `what`. The parts it added or changed are the change's own ids (a
    * design-level change from the core carries them too). The check is checkNow, asked in this call's first turn. When
    * it fails the change stands, the text says the check didn't finish and why, there is no delta, and the baseline is
-   * left as it was. `before`: the ship before the change, for what it did to the joins (join-words.ts) and for before_after; left out, neither is told. `back`: an undo or a redo.
+   * left as it was. `before`: the ship before the change, for what it did to the joins (join-words.ts) and for before_after; left out, neither is told. `back`: an undo or a redo. `told`: what its answer says of the parts beyond the change.
    */
-  async recheck(what: string, change: ChangeEvent, before: Pair | null = null, back = false): Promise<ToolResult> {
+  async recheck(what: string, came: ChangeEvent, before: Pair | null = null, back = false, told: StepTold = { again: [] }): Promise<ToolResult> {
     const doc = this.requireDoc('check');
+    const change = withAgain(came, told.again);
     // Asked before anything is awaited: both ships are at hand now.
     let joins = '';
     if (before !== null && before.design !== doc.design) {
       const ids = idsOf(change);
       this.lastChange = { before, what, changed: [...ids.added, ...ids.changed] };
-      joins = joinLines(before, this.pairNow(doc), back);
+      // The parts whose faces a deletion took, so that one left open is told.
+      const cut = (told.given ?? []).flatMap((e) => (e?.op === 'deleteElements' && Array.isArray(e.args) ? [e.args[0] as number] : []));
+      joins = joinLines(before, this.pairNow(doc), back, { cut, open: this.openHulls, touched: this.lastChange.changed });
+      joins += filledLines(before, this.pairNow(doc), told.given ?? []);
     }
     const base = this.applyBase;
     this.applyBase = null;
@@ -903,7 +929,17 @@ export class Session {
     // A companion change carries notes too (Make Prop's and Update Prop's: the parts joining and leaving a prop).
     const notes = [...(change.notes ?? []), ...(change.kind === 'companion' ? [] : (change.told ?? []))];
     const warnings = notes.length ? { warnings: notes.map(claudeWords) } : {};
-    const said = [`${what}: ${describeChange(change)}.`, newParts(added, (id) => partName(doc.companion as never, id))].filter(Boolean).join(' ');
+    const nameOf = (id: number): string | null => partName(doc.companion as never, id);
+    // The one part that a call by itself changed is the one the caller named.
+    const known = !back && (told.given?.length ?? 1) === 1 && ids.changed.length === 1 && !added.length && !ids.removed.length;
+    const said = [
+      `${what}: ${describeChange(change)}.`,
+      newParts(added, (id) => nameOf(id) ?? told.called?.get(id) ?? null),
+      partsLine('Gone', ids.removed, (id) => (before === null ? null : partName(before.companion as never, id))),
+      // The names of many would drown the rest.
+      known ? '' : partsLine('Changed', ids.changed, ids.changed.length > MOST_NAMED_CHANGED ? undefined : nameOf),
+      told.again.length ? `${told.again.length === 1 ? `Number ${told.again[0]} was given out again: it is a new part` : `Numbers ${told.again.join(', ')} were given out again: they are new parts`} now.` : '',
+    ].filter(Boolean).join(' ');
     // The checks read the design alone, so a change that left it as it was (a companion edit) keeps the last check.
     const design = doc.design;
     let problems: Problem[];

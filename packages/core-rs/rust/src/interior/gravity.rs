@@ -9,7 +9,7 @@
 
 use super::cells::{cells_of, Cells, Core, Grid, Over};
 use super::contents::owners;
-use super::fit::{fit_model, fit_of, model_faces, raise_cell, sample_cell, CellFit, FitResult, FitTrouble, Model};
+use super::fit::{fit_in_hull, fit_model, fit_of, model_faces, raise_cell, sample_cell, CellFit, FitResult, FitTrouble, Model};
 use super::extent::meets;
 use super::kept::{Print, RoomKept};
 use super::light::{cut_to_areas, cut_to_lights};
@@ -27,6 +27,7 @@ use crate::format::part_types::{HULL, ROOM_VOID};
 use crate::format::parts::{station_layout, PartBody, PartId};
 use crate::format::units::FEET_PER_METER;
 use crate::geometry::paths::{closest_path_node_in_graph, path_graph};
+use crate::geometry::rasterise::{mesh_tris, tri_normal};
 use crate::geometry::state::flight_state;
 use crate::geometry::volume::hull_volume;
 use crate::js::jsmath::acos;
@@ -468,7 +469,9 @@ pub fn walked_parts(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, shells: &[S
             let asked = asked_of(&[], &together, turn) ^ faces.print;
             let made = || {
                 let up = |p: &Vec3| down_at(&g.down, &[0.0, 0.0, 1.0], p).map(|x| scale(&x, -1.0));
-                fit_turned(&fit_model(&faces, !down_is_inward(&g.down), &up), options, g, turn, &together).map(Arc::new)
+                let in_hull = matches!(walked_from(r), Some((Space::Filled { .. }, _))) && !down_is_inward(&g.down);
+                let model = if in_hull { fit_in_hull(&faces, &places_within(shells), &up) } else { fit_model(&faces, !down_is_inward(&g.down), &up) };
+                fit_turned(&model, options, g, turn, &together).map(Arc::new)
             };
             (*KEPT.get_or(r, asked, made)?).clone()
         }
@@ -485,6 +488,18 @@ pub fn walked_parts(d: &Arc<Design>, c: &Arc<Companion>, key: &Text, shells: &[S
         clear_of_hull(d, &r.frame, &mut all)?;
     }
     Ok(all)
+}
+
+/// Some places within a space: a little under the middles of its faces, which are seen from outside.
+fn places_within(shells: &[Shell]) -> Vec<Vec3> {
+    const UNDER_FT: f64 = 0.1;
+    const MOST: usize = 9;
+    let all: Vec<Vec3> = shells.iter().flat_map(|s| mesh_tris(&s.faces).collect::<Vec<_>>()).map(|t| {
+        let mid: Vec3 = std::array::from_fn(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0);
+        add_scaled(&mid, &tri_normal(&t), -UNDER_FT)
+    }).collect();
+    let step = all.len().div_ceil(MOST).max(1);
+    all.into_iter().step_by(step).collect()
 }
 
 /// What a fit has to say: how far off its floor is, and why drawing the space by hand may be better.

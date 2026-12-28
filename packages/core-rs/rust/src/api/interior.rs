@@ -13,7 +13,7 @@ use super::plain_in::{at, design_of, field, mesh, Res};
 use super::plain_out::{plain, plain_names, Plain};
 use crate::build::firing_point;
 use crate::checks::causes;
-use crate::companion::{Companion, FitOptions, GearIs, Gap, Piece, RoomBox, RoomSurfaces, Run, Text};
+use crate::companion::{Companion, FitOptions, GearIs, Gap, Piece, RoomBox, RoomSurfaces, Run, Space, Text};
 use crate::format::design::Design;
 use crate::format::parts::PartId;
 use crate::format::view::{num, object, or_null, text};
@@ -117,7 +117,7 @@ macro_rules! by_js {
         fn read(v: &Value) -> Res<Self> { <$t as Js>::of(v) }
     })* };
 }
-by_js!(Run, Piece, RoomBox);
+by_js!(Run, Piece, RoomBox, Space);
 plain_names!(
     read::RoomKind, edges::Holds, void_rules::VoidFault, contents::Why, place::SnapKind, follow::Offer, bays::GameWhy, fit::FitTrouble, uses::UseKind, dim_fixes::FixKind, solids::Solidity,
     routes::GameTakes, arrange::Base, saved_rooms::Own
@@ -128,7 +128,7 @@ plain! {
     platforms::PlatformHeight { ft, shown }
     firing_point::FiringPoint { at, at_station, part, lost }
     read::Leak { at, width_ft }
-    read::Proposal { pieces, frame, leaks }
+    read::Proposal { pieces, walked, frame, leaks }
     edges::RoomEdge { key, holds, a, b, by }
     void_rules::VoidTrouble { kind, faces, text }
     contents::Belonging { part, why }
@@ -172,6 +172,7 @@ fn fit_out(r: &fit::FitResult) -> Value {
         ("shells", Value::List(r.shells.iter().map(|s| object([("key", text(s.key.clone())), ("faces", s.faces.out())])).collect())),
         ("pieces", r.pieces.out()),
         ("floorErrorFt", num(r.floor_error_ft)),
+        ("floorErrorAt", r.floor_error_at.out()),
         ("keptShare", num(r.kept_share)),
         ("mended", num(r.mended)),
         ("poor", r.poor.out()),
@@ -192,6 +193,7 @@ fn fit_in(v: &Value) -> Res<fit::FitResult> {
         shells: shells.iter().map(shell).collect::<Res<_>>()?,
         pieces: Plain::read(field(m, "pieces"))?,
         floor_error_ft: Plain::read(field(m, "floorErrorFt"))?,
+        floor_error_at: Plain::read(field(m, "floorErrorAt"))?,
         kept_share: Plain::read(field(m, "keptShare"))?,
         mended: Plain::read(field(m, "mended"))?,
         poor: Plain::read(field(m, "poor"))?,
@@ -206,7 +208,8 @@ pub fn room_list(a: Vec<Value>) -> Res<Value> {
     Ok(read::room_list(&d, &c)?.out())
 }
 pub fn propose_room(a: Vec<Value>) -> Res<Value> {
-    Ok(read::propose_room(&design_of(at(&a, 0))?, &Vec3::from_value(at(&a, 1), "proposeRoom: at")?)?.out())
+    let c = if matches!(a.get(2), None | Some(Value::Undef | Value::Null)) { Arc::default() } else { companion(&a, 2)? };
+    Ok(read::propose_room(&design_of(at(&a, 0))?, &c, &Vec3::from_value(at(&a, 1), "proposeRoom: at")?)?.out())
 }
 pub fn not_recovered(a: Vec<Value>) -> Res<Value> {
     let (d, c) = two(&a)?;

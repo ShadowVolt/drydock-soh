@@ -521,6 +521,77 @@ fn fits_the_look_ups_shapes() -> Result<(), SohError> {
     Ok(())
 }
 
+/// Every bit of what a fit gives, as one number.
+fn print_of(f: &crate::interior::fit::FitResult) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    let mut put = |x: u64| x.to_le_bytes().iter().for_each(|b| h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+    for s in &f.shells {
+        s.key.bytes().for_each(|b| put(u64::from(b)));
+        s.faces.shape.pos.view().iter().flatten().for_each(|x| put(x.to_bits()));
+    }
+    f.pieces.iter().flat_map(|p| p.outline.iter()).flat_map(|c| c.at).for_each(|x| put(x.to_bits()));
+    [f.floor_error_ft, f.kept_share, f.mended].iter().for_each(|x| put(x.to_bits()));
+    f.poor.iter().flat_map(|p| p.name().bytes()).for_each(|b| put(u64::from(b)));
+    h
+}
+
+/// Rooms of ordinary size are fitted as they always were, to the last bit.
+#[test]
+fn an_ordinary_fit_stays_to_the_bit() -> Result<(), SohError> {
+    let mut all: Vec<(String, Arc<Mesh>)> = shapes().into_iter().map(|(name, t, _)| (name.to_owned(), mesh_of(&t, None))).collect();
+    let bent = |n: usize, m: usize, w: f64, z: &dyn Fn(f64, f64) -> f64| -> Vec<T> {
+        let mut t = grid(n, m, &|u, v| [w * (2.0 * u - 1.0), w * (2.0 * v - 1.0), z(2.0 * u - 1.0, 2.0 * v - 1.0)]);
+        t.extend(grid(1, 1, &|u, v| [w * (1.0 - 2.0 * u), w * (2.0 * v - 1.0), 6.0]));
+        t
+    };
+    all.push(("waves without walls".to_owned(), mesh_of(&bent(24, 24, 8.0, &|x, y| 0.4 * (3.0 * x).sin() * (2.0 * y).cos()), None)));
+    all.push(("a hill without walls".to_owned(), mesh_of(&bent(30, 30, 12.0, &|x, y| 2.5 * (-6.0 * (x * x + y * y)).exp()), None)));
+    all.push(("two floors a step apart".to_owned(), mesh_of(&bent(40, 4, 9.0, &|x, _| if x > 0.1 { 0.3 } else { 0.0 }), None)));
+    all.push(("two floors 1 m apart".to_owned(), mesh_of(&bent(40, 4, 9.0, &|x, _| if x > 0.1 { 1.0 } else { 0.0 }), None)));
+    all.push(("small terrain".to_owned(), crate::interior::proof::terrain::mesh_of(&crate::interior::proof::terrain::valley(12, 8.0))));
+    // Recorded on 2026-12-27 from the fit as it was in 1.0.1: at the usual figures, and at 8 cm with as many faces as it takes.
+    let recorded = [
+        ("ball of 3 m", 0x07d920faf89d376b), // 51 faces, 0.37 ft off, ["rough-floor"]
+        ("ball of 3 m", 0x37a988a6119b0b85), // 45 faces, 0.37 ft off, ["rough-floor"]
+        ("ball of 10 m", 0x48d63275358a0d1d), // 98 faces, 0.70 ft off, ["rough-floor"]
+        ("ball of 10 m", 0x3f7b8f3d728f49d2), // 216 faces, 0.36 ft off, []
+        ("lying tube", 0x5407e9408e877de7), // 13 faces, 0.26 ft off, []
+        ("lying tube", 0x5407e9408e877de7), // 13 faces, 0.26 ft off, []
+        ("stepped hall", 0xd84ae93012fb81b1), // 31 faces, 0.00 ft off, []
+        ("stepped hall", 0xd84ae93012fb81b1), // 31 faces, 0.00 ft off, []
+        ("cave", 0xa9609ff4d762e9cf), // 107 faces, 0.75 ft off, ["split-floors", "rough-floor"]
+        ("cave", 0xb1eb06ce9f67f12c), // 273 faces, 0.47 ft off, ["split-floors"]
+        ("leaky tube", 0x45bae7aa970bb4b8), // 17 faces, 0.26 ft off, ["leaky"]
+        ("leaky tube", 0x45bae7aa970bb4b8), // 17 faces, 0.26 ft off, ["leaky"]
+        ("leaky cave", 0x6e8a208036db9de9), // 149 faces, 0.81 ft off, ["split-floors", "rough-floor", "leaky"]
+        ("leaky cave", 0xfaa8a22fce2113fe), // 326 faces, 0.46 ft off, ["split-floors", "leaky"]
+        ("waves without walls", 0xfbf2a7f540c22a16), // 46 faces, 0.25 ft off, []
+        ("waves without walls", 0x841efd6e3b2c4d58), // 40 faces, 0.26 ft off, []
+        ("a hill without walls", 0xe70e57ca2aaf2478), // 55 faces, 0.63 ft off, ["rough-floor"]
+        ("a hill without walls", 0xd3a73c34a580006c), // 133 faces, 0.33 ft off, []
+        ("two floors a step apart", 0x28e8fdb014d262fb), // 11 faces, 0.30 ft off, []
+        ("two floors a step apart", 0x28e8fdb014d262fb), // 11 faces, 0.30 ft off, []
+        ("two floors 1 m apart", 0xa994b1b1ca1c11bb), // 12 faces, 0.00 ft off, ["split-floors"]
+        ("two floors 1 m apart", 0xa994b1b1ca1c11bb), // 12 faces, 0.00 ft off, ["split-floors"]
+        ("small terrain", 0x5c84bdc2168e7d33), // 98 faces, 0.94 ft off, ["rough-floor"]
+        ("small terrain", 0x7a97f2f14bd2f198), // 259 faces, 0.53 ft off, ["rough-floor"]
+    ];
+    let mut faults = vec![];
+    let mut recorded = recorded.into_iter();
+    for (name, m) in &all {
+        for (floor_ft, max_faces) in [(FIT_DEFAULTS.floor_ft, FIT_DEFAULTS.max_faces), (0.08 * M, 1e9)] {
+            let f = fit_walked(m, &FitOptions { floor_ft, max_faces, ..FIT_DEFAULTS }, CELL_FT, &mut |_, _| true)?;
+            let (of, print) = recorded.next().unwrap();
+            assert_eq!(of, name);
+            if print_of(&f) != print {
+                faults.push(format!("{name}, {max_faces} faces at most: {:#018x}, {} faces, {:.3} ft off", print_of(&f), f.shells.iter().map(|s| s.faces.faces()).sum::<u32>(), f.floor_error_ft));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+    Ok(())
+}
+
 /// A model without a roof: every column leaks, so the winding number is asked for each. A fit of one has to be stoppable from its first
 /// moment, say how far it is all along, and come in the time a person waits.
 #[test]

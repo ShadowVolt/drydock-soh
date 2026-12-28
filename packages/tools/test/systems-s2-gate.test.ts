@@ -409,7 +409,7 @@ describe('Systems S2 part 1 gate', () => {
     // The gunner's place, 3 ft back: the gunner's points move, the seat by the gunner goes with them, the plate stays.
     const gunnerBy: api.Vec3 = [0, -3, 0];
     const p = await call(s, 'move_turret_piece', { id: ship.turret, piece: 'gunner', matrix: api.translation(gunnerBy) });
-    expect(p.text.split('\n')[0]).toBe('move turret piece: 2 parts changed.');
+    expect(p.text.split('\n')[0]).toMatch(/^move turret piece: 2 parts changed\. Changed: parts \d+ and \d+\.$/);
     const d2 = doc(s).design;
     const moved = decodeTurret(api.getPart(d2, ship.turret)!);
     expect(moved.gunnerLocation).toEqual(plus(was.gunnerLocation, gunnerBy));

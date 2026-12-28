@@ -8,6 +8,7 @@
 |---|---|
 | a hull with curves | **bodies:** points, lines (straight, curved, soft, hard, with handles) and areas (flat, one way, smooth, Round), `build/body/`; **Loft** and forms by cross-sections |
 | pull, inset, bevel, ring, knife, slide, slice, bridge, shell, taper, twist, bend | the hull tools; Push-pull has an arrow on picked faces, Deform does the last three |
+| round or slanted edges | **Bevel** (`bevelEdges`): any number of edges, every corner closed; the texture runs on over it at its true size. On a loft or a mesh a tight spot narrows only itself, an edge between two narrow corners is even, and an edge with no room stays sharp and is named. On a body one width for all edges, or refused with the widest that fits |
 | cut one shape with another and change the cut later | **Cut**; a body keeps its cutters |
 | many of the same, all following | **linked copies** (Alt+D); the **prop library** for every ship; **Array** in a row or round an axis; Row and Ring for things in rooms |
 | both sides alike | **Symmetry** on a part; **Both Sides**, a linked mirror image across the ship that follows every change and move; Mirror Copy; mirror copies for rooms |
@@ -1180,7 +1181,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `pushPullFaces(faces, region, opts)` | `faces` (one part's mesh) with the faces at indices `region` moved `opts.distance` feet (positive outward), each face square to itself ('normals', the default) or all along `opts.direction` [x, y, z], and walls grown from the … |
 | `insetFaces(faces, region, opts)` | `faces` (one part's mesh) with the faces at indices `region` inset by `opts.width` feet, as the inset edit does: one border round the region's edge ('region', the default) or one round each face ('each', the whole part allowed). |
 | `subdivideFaces(faces, opts)` | `faces` (one part's mesh) subdivided as the subdivideParts edit does: |
-| `bevelFaces(faces, edges, opts)` | `faces` (one part's mesh) with the edges `edges` picks beveled ({ edges: [...] } or { sharperThanDeg, within? }), as the bevelEdges edit does with `opts` ({ width, segments?, profile? }): each face beside an edge cut back `width` … |
+| `bevelFaces(faces, edges, opts)` | `faces` (one part's mesh) with the edges `edges` picks beveled ({ edges: [...] } or { sharperThanDeg, within? }), as the bevelEdges edit does with `opts` ({ width, segments?, profile? }): a round or chamfered strip in place of … |
 | `filletFaces(a, b, opts)` | the closed solids `a` and `b` joined with a fillet of `opts.radius` feet (`opts.segments`, 1 to 64, steps to a section; `opts.paint` 'a', 'b' or 'split', whose paint the strip takes), as the filletParts edit does it: their union … |
 | `bridgeFaces(a, endA, b, endB, opts)` | `a` (one part's mesh) with a tube from `endA` ({ region: [face numbers] }, removed, or { opening: |
 | `deformFaces(faces, deform, range)` | `faces` (one part's mesh) tapered, twisted or bent over `range`, as the deformPart edit does. |
@@ -1453,7 +1454,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `twinOf(c, room)` | the key of a room's twin (pairRooms), or null for a room without one. |
 | `upAt(d, c, room, at)` | the up that people have at a place of a room, which in a ring or a ball is another one at each. |
 | `roomSides(c, room)` | the floors, walls and ceilings of a room by its record, drawn or not, as placeOn names them ("floor", "ceiling", 'p1.3'); a side can come several times. |
-| `proposeRoom(d, at)` | a room for a closed space round the point `at` that has no walked part, with the openings it leaks through. |
+| `proposeRoom(d, at, c)` | a room for a closed space round the point `at` that has no walked part, with the openings it leaks through. |
 | `notRecovered(d, c)` | what a lost companion file took with it, in words; empty when nothing was lost. |
 | `roomEdges(d, c, room)` | every edge of a room's walked space in the ship, and what holds people there. |
 | `roomSpace(d, c, room)` | how the space of a room from a hull part was worked out, and how far from the hull people stop; null for any other room. |
@@ -1575,6 +1576,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | cuts.rs | The holes Drydock keeps in hulls and modeled walls, as one stack for each part. |
 | dim_fixes.rs | What keeps a Dim room readable: its windows, and the people in its seats. |
 | edges.rs | The edges of a walked space, and whether anything holds people at them. |
+| enclosed.rs | A closed space that several parts enclose, as the pieces of a room: the floors in it, straight up to where the ceiling comes down. read.rs `propose_room` asks for it where the faces over and under a place, drawn on, would leave the space. |
 | entrances.rs | Ways into the ship: an entrance marked on the hull, then built with its door and its way down, and hangar doors that open from inside. |
 | extent.rs | Where rooms and parts are in the ship, in boxes and corners: from the record alone where it has shapes, from the parts it names where it has a model. |
 | filled.rs | The space people have in a closed hull part: all of its inside, moved in by the step the game stops people at. |
@@ -1585,6 +1587,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | gravity.rs | Down that turns within a room: the walked space cut into patches, each one walked part with a down of its own. |
 | holes_follow.rs | The hole of a door, a window or a hallway goes with the wall it is in, whatever tool moved that. |
 | inside.rs | A room inside another: the inner walked space, a hair larger, cut out of the outer one, never added as a second shell, since the game's inside test then fails twice (look-ups §1.5). |
+| joint_floors.rs | Doors, openings and windows in the walls of a room whose floor gets another height. |
 | keep.rs | What Drydock remembers of a link beside its record's fields: where its walls were cut, which parts of its own ride with it (a door at each stop), a lift's stops by name, how an entrance's way down is made. |
 | keeps_to_part.rs | Rooms made from a hull part go with it when it is reshaped, cut up, joined to another or deleted, or when a hull part that reaches into their space changed. |
 | kept.rs | Answers kept for a room's record, so a drag works out again only the rooms it touched. |
@@ -1649,7 +1652,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | arc.rs | The round section the bevel's strip and the fillet's strip are built from (build/hull/arc.ts): a cubic Bezier from one point to another, leaving and arriving along given directions, with the handle length that makes it the circular arc of that chord and turn … |
 | arrange.rs | The second part of the solid cut: every triangle the meeting line touches is cut along it in its own plane, the meeting line is traced into closed seams, and the pieces and untouched faces are flooded into regions for the boolean to keep or drop one region at … |
 | array.rs | Arrays (build/hull/array.ts): copies of faces along a line (`shapes::array`) or round an axis (radial_array), and the copies of a part that arrayPart makes. |
-| bevel.rs | Bevel on a finished mesh, first version: single edges and chains of edges, round or chamfered. |
+| bevel.rs | Bevel on a finished mesh: a round or flat strip in place of each picked edge, every edge and corner made in one way. |
 | bodies.rs | What stands on a drawn form goes along with it: plates, blocks and rows of ribs, each closed body by itself. |
 | boolean.rs | The difference, intersection or union of two closed solids (build/hull/boolean.ts): contacts, then arrange, then each region of the cut surface kept or dropped by where it lies in the other solid, then the repair of what the cut left thin, then the checks. |
 | both_sides.rs | Parts on both sides of the ship: a Hull or Mesh part with a linked copy that is its mirror image across the ship's middle, and what stands on it there too. |

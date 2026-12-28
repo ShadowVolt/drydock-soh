@@ -160,6 +160,29 @@ fn crossing(a: &Slope, b: &Slope, [lo, hi]: &[Vec2; 2]) -> Option<Vec<Vec2>> {
     Some(out)
 }
 
+/// The two ends of what two outlines share that share no more than a side or a corner; None where they lie over each other or apart. Told by a side of either that has all of
+/// the one on its one hand and all of the other on its other.
+fn common_side(f: &[Vec2], g: &[Vec2]) -> Option<[Vec2; 2]> {
+    const ON_FT: f64 = 1e-6;
+    let parts = |f: &[Vec2], g: &[Vec2]| {
+        (0..f.len()).find_map(|i| {
+            let d = way(&f[i], &f[(i + 1) % f.len()])?;
+            let off = |p: &Vec2| cross2(&d, &[p[0] - f[i][0], p[1] - f[i][1]]);
+            let ends = |l: &[Vec2]| l.iter().map(off).fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], x| [a.min(x), b.max(x)]);
+            let ([a, b], [c, e]) = (ends(f), ends(g));
+            (a >= -ON_FT && e <= ON_FT || b <= ON_FT && c >= -ON_FT).then_some((f[i], d))
+        })
+    };
+    let (p, d) = parts(f, g).or_else(|| parts(g, f))?;
+    let on = |l: &[Vec2]| {
+        let from = |q: &Vec2| [q[0] - p[0], q[1] - p[1]];
+        l.iter().map(from).filter(|q| cross2(&d, q).abs() < 1e-3).map(|q| q[0] * d[0] + q[1] * d[1]).fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], x| [a.min(x), b.max(x)])
+    };
+    let ([a, b], [c, e]) = (on(f), on(g));
+    let (lo, hi) = (a.max(c), b.min(e));
+    (lo <= hi + ON_FT).then(|| [lo, hi].map(|t| [p[0] + d[0] * t, p[1] + d[1] * t]))
+}
+
 fn surface(all: &mut Vec<Slope>, s: &Slope) -> u32 {
     let at = all.iter().position(|x| x == s).unwrap_or_else(|| {
         all.push(*s);
@@ -167,6 +190,9 @@ fn surface(all: &mut Vec<Slope>, s: &Slope) -> u32 {
     });
     at as u32
 }
+
+/// How far apart the planes of two pieces may be along their common side to go on in each other: a step.
+const GO_ON_FT: f64 = 1.64;
 
 impl Net {
     fn new(job: &Job) -> Result<Net, SohError> {
@@ -184,13 +210,16 @@ impl Net {
                 if i != j && f.piece == g.piece && f.points != g.points {
                     continue;
                 }
+                // Two pieces that lie side by side and go on in each other, within a step, part at their common side anyhow: a line where their planes cross on it or near it leaves slivers.
+                let side = if i == j { None } else { common_side(&f.points, &g.points) };
+                let go_on = |a: &Slope, b: &Slope| side.is_some_and(|ends| ends.iter().all(|q| (z_of(a, q) - z_of(b, q)).abs() <= GO_ON_FT));
                 let (a, b) = (&boxes[i], &boxes[j]);
                 let both = [std::array::from_fn(|k| a[0][k].max(b[0][k]) - 0.01), std::array::from_fn(|k| a[1][k].min(b[1][k]) + 0.01)];
                 let all = |f: &'_ Foot| -> Vec<Slope> { std::iter::once(f.floor).chain(f.ceilings.iter().copied()).collect() };
                 let (of_f, of_g) = (all(f), all(g));
                 for (m, s) in of_f.iter().enumerate() {
                     for t in of_g.iter().skip(if i == j { m + 1 } else { 0 }) {
-                        if let Some(points) = crossing(s, t, &both) {
+                        if let Some(points) = crossing(s, t, &both).filter(|_| !go_on(s, t)) {
                             plan.push(PlanOutline { id: mark, points });
                             mark += 1;
                         }

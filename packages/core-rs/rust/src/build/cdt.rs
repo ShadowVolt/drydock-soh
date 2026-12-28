@@ -72,8 +72,14 @@ fn in_circle(a: &Vec2, b: &Vec2, c: &Vec2, d: &Vec2) -> f64 {
 
 type Edge = [u32; 2];
 
+#[derive(Clone)]
 struct Net {
+    /// The points, room for those still to come, and last the corners of the triangle round everything: their numbers are above every point's.
     pts: Vec<Vec2>,
+    /// How many points are in.
+    count: usize,
+    /// The points from left to right.
+    across: Vec<(f64, u32)>,
     tris: Vec<[u32; 3]>,
     /// The triangle that has each directed edge.
     edge: QuickMap<u64, u32>,
@@ -203,11 +209,15 @@ impl Net {
     }
 
     /// The points on the segment a-b, in its order.
-    fn between(&self, a: u32, b: u32, n: u32) -> Vec<u32> {
+    fn between(&self, a: u32, b: u32) -> Vec<u32> {
+        /// Farther to the side than this no point is on a segment.
+        const ASIDE: f64 = 1e-6;
         let (pa, pb) = (self.p(a), self.p(b));
         let l = hypot2(pb[0] - pa[0], pb[1] - pa[1]);
         let mut out: Vec<(f64, u32)> = vec![];
-        for i in (0..n).filter(|i| *i != a && *i != b) {
+        let from = self.across.partition_point(|p| p.0 < pa[0].min(pb[0]) - ASIDE);
+        let near = self.across[from..].iter().take_while(|p| p.0 <= pa[0].max(pb[0]) + ASIDE).map(|p| p.1);
+        for i in near.filter(|i| *i != a && *i != b) {
             let q = self.p(i);
             if orient(pa, pb, q).abs() > ON_EDGE * 10.0 * l {
                 continue;
@@ -217,7 +227,7 @@ impl Net {
                 out.push((t, i));
             }
         }
-        out.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(Ordering::Equal));
+        out.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(Ordering::Equal).then(p.1.cmp(&q.1)));
         out.into_iter().map(|e| e.1).collect()
     }
 
@@ -253,42 +263,99 @@ impl Net {
     }
 }
 
+/// Points in a triangulation without segments yet, one more at a time: `cut` gives what `triangulate` gives for the same points in the same
+/// order, without putting all of them in again.
+#[derive(Clone)]
+pub struct Growing {
+    net: Net,
+    lo: Vec2,
+    hi: Vec2,
+    scale: f64,
+    /// The triangle the last point was put in.
+    last: u32,
+}
+
+impl Growing {
+    /// `most`: how many points there may be in the end.
+    pub fn new(points: &[Vec2], most: usize, what: &str) -> Result<Growing, SohError> {
+        let n = points.len();
+        if n > MAX_CDT_POINTS {
+            return Err(SohError::new(format!("{what}: one face would be cut into pieces with {n} corners (more than {MAX_CDT_POINTS})")));
+        }
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for p in points {
+            for k in 0..2 {
+                lo[k] = js_min(lo[k], p[k]);
+                hi[k] = js_max(hi[k], p[k]);
+            }
+        }
+        let scale = 1.0 / js_max(js_max(hi[0] - lo[0], hi[1] - lo[1]), 1e-9);
+        let most = most.max(n);
+        let mut pts: Vec<Vec2> = vec![[0.0; 2]; most];
+        // A triangle round everything, whose own corners are left out at the end.
+        pts.extend([[-30.0, -20.0], [40.0, -20.0], [0.5, 60.0]]);
+        let mut g = Growing { net: Net { pts, count: 0, across: vec![], tris: vec![], edge: QuickMap::default(), fixed: HashSet::new() }, lo, hi, scale, last: 0 };
+        let m = most as u32;
+        g.net.put([m, m + 1, m + 2], None);
+        for p in points {
+            g.put(p);
+        }
+        g.net.across = (0..n as u32).map(|i| (g.net.p(i)[0], i)).collect();
+        g.net.across.sort_by(|p, q| p.0.total_cmp(&q.0));
+        Ok(g)
+    }
+
+    fn put(&mut self, p: &Vec2) {
+        let i = self.net.count;
+        self.net.pts[i] = [(p[0] - self.lo[0]) * self.scale, (p[1] - self.lo[1]) * self.scale];
+        self.net.count += 1;
+        self.last = self.net.insert(i as u32, self.last);
+    }
+
+    /// Puts one more point in. False, and nothing done, where it would change the scale of the others or there is no room for it.
+    pub fn push(&mut self, p: &Vec2) -> bool {
+        if self.net.count + 3 >= self.net.pts.len() || !(0..2).all(|k| p[k] >= self.lo[k] && p[k] <= self.hi[k]) {
+            return false;
+        }
+        let i = self.net.count as u32;
+        self.put(p);
+        let x = self.net.p(i)[0];
+        let at = self.net.across.partition_point(|q| q.0 <= x);
+        self.net.across.insert(at, (x, i));
+        true
+    }
+
+    /// How many points are in.
+    pub fn count(&self) -> usize {
+        self.net.count
+    }
+
+    /// The triangulation of the points there are that has every segment as an edge.
+    pub fn cut(&self, segments: &[[u32; 2]], what: &str) -> Result<Triangulated, SohError> {
+        self.clone().finish(segments, what)
+    }
+
+    fn finish(self, segments: &[[u32; 2]], what: &str) -> Result<Triangulated, SohError> {
+        let mut net = self.net;
+        let n = net.count as u32;
+        for &[a, b] in segments.iter().filter(|s| s[0] != s[1]) {
+            let mut from = a;
+            for to in net.between(a, b).into_iter().chain([b]) {
+                net.force(from, to, what)?;
+                from = to;
+            }
+        }
+        let all = net.tris.iter().flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]).collect();
+        net.legalize(all);
+        net.tris.retain(|t| t.iter().all(|v| *v < n));
+        Ok(Triangulated { tris: net.tris, fixed: net.fixed })
+    }
+}
+
 /// The triangles (counter-clockwise, as indices into `points`) of the points' triangulation that has every segment as an edge, or as several where it passes through points; it covers at least the area any closed chain of segments
 /// encloses.
 pub fn triangulate(points: &[Vec2], segments: &[[u32; 2]], what: &str) -> Result<Triangulated, SohError> {
-    let n = points.len();
-    if n > MAX_CDT_POINTS {
-        return Err(SohError::new(format!("{what}: one face would be cut into pieces with {n} corners (more than {MAX_CDT_POINTS})")));
-    }
-    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-    for p in points {
-        for k in 0..2 {
-            lo[k] = js_min(lo[k], p[k]);
-            hi[k] = js_max(hi[k], p[k]);
-        }
-    }
-    let k = 1.0 / js_max(js_max(hi[0] - lo[0], hi[1] - lo[1]), 1e-9);
-    let mut pts: Vec<Vec2> = points.iter().map(|p| [(p[0] - lo[0]) * k, (p[1] - lo[1]) * k]).collect();
-    // A triangle round everything, whose own corners are left out at the end.
-    pts.extend([[-30.0, -20.0], [40.0, -20.0], [0.5, 60.0]]);
-    let n = n as u32;
-    let mut net = Net { pts, tris: vec![], edge: QuickMap::default(), fixed: HashSet::new() };
-    net.put([n, n + 1, n + 2], None);
-    let mut last = 0;
-    for i in 0..n {
-        last = net.insert(i, last);
-    }
-    for &[a, b] in segments.iter().filter(|s| s[0] != s[1]) {
-        let mut from = a;
-        for to in net.between(a, b, n).into_iter().chain([b]) {
-            net.force(from, to, what)?;
-            from = to;
-        }
-    }
-    let all = net.tris.iter().flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]).collect();
-    net.legalize(all);
-    net.tris.retain(|t| t.iter().all(|v| *v < n));
-    Ok(Triangulated { tris: net.tris, fixed: net.fixed })
+    Growing::new(points, points.len(), what)?.finish(segments, what)
 }
 
 const FATTEN_CUTS: usize = 400;
@@ -403,4 +470,31 @@ pub(crate) fn circle_middle(a: &Vec2, b: &Vec2, c: &Vec2) -> Option<Vec2> {
     let (b2, c2) = (bx * bx + by * by, cx * cx + cy * cy);
     let m = [a[0] + (cy * b2 - by * c2) / d, a[1] + (bx * c2 - cx * b2) / d];
     m.iter().all(|v| v.is_finite()).then_some(m)
+}
+
+/// Points put in one at a time, with room for more, are cut as they are all at once: the same triangles in the same order, turned the same way.
+#[test]
+fn growing_cuts_as_all_at_once_does() {
+    let mut seed = 11_u64;
+    let mut next = || {
+        seed = seed * 48271 % 2147483647;
+        seed as f64 / 2147483647.0
+    };
+    // A star of 60 corners, and points in it, some of them on a grid so that four lie on one circle.
+    let rim: Vec<Vec2> = (0..60).map(|i| (f64::from(i) / 60.0 * std::f64::consts::TAU, if i % 2 == 0 { 100.0 } else { 62.0 })).map(|(a, r)| [r * crate::js::jsmath::cos(a), r * crate::js::jsmath::sin(a)]).collect();
+    let segments: Vec<[u32; 2]> = (0..60).map(|i| [i, (i + 1) % 60]).collect();
+    let mut points = rim.clone();
+    let mut g = Growing::new(&points, 160, "a test").unwrap();
+    for i in 0..100 {
+        let p = [next() * 80.0 - 40.0, next() * 80.0 - 40.0];
+        let p = if i % 3 == 0 { p.map(|x| (x / 10.0).round() * 10.0 + 0.25 * f64::from(i / 30)) } else { p };
+        if points.contains(&p) {
+            continue;
+        }
+        points.push(p);
+        assert!(g.push(&p));
+        let (a, b) = (g.cut(&segments, "a test").unwrap(), triangulate(&points, &segments, "a test").unwrap());
+        assert_eq!((a.tris, a.fixed), (b.tris, b.fixed), "{} points", points.len());
+    }
+    assert!(!g.push(&[101.0, 0.0]), "a point outside changes the scale of all others");
 }

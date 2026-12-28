@@ -67,7 +67,7 @@ const RUN = object(
   {
     start: point("the floor's middle at the start"),
     legs: list(
-      object({ id: text("its name, 'l1'"), to: point("the floor's middle at its end"), 'bulge?': num("tan(angle / 4) of its arc; the arc's radius must be at least half the hallway's width"), 'jog?': one([true as never], 'added by a sideways stretch'), 'facing?': numbers(2, "[x, y] of length 1: a straight leg that leans, and the way its ends face, a door's or the next leg's; leave it out for a leg that leaves square"), 'roll?': num('radians the section has turned by its end') }, 'a leg'),
+      object({ id: text("its name, 'l1'"), to: point("the floor's middle at its end, as it lies before any roll: a roll turns the section about the section's own middle"), 'bulge?': num("tan(angle / 4) of its arc; the arc's radius must be at least half the hallway's width"), 'jog?': one([true as never], 'added by a sideways stretch'), 'facing?': numbers(2, "[x, y] of length 1: a straight leg that leans, and the way its ends face, a door's or the next leg's; leave it out for a leg that leaves square"), 'roll?': num('radians the section turns along it, on top of the legs before it; clockwise to whoever walks on') }, 'a leg'),
       'the legs, in order',
     ),
     closed: flag('the last leg ends where the first begins'),

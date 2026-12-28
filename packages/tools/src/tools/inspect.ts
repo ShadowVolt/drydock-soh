@@ -15,6 +15,7 @@ import { liveSymmetryFeet, type Session } from '../session';
 import { thingWords } from './things';
 import { firingWords } from './uses';
 import { objectSchema, readInput, ToolRefused, type ToolDef, type ToolResult } from '../tool';
+import { shipFilledLines } from '../filled-cuts';
 import { shipJoinLines } from '../join-words';
 import { APART_SCHEMA, apartLines } from './part-distances';
 
@@ -511,7 +512,7 @@ const checkTool: ToolDef = {
   description:
     "Checks the open design: whether it is ready for the game, then a line a cause, the worst first: what stops the ship, what goes wrong in play, what only shows. Each line names its first problem by a number (#3), which explain_problem takes until the design changes. details: true lists every problem, errors first, with its id, title, parts and repair.",
   more:
-    "It runs the game's Finalize checks, the designer's collision and pathing checks, and the checks of operators and of rooms. Badly placed operators are seated at the floor or with no seat under them, standing above the floor, in a wall, facing away from the screen, with the screen hidden or the eye below it. The interior's problems are counted, and the worst rooms named with their first problem; list_rooms has them all. Its lines come out of the 40 a call lists. The user can ignore a cause on the Launch tab (Ignore, or Ignore All for the kind); you can't, but you may tell them, for something meant that isn't a fault. A check does not change what the next edit's new and cleared problems are measured against.",
+    "It runs the game's Finalize checks, the designer's collision and pathing checks, and the checks of operators and of rooms. Badly placed operators are seated at the floor or with no seat under them, standing above the floor, in a wall, facing away from the screen, with the screen hidden or the eye below it. The interior's problems are counted, and the worst rooms named with their first problem; list_rooms has them all. Its lines come out of the 40 a call lists. After the joins it names a hull part that runs through a hollow cut out of another and takes 30% of it or more, as a deck laid through a bay does: of the cuts that lofts and shapes keep a record of (list_cuts), 8 ft wide or more. The user can ignore a cause on the Launch tab (Ignore, or Ignore All for the kind); you can't, but you may tell them, for something meant that isn't a fault. A check does not change what the next edit's new and cleared problems are measured against.",
   inputSchema: objectSchema(CHECK_FIELDS),
   async handler(s: Session, input): Promise<ToolResult> {
     const { details, ignored, shape_notes, severity, offset = 0, limit: asked } = readInput('check', CHECK_FIELDS, input);
@@ -552,7 +553,7 @@ const checkTool: ToolDef = {
     const counts = s.listed.problems.filter((_, i) => !left.has(i) && i < all.length);
     lines.unshift(`Check${shape_notes ? ' with shape faults' : ''}: ${severityLine(counts)}; ${blocking} block Finalize.`, ...said);
     if (!(details ?? (severity !== undefined || asked !== undefined || offset > 0))) {
-      return { text: [...lines, ...causeLines(causes, s.listed.problems, result.complete), ...shipJoinLines(open)].join('\n') };
+      return { text: [...lines, ...causeLines(causes, s.listed.problems, result.complete), ...shipJoinLines(open, s.openHulls), ...shipFilledLines(open)].join('\n') };
     }
     const inside = offset > 0 ? [] : interiorLines(s, within.filter((p, i) => !left.has(all.length + i) && (severity === undefined || p.severity === severity)), (p) => all.length + within.indexOf(p) + 1);
     const limit = asked ?? LISTED - inside.length;
@@ -573,7 +574,7 @@ const checkTool: ToolDef = {
     }
     if (sorted.length > offset + page.length) lines.push(`${sorted.length - offset - page.length} more problems; call again with offset ${offset + page.length}${severity ? '' : ', or with severity to list one kind'}.`);
     if (!sorted.length) lines.push(severity ? `No ${severity} problems.` : 'No problems.');
-    lines.push(...inside, ...(offset > 0 || severity !== undefined ? [] : shipJoinLines(open)));
+    lines.push(...inside, ...(offset > 0 || severity !== undefined ? [] : [...shipJoinLines(open, s.openHulls), ...shipFilledLines(open)]));
     return { text: lines.join('\n') };
   },
 };

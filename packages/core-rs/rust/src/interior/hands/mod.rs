@@ -518,6 +518,7 @@ fn make(w: &mut Work, room: &Text, does: Do, along: &NewShapeOpts) -> Result<(),
             let was = w.room(room)?;
             along::joints(w, room, pieces_of(&was.seen), &l, true)?;
             reshape(w, room, &RoomShape::Space(SpaceShape { seen: Space::Pieces(l.clone()), walked: None, frame: None }), along)?;
+            w.by_hand.clear();
             along::joints(w, room, pieces_of(&was.seen), &l, false)
         }
         Do::Drum(l) => {

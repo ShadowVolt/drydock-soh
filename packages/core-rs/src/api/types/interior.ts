@@ -348,8 +348,10 @@ export interface FiringPoint {
 /** Where setFiringPoint puts it: back at the station, or at a place in the ship, on `part` when it is to go with one. */
 export type FireFrom = 'station' | { readonly at: Vec3; readonly part?: number };
 export interface RoomProposal {
-  /** For makeRoom: { seen: { kind: 'pieces', pieces }, frame }. None when no closed space was found there. */
+  /** For makeRoom: { seen: { kind: 'pieces', pieces }, frame }. Where the floor and the ceiling aren't two planes there are several, which go along with both. None when no closed space was found there. */
   readonly pieces: readonly Piece[];
+  /** For makeRoom's `walked` where there are no pieces: all of the inside of one hull part, which the room goes with then. */
+  readonly walked: Space | null;
   readonly frame: Mat4 | null;
   /** Openings the space leaks through. */
   readonly leaks: readonly { readonly at: Vec3; readonly widthFt: number }[];
@@ -479,6 +481,8 @@ export interface FitResult {
   readonly pieces: readonly Piece[];
   /** How far the fitted floor is off the model's at most. */
   readonly floorErrorFt: number;
+  /** The place on the model's floor that is as far off, in the room's frame; null where there is no floor or none of it is off. */
+  readonly floorErrorAt: Vec3 | null;
   /** The share of the floor people can stand on that was kept, 0 to 1. */
   readonly keptShare: number;
   /** Places where the model had to be taken as closed. */

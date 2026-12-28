@@ -25,7 +25,7 @@ use crate::build::room_owned::WantedPart;
 use crate::build::rooms::list_mesh;
 use crate::companion::room_look::with_key;
 use crate::companion::rooms::link_frame;
-use crate::companion::{Gap, GapReason, Leg, LinkEnd, RoomLink, RoomLinkKind, RoomRecord, RoomsEntry, Run, Space, Text};
+use crate::companion::{Corner, Gap, GapReason, Leg, LinkEnd, RoomLink, RoomLinkKind, RoomRecord, RoomsEntry, Run, Space, Text};
 use crate::format::errors::SohError;
 use crate::format::part_types::ROOM_VOID;
 use crate::format::parts::PartId;
@@ -37,7 +37,7 @@ use crate::geometry::state::flight_state;
 use crate::geometry::voids::is_inside_stored_faces;
 use crate::js::jsmath::{atan, cos, hypot2, sin, tan};
 use crate::mesh::Mesh;
-use crate::model::mat4::{apply_point, identity, invert_affine, multiply, Mat4};
+use crate::model::mat4::{apply_point, identity, invert_affine, multiply, translation, Mat4};
 use crate::model::transform::transform_faces;
 use crate::vec3::{add_scaled, area_twice, distance, dot, lerp, Vec2, Vec3};
 use crate::wire::Value;
@@ -261,6 +261,30 @@ pub(super) fn follow_open(w: &mut Work, key: &Text) -> Result<Option<Gap>, SohEr
     heal_cuts(w, key)?;
     w.set_link(key, RoomLink { outline: straight_corners(&now), ..(*w.link(key)?).clone() });
     Ok(None)
+}
+
+/// A hallway's whole end that slid along the other room's wall: its place stays where it was, and only the outline goes. So far off that the place is no more at the hallway's end (follow.rs `end_of`),
+/// it couldn't be told from a side door after that, and would come apart at the next step: then the place goes to the end. `was`: with the hallway's end where it was in the hallway.
+pub(super) fn at_hallways_end(e: &Arc<RoomsEntry>, was: &Arc<RoomLink>, next: RoomLink) -> Result<RoomLink, SohError> {
+    let ([_, mine], [_, now]) = (&was.ends[..], &next.ends[..]) else { return Ok(next) };
+    if !is_open(was) || run_end(e, now)?.is_some() {
+        return Ok(next);
+    }
+    let (Some((run, frame, end)), Some(at)) = (run_end(e, mine)?, link_frame(e, was)) else { return Ok(next) };
+    let there = multiply(&invert_affine(&at)?, &multiply(&frame, &door_at(&run, end)?));
+    let (x, y) = (there[3], there[7]);
+    let at = multiply(&at, &translation(&[x, y, 0.0]));
+    let ends = next.ends.iter().map(|q| match q {
+        LinkEnd::Room { room, on, .. } => Ok(match end_on(e, room, &at)? {
+            LinkEnd::Room { room, at, .. } => LinkEnd::Room { room, at, on: on.clone() },
+            q => q,
+        }),
+        q => Ok(q.clone()),
+    });
+    let ends = ends.collect::<Result<Vec<_>, SohError>>()?;
+    let outline = next.outline.iter().map(|c| Corner { at: [c.at[0] - x, c.at[1] - y], ..*c }).collect();
+    let next = RoomLink { ends, outline, ..next };
+    Ok(RoomLink { parts: parts_from(e, was, &next)?, ..next })
 }
 
 /// The outline of a door in an opening, in the link's frame: as large as their own door, or a plain one's size, on the middle of its sill and within it.

@@ -22,7 +22,7 @@ use crate::checks::diagnostics_door_motion::DOOR_MIN_HEIGHT_FT;
 use crate::checks::diagnostics_turret::has_no_place;
 use crate::checks::geometry_checks::{number_setting, operator_loc, screen_center};
 use crate::checks::kept::{changed, Kept, ALWAYS, WHOLE};
-use crate::checks::problem::{Problem, Severity, Weight};
+use crate::checks::problem::{designer, Problem, Severity, Weight};
 use crate::checks::report::text;
 use crate::companion::types::{DoorsAre, GearIs};
 use crate::companion::DesignState;
@@ -1534,6 +1534,8 @@ impl Ctx<'_> {
             return Ok(()); // no paths at all: the game's own no-paths warning
         }
         let mut found: Vec<Problem> = vec![];
+        // The rooms left out for the way their down goes, told of once for the ship: it is nothing anybody can mend, and a turned room has many voids.
+        let mut turned: Vec<String> = vec![];
         let places = targets_of(d)?;
         // Whether a room is one that nobody goes to: hardly room to stand, no path into it, no place in it. The game may still put a passenger
         // in one that is 2 ft or more each way (AuScRoomVoid::RandomVoidLocation, OpenShoresMain@063e763
@@ -1586,22 +1588,9 @@ impl Ctx<'_> {
                         voids.push(v);
                         continue;
                     }
-                    found.push(told(
-                        "room-coverage-unchecked",
-                        Severity::Note,
-                        format!("Coverage not checked: {} has tilted gravity.", name_of(v)),
-                        format!(
-                            "Room void {} has artificial gravity whose up is ({}, {}, {}), so its floor isn't level. Coverage is sampled on a level grid at hip height above \
-                             a floor straight below, which would put the spots off this void's walkable floor, so whether NPCs here can see a walk-path node wasn't checked.",
-                            v.id,
-                            f2(up[0]),
-                            f2(up[1]),
-                            f2(up[2])
-                        ),
-                        "Nothing to do unless NPCs get stuck here: check in game that a walk-path node can be seen from where they stand.",
-                        &[v.id],
-                        vec![void_middle(v)],
-                    ));
+                    if !turned.contains(&room.name) {
+                        turned.push(room.name.clone());
+                    }
                 }
                 if voids.is_empty() {
                     continue;
@@ -1674,6 +1663,23 @@ impl Ctx<'_> {
                     spread(&dead.iter().map(|x| x.0).collect::<Vec<_>>(), MAX_POINTS),
                 ));
             }
+        }
+        if !turned.is_empty() {
+            let many = turned.len() > 4;
+            let names = if many { format!("{} and {} more", turned[..3].join(", "), turned.len() - 3) } else { list(&turned) };
+            // Without parts or places, which change whenever a room is made again: it stays the same finding from step to step.
+            found.push(designer(
+                "room-coverage-unchecked",
+                Severity::Note,
+                format!("Coverage not checked: {names} {} turned gravity.", if turned.len() == 1 { "has" } else { "have" }),
+                format!(
+                    "Down in {} isn't the ship's own, so the floors there aren't level. Coverage is sampled on a level grid at hip height above a floor straight below, \
+                     which would put the spots off their walkable floor, so whether NPCs there can see a walk-path node wasn't checked.",
+                    list(&turned)
+                ),
+                "Nothing to do unless NPCs get stuck there: check in game that a walk-path node can be seen from where they stand.".to_owned(),
+                &[],
+            ));
         }
         self.out.extend(found);
         Ok(())

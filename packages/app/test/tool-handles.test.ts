@@ -17,6 +17,7 @@ import { normalOf, settledAngle, setStraight, turnOf, wayKept } from '../src/ren
 import { PlaneDrag, planeDrawn, straightLine } from '../src/renderer/view/plane-gizmo';
 import { actingTool, handlePlace, pressAction } from '../src/renderer/view/press';
 import { drawnLine, frameOf, pullLine } from '../src/renderer/view/pull-arrow';
+import { placesIn } from '../src/renderer/units';
 import { TEXT } from '../src/shared/text';
 import { installFakeDom, type FakeEl } from './helpers/fake-dom';
 import { facesToward, looks, toolRig, windowEvent, type ToolRig } from './helpers/tool-rig';
@@ -314,31 +315,70 @@ describe('the pull arrow', () => {
     }
   });
 
-  it('a bevel says in its own words which edges it left sharp, in the unit shown', async () => {
-    const T = TEXT.toolPanel.bevel;
+  /** What the status bar says, in meters, after a bevel of a part's edges over 50 degrees, and what the core's note gives there: what `find` matches, its places in meters too. */
+  const bevelSaid = (faces: readonly api.Face[], width: number, find: RegExp, edges: api.EdgeSelector = { sharperThanDeg: 50 }, cut: api.CutterSpec | null = null, segments?: number) => {
+    const ship = api.applyEdits(api.newDesign('spacecraft', 'T'), [api.addPartOfType('Hull', { faces }), ...(cut ? [api.cutPart(1, cut, { mode: 'subtract' })] : [])]).design;
+    const notes = api.applyEdits(ship, [api.bevelEdges(1, edges, { width, ...(segments ? { segments } : {}) })]).change.notes!;
+    const found = notes.join('\n').match(find);
+    expect(found, notes.join('\n')).not.toBeNull();
+    return { said: hullTool('bevelEdges').told!(notes, 'm'), found: found!.slice(1).map((x) => placesIn(x.replace(/^\(/, 'at ('), 'm')) };
+  };
+
+  it('a bevel made as asked says nothing, at an inner corner too', async () => {
     const r = await toolRig({ mode: 'edges' });
-    // A slot along the top: the bevel turns out of its two inner edges at the ends.
     await r.host.edit('slot', [api.cutPart(r.part, { faces: api.box([-1, -6, 3], [1, 6, 6]) } as api.CutterSpec, { mode: 'subtract' })]);
     await r.settle();
     r.sel.setMany(r.sel.topology.edges.map((_, i) => i), 'replace');
     r.open('bevelEdges');
+    const before = r.said.length;
     await r.type('opts.width', '0.3');
     r.rows.querySelector('button[data-action="apply"]')!.click();
     await r.settle();
     expect(r.host.undoLabel).toBe(TEXT.hullTools.bevelEdges);
-    expect(r.said.at(-1)).toBe(T.sharp(2, ['at (1, 0, 3) ft', 'at (-1, 0, 3) ft'], 0));
+    expect(r.said.slice(before)).toEqual([]);
     r.dispose();
-    // One with no room on the faces beside its edges goes over the surface, and leaves more than the line names.
-    const ship = api.applyEdits(api.newDesign('spacecraft', 'T'), [
-      api.addPartOfType('Hull', { faces: api.cylinder([0, 0, -5], 5, 10, 8) }), api.cutPart(1, { faces: api.box([-1, -1, 4.4], [1, 1, 6]) } as api.CutterSpec, { mode: 'subtract' }),
-    ]).design;
-    const { notes } = api.applyEdits(ship, [api.bevelEdges(1, { sharperThanDeg: 60 }, { width: 0.5 })]).change;
-    expect(hullTool('bevelEdges').told!(notes!, 'm')).toBe(`${T.over} ${T.sharp(4, ['at (0.3, 0.3, 1.43) m', 'at (0.3, -0.3, 1.43) m', 'at (-0.3, 0.3, 1.43) m'], 1)}`);
-    expect(hullTool('bevelEdges').told!(notes!.slice(0, 1), 'm')).toBeNull();
-    // Narrower where there is no room, and whole groups of edges that stay sharp: counted, the first few by their places.
-    const long = ['beveled 9 edges', '14 edges are 4.8 cm wide, as there is no room for more at (1, 2, 3); 1 edge is 6.8 cm wide, as there is no room for more at (4, 5, 6); 2 edges are in 3 segments, as more would leave slivers at (7, 8, 9); left crisp: the 8 edges at (0, 0, 1), where the faces beside them or at their ends can\'t take the bevel; the edge at (0, 0, 2), 1 ft long and too short for the width; 2 more'];
-    expect(hullTool('bevelEdges').told!(long, 'ft')).toBe(`${T.narrower('0.16 ft', ['at (1, 2, 3) ft', 'at (4, 5, 6) ft'], 0)} ${T.fewer(['at (7, 8, 9) ft'], 0)} ${T.sharp(11, ['at (0, 0, 1) ft', 'at (0, 0, 2) ft'], 9)}`);
-    expect(hullTool('bevelEdges').told!(long, 'm')).toContain('4.8 cm');
+  });
+
+  it('a bevel says where its edges are narrower: all along on a thin plate, at one spot beside a pocket', () => {
+    const T = TEXT.toolPanel.bevel;
+    const plate = bevelSaid(api.box([0, 0, 0], [4, 3, 0.6]), 0.5, /([\d.]+ cm) wide at the narrowest, as there is no room for more at (\([^)]*\))/);
+    expect(plate.said).toBe(T.narrower(plate.found[0]!, [plate.found[1]!], 0));
+    // A pocket 0.3 ft from the middle of the front edge, which is 20 ft long.
+    const pocket = { faces: api.box([-1, 0.3, 1], [1, 5, 5]) } as api.CutterSpec;
+    const spot = bevelSaid(api.box([-10, 0, -3], [10, 40, 3]), 1, /it narrows to ([\d.]+ cm) near (\([^)]*\))$/, { edges: [{ a: [-10, 0, 3], b: [10, 0, 3] }] }, pocket);
+    expect(spot.said).toBe(T.spots(spot.found[0]!, [spot.found[1]!], 0));
+  });
+
+  it('a bevel says which edge it left sharp', () => {
+    const notes = ['beveled 11 edges of part 1, rounded 9.1 cm in 5 segments, adding 296 triangles; the design now has 309 triangles',
+      "left crisp: the edge at (4.0, 2.0, 4.0), 4 ft long, where the faces beside it or at its end can't take it"];
+    expect(hullTool('bevelEdges').told!(notes, 'm')).toBe(TEXT.toolPanel.bevel.sharp([placesIn('at (4.0, 2.0, 4.0)', 'm')], 0));
+  });
+
+  it('a bevel tells each of its notes in the unit shown, what stays sharp first, and of several one place each', () => {
+    const T = TEXT.toolPanel.bevel;
+    const told = hullTool('bevelEdges').told!;
+    // Word for word the core's (rust: build/hull/bevel.rs, a_note_tells_the_narrow_edges...).
+    const wide = '14 edges are 4.8 cm wide at the narrowest, as there is no room for more at (1.0, 2.0, 3.0); 1 edge is 6.8 cm wide at the narrowest, as there is no room for more at (4.0, 2.0, 3.0)';
+    const fewer = '2 edges are in 3 segments, as more would leave slivers at (7.0, 2.0, 3.0)';
+    const spots = 'it narrows to 1.2 cm near (8.0, 0.0, 0.0), and narrows at 2 more places';
+    const flat = 'closed flat at (0.0, 1.0, 0.0), (1.0, 1.0, 0.0), (2.0, 1.0, 0.0), (3.0, 1.0, 0.0), 1 more';
+    const sharp = "left crisp: 1 ft of the edge at (0.0, 0.0, 1.0), with no room for the width; the edge at (5.0, 0.0, 1.0), 1 ft long, where the faces beside it or at its end can't take it; the edge at (6.0, 0.0, 1.0), 1 ft long and too short for the width";
+    const one = (...notes: string[]) => told(['beveled 9 edges of part 1, rounded 15 cm in 5 segments, adding 90 triangles; the design now has 200 triangles', ...notes], 'ft');
+    expect(one()).toBeNull();
+    // Each by itself.
+    expect(one(sharp)).toBe(T.sharp(['at (0, 0, 1) ft', 'at (5, 0, 1) ft', 'at (6, 0, 1) ft'], 0));
+    expect(one(wide)).toBe(T.narrower('0.16 ft', ['at (1, 2, 3) ft', 'at (4, 2, 3) ft'], 0));
+    expect(one(spots)).toBe(T.spots('0.04 ft', ['at (8, 0, 0) ft'], 2));
+    expect(one(spots.replace(/, and.*/, ''))).toBe(T.spots('0.04 ft', ['at (8, 0, 0) ft'], 0));
+    expect(one(flat)).toBe(T.flat(['at (0, 1, 0) ft', 'at (1, 1, 0) ft', 'at (2, 1, 0) ft'], 2));
+    expect(one(fewer)).toBe(T.fewer(['at (7, 2, 3) ft'], 0));
+    expect(one(`${sharp}; 2 more`)).toBe(T.sharp(['at (0, 0, 1) ft', 'at (5, 0, 1) ft', 'at (6, 0, 1) ft'], 2));
+    expect(one(`${wide}; 3 more places are narrower or in fewer segments`)).toBe(T.narrower('0.16 ft', ['at (1, 2, 3) ft', 'at (4, 2, 3) ft'], 3));
+    // All of them at once, as the core gives them.
+    const all = [wide, fewer, spots, flat, sharp].join('; ');
+    expect(one(all)).toBe([T.sharp(['at (0, 0, 1) ft'], 2), T.narrower('0.16 ft', ['at (1, 2, 3) ft'], 1), T.spots('0.04 ft', ['at (8, 0, 0) ft'], 2), T.flat(['at (0, 1, 0) ft'], 4), T.fewer(['at (7, 2, 3) ft'], 0)].join(' '));
+    expect(told([all], 'm')).toContain(T.spots('1.2 cm', ['at (2.44, 0, 0) m'], 2));
   });
 
   it('an inset goes by its white dot, and leaves the inner faces picked', async () => {

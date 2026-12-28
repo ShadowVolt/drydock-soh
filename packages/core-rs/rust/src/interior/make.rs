@@ -20,6 +20,7 @@ use super::keep::made_of;
 use super::kept::{MeshKept, Print};
 use super::costs::WALKED_FACES;
 use super::looks::{hand_on, retie, say_gone, untie_walls, wear, worn, Left, Worn};
+use super::joint_floors::{joints_with_floors, made_with, say_steps};
 use super::links::{change_made, end_on, remake_link, remove_link, rooms_cut_by, rooms_of, settle_link};
 use super::moves::{down_by, piece_by};
 use super::twins::make_twins;
@@ -1065,8 +1066,13 @@ pub(super) fn reshape(w: &mut Work, key: &Text, shape: &RoomShape, opts: &NewSha
     space_notes(w, &now);
     walked_too(w, &key, opts)?;
     let left = hand_on_anew(w, &key, &had)?;
-    remake_beside(w, &start, Remake { rooms: vec![key.clone()], ..Remake::default() })?;
-    say_apart(w, std::slice::from_ref(&key), &start);
+    let now = w.room(&key)?;
+    let on_floors = joints_with_floors(w, &start, &[(key.clone(), now)], &|_| true)?;
+    let mut what = Remake { rooms: vec![key.clone()], ..Remake::default() };
+    made_with(w, &on_floors, &mut what)?;
+    remake_beside(w, &start, what)?;
+    say_apart(w, std::slice::from_ref(&key), &start)?;
+    say_steps(w, &on_floors)?;
     if let Some(left) = left {
         retie(w, left, std::slice::from_ref(&key))?;
     } else if attached_go_along(w, &before, &mut HashSet::new())? {
@@ -1632,7 +1638,7 @@ pub struct Remake {
 pub(crate) fn remake_beside(w: &mut Work, start: &RoomsEntry, mut what: Remake) -> Result<(), SohError> {
     let of = what.rooms.len();
     beside(start, &w.rooms(), &w.design().clone(), &mut what.rooms);
-    what.quiet = what.rooms[of..].to_vec();
+    what.quiet.extend_from_slice(&what.rooms[of..]);
     // One the edit took away counted for where it stood.
     what.rooms.retain(|k| w.rooms().rooms.get(k).is_some());
     // And a joint that lost its room on one side may have gone with the one on its other side since.
@@ -1909,7 +1915,7 @@ fn remake_space(w: &mut Work, key: &Text, held: Option<f64>, bring_back: &[Strin
     // A platform that was made there, or moved, is told each time.
     let made_out = !quiet && was.is_none() && is_out_of_room(w, key)?;
     // Rooms within it that fill it are walked in themselves, and the notes say so.
-    if (was.is_some() || made_out) && r.walked != Walked::Nowhere && r.inside.is_empty() && walked_box(w, key)?.is_none() {
+    if (was.is_some() || made_out) && r.walked != Walked::Nowhere && walked_box(w, key)?.is_none() && (r.inside.is_empty() || has_none_by_itself(w, key, &r)?) {
         if is_out_of_room(w, key)? {
             say_out(w, key)?;
         } else if host_of(&w.rooms(), key).is_some() {
@@ -1929,6 +1935,12 @@ fn remake_space(w: &mut Work, key: &Text, held: Option<f64>, bring_back: &[Strin
         say_held(w, key, ft, &was)?;
     }
     Ok(())
+}
+
+/// Whether a room has no walked space even before the platforms and the rooms in it are cut out of it.
+fn has_none_by_itself(w: &Work, key: &Text, r: &Arc<RoomRecord>) -> Result<bool, SohError> {
+    let Ok(all) = whole_space(w, key, r, None)? else { return Ok(false) };
+    Ok(walked_parts(w.design(), w.companion(), key, &all.shells)?.parts.is_empty())
 }
 
 /// Whether some surface of a room is wanted in another Room part than the one it is in.

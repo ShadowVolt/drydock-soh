@@ -232,7 +232,7 @@ pub fn zip_loop(row: &[Corner], loop_: &[Corner], attr: &[u8], what: &str, pairs
 }
 
 /// A triangle of the strip, by its corners' numbers in a list of corners.
-type Three = [usize; 3];
+pub(crate) type Three = [usize; 3];
 
 /// The way a triangle faces against its corners' normals: 1, -1, or 0 for none.
 fn side_of(cs: &[Corner], t: &Three) -> f64 {
@@ -252,7 +252,7 @@ fn thin(cs: &[Corner], t: &Three) -> bool {
 /// with two corners at one place. Of all the ways to advance along the two together, the one with (given `want`) the
 /// fewest triangles not facing `want`, then the fewest slivers, then the least total length of diagonals; the loop
 /// first where two ways are as good.
-fn tile(cs: &[Corner], row: &[usize], loop_: &[usize], want: f64) -> Vec<Three> {
+pub(crate) fn tile(cs: &[Corner], row: &[usize], loop_: &[usize], want: f64) -> Vec<Three> {
     let (r, l) = (row.len(), loop_.len());
     let same = |p: usize, q: usize| distance(&cs[p].pos, &cs[q].pos) <= FUZZ;
     let nothing = |t: &Three| same(t[0], t[1]) || same(t[1], t[2]) || same(t[0], t[2]);

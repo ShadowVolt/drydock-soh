@@ -11,7 +11,7 @@ import { questions, type Pair } from '../questions';
 import type { Session } from '../session';
 import type { ToolDef, ToolResult } from '../tool';
 import { jointLines, openRims } from './joints';
-import { axis, applied, cornersOf, inverse, middleOf, placeOf, runLength, sidesOf, sizeOf, standing, sub, turnAbout, turned, piecesOf, unit } from './room-shapes';
+import { axis, applied, cornersOf, floorPoints, inverse, middleOf, placeOf, runLength, sidesOf, sizeOf, standing, sub, turnAbout, turned, piecesOf, unit } from './room-shapes';
 import {
   asKept, at3, BULGE, calledOf, CORNERS, fitted, freeName, GAP_WORDS, keptRoom, keptRooms, linkNamed, linkWords, listed, madeIn, num, OWN_PICTURES, FLAT_COLOR, pairOf, plural, point, POINT, problemsOf, recordsOf, refuse, REPLACE_WALKED, ROOM,
   CUT_WALKED, roomNamed, ROOMS, roomsOf, roomStep, roomTool, walkedToo,
@@ -182,10 +182,12 @@ function roomLines(s: Session, live: Pair, row: RoomRow, withParts: boolean): (s
   lines.push(`Costs the game ${plural(load.walkedParts, 'walked part')}, ${plural(load.pathSegments, 'path segment')}, ${plural(load.parts, 'part')}, ${num(load.bytes / 1000)} kB.`);
   if (r.seen.kind === 'run') {
     const run = r.seen.run;
-    const pts = [run.start, ...run.legs.map((l) => l.to)].map((p) => applied(r.frame, p as Vec3));
+    const pts = floorPoints(run).map((p) => applied(r.frame, p));
     // Finer than other places: given back to add_corridor, the path is to be the same one.
     const fine = (p: Vec3, bulge?: number): string => `(${[...p.map((x) => to(x, 2)), ...(bulge ? [`bend ${to(bulge, 4)}`] : [])].join(', ')})`;
     lines.push(`Path${run.closed ? ', closed' : ''}: ${pts.map((p, i) => fine(p, i ? run.legs[i - 1]!.bulge : undefined)).join(' ')}`);
+    let roll = 0;
+    if (run.legs.some((l) => l.roll)) lines.push(`Rolled by the end of each leg: ${run.legs.map((l) => to(((roll += l.roll ?? 0) * 180) / Math.PI, 2)).join(', ')}`);
   }
   for (const p of piecesOf(r)) {
     lines.push(`${p.id}: sides ${sidesOf(p).map((x) => `${x.key}${sideName(x.out) ? ` ${sideName(x.out)}` : ''} ${num(x.length)} ft`).join(', ')}; corners ${p.outline.map((c) => `[${[...c.at.map((x) => to(x, 2)), ...(c.bulge ? [to(c.bulge, 4)] : [])].join(', ')}]`).join(' ')}`);
@@ -277,8 +279,8 @@ function underParts(tool: string, pair: Pair, parts: readonly number[]): Vec3 {
 }
 
 /** What is round a place inside the ship: the closed Hull parts it lies in, and the space as a room would have it; null where none was found. */
-function roundOf({ design }: Pair, at: Vec3): { readonly hull: readonly number[]; readonly space: { readonly pieces: readonly Piece[]; readonly frame: Mat4 } | null; readonly leaks: RoomProposal['leaks'] } {
-  const found = proposeRoom(design, at);
+function roundOf({ design, companion }: Pair, at: Vec3): { readonly hull: readonly number[]; readonly space: { readonly pieces: readonly Piece[]; readonly walked: Space | null; readonly frame: Mat4 } | null; readonly leaks: RoomProposal['leaks'] } {
+  const found = proposeRoom(design, at, companion);
   // Its box first: that is quick, and the inside test alone would take a loose sheet under the place for a hull round it.
   const boxed = (id: number): boolean => {
     const b = questions.shape(design, id).box;
@@ -286,7 +288,7 @@ function roundOf({ design }: Pair, at: Vec3): { readonly hull: readonly number[]
   };
   const { id, type } = questions.partTable(design);
   const hull = Array.from(id).filter((p, i) => type[i] === PART_TYPES.Hull && boxed(p) && isInsideFaces(facesOf(design, p), at));
-  return { hull, space: found.frame && found.pieces.length ? { pieces: found.pieces, frame: found.frame } : null, leaks: found.leaks };
+  return { hull, space: found.frame && (found.pieces.length || found.walked) ? { pieces: found.pieces, walked: found.walked, frame: found.frame } : null, leaks: found.leaks };
 }
 const leakWords = (leaks: RoomProposal['leaks']): string[] => leaks.map((l) => `It is open at ${point(l.at)}, ${num(l.widthFt)} ft wide.`);
 const INSIDE = 'a place in the open inside a hull or a modeled space, 3 ft or so over its floor';
@@ -302,14 +304,19 @@ const proposeRoomTool = roomTool(
     if (!hull.length && !space) return { text: fitted([`No closed space was found round ${point(at)}: it is outside the ship, inside something solid, or open on a side.`, ...leakWords(leaks)], '') };
     const all = space?.pieces.flatMap((p) => p.outline.map((c) => c.at)) ?? [];
     const wide = (k: 0 | 1): number => Math.max(...all.map((c) => c[k])) - Math.min(...all.map((c) => c[k]));
-    const high = space ? Math.max(...space.pieces.map((p) => p.ceiling.z + ('rise' in p.ceiling ? p.ceiling.rise : 0) - p.floor.z)) : 0;
+    // Over the corners: a floor and a ceiling may slope.
+    const slope = (s: { readonly z: number; readonly x?: number; readonly y?: number }, [x, y]: Vec2): number => s.z + (s.x ?? 0) * x + (s.y ?? 0) * y;
+    const high = Math.max(0, ...(space?.pieces ?? []).flatMap((p) => p.outline.map((c) => slope(p.ceiling, c.at) + ('rise' in p.ceiling ? p.ceiling.rise : 0) - slope(p.floor, c.at))));
     return {
       text: fitted(
         [
-          space
+          space && !space.pieces.length
+            ? 'People could be in all of it.'
+            : space
             ? `People could walk in ${num(wide(0))} by ${num(wide(1))} ft there, up to ${num(high)} ft high, floor at ${point(placeOf(space.frame))}${space.pieces.length > 1 ? `, in ${space.pieces.length} pieces` : ''}.`
             : 'No floor was found that people could walk on: after add_room, set_room_shape with an outline and a height draws it.',
           hull.length ? `It is inside hull ${listed(hull.map((id) => `#${id}`))}, whose inner faces would be the walls. With line: true the room gets a copy of them as its own.` : 'No closed hull is round it: the room is that space alone, and the parts round it stay as they are.',
+          ...(space?.walked ? ['The room would be all of that hull part\'s inside, and go with the part.'] : []),
           ...leakWords(leaks),
           'Nothing was changed.',
         ],
@@ -361,7 +368,7 @@ const addRoom = roomTool(
     let shape: RoomShape;
     if (round) {
       const pieces = round.space ? ({ kind: 'pieces', pieces: round.space.pieces } as const) : null;
-      shape = round.hull.length ? { seen: { kind: 'hull', ids: round.hull, at: applied(inverse(frame), at3(v.inside)) }, walked: pieces, frame } : { seen: pieces!, frame };
+      shape = round.hull.length ? { seen: { kind: 'hull', ids: round.hull, at: applied(inverse(frame), at3(v.inside)) }, walked: round.space?.walked ?? pieces, frame } : { seen: pieces!, frame };
     } else if (v.size) shape = { starter: (v.shape ?? 'box') as 'box', size: at3(v.size), frame };
     else if (v.outline) {
       if (v.outline.length < 3) tooFew(tool, 'outline');
@@ -1005,16 +1012,26 @@ function under(pair: Pair, a: RoomRow, b: RoomRow): boolean {
 const POOR: Readonly<Record<FitTrouble, string>> = {
   'little-floor': 'there is little floor people can stand on', 'split-floors': 'its floors are in pieces that don\'t meet', 'rough-floor': 'the floor is rough', leaky: 'the model is open in places', 'no-floor': 'no floor was found that people can stand on', edge: 'the floor ends where nothing holds people',
 };
-const fitWords = (f: FitResult): string[] => [
-  `The floor people walk on is at most ${num(f.floorErrorFt)} ft off the model's, and ${Math.round(f.keptShare * 100)}% of the floor they could stand on is kept, in ${plural(f.shells.reduce((n, x) => n + x.faces.length, 0), 'face')}.`,
+/** Whether a fitted floor is far enough off the model's for people to notice: from about half a meter, the step the fit itself takes. */
+const isOff = (f: FitResult): boolean => f.floorErrorFt >= 1.6;
+/** What makes a fit poor. A rough floor is named only where people notice it; less than that is told by the figure alone. */
+const poorOf = (f: FitResult): FitTrouble[] => f.poor.filter((p) => p !== 'rough-floor' || isOff(f));
+const fitWords = (f: FitResult, frame: Mat4): string[] => [
+  `The floor people walk on is ${f.floorErrorFt > 0.5 ? `up to ${num(f.floorErrorFt)} ft off the ground${f.floorErrorAt ? ` at ${point(applied(frame, f.floorErrorAt))}` : ''}` : `at most ${num(f.floorErrorFt)} ft off the model's`}, and ${Math.round(f.keptShare * 100)}% of the floor they could stand on is kept, in ${plural(f.shells.reduce((n, x) => n + x.faces.length, 0), 'face')}.`,
   ...(f.mended ? [`${plural(f.mended, 'open place')} of the model ${f.mended === 1 ? 'was' : 'were'} taken as closed.`] : []),
-  ...(f.poor.length ? [`It fits poorly: ${listed(f.poor.map((p) => POOR[p]))}. Drawing the walkable space is better: set_room_shape with an outline and a height.`] : []),
+  ...(poorOf(f).length ? [`It fits poorly: ${listed(poorOf(f).map((p) => POOR[p]))}. Drawing the walkable space is better: set_room_shape with an outline and a height.`] : []),
 ];
+
+/** What is said of a fit that was put in. `had`: the room had a walkable space before, which undo brings back. */
+export const fitDone = (name: string, f: FitResult, frame: Mat4, had: boolean): string[] => {
+  const back = had ? '; undo brings the old one back' : '';
+  return [isOff(f) ? `${name} isn't done: its walkable space doesn't follow the floor. The new one is in place${back}.` : `The walkable space of ${name} is fitted and in place${back}.`, ...fitWords(f, frame)];
+};
 
 // fitWalked, then reshapeRoom with { seen: { kind: 'fit' } }. How far off it is, how many faces, and what makes it poor.
 const fitWalkedSpace = roomTool(
   'fit_walked_space',
-  'Fits the space people walk in to a modeled room, which can take seconds, and says how well it fits.',
+  'Fits the space people walk in to a modeled room, which can take seconds, and says how well it fits. Close a room of parts with its roof first: an open one takes minutes.',
   { room: ROOM, headroom: { type: 'number', description: 'the least height people need, in feet' }, slope_deg: { type: 'number', description: 'the steepest floor people walk on' }, try: { type: 'boolean', description: 'only the figures: change nothing' } },
   (s, v) => {
     const tool = 'fit_walked_space';
@@ -1025,9 +1042,10 @@ const fitWalkedSpace = roomTool(
     const of = r.seen.kind === 'parts' ? r.seen.ids : r.seen.kind === 'fit' ? r.seen.of : refuse(tool, r.seen.kind === 'hull' ? `${r.name} is the hull's own inside: draw where people walk with set_room_shape.` : `${r.name} is drawn, not modeled, so its walkable space follows its walls.`);
     const options = { ...FIT_DEFAULTS, ...(r.seen.kind === 'fit' ? r.seen.options : {}), ...(v.headroom === undefined ? {} : { headroomFt: v.headroom }), ...(v.slope_deg === undefined ? {} : { maxSlopeDeg: v.slope_deg }) };
     const fit = fitWalked(pair.design, of, { frame: r.frame, options });
-    if (v.try) return { text: fitted([`Only tried on ${r.name}, nothing was changed.`, ...fitWords(fit)], '') };
-    if (!fit.shells.length) refuse(tool, `${fitWords(fit).at(-1)!}`);
-    return roomStep(s, tool, 'Fit walkable space', [reshapeRoom(pair.key, { seen: { kind: 'fit', of, options, pieces: fit.pieces }, walked: 'seen' })], () => [`People can walk in ${r.name} now.`, ...fitWords(fit)]);
+    if (v.try) return { text: fitted([`Only tried on ${r.name}, nothing was changed.`, ...fitWords(fit, r.frame)], '') };
+    if (!fit.shells.length) refuse(tool, `${fitWords(fit, r.frame).at(-1)!}`);
+    const had = ownedStates(pair.design, pair.companion, pair.key).some((o) => o.job === 'walked');
+    return roomStep(s, tool, 'Fit walkable space', [reshapeRoom(pair.key, { seen: { kind: 'fit', of, options, pieces: fit.pieces }, walked: 'seen' })], () => fitDone(r.name, fit, r.frame, had));
   },
 );
 

@@ -57,14 +57,17 @@ export interface ToolDef {
   handler(s: Session, input: unknown): Promise<ToolResult>;
 }
 
-/** At most this many runs of new part ids, and this many named parts, are written out in an answer. */
+/** At most this many runs of part ids, and this many named parts, are written out in an answer. */
 const MAX_RUNS = 5;
-const MAX_NAMED = 8;
+const MAX_NAMED = 20;
 /**
  * "New: parts 14 to 16, 21 and 30.": every id while there are few runs of them, then the first and how to get the rest; '' for none. `nameOf` gives a part's display name:
  * those that have one are told with it, "New: part 14 (Nacelle) and parts 15 to 18.".
  */
-export function newParts(ids: readonly number[] = [], nameOf: (id: number) => string | null = () => null): string {
+export const newParts = (ids: readonly number[] = [], nameOf?: (id: number) => string | null): string => partsLine('New', ids, nameOf, ', which list_parts has');
+
+/** The same for other parts, under the word `what`: "Gone: part 3.". `rest` follows the count of those left out. */
+export function partsLine(what: string, ids: readonly number[], nameOf: (id: number) => string | null = () => null, rest = ''): string {
   const named: string[] = [];
   const runs: [number, number][] = [];
   let unnamed = 0;
@@ -87,9 +90,8 @@ export function newParts(ids: readonly number[] = [], nameOf: (id: number) => st
   const joined = (list: readonly string[]): string => (list.length < 2 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
   // The unnamed run together under one "part(s)"; the named come first, each by itself.
   const word = unnamed === 1 ? 'part' : 'parts';
-  const rest = !said.length ? [] : [`${word} ${more ? said.join(', ') : joined(said)}`];
-  const items = [...named, ...rest];
-  return `New: ${more ? `${items.join(', ')} and ${more} more, which list_parts has` : joined(items)}.`;
+  const items = [...named, ...(said.length ? [`${word} ${more ? said.join(', ') : joined(said)}`] : [])];
+  return `${what}: ${more ? `${items.join(', ')} and ${more} more${rest}` : joined(items)}.`;
 }
 
 /** A tool's refusal of its input or of the session's state (no design open, unsaved changes). */

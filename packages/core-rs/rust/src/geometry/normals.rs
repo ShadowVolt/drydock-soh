@@ -293,7 +293,7 @@ fn light_normals(f: FaceOf<'_>, out: &mut Vec<Vec3>) {
 }
 
 /// The mesh with other normals, a corner each; new faces, so with no hints.
-fn with_normals(m: &Arc<Mesh>, normals: Vec<Vec3>) -> Arc<Mesh> {
+pub(crate) fn with_normals(m: &Arc<Mesh>, normals: Vec<Vec3>) -> Arc<Mesh> {
     let nrm = m.nrm.set(normals.into_iter().enumerate().map(|(i, n)| (i as u32, n)));
     Columns { nrm, hints: None, ..Columns::of(m) }.finish(Some(m))
 }
