@@ -7461,7 +7461,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   dissolve: {
-    summary: 'Dissolves points, edges or faces of a Hull or Mesh part: the faces round them become one.',
+    summary: 'Dissolves points, edges or faces of a face-list or state-mesh part: the faces round them become one.',
     params: {
       elements: {
         anyOf: [
@@ -7605,10 +7605,23 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
         ],
         description: 'points, edges or faces. An edge also takes an end point left with two edges, as in Blender',
       },
+      opts: {
+        type: 'object',
+        properties: {
+          state: {
+            type: 'integer',
+            minimum: 0,
+            maximum: 255,
+            description: "a door's, landing gear's, lift's or turret's state (a door: 0 Closed, 10 Open; gear: 0 Extended, 10 Retracted)",
+          },
+        },
+        additionalProperties: false,
+        description: 'which state',
+      },
     },
   },
   deleteElements: {
-    summary: 'Deletes points, edges or faces of a Hull or Mesh part, with the faces using them.',
+    summary: 'Deletes points, edges or faces of a face-list or state-mesh part, with the faces using them.',
     params: {
       elements: {
         anyOf: [
@@ -7756,6 +7769,19 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
         ],
         description: 'points, edges or faces; a point or edge takes its faces',
       },
+      opts: {
+        type: 'object',
+        properties: {
+          state: {
+            type: 'integer',
+            minimum: 0,
+            maximum: 255,
+            description: "a door's, landing gear's, lift's or turret's state (a door: 0 Closed, 10 Open; gear: 0 Extended, 10 Retracted)",
+          },
+        },
+        additionalProperties: false,
+        description: 'which state',
+      },
     },
   },
   extrudeEdges: {
@@ -7853,12 +7879,41 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     },
   },
   joinFaces: {
-    summary: 'Makes faces of a Hull or Mesh part one face. They must touch, look alike and lie flat together.',
-    params: { elements: { anyOf: FACE_FORMS, description: 'a number takes its whole joined face' } },
+    summary: 'Makes faces of a face-list or state-mesh part one face. They must touch, look alike and lie flat together.',
+    params: {
+      elements: { anyOf: FACE_FORMS, description: 'a number takes its whole joined face' },
+      opts: {
+        type: 'object',
+        properties: {
+          state: {
+            type: 'integer',
+            minimum: 0,
+            maximum: 255,
+            description: "a door's, landing gear's, lift's or turret's state (a door: 0 Closed, 10 Open; gear: 0 Extended, 10 Retracted)",
+          },
+        },
+        additionalProperties: false,
+        description: 'which state',
+      },
+    },
   },
   joinFlatFaces: {
-    summary: 'Joins faces of Hull or Mesh parts that touch, look alike and lie flat together.',
-    params: {},
+    summary: 'Joins faces of face-list or state-mesh parts that touch, look alike and lie flat together.',
+    params: {
+      opts: {
+        type: 'object',
+        properties: {
+          state: {
+            type: 'integer',
+            minimum: 0,
+            maximum: 255,
+            description: "a door's, landing gear's, lift's or turret's state (a door: 0 Closed, 10 Open; gear: 0 Extended, 10 Retracted)",
+          },
+        },
+        additionalProperties: false,
+        description: 'which state',
+      },
+    },
   },
   joinParts: {
     summary: "Joins Hull and Mesh parts into one: the others' faces and ties move to part into, and they go.",
@@ -8557,6 +8612,45 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
   ...GEAR_DOCS,
   ...TURRET_DOCS,
   ...SHEET_DOCS,
+  changePartType: {
+    summary: 'Change a part to a different spacecraft-legal part type in place (or add a front quad for multi-face sources when quadMode is addFront).',
+    params: {
+      part: { type: 'integer', description: 'id of the part to convert' },
+      targetType: { type: ['integer', 'string'], description: 'target part type number or name' },
+      opts: {
+        type: 'object',
+        properties: {
+          quadMode: { type: 'string', enum: ['fit', 'addFront'] },
+          state: { type: 'integer' },
+        },
+        additionalProperties: false,
+        description: 'optional conversion options',
+      },
+    },
+  },
+  extractFaceToPart: {
+    summary: 'Extract selected faces of a part into a new part of targetType (or convert in place when extracting all faces).',
+    params: {
+      part: { type: 'integer', description: 'id of the source part' },
+      faces: { type: 'array', items: { type: 'integer' }, description: 'face indices to extract' },
+      targetType: { type: ['integer', 'string'], description: 'target part type number or name' },
+      opts: {
+        type: 'object',
+        properties: {
+          state: { type: 'integer' },
+        },
+        additionalProperties: false,
+        description: 'optional extraction options',
+      },
+    },
+  },
+  setPartGroup: {
+    summary: 'Sets or clears the game group name on a part (empty text or null clears it).',
+    params: {
+      id: { type: 'integer', description: 'id of the part' },
+      group: { anyOf: [{ type: 'string' }, { type: 'null' }], description: 'group name (empty text or null clears it)' },
+    },
+  },
 });
 
 /** Each edit's arguments in order, as plain data: what a host needs to describe the edit to a caller. */
@@ -8781,15 +8875,30 @@ export const EDIT_SIGNATURES: Readonly<Record<EditOp, readonly EditParam[]>> = f
     { name: 'opts', kind: 'object', optional: false },
   ],
   mergeByDistance: [{ name: 'id', kind: 'id', optional: false }, { name: 'opts', kind: 'object', optional: false }],
-  dissolve: [{ name: 'id', kind: 'id', optional: false }, { name: 'elements', kind: 'object', optional: false }],
-  deleteElements: [{ name: 'id', kind: 'id', optional: false }, { name: 'elements', kind: 'object', optional: false }],
+  dissolve: [
+    { name: 'id', kind: 'id', optional: false },
+    { name: 'elements', kind: 'object', optional: false },
+    { name: 'opts', kind: 'object', optional: true },
+  ],
+  deleteElements: [
+    { name: 'id', kind: 'id', optional: false },
+    { name: 'elements', kind: 'object', optional: false },
+    { name: 'opts', kind: 'object', optional: true },
+  ],
   extrudeEdges: [
     { name: 'id', kind: 'id', optional: false },
     { name: 'elements', kind: 'object', optional: false },
     { name: 'opts', kind: 'object', optional: false },
   ],
-  joinFaces: [{ name: 'id', kind: 'id', optional: false }, { name: 'elements', kind: 'object', optional: false }],
-  joinFlatFaces: [{ name: 'ids', kind: 'ids', optional: false }],
+  joinFaces: [
+    { name: 'id', kind: 'id', optional: false },
+    { name: 'elements', kind: 'object', optional: false },
+    { name: 'opts', kind: 'object', optional: true },
+  ],
+  joinFlatFaces: [
+    { name: 'ids', kind: 'ids', optional: false },
+    { name: 'opts', kind: 'object', optional: true },
+  ],
   slideElements: [
     { name: 'id', kind: 'id', optional: false },
     { name: 'elements', kind: 'object', optional: false },
@@ -8885,6 +8994,9 @@ export const EDIT_SIGNATURES: Readonly<Record<EditOp, readonly EditParam[]>> = f
   makeLens: [{ name: 'parts', kind: 'ids', optional: false }, { name: 'kind', kind: 'text', optional: false }, { name: 'color', kind: 'any', optional: false }, { name: 'opts', kind: 'object', optional: true }],
   addPanelLines: [{ name: 'lines', kind: 'object', optional: false }, { name: 'opts', kind: 'object', optional: true }],
   editPanelLines: [{ name: 'part', kind: 'id', optional: false }, { name: 'patch', kind: 'object', optional: false }],
+  changePartType: [{ name: 'part', kind: 'id', optional: false }, { name: 'targetType', kind: 'typeName', optional: false }, { name: 'opts', kind: 'object', optional: true }],
+  extractFaceToPart: [{ name: 'part', kind: 'id', optional: false }, { name: 'faces', kind: 'faceIndices', optional: false }, { name: 'targetType', kind: 'typeName', optional: false }, { name: 'opts', kind: 'object', optional: true }],
+  setPartGroup: [{ name: 'id', kind: 'id', optional: false }, { name: 'group', kind: 'any', optional: false }],
   makeGear: [{ name: 'ids', kind: 'ids', optional: false }, { name: 'spec', kind: 'object', optional: true }],
   setGearMotion: [{ name: 'id', kind: 'id', optional: false }, { name: 'spec', kind: 'object', optional: false }],
   takeOutGear: [{ name: 'id', kind: 'id', optional: false }, { name: 'what', kind: 'any', optional: false }],

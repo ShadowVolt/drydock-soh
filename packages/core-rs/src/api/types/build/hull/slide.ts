@@ -16,4 +16,6 @@ export interface SlideOptions {
     clamp?: boolean;
     /** Symmetry planes whose points stay on them, as in moveElements. */
     clip?: readonly SymmetrySpec[];
+    /** Target state mesh for State parts. */
+    state?: number;
 }

@@ -208,7 +208,7 @@ it('the axes of a surface have z out of it, and a box is taken in them', () => {
 });
 
 describe("Furnish's shelf", () => {
-  it('has the seven buttons, each with its kinds and each kind once', () => {
+  it('has the eight buttons, each with its kinds and each kind once', () => {
     expect(FURNISH_BUTTONS.map((b) => b.word)).toEqual(Object.values(TEXT.interior.things.buttons));
     for (const b of FURNISH_BUTTONS) {
       const ids = b.kinds({} as InteriorDeps).map((k) => k.id);

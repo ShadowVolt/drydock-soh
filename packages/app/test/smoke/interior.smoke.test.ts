@@ -139,7 +139,7 @@ describe('the Interior tab', () => {
     await expect.poll(a.names, { timeout: 20_000 }).toHaveLength(2);
     const show = async (room: string): Promise<void> => {
       const z = (await a.room(room)).frame[11]!;
-      const step = a.win.locator(`.rooms-list button[aria-label="${TEXT.interior.floors[room === 'Upper' ? 'up' : 'down']}"]`);
+      const step = a.win.locator(`.sol-root button[aria-label="${TEXT.interior.floors[room === 'Upper' ? 'up' : 'down']}"]`);
       await expect.poll(async () => {
         const { floor } = (await a.now())!;
         if (floor !== null && Math.abs(floor - z) < 0.5) return true;
@@ -204,7 +204,7 @@ describe('the Interior tab', () => {
     writeFileSync(file.replace(/\.SoH$/, '.drydock.json'), api.writeCompanion(doc.companion));
     const a = (app = await InteriorApp.start(file));
     await expect.poll(a.names, { timeout: 20_000 }).toHaveLength(2);
-    await a.win.locator('.room-row', { hasText: 'Lower' }).click();
+    await a.win.locator('.sol-row', { hasText: 'Lower' }).click();
     await a.fromAbove(0);
     await a.pick('Lower');
     const stations = async (): Promise<number> => (await a.ask<'uses'>({ kind: 'uses', room: key })).found.length;
@@ -468,7 +468,7 @@ describe('the Interior tab', () => {
     writeFileSync(beside, api.companionText(newer));
     const a = (app = await InteriorApp.start(file));
     await expect.poll(a.names, { timeout: 20_000 }).toHaveLength(2);
-    expect(await a.win.locator('.room-list').innerText()).toContain(TEXT.interior.rooms.newer);
+    expect(await a.win.locator('.sol-root').innerText()).toContain(TEXT.interior.rooms.newer);
     await a.pick('Lower');
     expect(await a.head().getByText(TEXT.interior.found.keep, { exact: true }).isVisible()).toBe(false);
     await a.head().getByText(TEXT.actions['interior.deleteRoom'], { exact: true }).click();

@@ -47,6 +47,10 @@ asarUnpack:
   - dist/assets/icons/**
   - dist/assets/furniture/**
   - dist/launcher/**
+  # The kit's mod packs for Preview, read from disk by the main process (src/main/mods.ts).
+  - dist/mods/**
+  # The bundled native mod loader (drydockmods.dll / libdrydockmods.so), seeded into the managed mods folder.
+  - dist/mod-loader/**
   # The Claude desktop extension, which Help › Connect AI Assistant… opens with the desktop app.
   - dist/mcpb/**
   # The window icon (build/icon, copied by the build), read from disk by Electron.

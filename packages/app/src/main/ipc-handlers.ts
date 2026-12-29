@@ -65,6 +65,65 @@ import { defaultHookFolder, hookFolderProblem } from './library/hook-client';
 import type { LibraryService } from './library/service';
 import { statusText } from './library/status';
 import type { LibraryListView, LibraryOutcome, LibrarySaveOptions, LibraryStatus } from '../shared/library';
+import {
+  MODS_CHANNELS,
+  type ModFeatureAudioPackEntry,
+  type ModFeatureCatalog,
+  type ModFeatureDisplayPackEntry,
+  type ModFeatureModEntry,
+  type ModFeatureModelPackEntry,
+  type ModFeatureSource,
+  type ModManifest,
+  type ModsFound,
+} from '../shared/mods/protocol';
+import { API_VERSION } from '../shared/mods/layout';
+import type {
+  BundledPacksListResult,
+  BundledPacksSetResult,
+  DevFoldersResult,
+  PackBuilderExportResult,
+  PackBuilderInstallResult,
+  PackBuilderOpenResult,
+  PackBuilderSaveResult,
+  TabBundledPackView,
+} from '../preload/mods-bridge';
+import {
+  FILE_RE,
+  ID_RE,
+  MAX_MANIFEST_BYTES,
+  MODS_KEY,
+  readDisplaysJson,
+  readManifest,
+  readModelsJson,
+  readModFeatureMetadata,
+  sha256Hex,
+  verifyBytesSignature,
+} from './mods';
+import {
+  archiveCachePath,
+  buildDeterministicZip,
+  installArchive,
+  listManagedMods,
+  managedModsDir,
+  normalizeModArchiveEntries,
+  parseZipArchive,
+  readManagedSettings,
+  readOrBuildPackArchive,
+  validateDevFolder,
+  writeManagedSettings,
+} from './mods-manager';
+import {
+  estimateModPackChunkBytes,
+  extractRawModPackChunk,
+  findPackChunkOffset,
+  inspectBundledPacks,
+  MAX_MOD_PACK_CHUNK_BYTES,
+  mergeBundledPackEntries,
+  readModPackChunk,
+  withRawModPackChunk,
+  writeModPackChunk,
+  type BundledPackEntry,
+} from './soh-mod-packs';
 import { createLibraryFiles, LIBRARY_FILE, strandedRefs, libraryBase, libraryRefsOf, librarySheets, readFurniture, readLibraryAt, rebaseRefs, refFor, resolveLibrary } from './prop-library';
 
 /**
@@ -111,6 +170,24 @@ export interface HandlerDeps {
   newGuard(): FileGuard;
   /** How the texture files of open designs are watched; the system's own by default, and the tests pass theirs. */
   watchFolder?: FolderWatcher;
+  /** The mods for Preview (mods.ts); left out, there are none. */
+  mods?(): Promise<ModsFound>;
+  /** Managed mods directory override for tests; defaults to `managedModsDir()`. */
+  modsDir?(): string;
+  /** Bundled kit mods directory for `catalogFeatures` and `bundledPacksSet`. */
+  kitModsDir?(): string | null;
+  /** Flat dev mods directory (`DRYDOCK_MODS_DIR`) for `catalogFeatures`. */
+  flatModsDir?(): string | null;
+  /** Public signing key override for tests; defaults to `MODS_KEY`. */
+  modsPublicKey?: string;
+  /** Resolves the window ID for dialogs invoked with no active tab (e.g., Welcome screen). */
+  resolveWindow?(id: TabId | null, e?: IpcMainInvokeEvent): WinId | null;
+  /** Folder picker for Dev Mod Folders; defaults to `dialogs.openFolder`. */
+  pickDevFolder?(win: WinId, defaultDir: string | null): Promise<string | null>;
+  /** File/folder picker for `packBuilderOpen`. */
+  pickPackSource?(win: WinId, defaultDir: string | null): Promise<string | null>;
+  /** Save dialog for `packBuilderExportZip`. */
+  savePackZip?(win: WinId, defaultPath: string): Promise<string | null>;
   /** The times a design or a source file counts as having, from its own; the tests pass theirs. */
   fileTimes?(path: string, times: FileTimes): FileTimes;
   /** Each dialog shows over window `win`, the window of the tab that asked (null: over no window). */
@@ -262,6 +339,10 @@ interface Pending {
   beside: string | null;
   /** The bytes behind the design, for a save should the page be unable to use what they hold. */
   block: Uint8Array | null;
+  /** Exact raw trailing `DRMODPK\x1a` chunk bytes read from disk, preserved byte-for-byte on Save when untouched. */
+  rawPackChunk: Uint8Array | null;
+  /** Parsed `DRMODPK\x1a` entries read from disk. */
+  bundledPacks: readonly BundledPackEntry[] | null;
   /** The PC's copy for this file is of the companion read with it. */
   follows: boolean;
   /** The companion's text out of the file itself, which the PC keeps a copy of once the page has the design; null for none. */
@@ -317,6 +398,12 @@ interface TabCtx {
   companion: string | null;
   /** The bytes behind the design as it was read or last saved: a save puts them back when what they hold couldn't be read. */
   block: Uint8Array | null;
+  /** Exact raw trailing `DRMODPK\x1a` chunk bytes from open/last save, preserved byte-for-byte when `!bundledPacksDirty`. */
+  rawPackChunk: Uint8Array | null;
+  /** Current in-memory `DRMODPK\x1a` entries for this document (retained across Save/Save As even when uninstalled locally). */
+  bundledPacks: readonly BundledPackEntry[] | null;
+  /** True after explicit `bundledPacksSet` mutation; resets to false once written to disk. */
+  bundledPacksDirty: boolean;
   /** The design's file whose copy on this PC is of the companion open here; null when that copy, if any, is of another. */
   copyOf: string | null;
   /** The file opened, where that copy is of the notes read with it, whichever of the design and its recovery copy the page took. */
@@ -482,6 +569,80 @@ function sentRoomOf(v: unknown): SentRoom | null {
   const words = (x: unknown): x is string[] => Array.isArray(x) && x.every((s) => typeof s === 'string');
   if (!(design instanceof Uint8Array) || typeof companion !== 'string' || typeof name !== 'string' || !words(rooms) || !rooms.length || !words(shared)) return null;
   return { design, companion, rooms, name, shared };
+}
+
+/** Validates and normalizes files + manifest sent from Pack Builders (`saveFolder`, `exportZip`, `installLocal`). */
+function preparePackFiles(rawReq: unknown): { readonly manifest: ModManifest; readonly files: Record<string, Uint8Array> } | { readonly reason: string } {
+  if (rawReq === null || typeof rawReq !== 'object') return { reason: 'Pack builder request must be an object.' };
+  const req = rawReq as { files?: unknown; manifest?: unknown; updateHashes?: unknown };
+  if (req.files === null || typeof req.files !== 'object' || Array.isArray(req.files)) {
+    return { reason: 'Pack files map is required.' };
+  }
+  const files: Record<string, Uint8Array> = {};
+  let totalBytes = 0;
+  let fileCount = 0;
+  for (const [name, data] of Object.entries(req.files as Record<string, unknown>)) {
+    if (!FILE_RE.test(name) || name.includes('..')) return { reason: `Invalid pack filename: "${name}"` };
+    if (!(data instanceof Uint8Array)) return { reason: `Pack file "${name}" must be bytes.` };
+    fileCount++;
+    if (fileCount > 258) return { reason: 'Pack cannot contain more than 256 asset files plus mod.json/mod.sig.' };
+    totalBytes += data.byteLength;
+    if (totalBytes > 24 * 1024 * 1024) return { reason: 'Pack exceeds maximum size limit.' };
+    files[name] = data;
+  }
+
+  let manifestObj: Record<string, unknown> | null = null;
+  if (files['mod.json']) {
+    if (files['mod.json'].byteLength > MAX_MANIFEST_BYTES) return { reason: 'mod.json exceeds 256 KB.' };
+    try {
+      const parsed = JSON.parse(Buffer.from(files['mod.json']).toString('utf8')) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) manifestObj = parsed as Record<string, unknown>;
+    } catch {
+      return { reason: 'mod.json is not valid JSON.' };
+    }
+  } else if (req.manifest && typeof req.manifest === 'object' && !Array.isArray(req.manifest)) {
+    manifestObj = { ...(req.manifest as Record<string, unknown>) };
+  } else {
+    return { reason: 'Pack must include mod.json or manifest.' };
+  }
+  if (!manifestObj) return { reason: 'mod.json must be a JSON object.' };
+
+  if (req.updateHashes !== false) {
+    const hashes: Record<string, string> = {};
+    for (const [name, data] of Object.entries(files)) {
+      if (name === 'mod.json' || name === 'mod.sig') continue;
+      hashes[name] = sha256Hex(data);
+    }
+    manifestObj = { ...manifestObj, files: hashes };
+  }
+
+  const manifestText = `${JSON.stringify(manifestObj, null, 2)}\n`;
+  const manifestBytes = new Uint8Array(Buffer.from(manifestText, 'utf8'));
+  const validated = readManifest(manifestText);
+  if (typeof validated === 'string') return { reason: `Invalid mod.json: ${validated}` };
+  if (validated.api[0] !== API_VERSION[0] || validated.api[1] > API_VERSION[1]) {
+    return { reason: `API ${validated.api[0]}.${validated.api[1]} is not supported (host supports ${API_VERSION[0]}.${API_VERSION[1]}).` };
+  }
+
+  if (validated.pack_type === 'displays') {
+    if (!files['displays.json']) return { reason: 'displays pack is missing displays.json.' };
+    const dr = readDisplaysJson(Buffer.from(files['displays.json']).toString('utf8'));
+    if (typeof dr === 'string') return { reason: `Invalid displays.json: ${dr}` };
+  }
+  if (validated.pack_type === 'models') {
+    if (!files['models.json']) return { reason: 'models pack is missing models.json.' };
+    const mr = readModelsJson(Buffer.from(files['models.json']).toString('utf8'));
+    if (typeof mr === 'string') return { reason: `Invalid models.json: ${mr}` };
+  }
+
+  // Drop stale mod.sig only if mod.json bytes changed during hash refresh.
+  const prevManifestBytes = files['mod.json'];
+  if (prevManifestBytes && files['mod.sig'] && !Buffer.from(prevManifestBytes).equals(Buffer.from(manifestBytes))) {
+    delete files['mod.sig'];
+  }
+  files['mod.json'] = manifestBytes;
+
+  return { manifest: validated, files };
 }
 
 export function createHandlers(d: HandlerDeps) {
@@ -700,7 +861,7 @@ export function createHandlers(d: HandlerDeps) {
   async function readPending(id: TabId, c: TabCtx, kind: Pending['kind'], path: string): Promise<OpenResult> {
     dropPending(id, c);
     const token = ++tokens;
-    c.pending = { token, kind, path, bytes: null, offered: null, unread: false, beside: null, block: null, follows: false, inside: null, older: false, layers: new Map(), savedAt: null, doubt: false };
+    c.pending = { token, kind, path, bytes: null, offered: null, unread: false, beside: null, block: null, rawPackChunk: null, bundledPacks: null, follows: false, inside: null, older: false, layers: new Map(), savedAt: null, doubt: false };
     if (kind === 'open') d.registry.claim(id, path);
     let bytes: Uint8Array;
     try {
@@ -712,9 +873,25 @@ export function createHandlers(d: HandlerDeps) {
     }
     // Another read for this window started meanwhile (the page runs one at a time, so only a stray call gets here).
     if (c.pending?.token !== token) return { ok: false, cancelled: true };
+    // Separate any trailing DRMODPK\x1a chunk before reading v1 DRYDOCK\x1a so companion/block handling never swallows or duplicates it.
+    let rawPackChunk: Uint8Array | null = null;
+    let bundledPacks: readonly BundledPackEntry[] | null = null;
+    let bytesForCompanion = bytes;
+    try {
+      const packOff = findPackChunkOffset(bytes);
+      const extracted = extractRawModPackChunk(bytes);
+      if (extracted !== null && packOff !== null) {
+        rawPackChunk = extracted;
+        bundledPacks = readModPackChunk(bytes);
+        bytesForCompanion = bytes.subarray(0, packOff);
+      }
+    } catch {
+      rawPackChunk = null;
+      bundledPacks = null;
+    }
     let of: Awaited<ReturnType<typeof companionFor>>;
     try {
-      of = await companionFor(path, bytes, isRecoveryName(path) || isSample(path) ? null : (d.copies ?? null));
+      of = await companionFor(path, bytesForCompanion, isRecoveryName(path) || isSample(path) ? null : (d.copies ?? null));
     } catch (e) {
       if (c.pending?.token === token) dropPending(id, c);
       dropSentRooms(path);
@@ -731,6 +908,8 @@ export function createHandlers(d: HandlerDeps) {
     c.pending.doubt = doubt;
     c.pending.layers = layerHashesOf(companion.companionText ?? lost?.text ?? null);
     c.pending.block = block;
+    c.pending.rawPackChunk = rawPackChunk;
+    c.pending.bundledPacks = bundledPacks;
     c.pending.follows = follows;
     c.pending.inside = inside ? companion.companionText : null;
     c.pending.beside = inside || own !== null || (companion.companionText === null && companion.companionUnread === undefined) ? null : resolve(companionPathOf(path));
@@ -1053,6 +1232,12 @@ export function createHandlers(d: HandlerDeps) {
       inside = await insideFor(path, written, c.companion, kept.block, d.platform);
       if (inside.block !== null && (kept.there || (inside.lost && !isNewer(inside.block)))) inside.notes = [TEXT.companion.leftInside(path, inside.lost)];
       file = inside.block !== null ? withBlock(bytes, inside.block) : inside.text !== null ? withCompanion(bytes, inside.text) : bytes;
+      // Preserve untouched DRMODPK\x1a bytes verbatim (even for uninstalled packs), or write explicitly updated set.
+      if (!c.bundledPacksDirty && c.rawPackChunk !== null) {
+        file = withRawModPackChunk(file, c.rawPackChunk);
+      } else if (c.bundledPacks !== null && c.bundledPacks.length > 0) {
+        file = writeModPackChunk(file, c.bundledPacks);
+      }
     } catch (e) {
       // No reason to keep the ship itself from the disk: the page asks, and sends it again without its notes.
       await paint?.undo();
@@ -1115,6 +1300,10 @@ export function createHandlers(d: HandlerDeps) {
     if (!copy) {
       if (inside.whole || inside.block !== null) c.companion = null;
       c.block = inside.block;
+      if (c.bundledPacksDirty) {
+        c.rawPackChunk = c.bundledPacks && c.bundledPacks.length > 0 ? extractRawModPackChunk(file) : null;
+        c.bundledPacksDirty = false;
+      }
     }
     if (inside.whole) {
       // The text whole, with the places of the libraries, which the file doesn't name.
@@ -1197,7 +1386,16 @@ export function createHandlers(d: HandlerDeps) {
     } catch (e) {
       return refuse(TEXT.companion.goneNotKept(path, systemSaid(e) || messageOf(e)));
     }
-    const file = kept.block === null ? bytes : withBlock(bytes, kept.block);
+    let file = kept.block === null ? bytes : withBlock(bytes, kept.block);
+    try {
+      if (!c.bundledPacksDirty && c.rawPackChunk !== null) {
+        file = withRawModPackChunk(file, c.rawPackChunk);
+      } else if (c.bundledPacks !== null && c.bundledPacks.length > 0) {
+        file = writeModPackChunk(file, c.bundledPacks);
+      }
+    } catch (e) {
+      return refuse(TEXT.save.failed(path, messageOf(e)));
+    }
     try {
       if (!own) await writeFileAtomic(path, file);
       else if ((await c.guard.write(path, file, overwrite)) === 'changed-on-disk') return changedAt(c, path);
@@ -1309,7 +1507,7 @@ export function createHandlers(d: HandlerDeps) {
         doubt: () => ctxs.get(id)?.doubt === true,
         othersWrite: (path, hash) => ownWrites.othersWrite(id, path, hash),
       });
-      ctxs.set(id, { outside, savedAt: null, doubt: false, guard, grants, files, windowFiles, initial, doc: null, stateSeq: 0, model: null, closing: false, answered: null, asking: false, saves: new Map(), writing: null, stopDisk, pending: null, companion: null, block: null, copyOf: null, follows: null, older: false, keeping: Promise.resolve(), keeper, offered: null, layers: noLayers(), copyOwed: false, ownCopy: null, picturesAt: null, libraryFolders: [], libraryAt: null });
+      ctxs.set(id, { outside, savedAt: null, doubt: false, guard, grants, files, windowFiles, initial, doc: null, stateSeq: 0, model: null, closing: false, answered: null, asking: false, saves: new Map(), writing: null, stopDisk, pending: null, companion: null, block: null, rawPackChunk: null, bundledPacks: null, bundledPacksDirty: false, copyOf: null, follows: null, older: false, keeping: Promise.resolve(), keeper, offered: null, layers: noLayers(), copyOwed: false, ownCopy: null, picturesAt: null, libraryFolders: [], libraryAt: null });
       d.registry.add(id, null);
       // Claimed now, so the file isn't opened elsewhere before this tab's page asks for it; granted once it loads.
       if (initial !== null) d.registry.claim(id, initial);
@@ -1549,6 +1747,10 @@ export function createHandlers(d: HandlerDeps) {
       } catch (e) {
         return { ok: false, reason: TEXT.add.kitUnreadable(name, systemSaid(e) || codeOf(e)) };
       }
+    },
+
+    async mods(_id: TabId): Promise<ModsFound> {
+      return d.mods ? d.mods() : { mods: [], left: [] };
     },
 
     /** Preview's target: the open dialog for a ship's design, and the picked file's bytes, 64 MiB at most. Read only: no guard takes the file and nothing watches it. */
@@ -1950,6 +2152,9 @@ export function createHandlers(d: HandlerDeps) {
         d.registry.setPath(id, null);
         c.companion = null;
         c.block = p.block;
+        c.rawPackChunk = null;
+        c.bundledPacks = null;
+        c.bundledPacksDirty = false;
         c.copyOf = null;
         c.older = false;
         c.offered = null;
@@ -1968,6 +2173,9 @@ export function createHandlers(d: HandlerDeps) {
         d.registry.setPath(id, null);
         c.companion = null;
         c.block = p.block;
+        c.rawPackChunk = p.rawPackChunk;
+        c.bundledPacks = p.bundledPacks;
+        c.bundledPacksDirty = false;
         c.copyOf = null;
         c.older = false;
         c.offered = null;
@@ -2010,6 +2218,9 @@ export function createHandlers(d: HandlerDeps) {
       if (p.kind !== 'reread') noteRecentFile(p.path);
       c.companion = p.beside;
       c.block = p.block;
+      c.rawPackChunk = p.rawPackChunk;
+      c.bundledPacks = p.bundledPacks;
+      c.bundledPacksDirty = false;
       // An older recovery copy restored isn't what the newest notes became: those stay as an earlier copy (dropRecovery: the saved design was taken).
       c.follows = p.follows ? p.path : null;
       c.older = p.older;
@@ -2033,6 +2244,9 @@ export function createHandlers(d: HandlerDeps) {
       d.registry.setPath(id, null);
       c.companion = null;
       c.block = null;
+      c.rawPackChunk = null;
+      c.bundledPacks = null;
+      c.bundledPacksDirty = false;
       c.copyOf = null;
       c.older = false;
       c.layers = noLayers();
@@ -2613,6 +2827,437 @@ export function createHandlers(d: HandlerDeps) {
       broadcastSettings(saved);
       return saved;
     },
+
+    // ---------------------------------------------------------------- Wave 2 Mods: Features, Dev Folders, Pack Builders, DRMODPK\x1a
+
+    async catalogFeatures(): Promise<ModFeatureCatalog> {
+      const dir = d.modsDir ? d.modsDir() : managedModsDir();
+      const publicKey = d.modsPublicKey ?? MODS_KEY;
+      const ms = await readManagedSettings(dir);
+      const list = await listManagedMods(dir, publicKey, {
+        kit: d.kitModsDir ? d.kitModsDir() : null,
+        flat: d.flatModsDir ? d.flatModsDir() : (process.env['DRYDOCK_MODS_DIR'] || null),
+        ...(ms.devFolders ? { devFolders: ms.devFolders } : {}),
+      });
+      const mods: ModFeatureModEntry[] = [];
+      const displayPacks: ModFeatureDisplayPackEntry[] = [];
+      const modelPacks: ModFeatureModelPackEntry[] = [];
+      const voicePacks: ModFeatureAudioPackEntry[] = [];
+      const klaxonPacks: ModFeatureAudioPackEntry[] = [];
+      for (const item of list) {
+        if (!item.enabled || item.broken !== null || !item.manifest) continue;
+        const m = item.manifest;
+        const source: ModFeatureSource = item.source === 'managed' ? 'installed' : item.source === 'dev' ? 'dev' : 'kit';
+        if ((m.kind ?? 'mod') === 'mod') {
+          const entry: ModFeatureModEntry & { readonly tag_id?: string } = {
+            id: m.id,
+            ...(m.tag_id !== undefined ? { tag_id: m.tag_id } : {}),
+            name: m.name,
+            version: m.version,
+            signed: item.signed,
+            source,
+            displays: m.displays,
+            objects: m.objects ?? [],
+            behaviors: m.behaviors ?? [],
+          };
+          mods.push(entry);
+          continue;
+        }
+        if (m.pack_type === 'displays') {
+          const meta = await readModFeatureMetadata(item.dir, m);
+          if (meta.displayPack && !meta.error) {
+            displayPacks.push({
+              id: m.id,
+              name: m.name,
+              version: m.version,
+              signed: item.signed,
+              source,
+              pack: meta.displayPack,
+              ...(meta.displayImages ? { images: meta.displayImages } : {}),
+            });
+          }
+        } else if (m.pack_type === 'models') {
+          const meta = await readModFeatureMetadata(item.dir, m);
+          if (meta.modelPack && meta.rigSummaries && !meta.error) {
+            modelPacks.push({
+              id: m.id,
+              name: m.name,
+              version: m.version,
+              signed: item.signed,
+              source,
+              pack: meta.modelPack,
+              rigSummaries: meta.rigSummaries,
+              ...(meta.modelMeshes ? { meshes: meta.modelMeshes } : {}),
+              ...(meta.modelTextures ? { textures: meta.modelTextures } : {}),
+            });
+          }
+        } else if (m.pack_type === 'voice') {
+          voicePacks.push({ id: m.id, name: m.name, version: m.version, signed: item.signed, source, packType: 'voice' });
+        } else if (m.pack_type === 'klaxon') {
+          klaxonPacks.push({ id: m.id, name: m.name, version: m.version, signed: item.signed, source, packType: 'klaxon' });
+        }
+      }
+      return { mods, displayPacks, modelPacks, voicePacks, klaxonPacks };
+    },
+
+    async listDevFolders(): Promise<readonly string[]> {
+      const dir = d.modsDir ? d.modsDir() : managedModsDir();
+      const ms = await readManagedSettings(dir);
+      return ms.devFolders ?? [];
+    },
+
+    async addDevFolder(id: TabId | null, rawFolder?: unknown, e?: IpcMainInvokeEvent): Promise<DevFoldersResult> {
+      const dir = d.modsDir ? d.modsDir() : managedModsDir();
+      const publicKey = d.modsPublicKey ?? MODS_KEY;
+      const cur = await readManagedSettings(dir);
+      let folder: string | null = null;
+      if (typeof rawFolder === 'string' && rawFolder.trim() !== '') {
+        folder = resolve(rawFolder.trim());
+      } else if (rawFolder === undefined || rawFolder === null) {
+        const win = (id !== null ? d.tabs.windowOf(id) : null) ?? d.resolveWindow?.(id, e) ?? null;
+        if (win === null) return { ok: false, devFolders: cur.devFolders ?? [], reason: 'No active window.' };
+        const picked = d.pickDevFolder ? await d.pickDevFolder(win, null) : await d.dialogs.openFolder(win);
+        if (picked === null) return { ok: false, devFolders: cur.devFolders ?? [], reason: 'cancelled' };
+        folder = resolve(picked);
+      } else {
+        return { ok: false, devFolders: cur.devFolders ?? [], reason: 'Invalid folder path.' };
+      }
+      const next = [...(cur.devFolders ?? [])];
+      if (!next.some((f) => samePath(f, folder!, d.platform))) next.push(folder);
+      try {
+        await writeManagedSettings({ ...cur, devFolders: next }, dir);
+      } catch (err) {
+        return { ok: false, devFolders: cur.devFolders ?? [], reason: messageOf(err) };
+      }
+      const validation = await validateDevFolder(folder, publicKey);
+      return { ok: true, devFolders: next, validation };
+    },
+
+    async removeDevFolder(_id: TabId | null, rawFolder: unknown): Promise<DevFoldersResult> {
+      const dir = d.modsDir ? d.modsDir() : managedModsDir();
+      const cur = await readManagedSettings(dir);
+      if (typeof rawFolder !== 'string' || rawFolder.trim() === '') {
+        return { ok: false, devFolders: cur.devFolders ?? [], reason: 'Folder path is required.' };
+      }
+      const target = rawFolder.trim();
+      const next = (cur.devFolders ?? []).filter((f) => !samePath(f, target, d.platform) && f !== target);
+      try {
+        const { devFolders: _dropDevFolders, ...restCur } = cur;
+        await writeManagedSettings(
+          { ...restCur, ...(next.length > 0 ? { devFolders: next } : {}) },
+          dir,
+        );
+      } catch (err) {
+        return { ok: false, devFolders: cur.devFolders ?? [], reason: messageOf(err) };
+      }
+      return { ok: true, devFolders: next };
+    },
+
+    async validateDevFolders() {
+      const dir = d.modsDir ? d.modsDir() : managedModsDir();
+      const publicKey = d.modsPublicKey ?? MODS_KEY;
+      const ms = await readManagedSettings(dir);
+      const folders = ms.devFolders ?? [];
+      return Promise.all(folders.map((f) => validateDevFolder(f, publicKey)));
+    },
+
+    async packBuilderOpen(id: TabId | null, source?: unknown, e?: IpcMainInvokeEvent): Promise<PackBuilderOpenResult> {
+      const publicKey = d.modsPublicKey ?? MODS_KEY;
+      try {
+        if (source instanceof Uint8Array) {
+          const raw = parseZipArchive(source);
+          const entries = normalizeModArchiveEntries(raw);
+          const files: Record<string, Uint8Array> = {};
+          for (const [k, v] of entries) files[k] = v;
+          const mBytes = entries.get('mod.json');
+          const errors: string[] = [];
+          let manifest: ModManifest | null = null;
+          if (!mBytes) {
+            errors.push('Archive is missing mod.json.');
+          } else {
+            const parsed = readManifest(Buffer.from(mBytes).toString('utf8'));
+            if (typeof parsed === 'string') errors.push(`Invalid mod.json: ${parsed}`);
+            else manifest = parsed;
+          }
+          if (manifest?.pack_type === 'displays' && files['displays.json']) {
+            const dr = readDisplaysJson(Buffer.from(files['displays.json']).toString('utf8'));
+            if (typeof dr === 'string') errors.push(`Invalid displays.json: ${dr}`);
+          }
+          if (manifest?.pack_type === 'models' && files['models.json']) {
+            const mr = readModelsJson(Buffer.from(files['models.json']).toString('utf8'));
+            if (typeof mr === 'string') errors.push(`Invalid models.json: ${mr}`);
+          }
+          let signed = false;
+          if (files['mod.sig']) {
+            if (!mBytes) {
+              errors.push('Archive has mod.sig but is missing mod.json.');
+            } else {
+              const sigText = Buffer.from(files['mod.sig']).toString('utf8');
+              const badSig = verifyBytesSignature(mBytes, sigText, publicKey);
+              if (badSig !== null) {
+                errors.push(`Invalid mod.sig signature: ${badSig}.`);
+              } else {
+                signed = true;
+              }
+            }
+          }
+          return { ok: true, source: 'archive.zip', manifest, files, signed, errors };
+        }
+        let target: string | null = null;
+        if (typeof source === 'string' && source.trim() !== '') {
+          target = resolve(source.trim());
+        } else if (source === undefined || source === null) {
+          const win = (id !== null ? d.tabs.windowOf(id) : null) ?? d.resolveWindow?.(id, e) ?? null;
+          if (win === null) return { ok: false, reason: 'No active window.' };
+          target = d.pickPackSource ? await d.pickPackSource(win, null) : await d.dialogs.openFolder(win);
+          if (target === null) return { ok: false, cancelled: true };
+          target = resolve(target);
+        } else {
+          return { ok: false, reason: 'Invalid pack source.' };
+        }
+        const st = await stat(target);
+        if (st.isFile() && /\.zip$/i.test(target)) {
+          const zipBytes = new Uint8Array(await readFile(target));
+          const res = await this.packBuilderOpen(id, zipBytes, e);
+          return res.ok ? { ...res, source: target } : res;
+        }
+        if (!st.isDirectory()) return { ok: false, reason: 'Selected path must be a pack folder or .zip archive.' };
+        const dirents = await fsp.readdir(target, { withFileTypes: true });
+        const files: Record<string, Uint8Array> = {};
+        let total = 0;
+        let assetCount = 0;
+        for (const entry of dirents) {
+          if (!entry.isFile() || !FILE_RE.test(entry.name)) continue;
+          if (entry.name !== 'mod.json' && entry.name !== 'mod.sig') {
+            assetCount += 1;
+            if (assetCount > 256) return { ok: false, reason: 'Pack cannot contain more than 256 asset files.' };
+          }
+          const buf = await readFile(join(target, entry.name));
+          total += buf.byteLength;
+          if (total > 24 * 1024 * 1024) return { ok: false, reason: 'Pack exceeds maximum size limit.' };
+          files[entry.name] = new Uint8Array(buf);
+        }
+        const checked = await validateDevFolder(target, publicKey);
+        return {
+          ok: true,
+          source: target,
+          manifest: checked.manifest ?? null,
+          files,
+          signed: checked.status === 'ok',
+          errors: checked.errors,
+        };
+      } catch (err) {
+        return { ok: false, reason: messageOf(err) };
+      }
+    },
+
+    async packBuilderSaveFolder(id: TabId | null, rawReq: unknown, e?: IpcMainInvokeEvent): Promise<PackBuilderSaveResult> {
+      const prepared = preparePackFiles(rawReq);
+      if ('reason' in prepared) return { ok: false, reason: prepared.reason };
+      const req = rawReq as { targetDir?: unknown };
+      let parentDir: string | null = null;
+      if (typeof req.targetDir === 'string' && req.targetDir.trim() !== '') {
+        parentDir = resolve(req.targetDir.trim());
+      } else {
+        const win = (id !== null ? d.tabs.windowOf(id) : null) ?? d.resolveWindow?.(id, e) ?? null;
+        if (win === null) return { ok: false, reason: 'No active window.' };
+        parentDir = await d.dialogs.openFolder(win);
+        if (parentDir === null) return { ok: false, cancelled: true };
+        parentDir = resolve(parentDir);
+      }
+      const folder = join(parentDir, prepared.manifest.id);
+      try {
+        await fsp.mkdir(folder, { recursive: true });
+        for (const [name, data] of Object.entries(prepared.files)) {
+          await writeFileAtomic(join(folder, name), data);
+        }
+        return { ok: true, folder, manifest: prepared.manifest };
+      } catch (err) {
+        return { ok: false, reason: messageOf(err) };
+      }
+    },
+
+    async packBuilderExportZip(id: TabId | null, rawReq: unknown, e?: IpcMainInvokeEvent): Promise<PackBuilderExportResult> {
+      const prepared = preparePackFiles(rawReq);
+      if ('reason' in prepared) return { ok: false, reason: prepared.reason };
+      const req = rawReq as { writeDialog?: unknown };
+      let zipBytes: Uint8Array;
+      try {
+        zipBytes = buildDeterministicZip(prepared.files);
+      } catch (err) {
+        return { ok: false, reason: messageOf(err) };
+      }
+      const sha = sha256Hex(zipBytes);
+      let outPath: string | undefined;
+      if (req.writeDialog !== false && d.savePackZip) {
+        const win = (id !== null ? d.tabs.windowOf(id) : null) ?? d.resolveWindow?.(id, e) ?? null;
+        if (win === null) return { ok: false, reason: 'No active window.' };
+        const chosen = await d.savePackZip(win, `${prepared.manifest.id}-${prepared.manifest.version}.zip`);
+        if (chosen === null) return { ok: false, cancelled: true };
+        outPath = resolve(chosen);
+        try {
+          await writeFileAtomic(outPath, zipBytes);
+        } catch (err) {
+          return { ok: false, reason: messageOf(err) };
+        }
+      }
+      return {
+        ok: true,
+        id: prepared.manifest.id,
+        version: prepared.manifest.version,
+        sha256: sha,
+        bytes: zipBytes,
+        ...(outPath !== undefined ? { path: outPath } : {}),
+      };
+    },
+
+    async packBuilderInstallLocal(_id: TabId | null, rawReq: unknown): Promise<PackBuilderInstallResult> {
+      const prepared = preparePackFiles(rawReq);
+      if ('reason' in prepared) return { ok: false, reason: prepared.reason };
+      const dir = d.modsDir ? d.modsDir() : managedModsDir();
+      const publicKey = d.modsPublicKey ?? MODS_KEY;
+      try {
+        const zipBytes = buildDeterministicZip(prepared.files);
+        const sha = sha256Hex(zipBytes);
+        const installedId = await installArchive(zipBytes, sha, { managedDir: dir, publicKey });
+        return {
+          ok: true,
+          id: installedId,
+          version: prepared.manifest.version,
+          sha256: sha,
+          cachedPath: archiveCachePath(installedId, prepared.manifest.version, dir),
+        };
+      } catch (err) {
+        return { ok: false, reason: messageOf(err) };
+      }
+    },
+
+    async bundledPacksList(id: TabId): Promise<BundledPacksListResult> {
+      const c = ctxOf(id);
+      const entries = c.bundledPacks ?? [];
+      const dir = d.modsDir ? d.modsDir() : managedModsDir();
+      const publicKey = d.modsPublicKey ?? MODS_KEY;
+      const list = await listManagedMods(dir, publicKey, { kit: d.kitModsDir ? d.kitModsDir() : null });
+      const installedSizes: Record<string, number> = {};
+      for (const item of list) {
+        if (!item.manifest || item.broken !== null || !item.signed || (item.manifest.kind ?? 'mod') !== 'assets') continue;
+        const cacheFile = archiveCachePath(item.id, item.manifest.version, dir);
+        try {
+          const st = await stat(cacheFile);
+          if (st.isFile() && st.size > 0) {
+            installedSizes[item.id] = st.size;
+            continue;
+          }
+        } catch {
+          // Fall through to deterministic build from installed folder.
+        }
+        const archived = await readOrBuildPackArchive(item.id, item.manifest.version, dir, item.dir).catch(() => null);
+        if (archived && archived.bytes.byteLength > 0) {
+          installedSizes[item.id] = archived.bytes.byteLength;
+        }
+      }
+      if (entries.length === 0) {
+        return {
+          ok: true,
+          packs: [],
+          totalBytes: 0,
+          maxBytes: MAX_MOD_PACK_CHUNK_BYTES,
+          dirty: c.bundledPacksDirty,
+          installedSizes,
+        };
+      }
+      const installed = new Map<string, string>();
+      for (const item of list) {
+        if (item.manifest && item.broken === null) installed.set(item.id, item.manifest.version);
+      }
+      const synthetic = new Uint8Array([0x24, 0x02, 0x00, 0x00, 0x00, 0x00]);
+      const inspected = inspectBundledPacks(writeModPackChunk(synthetic, entries), installed, publicKey);
+      const packs: TabBundledPackView[] = entries.map((entry, idx) => {
+        const info = inspected[idx];
+        return {
+          id: entry.id,
+          version: entry.version,
+          sha256: entry.sha256,
+          status: info?.status ?? 'invalid',
+          ...(info?.why !== undefined ? { why: info.why } : {}),
+          sizeBytes: entry.bytes.byteLength || installedSizes[entry.id] || 0,
+        };
+      });
+      return {
+        ok: true,
+        packs,
+        totalBytes: estimateModPackChunkBytes(entries),
+        maxBytes: MAX_MOD_PACK_CHUNK_BYTES,
+        dirty: c.bundledPacksDirty,
+        installedSizes,
+      };
+    },
+
+    async bundledPacksSet(id: TabId, rawPackIds: unknown): Promise<BundledPacksSetResult> {
+      const c = ctxOf(id);
+      if (!Array.isArray(rawPackIds) || !rawPackIds.every((p) => typeof p === 'string')) {
+        const cur = c.bundledPacks ?? [];
+        return {
+          ok: false,
+          packs: [],
+          totalBytes: estimateModPackChunkBytes(cur),
+          maxBytes: MAX_MOD_PACK_CHUNK_BYTES,
+          reason: 'Pack ID list must be an array of strings.',
+        };
+      }
+      const dir = d.modsDir ? d.modsDir() : managedModsDir();
+      const publicKey = d.modsPublicKey ?? MODS_KEY;
+      const existing = c.bundledPacks ?? [];
+      const existingIds = new Set(existing.map((e) => e.id));
+      const wantedIds = rawPackIds as string[];
+
+      const list = await listManagedMods(dir, publicKey, { kit: d.kitModsDir ? d.kitModsDir() : null });
+      const available = new Map<string, BundledPackEntry>();
+      for (const pid of wantedIds) {
+        if (existingIds.has(pid)) continue;
+        if (!ID_RE.test(pid)) continue;
+        const item = list.find((m) => m.id === pid);
+        if (!item || !item.manifest || item.broken !== null || !item.signed || (item.manifest.kind ?? 'mod') !== 'assets') {
+          continue;
+        }
+        const archived = await readOrBuildPackArchive(item.id, item.manifest.version, dir, item.dir);
+        if (archived) {
+          available.set(item.id, {
+            id: item.id,
+            version: item.manifest.version,
+            sha256: archived.sha256,
+            bytes: archived.bytes,
+          });
+        }
+      }
+
+      const merged = mergeBundledPackEntries(existing, wantedIds, available);
+      if (!merged.ok) {
+        return {
+          ok: false,
+          packs: [],
+          totalBytes: merged.totalBytes,
+          maxBytes: MAX_MOD_PACK_CHUNK_BYTES,
+          reason: merged.reason,
+        };
+      }
+
+      const unchanged =
+        merged.entries.length === existing.length &&
+        merged.entries.every((e, i) => e === existing[i]);
+      if (!unchanged) {
+        c.bundledPacks = merged.entries;
+        c.bundledPacksDirty = true;
+      }
+      const listed = await this.bundledPacksList(id);
+      return {
+        ok: true,
+        packs: listed.packs,
+        totalBytes: listed.totalBytes,
+        maxBytes: listed.maxBytes,
+        ...(listed.installedSizes !== undefined ? { installedSizes: listed.installedSizes } : {}),
+      };
+    },
   };
 }
 
@@ -2625,12 +3270,21 @@ export function registerIpc(
   h: Handlers,
   idOf: (e: IpcMainEvent | IpcMainInvokeEvent) => TabId | null,
   sky: number,
+  allowAppOrShell?: (e: IpcMainInvokeEvent) => boolean,
 ): void {
   const handle = (channel: string, fn: (id: TabId, ...args: unknown[]) => unknown): void => {
     ipc.handle(channel, (e, ...args) => {
       const id = idOf(e);
       if (id === null || !h.hasTab(id)) throw new Error('Not a Drydock window.');
       return fn(id, ...args);
+    });
+  };
+  const handleAny = (channel: string, fn: (id: TabId | null, e: IpcMainInvokeEvent, ...args: unknown[]) => unknown): void => {
+    ipc.handle(channel, (e, ...args) => {
+      const id = idOf(e);
+      if (id !== null && h.hasTab(id)) return fn(id, e, ...args);
+      if (allowAppOrShell?.(e)) return fn(null, e, ...args);
+      throw new Error('Not a Drydock window.');
     });
   };
   const on = (channel: string, fn: (id: TabId, ...args: unknown[]) => unknown): void => {
@@ -2666,6 +3320,7 @@ export function registerIpc(
   handle(CHANNELS.notesCopies, (id) => h.notesCopies(id));
   handle(CHANNELS.readNotes, (id, copy) => h.readNotes(id, copy));
   handle(CHANNELS.skyPlace, () => sky);
+  handle(CHANNELS.mods, (id) => h.mods(id));
   handle(CHANNELS.pickReferenceImage, (id) => h.pickReferenceImage(id));
   handle(CHANNELS.pickKitLibrary, (id) => h.pickKitLibrary(id));
   handle(CHANNELS.pickTargetShip, (id) => h.pickTargetShip(id));
@@ -2707,4 +3362,15 @@ export function registerIpc(
   handle(CHANNELS.libraryOpen, (id) => h.libraryOpen(id));
   handle(CHANNELS.libraryMediaSave, (id) => h.libraryMediaSave(id));
   handle(CHANNELS.libraryCancel, (id) => h.libraryCancel(id));
+  handleAny(MODS_CHANNELS.catalogFeatures, () => h.catalogFeatures());
+  handleAny(MODS_CHANNELS.listDevFolders, () => h.listDevFolders());
+  handleAny(MODS_CHANNELS.addDevFolder, (id, e, folder) => h.addDevFolder(id, folder, e));
+  handleAny(MODS_CHANNELS.removeDevFolder, (id, _e, folder) => h.removeDevFolder(id, folder));
+  handleAny(MODS_CHANNELS.validateDevFolders, () => h.validateDevFolders());
+  handleAny(MODS_CHANNELS.packBuilderOpen, (id, e, source) => h.packBuilderOpen(id, source, e));
+  handleAny(MODS_CHANNELS.packBuilderSaveFolder, (id, e, req) => h.packBuilderSaveFolder(id, req, e));
+  handleAny(MODS_CHANNELS.packBuilderExportZip, (id, e, req) => h.packBuilderExportZip(id, req, e));
+  handleAny(MODS_CHANNELS.packBuilderInstallLocal, (id, _e, req) => h.packBuilderInstallLocal(id, req));
+  handle(MODS_CHANNELS.bundledPacksList, (id) => h.bundledPacksList(id));
+  handle(MODS_CHANNELS.bundledPacksSet, (id, packIds) => h.bundledPacksSet(id, packIds));
 }

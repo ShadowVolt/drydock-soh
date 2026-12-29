@@ -31,6 +31,8 @@ export interface DeformRange {
     from: number;
     to: number;
     ease?: 'linear' | 'smooth';
+    /** Target state mesh for State parts. */
+    state?: number;
 }
 
 /** What a deformer made: the faces; how many moved quads became two triangles; how many corner normals more than 89 degrees from their triangle took its own normal; the edges too coarse for the turn. */

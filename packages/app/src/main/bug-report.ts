@@ -11,7 +11,7 @@ import { TEXT } from '../shared/text';
 import { diagnosticsText, FAULTS_SHOWN, graphicsLines } from './diagnostics';
 import { ErrorLog } from './error-log';
 import { ReaderWindows } from './reader-window';
-import { guidePages } from './guide-pages';
+import { guidePages, MOD_GUIDE_FRONT, modGuidePages } from './guide-pages';
 import type { Person } from './redact';
 
 /** How long a worker or the graphics process gets to answer before the diagnostics go without it. */
@@ -129,6 +129,20 @@ export class BugReport {
     const pages = guidePages(this.d.aboutDir);
     const there = pages.some((p) => p.path === at);
     this.readers.show({ title: TEXT.wiki.title, note: '', text: there ? '' : TEXT.about.missing(at), markdown: true, copy: false, ...(there ? { pages, at } : {}) });
+  }
+
+  /** Help › Mod Authoring Guide: offline handbook bundled from drydock-mods/docs/. */
+  modGuide(): void {
+    const pages = modGuidePages(join(this.d.aboutDir, 'mod-docs'));
+    const there = pages.some((p) => p.path === MOD_GUIDE_FRONT);
+    this.readers.show({
+      title: 'Mod Authoring Guide',
+      note: '',
+      text: there ? '' : 'The offline Mod Authoring Guide was not bundled in this build.',
+      markdown: true,
+      copy: false,
+      ...(there ? { pages, at: MOD_GUIDE_FRONT } : {}),
+    });
   }
 
   async showLogFolder(): Promise<void> {

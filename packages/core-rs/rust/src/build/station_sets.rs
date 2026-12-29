@@ -1,37 +1,30 @@
 // SPDX-License-Identifier: MIT
-//! Which parts go with a station, console or turret when it is moved (build/station-sets.ts): the ones near its screen or
-//! its operator, in its own room, with the companion's adds and removes applied.
+//! Which parts go with a station, console or turret when it is moved (build/station-sets.ts): only explicit companion
+//! `stationSets` entries (`add` / `remove`). Proximity auto-pairing is no longer performed.
 
 use crate::build::clearances::clearances_ft::OPERATOR_STAND_DISTANCE_FT;
-use crate::build::crew_spots::{crew_spots, gunner_screen, own_mesh, CrewSpotKind, BERTHS};
-use crate::build::rooms::group_text;
-use crate::checks::geometry_checks::screen_center;
-use crate::companion::index::{stale_station_entries, StaleEntryWhere};
-use crate::format::errors::guarded;
-use crate::format::part_types::{MESH, ROOM, ROOM_VOID, TURRET};
-use crate::format::parts::{part_family, Family, Part, PartKind};
+use crate::build::crew_spots::{crew_spots, gunner_screen, own_mesh, CrewSpot, CrewSpotKind};
+use crate::companion::index::{stale_station_entries, StaleEntry, StaleEntryWhere};
+use crate::companion::Companion;
+use crate::format::design::Design;
+use crate::format::errors::{guarded, SohError};
+use crate::format::part_types::TURRET;
+use crate::format::parts::{part_family, Family, Part, PartId, PartKind};
+use crate::format::units::FEET_PER_METER;
 use crate::geometry::obstruction::live_parts;
-use crate::geometry::state::flight_state;
-use crate::geometry::voids::{void_containing, VoidKind};
-use crate::js::jsnum::{js_max, js_min};
+use crate::js::jsnum::js_max;
 use crate::model::state_parts::decode_turret;
 use crate::model::transform::can_transform;
-use crate::vec3::{box_of, distance_hypot, Vec3};
-use std::collections::{BTreeMap, HashSet};
-use crate::build::crew_spots::CrewSpot;
-use crate::companion::Companion;
-use crate::companion::index::StaleEntry;
-use crate::format::design::Design;
-use crate::format::errors::SohError;
-use crate::format::parts::PartId;
-use crate::format::units::FEET_PER_METER;
 use crate::planned::Makers;
+use crate::vec3::{box_of, distance_hypot, Vec3};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Adds the edits this file brings: none.
 pub fn register(_: &mut Makers) {}
 
-/// How near a part's box center must be to a station's screen center or crew spot to join its set: the community's median standing distance from screen to operator, 3.5 ft (CLEARANCES.operatorStandDistanceFt).
+/// Legacy standing-distance constant retained for API parity: the community's median standing distance from screen to
+/// operator, 3.5 ft (CLEARANCES.operatorStandDistanceFt). Station set pairing no longer uses proximity matching.
 pub fn set_reach_ft() -> f64 {
     OPERATOR_STAND_DISTANCE_FT
 }
@@ -184,26 +177,12 @@ pub fn turret_set_sides(d: &Arc<Design>, id: PartId, companion: Option<&Arc<Comp
     Ok(Some(out))
 }
 
-/// How far above a crew spot its room is looked for, as the game finds a station's room (crew_spots.rs gravity_up_at).
-const ROOM_TEST_RISE_FT: f64 = 0.5;
-
 fn is_turret(p: &Part) -> bool {
     p.ty == TURRET && p.kind() == PartKind::State
 }
 
 fn is_anchor(p: &Part) -> bool {
     matches!(part_family(p.ty), Some(Family::Station | Family::Console)) || is_turret(p)
-}
-
-/// A type that may join a set: Mesh, a screen or icon other than a berth, or a post. Barriers stay out (the owner's
-/// ruling, 2026-12-02; a Barrier can also be a floor, a step or a ramp). A companion `add`
-/// can still put one in a set.
-fn joinable(ty: u8) -> bool {
-    ty == MESH
-        || match part_family(ty) {
-            Some(Family::Screen | Family::Icon) => !BERTHS.contains(&ty),
-            f => f == Some(Family::Post),
-        }
 }
 
 /// The center and longest side of the box round a part's faces; None for a part with none.
@@ -215,11 +194,7 @@ fn middle_and_longest(p: &Part) -> Option<(Vec3, f64)> {
 
 struct Anchor {
     part: Arc<Part>,
-    screen: Option<Vec3>,
     spot: Option<CrewSpot>,
-    place: Option<Vec3>,
-    rooms: Vec<String>,
-    void: Option<PartId>,
 }
 
 /// The gunner's place, m_GunnerLocation, which crew_spots gives no spot for when the turret has no gunner screen.
@@ -227,14 +202,10 @@ fn gunner_place(p: &Part) -> Option<Vec3> {
     decode_turret(p).ok().map(|b| b.gunner_location)
 }
 
-fn room_at(d: &Arc<Design>, at: &Vec3) -> Result<Option<Arc<Part>>, SohError> {
-    guarded(|| void_containing(d, at, flight_state(), Some(&[VoidKind::Room]), None), None)
-}
-
-/// The rule without the companion: each anchor and the parts it takes.
+/// Collects anchors (stations, consoles, and turrets) with their crew spots. Proximity auto-pairing is disabled so
+/// `derived` is always empty; only explicit `companion.stationSets` entries populate a set.
 fn derive(d: &Arc<Design>) -> Result<(Vec<Anchor>, BTreeMap<PartId, Vec<PartId>>), SohError> {
     let live = live_parts(d);
-    let room_names: HashSet<String> = live.iter().filter(|p| p.ty == ROOM || p.ty == ROOM_VOID).map(|p| group_text(p)).filter(|g| !g.is_empty()).collect();
     let mut spots: BTreeMap<PartId, CrewSpot> = BTreeMap::new();
     for s in crew_spots(d, None)? {
         if s.kind != CrewSpotKind::Patient {
@@ -243,58 +214,105 @@ fn derive(d: &Arc<Design>) -> Result<(Vec<Anchor>, BTreeMap<PartId, Vec<PartId>>
     }
     let mut anchors = vec![];
     for p in live.iter().filter(|p| is_anchor(p)) {
-        let turret = is_turret(p);
-        let screen = if turret { guarded(|| gunner_screen(p), None)? } else { screen_center(p) };
         let spot = spots.remove(&p.id);
-        let place = spot.as_ref().map(|s| s.at).or_else(|| if turret { gunner_place(p) } else { None });
-        // The anchor's own rooms: its group when that names a room, and the room it stands in (found above its crew spot, or
-        // at its screen when it has no spot).
-        let mut rooms: Vec<String> = vec![group_text(p)];
-        rooms.retain(|g| room_names.contains(g));
-        let room = match place.or(screen) {
-            Some(at) => room_at(d, &[at[0], at[1], at[2] + ROOM_TEST_RISE_FT])?,
-            None => None,
-        };
-        rooms.extend(room.iter().map(|v| group_text(v)).filter(|g| !g.is_empty()));
-        anchors.push(Anchor { part: p.clone(), screen, spot, place, rooms, void: room.map(|v| v.id) });
+        anchors.push(Anchor { part: p.clone(), spot });
     }
     anchors.sort_by_key(|a| a.part.id);
-    let mut derived: BTreeMap<PartId, Vec<PartId>> = anchors.iter().map(|a| (a.part.id, vec![])).collect();
-    for p in &live {
-        if is_anchor(p) || !joinable(p.ty) || !can_transform(p) {
-            continue;
-        }
-        let Some((center, _)) = middle_and_longest(p).filter(|b| b.1 <= SET_PART_MAX_FT) else { continue };
-        let group = group_text(p);
-        // The room the part's box center lies in, if any (looked up once, and only when some anchor is near).
-        let mut in_room: Option<Option<Arc<Part>>> = None;
-        let (mut best, mut gap) = (None, f64::INFINITY);
-        for a in &anchors {
-            let to = |q: Option<Vec3>| q.map_or(f64::INFINITY, |q| distance_hypot(&center, &q));
-            let near = js_min(to(a.screen), to(a.place));
-            if near > set_reach_ft() {
-                continue;
-            }
-            // Where the part sits decides before its group does: inside the station's own room it joins whatever its group
-            // names, inside any other room it stays out; in no room, a group naming a room other than the station's leaves it
-            // out.
-            let room = match &in_room {
-                Some(r) => r,
-                None => in_room.insert(room_at(d, &center)?),
-            };
-            let out = match room {
-                Some(room) => a.void != Some(room.id) && !a.rooms.contains(&group_text(room)),
-                None => room_names.contains(&group) && !a.rooms.contains(&group),
-            };
-            // Anchors are met by ascending id, so a tie keeps the lower id.
-            if !out && near < gap {
-                (best, gap) = (Some(a.part.id), near);
-            }
-        }
-        if let Some(ids) = best.and_then(|a| derived.get_mut(&a)) {
-            ids.push(p.id);
-        }
+    Ok((anchors, BTreeMap::new()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
+    use crate::companion::StationSet as CompanionStationSet;
+    use crate::format::build::box_faces;
+    use crate::format::part_types::{MESH, STATION_HELM, TURRET};
+    use crate::format::parts::PartBody;
+    use crate::given::TypeOrName;
+    use crate::model::testing::{design, plain};
+
+    fn mesh_part(id: u16, lo: Vec3, hi: Vec3) -> Arc<Part> {
+        Arc::new(plain(id, MESH, 0, PartBody::List { mesh: box_faces(&lo, &hi), suffix: Arc::default() }))
     }
-    derived.values_mut().for_each(|ids| ids.sort_unstable());
-    Ok((anchors, derived))
+
+    fn with_id(p: &Part, id: u16) -> Arc<Part> {
+        Arc::new(Part {
+            rev: crate::rev::Rev::mint(),
+            id: PartId(id),
+            ty: p.ty,
+            stored_ty: p.stored_ty,
+            read_version: p.read_version,
+            header: p.header.clone(),
+            body: p.body.clone(),
+            memo: std::sync::OnceLock::new(),
+        })
+    }
+
+    fn helm_part(d: &Arc<Design>, id: u16, at: Vec3, facing: Vec3) -> Arc<Part> {
+        let made = new_part(d, &TypeOrName::Type(f64::from(STATION_HELM)), &PartGeometry::AtFacing { at, facing, size: None, up: None }, None, &NewPartOptions::default()).unwrap();
+        with_id(&made, id)
+    }
+
+    fn turret_part(d: &Arc<Design>, id: u16, lo: Vec3, hi: Vec3) -> Arc<Part> {
+        let made = new_part(d, &TypeOrName::Type(f64::from(TURRET)), &PartGeometry::Faces { faces: box_faces(&lo, &hi) }, None, &NewPartOptions::default()).unwrap();
+        with_id(&made, id)
+    }
+
+    #[test]
+    fn station_sets_no_proximity_for_station_or_turret() {
+        let empty = design(vec![]);
+        let helm = helm_part(&empty, 1, [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let turret = turret_part(&empty, 2, [20.0, 0.0, 0.0], [22.0, 2.0, 2.0]);
+        // Small meshes placed well within 3.5 ft of both anchors.
+        let near_helm = mesh_part(3, [0.0, 1.0, 0.0], [1.0, 2.0, 1.0]);
+        let near_turret = mesh_part(4, [20.5, 0.5, 0.5], [21.5, 1.5, 1.5]);
+        let d = design(vec![helm, turret, near_helm, near_turret]);
+
+        let res = station_sets(&d, None).unwrap();
+        assert!(res.stale.is_empty());
+        let h = res.sets.iter().find(|s| s.station == PartId(1)).unwrap();
+        let t = res.sets.iter().find(|s| s.station == PartId(2)).unwrap();
+        assert!(h.derived.is_empty());
+        assert_eq!(h.members, vec![PartId(1)]);
+        assert!(t.derived.is_empty());
+        assert_eq!(t.members, vec![PartId(2)]);
+    }
+
+    #[test]
+    fn station_sets_explicit_add_and_legacy_remove() {
+        let empty = design(vec![]);
+        let helm = helm_part(&empty, 1, [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let turret = turret_part(&empty, 2, [20.0, 0.0, 0.0], [22.0, 2.0, 2.0]);
+        let helm_seat = mesh_part(3, [0.0, 1.5, 0.0], [1.0, 2.5, 1.0]);
+        let turret_seat = mesh_part(4, [20.5, 0.5, 0.5], [21.5, 1.5, 1.5]);
+        let legacy_removed = mesh_part(5, [0.0, 0.5, 0.0], [1.0, 1.0, 1.0]);
+        let d = design(vec![helm, turret, helm_seat, turret_seat, legacy_removed]);
+
+        let comp = Arc::new(Companion {
+            station_sets: Arc::new(
+                [
+                    (PartId(1), CompanionStationSet { add: vec![PartId(3)], remove: vec![PartId(5)], extra: None }),
+                    (PartId(2), CompanionStationSet { add: vec![PartId(4)], remove: vec![], extra: None }),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            ..Companion::default()
+        });
+
+        let res = station_sets(&d, Some(&comp)).unwrap();
+        assert!(res.stale.is_empty(), "legacy remove of non-derived part must not emit stale warnings: {:?}", res.stale.iter().map(|s| &s.text).collect::<Vec<_>>());
+        let h = res.sets.iter().find(|s| s.station == PartId(1)).unwrap();
+        assert!(h.derived.is_empty());
+        assert_eq!(h.members, vec![PartId(1), PartId(3)]);
+        assert_eq!(h.added, vec![PartId(3)]);
+        assert!(h.removed.is_empty());
+
+        let t = res.sets.iter().find(|s| s.station == PartId(2)).unwrap();
+        assert_eq!(t.members, vec![PartId(2), PartId(4)]);
+        let sides = turret_set_sides(&d, PartId(2), Some(&comp)).unwrap().unwrap();
+        assert_eq!(sides.gunner, vec![PartId(4)]);
+        assert!(sides.screen.is_empty());
+    }
 }

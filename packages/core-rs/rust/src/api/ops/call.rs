@@ -582,6 +582,10 @@ const AS_IT_IS: &[Row] = &[
     ("isHidden", &[], By(|a| header_bit("isHidden", &a, BIT_HIDE))),
     ("isLocked", &[], By(|a| header_bit("isLocked", &a, BIT_LOCK))),
     ("partFamily", &[Whole("type")], To("h:parts.partFamily")),
+    ("partKindOf", &[Whole("type")], By(|a| match whole(at(&a, 0)) {
+        Some(t) if (0.0..=255.0).contains(&t) => core("h:parts.partKindOf", a),
+        _ => Ok(Value::Null),
+    })),
     ("companionPathOf", &[Text("designPath")], To("h:index.companionPathOf")),
     ("partName", &[C, Id("id")], To("h:part-names.partName")),
     ("qualityOf", &[C], To("h:systems.qualityOf")),

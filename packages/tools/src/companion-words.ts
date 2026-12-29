@@ -12,4 +12,6 @@ export const COMPANION_WORDS = Object.freeze({
   guide: "the guide's ticked steps changed",
   ignored: 'the ignored checks changed',
   firingPoints: 'the firing points changed',
+  systemMarkers: 'the system markers changed',
+  modPacks: 'the linked mod packs changed',
 } as const);

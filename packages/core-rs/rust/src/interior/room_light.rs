@@ -12,13 +12,14 @@
 //!
 //! What a bake changed is in the companion (companion/baked_light.rs): baking again takes the last one off first, and so does Clear.
 
+use super::display_tags::split_room_and_mod_tags;
 use super::extent::refuse;
 use super::given::RoomRef;
 use super::kept::Print;
 use super::make::{remake, Remake};
 use super::work::{room_key, Work};
 use crate::api::plain::{self, must_be};
-use crate::build::rooms::{group_text, group_units, num_setting};
+use crate::build::rooms::{group_units, num_setting};
 use crate::checks::geometry_checks::room_void_gravity_up;
 use crate::checks::report::live;
 use crate::companion::baked_light::{corners_of, pack, BakedCorner, BakedCorners, GlowBytes};
@@ -157,7 +158,12 @@ pub(super) struct LitRoom {
 }
 
 fn group_of(p: &Part) -> Text {
-    Text::from_units(group_units(p))
+    let raw = group_units(p);
+    if !raw.contains(&u16::from(b'#')) {
+        return Text::from_units(raw);
+    }
+    let s = String::from_utf16_lossy(raw);
+    Text::from(split_room_and_mod_tags(&s).0)
 }
 
 /// The Room and Mesh parts that take a room's light, by the room's group: the game's own sorting (preview/light.rs `lit_by`).
@@ -178,8 +184,11 @@ fn lit_room_in(d: &Arc<Design>, c: &Arc<Companion>, room: &RoomRef, drawn: &BTre
             (r.map_or_else(|| key.to_string(), |r| r.name.to_string()), Some(key), groups)
         }
         // A room of a ship with no record is the parts of one name.
-        (Err(e), RoomRef::Part(id)) => match d.parts.held(*id).filter(|p| matches!(p.ty, ROOM | MESH | ROOM_VOID) && !group_units(p).is_empty()) {
-            Some(p) => (group_text(p), None, vec![group_of(p)]),
+        (Err(e), RoomRef::Part(id)) => match d.parts.held(*id).filter(|p| matches!(p.ty, ROOM | MESH | ROOM_VOID) && !group_of(p).to_units().is_empty()) {
+            Some(p) => {
+                let g = group_of(p);
+                (g.to_string(), None, vec![g])
+            }
             None => return Err(e),
         },
         (Err(e), _) => return Err(e),
@@ -191,7 +200,7 @@ fn lit_room_in(d: &Arc<Design>, c: &Arc<Companion>, room: &RoomRef, drawn: &BTre
 /// The light a group has when the ship is made: its first Room part's, Bright with none, and Dark where no room void or lift has the name
 /// (OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:6279-6296; src/lib/atom/entities/vehicles/dasc.cpp:14103-14112).
 pub(super) fn stored_light(d: &Design, group: &Text) -> InteriorLight {
-    let of = |p: &&Arc<Part>| *group_units(p) == *group.to_units();
+    let of = |p: &&Arc<Part>| *group_of(p).to_units() == *group.to_units();
     if !live(d).any(|p| matches!(p.ty, ROOM_VOID | LIFT) && of(&p)) {
         return InteriorLight::Dark;
     }
@@ -458,7 +467,7 @@ impl Ups {
     fn of(d: &Arc<Design>, groups: &[Text]) -> Result<Option<Ups>, SohError> {
         let mut patches = vec![];
         let units: Vec<Vec<u16>> = groups.iter().map(Text::to_units).collect();
-        for p in live(d).filter(|p| p.ty == ROOM_VOID && units.iter().any(|g| **g == *group_units(p))) {
+        for p in live(d).filter(|p| p.ty == ROOM_VOID && units.iter().any(|g| **g == *group_of(p).to_units())) {
             if num_setting(p, "gravity") != Some(f64::from(G_ARTIFICIAL)) {
                 continue;
             }

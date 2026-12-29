@@ -2,7 +2,7 @@
 //! Join Faces and Join Flat Faces: stored faces become one face, and nothing of the game's part changes (FACES.md, "Where a
 //! face ends").
 
-use crate::build::hull::edits::editable_part;
+use crate::build::hull::edits::{editable_part_state, take_state_opt};
 use crate::build::hull::faces::{faces_of, outline_key, same_attr, same_paint, Areas, Face, Faces, Walk, NONE};
 use crate::build::hull::fold::FACE_FLAT_FT;
 use crate::build::hull::frames::point_text;
@@ -13,14 +13,16 @@ use crate::build::hull::select::{resolve_faces, FaceSelector};
 use crate::build::hull::welded_view::{welded_view, WeldedView};
 use crate::companion::types::LiveSymmetry;
 use crate::format::errors::SohError;
-use crate::format::parts::PartId;
+use crate::format::parts::{PartId, StateId};
 use crate::given::plural;
 use crate::js::jsnum::to_fixed;
 use crate::mesh::{Columns, Mesh};
 use crate::model::commands::{write_mesh_faces, MeshFaces};
 use crate::model::edit::{Cx, Made, Op, State};
+use crate::model::names::check_options;
 use crate::planned::Makers;
 use crate::vec3::{dot, mid, Vec3};
+use crate::wire::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -28,9 +30,18 @@ use std::sync::Arc;
 pub fn register(makers: &mut Makers) {
     makers.own("joinFaces", |a, _| {
         let id = a.id(0)?;
-        Ok(Arc::new(JoinFaces { id, elements: a.typed(1, &format!("can't join faces of part {id}"))? }))
+        let what = format!("can't join faces of part {id}");
+        let (state, rest) = take_state_opt(&a.value(2)?.unwrap_or(Value::Undef), &what)?;
+        check_options(Some(&rest), &[], "the options", &what, &[], None)?;
+        Ok(Arc::new(JoinFaces { id, elements: a.typed(1, &what)?, state }))
     });
-    makers.own("joinFlatFaces", |a, _| Ok(Arc::new(JoinFlatFaces { ids: a.ids(0)? })));
+    makers.own("joinFlatFaces", |a, _| {
+        let ids = a.ids(0)?;
+        let what = "can't join flat faces";
+        let (state, rest) = take_state_opt(&a.value(1)?.unwrap_or(Value::Undef), what)?;
+        check_options(Some(&rest), &[], "the options", what, &[], None)?;
+        Ok(Arc::new(JoinFlatFaces { ids, state }))
+    });
 }
 
 /// What a join made: the mesh with its groups alone changed (the very same one when nothing was joined), how many faces went
@@ -192,8 +203,8 @@ pub fn join_flat_faces(m: &Arc<Mesh>) -> Joined {
 }
 
 /// The design with the groups of some parts' meshes changed. Nothing the file has changes, so no silhouette goes stale.
-fn regrouped<'a>(before: &State, new: &[(PartId, Arc<Mesh>)], notes: Vec<String>) -> Result<Made<'a>, SohError> {
-    let meshes: Vec<MeshFaces> = new.iter().map(|(part, faces)| MeshFaces { part: *part, state: None, faces: faces.clone() }).collect();
+fn regrouped<'a>(before: &State, new: &[(PartId, Option<StateId>, Arc<Mesh>)], notes: Vec<String>) -> Result<Made<'a>, SohError> {
+    let meshes: Vec<MeshFaces> = new.iter().map(|(part, state, faces)| MeshFaces { part: *part, state: *state, faces: faces.clone() }).collect();
     let r = write_mesh_faces(before.design(), &meshes)?;
     Ok(Made::new(r.design, r.change.with_notes(notes)))
 }
@@ -202,11 +213,12 @@ fn note(id: PartId, j: &Joined) -> String {
     format!("joined {} of part {id} into {}", plural(f64::from(j.joined), "face", "faces"), plural(f64::from(j.into), "face", "faces"))
 }
 
-/// Joins the faces `elements` names of Hull or Mesh part `id` into one.
+/// Joins the faces `elements` names of a face-list or state-mesh part `id` into one.
 #[derive(Clone)]
 pub struct JoinFaces {
     pub id: PartId,
     pub elements: FaceSelector,
+    pub state: Option<StateId>,
 }
 
 impl Op for JoinFaces {
@@ -216,19 +228,20 @@ impl Op for JoinFaces {
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
         let what = format!("can't join faces of part {}", self.id);
-        let m = editable_part(before.design(), self.id, &what)?;
+        let (m, st) = editable_part_state(before.design(), self.id, self.state, &what)?;
         let r = match before.companion().symmetry.get(&self.id) {
             None => join_faces(m, &self.elements, &what)?,
             Some(s) => join_both_halves(m, &self.elements, s, &what)?,
         };
-        regrouped(before, &[(self.id, r.faces.clone())], vec![note(self.id, &r)])
+        regrouped(before, &[(self.id, st, r.faces.clone())], vec![note(self.id, &r)])
     }
 }
 
-/// Joins the flat faces of each of these Hull and Mesh parts, in one step.
+/// Joins the flat faces of each of these face-list or state-mesh parts, in one step.
 #[derive(Clone)]
 pub struct JoinFlatFaces {
     pub ids: Vec<PartId>,
+    pub state: Option<StateId>,
 }
 
 impl Op for JoinFlatFaces {
@@ -246,13 +259,14 @@ impl Op for JoinFlatFaces {
         let (mut new, mut notes) = (vec![], vec![]);
         let mut seen = HashSet::new();
         for id in self.ids.iter().filter(|id| seen.insert(**id)) {
-            let r = join_flat_faces(editable_part(before.design(), *id, &format!("can't join flat faces of part {id}"))?);
+            let (m, st) = editable_part_state(before.design(), *id, self.state, &format!("can't join flat faces of part {id}"))?;
+            let r = join_flat_faces(m);
             if r.into == 0 {
                 notes.push(format!("part {id} has no two flat faces of one look that touch"));
                 continue;
             }
             notes.push(note(*id, &r));
-            new.push((*id, r.faces));
+            new.push((*id, st, r.faces));
         }
         regrouped(before, &new, notes)
     }

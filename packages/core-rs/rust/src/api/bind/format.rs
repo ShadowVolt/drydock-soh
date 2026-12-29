@@ -253,6 +253,7 @@ pub fn register(b: &mut Bindings) {
         "h:parts.BIT_LOCK" => |_| Ok(num(parts::BIT_LOCK)),
         "h:parts.partTypeName" => |a| Ok(text(parts::part_type_name(int(at(a, 0))?))),
         "h:parts.partFamily" => |a| Ok(or_null(parts::part_family(int(at(a, 0))?), |f| text(f.name()))),
+        "h:parts.partKindOf" => |a| Ok(or_null(parts::part_kind_of(int(at(a, 0))?), |k| text(k.name()))),
     );
 }
 
@@ -356,7 +357,6 @@ pub fn register_harness(ops: &mut Ops) {
         "h:parts.STATION_PART_TYPES" => |_| Ok(types_of(Family::Station)),
         "h:parts.CONSOLE_PART_TYPES" => |_| Ok(types_of(Family::Console)),
         "h:parts.pathTieOffset" => |a| Ok(Value::Num(parts::path_tie_offset(raw(at(a, 0))?, int(at(a, 1))?)? as f64)),
-        "h:parts.partKindOf" => |a| Ok(or_null(parts::part_kind_of(int(at(a, 0))?), |k| text(k.name()))),
         "h:parts.stationRole" => |a| Ok(or_null(parts::station_role(int(at(a, 0))?), |r| text(r.name()))),
         "h:parts.stationLayout" => |a| station_layout(a),
         // payload-v2.ts

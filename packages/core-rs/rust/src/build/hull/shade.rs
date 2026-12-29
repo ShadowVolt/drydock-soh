@@ -16,13 +16,13 @@
 
 use crate::build::body::make::body_here;
 use crate::build::hull::arrange::ekey;
-use crate::build::hull::edits::editable_part;
+use crate::build::hull::edits::{editable_part_state, take_state_opt};
 use crate::build::hull::elements::{resolve_points, MeshElements};
 use crate::build::hull::quads::quad_pairs;
 use crate::build::hull::select::{edge_resolver, edges_in, resolve_faces, FaceSelector};
 use crate::build::hull::welded_view::{welded_view, WeldedView};
 use crate::format::errors::SohError;
-use crate::format::parts::PartId;
+use crate::format::parts::{PartId, StateId};
 use crate::geometry::rasterise::{tri_collapsed, tri_normal};
 use crate::geometry::relight::{cos_same, lit_flat, relight_marked, Remark};
 use crate::given::plural;
@@ -44,12 +44,14 @@ pub fn register(makers: &mut Makers) {
     makers.own("shadeFaces", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't shade faces of part {id}");
-        Ok(Arc::new(ShadeFaces { id, elements: a.typed(1, &what)?, opts: a.typed(2, &what)? }))
+        let (state, opts) = take_state_opt(&a.value(2)?.unwrap_or(Value::Undef), &what)?;
+        Ok(Arc::new(ShadeFaces { id, elements: a.typed(1, &what)?, opts: ShadeOptions::from_value(&opts, &what)?, state }))
     });
     makers.own("markEdges", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't mark edges of part {id}");
-        Ok(Arc::new(MarkEdges { id, elements: a.typed(1, &what)?, opts: a.typed(2, &what)? }))
+        let (state, opts) = take_state_opt(&a.value(2)?.unwrap_or(Value::Undef), &what)?;
+        Ok(Arc::new(MarkEdges { id, elements: a.typed(1, &what)?, opts: MarkOptions::from_value(&opts, &what)?, state }))
     });
 }
 
@@ -232,11 +234,11 @@ fn by_faces_alone(before: &State, id: PartId, what: &str) -> Result<(), SohError
     Err(SohError::new(format!("{what}: it keeps the edges it was shaped with, and each of those is hard or soft itself. Use setLines with hard true or false")))
 }
 
-/// Part `id` with the normals of `lit`; the design as it was when they are the part's own.
-fn written<'a>(before: &State, id: PartId, was: &Arc<Mesh>, lit: Arc<Mesh>, notes: Vec<String>, warnings: Vec<NoteWarning>) -> Result<Made<'a>, SohError> {
+/// Part `id` (or its state `state`) with the normals of `lit`; the design as it was when they are the part's own.
+fn written<'a>(before: &State, id: PartId, state: Option<StateId>, was: &Arc<Mesh>, lit: Arc<Mesh>, notes: Vec<String>, warnings: Vec<NoteWarning>) -> Result<Made<'a>, SohError> {
     let d = before.design();
     let same = lit.nrm.same_bits(&was.nrm);
-    let writes = if same { vec![] } else { vec![MeshFaces { part: id, state: None, faces: lit }] };
+    let writes = if same { vec![] } else { vec![MeshFaces { part: id, state, faces: lit }] };
     let r = write_mesh_faces(d, &writes)?;
     let mut told: ChangeEvent = r.change.with_notes(notes);
     told.notes.extend(warnings.iter().map(|w| w.note.clone()));
@@ -252,6 +254,7 @@ pub struct ShadeFaces {
     pub id: PartId,
     pub elements: FaceSelector,
     pub opts: ShadeOptions,
+    pub state: Option<StateId>,
 }
 
 impl Op for ShadeFaces {
@@ -263,7 +266,7 @@ impl Op for ShadeFaces {
         let id = self.id;
         let what = format!("can't shade faces of part {id}");
         by_faces_alone(before, id, &what)?;
-        let faces = editable_part(before.design(), id, &what)?;
+        let (faces, st) = editable_part_state(before.design(), id, self.state, &what)?;
         let how = self.opts.how;
         let (lit, n) = shade_faces(faces, &self.elements, how, &what)?;
         let mut warnings = vec![];
@@ -277,7 +280,7 @@ impl Op for ShadeFaces {
             let note = "nothing changed: no edge between the faces named can be made smoother. Name the faces on both sides of an edge, or clear the sharp edges with markEdges".to_owned();
             warnings.push(NoteWarning { note, short: "Nothing to smooth between those faces. Select the faces next to them too, or use Clear Sharp on the edges".to_owned(), parts: None });
         }
-        written(before, id, faces, lit, notes, warnings)
+        written(before, id, st, faces, lit, notes, warnings)
     }
 }
 
@@ -288,6 +291,7 @@ pub struct MarkEdges {
     pub id: PartId,
     pub elements: MeshElements,
     pub opts: MarkOptions,
+    pub state: Option<StateId>,
 }
 
 impl Marked {
@@ -324,14 +328,14 @@ impl Op for MarkEdges {
         let id = self.id;
         let what = format!("can't mark edges of part {id}");
         by_faces_alone(before, id, &what)?;
-        let faces = editable_part(before.design(), id, &what)?;
+        let (faces, st) = editable_part_state(before.design(), id, self.state, &what)?;
         let (lit, told) = mark_edges(faces, &self.elements, self.opts.how, &what)?;
         let mut notes = vec![];
         if told.done > 0 {
             let (are, already) = (if told.done == 1 { "is" } else { "are" }, if lit.nrm.same_bits(&faces.nrm) { " already" } else { "" });
             notes.push(format!("{} {are} {}{already}", count(told.done, "edge"), self.opts.how.name()));
         }
-        written(before, id, faces, lit, notes, told.warnings())
+        written(before, id, st, faces, lit, notes, told.warnings())
     }
 }
 

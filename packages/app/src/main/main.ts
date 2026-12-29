@@ -28,6 +28,35 @@ import { DocWorkers, unpackedPath, type WorkerLike } from './doc-workers';
 import { startDocWorker } from './doc-worker-memory';
 import { FileGuard, writeFileAtomic } from './file-guard';
 import { createHandlers, pageReadyOf, registerIpc } from './ipc-handlers';
+import { ALLOWED_MUSIC_EXTENSIONS, readSandboxedMediaFull, stageFolderForPreview } from './mod-files-broker';
+import { DISPLAY_KIND_RE, findMods, ID_RE, MODS_KEY, sanitizeModOptionsForMod, TRUSTED_MOD_KEYS } from './mods';
+import {
+  checkBuildSupported,
+  detectDefaultClientBinary,
+  downloadAndInstallHook,
+  ensureBundledHook,
+  ensureBundledKitMods,
+  hookPluginExists,
+  hookPluginFileName,
+  installArchive,
+  installCatalogEntry,
+  listManagedMods,
+  managedModsDir,
+  managedModsSubdir,
+  modsLogPath,
+  readClientBuild,
+  readHookSha256,
+  readInstalledHookVersion,
+  readManagedSettings,
+  readModsLog,
+  removeManagedMod,
+  writeManagedSettings,
+} from './mods-manager';
+import { compareSemver } from '../shared/mods/protocol';
+import { readCachedIndex } from './mods-index';
+import { launchWithMods } from './play-with-mods';
+import { inspectBundledPacks, readModPackChunk } from './soh-mod-packs';
+import { MOD_OVERLAYS_CHANNEL, MODS_CHANNELS } from '../preload/mods-bridge';
 import { skyPlace } from './sky-place';
 import { recentShown, shownFolder } from './recent-files';
 import { fetchPictures, requestFetcher, type ClientRequestLike } from './fetch-references';
@@ -227,11 +256,45 @@ function start(): void {
           setEffectsPlay: (on) => (questionUp(menuWindow()) ? rebuildMenu() : void h.updateSettings({ effectsPlay: on }).catch(() => undefined)),
           gameParts: settings.read().gameParts,
           setGameParts: (on) => (questionUp(menuWindow()) ? rebuildMenu() : void h.updateSettings({ gameParts: on }).catch(() => undefined)),
+          modOverlays: settings.readModOverlays(),
+          setModOverlays: (on) => (questionUp(menuWindow()) ? rebuildMenu() : setModOverlays(on)),
+          openModsManager: () => {
+            const page = tabWindows.contentsOf(menuTab());
+            if (page && !page.isDestroyed()) {
+              page.send(MODS_CHANNELS.open);
+              return;
+            }
+            const win = menuWindow();
+            const shellPage = win === null ? undefined : tabWindows.shellOf(win)?.webContents;
+            if (shellPage && !shellPage.isDestroyed()) shellPage.send(MODS_CHANNELS.open);
+          },
+          openModGuide: () => report.modGuide(),
         }),
       ),
     );
     // On Windows and Linux setApplicationMenu puts the menu back on every open window, Preferences, About and Updates included.
     dropMenus([prefsWin, about.window as unknown as BrowserWindow | null, updates.window as unknown as BrowserWindow | null]);
+  };
+  const broadcastModOverlays = (on: boolean): void => {
+    for (const win of tabs.windows()) {
+      const shellWc = tabWindows.shellOf(win)?.webContents;
+      if (shellWc && !shellWc.isDestroyed()) shellWc.send(MOD_OVERLAYS_CHANNEL, on);
+      for (const tab of tabs.tabsOf(win)) {
+        const wc = tabWindows.contentsOf(tab);
+        if (wc && !wc.isDestroyed()) wc.send(MOD_OVERLAYS_CHANNEL, on);
+      }
+    }
+  };
+  const setModOverlays = (on: boolean): void => {
+    try {
+      settings.updateModOverlays(on);
+    } catch (e) {
+      console.warn(`modOverlays couldn't be saved: ${e instanceof Error ? e.message : String(e)}`);
+      rebuildMenu();
+      return;
+    }
+    broadcastModOverlays(on);
+    rebuildMenu();
   };
   // The app clipboard (Ctrl+C, Ctrl+V): one for the app, so every window pastes what any window copied. Edit › Paste
   // turns on once it holds a clip.
@@ -401,6 +464,92 @@ function start(): void {
   app.on('will-quit', () => library.quit());
 
   const h = createHandlers({
+    mods: async () => {
+      const dir = managedModsDir();
+      const ms = await readManagedSettings(dir);
+      return findMods(
+        {
+          kit: unpackedPath(at('../mods')),
+          managed: managedModsSubdir(dir),
+          devFolders: ms.devFolders,
+          own: process.env.DRYDOCK_MODS_DIR || null,
+          off: ms.off,
+          options: ms.options,
+          ...(ms.displayOwners ? { displayOwners: ms.displayOwners } : {}),
+          ...(ms.hideUnnamedSystems ? { hideUnnamedSystems: true } : {}),
+        },
+        TRUSTED_MOD_KEYS,
+      );
+    },
+    kitModsDir: () => unpackedPath(at('../mods')),
+    flatModsDir: () => process.env.DRYDOCK_MODS_DIR || null,
+    resolveWindow: (id, e) => {
+      if (id !== null) {
+        const win = tabs.windowOf(id);
+        if (win !== null) return win;
+      }
+      if (e) {
+        const shellWin = tabWindows.winOfShell(e.sender);
+        if (shellWin !== null) return shellWin;
+      }
+      return menuWindow();
+    },
+    pickDevFolder: async (win, defaultPath) => {
+      const r = await openDialog(win, {
+        title: 'Select Mod Folder',
+        properties: ['openDirectory', 'createDirectory'],
+        ...(defaultPath ? { defaultPath } : {}),
+      });
+      return r.canceled ? null : (r.filePaths[0] ?? null);
+    },
+    pickPackSource: async (win, defaultPath) => {
+      if (process.platform === 'darwin') {
+        const r = await openDialog(win, {
+          title: 'Open Existing Pack',
+          properties: ['openFile', 'openDirectory'],
+          filters: [{ name: 'Pack Archives', extensions: ['zip', 'ZIP'] }],
+          ...(defaultPath ? { defaultPath } : {}),
+        });
+        return r.canceled ? null : (r.filePaths[0] ?? null);
+      }
+      const choice = await messageBox(win, {
+        type: 'question',
+        title: 'Open Existing Pack',
+        message: 'Open an asset pack',
+        detail: 'Choose whether to open a pack folder or a .zip archive.',
+        buttons: ['Pack Folder…', '.zip Archive…', TEXT.buttons.cancel],
+        cancelId: 2,
+        defaultId: 0,
+        noLink: true,
+      });
+      if (choice.response === 0) {
+        const r = await openDialog(win, {
+          title: 'Open Pack Folder',
+          properties: ['openDirectory'],
+          ...(defaultPath ? { defaultPath } : {}),
+        });
+        return r.canceled ? null : (r.filePaths[0] ?? null);
+      }
+      if (choice.response === 1) {
+        const r = await openDialog(win, {
+          title: 'Open Pack Archive',
+          properties: ['openFile'],
+          filters: [{ name: 'Pack Archives', extensions: ['zip', 'ZIP'] }],
+          ...(defaultPath ? { defaultPath } : {}),
+        });
+        return r.canceled ? null : (r.filePaths[0] ?? null);
+      }
+      return null;
+    },
+    savePackZip: async (win, defaultPath) => {
+      const r = await saveDialog(win, {
+        title: 'Export Pack Archive',
+        defaultPath,
+        filters: [{ name: 'Zip Archive', extensions: ['zip'] }],
+        properties: ['showOverwriteConfirmation', 'createDirectory'],
+      });
+      return r.canceled || !r.filePath ? null : r.filePath;
+    },
     finalCopies,
     library,
     pickHookFolder: async (win, defaultPath) => {
@@ -1364,8 +1513,450 @@ function start(): void {
     if (e.senderFrame === null || e.senderFrame !== e.sender.mainFrame) return null;
     return tabWindows.tabOfContents(e.sender);
   };
-  registerIpc(ipcMain, h, idOf, skyPlace(process.env));
+  const allowAppOrShell = (e: IpcMainInvokeEvent): boolean => {
+    if (e.senderFrame === null || e.senderFrame !== e.sender.mainFrame) return false;
+    const id = idOf(e);
+    if (id !== null && h.hasTab(id)) return true;
+    return tabWindows.winOfShell(e.sender) !== null;
+  };
+  registerIpc(ipcMain, h, idOf, skyPlace(process.env), allowAppOrShell);
   registerPrefsIpc(ipcMain, prefs, prefsDeps);
+
+  // Mod Manager (Tools > Mods...) and .SoH DRMODPK\x1a pack IPC handlers.
+  const modsExtraDirs = () => ({ kit: unpackedPath(at('../mods')), flat: process.env.DRYDOCK_MODS_DIR || null });
+  const bundledModLoaderDir = () => unpackedPath(at('../mod-loader'));
+  const requireAppOrShell = (e: IpcMainInvokeEvent): void => {
+    if (e.senderFrame === null || e.senderFrame !== e.sender.mainFrame) {
+      throw new Error('Not a Drydock window.');
+    }
+    const id = idOf(e);
+    if (id !== null && h.hasTab(id)) return;
+    if (tabWindows.winOfShell(e.sender) !== null) return;
+    throw new Error('Not a Drydock design tab or start window.');
+  };
+  ipcMain.handle(MODS_CHANNELS.status, async (e, clientBinaryPath?: unknown) => {
+    requireAppOrShell(e);
+    const dir = managedModsDir();
+    await ensureBundledHook(dir, bundledModLoaderDir());
+    await ensureBundledKitMods(dir, modsExtraDirs().kit, TRUSTED_MOD_KEYS);
+    const [hookInstalled, hookSha256, hookVersion, installed, ms, logLines, cached] = await Promise.all([
+      hookPluginExists(dir),
+      readHookSha256(dir),
+      readInstalledHookVersion(dir),
+      listManagedMods(dir, TRUSTED_MOD_KEYS, modsExtraDirs()),
+      readManagedSettings(dir),
+      readModsLog(dir, 200),
+      readCachedIndex(dir, MODS_KEY),
+    ]);
+    const hookRelease = process.platform === 'win32' ? cached?.hooks.win32 : cached?.hooks.linux;
+    const hookUpdateVersion =
+      hookRelease &&
+      hookRelease.sha256.toLowerCase() !== hookSha256 &&
+      (!hookVersion || compareSemver(hookRelease.version, hookVersion) >= 0)
+        ? hookRelease.version
+        : null;
+    const explicitClient = typeof clientBinaryPath === 'string' && clientBinaryPath.trim() !== '' ? clientBinaryPath.trim() : undefined;
+    let effectiveClientPath: string | null = explicitClient ?? null;
+    if (!effectiveClientPath && ms.clientBinaryPath && existsSync(ms.clientBinaryPath)) {
+      effectiveClientPath = ms.clientBinaryPath;
+    }
+    if (!effectiveClientPath) {
+      effectiveClientPath = await detectDefaultClientBinary();
+    }
+    let clientBuild: { readonly platform: 'win32' | 'linux'; readonly md5: string; readonly stampOrBuildId: string } | null = null;
+    let buildSupported: boolean | null = null;
+    if (effectiveClientPath) {
+      try {
+        clientBuild = await readClientBuild(effectiveClientPath);
+        const supported = process.platform === 'win32' ? cached?.hooks.win32?.supported_builds : cached?.hooks.linux?.supported_builds;
+        buildSupported = supported && supported.length > 0 ? checkBuildSupported(clientBuild, supported) : null;
+      } catch {
+        clientBuild = null;
+        buildSupported = false;
+      }
+    }
+    return {
+      managedDir: dir,
+      hookInstalled,
+      hookFile: hookPluginFileName(),
+      ...(hookVersion ? { hookVersion } : {}),
+      hookSha256,
+      hookUpdateVersion,
+      clientBinaryPath: effectiveClientPath,
+      clientBuild,
+      buildSupported,
+      installed: installed.map(({ id, manifest, signed, signer, broken, enabled, options, source }) => ({
+        id,
+        manifest,
+        signed,
+        ...(signer ? { signer } : {}),
+        broken,
+        enabled,
+        options: manifest ? (sanitizeModOptionsForMod(manifest, options) ?? {}) : {},
+        ...(source !== undefined ? { source } : {}),
+      })),
+      servers: ms.servers,
+      ...(ms.displayOwners && Object.keys(ms.displayOwners).length > 0 ? { displayOwners: ms.displayOwners } : {}),
+      ...(ms.hideUnnamedSystems ? { hideUnnamedSystems: true } : {}),
+      logLines,
+    };
+  });
+  ipcMain.handle(MODS_CHANNELS.catalog, async (e) => {
+    requireAppOrShell(e);
+    const cached = await readCachedIndex(managedModsDir(), MODS_KEY);
+    if (!cached) {
+      return { updated: null, hookVersion: null, supportedBuilds: [], entries: [] };
+    }
+    const hook = process.platform === 'win32' ? cached.hooks.win32 : cached.hooks.linux;
+    return {
+      updated: cached.updated,
+      hookVersion: hook?.version ?? null,
+      supportedBuilds: hook?.supported_builds ?? [],
+      entries: cached.entries.map(({ id, name, description, kind, pack_type, category, version, sha256, size, url, uses, preview }) => ({
+        id,
+        name,
+        description,
+        kind,
+        ...(pack_type !== undefined ? { pack_type } : {}),
+        ...(category !== undefined ? { category } : {}),
+        version,
+        sha256,
+        size,
+        url,
+        uses,
+        preview,
+      })),
+    };
+  });
+  ipcMain.handle(MODS_CHANNELS.install, async (e, zipBytes: unknown, expectedSha256: unknown) => {
+    requireAppOrShell(e);
+    if (!(zipBytes instanceof Uint8Array)) return { ok: false, reason: 'Archive bytes are required.' };
+    if (expectedSha256 !== null && typeof expectedSha256 !== 'string') return { ok: false, reason: 'Expected SHA-256 must be a string or null.' };
+    try {
+      const id = await installArchive(zipBytes, expectedSha256 as string | null, { managedDir: managedModsDir(), publicKey: TRUSTED_MOD_KEYS });
+      return { ok: true, id };
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle(MODS_CHANNELS.installCatalogEntry, async (e, id: unknown) => {
+    requireAppOrShell(e);
+    if (typeof id !== 'string' || !ID_RE.test(id)) {
+      return { ok: false, reason: 'Invalid catalog mod ID.' };
+    }
+    const dir = managedModsDir();
+    const cached = await readCachedIndex(dir, MODS_KEY);
+    if (!cached) {
+      return { ok: false, reason: 'No verified mod catalog is cached.' };
+    }
+    const entry = cached.entries.find((item) => item.id === id);
+    if (!entry) {
+      return { ok: false, reason: `Mod "${id}" was not found in the cached catalog.` };
+    }
+    return installCatalogEntry(entry, { managedDir: dir, publicKey: TRUSTED_MOD_KEYS });
+  });
+  ipcMain.handle(MODS_CHANNELS.remove, async (e, modId: unknown) => {
+    requireAppOrShell(e);
+    if (typeof modId !== 'string') return { ok: false, reason: 'Mod ID is required.' };
+    try {
+      await removeManagedMod(modId, managedModsDir());
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle(MODS_CHANNELS.setEnabled, async (e, modId: unknown, enabled: unknown) => {
+    requireAppOrShell(e);
+    if (typeof modId !== 'string' || typeof enabled !== 'boolean') return { ok: false, reason: 'Invalid enable request.' };
+    try {
+      const dir = managedModsDir();
+      const cur = await readManagedSettings(dir);
+      const nextOff = enabled ? cur.off.filter((id) => id !== modId) : cur.off.includes(modId) ? [...cur.off] : [...cur.off, modId];
+      await writeManagedSettings({ ...cur, off: nextOff }, dir);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle(MODS_CHANNELS.setOption, async (e, modId: unknown, optionId: unknown, value: unknown) => {
+    requireAppOrShell(e);
+    if (typeof modId !== 'string' || typeof optionId !== 'string' || typeof value !== 'string') {
+      return { ok: false, reason: 'Invalid option request.' };
+    }
+    try {
+      const dir = managedModsDir();
+      const cur = await readManagedSettings(dir);
+      const nextModOpts = { ...(cur.options[modId] ?? {}) };
+      if (value === '') delete nextModOpts[optionId];
+      else nextModOpts[optionId] = value;
+      const nextOptions = { ...cur.options };
+      if (Object.keys(nextModOpts).length > 0) nextOptions[modId] = nextModOpts;
+      else delete nextOptions[modId];
+      await writeManagedSettings({ ...cur, options: nextOptions }, dir);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle(MODS_CHANNELS.setServers, async (e, servers: unknown) => {
+    requireAppOrShell(e);
+    if (!Array.isArray(servers) || !servers.every((s) => typeof s === 'string')) {
+      return { ok: false, reason: 'Server list must be an array of IPv4 strings.' };
+    }
+    try {
+      const dir = managedModsDir();
+      const cur = await readManagedSettings(dir);
+      await writeManagedSettings({ ...cur, servers: servers as string[] }, dir);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle(MODS_CHANNELS.pickClient, async (e) => {
+    requireAppOrShell(e);
+    const dir = managedModsDir();
+    const cur = await readManagedSettings(dir);
+    const id = idOf(e);
+    const win = id !== null ? tabs.windowOf(id) : (tabWindows.winOfShell(e.sender) ?? menuWindow());
+    const seed = cur.clientBinaryPath && existsSync(cur.clientBinaryPath)
+      ? cur.clientBinaryPath
+      : await detectDefaultClientBinary();
+    const r = await openDialog(win, {
+      title: 'Choose OpenShores Executable',
+      properties: ['openFile'],
+      ...(seed ? { defaultPath: dirname(seed) } : {}),
+      ...(process.platform === 'win32'
+        ? { filters: [{ name: 'Executable', extensions: ['exe', 'EXE'] }] }
+        : {}),
+    });
+    if (r.canceled || !r.filePaths[0]) return { ok: false, cancelled: true };
+    const chosen = r.filePaths[0];
+    try {
+      await writeManagedSettings({ ...cur, clientBinaryPath: chosen }, dir);
+      return { ok: true, path: chosen };
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle(MODS_CHANNELS.launch, async (e, rawOpts?: unknown) => {
+    requireAppOrShell(e);
+    const dir = managedModsDir();
+    const cur = await readManagedSettings(dir);
+    const opts = rawOpts && typeof rawOpts === 'object' ? (rawOpts as { clientBinaryPath?: unknown; allowWithoutMods?: unknown }) : {};
+    const explicit = typeof opts.clientBinaryPath === 'string' && opts.clientBinaryPath.trim() !== '' ? opts.clientBinaryPath.trim() : undefined;
+    const effectiveClient = explicit ?? (cur.clientBinaryPath && existsSync(cur.clientBinaryPath) ? cur.clientBinaryPath : await detectDefaultClientBinary()) ?? undefined;
+    if (explicit && explicit !== cur.clientBinaryPath) {
+      await writeManagedSettings({ ...cur, clientBinaryPath: explicit }, dir).catch(() => undefined);
+    }
+    const allowWithoutMods = opts.allowWithoutMods === true;
+    const result = await launchWithMods({
+      ...(effectiveClient !== undefined ? { clientBinaryPath: effectiveClient } : {}),
+      managedDir: dir,
+      bundledHookDir: bundledModLoaderDir(),
+      bundledKitDir: modsExtraDirs().kit,
+      libraryHookDir: settings.read().libraryHookDir,
+      allowWithoutMods,
+    });
+    return {
+      launched: result.launched,
+      ...(result.withMods !== undefined ? { withMods: result.withMods } : {}),
+      ...(result.unsupportedBuild !== undefined ? { unsupportedBuild: result.unsupportedBuild } : {}),
+      ...(result.reason !== undefined ? { reason: result.reason } : {}),
+    };
+  });
+  ipcMain.handle(MODS_CHANNELS.inspectSoh, async (e, fileBytes: unknown) => {
+    requireAppOrShell(e);
+    if (!(fileBytes instanceof Uint8Array)) return [];
+    const list = await listManagedMods(managedModsDir(), MODS_KEY, modsExtraDirs());
+    const installed = new Map<string, string>();
+    for (const item of list) {
+      if (item.manifest && item.broken === null) installed.set(item.id, item.manifest.version);
+    }
+    return inspectBundledPacks(fileBytes, installed, MODS_KEY);
+  });
+  ipcMain.handle(MODS_CHANNELS.installSohPacks, async (e, fileBytes: unknown, packIds: unknown) => {
+    requireAppOrShell(e);
+    if (!(fileBytes instanceof Uint8Array) || !Array.isArray(packIds) || !packIds.every((id) => typeof id === 'string')) {
+      return { ok: false, installed: [], reason: 'Invalid bundled pack install request.' };
+    }
+    const wanted = new Set(packIds as string[]);
+    const dir = managedModsDir();
+    const list = await listManagedMods(dir, MODS_KEY, modsExtraDirs());
+    const existing = new Map<string, string>();
+    for (const item of list) {
+      if (item.manifest && item.broken === null) existing.set(item.id, item.manifest.version);
+    }
+    const inspected = inspectBundledPacks(fileBytes, existing, MODS_KEY);
+    let entries;
+    try {
+      entries = readModPackChunk(fileBytes);
+    } catch (err) {
+      return { ok: false, installed: [], reason: err instanceof Error ? err.message : String(err) };
+    }
+    if (!entries) return { ok: true, installed: [] };
+    const installedIds: string[] = [];
+    for (const entry of entries) {
+      if (!wanted.has(entry.id)) continue;
+      const check = inspected.find((r) => r.id === entry.id);
+      if (!check || check.status === 'invalid') {
+        return { ok: false, installed: installedIds, reason: check?.why ?? `Pack "${entry.id}" is invalid.` };
+      }
+      try {
+        const id = await installArchive(entry.bytes, entry.sha256, { managedDir: dir, publicKey: MODS_KEY });
+        installedIds.push(id);
+      } catch (err) {
+        return { ok: false, installed: installedIds, reason: err instanceof Error ? err.message : String(err) };
+      }
+    }
+    return { ok: true, installed: installedIds };
+  });
+  ipcMain.handle(MODS_CHANNELS.installHook, async (e) => {
+    requireAppOrShell(e);
+    return downloadAndInstallHook(managedModsDir());
+  });
+  ipcMain.handle(MODS_CHANNELS.pickOptionFolder, async (e, modId: unknown, optionId: unknown) => {
+    requireAppOrShell(e);
+    if (typeof modId !== 'string' || !ID_RE.test(modId) || typeof optionId !== 'string' || !ID_RE.test(optionId)) {
+      return { ok: false, reason: 'Invalid folder option request.' };
+    }
+    const dir = managedModsDir();
+    const [listed, cur] = await Promise.all([
+      listManagedMods(dir, TRUSTED_MOD_KEYS, modsExtraDirs()),
+      readManagedSettings(dir),
+    ]);
+    const item = listed.find((m) => m.id === modId && m.manifest && m.broken === null);
+    const opt = item?.manifest?.options.find((o) => o.id === optionId);
+    if (!opt || opt.type !== 'folder') {
+      return { ok: false, reason: 'Folder option not found on installed mod.' };
+    }
+    const id = idOf(e);
+    const win = id !== null ? tabs.windowOf(id) : (tabWindows.winOfShell(e.sender) ?? menuWindow());
+    const existing = cur.options[modId]?.[optionId];
+    const r = await openDialog(win, {
+      title: `Choose folder for ${opt.name}`,
+      properties: ['openDirectory'],
+      ...(existing && existsSync(existing) ? { defaultPath: existing } : {}),
+    });
+    if (r.canceled || !r.filePaths[0]) return { ok: false, cancelled: true };
+    const chosen = r.filePaths[0];
+    try {
+      const modOpts = { ...(cur.options[modId] ?? {}), [optionId]: chosen };
+      await writeManagedSettings({ ...cur, options: { ...cur.options, [modId]: modOpts } }, dir);
+      return { ok: true, configured: true };
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle(MODS_CHANNELS.stageOptionFolder, async (e, modId: unknown, optionId: unknown) => {
+    requireAppOrShell(e);
+    if (typeof modId !== 'string' || !ID_RE.test(modId) || typeof optionId !== 'string' || !ID_RE.test(optionId)) {
+      return null;
+    }
+    const dir = managedModsDir();
+    const [listed, cur] = await Promise.all([
+      listManagedMods(dir, TRUSTED_MOD_KEYS, modsExtraDirs()),
+      readManagedSettings(dir),
+    ]);
+    const item = listed.find((m) => m.id === modId && m.manifest && m.broken === null);
+    const opt = item?.manifest?.options.find((o) => o.id === optionId);
+    const uses = item?.manifest?.uses ?? [];
+    if (!opt || opt.type !== 'folder' || (!uses.includes('files') && !uses.includes('music'))) {
+      return null;
+    }
+    const rootDir = cur.options[modId]?.[optionId];
+    if (!rootDir || rootDir.trim() === '') return null;
+    try {
+      return await stageFolderForPreview(rootDir);
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle(MODS_CHANNELS.readStagedMusic, async (e, modId: unknown, optionId: unknown, relName: unknown) => {
+    requireAppOrShell(e);
+    if (
+      typeof modId !== 'string' || !ID_RE.test(modId) ||
+      typeof optionId !== 'string' || !ID_RE.test(optionId) ||
+      typeof relName !== 'string'
+    ) {
+      return null;
+    }
+    const dir = managedModsDir();
+    const [listed, cur] = await Promise.all([
+      listManagedMods(dir, TRUSTED_MOD_KEYS, modsExtraDirs()),
+      readManagedSettings(dir),
+    ]);
+    const item = listed.find((m) => m.id === modId && m.manifest && m.broken === null);
+    const opt = item?.manifest?.options.find((o) => o.id === optionId);
+    const uses = item?.manifest?.uses ?? [];
+    if (!opt || opt.type !== 'folder' || !uses.includes('music')) {
+      return null;
+    }
+    const rootDir = cur.options[modId]?.[optionId];
+    if (!rootDir || rootDir.trim() === '') return null;
+    return readSandboxedMediaFull(rootDir, relName, ALLOWED_MUSIC_EXTENSIONS);
+  });
+  ipcMain.handle(MODS_CHANNELS.setDisplayOwner, async (e, kind: unknown, modId: unknown) => {
+    requireAppOrShell(e);
+    if (typeof kind !== 'string' || !DISPLAY_KIND_RE.test(kind)) {
+      return { ok: false, reason: 'Invalid display kind.' };
+    }
+    if (modId !== null && (typeof modId !== 'string' || (modId !== '' && !ID_RE.test(modId)))) {
+      return { ok: false, reason: 'Invalid display owner mod ID.' };
+    }
+    try {
+      const dir = managedModsDir();
+      const cur = await readManagedSettings(dir);
+      const nextOwners: Record<string, string> = { ...(cur.displayOwners ?? {}) };
+      if (modId === null || modId === '') delete nextOwners[kind];
+      else nextOwners[kind] = modId;
+      const { displayOwners: _dropOwners, ...restCur } = cur;
+      await writeManagedSettings(
+        {
+          ...restCur,
+          ...(Object.keys(nextOwners).length > 0 ? { displayOwners: nextOwners } : {}),
+        },
+        dir,
+      );
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle(MODS_CHANNELS.setHideUnnamedSystems, async (e, hide: unknown) => {
+    requireAppOrShell(e);
+    if (typeof hide !== 'boolean') {
+      return { ok: false, reason: 'Expected boolean.' };
+    }
+    try {
+      const dir = managedModsDir();
+      const cur = await readManagedSettings(dir);
+      const { hideUnnamedSystems: _dropHide, ...restCur } = cur;
+      await writeManagedSettings(
+        {
+          ...restCur,
+          ...(hide ? { hideUnnamedSystems: true } : {}),
+        },
+        dir,
+      );
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle(MODS_CHANNELS.openLog, async (e) => {
+    requireAppOrShell(e);
+    const path = modsLogPath(managedModsDir());
+    if (!existsSync(path)) return { ok: false, reason: 'No mod log file exists yet.' };
+    const err = await shell.openPath(path);
+    return err ? { ok: false, reason: err } : { ok: true };
+  });
+  ipcMain.on(MOD_OVERLAYS_CHANNEL, (e, on: unknown) => {
+    if (e.senderFrame === null || e.senderFrame !== e.sender.mainFrame) return;
+    const id = idOf(e);
+    const allowed = (id !== null && h.hasTab(id)) || tabWindows.winOfShell(e.sender) !== null;
+    if (!allowed || typeof on !== 'boolean') return;
+    setModOverlays(on);
+  });
   if (guide) registerGuideIpc<IpcMainEvent | IpcMainInvokeEvent>(ipcMain, idOf, guide.notes, guide.usage);
   // A design window asks for the Preferences window (Edit › Preferences…'s key, F3).
   ipcMain.on(CHANNELS.openPreferences, (e) => {

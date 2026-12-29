@@ -36,8 +36,10 @@ import { addedEntries, ownMenu, type AddedEntry } from '../frame/right-click';
 import { FloatingMenu } from './floating-menu';
 import { isClick } from './navigation';
 import type { Selection } from './picking';
+import { canDeleteLines, canMakeWindow, partCapabilities } from './part-capabilities';
 import { rowOf } from './part-rows';
 import { subjectSource } from './session-subject';
+import { canExtractFaceToQuad, openPartTypePicker } from './type-row';
 
 type Px = [number, number];
 
@@ -104,6 +106,8 @@ export interface ModelMenuView {
   watchLeft?(ids: readonly number[]): () => string | null;
   /** The page's libraries (props/libraries.ts): the prop menu state's window fields; left out, none. */
   libraries?: LibraryMenuSource;
+  /** Whether game-only part types are currently shown (used by the part type picker). */
+  showGameParts?(): boolean;
 }
 
 /**
@@ -121,6 +125,14 @@ const OBJECT_ACTIONS = {
   'object.delete': 'parts',
 } as const;
 const MESH_ACTIONS = ['mesh.delete', 'mesh.merge', 'mesh.dissolve', 'mesh.separate', 'mesh.joinFaces', 'mesh.joinFlat', 'mesh.showTriangles'] as const;
+const TOPOLOGY_MESH_ACTIONS: ReadonlySet<ActionId> = new Set<ActionId>([
+  'mesh.delete', 'mesh.merge', 'mesh.dissolve', 'mesh.separate', 'mesh.joinFaces', 'mesh.joinFlat',
+  'mesh.shadeSmooth', 'mesh.shadeFlat', 'mesh.markSharp', 'mesh.clearSharp',
+]);
+const TOPOLOGY_HULL_OPS: ReadonlySet<string> = new Set<string>([
+  'subdivideParts', 'slicePart', 'cutPart', 'addPlates', 'loopCut', 'pushPull', 'inset', 'bevelEdges', 'knifeCut', 'bridge', 'decimateParts', 'shellPart', 'filletParts', 'symmetrizePart',
+  'deformPart', 'conformToSurface', 'arrayPart',
+]);
 /** The menus' actions Edit › Repeat Last (Shift+R) runs again. */
 const REPEATABLE: ReadonlySet<ActionId> = new Set<ActionId>(['object.duplicate', 'object.duplicateLinked', 'object.join', 'object.separateLoose', 'mesh.separate', 'mesh.joinFaces', 'mesh.joinFlat', 'object.joinFlat']);
 
@@ -190,7 +202,11 @@ type Picked = Pick<Selection, 'whole' | 'alone'> & Partial<Pick<Selection, 'asid
  */
 export function deleteEdits(d: api.Design, c: api.Companion, s: Picked): api.Edit[] {
   const lines = s.alone ? [] : api.linesOn(d, c, s.whole).filter((x) => !s.aside?.has(x.part));
-  const cut = lines.filter((x) => !x.all && ['Hull', 'Mesh'].includes(rowOf(d, x.part)?.typeName ?? ''));
+  const cut = lines.filter((x) => {
+    if (x.all) return false;
+    const row = rowOf(d, x.part);
+    return row !== null && canDeleteLines(row.type);
+  });
   const gone = [...new Set([...s.whole, ...lines.filter((x) => x.all).map((x) => x.part)])];
   return [...cut.map((x) => api.deleteElements(x.part, { faces: [...x.faces] })), ...gone.map((id) => api.deletePart(id))];
 }
@@ -323,6 +339,11 @@ export class ModelMenus {
    * menu's in edit mode (as their keys always have) with something picked. The hull tools always can, but for Smooth by angle.
    */
   private available(a: ActionId): Availability {
+    if (this.v.edit.on && this.v.edit.canEditTopology === false) {
+      if (TOPOLOGY_MESH_ACTIONS.has(a) || (a.startsWith('hull.') && TOPOLOGY_HULL_OPS.has(a.slice('hull.'.length)))) {
+        return this.v.edit.onEnds ? TEXT.interior.gameParts.pathOnly : TEXT.model.quadNoTopology;
+      }
+    }
     // Smooth by angle is over whole parts: in object mode it needs one, as its Object menu entry does.
     if (a === 'hull.smoothParts') {
       const s = this.state();
@@ -362,25 +383,26 @@ export class ModelMenus {
     const mode = this.v.edit.on ? 'edit' : 'object';
     const r = this.registry;
     const windowEntry = this.makeWindowEntry(mode);
+    const extractEntry = this.makeFaceIntoPartEntry(mode, px);
     openContextMenu({
       pane: this.v.element,
       px,
       state,
       keymap: this.v.keymap(),
-      added: [...addedEntries(px), ...(windowEntry ? [windowEntry] : [])],
+      added: [...addedEntries(px), ...(windowEntry ? [windowEntry] : []), ...(extractEntry ? [extractEntry] : [])],
       ...(r ? { available: (a: ActionId) => r.available(a, mode) } : {}),
       run: (a, at) => void (r ? r.run(a, mode, at) : this.command(a, at)),
     });
     return true;
   }
 
-  /** Object-mode right-click entry converting a selected Hull or Mesh part into a 3D canopy Window. */
+  /** Object-mode right-click entry converting a selected canopy-eligible part (Hull or Mesh, per canMakeWindow) into a 3D canopy Window. */
   private makeWindowEntry(mode: 'object' | 'edit'): AddedEntry | null {
     if (mode !== 'object') return null;
     const { ids } = this.joining();
     if (ids.length !== 1) return null;
     const row = rowOf(this.v.host().design, ids[0]!);
-    if (!row || (row.typeName !== 'Hull' && row.typeName !== 'Mesh')) return null;
+    if (!row || !canMakeWindow(row.type)) return null;
     const part = ids[0]!;
     return {
       id: 'object.makeWindow',
@@ -389,6 +411,57 @@ export class ModelMenus {
       separator: true,
       run: () => this.makeWindow(part),
     };
+  }
+
+  /** Edit-mode right-click entry extracting the selected face(s) on a `list` part into a new `quad` part. */
+  private makeFaceIntoPartEntry(mode: 'object' | 'edit', px: Px): AddedEntry | null {
+    if (mode !== 'edit') return null;
+    const s = this.v.edit.selection;
+    if (!s || s.mode !== 'faces' || !s.picked.length) return null;
+    const host = this.v.host();
+    const row = rowOf(host.design, s.part);
+    if (!row || partCapabilities(row.type).kind !== 'list') return null;
+    const faceIndices = s.storedFaces();
+    if (!faceIndices.length || !canExtractFaceToQuad(host.design, s.part, faceIndices)) return null;
+    const partId = s.part;
+    return {
+      id: 'mesh.makeFaceIntoPart',
+      label: TEXT.model.makeFaceIntoPart,
+      tip: TEXT.model.makeFaceIntoPartTip,
+      enabled: true,
+      separator: true,
+      run: () => this.openExtractPicker(partId, faceIndices, px),
+    };
+  }
+
+  private openExtractPicker(partId: number, faceIndices: number[], px: Px): void {
+    const anchor = document.createElement('span');
+    const rect = this.v.element.getBoundingClientRect();
+    anchor.style.position = 'fixed';
+    anchor.style.left = `${rect.left + px[0]}px`;
+    anchor.style.top = `${rect.top + px[1]}px`;
+    anchor.style.width = '1px';
+    anchor.style.height = '1px';
+    anchor.style.pointerEvents = 'none';
+    this.v.element.append(anchor);
+    const cleanup = (): void => anchor.remove();
+    const host = this.v.host();
+    openPartTypePicker({
+      anchor,
+      quadOnly: true,
+      showGameParts: this.v.showGameParts?.() ?? false,
+      onPick: (targetType) => {
+        cleanup();
+        void commitEditsOrReport(
+          host,
+          TEXT.partType.extractStep,
+          () => [api.extractFaceToPart(partId, faceIndices, targetType)],
+          this.v.status,
+          (notes) => notes.join(' ') || null,
+        );
+      },
+      onClose: cleanup,
+    });
   }
 
   private makeWindow(part: number): void {
@@ -495,6 +568,10 @@ export class ModelMenus {
     const edit = this.v.edit;
     const s = edit.selection;
     if (!s) return;
+    if (edit.canEditTopology === false) {
+      this.v.status(edit.onEnds ? TEXT.interior.gameParts.pathOnly : TEXT.model.quadNoTopology, 'problem');
+      return;
+    }
     this.separateKind = null;
     contextMenu.show(this.v.element, px, TEXT.separate.title, separateChoices(s.picked.length), (c) => {
       if (edit.selection !== s) return;

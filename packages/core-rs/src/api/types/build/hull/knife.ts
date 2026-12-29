@@ -9,4 +9,6 @@ export type KnifeLine =
 
 export interface KnifeCut {
     lines: readonly KnifeLine[];
+    /** Target state mesh for State parts. */
+    state?: number;
 }

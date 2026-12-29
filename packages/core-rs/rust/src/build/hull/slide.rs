@@ -3,7 +3,7 @@
 //! "Slide"). `draw.slide` gives the page the same rails.
 
 use crate::build::body::tools::{in_ship, OnNet, Tool};
-use crate::build::hull::edits::{editable_part, points_moved};
+use crate::build::hull::edits::{editable_part_state, points_moved_state, take_state_opt};
 use crate::build::hull::elements::{points_inside, resolve_points, topology, MeshElements};
 use crate::build::hull::faces::{faces_of, Face, Faces, NONE};
 use crate::build::hull::frames::point_text;
@@ -13,7 +13,7 @@ use crate::build::hull::select::{edge_resolver, point_arg, EdgeRef};
 use crate::build::hull::symmetry::Symmetry;
 use crate::build::hull::welded_view::{welded_view, WeldedView};
 use crate::format::errors::SohError;
-use crate::format::parts::PartId;
+use crate::format::parts::{PartId, StateId};
 use crate::geometry::rasterise::{fuzzy_eq, FUZZ};
 use crate::given::plural;
 use crate::js::jsmath::{atan2, cos, sin};
@@ -33,7 +33,8 @@ pub fn register(makers: &mut Makers) {
         let id = a.id(0)?;
         let what = format!("can't slide points of part {id}");
         let elements = a.typed(1, &what)?;
-        Ok(Arc::new(SlideElements { id, elements, opts: slide_options(&a.value(2)?.unwrap_or(Value::Undef), &what)? }))
+        let (state, raw_opts) = take_state_opt(&a.value(2)?.unwrap_or(Value::Undef), &what)?;
+        Ok(Arc::new(SlideElements { id, elements, opts: slide_options(&raw_opts, &what)?, state }))
     });
 }
 
@@ -576,6 +577,7 @@ pub struct SlideElements {
     pub id: PartId,
     pub elements: MeshElements,
     pub opts: SlideOptions,
+    pub state: Option<StateId>,
 }
 
 impl Op for SlideElements {
@@ -594,8 +596,9 @@ impl Op for SlideElements {
         if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
             return Ok(made);
         }
-        let r = slide_elements_faces(editable_part(before.design(), id, &what)?, &self.elements, &self.opts, &what)?;
-        points_moved(before, id, &r, format!("slid {} of part {id}", plural(r.moved, "point", "points")))
+        let (faces, st) = editable_part_state(before.design(), id, self.state, &what)?;
+        let r = slide_elements_faces(faces, &self.elements, &self.opts, &what)?;
+        points_moved_state(before, id, st, &r, format!("slid {} of part {id}", plural(r.moved, "point", "points")))
     }
 }
 

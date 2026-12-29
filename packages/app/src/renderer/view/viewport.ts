@@ -20,6 +20,7 @@ import type { PlacedEye } from '../preview/between';
 import { designerLight, DesignerRig, placeDesignerLight } from './designer-light';
 import { placeAboardLight } from './room-light';
 import { placeShipLight } from './ship-light';
+import type { ModOverlays } from './mod-overlays';
 
 /**
  * The selection's outline group draws after what the scene's overlays hold: three sorts first by the nearest Group's
@@ -266,6 +267,7 @@ export class Viewport {
   private readonly afterHooks = new Set<() => void>();
   /** How many times the view has drawn: data-draws on the canvas, which the smoke reads to see an idle view stay idle. */
   private draws = 0;
+  private modOverlaysRef: ModOverlays | null = null;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -395,6 +397,20 @@ export class Viewport {
     if (!this.renderer) return null;
     this.render();
     return liveProgramProblems(this.scene.lookMaterialList(), this.renderer.properties as unknown as DrawnProperties, this.scene.wornInSight());
+  }
+
+  /** Mounts or replaces the shared editor `ModOverlays` group under `scene.overlays` (hidden automatically during Preview). */
+  attachModOverlays(overlays: ModOverlays | null): void {
+    if (this.modOverlaysRef === overlays) return;
+    this.modOverlaysRef?.group.removeFromParent();
+    this.modOverlaysRef = overlays;
+    if (overlays) this.scene.overlays.add(overlays.group);
+    this.invalidate();
+  }
+
+  /** The currently mounted `ModOverlays` instance, if any. */
+  get modOverlays(): ModOverlays | null {
+    return this.modOverlaysRef;
   }
 
   /** The canvas's size in CSS pixels, as last laid out. */
@@ -628,6 +644,8 @@ export class Viewport {
   }
 
   dispose(): void {
+    this.modOverlaysRef?.dispose();
+    this.modOverlaysRef = null;
     for (const { lines } of this.outlineOf.values()) lines.geometry.dispose();
     this.outlineOf.clear();
     for (const { lines } of this.claudeOutlineOf.values()) lines.geometry.dispose();

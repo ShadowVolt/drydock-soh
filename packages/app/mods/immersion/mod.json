@@ -1,0 +1,139 @@
+{
+  "id": "immersion",
+  "name": "Combat Immersion",
+  "description": "Interior and hull combat immersion: light flickers, alert tinting, console and hull explosions, and shipboard and hull plasma fires.",
+  "version": "1.0.0",
+  "api": [
+    1,
+    1
+  ],
+  "kind": "mod",
+  "displays": [],
+  "uses": [
+    "ship",
+    "shape",
+    "events",
+    "effects",
+    "lights",
+    "audio"
+  ],
+  "native": "immersion.dll",
+  "native_linux": "immersion.so",
+  "preview": "immersion.wasm",
+  "options": [
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "flickers",
+      "name": "Hit Light Flickers"
+    },
+    {
+      "choices": [
+        {
+          "name": "Off",
+          "value": "off"
+        },
+        {
+          "name": "Subtle",
+          "value": "subtle"
+        },
+        {
+          "name": "Strong",
+          "value": "strong"
+        }
+      ],
+      "default": "subtle",
+      "id": "alert-tint",
+      "name": "Alert Lighting Tint"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "console-explosions",
+      "name": "Console Explosions"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "plasma-fires",
+      "name": "Plasma Fires"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "hull-effects",
+      "name": "Hull Damage Effects"
+    },
+    {
+      "choices": [
+        {
+          "name": "0%",
+          "value": "0"
+        },
+        {
+          "name": "25%",
+          "value": "25"
+        },
+        {
+          "name": "50%",
+          "value": "50"
+        },
+        {
+          "name": "75%",
+          "value": "75"
+        },
+        {
+          "name": "100%",
+          "value": "100"
+        }
+      ],
+      "default": "75",
+      "id": "sfx-volume",
+      "name": "SFX Volume"
+    }
+  ],
+  "mixins": [],
+  "files": {
+    "explosion.ogg": "d976a14e175c61d0678bd894df50f96815da958e79af73ebd8d17620a68a1f87",
+    "immersion.dll": "b348be3bf21ab4ccbaef455eecd537c612db0146090ea90bd48866f8886d164f",
+    "immersion.so": "fa69beea46817cf5d5d1702f88f4619490aaf18201a6c8d5bdf76bbd5fcfd833",
+    "immersion.wasm": "ee3d2cb9858159fdf9959c2bc31a9cf160f05f3db81926857ba2752622b55020",
+    "plasma_crackle.ogg": "a35535c2a04806a261e0df1c3891c0eb19f4ca756093f454d2afde04b63bdc8a"
+  }
+}

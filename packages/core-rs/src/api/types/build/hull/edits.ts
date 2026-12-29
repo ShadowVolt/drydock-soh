@@ -18,4 +18,6 @@ export type BridgeEnd = {
 /** How decimateParts decimates: DecimateOptions, and whether points where a part meets another stay (the default). */
 export interface DecimatePartsOptions extends DecimateOptions {
     keepJoins?: boolean;
+    /** Target state mesh for State parts. */
+    state?: number;
 }

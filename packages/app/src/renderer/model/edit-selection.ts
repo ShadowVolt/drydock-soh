@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Edit-mode selection for one Hull or Mesh part, kept apart from the DOM and the renderer: the select mode (points,
+// Edit-mode selection for one editable part (list, quad, state, or path), kept apart from the DOM and the renderer: the select mode (points,
 // edges or faces), the picked elements in pick order with an active one, Blender's conversions between the modes,
 // loops, Select All, None and Invert, Select Similar, and the selector the core edits take. Also the two pickers the
 // view calls: the element nearest the pointer and the elements inside a box.

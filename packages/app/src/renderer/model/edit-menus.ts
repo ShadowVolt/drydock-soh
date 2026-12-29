@@ -18,6 +18,17 @@ import type { StatusFn } from '../status-message';
 import type { ElementMode } from './edit-selection';
 import { commitEditsOrReport } from '../workspaces';
 import { bitsOf, partRows, rowOf } from '../view/part-rows';
+import type { ModCategory } from '../../shared/mods/protocol';
+import type { RegisteredModObject } from '../mods/feature-registry';
+import {
+  formatAnimTag,
+  formatCustomTag,
+  formatDisplayTag,
+  formatLightTag,
+  formatModelTag,
+  parseGroupTags,
+  type ModParamValue,
+} from '../mods/tag-codec';
 
 /** One entry of a floating menu: its label, whether it is on, and when it isn't, why (its tooltip). */
 export interface MenuChoice<Id extends string = string> {
@@ -310,4 +321,224 @@ export function lensChoices(parts: number): MenuChoice<LensKind>[] {
  */
 export function mirrorTwinEdits(c: api.Companion, ids: readonly number[]): api.Edit[] {
   return ids.map((id) => (c.symmetry?.[String(id)] ? api.mirrorTwin(id) : api.mirrorTwin(id, { axis: 'x' })));
+}
+
+/** Menu IDs for the `Mod Motion` section in `Moving Parts`. */
+export type ModMotionMenuId = 'modMotion.add' | 'modMotion.edit' | 'modMotion.play' | 'modMotion.remove';
+
+/** Eligibility of the current selection for `Moving Parts → Mod Motion`. */
+export interface ModMotionSelectionInfo {
+  readonly eligible: boolean;
+  readonly hasAnim: boolean;
+  readonly partId: number | null;
+  readonly why?: string;
+}
+
+/** Checks whether `ids` is a single `Mesh` or `Hull` part and whether it already carries `#osm1-anim-...`. */
+export function modMotionSelection(d: api.Design, ids: readonly number[]): ModMotionSelectionInfo {
+  if (ids.length !== 1) {
+    return { eligible: false, hasAnim: false, partId: null, why: 'Select a single Mesh or Hull part.' };
+  }
+  const id = ids[0]!;
+  const row = rowOf(d, id);
+  if (!row || (row.typeName !== 'Mesh' && row.typeName !== 'Hull')) {
+    return { eligible: false, hasAnim: false, partId: null, why: 'Mod Motion requires a Mesh or Hull part.' };
+  }
+  const parsed = parseGroupTags(row.group);
+  return { eligible: true, hasAnim: parsed.anim !== null, partId: id };
+}
+
+/** Entries for the `Mod Motion` section in `Moving Parts`. */
+export function modMotionMenuChoices(sel: ModMotionSelectionInfo, playing: boolean): MenuChoice<ModMotionMenuId>[] {
+  const notEligible = sel.why ?? 'Select a single Mesh or Hull part.';
+  return [
+    {
+      id: 'modMotion.add',
+      label: 'Add Motion…',
+      heading: 'Mod Motion',
+      separator: true,
+      enabled: sel.eligible && !sel.hasAnim,
+      ...(sel.eligible && !sel.hasAnim ? { tip: 'Attach an #osm1-anim- motion to the selected part' } : { why: sel.eligible ? 'Selected part already has a motion tag.' : notEligible }),
+    },
+    {
+      id: 'modMotion.edit',
+      label: 'Edit Motion…',
+      enabled: sel.eligible && sel.hasAnim,
+      ...(sel.eligible && sel.hasAnim ? { tip: 'Edit the selected part\'s motion tag' } : { why: sel.eligible ? 'Selected part has no motion tag.' : notEligible }),
+    },
+    {
+      id: 'modMotion.play',
+      label: playing ? 'Stop Mod Motion' : 'Play Mod Motion',
+      enabled: true,
+      current: playing,
+      tip: 'Toggle live mod motion playback in the viewport',
+    },
+    {
+      id: 'modMotion.remove',
+      label: 'Remove Motion',
+      enabled: sel.eligible && sel.hasAnim,
+      ...(sel.eligible && sel.hasAnim ? { tip: 'Remove the #osm1-anim- tag from the selected part' } : { why: sel.eligible ? 'Selected part has no motion tag.' : notEligible }),
+    },
+  ];
+}
+
+const MOD_CATEGORY_ORDER: readonly ModCategory[] = ['displays', 'lights', 'models', 'audio', 'effects', 'motion', 'utility'];
+const MOD_CATEGORY_LABELS: Readonly<Record<ModCategory, string>> = {
+  displays: 'Displays & Holograms',
+  lights: 'Lights',
+  models: '3D Models',
+  audio: 'Audio & Effects',
+  effects: 'Audio & Effects',
+  motion: 'Motion',
+  utility: 'Other Mods',
+};
+
+/** Filters and groups registered placeable mod objects for the `Add → Mod Object…` floating picker. */
+export function modObjectChoices(objects: readonly RegisteredModObject[], query = ''): MenuChoice[] {
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? objects.filter((obj) =>
+        obj.name.toLowerCase().includes(q)
+        || obj.modName.toLowerCase().includes(q)
+        || obj.category.toLowerCase().includes(q)
+        || obj.description.toLowerCase().includes(q),
+      )
+    : [...objects];
+
+  filtered.sort((a, b) => {
+    const ca = MOD_CATEGORY_ORDER.indexOf(a.category);
+    const cb = MOD_CATEGORY_ORDER.indexOf(b.category);
+    if (ca !== cb) return ca - cb;
+    return a.name.localeCompare(b.name);
+  });
+
+  let lastHeading = '';
+  return filtered.map((obj) => {
+    const heading = MOD_CATEGORY_LABELS[obj.category] ?? 'Other Mods';
+    const showHeading = heading !== lastHeading;
+    lastHeading = heading;
+    return {
+      id: obj.qualifiedId,
+      label: obj.name,
+      enabled: true,
+      tip: `${obj.description} (${obj.modName})`,
+      ...(showHeading ? { heading } : {}),
+    };
+  });
+}
+
+/** Builds the default tag token attached to a newly placed mod object. */
+export function buildModObjectPlacementTag(obj: RegisteredModObject): string {
+  const defaults: Record<string, ModParamValue> = {};
+  for (const p of obj.params) {
+    defaults[p.id] = p.type === 'pack-ref' ? (p.default ?? '') : p.default;
+  }
+  switch (obj.tag.family) {
+    case 'display': {
+      const pfx = obj.tag.prefix;
+      if (pfx.startsWith('#osd1-')) {
+        return formatDisplayTag({
+          kind: pfx.slice(6),
+          look: defaults['look'] !== undefined ? Number(defaults['look']) : 0,
+          high: Boolean(defaults['high']),
+          scale100: defaults['scale'] !== undefined ? Number(defaults['scale']) : 100,
+          up: Boolean(defaults['up']),
+        });
+      }
+      if (pfx.startsWith('#osm1-')) {
+        const rest = pfx.slice(6);
+        const dash = rest.indexOf('-');
+        if (dash > 0) {
+          return formatDisplayTag({
+            pack: rest.slice(0, dash),
+            kind: rest.slice(dash + 1),
+            look: defaults['look'] !== undefined ? Number(defaults['look']) : 0,
+            high: Boolean(defaults['high']),
+            scale100: defaults['scale'] !== undefined ? Number(defaults['scale']) : 100,
+            up: Boolean(defaults['up']),
+          });
+        }
+      }
+      return obj.tag.prefix;
+    }
+    case 'anim':
+      return formatAnimTag({
+        motion: 'spin',
+        axis: (defaults['axis'] as 'x' | 'y' | 'z' | undefined) ?? 'z',
+        speedTenths: 60,
+        trigger: (defaults['trigger'] as 'always' | 'pwr' | 'ftl' | 'alert' | 'gear' | 'seat' | 'dmg' | undefined) ?? 'always',
+        pivot: 'c',
+      });
+    case 'light': {
+      const hex = typeof defaults['color'] === 'string' ? defaults['color'] : 'ffe0a0';
+      return formatLightTag({
+        hexRgb: hex,
+        rangeFt: defaults['range'] !== undefined ? Number(defaults['range']) : 20,
+        behavior: 'on',
+      });
+    }
+    case 'model': {
+      const rest = obj.tag.prefix.startsWith('#osm1-model-') ? obj.tag.prefix.slice(12) : '';
+      const dash = rest.indexOf('-');
+      if (dash > 0) {
+        return formatModelTag({
+          pack: rest.slice(0, dash),
+          rigId: rest.slice(dash + 1),
+          trigger: (defaults['trigger'] as 'always' | 'pwr' | 'ftl' | 'alert' | 'gear' | 'seat' | 'dmg' | undefined) ?? 'always',
+        });
+      }
+      return obj.tag.prefix;
+    }
+    case 'custom': {
+      const res = formatCustomTag(obj, defaults);
+      return res.ok ? res.tag : obj.tag.prefix;
+    }
+  }
+}
+
+/** Transforms generated fallback faces so their local `+Z` faces `normal` at position `at` (with optional offset). */
+export function placeModFaces(
+  faces: readonly api.Face[],
+  at: readonly [number, number, number],
+  normal: readonly [number, number, number] = [0, 0, 1],
+  normalOffsetFt = 0,
+): api.Face[] {
+  const nLen = Math.hypot(normal[0], normal[1], normal[2]);
+  const nz: [number, number, number] = nLen > 1e-6 ? [normal[0] / nLen, normal[1] / nLen, normal[2] / nLen] : [0, 0, 1];
+  const ref: [number, number, number] = Math.abs(nz[2]) < 0.9 ? [0, 0, 1] : [0, 1, 0];
+  // Orthonormal basis [nx, ny, nz]
+  const cross = (a: readonly [number, number, number], b: readonly [number, number, number]): [number, number, number] => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  const uxRaw = cross(ref, nz);
+  const uLen = Math.hypot(uxRaw[0], uxRaw[1], uxRaw[2]);
+  const nx: [number, number, number] = uLen > 1e-6 ? [uxRaw[0] / uLen, uxRaw[1] / uLen, uxRaw[2] / uLen] : [1, 0, 0];
+  const ny = cross(nz, nx);
+
+  const ox = at[0] + nz[0] * normalOffsetFt;
+  const oy = at[1] + nz[1] * normalOffsetFt;
+  const oz = at[2] + nz[2] * normalOffsetFt;
+
+  const rotVec = (v: readonly [number, number, number]): [number, number, number] => [
+    nx[0] * v[0] + ny[0] * v[1] + nz[0] * v[2],
+    nx[1] * v[0] + ny[1] * v[1] + nz[1] * v[2],
+    nx[2] * v[0] + ny[2] * v[1] + nz[2] * v[2],
+  ];
+
+  return faces.map((f) => ({
+    ...f,
+    tris: f.tris.map((tri) =>
+      tri.map((v) => {
+        const rp = rotVec(v.pos);
+        const rn = rotVec(v.normal);
+        return {
+          ...v,
+          pos: [ox + rp[0], oy + rp[1], oz + rp[2]] as [number, number, number],
+          normal: rn,
+        };
+      }),
+    ),
+  }));
 }

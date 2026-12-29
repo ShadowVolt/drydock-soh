@@ -1,0 +1,7 @@
+{
+  "klaxon_red": ["klaxon_red.ogg"],
+  "klaxon_yellow": ["klaxon_yellow.ogg"],
+  "klaxon_chime": ["klaxon_chime.ogg"],
+  "alert_green": ["alert_green.ogg"],
+  "missile_incoming": ["missile_incoming.ogg"]
+}

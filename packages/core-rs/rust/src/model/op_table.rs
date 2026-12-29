@@ -313,12 +313,12 @@ pub static ROWS: &[OpRow] = &[
     edit("moveElements", &[arg("id", Id), arg("elements", Object), arg("matrix", Matrix), opt("opts", Object)], FOLLOWS, "4B-3"),
     edit("mergePoints", &[arg("id", Id), arg("elements", Object), arg("opts", Object)], FOLLOWS, "4A-2"),
     edit("mergeByDistance", &[arg("id", Id), arg("opts", Object)], FOLLOWS, "4A-2"),
-    edit("dissolve", &[arg("id", Id), arg("elements", Object)], FOLLOWS, "4A-2"),
-    edit("deleteElements", &[arg("id", Id), arg("elements", Object)], FOLLOWS, "4A-2"),
+    edit("dissolve", &[arg("id", Id), arg("elements", Object), opt("opts", Object)], FOLLOWS, "4A-2"),
+    edit("deleteElements", &[arg("id", Id), arg("elements", Object), opt("opts", Object)], FOLLOWS, "4A-2"),
     edit("extrudeEdges", &[arg("id", Id), arg("elements", Object), arg("opts", Object)], FOLLOWS, "4A-2"),
     // Faces (build/hull/join_faces.rs): which stored faces are one face, and nothing the file has.
-    edit("joinFaces", &[arg("id", Id), arg("elements", Object)], PLAIN, "faces"),
-    edit("joinFlatFaces", &[arg("ids", Ids)], PLAIN, "faces"),
+    edit("joinFaces", &[arg("id", Id), arg("elements", Object), opt("opts", Object)], PLAIN, "faces"),
+    edit("joinFlatFaces", &[arg("ids", Ids), opt("opts", Object)], PLAIN, "faces"),
     // Detail tools (build/hull/DETAIL.md). The knife moves no point, so nothing follows.
     edit("slideElements", &[arg("id", Id), arg("elements", Object), arg("opts", Object)], FOLLOWS, "detail tools"),
     edit("knifeCut", &[arg("id", Id), arg("cut", Object)], PLAIN, "detail tools"),
@@ -431,6 +431,11 @@ pub static ROWS: &[OpRow] = &[
     edit("makeLens", &[arg("parts", Ids), arg("kind", Text), arg("color", Any), opt("opts", Object)], PLAIN, "sheets"),
     edit("addPanelLines", &[arg("lines", Object), opt("opts", Object)], PLAIN, "sheets"),
     edit("editPanelLines", &[arg("part", Id), arg("patch", Object)], PLAIN, "sheets"),
+    // Interchangeable part types (build/part_convert.rs).
+    edit("changePartType", &[arg("part", Id), arg("targetType", TypeName), opt("opts", Object)], FOLLOWS, "part convert"),
+    edit("extractFaceToPart", &[arg("part", Id), arg("faces", FaceIndices), arg("targetType", TypeName), opt("opts", Object)], FOLLOWS, "part convert"),
+    // Mod effects group tag editing (model/commands.rs).
+    edit("setPartGroup", &[arg("id", Id), arg("group", Any)], PLAIN, "mods"),
     record("setStationSet", &[arg("stationId", Any), arg("change", Any)], "1C-2"),
     record("saveProbe", &[arg("probe", Any)], "1C-2"),
     record("deleteProbe", &[arg("name", Any)], "1C-2"),
@@ -455,6 +460,8 @@ pub static ROWS: &[OpRow] = &[
     record("setNewPartType", &[arg("type", Any)], "1C-2"),
     record("setGuideStep", &[arg("step", Any), arg("done", Any)], "guide"),
     record("setIgnored", &[arg("marks", Any), arg("on", Any)], "ignored checks"),
+    record("setSystemMarkers", &[arg("markers", Any)], "system markers"),
+    record("setModPacks", &[arg("packs", Any)], "mod packs"),
     record("putBackNotes", &[arg("text", Any)], "companion inside"),
 ];
 
@@ -464,7 +471,7 @@ mod tests {
 
     #[test]
     fn every_op_has_one_row_and_its_name_leads_to_it() {
-        assert_eq!((ROWS.iter().filter(|r| r.side == Side::Design).count(), ROWS.iter().filter(|r| r.side == Side::Companion).count()), (240, 25));
+        assert_eq!((ROWS.iter().filter(|r| r.side == Side::Design).count(), ROWS.iter().filter(|r| r.side == Side::Companion).count()), (247, 27));
         assert!(ROWS.iter().all(|r| std::ptr::eq(find(r.name).unwrap(), r)));
         assert!(find("noSuchOp").is_none());
         assert_eq!(find("duplicatePart").unwrap().signature(), "duplicatePart(id, matrix?)");

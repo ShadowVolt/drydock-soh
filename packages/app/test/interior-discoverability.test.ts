@@ -114,10 +114,19 @@ describe('CardHead Edit Shape button', () => {
     btn.fire('click');
     expect(x.ran).toContain('mode.toggle');
 
-    // Simulate a hull-interior room record: Edit Shape should disable with the hull reason.
+    // Simulate a hull-interior room record with a walked void part (remains editable via that void part).
     const key = x.room('Bridge');
     const rooms = x.host.companion.rooms!.rooms as Record<string, api.RoomRecord>;
-    rooms[key] = { ...rooms[key]!, seen: { kind: 'hull', ids: [1], at: [0, 0, 0] } };
+    const original = rooms[key]!;
+    rooms[key] = { ...original, seen: { kind: 'hull', ids: [1], at: [0, 0, 0] } };
+    head.update(new Set(['rooms']));
+    expect(btn.disabled).toBe(false);
+
+    // Without a walked void part, a hull-interior room disables Edit Shape with the hull reason.
+    const row = x.state.row(key)!;
+    const origRow = x.state.row.bind(x.state);
+    vi.spyOn(x.state, 'row').mockImplementation((id) => (id === key ? { ...row, walked: [] } : origRow(id)));
+    rooms[key] = { ...original, seen: { kind: 'hull', ids: [1], at: [0, 0, 0] }, parts: original.parts.filter((p) => p.job !== 'walked') };
     head.update(new Set(['rooms']));
     expect(btn.disabled).toBe(true);
     expect(btn.title).toBe(TEXT.interior.shapeRoom.hull);

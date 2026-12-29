@@ -212,6 +212,8 @@ pub struct Run {
     camera_before: Camera,
     /// What happened since the last frame.
     pub(super) said: Vec<Said>,
+    /// Where the systems and stations are for mods' displays, once somebody has asked (mod_ship.rs).
+    pub(super) mod_places: Option<super::mod_ship::Places>,
 }
 
 type LightKey = (BTreeMap<Text, InteriorLight>, bool, LightFrom);
@@ -310,6 +312,7 @@ impl Run {
             camera: eye,
             camera_before: eye,
             said: vec![],
+            mod_places: None,
         };
         match instead {
             Some(asked) => run.said.push(Said::NoRoom { asked, now: run.own.outside.setting }),

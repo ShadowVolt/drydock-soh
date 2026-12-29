@@ -48,7 +48,7 @@ export interface ChangeRecord {
   readonly across?: readonly number[];
 }
 export type CompanionKey =
-  | 'stationSets' | 'probes' | 'references' | 'symmetry' | 'links' | 'sketches' | 'names' | 'hiddenFaces' | 'doors' | 'library' | 'props' | 'surface' | 'systems' | 'newPartType' | 'rooms' | 'groups' | 'folding' | 'drawings' | 'guide' | 'ignored' | 'firingPoints';
+  | 'stationSets' | 'probes' | 'references' | 'symmetry' | 'links' | 'sketches' | 'names' | 'hiddenFaces' | 'doors' | 'library' | 'props' | 'surface' | 'systems' | 'newPartType' | 'rooms' | 'groups' | 'folding' | 'drawings' | 'guide' | 'ignored' | 'firingPoints' | 'systemMarkers' | 'modPacks';
 export type SectionKey = CompanionKey | 'cursor' | 'other' | 'unused';
 /** A section as it is now; `value` left out when it is gone. The surface's leaves out `pixels` and `unsaved`, but in `read.companion`. */
 export interface Section {
@@ -1361,6 +1361,97 @@ export interface PartVolumes {
   readonly twiceM3: number;
 }
 
+// ------------------------------------------------------------------ mods' displays (rust/src/interior/display_tags.rs, preview/mod_ship.rs, api/ops/displays.rs)
+
+/** A kind of display that a mod has: over a level face, or on the face. */
+export interface DisplayKind { readonly kind: string; readonly hologram: boolean }
+/** Why a part with a tag shows nothing (rust: display_tags.rs Refused; the mod API's api/manifest.md, Tags). 'many' never comes from the core: the page says it, which knows where the viewer is and opens the nearest first. */
+export type TagRefused = 'version' | 'form' | 'pack' | 'kind' | 'other' | 'unpainted' | 'bent' | 'outline' | 'tilted' | 'many';
+/** A part whose group name has a tag. */
+export interface TaggedFace {
+  readonly part: number;
+  /** 0 where it couldn't be read. */
+  readonly version: number;
+  /** Of a tag of a pack's own; else null. */
+  readonly pack: string | null;
+  /** Empty where it couldn't be read: refused for its version or its form. */
+  readonly kind: string;
+  /** 0 for none. */
+  readonly look: number;
+  readonly high: boolean;
+  readonly scale100: number;
+  /** Raise height above the face in tenths of a foot (`-f<2-3 digits>`, 0 for none; API 1.2). */
+  readonly raise10?: number;
+  /** Force hologram presentation (`-holo`; API 1.2). */
+  readonly holo?: boolean;
+  /** It rises out of its plate while a player sits at the nearest command station. */
+  readonly up: boolean;
+  /** From the face's frame to the ship's, feet, row by row (rust: display_tags.rs Face has the frame). Empty where it is refused. */
+  readonly toShip: Float64Array;
+  readonly widthFt: number;
+  readonly heightFt: number;
+  /** A hologram, or one that rises: the display's own frame has the axes of the ship and only the place of `toShip`. Else it is the face's. */
+  readonly level: boolean;
+  /** Null for a face that can be a display. */
+  readonly refused: TagRefused | null;
+}
+/** `part`: 0 where a ship has only one of the kind. `at`: feet, in the ship's frame, null where no part says where it sits. Numbers as in the mod API (OsmSystem, OsmStation, OsmContact). */
+export interface PreviewModSystem { readonly kind: number; readonly part: number; readonly left: number; readonly at: Vec3 | null }
+export interface PreviewModStation { readonly part: number; readonly kind: number; readonly who: number; readonly at: Vec3 }
+export interface PreviewModContact { readonly id: number; readonly kind: number; readonly stance: number; readonly flags: number; /** Feet, in the ship's frame. */ readonly at: Vec3; readonly name: string; readonly line: string }
+export interface PreviewModHit { readonly at: Vec3 | null; readonly shield: boolean; readonly severity: number; readonly flags: number }
+export interface ModTaggedPartInfo { readonly part: number; readonly partType: number; readonly isRoom: boolean; readonly min: Vec3; readonly max: Vec3; readonly group: string }
+export interface ModPartMaterialRef { readonly texIndex: number; readonly colorTheme: number | null; readonly opacity: number; readonly emissive: number; readonly rgba: readonly [number, number, number, number] }
+export interface ModPartMesh { readonly positions: Float32Array; readonly normals: Float32Array; readonly uvs: Float32Array; readonly indices: Uint32Array; readonly materialRef: ModPartMaterialRef }
+/** The running ship as a mod sees it: OsmShipState, and what else the API tells of a ship. Numbers and bits are the API's (api/osm.h there). */
+export interface PreviewModShip {
+  readonly has: number;
+  readonly alert: number;
+  readonly on: number;
+  readonly fitted: number;
+  readonly structure: number;
+  readonly worstSystem: number;
+  readonly fuel: number;
+  readonly capacitor: number;
+  /** Front, back, left, right, top, bottom: the share of what a side can hold now. */
+  readonly shields: readonly number[];
+  readonly sensorRangeFt: number;
+  readonly speedFps: number;
+  /** Preview has no name for the ship beside its design's: both are the same. */
+  readonly name: string;
+  readonly design: string;
+  readonly forward: Vec3;
+  readonly up: Vec3;
+  readonly velocityFps: Vec3;
+  readonly altitudeFt: number;
+  readonly gravityFps2: number;
+  readonly inAtmosphere: boolean;
+  readonly ftlState: number;
+  readonly ftlCharge: number;
+  readonly ftlPowerNeed: number;
+  readonly ftlDest: string;
+  readonly targetId: number;
+  readonly targetRangeFt: number;
+  /** `-1` unless `OSM_TARGET_HAS_SHIELD` bit (131072) is set in `has`. */
+  readonly targetShieldAvg: number;
+  readonly targetStance: number;
+  readonly baysTotal: number;
+  readonly baysReady: number;
+  readonly turretsTotal: number;
+  readonly turretsReady: number;
+  readonly incomingMissiles: number;
+  readonly lastHit: PreviewModHit | null;
+  /** All it has, damaged or not: hull, hold and fuel first, then the consoles and the rest, always in one order. */
+  readonly systems: readonly PreviewModSystem[];
+  /** By part id. */
+  readonly stations: readonly PreviewModStation[];
+  /** The nearest first. */
+  readonly contacts: readonly PreviewModContact[];
+  /** 0: none to be had; 1: the user sits at the sensors; 2: what is around the ship. */
+  readonly source: 0 | 1 | 2;
+  readonly aboard: boolean;
+}
+
 export interface Ops {
   'doc.open': { ask: OpenAsk; answer: OpenOut };
   'doc.edit': { ask: EditAsk; answer: Answer };
@@ -1482,6 +1573,16 @@ export interface Ops {
   /** A picture a FigureSkin names; null when its file can't be read. Asked where `figure.make` is. */
   'figure.picture': { ask: { readonly file: string }; answer: GamePicture | null };
   'preview.leave': { ask: { readonly run: number }; answer: null };
+  /** The ship as the mods' displays are fed with it. The ship doesn't go on for it. */
+  'preview.modShip': { ask: { readonly run: number }; answer: PreviewModShip };
+  /** The triangles of its hull, nine numbers each (rust: mod_ship.rs mod_hull): asked for once a run. */
+  'preview.modHull': { ask: { readonly run: number }; answer: Float32Array };
+  /** The parts of a design with a tag in their group name, by part id. `kinds`: the displays that the mods here have; with none, every one is refused, and it still says whether there are any. It needs no run. */
+  'displays.tagged': { ask: { readonly on: On; readonly kinds: readonly DisplayKind[] }; answer: readonly TaggedFace[] };
+  /** All live parts whose group name contains a tag token matching `prefix` (empty matches `#osd`/`#osm`). */
+  'preview.taggedParts': { ask: { readonly on: On; readonly prefix: string }; answer: readonly ModTaggedPartInfo[] };
+  /** Lit textured geometry for a single Hull or generic `Part_Mesh` part; null for other part types. */
+  'preview.partMesh': { ask: { readonly on: On; readonly partId: number }; answer: ModPartMesh | null };
   /** Reads a character file, and refuses in words what isn't one. It needs no run. */
   'preview.character': { ask: { readonly file: Uint8Array }; answer: PreviewCharacter };
   /** Plays a recorded walk (rust: preview/recording.rs) at once; a `saw` line every so many ticks. */

@@ -341,9 +341,9 @@ export function checkSettingsPatch(raw: unknown): SettingsPatch {
 export type SettingsFs = Pick<typeof nodeFs, 'readFileSync' | 'mkdirSync' | 'copyFileSync'> & AtomicSyncFs;
 
 type Loaded =
-  | { state: 'ok' | 'missing'; settings: Settings }
-  | { state: 'broken'; settings: Settings }
-  | { state: 'unreadable'; settings: Settings; error: unknown };
+  | { state: 'ok' | 'missing'; settings: Settings; modOverlays: boolean; hasModOverlays: boolean }
+  | { state: 'broken'; settings: Settings; modOverlays: boolean; hasModOverlays: boolean }
+  | { state: 'unreadable'; settings: Settings; error: unknown; modOverlays: boolean; hasModOverlays: boolean };
 
 /**
  * Reads and writes the settings file. A missing file reads as the defaults. A file that exists but can't be read or
@@ -378,20 +378,47 @@ export class SettingsStore {
     } catch (error) {
       const missing = (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
       return missing
-        ? { state: 'missing', settings: fromJson(null) }
-        : { state: 'unreadable', settings: fromJson(null), error };
+        ? { state: 'missing', settings: fromJson(null), modOverlays: true, hasModOverlays: false }
+        : { state: 'unreadable', settings: fromJson(null), error, modOverlays: true, hasModOverlays: false };
     }
     // Some editors save UTF-8 with a byte order mark, which JSON.parse refuses.
     if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
     try {
-      return { state: 'ok', settings: fromJson(JSON.parse(text)) };
+      const parsed: unknown = JSON.parse(text);
+      const raw = isRecord(parsed) ? parsed : {};
+      const hasModOverlays = typeof raw.modOverlays === 'boolean';
+      const modOverlays = hasModOverlays ? (raw.modOverlays as boolean) : true;
+      return { state: 'ok', settings: fromJson(parsed), modOverlays, hasModOverlays };
     } catch {
-      return { state: 'broken', settings: fromJson(null) };
+      return { state: 'broken', settings: fromJson(null), modOverlays: true, hasModOverlays: false };
     }
   }
 
   read(): Settings {
     return this.load().settings;
+  }
+
+  /** Whether editor mod overlays show (View › Show Mod Overlays), defaulting to true. */
+  readModOverlays(): boolean {
+    return this.load().modOverlays;
+  }
+
+  /** Persists View › Show Mod Overlays in settings.json without altering Settings' public shape. */
+  updateModOverlays(on: boolean): boolean {
+    const now = this.load();
+    if (now.state === 'unreadable') {
+      const why = now.error instanceof Error ? now.error.message : String(now.error);
+      throw new Error(`The settings file couldn't be read, so the change wasn't saved: ${why}`);
+    }
+    if (now.state === 'broken') {
+      const bad = `${this.file}.bad`;
+      this.fs.copyFileSync(this.file, bad);
+      this.copied = bad;
+    }
+    const next = { ...now.settings, modOverlays: on === true };
+    this.fs.mkdirSync(this.dir, { recursive: true });
+    writeFileAtomicSync(this.file, Buffer.from(`${JSON.stringify(next, null, 2)}\n`), this.fs);
+    return on === true;
   }
 
   /** Changes the fields `patch` names, keeps the rest, saves, and returns what was saved. */
@@ -407,9 +434,10 @@ export class SettingsStore {
       this.copied = bad;
     }
     const next = fromJson({ ...now.settings, ...patch });
+    const persisted = now.hasModOverlays ? { ...next, modOverlays: now.modOverlays } : next;
     this.fs.mkdirSync(this.dir, { recursive: true });
     // Through a temporary file and a rename, so a failed save leaves the old file whole.
-    writeFileAtomicSync(this.file, Buffer.from(`${JSON.stringify(next, null, 2)}\n`), this.fs);
+    writeFileAtomicSync(this.file, Buffer.from(`${JSON.stringify(persisted, null, 2)}\n`), this.fs);
     return next;
   }
 }

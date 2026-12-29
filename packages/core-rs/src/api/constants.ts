@@ -267,6 +267,9 @@ export const EDIT_OPS: readonly EditOp[] = freeze([
   'makeLens',
   'addPanelLines',
   'editPanelLines',
+  'changePartType',
+  'extractFaceToPart',
+  'setPartGroup',
 ]);
 
 /**
@@ -445,6 +448,8 @@ export const HULL_SHAPE_OPS: readonly EditOp[] = freeze([
   'mirrorContents',
   'alignContents',
   'spaceContents',
+  'changePartType',
+  'extractFaceToPart',
 ]);
 
 /** Every edit not in HULL_SHAPE_OPS: none moves or removes an existing part's points but transformDesign, which moves the overlays with the hull. */
@@ -455,6 +460,7 @@ export const NO_HULL_SHAPE_OPS: readonly EditOp[] = freeze([
   'setPartSettings',
   'setPartState',
   'setPartFlags',
+  'setPartGroup',
   'setPathEnds',
   'setOperatorPlace',
   'setFaceAttributes',

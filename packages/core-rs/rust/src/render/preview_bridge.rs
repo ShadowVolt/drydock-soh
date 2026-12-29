@@ -4,6 +4,7 @@
 //! dependency on `drydock_preview`.
 
 use crate::checks::report::{group_name_of, live};
+use crate::interior::display_tags::split_room_and_mod_tags;
 use crate::companion::{IdMap, Text};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
@@ -137,7 +138,14 @@ pub struct Lit {
 }
 
 fn group_of(p: &Part) -> Text {
-    group_name_of(p).map_or_else(|| "".into(), |n| Text::from_units(&n))
+    group_name_of(p).map_or_else(
+        || "".into(),
+        |n| {
+            let full = String::from_utf16_lossy(&n);
+            let (room, _) = split_room_and_mod_tags(&full);
+            Text::from_units(&room.encode_utf16().collect::<Vec<_>>())
+        },
+    )
 }
 
 impl Lit {

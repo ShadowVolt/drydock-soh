@@ -1,0 +1,220 @@
+{
+  "id": "drydock-client",
+  "name": "Drydock Client",
+  "description": "OpenShores client fixes and QoL: FloraGuard, Hull Volume Fix, offline/2048 px designer palette fixes, Trash All, library export, cloak panel fix, graphics fixes, and frame sampler.",
+  "version": "1.0.0",
+  "api": [
+    1,
+    2
+  ],
+  "kind": "mod",
+  "displays": [],
+  "uses": [
+    "mixins"
+  ],
+  "native": "drydockclient.dll",
+  "native_linux": "drydockclient.so",
+  "preview": null,
+  "options": [
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "flora-guard",
+      "name": "FloraGuard Crash Fix"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "trash-all",
+      "name": "Trash All Button"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "hull-volume-fix",
+      "name": "Fast Hull Volume"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "offline-palette-full-size",
+      "name": "Offline Full-Size Palette"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "palette-full-size-live",
+      "name": "2048 px Palette Limit (Live)"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "building-scan-fix",
+      "name": "Fast Building Terrain Scan"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "cloak-panel-fix",
+      "name": "Shield Console Cloak Fix"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "keep-designer-online",
+      "name": "Keep Designer Online"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "late-nebula",
+      "name": "Late Nebula Sky Fix"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "exp-graphics-fixes",
+      "name": "Star & Cloud Graphics Fixes"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "memory-log-hitch",
+      "name": "Off-Thread Memory Log"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "off",
+      "id": "autosave-focus-loss",
+      "name": "Autosave on Focus Loss"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "off",
+      "id": "long-frame-sampler",
+      "name": "Long Frame Perf Sampler"
+    }
+  ],
+  "mixins": [],
+  "files": {
+    "drydockclient.dll": "2fb0a4011f15fd9b4d75a858cd9897e6ae7be115fa4af28295ce643310ba12c9",
+    "drydockclient.so": "0c430cec702bd7581dc15ab8257b898a9092a0492742b211f144c4e1059519ea"
+  }
+}

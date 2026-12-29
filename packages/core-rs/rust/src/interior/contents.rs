@@ -7,6 +7,7 @@
 //! its walls with its helpers; parts whose reference point is in its seen or walked space; what is attached to one of these
 //! (`uses`). `belongs.remove` takes out any but its own. A part two rooms would have goes to the smaller, unless the other names it.
 
+use super::display_tags::split_room_and_mod_tags;
 use super::extent::{grown, holds, middle_of, part_bounds, piece_corners, rough_outline, slope_at, space_corners, walked_space};
 use super::platforms::{host_of, light_follows};
 use super::runs::run_shells;
@@ -135,7 +136,8 @@ fn work_out(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Owners, SohError> {
     let groups = own_groups(d, e, &all);
     let mut by_group: BTreeMap<PartId, usize> = BTreeMap::new();
     for p in d.parts.iter().filter(|p| !of_links.contains(&p.id) && can_belong(p)) {
-        if let Some(at) = groups.get(group_units(p)) {
+        let prefix = room_group_prefix_units(p);
+        if let Some(at) = groups.get(prefix.as_ref()) {
             by_group.insert(p.id, *at);
         }
     }
@@ -235,6 +237,16 @@ fn lit_by(e: &RoomsEntry, all: &Claims, at: usize) -> usize {
     Some(r).filter(|r| light_follows(r)).and_then(|_| all.place(&host_of(e, key)?)).unwrap_or(at)
 }
 
+/// A part's room group name as UTF-16 units with any trailing `#osd`/`#osm` mod tags stripped.
+fn room_group_prefix_units(p: &Part) -> std::borrow::Cow<'_, [u16]> {
+    let raw = group_units(p);
+    if !raw.contains(&u16::from(b'#')) {
+        return std::borrow::Cow::Borrowed(raw);
+    }
+    let s = String::from_utf16_lossy(raw);
+    std::borrow::Cow::Owned(split_room_and_mod_tags(&s).0.encode_utf16().collect())
+}
+
 /// The groups one room alone has, with the platforms in its light: those of its own parts and its light, which no other room, kept track of or only found, uses.
 fn own_groups(d: &Design, e: &RoomsEntry, all: &Claims) -> HashMap<Vec<u16>, usize> {
     let mut used: HashMap<Vec<u16>, Option<usize>> = HashMap::new();
@@ -251,7 +263,7 @@ fn own_groups(d: &Design, e: &RoomsEntry, all: &Claims) -> HashMap<Vec<u16>, usi
     }
     let of_links: HashSet<PartId> = e.links.values().flat_map(|l| link_part_ids(l)).collect();
     for p in d.parts.iter().filter(|p| matches!(p.ty, ROOM | ROOM_VOID) && !is_tied(p) && !of_links.contains(&p.id)) {
-        say(group_units(p).to_vec(), all.room_of(p.id).map(|at| lit_by(e, all, at)));
+        say(room_group_prefix_units(p).into_owned(), all.room_of(p.id).map(|at| lit_by(e, all, at)));
     }
     used.into_iter().filter_map(|(g, at)| Some((g, at?))).collect()
 }

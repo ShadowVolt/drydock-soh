@@ -128,7 +128,7 @@ export class PaintedMaterial extends THREE.MeshLambertMaterial {
    * gives them the effect's attributes and mix (their own program). A face whose effect is off is drawn as before.
    */
   effect = false;
-  /** Lit as aboard the running ship (room-light.ts). Set before the first draw; the geometry needs its two attributes then. */
+  /** Lit as aboard the running ship (room-light.ts: sun, suit lamp, 6 blasts, 16 mod lights, room ambient scale). Set before the first draw; the geometry needs its two attributes then. */
   aboard = false;
   /** Lit as a finished ship is seen (ship-light.ts). Set before the first draw; the geometry needs a RoomLight's attributes then. */
   onShip = false;

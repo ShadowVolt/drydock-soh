@@ -32,6 +32,7 @@ pub mod corridors;
 pub mod costs;
 pub(crate) mod cuts;
 pub mod dim_fixes;
+pub mod display_tags;
 pub mod edges;
 mod enclosed;
 pub mod entrances;

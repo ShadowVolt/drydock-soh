@@ -9,4 +9,6 @@ export interface BevelOptions {
     segments?: number;
     /** 'round' (the default) or 'chamfer' (one flat band). */
     profile?: 'round' | 'chamfer';
+    /** Target state mesh for State parts. */
+    state?: number;
 }

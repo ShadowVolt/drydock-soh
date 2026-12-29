@@ -1,5 +1,6 @@
 # Source archive, extracted game source and the community add-on (large, third-party)
 /resources/
+packages/app/resources/mod-loader/
 
 # Node / build output
 node_modules/

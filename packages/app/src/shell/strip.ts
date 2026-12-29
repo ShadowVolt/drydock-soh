@@ -17,14 +17,37 @@ import { icon } from '../renderer/icons';
 import { TEXT } from '../shared/text';
 import { updateNote } from './update-note';
 import type { WelcomeCall, WelcomeState } from '../shared/report';
+import type { ModsBridge } from '../preload/mods-bridge';
+import { ModsManagerDialog } from '../renderer/mods/mods-manager-dialog';
 
 declare global {
   interface Window {
     drydockShell: ShellBridge;
+    drydockMods?: ModsBridge;
   }
 }
 
 const bridge = window.drydockShell;
+let modsSummaryText: string = TEXT.empty.modsHint;
+const modsDialog = new ModsManagerDialog(undefined, () => void refreshModsSummary(), {
+  onReloaded: () => void refreshModsSummary(),
+});
+window.drydockMods?.onOpen?.(() => modsDialog.open());
+
+async function refreshModsSummary(): Promise<void> {
+  const modsBridge = window.drydockMods;
+  if (!modsBridge) return;
+  try {
+    const status = await modsBridge.status();
+    const total = status.installed.length;
+    const enabled = status.installed.filter((m) => m.enabled).length;
+    modsSummaryText = total > 0 ? TEXT.empty.modsSummary(enabled, total) : TEXT.empty.modsHint;
+  } catch {
+    modsSummaryText = TEXT.empty.modsHint;
+  }
+  const summaryEl = document.getElementById('empty-mods-summary');
+  if (summaryEl) summaryEl.textContent = modsSummaryText;
+}
 const strip = document.getElementById('strip')!;
 const empty = document.getElementById('empty')!;
 const brand = document.getElementById('brand')!;
@@ -236,10 +259,17 @@ function settingsOnce(w: WelcomeState): HTMLElement {
 /** The start page's left column: what to do. */
 function startActions(s: StripState, pane: EmptyPane): HTMLElement {
   const box = element('div', 'empty-actions');
+  const modsCard = element('section', 'empty-mods-card');
+  const modsTitle = element('h2', '', TEXT.empty.modsTitle);
+  const modsSummary = element('p', 'empty-mods-summary', modsSummaryText);
+  modsSummary.className = 'mods-card-summary';
+  const modsBtn = button('empty-mods', 'start', TEXT.empty.modsOpen, () => modsDialog.open());
+  modsCard.append(modsTitle, modsSummary, modsBtn);
   box.append(
     button('empty-new', 'start main', TEXT.empty.newDesign, () => bridge.newDesign(), s.tips.newDesign),
     button('empty-open', 'start', TEXT.empty.open, () => bridge.open(), s.tips.open),
     ...(pane.sample ? [button('empty-sample', 'start', TEXT.empty.sample, () => bridge.openSample())] : []),
+    modsCard,
     button('empty-guide', 'link', TEXT.empty.guide, () => bridge.welcome({ do: 'guide' })),
     button('empty-keys', 'link', TEXT.empty.keys, () => bridge.welcome({ do: 'preferences' }), TEXT.welcome.mouse),
     button('empty-claude', 'link', TEXT.empty.claude, () => bridge.welcome({ do: 'claude' })),
@@ -278,6 +308,7 @@ function drawEmpty(s: StripState): void {
   // The start of the keyboard's way is New Design, and again when a redraw took the focused row away.
   if (held !== null) (document.getElementById(held) ?? document.getElementById('empty-new'))?.focus();
   else if (wasHidden || document.activeElement === document.body) document.getElementById('empty-new')?.focus();
+  if (wasHidden) void refreshModsSummary();
 }
 
 const brandVersion = element('p', '', '');

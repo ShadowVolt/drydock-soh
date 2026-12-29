@@ -46,6 +46,7 @@ const BODY = {
   add: '<path d="M7 2.5 2 5v5.5L7 13V7.5M2 5l5 2.5L12 5 7 2.5M12 5v2M12 9.5v5M9.5 12h5"/>',
   prop: '<path d="M6 2.5h4M6.5 2.5V5L4 8.5v3a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-3L9.5 5V2.5M4 9.5h8"/>',
   import: '<path d="M8 2v7.5M5 6.5l3 3 3-3M2.5 10.5v3h11v-3"/>',
+  mods: '<rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><path d="M11.5 9v5M9 11.5h5"/>',
   paths: '<circle cx="3.5" cy="12.5" r="1.5"/><circle cx="8" cy="7" r="1.5"/><circle cx="12.5" cy="3.5" r="1.5"/><circle cx="12.5" cy="12" r="1.5"/><path d="m4.5 11.3 2.5-3M9.3 6l2-1.6M9 8.2l2.4 2.7"/>',
   route: '<circle cx="3.5" cy="12.5" r="1.5"/><path d="M5 12.5h4a2.25 2.25 0 0 0 0-4.5H7a2.25 2.25 0 0 1 0-4.5h6M11 1.5l2 2-2 2"/>',
 } as const;

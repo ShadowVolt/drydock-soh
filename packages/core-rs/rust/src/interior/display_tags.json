@@ -1,0 +1,55 @@
+{
+  "about": "The group name of a part, and the display / anim / light / model tags it asks for (API 1.2). `tag`: display tag read from it, null when none. `refused`: why display tag is refused: version, kind, pack, form. `anim`, `light`, `model`: optional independent tag-family results parsed separately from `display`. `kinds`: display kinds registered in these cases.",
+  "kinds": { "status": "panel", "sensmap": "hologram", "damagemap": "hologram", "tactical": "panel", "nav": "panel", "ftl": "panel", "navmap": "hologram" },
+  "cases": [
+    { "group": "#osd1-status", "tag": { "version": 1, "pack": null, "kind": "status", "look": 0, "high": false, "scale_100": 100, "up": false } },
+    { "group": "#osd1-sensmap", "tag": { "version": 1, "pack": null, "kind": "sensmap", "look": 0, "high": false, "scale_100": 100, "up": false } },
+    { "group": "#osd1-status-5", "tag": { "version": 1, "pack": null, "kind": "status", "look": 5, "high": false, "scale_100": 100, "up": false } },
+    { "group": "#osd1-status-12h", "tag": { "version": 1, "pack": null, "kind": "status", "look": 12, "high": true, "scale_100": 100, "up": false } },
+    { "group": "#osd1-sensmap-z50", "tag": { "version": 1, "pack": null, "kind": "sensmap", "look": 0, "high": false, "scale_100": 50, "up": false } },
+    { "group": "#osd1-sensmap-3h-z150", "tag": { "version": 1, "pack": null, "kind": "sensmap", "look": 3, "high": true, "scale_100": 150, "up": false } },
+    { "group": "#osd1-damagemap", "tag": { "version": 1, "pack": null, "kind": "damagemap", "look": 0, "high": false, "scale_100": 100, "up": false } },
+    { "group": "#osd1-status-up", "tag": { "version": 1, "pack": null, "kind": "status", "look": 0, "high": false, "scale_100": 100, "up": true } },
+    { "group": "#osd1-sensmap-2-z60-up", "tag": { "version": 1, "pack": null, "kind": "sensmap", "look": 2, "high": false, "scale_100": 60, "up": true } },
+    { "group": "Bridge port wall #osd1-status, lit", "tag": { "version": 1, "pack": null, "kind": "status", "look": 0, "high": false, "scale_100": 100, "up": false } },
+    { "group": "Bridge", "tag": null },
+    { "group": "Deck #5 osd1-status", "tag": null },
+    { "group": "#osd3-status", "refused": "version" },
+    { "group": "#osd2-status", "tag": { "version": 2, "pack": null, "kind": "status", "look": 0, "high": false, "scale_100": 100, "raise_10": 0, "holo": false, "up": false } },
+    { "group": "#osd2-navmap-4h-f45", "tag": { "version": 2, "pack": null, "kind": "navmap", "look": 4, "high": true, "scale_100": 100, "raise_10": 45, "holo": false, "up": false } },
+    { "group": "#osd2-sensmap-z60-f45", "tag": { "version": 2, "pack": null, "kind": "sensmap", "look": 0, "high": false, "scale_100": 60, "raise_10": 45, "holo": false, "up": false } },
+    { "group": "#osd2-navmap-4-f45-holo", "tag": { "version": 2, "pack": null, "kind": "navmap", "look": 4, "high": false, "scale_100": 100, "raise_10": 45, "holo": true, "up": false } },
+    { "group": "#osm1-dd-navmap-4h-z80-f25-holo-up", "tag": { "version": 1, "pack": "dd", "kind": "navmap", "look": 4, "high": true, "scale_100": 80, "raise_10": 25, "holo": true, "up": true } },
+    { "group": "#osd2-navmap-holo-f45", "refused": "form" },
+    { "group": "#osd2-navmap-f45-z60", "refused": "form" },
+    { "group": "#osd2-navmap-f5", "refused": "form" },
+    { "group": "#osd1-navmap-f45", "refused": "form" },
+    { "group": "#osd1-navmap-holo", "refused": "form" },
+    { "group": "#osd1-weather", "refused": "kind" },
+    { "group": "#osm1-aurora-starmap", "refused": "pack", "pack": "aurora", "kind": "starmap" },
+    { "group": "#osd1-status-123", "refused": "form" },
+    { "group": "#osd1-sensmap-up-z60", "refused": "form" },
+    { "group": "#OSD1-Status", "refused": "form" },
+    {
+      "group": "Beacon #osm1-anim-spin-z-s60 #osm1-light-ffaa22-r40-bon",
+      "tag": null,
+      "anim": { "motion": "spin", "axis": "z", "speed_10": 60, "range_10": 10, "trigger": "always", "pivot": "c" },
+      "light": { "rgb_hex": "ffaa22", "range_ft": 40, "behavior": "on", "cone_deg": null }
+    },
+    {
+      "group": "Console #osm1-anim-bogus #osd1-status",
+      "tag": { "version": 1, "pack": null, "kind": "status", "look": 0, "high": false, "scale_100": 100, "up": false },
+      "anim": null
+    },
+    {
+      "group": "#osm1-anim-status",
+      "tag": null,
+      "anim": null
+    },
+    {
+      "group": "Core #osm1-model-myrig-core-tftl",
+      "tag": null,
+      "model": { "pack": "myrig", "id": "core", "trigger": "ftl" }
+    }
+  ]
+}

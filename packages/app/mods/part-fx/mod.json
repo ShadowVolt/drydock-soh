@@ -1,0 +1,348 @@
+{
+  "id": "part-fx",
+  "name": "Part Effects",
+  "description": "Animates tagged 3D ship parts, custom model rigs, and part-anchored dynamic lights.",
+  "version": "1.0.0",
+  "api": [
+    1,
+    1
+  ],
+  "kind": "mod",
+  "displays": [],
+  "objects": [
+    {
+      "id": "dynamic-light",
+      "name": "Dynamic Light",
+      "description": "Places a surface fixture emitting a dynamic point or spotlight.",
+      "category": "lights",
+      "icon": "light",
+      "placement": "surface",
+      "default_size_ft": [
+        0.6,
+        0.6,
+        0.25
+      ],
+      "fallback": "fixture",
+      "gizmo": {
+        "kind": "light"
+      },
+      "tag": {
+        "family": "light",
+        "format": "#osm1-light-{color}[-r{range}][-b{behavior}][-c{cone}]",
+        "prefix": "#osm1-light-"
+      },
+      "params": [
+        {
+          "default": "ffffff",
+          "id": "color",
+          "name": "Color",
+          "type": "color"
+        },
+        {
+          "default": 20,
+          "id": "range",
+          "max": 500,
+          "min": 1,
+          "name": "Range",
+          "scale": 1,
+          "step": 1,
+          "type": "range",
+          "unit": "ft"
+        },
+        {
+          "choices": [
+            {
+              "name": "Always On",
+              "value": "on"
+            },
+            {
+              "name": "Pulse",
+              "value": "pulse"
+            },
+            {
+              "name": "Flicker",
+              "value": "flicker"
+            },
+            {
+              "name": "Alert",
+              "value": "alert"
+            },
+            {
+              "name": "Power On",
+              "value": "pwr"
+            },
+            {
+              "name": "FTL Active",
+              "value": "ftl"
+            },
+            {
+              "name": "Damaged",
+              "value": "dmg"
+            }
+          ],
+          "default": "on",
+          "id": "behavior",
+          "name": "Behavior",
+          "type": "choice"
+        },
+        {
+          "default": 45,
+          "id": "cone",
+          "max": 89,
+          "min": 1,
+          "name": "Spot Cone",
+          "scale": 1,
+          "step": 1,
+          "type": "number",
+          "unit": "deg"
+        }
+      ]
+    }
+  ],
+  "behaviors": [
+    {
+      "id": "animated-motion",
+      "name": "Animated Motion",
+      "description": "Animates a ship part with spin, slide, hinge, bob, or pulse motion.",
+      "category": "motion",
+      "icon": "motion",
+      "attach_filter": "any",
+      "gizmo": {
+        "kind": "motion"
+      },
+      "tag": {
+        "family": "anim",
+        "format": "#osm1-anim-{motion}[-{axis}][-s{speed}][-r{range}][-t{trigger}][-p{pivot}]",
+        "prefix": "#osm1-anim-"
+      },
+      "params": [
+        {
+          "choices": [
+            {
+              "name": "Spin",
+              "value": "spin"
+            },
+            {
+              "name": "Slide",
+              "value": "slide"
+            },
+            {
+              "name": "Hinge",
+              "value": "hinge"
+            },
+            {
+              "name": "Bob",
+              "value": "bob"
+            },
+            {
+              "name": "Pulse",
+              "value": "pulse"
+            }
+          ],
+          "default": "spin",
+          "id": "motion",
+          "name": "Motion",
+          "type": "choice"
+        },
+        {
+          "default": "z",
+          "id": "axis",
+          "name": "Axis",
+          "type": "axis"
+        },
+        {
+          "default": 1,
+          "id": "speed",
+          "max": 999.9,
+          "min": 0,
+          "name": "Speed",
+          "scale": 10,
+          "step": 0.1,
+          "type": "number"
+        },
+        {
+          "default": 1,
+          "id": "range",
+          "max": 999.9,
+          "min": 0,
+          "name": "Range",
+          "scale": 10,
+          "step": 0.1,
+          "type": "number"
+        },
+        {
+          "default": "always",
+          "id": "trigger",
+          "name": "Trigger",
+          "type": "trigger"
+        },
+        {
+          "choices": [
+            {
+              "name": "Center",
+              "value": "c"
+            },
+            {
+              "name": "Low End",
+              "value": "lo"
+            },
+            {
+              "name": "High End",
+              "value": "hi"
+            }
+          ],
+          "default": "c",
+          "id": "pivot",
+          "name": "Pivot",
+          "type": "choice"
+        }
+      ]
+    },
+    {
+      "id": "dynamic-light-behavior",
+      "name": "Dynamic Light",
+      "description": "Attaches a dynamic point or spotlight to an existing ship part.",
+      "category": "lights",
+      "icon": "light",
+      "attach_filter": "any",
+      "gizmo": {
+        "kind": "light"
+      },
+      "tag": {
+        "family": "light",
+        "format": "#osm1-light-{color}[-r{range}][-b{behavior}][-c{cone}]",
+        "prefix": "#osm1-light-"
+      },
+      "params": [
+        {
+          "default": "ffffff",
+          "id": "color",
+          "name": "Color",
+          "type": "color"
+        },
+        {
+          "default": 20,
+          "id": "range",
+          "max": 500,
+          "min": 1,
+          "name": "Range",
+          "scale": 1,
+          "step": 1,
+          "type": "range",
+          "unit": "ft"
+        },
+        {
+          "choices": [
+            {
+              "name": "Always On",
+              "value": "on"
+            },
+            {
+              "name": "Pulse",
+              "value": "pulse"
+            },
+            {
+              "name": "Flicker",
+              "value": "flicker"
+            },
+            {
+              "name": "Alert",
+              "value": "alert"
+            },
+            {
+              "name": "Power On",
+              "value": "pwr"
+            },
+            {
+              "name": "FTL Active",
+              "value": "ftl"
+            },
+            {
+              "name": "Damaged",
+              "value": "dmg"
+            }
+          ],
+          "default": "on",
+          "id": "behavior",
+          "name": "Behavior",
+          "type": "choice"
+        },
+        {
+          "default": 45,
+          "id": "cone",
+          "max": 89,
+          "min": 1,
+          "name": "Spot Cone",
+          "scale": 1,
+          "step": 1,
+          "type": "number",
+          "unit": "deg"
+        }
+      ]
+    }
+  ],
+  "uses": [
+    "ship",
+    "events",
+    "parts",
+    "lights",
+    "packs",
+    "effects"
+  ],
+  "native": "part-fx.dll",
+  "native_linux": "part-fx.so",
+  "preview": "part-fx.wasm",
+  "options": [
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "animations",
+      "name": "Part Animations"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "lights",
+      "name": "Part Lights"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "custom-models",
+      "name": "Custom Model Rigs"
+    }
+  ],
+  "mixins": [],
+  "files": {
+    "part-fx.dll": "27f37aa0b03a86eaf3cfbc436f7cdf180dbdfca494567412214beb3a8fad374d",
+    "part-fx.so": "d8416e5c8a46e83b03897cbfa3867f52922e67599eccac9be00109da430243d8",
+    "part-fx.wasm": "3282be81c7f48ef72a9f57c53b6b690474b180267dfa028e2068ee4d048858a2"
+  }
+}

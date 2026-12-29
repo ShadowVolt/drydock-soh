@@ -1,0 +1,50 @@
+{
+  "about": "Two copies of a ship's data, a tenth of a second apart or so, and the events between them, in order. Each copy is `base` with the fields of `state` laid over its own, and with `systems`, `contacts` and `source` in place of its own where they are given. Fields and numbers as in api/osm.h (API 1.1); what isn't given in a system or an event is 0, and there are no stations. The rules are in api/manifest.md, Events.",
+  "base": {
+    "source": 1,
+    "state": {
+      "has": 2047, "alert": 0, "on": 15, "fitted": 143,
+      "structure": 1, "worst_system": 1, "fuel": 0.75, "capacitor": 1, "shields": [1, 1, 1, 1, 1, 1],
+      "sensor_range_ft": 500000, "speed_fps": 1200, "name": "Meridian", "design": "Meridian class"
+    },
+    "systems": [
+      { "kind": 3, "part": 0, "left": 1 },
+      { "kind": 8, "part": 0, "left": 1 },
+      { "kind": 13, "part": 41, "left": 1 },
+      { "kind": 13, "part": 42, "left": 1 }
+    ],
+    "contacts": [
+      { "id": 501, "kind": 1, "stance": 3, "flags": 0, "at": [3000, 4000, 0], "name": "Calder", "line": "" }
+    ]
+  },
+  "cases": [
+    { "name": "alert", "before": {}, "after": { "state": { "alert": 2 } }, "events": [{ "kind": 1, "value": 2 }] },
+    { "name": "hit on the hull", "before": {}, "after": { "state": { "structure": 0.875 } }, "events": [{ "kind": 2, "value": 0.125 }] },
+    { "name": "hit on a shield side", "before": {}, "after": { "state": { "shields": [1, 1, 0.5, 1, 1, 1] } }, "events": [{ "kind": 2, "side": 3 }] },
+    { "name": "side low", "before": { "state": { "shields": [0.25, 1, 1, 1, 1, 1] } }, "after": { "state": { "shields": [0.125, 1, 1, 1, 1, 1] } }, "events": [{ "kind": 2, "side": 1 }, { "kind": 3, "side": 1, "value": 0.125 }] },
+    { "name": "side down", "before": { "state": { "shields": [1, 1, 1, 1, 1, 0.5] } }, "after": { "state": { "shields": [1, 1, 1, 1, 1, 0] } }, "events": [{ "kind": 2, "side": 6 }, { "kind": 4, "side": 6 }] },
+    { "name": "system damaged", "before": {}, "after": { "systems": [{ "kind": 3, "part": 0, "left": 1 }, { "kind": 8, "part": 0, "left": 0.5 }, { "kind": 13, "part": 41, "left": 1 }, { "kind": 13, "part": 42, "left": 1 }] }, "events": [{ "kind": 2 }, { "kind": 5, "system": 8, "value": 0.5 }] },
+    { "name": "system lost", "before": {}, "after": { "systems": [{ "kind": 3, "part": 0, "left": 1 }, { "kind": 8, "part": 0, "left": 1 }, { "kind": 13, "part": 41, "left": 1 }, { "kind": 13, "part": 42, "left": 0 }] }, "events": [{ "kind": 2 }, { "kind": 6, "system": 13, "part": 42 }] },
+    { "name": "contact new", "before": { "contacts": [] }, "after": {}, "events": [{ "kind": 7, "contact": 501, "value": 5000 }] },
+    { "name": "contact gone", "before": {}, "after": { "contacts": [] }, "events": [{ "kind": 8, "contact": 501, "value": 5000 }] },
+    { "name": "landed", "before": {}, "after": { "state": { "on": 79 } }, "events": [{ "kind": 9 }] },
+    { "name": "took off", "before": { "state": { "on": 79 } }, "after": {}, "events": [{ "kind": 10 }] },
+    { "name": "FTL on, then off", "before": {}, "after": { "state": { "on": 143 } }, "events": [{ "kind": 11 }], "back": [{ "kind": 12 }] },
+
+    { "name": "nothing", "before": {}, "after": {}, "events": [] },
+    { "name": "shields switched off aren't shot down", "before": {}, "after": { "state": { "on": 13, "shields": [0, 0, 0, 0, 0, 0] } }, "events": [] },
+    { "name": "a side that drains is no hit", "before": {}, "after": { "state": { "shields": [0.984375, 1, 1, 1, 1, 1] } }, "events": [] },
+    { "name": "what isn't known makes no event", "before": { "state": { "has": 1024 } }, "after": { "state": { "alert": 2, "structure": 0.5, "on": 143 } }, "events": [] },
+    { "name": "another list of contacts is no news", "before": {}, "after": { "source": 2, "contacts": [] }, "events": [] },
+    { "name": "one volley, all it does", "before": {}, "after": { "state": { "alert": 2, "structure": 0.75, "shields": [0, 1, 1, 0.5, 1, 1] }, "systems": [{ "kind": 3, "part": 0, "left": 0.25 }, { "kind": 8, "part": 0, "left": 1 }, { "kind": 13, "part": 41, "left": 0 }, { "kind": 13, "part": 42, "left": 1 }] },
+      "events": [{ "kind": 1, "value": 2 }, { "kind": 2, "side": 1, "value": 0.25 }, { "kind": 4, "side": 1 }, { "kind": 5, "system": 3, "value": 0.25 }, { "kind": 6, "system": 13, "part": 41 }] }
+  ],
+  "v11_cases": [
+    { "name": "hit with position and shield flag", "before": {}, "after": { "state": { "shields": [0.5, 1, 1, 1, 1, 1] }, "impact": { "at": [1, 20, 3], "shield": true, "severity": 0.5 } }, "events": [{ "kind": 2, "side": 1, "at": [1, 20, 3], "flags": 3, "severity": 0.5 }] },
+    { "name": "missile incoming", "before": { "state": { "has": 67583, "incoming_missiles": 0 } }, "after": { "state": { "has": 67583, "incoming_missiles": 1 } }, "events": [{ "kind": 13, "value": 1 }] },
+    { "name": "hull threshold 50", "before": { "state": { "structure": 0.52 } }, "after": { "state": { "structure": 0.48 } }, "events": [{ "kind": 2, "value": 0.04 }, { "kind": 14, "value": 50 }] },
+    { "name": "system threshold 25", "before": { "systems": [{ "kind": 3, "part": 0, "left": 1 }, { "kind": 8, "part": 0, "left": 0.4 }, { "kind": 13, "part": 41, "left": 1 }, { "kind": 13, "part": 42, "left": 1 }] }, "after": { "systems": [{ "kind": 3, "part": 0, "left": 1 }, { "kind": 8, "part": 0, "left": 0.2 }, { "kind": 13, "part": 41, "left": 1 }, { "kind": 13, "part": 42, "left": 1 }] }, "events": [{ "kind": 2 }, { "kind": 5, "system": 8, "value": 0.2 }, { "kind": 15, "system": 8, "value": 25 }] },
+    { "name": "fuel low", "before": { "state": { "fuel": 0.22 } }, "after": { "state": { "fuel": 0.14 } }, "events": [{ "kind": 17, "value": 0.14 }] },
+    { "name": "power low", "before": { "state": { "capacitor": 0.25 } }, "after": { "state": { "capacitor": 0.1 } }, "events": [{ "kind": 16, "value": 0.1 }] }
+  ]
+}

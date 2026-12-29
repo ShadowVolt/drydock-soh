@@ -11,6 +11,7 @@
 //! OpenShoresMain@ae5f268 src/lib/data/designs/auscparts.cpp:5255-5288). Moving faces between Hull parts changes which
 //! outlines are summed, so the count can change whether or not the parts overlap.
 
+use crate::build::hull::edits::editable_part_state;
 use crate::build::hull::elements::{MeshElements, resolve_points};
 use crate::build::hull::faces::{Face, faces_of};
 use crate::build::hull::mirror::PointLookup;
@@ -18,15 +19,15 @@ use crate::build::hull::select::{edge_resolver, resolve_faces};
 use crate::build::hull::surface_walk::key_of;
 use crate::build::hull::symmetry::some_faces;
 use crate::build::hull::welded_view::welded_view;
-use crate::build::crew_spots::own_mesh;
 use crate::build::shapes::copy_faces_exact;
 use crate::companion::Companion;
 use crate::companion::drop::hand_marks_on;
 use crate::companion::links::group_key_of;
+use crate::format::build::make_mesh_part;
 use crate::format::design::Design;
 use crate::format::errors::SohError;
-use crate::format::part_types::{HULL, MESH};
-use crate::format::parts::{Part, PartId, part_type_name};
+use crate::format::part_types::HULL;
+use crate::format::parts::{Part, PartId, StateId, StateMesh};
 use crate::geometry::rasterise::FUZZ;
 use crate::js::json::Map;
 use crate::js::jsnum::to_locale_en_us;
@@ -39,6 +40,7 @@ use crate::model::edit::{Cx, Made, Op, State};
 use crate::model::hull_motion::MadeFrom;
 use crate::model::mat4::identity;
 use crate::model::settings::{part_refs, refs_readable, write_settings};
+use crate::model::state_parts::{decode_state_meshes, with_state_meshes};
 use crate::planned::Makers;
 use crate::wire::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -126,10 +128,21 @@ fn faces_taken(faces: &Arc<Mesh>, sel: &MeshElements, what: &str) -> Result<Vec<
     Ok(out)
 }
 
-/// The faces of a Hull or Mesh part; refuses any other, naming it and its kind.
-fn check_kind<'a>(p: &'a Part, what: &str, doing: &str) -> Result<&'a Arc<Mesh>, SohError> {
-    let mesh = if matches!(p.ty, HULL | MESH) { own_mesh(p) } else { None };
-    mesh.ok_or_else(|| SohError::new(format!("{what}: part {} is a {} part; only Hull and Mesh parts can be {doing}", p.id, part_type_name(p.ty))))
+/// Replaces the edited faces on a face-list part or on `state` of a state-mesh part (keeping untouched states byte-identical
+/// and invalidating `state`'s silhouette).
+fn with_edited_mesh(p: &Part, state: Option<StateId>, mesh: Arc<Mesh>, what: &str) -> Result<Part, SohError> {
+    match state {
+        None => Ok(with_mesh(p, mesh)),
+        Some(st) => {
+            let s = decode_state_meshes(p)
+                .map_err(|e| SohError::new(format!("{what}: {}", e.message)))?
+                .ok_or_else(|| SohError::new(format!("{what}: part {} has no editable state meshes", p.id)))?;
+            let state_meshes = s.meshes.iter().map(|sm| {
+                if sm.state == st { StateMesh { state: st, mesh: mesh.clone() } } else { sm.clone() }
+            }).collect();
+            with_state_meshes(p, state_meshes, &[st]).map_err(|e| SohError::new(format!("{what}: {}", e.message)))
+        }
+    }
 }
 
 /// `d` with parts it holds put in the place of those with their ids.
@@ -203,8 +216,8 @@ impl Op for JoinParts {
             return refuse(format!("name at least one part besides part {into} to join into it"));
         }
         let joined: Vec<&Arc<Part>> = others.iter().filter_map(|id| d.parts.held(*id)).collect();
-        check_kind(target, what, "joined")?;
-        let meshes = joined.iter().map(|p| check_kind(p, what, "joined")).collect::<Result<Vec<_>, _>>()?;
+        let (target_mesh, target_st) = editable_part_state(d, into, None, what)?;
+        let meshes = others.iter().map(|id| editable_part_state(d, *id, None, what).map(|(m, _)| m)).collect::<Result<Vec<_>, _>>()?;
         let unreadable: Vec<String> = held_parts(d).filter(|p| !refs_readable(p)).map(|p| format!("part {}", p.id)).collect();
         if !unreadable.is_empty() {
             let store = if unreadable.len() == 1 { "stores" } else { "store" };
@@ -225,13 +238,12 @@ impl Op for JoinParts {
             }
         }
         let base = next.get(&into).unwrap_or(target);
-        let own = check_kind(base, what, "joined")?;
         let mut b = MeshBuilder::new(0, 0);
-        b.copy_faces(own, 0..own.faces());
+        b.copy_faces(target_mesh, 0..target_mesh.faces());
         for m in &meshes {
             b.copy_faces(&copy_faces_exact(m), 0..m.faces());
         }
-        let merged = Arc::new(with_mesh(base, b.finish(Some(own))));
+        let merged = Arc::new(with_edited_mesh(base, target_st, b.finish(Some(target_mesh)), &format!("{what}: part {into}"))?);
         check_part_round_trip(&merged).map_err(|e| SohError::new(format!("{what}: part {into}: {}", e.message)))?;
         next.insert(into, merged);
 
@@ -246,7 +258,7 @@ impl Op for JoinParts {
 
         let hull = |p: &Arc<Part>| p.ty == HULL;
         let any_hull = joined.iter().any(|p| hull(p));
-        let with_faces = std::iter::once(check_kind(target, what, "joined")?).chain(meshes).filter(|m| m.faces() > 0).count();
+        let with_faces = std::iter::once(target_mesh).chain(meshes).filter(|m| m.faces() > 0).count();
         let mut notes = vec![];
         if (hull(target) && with_faces >= 2) || (!hull(target) && any_hull) {
             notes.push(HULL_VOLUME_NOTE);
@@ -348,7 +360,7 @@ impl Op for SeparateParts {
         let what = format!("can't separate part {id}");
         let refuse = |text: String| Err(SohError::new(format!("{what}: {text}")));
         let Some(src) = d.parts.held(id) else { return Err(SohError::new(format!("there is no part {id} in this design"))) };
-        let faces = check_kind(src, "can't separate the faces", "separated")?;
+        let (faces, src_st) = editable_part_state(d, id, None, "can't separate the faces")?;
         let groups = match self.how.as_ref().map_err(Clone::clone)? {
             SeparateHow::Loose => loose_pieces(faces)?.split_off(1.min(faces.faces() as usize)),
             SeparateHow::Elements { elements } => {
@@ -386,11 +398,15 @@ impl Op for SeparateParts {
             used.insert(n);
             g.iter().for_each(|f| moving[*f as usize] = true);
             let (new, mesh) = (PartId(n as u16), copy_faces_exact(&some_faces(faces, g)));
-            items.push(Arc::new(Part { id: new, ..with_mesh(src, mesh) }));
+            let piece = match src_st {
+                None => Part { id: new, ..with_mesh(src, mesh) },
+                Some(_) => make_mesh_part(new, mesh, &src.header),
+            };
+            items.push(Arc::new(piece));
             made.push(new);
         }
         let left: Vec<u32> = (0..faces.faces()).filter(|f| !moving[*f as usize]).collect();
-        let rest = with_parts(d, [Arc::new(with_mesh(src, some_faces(faces, &left)))]);
+        let rest = with_parts(d, [Arc::new(with_edited_mesh(src, src_st, some_faces(faces, &left), &what)?)]);
         let all: Vec<Arc<Part>> = rest.parts.iter().cloned().chain(items).collect();
         let out = Design::made((*d.head).clone(), d.parts.after(all.into()));
         let notes = (src.ty == HULL).then(|| HULL_VOLUME_NOTE.to_owned());

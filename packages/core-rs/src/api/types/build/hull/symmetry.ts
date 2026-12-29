@@ -12,6 +12,8 @@ export interface SymmetrySpec {
     keep?: 'positive' | 'negative';
     /** symmetrizePart only: a part to make the mirror image of the part, or 'new' for a new part. */
     twin?: number | 'new';
+    /** Target state mesh for State parts. */
+    state?: number;
 }
 
 /** What symmetrizeFaces made: the faces, the faces dropped, the seam's points, the corners snapped, and its notes. */

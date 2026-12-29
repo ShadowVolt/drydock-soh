@@ -27,6 +27,8 @@ export interface SliceOptions {
     };
     /** Attributes set on the cap over those it takes (of the first face it replaces, else of the first face cut). */
     capAttributes?: FaceAttributesPatch;
+    /** Target state mesh for State parts. */
+    state?: number;
 }
 
 /** What sliceFaces made: the faces (caps last), corners snapped onto the plane, faces cut, and cap faces made. */

@@ -15,7 +15,7 @@ import type { Companion, SurfaceEntry } from './types/api';
 
 /** The sections by name, in the order the file and a change name them, and the three that no change names. */
 export const SECTIONS: readonly SectionKey[] = Object.freeze([
-  'stationSets', 'probes', 'references', 'symmetry', 'links', 'sketches', 'names', 'hiddenFaces', 'doors', 'library', 'props', 'surface', 'systems', 'newPartType', 'rooms', 'groups', 'folding', 'drawings', 'guide', 'ignored', 'firingPoints',
+  'stationSets', 'probes', 'references', 'symmetry', 'links', 'sketches', 'names', 'hiddenFaces', 'doors', 'library', 'props', 'surface', 'systems', 'newPartType', 'rooms', 'groups', 'folding', 'drawings', 'guide', 'ignored', 'firingPoints', 'systemMarkers', 'modPacks',
   'cursor', 'other', 'unused',
 ]);
 

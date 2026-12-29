@@ -50,8 +50,10 @@ describe('core-rs', () => {
     // Hull forms that keep their sections, what stands on them, outfits, pieces and working places (2026-12-23).
     // A new hull form in one flat color (2026-12-24).
     // Hulls of one body, rooms by hand, hallways with cross-sections, player size; outfits and decks out (2026-12-24).
-    expect(CORE_RS_WASM_SHA256).toBe('edc56211b6ce54d166118e8491dd8163387dab316183c2a7cdf04c476b0460c5');
-    expect(CORE_RS_HARNESS_WASM_SHA256).toBe('d5cfc8aff658783acdfa3bee3b4487b7d19a171fc2c98111d39ebe82a85710e6');
+    // Room-prefix preservation, #osm1-x- reservation, display-pack tags, #osm1-x-sys- markers, and setModPacks (2026-12-29).
+    // API 1.2 display tags: #osd2- / #osm1- -f/-holo modifiers, "sys" reserved display pack, raise10/holo in displays.tagged (2026-12-29).
+    expect(CORE_RS_WASM_SHA256).toBe('c2f22d8f041479e4abb8bf7423313e31f04dc668156dc651a6b488316f7a69d6');
+    expect(CORE_RS_HARNESS_WASM_SHA256).toBe('dd2427add499319fc9d7a6f77e35db59eb74374d2d8c256c13feba901e4146c6');
   });
 
   it('each opens a design, saves it and opens what it saved', () => {

@@ -26,19 +26,22 @@ describe('what a click takes', () => {
   it("panel lines are their hull's thing, one thing is listed once, and a double click takes the lines alone", () => {
     const t = things(plain);
     expect(t.at(2)).toEqual({ ids: [1], group: null });
-    expect(t.all([2, 3, 1])).toEqual([1, 3]);
+    expect(t.all([2, 3, 1])).toEqual([3, 1]);
     expect(t.under([2, 1, 3]).map((x) => x.ids)).toEqual([[1], [3]]);
     expect(t.into(t.at(1), 2)).toEqual({ ids: [2], alone: true });
     expect(t.into(t.at(3), 3)).toBeNull();
   });
 
-  it('a group is taken whole, a double click goes into it and out goes one level up', () => {
+  it('user collections do not lock 3D clicks together; clicking a part selects only that part', () => {
     const t = things(grouped);
-    const whole = t.at(1);
-    expect(whole).toEqual({ ids: [3, 1], group: 'group-1' });
-    expect(t.into(whole, 1)).toEqual({ ids: [1], alone: false });
-    expect(t.at(3)).toEqual({ ids: [3], group: null });
-    expect(t.out()).toEqual([1, 3]);
+    const hit = t.at(1);
+    expect(hit).toEqual({ ids: [1], group: null });
+    expect(t.all([1, 3])).toEqual([1, 3]);
+    expect(t.under([1, 3]).map((x) => x.ids)).toEqual([[1], [3]]);
+    // Hull 1 carries decal 2, so double-clicking takes Hull 1 alone; Mesh 3 has nothing attached.
+    expect(t.into(hit, 1)).toEqual({ ids: [1], alone: true });
+    expect(t.into(t.at(3), 3)).toBeNull();
+    expect(t.out()).toBeNull();
     expect(t.within).toBeNull();
   });
 
@@ -93,10 +96,10 @@ describe('hidden and locked parts', () => {
     return { t, s };
   };
 
-  it('a group is taken without them, stays one group, and says what a step leaves', () => {
+  it('a 3D click on a member ignores hidden siblings while wholeGroups still tracks collection membership', () => {
     const three: api.Companion = { ...plain, groups: { 'group-1': { name: 'Nacelle', parts: [1, 3, 4] } } };
     const { t, s } = aside(three, [3]);
-    expect(t.at(1)).toEqual({ ids: [4, 1], group: 'group-1' });
+    expect(t.at(1)).toEqual({ ids: [1], group: null });
     expect(t.all([4, 1])).toEqual([4, 1]);
     s.set([4, 1]);
     expect(s.moving).toEqual([4, 1]);

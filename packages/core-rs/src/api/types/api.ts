@@ -102,7 +102,7 @@ import type { QColor } from './format/binary';
 import type { Design as CoreDesign, PaletteSlot as CorePaletteSlot } from './format/design';
 import type { DesignFields as CoreDesignFields } from './format/design-fields';
 import type { Face as CoreFace, FaceAttr } from './format/geometry';
-import type { Part as CorePart, PartFamily as CorePartFamily } from './format/parts';
+import type { Part as CorePart, PartFamily as CorePartFamily, PartKind as CorePartKind } from './format/parts';
 import type { LeafFrame as CoreLeafFrame } from './geometry/leaf-frame';
 import type { LiftStop as LiftStop_, PathGraph as PathGraph_ } from './geometry/paths';
 import type { DesignState as CoreDesignState, StoredStates as CoreStoredStates } from './geometry/state';
@@ -407,6 +407,20 @@ export type ThemeColors = DeepReadonly<CoreThemeColors>;
 
 /** The base a part type's class derives from in the game (partFamily). */
 export type PartFamily = CorePartFamily;
+
+/** Where a part keeps its geometry: 'list', 'quad', 'state', or 'path' (partKindOf). */
+export type PartKind = CorePartKind;
+
+/** Options for changePartType. */
+export interface ChangePartTypeOptions {
+    readonly quadMode?: 'fit' | 'addFront';
+    readonly state?: number;
+}
+
+/** Options for extractFaceToPart. */
+export interface ExtractFaceToPartOptions {
+    readonly state?: number;
+}
 
 /**
  * The walk-path network in a state, in pieces (pathNetwork): each piece's id, its pathGraph nodes and segments, the
@@ -1171,24 +1185,24 @@ export declare const EDITS: {
         readonly make: (id: unknown, opts: unknown) => Command;
     };
     readonly dissolve: {
-        readonly params: readonly [Param, Param];
-        readonly make: (id: unknown, elements: unknown) => Command;
+        readonly params: readonly [Param, Param, Param];
+        readonly make: (id: unknown, elements: unknown, opts?: unknown) => Command;
     };
     readonly deleteElements: {
-        readonly params: readonly [Param, Param];
-        readonly make: (id: unknown, elements: unknown) => Command;
+        readonly params: readonly [Param, Param, Param];
+        readonly make: (id: unknown, elements: unknown, opts?: unknown) => Command;
     };
     readonly extrudeEdges: {
         readonly params: readonly [Param, Param, Param];
         readonly make: (id: unknown, elements: unknown, opts: unknown) => Command;
     };
     readonly joinFaces: {
-        readonly params: readonly [Param, Param];
-        readonly make: (id: unknown, elements: unknown) => Command;
+        readonly params: readonly [Param, Param, Param];
+        readonly make: (id: unknown, elements: unknown, opts?: unknown) => Command;
     };
     readonly joinFlatFaces: {
-        readonly params: readonly [Param];
-        readonly make: (ids: unknown) => Command;
+        readonly params: readonly [Param, Param];
+        readonly make: (ids: unknown, opts?: unknown) => Command;
     };
     readonly slideElements: {
         readonly params: readonly [Param, Param, Param];
@@ -1505,6 +1519,18 @@ export declare const EDITS: {
     readonly editPanelLines: {
         readonly params: readonly [Param, Param];
         readonly make: (part: unknown, patch: unknown) => Command;
+    };
+    readonly changePartType: {
+        readonly params: readonly [Param, Param, Param];
+        readonly make: (part: unknown, targetType: unknown, opts?: unknown) => Command;
+    };
+    readonly extractFaceToPart: {
+        readonly params: readonly [Param, Param, Param, Param];
+        readonly make: (part: unknown, faces: unknown, targetType: unknown, opts?: unknown) => Command;
+    };
+    readonly setPartGroup: {
+        readonly params: readonly [Param, Param];
+        readonly make: (id: unknown, group: unknown) => Command;
     };
     readonly makeGear: {
         readonly params: readonly [Param, Param];
@@ -2113,15 +2139,17 @@ export interface CutOptions {
     readonly mergeFlat?: boolean | {
         readonly maxDeg: number;
     };
+    readonly state?: number;
 }
 
-/** Options for addSectionLoft: part type, group, part to replace, flatColor, and clearCuts. */
+/** Options for addSectionLoft: part type, group, part to replace, flatColor, clearCuts, and state. */
 export interface HullPartOptions {
     readonly type?: 'Hull' | 'Mesh';
     readonly group?: string;
     readonly replace?: number;
     readonly flatColor?: boolean;
     readonly clearCuts?: boolean;
+    readonly state?: number;
 }
 
 /** Options for conformToSurface: optional face selector, offset, thickness, direction, and maxDistance. */
@@ -2131,6 +2159,7 @@ export interface ConformOptions {
     readonly thickness?: number;
     readonly direction?: Vec3;
     readonly maxDistance?: number;
+    readonly state?: number;
 }
 
 /** Glass projection style for a 3D canopy window: 'flush' (cut-out hull skin) or 'canopy' (raised exterior dome). */
@@ -2211,6 +2240,7 @@ export interface PlatesOptions {
     readonly into?: number;
     readonly group?: string;
     readonly faceAttributes?: DeepReadonly<FaceAttributesPatch>;
+    readonly state?: number;
 }
 
 /**

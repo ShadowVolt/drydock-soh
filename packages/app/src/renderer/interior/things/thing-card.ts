@@ -8,6 +8,8 @@ import { TEXT } from '../../../shared/text';
 import { el, setText } from '../../systems/dom';
 import { rowOf } from '../../view/part-rows';
 import { RoomRow } from '../../view/room-row';
+import { StationLinkRow } from '../../view/station-link-row';
+import { TypeRow } from '../../view/type-row';
 import { drawingFor } from '../../view/drawn-forms';
 import { formTools } from '../../model/form/form-pane';
 import { commitEditsOrReport } from '../../workspaces';
@@ -22,6 +24,8 @@ import { PeoplePanel } from '../people-panel';
 import { findCanopyRecord } from '../canopy-marks';
 import type { InteriorChange } from '../state';
 import { meets } from './drag-thing';
+import { ModBehaviorsSection } from '../../view/mod-behaviors-section';
+import { ModFeatureRegistry } from '../../mods/feature-registry';
 
 const RAW_GROUP_PREFIX = '__group:';
 
@@ -73,16 +77,33 @@ export class ThingCard implements InteriorPanel {
   private readonly opacityText = el('span', 'unit');
   private readonly roomSelect = el('select');
   private readonly roomRow: RoomRow;
+  private readonly stationLinkRow: StationLinkRow;
+  private readonly typeRow: TypeRow;
   private readonly detachBtn: HTMLButtonElement;
   private readonly people: PeoplePanel;
   private readonly contents: ContentsPanel;
   private readonly firing: FiringRow;
+  private readonly modBehaviors: ModBehaviorsSection;
+  private modPartId: number | null = null;
+  private readonly modRegistry: ModFeatureRegistry;
   private readonly offs: (() => void)[];
 
   constructor(protected readonly d: InteriorDeps) {
     this.people = new PeoplePanel(d);
     this.contents = new ContentsPanel(d);
     this.firing = new FiringRow(d);
+    this.modRegistry = d.ctx.modRegistry ?? new ModFeatureRegistry();
+    this.modBehaviors = new ModBehaviorsSection({
+      registry: this.modRegistry,
+      status: d.ctx.status,
+      onApplyGroup: (nextGroup) => {
+        if (this.modPartId === null) return;
+        void commitEditsOrReport(d.host(), 'Mod Behaviors', [api.setPartGroup(this.modPartId, nextGroup || null)], d.ctx.status);
+      },
+    });
+    if (!d.ctx.modRegistry) {
+      void this.modRegistry.refresh().catch(() => undefined);
+    }
     this.work.setAttribute('role', 'status');
     this.cut.title = TEXT.interior.things.cutOut.tip;
     this.makeWin.title = TEXT.interior.windowCard.makeWindowTip;
@@ -147,6 +168,15 @@ export class ThingCard implements InteriorPanel {
     actions.append(this.editShape);
     this.windowCard.append(head, actions, this.styleRow, field(w.opacity, opacityControl), field(w.room, this.roomSelect));
 
+    this.typeRow = new TypeRow({
+      host: () => d.host(),
+      showGameParts: () => d.ctx.gameParts?.shown() ?? false,
+      status: d.ctx.status,
+    });
+    this.stationLinkRow = new StationLinkRow({
+      host: () => d.host(),
+      status: d.ctx.status,
+    });
     this.roomRow = new RoomRow({
       host: () => d.host(),
       rooms: () => d.state.view?.rooms ?? [],
@@ -165,7 +195,7 @@ export class ThingCard implements InteriorPanel {
     this.detachBtn.title = TEXT.interior.roomPart.detachTip;
     this.detachBtn.hidden = true;
 
-    this.element.append(this.work, this.walk, this.roomRow.element, this.detachBtn, this.firing.element, this.shapeActions, this.windowCard, this.people.element, this.contents.element);
+    this.element.append(this.work, this.walk, this.typeRow.element, this.roomRow.element, this.stationLinkRow.element, this.detachBtn, this.firing.element, this.shapeActions, this.windowCard, this.people.element, this.contents.element, this.modBehaviors.element);
     this.offs = [d.ctx.selection.onChange(() => this.draw()), d.ctx.view.edit.onChange(() => this.draw()), operatorOf(d).onChange(() => this.draw()), d.ctx.jobs.interior.onChange(() => this.draw())];
     this.draw();
   }
@@ -180,6 +210,9 @@ export class ThingCard implements InteriorPanel {
     this.people.dispose();
     this.contents.dispose();
     this.firing.dispose();
+    this.modBehaviors.dispose();
+    this.typeRow.dispose();
+    this.stationLinkRow.dispose();
     this.element.remove();
   }
 
@@ -317,7 +350,13 @@ export class ThingCard implements InteriorPanel {
     const { d } = this;
     // In Crew the column is the crew's.
     this.element.hidden = d.ctx.selection.ids.length === 0 || d.state.view === null || d.ctx.jobs.interior.now === 'crew';
-    if (this.element.hidden) return this.firing.show(null);
+    if (this.element.hidden) {
+      this.typeRow.show([]);
+      this.stationLinkRow.show([]);
+      this.modPartId = null;
+      this.modBehaviors.show(null, null);
+      return this.firing.show(null);
+    }
     this.firing.show(fireControl(d));
     const t = TEXT.interior.things.worker;
     const place = operatorOf(d);
@@ -327,6 +366,9 @@ export class ThingCard implements InteriorPanel {
     // The reasons stand with the operator, further down.
     setText(this.work, wrongs.length ? `${t.cannot}: ${wrongs[0]}` : t.fine);
     const { ids } = d.ctx.selection;
+    const editing = d.ctx.view.edit.on;
+    this.typeRow.show(editing ? [] : ids);
+    this.stationLinkRow.show(editing ? [] : ids);
     const one = ids.length === 1 ? ids[0]! : null;
     const oneRow = one === null ? null : rowOf(d.host().design, one);
     const isShape = oneRow !== null && (oneRow.type === api.PART_TYPES.Hull || oneRow.type === api.PART_TYPES.Mesh);
@@ -344,5 +386,7 @@ export class ThingCard implements InteriorPanel {
     const how = meets(d, pickedThings(d));
     this.walk.hidden = how === '';
     setText(this.walk, how);
+    this.modPartId = oneRow ? oneRow.id : null;
+    this.modBehaviors.show(oneRow ? (oneRow.group ?? '') : null, oneRow ? oneRow.id : null);
   }
 }

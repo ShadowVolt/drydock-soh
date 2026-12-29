@@ -16,6 +16,7 @@ import { rowLabel } from '../view/picking';
 import type { Box } from '../view/ship-scene';
 import { keptRoomOf } from './body/room-net';
 import { inCellOrder, type ElementMode } from './edit-selection';
+import { partCapabilities } from '../view/part-capabilities';
 import { rowOf } from '../view/part-rows';
 import type { Topology } from '../../shared/packed-topology';
 import { pointsOfFace } from './edit-selection';
@@ -125,18 +126,17 @@ export function switchOn(faces: readonly api.Face[], axis: Axis, label: string):
   return { sym, ask: TEXT.symmetry.halvesDiffer(label, TEXT.ship.side(axis, sign), TEXT.ship.side(axis, (-sign) as 1 | -1)) };
 }
 
-/** The faces the switch works on for part `id`: a Hull or Mesh part's own; null for any other part or none. */
+/** The faces the switch works on for part `id`: a symmetry-capable mesh-base part's own; null for any other part or none. */
 function switchFaces(d: api.Design, id: number): readonly api.Face[] | null {
   const p = rowOf(d, id);
-  if (!p || !SWITCHABLE.has(p.typeName)) return null;
+  if (!p || !partCapabilities(p.type).canSymmetry) return null;
   return api.shownFaces(d, id)?.faces ?? null;
 }
-const SWITCHABLE = new Set(['Hull', 'Mesh', 'Window']);
 
-/** Whether the switch is for part `id`: a Hull or Mesh part, or the walls of a room that has a net. */
+/** Whether the switch is for part `id`: a symmetry-capable mesh-base part, or the walls of a room that has a net. */
 export function takesSymmetry(d: api.Design, c: api.Companion, id: number): boolean {
   const p = rowOf(d, id);
-  return p !== null && p !== undefined && (SWITCHABLE.has(p.typeName) || keptRoomOf(c, id) !== null);
+  return p !== null && (partCapabilities(p.type).canSymmetry || keptRoomOf(c, id) !== null);
 }
 
 /**

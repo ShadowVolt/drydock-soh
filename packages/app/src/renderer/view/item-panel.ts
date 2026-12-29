@@ -21,6 +21,8 @@ import { DoorRows, type DoorRowExtras } from '../model/door-rows';
 import { ModuleRow } from '../systems/module-row';
 import { BelongsRow } from './belongs-row';
 import { RoomRow } from './room-row';
+import { StationLinkRow } from './station-link-row';
+import { TypeRow } from './type-row';
 import { Follower } from '../interior/follow';
 import { roomRefOf, type RoomListRow } from '../../shared/interior-protocol';
 import { BothSidesRow } from './both-sides-row';
@@ -28,6 +30,8 @@ import { StandsOnRow } from './stands-on-row';
 import { BodyParts, SizeRow } from '../model/body/body-parts';
 import { PrimitiveCard } from '../model/primitive-card';
 import { PieceRow } from './piece-row';
+import { ModBehaviorsSection } from './mod-behaviors-section';
+import { ModFeatureRegistry } from '../mods/feature-registry';
 
 type Group = 'location' | 'moveBy' | 'turn' | 'heading' | 'width' | 'median' | 'pickMoveBy';
 const AXES = ['X', 'Y', 'Z'] as const;
@@ -75,6 +79,10 @@ export class ItemPanel {
   private readonly moduleRow: ModuleRow;
   /** What one selected panel, berth name or tied part belongs to (belongs-row.ts). */
   private readonly belongsRow: BelongsRow;
+  /** Explicit station-set Attach/Detach controls (station-link-row.ts). */
+  private readonly stationLinkRow: StationLinkRow;
+  /** Categorized part-type picker (type-row.ts). */
+  private readonly typeRow: TypeRow;
   private readonly roomRow: RoomRow;
   private readonly roomFollower: Follower<'rooms'>;
   private roomRowsNow: readonly RoomListRow[] = [];
@@ -90,6 +98,10 @@ export class ItemPanel {
   private readonly bodyParts: BodyParts;
   /** With one turret selected: which piece G, R, S and the handles act on. */
   private readonly pieceRow: PieceRow;
+  /** Structured Mod Behaviors inspector section for one selected part. */
+  private readonly modBehaviors: ModBehaviorsSection;
+  private modPartId: number | null = null;
+  private readonly modRegistry: ModFeatureRegistry;
 
   /**
    * `door`: the page's door preview, what runs Play (Door › Play Door for a door), Door › Edit Motion… with whether it
@@ -135,6 +147,15 @@ export class ItemPanel {
     this.pieceRow = new PieceRow(ctx.selection, () => this.host.design);
     this.moduleRow = new ModuleRow({ host: () => this.ctx.session.host, status: ctx.status });
     this.belongsRow = new BelongsRow(ctx);
+    this.stationLinkRow = new StationLinkRow({
+      host: () => this.ctx.session.host,
+      status: ctx.status,
+    });
+    this.typeRow = new TypeRow({
+      host: () => this.ctx.session.host,
+      showGameParts: () => this.ctx.gameParts?.shown() ?? false,
+      status: ctx.status,
+    });
     this.roomRow = new RoomRow({
       host: () => this.ctx.session.host,
       rooms: () => this.roomRowsNow,
@@ -155,7 +176,19 @@ export class ItemPanel {
     this.bothSidesRow = new BothSidesRow(ctx);
     this.primitiveCard = new PrimitiveCard(ctx, door?.onConvertToLoft);
     this.bodyParts = new BodyParts(ctx, door?.onConvertToLoft);
-    this.element.append(this.pieceRow.element, this.moduleRow.element, this.roomRow.element, this.belongsRow.element, this.bothSidesRow.element, this.standsOnRow.element, this.primitiveCard.element, this.bodyParts.element);
+    this.modRegistry = ctx.modRegistry ?? new ModFeatureRegistry();
+    this.modBehaviors = new ModBehaviorsSection({
+      registry: this.modRegistry,
+      status: ctx.status,
+      onApplyGroup: (nextGroup) => {
+        if (this.modPartId === null) return;
+        void commitEditsOrReport(this.ctx.session.host, 'Mod Behaviors', [api.setPartGroup(this.modPartId, nextGroup || null)], this.ctx.status);
+      },
+    });
+    if (!ctx.modRegistry) {
+      void this.modRegistry.refresh().catch(() => undefined);
+    }
+    this.element.append(this.pieceRow.element, this.typeRow.element, this.moduleRow.element, this.roomRow.element, this.stationLinkRow.element, this.belongsRow.element, this.bothSidesRow.element, this.standsOnRow.element, this.primitiveCard.element, this.bodyParts.element, this.modBehaviors.element);
 
     this.host = ctx.session.host;
     this.unsubHost = this.bindHost();
@@ -189,11 +222,14 @@ export class ItemPanel {
     this.moduleRow.dispose();
     this.roomFollower.stop();
     this.belongsRow.dispose();
+    this.stationLinkRow.dispose();
+    this.typeRow.dispose();
     this.standsOnRow.dispose();
     this.bothSidesRow.dispose();
     this.sizeRow.dispose();
     this.primitiveCard.dispose();
     this.bodyParts.dispose();
+    this.modBehaviors.dispose();
     for (const off of this.offs) off();
     this.unsubHost();
     this.unsubPick();
@@ -362,14 +398,19 @@ export class ItemPanel {
       if (why !== null) el.title = why;
     }
     this.pieceRow.show(!editing);
+    this.typeRow.show(editing ? [] : sel);
     this.moduleRow.show(editing ? [] : sel);
     this.roomRow.show(editing ? [] : sel);
+    this.stationLinkRow.show(editing ? [] : sel);
     this.belongsRow.show(editing ? [] : sel);
     this.standsOnRow.show(editing ? [] : sel);
     this.bothSidesRow.show(editing ? [] : sel);
     this.sizeRow.show(editing || sel.length !== 1 ? [] : ok.filter((id) => id === sel[0]));
     this.primitiveCard.show(editing ? [] : sel);
     this.bodyParts.show(sel);
+    const modPart = !editing && sel.length === 1 ? rowOf(d, sel[0]!) : null;
+    this.modPartId = modPart ? modPart.id : null;
+    this.modBehaviors.show(modPart ? (modPart.group ?? '') : null, modPart ? modPart.id : null);
     this.apply.disabled = !snap || why !== null;
     this.apply.title = why ?? TEXT.item.applyTip;
     for (const s of this.unitSpans) s.textContent = units;

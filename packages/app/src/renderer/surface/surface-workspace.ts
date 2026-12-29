@@ -388,7 +388,7 @@ class SurfaceTab {
       });
       strips.shelf.append(this.eyedropper.button);
     }
-    // Marks, panel lines, lenses and the two routes (sheets/routes.ts): the rows of the picked ones have a group of their own,
+    // Marks, panel lines, lenses, mod displays, mod lights and the two routes (sheets/routes.ts): the rows of the picked ones have a group of their own,
     // and their buttons follow the eyedropper's on the shelf.
     const mounted = mountSheetTools(ctx, {
       column,
@@ -398,6 +398,8 @@ class SurfaceTab {
       openPane: () => void tools.openEditor(),
     }, tools.sheetTools);
     this.offs.push(() => mounted.dispose());
+    // Keep the ModDisplayTool registry refreshed when the Surface workspace mounts.
+    void tools.sheetTools.modDisplay.registry.refresh().catch(() => undefined);
     return mounted.parts;
   }
 

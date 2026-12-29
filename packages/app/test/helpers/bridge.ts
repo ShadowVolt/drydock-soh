@@ -175,6 +175,7 @@ export class FakeBridge implements DrydockBridge {
   async notesCopies(): Promise<[]> { return []; }
   async readNotes(): Promise<string | null> { return null; }
   async skyPlace(): Promise<number> { return 104; }
+  async mods() { return { mods: [], left: [] }; }
   onNotice() { return () => {}; }
   onClaudeFile() { return () => {}; }
   claudeFileDone() {}

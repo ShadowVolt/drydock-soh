@@ -5,6 +5,7 @@
 
 use super::canopy::resolve_room_group;
 use super::contents::{own_parts, room_contents};
+use super::display_tags::{join_room_and_mod_tags, split_room_and_mod_tags};
 use super::extent::{is_filled, middle_of, part_bounds, refuse, walked_bounds, walked_space};
 use super::filled::filled;
 use super::given::RoomRef;
@@ -79,18 +80,20 @@ pub fn set_part_room<'a>(before: &State, ids: &[PartId], room: Option<&RoomRef>)
         None => String::new(),
     };
     let target_key: Option<Text> = room.and_then(|rref| w.key(rref).ok());
-    let group_u16: Option<Arc<[u16]>> = if target_group.is_empty() {
-        None
-    } else {
-        Some(target_group.encode_utf16().collect::<Vec<u16>>().into())
-    };
-
-    // Update header.group on all selected parts in one design change.
+    // Update header.group on all selected parts in one design change, preserving trailing `#osd`/`#osm` tags.
     let mut updated = Vec::with_capacity(ids.len());
     let mut changed_ids = Vec::with_capacity(ids.len());
     for id in ids {
         let Some(orig) = w.design().parts.held(*id) else { continue };
-        let next = orig.with_header(PartHeader { group: group_u16.clone(), ..orig.header.clone() });
+        let orig_group = group_text(orig);
+        let (_, mod_tags) = split_room_and_mod_tags(&orig_group);
+        let combined = join_room_and_mod_tags(&target_group, mod_tags);
+        let group_u16: Option<Arc<[u16]>> = if combined.is_empty() {
+            None
+        } else {
+            Some(combined.encode_utf16().collect::<Vec<u16>>().into())
+        };
+        let next = orig.with_header(PartHeader { group: group_u16, ..orig.header.clone() });
         updated.push(Arc::new(next));
         changed_ids.push(*id);
     }
@@ -212,7 +215,7 @@ pub fn sync_room_groups<'a>(before: &State, room: &RoomRef) -> Result<Made<'a>, 
         .design()
         .parts
         .iter()
-        .any(|p| !member_set.contains(&p.id) && group_text(p) == want_name);
+        .any(|p| !member_set.contains(&p.id) && split_room_and_mod_tags(&group_text(p)).0 == want_name);
     let can_reclaim = !want_name.is_empty()
         && cur_group != want_name
         && !TAKEN_GROUPS.contains(&want_name.as_str())
@@ -229,7 +232,6 @@ pub fn sync_room_groups<'a>(before: &State, room: &RoomRef) -> Result<Made<'a>, 
     };
 
     if !target_group.is_empty() {
-        let group_u16: Arc<[u16]> = target_group.encode_utf16().collect::<Vec<u16>>().into();
         let mut sorted_ids: Vec<PartId> = member_set.into_iter().collect();
         sorted_ids.sort_unstable();
         let mut updated = Vec::new();
@@ -240,10 +242,14 @@ pub fn sync_room_groups<'a>(before: &State, room: &RoomRef) -> Result<Made<'a>, 
                 continue;
             }
             let g = group_text(orig);
-            if has_mod_tag(&g) || g == target_group {
+            let (prefix, mod_tags) = split_room_and_mod_tags(&g);
+            // Leave bare tag-only parts (`#osd1-status`) and parts with non-trailing mod tags untouched.
+            if has_mod_tag(prefix) || (prefix.is_empty() && !mod_tags.is_empty()) || prefix == target_group {
                 continue;
             }
-            updated.push(Arc::new(orig.with_header(PartHeader { group: Some(group_u16.clone()), ..orig.header.clone() })));
+            let combined = join_room_and_mod_tags(&target_group, mod_tags);
+            let group_u16: Arc<[u16]> = combined.encode_utf16().collect::<Vec<u16>>().into();
+            updated.push(Arc::new(orig.with_header(PartHeader { group: Some(group_u16), ..orig.header.clone() })));
             changed_ids.push(id);
         }
         if !updated.is_empty() {
@@ -253,4 +259,36 @@ pub fn sync_room_groups<'a>(before: &State, room: &RoomRef) -> Result<Made<'a>, 
     }
 
     Ok(w.finish(before))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interior::proof::kit::{also, room, rooms, ship};
+    use crate::format::part_types::{HULL, MESH};
+
+    #[test]
+    fn set_part_room_preserves_trailing_mod_tags() {
+        let s = ship([-30.0, -20.0, -15.0], [50.0, 20.0, 15.0], &[]);
+        let hull = s.design().parts.iter().find(|p| p.ty == HULL).unwrap().id;
+        let s = also(&s, &format!(r#"{{"op":"makeRoom","args":[{{"inside":{hull}}},{{"name":"Bridge"}}]}}"#));
+        let s = also(&s, r#"{"op":"makeRoom","args":[{"starter":"box","size":[12,12,10],"frame":[1,0,0,24,0,1,0,0,0,0,1,0,0,0,0,1]},{"name":"Main Bridge"}]}"#);
+        let orig_group = "Bridge #osm1-anim-spin-z-s60 #osm1-light-ffaa22-r40-bon";
+        let s = also(&s, &format!(r#"{{"op":"addPartOfType","args":["Mesh",{{"faces":{{"shapes":[{{"shape":"box","args":[[1,1,1],[2,2,2]]}}]}}}},{{}},{{"group":"{orig_group}"}}]}}"#));
+        let id = s.design().parts.iter().filter(|p| p.ty == MESH && group_text(p) == orig_group).map(|p| p.id).next().unwrap();
+        let k2 = rooms(&s).rooms.iter().find(|(_, r)| r.name == "Main Bridge").unwrap().0.to_string();
+        let main_group = room(&s, "Main Bridge").light[0].group.to_string();
+
+        let s_moved = also(&s, &format!(r#"{{"op":"setPartRoom","args":[[{id}],"{k2}"]}}"#));
+        assert_eq!(
+            group_text(s_moved.design().parts.held(id).unwrap()),
+            format!("{main_group} #osm1-anim-spin-z-s60 #osm1-light-ffaa22-r40-bon")
+        );
+
+        let s_cleared = also(&s_moved, &format!(r#"{{"op":"setPartRoom","args":[[{id}],null]}}"#));
+        assert_eq!(
+            group_text(s_cleared.design().parts.held(id).unwrap()),
+            "#osm1-anim-spin-z-s60 #osm1-light-ffaa22-r40-bon"
+        );
+    }
 }

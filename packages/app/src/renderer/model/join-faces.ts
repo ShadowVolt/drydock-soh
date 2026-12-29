@@ -6,19 +6,20 @@ import * as api from '@drydock-soh/core/api';
 import { TEXT } from '../../shared/text';
 import type { StatusFn } from '../status-message';
 import { commitEditsOrReport } from '../workspaces';
+import { partCapabilities } from '../view/part-capabilities';
 import { rowOf } from '../view/part-rows';
 
 type Live = api.Companion['symmetry'];
 type Links = api.Companion['links'];
 
 /** Join Faces on the faces `elements` names of part `part`. */
-export function joinFacesEdits(part: number, elements: api.MeshElements, live: Live, links: Links = {}): api.Edit[] {
-  return api.handEdits([api.joinFaces(part, elements as api.FaceSelector)], { symmetry: live, links });
+export function joinFacesEdits(part: number, elements: api.MeshElements, live: Live, links: Links = {}, state?: number): api.Edit[] {
+  return api.handEdits([api.joinFaces(part, elements as api.FaceSelector, state !== undefined ? { state } : undefined)], { symmetry: live, links });
 }
 
 /** Join Flat Faces on parts `ids`, one undo step. */
-export function joinFlatEdits(ids: readonly number[], live: Live, links: Links = {}): api.Edit[] {
-  return api.handEdits([api.joinFlatFaces(ids)], { symmetry: live, links });
+export function joinFlatEdits(ids: readonly number[], live: Live, links: Links = {}, state?: number): api.Edit[] {
+  return api.handEdits([api.joinFlatFaces(ids, state !== undefined ? { state } : undefined)], { symmetry: live, links });
 }
 
 /** The status line after a join: what core says it did, or that there was nothing to join. */
@@ -27,12 +28,12 @@ export function joinedLine(notes: readonly string[]): string | null {
   return said ? `${said[0]!.toUpperCase()}${said.slice(1)}.` : null;
 }
 
-/** The kinds of part the hull tools change (core's editable_part): a join of any other is refused. */
-const JOINABLE: ReadonlySet<string> = new Set(['Hull', 'Mesh', 'Room', 'RoomVoid', 'HullVoid', 'Barrier', 'Window']);
-
 /** Those of `ids` that hold faces a join can take. */
 export function joinable(d: api.Design, ids: readonly number[]): number[] {
-  return ids.filter((id) => JOINABLE.has(rowOf(d, id)?.typeName ?? ''));
+  return ids.filter((id) => {
+    const row = rowOf(d, id);
+    return row !== null && partCapabilities(row.type).canJoinFaces;
+  });
 }
 
 /** Object › Join Flat Faces: the selected parts that have faces to join, in one undo step. Core's notes say what was joined. */

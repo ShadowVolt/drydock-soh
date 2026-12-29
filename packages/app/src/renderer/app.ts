@@ -10,6 +10,9 @@ import { actionFor, chordKind, ctrlHeld, withKeys, type Binding } from '../share
 import { SWITCHES } from '../shared/switches';
 import { TEXT } from '../shared/text';
 import { GuidePanel } from './guide/panel';
+import { ModsManagerDialog } from './mods/mods-manager-dialog';
+import { ModFeatureRegistry } from './mods/feature-registry';
+import { ModOverlays } from './view/mod-overlays';
 import { keepsSelectionOut } from './press-selection';
 import { followsPresses } from './pressed-control';
 import { givePageFonts } from './page-fonts';
@@ -78,7 +81,8 @@ import { takeTyped } from './typed-field';
 import { onShownChecks, shownCauses } from './checks/interior-checks';
 import { checksTabTitle } from './checks/problem-list';
 import { receiveRooms } from './interior/saved-rooms';
-import { applyStartRightWidth, doorTabShown, exportModel, importModel, modelViewBack, modelWorkspace, registerToolCancel } from './model/model-workspace';
+import { applyStartRightWidth, doorTabShown, exportModel, importModel, modelViewBack, modelWorkspace, registerToolCancel, setModFeatureRegistry, setModMotionPlayback } from './model/model-workspace';
+import { setFurnishModRegistry } from './interior/shelf-furnish';
 import { bindExclusive, planeOf, ReferenceSelection } from './model/reference-selection';
 import { addPictures } from './model/references-panel';
 import { approveLinks } from './view/link-approval';
@@ -124,6 +128,15 @@ async function start(): Promise<void> {
   applyStartRightWidth(document.documentElement, window.innerWidth);
   window.addEventListener('resize', () => applyStartRightWidth(document.documentElement, window.innerWidth));
   const bridge = window.drydock;
+  const modRegistry = new ModFeatureRegistry();
+  let readSelectedParts = (): readonly unknown[] => [];
+  let bundlePack = (_id: string): void => undefined;
+  const modsDialog = new ModsManagerDialog(undefined, undefined, {
+    getSelectedParts: () => readSelectedParts(),
+    onReloaded: () => void modRegistry.refresh().catch(() => undefined),
+    onBundled: (id) => bundlePack(id),
+  });
+  (window as { drydockMods?: { onOpen?(fn: () => void): () => void } }).drydockMods?.onOpen?.(() => modsDialog.open());
   // What main has to tell the user about this window (where a recovery copy is kept) stays in the notice bar until they
   // close it. Listened for before the first wait, so a notice sent as the page loads isn't missed.
   const early: string[] = [];
@@ -148,6 +161,10 @@ async function start(): Promise<void> {
   // The design lives in the window's document worker; the page follows it through the bridge.
   const session = await DocumentSession.start(bridge, new WindowDoc(() => bridgePort(bridge)));
   const selection = new Selection();
+  readSelectedParts = () => {
+    const d = session.host.design;
+    return selection.ids.map((id) => api.getPart(d, id)).filter((p): p is api.Part => p !== null);
+  };
   // The selected reference picture: picking one clears the parts, picking a part clears it.
   const references = new ReferenceSelection();
   bindExclusive(selection, references);
@@ -241,6 +258,7 @@ async function start(): Promise<void> {
   onPickedRooms(renderStatus);
   session.onMessage(status);
   note = (text: string): void => status(text, 'note');
+  bundlePack = (id: string): void => status(`Bundled "${id}" into open ship.`, 'note');
   for (const text of earlyNotes.splice(0)) note(text);
   /** A failure of something the user started (a save, an open) is said in the status bar. */
   const report = (p: Promise<unknown>): void => {
@@ -540,6 +558,7 @@ async function start(): Promise<void> {
     sliders: volumeSliders,
     guide: () => guideCall,
     keyList: playKeys,
+    modRegistry,
     ended: () => {
       maybeIdle();
       if (message === '') view.remindMeasure(); // a problem said on the way out stays
@@ -663,6 +682,56 @@ async function start(): Promise<void> {
   };
   registerGameParts(actions, gameParts, view.shown);
   gameParts.onChange(renderStatus); // after the names took or dropped their part numbers
+  // Shared page-level ModFeatureRegistry & viewport ModOverlays (persisted View › Show Mod Overlays toggle, default true).
+  const MOD_OVERLAYS_PREF_KEY = 'drydock.view.modOverlays';
+  const readModOverlaysPref = (): boolean => {
+    try {
+      return globalThis.localStorage?.getItem(MOD_OVERLAYS_PREF_KEY) !== 'false';
+    } catch {
+      return true;
+    }
+  };
+  const writeModOverlaysPref = (on: boolean): void => {
+    try {
+      globalThis.localStorage?.setItem(MOD_OVERLAYS_PREF_KEY, String(on));
+    } catch {
+      // ignore storage errors in restricted contexts
+    }
+  };
+  const modOverlays = new ModOverlays({
+    registry: modRegistry,
+    getDesign: () => session.host.design,
+    invalidate: () => view.viewport.invalidate(),
+    visible: readModOverlaysPref(),
+  });
+  view.viewport.attachModOverlays(modOverlays);
+  setModFeatureRegistry(modRegistry);
+  setModMotionPlayback(modOverlays);
+  setFurnishModRegistry(modRegistry);
+  const syncModOverlays = (): void => modOverlays.update(view.scene, selection.ids);
+  syncModOverlays();
+  selection.onChange(syncModOverlays);
+  session.onState(syncModOverlays);
+  view.scene.onRedraw(syncModOverlays);
+  let lastOverlayTickMs = performance.now();
+  view.viewport.onAfterRender(() => {
+    if (!modOverlays.isPlayActive() || !modOverlays.isVisible() || preview.on) {
+      lastOverlayTickMs = performance.now();
+      return;
+    }
+    const nowMs = performance.now();
+    const dt = Math.min(0.25, Math.max(0, (nowMs - lastOverlayTickMs) * 0.001));
+    lastOverlayTickMs = nowMs;
+    if (modOverlays.tick(dt)) view.viewport.invalidate();
+  });
+  void modRegistry.refresh().catch(() => undefined);
+  const modsBridge = (window as { drydockMods?: { setModOverlays?(on: boolean): void; onModOverlays?(fn: (on: boolean) => void): () => void } }).drydockMods;
+  const setModOverlaysVisible = (on: boolean): void => {
+    writeModOverlaysPref(on);
+    modOverlays.setVisible(on);
+    if (on) syncModOverlays();
+  };
+  modsBridge?.onModOverlays?.(setModOverlaysVisible);
   // Ctrl+G, Ungroup and the panel lines' own actions, on every tab; the status bar says which group one is inside of.
   registerGroupActions(actions, {
     host: () => session.host, selection, things: view.things, element: view.element, status,
@@ -670,7 +739,7 @@ async function start(): Promise<void> {
     acted: () => view.userActed(),
   });
   registerInteriorActions(actions);
-  const ctx: WorkspaceContext = { session, selection, references, units, gridSnap, status, view, actions, slot, keymap, emulate, keyTip, choices, libraries, effects, gameParts, row: new ViewRow(), left, shelf: new ToolShelf(layout), layout, moves, jobs: jobSwitches({ layout, keymap, keyTip }), goTo: (id) => goTo(id) };
+  const ctx: WorkspaceContext = { session, selection, references, units, gridSnap, status, view, actions, slot, keymap, emulate, keyTip, choices, libraries, effects, gameParts, modRegistry, row: new ViewRow(), left, shelf: new ToolShelf(layout), layout, moves, jobs: jobSwitches({ layout, keymap, keyTip }), goTo: (id) => goTo(id) };
   const host = $('workspace');
   let current: Workspace | null = null;
   const show = (w: Workspace): void => {

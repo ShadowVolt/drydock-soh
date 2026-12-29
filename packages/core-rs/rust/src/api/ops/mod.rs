@@ -13,6 +13,7 @@ pub mod ask;
 pub mod ask_surface;
 pub mod call;
 pub mod clouds;
+pub mod displays;
 pub mod doc;
 pub mod draw;
 pub mod fight;
@@ -56,6 +57,7 @@ pub fn register(ops: &mut Ops) {
     ground::register(ops);
     clouds::register(ops);
     fight::register(ops);
+    displays::register(ops);
     call::register(ops);
     read::register(ops);
     tools::register(ops);

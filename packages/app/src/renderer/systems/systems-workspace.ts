@@ -6,6 +6,7 @@
 import './systems.css';
 import * as api from '@drydock-soh/core/api';
 import { TEXT } from '../../shared/text';
+import { SYSTEM_MARKER_KEYS, type SystemMarkerKey } from '../../shared/mods/protocol';
 import type { SystemsView } from '../../shared/doc-protocol';
 import { REPORT_WIDTHS } from '../../shared/layout';
 import type { DocumentHost } from '../document';
@@ -18,8 +19,10 @@ import { CrewView } from './crew-view';
 import { ModuleRow } from './module-row';
 import { qualityField, type QualityField } from './quality-field';
 import { ShipPanel } from './ship-panel';
+import { SYSTEM_MARKER_LABELS, SystemMarkerTool, formatMarkerCoords } from './system-marker-tool';
 import { TurretView } from './turret-view';
 import { drawReport, reportText } from './report-view';
+import { systemMarkerEntries, volumeRows } from './volume-rows';
 import { hullDetails, volumeSliders, type VolumeSliders } from './volume-sliders';
 
 export { PREVIEW_DELAY_MS } from './volume-sliders';
@@ -34,6 +37,14 @@ let reportOpen = false;
 export const SYSTEMS_COLUMN = { min: 360, max: 720 } as const;
 /** The width it was dragged to, kept while the page lives. */
 let columnWidth: number | null = null;
+
+interface SystemMarkerRowEls {
+  readonly root: HTMLElement;
+  readonly label: HTMLElement;
+  readonly status: HTMLElement;
+  readonly pinBtn: HTMLButtonElement;
+  readonly clearBtn: HTMLButtonElement;
+}
 
 class SystemsPanel {
   readonly element = el('div');
@@ -60,6 +71,10 @@ class SystemsPanel {
   private readonly crewView: CrewView;
   /** The selected turret's map of blocked shots (turret-view.ts). */
   private readonly turretView: TurretView;
+  /** Interactive 3D pin placement/dragging controller for all 9 canonical system markers. */
+  private readonly markerTool: SystemMarkerTool;
+  private readonly markersSection = el('section', 'sys-markers');
+  private readonly markerRows = new Map<SystemMarkerKey, SystemMarkerRowEls>();
 
   private host: DocumentHost;
   private offHost: () => void;
@@ -116,7 +131,13 @@ class SystemsPanel {
     head.append(this.reportHead, copy, close);
     this.report.append(head, this.reportHull, this.reportEl);
 
-    this.volumesHalf.append(this.sliders.element);
+    this.volumesHalf.append(this.sliders.element, this.buildSystemMarkersSection());
+    this.markerTool = new SystemMarkerTool({
+      host: () => this.host,
+      view: ctx.view,
+      status: ctx.status,
+      onChange: () => this.drawSystemMarkers(),
+    });
     this.shipHalf.append(this.shipFailed, this.shipPanel.element, this.crewView.element);
     this.aside.append(this.volumesHalf, this.shipHalf, foot);
     // The report and the box of what changes lie over the view's edge, so nothing in the column moves as they come and go.
@@ -144,7 +165,10 @@ class SystemsPanel {
     if (columnWidth !== null) width(columnWidth);
     this.element.append(viewFrame(ctx, 'systems', this.aside), this.aside, beside, splitter(this.element, { ...SYSTEMS_COLUMN, width }));
 
-    this.offHost = this.host.onChange(() => this.turretView.changed());
+    this.offHost = this.host.onChange(() => {
+      this.turretView.changed();
+      this.markerTool.refresh();
+    });
     this.offs.push(
       ctx.row.put({ start: ctx.jobs.systems.element }),
       ctx.jobs.systems.onChange(() => this.showHalf()),
@@ -159,7 +183,12 @@ class SystemsPanel {
         // Another design: nothing of the last one carries over.
         this.offHost();
         this.host = ctx.session.host;
-        this.offHost = this.host.onChange(() => this.turretView.changed());
+        this.offHost = this.host.onChange(() => {
+          this.turretView.changed();
+          this.markerTool.refresh();
+        });
+        this.markerTool.cancel();
+        this.markerTool.refresh();
         this.clearCrewTimer();
         this.shipPanel.reset();
         // A turret of the design before has nothing to do with the one that has its id here.
@@ -172,6 +201,112 @@ class SystemsPanel {
     this.showHalf();
     this.showReport(reportOpen);
     this.showPicked();
+    this.drawSystemMarkers();
+  }
+
+  private buildSystemMarkersSection(): HTMLElement {
+    const section = this.markersSection;
+    section.style.marginTop = '8px';
+    section.style.paddingTop = '4px';
+    section.style.borderTop = '1px solid var(--line)';
+    const heading = el('h3', 'sys-markers-head', 'System Markers');
+    const help = el('p', 'detail', 'Pin custom 3D positions for mod events and effects, or leave on Auto.');
+    const list = el('div', 'sys-markers-list');
+    list.style.display = 'flex';
+    list.style.flexDirection = 'column';
+    list.style.gap = '2px';
+
+    for (const key of SYSTEM_MARKER_KEYS) {
+      const root = el('div', 'sys-marker-row');
+      root.dataset.sysMarker = key;
+      root.style.display = 'grid';
+      root.style.gridTemplateColumns = 'minmax(0, 1fr) auto auto';
+      root.style.gap = '2px 4px';
+      root.style.alignItems = 'center';
+      root.style.padding = '2px 0';
+      root.style.borderTop = '1px solid var(--line)';
+
+      const info = el('div', 'sys-marker-info');
+      info.style.display = 'flex';
+      info.style.flexDirection = 'column';
+      info.style.minWidth = '0';
+
+      const label = el('span', 'sys-marker-label', SYSTEM_MARKER_LABELS[key]);
+      label.style.color = 'var(--text)';
+      label.style.fontSize = '12px';
+
+      const status = el('span', 'sys-marker-status', 'Auto');
+      status.style.color = 'var(--text-dim)';
+      status.style.fontSize = '11px';
+
+      info.append(label, status);
+
+      const pinBtn = el('button', 'sys-marker-pin', 'Pin Location');
+      pinBtn.type = 'button';
+      pinBtn.dataset.sysMarkerPin = key;
+      pinBtn.style.fontSize = '11px';
+      pinBtn.style.padding = '2px 6px';
+      pinBtn.title = `Click in the 3D view to pin ${SYSTEM_MARKER_LABELS[key]} (#osm1-x-sys-${key})`;
+      pinBtn.addEventListener('click', () => this.markerTool.togglePin(key));
+
+      const clearBtn = el('button', 'sys-marker-clear', 'Clear');
+      clearBtn.type = 'button';
+      clearBtn.dataset.sysMarkerClear = key;
+      clearBtn.hidden = true;
+      clearBtn.style.fontSize = '11px';
+      clearBtn.style.padding = '2px 6px';
+      clearBtn.title = `Clear custom location for ${SYSTEM_MARKER_LABELS[key]} (return to Auto)`;
+      clearBtn.addEventListener('click', () => void this.markerTool.clear(key));
+
+      root.append(info, pinBtn, clearBtn);
+      list.append(root);
+      this.markerRows.set(key, { root, label, status, pinBtn, clearBtn });
+    }
+
+    section.append(heading, help, list);
+    return section;
+  }
+
+  private drawSystemMarkers(): void {
+    const markers = this.markerTool.markers();
+    const active = this.markerTool.activeKey;
+    const rows = this.sliders.view ? volumeRows(this.sliders.view) : [];
+    const entries = new Map(systemMarkerEntries(rows).map((e) => [e.key, e]));
+
+    for (const key of SYSTEM_MARKER_KEYS) {
+      const els = this.markerRows.get(key);
+      if (!els) continue;
+      const point = markers[key] ?? null;
+      const isSet = point !== null;
+      const isArmed = active === key;
+      const entry = entries.get(key);
+
+      els.root.dataset.hasVolumeRow = entry?.hasVolumeRow ? '1' : '0';
+      els.root.dataset.markerState = isSet ? 'custom' : 'auto';
+
+      const statusText = isArmed
+        ? 'Click in view…'
+        : isSet
+          ? formatMarkerCoords(point)
+          : entry?.hasVolumeRow
+            ? 'Auto'
+            : 'Auto (no volume row)';
+      setText(els.status, statusText);
+      els.status.style.color = isArmed
+        ? 'var(--accent-strong)'
+        : isSet
+          ? 'var(--text)'
+          : 'var(--text-dim)';
+
+      setText(els.pinBtn, isArmed ? 'Cancel Pin' : isSet ? 'Move Pin' : 'Pin Location');
+      els.pinBtn.setAttribute('aria-pressed', String(isArmed));
+      els.pinBtn.style.background = isArmed ? 'var(--bg-pressed)' : '';
+      els.pinBtn.style.borderColor = isArmed ? 'var(--accent)' : '';
+      els.pinBtn.style.color = isArmed ? 'var(--text-strong)' : '';
+
+      els.clearBtn.hidden = !isSet;
+      els.clearBtn.disabled = !isSet;
+    }
   }
 
   /** A row of the stations was clicked: its part is selected and framed in the view. */
@@ -227,6 +362,7 @@ class SystemsPanel {
     this.clearCrewTimer();
     this.offHost();
     for (const off of this.offs) off();
+    this.markerTool.dispose();
     this.sliders.dispose();
     this.partRow.dispose();
     this.turretView.dispose();
@@ -234,10 +370,11 @@ class SystemsPanel {
   }
 
   key(e: KeyboardEvent): boolean {
+    if (this.markerTool.key(e)) return true;
     return this.sliders.key(e);
   }
   busy(): boolean {
-    return this.sliders.busy();
+    return this.markerTool.busy() || this.sliders.busy();
   }
   beforeUndo(): Promise<void> {
     return this.sliders.beforeUndo();
@@ -267,6 +404,7 @@ class SystemsPanel {
     if (reportOpen) drawReport(this.reportEl, v.report, was?.report ?? null);
     this.drawCrew(v);
     this.askCrew(v);
+    this.drawSystemMarkers();
     if (this.shipWanted) {
       this.shipWanted = false;
       this.shipPanel.focus();

@@ -1,0 +1,162 @@
+{
+  "id": "announcer",
+  "name": "Ship Announcer",
+  "description": "Bridge-wide prioritized computer voice callouts and configurable alert klaxons.",
+  "version": "1.0.0",
+  "api": [
+    1,
+    2
+  ],
+  "kind": "mod",
+  "displays": [],
+  "uses": [
+    "ship",
+    "events",
+    "contacts",
+    "audio",
+    "packs",
+    "effects"
+  ],
+  "native": "announcer.dll",
+  "native_linux": "announcer.so",
+  "preview": "announcer.wasm",
+  "options": [
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "voice",
+      "name": "Voice Callouts"
+    },
+    {
+      "choices": [
+        {
+          "name": "0%",
+          "value": "0"
+        },
+        {
+          "name": "25%",
+          "value": "25"
+        },
+        {
+          "name": "50%",
+          "value": "50"
+        },
+        {
+          "name": "80%",
+          "value": "80"
+        },
+        {
+          "name": "100%",
+          "value": "100"
+        }
+      ],
+      "default": "80",
+      "id": "voice-volume",
+      "name": "Voice Volume"
+    },
+    {
+      "default": "voice-default",
+      "id": "voice-pack",
+      "name": "Voice Pack",
+      "pack_type": "voice",
+      "type": "pack-ref"
+    },
+    {
+      "choices": [
+        {
+          "name": "Off",
+          "value": "off"
+        },
+        {
+          "name": "Single",
+          "value": "single"
+        },
+        {
+          "name": "Pulse",
+          "value": "pulse"
+        },
+        {
+          "name": "Loop",
+          "value": "loop"
+        }
+      ],
+      "default": "loop",
+      "id": "red-klaxon",
+      "name": "Red Alert Klaxon"
+    },
+    {
+      "choices": [
+        {
+          "name": "Off",
+          "value": "off"
+        },
+        {
+          "name": "Chime",
+          "value": "chime"
+        },
+        {
+          "name": "Pulse",
+          "value": "pulse"
+        }
+      ],
+      "default": "chime",
+      "id": "yellow-klaxon",
+      "name": "Yellow Alert Klaxon"
+    },
+    {
+      "choices": [
+        {
+          "name": "0%",
+          "value": "0"
+        },
+        {
+          "name": "25%",
+          "value": "25"
+        },
+        {
+          "name": "50%",
+          "value": "50"
+        },
+        {
+          "name": "70%",
+          "value": "70"
+        },
+        {
+          "name": "100%",
+          "value": "100"
+        }
+      ],
+      "default": "70",
+      "id": "klaxon-volume",
+      "name": "Klaxon Volume"
+    },
+    {
+      "default": "announcer",
+      "id": "klaxon-pack",
+      "name": "Klaxon Pack",
+      "pack_type": "klaxon",
+      "type": "pack-ref"
+    }
+  ],
+  "mixins": [],
+  "files": {
+    "alert_green.ogg": "6a97f3ad3229ef3c6c0876f16cc31cda126688c92795dd5e9ebb2088dc284512",
+    "announcer.dll": "093cbd2a6e3147df81a26afdb490fb8ea9e6e893d8aa33d3527ead648efd9e3b",
+    "announcer.so": "9c33b4ff89dac510b54d1314bfd993b4ae47c463e2f7c101bba57416912bc5f2",
+    "announcer.wasm": "2f5a313f1b1763acebe0e703e376ede4ef7385c9de38681ae324d2809e0ba9e4",
+    "klaxon.json": "10dc6ade4f6605d9b79970e6b4679c58d9f202e60ddc1d24db6342e28fc077ac",
+    "klaxon_chime.ogg": "9491751155fc2bf6d09f496b79ecae4277a7f8f2aa5d48ea886a163cf745b68d",
+    "klaxon_red.ogg": "f096cdb0cb13ff82f71e6b8f9f4f2e1a122a0242e43f5a82912cca1a2e0e26bf",
+    "klaxon_yellow.ogg": "e263b6d9db8dc7b060051ef703ad7ce74008af9ca8b769ee4cc42b86c4589785",
+    "missile_incoming.ogg": "d42c3aa25cc0cd34acb44df7854144558d0fec93c04b3f19628af0118be2f0e4"
+  }
+}

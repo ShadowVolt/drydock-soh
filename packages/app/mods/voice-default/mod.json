@@ -1,0 +1,41 @@
+{
+  "id": "voice-default",
+  "name": "Default Ship Computer Voice",
+  "description": "Synthesized starship computer voice callouts (Despina).",
+  "version": "1.0.0",
+  "api": [
+    1,
+    1
+  ],
+  "kind": "assets",
+  "pack_type": "voice",
+  "displays": [],
+  "uses": [],
+  "native": null,
+  "native_linux": null,
+  "preview": null,
+  "options": [],
+  "mixins": [],
+  "files": {
+    "alert_green.ogg": "f00a5e35265303c993c56c96448bd07b3aa014451da3c44e7d8aef3ba942565f",
+    "alert_red.ogg": "638b87fd177f390b0bc5c750f204c8562cdb6f864736b70ad43f78ba578a391e",
+    "alert_yellow.ogg": "b518e5be7907056357a24cd1d5fee37062eb54d2ab0109cc84f02a048ff815f3",
+    "ftl_charging.ogg": "454e3e52cfb55d3d8d7ec0ca46fa60bd4e56cd9f25e1540562797e05a8a923aa",
+    "ftl_engaged.ogg": "ab9121c0eded2c9219eb6a431db2bfd3f07c9808788357ececd447fc23098518",
+    "ftl_ready.ogg": "31855cd6f29513b2c1705b172df953c2edee762deb61bc366a8ccb70cbc21df3",
+    "fuel_low.ogg": "0ec7cd3c297c36a4fcceb9b6ecb93b8725fb9258d1b8140a9bedcf9f823778ea",
+    "hull_10.ogg": "45ddacd9fdd5815339f6854dfa32de2f229031898206fbe49ffd1ea416854d25",
+    "hull_25.ogg": "a78521d15ab5028f579f97bb7ced592f35537a1faf236e18375f5b65ec0c1cde",
+    "hull_50.ogg": "3997f2a282d523011301b58e2377aa3884a14854a2f219240eb7d2fe4f6511dd",
+    "hull_75.ogg": "4fd4edfea5e404adfef79dcc2a4e940e70832adcef29fd745799259da6264729",
+    "life_support_low.ogg": "20dbb2eb1c45f792e2c17e45cbd65e347a8aac16d427e0c200025c927febe517",
+    "missile_incoming.ogg": "86675890aed01dbd3d079785fbc0593a0a9334d4c015a95805bcf246c3737573",
+    "power_low.ogg": "818665d0736f4a4c8f67e3a419255904f1debc0a8ba5d5fcdf7a4882e9be38f1",
+    "shields_down.ogg": "74b88f7d6156deed4fd3be706dac7eecc6de183f46d2992fb2cd86827c76bda3",
+    "shields_half.ogg": "a449f1a0c34755a0509610669b938bed9186c8472c57e873fe3e34507c52f7fa",
+    "shields_low.ogg": "41179e17c48fbb584552aefd244ab05d56ac5abbc2f239a007d4ba9603be40b3",
+    "system_damaged.ogg": "e8bbf757cc6de036b8c489b4ab829f5f3e62f0c37d5c5f164bb4228a724e4af1",
+    "system_lost.ogg": "4a1e46b48dafae2e391e182bfc283d39d19e88fe661dc784b3caa9b1b51198c2",
+    "voice.json": "69d4f66b57886e04f91ec7e9b0badc5fec4111163568851c1ee69a77055e2c60"
+  }
+}

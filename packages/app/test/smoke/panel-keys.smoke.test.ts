@@ -126,7 +126,7 @@ describe('the keys after a control of a panel', () => {
     const a = await start();
     await expect.poll(a.names, { timeout: 20_000 }).toHaveLength(2);
     const [first, last] = await a.names();
-    const active = (): Promise<string | null> => a.win.locator('.room-row.active .name').textContent();
+    const active = (): Promise<string | null> => a.win.locator('.sol-row.active .sol-label').textContent();
     await a.pick(last!);
     await a.win.waitForTimeout(500);
     await turns(a, 'Numpad7'); // with Num Lock off, as Playwright presses it, this one says Home
@@ -141,9 +141,9 @@ describe('the keys after a control of a panel', () => {
     await a.key('ArrowDown');
     await expect.poll(active, { timeout: 5_000 }).toBe(last);
 
-    const list = a.win.locator('.room-row').first().locator('xpath=ancestor::*[@role="tree"]');
+    const list = a.win.locator('.sol-row').first().locator('xpath=ancestor::*[@role="tree"]');
     await list.evaluate((e: HTMLElement) => e.blur());
-    await a.win.locator('.rooms-list input:visible').last().focus();
+    await a.win.locator('.sol-root input:visible').last().focus();
     await a.key('Tab');
     expect(await focused(list)).toBe(true);
     const camera = await data(a, 'camera');

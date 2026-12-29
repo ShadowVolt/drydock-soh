@@ -6,6 +6,7 @@ import type * as api from '@drydock-soh/core/api';
 import type { RoomId, RoomListRow } from '../../shared/interior-protocol';
 import { TEXT } from '../../shared/text';
 import { isEligibleForRoom } from '../outliner/tree';
+import { splitRoomAndModTags } from '../mods/tag-codec';
 import { rowOf } from './part-rows';
 
 const MIXED_VALUE = '__mixed__';
@@ -22,18 +23,24 @@ function groupOfPart(design: api.Design, id: number): string {
 
 function roomIdForGroup(design: api.Design, companion: api.Companion, rooms: readonly RoomListRow[], group: string): RoomId | null {
   if (!group) return null;
+  const { room } = splitRoomAndModTags(group);
+  if (!room) return null;
   const recs = companion.rooms?.rooms ?? {};
   // Tracked rooms match only their actual .SoH game group (never display name alone).
   for (const r of rooms) {
     if (r.key !== null) {
-      if (r.gameGroup !== undefined && r.gameGroup === group) return r.id;
+      if (r.gameGroup !== undefined && splitRoomAndModTags(r.gameGroup).room === room) return r.id;
       const rec = recs[r.key];
-      if (rec?.light.some((l) => l.group === group)) return r.id;
+      if (rec?.light.some((l) => splitRoomAndModTags(l.group).room === room)) return r.id;
     }
   }
   for (const r of rooms) {
     if (r.key === null) {
-      if (r.gameGroup === group || r.parts.some((p) => groupOfPart(design, p) === group) || r.name === group) return r.id;
+      if (
+        (r.gameGroup !== undefined && splitRoomAndModTags(r.gameGroup).room === room) ||
+        r.parts.some((p) => splitRoomAndModTags(groupOfPart(design, p)).room === room) ||
+        splitRoomAndModTags(r.name).room === room
+      ) return r.id;
     }
   }
   return null;
@@ -48,7 +55,7 @@ export class RoomRow {
   constructor(private readonly opts: RoomRowOptions) {
     const t = TEXT.interior.roomPart;
     this.element = document.createElement('div');
-    this.element.className = 'prop room-row';
+    this.element.className = 'prop part-room-row';
     this.element.hidden = true;
     const label = document.createElement('span');
     label.textContent = t.room;

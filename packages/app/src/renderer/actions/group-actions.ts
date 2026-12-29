@@ -9,7 +9,8 @@ import type { DocumentHost } from '../document';
 import type { StatusFn } from '../status-message';
 import { FloatingMenu } from '../view/floating-menu';
 import { labelOf, type Selection } from '../view/picking';
-import { groupOfAll, groupsOf, wholeGroups, type Groups, type Things } from '../view/things';
+import { groupOfAll, groupParts, groupsOf, wholeGroups, type Groups, type Things } from '../view/things';
+import { partCapabilities } from '../view/part-capabilities';
 import { rowOf } from '../view/part-rows';
 import { commitEditsOrReport } from '../workspaces';
 import type { ActionRegistry, Availability } from './registry';
@@ -65,17 +66,84 @@ export function registerGroupActions(r: ActionRegistry, d: GroupDeps): () => voi
     return [...new Set([...ids.filter((id) => d.things.hullsUnder(id).length), ...d.things.linesTouching(ids)])];
   };
   /** The picked parts that could be panel lines and aren't. */
-  const loose = (): number[] => d.selection.ids.filter((id) => ['Mesh', 'Decal'].includes(rowOf(d.host().design, id)?.typeName ?? '') && !d.things.hullsUnder(id).length);
+  const loose = (): number[] => d.selection.ids.filter((id) => {
+    const r = rowOf(d.host().design, id);
+    return r !== null && partCapabilities(r.type).canJoinSeparate && (r.typeName === 'Mesh' || r.typeName === 'Decal') && !d.things.hullsUnder(id).length;
+  });
   const needsLines = (): Availability => (!d.selection.ids.length ? TEXT.menu.needsParts : lines().length ? true : t.noLines);
+
+  const partialMixedGroups = (g: Groups, ids: readonly number[], off: ReadonlySet<number>): string[] => {
+    const sel = new Set(ids);
+    const wholeSet = new Set(wholeGroups(g, ids, off));
+    return Object.keys(g).filter((k) => !wholeSet.has(k) && (g[k]!.rooms?.length ?? 0) > 0 && g[k]!.parts.some((id) => sel.has(id)));
+  };
 
   const add = (id: Parameters<ActionRegistry['register']>[0], available: () => Availability, run: (at?: readonly [number, number]) => void): (() => void) =>
     r.register(id, { available, run: (at) => (run(at), d.acted()) }, 'object');
   const offs = [
     add('object.group', canGroup, group),
-    add('object.ungroup', () => (!d.selection.ids.length ? TEXT.menu.needsParts : wholeGroups(groups(), d.selection.ids, d.things.off()).length ? true : t.notGroup), () => {
+    add('object.ungroup', () => {
+      if (!d.selection.ids.length) return TEXT.menu.needsParts;
       const g = groups();
-      const keys = wholeGroups(g, d.selection.ids, d.things.off());
-      void commit(t.ungroupStep, keys.map((k) => api.ungroup(k)), () => t.ungrouped(keys.map((k) => g[k]!.name).join(', ')));
+      const off = d.things.off();
+      return wholeGroups(g, d.selection.ids, off).length || partialMixedGroups(g, d.selection.ids, off).length ? true : t.notGroup;
+    }, () => {
+      const g = groups();
+      const off = d.things.off();
+      const sel = new Set(d.selection.ids);
+      const wholeKeys = wholeGroups(g, d.selection.ids, off);
+      const wholeSet = new Set(wholeKeys);
+      const partialKeys = partialMixedGroups(g, d.selection.ids, off);
+      const edits: api.Edit[] = [];
+      const ungroupedNames: string[] = [];
+      const visited = new Set<string>();
+      let touchedMixed = false;
+      const collectNestedPartGroups = (parentKey: string, isWholeParent: boolean): void => {
+        for (const [ck, cg] of Object.entries(g)) {
+          if (cg.within !== parentKey || visited.has(ck)) continue;
+          visited.add(ck);
+          if ((cg.rooms?.length ?? 0) === 0) {
+            const members = groupParts(g, ck);
+            if (isWholeParent || (members.length > 0 && members.every((id) => sel.has(id) || off.has(id)) && members.some((id) => sel.has(id)))) {
+              if (members.length > 0 || cg.parts.length > 0) {
+                edits.push(api.ungroup(ck));
+                ungroupedNames.push(cg.name);
+              }
+            }
+          } else {
+            const subDirect = isWholeParent ? [...cg.parts] : cg.parts.filter((id) => sel.has(id));
+            if (subDirect.length > 0) {
+              edits.push(api.setGroup(ck, { remove: [...new Set(subDirect)] }));
+              touchedMixed = true;
+            }
+            collectNestedPartGroups(ck, isWholeParent);
+          }
+        }
+      };
+      for (const k of [...wholeKeys, ...partialKeys]) {
+        if (visited.has(k)) continue;
+        visited.add(k);
+        const entry = g[k]!;
+        if ((entry.rooms?.length ?? 0) > 0) {
+          const isWhole = wholeSet.has(k);
+          const direct = isWhole ? [...entry.parts] : entry.parts.filter((id) => sel.has(id));
+          if (direct.length > 0) {
+            edits.push(api.setGroup(k, { remove: [...new Set(direct)] }));
+            touchedMixed = true;
+          }
+          collectNestedPartGroups(k, isWhole);
+        } else {
+          edits.push(api.ungroup(k));
+          ungroupedNames.push(entry.name);
+        }
+      }
+      if (!edits.length) return;
+      void commit(t.ungroupStep, edits, () => {
+        const parts: string[] = [];
+        if (ungroupedNames.length) parts.push(t.ungrouped(ungroupedNames.join(', ')));
+        if (touchedMixed) parts.push(TEXT.outliner.ungroupPartsOnly);
+        return parts.join(' ');
+      });
     }),
     add('select.panelLines', needsLines, () => {
       const off = d.things.off();

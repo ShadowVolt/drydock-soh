@@ -128,9 +128,10 @@ export class AboardLight {
     const rgb = (i: number): Rgb => [rooms[i * EACH]!, rooms[i * EACH + 1]!, rooms[i * EACH + 2]!];
     const blocked = (i: number): boolean => rooms[i * EACH + 3] === 1;
     this.names.forEach((name, i) => {
+      const interior = i !== FIXED.outside;
       // A window has the light all windows have, and over it the glow of its room.
-      if (GLOWS.some((g) => name.startsWith(g))) pool[i]!.set(rgb(FIXED.windows), blocked(FIXED.windows), rgb(i));
-      else pool[i]!.set(rgb(i), blocked(i));
+      if (GLOWS.some((g) => name.startsWith(g))) pool[i]!.set(rgb(FIXED.windows), blocked(FIXED.windows), rgb(i), interior);
+      else pool[i]!.set(rgb(i), blocked(i), [0, 0, 0], interior);
     });
     this.sun = blocked(FIXED.sun) ? [0, 0, 0] : rgb(FIXED.sun);
     setSun(rgb(FIXED.sunAt), this.sun);

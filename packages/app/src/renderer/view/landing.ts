@@ -21,6 +21,7 @@ import type { ReferencePlanes } from './reference-planes';
 import { castOnce, type Cast } from './ship-ray';
 import type { ShipScene } from './ship-scene';
 import type { Viewport } from './viewport';
+import { canSnapGeometry } from './part-capabilities';
 import { rowOf } from './part-rows';
 import { bareHit, drawnFirst, sidesFrom, type BareHit } from './room-surfaces';
 
@@ -162,8 +163,8 @@ export function landingAt(v: LandingView, px: readonly [number, number], ctrl: b
     const d = v.design;
     const parts = v.scene.ids().flatMap((id) => {
       const part = rowOf(d, id);
-      const box = part && ['Hull', 'Mesh'].includes(part.typeName) ? v.scene.boxOf([id]) : null;
-      return box ? [{ id, weld: () => topologyOfPart(d, id, api.getPart(d, id)!.faces as readonly api.Face[]), box }] : [];
+      const box = part && canSnapGeometry(part.type) ? v.scene.boxOf([id]) : null;
+      return box ? [{ id, weld: () => topologyOfPart(d, id, api.facesOf(d, id)), box }] : [];
     });
     // One depth render for every candidate (visibleTest), clipped as the view is.
     const gl = vp.gl;

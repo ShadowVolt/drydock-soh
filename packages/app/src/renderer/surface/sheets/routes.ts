@@ -14,6 +14,7 @@ import type { WorkspaceContext } from '../../workspaces';
 import type { Half, SurfaceControl } from '../halves';
 import { closeLensMenu, LensTool, openLensMenu } from './lens-menu';
 import { lineRows, linesFromEdges, LineTool } from './line-tool';
+import { ModDisplayTool, ModLightTool } from '../mod-surface-tools';
 import { button, markRows, MarkTool, refilled, row, selectField, sheetParts, typedIn } from './mark-tool';
 
 export type Route = 'exterior' | 'interior';
@@ -76,17 +77,22 @@ export interface SheetPlaces {
   openPane(): void;
 }
 
-/** The Mark, Panel Lines and Lens tools and what their actions run: they work without the panel. */
+/** The Mark, Panel Lines, Lens, Mod Display and Mod Light tools and what their actions run: they work without the panel. */
 export class SheetTools {
   readonly marks: MarkTool;
   readonly lines: LineTool;
   readonly lens: LensTool;
+  readonly modDisplay: ModDisplayTool;
+  readonly modLight: ModLightTool;
 
   /** `faces`: the faces picked, across parts at Faces level. */
   constructor(private readonly ctx: WorkspaceContext, faces: () => readonly api.UvSelection[]) {
     this.marks = new MarkTool(ctx);
     this.lines = new LineTool(ctx);
     this.lens = new LensTool(ctx);
+    const toolOpts = ctx.modRegistry ? { registry: ctx.modRegistry } : undefined;
+    this.modDisplay = new ModDisplayTool(ctx, faces, toolOpts);
+    this.modLight = new ModLightTool(ctx, faces, toolOpts);
     this.marks.faces = faces;
   }
 
@@ -108,15 +114,15 @@ export interface MountedSheetTools {
 }
 
 /** Puts the tools' buttons, the route list and the rows into the Surface tab. */
-export function mountSheetTools(ctx: WorkspaceContext, places: SheetPlaces, { marks, lines, lens }: SheetTools): MountedSheetTools {
+export function mountSheetTools(ctx: WorkspaceContext, places: SheetPlaces, { marks, lines, lens, modDisplay, modLight }: SheetTools): MountedSheetTools {
   const t = TEXT.surface.marks;
   const col = TEXT.surface.column;
 
   const offTools: (() => void)[] = [];
-  const shelfButton = (name: 'image' | 'spline' | 'lens', label: string, tip: string, tool: MarkTool | LineTool | LensTool, start: () => void): HTMLButtonElement => {
+  const shelfButton = (name: 'image' | 'spline' | 'lens', toolId: string, label: string, tip: string, tool: MarkTool | LineTool | LensTool | ModLightTool, start: () => void): HTMLButtonElement => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.dataset.sheetTool = name;
+    b.dataset.sheetTool = toolId;
     b.title = tip;
     b.setAttribute('aria-label', label);
     b.setAttribute('aria-pressed', 'false');
@@ -131,9 +137,10 @@ export function mountSheetTools(ctx: WorkspaceContext, places: SheetPlaces, { ma
     return b;
   };
   const buttons = [
-    shelfButton('image', t.markTool, t.markTip, marks, () => marks.open()),
-    shelfButton('spline', t.lineTool, t.lineTip, lines, () => lines.open()),
-    shelfButton('lens', col.lens.button, col.lens.tip, lens, () => lens.open()),
+    shelfButton('image', 'image', t.markTool, t.markTip, marks, () => marks.open()),
+    shelfButton('spline', 'spline', t.lineTool, t.lineTip, lines, () => lines.open()),
+    shelfButton('lens', 'lens', col.lens.button, col.lens.tip, lens, () => lens.open()),
+    shelfButton('lens', 'modLight', 'Make Mod Light', 'Attach a dynamic #osm1-light- tag pre-filled from face paint.', modLight, () => modLight.open()),
   ];
   frameStrips()?.shelf.append(...buttons);
   /** Lens works on the picked parts, so it says when none of them can become one. While it is open its button puts it away. */
@@ -141,8 +148,21 @@ export function mountSheetTools(ctx: WorkspaceContext, places: SheetPlaces, { ma
     const b = buttons[2]!, why = lens.active ? null : lens.why();
     b.disabled = why !== null;
     b.title = why ?? col.lens.tip;
+    const ml = buttons[3]!, mlWhy = modLight.active ? null : modLight.why();
+    ml.disabled = mlWhy !== null;
+    ml.title = mlWhy ?? 'Attach a dynamic #osm1-light- tag pre-filled from face paint.';
   };
-  offTools.push(lens.onChange(showLens));
+  offTools.push(lens.onChange(showLens), modLight.onChange(showLens));
+
+  const modDisplayBtn = button('Make Mod Display', () => (modDisplay.active ? modDisplay.putDown() : modDisplay.open()), 'Apply a mod display or display pack to the selected part or face.');
+  modDisplayBtn.dataset.sheetTool = 'modDisplay';
+  modDisplayBtn.prepend(icon('square-square'));
+  const showModDisplay = (): void => {
+    modDisplayBtn.classList.toggle('on', modDisplay.active);
+    modDisplayBtn.setAttribute('aria-pressed', String(modDisplay.active));
+  };
+  showModDisplay();
+  offTools.push(modDisplay.onChange(showModDisplay));
 
   const route = document.createElement('div');
   route.className = 'sheet-routes';
@@ -152,7 +172,7 @@ export function mountSheetTools(ctx: WorkspaceContext, places: SheetPlaces, { ma
   const slot = ctx.slot.element;
   if (slot.parentElement === places.column) places.column.insertBefore(route, slot.nextElementSibling);
   else places.column.prepend(route);
-  places.marks.append(rows);
+  places.marks.append(modDisplayBtn, rows);
 
   const openGroup = (el: Element | null): void => {
     if (!el) return ctx.status(t.routes.unavailable);
@@ -236,10 +256,11 @@ export function mountSheetTools(ctx: WorkspaceContext, places: SheetPlaces, { ma
   refresh();
 
   return {
-    parts: { mark: [buttons[0]!], lines: [buttons[1]!], lens: [buttons[2]!], route: [route] },
+    parts: { mark: [buttons[0]!], lines: [buttons[1]!], lens: [buttons[2]!, buttons[3]!], route: [route] },
     dispose: () => {
       for (const off of offs) off();
       for (const b of buttons) b.remove();
+      modDisplayBtn.remove();
       route.remove();
       rows.remove();
     },

@@ -14,6 +14,7 @@ import { onOwnSide } from '../view/made-parts';
 import { rowLabel } from '../view/picking';
 import { reportRefusal } from '../workspaces';
 import type { MenuChoice } from './edit-menus';
+import { partCapabilities } from '../view/part-capabilities';
 import { rowOf, type PartRow } from '../view/part-rows';
 
 /** Whether part `id` is a linked duplicate in companion `c`. */
@@ -39,7 +40,7 @@ export function joinPlan(d: api.Design, c: api.Companion, sel: { ids: readonly n
   const parts = [into, ...ids.filter((id) => id !== into)].flatMap((id) => rowOf(d, id) ?? []);
   const label = (p: PartRow): string => rowLabel(p, c);
   for (const p of parts) {
-    if (p.typeName !== 'Hull' && p.typeName !== 'Mesh') return { refused: TEXT.join.notHullOrMesh(label(p)) };
+    if (!partCapabilities(p.type).canJoinSeparate) return { refused: TEXT.join.notHullOrMesh(label(p)) };
   }
   for (const p of parts) if (linkedIn(c, p.id)) return { refused: TEXT.join.linked(label(p)) };
   for (const p of parts) if (symmetricIn(c, p.id)) return { refused: TEXT.join.symmetry(label(p)) };

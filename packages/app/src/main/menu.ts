@@ -51,6 +51,14 @@ export interface MenuOptions {
   gameParts?: boolean;
   /** View › Show Game Parts was clicked: show or hide them, as setEffectsPlay takes its own. */
   setGameParts?(on: boolean): void;
+  /** Whether editor mod overlays show (default true): View › Show Mod Overlays shows it checked. */
+  modOverlays?: boolean;
+  /** View › Show Mod Overlays was clicked: show or hide them. */
+  setModOverlays?(on: boolean): void;
+  /** Tools › Mods… was clicked: asks the active window to open the Mod Manager dialog. */
+  openModsManager?(): void;
+  /** Help › Mod Authoring Guide was clicked: opens the offline Mod Authoring Guide in the built-in reader window. */
+  openModGuide?(): void;
 }
 
 /**
@@ -141,6 +149,13 @@ export function menuTemplate(o: MenuOptions): MenuItemConstructorOptions[] {
       click: () => o.setGameParts?.(o.gameParts !== true),
       ...(o.questionUp || o.empty ? { enabled: false } : {}),
     },
+    {
+      label: 'Show Mod Overlays',
+      type: 'checkbox',
+      checked: o.modOverlays !== false,
+      click: () => o.setModOverlays?.(o.modOverlays === false),
+      ...(o.questionUp || o.empty ? { enabled: false } : {}),
+    },
     item('view.saveImage', TEXT.menu.saveImage),
     // A setting, not a page action: its checkbox shows it, and a click asks main for the other state (setEffectsPlay).
     // Grayed while a question is up over the menu's window, as Quit and Close are.
@@ -203,6 +218,10 @@ export function menuTemplate(o: MenuOptions): MenuItemConstructorOptions[] {
       ]
     : [];
   const modelMenu = model ? [top(model.title, modelItems)] : [];
+  if (o.openModsManager) {
+    if (toolItems.length) toolItems.push({ type: 'separator' });
+    toolItems.push({ label: `${TEXT.modsManager.title}…`, click: () => o.openModsManager?.(), ...(o.questionUp ? { enabled: false } : {}) });
+  }
   const toolMenu = toolItems.length ? [top(TEXT.menu.tools, toolItems)] : [];
   const movingMenu = state ? [top(TEXT.menu.movingParts, movingPartRows(state).map(row))] : [];
   // Interior shows on every tab, and before a page has said anything.
@@ -284,6 +303,7 @@ export function menuTemplate(o: MenuOptions): MenuItemConstructorOptions[] {
         ...switched('help.buildGuide', TEXT.actions['help.buildGuide']),
         item('help.guide', TEXT.actions['help.guide']),
         item('help.wiki', TEXT.actions['help.wiki']),
+        ...(o.openModGuide ? [{ label: 'Mod Authoring Guide', click: () => o.openModGuide?.(), ...(o.questionUp ? { enabled: false } : {}) }] : []),
         item('help.keys', TEXT.menu.keys),
         { type: 'separator' },
         ...switched('help.claudePane', TEXT.aiAssistant.menuPane),

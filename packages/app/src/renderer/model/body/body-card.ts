@@ -18,6 +18,7 @@ import type { StatusFn } from '../../status-message';
 import { el, setText } from '../../systems/dom';
 import { parseLength } from '../../units';
 import { drawingFor } from '../../view/drawn-forms';
+import { partCapabilities } from '../../view/part-capabilities';
 import { rowOf } from '../../view/part-rows';
 import type { WorkspaceContext } from '../../workspaces';
 import type { MenuChoice } from '../edit-menus';
@@ -400,9 +401,9 @@ export class BodyCard {
     const s = edit.selection;
     if (!s?.picked.length || edit.onEnds) return null;
     const { design, companion } = this.ctx.session.host;
-    const type = rowOf(design, s.part)?.typeName;
+    const row = rowOf(design, s.part);
     const drawn = drawingFor(companion, s.part);
-    return (type === 'Hull' || type === 'Mesh' || type === 'Window' || keptRoomOf(companion, s.part) !== null) && (!drawn || drawn.kind === 'body') ? s : null;
+    return (row !== null && (partCapabilities(row.type).canSymmetry || keptRoomOf(companion, s.part) !== null)) && (!drawn || drawn.kind === 'body') ? s : null;
   }
 
   private draw(): void {

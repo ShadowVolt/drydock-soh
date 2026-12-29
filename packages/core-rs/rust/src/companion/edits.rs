@@ -2,7 +2,7 @@
 //! The edits of the companion alone, and its stale entries (the second half of companion/index.ts): an edit's arguments read
 //! in the api's words, what it makes of the companion, and what the undo step is called. index.rs has their signatures.
 
-use super::given::{flag, has_other_keys, id_key, list, obj, text, text_value};
+use super::given::{flag, has_other_keys, id_key, list, nums, obj, text, text_value};
 use super::index::{CompanionEdit, StaleEntry, StaleEntryWhere, StationSetChange};
 use super::layer_copy::quoted_key;
 use super::links::{group_key_of, list_ids};
@@ -14,20 +14,29 @@ use super::text::{read_plane, read_probe, read_symmetry, write_plane, write_prob
 use super::{guide, hidden_faces, ignored, new_part_type, part_names, rooms, systems};
 use crate::api::plain::{self, must_be};
 use crate::build::companion_rules::companion_stale_entries;
+use crate::build::new_part::{new_part, NewPartOptions, PartGeometry};
 use crate::build::prop_part_types::prop_parts;
+use crate::build::rooms::group_text;
 use crate::companion::drop::{drop_placed_parts, drop_prop_parts, drop_room_parts, link_part_ids, room_part_ids, unlink_parts, Ids};
 use crate::companion::*;
+use crate::format::build::box_faces;
 use crate::format::design::Design;
 use crate::format::errors::SohError;
-use crate::format::part_types::{HULL, MESH, WINDOW};
-use crate::format::parts::{part_family, Family, PartId};
+use crate::format::part_types::{HULL, MESH, TURRET, WINDOW};
+use crate::format::parts::{part_family, Family, Part, PartBody, PartHeader, PartId, PartKind, BIT_HIDE};
+use crate::given::TypeOrName;
+use crate::interior::display_tags::{system_marker_key_of_group, CANONICAL_SYSTEM_MARKERS, SYSTEM_MARKER_TAG_PREFIX};
 use crate::js::jsnum::to_js_string;
 use crate::js::jsstr::cmp_utf16_units;
+use crate::vec3::Vec3;
 use crate::js::map::JsSet;
 use crate::model::args::{is_int, Args, FromValue};
+use crate::model::change::ChangeEvent;
+use crate::model::commands::{add_part, delete_part, replace_parts};
+use crate::model::edit::{Made, State};
 use crate::model::symmetry_follow::group_symmetry;
 use crate::wire::Value;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 // ------------------------------------------------------------------ reading an edit's arguments
@@ -75,6 +84,69 @@ pub(crate) fn prop_target(v: &Value, place: &str) -> Result<MakeLocalTarget, Soh
 
 fn no_twin(ids: &[&Text]) -> bool {
     ids.iter().collect::<HashSet<_>>().len() == ids.len()
+}
+
+/// Matches `ID_RE = /^[a-z][a-z0-9-]{1,39}$/` from `packages/app/src/main/mods.ts`.
+fn is_valid_mod_pack_id(s: &str) -> bool {
+    let b = s.as_bytes();
+    (2..=40).contains(&b.len())
+        && b[0].is_ascii_lowercase()
+        && b[1..].iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
+/// Matches `VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/` from `packages/app/src/main/mods.ts`.
+fn is_valid_semver(s: &str) -> bool {
+    let mut parts = s.split('.');
+    let (Some(maj), Some(min), Some(pat), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    [maj, min, pat].iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && (p.len() == 1 || !p.starts_with('0')))
+}
+
+/// Matches `SHA256_RE = /^[0-9a-f]{64}$/` and `companion/text.rs`.
+fn is_valid_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Allows `https://...`, relative paths (no scheme/colon, no protocol-relative `//`), or empty string.
+fn is_valid_mod_pack_url(s: &str) -> bool {
+    if s.is_empty() {
+        return true;
+    }
+    if s.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return false;
+    }
+    if let Some(rest) = s.strip_prefix("https://") {
+        return !rest.is_empty();
+    }
+    !s.starts_with("//") && !s.starts_with('\\') && !s.contains(':')
+}
+
+fn read_mod_pack_ref_arg(v: &Value, place: &str) -> Result<ModPackRef, SohError> {
+    const ALLOWED: [&str; 4] = ["id", "version", "sha256", "url"];
+    let m = obj(v).ok_or_else(|| must_be(place, "a mod pack ref object: { id, version, sha256, url? }"))?;
+    if has_other_keys(m, &ALLOWED) {
+        return Err(must_be(place, "only id, version, sha256, and url are allowed in companion modPacks"));
+    }
+    let id = text(m.get("id"))
+        .filter(|t| t.as_str().is_some_and(is_valid_mod_pack_id))
+        .ok_or_else(|| must_be(&format!("{place}.id"), "a mod pack id matching /^[a-z][a-z0-9-]{1,39}$/"))?;
+    let version = text(m.get("version"))
+        .filter(|t| t.as_str().is_some_and(is_valid_semver))
+        .ok_or_else(|| must_be(&format!("{place}.version"), "a semver string (e.g. '1.0.0')"))?;
+    let sha256 = text(m.get("sha256"))
+        .filter(|t| t.as_str().is_some_and(is_valid_sha256))
+        .ok_or_else(|| must_be(&format!("{place}.sha256"), "64 lowercase hex digits"))?;
+    let url = match m.get("url") {
+        None | Some(Value::Null) | Some(Value::Undef) => None,
+        Some(v) => {
+            let t = text(Some(v))
+                .filter(|t| t.as_str().is_some_and(is_valid_mod_pack_url))
+                .ok_or_else(|| must_be(&format!("{place}.url"), "an https:// URL, a relative path, empty string, or null"))?;
+            if t == "" { None } else { Some(t) }
+        }
+    };
+    Ok(ModPackRef { id, version, sha256, url })
 }
 
 /// The edit of the arguments a caller gave, refused in the words of the api's COMPANION_CHECKS.
@@ -175,6 +247,28 @@ pub(super) fn read(op: &str, a: &mut Args) -> Result<CompanionEdit, SohError> {
             let marks = marks.ok_or_else(|| must_be(&at("marks"), "a list of one or more of the marks problemCauses gives: { check, parts?, count, weight }"))?;
             C::SetIgnored { marks, on: flag(Some(&arg(1)?)).ok_or_else(|| must_be(&at("on"), "true or false"))? }
         }
+        "setSystemMarkers" => {
+            let markers = or_null(&arg(0)?, |v| {
+                let m = obj(v).ok_or_else(|| must_be(&at("markers"), "an object mapping system keys to [x, y, z] coordinates in feet, or null to clear"))?;
+                let mut out = Rec::new();
+                for (k, val) in m.iter() {
+                    let key = k.as_str().filter(|s| !s.is_empty()).ok_or_else(|| must_be(&at("markers"), "non-empty system marker keys"))?;
+                    let pt = nums::<3>(Some(val)).ok_or_else(|| must_be(&format!("setSystemMarkers: markers.{key}"), "three finite numbers [x, y, z] in feet"))?;
+                    out.insert(Text::from(key), pt);
+                }
+                Ok(out)
+            })?
+            .filter(|m| !m.is_empty());
+            C::SetSystemMarkers { markers }
+        }
+        "setModPacks" => {
+            let packs = or_null(&arg(0)?, |v| {
+                let l = list(Some(v)).ok_or_else(|| must_be(&at("packs"), "a list of mod pack refs { id, version, sha256, url? }, or null to clear"))?;
+                l.iter().enumerate().map(|(i, item)| read_mod_pack_ref_arg(item, &format!("setModPacks: packs[{i}]"))).collect::<Result<Vec<_>, _>>()
+            })?
+            .filter(|l| !l.is_empty());
+            C::SetModPacks { packs }
+        }
         "putBackNotes" => C::PutBackNotes { text: full(&arg(0)?, &at("text"), "the companion's text as an earlier save had it")?.to_string() },
         _ => {
             let v = String::from_value(&arg(0)?, "").ok();
@@ -210,8 +304,8 @@ fn set_station_set(c: &Arc<Companion>, d: &Design, id: PartId, change: Option<&S
     let Some(change) = change else {
         return Ok(if sets.remove(&id).is_none() { c.clone() } else { Arc::new(Companion { station_sets: Arc::new(sets), ..(**c).clone() }) });
     };
-    if !d.parts.held(id).is_some_and(|p| matches!(part_family(p.ty), Some(Family::Station | Family::Console))) {
-        return refused(format!("there is no station or console {id} to set the station set of"));
+    if !d.parts.held(id).is_some_and(|p| matches!(part_family(p.ty), Some(Family::Station | Family::Console)) || (p.ty == TURRET && p.kind() == PartKind::State)) {
+        return refused(format!("there is no station, console or turret {id} to set the station set of"));
     }
     let sorted = |l: &Option<Vec<PartId>>| -> Vec<PartId> { l.iter().flatten().copied().collect::<BTreeSet<_>>().into_iter().collect() };
     let (add, remove) = (sorted(&change.add), sorted(&change.remove));
@@ -306,6 +400,97 @@ fn drop_stale(c: &Arc<Companion>, d: &Arc<Design>, stale: &[StaleEntry]) -> Resu
     Ok(if changed_keys(c, &next).is_empty() { c.clone() } else { next })
 }
 
+const SYSTEM_MARKER_HALF_FT: f64 = 0.125;
+
+fn mesh_matches_box(p: &Part, min: &Vec3, max: &Vec3) -> bool {
+    let corners: Vec<Vec3> = p.meshes().flat_map(|m| m.shape.pos.view().iter().copied().collect::<Vec<_>>()).collect();
+    let Some(b) = crate::vec3::box_of(&corners) else { return false };
+    (0..3).all(|k| (b.min[k] - min[k]).abs() < 1e-9 && (b.max[k] - max[k]).abs() < 1e-9)
+}
+
+/// Executes `SetSystemMarkers` across both `design` (tiny 0.25 ft `BIT_HIDE` `Mesh` parts tagged
+/// `#osm1-x-sys-<key>`) and `companion.system_markers` as a single undo step.
+pub(super) fn run_set_system_markers<'a>(before: &'a State, markers: &Option<Rec<Vec3>>) -> Result<Made<'a>, SohError> {
+    let c = before.companion();
+    let next_companion = if c.system_markers.as_deref() == markers.as_ref() {
+        c.clone()
+    } else {
+        Arc::new(Companion { system_markers: markers.clone().map(Arc::new), ..(**c).clone() })
+    };
+
+    let mut existing: BTreeMap<&'static str, Vec<PartId>> = BTreeMap::new();
+    for p in before.design().parts.iter() {
+        if p.ty == MESH && (p.header.bits & BIT_HIDE) != 0 {
+            let g = group_text(p);
+            if let Some(key) = system_marker_key_of_group(&g) {
+                existing.entry(key).or_default().push(p.id);
+            }
+        }
+    }
+
+    let mut next_design = before.design().clone();
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    let mut changed = Vec::new();
+    let want = markers.as_ref();
+
+    for (key, _) in CANONICAL_SYSTEM_MARKERS {
+        let want_pt = want.and_then(|m| m.get(&Text::from(key)).copied());
+        let found = existing.remove(key).unwrap_or_default();
+        match want_pt {
+            Some(pt) => {
+                let min = [pt[0] - SYSTEM_MARKER_HALF_FT, pt[1] - SYSTEM_MARKER_HALF_FT, pt[2] - SYSTEM_MARKER_HALF_FT];
+                let max = [pt[0] + SYSTEM_MARKER_HALF_FT, pt[1] + SYSTEM_MARKER_HALF_FT, pt[2] + SYSTEM_MARKER_HALF_FT];
+                if let Some(&keep_id) = found.first() {
+                    if let Some(orig) = next_design.parts.held(keep_id).cloned() {
+                        if !mesh_matches_box(&orig, &min, &max) {
+                            let suffix = match &orig.body {
+                                PartBody::List { suffix, .. } => suffix.clone(),
+                                _ => [].into(),
+                            };
+                            let updated = Arc::new(orig.with_body(PartBody::List { mesh: box_faces(&min, &max), suffix }));
+                            next_design = replace_parts(&next_design, &[updated]);
+                            changed.push(keep_id);
+                        }
+                    }
+                    for &dup_id in &found[1..] {
+                        next_design = delete_part(&next_design, dup_id)?.0;
+                        removed.push(dup_id);
+                    }
+                } else {
+                    let group = format!("{SYSTEM_MARKER_TAG_PREFIX}{key}");
+                    let opts = NewPartOptions { group: Some(group), ..NewPartOptions::default() };
+                    let raw = new_part(
+                        &next_design,
+                        &TypeOrName::Name("Mesh".into()),
+                        &PartGeometry::Faces { faces: box_faces(&min, &max) },
+                        None,
+                        &opts,
+                    )?;
+                    let id = raw.id;
+                    let part = Arc::new(raw.with_header(PartHeader { bits: raw.header.bits | BIT_HIDE, ..raw.header.clone() }));
+                    next_design = add_part(&next_design, &part)?.0;
+                    added.push(id);
+                }
+            }
+            None => {
+                for id in found {
+                    next_design = delete_part(&next_design, id)?.0;
+                    removed.push(id);
+                }
+            }
+        }
+    }
+
+    let told = if added.is_empty() && removed.is_empty() && changed.is_empty() {
+        ChangeEvent::companion(vec![])
+    } else {
+        ChangeEvent::parts(added, removed, changed)
+    };
+    let op_label = label(&CompanionEdit::SetSystemMarkers { markers: markers.clone() }, Some(c));
+    Ok(Made::new(next_design, told).recording(move |_, _| Ok(next_companion)).named(op_label))
+}
+
 /// The companion after an edit, and what the user is told with it.
 pub(super) fn apply(c: &Arc<Companion>, d: &Arc<Design>, edit: &CompanionEdit) -> Result<(Arc<Companion>, Vec<String>), SohError> {
     use CompanionEdit as C;
@@ -358,6 +543,20 @@ pub(super) fn apply(c: &Arc<Companion>, d: &Arc<Design>, edit: &CompanionEdit) -
         C::SetNewPartType { ty } => new_part_type::apply_set_new_part_type(c, ty)?,
         C::SetGuideStep { step, done } => guide::apply_set_guide_step(c, step, *done)?,
         C::SetIgnored { marks, on } => ignored::apply_set_ignored(c, marks, *on)?,
+        C::SetSystemMarkers { markers } => {
+            if c.system_markers.as_deref() == markers.as_ref() {
+                c.clone()
+            } else {
+                Arc::new(Companion { system_markers: markers.clone().map(Arc::new), ..(**c).clone() })
+            }
+        }
+        C::SetModPacks { packs } => {
+            if c.mod_packs.as_deref() == packs.as_ref() {
+                c.clone()
+            } else {
+                Arc::new(Companion { mod_packs: packs.clone().map(Arc::new), ..(**c).clone() })
+            }
+        }
         C::PutBackNotes { text } => {
             let back = super::inside::put_back(d, text)?;
             return Ok((back.companion, back.notes));
@@ -399,6 +598,10 @@ pub(super) fn label(edit: &CompanionEdit, before: Option<&Arc<Companion>>) -> St
         C::SetGuideStep { .. } => "Untick Guide Step".to_owned(),
         C::SetIgnored { on: true, .. } => "Ignore Problem".to_owned(),
         C::SetIgnored { .. } => "Stop Ignoring Problem".to_owned(),
+        C::SetSystemMarkers { markers: None } => "Clear System Markers".to_owned(),
+        C::SetSystemMarkers { .. } => "Set System Markers".to_owned(),
+        C::SetModPacks { packs: None } => "Clear Mod Packs".to_owned(),
+        C::SetModPacks { .. } => "Set Mod Packs".to_owned(),
         C::SetNewPartType { ty } => format!("Add shapes as {}", new_part_type::NEW_PART_TYPES.iter().find(|(_, t)| t == ty).map_or("", |(n, _)| n)),
     }
 }
@@ -537,4 +740,167 @@ pub(super) fn stale(d: &Arc<Design>, c: &Arc<Companion>) -> Result<Vec<StaleEntr
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::format::design::DesignType;
+    use crate::format::new_design::new_design;
+    use crate::model::edit::{Command, Cx, Edit};
+
+    fn marker_parts(d: &Design, key: &str) -> Vec<Arc<Part>> {
+        let tag = format!("{SYSTEM_MARKER_TAG_PREFIX}{key}");
+        d.parts
+            .iter()
+            .filter(|p| p.ty == MESH && (p.header.bits & BIT_HIDE) != 0 && group_text(p) == tag)
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn set_system_markers_creates_moves_and_clears_hidden_parts() {
+        let d = new_design(DesignType::Spacecraft, None).unwrap();
+        let st = State::new(d, Arc::new(Companion::default()));
+        let mut cx = Cx::default();
+
+        // Create (single undo step)
+        let mut m1 = Rec::new();
+        m1.insert(Text::from("power"), [10.0, 20.0, 30.0]);
+        let st1 = Command::one(Edit::internal(Arc::new(CompanionEdit::SetSystemMarkers { markers: Some(m1.clone()) })))
+            .run(&st, &mut cx)
+            .unwrap()
+            .state;
+        let parts1 = marker_parts(st1.design(), "power");
+        assert_eq!(parts1.len(), 1);
+        assert!(mesh_matches_box(&parts1[0], &[9.875, 19.875, 29.875], &[10.125, 20.125, 30.125]));
+        assert_eq!(st1.companion().system_markers.as_deref(), Some(&m1));
+
+        // Move (reuses same part id)
+        let mut m2 = Rec::new();
+        m2.insert(Text::from("power"), [-4.0, 5.0, 6.0]);
+        let st2 = Command::one(Edit::internal(Arc::new(CompanionEdit::SetSystemMarkers { markers: Some(m2.clone()) })))
+            .run(&st1, &mut cx)
+            .unwrap()
+            .state;
+        let parts2 = marker_parts(st2.design(), "power");
+        assert_eq!(parts2.len(), 1);
+        assert_eq!(parts2[0].id, parts1[0].id);
+        assert!(mesh_matches_box(&parts2[0], &[-4.125, 4.875, 5.875], &[-3.875, 5.125, 6.125]));
+        assert_eq!(st2.companion().system_markers.as_deref(), Some(&m2));
+
+        // Clear
+        let st3 = Command::one(Edit::internal(Arc::new(CompanionEdit::SetSystemMarkers { markers: None })))
+            .run(&st2, &mut cx)
+            .unwrap()
+            .state;
+        assert!(marker_parts(st3.design(), "power").is_empty());
+        assert_eq!(st3.companion().system_markers, None);
+    }
+
+    #[test]
+    fn set_mod_packs_creates_updates_clears_and_rejects_raw_bytes() {
+        use crate::companion::index::{read_companion, write_companion, ReadCompanionO};
+        use crate::model::edit::Budget;
+        use crate::model::op_table;
+
+        let parse = |arg: Value| -> Result<CompanionEdit, SohError> {
+            let row = op_table::find("setModPacks").expect("setModPacks in op_table");
+            let mut budget = Budget::default();
+            let mut args = Args::read(row, Value::List(vec![arg]), &mut budget)?;
+            CompanionEdit::read("setModPacks", &mut args)
+        };
+
+        let make_pack = |id: &str, version: &str, sha: &str, url: Option<&str>, extra: Option<(&str, Value)>| -> Value {
+            let mut m = crate::js::json::Map::new();
+            m.insert("id".to_owned(), Value::Str(id.to_owned()));
+            m.insert("version".to_owned(), Value::Str(version.to_owned()));
+            m.insert("sha256".to_owned(), Value::Str(sha.to_owned()));
+            if let Some(u) = url {
+                m.insert("url".to_owned(), Value::Str(u.to_owned()));
+            }
+            if let Some((k, v)) = extra {
+                m.insert(k.to_owned(), v);
+            }
+            Value::Obj(m)
+        };
+
+        let d = new_design(DesignType::Spacecraft, None).unwrap();
+        let part_count = d.parts.len();
+        let st = State::new(d, Arc::new(Companion::default()));
+        let mut cx = Cx::default();
+        let sha1 = "a".repeat(64);
+        let sha2 = "0123456789abcdef".repeat(4);
+
+        // Create (single undo step, no design part side effects)
+        let e1 = parse(Value::List(vec![make_pack("announcer", "1.0.0", &sha1, Some("https://example.org/announcer.zip"), None)])).unwrap();
+        assert_eq!(e1.op(), "setModPacks");
+        let made1 = Command::one(Edit::internal(Arc::new(e1))).run(&st, &mut cx).unwrap();
+        let st1 = made1.state;
+        assert_eq!(st1.design().parts.len(), part_count);
+        assert!(Arc::ptr_eq(st1.design(), st.design()));
+        assert_eq!(st1.companion().mod_packs.as_deref().unwrap().len(), 1);
+        assert_eq!(
+            st1.companion().mod_packs.as_deref().unwrap()[0],
+            ModPackRef {
+                id: Text::from("announcer"),
+                version: Text::from("1.0.0"),
+                sha256: Text::from(sha1.clone()),
+                url: Some(Text::from("https://example.org/announcer.zip")),
+            }
+        );
+
+        // Companion JSON round-trip
+        let written = write_companion(st1.companion(), None);
+        let parsed = read_companion(&written, &ReadCompanionO::default());
+        assert!(parsed.readable && parsed.warnings.is_empty(), "{:?}", parsed.warnings);
+        assert_eq!(parsed.companion.mod_packs, st1.companion().mod_packs);
+
+        // Update with empty url (normalized to None) and relative url
+        let e2 = parse(Value::List(vec![
+            make_pack("announcer", "1.2.0", &sha2, Some(""), None),
+            make_pack("hull-pack", "0.3.1", &sha1, Some("packs/hull-pack.zip"), None),
+        ]))
+        .unwrap();
+        let st2 = Command::one(Edit::internal(Arc::new(e2))).run(&st1, &mut cx).unwrap().state;
+        assert!(Arc::ptr_eq(st2.design(), st.design()));
+        assert_eq!(
+            st2.companion().mod_packs.as_deref().unwrap(),
+            &[
+                ModPackRef { id: Text::from("announcer"), version: Text::from("1.2.0"), sha256: Text::from(sha2), url: None },
+                ModPackRef { id: Text::from("hull-pack"), version: Text::from("0.3.1"), sha256: Text::from(sha1.clone()), url: Some(Text::from("packs/hull-pack.zip")) },
+            ]
+        );
+        let written2 = write_companion(st2.companion(), None);
+        let parsed2 = read_companion(&written2, &ReadCompanionO::default());
+        assert!(parsed2.readable && parsed2.warnings.is_empty(), "{:?}", parsed2.warnings);
+        assert_eq!(parsed2.companion.mod_packs, st2.companion().mod_packs);
+
+        // Clear with empty list []
+        let e_empty = parse(Value::List(vec![])).unwrap();
+        let st3 = Command::one(Edit::internal(Arc::new(e_empty))).run(&st2, &mut cx).unwrap().state;
+        assert_eq!(st3.companion().mod_packs, None);
+
+        // Clear with null
+        let e_null = parse(Value::Null).unwrap();
+        let st4 = Command::one(Edit::internal(Arc::new(e_null))).run(&st2, &mut cx).unwrap().state;
+        assert_eq!(st4.companion().mod_packs, None);
+
+        // Reject raw bytes / unexpected keys
+        let err = parse(Value::List(vec![make_pack("announcer", "1.0.0", &sha1, None, Some(("bytes", Value::Str("AAAA".to_owned()))))]));
+        assert!(err.is_err(), "must reject unexpected key 'bytes'");
+
+        // Reject invalid id, version, sha256, and url
+        assert!(parse(Value::List(vec![make_pack("Bad_ID", "1.0.0", &sha1, None, None)])).is_err());
+        assert!(parse(Value::List(vec![make_pack("a", "1.0.0", &sha1, None, None)])).is_err());
+        assert!(parse(Value::List(vec![make_pack("announcer", "1.0", &sha1, None, None)])).is_err());
+        assert!(parse(Value::List(vec![make_pack("announcer", "01.0.0", &sha1, None, None)])).is_err());
+        assert!(parse(Value::List(vec![make_pack("announcer", "v1.0.0", &sha1, None, None)])).is_err());
+        assert!(parse(Value::List(vec![make_pack("announcer", "1.0.0", &"A".repeat(64), None, None)])).is_err());
+        assert!(parse(Value::List(vec![make_pack("announcer", "1.0.0", "deadbeef", None, None)])).is_err());
+        assert!(parse(Value::List(vec![make_pack("announcer", "1.0.0", &sha1, Some("http://example.org/p.zip"), None)])).is_err());
+        assert!(parse(Value::List(vec![make_pack("announcer", "1.0.0", &sha1, Some("javascript:alert(1)"), None)])).is_err());
+        assert!(parse(Value::List(vec![make_pack("announcer", "1.0.0", &sha1, Some("//evil.example/p.zip"), None)])).is_err());
+        assert!(parse(Value::List(vec![make_pack("announcer", "1.0.0", &sha1, Some("https://"), None)])).is_err());
+    }
 }

@@ -258,6 +258,7 @@ pub const MODULES: &[fn(&mut Makers)] = &[
     crate::build::prop_part_types::register,
     crate::build::prop_status::register,
     crate::build::prop_update::register,
+    crate::build::part_convert::register,
     crate::build::part_modules::register,
     crate::build::station_pads::register,
     // 4C-6

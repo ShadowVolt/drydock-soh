@@ -10,6 +10,8 @@ export interface ShellOptions {
     side?: 'in' | 'out' | 'both';
     /** 'flat' (the default): each rim face lit as one flat face; 'smooth': lit smooth round the loop. */
     rim?: 'flat' | 'smooth';
+    /** Target state mesh for State parts. */
+    state?: number;
 }
 
 /** What shellFaces made: the faces, and how many rims (one ring of faces round each open loop). */

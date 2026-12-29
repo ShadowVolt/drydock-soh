@@ -1,0 +1,68 @@
+{
+  "about": "Four ships as a mod sees them, and the displays it is shown on. Fields and numbers as in api/osm.h. hull.json is the shape of each, ready at once. `eye` beside a display is what osm_viewer answers there. For each ship and each display of the mod: opened, drawn at every one of `seconds`, closed. A display with \"up\" is a plate before the captain's chair: in the first ship this player sits in it, in the second one of the crew, in the fourth another player.",
+  "seconds": [0, 0.1, 0.5, 2],
+  "displays": [
+    { "at": [0, 88, 5], "width_ft": 8, "height_ft": 4, "px_w": 1024, "px_h": 512, "hologram": 0, "look": 0, "high": 0, "scale_100": 100, "kind": "status", "options": "", "eye": [1.5, 0.5, 11] },
+    { "at": [0, 73, 1], "width_ft": 3, "height_ft": 1.5, "px_w": 1024, "px_h": 512, "hologram": 0, "look": 0, "high": 0, "scale_100": 100, "kind": "status", "options": "up", "eye": [0, -3.5, 4] },
+    { "at": [0, 60, 1], "width_ft": 6, "height_ft": 6, "px_w": 1024, "px_h": 1024, "hologram": 1, "look": 0, "high": 0, "scale_100": 100, "kind": "sensmap", "options": "", "eye": [2.5, -8, 3.5] },
+    { "at": [0, 73, 1], "width_ft": 3, "height_ft": 3, "px_w": 1024, "px_h": 1024, "hologram": 1, "look": 2, "high": 0, "scale_100": 60, "kind": "sensmap", "options": "up", "eye": [0, -3.5, 4] },
+    { "at": [0, 60, 1], "width_ft": 6, "height_ft": 6, "px_w": 1024, "px_h": 1024, "hologram": 1, "look": 0, "high": 0, "scale_100": 100, "kind": "damagemap", "options": "", "eye": [2.5, -8, 3.5] },
+    { "at": [0, 73, 1], "width_ft": 3, "height_ft": 3, "px_w": 1024, "px_h": 1024, "hologram": 1, "look": 0, "high": 0, "scale_100": 100, "kind": "damagemap", "options": "up", "eye": [0, -3.5, 4] }
+  ],
+  "ships": [
+    {
+      "name": "whole", "aboard": true, "source": 1,
+      "state": { "has": 2047, "alert": 0, "on": 15, "fitted": 159, "structure": 1, "worst_system": 1, "fuel": 0.82, "capacitor": 1, "shields": [1, 1, 1, 1, 1, 1], "sensor_range_ft": 1640420, "speed_fps": 2150.5, "name": "Meridian", "design": "Meridian class" },
+      "systems": [
+        { "kind": 5, "part": 0, "placed": 0, "left": 1, "at": [0, 0, 0] },
+        { "kind": 1, "part": 12, "placed": 1, "left": 1, "at": [0, 70, 3] }, { "kind": 3, "part": 0, "placed": 1, "left": 1, "at": [0, -90, 0] }, { "kind": 7, "part": 0, "placed": 1, "left": 1, "at": [6, 10, -5] }, { "kind": 8, "part": 0, "placed": 1, "left": 1, "at": [0, -60, -2] }, { "kind": 9, "part": 0, "placed": 1, "left": 1, "at": [0, 80, 1] },
+        { "kind": 10, "part": 0, "placed": 1, "left": 1, "at": [-8, 20, 6] }, { "kind": 13, "part": 41, "placed": 1, "left": 1, "at": [0, 30, 15] }, { "kind": 13, "part": 42, "placed": 1, "left": 1, "at": [0, -10, -15] }, { "kind": 14, "part": 51, "placed": 1, "left": 1, "at": [0, 92, -2] }, { "kind": 15, "part": 60, "placed": 1, "left": 1, "at": [0, -75, 4] }, { "kind": 16, "part": 0, "placed": 1, "left": 1, "at": [8, -50, -3] }
+      ],
+      "stations": [{ "part": 12, "kind": 1, "who": 3, "at": [0, 70, 3] }, { "part": 13, "kind": 2, "who": 1, "at": [-4, 76, 2] }, { "part": 14, "kind": 4, "who": 0, "at": [4, 76, 2] }, { "part": 41, "kind": 11, "who": 0, "at": [0, 30, 15] }],
+      "contacts": [
+        { "id": 801, "kind": 5, "stance": 1, "flags": 0, "at": [180, 420, -35], "name": "Skiff 2", "line": "Skiff class" },
+        { "id": 802, "kind": 4, "stance": 1, "flags": 0, "at": [-60, -510, 12], "name": "R. Okafor", "line": "" },
+        { "id": 501, "kind": 1, "stance": 2, "flags": 2, "at": [9200, 14100, 800], "name": "Calder", "line": "Calder class" },
+        { "id": 502, "kind": 1, "stance": 3, "flags": 0, "at": [-31000, 5200, -4100], "name": "Long Haul", "line": "Ox class" },
+        { "id": 601, "kind": 2, "stance": 2, "flags": 2, "at": [42000, -61000, 9000], "name": "Harbor Nine", "line": "Harbor class" },
+        { "id": 503, "kind": 1, "stance": 0, "flags": 1, "at": [-70500, -88000, 21000], "name": "Unidentified Contact", "line": "" },
+        { "id": 701, "kind": 10, "stance": 0, "flags": 0, "at": [150000, 220000, -40000], "name": "", "line": "" },
+        { "id": 504, "kind": 1, "stance": 3, "flags": 2, "at": [410000, 300000, 65000], "name": "Pale Lantern", "line": "Lantern class" },
+        { "id": 505, "kind": 1, "stance": 2, "flags": 0, "at": [-620000, 710000, -15000], "name": "Wren", "line": "Wren class" },
+        { "id": 901, "kind": 8, "stance": 0, "flags": 0, "at": [2100000, 31000000, -5400000], "name": "Tolland III", "line": "" },
+        { "id": 902, "kind": 9, "stance": 0, "flags": 0, "at": [-350000000000, 210000000000, 12000000000], "name": "Tolland", "line": "" }
+      ]
+    },
+    {
+      "name": "damaged", "aboard": true, "source": 2,
+      "state": { "has": 2047, "alert": 2, "on": 7, "fitted": 143, "structure": 0.41, "worst_system": 0, "fuel": 0.18, "capacitor": 0.33, "shields": [0, 0.62, 0.21, 0.94, 0.5, 0.08], "sensor_range_ft": 984252, "speed_fps": 310, "name": "Meridian", "design": "Meridian class" },
+      "systems": [
+        { "kind": 5, "part": 0, "placed": 0, "left": 0.41, "at": [0, 0, 0] },
+        { "kind": 1, "part": 12, "placed": 1, "left": 0.9, "at": [0, 70, 3] }, { "kind": 3, "part": 0, "placed": 1, "left": 0, "at": [0, -90, 0] }, { "kind": 7, "part": 0, "placed": 1, "left": 1, "at": [6, 10, -5] }, { "kind": 8, "part": 0, "placed": 1, "left": 0.72, "at": [0, -60, -2] }, { "kind": 9, "part": 0, "placed": 1, "left": 0.66, "at": [0, 80, 1] },
+        { "kind": 10, "part": 0, "placed": 1, "left": 0.35, "at": [-8, 20, 6] }, { "kind": 13, "part": 41, "placed": 1, "left": 0, "at": [0, 30, 15] }, { "kind": 13, "part": 42, "placed": 1, "left": 0.2, "at": [0, -10, -15] }, { "kind": 14, "part": 51, "placed": 1, "left": 1, "at": [0, 92, -2] }, { "kind": 15, "part": 60, "placed": 1, "left": 0.05, "at": [0, -75, 4] }, { "kind": 16, "part": 0, "placed": 1, "left": 0.8, "at": [8, -50, -3] }
+      ],
+      "stations": [{ "part": 12, "kind": 1, "who": 1, "at": [0, 70, 3] }, { "part": 13, "kind": 2, "who": 1, "at": [-4, 76, 2] }, { "part": 14, "kind": 4, "who": 0, "at": [4, 76, 2] }, { "part": 41, "kind": 11, "who": 0, "at": [0, 30, 15] }],
+      "contacts": [
+        { "id": 811, "kind": 3, "stance": 4, "flags": 0, "at": [900, 2600, 140], "name": "Missile", "line": "" },
+        { "id": 812, "kind": 3, "stance": 4, "flags": 0, "at": [1400, 5200, 260], "name": "Missile", "line": "" },
+        { "id": 510, "kind": 1, "stance": 4, "flags": 6, "at": [3800, 11900, 1500], "name": "Black Tern", "line": "Tern class" },
+        { "id": 511, "kind": 1, "stance": 4, "flags": 0, "at": [-15800, -7400, -2200], "name": "Shrike", "line": "Shrike class" },
+        { "id": 901, "kind": 8, "stance": 0, "flags": 0, "at": [2100000, 31000000, -5400000], "name": "Tolland III", "line": "" }
+      ]
+    },
+    {
+      "name": "without shields and sensors", "aboard": true, "source": 0,
+      "state": { "has": 1855, "alert": 1, "on": 73, "fitted": 9, "structure": 1, "worst_system": 0.95, "fuel": 1, "capacitor": 0.5, "shields": [0, 0, 0, 0, 0, 0], "sensor_range_ft": 0, "speed_fps": 0, "name": "Tug 4", "design": "Tug class" },
+      "systems": [{ "kind": 1, "part": 3, "placed": 1, "left": 1, "at": [0, 70, 3] }, { "kind": 3, "part": 0, "placed": 1, "left": 0.95, "at": [0, -90, 0] }, { "kind": 8, "part": 0, "placed": 1, "left": 1, "at": [0, -60, -2] }, { "kind": 16, "part": 0, "placed": 1, "left": 1, "at": [8, -50, -3] }],
+      "stations": [{ "part": 3, "kind": 1, "who": 0, "at": [0, 70, 3] }],
+      "contacts": []
+    },
+    {
+      "name": "seen from outside", "aboard": false, "source": 2,
+      "state": { "has": 2047, "alert": 2, "on": 15, "fitted": 143, "structure": 0.55, "worst_system": 0.1, "fuel": 0.4, "capacitor": 0.7, "shields": [0.3, 1, 0.8, 0.9, 1, 1], "sensor_range_ft": 1640420, "speed_fps": 800, "name": "Meridian", "design": "Meridian class" },
+      "systems": [{ "kind": 3, "part": 0, "placed": 1, "left": 0.1, "at": [0, -90, 0] }, { "kind": 8, "part": 0, "placed": 1, "left": 1, "at": [0, -60, -2] }, { "kind": 10, "part": 0, "placed": 1, "left": 1, "at": [-8, 20, 6] }],
+      "stations": [{ "part": 12, "kind": 1, "who": 2, "at": [0, 70, 3] }, { "part": 13, "kind": 2, "who": 1, "at": [-4, 76, 2] }, { "part": 14, "kind": 4, "who": 0, "at": [4, 76, 2] }, { "part": 41, "kind": 11, "who": 0, "at": [0, 30, 15] }],
+      "contacts": [{ "id": 520, "kind": 1, "stance": 4, "flags": 2, "at": [-4000, 9000, 300], "name": "Black Tern", "line": "Tern class" }]
+    }
+  ]
+}

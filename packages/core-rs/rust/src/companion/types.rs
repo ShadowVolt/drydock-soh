@@ -39,6 +39,10 @@ pub struct Companion {
     /// By the id of a fire control station or console whose firing point was picked on a part: that part, which the point goes with. None for one that was deleted since. A point picked in
     /// open space has no entry (build/firing_point.rs).
     pub firing_points: Arc<IdMap<Option<PartId>>>,
+    /// Preview-only coordinates for unplaced systems, keyed by system name (e.g. "fuel", "sensor"). None when empty.
+    pub system_markers: Option<Arc<Rec<Vec3>>>,
+    /// Lightweight metadata references to signed mod/asset packs (NO base64 bytes). None when empty.
+    pub mod_packs: Option<Arc<Vec<ModPackRef>>>,
     /// The 3D cursor, None at the origin and in a document's own companion, which keeps it beside the history.
     pub cursor: Option<Vec3>,
     pub library: Option<Arc<PropLibrary>>,
@@ -94,12 +98,14 @@ pub enum CompanionKey {
     Ignored,
     Frames,
     FiringPoints,
+    SystemMarkers,
+    ModPacks,
 }
 
 impl CompanionKey {
-    pub const ALL: [CompanionKey; 22] = {
+    pub const ALL: [CompanionKey; 24] = {
         use CompanionKey::*;
-        [StationSets, Probes, References, Symmetry, Links, Sketches, Names, HiddenFaces, Doors, Library, Props, Surface, Systems, NewPartType, Rooms, Groups, Folding, Drawings, Guide, Ignored, Frames, FiringPoints]
+        [StationSets, Probes, References, Symmetry, Links, Sketches, Names, HiddenFaces, Doors, Library, Props, Surface, Systems, NewPartType, Rooms, Groups, Folding, Drawings, Guide, Ignored, Frames, FiringPoints, SystemMarkers, ModPacks]
     };
 
     /// The TypeScript core's name for it, which is the file's too.
@@ -128,6 +134,8 @@ impl CompanionKey {
             Ignored => "ignored",
             Frames => "frames",
             FiringPoints => "firingPoints",
+            SystemMarkers => "systemMarkers",
+            ModPacks => "modPacks",
         }
     }
 }
@@ -167,6 +175,8 @@ impl Companion {
             Ignored => same_opt(&self.ignored, &o.ignored),
             Frames => Arc::ptr_eq(&self.frames, &o.frames),
             FiringPoints => Arc::ptr_eq(&self.firing_points, &o.firing_points),
+            SystemMarkers => same_opt(&self.system_markers, &o.system_markers),
+            ModPacks => same_opt(&self.mod_packs, &o.mod_packs),
         }
     }
 }
@@ -906,6 +916,20 @@ pub struct UnusedEntries {
     pub ignored_value: Option<Value>,
     pub frames: Map,
     pub firing_points: Extra,
+    pub system_markers: Extra,
+    pub system_markers_value: Option<Value>,
+    pub mod_packs: Option<Vec<Value>>,
+    pub mod_packs_value: Option<Value>,
+}
+
+/// Lightweight metadata reference to a mod or asset pack stored in companion JSON.
+/// Binary pack bytes live only in the trailing `DRMODPK\x1a` chunk, never here.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ModPackRef {
+    pub id: Text,
+    pub version: Text,
+    pub sha256: Text,
+    pub url: Option<Text>,
 }
 
 #[derive(Clone, Default, Debug)]

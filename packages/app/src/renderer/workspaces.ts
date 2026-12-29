@@ -25,6 +25,7 @@ import type { ToolShelf } from './frame/tool-shelf';
 import type { ViewRow } from './frame/view-row';
 import type { TransformChoices } from './view/transform-choices';
 import type { LibraryMenuSource } from './props/libraries';
+import type { ModFeatureRegistry } from './mods/feature-registry';
 
 /** The tabs, in the order a ship is built. */
 export type TabId = 'model' | 'surface' | 'interior' | 'systems' | 'launch';
@@ -44,6 +45,8 @@ export interface WorkspaceContext extends ViewContext {
   layout: LayoutStore;
   /** Standing in the ship and walking there (view/camera-moves.ts): what a tab stands a person in a room with. */
   moves: CameraMoves;
+  /** Shared live ModFeatureRegistry for enabled mods and asset packs. Left out in standalone tests. */
+  readonly modRegistry?: ModFeatureRegistry;
   /** Goes to a tab, as a click on it does. What is picked stays. */
   goTo(tab: TabId): void;
 }

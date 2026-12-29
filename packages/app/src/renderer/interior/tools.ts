@@ -14,6 +14,7 @@ import { EntranceTool } from './entrance-tool';
 import { firingTool } from './firing-tool';
 import { LiftTool } from './lift-tool';
 import { LinkTool } from './link-tool';
+import { isModPlaceToolRequested, ModPlaceTool } from './mod-place-tool';
 import { OutlineTool } from './outline-tool';
 import { PiecesTool } from './pieces-tool';
 import { PlaceTool } from './place-tool';
@@ -88,7 +89,7 @@ export const TOOLS: Readonly<Record<ToolId, (d: InteriorDeps) => InteriorTool>> 
   putOnWall: (d) => new WallTool(d),
   arrange: (d) => new ArrangeTool(d, d.state.toolWith.arrange ?? 'row'),
   workplace: (d) => new WorkplaceTool(d),
-  thing: (d) => new HangTool(d),
+  thing: (d) => (isModPlaceToolRequested(d) ? new ModPlaceTool(d) : new HangTool(d)),
   platform: (d) => platformTool(d),
   firingPoint: (d) => firingTool(d),
 };

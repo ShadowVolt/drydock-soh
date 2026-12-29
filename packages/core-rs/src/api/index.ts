@@ -11,7 +11,7 @@ export { arrayRooms, duplicateRooms, linkedWith, netOfRoom, pullMade, pullMeans,
 export type * from './types/hands';
 export { belongings, carriedBy, groupParts, groupRooms, linesOn, setGroup, ungroup, volumeParts } from './groups';
 export type { Belonging, Belongings, CarriedBy, GroupPatch, LineFaces, SharedLines } from './groups';
-export type { PartGroup } from './types/companion';
+export type { ModPackRef, PartGroup } from './types/companion';
 export type { LayerMask, MaskHow, MaskNoise, MaskRule, ShapeMask } from './types/companion/surface-paint';
 export type { FaceOwn as FaceMark } from './types/companion/surface-uv';
 export { setTrimSheet, mapToStrip, snapToStrip, setTrimBands, refitStrip, mapToBest, mirrorTwin, addScreen, setScreenStyle, setDesignColors, addMark, setMark, placeDecal, copyToDecal, makeLens, addPanelLines, editPanelLines } from './sheets';
@@ -35,12 +35,12 @@ export { CheckClient, CheckHost, CheckServer, PointLookup } from './host';
 export type {
   AddTextureOptions, AddTextureSource, AddWindowOptions, Allocation, ApplySource, ApplyTextureOptions, ArgKind, ArraySpec, AtlasMark, AtlasMarkSpec,
   AtlasMaterial, AtlasMaterialSpec, AtlasOptions, AtlasPattern, AtlasPlan, AutoDensity, BevelOptions, BoardingRampSpec, BooleanMode, BooleanOptions,
-  BooleanResult, Box, BridgeEnd, BridgeEndFaces, BridgeOptions, CachedDoorRecord, CachedProp, CanopyStyle, CeilingPlane, ChangeEvent, CheckAnswer, CheckDelta,
+  BooleanResult, Box, BridgeEnd, BridgeEndFaces, BridgeOptions, CachedDoorRecord, CachedProp, CanopyStyle, CeilingPlane, ChangeEvent, ChangePartTypeOptions, CheckAnswer, CheckDelta,
   CheckHostOptions, CheckJob, CheckResult, CheckServerOptions, Colour, CombatValues, CommittedSheets, Companion, CompanionEdit, CompanionOp, CompressedSizeCheck, ConformOptions, ConvertToFormOptions, CreaseEdge,
   CrewDoor, CrewJob, CrewRoles, CrewRow, CrewSpot, CrewSpotKind, CustomView, CutOptions, CutterSpec, DecimatePartsOptions, Decimated,
   DeepReadonly, DeformRange, DeformSpec, Deformed, DensityRole, Design, DesignFields, DesignModuleSlot, DesignPatch,
   DesignPropertiesPatch, DesignState, DesignerFaces, DesignerSun, DoorAddedPart, DoorAt, DoorBetweenOptions, DoorDefaults, DoorInfo, DoorMotion, DoorOptions,
-  DoorRecord, DoorSide, EdgeRef, EdgeSelector, Edit, EditDoc, EditLights, EditOp, EditParam, EditResult, EffectClock, EffectState, ExportedFaces, Falloff, FalloffShape, ExportOptions, Face,
+  DoorRecord, DoorSide, EdgeRef, EdgeSelector, Edit, EditDoc, EditLights, EditOp, EditParam, EditResult, EffectClock, EffectState, ExportedFaces, Falloff, FalloffShape, ExportOptions, ExtractFaceToPartOptions, Face,
   FaceAttributes, FaceAttributesPatch, FaceColour, FaceColourOptions, FaceFigures, FaceRef, FaceSelector, FaceTexture, FacesAsShapes, FacesWhere, Fade,
   FilletOptions, FinalizeResult, FinalizeStep, FinishPatch, FitReport, FontOption, Frame, GuideSource, GuideStep, HandProjection, HeldPaint, HostEvent,
   HostRequest, HullPartOptions, HullVolumeParts, IconParts, ImageCallBudget, ImageCompressor, ImagePreview, ImportOptions, ImportReport, InsetOptions, Island,
@@ -49,7 +49,7 @@ export type {
   MeasureFacts, MemoryReport, MergeAt, MergeFlatOptions, MergedFlat, MeshElements, MeshFormat, MeshTopology, MirrorPlane, MisplacedLayers, ModuleInfo, ModuleSlot, ModuleSystemName,
   DrawColor, DrawMask, DrawnFrom, DrawnPicture, DrawStep, MoveElementsOptions, NewLayer, NewPartOptions, NewPartType, NoteWarning, OffsetFound, OffsetSearch, OperatorPlace, OutsideHow, OutsideResult, OwnPicture,
   OwnTextureImage, OwnedJob, OwnedPart, OwnedState, PackIslandsOptions, PackOptions, PackPlan, PaintLayer, PaintStack, PaletteReport, PaletteSlot, RoomOffer, RoomOffers, ParamSchema,
-  Part, PartFamily, PartGeometry, PartModule, PartOverride, PartReference, PathBlock, PathGraph, PathNetwork, PendingSeam, PictureOptions, PixelDelta, PlacedPart,
+  Part, PartFamily, PartGeometry, PartKind, PartModule, PartOverride, PartReference, PathBlock, PathGraph, PathNetwork, PendingSeam, PictureOptions, PixelDelta, PlacedPart,
   PlacedProp, PlacedProps, PlacedRooms, PlacingCost, Plane, PlannedSlot, PlateScreen, PlateSpec, PlatesOptions, PortLike, ProbeEnd, Problem, ProfileBend, ProfileSpec,
   ProjectMode, PropDef, PropLibrary, PropListing, PropPartType, PropPlacement, PropRole, PropStatus, PropTarget, PushPullOptions, Raster, Rebalanced,
   RecoveryLeftOut, ReferenceFit, ReferenceFitOptions, ReferenceImage, ReferencePlane, ReferenceView, ReferenceViewFit, RenderOptions, ReportLine, ReportSection,

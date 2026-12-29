@@ -3,8 +3,8 @@
 import { edit } from './plain';
 import type {
   AddTextureOptions, AddTextureSource, AddWindowOptions, ApplySource, ApplyTextureOptions, ArraySpec, AtlasOptions, BevelOptions, BoardingRampSpec, BridgeEnd,
-  BridgeOptions, ConformOptions, ConvertToFormOptions, CutOptions, CutterSpec, DecimatePartsOptions, DeformRange, DeformSpec, DesignModuleSlot, DesignPropertiesPatch, DoorAt, DoorBetweenOptions,
-  DoorOptions, EdgeRef, EdgeSelector, Edit, Face, FaceAttributesPatch, FaceRef, FaceSelector, FacesAsShapes, FilletOptions, HandProjection, HullPartOptions, InsetOptions, KnifeCut, LayerPatch,
+  BridgeOptions, ChangePartTypeOptions, ConformOptions, ConvertToFormOptions, CutOptions, CutterSpec, DecimatePartsOptions, DeformRange, DeformSpec, DesignModuleSlot, DesignPropertiesPatch, DoorAt, DoorBetweenOptions,
+  DoorOptions, EdgeRef, EdgeSelector, Edit, ExtractFaceToPartOptions, Face, FaceAttributesPatch, FaceRef, FaceSelector, FacesAsShapes, FilletOptions, HandProjection, HullPartOptions, InsetOptions, KnifeCut, LayerPatch,
   LiftSpec, LiftStopSpec, LinkGroup, LookName, LoopCutOptions, MakeDoorOptions, MakeWindowOptions, Mat4, MergeAt, MeshElements, MoveElementsOptions, NewLayer, NewPartOptions,
   OperatorPlace, PackIslandsOptions, PackOptions, PaletteSlot, Part, PartGeometry, Plane, PlateScreen, PlateSpec, PlatesOptions, Problem, ProjectMode, PushPullOptions,
   RoomOptions, RoomSpec, ScreenPlateOptions, SectionLoftSpec, SeparateHow, SetCanopyWindowOptions, SettingValue, ShellOptions, SliceOptions, SlideOptions, StripSpec, SubdivideOptions, SurfaceSources,
@@ -100,6 +100,14 @@ export function transformDesign(matrix: Mat4): Edit {
  */
 export function setPartSettings(id: number, values: Readonly<Record<string, SettingValue>>): Edit {
   return edit('setPartSettings', id, values);
+}
+
+/**
+ * Edit setPartGroup(id, group): sets or clears the game group name on part `id` (empty text or null clears it).
+ * Used by the Inspector's Mod Effects section to update `#osd1-` / `#osm1-` tags without disturbing other parts.
+ */
+export function setPartGroup(id: number, group: string | null): Edit {
+  return edit('setPartGroup', id, group);
 }
 
 /**
@@ -933,26 +941,26 @@ export function setPartModule(id: number, cid: number): Edit {
 }
 
 /**
- * Edit addSectionLoft(spec, { type?, group?, replace? }?): lofts a hull section as sectionLoft(spec) does and adds it
+ * Edit addSectionLoft(spec, { type?, group?, replace?, state? }?): lofts a hull section as sectionLoft(spec) does and adds it
  * as a new part, a Hull ('Hull', the default: it blocks walking and holds the ship's volume) or a Mesh (type 'Mesh'), in
- * group `group`; or, with `replace`, gives that Hull or Mesh part the loft's faces in place of its own (it keeps its id,
+ * group `group`; or, with `replace`, gives that face-list or state-mesh part the loft's faces in place of its own (it keeps its id,
  * type and group). A loft across an axis or on frames keeps its sections as a form, which setForm changes in place (forms.ts); a
  * `replace` of such a form goes that way too, so what stands on it, its paint and its cuts stay.
  * One undo step. The loft is built when the edit is made, and its triangles count against the call's
  * budget (MAX_SHAPE_TRIANGLES for one applyEdits, commandOfEdits or script). A loft left open at an end (caps other than
  * 'both') is added with a note saying which. Refused, changing nothing, for a spec sectionLoft refuses, an option it
- * doesn't take, or a part to replace that isn't a Hull or Mesh part of the design.
+ * doesn't take, or a part to replace that isn't a face-list or state-mesh part of the design.
  */
 export function addSectionLoft(spec: SectionLoftSpec, opts?: HullPartOptions): Edit {
   return edit('addSectionLoft', spec, opts);
 }
 
 /**
- * Edit slicePart(id, plane, { mode?, within?, capAttributes? }?): slices Hull or Mesh part `id` with `plane`, as
+ * Edit slicePart(id, plane, { mode?, within?, capAttributes?, state? }?): slices face-list or state-mesh part `id` with `plane`, as
  * sliceFaces does: 'trim' (the default) keeps the side the normal points away from and caps the cut; 'split' adds the
  * cut's edges for a panel line or chine, removing nothing. One undo step. Corners within 3 mm of the plane are moved
  * onto it, and the edit's note says how many. The triangles it leaves count against Drydock's safety limit.
- * Refused, changing nothing, for a part that isn't a Hull or Mesh part, a trim of an open part where the plane cuts
+ * Refused, changing nothing, for a part that isn't a face-list or state-mesh part, a trim of an open part where the plane cuts
  * it, a plane that misses the part, and a trim that would leave nothing.
  */
 export function slicePart(id: number, plane: Plane, opts?: SliceOptions): Edit {
@@ -960,7 +968,7 @@ export function slicePart(id: number, plane: Plane, opts?: SliceOptions): Edit {
 }
 
 /**
- * Edit cutPart(id, cutter, { mode, faceAttributes?, keepCutter?, mergeFlat? }): cuts Hull or Mesh part `id` with
+ * Edit cutPart(id, cutter, { mode, faceAttributes?, keepCutter?, mergeFlat?, state? }): cuts face-list or state-mesh part `id` with
  * `cutter` (see CutterSpec) in one undo step. mode 'pocket' takes the cutter's solid out where it leaves one seam on the
  * part (refused, naming hole, where it breaks through); 'hole' where it runs through, leaving two or more (refused,
  * naming pocket, where it stops inside); 'intersect' keeps what lies inside both; 'union' joins them. The faces the
@@ -971,7 +979,7 @@ export function slicePart(id: number, plane: Plane, opts?: SliceOptions): Edit {
  * mergeFlatFaces does, but only in regions the cut touched. Where the cut would leave a wall or a gap under 3 mm, the
  * cutter is moved by up to 8 mm, never through a wall. The notes give the seams, another side of the part that a pocket or
  * subtract opens and probably shouldn't, how far the cutter was moved, its corners moved onto the surface, the T-junctions repaired, the seam points moved, the thin faces kept,
- * the points the merge dropped and the cutter deleted. Refused, changing nothing, for a part that isn't a Hull or Mesh
+ * the points the merge dropped and the cutter deleted. Refused, changing nothing, for a part that isn't a face-list or state-mesh
  * part, a cutter that misses the part (but in a union, where the two are put in one part and the note says they
  * don't touch) or covers it, would leave a hidden cavity, or would leave a sliver or a wall under
  * 3 mm thick that no such move clears (each naming the place), and past Drydock's safety limit on triangles.
@@ -981,35 +989,35 @@ export function cutPart(id: number, cutter: CutterSpec, opts: CutOptions): Edit 
 }
 
 /**
- * Edit addPlates(host, plates, { into?, group?, faceAttributes? }?): adds raised plates on Hull or Mesh part `host`,
+ * Edit addPlates(host, plates, { into?, group?, faceAttributes?, state? }?): adds raised plates on face-list or state-mesh part `host`,
  * each a closed shell of its own as plateFaces builds it, all in one new Hull part (in `group`) or after the faces of
- * Hull or Mesh part `into`. One undo step. The plates' faces take the attributes of the host face under each, with
+ * face-list or state-mesh part `into`. One undo step. The plates' faces take the attributes of the host face under each, with
  * `faceAttributes` (a setFaceAttributes patch) over them. At most 500 plates; their triangles are counted before any
  * face is built, against Drydock's safety limit. The notes say how many plates were added, how many plate
  * edge points were moved onto a host corner or edge (each within 3 mm), and the thin faces kept. Refused, changing
  * nothing and naming the plate (plates[i]) and the place, for an outline that goes off the host or covers two of its
- * surfaces, a top that would vanish, a host too thin for the sink, and a part that isn't a Hull or Mesh part.
+ * surfaces, a top that would vanish, a host too thin for the sink, and a part that isn't a face-list or state-mesh part.
  */
 export function addPlates(host: number, plates: readonly PlateSpec[], opts?: PlatesOptions): Edit {
   return edit('addPlates', host, plates, opts);
 }
 
 /**
- * Edit loopCut(id, edge, { count?, at? }?): cuts loops round Hull or Mesh part `id`'s ring of four-sided faces through
+ * Edit loopCut(id, edge, { count?, at?, state? }?): cuts loops round face-list or state-mesh part `id`'s ring of four-sided faces through
  * `edge`, as loopCutFaces does: `count` evenly spaced loops (1 by default, at most 64), or one at fraction `at` of each
  * crossed edge from the edge's `a` end (with { near }, from its end nearer the point). One undo step. The note gives the loops cut, the quads crossed, and whether
  * the ring closed or where it ended. The ring ends at an open edge, and at a triangle or a face with more than four
  * sides, which gets the loops' points on that side and stays one face. Refused, changing nothing and naming the place,
  * where no four-sided face lies on either side of the edge, where the ring comes to an edge of three faces or more or passes
  * beside one (elsewhere on the part they don't matter), at an edge the part lacks (naming the nearest), at a part that isn't
- * a Hull or Mesh part, and past Drydock's safety limit on triangles.
+ * a face-list or state-mesh part, and past Drydock's safety limit on triangles.
  */
 export function loopCut(id: number, edge: EdgeRef, opts?: LoopCutOptions): Edit {
   return edit('loopCut', id, edge, opts);
 }
 
 /**
- * Edit pushPull(id, region, { distance, direction?, walls?, segment? }): moves the faces of Hull or Mesh part `id` that `region`
+ * Edit pushPull(id, region, { distance, direction?, walls?, segment?, state? }): moves the faces of face-list or state-mesh part `id` that `region`
  * picks ({ faces }, { seed, maxAngleDeg? }, { box } or { like, by }), as pushPullFaces does, and grows walls from the region's edge
  * to its moved copy: `distance` feet, positive outward, each face square to itself by default or all along one world
  * direction. Where a wall would lie in the plane of the face beside it, that face slides and stretches instead (a box
@@ -1020,7 +1028,7 @@ export function loopCut(id: number, edge: EdgeRef, opts?: LoopCutOptions): Edit 
  * nothing and naming the place, where the move would fold or flatten a face, make a sliver, run into the
  * rest of the part, or run along the region's edge (with the longest move that passes, where there is one); at a
  * T-junction on the region's edge (cut a loop there first); at an edge of three faces or more on or beside the faces it
- * changes, those that slide too (elsewhere on the part they don't matter); at a part that isn't a Hull or Mesh part; and past
+ * changes, those that slide too (elsewhere on the part they don't matter); at a part that isn't a face-list or state-mesh part; and past
  * Drydock's safety limit on triangles. Known limits, refused with a true message: a cylinder's side pushed along the
  * line of its end cap's fan passes only to about half the diameter, and a pocket in a small round cap with no centre
  * corner may pass only for short distances.
@@ -1030,7 +1038,7 @@ export function pushPull(id: number, region: FaceSelector, opts: PushPullOptions
 }
 
 /**
- * Edit inset(id, region, { width, mode? }): insets the faces of Hull or Mesh part `id` that `region` picks ({ faces },
+ * Edit inset(id, region, { width, mode?, state? }): insets the faces of face-list or state-mesh part `id` that `region` picks ({ faces },
  * { seed, maxAngleDeg? }, { box } or { like, by }), as insetFaces does: a border `width` feet wide grown inward from the region's
  * edge ('region', the default; a ring-shaped region gets one round its hole too) or from each face's own edge
  * ('each'), lying on the surface the faces already make, so the shape doesn't change and textures run on. One undo
@@ -1039,14 +1047,14 @@ export function pushPull(id: number, region: FaceSelector, opts: PushPullOptions
  * widest that fits, built before it is named); a border under 3 mm wide (with a width that builds); a corner too sharp
  * for an even border; a T-junction on the region's edge (cut a loop there first); an edge of three faces or more on or beside
  * the faces picked (elsewhere on the part they don't matter); the whole part in 'region' mode; a
- * part that isn't a Hull or Mesh part; and past Drydock's safety limit on triangles.
+ * part that isn't a face-list or state-mesh part; and past Drydock's safety limit on triangles.
  */
 export function inset(id: number, region: FaceSelector, opts: InsetOptions): Edit {
   return edit('inset', id, region, opts);
 }
 
 /**
- * Edit subdivideParts(ids, { levels?, mode?, creaseDeg?, creases?, maxTriangles? }?): subdivides Hull or Mesh parts
+ * Edit subdivideParts(ids, { levels?, mode?, creaseDeg?, creases?, maxTriangles?, state? }?): subdivides face-list or state-mesh parts
  * `ids`, as subdivideFaces does, in one undo step. Each level splits every four-sided face into four and every triangle
  * into three four-sided faces. In 'smooth' mode (the default) the points move toward their neighbours (Catmull-Clark),
  * so the shape rounds off and shrinks toward the old faces: a box with no sharp edge becomes a rounded lump inside it.
@@ -1063,7 +1071,7 @@ export function inset(id: number, region: FaceSelector, opts: InsetOptions): Edi
  * refusal says what works instead (fewer levels, a higher maxTriangles, how many triangles to remove elsewhere, one
  * part on its own, or splitting a part too big for one level). The note gives the triangles before and after and the
  * share of the game's memory limit the design then uses, the same figure as the design check's. Refused, changing
- * nothing, at a part that isn't a Hull or Mesh part, at an edge on three faces, in smooth mode at two solids touching
+ * nothing, at a part that isn't a face-list or state-mesh part, at an edge on three faces, in smooth mode at two solids touching
  * only at a corner, and at a crease no part has.
  */
 export function subdivideParts(ids: readonly number[], opts?: SubdivideOptions): Edit {
@@ -1071,7 +1079,7 @@ export function subdivideParts(ids: readonly number[], opts?: SubdivideOptions):
 }
 
 /**
- * Edit bevelEdges(id, edges, { width, segments?, profile? }): bevels the edges of Hull or Mesh part `id` that `edges`
+ * Edit bevelEdges(id, edges, { width, segments?, profile?, state? }): bevels the edges of face-list or state-mesh part `id` that `edges`
  * picks ({ edges: [...] } by name, or { sharperThanDeg, within? } by angle), as bevelFaces does, in one undo step. Each
  * edge between two faces that bend gets a strip from `width` feet on its one side to `width` feet on the other, measured
  * over the surface: round (the default, in `segments` steps, by default enough that each turns at most 20 degrees; lit
@@ -1089,7 +1097,7 @@ export function subdivideParts(ids: readonly number[], opts?: SubdivideOptions):
  * there are, corners closed flat that were to be round, and what stays sharp ("left crisp"), with the reason.
  *
  * Refused, changing nothing: where none of the edges can be beveled, naming the reason (an open rim, faces bent less than
- * 1 degree) or the widest that fits; at a selector that picks no edge; at a part that isn't a Hull or Mesh part; and past
+ * 1 degree) or the widest that fits; at a selector that picks no edge; at a part that isn't a face-list or state-mesh part; and past
  * Drydock's safety limit on triangles.
  *
  * A body bevels its own lines, by the same arguments: one width for all of them, and refused where that doesn't fit, with
@@ -1100,7 +1108,7 @@ export function bevelEdges(id: number, edges: EdgeSelector, opts: BevelOptions):
 }
 
 /**
- * Edit filletParts(a, b, { radius, segments?, paint? }): fillets the join of Hull or Mesh parts `a` and `b` with a rolling ball
+ * Edit filletParts(a, b, { radius, segments?, paint?, state? }): fillets the join of face-list or state-mesh parts `a` and `b` with a rolling ball
  * of `radius` feet, as filletFaces does, in one undo step: part `a` takes the result and part `b` is deleted. A round
  * strip is built between the two shells where they meet, each shell trimmed back to it, and lit smooth into both;
  * `segments` (1 to 64) is the steps across a section, by default enough that each turns at most 20 degrees. By default
@@ -1113,7 +1121,7 @@ export function bevelEdges(id: number, edges: EdgeSelector, opts: BevelOptions):
  * The triangles the result will hold are counted before the strip is built, from the seams' length and the segments,
  * with the rest of the design, against Drydock's safety limit, and again from the faces built. Where a corner of the seam can't be rounded cleanly it is cut square, built
  * not refused, and the notes say where, how far off a round fillet it is, and what would round it. Refused, changing
- * nothing and naming the part or the place, for the same part twice, for a part that isn't a Hull or Mesh part, for
+ * nothing and naming the part or the place, for the same part twice, for a part that isn't a face-list or state-mesh part, for
  * parts that don't meet, for a radius too large for the bend or too near a face's corner (with a radius that builds,
  * found by building it, or what to move; where none builds, the strip narrows to nothing there and the note says where),
  * and past Drydock's safety limit on triangles.
@@ -1125,8 +1133,8 @@ export function filletParts(a: number, b: number, opts: FilletOptions): Edit {
 /**
  * Edit bridge(id, endA, endB, { segments?, curve?, strength?, twist?, faceAttributes? }?): joins two ends with a tube,
  * as bridgeFaces does, in one undo step. Each end is faces of a part ({ region }, a FaceSelector: removed, and their
- * edge, which must go round once, is the loop) or an opening ({ opening }, an edge of an open loop). `endA` is on Hull
- * or Mesh part `id`; `endB` is on `id` too, or on the Hull or Mesh part its `part` names, whose faces then join `id`'s
+ * edge, which must go round once, is the loop) or an opening ({ opening }, an edge of an open loop). `endA` is on face-list
+ * or state-mesh part `id`; `endB` is on `id` too, or on the Hull or Mesh part its `part` names, whose faces then join `id`'s
  * and which is deleted. The ends must face each other. Loops of the same point count are paired point to point, the
  * start matched by least squares; where the counts differ the larger loop keeps every point, the smaller is
  * resampled by arc length for the rails and then zipped to the next ring (or straight onto the larger loop with one
@@ -1134,19 +1142,19 @@ export function filletParts(a: number, b: number, opts: FilletOptions): Edit {
  * ends' distance / 3). The notes give the tube's faces and any end that was zipped. Refused, changing nothing and
  * naming the place: endA on another part, an end that isn't one loop, ends that don't face each other, a tube that folds
  * over, runs into a part or into itself, or is thinner than 3 mm (with a twist, strength or move that builds, found by
- * building it), a part that isn't a Hull or Mesh part, and past Drydock's safety limit on triangles.
+ * building it), a part that isn't a face-list or state-mesh part, and past Drydock's safety limit on triangles.
  */
 export function bridge(id: number, endA: BridgeEnd, endB: BridgeEnd, opts?: BridgeOptions): Edit {
   return edit('bridge', id, endA, endB, opts);
 }
 
 /**
- * Edit deformPart(id, deform, range): tapers, twists or bends Hull or Mesh part `id` over `range`, as deformFaces does,
+ * Edit deformPart(id, deform, range): tapers, twists or bends face-list or state-mesh part `id` over `range`, as deformFaces does,
  * in one undo step. Before `from` nothing moves; between `from` and `to` the deformation grows; past `to` a taper keeps
  * its scale, a twist its full turn, and a bend carries the part rigidly on the arc's end. Normals turn with the surface.
  * The notes give the quads that bent out of flat (now two triangles), the corner normals pulled in to within 89 degrees
  * of their triangles, and edges that turn more than 20 degrees with no point between ("loop cut first"). Refused,
- * changing nothing and naming the place: a part that isn't a Hull or Mesh part; a taper to 0 or below, a bend over 360
+ * changing nothing and naming the place: a part that isn't a face-list or state-mesh part; a taper to 0 or below, a bend over 360
  * degrees or toward the axis; a bend tighter than the part is thick; the part running into itself, turning a shell
  * inside out, or left with a fault it didn't have (with a scale nearer 1 or a smaller angle that builds, found by
  * building it); and past Drydock's safety limit on triangles.
@@ -1157,7 +1165,7 @@ export function deformPart(id: number, deform: DeformSpec, range: DeformRange): 
 
 /**
  * Edit decimateParts(ids, { target, maxErrorFt?, creaseDeg?, locked?, keepJoins? }): fewer triangles for nearly the
- * same shape on Hull or Mesh parts `ids`, in one undo step, as decimateFaces does each. Points merge into their
+ * same shape on face-list or state-mesh parts `ids`, in one undo step, as decimateFaces does each. Points merge into their
  * neighbours and none moves, so every corner left (position, UV, normal, glow) is one the part had. Flat areas and
  * straight runs go first, at no cost; curved areas go while every point taken out stays within the bound (1 cm unless
  * maxErrorFt says otherwise) of the surface left. Open rims and creases only shorten along themselves within the
@@ -1169,20 +1177,20 @@ export function deformPart(id: number, deform: DeformSpec, range: DeformRange): 
  * each part, how far its surface moved in cm, why it stopped short of the target, the join points kept or lost, and a
  * part that hardly changed, with why: its faces don't share UVs (stock shapes give each face its own UV tile; lay its
  * UVs with autoUV first, then decimate) or it is shaded flat. Refused, changing
- * nothing: a part that isn't a Hull or Mesh part, a triangles target the parts already meet, and options it can't use.
+ * nothing: a part that isn't a face-list or state-mesh part, a triangles target the parts already meet, and options it can't use.
  */
 export function decimateParts(ids: readonly number[], opts: DecimatePartsOptions): Edit {
   return edit('decimateParts', ids, opts);
 }
 
 /**
- * Edit shellPart(id, { thickness, side?, rim? }): gives Hull or Mesh part `id`, an open surface, an even thickness, in
+ * Edit shellPart(id, { thickness, side?, rim?, state? }): gives face-list or state-mesh part `id`, an open surface, an even thickness, in
  * one undo step, as shellFaces does. Each face gets the thickness square to itself (a crease corner moves up to 4
  * times as far). With side 'in' (the default) the faces stay as they are and a copy goes behind them; 'out' puts the
  * copy in front and turns the faces themselves to face in; 'both' moves each side half the thickness. A rim joins each
  * open edge to its copy, one ring round each open loop, lit flat or (rim 'smooth') smooth round the loop, its UVs laid
  * by length along the loop and across. The note gives the thickness, the side and the rims. Refused, changing nothing
- * and naming the place: a part that isn't a Hull or Mesh part; a shell under 3.1 mm (its rims would be slivers); a
+ * and naming the place: a part that isn't a face-list or state-mesh part; a shell under 3.1 mm (its rims would be slivers); a
  * closed solid (shell is for open surfaces); faces wound opposite ways; an edge on three faces; a surface that already
  * crosses itself; a crease too sharp to offset; a shell thicker than the surface's curve allows, than faces beside a
  * crease or a thin triangle can take, narrowing faces to a sliver, or running into another part of the surface (each
@@ -1195,7 +1203,7 @@ export function shellPart(id: number, opts: ShellOptions): Edit {
 
 /**
  * Edit moveElements(id, elements, matrix, { clip?, uv?, falloff? }?): moves the points `elements` names (MeshElements: points,
- * edges or faces) in Hull or Mesh part `id` by `matrix` (affine, as transformParts takes it; build it about the pivot,
+ * edges or faces) in face-list or state-mesh part `id` by `matrix` (affine, as transformParts takes it; build it about the pivot,
  * and a scale of 0 along an axis flattens). One undo step. Every corner round a moved point is relit, following the
  * smoothing the part already has. A point that lands within FUZZ of another is merged into it, and triangles left with
  * two corners on one point are dropped; a quad bent out of flat is stored as two triangles; a triangle turned over is
@@ -1206,7 +1214,7 @@ export function shellPart(id: number, opts: ShellOptions): Edit {
  * UVs. With falloff, every point within its reach takes a share of the move, less the farther away it is (Falloff). The notes
  * give the points moved and those that took a share, then any merged, quads bent, triangles turned over, points that left their
  * surface, and points kept back by a sharp edge. Refused, changing nothing: a part
- * that isn't a Hull or Mesh part, a matrix that isn't affine or finite, the elements as checkElements and
+ * that isn't a face-list or state-mesh part, a matrix that isn't affine or finite, the elements as checkElements and
  * resolvePoints refuse them, a clip plane with a twin, a uv other than 'keep' or 'correct', a falloff without a reach, and a triangle left with
  * no area that no merge dropped (naming where).
  */
@@ -1215,25 +1223,26 @@ export function moveElements(id: number, elements: MeshElements, matrix: Mat4, o
 }
 
 /**
- * Edit mergePoints(id, elements, { at }): merges the points `elements` names (MeshElements) in Hull or Mesh part `id`
+ * Edit mergePoints(id, elements, { at, state? }): merges the points `elements` names (MeshElements) in face-list or state-mesh part `id`
  * into one, as Blender's Merge: at 'centre', all at their mean; at 'first' or 'last', all at the first or last point
  * given (elements must be { points }, in the order picked); at 'collapse', each group of named points joined by edges
  * of the part at its own mean. One undo step. Triangles left with two corners on one point are dropped, two triangles
  * brought onto the same points with the same winding keep one and with opposite windings both go, a quad that lost a
  * corner becomes a tri face, and every corner round a merged point is relit (an edge the merge bends past 40 degrees
  * is creased). Notes: `merged <n> points into <k>` and `removed <t> triangles`. Refused, changing nothing: a part that
- * isn't a Hull or Mesh part, elements as checkElements and resolvePoints refuse them, first or last without { points },
+ * isn't a face-list or state-mesh part, elements as checkElements and resolvePoints refuse them, first or last without { points },
  * fewer than two points (or no connected group of two, for collapse), a triangle left with no area, and a merge that
  * would leave the part with no faces.
  */
 export function mergePoints(id: number, elements: MeshElements, opts: {
     readonly at: MergeAt;
+    readonly state?: number;
 }): Edit {
   return edit('mergePoints', id, elements, opts);
 }
 
 /**
- * Edit mergeByDistance(id, { distanceFt, elements? }): merges the points of Hull or Mesh part `id` (or those `elements`
+ * Edit mergeByDistance(id, { distanceFt, elements?, state? }): merges the points of face-list or state-mesh part `id` (or those `elements`
  * names) that lie closer than distanceFt (more than FUZZ, at most 1 ft) to a lower-numbered point into it, which keeps
  * its place (Blender's Merge by Distance; clusters don't chain). Triangles are dropped and relit as mergePoints does.
  * When no two points are that close, the design is given back as it was, with the note `no points were closer than
@@ -1243,13 +1252,14 @@ export function mergePoints(id: number, elements: MeshElements, opts: {
 export function mergeByDistance(id: number, opts: {
     readonly distanceFt: number;
     readonly elements?: MeshElements;
+    readonly state?: number;
 }): Edit {
   return edit('mergeByDistance', id, opts);
 }
 
 /**
- * Edit dissolve(id, elements): dissolves the points, edges or faces `elements` names (MeshElements; what is dissolved
- * follows its form) in Hull or Mesh part `id`, as Blender's Dissolve Vertices, Dissolve Edges and Dissolve Faces. The
+ * Edit dissolve(id, elements, opts?): dissolves the points, edges or faces `elements` names (MeshElements; what is dissolved
+ * follows its form) in face-list or state-mesh part `id`, as Blender's Dissolve Vertices, Dissolve Edges and Dissolve Faces. The
  * faces round them become one region, triangulated again keeping its outline point for point (Drydock stores
  * triangles and quads only, so a region with four corners making a good quad is one quad face). Points: each is taken
  * out of every face outline it is on (inside the surface the faces round it join; on an open edge its two open-edge
@@ -1259,31 +1269,35 @@ export function mergeByDistance(id: number, opts: {
  * surface moves slightly where the loop bent. Faces: each connected group becomes one region; its inner points go. The new
  * faces take the region's first face's attributes, each outline corner keeps its UV, and every corner round each
  * region is relit. One undo step. Note: `dissolved <n> points|edges|faces; <k> regions triangulated again`. Refused,
- * changing nothing: a part that isn't a Hull or Mesh part, elements as checkElements and resolvePoints refuse them, an
+ * changing nothing: a part that isn't a face-list or state-mesh part, elements as checkElements and resolvePoints refuse them, an
  * open edge, a group of faces round a hole, a region bent by more than 5 degrees with more than four outline corners
  * (naming the bend), and a fold: a new triangle facing more than 90 degrees away from its region, or an outline the
  * points taken out turn inside out.
  */
-export function dissolve(id: number, elements: MeshElements): Edit {
-  return edit('dissolve', id, elements);
+export function dissolve(id: number, elements: MeshElements, opts?: {
+    readonly state?: number;
+}): Edit {
+  return edit('dissolve', id, elements, opts);
 }
 
 /**
- * Edit deleteElements(id, elements): deletes the points, edges or faces `elements` names (MeshElements) of Hull or Mesh
+ * Edit deleteElements(id, elements, opts?): deletes the points, edges or faces `elements` names (MeshElements) of face-list or state-mesh
  * part `id`, as Blender's Delete Vertices, Edges and Faces. Points: every face using a named point goes; edges: every
  * face using a named edge goes; faces: those faces go. A face always goes whole: a joined one by the number of any of its
  * stored faces, and a tri face shown with another as one quad together with it. No corner moves; the corners
  * round the hole are relit (relightAround), and the other faces keep their bytes. One undo step. Note:
- * `deleted <n> faces`. Refused, changing nothing: a part that isn't a Hull or Mesh part, elements as checkElements,
+ * `deleted <n> faces`. Refused, changing nothing: a part that isn't a face-list or state-mesh part, elements as checkElements,
  * resolvePoints and resolveFaces refuse them, and a delete that would take every face of the part ("...would delete
  * every face of part 4; delete the part instead (deletePart)").
  */
-export function deleteElements(id: number, elements: MeshElements): Edit {
-  return edit('deleteElements', id, elements);
+export function deleteElements(id: number, elements: MeshElements, opts?: {
+    readonly state?: number;
+}): Edit {
+  return edit('deleteElements', id, elements, opts);
 }
 
 /**
- * Edit extrudeEdges(id, elements, { offset }): extrudes edges of Hull or Mesh part `id`, as Blender's Extrude Edges, in
+ * Edit extrudeEdges(id, elements, { offset, state? }): extrudes edges of face-list or state-mesh part `id`, as Blender's Extrude Edges, in
  * one undo step "Extrude". The edges are `elements`' edges, or with points the edges whose ends are both picked (a quad's
  * diagonal is no edge, so it is never extruded); faces are refused (E on faces is Push-pull). Each edge (a, b) grows the
  * quad a, b, b + offset, a + offset; edges sharing a point share its new point, so a chain grows one strip. An open
@@ -1298,31 +1312,36 @@ export function deleteElements(id: number, elements: MeshElements): Edit {
  */
 export function extrudeEdges(id: number, elements: MeshElements, opts: {
     readonly offset: Vec3;
+    readonly state?: number;
 }): Edit {
   return edit('extrudeEdges', id, elements, opts);
 }
 
 /**
- * Edit joinFaces(id, faces): makes the faces `faces` names (a FaceSelector) in Hull or Mesh part `id` one face, which every
+ * Edit joinFaces(id, faces, opts?): makes the faces `faces` names (a FaceSelector) in face-list or state-mesh part `id` one face, which every
  * pick and tool then takes whole. A number names the whole face its stored face belongs to. No triangle, point or UV changes,
  * and the game's part of the file saves the same bytes: which faces are one is kept in the companion. One undo step. Refused,
- * changing nothing: a part that isn't a Hull or Mesh part, fewer than two faces, faces that don't touch, that differ in
+ * changing nothing: a part that isn't a face-list or state-mesh part, fewer than two faces, faces that don't touch, that differ in
  * paint, texture or a setting, or that don't lie in one plane within 0.001 ft (with how far off, and where). On a part with
  * live symmetry the faces that mirror these are joined alike; name a face with its own mirror image, and the two become one
  * face over the plane where they touch.
  */
-export function joinFaces(id: number, faces: FaceSelector): Edit {
-  return edit('joinFaces', id, faces);
+export function joinFaces(id: number, faces: FaceSelector, opts?: {
+    readonly state?: number;
+}): Edit {
+  return edit('joinFaces', id, faces, opts);
 }
 
-/** Edit joinFlatFaces(ids): joinFaces for every flat area of one look on Hull or Mesh parts `ids`, in one undo step. */
-export function joinFlatFaces(ids: readonly number[]): Edit {
-  return edit('joinFlatFaces', ids);
+/** Edit joinFlatFaces(ids, opts?): joinFaces for every flat area of one look on face-list or state-mesh parts `ids`, in one undo step. */
+export function joinFlatFaces(ids: readonly number[], opts?: {
+    readonly state?: number;
+}): Edit {
+  return edit('joinFlatFaces', ids, opts);
 }
 
 /**
- * Edit slideElements(id, elements, { factor, side?, even?, flip?, clamp?, clip? }): slides points along an edge, or edges
- * along the faces beside them, on Hull or Mesh part `id`, as Blender's Slide Vertices and Edge Slide. Each point has a
+ * Edit slideElements(id, elements, { factor, side?, even?, flip?, clamp?, clip?, state? }): slides points along an edge, or edges
+ * along the faces beside them, on face-list or state-mesh part `id`, as Blender's Slide Vertices and Edge Slide. Each point has a
  * straight rail, or an edge's two, from where it is (`draw.slide` gives them), and goes `factor` of the way. The texture
  * stays in place, always. The rest is as in moveElements: points that meet merge, faces fold, corners are relit. Refused,
  * changing nothing: faces, a point with no edge, an edge of three faces or between two that face opposite ways, and picked
@@ -1333,7 +1352,7 @@ export function slideElements(id: number, elements: MeshElements, opts: SlideOpt
 }
 
 /**
- * Edit knifeCut(id, { lines }): cuts lines into the faces of Hull or Mesh part `id`, as Blender's Knife without Cut Through.
+ * Edit knifeCut(id, { lines }): cuts lines into the faces of face-list or state-mesh part `id`, as Blender's Knife without Cut Through.
  * Between two of its points a line follows the surface seen from its `eye`, or `along` its direction. Nothing moves: faces
  * are parted, and each piece keeps what its face had. A loose end inside a face parts nothing and is left off, with a note.
  * Refused, changing nothing: a point more than 3 mm off the part, a line that leaves the surface seen or crosses an edge of
@@ -1388,7 +1407,7 @@ export function convertToForm(part: number, opts?: ConvertToFormOptions): Edit {
 }
 
 /**
- * Edit joinParts(into, ids): joins the Hull and Mesh parts `ids` into part `into` (it may be listed too), as Blender's
+ * Edit joinParts(into, ids): joins the face-list or state-mesh parts `ids` into part `into` (it may be listed too), as Blender's
  * Join into the active object, in one undo step "Join". The other parts' faces, in the order given, are added after
  * `into`'s own, every byte kept, and those parts go as deletePart takes a part (bay and FTL entries removed), except that
  * a setting naming a part joined away is set to `into` (a window or decal stays tied to the hull it sat on), and one that
@@ -1405,20 +1424,21 @@ export function joinParts(into: number, ids: readonly number[]): Edit {
 }
 
 /**
- * Edit separateParts(id, how): separates faces of Hull or Mesh part `id` into new parts, as Blender's Separate, in one
+ * Edit separateParts(id, how): separates faces of face-list or state-mesh part `id` into new parts, as Blender's Separate, in one
  * undo step "Separate". `{ elements }`: points take the faces whose corners are all picked, edges the faces whose edges
  * are all picked, faces the faces; they become one new part. `{ loose: true }`: the first loose piece stays and each
  * other piece becomes a part; one piece is no change, with a note. Each new part copies the source (version, header,
  * group, settings and suffix, part references included) under the lowest free ids and holds its faces byte for byte;
- * hidden faces go with the faces they match. A Hull source gives HULL_VOLUME_NOTE. Refused, changing nothing: a part
- * that isn't Hull or Mesh, elements that take no face or every face, a linked copy, and a part with live symmetry on.
+ * separated faces from a state-mesh part become new Mesh parts.
+ * Hidden faces go with the faces they match. A Hull source gives HULL_VOLUME_NOTE. Refused, changing nothing: a part
+ * that isn't a face-list or state-mesh part, elements that take no face or every face, a linked copy, and a part with live symmetry on.
  */
 export function separateParts(id: number, how: SeparateHow): Edit {
   return edit('separateParts', id, how);
 }
 
 /**
- * Edit symmetrizePart(id, { axis?, at?, keep?, twin? }): makes Hull or Mesh part `id` symmetric about the plane `axis`
+ * Edit symmetrizePart(id, { axis?, at?, keep?, twin? }): makes face-list or state-mesh part `id` symmetric about the plane `axis`
  * = `at` (x = 0 by default), in one undo step. Without `twin` the part is rebuilt from one half, as symmetrizeFaces
  * does: the `keep` side (+x by default) kept, split along the plane where the part crosses it, and mirrored onto the
  * other side; corners within 3 mm of the plane are moved onto it, so the two halves share every seam point exactly;
@@ -1426,10 +1446,10 @@ export function separateParts(id: number, how: SeparateHow): Edit {
  * than 40 degrees, and a sharper seam (a keel) keeps its lighting. The mirrored half carries the same UVs, so a texture
  * shows mirrored there (lettering reads backwards). With `twin` the part must lie wholly on one side of the plane, and
  * its mirror image becomes the twin: 'new' adds it as a copy of the part (its type, group and settings) under the next
- * free id, as the game's Symmetrical Copy adds one, and a part id gives that Hull or Mesh part the mirror in place of
+ * free id, as the game's Symmetrical Copy adds one, and a part id gives that face-list or state-mesh part the mirror in place of
  * its own faces. Mirrored normals are reflections of the originals. The notes give the faces dropped, the seam points,
- * the corners snapped, and the twin's id. Refused, changing nothing and naming the place: a part that isn't a Hull or
- * Mesh part, nothing on the kept side, a twin for a part that crosses the plane, a snap that would turn a face over or
+ * the corners snapped, and the twin's id. Refused, changing nothing and naming the place: a part that isn't a face-list or
+ * state-mesh part, nothing on the kept side, a twin for a part that crosses the plane, a snap that would turn a face over or
  * leave a sliver, and past Drydock's safety limit on triangles.
  */
 export function symmetrizePart(id: number, sym: SymmetrySpec): Edit {
@@ -1440,15 +1460,16 @@ export function symmetrizePart(id: number, sym: SymmetrySpec): Edit {
  * Edit arrayPart(id, spec, { into? }?): copies part `id` along a line or round an axis (see ArraySpec), in one undo step.
  * With `into` 'parts' (the default) it adds count - 1 parts, each a copy of the part moved to its place under the lowest
  * free id, as the game's Paste At and Paste Radial add parts: their group kept, settings that name another part cleared;
- * any part that can be moved. With 'same' the part must be a Hull or Mesh part and its faces are replaced by all the
+ * any part that can be moved. With 'same' the part must be a face-list or state-mesh part and its faces are replaced by all the
  * copies' (array or radialArray). Refused, changing nothing and naming the place: a part that can't be moved or, for
- * 'same', isn't a Hull or Mesh part; copies that meet in 'same' mode (touching counts) or come within 3.1 mm of each other, naming the two copies and a
+ * 'same', isn't a face-list or state-mesh part; copies that meet in 'same' mode (touching counts) or come within 3.1 mm of each other, naming the two copies and a
  * point; more parts than the game numbers; and past Drydock's safety limit on triangles, counted before copying.
  * The notes give the new part ids, or the triangles added.
  */
 export function arrayPart(id: number, spec: ArraySpec, opts?: {
     readonly into?: 'parts' | 'same';
     readonly linked?: boolean;
+    readonly state?: number;
 }): Edit {
   return edit('arrayPart', id, spec, opts);
 }
@@ -1491,7 +1512,7 @@ export function withLinked(groups: readonly LinkGroup[], edits: readonly Edit[])
 }
 
 /**
- * Edit shadeFaces(id, elements, { how }): shades the faces `elements` picks (a FaceSelector) of Hull or Mesh part `id`
+ * Edit shadeFaces(id, elements, { how, state? }): shades the faces `elements` picks (a FaceSelector) of face-list or state-mesh part `id`
  * 'smooth' or 'flat', as Blender's Shade Smooth and Shade Flat. Normals alone change. Smooth joins the faces over the edges
  * between them, with no crease angle (smoothParts has one), but an edge between two faces that are smooth already is one
  * somebody marked, and stays sharp. Flat gives each triangle its own normal, and the smooth faces beside it no longer lean
@@ -1500,12 +1521,13 @@ export function withLinked(groups: readonly LinkGroup[], edits: readonly Edit[])
  */
 export function shadeFaces(id: number, elements: FaceSelector, opts: {
     readonly how: 'smooth' | 'flat';
+    readonly state?: number;
 }): Edit {
   return edit('shadeFaces', id, elements, opts);
 }
 
 /**
- * Edit markEdges(id, elements, { how }): makes edges of Hull or Mesh part `id` 'sharp' or 'smooth', as Blender's Mark
+ * Edit markEdges(id, elements, { how, state? }): makes edges of face-list or state-mesh part `id` 'sharp' or 'smooth', as Blender's Mark
  * Sharp and Clear Sharp: the edges named, those between two points named, or all edges of the faces named. Normals alone
  * change, and they are the mark: later edits read it back, so the edge keeps it however far it is bent. The notes count the
  * edges now as asked, and warnings those where a mark can't be kept: between two faces in one plane, where the surface runs
@@ -1515,6 +1537,17 @@ export function shadeFaces(id: number, elements: FaceSelector, opts: {
  */
 export function markEdges(id: number, elements: MeshElements, opts: {
     readonly how: 'sharp' | 'smooth';
+    readonly state?: number;
 }): Edit {
   return edit('markEdges', id, elements, opts);
+}
+
+/** Edit changePartType(part, targetType, opts?): changes `part` to `targetType` in place (or adds a front quad when `opts.quadMode === 'addFront'`). */
+export function changePartType(part: number, targetType: number | string, opts?: ChangePartTypeOptions): Edit {
+  return edit('changePartType', part, targetType, opts);
+}
+
+/** Edit extractFaceToPart(part, faces, targetType, opts?): extracts `faces` from `part` into a new part of `targetType` (or converts in place when extracting all faces). */
+export function extractFaceToPart(part: number, faces: readonly number[], targetType: number | string, opts?: ExtractFaceToPartOptions): Edit {
+  return edit('extractFaceToPart', part, faces, targetType, opts);
 }

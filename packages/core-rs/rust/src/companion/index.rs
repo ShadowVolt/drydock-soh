@@ -4,7 +4,7 @@
 
 use crate::companion::faces::FaceRecord;
 use crate::companion::placed_props::MakeLocalTarget;
-use crate::companion::{Companion, LiveSymmetry, NewPartType, ReferencePlane, SavedProbe, Sketch, Text};
+use crate::companion::{Companion, LiveSymmetry, ModPackRef, NewPartType, Rec, ReferencePlane, SavedProbe, Sketch, Text};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
@@ -43,6 +43,8 @@ pub fn register(makers: &mut Makers) {
     makers.add("setNewPartType", |a, _| Ok(Arc::new(C::read("setNewPartType", a)?)));
     makers.add("setGuideStep", |a, _| Ok(Arc::new(C::read("setGuideStep", a)?)));
     makers.add("setIgnored", |a, _| Ok(Arc::new(C::read("setIgnored", a)?)));
+    makers.add("setSystemMarkers", |a, _| Ok(Arc::new(C::read("setSystemMarkers", a)?)));
+    makers.add("setModPacks", |a, _| Ok(Arc::new(C::read("setModPacks", a)?)));
     makers.add("putBackNotes", |a, _| Ok(Arc::new(C::read("putBackNotes", a)?)));
 }
 
@@ -200,6 +202,8 @@ pub enum CompanionEdit {
     SetNewPartType { ty: NewPartType },
     SetGuideStep { step: Text, done: bool },
     SetIgnored { marks: Vec<super::ignored::IgnoreMark>, on: bool },
+    SetSystemMarkers { markers: Option<Rec<Vec3>> },
+    SetModPacks { packs: Option<Vec<ModPackRef>> },
     /// The companion of an earlier save, by its text, given back to a ship that lost it (inside.rs). The one that may give the design anew.
     PutBackNotes { text: String },
 }
@@ -232,6 +236,8 @@ impl CompanionEdit {
             CompanionEdit::SetNewPartType { .. } => "setNewPartType",
             CompanionEdit::SetGuideStep { .. } => "setGuideStep",
             CompanionEdit::SetIgnored { .. } => "setIgnored",
+            CompanionEdit::SetSystemMarkers { .. } => "setSystemMarkers",
+            CompanionEdit::SetModPacks { .. } => "setModPacks",
             CompanionEdit::PutBackNotes { .. } => "putBackNotes",
         }
     }
@@ -253,6 +259,9 @@ impl Op for CompanionEdit {
             let back = super::inside::put_back(d, text)?;
             let told = ChangeEvent::companion(vec![]).with_notes(back.notes);
             return Ok(Made::new(back.design, told).recording(move |_, _| Ok(back.companion)));
+        }
+        if let CompanionEdit::SetSystemMarkers { markers } = self {
+            return super::edits::run_set_system_markers(before, markers);
         }
         // Nothing was removed, so the companion the record is given is the one before the edit.
         let (after, notes) = super::edits::apply(c, d, self)?;

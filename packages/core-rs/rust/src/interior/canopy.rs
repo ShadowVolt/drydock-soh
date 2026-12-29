@@ -33,7 +33,7 @@ use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::geometry::{decode_face_attr, encode_face_attr, FaceAttr};
 use crate::format::part_types::{HULL, MESH, ROOM, ROOM_VOID, WINDOW};
-use crate::format::parts::{Part, PartId};
+use crate::format::parts::PartId;
 use crate::geometry::normals::Welder;
 use crate::geometry::rasterise::{mesh_tris, part_faces, tri_collapsed, tri_normal};
 use crate::geometry::voids::open_edges;
@@ -1199,12 +1199,19 @@ pub fn hulls_affected_by_canopies(w: &Work, windows: &[PartId]) -> Vec<PartId> {
             }
         }
         if let Some(sb) = cutter_bounds {
-            let is_cut = |p: &Part| p.ty == HULL || super::room_hull::is_inner_wall(&w.rooms(), w.design(), p.id);
-            for p in w.design().parts.iter().filter(|p| p.id != win && Some(p.id) != skip && is_cut(p)) {
-                if let Some(hb) = part_bounds(p) {
-                    if meets(&hb, &sb) && !out.contains(&p.id) {
-                        out.push(p.id);
-                    }
+            for p in w.design().parts.iter().filter(|p| p.id != win && Some(p.id) != skip) {
+                if out.contains(&p.id) {
+                    continue;
+                }
+                if p.ty != HULL && p.ty != MESH {
+                    continue;
+                }
+                let Some(hb) = part_bounds(p) else { continue };
+                if !meets(&hb, &sb) {
+                    continue;
+                }
+                if p.ty == HULL || super::room_hull::is_inner_wall(&w.rooms(), w.design(), p.id) {
+                    out.push(p.id);
                 }
             }
         }
@@ -2522,5 +2529,109 @@ mod tests {
         assigned.insert("room".to_owned(), Value::Str("room-1".to_owned()));
         let parsed_assigned = SetCanopyWindowOptions::from_value(&Value::Obj(assigned), "setCanopyWindow").unwrap();
         assert_eq!(parsed_assigned.room, Some(Some(RoomRef::Key("room-1".into()))));
+    }
+
+    #[test]
+    fn canopy_cuts_non_filled_room_regenerated_inner_walls() {
+        use crate::interior::make::{RegenerateInnerWalls, RegenerateInnerWallsOpts, INNER_LINING_KEY};
+        // Order 1: regenerate inner walls first, then add canopy window.
+        let (s0, hull) = base_state_with_hull_and_room();
+        let room_key = s0.companion().rooms.as_ref().unwrap().rooms.iter().next().unwrap().0.clone();
+        let s1 = done(
+            &s0,
+            RegenerateInnerWalls {
+                room: RoomRef::Key(room_key.clone()),
+                opts: RegenerateInnerWallsOpts { hull: Some(hull) },
+            },
+        );
+        let lining_id = s1
+            .companion()
+            .rooms
+            .as_ref()
+            .unwrap()
+            .rooms
+            .get(&room_key)
+            .unwrap()
+            .parts
+            .iter()
+            .find(|p| p.job == OwnedJob::Lining && p.key == INNER_LINING_KEY)
+            .and_then(|p| p.part)
+            .expect("non-Filled room should hold regenerated inner wall lining");
+        let (s2, win1) = add_box(&s1, MESH, [-4.0, -4.0, 6.0], [4.0, 4.0, 15.0]);
+        let s3 = done(&s2, MakeWindowFromPart { part: win1, opts: MakeWindowOptions::default() });
+        assert!(hole(&s3, hull).is_some(), "hull should be cut by window");
+        assert!(hole(&s3, lining_id).is_some(), "regenerated inner wall should be cut by window");
+        let recs = canopy_records(s3.companion().rooms.as_ref().unwrap());
+        assert!(recs.iter().any(|r| r.window == win1 && r.cuts.iter().any(|c| c.part == lining_id)));
+
+        // Order 2: canopy window exists first, then regenerate inner walls.
+        let (b0, hull_b) = base_state_with_hull_and_room();
+        let room_b = b0.companion().rooms.as_ref().unwrap().rooms.iter().next().unwrap().0.clone();
+        let (b1, win_b) = add_box(&b0, MESH, [-4.0, -4.0, 6.0], [4.0, 4.0, 15.0]);
+        let b2 = done(&b1, MakeWindowFromPart { part: win_b, opts: MakeWindowOptions::default() });
+        let b3 = done(
+            &b2,
+            RegenerateInnerWalls {
+                room: RoomRef::Key(room_b.clone()),
+                opts: RegenerateInnerWallsOpts { hull: Some(hull_b) },
+            },
+        );
+        let lining_b = b3
+            .companion()
+            .rooms
+            .as_ref()
+            .unwrap()
+            .rooms
+            .get(&room_b)
+            .unwrap()
+            .parts
+            .iter()
+            .find(|p| p.job == OwnedJob::Lining && p.key == INNER_LINING_KEY)
+            .and_then(|p| p.part)
+            .expect("regenerated inner wall should exist");
+        assert!(hole(&b3, lining_b).is_some(), "regenerating inner walls under an existing window should cut them");
+        let recs_b = canopy_records(b3.companion().rooms.as_ref().unwrap());
+        assert!(recs_b.iter().any(|r| r.window == win_b && r.cuts.iter().any(|c| c.part == lining_b)));
+    }
+
+    #[test]
+    fn canopy_cuts_standalone_inside_out_mesh_but_not_solid_mesh() {
+        let s0 = State::new(new_design(DesignType::Spacecraft, None).unwrap(), empty_companion());
+        let (s1, hull) = add_box(&s0, HULL, [-20.0, -20.0, 0.0], [20.0, 20.0, 12.0]);
+        // Unowned closed inside-out lining shell (matches a hull interior copied and detached/orphaned).
+        let inverted = super::super::room_hull::turned_over(&box_faces(&[-19.5, -19.5, 0.5], &[19.5, 19.5, 11.5]));
+        let inverted_part = new_part(s1.design(), &TypeOrName::Type(f64::from(MESH)), &PartGeometry::Faces { faces: inverted }, None, &NewPartOptions::default()).unwrap();
+        let mut w = Work::begin(&s1).unwrap();
+        let inverted_id = w.add(&inverted_part).unwrap();
+        let s2 = w.state();
+        // Unowned closed outward solid mesh overlapping the same canopy.
+        let (s3, solid_id) = add_box(&s2, MESH, [-2.0, -2.0, 8.0], [2.0, 2.0, 14.0]);
+        let (s4, win) = add_box(&s3, MESH, [-4.0, -4.0, 6.0], [4.0, 4.0, 15.0]);
+        let s5 = done(&s4, MakeWindowFromPart { part: win, opts: MakeWindowOptions::default() });
+        assert!(hole(&s5, hull).is_some(), "hull should be cut");
+        assert!(hole(&s5, inverted_id).is_some(), "standalone inside-out mesh should be cut");
+        assert!(hole(&s5, solid_id).is_none(), "solid outward mesh should not be cut");
+
+        // Moving the window should heal and re-cut the standalone inside-out mesh at the new position.
+        let moved = super::super::cuts::moved_with_holes(&s5, &[win], &translation(&[6.0, 0.0, 0.0])).unwrap().unwrap().of_the_parts().0;
+        let s6 = State::new(moved, s5.companion().clone());
+        let h_inv = hole(&s6, inverted_id).expect("inside-out mesh should still have a hole after moving window");
+        assert!((h_inv.min[0] - 2.0).abs() < 0.1 && (h_inv.max[0] - 10.0).abs() < 0.1, "unexpected hole bounds: {h_inv:?}");
+        assert!(hole(&s6, solid_id).is_none(), "solid outward mesh should remain uncut");
+    }
+
+    #[test]
+    fn plain_drawn_room_surfaces_not_treated_as_inner_wall() {
+        let (s0, _hull) = base_state_with_hull_and_room();
+        let entry = s0.companion().rooms.as_ref().unwrap();
+        let surface_ids: Vec<PartId> = entry
+            .rooms
+            .values()
+            .flat_map(|r| r.parts.iter().filter(|p| p.job == OwnedJob::Surfaces).filter_map(|p| p.part))
+            .collect();
+        assert!(!surface_ids.is_empty(), "drawn room should have Surfaces parts");
+        for id in surface_ids {
+            assert!(!super::super::room_hull::is_inner_wall(entry, s0.design(), id), "Surfaces part {id} must not be treated as an inner wall");
+        }
     }
 }

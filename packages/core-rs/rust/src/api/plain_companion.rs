@@ -804,6 +804,26 @@ impl Js for crate::companion::drawings::Drawings {
 }
 names!(NewPartType { Hull "Hull", Mesh "Mesh" });
 record!(UnusedProps { libraries ? "libraries", placed ? "placed" });
+impl Js for ModPackRef {
+    fn js(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("id".to_owned(), self.id.js());
+        m.insert("version".to_owned(), self.version.js());
+        m.insert("sha256".to_owned(), self.sha256.js());
+        if let Some(url) = &self.url {
+            m.insert("url".to_owned(), url.js());
+        }
+        Value::Obj(m)
+    }
+    fn of(v: &Value) -> Res<ModPackRef> {
+        let m = obj(v)?;
+        let url = match m.get("url") {
+            None | Some(Value::Undef | Value::Null) => None,
+            Some(v) => Some(Text::of(v)?),
+        };
+        Ok(ModPackRef { id: field(m, "id")?, version: field(m, "version")?, sha256: field(m, "sha256")?, url })
+    }
+}
 record!(UnusedEntries {
     station_sets = "stationSets", probes = "probes", references = "references", symmetry = "symmetry", links ? "links", sketches ? "sketches", part_names ? "partNames",
     hidden_faces ? "hiddenFaces", doors ? "doors", cursor ? "cursor", library ? "library", library_keys ? "libraryKeys", library_value ? "libraryValue", props ? "props", props_keys ? "propsKeys",
@@ -812,6 +832,8 @@ record!(UnusedEntries {
     drawings ? "drawings", drawings_keys ? "drawingsKeys", drawings_value ? "drawingsValue",
     guide ? "guide", guide_value ? "guideValue", ignored ? "ignored", ignored_value ? "ignoredValue", frames = "frames",
     firing_points ? "firingPoints",
+    system_markers ? "systemMarkers", system_markers_value ? "systemMarkersValue",
+    mod_packs ? "modPacks", mod_packs_value ? "modPacksValue",
 });
 
 // ------------------------------------------------------------------ rooms
@@ -1017,6 +1039,8 @@ impl Js for Companion {
         if !self.firing_points.is_empty() {
             put!(m, =, self.firing_points, "firingPoints");
         }
+        put!(m, ?, self.system_markers, "systemMarkers");
+        put!(m, ?, self.mod_packs, "modPacks");
         put!(m, =, self.other, "other");
         put!(m, ?, self.unused, "unused");
         Value::Obj(m)
@@ -1050,6 +1074,8 @@ impl Js for Companion {
             ignored: take!(m, ?, "ignored"),
             frames: field(m, "frames").unwrap_or_default(),
             firing_points: take!(m, ?, "firingPoints").unwrap_or_default(),
+            system_markers: take!(m, ?, "systemMarkers"),
+            mod_packs: take!(m, ?, "modPacks"),
             other: field(m, "other")?,
             unused: take!(m, ?, "unused"),
         })

@@ -3,7 +3,7 @@
 // puts it in a worker, and preview-link.ts `inPage` in the page; neither changes a line of it, nor of who listens.
 // The core's half is rust/src/preview (OUTLINE.md there).
 import * as api from '@drydock-soh/core/api';
-import { CoreLost, drop, op, questions, type PreviewBehaves, type PreviewChange, type PreviewChoices, type PreviewOrders, type PreviewUnitOrder, type PreviewEntered, type PreviewFrame, type PreviewGround, type PreviewHands, type PreviewKept, type PreviewPerson, type PreviewPlace, type PreviewUndid } from '@drydock-soh/core-rs';
+import { CoreLost, drop, op, questions, type PreviewBehaves, type PreviewChange, type PreviewChoices, type PreviewOrders, type PreviewUnitOrder, type PreviewEntered, type PreviewFrame, type PreviewGround, type PreviewHands, type PreviewKept, type PreviewModShip, type PreviewPerson, type PreviewPlace, type PreviewUndid } from '@drydock-soh/core-rs';
 import { PREVIEW_CATCH_UP, PREVIEW_TICK_MS, type PreviewAsk, type PreviewEntry, type PreviewEstimateAnswer, type PreviewFightList, type PreviewGuns, type PreviewPose, type PreviewSays, type PreviewTargetPart, type PreviewWish } from '../shared/preview-protocol';
 import type { ShipPicture } from '../shared/ship-picture';
 import { TEXT } from '../shared/text';
@@ -31,6 +31,10 @@ export interface PreviewCalls {
   estimate(run: number, m: Extract<PreviewAsk, { type: 'estimate' }>): PreviewEstimateAnswer;
   /** Throws a SohError, with the ship as it was, for volumes that aren't of the ship that runs. */
   tune?(run: number, m: Extract<PreviewAsk, { type: 'tune' }>): PreviewFrame;
+  /** The ship as mods see it. */
+  modShip?(run: number): PreviewModShip;
+  /** The triangles of its hull. */
+  modHull?(run: number): Float32Array;
   leave(run: number): void;
 }
 
@@ -166,6 +170,8 @@ export const coreCalls: PreviewCalls = {
   fight: (run) => op('preview.fight', { run }),
   estimate: (run, { quality, rounds, rangeM, speedMs }) => op('preview.estimate', { run, rangeM, speedMs, rounds, roundsQ: quality, seed: 1, fights: FIGHTS }),
   tune: (run, { volumes, quality }) => op('preview.tune', { run, volumes, quality }),
+  modShip: (run) => op('preview.modShip', { run }),
+  modHull: (run) => op('preview.modHull', { run }),
   leave: (run) => {
     keep(null);
     op('preview.leave', { run });
@@ -282,6 +288,14 @@ export class PreviewRunner {
           this.o.post({ type: 'notTuned', text: e.message });
         }
         if (this.last !== null) this.last += this.o.now() - from; // as for the estimate
+        return;
+      }
+      case 'modShip':
+        this.o.post({ type: 'modShip', ship: this.o.calls.modShip!(this.running()) });
+        return;
+      case 'modHull': {
+        const xyz = this.o.calls.modHull!(this.running());
+        this.o.post({ type: 'modHull', xyz }, [xyz.buffer as ArrayBuffer]); // copied out of the core's memory for this answer
         return;
       }
       case 'pause':

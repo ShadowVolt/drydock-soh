@@ -49,6 +49,9 @@ import { startGround, type GroundPort } from './ground-link';
 import { CrewList, type CrewPlace } from './crew-list';
 import { Hud } from './hud';
 import { MissionWindow } from './mission-window';
+import type { ModFeatureCatalog } from '../../shared/mods/protocol';
+import type { ModFeatureRegistry } from '../mods/feature-registry';
+import { ModDisplays, type DisplayPackInput } from './mod-displays';
 import { People } from './people';
 import { planetPrograms } from './programs';
 import { START, type PreviewPort, type StartPreview } from './preview-link';
@@ -123,6 +126,8 @@ export interface PreviewDeps {
   guide(): { shown(): boolean; toggle(): void } | null;
   /** The list of keys, at Play's part of it and with the keys in it; or as it was before. */
   keyList(on: boolean): void;
+  /** Optional shared ModFeatureRegistry for loading enabled declarative display packs live in Preview. */
+  readonly modRegistry?: ModFeatureRegistry;
   /** The run is over: what waited for it may go on. */
   ended(): void;
 }
@@ -155,6 +160,8 @@ interface Running {
   readonly side: SideButtons;
   readonly stations: StationsView;
   readonly seated: SeatedHands;
+  readonly modsGroup?: THREE.Group;
+  readonly mods?: ModDisplays;
 }
 
 /** What the keys of the helm that are held do (PREVIEW_STEER's bits); the game's are in keys.ts. */
@@ -484,6 +491,23 @@ export class PreviewMode {
     }
     this.unowned = port;
     this.offs.push(pastStates.keep(host.design));
+    const displayPacks = new Map<string, DisplayPackInput>();
+    let displayPackEntries = this.d.modRegistry?.getCatalog().displayPacks;
+    if (!displayPackEntries || displayPackEntries.length === 0) {
+      const modsBridge = (window as { drydockMods?: { catalogFeatures?(): Promise<ModFeatureCatalog> } }).drydockMods;
+      const cat = await modsBridge?.catalogFeatures?.().catch(() => null);
+      displayPackEntries = cat?.displayPacks ?? [];
+    }
+    if (run !== this.count) {
+      port.end();
+      this.unowned = null;
+      return;
+    }
+    for (const entry of displayPackEntries) {
+      displayPacks.set(entry.id, { def: entry.pack, ...(entry.images ? { images: entry.images } : {}) });
+    }
+    const modsGroup = new THREE.Group();
+    modsGroup.name = 'mod displays';
     this.now = {
       host,
       design: host.design,
@@ -508,6 +532,34 @@ export class PreviewMode {
       ),
       stations: new StationsView(this.d.scene, host.design, { host: () => host }),
       seated: new SeatedHands(),
+      modsGroup,
+      mods: (() => {
+        const partVisibility = new Map<number, boolean>();
+        return new ModDisplays({
+          design: host.design,
+          ship: modsGroup,
+          mods: () => window.drydock?.mods?.() ?? Promise.resolve({ mods: [], left: [] }),
+          tagged: (design, kinds) => op('displays.tagged', { on: design, kinds }),
+          taggedParts: (design, prefix) => op('preview.taggedParts', { on: design, prefix }),
+          partMesh: (design, partId) => op('preview.partMesh', { on: design, partId }),
+          partObject: (partId) => this.d.scene.object(partId),
+          setPartVisible: (partId, visible) => {
+            const obj = this.d.scene.object(partId);
+            if (!obj) return;
+            if (!visible) {
+              if (!partVisibility.has(partId)) partVisibility.set(partId, obj.visible);
+              obj.visible = false;
+            } else {
+              obj.visible = partVisibility.get(partId) ?? true;
+              partVisibility.delete(partId);
+            }
+          },
+          allowUntaggedMods: true,
+          displayPacks,
+          note: (text) => this.tell(text),
+          name: (part) => this.d.name(part),
+        });
+      })(),
       mission: new MissionWindow({
         parent: this.d.element,
         keymap: () => this.d.keymap(),
@@ -571,6 +623,8 @@ export class PreviewMode {
     switch (m.type) {
       case 'entered': {
         r.ship.begin(m.entered);
+        if (r.modsGroup) this.d.scene.addToRun(r.modsGroup);
+        r.mods?.begin();
         r.stations.begin();
         r.stations.hud(this.strength, this.screenOn);
         this.bringPanelFiles(r);
@@ -655,6 +709,12 @@ export class PreviewMode {
         return r.fight.takeFight(m.fight);
       case 'estimate':
         return r.fight.takeEstimate(m);
+      case 'modShip':
+        r.mods?.follow(m.ship, performance.now());
+        return;
+      case 'modHull':
+        r.mods?.hull(m.xyz);
+        return;
       case 'refused':
         if (m.fault) console.error('Preview stopped on a fault', m.text);
         return this.leave('back', m.fault ? TEXT.preview.failed : TEXT.preview.refused(m.text));
@@ -810,6 +870,7 @@ export class PreviewMode {
       this.pressedAt = null;
     }
     this.now?.light.follow(frame);
+    if (r) r.mods?.setCurrentRoom(frame.room ?? '', performance.now());
     this.now?.world?.follow(frame);
     this.now?.fightView?.follow(frame);
     if (r) r.hud.lift = r.seated.lift;
@@ -1225,6 +1286,12 @@ export class PreviewMode {
     if (eye) this.drawFight(r, eye);
     this.d.viewport.setEye(this.eye);
     r.stations.draw(this.d.viewport.placedCamera(), this.d.viewport.gl?.domElement.height ?? 0);
+    if (r.mods) {
+      const nowMs = performance.now();
+      if (r.mods.wantsHull()) r.port?.post({ type: 'modHull' });
+      if (r.mods.wants(nowMs)) r.port?.post({ type: 'modShip' });
+      r.mods.draw(this.d.viewport.placedCamera(), this.d.viewport.gl?.domElement.height ?? 0, nowMs);
+    }
     r.hud.locate(this.circleAt(), this.d.viewport.cssSize[1]);
     r.hud.overView(this.openWindow !== null, this.refused && !this.locked && !this.free);
     this.d.viewport.render();
@@ -1297,6 +1364,7 @@ export class PreviewMode {
 
   /** A key pressed while Preview has the page; `action` as its own key layer reads it. */
   keyDown(e: KeyboardEvent, action: ActionId | null): void {
+    this.now?.mods?.resumeAudio();
     if (e.code.startsWith('Shift')) this.shifts.add(e.code);
     if (e.altKey && e.code === 'F4') return; // closes the window, as that press does unhindered
     const list = actionFor({ code: e.code, ctrl: ctrlHeld(e), shift: e.shiftKey, alt: e.altKey }, ['window'], this.d.keymap()) === 'help.keys';
@@ -1637,6 +1705,7 @@ export class PreviewMode {
       },
       pointerdown: (e) => {
         if (!eat(e)) return;
+        this.now?.mods?.resumeAudio();
         const { button } = e as PointerEvent;
         pressed.add(button);
         if (this.keysOpen) this.closeKeys();
@@ -1819,6 +1888,7 @@ export class PreviewMode {
       () => r?.world?.end(),
       () => r?.ground?.end(),
       () => r?.light.end(),
+      () => r?.mods?.end(),
       () => r?.stations.end(),
       () => r?.ship.end(),
       () => {

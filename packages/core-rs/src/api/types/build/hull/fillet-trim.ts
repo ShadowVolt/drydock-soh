@@ -13,4 +13,6 @@ export interface FilletOptions {
     radius: number | 'max';
     segments?: number;
     paint?: (typeof FILLET_PAINTS)[number];
+    /** Target state mesh for State parts. */
+    state?: number;
 }

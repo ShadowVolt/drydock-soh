@@ -377,9 +377,10 @@ export function elementEdit(
   links: Links = {},
   falloff?: api.Falloff,
   partners?: readonly api.Vec3[],
+  state?: number,
 ): api.Edit[] {
   if (openPath?.part === part) return api.handEdits(pathEdit(openPath, elements, m), { symmetry: live, links });
-  const opts = { ...(uv === 'correct' ? { uv } : {}), ...(falloff ? { falloff } : {}) };
+  const opts = { ...(uv === 'correct' ? { uv } : {}), ...(falloff ? { falloff } : {}), ...(state !== undefined ? { state } : {}) };
   const optArg = Object.keys(opts).length ? opts : undefined;
   const sym = Object.hasOwn(live, String(part)) ? live[String(part)] : undefined;
   const list: api.Edit[] = [api.moveElements(part, elements, m, optArg)];
@@ -390,8 +391,9 @@ export function elementEdit(
 }
 
 /** The one edit a confirmed slide makes. The core keeps the texture in place whatever Correct UVs says. */
-export function slideEdit(part: number, elements: api.MeshElements, opts: api.SlideOptions, live: api.Companion['symmetry'], links: Links = {}): api.Edit[] {
-  return api.handEdits([api.slideElements(part, elements, opts)], { symmetry: live, links });
+export function slideEdit(part: number, elements: api.MeshElements, opts: api.SlideOptions, live: api.Companion['symmetry'], links: Links = {}, state?: number): api.Edit[] {
+  const slideOpts = state !== undefined && opts.state === undefined ? { ...opts, state } : opts;
+  return api.handEdits([api.slideElements(part, elements, slideOpts)], { symmetry: live, links });
 }
 
 /** The open path with the ends `elements` names moved by `m`, each onto a joint it comes to. */
@@ -414,11 +416,13 @@ export function mergeEdit(
   choice: 'centre' | 'first' | 'last' | 'collapse' | { distanceFt: number },
   live: api.Companion['symmetry'],
   links: Links = {},
+  state?: number,
 ): api.Edit[] {
+  const st = state !== undefined ? { state } : {};
   const e =
     typeof choice !== 'string'
-      ? api.mergeByDistance(part, { distanceFt: choice.distanceFt, elements })
-      : api.mergePoints(part, elements, { at: choice });
+      ? api.mergeByDistance(part, { distanceFt: choice.distanceFt, elements, ...st })
+      : api.mergePoints(part, elements, { at: choice, ...st });
   return api.handEdits([e], { symmetry: live, links });
 }
 
@@ -457,25 +461,25 @@ export function mergeMoves(t: Welded, points: readonly number[], at: 'centre' | 
 }
 
 /** Dissolve's edit: what is dissolved follows the elements' form (points, edges or faces). */
-export function dissolveEdit(part: number, elements: api.MeshElements, live: api.Companion['symmetry'], links: Links = {}): api.Edit[] {
-  return api.handEdits([api.dissolve(part, elements)], { symmetry: live, links });
+export function dissolveEdit(part: number, elements: api.MeshElements, live: api.Companion['symmetry'], links: Links = {}, state?: number): api.Edit[] {
+  return api.handEdits([api.dissolve(part, elements, state !== undefined ? { state } : undefined)], { symmetry: live, links });
 }
 
 /** Mesh › Shading's four: the kind each reads the pick as, and its edit. */
 export const SHADING = {
-  'mesh.shadeSmooth': ['faces', (part, e) => api.shadeFaces(part, e as api.FaceSelector, { how: 'smooth' })],
-  'mesh.shadeFlat': ['faces', (part, e) => api.shadeFaces(part, e as api.FaceSelector, { how: 'flat' })],
-  'mesh.markSharp': ['edges', (part, e) => api.markEdges(part, e, { how: 'sharp' })],
-  'mesh.clearSharp': ['edges', (part, e) => api.markEdges(part, e, { how: 'smooth' })],
-} as const satisfies Record<string, readonly ['faces' | 'edges', (part: number, elements: api.MeshElements) => api.Edit]>;
+  'mesh.shadeSmooth': ['faces', (part, e, state) => api.shadeFaces(part, e as api.FaceSelector, { how: 'smooth', ...(state !== undefined ? { state } : {}) })],
+  'mesh.shadeFlat': ['faces', (part, e, state) => api.shadeFaces(part, e as api.FaceSelector, { how: 'flat', ...(state !== undefined ? { state } : {}) })],
+  'mesh.markSharp': ['edges', (part, e, state) => api.markEdges(part, e, { how: 'sharp', ...(state !== undefined ? { state } : {}) })],
+  'mesh.clearSharp': ['edges', (part, e, state) => api.markEdges(part, e, { how: 'smooth', ...(state !== undefined ? { state } : {}) })],
+} as const satisfies Record<string, readonly ['faces' | 'edges', (part: number, elements: api.MeshElements, state?: number) => api.Edit]>;
 export type ShadingAction = keyof typeof SHADING;
 
 /** The edits of a Shading entry on the elements it reads. */
-export function shadingEdit(a: ShadingAction, part: number, elements: api.MeshElements, live: api.Companion['symmetry'], links: Links = {}): api.Edit[] {
-  return api.handEdits([SHADING[a][1](part, elements)], { symmetry: live, links });
+export function shadingEdit(a: ShadingAction, part: number, elements: api.MeshElements, live: api.Companion['symmetry'], links: Links = {}, state?: number): api.Edit[] {
+  return api.handEdits([SHADING[a][1](part, elements, state)], { symmetry: live, links });
 }
 
 /** Delete's edit: the faces using the elements go (core's deleteElements), as the elements' form says. */
-export function deleteEdit(part: number, elements: api.MeshElements, live: api.Companion['symmetry'], links: Links = {}): api.Edit[] {
-  return api.handEdits([api.deleteElements(part, elements)], { symmetry: live, links });
+export function deleteEdit(part: number, elements: api.MeshElements, live: api.Companion['symmetry'], links: Links = {}, state?: number): api.Edit[] {
+  return api.handEdits([api.deleteElements(part, elements, state !== undefined ? { state } : undefined)], { symmetry: live, links });
 }

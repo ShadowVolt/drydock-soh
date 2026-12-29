@@ -64,8 +64,8 @@ use crate::companion::Companion;
 use crate::checks::triangle_budget::{max_shape_triangles, over_budget, over_game_limit_note, triangles};
 use crate::format::errors::SohError;
 use crate::format::geometry::decode_face_attr;
-use crate::format::part_types::{BARRIER, HULL, HULL_VOID, MESH, ROOM, ROOM_VOID, WINDOW};
-use crate::format::parts::{Part, PartBody, PartId};
+use crate::format::part_types::{HULL, MESH, WINDOW};
+use crate::format::parts::{Part, PartBody, PartId, PartKind, StateId};
 use crate::interior::cuts::{has_link_holes, same_face, with_walls_whole};
 use crate::geometry::voids::open_edges;
 use crate::companion::drawings::{drawing_of, with_drawing, Drawing};
@@ -96,94 +96,121 @@ use std::sync::Arc;
 
 /// Adds the edits this file brings.
 pub fn register(makers: &mut Makers) {
-    makers.add("addSectionLoft", |a, _| Ok(Arc::new(AddSectionLoft { spec: a.typed(0, "spec")?, opts: a.typed_or_default(1, "can't loft a hull section")? })));
+    makers.add("addSectionLoft", |a, _| {
+        let what = "can't loft a hull section";
+        let (state, opts): (Option<StateId>, HullPartOptions) = typed_or_default_with_state(a.value(1)?, what)?;
+        let op = AddSectionLoft { spec: a.typed(0, "spec")?, opts };
+        Ok(match state {
+            None => Arc::new(op),
+            Some(state) => Arc::new(AddSectionLoftAtState { inner: op, state }),
+        })
+    });
     makers.add("slicePart", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't slice part {id}");
-        Ok(Arc::new(SlicePart { id, plane: a.typed(1, &what)?, opts: a.typed_or_default(2, &what)? }))
+        let (state, opts) = typed_or_default_with_state(a.value(2)?, &what)?;
+        Ok(Arc::new(SlicePart { id, plane: a.typed(1, &what)?, opts, state }))
     });
     makers.add("cutPart", |a, budget| {
         let id = a.id(0)?;
         let what = format!("can't cut part {id}");
         let given = a.value(1)?.unwrap_or(Value::Undef);
         let faces = cutter_faces(&given, budget)?;
-        let opts = a.typed(2, &what)?;
+        let (state, raw_opts) = take_state_opt(&a.value(2)?.unwrap_or(Value::Undef), &what)?;
+        let opts = CutOptions::from_value(&raw_opts, &what)?;
         let cutter = match faces {
             Some(faces) => CutterSpec::Faces { faces },
             None => CutterSpec::from_value(&given, &what)?,
         };
-        Ok(Arc::new(CutPart { id, cutter, opts }))
+        let op = CutPart { id, cutter, opts };
+        Ok(match state {
+            None => Arc::new(op),
+            Some(state) => Arc::new(CutPartAtState { inner: op, state }),
+        })
     });
     makers.add("addPlates", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't add plates on part {id}");
         // The options before the plates, so the one of two mistakes named is the one the original names.
-        let opts = a.typed_or_default(2, &what)?;
-        Ok(Arc::new(AddPlates { host: id, plates: read_plates(a.value(1)?.as_ref(), &what)?, opts }))
+        let (state, opts) = typed_or_default_with_state(a.value(2)?, &what)?;
+        Ok(Arc::new(AddPlates { host: id, plates: read_plates(a.value(1)?.as_ref(), &what)?, opts, state }))
     });
     makers.add("loopCut", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't loop cut part {id}");
-        Ok(Arc::new(LoopCut { id, edge: a.typed(1, &what)?, opts: a.typed_or_default(2, &what)? }))
+        let (state, opts) = typed_or_default_with_state(a.value(2)?, &what)?;
+        Ok(Arc::new(LoopCut { id, edge: a.typed(1, &what)?, opts, state }))
     });
     makers.add("pushPull", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't push or pull part {id}");
-        Ok(Arc::new(PushPull { id, region: a.typed(1, &what)?, opts: a.typed(2, &what)? }))
+        let (state, raw_opts) = take_state_opt(&a.value(2)?.unwrap_or(Value::Undef), &what)?;
+        Ok(Arc::new(PushPull { id, region: a.typed(1, &what)?, opts: PushPullOptions::from_value(&raw_opts, &what)?, state }))
     });
     makers.add("inset", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't inset part {id}");
-        Ok(Arc::new(Inset { id, region: a.typed(1, &what)?, opts: a.typed(2, &what)? }))
+        let (state, raw_opts) = take_state_opt(&a.value(2)?.unwrap_or(Value::Undef), &what)?;
+        Ok(Arc::new(Inset { id, region: a.typed(1, &what)?, opts: InsetOptions::from_value(&raw_opts, &what)?, state }))
     });
     makers.add("subdivideParts", |a, _| {
         let ids = a.ids(0)?;
         let what = format!("can't subdivide {}", named(&once(&ids)));
-        let opts = a.value(1)?.unwrap_or(Value::Undef);
+        let (state, opts) = take_state_opt(&a.value(1)?.unwrap_or(Value::Undef), &what)?;
         let checked = subdivide_options(&opts, &what)?;
         let opts = if opts == Value::Undef { SubdivideOptions::default() } else { SubdivideOptions::from_value(&opts, &what)? };
-        Ok(Arc::new(SubdivideParts { ids, opts, checked }))
+        Ok(Arc::new(SubdivideParts { ids, opts, checked, state }))
     });
     makers.add("bevelEdges", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't bevel part {id}");
-        Ok(Arc::new(BevelEdges { id, edges: a.typed(1, &what)?, opts: a.typed(2, &what)? }))
+        let (state, raw_opts) = take_state_opt(&a.value(2)?.unwrap_or(Value::Undef), &what)?;
+        Ok(Arc::new(BevelEdges { id, edges: a.typed(1, &what)?, opts: BevelOptions::from_value(&raw_opts, &what)?, state }))
     });
     makers.add("filletParts", |a, _| {
         let (one, two) = (a.id(0)?, a.id(1)?);
-        let opts = read_fillet_options(&a.value(2)?.unwrap_or(Value::Undef), &format!("can't fillet parts {one} and {two}"))?;
-        Ok(Arc::new(FilletParts { a: one, b: two, opts }))
+        let what = format!("can't fillet parts {one} and {two}");
+        let (state, raw_opts) = take_state_opt(&a.value(2)?.unwrap_or(Value::Undef), &what)?;
+        let opts = read_fillet_options(&raw_opts, &what)?;
+        Ok(Arc::new(FilletParts { a: one, b: two, opts, state }))
     });
     makers.add("bridge", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't bridge part {id}");
         let end_a: BridgeEnd = a.typed(1, &format!("{what}: endA"))?;
         end_a_is_ours(id, &end_a)?;
-        Ok(Arc::new(Bridge { id, end_a, end_b: a.typed(2, &format!("{what}: endB"))?, opts: a.typed_or_default(3, &what)? }))
+        let end_b = a.typed(2, &format!("{what}: endB"))?;
+        let (state, opts) = typed_or_default_with_state(a.value(3)?, &what)?;
+        Ok(Arc::new(Bridge { id, end_a, end_b, opts, state }))
     });
     makers.add("symmetrizePart", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't symmetrize part {id}");
-        let sym = a.value(1)?.unwrap_or(Value::Undef);
-        Ok(Arc::new(SymmetrizePart { id, s: check_symmetry(&sym, &what)?, sym: SymmetrySpec::from_value(&sym, &what)? }))
+        let (state, sym) = take_state_opt(&a.value(1)?.unwrap_or(Value::Undef), &what)?;
+        let op = SymmetrizePart { id, s: check_symmetry(&sym, &what)?, sym: SymmetrySpec::from_value(&sym, &what)? };
+        Ok(match state {
+            None => Arc::new(op),
+            Some(state) => Arc::new(SymmetrizePartAtState { inner: op, state }),
+        })
     });
     makers.add("arrayPart", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't array part {id}");
-        let opts = a.typed_or_default(2, &what)?;
-        Ok(Arc::new(ArrayPart { id, spec: a.typed(1, &what)?, opts }))
+        let (state, opts) = typed_or_default_with_state(a.value(2)?, &what)?;
+        Ok(Arc::new(ArrayPart { id, spec: a.typed(1, &what)?, opts, state }))
     });
     makers.add("deformPart", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't deform part {id}");
-        let (deform, range) = (a.value(1)?.unwrap_or(Value::Undef), a.value(2)?.unwrap_or(Value::Undef));
+        let (deform, raw_range) = (a.value(1)?.unwrap_or(Value::Undef), a.value(2)?.unwrap_or(Value::Undef));
+        let (state, range) = take_state_opt(&raw_range, &what)?;
         let (deform, range) = read_deform(&deform, &range, &what)?;
-        Ok(Arc::new(DeformPart { id, deform, range }))
+        Ok(Arc::new(DeformPart { id, deform, range, state }))
     });
     makers.add("decimateParts", |a, _| {
         let ids = a.ids(0)?;
         let what = format!("can't decimate {}", named(&once(&ids)));
-        let opts = a.value(1)?.unwrap_or(Value::Undef);
+        let (state, opts) = take_state_opt(&a.value(1)?.unwrap_or(Value::Undef), &what)?;
         let plan = check_decimate_options(&opts, &what, Some(&["keepJoins"]))?;
         let keep = if let Value::Obj(o) = &opts { given(o, "keepJoins") } else { None };
         let keep_joins = match keep {
@@ -191,12 +218,13 @@ pub fn register(makers: &mut Makers) {
             Some(Value::Bool(b)) => *b,
             v => return Err(SohError::new(format!("{what}: keepJoins must be true or false, got {}", json_text(v)))),
         };
-        Ok(Arc::new(DecimateParts { ids, plan, keep_joins }))
+        Ok(Arc::new(DecimateParts { ids, plan, keep_joins, state }))
     });
     makers.add("shellPart", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't shell part {id}");
-        Ok(Arc::new(ShellPart { id, opts: a.typed(1, &what)? }))
+        let (state, raw_opts) = take_state_opt(&a.value(1)?.unwrap_or(Value::Undef), &what)?;
+        Ok(Arc::new(ShellPart { id, opts: ShellOptions::from_value(&raw_opts, &what)?, state }))
     });
     makers.add("moveElements", |a, _| {
         let id = a.id(0)?;
@@ -204,32 +232,40 @@ pub fn register(makers: &mut Makers) {
         let elements = a.typed(1, &what)?;
         let matrix = a.matrix(2)?;
         super::move_elements::check_affine(&Value::List(matrix.iter().map(|x| Value::Num(*x)).collect()), &what)?;
-        Ok(Arc::new(MoveElements { id, elements, matrix, opts: move_options(&a.value(3)?.unwrap_or(Value::Undef), &what)? }))
+        let (state, raw_opts) = take_state_opt(&a.value(3)?.unwrap_or(Value::Undef), &what)?;
+        Ok(Arc::new(MoveElements { id, elements, matrix, opts: move_options(&raw_opts, &what)?, state }))
     });
     makers.add("mergePoints", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't merge points of part {id}");
-        Ok(Arc::new(MergePoints { id, elements: a.typed(1, &what)?, opts: a.typed(2, &what)? }))
+        let (state, raw_opts) = take_state_opt(&a.value(2)?.unwrap_or(Value::Undef), &what)?;
+        Ok(Arc::new(MergePoints { id, elements: a.typed(1, &what)?, opts: MergePointsOpts::from_value(&raw_opts, &what)?, state }))
     });
     makers.add("mergeByDistance", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't merge by distance in part {id}");
-        Ok(Arc::new(MergeByDistance { id, opts: a.typed(1, &what)? }))
+        let (state, raw_opts) = take_state_opt(&a.value(1)?.unwrap_or(Value::Undef), &what)?;
+        Ok(Arc::new(MergeByDistance { id, opts: MergeByDistanceOpts::from_value(&raw_opts, &what)?, state }))
     });
     makers.add("dissolve", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't dissolve in part {id}");
-        Ok(Arc::new(Dissolve { id, elements: a.typed(1, &what)? }))
+        let (state, rest) = take_state_opt(&a.value(2)?.unwrap_or(Value::Undef), &what)?;
+        check_options(Some(&rest), &[], "the options", &what, &[], None)?;
+        Ok(Arc::new(Dissolve { id, elements: a.typed(1, &what)?, state }))
     });
     makers.add("deleteElements", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't delete in part {id}");
-        Ok(Arc::new(DeleteElements { id, elements: a.typed(1, &what)? }))
+        let (state, rest) = take_state_opt(&a.value(2)?.unwrap_or(Value::Undef), &what)?;
+        check_options(Some(&rest), &[], "the options", &what, &[], None)?;
+        Ok(Arc::new(DeleteElements { id, elements: a.typed(1, &what)?, state }))
     });
     makers.add("extrudeEdges", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't extrude edges of part {id}");
-        Ok(Arc::new(ExtrudeEdges { id, elements: a.typed(1, &what)?, opts: a.typed(2, &what)? }))
+        let (state, raw_opts) = take_state_opt(&a.value(2)?.unwrap_or(Value::Undef), &what)?;
+        Ok(Arc::new(ExtrudeEdges { id, elements: a.typed(1, &what)?, opts: ExtrudeEdgesOptions::from_value(&raw_opts, &what)?, state }))
     });
 }
 
@@ -363,13 +399,66 @@ fn hull_mesh(p: &Part) -> Option<&Arc<Mesh>> {
     own_mesh(p).filter(|_| matches!(p.ty, HULL | MESH | WINDOW))
 }
 
-/// The faces of the part the game holds under `id`, a Hull or Mesh part, or one of a room's: its walls, a void or a barrier. Anything else is
-/// refused, naming it. `what` begins the refusal. (The TypeScript core takes Hull and Mesh parts alone. Its words stay for a part both
-/// refuse, so that a known difference is a part taken here, never a sentence; they can name the others once that core is gone.)
+/// Extracts an optional `state` integer field from an options object `v`, returning `(state, value_without_state)`.
+/// Lets topology ops accept `opts.state` without widening external option parsers.
+pub(crate) fn take_state_opt(v: &Value, place: &str) -> Result<(Option<StateId>, Value), SohError> {
+    let Value::Obj(o) = v else { return Ok((None, v.clone())) };
+    let Some(raw) = o.get("state") else { return Ok((None, v.clone())) };
+    let state = match raw {
+        Value::Null | Value::Undef => None,
+        other => Some(StateId::from_value(other, place)?),
+    };
+    let mut rest = Map::new();
+    for (k, val) in o.iter() {
+        if k != "state" {
+            rest.insert(k.to_string(), val.clone());
+        }
+    }
+    Ok((state, Value::Obj(rest)))
+}
+
+fn typed_or_default_with_state<T: FromValue + Default>(v: Option<Value>, place: &str) -> Result<(Option<StateId>, T), SohError> {
+    let Some(v) = v else { return Ok((None, T::default())) };
+    let (state, rest) = take_state_opt(&v, place)?;
+    Ok((state, T::from_value(&rest, place)?))
+}
+
+/// The faces of the part the game holds under `id`, accepting any `PartKind::List` part or the active state of any
+/// `PartKind::State` part. Anything else is refused, naming it. `what` begins the refusal.
 pub(crate) fn editable_part<'d>(d: &'d Arc<Design>, id: PartId, what: &str) -> Result<&'d Arc<Mesh>, SohError> {
+    editable_part_state(d, id, None, what).map(|(m, _)| m)
+}
+
+/// The faces of the part the game holds under `id`:
+/// - Any `PartKind::List` part (including `Decal`, `LightLens`, `NavLightLens`, `RotatingBeaconLens`, `StrobeLens`,
+///   `EnvironmentVoid`, voids, barriers, `Hull`, `Mesh`, `Window`, `Room`), returning `(mesh, None)`.
+/// - Any `PartKind::State` part (`Door`, `LandingGear`, `Lift`, `Turret`), resolving `state.unwrap_or(s.current)` and
+///   returning `(mesh_of_state, Some(st))`.
+/// Refuses `PartKind::Quad`, `PartKind::Path`, missing parts, missing states, or passing `state` on a `List` part.
+pub(crate) fn editable_part_state<'d>(d: &'d Arc<Design>, id: PartId, state: Option<StateId>, what: &str) -> Result<(&'d Arc<Mesh>, Option<StateId>), SohError> {
     let Some(p) = d.parts.held(id) else { return Err(SohError::new(format!("{what}: there is no part {id} in this design"))) };
-    let ours = [HULL, MESH, ROOM, ROOM_VOID, HULL_VOID, BARRIER, WINDOW].contains(&p.ty);
-    own_mesh(p).filter(|_| ours).ok_or_else(|| SohError::new(format!("{what}: {} isn't a Hull or Mesh part; only Hull and Mesh parts can be changed by the hull tools", describe_part(p))))
+    match p.kind() {
+        PartKind::List => {
+            if state.is_some() {
+                return Err(SohError::new(format!("{what}: {} has no states (only doors, landing gear, lifts and turrets do)", describe_part(p))));
+            }
+            let mesh = own_mesh(p).ok_or_else(|| SohError::new(format!("{what}: {} has no editable faces", describe_part(p))))?;
+            Ok((mesh, None))
+        }
+        PartKind::State => {
+            let s = crate::model::state_parts::decode_state_meshes(p)
+                .map_err(|e| SohError::new(format!("{what}: {}", e.message)))?
+                .ok_or_else(|| SohError::new(format!("{what}: {} has no editable state meshes", describe_part(p))))?;
+            let st = state.unwrap_or(s.current);
+            let mesh = s.meshes.iter().find(|m| m.state == st).map(|m| &m.mesh).ok_or_else(|| {
+                let has: Vec<String> = s.meshes.iter().map(|m| m.state.to_string()).collect();
+                SohError::new(format!("{what}: {} has no state {st}; its states are {}", describe_part(p), if has.is_empty() { "none".to_owned() } else { has.join(", ") }))
+            })?;
+            Ok((mesh, Some(st)))
+        }
+        PartKind::Quad => Err(SohError::new(format!("{what}: {} is a single-quad part; topology tools require a face-list or state-mesh part", describe_part(p)))),
+        PartKind::Path => Err(SohError::new(format!("{what}: {} is a path part and has no faces to edit", describe_part(p)))),
+    }
 }
 
 /// The triangles of the design's parts, but for some of them.
@@ -436,19 +525,30 @@ pub(super) fn made<'a>(before: &State, design: Arc<Design>, told: ChangeEvent, n
 }
 
 /// Part `id` with `faces` in place of its own.
+#[allow(dead_code)]
 pub(crate) fn replaced<'a>(before: &State, id: PartId, faces: &Arc<Mesh>, notes: Vec<String>) -> Result<Made<'a>, SohError> {
-    replaced_moving(before, id, faces, notes, vec![], vec![])
+    replaced_state(before, id, None, faces, notes)
 }
 
+/// Part `id` (or its state `state`) with `faces` in place of its own.
+pub(crate) fn replaced_state<'a>(before: &State, id: PartId, state: Option<StateId>, faces: &Arc<Mesh>, notes: Vec<String>) -> Result<Made<'a>, SohError> {
+    replaced_moving_state(before, id, state, faces, notes, vec![], vec![])
+}
+
+#[allow(dead_code)]
 pub(super) fn replaced_moving<'a>(before: &State, id: PartId, faces: &Arc<Mesh>, notes: Vec<String>, warnings: Vec<NoteWarning>, own: Vec<HullMotion>) -> Result<Made<'a>, SohError> {
-    let (design, mut told) = replace_geometry(before.design(), id, faces, &ReplaceGeometryOpts::default())?;
+    replaced_moving_state(before, id, None, faces, notes, warnings, own)
+}
+
+pub(super) fn replaced_moving_state<'a>(before: &State, id: PartId, state: Option<StateId>, faces: &Arc<Mesh>, notes: Vec<String>, warnings: Vec<NoteWarning>, own: Vec<HullMotion>) -> Result<Made<'a>, SohError> {
+    let (design, mut told) = replace_geometry(before.design(), id, faces, &ReplaceGeometryOpts { state })?;
     told.warnings.extend(warnings);
     Ok(made(before, design, told, notes, own))
 }
 
 /// The same, and part `gone` deleted where there is one.
-fn replaced_and_deleted<'a>(before: &State, id: PartId, faces: &Arc<Mesh>, gone: Option<PartId>, notes: Vec<String>) -> Result<Made<'a>, SohError> {
-    let mut r = InTurnResult::start(before.design()).step(|d| replace_geometry(d, id, faces, &ReplaceGeometryOpts::default()))?;
+fn replaced_and_deleted_state<'a>(before: &State, id: PartId, state: Option<StateId>, faces: &Arc<Mesh>, gone: Option<PartId>, notes: Vec<String>) -> Result<Made<'a>, SohError> {
+    let mut r = InTurnResult::start(before.design()).step(|d| replace_geometry(d, id, faces, &ReplaceGeometryOpts { state }))?;
     if let Some(gone) = gone {
         r = r.step(|d| delete_part(d, gone))?;
     }
@@ -554,9 +654,9 @@ fn guarded<T>(r: Result<Option<T>, SohError>) -> Result<Option<T>, SohError> {
     crate::format::errors::guarded(|| r, None)
 }
 
-/// Each of `ids` with its new faces, one after the other.
-fn replace_all(d: &Arc<Design>, ids: &[PartId], faces: &[Arc<Mesh>]) -> Result<InTurnResult, SohError> {
-    ids.iter().zip(faces).try_fold(InTurnResult::start(d), |r, (id, m)| r.step(|d| replace_geometry(d, *id, m, &ReplaceGeometryOpts::default())))
+/// Each of `ids` (at `states`) with its new faces, one after the other.
+fn replace_all_states(d: &Arc<Design>, ids: &[PartId], states: &[Option<StateId>], faces: &[Arc<Mesh>]) -> Result<InTurnResult, SohError> {
+    ids.iter().zip(states).zip(faces).try_fold(InTurnResult::start(d), |r, ((id, state), m)| r.step(|d| replace_geometry(d, *id, m, &ReplaceGeometryOpts { state: *state })))
 }
 
 /// Which of `meshes` each crease (and its weight) is for: with one mesh, all of them; with more, an { a, b } crease goes to every mesh that has that edge (refused when none has), and a { near } crease to the mesh whose nearest edge is nearest the point (the first on a tie). `quads` are the meshes' quad_pairs.
@@ -773,6 +873,21 @@ pub struct AddSectionLoft {
     pub opts: HullPartOptions,
 }
 
+struct AddSectionLoftAtState {
+    inner: AddSectionLoft,
+    state: StateId,
+}
+
+impl Op for AddSectionLoftAtState {
+    fn label(&self) -> String {
+        self.inner.label()
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        self.inner.run_state(before, Some(self.state))
+    }
+}
+
 impl Op for AddSectionLoft {
     fn label(&self) -> String {
         match self.opts.replace {
@@ -782,7 +897,16 @@ impl Op for AddSectionLoft {
     }
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        self.run_state(before, None)
+    }
+}
+
+impl AddSectionLoft {
+    fn run_state<'a>(&'a self, before: &'a State, state: Option<StateId>) -> Result<Made<'a>, SohError> {
         let what = "can't loft a hull section";
+        if state.is_some() && self.opts.replace.is_none() {
+            return Err(SohError::new(format!("{what}: state can only be used with replace")));
+        }
         if let Some(p) = self.opts.replace.and_then(|id| before.design().parts.held(id)) {
             let ty = [HullPartOptionsType::Hull, HullPartOptionsType::Mesh].into_iter().find(|t| p.ty == if t.name() == "Hull" { HULL } else { MESH });
             let group = p.header.group.as_deref().unwrap_or(&[]);
@@ -801,7 +925,7 @@ impl Op for AddSectionLoft {
         let mut notes = open_notes(self.spec.common.caps);
         if let Some(id) = self.opts.replace {
             // Made again on the hull material when it was on it.
-            let old = editable_part(d, id, what)?;
+            let (old, st) = editable_part_state(d, id, state, what)?;
             let is_hull_part = d.parts.held(id).is_some_and(|p| p.ty == HULL);
             let hull = (0..old.attrs.blocks()).any(|b| decode_face_attr(old.attrs.block(b)).is_ok_and(|a| a.tex_index == Some(HULL_SLOT)));
             // And plain again when all of it was.
@@ -822,7 +946,7 @@ impl Op for AddSectionLoft {
             }
             let drawn = drawing_of(before.companion(), id).map(|x| x.part);
             let sections = sections_from_now(spec, before, id, &faces);
-            return Ok(replaced(before, id, &faces, notes)?.telling(jumps).recording(move |c, _| {
+            return Ok(replaced_state(before, id, st, &faces, notes)?.telling(jumps).recording(move |c, _| {
                 let c = drawn.map_or(Ok(c.clone()), |part| with_drawing(&c, part, None))?;
                 sections.map_or(Ok(c.clone()), |f| with_drawing(&c, id, Some(Drawing::Form(f))))
             }));
@@ -855,6 +979,7 @@ pub struct SlicePart {
     pub id: PartId,
     pub plane: Plane,
     pub opts: SliceOptions,
+    pub state: Option<StateId>,
 }
 
 impl Op for SlicePart {
@@ -872,11 +997,11 @@ impl SlicePart {
     fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
         let (id, d) = (self.id, before.design());
         let what = format!("can't slice part {id}");
-        let faces = editable_part(d, id, &what)?;
+        let (faces, st) = editable_part_state(d, id, self.state, &what)?;
         let r = slice_as(faces, &self.plane, Some(&self.opts), &what, &format!("part {id}"))?;
         check_grown(d, tris(faces), tris(&r.faces), &what, "the slice")?;
         let notes = if r.snapped != 0.0 { vec![format!("snapped {} of part {id} onto the plane (each was within {} of it)", count(r.snapped, "corner"), snap_text())] } else { vec![] };
-        replaced(before, id, &r.faces, notes)
+        replaced_state(before, id, st, &r.faces, notes)
     }
 }
 
@@ -888,26 +1013,45 @@ pub struct CutPart {
     pub opts: CutOptions,
 }
 
+struct CutPartAtState {
+    inner: CutPart,
+    state: StateId,
+}
+
+impl Op for CutPartAtState {
+    fn label(&self) -> String {
+        self.inner.label()
+    }
+
+    fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        self.inner.run_state(before, cx, Some(self.state))
+    }
+}
+
 impl Op for CutPart {
     fn label(&self) -> String {
         format!("Cut part {} ({})", self.id, self.opts.mode.name())
     }
 
     fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        self.run_state(before, cx, None)
+    }
+}
+
+impl CutPart {
+    fn run_state<'a>(&'a self, before: &'a State, cx: &mut Cx, state: Option<StateId>) -> Result<Made<'a>, SohError> {
         if let Some(made) = self.on_room(before, cx.alike(self.id))? {
             return Ok(made);
         }
         let mut parts = vec![self.id];
         parts.extend(if let CutterSpec::Part { part } = &self.cutter { Some(*part) } else { None });
         // A hull with Drydock's own doors cut in it isn't closed: the holes close for the cut and are cut again after it.
-        match with_walls_whole(before, &parts, |s| self.on(s, cx))? {
+        match with_walls_whole(before, &parts, |s| self.on(s, cx, state))? {
             Some(made) => Ok(made),
-            None => self.on(before, cx),
+            None => self.on(before, cx, state),
         }
     }
-}
 
-impl CutPart {
     /// A room that is shaped by its points is cut through its record (interior/body_room.rs). None for any other part.
     fn on_room<'a>(&self, before: &'a State, alike: Option<&Symmetry>) -> Result<Option<Made<'a>>, SohError> {
         if crate::interior::body_room::room_of_net(before.companion(), self.id).is_none() {
@@ -925,7 +1069,7 @@ impl CutPart {
     }
 
     /// The edit on the parts as they stand.
-    fn on(&self, before: &State, cx: &Cx) -> Result<Made<'static>, SohError> {
+    fn on(&self, before: &State, cx: &Cx, state: Option<StateId>) -> Result<Made<'static>, SohError> {
         let (id, d, o) = (self.id, before.design(), &self.opts);
         let what = format!("can't cut part {id}");
         let refuse = |text: String| Err(SohError::new(format!("{what}: {text}")));
@@ -945,7 +1089,7 @@ impl CutPart {
         } else {
             made = no_faces();
         }
-        let faces = editable_part(d, id, &what)?;
+        let (faces, st) = editable_part_state(d, id, state, &what)?;
         let cutter = match &self.cutter {
             CutterSpec::Faces { faces } => faces,
             CutterSpec::ProfileFrame { .. } => &made,
@@ -1038,7 +1182,7 @@ impl CutPart {
         }
         let taken = by.filter(|_| o.mode == CutOptionsMode::Union);
         let united = taken.map(|by| united_told(before.companion(), id, by, gone.is_some())).unwrap_or_default();
-        Ok(replaced_and_deleted(before, id, &out, gone, notes)?.telling(told).telling(united).made_from(taken.map(|of| MadeFrom { new: id, of, m: crate::model::mat4::identity() })))
+        Ok(replaced_and_deleted_state(before, id, st, &out, gone, notes)?.telling(told).telling(united).made_from(taken.map(|of| MadeFrom { new: id, of, m: crate::model::mat4::identity() })))
     }
 }
 
@@ -1070,6 +1214,7 @@ pub struct AddPlates {
     pub host: PartId,
     pub plates: Vec<PlateSpec>,
     pub opts: PlatesOptions,
+    pub state: Option<StateId>,
 }
 
 impl Op for AddPlates {
@@ -1101,8 +1246,11 @@ impl AddPlates {
         for (i, pl) in self.plates.iter().enumerate() {
             plate_sizes(pl, &place(i))?;
         }
-        let faces = editable_part(d, host, &what)?;
-        let target = o.into.map(|into| editable_part(d, into, &what)).transpose()?;
+        let (host_state, into_state) = if o.into.is_some() { (None, self.state) } else { (self.state, None) };
+        let faces = editable_part_state(d, host, host_state, &what)?.0;
+        let target_pair = o.into.map(|into| editable_part_state(d, into, into_state, &what)).transpose()?;
+        let target = target_pair.map(|(m, _)| m);
+        let target_state = target_pair.and_then(|(_, st)| st);
         let mesh = to_mesh(faces);
         // The host is checked closed, and its triangles filed for the slit checks, once for all the plates.
         let probe = host_probe(faces, &mesh, Some(&what))?;
@@ -1126,7 +1274,7 @@ impl AddPlates {
         notes.extend(plate_notes(moved, thin_kept));
         let all = joined(&all);
         match o.into {
-            Some(into) => replaced(before, into, &all, notes),
+            Some(into) => replaced_state(before, into, target_state, &all, notes),
             None => added(before, "Hull", all, o.group.clone(), notes),
         }
     }
@@ -1138,6 +1286,7 @@ pub struct LoopCut {
     pub id: PartId,
     pub edge: EdgeRef,
     pub opts: LoopCutOptions,
+    pub state: Option<StateId>,
 }
 
 impl Op for LoopCut {
@@ -1156,11 +1305,11 @@ impl Op for LoopCut {
         if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
             return Ok(made);
         }
-        let faces = editable_part(d, id, &what)?;
+        let (faces, st) = editable_part_state(d, id, self.state, &what)?;
         let r = loop_cut_as(faces, &self.edge, Some(&self.opts), &what, &format!("part {id}"), Some(others(d, &[id])))?;
         let cut = if r.rings == 1.0 { "cut a loop".to_owned() } else { format!("cut {} loops", r.rings) };
         let ends = r.way();
-        replaced(before, id, &r.faces, vec![format!("{cut} through {} of part {id}, {ends}", count(r.quads, "quad"))])
+        replaced_state(before, id, st, &r.faces, vec![format!("{cut} through {} of part {id}, {ends}", count(r.quads, "quad"))])
     }
 }
 
@@ -1170,6 +1319,7 @@ pub struct PushPull {
     pub id: PartId,
     pub region: FaceSelector,
     pub opts: PushPullOptions,
+    pub state: Option<StateId>,
 }
 
 impl Op for PushPull {
@@ -1213,7 +1363,7 @@ impl PushPull {
         let (id, d) = (self.id, before.design());
         let what = format!("can't push or pull part {id}");
         let o = settled(&self.opts, &what)?;
-        let faces = editable_part(d, id, &what)?;
+        let (faces, st) = editable_part_state(d, id, self.state, &what)?;
         let picked = resolve_faces(&to_mesh(faces), faces, &self.region, &what)?;
         let r = push_pull_as(faces, &picked, &self.opts, &what, &format!("part {id}"), Some(others(d, &[id])))?;
         // The walls carry on the texture of the faces round the region at its own scale; the moved faces don't pin them, so
@@ -1237,7 +1387,7 @@ impl PushPull {
             note += &format!("; {faces} {} beside {them} slid with the move instead of growing walls (numbered as before the move)", and_list(&slid));
         }
         // The region's points moved; the walls are new, and the rest of the part stays.
-        replaced_moving(before, id, &out, vec![note], vec![], vec![HullMotion::Moved { part: id, points: pairs(&r.moved) }])
+        replaced_moving_state(before, id, st, &out, vec![note], vec![], vec![HullMotion::Moved { part: id, points: pairs(&r.moved) }])
     }
 }
 
@@ -1247,6 +1397,7 @@ pub struct Inset {
     pub id: PartId,
     pub region: FaceSelector,
     pub opts: InsetOptions,
+    pub state: Option<StateId>,
 }
 
 impl Op for Inset {
@@ -1265,13 +1416,13 @@ impl Op for Inset {
         if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
             return Ok(made);
         }
-        let faces = editable_part(d, id, &what)?;
+        let (faces, st) = editable_part_state(d, id, self.state, &what)?;
         let picked = resolve_faces(&to_mesh(faces), faces, &self.region, &what)?;
         let r = inset_as(faces, &picked, &self.opts, &what, &format!("part {id}"), Some(others(d, &[id])))?;
         let out = continue_uv_on(d, &r.faces, &made_off_surface(faces, &r.faces), None)?.faces;
         let each = if self.opts.mode == Some(InsetOptionsMode::Each) { ", each on its own" } else { "" };
         let note = format!("inset {} of part {id} by {}{each}, adding {}", count(whole_numbers(faces, picked.iter()).len() as f64, "face"), metres(self.opts.width, None), count(r.ring_faces, "ring face"));
-        replaced(before, id, &out, vec![note])
+        replaced_state(before, id, st, &out, vec![note])
     }
 }
 
@@ -1282,6 +1433,7 @@ pub struct SubdivideParts {
     pub opts: SubdivideOptions,
     /// The same, checked.
     pub checked: Checked,
+    pub state: Option<StateId>,
 }
 
 impl Op for SubdivideParts {
@@ -1304,7 +1456,8 @@ impl SubdivideParts {
         let named = named(&list);
         let what = format!("can't subdivide {named}");
         let o = &self.checked;
-        let parts = list.iter().map(|id| editable_part(d, *id, &what)).collect::<Result<Vec<_>, _>>()?;
+        let parts_and_states = list.iter().map(|id| editable_part_state(d, *id, self.state, &what)).collect::<Result<Vec<_>, _>>()?;
+        let (parts, states): (Vec<_>, Vec<_>) = parts_and_states.into_iter().unzip();
         let rest = others(d, &list);
         // Each part's mesh and quads are worked out once, for the count, the creases and the subdivision.
         let meshes: Vec<HullMesh> = parts.iter().map(|m| to_mesh(m)).collect();
@@ -1360,7 +1513,7 @@ impl SubdivideParts {
         if (o.asked && after > o.limit) || rest + after > max_shape_triangles() {
             check(Some(after))?;
         }
-        let r = replace_all(d, &list, &out)?;
+        let r = replace_all_states(d, &list, &states, &out)?;
         // The design check's figure, rounded as it rounds it; a design whose memory can't be estimated: the size checks say so.
         let share = guarded(estimate_memory_usage(&r.design).map(Some))?.map_or(String::new(), |bytes| {
             format!(" and uses {}% of the game's memory limit{}", to_js_string(js_round((bytes / MAX_MEMORY_BYTES) * 1000.0) / 10.0), over_game_limit_note(bytes))
@@ -1384,6 +1537,7 @@ pub struct BevelEdges {
     pub id: PartId,
     pub edges: EdgeSelector,
     pub opts: BevelOptions,
+    pub state: Option<StateId>,
 }
 
 impl Op for BevelEdges {
@@ -1402,7 +1556,7 @@ impl Op for BevelEdges {
         if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
             return Ok(made);
         }
-        let faces = editable_part(d, id, &what)?;
+        let (faces, st) = editable_part_state(d, id, self.state, &what)?;
         let rest = others(d, &[id]);
         let r = bevel_as(faces, &self.edges, o, &what, Some(rest))?;
         // The strips and the corner patches carry on the texture of the faces beside them already, at its size.
@@ -1411,7 +1565,7 @@ impl Op for BevelEdges {
         let how = if o.profile == Some(BevelOptionsProfile::Chamfer) { format!("chamfered {width}") } else { format!("rounded {width} in {}", count(r.segments, "segment")) };
         let more = if r.added >= 0.0 { format!("adding {}", count(r.added, "triangle")) } else { format!("with {} fewer triangle{}", -r.added, if r.added == -1.0 { "" } else { "s" }) };
         let note = format!("beveled {} of part {id}, {how}, {more}; the design now has {}", count(f64::from(r.edges), "edge"), triangles(rest + tris(&out)));
-        replaced(before, id, &out, std::iter::once(note).chain(r.note()).collect())
+        replaced_state(before, id, st, &out, std::iter::once(note).chain(r.note()).collect())
     }
 }
 
@@ -1421,6 +1575,7 @@ pub struct FilletParts {
     pub a: PartId,
     pub b: PartId,
     pub opts: FilletOptions,
+    pub state: Option<StateId>,
 }
 
 impl Op for FilletParts {
@@ -1444,7 +1599,8 @@ impl FilletParts {
             return Err(SohError::new(format!("can't fillet part {a} with itself: give two different parts, the one that keeps the result first")));
         }
         let what = format!("can't fillet parts {a} and {b}");
-        let (pa, pb) = (editable_part(d, a, &what)?, editable_part(d, b, &what)?);
+        let (pa, st_a) = editable_part_state(d, a, self.state, &what)?;
+        let (pb, _) = editable_part_state(d, b, None, &what)?;
         let rest = others(d, &[a, b]);
         let floor = fillet_floor(pa, pb, o, &what)?;
         let least = rest + floor.union + floor.strip;
@@ -1462,7 +1618,7 @@ impl FilletParts {
         }
         let mut notes = vec![format!("filleted {} between parts {a} and {b} at a radius of {}; part {a} holds the result and part {b} is deleted", count(r.seams, "join"), ft_text(r.radius))];
         notes.extend(r.note);
-        Ok(replaced_and_deleted(before, a, &out, Some(b), notes)?.made_from([MadeFrom { new: a, of: b, m: crate::model::mat4::identity() }]))
+        Ok(replaced_and_deleted_state(before, a, st_a, &out, Some(b), notes)?.made_from([MadeFrom { new: a, of: b, m: crate::model::mat4::identity() }]))
     }
 }
 
@@ -1473,6 +1629,7 @@ pub struct Bridge {
     pub end_a: BridgeEnd,
     pub end_b: BridgeEnd,
     pub opts: BridgeOptions,
+    pub state: Option<StateId>,
 }
 
 /// Refuses a first end on another part than the one that keeps the result: when the edit is made, before its options are read.
@@ -1527,7 +1684,7 @@ impl Bridge {
         let what = format!("can't bridge part {id}");
         end_a_is_ours(id, &self.end_a)?;
         let other = self.other();
-        let faces = editable_part(d, id, &what)?;
+        let (faces, st) = editable_part_state(d, id, self.state, &what)?;
         let second = match other {
             None => None,
             Some(x) => {
@@ -1548,7 +1705,7 @@ impl Bridge {
         if let Some(z) = &r.zipped {
             notes.push(format!("the end at {} has {} points and the other {}, so it was zipped to a ring of {}", point_text(&z.at), z.points, z.ring, z.ring));
         }
-        replaced_and_deleted(before, id, &r.faces, other, notes)
+        replaced_and_deleted_state(before, id, st, &r.faces, other, notes)
     }
 }
 
@@ -1561,27 +1718,46 @@ pub struct SymmetrizePart {
     pub s: Symmetry,
 }
 
+struct SymmetrizePartAtState {
+    inner: SymmetrizePart,
+    state: StateId,
+}
+
+impl Op for SymmetrizePartAtState {
+    fn label(&self) -> String {
+        self.inner.label()
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        self.inner.run_state(before, Some(self.state))
+    }
+}
+
 impl Op for SymmetrizePart {
     fn label(&self) -> String {
         if self.s.twin.is_none() { format!("Symmetrize part {}", self.id) } else { format!("Mirror part {} as a copy", self.id) }
     }
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
-        // A copy on the other side has the holes too.
-        if self.s.twin.is_some() { self.on(before) } else { on_whole_walls(before, &[self.id], |s| self.on(s)) }
+        self.run_state(before, None)
     }
 }
 
 impl SymmetrizePart {
+    fn run_state<'a>(&'a self, before: &'a State, state: Option<StateId>) -> Result<Made<'a>, SohError> {
+        // A copy on the other side has the holes too.
+        if self.s.twin.is_some() { self.on(before, state) } else { on_whole_walls(before, &[self.id], |s| self.on(s, state)) }
+    }
+
     /// The edit on the part as it stands.
-    fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
+    fn on(&self, before: &State, state: Option<StateId>) -> Result<Made<'static>, SohError> {
         let (id, s, d) = (self.id, &self.s, before.design());
         let what = format!("can't symmetrize part {id}");
         let refuse = |text: String| Err(SohError::new(format!("{what}: {text}")));
         if matches!(s.twin, Some(Twin::Part(t)) if t == id) {
             return refuse(format!("the twin must be a part other than part {id} itself; give another part, or 'new'"));
         }
-        let faces = editable_part(d, id, &what)?;
+        let (faces, st) = editable_part_state(d, id, state, &what)?;
         let rest = others(d, &[id]);
         let Some(twin) = s.twin else {
             let r = symmetrize_faces(faces, &self.sym, &what, Some(&format!("part {id}")), Some(rest))?;
@@ -1593,7 +1769,7 @@ impl SymmetrizePart {
                 notes.push(format!("snapped {} of part {id} onto the plane (each was within {} of it)", count(r.snapped, "corner"), snap_text()));
             }
             notes.extend(r.notes);
-            return replaced(before, id, &r.faces, notes);
+            return replaced_state(before, id, st, &r.faces, notes);
         };
         if let Some(p) = crossing_of(faces, s) {
             return refuse(format!("part {id} crosses {} at {}; a twin needs a part on one side, so leave out twin to make it whole", plane_text(s), point_text(&p)));
@@ -1614,14 +1790,13 @@ impl SymmetrizePart {
                 let Some(p) = d.parts.held(id) else { return refuse(format!("there is no part {id} in this design")) };
                 let copy = copy_part_as(p, new_id, &what, None)?;
                 let image = mirror(faces, &s.axis, Some(s.at))?;
-                let r = InTurnResult::start(d).step(|d| add_part(d, &copy))?.step(|d| replace_geometry(d, new_id, &image, &ReplaceGeometryOpts::default()))?;
+                let r = InTurnResult::start(d).step(|d| add_part(d, &copy))?.step(|d| replace_geometry(d, new_id, &image, &ReplaceGeometryOpts { state: st }))?;
                 Ok(made(before, r.design, r.change, vec![format!("added part {new_id}, the mirror image of part {id} across {}", plane_text(s))], vec![]).made_from([MadeFrom { new: new_id, of: id, m: mirror_of(s) }]))
             }
             Twin::Part(twin) => {
-                let Some(q) = d.parts.held(twin) else { return refuse(format!("there is no part {twin} in this design to make the twin")) };
-                let Some(old) = hull_mesh(q) else { return refuse(format!("the twin, {}, isn't a Hull or Mesh part; only a Hull or Mesh part can be the twin", describe_part(q))) };
+                let (old, twin_st) = editable_part_state(d, twin, None, &what)?;
                 fits(rest - tris(old) + 2.0 * own)?;
-                replaced(before, twin, &mirror(faces, &s.axis, Some(s.at))?, vec![format!("part {twin} is now the mirror image of part {id} across {}", plane_text(s))])
+                replaced_state(before, twin, twin_st, &mirror(faces, &s.axis, Some(s.at))?, vec![format!("part {twin} is now the mirror image of part {id} across {}", plane_text(s))])
             }
         }
     }
@@ -1641,6 +1816,7 @@ pub struct ArrayPart {
     pub id: PartId,
     pub spec: ArraySpec,
     pub opts: ArrayPartOpts,
+    pub state: Option<StateId>,
 }
 
 impl Op for ArrayPart {
@@ -1662,11 +1838,12 @@ impl Op for ArrayPart {
             return refuse(placed_link_refusal(id));
         }
         let same = self.opts.into == Some(ArrayPartOptsInto::Same);
-        if same {
-            editable_part(d, id, &what)?;
+        if self.state.is_some() && !same {
+            return refuse("state can only be used with into: 'same'".into());
         }
+        let same_pair = if same { Some(editable_part_state(d, id, self.state, &what)?) } else { None };
         let Some(p) = d.parts.held(id) else { return refuse(format!("there is no part {id} in this design")) };
-        let own = own_mesh(p).map_or(0.0, |m| tris(m));
+        let own = same_pair.map(|(m, _)| m).or_else(|| own_mesh(p)).map_or(0.0, |m| tris(m));
         let total = others(d, &[id]) + a.count * own;
         let fits = || {
             if total > max_shape_triangles() {
@@ -1674,9 +1851,8 @@ impl Op for ArrayPart {
             }
             Ok(())
         };
-        if same {
+        if let Some((faces, st)) = same_pair {
             fits()?;
-            let faces = editable_part(d, id, &what)?;
             let out = a.faces(faces)?;
             // Copies that meet, or come within SNAP_FT of each other, as every hull tool counts points that near.
             if let Some(m) = meeting_copies(&copies_of(&out, faces.faces()), Some(SNAP_FT)) {
@@ -1687,7 +1863,7 @@ impl Op for ArrayPart {
                     None => SohError::new(text),
                 });
             }
-            return replaced(before, id, &out, vec![format!("part {id} now holds {} copies of itself: added {}", a.count, count(own * (a.count - 1.0), "triangle"))]);
+            return replaced_state(before, id, st, &out, vec![format!("part {id} now holds {} copies of itself: added {}", a.count, count(own * (a.count - 1.0), "triangle"))]);
         }
         if !can_transform(p) {
             return refuse(format!("{} can't be moved yet, so it can't be copied to other places", describe_part(p)));
@@ -1744,6 +1920,7 @@ pub struct DeformPart {
     pub id: PartId,
     pub deform: DeformSpec,
     pub range: DeformRange,
+    pub state: Option<StateId>,
 }
 
 impl Op for DeformPart {
@@ -1761,7 +1938,7 @@ impl DeformPart {
     fn on(&self, before: &State) -> Result<Made<'static>, SohError> {
         let (id, d) = (self.id, before.design());
         let what = format!("can't deform part {id}");
-        let faces = editable_part(d, id, &what)?;
+        let (faces, st) = editable_part_state(d, id, self.state, &what)?;
         let total = others(d, &[id]) + tris(faces);
         if total > max_shape_triangles() {
             return Err(over_budget(&what, &format!("the deformed part would leave the design with {}", triangles(total)), None, None));
@@ -1788,7 +1965,7 @@ impl DeformPart {
         }
         // Bending keeps the triangles in their order (a quad bent out of flat is the same two), so what lies on the part goes along corner by corner,
         // however far: looked for from its old place, a line on a hull bent by more than half a foot would stay behind.
-        let (design, told) = replace_geometry(d, id, &r.faces, &ReplaceGeometryOpts::default())?;
+        let (design, told) = replace_geometry(d, id, &r.faces, &ReplaceGeometryOpts { state: st })?;
         let motions = motions_by_place(d, &design, false);
         Ok(made(before, design, told, notes, vec![]).moving(motions))
     }
@@ -1801,6 +1978,7 @@ pub struct DecimateParts {
     pub plan: DecimatePlan,
     /// Whether the points where a part meets another stay.
     pub keep_joins: bool,
+    pub state: Option<StateId>,
 }
 
 impl Op for DecimateParts {
@@ -1823,7 +2001,8 @@ impl DecimateParts {
         }
         let (many, named) = (list.len() > 1, named(&list));
         let what = format!("can't decimate {named}");
-        let parts = list.iter().map(|id| editable_part(d, *id, &what)).collect::<Result<Vec<_>, _>>()?;
+        let parts_and_states = list.iter().map(|id| editable_part_state(d, *id, self.state, &what)).collect::<Result<Vec<_>, _>>()?;
+        let (parts, states): (Vec<_>, Vec<_>) = parts_and_states.into_iter().unzip();
         let meshes: Vec<HullMesh> = parts.iter().map(|m| to_mesh(m)).collect();
         let counts: Vec<f64> = meshes.iter().map(|m| m.tris.len() as f64).collect();
         let was = counts.iter().fold(0.0, |n, c| n + c);
@@ -1889,7 +2068,7 @@ impl DecimateParts {
             };
             notes.push(format!("part {} changed little: {why}", list[i]));
         }
-        let r = replace_all(d, &list, &out)?;
+        let r = replace_all_states(d, &list, &states, &out)?;
         Ok(made(before, r.design, r.change, notes, vec![]))
     }
 }
@@ -1899,6 +2078,7 @@ impl DecimateParts {
 pub struct ShellPart {
     pub id: PartId,
     pub opts: ShellOptions,
+    pub state: Option<StateId>,
 }
 
 impl Op for ShellPart {
@@ -1909,7 +2089,7 @@ impl Op for ShellPart {
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
         let (id, d, o) = (self.id, before.design(), &self.opts);
         let what = format!("can't shell part {id}");
-        let faces = editable_part(d, id, &what)?;
+        let (faces, st) = editable_part_state(d, id, self.state, &what)?;
         let r = shell_faces(faces, o, &what, Some(&format!("part {id}")), Some(others(d, &[id])))?;
         let side = match o.side.unwrap_or(ShellOptionsSide::In) {
             ShellOptionsSide::In => "grown in behind its faces",
@@ -1917,7 +2097,7 @@ impl Op for ShellPart {
             ShellOptionsSide::Both => "grown half behind its faces and half in front",
         };
         let closes = if r.rims == 1.0 { "closes" } else { "close" };
-        replaced(before, id, &r.faces, vec![format!("part {id} is now a shell {} thick, {side}; {} {closes} its open edges", metres(o.thickness, None), count(r.rims, "rim"))])
+        replaced_state(before, id, st, &r.faces, vec![format!("part {id} is now a shell {} thick, {side}; {} {closes} its open edges", metres(o.thickness, None), count(r.rims, "rim"))])
     }
 }
 
@@ -1928,6 +2108,7 @@ pub struct MoveElements {
     pub elements: MeshElements,
     pub matrix: Mat4,
     pub opts: MoveOptions,
+    pub state: Option<StateId>,
 }
 
 impl Op for MoveElements {
@@ -1946,20 +2127,25 @@ impl Op for MoveElements {
         if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
             return Ok(made);
         }
-        let faces = editable_part(d, id, &what)?;
+        let (faces, st) = editable_part_state(d, id, self.state, &what)?;
         let r = move_elements_faces(faces, &self.elements, &self.matrix, &self.opts, &what)?;
         let r = MoveElementsFacesResult { faces: tiles_kept(d, before.companion(), id, &r.faces, &Went::Points(&r.moves)), ..r };
         let mut note = format!("moved {} of part {id}", count(r.moved, "point"));
         if r.reached > 0.0 {
             note += &format!(", and {} around by a share", count(r.reached, "point"));
         }
-        points_moved(before, id, &r, note)
+        points_moved_state(before, id, st, &r, note)
     }
 }
 
 /// Part `id` with its points moved as `r` says, for the edits that move points: `note` first, then what went on that the user
 /// may not have meant.
+#[allow(dead_code)]
 pub(crate) fn points_moved<'a>(before: &State, id: PartId, r: &MoveElementsFacesResult, note: String) -> Result<Made<'a>, SohError> {
+    points_moved_state(before, id, None, r, note)
+}
+
+pub(crate) fn points_moved_state<'a>(before: &State, id: PartId, state: Option<StateId>, r: &MoveElementsFacesResult, note: String) -> Result<Made<'a>, SohError> {
     // The count is routine; the rest warn, each with its short form.
     let mut warnings = vec![];
     let mut warn = |n: f64, one: &str, many: &str, short: String| {
@@ -1982,13 +2168,18 @@ pub(crate) fn points_moved<'a>(before: &State, id: PartId, r: &MoveElementsFaces
         notes.push(format!("{} lying on a neighbor's edge {} joined to it", count(f64::from(r.joined), "corner"), if r.joined == 1 { "was" } else { "were" }));
     }
     notes.extend(warnings.iter().map(|w| w.note.clone()));
-    replaced_moving(before, id, &r.faces, notes, warnings, vec![HullMotion::Moved { part: id, points: pairs(&r.moves) }])
+    replaced_moving_state(before, id, state, &r.faces, notes, warnings, vec![HullMotion::Moved { part: id, points: pairs(&r.moves) }])
 }
 
 /// Part `id` with its faces parted and every point where it was, for an edit after which the overlays, the pins and the rooms
 /// have nothing to follow.
+#[allow(dead_code)]
 pub(crate) fn remade_in_place<'a>(before: &State, id: PartId, faces: &Arc<Mesh>, notes: Vec<String>) -> Result<Made<'a>, SohError> {
-    replaced_moving(before, id, faces, notes, vec![], vec![HullMotion::Moved { part: id, points: vec![] }])
+    remade_in_place_state(before, id, None, faces, notes)
+}
+
+pub(crate) fn remade_in_place_state<'a>(before: &State, id: PartId, state: Option<StateId>, faces: &Arc<Mesh>, notes: Vec<String>) -> Result<Made<'a>, SohError> {
+    replaced_moving_state(before, id, state, faces, notes, vec![], vec![HullMotion::Moved { part: id, points: vec![] }])
 }
 
 /// Merges the points `elements` names (a MeshElements) of Hull or Mesh part `id` as `opts.at` says (mergePointsFaces): at their center, at the first or last picked ({ points } only, in the order picked), or each connected group at ...
@@ -1997,6 +2188,7 @@ pub struct MergePoints {
     pub id: PartId,
     pub elements: MeshElements,
     pub opts: MergePointsOpts,
+    pub state: Option<StateId>,
 }
 
 impl Op for MergePoints {
@@ -2015,9 +2207,9 @@ impl Op for MergePoints {
         if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
             return Ok(made);
         }
-        let faces = editable_part(before.design(), id, &what)?;
+        let (faces, st) = editable_part_state(before.design(), id, self.state, &what)?;
         let r = merge_points_faces(faces, &self.elements, self.opts.at, &what, &format!("part {id}"))?;
-        replaced_moving(before, id, &r.faces, merge_notes(&r), vec![], vec![HullMotion::Reseat { part: id, points: Some(pairs(&r.moves)) }])
+        replaced_moving_state(before, id, st, &r.faces, merge_notes(&r), vec![], vec![HullMotion::Reseat { part: id, points: Some(pairs(&r.moves)) }])
     }
 }
 
@@ -2026,6 +2218,7 @@ impl Op for MergePoints {
 pub struct MergeByDistance {
     pub id: PartId,
     pub opts: MergeByDistanceOpts,
+    pub state: Option<StateId>,
 }
 
 impl Op for MergeByDistance {
@@ -2044,10 +2237,10 @@ impl Op for MergeByDistance {
         if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
             return Ok(made);
         }
-        let faces = editable_part(before.design(), id, &what)?;
+        let (faces, st) = editable_part_state(before.design(), id, self.state, &what)?;
         let far = self.opts.distance_ft;
         match merge_by_distance_faces(faces, far, self.opts.elements.as_ref(), &what, &format!("part {id}"))? {
-            Some(r) => replaced_moving(before, id, &r.faces, merge_notes(&r), vec![], vec![HullMotion::Reseat { part: id, points: Some(pairs(&r.moves)) }]),
+            Some(r) => replaced_moving_state(before, id, st, &r.faces, merge_notes(&r), vec![], vec![HullMotion::Reseat { part: id, points: Some(pairs(&r.moves)) }]),
             None => {
                 let note = none_closer_text(far);
                 let mut told = ChangeEvent::nothing().with_notes([note.clone()]);
@@ -2063,6 +2256,7 @@ impl Op for MergeByDistance {
 pub struct Dissolve {
     pub id: PartId,
     pub elements: MeshElements,
+    pub state: Option<StateId>,
 }
 
 impl Op for Dissolve {
@@ -2081,21 +2275,23 @@ impl Op for Dissolve {
         if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
             return Ok(made);
         }
-        let r = dissolve_faces(editable_part(before.design(), id, &what)?, &self.elements, &what)?;
+        let (faces, st) = editable_part_state(before.design(), id, self.state, &what)?;
+        let r = dissolve_faces(faces, &self.elements, &what)?;
         let one = match r.form {
             DissolvedForm::Points => "point",
             DissolvedForm::Edges => "edge",
             DissolvedForm::Faces => "face",
         };
-        replaced(before, id, &r.faces, vec![format!("dissolved {}; {} triangulated again", count(r.named, one), count(r.regions, "region"))])
+        replaced_state(before, id, st, &r.faces, vec![format!("dissolved {}; {} triangulated again", count(r.named, one), count(r.regions, "region"))])
     }
 }
 
-/// Deletes the points, edges or faces `elements` names (a MeshElements) of Hull or Mesh part `id` (deleteFaces): the faces using them go, as Blender's Delete does, and the corners round the hole are relit.
+/// Deletes the points, edges or faces `elements` names (a MeshElements) of a face-list or state-mesh part `id` (deleteFaces): the faces using them go, as Blender's Delete does, and the corners round the hole are relit.
 #[derive(Clone)]
 pub struct DeleteElements {
     pub id: PartId,
     pub elements: MeshElements,
+    pub state: Option<StateId>,
 }
 
 impl Op for DeleteElements {
@@ -2114,8 +2310,9 @@ impl Op for DeleteElements {
         if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
             return Ok(made);
         }
-        let r = delete_faces(editable_part(before.design(), id, &what)?, &self.elements, &what, &format!("part {id}"))?;
-        replaced(before, id, &r.faces, vec![format!("deleted {}", count(r.deleted, "face"))])
+        let (faces, st) = editable_part_state(before.design(), id, self.state, &what)?;
+        let r = delete_faces(faces, &self.elements, &what, &format!("part {id}"))?;
+        replaced_state(before, id, st, &r.faces, vec![format!("deleted {}", count(r.deleted, "face"))])
     }
 }
 
@@ -2125,6 +2322,7 @@ pub struct ExtrudeEdges {
     pub id: PartId,
     pub elements: MeshElements,
     pub opts: ExtrudeEdgesOptions,
+    pub state: Option<StateId>,
 }
 
 impl Op for ExtrudeEdges {
@@ -2143,7 +2341,7 @@ impl Op for ExtrudeEdges {
         if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
             return Ok(made);
         }
-        let faces = editable_part(d, id, &what)?;
+        let (faces, st) = editable_part_state(d, id, self.state, &what)?;
         let r = extrude_edges_as(faces, &self.elements, &self.opts.offset, &what, Some(others(d, &[id])))?;
         // The new faces come after the part's own and carry on their texture.
         let out = continue_uv_on(d, &r.faces, &(faces.faces()..r.faces.faces()).collect::<Vec<_>>(), None)?.faces;
@@ -2151,7 +2349,7 @@ impl Op for ExtrudeEdges {
         if r.fins != 0.0 {
             notes.push(EXTRUDE_FIN_NOTE.to_owned());
         }
-        replaced(before, id, &out, notes)
+        replaced_state(before, id, st, &out, notes)
     }
 }
 
@@ -2362,5 +2560,255 @@ impl FromValue for MergeByDistanceOpts {
     fn from_value(v: &Value, place: &str) -> Result<Self, SohError> {
         let o = merge_distance_options(v, place)?;
         Ok(MergeByDistanceOpts { distance_ft: o.distance_ft, elements: o.elements })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::hull::conform::{ConformOptions, ConformToSurface};
+    use crate::build::hull::join_faces::JoinFlatFaces;
+    use crate::build::hull::knife::{KnifeCut, KnifeLine, KnifeView};
+    use crate::build::hull::shade::{MarkEdges, MarkHow, MarkOptions, ShadeFaces, ShadeHow, ShadeOptions};
+    use crate::build::hull::slide::{SlideElements, SlideOptions};
+    use crate::build::hull::subdivide::SubdivideOptionsMode;
+    use crate::format::binary::Writer;
+    use crate::format::build::box_faces;
+    use crate::format::part_types::{DECAL, DOOR, LANDING_GEAR, LIGHT_LENS, PATH_WALK, STATION_HELM, TURRET};
+    use crate::model::state_parts::{decode_door, decode_landing_gear, decode_state_meshes, encode_turret, TurretBody, DOOR_CLOSED, DOOR_OPEN, GEAR_EXTENDED, GEAR_RETRACTED};
+    use crate::model::testing::{design, plain, state_boxes, state_part, wrote};
+
+    const PNG: [u8; 20] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
+
+    fn write_sil(w: &mut Writer, valid: bool) {
+        w.f32(3.25);
+        for i in 0..3 {
+            w.f64(10.0 + f64::from(i));
+            w.f64(-10.0 - f64::from(i));
+            if valid {
+                w.raw(&[0, 0, 0, 1]);
+                w.raw(&PNG);
+            } else {
+                w.raw(&[0; 4]);
+            }
+        }
+    }
+
+    fn run_op(s: &State, op: impl Op) -> State {
+        let made = op.run(s, &mut Cx::default()).unwrap_or_else(|e| panic!("{}: {}", op.label(), e.message));
+        State::new(made.design().clone(), s.companion().clone())
+    }
+
+    fn list_part(id: u16, ty: u8, min: Vec3, max: Vec3) -> Arc<Part> {
+        Arc::new(plain(id, ty, 0x11, PartBody::List { mesh: box_faces(&min, &max), suffix: Arc::default() }))
+    }
+
+    fn one_quad_part(id: u16, ty: u8) -> Arc<Part> {
+        let mut b = MeshBuilder::new(2, 1);
+        for p in [
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+        ] {
+            b.corner(p, [0.0, 0.0, 1.0], [p[0], p[1]], &[0]);
+        }
+        b.face(2, &[0], &[], None);
+        Arc::new(plain(id, ty, 0x11, PartBody::Quad { mesh: b.finish(None), suffix: Arc::default() }))
+    }
+
+    fn door_part(id: u16) -> Arc<Part> {
+        let rest = wrote(|w| {
+            write_sil(w, true);
+            w.u8(0);
+        });
+        let p = state_part(DOOR, 0x11, DOOR_OPEN.0, &[DOOR_CLOSED.0, DOOR_OPEN.0], &rest);
+        Arc::new(Part { id: PartId(id), ..p })
+    }
+
+    fn gear_part(id: u16) -> Arc<Part> {
+        let rest = wrote(|w| {
+            w.u8(2);
+            w.u8(GEAR_EXTENDED.0);
+            write_sil(w, true);
+            w.u8(GEAR_RETRACTED.0);
+            write_sil(w, true);
+        });
+        let p = state_part(LANDING_GEAR, 0x11, GEAR_EXTENDED.0, &[GEAR_EXTENDED.0, GEAR_RETRACTED.0], &rest);
+        Arc::new(Part { id: PartId(id), ..p })
+    }
+
+    fn turret_part(id: u16) -> Arc<Part> {
+        let body = TurretBody {
+            base_axis: [0.0, 0.0, 1.0],
+            base_pivot: [12.0, 22.0, 5.0],
+            base_pivot_max: 1.5,
+            base_pivot_min: -0.25,
+            gun_axis: [1.0, 0.0, 0.0],
+            gun_emit_loc: [12.25, 29.0, 8.5],
+            gun_emit_vec: [0.0, 1.0, 0.0],
+            gunner_location: [3.0, -4.0, 2.0],
+            gunner_position: 2,
+            gun_pivot: [12.0, 22.5, 8.0],
+            gun_pivot_max: 0.75,
+            gun_pivot_min: -0.5,
+            module: Some(247),
+            gunner_facing: Some([4.0, -2.0, 2.5]),
+            gun_sight_loc: Some([12.5, 23.0, 9.0]),
+        };
+        let bare = Part { id: PartId(id), ..state_part(TURRET, 0x11, 1, &[], &[0; 187]) };
+        Arc::new(encode_turret(&bare, StateId(1), state_boxes(&[0, 1, 2, 3]), &body).unwrap())
+    }
+
+    fn state_mesh_ref<'d>(d: &'d Design, id: PartId, st: StateId) -> &'d Arc<Mesh> {
+        let p = d.parts.held(id).unwrap();
+        let s = decode_state_meshes(p).unwrap().unwrap();
+        &s.meshes.iter().find(|m| m.state == st).unwrap().mesh
+    }
+
+    fn flat_subdivide_opts() -> (SubdivideOptions, Checked) {
+        let mut o = Map::new();
+        o.insert("levels".into(), Value::Num(1.0));
+        o.insert("mode".into(), Value::Str("flat".into()));
+        let checked = subdivide_options(&Value::Obj(o), "test").unwrap();
+        let opts = SubdivideOptions { levels: Some(1.0), mode: Some(SubdivideOptionsMode::Flat), ..Default::default() };
+        (opts, checked)
+    }
+
+    #[test]
+    fn editable_part_all_kinds() {
+        let decal_id = PartId(1);
+        let lens_id = PartId(2);
+        let hull_id = PartId(3);
+        let helm_id = PartId(4);
+        let path_id = PartId(5);
+        let door_id = PartId(6);
+        let gear_id = PartId(7);
+        let turret_id = PartId(8);
+        let conform_id = PartId(9);
+
+        let d = design(vec![
+            list_part(decal_id.0, DECAL, [0.0; 3], [4.0; 3]),
+            list_part(lens_id.0, LIGHT_LENS, [0.0; 3], [4.0; 3]),
+            list_part(hull_id.0, HULL, [0.0; 3], [4.0; 3]),
+            one_quad_part(helm_id.0, STATION_HELM),
+            Arc::new(plain(path_id.0, PATH_WALK, 0x11, PartBody::Path(Arc::default()))),
+            door_part(door_id.0),
+            gear_part(gear_id.0),
+            turret_part(turret_id.0),
+            list_part(conform_id.0, DECAL, [0.5, 0.5, 5.0], [3.5, 3.5, 6.0]),
+        ]);
+        let s0 = State::new(d, Arc::new(Companion::default()));
+
+        // Quad and Path are refused cleanly naming the part; List rejects explicit state; State rejects missing state.
+        let e_quad = editable_part_state(s0.design(), helm_id, None, "test").err().unwrap().message;
+        assert!(e_quad.contains("part 4") && e_quad.contains("single-quad"), "{e_quad}");
+        let e_path = editable_part_state(s0.design(), path_id, None, "test").err().unwrap().message;
+        assert!(e_path.contains("part 5") && e_path.contains("path"), "{e_path}");
+        let e_list_st = editable_part_state(s0.design(), decal_id, Some(StateId(0)), "test").err().unwrap().message;
+        assert!(e_list_st.contains("part 1") && e_list_st.contains("no states"), "{e_list_st}");
+        let e_missing_st = editable_part_state(s0.design(), door_id, Some(StateId(99)), "test").err().unwrap().message;
+        assert!(e_missing_st.contains("part 6") && e_missing_st.contains("99"), "{e_missing_st}");
+
+        // Non-hull List parts (Decal, LightLens) succeed across topology ops.
+        for id in [decal_id, lens_id] {
+            let edge = EdgeRef::AB { a: [0.0, 0.0, 4.0], b: [4.0, 0.0, 4.0] };
+            let _ = run_op(&s0, PushPull { id, region: FaceSelector::Faces { faces: vec![4] }, opts: PushPullOptions { distance: 1.0, direction: None, walls: None, segment: false }, state: None });
+            let _ = run_op(&s0, ExtrudeEdges { id, elements: MeshElements::Edges { edges: vec![edge.clone()] }, opts: ExtrudeEdgesOptions { offset: [0.0, 0.0, 1.0] }, state: None });
+            let _ = run_op(&s0, Inset { id, region: FaceSelector::Faces { faces: vec![4] }, opts: InsetOptions { width: 0.5, mode: None }, state: None });
+            let _ = run_op(&s0, BevelEdges { id, edges: EdgeSelector::Edges { edges: vec![edge.clone()] }, opts: BevelOptions { width: 0.25, segments: Some(1.0), profile: Some(BevelOptionsProfile::Chamfer) }, state: None });
+
+            let looped = run_op(&s0, LoopCut { id, edge: edge.clone(), opts: LoopCutOptions { count: Some(1.0), at: None }, state: None });
+            let _ = run_op(
+                &looped,
+                SlideElements {
+                    id,
+                    elements: MeshElements::Edges {
+                        edges: vec![
+                            EdgeRef::AB { a: [2.0, 0.0, 4.0], b: [2.0, 4.0, 4.0] },
+                            EdgeRef::AB { a: [2.0, 4.0, 4.0], b: [2.0, 4.0, 0.0] },
+                            EdgeRef::AB { a: [2.0, 4.0, 0.0], b: [2.0, 0.0, 0.0] },
+                            EdgeRef::AB { a: [2.0, 0.0, 0.0], b: [2.0, 0.0, 4.0] },
+                        ],
+                    },
+                    opts: SlideOptions { factor: 0.25, side: Some([1.0, 0.0, 0.0]), even: false, flip: false, clamp: true, clip: vec![] },
+                    state: None,
+                },
+            );
+
+            let cut = run_op(
+                &s0,
+                KnifeCut {
+                    id,
+                    lines: vec![KnifeLine { points: vec![[0.0, 2.0, 4.0], [4.0, 2.0, 4.0]], from: KnifeView::Along([0.0, 0.0, -1.0]), project: false }],
+                },
+            );
+            let _ = run_op(&cut, Dissolve { id, elements: MeshElements::Edges { edges: vec![EdgeRef::AB { a: [0.0, 2.0, 4.0], b: [4.0, 2.0, 4.0] }] }, state: None });
+            let _ = run_op(&s0, DeleteElements { id, elements: MeshElements::FaceSelector(FaceSelector::Faces { faces: vec![4] }), state: None });
+
+            let (sub_opts, sub_checked) = flat_subdivide_opts();
+            let subd = run_op(&s0, SubdivideParts { ids: vec![id], opts: sub_opts, checked: sub_checked, state: None });
+            let _ = run_op(&subd, JoinFlatFaces { ids: vec![id], state: None });
+
+            let smooth = run_op(&s0, ShadeFaces { id, elements: FaceSelector::Faces { faces: (0..6).collect() }, opts: ShadeOptions { how: ShadeHow::Smooth }, state: None });
+            let _ = run_op(&smooth, MarkEdges { id, elements: MeshElements::Edges { edges: vec![edge] }, opts: MarkOptions { how: MarkHow::Sharp }, state: None });
+        }
+
+        let _ = run_op(
+            &s0,
+            ConformToSurface {
+                part: conform_id,
+                target: hull_id,
+                faces: Some(FaceSelector::Faces { faces: vec![5] }),
+                opts: ConformOptions { offset: None, thickness: None, direction: Some([0.0, 0.0, -1.0]), max_distance: None },
+                state: None,
+            },
+        );
+
+        // Door: editing DOOR_CLOSED invalidates its silhouette and keeps DOOR_OPEN byte-identical.
+        let door_open_before = state_mesh_ref(s0.design(), door_id, DOOR_OPEN).clone();
+        let door_closed_before = state_mesh_ref(s0.design(), door_id, DOOR_CLOSED).clone();
+        let s_door_closed = run_op(
+            &s0,
+            PushPull { id: door_id, region: FaceSelector::Faces { faces: vec![4] }, opts: PushPullOptions { distance: 1.0, direction: None, walls: None, segment: false }, state: Some(DOOR_CLOSED) },
+        );
+        assert!(!Arc::ptr_eq(state_mesh_ref(s_door_closed.design(), door_id, DOOR_CLOSED), &door_closed_before));
+        assert!(Arc::ptr_eq(state_mesh_ref(s_door_closed.design(), door_id, DOOR_OPEN), &door_open_before));
+        assert!(!decode_door(s_door_closed.design().parts.held(door_id).unwrap()).unwrap().silhouette.valid);
+
+        // Door: editing DOOR_OPEN keeps DOOR_CLOSED byte-identical and its silhouette valid.
+        let s_door_open = run_op(
+            &s0,
+            PushPull { id: door_id, region: FaceSelector::Faces { faces: vec![4] }, opts: PushPullOptions { distance: 1.0, direction: None, walls: None, segment: false }, state: Some(DOOR_OPEN) },
+        );
+        assert!(!Arc::ptr_eq(state_mesh_ref(s_door_open.design(), door_id, DOOR_OPEN), &door_open_before));
+        assert!(Arc::ptr_eq(state_mesh_ref(s_door_open.design(), door_id, DOOR_CLOSED), &door_closed_before));
+        assert!(decode_door(s_door_open.design().parts.held(door_id).unwrap()).unwrap().silhouette.valid);
+
+        // LandingGear: editing GEAR_RETRACTED invalidates only GEAR_RETRACTED's silhouette and keeps GEAR_EXTENDED byte-identical.
+        let gear_ext_before = state_mesh_ref(s0.design(), gear_id, GEAR_EXTENDED).clone();
+        let gear_ret_before = state_mesh_ref(s0.design(), gear_id, GEAR_RETRACTED).clone();
+        let s_gear = run_op(
+            &s0,
+            PushPull { id: gear_id, region: FaceSelector::Faces { faces: vec![4] }, opts: PushPullOptions { distance: 1.0, direction: None, walls: None, segment: false }, state: Some(GEAR_RETRACTED) },
+        );
+        assert!(!Arc::ptr_eq(state_mesh_ref(s_gear.design(), gear_id, GEAR_RETRACTED), &gear_ret_before));
+        assert!(Arc::ptr_eq(state_mesh_ref(s_gear.design(), gear_id, GEAR_EXTENDED), &gear_ext_before));
+        let gear_sil = &decode_landing_gear(s_gear.design().parts.held(gear_id).unwrap()).unwrap().silhouettes;
+        assert!(gear_sil.iter().find(|(st, _)| *st == GEAR_EXTENDED).unwrap().1.valid);
+        assert!(!gear_sil.iter().find(|(st, _)| *st == GEAR_RETRACTED).unwrap().1.valid);
+
+        // Turret: editing explicit non-current StateId(2) mutates only state 2 and leaves 0, 1, 3 byte-identical.
+        let turret_before: Vec<Arc<Mesh>> = (0..4).map(|i| state_mesh_ref(s0.design(), turret_id, StateId(i)).clone()).collect();
+        let s_turret = run_op(
+            &s0,
+            PushPull { id: turret_id, region: FaceSelector::Faces { faces: vec![4] }, opts: PushPullOptions { distance: 1.0, direction: None, walls: None, segment: false }, state: Some(StateId(2)) },
+        );
+        for i in 0..4 {
+            let same = Arc::ptr_eq(state_mesh_ref(s_turret.design(), turret_id, StateId(i)), &turret_before[i as usize]);
+            assert_eq!(same, i != 2, "turret state {i}");
+        }
     }
 }

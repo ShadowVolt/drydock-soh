@@ -198,7 +198,7 @@ describe('rowsInSight', () => {
 });
 
 describe('editModeClick', () => {
-  it('a row clicked in edit mode: its own part changes nothing, another Hull or Mesh part takes edit mode, any other part leaves it', () => {
+  it('a row clicked in edit mode: its own part changes nothing, another editable part takes edit mode, a missing part leaves it', () => {
     const d = api.applyEdits(api.newDesign('spacecraft', 'T'), [
       api.addPartOfType('Hull', { faces: api.box([0, 0, 0], [1, 1, 1]) }),
       api.addPartOfType('Mesh', { faces: api.box([2, 0, 0], [3, 1, 1]) }),
@@ -207,7 +207,8 @@ describe('editModeClick', () => {
     expect(editModeClick(d, 1, 1)).toBe('none');
     expect(editModeClick(d, 1, 2)).toBe('switch');
     expect(editModeClick(d, 2, 1)).toBe('switch');
-    expect(editModeClick(d, 1, 3)).toBe('leave');
+    expect(editModeClick(d, 1, 3)).toBe('switch');
+    expect(editModeClick(d, 1, 999)).toBe('leave');
   });
 });
 

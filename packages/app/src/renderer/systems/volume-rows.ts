@@ -4,6 +4,7 @@
 // math (the game's rule that moves the other volumes) stays in the worker and core: a drag only sends setVolumes.
 import * as api from '@drydock-soh/core/api';
 import type { SystemsView } from '../../shared/doc-protocol';
+import { SYSTEM_MARKER_KEYS, type SystemMarkerKey } from '../../shared/mods/protocol';
 import { TEXT } from '../../shared/text';
 import type { DocumentHost } from '../worker-host';
 
@@ -79,6 +80,53 @@ export function parseTyped(text: string, max: number): number | null {
  * keeps its own order.
  */
 const FIXED: readonly api.VolumeKey[] = ['framework', 'armor', 'capacitor', 'cryo', 'fuel', 'hold', 'lifeSupport', 'maneuverDrive', 'powerPlant', 'sensors', 'shields'];
+
+/** Fixed volume keys corresponding to canonical `SYSTEM_MARKER_KEYS` (`ftl` matches any `ftl:<id>` row). */
+export const SYSTEM_MARKER_BY_VOLUME: Readonly<Partial<Record<api.VolumeKey, SystemMarkerKey>>> = {
+  powerPlant: 'power',
+  shields: 'shields',
+  capacitor: 'capacitor',
+  maneuverDrive: 'maneuver',
+  sensors: 'sensors',
+  lifeSupport: 'life_support',
+  fuel: 'fuel',
+  hold: 'hold',
+};
+
+/** Maps a volume row key (including `ftl:<id>`) to its canonical `#osm1-x-sys-<key>` marker key, if any. */
+export function systemMarkerKeyForVolume(key: api.VolumeKey): SystemMarkerKey | null {
+  if (key.startsWith('ftl:')) return 'ftl';
+  return SYSTEM_MARKER_BY_VOLUME[key] ?? null;
+}
+
+export interface SystemMarkerRowEntry {
+  readonly key: SystemMarkerKey;
+  readonly volumeKey: api.VolumeKey | null;
+  readonly hasVolumeRow: boolean;
+}
+
+/**
+ * Returns row descriptors for all 9 canonical `SYSTEM_MARKER_KEYS` in canonical order, indicating whether
+ * each key is already backed by a visible volume row in `rows`.
+ */
+export function systemMarkerEntries(rows: readonly Pick<VolumeRow, 'key'>[]): SystemMarkerRowEntry[] {
+  const byMarker = new Map<SystemMarkerKey, api.VolumeKey>();
+  for (const r of rows) {
+    const mk = systemMarkerKeyForVolume(r.key);
+    if (mk && !byMarker.has(mk)) byMarker.set(mk, r.key);
+  }
+  return SYSTEM_MARKER_KEYS.map((key) => {
+    const volumeKey = byMarker.get(key) ?? null;
+    return { key, volumeKey, hasVolumeRow: volumeKey !== null };
+  });
+}
+
+/** Returns any of the 9 canonical `SYSTEM_MARKER_KEYS` not yet covered by a shown volume row. */
+export function missingSystemMarkerKeys(rows: readonly Pick<VolumeRow, 'key'>[]): SystemMarkerKey[] {
+  return systemMarkerEntries(rows)
+    .filter((entry) => !entry.hasVolumeRow)
+    .map((entry) => entry.key);
+}
 
 /**
  * The module slots in the order the game's Design Properties picks them (OpenShoresMain@1c4a45c

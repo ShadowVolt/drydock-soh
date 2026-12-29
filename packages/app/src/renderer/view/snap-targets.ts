@@ -16,6 +16,7 @@ import { boxNearPointer } from '../model/measure-tool';
 import { VIEW_COLOURS } from '../theme';
 import { depthPicture, projector, type DepthPicture } from './depth-pass';
 import { partHit, type LandingView } from './landing';
+import { canSnapGeometry, partCapabilities } from './part-capabilities';
 import { rowOf } from './part-rows';
 import type { SnapTo } from './transform-choices';
 
@@ -332,7 +333,9 @@ export class SnapTargets {
   private partAt(v: LandingView, at: Placed, id: number): PartField | null {
     let p = at.parts.get(id);
     if (p === undefined) {
-      const faces = api.getPart(v.design, id)?.faces as readonly api.Face[] | undefined;
+      const row = rowOf(v.design, id);
+      const raw = api.getPart(v.design, id)?.faces;
+      const faces = (raw?.length ? raw : row && partCapabilities(row.type).isStateEditable ? api.facesOf(v.design, id) : raw) as readonly api.Face[] | undefined;
       const body = this.o.body?.(id) ?? null;
       const drawn = body && drawnPlaces(body);
       if (!faces?.length) p = null;
@@ -355,12 +358,13 @@ export class SnapTargets {
     return p;
   }
 
-  /** The points and edges near the pointer, in sight or not. As for the measure tool, those of Hull and Mesh parts. */
+  /** The points and edges near the pointer, in sight or not. */
   private nearby(v: LandingView, at: Placed, px: Px, kinds: ReadonlySet<SnapKind>, middle: boolean): Near[] {
     const { scene } = v;
     at.boxes ??= [...scene.boxesOf(scene.ids().filter((id) => {
       if ((this.o.only !== undefined && id !== this.o.only) || v.skip.has(id) || this.movingPart(id) || scene.gameSide(id) !== null) return false;
-      return ['Hull', 'Mesh'].includes(rowOf(v.design, id)?.typeName ?? '');
+      const row = rowOf(v.design, id);
+      return row !== null && canSnapGeometry(row.type);
     }))].map(([id, box]) => ({ id, box }));
     return at.boxes.flatMap(({ id, box }) => {
       if (!boxNearPointer(box, at.project as unknown as (p: api.Vec3) => Px, (p) => at.project(p)[2] > 0, px)) return [];

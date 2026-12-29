@@ -8,6 +8,7 @@ import type { ActionId, KeyOverride, KeySet } from './keys';
 import type { ModelMenuState } from './model-menus';
 import type { LibraryListView, LibraryOutcome, LibrarySaveOptions, LibraryStatus } from './library';
 import type { GuideBridge } from './guide';
+import type { ModsFound } from './mods/protocol';
 import { PANE_HEIGHTS, type AiProvider } from './claude-pane';
 import { DEFAULT_LAYOUT, type EditorLayout } from './layout';
 import { DEFAULT_PLAY_START, type PlayStart } from './play-start';
@@ -612,6 +613,8 @@ export interface DrydockBridge {
   readNotes(id: string): Promise<string | null>;
   /** The number of the place Preview's space shows: the same for every tab until the app is closed (main/sky-place.ts). */
   skyPlace(): Promise<number>;
+  /** The mods whose displays Preview can show, read and checked anew at each call (main/mods.ts). */
+  mods(): Promise<ModsFound>;
   /** Something main has to tell the user about this window (a recovery copy written elsewhere); shown in the status bar. */
   onNotice(fn: (text: string) => void): () => void;
   /** Claude's file command for this window (new, open or save); the page answers each token once with claudeFileDone. */
@@ -819,6 +822,7 @@ export const CHANNELS = Object.freeze({
   notesCopies: 'drydock:notes-copies',
   readNotes: 'drydock:read-notes',
   skyPlace: 'drydock:sky-place',
+  mods: 'drydock:mods',
   notice: 'drydock:notice',
   // Claude's file commands
   claudeFile: 'drydock:claude-file',

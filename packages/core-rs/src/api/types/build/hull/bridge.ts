@@ -22,4 +22,6 @@ export interface BridgeOptions {
     twist?: number;
     /** Attributes set on the tube's faces, over those it takes from end A. */
     faceAttributes?: FaceAttributesPatch;
+    /** Target state mesh for State parts. */
+    state?: number;
 }

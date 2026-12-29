@@ -63,6 +63,13 @@ pub fn register(makers: &mut Makers) {
     makers.add("addPart", |a, _| Ok(Arc::new(AddPart { part: a.part(0)? })));
     makers.add("deletePart", |a, _| Ok(Arc::new(DeletePart { id: a.id(0)? })));
     makers.add("setPartSettings", |a, _| Ok(Arc::new(SetPartSettings { id: a.id(0)?, values: a.object(1)? })));
+    makers.add("setPartGroup", |a, _| {
+        let group = match a.value(1)? {
+            None | Some(Value::Null) | Some(Value::Undef) => None,
+            Some(v) => Some(units_of(&v).ok_or_else(|| SohError::new("setPartGroup: group must be text or null"))?.into()),
+        };
+        Ok(Arc::new(SetPartGroup { id: a.id(0)?, group }))
+    });
     makers.add("setPartState", |a, _| Ok(Arc::new(SetPartState { id: a.id(0)?, state: a.number(1)? })));
     makers.add("setPartFlags", |a, _| Ok(Arc::new(SetPartFlags { ids: a.ids(0)?, flags: a.object(1)? })));
     makers.add("setPathEnds", |a, _| Ok(Arc::new(SetPathEnds { id: a.id(0)?, ends: a.value(1)?.unwrap_or(Value::Undef) })));
@@ -1031,6 +1038,33 @@ impl Op for SetPartSettings {
 
     fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
         let (design, told) = set_settings(before.design(), self.id, &self.values)?;
+        Ok(Made::new(design, told))
+    }
+}
+
+/// Sets or clears a part's game group name (`PartHeader.group`). Empty text clears it (`None`).
+pub fn set_part_group(d: &Arc<Design>, id: PartId, group: Option<QStr>) -> Result<(Arc<Design>, ChangeEvent), SohError> {
+    let p = find_part(d, id)?;
+    let next = group.filter(|g| !g.is_empty());
+    if p.header.group == next {
+        return Ok(nothing(d));
+    }
+    let updated = p.with_header(PartHeader { group: next, ..p.header.clone() });
+    Ok(with_changed(d, updated))
+}
+
+pub struct SetPartGroup {
+    pub id: PartId,
+    pub group: Option<QStr>,
+}
+
+impl Op for SetPartGroup {
+    fn label(&self) -> String {
+        format!("Set group of part {}", self.id)
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        let (design, told) = set_part_group(before.design(), self.id, self.group.clone())?;
         Ok(Made::new(design, told))
     }
 }
@@ -2523,5 +2557,37 @@ mod tests {
             let x: Vec<f64> = twin.meshes().next().unwrap().shape.pos.view().iter().map(|p| p[0]).collect();
             assert!(x.iter().all(|x| (-2.0..=-1.0).contains(x)), "0x{version:x}: {x:?}");
         }
+    }
+
+    #[test]
+    fn set_part_group_sets_updates_noops_clears_and_refuses_missing() {
+        let q = |s: &str| -> QStr { s.encode_utf16().collect() };
+        let part = Arc::new(plain(1, MESH, 0x13, PartBody::List { mesh: box_faces(&[0.0, 0.0, 0.0], &[1.0, 1.0, 1.0]), suffix: Arc::default() }));
+        let d0 = design(vec![part]);
+
+        let (d1, ev1) = set_part_group(&d0, PartId(1), Some(q("Bridge #osd1-status"))).unwrap();
+        assert_eq!(ev1.ids.as_ref().unwrap().changed, vec![PartId(1)]);
+        assert_eq!(d1.parts.held(PartId(1)).unwrap().header.group, Some(q("Bridge #osd1-status")));
+
+        // Same value is a no-op.
+        let (d2, ev2) = set_part_group(&d1, PartId(1), Some(q("Bridge #osd1-status"))).unwrap();
+        assert_eq!(d2.rev, d1.rev);
+        assert!(ev2.ids.as_ref().is_none_or(|i| i.added.is_empty() && i.removed.is_empty() && i.changed.is_empty()));
+
+        // Update value.
+        let (d3, _) = set_part_group(&d1, PartId(1), Some(q("Bridge #osm1-anim-spin-z-s60"))).unwrap();
+        assert_eq!(d3.parts.held(PartId(1)).unwrap().header.group, Some(q("Bridge #osm1-anim-spin-z-s60")));
+
+        // Empty string clears to None.
+        let (d4, _) = set_part_group(&d3, PartId(1), Some(q(""))).unwrap();
+        assert_eq!(d4.parts.held(PartId(1)).unwrap().header.group, None);
+
+        // Clearing None again is a no-op.
+        let (d5, _) = set_part_group(&d4, PartId(1), None).unwrap();
+        assert_eq!(d5.rev, d4.rev);
+
+        // Unknown part refused.
+        let err = set_part_group(&d0, PartId(99), Some(q("x"))).err().unwrap();
+        assert!(err.message.contains("99"), "{}", err.message);
     }
 }

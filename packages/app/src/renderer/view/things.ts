@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: MIT
 // What a click takes. The user's ship is made of things and the file of parts: a click on any part takes the thing it is of.
 // - A part's own thing is itself, or the part it belongs to (core's belongings, which guesses nothing beyond): panel lines are their
-//   hull's, and what stands in a station's, console's or turret's set is that part's. The selection holds the thing's main part, so
-//   every panel and tool works on it as before, and `along` names the parts that come with it.
-// - A group the user made (Ctrl+G) is one thing. A double click goes inside it, where a click takes what is in it, one level at a
-//   time; a click outside or Esc leaves.
-// - A double click on a thing with no group left round it takes the very part under the pointer alone: panel lines without their hull.
+//   hull's, and what is explicitly attached in a station's, console's or turret's set is that part's. The selection holds the thing's
+//   main part, so every panel and tool works on it as before, and `along` names the parts that come with it.
+// - User Collections (companion.groups) do NOT lock 3D clicks together: clicking a part in 3D selects that part (plus its hull lines
+//   or explicit station set), never its whole Collection. Collections are selected via their Outliner row.
+// - A double click on a thing takes the very part under the pointer alone: panel lines without their hull, or an attached part alone.
 // - A part that is set aside (hidden, locked, outside local view) is in nothing that is taken, and is never taken by way of
-//   another: a click takes the rest of its group or set, and the lines of a locked hull are taken by themselves.
-//
-// Prior art: Figma's and Illustrator's groups (a click takes the outermost, a double click goes one level in, a click outside
-// leaves), and what they show of it: a line that says where one is.
+//   another: the lines of a locked hull are taken by themselves.
 import * as api from '@drydock-soh/core/api';
 import { TEXT } from '../../shared/text';
 import { rowOf } from './part-rows';
@@ -102,10 +99,6 @@ function belongsIn(h: Host): Belongs {
 }
 
 export class Things {
-  /** The group a double click went into: a click in it takes what it holds. */
-  private inside: string | null = null;
-  private readonly listeners = new Set<() => void>();
-
   private aside: () => ReadonlySet<number> = () => NONE;
 
   constructor(private readonly host: () => Host) {}
@@ -120,26 +113,18 @@ export class Things {
     return this.aside();
   }
 
-  /** The group one is inside of now; null for none, or for one that is gone. */
+  /** Kept for compatibility with callers; 3D clicks never enter user Collections. */
   get within(): string | null {
-    return this.inside !== null && groupsOf(this.host().companion)[this.inside] ? this.inside : null;
+    return null;
   }
 
-  onWithin(fn: () => void): () => void {
-    this.listeners.add(fn);
-    return () => void this.listeners.delete(fn);
-  }
-
-  private go(key: string | null): void {
-    if (key === this.inside) return;
-    this.inside = key;
-    for (const fn of [...this.listeners]) fn();
+  onWithin(_fn: () => void): () => void {
+    return () => undefined;
   }
 
   /** A new design. */
   forget(): void {
     forgetPartNames();
-    this.go(null);
   }
 
   // ------------------------------------------------------------ what belongs to what
@@ -208,43 +193,24 @@ export class Things {
 
   // ------------------------------------------------------------ what a click takes
 
-  /** The part `id` is taken as, and the group taken with it: `near` as in mainOf. */
-  private taken(id: number, near: readonly number[], off: ReadonlySet<number>): { readonly part: number; readonly group: string | undefined } {
-    const groups = groupsOf(this.host().companion);
-    // Lines or a chair that somebody put in a group by itself are in that one.
-    const own = groupChain(groups, id);
+  /** The part `id` is taken as: `near` as in mainOf. User Collections never expand a 3D click. */
+  private taken(id: number, near: readonly number[], off: ReadonlySet<number>): number {
     const main = this.mainOf(id, near);
     // Of a hull or a station that is set aside, what belongs to it is taken by itself.
-    const [part, chain] = own.length || (off.has(main) && !off.has(id)) ? [id, own] : [main, groupChain(groups, main)];
-    const here = this.within === null ? -1 : chain.indexOf(this.within);
-    return { part, group: here < 0 ? chain.at(-1) : chain[here - 1] };
+    return off.has(main) && !off.has(id) ? id : main;
   }
 
-  /** The parts of group `key` that can be taken, but for `part`. */
-  private members(key: string, part: number, off: ReadonlySet<number>): number[] {
-    return groupParts(groupsOf(this.host().companion), key).filter((x) => x !== part && !off.has(x));
-  }
-
-  /** The thing part `id` is of, from where one is: `near` as in mainOf. A click outside the group one is inside of takes what it takes from outside. */
+  /** The thing part `id` is of: `near` as in mainOf. Clicking a part never expands its user Collection. */
   at(id: number, near: readonly number[] = [], off: ReadonlySet<number> = this.off()): Thing {
-    const { part, group } = this.taken(id, near, off);
-    return group === undefined ? { ids: [part], group: null } : { ids: [...this.members(group, part, off), part], group };
+    return { ids: [this.taken(id, near, off)], group: null };
   }
 
   /** The things parts `ids` are of, all their main parts, the last one's last: a box's. */
   all(ids: readonly number[]): number[] {
     const out = new Set<number>();
-    const done = new Set<string>();
     const off = this.off();
     for (const id of ids) {
-      const { part, group } = this.taken(id, ids, off);
-      if (group === undefined) {
-        if (!out.has(part)) out.add(part);
-        continue;
-      }
-      // A group's parts go in once; a later part of it only moves to the end.
-      if (!done.has(group)) for (const x of this.members(group, part, off)) out.add(x);
-      done.add(group);
+      const part = this.taken(id, ids, off);
       out.delete(part);
       out.add(part);
     }
@@ -253,45 +219,32 @@ export class Things {
 
   /** The things under the pointer, nearest first, each once. */
   under(hits: readonly number[]): Thing[] {
-    const seen = new Set<string>();
+    const seen = new Set<number>();
     const off = this.off();
     return hits.flatMap((id, i) => {
       const t = this.at(id, hits.slice(i + 1), off);
-      const key = t.group ?? String(t.ids.at(-1));
+      const key = t.ids.at(-1)!;
       if (seen.has(key)) return [];
       seen.add(key);
       return [t];
     });
   }
 
-  /** A click took a part: one outside the group one was inside of leaves it. */
-  clicked(id: number | null): void {
-    const w = this.within;
-    if (w === null || (id !== null && groupChain(groupsOf(this.host().companion), id).includes(w))) return;
-    this.go(null);
-  }
+  /** Kept for compatibility with callers; 3D clicks never enter user Collections. */
+  clicked(_id: number | null): void {}
 
   /**
-   * A double click on `t`, the thing the first click took, with part `id` of it under the pointer: what is taken now, one level in. Null where
-   * there is nothing inside, as for a part by itself.
+   * A double click on `t`, the thing the first click took, with part `id` of it under the pointer: takes the single part alone
+   * when it has panel lines or an explicit stationSet. Null where there is nothing inside, as for a part by itself.
    */
   into(t: Thing, id: number): { readonly ids: readonly number[]; readonly alone: boolean } | null {
-    if (t.group !== null) {
-      this.go(t.group);
-      return { ids: this.at(id, t.ids).ids, alone: false };
-    }
     const main = t.ids.at(-1)!;
     return id !== main || this.linesOf([main]).length || this.setOf([main]).length ? { ids: [id], alone: true } : null;
   }
 
-  /** Esc: one level out, the group left being picked whole. Null when one is in none. */
+  /** Kept for compatibility with callers; 3D clicks never enter user Collections. */
   out(): readonly number[] | null {
-    const w = this.within;
-    if (w === null) return null;
-    const groups = groupsOf(this.host().companion);
-    this.go(groups[w]!.within ?? null);
-    const off = this.off();
-    return groupParts(groups, w).filter((id) => !off.has(id));
+    return null;
   }
 
   // ------------------------------------------------------------ in words
@@ -333,17 +286,15 @@ export class Things {
     const groups = groupsOf(this.host().companion);
     const off = this.off();
     const g = groupOfAll(groups, s.ids, off);
-    const where = this.within === null ? '' : t.inside(groups[this.within]!.name);
-    const put = (what: string): string => (where ? `${where} ${what}` : what);
     if (g !== null) {
       const has = new Set(s.ids);
       const left = groupParts(groups, g).filter((id) => !has.has(id)).length;
-      return put(left ? `${t.group(groups[g]!.name, s.ids.length)} ${t.leftOut(left)}` : t.group(groups[g]!.name, s.ids.length));
+      return left ? `${t.group(groups[g]!.name, s.ids.length)} ${t.leftOut(left)}` : t.group(groups[g]!.name, s.ids.length);
     }
-    if (s.ids.length !== 1) return where ? where : null;
-    if (s.alone) return put(t.alone(label));
+    if (s.ids.length !== 1) return null;
+    if (s.alone) return t.alone(label);
     const id = s.ids[0]!;
-    if (!s.along.length) return where ? put(label) : null;
-    return put(rowOf(this.host().design, id) && this.setOf([id]).length ? t.withSet(label, s.along.length) : t.withLines(label));
+    if (!s.along.length) return null;
+    return rowOf(this.host().design, id) && this.setOf([id]).length ? t.withSet(label, s.along.length) : t.withLines(label);
   }
 }

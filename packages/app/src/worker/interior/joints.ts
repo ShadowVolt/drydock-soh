@@ -203,10 +203,65 @@ function linedUp(at: api.Mat4, others: readonly api.Mat4[], beside: readonly V3[
   return best;
 }
 
+const SPAN_Z_TOL = 0.2;
+const SPAN_Y_TOL = 0.5;
+const SPAN_GAP_TOL = 0.15;
+const SPAN_SLOPE_TOL = 0.1;
+
+/** The full collinear wall span containing `n.edge` in `at`'s x-axis, merging contiguous collinear edges across piece seams. */
+export function collinearSpan(edges: readonly api.RoomEdge[], n: NearEdge, at: api.Mat4): [number, number] {
+  const ea = into(at, n.edge.a);
+  const eb = into(at, n.edge.b);
+  // Compare against the edge's own Z depth in `at`: a wall hit often sits 1-2 ft outside the walked space edge.
+  const zRef = (ea[2] + eb[2]) / 2;
+  let [lo, yLo] = ea[0] <= eb[0] ? [ea[0], ea[1]] : [eb[0], eb[1]];
+  let [hi, yHi] = ea[0] <= eb[0] ? [eb[0], eb[1]] : [ea[0], ea[1]];
+  const candidates: { x0: number; x1: number; y0: number; y1: number; used: boolean }[] = [];
+  for (const e of edges) {
+    if (e === n.edge) continue;
+    const pa = into(at, e.a);
+    const pb = into(at, e.b);
+    if (Math.abs(pa[2] - zRef) > SPAN_Z_TOL || Math.abs(pb[2] - zRef) > SPAN_Z_TOL) continue;
+    const dx = Math.abs(pb[0] - pa[0]);
+    if (dx <= 1e-4 || Math.abs(pb[2] - pa[2]) > dx * SPAN_SLOPE_TOL) continue;
+    const [x0, y0] = pa[0] <= pb[0] ? [pa[0], pa[1]] : [pb[0], pb[1]];
+    const [x1, y1] = pa[0] <= pb[0] ? [pb[0], pb[1]] : [pa[0], pa[1]];
+    candidates.push({ x0, x1, y0, y1, used: false });
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const c of candidates) {
+      if (c.used || c.x0 > hi + SPAN_GAP_TOL || c.x1 < lo - SPAN_GAP_TOL) continue;
+      const extendsLo = c.x0 < lo;
+      const extendsHi = c.x1 > hi;
+      const yOk = extendsLo && extendsHi
+        ? Math.abs(c.y0 - yLo) <= SPAN_Y_TOL || Math.abs(c.y1 - yHi) <= SPAN_Y_TOL
+        : extendsLo
+          ? Math.abs(c.y1 - yLo) <= SPAN_Y_TOL
+          : extendsHi
+            ? Math.abs(c.y0 - yHi) <= SPAN_Y_TOL
+            : Math.abs(c.y0 - yLo) <= SPAN_Y_TOL || Math.abs(c.y1 - yHi) <= SPAN_Y_TOL;
+      if (!yOk) continue;
+      c.used = true;
+      changed = true;
+      if (extendsLo) {
+        lo = c.x0;
+        yLo = c.y0;
+      }
+      if (extendsHi) {
+        hi = c.x1;
+        yHi = c.y1;
+      }
+    }
+  }
+  return [lo, hi];
+}
+
 /** How far along a straight wall a doorway has to go so that it doesn't run past the wall's end. */
 function heldToWall(edges: readonly api.RoomEdge[], n: NearEdge, at: api.Mat4, width: number): number {
   if (edges.filter((e) => e.key === n.edge.key).length > 1) return 0; // a flat of a curve
-  const [a, b] = [n.edge.a, n.edge.b].map((p) => into(at, p)[0]).sort((p, q) => p - q) as [number, number];
+  const [a, b] = collinearSpan(edges, n, at);
   if (b - a <= width) return (a + b) / 2;
   return Math.max(0, a + width / 2) + Math.min(0, b - width / 2);
 }
@@ -294,6 +349,7 @@ function inWall(on: InteriorOn, a: InteriorAsks['doorway']['ask'], hit: Extract<
     const slide = (by: number): void => void (at = facing(col(at!, 2), col(at!, 1), toward(col(at!, 3), col(at!, 0), by)));
     if (edge) slide(heldToWall(edges, edge, at, width));
     if (a.lineUpFt !== null) {
+      const baseAt = at;
       const to = linedUp(at, doorsOf(on, [first, second]), a.beside ?? [], a.lineUpFt);
       if (to && (!edge || Math.abs(heldToWall(edges, edge, facing(col(at, 2), col(at, 1), toward(col(at, 3), col(at, 0), to.by)), width)) < 1e-6)) {
         slide(to.by);
@@ -301,8 +357,10 @@ function inWall(on: InteriorOn, a: InteriorAsks['doorway']['ask'], hit: Extract<
       }
       // The middle of a straight wall comes before the other doors.
       if (edge && edges.filter((e) => e.key === edge!.edge.key).length === 1) {
-        const by = [edge.edge.a, edge.edge.b].reduce((n, p) => n + into(at!, p)[0] / 2, to && line ? to.by : 0) - (to && line ? to.by : 0);
+        const [lo, hi] = collinearSpan(edges, edge, baseAt);
+        const by = (lo + hi) / 2;
         if (Math.abs(by) <= a.lineUpFt) {
+          at = baseAt;
           slide(by);
           line = [col(at, 3), toward(col(at, 3), up, height + MIDDLE_OVER_FT)];
           middle = true;
@@ -449,7 +507,7 @@ function seatOf(on: InteriorOn, l: api.RoomLink, at: api.Mat4): JointSeat | null
   const n = nearEdge(edges, low, up);
   if (!n) return null;
   const straight = edges.filter((e) => e.key === n.edge.key).length === 1;
-  const [left, right] = [n.edge.a, n.edge.b].map((p) => dot(sub(p, low), col(at, 0))).sort((p, q) => p - q) as [number, number];
+  const [left, right] = straight ? collinearSpan(edges, n, facing(col(at, 2), col(at, 1), low)) : [0, 0];
   return { wall: straight ? { alongFt: -left, ofFt: right - left } : null, overFt: dot(sub(low, n.at), up) };
 }
 

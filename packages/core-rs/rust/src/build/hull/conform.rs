@@ -4,7 +4,7 @@
 
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
-use crate::build::hull::edits::{editable_part, own_mesh, points_moved, replaced};
+use crate::build::hull::edits::{editable_part_state, own_mesh, points_moved_state, replaced_state, take_state_opt};
 use crate::build::hull::kernel::{closest_on_tri, to_mesh, Tri, TriGrid};
 use crate::build::hull::move_elements::{points_placed, MoveElementsFacesResult, MoveElementsOptionsUv};
 use crate::build::hull::push_pull::metres;
@@ -12,7 +12,7 @@ use crate::build::hull::select::{point_arg, resolve_faces, FaceSelector};
 use crate::build::hull::shell::{shell_faces, ShellOptions, ShellOptionsSide};
 use crate::build::hull::slice::json_text;
 use crate::format::errors::SohError;
-use crate::format::parts::PartId;
+use crate::format::parts::{PartId, StateId};
 use crate::geometry::rasterise::{tri_collapsed, tri_normal, FUZZ};
 use crate::geometry::ray_index::RayIndex;
 use crate::given::plural;
@@ -33,8 +33,9 @@ pub fn register(makers: &mut Makers) {
         let part = a.id(0)?;
         let target = a.id(1)?;
         let what = format!("can't conform part {part} to part {target}");
-        let (faces, opts) = read_conform_args(&a.value(2)?.unwrap_or(Value::Undef), &what)?;
-        Ok(Arc::new(ConformToSurface { part, target, faces, opts }))
+        let (state, raw_opts) = take_state_opt(&a.value(2)?.unwrap_or(Value::Undef), &what)?;
+        let (faces, opts) = read_conform_args(&raw_opts, &what)?;
+        Ok(Arc::new(ConformToSurface { part, target, faces, opts, state }))
     });
 }
 
@@ -58,6 +59,7 @@ pub struct ConformToSurface {
     pub target: PartId,
     pub faces: Option<FaceSelector>,
     pub opts: ConformOptions,
+    pub state: Option<StateId>,
 }
 
 /// Result of conforming one mesh's vertices onto a target mesh.
@@ -284,7 +286,7 @@ impl Op for ConformToSurface {
         if self.part == self.target {
             return Err(SohError::new(format!("{what}: a part can't be conformed to itself; choose another part as the target")));
         }
-        let part_faces = editable_part(d, self.part, &what)?;
+        let (part_faces, st) = editable_part_state(d, self.part, self.state, &what)?;
         let Some(target_part) = d.parts.held(self.target) else {
             return Err(SohError::new(format!("{what}: there is no part {} in this design", self.target)));
         };
@@ -307,14 +309,14 @@ impl Op for ConformToSurface {
             if r.skipped > 0 {
                 notes.push(format!("{} beyond maxDistance stayed put", plural(r.skipped as f64, "point", "points")));
             }
-            return replaced(before, self.part, &r.faces, notes);
+            return replaced_state(before, self.part, st, &r.faces, notes);
         }
 
         let mut note = format!("conformed {} of part {} to part {}", plural(r.conformed as f64, "point", "points"), self.part, self.target);
         if r.skipped > 0 {
             note += &format!("; {} beyond maxDistance stayed put", plural(r.skipped as f64, "point", "points"));
         }
-        points_moved(before, self.part, &r.moved, note)
+        points_moved_state(before, self.part, st, &r.moved, note)
     }
 }
 

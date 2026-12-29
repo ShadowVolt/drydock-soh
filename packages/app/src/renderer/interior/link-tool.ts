@@ -4,10 +4,11 @@
 // a line between them, unless Line up doors is off; a door out of line is never called a problem. An opening to space can have a barrier round its rim.
 import * as api from '@drydock-soh/core/api';
 import { FittedSizes } from './players';
-import { isFound, roomRefOf, type Doorway } from '../../shared/interior-protocol';
+import { isFound, roomRefOf, type Doorway, type RoomId } from '../../shared/interior-protocol';
 import { col, dot, facing, outlineOf, toward, type OutlineShape } from '../../shared/joint-math';
 import { TEXT } from '../../shared/text';
 import { makeLibrary, readPropLibrary } from '../props/prop-panel';
+import { partHit } from '../view/landing';
 import { ownBox, partRows } from '../view/part-rows';
 import { formTools } from '../model/form/form-pane';
 import { newShape } from '../model/form/form-shape';
@@ -15,13 +16,14 @@ import { commitEditsOrReport, reportRefusal } from '../workspaces';
 import { recordOf } from './column/room-set';
 import type { InteriorDeps, Mods, Px } from './deps';
 import { el, setText } from '../systems/dom';
+import { portalAt } from './hands/portal-hit';
 import { allow, button, Choice, form, lengthField, Lines, row, Select, shown, Switch, type Tone } from './joint-form';
 import { JointMarks } from './joint-marks';
 import { commitJoint, type JointStep } from './joint-record';
 import { adoptions } from './room-edits';
 import type { InteriorChange } from './state';
 import type { InteriorTool } from './tools';
-import { doorwayLines, doorwayMarks, roomsAt, sentence, WallAim } from './wall-aim';
+import { beyondName, doorwayLines, doorwayMarks, roomsAt, sentence, WallAim } from './wall-aim';
 
 export type LinkKind = api.RoomLinkSpec['kind'];
 /** What a door is made of: a plain one, a prop of the project's library or of Drydock's own, or parts that are in the ship. */
@@ -109,6 +111,12 @@ export function windowFrom(mode: WindowOf): void {
 /** The window mode that the open tool uses. */
 export const windowNow = (): WindowOf => windowOpensWith ?? windowOpen;
 
+interface OpeningTarget {
+  readonly link: string;
+  readonly doorway: Doorway;
+  readonly rooms: readonly RoomId[];
+}
+
 export class LinkTool implements InteriorTool {
   /** What kind of door, the size, Line up doors, and what the walls say. */
   readonly panel: HTMLElement;
@@ -157,6 +165,7 @@ export class LinkTool implements InteriorTool {
   private canopyRoomPicked = false;
   private props: DoorProps | null = null;
   private propKey = '';
+  private openingTarget: OpeningTarget | null = null;
   private why: string | null = null;
   /** What core said of the last one made, until the pointer is on another wall. */
   private said: readonly string[] = [];
@@ -291,8 +300,51 @@ export class LinkTool implements InteriorTool {
   prompt(): string {
     return this.windowPicked ? T.prompt.windowPicked : this.doorOf === 'picked' ? T.prompt.picked : T.prompt[this.kind];
   }
+  private openingHit(px: Px): OpeningTarget | null {
+    if (this.kind !== 'door' || this.pickingPart) return null;
+    const v = this.d.ctx.view;
+    const solid = partHit(v.scene, v.viewport.ray(px), v.shown.snapSkip());
+    const portal = portalAt(this.d, px, solid ? solid.distance : 1e6);
+    if (!portal || portal.kind !== 'opening') return null;
+    const entry = this.d.host().companion.rooms;
+    const l = entry?.links[portal.link];
+    if (!entry || !l || l.kind !== 'opening' || l.gap !== null || l.planned) return null;
+    const roomEnd = l.ends.find((e): e is Extract<api.LinkEnd, { room: string }> => 'room' in e);
+    const roomRec = roomEnd ? entry.rooms[roomEnd.room] : undefined;
+    if (!roomEnd || !roomRec) return null;
+    const worldAt = api.multiply(roomRec.frame, roomEnd.at);
+    const otherEnd = l.ends.find((e) => !('room' in e) || e.room !== roomEnd.room);
+    const to: Doorway['to'] = !otherEnd ? null : 'room' in otherEnd ? otherEnd.room : 'outside';
+    const secondName = otherEnd && 'room' in otherEnd ? (entry.rooms[otherEnd.room]?.name ?? null) : null;
+    const doorway: Doorway = {
+      at: worldAt,
+      outline: this.doorOf === 'plain' ? l.outline : this.outline(),
+      from: roomEnd.room,
+      to,
+      names: [roomRec.name, secondName],
+      walls: [],
+      line: null,
+      hatch: false,
+      drop: null,
+      tooFar: null,
+    };
+    const rooms: RoomId[] = [...new Set(l.ends.flatMap((e) => ('room' in e && Object.hasOwn(entry.rooms, e.room) ? [e.room] : [])))];
+    return { link: portal.link, doorway, rooms };
+  }
+
   hover(px: Px): void {
-    if (!this.pickingPart) this.aim.hover(px);
+    if (this.pickingPart) return;
+    const hit = this.openingHit(px);
+    if (hit) {
+      this.aim.clear();
+      this.openingTarget = hit;
+      this.why = null;
+      this.marks.set(doorwayMarks(hit.doorway, { bad: false }));
+      this.show();
+      return;
+    }
+    this.openingTarget = null;
+    this.aim.hover(px);
   }
   follows(): boolean {
     return !this.pickingPart;
@@ -319,10 +371,20 @@ export class LinkTool implements InteriorTool {
   }
   update(what: ReadonlySet<InteriorChange>): void {
     if (what.has('design')) {
+      if (this.openingTarget) {
+        const link = this.d.host().companion.rooms?.links[this.openingTarget.link];
+        if (!link || link.kind !== 'opening' || link.gap !== null || link.planned) {
+          this.openingTarget = null;
+          this.marks.set([]);
+        }
+      }
       if (this.doorOf === 'picked') this.lookAtPicked();
-      else if (!this.windowPicked) this.aim.again();
+      else if (!this.windowPicked && !this.openingTarget) this.aim.again();
     }
-    if (what.has('floor')) this.aim.clear();
+    if (what.has('floor')) {
+      this.openingTarget = null;
+      this.aim.clear();
+    }
     this.show();
   }
   dispose(): void {
@@ -358,6 +420,7 @@ export class LinkTool implements InteriorTool {
     this.tellDoor();
     this.chosen();
     this.said = [];
+    this.openingTarget = null;
     this.aim.clear();
     if (k === 'picked') this.lookAtPicked();
     this.show();
@@ -376,6 +439,7 @@ export class LinkTool implements InteriorTool {
     this.windowOf = windowOpen = k;
     this.said = [];
     this.why = null;
+    this.openingTarget = null;
     this.aim.clear();
     this.marks.set([]);
     this.show();
@@ -503,13 +567,16 @@ export class LinkTool implements InteriorTool {
     this.line.show(lineUp);
     shown(this.line, this.doorOf !== 'picked');
     shown(this.use, this.doorOf === 'picked');
-    const w = this.leads(this.aim.now);
+    const w = this.openingTarget ? this.openingTarget.doorway : this.leads(this.aim.now);
     this.rim.show(this.rimHeld);
     shown(this.rim, !w || this.hasRim(w));
     allow(this.use, !this.d.ctx.selection.ids.length ? T.needsPicked : !w ? (this.why ?? T.nowhere) : linkSpec(w, 'door') ? true : T.nothingBehind);
     const lines: [string, Tone][] = this.said.map((s) => [s, 'plain']);
     if (this.why) lines.push([this.why, 'problem']);
-    else if (w) {
+    else if (this.openingTarget && w) {
+      lines.push([T.between(w.names[0] ?? T.noRoom, beyondName(w)), 'plain']);
+      lines.push([TEXT.interior.card.joined.doorIn, 'good']);
+    } else if (w) {
       lines.push(...doorwayLines(w));
       if (w.hatch) lines.push([T.hatch, 'plain']);
       if (!linkSpec(w, this.kind)) lines.push([T.nothingBehind, 'warning']);
@@ -528,6 +595,7 @@ export class LinkTool implements InteriorTool {
   }
   private got(at: Doorway | null, why: string | null): void {
     if (this.over) return;
+    if (at !== null) this.openingTarget = null;
     const w = this.leads(at);
     this.why = why && sentence(why);
     this.marks.set(w ? doorwayMarks(w, { bad: linkSpec(w, this.kind) === null }) : []);
@@ -540,6 +608,11 @@ export class LinkTool implements InteriorTool {
     this.busy = true;
     try {
       await this.reading;
+      const hit = this.openingHit(px);
+      if (hit) {
+        await this.fillOpening(hit);
+        return;
+      }
       const w = await this.aim.at(px);
       if (this.over) return;
       if (!w) return this.d.ctx.status(this.why ?? T.nowhere, 'problem');
@@ -547,6 +620,37 @@ export class LinkTool implements InteriorTool {
     } finally {
       this.busy = false;
     }
+  }
+  /** Converts an existing opening into a door in a single undo step. */
+  private async fillOpening(hit: OpeningTarget): Promise<JointStep | null> {
+    if (this.over) return null;
+    let edits: readonly api.Edit[];
+    try {
+      if (this.doorOf === 'plain') {
+        edits = [api.setRoomLink(hit.link, { door: {} })];
+      } else {
+        const { design, companion } = this.d.host();
+        const p = this.propNow()!;
+        const { lib } = this.props!;
+        const matrix = propPlace(lib, p, hit.doorway.at);
+        const rooms = api.placedRooms(design, lib, p.key, matrix, companion);
+        const place = api.placeProps(lib, [{ prop: p.key, matrix, roomGroup: rooms.room, backGroup: rooms.back }], true);
+        const doorId = this.newDoor(hit.doorway, place);
+        edits = [place, api.setRoomLink(hit.link, { door: doorId, outline: this.outline() })];
+      }
+    } catch (e) {
+      reportRefusal(e, this.d.ctx.status);
+      return null;
+    }
+    const made = await commitJoint(this.d, T.label.add.door, hit.rooms, edits);
+    if (made) lastDoor = doorOpen;
+    if (!made || this.over) return made;
+    this.said = made.notes;
+    this.openingTarget = null;
+    this.aim.clear();
+    this.marks.set([]);
+    this.show();
+    return made;
   }
   /** Makes it in that place, one step; null when it wasn't made, and the status bar said why. */
   async make(at: Doorway | null): Promise<JointStep | null> {

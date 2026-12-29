@@ -12,4 +12,6 @@ export interface PushPullOptions {
     walls?: 'flat' | 'smooth';
     /** true: a new segment also where the faces beside run straight on behind the move, which else stretch; one ahead of it slides all the same. */
     segment?: boolean;
+    /** Target state mesh for State parts. */
+    state?: number;
 }

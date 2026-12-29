@@ -20,6 +20,7 @@ import { DragMarks } from './drag-marks';
 import type { ElementDrag } from './element-drag';
 import type { LandingView } from './landing';
 import { LockLines } from './lock-lines';
+import { isHullOrMeshLike } from './part-capabilities';
 import { rowOf } from './part-rows';
 import { SnapMark, SnapTargets, type SnapMoving } from './snap-targets';
 import { lockLines, type MoveSnap, type TransformSession, type TransformStart } from './transform';
@@ -96,15 +97,18 @@ export class SessionExtras {
       const s = v.session();
       return el && s ? el.moving(s) : parts;
     };
-    // A part with no faces of its own goes by its box, taken now, before it is drawn moved.
-    const meshed = (id: number): boolean => ['Hull', 'Mesh'].includes(rowOf(d, id)?.typeName ?? '');
+    // A part with no mesh surface of its own goes by its box, taken now, before it is drawn moved.
+    const meshed = (id: number): boolean => {
+      const part = rowOf(d, id);
+      return part !== null && isHullOrMeshLike(part.type);
+    };
     const boxed = el || ex || more.piece ? [] : [...scene.boxesOf(ids.filter((id) => !meshed(id))).values()];
     const find = (): readonly api.Vec3[] => {
       if (el) return el.sources;
       if (ex) return extrudedPoints(ex);
       if (more.piece) return [];
       const corners = boxed.flatMap(({ min, max }) => Array.from({ length: 8 }, (_, i): api.Vec3 => [(i & 1 ? max : min)[0], (i & 2 ? max : min)[1], (i & 4 ? max : min)[2]]));
-      const points = ids.filter(meshed).flatMap((id) => topologyOfPart(d, id, (api.getPart(d, id)?.faces ?? []) as readonly api.Face[]).points as readonly api.Vec3[]);
+      const points = ids.filter(meshed).flatMap((id) => topologyOfPart(d, id, api.facesOf(d, id)).points as readonly api.Vec3[]);
       return [...points, ...corners];
     };
     let places: readonly api.Vec3[] | null = null;

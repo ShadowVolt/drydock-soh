@@ -13,6 +13,501 @@ import { followInterior, ignoredChanged, onShownChecks, shownCauses, shownChecks
 import { asksInterior, causeRemedies, interiorByKey, mend, type CauseRemedy } from './mends';
 import { causeRows, jumpTarget, nextIn, placeMark, placeNow, type CauseRow, type CauseView, type IgnoredRow } from './problem-list';
 import { causeWords, placeParts } from './problem-text';
+import { ModFeatureRegistry } from '../mods/feature-registry';
+import { MAX_MOD_GROUP_BYTES, parseGroupTags, SYSTEM_MARKER_TAG_PREFIX, utf8ByteLength } from '../mods/tag-codec';
+import { partRows } from '../view/part-rows';
+
+/** Threshold at which a part's UTF-8 group string warns that it is approaching the 127-byte limit. */
+export const MOD_GROUP_WARN_BYTES = 105;
+
+export type ModProblemSeverity = 'error' | 'warning' | 'info';
+
+export type ModProblemKind =
+  | 'display-unpainted'
+  | 'display-no-glow'
+  | 'display-non-planar'
+  | 'display-tilted-hologram'
+  | 'missing-pack'
+  | 'missing-rig'
+  | 'missing-display'
+  | 'missing-mod'
+  | 'unsigned-mod'
+  | 'group-bytes-near-limit'
+  | 'group-bytes-exceeded';
+
+export type ModQuickFixKind = 'paint-and-glow' | 'enable-glow';
+
+export interface ModDiagnostic {
+  readonly key: string;
+  readonly kind: ModProblemKind;
+  readonly severity: ModProblemSeverity;
+  readonly title: string;
+  readonly detail: string;
+  readonly partIds: readonly number[];
+  readonly modId?: string;
+  readonly quickFix?: ModQuickFixKind;
+}
+
+export interface ModDiagnosticInspectors {
+  readonly listParts?: (d: api.Design) => readonly { readonly id: number; readonly typeName: string; readonly group: string }[];
+  readonly facesOf?: (d: api.Design, id: number) => readonly api.Face[];
+  readonly faceAttributes?: (face: api.Face) => api.FaceAttributes;
+  readonly cornerGlow?: (extra: Uint8Array) => readonly [number, number, number];
+}
+
+const FLAT_TOL_FT = 0.01;
+const LEVEL_COS_TOL = Math.cos((2.0 * Math.PI) / 180.0);
+const UNSIGNED_MP_NOTE = 'Multiplayer requires signed packs or an RFC1918 local server.';
+
+type Vec3Num = readonly [number, number, number];
+
+function vSub(a: Vec3Num, b: Vec3Num): Vec3Num {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+
+function vCross(a: Vec3Num, b: Vec3Num): Vec3Num {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+
+function vDot(a: Vec3Num, b: Vec3Num): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function vLen(a: Vec3Num): number {
+  return Math.hypot(a[0], a[1], a[2]);
+}
+
+function extractCustomModId(tok: string): string | null {
+  if (!tok.startsWith('#osm1-x-') || tok.startsWith(SYSTEM_MARKER_TAG_PREFIX)) return null;
+  const rest = tok.slice('#osm1-x-'.length);
+  const dash = rest.indexOf('-');
+  const id = dash > 0 ? rest.slice(0, dash) : rest;
+  return id.length > 0 ? id : null;
+}
+
+function faceHasGlow(
+  face: api.Face,
+  attrs: api.FaceAttributes,
+  cornerGlowFn: (extra: Uint8Array) => readonly [number, number, number],
+): boolean {
+  if ((attrs.selfIllumination ?? 0) > 0) return true;
+  for (const tri of face.tris) {
+    for (const v of tri) {
+      if (!v.extra || v.extra.byteLength === 0) continue;
+      const rgb = cornerGlowFn(v.extra);
+      if (rgb[0] > 0 || rgb[1] > 0 || rgb[2] > 0) return true;
+    }
+  }
+  return false;
+}
+
+function faceHasPaint(attrs: api.FaceAttributes): boolean {
+  if (attrs.paint && attrs.paint.a > 0) return true;
+  if (attrs.texIndex !== undefined && attrs.texIndex >= 0) return true;
+  if (attrs.colorTheme !== undefined && attrs.colorTheme >= 0) return true;
+  return false;
+}
+
+interface DisplayFaceCheck {
+  readonly unpainted: boolean;
+  readonly noGlow: boolean;
+  readonly nonPlanar: boolean;
+  readonly tiltedHologram: boolean;
+}
+
+function checkDisplayPartFaces(
+  faces: readonly api.Face[],
+  requireLevel: boolean,
+  getAttrs: (f: api.Face) => api.FaceAttributes,
+  getGlow: (extra: Uint8Array) => readonly [number, number, number],
+): DisplayFaceCheck {
+  let visibleTris: { pts: [Vec3Num, Vec3Num, Vec3Num]; front: Vec3Num }[] = [];
+  let anyPaint = false;
+  let anyGlow = false;
+
+  for (const face of faces) {
+    let attrs: api.FaceAttributes;
+    try {
+      attrs = getAttrs(face);
+    } catch {
+      attrs = {};
+    }
+    if (attrs.opacity !== undefined && !(attrs.opacity > 0)) continue;
+    if (faceHasPaint(attrs)) anyPaint = true;
+    if (faceHasGlow(face, attrs, getGlow)) anyGlow = true;
+    for (const tri of face.tris) {
+      if (tri.length < 3) continue;
+      const p0 = tri[0]!.pos;
+      const p1 = tri[1]!.pos;
+      const p2 = tri[2]!.pos;
+      const front = vCross(vSub(p2, p0), vSub(p1, p0));
+      const len = vLen(front);
+      if (len > 0 && Number.isFinite(len)) {
+        visibleTris.push({ pts: [p0, p1, p2], front });
+      }
+    }
+  }
+
+  if (visibleTris.length === 0) {
+    return { unpainted: true, noGlow: false, nonPlanar: false, tiltedHologram: false };
+  }
+
+  const unpainted = !anyPaint;
+  const noGlow = !anyGlow;
+
+  let twice = 0;
+  let sx = 0;
+  let sy = 0;
+  let sz = 0;
+  for (const t of visibleTris) {
+    twice += vLen(t.front);
+    sx += t.front[0];
+    sy += t.front[1];
+    sz += t.front[2];
+  }
+  const sumLen = Math.hypot(sx, sy, sz);
+  let nonPlanar = false;
+  let tiltedHologram = false;
+
+  if (twice > 0) {
+    if (sumLen < twice / 2) {
+      nonPlanar = true;
+    } else {
+      const normal: Vec3Num = [sx / sumLen, sy / sumLen, sz / sumLen];
+      const origin = visibleTris[0]!.pts[0];
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const t of visibleTris) {
+        if (vDot(t.front, normal) < 0) nonPlanar = true;
+        for (const pt of t.pts) {
+          const d = vDot(vSub(pt, origin), normal);
+          if (d < lo) lo = d;
+          if (d > hi) hi = d;
+        }
+      }
+      if ((hi - lo) / 2 > FLAT_TOL_FT) nonPlanar = true;
+      if (requireLevel && normal[2] < LEVEL_COS_TOL) tiltedHologram = true;
+    }
+  }
+
+  return { unpainted, noGlow, nonPlanar, tiltedHologram };
+}
+
+/**
+ * Collects Launch-tab `Mods` diagnostics across every part in `design`:
+ * - invalid mod display faces (unpainted, no-glow, non-planar, tilted hologram)
+ * - missing mods or asset packs referenced by part group tags
+ * - unsigned mods/packs used by the ship (informational warning)
+ * - group strings approaching (`>= 105`) or exceeding (`> 127`) the UTF-8 byte limit
+ */
+export function collectModDiagnostics(
+  design: api.Design,
+  companion: api.Companion,
+  registry: ModFeatureRegistry,
+  inspectors: ModDiagnosticInspectors = {},
+): ModDiagnostic[] {
+  const listParts = inspectors.listParts ?? partRows;
+  const getFaces = inspectors.facesOf ?? ((d: api.Design, id: number) => api.facesOf(d, id));
+  const getAttrs = inspectors.faceAttributes ?? ((f: api.Face) => api.faceAttributes(f));
+  const getGlow = inspectors.cornerGlow ?? ((e: Uint8Array) => api.cornerGlow(e));
+
+  const catalog = registry.getCatalog();
+  const displayKinds = registry.getDisplayKinds();
+  const modelRigs = registry.getModelRigs();
+
+  const knownModIds = new Map<string, { name: string; signed: boolean; source: string }>();
+  for (const m of catalog.mods) knownModIds.set(m.id, { name: m.name, signed: m.signed, source: m.source });
+  const knownDisplayPacks = new Map<string, { name: string; signed: boolean; source: string }>();
+  for (const p of catalog.displayPacks) knownDisplayPacks.set(p.id, { name: p.name, signed: p.signed, source: p.source });
+  const knownModelPacks = new Map<string, { name: string; signed: boolean; source: string }>();
+  for (const p of catalog.modelPacks) knownModelPacks.set(p.id, { name: p.name, signed: p.signed, source: p.source });
+  const knownVoicePacks = new Map<string, { name: string; signed: boolean; source: string }>();
+  for (const p of catalog.voicePacks) knownVoicePacks.set(p.id, { name: p.name, signed: p.signed, source: p.source });
+  const knownKlaxonPacks = new Map<string, { name: string; signed: boolean; source: string }>();
+  for (const p of catalog.klaxonPacks) knownKlaxonPacks.set(p.id, { name: p.name, signed: p.signed, source: p.source });
+
+  const diagnostics: ModDiagnostic[] = [];
+  const unsignedRefs = new Map<string, { name: string; partIds: number[]; isDev: boolean }>();
+  const recordUnsigned = (id: string, name: string, source: string, partId: number): void => {
+    let entry = unsignedRefs.get(id);
+    if (!entry) {
+      entry = { name, partIds: [], isDev: source === 'dev' };
+      unsignedRefs.set(id, entry);
+    }
+    if (partId >= 0 && !entry.partIds.includes(partId)) entry.partIds.push(partId);
+  };
+
+  let rows: readonly { readonly id: number; readonly typeName: string; readonly group: string }[];
+  try {
+    rows = listParts(design);
+  } catch {
+    return diagnostics;
+  }
+
+  for (const part of rows) {
+    const group = part.group ?? '';
+    if (!group) continue;
+    const partLabel = `${part.typeName} #${part.id}`;
+    const bytes = utf8ByteLength(group);
+
+    if (bytes > MAX_MOD_GROUP_BYTES) {
+      diagnostics.push({
+        key: `mod:group-exceeded:${part.id}`,
+        kind: 'group-bytes-exceeded',
+        severity: 'error',
+        title: `${partLabel}: group string exceeds ${MAX_MOD_GROUP_BYTES}-byte limit`,
+        detail: `${bytes} / ${MAX_MOD_GROUP_BYTES} UTF-8 bytes. Shorten the room name or remove a mod tag so the game can read every tag.`,
+        partIds: [part.id],
+      });
+    } else if (bytes >= MOD_GROUP_WARN_BYTES) {
+      diagnostics.push({
+        key: `mod:group-near:${part.id}`,
+        kind: 'group-bytes-near-limit',
+        severity: 'warning',
+        title: `${partLabel}: group string approaching ${MAX_MOD_GROUP_BYTES}-byte limit`,
+        detail: `${bytes} / ${MAX_MOD_GROUP_BYTES} UTF-8 bytes. Adding more tags or longer names may exceed the limit.`,
+        partIds: [part.id],
+      });
+    }
+
+    const parsed = parseGroupTags(group, registry);
+
+    // 1. Display tag reference + face validation.
+    if (parsed.display) {
+      const disp = parsed.display;
+      const match = disp.pack
+        ? displayKinds.find((d) => d.packId === disp.pack && d.kind === disp.kind)
+        : displayKinds.find((d) => d.packId === null && d.kind === disp.kind);
+      const isHologram = match ? match.hologram : disp.kind.includes('holo');
+
+      if (disp.pack) {
+        const packInfo = knownDisplayPacks.get(disp.pack);
+        if (!packInfo) {
+          diagnostics.push({
+            key: `mod:missing-display-pack:${part.id}:${disp.pack}`,
+            kind: 'missing-pack',
+            severity: 'error',
+            title: `${partLabel}: missing display pack "${disp.pack}"`,
+            detail: `Tag ${disp.raw} references display pack "${disp.pack}", which is not installed or enabled.`,
+            partIds: [part.id],
+            modId: disp.pack,
+          });
+        } else {
+          if (!match) {
+            diagnostics.push({
+              key: `mod:missing-display:${part.id}:${disp.pack}:${disp.kind}`,
+              kind: 'missing-display',
+              severity: 'error',
+              title: `${partLabel}: missing display kind "${disp.kind}" in "${disp.pack}"`,
+              detail: `Display pack "${disp.pack}" is installed, but does not define kind "${disp.kind}".`,
+              partIds: [part.id],
+              modId: disp.pack,
+            });
+          }
+          if (!packInfo.signed) recordUnsigned(disp.pack, packInfo.name, packInfo.source, part.id);
+        }
+      } else {
+        if (!match) {
+          diagnostics.push({
+            key: `mod:missing-display:${part.id}:${disp.kind}`,
+            kind: 'missing-display',
+            severity: 'error',
+            title: `${partLabel}: missing mod display "${disp.kind}"`,
+            detail: `Tag ${disp.raw} references display kind "${disp.kind}", but no enabled mod provides it.`,
+            partIds: [part.id],
+          });
+        } else if (!match.signed) {
+          recordUnsigned(match.modId, match.modName, match.source, part.id);
+        }
+      }
+
+      // Face eligibility check.
+      if (part.typeName === 'Mesh') {
+        let faces: readonly api.Face[] = [];
+        try {
+          faces = getFaces(design, part.id);
+        } catch {
+          faces = [];
+        }
+        const check = checkDisplayPartFaces(faces, isHologram || disp.up, getAttrs, getGlow);
+        if (check.unpainted) {
+          diagnostics.push({
+            key: `mod:display-unpainted:${part.id}`,
+            kind: 'display-unpainted',
+            severity: 'error',
+            title: `${partLabel}: mod display face is unpainted`,
+            detail: `Tag ${disp.raw} requires at least one visible painted face.`,
+            partIds: [part.id],
+            quickFix: 'paint-and-glow',
+          });
+        } else if (check.noGlow) {
+          diagnostics.push({
+            key: `mod:display-no-glow:${part.id}`,
+            kind: 'display-no-glow',
+            severity: 'warning',
+            title: `${partLabel}: mod display face has no glow`,
+            detail: `Tag ${disp.raw} will appear dark or unlit in the game without self-illumination or corner glow.`,
+            partIds: [part.id],
+            quickFix: 'enable-glow',
+          });
+        }
+        if (check.nonPlanar) {
+          diagnostics.push({
+            key: `mod:display-non-planar:${part.id}`,
+            kind: 'display-non-planar',
+            severity: 'error',
+            title: `${partLabel}: mod display face is not planar`,
+            detail: `Tag ${disp.raw} requires a single flat face (within 0.01 ft). Flatten the face or extract a single quad.`,
+            partIds: [part.id],
+          });
+        }
+        if (check.tiltedHologram) {
+          diagnostics.push({
+            key: `mod:display-tilted:${part.id}`,
+            kind: 'display-tilted-hologram',
+            severity: 'error',
+            title: `${partLabel}: hologram display face is tilted`,
+            detail: `Tag ${disp.raw} requires a level face facing straight up (+Z within 2°).`,
+            partIds: [part.id],
+          });
+        }
+      }
+    }
+
+    // 2. Model rig pack reference (`#osm1-model-<pack>-<rig>`).
+    if (parsed.model) {
+      const mdl = parsed.model;
+      const packInfo = knownModelPacks.get(mdl.pack);
+      if (!packInfo) {
+        diagnostics.push({
+          key: `mod:missing-model-pack:${part.id}:${mdl.pack}`,
+          kind: 'missing-pack',
+          severity: 'error',
+          title: `${partLabel}: missing model pack "${mdl.pack}"`,
+          detail: `Tag ${mdl.raw} references model pack "${mdl.pack}", which is not installed or enabled.`,
+          partIds: [part.id],
+          modId: mdl.pack,
+        });
+      } else {
+        const rigFound = modelRigs.some((r) => r.packId === mdl.pack && r.rigId === mdl.rigId);
+        if (!rigFound) {
+          diagnostics.push({
+            key: `mod:missing-rig:${part.id}:${mdl.pack}:${mdl.rigId}`,
+            kind: 'missing-rig',
+            severity: 'error',
+            title: `${partLabel}: missing rig "${mdl.rigId}" in "${mdl.pack}"`,
+            detail: `Model pack "${mdl.pack}" is installed, but does not contain rig "${mdl.rigId}".`,
+            partIds: [part.id],
+            modId: mdl.pack,
+          });
+        }
+        if (!packInfo.signed) recordUnsigned(mdl.pack, packInfo.name, packInfo.source, part.id);
+      }
+    }
+
+    // 3. Anim / light tags attributed to part-fx when installed.
+    if (parsed.anim || parsed.light) {
+      const fx = knownModIds.get('part-fx');
+      if (fx && !fx.signed) recordUnsigned('part-fx', fx.name, fx.source, part.id);
+    }
+
+    // 4. Custom `#osm1-x-<id>-*` tags (excluding `#osm1-x-sys-*` system markers).
+    for (const custom of parsed.custom) {
+      const info = knownModIds.get(custom.modId);
+      if (!info) {
+        diagnostics.push({
+          key: `mod:missing-mod:${part.id}:${custom.modId}`,
+          kind: 'missing-mod',
+          severity: 'error',
+          title: `${partLabel}: missing mod "${custom.modId}"`,
+          detail: `Tag ${custom.raw} belongs to mod "${custom.modId}", which is not installed or enabled.`,
+          partIds: [part.id],
+          modId: custom.modId,
+        });
+      } else if (!info.signed) {
+        recordUnsigned(custom.modId, info.name, info.source, part.id);
+      }
+    }
+
+    for (const unk of parsed.unknownTags) {
+      const customModId = extractCustomModId(unk);
+      if (customModId) {
+        const info = knownModIds.get(customModId);
+        if (!info) {
+          diagnostics.push({
+            key: `mod:missing-mod:${part.id}:${customModId}`,
+            kind: 'missing-mod',
+            severity: 'error',
+            title: `${partLabel}: missing mod "${customModId}"`,
+            detail: `Tag ${unk} belongs to mod "${customModId}", which is not installed or enabled.`,
+            partIds: [part.id],
+            modId: customModId,
+          });
+        } else if (!info.signed) {
+          recordUnsigned(customModId, info.name, info.source, part.id);
+        }
+        continue;
+      }
+      // Unrecognized `#osm1-<pack>-<kind>` or `#osm1-model-<pack>-*` fallback check.
+      const modelMatch = /^#osm1-model-([a-z][a-z0-9]{1,39})-([a-z][a-z0-9_]{0,31})/.exec(unk);
+      if (modelMatch) {
+        const pack = modelMatch[1]!;
+        if (!knownModelPacks.has(pack)) {
+          diagnostics.push({
+            key: `mod:missing-model-pack:${part.id}:${pack}`,
+            kind: 'missing-pack',
+            severity: 'error',
+            title: `${partLabel}: missing model pack "${pack}"`,
+            detail: `Tag ${unk} references model pack "${pack}", which is not installed or enabled.`,
+            partIds: [part.id],
+            modId: pack,
+          });
+        }
+      }
+    }
+  }
+
+  // Check companion.modPacks references for missing or unsigned packs.
+  for (const ref of companion.modPacks ?? []) {
+    const known =
+      knownModIds.get(ref.id) ??
+      knownDisplayPacks.get(ref.id) ??
+      knownModelPacks.get(ref.id) ??
+      knownVoicePacks.get(ref.id) ??
+      knownKlaxonPacks.get(ref.id);
+    if (!known) {
+      if (!diagnostics.some((d) => d.modId === ref.id && (d.kind === 'missing-pack' || d.kind === 'missing-mod'))) {
+        diagnostics.push({
+          key: `mod:missing-companion-pack:${ref.id}`,
+          kind: 'missing-pack',
+          severity: 'warning',
+          title: `Missing referenced pack "${ref.id}"`,
+          detail: `Ship metadata references "${ref.id}" (${ref.version}), which is not installed locally.`,
+          partIds: [],
+          modId: ref.id,
+        });
+      }
+    } else if (!known.signed) {
+      recordUnsigned(ref.id, known.name, known.source, -1);
+    }
+  }
+
+  // Emit deduplicated unsigned mod/pack informational warnings.
+  for (const [id, entry] of unsignedRefs) {
+    const origin = entry.isDev ? 'Dev mod folder (unsigned)' : 'Unsigned';
+    diagnostics.push({
+      key: `mod:unsigned:${id}`,
+      kind: 'unsigned-mod',
+      severity: 'warning',
+      title: `${origin}: ${entry.name}`,
+      detail: `Pack "${id}" is unsigned. ${UNSIGNED_MP_NOTE}`,
+      partIds: entry.partIds,
+      modId: id,
+    });
+  }
+
+  return diagnostics;
+}
 
 export class Problems {
   /** The newest result, with the interior in it; `list` is null before the first. */
@@ -38,12 +533,21 @@ export class Problems {
   private fixing = false;
   /** What the user ignores, as the list was made with it. */
   private ignored: api.Companion['ignored'];
+  /** Diagnostics from the ship's mod tags, display faces, and installed mod catalog. */
+  modDiagnostics: readonly ModDiagnostic[] = [];
+  private modRegistry: ModFeatureRegistry;
+  private offModRegistry: () => void;
   private readonly mends: Follower<'rooms'>;
   private readonly told = new Set<() => void>();
 
   constructor(private readonly ctx: WorkspaceContext) {
     this.host = ctx.session.host;
     this.checks = shownChecks(this.host);
+    this.modRegistry = new ModFeatureRegistry();
+    this.offModRegistry = this.modRegistry.onChange(() => {
+      this.refreshModDiagnostics();
+      this.tell();
+    });
     this.mends = new Follower<'rooms'>({
       host: () => ctx.session.host,
       // Only while an open cause has a mend the interior knows: the answer costs a look at every room.
@@ -214,6 +718,69 @@ export class Problems {
     this.tell();
   }
 
+  /** Connects a shared `ModFeatureRegistry` so Launch diagnostics follow catalog refreshes immediately. */
+  setModRegistry(registry: ModFeatureRegistry): void {
+    if (this.modRegistry === registry) return;
+    this.offModRegistry();
+    this.modRegistry = registry;
+    this.offModRegistry = registry.onChange(() => {
+      this.refreshModDiagnostics();
+      this.tell();
+    });
+    this.refreshModDiagnostics();
+    this.tell();
+  }
+
+  getModRegistry(): ModFeatureRegistry {
+    return this.modRegistry;
+  }
+
+  refreshModDiagnostics(): void {
+    try {
+      this.modDiagnostics = collectModDiagnostics(this.host.design, this.host.companion, this.modRegistry);
+    } catch {
+      this.modDiagnostics = [];
+    }
+  }
+
+  /** Selects and frames a part referenced by a `Mods` group diagnostic. */
+  selectModPart(partId: number): void {
+    if (this.ctx.view.busy()) return;
+    this.look([partId], []);
+  }
+
+  /** Runs the one-click quick fix for an invalid mod display face (single undo step). */
+  async applyModQuickFix(diag: ModDiagnostic): Promise<void> {
+    if (!diag.quickFix || diag.partIds.length === 0 || this.fixing || this.ctx.view.busy()) return;
+    const partId = diag.partIds[0]!;
+    const selection: api.UvSelection = { part: partId, include: 'all' };
+    const edits: api.Edit[] = [];
+    if (diag.quickFix === 'paint-and-glow') {
+      edits.push(
+        api.setFinish([selection], {
+          paint: { spec: 1, a: 65535, r: 9252, g: 23644, b: 32896, pad: 0 },
+          colorTheme: null,
+        }),
+      );
+      edits.push(api.setFaceAttributes(partId, 'all', { selfIllumination: 1.0 }));
+      edits.push(api.setCornerGlow([selection], [36, 92, 128]));
+    } else if (diag.quickFix === 'enable-glow') {
+      edits.push(api.setFaceAttributes(partId, 'all', { selfIllumination: 1.0 }));
+      edits.push(api.setCornerGlow([selection], [255, 255, 255]));
+    }
+    if (edits.length === 0) return;
+    this.fixing = true;
+    try {
+      const label = diag.quickFix === 'paint-and-glow' ? 'Paint & Enable Display Glow' : 'Enable Display Glow';
+      await this.host.edit(label, api.handEdits(edits, this.host.companion));
+      this.ctx.status(label);
+    } catch (e) {
+      reportRefusal(e, this.ctx.status);
+    } finally {
+      this.fixing = false;
+    }
+  }
+
   private rows(details: boolean): readonly CauseRow[] {
     return [...(this.list?.groups.flatMap((g) => g.rows) ?? []), ...(details ? (this.list?.details ?? []) : [])];
   }
@@ -226,6 +793,8 @@ export class Problems {
     const offChange = h.onChange(() => {
       // At once, on every tab that shows or counts them: the check of this step comes later.
       if (h.companion.ignored !== this.ignored) ignoredChanged();
+      this.refreshModDiagnostics();
+      this.tell();
     });
     const offChecks = h.onChecks(() => {
       if (h.checks.result !== this.asked) {
@@ -257,6 +826,7 @@ export class Problems {
     const { ignored } = this.host.companion;
     if (this.list && (!this.checks.updating || ignored !== this.ignored)) this.settle();
     this.ignored = ignored;
+    this.refreshModDiagnostics();
     this.mends.changed();
     this.tell();
   }

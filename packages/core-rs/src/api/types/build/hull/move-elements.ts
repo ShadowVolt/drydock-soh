@@ -10,4 +10,6 @@ export interface MoveElementsOptions {
     uv?: 'keep' | 'correct';
     /** Proportional editing: the points around those named take a share of the move. */
     falloff?: Falloff;
+    /** Target state mesh for State parts. */
+    state?: number;
 }

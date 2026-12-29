@@ -9,7 +9,7 @@ import type { JobOf } from '../../shared/layout';
 import { TEXT } from '../../shared/text';
 import { el } from '../systems/dom';
 import type { TabId, WorkspaceContext } from '../workspaces';
-import type { Problems } from './problems';
+import type { Problems, ModDiagnostic } from './problems';
 import { causeKey, clickedKey, placeMark, rowBadges, type CauseRow, type IgnoredRow } from './problem-list';
 import { causeWhere, causeWords, placeParts, problemText } from './problem-text';
 
@@ -121,6 +121,10 @@ export class ProblemsPanel {
         return row;
       });
     out.push(...unchecked(true));
+    const modDiags = this.problems.modDiagnostics ?? [];
+    if (modDiags.length > 0) {
+      out.push(this.modsHeading(), ...modDiags.map((d) => this.modDiagnosticRow(d)));
+    }
     if (v) {
       const n = v.details.length + v.notChecked.filter((x) => !x.blocksFinalize).length;
       const fold = this.press('details', 'details', details ? t.hideDetails : n ? t.details(n) : TEXT.launch.details, () => this.problems.setDetails(!details));
@@ -148,6 +152,51 @@ export class ProblemsPanel {
     const h = el('h3', `weight ${weight}`);
     h.append(el('span', 'sev'), text);
     return h;
+  }
+
+  /** Heading for the `Mods` diagnostics group. */
+  private modsHeading(): HTMLElement {
+    const modDiags = this.problems.modDiagnostics ?? [];
+    const hasError = modDiags.some((d) => d.severity === 'error');
+    const hasWarn = modDiags.some((d) => d.severity === 'warning');
+    const weight: api.ProblemWeight = hasError ? 'stops' : hasWarn ? 'breaks' : 'shows';
+    const h = el('h3', `weight ${weight}`);
+    h.dataset.group = 'mods';
+    h.append(el('span', 'sev'), 'Mods');
+    return h;
+  }
+
+  /** One diagnostic row inside the `Mods` group, with `Select Part` and optional quick-fix button. */
+  private modDiagnosticRow(d: ModDiagnostic): HTMLElement {
+    const weight: api.ProblemWeight = d.severity === 'error' ? 'stops' : d.severity === 'warning' ? 'breaks' : 'shows';
+    const box = el('div', `cause ${weight} open`);
+    box.dataset.modDiagnostic = d.kind;
+
+    const head = el('div', 'line');
+    head.append(
+      el('span', 'title', d.title),
+      el('span', `badge${d.severity === 'error' ? ' blocks' : ''}`, d.severity === 'error' ? 'Error' : d.severity === 'warning' ? 'Warning' : 'Info'),
+    );
+    box.append(head);
+
+    const more = el('div', 'more');
+    more.append(el('p', 'detail', d.detail));
+
+    const actions = el('div', 'mend');
+    if (d.partIds.length > 0) {
+      const partId = d.partIds[0]!;
+      actions.append(this.press(`${d.key}|select`, 'show', 'Select Part', () => this.problems.selectModPart?.(partId)));
+    }
+    if (d.quickFix) {
+      const fixLabel = d.quickFix === 'paint-and-glow' ? 'Paint & Enable Glow' : 'Enable Glow';
+      actions.append(this.press(`${d.key}|fix`, 'fix-all', fixLabel, () => void this.problems.applyModQuickFix?.(d)));
+    }
+    if (actions.children.length > 0) {
+      more.append(actions);
+    }
+
+    box.append(more);
+    return box;
   }
 
   private shapeNotes(): HTMLElement {

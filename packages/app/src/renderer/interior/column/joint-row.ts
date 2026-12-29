@@ -14,7 +14,7 @@ import { EntranceBody } from './entrance-body';
 import { gapOffer, whereTo } from './join-rooms';
 import type { LiftBody } from './lift-body';
 import { recordOf } from './room-set';
-import { wayWords } from './rooms-list';
+import { wayWords } from './way-words';
 
 const T = TEXT.interior.links;
 

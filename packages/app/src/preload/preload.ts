@@ -6,6 +6,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { CHANNELS, TEST_HOOKS_ARG, type ClaudeFileCommand, type DrydockBridge, type FetchedPicture, type LinkAsk } from '../shared/ipc';
 import type { LibraryListView, LibraryStatus } from '../shared/library';
 import type { UsageStatus } from '../shared/usage';
+import { MOD_OVERLAYS_CHANNEL, MODS_CHANNELS, type ModsBridge } from './mods-bridge';
 
 /** Listens on `channel` and returns a function that stops it. */
 function listen<T>(channel: string, fn: (v: T) => void): () => void {
@@ -59,6 +60,7 @@ const bridge: DrydockBridge = {
   notesCopies: () => ipcRenderer.invoke(CHANNELS.notesCopies),
   readNotes: (id) => ipcRenderer.invoke(CHANNELS.readNotes, id),
   skyPlace: () => ipcRenderer.invoke(CHANNELS.skyPlace),
+  mods: () => ipcRenderer.invoke(CHANNELS.mods),
   onNotice: (fn) => listen(CHANNELS.notice, fn),
   onClaudeFile: (fn) => listen<{ token: number; cmd: ClaudeFileCommand }>(CHANNELS.claudeFile, (m) => fn(m.token, m.cmd)),
   claudeFileDone: (token, ok, text) => ipcRenderer.send(CHANNELS.claudeFileDone, token, ok, text),
@@ -128,3 +130,41 @@ const bridge: DrydockBridge = {
 };
 
 contextBridge.exposeInMainWorld('drydock', bridge);
+
+const modsBridge: ModsBridge = {
+  status: (clientBinaryPath) => ipcRenderer.invoke(MODS_CHANNELS.status, clientBinaryPath),
+  catalog: () => ipcRenderer.invoke(MODS_CHANNELS.catalog),
+  install: (zipBytes, expectedSha256) => ipcRenderer.invoke(MODS_CHANNELS.install, zipBytes, expectedSha256),
+  installCatalogEntry: (id) => ipcRenderer.invoke(MODS_CHANNELS.installCatalogEntry, id),
+  remove: (modId) => ipcRenderer.invoke(MODS_CHANNELS.remove, modId),
+  setEnabled: (modId, enabled) => ipcRenderer.invoke(MODS_CHANNELS.setEnabled, modId, enabled),
+  setOption: (modId, optionId, value) => ipcRenderer.invoke(MODS_CHANNELS.setOption, modId, optionId, value),
+  setServers: (servers) => ipcRenderer.invoke(MODS_CHANNELS.setServers, servers),
+  launch: (opts) => ipcRenderer.invoke(MODS_CHANNELS.launch, opts),
+  inspectSoh: (fileBytes) => ipcRenderer.invoke(MODS_CHANNELS.inspectSoh, fileBytes),
+  installSohPacks: (fileBytes, packIds) => ipcRenderer.invoke(MODS_CHANNELS.installSohPacks, fileBytes, packIds),
+  openLog: () => ipcRenderer.invoke(MODS_CHANNELS.openLog),
+  installHook: () => ipcRenderer.invoke(MODS_CHANNELS.installHook),
+  pickClient: () => ipcRenderer.invoke(MODS_CHANNELS.pickClient),
+  onOpen: (fn) => listen<void>(MODS_CHANNELS.open, () => fn()),
+  catalogFeatures: () => ipcRenderer.invoke(MODS_CHANNELS.catalogFeatures),
+  listDevFolders: () => ipcRenderer.invoke(MODS_CHANNELS.listDevFolders),
+  addDevFolder: (folder) => ipcRenderer.invoke(MODS_CHANNELS.addDevFolder, folder),
+  removeDevFolder: (folder) => ipcRenderer.invoke(MODS_CHANNELS.removeDevFolder, folder),
+  validateDevFolders: () => ipcRenderer.invoke(MODS_CHANNELS.validateDevFolders),
+  packBuilderOpen: (source) => ipcRenderer.invoke(MODS_CHANNELS.packBuilderOpen, source),
+  packBuilderSaveFolder: (req) => ipcRenderer.invoke(MODS_CHANNELS.packBuilderSaveFolder, req),
+  packBuilderExportZip: (req) => ipcRenderer.invoke(MODS_CHANNELS.packBuilderExportZip, req),
+  packBuilderInstallLocal: (req) => ipcRenderer.invoke(MODS_CHANNELS.packBuilderInstallLocal, req),
+  bundledPacksList: () => ipcRenderer.invoke(MODS_CHANNELS.bundledPacksList),
+  bundledPacksSet: (packIds) => ipcRenderer.invoke(MODS_CHANNELS.bundledPacksSet, packIds),
+  pickOptionFolder: (modId, optionId) => ipcRenderer.invoke(MODS_CHANNELS.pickOptionFolder, modId, optionId),
+  stageOptionFolder: (modId, optionId) => ipcRenderer.invoke(MODS_CHANNELS.stageOptionFolder, modId, optionId),
+  readStagedMusic: (modId, optionId, relName) => ipcRenderer.invoke(MODS_CHANNELS.readStagedMusic, modId, optionId, relName),
+  setDisplayOwner: (kind, modId) => ipcRenderer.invoke(MODS_CHANNELS.setDisplayOwner, kind, modId),
+  setHideUnnamedSystems: (hide) => ipcRenderer.invoke(MODS_CHANNELS.setHideUnnamedSystems, hide),
+  setModOverlays: (on) => ipcRenderer.send(MOD_OVERLAYS_CHANNEL, on === true),
+  onModOverlays: (fn) => listen<boolean>(MOD_OVERLAYS_CHANNEL, (on) => fn(on !== false)),
+};
+
+contextBridge.exposeInMainWorld('drydockMods', modsBridge);

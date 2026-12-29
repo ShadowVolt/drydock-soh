@@ -9,7 +9,7 @@
 // rooms swaps an object; the faces' materials stay as many as there are looks, however many rooms there are.
 import * as THREE from 'three';
 
-/** The room's ambient light, and 1 in w when no sun comes in. */
+/** The room's ambient light, and bit flags in w: bit 0 (1) when no sun comes in, bit 1 (2) for interior rooms. */
 export const ROOM_LIGHT_ATTRIBUTE = 'roomLight';
 /** What is added over the lit color: a window's glow by the light of its room (Sc.f.glsl's glowDiscard). */
 export const ROOM_GLOW_ATTRIBUTE = 'roomGlow';
@@ -25,8 +25,8 @@ export class RoomLight {
   readonly glow = new THREE.InstancedBufferAttribute(new Float32Array(3), 3);
   readonly up = new THREE.InstancedBufferAttribute(Float32Array.of(0, 0, 1), 3);
 
-  set(ambient: readonly [number, number, number], sunsBlocked: boolean, glow: readonly [number, number, number] = [0, 0, 0]): void {
-    write(this.light, [...ambient, sunsBlocked ? 1 : 0]);
+  set(ambient: readonly [number, number, number], sunsBlocked: boolean, glow: readonly [number, number, number] = [0, 0, 0], interior = true): void {
+    write(this.light, [...ambient, (sunsBlocked ? 1 : 0) + (interior ? 2 : 0)]);
     write(this.glow, glow);
   }
 
@@ -61,6 +61,8 @@ export function takeLight(g: THREE.BufferGeometry, r: RoomLight | null): void {
 
 /** So many lights of shots and bursts shine at once: the game's default of 8 for all lights (OpenShoresMain@063e763 src/lib/global/core/auglobal.cpp:386), less the suit's and the ship's own. */
 export const MOST_BLASTS = 6;
+/** So many dynamic mod lights shine per ship at once (API 1.1). */
+export const MOST_MOD_LIGHTS = 16;
 /** The light of a shot or a burst: where, in the ship's frame, its color, and its fall 1 / (kL d + kQ d²). */
 export interface Blast {
   readonly at: THREE.Vector3;
@@ -68,12 +70,32 @@ export interface Blast {
   readonly kl: number;
   readonly kq: number;
 }
+/** A dynamic mod light in the ship's frame (API 1.1): exact H_SunLight.glsl attenuation and spot cone. */
+export interface ModLightInput {
+  readonly at: THREE.Vector3;
+  readonly dir: THREE.Vector3;
+  readonly rgb: readonly [number, number, number];
+  readonly rangeFt: number;
+  readonly cosInner: number;
+  readonly cosOuter: number;
+  readonly aboardOnly?: boolean;
+}
+
+/** Shared attenuation coefficients matching the native hook and H_SunLight.glsl: 1 / (kL * d + kQ * d²). */
+export function modLightFalloff(rangeFt: number): { readonly kL: number; readonly kQ: number } {
+  const r = Math.max(Number.isFinite(rangeFt) ? rangeFt : 1, 1);
+  return { kL: 2.0 / r, kQ: 12.0 / (r * r) };
+}
+
+const clampRgb = (v: number, hi: number): number => (Number.isFinite(v) ? Math.max(0, Math.min(hi, v)) : 0);
 
 /** The uniforms ABOARD_LIGHT_GLSL reads, one set for every material: places and ways in eye space, feet. */
 const uniforms = {
   alUp: { value: new THREE.Vector3(0, 0, 1) },
   alSunAt: { value: new THREE.Vector3(0, 0, 1) },
   alSunColour: { value: new THREE.Vector3() },
+  /** Per-channel multiplier on interior room ambient light, clamped [0, 2]. */
+  alRoomScale: { value: new THREE.Vector3(1, 1, 1) },
   alLampOn: { value: 0 },
   alLampAt: { value: new THREE.Vector3() },
   alLampColour: { value: new THREE.Vector3() },
@@ -87,6 +109,15 @@ const uniforms = {
   alBlastAt: { value: Array.from({ length: MOST_BLASTS }, () => new THREE.Vector4()) },
   /** Color, and kL. */
   alBlastColour: { value: Array.from({ length: MOST_BLASTS }, () => new THREE.Vector4()) },
+  alModLights: { value: 0 },
+  /** Eye-space position, and kQ. */
+  alModLightAt: { value: Array.from({ length: MOST_MOD_LIGHTS }, () => new THREE.Vector4()) },
+  /** RGB clamped [0, 4], and kL. */
+  alModLightColour: { value: Array.from({ length: MOST_MOD_LIGHTS }, () => new THREE.Vector4()) },
+  /** Eye-space normalized direction, and cosInner. */
+  alModLightDir: { value: Array.from({ length: MOST_MOD_LIGHTS }, () => new THREE.Vector4(0, 0, -1, -1)) },
+  /** x = cosOuter, y = rangeFt. */
+  alModLightCone: { value: Array.from({ length: MOST_MOD_LIGHTS }, () => new THREE.Vector4(-1, 0, 0, 0)) },
 };
 export const aboardUniforms = (): typeof uniforms => uniforms;
 
@@ -116,6 +147,30 @@ export function setBlasts(all: readonly Blast[]): void {
   uniforms.alBlasts.value = blasts.length;
 }
 
+let modLights: readonly ModLightInput[] = [];
+/** Sets up to MOST_MOD_LIGHTS (16) dynamic mod lights; computes exact kL/kQ and clamps RGB to [0, 4]. */
+export function setModLights(all: readonly ModLightInput[]): void {
+  modLights = all.slice(0, MOST_MOD_LIGHTS);
+  uniforms.alModLights.value = modLights.length;
+  for (let i = 0; i < modLights.length; i++) {
+    const l = modLights[i]!;
+    const { kL, kQ } = modLightFalloff(l.rangeFt);
+    const len = l.dir.length();
+    const dx = len > 1e-6 ? l.dir.x / len : 0;
+    const dy = len > 1e-6 ? l.dir.y / len : 0;
+    const dz = len > 1e-6 ? l.dir.z / len : -1;
+    uniforms.alModLightAt.value[i]!.set(l.at.x, l.at.y, l.at.z, kQ);
+    uniforms.alModLightColour.value[i]!.set(clampRgb(l.rgb[0], 4), clampRgb(l.rgb[1], 4), clampRgb(l.rgb[2], 4), kL);
+    uniforms.alModLightDir.value[i]!.set(dx, dy, dz, l.cosInner);
+    uniforms.alModLightCone.value[i]!.set(l.cosOuter, Math.max(l.rangeFt, 1), 0, 0);
+  }
+}
+
+/** Sets the interior room ambient light scale multiplier, clamped [0, 2] per channel. */
+export function setRoomLightScale(r: number, g: number, b: number): void {
+  uniforms.alRoomScale.value.set(clampRgb(r, 2), clampRgb(g, 2), clampRgb(b, 2));
+}
+
 /** Before each draw: the ship's up (SetAmbientLightUp, OpenShoresMain@063e763 src/lib/atom/entities/vehicles/dasc.cpp:18064) and the sun as the eye has them. */
 export function placeAboardLight(shipToWorld: THREE.Matrix4, worldToEye: THREE.Matrix4): void {
   const m = new THREE.Matrix4().multiplyMatrices(worldToEye, shipToWorld);
@@ -125,6 +180,19 @@ export function placeAboardLight(shipToWorld: THREE.Matrix4, worldToEye: THREE.M
     const at = b.at.clone().applyMatrix4(m);
     uniforms.alBlastAt.value[i]!.set(at.x, at.y, at.z, b.kq);
     uniforms.alBlastColour.value[i]!.set(...b.colour, b.kl);
+  });
+  const tmpAt = new THREE.Vector3();
+  const tmpDir = new THREE.Vector3();
+  modLights.forEach((l, i) => {
+    tmpAt.copy(l.at).applyMatrix4(m);
+    tmpDir.copy(l.dir);
+    if (tmpDir.lengthSq() > 1e-12) tmpDir.transformDirection(m);
+    else tmpDir.set(0, 0, -1);
+    const { kL, kQ } = modLightFalloff(l.rangeFt);
+    uniforms.alModLightAt.value[i]!.set(tmpAt.x, tmpAt.y, tmpAt.z, kQ);
+    uniforms.alModLightColour.value[i]!.set(clampRgb(l.rgb[0], 4), clampRgb(l.rgb[1], 4), clampRgb(l.rgb[2], 4), kL);
+    uniforms.alModLightDir.value[i]!.set(tmpDir.x, tmpDir.y, tmpDir.z, l.cosInner);
+    uniforms.alModLightCone.value[i]!.set(l.cosOuter, Math.max(l.rangeFt, 1), 0, 0);
   });
 }
 
@@ -156,6 +224,7 @@ export const ABOARD_LIGHT_GLSL = [
   'uniform vec3 alUp;',
   'uniform vec3 alSunAt;',
   'uniform vec3 alSunColour;',
+  'uniform vec3 alRoomScale;',
   'uniform float alLampOn;',
   'uniform vec3 alLampAt;',
   'uniform vec3 alLampColour;',
@@ -165,6 +234,11 @@ export const ABOARD_LIGHT_GLSL = [
   'uniform int alBlasts;',
   `uniform vec4 alBlastAt[ ${MOST_BLASTS} ];`,
   `uniform vec4 alBlastColour[ ${MOST_BLASTS} ];`,
+  'uniform int alModLights;',
+  `uniform vec4 alModLightAt[ ${MOST_MOD_LIGHTS} ];`,
+  `uniform vec4 alModLightColour[ ${MOST_MOD_LIGHTS} ];`,
+  `uniform vec4 alModLightDir[ ${MOST_MOD_LIGHTS} ];`,
+  `uniform vec4 alModLightCone[ ${MOST_MOD_LIGHTS} ];`,
   'float aboardShare( vec3 N, vec3 L, vec3 V ) {',
   '\tfloat NdotL = dot( N, L );',
   '\tif ( NdotL <= 0.0 ) return 0.0;',
@@ -174,8 +248,10 @@ export const ABOARD_LIGHT_GLSL = [
   'vec3 aboardLight() {',
   '\tvec3 N = normalize( vEyeN );',
   '\tvec3 V = normalize( - vEyeP );',
-  '\tvec3 sum = vRoomLight.rgb * ( dot( N, alUp ) + 1.0 ) / 2.0;',
-  '\tif ( vRoomLight.w < 0.5 ) sum += alSunColour * aboardShare( N, alSunAt, V );',
+  '\tfloat sunsBlocked = mod( floor( vRoomLight.w + 0.5 ), 2.0 );',
+  '\tfloat isInterior = step( 1.5, vRoomLight.w );',
+  '\tvec3 sum = ( isInterior > 0.5 ? vRoomLight.rgb * alRoomScale : vRoomLight.rgb ) * ( dot( N, alUp ) + 1.0 ) / 2.0;',
+  '\tif ( sunsBlocked < 0.5 ) sum += alSunColour * aboardShare( N, alSunAt, V );',
   '\tif ( alLampOn > 0.5 ) {',
   '\t\tvec3 to = alLampAt - vEyeP;',
   '\t\tfloat d = max( length( to ), 1e-4 );',
@@ -186,6 +262,23 @@ export const ABOARD_LIGHT_GLSL = [
   '\t\tvec3 to = alBlastAt[ i ].xyz - vEyeP;',
   '\t\tfloat d = max( length( to ), 1e-4 );',
   '\t\tsum += alBlastColour[ i ].rgb * aboardShare( N, to / d, V ) / ( alBlastColour[ i ].w * d + alBlastAt[ i ].w * d * d );',
+  '\t}',
+  `\tfor ( int i = 0; i < ${MOST_MOD_LIGHTS}; i ++ ) {`,
+  '\t\tif ( i >= alModLights ) break;',
+  '\t\tvec3 to = alModLightAt[ i ].xyz - vEyeP;',
+  '\t\tfloat d = max( length( to ), 1e-4 );',
+  '\t\tvec3 L = to / d;',
+  '\t\tfloat share = aboardShare( N, L, V );',
+  '\t\tif ( share <= 0.0 ) continue;',
+  '\t\tfloat cone = 1.0;',
+  '\t\tif ( alModLightCone[ i ].x > -0.999 ) {',
+  '\t\t\tfloat over = dot( - L, alModLightDir[ i ].xyz ) - alModLightCone[ i ].x;',
+  '\t\t\tfloat wide = alModLightDir[ i ].w - alModLightCone[ i ].x;',
+  '\t\t\tfloat t = wide <= 1e-5 ? ( over > 0.0 ? 1.0 : 0.0 ) : clamp( over / wide, 0.0, 1.0 );',
+  '\t\t\tcone = t * t * ( 3.0 - 2.0 * t );',
+  '\t\t}',
+  '\t\tfloat denom = alModLightColour[ i ].w * d + alModLightAt[ i ].w * d * d;',
+  '\t\tsum += alModLightColour[ i ].rgb * share * cone / max( denom, 1e-4 );',
   '\t}',
   '\treturn clamp( sum, 0.0, 1.0 );',
   '}',

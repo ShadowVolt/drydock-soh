@@ -975,6 +975,9 @@ export const PIE_KEYS: readonly (readonly string[])[] = Object.freeze(
 /** Renames the row a list has its focus on. Fixed, as in every list of files: it is the list's own, and only while the focus is there. */
 export const RENAME_KEY = 'F2';
 
+/** Deletes the row a list has its focus on. */
+export const DELETE_KEY = 'Delete';
+
 /** Whether this is a Mac, where the app's Ctrl shortcuts are Cmd. */
 const IS_MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
 

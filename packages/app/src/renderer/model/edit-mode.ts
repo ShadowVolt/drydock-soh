@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Edit mode in the view, as Blender's: Tab on one Hull or Mesh part shows its points, edges and faces; 1, 2 and 3 pick
+// Edit mode in the view, as Blender's: Tab on one editable part (list, quad, state, or path) shows its points, edges and faces; 1, 2 and 3 pick
 // the select mode; a click picks, Shift+click toggles, Alt+click takes a loop; A, Alt+A and Ctrl+I; Shift+G opens
 // Select Similar; M opens Merge and X or Delete the Delete menu. A press is the view's (press.ts, as in object mode): a
 // drag on the pick moves, turns or resizes it, the Select tool picks what it drags first, and a drag from anything
@@ -20,7 +20,8 @@
 // the ring of faces through the edge under the pointer (core's faceLoop, asked once per edge) with the cut drawn across
 // it.
 //
-// It opens on Hull, Mesh and Room parts, and on the game's side: walked spaces, hull voids and barriers with all of the above, what the game's rules say
+// It opens on all 4 editable part kinds (list, quad, state, and path): mesh-base, Room, void and barrier parts, single-quad
+// parts (transform only), state parts (Door, LandingGear, Lift, Turret) on their active state, and walk paths/ladders/fences
 // against their shape marked as it is dragged (part-troubles.ts), and walk paths and ladders by their two ends, where an
 // end that comes to another path's joins it exactly. Those show through the ship, so their points are drawn and picked
 // through it too, and Mesh's menus have nothing to do on a path.
@@ -65,6 +66,7 @@ import { BodyState } from './body/body-state';
 import { bodyTopology, drawnPlaces, isCutter } from './body/body-topology';
 import { adoptEnds, adoptTopology, EditSelection, edgesOfFace, inBox, keptCut, lineInSight, nearestElement, pointsOfFace, topologyOfPart, type ElementMode, type KeptCut } from './edit-selection';
 import type { DragFrame, LoopCuts, ToolEdit } from './hull-tools';
+import { partCapabilities, type PartCapabilities } from '../view/part-capabilities';
 import { partRows, rowOf } from '../view/part-rows';
 import { overlayDepthTest } from '../../shared/display-state';
 
@@ -281,9 +283,6 @@ export function pickForTweak(sel: EditSelection, element: number): void {
   sel.click(element, false);
 }
 
-const EDITABLE = new Set(['Hull', 'Mesh', 'Room', 'RoomVoid', 'HullVoid', 'Barrier', 'Window']);
-/** Those with two ends in place of faces. */
-const PATHS = new Set(['PathWalk', 'PathLadder']);
 /** How near another path's end, in pixels, a dragged end joins it. */
 const JOINT_PX = 10;
 /** How near its rim, in pixels, a click opens a cut: as near as a point or an edge is taken (nearestElement). */
@@ -292,15 +291,15 @@ const RIM_PX = 12;
 const HOVER_MS = 40;
 
 /**
- * The part Tab opens edit mode on: the active part of the selection `ids` when it is one with points to edit, else what to
- * say instead (TEXT.model.editNeedsOne with no part, its key from `keymap`; editWrongType naming any other, with its
- * name from companion `c`).
+ * The part Tab opens edit mode on: the active part of the selection `ids` when it is one of the 4 editable kinds
+ * (`list`, `quad`, `state`, `path`), else what to say instead (TEXT.model.editNeedsOne with no part, its key from
+ * `keymap`; editWrongType naming any other, with its name from companion `c`).
  */
 export function editTarget(d: api.Design, ids: readonly number[], active: number | null, keymap: readonly Binding[] = KEYMAP, c: api.Companion = api.EMPTY_COMPANION): { part: number } | { refused: string } {
   if (!ids.length || active === null) return { refused: withKeys(TEXT.model.editNeedsOne, keymap) };
   const p = rowOf(d, active);
   if (!p) return { refused: withKeys(TEXT.model.editNeedsOne, keymap) };
-  if (!EDITABLE.has(p.typeName) && !PATHS.has(p.typeName)) return { refused: TEXT.model.editWrongType(rowLabel(p, c)) };
+  if (!partCapabilities(p.type).canEdit) return { refused: TEXT.model.editWrongType(rowLabel(p, c)) };
   return { part: p.id };
 }
 
@@ -310,15 +309,28 @@ function labelOf(host: DocumentHost, id: number): string {
   return p ? rowLabel(p, host.companion) : TEXT.parts.gone;
 }
 
+/** The active state id stored on a `state` part (Door, LandingGear, Lift, Turret); undefined for other kinds. */
+function activeStateOf(d: api.Design, id: number): number | undefined {
+  const p = api.getPart(d, id);
+  if (!p || p.kind !== 'state') return undefined;
+  return api.storedStates(d, id)?.current;
+}
+
 /**
- * The faces edit mode works on for part `id`: the ones the game draws, which for a Hull, Mesh or Room part are its own; a
- * walked space's, hull void's or barrier's stored ones, which nothing draws; for a path an empty list whose welded view is its two ends.
+ * The faces edit mode works on for part `id`: for a list or quad part, the ones the game draws (or stored ones); for a
+ * state part, its active state's faces (`state` when given); for a path, an empty list whose welded view is its two ends.
  */
-function facesOfPart(d: api.Design, id: number): readonly api.Face[] | null {
+function facesOfPart(d: api.Design, id: number, state?: number): readonly api.Face[] | null {
   const p = rowOf(d, id);
   if (!p) return null;
-  if (PATHS.has(p.typeName)) return endsAsFaces(d, id);
-  if (!EDITABLE.has(p.typeName)) return null;
+  const caps = partCapabilities(p.type);
+  if (!caps.canEdit) return null;
+  if (caps.isPathEditable) return endsAsFaces(d, id);
+  if (caps.isStateEditable) {
+    const st = state ?? activeStateOf(d, id);
+    if (st !== undefined) return api.stateShownFaces(d, id, st)?.faces ?? api.facesOf(d, id, st);
+    return api.facesOf(d, id);
+  }
   return api.shownFaces(d, id)?.faces ?? api.facesOf(d, id);
 }
 
@@ -501,6 +513,8 @@ const DELETE_KINDS: Record<Exclude<DeleteId, 'collapse'>, readonly [ElementMode,
 export class EditMode implements ElementPress, ToolEdit {
   private sel: EditSelection | null = null;
   private faces: readonly api.Face[] | null = null;
+  /** The active state being edited when open on a `state` part (Door, LandingGear, Lift, Turret). */
+  private activeState: number | undefined = undefined;
   private unsub: () => void = () => undefined;
   private readonly overlay: EditOverlay;
   /** What is worked on while the open part keeps its points, lines and areas: every step goes out by its `commits`. */
@@ -595,10 +609,36 @@ export class EditMode implements ElementPress, ToolEdit {
     return () => void this.listeners.delete(fn);
   }
 
-  /** Whether the edited part is a path or ladder, which has ends and no faces. */
-  private get onPath(): boolean {
+  /** Capabilities of the currently edited part, or null in object mode. */
+  private get caps(): PartCapabilities | null {
     const p = this.sel && rowOf(this.o.host().design, this.sel.part);
-    return p != null && PATHS.has(p.typeName);
+    return p ? partCapabilities(p.type) : null;
+  }
+  /** Whether the edited part is a path, ladder, or fence, which has ends and no faces. */
+  private get onPath(): boolean {
+    return this.caps?.isPathEditable === true;
+  }
+  /** Whether the edited part is a single-quad part (transform only). */
+  get onQuad(): boolean {
+    return this.caps?.kind === 'quad';
+  }
+  /** Whether the edited part is a state part (Door, LandingGear, Lift, Turret). */
+  get onState(): boolean {
+    return this.caps?.isStateEditable === true;
+  }
+  /** Whether topology-mutating tools are allowed on the edited part. */
+  get canEditTopology(): boolean {
+    return this.caps?.canEditTopology === true;
+  }
+  /** The active state id when editing a state part; undefined otherwise. */
+  get editingState(): number | undefined {
+    return this.activeState;
+  }
+  /** Refusal message when topology editing isn't allowed on the current part, else null. */
+  private topologyRefusal(): string | null {
+    if (this.onPath) return TEXT.interior.gameParts.pathOnly;
+    if (this.onQuad) return TEXT.model.quadNoTopology;
+    return null;
   }
   /** Whether the pick is a path's ends, which have nothing to slide along. */
   get onEnds(): boolean {
@@ -641,8 +681,10 @@ export class EditMode implements ElementPress, ToolEdit {
    */
   private enter(id: number): void {
     const d = this.o.host().design;
-    const faces = facesOfPart(d, id);
+    const state = activeStateOf(d, id);
+    const faces = facesOfPart(d, id, state);
     if (!faces) return this.o.status(TEXT.model.editWrongType(labelOf(this.o.host(), id)), 'problem');
+    this.activeState = state;
     this.faces = faces;
     this.moves.clear();
     this.lastMark = this.o.host().mark;
@@ -664,6 +706,7 @@ export class EditMode implements ElementPress, ToolEdit {
     this.picked();
     this.changed();
     if (this.onPath) this.o.status(TEXT.interior.gameParts.pathEnds);
+    else if (this.onQuad) this.o.status(TEXT.model.quadNoTopology);
     else if (this.body.room?.record.seen.kind === 'run') this.o.status(TEXT.interior.shapeRoom.hallway);
     else this.o.status(TEXT.model.editHint);
     this.offLook = this.body.room ? this.o.pane.onDraw(() => this.look()) : () => undefined;
@@ -790,7 +833,7 @@ export class EditMode implements ElementPress, ToolEdit {
     const s = this.sel;
     const ends = s && this.onPath ? api.pathEnds(d, s.part) : null;
     if (!s || !ends) return setOpenPath(null);
-    const others = partRows(d).flatMap((p) => (PATHS.has(p.typeName) && p.id !== s.part ? (api.pathEnds(d, p.id) ?? []) : []));
+    const others = partRows(d).flatMap((p) => (partCapabilities(p.type).isPathEditable && p.id !== s.part ? (api.pathEnds(d, p.id) ?? []) : []));
     const { viewport } = this.o.pane;
     setOpenPath({
       part: s.part,
@@ -832,6 +875,7 @@ export class EditMode implements ElementPress, ToolEdit {
     this.offDisplay = () => undefined;
     setOpenPath(null);
     this.mirrored = undefined;
+    this.activeState = undefined;
     this.faces = null;
     this.moves.clear();
     this.o.host().tell({ type: 'editing', part: null });
@@ -979,8 +1023,10 @@ export class EditMode implements ElementPress, ToolEdit {
     if (inPlace) this.moves.renamed(this.lastMark, now);
     const step = inPlace ? undefined : this.moves.stepped(this.lastMark, now, by);
     this.lastMark = now;
-    const faces = facesOfPart(d, s.part);
-    if (!faces || (!faces.length && !this.onPath)) return this.leave(TEXT.model.partGone);
+    const state = activeStateOf(d, s.part);
+    this.activeState = state;
+    const faces = facesOfPart(d, s.part, state);
+    if (!faces || (!faces.length && !this.onPath && !this.onState)) return this.leave(TEXT.model.partGone);
     const part = rowOf(d, s.part);
     if (part && (part.hidden || part.locked)) return this.leave(TEXT.model.leftHidden);
     this.follow(s.part);
@@ -1426,7 +1472,8 @@ export class EditMode implements ElementPress, ToolEdit {
   openMerge(px: readonly [number, number] = this.menuAt()): void {
     const s = this.sel;
     if (!s) return;
-    if (this.onPath) return this.o.status(TEXT.interior.gameParts.pathOnly, 'problem');
+    const refused = this.topologyRefusal();
+    if (refused) return this.o.status(refused, 'problem');
     const units = this.o.units();
     this.menu.show(this.o.pane.element, px, TEXT.edit.mergeTitle, mergeChoices(s.mode, s.picked.length, s.orderKnown, units, this.o.keymap()), (c, typed) => {
       if (this.sel !== s) return;
@@ -1440,9 +1487,9 @@ export class EditMode implements ElementPress, ToolEdit {
       // At centre and Collapse move the points: the merged ones stay picked, as in Blender (MoveMemory).
       const moves = c.id === 'centre' || c.id === 'collapse' ? mergeMoves(s.topology, s.pointIndices(), c.id) : [];
       if (distanceFt === null) {
-        void this.stepWithPickBack(s, c.label, () => mergeEdit(s.part, elements, c.id as 'centre' | 'first' | 'last' | 'collapse', this.live(), this.links()), moves, this.o.status, mergedLine);
+        void this.stepWithPickBack(s, c.label, () => mergeEdit(s.part, elements, c.id as 'centre' | 'first' | 'last' | 'collapse', this.live(), this.links(), this.editingState), moves, this.o.status, mergedLine);
       } else {
-        void this.stepWithPickBack(s, c.label, () => mergeEdit(s.part, elements, { distanceFt }, this.live(), this.links()), moves, byDistanceStatus(this.o.status, distanceFt, units), mergedLine);
+        void this.stepWithPickBack(s, c.label, () => mergeEdit(s.part, elements, { distanceFt }, this.live(), this.links(), this.editingState), moves, byDistanceStatus(this.o.status, distanceFt, units), mergedLine);
       }
     });
   }
@@ -1455,7 +1502,8 @@ export class EditMode implements ElementPress, ToolEdit {
   openDelete(px: readonly [number, number] = this.menuAt()): void {
     const s = this.sel;
     if (!s) return;
-    if (this.onPath) return this.o.status(TEXT.interior.gameParts.pathOnly, 'problem');
+    const refused = this.topologyRefusal();
+    if (refused) return this.o.status(refused, 'problem');
     this.menu.show(this.o.pane.element, px, TEXT.edit.deleteTitle, deleteChoices(s.mode, s.picked.length), (c) => this.deleteOrDissolve(s, c));
   }
 
@@ -1463,7 +1511,8 @@ export class EditMode implements ElementPress, ToolEdit {
   openDissolve(px: readonly [number, number] = this.menuAt()): void {
     const s = this.sel;
     if (!s) return;
-    if (this.onPath) return this.o.status(TEXT.interior.gameParts.pathOnly, 'problem');
+    const refused = this.topologyRefusal();
+    if (refused) return this.o.status(refused, 'problem');
     this.menu.show(this.o.pane.element, px, TEXT.edit.dissolveTitle, dissolveChoices(s.mode, s.picked.length), (c) => this.deleteOrDissolve(s, c));
   }
 
@@ -1471,12 +1520,13 @@ export class EditMode implements ElementPress, ToolEdit {
   shade(a: ShadingAction): void {
     const s = this.sel;
     if (!s) return;
-    if (this.onPath) return this.o.status(TEXT.interior.gameParts.pathOnly, 'problem');
+    const refused = this.topologyRefusal();
+    if (refused) return this.o.status(refused, 'problem');
     if (s.topology.ids) return this.shadeLines(s, a);
     const kind = SHADING[a][0];
     const elements = s.elementsAs(kind);
     if (!elements) return this.o.status(s.picked.length ? TEXT.edit.noWhole[kind] : TEXT.edit.nothingPicked, 'problem');
-    void this.stepWithPickBack(s, TEXT.actions[a], () => shadingEdit(a, s.part, elements, this.live(), this.links()));
+    void this.stepWithPickBack(s, TEXT.actions[a], () => shadingEdit(a, s.part, elements, this.live(), this.links(), this.editingState));
   }
 
   /**
@@ -1504,20 +1554,22 @@ export class EditMode implements ElementPress, ToolEdit {
   joinFaces(): void {
     const s = this.sel;
     if (!s) return;
-    if (this.onPath) return this.o.status(TEXT.interior.gameParts.pathOnly, 'problem');
+    const refused = this.topologyRefusal();
+    if (refused) return this.o.status(refused, 'problem');
     const elements = s.elementsAs('faces');
     if (!elements) return this.o.status(s.picked.length ? TEXT.edit.noWhole.faces : TEXT.edit.nothingPicked, 'problem');
     // Areas become one as their lines go, which is what dissolving them does.
-    if (s.topology.areas) return void this.stepWithPickBack(s, TEXT.actions['mesh.joinFaces'], () => dissolveEdit(s.part, elements, this.live(), this.links()));
-    void this.stepWithPickBack(s, TEXT.actions['mesh.joinFaces'], () => joinFacesEdits(s.part, elements, this.live(), this.links()), [], this.o.status, joinedLine);
+    if (s.topology.areas) return void this.stepWithPickBack(s, TEXT.actions['mesh.joinFaces'], () => dissolveEdit(s.part, elements, this.live(), this.links(), this.editingState));
+    void this.stepWithPickBack(s, TEXT.actions['mesh.joinFaces'], () => joinFacesEdits(s.part, elements, this.live(), this.links(), this.editingState), [], this.o.status, joinedLine);
   }
 
   /** Mesh › Join Flat Faces: every flat area of the edited part, one undo step. The pick stays. */
   joinFlat(): void {
     const s = this.sel;
     if (!s) return;
-    if (this.onPath) return this.o.status(TEXT.interior.gameParts.pathOnly, 'problem');
-    void this.stepWithPickBack(s, TEXT.actions['mesh.joinFlat'], () => joinFlatEdits([s.part], this.live(), this.links()), [], this.o.status, joinedLine);
+    const refused = this.topologyRefusal();
+    if (refused) return this.o.status(refused, 'problem');
+    void this.stepWithPickBack(s, TEXT.actions['mesh.joinFlat'], () => joinFlatEdits([s.part], this.live(), this.links(), this.editingState), [], this.o.status, joinedLine);
   }
 
   /** A Delete or Dissolve menu entry `c` chosen on pick `s`. */
@@ -1526,13 +1578,13 @@ export class EditMode implements ElementPress, ToolEdit {
     if (c.id === 'collapse') {
       const elements = s.elements();
       if (!elements) return this.o.status(TEXT.edit.nothingPicked, 'problem');
-      return void this.stepWithPickBack(s, c.label, () => mergeEdit(s.part, elements, 'collapse', this.live(), this.links()), mergeMoves(s.topology, s.pointIndices(), 'collapse'), this.o.status, mergedLine);
+      return void this.stepWithPickBack(s, c.label, () => mergeEdit(s.part, elements, 'collapse', this.live(), this.links(), this.editingState), mergeMoves(s.topology, s.pointIndices(), 'collapse'), this.o.status, mergedLine);
     }
     const [kind, del] = DELETE_KINDS[c.id];
     const elements = s.elementsAs(kind);
     if (!elements) return this.o.status(kind === 'points' ? TEXT.edit.nothingPicked : TEXT.edit.noWhole[kind], 'problem');
-    if (del) void this.stepWithPickBack(s, TEXT.edit.deleteStep[kind], () => deleteEdit(s.part, elements, this.live(), this.links()));
-    else void this.stepWithPickBack(s, c.label, () => dissolveEdit(s.part, elements, this.live(), this.links()));
+    if (del) void this.stepWithPickBack(s, TEXT.edit.deleteStep[kind], () => deleteEdit(s.part, elements, this.live(), this.links(), this.editingState));
+    else void this.stepWithPickBack(s, c.label, () => dissolveEdit(s.part, elements, this.live(), this.links(), this.editingState));
   }
 
   /**

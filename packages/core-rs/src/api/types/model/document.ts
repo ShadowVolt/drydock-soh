@@ -88,7 +88,7 @@ export interface OverlayFollow {
 }
 
 /** The parts of a companion an edit can change. */
-export type CompanionKey = 'stationSets' | 'probes' | 'references' | 'symmetry' | 'links' | 'sketches' | 'names' | 'hiddenFaces' | 'doors' | 'library' | 'props' | 'surface' | 'systems' | 'newPartType' | 'rooms' | 'groups' | 'folding' | 'drawings' | 'guide' | 'ignored' | 'firingPoints';
+export type CompanionKey = 'stationSets' | 'probes' | 'references' | 'symmetry' | 'links' | 'sketches' | 'names' | 'hiddenFaces' | 'doors' | 'library' | 'props' | 'surface' | 'systems' | 'newPartType' | 'rooms' | 'groups' | 'folding' | 'drawings' | 'guide' | 'ignored' | 'firingPoints' | 'systemMarkers' | 'modPacks';
 
 export interface Command {
     readonly label: string;

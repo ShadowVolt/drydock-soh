@@ -207,6 +207,7 @@ const SIGNATURES: &[(&str, &str)] = &[
     ("paintLost", "(design, companion, room, surfaces, innerWalls)"),
     ("paintOfAttr", "(attr, themeColors?)"),
     ("paletteReport", "(design, companion)"),
+    ("partKindOf", "(type)"),
     ("partModule", "(design, id)"),
     ("partPlaces", "(design, companion)"),
     ("partReference", "(typeOrName)"),

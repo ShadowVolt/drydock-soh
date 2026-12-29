@@ -16,7 +16,7 @@ mod walk;
 use self::net::{chords, parting, pieces, share_places, with_hidden};
 use self::walk::{key, On, Stopped, Surface, Unit, Way};
 use crate::build::body::tools::{in_ship, OnNet, Tool};
-use crate::build::hull::edits::{editable_part, remade_in_place};
+use crate::build::hull::edits::{editable_part_state, remade_in_place_state, take_state_opt};
 use crate::build::hull::faces::FaceKind;
 use crate::build::hull::frames::point_text;
 use crate::build::hull::kernel::{bary_corner, center, mesh_faces, new_group, HullMesh, MeshTri, NEW_FACE, NO_GROUP};
@@ -28,7 +28,7 @@ use crate::build::hull::slice::given_back;
 use crate::build::hull::thin::first_fault;
 use crate::build::hull::welded_view::welded_view;
 use crate::format::errors::SohError;
-use crate::format::parts::PartId;
+use crate::format::parts::{PartId, StateId};
 use crate::given::plural;
 use crate::mesh::Mesh;
 use crate::model::args::{in_front, quoted};
@@ -45,7 +45,12 @@ pub fn register(makers: &mut Makers) {
     makers.own("knifeCut", |a, _| {
         let id = a.id(0)?;
         let what = format!("can't cut with the knife in part {id}");
-        Ok(Arc::new(KnifeCut { id, lines: knife_lines(&a.value(1)?.unwrap_or(Value::Undef), &what)? }))
+        let (state, raw) = take_state_opt(&a.value(1)?.unwrap_or(Value::Undef), &what)?;
+        let op = KnifeCut { id, lines: knife_lines(&raw, &what)? };
+        Ok(match state {
+            None => Arc::new(op),
+            Some(state) => Arc::new(KnifeCutAtState { inner: op, state }),
+        })
     });
 }
 
@@ -467,6 +472,43 @@ pub struct KnifeCut {
     pub lines: Vec<KnifeLine>,
 }
 
+struct KnifeCutAtState {
+    inner: KnifeCut,
+    state: StateId,
+}
+
+impl KnifeCut {
+    fn run_state<'a>(&'a self, before: &'a State, cx: &mut Cx, state: Option<StateId>) -> Result<Made<'a>, SohError> {
+        let id = self.id;
+        let what = format!("can't cut with the knife in part {id}");
+        // A body that keeps its lines (C).
+        if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
+            return Ok(made);
+        }
+        let (faces, st) = editable_part_state(before.design(), id, state, &what)?;
+        let r = knife_faces(faces, &self.lines, &what)?;
+        let mut notes = vec![format!("cut {} of part {id} into {}", plural(f64::from(r.parted), "face", "faces"), r.pieces)];
+        if r.left_off > 0 {
+            notes.push(format!("{} ended inside a face and parted nothing, so {} left off", plural(f64::from(r.left_off), "line", "lines"), if r.left_off == 1 { "it was" } else { "they were" }));
+        }
+        remade_in_place_state(before, id, st, &r.faces, notes).map_err(|e| in_front(&what, e))
+    }
+}
+
+impl Op for KnifeCutAtState {
+    fn label(&self) -> String {
+        self.inner.label()
+    }
+
+    fn on_net(&self) -> OnNet<'_> {
+        self.inner.on_net()
+    }
+
+    fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
+        self.inner.run_state(before, cx, Some(self.state))
+    }
+}
+
 impl Op for KnifeCut {
     fn label(&self) -> String {
         format!("Knife cut in part {}", self.id)
@@ -477,18 +519,7 @@ impl Op for KnifeCut {
     }
 
     fn run<'a>(&'a self, before: &'a State, cx: &mut Cx) -> Result<Made<'a>, SohError> {
-        let id = self.id;
-        let what = format!("can't cut with the knife in part {id}");
-        // A body that keeps its lines (C).
-        if let Some(made) = in_ship(self, self.id, before, cx, &what)? {
-            return Ok(made);
-        }
-        let r = knife_faces(editable_part(before.design(), id, &what)?, &self.lines, &what)?;
-        let mut notes = vec![format!("cut {} of part {id} into {}", plural(f64::from(r.parted), "face", "faces"), r.pieces)];
-        if r.left_off > 0 {
-            notes.push(format!("{} ended inside a face and parted nothing, so {} left off", plural(f64::from(r.left_off), "line", "lines"), if r.left_off == 1 { "it was" } else { "they were" }));
-        }
-        remade_in_place(before, id, &r.faces, notes).map_err(|e| in_front(&what, e))
+        self.run_state(before, cx, None)
     }
 }
 

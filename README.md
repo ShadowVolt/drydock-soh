@@ -33,7 +33,7 @@ It's designed for use by anyone, regardless of one's prior experience in 3D mode
 
 When you're done, walk aboard and fly your ship in Preview Mode, just like in the game!
 
-Additionally: live **Systems** volume and module budgets, **OBJ / glTF / STL** import, a reusable **Prop & Room Library**, one-click **Finalize** for the game, and optional **[Claude Code](docs/claude-pane.md)** integration (disabled unless you turn it on). Spacecraft only for now; buildings are not supported yet. (But are planned for later!)
+Additionally: live **Systems** volume and module budgets, **OBJ / glTF / STL** import, a reusable **Prop & Room Library**, a built-in **Mod Manager** and OpenShores mod support (bundled mod loader and signed kit mods, API 1.2, live Preview, first-class mod objects/displays/behaviors, and Play with Mods), one-click **Finalize** for the game, and optional **[Claude Code](docs/claude-pane.md)** integration (disabled unless you turn it on). Spacecraft only for now; buildings are not supported yet. (But are planned for later!)
 
 ## Download
 

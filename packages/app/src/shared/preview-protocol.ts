@@ -10,7 +10,7 @@
 // **Matrices cross as the core has them (rust: model/mat4.rs): row by row, the place at [3], [7] and [11].** three.js keeps
 // them column by column. One function turns them, `threeOf` in renderer/preview/between.ts, and nothing else may.
 import type { Allocation } from '@drydock-soh/core/api';
-import type { Ops, PreviewBehaves, PreviewChange, PreviewChoices, PreviewPlace, PreviewOrders, PreviewUnitOrder, PreviewDoes, PreviewEntered, PreviewFrame, PreviewGround, PreviewHands, PreviewKept, PreviewPerson, PreviewUndid } from '@drydock-soh/core-rs';
+import type { Ops, PreviewBehaves, PreviewChange, PreviewChoices, PreviewPlace, PreviewOrders, PreviewUnitOrder, PreviewDoes, PreviewEntered, PreviewFrame, PreviewGround, PreviewHands, PreviewKept, PreviewModShip, PreviewPerson, PreviewUndid } from '@drydock-soh/core-rs';
 import type * as api from '@drydock-soh/core/api';
 import type { Mat4 } from '@drydock-soh/core/api';
 import type { ShipPicture } from './ship-picture';
@@ -95,6 +95,10 @@ export type PreviewAsk =
   | { readonly type: 'fight' }
   /** The estimate at this distance, with rounds of this quality (by bay), answered by an 'estimate'. The ship doesn't go on for it. */
   | { readonly type: 'estimate'; readonly quality: number; readonly rounds: Readonly<Record<number, number>>; readonly rangeM: number; readonly speedMs: number }
+  /** The ship as mods see it, for their displays, answered by a 'modShip'. The ship doesn't go on for it. Asked ten times a second at the most, and never without a tagged face. */
+  | { readonly type: 'modShip' }
+  /** The triangles of its hull, for mods with `shape` in their uses, answered by a 'modHull'. Asked once a run. */
+  | { readonly type: 'modHull' }
   /** The end of the run. Not answered. A worker is ended without it. */
   | { readonly type: 'leave' };
 
@@ -141,6 +145,10 @@ export type PreviewSays =
   | { readonly type: 'fight'; readonly fight: PreviewFightList }
   /** `rangeM`: the distance it was asked for. */
   | { readonly type: 'estimate'; readonly estimate: PreviewEstimateAnswer['estimate']; readonly checked: string | null; readonly rangeM: number }
+  /** The answer to a 'modShip'. */
+  | { readonly type: 'modShip'; readonly ship: PreviewModShip }
+  /** `preview.modHull`'s. */
+  | { readonly type: 'modHull'; readonly xyz: Float32Array }
   /** The running ship can't take these volumes: a new start can. In the core's words, for the log. */
   | { readonly type: 'notTuned'; readonly text: string }
   /** The core said no. `fault`: not in words for the user, but a mistake of Drydock's, for the log. */

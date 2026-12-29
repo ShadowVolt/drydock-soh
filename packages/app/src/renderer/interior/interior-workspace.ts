@@ -35,6 +35,7 @@ import { SceneOutliner } from '../outliner/scene-outliner';
 import { requestRoomOwned, scenePartsOf } from '../outliner/scene-parts';
 import { Follower } from './follow';
 import { Joints } from './joint-record';
+import { roomsLocked } from './room-edits';
 import { renameRoom } from './room-names';
 import { standInRoom } from './stand-in';
 import { roomRefOf } from '../../shared/interior-protocol';
@@ -51,6 +52,7 @@ import type { InteriorJob } from '../../shared/interior-menu';
 import type { RoomsView } from '../../shared/interior-protocol';
 import type { InteriorChange, InteriorState } from './state';
 import { Shelf } from './shelf';
+import { getFurnishModRegistry } from './shelf-furnish';
 import { ThingCard } from './things/thing-card';
 import { deleteHeld } from './hands/delete-held';
 import { handEntries } from './hands/menu';
@@ -84,6 +86,7 @@ class InteriorTab {
   private readonly offs: (() => void)[] = [];
   private readonly stand: StandIn;
   private readonly rooms: InteriorPanel;
+  private readonly syncFloors: () => void;
   private readonly crewList: CrewList;
   private readonly card: Card;
   /** A joint alone, where it is picked and no room it is of. */
@@ -141,11 +144,34 @@ class InteriorTab {
       parts: () => scenePartsOf(d.host()),
       selectedParts: () => d.ctx.selection.ids,
       selectedRooms: () => d.state.rooms,
+      activePart: () => d.ctx.selection.active,
+      activeRoom: () => d.state.activeRoom,
+      units: () => d.ctx.units(),
+      floors: () => ({ floors: d.state.floors, floor: d.state.floor, hasFloors: d.state.hasFloors }),
+      onStepFloor: (by) => void d.ctx.actions.run(by > 0 ? 'floor.up' : 'floor.down', d.ctx.view.mode),
+      onShowWholeShip: () => d.state.showFloor(null),
+      keyTip: d.ctx.keyTip,
+      keymap: d.ctx.keymap,
+      lockedMessage: () => roomsLocked(d.host().companion),
+      canUseKeys: () => !d.ctx.view.busy() && !d.held.holding && d.state.tool === null,
       showGameParts: () => d.ctx.gameParts?.shown() ?? false,
       onToggleGameParts: () => d.ctx.gameParts?.set(!(d.ctx.gameParts?.shown() ?? false)),
       onPickPart: (id, mods) => {
+        const partsNow = scenePartsOf(d.host());
+        const byId = new Map(partsNow.map((p) => [p.id, p]));
+        const info = byId.get(id);
+        if (info?.hidden) {
+          d.ctx.status(TEXT.outliner.cantSelectHidden, 'warning');
+          return;
+        }
+        if (info?.locked) {
+          d.ctx.status(TEXT.outliner.cantSelectLocked, 'warning');
+          return;
+        }
+        const isDeselect = mods.ctrl && !mods.shift && d.ctx.selection.ids.includes(id);
+        if (d.state.rooms.length) d.state.pickRooms([]);
         const owner = d.state.view?.rooms.find((r) => r.own.includes(id) || r.contents.includes(id));
-        if (owner) {
+        if (owner && !isDeselect) {
           d.state.enterRoom(owner.id);
           d.ctx.status(TEXT.outliner.insideStatus(owner.name, labelOf(d.host(), id) ?? `#${id}`));
         }
@@ -155,12 +181,51 @@ class InteriorTab {
           const from = d.ctx.selection.active === null ? -1 : ids.indexOf(d.ctx.selection.active);
           if (to !== -1 && from !== -1) {
             const [lo, hi] = from <= to ? [from, to] : [to, from];
-            d.ctx.selection.set([...new Set([...d.ctx.selection.ids, ...ids.slice(lo, hi + 1)])], true);
+            const range = ids.slice(lo, hi + 1).filter((pid) => {
+              const p = byId.get(pid);
+              return p !== undefined && !p.hidden && !p.locked;
+            });
+            if (range.length === 0) return;
+            const next = mods.ctrl ? [...new Set([...d.ctx.selection.ids, ...range])] : range;
+            d.ctx.selection.set(next, true);
             return;
           }
         }
-        if (mods.ctrl) d.ctx.selection.toggle([id]);
-        else d.ctx.selection.set([id], true);
+        if (mods.ctrl) {
+          const cur = new Set(d.ctx.selection.ids);
+          if (cur.has(id)) cur.delete(id);
+          else cur.add(id);
+          d.ctx.selection.set([...cur], true);
+        } else {
+          d.ctx.selection.set([id], true);
+        }
+      },
+      onPickGroup: (_groupKey, memberIds, mods) => {
+        const byId = new Map(scenePartsOf(d.host()).map((p) => [p.id, p]));
+        const selectable = memberIds.filter((id) => {
+          const p = byId.get(id);
+          return p !== undefined && !p.hidden && !p.locked;
+        });
+        if (!selectable.length) {
+          const existing = memberIds.map((id) => byId.get(id)).filter((p): p is NonNullable<typeof p> => p !== undefined);
+          if (existing.some((p) => p.hidden)) d.ctx.status(TEXT.outliner.cantSelectHidden, 'warning');
+          else if (existing.some((p) => p.locked)) d.ctx.status(TEXT.outliner.cantSelectLocked, 'warning');
+          return;
+        }
+        if (d.ctx.view.edit.on) d.ctx.view.edit.toggle();
+        if (d.state.rooms.length) d.state.pickRooms([]);
+        if (mods.ctrl) {
+          const cur = new Set(d.ctx.selection.ids);
+          const allSelected = selectable.every((id) => cur.has(id));
+          if (allSelected) {
+            for (const id of selectable) cur.delete(id);
+          } else {
+            for (const id of selectable) cur.add(id);
+          }
+          d.ctx.selection.set([...cur], true);
+        } else {
+          d.ctx.selection.set(selectable, true);
+        }
       },
       onPickRoom: (roomId, mods) => {
         if (mods.ctrl || mods.shift) {
@@ -172,6 +237,11 @@ class InteriorTab {
           d.state.pickRooms([roomId]);
         }
       },
+      onPickRoomGroup: (_groupKey, roomIds, mods) => {
+        if (!roomIds.length) return;
+        const add = mods.ctrl || mods.shift;
+        d.state.pickRooms(roomIds, !add ? 'only' : roomIds.every((id) => d.state.rooms.includes(id)) ? 'toggle' : 'add');
+      },
       onDeleteRoom: (roomIds) => {
         d.state.pickRooms(roomIds);
         void d.ctx.actions.run('interior.deleteRoom', d.ctx.view.mode);
@@ -180,18 +250,59 @@ class InteriorTab {
         const label = roomId === null ? TEXT.interior.roomPart.removeFromRoom : TEXT.interior.roomPart.moveToRoom(d.state.row(roomId)?.name ?? null);
         void commitEditsOrReport(d.host(), label, [api.setPartRoom(partIds, roomId === null ? null : roomRefOf(roomId))], d.ctx.status);
       },
+      onDropPartToGroup: (partIds, groupKey) => {
+        if (!partIds.length) return;
+        const host = d.host();
+        if (groupKey !== null) {
+          void commitEditsOrReport(host, TEXT.things.groupStep, [api.setGroup(groupKey, { add: partIds })], d.ctx.status);
+          return;
+        }
+        const idSet = new Set(partIds);
+        const edits: api.Edit[] = [];
+        for (const [k, g] of Object.entries(host.companion.groups ?? {})) {
+          const remove = g.parts.filter((id) => idSet.has(id));
+          if (remove.length > 0) edits.push(api.setGroup(k, { remove }));
+        }
+        if (edits.length > 0) {
+          void commitEditsOrReport(host, TEXT.things.ungroupStep, edits, d.ctx.status);
+        }
+      },
       onSyncRoomGroups: (roomId) => {
         const label = TEXT.interior.roomPart.syncGroups(d.state.row(roomId)?.name ?? null);
         void commitEditsOrReport(d.host(), label, [api.syncRoomGroups(roomRefOf(roomId))], d.ctx.status);
       },
       onToggleFlag: (ids, flag, on) => {
-        for (const id of ids) d.ctx.view.shown.setFlag(id, flag, on);
+        if (ids.length > 0) d.ctx.view.shown.flagAll(ids, flag, on);
       },
       onHoverRoom: (roomId) => d.held.pointRoom(roomId),
       onRenameRoom: (roomId, name) => {
         const why = renameRoom(d, roomId, name, () => sol.update());
         if (why) d.ctx.status(why, 'warning');
       },
+      onRenameGroup: (groupKey, name) => {
+        const trimmed = name.trim();
+        if (!trimmed) return;
+        void commitEditsOrReport(d.host(), TEXT.things.renameStep, [api.setGroup(groupKey, { name: trimmed })], d.ctx.status);
+      },
+      onGroup: () => {
+        if (!d.ctx.selection.ids.length) {
+          d.ctx.status(TEXT.menu.needsParts, 'warning');
+          return;
+        }
+        if (d.state.rooms.length) d.state.pickRooms([]);
+        void d.ctx.actions.run('object.group', d.ctx.view.mode);
+      },
+      onUngroup: () => {
+        if (!d.ctx.selection.ids.length) {
+          d.ctx.status(TEXT.menu.needsParts, 'warning');
+          return;
+        }
+        if (d.state.rooms.length) d.state.pickRooms([]);
+        void d.ctx.actions.run('object.ungroup', d.ctx.view.mode);
+      },
+      canGroup: () => (d.ctx.view.edit.on ? TEXT.outliner.groupDisabledEdit : !d.ctx.selection.ids.length ? TEXT.menu.needsParts : (d.ctx.actions.available('object.group', d.ctx.view.mode) ?? TEXT.outliner.groupDisabledEdit)),
+      canUngroup: () => (d.ctx.view.edit.on ? TEXT.outliner.groupDisabledEdit : !d.ctx.selection.ids.length ? TEXT.menu.needsParts : (d.ctx.actions.available('object.ungroup', d.ctx.view.mode) ?? TEXT.outliner.groupDisabledEdit)),
+      onStatus: (msg) => d.ctx.status(msg, 'warning'),
       onStandInRoom: (roomId) => void standInRoom(d, roomId),
       onSelectLink: (link) => {
         const room = link.rooms.find((r) => r !== null);
@@ -211,8 +322,10 @@ class InteriorTab {
         if (on) costs.changed();
         sol.update();
       },
+      registry: () => ctx.modRegistry ?? getFurnishModRegistry(),
       requestOwned: (roomId) => requestRoomOwned(d.host(), roomId),
     });
+    this.syncFloors = () => sol.syncFloors();
     this.rooms = add({
       element: sol.element,
       update: (what) => {
@@ -271,6 +384,9 @@ class InteriorTab {
     ctx.view.element.append(this.empty);
     const strips = frameStrips();
     if (strips) add(new Shelf(d, strips.shelf));
+    if (!ctx.modRegistry) {
+      void getFurnishModRegistry().refresh().catch(() => undefined);
+    }
     this.element.append(center, right, splitter(this.element));
 
     // A shape added here starts as a Mesh: it stands in a room.
@@ -278,7 +394,11 @@ class InteriorTab {
     this.offs.push(() => addsIn(ADD_WORKSPACE), () => showShapeShelf(false));
     this.offs.push(
       state.onChange((what) => this.changed(what)),
+      ctx.view.onUnits(() => sol.update()),
+      ctx.view.edit.onChange(() => sol.syncActions()),
+      ctx.actions.onChange(() => sol.syncActions()),
       ctx.selection.onChange(() => {
+        sol.refreshSelection();
         this.thingsChanged();
         // What was just added, or picked in a list, may stand over the cut.
         if (ctx.selection.ids.length && work.cut.hides(ctx.selection.ids)) ctx.status(TEXT.interior.aboveCut, 'warning');
@@ -334,6 +454,7 @@ class InteriorTab {
   private changed(what: ReadonlySet<InteriorChange>): void {
     for (const p of this.panels) p.update(what);
     this.stand.update(what);
+    if (what.has('view') || what.has('floor')) this.syncFloors();
     if (what.has('view') || what.has('design')) this.showFigures();
     if (what.has('snap')) this.snap.changed();
     // An open tool says itself what it waits for.

@@ -927,7 +927,7 @@ group('rooms 3: shapes, the hull and groups', (made) => {
     await a.key('Control+g');
     // The name that is offered is taken as it is. A group is no part and no room, so what is drawn stays the same.
     await a.unseen('the group', () => a.key('Enter'));
-    const line = a.win.locator('.rooms-list .room-row:not([data-room])').first();
+    const line = a.win.locator('.sol-root .sol-row:not([data-room-id])').first();
     await expect.poll(() => line.isVisible(), { timeout: 10_000 }).toBe(true);
     await a.nothing();
     await line.click();

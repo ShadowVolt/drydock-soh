@@ -7,4 +7,6 @@ export interface InsetOptions {
     width: number;
     /** 'region' (the default): one border round the region's edge; 'each': every face inset on its own. */
     mode?: 'region' | 'each';
+    /** Target state mesh for State parts. */
+    state?: number;
 }

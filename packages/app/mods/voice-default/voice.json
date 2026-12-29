@@ -1,0 +1,59 @@
+{
+  "alert_red": [
+    "alert_red.ogg"
+  ],
+  "alert_yellow": [
+    "alert_yellow.ogg"
+  ],
+  "alert_green": [
+    "alert_green.ogg"
+  ],
+  "missile_incoming": [
+    "missile_incoming.ogg"
+  ],
+  "shields_half": [
+    "shields_half.ogg"
+  ],
+  "shields_low": [
+    "shields_low.ogg"
+  ],
+  "shields_down": [
+    "shields_down.ogg"
+  ],
+  "hull_75": [
+    "hull_75.ogg"
+  ],
+  "hull_50": [
+    "hull_50.ogg"
+  ],
+  "hull_25": [
+    "hull_25.ogg"
+  ],
+  "hull_10": [
+    "hull_10.ogg"
+  ],
+  "system_damaged": [
+    "system_damaged.ogg"
+  ],
+  "system_lost": [
+    "system_lost.ogg"
+  ],
+  "power_low": [
+    "power_low.ogg"
+  ],
+  "fuel_low": [
+    "fuel_low.ogg"
+  ],
+  "life_support_low": [
+    "life_support_low.ogg"
+  ],
+  "ftl_charging": [
+    "ftl_charging.ogg"
+  ],
+  "ftl_ready": [
+    "ftl_ready.ogg"
+  ],
+  "ftl_engaged": [
+    "ftl_engaged.ogg"
+  ]
+}

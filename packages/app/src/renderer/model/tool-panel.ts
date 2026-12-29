@@ -43,6 +43,7 @@ import { knifeHost, type KnifeHost } from './knife-tool';
 import { asideOf, isPlaneField, planeNode, planeStraight, planeValue, planeWith, PLANE_FIELDS, SIDE_BUTTONS, SIDES, WAY_BUTTONS, wayLit } from './slice-rows';
 import { pickMoves, ToolDrag, type PickCarry, type Rows } from './tool-drag';
 import { ToolRun } from './tool-run';
+import { isHullOrMeshLike, partCapabilities } from '../view/part-capabilities';
 import { ownBox, partRows, rowOf, type PartRow } from '../view/part-rows';
 import { gameKinds } from '../view/game-parts';
 
@@ -1014,7 +1015,7 @@ export class ToolPanel {
     const d = this.ctx.session.host.design;
     const hullOrMesh = (id: number): PartRow | null => {
       const p = rowOf(d, id);
-      return p && (['Hull', 'Mesh', 'Window'].includes(p.typeName) || keptRoomOf(this.ctx.session.host.companion, id)) ? p : null;
+      return p && (partCapabilities(p.type).canPullFace || keptRoomOf(this.ctx.session.host.companion, id)) ? p : null;
     };
     const picked = this.ctx.selection.ids.filter((id) => hullOrMesh(id));
     // A room is opened in edit mode without its walls being selected.
@@ -1087,7 +1088,7 @@ export class ToolPanel {
     const partId = this.targets()[0];
     const partBox = partId === undefined ? null : ownBox(design, partId);
     const game = gameKinds(design, companion);
-    const rows = partRows(design).filter((p) => p.id !== partId && !p.hidden && p.faces && !game.has(p.id) && (p.typeName === 'Hull' || p.typeName === 'Mesh' || p.typeName === 'Window'));
+    const rows = partRows(design).filter((p) => p.id !== partId && !p.hidden && p.faces && !game.has(p.id) && isHullOrMeshLike(p.type));
     rows.sort((a, b) => {
       const ah = a.typeName === 'Hull' ? 0 : 1;
       const bh = b.typeName === 'Hull' ? 0 : 1;

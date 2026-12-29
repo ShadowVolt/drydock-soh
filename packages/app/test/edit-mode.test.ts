@@ -169,7 +169,7 @@ describe('edit mode rules', () => {
     expect(altClickIsLoop([100, 100], [100, 104.5])).toBe(false);
   });
 
-  it('edit mode opens on one active hull, mesh, room or game part, and says why not otherwise', () => {
+  it('edit mode opens on one active hull, mesh, room or state part, and says why not otherwise', () => {
     const d = api.applyEdits(api.newDesign('spacecraft', 'T'), [
       api.addPartOfType('Hull', { faces: api.box([0, 0, 0], [1, 1, 1]) }),
       api.addPartOfType('Mesh', { faces: api.box([2, 0, 0], [3, 1, 1]) }),
@@ -181,9 +181,9 @@ describe('edit mode rules', () => {
     expect(editTarget(d, [room.id], room.id)).toEqual({ part: room.id });
     expect(editTarget(d, [1], 1)).toEqual({ part: 1 });
     expect(editTarget(d, [1, 2], 2)).toEqual({ part: 2 });
+    expect(editTarget(d, [door.id], door.id)).toEqual({ part: door.id });
     expect(editTarget(d, [], null)).toEqual({ refused: withKeys(TEXT.model.editNeedsOne, KEYMAP) });
-    const r = editTarget(d, [door.id], door.id);
-    expect('refused' in r && r.refused).toBe(TEXT.model.editWrongType(partWords(d, api.EMPTY_COMPANION, door.id)!));
+    expect(editTarget(d, [9999], 9999)).toEqual({ refused: withKeys(TEXT.model.editNeedsOne, KEYMAP) });
   });
 
   it("a drag box replaces the pick, adds with Shift and takes away with Ctrl, as Blender's Select Box tool", () => {

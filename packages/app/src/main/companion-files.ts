@@ -13,6 +13,15 @@ import { systemSaid } from './file-guard';
 import { samePath } from './grants';
 import { layersListed, type LayerListed } from './layer-files';
 import { unsavedNameProblem } from './texture-files';
+import { inspectBundledPacks, type InspectedBundledPack } from './soh-mod-packs';
+
+export { inspectBundledPacks };
+export type { InspectedBundledPack };
+
+/** Inspects optional trailing `DRMODPK\x1a` bundled packs in a `.SoH` file without writing to disk or executing anything. */
+export function bundledPacksOf(file: Uint8Array, installed: ReadonlyMap<string, string>, publicKey?: string): readonly InspectedBundledPack[] {
+  return inspectBundledPacks(file, installed, publicKey);
+}
 
 /** What the page sends with a save: the companion's text (null when none is kept), what to put over another file, and whether the file it came from was unreadable. */
 export interface CompanionData {

@@ -14,4 +14,6 @@ export interface SubdivideOptions {
     creaseDeg?: number;
     creases?: readonly CreaseEdge[];
     maxTriangles?: number;
+    /** Target state mesh for State parts. */
+    state?: number;
 }

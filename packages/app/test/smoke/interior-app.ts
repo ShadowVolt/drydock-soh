@@ -150,7 +150,7 @@ export class InteriorApp {
   ask<K extends InteriorKind>(ask: InteriorAsk<K>): Promise<{ ok: true; found: InteriorAsks[K]['answer'] }> {
     return this.win.evaluate((q) => window.drydockTest!.askInterior(q as never), ask as never) as never;
   }
-  names = (): Promise<string[]> => this.win.evaluate(() => [...document.querySelectorAll('.room-row[data-room] .name')].map((r) => r.textContent!.trim()));
+  names = (): Promise<string[]> => this.win.evaluate(() => [...document.querySelectorAll('.sol-row[data-room-id] .sol-label')].map((r) => r.textContent!.trim()));
   async room(name: string): Promise<api.RoomRecord> {
     const r = Object.values((await this.now())?.record?.rooms ?? {}).find((x) => x.name === name);
     if (!r) throw new Error(`no room is called ${name}`);
@@ -267,7 +267,7 @@ export class InteriorApp {
     await expect.poll(this.names, { timeout: 10_000 }).toContain(name);
   }
   async pick(name: string): Promise<void> {
-    await this.win.locator('.room-row', { hasText: name }).first().click();
+    await this.win.locator('.sol-row', { hasText: name }).first().click();
     await expect.poll(async () => (await this.now())!.rooms.length, { timeout: 5_000 }).toBe(1);
   }
   /** Ctrl+Z or Ctrl+Shift+Z until `until` holds, `most` times. */
@@ -285,7 +285,7 @@ export class InteriorApp {
   /** Looks at `at` from the way `from` (from it to the eye), `high` feet of the ship from the view's foot to its head. The ship is shown whole, unless `cut` leaves it cut over the floor shown. */
   async look(at: P3, from: P3, high: number, cut = false): Promise<void> {
     if (!cut) {
-      const whole = this.win.locator('.rooms-list button', { hasText: TEXT.interior.floors.whole });
+      const whole = this.win.locator('.sol-root button', { hasText: TEXT.interior.floors.whole });
       if ((await whole.isVisible()) && (await whole.isEnabled())) await whole.click();
     }
     const [x, y, z] = times(from, 1 / far(from));
@@ -444,7 +444,7 @@ export class InteriorApp {
   }
   /** Picks rooms by a click on their rows. */
   async pickRooms(...rooms: readonly string[]): Promise<void> {
-    for (const [i, r] of rooms.entries()) await this.win.locator(`.room-row[data-room="${r}"]`).click(i ? { modifiers: ['Shift'] } : {});
+    for (const [i, r] of rooms.entries()) await this.win.locator(`.sol-row[data-room-id="${r}"]`).click(i ? { modifiers: ['Shift'] } : {});
     await expect.poll(async () => [...(await this.now())!.rooms].sort(), { timeout: 5_000 }).toEqual([...rooms].sort());
   }
   /** Clicks what is written there on an opened row of the card. */

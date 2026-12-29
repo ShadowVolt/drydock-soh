@@ -5,4 +5,6 @@
 export interface LoopCutOptions {
     count?: number;
     at?: number;
+    /** Target state mesh for State parts. */
+    state?: number;
 }

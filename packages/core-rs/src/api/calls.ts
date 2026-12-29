@@ -15,7 +15,7 @@ import type {
   FaceAttributes, FaceColourOptions, FaceFigures, FaceRef, FaceTexture, FinalizeResult, FinalizeStep, FitReport, HullVolumeParts, ImageCallBudget,
   ImageCompressor, ImagePreview, ImportOptions, ImportReport, Island, KitPiece, KitPlacement, LaidLayer, LayerBytes, LayerTrouble, LeafFrame, LibraryInput, LibraryRef, MaskAsIf,
   LiftStop, LiveSymmetry, Mat4, MeasureFacts, MemoryReport, MeshElements, MirrorPlane, MisplacedLayers, ModuleInfo, ModuleSystemName, NewPartOptions, NewPartType, OffsetSearch,
-  OwnedJob, OwnedState, PackOptions, PackPlan, PaletteReport, RoomOffers, Part, PartFamily, PartGeometry, PartModule, PartOverride, PathBlock, PathGraph, PathNetwork,
+  OwnedJob, OwnedState, PackOptions, PackPlan, PaletteReport, RoomOffers, Part, PartFamily, PartGeometry, PartKind, PartModule, PartOverride, PathBlock, PathGraph, PathNetwork,
   PictureOptions, PixelDelta, PlacedPart, PlacedProp, PlacedProps, PlacedRooms, PlacingCost, PlannedSlot, PlateScreen, ProbeEnd, Problem, PropDef, PropLibrary, PropListing,
   PropPlacement, PropStatus, PropTarget, Raster, Rebalanced, RecoveryLeftOut, ReferenceFit, ReferenceFitOptions, ReferenceImage, ReferencePlane, ReferenceView,
   RenderOptions, ReportLine, ReportSection, RoomsEntry, Route, RouteExplanation, SavedProbe, ScreenLayoutName, ScreenOptions, ScreenOutline, ScreenPlateOptions,
@@ -29,7 +29,7 @@ import type { FILLET_PAINTS } from './types/build/hull/fillet-trim';
 import type { LoftCaps } from './types/build/hull/loft';
 import type { ProfileSpec } from './types/build/hull/profiles';
 import type { SimilarBy } from './types/build/hull/similar';
-import type { IgnoreMark } from './types/companion';
+import type { IgnoreMark, ModPackRef } from './types/companion';
 import type { Axis, Shading, Vec2, WedgeSlope } from './types/build/shapes';
 import type { FaceOwn } from './types/companion/surface-uv';
 import type { FaceType } from './types/format/geometry';
@@ -1181,6 +1181,20 @@ export function guideStepsDone(c: Companion): ReadonlySet<string> {
  */
 export function setIgnored(marks: readonly IgnoreMark[], on: boolean): CompanionEdit {
   return ask('setIgnored', [marks, on]);
+}
+
+/**
+ * CompanionEdit setSystemMarkers(markers): sets Preview-only coordinates for unplaced systems, or clears them with null. One undo step.
+ */
+export function setSystemMarkers(markers: Readonly<Record<string, Vec3>> | null): CompanionEdit {
+  return ask('setSystemMarkers', [markers]);
+}
+
+/**
+ * CompanionEdit setModPacks(packs): sets lightweight mod/asset pack metadata references (no binary bytes), or clears them with null or []. One undo step.
+ */
+export function setModPacks(packs: readonly ModPackRef[] | null): CompanionEdit {
+  return ask('setModPacks', [packs]);
 }
 
 /**
@@ -4460,6 +4474,14 @@ export function partFamily(type: number): PartFamily | null {
   return ask('partFamily', [type]);
 }
 
+/** Alias of partFamily. */
+export const partFamilyOf = partFamily;
+
+/** partKindOf(type): where a part of `type` keeps its geometry ('list', 'quad', 'state', or 'path'); null for an unknown type. */
+export function partKindOf(type: number): PartKind | null {
+  return ask('partKindOf', [type]);
+}
+
 /** canTransform(design, id): whether transformParts can move part `id`; every part can since turrets move too (Systems S1 Task 3), so false only for no such part. */
 export function canTransform(d: Design, id: number): boolean {
   return ask('canTransform', [d, id]);
@@ -4528,14 +4550,12 @@ export function staleEntries(d: Design, c: Companion): readonly StaleEntry[] {
 }
 
 /**
- * stationSets(design, companion?): each station's and console's set, by station id: the parts that make one terminal
- * with it. A part joins when it is a Mesh, post, or screen or icon other than a berth (never a Barrier), that transformParts can
- * move, whose box is no longer than SET_PART_MAX_FT on any side and whose box centre is within SET_REACH_FT of the
- * station's screen centre or crew spot; one whose group names a room other than the station's own is left out. A part
- * near several stations goes to the nearest, the lower id on a tie. Then the companion's adds and removes: an add takes
- * a part out of any other set (the lower station id keeps a part two entries add). Entries that name a part the design
- * doesn't hold, or can't be applied, are listed in `stale` and skipped (they stay in the companion). Moving a set is
- * transformParts(set.members, m). The rule: "Station sets". Plain data, a new copy.
+ * stationSets(design, companion?): each station's, console's, and turret's explicit set, by anchor id.
+ * Proximity auto-pairing is disabled; only the companion's explicit `add` overrides join a set (an add takes a part
+ * out of any other set, with the lower station id keeping a part two entries add). Entries that name a part the design
+ * doesn't hold, or can't be applied, are listed in `stale` and skipped (they stay in the companion); legacy `remove`
+ * entries referencing existing parts emit no stale warning. Moving a set is transformParts(set.members, m). Plain data,
+ * a new copy.
  */
 export function stationSets(d: Design, companion?: Companion | null): {
     readonly sets: readonly StationSet[];

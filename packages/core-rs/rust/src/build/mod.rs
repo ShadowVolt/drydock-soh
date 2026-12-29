@@ -26,6 +26,7 @@ pub mod kit;
 pub mod lifts;
 pub mod new_part;
 pub mod offset_search;
+pub mod part_convert;
 pub mod part_modules;
 pub mod paste;
 pub mod paths;

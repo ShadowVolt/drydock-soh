@@ -177,7 +177,7 @@ export class ViewPane {
    * was and whether the pointer has gone past a click's few pixels since. Null while no session runs or a keyed one does.
    */
   private handleDrag: { axis: HandleHit | null; pivot: api.Vec3; press: readonly [number, number]; moved: boolean } | null = null;
-  /** Edit mode on the active Hull or Mesh part (Tab); its picks and keys come first while it is on. */
+  /** Edit mode on the active editable part (Tab); its picks and keys come first while it is on. */
   readonly edit: EditMode;
   readonly pull: PullArrow; // the arrow out of picked faces, an open tool's handle, and the number at the pointer
   /** The Object and Mesh menus: the right click, the app menu's actions and the state main is told (context-menu.ts). */

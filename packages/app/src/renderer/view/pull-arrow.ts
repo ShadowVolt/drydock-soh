@@ -24,6 +24,7 @@ import { VIEW_COLOURS } from '../theme';
 import { DragNumber } from './drag-number';
 import { EVEN_PX, HANDLE_PX, toSegment } from './handles';
 import { isClick } from './navigation';
+import { partCapabilities } from './part-capabilities';
 import { rowOf } from './part-rows';
 import type { ViewPane } from './view-pane';
 
@@ -308,13 +309,13 @@ export class PullArrow implements HandlePress {
 
   // ------------------------------------------------------------ where it is
 
-  /** Whether the pick's own arrow shows: faces of a Hull or Mesh part, one of the tools with handles, and nobody who hides them. */
+  /** Whether the pick's own arrow shows: faces of a pullable part (list surface or state), one of the tools with handles, and nobody who hides them. */
   private get free(): boolean {
     const { edit } = this.pane;
     if (this.tool || !edit.on || this.pane.handlesOff || edit.selection?.mode !== 'faces') return false;
     if (!['select', 'move', 'rotate', 'scale'].includes(this.pane.activeTool)) return false;
-    const type = edit.part === null ? undefined : rowOf(this.pane.host.design, edit.part)?.typeName;
-    return type === 'Hull' || type === 'Mesh' || type === 'Window';
+    const row = edit.part === null ? null : rowOf(this.pane.host.design, edit.part);
+    return row !== null && partCapabilities(row.type).canPullFace;
   }
 
   /** The handle as it is now, or null for none. */

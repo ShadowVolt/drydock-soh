@@ -15,7 +15,7 @@ describe('SceneOutliner performance on 5,000 parts / 500 rooms', () => {
     dom.restore();
   });
 
-  it('avoids eager ownedStates diffs, bounds rendered DOM rows, and fetches lazily on expand', async () => {
+  it('avoids eager ownedStates diffs, bounds rendered DOM rows in both Rooms and Collections, and fetches lazily on expand', async () => {
     const rooms: RoomListRow[] = [];
     const parts: ScenePartInfo[] = [];
     let pid = 1;
@@ -82,17 +82,25 @@ describe('SceneOutliner performance on 5,000 parts / 500 rooms', () => {
     });
     document.body.append(ol.element);
 
-    // Collapsed: ZERO eager ownedStates calls and bounded DOM rows.
+    // Collapsed Rooms view: ZERO eager ownedStates calls and bounded DOM rows.
     expect(requestOwned).toHaveBeenCalledTimes(0);
     const domRows = ol.element.querySelectorAll('.sol-row');
     expect(domRows.length).toBeGreaterThan(0);
     expect(domRows.length).toBeLessThanOrEqual(80);
 
-    // Expanding ONE room calls requestOwned EXACTLY ONCE for that room.
+    // Expanding ONE room calls requestOwned EXACTLY ONCE for that room and keeps plumbing collapsed.
     const chevron = ol.element.querySelector('[data-action="expand"]') as HTMLButtonElement;
     chevron.click();
     await Promise.resolve();
     expect(requestOwned).toHaveBeenCalledTimes(1);
+    const plumbing = ol.element.querySelector('[data-subgroup="plumbing"]');
+    expect(plumbing).toBeTruthy();
+
+    // Switching to Collections keeps DOM virtualization bounded.
+    (ol.element.querySelector('[data-view="collections"]') as HTMLElement).click();
+    const colRows = ol.element.querySelectorAll('.sol-row');
+    expect(colRows.length).toBeGreaterThan(0);
+    expect(colRows.length).toBeLessThanOrEqual(80);
 
     ol.dispose();
   });

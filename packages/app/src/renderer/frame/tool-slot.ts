@@ -13,7 +13,7 @@ import { group } from './group';
  * What the slot can hold: the loft, a hull tool, the adjust-last panel of an Add, of Door › Make Door, of landing gear, of a turret,
  * or of a prop, File › Import's and Export's panels; and the Interior tab's and the Surface tab's tools and forms by their own names.
  */
-export type SlotId = 'loft' | HullToolOp | 'add' | 'door' | 'gear' | 'turret' | 'prop' | 'import' | 'export' | `interior.${string}` | `surface.${string}`;
+export type SlotId = 'loft' | HullToolOp | 'add' | 'door' | 'gear' | 'turret' | 'prop' | 'import' | 'export' | 'modMotion' | `interior.${string}` | `surface.${string}`;
 
 /** A tool as the slot has it. */
 export interface SlotTool {

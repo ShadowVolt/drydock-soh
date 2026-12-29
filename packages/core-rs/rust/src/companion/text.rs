@@ -430,6 +430,31 @@ fn read_value(text: &str, o: &ReadCompanionO) -> Result<ReadCompanionResult, Str
             firing = Some(v.clone());
         }
     }
+    if let Some(v) = raw.get("systemMarkers") {
+        if let Some(m) = obj(v) {
+            let (good, bad) = split(m, &mut w, "system marker", |k, v| {
+                let key = k.as_str().filter(|s| !s.is_empty()).ok_or_else(|| "the key must be a non-empty string".to_owned())?;
+                let pt = nums::<3>(Some(v)).ok_or_else(|| "it must be three finite numbers [x, y, z] in feet".to_owned())?;
+                Ok((Text::from(key), pt))
+            });
+            let rec: Rec<Vec3> = good.into_iter().collect();
+            c.system_markers = (!rec.is_empty()).then(|| Arc::new(rec));
+            u.system_markers = some_map(bad);
+        } else {
+            w.push("Left out the system markers: they aren't an object.".to_owned());
+            u.system_markers_value = Some(v.clone());
+        }
+    }
+    if let Some(v) = raw.get("modPacks") {
+        if let Some(l) = list(Some(v)) {
+            let (good, bad) = split_list(l, &mut w, "mod pack ref", read_mod_pack_ref);
+            c.mod_packs = (!good.is_empty()).then(|| Arc::new(good));
+            u.mod_packs = (!bad.is_empty()).then_some(bad);
+        } else {
+            w.push("Left out the mod packs: they aren't a list.".to_owned());
+            u.mod_packs_value = Some(v.clone());
+        }
+    }
     let joined = raw.get(faces::FACES_KEY).map(faces::read).unwrap_or_default();
     w.extend(joined.warnings);
     let known: Vec<&str> = ["drydock", "cursor", faces::FACES_KEY, game_textures::GAME_KEY].into_iter().chain(CompanionKey::ALL.iter().map(|k| k.name())).collect();
@@ -448,15 +473,44 @@ fn read_value(text: &str, o: &ReadCompanionO) -> Result<ReadCompanionResult, Str
     Ok(ReadCompanionResult { companion: Arc::new(c), readable: true, warnings: w, faces: joined.record })
 }
 
+fn read_mod_pack_ref(v: &Value) -> Result<ModPackRef, String> {
+    const ALLOWED: [&str; 4] = ["id", "version", "sha256", "url"];
+    let m = obj(v).ok_or("a mod pack ref is an object: { id, version, sha256, url? }")?;
+    if super::given::has_other_keys(m, &ALLOWED) {
+        return Err("only id, version, sha256, and url are allowed in companion modPacks".to_owned());
+    }
+    let id = text(m.get("id")).filter(|t| *t != "").ok_or("its id must be non-empty text")?;
+    let version = text(m.get("version")).filter(|t| *t != "").ok_or("its version must be non-empty text")?;
+    let sha = text(m.get("sha256")).ok_or("its sha256 must be 64 lowercase hex digits")?;
+    let sha_ok = sha.as_str().is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    if !sha_ok {
+        return Err("its sha256 must be 64 lowercase hex digits".to_owned());
+    }
+    let url = match m.get("url") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(text(Some(v)).filter(|t| *t != "").ok_or("its url must be non-empty text or null")?),
+    };
+    Ok(ModPackRef { id, version, sha256: sha, url })
+}
+
+fn write_mod_pack_ref(p: &ModPackRef) -> Value {
+    Out::new()
+        .put("id", text_value(&p.id))
+        .put("version", text_value(&p.version))
+        .put("sha256", text_value(&p.sha256))
+        .maybe("url", p.url.as_ref().map(text_value))
+        .done()
+}
+
 fn text_of(v: &Value) -> Option<Text> {
     text(Some(v))
 }
 
 fn any_unused(u: &UnusedEntries) -> bool {
     let maps = [&u.station_sets, &u.symmetry, &u.frames].iter().any(|m| !m.is_empty());
-    let extras = [&u.links, &u.part_names, &u.hidden_faces, &u.doors, &u.library, &u.library_keys, &u.props_keys, &u.surface_keys, &u.groups, &u.folding, &u.folding_keys, &u.drawings, &u.drawings_keys, &u.guide, &u.firing_points].iter().any(|m| m.is_some());
-    let values = [&u.cursor, &u.library_value, &u.props_value, &u.surface_value, &u.systems_value, &u.new_part_type_value, &u.rooms_value, &u.groups_value, &u.folding_value, &u.drawings_value, &u.guide_value, &u.ignored_value].iter().any(|v| v.is_some());
-    maps || extras || values || !u.probes.is_empty() || !u.references.is_empty() || u.sketches.is_some() || u.props.is_some() || u.surface.is_some() || u.rooms.is_some() || u.ignored.is_some()
+    let extras = [&u.links, &u.part_names, &u.hidden_faces, &u.doors, &u.library, &u.library_keys, &u.props_keys, &u.surface_keys, &u.groups, &u.folding, &u.folding_keys, &u.drawings, &u.drawings_keys, &u.guide, &u.firing_points, &u.system_markers].iter().any(|m| m.is_some());
+    let values = [&u.cursor, &u.library_value, &u.props_value, &u.surface_value, &u.systems_value, &u.new_part_type_value, &u.rooms_value, &u.groups_value, &u.folding_value, &u.drawings_value, &u.guide_value, &u.ignored_value, &u.system_markers_value, &u.mod_packs_value].iter().any(|v| v.is_some());
+    maps || extras || values || !u.probes.is_empty() || !u.references.is_empty() || u.sketches.is_some() || u.props.is_some() || u.surface.is_some() || u.rooms.is_some() || u.ignored.is_some() || u.mod_packs.is_some()
 }
 
 // ------------------------------------------------------------------ writing
@@ -594,6 +648,8 @@ pub fn write_beside(c: &Companion, joined: Option<&faces::FaceRecord>, o: Option
         .maybe("ignored", some_list(all(c.ignored.as_ref().map_or(&[][..], |l| l), ignored::write_mark, u.ignored.as_deref().unwrap_or(&[]))).or_else(|| u.ignored_value.clone()))
         .maybe("frames", some(id_record(Some(&u.frames), &c.frames, |m| num_list(m))))
         .maybe("firingPoints", some(id_record(u.firing_points.as_deref(), &c.firing_points, |p| p.map_or(Value::Null, |p| Value::Num(f64::from(p.0))))))
+        .maybe("systemMarkers", some(record(u.system_markers.as_deref(), c.system_markers.as_deref().unwrap_or(&Rec::new()), |pt| num_list(pt))).or_else(|| u.system_markers_value.clone()))
+        .maybe("modPacks", some_list(all(c.mod_packs.as_ref().map_or(&[][..], |l| l), write_mod_pack_ref, u.mod_packs.as_deref().unwrap_or(&[]))).or_else(|| u.mod_packs_value.clone()))
         .maybe(game_textures::GAME_KEY, game_textures::written(c))
         .maybe(faces::FACES_KEY, faces::written(joined, c.other.get(faces::FACES_KEY)))
         .maybe("cursor", c.cursor.filter(|p| *p != [0.0; 3]).map(|p| num_list(&p)).or_else(|| u.cursor.clone()));
@@ -670,4 +726,42 @@ pub fn write_companion(c: &Companion) -> Result<String, SohError> {
 /// The companion a text holds, or the empty one when it can't be read.
 pub fn read_companion(text: &str) -> Result<Arc<Companion>, SohError> {
     Ok(read(text, &ReadCompanionO::default()).companion)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_markers_and_mod_packs_roundtrip_without_blobs() {
+        let sha = "a".repeat(64);
+        let mut markers = Rec::new();
+        markers.insert(Text::from("fuel"), [10.0, 20.5, 3.0]);
+        let c = Companion {
+            system_markers: Some(Arc::new(markers)),
+            mod_packs: Some(Arc::new(vec![ModPackRef {
+                id: Text::from("announcer"),
+                version: Text::from("1.0.0"),
+                sha256: Text::from(sha.clone()),
+                url: Some(Text::from("https://example.org/announcer.zip")),
+            }])),
+            ..Companion::default()
+        };
+        let written = write(&c, None);
+        assert!(written.contains("\"drydock\": 1"));
+        assert!(written.contains("\"systemMarkers\""));
+        assert!(written.contains("\"modPacks\""));
+
+        let parsed = read(&written, &ReadCompanionO::default());
+        assert!(parsed.readable && parsed.warnings.is_empty(), "{:?}", parsed.warnings);
+        assert_eq!(parsed.companion.system_markers, c.system_markers);
+        assert_eq!(parsed.companion.mod_packs, c.mod_packs);
+
+        // Rejects embedded pack bytes or invalid sha256 in modPacks.
+        let bad = format!(r#"{{"drydock": 1, "modPacks": [{{"id": "x", "version": "1.0.0", "sha256": "{sha}", "bytes": "AAAA"}}]}}"#);
+        let res = read(&bad, &ReadCompanionO::default());
+        assert!(res.readable);
+        assert!(res.companion.mod_packs.is_none());
+        assert!(!res.warnings.is_empty());
+    }
 }

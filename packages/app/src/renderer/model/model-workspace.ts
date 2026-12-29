@@ -18,6 +18,8 @@ import type { SlotId, SlotTool } from '../frame/tool-slot';
 import type { ElementMode } from './edit-selection';
 import { editOptions } from './edit-options';
 import { ItemPanel } from '../view/item-panel';
+import { deleteParts } from '../view/context-menu';
+import { canExtractFaceToQuad, openPartTypePicker } from '../view/type-row';
 import { ReferencesPanel } from './references-panel';
 import { SketchesPanel } from './sketches-panel';
 import { SceneOutliner } from '../outliner/scene-outliner';
@@ -34,7 +36,21 @@ import { HULL_TOOLS, hullTool } from './hull-tools';
 import { markNamed, namedTool } from '../view/tool-name';
 import { ToolPanel } from './tool-panel';
 import { worksIn, type HullToolOp } from '../../shared/hull-tool-list';
-import { FloatingMenu } from '../view/floating-menu';
+import { FloatingMenu, menuPlace, openAlone } from '../view/floating-menu';
+import { surfaceHit } from '../view/landing';
+import { ModFeatureRegistry, type RegisteredModObject } from '../mods/feature-registry';
+import { buildModFallbackFaces } from '../mods/mod-geometry';
+import { removeBehaviorTag } from '../mods/tag-codec';
+import { ModMotionPanel, type ModMotionPlayback } from './mod-motion-panel';
+import {
+  buildModObjectPlacementTag,
+  modMotionMenuChoices,
+  modMotionSelection,
+  modObjectChoices,
+  placeModFaces,
+  type MenuChoice,
+  type ModMotionMenuId,
+} from './edit-menus';
 import { axisLook, takesSymmetry, turnSymmetry, type Axis } from './symmetry-switch';
 import { bothSides, onBothSides, setBothSides } from '../interior/hands/both-sides';
 import type { Workspace, WorkspaceContext } from '../workspaces';
@@ -43,6 +59,7 @@ import { transformHeader } from './transform-header';
 import { hiddenOn, shelfGroups, showFrameTab, type FrameGroup, type FrameTab } from './frame-tabs';
 import type { DisplayState } from '../../shared/display-state';
 import { ADD_ENTRIES, addEntryAvailable } from '../../shared/add-menu';
+import { movingPartRows } from '../../shared/model-menus';
 import { kitGame, AddMemory, AddPanel, AddRun, kitRows, shapeRows, shapeRun, type KitValues, type PanelRow, type RunCalls } from './add-panel';
 import { appSettings, changeSettings, settingsSoFar } from '../interior/app-settings';
 import { ADD_KINDS, addDefaults, type AddKind, type AddOptions } from './add-shapes';
@@ -66,6 +83,7 @@ import { keptMembers, makePropRows, makePropRun, propRunCalls, propTarget, updat
 import { dissolveSelected, makeLocalSelected, registerPropActions, revertSelected } from '../props/prop-actions';
 import { makeLibrary, propButton, propNotice, propRows, propRun, readPropLibrary, savedRoomKeys, type LibraryBlock, type PropValues } from '../props/prop-panel';
 import { madeParts } from '../view/made-parts';
+import { partCapabilities } from '../view/part-capabilities';
 import { partRows, rowOf } from '../view/part-rows';
 import { gearWithPiecesOut } from '../view/part-flags';
 
@@ -113,6 +131,7 @@ let panel: ItemPanel | null = null;
 let formCard: FormCard | null = null;
 /** What the picked points, lines or areas are, in edit mode. */
 let bodyCard: BodyCard | null = null;
+let panelExtract: { dispose(): void } | null = null;
 let refsPanel: ReferencesPanel | null = null;
 let sketchPanel: SketchesPanel | null = null;
 let outliner: { element: HTMLElement; dispose(): void } | null = null;
@@ -122,6 +141,30 @@ let held: WorkspaceContext | null = null;
 const shelfButtons = new Map<string, HTMLButtonElement>();
 /** Shift+A's Add menu. */
 const addMenu = new FloatingMenu();
+/** Searchable Add -> Mod Object… floating picker cleanup. */
+let closeModObjectPicker: (() => void) | null = null;
+/** Floating Moving Parts -> Mod Motion menu. */
+const modMotionMenu = new FloatingMenu();
+/** Live ModFeatureRegistry (shared once wired, else lazy default). */
+let modRegistry: ModFeatureRegistry | null = null;
+/** Live ModOverlays playback bridge (optional until attached). */
+let modMotionPlayback: ModMotionPlayback | null = null;
+/** Fallback playback flag used when ModOverlays is not attached yet. */
+let localModMotionPlaying = false;
+
+/** Supplies the live ModFeatureRegistry used by Add -> Mod Object… and ModMotionPanel. */
+export function setModFeatureRegistry(registry: ModFeatureRegistry | null): void {
+  modRegistry = registry;
+}
+
+/** Supplies the live ModOverlays playback bridge used by Play Mod Motion and ModMotionPanel. */
+export function setModMotionPlayback(playback: ModMotionPlayback | null): void {
+  modMotionPlayback = playback;
+}
+
+function activeModRegistry(): ModFeatureRegistry {
+  return (modRegistry ??= new ModFeatureRegistry());
+}
 /** The page's door preview (view/door-preview.ts), made with the shared frame: one per page, so one per tab. */
 let preview: DoorPreview | null = null;
 /** The page's door marks (view/door-marks.ts), made with the preview: one per page, so one per tab. */
@@ -1249,6 +1292,105 @@ function headerButton(name: IconName, word: string, tip: string, data: Record<st
   return b;
 }
 
+/** Returns the edited `list` part and stored face indices when extractable to a quad part, else null. */
+function extractableFaces(ctx: WorkspaceContext): { readonly part: number; readonly faces: number[] } | null {
+  const edit = ctx.view.edit;
+  const s = edit.selection;
+  if (!edit.on || edit.part === null || !s || s.mode !== 'faces' || !s.picked.length) return null;
+  const row = rowOf(ctx.session.host.design, s.part);
+  if (!row || partCapabilities(row.type).kind !== 'list') return null;
+  const faces = s.storedFaces();
+  if (!faces.length || !canExtractFaceToQuad(ctx.session.host.design, s.part, faces)) return null;
+  return { part: s.part, faces };
+}
+
+/** Creates a `Make Face into Part…` button synced with edit mode, face selection, and design changes. */
+function createExtractFaceButton(
+  ctx: WorkspaceContext,
+  className: string,
+  onVisibility?: (visible: boolean) => void,
+): { readonly element: HTMLButtonElement; dispose(): void } {
+  const edit = ctx.view.edit;
+  let closeFacePicker: (() => void) | null = null;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = className;
+  btn.dataset.action = 'make-face-into-part';
+  btn.textContent = TEXT.model.makeFaceIntoPart;
+  btn.title = TEXT.model.makeFaceIntoPartTip;
+  btn.hidden = true;
+  btn.addEventListener('mousedown', (e) => e.preventDefault());
+  btn.addEventListener('click', () => {
+    const target = extractableFaces(ctx);
+    if (!target) return;
+    closeFacePicker?.();
+    const handle = openPartTypePicker({
+      anchor: btn,
+      quadOnly: true,
+      showGameParts: ctx.gameParts?.shown() ?? false,
+      onPick: (targetType) => {
+        closeFacePicker = null;
+        void commitEditsOrReport(
+          ctx.session.host,
+          TEXT.partType.extractStep,
+          [api.extractFaceToPart(target.part, target.faces, targetType)],
+          ctx.status,
+        );
+      },
+      onClose: () => {
+        closeFacePicker = null;
+      },
+    });
+    closeFacePicker = () => handle.close();
+  });
+
+  let boundEditSel: typeof edit.selection = null;
+  let offEditSel: (() => void) | null = null;
+  let boundHost = ctx.session.host;
+  const sync = (): void => {
+    const row = edit.on && edit.part !== null ? rowOf(ctx.session.host.design, edit.part) : null;
+    const inFaces = edit.on && edit.part !== null && row !== null && partCapabilities(row.type).kind === 'list' && edit.selection?.mode === 'faces';
+    btn.hidden = !inFaces;
+    if (!inFaces) {
+      closeFacePicker?.();
+      closeFacePicker = null;
+      btn.disabled = true;
+    } else {
+      btn.disabled = extractableFaces(ctx) === null;
+    }
+    onVisibility?.(inFaces);
+  };
+  const rebindSelection = (): void => {
+    if (edit.selection !== boundEditSel) {
+      offEditSel?.();
+      boundEditSel = edit.selection;
+      offEditSel = boundEditSel?.onChange(sync) ?? null;
+    }
+    sync();
+  };
+  let offHost = boundHost.onChange(sync);
+  const offSession = ctx.session.onState(() => {
+    if (ctx.session.host !== boundHost) {
+      offHost();
+      boundHost = ctx.session.host;
+      offHost = boundHost.onChange(sync);
+    }
+    sync();
+  });
+  const offEdit = edit.onChange(rebindSelection);
+  rebindSelection();
+  return {
+    element: btn,
+    dispose: () => {
+      offEdit();
+      offEditSel?.();
+      offSession();
+      offHost();
+      closeFacePicker?.();
+    },
+  };
+}
+
 /**
  * The header's mode switch (Object, Edit), the three select modes (Points, Edges, Faces) and Options (edit-options.ts),
  * kept in step with the view's edit mode, and "Local view" while local view is on. The select modes and Options are
@@ -1289,6 +1431,7 @@ function fillHeader(ctx: WorkspaceContext): () => void {
   selects.append(...selectButtons);
   // Correct UVs and Show Triangles, kept by the view's edit mode for the window.
   const options = editOptions(ctx, () => !hiddenOn('correctUvs', tabNow));
+  const makeFace = createExtractFaceButton(ctx, 'hd-btn');
   const sym = symmetrySwitch(ctx);
   // "Local view" while it is on (View › Local View), as Blender's header names it.
   const local = document.createElement('span');
@@ -1301,7 +1444,7 @@ function fillHeader(ctx: WorkspaceContext): () => void {
   const offLocal = ctx.view.shown.onLocal(showLocal);
   const display = displayToggles(ctx);
   const choices = transformHeader(ctx);
-  ctx.row.fill([modes, selects, sym.element, choices.element, local], [display.element, options]);
+  ctx.row.fill([modes, selects, sym.element, choices.element, local], [display.element, options, makeFace.element]);
   frameGroups.modes = [modes];
   frameGroups.symmetry = [sym.element];
   frameGroups.transform = [choices.element];
@@ -1326,6 +1469,7 @@ function fillHeader(ctx: WorkspaceContext): () => void {
   const off = edit.onChange(show);
   return () => {
     off();
+    makeFace.dispose();
     offLocal();
     sym.dispose();
     choices.dispose();
@@ -1384,7 +1528,7 @@ const AXIS_TIPS: Readonly<Record<Axis, string>> = { x: TEXT.symmetry.axisXTip, y
 let chosenAxis: Axis = 'x';
 
 /**
- * The header's Symmetry switch, with its X, Y, Z choice beside it, for the active Hull or Mesh part or a room's walls (the edited one in
+ * The header's Symmetry switch, with its X, Y, Z choice beside it, for any symmetry-capable part or a room's walls (the edited one in
  * edit mode) in either mode. It reads the companion (DocumentHost.companion), so Claude's change to it and an undo show
  * at once; turnSymmetry does the switching (a question first when the halves differ). On the Interior tab, with no part
  * picked, it is the rooms': what the hands pull is made on both sides of the ship then (interior/hands/both-sides.ts).
@@ -1544,16 +1688,314 @@ export function registerAddMenu(r: ActionRegistry, show: () => void): () => void
   return r.register('add.menu', { run: () => show() }, 'object');
 }
 
+/** Launches surface/cursor placement for a chosen Mod Object, committing a single undo step via `api.addPartOfType('Mesh', ...)`. */
+export function startModObjectPlacement(ctx: WorkspaceContext, obj: RegisteredModObject): void {
+  closeTool();
+  if (ctx.view.edit.on) ctx.view.edit.toggle();
+  const host = ctx.session.host;
+  const tag = buildModObjectPlacementTag(obj);
+  const rawFaces = buildModFallbackFaces(obj.fallback, { sizeFt: obj.default_size_ft });
+
+  const commitAt = (at: readonly [number, number, number], normal: readonly [number, number, number]): void => {
+    const offset = obj.placement === 'wall' || obj.placement === 'surface' ? 0.01 : 0;
+    const faces = placeModFaces(rawFaces, at, normal, offset);
+    const before = new Set(partRows(host.design).map((p) => p.id));
+    void commitEditsOrReport(
+      host,
+      `Add ${obj.name}`,
+      [api.addPartOfType('Mesh', { faces }, undefined, { group: tag })],
+      ctx.status,
+    ).then((failed) => {
+      if (failed || ctx.session.host !== host) return;
+      const added = partRows(host.design).map((p) => p.id).filter((id) => !before.has(id));
+      if (added.length) ctx.selection.set(added);
+    });
+  };
+
+  if (obj.placement === 'point') {
+    commitAt(host.cursor, [0, 0, 1]);
+    return;
+  }
+
+  ctx.view.clickOnce(`Click on a hull or interior surface to place ${obj.name} (Esc to place at cursor).`, (px) => {
+    if (ctx.session.host !== host) return;
+    const hit = surfaceHit(ctx.view.scene, ctx.view.viewport.ray(px), ctx.view.shown.snapSkip());
+    if (hit) {
+      commitAt(hit.point, obj.placement === 'floor' ? [0, 0, 1] : hit.normal);
+    } else {
+      commitAt(host.cursor, [0, 0, 1]);
+    }
+  });
+}
+
+/** Opens a searchable floating picker of enabled placeable objects from `ModFeatureRegistry`. */
+export function openModObjectPicker(ctx: WorkspaceContext, px?: readonly [number, number]): void {
+  closeModObjectPicker?.();
+  const registry = activeModRegistry();
+  const at = px ?? ctx.view.pointer ?? [ctx.view.viewport.cssSize[0] / 2, ctx.view.viewport.cssSize[1] / 2];
+
+  const parent = ctx.view.element;
+  const el = document.createElement('div');
+  el.className = 'floating-menu fm-scroll';
+  el.dataset.role = 'mod-object-picker';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-label', 'Add Mod Object');
+
+  const head = document.createElement('div');
+  head.className = 'fm-title';
+  head.textContent = 'Mod Object…';
+
+  const searchRow = document.createElement('div');
+  searchRow.className = 'fm-row';
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.placeholder = 'Search mod objects…';
+  search.setAttribute('aria-label', 'Search mod objects');
+  searchRow.append(search);
+
+  const list = document.createElement('div');
+  el.append(head, searchRow, list);
+
+  const close = (): void => {
+    if (closeModObjectPicker !== close) return;
+    closeModObjectPicker = null;
+    alone();
+    window.removeEventListener('pointerdown', away, captureOpts);
+    window.removeEventListener('keydown', onKey, captureOpts);
+    window.removeEventListener('blur', close);
+    el.remove();
+  };
+
+  const renderList = (): void => {
+    const objs = registry.getObjects();
+    const choices = modObjectChoices(objs, search.value);
+    list.replaceChildren();
+    if (choices.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'fm-note';
+      empty.textContent = objs.length === 0
+        ? 'No mod objects are enabled. Enable a mod or pack in Mod Manager.'
+        : 'No matching mod objects.';
+      list.append(empty);
+      return;
+    }
+    for (const c of choices) {
+      if (c.heading) {
+        const heading = document.createElement('div');
+        heading.className = 'fm-note';
+        heading.textContent = c.heading;
+        list.append(heading);
+      }
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('role', 'menuitem');
+      b.dataset.id = c.id;
+      b.textContent = c.label;
+      if (c.tip) b.title = c.tip;
+      b.addEventListener('mousedown', (e) => e.preventDefault());
+      b.addEventListener('click', () => {
+        const picked = registry.getById(c.id);
+        close();
+        if (picked && 'fallback' in picked) {
+          startModObjectPlacement(ctx, picked as RegisteredModObject);
+        }
+      });
+      list.append(b);
+    }
+  };
+
+  const away = (e: Event): void => {
+    if (!el.contains(e.target as Node)) close();
+  };
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  };
+  const captureOpts = { capture: true };
+
+  search.addEventListener('input', renderList);
+  renderList();
+
+  el.style.left = `${Math.round(at[0])}px`;
+  el.style.top = `${Math.round(at[1])}px`;
+  parent.append(el);
+  const [left, top] = menuPlace(at, [el.offsetWidth, el.offsetHeight], [parent.clientWidth, parent.clientHeight]);
+  el.style.left = `${Math.round(left)}px`;
+  el.style.top = `${Math.round(top)}px`;
+  search.focus({ preventScroll: true });
+
+  const alone = openAlone(close);
+  closeModObjectPicker = close;
+  window.addEventListener('pointerdown', away, captureOpts);
+  window.addEventListener('keydown', onKey, captureOpts);
+  window.addEventListener('blur', close);
+
+  if (registry.getObjects().length === 0) {
+    void registry.refresh().then(() => {
+      if (closeModObjectPicker === close) renderList();
+    }).catch(() => undefined);
+  }
+}
+
+/** Opens `ModMotionPanel` in the shared tool slot for the single selected `Mesh`/`Hull` part. */
+export function openModMotion(ctx: WorkspaceContext): void {
+  ++adds;
+  closeTool();
+  if (ctx.view.edit.on) ctx.view.edit.toggle();
+  const host = ctx.session.host;
+  const sel = modMotionSelection(host.design, doorIds(ctx));
+  if (!sel.eligible || sel.partId === null) {
+    ctx.status(sel.why ?? 'Select a single Mesh or Hull part.', 'problem');
+    return;
+  }
+  let motionPanel: ModMotionPanel | null = null;
+  motionPanel = new ModMotionPanel({
+    ctx,
+    partId: sel.partId,
+    registry: activeModRegistry(),
+    playback: modMotionPlayback,
+    close: () => {
+      ctx.slot.closeOf(motionPanel);
+    },
+  });
+  const mode = ctx.view.edit;
+  fillSlot(ctx, 'modMotion', motionPanel, (close) => [
+    mode.onChange(() => {
+      if (mode.on) close();
+    }),
+  ]);
+}
+
+/** Toggles live mod motion playback via `ModOverlays.setPlayActive`. */
+export function playModMotion(ctx?: WorkspaceContext): boolean {
+  const next = modMotionPlayback ? !modMotionPlayback.isPlayActive() : !localModMotionPlaying;
+  localModMotionPlaying = next;
+  modMotionPlayback?.setPlayActive(next);
+  ctx?.status(next ? 'Mod motion playback started.' : 'Mod motion playback stopped.', 'note');
+  return next;
+}
+
+/** Removes the `#osm1-anim-...` tag from the selected `Mesh`/`Hull` part as one undo step. */
+export function removeModMotion(ctx: WorkspaceContext): void {
+  const host = ctx.session.host;
+  const sel = modMotionSelection(host.design, doorIds(ctx));
+  if (!sel.eligible || sel.partId === null || !sel.hasAnim) {
+    ctx.status(sel.why ?? 'Selected part has no motion tag.', 'problem');
+    return;
+  }
+  const row = rowOf(host.design, sel.partId);
+  if (!row) return;
+  const next = removeBehaviorTag(row.group, 'anim', activeModRegistry());
+  if (next === row.group) return;
+  void commitEditsOrReport(host, 'Remove Mod Motion', [api.setPartGroup(sel.partId, next || null)], ctx.status);
+}
+
+/** Returns the `Mod Motion` section choices for the `Moving Parts` menu. */
+export function modMotionChoicesFor(ctx: WorkspaceContext): MenuChoice<ModMotionMenuId>[] {
+  const sel = modMotionSelection(ctx.session.host.design, doorIds(ctx));
+  const playing = modMotionPlayback ? modMotionPlayback.isPlayActive() : localModMotionPlaying;
+  return modMotionMenuChoices(sel, playing);
+}
+
+/** Dispatches a `Mod Motion` menu action by id. */
+export function runModMotionMenuChoice(ctx: WorkspaceContext, id: ModMotionMenuId): void {
+  switch (id) {
+    case 'modMotion.add':
+    case 'modMotion.edit':
+      openModMotion(ctx);
+      break;
+    case 'modMotion.play':
+      playModMotion(ctx);
+      break;
+    case 'modMotion.remove':
+      removeModMotion(ctx);
+      break;
+  }
+}
+
+/** Opens a floating `Moving Parts` menu including Door, Landing Gear, Turret, and `Mod Motion` sections. */
+export function openMovingPartsModMotionMenu(ctx: WorkspaceContext, px?: readonly [number, number]): void {
+  const at = px ?? ctx.view.pointer ?? [ctx.view.viewport.cssSize[0] / 2, ctx.view.viewport.cssSize[1] / 2];
+  const ids = doorIds(ctx);
+  const baseRows = movingPartRows({
+    mode: ctx.view.mode,
+    parts: ids.length,
+    picked: ctx.view.edit.selection?.picked.length ?? 0,
+    linked: false,
+    door: doorSelection(ctx.session.host.design, ctx.session.host.companion, ids).kind,
+    gear: gearPick().kind,
+    turret: turretPick().kind,
+  });
+  const baseChoices: MenuChoice[] = [];
+  let pendingHeading: string | undefined;
+  let pendingSeparator = false;
+  for (const r of baseRows) {
+    if (r === 'line') {
+      pendingSeparator = true;
+      continue;
+    }
+    if ('heading' in r) {
+      pendingHeading = r.heading;
+      pendingSeparator = baseChoices.length > 0;
+      continue;
+    }
+    baseChoices.push({
+      id: r.action,
+      label: r.label,
+      enabled: r.enabled,
+      ...(pendingHeading ? { heading: pendingHeading } : {}),
+      ...(pendingSeparator ? { separator: true } : {}),
+      ...(r.checked ? { current: true } : {}),
+    });
+    pendingHeading = undefined;
+    pendingSeparator = false;
+  }
+  const choices: MenuChoice[] = [...baseChoices, ...modMotionChoicesFor(ctx)];
+  modMotionMenu.show(ctx.view.element, at, TEXT.menu.movingParts, choices, (c) => {
+    if (c.id.startsWith('modMotion.')) {
+      runModMotionMenuChoice(ctx, c.id as ModMotionMenuId);
+      return;
+    }
+    void ctx.actions.run(c.id as Parameters<typeof ctx.actions.run>[0], ctx.view.mode);
+  });
+}
+
 /** Shift+A: the Add menu at the pointer. */
 function openAddMenu(ctx: WorkspaceContext): void {
   const px = ctx.view.pointer ?? [ctx.view.viewport.cssSize[0] / 2, ctx.view.viewport.cssSize[1] / 2];
-  // Blender's Add menu: the shapes, then Loft and Kit Piece, each its action (so a menu bar click, F3 and this agree).
-  const choices = ADD_ENTRIES.map((e) => {
+  // Blender's Add menu: the shapes, then Loft, Kit Piece, Prop, Furniture, Mod Object…, and As Mesh.
+  const choices: MenuChoice[] = [];
+  for (const e of ADD_ENTRIES) {
     const can = ctx.actions.available(e.action, ctx.view.mode);
+    // Insert `Mod Object…` directly below `Furniture` and above `As Mesh`.
+    if (e.action === 'add.asMesh') {
+      choices.push({
+        id: 'add.modObject',
+        label: 'Mod Object…',
+        enabled: true,
+        tip: 'Place an object from enabled mods or packs',
+      });
+    }
     // The tick on "as Mesh (detail)" shows the part type the next shapes are added as.
-    return { id: e.action, label: TEXT.actions[e.action], enabled: can === true, ...(typeof can === 'string' ? { why: can } : {}), separator: e.action === 'tool.loft' || e.action === 'add.asMesh', ...(e.action === 'add.asMesh' && asMeshNow(ctx.session.host) ? { current: true } : {}) };
+    choices.push({
+      id: e.action,
+      label: TEXT.actions[e.action],
+      enabled: can === true,
+      ...(typeof can === 'string' ? { why: can } : {}),
+      separator: e.action === 'tool.loft' || e.action === 'add.asMesh',
+      ...(e.action === 'add.asMesh' && asMeshNow(ctx.session.host) ? { current: true } : {}),
+    });
+  }
+  addMenu.show(ctx.view.element, px, TEXT.menu.add, choices, (c) => {
+    if (c.id === 'add.modObject') {
+      openModObjectPicker(ctx, px);
+      return;
+    }
+    void ctx.actions.run(c.id as Parameters<typeof ctx.actions.run>[0], ctx.view.mode);
   });
-  addMenu.show(ctx.view.element, px, TEXT.menu.add, choices, (c) => void ctx.actions.run(c.id, ctx.view.mode));
 }
 
 export const modelWorkspace: Workspace = {
@@ -1591,23 +2033,75 @@ export const modelWorkspace: Workspace = {
     // Its group is there only while a picked part has a form.
     formCard = new FormCard(ctx, (on) => void (form.el.hidden = !on));
     form.body.append(formCard.element);
-    // And this one only while something is picked in edit mode.
-    bodyCard = new BodyCard(ctx, (on) => void (body.el.hidden = !on));
-    body.body.append(bodyCard.element);
+    // And this one while something is picked in edit mode, or while extracting faces in the Edit panel.
+    let bodyCardShown = false;
+    let panelExtractShown = false;
+    const syncBodyGroup = (): void => {
+      body.el.hidden = !(bodyCardShown || panelExtractShown);
+    };
+    bodyCard = new BodyCard(ctx, (on) => {
+      bodyCardShown = on;
+      syncBodyGroup();
+    });
+    const extractInPanel = createExtractFaceButton(ctx, 'body-extract-btn', (shown) => {
+      panelExtractShown = shown;
+      syncBodyGroup();
+    });
+    panelExtract = extractInPanel;
+    const extractWrap = document.createElement('div');
+    extractWrap.className = 'body-card';
+    extractWrap.append(extractInPanel.element);
+    body.body.append(bodyCard.element, extractWrap);
     refsPanel = new ReferencesPanel(ctx);
     references.body.append(refsPanel.element);
     // Its group is there only while the design has sketches, and starts closed.
     sketchPanel = new SketchesPanel(ctx, (are) => void (sketches.el.hidden = !are));
     sketches.body.append(sketchPanel.element);
     const roomListNow: { rows: readonly RoomListRow[]; selected: readonly RoomId[] } = { rows: [], selected: [] };
+    let syncingRoomSel = false;
     const roomFollower = new Follower<'rooms'>({
       host: () => ctx.session.host,
       ask: () => ({ kind: 'rooms' }),
       got: (view) => {
         roomListNow.rows = view.rooms;
+        const live = new Set(view.rooms.map((r) => r.id));
+        roomListNow.selected = roomListNow.selected.filter((id) => live.has(id));
         sol.update();
       },
     });
+    const deleteSelectedRooms = (roomIds: readonly RoomId[]): void => {
+      void (async () => {
+        const lockedWhy = roomsLocked(ctx.session.host.companion);
+        if (lockedWhy !== null) {
+          ctx.status(lockedWhy, 'warning');
+          return;
+        }
+        const deletable = roomIds.filter((id) => !isFound(id));
+        if (!deletable.length) {
+          if (ctx.selection.ids.length > 0) {
+            deleteParts(ctx.session.host, ctx.selection, ctx.status, ctx.view.shown.watchLeft(ctx.selection.whole));
+          }
+          roomListNow.selected = [];
+          return;
+        }
+        const targets = deletable.map((id) => roomListNow.rows.find((r) => r.id === id)).filter((r): r is RoomListRow => r !== undefined);
+        const askKeep = targets.some((r) => r.hasInnerWalls || r.hasCustomParts);
+        let parts: boolean | undefined;
+        if (askKeep) {
+          const t = TEXT.interior.deleteRooms;
+          const pick = await window.drydock.ask({
+            message: t.askKeepMeshes(targets.length),
+            buttons: [t.deleteRoomAndParts, t.deleteRoomOnlyKeepMeshes, t.cancel],
+            cancelId: 2,
+          });
+          if (pick === 2) return;
+          parts = pick === 0;
+        }
+        const edits = deletable.map((id) => api.removeRoom(roomRefOf(id), parts === undefined ? undefined : { parts }));
+        await commitEditsOrReport(ctx.session.host, TEXT.interior.label.delete(deletable.length), edits, ctx.status);
+        roomListNow.selected = [];
+      })();
+    };
     const pickRange = (fromId: number | null, toId: number): readonly number[] => {
       const ids = sol.visiblePartIds();
       const to = ids.indexOf(toId);
@@ -1624,10 +2118,17 @@ export const modelWorkspace: Workspace = {
       parts: () => scenePartsOf(ctx.session.host),
       selectedParts: () => ctx.selection.ids,
       selectedRooms: () => roomListNow.selected,
+      activePart: () => ctx.selection.active,
+      activeRoom: () => roomListNow.selected.at(-1) ?? null,
+      units: () => ctx.units(),
+      lockedMessage: () => roomsLocked(ctx.session.host.companion),
+      canUseKeys: () => !ctx.view.busy(),
       showGameParts: () => ctx.gameParts?.shown() ?? false,
       onToggleGameParts: () => ctx.gameParts?.set(!(ctx.gameParts?.shown() ?? false)),
       onPickPart: (id, mods) => {
-        const info = scenePartsOf(ctx.session.host).find((p) => p.id === id);
+        const partsNow = scenePartsOf(ctx.session.host);
+        const byId = new Map(partsNow.map((p) => [p.id, p]));
+        const info = byId.get(id);
         if (info?.hidden) {
           ctx.status(TEXT.outliner.cantSelectHidden, 'warning');
           return;
@@ -1649,13 +2150,47 @@ export const modelWorkspace: Workspace = {
           else return;
         }
         if (mods.shift) {
-          const range = pickRange(ctx.selection.active, id);
-          const merged = [...new Set([...ctx.selection.ids, ...range])];
-          ctx.selection.set(merged, true);
+          const range = pickRange(ctx.selection.active, id).filter((pid) => {
+            const p = byId.get(pid);
+            return p !== undefined && !p.hidden && !p.locked;
+          });
+          if (range.length === 0) return;
+          const next = mods.ctrl ? [...new Set([...ctx.selection.ids, ...range])] : range;
+          ctx.selection.set(next, true);
         } else if (mods.ctrl) {
-          ctx.selection.toggle([id]);
+          const cur = new Set(ctx.selection.ids);
+          if (cur.has(id)) cur.delete(id);
+          else cur.add(id);
+          ctx.selection.set([...cur], true);
         } else {
           ctx.selection.set([id], true);
+        }
+      },
+      onPickGroup: (_groupKey, memberIds, mods) => {
+        const byId = new Map(scenePartsOf(ctx.session.host).map((p) => [p.id, p]));
+        const selectable = memberIds.filter((id) => {
+          const p = byId.get(id);
+          return p !== undefined && !p.hidden && !p.locked;
+        });
+        if (!selectable.length) {
+          const existing = memberIds.map((id) => byId.get(id)).filter((p): p is NonNullable<typeof p> => p !== undefined);
+          if (existing.some((p) => p.hidden)) ctx.status(TEXT.outliner.cantSelectHidden, 'warning');
+          else if (existing.some((p) => p.locked)) ctx.status(TEXT.outliner.cantSelectLocked, 'warning');
+          return;
+        }
+        if (ctx.view.edit.on) ctx.view.edit.toggle();
+        roomListNow.selected = [];
+        if (mods.ctrl) {
+          const cur = new Set(ctx.selection.ids);
+          const allSelected = selectable.every((id) => cur.has(id));
+          if (allSelected) {
+            for (const id of selectable) cur.delete(id);
+          } else {
+            for (const id of selectable) cur.add(id);
+          }
+          ctx.selection.set([...cur], true);
+        } else {
+          ctx.selection.set(selectable, true);
         }
       },
       onPickRoom: (roomId, mods) => {
@@ -1667,47 +2202,88 @@ export const modelWorkspace: Workspace = {
         } else {
           roomListNow.selected = [roomId];
         }
-        const row = roomListNow.rows.find((r) => r.id === roomId);
-        if (row) ctx.selection.set(row.own.filter((id) => api.getPart(ctx.session.host.design, id) !== null), true);
+        const byId = new Map(scenePartsOf(ctx.session.host).map((p) => [p.id, p]));
+        const union = new Set<number>();
+        for (const rid of roomListNow.selected) {
+          const row = roomListNow.rows.find((r) => r.id === rid);
+          if (!row) continue;
+          for (const pid of row.own) {
+            const p = byId.get(pid);
+            if (p && !p.hidden && !p.locked && api.getPart(ctx.session.host.design, pid) !== null) {
+              union.add(pid);
+            }
+          }
+        }
+        syncingRoomSel = true;
+        try {
+          ctx.selection.set([...union], true);
+        } finally {
+          syncingRoomSel = false;
+        }
         sol.refreshSelection();
       },
-      onDeleteRoom: (roomIds) => {
-        void (async () => {
-          const lockedWhy = roomsLocked(ctx.session.host.companion);
-          if (lockedWhy !== null) {
-            ctx.status(lockedWhy, 'warning');
-            return;
+      onPickRoomGroup: (_groupKey, roomIds, mods) => {
+        if (!roomIds.length) return;
+        const add = mods.ctrl || mods.shift;
+        if (!add) {
+          roomListNow.selected = [...roomIds];
+        } else {
+          const cur = new Set(roomListNow.selected);
+          if (roomIds.every((id) => cur.has(id))) {
+            for (const id of roomIds) cur.delete(id);
+          } else {
+            for (const id of roomIds) cur.add(id);
           }
-          const deletable = roomIds.filter((id) => !isFound(id));
-          if (!deletable.length) return;
-          const targets = deletable.map((id) => roomListNow.rows.find((r) => r.id === id)).filter((r): r is RoomListRow => r !== undefined);
-          const askKeep = targets.some((r) => r.hasInnerWalls || r.hasCustomParts);
-          let parts: boolean | undefined;
-          if (askKeep) {
-            const t = TEXT.interior.deleteRooms;
-            const pick = await window.drydock.ask({
-              message: t.askKeepMeshes(targets.length),
-              buttons: [t.deleteRoomAndParts, t.deleteRoomOnlyKeepMeshes, t.cancel],
-              cancelId: 2,
-            });
-            if (pick === 2) return;
-            parts = pick === 0;
+          roomListNow.selected = [...cur];
+        }
+        const byId = new Map(scenePartsOf(ctx.session.host).map((p) => [p.id, p]));
+        const union = new Set<number>();
+        for (const rid of roomListNow.selected) {
+          const row = roomListNow.rows.find((r) => r.id === rid);
+          if (!row) continue;
+          for (const pid of row.own) {
+            const p = byId.get(pid);
+            if (p && !p.hidden && !p.locked && api.getPart(ctx.session.host.design, pid) !== null) {
+              union.add(pid);
+            }
           }
-          const edits = deletable.map((id) => api.removeRoom(roomRefOf(id), parts === undefined ? undefined : { parts }));
-          await commitEditsOrReport(ctx.session.host, TEXT.interior.label.delete(deletable.length), edits, ctx.status);
-          roomListNow.selected = [];
-        })();
+        }
+        syncingRoomSel = true;
+        try {
+          ctx.selection.set([...union], true);
+        } finally {
+          syncingRoomSel = false;
+        }
+        sol.refreshSelection();
       },
+      onDeleteRoom: deleteSelectedRooms,
       onDropPartToRoom: (partIds, roomId) => {
         const label = roomId === null ? TEXT.interior.roomPart.removeFromRoom : TEXT.interior.roomPart.moveToRoom(roomListNow.rows.find((r) => r.id === roomId)?.name ?? null);
         void commitEditsOrReport(ctx.session.host, label, [api.setPartRoom(partIds, roomId === null ? null : roomRefOf(roomId))], ctx.status);
+      },
+      onDropPartToGroup: (partIds, groupKey) => {
+        if (!partIds.length) return;
+        const host = ctx.session.host;
+        if (groupKey !== null) {
+          void commitEditsOrReport(host, TEXT.things.groupStep, [api.setGroup(groupKey, { add: partIds })], ctx.status);
+          return;
+        }
+        const idSet = new Set(partIds);
+        const edits: api.Edit[] = [];
+        for (const [k, g] of Object.entries(host.companion.groups ?? {})) {
+          const remove = g.parts.filter((id) => idSet.has(id));
+          if (remove.length > 0) edits.push(api.setGroup(k, { remove }));
+        }
+        if (edits.length > 0) {
+          void commitEditsOrReport(host, TEXT.things.ungroupStep, edits, ctx.status);
+        }
       },
       onSyncRoomGroups: (roomId) => {
         const label = TEXT.interior.roomPart.syncGroups(roomListNow.rows.find((r) => r.id === roomId)?.name ?? null);
         void commitEditsOrReport(ctx.session.host, label, [api.syncRoomGroups(roomRefOf(roomId))], ctx.status);
       },
       onToggleFlag: (ids, flag, on) => {
-        for (const id of ids) ctx.view.shown.setFlag(id, flag, on);
+        if (ids.length > 0) ctx.view.shown.flagAll(ids, flag, on);
       },
       onRenamePart: (id, name) => {
         const trimmed = name.trim();
@@ -1715,8 +2291,17 @@ export const modelWorkspace: Workspace = {
           reportRefusal(err, ctx.status);
         });
       },
+      onRenameGroup: (groupKey, name) => {
+        const trimmed = name.trim();
+        if (!trimmed) return;
+        void commitEditsOrReport(ctx.session.host, TEXT.things.renameStep, [api.setGroup(groupKey, { name: trimmed })], ctx.status);
+      },
       onGroup: () => void ctx.actions.run('object.group', ctx.view.mode),
       onUngroup: () => void ctx.actions.run('object.ungroup', ctx.view.mode),
+      canGroup: () => (ctx.view.edit.on ? TEXT.outliner.groupDisabledEdit : (ctx.actions.available('object.group', ctx.view.mode) ?? TEXT.outliner.groupDisabledEdit)),
+      canUngroup: () => (ctx.view.edit.on ? TEXT.outliner.groupDisabledEdit : (ctx.actions.available('object.ungroup', ctx.view.mode) ?? TEXT.outliner.groupDisabledEdit)),
+      onStatus: (msg) => ctx.status(msg, 'warning'),
+      registry: () => ctx.modRegistry ?? activeModRegistry(),
       requestOwned: (roomId) => requestRoomOwned(ctx.session.host, roomId),
     });
     let boundHost = ctx.session.host;
@@ -1736,16 +2321,40 @@ export const modelWorkspace: Workspace = {
         sol.update();
       }
     });
-    const offSel = ctx.selection.onChange(() => sol.refreshSelection());
+    const offDelete = ctx.actions.register('object.delete', {
+      available: () => (roomListNow.selected.length || ctx.selection.ids.length ? true : TEXT.menu.needsParts),
+      run: () => {
+        if (roomListNow.selected.length > 0) {
+          deleteSelectedRooms(roomListNow.selected);
+          return;
+        }
+        if (!ctx.selection.ids.length) {
+          ctx.status(TEXT.menu.needsParts, 'problem');
+          return;
+        }
+        deleteParts(ctx.session.host, ctx.selection, ctx.status, ctx.view.shown.watchLeft(ctx.selection.whole));
+      },
+    }, 'object');
+    const offSel = ctx.selection.onChange(() => {
+      if (!syncingRoomSel && roomListNow.selected.length > 0) roomListNow.selected = [];
+      sol.refreshSelection();
+    });
+    const offEdit = ctx.view.edit.onChange(() => sol.syncActions());
+    const offActions = ctx.actions.onChange(() => sol.syncActions());
+    const offUnits = ctx.view.onUnits(() => sol.update());
     const offGame = ctx.gameParts?.onChange(() => sol.update()) ?? (() => undefined);
     roomFollower.changed();
     outliner = {
       element: sol.element,
       dispose: () => {
         roomFollower.stop();
+        offDelete();
         offSession();
         offHost();
         offSel();
+        offEdit();
+        offActions();
+        offUnits();
         offGame();
         sol.dispose();
       },
@@ -1760,12 +2369,16 @@ export const modelWorkspace: Workspace = {
   },
   unmount() {
     addMenu.close();
+    closeModObjectPicker?.();
+    modMotionMenu.close();
     panel?.dispose();
     panel = null;
     formCard?.dispose();
     formCard = null;
     bodyCard?.dispose();
     bodyCard = null;
+    panelExtract?.dispose();
+    panelExtract = null;
     refsPanel?.dispose();
     refsPanel = null;
     sketchPanel?.dispose();

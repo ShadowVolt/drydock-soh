@@ -17,7 +17,7 @@ use crate::build::hull::lying::Diagonals;
 use crate::build::rooms::list_mesh;
 use crate::build::shapes::{faces_from_polygons, reverse_facing, turned_pieces};
 use crate::companion::room_look::with_key;
-use crate::companion::{Extra, RoomRecord, RoomsEntry, Space, Text};
+use crate::companion::{Extra, OwnedJob, RoomRecord, RoomsEntry, Space, Text};
 use crate::format::errors::SohError;
 use crate::format::design::Design;
 use crate::format::part_types::{HULL, MESH};
@@ -551,19 +551,56 @@ pub(super) fn turned_over(m: &Arc<Mesh>) -> Arc<Mesh> {
     turned_pieces(m, &vec![true; m.faces() as usize])
 }
 
-/// Whether `part` is a Mesh part that a room is seen by, as the inner walls of a Hull Interior are.
+/// Mesh parts serving as a room's inner hull walls: `Space::Parts` (Filled rooms) and `OwnedJob::Lining` `INNER_LINING_KEY` (non-Filled rooms).
+pub(super) fn room_inner_wall_ids(r: &RoomRecord) -> Vec<PartId> {
+    let mut ids: Vec<PartId> = vec![];
+    if let Space::Parts(seen_ids) = &r.seen {
+        ids.extend(seen_ids.iter().copied());
+    }
+    for p in &r.parts {
+        if p.job == OwnedJob::Lining && p.key == super::make::INNER_LINING_KEY {
+            if let Some(id) = p.part {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    ids
+}
+
+/// Whether `part` is owned by any room or link record (e.g. plain room `Surfaces`, `Walked`, `Light`, `WINDOW_SHAFTS`, or link `lining`/`glass`).
+fn is_owned_by_rooms_or_links(e: &RoomsEntry, part: PartId) -> bool {
+    e.rooms.values().any(|r| r.parts.iter().any(|p| p.part == Some(part)))
+        || e.links.values().any(|l| l.part == Some(part) || l.parts.iter().any(|p| p.part == Some(part)))
+}
+
+/// Whether `part` is a Mesh part serving as hull inner walls: a room's inner walls (`Space::Parts` or
+/// `OwnedJob::Lining` `INNER_LINING_KEY`), or an unowned closed inside-out shell (or one already carrying a canopy cut).
 pub(super) fn is_inner_wall(e: &RoomsEntry, d: &Design, part: PartId) -> bool {
-    d.parts.held(part).is_some_and(|p| p.ty == MESH) && e.rooms.values().any(|r| matches!(&r.seen, Space::Parts(ids) if ids.contains(&part)))
+    let Some(p) = d.parts.held(part).filter(|p| p.ty == MESH) else {
+        return false;
+    };
+    if e.rooms.values().any(|r| room_inner_wall_ids(r).contains(&part)) {
+        return true;
+    }
+    if is_owned_by_rooms_or_links(e, part) {
+        return false;
+    }
+    if super::canopy::canopy_records(e).iter().any(|rec| rec.cuts.iter().any(|c| c.part == part)) {
+        return true;
+    }
+    list_mesh(p).is_some_and(|m| open_edges(m).is_empty() && signed_volume(m) < 0.0)
 }
 
 /// Opens a room's inner walls at the windows that cut the hull round it. The links whose holes in them were closed for it and have to be cut again.
 pub(super) fn open_walls_at_windows(w: &mut Work, key: &Text) -> Result<Vec<Text>, SohError> {
     let r = w.room(key)?;
-    let Space::Parts(ids) = &r.seen else { return Ok(vec![]) };
-    if super::canopy::canopy_records(&w.rooms()).is_empty() {
+    let ids = room_inner_wall_ids(&r);
+    if ids.is_empty() || super::canopy::canopy_records(&w.rooms()).is_empty() {
         return Ok(vec![]);
     }
-    sync_hull_parts(w, ids, &[])
+    sync_hull_parts(w, &ids, &[])
 }
 
 /// Heals and re-applies all active `RoomHull::Cut` room boolean cutouts on `parts` (in deterministic room-key order).

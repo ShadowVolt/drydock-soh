@@ -152,6 +152,18 @@ export interface UnusedEntries {
     readonly ignored?: readonly unknown[];
     /** The top-level `ignored` when it isn't a list, as the file had it. Left out when there is none or it was read. */
     readonly ignoredValue?: unknown;
+    readonly systemMarkers?: Readonly<Record<string, unknown>>;
+    readonly systemMarkersValue?: unknown;
+    readonly modPacks?: readonly unknown[];
+    readonly modPacksValue?: unknown;
+}
+
+/** Lightweight metadata reference to a mod or asset pack stored in companion JSON (no binary bytes). */
+export interface ModPackRef {
+    readonly id: string;
+    readonly version: string;
+    readonly sha256: string;
+    readonly url?: string;
 }
 
 /** Something the user ignores: a check's findings of a kind, or the one place about these parts. It never holds for what stops the ship. */
@@ -251,6 +263,10 @@ export interface Companion {
     readonly frames?: Readonly<Record<string, readonly number[]>>;
     /** By the id of a fire control station or console whose firing point was picked on a part: that part, or null for one deleted since. Ask firingPoint, not this. Left out when empty. */
     readonly firingPoints?: Readonly<Record<string, number | null>>;
+    /** Preview-only coordinates for unplaced systems, keyed by system name. Left out when empty. */
+    readonly systemMarkers?: Readonly<Record<string, Vec3>>;
+    /** Lightweight metadata references to signed mod/asset packs (no base64 bytes). Left out when empty. */
+    readonly modPacks?: readonly ModPackRef[];
     /** Top-level keys this version doesn't know, kept on write. */
     readonly other: Readonly<Record<string, unknown>>;
     /** Left out when there is nothing: entries the file had that this version couldn't use, kept so a write loses nothing. */
@@ -271,7 +287,7 @@ export interface StaleEntry {
 export type RecoveryLeftOut = 'textures' | 'props' | 'library' | 'layers';
 
 /** The edits a companion takes, each one undo step in the design's document (api: commandOfCompanionEdit). */
-export type CompanionOp = 'setStationSet' | 'saveProbe' | 'deleteProbe' | 'dropStaleEntries' | 'setReference' | 'setReferences' | 'removeReference' | 'setLiveSymmetry' | 'unlinkPart' | 'setSketch' | 'setSketches' | 'removeSketch' | 'setPartName' | 'hideFaces' | 'showFaces' | 'makeProp' | 'updateProp' | 'dissolveProp' | 'makePropLocal' | 'relocateLibrary' | 'setQuality' | 'setNewPartType' | 'setGuideStep' | 'setIgnored' | 'putBackNotes';
+export type CompanionOp = 'setStationSet' | 'saveProbe' | 'deleteProbe' | 'dropStaleEntries' | 'setReference' | 'setReferences' | 'removeReference' | 'setLiveSymmetry' | 'unlinkPart' | 'setSketch' | 'setSketches' | 'removeSketch' | 'setPartName' | 'hideFaces' | 'showFaces' | 'makeProp' | 'updateProp' | 'dissolveProp' | 'makePropLocal' | 'relocateLibrary' | 'setQuality' | 'setNewPartType' | 'setGuideStep' | 'setIgnored' | 'setSystemMarkers' | 'setModPacks' | 'putBackNotes';
 
 /** A station set's change: the part ids to add to the set and to take out of it. A list left out is empty. */
 export interface StationSetChange {
