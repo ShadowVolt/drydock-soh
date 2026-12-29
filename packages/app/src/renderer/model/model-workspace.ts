@@ -20,7 +20,12 @@ import { editOptions } from './edit-options';
 import { ItemPanel } from '../view/item-panel';
 import { ReferencesPanel } from './references-panel';
 import { SketchesPanel } from './sketches-panel';
-import { Outliner } from './outliner';
+import { SceneOutliner } from '../outliner/scene-outliner';
+import { requestRoomOwned, scenePartsOf } from '../outliner/scene-parts';
+import { isFound, roomRefOf, type RoomId, type RoomListRow } from '../../shared/interior-protocol';
+import { Follower } from '../interior/follow';
+import { roomsLocked } from '../interior/room-edits';
+import { editModeClick } from './outliner-rows';
 import { BodyCard } from './body/body-card';
 import { FormCard } from './form/form-card';
 import { formTools } from './form/form-pane';
@@ -110,7 +115,7 @@ let formCard: FormCard | null = null;
 let bodyCard: BodyCard | null = null;
 let refsPanel: ReferencesPanel | null = null;
 let sketchPanel: SketchesPanel | null = null;
-let outliner: Outliner | null = null;
+let outliner: { element: HTMLElement; dispose(): void } | null = null;
 /** The page's context, from the first tab that placed the frame on: the tools here work on every tab with it. */
 let held: WorkspaceContext | null = null;
 /** The shelf's tool buttons, by tool: 'loft' and each hull tool's op. */
@@ -1594,7 +1599,157 @@ export const modelWorkspace: Workspace = {
     // Its group is there only while the design has sketches, and starts closed.
     sketchPanel = new SketchesPanel(ctx, (are) => void (sketches.el.hidden = !are));
     sketches.body.append(sketchPanel.element);
-    outliner = new Outliner(ctx);
+    const roomListNow: { rows: readonly RoomListRow[]; selected: readonly RoomId[] } = { rows: [], selected: [] };
+    const roomFollower = new Follower<'rooms'>({
+      host: () => ctx.session.host,
+      ask: () => ({ kind: 'rooms' }),
+      got: (view) => {
+        roomListNow.rows = view.rooms;
+        sol.update();
+      },
+    });
+    const pickRange = (fromId: number | null, toId: number): readonly number[] => {
+      const ids = sol.visiblePartIds();
+      const to = ids.indexOf(toId);
+      if (to === -1) return [toId];
+      const from = fromId === null ? -1 : ids.indexOf(fromId);
+      if (from === -1) return [toId];
+      const [lo, hi] = from <= to ? [from, to] : [to, from];
+      return ids.slice(lo, hi + 1);
+    };
+    const sol = new SceneOutliner({
+      mode: 'model',
+      host: () => ctx.session.host,
+      rooms: () => roomListNow.rows,
+      parts: () => scenePartsOf(ctx.session.host),
+      selectedParts: () => ctx.selection.ids,
+      selectedRooms: () => roomListNow.selected,
+      showGameParts: () => ctx.gameParts?.shown() ?? false,
+      onToggleGameParts: () => ctx.gameParts?.set(!(ctx.gameParts?.shown() ?? false)),
+      onPickPart: (id, mods) => {
+        const info = scenePartsOf(ctx.session.host).find((p) => p.id === id);
+        if (info?.hidden) {
+          ctx.status(TEXT.outliner.cantSelectHidden, 'warning');
+          return;
+        }
+        if (info?.locked) {
+          ctx.status(TEXT.outliner.cantSelectLocked, 'warning');
+          return;
+        }
+        roomListNow.selected = [];
+        if (ctx.view.edit.on && ctx.view.edit.part !== null) {
+          const action = editModeClick(ctx.session.host.design, ctx.view.edit.part, id);
+          if (action === 'switch') {
+            ctx.view.edit.toggle();
+            ctx.selection.set([id], true);
+            if (!ctx.view.edit.on) ctx.view.edit.toggle();
+            return;
+          }
+          if (action === 'leave') ctx.view.edit.toggle();
+          else return;
+        }
+        if (mods.shift) {
+          const range = pickRange(ctx.selection.active, id);
+          const merged = [...new Set([...ctx.selection.ids, ...range])];
+          ctx.selection.set(merged, true);
+        } else if (mods.ctrl) {
+          ctx.selection.toggle([id]);
+        } else {
+          ctx.selection.set([id], true);
+        }
+      },
+      onPickRoom: (roomId, mods) => {
+        if (mods.ctrl || mods.shift) {
+          const cur = new Set(roomListNow.selected);
+          if (cur.has(roomId)) cur.delete(roomId);
+          else cur.add(roomId);
+          roomListNow.selected = [...cur];
+        } else {
+          roomListNow.selected = [roomId];
+        }
+        const row = roomListNow.rows.find((r) => r.id === roomId);
+        if (row) ctx.selection.set(row.own.filter((id) => api.getPart(ctx.session.host.design, id) !== null), true);
+        sol.refreshSelection();
+      },
+      onDeleteRoom: (roomIds) => {
+        void (async () => {
+          const lockedWhy = roomsLocked(ctx.session.host.companion);
+          if (lockedWhy !== null) {
+            ctx.status(lockedWhy, 'warning');
+            return;
+          }
+          const deletable = roomIds.filter((id) => !isFound(id));
+          if (!deletable.length) return;
+          const targets = deletable.map((id) => roomListNow.rows.find((r) => r.id === id)).filter((r): r is RoomListRow => r !== undefined);
+          const askKeep = targets.some((r) => r.hasInnerWalls || r.hasCustomParts);
+          let parts: boolean | undefined;
+          if (askKeep) {
+            const t = TEXT.interior.deleteRooms;
+            const pick = await window.drydock.ask({
+              message: t.askKeepMeshes(targets.length),
+              buttons: [t.deleteRoomAndParts, t.deleteRoomOnlyKeepMeshes, t.cancel],
+              cancelId: 2,
+            });
+            if (pick === 2) return;
+            parts = pick === 0;
+          }
+          const edits = deletable.map((id) => api.removeRoom(roomRefOf(id), parts === undefined ? undefined : { parts }));
+          await commitEditsOrReport(ctx.session.host, TEXT.interior.label.delete(deletable.length), edits, ctx.status);
+          roomListNow.selected = [];
+        })();
+      },
+      onDropPartToRoom: (partIds, roomId) => {
+        const label = roomId === null ? TEXT.interior.roomPart.removeFromRoom : TEXT.interior.roomPart.moveToRoom(roomListNow.rows.find((r) => r.id === roomId)?.name ?? null);
+        void commitEditsOrReport(ctx.session.host, label, [api.setPartRoom(partIds, roomId === null ? null : roomRefOf(roomId))], ctx.status);
+      },
+      onSyncRoomGroups: (roomId) => {
+        const label = TEXT.interior.roomPart.syncGroups(roomListNow.rows.find((r) => r.id === roomId)?.name ?? null);
+        void commitEditsOrReport(ctx.session.host, label, [api.syncRoomGroups(roomRefOf(roomId))], ctx.status);
+      },
+      onToggleFlag: (ids, flag, on) => {
+        for (const id of ids) ctx.view.shown.setFlag(id, flag, on);
+      },
+      onRenamePart: (id, name) => {
+        const trimmed = name.trim();
+        ctx.session.host.companionEdit(api.setPartName(id, trimmed === '' ? null : trimmed)).catch((err: unknown) => {
+          reportRefusal(err, ctx.status);
+        });
+      },
+      onGroup: () => void ctx.actions.run('object.group', ctx.view.mode),
+      onUngroup: () => void ctx.actions.run('object.ungroup', ctx.view.mode),
+      requestOwned: (roomId) => requestRoomOwned(ctx.session.host, roomId),
+    });
+    let boundHost = ctx.session.host;
+    let offHost = boundHost.onChange(() => {
+      roomFollower.changed();
+      sol.update();
+    });
+    const offSession = ctx.session.onState(() => {
+      if (ctx.session.host !== boundHost) {
+        offHost();
+        boundHost = ctx.session.host;
+        offHost = boundHost.onChange(() => {
+          roomFollower.changed();
+          sol.update();
+        });
+        roomFollower.changed();
+        sol.update();
+      }
+    });
+    const offSel = ctx.selection.onChange(() => sol.refreshSelection());
+    const offGame = ctx.gameParts?.onChange(() => sol.update()) ?? (() => undefined);
+    roomFollower.changed();
+    outliner = {
+      element: sol.element,
+      dispose: () => {
+        roomFollower.stop();
+        offSession();
+        offHost();
+        offSel();
+        offGame();
+        sol.dispose();
+      },
+    };
     parts.body.append(outliner.element);
     right.append(title, parts.el, body.el, form.el, item.el, references.el, sketches.el);
 

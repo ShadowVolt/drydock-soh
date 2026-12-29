@@ -9,7 +9,7 @@ use super::edges::edge_barriers;
 use super::extent::{is_filled, meets, middle_of, part_bounds, refuse, walked_bounds, walked_space};
 use super::follow::{attached_go_along, beside, say_apart};
 use super::given::RoomRef;
-use super::filled::{filled, inset_for, roomiest_in, FilledSpace, NoSpace};
+use super::filled::{filled, inset_for, roomiest_in, FilledSpace};
 use super::gravity::{carry_patches, gravity_notes, is_player_space, walked_parts};
 use super::inside::{cutters_of, gives_way, has_middle, in_the_middle_of, meet_again, seen_round_inner, whole_space, without, Cutter};
 use super::dim_fixes::settle_fixes;
@@ -56,7 +56,7 @@ use crate::format::errors::SohError;
 use crate::format::geometry::{decode_face_attr, encode_face_attr, FaceAttr};
 use crate::format::header::{masked_tex_index, PALETTE_SIZE};
 use crate::format::part_types::{HULL, MESH, ROOM, ROOM_VOID};
-use crate::format::parts::PartId;
+use crate::format::parts::{PartHeader, PartId};
 use crate::geometry::movement::height_above_floor;
 use crate::geometry::state::flight_state;
 use crate::geometry::voids::{is_inside_stored_faces, void_containing, VoidKind};
@@ -64,6 +64,8 @@ use crate::js::map::JsMap;
 use crate::mesh::{Columns, Mesh, MeshBuilder};
 use crate::model::args::FromValue;
 use crate::model::body_common::describe_part;
+use crate::model::change::ChangeEvent;
+use crate::model::commands::replace_parts;
 use crate::model::edit::{Cx, Made, Op, State};
 use crate::model::mat4::{apply_point, apply_vector, identity, invert_affine, multiply, translation, Mat4};
 use crate::model::settings::SettingValue;
@@ -84,6 +86,8 @@ pub fn register(makers: &mut Makers) {
     makers.own("letDrydockKeep", |a, _| Ok(Arc::new(LetDrydockKeep { owner: a.typed(0, "letDrydockKeep: owner")?, job: a.typed(1, "letDrydockKeep: job")?, key: a.typed(2, "letDrydockKeep: key")? })));
     makers.own("fitRoomToWalked", |a, _| Ok(Arc::new(FitRoomToWalked { room: a.typed(0, "fitRoomToWalked: room")? })));
     makers.own("refitWalked", |a, _| Ok(Arc::new(RefitWalked { room: a.typed(0, "refitWalked: room")? })));
+    makers.own("regenerateInnerWalls", |a, _| Ok(Arc::new(RegenerateInnerWalls { room: a.typed(0, "regenerateInnerWalls: room")?, opts: a.typed_or_default(1, "regenerateInnerWalls: opts")? })));
+    makers.own("detachRoomPart", |a, _| Ok(Arc::new(DetachRoomPart { room: a.typed(0, "detachRoomPart: room")?, part: a.id(1)? })));
 }
 
 /// What a room is made as: a starter, a space of the record's, or the shape addRoom has always taken, so an old script's room
@@ -280,6 +284,30 @@ pub struct LetDrydockKeep {
     pub owner: Text,
     pub job: OwnedJob,
     pub key: Text,
+}
+
+bag! {
+    /// Options for `regenerateInnerWalls`: optionally pick the source closed Hull part for non-Filled rooms.
+    #[derive(Default)]
+    pub struct RegenerateInnerWallsOpts {
+        may {
+            hull: PartId = "hull",
+        }
+    }
+}
+
+/// Regenerates (or creates) a room's inner wall mesh from its linked or enclosing closed Hull part.
+#[derive(Clone)]
+pub struct RegenerateInnerWalls {
+    pub room: RoomRef,
+    pub opts: RegenerateInnerWallsOpts,
+}
+
+/// Marks a room-managed child part as Custom (`users: true`) while preserving its `.SoH` `header.group`.
+#[derive(Clone)]
+pub struct DetachRoomPart {
+    pub room: RoomRef,
+    pub part: PartId,
 }
 
 /// Has the walked space made again from the record, the user's edit of it included: "Fit to the room again".
@@ -512,16 +540,67 @@ fn lining(w: &Work, key: &Text) -> Result<(Arc<Mesh>, Vec<Text>), SohError> {
     // Walls are copied from the hull, so a part whose inside is too complex for a walkable space has them all the same: its room keeps the space it had.
     let at = match filled(w, &r)? {
         Ok(f) => f.at,
-        Err(NoSpace::NoWay) => match roomiest_in(w, &r)? {
+        Err(_) => match roomiest_in(w, &r)? {
             Ok(at) => at,
-            Err(_) => inside_of(w, key)?.at,
+            Err(_) => {
+                let Some(hull_center) = of.first().and_then(|id| w.design().parts.held(*id)).and_then(|p| part_bounds(p)).map(|b| middle_of(&b)) else {
+                    return refuse("this hull part has no inside that could be lined");
+                };
+                apply_point(&invert_affine(&r.frame)?, &hull_center)
+            }
         },
-        Err(_) => inside_of(w, key)?.at,
     };
     // Another hull part round the same place is none of this room's walls.
     let d = w.design();
     let own: Vec<_> = d.parts.iter().filter(|p| of.contains(&p.id)).cloned().collect();
     hull_lining(&Work::reading(&State::new(d.with_parts(d.parts.after(own.into())), w.companion().clone()))?, &apply_point(&r.frame, &at))
+}
+
+/// The key of a room's inner-wall lining `OwnedPart` (`OwnedJob::Lining`), distinct from `WINDOW_SHAFTS`.
+pub(super) const INNER_LINING_KEY: &str = "lining";
+/// `RoomRecord.extra` key recording the source Hull part for a non-Filled room's generated inner walls.
+pub(super) const LINING_HULL_KEY: &str = "liningHull";
+
+/// Builds the canonical `OwnedPart` for a room's inner-wall lining mesh in the room's frame.
+fn lining_owned_part(w: &Work, key: &Text, id: PartId, faces: &Arc<Mesh>) -> Result<OwnedPart, SohError> {
+    let r = w.room(key)?;
+    let to_room = invert_affine(&r.frame)?;
+    let written = Some(Arc::new(written_of(faces, &to_room)));
+    let settings = w
+        .design()
+        .parts
+        .held(id)
+        .map_or_else(|| Text::from(""), |p| Text::from(crate::build::room_owned::settings_text(p, &to_room)));
+    Ok(OwnedPart { part: Some(id), job: OwnedJob::Lining, key: Text::from(INNER_LINING_KEY), users: false, written, settings, surfaces: None })
+}
+
+/// Whether a room's inner-wall lining `OwnedPart` has been detached or geometry-edited by hand (ignoring Drydock's doorway/window cuts).
+pub(super) fn lining_is_custom(d: &Arc<Design>, c: &Arc<Companion>, key: &Text) -> bool {
+    let Some(r) = c.rooms.as_ref().and_then(|e| e.rooms.get(key)) else { return false };
+    let Some(entry) = r.parts.iter().find(|p| p.job == OwnedJob::Lining && p.key == INNER_LINING_KEY) else { return false };
+    if entry.users {
+        return true;
+    }
+    let Some(id) = entry.part else { return true };
+    let Some(p) = d.parts.held(id) else { return true };
+    let Ok(to_room) = invert_affine(&r.frame) else { return true };
+    if !entry.settings.to_string().is_empty() && !crate::build::room_owned::same_settings(&crate::build::room_owned::settings_text(p, &to_room), &entry.settings.to_string()) {
+        return true;
+    }
+    let Some(written) = &entry.written else { return true };
+    if let Some(m) = list_mesh(p) {
+        if matches_written(m, &to_room, written) {
+            return false;
+        }
+    }
+    if let Ok(w) = Work::reading(&State::new(d.clone(), c.clone())) {
+        if let Ok(Some(whole)) = super::cuts::whole_for_rooms(&w, id) {
+            if matches_written(&whole, &to_room, written) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Gives a room from a hull part walls of its own, copied from the hull's inner faces, or takes them away. The joints that have to be made again, to go through them too.
@@ -537,7 +616,11 @@ fn set_inner_walls(w: &mut Work, key: &Text, on: bool) -> Result<Vec<Text>, SohE
             let group = r.light.first().map_or_else(|| r.name.to_string(), |l| l.group.to_string());
             let part = part_of_faces(w.design(), MESH, &faces, &JsMap::new(), Some(&group))?;
             let id = w.add(&part)?;
-            w.set_room(key, RoomRecord { seen: Space::Parts(vec![id]), ..(*w.room(key)?).clone() });
+            let lining_entry = lining_owned_part(w, key, id, &faces)?;
+            let r_now = w.room(key)?;
+            let mut parts: Vec<OwnedPart> = r_now.parts.iter().filter(|p| !(p.job == OwnedJob::Lining && p.key == INNER_LINING_KEY)).cloned().collect();
+            parts.push(lining_entry);
+            w.set_room(key, RoomRecord { seen: Space::Parts(vec![id]), parts, ..(*r_now).clone() });
             Ok(links.into_iter().chain(open_walls_at_windows(w, key)?).collect())
         }
         (Space::Parts(ids), false) => {
@@ -546,7 +629,8 @@ fn set_inner_walls(w: &mut Work, key: &Text, on: bool) -> Result<Vec<Text>, SohE
                 Ok(f) => f.at,
                 Err(_) => apply_point(&invert_affine(&r.frame)?, &place().unwrap_or([r.frame[3], r.frame[7], r.frame[11]])),
             };
-            w.set_room(key, RoomRecord { seen: Space::Hull { ids: of, at }, ..(*r).clone() });
+            let parts: Vec<OwnedPart> = r.parts.iter().filter(|p| !(p.job == OwnedJob::Lining && p.key == INNER_LINING_KEY)).cloned().collect();
+            w.set_room(key, RoomRecord { seen: Space::Hull { ids: of, at }, parts, ..(*r).clone() });
             for id in ids {
                 if w.design().parts.held(*id).is_some() {
                     w.delete(*id)?;
@@ -563,9 +647,21 @@ pub const INNER_PAINT: &str = "the paint on the inner walls";
 /// The look of a face copied from the hull (surfaces.rs `hull_lining`): none of its own.
 const LINING_LOOK: &[u8] = &[0];
 
-/// Whether somebody painted the inner walls of a room from a hull part: a copy of the hull has no color and no texture of its own.
+/// Whether somebody painted the inner walls of a room: a copy of the hull has no color and no texture of its own.
 pub fn is_lining_painted(d: &Design, r: &RoomRecord) -> bool {
-    let (Space::Parts(ids), true) = (&r.seen, is_filled(r)) else { return false };
+    let mut ids: Vec<PartId> = vec![];
+    if let (Space::Parts(seen_ids), true) = (&r.seen, is_filled(r)) {
+        ids.extend(seen_ids.iter().copied());
+    }
+    for p in &r.parts {
+        if p.job == OwnedJob::Lining && p.key == INNER_LINING_KEY {
+            if let Some(id) = p.part {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
     ids.iter().filter_map(|id| d.parts.held(*id)).flat_map(|p| p.meshes()).any(|m| (0..m.faces()).any(|f| m.attr(f) != LINING_LOOK))
 }
 
@@ -576,8 +672,134 @@ pub(super) fn relined(w: &mut Work, key: &Text) -> Result<Vec<Text>, SohError> {
     let Some(id) = ids.iter().copied().find(|id| w.design().parts.held(*id).is_some_and(|p| p.ty == MESH)) else { return Ok(vec![]) };
     let (faces, links) = lining(w, key)?;
     w.replace_faces(id, &faces)?;
+    let lining_entry = lining_owned_part(w, key, id, &faces)?;
+    let r_now = w.room(key)?;
+    let mut parts: Vec<OwnedPart> = r_now.parts.iter().filter(|p| !(p.job == OwnedJob::Lining && p.key == INNER_LINING_KEY)).cloned().collect();
+    parts.push(lining_entry);
+    w.set_owned(key, parts);
     super::canopy::forget_cuts_in(w, id);
     Ok(links)
+}
+
+/// Finds the closed hull part containing a point inside `room` (for non-Filled `regenerateInnerWalls`).
+fn lining_from_hull_part(w: &Work, key: &Text, hull_id: PartId) -> Result<(Arc<Mesh>, Vec<Text>), SohError> {
+    let r = w.room(key)?;
+    let Some(hull_part) = w.design().parts.held(hull_id).filter(|p| p.ty == HULL).cloned() else {
+        return refuse(format!("part {hull_id} isn't a hull part. Nothing was changed."));
+    };
+    let center = walked_bounds(Some(w.design()), &r).map(|b| middle_of(&b)).unwrap_or([r.frame[3], r.frame[7], r.frame[11]]);
+    let d = w.design();
+    let probe = Work::reading(&State::new(d.with_parts(d.parts.after(vec![hull_part].into())), w.companion().clone()))?;
+    hull_lining(&probe, &center)
+}
+
+/// `RegenerateInnerWalls` on a state.
+pub fn regenerate_inner_walls<'a>(before: &State, room: &RoomRef, opts: &RegenerateInnerWallsOpts) -> Result<Made<'a>, SohError> {
+    let mut w = Work::begin(before)?;
+    let key = w.key(room)?;
+    let r = w.room(&key)?;
+    let painted = is_lining_painted(w.design(), &r);
+    let mut links = vec![];
+    if is_filled(&r) {
+        match &r.seen {
+            Space::Hull { .. } => {
+                links.extend(set_inner_walls(&mut w, &key, true)?);
+            }
+            Space::Parts(ids) => {
+                let through: Vec<Text> = w.rooms().links.iter().filter(|(_, l)| made_of(l).cuts.iter().any(|c| ids.contains(&c.part))).map(|(k, _)| k.clone()).collect();
+                links.extend(relined(&mut w, &key)?);
+                for k in through {
+                    change_made(&mut w, &k, |m| m.cuts.retain(|c| !ids.contains(&c.part)))?;
+                    if !links.contains(&k) {
+                        links.push(k);
+                    }
+                }
+                links.extend(open_walls_at_windows(&mut w, &key)?);
+            }
+            _ => return refuse(format!("{} has no linked hull part to copy inner walls from. Nothing was changed.", r.name)),
+        }
+    } else {
+        // Non-Filled room: keep `r.seen` intact and store the lining Mesh in `r.parts` with `OwnedJob::Lining` + source hull in `r.extra`.
+        let hull_id = opts.hull
+            .or_else(|| r.extra.as_ref().and_then(|e| e.get(LINING_HULL_KEY)).and_then(|v| match v { Value::Num(n) => Some(PartId(*n as u16)), _ => None }))
+            .or_else(|| {
+                let center = walked_bounds(Some(w.design()), &r).map(|b| middle_of(&b)).unwrap_or([r.frame[3], r.frame[7], r.frame[11]]);
+                w.design().parts.iter().filter(|p| p.ty == HULL).find(|p| p.meshes().next().is_some_and(|m| is_inside_stored_faces(m, &center))).map(|p| p.id)
+            });
+        let Some(hull_id) = hull_id else {
+            return refuse(format!("{} isn't inside a closed hull part, so there are no inner walls to generate. Nothing was changed.", r.name));
+        };
+        let (faces, covered) = lining_from_hull_part(&w, &key, hull_id)?;
+        links.extend(covered);
+        let group = r.light.first().map_or_else(|| r.name.to_string(), |l| l.group.to_string());
+        let existing_id = r.parts.iter().find(|p| p.job == OwnedJob::Lining && p.key == INNER_LINING_KEY).and_then(|p| p.part).filter(|id| w.design().parts.held(*id).is_some_and(|p| p.ty == MESH));
+        let id = if let Some(id) = existing_id {
+            let through: Vec<Text> = w.rooms().links.iter().filter(|(_, l)| made_of(l).cuts.iter().any(|c| c.part == id)).map(|(k, _)| k.clone()).collect();
+            w.replace_faces(id, &faces)?;
+            for k in through {
+                change_made(&mut w, &k, |m| m.cuts.retain(|c| c.part != id))?;
+                if !links.contains(&k) {
+                    links.push(k);
+                }
+            }
+            super::canopy::forget_cuts_in(&mut w, id);
+            id
+        } else {
+            let part = part_of_faces(w.design(), MESH, &faces, &JsMap::new(), Some(&group))?;
+            w.add(&part)?
+        };
+        let lining_entry = lining_owned_part(&w, &key, id, &faces)?;
+        let r_now = w.room(&key)?;
+        let mut parts: Vec<OwnedPart> = r_now.parts.iter().filter(|p| !(p.job == OwnedJob::Lining && p.key == INNER_LINING_KEY)).cloned().collect();
+        parts.push(lining_entry);
+        let extra = with_key(r_now.extra.clone(), LINING_HULL_KEY, Some(Value::Num(f64::from(hull_id.0))));
+        w.set_room(&key, RoomRecord { parts, extra, ..(*r_now).clone() });
+        links.extend(open_walls_at_windows(&mut w, &key)?);
+    }
+    if painted {
+        w.warn(
+            format!("The inner walls of {} were copied from the hull again, and the paint on them is gone. Undo brings it back.", r.name),
+            format!("The paint on the inner walls of {} is gone. Undo brings it back.", r.name),
+        );
+    }
+    let start = w.rooms();
+    if !links.is_empty() {
+        remake_beside(&mut w, &start, Remake { rooms: vec![key], links, ..Remake::default() })?;
+    }
+    Ok(w.finish(before))
+}
+
+/// `DetachRoomPart` on a state: marks a managed child part as Custom (`users: true`) while keeping its `.SoH` `header.group`.
+pub fn detach_room_part<'a>(before: &State, room: &RoomRef, part: PartId) -> Result<Made<'a>, SohError> {
+    let mut w = Work::begin(before)?;
+    let key = w.key(room)?;
+    let r = w.room(&key)?;
+    if !r.parts.iter().any(|p| p.part == Some(part)) {
+        return refuse(format!("part {part} isn't managed by {}. Nothing was changed.", r.name));
+    }
+    let parts: Vec<OwnedPart> = r.parts.iter().map(|p| if p.part == Some(part) { OwnedPart { users: true, ..p.clone() } } else { p.clone() }).collect();
+    w.set_owned(&key, parts);
+    Ok(w.finish(before))
+}
+
+impl Op for RegenerateInnerWalls {
+    fn label(&self) -> String {
+        "Regenerate inner walls".to_owned()
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        regenerate_inner_walls(before, &self.room, &self.opts)
+    }
+}
+
+impl Op for DetachRoomPart {
+    fn label(&self) -> String {
+        "Detach from room".to_owned()
+    }
+
+    fn run<'a>(&'a self, before: &'a State, _: &mut Cx) -> Result<Made<'a>, SohError> {
+        detach_room_part(before, &self.room, self.part)
+    }
 }
 
 /// Adds a room on the work so far: `MakeRoom`, and a corridor before its doors.
@@ -1340,15 +1562,56 @@ pub fn remove_room<'a>(before: &State, room: &RoomRef, opts: &RemoveRoomOpts) ->
 /// Takes one room out of the record, with its parts, and adds what has to be made again for it. Gives its parts that stayed.
 fn take_away(w: &mut Work, key: &Text, opts: &RemoveRoomOpts, again: &mut Remake) -> Result<Vec<PartId>, SohError> {
     let key = key.clone();
+    // Remember this room's game groups before tearing it down so surviving parts don't keep dead room names.
+    let mut dead_groups: HashSet<String> = HashSet::new();
+    {
+        let r0 = w.room(&key)?;
+        for l in &r0.light {
+            let g = l.group.to_string();
+            if !g.is_empty() {
+                dead_groups.insert(g);
+            }
+        }
+        for id in own_parts(&r0) {
+            if let Some(p) = w.design().parts.held(id).filter(|p| matches!(p.ty, ROOM | ROOM_VOID)) {
+                let g = group_text(p);
+                if !g.is_empty() {
+                    dead_groups.insert(g);
+                }
+            }
+        }
+    }
     // A window with a fix is one part again, and what joined a fix's group is in the room's.
     super::dim_fixes::lift(w, &key)?;
     let recut_links = heal_room_hull_cuts(w, &key)?;
     if !recut_links.is_empty() {
         super::cuts::cut_again(w, recut_links)?;
     }
-    let painted = is_lining_painted(w.design(), &*w.room(&key)?);
+    let custom_inner = lining_is_custom(w.design(), w.companion(), &key);
+    let keep_inner = opts.parts == Some(false) || (opts.parts.is_none() && custom_inner);
+    let painted = !keep_inner && is_lining_painted(w.design(), &*w.room(&key)?);
     if is_filled(&*w.room(&key)?) {
-        set_inner_walls(w, &key, false)?;
+        if keep_inner {
+            // Preserve inner wall Mesh parts with their geometry and paint intact when deleting the room only.
+            let r_cur = w.room(&key)?;
+            let of = match walked_space(&r_cur) {
+                Some(Space::Filled { of, .. }) => of.clone(),
+                _ => vec![],
+            };
+            let place = walked_bounds(Some(w.design()), &r_cur).map(|b| middle_of(&b)).unwrap_or([r_cur.frame[3], r_cur.frame[7], r_cur.frame[11]]);
+            let at = apply_point(&invert_affine(&r_cur.frame)?, &place);
+            let parts: Vec<OwnedPart> = r_cur.parts.iter().filter(|p| !(p.job == OwnedJob::Lining && p.key == INNER_LINING_KEY)).cloned().collect();
+            let seen = if matches!(r_cur.seen, Space::Parts(_)) { Space::Hull { ids: of, at } } else { r_cur.seen.clone() };
+            w.set_room(&key, RoomRecord { seen, parts, ..(*r_cur).clone() });
+        } else {
+            set_inner_walls(w, &key, false)?;
+        }
+    } else if keep_inner {
+        let r_cur = w.room(&key)?;
+        if r_cur.parts.iter().any(|p| p.job == OwnedJob::Lining && p.key == INNER_LINING_KEY) {
+            let parts: Vec<OwnedPart> = r_cur.parts.iter().filter(|p| !(p.job == OwnedJob::Lining && p.key == INNER_LINING_KEY)).cloned().collect();
+            w.set_owned(&key, parts);
+        }
     }
     // What opens onto a platform is in the walls of its room, which has it again.
     again.links.extend(mouths_back(w, std::slice::from_ref(&key))?);
@@ -1474,6 +1737,43 @@ fn take_away(w: &mut Work, key: &Text, opts: &RemoveRoomOpts, again: &mut Remake
             e.rooms.insert(k, Arc::new(RoomRecord { inside, ..(*o).clone() }));
         }
     });
+    // Clear exact dead room group names on surviving parts when no remaining room or Room/RoomVoid uses them.
+    // Mod tags (e.g. "Room 1 #osd1-status") do not match exactly and stay untouched.
+    if !dead_groups.is_empty() {
+        let mut live_groups: HashSet<String> = super::rename::TAKEN_GROUPS.iter().map(|s| (*s).to_owned()).collect();
+        for r_live in w.rooms().rooms.values() {
+            for l in &r_live.light {
+                let g = l.group.to_string();
+                if !g.is_empty() {
+                    live_groups.insert(g);
+                }
+            }
+        }
+        for p in w.design().parts.iter() {
+            if matches!(p.ty, ROOM | ROOM_VOID) {
+                let g = group_text(p);
+                if !g.is_empty() {
+                    live_groups.insert(g);
+                }
+            }
+        }
+        let mut cleared = Vec::new();
+        let mut cleared_ids = Vec::new();
+        for p in w.design().parts.iter() {
+            if matches!(p.ty, HULL | ROOM | ROOM_VOID) {
+                continue;
+            }
+            let g = group_text(p);
+            if !g.is_empty() && dead_groups.contains(&g) && !live_groups.contains(&g) {
+                cleared_ids.push(p.id);
+                cleared.push(Arc::new(p.with_header(PartHeader { group: None, ..p.header.clone() })));
+            }
+        }
+        if !cleared.is_empty() {
+            let next_design = replace_parts(w.design(), &cleared);
+            w.after(next_design, &ChangeEvent::parts(vec![], vec![], cleared_ids))?;
+        }
+    }
     // `beside` finds those it was cut out of by the record before.
     let mut rooms: Vec<Text> = vec![key.clone()];
     rooms.extend(start.rooms.iter().filter(|(_, o)| o.inside.contains(&key)).map(|(k, _)| k.clone()));
@@ -1824,6 +2124,9 @@ fn solids_wanted(w: &Work, key: &Text) -> Result<Vec<WantedPart>, SohError> {
     let r = w.room(key)?;
     let mut out = solid_barriers(w, key)?;
     let (Some(Space::Filled { of, .. }), Some(b)) = (walked_space(&r), walked_bounds(Some(w.design()), &r)) else { return Ok(out) };
+    if super::inside::has_custom_walked(w, key, &r)? {
+        return Ok(out);
+    }
     // Never the blocks an object gets, which would stop people far from anything they see.
     let hull = |id: PartId| w.design().parts.held(id).is_some_and(|p| p.ty == HULL);
     out.retain(|x| !x.key.split('.').next().and_then(|n| n.parse().ok()).is_some_and(|n| hull(PartId(n))));
@@ -1912,7 +2215,18 @@ fn remake_space(w: &mut Work, key: &Text, held: Option<f64>, bring_back: &[Strin
     };
     say_gone(w, &gone.into_iter().filter(on).collect::<Vec<_>>());
     wanted.extend(surfaces);
+    let saved_lining: Vec<OwnedPart> = w.room(key)?.parts.iter().filter(|p| p.job == OwnedJob::Lining && p.key == INNER_LINING_KEY).cloned().collect();
+    if !saved_lining.is_empty() {
+        let rest: Vec<OwnedPart> = w.room(key)?.parts.iter().filter(|p| !(p.job == OwnedJob::Lining && p.key == INNER_LINING_KEY)).cloned().collect();
+        w.set_owned(key, rest);
+    }
     let kept = w.rebuild_jobs(key, &jobs, &wanted, bring_back)?;
+    if !saved_lining.is_empty() {
+        let mut parts = w.room(key)?.parts.clone();
+        parts.extend(saved_lining);
+        parts.sort_by_key(|p| p.job as u8);
+        w.set_owned(key, parts);
+    }
     super::body_room::light_by_curves(w, key)?;
     // A platform that was made there, or moved, is told each time.
     let made_out = !quiet && was.is_none() && is_out_of_room(w, key)?;

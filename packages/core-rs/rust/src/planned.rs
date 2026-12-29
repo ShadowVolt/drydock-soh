@@ -384,6 +384,7 @@ pub const MODULES: &[fn(&mut Makers)] = &[
     crate::export::mesh::register,
     // The interior: no TypeScript came before it (interior/OUTLINE.md)
     crate::interior::make::register,
+    crate::interior::part_room::register,
     crate::interior::edges::register,
     crate::interior::players::register,
     crate::interior::moves::register,

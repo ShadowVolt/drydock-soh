@@ -71,6 +71,7 @@ pub(super) struct FilledSpace {
     pub shells: Vec<Shell>,
     pub way: Way,
     /// The share of the part's inside that it is, 0 to 1.
+    #[allow(dead_code)]
     pub kept_share: f64,
     /// How far from the hull people stop at most.
     pub farthest_ft: f64,

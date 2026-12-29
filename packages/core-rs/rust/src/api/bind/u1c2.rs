@@ -2,9 +2,9 @@
 //! Unit 1C-2's bindings (see harness.rs): props, placed props and rooms, what follows a part moved whole, and flat paths.
 
 use super::Bindings;
-use super::common::{design, design_after, option, part_value, yes};
+use super::common::{design, design_after, part_value, yes};
 use crate::api::plain_companion::{arg, arg_opt, companion, get, items, obj, record, Js};
-use super::format::{at, flag, raw, slot, word, Res};
+use super::format::{at, raw, slot, word, Res};
 use super::u1c1::{made, matrix, out};
 use crate::build::path_frames::{self as df, PathStep};
 use crate::companion::placed_props::{self as pp, MakeLocalTarget, MakePropLocalTargets};

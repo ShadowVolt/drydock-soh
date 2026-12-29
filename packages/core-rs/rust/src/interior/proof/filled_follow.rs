@@ -493,9 +493,9 @@ fn inner_walls_go_with_the_hull() {
         distance(&a.min, &b.min) < 0.5 && distance(&a.max, &b.max) < 0.5
     };
     let holes = |x: &Ship| crate::geometry::voids::open_edges(walls(x).meshes().next().unwrap()).len();
-    assert!(fit(&x) && holes(&x) > 0);
+    assert!(fit(&x) && holes(&x) > 0, "fit={} holes={}", fit(&x), holes(&x));
     x.go(&reshaped(id, [-50.0, -20.0, -15.0], [30.0, 20.0, 25.0]));
-    assert!(fit(&x) && holes(&x) > 0);
+    assert!(fit(&x) && holes(&x) > 0, "fit={} holes={}", fit(&x), holes(&x));
     assert_eq!(gaps(x.s()), [None; 2]);
     x.fills("Cabin", id);
     let notes = x.put(id, &[1.0, 0.0, 0.0, 0.0, 0.0, 1.5, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
@@ -608,4 +608,135 @@ fn a_doorway_keeps_its_size_in_a_larger_hull() {
     assert!((hole(&x) - was).abs() < 0.01, "{} square feet, not {was}", hole(&x));
     x.fills("Cabin", id);
     x.all_follow();
+}
+
+/// Inner walls still reline when a hull edit leaves filled() returning Narrow (too low to walk).
+#[test]
+fn relines_inner_walls_even_when_filled_fails() {
+    let mut x = Ship::new(&[r#"{"op":"setRoom","args":["$Cabin",{"innerWalls":true}]}"#.to_owned()]);
+    let id = x.hulls()[0];
+    let lining_id = match &x.cabin().seen {
+        Space::Parts(ids) => ids[0],
+        _ => panic!("expected inner walls"),
+    };
+    let notes = x.go(&reshaped(id, [-30.0, -20.0, -1.0], [30.0, 20.0, 1.0]));
+    assert!(notes.iter().any(|n| n.contains("Cabin")), "{notes:?}");
+    let wall_box = part_bounds(x.s().design().parts.held(lining_id).unwrap()).unwrap();
+    let hull_box = part_bounds(x.s().design().parts.held(id).unwrap()).unwrap();
+    assert!((wall_box.max[2] - hull_box.max[2]).abs() < 0.5 && (wall_box.min[2] - hull_box.min[2]).abs() < 0.5, "wall_box={wall_box:?}, hull_box={hull_box:?}");
+}
+
+/// Detaching inner walls flips them to Custom while preserving header.group, and hull edits leave them untouched.
+#[test]
+fn custom_lining_is_left_alone_on_hull_edit() {
+    let mut x = Ship::new(&[r#"{"op":"setRoom","args":["$Cabin",{"innerWalls":true}]}"#.to_owned()]);
+    let id = x.hulls()[0];
+    let lining_id = match &x.cabin().seen {
+        Space::Parts(ids) => ids[0],
+        _ => panic!("expected inner walls"),
+    };
+    let group_before = crate::build::rooms::group_text(x.s().design().parts.held(lining_id).unwrap());
+    let bounds_before = part_bounds(x.s().design().parts.held(lining_id).unwrap()).unwrap();
+    x.go(&format!(r#"{{"op":"detachRoomPart","args":["$Cabin",{lining_id}]}}"#));
+    let group_after = crate::build::rooms::group_text(x.s().design().parts.held(lining_id).unwrap());
+    assert_eq!(group_after, group_before, "detach must preserve header.group");
+    let notes = x.go(&reshaped(id, [-50.0, -20.0, -15.0], [30.0, 20.0, 25.0]));
+    let bounds_after = part_bounds(x.s().design().parts.held(lining_id).unwrap()).unwrap();
+    assert!(distance(&bounds_before.min, &bounds_after.min) < 1e-6 && distance(&bounds_before.max, &bounds_after.max) < 1e-6, "custom lining must not move on hull edit");
+    assert!(notes.iter().any(|n| n.contains("Regenerate Inner Walls")), "{notes:?}");
+}
+
+/// Painted inner walls remain Auto (Follows, painted: true) until geometry is edited or detached.
+#[test]
+fn painted_lining_stays_auto_until_geometry_edited_or_detached() {
+    let mut x = Ship::new(&[r#"{"op":"setRoom","args":["$Cabin",{"innerWalls":true}]}"#.to_owned()]);
+    let lining_id = match &x.cabin().seen {
+        Space::Parts(ids) => ids[0],
+        _ => panic!("expected inner walls"),
+    };
+    let key = x.s().companion().rooms.as_ref().unwrap().rooms.iter().find(|(_, r)| r.name == "Cabin").unwrap().0.to_string();
+    x.go(&format!(r#"{{"op":"setFaceAttributes","args":[{lining_id},"all",{{"colorTheme":5}}]}}"#));
+    let states = crate::build::room_owned::owned_states(x.s().design(), x.s().companion(), &key).unwrap();
+    let row = states.iter().find(|s| s.job == OwnedJob::Lining && s.part == Some(lining_id)).expect("lining owned state");
+    assert_eq!(row.state, crate::build::room_owned::OwnedState::Follows);
+    assert!(row.painted, "painted lining must report painted=true");
+    // Now move a vertex on the lining mesh; ownership must flip to Edited.
+    let p0 = *x.s().design().parts.held(lining_id).unwrap().meshes().next().unwrap().shape.pos.view().iter().next().unwrap();
+    x.go(&format!(r#"{{"op":"moveElements","args":[{lining_id},{{"points":[{p0:?}]}},{:?}]}}"#, at([0.5, 0.0, 0.0])));
+    let states = crate::build::room_owned::owned_states(x.s().design(), x.s().companion(), &key).unwrap();
+    let row = states.iter().find(|s| s.job == OwnedJob::Lining && s.part == Some(lining_id)).expect("lining owned state after edit");
+    assert_eq!(row.state, crate::build::room_owned::OwnedState::Edited);
+}
+
+/// regenerateInnerWalls works on a drawn room inside a hull without replacing r.seen, and resets detached Hull Interior lining to Auto.
+#[test]
+fn regenerate_inner_walls_on_drawn_room_keeps_seen_intact() {
+    // 1. Drawn box room inside a larger closed hull.
+    let s = ship(LO, HI, &[]);
+    let mut x = Ship { doc: DesignDocument::new(s.design().clone(), Some(s.companion().clone())).unwrap() };
+    let hull_id = x.hulls()[0];
+    x.go(r#"{"op":"makeRoom","args":[{"starter":"box","size":[12,12,10]},{"name":"Box"}]}"#);
+    x.go(&format!(r#"{{"op":"regenerateInnerWalls","args":["$Box",{{"hull":{hull_id}}}]}}"#));
+    let box_rec = room(x.s(), "Box");
+    assert!(matches!(box_rec.seen, Space::Pieces(_)), "drawn room must keep Space::Pieces");
+    let lining = box_rec.parts.iter().find(|p| p.job == OwnedJob::Lining && p.key == "lining").expect("lining owned part");
+    assert!(!lining.users);
+    assert_eq!(box_rec.extra.as_ref().and_then(|e| e.get("liningHull")).and_then(|v| match v { crate::wire::Value::Num(n) => Some(PartId(*n as u16)), _ => None }), Some(hull_id));
+    assert!(lining.part.and_then(|id| x.s().design().parts.held(id)).is_some());
+
+    // 2. Detached lining on a Hull Interior resets back to Auto (users: false) and warns when painted.
+    let mut y = Ship::new(&[r#"{"op":"setRoom","args":["$Cabin",{"innerWalls":true}]}"#.to_owned()]);
+    let lining_id = match &y.cabin().seen {
+        Space::Parts(ids) => ids[0],
+        _ => panic!("expected inner walls"),
+    };
+    y.go(&format!(r#"{{"op":"setFaceAttributes","args":[{lining_id},"all",{{"colorTheme":5}}]}}"#));
+    y.go(&format!(r#"{{"op":"detachRoomPart","args":["$Cabin",{lining_id}]}}"#));
+    let notes = y.go(r#"{"op":"regenerateInnerWalls","args":["$Cabin"]}"#);
+    assert!(notes.iter().any(|n| n.contains("paint") && n.contains("Undo brings it back")), "{notes:?}");
+    let cabin = y.cabin();
+    let lining_entry = cabin.parts.iter().find(|p| p.job == OwnedJob::Lining && p.key == "lining").expect("cabin lining entry");
+    assert!(!lining_entry.users, "regenerate must reset lining to Auto");
+}
+
+/// removeRoom with explicit parts: false keeps painted inner wall Mesh intact while deleting RoomRecord and managed void/light.
+#[test]
+fn remove_room_parts_false_keeps_painted_inner_wall_mesh() {
+    let mut x = Ship::new(&[r#"{"op":"setRoom","args":["$Cabin",{"innerWalls":true}]}"#.to_owned()]);
+    let lining_id = match &x.cabin().seen {
+        Space::Parts(ids) => ids[0],
+        _ => panic!("expected inner walls"),
+    };
+    let void_id = x.cabin().parts.iter().find(|p| p.job == OwnedJob::Walked).and_then(|p| p.part).unwrap();
+    x.go(&format!(r#"{{"op":"setFaceAttributes","args":[{lining_id},"all",{{"colorTheme":5}}]}}"#));
+    let attr_before = x.s().design().parts.held(lining_id).unwrap().meshes().next().unwrap().attr(0).to_vec();
+    let notes = x.go(r#"{"op":"removeRoom","args":["$Cabin",{"parts":false}]}"#);
+    assert!(x.s().companion().rooms.as_ref().is_none_or(|e| e.rooms.is_empty()), "room record must be deleted");
+    assert!(x.s().design().parts.held(void_id).is_none(), "managed void must be deleted");
+    let kept = x.s().design().parts.held(lining_id).expect("inner wall Mesh must survive parts: false");
+    assert_eq!(kept.meshes().next().unwrap().attr(0), attr_before.as_slice(), "paint must remain intact");
+    assert!(!notes.iter().any(|n| n.contains("paint on the inner walls") && n.contains("gone")), "{notes:?}");
+}
+
+/// Omitted opts.parts on removeRoom keeps detached/custom inner wall meshes while still deleting unpainted Auto ones.
+#[test]
+fn remove_room_omitted_parts_keeps_custom_lining_and_deletes_auto_lining() {
+    // 1. Detached/custom lining survives omitted opts.parts.
+    let mut x = Ship::new(&[r#"{"op":"setRoom","args":["$Cabin",{"innerWalls":true}]}"#.to_owned()]);
+    let lining_id = match &x.cabin().seen {
+        Space::Parts(ids) => ids[0],
+        _ => panic!("expected inner walls"),
+    };
+    x.go(&format!(r#"{{"op":"detachRoomPart","args":["$Cabin",{lining_id}]}}"#));
+    x.go(r#"{"op":"removeRoom","args":["$Cabin"]}"#);
+    assert!(x.s().design().parts.held(lining_id).is_some(), "detached custom inner wall must survive omitted opts.parts");
+
+    // 2. Unpainted Auto lining is still deleted when opts.parts is omitted.
+    let mut y = Ship::new(&[r#"{"op":"setRoom","args":["$Cabin",{"innerWalls":true}]}"#.to_owned()]);
+    let auto_lining_id = match &y.cabin().seen {
+        Space::Parts(ids) => ids[0],
+        _ => panic!("expected inner walls"),
+    };
+    y.go(r#"{"op":"removeRoom","args":["$Cabin"]}"#);
+    assert!(y.s().design().parts.held(auto_lining_id).is_none(), "unpainted Auto inner wall must be deleted when opts.parts is omitted");
 }

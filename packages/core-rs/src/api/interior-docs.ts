@@ -157,7 +157,7 @@ const ON = either(
 const AXES = one(['room', 'ship'], "whose axes: the room's, z its up, or the ship's; the room's when left out");
 type InteriorOp = Extract<
   EditOp,
-  | 'makeRoom' | 'reshapeRoom' | 'setRoom' | 'removeRoom' | 'letDrydockKeep' | 'setRoomEdge' | 'setPlayers' | 'refitWalked' | 'fitRoomToWalked' | 'moveRooms' | 'resizeRoom' | 'moveWalls' | 'scaleRoom' | 'splitRoom' | 'mergeRooms' | 'pairRooms' | 'unpairRooms' | 'keepInside'
+  | 'makeRoom' | 'reshapeRoom' | 'setRoom' | 'removeRoom' | 'letDrydockKeep' | 'setRoomEdge' | 'setPlayers' | 'refitWalked' | 'fitRoomToWalked' | 'regenerateInnerWalls' | 'detachRoomPart' | 'setPartRoom' | 'syncRoomGroups' | 'moveRooms' | 'resizeRoom' | 'moveWalls' | 'scaleRoom' | 'splitRoom' | 'mergeRooms' | 'pairRooms' | 'unpairRooms' | 'keepInside'
   | 'adoptRoom' | 'addCorridor' | 'editCorridor' | 'findAnotherWay'
   | 'layBarrierFloor' | 'addRoomLink' | 'setRoomLink' | 'removeRoomLink' | 'closeGap' | 'addLiftLink' | 'setLiftLink' | 'addSteps' | 'markEntrance' | 'unmarkEntrance' | 'addEntrance' | 'addUse'
   | 'attachUse' | 'berthHere' | 'setSolid' | 'keepAboard' | 'layCrewPaths' | 'keepCrewPaths' | 'placeOn' | 'arrayContents' | 'mirrorContents' | 'alignContents' | 'spaceContents' | 'saveRoom' | 'placeRoom' | 'setPropFoot'
@@ -220,6 +220,22 @@ export const INTERIOR_DOCS: Readonly<Record<InteriorOp, EditDoc>> = {
   setPlayers: { summary: "Says how large the ship's players are. New rooms, doors and desks are sized by it; those that are there stay.", params: { players: { type: 'object', description: "Eye heights in feet, 0.5 to 7.5: { eyeFt, largestEyeFt }, and largestMiddleFt, how high the largest one's middle is over the floor. An empty object: the default human." } } },
   refitWalked: { summary: "Makes a room's walkable space again to fit the room, in place of one changed by hand.", params: { room: ROOM } },
   fitRoomToWalked: { summary: "Makes the room fit its own walkable space: the room's outline is read from the walked parts again, which stay as they are.", params: { room: ROOM } },
+  regenerateInnerWalls: {
+    summary: "Copies a room's inner wall mesh from its linked or enclosing closed Hull part. Keeps drawn rooms' shape intact and resets ownership to Auto.",
+    params: { room: ROOM, opts: object({ 'hull?': { type: 'integer', minimum: 0, description: 'source closed Hull part for non-Hull rooms' } }, 'options') },
+  },
+  detachRoomPart: {
+    summary: "Marks a room-managed child part as Custom so Drydock stops overwriting it, while keeping its room lighting group.",
+    params: { room: ROOM, part: { type: 'integer', minimum: 0, description: 'managed child part id' } },
+  },
+  setPartRoom: {
+    summary: "Moves eligible parts into another room (updating lighting group and belongs) or clears them to exterior with null. Refuses Hull, RoomVoid, and Room markers.",
+    params: { ids: list({ type: 'integer', minimum: 0 }, 'part ids to reassign'), room: orNull(ROOM, 'target room, or null for exterior') },
+  },
+  syncRoomGroups: {
+    summary: "Aligns every part in a room to one game group (preserving #osd/#osm mod tags), reclaiming the room's name when nothing outside uses it.",
+    params: { room: ROOM },
+  },
   moveRooms: {
     summary: 'Moves or turns rooms with everything in them. Hallways to other rooms stretch, and a joint that can\'t follow becomes a gap.',
     params: { rooms: ROOMS, matrix: place('the move, in the ship') },

@@ -114,6 +114,9 @@ class WhatRow implements CardRow {
   private readonly atHull: Seg<api.RoomHull>;
   /** Of a hull part's inside: walls of its own, and in a line what one sees without them and how far from the hull people stop. */
   private readonly innerWalls: Check;
+  private readonly regenWalls: HTMLButtonElement;
+  private readonly genWalls: HTMLButtonElement;
+  private readonly editWalked: HTMLButtonElement;
   private readonly inHull = el('p', 'note');
   private readonly inset: TypedField<string>;
   private readonly insetRow: HTMLElement;
@@ -160,6 +163,40 @@ class WhatRow implements CardRow {
     this.atHull = new Seg<api.RoomHull>(c.hull.title, [['whole', c.hull.whole], ['cut', c.hull.cut], ['trim', c.hull.trim]], (h) => void setRooms(d, this.held.look, { atHull: h }, t.label.set(t.setWhat.atHull)).then(() => this.draw()), c.hull.tip);
     const h = TEXT.interior.shape;
     this.innerWalls = new Check(h.line, (on) => void setRooms(d, this.held.look, { innerWalls: on }, t.label.set(t.setWhat.innerWalls)).then(() => this.draw()), h.lineTip);
+    const rp = TEXT.interior.roomPart;
+    const runRegen = async (id: RoomId) => {
+      const host = d.host();
+      const rec = host.companion.rooms?.rooms[String(roomRefOf(id))];
+      if (rec) {
+        const res = await host.interior<'paintLost'>({ kind: 'paintLost', room: roomRefOf(id), surfaces: rec.surfaces, innerWalls: false });
+        if (res.ok && res.found.length > 0) {
+          const pick = await window.drydock.ask({ message: rp.paintedOverwriteAsk(rec.name), buttons: [rp.overwrite, rp.cancel], cancelId: 1 });
+          if (pick !== 0) return;
+        }
+      }
+      await commitRooms(d, rp.regenerateInnerWalls, [id], [api.regenerateInnerWalls(roomRefOf(id))]);
+      this.draw();
+    };
+    this.regenWalls = button(rp.regenerateInnerWalls, () => {
+      const [id] = d.state.rooms;
+      if (id !== undefined) void runRegen(id);
+    });
+    this.regenWalls.title = rp.regenerateInnerWallsTip;
+    this.genWalls = button(rp.generateInnerWalls, () => {
+      const [id] = d.state.rooms;
+      if (id !== undefined) void runRegen(id);
+    });
+    this.genWalls.title = rp.generateInnerWallsTip;
+    this.editWalked = button(rp.editWalkableSpace, () => {
+      const [id] = d.state.rooms;
+      if (id === undefined) return;
+      const voidPart = d.state.row(id)?.walked[0];
+      if (voidPart === undefined) return;
+      if (d.ctx.view.edit.on && d.ctx.view.edit.part !== voidPart) d.ctx.view.edit.toggle();
+      d.ctx.selection.set([voidPart], true);
+      if (!d.ctx.view.edit.on) d.ctx.view.edit.toggle();
+    });
+    this.editWalked.title = rp.editWalkableSpaceTip;
     this.inset = new TypedField<string>({
       placeholder: h.insetAuto,
       take: (text, of) => {
@@ -561,8 +598,10 @@ class WhatRow implements CardRow {
       const can = d.ctx.actions.available(a, d.ctx.view.mode);
       gray(b, one === null ? t.oneRoom : can === true ? null : typeof can === 'string' ? can : '', TEXT.keymap[a].what);
     }
+    const hasWalked = one !== null && (state.row(one)?.walked.length ?? 0) > 0;
+    const canGenWalls = one !== null && !isFound(one);
     syncChildren(this.element, [
-      this.took, ...(looks ? [] : [this.kind.el]), this.seesRow, ...(filled ? [this.innerWalls.element, ...(this.inHull.textContent ? [this.inHull] : [])] : seen && isModel(seen) ? [this.seesModel] : []), ...(flat ? [this.pictureRow] : []),
+      this.took, ...(looks ? [] : [this.kind.el]), this.seesRow, ...(filled ? [this.innerWalls.element, ...(one !== null ? [this.regenWalls, ...(hasWalked ? [this.editWalked] : [])] : []), ...(this.inHull.textContent ? [this.inHull] : [])] : seen && isModel(seen) ? [this.seesModel] : canGenWalls ? [this.genWalls] : []), ...(flat ? [this.pictureRow] : []),
       // Plain walls stop sight by themselves.
       ...(ofAll(d, look, (r) => r.surfaces.walls) !== 'plain' ? [this.sight.element] : []),
       this.people.el, this.fit.element, ...(refits ? [this.refit] : []), ...(byHull ? [] : [this.atHull.el]), ...(hasInset ? [this.insetRow] : []), this.way.el,

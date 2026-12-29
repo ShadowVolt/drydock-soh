@@ -14,7 +14,7 @@ use super::filled::{filled, refusal, NoSpace};
 use super::follow::{beside, wall_notes};
 use super::keep::made_of;
 use super::links::{change_made, rooms_of};
-use super::make::{down_is_straight, is_lining_painted, relined, remake, Remake};
+use super::make::{down_is_straight, is_lining_painted, lining_is_custom, relined, remake, Remake};
 use super::platforms::host_of;
 use super::room_hull::open_walls_at_windows;
 use super::twins::take;
@@ -213,8 +213,18 @@ impl Op for KeepToPart {
             w.note(format!("{} is the inside of {} now, and goes with it.", r.name, super::shape::listed(&names)));
         }
         let mut r = w.room(&self.room)?;
+        let custom_walked = super::inside::has_custom_walked(&w, &self.room, &r)?;
         // Under a down that turns, a fit makes the space, which has its own refusals.
-        if down_is_straight(&r) {
+        if custom_walked {
+            let custom_lining = lining_is_custom(w.design(), w.companion(), &self.room);
+            if self.own {
+                w.note(if self.lining && !custom_lining {
+                    format!("{} keeps its custom walkable space while inner walls update.", r.name)
+                } else {
+                    format!("{} keeps its custom walkable space.", r.name)
+                });
+            }
+        } else if down_is_straight(&r) {
             let mut space = filled(&w, &r)?;
             if let Err(NoSpace::Narrow { wide_ft }) = &space {
                 // In a part made small people come nearer the hull, where that leaves them room.
@@ -238,6 +248,13 @@ impl Op for KeepToPart {
                 Err(why) => {
                     let part = self.of.first().and_then(|id| w.design().parts.held(*id)).map_or_else(|| r.name.to_string(), |p| describe_part(p));
                     w.note(format!("{} keeps the walkable space it had, which may not fit the hull any more: {}.", r.name, refusal(&why, &part)));
+                    if !self.lining {
+                        return Ok(w.finish(before));
+                    }
+                    let links = line_again(&mut w, &self.room)?;
+                    if !links.is_empty() {
+                        remake(&mut w, &Remake { quiet: vec![self.room.clone()], links, ..Remake::default() })?;
+                    }
                     return Ok(w.finish(before));
                 }
             }
@@ -265,6 +282,10 @@ fn with_inset(r: &RoomRecord, ft: f64) -> Option<RoomRecord> {
 fn line_again(w: &mut Work, key: &Text) -> Result<Vec<Text>, SohError> {
     let r = w.room(key)?;
     let Space::Parts(walls) = &r.seen else { return Ok(vec![]) };
+    if lining_is_custom(w.design(), w.companion(), key) {
+        w.note(format!("The inner walls of {} were left as you changed them. Use Regenerate Inner Walls to copy them from the hull again.", r.name));
+        return Ok(vec![]);
+    }
     let through: Vec<Text> = w.rooms().links.iter().filter(|(_, l)| made_of(l).cuts.iter().any(|c| walls.contains(&c.part))).map(|(k, _)| k.clone()).collect();
     let painted = is_lining_painted(w.design(), &r);
     let mut links = relined(w, key)?;

@@ -105,7 +105,17 @@ pub(crate) fn states_of(d: &Arc<Design>, owner: &Owner) -> Result<Vec<OwnedState
     for r in resolve_owned(d, owner)? {
         let job = r.owned.job;
         match &r.owned.surfaces {
-            None => out.push(OwnedStatesResult { job, key: r.owned.key.to_string(), part: r.part, state: r.state, painted: false }),
+            None => {
+                let painted = job == OwnedJob::Lining
+                    && r.owned.key == "lining"
+                    && r.state == OwnedState::Follows
+                    && r.part
+                        .and_then(|id| d.parts.held(id))
+                        .into_iter()
+                        .flat_map(|p| p.meshes())
+                        .any(|m| (0..m.faces()).any(|f| m.attr(f) != [0]));
+                out.push(OwnedStatesResult { job, key: r.owned.key.to_string(), part: r.part, state: r.state, painted });
+            }
             Some(marks) => out.extend(marks.iter().zip(&r.marks).map(|(mark, m)| {
                 let state = if r.state == OwnedState::Follows { m.state } else { r.state };
                 OwnedStatesResult { job, key: mark.key.to_string(), part: r.part, state, painted: m.painted }

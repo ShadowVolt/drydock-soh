@@ -1,0 +1,210 @@
+/* SPDX-License-Identifier: MIT */
+.sol-root {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.sol-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sol-search {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+}
+
+.sol-pills {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.sol-pill {
+  padding: 2px 4px;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+}
+
+.sol-pill.active {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.sol-group-bar {
+  display: flex;
+  gap: 4px;
+}
+
+.sol-btn {
+  padding: 2px 4px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sol-sort-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.sol-no-room-drop {
+  padding: 4px 8px;
+  border: 1px dashed var(--line-strong);
+  text-align: center;
+  font-size: 11px;
+}
+
+.sol-no-room-drop.drag-over,
+.sol-row.drag-over {
+  outline: 1px solid var(--accent);
+  background: var(--accent-bg);
+}
+
+.sol-viewport {
+  position: relative;
+  overflow-y: auto;
+  height: 240px;
+  min-height: 96px;
+}
+
+.sol-resize {
+  height: 4px;
+  cursor: ns-resize;
+  border-top: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.sol-resize:hover {
+  border-top-color: var(--accent);
+}
+
+.sol-spacer {
+  position: relative;
+  width: 100%;
+}
+
+.sol-list {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+
+.sol-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.sol-row.selected {
+  background: var(--accent-bg);
+}
+
+.sol-row.is-hidden .sol-label {
+  opacity: 0.45;
+}
+
+.sol-kind-sectionHeader {
+  font-size: 10px;
+  text-transform: uppercase;
+  opacity: 0.7;
+  padding-left: 4px;
+  cursor: default;
+}
+
+.sol-chev {
+  width: 14px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sol-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sol-rename-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 2px;
+  font-size: 12px;
+}
+
+.sol-kind-dot {
+  font-size: 10px;
+  flex-shrink: 0;
+}
+
+.sol-meta {
+  font-size: 10px;
+  opacity: 0.65;
+}
+
+.sol-badge {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid currentColor;
+}
+
+.sol-badge-auto {
+  color: var(--ok);
+}
+
+.sol-badge-custom {
+  color: var(--warning);
+}
+
+.sol-badge-group {
+  opacity: 0.75;
+}
+
+.sol-badge-tag {
+  color: var(--accent);
+}
+
+.sol-badge-warn {
+  color: var(--warning);
+  background: transparent;
+}
+
+button.sol-badge-warn {
+  cursor: pointer;
+}
+
+.sol-icon-btn {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 11px;
+}
+
+.sol-unlisted {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11px;
+  opacity: 0.85;
+}

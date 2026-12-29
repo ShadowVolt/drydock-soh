@@ -1254,6 +1254,22 @@ export declare const EDITS: {
         readonly params: readonly [Param];
         readonly make: (room: unknown) => Command;
     };
+    readonly regenerateInnerWalls: {
+        readonly params: readonly [Param, Param];
+        readonly make: (room: unknown, opts?: unknown) => Command;
+    };
+    readonly detachRoomPart: {
+        readonly params: readonly [Param, Param];
+        readonly make: (room: unknown, part: unknown) => Command;
+    };
+    readonly setPartRoom: {
+        readonly params: readonly [Param, Param];
+        readonly make: (ids: unknown, room?: unknown) => Command;
+    };
+    readonly syncRoomGroups: {
+        readonly params: readonly [Param];
+        readonly make: (room: unknown) => Command;
+    };
     readonly moveRooms: {
         readonly params: readonly [Param, Param];
         readonly make: (rooms: unknown, matrix: unknown) => Command;

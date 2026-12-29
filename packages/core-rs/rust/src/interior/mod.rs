@@ -64,6 +64,7 @@ pub mod outer;
 pub mod path_plan;
 mod passage;
 pub mod part_places;
+pub mod part_room;
 pub mod paths;
 pub mod place;
 pub mod plan;

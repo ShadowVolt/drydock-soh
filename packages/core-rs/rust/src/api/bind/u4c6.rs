@@ -5,9 +5,9 @@
 use super::Bindings;
 use crate::build::finalize::{FinalizeResult, FinalizeStage};
 use crate::api::plain_out::{design_value, Plain};
-use super::common::{design, each_of, maybe, named, option, part_at, part_value, vec, vecs, yes, Res};
-use super::format::{at, each, field, float, int, map, opt, raw, word};
-use super::hull::{number, texts, whole};
+use super::common::{design, each_of, named, option, vec, vecs, Res};
+use super::format::{at, each, field, float, map, opt, word};
+use super::hull::texts;
 use super::vec3;
 use crate::build::finalize::{finalize_refusals, offset_words, passed_over_by, volume_search, VolumeSearchOptions};
 use crate::build::offset_search::{self as off, axis_batches, axis_candidates, moved_by, new_trouble, search_offset, shift_problems, AxisCandidate, OffsetFound, OffsetSearch, OffsetSearchMeasured, SearchOptions};

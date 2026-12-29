@@ -3,10 +3,14 @@
 // means and not which part of the file, so the format's own words stand in tips alone. With several rooms picked a row shows what they share and sets it for all.
 //
 // Which rows are open is the same for every room (open-rows.ts): whoever sets the light of ten rooms opens it once. A joint picked in the view or the list opens its row.
+import * as api from '@drydock-soh/core/api';
+import { roomRefOf } from '../../../shared/interior-protocol';
 import { TEXT } from '../../../shared/text';
 import { icon } from '../../icons';
 import { el, setText } from '../../systems/dom';
+import { deleteRooms } from '../delete-rooms';
 import type { InteriorDeps, InteriorPanel } from '../deps';
+import { commitRooms } from '../room-edits';
 import type { InteriorChange } from '../state';
 import { costRow } from './card-cost';
 import { downRow } from './card-down';
@@ -41,6 +45,7 @@ interface Shown {
 export class Card implements InteriorPanel {
   readonly element = el('div', 'room-card');
   private readonly head: CardHead;
+  private readonly emptyBanner = el('div', 'empty-walked-banner');
   private readonly rows = new Map<CardRowId, Shown>();
   /** The lines are written once after everything that changed them. */
   private due = false;
@@ -50,7 +55,24 @@ export class Card implements InteriorPanel {
   constructor(private readonly d: InteriorDeps) {
     this.off = cardStands((id) => this.reveal(id));
     this.head = new CardHead(d);
-    this.element.append(this.head.element);
+    const eText = TEXT.interior.emptyWalked;
+    const eMsg = el('p', 'msg warn', eText.banner);
+    const eRefit = el('button', '', eText.refit);
+    eRefit.type = 'button';
+    eRefit.addEventListener('mousedown', (e) => e.preventDefault());
+    eRefit.addEventListener('click', () => {
+      const id = d.state.activeRoom;
+      if (id !== null) void commitRooms(d, TEXT.interior.kept.label.refit, [id], [api.refitWalked(roomRefOf(id))]);
+    });
+    const eDel = el('button', '', eText.deleteEmpty);
+    eDel.type = 'button';
+    eDel.addEventListener('mousedown', (e) => e.preventDefault());
+    eDel.addEventListener('click', () => void deleteRooms(d));
+    const eBtns = el('div', 'row-actions');
+    eBtns.append(eRefit, eDel);
+    this.emptyBanner.append(eMsg, eBtns);
+    this.emptyBanner.hidden = true;
+    this.element.append(this.head.element, this.emptyBanner);
     for (const id of CARD_ROWS) {
       const word = WORDS[id];
       const s: Shown = { root: el('section', 'card-row closed'), head: el('button', 'card-row-head'), says: el('span', 'says'), chevron: el('span', 'chevron'), row: null, open: null };
@@ -111,6 +133,7 @@ export class Card implements InteriorPanel {
     const { state } = this.d;
     const room = state.activeRoom === null ? null : state.row(state.activeRoom);
     this.element.hidden = room === null;
+    this.emptyBanner.hidden = !room || !room.emptyWalked;
     for (const [id, s] of this.rows) {
       const says = room && s.row!.says(room);
       s.root.hidden = says === null;

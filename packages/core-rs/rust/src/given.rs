@@ -23,6 +23,7 @@ macro_rules! named {
         pub enum $name { $($(#[$vm])* $v),+ }
 
         impl $name {
+            #[allow(dead_code)]
             pub const ALL: &'static [$name] = &[$($name::$v),+];
 
             /// Its name in the TypeScript core and in JSON.
@@ -30,6 +31,7 @@ macro_rules! named {
                 match self { $($name::$v => $text),+ }
             }
 
+            #[allow(dead_code)]
             pub fn from_name(s: &str) -> Option<$name> {
                 match s { $($text => Some($name::$v),)+ _ => None }
             }

@@ -31,7 +31,14 @@ import { Card } from './column/card';
 import { JointCard } from './column/card-joined';
 import { nameInView } from './column/name-in-view';
 import { PlayerSizePanel } from './column/player-size';
-import { RoomsList } from './column/rooms-list';
+import { SceneOutliner } from '../outliner/scene-outliner';
+import { requestRoomOwned, scenePartsOf } from '../outliner/scene-parts';
+import { Follower } from './follow';
+import { Joints } from './joint-record';
+import { renameRoom } from './room-names';
+import { standInRoom } from './stand-in';
+import { roomRefOf } from '../../shared/interior-protocol';
+import { labelOf } from '../view/picking';
 import { CrewList } from './crew/crew-list';
 import { panelIn, PANELS, type PanelId } from './jobs';
 import { frameWorked, operatorOf } from './operator-place';
@@ -76,7 +83,7 @@ class InteriorTab {
   private readonly players: PlayerSizePanel;
   private readonly offs: (() => void)[] = [];
   private readonly stand: StandIn;
-  private readonly rooms: RoomsList;
+  private readonly rooms: InteriorPanel;
   private readonly crewList: CrewList;
   private readonly card: Card;
   /** A joint alone, where it is picked and no room it is of. */
@@ -106,7 +113,119 @@ class InteriorTab {
     };
     this.stand = new StandIn(d);
     this.crewList = add(new CrewList(d, work.crew));
-    this.rooms = add(new RoomsList(d));
+    let sortByCost = false;
+    let costBytes: ReadonlyMap<string, number> = new Map();
+    let liftsList: readonly api.LiftDependents[] = [];
+    const jointsHold = Joints.hold(d, () => sol.update());
+    const costs = new Follower<'roomCosts'>({
+      host: () => d.host(),
+      ask: () => (sortByCost ? { kind: 'roomCosts' } : null),
+      got: (found) => {
+        costBytes = new Map(found.flatMap((c) => (c.room === null ? [] : [[c.room, c.bytes] as const])));
+        sol.update();
+      },
+    });
+    const liftsOf = new Follower<'lifts'>({
+      host: () => d.host(),
+      ask: () => ({ kind: 'lifts' }),
+      got: (found) => {
+        liftsList = found;
+        sol.update();
+      },
+    });
+    this.offs.push(() => jointsHold.drop(), () => costs.stop(), () => liftsOf.stop());
+    const sol = new SceneOutliner({
+      mode: 'interior',
+      host: () => d.host(),
+      rooms: () => d.state.view?.rooms ?? [],
+      parts: () => scenePartsOf(d.host()),
+      selectedParts: () => d.ctx.selection.ids,
+      selectedRooms: () => d.state.rooms,
+      showGameParts: () => d.ctx.gameParts?.shown() ?? false,
+      onToggleGameParts: () => d.ctx.gameParts?.set(!(d.ctx.gameParts?.shown() ?? false)),
+      onPickPart: (id, mods) => {
+        const owner = d.state.view?.rooms.find((r) => r.own.includes(id) || r.contents.includes(id));
+        if (owner) {
+          d.state.enterRoom(owner.id);
+          d.ctx.status(TEXT.outliner.insideStatus(owner.name, labelOf(d.host(), id) ?? `#${id}`));
+        }
+        if (mods.shift) {
+          const ids = sol.visiblePartIds();
+          const to = ids.indexOf(id);
+          const from = d.ctx.selection.active === null ? -1 : ids.indexOf(d.ctx.selection.active);
+          if (to !== -1 && from !== -1) {
+            const [lo, hi] = from <= to ? [from, to] : [to, from];
+            d.ctx.selection.set([...new Set([...d.ctx.selection.ids, ...ids.slice(lo, hi + 1)])], true);
+            return;
+          }
+        }
+        if (mods.ctrl) d.ctx.selection.toggle([id]);
+        else d.ctx.selection.set([id], true);
+      },
+      onPickRoom: (roomId, mods) => {
+        if (mods.ctrl || mods.shift) {
+          const cur = new Set(d.state.rooms);
+          if (cur.has(roomId)) cur.delete(roomId);
+          else cur.add(roomId);
+          d.state.pickRooms([...cur]);
+        } else {
+          d.state.pickRooms([roomId]);
+        }
+      },
+      onDeleteRoom: (roomIds) => {
+        d.state.pickRooms(roomIds);
+        void d.ctx.actions.run('interior.deleteRoom', d.ctx.view.mode);
+      },
+      onDropPartToRoom: (partIds, roomId) => {
+        const label = roomId === null ? TEXT.interior.roomPart.removeFromRoom : TEXT.interior.roomPart.moveToRoom(d.state.row(roomId)?.name ?? null);
+        void commitEditsOrReport(d.host(), label, [api.setPartRoom(partIds, roomId === null ? null : roomRefOf(roomId))], d.ctx.status);
+      },
+      onSyncRoomGroups: (roomId) => {
+        const label = TEXT.interior.roomPart.syncGroups(d.state.row(roomId)?.name ?? null);
+        void commitEditsOrReport(d.host(), label, [api.syncRoomGroups(roomRefOf(roomId))], d.ctx.status);
+      },
+      onToggleFlag: (ids, flag, on) => {
+        for (const id of ids) d.ctx.view.shown.setFlag(id, flag, on);
+      },
+      onHoverRoom: (roomId) => d.held.pointRoom(roomId),
+      onRenameRoom: (roomId, name) => {
+        const why = renameRoom(d, roomId, name, () => sol.update());
+        if (why) d.ctx.status(why, 'warning');
+      },
+      onStandInRoom: (roomId) => void standInRoom(d, roomId),
+      onSelectLink: (link) => {
+        const room = link.rooms.find((r) => r !== null);
+        if (room) d.state.pickRooms([room]);
+        d.state.pickLink(link.key);
+      },
+      onSelectLift: (lift) => {
+        const link = Object.entries(d.host().companion.rooms?.links ?? {}).find(([, x]) => x.part === lift.lift)?.[0];
+        if (link !== undefined) d.state.pickLink(link);
+        else d.ctx.selection.set([lift.lift], true);
+      },
+      entrances: () => jointsHold.joints.all?.filter((l) => l.kind === 'entrance') ?? [],
+      lifts: () => liftsList,
+      costBytes: () => (sortByCost ? costBytes : undefined),
+      onToggleCost: (on) => {
+        sortByCost = on;
+        if (on) costs.changed();
+        sol.update();
+      },
+      requestOwned: (roomId) => requestRoomOwned(d.host(), roomId),
+    });
+    this.rooms = add({
+      element: sol.element,
+      update: (what) => {
+        jointsHold.joints.update(what);
+        if (what.has('design')) {
+          liftsOf.changed();
+          if (sortByCost) costs.changed();
+        }
+        sol.update();
+      },
+      dispose: () => sol.dispose(),
+    });
+    liftsOf.changed();
     list.append(this.crewList.element, this.rooms.element);
     this.card = add(new Card(d));
     this.joint = add(new JointCard(d));

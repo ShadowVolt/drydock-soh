@@ -26,7 +26,11 @@ export function roomToEdit(d: InteriorDeps): ReturnType<SubjectSource['shape']> 
   const room = companion.rooms?.rooms[String(roomRefOf(id))];
   if (!room) return null;
   const { seen } = room;
-  if (staysWithHull(room)) return { refused: t.hull };
+  if (staysWithHull(room)) {
+    const voidPart = room.parts.find((p) => p.job === 'walked' && p.part !== null && api.getPart(design, p.part))?.part
+      ?? d.state.row(id)?.walked.find((p) => api.getPart(design, p));
+    return voidPart === undefined ? { refused: t.hull } : { part: voidPart };
+  }
   if (seen.kind === 'parts' || seen.kind === 'fit') {
     const model = (seen.kind === 'parts' ? seen.ids : seen.of).find((p) => api.getPart(design, p));
     return model === undefined ? { refused: t.bare } : { part: model };

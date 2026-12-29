@@ -49,6 +49,18 @@ export interface RoomListRow extends api.RoomRow {
   readonly apart: string | null;
   /** Seen from above, for standing in it and the areas in the list; null for one with no floor to be seen, as a room for looks. */
   readonly plan: RoomPlan | null;
+  /** Lightweight part-role IDs read directly from RoomRecord (no ownedStates geometry diffs). */
+  readonly lining: readonly number[];
+  readonly walked: readonly number[];
+  readonly lights: readonly number[];
+  /** True when a room has zero walkable space parts left (e.g. its RoomVoid was deleted). */
+  readonly emptyWalked: boolean;
+  /** True when the room owns or tracks any inner-wall lining mesh. */
+  readonly hasInnerWalls: boolean;
+  /** True when any managed part in RoomRecord.parts has whose === 'user' (no geometry diff). */
+  readonly hasCustomParts: boolean;
+  /** The room's actual .SoH GroupName (e.g. "Room 3" if drifted from display name "Room 1"). */
+  readonly gameGroup?: string;
 }
 /** What every panel reads (InteriorState.view): asked once for each state of the design. */
 export interface RoomsView {

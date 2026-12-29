@@ -33,7 +33,7 @@ use crate::build::hull::boolean::{boolean_faces, boolean_faces_unless_thin, Bool
 use crate::build::hull::contacts::contacts;
 use crate::build::rooms::list_mesh;
 use crate::build::shapes::reverse_facing;
-use crate::companion::{Companion, RoomRecord, RoomsEntry, Space, Text};
+use crate::companion::{Companion, OwnedJob, RoomRecord, RoomsEntry, Space, Text};
 use crate::format::design::Design;
 use crate::format::errors::SohError;
 use crate::format::parts::PartId;
@@ -405,6 +405,22 @@ pub(super) fn cut_from(d: &Arc<Design>, c: &Arc<Companion>, key: &Text) -> Resul
 /// The farthest a cut's side is from the room it was made for.
 pub(super) const CUT_OFF_FT: f64 = 0.2;
 
+/// Whether a `Space::Filled` room has any hand-edited or detached `OwnedJob::Walked` part (`Custom`).
+pub(super) fn has_custom_walked(w: &Work, key: &Text, r: &RoomRecord) -> Result<bool, SohError> {
+    if !matches!(walked_space(r), Some(Space::Filled { .. })) {
+        return Ok(false);
+    }
+    if r.parts.iter().any(|p| p.job == OwnedJob::Walked && p.users) {
+        return Ok(true);
+    }
+    if !r.parts.iter().any(|p| p.job == OwnedJob::Walked) {
+        return Ok(false);
+    }
+    let key_str = key.to_string();
+    let states = crate::build::room_owned::owned_states(w.design(), w.companion(), &key_str)?;
+    Ok(states.iter().any(|s| s.job == OwnedJob::Walked && s.state == crate::build::room_owned::OwnedState::Edited))
+}
+
 /// A room's space before anything is cut out of it or into patches, in its frame, its tops held down to `held`; a platform's as far as its room goes. The inner Err is the reason, in words, why its hull parts give it none
 /// any more: such a room keeps the parts it has.
 pub(super) fn whole_space(w: &Work, key: &Text, r: &Arc<RoomRecord>, held: Option<f64>) -> Result<Result<Shells, String>, SohError> {
@@ -412,6 +428,13 @@ pub(super) fn whole_space(w: &Work, key: &Text, r: &Arc<RoomRecord>, held: Optio
         let name = pieces_of(&r.seen).first().map_or_else(|| "p1".to_owned(), |p| p.id.to_string());
         let key = |i: usize| if i == 0 { name.clone() } else { format!("{name} more {}", i + 1) };
         return Ok(Ok(Shells { shells: l.into_iter().enumerate().map(|(i, faces)| Shell { key: key(i), faces }).collect(), notes: vec![] }));
+    }
+    if has_custom_walked(w, key, r)? {
+        let custom = parts_now(w, r)?;
+        if !custom.is_empty() {
+            let shells = custom.into_iter().enumerate().map(|(i, faces)| Shell { key: format!("custom {}", i + 1), faces }).collect();
+            return Ok(Ok(Shells { shells, notes: vec![] }));
+        }
     }
     let Shells { mut shells, notes } = shells_held(&walked_record(w.companion(), key, r)?, held)?;
     match walked_space(r) {
@@ -442,6 +465,12 @@ fn no_space(w: &Work, why: &NoSpace, part: Option<PartId>, inset_ft: f64) -> Str
 /// from the parts there are.
 pub(super) fn shells_now(w: &Work, key: &Text) -> Result<Vec<Arc<Mesh>>, SohError> {
     let r = w.room(key)?;
+    if has_custom_walked(w, key, &r)? {
+        let custom = parts_now(w, &r)?;
+        if !custom.is_empty() {
+            return Ok(custom);
+        }
+    }
     let told = match walked_space(&r) {
         None => return Ok(vec![]),
         Some(Space::Pieces(_) | Space::Run(_) | Space::Filled { .. }) => true,

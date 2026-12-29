@@ -189,7 +189,8 @@ export class KeptParts implements InteriorPanel {
     r.element.dataset.state = state;
     // The number is of use only to who sees the game's parts.
     const part = line.of.length === 1 ? line.of[0]!.part : null;
-    r.element.title = part !== null && this.d.state.gameParts ? t.part(part) : '';
+    const jobTip = t.tips[line.of[0]!.job] ?? '';
+    r.element.title = [jobTip, part !== null && this.d.state.gameParts ? t.part(part) : ''].filter(Boolean).join(' ');
     r.show.hidden = state === 'deleted' || state === 'follows' || !line.of.some((o) => o.part !== null);
     r.again.hidden = state === 'follows' || (line.of[0]!.job === 'walked' && this.isRoom(line.owner));
     setText(r.again, state === 'deleted' ? t.bringBack : TEXT.interior.card.yours.back);
@@ -198,10 +199,18 @@ export class KeptParts implements InteriorPanel {
   }
 
   private again(line: Line): void {
-    const { label } = TEXT.interior.kept;
+    const { label, restoredLight } = TEXT.interior.kept;
     const back = line.of[0]!.state === 'deleted';
+    const isLight = back && line.of[0]!.job === 'light';
+    const roomName = this.d.state.row(line.owner)?.name ?? line.owner;
     const rooms = this.isRoom(line.owner) ? [line.owner] : [];
-    void commitRooms(this.d, back ? label.back : TEXT.interior.card.yours.back, rooms, line.of.map((o) => api.letDrydockKeep(line.owner, o.job, o.key)));
+    void commitRooms(
+      this.d,
+      back ? label.back : TEXT.interior.card.yours.back,
+      rooms,
+      line.of.map((o) => api.letDrydockKeep(line.owner, o.job, o.key)),
+      isLight ? () => restoredLight(roomName) : undefined,
+    );
   }
 
   /** Frames the parts, drawn until something else is picked when they are out of sight. */

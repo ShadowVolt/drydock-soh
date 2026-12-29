@@ -694,7 +694,7 @@ fn room_part_group(d: &Design, r: &RoomRecord) -> String {
 }
 
 /// Resolves an explicit `RoomRef` (room key, room name, or part id) to its part group name.
-fn resolve_room_group(w: &Work, rref: &RoomRef) -> Result<String, SohError> {
+pub(super) fn resolve_room_group(w: &Work, rref: &RoomRef) -> Result<String, SohError> {
     if let Ok(key) = w.key(rref) {
         let rec = w.room(&key)?;
         return Ok(room_part_group(w.design(), &rec));

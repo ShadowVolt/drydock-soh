@@ -73,6 +73,11 @@ export function roomRows(on: On, rooms: readonly api.RoomRow[]): readonly RoomLi
       }
     });
   }
+  const typeById = new Map<number, number>();
+  if (rooms.length) {
+    const t = questions.partTable(on);
+    t.id.forEach((id, i) => typeById.set(id, t.type[i]!));
+  }
   // How many found rooms have parts of a group: one that several share is nobody's alone.
   const sharing = new Map<string, number>();
   for (const f of found) for (const g of new Set(f.parts.flatMap((p) => groupOf.get(p) ?? []))) sharing.set(g, (sharing.get(g) ?? 0) + 1);
@@ -81,7 +86,13 @@ export function roomRows(on: On, rooms: readonly api.RoomRow[]): readonly RoomLi
     if (row.key === null) {
       const group = row.parts.map((p) => groupOf.get(p)).find((g) => g !== undefined);
       const parts = group === undefined || sharing.get(group)! > 1 ? row.parts : [...new Set([...row.parts, ...(drawn.get(group) ?? [])])];
-      return { ...row, id, own: parts, contents: parts, worst: null, apart: null, plan: planOf(on, row) };
+      const walked = parts.filter((p) => typeById.get(p) === api.PART_TYPES.RoomVoid);
+      const lights = parts.filter((p) => typeById.get(p) === api.PART_TYPES.Room);
+      return {
+        ...row, id, own: parts, contents: parts, worst: null, apart: null, plan: planOf(on, row),
+        lining: [], walked, lights, emptyWalked: row.kind !== 'look-only' && walked.length === 0, hasInnerWalls: false, hasCustomParts: false,
+        gameGroup: group ?? '',
+      };
     }
     const r = records[row.key];
     const within = api.roomContents(on.design, on.companion, row.key).map((c) => c.part);
@@ -90,7 +101,24 @@ export function roomRows(on: On, rooms: readonly api.RoomRow[]): readonly RoomLi
     const looks = theirs ? within.filter((p) => theirs.has(groupOf.get(p) ?? '') && meshes.has(p)) : [];
     const own = [...new Set([...row.parts, ...(r ? [...r.parts.flatMap((p) => (p.part === null ? [] : [p.part])), ...spaceParts(r)] : []), ...looks])];
     const contents = [...new Set([...own, ...within])];
-    return { ...row, id, own, contents, worst: null, apart: null, plan: planOf(on, row) };
+    const lining = [...new Set([
+      ...(r ? r.parts.filter((p) => p.job === 'lining' && p.key === 'lining' && p.part !== null && typeById.has(p.part)).map((p) => p.part!) : []),
+      ...(r && r.seen.kind === 'parts' && r.walked !== null && r.walked !== 'seen' && r.walked.kind === 'filled' ? r.seen.ids.filter((p) => typeById.get(p) === api.PART_TYPES.Mesh) : []),
+    ])];
+    const walked = [...new Set(own.filter((p) => typeById.get(p) === api.PART_TYPES.RoomVoid))];
+    const lights = [...new Set([
+      ...(r ? r.parts.filter((p) => p.job === 'light' && p.part !== null && typeById.has(p.part)).map((p) => p.part!) : []),
+    ])];
+    const hasInnerWalls = lining.length > 0;
+    const hasCustomParts = r ? r.parts.some((p) => p.whose === 'user') : false;
+    const emptyWalked = row.kind !== 'look-only' && walked.length === 0;
+    const gameGroup =
+      lights.map((p) => groupOf.get(p)).find((g): g is string => !!g) ??
+      walked.map((p) => groupOf.get(p)).find((g): g is string => !!g) ??
+      r?.light.find((l) => l.fix === undefined)?.group ??
+      r?.light[0]?.group ??
+      '';
+    return { ...row, id, own, contents, worst: null, apart: null, plan: planOf(on, row), lining, walked, lights, emptyWalked, hasInnerWalls, hasCustomParts, gameGroup };
   });
 }
 

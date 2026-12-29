@@ -16,7 +16,7 @@ import type {
   AdoptRoomOptions, FireFrom, FiringPoint, PlatformHeight, PlayerSizes, RoomSpaceAs, BakeOn, BakeRoomLightOptions, BakeStep, BayCraft, BayFit, BayTry, BerthReach, Contact, ContentsArray, ContentsFrame, ContentsSurface, CorridorSpec,
   ShipRoute, DimFix, EntranceDrop, EntranceSpec, FacesOfPart, FitAsk, FitResult, FitStep, FollowPlan, GameLoad,
   LayPathsOptions, LiftDependents, LiftLinkPatch, LiftLinkSpec, LoadOf, MakeRoomOptions, MirrorPlane, NewShapeOptions, PathScore, PlaceOnOptions,
-  PlaceRoomOptions, RemoveRoomOptions, RoomCopy, RoomCost, RoomDoes, RoomEdge, RoomLinkPatch, RoomLinkSpec, RoomMove, RoomPart, RoomPatch, RoomPlaced,
+  PlaceRoomOptions, RegenerateInnerWallsOptions, RemoveRoomOptions, RoomCopy, RoomCost, RoomDoes, RoomEdge, RoomLinkPatch, RoomLinkSpec, RoomMove, RoomPart, RoomPatch, RoomPlaced,
   RoomFloor, RoomProposal, RoomRef, RoomRow, RoomShape, RoomSide, RoomSurfaces, SavedRoom, SaveRoomOptions, ScaleRoomOptions, SnapPoint, Solidity, SpaceOptions,
   StepsSpec, UseSpec, VoidTrouble, WallAt, WallMove, WayDown, } from './types/interior';
 
@@ -73,6 +73,26 @@ export function setPlayers(players: PlayerSizes): Edit {
 /** Edit refitWalked(room): makes a room's walked space again from its record, in place of one changed by hand. */
 export function refitWalked(room: RoomRef): Edit {
   return edit('refitWalked', room);
+}
+
+/** Edit regenerateInnerWalls(room, opts?): copies a room's inner wall mesh from its linked or enclosing closed Hull part. */
+export function regenerateInnerWalls(room: RoomRef, opts?: RegenerateInnerWallsOptions): Edit {
+  return edit('regenerateInnerWalls', room, opts);
+}
+
+/** Edit detachRoomPart(room, part): marks a managed child part as Custom while keeping its room lighting group. */
+export function detachRoomPart(room: RoomRef, part: number): Edit {
+  return edit('detachRoomPart', room, part);
+}
+
+/** Edit setPartRoom(ids, room): reassigns eligible parts to a room (or null for exterior), updating lighting group and belongs. */
+export function setPartRoom(ids: readonly number[], room: RoomRef | null): Edit {
+  return { op: 'setPartRoom', args: [ids, room] };
+}
+
+/** Edit syncRoomGroups(room): aligns every part in a room to one game group (preserving #osd/#osm mod tags), reclaiming the room's name when free. */
+export function syncRoomGroups(room: RoomRef): Edit {
+  return edit('syncRoomGroups', room);
 }
 
 /**

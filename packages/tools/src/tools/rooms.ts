@@ -3,7 +3,7 @@
 // (edits.ts ROOM_TOOL_OPS); apply_edits still names every edit. Over each tool: the api's calls behind it, and its answer.
 import {
   adoptRoom as adoptRoomEdit, bayFit, facesOf, FIT_DEFAULTS, fitWalked, gameLoad, liftDependents, INTERIOR_CHECKS, isInsideFaces, platformHeight, roomSpace, keepAboard, keepInside, layBarrierFloor, letDrydockKeep, loadDesign, makeRoom, mergeRooms as mergeRoomsEdit, moveRooms as moveRoomsEdit,
-  fitRoomToWalked, ownedStates, PART_TYPES, planFollow, problemKey, proposeRoom, refitWalked, removeRoom, reshapeRoom, resizeRoom as resizeRoomEdit, roomContents, roomEdges, roomPlaced, roomUses, scaleRoom, setRoom as setRoomEdit, setRoomEdge, splitRoom as splitRoomEdit,
+  fitRoomToWalked, ownedStates, PART_TYPES, planFollow, problemKey, proposeRoom, refitWalked, regenerateInnerWalls as regenerateInnerWallsEdit, removeRoom, reshapeRoom, resizeRoom as resizeRoomEdit, roomContents, roomEdges, roomPlaced, roomUses, scaleRoom, setPartRoom as setPartRoomEdit, setRoom as setRoomEdit, setRoomEdge, splitRoom as splitRoomEdit,
   type BayCraft, type BayFit, type BayWhy, type Companion, type Corner, type Edit, type GravityHeight, type MakeRoomOptions, type FitResult, type FitTrouble, type GravityArea, type GravityDown, type LightArea, type Mat4, type OwnedJob, type Piece, type Problem, type RoomEdge, type RoomLink, type RoomPatch,
   type RoomProposal, type RoomRecord, type RoomRow, type RoomShape, type RoomSurfaces, type Space, type Vec2, type Vec3,
 } from '@drydock-soh/core/api';
@@ -1107,4 +1107,52 @@ const tryShipInRoom = roomTool(
   },
 );
 
-export const roomTools: readonly ToolDef[] = Object.freeze([listRooms, proposeRoomTool, addRoom, addRoomFromHull, addPlatform, setRoomEdges, editRoom, setRoom, moveRooms, resizeRoom, splitRoom, mergeRooms, deleteRoom, adoptRoom, mendRoom, fitWalkedSpace, tryShipInRoom]);
+const setPartRoomTool = roomTool(
+  'set_part_room',
+  "Moves eligible parts into another room (updating their lighting group and belongs membership) or clears them to exterior with room: null. Refuses Hull, RoomVoid, and Room lighting markers.",
+  {
+    ids: { type: 'array', description: 'part ids to reassign', schema: { type: 'array', items: { type: 'integer', minimum: 0 } } },
+    room: {
+      type: 'any',
+      description: 'target room name, key, or part id; omit or pass null to clear to exterior',
+      schema: { anyOf: [{ type: 'string' }, { type: 'integer', minimum: 0 }, { type: 'null' }] },
+    },
+  },
+  async (s, v) => {
+    const tool = 'set_part_room';
+    const pair = pairOf(s, tool);
+    const ids = v.ids as number[];
+    if (!Array.isArray(ids) || !ids.length) refuse(tool, 'give at least one part id.');
+    const target = v.room === null || v.room === undefined
+      ? null
+      : typeof v.room === 'number'
+        ? (roomsOf(pair.design, pair.companion).find((r) => r.parts.includes(v.room as number)) ?? roomNamed(tool, pair.design, pair.companion, String(v.room)).row)
+        : roomNamed(tool, pair.design, pair.companion, v.room as string).row;
+    const ref = target === null ? null : (target.key ?? target.parts[0]!);
+    const label = target === null ? 'Remove from room' : `Move to ${target.name}`;
+    return roomStep(s, tool, label, [setPartRoomEdit(ids, ref)], () =>
+      target === null
+        ? `Moved ${plural(ids.length, 'part')} out of its room.`
+        : `Moved ${plural(ids.length, 'part')} to ${target.name}.`,
+    );
+  },
+);
+
+const regenerateInnerWallsTool = roomTool(
+  'regenerate_inner_walls',
+  "Copies a room's inner wall mesh from its linked or enclosing closed Hull part. Keeps drawn rooms' shape intact and resets inner-wall ownership to Auto.",
+  {
+    room: ROOM,
+    hull: { type: 'number', description: 'optional source closed Hull part id for rooms not backed by a Hull Interior' },
+  },
+  async (s, v) => {
+    const tool = 'regenerate_inner_walls';
+    const pair = pairOf(s, tool);
+    const { row } = roomNamed(tool, pair.design, pair.companion, v.room);
+    const ref = row.key ?? row.parts[0]!;
+    const opts = typeof v.hull === 'number' ? { hull: v.hull } : undefined;
+    return roomStep(s, tool, 'Regenerate inner walls', [regenerateInnerWallsEdit(ref, opts)], () => `Regenerated inner walls for ${row.name}.`);
+  },
+);
+
+export const roomTools: readonly ToolDef[] = Object.freeze([listRooms, proposeRoomTool, addRoom, addRoomFromHull, addPlatform, setRoomEdges, editRoom, setRoom, setPartRoomTool, regenerateInnerWallsTool, moveRooms, resizeRoom, splitRoom, mergeRooms, deleteRoom, adoptRoom, mendRoom, fitWalkedSpace, tryShipInRoom]);

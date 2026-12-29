@@ -60,7 +60,7 @@ export interface ToolWith {
  * What changed: the picked `rooms`, the picked `link`, the `floor` shown, the `view` (the list of rooms, new after each step), the
  * open `tool`, `snap`, which `space` of the room is meant, whether the `game` parts show, or the `design` itself (a step, before its `view` is there).
  */
-export type InteriorChange = 'rooms' | 'link' | 'floor' | 'view' | 'tool' | 'snap' | 'turn' | 'space' | 'game' | 'design';
+export type InteriorChange = 'rooms' | 'link' | 'floor' | 'view' | 'tool' | 'snap' | 'turn' | 'space' | 'game' | 'design' | 'insideRoom';
 
 /** Floors this near in height are one: the game's own distance for standing on the ground, as the core reads them (rust/src/interior/floors.rs). */
 export const SAME_FLOOR_FT = 0.25;
@@ -71,6 +71,7 @@ export class InteriorState {
   private toolNow: ToolId | null = null;
   private withNow: ToolWith = {};
   private linkNow: string | null = null;
+  private insideRoomNow: RoomId | null = null;
   private snapNow = true;
   private spaceNow: 'both' | 'seen' | 'walked' = 'both';
   private viewNow: RoomsView | null = null;
@@ -122,6 +123,29 @@ export class InteriorState {
     if (key === this.linkNow) return;
     this.linkNow = key;
     this.tell('link');
+  }
+
+  /** Persistent step-inside room scope (double-click shell or click child row in SceneOutliner). */
+  get insideRoom(): RoomId | null {
+    return this.insideRoomNow;
+  }
+  enterRoom(id: RoomId): void {
+    if (this.insideRoomNow === id) return;
+    this.insideRoomNow = id;
+    this.tell('insideRoom');
+  }
+  leaveRoom(): void {
+    if (this.insideRoomNow === null) return;
+    this.insideRoomNow = null;
+    this.tell('insideRoom');
+  }
+  /** Clears `insideRoom` if that room is no longer present in the current view. */
+  syncInsideRoom(): boolean {
+    if (this.insideRoomNow !== null && this.viewNow && !this.viewNow.rooms.some((r) => r.id === this.insideRoomNow)) {
+      this.insideRoomNow = null;
+      return true;
+    }
+    return false;
   }
 
   // ------------------------------------------------------------------ floors
@@ -261,6 +285,7 @@ export class InteriorState {
     this.spaceNow = 'both';
     this.floorNow = null;
     this.linkNow = null;
+    this.insideRoomNow = null;
     this.toolNow = null;
     this.withNow = {};
     this.viewNow = null;
@@ -304,6 +329,7 @@ export class InteriorState {
       this.linkNow = null;
       what.push('link');
     }
+    if (this.syncInsideRoom()) what.push('insideRoom');
     this.tell(...what);
     this.isFresh();
   }

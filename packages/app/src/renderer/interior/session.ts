@@ -25,6 +25,7 @@ import { HeldThing } from './hands/held';
 import { NewRoomDrag } from './hands/new-room';
 import { registerRoomActions } from './hands/room-actions';
 import { roomsSubject } from './hands/rooms-session';
+import { WalkedGrips } from './hands/walked-grips';
 import { LiftGrips } from './lift-tool';
 import { OperatorGrips } from './operator-grips';
 import { RoomCorners } from './hands/room-corners';
@@ -135,7 +136,7 @@ export class InteriorSession {
     const newRoom = (this.newRoom = new NewRoomDrag(d));
     this.offs.push(() => newRoom.dispose());
     const grips: GripSource[] = [
-      draw(new OperatorGrips(d)), draw(new GravityGrips(d)), draw(new LiftGrips(d)), draw(new ThingGrips(d, draw(new AtPointer(d)))), draw(new CorridorCorners(d)), draw(corners), hands,
+      draw(new OperatorGrips(d)), draw(new GravityGrips(d)), draw(new LiftGrips(d)), draw(new ThingGrips(d, draw(new AtPointer(d)))), draw(new CorridorCorners(d)), draw(corners), draw(new WalkedGrips(d)), hands,
       newRoom,
     ];
 

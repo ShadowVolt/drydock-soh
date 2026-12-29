@@ -58,13 +58,29 @@ export async function deleteRooms(d: InteriorDeps, named: readonly string[] = []
   const rooms = [...here, ...theirs];
   const edits = (parts: boolean, of: readonly RoomId[]): api.Edit[] => of.map((r) => api.removeRoom(roomRefOf(r), parts && theirs.includes(r) ? { parts: true } : undefined));
   let parts = true;
+  let explicitParts: boolean | undefined;
   let goes = { before: '', after: '' };
   const locked = roomsLocked(host.companion);
   if (locked !== null) {
     d.ctx.status(locked, 'problem');
     return false;
   }
-  if (theirs.length) {
+  const hasInnerOrCustom = rooms.some((id) => {
+    const row = d.state.row(id);
+    return Boolean(row && (row.hasInnerWalls || row.hasCustomParts));
+  });
+  if (hasInnerOrCustom) {
+    const buttons = [t.deleteRoomAndParts, t.deleteRoomOnlyKeepMeshes, t.cancel];
+    const message = [...(named.length ? [t.askNamed(listOf(named))] : []), t.askKeepMeshes(rooms.length)].join(' ');
+    const a = await window.drydock.ask({ message, buttons, cancelId: 2 });
+    if (a === 2) return false;
+    parts = a === 0;
+    explicitParts = parts;
+    if (d.host() !== host || host.mark !== mark) {
+      d.ctx.status(TEXT.interior.movedOn, 'warning');
+      return false;
+    }
+  } else if (theirs.length) {
     // What goes and what stays is what the edit itself does, tried on a copy.
     const tried = await host.preview(api.handEdits([...adoptions(d, rooms), ...edits(true, rooms)], host.companion));
     if (!tried.ok) {
@@ -89,6 +105,14 @@ export async function deleteRooms(d: InteriorDeps, named: readonly string[] = []
     }
   } else if (named.length && (await window.drydock.ask({ message: t.askNamed(listOf(named)), buttons: [t.delete, t.cancel], cancelId: 1 })) !== 0) return false;
   // Let go of, a room nobody kept track of stays as it is.
-  const going = parts ? rooms : [...here, ...kept];
-  return commitRooms(d, parts ? TEXT.interior.label.delete(going.length) : t.letGoLabel, going, edits(parts, going), theirs.length ? () => (parts ? goes.after : t.stillThere(kept.length)) : undefined, true);
+  const going = parts || explicitParts === false ? rooms : [...here, ...kept];
+  const finalEdits = explicitParts !== undefined
+    ? going.map((r) => api.removeRoom(roomRefOf(r), { parts: explicitParts }))
+    : edits(parts, going);
+  const afterMsg = explicitParts === false
+    ? () => t.keptMeshes(going.length)
+    : theirs.length
+      ? () => (parts ? goes.after : t.stillThere(kept.length))
+      : undefined;
+  return commitRooms(d, parts ? TEXT.interior.label.delete(going.length) : t.letGoLabel, going, finalEdits, afterMsg, true);
 }

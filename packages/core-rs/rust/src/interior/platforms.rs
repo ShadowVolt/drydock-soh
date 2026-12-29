@@ -738,7 +738,7 @@ fn room_whole(w: &Work, host: &Text) -> Result<Option<Vec<Arc<Mesh>>>, SohError>
         Some(Space::Fit { .. }) if !down_is_straight(&h) => None,
         Some(Space::Parts(_) | Space::Hull { .. }) | None => None,
         // Its hull part can't be filled any more, and it has the parts it had.
-        Some(Space::Filled { .. }) if super::filled::filled(w, &h)?.is_err() => None,
+        Some(Space::Filled { .. }) if !super::inside::has_custom_walked(w, host, &h)? && super::filled::filled(w, &h)?.is_err() => None,
         Some(_) => Some(shells_now(w, host)?),
     })
 }

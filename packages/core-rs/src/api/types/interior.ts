@@ -127,6 +127,11 @@ export interface RemoveRoomOptions {
    */
   readonly parts?: boolean;
 }
+/** Options for regenerateInnerWalls. */
+export interface RegenerateInnerWallsOptions {
+  /** Source closed Hull part id for rooms not backed by a Hull Interior. */
+  readonly hull?: number;
+}
 /** One side of a room, moved outward by `byFt`, inward when under 0. `side` is as in resizeRoom: 'floor', 'ceiling' or a wall's key such as 'p1.2'. */
 export interface WallMove {
   readonly room: RoomRef;

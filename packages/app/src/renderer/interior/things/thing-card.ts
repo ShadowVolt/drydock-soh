@@ -7,6 +7,7 @@ import { isFound, roomRefOf, type RoomListRow } from '../../../shared/interior-p
 import { TEXT } from '../../../shared/text';
 import { el, setText } from '../../systems/dom';
 import { rowOf } from '../../view/part-rows';
+import { RoomRow } from '../../view/room-row';
 import { drawingFor } from '../../view/drawn-forms';
 import { formTools } from '../../model/form/form-pane';
 import { commitEditsOrReport } from '../../workspaces';
@@ -71,6 +72,8 @@ export class ThingCard implements InteriorPanel {
   private readonly opacityInput = el('input');
   private readonly opacityText = el('span', 'unit');
   private readonly roomSelect = el('select');
+  private readonly roomRow: RoomRow;
+  private readonly detachBtn: HTMLButtonElement;
   private readonly people: PeoplePanel;
   private readonly contents: ContentsPanel;
   private readonly firing: FiringRow;
@@ -144,7 +147,25 @@ export class ThingCard implements InteriorPanel {
     actions.append(this.editShape);
     this.windowCard.append(head, actions, this.styleRow, field(w.opacity, opacityControl), field(w.room, this.roomSelect));
 
-    this.element.append(this.work, this.walk, this.firing.element, this.shapeActions, this.windowCard, this.people.element, this.contents.element);
+    this.roomRow = new RoomRow({
+      host: () => d.host(),
+      rooms: () => d.state.view?.rooms ?? [],
+      onAssign: (ids, roomId) => {
+        const label = roomId === null ? TEXT.interior.roomPart.removeFromRoom : TEXT.interior.roomPart.moveToRoom(d.state.row(roomId)?.name ?? null);
+        void commitEditsOrReport(d.host(), label, [api.setPartRoom(ids, roomId === null ? null : roomRefOf(roomId))], d.ctx.status);
+      },
+    });
+    this.detachBtn = button(TEXT.interior.roomPart.detach, () => {
+      const id = d.ctx.selection.ids[0];
+      if (id === undefined) return;
+      const owner = Object.entries(d.host().companion.rooms?.rooms ?? {}).find(([, r]) => r.parts.some((p) => p.part === id && p.whose !== 'user'));
+      if (!owner) return;
+      void commitEditsOrReport(d.host(), TEXT.interior.roomPart.detach, [api.detachRoomPart(owner[0], id)], d.ctx.status);
+    });
+    this.detachBtn.title = TEXT.interior.roomPart.detachTip;
+    this.detachBtn.hidden = true;
+
+    this.element.append(this.work, this.walk, this.roomRow.element, this.detachBtn, this.firing.element, this.shapeActions, this.windowCard, this.people.element, this.contents.element);
     this.offs = [d.ctx.selection.onChange(() => this.draw()), d.ctx.view.edit.onChange(() => this.draw()), operatorOf(d).onChange(() => this.draw()), d.ctx.jobs.interior.onChange(() => this.draw())];
     this.draw();
   }
@@ -310,6 +331,9 @@ export class ThingCard implements InteriorPanel {
     const oneRow = one === null ? null : rowOf(d.host().design, one);
     const isShape = oneRow !== null && (oneRow.type === api.PART_TYPES.Hull || oneRow.type === api.PART_TYPES.Mesh);
     const isWindow = oneRow !== null && oneRow.type === api.PART_TYPES.Window;
+    this.roomRow.show(isWindow ? [] : ids);
+    const managedAuto = one !== null && Object.values(d.host().companion.rooms?.rooms ?? {}).some((r) => r.parts.some((p) => p.part === one && p.whose !== 'user'));
+    this.detachBtn.hidden = !managedAuto;
     const room = one === null ? null : roomToCut(d, one);
     this.cut.hidden = room === null;
     setText(this.cut, room === null ? '' : TEXT.interior.things.cutOut.word(d.state.row(room)?.name ?? ''));

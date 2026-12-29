@@ -62,7 +62,44 @@ pub(super) struct Place {
 
 /// How far behind its walls the walked space of a room may begin. In one from a hull part people may stop farther from the hull than any wall has them (filled.rs).
 pub(super) fn walked_reach(w: &Work, r: &RoomRecord) -> Result<f64, SohError> {
-    let farthest = if is_filled(r) { filled(w, r)?.map_or(0.0, |f| f.farthest_ft) } else { 0.0 };
+    let mut farthest = if is_filled(r) { filled(w, r)?.map_or(0.0, |f| f.farthest_ft) } else { 0.0 };
+    if is_filled(r) {
+        if let Some(crate::companion::Space::Filled { of, inset_ft }) = super::extent::walked_space(r) {
+            let mut void_min = [f64::INFINITY; 3];
+            let mut void_max = [f64::NEG_INFINITY; 3];
+            let mut any_void = false;
+            for op in &r.parts {
+                if op.job == OwnedJob::Walked {
+                    if let Some(vb) = op.part.and_then(|id| w.design().parts.held(id)).and_then(|p| super::extent::part_bounds(p)) {
+                        any_void = true;
+                        for k in 0..3 {
+                            void_min[k] = void_min[k].min(vb.min[k]);
+                            void_max[k] = void_max[k].max(vb.max[k]);
+                        }
+                    }
+                }
+            }
+            let mut hull_min = [f64::INFINITY; 3];
+            let mut hull_max = [f64::NEG_INFINITY; 3];
+            let mut any_hull = false;
+            for hid in of {
+                if let Some(hb) = w.design().parts.held(*hid).and_then(|p| super::extent::part_bounds(p)) {
+                    any_hull = true;
+                    for k in 0..3 {
+                        hull_min[k] = hull_min[k].min(hb.min[k]);
+                        hull_max[k] = hull_max[k].max(hb.max[k]);
+                    }
+                }
+            }
+            if any_hull && any_void {
+                let mut custom_gap = *inset_ft;
+                for k in 0..3 {
+                    custom_gap = custom_gap.max((void_min[k] - hull_min[k]).max(0.0)).max((hull_max[k] - void_max[k]).max(0.0));
+                }
+                farthest = farthest.max(custom_gap);
+            }
+        }
+    }
     Ok(WALKED_REACH_FT.max(farthest + 0.5 * crate::format::units::FEET_PER_METER))
 }
 

@@ -14,6 +14,7 @@ import type { DocumentHost } from '../../document';
 import { el, setText } from '../../systems/dom';
 import { partHit } from '../../view/landing';
 import { isClick } from '../../view/navigation';
+import { labelOf } from '../../view/picking';
 import type { InteriorDeps, InteriorDrawing, Mods, Px } from '../deps';
 import { EditDrag, type ActiveDrag, type GripSource, type Press } from '../drag';
 import { FinePointer, dot, minus, plus, shifted, size } from '../draw';
@@ -81,8 +82,6 @@ export class Hands implements GripSource, InteriorDrawing {
   private run: { readonly px: Px; readonly room: RoomId; readonly of: string; depth: number } | null = null;
   /** The last pull, for as long as no other step came after it. */
   private last: { readonly host: DocumentHost; readonly mark: string; readonly grab: api.Grab; readonly to: api.PullTo; readonly was: Added | null } | null = null;
-  /** A double click went inside this room, to this part of it. */
-  private inside: { readonly room: RoomId; readonly part: number } | null = null;
   /** What the thing at the pointer makes when it is pulled the way that tells: asked once for each in each state of the design. */
   private makes: { readonly of: string; readonly what: api.As | null } | null = null;
 
@@ -235,10 +234,22 @@ export class Hands implements GripSource, InteriorDrawing {
       if (mark.kind === 'dot' && mark.end === undefined) this.held.pick(mark.grab);
       return true;
     }
+    if (state.insideRoom !== null && !mods.shift) {
+      const hit = partHit(ctx.view.scene, ctx.view.viewport.ray(px), ctx.view.shown.unpickable());
+      const roomRow = state.row(state.insideRoom);
+      if (hit && roomRow && (roomRow.own.includes(hit.part) || roomRow.contents.includes(hit.part))) {
+        this.run = null;
+        ctx.selection.set([hit.part], true);
+        ctx.status(TEXT.outliner.insideStatus(roomRow.name, labelOf(this.d.host(), hit.part) ?? `#${hit.part}`));
+        return true;
+      }
+    }
     if (!u) {
       this.run = null;
+      if (state.insideRoom !== null) state.leaveRoom();
       return false;
     }
+    if (state.insideRoom !== null && u.room !== state.insideRoom) state.leaveRoom();
     if (mods.shift) {
       this.run = null;
       state.pickRooms([u.room], 'toggle');
@@ -279,28 +290,30 @@ export class Hands implements GripSource, InteriorDrawing {
   /** The joint that was picked by its rim. */
   private link: string | null = null;
 
-  /** The second click of a double click: inside, to the single part of the file that is there. */
+  /** The second click of a double click: enter persistent step-inside scope on the room and pick the exact part. */
   double(px: Px): boolean {
     if (!this.usable) return false;
     const { view, selection } = this.d.ctx;
     const hit = partHit(view.scene, view.viewport.ray(px), view.shown.unpickable());
-    const row = hit && this.d.state.view?.rooms.find((r) => r.own.includes(hit.part));
+    const row = hit && this.d.state.view?.rooms.find((r) => r.own.includes(hit.part) || r.contents.includes(hit.part));
     if (!hit || !row) return false;
     this.run = null;
+    this.d.state.enterRoom(row.id);
     selection.set([hit.part], true);
-    this.inside = { room: row.id, part: hit.part };
+    this.d.ctx.status(TEXT.outliner.insideStatus(row.name, labelOf(this.d.host(), hit.part) ?? `#${hit.part}`));
     return true;
   }
 
-  /** Esc: out of a single part to its room, from one of the two spaces to both, from a thing to the room. False when there is nothing to come out of. */
+  /** Esc: out of persistent step-inside room scope to its room, from one of the two spaces to both, from a thing to the room. */
   key(e: KeyboardEvent): boolean {
     const { state, ctx } = this.d;
     if (e.code !== 'Escape' || !this.usable || ctx.view.busy() || ctx.view.element.classList.contains('box-armed')) return false;
-    const { ids } = ctx.selection;
-    const { inside } = this;
-    this.run = this.inside = null;
-    if (inside && ids.length === 1 && ids[0] === inside.part) state.pickRooms([inside.room]);
-    else if (state.rooms.length && state.space !== 'both') state.setSpace('both');
+    const scope = state.insideRoom;
+    this.run = null;
+    if (scope !== null) {
+      state.leaveRoom();
+      state.pickRooms([scope]);
+    } else if (state.rooms.length && state.space !== 'both') state.setSpace('both');
     else if (this.held.picked) this.pick(null);
     else return false;
     return true;

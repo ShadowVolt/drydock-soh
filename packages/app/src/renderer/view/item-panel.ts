@@ -9,7 +9,7 @@
 import * as api from '@drydock-soh/core/api';
 import { TEXT } from '../../shared/text';
 import { parseLength, toDisplay } from '../units';
-import { reportRefusal, type WorkspaceContext } from '../workspaces';
+import { commitEditsOrReport, reportRefusal, type WorkspaceContext } from '../workspaces';
 import { planeOf } from '../model/reference-selection';
 import { ElementPreview } from '../model/element-transform';
 import { headingIn, pickScope, heldBack, locationOf, partEntries, pickEntries, planeEntry, shownBox, type Field, type PickField } from './item-math';
@@ -20,6 +20,9 @@ import type { DoorPreview } from './door-preview';
 import { DoorRows, type DoorRowExtras } from '../model/door-rows';
 import { ModuleRow } from '../systems/module-row';
 import { BelongsRow } from './belongs-row';
+import { RoomRow } from './room-row';
+import { Follower } from '../interior/follow';
+import { roomRefOf, type RoomListRow } from '../../shared/interior-protocol';
 import { BothSidesRow } from './both-sides-row';
 import { StandsOnRow } from './stands-on-row';
 import { BodyParts, SizeRow } from '../model/body/body-parts';
@@ -72,6 +75,9 @@ export class ItemPanel {
   private readonly moduleRow: ModuleRow;
   /** What one selected panel, berth name or tied part belongs to (belongs-row.ts). */
   private readonly belongsRow: BelongsRow;
+  private readonly roomRow: RoomRow;
+  private readonly roomFollower: Follower<'rooms'>;
+  private roomRowsNow: readonly RoomListRow[] = [];
   /** The hull form one selected part goes along with (stands-on-row.ts). */
   private readonly standsOnRow: StandsOnRow;
   /** Whether one selected part has its mirror image across the ship (both-sides-row.ts). */
@@ -129,11 +135,27 @@ export class ItemPanel {
     this.pieceRow = new PieceRow(ctx.selection, () => this.host.design);
     this.moduleRow = new ModuleRow({ host: () => this.ctx.session.host, status: ctx.status });
     this.belongsRow = new BelongsRow(ctx);
+    this.roomRow = new RoomRow({
+      host: () => this.ctx.session.host,
+      rooms: () => this.roomRowsNow,
+      onAssign: (ids, roomId) => {
+        const label = roomId === null ? TEXT.interior.roomPart.removeFromRoom : TEXT.interior.roomPart.moveToRoom(this.roomRowsNow.find((r) => r.id === roomId)?.name ?? null);
+        void commitEditsOrReport(this.ctx.session.host, label, [api.setPartRoom(ids, roomId === null ? null : roomRefOf(roomId))], this.ctx.status);
+      },
+    });
+    this.roomFollower = new Follower<'rooms'>({
+      host: () => this.ctx.session.host,
+      ask: () => ({ kind: 'rooms' }),
+      got: (view) => {
+        this.roomRowsNow = view.rooms;
+        this.roomRow.show(this.ctx.view.edit.part !== null ? [] : this.ctx.selection.ids);
+      },
+    });
     this.standsOnRow = new StandsOnRow(ctx);
     this.bothSidesRow = new BothSidesRow(ctx);
     this.primitiveCard = new PrimitiveCard(ctx, door?.onConvertToLoft);
     this.bodyParts = new BodyParts(ctx, door?.onConvertToLoft);
-    this.element.append(this.pieceRow.element, this.moduleRow.element, this.belongsRow.element, this.bothSidesRow.element, this.standsOnRow.element, this.primitiveCard.element, this.bodyParts.element);
+    this.element.append(this.pieceRow.element, this.moduleRow.element, this.roomRow.element, this.belongsRow.element, this.bothSidesRow.element, this.standsOnRow.element, this.primitiveCard.element, this.bodyParts.element);
 
     this.host = ctx.session.host;
     this.unsubHost = this.bindHost();
@@ -143,6 +165,7 @@ export class ItemPanel {
           this.unsubHost();
           this.host = ctx.session.host;
           this.unsubHost = this.bindHost();
+          this.roomFollower.changed();
         }
         this.refresh(false);
       }),
@@ -156,6 +179,7 @@ export class ItemPanel {
       }),
     );
     this.bindPick();
+    this.roomFollower.changed();
     this.refresh(true);
   }
 
@@ -163,6 +187,7 @@ export class ItemPanel {
     this.doorRows?.dispose();
     this.pieceRow.dispose();
     this.moduleRow.dispose();
+    this.roomFollower.stop();
     this.belongsRow.dispose();
     this.standsOnRow.dispose();
     this.bothSidesRow.dispose();
@@ -176,7 +201,10 @@ export class ItemPanel {
   }
 
   private bindHost(): () => void {
-    return this.host.onChange(() => this.refresh(false));
+    return this.host.onChange(() => {
+      this.roomFollower.changed();
+      this.refresh(false);
+    });
   }
 
   /** Follows edit mode's pick, whichever part it is on: a new pick rewrites the rows. */
@@ -335,6 +363,7 @@ export class ItemPanel {
     }
     this.pieceRow.show(!editing);
     this.moduleRow.show(editing ? [] : sel);
+    this.roomRow.show(editing ? [] : sel);
     this.belongsRow.show(editing ? [] : sel);
     this.standsOnRow.show(editing ? [] : sel);
     this.bothSidesRow.show(editing ? [] : sel);

@@ -95,6 +95,7 @@ const TOOL_OF: Readonly<Record<string, string>> = Object.freeze({
   bakeRoomLight: 'bake_room_light', clearBakedLight: 'clear_baked_light', applyDimFixes: 'fix_dim_room', removeDimFix: 'fix_dim_room',
   arrayContents: 'arrange_in_room', mirrorContents: 'arrange_in_room', alignContents: 'arrange_in_room', spaceContents: 'arrange_in_room', saveRoom: 'save_room_to_library', placeRoom: 'place_saved_room',
   pullRoom: 'pull_room_wall', roomToBody: 'convert_room_to_shape', duplicateRooms: 'duplicate_rooms', unlinkRooms: 'duplicate_rooms', arrayRooms: 'array_rooms',
+  setPartRoom: 'set_part_room', syncRoomGroups: 'set_room', regenerateInnerWalls: 'regenerate_inner_walls', detachRoomPart: 'set_room',
 });
 const OPS = new RegExp(`\\b(${Object.keys(TOOL_OF).join('|')})\\b`, 'g');
 /** Which edits each tool sends, for apply_edits and a script, which name the edits. */

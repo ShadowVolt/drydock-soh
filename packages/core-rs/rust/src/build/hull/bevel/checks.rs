@@ -303,15 +303,6 @@ fn leave_hint(m: &Arc<HullMesh>, list: &[[u32; 2]], o: &Asked, p: &Vec3, what: &
     })
 }
 
-/// The bevel where it builds, as bevel_with makes it, and None where it is refused: nothing is spent on what to change.
-pub(crate) fn bevel_if_it_fits(m: &Arc<HullMesh>, edges: &[[u32; 2]], o: &Asked, what: &str, info: &mut BevelWithInfo) -> Result<Option<HullMesh>, Stop> {
-    match make(m, edges, o, what, Some(info)) {
-        Ok(out) => Ok(Some(out)),
-        Err(e) if refused(&e.stop) => Ok(None),
-        Err(e) => Err(e.stop),
-    }
-}
-
 /// Where a bevel was refused, as near as the refusal tells, and whether its width or a thin piece stopped it.
 pub(crate) struct Stopped {
     pub at: Option<Vec3>,
@@ -370,25 +361,6 @@ pub(crate) fn eased(m: &Arc<HullMesh>, edges: &[[u32; 2]], o: &Asked, what: &str
     let of = Asked { width, segments: if o.round { Some(fewer.unwrap_or(segments) as f64) } else { o.segments }, ..o.clone() };
     let mesh = make(m, edges, &of, what, Some(&mut info)).ok()?;
     Some(Eased { mesh, width, segments: fewer.map(|n| n as f64), info })
-}
-
-/// The most triangles a part has for `widest_even` to be looked for.
-pub(crate) const EVEN_UP_TO: usize = 2000;
-
-/// For edges refused for their width, the widest that builds with flat faces beside them, in feet; None where there is none, and on
-/// a part so large that it would take long to find.
-pub(crate) fn widest_even(m: &Arc<HullMesh>, edges: &[[u32; 2]], o: &Asked, what: &str) -> Option<f64> {
-    if m.tris.len() > EVEN_UP_TO {
-        return None;
-    }
-    let Err(Failed { stop, plan: Some(plan) }) = make(m, edges, o, what, None) else { return None };
-    if !of_the_width(&stop) {
-        return None;
-    }
-    let segments = segments_for(&plan, o);
-    let mut tries = Tries { plan: &plan, skin: Skin::of(m), round: o.round, what, fault: None };
-    let found = bracket_below(o.width, &mut |w| tries.attempt(w, segments), Outcome::Wide)?;
-    widest_below(found, &mut |w| tries.ok(w, segments)).map(|x| x.ft)
 }
 
 /// bevel_mesh with its options read: a refusal for the width or segment count gets its hint here.

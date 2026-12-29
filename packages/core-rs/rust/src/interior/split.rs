@@ -37,6 +37,7 @@ const FOLLOWED: usize = 3;
 const DEEPEST: usize = 7;
 
 /// The same space in shells of `most` faces or fewer each, those that have as few already as they are.
+#[cfg(test)]
 pub(super) fn split_wide(shells: Vec<Shell>, most: f64) -> Result<Vec<Shell>, SohError> {
     split_under(shells, most, &[0.0, 0.0, 1.0])
 }
