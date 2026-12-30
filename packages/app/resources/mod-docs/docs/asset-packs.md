@@ -7,7 +7,8 @@ Every asset pack uses this `mod.json` baseline:
 ```json
 {
   "kind": "assets",
-  "pack_type": "voice | klaxon | models | displays",
+  "pack_type": "voice | klaxon | models | displays | npc",
+  "default_enabled": true,
   "displays": [],
   "uses": [],
   "native": null,
@@ -26,7 +27,7 @@ Asset packs cannot declare `objects[]` or `behaviors[]`. Drydock's `ModFeatureRe
 
 Schema: `api/voice.schema.json`.
 
-Maps canonical ship computer events to arrays of `1`–`16` `.ogg` or `.wav` clip filenames (randomized variants per event). Hard limits: **`2 MB` per clip**, **`16 MB` per pack**.
+Maps canonical ship computer events to arrays of `1`–`16` `.ogg` or `.wav` clip filenames (randomized variants per event). Hard limits: **`4 MiB` per clip**, **`32 MiB` per pack**, **`512` files max**.
 
 All **19** supported voice events:
 
@@ -54,7 +55,7 @@ Example `voice.json`:
 
 Schema: `api/klaxon.schema.json`.
 
-Maps bridge alarm and SFX events to arrays of `1`–`16` `.ogg` or `.wav` filenames. Hard limits: **`2 MB` per clip**, **`16 MB` per pack**.
+Maps bridge alarm and SFX events to arrays of `1`–`16` `.ogg` or `.wav` filenames. Hard limits: **`4 MiB` per clip**, **`32 MiB` per pack**, **`512` files max**.
 
 All **7** supported klaxon events:
 
@@ -80,15 +81,15 @@ Schema: `api/models.schema.json`.
 
 - **Pack ID:** no hyphens (`^[a-z][a-z0-9]{1,39}$`).
 - **Rig ID (`rigs[].id`):** no hyphens (`^[a-z][a-z0-9_]{0,31}$`).
-- **Hard budgets:** max **`64` rigs**, max **`64` nodes per rig**, max **`100,000` triangles** per pack, max **`16 MB` unpacked** per pack, max **`2 MB` per file**.
+- **Hard budgets:** max **`64` rigs**, max **`64` nodes per rig**, max **`64` joints** and **`50,000` triangles** per skeletal `.osmm` v2 rig, max **`200,000` triangles** per pack, max **`32 MiB` unpacked** per pack, max **`4 MiB` per file**, max **`512` files**.
 
 Each rig node supports:
 
 | Field | Description |
 |---|---|
 | `name`, `parent` | Node identifier (`^[A-Za-z0-9_-]{1,32}$`) and optional parent node name |
-| `mesh` | Optional `OSMM` v1 binary mesh filename |
-| `texture` | Optional `.png` texture filename (decoded via `osm_image_decode`, max `1024 × 1024` / `4 MB` RGBA; falls back to untextured if invalid) |
+| `mesh` | Optional `.osmm` v1 (static) or v2 (skeletal) binary mesh filename |
+| `texture` | Optional `.png` texture filename (decoded via `osm_image_decode`, max `2048 × 2048` / `16 MiB` RGBA; falls back to untextured if invalid) |
 | `emissive` | Optional self-illumination (`0`..`4`) |
 | `double_sided` | Optional boolean |
 | `offset` | Optional `[x, y, z]` local offset in feet |
@@ -112,6 +113,40 @@ All integers and floats are little-endian:
 | `16 + V * 32` | `I * 4` | Triangle indices (`uint32`, 3 per triangle) |
 
 Total file size must be at least `16 + V * 32 + I * 4` bytes.
+
+### `.osmm` v2 Skeletal Rig Format (API 1.3)
+
+Backward-compatible extension of `.osmm` v1 for GPU-skinned actors and articulated rigs (all fields little-endian, SoA vertex streams matching v1):
+
+| Offset | Size | Content |
+|---|---|---|
+| `0` | `4` | Magic bytes `"OSMM"` |
+| `4` | `4` | Version (`uint32` = `2`) |
+| `8` | `4` | `vertex_count` (`V`, `uint32` >= 1) |
+| `12` | `4` | `index_count` (`I`, `uint32` >= 3, multiple of `3`) |
+| `16` | `4` | `joint_count` (`J`, `uint32` `1..64`) |
+| `20` | `4` | `clip_count` (`C`, `uint32`) |
+| `24` | `V * 32 + I * 4` | Planar `positions`, `normals`, `uvs`, and triangle `indices` (same layout as v1) |
+| — | `V * 4` | `bone_idx`: `uint8[4]` per vertex (`< J`) |
+| — | `V * 4` | `bone_wt`: `uint8[4]` per vertex (normalized strictly to sum `255`) |
+| — | `J * 124` | Joint records: `char name[32]`, `int16 parent_index` (`-1` root), `int16 reserved`, `float32 inv_bind[12]` (row-major 3×4), `float32 rest_pos[3]`, `float32 rest_rot[4]`, `float32 rest_scale[3]` |
+| — | variable | `C` NUL-terminated UTF-8 clip names matching `.osma` animations |
+
+Caps: `<= 64` joints, `<= 50,000` triangles per skeletal rig, `<= 200,000` triangles per pack, `<= 4 MiB` per file, `<= 32 MiB` per pack.
+
+### `.osma` Keyframed Animation Format (API 1.3)
+
+See `api/osma.md`. Header is 24 bytes (`"OSMA"`, `uint16 version = 1`, `uint16 flags = 0`, `float32 fps > 0`, `uint16 frames >= 1`, `uint8 loop`, `uint8 joint_mode`, `float32 stride_ft`, `uint16 joint_count` `1..64`, `uint16 reserved = 0`), followed by the joint table (`uint8[J]` canonical `DpBody` slots for `joint_mode == 0`, or `char[32][J]` named joints for `joint_mode == 1`) and frame-major `float32 poses[frames][J][12]` row-major 3×4 affine matrices.
+
+### Converting glTF/GLB & Compiling Clips
+
+```bash
+# Convert a skinned .glb / .gltf into .osmm v2 (and extract animations to .osma)
+node tools/osm-sdk.mjs convert-glb ./character.glb --out ./rig_custom.osmm --anims ./anims
+
+# Compile a JSON clip specification into a validated binary .osma file
+node tools/osm-sdk.mjs compile-anim ./idle.json --out ./anim_idle.osma
+```
 
 Reference a rig on a ship part with `#osm1-model-<pack>-<id>[-t<trigger>]`.
 
@@ -151,7 +186,7 @@ For `"hologram": true`, an optional `projection` object configures 3D display re
 | `alert_banner` | — | `text_green`, `text_yellow`, `text_red` |
 | `system_list` | — | `max_rows` (`1`..`16`), `compact` |
 | `shield_ring` | — | `show_labels`, `color` |
-| `image` | `file` (`.png`, decoded via `osm_image_decode`, max `1024 × 1024`) | `opacity` (`0`..`1`), `fit` (`contain`\|`cover`\|`stretch`) |
+| `image` | `file` (`.png`, decoded via `osm_image_decode`, max `2048 × 2048` / `16 MiB` RGBA) | `opacity` (`0`..`1`), `fit` (`contain`\|`cover`\|`stretch`) |
 
 Color fields (`fill`, `border`, `color`) accept either a palette key (`bg`, `primary`, `accent`, `warn`, `crit`, `text`) or a literal 6-hex color.
 
@@ -160,6 +195,27 @@ Color fields (`fill`, `border`, `color`) accept either a palette key (`bg`, `pri
 `label` widgets expand these live tokens:
 
 `{hull_pct}`, `{shield_pct}`, `{alert}`, `{ftl}`, `{power}`, `{fuel}`, `{capacitor}`
+
+---
+
+## 5. NPC Expansion Packs (`npc-pack.json`, API 1.3)
+
+Schema: `api/npc.schema.json`.
+
+- **Pack ID:** lowercase letters, digits, and hyphens allowed (`^[a-z][a-z0-9-]{1,39}$`).
+- **Flat folder layout:** zero subdirectories; all referenced files must live at the pack root (`<= 4 MiB`/file, `<= 32 MiB`/pack, `<= 512` files).
+- **Merge behavior:** optional `priority` (`-1000..1000`) and `merge_mode` (`"append"` or `"override"`).
+- **Supported entries:** `species[]`, `cultures[]`, `dialogue_files[]`, `name_pools[]`, `outfits` (`civilian`, `uniform`, `vacsuit`, `armor`, `workwear`), `clips{}` (named `.osma` animations), `rigs[]` (`.osmm` v2), `props[]`, and `audio[]`.
+
+### Vanilla Vacsuit & Armor Defaults + 39 Flat Starter Assets
+
+The `vacsuit` and `armor` outfit slots default directly to vanilla OpenShores suit textures (`VacSuit.png` + `Vac<0..7>Helmet.png` and `PAMetal.png` + `PA<0..7>Helmet0.png`). Third-party `"npc"` packs may override those slots via `outfits.vacsuit` / `outfits.armor`, while the built-in `kit/immersive-npcs` ships **39 flat starter assets** (zero subdirectories):
+
+- **Outfits & accent masks (6):** `outfit_civilian.png`, `outfit_civilian_mask.png`, `outfit_uniform.png`, `outfit_uniform_mask.png`, `outfit_workwear.png`, `outfit_workwear_mask.png`
+- **Canonical `.osma` clips (14):** `anim_idle.osma`, `anim_walk.osma`, `anim_run.osma`, `anim_sit.osma`, `anim_sit_eat.osma`, `anim_work_console.osma`, `anim_work_kneel.osma`, `anim_talk_gesture.osma`, `anim_talk_nod.osma`, `anim_salute.osma`, `anim_brace.osma`, `anim_sleep.osma`, `anim_carry.osma`, `anim_cower.osma`
+- **Props & service droid (10):** `prop_datapad.{osmm,png}`, `prop_mug.{osmm,png}`, `prop_wrench.{osmm,png}`, `prop_crate.{osmm,png}`, `rig_service_droid.{osmm,png}`
+- **Ambient audio & footsteps (8):** `audio_murmur_ship.wav`, `audio_murmur_cantina.wav`, `audio_murmur_plaza.wav`, `audio_chatter_a.wav`, `audio_chatter_b.wav`, `audio_chatter_c.wav`, `audio_step_metal.wav`, `audio_step_stone.wav`
+- **Retargeting metadata (1):** `retarget.json`
 
 ---
 
@@ -182,9 +238,9 @@ Scaffold any of the four data-only pack types from `templates/`:
 
 | Template | Pack Type | Key Contents |
 |---|---|---|
-| `voice-pack` | `voice` | `mod.json`, `voice.json` (19 events grouped across alerts, combat/shields, hull/systems, resources, FTL), `.ogg`/`.wav` variants (`1`–`16`), `2 MB` clip / `16 MB` pack limits |
+| `voice-pack` | `voice` | `mod.json`, `voice.json` (19 events grouped across alerts, combat/shields, hull/systems, resources, FTL), `.ogg`/`.wav` variants (`1`–`16`), `4 MiB` clip / `32 MiB` pack limits |
 | `klaxon-pack` | `klaxon` | `mod.json`, `klaxon.json` (7 events), `.ogg`/`.wav` variants, loop flags |
-| `model-pack` | `models` | `mod.json`, `models.json`, `OSMM` v1 meshes, `.png` textures, rig tree (`offset`, `pivot`, `emissive`, `double_sided`, `motion`, `light`), `100,000` tri / `16 MB` pack limits |
+| `model-pack` | `models` | `mod.json`, `models.json`, `.osmm` v1/v2 meshes, `.osma` clips, `.png` textures, rig tree (`offset`, `pivot`, `emissive`, `double_sided`, `motion`, `light`), `50,000` tris/skeletal rig, `200,000` tris / `32 MiB` pack limits |
 | `display-pack` | `displays` | `mod.json`, `displays.json`, multi-look palettes (with high-contrast `h` variant), hologram `projection` settings, and all 7 widgets |
 
 ```bash

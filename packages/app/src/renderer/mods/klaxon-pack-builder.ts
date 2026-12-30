@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Klaxon & SFX Pack Builder: maps all 7 canonical klaxon.schema.json events to 1-16
 // .wav/.ogg clip variants with drag-and-drop, file picker, Web Audio Play/Stop preview,
-// Loop Test toggle for looping klaxons/crackle, duration readout, and 2 MB/clip & 16 MB/pack limits.
+// Loop Test toggle for looping klaxons/crackle, duration readout, and 4 MB/clip & 32 MB/pack limits.
 import {
   createPackBuilderFrame,
   encodeJsonBytes,
@@ -69,7 +69,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** Validates klaxon clips against `klaxon.schema.json` limits (1–16 variants, 2 MB/clip, 16 MB/pack). */
+/** Validates klaxon clips against `klaxon.schema.json` limits (1–16 variants, 4 MB/clip, 32 MB/pack). */
 export function validateKlaxonPackClips(clipsByEvent: ReadonlyMap<string, readonly KlaxonClipEntry[]>): string[] {
   const errors: string[] = [];
   let totalBytes = 0;
@@ -91,7 +91,7 @@ export function validateKlaxonPackClips(clipsByEvent: ReadonlyMap<string, readon
         totalBytes += clip.bytes.byteLength;
       }
       if (clip.bytes.byteLength > MAX_KLAXON_CLIP_BYTES) {
-        errors.push(`Clip "${clip.fileName}" (${formatPackBytes(clip.bytes.byteLength)}) exceeds 2.0 MB limit.`);
+        errors.push(`Clip "${clip.fileName}" (${formatPackBytes(clip.bytes.byteLength)}) exceeds ${formatPackBytes(MAX_KLAXON_CLIP_BYTES)} limit.`);
       }
     }
   }
@@ -100,7 +100,7 @@ export function validateKlaxonPackClips(clipsByEvent: ReadonlyMap<string, readon
     errors.push('Add at least one .wav or .ogg clip to a klaxon or SFX event.');
   }
   if (totalBytes > MAX_KLAXON_PACK_BYTES) {
-    errors.push(`Total pack size (${formatPackBytes(totalBytes)}) exceeds 16.0 MB limit.`);
+    errors.push(`Total pack size (${formatPackBytes(totalBytes)}) exceeds ${formatPackBytes(MAX_KLAXON_PACK_BYTES)} limit.`);
   }
   return errors;
 }
@@ -208,7 +208,7 @@ export function createKlaxonPackBuilder(opts?: {
   const summaryBar = el('div', 'pack-audio-summary');
   const progressText = el('span', 'pack-audio-progress', '0 / 7 events mapped');
   const meterWrap = el('div', 'pack-meter-wrap');
-  const meterLabel = el('span', 'pack-meter-label', '0.0 / 16.0 MB');
+  const meterLabel = el('span', 'pack-meter-label', `0.0 / ${formatPackBytes(MAX_KLAXON_PACK_BYTES)}`);
   const meterTrack = el('div', 'pack-meter-track');
   const meterFill = el('div', 'pack-meter-fill');
   meterTrack.append(meterFill);
@@ -247,11 +247,11 @@ export function createKlaxonPackBuilder(opts?: {
         continue;
       }
       if (file.size > MAX_KLAXON_CLIP_BYTES) {
-        errors.push(`Rejected "${file.name}" (${formatPackBytes(file.size)} > 2.0 MB clip limit).`);
+        errors.push(`Rejected "${file.name}" (${formatPackBytes(file.size)} > ${formatPackBytes(MAX_KLAXON_CLIP_BYTES)} clip limit).`);
         continue;
       }
       if (runningBytes + file.size > MAX_KLAXON_PACK_BYTES) {
-        errors.push(`Rejected "${file.name}" (would exceed 16.0 MB pack limit).`);
+        errors.push(`Rejected "${file.name}" (would exceed ${formatPackBytes(MAX_KLAXON_PACK_BYTES)} pack limit).`);
         continue;
       }
       const buf = new Uint8Array(await file.arrayBuffer());

@@ -49,12 +49,11 @@
 
 ## Edits nobody can reach by hand
 
-The core has these 36 and the app's own code never names them. Those marked with a star Claude's tools use.
+The core has these 35 and the app's own code never names them. Those marked with a star Claude's tools use.
 
 | Edit | What it does |
 |---|---|
 | `splitLengthwise(faces, opts)` | * divides flat four-sided faces into strips along the part's length (`strips` of them, 2 to 16, or 'auto', as few as it takes), so that panel lines run straight over a tapering nose or tail instead of zig-zagging across each face's … |
-| `setStationSet(stationId, change)` | * CompanionEdit setStationSet(stationId, change): replaces the station-set override of station or console `stationId` with the part ids to add and to take out (a list left out is empty); null removes the override. |
 | `dropStaleEntries()` | * CompanionEdit dropStaleEntries(): removes every entry the readers report as stale for the design, and nothing else: the `stale` entries of stationSets() (an override naming a part the design doesn't hold, or one that can't be … |
 | `addPart(part)` | * adds a whole part (one newPart made, say) under its own id, which must be free. |
 | `transformDesign(matrix)` | * moves, turns or scales the whole design by `matrix`, doors, gear, lifts and turrets included. |
@@ -85,7 +84,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `addWindscreen(where, at, opts)` | * the window a seat needs. |
 | `generateWalkPaths(opts)` | * builds a joined walk-path network through the rooms and doors to every station, berth and post. |
 | `scaleShip(s)` | * scales the whole ship by `s` about the origin, its allocations and reference pictures with it, in one step. |
-| `addSectionLoft(spec, opts)` | * lofts a hull section as sectionLoft(spec) does and adds it as a new part, a Hull ('Hull', the default: it blocks walking and holds the ship's volume) or a Mesh (type 'Mesh'), in group `group`; or, with `replace`, gives that Hull … |
+| `addSectionLoft(spec, opts)` | * lofts a hull section as sectionLoft(spec) does and adds it as a new part, a Hull ('Hull', the default: it blocks walking and holds the ship's volume) or a Mesh (type 'Mesh'), in group `group`; or, with `replace`, gives that … |
 | `pairRooms(a, b)` | * makes two rooms twins across the ship's middle, each the other's mirror image. |
 | `placeRoom(lib, prop, at, opts)` | * places a saved room. |
 | `setPropFoot(prop, foot)` | * where the prop stands on what is under it, a frame in the prop's own frame with +z up out of its base; null for the box round it. |
@@ -728,6 +727,8 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `setNewPartType(t)` | CompanionEdit setNewPartType(t): remembers 'Hull' or 'Mesh' as the part type Shift+A adds a shape as. |
 | `setGuideStep(step, done)` | CompanionEdit setGuideStep(step, done): ticks a step of the building guide for this ship, or takes the tick off. |
 | `setIgnored(marks, on)` | CompanionEdit setIgnored(marks, on): ignores what these marks are about, or shows it again. |
+| `setSystemMarkers(markers)` | CompanionEdit setSystemMarkers(markers): sets Preview-only coordinates for unplaced systems, or clears them with null. |
+| `setModPacks(packs)` | CompanionEdit setModPacks(packs): sets lightweight mod/asset pack metadata references (no binary bytes), or clears them with null or []. |
 | `putBackNotes(text)` | CompanionEdit putBackNotes(text): the companion of an earlier save, by its text, in the place of the one the design has: for a ship whose file lost it to a save outside Drydock. |
 | `setStationSet(stationId, change)` | CompanionEdit setStationSet(stationId, change): replaces the station-set override of station or console `stationId` with the part ids to add and to take out (a list left out is empty); null removes the override. |
 | `saveProbe(probe)` | CompanionEdit saveProbe(probe): keeps a probe by its name, in the place of a saved probe of the same name or at the end. |
@@ -763,6 +764,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `moveTurretPiece(id, piece, matrix)` | moves, turns, scales or mirrors one piece of turret `id` by `matrix`, and nothing else of it: |
 | `transformDesign(matrix)` | moves, turns or scales the whole design by `matrix`, doors, gear, lifts and turrets included. |
 | `setPartSettings(id, values)` | changes settings of part `id`. |
+| `setPartGroup(id, group)` | sets or clears the game group name on part `id` (empty text or null clears it). |
 | `setPartState(id, state)` | puts a door, landing gear or lift in a state (a door: |
 | `setPartFlags(ids, flags)` | hides, shows, locks or unlocks the parts `ids` with the game's own designer flags (BIT_HIDE, BIT_LOCK in each part's header bits): flags is { hidden?, locked? }, each true to set and false to clear. |
 | `setPathEnds(id, ends)` | moves the two ends of a walk path, ladder path or fence `id`. |
@@ -843,44 +845,46 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `setModule(slot, cid)` | swaps the module in one of the six design-level slots (DESIGN_MODULE_SLOTS) for module `cid`, one of that slot's (modulesFor(slot)). |
 | `setStationPads(part, pads)` | the pads of transporter station or console `part`. |
 | `setPartModule(id, cid)` | swaps the module of station, console or turret `id` for module `cid`, one of the part's system (partModule(design, id).fits). |
-| `addSectionLoft(spec, opts)` | lofts a hull section as sectionLoft(spec) does and adds it as a new part, a Hull ('Hull', the default: it blocks walking and holds the ship's volume) or a Mesh (type 'Mesh'), in group `group`; or, with `replace`, gives that Hull … |
-| `slicePart(id, plane, opts)` | slices Hull or Mesh part `id` with `plane`, as sliceFaces does: |
-| `cutPart(id, cutter, opts)` | cuts Hull or Mesh part `id` with `cutter` (see CutterSpec) in one undo step. mode 'pocket' takes the cutter's solid out where it leaves one seam on the part (refused, naming hole, where it breaks through); 'hole' where it runs … |
-| `addPlates(host, plates, opts)` | adds raised plates on Hull or Mesh part `host`, each a closed shell of its own as plateFaces builds it, all in one new Hull part (in `group`) or after the faces of Hull or Mesh part `into`. |
-| `loopCut(id, edge, opts)` | cuts loops round Hull or Mesh part `id`'s ring of four-sided faces through `edge`, as loopCutFaces does: |
-| `pushPull(id, region, opts)` | moves the faces of Hull or Mesh part `id` that `region` picks ({ faces }, { seed, maxAngleDeg? }, { box } or { like, by }), as pushPullFaces does, and grows walls from the region's edge to its moved copy: |
-| `inset(id, region, opts)` | insets the faces of Hull or Mesh part `id` that `region` picks ({ faces }, { seed, maxAngleDeg? }, { box } or { like, by }), as insetFaces does: a border `width` feet wide grown inward from the region's edge ('region', the … |
-| `subdivideParts(ids, opts)` | subdivides Hull or Mesh parts `ids`, as subdivideFaces does, in one undo step. |
-| `bevelEdges(id, edges, opts)` | bevels the edges of Hull or Mesh part `id` that `edges` picks ({ edges: [...] } by name, or { sharperThanDeg, within? } by angle), as bevelFaces does, in one undo step. |
-| `filletParts(a, b, opts)` | fillets the join of Hull or Mesh parts `a` and `b` with a rolling ball of `radius` feet, as filletFaces does, in one undo step: part `a` takes the result and part `b` is deleted. |
+| `addSectionLoft(spec, opts)` | lofts a hull section as sectionLoft(spec) does and adds it as a new part, a Hull ('Hull', the default: it blocks walking and holds the ship's volume) or a Mesh (type 'Mesh'), in group `group`; or, with `replace`, gives that … |
+| `slicePart(id, plane, opts)` | slices face-list or state-mesh part `id` with `plane`, as sliceFaces does: |
+| `cutPart(id, cutter, opts)` | cuts face-list or state-mesh part `id` with `cutter` (see CutterSpec) in one undo step. mode 'pocket' takes the cutter's solid out where it leaves one seam on the part (refused, naming hole, where it breaks through); 'hole' where … |
+| `addPlates(host, plates, opts)` | adds raised plates on face-list or state-mesh part `host`, each a closed shell of its own as plateFaces builds it, all in one new Hull part (in `group`) or after the faces of face-list or state-mesh part `into`. |
+| `loopCut(id, edge, opts)` | cuts loops round face-list or state-mesh part `id`'s ring of four-sided faces through `edge`, as loopCutFaces does: |
+| `pushPull(id, region, opts)` | moves the faces of face-list or state-mesh part `id` that `region` picks ({ faces }, { seed, maxAngleDeg? }, { box } or { like, by }), as pushPullFaces does, and grows walls from the region's edge to its moved copy: |
+| `inset(id, region, opts)` | insets the faces of face-list or state-mesh part `id` that `region` picks ({ faces }, { seed, maxAngleDeg? }, { box } or { like, by }), as insetFaces does: a border `width` feet wide grown inward from the region's edge ('region', … |
+| `subdivideParts(ids, opts)` | subdivides face-list or state-mesh parts `ids`, as subdivideFaces does, in one undo step. |
+| `bevelEdges(id, edges, opts)` | bevels the edges of face-list or state-mesh part `id` that `edges` picks ({ edges: [...] } by name, or { sharperThanDeg, within? } by angle), as bevelFaces does, in one undo step. |
+| `filletParts(a, b, opts)` | fillets the join of face-list or state-mesh parts `a` and `b` with a rolling ball of `radius` feet, as filletFaces does, in one undo step: part `a` takes the result and part `b` is deleted. |
 | `bridge(id, endA, endB, opts)` | joins two ends with a tube, as bridgeFaces does, in one undo step. |
-| `deformPart(id, deform, range)` | tapers, twists or bends Hull or Mesh part `id` over `range`, as deformFaces does, in one undo step. |
-| `decimateParts(ids, opts)` | fewer triangles for nearly the same shape on Hull or Mesh parts `ids`, in one undo step, as decimateFaces does each. |
-| `shellPart(id, opts)` | gives Hull or Mesh part `id`, an open surface, an even thickness, in one undo step, as shellFaces does. |
-| `moveElements(id, elements, matrix, opts)` | moves the points `elements` names (MeshElements: points, edges or faces) in Hull or Mesh part `id` by `matrix` (affine, as transformParts takes it; build it about the pivot, and a scale of 0 along an axis flattens). |
-| `mergePoints(id, elements, opts)` | merges the points `elements` names (MeshElements) in Hull or Mesh part `id` into one, as Blender's Merge: at 'centre', all at their mean; at 'first' or 'last', all at the first or last point given (elements must be { points }, in … |
-| `mergeByDistance(id, opts)` | merges the points of Hull or Mesh part `id` (or those `elements` names) that lie closer than distanceFt (more than FUZZ, at most 1 ft) to a lower-numbered point into it, which keeps its place (Blender's Merge by Distance; … |
-| `dissolve(id, elements)` | dissolves the points, edges or faces `elements` names (MeshElements; what is dissolved follows its form) in Hull or Mesh part `id`, as Blender's Dissolve Vertices, Dissolve Edges and Dissolve Faces. |
-| `deleteElements(id, elements)` | deletes the points, edges or faces `elements` names (MeshElements) of Hull or Mesh part `id`, as Blender's Delete Vertices, Edges and Faces. |
-| `extrudeEdges(id, elements, opts)` | extrudes edges of Hull or Mesh part `id`, as Blender's Extrude Edges, in one undo step "Extrude". |
-| `joinFaces(id, faces)` | makes the faces `faces` names (a FaceSelector) in Hull or Mesh part `id` one face, which every pick and tool then takes whole. |
-| `joinFlatFaces(ids)` | joinFaces for every flat area of one look on Hull or Mesh parts `ids`, in one undo step. |
-| `slideElements(id, elements, opts)` | slides points along an edge, or edges along the faces beside them, on Hull or Mesh part `id`, as Blender's Slide Vertices and Edge Slide. |
-| `knifeCut(id, cut)` | cuts lines into the faces of Hull or Mesh part `id`, as Blender's Knife without Cut Through. |
+| `deformPart(id, deform, range)` | tapers, twists or bends face-list or state-mesh part `id` over `range`, as deformFaces does, in one undo step. |
+| `decimateParts(ids, opts)` | fewer triangles for nearly the same shape on face-list or state-mesh parts `ids`, in one undo step, as decimateFaces does each. |
+| `shellPart(id, opts)` | gives face-list or state-mesh part `id`, an open surface, an even thickness, in one undo step, as shellFaces does. |
+| `moveElements(id, elements, matrix, opts)` | moves the points `elements` names (MeshElements: points, edges or faces) in face-list or state-mesh part `id` by `matrix` (affine, as transformParts takes it; build it about the pivot, and a scale of 0 along an axis flattens). |
+| `mergePoints(id, elements, opts)` | merges the points `elements` names (MeshElements) in face-list or state-mesh part `id` into one, as Blender's Merge: at 'centre', all at their mean; at 'first' or 'last', all at the first or last point given (elements must be { … |
+| `mergeByDistance(id, opts)` | merges the points of face-list or state-mesh part `id` (or those `elements` names) that lie closer than distanceFt (more than FUZZ, at most 1 ft) to a lower-numbered point into it, which keeps its place (Blender's Merge by … |
+| `dissolve(id, elements, opts)` | dissolves the points, edges or faces `elements` names (MeshElements; what is dissolved follows its form) in face-list or state-mesh part `id`, as Blender's Dissolve Vertices, Dissolve Edges and Dissolve Faces. |
+| `deleteElements(id, elements, opts)` | deletes the points, edges or faces `elements` names (MeshElements) of face-list or state-mesh part `id`, as Blender's Delete Vertices, Edges and Faces. |
+| `extrudeEdges(id, elements, opts)` | extrudes edges of face-list or state-mesh part `id`, as Blender's Extrude Edges, in one undo step "Extrude". |
+| `joinFaces(id, faces, opts)` | makes the faces `faces` names (a FaceSelector) in face-list or state-mesh part `id` one face, which every pick and tool then takes whole. |
+| `joinFlatFaces(ids, opts)` | joinFaces for every flat area of one look on face-list or state-mesh parts `ids`, in one undo step. |
+| `slideElements(id, elements, opts)` | slides points along an edge, or edges along the faces beside them, on face-list or state-mesh part `id`, as Blender's Slide Vertices and Edge Slide. |
+| `knifeCut(id, cut)` | cuts lines into the faces of face-list or state-mesh part `id`, as Blender's Knife without Cut Through. |
 | `conformToSurface(part, target, opts)` | conforms part `part` (or its selected `opts.faces`) onto `target`'s surface, with optional standoff `offset`, `thickness`, projection `direction`, and `maxDistance`. |
 | `makeWindowFromPart(part, opts)` | converts Hull or Mesh part `part` into a 3D Window part, optionally tied to `opts.room`, with `opts.opacity`, `opts.cutHull`, and `opts.keepSource`. |
 | `setCanopyWindow(part, opts)` | updates an existing 3D Window / canopy part's hull-cutting toggle (`opts.cutHull`), glass opacity (`opts.opacity`), and/or room group (`opts.room`, or `null` to clear the group). |
 | `wrapHull(rooms, opts)` | wraps all (or selected) rooms in a new closed, editable `Drawing::Form` Hull part with outward wall clearance (`opts.paddingFt`), cross-section count (`opts.sections`), flat color (`opts.flatColor`), and optional part display … |
 | `setPrimitive(part, primitive)` | rebuilds a parametric Added primitive's net in place while preserving its frame and steps. |
 | `convertToForm(part, opts)` | converts a parametric primitive or single-loop Mesh/Body into an editable sectioned FormDrawing. |
-| `joinParts(into, ids)` | joins the Hull and Mesh parts `ids` into part `into` (it may be listed too), as Blender's Join into the active object, in one undo step "Join". |
-| `separateParts(id, how)` | separates faces of Hull or Mesh part `id` into new parts, as Blender's Separate, in one undo step "Separate". |
-| `symmetrizePart(id, sym)` | makes Hull or Mesh part `id` symmetric about the plane `axis` = `at` (x = 0 by default), in one undo step. |
+| `joinParts(into, ids)` | joins the face-list or state-mesh parts `ids` into part `into` (it may be listed too), as Blender's Join into the active object, in one undo step "Join". |
+| `separateParts(id, how)` | separates faces of face-list or state-mesh part `id` into new parts, as Blender's Separate, in one undo step "Separate". |
+| `symmetrizePart(id, sym)` | makes face-list or state-mesh part `id` symmetric about the plane `axis` = `at` (x = 0 by default), in one undo step. |
 | `arrayPart(id, spec, opts)` | copies part `id` along a line or round an axis (see ArraySpec), in one undo step. |
 | `withSymmetry(links, edits)` | runs the list of edits as one undo step, then rebuilds each linked part so its mirrored half follows the half the edits changed: without a twin, the part is made whole from its `keep` side as symmetrizePart does (+x kept by … |
 | `withLinked(groups, edits)` | runs the list of edits as one undo step, then gives every other member of each group the shape a member was given: the first member, in the group's order, whose faces the edits changed (and that they didn't move whole) is the … |
-| `shadeFaces(id, elements, opts)` | shades the faces `elements` picks (a FaceSelector) of Hull or Mesh part `id` 'smooth' or 'flat', as Blender's Shade Smooth and Shade Flat. |
-| `markEdges(id, elements, opts)` | makes edges of Hull or Mesh part `id` 'sharp' or 'smooth', as Blender's Mark Sharp and Clear Sharp: the edges named, those between two points named, or all edges of the faces named. |
+| `shadeFaces(id, elements, opts)` | shades the faces `elements` picks (a FaceSelector) of face-list or state-mesh part `id` 'smooth' or 'flat', as Blender's Shade Smooth and Shade Flat. |
+| `markEdges(id, elements, opts)` | makes edges of face-list or state-mesh part `id` 'sharp' or 'smooth', as Blender's Mark Sharp and Clear Sharp: the edges named, those between two points named, or all edges of the faces named. |
+| `changePartType(part, targetType, opts)` | changes `part` to `targetType` in place (or adds a front quad when `opts.quadMode === 'addFront'`). |
+| `extractFaceToPart(part, faces, targetType, opts)` | extracts `faces` from `part` into a new part of `targetType` (or converts in place when extracting all faces). |
 
 ### forms.ts
 
@@ -935,6 +939,10 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `fitRoomToWalked(room)` | the other way out of room-outgrown ("Make the room fit it"). |
 | `setPlayers(players)` | the eye heights the ship is made for, `eyeFt` and of the largest `largestEyeFt`, 0.5 to 7.5 ft, and how high the middle of the largest is over the floor, `largestMiddleFt`, from a character file; {}: the game's default human. |
 | `refitWalked(room)` | makes a room's walked space again from its record, in place of one changed by hand. |
+| `regenerateInnerWalls(room, opts)` | copies a room's inner wall mesh from its linked or enclosing closed Hull part. |
+| `detachRoomPart(room, part)` | marks a managed child part as Custom while keeping its room lighting group. |
+| `setPartRoom(ids, room)` | reassigns eligible parts to a room (or null for exterior), updating lighting group and belongs. |
+| `syncRoomGroups(room)` | aligns every part in a room to one game group (preserving #osd/#osm mod tags), reclaiming the room's name when free. |
 | `moveRooms(rooms, matrix)` | moves or turns rooms as one, in the ship, with everything in them and the links between them. |
 | `resizeRoom(room, side, byFt, opts)` | moves one side of a room outward (inward under 0) with what stands by it. |
 | `moveWalls(moves, opts)` | moves sides of several rooms in one go, each outward by its own `byFt`. |
@@ -1315,13 +1323,14 @@ The core has these 36 and the app's own code never names them. Those marked with
 | `isHidden(p)` | whether the part's header has the game's hide flag (BIT_HIDE) set. |
 | `isLocked(p)` | whether the part's header has the game's lock flag (BIT_LOCK) set. |
 | `partFamily(type)` | the base part type `type`'s class derives from in the game ('station', 'statePart', 'path', ...); null for an unknown type. |
+| `partKindOf(type)` | where a part of `type` keeps its geometry ('list', 'quad', 'state', or 'path'); null for an unknown type. |
 | `canTransform(d, id)` | whether transformParts can move part `id`; every part can since turrets move too (Systems S1 Task 3), so false only for no such part. |
 | `crewSpots(d, id)` | where each part's crew are and the way they face, as the game places them: a station's operator, a console's user (a seat's height off its face), a turret's gunner, a berth's sleeper, a post's occupant, and a medic station's or … |
 | `readCompanion(text, o)` | the companion file's text as a companion: |
 | `companionText(value)` | plain JSON data as a companion file's text is laid out: two-space indent, each array of numbers on one line, a newline at the end. |
 | `writeCompanion(c, o)` | the companion as the text of its file: keys sorted, two-space indent, a newline at the end, unknown keys and left-out entries written back. |
 | `staleEntries(d, c)` | the entries of the companion that name a part the design doesn't hold (a station-set override, a probe end, a part name), or a hidden face of edit mode that matches none of its part's faces anymore (missing empty then), each with … |
-| `stationSets(d, companion)` | each station's and console's set, by station id: the parts that make one terminal with it. |
+| `stationSets(d, companion)` | each station's, console's, and turret's explicit set, by anchor id. |
 | `stationSetOf(d, partId, companion)` | the station set part `partId` is a member of (stationSets); null when it is in none. |
 | `turretSetSides(d, id, companion)` | which side of turret `id`'s set (stationSets) each member is on, by id: the gunner screen's (nearer its centre than the gunner's place) or the gunner's. moveTurretPiece brings the screen's side with the screen and the gunner's … |
 | `libraryOf(c)` | the prop library the companion holds ({ id, next, props }), or null for a design that isn't one. |
@@ -1575,6 +1584,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | costs.rs | Every limit that exists only because of what the game does today, in one place, so that a fix in the game raises it here and nowhere else. |
 | cuts.rs | The holes Drydock keeps in hulls and modeled walls, as one stack for each part. |
 | dim_fixes.rs | What keeps a Dim room readable: its windows, and the people in its seats. |
+| display_tags.rs | The parts of a ship that ask for a mod's display, by a tag in their group name. |
 | edges.rs | The edges of a walked space, and whether anything holds people at them. |
 | enclosed.rs | A closed space that several parts enclose, as the pieces of a room: the floors in it, straight up to where the ceiling comes down. read.rs `propose_room` asks for it where the faces over and under a place, drawn on, would leave the space. |
 | entrances.rs | Ways into the ship: an entrance marked on the hull, then built with its door and its way down, and hangar doors that open from inside. |
@@ -1605,6 +1615,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | openings.rs | Holes in walls, and what goes through them: any outline, at any place and angle. |
 | outer.rs | What goes through the hull stays with it: a window, an opening, a door or an entrance to the outside, with the shaft lofted to the skin and the glass or the door in it. |
 | part_places.rs | Where each part is, for the names the app shows it by ("Hull, port, aft", "Door, Corridor"): the room it stands in or joins, and its place on the ship. |
+| part_room.rs | Reassigning eligible parts to a room (or clearing to exterior): updates `.SoH` `header.group` via `canopy::resolve_room_group`, syncs `belongs.add` / `belongs.remove`, and cleanly detaches any managed room ownership link (such as an inner-wall lining `Mesh`). |
 | passage.rs | The way through an opening: the void that joins two walked spaces, the hull void outside, and the crew's path, for a door of any outline facing any way. |
 | patch_looks.rs | How the faces look that close a hole again. |
 | path_plan.rs | The fewest joints and legs that serve one room: |
@@ -1787,6 +1798,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | new_part.rs | A new part of any type, correct by default: the part reference (knowledge/parts.rs) says how the type is placed, the fresh part (knowledge/fresh_part.rs) holds the game constructor's values, and this puts the given geometry in: faces for face parts and state … |
 | offset_search.rs | The off-grid offset of the finalize pass (build/offset-search.ts): the move, under a metre on each axis, that gives the hulls the most of the game's whole-metre grid corners. |
 | panel_lines.rs | Panel lines on the hull: thin strips laid on the skin from a network of points, all in one Decal part, every strip showing one bar (white ink on clear, 1-bit) in the network's color and opacity. |
+| part_convert.rs | Interchangeable part types: |
 | part_modules.rs | The module a station, console or turret holds, what else fits it, and swapping it (build/part-modules.ts). |
 | paste.rs | Copy and paste of parts: a clip is a design holding the copied parts with the design's header (so its palette), and a paste copies a clip's parts into the open design, moved by a matrix, in one undoable step. |
 | path_frames.rs | Flat paths of straight and curved stretches, and a frame's axes (from build/deck-frames.ts): what a corridor's legs, a down toward a curve and the drawings of rooms are worked out with. |
@@ -1810,7 +1822,7 @@ The core has these 36 and the app's own code never names them. Those marked with
 | shapes.rs | Primitive and shape builders: closed solids in the game's winding, for hulls and for the voids and rooms later built from them. |
 | smooth_parts.rs | Smoothing and flattening the stored corner normals of existing parts: the game designer's Smooth and Flatten, applied to whole parts. |
 | station_pads.rs | The pads of a transporter station: how many there are and where. |
-| station_sets.rs | Which parts go with a station, console or turret when it is moved (build/station-sets.ts): the ones near its screen or its operator, in its own room, with the companion's adds and removes applied. |
+| station_sets.rs | Which parts go with a station, console or turret when it is moved (build/station-sets.ts): only explicit companion `stationSets` entries (`add` / `remove`). |
 | systems_edits.rs | The Systems workspace's edits (build/systems-edits.ts): the volumes, set by the game designer's rule (checks/volumes.rs), and the six modules a spacecraft holds in its properties; and what each save settles, the measured hull volume. |
 | ties.rs | What becomes of the part references a copied part stores (build/ties.ts), one rule for every tool that copies parts. |
 | tiles_kept.rs | A resize keeps the size of the default tiles: a face that still wears the look a new part has (build/fresh_look.rs), at exactly that size, is laid anew when an edit stretches it, so its picture goes on instead of being stretched. |

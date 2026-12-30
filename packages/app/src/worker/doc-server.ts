@@ -15,7 +15,8 @@ import {
   companionPathOf, describeChange, FileRefused, hashOf, librarySources, OpenedAnother, readSketch, rootedFiles, Session, toolName, tools, viewTools, type FileAccess, type StepOwner, type ToolDef, type ToolResult,
 } from '@drydock-soh/tools';
 import { askedSteps, unitBuffers, type UvDisplayUnit } from '../shared/uv-display';
-import { APP_FILE_TOOLS, type Became, type CheckMirrorJob, type DocEvent, type DocRequest, type StepData, type DoorDefaultsAnswer, type HistoryAnswer, type ImagePreviewAnswer, type ImportAnswer, type LaidLayersAnswer, type PackPlanAnswer, type RoomAnswer, type PaintDueAnswer, type PaletteAnswer, type PickAnswer, type PreviewAnswer, type FigureAnswer, type PanelFilesAnswer, type PreviewLoadAnswer, type SystemsAnswer, type SystemsView, type StarterAnswer, type SystemsCrewAnswer, type SweepAnswer, type FinalizeAnswer, type UvIslandsAnswer, type TrimUseAnswer, type UvDisplayAnswer, type AtlasPlanAnswer, ATLAS_THUMB_PX } from '../shared/doc-protocol';
+import { MOD_MCP_TOOLS } from '../shared/mods/mcp-mod-tools';
+import { APP_FILE_TOOLS, type Became, type CheckMirrorJob, type DocEvent, type DocRequest, type StepData, type DoorDefaultsAnswer, type HistoryAnswer, type ImagePreviewAnswer, type ImportAnswer, type LaidLayersAnswer, type PackPlanAnswer, type RoomAnswer, type PaintDueAnswer, type PaletteAnswer, type PickAnswer, type PreviewAnswer, type FigureAnswer, type FigureArchetypeAnswer, type PanelFilesAnswer, type PreviewLoadAnswer, type SystemsAnswer, type SystemsView, type StarterAnswer, type SystemsCrewAnswer, type SweepAnswer, type FinalizeAnswer, type UvIslandsAnswer, type TrimUseAnswer, type UvDisplayAnswer, type AtlasPlanAnswer, ATLAS_THUMB_PX } from '../shared/doc-protocol';
 import type { LibraryTextureAnswer, OwnTextureAnswer } from '../shared/library-texture';
 import { sketchShownFile } from './sketch-file';
 import { finalizeAsk, finalizeSays, type FinalizeAsk, type Apart, type FinalizeSaid } from './finalize-run';
@@ -112,7 +113,7 @@ class ChecksUnavailable extends Error {
   }
 }
 
-const RUN_HERE: readonly ToolDef[] = Object.freeze([...tools, ...viewTools].filter((t) => !(APP_FILE_TOOLS as readonly string[]).includes(t.name)));
+const RUN_HERE: readonly ToolDef[] = Object.freeze([...tools, ...viewTools, ...MOD_MCP_TOOLS.filter((t) => t.name !== 'list_mod_features')].filter((t) => !(APP_FILE_TOOLS as readonly string[]).includes(t.name)));
 const BY_NAME = new Map(RUN_HERE.map((t) => [t.name, t]));
 
 /** A job's key among the jobs of one version: its shape-notes and exact flags. */
@@ -473,6 +474,9 @@ export class DocServer {
         return;
       case 'figure':
         this.figure(m);
+        return;
+      case 'figureArchetype':
+        this.figureArchetype(m);
         return;
       case 'whole':
         this.whole(m.id);
@@ -1095,6 +1099,37 @@ export class DocServer {
       answer({ ok: true, skins, pictures });
     } catch (e) {
       if (!(e instanceof Error && e.name === 'SohError')) this.o.log(`a person couldn't be made: ${message(e)}`);
+      answer({ ok: false, refused: message(e) });
+    }
+  }
+
+  /** API 1.3 multi-archetype figure and textures loaded from dist/assets/bodies (disk worker). */
+  private figureArchetype(m: Extract<DocRequest, { type: 'figureArchetype' }>): void {
+    if (!Number.isInteger(m.id)) return;
+    const answer = (a: FigureArchetypeAnswer): void => this.post({ type: 'figureArchetypeMade', id: m.id, answer: a });
+    try {
+      const archetype = op('figure.archetype', { speciesKey: m.speciesKey, body: m.body, outfitKind: m.outfitKind });
+      const pictures: Record<string, api.GamePicture> = {};
+      const wanted = new Set<string>();
+      for (const s of archetype.skins) {
+        if (s.skin !== null) wanted.add(s.skin);
+        if (s.clothes !== null) wanted.add(s.clothes);
+      }
+      // Vanilla Vacsuit (2) / Armor (3) carry mask === "" and load VacSuit.png + Vac<N>Helmet.png directly.
+      if (archetype.mask && archetype.mask.length > 0) wanted.add(archetype.mask);
+      if (m.outfitTexFile && m.outfitTexFile.length > 0) wanted.add(m.outfitTexFile);
+      if (m.maskFile && m.maskFile.length > 0) wanted.add(m.maskFile);
+      for (const file of wanted) {
+        const p = op('figure.picture', { file });
+        if (p) pictures[file] = p;
+        // Mod-owned outfit/mask PNGs live in the mod's own folder rather than stock assets/bodies.
+        else if (!/^outfit_/i.test(file) && file !== m.outfitTexFile && file !== m.maskFile) {
+          this.o.log(`an archetype picture ${file} couldn't be read`);
+        }
+      }
+      answer({ ok: true, archetype, pictures });
+    } catch (e) {
+      if (!(e instanceof Error && e.name === 'SohError')) this.o.log(`an archetype couldn't be made: ${message(e)}`);
       answer({ ok: false, refused: message(e) });
     }
   }

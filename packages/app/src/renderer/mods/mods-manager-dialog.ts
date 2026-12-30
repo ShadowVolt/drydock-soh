@@ -412,6 +412,9 @@ export class ModsManagerDialog {
       } else if (item.source === 'dev') {
         left.append(el('span', 'mods-badge', t.sourceDev));
       }
+      if (item.manifest?.default_enabled === false && !item.enabled) {
+        left.append(el('span', 'mods-badge warn', t.optIn));
+      }
       if (item.broken !== null) {
         left.append(el('span', 'mods-badge bad', t.broken(item.broken)));
       } else if (item.signed) {
@@ -479,6 +482,10 @@ export class ModsManagerDialog {
 
       if (item.manifest?.description) {
         card.append(el('p', 'mods-card-desc', item.manifest.description));
+      }
+      if (item.manifest?.default_enabled === false && !item.enabled && item.manifest.uses.length > 0) {
+        const usesText = `${TEXT.modsManager.catalog.usesLabel}: ${item.manifest.uses.map(usesLabel).join(', ')}`;
+        card.append(el('p', 'mods-note', usesText));
       }
 
       body.append(card);

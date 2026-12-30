@@ -17,6 +17,10 @@ import { aboardUniforms } from '../view/room-light';
 export const PEOPLE_ROW = PREVIEW_BONES * 3 + 4;
 export const PLACE_TEXEL = PREVIEW_BONES * 3;
 export const LIGHT_TEXEL = PLACE_TEXEL + 3;
+/** Extended row layout for API 1.3 multi-archetype actors: adds primary & secondary accent RGBA texels without disturbing legacy PEOPLE_ROW=187. */
+export const ACTOR_ACCENT1_TEXEL = PEOPLE_ROW;
+export const ACTOR_ACCENT2_TEXEL = PEOPLE_ROW + 1;
+export const ACTOR_ROW = PEOPLE_ROW + 2;
 
 /** Before what of the ship is see-through, which has 0, and after the sky (sky.ts), as the game draws all bodies before the ship's glass. */
 const SEE_THROUGH_ORDER = -1;
@@ -32,6 +36,8 @@ varying vec3 vUp;
 varying vec2 vUv2;
 varying vec2 vShineTop;
 varying vec4 vLight;
+varying vec4 vAccent1;
+varying vec4 vAccent2;
 
 vec4 cell( int x ) { return texelFetch( people, ivec2( x, gl_InstanceID ), 0 ); }
 
@@ -57,6 +63,13 @@ void main() {
 	vUv2 = uv;
 	vShineTop = shineTop;
 	vLight = cell( ${LIGHT_TEXEL} );
+#if USE_ACCENT_MASK == 1
+	vAccent1 = cell( ${ACTOR_ACCENT1_TEXEL} );
+	vAccent2 = cell( ${ACTOR_ACCENT2_TEXEL} );
+#else
+	vAccent1 = vec4( 1.0 );
+	vAccent2 = vec4( 1.0 );
+#endif
 	gl_Position = projectionMatrix * eye;
 }`;
 
@@ -64,6 +77,7 @@ void main() {
 const FRAGMENT = `
 uniform sampler2D skinMap;
 uniform sampler2D clothesMap;
+uniform sampler2D maskMap;
 uniform vec4 skinOffset;
 uniform vec3 clothesOffsetWear;
 uniform vec3 glow;
@@ -81,6 +95,8 @@ varying vec3 vUp;
 varying vec2 vUv2;
 varying vec2 vShineTop;
 varying vec4 vLight;
+varying vec4 vAccent1;
+varying vec4 vAccent2;
 
 float share( vec3 N, vec3 L, vec3 V, float gloss ) {
 	float NdotL = dot( N, L );
@@ -91,6 +107,13 @@ float share( vec3 N, vec3 L, vec3 V, float gloss ) {
 void main() {
 	vec4 skin = mix( texture2D( skinMap, vUv2 + skinOffset.zw ), texture2D( skinMap, vUv2 + skinOffset.xy ), vShineTop.y );
 	vec4 cloth = texture2D( clothesMap, vUv2 + clothesOffsetWear.xy );
+#if USE_ACCENT_MASK == 1
+	vec4 mask = texture2D( maskMap, vUv2 + clothesOffsetWear.xy );
+	float m1 = clamp( mask.r, 0.0, 1.0 ) * vAccent1.a;
+	float m2 = clamp( mask.g, 0.0, 1.0 ) * vAccent2.a;
+	cloth.rgb = mix( cloth.rgb, cloth.rgb * vAccent1.rgb, m1 );
+	cloth.rgb = mix( cloth.rgb, cloth.rgb * vAccent2.rgb, m2 );
+#endif
 	float clothes = clothesOffsetWear.z <= 1.0 ? clothesOffsetWear.z : cloth.a;
 	vec4 c = mix( skin, cloth, clothes );
 	if ( c.a < 0.15 ) discard;
@@ -129,17 +152,24 @@ function geometryOf(s: FigureSkin): THREE.InstancedBufferGeometry {
 }
 
 /** Piece `s` for all who have it: `people` is the texture of their rows, `picture` gives one of the skin's by its file. The caller frees the pictures; the geometry and the material are the mesh's own. */
-export function skinMesh(s: FigureSkin, people: THREE.IUniform<THREE.Texture | null>, picture: (file: string | null) => THREE.Texture): THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial> {
+export function skinMesh(
+  s: FigureSkin,
+  people: THREE.IUniform<THREE.Texture | null>,
+  picture: (file: string | null) => THREE.Texture,
+  maskTexture?: THREE.Texture | null,
+): THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial> {
   const { alSunAt, alSunColour, alLampOn, alLampAt, alLampColour, alLampFall, alLampToward, alLampCone } = aboardUniforms();
+  const useMask = maskTexture !== undefined && maskTexture !== null;
   const material = new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
-    defines: { SEE_THROUGH: s.seeThrough ? 1 : 0 },
+    defines: { SEE_THROUGH: s.seeThrough ? 1 : 0, USE_ACCENT_MASK: useMask ? 1 : 0 },
     uniforms: {
       alSunAt, alSunColour, alLampOn, alLampAt, alLampColour, alLampFall, alLampToward, alLampCone,
       people,
       skinMap: { value: picture(s.skin) },
       clothesMap: { value: picture(s.clothes) },
+      maskMap: { value: useMask ? maskTexture : picture(null) },
       skinOffset: { value: new THREE.Vector4().fromArray(s.skinOffset) },
       clothesOffsetWear: { value: new THREE.Vector3().fromArray(s.clothesOffsetWear) },
       glow: { value: new THREE.Vector3().fromArray(s.glow) },

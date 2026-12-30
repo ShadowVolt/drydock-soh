@@ -28,7 +28,7 @@ function hasModDocs(dir) {
 function findSourceRepo() {
   const candidates = [
     process.env.DRYDOCK_MODS_REPO ? resolve(process.env.DRYDOCK_MODS_REPO) : null,
-    join(parentDir, 'w2-mods-outline'),
+    join(parentDir, 'w3-mods-outline'),
     join(parentDir, 'drydock-mods'),
   ].filter(Boolean);
   return candidates.find(hasModDocs) ?? null;
@@ -115,7 +115,7 @@ if (sourceRepo) {
   }
   console.log(`bundle-mod-docs: copied ${count} markdown file(s) from ${sourceRepo} to ${targetDir}`);
 } else {
-  console.log('bundle-mod-docs: notice: no drydock-mods repo found (checked DRYDOCK_MODS_REPO, ../w2-mods-outline, ../drydock-mods); skipping source sync.');
+  console.log('bundle-mod-docs: notice: no drydock-mods repo found (checked DRYDOCK_MODS_REPO, ../w3-mods-outline, ../drydock-mods); skipping source sync.');
 }
 
 if (hasModDocs(targetDir)) {

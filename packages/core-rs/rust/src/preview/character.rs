@@ -232,12 +232,16 @@ impl Dna {
         self.arm_pairs > 0 && self.arm_type > 1
     }
     /// HasArms, :516-531: the first pair may be wings.
-    fn has_arms(&self) -> bool {
+    pub(crate) fn has_arms(&self) -> bool {
         self.arm_pairs > u8::from(self.has_wings())
     }
     /// CanFly, :392-396.
     pub fn can_fly(&self) -> bool {
         self.lives_in_air && self.has_wings()
+    }
+    /// CanHover: DaCreature::CanHover (dacreature.cpp:4021-4034). Only dragonfly (3) and fairy (4) wings can hover.
+    pub fn can_hover(&self) -> bool {
+        self.can_fly() && matches!(self.arm_type, 3 | 4)
     }
     /// CanJump, :397-401: those of the air without wings leap.
     pub fn leaps(&self) -> bool {

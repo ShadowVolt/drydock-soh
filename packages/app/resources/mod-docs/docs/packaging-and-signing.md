@@ -9,7 +9,7 @@ This guide covers testing in Drydock Preview and OpenShores, producing determini
 A mod's WebAssembly binary (`preview` in `mod.json`) runs inside Drydock's sandboxed Preview worker.
 
 - **Allowed imports:** Functions from module `"osm"` only (including `osm_image_decode`). Zero WASI filesystem/network imports.
-- **Required exports:** `memory`, `_initialize`, `osm_mod_scratch`, `osm_mod_start`, `osm_mod_stop`, `osm_display_open`, `osm_display_close`, `osm_display_draw`, `osm_event` (plus `osm_ship_draw` if `#define OSM_HAS_SHIP_DRAW` is set).
+- **Required exports:** `memory`, `_initialize`, `osm_mod_scratch`, `osm_mod_start`, `osm_mod_stop`, `osm_display_open`, `osm_display_close`, `osm_display_draw`, `osm_event` (plus `osm_ship_draw` if `#define OSM_HAS_SHIP_DRAW`, `osm_world_tick` if `#define OSM_HAS_WORLD_TICK`, and `osm_building_draw` if `#define OSM_HAS_BUILDING_DRAW`).
 - **Scratch buffer:** `api/osm_preview.c` provides a `4,096`-byte 16-byte-aligned scratch buffer.
 - **Verify automatically:** Both `node tools/osm-sdk.mjs validate <mod-dir>` and `kit/check-build.mjs` enforce these import/export rules (plus `kernel32.dll`/`msvcrt.dll`-only DLL imports and `osm_mod_entry`/`osm_mod_native` exports for Windows).
 
@@ -41,16 +41,17 @@ node tools/osm-sdk.mjs pack ./myfx --out ./dist/myfx-1.0.0.zip
 
 `pack` performs:
 
-1. Full `validate` (checks `manifest.schema.json` incl. `objects[]`/`behaviors[]` and `#osm1-x-<mod.id>-`, sub-schemas `voice.json`/`klaxon.json`/`models.json`/`displays.json`, SHA-256 hashes, caps, and WASM imports/exports).
+1. Full `validate` (checks `manifest.schema.json` incl. `default_enabled`, `runtime_hidden`, `objects[]`/`behaviors[]`, and `#osm1-x-<mod.id>-`; sub-schemas `voice.json`/`klaxon.json`/`models.json`/`displays.json`/`npc-pack.json`; `.osmm` v1/v2 and `.osma` binaries; SHA-256 hashes; caps; and WASM imports/exports).
 2. Writes a deterministic `.zip` archive containing the `<id>/` folder with `mod.json`, optional `mod.sig`, and every declared file (no subdirectories, symlinks, or stray files).
 3. Prints the archive's lowercase SHA-256 digest, byte size, and a ready-to-submit `index.json` catalog snippet.
 
 Archive and manifest hard limits:
 
 - `mod.json`: `<= 256 KB`
-- `files` entries: `<= 256`
+- `files` entries: `<= 512`
 - Catalog entry `.zip` `size`: `<= 26,214,400` bytes (`25 MB`)
-- Asset packs: `<= 2 MB` per file, `<= 16 MB` unpacked per pack (`<= 100,000` triangles for `models`)
+- Asset packs: `<= 4 MiB` per file, `<= 32 MiB` unpacked per pack (`<= 50,000` tris per skeletal `.osmm` v2 rig, `<= 200,000` tris per `models` pack)
+- Persistent mod storage (`osm_store_*`): `<hookDir>/storage/<mod.id>/` (OpenShores) or `<userData>/mod-storage/<mod.id>/` (Drydock Preview); `512 KiB`/key, `8 MiB`/mod, `1,024` keys/mod
 
 ---
 
@@ -114,7 +115,7 @@ The curated catalog (`index.json`, verified with P-256 `index.sig`) conforms to 
   "kind": "mod",
   "category": "immersion",
   "version": "1.0.0",
-  "api": [1, 2],
+  "api": [1, 3],
   "sha256": "<64-hex-archive-sha256>",
   "size": 124560,
   "url": "https://example.invalid/releases/myfx-1.0.0.zip",
@@ -123,7 +124,7 @@ The curated catalog (`index.json`, verified with P-256 `index.sig`) conforms to 
 }
 ```
 
-Use `node tools/osm-sdk.mjs pack` to compute `sha256`, `size`, and print a validated snippet. Optional fields on entries include `pack_type` (`voice`/`klaxon`/`models`/`displays`), `icon_url` (`https://`), and `supported_builds` (for mixin mods).
+Use `node tools/osm-sdk.mjs pack` to compute `sha256`, `size`, and print a validated snippet. Optional fields on entries include `pack_type` (`voice`/`klaxon`/`models`/`displays`/`npc`), `icon_url` (`https://`), and `supported_builds` (for mixin mods).
 
 ---
 
@@ -139,6 +140,7 @@ Configure the allowlist in the hook's `mods.json`:
 
 ```json
 {
+  "on": [],
   "off": [],
   "servers": ["192.168.1.42", "10.0.0.5"],
   "options": {
@@ -150,6 +152,8 @@ Configure the allowlist in the hook's `mods.json`:
   "hide_unnamed_systems": false
 }
 ```
+
+Mods with `"default_enabled": false` load only when listed in `"on"` and absent from `"off"`.
 
 Rules enforced by the hook:
 

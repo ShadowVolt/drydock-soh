@@ -40,6 +40,7 @@ import { isGearSelection } from '../shared/gear-menu';
 import { isTurretSelection } from '../shared/turret-menu';
 import { interiorMenuStateOf } from '../shared/interior-menu';
 import { propMenuStateOf } from '../shared/prop-menu';
+import { MAX_ASSET_PACK_BYTES, MAX_PACK_FILES } from '../shared/mods/limits';
 import type { ActionId } from '../shared/keys';
 import { saveReason, TEXT } from '../shared/text';
 import { blockAt, companionData, companionFor, insideFor, isNewer, isUnreadOne, keepGone, retireCompanion, type CompanionData, type Inside } from './companion-files';
@@ -72,10 +73,14 @@ import {
   type ModFeatureDisplayPackEntry,
   type ModFeatureModEntry,
   type ModFeatureModelPackEntry,
+  type ModFeatureNpcPackEntry,
   type ModFeatureSource,
   type ModManifest,
   type ModsFound,
+  type ModStorageDelta,
 } from '../shared/mods/protocol';
+import { MAX_STORE_KEYS } from '../shared/mods/limits';
+import { MOD_STORAGE_CHANNELS, type ModStorage } from './mod-storage';
 import { API_VERSION } from '../shared/mods/layout';
 import type {
   BundledPacksListResult,
@@ -180,6 +185,8 @@ export interface HandlerDeps {
   flatModsDir?(): string | null;
   /** Public signing key override for tests; defaults to `MODS_KEY`. */
   modsPublicKey?: string;
+  /** Sandboxed persistent mod KV store under `<userData>/mod-storage`. */
+  modStorage?: ModStorage;
   /** Resolves the window ID for dialogs invoked with no active tab (e.g., Welcome screen). */
   resolveWindow?(id: TabId | null, e?: IpcMainInvokeEvent): WinId | null;
   /** Folder picker for Dev Mod Folders; defaults to `dialogs.openFolder`. */
@@ -585,9 +592,9 @@ function preparePackFiles(rawReq: unknown): { readonly manifest: ModManifest; re
     if (!FILE_RE.test(name) || name.includes('..')) return { reason: `Invalid pack filename: "${name}"` };
     if (!(data instanceof Uint8Array)) return { reason: `Pack file "${name}" must be bytes.` };
     fileCount++;
-    if (fileCount > 258) return { reason: 'Pack cannot contain more than 256 asset files plus mod.json/mod.sig.' };
+    if (fileCount > MAX_PACK_FILES + 2) return { reason: `Pack cannot contain more than ${MAX_PACK_FILES} asset files plus mod.json/mod.sig.` };
     totalBytes += data.byteLength;
-    if (totalBytes > 24 * 1024 * 1024) return { reason: 'Pack exceeds maximum size limit.' };
+    if (totalBytes > MAX_ASSET_PACK_BYTES) return { reason: 'Pack exceeds maximum size limit.' };
     files[name] = data;
   }
 
@@ -2844,6 +2851,7 @@ export function createHandlers(d: HandlerDeps) {
       const modelPacks: ModFeatureModelPackEntry[] = [];
       const voicePacks: ModFeatureAudioPackEntry[] = [];
       const klaxonPacks: ModFeatureAudioPackEntry[] = [];
+      const npcPacks: ModFeatureNpcPackEntry[] = [];
       for (const item of list) {
         if (!item.enabled || item.broken !== null || !item.manifest) continue;
         const m = item.manifest;
@@ -2895,9 +2903,67 @@ export function createHandlers(d: HandlerDeps) {
           voicePacks.push({ id: m.id, name: m.name, version: m.version, signed: item.signed, source, packType: 'voice' });
         } else if (m.pack_type === 'klaxon') {
           klaxonPacks.push({ id: m.id, name: m.name, version: m.version, signed: item.signed, source, packType: 'klaxon' });
+        } else if (m.pack_type === 'npc') {
+          npcPacks.push({ id: m.id, name: m.name, version: m.version, signed: item.signed, source });
         }
       }
-      return { mods, displayPacks, modelPacks, voicePacks, klaxonPacks };
+      return { mods, displayPacks, modelPacks, voicePacks, klaxonPacks, npcPacks };
+    },
+
+    async loadModStorage(rawModId: unknown): Promise<Record<string, Uint8Array>> {
+      if (
+        typeof rawModId !== 'string' ||
+        rawModId.includes('\0') ||
+        rawModId.includes('/') ||
+        rawModId.includes('\\') ||
+        rawModId.includes('..') ||
+        !ID_RE.test(rawModId)
+      ) {
+        throw new Error('Invalid mod ID.');
+      }
+      if (!d.modStorage) return {};
+      return d.modStorage.loadAll(rawModId);
+    },
+
+    async flushModStorageDeltas(rawModId: unknown, rawDeltas: unknown): Promise<{ readonly ok: boolean; readonly reason?: string }> {
+      const maxDeltasPerFlush = MAX_STORE_KEYS * 4;
+      if (
+        typeof rawModId !== 'string' ||
+        rawModId.includes('\0') ||
+        rawModId.includes('/') ||
+        rawModId.includes('\\') ||
+        rawModId.includes('..') ||
+        !ID_RE.test(rawModId) ||
+        !Array.isArray(rawDeltas)
+      ) {
+        return { ok: false, reason: 'Invalid storage delta request.' };
+      }
+      if (rawDeltas.length > maxDeltasPerFlush) {
+        return { ok: false, reason: `Too many storage deltas (max ${maxDeltasPerFlush}).` };
+      }
+      if (!d.modStorage) {
+        return { ok: false, reason: 'Mod storage is unavailable.' };
+      }
+      const deltas: ModStorageDelta[] = [];
+      for (const entry of rawDeltas) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          return { ok: false, reason: 'Invalid storage delta entry.' };
+        }
+        const rec = entry as { op?: unknown; key?: unknown; data?: unknown };
+        if (rec.op === 'del' && typeof rec.key === 'string') {
+          deltas.push({ op: 'del', key: rec.key });
+        } else if (rec.op === 'set' && typeof rec.key === 'string' && rec.data instanceof Uint8Array) {
+          deltas.push({ op: 'set', key: rec.key, data: rec.data });
+        } else {
+          return { ok: false, reason: 'Invalid storage delta entry.' };
+        }
+      }
+      try {
+        await d.modStorage.applyDeltas(rawModId, deltas);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+      }
     },
 
     async listDevFolders(): Promise<readonly string[]> {
@@ -3030,11 +3096,11 @@ export function createHandlers(d: HandlerDeps) {
           if (!entry.isFile() || !FILE_RE.test(entry.name)) continue;
           if (entry.name !== 'mod.json' && entry.name !== 'mod.sig') {
             assetCount += 1;
-            if (assetCount > 256) return { ok: false, reason: 'Pack cannot contain more than 256 asset files.' };
+            if (assetCount > MAX_PACK_FILES) return { ok: false, reason: `Pack cannot contain more than ${MAX_PACK_FILES} asset files.` };
           }
           const buf = await readFile(join(target, entry.name));
           total += buf.byteLength;
-          if (total > 24 * 1024 * 1024) return { ok: false, reason: 'Pack exceeds maximum size limit.' };
+          if (total > MAX_ASSET_PACK_BYTES) return { ok: false, reason: 'Pack exceeds maximum size limit.' };
           files[entry.name] = new Uint8Array(buf);
         }
         const checked = await validateDevFolder(target, publicKey);
@@ -3373,4 +3439,6 @@ export function registerIpc(
   handleAny(MODS_CHANNELS.packBuilderInstallLocal, (id, _e, req) => h.packBuilderInstallLocal(id, req));
   handle(MODS_CHANNELS.bundledPacksList, (id) => h.bundledPacksList(id));
   handle(MODS_CHANNELS.bundledPacksSet, (id, packIds) => h.bundledPacksSet(id, packIds));
+  handleAny(MOD_STORAGE_CHANNELS.load, (_id, _e, modId) => h.loadModStorage(modId));
+  handleAny(MOD_STORAGE_CHANNELS.flush, (_id, _e, modId, deltas) => h.flushModStorageDeltas(modId, deltas));
 }

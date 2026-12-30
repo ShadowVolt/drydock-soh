@@ -8,6 +8,7 @@
     2
   ],
   "kind": "mod",
+  "default_enabled": false,
   "displays": [],
   "uses": [
     "ship",

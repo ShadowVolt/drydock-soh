@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { createToolServer } from '@drydock-soh/mcp';
 import { tools, viewTools } from '@drydock-soh/tools';
 import { LAUNCHER_LIST_FILE } from '../src/main/launcher-list';
+import { MOD_MCP_TOOLS } from '../src/shared/mods/mcp-mod-tools';
 import { APP_INSTRUCTIONS } from '../src/main/mcp-backend';
 import { appProof, helloAuth, startEndpoint } from '../src/main/mcp-endpoint';
 import { TEXT } from '../src/shared/text';
@@ -130,8 +131,8 @@ describe('the launcher', () => {
   });
 
   it("the build's list is what the app's server lists: every tool, the view tools and request_file_access", () => {
-    // The app's own four game library tools (Systems S1 Task 8) come after the shared ones.
-    expect(list.tools.map((t) => t.name)).toEqual([...tools, ...viewTools].map((t) => t.name).concat(['save_to_library', 'list_library', 'open_from_library', 'media_save'], 'request_file_access'));
+    // The app's own mod authoring and game library tools come after the shared ones.
+    expect(list.tools.map((t) => t.name)).toEqual([...tools, ...viewTools, ...MOD_MCP_TOOLS].map((t) => t.name).concat(['save_to_library', 'list_library', 'open_from_library', 'media_save'], 'request_file_access'));
     expect(list.instructions).toBe(APP_INSTRUCTIONS);
     expect(list.resources.length).toBe(1);
     expect(list.prompts.length).toBe(1);

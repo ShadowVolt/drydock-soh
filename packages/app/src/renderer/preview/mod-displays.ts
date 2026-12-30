@@ -5,10 +5,27 @@
 // 'modShip'. What can't be shown leaves its face as painted, with one line in Preview's notes.
 import * as THREE from 'three';
 import type * as api from '@drydock-soh/core/api';
-import type { DisplayKind, ModPartMesh, PreviewModShip, TaggedFace } from '@drydock-soh/core-rs';
+import type { DisplayKind, ModPartMesh, PreviewBody, PreviewModShip, PreviewOutfitKind, TaggedFace } from '@drydock-soh/core-rs';
+import type { FigureArchetypeAnswer } from '../../shared/doc-protocol';
 import { displayFrame, displaySides, middleOf } from '../../shared/mods/frames';
 import { FEED_MS, MOST_DISPLAYS } from '../../shared/mods/limits';
-import type { DisplayDef, DisplayPackDef, ModAssetPackData, ModPack, ModPictures, ModsFound, ModTaggedPartInfo, ShownDisplay } from '../../shared/mods/protocol';
+import type {
+  DisplayDef,
+  DisplayPackDef,
+  ModArchetypeCmd,
+  ModAssetPackData,
+  ModClipCmd,
+  ModDialogueCardCmd,
+  ModPack,
+  ModPictures,
+  ModPlayerView,
+  ModsFound,
+  ModSpeechBubbleCmd,
+  ModTaggedPartInfo,
+  ModUiPromptCmd,
+  ModWalkSnapshot,
+  ShownDisplay,
+} from '../../shared/mods/protocol';
 import { TEXT } from '../../shared/text';
 import {
   getDisplayProjection,
@@ -17,8 +34,10 @@ import {
   telemetryFromPreviewShip,
   type DisplayTelemetryState,
 } from './display-pack-renderer';
+import { decodePngToRgba } from '../../shared/mods/png-decode';
 import type { ModMusicCmd } from '../../worker/mod-runner';
 import { threeOf } from './between';
+import { ModActors } from './mod-actors';
 import { ModAudio, type MusicLoader } from './mod-audio';
 import { ModEffectsManager } from './mod-effects';
 import { startMod, type ModPort, type StageOptionFolderFn, type StartMod } from './mod-link';
@@ -69,6 +88,21 @@ export interface ModDisplaysDeps {
   partMesh?(design: api.Design, partId: number): ModPartMesh | null;
   /** Optional API 1.1: live ship Object3D lookup so animated part clones keep ship textures/materials. */
   readonly partObject?: (partId: number) => THREE.Object3D | null;
+  /** Optional API 1.3: multi-archetype figure loader forwarded to `ModActors`. */
+  figureArchetype?(
+    speciesKey: string | null,
+    body: PreviewBody,
+    outfitKind: PreviewOutfitKind,
+    outfitTexFile?: string | null,
+    maskFile?: string | null,
+  ): Promise<FigureArchetypeAnswer>;
+  /** Optional API 1.3: user's chosen PreviewBody for multi-archetype species builds. */
+  readonly body?: () => PreviewBody;
+  /** Optional API 1.3 UI callbacks wired to Preview HUD / Chat (carrying owning modId). */
+  readonly onPrompt?: (prompt: ModUiPromptCmd | null, modId: string) => void;
+  readonly onCard?: (card: ModDialogueCardCmd, modId: string) => void;
+  readonly onBubble?: (bubble: ModSpeechBubbleCmd, modId: string) => void;
+  readonly onModStopped?: (modId: string) => void;
 }
 
 interface ActiveDisplay {
@@ -255,9 +289,19 @@ export class ModDisplays {
   private readonly displays = new Map<number, ActiveDisplay>();
   private readonly packDisplays = new Map<number, DisplayPackDrawing>();
   private readonly systemMarkerParts = new Set<number>();
+  private readonly runtimeHiddenParts = new Set<number>();
   private readonly createdBitmaps: ImageBitmap[] = [];
   readonly audio: ModAudio;
   readonly effects: ModEffectsManager;
+  readonly actors: ModActors;
+  private walkSnapshot: ModWalkSnapshot | null = null;
+  private lastPlayerView: ModPlayerView | null = null;
+  private readonly modArchetypeMap = new Map<string, Map<number, number>>();
+  private readonly modClipMap = new Map<string, Map<number, number>>();
+  private nextGlobalArchetypeHandle = 1;
+  private nextGlobalClipHandle = 1;
+  private promptOwnerModId: string | null = null;
+  private cardOwnerModId: string | null = null;
   private pendingFaces: PendingFace[] | null = null;
   private pendingUntagged: ModPack[] = [];
   private discoveredPacks: readonly ModAssetPackData[] = [];
@@ -286,8 +330,8 @@ export class ModDisplays {
     this.audio = d.audio ?? new ModAudio(undefined, d.readStagedMusic ? { readStagedMusic: d.readStagedMusic } : undefined);
     const guardedSetPartVisible = d.setPartVisible
       ? (partId: number, visible: boolean): void => {
-          // Never allow a mod to unhide `#osm1-x-sys-*` marker parts while Preview runs.
-          if (visible && this.systemMarkerParts.has(partId)) {
+          // Never allow a mod to unhide `#osm1-x-sys-*` or `runtime_hidden` marker parts while Preview runs.
+          if (visible && (this.systemMarkerParts.has(partId) || this.runtimeHiddenParts.has(partId))) {
             d.setPartVisible!(partId, false);
             return;
           }
@@ -302,6 +346,11 @@ export class ModDisplays {
         partMesh: d.partMesh ? (partId) => d.partMesh!(d.design, partId) : undefined,
         partObject: d.partObject,
       });
+    this.actors = new ModActors({
+      scene: { addToRun: (obj) => d.ship.add(obj) },
+      figureArchetype: d.figureArchetype,
+      propAsset: (modId, handle) => this.effects.getMeshAsset(modId, handle),
+    });
   }
 
   private getTaggedParts(): readonly ModTaggedPartInfo[] | undefined {
@@ -480,8 +529,57 @@ export class ModDisplays {
 
         if (this.d.allowUntaggedMods) {
           this.pendingUntagged = sorted.filter((m) =>
-            m.manifest.uses.some((u) => u === 'effects' || u === 'audio' || u === 'lights' || u === 'parts' || u === 'music' || u === 'files'),
+            m.manifest.uses.some(
+              (u) =>
+                u === 'effects' ||
+                u === 'audio' ||
+                u === 'lights' ||
+                u === 'parts' ||
+                u === 'music' ||
+                u === 'files' ||
+                u === 'actors' ||
+                u === 'world' ||
+                u === 'ui' ||
+                u === 'storage',
+            ),
           );
+        }
+
+        // Hide all `runtime_hidden: true` placed marker boxes AFTER `this.d.mods()` resolves (outside kMaxAnimatedPerShip = 64).
+        const hiddenPrefixes = new Set<string>();
+        for (const mod of sorted) {
+          const requiredPrefix = `#osm1-x-${mod.manifest.id}-`;
+          for (const obj of mod.manifest.objects ?? []) {
+            if (
+              obj.runtime_hidden === true &&
+              obj.tag?.family === 'custom' &&
+              obj.tag.prefix.startsWith(requiredPrefix)
+            ) {
+              hiddenPrefixes.add(obj.tag.prefix);
+            }
+          }
+        }
+        if (hiddenPrefixes.size > 0) {
+          const allTagged = this.getTaggedParts() ?? [];
+          for (const tp of allTagged) {
+            // Token-prefix match matching `core-rs/rust/src/preview/mod_tags.rs` (`trim_token(t).starts_with(prefix)`).
+            let match = false;
+            for (const raw of tp.group.split(/\s+/)) {
+              const tok = raw.replace(/[,;)]+$/, '');
+              for (const prefix of hiddenPrefixes) {
+                if (tok.startsWith(prefix)) {
+                  match = true;
+                  break;
+                }
+              }
+              if (match) break;
+            }
+            if (!match) continue;
+            this.runtimeHiddenParts.add(tp.part);
+            this.d.setPartVisible?.(tp.part, false);
+            const obj = this.d.partObject?.(tp.part);
+            if (obj) obj.visible = false;
+          }
         }
       },
       (e: unknown) => {
@@ -540,6 +638,31 @@ export class ModDisplays {
     this.effects.setCurrentRoom(roomName, nowMs);
   }
 
+  /** API 1.3: forwards the static walk-geometry snapshot once per Preview run to active mod workers. */
+  setWalkSnapshot(snapshot: ModWalkSnapshot): void {
+    if (this.ended) return;
+    this.walkSnapshot = snapshot;
+    for (const port of this.ports.values()) {
+      port.walkSnapshot?.(snapshot);
+    }
+  }
+
+  /** API 1.3: forwards live player view/gaze pose to active `ui` mods and caches it for late starters. */
+  setPlayerView(view: ModPlayerView): void {
+    if (this.ended) return;
+    this.lastPlayerView = view;
+    for (const port of this.ports.values()) {
+      if (port.mod.manifest.uses.includes('ui')) port.playerView?.(view);
+    }
+  }
+
+  /** API 1.3: dispatches `OSM_EVENT_INTERACT (27)` or `OSM_EVENT_UI_CHOICE (28)` strictly to the owning active `ui` mod. */
+  uiEvent(kind: 27 | 28, actorId: number, value: number, ownerMod?: string | null): void {
+    if (this.ended || !ownerMod) return;
+    const port = this.ports.get(ownerMod);
+    if (port?.mod.manifest.uses.includes('ui')) port.uiEvent?.(kind, actorId, value);
+  }
+
   resumeAudio(): void {
     if (!this.ended) this.audio.resume();
   }
@@ -571,6 +694,7 @@ export class ModDisplays {
     this.audio.setListener(eye, [fwd.x, fwd.y, fwd.z], [up.x, up.y, up.z]);
     this.effects.setViewerContext(eye, this.lastAboard);
     this.effects.tick(dtSec, now);
+    this.actors.draw();
 
     for (const pd of this.packDisplays.values()) {
       const mat = this.effects.getPartTransform(pd.face.part);
@@ -625,10 +749,29 @@ export class ModDisplays {
     this.packDisplays.clear();
     for (const bmp of this.createdBitmaps) bmp.close();
     this.createdBitmaps.length = 0;
-    if (this.d.setPartVisible) {
-      for (const id of this.systemMarkerParts) this.d.setPartVisible(id, true);
+    for (const id of this.systemMarkerParts) {
+      if (this.d.setPartVisible) this.d.setPartVisible(id, true);
+      else {
+        const obj = this.d.partObject?.(id);
+        if (obj) obj.visible = true;
+      }
+    }
+    for (const id of this.runtimeHiddenParts) {
+      if (this.d.setPartVisible) this.d.setPartVisible(id, true);
+      else {
+        const obj = this.d.partObject?.(id);
+        if (obj) obj.visible = true;
+      }
     }
     this.systemMarkerParts.clear();
+    this.runtimeHiddenParts.clear();
+    this.modArchetypeMap.clear();
+    this.modClipMap.clear();
+    this.promptOwnerModId = null;
+    this.cardOwnerModId = null;
+    this.d.onPrompt?.(null, '');
+    this.d.onCard?.({ open: false }, '');
+    this.actors.dispose();
     this.audio.dispose();
     this.effects.dispose();
   }
@@ -694,6 +837,8 @@ export class ModDisplays {
       const hears = {
         pictures: (p: ModPictures) => this.applyPictures(id, p),
         music: (cmds: readonly ModMusicCmd[]) => this.applyMusic(id, cmds),
+        actorAssets: (archetypes: readonly ModArchetypeCmd[], clips: readonly ModClipCmd[]) =>
+          this.applyActorAssets(id, archetypes, clips),
         stopped: (why: string) => this.stopMod(mod, why),
       };
       const packs = this.d.assetPacks ?? this.discoveredPacks;
@@ -705,6 +850,8 @@ export class ModDisplays {
             })
           : this.start(mod, defaultOptions(mod), hears, packs);
       this.ports.set(id, port);
+      if (this.walkSnapshot) port.walkSnapshot?.(this.walkSnapshot);
+      if (this.lastPlayerView && mod.manifest.uses.includes('ui')) port.playerView?.(this.lastPlayerView);
       return port;
     } catch (e) {
       console.warn(`mod "${id}" could not be started`, e);
@@ -736,6 +883,133 @@ export class ModDisplays {
       }
       this.effects.apply(modId, pictures.effects, this.currentNow);
     }
+    if (pictures.archetypes || pictures.clips) {
+      this.applyActorAssets(modId, pictures.archetypes ?? [], pictures.clips ?? []);
+    }
+    if (pictures.actors) {
+      const archMap = this.modArchetypeMap.get(modId);
+      const clipMap = this.modClipMap.get(modId);
+      const remapped = pictures.actors.map((batch) => ({
+        ...batch,
+        instances: batch.instances.map((inst) => ({
+          ...inst,
+          archetype: archMap?.get(inst.archetype) ?? 0,
+          clipA: inst.clipA > 0 ? (clipMap?.get(inst.clipA) ?? 0) : 0,
+          clipB: inst.clipB > 0 ? (clipMap?.get(inst.clipB) ?? 0) : 0,
+        })),
+      }));
+      this.actors.applyBatches(modId, remapped);
+    }
+    if (pictures.bubbles) {
+      for (const b of pictures.bubbles) this.d.onBubble?.(b, modId);
+    }
+    if (pictures.prompt !== undefined) {
+      if (pictures.prompt === null) {
+        if (this.promptOwnerModId === modId) {
+          this.promptOwnerModId = null;
+          this.d.onPrompt?.(null, modId);
+        }
+      } else {
+        this.promptOwnerModId = modId;
+        this.d.onPrompt?.(pictures.prompt, modId);
+      }
+    }
+    if (pictures.card !== undefined && pictures.card !== null) {
+      if (!pictures.card.open) {
+        if (this.cardOwnerModId === modId) {
+          this.cardOwnerModId = null;
+          this.d.onCard?.(pictures.card, modId);
+        }
+      } else {
+        this.cardOwnerModId = modId;
+        this.d.onCard?.(pictures.card, modId);
+      }
+    }
+  }
+
+  private applyActorAssets(
+    modId: string,
+    archetypes: readonly ModArchetypeCmd[],
+    clips: readonly ModClipCmd[],
+  ): void {
+    if (this.ended) return;
+    const port = this.ports.get(modId);
+    if (clips.length > 0) {
+      let cm = this.modClipMap.get(modId);
+      if (!cm) {
+        cm = new Map();
+        this.modClipMap.set(modId, cm);
+      }
+      for (const c of clips) {
+        const gHandle = this.nextGlobalClipHandle++;
+        if (this.actors.registerClip(gHandle, c.bytes, c.file) === 1) {
+          cm.set(c.handle, gHandle);
+        }
+      }
+    }
+    if (archetypes.length > 0) {
+      let am = this.modArchetypeMap.get(modId);
+      if (!am) {
+        am = new Map();
+        this.modArchetypeMap.set(modId, am);
+      }
+      for (const cmd of archetypes) {
+        if (cmd.op === 'free') {
+          const gHandle = am.get(cmd.handle);
+          if (gHandle !== undefined) {
+            am.delete(cmd.handle);
+            this.actors.freeArchetype(gHandle);
+          }
+          continue;
+        }
+        const gHandle = this.nextGlobalArchetypeHandle++;
+        am.set(cmd.handle, gHandle);
+        if (cmd.op === 'createRig') {
+          let pic: api.GamePicture | null = null;
+          if (cmd.textureBytes && cmd.textureBytes.byteLength > 0) {
+            const decoded = decodePngToRgba(cmd.textureBytes);
+            if (decoded) pic = { w: decoded.width, h: decoded.height, px: decoded.rgba, repeat: false, mipmaps: false };
+          }
+          const ok = this.actors.registerRigArchetype(gHandle, cmd.osmmBytes, pic) === 1;
+          if (!ok) am.delete(cmd.handle);
+          port?.archetypeReady?.(cmd.handle, ok);
+        } else {
+          const body = this.d.body ? this.d.body() : 'default';
+          const extraPictures: Record<string, api.GamePicture> = {};
+          const texFile = cmd.outfitTexFile || cmd.desc.outfitTexFile || null;
+          const maskFile = cmd.outfitMaskFile || null;
+          if (texFile && cmd.outfitTexBytes && cmd.outfitTexBytes.byteLength > 0) {
+            const decoded = decodePngToRgba(cmd.outfitTexBytes);
+            if (decoded) {
+              extraPictures[texFile] = { w: decoded.width, h: decoded.height, px: decoded.rgba, repeat: true, mipmaps: false };
+            }
+          }
+          if (maskFile && cmd.outfitMaskBytes && cmd.outfitMaskBytes.byteLength > 0) {
+            const decoded = decodePngToRgba(cmd.outfitMaskBytes);
+            if (decoded) {
+              extraPictures[maskFile] = { w: decoded.width, h: decoded.height, px: decoded.rgba, repeat: true, mipmaps: false };
+            }
+          }
+          void this.actors
+            .registerSpeciesArchetype(gHandle, cmd.desc.speciesKey || null, cmd.desc.outfitKind, body, {
+              outfitTexFile: texFile,
+              maskFile,
+              extraPictures,
+              accentPrimary: cmd.desc.accentRgbaPrimary,
+              accentSecondary: cmd.desc.accentRgbaSecondary,
+            })
+            .then((res) => {
+              const ok = res === 1;
+              if (this.ended || this.modArchetypeMap.get(modId) !== am || am.get(cmd.handle) !== gHandle) {
+                if (ok) this.actors.freeArchetype(gHandle);
+                return;
+              }
+              if (!ok) am.delete(cmd.handle);
+              this.ports.get(modId)?.archetypeReady?.(cmd.handle, ok);
+            });
+        }
+      }
+    }
   }
 
   private applyMusic(modId: string, cmds: readonly ModMusicCmd[]): void {
@@ -758,6 +1032,26 @@ export class ModDisplays {
     this.portsWithTaggedParts.delete(id);
     this.audio.stopMod(id);
     this.effects.stopMod(id);
+    this.actors.stopMod(id);
+    const am = this.modArchetypeMap.get(id);
+    if (am) {
+      for (const gHandle of am.values()) this.actors.freeArchetype(gHandle);
+      this.modArchetypeMap.delete(id);
+    }
+    const cm = this.modClipMap.get(id);
+    if (cm) {
+      for (const gHandle of cm.values()) this.actors.freeClip(gHandle);
+      this.modClipMap.delete(id);
+    }
+    if (this.promptOwnerModId === id) {
+      this.promptOwnerModId = null;
+      this.d.onPrompt?.(null, id);
+    }
+    if (this.cardOwnerModId === id) {
+      this.cardOwnerModId = null;
+      this.d.onCard?.({ open: false }, id);
+    }
+    this.d.onModStopped?.(id);
     this.noteOnce(TEXT.preview.mods.stopped(mod.manifest.name));
     for (const [did, d] of this.displays) {
       if (d.modId !== id) continue;

@@ -50,7 +50,7 @@ Press **F3** anywhere in Drydock to search commands by name, or press **F1** to 
 
 - [Mods and Play with Mods](mods.md): Mod Manager, bundled kit mods, mod objects and displays, and Dev Mod Folders
 
-Open **Help › Mod Authoring Guide** for the offline OSM API 1.2 handbook.
+Open **Help › Mod Authoring Guide** for the offline OSM API 1.3 handbook.
 
 ## Problems
 

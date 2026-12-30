@@ -16,15 +16,16 @@ No compiler is required for **Voice**, **Klaxon**, **3D Model Rig**, or **Displa
    ```
    - **Voice Pack** — 19 ship-computer spoken events (`.ogg` or `.wav`).
    - **Klaxon Pack** — 7 bridge alarm and SFX events (`.ogg` or `.wav`).
-   - **3D Model Rig Pack** — multi-piece `OSMM` v1 rigs with `.png` textures, pivots, motions, and lights.
+   - **3D Model Rig Pack** — multi-piece `.osmm` v1/v2 rigs with `.png` textures, `.osma` animations, pivots, motions, and lights.
    - **Display Pack** — declarative 2D screens and 3D holograms built from 7 widgets, telemetry placeholders, and multi-look palettes.
+   - **NPC Expansion Pack (`pack_type: "npc"`)** — flat-folder `npc-pack.json` packs overriding or extending species, outfits, dialogue, rigs, props, `.osma` clips, and ambient audio (see [Asset Packs](asset-packs.md)).
 
 2. **Choose a Pack ID**
-   - Voice & Klaxon IDs: lowercase letters, digits, and hyphens (`^[a-z][a-z0-9-]{1,39}$`).
+   - Voice, Klaxon & NPC IDs: lowercase letters, digits, and hyphens (`^[a-z][a-z0-9-]{1,39}$`).
    - **Models** & **Displays** IDs: lowercase letters and digits only, **no hyphens** (`^[a-z][a-z0-9]{1,39}$`). Display pack IDs cannot be `anim`, `light`, `model`, `x`, or `sys`.
 
 3. **Author and Validate Budgets**
-   Edit the pack's JSON definition and assets, then validate live against the JSON schemas in `api/` and budget limits (clip size `2 MB`, pack size `16 MB`, and `100,000` tris for model packs):
+   Edit the pack's JSON definition and assets, then validate live against the JSON schemas in `api/` and budget limits (`4 MiB` per file, `32 MiB` per pack, `512` files max, and `50,000` tris per skeletal rig / `200,000` tris per model pack):
    ```bash
    node tools/osm-sdk.mjs validate ./my-voice
    ```
@@ -101,7 +102,7 @@ If you implement `osm_ship_draw(OsmShip ship, double seconds)` for ship-level ef
 
 ### Building Kit Mods Directly
 
-To build the built-in mods in `kit/` (such as `displays`, `part-fx`, `immersion`, `announcer`, `voice-default`, `drydock-client`, or `empty`):
+To build the built-in mods in `kit/` (such as `displays`, `part-fx`, `immersion`, `announcer`, `voice-default`, `immersive-npcs`, `drydock-client`, or `empty`):
 
 ```bash
 # Build everything for auto-detected toolchains
@@ -138,7 +139,7 @@ Instead of reinstalling a `.zip` after every edit, register your working folder 
 
 ## Next Steps
 
-- Look up every function, struct, event, and budget in [OSM API 1.2 Reference](osm-api.md).
+- Look up every function, struct, event, and budget in [OSM API 1.3 Reference](osm-api.md).
 - Declare placeable objects and Inspector controls in [Manifest, Objects & Tags](manifest-and-objects.md).
 - Deep-dive into data-only packs and `.SoH` bundling in [Asset Packs](asset-packs.md).
 - Ship a signed release archive in [Packaging & Signing](packaging-and-signing.md).

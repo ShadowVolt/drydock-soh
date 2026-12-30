@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Web Audio 2D/3D engine and stock alert mute watchdog for Preview (API 1.1).
 // Supports 2D bridge-wide playback and 3D ship-frame positional playback via PannerNode,
-// enforces 8 SFX + 1 voice + 1 klaxon concurrent caps per mod, 2 MiB clip / 16 MiB pack caps,
+// enforces 8 SFX + 1 voice + 1 klaxon concurrent caps per mod, 4 MiB clip / 32 MiB pack caps,
 // and auto-clears stock alert mutes after 1 s without refresh or immediately on mod stop.
+import {
+  MAX_ASSET_FILE_BYTES,
+  MAX_ASSET_PACK_BYTES,
+  MAX_NPC_AUDIO_VOICES,
+} from '../../shared/mods/limits';
 import type { ModAudioChannel, ModAudioCmd } from '../../shared/mods/protocol';
 
 const MUTE_AUTO_CLEAR_MS = 1_000;
@@ -136,8 +141,9 @@ export class ModAudio {
   static readonly MAX_SFX_VOICES = 8;
   static readonly MAX_VOICE_CHANNELS = 1;
   static readonly MAX_KLAXON_CHANNELS = 1;
-  static readonly MAX_CLIP_BYTES = 2 * 1024 * 1024;
-  static readonly MAX_PACK_BYTES = 16 * 1024 * 1024;
+  static readonly MAX_NPC_AUDIO_VOICES = MAX_NPC_AUDIO_VOICES;
+  static readonly MAX_CLIP_BYTES = MAX_ASSET_FILE_BYTES;
+  static readonly MAX_PACK_BYTES = MAX_ASSET_PACK_BYTES;
   static readonly MUTE_AUTO_CLEAR_MS = MUTE_AUTO_CLEAR_MS;
   static readonly DEFAULT_DUCK_GAIN = 0.35;
 
@@ -563,7 +569,12 @@ export class ModAudio {
   private channelCap(channel: ModAudioChannel): number {
     if (channel === 0) return ModAudio.MAX_VOICE_CHANNELS;
     if (channel === 1) return ModAudio.MAX_KLAXON_CHANNELS;
+    if (channel === 3 || channel === 4) return ModAudio.MAX_NPC_AUDIO_VOICES;
     return ModAudio.MAX_SFX_VOICES;
+  }
+
+  private npcAudioVoiceCount(modId: string): number {
+    return this.activeVoiceCount(modId, 3) + this.activeVoiceCount(modId, 4);
   }
 
   private play(modId: string, cmd: Extract<ModAudioCmd, { op: 'play' }>): void {
@@ -578,10 +589,12 @@ export class ModAudio {
       this.releaseVoice(existingOnVoice);
       state.voices.delete(cmd.voice);
     }
+    const isNpcAudio = sound.channel === 3 || sound.channel === 4;
     const cap = this.channelCap(sound.channel);
-    if (this.activeVoiceCount(modId, sound.channel) >= cap) {
-      if (sound.channel === 2) {
-        // Drop excess SFX cleanly once 8 concurrent SFX are active.
+    const activeCount = isNpcAudio ? this.npcAudioVoiceCount(modId) : this.activeVoiceCount(modId, sound.channel);
+    if (activeCount >= cap) {
+      if (sound.channel === 2 || isNpcAudio) {
+        // Drop excess SFX or pooled AMBIENT+CHATTER cleanly without ducking music.
         return;
       }
       // For single voice/klaxon channels, stop the previous voice on that channel.

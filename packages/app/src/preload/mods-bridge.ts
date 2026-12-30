@@ -2,13 +2,15 @@
 // Typed IPC channels and preload bridge contract for the Mod Manager (Tools > Mods...), Pack Builders, Dev Folders, and .SoH DRMODPK\x1a packs.
 import {
   MODS_CHANNELS,
+  MOD_STORAGE_CHANNELS,
   type ModFeatureCatalog,
   type ModManifest,
+  type ModStorageDelta,
   type ModUse,
   type StagedFolderData,
 } from '../shared/mods/protocol';
 
-export { MODS_CHANNELS };
+export { MODS_CHANNELS, MOD_STORAGE_CHANNELS };
 
 /** IPC channel for syncing and broadcasting View › Show Mod Overlays across windows. */
 export const MOD_OVERLAYS_CHANNEL = 'mods:mod-overlays' as const;
@@ -204,6 +206,8 @@ export interface ModsBridge {
   readStagedMusic?(modId: string, optionId: string, relName: string): Promise<Uint8Array | null>;
   setDisplayOwner?(kind: string, modId: string | null): Promise<ModActionResult>;
   setHideUnnamedSystems?(hide: boolean): Promise<ModActionResult>;
+  loadModStorage?(modId: string): Promise<Record<string, Uint8Array>>;
+  flushModStorageDeltas?(modId: string, deltas: readonly ModStorageDelta[]): Promise<{ readonly ok: boolean; readonly reason?: string }>;
   setModOverlays?(on: boolean): void;
   onModOverlays?(fn: (on: boolean) => void): () => void;
 }

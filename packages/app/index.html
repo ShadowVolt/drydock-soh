@@ -265,7 +265,11 @@
       .preview-hud .changed { border-left: 2px solid var(--note); }
       .preview-hud .changed.claude { border-left-color: var(--claude); }
       .preview-hud > .reach { top: 58%; left: 50%; max-width: 60%; transform: translateX(-50%); align-items: center; font-size: 16px; line-height: 24px; }
-      .preview-hud > .said { left: 12px; bottom: max(100px, var(--preview-foot, 0px)); max-width: 40%; }
+      .preview-hud > .said { left: 12px; bottom: max(100px, calc(var(--preview-foot, 0px) + 34px)); max-width: 40%; }
+      .preview-hud > .stamina { left: 12px; bottom: var(--preview-foot, 44px); }
+      .preview-hud .stamina-pill { display: flex; align-items: center; gap: 8px; padding: 4px 12px; width: fit-content; background: color-mix(in srgb, var(--bg-tooltip) 80%, transparent); border-radius: 4px; font-size: 12px; line-height: 16px; }
+      .preview-hud .stamina-track { width: 140px; height: 8px; border-radius: 3px; overflow: hidden; }
+      .preview-hud .stamina-fill { height: 100%; border-radius: 3px; transition: width 120ms linear; }
       .preview-hud > .foot { left: 12px; right: 12px; bottom: 12px; font-size: 12px; line-height: 16px; }
       .preview-hud .foot p { color: var(--text); }
       .preview-hud .foot span { display: inline-block; margin-right: 16px; }

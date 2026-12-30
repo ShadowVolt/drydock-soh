@@ -14,7 +14,7 @@
 //! Left out: the drone's and the seraph's bodies, which no player has.
 
 use super::bones::{Limb, Skeleton};
-use super::{Figure, Outfit, Skin, SkinLook};
+use super::{skin_family_of, Figure, Outfit, OutfitKind, Skin, SkinLook};
 use crate::format::errors::SohError;
 use crate::import::model_3ds::{self, Material};
 use crate::preview::character::{Character, Dna};
@@ -31,14 +31,34 @@ const TAIL: usize = 17;
 
 /// The figure of a character in what they wear. Refuses when a piece's file can't be read. Front faces are counterclockwise, as in all that goes to the page; the game has them clockwise.
 pub fn figure_of(who: &Character, wears: Outfit) -> Result<Figure, SohError> {
-    let b = Builder::of(who, wears);
+    build_figure(Builder::of(who, wears))
+}
+
+/// API 1.3 multi-outfit figure builder:
+/// - Organic outfits (`Civilian`, `Uniform`, `Workwear`): DNA3 bundled `.3dsN` with `clothes_offset_wear.x = skin_family * 0.25`.
+/// - Armored outfits (`Vacsuit`, `Armor`): `PA*.3dsN` + `PA<skinType>Skull.3dsN` with full `[0, 1] x [0, 1]` UVs.
+pub fn figure_of_kind(who: &Character, outfit: OutfitKind) -> Result<Figure, SohError> {
+    build_figure(Builder::of_kind(who, outfit))
+}
+
+fn build_figure(b: Builder<'_>) -> Result<Figure, SohError> {
     let (torso, tail) = (b.torso()?, b.tail()?);
     let (heads, neck) = b.heads()?;
     let (limbs, wings) = b.limbs()?;
 
+    let (head_tag, neck_tag, body_tag) = if b.suit {
+        ("pa_helmet", "pa_neck", "pa_body")
+    } else {
+        ("head", "neck", "body")
+    };
     // RenderSkin's order (:2262-2436).
-    let mut skins = vec![b.drawn(&heads, b.head_look()), b.drawn(neck.as_slice(), b.neck_look()), b.drawn(tail.as_slice(), b.bare_look()), b.drawn(&wings, b.wing_look())];
-    skins.push(b.drawn(&[torso.into_iter().collect(), limbs].concat(), b.body_look()));
+    let mut skins = vec![
+        b.drawn(&heads, b.head_look(), head_tag),
+        b.drawn(neck.as_slice(), b.neck_look(), neck_tag),
+        b.drawn(tail.as_slice(), b.bare_look(), "tail"),
+        b.drawn(&wings, b.wing_look(), "wing"),
+    ];
+    skins.push(b.drawn(&[torso.into_iter().collect(), limbs].concat(), b.body_look(), body_tag));
     skins.retain(|s| !s.faces.is_empty());
     Ok(Figure { skins })
 }
@@ -586,6 +606,7 @@ impl Model {
 struct Builder<'a> {
     d: &'a Dna,
     suit: bool,
+    outfit_kind: Option<OutfitKind>,
     skeleton: Skeleton,
     s: Sizes<'a>,
 }
@@ -593,7 +614,12 @@ struct Builder<'a> {
 impl Builder<'_> {
     fn of(who: &Character, wears: Outfit) -> Builder<'_> {
         let suit = wears == Outfit::Suit;
-        Builder { d: &who.dna, suit, skeleton: Skeleton::of(who, wears), s: Sizes::of(&who.dna, suit) }
+        Builder { d: &who.dna, suit, outfit_kind: None, skeleton: Skeleton::of(who, wears), s: Sizes::of(&who.dna, suit) }
+    }
+
+    fn of_kind(who: &Character, outfit: OutfitKind) -> Builder<'_> {
+        let suit = outfit.is_suit_mesh();
+        Builder { d: &who.dna, suit, outfit_kind: Some(outfit), skeleton: Skeleton::of_kind(who, outfit), s: Sizes::of(&who.dna, suit) }
     }
 
     /// What the pieces' names begin with (GetBodyModelPrefix, GetHelmetModelPrefix :1291-1309). The suit's body and helmet are worn together here.
@@ -751,13 +777,29 @@ impl Builder<'_> {
         SkinLook { skin: None, clothes: Some(picture), clothes_offset_wear: [0.0, 0.0, 1.0], ..self.bare_look() }
     }
     fn head_look(&self) -> SkinLook {
+        // PA<skinType>Skull.3dsN has its own dedicated helmet UV layout, even for API 1.3 Vacsuit/Armor outfits.
         if self.suit { self.armor_look(format!("Vac{}Helmet.png", self.d.skin_type)) } else { self.bare_look() }
     }
     fn neck_look(&self) -> SkinLook {
-        if self.suit { self.armor_look("VacSuit.png".to_owned()) } else { self.bare_look() }
+        match self.outfit_kind {
+            Some(kind) if kind.is_suit_mesh() => self.armor_look(kind.overlay_file().to_owned()),
+            _ if self.suit => self.armor_look("VacSuit.png".to_owned()),
+            _ => self.bare_look(),
+        }
     }
-    /// All uniforms are one picture (:2384-2416).
+    /// All uniforms are one picture (:2384-2416); API 1.3 outfits use 4-column organic sheets or full `[0,1]` PA sheets.
     fn body_look(&self) -> SkinLook {
+        if let Some(kind) = self.outfit_kind {
+            if kind.is_suit_mesh() {
+                return self.armor_look(kind.overlay_file().to_owned());
+            }
+            let u_shift = f32::from(skin_family_of(self.d.skin_type)) * 0.25;
+            return SkinLook {
+                clothes: Some(kind.overlay_file().to_owned()),
+                clothes_offset_wear: [u_shift, 0.0, 2.0],
+                ..self.bare_look()
+            };
+        }
         if self.suit {
             return self.armor_look("VacSuit.png".to_owned());
         }
@@ -771,8 +813,8 @@ impl Builder<'_> {
 
     /// Models of one look as they are drawn (LoadModel, au3:1892-2442). Corners that are alike are one. A face at a vertex that hangs on no bone is left out: the game has no number for where
     /// it is, so it isn't seen there either.
-    fn drawn(&self, models: &[Model], look: SkinLook) -> Skin {
-        let mut out = Skin { look, ..Skin::default() };
+    fn drawn(&self, models: &[Model], look: SkinLook, material_tag: &str) -> Skin {
+        let mut out = Skin { look, material_tag: material_tag.to_owned(), ..Skin::default() };
         let mut known: HashMap<[u32; 18], u32> = HashMap::new();
         for m in models {
             for o in &m.objects {

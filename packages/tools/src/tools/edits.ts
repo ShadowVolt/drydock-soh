@@ -451,7 +451,7 @@ export const WRAPPER_OPS: readonly EditOp[] = Object.freeze(['withLinked', 'clea
  */
 export const ROOM_TOOL_OPS: readonly EditOp[] = Object.freeze([
   'addRoom', 'editRoom', 'deleteRoom', 'addLift', 'generateWalkPaths',
-  'makeRoom', 'reshapeRoom', 'setRoom', 'removeRoom', 'letDrydockKeep', 'setRoomEdge', 'setPlayers', 'refitWalked', 'fitRoomToWalked', 'moveRooms', 'resizeRoom', 'moveWalls', 'scaleRoom', 'splitRoom', 'mergeRooms', 'pairRooms', 'unpairRooms', 'keepInside', 'adoptRoom',
+  'makeRoom', 'reshapeRoom', 'setRoom', 'removeRoom', 'letDrydockKeep', 'setRoomEdge', 'setPlayers', 'refitWalked', 'fitRoomToWalked', 'moveRooms', 'resizeRoom', 'moveWalls', 'scaleRoom', 'splitRoom', 'mergeRooms', 'pairRooms', 'unpairRooms', 'keepInside', 'adoptRoom', 'setPartRoom', 'regenerateInnerWalls',
   // No tool sends these yet: apply_edits and a script do.
   'layBarrierFloor',
   // hands.ts: pull_room, room_to_body, duplicate_rooms, array_rooms.

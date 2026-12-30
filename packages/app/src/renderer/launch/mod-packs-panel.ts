@@ -13,8 +13,8 @@ import type { ModFeatureCatalog, ModPackType } from '../../shared/mods/protocol'
 import { el } from '../systems/dom';
 import { partRows } from '../view/part-rows';
 import type { WorkspaceContext } from '../workspaces';
-import { EMPTY_MOD_FEATURE_CATALOG, ModFeatureRegistry } from '../mods/feature-registry';
-import { parseGroupTags, SYSTEM_MARKER_TAG_PREFIX } from '../mods/tag-codec';
+import { EMPTY_MOD_FEATURE_CATALOG, matchCustomModId, ModFeatureRegistry } from '../mods/feature-registry';
+import { parseGroupTags } from '../mods/tag-codec';
 
 /** Maximum trailing `DRMODPK\x1a` chunk size per `.SoH` file (25 MiB). */
 export const MAX_BUNDLED_PACK_BYTES = 25 * 1024 * 1024;
@@ -111,20 +111,13 @@ function statusLabelOf(status: ShipPackStatus): string {
   }
 }
 
-function extractCustomModId(tok: string): string | null {
-  if (!tok.startsWith('#osm1-x-') || tok.startsWith(SYSTEM_MARKER_TAG_PREFIX)) return null;
-  const rest = tok.slice('#osm1-x-'.length);
-  const dash = rest.indexOf('-');
-  const id = dash > 0 ? rest.slice(0, dash) : rest;
-  return id.length > 0 ? id : null;
-}
-
 /** Scans every part on `design` and `companion.modPacks` for referenced mods and asset packs. */
 export function collectShipReferencedPacks(
   design: api.Design,
   companion: api.Companion,
   registry: ModFeatureRegistry,
   listPartsFn?: (d: api.Design) => readonly { readonly id: number; readonly group: string }[],
+  extraKnownModIds: Iterable<string> = [],
 ): ReferencedShipPack[] {
   const listParts = listPartsFn ?? partRows;
   const map = new Map<string, { id: string; packType: ModPackType | 'mod'; tags: Set<string>; parts: Set<number> }>();
@@ -147,6 +140,14 @@ export function collectShipReferencedPacks(
   for (const p of catalog.modelPacks) knownPackTypes.set(p.id, 'models');
   for (const p of catalog.voicePacks) knownPackTypes.set(p.id, 'voice');
   for (const p of catalog.klaxonPacks) knownPackTypes.set(p.id, 'klaxon');
+  for (const p of catalog.npcPacks ?? []) knownPackTypes.set(p.id, 'npc');
+  const allKnownModIds = new Set<string>([
+    ...catalog.mods.map((m) => m.id),
+    ...knownPackTypes.keys(),
+    ...registry.getInstalledModIds(),
+    ...(companion.modPacks ?? []).map((r) => r.id),
+    ...extraKnownModIds,
+  ]);
 
   let rows: readonly { readonly id: number; readonly group: string }[];
   try {
@@ -188,7 +189,7 @@ export function collectShipReferencedPacks(
       }
     }
     for (const unk of parsed.unknownTags) {
-      const customId = extractCustomModId(unk);
+      const customId = matchCustomModId(unk, allKnownModIds);
       if (customId) {
         ensure(customId, knownPackTypes.get(customId) ?? 'mod', unk, part.id);
         continue;
@@ -230,6 +231,9 @@ function buildInstalledAssetMap(
   }
   for (const p of catalog.displayPacks) {
     map.set(p.id, { id: p.id, name: p.name, version: p.version, packType: 'displays', signed: p.signed, sizeBytes: sizeOf(p) });
+  }
+  for (const p of catalog.npcPacks ?? []) {
+    map.set(p.id, { id: p.id, name: p.name, version: p.version, packType: 'npc', signed: p.signed, sizeBytes: sizeOf(p) });
   }
   if (extra) {
     for (const [id, info] of extra) {
@@ -502,6 +506,7 @@ export class ModPacksPanel {
   private bundledTotalBytes = 0;
   private maxBytes = MAX_BUNDLED_PACK_BYTES;
   private installedAssets = new Map<string, InstalledAssetPackInfo>();
+  private installedModIds: string[] = [];
   private catalogEntries: readonly ModCatalogEntryView[] = [];
   private errorText = '';
   private busy = false;
@@ -594,6 +599,7 @@ export class ModPacksPanel {
           ...featuresRes.klaxonPacks,
           ...featuresRes.modelPacks,
           ...featuresRes.displayPacks,
+          ...(featuresRes.npcPacks ?? []),
         ]) {
           const sz = (entry as { readonly sizeBytes?: number }).sizeBytes;
           if (typeof sz === 'number' && sz > 0) featureSizeById.set(entry.id, sz);
@@ -605,6 +611,8 @@ export class ModPacksPanel {
         for (const e of catalogRes.entries) catalogSizeById.set(e.id, e);
       }
       if (statusRes?.installed) {
+        this.installedModIds = statusRes.installed.filter((item) => item.broken === null).map((item) => item.id);
+        this.registry.setInstalledModIds(this.installedModIds);
         const next = new Map<string, InstalledAssetPackInfo>();
         for (const item of statusRes.installed) {
           const m = item.manifest;
@@ -630,7 +638,9 @@ export class ModPacksPanel {
 
   private currentModel(): ModPacksPanelModel {
     const host = this.ctx.session?.host;
-    const referenced = host ? collectShipReferencedPacks(host.design, host.companion, this.registry) : [];
+    const referenced = host
+      ? collectShipReferencedPacks(host.design, host.companion, this.registry, undefined, this.installedModIds)
+      : [];
     return buildModPackPanelModel({
       referenced,
       catalog: this.registry.getCatalog(),

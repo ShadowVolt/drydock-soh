@@ -11,6 +11,9 @@ import { basename, isAbsolute, resolve } from 'node:path';
 import { GUIDE_WORDS, requestFileWith, TOOL_WORDS, type FileRequests, type FileRequestWords, type ToolHost } from '@drydock-soh/mcp';
 import { COPY_NEEDS_PATH, helpTool, listedTool, NO_ACCEPT, ToolRefused, toolName, tools, urlArgs, viewTools, type JsonSchema, type Session, type ToolDef, type ToolResult } from '@drydock-soh/tools';
 import { APP_FILE_TOOLS } from '../shared/doc-protocol';
+import { INTERNAL_CATALOG_KEY, listModFeaturesTool, MOD_MCP_TOOLS } from '../shared/mods/mcp-mod-tools';
+import type { ModFeatureCatalog } from '../shared/mods/protocol';
+import { EMPTY_MOD_FEATURE_CATALOG } from '../renderer/mods/feature-registry';
 import type { ClaudeFileCommand } from '../shared/ipc';
 import type { LibraryListView } from '../shared/library';
 import { TEXT } from '../shared/text';
@@ -132,6 +135,8 @@ export interface AppToolHostOptions {
    * pictures; one line a link. Left out, the tool is refused.
    */
   pictures?(id: TabId, urls: string[], view: string): Promise<string[]>;
+  /** Optional callback returning the live ModFeatureCatalog (enabled mods, packs, displays, model rigs, objects, behaviors). */
+  modCatalog?(): Promise<ModFeatureCatalog>;
   /**
    * The game library tools (Systems S1 Task 8). Left out, the four tools say the library runs on Windows only.
    * `unavailable` is why no library action can start now (not Windows, no hook folder), or null; `lastList` the list the
@@ -150,7 +155,10 @@ export interface AppToolHostOptions {
 const PICTURE_TOOL = 'add_reference_from_url';
 
 /** It tells of the file tools as the list does: here the user is asked what the stand-alone server's Claude is asked. */
-const HELP_TOOL = helpTool(() => [...tools, ...viewTools].map((t) => ({ ...t, description: APP_DESCRIPTIONS[t.name] ?? t.description })));
+const HELP_TOOL = helpTool(() => [...tools, ...viewTools, ...MOD_MCP_TOOLS].map((t) => ({ ...t, description: APP_DESCRIPTIONS[t.name] ?? t.description })));
+
+/** Mod authoring tools whose handlers accept `__modCatalog` injected by main. */
+const MOD_TOOLS_SET: ReadonlySet<string> = new Set(MOD_MCP_TOOLS.map((t) => t.name));
 
 /** Read-only reference/catalog tools that can run when the active window has no design tab open. */
 const NO_TAB_TOOLS: ReadonlySet<string> = new Set(['get_guide', 'list_part_types', 'describe_part_type']);
@@ -198,7 +206,7 @@ const OPENING: ReadonlySet<string> = new Set(['new_design', 'open_design']);
 
 export function appToolHost(o: AppToolHostOptions): ToolHost {
   const listed = [
-    ...[...tools, ...viewTools].map((t) => listedTool(t, APP_DESCRIPTIONS[t.name])),
+    ...[...tools, ...viewTools, ...MOD_MCP_TOOLS].map((t) => listedTool(t, APP_DESCRIPTIONS[t.name])),
     ...Object.entries(LIBRARY_TOOL_SCHEMAS).map(([name, inputSchema]) => ({ name, description: APP_DESCRIPTIONS[name]!, inputSchema })),
   ];
   const known = new Set(listed.map((t) => t.name));
@@ -322,6 +330,11 @@ export function appToolHost(o: AppToolHostOptions): ToolHost {
       const t = targetOrRefuse();
       // About the tools, not a design: it needs no tab and waits behind no call.
       if (name === HELP_TOOL.name) return HELP_TOOL.handler(null as never, args);
+      // Mod feature catalog is global to the app (works with or without a design tab open).
+      if (name === listModFeaturesTool.name) {
+        const catalog = o.modCatalog ? await o.modCatalog() : EMPTY_MOD_FEATURE_CATALOG;
+        return listModFeaturesTool.handler(EMPTY_TAB_SESSION, { ...args, [INTERNAL_CATALOG_KEY]: catalog });
+      }
       if (t.tab === null) {
         if (isNoTabTool(name, args)) return runNoTabTool(name, args);
         return emptyCall(t.win, name, args);
@@ -343,7 +356,9 @@ export function appToolHost(o: AppToolHostOptions): ToolHost {
               ? await saveTool(id, args)
               : name === PICTURE_TOOL
                 ? await pictureTool(id, args)
-                : await o.tool(id, name, args);
+                : MOD_TOOLS_SET.has(name)
+                  ? await o.tool(id, name, { ...args, [INTERNAL_CATALOG_KEY]: o.modCatalog ? await o.modCatalog() : EMPTY_MOD_FEATURE_CATALOG })
+                  : await o.tool(id, name, args);
         return { done: { ...r, text: `Design: ${design}\n${r.text}` } };
       });
       if ('done' in first) return first.done;

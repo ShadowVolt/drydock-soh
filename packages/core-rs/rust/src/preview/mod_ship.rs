@@ -49,6 +49,19 @@ pub mod has {
     pub const TARGET: u32 = 32768;
     pub const WEAPONS: u32 = 65536;
     pub const TARGET_HAS_SHIELD: u32 = 131072;
+    /* API 1.3 */
+    pub const CREW_META: u32 = 4_194_304;
+}
+/// OsmShipState.ship_flags (API 1.3)
+pub mod ship_flags {
+    pub const IS_STATION: u32 = 1;
+    pub const IS_PRIVATE: u32 = 2;
+    pub const IS_PIRATE: u32 = 4;
+    pub const HAS_BAR: u32 = 8;
+    pub const HAS_PANTRY: u32 = 16;
+    pub const HAS_GRAV_LS: u32 = 32;
+    pub const DOCKED_IN_BAY: u32 = 64;
+    pub const DIRECTLY_ABOARD: u32 = 128;
 }
 /// OsmShipState.ftl_state
 pub mod ftl_state {
@@ -174,6 +187,20 @@ pub struct ModShip {
     /// 0: none to be had; 1: the user sits at the sensors; 2: what is around the ship.
     pub source: u32,
     pub aboard: bool,
+    /* API 1.3 trailing fields (`has::CREW_META`). `ship_structure` is distinct from `structure`. */
+    pub crew_capacity: u32,
+    pub empire_id: u32,
+    pub dominant_species: String,
+    /// `0=SC_Hull`, `1=SC_Starship`, `2=SC_Spaceship`, `4=SC_Station`.
+    pub ship_structure: u32,
+    pub ship_flags: u32,
+    pub trade_range_ft: f64,
+    pub park_spacecraft: u32,
+    pub repair_secs: f64,
+    pub cargo_used: f64,
+    pub cargo_cap: f64,
+    pub parent_ship: u32,
+    pub to_parent: [f64; 12],
 }
 
 impl Default for ModShip {
@@ -217,6 +244,18 @@ impl Default for ModShip {
             contacts: vec![],
             source: 0,
             aboard: false,
+            crew_capacity: 0,
+            empire_id: 0,
+            dominant_species: String::new(),
+            ship_structure: 0,
+            ship_flags: 0,
+            trade_range_ft: 0.0,
+            park_spacecraft: 0,
+            repair_secs: 0.0,
+            cargo_used: 0.0,
+            cargo_cap: 0.0,
+            parent_ship: 0,
+            to_parent: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
         }
     }
 }
@@ -504,8 +543,17 @@ pub fn mod_ship(run: &mut Run) -> Result<ModShip, SohError> {
         (0, 0, 0, 0, 0)
     };
 
+    let ship_structure = r.structure as u32;
+    let crew_capacity = (r.capt_berths + r.crew_berths + r.officer_berths + r.passenger_berths + r.troop_berths).max(0.0) as u32;
+    let ship_flags = bits(&[
+        (ship_flags::IS_STATION, ship_structure == 4),
+        (ship_flags::HAS_BAR, r.has_bar),
+        (ship_flags::HAS_PANTRY, r.has_pantry),
+        (ship_flags::HAS_GRAV_LS, ship.power.life_support && ship.power.gravity_module),
+        (ship_flags::DIRECTLY_ABOARD, aboard),
+    ]);
     let has = bits(&[
-        (has::ALERT | has::ON | has::SPEED | has::ATTITUDE | has::VELOCITY | has::ALTITUDE, true),
+        (has::ALERT | has::ON | has::SPEED | has::ATTITUDE | has::VELOCITY | has::ALTITUDE | has::CREW_META, true),
         (has::STRUCTURE, structure.is_some()),
         (has::WORST_SYSTEM, worst.is_some()),
         (has::FUEL, fuel.is_some()),
@@ -571,6 +619,18 @@ pub fn mod_ship(run: &mut Run) -> Result<ModShip, SohError> {
         contacts,
         source,
         aboard,
+        crew_capacity,
+        empire_id: 0,
+        dominant_species: "human".to_owned(),
+        ship_structure,
+        ship_flags,
+        trade_range_ft: 0.0,
+        park_spacecraft: r.park_spacecraft.max(0.0) as u32,
+        repair_secs: 0.0,
+        cargo_used: 0.0,
+        cargo_cap: r.hold_volume.max(0.0),
+        parent_ship: 0,
+        to_parent: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
     })
 }
 
@@ -890,7 +950,7 @@ mod tests {
         let xyz = mod_hull(&run).unwrap();
         // One hull part, a box from -2 to 62, 32 and 14.
         assert_eq!(xyz.len(), 12 * 9);
-        let six: f64 = xyz.chunks_exact(9).map(|t| {
+        let six: f64 = xyz.as_chunks::<9>().0.iter().map(|t| {
             let [a, b, c] = [0, 3, 6].map(|k| [t[k], t[k + 1], t[k + 2]].map(f64::from));
             crate::vec3::dot(&a, &crate::vec3::cross(&b, &c))
         }).sum();

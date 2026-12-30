@@ -21,7 +21,7 @@ import {
   type ModParamDef,
   type ModTriggerValue,
 } from '../../shared/mods/protocol';
-import { ModFeatureRegistry, type RegisteredDisplayKind, type RegisteredModBehavior } from '../mods/feature-registry';
+import { matchCustomModId, ModFeatureRegistry, type RegisteredDisplayKind, type RegisteredModBehavior } from '../mods/feature-registry';
 import {
   MAX_MOD_GROUP_BYTES,
   formatAnimTag,
@@ -190,17 +190,16 @@ export function packRefChoicesForType(catalog: ModFeatureCatalog, packType: ModP
         ? catalog.klaxonPacks
         : packType === 'models'
           ? catalog.modelPacks
-          : catalog.displayPacks;
+          : packType === 'npc'
+            ? (catalog.npcPacks ?? [])
+            : catalog.displayPacks;
   return list.map((p) => ({ id: p.id, name: p.name, signed: p.signed }));
 }
 
 /** Extracts a mod or pack ID from an unrecognized `#osm1-x-<id>-...` / `#osm1-<pack>-...` tag for plain-English messaging. */
-export function extractMissingModId(tag: string): string | null {
+export function extractMissingModId(tag: string, knownModIds: Iterable<string> = []): string | null {
   if (tag.startsWith('#osm1-x-')) {
-    const rest = tag.slice('#osm1-x-'.length);
-    const id = rest.split('-')[0] ?? '';
-    if (id.length > 0 && id !== 'sys') return id;
-    return null;
+    return matchCustomModId(tag, knownModIds);
   }
   if (tag.startsWith('#osm1-model-')) {
     const rest = tag.slice('#osm1-model-'.length);
@@ -730,8 +729,9 @@ export class ModBehaviorsSection {
     }
 
     // 6. Missing Mod / Unrecognized Tag read-only cards (never silently dropped!).
+    const knownModIds = this.registry.getKnownModIds();
     for (const raw of parsed.unknownTags) {
-      cards.push(this.buildMissingCard(raw, extractMissingModId(raw)));
+      cards.push(this.buildMissingCard(raw, extractMissingModId(raw, knownModIds)));
     }
 
     if (cards.length === 0) {

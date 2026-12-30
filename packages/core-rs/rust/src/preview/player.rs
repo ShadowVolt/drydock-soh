@@ -127,7 +127,16 @@ pub fn turn_and_look(w: &mut World<'_>, you: &mut You, ms: Ms) -> Result<(), Soh
         return Ok(());
     }
     refresh(w.ask, w.ship, w.outside, &mut you.body)?;
-    let rate = if stations::is_gunner(&you.body) { TURRET_RAD_S } else { TURN_RAD_S };
+    let rate = if stations::is_gunner(&you.body) {
+        TURRET_RAD_S
+    } else {
+        match you.body.pose {
+            Pose::Glide | Pose::Hover => TURN_RAD_S / 2.0,
+            Pose::Fly => TURN_RAD_S / 2.5,
+            Pose::FlyFast => TURN_RAD_S / 3.0,
+            _ => TURN_RAD_S,
+        }
+    };
     let most = rate * (ms.min(150) as f32 / 1000.0);
     // What a seat holds back is gone, and not kept for later.
     let (tilts, turns) = stations::may_turn(w.ask, w.ship, &you.body);
@@ -277,6 +286,9 @@ pub fn let_keys_lapse(w: &mut World<'_>, you: &mut You) -> Result<(), SohError> 
     }
     if you.will.brake && you.lapsed(BRAKE, w.now) {
         you.will.brake = false;
+        if you.body.pose == Pose::Hover && !you.body.can_hover() {
+            set_pose(&mut you.body, Pose::Glide, w.now);
+        }
     }
     if !you.will.moves() {
         return Ok(());
@@ -346,12 +358,17 @@ pub fn hear(w: &mut World<'_>, you: &mut You, wish: &Wish, said: &mut Vec<Said>)
     if sideways {
         you.seen[LEFT_RIGHT] = Some(now);
     }
+    let mut up_ok = false;
+    let mut down_ok = false;
     let mut upright = false;
     if held.up || held.down {
         // With the Modern keys up and down are the jump's and the crouch's too, so they count only where one can go that way (:6897-6925).
         refresh(w.ask, w.ship, w.outside, &mut you.body)?;
         let b = &you.body;
-        upright = you.keys == KeySet::Classic || !b.around.gravity || b.around.gravity_well || b.around.in_water || b.pose.is_ladder();
+        let base_ok = you.keys == KeySet::Classic || !b.around.gravity || b.around.gravity_well || b.around.in_water || b.pose.is_ladder();
+        up_ok = held.up && (base_ok || b.pose.is_flying() || b.can_fly());
+        down_ok = held.down && (base_ok || b.pose.is_flying());
+        upright = up_ok || down_ok;
         if upright {
             you.seen[UP_DOWN] = Some(now);
         }
@@ -469,8 +486,8 @@ pub fn hear(w: &mut World<'_>, you: &mut You, wish: &Wish, said: &mut Vec<Said>)
             will.right = held.right;
         }
         if upright {
-            will.up = !held.down;
-            will.down = held.down;
+            will.up = up_ok && !down_ok;
+            will.down = down_ok;
         }
         // Backward alone is never a run.
         will.run = (forward || sideways) && run;
@@ -570,7 +587,19 @@ pub fn pose_for(you: &You, asked: Pose) -> Pose {
         if b.around.swims() {
             return if runs { Pose::SwimFast } else { Pose::Swim };
         }
-        match if b.pose.is_swimming() && b.on_ground() { Pose::ProneCreep } else { asked } {
+        if b.can_fly() && !b.around.gravity_well && (you.will.up || (b.pose.is_flying() && !b.on_ground())) {
+            if asked != Pose::Prone {
+                return if runs { Pose::FlyFast } else { Pose::Fly };
+            }
+        }
+        let base = if b.pose.is_swimming() && b.on_ground() {
+            Pose::ProneCreep
+        } else if b.pose.is_flying() {
+            if asked == Pose::Prone { Pose::Prone } else { Pose::StandWalk }
+        } else {
+            asked
+        };
+        match base {
             Pose::Crouch => Pose::CrouchCreep,
             Pose::Prone => Pose::ProneCreep,
             Pose::SitOnGround => Pose::SitOnGroundCreep,
@@ -588,11 +617,24 @@ pub fn pose_for(you: &You, asked: Pose) -> Pose {
     } else if b.around.swims() {
         Pose::TreadWater
     } else {
-        match if b.pose.is_swimming() && b.on_ground() { Pose::Prone } else { asked } {
+        if b.can_hover() && !b.around.gravity_well && b.pose.is_flying() && !b.on_ground() && asked != Pose::Prone {
+            return Pose::Hover;
+        }
+        if b.can_fly() && !b.around.gravity_well && b.pose.is_flying() && !b.on_ground() && asked != Pose::Prone {
+            return if you.will.brake { Pose::Hover } else { Pose::Glide };
+        }
+        let base = if b.pose.is_swimming() && b.on_ground() {
+            Pose::Prone
+        } else if b.pose.is_flying() {
+            if asked == Pose::Prone { Pose::Prone } else { Pose::Stand }
+        } else {
+            asked
+        };
+        match base {
             Pose::CrouchCreep => Pose::Crouch,
             Pose::ProneCreep | Pose::Swim | Pose::SwimFast => Pose::Prone,
             Pose::SitOnGroundCreep => Pose::SitOnGround,
-            Pose::StandRun | Pose::StandWalk | Pose::TreadWater => Pose::Stand,
+            Pose::StandRun | Pose::StandWalk | Pose::TreadWater | Pose::Fly | Pose::FlyFast | Pose::Glide | Pose::Hover => Pose::Stand,
             other => other,
         }
     }
@@ -627,7 +669,7 @@ pub fn change_pose(w: &mut World<'_>, b: &mut Body, to: Pose) -> Result<Moved, S
 /// CanJump, OpenShoresMain@063e763 src/lib/atom/entities/actors/dacreature.cpp:10146-10178. `around` must be fresh. Under a foot off the floor is near enough, and so is weightlessness aboard with no floor
 /// below, where the fall is 0.
 pub fn may_jump(b: &Body) -> bool {
-    if b.pose.is_locked() || b.pose == Pose::Jump {
+    if b.pose.is_locked() || b.pose == Pose::Jump || b.pose.is_flying() {
         return false;
     }
     if b.velocity[1].abs() > b.of.jump_under_ft_s as f64 {
@@ -706,6 +748,8 @@ mod tests {
             cycle_s: 0.0,
             neck_leans: 0.0,
             lives_in_water: false,
+            can_fly: false,
+            can_hover: false,
             worn: Default::default(),
         };
         You::new(Body::standing(Arc::new(of), crate::model::mat4::identity(), 0), KeySet::Modern)
@@ -769,5 +813,130 @@ mod tests {
         assert_eq!(Held::of_bits(1 | 1 << 6 | 1 << 9), Held { forward: true, run: true, crouch: true, ..Held::default() });
         assert_eq!(Held::of_bits(0x7ff).bits(), 0x7ff);
         assert_eq!(Held { brake_or_jump: true, ..Held::default() }.bits(), 1 << 10);
+    }
+
+    #[test]
+    fn winged_flyers_take_off_glide_hover_brake_and_land_while_humans_and_vacuum_cannot() {
+        use super::super::asks::{Floor, Hit, Ladder, Where};
+        use super::super::character::{Character, Dna};
+        use super::super::figure::measures;
+        use super::super::outside::{Outside, Setting};
+        use super::super::ship::{Power, Ship};
+        use super::super::states::ShipStates;
+        use crate::format::parts::PartId;
+        use std::collections::BTreeMap;
+
+        struct Bay;
+        impl super::super::asks::Asks for Bay {
+            fn blocked(&self, _: &ShipStates, _: &Vec3, to: &Vec3) -> Result<Option<Hit>, SohError> {
+                Ok((to[2] > 60.0).then_some(Hit { at: *to, normal: [0.0, 0.0, -1.0], part: None }))
+            }
+            fn room_at(&self, _: &ShipStates, _: &Vec3) -> Result<Where, SohError> {
+                Ok(Where::Room { id: PartId(1), name: "Bay".into() })
+            }
+            fn up_in(&self, _: &ShipStates, _: PartId, _: bool, _: &Vec3) -> Result<Vec3, SohError> {
+                Ok([0.0, 0.0, 1.0])
+            }
+            fn floor(&self, _: &ShipStates, at: &Vec3, _: &Vec3) -> Result<Option<Floor>, SohError> {
+                Ok(Some(Floor { height: at[2], normal: [0.0, 0.0, 1.0], gravity_well: false }))
+            }
+            fn ladder(&self, _: &ShipStates, _: &Vec3) -> Result<Option<Ladder>, SohError> {
+                Ok(None)
+            }
+            fn in_hull(&self, _: &ShipStates, _: &Vec3) -> Result<bool, SohError> {
+                Ok(true)
+            }
+        }
+
+        let flyer_dna = |arm_type: u8| Dna { lives_in_air: true, arm_pairs: 2, arm_type, ..Dna::DEFAULT_HUMAN };
+        let run_case = |dna: Dna, keys: KeySet, air_pressure: u8| {
+            let of = Arc::new(measures(&Character { dna, ..Character::DEFAULT_HUMAN }, true));
+            let mut y = You::new(Body::standing(of, crate::model::mat4::translation(&[0.0, 0.0, 4.0]), 0), keys);
+            let power = Power { capacitor: 0.0, plant_on: false, is_new: false, assumed: true, life_support: true, gravity_module: true };
+            let mut ship = Ship {
+                states: ShipStates::default(),
+                lifts: vec![],
+                calls: vec![],
+                lifts_moved: 0,
+                lights: BTreeMap::new(),
+                air: [("Bay".into(), air_pressure)].into_iter().collect(),
+                power,
+                works: super::super::works::Works::none(),
+                user_at: None,
+                user_as: None,
+                mass: 1e6,
+                next_second: 0,
+            };
+            let outside = Outside::of(Setting::Space, Some(0.0));
+            let ask = Bay;
+            let mut said = vec![];
+            let mut now = 0;
+            let mut step_wish = |y: &mut You, wish: Wish| {
+                now += PLAYER_TICK_MS;
+                let mut w = World { ask: &ask, ship: &mut ship, outside: &outside, now, others: Default::default() };
+                tick(&mut w, y, &wish, &mut said).unwrap();
+            };
+            // Let feet settle on deck first.
+            for _ in 0..30 {
+                step_wish(&mut y, Wish::default());
+            }
+            let up_held = if keys == KeySet::Modern {
+                Held { up: true, jump: true, ..Held::default() }
+            } else {
+                Held { up: true, ..Held::default() }
+            };
+            y.body.head = 0.25;
+            for _ in 0..120 {
+                step_wish(&mut y, Wish { held: up_held, ..Wish::default() });
+            }
+            let after_up = (y.body.pose, y.body.around.fall, y.body.on_ground(), y.body.can_fly(), y.body.can_hover());
+            y.body.head = 0.0;
+            for _ in 0..20 {
+                step_wish(&mut y, Wish::default());
+            }
+            let after_release = (y.body.pose, y.body.around.fall, y.body.on_ground());
+            for _ in 0..10 {
+                step_wish(&mut y, Wish { held: Held { brake: true, ..Held::default() }, ..Wish::default() });
+            }
+            let during_brake = y.body.pose;
+            for _ in 0..10 {
+                step_wish(&mut y, Wish::default());
+            }
+            let after_brake = y.body.pose;
+            // Prone cancels flight and lands back on deck.
+            step_wish(&mut y, Wish { does: vec![Does::ProneOrStand], ..Wish::default() });
+            for _ in 0..200 {
+                step_wish(&mut y, Wish::default());
+            }
+            let after_prone = (y.body.pose, y.body.around.fall, y.body.on_ground());
+            (after_up, after_release, during_brake, after_brake, after_prone)
+        };
+
+        // Leathery wings (arm_type=6), Classic up: climbs, glides, brakes into Hover, resumes Glide, prone lands.
+        let (up, rel, brk, abrk, prone) = run_case(flyer_dna(6), KeySet::Classic, 140);
+        assert_eq!((up.0, up.3, up.4), (Pose::Fly, true, false));
+        assert!(up.1 > 1.0 && !up.2, "expected leathery flyer to climb off deck, got fall={}, on_ground={}", up.1, up.2);
+        assert_eq!(rel.0, Pose::Glide);
+        assert!(rel.1 > 0.8 && !rel.2, "expected glider to remain aloft, got fall={}, on_ground={}", rel.1, rel.2);
+        assert_eq!(brk, Pose::Hover);
+        assert_eq!(abrk, Pose::Glide);
+        assert!(prone.2 && !prone.0.is_flying(), "expected flyer to descend back to deck after prone, got pose={:?}, fall={}, on_ground={}", prone.0, prone.1, prone.2);
+
+        // Modern up+jump also enters Fly immediately and climbs.
+        let (mup, mrel, _, _, _) = run_case(flyer_dna(6), KeySet::Modern, 140);
+        assert_eq!(mup.0, Pose::Fly);
+        assert!(mup.1 > 1.0 && !mup.2, "expected Modern up+jump flyer to climb, got fall={}, on_ground={}", mup.1, mup.2);
+        assert_eq!(mrel.0, Pose::Glide);
+
+        // Fairy wings (arm_type=4) hover automatically on release.
+        let (fup, frel, _, _, _) = run_case(flyer_dna(4), KeySet::Classic, 140);
+        assert_eq!((fup.0, fup.4), (Pose::Fly, true));
+        assert_eq!(frel.0, Pose::Hover);
+
+        // Vacuum (air_density=0.0) and human cannot fly.
+        let (vup, _, _, _, _) = run_case(flyer_dna(6), KeySet::Classic, 0);
+        assert!(!vup.3 && !vup.0.is_flying(), "vacuum must forbid flying: {vup:?}");
+        let (hup, _, _, _, _) = run_case(Dna::DEFAULT_HUMAN, KeySet::Classic, 140);
+        assert!(!hup.3 && !hup.0.is_flying(), "default human must not fly: {hup:?}");
     }
 }

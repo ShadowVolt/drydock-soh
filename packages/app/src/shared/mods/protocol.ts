@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// What goes between the main process, the page and a mod's worker: the mods there are, the displays they show, and what they draw (API 1.2). Types only.
+// What goes between the main process, the page and a mod's worker: the mods there are, the displays they show, and what they draw (API 1.3). Types only.
 //
 // **A mod's life in Preview.** One worker a mod (worker/mod-worker.ts), started by the page when a tagged face asks for one of its displays (or when a mod has
 // `ship_draw` / audio / effects), ended with the run. The page sends 'start' first. Then 'open' for each display, 'feed' with the ship ten times a second at the most,
@@ -9,7 +9,7 @@ import type { Vec3 } from '@drydock-soh/core/api';
 import type { DisplayKind, PreviewModShip, TaggedFace } from '@drydock-soh/core-rs';
 
 export type ModKind = 'mod' | 'assets';
-export type ModPackType = 'voice' | 'klaxon' | 'models' | 'displays';
+export type ModPackType = 'voice' | 'klaxon' | 'models' | 'displays' | 'npc';
 
 /** Canonical system marker keys (`#osm1-x-sys-<key>`), matching OSM_SYSTEM_*. */
 export const SYSTEM_MARKER_KEYS = [
@@ -131,6 +131,12 @@ export const MODS_CHANNELS = Object.freeze({
   setHideUnnamedSystems: 'mods:set-hide-unnamed-systems',
 } as const);
 
+/** IPC channels shared between main, preload, and renderer for persistent per-mod storage. */
+export const MOD_STORAGE_CHANNELS = Object.freeze({
+  load: 'mods:storage-load',
+  flush: 'mods:storage-flush',
+} as const);
+
 export type ModGizmoDef =
   | { readonly kind: 'panel' }
   | { readonly kind: 'hologram' }
@@ -223,6 +229,8 @@ export interface ModObjectDef {
   readonly attach_filter?: ModAttachFilter;
   readonly default_size_ft?: readonly [number, number, number];
   readonly fallback: ModFallback;
+  /** Optional API 1.3: hides authoring marker box at runtime outside kMaxAnimatedPerShip. */
+  readonly runtime_hidden?: boolean;
   readonly gizmo: ModGizmoDef;
   readonly tag: ModTagSpec;
   readonly params: readonly ModParamDef[];
@@ -445,6 +453,14 @@ export interface ModFeatureAudioPackEntry {
   readonly packType: 'voice' | 'klaxon';
 }
 
+export interface ModFeatureNpcPackEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly version: string;
+  readonly signed: boolean;
+  readonly source: ModFeatureSource;
+}
+
 /** Returned by `MODS_CHANNELS.catalogFeatures` to populate ModFeatureRegistry in the renderer. */
 export interface ModFeatureCatalog {
   readonly mods: readonly ModFeatureModEntry[];
@@ -452,6 +468,7 @@ export interface ModFeatureCatalog {
   readonly modelPacks: readonly ModFeatureModelPackEntry[];
   readonly voicePacks: readonly ModFeatureAudioPackEntry[];
   readonly klaxonPacks: readonly ModFeatureAudioPackEntry[];
+  readonly npcPacks?: readonly ModFeatureNpcPackEntry[];
 }
 
 /** mod.json (api/manifest.md of the mods' repository), as far as Preview goes by it. */
@@ -463,6 +480,8 @@ export interface ModManifest {
   readonly api: readonly [major: number, minor: number];
   /** Optional API 1.1: defaults to 'mod' when omitted. */
   readonly kind?: ModKind;
+  /** Optional API 1.3: defaults to true; false makes the mod opt-in via mods.json `on[]`. */
+  readonly default_enabled?: boolean;
   /** Optional API 1.1: asset pack subtype when kind is 'assets'. */
   readonly pack_type?: ModPackType;
   /** Optional API 1.2: short non-hyphenated tag identifier (<=15 chars after leading letter, recommended <=4) for #osm1-<tag_id>-<kind> routing. */
@@ -500,7 +519,11 @@ export type ModUse =
   | 'starmap'
   | 'combat'
   | 'music'
-  | 'files';
+  | 'files'
+  | 'actors'
+  | 'world'
+  | 'ui'
+  | 'storage';
 
 export interface ModChoiceOption {
   readonly id: string;
@@ -604,7 +627,7 @@ export interface Scene {
 
 /* ---- API 1.1 effect / audio / light / particle / mesh types ---- */
 
-export type ModAudioChannel = 0 | 1 | 2; // OSM_AUDIO_VOICE, OSM_AUDIO_KLAXON, OSM_AUDIO_SFX
+export type ModAudioChannel = 0 | 1 | 2 | 3 | 4; // OSM_AUDIO_VOICE, OSM_AUDIO_KLAXON, OSM_AUDIO_SFX, OSM_AUDIO_AMBIENT, OSM_AUDIO_CHATTER
 
 export type ModAudioCmd =
   | { readonly op: 'load'; readonly handle: number; readonly packId: string; readonly file: string; readonly channel: ModAudioChannel; readonly bytes: Uint8Array }
@@ -699,7 +722,236 @@ export interface ModPictures {
   readonly log: readonly string[];
   /** Optional API 1.1 ship-level audio, light, particle, mesh, and scene outputs. */
   readonly effects?: ModEffects;
+  /** Optional API 1.3 actor batch, archetype/clip commands, speech bubble, UI prompt/card, and storage deltas. */
+  readonly archetypes?: readonly ModArchetypeCmd[];
+  readonly clips?: readonly ModClipCmd[];
+  readonly actors?: readonly ModActorBatchCmd[];
+  readonly bubbles?: readonly ModSpeechBubbleCmd[];
+  readonly prompt?: ModUiPromptCmd | null;
+  readonly card?: ModDialogueCardCmd | null;
+  readonly storageDeltas?: readonly ModStorageDelta[];
 }
+
+/* ---- API 1.3 actor, walk snapshot, UI, and storage message types ---- */
+
+export interface ModWalkRoom {
+  readonly roomId: number;
+  readonly name: string;
+  readonly roomType: number;
+  readonly access: number;
+  readonly gravityType: number;
+  readonly gravityUp: Vec3;
+  readonly air: number;
+  readonly lightState: number;
+  readonly sunlit: number;
+  readonly bboxMin: Vec3;
+  readonly bboxMax: Vec3;
+}
+
+export interface ModWalkFloor {
+  readonly roomId: number;
+  readonly partId: number;
+  readonly kind: number;
+  readonly normal: Vec3;
+  readonly planeD: number;
+  readonly min: Vec3;
+  readonly max: Vec3;
+  readonly vertOffset: number;
+  readonly vertCount: number;
+}
+
+export interface ModWalkBarrier {
+  readonly partId: number;
+  readonly tiedPart: number;
+  readonly normal: Vec3;
+  readonly planeD: number;
+  readonly min: Vec3;
+  readonly max: Vec3;
+  readonly vertOffset: number;
+  readonly vertCount: number;
+}
+
+export interface ModWalkEdge {
+  readonly edgeId: number;
+  readonly edgeKind: number;
+  readonly fromRoom: number;
+  readonly toRoom: number;
+  readonly partId: number;
+  readonly p0: Vec3;
+  readonly p1: Vec3;
+  readonly access: number;
+  readonly open: number;
+  readonly locked: number;
+  readonly liftId: number;
+  readonly stopIndex: number;
+  readonly stopName: string;
+  readonly gravityUp: Vec3;
+}
+
+export interface ModWalkSpot {
+  readonly spotId: number;
+  readonly spotKind: number;
+  readonly roomId: number;
+  readonly partId: number;
+  readonly pos: Vec3;
+  readonly facing: Vec3;
+  readonly posture: number;
+  readonly occupied: number;
+  readonly gravityUp: Vec3;
+  readonly berthType: number;
+  readonly flags: number;
+}
+
+export interface ModServerActor {
+  readonly atomId: number;
+  readonly parentKind: number;
+  readonly parentHandle: number;
+  readonly pos: Vec3;
+  readonly yaw: number;
+  readonly speed: number;
+  readonly npcRole: number;
+  readonly stationId: number;
+  readonly posture: number;
+  readonly speciesKey: string;
+  readonly chroma: number;
+  readonly flags: number;
+}
+
+export interface ModRosterEntry {
+  readonly berthId: number;
+  readonly occId: number;
+  readonly occName: string;
+  readonly berthType: number;
+  readonly role: number;
+  readonly speciesKey: string;
+  readonly flags: number;
+}
+
+export interface ModWalkRoomGrid {
+  readonly roomId: number;
+  readonly right: Vec3;
+  readonly forward: Vec3;
+  readonly up: Vec3;
+  readonly originU: number;
+  readonly originV: number;
+  readonly cellSize: number;
+  readonly width: number;
+  readonly height: number;
+  readonly walkable: readonly number[] | Uint8Array;
+  readonly heights: Float32Array;
+}
+
+export interface ModWalkSnapshot {
+  readonly shipStructure?: number;
+  readonly rooms: readonly ModWalkRoom[];
+  readonly edges: readonly ModWalkEdge[];
+  readonly spots: readonly ModWalkSpot[];
+  readonly floors?: readonly ModWalkFloor[];
+  readonly floorVerts?: Float32Array;
+  readonly barriers?: readonly ModWalkBarrier[];
+  readonly barrierVerts?: Float32Array;
+  readonly roomGrids?: readonly ModWalkRoomGrid[];
+  readonly serverActors?: readonly ModServerActor[];
+}
+
+export interface ModArchetypeDesc {
+  readonly speciesKey: string;
+  readonly dnaHash: number;
+  readonly chroma: number;
+  readonly outfitKind: 0 | 1 | 2 | 3 | 4;
+  readonly accentRgbaPrimary: number;
+  readonly accentRgbaSecondary: number;
+  readonly bodyScaleHint: number;
+  readonly customPackId: string;
+  readonly customRigFile: string;
+  readonly outfitPackId: string;
+  readonly outfitTexFile: string;
+}
+
+export type ModArchetypeCmd =
+  | {
+      readonly op: 'createSpecies';
+      readonly handle: number;
+      readonly desc: ModArchetypeDesc;
+      readonly outfitTexFile?: string | null;
+      readonly outfitTexBytes?: Uint8Array | null;
+      readonly outfitMaskFile?: string | null;
+      readonly outfitMaskBytes?: Uint8Array | null;
+    }
+  | {
+      readonly op: 'createRig';
+      readonly handle: number;
+      readonly desc: ModArchetypeDesc;
+      readonly osmmBytes: Uint8Array;
+      readonly textureBytes?: Uint8Array | null;
+    }
+  | { readonly op: 'free'; readonly handle: number };
+
+export interface ModClipCmd {
+  readonly handle: number;
+  readonly bytes: Uint8Array;
+  readonly file?: string;
+}
+
+export interface ModActorInstance {
+  readonly actorId: number;
+  readonly archetype: number;
+  readonly xform: Float32Array;
+  readonly clipA: number;
+  readonly clipB: number;
+  readonly phaseA: number;
+  readonly phaseB: number;
+  readonly blend: number;
+  readonly headYaw: number;
+  readonly headPitch: number;
+  readonly tintRgba: number;
+  readonly light: readonly [number, number, number, number];
+  readonly propMesh: number;
+  readonly flags: number;
+}
+
+export interface ModActorBatchCmd {
+  readonly frameKind: number;
+  readonly frameHandle: number;
+  readonly instances: readonly ModActorInstance[];
+}
+
+export interface ModPlayerView {
+  readonly parentKind: number;
+  readonly parentHandle: number;
+  readonly pos: Vec3;
+  readonly eye: Vec3;
+  readonly look: Vec3;
+  readonly roomName: string;
+  readonly flags: number;
+}
+
+export interface ModSpeechBubbleCmd {
+  readonly actorId: number;
+  readonly text: string;
+  readonly durationS: number;
+  readonly style: number;
+}
+
+export interface ModUiPromptCmd {
+  readonly actorId: number;
+  readonly keyLabel: string;
+  readonly text: string;
+}
+
+export interface ModDialogueCardCmd {
+  readonly open: boolean;
+  readonly actorId?: number;
+  readonly speaker?: string;
+  readonly subtitle?: string;
+  readonly body?: string;
+  readonly choices?: readonly string[];
+  readonly flags?: number;
+}
+
+export type ModStorageDelta =
+  | { readonly op: 'set'; readonly key: string; readonly data: Uint8Array }
+  | { readonly op: 'del'; readonly key: string };
 
 /** To the worker. */
 export type ModAsk =
@@ -713,6 +965,8 @@ export type ModAsk =
       readonly assetPacks?: readonly ModAssetPackData[];
       /** Optional API 1.1 read-only assets from the mod's own folder (never listed by osm_pack_list). */
       readonly ownFiles?: Readonly<Record<string, Uint8Array>>;
+      /** Optional API 1.3 pre-loaded persistent KV store entries for `uses: ["storage"]`. */
+      readonly storage?: Readonly<Record<string, Uint8Array>>;
     }
   | { readonly type: 'open'; readonly display: ShownDisplay }
   | {
@@ -721,6 +975,12 @@ export type ModAsk =
       /** Optional API 1.1 tagged part info for `osm_parts_tagged`. */
       readonly taggedParts?: readonly ModTaggedPartInfo[];
     }
+  /** Optional API 1.3 static ship walk snapshot sent once per Preview run. */
+  | { readonly type: 'walkSnapshot'; readonly snapshot: ModWalkSnapshot }
+  /** Optional API 1.3 live player view, archetype readiness, & interact/choice events. */
+  | { readonly type: 'uiEvent'; readonly kind: 27 | 28; readonly actorId: number; readonly value: number }
+  | { readonly type: 'playerView'; readonly view: ModPlayerView }
+  | { readonly type: 'archetypeReady'; readonly handle: number; readonly ready: boolean }
   /** The triangles of the ship's hull (`preview.modHull`), a copy for each mod that asks for them. */
   | { readonly type: 'hull'; readonly xyz: Float32Array }
   /** `now`: the page's clock, in ms. `eye`: the viewer's in the last picture, in the ship's frame, in feet; null before the first. */
@@ -730,6 +990,8 @@ export type ModAsk =
 export type ModSays =
   | { readonly type: 'started' }
   | { readonly type: 'pictures'; readonly pictures: ModPictures }
+  | { readonly type: 'actorAssets'; readonly archetypes: readonly ModArchetypeCmd[]; readonly clips: readonly ModClipCmd[] }
+  | { readonly type: 'storageDeltas'; readonly deltas: readonly ModStorageDelta[] }
   | { readonly type: 'stopped'; readonly why: string };
 
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;

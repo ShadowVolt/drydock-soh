@@ -326,7 +326,7 @@ describe('ipc-handlers Open -> Save DRMODPK preservation (Review Focus #4)', () 
   });
 });
 
-describe('Fix Lane D: signature verification, 256-file cap, shell dialogs, installedSizes, modOverlays', () => {
+describe('signature verification, 512-file cap, shell dialogs, installedSizes, modOverlays', () => {
   const dirs: string[] = [];
   afterEach(async () => {
     while (dirs.length > 0) await rm(dirs.pop()!, { recursive: true, force: true });
@@ -402,20 +402,20 @@ describe('Fix Lane D: signature verification, 256-file cap, shell dialogs, insta
     expect(forgedRes.errors?.some((e) => /signature/i.test(e))).toBe(true);
   });
 
-  it('enforces the 256-asset-file cap on packBuilderOpen folder branch (Finding #13)', async () => {
+  it('enforces the 512-asset-file cap on packBuilderOpen folder branch', async () => {
     const { publicHex } = makeTestKey();
     const dir = await mkdtemp(join(tmpdir(), 'drydock-cap-'));
     const modsDir = await mkdtemp(join(tmpdir(), 'drydock-cap-mods-'));
     dirs.push(dir, modsDir);
     const packFolder = join(dir, 'huge-pack');
     await mkdir(packFolder, { recursive: true });
-    for (let i = 0; i < 257; i++) {
+    for (let i = 0; i < 513; i++) {
       await writeFile(join(packFolder, `f${i}.wav`), Buffer.from('x'));
     }
     const { h } = makeLaneDHandlers({ dir, modsDir, publicHex });
     const res = await h.packBuilderOpen(null, packFolder);
     expect(res.ok).toBe(false);
-    expect(res.reason).toMatch(/256/);
+    expect(res.reason).toMatch(/512/);
   });
 
   it('resolves shell window dialogs when id is null (Finding #7)', async () => {

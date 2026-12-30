@@ -411,9 +411,9 @@ pub fn read(text: &str) -> Result<Recording, SohError> {
         return Err(SohError::new("The recorded walk ends with a question that has no answer."));
     }
     // Half a body would be two people's.
-    let group = |p: &Pose| if Pose::IN_WATER.contains(p) { 1 } else if Pose::AT_STATION.contains(p) { 2 } else { 0 };
+    let group = |p: &Pose| if Pose::IN_WATER.contains(p) { 1 } else if Pose::AT_STATION.contains(p) { 2 } else if Pose::IN_FLIGHT.contains(p) { 3 } else { 0 };
     let of = |k: u8| Pose::ALL.iter().zip(measured).filter(move |(p, _)| group(p) == k).map(|(_, m)| m);
-    if [0, 1, 2].iter().any(|&k| of(k).any(|m| m) && of(k).any(|m| !m)) {
+    if [0, 1, 2, 3].iter().any(|&k| of(k).any(|m| m) && of(k).any(|m| !m)) {
         return Err(SohError::new("The recorded walk measures its body in some poses and not in all of them."));
     }
     Ok(r)
@@ -906,7 +906,7 @@ mod tests {
     #[test]
     fn the_eye_nods_as_the_games_does() {
         for [dry, water] in GENERATION_4 {
-            for (text, asked) in [(dry, Pose::ALL.len() - Pose::IN_WATER.len() - Pose::AT_STATION.len()), (water, Pose::IN_WATER.len())] {
+            for (text, asked) in [(dry, Pose::ALL.len() - Pose::IN_WATER.len() - Pose::AT_STATION.len() - Pose::IN_FLIGHT.len()), (water, Pose::IN_WATER.len())] {
                 let r = read(text).unwrap();
                 assert_eq!(r.lines.len(), asked * 7);
                 let parted = compare_answers(&r, &Nowhere, &ShipStates::default(), None).unwrap();

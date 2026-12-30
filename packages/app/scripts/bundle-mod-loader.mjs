@@ -22,7 +22,7 @@ const loaderNames = ['drydockmods.dll', 'libdrydockmods.so'];
 function findSourcePluginDir() {
   const candidates = [
     process.env.DRYDOCK_MODS_REPO ? join(resolve(process.env.DRYDOCK_MODS_REPO), 'hook', 'build', targetSubdir) : null,
-    join(parentDir, 'w2-mods-outline', 'hook', 'build', targetSubdir),
+    join(parentDir, 'w3-mods-outline', 'hook', 'build', targetSubdir),
     join(parentDir, 'drydock-mods', 'hook', 'build', targetSubdir),
   ].filter(Boolean);
   for (const dir of candidates) {
@@ -48,7 +48,7 @@ function writeLoaderSidecar(pluginDir, sidecarRoot) {
   }
   const meta = {
     version: readAppVersion(),
-    api: [1, 2],
+    api: [1, 3],
     sha256,
   };
   writeFileSync(join(sidecarRoot, 'loader.json'), `${JSON.stringify(meta, null, 2)}\n`, 'utf8');

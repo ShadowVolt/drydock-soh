@@ -298,6 +298,15 @@ export class ModEffectsManager {
     return null;
   }
 
+  /** Looks up a created `OsmMesh` entry's primary geometry/material for dominant-hand prop attachments. */
+  getMeshAsset(modId: string, meshHandle: number): { readonly geometry: THREE.BufferGeometry; readonly material: THREE.Material } | null {
+    const entry = this.mods.get(modId)?.meshes.get(meshHandle);
+    if (!entry) return null;
+    const geo = entry.geometries[0];
+    const mat = entry.materials[0];
+    return geo && mat ? { geometry: geo, material: mat } : null;
+  }
+
   tick(dtSec: number, nowMs: number): void {
     if (this.disposed) return;
     this.syncRoomLightScale(nowMs);

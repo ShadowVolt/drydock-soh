@@ -1,0 +1,641 @@
+{
+  "id": "immersive-npcs",
+  "name": "Immersive NPCs",
+  "description": "Populates ships, space stations, cities, and building interiors with reactive GPU-instanced NPCs, outfits, animations, ambient audio, and walk-up dialogue.",
+  "version": "1.0.0",
+  "api": [
+    1,
+    3
+  ],
+  "kind": "mod",
+  "default_enabled": false,
+  "displays": [],
+  "objects": [
+    {
+      "id": "npc-seat",
+      "name": "NPC Seat",
+      "description": "Authoring marker for a lounge, mess, or bench seat used by ship and building NPCs.",
+      "category": "utility",
+      "icon": "marker",
+      "placement": "floor",
+      "default_size_ft": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "fallback": "box",
+      "runtime_hidden": true,
+      "gizmo": {
+        "color": "44ccff",
+        "kind": "pin"
+      },
+      "tag": {
+        "family": "custom",
+        "format": "#osm1-x-immersive-npcs-seat[-f{facing}][-p{posture}][-r{priority}]",
+        "prefix": "#osm1-x-immersive-npcs-seat"
+      },
+      "params": [
+        {
+          "default": 0,
+          "id": "facing",
+          "max": 345,
+          "min": 0,
+          "name": "Facing",
+          "scale": 1,
+          "step": 15,
+          "type": "number",
+          "unit": "deg"
+        },
+        {
+          "choices": [
+            {
+              "name": "Sit",
+              "value": "sit"
+            },
+            {
+              "name": "Eat",
+              "value": "eat"
+            },
+            {
+              "name": "Drink",
+              "value": "drink"
+            }
+          ],
+          "default": "sit",
+          "id": "posture",
+          "name": "Posture",
+          "type": "choice"
+        },
+        {
+          "default": 5,
+          "id": "priority",
+          "max": 99,
+          "min": 0,
+          "name": "Priority",
+          "scale": 1,
+          "step": 1,
+          "type": "number"
+        }
+      ]
+    },
+    {
+      "id": "npc-work",
+      "name": "NPC Work Spot",
+      "description": "Authoring marker for a console, repair, inspection, or bar-tending spot.",
+      "category": "utility",
+      "icon": "marker",
+      "placement": "floor",
+      "default_size_ft": [
+        1.5,
+        1.5,
+        2
+      ],
+      "fallback": "box",
+      "runtime_hidden": true,
+      "gizmo": {
+        "color": "ffaa33",
+        "kind": "pin"
+      },
+      "tag": {
+        "family": "custom",
+        "format": "#osm1-x-immersive-npcs-work[-f{facing}][-a{activity}][-s{stance}]",
+        "prefix": "#osm1-x-immersive-npcs-work"
+      },
+      "params": [
+        {
+          "default": 0,
+          "id": "facing",
+          "max": 345,
+          "min": 0,
+          "name": "Facing",
+          "scale": 1,
+          "step": 15,
+          "type": "number",
+          "unit": "deg"
+        },
+        {
+          "choices": [
+            {
+              "name": "Console",
+              "value": "console"
+            },
+            {
+              "name": "Repair",
+              "value": "repair"
+            },
+            {
+              "name": "Inspect",
+              "value": "inspect"
+            },
+            {
+              "name": "Bartend",
+              "value": "bartend"
+            }
+          ],
+          "default": "console",
+          "id": "activity",
+          "name": "Activity",
+          "type": "choice"
+        },
+        {
+          "choices": [
+            {
+              "name": "Stand",
+              "value": "stand"
+            },
+            {
+              "name": "Kneel",
+              "value": "kneel"
+            }
+          ],
+          "default": "stand",
+          "id": "stance",
+          "name": "Stance",
+          "type": "choice"
+        }
+      ]
+    },
+    {
+      "id": "npc-wp",
+      "name": "NPC Waypoint",
+      "description": "Authoring marker for a patrol or hangout waypoint inside a ship or building.",
+      "category": "utility",
+      "icon": "marker",
+      "placement": "point",
+      "default_size_ft": [
+        0.75,
+        0.75,
+        0.75
+      ],
+      "fallback": "box",
+      "runtime_hidden": true,
+      "gizmo": {
+        "color": "66ee88",
+        "kind": "pin"
+      },
+      "tag": {
+        "family": "custom",
+        "format": "#osm1-x-immersive-npcs-wp[-r{role}][-d{dwell_s}]",
+        "prefix": "#osm1-x-immersive-npcs-wp"
+      },
+      "params": [
+        {
+          "choices": [
+            {
+              "name": "Any",
+              "value": "any"
+            },
+            {
+              "name": "Crew",
+              "value": "crew"
+            },
+            {
+              "name": "Security",
+              "value": "security"
+            }
+          ],
+          "default": "any",
+          "id": "role",
+          "name": "Role",
+          "type": "choice"
+        },
+        {
+          "default": 15,
+          "id": "dwell_s",
+          "max": 300,
+          "min": 0,
+          "name": "Dwell Time",
+          "scale": 1,
+          "step": 5,
+          "type": "number",
+          "unit": "s"
+        }
+      ]
+    },
+    {
+      "id": "npc-zone",
+      "name": "NPC Zone",
+      "description": "Placed room rule marker controlling privacy, crew-only access, crowd density, or quiet atmosphere without renaming RoomVoid.",
+      "category": "utility",
+      "icon": "zone",
+      "placement": "floor",
+      "default_size_ft": [
+        1,
+        1,
+        0.5
+      ],
+      "fallback": "box",
+      "runtime_hidden": true,
+      "gizmo": {
+        "color": "33ccff",
+        "kind": "sphere",
+        "range_param": "radius"
+      },
+      "tag": {
+        "family": "custom",
+        "format": "#osm1-x-immersive-npcs-zone[-k{rule}][-r{radius}]",
+        "prefix": "#osm1-x-immersive-npcs-zone"
+      },
+      "params": [
+        {
+          "choices": [
+            {
+              "name": "Private",
+              "value": "private"
+            },
+            {
+              "name": "Crew Only",
+              "value": "crew"
+            },
+            {
+              "name": "Busy",
+              "value": "busy"
+            },
+            {
+              "name": "Quiet",
+              "value": "quiet"
+            }
+          ],
+          "default": "private",
+          "id": "rule",
+          "name": "Rule",
+          "type": "choice"
+        },
+        {
+          "default": 12,
+          "id": "radius",
+          "max": 64,
+          "min": 2,
+          "name": "Radius",
+          "scale": 1,
+          "step": 1,
+          "type": "range",
+          "unit": "ft"
+        }
+      ]
+    }
+  ],
+  "behaviors": [
+    {
+      "id": "npc-seat-behavior",
+      "name": "NPC Seat",
+      "description": "Marks an existing chair, couch, or bench mesh as a usable NPC seat.",
+      "category": "utility",
+      "icon": "marker",
+      "attach_filter": "any",
+      "gizmo": {
+        "color": "44ccff",
+        "kind": "pin"
+      },
+      "tag": {
+        "family": "custom",
+        "format": "#osm1-x-immersive-npcs-seat[-f{facing}][-p{posture}][-r{priority}]",
+        "prefix": "#osm1-x-immersive-npcs-seat"
+      },
+      "params": [
+        {
+          "default": 0,
+          "id": "facing",
+          "max": 345,
+          "min": 0,
+          "name": "Facing",
+          "scale": 1,
+          "step": 15,
+          "type": "number",
+          "unit": "deg"
+        },
+        {
+          "choices": [
+            {
+              "name": "Sit",
+              "value": "sit"
+            },
+            {
+              "name": "Eat",
+              "value": "eat"
+            },
+            {
+              "name": "Drink",
+              "value": "drink"
+            }
+          ],
+          "default": "sit",
+          "id": "posture",
+          "name": "Posture",
+          "type": "choice"
+        },
+        {
+          "default": 5,
+          "id": "priority",
+          "max": 99,
+          "min": 0,
+          "name": "Priority",
+          "scale": 1,
+          "step": 1,
+          "type": "number"
+        }
+      ]
+    },
+    {
+      "id": "npc-work-behavior",
+      "name": "NPC Work Spot",
+      "description": "Marks an existing panel, counter, or prop mesh as an NPC work or inspection spot.",
+      "category": "utility",
+      "icon": "marker",
+      "attach_filter": "any",
+      "gizmo": {
+        "color": "ffaa33",
+        "kind": "pin"
+      },
+      "tag": {
+        "family": "custom",
+        "format": "#osm1-x-immersive-npcs-work[-f{facing}][-a{activity}][-s{stance}]",
+        "prefix": "#osm1-x-immersive-npcs-work"
+      },
+      "params": [
+        {
+          "default": 0,
+          "id": "facing",
+          "max": 345,
+          "min": 0,
+          "name": "Facing",
+          "scale": 1,
+          "step": 15,
+          "type": "number",
+          "unit": "deg"
+        },
+        {
+          "choices": [
+            {
+              "name": "Console",
+              "value": "console"
+            },
+            {
+              "name": "Repair",
+              "value": "repair"
+            },
+            {
+              "name": "Inspect",
+              "value": "inspect"
+            },
+            {
+              "name": "Bartend",
+              "value": "bartend"
+            }
+          ],
+          "default": "console",
+          "id": "activity",
+          "name": "Activity",
+          "type": "choice"
+        },
+        {
+          "choices": [
+            {
+              "name": "Stand",
+              "value": "stand"
+            },
+            {
+              "name": "Kneel",
+              "value": "kneel"
+            }
+          ],
+          "default": "stand",
+          "id": "stance",
+          "name": "Stance",
+          "type": "choice"
+        }
+      ]
+    }
+  ],
+  "uses": [
+    "ship",
+    "events",
+    "combat",
+    "contacts",
+    "actors",
+    "world",
+    "ui",
+    "storage",
+    "audio",
+    "packs",
+    "parts"
+  ],
+  "native": "immersivenpcs.dll",
+  "native_linux": "immersivenpcs.so",
+  "preview": "immersivenpcs.wasm",
+  "options": [
+    {
+      "choices": [
+        {
+          "name": "Low",
+          "value": "low"
+        },
+        {
+          "name": "Medium",
+          "value": "medium"
+        },
+        {
+          "name": "High",
+          "value": "high"
+        },
+        {
+          "name": "Crowded",
+          "value": "crowded"
+        }
+      ],
+      "default": "medium",
+      "description": "Controls how many ambient NPCs populate ships, stations, and cities.",
+      "id": "density",
+      "name": "Crowd Density",
+      "type": "choice"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "description": "Enables ambient crew, passengers, and station visitors aboard spacecraft.",
+      "id": "ship-npcs",
+      "name": "Ship & Station NPCs",
+      "type": "choice"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "description": "Enables ambient residents, workers, and patrols in settlements and buildings.",
+      "id": "city-npcs",
+      "name": "City & Building NPCs",
+      "type": "choice"
+    },
+    {
+      "choices": [
+        {
+          "name": "Normal",
+          "value": "normal"
+        },
+        {
+          "name": "Sparse",
+          "value": "sparse"
+        },
+        {
+          "name": "Quiet",
+          "value": "quiet"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "normal",
+      "description": "Controls the frequency of reactive overhead speech bubbles.",
+      "id": "chatter",
+      "name": "Overhead Chatter",
+      "type": "choice"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "description": "Enables soft spatialized crowd murmur and footstep beds.",
+      "id": "ambient-audio",
+      "name": "Ambient Audio",
+      "type": "choice"
+    },
+    {
+      "choices": [
+        {
+          "name": "Near",
+          "value": "near"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "near",
+      "description": "Allows nearby NPCs to cast shadows onto decks and terrain.",
+      "id": "shadows",
+      "name": "Actor Shadows",
+      "type": "choice"
+    },
+    {
+      "choices": [
+        {
+          "name": "Auto (E)",
+          "value": "auto-e"
+        },
+        {
+          "name": "B",
+          "value": "b"
+        },
+        {
+          "name": "K",
+          "value": "k"
+        },
+        {
+          "name": "L",
+          "value": "l"
+        },
+        {
+          "name": "F6",
+          "value": "f6"
+        }
+      ],
+      "default": "auto-e",
+      "description": "Key used to speak with nearby NPCs when no stock prompt is active.",
+      "id": "interact-key",
+      "name": "Interact Key",
+      "type": "choice"
+    },
+    {
+      "choices": [
+        {
+          "name": "Off (Additive)",
+          "value": "off"
+        },
+        {
+          "name": "Takeover (Experimental)",
+          "value": "takeover"
+        },
+        {
+          "name": "Hide (Experimental)",
+          "value": "hide"
+        }
+      ],
+      "default": "off",
+      "description": "Experimental handling for the server's 12 outdoor ambient city walkers.",
+      "id": "server-city-walkers",
+      "name": "Server City Walkers",
+      "type": "choice"
+    }
+  ],
+  "mixins": [],
+  "files": {
+    "anim_brace.osma": "43e37c008b358a2d08273771c8681f0dbcc85d71ed697f1eecb744bcf05011f2",
+    "anim_carry.osma": "853fb2381040a07db0e686747e5e33761906e2ad2909c6aacef229cf7c09244f",
+    "anim_cower.osma": "555b7c36e279deed6daeb8b3bd7b97fdf7638a1a6defd744ca0c6bbbca67b39c",
+    "anim_idle.osma": "787268ec65b496f5f0b7393bffcf2ddd44b1c3af0918d789a13da5cca1dfb6a5",
+    "anim_run.osma": "3512d9bb11e666a9fc490237c2edeb4945a3afbaec9381dc7847e4fed2bde62b",
+    "anim_salute.osma": "6ffb961f51767469090c5c3f264ffd553db2957ec533466aea08d4b407b77ee3",
+    "anim_sit.osma": "6eefbeeff8c8acf6d38553efa9c2d565ea03643471ec6f10aa5fe6a24fbe39e8",
+    "anim_sit_eat.osma": "2d34b2f2d02ba0b1e2c03b41c47ecb20598b1ac2ac46d8affaceab8b34ccca04",
+    "anim_sleep.osma": "e5b1d6a9286ea29a81de2447ced2e38356bcc9dee81de9d5b43819aac063eeab",
+    "anim_talk_gesture.osma": "124e5578978085cf65ebbb549e293abfaa037a0447be96aec33c988a9f1ee45c",
+    "anim_talk_nod.osma": "5defd50bc5dc2bbdca126c45201eee049ba91e1c15f485f04362baac694a909f",
+    "anim_walk.osma": "0496353c513db6517c9bd5ad9873bb19749b8d4ef0e3548ec6eca3879ad8f9dd",
+    "anim_work_console.osma": "4b193ea7564ecb91cd2f2646e25678cbf8b81dbe898c6c40356fd8ef926ad83d",
+    "anim_work_kneel.osma": "c2745609069b8a865c79e6038320d710941ae4f98d565936363bdef1ddb305a4",
+    "audio_chatter_a.wav": "1243f5dc53e50db829ae1635f1138aaae7810acc6223bc49e587c257e9099705",
+    "audio_chatter_b.wav": "c39862e4a92d7b6690c5fb85369fce4bfd51ba8703cfc0d94371c4597b42272b",
+    "audio_chatter_c.wav": "4916b1ce6081655bd9a556882c8897fac1e22b0c7345f42462ece0fce66082a7",
+    "audio_murmur_cantina.wav": "84195b8167ae6f612fb315405f9b795f82cc084ea70273afd62735d12efcbbaf",
+    "audio_murmur_plaza.wav": "8337185332c99d1e1bd422743f569571811475a4e2de16df9b29422a26e5c65f",
+    "audio_murmur_ship.wav": "bf16ccdef59e80412e02df21f9d6d6b51a7e3f042666ff691e84727645089f7f",
+    "audio_step_metal.wav": "718215eb10ab71946ea8b2622cf9e489cbbad6b63f98a96a45407c028d679926",
+    "audio_step_stone.wav": "4a3d43134528d7a8a146d5303b8c85452c3813449da8aa66bb864c56602cf9a9",
+    "immersivenpcs.dll": "97f792453bb9754381818f9d4b8ebf9a906d892fbc351ef94e0cff953c08bb05",
+    "immersivenpcs.so": "6c0de15c615e9f48baafd7bc738da006dce40c3e60915b853bf42b6ffe4b60aa",
+    "immersivenpcs.wasm": "23edc772e1e354aee161be6ca89a69a8bcdeb472bbd2a6d0e57f0a4b210fc254",
+    "outfit_civilian.png": "b28b5e6f3c961699512307d64a18629c76b7f4328d8e523b5e3f6607400914c1",
+    "outfit_civilian_mask.png": "0a7025a1f4600e5fcd734e5ee7e85f3f28e3cdf7001c4baf44a862c8d96656df",
+    "outfit_uniform.png": "f28fcb8ddd0f5d3acb32671327458e10781d7b478d9a12a284e7b490e27a2c78",
+    "outfit_uniform_mask.png": "43de9b01ed8bd014311fb773a4b27ae5cbfcd3e7df06e2c452fc45744f08c86c",
+    "outfit_workwear.png": "af70241800e7d25d9e4a32f1c5b3dcaa28e8c80a1de95b3a84b145a50f32dc13",
+    "outfit_workwear_mask.png": "0ae505ab2b5ee1712d491a6f6090eccdb924fd4b295b822f5f594552f804ca22",
+    "prop_crate.osmm": "6f5ff1474a3eb5bca510474b19886b1b161edd30cb91cbc5e07ddfac15935f44",
+    "prop_crate.png": "c343298510e39ccd74739d6c7c5911e34a7ff32b72b9bf5148fedfc77bb53619",
+    "prop_datapad.osmm": "ab15f1ce22da22a190300260e3bcfbb03ecf87d94c62af0d5d8f409f4eb901f9",
+    "prop_datapad.png": "dd45ac8fc35692eb5359b38dc465d8d15532f21eb933059207a70d8dd087ac02",
+    "prop_mug.osmm": "eba89897db146df24df650267f5547660b293bd23c6bf574195d9225447fc54d",
+    "prop_mug.png": "29059c7592c455da279a0ab1603a87881d05654c98cc6831f2f2bfae84d2b055",
+    "prop_wrench.osmm": "ed130330acdc15745f543b94aa833368cd7f4b526a6562b533bb1f3356bde8a6",
+    "prop_wrench.png": "cec1f0bd8d99a427ee84605abf08e86c83f389bb3ec63768230a3b0802cc97c4",
+    "retarget.json": "6f1dc22ea6e3bda03962d7ac7d06b8f1ee715ca110d1acc7215cee0457e46d6b",
+    "rig_service_droid.osmm": "3948cc29686af00dd09033c61d7efe7da12a84a07cb439fcc1b8f6d94ae1c971",
+    "rig_service_droid.png": "0d4228e569eb886b133428ec47428e13f7cda939fd2c12eeb1a1897ca2b45bc0"
+  }
+}

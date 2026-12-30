@@ -112,9 +112,9 @@ This table and the next follow the Classic control scheme.
 | Key | Action |
 |---|---|
 | **W A S D**, **Shift** | Walk, run |
-| **Space**, **Caps Lock** | Jump, crouch |
+| **Space**, **Caps Lock** | Jump, crouch (ascend, descend while flying as a winged character) |
 | **Z**, **C** | Move down, up in zero-g, water, or on a ladder |
-| **E** | Interact with door, ladder, or station |
+| **E** | Interact with door, ladder, station, or NPC (`1`–`4` pick dialogue choices, `Esc` closes the card) |
 | **O**, **Shift+O** | Open or close door, lock or unlock door |
 | **P** | Instant power |
 | **G** | Next ship location |

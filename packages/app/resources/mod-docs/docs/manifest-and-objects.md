@@ -13,8 +13,9 @@ Every mod or asset pack is a folder named after its `id`, containing `mod.json` 
   "name": "3D Radar",
   "description": "Shows the ship's contacts over a level face.",
   "version": "1.0.0",
-  "api": [1, 2],
+  "api": [1, 3],
   "kind": "mod",
+  "default_enabled": true,
   "displays": [{ "kind": "sensmap", "hologram": true }],
   "uses": ["ship", "contacts", "holograms"],
   "native": "radar.dll",
@@ -58,9 +59,10 @@ Every mod or asset pack is a folder named after its `id`, containing `mod.json` 
 | `tag_id` | Optional (API 1.2): short non-hyphenated display tag identifier (`^[a-z][a-z0-9]{1,15}$`, excluding `anim`, `light`, `model`, `x`, `sys`) used in `#osm1-<tag-id>-<kind>` tags. |
 | `name`, `description` | Human-readable strings: `1`–`60` and `1`–`400` characters. |
 | `version` | Semver `major.minor.patch`. |
-| `api` | `[major, minor]` matching the `osm.h` version built against (currently `[1, 2]`). Older hosts skip the mod. |
+| `api` | `[major, minor]` matching the `osm.h` version built against (currently `[1, 3]`). Older hosts skip the mod. |
 | `kind` | Optional: `"mod"` (default) or `"assets"` (data-only pack: `native: null`, `native_linux: null`/omitted, `preview: null`, `uses: []`; `objects`/`behaviors` must be absent or empty). |
-| `pack_type` | Optional for `"kind": "assets"`: `"voice"`, `"klaxon"`, `"models"`, or `"displays"`. |
+| `default_enabled` | Optional (API 1.3): boolean, defaults to `true`. When `false`, the mod or pack is **opt-in** and loads only when its `id` is listed in `mods.json`'s `on[]` and not in `off[]`. |
+| `pack_type` | Optional for `"kind": "assets"`: `"voice"`, `"klaxon"`, `"models"`, `"displays"`, or `"npc"` (API 1.3). Hyphens are forbidden only for `"models"` and `"displays"`; `"npc"` allows hyphens. |
 | `displays[]` | Max `32`. Code-mod display kinds: `{ "kind": "^[a-z]{1,31}$", "hologram": boolean }`. |
 | `objects[]` | Optional for `"kind": "mod"`, max `64`. Freshly placeable objects for Furnish › `Mods`, Model `Add → Mod Object…`, and viewport overlays. |
 | `behaviors[]` | Optional for `"kind": "mod"`, max `64`. Attachable behaviors for existing `Mesh`/`Hull` parts in the Inspector's **Mod Behaviors** section. |
@@ -68,9 +70,9 @@ Every mod or asset pack is a folder named after its `id`, containing `mod.json` 
 | `native` | Windows DLL filename, or `null` for asset packs / Linux-only mods. |
 | `native_linux` | Optional Linux x86_64 `.so` filename, or `null` (covered by `files` and `mod.sig`). |
 | `preview` | WebAssembly `.wasm` filename for Drydock Preview, or `null`. |
-| `options[]` | Max `32` player-selectable options: `"choice"` (default when `type` omitted; `id`, `name`, `default`, `choices[]` of `2`–`32` `{ value, name }`), `"folder"` (read-only sandboxed folder; `osm_option` returns `"1"`/`""` and never exposes the OS path), or `"pack-ref"` (`pack_type`: `"voice"`/`"klaxon"`/`"models"`/`"displays"`, optional `default`). |
+| `options[]` | Max `32` player-selectable options: `"choice"` (default when `type` omitted; `id`, `name`, `default`, `choices[]` of `2`–`32` `{ value, name }`), `"folder"` (read-only sandboxed folder; `osm_option` returns `"1"`/`""` and never exposes the OS path), or `"pack-ref"` (`pack_type`: `"voice"`/`"klaxon"`/`"models"`/`"displays"`/`"npc"`, optional `default`). |
 | `mixins[]` | Max `256` engine hooks (see [Mixins](mixins.md)). Requires `"mixins"` in `uses`. |
-| `files` | Max `256` entries mapping every other file in the folder (except `mod.json` and `mod.sig`) to its lowercase 64-hex SHA-256. No subdirectories or symlinks. |
+| `files` | Max `512` entries mapping every other file in the folder (except `mod.json` and `mod.sig`) to its lowercase 64-hex SHA-256. No subdirectories or symlinks. |
 
 ---
 
@@ -95,8 +97,12 @@ Every mod or asset pack is a folder named after its `id`, containing `mod.json` 
 | `combat` | `osm_shots`, `osm_weapons` (API 1.2) |
 | `music` | `osm_music_play`, `osm_music_stop` (API 1.2) |
 | `files` | `osm_files`, `osm_file_read` (API 1.2) |
+| `actors` | `osm_archetype_*`, `osm_clip_load`, `osm_actors_submit`, `osm_server_actors`, `osm_server_actor_cue`, `osm_server_walker_mode` (API 1.3) |
+| `world` | `osm_ship_walk_*`, `osm_ship_floor_sample`, `osm_ship_roster`, `osm_empire_person_name`, `osm_city_*`, `osm_world_*`, `osm_building_walk_*`, `osm_building_parts_tagged` (API 1.3) |
+| `ui` | `osm_player_view`, `osm_speech_bubble`, `osm_ui_prompt`, `osm_ui_card_open`, `osm_ui_card_close`, and `OSM_EVENT_INTERACT` / `OSM_EVENT_UI_CHOICE` dispatch even without `"events"` (API 1.3) |
+| `storage` | `osm_store_get`, `osm_store_set`, `osm_store_del`, `osm_store_list` (API 1.3 sandboxed persistent KV store) |
 
-Always available regardless of `uses`: `osm_log`, `osm_aboard`, `osm_ship_aboard`, `osm_where`, `osm_viewer`, `osm_option`, `osm_pace`, and `osm_image_decode`.
+`osm_ship_draw` and `osm_ship_pace` are enabled for mods holding any of `effects`, `actors`, `world`, `ui`, or `storage`. Always available regardless of `uses`: `osm_log`, `osm_aboard`, `osm_ship_aboard`, `osm_where`, `osm_viewer`, `osm_option`, `osm_pace`, and `osm_image_decode`.
 
 ---
 
@@ -141,6 +147,7 @@ A `"kind": "mod"` manifest can declare up to `64` placeable `objects[]` and `64`
 | `attach_filter` | `behaviors[]` optional | `"any"`, `"flat-quad"`, `"level-quad"` |
 | `default_size_ft` | Optional | `[width, length, height]` in feet, each `0.1`..`100` |
 | `fallback` | Optional | Vanilla `Mesh` geometry for fresh placement: `"panel"`, `"hologram"`, `"box"`, `"fixture"`, `"model-bounds"` |
+| `runtime_hidden` | Optional (API 1.3, `objects[]` only) | Boolean; when `true`, hides the authoring marker box at runtime (evaluated outside the 64-part animation cap) |
 | `gizmo` | Yes | One of the **9 gizmo kinds** below |
 | `tag` | Yes | `{ "family", "prefix", "format" }` (rules below) |
 | `params` | Optional | Max `16` entries using the **9 param types** below |
@@ -177,7 +184,7 @@ Each param has `id` (`^[a-z][a-z0-9_-]{0,23}$`), `name` (`1`–`40` chars), and 
 | `axis` | `default` (`"x"` \| `"y"` \| `"z"`) | Axis selector |
 | `trigger` | `default` (`"always"` \| `"pwr"` \| `"ftl"` \| `"alert"` \| `"gear"` \| `"seat"` \| `"dmg"`) | Trigger selector |
 | `text` | `default` (`max 32 chars`, **no whitespace**) | Single-token text input (`^\S*$`) |
-| `pack-ref` | `pack_type` (`"voice"` \| `"klaxon"` \| `"models"` \| `"displays"`), optional `default` | Picker populated from installed packs of that type |
+| `pack-ref` | `pack_type` (`"voice"` \| `"klaxon"` \| `"models"` \| `"displays"` \| `"npc"`), optional `default` | Picker populated from installed packs of that type |
 
 ### Custom Tag Prefix Requirement (`#osm1-x-<mod.id>-`)
 

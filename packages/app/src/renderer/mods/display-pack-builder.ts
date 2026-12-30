@@ -24,6 +24,7 @@ import {
   type DisplayWidgetDef,
   type DisplayWidgetType,
 } from '../../shared/mods/protocol';
+import { MAX_ASSET_PACK_BYTES, MAX_PNG_DIM } from '../../shared/mods/limits';
 import {
   renderDisplayPackToCanvas,
   type DisplayTelemetryState,
@@ -31,6 +32,7 @@ import {
 import { css, VIEW_COLOURS } from '../theme';
 import {
   createPackBuilderFrame,
+  formatPackBytes,
   getPackBuilderContent,
   type PackBuilderDraft,
   type PackBuilderFile,
@@ -49,8 +51,8 @@ export const MAX_DISPLAYS_COUNT = 32;
 export const MAX_DISPLAY_LOOKS = 16;
 export const MAX_DISPLAY_WIDGETS = 64;
 export const MAX_DISPLAY_JSON_BYTES = 256 * 1024;
-export const MAX_DISPLAY_PACK_BYTES = 16 * 1024 * 1024;
-export const MAX_DISPLAY_PNG_DIM = 1024;
+export const MAX_DISPLAY_PACK_BYTES = MAX_ASSET_PACK_BYTES;
+export const MAX_DISPLAY_PNG_DIM = MAX_PNG_DIM;
 
 export const DISPLAY_COLOR_REFS = DISPLAY_COLOR_REF_NAMES;
 export type DisplayColorRef = DisplayColorRefName;
@@ -237,7 +239,7 @@ function round4(n: number): number {
   return Math.round(n * 10000) / 10000;
 }
 
-/** Validates PNG signature and IHDR dimensions (1..1024 x 1..1024) matching osm_image_decode caps. */
+/** Validates PNG signature and IHDR dimensions (1..2048 x 1..2048) matching osm_image_decode caps. */
 export function inspectPngHeader(bytes: Uint8Array): { width: number; height: number } | null {
   if (bytes.length < 24) return null;
   const sig = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -729,7 +731,7 @@ export function validateDisplayPackDraft(draft: DisplayPackDraft): string[] {
   }
 
   if (totalBytes > MAX_DISPLAY_PACK_BYTES) {
-    errors.push(`Pack total size exceeds 16 MB (${totalBytes} bytes).`);
+    errors.push(`Pack total size exceeds ${formatPackBytes(MAX_DISPLAY_PACK_BYTES)} (${totalBytes} bytes).`);
   }
 
   // Referenced image check already flagged missing files above.

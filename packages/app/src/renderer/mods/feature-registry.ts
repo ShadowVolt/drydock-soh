@@ -75,11 +75,45 @@ export const EMPTY_MOD_FEATURE_CATALOG: ModFeatureCatalog = Object.freeze({
   modelPacks: [],
   voicePacks: [],
   klaxonPacks: [],
+  npcPacks: [],
 });
+
+/**
+ * Resolves the mod ID owning a custom `#osm1-x-<rest>` tag using longest-prefix matching
+ * against `knownModIds` (preventing hyphenated IDs like `immersive-npcs` from splitting at
+ * the first `-` into `immersive`). Ignores canonical `#osm1-x-sys-*` system markers.
+ */
+export function matchCustomModId(tag: string, knownModIds: Iterable<string> = []): string | null {
+  if (!tag.startsWith('#osm1-x-')) return null;
+  const rest = tag.slice('#osm1-x-'.length);
+  if (rest.length === 0 || rest === 'sys' || rest.startsWith('sys-')) return null;
+  let best: string | null = null;
+  for (const id of knownModIds) {
+    if (!id || id === 'sys') continue;
+    if (rest === id || rest.startsWith(`${id}-`)) {
+      if (best === null || id.length > best.length) best = id;
+    }
+  }
+  if (best !== null) return best;
+  const dash = rest.indexOf('-');
+  const first = dash > 0 ? rest.slice(0, dash) : rest;
+  return first.length > 0 && first !== 'sys' ? first : null;
+}
+
+interface InstalledStatusResponse {
+  readonly installed: readonly { readonly id: string; readonly broken: string | null }[];
+}
+
+function defaultStatusLoader(): Promise<InstalledStatusResponse | null> {
+  const fn = (globalThis as unknown as CatalogWindow).drydockMods?.status;
+  if (!fn) return Promise.resolve(null);
+  return fn().catch(() => null);
+}
 
 interface CatalogWindow {
   drydockMods?: {
     catalogFeatures?: () => Promise<ModFeatureCatalog>;
+    status?: () => Promise<InstalledStatusResponse>;
   };
 }
 
@@ -192,11 +226,18 @@ export class ModFeatureRegistry {
   private customMatchers: CustomTagMatcher[] = [];
   private modsByTagId = new Map<string, ModFeatureModEntryWithTagId[]>();
   private byId = new Map<string, ModFeatureEntry>();
+  private installedModIds: string[] = [];
   private readonly listeners = new Set<() => void>();
   private readonly loader: () => Promise<ModFeatureCatalog>;
+  private readonly statusLoader: (() => Promise<InstalledStatusResponse | null>) | null;
 
-  constructor(loader?: () => Promise<ModFeatureCatalog>, initialCatalog?: ModFeatureCatalog) {
+  constructor(
+    loader?: () => Promise<ModFeatureCatalog>,
+    initialCatalog?: ModFeatureCatalog,
+    statusLoader?: () => Promise<InstalledStatusResponse | null>,
+  ) {
     this.loader = loader ?? defaultCatalogLoader;
+    this.statusLoader = statusLoader ?? (loader ? null : defaultStatusLoader);
     if (initialCatalog) {
       this.rebuild(initialCatalog);
     }
@@ -245,8 +286,35 @@ export class ModFeatureRegistry {
     return this.byId.get(id);
   }
 
+  /** Records all installed mod/pack IDs (including disabled opt-in mods) for longest-prefix tag matching. */
+  setInstalledModIds(ids: readonly string[]): void {
+    this.installedModIds = [...new Set(ids.filter((id) => id.length > 0))];
+  }
+
+  getInstalledModIds(): readonly string[] {
+    return this.installedModIds;
+  }
+
+  /** Returns all known mod and pack IDs from the active catalog plus recorded installed mod IDs. */
+  getKnownModIds(): readonly string[] {
+    const ids = new Set<string>(this.installedModIds);
+    for (const m of this.catalog.mods) ids.add(m.id);
+    for (const p of this.catalog.displayPacks) ids.add(p.id);
+    for (const p of this.catalog.modelPacks) ids.add(p.id);
+    for (const p of this.catalog.voicePacks) ids.add(p.id);
+    for (const p of this.catalog.klaxonPacks) ids.add(p.id);
+    for (const p of this.catalog.npcPacks ?? []) ids.add(p.id);
+    return [...ids];
+  }
+
   async refresh(): Promise<ModFeatureCatalog> {
-    const next = await this.loader();
+    const [next, status] = await Promise.all([
+      this.loader(),
+      this.statusLoader ? this.statusLoader().catch(() => null) : Promise.resolve(null),
+    ]);
+    if (status?.installed) {
+      this.setInstalledModIds(status.installed.filter((m) => m.broken === null).map((m) => m.id));
+    }
     this.rebuild(next);
     this.emitChange();
     return next;

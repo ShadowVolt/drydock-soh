@@ -35,7 +35,7 @@ const MINIMAL_PNG = new Uint8Array([
 ]);
 
 function makeOsmmWithTriangles(triCount: number): Uint8Array {
-  // Use 3 shared vertices so even 50,000+ indexed triangles stay well under the 2 MB per-file cap.
+  // Use 3 shared vertices so even 100,000+ indexed triangles stay well under the 4 MB per-file cap.
   const positions = new Float32Array([
     0, 0, 0,
     1, 0, 0,
@@ -100,11 +100,11 @@ describe('model-pack-builder', () => {
     expect(validateModelPackDraft(draft)).toEqual([]);
   });
 
-  it('enforces the 100,000 triangle cap across unique referenced OSMM meshes', () => {
+  it('enforces the 200,000 triangle cap across unique referenced OSMM meshes', () => {
     const draft = createDefaultModelPackDraft();
-    // 50,001 + 50,000 = 100,001 triangles > cap
-    const m1 = makeOsmmWithTriangles(50_001);
-    const m2 = makeOsmmWithTriangles(50_000);
+    // 100,001 + 100,000 = 200,001 triangles > cap
+    const m1 = makeOsmmWithTriangles(100_001);
+    const m2 = makeOsmmWithTriangles(100_000);
     draft.meshes['part_a.osmm'] = m1;
     draft.meshes['part_b.osmm'] = m2;
     draft.rigs = [
@@ -119,9 +119,9 @@ describe('model-pack-builder', () => {
     ];
     expect(countModelPackTriangles(draft)).toBe(MODEL_PACK_MAX_TRIANGLES + 1);
     const errs = validateModelPackDraft(draft);
-    expect(errs.some((e) => e.includes('100,000'))).toBe(true);
+    expect(errs.some((e) => e.includes('200,000'))).toBe(true);
 
-    // Sharing the same 50,000-tri mesh across 3 nodes counts once (matching main/mods.ts).
+    // Sharing the same 100,000-tri mesh across 3 nodes counts once (matching main/mods.ts).
     draft.meshes['part_a.osmm'] = m2;
     draft.rigs[0] = {
       ...draft.rigs[0]!,
@@ -131,7 +131,7 @@ describe('model-pack-builder', () => {
         { name: 'c', parent: 'b', mesh: 'part_a.osmm' },
       ],
     };
-    expect(countModelPackTriangles(draft)).toBe(50_000);
+    expect(countModelPackTriangles(draft)).toBe(100_000);
     expect(validateModelPackDraft(draft)).toEqual([]);
   });
 

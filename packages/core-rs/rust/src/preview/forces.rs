@@ -38,6 +38,9 @@ pub fn gravity_on(ship: &Ship, o: &Outside, b: &Body) -> Vec3 {
     if b.around.submerged && b.of.lives_in_water {
         return NONE;
     }
+    if b.pose.is_flying() && b.can_fly() {
+        return NONE;
+    }
     let gees = match b.parent {
         In::Ship => ship.gravity(o),
         In::World => b.around.pull,
@@ -108,9 +111,11 @@ pub fn acceleration(ship: &Ship, o: &Outside, b: &Body, mind: &Mind) -> Vec3 {
     // Forward and back.
     let mut fmove = NONE;
     let mut hill: f32 = 1.0;
-    if !will.brake && (will.forward || will.back) {
-        fmove = if will.forward { [0.0, 1.0, 0.0] } else { [0.0, -1.0, 0.0] };
-        if b.on_ground() && around.gravity && !around.gravity_well && !around.in_water && b.pose != Pose::Jump && !b.pose.is_ladder() {
+    let move_forward = !will.brake && (will.forward || (b.pose.is_flying() && !b.can_hover()));
+    let move_back = !will.brake && !move_forward && will.back;
+    if move_forward || move_back {
+        fmove = if move_forward { [0.0, 1.0, 0.0] } else { [0.0, -1.0, 0.0] };
+        if b.on_ground() && around.gravity && !around.gravity_well && !around.in_water && b.pose != Pose::Jump && !b.pose.is_flying() && !b.pose.is_ladder() {
             // Along the floor, and weaker uphill.
             let along = dot(&fmove, &around.floor_normal);
             fmove = turned_about_x(&fmove, -asin(along));
@@ -134,7 +139,7 @@ pub fn acceleration(ship: &Ship, o: &Outside, b: &Body, mind: &Mind) -> Vec3 {
     // Up and down.
     let vmove = if will.down {
         [0.0, 0.0, -1.0]
-    } else if will.up && (!around.gravity || around.gravity_well || around.in_water || b.pose.is_ladder()) {
+    } else if will.up && (!around.gravity || around.gravity_well || around.in_water || b.pose.is_flying() || b.pose.is_ladder()) {
         [0.0, 0.0, 0.5]
     } else {
         NONE
@@ -169,6 +174,10 @@ pub fn acceleration(ship: &Ship, o: &Outside, b: &Body, mind: &Mind) -> Vec3 {
         }
         if (vec[2] > (speed / 2.0) as f64 || vec[2] < -speed as f64) && faster[2] {
             push[2] = 0.0;
+        }
+        if b.pose.is_flying() && push[2] > 0.0 {
+            let fd = (around.air_density - 0.15).max(0.0);
+            push[2] *= f64::from(fd * 2.0);
         }
         push = add(&push, &gravity_on(ship, o, b));
     }
@@ -260,6 +269,9 @@ pub fn friction(b: &Body, mind: &Mind) -> Vec3 {
     if if around.gravity { !b.in_control() } else { adrift(b) } {
         return from_around;
     }
+    if !b.on_ground() && b.can_fly() && b.pose.is_flying() {
+        return add(&from_around, &[30.0, 30.0, 30.0]);
+    }
     add(&from_around, &[BRAKE, BRAKE, BRAKE])
 }
 
@@ -274,6 +286,12 @@ fn friction_around(b: &Body) -> Vec3 {
     if on_ground {
         // Side, forward, up.
         return if on_metal { [31.0, 21.0, 31.0] } else { [36.0, 26.0, 26.0] };
+    }
+    if b.can_hover() && b.pose == Pose::Hover {
+        return [15.0, 15.0, 5.0];
+    }
+    if b.can_fly() && b.pose.is_flying() {
+        return [15.0, 0.0, 5.0];
     }
     if b.pose == Pose::Ladder {
         [31.0, 21.0, 50.0]
@@ -305,7 +323,7 @@ pub fn drag(b: &Body) -> Vec3 {
     let c: f32 = (GRAVITY * 2.0) as f32 / (0.05f32 * 1.0 * 176.0 * 176.0);
     let df = 0.5 * c as f64 * p as f64 * vxv;
     // DaCreature::CrossSectionalArea, OpenShoresMain@063e763 src/lib/atom/entities/actors/dacreature.cpp:5247-5257: with the head level one keeps one's depth.
-    let area = if b.around.in_water && b.head == 0.0 { [2.0, 1.0, 25.0] } else { b.measures().cross_section };
+    let area = if (b.pose.is_flying() || b.around.in_water) && b.head == 0.0 { [2.0, 1.0, 25.0] } else { b.measures().cross_section };
     scale(&area, df)
 }
 

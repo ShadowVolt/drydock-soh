@@ -19,7 +19,7 @@
 import * as THREE from 'three';
 import * as api from '@drydock-soh/core/api';
 import { op, PREVIEW_STEER, PREVIEW_VIEWS, type PreviewBody, type PreviewDoes, type PreviewFrame, type PreviewLine, type PreviewPanelKey, type PreviewPerson, type PreviewViews, type PreviewWorld } from '@drydock-soh/core-rs';
-import { actionFor, ctrlHeld, STATION_CONTEXTS, withKeys, type ActionId, type Binding, type KeyContext, type KeySet } from '../../shared/keys';
+import { actionFor, ctrlHeld, digitOf, isPreviewNpcFallbackKey, STATION_CONTEXTS, withKeys, type ActionId, type Binding, type KeyContext, type KeySet } from '../../shared/keys';
 import type { PreviewEntry, PreviewSays, PreviewWish } from '../../shared/preview-protocol';
 import { TEXT } from '../../shared/text';
 import { controlTakes, PlayBar, type BarState, type PlayWindowId } from '../play/bar';
@@ -556,6 +556,21 @@ export class PreviewMode {
           },
           allowUntaggedMods: true,
           displayPacks,
+          body: () => this.choices.body,
+          figureArchetype: (speciesKey, body, outfitKind, outfitTexFile, maskFile) =>
+            host.figureArchetype(speciesKey, body, outfitKind, outfitTexFile, maskFile),
+          onPrompt: (prompt, modId) => {
+            this.now?.hud.setNpcPrompt(prompt, modId);
+          },
+          onCard: (card, modId) => {
+            this.now?.hud.openDialogueCard(card, modId);
+          },
+          onBubble: (bubble, modId) => {
+            this.now?.hud.pushSpeechBubble(bubble, performance.now(), modId);
+          },
+          onModStopped: (modId) => {
+            this.now?.hud.clearNpcUi(modId);
+          },
           note: (text) => this.tell(text),
           name: (part) => this.d.name(part),
         });
@@ -625,6 +640,7 @@ export class PreviewMode {
         r.ship.begin(m.entered);
         if (r.modsGroup) this.d.scene.addToRun(r.modsGroup);
         r.mods?.begin();
+        r.port?.post({ type: 'modWalk' });
         r.stations.begin();
         r.stations.hud(this.strength, this.screenOn);
         this.bringPanelFiles(r);
@@ -714,6 +730,19 @@ export class PreviewMode {
         return;
       case 'modHull':
         r.mods?.hull(m.xyz);
+        return;
+      case 'modWalk':
+        r.mods?.setWalkSnapshot({
+          shipStructure: m.walk.shipStructure,
+          rooms: m.walk.rooms,
+          edges: m.walk.edges,
+          spots: m.walk.spots,
+          floors: m.walk.floors,
+          floorVerts: m.walk.floorVerts,
+          barriers: m.walk.barriers,
+          barrierVerts: m.walk.barrierVerts,
+          serverActors: m.walk.serverActors,
+        });
         return;
       case 'refused':
         if (m.fault) console.error('Preview stopped on a fault', m.text);
@@ -1290,7 +1319,28 @@ export class PreviewMode {
       const nowMs = performance.now();
       if (r.mods.wantsHull()) r.port?.post({ type: 'modHull' });
       if (r.mods.wants(nowMs)) r.port?.post({ type: 'modShip' });
-      r.mods.draw(this.d.viewport.placedCamera(), this.d.viewport.gl?.domElement.height ?? 0, nowMs);
+      const cam = this.d.viewport.placedCamera();
+      if (this.lastFrame) {
+        const cm = cam.matrixWorld.elements;
+        const pos: api.Vec3 = [this.lastFrame.body[3]!, this.lastFrame.body[7]!, this.lastFrame.body[11]!];
+        r.mods.setPlayerView({
+          parentKind: this.lastFrame.parent === 'ship' ? 1 : 3,
+          parentHandle: this.lastFrame.parent === 'ship' ? 1 : 0,
+          pos,
+          eye: [cm[12]!, cm[13]!, cm[14]!],
+          look: [-cm[8]!, -cm[9]!, -cm[10]!],
+          roomName: this.lastFrame.room ?? '',
+          flags: this.lastFrame.stations.seat !== null ? 1 : 0,
+        });
+      }
+      r.mods.draw(cam, this.d.viewport.gl?.domElement.height ?? 0, nowMs);
+      const actorPos = r.mods.actors.getActorPositions();
+      const [cssW, cssH] = this.d.viewport.cssSize;
+      r.hud.drawSpeechBubbles(cam, cssW, cssH, actorPos, nowMs);
+      if (this.lastFrame) {
+        const dismissed = r.hud.checkDialogueRange([this.lastFrame.body[3]!, this.lastFrame.body[7]!, this.lastFrame.body[11]!], actorPos);
+        if (dismissed !== null) r.mods.uiEvent(28, dismissed.actorId, 0, dismissed.ownerMod);
+      }
     }
     r.hud.locate(this.circleAt(), this.d.viewport.cssSize[1]);
     r.hud.overView(this.openWindow !== null, this.refused && !this.locked && !this.free);
@@ -1386,6 +1436,30 @@ export class PreviewMode {
       const step = actionFor({ code: e.code, ctrl: ctrlHeld(e), shift: e.shiftKey, alt: e.altKey }, ['window'], this.d.keymap());
       if (step === 'edit.undo' || step === 'edit.redo') return this.back(step === 'edit.undo' ? 'undo' : 'redo');
     }
+    if (this.state === 'running' && this.now?.hud.dialogueCardOpen && !e.repeat) {
+      const choice = digitOf(e.code);
+      if (choice !== null && choice >= 1 && choice <= 4) {
+        if (choice <= this.now.hud.dialogueCardChoiceCount) {
+          e.preventDefault();
+          const actorId = this.now.hud.dialogueCardActorId;
+          const ownerMod = this.now.hud.dialogueCardOwnerMod;
+          this.now.hud.closeDialogueCard();
+          this.now.mods?.uiEvent(28, actorId, choice, ownerMod);
+          return;
+        }
+        return;
+      }
+    }
+    if (this.state === 'running' && !this.free && this.now?.hud.hasVisibleNpcPrompt && !e.repeat) {
+      const isFallback = !ctrlHeld(e) && !e.altKey && !e.metaKey && isPreviewNpcFallbackKey(e.code);
+      if (action === 'preview.use' || isFallback) {
+        e.preventDefault();
+        const actorId = this.now.hud.activeNpcPrompt?.actorId ?? 0;
+        const ownerMod = this.now.hud.npcPromptOwnerMod;
+        this.now.mods?.uiEvent(27, actorId, 0, ownerMod);
+        return;
+      }
+    }
     if (this.chairKey(e)) return;
     if (action !== null) action = overWindow(action, e.code, this.covered);
     // Up and Down are the crew list's while it is open, and held they go on through it; closed, they are the run's like any other key.
@@ -1442,9 +1516,16 @@ export class PreviewMode {
     });
   }
 
-  /** Esc as a key: it frees the mouse, then closes what is open, then leaves. */
+  /** Esc as a key: closes an open dialogue card first, then frees the mouse, closes what is open, or leaves. */
   private escape(): void {
     if (performance.now() - this.escapedAt < SAME_ESC_MS) return;
+    if (this.now?.hud.dialogueCardOpen) {
+      const actorId = this.now.hud.dialogueCardActorId;
+      const ownerMod = this.now.hud.dialogueCardOwnerMod;
+      this.now.hud.closeDialogueCard();
+      this.now.mods?.uiEvent(28, actorId, 0, ownerMod);
+      return;
+    }
     const menu = this.now?.bar.menuOpen ?? false;
     switch (escape(this.free || this.state !== 'running', menu, this.covered)) {
       case 'free':
@@ -1763,6 +1844,12 @@ export class PreviewMode {
         return this.takePointer();
       }
       this.escapedAt = performance.now();
+      if (this.now?.hud.dialogueCardOpen) {
+        const actorId = this.now.hud.dialogueCardActorId;
+        const ownerMod = this.now.hud.dialogueCardOwnerMod;
+        this.now.hud.closeDialogueCard();
+        this.now.mods?.uiEvent(28, actorId, 0, ownerMod);
+      }
       this.loosen(() => (this.toggled = true));
     };
     document.addEventListener('pointerlockchange', lock);

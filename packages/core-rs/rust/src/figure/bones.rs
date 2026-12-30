@@ -11,7 +11,7 @@
 //!
 //! Left out: attacks, gestures, death, flight, hands that carry something.
 
-use super::{Bone, Outfit, BONES};
+use super::{Bone, Outfit, OutfitKind, BONES};
 use crate::js::jsmath::{acos, asin, atan, atan2, cos, sin};
 use crate::model::mat4::Mat4;
 use crate::preview::body::Pose;
@@ -99,12 +99,66 @@ impl Skeleton {
         Skeleton { who: *who, wears }
     }
 
-    fn sizes(&self) -> Sizes<'_> {
+    /// Construct a skeleton for any API 1.3 `OutfitKind` (`Vacsuit`/`Armor` use PA suit sizing).
+    pub fn of_kind(who: &Character, outfit: OutfitKind) -> Skeleton {
+        Skeleton {
+            who: *who,
+            wears: if outfit.is_suit_mesh() { Outfit::Suit } else { Outfit::Uniform },
+        }
+    }
+
+    pub(crate) fn sizes(&self) -> Sizes<'_> {
         Sizes::of(&self.who.dna, self.wears == Outfit::Suit)
     }
 
     pub fn rest(&self) -> Rest {
         rest(&self.sizes())
+    }
+
+    /// Standing-pose joint pivot positions in the frame of `rest_bones` (already shifted by `hip_height` when floor-origin).
+    pub(crate) fn joint_pivots(&self, rest_bones: &[Bone], hip_height: f32) -> Vec<[f32; 3]> {
+        let s = self.sizes();
+        let rest_data = rest(&s);
+        let segment = f64::from(s.segment);
+        let mut pivots = vec![[0.0f32, 0.0f32, hip_height]; BONES];
+        let xform = |bone: usize, p: &Vec3| -> [f32; 3] {
+            let b = wide(&rest_bones[bone]);
+            let v = at(&b, p);
+            [v[0] as f32, v[1] as f32, v[2] as f32]
+        };
+        for k in 0..rest_data.back.min(7) {
+            let pt = [0.0, segment * (rest_data.waist as f64 - 1.0 - k as f64), 0.0];
+            pivots[k] = xform(k, &pt);
+        }
+        let neck_step = segment / 2.0;
+        for &first in HEADS.iter().take(rest_data.heads) {
+            pivots[first] = xform(first, &rest_data.head);
+            for n in 0..rest_data.neck {
+                let bone = first + rest_data.neck - n;
+                if bone < BONES {
+                    let pt = add(&rest_data.foot_of_neck, &[0.0, n as f64 * neck_step, 0.0]);
+                    pivots[bone] = xform(bone, &pt);
+                }
+            }
+        }
+        if let Some((root, count)) = rest_data.tail {
+            let step = segment * 2.0 / 3.0;
+            for k in 0..count.min(6) {
+                let bone = TAIL + k;
+                if bone < BONES {
+                    let pt = tail_joint(&root, step, k);
+                    pivots[bone] = xform(bone, &pt);
+                }
+            }
+        }
+        for l in rest_data.arms.iter().chain(&rest_data.legs) {
+            for n in 0..3 {
+                if l.bones[n] < BONES {
+                    pivots[l.bones[n]] = xform(l.bones[n], &l.joints[n]);
+                }
+            }
+        }
+        pivots
     }
 
     /// All `BONES` of them, the origin at the body's (`Body::at`).
@@ -266,7 +320,7 @@ fn to_toe(calf: f32, foot: f32) -> (f32, f32) {
 }
 
 /// AuPose::Rhythm: beats for each of the body's own (OpenShoresMain@063e763 src/lib/global/core/aupose.cpp:25-218). 0: it keeps still.
-fn beats(p: Pose) -> f32 {
+pub(crate) fn beats(p: Pose) -> f32 {
     match p {
         Pose::StandWalk | Pose::LadderClimb | Pose::Jump => 1.0,
         Pose::StandRun => 2.0,
@@ -275,12 +329,16 @@ fn beats(p: Pose) -> f32 {
         Pose::ProneCreep => 0.35,
         Pose::Swim => 0.75,
         Pose::SwimFast => 0.85,
+        Pose::Fly | Pose::Hover => FLY,
+        Pose::FlyFast => FLY_FAST,
+        Pose::Glide => 0.0,
         _ => 0.0,
     }
 }
-/// AuPose::Lash and AuPose::Fly.
+/// AuPose::Lash, AuPose::Fly, and AuPose::FlyFast.
 const LASH: f32 = 1.0;
 const FLY: f32 = 2.5;
+const FLY_FAST: f32 = 3.0;
 
 /// FUZZ, OpenShoresMain@063e763 src/lib/math/aumath.h.
 const FUZZ: f64 = 0.00001;
@@ -487,6 +545,10 @@ impl Posing<'_> {
                 knee -= knee / 2.0 + knee / 2.0 * k;
                 ankle -= 50.0 * DEG;
             }
+            // FoldLegs :16870.
+            Pose::Fly | Pose::FlyFast | Pose::Glide | Pose::Hover => {
+                [hip, knee, ankle] = [-20.0 * DEG, -145.0 * DEG, FRAC_PI_2];
+            }
             // Stand :16857, sitting too: the height of the hip makes the difference.
             _ => {}
         }
@@ -531,7 +593,7 @@ impl Posing<'_> {
                 let (x, z) = either(by(30.0, self.rhythm(LASH, PI, true)));
                 self.bend_tail(x, z, Some(hip));
             }
-            Pose::StandWalk | Pose::CrouchCreep | Pose::LadderClimb | Pose::Jump | Pose::ProneCreep => {
+            Pose::StandWalk | Pose::CrouchCreep | Pose::LadderClimb | Pose::Jump | Pose::ProneCreep | Pose::Fly | Pose::FlyFast | Pose::Glide | Pose::Hover => {
                 let (x, z) = either(by(12.0, self.rhythm(beats(p), PI, true)));
                 self.bend_tail(x, z, Some(hip));
             }
@@ -602,7 +664,7 @@ impl Posing<'_> {
     fn back(&mut self) -> f32 {
         let p = self.p.pose;
         let (up, sway) = self.s.back_up(p);
-        let slowed = !p.is_swimming();
+        let slowed = !p.is_swimming() && !p.is_flying();
         let a = up + sway * self.rhythm(beats(p), 0.0, slowed);
         if self.rest.waist == 0 || a == 0.0 {
             return 0.0;
@@ -679,6 +741,7 @@ impl Posing<'_> {
             Pose::Prone | Pose::ProneCreep => (10.0, 80.0),
             Pose::Swim | Pose::SwimFast => (-15.0, 85.0),
             Pose::TreadWater => (-20.0, 80.0),
+            Pose::Fly | Pose::FlyFast | Pose::Glide | Pose::Hover => (10.0, 10.0),
             _ => (20.0, close(1.0, 12.0)),
         };
         let arms: Vec<Limb> = self.rest.arms.iter().filter(|l| !l.wing).cloned().collect();
@@ -733,7 +796,7 @@ impl Posing<'_> {
                 [shoulder, elbow, wrist] = part_way(&stretched, &stands, self.rhythm(beats(p), 0.0, true));
             }
             // Fold :16233, ProneCreep :15124.
-            Pose::Prone => [shoulder, elbow, wrist] = [15.0 * DEG - PI, 165.0 * DEG, 0.0],
+            Pose::Prone | Pose::Fly | Pose::FlyFast | Pose::Glide | Pose::Hover => [shoulder, elbow, wrist] = [15.0 * DEG - PI, 165.0 * DEG, 0.0],
             Pose::ProneCreep => [shoulder, elbow, wrist] = [15.0 * DEG - PI + (5.0 - 10.0 * self.rhythm(beats(p), side, true)) * DEG, 165.0 * DEG, 0.0],
             // Swim :15052, TreadWater :15088: left and right together.
             Pose::Swim | Pose::SwimFast | Pose::TreadWater => {
@@ -780,8 +843,9 @@ impl Posing<'_> {
     /// PositionWings :6765-6958. `back` is how far the back turned. Folded but in the water, where they glide and beat.
     fn wings(&mut self, back: f32) {
         let beat = match self.p.pose {
-            Pose::Swim => Some(0.0),
-            Pose::SwimFast => Some(self.rhythm(FLY, 0.0, false)),
+            Pose::Swim | Pose::Glide => Some(0.0),
+            Pose::SwimFast | Pose::Fly => Some(self.rhythm(FLY, 0.0, false)),
+            Pose::FlyFast | Pose::Hover => Some(self.rhythm(FLY_FAST, 0.0, false)),
             _ => None,
         };
         let wings: Vec<Limb> = self.rest.arms.iter().filter(|l| l.wing).cloned().collect();
@@ -1069,5 +1133,22 @@ mod tests {
         assert_ne!(halfway, lies);
         let (last, lies, _) = see(Pose::Prone, 1.2);
         assert_eq!(last, lies);
+    }
+
+    #[test]
+    fn wings_flap_in_fly_fly_fast_and_hover_and_spread_flat_in_glide() {
+        let dna = Dna { lives_in_air: true, arm_pairs: 2, arm_type: WING_LEATHERY, ..Dna::DEFAULT_HUMAN };
+        let skel = Skeleton::of(&Character { dna, ..Character::DEFAULT_HUMAN }, Outfit::Suit);
+        let wing_bone = skel.rest().arms.iter().find(|l| l.wing).expect("wing limb").bones[0];
+        let g0 = skel.bones(&Posed { pose: Pose::Glide, seconds: 0.0, ..LYING })[wing_bone];
+        let g1 = skel.bones(&Posed { pose: Pose::Glide, seconds: 0.1, ..LYING })[wing_bone];
+        assert_eq!(g0, g1, "gliding wings stay spread flat");
+        for p in [Pose::Fly, Pose::FlyFast, Pose::Hover] {
+            let b0 = skel.bones(&Posed { pose: p, seconds: 0.0, ..LYING })[wing_bone];
+            let b1 = skel.bones(&Posed { pose: p, seconds: 0.1, ..LYING })[wing_bone];
+            assert_ne!(b0, b1, "{p:?} wings must flap over time");
+        }
+        let stand = skel.bones(&Posed { pose: Pose::Stand, seconds: 0.0, ..LYING })[wing_bone];
+        assert_ne!(g0, stand, "gliding wings must unfold from standing fold");
     }
 }

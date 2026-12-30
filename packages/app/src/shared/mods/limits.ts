@@ -34,3 +34,20 @@ export const ANSWER_MS = 2_000;
 export const START_MS = 10_000;
 /** Lines of a mod's log that go to the page with one answer; the rest is left out. */
 export const MOST_LOG_LINES = 50;
+
+// OSM API 1.3 limits (actors, rigs, assets, PNG decode, audio, storage, WASM scratch).
+export const MAX_STORE_KEY_BYTES = 524_288;
+export const MAX_STORE_TOTAL_BYTES = 8_388_608;
+export const MAX_STORE_KEYS = 1_024;
+export const MAX_ARCHETYPE_VRAM_BYTES = 100_663_296;
+export const MAX_NPC_AUDIO_VOICES = 16;
+export const MAX_SERVER_ACTOR_OOF_FT = 25;
+export const MAX_OSMM_JOINTS = 64;
+export const MAX_OSMM_RIG_TRIS = 50_000;
+export const MAX_PACK_TRIANGLES = 200_000;
+export const MAX_ASSET_FILE_BYTES = 4_194_304;
+export const MAX_ASSET_PACK_BYTES = 33_554_432;
+export const MAX_PACK_FILES = 512;
+export const MAX_PNG_DIM = 2_048;
+export const MAX_PNG_RGBA_BYTES = 16_777_216;
+export const MAX_SCRATCH_BYTES = 4_096;

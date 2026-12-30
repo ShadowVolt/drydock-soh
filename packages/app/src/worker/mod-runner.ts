@@ -26,6 +26,7 @@ import {
   putText,
   putWeapon,
   putWhere,
+  textAt,
   type ModMapLaneInput,
   type ModMapStarInput,
   type ModNeedInput,
@@ -34,11 +35,20 @@ import {
   type ModWeaponInput,
   type ModWhereInput,
 } from '../shared/mods/layout';
-import { MOST_CONTACTS, MOST_INDICES, MOST_LOG_LINES, MOST_MEMORY, MOST_PACE, MOST_PIXELS, MOST_POINTS, MOST_STEPS, MOST_TEXT_BYTES, PACE } from '../shared/mods/limits';
+import { MAX_ASSET_FILE_BYTES, MAX_ASSET_PACK_BYTES, MAX_PNG_RGBA_BYTES, MAX_SCRATCH_BYTES, MAX_STORE_KEY_BYTES, MAX_STORE_KEYS, MAX_STORE_TOTAL_BYTES, MOST_CONTACTS, MOST_INDICES, MOST_LOG_LINES, MOST_MEMORY, MOST_PACE, MOST_PIXELS, MOST_POINTS, MOST_STEPS, MOST_TEXT_BYTES, PACE } from '../shared/mods/limits';
+import { isValidOsma } from '../shared/mods/osma';
+import { decodePngToRgba } from '../shared/mods/png-decode';
+export { decodePngToRgba };
 import type {
+  ModActorBatchCmd,
+  ModActorInstance,
+  ModArchetypeCmd,
+  ModArchetypeDesc,
   ModAssetPackData,
   ModAudioChannel,
   ModAudioCmd,
+  ModClipCmd,
+  ModDialogueCardCmd,
   ModEffects,
   ModLight,
   ModManifest,
@@ -46,9 +56,15 @@ import type {
   ModOption,
   ModParticle,
   ModPictures,
+  ModPlayerView,
   ModRoomLightScale,
+  ModRosterEntry,
+  ModSpeechBubbleCmd,
+  ModStorageDelta,
   ModTaggedPartInfo,
+  ModUiPromptCmd,
   ModUse,
+  ModWalkSnapshot,
   Piece,
   Scene,
   ShownDisplay,
@@ -122,540 +138,16 @@ function coalesceScenePieces(pieces: readonly Piece[]): Piece[] {
   }
   return out;
 }
-const MAX_CLIP_BYTES = 2 * 1024 * 1024;
-const MAX_PACK_BYTES = 16 * 1024 * 1024;
-const MAX_MESH_TRIANGLES = 100_000;
+const MAX_CLIP_BYTES = MAX_ASSET_FILE_BYTES;
+const MAX_PACK_BYTES = MAX_ASSET_PACK_BYTES;
+const MAX_MESH_TRIANGLES = 200_000;
 const OSM_MESH_DESC_BYTES = 48;
 const PART_MESH_HANDLE_BASE = 0x4000_0000;
-const MAX_IMAGE_DIM = 1024;
-const MAX_IMAGE_RGBA_BYTES = 4 * 1024 * 1024;
-const MAX_PNG_IDAT_BYTES = 16 * 1024 * 1024;
-
-const PNG_SIGNATURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-
-const CRC32_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[i] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32Range(data: Uint8Array, start: number, end: number): number {
-  let c = 0xffffffff;
-  for (let i = start; i < end; i++) {
-    c = CRC32_TABLE[(c ^ data[i]!) & 0xff]! ^ (c >>> 8);
-  }
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-function adler32(data: Uint8Array): number {
-  let s1 = 1;
-  let s2 = 0;
-  for (let i = 0; i < data.length; i++) {
-    s1 = (s1 + data[i]!) % 65521;
-    s2 = (s2 + s1) % 65521;
-  }
-  return ((s2 << 16) | s1) >>> 0;
-}
-
-interface HuffTable {
-  readonly counts: Int32Array;
-  readonly symbols: Int32Array;
-  readonly maxBits: number;
-}
-
-function buildHuffTable(lengths: ArrayLike<number>, start: number, count: number): HuffTable | null {
-  const MAX_BITS = 15;
-  const counts = new Int32Array(MAX_BITS + 1);
-  let maxBits = 0;
-  for (let i = 0; i < count; i++) {
-    const len = lengths[start + i]!;
-    if (len < 0 || len > MAX_BITS) return null;
-    if (len > 0) {
-      counts[len] = counts[len]! + 1;
-      if (len > maxBits) maxBits = len;
-    }
-  }
-  if (maxBits === 0) return { counts, symbols: new Int32Array(0), maxBits: 0 };
-  let left = 1;
-  for (let len = 1; len <= MAX_BITS; len++) {
-    left = (left << 1) - counts[len]!;
-    if (left < 0) return null; // over-subscribed
-  }
-  const offsets = new Int32Array(MAX_BITS + 1);
-  for (let len = 1; len < MAX_BITS; len++) offsets[len + 1] = offsets[len]! + counts[len]!;
-  const symbols = new Int32Array(count);
-  for (let i = 0; i < count; i++) {
-    const len = lengths[start + i]!;
-    if (len > 0) {
-      const idx = offsets[len]!;
-      symbols[idx] = i;
-      offsets[len] = idx + 1;
-    }
-  }
-  return { counts, symbols, maxBits };
-}
-
-const FIXED_LIT_TABLE = (() => {
-  const lens = new Uint8Array(288);
-  for (let i = 0; i <= 143; i++) lens[i] = 8;
-  for (let i = 144; i <= 255; i++) lens[i] = 9;
-  for (let i = 256; i <= 279; i++) lens[i] = 7;
-  for (let i = 280; i <= 287; i++) lens[i] = 8;
-  return buildHuffTable(lens, 0, 288)!;
-})();
-
-const FIXED_DIST_TABLE = (() => {
-  const lens = new Uint8Array(32).fill(5);
-  return buildHuffTable(lens, 0, 32)!;
-})();
-
-const LEN_BASE = new Int32Array([3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]);
-const LEN_EXTRA = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]);
-const DIST_BASE = new Int32Array([1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]);
-const DIST_EXTRA = new Uint8Array([0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]);
-const CLEN_ORDER = new Uint8Array([16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]);
-
-/** Safe, bounded, pure-JS RFC 1950/1951 zlib inflater (works in Node and browser Web Workers). */
-function inflateZlib(src: Uint8Array, expectedBytes: number): Uint8Array | null {
-  if (src.length < 6 || expectedBytes < 0 || expectedBytes > MAX_IMAGE_RGBA_BYTES * 2 + 4096) return null;
-  const cmf = src[0]!;
-  const flg = src[1]!;
-  if ((cmf & 0x0f) !== 8 || (cmf >> 4) > 7) return null;
-  if (((cmf << 8) | flg) % 31 !== 0) return null;
-  if ((flg & 0x20) !== 0) return null; // preset dictionary forbidden in PNG
-
-  const endPos = src.length - 4;
-  let bytePos = 2;
-  let bitBuf = 0;
-  let bitCount = 0;
-
-  const ensureBits = (n: number): boolean => {
-    while (bitCount < n) {
-      if (bytePos >= endPos) return false;
-      bitBuf |= src[bytePos++]! << bitCount;
-      bitCount += 8;
-    }
-    return true;
-  };
-  const readBits = (n: number): number => {
-    if (n === 0) return 0;
-    if (!ensureBits(n)) return -1;
-    const v = bitBuf & ((1 << n) - 1);
-    bitBuf >>>= n;
-    bitCount -= n;
-    return v;
-  };
-  const decodeSym = (t: HuffTable): number => {
-    let code = 0;
-    let first = 0;
-    let index = 0;
-    for (let len = 1; len <= t.maxBits; len++) {
-      if (!ensureBits(1)) return -1;
-      code |= bitBuf & 1;
-      bitBuf >>>= 1;
-      bitCount--;
-      const count = t.counts[len]!;
-      if (code - count < first) return t.symbols[index + (code - first)]!;
-      index += count;
-      first = (first + count) << 1;
-      code <<= 1;
-    }
-    return -1;
-  };
-
-  const out = new Uint8Array(expectedBytes);
-  let outPos = 0;
-  let bfinal = 0;
-
-  while (bfinal === 0) {
-    bfinal = readBits(1);
-    const btype = readBits(2);
-    if (bfinal < 0 || btype < 0 || btype === 3) return null;
-
-    if (btype === 0) {
-      // Align to byte boundary
-      const drop = bitCount & 7;
-      bitBuf >>>= drop;
-      bitCount -= drop;
-      if (bitCount > 0) {
-        bytePos -= bitCount >> 3;
-        bitBuf = 0;
-        bitCount = 0;
-      }
-      if (bytePos + 4 > endPos) return null;
-      const len = src[bytePos]! | (src[bytePos + 1]! << 8);
-      const nlen = src[bytePos + 2]! | (src[bytePos + 3]! << 8);
-      bytePos += 4;
-      if ((len ^ nlen) !== 0xffff) return null;
-      if (bytePos + len > endPos || outPos + len > expectedBytes) return null;
-      out.set(src.subarray(bytePos, bytePos + len), outPos);
-      bytePos += len;
-      outPos += len;
-      continue;
-    }
-
-    let litTable: HuffTable;
-    let distTable: HuffTable;
-    if (btype === 1) {
-      litTable = FIXED_LIT_TABLE;
-      distTable = FIXED_DIST_TABLE;
-    } else {
-      const hlit = readBits(5) + 257;
-      const hdist = readBits(5) + 1;
-      const hclen = readBits(4) + 4;
-      if (hlit < 257 || hlit > 286 || hdist < 1 || hdist > 30 || hclen < 4 || hclen > 19) return null;
-      const clens = new Uint8Array(19);
-      for (let i = 0; i < hclen; i++) {
-        const v = readBits(3);
-        if (v < 0) return null;
-        clens[CLEN_ORDER[i]!] = v;
-      }
-      const codeTable = buildHuffTable(clens, 0, 19);
-      if (!codeTable || codeTable.maxBits === 0) return null;
-      const total = hlit + hdist;
-      const lens = new Uint8Array(total);
-      let idx = 0;
-      while (idx < total) {
-        const sym = decodeSym(codeTable);
-        if (sym < 0) return null;
-        if (sym < 16) {
-          lens[idx++] = sym;
-        } else {
-          let rep = 0;
-          let val = 0;
-          if (sym === 16) {
-            if (idx === 0) return null;
-            const e = readBits(2);
-            if (e < 0) return null;
-            rep = e + 3;
-            val = lens[idx - 1]!;
-          } else if (sym === 17) {
-            const e = readBits(3);
-            if (e < 0) return null;
-            rep = e + 3;
-          } else if (sym === 18) {
-            const e = readBits(7);
-            if (e < 0) return null;
-            rep = e + 11;
-          } else {
-            return null;
-          }
-          if (idx + rep > total) return null;
-          lens.fill(val, idx, idx + rep);
-          idx += rep;
-        }
-      }
-      const lt = buildHuffTable(lens, 0, hlit);
-      const dt = buildHuffTable(lens, hlit, hdist);
-      if (!lt || !dt) return null;
-      litTable = lt;
-      distTable = dt;
-    }
-
-    while (true) {
-      const sym = decodeSym(litTable);
-      if (sym < 0) return null;
-      if (sym < 256) {
-        if (outPos >= expectedBytes) return null;
-        out[outPos++] = sym;
-      } else if (sym === 256) {
-        break;
-      } else {
-        const li = sym - 257;
-        if (li >= LEN_BASE.length) return null;
-        const lextra = readBits(LEN_EXTRA[li]!);
-        if (lextra < 0) return null;
-        const length = LEN_BASE[li]! + lextra;
-        const dsym = decodeSym(distTable);
-        if (dsym < 0 || dsym >= DIST_BASE.length) return null;
-        const dextra = readBits(DIST_EXTRA[dsym]!);
-        if (dextra < 0) return null;
-        const dist = DIST_BASE[dsym]! + dextra;
-        if (dist <= 0 || dist > outPos || outPos + length > expectedBytes) return null;
-        for (let k = 0; k < length; k++) {
-          out[outPos] = out[outPos - dist]!;
-          outPos++;
-        }
-      }
-    }
-  }
-
-  if (outPos !== expectedBytes) return null;
-  const wantAdler =
-    ((src[endPos]! << 24) | (src[endPos + 1]! << 16) | (src[endPos + 2]! << 8) | src[endPos + 3]!) >>> 0;
-  if (adler32(out) !== wantAdler) return null;
-  return out;
-}
-
-function paeth(a: number, b: number, c: number): number {
-  const p = a + b - c;
-  const pa = Math.abs(p - a);
-  const pb = Math.abs(p - b);
-  const pc = Math.abs(p - c);
-  if (pa <= pb && pa <= pc) return a;
-  if (pb <= pc) return b;
-  return c;
-}
-
-function unfilterRows(raw: Uint8Array, rawOffset: number, width: number, height: number, bpp: number, rowBytes: number): Uint8Array | null {
-  const out = new Uint8Array(height * rowBytes);
-  let pos = rawOffset;
-  for (let y = 0; y < height; y++) {
-    if (pos + 1 + rowBytes > raw.length) return null;
-    const filter = raw[pos++]!;
-    const rowStart = y * rowBytes;
-    const prevStart = (y - 1) * rowBytes;
-    if (filter === 0) {
-      out.set(raw.subarray(pos, pos + rowBytes), rowStart);
-    } else if (filter === 1) {
-      for (let x = 0; x < rowBytes; x++) {
-        const left = x >= bpp ? out[rowStart + x - bpp]! : 0;
-        out[rowStart + x] = (raw[pos + x]! + left) & 0xff;
-      }
-    } else if (filter === 2) {
-      for (let x = 0; x < rowBytes; x++) {
-        const up = y > 0 ? out[prevStart + x]! : 0;
-        out[rowStart + x] = (raw[pos + x]! + up) & 0xff;
-      }
-    } else if (filter === 3) {
-      for (let x = 0; x < rowBytes; x++) {
-        const left = x >= bpp ? out[rowStart + x - bpp]! : 0;
-        const up = y > 0 ? out[prevStart + x]! : 0;
-        out[rowStart + x] = (raw[pos + x]! + ((left + up) >> 1)) & 0xff;
-      }
-    } else if (filter === 4) {
-      for (let x = 0; x < rowBytes; x++) {
-        const left = x >= bpp ? out[rowStart + x - bpp]! : 0;
-        const up = y > 0 ? out[prevStart + x]! : 0;
-        const upLeft = y > 0 && x >= bpp ? out[prevStart + x - bpp]! : 0;
-        out[rowStart + x] = (raw[pos + x]! + paeth(left, up, upLeft)) & 0xff;
-      }
-    } else {
-      return null;
-    }
-    pos += rowBytes;
-  }
-  return out;
-}
-
-function readSample(row: Uint8Array, rowStart: number, x: number, bitDepth: number, sampleIdx: number, channels: number): number {
-  const s = x * channels + sampleIdx;
-  if (bitDepth === 8) return row[rowStart + s]!;
-  if (bitDepth === 16) return row[rowStart + s * 2]!; // high byte
-  const perByte = 8 / bitDepth;
-  const byteIdx = rowStart + Math.floor(s / perByte);
-  const shift = 8 - bitDepth * ((s % perByte) + 1);
-  const mask = (1 << bitDepth) - 1;
-  return (row[byteIdx]! >> shift) & mask;
-}
-
-function scaleTo8(val: number, bitDepth: number): number {
-  if (bitDepth === 8 || bitDepth === 16) return val;
-  const maxVal = (1 << bitDepth) - 1;
-  return Math.round((val * 255) / maxVal);
-}
-
-/**
- * Pure-JS safe PNG-to-RGBA8 decoder (hard cap: 1024x1024 / 4 MB RGBA).
- * Returns null without throwing on any invalid, truncated, corrupt, or oversized input.
- */
-export function decodePngToRgba(data: Uint8Array, dimsOnly = false): { readonly width: number; readonly height: number; readonly rgba: Uint8Array } | null {
-  try {
-    if (data.byteLength < 33) return null;
-    for (let i = 0; i < 8; i++) {
-      if (data[i] !== PNG_SIGNATURE[i]) return null;
-    }
-    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-    let pos = 8;
-    let sawIhdr = false;
-    let sawIend = false;
-    let width = 0;
-    let height = 0;
-    let bitDepth = 0;
-    let colorType = 0;
-    let interlace = 0;
-    let plte: Uint8Array | null = null;
-    let trns: Uint8Array | null = null;
-    const idatChunks: Uint8Array[] = [];
-    let idatTotal = 0;
-
-    while (pos + 12 <= data.byteLength) {
-      const len = view.getUint32(pos, false);
-      if (len > 0x7fffffff || pos + 12 + len > data.byteLength) return null;
-      const type =
-        String.fromCharCode(data[pos + 4]!, data[pos + 5]!, data[pos + 6]!, data[pos + 7]!);
-      const dataStart = pos + 8;
-      const dataEnd = dataStart + len;
-      const storedCrc = view.getUint32(dataEnd, false);
-      if (crc32Range(data, pos + 4, dataEnd) !== storedCrc) return null;
-      pos = dataEnd + 4;
-
-      if (!sawIhdr) {
-        if (type !== 'IHDR' || len !== 13) return null;
-        width = view.getUint32(dataStart, false);
-        height = view.getUint32(dataStart + 4, false);
-        bitDepth = data[dataStart + 8]!;
-        colorType = data[dataStart + 9]!;
-        const compression = data[dataStart + 10]!;
-        const filter = data[dataStart + 11]!;
-        interlace = data[dataStart + 12]!;
-        if (width === 0 || height === 0 || width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM) return null;
-        if (width * height * 4 > MAX_IMAGE_RGBA_BYTES) return null;
-        if (compression !== 0 || filter !== 0 || (interlace !== 0 && interlace !== 1)) return null;
-        const validDepth =
-          (colorType === 0 && (bitDepth === 1 || bitDepth === 2 || bitDepth === 4 || bitDepth === 8 || bitDepth === 16)) ||
-          (colorType === 2 && (bitDepth === 8 || bitDepth === 16)) ||
-          (colorType === 3 && (bitDepth === 1 || bitDepth === 2 || bitDepth === 4 || bitDepth === 8)) ||
-          (colorType === 4 && (bitDepth === 8 || bitDepth === 16)) ||
-          (colorType === 6 && (bitDepth === 8 || bitDepth === 16));
-        if (!validDepth) return null;
-        sawIhdr = true;
-      } else if (type === 'IHDR') {
-        return null;
-      } else if (type === 'PLTE') {
-        if (len === 0 || len > 768 || len % 3 !== 0) return null;
-        plte = data.subarray(dataStart, dataEnd);
-      } else if (type === 'tRNS') {
-        trns = data.subarray(dataStart, dataEnd);
-      } else if (type === 'IDAT') {
-        if (idatTotal + len > MAX_PNG_IDAT_BYTES) return null;
-        idatChunks.push(data.subarray(dataStart, dataEnd));
-        idatTotal += len;
-      } else if (type === 'IEND') {
-        if (len !== 0) return null;
-        sawIend = true;
-        break;
-      }
-    }
-
-    if (!sawIhdr || !sawIend || idatTotal === 0) return null;
-    if (colorType === 3 && !plte) return null;
-
-    const channels = colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 3 ? 1 : colorType === 4 ? 2 : 4;
-    const bpp = Math.max(1, (channels * bitDepth) >> 3);
-    const adam7X0 = [0, 4, 0, 2, 0, 1, 0];
-    const adam7Y0 = [0, 0, 4, 0, 2, 0, 1];
-    const adam7DX = [8, 8, 4, 4, 2, 2, 1];
-    const adam7DY = [8, 8, 8, 4, 4, 2, 2];
-
-    let expectedRawBytes = 0;
-    if (interlace === 0) {
-      expectedRawBytes = height * (1 + Math.ceil((width * channels * bitDepth) / 8));
-    } else {
-      for (let p = 0; p < 7; p++) {
-        const pw = width > adam7X0[p]! ? Math.floor((width - 1 - adam7X0[p]!) / adam7DX[p]!) + 1 : 0;
-        const ph = height > adam7Y0[p]! ? Math.floor((height - 1 - adam7Y0[p]!) / adam7DY[p]!) + 1 : 0;
-        if (pw > 0 && ph > 0) expectedRawBytes += ph * (1 + Math.ceil((pw * channels * bitDepth) / 8));
-      }
-    }
-
-    let compressed: Uint8Array;
-    if (idatChunks.length === 1) {
-      compressed = idatChunks[0]!;
-    } else {
-      compressed = new Uint8Array(idatTotal);
-      let off = 0;
-      for (const ch of idatChunks) {
-        compressed.set(ch, off);
-        off += ch.byteLength;
-      }
-    }
-
-    const inflated = inflateZlib(compressed, expectedRawBytes);
-    if (!inflated) return null;
-    if (dimsOnly) return { width, height, rgba: new Uint8Array(0) };
-
-    const rgba = new Uint8Array(width * height * 4);
-    const writePixel = (px: number, py: number, row: Uint8Array, rowStart: number, sx: number): void => {
-      const dst = (py * width + px) * 4;
-      if (colorType === 6) {
-        rgba[dst] = readSample(row, rowStart, sx, bitDepth, 0, 4);
-        rgba[dst + 1] = readSample(row, rowStart, sx, bitDepth, 1, 4);
-        rgba[dst + 2] = readSample(row, rowStart, sx, bitDepth, 2, 4);
-        rgba[dst + 3] = readSample(row, rowStart, sx, bitDepth, 3, 4);
-      } else if (colorType === 2) {
-        const r = readSample(row, rowStart, sx, bitDepth, 0, 3);
-        const g = readSample(row, rowStart, sx, bitDepth, 1, 3);
-        const b = readSample(row, rowStart, sx, bitDepth, 2, 3);
-        let a = 255;
-        if (trns && trns.length >= 6) {
-          const tr = bitDepth === 16 ? trns[0]! : trns[1]!;
-          const tg = bitDepth === 16 ? trns[2]! : trns[3]!;
-          const tb = bitDepth === 16 ? trns[4]! : trns[5]!;
-          if (r === tr && g === tg && b === tb) a = 0;
-        }
-        rgba[dst] = r;
-        rgba[dst + 1] = g;
-        rgba[dst + 2] = b;
-        rgba[dst + 3] = a;
-      } else if (colorType === 0) {
-        const rawG = readSample(row, rowStart, sx, bitDepth, 0, 1);
-        const g = scaleTo8(rawG, bitDepth);
-        let a = 255;
-        if (trns && trns.length >= 2) {
-          const tg = bitDepth === 16 ? trns[0]! : ((trns[0]! << 8) | trns[1]!);
-          if (rawG === tg) a = 0;
-        }
-        rgba[dst] = g;
-        rgba[dst + 1] = g;
-        rgba[dst + 2] = g;
-        rgba[dst + 3] = a;
-      } else if (colorType === 4) {
-        const g = readSample(row, rowStart, sx, bitDepth, 0, 2);
-        const a = readSample(row, rowStart, sx, bitDepth, 1, 2);
-        rgba[dst] = g;
-        rgba[dst + 1] = g;
-        rgba[dst + 2] = g;
-        rgba[dst + 3] = a;
-      } else if (colorType === 3 && plte) {
-        const idx = readSample(row, rowStart, sx, bitDepth, 0, 1);
-        if (idx * 3 + 2 < plte.length) {
-          rgba[dst] = plte[idx * 3]!;
-          rgba[dst + 1] = plte[idx * 3 + 1]!;
-          rgba[dst + 2] = plte[idx * 3 + 2]!;
-        }
-        rgba[dst + 3] = trns && idx < trns.length ? trns[idx]! : 255;
-      }
-    };
-
-    if (interlace === 0) {
-      const rowBytes = Math.ceil((width * channels * bitDepth) / 8);
-      const pixels = unfilterRows(inflated, 0, width, height, bpp, rowBytes);
-      if (!pixels) return null;
-      for (let y = 0; y < height; y++) {
-        const rowStart = y * rowBytes;
-        for (let x = 0; x < width; x++) writePixel(x, y, pixels, rowStart, x);
-      }
-    } else {
-      let off = 0;
-      for (let p = 0; p < 7; p++) {
-        const pw = width > adam7X0[p]! ? Math.floor((width - 1 - adam7X0[p]!) / adam7DX[p]!) + 1 : 0;
-        const ph = height > adam7Y0[p]! ? Math.floor((height - 1 - adam7Y0[p]!) / adam7DY[p]!) + 1 : 0;
-        if (pw === 0 || ph === 0) continue;
-        const rowBytes = Math.ceil((pw * channels * bitDepth) / 8);
-        const passPixels = unfilterRows(inflated, off, pw, ph, bpp, rowBytes);
-        if (!passPixels) return null;
-        off += ph * (1 + rowBytes);
-        for (let sy = 0; sy < ph; sy++) {
-          const py = adam7Y0[p]! + sy * adam7DY[p]!;
-          const rowStart = sy * rowBytes;
-          for (let sx = 0; sx < pw; sx++) {
-            const px = adam7X0[p]! + sx * adam7DX[p]!;
-            writePixel(px, py, passPixels, rowStart, sx);
-          }
-        }
-      }
-    }
-
-    return { width, height, rgba };
-  } catch {
-    return null;
-  }
-}
+const STORE_KEY_RE = /^[A-Za-z0-9_.:-]{1,96}$/;
+const STORE_PREFIX_RE = /^[A-Za-z0-9_.:-]{0,96}$/;
+const MAX_ACTOR_BATCH = 512;
+const MAX_BUBBLE_BYTES = 128;
+const OSM_FRAME_SHIP = 1;
 
 const HOST_IMPORTS = new Set([
   // API 1.0
@@ -730,6 +222,41 @@ const HOST_IMPORTS = new Set([
   'osm_panel_view',
   'osm_ship_aboard',
   'osm_sound_playing',
+  // API 1.3 (33 imports)
+  'osm_archetype_from_species',
+  'osm_archetype_ready',
+  'osm_archetype_free',
+  'osm_clip_load',
+  'osm_actors_submit',
+  'osm_ship_walk_rooms',
+  'osm_ship_walk_edges',
+  'osm_ship_walk_spots',
+  'osm_ship_floor_sample',
+  'osm_ship_roster',
+  'osm_empire_person_name',
+  'osm_city_info',
+  'osm_city_buildings',
+  'osm_world_roads',
+  'osm_city_fences',
+  'osm_building_walk_rooms',
+  'osm_building_walk_edges',
+  'osm_building_walk_spots',
+  'osm_building_parts_tagged',
+  'osm_world_surface_sample',
+  'osm_world_frame',
+  'osm_server_actors',
+  'osm_server_actor_cue',
+  'osm_server_walker_mode',
+  'osm_player_view',
+  'osm_speech_bubble',
+  'osm_ui_prompt',
+  'osm_ui_card_open',
+  'osm_ui_card_close',
+  'osm_store_get',
+  'osm_store_set',
+  'osm_store_del',
+  'osm_store_list',
+  'osm_sound_play_in',
 ]);
 
 const MOD_EXPORTS = [
@@ -775,6 +302,8 @@ interface ModExports {
   osm_display_draw(display: number, seconds: number): void;
   osm_event(ship: number, eventPtr: number): void;
   osm_ship_draw?(ship: number, seconds: number): void;
+  osm_world_tick?(seconds: number): void;
+  osm_building_draw?(building: number, seconds: number): void;
 }
 
 interface OpenEntry {
@@ -845,6 +374,164 @@ export interface ModShotWithAttacker extends ModShotInput {
   readonly attackerHiding?: boolean;
 }
 
+function isValidStoreKey(key: string): boolean {
+  return key.length > 0 && !key.includes('..') && STORE_KEY_RE.test(key);
+}
+
+function isValidStorePrefix(prefix: string): boolean {
+  return !prefix.includes('..') && STORE_PREFIX_RE.test(prefix);
+}
+
+function classicPersonName(seedIn: number): string {
+  const vowels = 'aeiou';
+  const before = ['b', 'c', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'm', 'n', 'p', 'qu', 'r', 's', 't', 'v', 'w', 'x', 'y', 'z'];
+  const after = 'bcdfghjklmnprstvwxyz';
+  const bad = ['quu', 'quy', 'yy'];
+  const isSaid = (s: string): boolean => !bad.some((b) => s.startsWith(b));
+  const open: string[] = [];
+  for (const b of before) for (const v of 'aeiouy') {
+    const s = b + v;
+    if (isSaid(s)) open.push(s);
+  }
+  const shut: string[] = [];
+  for (const v of vowels) for (const a of after) shut.push(v + a);
+  const both: string[] = [];
+  for (const b of before) for (const v of vowels) for (const a of after) {
+    const s = b + v + a;
+    if (isSaid(s)) both.push(s);
+  }
+  const tables = [open, shut, both];
+  let state = (seedIn >>> 0) || 1;
+  const roll = (sides: number): number => {
+    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+    return ((state >>> 16) & 0x7fff) % sides;
+  };
+  const r = roll(100);
+  const many = r < 15 ? 4 : r < 50 ? 2 : 3;
+  let place = Math.pow(3, many);
+  const pattern = roll(place);
+  let out = '';
+  for (let i = 0; i < many; i++) {
+    place = Math.floor(place / 3);
+    const tbl = tables[Math.floor(pattern / place) % 3]!;
+    out += tbl[roll(tbl.length)]!;
+  }
+  return out.length > 0 ? out[0]!.toUpperCase() + out.slice(1) : 'Alex';
+}
+
+function isColumnBlockedByBarrier(
+  px: number, py: number, pz: number,
+  ux: number, uy: number, uz: number,
+  barriers: readonly { readonly normal: readonly [number, number, number]; readonly planeD: number; readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number]; readonly vertOffset: number; readonly vertCount: number }[],
+  verts: Float32Array | undefined,
+): boolean {
+  if (!verts || barriers.length === 0) return false;
+  const ox = px + ux * 0.4;
+  const oy = py + uy * 0.4;
+  const oz = pz + uz * 0.4;
+  const ex = ox + ux * 5.1;
+  const ey = oy + uy * 5.1;
+  const ez = oz + uz * 5.1;
+  const pad = 0.65;
+  const sMinX = Math.min(ox, ex) - pad, sMaxX = Math.max(ox, ex) + pad;
+  const sMinY = Math.min(oy, ey) - pad, sMaxY = Math.max(oy, ey) + pad;
+  const sMinZ = Math.min(oz, ez) - pad, sMaxZ = Math.max(oz, ez) + pad;
+  const cx = px + ux * 2.5;
+  const cy = py + uy * 2.5;
+  const cz = pz + uz * 2.5;
+
+  for (const b of barriers) {
+    if (b.max[0] < sMinX || b.min[0] > sMaxX ||
+        b.max[1] < sMinY || b.min[1] > sMaxY ||
+        b.max[2] < sMinZ || b.min[2] > sMaxZ) {
+      continue;
+    }
+    const base = b.vertOffset * 3;
+    if (b.vertCount < 3 || base + 9 > verts.length) continue;
+    const nx = b.normal[0], ny = b.normal[1], nz = b.normal[2];
+    const nu = nx * ux + ny * uy + nz * uz;
+    if (Math.abs(nu) > 0.25) {
+      const t = (b.planeD - (nx * ox + ny * oy + nz * oz)) / nu;
+      if (t >= 0 && t <= 5.1 && pointInTri3D(
+        ox + ux * t, oy + uy * t, oz + uz * t,
+        verts[base]!, verts[base + 1]!, verts[base + 2]!,
+        verts[base + 3]!, verts[base + 4]!, verts[base + 5]!,
+        verts[base + 6]!, verts[base + 7]!, verts[base + 8]!,
+      )) {
+        return true;
+      }
+    }
+    if (Math.abs(nu) <= 0.5) {
+      const d = (nx * cx + ny * cy + nz * cz) - b.planeD;
+      if (Math.abs(d) <= pad && pointInTri3D(
+        cx - nx * d, cy - ny * d, cz - nz * d,
+        verts[base]!, verts[base + 1]!, verts[base + 2]!,
+        verts[base + 3]!, verts[base + 4]!, verts[base + 5]!,
+        verts[base + 6]!, verts[base + 7]!, verts[base + 8]!,
+      )) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function pointInTri3D(
+  px: number, py: number, pz: number,
+  ax: number, ay: number, az: number,
+  bx: number, by: number, bz: number,
+  cx: number, cy: number, cz: number,
+): boolean {
+  const v0x = cx - ax;
+  const v0y = cy - ay;
+  const v0z = cz - az;
+  const v1x = bx - ax;
+  const v1y = by - ay;
+  const v1z = bz - az;
+  const v2x = px - ax;
+  const v2y = py - ay;
+  const v2z = pz - az;
+  const d00 = v0x * v0x + v0y * v0y + v0z * v0z;
+  const d01 = v0x * v1x + v0y * v1y + v0z * v1z;
+  const d02 = v0x * v2x + v0y * v2y + v0z * v2z;
+  const d11 = v1x * v1x + v1y * v1y + v1z * v1z;
+  const d12 = v1x * v2x + v1y * v2y + v1z * v2z;
+  const denom = d00 * d11 - d01 * d01;
+  if (Math.abs(denom) < 1e-10) return false;
+  const inv = 1 / denom;
+  const u = (d11 * d02 - d01 * d12) * inv;
+  const v = (d00 * d12 - d01 * d02) * inv;
+  return u >= -1e-4 && v >= -1e-4 && u + v <= 1 + 1e-4;
+}
+
+function putShipStateApi13(v: DataView, at: number, room: number, ship: PreviewModShip): void {
+  const hasCrew = (ship.has & 4_194_304) !== 0;
+  if (!hasCrew) return;
+  const L = LAYOUT.OsmShipState;
+  const putU = (f: readonly [number, string, number], val: number | undefined): void => {
+    if (f[0] + 4 <= room && val !== undefined) v.setUint32(at + f[0], val >>> 0, true);
+  };
+  const putF = (f: readonly [number, string, number], val: number | undefined): void => {
+    if (f[0] + 4 <= room && val !== undefined && Number.isFinite(val)) v.setFloat32(at + f[0], val, true);
+  };
+  putU(L.crew_capacity, ship.crewCapacity);
+  putU(L.empire_id, ship.empireId);
+  if (L.dominant_species[0] + L.dominant_species[2] <= room && ship.dominantSpecies) {
+    putText(v, at + L.dominant_species[0], L.dominant_species[2], ship.dominantSpecies);
+  }
+  putU(L.ship_structure, ship.shipStructure);
+  putU(L.ship_flags, ship.shipFlags);
+  putF(L.trade_range_ft, ship.tradeRangeFt);
+  putU(L.park_spacecraft, ship.parkSpacecraft);
+  putF(L.repair_secs, ship.repairSecs);
+  putF(L.cargo_used, ship.cargoUsed);
+  putF(L.cargo_cap, ship.cargoCap);
+  putU(L.parent_ship, ship.parentShip);
+  if (L.to_parent[0] + 48 <= room && ship.toParent && ship.toParent.length >= 12) {
+    for (let i = 0; i < 12; i++) v.setFloat32(at + L.to_parent[0] + i * 4, ship.toParent[i]!, true);
+  }
+}
+
 export interface ModRunnerPreviewData {
   readonly rooms?: readonly ModRoomInput[];
   readonly repairNeeds?: readonly ModNeedInput[];
@@ -857,6 +544,7 @@ export interface ModRunnerPreviewData {
   readonly mapRoute?: readonly number[];
   readonly mapHere?: { readonly at: Vec3; readonly selectedStar: number };
   readonly panelViewTargetId?: (displayId: number, px: number) => number;
+  readonly roster?: readonly ModRosterEntry[];
 }
 
 const MAX_FILE_READ_BYTES = 4 * 1024 * 1024;
@@ -946,9 +634,20 @@ export class ModRunner {
   private shipPace = PACE;
   private shipHasDrawn = false;
   private lastShipDrawMs = -Infinity;
+  private nextShipDrawMs = -Infinity;
   private nextSoundHandle = 1;
   private nextVoiceHandle = 1;
   private nextMeshHandle = 1;
+  private nextArchetypeHandle = 1;
+  private nextClipHandle = 1;
+
+  private readonly archetypes = new Set<number>();
+  private readonly readyArchetypes = new Set<number>();
+  private readonly clips = new Set<number>();
+  private readonly store = new Map<string, Uint8Array>();
+  private storeBytes = 0;
+  private walkSnapshot: ModWalkSnapshot | null = null;
+  private playerView: ModPlayerView | null = null;
 
   private panel: PanelBuild | null = null;
   private scene: SceneBuild | null = null;
@@ -966,6 +665,13 @@ export class ModRunner {
   private outShipScene: Scene | null | undefined = undefined;
   private outMeshes: ModMeshCmd[] = [];
   private outShipPace: number | undefined = undefined;
+  private outArchetypes: ModArchetypeCmd[] = [];
+  private outClips: ModClipCmd[] = [];
+  private outActors: ModActorBatchCmd[] = [];
+  private outBubbles: ModSpeechBubbleCmd[] = [];
+  private outPrompt: ModUiPromptCmd | null | undefined = undefined;
+  private outCard: ModDialogueCardCmd | null | undefined = undefined;
+  private outStorageDeltas: ModStorageDelta[] = [];
 
   /** Starts the mod: `_initialize`, then osm_mod_start. Throws an Error with the reason when `troubleWith` has one or the mod says it can't run. */
   constructor(
@@ -976,6 +682,7 @@ export class ModRunner {
     ownFiles: Readonly<Record<string, Uint8Array>> = {},
     stagedFolders: Readonly<Record<string, StagedFolderData>> = {},
     hideUnnamedSystems = false,
+    initialStorage: Readonly<Record<string, Uint8Array>> = {},
   ) {
     const trouble = troubleWith(module, manifest);
     if (trouble !== null) throw new Error(trouble);
@@ -986,6 +693,15 @@ export class ModRunner {
     this.ownFiles = ownFiles;
     this.stagedFolders = stagedFolders;
     this.hideUnnamedSystems = hideUnnamedSystems;
+
+    for (const [k, v] of Object.entries(initialStorage)) {
+      if (this.store.size >= MAX_STORE_KEYS) break;
+      if (!isValidStoreKey(k) || !(v instanceof Uint8Array)) continue;
+      if (v.byteLength > MAX_STORE_KEY_BYTES) continue;
+      if (this.storeBytes + v.byteLength > MAX_STORE_TOTAL_BYTES) break;
+      this.store.set(k, v.slice());
+      this.storeBytes += v.byteLength;
+    }
 
     const instance = new WebAssembly.Instance(module, { osm: this.imports() });
     this.exports = instance.exports as unknown as ModExports;
@@ -1030,6 +746,70 @@ export class ModRunner {
     const out = this.outMusic;
     this.outMusic = [];
     return out;
+  }
+
+  /** Drains queued persistent storage write/delete deltas emitted outside `draw()`. */
+  drainStorageDeltas(): ModStorageDelta[] {
+    if (this.outStorageDeltas.length === 0) return [];
+    const out = this.outStorageDeltas;
+    this.outStorageDeltas = [];
+    return out;
+  }
+
+  /** Drains queued archetype/clip creation and free commands emitted outside `draw()`. */
+  drainActorAssets(): { readonly archetypes: readonly ModArchetypeCmd[]; readonly clips: readonly ModClipCmd[] } {
+    if (this.outArchetypes.length === 0 && this.outClips.length === 0) {
+      return { archetypes: [], clips: [] };
+    }
+    const archetypes = this.outArchetypes;
+    const clips = this.outClips;
+    this.outArchetypes = [];
+    this.outClips = [];
+    return { archetypes, clips };
+  }
+
+  /** Updates readiness status of an archetype handle once the renderer finishes loading (or fails). */
+  setArchetypeReady(handle: number, ready: boolean): void {
+    const id = handle >>> 0;
+    if (!this.archetypes.has(id)) return;
+    if (ready) this.readyArchetypes.add(id);
+    else this.readyArchetypes.delete(id);
+  }
+
+  /** Stores the API 1.3 static ship walk-geometry snapshot forwarded once per Preview run. */
+  setWalkSnapshot(snapshot: ModWalkSnapshot): void {
+    this.walkSnapshot = snapshot;
+  }
+
+  /** Updates the API 1.3 live player pose/gaze view for `osm_player_view`. */
+  setPlayerView(view: ModPlayerView | null): void {
+    this.playerView = view;
+  }
+
+  /** Dispatches `OSM_EVENT_INTERACT (27)` or `OSM_EVENT_UI_CHOICE (28)` to mods holding `ui` (without requiring `events`). */
+  uiEvent(kind: 27 | 28, actorId: number, value: number): void {
+    if (!this.allow('ui', kind === 27 ? 'OSM_EVENT_INTERACT' : 'OSM_EVENT_UI_CHOICE')) return;
+    const ptr = this.scratch(LAYOUT.OsmEvent.bytes);
+    if (ptr === 0) return;
+    putEvent(this.view(), ptr, {
+      kind,
+      side: 0,
+      system: 0,
+      part: 0,
+      contact: actorId >>> 0,
+      value,
+    });
+    this.call(() => this.exports.osm_event(this.shipHandle, ptr));
+  }
+
+  private hasShipDrawCap(): boolean {
+    return (
+      this.uses.has('effects') ||
+      this.uses.has('actors') ||
+      this.uses.has('world') ||
+      this.uses.has('ui') ||
+      this.uses.has('storage')
+    );
   }
 
   /** The mod hears of it with the next draw, once a ship was fed. */
@@ -1083,14 +863,19 @@ export class ModRunner {
         entry.lastDrawMs = now;
       }
 
-      if (shipDraw && this.hasShipDraw && this.uses.has('effects')) {
-        const intervalMs = 1000 / this.shipPace;
-        if (!this.shipHasDrawn || now - this.lastShipDrawMs >= intervalMs - 1e-3) {
+      if (shipDraw && this.hasShipDraw && this.hasShipDrawCap()) {
+        const tolMs = this.shipPace >= 30 ? 2.0 : 1e-3;
+        if (!this.shipHasDrawn || now + tolMs >= this.nextShipDrawMs) {
           this.panel = null;
           this.scene = null;
           this.call(() => this.exports.osm_ship_draw!(this.shipHandle, seconds));
           this.panel = null;
           this.scene = null;
+          const nextIntervalMs = 1000 / this.shipPace;
+          this.nextShipDrawMs =
+            !this.shipHasDrawn || now - this.nextShipDrawMs > nextIntervalMs
+              ? now + nextIntervalMs
+              : this.nextShipDrawMs + nextIntervalMs;
           this.shipHasDrawn = true;
           this.lastShipDrawMs = now;
         }
@@ -1104,6 +889,13 @@ export class ModRunner {
       paces: this.outPaces,
       log: this.outLog,
       ...(effects !== undefined ? { effects } : {}),
+      ...(this.outArchetypes.length > 0 ? { archetypes: this.outArchetypes } : {}),
+      ...(this.outClips.length > 0 ? { clips: this.outClips } : {}),
+      ...(this.outActors.length > 0 ? { actors: this.outActors } : {}),
+      ...(this.outBubbles.length > 0 ? { bubbles: this.outBubbles } : {}),
+      ...(this.outPrompt !== undefined ? { prompt: this.outPrompt } : {}),
+      ...(this.outCard !== undefined ? { card: this.outCard } : {}),
+      ...(this.outStorageDeltas.length > 0 ? { storageDeltas: this.outStorageDeltas } : {}),
     };
     this.resetOutputs();
     return pictures;
@@ -1122,6 +914,13 @@ export class ModRunner {
     this.outShipScene = undefined;
     this.outMeshes = [];
     this.outShipPace = undefined;
+    this.outArchetypes = [];
+    this.outClips = [];
+    this.outActors = [];
+    this.outBubbles = [];
+    this.outPrompt = undefined;
+    this.outCard = undefined;
+    this.outStorageDeltas = [];
   }
 
   close(id: number): void {
@@ -1187,6 +986,7 @@ export class ModRunner {
   }
 
   private scratch(bytes: number): number {
+    if (!Number.isFinite(bytes) || bytes <= 0 || bytes > MAX_SCRATCH_BYTES) return 0;
     const ptr = this.exports.osm_mod_scratch(bytes) >>> 0;
     if (ptr === 0 || !this.hasBytes(ptr, bytes)) return 0;
     return ptr;
@@ -1217,6 +1017,19 @@ export class ModRunner {
       while (end > 0 && (v.getUint8(p + end) & 0xc0) === 0x80) end--;
     }
     return UTF8_DECODER.decode(new Uint8Array(v.buffer, v.byteOffset + p, end));
+  }
+
+  /** Reads an optional C string: returns `''` when `ptr === 0`, or `null` if non-null and invalid/out-of-bounds. */
+  private readOptionalCString(ptr: number, most = MOST_TEXT_BYTES): string | null {
+    if ((ptr >>> 0) === 0) return '';
+    return this.readCString(ptr, most);
+  }
+
+  private resolvePackFile(rawPackId: string, file: string): Uint8Array | undefined {
+    const isOwn = rawPackId === '' || rawPackId === this.manifest.id;
+    if (isOwn && Object.hasOwn(this.ownFiles, file)) return this.ownFiles[file];
+    if (rawPackId !== '') return this.assetPacks.get(rawPackId)?.files[file];
+    return undefined;
   }
 
   private readFloats(ptr: number, count: number): Float32Array | null {
@@ -1390,6 +1203,7 @@ export class ModRunner {
         } else {
           putShipState(v, p, room, this.ship);
         }
+        putShipStateApi13(v, p, room, this.ship);
         return 1;
       },
       osm_systems: (ship, outPtr, stride, most) => {
@@ -1632,12 +1446,16 @@ export class ModRunner {
 
       // ---- API 1.1: Ship pace & effects ----
       osm_ship_pace: (ship, times) => {
-        if (!this.allow('effects', 'osm_ship_pace')) return;
+        if (!this.hasShipDrawCap()) {
+          this.logOnce('use:ship_pace', 'call to osm_ship_pace ignored: requires effects, actors, world, ui, or storage in uses');
+          return;
+        }
         if ((ship >>> 0) !== this.shipHandle) return;
         const pace = Math.max(1, Math.min(MOST_PACE, Math.round(times >>> 0)));
         if (pace === this.shipPace) return;
         this.shipPace = pace;
         this.outShipPace = pace;
+        if (this.shipHasDrawn) this.nextShipDrawMs = this.lastShipDrawMs + 1000 / pace;
       },
       osm_particles_emit: (ship, listPtr, count) => {
         if (!this.allow('effects', 'osm_particles_emit')) return;
@@ -1712,17 +1530,11 @@ export class ModRunner {
       // ---- API 1.1: Audio ----
       osm_sound_load: (packIdPtr, filePtr, channelRaw) => {
         if (!this.allow('audio', 'osm_sound_load')) return 0;
-        const rawPackId = (packIdPtr >>> 0) === 0 ? '' : (this.readCString(packIdPtr, 64) ?? '');
+        const rawPackId = this.readOptionalCString(packIdPtr, 64);
         const file = this.readCString(filePtr, 256);
         const channel = channelRaw >>> 0;
-        if (!file || !isSafePackFile(file) || channel > 2) return 0;
-        const isOwn = rawPackId === '' || rawPackId === this.manifest.id;
-        const bytes =
-          isOwn && Object.hasOwn(this.ownFiles, file)
-            ? this.ownFiles[file]
-            : rawPackId !== ''
-              ? this.assetPacks.get(rawPackId)?.files[file]
-              : undefined;
+        if (rawPackId === null || !file || !isSafePackFile(file) || channel > 4) return 0;
+        const bytes = this.resolvePackFile(rawPackId, file);
         if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_CLIP_BYTES) return 0;
         const packId = rawPackId || this.manifest.id;
         const used = this.soundPackBytes.get(packId) ?? 0;
@@ -1821,7 +1633,8 @@ export class ModRunner {
       osm_room_light_scale: (ship, roomNamePtr, r, g, b) => {
         if (!this.allow('lights', 'osm_room_light_scale')) return;
         if ((ship >>> 0) !== this.shipHandle) return;
-        const roomName = (roomNamePtr >>> 0) === 0 ? '' : (this.readCString(roomNamePtr, 128) ?? '');
+        const roomName = this.readOptionalCString(roomNamePtr, 128);
+        if (roomName === null) return;
         this.outRoomLightScales.push({
           roomName,
           rgb: [clampFinite(r, 0, 2), clampFinite(g, 0, 2), clampFinite(b, 0, 2)],
@@ -1832,7 +1645,8 @@ export class ModRunner {
       osm_parts_tagged: (ship, prefixPtr, outPtr, stride, most) => {
         if (!this.allow('parts', 'osm_parts_tagged')) return 0;
         if ((ship >>> 0) !== this.shipHandle) return 0;
-        const prefix = (prefixPtr >>> 0) === 0 ? '' : (this.readCString(prefixPtr, 128) ?? '');
+        const prefix = this.readOptionalCString(prefixPtr, 128);
+        if (prefix === null) return 0;
         const matching = prefix.length === 0 ? this.taggedParts : this.taggedParts.filter((tp) => tp.group.includes(prefix));
         const st = stride >>> 0;
         const m = most >>> 0;
@@ -1887,7 +1701,8 @@ export class ModRunner {
         const emissive = clampFinite(v.getFloat32(p + 36, true), 0, 4);
         const doubleSided = v.getUint32(p + 40, true) !== 0;
         const packIdPtr = v.getUint32(p + 44, true);
-        const packKey = packIdPtr !== 0 ? (this.readCString(packIdPtr, 64) ?? '') : '';
+        const packKey = this.readOptionalCString(packIdPtr, 64);
+        if (packKey === null) return 0;
 
         if (vertexCount === 0 || indexCount < 3 || indexCount % 3 !== 0) return 0;
         const tris = indexCount / 3;
@@ -1959,7 +1774,8 @@ export class ModRunner {
       // ---- API 1.1: Read-only asset packs ----
       osm_pack_list: (packTypePtr, outPtr, stride, most) => {
         if (!this.allow('packs', 'osm_pack_list')) return 0;
-        const wantedType = (packTypePtr >>> 0) === 0 ? '' : (this.readCString(packTypePtr, 32) ?? '');
+        const wantedType = this.readOptionalCString(packTypePtr, 32);
+        if (wantedType === null) return 0;
         const matching: string[] = [];
         for (const pack of this.assetPacks.values()) {
           if (wantedType.length === 0 || pack.packType === wantedType) matching.push(pack.id);
@@ -1979,7 +1795,8 @@ export class ModRunner {
       },
       osm_pack_file: (packIdPtr, filePtr, outPtr, most) => {
         if (!this.allow('packs', 'osm_pack_file')) return 0;
-        const rawPackId = (packIdPtr >>> 0) === 0 ? '' : (this.readCString(packIdPtr, 64) ?? '');
+        const rawPackId = this.readOptionalCString(packIdPtr, 64);
+        if (rawPackId === null) return 0;
         const file = this.readCString(filePtr, 256);
         if (!file || !isSafePackFile(file)) return 0;
         const isOwn = rawPackId === '' || rawPackId === this.manifest.id;
@@ -2017,7 +1834,7 @@ export class ModRunner {
         const decoded = decodePngToRgba(src, rp === 0);
         if (!decoded) return 0;
         const needBytes = decoded.width * decoded.height * 4;
-        if (needBytes > MAX_IMAGE_RGBA_BYTES) return 0;
+        if (needBytes > MAX_PNG_RGBA_BYTES) return 0;
         if (rp !== 0) {
           if (needBytes > maxOut || !this.hasBytes(rp, needBytes)) return 0;
           new Uint8Array(this.exports.memory.buffer, rp, needBytes).set(decoded.rgba);
@@ -2306,6 +2123,642 @@ export class ModRunner {
         if (id === 0) return 0;
         return this.playingVoices.has(id) ? 1 : 0;
       },
+
+      // ---- API 1.3: Actors, clips, navigation, UI, storage, spatial audio (33 imports) ----
+      osm_archetype_from_species: (descPtr) => {
+        if (!this.allow('actors', 'osm_archetype_from_species')) return 0;
+        const p = descPtr >>> 0;
+        if (p === 0 || !this.hasBytes(p, LAYOUT.OsmArchetypeDesc.bytes)) return 0;
+        const v = this.view();
+        const L = LAYOUT.OsmArchetypeDesc;
+        const rawOutfit = v.getUint32(p + L.outfit_kind[0], true);
+        if (rawOutfit > 4) return 0;
+        const scaleRaw = v.getFloat32(p + L.body_scale_hint[0], true);
+        const desc: ModArchetypeDesc = {
+          speciesKey: textAt(v, p + L.species_key[0], L.species_key[2]),
+          dnaHash: v.getUint32(p + L.dna_hash[0], true),
+          chroma: v.getUint32(p + L.chroma[0], true),
+          outfitKind: rawOutfit as 0 | 1 | 2 | 3 | 4,
+          accentRgbaPrimary: v.getUint32(p + L.accent_rgba_primary[0], true),
+          accentRgbaSecondary: v.getUint32(p + L.accent_rgba_secondary[0], true),
+          bodyScaleHint: Number.isFinite(scaleRaw) && scaleRaw > 0 ? scaleRaw : 1,
+          customPackId: textAt(v, p + L.custom_pack_id[0], L.custom_pack_id[2]),
+          customRigFile: textAt(v, p + L.custom_rig_file[0], L.custom_rig_file[2]),
+          outfitPackId: textAt(v, p + L.outfit_pack_id[0], L.outfit_pack_id[2]),
+          outfitTexFile: textAt(v, p + L.outfit_tex_file[0], L.outfit_tex_file[2]),
+        };
+
+        if (desc.customRigFile.length > 0) {
+          if (!isSafePackFile(desc.customRigFile)) return 0;
+          const osmmBytes = this.resolvePackFile(desc.customPackId, desc.customRigFile);
+          if (!osmmBytes || osmmBytes.byteLength === 0 || osmmBytes.byteLength > MAX_ASSET_FILE_BYTES) return 0;
+          const pngName = desc.customRigFile.replace(/\.osmm$/i, '.png');
+          const rawTex = pngName !== desc.customRigFile ? this.resolvePackFile(desc.customPackId, pngName) : undefined;
+          const textureBytes = rawTex && rawTex.byteLength > 0 && rawTex.byteLength <= MAX_ASSET_FILE_BYTES ? rawTex.slice() : null;
+          const handle = this.nextArchetypeHandle++;
+          this.archetypes.add(handle);
+          this.outArchetypes.push({ op: 'createRig', handle, desc, osmmBytes: osmmBytes.slice(), textureBytes });
+          return handle;
+        }
+
+        const handle = this.nextArchetypeHandle++;
+        this.archetypes.add(handle);
+        const defaultAlbedo =
+          desc.outfitKind === 0
+            ? 'outfit_civilian.png'
+            : desc.outfitKind === 1
+              ? 'outfit_uniform.png'
+              : desc.outfitKind === 4
+                ? 'outfit_workwear.png'
+                : '';
+        const defaultMask =
+          desc.outfitKind === 0
+            ? 'outfit_civilian_mask.png'
+            : desc.outfitKind === 1
+              ? 'outfit_uniform_mask.png'
+              : desc.outfitKind === 4
+                ? 'outfit_workwear_mask.png'
+                : '';
+        const texFile = desc.outfitTexFile || defaultAlbedo;
+        let outfitTexFile: string | null = null;
+        let outfitTexBytes: Uint8Array | null = null;
+        let outfitMaskFile: string | null = null;
+        let outfitMaskBytes: Uint8Array | null = null;
+        if (texFile.length > 0 && isSafePackFile(texFile)) {
+          const rawTex = this.resolvePackFile(desc.outfitPackId, texFile);
+          if (rawTex && rawTex.byteLength > 0 && rawTex.byteLength <= MAX_ASSET_FILE_BYTES) {
+            outfitTexFile = texFile;
+            outfitTexBytes = rawTex.slice();
+          }
+        }
+        const derivedMask =
+          desc.outfitTexFile && /\.png$/i.test(desc.outfitTexFile)
+            ? desc.outfitTexFile.replace(/\.png$/i, '_mask.png')
+            : '';
+        for (const candidate of [derivedMask, defaultMask]) {
+          if (!candidate || !isSafePackFile(candidate)) continue;
+          const rawMask = this.resolvePackFile(desc.outfitPackId, candidate);
+          if (rawMask && rawMask.byteLength > 0 && rawMask.byteLength <= MAX_ASSET_FILE_BYTES) {
+            outfitMaskFile = candidate;
+            outfitMaskBytes = rawMask.slice();
+            break;
+          }
+        }
+        this.outArchetypes.push({
+          op: 'createSpecies',
+          handle,
+          desc,
+          ...(outfitTexFile ? { outfitTexFile, outfitTexBytes } : {}),
+          ...(outfitMaskFile ? { outfitMaskFile, outfitMaskBytes } : {}),
+        });
+        return handle;
+      },
+      osm_archetype_ready: (arch) => {
+        if (!this.allow('actors', 'osm_archetype_ready')) return 0;
+        const id = arch >>> 0;
+        return this.archetypes.has(id) && this.readyArchetypes.has(id) ? 1 : 0;
+      },
+      osm_archetype_free: (arch) => {
+        if (!this.allow('actors', 'osm_archetype_free')) return;
+        const id = arch >>> 0;
+        if (!this.archetypes.delete(id)) return;
+        this.readyArchetypes.delete(id);
+        this.outArchetypes.push({ op: 'free', handle: id });
+      },
+      osm_clip_load: (packIdPtr, filePtr) => {
+        if (!this.allow('actors', 'osm_clip_load')) return 0;
+        const rawPackId = this.readOptionalCString(packIdPtr, 64);
+        const file = this.readCString(filePtr, 256);
+        if (rawPackId === null || !file || !isSafePackFile(file)) return 0;
+        const bytes = this.resolvePackFile(rawPackId, file);
+        if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_CLIP_BYTES || !isValidOsma(bytes)) return 0;
+        const handle = this.nextClipHandle++;
+        this.clips.add(handle);
+        this.outClips.push({ handle, bytes: bytes.slice(), file });
+        return handle;
+      },
+      osm_actors_submit: (frameKind, frameHandle, listPtr, stride, count) => {
+        if (!this.allow('actors', 'osm_actors_submit')) return 0;
+        const fk = frameKind >>> 0;
+        const fh = frameHandle >>> 0;
+        if (fk !== OSM_FRAME_SHIP || fh !== this.shipHandle) return 0;
+        const n = Math.min(count >>> 0, MAX_ACTOR_BATCH);
+        const st = stride >>> 0;
+        const p = listPtr >>> 0;
+        const instances: ModActorInstance[] = [];
+        if (n > 0 && st >= LAYOUT.OsmActorInstance.bytes && this.hasBytes(p, n * st)) {
+          const v = this.view();
+          for (let i = 0; i < n; i++) {
+            const b = p + i * st;
+            const xform = new Float32Array(12);
+            for (let k = 0; k < 12; k++) xform[k] = v.getFloat32(b + 8 + k * 4, true);
+            if (!allFinite(xform)) continue;
+            instances.push({
+              actorId: v.getUint32(b, true),
+              archetype: v.getUint32(b + 4, true),
+              xform,
+              clipA: v.getUint32(b + 56, true),
+              clipB: v.getUint32(b + 60, true),
+              phaseA: v.getFloat32(b + 64, true),
+              phaseB: v.getFloat32(b + 68, true),
+              blend: clampFinite(v.getFloat32(b + 72, true), 0, 1),
+              headYaw: clampFinite(v.getFloat32(b + 76, true), -Math.PI, Math.PI),
+              headPitch: clampFinite(v.getFloat32(b + 80, true), -Math.PI, Math.PI),
+              tintRgba: v.getUint32(b + 84, true),
+              light: [
+                v.getFloat32(b + 88, true),
+                v.getFloat32(b + 92, true),
+                v.getFloat32(b + 96, true),
+                v.getFloat32(b + 100, true),
+              ],
+              propMesh: v.getUint32(b + 104, true),
+              flags: v.getUint32(b + 108, true),
+            });
+          }
+        }
+        const idx = this.outActors.findIndex((b) => b.frameKind === fk && b.frameHandle === fh);
+        const batch: ModActorBatchCmd = { frameKind: fk, frameHandle: fh, instances };
+        if (idx >= 0) this.outActors[idx] = batch;
+        else this.outActors.push(batch);
+        return instances.length;
+      },
+      osm_ship_walk_rooms: (ship, outPtr, stride, most) => {
+        if (!this.allow('world', 'osm_ship_walk_rooms')) return 0;
+        if ((ship >>> 0) !== this.shipHandle || !this.walkSnapshot) return 0;
+        const list = this.walkSnapshot.rooms;
+        const st = stride >>> 0;
+        const m = most >>> 0;
+        const p = outPtr >>> 0;
+        if (p !== 0 && m > 0 && st > 0 && list.length > 0) {
+          const n = Math.min(list.length, m);
+          if (this.hasBytes(p, n * st)) {
+            const v = this.view();
+            const L = LAYOUT.OsmWalkRoom;
+            for (let i = 0; i < n; i++) {
+              const r = list[i]!;
+              const b = p + i * st;
+              new Uint8Array(v.buffer, v.byteOffset + b, Math.min(st, L.bytes)).fill(0);
+              if (L.room_id[0] + 4 <= st) v.setUint32(b + L.room_id[0], r.roomId >>> 0, true);
+              if (L.name[0] < st) putText(v, b + L.name[0], Math.min(L.name[2], st - L.name[0]), r.name);
+              if (L.room_type[0] + 4 <= st) v.setUint32(b + L.room_type[0], r.roomType >>> 0, true);
+              if (L.access[0] + 4 <= st) v.setUint32(b + L.access[0], r.access >>> 0, true);
+              if (L.gravity_type[0] + 4 <= st) v.setUint32(b + L.gravity_type[0], r.gravityType >>> 0, true);
+              putVec3(v, b, st, L.gravity_up[0], r.gravityUp);
+              if (L.air[0] + 4 <= st) v.setFloat32(b + L.air[0], r.air, true);
+              if (L.light_state[0] + 4 <= st) v.setUint32(b + L.light_state[0], r.lightState >>> 0, true);
+              if (L.sunlit[0] + 4 <= st) v.setUint32(b + L.sunlit[0], r.sunlit >>> 0, true);
+              putVec3(v, b, st, L.bbox_min[0], r.bboxMin);
+              putVec3(v, b, st, L.bbox_max[0], r.bboxMax);
+            }
+          }
+        }
+        return list.length;
+      },
+      osm_ship_walk_edges: (ship, outPtr, stride, most) => {
+        if (!this.allow('world', 'osm_ship_walk_edges')) return 0;
+        if ((ship >>> 0) !== this.shipHandle || !this.walkSnapshot) return 0;
+        const list = this.walkSnapshot.edges;
+        const st = stride >>> 0;
+        const m = most >>> 0;
+        const p = outPtr >>> 0;
+        if (p !== 0 && m > 0 && st > 0 && list.length > 0) {
+          const n = Math.min(list.length, m);
+          if (this.hasBytes(p, n * st)) {
+            const v = this.view();
+            const L = LAYOUT.OsmWalkEdge;
+            for (let i = 0; i < n; i++) {
+              const e = list[i]!;
+              const b = p + i * st;
+              new Uint8Array(v.buffer, v.byteOffset + b, Math.min(st, L.bytes)).fill(0);
+              if (L.edge_id[0] + 4 <= st) v.setUint32(b + L.edge_id[0], e.edgeId >>> 0, true);
+              if (L.edge_kind[0] + 4 <= st) v.setUint32(b + L.edge_kind[0], e.edgeKind >>> 0, true);
+              if (L.from_room[0] + 4 <= st) v.setUint32(b + L.from_room[0], e.fromRoom >>> 0, true);
+              if (L.to_room[0] + 4 <= st) v.setUint32(b + L.to_room[0], e.toRoom >>> 0, true);
+              if (L.part_id[0] + 4 <= st) v.setUint32(b + L.part_id[0], e.partId >>> 0, true);
+              putVec3(v, b, st, L.p0[0], e.p0);
+              putVec3(v, b, st, L.p1[0], e.p1);
+              if (L.access[0] + 4 <= st) v.setUint32(b + L.access[0], e.access >>> 0, true);
+              if (L.open[0] + 4 <= st) v.setUint32(b + L.open[0], e.open >>> 0, true);
+              if (L.locked[0] + 4 <= st) v.setUint32(b + L.locked[0], e.locked >>> 0, true);
+              if (L.lift_id[0] + 4 <= st) v.setUint32(b + L.lift_id[0], e.liftId >>> 0, true);
+              if (L.stop_index[0] + 4 <= st) v.setUint32(b + L.stop_index[0], e.stopIndex >>> 0, true);
+              if (L.stop_name[0] < st) putText(v, b + L.stop_name[0], Math.min(L.stop_name[2], st - L.stop_name[0]), e.stopName);
+              putVec3(v, b, st, L.gravity_up[0], e.gravityUp);
+            }
+          }
+        }
+        return list.length;
+      },
+      osm_ship_walk_spots: (ship, outPtr, stride, most) => {
+        if (!this.allow('world', 'osm_ship_walk_spots')) return 0;
+        if ((ship >>> 0) !== this.shipHandle || !this.walkSnapshot) return 0;
+        const list = this.walkSnapshot.spots;
+        const st = stride >>> 0;
+        const m = most >>> 0;
+        const p = outPtr >>> 0;
+        if (p !== 0 && m > 0 && st > 0 && list.length > 0) {
+          const n = Math.min(list.length, m);
+          if (this.hasBytes(p, n * st)) {
+            const v = this.view();
+            const L = LAYOUT.OsmWalkSpot;
+            for (let i = 0; i < n; i++) {
+              const s = list[i]!;
+              const b = p + i * st;
+              new Uint8Array(v.buffer, v.byteOffset + b, Math.min(st, L.bytes)).fill(0);
+              if (L.spot_id[0] + 4 <= st) v.setUint32(b + L.spot_id[0], s.spotId >>> 0, true);
+              if (L.spot_kind[0] + 4 <= st) v.setUint32(b + L.spot_kind[0], s.spotKind >>> 0, true);
+              if (L.room_id[0] + 4 <= st) v.setUint32(b + L.room_id[0], s.roomId >>> 0, true);
+              if (L.part_id[0] + 4 <= st) v.setUint32(b + L.part_id[0], s.partId >>> 0, true);
+              putVec3(v, b, st, L.pos[0], s.pos);
+              putVec3(v, b, st, L.facing[0], s.facing);
+              if (L.posture[0] + 4 <= st) v.setUint32(b + L.posture[0], s.posture >>> 0, true);
+              if (L.occupied[0] + 4 <= st) v.setUint32(b + L.occupied[0], s.occupied >>> 0, true);
+              putVec3(v, b, st, L.gravity_up[0], s.gravityUp);
+              if (L.berth_type[0] + 4 <= st) v.setUint32(b + L.berth_type[0], s.berthType >>> 0, true);
+              if (L.flags[0] + 4 <= st) v.setUint32(b + L.flags[0], s.flags >>> 0, true);
+            }
+          }
+        }
+        return list.length;
+      },
+      osm_ship_floor_sample: (ship, atPtr, upPtr, outPtr) => {
+        if (!this.allow('world', 'osm_ship_floor_sample')) return 0;
+        if ((ship >>> 0) !== this.shipHandle || !this.walkSnapshot) return 0;
+        const ap = atPtr >>> 0;
+        const op = outPtr >>> 0;
+        if (ap === 0 || op === 0 || !this.hasBytes(ap, 12) || !this.hasBytes(op, 4)) return 0;
+        const v = this.view();
+        const size = v.getUint32(op, true);
+        if (size < 4 || !this.hasBytes(op, size)) return 0;
+        const room = Math.min(size, LAYOUT.OsmFloorSample.bytes);
+        new Uint8Array(v.buffer, v.byteOffset + op, room).fill(0);
+        v.setUint32(op, size, true);
+
+        const ax = v.getFloat32(ap, true);
+        const ay = v.getFloat32(ap + 4, true);
+        const az = v.getFloat32(ap + 8, true);
+        let ux = 0;
+        let uy = 0;
+        let uz = 1;
+        const up = upPtr >>> 0;
+        if (up !== 0 && this.hasBytes(up, 12)) {
+          const rx = v.getFloat32(up, true);
+          const ry = v.getFloat32(up + 4, true);
+          const rz = v.getFloat32(up + 8, true);
+          const ul = Math.hypot(rx, ry, rz);
+          if (Number.isFinite(ul) && ul > 1e-4) {
+            ux = rx / ul;
+            uy = ry / ul;
+            uz = rz / ul;
+          }
+        }
+        if (!allFinite([ax, ay, az, ux, uy, uz])) return 0;
+
+        const queryH = ax * ux + ay * uy + az * uz;
+        let bestH = -Infinity;
+        let bestRoomId = 0;
+        let bestN: readonly [number, number, number] = [ux, uy, uz];
+        let hit = false;
+
+        const roomGrids = this.walkSnapshot.roomGrids;
+        if (roomGrids && roomGrids.length > 0) {
+          for (const g of roomGrids) {
+            const align = g.up[0] * ux + g.up[1] * uy + g.up[2] * uz;
+            if (align <= 0.85) continue;
+            const gu = ax * g.right[0] + ay * g.right[1] + az * g.right[2];
+            const gv = ax * g.forward[0] + ay * g.forward[1] + az * g.forward[2];
+            const gx = Math.floor((gu - g.originU) / g.cellSize);
+            const gy = Math.floor((gv - g.originV) / g.cellSize);
+            if (gx < 0 || gy < 0 || gx >= g.width || gy >= g.height) continue;
+            const idx = gy * g.width + gx;
+            if ((g.walkable[idx] ?? 0) === 0) continue;
+            const h = g.heights[idx]!;
+            if (!Number.isFinite(h) || h > queryH + 2.5) continue;
+            if (!hit || h > bestH) {
+              hit = true;
+              bestH = h;
+              bestRoomId = g.roomId;
+              bestN = g.up;
+            }
+          }
+        } else {
+          const floors = this.walkSnapshot.floors ?? [];
+          const verts = this.walkSnapshot.floorVerts;
+          const barriers = this.walkSnapshot.barriers ?? [];
+          const barrierVerts = this.walkSnapshot.barrierVerts;
+          if (!verts || floors.length === 0) return 0;
+
+          for (const fl of floors) {
+            const denom = fl.normal[0] * ux + fl.normal[1] * uy + fl.normal[2] * uz;
+            if (denom <= 0.65) continue;
+            const t = (fl.planeD - (fl.normal[0] * ax + fl.normal[1] * ay + fl.normal[2] * az)) / denom;
+            // Project downward along -up (allowing +2.5 ft step-up above feet).
+            if (t > 2.5) continue;
+            const px = ax + ux * t;
+            const py = ay + uy * t;
+            const pz = az + uz * t;
+            if (px < fl.min[0] - 1e-3 || px > fl.max[0] + 1e-3 ||
+                py < fl.min[1] - 1e-3 || py > fl.max[1] + 1e-3 ||
+                pz < fl.min[2] - 1e-3 || pz > fl.max[2] + 1e-3) {
+              continue;
+            }
+            const base = fl.vertOffset * 3;
+            if (fl.vertCount < 3 || base + 9 > verts.length) continue;
+            if (
+              !pointInTri3D(
+                px, py, pz,
+                verts[base]!, verts[base + 1]!, verts[base + 2]!,
+                verts[base + 3]!, verts[base + 4]!, verts[base + 5]!,
+                verts[base + 6]!, verts[base + 7]!, verts[base + 8]!,
+              )
+            ) {
+              continue;
+            }
+            if (isColumnBlockedByBarrier(px, py, pz, ux, uy, uz, barriers, barrierVerts)) {
+              continue;
+            }
+            const h = queryH + t;
+            if (!hit || h > bestH) {
+              hit = true;
+              bestH = h;
+              bestRoomId = fl.roomId;
+              bestN = fl.normal;
+            }
+          }
+        }
+
+        if (!hit) return 0;
+        const L = LAYOUT.OsmFloorSample;
+        const matchedRoom = this.walkSnapshot.rooms.find((r) => r.roomId === bestRoomId);
+        if (L.floor_z[0] + 4 <= room) v.setFloat32(op + L.floor_z[0], bestH, true);
+        putVec3(v, op, room, L.normal[0], bestN);
+        if (L.ceiling_z[0] + 4 <= room) {
+          v.setFloat32(op + L.ceiling_z[0], matchedRoom ? matchedRoom.bboxMax[2] : bestH + 8, true);
+        }
+        if (L.room_id[0] + 4 <= room) v.setUint32(op + L.room_id[0], bestRoomId >>> 0, true);
+        if (matchedRoom && L.room_name[0] + L.room_name[2] <= room) {
+          putText(v, op + L.room_name[0], L.room_name[2], matchedRoom.name);
+        }
+        if (L.in_gravity_well[0] + 4 <= room) {
+          v.setUint32(op + L.in_gravity_well[0], matchedRoom && matchedRoom.gravityType > 0 ? 1 : 0, true);
+        }
+        if (L.has_floor[0] + 4 <= room) v.setUint32(op + L.has_floor[0], 1, true);
+        return 1;
+      },
+      osm_ship_roster: (ship, outPtr, stride, most) => {
+        if (!this.allow('world', 'osm_ship_roster')) return 0;
+        if ((ship >>> 0) !== this.shipHandle) return 0;
+        const list: readonly ModRosterEntry[] = this.previewData.roster ?? [];
+        const st = stride >>> 0;
+        const m = most >>> 0;
+        const p = outPtr >>> 0;
+        if (p !== 0 && m > 0 && st > 0 && list.length > 0 && this.hasBytes(p, Math.min(list.length, m) * st)) {
+          const v = this.view();
+          const L = LAYOUT.OsmRosterEntry;
+          const n = Math.min(list.length, m);
+          for (let i = 0; i < n; i++) {
+            const e = list[i]!;
+            const b = p + i * st;
+            new Uint8Array(v.buffer, v.byteOffset + b, Math.min(st, L.bytes)).fill(0);
+            if (L.berth_id[0] + 4 <= st) v.setUint32(b + L.berth_id[0], e.berthId >>> 0, true);
+            if (L.occ_id[0] + 4 <= st) v.setUint32(b + L.occ_id[0], e.occId >>> 0, true);
+            if (L.occ_name[0] < st) putText(v, b + L.occ_name[0], Math.min(L.occ_name[2], st - L.occ_name[0]), e.occName);
+            if (L.berth_type[0] + 4 <= st) v.setUint32(b + L.berth_type[0], e.berthType >>> 0, true);
+            if (L.role[0] + 4 <= st) v.setUint32(b + L.role[0], e.role >>> 0, true);
+            if (L.species_key[0] < st) putText(v, b + L.species_key[0], Math.min(L.species_key[2], st - L.species_key[0]), e.speciesKey);
+            if (L.flags[0] + 4 <= st) v.setUint32(b + L.flags[0], e.flags >>> 0, true);
+          }
+        }
+        return list.length;
+      },
+      osm_empire_person_name: (_empireId, seed, _sex, outPtr, most) => {
+        if (!this.allow('world', 'osm_empire_person_name')) return 0;
+        const p = outPtr >>> 0;
+        const m = most >>> 0;
+        if (p === 0 || m === 0 || !this.hasBytes(p, m)) return 0;
+        const name = classicPersonName(seed >>> 0);
+        const enc = new TextEncoder().encode(name);
+        const n = Math.min(enc.byteLength, m - 1);
+        const dst = new Uint8Array(this.exports.memory.buffer, p, m);
+        dst.fill(0);
+        dst.set(enc.subarray(0, n), 0);
+        return n;
+      },
+      // City / building / world-frame queries return 0 cleanly in Preview.
+      osm_city_info: () => 0,
+      osm_city_buildings: () => 0,
+      osm_world_roads: () => 0,
+      osm_city_fences: () => 0,
+      osm_building_walk_rooms: () => 0,
+      osm_building_walk_edges: () => 0,
+      osm_building_walk_spots: () => 0,
+      osm_building_parts_tagged: () => 0,
+      osm_world_surface_sample: () => 0,
+      osm_world_frame: () => 0,
+      osm_server_actors: (outPtr, stride, most) => {
+        if (!this.allow('actors', 'osm_server_actors')) return 0;
+        const list = this.walkSnapshot?.serverActors ?? [];
+        const st = stride >>> 0;
+        const m = most >>> 0;
+        const p = outPtr >>> 0;
+        if (p !== 0 && m > 0 && st > 0 && list.length > 0 && this.hasBytes(p, Math.min(list.length, m) * st)) {
+          const v = this.view();
+          const L = LAYOUT.OsmServerActor;
+          const n = Math.min(list.length, m);
+          for (let i = 0; i < n; i++) {
+            const a = list[i]!;
+            const b = p + i * st;
+            new Uint8Array(v.buffer, v.byteOffset + b, Math.min(st, L.bytes)).fill(0);
+            if (L.atom_id[0] + 4 <= st) v.setUint32(b + L.atom_id[0], a.atomId >>> 0, true);
+            if (L.parent_kind[0] + 4 <= st) v.setUint32(b + L.parent_kind[0], a.parentKind >>> 0, true);
+            if (L.parent_handle[0] + 4 <= st) v.setUint32(b + L.parent_handle[0], a.parentHandle >>> 0, true);
+            putVec3(v, b, st, L.pos[0], a.pos);
+            if (L.yaw[0] + 4 <= st) v.setFloat32(b + L.yaw[0], a.yaw, true);
+            if (L.speed[0] + 4 <= st) v.setFloat32(b + L.speed[0], a.speed, true);
+            if (L.npc_role[0] + 4 <= st) v.setUint32(b + L.npc_role[0], a.npcRole >>> 0, true);
+            if (L.station_id[0] + 4 <= st) v.setUint32(b + L.station_id[0], a.stationId >>> 0, true);
+            if (L.posture[0] + 4 <= st) v.setUint32(b + L.posture[0], a.posture >>> 0, true);
+            if (L.species_key[0] < st) putText(v, b + L.species_key[0], Math.min(L.species_key[2], st - L.species_key[0]), a.speciesKey);
+            if (L.chroma[0] + 4 <= st) v.setUint32(b + L.chroma[0], a.chroma >>> 0, true);
+            if (L.flags[0] + 4 <= st) v.setUint32(b + L.flags[0], a.flags >>> 0, true);
+          }
+        }
+        return list.length;
+      },
+      osm_server_actor_cue: (atomId, cuePtr) => {
+        if (!this.allow('actors', 'osm_server_actor_cue')) return 0;
+        const id = atomId >>> 0;
+        const p = cuePtr >>> 0;
+        if (id === 0 || p === 0 || !this.hasBytes(p, LAYOUT.OsmActorCue.bytes)) return 0;
+        const v = this.view();
+        const text = textAt(v, p + LAYOUT.OsmActorCue.bubble_text[0], LAYOUT.OsmActorCue.bubble_text[2]);
+        const dur = clampFinite(v.getFloat32(p + LAYOUT.OsmActorCue.bubble_duration_s[0], true), 0, 15);
+        if (text.length > 0 && dur > 0) {
+          this.outBubbles.push({ actorId: id, text, durationS: dur, style: 0 });
+        }
+        return 1;
+      },
+      osm_server_walker_mode: () => 0,
+      osm_player_view: (outPtr) => {
+        if (!this.allow('ui', 'osm_player_view')) return 0;
+        if (!this.playerView) return 0;
+        const p = outPtr >>> 0;
+        if (p === 0 || !this.hasBytes(p, 4)) return 0;
+        const v = this.view();
+        const size = v.getUint32(p, true);
+        if (size < 4 || !this.hasBytes(p, size)) return 0;
+        const room = Math.min(size, LAYOUT.OsmPlayerView.bytes);
+        new Uint8Array(v.buffer, v.byteOffset + p, room).fill(0);
+        v.setUint32(p, size, true);
+        const L = LAYOUT.OsmPlayerView;
+        if (L.parent_kind[0] + 4 <= room) v.setUint32(p + L.parent_kind[0], this.playerView.parentKind >>> 0, true);
+        if (L.parent_handle[0] + 4 <= room) v.setUint32(p + L.parent_handle[0], this.playerView.parentHandle >>> 0, true);
+        putVec3(v, p, room, L.pos[0], this.playerView.pos);
+        putVec3(v, p, room, L.eye[0], this.playerView.eye);
+        putVec3(v, p, room, L.look[0], this.playerView.look);
+        if (L.room_name[0] + L.room_name[2] <= room) putText(v, p + L.room_name[0], L.room_name[2], this.playerView.roomName);
+        if (L.flags[0] + 4 <= room) v.setUint32(p + L.flags[0], this.playerView.flags >>> 0, true);
+        return 1;
+      },
+      osm_speech_bubble: (actorId, textPtr, durationS, style) => {
+        if (!this.allow('ui', 'osm_speech_bubble')) return 0;
+        const text = this.readCString(textPtr, MAX_BUBBLE_BYTES);
+        if (text === null) return 0;
+        this.outBubbles.push({
+          actorId: actorId >>> 0,
+          text,
+          durationS: clampFinite(durationS, 0, 15),
+          style: style >>> 0,
+        });
+        return 1;
+      },
+      osm_ui_prompt: (actorId, keyLabelPtr, textPtr) => {
+        if (!this.allow('ui', 'osm_ui_prompt')) return;
+        const id = actorId >>> 0;
+        const rawKey = this.readOptionalCString(keyLabelPtr, 16);
+        const text = this.readOptionalCString(textPtr, 96);
+        if (rawKey === null || text === null) return;
+        const keyLabel = (keyLabelPtr >>> 0) === 0 || rawKey.length === 0 ? 'E' : rawKey;
+        if (id === 0 || text.length === 0) this.outPrompt = null;
+        else this.outPrompt = { actorId: id, keyLabel, text };
+      },
+      osm_ui_card_open: (cardPtr) => {
+        if (!this.allow('ui', 'osm_ui_card_open')) return 0;
+        const p = cardPtr >>> 0;
+        if (p === 0 || !this.hasBytes(p, 4)) return 0;
+        const v = this.view();
+        const size = v.getUint32(p, true);
+        if (size < LAYOUT.OsmDialogueCard.bytes || !this.hasBytes(p, LAYOUT.OsmDialogueCard.bytes)) return 0;
+        const L = LAYOUT.OsmDialogueCard;
+        const choiceCount = Math.min(4, v.getUint32(p + L.choice_count[0], true));
+        const choices: string[] = [];
+        for (let i = 0; i < choiceCount; i++) {
+          choices.push(textAt(v, p + L.choices[0] + i * 64, 64));
+        }
+        this.outCard = {
+          open: true,
+          actorId: v.getUint32(p + L.actor_id[0], true),
+          speaker: textAt(v, p + L.speaker[0], L.speaker[2]),
+          subtitle: textAt(v, p + L.subtitle[0], L.subtitle[2]),
+          body: textAt(v, p + L.body[0], L.body[2]),
+          choices,
+          flags: v.getUint32(p + L.flags[0], true),
+        };
+        return 1;
+      },
+      osm_ui_card_close: () => {
+        if (!this.allow('ui', 'osm_ui_card_close')) return;
+        this.outCard = { open: false };
+      },
+      osm_store_get: (keyPtr, outPtr, most) => {
+        if (!this.allow('storage', 'osm_store_get')) return 0;
+        const key = this.readCString(keyPtr, 128);
+        if (key === null || !isValidStoreKey(key)) return 0;
+        const val = this.store.get(key);
+        if (!val) return 0;
+        const p = outPtr >>> 0;
+        const m = most >>> 0;
+        if (p !== 0 && m > 0) {
+          const n = Math.min(val.byteLength, m);
+          if (!this.hasBytes(p, n)) return 0;
+          new Uint8Array(this.exports.memory.buffer, p, n).set(val.subarray(0, n));
+        }
+        return val.byteLength;
+      },
+      osm_store_set: (keyPtr, dataPtr, len) => {
+        if (!this.allow('storage', 'osm_store_set')) return 0;
+        const key = this.readCString(keyPtr, 128);
+        const size = len >>> 0;
+        if (key === null || !isValidStoreKey(key)) return 0;
+        if (size > MAX_STORE_KEY_BYTES) return 0;
+        const existing = this.store.get(key);
+        const nextCount = existing ? this.store.size : this.store.size + 1;
+        if (nextCount > MAX_STORE_KEYS) return 0;
+        const nextTotal = this.storeBytes - (existing ? existing.byteLength : 0) + size;
+        if (nextTotal > MAX_STORE_TOTAL_BYTES) return 0;
+        const data = size === 0 ? new Uint8Array(0) : this.readU8s(dataPtr, size);
+        if (!data) return 0;
+        this.store.set(key, data);
+        this.storeBytes = nextTotal;
+        this.outStorageDeltas.push({ op: 'set', key, data: data.slice() });
+        return 1;
+      },
+      osm_store_del: (keyPtr) => {
+        if (!this.allow('storage', 'osm_store_del')) return 0;
+        const key = this.readCString(keyPtr, 128);
+        if (key === null || !isValidStoreKey(key)) return 0;
+        const existing = this.store.get(key);
+        if (!existing) return 0;
+        this.store.delete(key);
+        this.storeBytes = Math.max(0, this.storeBytes - existing.byteLength);
+        this.outStorageDeltas.push({ op: 'del', key });
+        return 1;
+      },
+      osm_store_list: (prefixPtr, outPtr, stride, most) => {
+        if (!this.allow('storage', 'osm_store_list')) return 0;
+        const prefix = this.readOptionalCString(prefixPtr, 128);
+        if (prefix === null || !isValidStorePrefix(prefix)) return 0;
+        const keys: string[] = [];
+        for (const k of this.store.keys()) {
+          if (k.startsWith(prefix)) keys.push(k);
+        }
+        keys.sort();
+        const st = stride >>> 0;
+        const m = most >>> 0;
+        const p = outPtr >>> 0;
+        if (p !== 0 && m > 0 && st > 0 && keys.length > 0) {
+          const n = Math.min(keys.length, m);
+          if (this.hasBytes(p, n * st)) {
+            const v = this.view();
+            for (let i = 0; i < n; i++) putText(v, p + i * st, st, keys[i]!);
+          }
+        }
+        return keys.length;
+      },
+      osm_sound_play_in: (sound, frameKind, frameHandle, atPtr, gain, pitch, flags) => {
+        if (!this.allow('audio', 'osm_sound_play_in')) return 0;
+        if ((frameKind >>> 0) !== OSM_FRAME_SHIP || (frameHandle >>> 0) !== this.shipHandle) return 0;
+        const handle = sound >>> 0;
+        if (!this.soundHandles.has(handle)) return 0;
+        let at: Vec3 | null = null;
+        if ((atPtr >>> 0) !== 0) {
+          const xyz = this.readFloats(atPtr, 3);
+          if (!xyz || !allFinite(xyz)) return 0;
+          at = [xyz[0]!, xyz[1]!, xyz[2]!];
+        }
+        const voice = this.nextVoiceHandle++;
+        this.outAudio.push({
+          op: 'play',
+          voice,
+          handle,
+          ship: this.shipHandle,
+          at,
+          gain: clampFinite(gain, 0, 4),
+          pitch: clampFinite(pitch, 0.1, 4),
+          loop: ((flags >>> 0) & 1) !== 0,
+        });
+        return voice;
+      },
     };
   }
 }
@@ -2357,6 +2810,30 @@ export function arraysOf(p: ModPictures): readonly ArrayBuffer[] {
           add(cmd.mat4);
         }
       }
+    }
+  }
+  if (p.archetypes) {
+    for (const cmd of p.archetypes) {
+      if (cmd.op === 'createRig') {
+        add(cmd.osmmBytes);
+        if (cmd.textureBytes) add(cmd.textureBytes);
+      } else if (cmd.op === 'createSpecies') {
+        if (cmd.outfitTexBytes) add(cmd.outfitTexBytes);
+        if (cmd.outfitMaskBytes) add(cmd.outfitMaskBytes);
+      }
+    }
+  }
+  if (p.clips) {
+    for (const c of p.clips) add(c.bytes);
+  }
+  if (p.actors) {
+    for (const batch of p.actors) {
+      for (const inst of batch.instances) add(inst.xform);
+    }
+  }
+  if (p.storageDeltas) {
+    for (const d of p.storageDeltas) {
+      if (d.op === 'set') add(d.data);
     }
   }
   return [...seen];

@@ -167,7 +167,7 @@ export function createDevFoldersPanel(opts?: {
     'button',
     'mods-dev-add-btn',
     'Add Dev Folder…',
-    'padding:4px 10px;border-radius:4px;border:1px solid var(--line-strong);background:var(--bg-hover);color:var(--text-strong);cursor:pointer;font-size:12px;',
+    'padding:4px 12px;border-radius:4px;border:1px solid var(--line-strong);background:var(--bg-hover);color:var(--text-strong);cursor:pointer;font-size:12px;',
   );
   addBtn.type = 'button';
   addBtn.setAttribute('data-testid', 'dev-folders-add');
@@ -176,7 +176,7 @@ export function createDevFoldersPanel(opts?: {
     'button',
     'mods-dev-reload-btn',
     'Validate & Reload All',
-    'padding:4px 10px;border-radius:4px;border:1px solid var(--accent-strong);background:var(--accent);color:var(--on-accent);cursor:pointer;font-size:12px;font-weight:600;',
+    'padding:4px 12px;border-radius:4px;border:1px solid var(--accent-strong);background:var(--accent);color:var(--on-accent);cursor:pointer;font-size:12px;font-weight:600;',
   );
   reloadBtn.type = 'button';
   reloadBtn.setAttribute('data-testid', 'dev-folders-reload');

@@ -1,10 +1,10 @@
 # Drydock Mods
 
-Mods and asset packs for [OpenShores](https://openshores.net) / Shores of Hazeron and [Drydock](https://github.com/ShadowVolt/drydock-soh) (API 1.2).
+Mods and asset packs for [OpenShores](https://openshores.net) / Shores of Hazeron and [Drydock](https://github.com/ShadowVolt/drydock-soh) (API 1.3).
 
 Drydock Mods supports two authoring tracks:
 
-- **Data-Only Asset Packs** — Scaffold **Voice**, **Klaxon**, **3D Model Rig**, and declarative **Display** packs with `tools/osm-sdk.mjs` (`voice-pack`, `klaxon-pack`, `model-pack`, `display-pack`), test live via Drydock's **Mods Manager › Advanced › Dev Mod Folders**, and optionally bundle signed packs inside `.SoH` ships.
+- **Data-Only Asset Packs** — Scaffold **Voice**, **Klaxon**, **3D Model Rig**, and declarative **Display** packs (and author `"npc"` expansion packs via `api/npc.schema.json`) with `tools/osm-sdk.mjs`, convert skeletal assets with `convert-glb` / `compile-anim`, test live via Drydock's **Mods Manager › Advanced › Dev Mod Folders**, and optionally bundle signed packs inside `.SoH` ships.
 - **Code Mods (C99 / C++17)** — Write a mod once against `api/osm.h` using `tools/osm-sdk.mjs` (or `kit/build.sh`) to target the Windows hook (`.dll`), Linux x86_64 hook (`.so`), and Drydock Preview (`.wasm`). Code mods can also declare placeable `objects[]` and attachable `behaviors[]` in `mod.json` so Drydock exposes them natively across Furnish, Model, Surface, Outliner, Inspector, and 3D viewport overlays.
 
 ## Platforms
@@ -14,7 +14,7 @@ Drydock Mods supports two authoring tracks:
 | Windows client hook | `<id>.dll` | `native` | MinGW-w64 GCC 11+ (static runtime, x86_64) |
 | Linux client hook | `<id>.so` | `native_linux` | GCC 11+ x86_64 (`-fPIC -fvisibility=hidden`) |
 | Drydock Preview | `<id>.wasm` | `preview` | wasi-sdk 25+ (`wasm32-wasip1`, `osm` imports only) |
-| Data-only asset packs | JSON + `.ogg`/`.wav`/`.osmm`/`.png` | `native: null`, `preview: null` | Hook + Drydock Preview |
+| Data-only asset packs | JSON + `.ogg`/`.wav`/`.osmm`/`.osma`/`.png` | `native: null`, `preview: null` | Hook + Drydock Preview |
 
 Mods compiled against `api/osm.h` never call the game's internal code directly. A new client build requires an updated hook and no mod rebuild (engine-hooking [mixins](docs/mixins.md) are the explicit opt-in exception).
 
@@ -47,6 +47,10 @@ node tools/osm-sdk.mjs validate ./my-fx
 
 # 4. Create a deterministic .zip release archive and print its SHA-256 + catalog snippet
 node tools/osm-sdk.mjs pack ./my-fx --out ./dist/myfx-1.0.0.zip
+
+# 5. Convert skeletal glTF/GLB assets to .osmm v2 + .osma clips, or compile JSON clips to .osma
+node tools/osm-sdk.mjs convert-glb ./rig.glb --out ./rig.osmm --anims ./anims
+node tools/osm-sdk.mjs compile-anim ./idle.json --out ./anim_idle.osma
 ```
 
 You can also build the built-in kit mods directly:
@@ -64,9 +68,9 @@ TARGETS=dll,wasm kit/build.sh kit/empty
 | Guide | What It Covers |
 |---|---|
 | [Getting Started](docs/getting-started.md) | First 10 minutes for data-only asset pack and C/C++ mod authors, Drydock Dev Mod Folders, Preview, and Play with Mods |
-| [OSM API 1.2 Reference](docs/osm-api.md) | Complete reference for `api/osm.h`: lifecycle, ship state, systems, stations, contacts, all 26 events, panels, live viewscreens, holograms, audio, music, particles, lights, tagged parts (`group[128]`), combat telemetry, star map, sandboxed folder files, `osm_image_decode`, meshes, packs, and budgets |
-| [Manifest, Objects & Tags](docs/manifest-and-objects.md) | `mod.json`, `uses`, `options[]`, `displays[]`, declarative `objects[]` and `behaviors[]` (12 icons, 9 gizmos, 9 param types), `#osm1-x-<mod.id>-` prefix, 9 system markers, and the 127-byte UTF-8 tag budget |
-| [Asset Packs](docs/asset-packs.md) | Voice (19 events), Klaxon (7 events), Models (`OSMM` v1, PNG textures, per-node pivots), Displays (`displays.json`, 7 widgets, telemetry placeholders, holograms), and `DRMODPK\x1a` `.SoH` bundling |
+| [OSM API 1.3 Reference](docs/osm-api.md) | Complete reference for `api/osm.h`: lifecycle (`osm_ship_draw`, `osm_world_tick`, `osm_building_draw`), ship state (`ship_structure`), systems, stations, contacts, all 28 events, panels, live viewscreens, holograms, audio (`osm_sound_play_in`, `AMBIENT`/`CHATTER`), music, particles, lights, tagged parts (`group[128]`), combat, star map, GPU-instanced actors, ship/city/world navigation, server actors, dialogue UI, persistent `osm_store_*`, packs, and budgets |
+| [Manifest, Objects & Tags](docs/manifest-and-objects.md) | `mod.json` (`default_enabled`, `runtime_hidden`, `"npc"` packs), `uses`, `options[]`, `displays[]`, declarative `objects[]` and `behaviors[]` (12 icons, 9 gizmos, 9 param types), `#osm1-x-<mod.id>-` prefix, 9 system markers, and the 127-byte UTF-8 tag budget |
+| [Asset Packs](docs/asset-packs.md) | Voice (19 events), Klaxon (7 events), Models (`.osmm` v1/v2 skeletal rigs, `.osma` clips, PNG textures, per-node pivots), NPC Expansion Packs (`npc-pack.json`, 39 flat starter assets, vanilla vacsuit/armor defaults), Displays (`displays.json`, 7 widgets, telemetry placeholders, holograms), and `DRMODPK\x1a` `.SoH` bundling |
 | [Mixins](docs/mixins.md) | `api/osm_native.h`, symbol fingerprinting with `tools/fingerprint.mjs`, `order`, `alone`, multi-build compatibility, and Preview behavior |
 | [Packaging & Signing](docs/packaging-and-signing.md) | Testing in Preview & OpenShores, deterministic `.zip` layout, P-256 signing (`tools/sign.mjs`), catalog submission (`api/index.schema.json`), and RFC1918 local server allowlist |
 
@@ -92,12 +96,12 @@ Code-mod templates also include `templates/.github/workflows/build-mod.yml` for 
 
 | Path | Contents |
 |---|---|
-| `api/` | C/C++ headers (`osm.h`, `osm_native.h`, `osm_preview.c`), `manifest.md`, and JSON Schemas (`manifest`, `displays`, `models`, `voice`, `klaxon`, `index`) |
+| `api/` | C/C++ headers (`osm.h`, `osm_native.h`, `osm_preview.c`), `manifest.md`, `osma.md`, and JSON Schemas (`manifest`, `displays`, `models`, `voice`, `klaxon`, `npc`, `index`) |
 | `cases/` | Cross-repo test vectors (`layout.json`, `tags.json`, `events.json`, `ships.json`, `hull.json`) shared by the hook and Drydock |
 | [`docs/`](docs/) | Offline-ready mod authoring handbook |
 | `examples/mixin/` | Minimal mixin example logging ship alert changes |
 | `hook/` | OpenShores client hook for Windows and Linux |
-| `kit/` | Built-in kit mods (`displays`, `announcer`, `part-fx`, `immersion`, `voice-default`, `drydock-client`, `empty`) and `build.sh` |
+| `kit/` | Built-in kit mods (`displays`, `announcer`, `part-fx`, `immersion`, `voice-default`, `immersive-npcs`, `drydock-client`, `empty`) and `build.sh` |
 | `templates/` | 9 starter mod & asset pack templates plus GitHub Actions CI workflow |
 | `tests/` | ABI layout, JSON Schema, and `same-draws` cross-runtime parity tests |
 | `tools/` | CLI tools: `manifest.mjs`, `sign.mjs`, `fingerprint.mjs`, `synth-audio.mjs`, and `osm-sdk.mjs` |

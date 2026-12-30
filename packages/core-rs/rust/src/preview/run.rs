@@ -155,7 +155,7 @@ pub struct Frame {
     pub light: Option<Lamp>,
     /// The crew at each of their ticks since the last frame: none, one or two. The page draws them one such tick behind the eye, so always between two it has.
     pub crew: Vec<CrewAt>,
-    /// The user's own body at `now`, unless they look out of its eyes.
+    /// The user's own body at `now`, unless they man a turret.
     pub you: Option<Seen>,
     /// The person in the crosshair.
     pub person: Option<Row>,
@@ -666,7 +666,7 @@ impl Run {
         let posed = stations::posed(self);
         let b = &self.you.body;
         let jumped = std::mem::take(&mut self.jumped);
-        let you = (self.choices.view != View::First).then(|| {
+        let you = (!stations::is_gunner(b)).then(|| {
             let bones = self.shown.next(&posed, Skeleton::of(&self.choices.body, Outfit::Suit).bones(&posed), jumped);
             Seen { at: b.at, outside: b.parent == In::World, room: crew::room_of(b), wears: Outfit::Suit, jumped, bones }
         });
@@ -1259,7 +1259,22 @@ mod tests {
             let w = &run.own.ship.works;
             // Warm, so it needn't warm up again; one that still warms up goes on.
             assert_eq!([w.ftl[&PartId(7)], w.ftl[&PartId(8)]], [Ftl { power: FtlPower::On, commit: ftl::DORMANT, setting: 3 }, Ftl { power: FtlPower::Warming, commit: 9, setting: 0 }]);
-            assert_eq!((w.mission.orders.len(), w.mission.con, w.mission.next_id), (0, Some(1), 5));
+            assert_eq!(w.mission.orders.len(), 0);
+            assert_eq!((w.mission.con, w.mission.next_id), (Some(1), 5));
         }
+    }
+
+    #[test]
+    fn player_body_is_shown_in_first_and_third_person_and_hidden_in_turret() {
+        let (mut r, _) = run(Setting::Space, [6.0, 8.0, 6.0]);
+        let first = r.frame().unwrap();
+        assert!(first.you.is_some(), "player body must be emitted in View::First");
+        let third = r.choose(Choices { view: View::Third, ..r.choices }, false).unwrap();
+        assert!(third.you.is_some(), "player body must be emitted in View::Third");
+        r.choices.view = View::First;
+        r.you.body.pose = Pose::TurretSit;
+        assert!(r.frame().unwrap().you.is_none(), "player body must be hidden in TurretSit");
+        r.you.body.pose = Pose::TurretStand;
+        assert!(r.frame().unwrap().you.is_none(), "player body must be hidden in TurretStand");
     }
 }

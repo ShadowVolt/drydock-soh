@@ -8,11 +8,13 @@ import { inflateRawSync } from 'node:zlib';
 import { API_VERSION } from '../shared/mods/layout';
 import { compareSemver, parseSemver, type ModManifest } from '../shared/mods/protocol';
 import { writeFileAtomic } from './file-guard';
-import { checkMod, DISPLAY_KIND_RE, FILE_RE, ID_RE, MAX_MANIFEST_BYTES, readDisplaysJson, readManifest, readModelsJson, readModFeatureMetadata, sha256Hex, TRUSTED_MOD_KEYS, verifyBytesSignature, verifyBytesSignatureTrusted, VERSION_RE, type TrustedModKey } from './mods';
+import { checkMod, DISPLAY_KIND_RE, FILE_RE, ID_RE, isModEnabled, MAX_MANIFEST_BYTES, readDisplaysJson, readManifest, readModelsJson, readModFeatureMetadata, sha256Hex, TRUSTED_MOD_KEYS, verifyBytesSignature, verifyBytesSignatureTrusted, VERSION_RE, type TrustedModKey } from './mods';
+export { isModEnabled };
 import { readCachedIndex, type CuratedHookRelease, type CuratedIndexEntry } from './mods-index';
 
 export interface ManagedModSettings {
   readonly off: readonly string[];
+  readonly on?: readonly string[];
   readonly servers: readonly string[];
   readonly options: Readonly<Record<string, Readonly<Record<string, string>>>>;
   readonly devFolders?: readonly string[];
@@ -539,6 +541,7 @@ const isMissing = (e: unknown): boolean => typeof e === 'object' && e !== null &
 
 const KNOWN_SETTINGS_KEYS = new Set([
   'off',
+  'on',
   'servers',
   'options',
   'devFolders',
@@ -578,6 +581,13 @@ export async function readManagedSettings(dir = managedModsDir()): Promise<Manag
   if (Array.isArray(parsed['off'])) {
     for (const item of parsed['off']) {
       if (typeof item === 'string' && ID_RE.test(item)) offSet.add(item);
+    }
+  }
+
+  const onSet = new Set<string>();
+  if (Array.isArray(parsed['on'])) {
+    for (const item of parsed['on']) {
+      if (typeof item === 'string' && ID_RE.test(item)) onSet.add(item);
     }
   }
 
@@ -642,6 +652,7 @@ export async function readManagedSettings(dir = managedModsDir()): Promise<Manag
 
   return {
     off: [...offSet],
+    ...(onSet.size > 0 ? { on: [...onSet] } : {}),
     servers: [...serversSet],
     options,
     ...(devFolders.length > 0 ? { devFolders } : {}),
@@ -660,6 +671,18 @@ export async function writeManagedSettings(settings: ManagedModSettings, dir = m
     if (!offSeen.has(id)) {
       offSeen.add(id);
       off.push(id);
+    }
+  }
+
+  const on: string[] = [];
+  if (settings.on !== undefined) {
+    const onSeen = new Set<string>();
+    for (const id of settings.on) {
+      if (!ID_RE.test(id)) throw new Error(`Invalid mod ID in on list: "${id}"`);
+      if (!onSeen.has(id)) {
+        onSeen.add(id);
+        on.push(id);
+      }
     }
   }
 
@@ -743,6 +766,7 @@ export async function writeManagedSettings(settings: ManagedModSettings, dir = m
   const body = {
     ...preserved,
     off,
+    ...(on.length > 0 ? { on } : {}),
     servers,
     options,
     ...(devFolders.length > 0 ? { devFolders } : {}),
@@ -1451,6 +1475,37 @@ export function checkBuildSupported(build: ClientBuildInfo, supportedBuilds: rea
   return supportedBuilds.some((s) => s.toLowerCase() === needle);
 }
 
+/** Updates `off`/`on` for a single mod toggle, preserving opt-in semantics for `default_enabled: false`. */
+export function applyModEnabled(
+  settings: ManagedModSettings,
+  modId: string,
+  enabled: boolean,
+  manifest?: Pick<ModManifest, 'default_enabled'> | null,
+): ManagedModSettings {
+  const { on: curOn, ...rest } = settings;
+  const nextOff = enabled
+    ? settings.off.filter((id) => id !== modId)
+    : settings.off.includes(modId)
+      ? [...settings.off]
+      : [...settings.off, modId];
+  let nextOn: string[];
+  if (enabled) {
+    const existing = curOn ?? [];
+    if (manifest?.default_enabled === false && !existing.includes(modId)) {
+      nextOn = [...existing, modId];
+    } else {
+      nextOn = [...existing];
+    }
+  } else {
+    nextOn = (curOn ?? []).filter((id) => id !== modId);
+  }
+  return {
+    ...rest,
+    off: nextOff,
+    ...(nextOn.length > 0 ? { on: nextOn } : {}),
+  };
+}
+
 /** Lists installed mods and asset packs, merging `mods.json`. When `extraDirs` is provided, also discovers bundled `kit` and flat `dev` folders (later source wins on id collision). */
 export async function listManagedMods(
   dir = managedModsDir(),
@@ -1458,7 +1513,6 @@ export async function listManagedMods(
   extraDirs?: { readonly kit?: string | null; readonly flat?: string | null; readonly devFolders?: readonly string[] },
 ): Promise<ManagedModItem[]> {
   const settings = await readManagedSettings(dir);
-  const offSet = new Set(settings.off);
   const byId = new Map<string, ManagedModItem>();
 
   const scanOne = async (modDir: string, folderName: string, source: 'kit' | 'managed' | 'dev'): Promise<void> => {
@@ -1480,7 +1534,7 @@ export async function listManagedMods(
       signed: checked.is === 'signed',
       ...(checked.is === 'signed' && checked.signer ? { signer: checked.signer } : {}),
       broken,
-      enabled: !offSet.has(id) && broken === null,
+      enabled: broken === null && manifest !== null && isModEnabled(manifest, settings),
       options: settings.options[id] ?? {},
       source,
     });
@@ -1527,12 +1581,15 @@ export async function listManagedMods(
   return items;
 }
 
-/** Removes an installed mod folder from `<dir>/mods/<modId>` and clears it from `off`/`options`. */
+/** Removes an installed mod folder from `<dir>/mods/<modId>` and clears it from `off`/`on`/`options`. */
 export async function removeManagedMod(modId: string, dir = managedModsDir()): Promise<void> {
   if (!ID_RE.test(modId)) throw new Error(`Invalid mod ID: "${modId}"`);
   await rm(join(managedModsSubdir(dir), modId), { recursive: true, force: true });
   const settings = await readManagedSettings(dir);
   const nextOff = settings.off.filter((id) => id !== modId);
+  const curOn = settings.on ?? [];
+  const nextOn = curOn.filter((id) => id !== modId);
+  const onChanged = nextOn.length !== curOn.length;
   const nextOptions: Record<string, Readonly<Record<string, string>>> = {};
   for (const [k, v] of Object.entries(settings.options)) {
     if (k !== modId) nextOptions[k] = v;
@@ -1545,12 +1602,13 @@ export async function removeManagedMod(modId: string, dir = managedModsDir()): P
       else nextOwners[kind] = ownerId;
     }
   }
-  if (nextOff.length !== settings.off.length || modId in settings.options || ownersChanged) {
-    const { displayOwners: _dropOwners, ...restSettings } = settings;
+  if (nextOff.length !== settings.off.length || onChanged || modId in settings.options || ownersChanged) {
+    const { displayOwners: _dropOwners, on: _dropOn, ...restSettings } = settings;
     await writeManagedSettings(
       {
         ...restSettings,
         off: nextOff,
+        ...(nextOn.length > 0 ? { on: nextOn } : {}),
         options: nextOptions,
         ...(Object.keys(nextOwners).length > 0 ? { displayOwners: nextOwners } : {}),
       },

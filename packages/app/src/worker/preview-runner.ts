@@ -3,7 +3,7 @@
 // puts it in a worker, and preview-link.ts `inPage` in the page; neither changes a line of it, nor of who listens.
 // The core's half is rust/src/preview (OUTLINE.md there).
 import * as api from '@drydock-soh/core/api';
-import { CoreLost, drop, op, questions, type PreviewBehaves, type PreviewChange, type PreviewChoices, type PreviewOrders, type PreviewUnitOrder, type PreviewEntered, type PreviewFrame, type PreviewGround, type PreviewHands, type PreviewKept, type PreviewModShip, type PreviewPerson, type PreviewPlace, type PreviewUndid } from '@drydock-soh/core-rs';
+import { CoreLost, drop, op, questions, type PreviewBehaves, type PreviewChange, type PreviewChoices, type PreviewOrders, type PreviewUnitOrder, type PreviewEntered, type PreviewFrame, type PreviewGround, type PreviewHands, type PreviewKept, type PreviewModShip, type PreviewModWalk, type PreviewPerson, type PreviewPlace, type PreviewUndid } from '@drydock-soh/core-rs';
 import { PREVIEW_CATCH_UP, PREVIEW_TICK_MS, type PreviewAsk, type PreviewEntry, type PreviewEstimateAnswer, type PreviewFightList, type PreviewGuns, type PreviewPose, type PreviewSays, type PreviewTargetPart, type PreviewWish } from '../shared/preview-protocol';
 import type { ShipPicture } from '../shared/ship-picture';
 import { TEXT } from '../shared/text';
@@ -35,6 +35,8 @@ export interface PreviewCalls {
   modShip?(run: number): PreviewModShip;
   /** The triangles of its hull. */
   modHull?(run: number): Float32Array;
+  /** API 1.3 static ship walk-geometry snapshot plus stock crew. */
+  modWalk?(run: number): PreviewModWalk;
   leave(run: number): void;
 }
 
@@ -172,6 +174,7 @@ export const coreCalls: PreviewCalls = {
   tune: (run, { volumes, quality }) => op('preview.tune', { run, volumes, quality }),
   modShip: (run) => op('preview.modShip', { run }),
   modHull: (run) => op('preview.modHull', { run }),
+  modWalk: (run) => op('preview.modWalk', { run }),
   leave: (run) => {
     keep(null);
     op('preview.leave', { run });
@@ -296,6 +299,14 @@ export class PreviewRunner {
       case 'modHull': {
         const xyz = this.o.calls.modHull!(this.running());
         this.o.post({ type: 'modHull', xyz }, [xyz.buffer as ArrayBuffer]); // copied out of the core's memory for this answer
+        return;
+      }
+      case 'modWalk': {
+        const walk = this.o.calls.modWalk!(this.running());
+        const transfer = new Set<ArrayBuffer>();
+        if (walk.floorVerts.buffer instanceof ArrayBuffer) transfer.add(walk.floorVerts.buffer);
+        if (walk.barrierVerts.buffer instanceof ArrayBuffer) transfer.add(walk.barrierVerts.buffer);
+        this.o.post({ type: 'modWalk', walk }, [...transfer]);
         return;
       }
       case 'pause':

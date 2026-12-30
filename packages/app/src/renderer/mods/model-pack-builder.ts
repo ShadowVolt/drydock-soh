@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
-// In-Drydock 3D Model Rig Pack Builder (Wave 2, Task 20).
+// In-Drydock 3D Model Rig Pack Builder.
 // Author multi-piece OSMM v1 rigged assemblies 1:1 with models.schema.json:
 //   - Add nodes from selected Drydock ship parts (partToOsmm) or import external .obj / .glb + .png.
 //   - Edit rigs (max 64, no-hyphen ID ^[a-z][a-z0-9_]{0,31}$) and nodes (max 64/rig, parent hierarchy,
 //     offset, pivot c/lo/hi, emissive 0..4, double_sided, motion, and light).
 //   - Live Three.js orbit preview (gracefully skipped when headless) with Play/Stop and all 6 trigger pills.
-//   - Live triangle (100,000) and unpacked byte (16.0 MB) meters plus full Open Existing Pack round-trip.
+//   - Live triangle (200,000) and unpacked byte (32.0 MB) meters plus full Open Existing Pack round-trip.
 // Uses var(--...) CSS tokens and VIEW_COLOURS exclusively (zero literal hex colors).
 import * as THREE from 'three';
 import type * as api from '@drydock-soh/core/api';
@@ -24,6 +24,7 @@ import {
   type ModelPackDef,
   type ModelRigDef,
 } from '../../shared/mods/protocol';
+import { MAX_ASSET_PACK_BYTES, MAX_PACK_TRIANGLES } from '../../shared/mods/limits';
 import { VIEW_COLOURS } from '../theme';
 import {
   computeModMotionTransform,
@@ -34,7 +35,6 @@ import {
 import {
   computeOsmmBounds,
   OSMM_MAX_FILE_BYTES,
-  OSMM_MAX_PACK_TRIANGLES,
   parseGlbToOsmm,
   parseObjToOsmm,
   parseOsmm,
@@ -54,9 +54,9 @@ import {
 
 export const MODEL_PACK_MAX_RIGS = 64;
 export const MODEL_PACK_MAX_NODES_PER_RIG = 64;
-export const MODEL_PACK_MAX_TRIANGLES = OSMM_MAX_PACK_TRIANGLES;
+export const MODEL_PACK_MAX_TRIANGLES = MAX_PACK_TRIANGLES;
 export const MODEL_PACK_MAX_FILE_BYTES = OSMM_MAX_FILE_BYTES;
-export const MODEL_PACK_MAX_UNPACKED_BYTES = 16 * 1024 * 1024;
+export const MODEL_PACK_MAX_UNPACKED_BYTES = MAX_ASSET_PACK_BYTES;
 export const MODEL_JSON_MAX_BYTES = 256 * 1024;
 export const MODEL_RIG_ID_RE = /^[a-z][a-z0-9_]{0,31}$/;
 export const MODEL_NODE_NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
@@ -377,7 +377,7 @@ function collectDescendants(nodes: readonly ModelNodeDef[], rootName: string): S
 
 /**
  * Validates a `ModelPackDraft` 1:1 against `models.schema.json`, OSMM v1 integrity,
- * PNG magic bytes, and all Wave 2 pack caps (64 rigs, 64 nodes/rig, 100,000 tris, 16 MB).
+ * PNG magic bytes, and all pack caps (64 rigs, 64 nodes/rig, 200,000 tris, 32 MB).
  */
 export function validateModelPackDraft(draft: ModelPackDraft): string[] {
   const errors: string[] = [...validatePackMeta(draft.meta, 'models')];
@@ -1574,7 +1574,7 @@ export function createModelPackBuilder(opts: ModelPackBuilderOptions = {}): Mode
 
     const triMeter = el('div', 'mpb-meter');
     const triRow = el('div', 'mpb-meter-row');
-    triRow.append(el('span', '', 'Triangles'), el('span', '', `${tris.toLocaleString()} / 100,000 tris`));
+    triRow.append(el('span', '', 'Triangles'), el('span', '', `${tris.toLocaleString()} / ${MODEL_PACK_MAX_TRIANGLES.toLocaleString()} tris`));
     const triBar = el('div', 'mpb-meter-bar');
     const triFill = el('div', `mpb-meter-fill ${tris > MODEL_PACK_MAX_TRIANGLES ? 'bad' : triRatio > 0.85 ? 'warn' : ''}`);
     triFill.style.width = `${(triRatio * 100).toFixed(1)}%`;
@@ -1583,7 +1583,7 @@ export function createModelPackBuilder(opts: ModelPackBuilderOptions = {}): Mode
 
     const byteMeter = el('div', 'mpb-meter');
     const byteRow = el('div', 'mpb-meter-row');
-    byteRow.append(el('span', '', 'Unpacked Size'), el('span', '', `${formatPackBytes(bytes)} / 16.0 MB`));
+    byteRow.append(el('span', '', 'Unpacked Size'), el('span', '', `${formatPackBytes(bytes)} / ${formatPackBytes(MODEL_PACK_MAX_UNPACKED_BYTES)}`));
     const byteBar = el('div', 'mpb-meter-bar');
     const byteFill = el('div', `mpb-meter-fill ${bytes > MODEL_PACK_MAX_UNPACKED_BYTES ? 'bad' : byteRatio > 0.85 ? 'warn' : ''}`);
     byteFill.style.width = `${(byteRatio * 100).toFixed(1)}%`;

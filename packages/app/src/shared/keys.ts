@@ -170,6 +170,11 @@ const DIGITS = [...Array.from({ length: 10 }, (_, i) => `Digit${i}`), ...Array.f
 /** The digit on key `code`, above the letters or on the numpad; null for any other key. */
 export const digitOf = (code: string): number | null => (DIGITS.includes(code) ? DIGITS.indexOf(code) % 10 : null);
 
+/** Fallback NPC-interact key codes accepted in Preview when no stock prompt blocks interaction. */
+const PREVIEW_NPC_FALLBACK_CODES: ReadonlySet<string> = new Set(['KeyB', 'KeyN', 'F6']);
+/** Whether `code` is one of Preview's fallback NPC-interact keys. */
+export const isPreviewNpcFallbackKey = (code: string): boolean => PREVIEW_NPC_FALLBACK_CODES.has(code);
+
 /**
  * The keys of the panels at the other stations (the constructors' tables of atom/parts/dpstation{sensor,weapon,transporter,engineer,shield,power,surgery}.cpp, OpenShoresMain@063e763 src/lib).
  * Each is named after the control the core presses (PreviewPanelKey), so `preview.panel.<name>`. Which go on while held is the core's to say (PREVIEW_KEYS_REPEAT).

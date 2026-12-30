@@ -1,11 +1,31 @@
 // SPDX-License-Identifier: MIT
 // What Preview says over the view: what is in reach and its key, what just happened, and the choices and their
 // keys. Words only (TEXT.preview, with the user's own keys by withKeys): the pointer is the walk's, so nothing here is clicked.
+import * as THREE from 'three';
 import type { PreviewChoices, PreviewEntered, PreviewFrame, PreviewPanelKind, PreviewPrompt, PreviewSaid } from '@drydock-soh/core-rs';
 import { sameChord, withKeys, type Binding } from '../../shared/keys';
+import { MAX_SERVER_ACTOR_OOF_FT } from '../../shared/mods/limits';
+import type { ModDialogueCardCmd, ModSpeechBubbleCmd, ModUiPromptCmd } from '../../shared/mods/protocol';
 import { TEXT } from '../../shared/text';
 import { personLine } from './crew-list';
 import { BEHIND_FT, BEHIND_FT_S } from './leaving';
+
+/** Returns true whenever a stock prompt, seat, or ladder suppresses any mod `osm_ui_prompt` and `E` intercept. */
+export function isNpcPromptSuppressed(frame: Pick<PreviewFrame, 'stations' | 'prompts'> | null): boolean {
+  if (!frame) return false;
+  if (frame.stations.seat !== null) return true;
+  return frame.prompts.some(
+    (p) => p.kind === 'onLadder' || p.kind === 'ladder' || p.kind === 'station' || (p.kind === 'door' && p.byUse),
+  );
+}
+
+interface ActiveBubble {
+  readonly actorId: number;
+  readonly owner: string;
+  readonly text: string;
+  readonly expiresMs: number;
+  readonly el: HTMLElement;
+}
 
 export interface HudDeps {
   /** The view's element, which holds it. */
@@ -78,6 +98,15 @@ export class Hud {
   /** How far off one outside was in the frame before, and that frame's time; null aboard. */
   private off: { readonly far: number; readonly now: number } | null = null;
   private behindSaid = false;
+  private npcPrompt: ModUiPromptCmd | null = null;
+  private npcPromptOwner: string | null = null;
+  private dialogueCard: (ModDialogueCardCmd & { readonly open: true }) | null = null;
+  private dialogueCardOwner: string | null = null;
+  private dialogueCardSpeakerSeen = false;
+  private dialogueEl: HTMLElement | null = null;
+  private bubblesLayer: HTMLElement | null = null;
+  private readonly bubbles: ActiveBubble[] = [];
+  private readonly bubbleProj = new THREE.Vector3();
 
   constructor(protected readonly d: HudDeps) {}
 
@@ -88,7 +117,7 @@ export class Hud {
     const aim = document.createElement('i');
     aim.className = 'aim';
     root.append(aim);
-    for (const name of ['top', 'reach', 'said', 'foot', 'paused']) {
+    for (const name of ['top', 'reach', 'said', 'stamina', 'foot', 'paused']) {
       const box = document.createElement('div');
       box.className = name;
       this.boxes.set(name, box);
@@ -134,6 +163,223 @@ export class Hud {
   /** What is in reach now, for the keys that go by it. */
   get prompts(): readonly PreviewPrompt[] {
     return this.frame?.prompts ?? [];
+  }
+
+  /** Sets or clears the mod NPC interact prompt (arbitrated strictly AFTER stock prompts/seat/ladder). */
+  setNpcPrompt(prompt: ModUiPromptCmd | null, owner = ''): void {
+    if (!prompt || prompt.actorId === 0 || prompt.text.length === 0) {
+      if (owner && this.npcPromptOwner && this.npcPromptOwner !== owner) return;
+      this.npcPrompt = null;
+      this.npcPromptOwner = null;
+    } else {
+      this.npcPrompt = prompt;
+      this.npcPromptOwner = owner || null;
+    }
+    this.draw();
+  }
+
+  get activeNpcPrompt(): ModUiPromptCmd | null {
+    return this.npcPrompt;
+  }
+
+  get npcPromptOwnerMod(): string | null {
+    return this.npcPromptOwner;
+  }
+
+  /** True only when an NPC prompt exists AND is not suppressed by seat, ladder, or a stock byUse prompt. */
+  get hasVisibleNpcPrompt(): boolean {
+    if (!this.npcPrompt || this.stands || this.free || this.dialogueCard) return false;
+    return !isNpcPromptSuppressed(this.frame);
+  }
+
+  get dialogueCardOpen(): boolean {
+    return this.dialogueCard !== null;
+  }
+
+  get dialogueCardActorId(): number {
+    return this.dialogueCard?.actorId ?? 0;
+  }
+
+  get dialogueCardOwnerMod(): string | null {
+    return this.dialogueCardOwner;
+  }
+
+  get dialogueCardChoiceCount(): number {
+    return Math.min(4, this.dialogueCard?.choices?.length ?? 0);
+  }
+
+  /** Opens or closes the non-blocking HTML dialogue card. */
+  openDialogueCard(card: ModDialogueCardCmd, owner = ''): void {
+    if (!card.open) {
+      if (owner && this.dialogueCardOwner && this.dialogueCardOwner !== owner) return;
+      this.closeDialogueCard();
+      return;
+    }
+    this.dialogueCard = { ...card, open: true };
+    this.dialogueCardOwner = owner || null;
+    this.dialogueCardSpeakerSeen = false;
+    this.renderDialogueCard();
+    this.draw();
+  }
+
+  closeDialogueCard(): void {
+    this.dialogueCard = null;
+    this.dialogueCardOwner = null;
+    this.dialogueCardSpeakerSeen = false;
+    this.dialogueEl?.remove();
+    this.dialogueEl = null;
+    this.draw();
+  }
+
+  /**
+   * Closes the dialogue card automatically when the speaker actor leaves interaction range
+   * or despawns after having been seen in `actorPositions`. Returns `{ actorId, ownerMod }`, or `null`.
+   */
+  checkDialogueRange(
+    playerPos: readonly [number, number, number],
+    actorPositions: ReadonlyMap<number, readonly [number, number, number]>,
+    maxFt = MAX_SERVER_ACTOR_OOF_FT,
+  ): { readonly actorId: number; readonly ownerMod: string | null } | null {
+    if (!this.dialogueCard) return null;
+    const aid = this.dialogueCard.actorId ?? 0;
+    const ownerMod = this.dialogueCardOwner;
+    const pos = actorPositions.get(aid);
+    if (!pos) {
+      if (!this.dialogueCardSpeakerSeen) return null;
+      this.closeDialogueCard();
+      return { actorId: aid, ownerMod };
+    }
+    this.dialogueCardSpeakerSeen = true;
+    const dist = Math.hypot(pos[0] - playerPos[0], pos[1] - playerPos[1], pos[2] - playerPos[2]);
+    if (dist > maxFt) {
+      this.closeDialogueCard();
+      return { actorId: aid, ownerMod };
+    }
+    return null;
+  }
+
+  /** Adds a 3D-projected speech bubble above an actor. */
+  pushSpeechBubble(cmd: ModSpeechBubbleCmd, nowMs: number, owner = ''): void {
+    if (!this.root || !cmd.text || cmd.durationS <= 0) return;
+    if (!this.bubblesLayer) {
+      const layer = document.createElement('div');
+      layer.className = 'preview-bubbles';
+      layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;';
+      this.bubblesLayer = layer;
+      this.root.append(layer);
+    }
+    const existingIdx = this.bubbles.findIndex((b) => b.actorId === cmd.actorId);
+    if (existingIdx >= 0) {
+      this.bubbles[existingIdx]!.el.remove();
+      this.bubbles.splice(existingIdx, 1);
+    }
+    const el = document.createElement('div');
+    el.className = 'preview-speech-bubble';
+    el.textContent = cmd.text;
+    el.style.cssText = 'position:absolute;transform:translate(-50%,-100%);padding:4px 8px;border-radius:6px;background:rgba(12,18,26,0.82);color:rgb(238,244,250);font-size:12px;max-width:240px;text-align:center;';
+    this.bubblesLayer.append(el);
+    this.bubbles.push({ actorId: cmd.actorId, owner, text: cmd.text, expiresMs: nowMs + cmd.durationS * 1000, el });
+  }
+
+  /** Updates screen positions of active 3D speech bubbles and removes expired ones. */
+  drawSpeechBubbles(
+    camera: THREE.Camera,
+    cssW: number,
+    cssH: number,
+    actorPositions: ReadonlyMap<number, readonly [number, number, number]>,
+    nowMs: number,
+  ): void {
+    for (let i = this.bubbles.length - 1; i >= 0; i--) {
+      const b = this.bubbles[i]!;
+      const pos = actorPositions.get(b.actorId);
+      if (nowMs >= b.expiresMs || !pos) {
+        b.el.remove();
+        this.bubbles.splice(i, 1);
+        continue;
+      }
+      this.bubbleProj.set(pos[0], pos[1], pos[2] + 6.2);
+      const dist = camera.position.distanceTo(this.bubbleProj);
+      if (dist > 40) {
+        b.el.style.visibility = 'hidden';
+        continue;
+      }
+      b.el.style.opacity = dist <= 25 ? '1' : String(Math.max(0, (40 - dist) / 15));
+      this.bubbleProj.project(camera);
+      if (this.bubbleProj.z < -1 || this.bubbleProj.z > 1) {
+        b.el.style.visibility = 'hidden';
+        continue;
+      }
+      b.el.style.visibility = this.screenOn ? '' : 'hidden';
+      b.el.style.left = `${(this.bubbleProj.x * 0.5 + 0.5) * cssW}px`;
+      b.el.style.top = `${(-this.bubbleProj.y * 0.5 + 0.5) * cssH}px`;
+    }
+  }
+
+  /** Clears NPC prompt, open dialogue card, and speech bubbles owned by `owner` (or all when omitted). */
+  clearNpcUi(owner?: string): void {
+    if (owner === undefined) {
+      this.npcPrompt = null;
+      this.npcPromptOwner = null;
+      this.closeDialogueCard();
+      for (const b of this.bubbles) b.el.remove();
+      this.bubbles.length = 0;
+      this.draw();
+      return;
+    }
+    if (this.npcPromptOwner === owner) {
+      this.npcPrompt = null;
+      this.npcPromptOwner = null;
+    }
+    if (this.dialogueCardOwner === owner) {
+      this.closeDialogueCard();
+    }
+    for (let i = this.bubbles.length - 1; i >= 0; i--) {
+      if (this.bubbles[i]!.owner === owner) {
+        this.bubbles[i]!.el.remove();
+        this.bubbles.splice(i, 1);
+      }
+    }
+    this.draw();
+  }
+
+  private renderDialogueCard(): void {
+    this.dialogueEl?.remove();
+    this.dialogueEl = null;
+    const card = this.dialogueCard;
+    if (!card || !this.root) return;
+    const el = document.createElement('div');
+    el.className = 'preview-dialogue-card';
+    el.style.cssText = 'position:absolute;left:50%;bottom:84px;transform:translateX(-50%);min-width:320px;max-width:520px;padding:12px 16px;border-radius:8px;background:rgba(10,16,24,0.88);border:1px solid rgba(140,185,220,0.45);color:rgb(238,244,250);font-size:13px;line-height:1.4;pointer-events:auto;';
+    if (card.speaker) {
+      const sp = document.createElement('div');
+      sp.className = 'speaker';
+      sp.style.cssText = 'font-weight:700;font-size:14px;';
+      sp.textContent = card.subtitle ? `${card.speaker} — ${card.subtitle}` : card.speaker;
+      el.append(sp);
+    }
+    if (card.body) {
+      const body = document.createElement('p');
+      body.style.cssText = 'margin:6px 0 8px;';
+      body.textContent = card.body;
+      el.append(body);
+    }
+    const choices = card.choices ?? [];
+    if (choices.length > 0) {
+      const list = document.createElement('div');
+      list.className = 'choices';
+      for (let i = 0; i < Math.min(4, choices.length); i++) {
+        const row = document.createElement('div');
+        row.textContent = `[${i + 1}] ${choices[i]!}`;
+        list.append(row);
+      }
+      el.append(list);
+    }
+    const hint = document.createElement('div');
+    hint.style.cssText = 'margin-top:6px;opacity:0.7;font-size:11px;';
+    hint.textContent = '1–4 to respond · Esc to close';
+    el.append(hint);
+    this.dialogueEl = el;
+    this.root.append(el);
   }
 
   chosen(choices: PreviewChoices): void {
@@ -284,6 +530,17 @@ export class Hud {
   end(): void {
     this.watched?.disconnect();
     this.watched = null;
+    this.npcPrompt = null;
+    this.npcPromptOwner = null;
+    this.dialogueCard = null;
+    this.dialogueCardOwner = null;
+    this.dialogueCardSpeakerSeen = false;
+    this.dialogueEl?.remove();
+    this.dialogueEl = null;
+    for (const b of this.bubbles) b.el.remove();
+    this.bubbles.length = 0;
+    this.bubblesLayer?.remove();
+    this.bubblesLayer = null;
     for (const name of ['--preview-foot', '--preview-top', '--preview-said']) this.d.parent.style?.removeProperty?.(name);
     this.root?.remove();
     this.root = null;
@@ -320,11 +577,51 @@ export class Hud {
     // What of the ship the turret's shot would hit, where the red cross is.
     const stopped = f.stations.stopped;
     const blocked: Line[] = typeof stopped === 'number' ? [{ text: '', plain: t.seat.blocked(this.d.name(stopped)) }] : [];
-    this.lines('reach', this.stands || this.free ? [] : [...person, ...blocked, ...promptLines(f.prompts)]);
+    const npcLine: Line[] =
+      this.npcPrompt && !isNpcPromptSuppressed(f) && !this.dialogueCard
+        ? [{ text: '', plain: `[${this.npcPrompt.keyLabel}] ${this.npcPrompt.text}` }]
+        : [];
+    this.lines('reach', this.stands || this.free ? [] : [...person, ...blocked, ...promptLines(f.prompts), ...npcLine]);
     this.lines('said', this.said.map((l) => ({ text: '', plain: l.text })));
+    this.stamina(f);
     this.lines('paused', this.stands ? [{ text: t.paused }] : []);
     this.foot(c, f.setting, f.gearDown, f.parent === 'world', seat?.kind ?? null, tiltedAdrift(f));
     this.showScreen();
+  }
+
+  private stamina(f: PreviewFrame): void {
+    if (typeof f.stamina !== 'number' || typeof f.staminaMax !== 'number' || f.staminaMax <= 0) {
+      this.fill('stamina', '', () => []);
+      return;
+    }
+    const cur = Math.max(0, Math.min(f.staminaMax, Math.round(f.stamina)));
+    const max = Math.round(f.staminaMax);
+    const frac = cur / max;
+    // OpenShores DaCreature::RenderBodyStats (dacreature.cpp:5589-5612)
+    const [fillColor, trackColor] =
+      frac <= 1 / 6
+        ? ['rgb(140, 51, 222)', 'rgba(140, 51, 222, 0.2)']
+        : frac <= 1 / 3
+          ? ['rgb(150, 155, 223)', 'rgba(150, 155, 223, 0.2)']
+          : ['rgb(255, 188, 188)', 'rgba(255, 188, 188, 0.2)'];
+    this.fill('stamina', `${cur}/${max}`, () => {
+      const pill = document.createElement('div');
+      pill.className = 'stamina-pill';
+      const label = document.createElement('span');
+      label.textContent = 'Stamina';
+      const track = document.createElement('div');
+      track.className = 'stamina-track';
+      track.style.background = trackColor;
+      const bar = document.createElement('div');
+      bar.className = 'stamina-fill';
+      bar.style.width = `${(frac * 100).toFixed(1)}%`;
+      bar.style.background = fillColor;
+      track.append(bar);
+      const val = document.createElement('span');
+      val.textContent = `${cur} / ${max}`;
+      pill.append(label, track, val);
+      return [pill];
+    });
   }
 
   private lines(name: string, lines: readonly (Line & { cls?: string })[]): void {

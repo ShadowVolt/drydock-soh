@@ -36,6 +36,10 @@ named! {
         Swim = "swim",
         SwimFast = "swimFast",
         TreadWater = "treadWater",
+        Fly = "fly",
+        FlyFast = "flyFast",
+        Glide = "glide",
+        Hover = "hover",
         /// At a station, a console or a post.
         StationSit = "stationSit",
         StationStand = "stationStand",
@@ -49,12 +53,19 @@ impl Pose {
     /// Met in water alone. A recording may leave these out: the first ones were made before Preview had them.
     pub const IN_WATER: [Pose; 3] = [Pose::Swim, Pose::SwimFast, Pose::TreadWater];
 
+    /// Met in flight alone. A recording may leave these out: the first ones were made before Preview had flying.
+    pub const IN_FLIGHT: [Pose; 4] = [Pose::Fly, Pose::FlyFast, Pose::Glide, Pose::Hover];
+
     /// Met at a station alone. A recording may leave these out too: those of stage 1 have nobody at one.
     pub const AT_STATION: [Pose; 4] = [Pose::StationSit, Pose::StationStand, Pose::TurretSit, Pose::TurretStand];
 
     /// IsSwimming, OpenShoresMain@063e763 src/lib/global/core/aupose.h:1327-1333.
     pub fn is_swimming(self) -> bool {
         matches!(self, Pose::Swim | Pose::SwimFast | Pose::TreadWater)
+    }
+    /// IsFlying, OpenShoresMain@063e763 src/lib/global/core/aupose.h:689-696.
+    pub fn is_flying(self) -> bool {
+        Pose::IN_FLIGHT.contains(&self)
     }
     /// The body's origin is its head and not its middle (DaCreature::CGOffset, OpenShoresMain@063e763 src/lib/atom/entities/actors/dacreature.cpp:8568-8573):
     /// lying on the ground, and not swimming, though that counts as prone.
@@ -82,6 +93,7 @@ impl Pose {
             Pose::SitOnGroundCreep => Pose::SitOnGround,
             Pose::LadderClimb => Pose::Ladder,
             Pose::Swim | Pose::SwimFast => Pose::TreadWater,
+            Pose::Fly | Pose::FlyFast => Pose::Glide,
             other => other,
         }
     }
@@ -93,32 +105,34 @@ impl Pose {
     pub fn is_sitting_on_ground(self) -> bool {
         matches!(self, Pose::SitOnGround | Pose::SitOnGroundCreep)
     }
-    /// IsFastMoving, OpenShoresMain@063e763 src/lib/global/core/aupose.h:673-678, without flying.
+    /// IsFastMoving, OpenShoresMain@063e763 src/lib/global/core/aupose.h:673-678.
     pub fn is_running(self) -> bool {
-        matches!(self, Pose::StandRun | Pose::SwimFast)
+        matches!(self, Pose::StandRun | Pose::SwimFast | Pose::FlyFast)
     }
     /// Share of the walking speed: DpBody::MovementSpeed, OpenShoresMain@063e763 src/lib/data/biology/dpbody.cpp:10659-10854.
     pub fn speed_share(self) -> f32 {
         match self {
-            Pose::Stand | Pose::Crouch | Pose::Prone | Pose::SitOnGround | Pose::Ladder | Pose::TreadWater => 0.0,
+            Pose::Stand | Pose::Crouch | Pose::Prone | Pose::SitOnGround | Pose::Ladder | Pose::TreadWater | Pose::Hover => 0.0,
             Pose::StationSit | Pose::StationStand | Pose::TurretSit | Pose::TurretStand => 0.0,
             Pose::StandWalk | Pose::Jump => 1.0,
-            Pose::StandRun => 2.5,
+            Pose::StandRun | Pose::Fly => 2.5,
             Pose::CrouchCreep => 0.5,
             Pose::ProneCreep => 1.0 / 3.0,
             Pose::SitOnGroundCreep => 0.3,
             Pose::LadderClimb | Pose::Swim => 0.75,
             Pose::SwimFast => 0.85,
+            Pose::Glide => 2.0,
+            Pose::FlyFast => 3.0,
         }
     }
     /// Stamina a second, for more or less (DpBody::StaminaTrend, OpenShoresMain@063e763 src/lib/data/biology/dpbody.cpp:10856-11047): running -4, walking +4.
     pub fn stamina_trend(self) -> i32 {
         match self {
-            Pose::StandRun | Pose::SwimFast => -4,
+            Pose::StandRun | Pose::SwimFast | Pose::FlyFast => -4,
             Pose::ProneCreep => -1,
-            Pose::CrouchCreep | Pose::Jump | Pose::SitOnGroundCreep => 0,
-            Pose::LadderClimb | Pose::Swim => 3,
-            Pose::StandWalk => 4,
+            Pose::CrouchCreep | Pose::Jump | Pose::SitOnGroundCreep | Pose::Fly => 0,
+            Pose::LadderClimb | Pose::Swim | Pose::Hover => 3,
+            Pose::StandWalk | Pose::Glide => 4,
             Pose::TreadWater => 6,
             Pose::Crouch | Pose::Ladder => 7,
             Pose::Stand | Pose::StationStand | Pose::TurretStand => 8,
@@ -138,6 +152,7 @@ impl Pose {
             Pose::Ladder | Pose::LadderClimb => ((force * 0.8f32) as f64, 30.0),
             // From these nobody jumps; one who does goes nowhere.
             Pose::Prone | Pose::ProneCreep | Pose::SitOnGround | Pose::SitOnGroundCreep | Pose::Jump | Pose::Swim | Pose::SwimFast | Pose::TreadWater => return [0.0; 3],
+            Pose::Fly | Pose::FlyFast | Pose::Glide | Pose::Hover => return [0.0; 3],
             Pose::StationSit | Pose::StationStand | Pose::TurretSit | Pose::TurretStand => return [0.0; 3],
         };
         if degrees == 0.0 {
@@ -158,6 +173,9 @@ impl Pose {
             Pose::Swim => (0.75, false),
             Pose::SwimFast => (f64::from(0.85f32), false),
             Pose::TreadWater => (0.5, false),
+            Pose::Fly | Pose::Hover => (2.5, false),
+            Pose::FlyFast => (3.0, false),
+            Pose::Glide => (0.0, false),
             _ => (0.0, false),
         }
     }
@@ -233,6 +251,10 @@ pub struct Measures {
     pub neck_leans: f32,
     /// One who lives in water weighs what it weighs, and breathes there.
     pub lives_in_water: bool,
+    /// DNA can fly with wings (DhDNA::CanFly).
+    pub can_fly: bool,
+    /// DNA has dragonfly or fairy wings that can hover (DaCreature::CanHover).
+    pub can_hover: bool,
     pub worn: Worn,
 }
 
@@ -351,9 +373,19 @@ impl Body {
         self.blocked || (self.on_ground() && self.around.fall < 0.083 / 2.0)
     }
 
+    /// DaCreature::CanFly (dacreature.cpp:3991-4019): winged flyer in air density >= 0.15.
+    pub fn can_fly(&self) -> bool {
+        self.of.can_fly && self.around.air_density >= 0.15
+    }
+
+    /// DaCreature::CanHover (dacreature.cpp:4021-4034): dragonfly/fairy wings in flyable air.
+    pub fn can_hover(&self) -> bool {
+        self.of.can_hover && self.can_fly()
+    }
+
     /// CanControlMovement, OpenShoresMain@063e763 src/lib/atom/entities/actors/dacreature.h:1155-1168: on the ground, in water, in a gravity well, on a ladder or in reach of one,
-    /// and weightless in the designer (`Around::steady`).
+    /// able to fly, and weightless in the designer (`Around::steady`).
     pub fn in_control(&self) -> bool {
-        self.on_ground() || self.around.in_water || self.around.gravity_well || self.pose.is_ladder() || self.around.ladder_in_reach || self.around.steady
+        self.on_ground() || self.around.in_water || self.around.gravity_well || self.pose.is_ladder() || self.around.ladder_in_reach || self.can_fly() || self.around.steady
     }
 }

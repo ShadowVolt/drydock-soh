@@ -12,7 +12,7 @@ use crate::api::plain_out::{plain, Plain};
 use crate::checks::volumes::{Allocation, VolumeKey};
 use crate::companion::Text;
 use crate::figure::skin3::figure_of;
-use crate::figure::Outfit;
+use crate::figure::{FigureSet, Outfit, OutfitKind};
 use crate::format::parts::PartId;
 use crate::format::view::{num, object, text};
 use crate::model::bodies::design_stop;
@@ -69,6 +69,7 @@ pub fn register(ops: &mut Ops) {
         "preview.ground" => ground,
         "preview.pictures" => pictures,
         "figure.make" => figure,
+        "figure.archetype" => figure_archetype,
         "figure.picture" => figure_picture,
     );
 }
@@ -173,6 +174,8 @@ pub struct FrameOut {
     pub parent: String,
     pub gravity: bool,
     pub power: bool,
+    pub stamina: u32,
+    pub stamina_max: u32,
     pub doors: Arc<[u32]>,
     pub door_states: Arc<[u32]>,
     pub lifts: Arc<[u32]>,
@@ -309,6 +312,51 @@ pub struct FigureAsk {
 pub struct FigureOut {
     pub skins: Vec<SkinOut>,
 }
+/// API 1.3 multi-archetype request: arbitrary `(speciesKey, body, outfitKind 0..=4)`.
+pub struct ArchetypeAsk {
+    pub species_key: Option<String>,
+    pub body: Option<String>,
+    pub outfit_kind: u32,
+}
+pub struct ArchetypeOut {
+    pub species_key: String,
+    pub outfit_kind: u32,
+    pub skin_type: u32,
+    pub skin_family: u32,
+    pub mapped_from_dna4: bool,
+    pub mask: String,
+    pub skins: Vec<SkinOut>,
+    /// `figure::BONES` (61) row-major `3x4` rest bone matrices (`61 * 12 = 732` floats).
+    pub rest_bones: Arc<[f32]>,
+    /// Standing waist height above sole of foot (`ft`), already applied to `rest_bones[b][11]`.
+    pub hip_height: f64,
+    /// Standing-pose joint pivots (`61 * 3 = 183` floats) in floor-origin actor space.
+    pub joint_pivots: Arc<[f32]>,
+    pub torso_back: u32,
+    pub torso_waist: u32,
+    pub neck_count: u32,
+    pub head_count: u32,
+    pub leg_pairs: u32,
+    pub arm_pairs: u32,
+    pub has_wings: bool,
+    pub has_arms: bool,
+    pub tail_count: u32,
+    pub body_carriage: u32,
+    pub shelled: bool,
+    pub walks_on_hands: bool,
+    pub torso_thick: f64,
+    pub back_up_rad: f64,
+    pub is_upright_biped: bool,
+    pub native_pose_frames: u32,
+    /// Flat native `DpBody` pose bank (`[walk, run, sit, crouch, prone]` × `native_pose_frames` × `61` × `12`). Empty for upright bipeds.
+    pub native_poses: Arc<[f32]>,
+    /// Rest-frame head center pivot (`skel.rest().head`), 3 floats.
+    pub head_pivot: Arc<[f32]>,
+    /// Rest-frame base of neck pivot (`skel.rest().foot_of_neck`), 3 floats.
+    pub foot_of_neck: Arc<[f32]>,
+    /// Whether the skeleton has neck joints (`skel.rest().neck > 0`).
+    pub has_neck: bool,
+}
 /// `figure::Skin`, its lists laid flat.
 pub struct SkinOut {
     pub pos: Arc<[f32]>,
@@ -325,6 +373,7 @@ pub struct SkinOut {
     pub skin_offset: Arc<[f32]>,
     pub glow: Arc<[f32]>,
     pub see_through: bool,
+    pub material_tag: String,
 }
 /// `volumes`: `Allocation` of the api, all the design has. `quality` as in `EnterAsk`.
 pub struct TuneAsk {
@@ -385,7 +434,7 @@ plain! {
     VolumeIn { key, m3 }
     TunesAsk { was, now }
     StepAsk { run, held, turn, look, does, hands }
-    FrameOut { now, setting, camera, camera_before, body, pose, room, parent, gravity, power, doors, door_states, lifts, lift_stops, gear, gear_states, gear_down, ground, flying, world, rooms, light, crew, you, person, stations, fight, prompts, said, told, arrives }
+    FrameOut { now, setting, camera, camera_before, body, pose, room, parent, gravity, power, stamina, stamina_max, doors, door_states, lifts, lift_stops, gear, gear_states, gear_down, ground, flying, world, rooms, light, crew, you, person, stations, fight, prompts, said, told, arrives }
     FlyingOut { ship, ship_before, speed, specks, tunnel, tunnel_turn, trail, stress, heat, hits, warns, held, moored, on_hold }
     GroundAsk { run, eye, have, most }
     StationsOut { seat, panel, lower, mission, readings, over, marks, turrets, turret_poses, shows, stopped }
@@ -398,7 +447,9 @@ plain! {
     UnitsAsk { run, who, order }
     FigureAsk { body, outfit }
     FigureOut { skins }
-    SkinOut { pos, normal, uv, shine, top, bone, weight, faces, skin, clothes, clothes_offset_wear, skin_offset, glow, see_through }
+    ArchetypeAsk { species_key, body, outfit_kind }
+    ArchetypeOut { species_key, outfit_kind, skin_type, skin_family, mapped_from_dna4, mask, skins, rest_bones, hip_height, joint_pivots, torso_back, torso_waist, neck_count, head_count, leg_pairs, arm_pairs, has_wings, has_arms, tail_count, body_carriage, shelled, walks_on_hands, torso_thick, back_up_rad, is_upright_biped, native_pose_frames, native_poses, head_pivot, foot_of_neck, has_neck }
+    SkinOut { pos, normal, uv, shine, top, bone, weight, faces, skin, clothes, clothes_offset_wear, skin_offset, glow, see_through, material_tag }
     ChooseAsk { run, choices, again }
     LeaveAsk { run }
     PlayAsk { run, walk, every }
@@ -513,25 +564,73 @@ fn character_of(body: Option<&str>) -> Result<Character, SohError> {
     body.map_or(Ok(Character::DEFAULT_HUMAN), |b| Character::of_chr(&of_hex(b)?))
 }
 
-fn figure(a: FigureAsk) -> Result<FigureOut, SohError> {
-    let f = figure_of(&character_of(a.body.as_deref())?, a.outfit)?;
-    let skins = f.skins.into_iter().map(|s| SkinOut {
+fn skin_out(s: &crate::figure::Skin) -> SkinOut {
+    SkinOut {
         pos: s.pos.concat().into(),
         normal: s.normal.concat().into(),
         uv: s.uv.concat().into(),
-        shine: s.shine.into(),
-        top: s.top.into(),
+        shine: s.shine.clone().into(),
+        top: s.top.clone().into(),
         bone: s.bone.concat().into(),
         weight: s.weight.concat().into(),
         faces: s.faces.concat().into(),
-        skin: s.look.skin,
-        clothes: s.look.clothes,
+        skin: s.look.skin.clone(),
+        clothes: s.look.clothes.clone(),
         clothes_offset_wear: s.look.clothes_offset_wear.into(),
         skin_offset: s.look.skin_offset.into(),
         glow: s.look.glow.into(),
         see_through: s.look.see_through,
-    });
-    Ok(FigureOut { skins: skins.collect() })
+        material_tag: s.material_tag.clone(),
+    }
+}
+
+fn figure(a: FigureAsk) -> Result<FigureOut, SohError> {
+    let f = figure_of(&character_of(a.body.as_deref())?, a.outfit)?;
+    Ok(FigureOut { skins: f.skins.iter().map(skin_out).collect() })
+}
+
+fn figure_archetype(a: ArchetypeAsk) -> Result<ArchetypeOut, SohError> {
+    let outfit = OutfitKind::from_api_code(a.outfit_kind)
+        .ok_or_else(|| SohError::arg(format!("figure.archetype expects outfitKind 0..=4, got {}", a.outfit_kind)))?;
+    let body_bytes = match a.body.as_deref() {
+        Some(hex) if !hex.is_empty() => Some(of_hex(hex)?),
+        _ => None,
+    };
+    let species_key = a.species_key.as_deref().filter(|s| !s.is_empty()).unwrap_or("human");
+    let mut set = FigureSet::new();
+    let entry = set.insert_or_get(species_key, body_bytes.as_deref(), outfit)?;
+    Ok(ArchetypeOut {
+        species_key: entry.key.species_key.clone(),
+        outfit_kind: outfit.api_code(),
+        skin_type: u32::from(entry.skin_type),
+        skin_family: u32::from(entry.skin_family),
+        mapped_from_dna4: entry.mapped_from_dna4,
+        mask: outfit.mask_file().to_owned(),
+        skins: entry.figure.skins.iter().map(skin_out).collect(),
+        rest_bones: entry.rest_bones.iter().flatten().copied().collect(),
+        hip_height: f64::from(entry.hip_height),
+        joint_pivots: entry.joint_pivots.iter().flatten().copied().collect(),
+        torso_back: u32::from(entry.torso_back),
+        torso_waist: u32::from(entry.torso_waist),
+        neck_count: u32::from(entry.neck_count),
+        head_count: u32::from(entry.head_count),
+        leg_pairs: u32::from(entry.leg_pairs),
+        arm_pairs: u32::from(entry.arm_pairs),
+        has_wings: entry.has_wings,
+        has_arms: entry.has_arms,
+        tail_count: u32::from(entry.tail_count),
+        body_carriage: u32::from(entry.body_carriage),
+        shelled: entry.shelled,
+        walks_on_hands: entry.walks_on_hands,
+        torso_thick: f64::from(entry.torso_thick),
+        back_up_rad: f64::from(entry.back_up_rad),
+        is_upright_biped: entry.is_upright_biped,
+        native_pose_frames: entry.native_pose_frames,
+        native_poses: entry.native_poses.iter().copied().collect(),
+        head_pivot: entry.head_pivot.into(),
+        foot_of_neck: entry.foot_of_neck.into(),
+        has_neck: entry.has_neck,
+    })
 }
 
 /// A picture `SkinLook` names, from assets/bodies: repeating, with no mip levels (OpenShoresMain@063e763 src/lib/graphics/augleffects.h:939-940).
@@ -546,7 +645,7 @@ fn crew(a: CrewAsk) -> Result<CrewOut, SohError> {
 }
 
 fn orders(a: CrewAsk) -> Result<OrdersOut, SohError> {
-    in_run_alone(a.run, |run| orders_of(run))
+    in_run_alone(a.run, orders_of)
 }
 fn orders_of(run: &mut Run) -> Result<OrdersOut, SohError> {
     let crew = &run.own.crew;
@@ -955,6 +1054,8 @@ fn shown(run: &mut Run, f: &Frame) -> FrameOut {
         .to_owned(),
         gravity: b.around.gravity,
         power: run.own.ship.power.on(),
+        stamina: b.stamina.max(0) as u32,
+        stamina_max: b.of.stamina.max(1) as u32,
         doors: f.doors.iter().map(|(id, _)| u32::from(id.0)).collect(),
         door_states: f.doors.iter().map(|(_, s)| u32::from(s.0)).collect(),
         lifts: f.lifts.iter().map(|(id, _)| u32::from(id.0)).collect(),

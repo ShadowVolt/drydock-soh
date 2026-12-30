@@ -16,7 +16,7 @@ npm run typecheck      # Type-check all workspaces.
 If you have a sibling checkout of [ShadowVolt/drydock-mods](https://github.com/ShadowVolt/drydock-mods) at ../drydock-mods (or configured via `DRYDOCK_MODS_REPO`), `npm run app:build` also runs two sync scripts:
 
 - `packages/app/scripts/bundle-mod-docs.mjs` — syncs the offline Mod Authoring Guide (`README.md` and `docs/*.md`) into the bundled mod-docs folder under `packages/app/` and `dist/about/mod-docs/`.
-- `packages/app/scripts/bundle-mod-loader.mjs` — copies `drydockmods.dll` and `libdrydockmods.so` from `hook/build/plugins/generic/` into the gitignored staged mod-loader folder under `packages/app/` and `dist/mod-loader/`, writing the loader.json metadata sidecar with the app version, API version (`[1, 2]`), and SHA-256 hashes.
+- `packages/app/scripts/bundle-mod-loader.mjs` — copies `drydockmods.dll` and `libdrydockmods.so` from `hook/build/plugins/generic/` into the gitignored staged mod-loader folder under `packages/app/` and `dist/mod-loader/`, writing the loader.json metadata sidecar with the app version, API version (`[1, 3]`), and SHA-256 hashes.
 
 When no sibling mods repository is present, both scripts skip source syncing gracefully so standalone builds still succeed using the committed mod docs and `packages/app/mods/`.
 
@@ -100,7 +100,7 @@ To let Claude work directly on design files without running the app, register th
 claude mcp add drydock-files -- node <path to checkout>/packages/mcp/bin/drydock-mcp.mjs --root <your ship project folder>
 ```
 
-Enable only one server per session. The in-app `drydock` server exposes 307 unique tools (adding the launcher's startup tool, `get_selection`, and the 4 game library tools), whereas standalone `drydock-files` exposes 301 unique tools (the file and core tools plus `request_file_access`, omitting `get_selection`, the 4 game library tools, and the launcher's startup tool, and refusing `add_reference_from_url`). See [AI Assistant & MCP Tools](claude-tools.md) for the full reference.
+Enable only one server per session. The in-app `drydock` server exposes 311 unique tools (adding the launcher's startup tool, `get_selection`, the 4 mod authoring tools, and the 4 game library tools), whereas standalone `drydock-files` exposes 301 unique tools (the file and core tools plus `request_file_access`, omitting `get_selection`, the 4 mod authoring tools, the 4 game library tools, and the launcher's startup tool, and refusing `add_reference_from_url`). See [AI Assistant & MCP Tools](claude-tools.md) for the full reference.
 
 ## Repository layout
 

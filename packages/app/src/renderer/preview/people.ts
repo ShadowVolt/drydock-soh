@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT AND LicenseRef-Shores-of-Hazeron
 // Portions ported from Shores of Hazeron, © Hazeron Freehold LLC, Shores of Hazeron License (see NOTICE).
-// The people aboard as they are drawn: the crew, and the user's own body in third person. The core says where each stands, how their bones
+// The people aboard as they are drawn: the crew, and the user's own body (shown in first person too, unless manning a turret). The core says where each stands, how their bones
 // are and which room lights them; people-between.ts finds the two moments a picture lies between; here the two are mixed, each
 // person's light is eased, and both go into the texture figure-material.ts draws from.
 //
@@ -74,6 +74,43 @@ export function layRow(out: Float32Array, row: number, m: PeopleMoment, i: numbe
     for (let r = 0; r < 12; r += 4) out[place + r + k]! /= long;
   }
   for (let k = 0; k < 4; k++) out[start + LIGHT_TEXEL * 4 + k] = light[k]!;
+}
+
+/** All 5 API 1.3 outfit names indexed by `OSM_OUTFIT_*` (0..4). */
+export const ALL_OUTFIT_KINDS = ['civilian', 'uniform', 'vacsuit', 'armor', 'workwear'] as const;
+
+/** Writes a single actor instance row into an extended `ACTOR_ROW` texture buffer (bones + place + light + primary/secondary accent RGBA). */
+export function layActorRow(
+  out: Float32Array,
+  rowWidth: number,
+  row: number,
+  bones: ArrayLike<number>,
+  xform: ArrayLike<number>,
+  light: readonly [number, number, number, number],
+  accentPrimaryRgba: number,
+  accentSecondaryRgba: number,
+): void {
+  const start = row * rowWidth * 4;
+  const maxBones = Math.min(bones.length, PER_BONES);
+  for (let k = 0; k < maxBones; k++) out[start + k] = bones[k] ?? 0;
+  const place = start + PLACE_TEXEL * 4;
+  for (let k = 0; k < 12; k++) out[place + k] = xform[k] ?? (k % 5 === 0 ? 1 : 0);
+  const lt = start + LIGHT_TEXEL * 4;
+  out[lt] = light[0];
+  out[lt + 1] = light[1];
+  out[lt + 2] = light[2];
+  out[lt + 3] = light[3];
+  const unpack = (rgba: number, dst: number): void => {
+    const c = rgba >>> 0;
+    out[dst] = ((c >>> 24) & 255) / 255;
+    out[dst + 1] = ((c >>> 16) & 255) / 255;
+    out[dst + 2] = ((c >>> 8) & 255) / 255;
+    out[dst + 3] = (c & 255) / 255;
+  };
+  if (rowWidth >= PEOPLE_ROW + 2) {
+    unpack(accentPrimaryRgba, start + PEOPLE_ROW * 4);
+    unpack(accentSecondaryRgba, start + (PEOPLE_ROW + 1) * 4);
+  }
 }
 
 /** All who wear one outfit. */

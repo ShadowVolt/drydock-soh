@@ -5,7 +5,7 @@
 // this file, so it holds types and constants only: nothing here pulls in the worker's code.
 import type { DesignShape } from './report';
 import type * as api from '@drydock-soh/core/api';
-import type { ChangeRecord, CompanionTexts, FacesSection, FigureSkin, Mark, PreviewBody, PreviewOutfit, SaveDone, Section, SheetNotes, ShipPage } from '@drydock-soh/core-rs';
+import type { ChangeRecord, CompanionTexts, FacesSection, FigureArchetypeOut, FigureSkin, Mark, PreviewBody, PreviewOutfit, PreviewOutfitKind, SaveDone, Section, SheetNotes, ShipPage } from '@drydock-soh/core-rs';
 import type { ToolResult, WindowView } from '@drydock-soh/tools';
 import type { FitAnswer, FitShown, InteriorAnswer, InteriorAsk, PreviewFigures, PreviewWant } from './interior-protocol';
 import type { LibraryTextureAnswer, OwnTextureAnswer } from './library-texture';
@@ -54,6 +54,7 @@ export type DocRequest =
   | { type: 'panelFiles'; id: number } // from the page: the pictures and fonts Preview's station panels are painted with, whose worker reads no files (PanelFilesAnswer)
   | { type: 'previewLoad'; id: number; mark: string } // from the page: the file of the design as the page shows it, for Preview to run a copy of (PreviewLoadAnswer)
   | { type: 'figure'; id: number; body: PreviewBody; outfit: PreviewOutfit } // from the page: a person of Preview to draw, with the pictures (FigureAnswer), not tied to the design
+  | { type: 'figureArchetype'; id: number; speciesKey: string | null; body: PreviewBody; outfitKind: PreviewOutfitKind; outfitTexFile?: string | null; maskFile?: string | null } // from the page: API 1.3 multi-archetype figure + pictures
   | { type: 'thumbnail'; id: number; camera?: WindowView['camera'] } // main only: the library thumbnail from the tab's view (ThumbnailEvent)
   | { type: 'tool'; id: number; name: string; args: Record<string, unknown> } // main only
   | { type: 'files'; root: string | null; allow: string[]; hint: string } // main only: root null is a window with no project folder
@@ -71,7 +72,7 @@ export type DocRequest =
 export type DoorDefaultsAnswer = { ok: true; defaults: api.DoorDefaults } | { ok: false; stale: true } | { ok: false; refused: string };
 
 /** The requests the page may send; main passes on no other type from the page. */
-export const PAGE_REQUESTS = Object.freeze(['open', 'whole', 'edit', 'companionEdit', 'renameReferences', 'renameLibraryPaths', 'loadLayers', 'takeOutside', 'commitSheets', 'undo', 'redo', 'save', 'saveBegin', 'saveDone', 'saveDrop', 'setShapeNotes', 'setCursor', 'amend', 'view', 'busy', 'editing', 'unsaved', 'pick', 'preview', 'wire', 'doorDefaults', 'holdImport', 'dropImport', 'importReport', 'history', 'libraryTexture', 'effectFrame', 'ownTexture', 'paletteReport', 'systems', 'systemsStarter', 'systemsCrew', 'previewImage', 'planPack', 'roomOffers', 'paintDue', 'laidLayers', 'uvIslands', 'trimUse', 'uvDisplay', 'planAtlas', 'finalizePlan', 'finalizeStop', 'interior', 'fitWalked', 'fitStop', 'sweep', 'sweepStop', 'previewLoad', 'panelFiles', 'figure'] as const);
+export const PAGE_REQUESTS = Object.freeze(['open', 'whole', 'edit', 'companionEdit', 'renameReferences', 'renameLibraryPaths', 'loadLayers', 'takeOutside', 'commitSheets', 'undo', 'redo', 'save', 'saveBegin', 'saveDone', 'saveDrop', 'setShapeNotes', 'setCursor', 'amend', 'view', 'busy', 'editing', 'unsaved', 'pick', 'preview', 'wire', 'doorDefaults', 'holdImport', 'dropImport', 'importReport', 'history', 'libraryTexture', 'effectFrame', 'ownTexture', 'paletteReport', 'systems', 'systemsStarter', 'systemsCrew', 'previewImage', 'planPack', 'roomOffers', 'paintDue', 'laidLayers', 'uvIslands', 'trimUse', 'uvDisplay', 'planAtlas', 'finalizePlan', 'finalizeStop', 'interior', 'fitWalked', 'fitStop', 'sweep', 'sweepStop', 'previewLoad', 'panelFiles', 'figure', 'figureArchetype'] as const);
 
 /**
  * What edit mode asks the document worker to work out on the part it is open on: an edge loop or a face loop through
@@ -245,6 +246,15 @@ export type PanelFilesAnswer =
  */
 export type FigureAnswer = { ok: true; skins: readonly FigureSkin[]; pictures: Readonly<Record<string, api.GamePicture>> } | { ok: false; refused: string } | { ok: false; stale: true };
 
+/**
+ * The worker's answer to a 'figureArchetype': API 1.3 multi-archetype build (`op 'figure.archetype'`)
+ * plus every picture named by the skins and optional accent mask.
+ */
+export type FigureArchetypeAnswer =
+  | { ok: true; archetype: FigureArchetypeOut; pictures: Readonly<Record<string, api.GamePicture>> }
+  | { ok: false; refused: string }
+  | { ok: false; stale: true };
+
 /** planAtlas's options as the page sends them (its sources go beside them): the density and the sheet's depth. */
 export interface AtlasPlanOptions {
   density?: number | 'auto';
@@ -359,6 +369,7 @@ export type DocEvent =
   | { type: 'previewLoaded'; id: number; answer: PreviewLoadAnswer }
   | { type: 'panelFilesRead'; id: number; answer: PanelFilesAnswer }
   | { type: 'figureMade'; id: number; answer: FigureAnswer }
+  | { type: 'figureArchetypeMade'; id: number; answer: FigureArchetypeAnswer }
   | ThumbnailEvent
   | { type: 'shape'; id: number; shape: DesignShape | null }
   | { type: 'toolResult'; id: number; ok: true; result: ToolResult }

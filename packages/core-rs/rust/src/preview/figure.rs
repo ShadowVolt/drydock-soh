@@ -206,7 +206,7 @@ impl Sizes<'_> {
     pub(crate) fn middle(&self, pose: Pose, to_sole: bool) -> f32 {
         let high = match pose {
             Pose::Crouch | Pose::CrouchCreep => self.standing(to_sole) * if self.d.body_carriage < 2 { 3.0 / 2.0 } else { 2.0 / 3.0 },
-            Pose::Prone | Pose::ProneCreep | Pose::SitOnGround | Pose::SitOnGroundCreep | Pose::Swim | Pose::SwimFast => 0.0,
+            Pose::Prone | Pose::ProneCreep | Pose::SitOnGround | Pose::SitOnGroundCreep | Pose::Swim | Pose::SwimFast | Pose::Fly | Pose::FlyFast | Pose::Glide | Pose::Hover => 0.0,
             Pose::Stand | Pose::StandWalk | Pose::StandRun | Pose::Ladder | Pose::LadderClimb | Pose::TreadWater => self.standing(to_sole),
             Pose::StationStand | Pose::TurretStand => self.standing(to_sole),
             Pose::StationSit | Pose::TurretSit => SEAT_HEIGHT_FT as f32,
@@ -252,6 +252,9 @@ impl Sizes<'_> {
             Pose::Swim => (0.0, 1.5),
             Pose::SwimFast => (0.0, 2.5),
             Pose::TreadWater => (if on_hands != 0.0 { 0.0 } else { FRAC_PI_2 - 3.0 * DEG }, 0.5),
+            Pose::Fly => (if on_hands != 0.0 { 15.0 * DEG } else { 8.0 * DEG }, 2.5),
+            Pose::FlyFast => (if on_hands != 0.0 { 5.0 * DEG } else { 1.0 * DEG }, 3.5),
+            Pose::Glide | Pose::Hover => (if on_hands != 0.0 { 25.0 * DEG } else { 15.0 * DEG }, 1.5),
         };
         (up, sway * DEG)
     }
@@ -386,6 +389,8 @@ fn measured(who: &Character, suit: bool, shod: bool) -> Measures {
             (_, true) => -NECKS_APART,
         },
         lives_in_water: d.lives_in_water,
+        can_fly: d.can_fly(),
+        can_hover: d.can_hover(),
         worn: if suit { Worn { suit: true, helmet: true, light: Some(WornLight { reach_ft: SUIT_LIGHT_FT, color: HALOGEN }) } } else { Worn::default() },
     }
 }

@@ -13,8 +13,8 @@ import { followInterior, ignoredChanged, onShownChecks, shownCauses, shownChecks
 import { asksInterior, causeRemedies, interiorByKey, mend, type CauseRemedy } from './mends';
 import { causeRows, jumpTarget, nextIn, placeMark, placeNow, type CauseRow, type CauseView, type IgnoredRow } from './problem-list';
 import { causeWords, placeParts } from './problem-text';
-import { ModFeatureRegistry } from '../mods/feature-registry';
-import { MAX_MOD_GROUP_BYTES, parseGroupTags, SYSTEM_MARKER_TAG_PREFIX, utf8ByteLength } from '../mods/tag-codec';
+import { matchCustomModId, ModFeatureRegistry } from '../mods/feature-registry';
+import { MAX_MOD_GROUP_BYTES, parseGroupTags, utf8ByteLength } from '../mods/tag-codec';
 import { partRows } from '../view/part-rows';
 
 /** Threshold at which a part's UTF-8 group string warns that it is approaching the 127-byte limit. */
@@ -53,6 +53,7 @@ export interface ModDiagnosticInspectors {
   readonly facesOf?: (d: api.Design, id: number) => readonly api.Face[];
   readonly faceAttributes?: (face: api.Face) => api.FaceAttributes;
   readonly cornerGlow?: (extra: Uint8Array) => readonly [number, number, number];
+  readonly knownModIds?: readonly string[];
 }
 
 const FLAT_TOL_FT = 0.01;
@@ -75,14 +76,6 @@ function vDot(a: Vec3Num, b: Vec3Num): number {
 
 function vLen(a: Vec3Num): number {
   return Math.hypot(a[0], a[1], a[2]);
-}
-
-function extractCustomModId(tok: string): string | null {
-  if (!tok.startsWith('#osm1-x-') || tok.startsWith(SYSTEM_MARKER_TAG_PREFIX)) return null;
-  const rest = tok.slice('#osm1-x-'.length);
-  const dash = rest.indexOf('-');
-  const id = dash > 0 ? rest.slice(0, dash) : rest;
-  return id.length > 0 ? id : null;
 }
 
 function faceHasGlow(
@@ -225,6 +218,19 @@ export function collectModDiagnostics(
   for (const p of catalog.voicePacks) knownVoicePacks.set(p.id, { name: p.name, signed: p.signed, source: p.source });
   const knownKlaxonPacks = new Map<string, { name: string; signed: boolean; source: string }>();
   for (const p of catalog.klaxonPacks) knownKlaxonPacks.set(p.id, { name: p.name, signed: p.signed, source: p.source });
+  const knownNpcPacks = new Map<string, { name: string; signed: boolean; source: string }>();
+  for (const p of catalog.npcPacks ?? []) knownNpcPacks.set(p.id, { name: p.name, signed: p.signed, source: p.source });
+  const allKnownModIds = new Set<string>([
+    ...knownModIds.keys(),
+    ...knownDisplayPacks.keys(),
+    ...knownModelPacks.keys(),
+    ...knownVoicePacks.keys(),
+    ...knownKlaxonPacks.keys(),
+    ...knownNpcPacks.keys(),
+    ...registry.getInstalledModIds(),
+    ...(inspectors.knownModIds ?? []),
+    ...(companion.modPacks ?? []).map((r) => r.id),
+  ]);
 
   const diagnostics: ModDiagnostic[] = [];
   const unsignedRefs = new Map<string, { name: string; partIds: number[]; isDev: boolean }>();
@@ -430,7 +436,7 @@ export function collectModDiagnostics(
     }
 
     for (const unk of parsed.unknownTags) {
-      const customModId = extractCustomModId(unk);
+      const customModId = matchCustomModId(unk, allKnownModIds);
       if (customModId) {
         const info = knownModIds.get(customModId);
         if (!info) {
@@ -474,7 +480,8 @@ export function collectModDiagnostics(
       knownDisplayPacks.get(ref.id) ??
       knownModelPacks.get(ref.id) ??
       knownVoicePacks.get(ref.id) ??
-      knownKlaxonPacks.get(ref.id);
+      knownKlaxonPacks.get(ref.id) ??
+      knownNpcPacks.get(ref.id);
     if (!known) {
       if (!diagnostics.some((d) => d.modId === ref.id && (d.kind === 'missing-pack' || d.kind === 'missing-mod'))) {
         diagnostics.push({

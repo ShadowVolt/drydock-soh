@@ -8616,7 +8616,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     summary: 'Change a part to a different spacecraft-legal part type in place (or add a front quad for multi-face sources when quadMode is addFront).',
     params: {
       part: { type: 'integer', description: 'id of the part to convert' },
-      targetType: { type: ['integer', 'string'], description: 'target part type number or name' },
+      targetType: { anyOf: [{ type: 'integer' }, { type: 'string' }], description: 'target part type number or name' },
       opts: {
         type: 'object',
         properties: {
@@ -8633,7 +8633,7 @@ export const EDIT_DOCS: Readonly<Record<EditOp, EditDoc>> = freeze({
     params: {
       part: { type: 'integer', description: 'id of the source part' },
       faces: { type: 'array', items: { type: 'integer' }, description: 'face indices to extract' },
-      targetType: { type: ['integer', 'string'], description: 'target part type number or name' },
+      targetType: { anyOf: [{ type: 'integer' }, { type: 'string' }], description: 'target part type number or name' },
       opts: {
         type: 'object',
         properties: {

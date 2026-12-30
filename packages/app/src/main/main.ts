@@ -29,8 +29,10 @@ import { startDocWorker } from './doc-worker-memory';
 import { FileGuard, writeFileAtomic } from './file-guard';
 import { createHandlers, pageReadyOf, registerIpc } from './ipc-handlers';
 import { ALLOWED_MUSIC_EXTENSIONS, readSandboxedMediaFull, stageFolderForPreview } from './mod-files-broker';
+import { ModStorage } from './mod-storage';
 import { DISPLAY_KIND_RE, findMods, ID_RE, MODS_KEY, sanitizeModOptionsForMod, TRUSTED_MOD_KEYS } from './mods';
 import {
+  applyModEnabled,
   checkBuildSupported,
   detectDefaultClientBinary,
   downloadAndInstallHook,
@@ -462,8 +464,11 @@ function start(): void {
     said: (tab, text) => tabWindows.contentsOf(tab)?.send(CHANNELS.librarySaid, text),
   });
   app.on('will-quit', () => library.quit());
+  const modStorage = new ModStorage(join(userData, 'mod-storage'));
+  app.on('will-quit', () => void modStorage.flushAll().catch(() => undefined));
 
   const h = createHandlers({
+    modStorage,
     mods: async () => {
       const dir = managedModsDir();
       const ms = await readManagedSettings(dir);
@@ -474,6 +479,7 @@ function start(): void {
           devFolders: ms.devFolders,
           own: process.env.DRYDOCK_MODS_DIR || null,
           off: ms.off,
+          ...(ms.on ? { on: ms.on } : {}),
           options: ms.options,
           ...(ms.displayOwners ? { displayOwners: ms.displayOwners } : {}),
           ...(ms.hideUnnamedSystems ? { hideUnnamedSystems: true } : {}),
@@ -783,6 +789,7 @@ function start(): void {
   };
   const host = appToolHost({
     ...(guide ? { ended: (c) => guide.usage.called(c) } : {}),
+    modCatalog: () => h.catalogFeatures(),
     // The window used last and its active tab; never an older window's tab while it has none.
     target: () => checkedTarget(tabs.claudeTarget(), h),
     nameOf: (id) => h.documentOf(id)?.name ?? TEXT.document.untitled,
@@ -1670,9 +1677,12 @@ function start(): void {
     if (typeof modId !== 'string' || typeof enabled !== 'boolean') return { ok: false, reason: 'Invalid enable request.' };
     try {
       const dir = managedModsDir();
-      const cur = await readManagedSettings(dir);
-      const nextOff = enabled ? cur.off.filter((id) => id !== modId) : cur.off.includes(modId) ? [...cur.off] : [...cur.off, modId];
-      await writeManagedSettings({ ...cur, off: nextOff }, dir);
+      const [cur, listed] = await Promise.all([
+        readManagedSettings(dir),
+        listManagedMods(dir, TRUSTED_MOD_KEYS, modsExtraDirs()),
+      ]);
+      const target = listed.find((m) => m.id === modId);
+      await writeManagedSettings(applyModEnabled(cur, modId, enabled, target?.manifest), dir);
       return { ok: true };
     } catch (err) {
       return { ok: false, reason: err instanceof Error ? err.message : String(err) };

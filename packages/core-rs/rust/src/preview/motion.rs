@@ -495,6 +495,8 @@ mod tests {
                 cycle_s: 0.0,
                 neck_leans: 0.0,
                 lives_in_water: false,
+                can_fly: false,
+                can_hover: false,
                 worn: Default::default(),
             }),
             at,

@@ -20,7 +20,7 @@ Model hulls, sculpt & furnish interiors, texture surfaces, configure systems & c
 
 ## What is Drydock?
 
-Drydock is a full-fledged replacement for SoH's original ship designer, built around five dedicated workspaces — **Model**, **Surface**, **Interior**, **Systems**, and **Launch** — plus a live **Preview Mode** and an integrated **OpenShores Mod Manager** (OSM API 1.2). A built-in checks engine validates your ship against the game's real collision, gravity, crew-pathing, hull-volume, and blueprint-size rules before you export.
+Drydock is a full-fledged replacement for SoH's original ship designer, built around five dedicated workspaces — **Model**, **Surface**, **Interior**, **Systems**, and **Launch** — plus a live **Preview Mode** and an integrated **OpenShores Mod Manager** (OSM API 1.3). A built-in checks engine validates your ship against the game's real collision, gravity, crew-pathing, hull-volume, and blueprint-size rules before you export.
 
 It's designed for use by anyone, regardless of prior experience in 3D modeling or CAD (cough cough the game's designer). For AI-assisted building, Drydock includes an MCP server (`Drydock.mcpb`) and an optional built-in **Claude Code / Antigravity** pane (disabled unless you turn it on).
 
@@ -32,13 +32,13 @@ Spacecraft only for now; buildings are not supported yet. (Planned for later!)
 - **Surfaces & Texturing (`Surface`):** Trim sheets, UV mapping/packing/stitching, layered texture painting (with GIMP/Krita/Paint.NET workflow support), decals, emblems, hull lettering, panel lines & plates, and automatic 15-slot texture palette packing.
 - **Interiors & Moving Parts (`Interior`):** Pull rooms, hallways, platforms, ledges, stairs, and lifts at any angle or gravity direction; step inside rooms and directly edit **Hull Interior** walkable-space meshes with 3D handles; build animated doors, ramps, hatches, landing gear, and custom turrets; pair stations explicitly; bake room lighting; and reuse furniture and rooms from the **Prop & Room Library**.
 - **Systems & Finalize (`Systems` & `Launch`):** Live volume and module budgets, weapon bays/turrets, custom mod system markers, automated ship & crew-path checks, `.SoH` mod-pack bundling, and one-click **Finalize** for the game.
-- **Live Preview & Test Fight (`Preview`):** Walk aboard your ship, test doors, lifts, and landing gear, fly in space and atmosphere, run a live **Test Fight** against another ship, and preview live mod displays, 3D holograms, animated parts, dynamic lights, particles, and 3D audio.
+- **Live Preview & Test Fight (`Preview`):** Walk aboard your ship (with your first-person character body, creature flying, and a stamina bar HUD), test doors, lifts, and landing gear, fly in space and atmosphere, run a live **Test Fight** against another ship, and preview live mod displays, 3D holograms, animated parts, dynamic lights, particles, 3D audio, and opt-in live NPCs.
 
-## Modding & OpenShores Mods (OSM API 1.2)
+## Modding & OpenShores Mods (OSM API 1.3)
 
 Drydock 2.0 introduces a complete modding workflow for OpenShores, backed by the companion **[ShadowVolt/drydock-mods](https://github.com/ShadowVolt/drydock-mods)** repository:
 
-- **Works out of the box:** Release packages bundle the dual-platform native OpenShores mod loader (`drydockmods.dll` for Windows x64, `libdrydockmods.so` for Linux x64) — standalone source checkouts pick them up via `DRYDOCK_MODS_REPO` or a sibling drydock-mods checkout — and **6 signed kit mods**: `displays` (live 2D & 3D ship displays/holograms), `announcer` (computer voice & alert klaxons), `immersion` (combat light flickers, explosions, and fires), `part-fx` (animated tagged parts, fold-out displays, rigged models, and dynamic lights), `drydock-client` (QoL and designer/hull-volume fixes), and `voice-default`.
+- **Works out of the box:** Release packages bundle the dual-platform native OpenShores mod loader (`drydockmods.dll` for Windows x64, `libdrydockmods.so` for Linux x64) — standalone source checkouts pick them up via `DRYDOCK_MODS_REPO` or a sibling drydock-mods checkout — and **7 bundled kit mods**: `drydock-client` (enabled by default; QoL and designer/hull-volume fixes) plus 6 opt-in kit mods disabled by default until toggled on in the Mod Manager (`displays`, `announcer`, `immersion`, `part-fx`, `voice-default`, and `immersive-npcs`).
 - **Built-in Mod Manager & Play with Mods:** Auto-detects your OpenShores install (with a Browse picker), configures per-mod options and display ownership, and launches via **Play with Mods** or **Play Without Mods**. Unsigned mods and **Dev Mod Folders** are enforced as local-only (Preview and allowlisted RFC1918 local servers).
 - **First-class authoring tools:** Place mod displays, lights, and custom objects directly from **Interior › Furnish › Mods**, **Model › Add → Mod Object…**, and **Surface › Make Mod Display / Make Mod Light**; stack behaviors in the Inspector's **Mod Behaviors** section; inspect 3D viewport gizmos & live animated overlays; bundle signed asset packs directly into `.SoH` ships; and read the offline **Help › Mod Authoring Guide** inside Drydock.
 
@@ -64,7 +64,7 @@ Drydock collects no telemetry, logs, or ship files. An optional once-daily GitHu
 - **[All Documentation](docs/README.md)** — full index of user guides, modding docs, and developer references.
 - **[Getting Started](docs/getting-started.md)** — build and fly a small ship from an empty file (also available offline in **Help**).
 - **[Drydock Guide](docs/guide/README.md)** — workspace reference and [troubleshooting](docs/guide/README.md#problems).
-- **[Drydock Mods & OSM API 1.2](https://github.com/ShadowVolt/drydock-mods)** — modding SDK, starter templates, schemas, and authoring handbook (also offline in **Help › Mod Authoring Guide**).
+- **[Drydock Mods & OSM API 1.3](https://github.com/ShadowVolt/drydock-mods)** — modding SDK, starter templates, schemas, and authoring handbook (also offline in **Help › Mod Authoring Guide**).
 - **[Blender Workflow](docs/blender-workflow.md)** — bringing meshes from Blender into Drydock.
 - **[AI Assistant Pane](docs/claude-pane.md)** — optional built-in Claude Code & Antigravity integration.
 - **[Development / Building](docs/development.md)** — Rust/WASM core, Electron app, packaging, and automated tests.
@@ -76,3 +76,7 @@ Sidenote: A lot of the extra docs in `docs/` exist to document exact game rules 
 Drydock is licensed under the **[MIT License](LICENSE)**. Bundled game assets and ported game rules are under the Shores of Hazeron License; bundled OpenShores mod loader / kit mod third-party components and all other credits are listed in **[NOTICE](NOTICE)**.
 
 Drydock is an unofficial community tool and is not affiliated with OpenShores or Hazeron Freehold LLC.
+
+## AI Disclosure
+
+Drydock is designed, directed, and reviewed by its author, with substantial portions of the code, tests, and documentation written with the assistance of AI coding agents.

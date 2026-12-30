@@ -3,16 +3,32 @@
 import type { Vec3 } from '@drydock-soh/core/api';
 import type { PreviewModShip } from '@drydock-soh/core-rs';
 import { ANSWER_MS, START_MS } from '../../shared/mods/limits';
-import type { ModAssetPackData, ModPack, ModPictures, ModTaggedPartInfo, ShownDisplay, StagedFolderData } from '../../shared/mods/protocol';
+import type {
+  ModArchetypeCmd,
+  ModAssetPackData,
+  ModClipCmd,
+  ModPack,
+  ModPictures,
+  ModPlayerView,
+  ModStorageDelta,
+  ModTaggedPartInfo,
+  ModWalkSnapshot,
+  ShownDisplay,
+  StagedFolderData,
+} from '../../shared/mods/protocol';
 import type { ModMusicCmd } from '../../worker/mod-runner';
 import type { ModWorkerAsk, ModWorkerSays } from '../../worker/mod-worker';
 
 export type StageOptionFolderFn = (modId: string, optionId: string) => Promise<StagedFolderData | null>;
+export type LoadModStorageFn = (modId: string) => Promise<Record<string, Uint8Array>>;
+export type FlushModStorageFn = (modId: string, deltas: readonly ModStorageDelta[]) => Promise<{ readonly ok: boolean; readonly reason?: string }>;
 
 export interface StartModExtras {
   readonly stagedFolders?: Readonly<Record<string, StagedFolderData>>;
   readonly hideUnnamedSystems?: boolean;
   readonly stageOptionFolder?: StageOptionFolderFn;
+  readonly loadModStorage?: LoadModStorageFn;
+  readonly flushModStorageDeltas?: FlushModStorageFn;
 }
 
 export interface ModPort {
@@ -30,6 +46,14 @@ export interface ModPort {
   stagedFolders?(folders: Readonly<Record<string, StagedFolderData>>): void;
   /** API 1.2: update starmap unnamed-system privacy scrubbing toggle. */
   hideUnnamedSystems?(hide: boolean): void;
+  /** API 1.3: forward static walk-geometry snapshot once per Preview run. */
+  walkSnapshot?(snapshot: ModWalkSnapshot): void;
+  /** API 1.3: forward live player pose/gaze view for `osm_player_view`. */
+  playerView?(view: ModPlayerView): void;
+  /** API 1.3: dispatch `OSM_EVENT_INTERACT (27)` or `OSM_EVENT_UI_CHOICE (28)`. */
+  uiEvent?(kind: 27 | 28, actorId: number, value: number): void;
+  /** API 1.3: notify worker once an archetype finished loading (or failed). */
+  archetypeReady?(handle: number, ready: boolean): void;
   /** Ends the worker. Nothing is heard from then on. Again: nothing. */
   end(): void;
 }
@@ -38,6 +62,7 @@ export interface ModPort {
 export interface ModHears {
   pictures(p: ModPictures): void;
   music?(cmds: readonly ModMusicCmd[]): void;
+  actorAssets?(archetypes: readonly ModArchetypeCmd[], clips: readonly ModClipCmd[]): void;
   stopped(why: string): void;
 }
 
@@ -93,6 +118,22 @@ export const startMod: StartMod = (mod, options, hears, assetPacks, extras) => {
   let queuedVoices: readonly number[] | null = null;
   let queuedFolders: Readonly<Record<string, StagedFolderData>> | null = null;
   let queuedHideUnnamed: boolean | null = null;
+  let queuedWalkSnapshot: ModWalkSnapshot | null = null;
+  let queuedPlayerView: ModPlayerView | null = null;
+  const queuedUiEvents: { kind: 27 | 28; actorId: number; value: number }[] = [];
+  const pendingDeltas: ModStorageDelta[] = [];
+
+  const flushFn =
+    extras?.flushModStorageDeltas ??
+    (globalThis as { drydockMods?: { flushModStorageDeltas?: FlushModStorageFn } }).drydockMods?.flushModStorageDeltas;
+  const flushDeltas = (deltas?: readonly ModStorageDelta[]): void => {
+    if (deltas && deltas.length > 0) pendingDeltas.push(...deltas);
+    if (pendingDeltas.length === 0 || typeof flushFn !== 'function') return;
+    const batch = pendingDeltas.splice(0, pendingDeltas.length);
+    void flushFn(mod.manifest.id, batch).catch((err) => {
+      console.warn(`[mod-link] storage flush failed for ${mod.manifest.id}`, err);
+    });
+  };
 
   const clearTimer = (): void => {
     if (timer !== null) {
@@ -105,12 +146,16 @@ export const startMod: StartMod = (mod, options, hears, assetPacks, extras) => {
     if (over) return;
     over = true;
     clearTimer();
+    flushDeltas();
     queuedOps.length = 0;
     queuedFeed = null;
     queuedHull = null;
     queuedVoices = null;
     queuedFolders = null;
     queuedHideUnnamed = null;
+    queuedWalkSnapshot = null;
+    queuedPlayerView = null;
+    queuedUiEvents.length = 0;
     if (worker) {
       worker.terminate();
       worker = null;
@@ -150,6 +195,16 @@ export const startMod: StartMod = (mod, options, hears, assetPacks, extras) => {
       queuedVoices = null;
       send({ type: 'playingVoices', voices });
     }
+    if (queuedWalkSnapshot !== null) {
+      const snapshot = queuedWalkSnapshot;
+      queuedWalkSnapshot = null;
+      send({ type: 'walkSnapshot', snapshot });
+    }
+    if (queuedPlayerView !== null) {
+      const view = queuedPlayerView;
+      queuedPlayerView = null;
+      send({ type: 'playerView', view });
+    }
     if (queuedHull !== null) {
       const copy = queuedHull.slice();
       queuedHull = null;
@@ -162,13 +217,22 @@ export const startMod: StartMod = (mod, options, hears, assetPacks, extras) => {
       queuedFeed = null;
       send(feed.taggedParts !== undefined ? { type: 'feed', ship: feed.ship, taggedParts: feed.taggedParts } : { type: 'feed', ship: feed.ship });
     }
+    for (const ev of queuedUiEvents) send({ type: 'uiEvent', ...ev });
+    queuedUiEvents.length = 0;
   };
 
   const folderOptions = mod.manifest.options.some((o) => o.type === 'folder');
   const stagePromise = folderOptions || extras?.stagedFolders ? collectStagedFolders(mod, extras) : Promise.resolve(undefined);
+  const loadStorageFn =
+    extras?.loadModStorage ??
+    (globalThis as { drydockMods?: { loadModStorage?: LoadModStorageFn } }).drydockMods?.loadModStorage;
+  const storagePromise =
+    mod.manifest.uses.includes('storage') && typeof loadStorageFn === 'function'
+      ? loadStorageFn(mod.manifest.id).catch(() => undefined)
+      : Promise.resolve(undefined);
 
-  Promise.all([WebAssembly.compile(mod.bytes as BufferSource), stagePromise]).then(
-    ([module, stagedFolders]) => {
+  Promise.all([WebAssembly.compile(mod.bytes as BufferSource), stagePromise, storagePromise]).then(
+    ([module, stagedFolders, storage]) => {
       if (over) return;
       try {
         worker = new Worker(new URL('../../worker/mod-worker.ts', import.meta.url), { type: 'module', name: `mod-${mod.manifest.id}` });
@@ -186,9 +250,16 @@ export const startMod: StartMod = (mod, options, hears, assetPacks, extras) => {
         } else if (msg.type === 'pictures') {
           waiting = false;
           clearTimer();
+          if (msg.pictures.storageDeltas && msg.pictures.storageDeltas.length > 0) {
+            flushDeltas(msg.pictures.storageDeltas);
+          }
           hears.pictures(msg.pictures);
         } else if (msg.type === 'music') {
           hears.music?.(msg.cmds);
+        } else if (msg.type === 'actorAssets') {
+          hears.actorAssets?.(msg.archetypes, msg.clips);
+        } else if (msg.type === 'storageDeltas') {
+          flushDeltas(msg.deltas);
         } else {
           fail(msg.why);
         }
@@ -205,6 +276,7 @@ export const startMod: StartMod = (mod, options, hears, assetPacks, extras) => {
         ...(mod.ownFiles ? { ownFiles: mod.ownFiles } : {}),
         ...(stagedFolders ? { stagedFolders } : {}),
         ...(extras?.hideUnnamedSystems !== undefined ? { hideUnnamedSystems: extras.hideUnnamedSystems } : {}),
+        ...(storage ? { storage } : {}),
       });
     },
     (e: unknown) => {
@@ -256,6 +328,25 @@ export const startMod: StartMod = (mod, options, hears, assetPacks, extras) => {
       if (over) return;
       if (!started) queuedHideUnnamed = hide;
       else send({ type: 'hideUnnamedSystems', hide });
+    },
+    walkSnapshot(snapshot) {
+      if (over) return;
+      if (!started) queuedWalkSnapshot = snapshot;
+      else send({ type: 'walkSnapshot', snapshot });
+    },
+    playerView(view) {
+      if (over) return;
+      if (!started) queuedPlayerView = view;
+      else send({ type: 'playerView', view });
+    },
+    uiEvent(kind, actorId, value) {
+      if (over) return;
+      if (!started) queuedUiEvents.push({ kind, actorId, value });
+      else send({ type: 'uiEvent', kind, actorId, value });
+    },
+    archetypeReady(handle, ready) {
+      if (over || !started) return;
+      send({ type: 'archetypeReady', handle, ready });
     },
     end,
   };

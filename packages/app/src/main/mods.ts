@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: MIT
 // The mods and signed asset packs for Preview and the Mod Manager, read from disk by the main process: the kit that comes
 // with Drydock (packages/app/mods, `dist/mods` in the app), and for authors the folder in DRYDOCK_MODS_DIR. Each is checked
-// as the hook checks it in the game (api/manifest.md of the mods' repository, API 1.2, mod.sig): a broken one never loads.
+// as the hook checks it in the game (api/manifest.md of the mods' repository, API 1.3, mod.sig): a broken one never loads.
 // One that isn't signed does in Preview, since Preview is no server and a mod is closed in there.
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { access, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DisplayKind } from '@drydock-soh/core-rs';
 import { API_VERSION } from '../shared/mods/layout';
+import {
+  MAX_ASSET_FILE_BYTES as SHARED_MAX_ASSET_FILE_BYTES,
+  MAX_ASSET_PACK_BYTES as SHARED_MAX_ASSET_PACK_BYTES,
+  MAX_PACK_FILES,
+  MAX_PACK_TRIANGLES as SHARED_MAX_PACK_TRIANGLES,
+} from '../shared/mods/limits';
 import {
   DISPLAY_BAR_METRICS,
   DISPLAY_COLOR_REF_NAMES,
@@ -113,7 +119,7 @@ const MAX_DISPLAYS_IN_PACK = 32;
 const MAX_WIDGETS_PER_DISPLAY = 64;
 const MAX_RIGS = 64;
 const MAX_NODES_PER_RIG = 64;
-const MAX_PACK_TRIANGLES = 100_000;
+const MAX_PACK_TRIANGLES = SHARED_MAX_PACK_TRIANGLES;
 const CATEGORY_SET = new Set<string>(MOD_CATEGORIES);
 const ICON_SET = new Set<string>(MOD_ICON_KEYS);
 const PLACEMENT_SET = new Set<string>(MOD_PLACEMENTS);
@@ -146,7 +152,7 @@ const DISPLAY_SYSTEM_LIST_KEYS = new Set(['type', 'x', 'y', 'w', 'h', 'max_rows'
 const DISPLAY_SHIELD_RING_KEYS = new Set(['type', 'x', 'y', 'w', 'h', 'show_labels', 'color']);
 const DISPLAY_IMAGE_KEYS = new Set(['type', 'x', 'y', 'w', 'h', 'file', 'opacity', 'fit']);
 export const MOD_KINDS = new Set<ModKind>(['mod', 'assets']);
-export const PACK_TYPES = new Set<ModPackType>(['voice', 'klaxon', 'models', 'displays']);
+export const PACK_TYPES = new Set<ModPackType>(['voice', 'klaxon', 'models', 'displays', 'npc']);
 export const USES = new Set<ModUse>([
   'ship',
   'shape',
@@ -165,6 +171,10 @@ export const USES = new Set<ModUse>([
   'combat',
   'music',
   'files',
+  'actors',
+  'world',
+  'ui',
+  'storage',
 ]);
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -409,6 +419,12 @@ function readFeatureEntry<T extends boolean>(
     return `${where}.${id} has invalid fallback`;
   }
 
+  let runtimeHidden: boolean | undefined;
+  if (requirePlacementAndFallback && raw['runtime_hidden'] !== undefined) {
+    if (typeof raw['runtime_hidden'] !== 'boolean') return `${where}.${id} has invalid runtime_hidden`;
+    runtimeHidden = raw['runtime_hidden'];
+  }
+
   const rawParams = raw['params'];
   if (!Array.isArray(rawParams) || rawParams.length > MAX_PARAMS) return `${where}.${id} params must be an array (max ${MAX_PARAMS})`;
   const params: ModParamDef[] = [];
@@ -425,6 +441,9 @@ function readFeatureEntry<T extends boolean>(
   if (typeof gizmo === 'string') return gizmo;
   const tag = readTagSpec(raw['tag'], modId, paramIds, `${where}.${id}`);
   if (typeof tag === 'string') return tag;
+  if (runtimeHidden === true && tag.family !== 'custom') {
+    return `${where}.${id} runtime_hidden requires tag.family "custom"`;
+  }
 
   const entry = {
     id,
@@ -436,6 +455,7 @@ function readFeatureEntry<T extends boolean>(
     ...(attachFilter !== undefined ? { attach_filter: attachFilter as ModAttachFilter } : {}),
     ...(defaultSizeFt !== undefined ? { default_size_ft: [defaultSizeFt[0], defaultSizeFt[1], defaultSizeFt[2]] as const } : {}),
     ...(fallback !== undefined ? { fallback: fallback as ModFallback } : {}),
+    ...(runtimeHidden !== undefined ? { runtime_hidden: runtimeHidden } : {}),
     gizmo,
     tag,
     params,
@@ -443,7 +463,7 @@ function readFeatureEntry<T extends boolean>(
   return entry as unknown as T extends true ? ModObjectDef : ModBehaviorDef;
 }
 
-/** mod.json (API 1.0, 1.1, and 1.2), at most 256 KB; a string says which field is wrong. */
+/** mod.json (API 1.0, 1.1, 1.2, and 1.3), at most 256 KB; a string says which field is wrong. */
 export function readManifest(text: string): ModManifest | string {
   if (Buffer.byteLength(text, 'utf8') > MAX_MANIFEST_BYTES) return 'mod.json exceeds 256 KB';
   let raw: unknown;
@@ -489,6 +509,12 @@ export function readManifest(text: string): ModManifest | string {
   if (raw['kind'] !== undefined) {
     if (typeof raw['kind'] !== 'string' || !MOD_KINDS.has(raw['kind'] as ModKind)) return 'invalid kind';
     kind = raw['kind'] as ModKind;
+  }
+
+  let defaultEnabled: boolean | undefined;
+  if (raw['default_enabled'] !== undefined) {
+    if (typeof raw['default_enabled'] !== 'boolean') return 'invalid default_enabled';
+    defaultEnabled = raw['default_enabled'];
   }
 
   let packType: ModPackType | undefined;
@@ -625,7 +651,7 @@ export function readManifest(text: string): ModManifest | string {
   const rawFiles = raw['files'];
   if (!isObj(rawFiles)) return 'invalid files';
   const fileEntries = Object.entries(rawFiles);
-  if (fileEntries.length > 256) return 'too many files entries';
+  if (fileEntries.length > MAX_PACK_FILES) return 'too many files entries';
   const files: Record<string, string> = {};
   for (const [k, v] of fileEntries) {
     if (!FILE_RE.test(k) || typeof v !== 'string' || !SHA256_RE.test(v)) return 'invalid files entry';
@@ -686,6 +712,7 @@ export function readManifest(text: string): ModManifest | string {
     version,
     api: [api[0]!, api[1]!],
     ...(kind !== undefined ? { kind } : {}),
+    ...(defaultEnabled !== undefined ? { default_enabled: defaultEnabled } : {}),
     ...(packType !== undefined ? { pack_type: packType } : {}),
     ...(tagId !== undefined ? { tag_id: tagId } : {}),
     displays,
@@ -1456,14 +1483,16 @@ export function checkModTrusted(folder: string, keys: readonly TrustedModKey[] =
   return checkMod(folder, keys);
 }
 
-const MAX_ASSET_FILE_BYTES = 2 * 1024 * 1024;
-const MAX_ASSET_PACK_BYTES = 16 * 1024 * 1024;
-const ASSET_EXT_RE = /\.(wav|ogg|json)$/i;
+const MAX_ASSET_FILE_BYTES = SHARED_MAX_ASSET_FILE_BYTES;
+const MAX_ASSET_PACK_BYTES = SHARED_MAX_ASSET_PACK_BYTES;
+const ASSET_EXT_RE = /\.(wav|ogg|json|png|osmm|osma)$/i;
 
 async function readOwnAssets(folder: string, manifest: ModManifest): Promise<Record<string, Uint8Array> | undefined> {
   const out: Record<string, Uint8Array> = {};
   let total = 0;
+  let count = 0;
   for (const name of Object.keys(manifest.files)) {
+    if (count >= MAX_PACK_FILES) break;
     if (!ASSET_EXT_RE.test(name) || !FILE_RE.test(name) || name.includes('..')) continue;
     let buf: Buffer;
     try {
@@ -1473,6 +1502,7 @@ async function readOwnAssets(folder: string, manifest: ModManifest): Promise<Rec
     }
     if (buf.byteLength === 0 || buf.byteLength > MAX_ASSET_FILE_BYTES || total + buf.byteLength > MAX_ASSET_PACK_BYTES) continue;
     total += buf.byteLength;
+    count++;
     out[name] = new Uint8Array(buf);
   }
   return Object.keys(out).length > 0 ? out : undefined;
@@ -1481,7 +1511,9 @@ async function readOwnAssets(folder: string, manifest: ModManifest): Promise<Rec
 async function readPackFiles(folder: string, manifest: ModManifest): Promise<Record<string, Uint8Array> | null> {
   const out: Record<string, Uint8Array> = {};
   let total = 0;
+  let count = 0;
   for (const name of Object.keys(manifest.files)) {
+    if (count >= MAX_PACK_FILES) return null;
     if (!FILE_RE.test(name) || name.includes('..')) return null;
     let buf: Buffer;
     try {
@@ -1491,6 +1523,7 @@ async function readPackFiles(folder: string, manifest: ModManifest): Promise<Rec
     }
     if (buf.byteLength === 0 || buf.byteLength > MAX_ASSET_FILE_BYTES || total + buf.byteLength > MAX_ASSET_PACK_BYTES) return null;
     total += buf.byteLength;
+    count++;
     out[name] = new Uint8Array(buf);
   }
   return Object.keys(out).length > 0 ? out : null;
@@ -1501,6 +1534,7 @@ async function scanFolder(
   publicKey: string | readonly TrustedModKey[],
   into: Map<string, ModPack>,
   packs: Map<string, ModAssetPackData>,
+  packManifests: Map<string, ModManifest>,
   left: { folder: string; why: string }[],
   skipNonModDirs = false,
 ): Promise<void> {
@@ -1544,7 +1578,10 @@ async function scanFolder(
     if ((manifest.kind ?? 'mod') === 'assets') {
       if (manifest.pack_type) {
         const files = await readPackFiles(folder, manifest);
-        if (files) packs.set(manifest.id, { id: manifest.id, packType: manifest.pack_type, files });
+        if (files) {
+          packs.set(manifest.id, { id: manifest.id, packType: manifest.pack_type, files });
+          packManifests.set(manifest.id, manifest);
+        }
       }
       continue;
     }
@@ -1565,6 +1602,19 @@ async function scanFolder(
   }
 }
 
+/** Opt-in enable check shared across discovery, Mod Manager, and IPC: `default_enabled === false` requires `id ∈ on && id ∉ off`; otherwise `id ∉ off`. */
+export function isModEnabled(
+  manifest: Pick<ModManifest, 'id' | 'default_enabled'>,
+  settings: { readonly off?: readonly string[]; readonly on?: readonly string[] },
+): boolean {
+  const off = settings.off ?? [];
+  if (off.includes(manifest.id)) return false;
+  if (manifest.default_enabled === false) {
+    return (settings.on ?? []).includes(manifest.id);
+  }
+  return true;
+}
+
 /** Sanitizes saved option values before exposing them to mods: `folder` options NEVER leak OS paths ("1" if configured, omitted otherwise). */
 export function sanitizeModOptionsForMod(manifest: ModManifest, saved?: Readonly<Record<string, string>>): Record<string, string> | undefined {
   if (!saved) return undefined;
@@ -1581,7 +1631,7 @@ export function sanitizeModOptionsForMod(manifest: ModManifest, saved?: Readonly
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-/** Every mod in `kit`, optional `managed` (`<store>/mods`), and optional author `own` folder; later sources win on id collision. Mods and asset packs listed in `off` are filtered out, and saved `options` are attached. */
+/** Every mod in `kit`, optional `managed` (`<store>/mods`), and optional author `own` folder; later sources win on id collision. Mods and asset packs are filtered by `isModEnabled` (`off` / `on`), and saved `options` are attached. */
 export async function findMods(
   folders: {
     readonly kit: string;
@@ -1589,6 +1639,7 @@ export async function findMods(
     readonly managed?: string | null;
     readonly devFolders?: readonly string[];
     readonly off?: readonly string[];
+    readonly on?: readonly string[];
     readonly options?: Readonly<Record<string, Readonly<Record<string, string>>>>;
     readonly displayOwners?: Readonly<Record<string, string>>;
     readonly hideUnnamedSystems?: boolean;
@@ -1597,26 +1648,31 @@ export async function findMods(
 ): Promise<ModsFound> {
   const byId = new Map<string, ModPack>();
   const packs = new Map<string, ModAssetPackData>();
+  const packManifests = new Map<string, ModManifest>();
   const left: { folder: string; why: string }[] = [];
-  await scanFolder(folders.kit, publicKey, byId, packs, left);
-  if (folders.managed) await scanFolder(folders.managed, publicKey, byId, packs, left);
+  await scanFolder(folders.kit, publicKey, byId, packs, packManifests, left);
+  if (folders.managed) await scanFolder(folders.managed, publicKey, byId, packs, packManifests, left);
   if (folders.devFolders) {
     for (const devDir of folders.devFolders) {
-      if (devDir.trim() !== '') await scanFolder(devDir, publicKey, byId, packs, left, true);
+      if (devDir.trim() !== '') await scanFolder(devDir, publicKey, byId, packs, packManifests, left, true);
     }
   }
-  if (folders.own) await scanFolder(folders.own, publicKey, byId, packs, left, true);
+  if (folders.own) await scanFolder(folders.own, publicKey, byId, packs, packManifests, left, true);
 
-  const offSet = new Set(folders.off ?? []);
+  const enableSettings = {
+    off: folders.off ?? [],
+    ...(folders.on ? { on: folders.on } : {}),
+  };
   const mods: ModPack[] = [];
   for (const [id, mod] of byId) {
-    if (offSet.has(id)) continue;
+    if (!isModEnabled(mod.manifest, enableSettings)) continue;
     const sanitized = sanitizeModOptionsForMod(mod.manifest, folders.options?.[id]);
     mods.push(sanitized ? { ...mod, options: sanitized } : mod);
   }
   const keptPacks: ModAssetPackData[] = [];
   for (const [id, pack] of packs) {
-    if (!offSet.has(id)) keptPacks.push(pack);
+    const pm = packManifests.get(id);
+    if (isModEnabled(pm ?? { id }, enableSettings)) keptPacks.push(pack);
   }
   return {
     mods,

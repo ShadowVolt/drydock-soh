@@ -5,8 +5,8 @@
 // step ('stepped'), or reads it whole ('whole': at an open, and when a step was missed). The marks say which
 // state the page shows: two equal marks are the same design and companion.
 import * as api from '@drydock-soh/core/api';
-import { giveOwnFont, onLost, op, ready, restart, type ChangeRecord, type FacesApart, type PreviewBody, type PreviewOutfit } from '@drydock-soh/core-rs';
-import type { Became, DocEvent, DocRequest, SaveAnswer, SaveBegun, SaveWritten, StepEvent, WholeEvent, DoorDefaultsAnswer, HistoryAnswer, ImagePreviewAnswer, ImagePreviewOptions, ImportAnswer, LaidLayersAnswer, PackPlanAnswer, PackPlanOptions, RoomAnswer, PaintDueAnswer, PaletteAnswer, PickAnswer, PickAsk, PreviewAnswer, SweepAnswer, SweepStateName, SystemsAnswer, StarterAnswer, SystemsCrewAnswer, FinalizeAnswer, UvIslandsAnswer, UvDisplayAnswer, AtlasPlanAnswer, AtlasPlanOptions, FigureAnswer, PanelFilesAnswer, PreviewLoadAnswer, TrimUseAnswer } from '../shared/doc-protocol';
+import { giveOwnFont, onLost, op, ready, restart, type ChangeRecord, type FacesApart, type PreviewBody, type PreviewOutfit, type PreviewOutfitKind } from '@drydock-soh/core-rs';
+import type { Became, DocEvent, DocRequest, SaveAnswer, SaveBegun, SaveWritten, StepEvent, WholeEvent, DoorDefaultsAnswer, HistoryAnswer, ImagePreviewAnswer, ImagePreviewOptions, ImportAnswer, LaidLayersAnswer, PackPlanAnswer, PackPlanOptions, RoomAnswer, PaintDueAnswer, PaletteAnswer, PickAnswer, PickAsk, PreviewAnswer, SweepAnswer, SweepStateName, SystemsAnswer, StarterAnswer, SystemsCrewAnswer, FinalizeAnswer, UvIslandsAnswer, UvDisplayAnswer, AtlasPlanAnswer, AtlasPlanOptions, FigureAnswer, FigureArchetypeAnswer, PanelFilesAnswer, PreviewLoadAnswer, TrimUseAnswer } from '../shared/doc-protocol';
 import type { FitAnswer, FitShown, InteriorAnswer, InteriorAsk, InteriorKind, PreviewWant } from '../shared/interior-protocol';
 import type { UvDisplayItem } from '../shared/uv-display';
 import type { WireAnswer } from '../shared/wire-edges';
@@ -320,12 +320,14 @@ export interface DocumentHost {
   panelFiles(): Promise<PanelFilesAnswer>;
   /** A person of Preview to draw, in what they wear, with the pictures (FigureAnswer). Not tied to the design. Stale when the worker is lost first or the host retired. */
   figure(body: PreviewBody, outfit: PreviewOutfit): Promise<FigureAnswer>;
+  /** API 1.3 multi-archetype figure + pictures loaded from dist/assets/bodies. */
+  figureArchetype(speciesKey: string | null, body: PreviewBody, outfitKind: PreviewOutfitKind, outfitTexFile?: string | null, maskFile?: string | null): Promise<FigureArchetypeAnswer>;
   onTool(fn: (state: 'waiting' | 'running' | 'done', name: string) => void): () => void;
   dispose(): void;
 }
 
 /** What the worker answers the Surface tab's asks with (surfaceAsk). */
-type SurfaceAnswer = InteriorAnswer | PaletteAnswer | SystemsAnswer | SystemsCrewAnswer | StarterAnswer | ImagePreviewAnswer | PackPlanAnswer | RoomAnswer | UvIslandsAnswer | TrimUseAnswer | UvDisplayAnswer | AtlasPlanAnswer | PaintDueAnswer | LaidLayersAnswer | PreviewLoadAnswer | FigureAnswer | PanelFilesAnswer;
+type SurfaceAnswer = InteriorAnswer | PaletteAnswer | SystemsAnswer | SystemsCrewAnswer | StarterAnswer | ImagePreviewAnswer | PackPlanAnswer | RoomAnswer | UvIslandsAnswer | TrimUseAnswer | UvDisplayAnswer | AtlasPlanAnswer | PaintDueAnswer | LaidLayersAnswer | PreviewLoadAnswer | FigureAnswer | FigureArchetypeAnswer | PanelFilesAnswer;
 type SaveAnswered = Extract<SaveAnswer, { ok: true }>;
 /** The view the page tells the worker of (the tools' WindowView, through the shared protocol). */
 type WindowView = Extract<DocRequest, { type: 'view' }>['view'];
@@ -1202,6 +1204,26 @@ class Shown implements DocumentHost {
     if (this.retired || this.link.dead) return { ok: false, stale: true };
     return (await this.link.surfaceAsk<FigureAnswer>((id) => ({ type: 'figure', id, body, outfit }))) ?? { ok: false, stale: true };
   }
+  async figureArchetype(
+    speciesKey: string | null,
+    body: PreviewBody,
+    outfitKind: PreviewOutfitKind,
+    outfitTexFile?: string | null,
+    maskFile?: string | null,
+  ): Promise<FigureArchetypeAnswer> {
+    if (this.retired || this.link.dead) return { ok: false, stale: true };
+    return (
+      (await this.link.surfaceAsk<FigureArchetypeAnswer>((id) => ({
+        type: 'figureArchetype',
+        id,
+        speciesKey,
+        body,
+        outfitKind,
+        ...(outfitTexFile ? { outfitTexFile } : {}),
+        ...(maskFile ? { maskFile } : {}),
+      }))) ?? { ok: false, stale: true }
+    );
+  }
   onChange(fn: ChangeFn): () => void {
     return subscribe(this.changeFns, fn);
   }
@@ -1347,6 +1369,7 @@ export class WindowDoc {
       case 'previewLoaded':
       case 'panelFilesRead':
       case 'figureMade':
+      case 'figureArchetypeMade':
       case 'uvIslandsFound':
       case 'trimUsed':
       case 'paintDueFound':

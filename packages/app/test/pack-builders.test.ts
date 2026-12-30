@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Unit tests for Stage 4A: pack-builder-common, voice-pack-builder (19 events),
-// klaxon-pack-builder (7 events), 2 MB/16 MB enforcement, no-hyphen & reserved ID validation,
+// klaxon-pack-builder (7 events), 4 MB/32 MB enforcement, no-hyphen & reserved ID validation,
 // Open Existing Pack… round-trip, and ModsManagerDialog Advanced Dev Folders wiring.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -182,7 +182,7 @@ describe('Voice Pack Builder (19 events) & Klaxon Pack Builder (7 events)', () =
     const root = handle.element as unknown as FakeEl;
     expect(root.querySelectorAll('.pack-event-card')).toHaveLength(19);
     expect(root.querySelector('.pack-audio-progress')?.textContent).toBe('0 / 19 events mapped');
-    expect(root.querySelector('.pack-meter-label')?.textContent).toBe('0.0 / 16.0 MB');
+    expect(root.querySelector('.pack-meter-label')?.textContent).toBe('0.0 / 32.0 MB');
     handle.dispose();
   });
 
@@ -206,34 +206,34 @@ describe('Voice Pack Builder (19 events) & Klaxon Pack Builder (7 events)', () =
     expect(root.querySelectorAll('.pack-event-card')).toHaveLength(7);
     expect(root.querySelectorAll('.pack-loop-toggle')).toHaveLength(7);
     expect(root.querySelector('.pack-audio-progress')?.textContent).toBe('0 / 7 events mapped');
-    expect(root.querySelector('.pack-meter-label')?.textContent).toBe('0.0 / 16.0 MB');
+    expect(root.querySelector('.pack-meter-label')?.textContent).toBe('0.0 / 32.0 MB');
     handle.dispose();
   });
 
-  it('enforces 2 MB per clip and 16 MB per pack budgets and 16 variants/event', () => {
+  it('enforces 4 MB per clip and 32 MB per pack budgets and 16 variants/event', () => {
     expect(MAX_VOICE_CLIP_BYTES).toBe(MAX_PACK_AUDIO_CLIP_BYTES);
-    expect(MAX_KLAXON_CLIP_BYTES).toBe(2 * MB);
+    expect(MAX_KLAXON_CLIP_BYTES).toBe(4 * MB);
     expect(MAX_VOICE_PACK_BYTES).toBe(MAX_PACK_AUDIO_TOTAL_BYTES);
-    expect(MAX_KLAXON_PACK_BYTES).toBe(16 * MB);
+    expect(MAX_KLAXON_PACK_BYTES).toBe(32 * MB);
 
     // Empty pack rejected
     expect(validateVoicePackClips(new Map()).some((e) => e.includes('at least one'))).toBe(true);
     expect(validateKlaxonPackClips(new Map()).some((e) => e.includes('at least one'))).toBe(true);
 
-    // Over 2 MB clip rejected
-    const bigClip = new Uint8Array(2 * MB + 1);
+    // Over 4 MB clip rejected
+    const bigClip = new Uint8Array(4 * MB + 1);
     const voiceOver = new Map([['alert_red', [{ fileName: 'big.wav', bytes: bigClip, durationSec: null }]]]);
-    expect(validateVoicePackClips(voiceOver).some((e) => e.includes('2.0 MB'))).toBe(true);
+    expect(validateVoicePackClips(voiceOver).some((e) => e.includes('4.0 MB'))).toBe(true);
 
     const klaxonOver = new Map([['klaxon_red', [{ fileName: 'big.ogg', bytes: bigClip, durationSec: null }]]]);
-    expect(validateKlaxonPackClips(klaxonOver).some((e) => e.includes('2.0 MB'))).toBe(true);
+    expect(validateKlaxonPackClips(klaxonOver).some((e) => e.includes('4.0 MB'))).toBe(true);
 
-    // Over 16 MB total pack rejected (9 distinct 1.9 MB clips = 17.1 MB)
-    const almost2Mb = new Uint8Array(Math.floor(1.9 * MB));
+    // Over 32 MB total pack rejected (9 distinct 3.8 MB clips = 34.2 MB)
+    const almost4Mb = new Uint8Array(Math.floor(3.8 * MB));
     const manyVoice = new Map(
-      VOICE_EVENT_IDS.slice(0, 9).map((id, i) => [id, [{ fileName: `clip_${i}.ogg`, bytes: almost2Mb, durationSec: null }]]),
+      VOICE_EVENT_IDS.slice(0, 9).map((id, i) => [id, [{ fileName: `clip_${i}.ogg`, bytes: almost4Mb, durationSec: null }]]),
     );
-    expect(validateVoicePackClips(manyVoice).some((e) => e.includes('16.0 MB'))).toBe(true);
+    expect(validateVoicePackClips(manyVoice).some((e) => e.includes('32.0 MB'))).toBe(true);
 
     // Over 16 variants on a single event rejected
     const small = new Uint8Array(64);

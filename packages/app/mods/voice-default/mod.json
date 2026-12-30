@@ -8,6 +8,7 @@
     1
   ],
   "kind": "assets",
+  "default_enabled": false,
   "pack_type": "voice",
   "displays": [],
   "uses": [],

@@ -210,8 +210,8 @@ describe('display-pack-builder', () => {
 
   it('validates .png image assets, header caps, and missing references', () => {
     expect(inspectPngHeader(makeMinimalPng(64, 64))).toEqual({ width: 64, height: 64 });
-    expect(inspectPngHeader(makeMinimalPng(1024, 1024))).toEqual({ width: 1024, height: 1024 });
-    expect(inspectPngHeader(makeMinimalPng(1025, 16))).toBeNull();
+    expect(inspectPngHeader(makeMinimalPng(2048, 2048))).toEqual({ width: 2048, height: 2048 });
+    expect(inspectPngHeader(makeMinimalPng(2049, 16))).toBeNull();
     expect(inspectPngHeader(new Uint8Array([1, 2, 3, 4]))).toBeNull();
 
     const draft = createDefaultDisplayPackDraft();
@@ -221,7 +221,7 @@ describe('display-pack-builder', () => {
     expect(validateDisplayPackDraft(draft).some((e) => e.includes('missing from pack assets'))).toBe(true);
 
     // Oversized PNG rejected
-    draft.assets.set('badge.png', makeMinimalPng(2048, 2048));
+    draft.assets.set('badge.png', makeMinimalPng(2049, 2049));
     expect(validateDisplayPackDraft(draft).some((e) => e.includes('not a valid PNG'))).toBe(true);
 
     // Unsafe filename rejected

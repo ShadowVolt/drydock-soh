@@ -450,6 +450,15 @@ In the desktop app, `finalize_design` opens Finalize in the Launch column and pr
 
 Replies report the game's response or indicate whether the user canceled or declined.
 
+## Mods (app only)
+
+These four tools are available only in the desktop app and mirror Drydock's mod authoring UI (enforcing the 127-byte UTF-8 group tag limit and preserving room prefixes verbatim):
+
+- `list_mod_features` lists enabled mods, asset packs, placeable `objects[]`, attachable `behaviors[]`, displays, model rigs, and the 9 canonical `sys:<key>` system markers.
+- `place_mod_object` places a mod object (including hidden marker objects and `sys:<key>` system markers) as a single undo step at `[x, y, z]` with optional yaw, size, room prefix, and parameters.
+- `set_mod_tags` sets, updates, or clears `#osd*` / `#osm*` tags (`display`, `anim`, `light`, `model`, custom behavior, and system marker) on one or more parts.
+- `list_mod_tags` inspects parsed mod tags and byte budgets across parts in the open design.
+
 ## Active tab
 
 Claude targets the active tab of the most recently focused Drydock window. An in-flight call finishes on the tab where it started even if you switch tabs; subsequent calls target the newly active tab. Every reply begins with the design name.
@@ -489,8 +498,8 @@ Claude Desktop executes the extension using its bundled Node.js runtime, so it w
 
 Choose the right server for your workflow:
 
-- Use `drydock` while Drydock is open to edit the design inside the app window (307 unique tools, adding `start_drydock`, `get_selection`, and the 4 game library tools).
-- Use `drydock-files` (see [Standalone server](#standalone-server)) to work on design files without opening the app (301 unique tools: the file and core tools plus `request_file_access`, omitting `get_selection`, the 4 game library tools, and `start_drydock`, and refusing `add_reference_from_url`).
+- Use `drydock` while Drydock is open to edit the design inside the app window (311 unique tools, adding `start_drydock`, `get_selection`, the 4 mod authoring tools, and the 4 game library tools).
+- Use `drydock-files` (see [Standalone server](#standalone-server)) to work on design files without opening the app (301 unique tools: the file and core tools plus `request_file_access`, omitting `get_selection`, the 4 mod authoring tools, the 4 game library tools, and `start_drydock`, and refusing `add_reference_from_url`).
 
 Because the names differ, both can be registered side-by-side without shadowing each other—but enable only one per session.
 
@@ -525,7 +534,7 @@ The token itself never crosses the wire: the launcher sends a random nonce plus 
 
 ## Standalone server
 
-Use `drydock-files` to operate on `.SoH` files without running the desktop app. (To drive the open desktop app, use `drydock`; see [Connect Claude Code to the app](#connect-claude-code-to-the-app).) `drydock-files` exposes 301 unique tools (omitting `get_selection`, the 4 game library tools, and `start_drydock`, and refusing `add_reference_from_url`), compared with 307 unique tools on `drydock`; enable only one per session.
+Use `drydock-files` to operate on `.SoH` files without running the desktop app. (To drive the open desktop app, use `drydock`; see [Connect Claude Code to the app](#connect-claude-code-to-the-app).) `drydock-files` exposes 301 unique tools (omitting `get_selection`, the 4 mod authoring tools, the 4 game library tools, and `start_drydock`, and refusing `add_reference_from_url`), compared with 311 unique tools on `drydock`; enable only one per session.
 
 The server lives in `packages/mcp` as TypeScript source executed via `tsx` from a checkout after `npm install` (no standalone package is built yet).
 

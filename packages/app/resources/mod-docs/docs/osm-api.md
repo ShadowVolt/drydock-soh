@@ -1,12 +1,12 @@
-# OSM API 1.2 Reference (`api/osm.h`)
+# OSM API 1.3 Reference (`api/osm.h`)
 
 The complete mod API lives in a single C99/C++17 header: `api/osm.h`. The exact same source compiles to a Windows `.dll`, a Linux x86_64 `.so`, and a Drydock Preview `.wasm`.
 
-- **Version macros:** `OSM_API_MAJOR = 1`, `OSM_API_MINOR = 2`, `OSM_API_VERSION = ((1 << 16) | 2)`.
+- **Version macros:** `OSM_API_MAJOR = 1`, `OSM_API_MINOR = 3`, `OSM_API_VERSION = ((1 << 16) | 3)`.
 - **Coordinate frame:** Ship frame is in **feet**: `+x` starboard, `+y` bow, `+z` up.
 - **Strings & shares:** UTF-8, NUL-terminated, truncated on code-point boundaries. Fractional shares run `0.0` to `1.0`.
 - **Colors:** `OSM_RGBA(r, g, b, a)` packs `0xRRGGBBAA` (straight / non-premultiplied alpha).
-- **Handles:** `OsmShip`, `OsmDisplay`, `OsmSound`, `OsmMesh`, `OsmBuilding` are `uint32_t` (`0` = none). Never reused for a different object during a run; stale handles safely return `0` / no-op.
+- **Handles:** `OsmShip`, `OsmDisplay`, `OsmSound`, `OsmMesh`, `OsmBuilding`, `OsmArchetype`, `OsmClip` are `uint32_t` (`0` = none). Never reused for a different object during a run; stale handles safely return `0` / no-op.
 - **Capabilities:** Calls outside a mod's `uses` array in `mod.json` do nothing and return `0` (logged once). Always available: `osm_log`, `osm_aboard`, `osm_ship_aboard`, `osm_where`, `osm_viewer`, `osm_option`, `osm_pace`, and `osm_image_decode`.
 
 ---
@@ -23,6 +23,10 @@ Optional helper macros before or after the include:
 | `OSM_NO_EVENTS` | Stubs `osm_event` |
 | `OSM_HAS_SHIP_DRAW` | Opts in to exporting `osm_ship_draw(OsmShip, double)` (must be defined *before* `#include "osm.h"`) |
 | `OSM_NO_SHIP_DRAW` | Stubs `osm_ship_draw` when `OSM_HAS_SHIP_DRAW` is set |
+| `OSM_HAS_WORLD_TICK` | **API 1.3:** opts in to exporting `osm_world_tick(double)` |
+| `OSM_NO_WORLD_TICK` | Stubs `osm_world_tick` when `OSM_HAS_WORLD_TICK` is set |
+| `OSM_HAS_BUILDING_DRAW` | **API 1.3:** opts in to exporting `osm_building_draw(OsmBuilding, double)` |
+| `OSM_NO_BUILDING_DRAW` | Stubs `osm_building_draw` when `OSM_HAS_BUILDING_DRAW` is set |
 
 ### Callbacks Exported by the Mod
 
@@ -36,7 +40,9 @@ All callbacks execute on a single thread, one at a time.
 | `void osm_display_close(OsmDisplay display)` | Display left view or ship design changed. |
 | `void osm_display_draw(OsmDisplay display, double seconds)` | Called at `osm_pace` rate (never faster than once per frame) while visible. `seconds` is monotonic from mod start. |
 | `void osm_event(OsmShip ship, const OsmEvent* event)` | Called for ships with an open display of this mod, or any visible ship if the mod has `displays: []`. |
-| `void osm_ship_draw(OsmShip ship, double seconds)` | **API 1.1** (`OSM_HAS_SHIP_DRAW`, requires `uses: ["effects"]`): called for every visible/aboard non-cloaked ship (even with zero `#osd1-` tags) at `osm_ship_pace` rate. |
+| `void osm_ship_draw(OsmShip ship, double seconds)` | **API 1.1** (`OSM_HAS_SHIP_DRAW`, requires any of `effects`, `actors`, `world`, `ui`, or `storage`): called for every visible/aboard non-cloaked ship (even with zero `#osd1-` tags) at `osm_ship_pace` rate. |
+| `void osm_world_tick(double seconds)` | **API 1.3** (`OSM_HAS_WORLD_TICK`): called once per world render frame even when no ship is in view. |
+| `void osm_building_draw(OsmBuilding building, double seconds)` | **API 1.3** (`OSM_HAS_BUILDING_DRAW`): called for visible buildings during world/building rendering. |
 
 In Preview WebAssembly builds, `api/osm_preview.c` supplies `_initialize` (calls `__wasm_call_ctors`) and `osm_mod_scratch(uint32_t bytes)` (4096-byte 16-byte-aligned transient buffer).
 
@@ -51,7 +57,7 @@ In Preview WebAssembly builds, `api/osm_preview.c` supplies `_initialize` (calls
 | `int osm_viewer(OsmDisplay display, float eye[3])` | Viewer eye position in feet in the display's own frame; `0` if unknown (`eye` set to `0,0,0`). |
 | `int osm_option(const char* id, char* out, uint32_t most)` | Reads player's choice (or default) for a `mod.json` `options[]` entry. For `"folder"` options, returns `"1"` when configured or `""` when unset (never leaks the OS path). Returns `0` if unknown. |
 | `void osm_pace(OsmDisplay display, uint32_t times_a_second)` | Sets `osm_display_draw` frequency (`1`..`60` Hz, default `10`). Ship data remains at `10` Hz. |
-| `void osm_ship_pace(OsmShip ship, uint32_t times_a_second)` | **API 1.1** (requires `uses: ["effects"]`): sets `osm_ship_draw` frequency (`1`..`60` Hz, default `10`). |
+| `void osm_ship_pace(OsmShip ship, uint32_t times_a_second)` | **API 1.1** (requires any of `uses: ["effects", "actors", "world", "ui", "storage"]`): sets `osm_ship_draw` frequency (`1`..`60` Hz, default `10`). |
 
 ---
 
@@ -63,7 +69,7 @@ int osm_ship_state(OsmShip ship, OsmShipState* out);
 
 Sets `out->size = sizeof(OsmShipState)` automatically and fills the latest snapshot (at most `0.1` s old). Returns `0` if nothing is known about the ship. Check `state.has` before reading any field.
 
-### `OsmShipState` Fields (448 bytes)
+### `OsmShipState` Fields (600 bytes)
 
 | Field | Type | `has` Bit | Description |
 |---|---|---|---|
@@ -91,6 +97,10 @@ Sets `out->size = sizeof(OsmShipState)` automatically and fills the latest snaps
 | `warp_setting` | `int32_t` | `OSM_HAS_FTL` (`16384`) | **API 1.2:** configured warp speed setting |
 | `burning` | `uint32_t` | `OSM_HAS_FIRE` (`2097152`) | **API 1.2:** active fire count / flag |
 | `place[64]` | `char[64]` | `OSM_HAS_PLACE` (`1048576`) | **API 1.2:** current planet or system name (scrubbed when `hide_unnamed_systems` is enabled) |
+| `crew_capacity`, `empire_id`, `dominant_species[64]` | `uint32_t`, `uint32_t`, `char[64]` | `OSM_HAS_CREW_META` (`4194304`) | **API 1.3:** crew capacity, empire ID, and dominant species |
+| `ship_structure` | `uint32_t` | `OSM_HAS_CREW_META` (`4194304`) | **API 1.3** (offset `520`): vessel class (`0=Hull`, `1=Starship`, `2=Spaceship`, `4=SC_Station`); distinct from `float structure` at offset `20` |
+| `ship_flags` | `uint32_t` | `OSM_HAS_CREW_META` (`4194304`) | **API 1.3:** bitmask of `OSM_SHIP_IS_STATION` (`1`), `IS_PRIVATE` (`2`), `IS_PIRATE` (`4`), `HAS_BAR` (`8`), `HAS_PANTRY` (`16`), `HAS_GRAV_LS` (`32`), `DOCKED_IN_BAY` (`64`), `DIRECTLY_ABOARD` (`128`) |
+| `trade_range_ft`, `park_spacecraft`, `repair_secs`, `cargo_used`, `cargo_cap`, `parent_ship`, `to_parent[12]` | `float` / `uint32_t` / `OsmShip` / `float[12]` | `OSM_HAS_CREW_META` (`4194304`) | **API 1.3:** docking, trade, cargo, repair, and parent-ship frame metadata |
 
 ---
 
@@ -145,7 +155,7 @@ Streams hull triangles in ship frame (9 floats per triangle, CCW outward) in sta
 
 ---
 
-## All 26 Events (`uses: ["events"]`)
+## All 28 Events (`uses: ["events"]`, UI events need only `"ui"`)
 
 Contact events additionally require `uses: ["contacts"]`. Events are synthesized from consecutive ship snapshots (no events on the first snapshot).
 
@@ -179,6 +189,8 @@ Contact events additionally require `uses: ["contacts"]`. Events are synthesized
 | `24` | `OSM_EVENT_FIRE` | Active fire count | **API 1.2:** player aboard; `burning` went from `0` to `> 0` |
 | `25` | `OSM_EVENT_SHIELDS_UP` | `1` | **API 1.2:** player aboard; shields enabled |
 | `26` | `OSM_EVENT_SHIELDS_OFF` | `0` | **API 1.2:** player aboard; shields disabled |
+| `27` | `OSM_EVENT_INTERACT` | `0` | **API 1.3:** dispatched to mods holding `ui` even without `events`; `part` or `contact` carries target actor ID |
+| `28` | `OSM_EVENT_UI_CHOICE` | Choice index (`1..4`, or `0` on dismiss/Esc) | **API 1.3:** dispatched to mods holding `ui` even without `events`; `contact`/`part` carries speaker actor ID |
 
 ---
 
@@ -239,11 +251,12 @@ void osm_ship_scene_end(void);
 
 ---
 
-## 3D Audio & Stock-Alert Muting (`uses: ["audio"]`, API 1.1)
+## 3D Audio & Stock-Alert Muting (`uses: ["audio"]`, API 1.1 / 1.3)
 
 ```c
 OsmSound osm_sound_load(const char* pack_id, const char* file, uint32_t channel);
 uint32_t osm_sound_play(OsmSound sound, OsmShip ship, const float at[3], float gain, float pitch, uint32_t loop);
+uint32_t osm_sound_play_in(OsmSound sound, uint32_t frame_kind, uint32_t frame_handle, const float at[3], float gain, float pitch, uint32_t flags); /* API 1.3 */
 void osm_sound_stop(uint32_t voice);
 void osm_sound_set(uint32_t voice, float gain, float pitch);
 void osm_sound_free(OsmSound sound);
@@ -251,8 +264,9 @@ void osm_audio_mute_stock_alert(OsmShip ship, uint32_t mask);
 int osm_sound_playing(uint32_t voice); /* API 1.2 */
 ```
 
-- `channel`: `OSM_AUDIO_VOICE` (`0`), `OSM_AUDIO_KLAXON` (`1`), or `OSM_AUDIO_SFX` (`2`).
-- `at[3]`: ship-frame position in feet for 3D attenuation (or `NULL` for non-positional).
+- `channel`: `OSM_AUDIO_VOICE` (`0`), `OSM_AUDIO_KLAXON` (`1`), `OSM_AUDIO_SFX` (`2`), and API 1.3 `OSM_AUDIO_AMBIENT` (`3`), `OSM_AUDIO_CHATTER` (`4`).
+- `osm_sound_play_in`: frame-unambiguous spatial playback inside `OSM_FRAME_SHIP` (`1`), `OSM_FRAME_BUILDING` (`2`), or `OSM_FRAME_WORLD` (`3`). `OSM_AUDIO_AMBIENT` and `OSM_AUDIO_CHATTER` share a **`16`-voice** spatial pool and never duck music.
+- `at[3]`: frame-local position in feet for 3D attenuation (or `NULL` for non-positional listener-relative playback with `AL_SOURCE_RELATIVE = 1` at `(0, 0, 0)`).
 - `osm_sound_playing`: returns `1` while `voice` is actively playing, `0` otherwise.
 - `osm_audio_mute_stock_alert`: bitmask of `OSM_ALERT_RED` (`1`), `OSM_ALERT_YELLOW` (`2`), `OSM_ALERT_GREEN` (`4`). Watchdog expires after **1.0 second** unless refreshed, preventing stuck muted alerts if a mod stops.
 
@@ -327,7 +341,7 @@ uint32_t osm_pack_list(const char* pack_type, char* out, uint32_t stride, uint32
 uint32_t osm_pack_file(const char* pack_id, const char* file, uint8_t* out, uint32_t most);
 ```
 
-Read-only access to installed signed `"kind": "assets"` packs (`"voice"`, `"klaxon"`, `"models"`, `"displays"`). `osm_pack_file` returns total byte length (pass `out = NULL` or a buffer to read up to `most` bytes; individual files capped at `2 MB`).
+Read-only access to installed signed `"kind": "assets"` packs (`"voice"`, `"klaxon"`, `"models"`, `"displays"`, `"npc"`). `osm_pack_file` returns total byte length (pass `out = NULL` or a buffer to read up to `most` bytes; individual files capped at `4 MiB`, packs at `32 MiB`).
 
 ---
 
@@ -345,7 +359,7 @@ uint32_t osm_image_decode(
 ```
 
 - Decodes a PNG byte buffer into tightly packed `RGBA8` pixels.
-- **Hard cap:** `1024 × 1024` pixels / `4,194,304` bytes (`4 MB`) RGBA.
+- **Hard cap:** `2048 × 2048` pixels / `16,777,216` bytes (`16 MiB`) RGBA.
 - Returns `1` on success; returns `0` on invalid, corrupt, truncated, or oversized PNGs, or when `w * h * 4 > max_bytes`.
 - Pass `out_rgba == NULL` to query dimensions only (still validates the PNG header/data and enforces caps).
 - In Preview WASM builds, this import lives in module `"osm"`, name `"osm_image_decode"`.
@@ -408,6 +422,88 @@ void osm_music_stop(float fade_s);
 
 ---
 
+## GPU-Instanced Actors & Server Actors (`uses: ["actors"]`, API 1.3)
+
+```c
+OsmArchetype osm_archetype_from_species(const OsmArchetypeDesc* desc);
+uint32_t osm_archetype_ready(OsmArchetype arch);
+void osm_archetype_free(OsmArchetype arch);
+OsmClip osm_clip_load(const char* pack_id, const char* file);
+uint32_t osm_actors_submit(uint32_t frame_kind, uint32_t frame_handle, const OsmActorInstance* list, uint32_t stride, uint32_t count);
+
+uint32_t osm_server_actors(OsmServerActor* out, uint32_t stride, uint32_t most);
+uint32_t osm_server_actor_cue(uint32_t atom_id, const OsmActorCue* cue);
+uint32_t osm_server_walker_mode(uint32_t mode);
+```
+
+- `frame_kind`: `OSM_FRAME_SHIP` (`1`), `OSM_FRAME_BUILDING` (`2`), or `OSM_FRAME_WORLD` (`3`).
+- `outfit_kind`: `OSM_OUTFIT_CIVILIAN` (`0`), `OSM_OUTFIT_UNIFORM` (`1`), `OSM_OUTFIT_VACSUIT` (`2`), `OSM_OUTFIT_ARMOR` (`3`), `OSM_OUTFIT_WORKWEAR` (`4`). Vacsuit and armor default to vanilla OpenShores suit textures unless overridden.
+- Canonical clip IDs (`0..13`): `OSM_CLIP_IDLE`, `WALK`, `RUN`, `SIT`, `SIT_EAT`, `WORK_CONSOLE`, `WORK_KNEEL`, `TALK_GESTURE`, `TALK_NOD`, `SALUTE`, `BRACE`, `SLEEP`, `CARRY`, `COWER`.
+- `OsmActorInstance` flags: `OSM_ACTOR_TALKING` (`1`), `CAST_SHADOW` (`2`), `INTERACTABLE` (`4`), `NO_COLLIDE` (`8`), `LOD_NEAR` (`16`), `LOD_MID` (`32`), `LOD_FAR` (`64`).
+- `osm_server_walker_mode`: `OSM_WALKERS_OFF` (`0`), `OSM_WALKERS_TAKEOVER` (`1`), or `OSM_WALKERS_HIDE` (`2`).
+- `OsmServerActor` flags: `OSM_SA_IS_PLAYER` (`1`), `IS_ALIVE` (`2`), `IN_COMBAT` (`4`), `SPEAKING` (`8`), `HAS_GEAR` (`16`), `AMBIENT_WALKER` (`32`).
+- Archetype GPU VRAM budget: **`96 MiB`** (`100,663,296` bytes).
+
+---
+
+## Ship, City & World Navigation (`uses: ["world"]`, API 1.3)
+
+```c
+uint32_t osm_ship_walk_rooms(OsmShip ship, OsmWalkRoom* out, uint32_t stride, uint32_t most);
+uint32_t osm_ship_walk_edges(OsmShip ship, OsmWalkEdge* out, uint32_t stride, uint32_t most);
+uint32_t osm_ship_walk_spots(OsmShip ship, OsmWalkSpot* out, uint32_t stride, uint32_t most);
+uint32_t osm_ship_floor_sample(OsmShip ship, const float at[3], const float up[3], OsmFloorSample* out);
+uint32_t osm_ship_roster(OsmShip ship, OsmRosterEntry* out, uint32_t stride, uint32_t most);
+uint32_t osm_empire_person_name(uint32_t empire_id, uint32_t seed, uint32_t sex, char* out, uint32_t most);
+
+uint32_t osm_city_info(OsmCityInfo* out);
+uint32_t osm_city_buildings(OsmBuildingInfo* out, uint32_t stride, uint32_t most);
+uint32_t osm_world_roads(OsmRoadSegment* out, uint32_t stride, uint32_t most);
+uint32_t osm_city_fences(OsmFenceSegment* out, uint32_t stride, uint32_t most);
+uint32_t osm_building_walk_rooms(OsmBuilding building, OsmWalkRoom* out, uint32_t stride, uint32_t most);
+uint32_t osm_building_walk_edges(OsmBuilding building, OsmWalkEdge* out, uint32_t stride, uint32_t most);
+uint32_t osm_building_walk_spots(OsmBuilding building, OsmWalkSpot* out, uint32_t stride, uint32_t most);
+uint32_t osm_building_parts_tagged(OsmBuilding building, const char* tag, OsmTaggedPart* out, uint32_t stride, uint32_t most);
+uint32_t osm_world_surface_sample(const float at[3], float ref_alt_msl, uint32_t platform_hint, OsmSurfaceSample* out);
+uint32_t osm_world_frame(OsmWorldFrame* out);
+```
+
+- `OsmCityInfo.settlement_kind`: `OSM_SETTLEMENT_CITY` (`1`), `OSM_SETTLEMENT_MILITARY_BASE` (`2`), `OSM_SETTLEMENT_OUTPOST` (`3`).
+- `OsmSurfaceSample.surface_kind`: `OSM_SURFACE_TERRAIN` (`0`), `PAVEMENT` (`1`), `ROAD_NET` (`2`), `BRIDGE` (`3`), `TUNNEL` (`4`), `PLATFORM` (`5`), `SEA_FLOOR` (`6`).
+- `osm_empire_person_name`: generates a deterministic person name from the empire's namelist (returns written length, or `0` if unavailable; requires `world`).
+
+---
+
+## Player Gaze, Speech Bubbles & Dialogue Card (`uses: ["ui"]`, API 1.3)
+
+```c
+uint32_t osm_player_view(OsmPlayerView* out);
+uint32_t osm_speech_bubble(uint32_t actor_id, const char* text, float duration_s, uint32_t style);
+void osm_ui_prompt(uint32_t actor_id, const char* key_label, const char* text);
+uint32_t osm_ui_card_open(const OsmDialogueCard* card);
+void osm_ui_card_close(void);
+```
+
+- Non-blocking, non-pausing HUD card with up to `4` choices (`1`–`4` keys or click); `Esc` closes the card cleanly under both pointer lock and free cursor and emits `OSM_EVENT_UI_CHOICE` (`28`) with value `0`.
+- `osm_ui_prompt` is suppressed while the player is seated, on a ladder, or near an active stock prompt.
+
+---
+
+## Persistent Per-Mod Storage (`uses: ["storage"]`, API 1.3)
+
+```c
+uint32_t osm_store_get(const char* key, uint8_t* out, uint32_t most);
+uint32_t osm_store_set(const char* key, const uint8_t* data, uint32_t len);
+uint32_t osm_store_del(const char* key);
+uint32_t osm_store_list(const char* prefix, char* out, uint32_t stride, uint32_t most);
+```
+
+- OpenShores host: `<hookDir>/storage/<mod.id>/`; Drydock Preview host: `<userData>/mod-storage/<mod.id>/`.
+- Keys match `^[A-Za-z0-9_.:-]{1,96}$` (flat, no path separators or `..`).
+- Limits: **`512 KiB`** per key, **`8 MiB`** total per mod, **`1,024` keys** per mod.
+
+---
+
 ## Limits & Budgets
 
 | Resource | Limit |
@@ -424,14 +520,16 @@ void osm_music_stop(float fade_s);
 | Hull triangles budget | `2,000,000` (5 ms/frame on draw thread) |
 | Ship snapshot interval | `0.1` s (`10` Hz) |
 | Display / ship draw pace | `1`–`60` Hz (default `10` Hz) |
-| `osm_image_decode` output | `1024 × 1024` px (`4,194,304` bytes RGBA) |
-| Audio voices per mod | `8` SFX, `1` voice, `1` klaxon |
-| Audio clip / pack bytes | `2 MB` / clip, `16 MB` / pack |
+| `osm_image_decode` output | `2048 × 2048` px (`16,777,216` bytes RGBA) |
+| Audio voices per mod | `8` SFX, `1` voice, `1` klaxon, `16` pooled spatial (`AMBIENT` + `CHATTER`) |
+| Audio clip / pack bytes | `4 MiB` / clip, `32 MiB` / pack |
 | Stock-alert mute / room-light-scale timeout | `1.0` s watchdog |
 | Particles active per ship | `2,048` |
 | Dynamic lights per ship | `16` (GL point-light floor `24`, cap `80`) |
-| Animated parts per ship | `64` (rebuild throttle `0.1` s) |
-| Model pack budget | `100,000` triangles, `16 MB` unpacked, `64` rigs, `64` nodes/rig |
+| Animated parts per ship | `64` (rebuild throttle `0.1` s; `runtime_hidden` markers excluded) |
+| Model / asset pack budget | `50,000` tris / skeletal `.osmm` v2 rig, `200,000` tris / pack, `32 MiB` unpacked, `4 MiB` / file, `512` files, `64` rigs, `64` nodes/rig, `64` joints |
+| Archetype VRAM budget | `96 MiB` (`100,663,296` bytes) |
+| Persistent storage (`osm_store_*`) | `512 KiB` / key, `8 MiB` / mod, `1,024` keys / mod |
 | `mod.json` size | `256 KB` |
 | `osm_mod_scratch` (Preview WASM) | `4,096` bytes |
 | `.SoH` `DRMODPK\x1a` bundled packs | `25 MB` total per ship |
@@ -443,7 +541,7 @@ void osm_music_stop(float fade_s);
 
 | Struct | Bytes | Notes |
 |---|---|---|
-| `OsmShipState` | `448` | API 1.1 fields at `196`; API 1.2 fields at `356` (`throttle`..`place[64]`) |
+| `OsmShipState` | `600` | API 1.1 at `196`; API 1.2 at `356`; API 1.3 at `448` (`ship_structure` at `520`, `to_parent[12]` at `552`) |
 | `OsmContact` | `172` | `name[64]` at `28`, `line[64]` at `92`, API 1.2 `velocity_fps`/`plane_ft` at `156` |
 | `OsmSystem` | `96` | `at[3]` at `16`, API 1.2 `on` at `28`, `name[64]` at `32` |
 | `OsmStation` | `24` | `at[3]` at `12` |
@@ -459,3 +557,20 @@ void osm_music_stop(float fade_s);
 | `OsmWhere` | `20` | `size`, `at`, `aboard`, `breathable`, `night` |
 | `OsmMapStar` | `84` | `id`, `flags`, `at[3]`, `name[64]` |
 | `OsmMapLane` | `12` | `from`, `to`, `explored` |
+| `OsmArchetypeDesc` | `344` | **API 1.3:** species, outfit kind, accents, custom rig/outfit overrides |
+| `OsmActorInstance` | `112` | **API 1.3:** `actor_id`, `archetype`, `xform[12]`, clip/blend, head aim, tint, light, prop, flags |
+| `OsmFloorSample` | `100` | **API 1.3:** `floor_z`, `normal[3]`, `ceiling_z`, room, gravity well, `has_floor` |
+| `OsmWalkRoom` | `128` | **API 1.3:** room type, access, gravity, air, light, bounds |
+| `OsmWalkEdge` | `108` | **API 1.3:** door/lift/ramp edge, access, open/locked, stop metadata |
+| `OsmWalkSpot` | `68` | **API 1.3:** seat/work/berth/wp spot, facing, posture, occupancy |
+| `OsmRosterEntry` | `148` | **API 1.3:** berth, occupant, role, species |
+| `OsmCityInfo` | `200` | **API 1.3:** `settlement_kind`, residents, morale, air, power, sun, weather, wind |
+| `OsmBuildingInfo` | `196` | **API 1.3:** industry, transform, site/hull bounds, entrances |
+| `OsmRoadSegment` | `44` | **API 1.3:** road type, flags, width, MSL alt, start/end |
+| `OsmFenceSegment` | `36` | **API 1.3:** platform/enclosure, height, start/end |
+| `OsmSurfaceSample` | `88` | **API 1.3:** `surface_kind`, pavement, MSL alt, frame basis |
+| `OsmWorldFrame` | `56` | **API 1.3:** world kind, radius, UTC, sun phase, ambient, fog |
+| `OsmServerActor` | `116` | **API 1.3:** server atom, frame, pose, role, species, flags |
+| `OsmActorCue` | `156` | **API 1.3:** bubble text/duration, glance vector, idle hint |
+| `OsmPlayerView` | `116` | **API 1.3:** parent frame, pos, eye, look, room name |
+| `OsmDialogueCard` | `656` | **API 1.3:** speaker, subtitle, body, 4 choices |

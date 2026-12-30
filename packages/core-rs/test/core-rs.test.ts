@@ -52,8 +52,12 @@ describe('core-rs', () => {
     // Hulls of one body, rooms by hand, hallways with cross-sections, player size; outfits and decks out (2026-12-24).
     // Room-prefix preservation, #osm1-x- reservation, display-pack tags, #osm1-x-sys- markers, and setModPacks (2026-12-29).
     // API 1.2 display tags: #osd2- / #osm1- -f/-holo modifiers, "sys" reserved display pack, raise10/holo in displays.tagged (2026-12-29).
-    expect(CORE_RS_WASM_SHA256).toBe('c2f22d8f041479e4abb8bf7423313e31f04dc668156dc651a6b488316f7a69d6');
-    expect(CORE_RS_HARNESS_WASM_SHA256).toBe('dd2427add499319fc9d7a6f77e35db59eb74374d2d8c256c13feba901e4146c6');
+    // API 1.3 multi-archetype FigureSet, deterministic .osma math, preview.modWalk (vec3 helpers), and preview.serverActors (2026-12-30).
+    // Floor-origin standing rest_bones (+hip_height), per-bone joint_pivots, DNA3 morphology & native non-humanoid poses (2026-12-30).
+    // Canonical OSM_EDGE_* / OSM_SPOT_* enums and non-collinear lift-stop vestibule/gravity resolution in preview.modWalk (2026-12-30).
+    // ShipAsks roomGrids, slope filter (0.65), first-person player body, creature flying (Fly/FlyFast/Glide/Hover), and Preview stamina bar (2026-12-30).
+    expect(CORE_RS_WASM_SHA256).toBe('9181d517fc98b2f6f02120447cc1bba2e8beddd5391612771227d806d3a087b7');
+    expect(CORE_RS_HARNESS_WASM_SHA256).toBe('0e4243b14b8455c181bf8437a0d77184b6a806aa83d9301de23b4d0be9ceb4df');
   });
 
   it('each opens a design, saves it and opens what it saved', () => {

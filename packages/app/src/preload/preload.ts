@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { CHANNELS, TEST_HOOKS_ARG, type ClaudeFileCommand, type DrydockBridge, type FetchedPicture, type LinkAsk } from '../shared/ipc';
 import type { LibraryListView, LibraryStatus } from '../shared/library';
 import type { UsageStatus } from '../shared/usage';
-import { MOD_OVERLAYS_CHANNEL, MODS_CHANNELS, type ModsBridge } from './mods-bridge';
+import { MOD_OVERLAYS_CHANNEL, MODS_CHANNELS, MOD_STORAGE_CHANNELS, type ModsBridge } from './mods-bridge';
 
 /** Listens on `channel` and returns a function that stops it. */
 function listen<T>(channel: string, fn: (v: T) => void): () => void {
@@ -163,6 +163,8 @@ const modsBridge: ModsBridge = {
   readStagedMusic: (modId, optionId, relName) => ipcRenderer.invoke(MODS_CHANNELS.readStagedMusic, modId, optionId, relName),
   setDisplayOwner: (kind, modId) => ipcRenderer.invoke(MODS_CHANNELS.setDisplayOwner, kind, modId),
   setHideUnnamedSystems: (hide) => ipcRenderer.invoke(MODS_CHANNELS.setHideUnnamedSystems, hide),
+  loadModStorage: (modId) => ipcRenderer.invoke(MOD_STORAGE_CHANNELS.load, modId),
+  flushModStorageDeltas: (modId, deltas) => ipcRenderer.invoke(MOD_STORAGE_CHANNELS.flush, modId, deltas),
   setModOverlays: (on) => ipcRenderer.send(MOD_OVERLAYS_CHANNEL, on === true),
   onModOverlays: (fn) => listen<boolean>(MOD_OVERLAYS_CHANNEL, (on) => fn(on !== false)),
 };

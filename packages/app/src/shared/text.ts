@@ -9193,6 +9193,7 @@ const BASE = {
       noOptions: 'This mod has no configurable options.',
       sourceKit: 'Built-in',
       sourceDev: 'Dev folder',
+      optIn: 'Opt-in',
       modifiedCount: (count: number) => `${count} modified`,
     },
     catalog: {
@@ -9215,6 +9216,10 @@ const BASE = {
         lights: 'Dynamic lights',
         parts: 'Moving 3D parts',
         packs: 'Installed asset packs',
+        actors: 'Animated characters and NPCs',
+        world: 'World and city terrain data',
+        ui: 'Dialog cards and interaction prompts',
+        storage: 'Saved mod data on this computer',
       },
     },
     advanced: {

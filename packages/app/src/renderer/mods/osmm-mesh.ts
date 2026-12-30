@@ -11,12 +11,70 @@
 //   uvs:       float32[vertexCount * 2] at offset 16 + vertexCount * 24
 //   indices:   uint32[indexCount]       at offset 16 + vertexCount * 32
 import type * as api from '@drydock-soh/core/api';
+import {
+  MAX_ASSET_FILE_BYTES,
+  MAX_OSMM_JOINTS,
+  MAX_OSMM_RIG_TRIS,
+} from '../../shared/mods/limits';
 
 export const OSMM_MAGIC = 'OSMM';
 export const OSMM_VERSION = 1;
+export const OSMM_V2_VERSION = 2;
 export const OSMM_HEADER_BYTES = 16;
-export const OSMM_MAX_FILE_BYTES = 2 * 1024 * 1024;
-export const OSMM_MAX_PACK_TRIANGLES = 100_000;
+export const OSMM_V2_HEADER_BYTES = 24;
+export const OSMM_JOINT_NAME_BYTES = 32;
+export const OSMM_JOINT_RECORD_BYTES = 124;
+export const OSMM_MAX_CLIPS = 64;
+export const OSMM_MAX_CLIP_NAME_BYTES = 127;
+export const OSMM_MAX_FILE_BYTES = MAX_ASSET_FILE_BYTES;
+export const OSMM_MAX_JOINTS = MAX_OSMM_JOINTS;
+export const OSMM_MAX_RIG_TRIANGLES = MAX_OSMM_RIG_TRIS;
+export const OSMM_MAX_PACK_TRIANGLES = 200_000;
+
+export interface OsmmV2Joint {
+  readonly name: string;
+  readonly parentIndex: number;
+  readonly invBind: Float32Array;
+  readonly restPos: Float32Array;
+  readonly restRot: Float32Array;
+  readonly restScale: Float32Array;
+}
+
+export interface OsmmV2RigData {
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly uvs: Float32Array;
+  readonly indices: Uint32Array;
+  readonly boneIdx: Uint8Array;
+  readonly boneWt: Uint8Array;
+  readonly joints: readonly OsmmV2Joint[];
+  readonly clipNames: readonly string[];
+}
+
+export interface OsmmV2MeshData extends OsmmV2RigData {
+  readonly version: 2;
+  readonly vertexCount: number;
+  readonly indexCount: number;
+  readonly triangleCount: number;
+  readonly jointCount: number;
+  readonly clipCount: number;
+  readonly boundsMin: readonly [number, number, number];
+  readonly boundsMax: readonly [number, number, number];
+}
+
+export type OsmmParsedMesh = (OsmmMeshData & { readonly version: 1 }) | OsmmV2MeshData;
+
+export interface OsmmValidationResult {
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly errors: readonly string[];
+  readonly version?: 1 | 2;
+  readonly vertexCount?: number;
+  readonly indexCount?: number;
+  readonly triangleCount?: number;
+  readonly jointCount?: number;
+  readonly clipCount?: number;
+}
 
 export interface OsmmMeshData {
   readonly positions: Float32Array;
@@ -144,6 +202,390 @@ export function tryParseOsmm(bytes: Uint8Array): OsmmMeshData | null {
   } catch {
     return null;
   }
+}
+
+const OSMM_UTF8_DEC = new TextDecoder('utf-8', { fatal: true });
+const OSMM_UTF8_ENC = new TextEncoder();
+
+function readFixedName(bytes: Uint8Array, offset: number, width: number, label: string): string {
+  const endRel = bytes.subarray(offset, offset + width).indexOf(0);
+  if (endRel < 0) throw new Error(`${label}: missing NUL terminator`);
+  if (endRel === 0) throw new Error(`${label}: empty name`);
+  for (let i = endRel + 1; i < width; i++) {
+    if (bytes[offset + i] !== 0) throw new Error(`${label}: non-NUL trailing byte`);
+  }
+  return OSMM_UTF8_DEC.decode(bytes.subarray(offset, offset + endRel));
+}
+
+function writeFixedName(bytes: Uint8Array, offset: number, width: number, name: string, label: string): void {
+  if (!name) throw new Error(`${label}: empty name`);
+  const enc = OSMM_UTF8_ENC.encode(name);
+  if (enc.length === 0 || enc.length >= width || enc.includes(0)) {
+    throw new Error(`${label}: invalid UTF-8 name length (${enc.length})`);
+  }
+  bytes.fill(0, offset, offset + width);
+  bytes.set(enc, offset);
+}
+
+function validateJointParents(parents: Int16Array): string[] {
+  const errors: string[] = [];
+  const count = parents.length;
+  for (let i = 0; i < count; i++) {
+    const p = parents[i]!;
+    if (p === -1) continue;
+    if (p < -1 || p >= count) {
+      errors.push(`joint[${i}]: parent_index ${p} out of range (-1..${count - 1})`);
+      continue;
+    }
+    if (p === i) {
+      errors.push(`joint[${i}]: parent_index self-cycle`);
+      continue;
+    }
+    const seen = new Set<number>([i]);
+    let cur = p;
+    let cycled = false;
+    while (cur >= 0 && cur < count) {
+      if (seen.has(cur)) {
+        cycled = true;
+        break;
+      }
+      seen.add(cur);
+      cur = parents[cur]!;
+    }
+    if (cycled) errors.push(`joint[${i}]: joint parent cycle detected`);
+    else if (p > i) errors.push(`joint[${i}]: parent_index ${p} >= ${i} (must be topologically ordered)`);
+  }
+  return errors;
+}
+
+/** Validates an `.osmm` v1 (static) or v2 (skeletal) binary buffer without throwing on hostile inputs. */
+export function validateOsmm(bytes: Uint8Array): OsmmValidationResult {
+  if (bytes.byteLength > OSMM_MAX_FILE_BYTES) {
+    const msg = `OSMM file size ${bytes.byteLength} exceeds ${OSMM_MAX_FILE_BYTES} byte limit.`;
+    return { ok: false, error: msg, errors: [msg] };
+  }
+  if (bytes.byteLength < OSMM_HEADER_BYTES) {
+    const msg = `OSMM buffer too short (${bytes.byteLength} bytes).`;
+    return { ok: false, error: msg, errors: [msg] };
+  }
+  if (asciiAt(bytes, 0, 4) !== OSMM_MAGIC) {
+    return { ok: false, error: 'Invalid OSMM magic header.', errors: ['Invalid OSMM magic header.'] };
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const version = view.getUint32(4, true);
+  const vertexCount = view.getUint32(8, true);
+  const indexCount = view.getUint32(12, true);
+  if (vertexCount === 0 || indexCount < 3 || indexCount % 3 !== 0) {
+    const msg = `Invalid OSMM counts (vertices=${vertexCount}, indices=${indexCount}).`;
+    return { ok: false, error: msg, errors: [msg] };
+  }
+  const tris = indexCount / 3;
+  const errors: string[] = [];
+
+  if (version === OSMM_VERSION) {
+    if (tris > OSMM_MAX_PACK_TRIANGLES) {
+      errors.push(`OSMM v1 triangle count ${tris} exceeds pack limit of ${OSMM_MAX_PACK_TRIANGLES}.`);
+    }
+    const need = OSMM_HEADER_BYTES + vertexCount * 32 + indexCount * 4;
+    if (bytes.byteLength < need) errors.push(`Truncated OSMM v1 buffer (${bytes.byteLength} < ${need}).`);
+    else if (bytes.byteLength > need) errors.push(`Unexpected trailing bytes in OSMM v1 (${bytes.byteLength} > ${need}).`);
+    if (errors.length === 0) {
+      let ptr = OSMM_HEADER_BYTES;
+      for (let i = 0; i < vertexCount * 8; i++, ptr += 4) {
+        if (!Number.isFinite(view.getFloat32(ptr, true))) {
+          errors.push(`OSMM v1 non-finite vertex attribute at ${i}.`);
+          break;
+        }
+      }
+      for (let i = 0; i < indexCount; i++, ptr += 4) {
+        if (view.getUint32(ptr, true) >= vertexCount) {
+          errors.push(`OSMM v1 index ${i} out of range.`);
+          break;
+        }
+      }
+    }
+    return errors.length === 0
+      ? { ok: true, errors: [], version: 1, vertexCount, indexCount, triangleCount: tris, jointCount: 0, clipCount: 0 }
+      : { ok: false, error: errors[0], errors };
+  }
+
+  if (version !== OSMM_V2_VERSION) {
+    const msg = `Unsupported OSMM version ${version} (expected 1 or 2).`;
+    return { ok: false, error: msg, errors: [msg] };
+  }
+  if (bytes.byteLength < OSMM_V2_HEADER_BYTES) {
+    const msg = `OSMM v2 header truncated (${bytes.byteLength} < ${OSMM_V2_HEADER_BYTES}).`;
+    return { ok: false, error: msg, errors: [msg] };
+  }
+  const jointCount = view.getUint32(16, true);
+  const clipCount = view.getUint32(20, true);
+  if (jointCount < 1 || jointCount > OSMM_MAX_JOINTS) {
+    errors.push(`OSMM v2 joint count ${jointCount} out of range (1..${OSMM_MAX_JOINTS}).`);
+  }
+  if (clipCount > OSMM_MAX_CLIPS) {
+    errors.push(`OSMM v2 clip count ${clipCount} exceeds ${OSMM_MAX_CLIPS}.`);
+  }
+  if (tris > OSMM_MAX_RIG_TRIANGLES) {
+    errors.push(`OSMM v2 triangle count ${tris} exceeds skeletal rig limit of ${OSMM_MAX_RIG_TRIANGLES}.`);
+  }
+  if (errors.length > 0) return { ok: false, error: errors[0], errors };
+
+  const fixedNeed = OSMM_V2_HEADER_BYTES + vertexCount * 32 + indexCount * 4 + vertexCount * 8 + jointCount * OSMM_JOINT_RECORD_BYTES;
+  if (bytes.byteLength < fixedNeed) {
+    const msg = `Truncated OSMM v2 buffer (${bytes.byteLength} < ${fixedNeed}).`;
+    return { ok: false, error: msg, errors: [msg] };
+  }
+
+  let ptr = OSMM_V2_HEADER_BYTES;
+  for (let i = 0; i < vertexCount * 8; i++, ptr += 4) {
+    if (!Number.isFinite(view.getFloat32(ptr, true))) {
+      errors.push(`OSMM v2 non-finite vertex attribute at ${i}.`);
+      break;
+    }
+  }
+  ptr = OSMM_V2_HEADER_BYTES + vertexCount * 32;
+  for (let i = 0; i < indexCount; i++, ptr += 4) {
+    if (view.getUint32(ptr, true) >= vertexCount) {
+      errors.push(`OSMM v2 triangle index ${i} out of range.`);
+      break;
+    }
+  }
+
+  const boneIdxOff = OSMM_V2_HEADER_BYTES + vertexCount * 32 + indexCount * 4;
+  const boneWtOff = boneIdxOff + vertexCount * 4;
+  for (let v = 0; v < vertexCount; v++) {
+    for (let k = 0; k < 4; k++) {
+      if (bytes[boneIdxOff + v * 4 + k]! >= jointCount) {
+        errors.push(`OSMM v2 vertex ${v} bone_idx[${k}] out of range.`);
+        v = vertexCount;
+        break;
+      }
+    }
+  }
+  // Strict normalized sum === 255 invariant.
+  for (let v = 0; v < vertexCount; v++) {
+    const o = boneWtOff + v * 4;
+    const sum = bytes[o]! + bytes[o + 1]! + bytes[o + 2]! + bytes[o + 3]!;
+    if (sum !== 255) {
+      errors.push(`OSMM v2 vertex ${v} bone weights sum to ${sum} (expected 255).`);
+      break;
+    }
+  }
+
+  const jointsOff = boneWtOff + vertexCount * 4;
+  const parents = new Int16Array(jointCount);
+  for (let j = 0; j < jointCount; j++) {
+    const jo = jointsOff + j * OSMM_JOINT_RECORD_BYTES;
+    try {
+      readFixedName(bytes, jo, OSMM_JOINT_NAME_BYTES, `joint[${j}].name`);
+    } catch (e) {
+      errors.push(e instanceof Error ? e.message : String(e));
+    }
+    parents[j] = view.getInt16(jo + 32, true);
+    if (view.getInt16(jo + 34, true) !== 0) {
+      errors.push(`joint[${j}]: reserved field must be 0.`);
+    }
+    for (let k = 0; k < 12; k++) {
+      if (!Number.isFinite(view.getFloat32(jo + 36 + k * 4, true))) {
+        errors.push(`joint[${j}]: inv_bind[${k}] is not finite.`);
+        break;
+      }
+    }
+    for (let k = 0; k < 10; k++) {
+      if (!Number.isFinite(view.getFloat32(jo + 84 + k * 4, true))) {
+        errors.push(`joint[${j}]: rest TRS float[${k}] is not finite.`);
+        break;
+      }
+    }
+  }
+  errors.push(...validateJointParents(parents));
+
+  let cPtr = jointsOff + jointCount * OSMM_JOINT_RECORD_BYTES;
+  for (let c = 0; c < clipCount; c++) {
+    const rel = bytes.subarray(cPtr).indexOf(0);
+    if (rel < 0) {
+      errors.push(`OSMM v2 clip_names[${c}] missing NUL terminator.`);
+      cPtr = -1;
+      break;
+    }
+    if (rel === 0 || rel > OSMM_MAX_CLIP_NAME_BYTES) {
+      errors.push(`OSMM v2 clip_names[${c}] length ${rel} invalid.`);
+    } else {
+      try {
+        OSMM_UTF8_DEC.decode(bytes.subarray(cPtr, cPtr + rel));
+      } catch {
+        errors.push(`OSMM v2 clip_names[${c}] invalid UTF-8.`);
+      }
+    }
+    cPtr += rel + 1;
+  }
+  if (cPtr !== -1 && cPtr !== bytes.byteLength) {
+    errors.push(`Unexpected trailing bytes in OSMM v2 (${bytes.byteLength - cPtr}).`);
+  }
+
+  return errors.length === 0
+    ? { ok: true, errors: [], version: 2, vertexCount, indexCount, triangleCount: tris, jointCount, clipCount }
+    : { ok: false, error: errors[0], errors };
+}
+
+/** Parses and validates an `.osmm` v2 skeletal rig. Throws on invalid/hostile input. */
+export function parseOsmmV2(bytes: Uint8Array): OsmmV2MeshData {
+  const check = validateOsmm(bytes);
+  if (!check.ok) throw new Error(check.error ?? 'Invalid OSMM v2 file.');
+  if (check.version !== 2) throw new Error(`Expected OSMM v2, got v${check.version}.`);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const vertexCount = check.vertexCount!;
+  const indexCount = check.indexCount!;
+  const jointCount = check.jointCount!;
+  const clipCount = check.clipCount!;
+
+  let ptr = OSMM_V2_HEADER_BYTES;
+  const positions = new Float32Array(vertexCount * 3);
+  const normals = new Float32Array(vertexCount * 3);
+  const uvs = new Float32Array(vertexCount * 2);
+  for (let i = 0; i < positions.length; i++, ptr += 4) positions[i] = view.getFloat32(ptr, true);
+  for (let i = 0; i < normals.length; i++, ptr += 4) normals[i] = view.getFloat32(ptr, true);
+  for (let i = 0; i < uvs.length; i++, ptr += 4) uvs[i] = view.getFloat32(ptr, true);
+  const indices = new Uint32Array(indexCount);
+  for (let i = 0; i < indexCount; i++, ptr += 4) indices[i] = view.getUint32(ptr, true);
+  const boneIdx = new Uint8Array(bytes.slice(ptr, ptr + vertexCount * 4));
+  ptr += vertexCount * 4;
+  const boneWt = new Uint8Array(bytes.slice(ptr, ptr + vertexCount * 4));
+  ptr += vertexCount * 4;
+
+  const joints: OsmmV2Joint[] = [];
+  for (let j = 0; j < jointCount; j++) {
+    const jo = ptr + j * OSMM_JOINT_RECORD_BYTES;
+    const name = readFixedName(bytes, jo, OSMM_JOINT_NAME_BYTES, `joint[${j}].name`);
+    const parentIndex = view.getInt16(jo + 32, true);
+    const invBind = new Float32Array(12);
+    for (let k = 0; k < 12; k++) invBind[k] = view.getFloat32(jo + 36 + k * 4, true);
+    const restPos = new Float32Array(3);
+    for (let k = 0; k < 3; k++) restPos[k] = view.getFloat32(jo + 84 + k * 4, true);
+    const restRot = new Float32Array(4);
+    for (let k = 0; k < 4; k++) restRot[k] = view.getFloat32(jo + 96 + k * 4, true);
+    const restScale = new Float32Array(3);
+    for (let k = 0; k < 3; k++) restScale[k] = view.getFloat32(jo + 112 + k * 4, true);
+    joints.push({ name, parentIndex, invBind, restPos, restRot, restScale });
+  }
+  ptr += jointCount * OSMM_JOINT_RECORD_BYTES;
+
+  const clipNames: string[] = [];
+  for (let c = 0; c < clipCount; c++) {
+    const rel = bytes.subarray(ptr).indexOf(0);
+    clipNames.push(OSMM_UTF8_DEC.decode(bytes.subarray(ptr, ptr + rel)));
+    ptr += rel + 1;
+  }
+
+  const { min, max } = computeOsmmBounds(positions);
+  return {
+    version: 2,
+    positions,
+    normals,
+    uvs,
+    indices,
+    boneIdx,
+    boneWt,
+    joints,
+    clipNames,
+    vertexCount,
+    indexCount,
+    triangleCount: Math.floor(indexCount / 3),
+    jointCount,
+    clipCount,
+    boundsMin: min,
+    boundsMax: max,
+  };
+}
+
+/** Parses either `.osmm` v1 (static) or `.osmm` v2 (skeletal). */
+export function parseOsmmAny(bytes: Uint8Array): OsmmParsedMesh {
+  if (bytes.byteLength >= 8) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (view.getUint32(4, true) === OSMM_V2_VERSION) return parseOsmmV2(bytes);
+  }
+  return { ...parseOsmm(bytes), version: 1 };
+}
+
+/** Serializes a skeletal rig into an exact `.osmm` v2 little-endian binary buffer. */
+export function serializeOsmmV2(rig: OsmmV2RigData): Uint8Array {
+  const { positions, normals, uvs, indices, boneIdx, boneWt, joints, clipNames } = rig;
+  if (positions.length === 0 || positions.length % 3 !== 0) {
+    throw new Error('positions length must be a positive multiple of 3.');
+  }
+  const vertexCount = positions.length / 3;
+  if (normals.length !== vertexCount * 3 || uvs.length !== vertexCount * 2) {
+    throw new Error('normals/uvs lengths do not match vertexCount.');
+  }
+  if (indices.length < 3 || indices.length % 3 !== 0) {
+    throw new Error('indices length must be a positive multiple of 3.');
+  }
+  if (indices.length / 3 > OSMM_MAX_RIG_TRIANGLES) {
+    throw new Error(`OSMM v2 triangle count ${indices.length / 3} exceeds limit of ${OSMM_MAX_RIG_TRIANGLES}.`);
+  }
+  if (boneIdx.length !== vertexCount * 4 || boneWt.length !== vertexCount * 4) {
+    throw new Error('boneIdx/boneWt lengths do not match vertexCount * 4.');
+  }
+  if (joints.length < 1 || joints.length > OSMM_MAX_JOINTS) {
+    throw new Error(`OSMM v2 joint count ${joints.length} out of range (1..${OSMM_MAX_JOINTS}).`);
+  }
+  if (clipNames.length > OSMM_MAX_CLIPS) {
+    throw new Error(`OSMM v2 clip count ${clipNames.length} exceeds ${OSMM_MAX_CLIPS}.`);
+  }
+  const encodedClips = clipNames.map((name, i) => {
+    const enc = OSMM_UTF8_ENC.encode(name);
+    if (enc.length === 0 || enc.length > OSMM_MAX_CLIP_NAME_BYTES || enc.includes(0)) {
+      throw new Error(`clipNames[${i}] invalid.`);
+    }
+    return enc;
+  });
+  const clipBytes = encodedClips.reduce((acc, c) => acc + c.length + 1, 0);
+  const totalBytes = OSMM_V2_HEADER_BYTES + vertexCount * 32 + indices.length * 4 + vertexCount * 8 + joints.length * OSMM_JOINT_RECORD_BYTES + clipBytes;
+  if (totalBytes > OSMM_MAX_FILE_BYTES) {
+    throw new Error(`OSMM v2 size ${totalBytes} exceeds ${OSMM_MAX_FILE_BYTES} bytes.`);
+  }
+
+  const out = new Uint8Array(totalBytes);
+  const view = new DataView(out.buffer);
+  out.set([0x4f, 0x53, 0x4d, 0x4d], 0);
+  view.setUint32(4, OSMM_V2_VERSION, true);
+  view.setUint32(8, vertexCount, true);
+  view.setUint32(12, indices.length, true);
+  view.setUint32(16, joints.length, true);
+  view.setUint32(20, clipNames.length, true);
+
+  let ptr = OSMM_V2_HEADER_BYTES;
+  for (let i = 0; i < positions.length; i++, ptr += 4) view.setFloat32(ptr, positions[i]!, true);
+  for (let i = 0; i < normals.length; i++, ptr += 4) view.setFloat32(ptr, normals[i]!, true);
+  for (let i = 0; i < uvs.length; i++, ptr += 4) view.setFloat32(ptr, uvs[i]!, true);
+  for (let i = 0; i < indices.length; i++, ptr += 4) view.setUint32(ptr, indices[i]!, true);
+  out.set(boneIdx, ptr);
+  ptr += boneIdx.length;
+  out.set(boneWt, ptr);
+  ptr += boneWt.length;
+
+  for (let j = 0; j < joints.length; j++) {
+    const jt = joints[j]!;
+    const jo = ptr + j * OSMM_JOINT_RECORD_BYTES;
+    writeFixedName(out, jo, OSMM_JOINT_NAME_BYTES, jt.name, `joint[${j}].name`);
+    view.setInt16(jo + 32, jt.parentIndex, true);
+    view.setInt16(jo + 34, 0, true);
+    for (let k = 0; k < 12; k++) view.setFloat32(jo + 36 + k * 4, jt.invBind[k] ?? 0, true);
+    for (let k = 0; k < 3; k++) view.setFloat32(jo + 84 + k * 4, jt.restPos[k] ?? 0, true);
+    for (let k = 0; k < 4; k++) view.setFloat32(jo + 96 + k * 4, jt.restRot[k] ?? (k === 3 ? 1 : 0), true);
+    for (let k = 0; k < 3; k++) view.setFloat32(jo + 112 + k * 4, jt.restScale[k] ?? 1, true);
+  }
+  ptr += joints.length * OSMM_JOINT_RECORD_BYTES;
+
+  for (const enc of encodedClips) {
+    out.set(enc, ptr);
+    ptr += enc.length;
+    out[ptr++] = 0;
+  }
+
+  const check = validateOsmm(out);
+  if (!check.ok) throw new Error(check.error ?? 'Serialized OSMM v2 failed validation.');
+  return out;
 }
 
 /** Serializes mesh arrays into an exact `OSMM` v1 little-endian binary buffer. */

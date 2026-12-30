@@ -18,9 +18,9 @@ Press **Enter** or right-click to unlock the cursor and open the quick bar (**Lo
 
 ## On foot
 
-Press **E** to open doors, grab ladders, or sit at stations. Inside a lift, press a number key to pick a stop. Press **Shift+Enter** to exit Preview immediately with whatever part you are looking at selected.
+Press **E** to open doors, grab ladders, sit at stations, or talk to NPCs when the crosshair shows `[E] Talk` (press **1**–**4** to pick a dialogue choice, or **Esc** to close the card). Inside a lift, press a number key to pick a stop. Press **Shift+Enter** to exit Preview immediately with whatever part you are looking at selected.
 
-To test with your character's height, select your character file under **Preferences › View** and press **B** in Preview.
+Controls default to the **Classic** key set (press **N** to toggle **Modern**). To test with your character file, select it under **Preferences › View** and press **B** in Preview: your first-person character body is visible in view, wing/flight-capable characters can fly, hover, and glide using jump/crouch and movement keys, and a live stamina bar displays on the HUD.
 
 ## Manual flight
 
@@ -66,11 +66,12 @@ Press **Shift+F5** to restart Preview after making any other edits to the design
 
 ## Mods in Preview
 
-Enabled WebAssembly code mods and signed asset packs run live inside Preview, including the bundled kit mods (`displays`, `announcer`, `immersion`, `part-fx`, and `voice-default`):
+Enabled WebAssembly code mods and signed asset packs run live inside Preview. The bundled Preview kit mods (`displays`, `announcer`, `immersion`, `part-fx`, `voice-default`, and `immersive-npcs`) start disabled by default (`default_enabled: false`) and run live in Preview once toggled on in **Tools › Mods…**:
 
 - 2D telemetry displays and 3D holograms update from live Preview telemetry.
 - Animated tagged parts, fold-out displays, rigged models, dynamic lights, and particles react to power, alert level, FTL, landing gear, and damage.
-- 3D audio plays computer voice callouts, alert klaxons, and combat effects.
+- 3D audio plays computer voice callouts, alert klaxons, combat effects, and ambient room soundscapes.
+- When `immersive-npcs` is enabled, GPU-instanced NPC actors walk ships with 3D speech bubbles and crosshair `[E] Talk` dialogue cards.
 - Folders registered under **Tools › Mods… › Advanced › Dev Mod Folders** (or via **Mod Manager** → **Manage Mods…** on the Welcome screen) reload live when you click **Validate & Reload All**.
 
 See [Mods and Play with Mods](mods.md) for details.
@@ -82,5 +83,4 @@ See [Mods and Play with Mods](mods.md) for details.
 - Ships left in mid-air hold position until the drive engages instead of falling.
 - Crew who fall overboard in atmosphere are placed back aboard.
 - Only two star systems exist, and their worlds stay stationary.
-- Flying characters must walk instead of flying.
 - Designer stations and game tables are inactive, and some buttons at other stations have no effect.

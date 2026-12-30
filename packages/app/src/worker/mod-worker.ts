@@ -32,6 +32,34 @@ function flushMusic(): void {
   if (cmds.length > 0) thread.postMessage({ type: 'music', cmds }, []);
 }
 
+function flushStorage(): void {
+  if (runner === null) return;
+  const deltas = runner.drainStorageDeltas();
+  if (deltas.length === 0) return;
+  const transfer = deltas.flatMap((d) => (d.op === 'set' && d.data.buffer instanceof ArrayBuffer ? [d.data.buffer] : []));
+  thread.postMessage({ type: 'storageDeltas', deltas }, transfer);
+}
+
+function flushActorAssets(): void {
+  if (runner === null) return;
+  const { archetypes, clips } = runner.drainActorAssets();
+  if (archetypes.length === 0 && clips.length === 0) return;
+  const transfer = new Set<ArrayBuffer>();
+  for (const a of archetypes) {
+    if (a.op === 'createRig') {
+      if (a.osmmBytes.buffer instanceof ArrayBuffer) transfer.add(a.osmmBytes.buffer);
+      if (a.textureBytes?.buffer instanceof ArrayBuffer) transfer.add(a.textureBytes.buffer);
+    } else if (a.op === 'createSpecies') {
+      if (a.outfitTexBytes?.buffer instanceof ArrayBuffer) transfer.add(a.outfitTexBytes.buffer);
+      if (a.outfitMaskBytes?.buffer instanceof ArrayBuffer) transfer.add(a.outfitMaskBytes.buffer);
+    }
+  }
+  for (const c of clips) {
+    if (c.bytes.buffer instanceof ArrayBuffer) transfer.add(c.bytes.buffer);
+  }
+  thread.postMessage({ type: 'actorAssets', archetypes, clips }, [...transfer]);
+}
+
 function heard(m: ModWorkerAsk): void {
   if (m.type === 'start') {
     runner = new ModRunner(
@@ -42,25 +70,58 @@ function heard(m: ModWorkerAsk): void {
       m.ownFiles,
       m.stagedFolders,
       m.hideUnnamedSystems,
+      m.storage,
     );
     thread.postMessage({ type: 'started' }, []);
     flushMusic();
+    flushActorAssets();
+    flushStorage();
     return;
   }
   if (runner === null) throw new Error('the mod was not started');
-  if (m.type === 'open') runner.open(m.display);
-  else if (m.type === 'close') runner.close(m.id);
-  else if (m.type === 'feed') {
+  if (m.type === 'open') {
+    runner.open(m.display);
+    flushActorAssets();
+    flushStorage();
+  } else if (m.type === 'close') {
+    runner.close(m.id);
+    flushActorAssets();
+    flushStorage();
+  } else if (m.type === 'feed') {
     runner.feed(m.ship, m.taggedParts);
     flushMusic();
-  } else if (m.type === 'hull') runner.hull(m.xyz);
-  else if (m.type === 'stagedFolders') runner.setStagedFolders(m.folders);
-  else if (m.type === 'hideUnnamedSystems') runner.setHideUnnamedSystems(m.hide);
-  else if (m.type === 'playingVoices') runner.setPlayingVoices(m.voices);
-  else {
+    flushActorAssets();
+    flushStorage();
+  } else if (m.type === 'hull') {
+    runner.hull(m.xyz);
+    flushStorage();
+  } else if (m.type === 'stagedFolders') {
+    runner.setStagedFolders(m.folders);
+    flushStorage();
+  } else if (m.type === 'hideUnnamedSystems') {
+    runner.setHideUnnamedSystems(m.hide);
+    flushStorage();
+  } else if (m.type === 'playingVoices') {
+    runner.setPlayingVoices(m.voices);
+    flushStorage();
+  } else if (m.type === 'walkSnapshot') {
+    runner.setWalkSnapshot(m.snapshot);
+    flushStorage();
+  } else if (m.type === 'playerView') {
+    runner.setPlayerView(m.view);
+    flushStorage();
+  } else if (m.type === 'archetypeReady') {
+    runner.setArchetypeReady(m.handle, m.ready);
+    flushStorage();
+  } else if (m.type === 'uiEvent') {
+    runner.uiEvent(m.kind, m.actorId, m.value);
+    flushActorAssets();
+    flushStorage();
+  } else {
     const pictures = runner.draw(m.now, m.eye, m.shipDraw);
     thread.postMessage({ type: 'pictures', pictures }, arraysOf(pictures));
     flushMusic();
+    flushStorage();
   }
 }
 

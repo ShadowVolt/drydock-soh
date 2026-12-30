@@ -7,7 +7,18 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkMod, checkModTrusted, findMods, MODS_KEY, readManifest, RESERVED_DISPLAY_PACK_IDS, TRUSTED_MOD_KEYS, verifyBytesSignatureTrusted } from '../src/main/mods';
 import { API_VERSION, LAYOUT, putMapLane, putMapStar, putNeed, putRoom, putShot, putWeapon, putWhere, textAt } from '../src/shared/mods/layout';
-import type { ModManifest } from '../src/shared/mods/protocol';
+import {
+  MAX_ARCHETYPE_VRAM_BYTES,
+  MAX_NPC_AUDIO_VOICES,
+  MAX_OSMM_JOINTS,
+  MAX_OSMM_RIG_TRIS,
+  MAX_SCRATCH_BYTES,
+  MAX_SERVER_ACTOR_OOF_FT,
+  MAX_STORE_KEYS,
+  MAX_STORE_KEY_BYTES,
+  MAX_STORE_TOTAL_BYTES,
+} from '../src/shared/mods/limits';
+import type { ModAudioChannel, ModManifest, ModPackType } from '../src/shared/mods/protocol';
 
 const dirs: string[] = [];
 
@@ -322,7 +333,7 @@ describe('mods on disk', () => {
   });
 
   it('supports API 1.2 multi-key trust, tag_id, reserved sys, new uses, option types, and layout sync', async () => {
-    expect(API_VERSION).toEqual([1, 2]);
+    expect(API_VERSION).toEqual([1, 3]);
     expect(MODS_KEY).toBe(TRUSTED_MOD_KEYS[0]!.hex);
     expect(TRUSTED_MOD_KEYS.map((k) => k.label)).toEqual(['drydock-official', 'openshores-hooks']);
     expect(TRUSTED_MOD_KEYS[1]!.hex).toBe(
@@ -436,5 +447,26 @@ describe('mods on disk', () => {
     expect(textAt(dv, 20, 64)).toBe('Sol');
     putMapLane(dv, 0, LAYOUT.OsmMapLane.bytes, { from: 1, to: 2, explored: true });
     expect(dv.getUint32(8, true)).toBe(1);
+  });
+
+  it('exposes OSM API 1.3 protocol types, limits, and layout vector', async () => {
+    expect(API_VERSION).toEqual([1, 3]);
+    expect(MAX_STORE_KEY_BYTES).toBe(524_288);
+    expect(MAX_STORE_TOTAL_BYTES).toBe(8_388_608);
+    expect(MAX_STORE_KEYS).toBe(1_024);
+    expect(MAX_ARCHETYPE_VRAM_BYTES).toBe(100_663_296);
+    expect(MAX_NPC_AUDIO_VOICES).toBe(16);
+    expect(MAX_SERVER_ACTOR_OOF_FT).toBe(25);
+    expect(MAX_OSMM_JOINTS).toBe(64);
+    expect(MAX_OSMM_RIG_TRIS).toBe(50_000);
+    expect(MAX_SCRATCH_BYTES).toBe(4_096);
+
+    const npcType: ModPackType = 'npc';
+    const ambient: ModAudioChannel = 3;
+    const chatter: ModAudioChannel = 4;
+    expect([npcType, ambient, chatter]).toEqual(['npc', 3, 4]);
+    expect(LAYOUT.OsmShipState.bytes).toBe(600);
+    expect(LAYOUT.OsmDialogueCard.bytes).toBe(656);
+    expect(LAYOUT.OsmArchetypeDesc.bytes).toBe(344);
   });
 });

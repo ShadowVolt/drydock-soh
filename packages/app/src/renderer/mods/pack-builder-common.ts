@@ -2,6 +2,11 @@
 // Shared shell, metadata validation, byte formatting, and Web Audio clip helpers
 // for the in-Drydock no-code asset pack builders (Voice, Klaxon, 3D Model Rig, Display).
 import type { ModManifest } from '../../shared/mods/protocol';
+import {
+  MAX_ASSET_FILE_BYTES,
+  MAX_ASSET_PACK_BYTES,
+  MAX_PACK_FILES,
+} from '../../shared/mods/limits';
 import type { ModsBridge, PackBuilderOpenResult } from '../../preload/mods-bridge';
 import { RESERVED_DISPLAY_PACK_IDS } from './tag-codec';
 
@@ -30,10 +35,10 @@ export const NO_HYPHEN_PACK_ID_RE = /^[a-z][a-z0-9]{1,39}$/;
 export const PACK_VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 export const PACK_FILE_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/;
 export const AUDIO_CLIP_FILE_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.(wav|ogg)$/;
-export const MAX_PACK_AUDIO_CLIP_BYTES = 2 * 1024 * 1024;
-export const MAX_PACK_AUDIO_TOTAL_BYTES = 16 * 1024 * 1024;
+export const MAX_PACK_AUDIO_CLIP_BYTES = MAX_ASSET_FILE_BYTES;
+export const MAX_PACK_AUDIO_TOTAL_BYTES = MAX_ASSET_PACK_BYTES;
 export const MAX_PACK_AUDIO_VARIANTS = 16;
-export const MAX_PACK_FILES = 256;
+export { MAX_PACK_FILES };
 
 const PACK_KINDS: ReadonlySet<string> = new Set<PackBuilderKind>(['voice', 'klaxon', 'models', 'displays']);
 
@@ -105,7 +110,7 @@ export function formatPackBytes(bytes: number): string {
   return `${Math.round(safe)} B`;
 }
 
-/** Builds a valid API 1.2 `assets` manifest object for a pack-builder draft. */
+/** Builds a valid API 1.2 `assets` manifest object (compatible with API 1.3) for a pack-builder draft. */
 export function buildPackManifest(draft: PackBuilderDraft): ModManifest {
   return {
     id: draft.meta.id.trim(),

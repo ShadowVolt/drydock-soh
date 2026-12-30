@@ -38,6 +38,7 @@ pub mod light;
 pub mod mod_part_mesh;
 pub mod mod_ship;
 pub mod mod_tags;
+pub mod mod_walk;
 pub mod motion;
 pub mod orders;
 pub mod outside;

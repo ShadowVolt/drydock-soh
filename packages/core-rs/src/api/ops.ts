@@ -492,10 +492,10 @@ export interface PreviewCharacter {
   readonly eyeFt: number;
   /** Its middle over the floor, standing, the higher of bare and in the suit: the place the game tests for gravity. */
   readonly middleFt: number;
-  /** It has wings to fly with, which Preview doesn't let it. */
+  /** It has wings to fly with. */
   readonly flies: boolean;
 }
-export type PreviewPose = 'stand' | 'standWalk' | 'standRun' | 'crouch' | 'crouchCreep' | 'prone' | 'proneCreep' | 'sitOnGround' | 'sitOnGroundCreep' | 'jump' | 'ladder' | 'ladderClimb' | 'swim' | 'swimFast' | 'treadWater' | 'stationSit' | 'stationStand' | 'turretSit' | 'turretStand';
+export type PreviewPose = 'stand' | 'standWalk' | 'standRun' | 'crouch' | 'crouchCreep' | 'prone' | 'proneCreep' | 'sitOnGround' | 'sitOnGroundCreep' | 'jump' | 'ladder' | 'ladderClimb' | 'swim' | 'swimFast' | 'treadWater' | 'fly' | 'flyFast' | 'glide' | 'hover' | 'stationSit' | 'stationStand' | 'turretSit' | 'turretStand';
 /** Which of the game's two sets of keys is in use: a rule of the walk asks for it (rust: wish.rs KeySet). */
 export type PreviewKeys = 'classic' | 'modern';
 /** What the user chooses. `powerOn` is Drydock's own switch, off unless they turn it on. */
@@ -903,6 +903,8 @@ export interface PreviewFrame {
   readonly parent: 'ship' | 'world';
   readonly gravity: boolean;
   readonly power: boolean;
+  readonly stamina: number;
+  readonly staminaMax: number;
   readonly doors: Uint32Array;
   readonly doorStates: Uint32Array;
   readonly lifts: Uint32Array;
@@ -1152,6 +1154,8 @@ export interface PreviewPerson {
   readonly troubles: readonly { readonly what: PreviewTrouble; readonly first: number; readonly last: number; readonly times: number; readonly over: boolean }[];
 }
 export type PreviewOutfit = 'suit' | 'uniform';
+/** API 1.3 outfit enum code: 0 civilian, 1 uniform, 2 vacsuit, 3 armor, 4 workwear. */
+export type PreviewOutfitKind = 0 | 1 | 2 | 3 | 4;
 /** A person's skin (rust: figure/mod.rs Skin, SkinLook). */
 export interface FigureSkin {
   readonly pos: Float32Array;
@@ -1168,6 +1172,40 @@ export interface FigureSkin {
   readonly skinOffset: Float32Array;
   readonly glow: Float32Array;
   readonly seeThrough: boolean;
+  readonly materialTag?: string;
+}
+/** API 1.3 multi-archetype build result (`figure.archetype`). */
+export interface FigureArchetypeOut {
+  readonly speciesKey: string;
+  readonly outfitKind: PreviewOutfitKind;
+  readonly skinType: number;
+  readonly skinFamily: number;
+  readonly mappedFromDna4: boolean;
+  readonly mask: string;
+  readonly skins: readonly FigureSkin[];
+  readonly restBones: Float32Array;
+  readonly hipHeight?: number;
+  readonly jointPivots?: Float32Array;
+  readonly torsoBack?: number;
+  readonly torsoWaist?: number;
+  readonly neckCount?: number;
+  readonly headCount?: number;
+  readonly legPairs?: number;
+  readonly armPairs?: number;
+  readonly hasWings?: boolean;
+  readonly hasArms?: boolean;
+  readonly tailCount?: number;
+  readonly bodyCarriage?: number;
+  readonly shelled?: boolean;
+  readonly walksOnHands?: boolean;
+  readonly torsoThick?: number;
+  readonly backUpRad?: number;
+  readonly isUprightBiped?: boolean;
+  readonly nativePoseFrames?: number;
+  readonly nativePoses?: Float32Array;
+  readonly headPivot: Float32Array;
+  readonly footOfNeck: Float32Array;
+  readonly hasNeck: boolean;
 }
 export interface PreviewEntered {
   readonly run: number;
@@ -1450,6 +1488,122 @@ export interface PreviewModShip {
   /** 0: none to be had; 1: the user sits at the sensors; 2: what is around the ship. */
   readonly source: 0 | 1 | 2;
   readonly aboard: boolean;
+  /* API 1.3 trailing metadata (`has & 4194304`). `shipStructure` is distinct from `structure`. */
+  readonly crewCapacity?: number;
+  readonly empireId?: number;
+  readonly dominantSpecies?: string;
+  readonly shipStructure?: number;
+  readonly shipFlags?: number;
+  readonly tradeRangeFt?: number;
+  readonly parkSpacecraft?: number;
+  readonly repairSecs?: number;
+  readonly cargoUsed?: number;
+  readonly cargoCap?: number;
+  readonly parentShip?: number;
+  readonly toParent?: Float64Array;
+}
+/** API 1.3 static walk-geometry snapshot types (`preview.modWalk`, `preview.serverActors`). */
+export interface PreviewWalkRoom {
+  readonly roomId: number;
+  readonly name: string;
+  readonly roomType: number;
+  readonly access: number;
+  readonly gravityType: number;
+  readonly gravityUp: Vec3;
+  readonly air: number;
+  readonly lightState: number;
+  readonly sunlit: number;
+  readonly bboxMin: Vec3;
+  readonly bboxMax: Vec3;
+}
+export interface PreviewWalkFloor {
+  readonly roomId: number;
+  readonly partId: number;
+  readonly kind: number;
+  readonly normal: Vec3;
+  readonly planeD: number;
+  readonly min: Vec3;
+  readonly max: Vec3;
+  readonly vertOffset: number;
+  readonly vertCount: number;
+}
+export interface PreviewWalkBarrier {
+  readonly partId: number;
+  readonly tiedPart: number;
+  readonly normal: Vec3;
+  readonly planeD: number;
+  readonly min: Vec3;
+  readonly max: Vec3;
+  readonly vertOffset: number;
+  readonly vertCount: number;
+}
+export interface PreviewWalkEdge {
+  readonly edgeId: number;
+  readonly edgeKind: number;
+  readonly fromRoom: number;
+  readonly toRoom: number;
+  readonly partId: number;
+  readonly p0: Vec3;
+  readonly p1: Vec3;
+  readonly access: number;
+  readonly open: number;
+  readonly locked: number;
+  readonly liftId: number;
+  readonly stopIndex: number;
+  readonly stopName: string;
+  readonly gravityUp: Vec3;
+}
+export interface PreviewWalkSpot {
+  readonly spotId: number;
+  readonly spotKind: number;
+  readonly roomId: number;
+  readonly partId: number;
+  readonly pos: Vec3;
+  readonly facing: Vec3;
+  readonly posture: number;
+  readonly occupied: number;
+  readonly gravityUp: Vec3;
+  readonly berthType: number;
+  readonly flags: number;
+}
+export interface PreviewServerActor {
+  readonly atomId: number;
+  readonly parentKind: number;
+  readonly parentHandle: number;
+  readonly pos: Vec3;
+  readonly yaw: number;
+  readonly speed: number;
+  readonly npcRole: number;
+  readonly stationId: number;
+  readonly posture: number;
+  readonly speciesKey: string;
+  readonly chroma: number;
+  readonly flags: number;
+}
+export interface PreviewWalkRoomGrid {
+  readonly roomId: number;
+  readonly right: Vec3;
+  readonly forward: Vec3;
+  readonly up: Vec3;
+  readonly originU: number;
+  readonly originV: number;
+  readonly cellSize: number;
+  readonly width: number;
+  readonly height: number;
+  readonly walkable: readonly number[];
+  readonly heights: Float32Array;
+}
+export interface PreviewModWalk {
+  readonly shipStructure: number;
+  readonly rooms: readonly PreviewWalkRoom[];
+  readonly edges: readonly PreviewWalkEdge[];
+  readonly spots: readonly PreviewWalkSpot[];
+  readonly floors: readonly PreviewWalkFloor[];
+  readonly floorVerts: Float32Array;
+  readonly barriers: readonly PreviewWalkBarrier[];
+  readonly barrierVerts: Float32Array;
+  readonly roomGrids: readonly PreviewWalkRoomGrid[];
+  readonly serverActors: readonly PreviewServerActor[];
 }
 
 export interface Ops {
@@ -1570,6 +1724,8 @@ export interface Ops {
   /** The names of the game's pictures the station panels paint with: a page gives them to the run's core by `files.file` ('pictures'), and the two fonts by `files.font`. */
   'preview.pictures': { ask: Readonly<Record<string, never>>; answer: readonly string[] };
   'figure.make': { ask: { readonly body: PreviewBody; readonly outfit: PreviewOutfit }; answer: { readonly skins: readonly FigureSkin[] } };
+  /** API 1.3 multi-archetype builder: arbitrary `(speciesKey, body, outfitKind 0..=4)` with DNA4->Human fallback and 61 rest bones. */
+  'figure.archetype': { ask: { readonly speciesKey: string | null; readonly body: PreviewBody; readonly outfitKind: PreviewOutfitKind }; answer: FigureArchetypeOut };
   /** A picture a FigureSkin names; null when its file can't be read. Asked where `figure.make` is. */
   'figure.picture': { ask: { readonly file: string }; answer: GamePicture | null };
   'preview.leave': { ask: { readonly run: number }; answer: null };
@@ -1577,6 +1733,10 @@ export interface Ops {
   'preview.modShip': { ask: { readonly run: number }; answer: PreviewModShip };
   /** The triangles of its hull, nine numbers each (rust: mod_ship.rs mod_hull): asked for once a run. */
   'preview.modHull': { ask: { readonly run: number }; answer: Float32Array };
+  /** API 1.3 static walk-geometry snapshot plus stock crew `serverActors`. */
+  'preview.modWalk': { ask: { readonly run: number }; answer: PreviewModWalk };
+  /** API 1.3 stock Preview crew snapshot (`run.own.crew.people`). */
+  'preview.serverActors': { ask: { readonly run: number }; answer: readonly PreviewServerActor[] };
   /** The parts of a design with a tag in their group name, by part id. `kinds`: the displays that the mods here have; with none, every one is refused, and it still says whether there are any. It needs no run. */
   'displays.tagged': { ask: { readonly on: On; readonly kinds: readonly DisplayKind[] }; answer: readonly TaggedFace[] };
   /** All live parts whose group name contains a tag token matching `prefix` (empty matches `#osd`/`#osm`). */

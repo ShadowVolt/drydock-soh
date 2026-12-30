@@ -129,11 +129,11 @@ function makeMockAudioContext() {
 const flush = () => new Promise<void>((r) => setTimeout(r, 0));
 
 describe('ModAudio', () => {
-  it('enforces 2 MiB clip and 16 MiB pack caps', () => {
+  it('enforces 4 MiB clip and 32 MiB pack caps', () => {
     const mock = makeMockAudioContext();
     const audio = new ModAudio(() => mock.ctx);
 
-    // Reject clip > 2 MiB.
+    // Reject clip > 4 MiB.
     audio.apply(
       'fx',
       [{ op: 'load', handle: 1, packId: 'big', file: 'huge.wav', channel: 2, bytes: new Uint8Array(ModAudio.MAX_CLIP_BYTES + 1) }],
@@ -141,7 +141,7 @@ describe('ModAudio', () => {
     );
     expect(audio.loadedClipCount('fx')).toBe(0);
 
-    // Load 8 x 2 MiB = 16 MiB ok; 9th clip exceeds 16 MiB pack cap.
+    // Load 8 x 4 MiB = 32 MiB ok; 9th clip exceeds 32 MiB pack cap.
     for (let i = 1; i <= 9; i++) {
       audio.apply(
         'fx',
