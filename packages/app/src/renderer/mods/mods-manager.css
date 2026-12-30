@@ -23,6 +23,52 @@
   box-shadow: var(--shadow);
 }
 
+.mods-manager-dialog button {
+  height: 22px;
+  padding: 0 8px;
+  background: var(--bg-header);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--text);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.mods-manager-dialog button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--line-strong);
+  color: var(--text-strong);
+}
+
+.mods-manager-dialog button:active:not(:disabled) {
+  background: var(--bg-pressed);
+}
+
+.mods-manager-dialog button:focus-visible {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+  outline-offset: 0;
+}
+
+.mods-manager-dialog button:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: var(--bg-header);
+  border-color: var(--line);
+}
+
+.mods-manager-dialog select {
+  height: 22px;
+  padding: 0 4px;
+  background: var(--bg-field);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+
 .mods-manager-head {
   display: flex;
   align-items: center;

@@ -272,6 +272,25 @@ async function readBundledLoaderVersion(bundledDir: string): Promise<string> {
   return '0.0.0';
 }
 
+/** Reads bundled `supported_builds[platform]` from `<bundledDir>/loader.json`, or empty when absent. */
+export async function readBundledSupportedBuilds(
+  bundledDir?: string | null,
+  platform: NodeJS.Platform = process.platform,
+): Promise<readonly string[]> {
+  if (!bundledDir || bundledDir.trim() === '') return [];
+  try {
+    const text = await readFile(join(bundledDir, 'loader.json'), 'utf8');
+    const parsed: unknown = JSON.parse(text);
+    if (!isObj(parsed) || !isObj(parsed['supported_builds'])) return [];
+    const key = platform === 'win32' ? 'win32' : 'linux';
+    const raw = parsed['supported_builds'][key];
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((v): v is string => typeof v === 'string' && v.trim() !== '');
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Seeds or upgrades the bundled native mod loader into `<dir>/plugins/generic/`.
  * Installs on first run, upgrades legacy pre-versioned loaders (no `loader.json`), upgrades older versions,

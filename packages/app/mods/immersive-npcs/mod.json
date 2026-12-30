@@ -2,7 +2,7 @@
   "id": "immersive-npcs",
   "name": "Immersive NPCs",
   "description": "Populates ships, space stations, cities, and building interiors with reactive GPU-instanced NPCs, outfits, animations, ambient audio, and walk-up dialogue.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": [
     1,
     3
@@ -254,6 +254,18 @@
             {
               "name": "Quiet",
               "value": "quiet"
+            },
+            {
+              "name": "Gathering Hub",
+              "value": "gather"
+            },
+            {
+              "name": "Dining / Mess",
+              "value": "meal"
+            },
+            {
+              "name": "Sleeping Quarters",
+              "value": "sleep"
             }
           ],
           "default": "private",
@@ -591,6 +603,31 @@
       "id": "server-city-walkers",
       "name": "Server City Walkers",
       "type": "choice"
+    },
+    {
+      "choices": [
+        {
+          "name": "24 Minutes (Fast)",
+          "value": "24m"
+        },
+        {
+          "name": "36 Minutes (Default)",
+          "value": "36m"
+        },
+        {
+          "name": "60 Minutes (Slow)",
+          "value": "60m"
+        },
+        {
+          "name": "Real Time (24 Hours)",
+          "value": "realtime"
+        }
+      ],
+      "default": "36m",
+      "description": "Length of a full 24-hour crew watch cycle aboard ships and stations (and fallback for cities without a solar cycle).",
+      "id": "day-cycle",
+      "name": "Ship Day Length",
+      "type": "choice"
     }
   ],
   "mixins": [],
@@ -617,9 +654,9 @@
     "audio_murmur_ship.wav": "bf16ccdef59e80412e02df21f9d6d6b51a7e3f042666ff691e84727645089f7f",
     "audio_step_metal.wav": "718215eb10ab71946ea8b2622cf9e489cbbad6b63f98a96a45407c028d679926",
     "audio_step_stone.wav": "4a3d43134528d7a8a146d5303b8c85452c3813449da8aa66bb864c56602cf9a9",
-    "immersivenpcs.dll": "97f792453bb9754381818f9d4b8ebf9a906d892fbc351ef94e0cff953c08bb05",
-    "immersivenpcs.so": "6c0de15c615e9f48baafd7bc738da006dce40c3e60915b853bf42b6ffe4b60aa",
-    "immersivenpcs.wasm": "23edc772e1e354aee161be6ca89a69a8bcdeb472bbd2a6d0e57f0a4b210fc254",
+    "immersivenpcs.dll": "3c7847ac053ced87a95ad38c3080af0d4954db1d98e86c934549c7374b565862",
+    "immersivenpcs.so": "83bfec3331dedb4b4bca6b375d86e1699df896c57fa303d8a4f8eb8d85b2639a",
+    "immersivenpcs.wasm": "240318288925ffa281c6bb4dcd5f2a859aa67956a89a15fa7b7607b75e740614",
     "outfit_civilian.png": "b28b5e6f3c961699512307d64a18629c76b7f4328d8e523b5e3f6607400914c1",
     "outfit_civilian_mask.png": "0a7025a1f4600e5fcd734e5ee7e85f3f28e3cdf7001c4baf44a862c8d96656df",
     "outfit_uniform.png": "f28fcb8ddd0f5d3acb32671327458e10781d7b478d9a12a284e7b490e27a2c78",

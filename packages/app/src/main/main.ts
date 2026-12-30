@@ -46,6 +46,7 @@ import {
   managedModsDir,
   managedModsSubdir,
   modsLogPath,
+  readBundledSupportedBuilds,
   readClientBuild,
   readHookSha256,
   readInstalledHookVersion,
@@ -1575,8 +1576,13 @@ function start(): void {
     if (effectiveClientPath) {
       try {
         clientBuild = await readClientBuild(effectiveClientPath);
-        const supported = process.platform === 'win32' ? cached?.hooks.win32?.supported_builds : cached?.hooks.linux?.supported_builds;
-        buildSupported = supported && supported.length > 0 ? checkBuildSupported(clientBuild, supported) : null;
+        const cachedSupported =
+          process.platform === 'win32' ? cached?.hooks.win32?.supported_builds : cached?.hooks.linux?.supported_builds;
+        const supported =
+          cachedSupported && cachedSupported.length > 0
+            ? cachedSupported
+            : await readBundledSupportedBuilds(unpackedPath(at('../mod-loader')));
+        buildSupported = supported.length > 0 ? checkBuildSupported(clientBuild, supported) : null;
       } catch {
         clientBuild = null;
         buildSupported = false;

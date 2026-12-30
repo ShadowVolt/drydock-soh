@@ -38,6 +38,25 @@ function readAppVersion() {
   return typeof pkg.version === 'string' ? pkg.version : '0.0.0';
 }
 
+const defaultSupportedBuilds = {
+  win32: ['0x6B2B0B16'],
+  linux: [],
+};
+
+function readSupportedBuilds() {
+  const parseList = (raw, fallback) =>
+    raw !== undefined
+      ? raw
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : fallback;
+  return {
+    win32: parseList(process.env.DRYDOCK_SUPPORTED_WIN32_BUILDS, defaultSupportedBuilds.win32),
+    linux: parseList(process.env.DRYDOCK_SUPPORTED_LINUX_BUILDS, defaultSupportedBuilds.linux),
+  };
+}
+
 function writeLoaderSidecar(pluginDir, sidecarRoot) {
   const sha256 = {};
   for (const name of loaderNames) {
@@ -50,6 +69,7 @@ function writeLoaderSidecar(pluginDir, sidecarRoot) {
     version: readAppVersion(),
     api: [1, 3],
     sha256,
+    supported_builds: readSupportedBuilds(),
   };
   writeFileSync(join(sidecarRoot, 'loader.json'), `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
 }
