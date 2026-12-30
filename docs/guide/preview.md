@@ -62,6 +62,17 @@ For several orders in a row, press **Shift+F3**, select an officer and choose **
 
 **Shift+F5** restarts with any other change to the design.
 
+## Mods in Preview
+
+Enabled code mods (WebAssembly) and signed asset packs run live inside Preview, including the bundled kit mods (`displays`, `announcer`, `immersion`, `part-fx`, and `voice-default`):
+
+- 2D telemetry displays and 3D holograms update from live Preview telemetry.
+- Animated tagged parts, fold-out displays, rigged models, dynamic lights, and particles react to power, alert level, FTL, landing gear, and damage.
+- 3D audio plays computer voice callouts, alert klaxons, and combat effects.
+- Folders registered under **Mods Manager › Advanced › Dev Mod Folders** reload live when you click **Validate & Reload All**.
+
+See [Mods and Play with Mods](mods.md) for details.
+
 ## Differences from the game
 
 - **P** and **I** on foot switch the power and the landing gear. In the game, the crew and the pilot do that.

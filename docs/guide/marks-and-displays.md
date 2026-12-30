@@ -30,6 +30,15 @@ Screens with real data are on the **Interior** tab, in **Furnish**:
 
 The panel of an FTL drive needs an [engineer station](stations-and-crew.md), that of a weapon a fire control station.
 
+## Mod displays
+
+With the bundled `displays` kit mod (or any display pack or code mod), you can place custom live 2D screens and 3D holograms anywhere on the ship:
+
+- Select a face on the **Surface** tab and choose **Make Mod Display**.
+- Or place one directly from **Interior › Furnish › Mods**.
+
+Mod display tags use `#osd2-` or `#osm1-<tag-id>-<kind>` (for example `#osm1-dd-status` for the bundled `displays` mod), and preview live inside Drydock Preview. See [Mods and Play with Mods](mods.md) for byte limits, display ownership, and bundling display packs in `.SoH` files.
+
 ## Cost
 
 Marks with the same text share one small two-color picture. A drawn display costs as much as any [picture](blueprint-size.md#pictures).

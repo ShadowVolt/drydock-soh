@@ -14,12 +14,17 @@ The game has a Finalize of its own. The ship is done when that one has passed.
 
 **By hand:** open the final copy in the game's designer and finalize it there.
 
-**With the library hook, on Windows:**
+**With Play with Mods (Windows and Linux):**
 
-1. Start the game with the hook.
-2. Click **Save to library** in Launch. The first time, Drydock asks for the hook's folder.
-3. **Reframe** sets the picture. Under **Save from**, choose **Anywhere** or **Designer**.
-4. Watch the game. The server's answer appears there.
+1. Enable the bundled `drydock-client` mod in the **Mod Manager** (**Tools › Mods…**).
+2. Click **Play with Mods** to start OpenShores with the bundled mod loader.
+3. Click **Save to library** in **Launch**.
+4. **Reframe** sets the picture. Under **Save from**, choose **Anywhere** or **Designer**.
+5. Watch the game. The server's answer appears there.
+
+## Bundled mod packs
+
+Under **Launch › Ship Mods & Bundled Packs**, you can embed up to 25 MB of signed asset packs (`voice`, `klaxon`, `models`, or `displays`) inside the `.SoH` file's `DRMODPK` chunk. See [Mods and Play with Mods](mods.md).
 
 ## Refusals
 
@@ -27,12 +32,12 @@ The game has a Finalize of its own. The ship is done when that one has passed.
 
 **By the game, although Drydock let it pass:** the game measures the blueprint a little differently, so near the size limit it can refuse what Drydock accepts. See [Blueprint size](blueprint-size.md).
 
-**By the library hook:**
+**By `drydock-client` / the mod loader:**
 
 | Message | Remedy |
 |---|---|
-| The game isn't running with the hook | Start the game with it |
-| The hook doesn't know this client build | The game was updated. Get a hook made for this version, or finalize by hand |
-| The hook is too old | Update the hook |
+| The game isn't running with the loader | Launch the game using **Play with Mods** |
+| The mod doesn't know this client build | The game was updated. Check for a Drydock / mods update, or finalize by hand |
+| The loader is too old | Update Drydock or the mod loader in the **Mod Manager** |
 | Works in a design studio or at a designer terminal | Go there in the game, or choose **Anywhere** |
 | The game's Finalize didn't pass | Read the report in the game |

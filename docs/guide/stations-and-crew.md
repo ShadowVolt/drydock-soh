@@ -54,6 +54,8 @@ More in [Crew problems](crew-problems.md).
 
 Select the station. Drag the figure to move the operator, or the dot in front of them to rotate them. **Face Screen** turns them back to the screen, and **Add Seat** puts a block under them. To use a seat of your own, delete the block and put yours there.
 
+To tie consoles, screens, seats, or turret pieces together explicitly, use the **Station Link** row in the Inspector. See [Outliner and parts](outliner-and-parts.md).
+
 ## Transporter and storage
 
 - **Transporter:** it needs its module, a sensor station with sensor volume, and pads. Set the number of pads on the **Systems** tab, with the station selected. One room can hold only one.

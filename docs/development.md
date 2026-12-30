@@ -7,11 +7,18 @@ This page is for persons who build Drydock from its source or change it. To use 
 You must have Node 22 or newer.
 
 ```bash
-npm ci                 # Install the dependencies.
-npm run app            # Build the app and open it. To open a design, add the path of its .SoH file.
+npm ci                 # Install dependencies.
+npm run app            # Build the app and open it. Pass a .SoH path to open a design directly.
 npm run app:build      # Build the app only.
-npm run typecheck      # Do a type check of all the packages.
+npm run typecheck      # Type-check all workspaces.
 ```
+
+If a sibling checkout of [ShadowVolt/drydock-mods](https://github.com/ShadowVolt/drydock-mods) is present at `../drydock-mods` or `../w2-mods-outline` (or pointed to by `DRYDOCK_MODS_REPO`), `npm run app:build` also runs:
+
+- `packages/app/scripts/bundle-mod-docs.mjs` — syncs the offline Mod Authoring Guide (`README.md` + `docs/*.md`) into `packages/app/resources/mod-docs/` and `dist/about/mod-docs/`.
+- `packages/app/scripts/bundle-mod-loader.mjs` — copies `drydockmods.dll` and `libdrydockmods.so` from `hook/build/plugins/generic/` into `packages/app/resources/mod-loader/` (gitignored) and `dist/mod-loader/`, writing `loader.json` with the app version, API version (`[1, 2]`), and SHA-256 hashes.
+
+When no sibling mods repo is present, both scripts skip source sync gracefully so standalone builds still succeed (reusing committed `packages/app/resources/mod-docs/` and `packages/app/mods/`).
 
 The repository has the core as a finished WebAssembly module. You need the Rust tools only if you change the core. Refer to [Build the core](core.md#build-the-core).
 
@@ -61,7 +68,7 @@ node scripts/release.mjs files --key <file>   # The checksums, the list of the n
 node scripts/release.mjs new-key --to <file>  # A new signing key. Only the owner of the project does this.
 ```
 
-Put the packages of the two systems in one `release` folder before you use `files`. Also copy the file `packaged-<system>.json`, which `package` writes. `files` refuses a package that `package` did not build from the same commit, with the same `RELEASES` and `UPDATE_KEY`. If not, the script could sign an app that can never update itself. To try updates with a server on your own computer, add `--try`. Keep the key outside of all repositories. The script refuses a key that is in one.
+Put the packages of the two systems in one `release` folder before you use `files`. Also copy the file `packaged-<system>.json`, which `package` writes. Set `DRYDOCK_MODS_REPO` when running `package` on both Windows and Linux so both installers bundle `drydockmods.dll` and `libdrydockmods.so` in `dist/mod-loader/`. `files` refuses a package that `package` did not build from the same commit, with the same `RELEASES` and `UPDATE_KEY`. If not, the script could sign an app that can never update itself. To try updates with a server on your own computer, add `--try`. Keep the key outside of all repositories. The script refuses a key that is in one.
 
 `SHA256SUMS` has a signature too, `SHA256SUMS.sig`. The updater does not use it. It is for persons who download a `.zip` or `.tar.gz` file. To examine it with OpenSSL 3, put the text of `UPDATE_KEY` in the file `key.txt`:
 
@@ -95,11 +102,11 @@ Use only one server in a session. The two servers have the same tools. For more,
 | Path | Description |
 |---|---|
 | `packages/core-rs` | The core library, in Rust, built to WebAssembly. The other packages use its curated API (`packages/core-rs/src/api`). The textures, pictures, icons, models, bodies and fonts are in `packages/core-rs/assets`. |
-| `packages/app` | The Electron desktop app. |
+| `packages/app` | The Electron desktop app, including bundled signed kit mods (`packages/app/mods/`), synced mod authoring docs (`packages/app/resources/mod-docs/`), and gitignored staged loader binaries (`packages/app/resources/mod-loader/`). |
 | `packages/tools` | The Claude tools, which the app and the MCP server use, and the `soh` command line. |
 | `packages/mcp` | The standalone MCP server (`drydock-files`). |
 | `packages/zlib-wasm`, `packages/zstd-wasm` | The compressors of the game, built to WebAssembly. |
-| `docs/` | Guides. |
+| `docs/` | User guides, modding guides, and developer documentation ([index](README.md)). |
 
 ## Known limits
 
@@ -126,6 +133,7 @@ Use only one server in a session. The two servers have the same tools. For more,
 - The library textures, pictures, models and bodies in `packages/core-rs/assets` are copies of the files in the official Shores of Hazeron repository. They are not changed. They are under the license of that repository. A copy of that license is with them.
 - Drydock's furniture set (`packages/core-rs/assets/furniture`) is under CC0 1.0.
 - The general icons of the app are from Lucide, under the ISC license. Some of these icons are from Feather, under the MIT license. The icons and their license are in `packages/app/src/renderer/icons`.
+- Bundled OpenShores mod loader binaries and signed kit mods from [ShadowVolt/drydock-mods](https://github.com/ShadowVolt/drydock-mods) include MinHook and HDE 32/64 under the BSD 2-Clause license; see section 17 of [NOTICE](../NOTICE).
 
 For all the details and the full notices, refer to [NOTICE](../NOTICE).
 

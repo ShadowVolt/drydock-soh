@@ -48,6 +48,13 @@ A part is refused if it isn't closed, is too narrow for a person or is too compl
 
 Rooms made from hull parts before keep their shape. **Refit Walkable Space** gives them the whole inside.
 
+## Editing room parts and walkable space
+
+- **Step inside a room:** isolate a room to work directly on its walls, floors, and furniture without disturbing the rest of the ship.
+- **Edit walkable space directly:** select a **Hull Interior** room's walkable-space mesh in edit mode (**Tab**) to move vertices and grips directly in 3D.
+- **Manage room ownership:** use **Detach from Room**, **Regenerate Inner Walls**, or **Generate Inner Walls from Hull** on room-owned meshes. See [Outliner and parts](outliner-and-parts.md) for **Auto** and **Custom** badges, **Room** dropdown reassignment, and **Match groups**.
+- **Safer room deletion:** deleting a room that owns inner walls or custom parts offers **Delete Room & Parts**, **Delete Room Only (Keep Meshes)**, or **Cancel**. You can also delete and rename selected rooms directly in **Model** mode.
+
 ## Platforms
 
 A platform is a floor of its own in a room, with its own gravity. Around it people can float.

@@ -1,6 +1,6 @@
 # Missing parts
 
-Press **Home**, in case the view is only looking elsewhere, and turn on **View › Show Game Parts**. Then look for the part in the **Parts** list at the right. If it's there, one of these keeps it out of sight.
+Press **Home**, in case the view is only looking elsewhere, and turn on **View › Show Game Parts**. Then look for the part in the **Scene Outliner** at the right (try switching between **Collections** and **Rooms**, and clear any search text or **Mods** / **Rooms** filter chips). If it's there, one of these keeps it out of sight.
 
 ## Part out of sight
 

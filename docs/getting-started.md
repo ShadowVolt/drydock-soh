@@ -90,5 +90,7 @@ Press **F5**. You are aboard, in space, with the power off.
 ## Next steps
 
 - [Ready for the game](guide/ready-for-the-game.md): what the ship still needs, such as a way in, landing gear and a crew with berths.
-- [Preview](guide/preview.md): landing, and letting the crew fly.
+- [Preview](guide/preview.md): landing, letting the crew fly, and running live mods.
+- [Mods and Play with Mods](guide/mods.md): bundled mod loader and signed kit mods, placing mod objects and displays, and launching OpenShores with mods.
+- [Outliner and parts](guide/outliner-and-parts.md): Collections, Rooms, interchangeable part types, and explicit station pairing.
 - [Building Guide](building-guide.md): a larger ship, from plan to launch.

@@ -61,6 +61,7 @@ Drydock collects no telemetry, logs, or ship files. An optional once-daily GitHu
 
 ## Documentation
 
+- **[All Documentation](docs/README.md)** — full index of user guides, modding docs, and developer references.
 - **[Getting Started](docs/getting-started.md)** — build and fly a small ship from an empty file (also available offline in **Help**).
 - **[Drydock Guide](docs/guide/README.md)** — workspace reference and [troubleshooting](docs/guide/README.md#problems).
 - **[Drydock Mods & OSM API 1.2](https://github.com/ShadowVolt/drydock-mods)** — modding SDK, starter templates, schemas, and authoring handbook (also offline in **Help › Mod Authoring Guide**).

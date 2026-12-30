@@ -53,3 +53,7 @@ More hull also weighs more.
 ## Streamlining
 
 Under **Ship**, on the same tab. Each step makes the hull heavier and stronger. Choose Atmospheric at least for a ship that flies in air.
+
+## Mod system markers
+
+On the **Systems** tab, you can also pin custom positions for the 9 canonical ship systems (`#osm1-x-sys-*` markers) so damage, status, and immersion mods report and place effects at the right spots in your ship. See [Mods and Play with Mods](mods.md).

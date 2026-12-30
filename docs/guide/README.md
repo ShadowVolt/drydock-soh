@@ -12,6 +12,7 @@
 - [Holes and pockets](holes-and-pockets.md): cut one shape with another
 - [Symmetry and copies](symmetry-and-copies.md): both sides, linked copies, rows and groups
 - [Sizes and reference images](sizes-and-references.md): exact lengths, snapping, plans to build from
+- [Outliner and parts](outliner-and-parts.md): Collections, Rooms, part conversion, explicit pairing
 - [Import and export](import-and-export.md): Blender and other programs
 
 ## Surface
@@ -45,6 +46,12 @@
 - [Preview](preview.md): walk, fly, give orders
 - [Test fight](test-fight.md): fire at a second ship
 
+## Modding
+
+- [Mods and Play with Mods](mods.md): Mod Manager, bundled kit mods, mod objects and displays, Dev Mod Folders
+
+Open **Help › Mod Authoring Guide** for the offline OSM API 1.2 handbook for mod authors.
+
 ## Problems
 
 - [Slow ship](slow-ship.md)
@@ -73,4 +80,4 @@
 - [Keys](keys.md)
 - [Game limits](game-limits.md)
 - [Texturing procedure](../texturing.md): a whole ship's surface, step by step
-- [Claude pane](../claude-pane.md): Claude Code at work on your ship
+- [AI Assistant pane](../claude-pane.md): Claude Code and Antigravity at work on your ship
