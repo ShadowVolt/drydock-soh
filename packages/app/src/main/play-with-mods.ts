@@ -11,6 +11,7 @@ import {
   ensureBundledKitMods,
   hookPluginExists,
   managedModsDir,
+  readBundledSupportedBuilds,
   readClientBuild,
   readManagedSettings,
   type ClientBuildInfo,
@@ -151,6 +152,9 @@ export async function launchWithMods(opts: LaunchWithModsOptions = {}): Promise<
   if (!supported) {
     const cached = await readCachedIndex(managedDir);
     supported = platform === 'win32' ? cached?.hooks.win32?.supported_builds : cached?.hooks.linux?.supported_builds;
+  }
+  if (!supported || supported.length === 0) {
+    supported = await readBundledSupportedBuilds(opts.bundledHookDir, platform);
   }
 
   if (supported && supported.length > 0 && !checkBuildSupported(build, supported)) {

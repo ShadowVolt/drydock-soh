@@ -11,8 +11,9 @@ export function updateNote(s: UpdateStatus, call: (c: UpdateCall) => void): HTML
   b.id = 'update-note';
   b.type = 'button';
   b.tabIndex = -1;
-  // The right end of the strip; the rest is the page's button style.
-  b.style.cssText = 'flex: none; margin: 0 0 0 auto; padding: 0 12px; white-space: nowrap;';
+  // The right end of the strip; shell.html styles #update-note with border and hover state.
+  b.style.cssText =
+    'flex: none; height: 22px; align-self: center; margin: 0 6px 0 auto; padding: 0 10px; background: var(--bg-header); border: 1px solid var(--line-strong); border-radius: 3px; white-space: nowrap;';
   const does = (label: string, tip: string, c: UpdateCall): void => {
     b.textContent = label;
     b.title = tip;

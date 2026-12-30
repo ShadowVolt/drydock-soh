@@ -26,55 +26,55 @@
       "fallback": "box",
       "runtime_hidden": true,
       "gizmo": {
-        "color": "44ccff",
-        "kind": "pin"
+        "kind": "pin",
+        "color": "44ccff"
       },
       "tag": {
         "family": "custom",
-        "format": "#osm1-x-immersive-npcs-seat[-f{facing}][-p{posture}][-r{priority}]",
-        "prefix": "#osm1-x-immersive-npcs-seat"
+        "prefix": "#osm1-x-immersive-npcs-seat",
+        "format": "#osm1-x-immersive-npcs-seat[-f{facing}][-p{posture}][-r{priority}]"
       },
       "params": [
         {
-          "default": 0,
           "id": "facing",
-          "max": 345,
-          "min": 0,
           "name": "Facing",
-          "scale": 1,
-          "step": 15,
           "type": "number",
-          "unit": "deg"
+          "min": 0,
+          "max": 345,
+          "step": 15,
+          "default": 0,
+          "unit": "deg",
+          "scale": 1
         },
         {
-          "choices": [
-            {
-              "name": "Sit",
-              "value": "sit"
-            },
-            {
-              "name": "Eat",
-              "value": "eat"
-            },
-            {
-              "name": "Drink",
-              "value": "drink"
-            }
-          ],
-          "default": "sit",
           "id": "posture",
           "name": "Posture",
-          "type": "choice"
+          "type": "choice",
+          "default": "sit",
+          "choices": [
+            {
+              "value": "sit",
+              "name": "Sit"
+            },
+            {
+              "value": "eat",
+              "name": "Eat"
+            },
+            {
+              "value": "drink",
+              "name": "Drink"
+            }
+          ]
         },
         {
-          "default": 5,
           "id": "priority",
-          "max": 99,
-          "min": 0,
           "name": "Priority",
-          "scale": 1,
+          "type": "number",
+          "min": 0,
+          "max": 99,
           "step": 1,
-          "type": "number"
+          "default": 5,
+          "scale": 1
         }
       ]
     },
@@ -88,70 +88,70 @@
       "default_size_ft": [
         1.5,
         1.5,
-        2
+        2.0
       ],
       "fallback": "box",
       "runtime_hidden": true,
       "gizmo": {
-        "color": "ffaa33",
-        "kind": "pin"
+        "kind": "pin",
+        "color": "ffaa33"
       },
       "tag": {
         "family": "custom",
-        "format": "#osm1-x-immersive-npcs-work[-f{facing}][-a{activity}][-s{stance}]",
-        "prefix": "#osm1-x-immersive-npcs-work"
+        "prefix": "#osm1-x-immersive-npcs-work",
+        "format": "#osm1-x-immersive-npcs-work[-f{facing}][-a{activity}][-s{stance}]"
       },
       "params": [
         {
-          "default": 0,
           "id": "facing",
-          "max": 345,
-          "min": 0,
           "name": "Facing",
-          "scale": 1,
-          "step": 15,
           "type": "number",
-          "unit": "deg"
+          "min": 0,
+          "max": 345,
+          "step": 15,
+          "default": 0,
+          "unit": "deg",
+          "scale": 1
         },
         {
-          "choices": [
-            {
-              "name": "Console",
-              "value": "console"
-            },
-            {
-              "name": "Repair",
-              "value": "repair"
-            },
-            {
-              "name": "Inspect",
-              "value": "inspect"
-            },
-            {
-              "name": "Bartend",
-              "value": "bartend"
-            }
-          ],
-          "default": "console",
           "id": "activity",
           "name": "Activity",
-          "type": "choice"
-        },
-        {
+          "type": "choice",
+          "default": "console",
           "choices": [
             {
-              "name": "Stand",
-              "value": "stand"
+              "value": "console",
+              "name": "Console"
             },
             {
-              "name": "Kneel",
-              "value": "kneel"
+              "value": "repair",
+              "name": "Repair"
+            },
+            {
+              "value": "inspect",
+              "name": "Inspect"
+            },
+            {
+              "value": "bartend",
+              "name": "Bartend"
             }
-          ],
-          "default": "stand",
+          ]
+        },
+        {
           "id": "stance",
           "name": "Stance",
-          "type": "choice"
+          "type": "choice",
+          "default": "stand",
+          "choices": [
+            {
+              "value": "stand",
+              "name": "Stand"
+            },
+            {
+              "value": "kneel",
+              "name": "Kneel"
+            }
+          ]
         }
       ]
     },
@@ -170,45 +170,45 @@
       "fallback": "box",
       "runtime_hidden": true,
       "gizmo": {
-        "color": "66ee88",
-        "kind": "pin"
+        "kind": "pin",
+        "color": "66ee88"
       },
       "tag": {
         "family": "custom",
-        "format": "#osm1-x-immersive-npcs-wp[-r{role}][-d{dwell_s}]",
-        "prefix": "#osm1-x-immersive-npcs-wp"
+        "prefix": "#osm1-x-immersive-npcs-wp",
+        "format": "#osm1-x-immersive-npcs-wp[-r{role}][-d{dwell_s}]"
       },
       "params": [
         {
-          "choices": [
-            {
-              "name": "Any",
-              "value": "any"
-            },
-            {
-              "name": "Crew",
-              "value": "crew"
-            },
-            {
-              "name": "Security",
-              "value": "security"
-            }
-          ],
-          "default": "any",
           "id": "role",
           "name": "Role",
-          "type": "choice"
+          "type": "choice",
+          "default": "any",
+          "choices": [
+            {
+              "value": "any",
+              "name": "Any"
+            },
+            {
+              "value": "crew",
+              "name": "Crew"
+            },
+            {
+              "value": "security",
+              "name": "Security"
+            }
+          ]
         },
         {
-          "default": 15,
           "id": "dwell_s",
-          "max": 300,
-          "min": 0,
           "name": "Dwell Time",
-          "scale": 1,
-          "step": 5,
           "type": "number",
-          "unit": "s"
+          "min": 0,
+          "max": 300,
+          "step": 5,
+          "default": 15,
+          "unit": "s",
+          "scale": 1
         }
       ]
     },
@@ -220,57 +220,69 @@
       "icon": "zone",
       "placement": "floor",
       "default_size_ft": [
-        1,
-        1,
+        1.0,
+        1.0,
         0.5
       ],
       "fallback": "box",
       "runtime_hidden": true,
       "gizmo": {
-        "color": "33ccff",
         "kind": "sphere",
+        "color": "33ccff",
         "range_param": "radius"
       },
       "tag": {
         "family": "custom",
-        "format": "#osm1-x-immersive-npcs-zone[-k{rule}][-r{radius}]",
-        "prefix": "#osm1-x-immersive-npcs-zone"
+        "prefix": "#osm1-x-immersive-npcs-zone",
+        "format": "#osm1-x-immersive-npcs-zone[-k{rule}][-r{radius}]"
       },
       "params": [
         {
-          "choices": [
-            {
-              "name": "Private",
-              "value": "private"
-            },
-            {
-              "name": "Crew Only",
-              "value": "crew"
-            },
-            {
-              "name": "Busy",
-              "value": "busy"
-            },
-            {
-              "name": "Quiet",
-              "value": "quiet"
-            }
-          ],
-          "default": "private",
           "id": "rule",
           "name": "Rule",
-          "type": "choice"
+          "type": "choice",
+          "default": "private",
+          "choices": [
+            {
+              "value": "private",
+              "name": "Private"
+            },
+            {
+              "value": "crew",
+              "name": "Crew Only"
+            },
+            {
+              "value": "busy",
+              "name": "Busy"
+            },
+            {
+              "value": "quiet",
+              "name": "Quiet"
+            },
+            {
+              "value": "gather",
+              "name": "Gathering Hub"
+            },
+            {
+              "value": "meal",
+              "name": "Dining / Mess"
+            },
+            {
+              "value": "sleep",
+              "name": "Sleeping Quarters"
+            }
+          ]
         },
         {
-          "default": 12,
           "id": "radius",
-          "max": 64,
-          "min": 2,
           "name": "Radius",
-          "scale": 1,
-          "step": 1,
           "type": "range",
-          "unit": "ft"
+          "min": 2,
+          "max": 64,
+          "step": 1,
+          "default": 12,
+          "unit": "ft",
+          "scale": 1
         }
       ]
     }
@@ -284,55 +296,55 @@
       "icon": "marker",
       "attach_filter": "any",
       "gizmo": {
-        "color": "44ccff",
-        "kind": "pin"
+        "kind": "pin",
+        "color": "44ccff"
       },
       "tag": {
         "family": "custom",
-        "format": "#osm1-x-immersive-npcs-seat[-f{facing}][-p{posture}][-r{priority}]",
-        "prefix": "#osm1-x-immersive-npcs-seat"
+        "prefix": "#osm1-x-immersive-npcs-seat",
+        "format": "#osm1-x-immersive-npcs-seat[-f{facing}][-p{posture}][-r{priority}]"
       },
       "params": [
         {
-          "default": 0,
           "id": "facing",
-          "max": 345,
-          "min": 0,
           "name": "Facing",
-          "scale": 1,
-          "step": 15,
           "type": "number",
-          "unit": "deg"
+          "min": 0,
+          "max": 345,
+          "step": 15,
+          "default": 0,
+          "unit": "deg",
+          "scale": 1
         },
         {
-          "choices": [
-            {
-              "name": "Sit",
-              "value": "sit"
-            },
-            {
-              "name": "Eat",
-              "value": "eat"
-            },
-            {
-              "name": "Drink",
-              "value": "drink"
-            }
-          ],
-          "default": "sit",
           "id": "posture",
           "name": "Posture",
-          "type": "choice"
+          "type": "choice",
+          "default": "sit",
+          "choices": [
+            {
+              "value": "sit",
+              "name": "Sit"
+            },
+            {
+              "value": "eat",
+              "name": "Eat"
+            },
+            {
+              "value": "drink",
+              "name": "Drink"
+            }
+          ]
         },
         {
-          "default": 5,
           "id": "priority",
-          "max": 99,
-          "min": 0,
           "name": "Priority",
-          "scale": 1,
+          "type": "number",
+          "min": 0,
+          "max": 99,
           "step": 1,
-          "type": "number"
+          "default": 5,
+          "scale": 1
         }
       ]
     },
@@ -344,65 +356,65 @@
       "icon": "marker",
       "attach_filter": "any",
       "gizmo": {
-        "color": "ffaa33",
-        "kind": "pin"
+        "kind": "pin",
+        "color": "ffaa33"
       },
       "tag": {
         "family": "custom",
-        "format": "#osm1-x-immersive-npcs-work[-f{facing}][-a{activity}][-s{stance}]",
-        "prefix": "#osm1-x-immersive-npcs-work"
+        "prefix": "#osm1-x-immersive-npcs-work",
+        "format": "#osm1-x-immersive-npcs-work[-f{facing}][-a{activity}][-s{stance}]"
       },
       "params": [
         {
-          "default": 0,
           "id": "facing",
-          "max": 345,
-          "min": 0,
           "name": "Facing",
-          "scale": 1,
-          "step": 15,
           "type": "number",
-          "unit": "deg"
+          "min": 0,
+          "max": 345,
+          "step": 15,
+          "default": 0,
+          "unit": "deg",
+          "scale": 1
         },
         {
-          "choices": [
-            {
-              "name": "Console",
-              "value": "console"
-            },
-            {
-              "name": "Repair",
-              "value": "repair"
-            },
-            {
-              "name": "Inspect",
-              "value": "inspect"
-            },
-            {
-              "name": "Bartend",
-              "value": "bartend"
-            }
-          ],
-          "default": "console",
           "id": "activity",
           "name": "Activity",
-          "type": "choice"
-        },
-        {
+          "type": "choice",
+          "default": "console",
           "choices": [
             {
-              "name": "Stand",
-              "value": "stand"
+              "value": "console",
+              "name": "Console"
             },
             {
-              "name": "Kneel",
-              "value": "kneel"
+              "value": "repair",
+              "name": "Repair"
+            },
+            {
+              "value": "inspect",
+              "name": "Inspect"
+            },
+            {
+              "value": "bartend",
+              "name": "Bartend"
             }
-          ],
-          "default": "stand",
+          ]
+        },
+        {
           "id": "stance",
           "name": "Stance",
-          "type": "choice"
+          "type": "choice",
+          "default": "stand",
+          "choices": [
+            {
+              "value": "stand",
+              "name": "Stand"
+            },
+            {
+              "value": "kneel",
+              "name": "Kneel"
+            }
+          ]
         }
       ]
     }
@@ -425,172 +437,197 @@
   "preview": "immersivenpcs.wasm",
   "options": [
     {
-      "choices": [
-        {
-          "name": "Low",
-          "value": "low"
-        },
-        {
-          "name": "Medium",
-          "value": "medium"
-        },
-        {
-          "name": "High",
-          "value": "high"
-        },
-        {
-          "name": "Crowded",
-          "value": "crowded"
-        }
-      ],
-      "default": "medium",
-      "description": "Controls how many ambient NPCs populate ships, stations, and cities.",
       "id": "density",
       "name": "Crowd Density",
-      "type": "choice"
-    },
-    {
+      "description": "Controls how many ambient NPCs populate ships, stations, and cities.",
+      "type": "choice",
+      "default": "medium",
       "choices": [
         {
-          "name": "On",
-          "value": "on"
+          "value": "low",
+          "name": "Low"
         },
         {
-          "name": "Off",
-          "value": "off"
+          "value": "medium",
+          "name": "Medium"
+        },
+        {
+          "value": "high",
+          "name": "High"
+        },
+        {
+          "value": "crowded",
+          "name": "Crowded"
         }
-      ],
-      "default": "on",
-      "description": "Enables ambient crew, passengers, and station visitors aboard spacecraft.",
+      ]
+    },
+    {
       "id": "ship-npcs",
       "name": "Ship & Station NPCs",
-      "type": "choice"
-    },
-    {
+      "description": "Enables ambient crew, passengers, and station visitors aboard spacecraft.",
+      "type": "choice",
+      "default": "on",
       "choices": [
         {
-          "name": "On",
-          "value": "on"
+          "value": "on",
+          "name": "On"
         },
         {
-          "name": "Off",
-          "value": "off"
+          "value": "off",
+          "name": "Off"
         }
-      ],
-      "default": "on",
-      "description": "Enables ambient residents, workers, and patrols in settlements and buildings.",
+      ]
+    },
+    {
       "id": "city-npcs",
       "name": "City & Building NPCs",
-      "type": "choice"
-    },
-    {
+      "description": "Enables ambient residents, workers, and patrols in settlements and buildings.",
+      "type": "choice",
+      "default": "on",
       "choices": [
         {
-          "name": "Normal",
-          "value": "normal"
+          "value": "on",
+          "name": "On"
         },
         {
-          "name": "Sparse",
-          "value": "sparse"
-        },
-        {
-          "name": "Quiet",
-          "value": "quiet"
-        },
-        {
-          "name": "Off",
-          "value": "off"
+          "value": "off",
+          "name": "Off"
         }
-      ],
-      "default": "normal",
-      "description": "Controls the frequency of reactive overhead speech bubbles.",
+      ]
+    },
+    {
       "id": "chatter",
       "name": "Overhead Chatter",
-      "type": "choice"
-    },
-    {
+      "description": "Controls the frequency of reactive overhead speech bubbles.",
+      "type": "choice",
+      "default": "normal",
       "choices": [
         {
-          "name": "On",
-          "value": "on"
+          "value": "normal",
+          "name": "Normal"
         },
         {
-          "name": "Off",
-          "value": "off"
+          "value": "sparse",
+          "name": "Sparse"
+        },
+        {
+          "value": "quiet",
+          "name": "Quiet"
+        },
+        {
+          "value": "off",
+          "name": "Off"
         }
-      ],
-      "default": "on",
-      "description": "Enables soft spatialized crowd murmur and footstep beds.",
+      ]
+    },
+    {
       "id": "ambient-audio",
       "name": "Ambient Audio",
-      "type": "choice"
-    },
-    {
+      "description": "Enables soft spatialized crowd murmur and footstep beds.",
+      "type": "choice",
+      "default": "on",
       "choices": [
         {
-          "name": "Near",
-          "value": "near"
+          "value": "on",
+          "name": "On"
         },
         {
-          "name": "Off",
-          "value": "off"
+          "value": "off",
+          "name": "Off"
         }
-      ],
-      "default": "near",
-      "description": "Allows nearby NPCs to cast shadows onto decks and terrain.",
+      ]
+    },
+    {
       "id": "shadows",
       "name": "Actor Shadows",
-      "type": "choice"
-    },
-    {
+      "description": "Allows nearby NPCs to cast shadows onto decks and terrain.",
+      "type": "choice",
+      "default": "near",
       "choices": [
         {
-          "name": "Auto (E)",
-          "value": "auto-e"
+          "value": "near",
+          "name": "Near"
         },
         {
-          "name": "B",
-          "value": "b"
-        },
-        {
-          "name": "K",
-          "value": "k"
-        },
-        {
-          "name": "L",
-          "value": "l"
-        },
-        {
-          "name": "F6",
-          "value": "f6"
+          "value": "off",
+          "name": "Off"
         }
-      ],
-      "default": "auto-e",
-      "description": "Key used to speak with nearby NPCs when no stock prompt is active.",
+      ]
+    },
+    {
       "id": "interact-key",
       "name": "Interact Key",
-      "type": "choice"
-    },
-    {
+      "description": "Key used to speak with nearby NPCs when no stock prompt is active.",
+      "type": "choice",
+      "default": "auto-e",
       "choices": [
         {
-          "name": "Off (Additive)",
-          "value": "off"
+          "value": "auto-e",
+          "name": "Auto (E)"
         },
         {
-          "name": "Takeover (Experimental)",
-          "value": "takeover"
+          "value": "b",
+          "name": "B"
         },
         {
-          "name": "Hide (Experimental)",
-          "value": "hide"
+          "value": "k",
+          "name": "K"
+        },
+        {
+          "value": "l",
+          "name": "L"
+        },
+        {
+          "value": "f6",
+          "name": "F6"
         }
-      ],
-      "default": "off",
-      "description": "Experimental handling for the server's 12 outdoor ambient city walkers.",
+      ]
+    },
+    {
       "id": "server-city-walkers",
       "name": "Server City Walkers",
-      "type": "choice"
+      "description": "Experimental handling for the server's 12 outdoor ambient city walkers.",
+      "type": "choice",
+      "default": "off",
+      "choices": [
+        {
+          "value": "off",
+          "name": "Off (Additive)"
+        },
+        {
+          "value": "takeover",
+          "name": "Takeover (Experimental)"
+        },
+        {
+          "value": "hide",
+          "name": "Hide (Experimental)"
+        }
+      ]
+    },
+    {
+      "id": "day-cycle",
+      "name": "Ship Day Length",
+      "description": "Length of a full 24-hour crew watch cycle aboard ships and stations (and fallback for cities without a solar cycle).",
+      "type": "choice",
+      "default": "36m",
+      "choices": [
+        {
+          "value": "24m",
+          "name": "24 Minutes (Fast)"
+        },
+        {
+          "value": "36m",
+          "name": "36 Minutes (Default)"
+        },
+        {
+          "value": "60m",
+          "name": "60 Minutes (Slow)"
+        },
+        {
+          "value": "realtime",
+          "name": "Real Time (24 Hours)"
+        }
+      ]
     }
   ],
   "mixins": [],
@@ -617,9 +654,9 @@
     "audio_murmur_ship.wav": "bf16ccdef59e80412e02df21f9d6d6b51a7e3f042666ff691e84727645089f7f",
     "audio_step_metal.wav": "718215eb10ab71946ea8b2622cf9e489cbbad6b63f98a96a45407c028d679926",
     "audio_step_stone.wav": "4a3d43134528d7a8a146d5303b8c85452c3813449da8aa66bb864c56602cf9a9",
-    "immersivenpcs.dll": "97f792453bb9754381818f9d4b8ebf9a906d892fbc351ef94e0cff953c08bb05",
-    "immersivenpcs.so": "6c0de15c615e9f48baafd7bc738da006dce40c3e60915b853bf42b6ffe4b60aa",
-    "immersivenpcs.wasm": "23edc772e1e354aee161be6ca89a69a8bcdeb472bbd2a6d0e57f0a4b210fc254",
+    "immersivenpcs.dll": "3c7847ac053ced87a95ad38c3080af0d4954db1d98e86c934549c7374b565862",
+    "immersivenpcs.so": "83bfec3331dedb4b4bca6b375d86e1699df896c57fa303d8a4f8eb8d85b2639a",
+    "immersivenpcs.wasm": "240318288925ffa281c6bb4dcd5f2a859aa67956a89a15fa7b7607b75e740614",
     "outfit_civilian.png": "b28b5e6f3c961699512307d64a18629c76b7f4328d8e523b5e3f6607400914c1",
     "outfit_civilian_mask.png": "0a7025a1f4600e5fcd734e5ee7e85f3f28e3cdf7001c4baf44a862c8d96656df",
     "outfit_uniform.png": "f28fcb8ddd0f5d3acb32671327458e10781d7b478d9a12a284e7b490e27a2c78",
