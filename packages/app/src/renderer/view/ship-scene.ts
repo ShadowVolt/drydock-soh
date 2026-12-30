@@ -386,6 +386,11 @@ export class ShipScene {
   private readonly markers = new THREE.Group();
   private readonly markerGeometry = crossGeometry();
   private readonly markerMaterial = new THREE.MeshBasicMaterial({ color: MARKER_COLOUR, depthTest: false, depthWrite: false, transparent: true });
+  private readonly occludeFrontMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, depthTest: true, depthFunc: THREE.AlwaysDepth, side: THREE.FrontSide });
+  private readonly occludeDoubleMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, depthTest: true, depthFunc: THREE.AlwaysDepth, side: THREE.DoubleSide });
+  private readonly occludeScene = new THREE.Scene();
+  private readonly occludeFrustum = new THREE.Frustum();
+  private readonly occludeProjScreen = new THREE.Matrix4();
 
   private design: api.Design | null = null;
   /** What each palette slot of `design` shows (api.slotSources), worked out at each load. */
@@ -1760,6 +1765,7 @@ export class ShipScene {
     c = m.clone();
     c.aboard = true;
     c.clippingPlanes = null;
+    c.userData.solidOpaque = m.userData.solidOpaque;
     this.aboardOf.set(m, c);
     const look = this.lookOf.get(m);
     if (look) this.lookOf.set(c, look);
@@ -1769,6 +1775,7 @@ export class ShipScene {
   /** The copies lit another way take what their looks show now: a picture that has arrived, and how it is blended. */
   private followLooks(): void {
     for (const [m, c] of [...this.aboardOf, ...this.shipOf]) {
+      c.userData.solidOpaque = m.userData.solidOpaque;
       if (c.map === m.map && c.alphaTest === m.alphaTest && c.transparent === m.transparent && c.depthWrite === m.depthWrite) continue;
       c.map = m.map;
       c.color.copy(m.color);
@@ -1784,6 +1791,8 @@ export class ShipScene {
     this.markers.clear();
     this.markerGeometry.dispose();
     this.markerMaterial.dispose();
+    this.occludeFrontMat.dispose();
+    this.occludeDoubleMat.dispose();
     this.offMaterial.dispose();
     this.clearParts();
     this.clearMaterials();
@@ -2036,12 +2045,74 @@ export class ShipScene {
   private setAlpha(mat: PaintedMaterial, look: FaceLook): void {
     const opacity = Math.min(1, Math.max(0, look.opacity));
     const textured = mat.map !== null;
+    const alpha = textured ? this.shownAlpha(look) : null;
     const alphaTest = textured ? DISCARD_ALPHA * opacity : 0;
-    const transparent = blendsOf(opacity, look.decal === true, textured ? this.shownAlpha(look) : null);
+    const transparent = blendsOf(opacity, look.decal === true, alpha);
     if ((alphaTest > 0) !== (mat.alphaTest > 0) || transparent !== mat.transparent) mat.needsUpdate = true;
     mat.alphaTest = alphaTest;
     mat.transparent = transparent;
     mat.depthWrite = !transparent;
+    mat.userData.solidOpaque = !transparent && opacity >= 1 && look.decal !== true && (!textured || alpha === 'opaque');
+  }
+
+  /**
+   * Stamps depth = 0.0 into the currently bound far-stage target for strictly opaque ship surfaces
+   * so hardware Early-Z skips occluded planet terrain, ocean, and atmosphere pixels behind solid floors/walls.
+   */
+  drawOpaqueOccluders(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+    if (!this.root.visible) return;
+    this.root.updateMatrixWorld(false);
+    this.occludeScene.onAfterRender = (r, s, cam) => {
+      this.occludeProjScreen.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+      this.occludeFrustum.setFromProjectionMatrix(this.occludeProjScreen);
+      const gl = r.getContext();
+      gl.depthRange(0, 0);
+      try {
+        for (const child of this.root.children) {
+          if (!child.visible || !(child instanceof THREE.Mesh) || typeof child.userData.partId !== 'number') continue;
+          const geom = child.geometry;
+          if (!geom) continue;
+          if (child.frustumCulled && !this.occludeFrustum.intersectsObject(child)) continue;
+          child.modelViewMatrix.multiplyMatrices(cam.matrixWorldInverse, child.matrixWorld);
+          const mat = child.material;
+          if (Array.isArray(mat)) {
+            const groups = geom.groups;
+            for (let i = 0; i < groups.length; i++) {
+              const g = groups[i]!;
+              const m = mat[g.materialIndex ?? 0];
+              if (!m || m.userData?.solidOpaque !== true) continue;
+              r.renderBufferDirect(
+                cam,
+                s,
+                geom,
+                m.side === THREE.DoubleSide ? this.occludeDoubleMat : this.occludeFrontMat,
+                child,
+                g,
+              );
+            }
+          } else if (mat && mat.userData?.solidOpaque === true) {
+            r.renderBufferDirect(
+              cam,
+              s,
+              geom,
+              mat.side === THREE.DoubleSide ? this.occludeDoubleMat : this.occludeFrontMat,
+              child,
+              null as unknown as THREE.GeometryGroup,
+            );
+          }
+        }
+      } finally {
+        gl.depthRange(0, 1);
+      }
+    };
+    const prevAutoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    try {
+      renderer.render(this.occludeScene, camera);
+    } finally {
+      this.occludeScene.onAfterRender = () => undefined;
+      renderer.autoClear = prevAutoClear;
+    }
   }
 
   private material(look: FaceLook): PaintedMaterial {

@@ -218,7 +218,7 @@ float softShadowAt(vec3 way)
 void main()
 {
 	float z = texture(texDepth, vertUV).r;
-	if(z >= 1.)
+	if(z <= 0. || z >= 1.)
 		discard;
 	vec3 d = farWay(vertUV);
 	float away = farOff(z, d);

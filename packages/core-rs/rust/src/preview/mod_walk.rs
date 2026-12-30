@@ -9,7 +9,7 @@ use crate::checks::geometry_checks::{operator_loc, screen_center};
 use crate::checks::report::{group_name_of, live};
 use crate::companion::{InteriorLight, Text};
 use crate::format::part_types::*;
-use crate::format::parts::{Part, PartId};
+use crate::format::parts::{Part, PartId, BIT_HIDE};
 use crate::geometry::movement::{gravity_type_of, stored_up};
 use crate::geometry::paths::path_segment_ends;
 use crate::geometry::rasterise::state_mesh;
@@ -254,7 +254,158 @@ fn tangent_basis(up_in: &Vec3) -> (Vec3, Vec3, Vec3) {
     (right, forward, up)
 }
 
-fn bake_room_grid(run: &Run, room: &WalkRoom, spots: &[WalkSpot], edges: &[WalkEdge]) -> Option<WalkRoomGrid> {
+/// Collisionless interior `MESH` prop geometry collected for walk-grid obstacle avoidance.
+struct PropObstacle {
+    min: [f64; 3],
+    max: [f64; 3],
+    tris: Vec<[Vec3; 3]>,
+    footprint_area: f64,
+    max_span: f64,
+}
+
+fn aabb_overlaps(amin: &[f64; 3], amax: &[f64; 3], bmin: &[f64; 3], bmax: &[f64; 3]) -> bool {
+    amin[0] <= bmax[0] && amax[0] >= bmin[0] &&
+    amin[1] <= bmax[1] && amax[1] >= bmin[1] &&
+    amin[2] <= bmax[2] && amax[2] >= bmin[2]
+}
+
+/// Möller–Trumbore segment-triangle intersection (`t in [0, 1]`).
+fn seg_hits_tri(p0: &Vec3, p1: &Vec3, a: &Vec3, b: &Vec3, c: &Vec3) -> bool {
+    let dir = sub(p1, p0);
+    let e1 = sub(b, a);
+    let e2 = sub(c, a);
+    let pvec = cross(&dir, &e2);
+    let det = dot(&e1, &pvec);
+    if det.abs() < 1e-9 {
+        return false;
+    }
+    let inv_det = 1.0 / det;
+    let tvec = sub(p0, a);
+    let u = dot(&tvec, &pvec) * inv_det;
+    if !(-1e-6..=1.0 + 1e-6).contains(&u) {
+        return false;
+    }
+    let qvec = cross(&tvec, &e1);
+    let v = dot(&dir, &qvec) * inv_det;
+    if v < -1e-6 || u + v > 1.0 + 1e-6 {
+        return false;
+    }
+    let t = dot(&e2, &qvec) * inv_det;
+    (0.0..=1.0).contains(&t)
+}
+
+/// Positive-ray triangle hit (`t > 0`) for odd-even inside-solid checks on compact closed mesh props.
+fn ray_hits_tri_pos(orig: &Vec3, dir: &Vec3, a: &Vec3, b: &Vec3, c: &Vec3) -> bool {
+    let e1 = sub(b, a);
+    let e2 = sub(c, a);
+    let pvec = cross(dir, &e2);
+    let det = dot(&e1, &pvec);
+    if det.abs() < 1e-9 {
+        return false;
+    }
+    let inv_det = 1.0 / det;
+    let tvec = sub(orig, a);
+    let u = dot(&tvec, &pvec) * inv_det;
+    if !(0.0..=1.0).contains(&u) {
+        return false;
+    }
+    let qvec = cross(&tvec, &e1);
+    let v = dot(dir, &qvec) * inv_det;
+    if v < 0.0 || u + v > 1.0 {
+        return false;
+    }
+    dot(&e2, &qvec) * inv_det > 1e-5
+}
+
+fn prop_blocks_segment(props: &[&PropObstacle], p0: &Vec3, p1: &Vec3) -> bool {
+    let smin = [p0[0].min(p1[0]) - 1e-3, p0[1].min(p1[1]) - 1e-3, p0[2].min(p1[2]) - 1e-3];
+    let smax = [p0[0].max(p1[0]) + 1e-3, p0[1].max(p1[1]) + 1e-3, p0[2].max(p1[2]) + 1e-3];
+    for prop in props {
+        if !aabb_overlaps(&prop.min, &prop.max, &smin, &smax) {
+            continue;
+        }
+        for [a, b, c] in &prop.tris {
+            if seg_hits_tri(p0, p1, a, b, c) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn prop_blocks_column(
+    props: &[&PropObstacle],
+    room_area: f64,
+    foot: &Vec3,
+    right: &Vec3,
+    forward: &Vec3,
+    up: &Vec3,
+) -> bool {
+    if props.is_empty() {
+        return false;
+    }
+    // Check 5 vertical body-height probes [0.9..5.0 ft] (center + 0.65 ft shoulder ring)
+    // so rugs (< 0.9 ft) and ceiling fixtures (> 5.0 ft) never block, while tables/consoles/chairs/pillars do.
+    let offsets: [(f64, f64); 5] = [(0.0, 0.0), (0.65, 0.0), (-0.65, 0.0), (0.0, 0.65), (0.0, -0.65)];
+    let chest = add_scaled(foot, up, 2.5);
+    let mut cmin = [f64::INFINITY; 3];
+    let mut cmax = [f64::NEG_INFINITY; 3];
+    let lo = add_scaled(foot, up, 0.9);
+    let hi = add_scaled(foot, up, 5.0);
+    for k in 0..3 {
+        cmin[k] = lo[k].min(hi[k]) - 0.75;
+        cmax[k] = lo[k].max(hi[k]) + 0.75;
+    }
+
+    for prop in props {
+        if !aabb_overlaps(&prop.min, &prop.max, &cmin, &cmax) {
+            continue;
+        }
+        for &(du, dv) in &offsets {
+            let base = [
+                foot[0] + right[0] * du + forward[0] * dv,
+                foot[1] + right[1] * du + forward[1] * dv,
+                foot[2] + right[2] * du + forward[2] * dv,
+            ];
+            let p0 = add_scaled(&base, up, 0.9);
+            let p1 = add_scaled(&base, up, 5.0);
+            for [a, b, c] in &prop.tris {
+                if seg_hits_tri(&p0, &p1, a, b, c) {
+                    return true;
+                }
+            }
+        }
+        // For compact interior solids (tall crates/pillars whose top/bottom lie outside [0.9..5.0]),
+        // test odd-even horizontal ray containment at chest height.
+        if prop.max_span <= 30.0
+            && prop.footprint_area < room_area * 0.45
+            && chest[0] >= prop.min[0] && chest[0] <= prop.max[0]
+            && chest[1] >= prop.min[1] && chest[1] <= prop.max[1]
+            && chest[2] >= prop.min[2] && chest[2] <= prop.max[2]
+        {
+            // Slight skew ray avoids grazing axis-aligned coplanar box edges.
+            let rdir = [0.9961947, 0.0697565, 0.0523360];
+            let mut hits = 0u32;
+            for [a, b, c] in &prop.tris {
+                if ray_hits_tri_pos(&chest, &rdir, a, b, c) {
+                    hits += 1;
+                }
+            }
+            if (hits & 1) == 1 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn bake_room_grid(
+    run: &Run,
+    room: &WalkRoom,
+    spots: &[WalkSpot],
+    edges: &[WalkEdge],
+    room_props: &[&PropObstacle],
+) -> Option<WalkRoomGrid> {
     use std::collections::VecDeque;
 
     let up_in = [f64::from(room.gravity_up[0]), f64::from(room.gravity_up[1]), f64::from(room.gravity_up[2])];
@@ -287,6 +438,7 @@ fn bake_room_grid(run: &Run, room: &WalkRoom, spots: &[WalkSpot], edges: &[WalkE
     }
     let span_u = (u_max - u_min).max(1.0);
     let span_v = (v_max - v_min).max(1.0);
+    let room_area = span_u * span_v;
     let cell_size = (span_u.max(span_v) / 64.0).max(2.5);
     let width = ((span_u / cell_size).ceil() as usize).clamp(1, 64);
     let height = ((span_v / cell_size).ceil() as usize).clamp(1, 64);
@@ -330,6 +482,9 @@ fn bake_room_grid(run: &Run, room: &WalkRoom, spots: &[WalkSpot], edges: &[WalkE
             let col0 = add_scaled(&foot, &up, 0.5);
             let col1 = add_scaled(&foot, &up, 5.2);
             if !matches!(asks.blocked(states, &col0, &col1), Ok(None)) {
+                continue;
+            }
+            if prop_blocks_column(room_props, room_area, &foot, &right, &forward, &up) {
                 continue;
             }
             return Some(floor_h);
@@ -432,6 +587,9 @@ fn bake_room_grid(run: &Run, room: &WalkRoom, spots: &[WalkSpot], edges: &[WalkE
             let Some(nh) = probe_cell(nu, nv, cur_h, max_step_dh) else { continue };
             let next_chest = pos_of(nu, nv, nh + 2.5);
             if !matches!(asks.blocked(states, &cur_chest, &next_chest), Ok(None)) {
+                continue;
+            }
+            if prop_blocks_segment(room_props, &cur_chest, &next_chest) {
                 continue;
             }
             walkable[nidx] = 1;
@@ -906,12 +1064,65 @@ pub fn mod_walk(run: &Run) -> ModWalkSnapshot {
         next_spot_id += 1;
     }
 
+    // Collect collisionless interior `MESH` props (excluding hidden parts and `#osm1-` mod markers)
+    // so NPC walk grids carve around decorative furniture, consoles, pillars, and crates.
+    let mut prop_obstacles: Vec<PropObstacle> = Vec::new();
+    for p in live(design).filter(|p| p.ty == MESH && (p.header.bits & BIT_HIDE) == 0) {
+        let gname = name_of(p).to_string();
+        if gname.starts_with("#osm1-") || gname.contains("#osm1-x-immersive-npcs-") {
+            continue;
+        }
+        let mut tris: Vec<[Vec3; 3]> = Vec::new();
+        let mut pmin = [f64::INFINITY; 3];
+        let mut pmax = [f64::NEG_INFINITY; 3];
+        for m in p.meshes() {
+            for [a, b, c] in m.shape.pos.view().tris() {
+                if tris.len() >= 2048 {
+                    break;
+                }
+                for v in [a, b, c] {
+                    for k in 0..3 {
+                        if v[k] < pmin[k] { pmin[k] = v[k]; }
+                        if v[k] > pmax[k] { pmax[k] = v[k]; }
+                    }
+                }
+                tris.push([*a, *b, *c]);
+            }
+        }
+        if tris.is_empty() || !pmin[0].is_finite() {
+            continue;
+        }
+        let dx = (pmax[0] - pmin[0]).abs();
+        let dy = (pmax[1] - pmin[1]).abs();
+        let dz = (pmax[2] - pmin[2]).abs();
+        // Skip tiny decorative details smaller than 0.4 ft in every dimension;
+        // flat rugs and high ceilings are filtered per-room along the room's gravity up axis.
+        if dx.max(dy).max(dz) < 0.4 {
+            continue;
+        }
+        prop_obstacles.push(PropObstacle {
+            min: pmin,
+            max: pmax,
+            tris,
+            footprint_area: dx * dy,
+            max_span: dx.max(dy),
+        });
+    }
+
     let mut room_grids = Vec::new();
     for room in &rooms {
         if room.room_type == u32::from(LIFT) {
             continue;
         }
-        if let Some(grid) = bake_room_grid(run, room, &spots, &edges) {
+        let rmin = [f64::from(room.bbox_min[0]), f64::from(room.bbox_min[1]), f64::from(room.bbox_min[2])];
+        let rmax = [f64::from(room.bbox_max[0]), f64::from(room.bbox_max[1]), f64::from(room.bbox_max[2])];
+        let room_props: Vec<&PropObstacle> = prop_obstacles
+            .iter()
+            .filter(|pr| aabb_overlaps(&pr.min, &pr.max, &rmin, &rmax))
+            .collect();
+        let grid = bake_room_grid(run, room, &spots, &edges, &room_props)
+            .or_else(|| if !room_props.is_empty() { bake_room_grid(run, room, &spots, &edges, &[]) } else { None });
+        if let Some(grid) = grid {
             room_grids.push(grid);
         }
     }
@@ -1322,5 +1533,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn collisionless_mesh_props_carve_walk_grid_while_rugs_stay_walkable() {
+        let d = new_design(DesignType::Spacecraft, None).unwrap();
+        let (d, _) = add_ty(&d, "Hull", PartGeometry::Faces { faces: box_faces(&[-4.0, -4.0, -4.0], &[34.0, 34.0, 16.0]) });
+        let opts = RoomOptions { name: Some("Lounge".into()), gravity: Some("Artificial".into()), ..RoomOptions::default() };
+        let d = add_room(&d, Ok(&RoomSpec::Box { min: [0.0, 0.0, 0.0], max: [30.0, 30.0, 12.0] }), &opts).unwrap().design;
+        // Solid table/console MESH in the center [12..18, 12..18, 0..3.5] (collisionless in stock ShipAsks).
+        let (d, _) = add_ty(&d, "Mesh", PartGeometry::Faces { faces: box_faces(&[12.0, 12.0, 0.0], &[18.0, 18.0, 3.5]) });
+        // Flat floor rug MESH [4..10, 4..10, 0..0.15] — must remain walkable!
+        let (d, _) = add_ty(&d, "Mesh", PartGeometry::Faces { faces: box_faces(&[4.0, 4.0, 0.0], &[10.0, 10.0, 0.15]) });
+        let Some(DesignProps::Spacecraft(pre, tail)) = decode_props(&d.head).unwrap() else { panic!("expected spacecraft") };
+        let d = with_props(&d, &DesignProps::Spacecraft(pre, ScTail { structure: 2, power_plant: 300, capacitor: 200, ..tail })).unwrap();
+
+        let run = start_run(&d);
+        let snap = mod_walk(&run);
+        let grid = snap.room_grids.first().expect("Lounge room grid");
+        let is_walkable = |wx: f32, wy: f32| -> bool {
+            let ix = ((wx - grid.origin_u) / grid.cell_size).floor() as isize;
+            let iy = ((wy - grid.origin_v) / grid.cell_size).floor() as isize;
+            if ix < 0 || iy < 0 || ix >= grid.width as isize || iy >= grid.height as isize {
+                return false;
+            }
+            grid.walkable[(iy as usize) * (grid.width as usize) + (ix as usize)] != 0
+        };
+        assert!(!is_walkable(15.0, 15.0), "center of collisionless 3.5 ft tall MESH table must be blocked");
+        assert!(is_walkable(7.0, 7.0), "flat 0.15 ft MESH rug must remain walkable");
+        assert!(is_walkable(24.0, 24.0), "open floor away from props must remain walkable");
     }
 }

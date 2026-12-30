@@ -396,8 +396,13 @@ vec3 airSkyDir(vec3 o, vec3 d)
 
 void main()
 {
-	vec3 d = farWay(vertUV);
 	float z = textureLod(texDepth, vertUV, 0.).r;
+	if(z <= 0.)
+	{
+		fragColor = vec4(texelFetch(texScene, ivec2(gl_FragCoord.xy), 0).rgb, 1.);
+		return;
+	}
+	vec3 d = farWay(vertUV);
 	float b = dot(eyePos, d), cc = dot(eyePos, eyePos);
 	float disc = b*b - (cc - airTopR*airTopR);
 	float t1 = -b + sqrt(max(disc, 0.));
@@ -541,11 +546,12 @@ vec2 cloudHere( float there ) {
 	return known > 0.0 ? vec2( clamp( hides / weight, 0.0, 1.0 ) * cloudShare, far / known ) : vec2( 0.0 );
 }
 void main() {
+	float z = textureLod( texDepth, vertUV, 0. ).r;
+	if ( z <= 0.0 ) discard;
 	vec3 ray = farWay( vertUV );
 	float end = 1e9;
 	vec2 ground = sphereHit( eye, ray, 1.0 );
 	if ( ground.y > 0.0 && ground.x > 0.0 ) end = ground.x;
-	float z = textureLod( texDepth, vertUV, 0. ).r;
 	vec2 cloud = cloudShare > 0.0 ? cloudHere( farOff( z, ray ) ) : vec2( 0.0 );
 	cloud.x *= cloudsLeft( ray );
 	if ( z < 1.0 ) {

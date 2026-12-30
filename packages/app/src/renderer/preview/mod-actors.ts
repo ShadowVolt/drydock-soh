@@ -776,6 +776,7 @@ interface SpeciesArchetypeEntry {
   readonly nativePoses: Float32Array | null;
   readonly headPivot: readonly [number, number, number];
   readonly footOfNeck: readonly [number, number, number];
+  readonly handRestPivot: readonly [number, number, number];
   readonly hasNeck: boolean;
   readonly vramBytes: number;
   readonly accentPrimary: number;
@@ -1045,8 +1046,8 @@ export class ModActors {
           if (entry.kind === 'species') {
             const bones = this.evaluateSpeciesBones(entry, inst);
             this.pushSpeciesInstance(entry, inst, bones);
-            if (inst.propMesh > 0 && this.d.propAsset) {
-              this.attachProp(modId, inst, bones, DOMINANT_HAND_BONE);
+            if (inst.propMesh > 0 && entry.morph.hasArms && this.d.propAsset) {
+              this.attachProp(modId, entry, inst, bones, DOMINANT_HAND_BONE);
             }
           } else {
             this.evaluateRigBones(entry.rig, inst);
@@ -1327,6 +1328,30 @@ export class ModActors {
       isUprightBiped: arch.isUprightBiped ?? true,
     };
 
+    // Compute rest-pose dominant-hand palm pivot (`restBones[hand]^-1 * jointPivots[hand] + palm offset`)
+    // so skinning matrix `bones[hand] * Translate(handRestPivot)` places prop origin (0,0,0) in the posed hand.
+    const handBo = DOMINANT_HAND_BONE * 12;
+    const handRestMat = new THREE.Matrix4().set(
+      restBones[handBo] ?? 1, restBones[handBo + 1] ?? 0, restBones[handBo + 2] ?? 0, restBones[handBo + 3] ?? 0,
+      restBones[handBo + 4] ?? 0, restBones[handBo + 5] ?? 1, restBones[handBo + 6] ?? 0, restBones[handBo + 7] ?? 0,
+      restBones[handBo + 8] ?? 0, restBones[handBo + 9] ?? 0, restBones[handBo + 10] ?? 1, restBones[handBo + 11] ?? 0,
+      0, 0, 0, 1,
+    );
+    let handRestPivot: readonly [number, number, number] = [0, 0, 0];
+    if (Math.abs(handRestMat.determinant()) > 1e-6) {
+      const invHand = handRestMat.clone().invert();
+      const wristStand = new THREE.Vector3(
+        jointPivots[DOMINANT_HAND_BONE * 3] ?? 0,
+        jointPivots[DOMINANT_HAND_BONE * 3 + 1] ?? 0,
+        jointPivots[DOMINANT_HAND_BONE * 3 + 2] ?? 0,
+      );
+      const wristRest = wristStand.applyMatrix4(invHand);
+      if (Number.isFinite(wristRest.x) && Number.isFinite(wristRest.y) && Number.isFinite(wristRest.z)) {
+        // Rest-pose arms extend along +y from shoulder -> elbow -> wrist -> fingers.
+        handRestPivot = [wristRest.x, wristRest.y + 0.25, wristRest.z];
+      }
+    }
+
     return {
       kind: 'species',
       handle,
@@ -1346,6 +1371,7 @@ export class ModActors {
       nativePoses: arch.nativePoses ?? null,
       headPivot: arch.headPivot.length >= 3 ? [arch.headPivot[0]!, arch.headPivot[1]!, arch.headPivot[2]!] : [0, 0, 0],
       footOfNeck,
+      handRestPivot,
       hasNeck: arch.hasNeck,
       vramBytes,
       accentPrimary: opts.accentPrimary ?? 0xffffffff,
@@ -1395,7 +1421,13 @@ export class ModActors {
     entry.rows[l + 3] = inst.light[3] >= 0 ? inst.light[3] : 0.5;
   }
 
-  private attachProp(modId: string, inst: ModActorInstance, bones: Float32Array, boneIndex: number): void {
+  private attachProp(
+    modId: string,
+    entry: SpeciesArchetypeEntry,
+    inst: ModActorInstance,
+    bones: Float32Array,
+    boneIndex: number,
+  ): void {
     const asset = this.d.propAsset?.(modId, inst.propMesh);
     if (!asset) return;
     let mesh = this.propPool[this.activePropCount];
@@ -1411,10 +1443,27 @@ export class ModActors {
     }
     this.activePropCount++;
     const bo = boneIndex * 12;
+    const b0 = bones[bo] ?? 1;
+    const b1 = bones[bo + 1] ?? 0;
+    const b2 = bones[bo + 2] ?? 0;
+    const b3 = bones[bo + 3] ?? 0;
+    const b4 = bones[bo + 4] ?? 0;
+    const b5 = bones[bo + 5] ?? 1;
+    const b6 = bones[bo + 6] ?? 0;
+    const b7 = bones[bo + 7] ?? 0;
+    const b8 = bones[bo + 8] ?? 0;
+    const b9 = bones[bo + 9] ?? 0;
+    const b10 = bones[bo + 10] ?? 1;
+    const b11 = bones[bo + 11] ?? 0;
+    const [px, py, pz] = entry.handRestPivot;
+    // Transform rest-pose palm pivot through the skinning matrix so prop origin (0,0,0) sits in the posed hand.
+    const tx = b0 * px + b1 * py + b2 * pz + b3;
+    const ty = b4 * px + b5 * py + b6 * pz + b7;
+    const tz = b8 * px + b9 * py + b10 * pz + b11;
     this.tmpHandMat.set(
-      bones[bo] ?? 1, bones[bo + 1] ?? 0, bones[bo + 2] ?? 0, bones[bo + 3] ?? 0,
-      bones[bo + 4] ?? 0, bones[bo + 5] ?? 1, bones[bo + 6] ?? 0, bones[bo + 7] ?? 0,
-      bones[bo + 8] ?? 0, bones[bo + 9] ?? 0, bones[bo + 10] ?? 1, bones[bo + 11] ?? 0,
+      b0, b1, b2, tx,
+      b4, b5, b6, ty,
+      b8, b9, b10, tz,
       0, 0, 0, 1,
     );
     this.tmpActorMat.set(

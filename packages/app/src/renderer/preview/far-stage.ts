@@ -146,7 +146,15 @@ export interface FarStage {
    * It throws where a target can't be had or a shader doesn't build: then the far things go with the ship again.
    * **Stored colors all the way:** `nothing` is written as it is, and three must encode nothing (PLANET.md, Traps).
    */
-  draw(renderer: THREE.WebGLRenderer, camera: THREE.Camera, v: FarView, air: AirUniforms, nothing: THREE.Vector3, passes: readonly FarPass[]): void;
+  draw(
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.Camera,
+    v: FarView,
+    air: AirUniforms,
+    nothing: THREE.Vector3,
+    passes: readonly FarPass[],
+    occlude?: (renderer: THREE.WebGLRenderer, camera: THREE.Camera) => void,
+  ): void;
   dispose(): void;
 }
 
@@ -188,7 +196,15 @@ class Stage implements FarStage {
     this.shown.raycast = () => undefined;
   }
 
-  draw(renderer: THREE.WebGLRenderer, camera: THREE.Camera, v: FarView, air: AirUniforms, nothing: THREE.Vector3, passes: readonly FarPass[]): void {
+  draw(
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.Camera,
+    v: FarView,
+    air: AirUniforms,
+    nothing: THREE.Vector3,
+    passes: readonly FarPass[],
+    occlude?: (renderer: THREE.WebGLRenderer, camera: THREE.Camera) => void,
+  ): void {
     const gl = renderer.getContext();
     if (gl.isContextLost()) return; // it comes back, and three with it
     const was = { target: renderer.getRenderTarget(), color: renderer.getClearColor(new THREE.Color()), alpha: renderer.getClearAlpha(), autoClear: renderer.autoClear, onShaderError: renderer.debug.onShaderError };
@@ -205,6 +221,7 @@ class Stage implements FarStage {
       // Taken as linear, which three writes as it is into a target. Only after the target is set: it goes by that.
       renderer.setClearColor(new THREE.Color().setRGB(nothing.x, nothing.y, nothing.z, THREE.LinearSRGBColorSpace), 1);
       renderer.clear();
+      occlude?.(renderer, camera);
       renderer.render(this.scene, camera);
 
       let now = first;
@@ -307,6 +324,8 @@ export class FarThings {
 
   /** Whether the shaders of another kind are built. Asked once a picture while one is wanted; until then the pictures stay as they are, as the page would stand still. */
   ready: ((next: Drawn) => boolean) | null = null;
+  /** Optional callback to stamp depth = 0.0 for opaque ship surfaces before rendering far planet geometry. */
+  occlude: ((renderer: THREE.WebGLRenderer, camera: THREE.Camera) => void) | null = null;
   /** The card's time for the stage's part of a picture; for whoever goes by it. */
   readonly card = new CardTime();
 
@@ -350,7 +369,15 @@ export class FarThings {
         this.round.add(this.stage.shown);
       }
       this.card.begin(renderer);
-      this.stage.draw(renderer, camera, view, air, this.nothing, this.passes.filter((p) => p.wants(view, level)).sort((a, b) => a.order - b.order));
+      this.stage.draw(
+        renderer,
+        camera,
+        view,
+        air,
+        this.nothing,
+        this.passes.filter((p) => p.wants(view, level)).sort((a, b) => a.order - b.order),
+        this.occlude ?? undefined,
+      );
     } catch (e) {
       console.error('The far things could not be drawn by themselves; they go with the ship from here on', e);
       this.failed = true;

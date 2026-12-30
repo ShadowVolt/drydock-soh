@@ -1773,7 +1773,7 @@ describe('API 1.3 live rendering, animation, and UI lifecycle', () => {
     expect(sRow0[27 * 12 + 11]).toBeCloseTo(3, 4);
     const propMat0 = displays.actors.getActivePropMatrix(0)!;
     expect(propMat0.elements[12]).toBeCloseTo(1, 4);
-    expect(propMat0.elements[13]).toBeCloseTo(2, 4);
+    expect(propMat0.elements[13]).toBeCloseTo(2.25, 4);
     expect(propMat0.elements[14]).toBeCloseTo(3, 4);
     const propsGroup = shipGroup.children.find((c) => c.name === 'mod actor props') as THREE.Group;
     const pooledMesh = propsGroup.children[0];
@@ -1791,7 +1791,7 @@ describe('API 1.3 live rendering, animation, and UI lifecycle', () => {
     expect(sRow1[27 * 12 + 11]).toBeCloseTo(7, 4);
     const propMat1 = displays.actors.getActivePropMatrix(0)!;
     expect(propMat1.elements[12]).toBeCloseTo(5, 4);
-    expect(propMat1.elements[13]).toBeCloseTo(6, 4);
+    expect(propMat1.elements[13]).toBeCloseTo(6.25, 4);
     expect(propMat1.elements[14]).toBeCloseTo(7, 4);
     // Same pooled mesh instance reused (no per-frame reallocation)
     expect(propsGroup.children[0]).toBe(pooledMesh);

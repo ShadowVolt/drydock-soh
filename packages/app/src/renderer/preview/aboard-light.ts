@@ -55,6 +55,7 @@ export class AboardLight {
     while (pool.length < this.names.length) pool.push(new RoomLight());
     this.scene.setLights((part) => pool[this.lightOf(part)]!);
     this.around = new Around(this.skyPlace, this.first(), this.steps(), !this.inRoom);
+    this.around.far.occlude = (renderer, camera) => this.scene.drawOpaqueOccluders(renderer, camera);
     this.scene.surroundings = this.around;
   }
 
